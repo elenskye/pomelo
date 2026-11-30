@@ -87,6 +87,17 @@ fn detail(f: &Found) -> String {
     [Some(label(&f.module, f.kind).to_string()), f.detail.clone(), day].into_iter().flatten().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
+/// A passage that is one page of a PDF (「x.pdf · 第 3 页」, 「… · 本机识别」) opens as that page: a 知识库 file by its
+/// path, a stored file (artifact) by its name. Not a page range, a PowerPoint slide or anything else.
+fn pdf_page_of(label: &str, kb: Option<&super::knowledge::KbRef>, artifact: i64) -> Option<i64> {
+    let name = match kb {
+        Some(k) => k.path.as_str(),
+        None if artifact > 0 => &label[..label.rfind(" · 第 ")?],
+        None => return None,
+    };
+    super::files::page_of(label).filter(|_| super::scans::is_pdf(name))
+}
+
 impl Sources {
     /// The question's retrieved passages (project files', then the 知识库's), numbered in the order
     /// reading::prompt shows them.
@@ -118,7 +129,7 @@ impl Sources {
                     url: None,
                     kb_source: s.kb.as_ref().map(|k| k.source),
                     kb_path: s.kb.as_ref().map(|k| k.path.clone()),
-                    pdf_page: None,
+                    pdf_page: pdf_page_of(&s.label, s.kb.as_ref(), s.artifact),
                     pdf_label: None,
                     pdf_rects: None,
                 })
@@ -179,7 +190,7 @@ impl Sources {
     #[allow(clippy::too_many_arguments)]
     pub fn pdf(&mut self, artifact: Option<i64>, kb: Option<&super::knowledge::KbRef>, title: &str, detail: &str, page: i64, label: Option<&str>, rects: Option<Vec<[f64; 4]>>, content: &str) -> i64 {
         let (kb_source, kb_path) = (kb.map(|k| k.source), kb.map(|k| k.path.clone()));
-        if let Some(s) = self.0.iter().find(|s| s.pdf_page == Some(page) && s.artifact_id == artifact && s.kb_source == kb_source && s.kb_path == kb_path && s.pdf_rects == rects) {
+        if let Some(s) = self.0.iter().find(|s| s.segment.is_none() && s.pdf_page == Some(page) && s.artifact_id == artifact && s.kb_source == kb_source && s.kb_path == kb_path && s.pdf_rects == rects) {
             return s.n;
         }
         let n = self.0.len() as i64 + 1;
@@ -229,7 +240,7 @@ impl Sources {
             url: None,
             kb_source: Some(k.source),
             kb_path: Some(k.path.clone()),
-            pdf_page: None,
+            pdf_page: pdf_page_of(&p.label, Some(k), p.artifact_id),
             pdf_label: None,
             pdf_rects: None,
         });
@@ -546,6 +557,30 @@ mod tests {
         assert_eq!(s.number(&found("books", "book", 7, "小王子")), (4, true));
         assert_eq!(s.number(&found("notes", "note", 7, "看房")), (3, false)); // found again: same number
         assert_eq!(s.get(3).unwrap().detail.as_deref(), Some("笔记 · 2026/10/01"));
+    }
+
+    /// A cited passage that is one page of a PDF opens as that page (requirements「出处」); other passages as their text.
+    #[test]
+    fn passages_of_one_pdf_page_open_as_that_page() {
+        let kb = |path: &str| Some(super::super::knowledge::KbRef { source: 4, path: path.into(), library: "生活".into() });
+        let one = |kind, artifact, label: &str, kb| reading::Source { kind, artifact, ordinal: 0, label: label.into(), content: "x".into(), kb, earlier: false };
+        let material = vec![
+            one(Kind::Passage, 3, "合同 · 附录.pdf · 第 4 页", None),
+            one(Kind::Passage, 3, "讲稿.pptx · 第 2 页", None),
+            one(Kind::Knowledge, 0, "简报.pdf · 第 2 页", kb("2026/简报.pdf")),
+            one(Kind::Knowledge, 0, "扫描.PDF · 第 5 页 · 本机识别", kb("扫描.PDF")),
+            one(Kind::Knowledge, 0, "简报.pdf · 第 3–4 页", kb("简报.pdf")),
+            one(Kind::Knowledge, 0, "合同.md · 第 2 段", kb("合同.md")),
+            one(Kind::Excerpt, 0, "长文.pdf · 第 7 页", None),
+        ];
+        let s = Sources::of_material(&material);
+        assert_eq!(s.0.iter().map(|x| x.pdf_page).collect::<Vec<_>>(), vec![Some(4), None, Some(2), Some(5), None, None, None]);
+        // 查知识库 the same way; a pdf_* page of that file still gets its own number
+        let mut s = Sources::default();
+        let p = super::super::index::Passage { file_id: 0, artifact_id: 0, segment_ordinal: 1, label: "简报.pdf · 第 2 页".into(), content: "游客".into(), kb: kb("2026/简报.pdf") };
+        let n = s.knowledge(&p);
+        assert_eq!((s.0[0].pdf_page, s.0[0].kb_path.as_deref()), (Some(2), Some("2026/简报.pdf")));
+        assert_ne!(s.pdf(None, kb("2026/简报.pdf").as_ref(), "简报.pdf · 第 2 页", "知识库 · 生活", 2, None, None, "游客"), n);
     }
 
     #[test]
