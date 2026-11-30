@@ -1929,37 +1929,19 @@ fn linked(text: &str, links: &[(String, String)]) -> (String, usize) {
     (result, left_out)
 }
 
-const RETRY_PAUSE: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 15 });
-
 /// Mathpix's converter through the engine: submit, wait for each format (5 minutes at most), fetch each. A format
-/// Mathpix fails on now and then (seen right after a fresh 提取) is asked once more after a pause; it costs nothing.
+/// Mathpix fails on now and then (seen right after a fresh 提取) the engine asks once more after a pause
+/// (`Options::convert_retry_after`, 15 s); it costs nothing.
 async fn mathpix_convert(m: &Mathpix, mmd: &str, formats: &[Format], cancel: &Cancel) -> Result<Vec<(Format, Result<Vec<u8>, String>)>, String> {
-    let once = |wanted: Vec<Format>| {
-        let (mut o, k, c, text) = (m.options.clone(), m.keys.clone(), cancel.clone(), mmd.to_string());
-        o.max_wait = Duration::from_secs(300);
-        o.poll_interval = Duration::from_secs(2);
-        o.request_timeout = Duration::from_secs(120);
-        async move {
-            let keys: Vec<&'static str> = wanted.iter().map(|f| f.key()).collect();
-            tauri::async_runtime::spawn_blocking(move || mathpix::convert(&text, &keys, &k, &o, &c)).await.map_err(|e| e.to_string())?.map_err(|e| match e {
-                EngineError::Mathpix(ref x) if x.kind == MathpixErrorKind::TooLarge => "文件超过了 Mathpix 转格式的 10 MB 上限".to_string(),
-                e => said(&e),
-            })
-        }
-    };
-    let mut out = once(formats.to_vec()).await?;
-    let again = |c: &mathpix::Converted| matches!(&c.result, Err(EngineError::Mathpix(e)) if matches!(e.kind, MathpixErrorKind::Processing | MathpixErrorKind::Service | MathpixErrorKind::ResultMissing | MathpixErrorKind::Network));
-    let retry: Vec<Format> = formats.iter().copied().filter(|f| out.iter().any(|c| c.format == f.key() && again(c))).collect();
-    if !retry.is_empty() && !cancel.is_cancelled() {
-        tokio::time::sleep(RETRY_PAUSE).await;
-        if let Ok(second) = once(retry).await {
-            for c in second {
-                if let Some(slot) = out.iter_mut().find(|x| x.format == c.format) {
-                    *slot = c;
-                }
-            }
-        }
-    }
+    let (mut o, k, c, text) = (m.options.clone(), m.keys.clone(), cancel.clone(), mmd.to_string());
+    o.max_wait = Duration::from_secs(300);
+    o.poll_interval = Duration::from_secs(2);
+    o.request_timeout = Duration::from_secs(120);
+    let keys: Vec<&'static str> = formats.iter().map(|f| f.key()).collect();
+    let out = tauri::async_runtime::spawn_blocking(move || mathpix::convert(&text, &keys, &k, &o, &c)).await.map_err(|e| e.to_string())?.map_err(|e| match e {
+        EngineError::Mathpix(ref x) if x.kind == MathpixErrorKind::TooLarge => "文件超过了 Mathpix 转格式的 10 MB 上限".to_string(),
+        e => said(&e),
+    })?;
     Ok(formats
         .iter()
         .map(|f| {
@@ -2591,23 +2573,24 @@ pub(crate) mod tests {
         assert!(log(&job, "完成").contains("- 另存为：Word、PDF、LaTeX、HTML") && log(&job, "完成").contains("## 另存为"));
     }
 
+    /// The engine asks a failed format once more (v1.0.0); Pomelo adds no retry of its own: two submissions at most.
     #[test]
     fn a_format_mathpix_fails_on_is_asked_once_more() {
         let dir = crate::db::tests::temp_dir("pub2md-convert-again");
         std::fs::write(dir.join("译文.mmd"), "正文。").unwrap();
         let ok = |body: &[u8]| Ok(mathpix::Response { status: 200, body: body.to_vec(), retry_after: None });
-        let fake = Arc::new(mathpix::FakeTransport::scripted([
-            ok(br#"{"conversion_id":"c-1"}"#),
-            ok(br#"{"status":"completed","conversion_status":{"docx":{"status":"error"}}}"#),
-            ok(br#"{"conversion_id":"c-2"}"#),
-            ok(br#"{"status":"completed","conversion_status":{"docx":{"status":"completed"}}}"#),
-            ok(b"PK\x03\x04docx"),
-        ]));
-        let m = Mathpix::with(mathpix::Keys::new("id", "key"), mathpix::Options { transport: fake.clone(), ledger: mathpix::spend::Ledger::Off, ..mathpix::Options::default() });
-        let mut job = Job { formats: vec![Format::Docx], extracted_on: clock("%Y-%m-%d"), ..Default::default() };
-        let made = tauri::async_runtime::block_on(convert(&Report::none(), &dir, &mut job, &m, &["译文.mmd".to_string()], &Cancel::new()));
-        assert_eq!((made, job.convert_notes.len()), (vec!["译文.docx".to_string()], 0));
-        assert_eq!(fake.requests().iter().filter(|r| r.method == mathpix::Method::Post).count(), 2);
+        let run = |script: Vec<Result<mathpix::Response, mathpix::TransportError>>| {
+            let fake = Arc::new(mathpix::FakeTransport::scripted(script));
+            let m = Mathpix::with(mathpix::Keys::new("id", "key"), mathpix::Options { transport: fake.clone(), ledger: mathpix::spend::Ledger::Off, convert_retry_after: Duration::from_millis(1), ..mathpix::Options::default() });
+            let mut job = Job { formats: vec![Format::Docx], extracted_on: clock("%Y-%m-%d"), ..Default::default() };
+            let made = tauri::async_runtime::block_on(convert(&Report::none(), &dir, &mut job, &m, &["译文.mmd".to_string()], &Cancel::new()));
+            (made, job.convert_notes.len(), fake.requests().iter().filter(|r| r.method == mathpix::Method::Post).count())
+        };
+        let failed = br#"{"status":"completed","conversion_status":{"docx":{"status":"error"}}}"#;
+        let second_goes = run(vec![ok(br#"{"conversion_id":"c-1"}"#), ok(failed), ok(br#"{"conversion_id":"c-2"}"#), ok(br#"{"status":"completed","conversion_status":{"docx":{"status":"completed"}}}"#), ok(b"PK\x03\x04docx")]);
+        assert_eq!(second_goes, (vec!["译文.docx".to_string()], 0, 2));
+        let both_fail = run(vec![ok(br#"{"conversion_id":"c-1"}"#), ok(failed), ok(br#"{"conversion_id":"c-2"}"#), ok(failed)]);
+        assert_eq!(both_fail, (vec![], 1, 2));
     }
 
     #[test]

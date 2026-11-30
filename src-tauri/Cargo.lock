@@ -1252,8 +1252,8 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine-core"
-version = "0.4.1"
-source = "git+https://github.com/elenskye/engine-core?tag=v0.4.1#93c66aa0654e5125e77472942f641acfd2b65631"
+version = "0.5.0"
+source = "git+https://github.com/elenskye/engine-core?tag=v0.5.0#ce9d88eab4ebad6cfad2f4401a00076f38223279"
 dependencies = [
  "serde",
  "serde_json",
@@ -1266,8 +1266,8 @@ dependencies = [
 
 [[package]]
 name = "engine-pdf"
-version = "0.8.0"
-source = "git+https://github.com/elenskye/engine-pdf?tag=v0.8.0#4505188147748ad6a4ebccb71e84c2f5ee717a60"
+version = "1.0.0"
+source = "git+https://github.com/elenskye/engine-pdf?tag=v1.0.0#9f5b74882bb348cff1bdbfdb75dd4ff9eaa7af29"
 dependencies = [
  "engine-core",
  "log",
@@ -3534,7 +3534,7 @@ dependencies = [
 
 [[package]]
 name = "pomelo"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "argon2",
  "block2",
