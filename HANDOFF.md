@@ -4,11 +4,11 @@
 
 ## 现在（2026-11-30）
 
-- **1.2.1 做完**：engine-pdf 钉 `v1.0.0`（完全体，三家都接上了，之后在使用中维护；1.2 接引擎做了什么见 `docs/roadmap.md`「已完成的版本」）。引擎 v0.8.0 的用户验收清单五条都过了（Peck 的会话去勾）。1.2.0 真跑的记录在 `~/Downloads/v1.2 验收/`，1.2.1 代验的在 `~/Downloads/v1.2.1 验收/`（各有 `验收记录.md`，看完整个文件夹能删）。
+- **1.2.2 做完**：engine-pdf 钉 `v1.0.1`（1.0 完全体之后的维护版：工具结果会提示换用识别或 Mathpix，见 `docs/roadmap.md`「已完成的版本」）；这一版在 Peck 的会话里做（站主 11-30 让这边直接改）。引擎 v0.8.0 的用户验收清单五条在 1.2.1 都过了。1.2.0 真跑的记录在 `~/Downloads/v1.2 验收/`，1.2.1 代验的在 `~/Downloads/v1.2.1 验收/`（各有 `验收记录.md`，看完整个文件夹能删）。
   - PDFium 静态库：`scripts/pdfium.sh` 从 engine-pdf 的 `local/pdfium/` 用 `cp -c` 克隆到 `src-tauri/vendor/pdfium/`（不进 Git），`pnpm check` / `app:dev` / `app:build` / `app:install` 先跑它；`.cargo/config.toml` 指过去。正式版二进制 29 MB → 35 MB，PDFium 的许可证随 App 在 `Resources/THIRD_PARTY.txt`（源在 `src-tauri/licenses/`）。
   - Phase 1 的对照程序是 `youzi/pdf.rs` 末尾的 `compare`（`#[ignore]`，59 份真实和样本 PDF，旧实现 vs 引擎）。
 - **库和格式的版本**：`pomelo.db` 43、`youzi.db` 45（1.2 加了出处的 PDF 位置）、`search.db` 3、`ocr.db` 1（1.2 新加）、`janitor.db` 2、数据文件格式 43。
-- **正式版 1.2.1**（11-30 装）。rclone 1.76 用 Homebrew 装在这台 Mac 上（PikPak 要它；没装时「备份」页会说）。
+- **正式版 1.2.2**（11-30 装）。rclone 1.76 用 Homebrew 装在这台 Mac 上（PikPak 要它；没装时「备份」页会说）。
 - **视觉方案** Pomelo `1.0.2`（Atlas 的设计 Tabloid 1.1.1，1.0.x 做的照 1.0.3 画）。Design System「Pomelo 柚儿园」云端那份还是 1.0.1（1.0.2 多的 14 个小图标只在本地，你说要再发）。
 - **visual-atelier**：那边还有它自己的会话（照它的 `ROADMAP.md` 做）。这边对 Atelier 有全部权限：Pomelo 那一块和 Atelier 本体都能直接改、发版、提交，只有改别的项目的方案、给 Atelier 加新功能先问；用到前先读它的 `CLAUDE.md`（见 `CLAUDE.md`「visual-atelier」）。visual-atelier 要 Pomelo 接的改动，那边写进 `docs/atelier-sync.md`（用时再建，做完删）。
 
