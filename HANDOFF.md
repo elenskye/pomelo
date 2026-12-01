@@ -2,7 +2,9 @@
 
 每轮开发收尾时更新（规则见 `CLAUDE.md`「工作方式」）。不是日志，也不是计划：只写接手的人要知道的现状、没做完的、等站主做的、要留意的。做完的删掉，做过什么看 `docs/roadmap.md`「已完成的版本」和 Git。
 
-## 现在（2026-11-30）
+## 现在（2026-12-01）
+
+- **1.2.3 做完，正式版还是 1.2.2**：engine-pdf 改钉 `v1.0.2`（碎成一两个字一行的文字层，见 `docs/roadmap.md`「已完成的版本」）；这一轮在 engine-pdf 的会话里做（站主 12-01 让引擎修好后直接改钉三家）。引擎的 `v1.0.2` 还没推，`src-tauri/Cargo.toml` 的两行还写 `v1.0.1`，末尾加了 `[patch]` 指本机的 engine-pdf，`Cargo.lock` 跟着换。**等推**：站主推了 engine-pdf 的 tag 以后，两行改钉 `v1.0.2`、拿掉 `[patch]`、`pnpm check`，做升级测试再 `pnpm app:install` 装 1.2.3（说一声，Claude 来做）。`pnpm check` 过（Rust 711 个过、62 个默认忽略；新加 `scans::tests::fragmented_text_layers_read_whole`：引擎的碎行样本在知识库里读成原样 24 行）。
 
 - **规则更新（2026-12-01，在总仓库的会话里改的）**：`CLAUDE.md`「开工前」「引擎」加了「引擎的会话来改 Pomelo」和「统一钉最新版本」（总仓库 `docs/decisions/0017`）。代码没动；现在钉的 engine-pdf v1.0.1 是最新。
 
@@ -39,6 +41,7 @@
 
 ## 要留意
 
+- **碎行的 PDF**（1.2.3）：1.2.3 以前建进知识库的 Notion 导出 PDF，段落还是一两个字一行的碎片（文件没改，扫描时不会重读）；在那个来源的菜单里点「重新建立索引」就换成整行。以前附进对话、项目文件里的那份字是附的时候读的，没去动。
 - **柚子的 PDF 工具箱**（1.2 Phase 4，`skills/pdfkit.rs`）：插件库多了 general-pdf-toolkit；读文件、查知识库不再读 PDF（按意思搜、列文件照旧）。Mathpix 照 engine-pdf 的花钱规矩：一次超过 $0.5、或所有接 engine-pdf 的 App 最近 24 小时合计超过 $5 才出「问我」卡片。共用账本是 `~/Library/Application Support/engine-pdf/mathpix-ledger.jsonl`（Peck、Pith 接进来后也记在这里；今天真跑的 $0.065 记成「Pomelo（测试）」）；开发版的在开发数据目录的 `ledgers/engine-pdf/` 下，模拟的服务不记账。Mathpix 的 Key 和 Pub2MD 共用。检索到的知识库、资料段落正好是 PDF 的一页时，出处也存页码、点开画那一页（1.2.1 起的回答，`cite.rs` 的 `pdf_page_of`；之前的回答点开还是那段字）。
 - **Pub2MD 换成引擎**（1.2 Phase 5）：上传一拿到就存进 `.pub2md/job.json`，停止、退出后继续不会再传；1.1 留下的半截任务（只有 `pdfId`）接着等、下载。过了花钱的门槛（100 页以上、没存页数的 Word、24 小时合计过 $5）停在「等你确认」，点「上传」才传，柚子也会冒一句。另存为偶尔某个格式转不出来（Mathpix 那边），engine-pdf 自己隔 15 秒把那几种再交一次（只一次，转格式不扣费）；还不行就照旧记在工作日志里。远端的识别结果照旧不删（另存为要用它的图片链接）。
 

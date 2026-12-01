@@ -23,7 +23,7 @@ use super::pdf;
 use crate::db;
 use crate::modules::common::err;
 use crate::AppState;
-use engine_pdf::{Cancel, Content, Document, Ocr, ReadOptions};
+use engine_pdf::{Cancel, Content, Document, NoTextReason, Ocr, ReadOptions};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -89,6 +89,9 @@ fn plan(doc: &Document) -> Result<Vec<Plan>, String> {
     Ok(pages
         .into_iter()
         .map(|p| match p.content {
+            // A text layer chopped into one- or two-letter lines (Notion exports) that PDFium couldn't read whole either:
+            // recognized even in a text PDF.
+            Content::NoText { reason: NoTextReason::Fragmented, partial } => Plan::Wanted(partial),
             Content::NoText { partial, .. } if !mostly_text || partial.trim().is_empty() => Plan::Wanted(partial),
             Content::NoText { partial, .. } => Plan::Skip(partial),
             Content::Blank | Content::Failed(_) => Plan::Skip(String::new()),
@@ -506,6 +509,16 @@ pub mod tests {
         let p = plan(&Document::from_bytes(&pdf).unwrap()).unwrap();
         assert_eq!(p[3], Plan::Skip("Figure 3".into()), "{p:?}");
         assert!(matches!(p[4], Plan::Wanted(_)), "{p:?}");
+    }
+
+    #[test]
+    fn fragmented_text_layers_read_whole() {
+        // Notion exports: PDFKit chops every line into one- or two-letter pieces; engine-pdf v1.0.2 takes PDFium's whole lines
+        let pdf = engine_pdf::samples::fragmented();
+        let p = plan(&Document::from_bytes(&pdf).unwrap()).unwrap();
+        let Plan::Text(text) = &p[0] else { panic!("{p:?}") };
+        let lines: Vec<String> = text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines, engine_pdf::samples::FRAGMENTED_TEXT);
     }
 
     #[test]
