@@ -4,17 +4,14 @@
 
 ## 现在（2026-12-01）
 
-- **1.2.4 做完，正式版还是 1.2.3**（12-01，engine-word 的会话改的，`CLAUDE.md`「引擎」）：engine-pdf 改钉 `v1.0.3`，它只改钉 engine-core `v0.5.1`：`pdf_find` 的查询从半个词开头、那头带横线（「-MM」「self-」）时以前找不到，现在找得到（engine-word v0.4 收尾时发现，站主定当轮修、所有引擎和 App 改钉）。别的接口、行为不变。`pnpm check` 全过（Rust 711 个过、62 个默认忽略）。**正式版没装**：站主说三家 App 的正式版在别的会话里和小改动一起装（照「工作方式」先做升级测试）。
-
-- **1.2.3 做完，正式版是 1.2.3**（12-01 装）：engine-pdf 钉 `v1.0.2`（碎成一两个字一行的文字层，见 `docs/roadmap.md`「已完成的版本」）；这一轮在 engine-pdf 的会话里做（站主 12-01 让引擎修好后直接改钉三家）。先用 `[patch]` 指本机的引擎提交了一笔，站主推了 tag 以后换回钉 `v1.0.2`、拿掉 `[patch]`。`pnpm check` 过（Rust 711 个过、62 个默认忽略；新加 `scans::tests::fragmented_text_layers_read_whole`：引擎的碎行样本在知识库里读成原样 24 行）。升级测试（没有新 migration）：正式版 1.2.2 在临时目录建好数据、写一条标记，新包 1.2.3 打开同一个目录：两个都起得来，`pomelo.db` 43、`youzi.db` 45 和表数不变，标记还在，照常做了每日备份。装的时候退出了正在运行的正式版，没有替你重开。
-
-- **规则更新（2026-12-01，在总仓库的会话里改的）**：`CLAUDE.md`「开工前」「引擎」加了「引擎的会话来改 Pomelo」和「统一钉最新版本」（总仓库 `docs/decisions/0017`）。代码没动；现在钉的 engine-pdf v1.0.1 是最新。
-
-- **1.2.2 做完**：engine-pdf 钉 `v1.0.1`（1.0 完全体之后的维护版：工具结果会提示换用识别或 Mathpix，见 `docs/roadmap.md`「已完成的版本」）；这一版在 Peck 的会话里做（站主 11-30 让这边直接改）。引擎 v0.8.0 的用户验收清单五条在 1.2.1 都过了。1.2.0 真跑的记录在 `~/Downloads/v1.2 验收/`，1.2.1 代验的在 `~/Downloads/v1.2.1 验收/`（各有 `验收记录.md`，看完整个文件夹能删）。
-  - PDFium 静态库：`scripts/pdfium.sh` 从 engine-pdf 的 `local/pdfium/` 用 `cp -c` 克隆到 `src-tauri/vendor/pdfium/`（不进 Git），`pnpm check` / `app:dev` / `app:build` / `app:install` 先跑它；`.cargo/config.toml` 指过去。正式版二进制 29 MB → 35 MB，PDFium 的许可证随 App 在 `Resources/THIRD_PARTY.txt`（源在 `src-tauri/licenses/`）。
-  - Phase 1 的对照程序是 `youzi/pdf.rs` 末尾的 `compare`（`#[ignore]`，59 份真实和样本 PDF，旧实现 vs 引擎）。
-- **库和格式的版本**：`pomelo.db` 43、`youzi.db` 45（1.2 加了出处的 PDF 位置）、`search.db` 3、`ocr.db` 1（1.2 新加）、`janitor.db` 2、数据文件格式 43。
-- **正式版 1.2.3**（12-01 装）。rclone 1.76 用 Homebrew 装在这台 Mac 上（PikPak 要它；没装时「备份」页会说）。
+- **1.2.5 做完，正式版是 1.2.5**（12-01 装，含 1.2.4 的 engine-pdf `v1.0.3`）：模型预设和月度账单（做了什么见 `docs/roadmap.md`「已完成的版本」，规则见 `requirements.md`「柚子 · 模型」）。
+  - **你在提问里定的**：本地模型也能做预设；旧的模型清单（含 OpenRouter）清空、换成推荐的五个模型和六个预设，各处原来选的模型照推荐重设；对话的思考按钮和各处的强度下拉全去掉；限额到八成提醒、到了不发云端；推荐模型加 Sonnet 5.5；尽量 Flash Max，写作要求高的地方先用 Sonnet 写作；面板帮手分「写」「填」；中国的模型按人民币、走中国站。
+  - **我自己定的**：Sonnet 写作用在面板帮手的「写」、Seeker 的改写 Summary 和两种润色、Rater 的润色答案、年度总结；Importer、Seeker、Rater 的默认明写 Flash Max，其余跟柚子现在选的。Terra 预设最大输入 272K、Ember 180K（都在各自涨价的线以下）；Flash 快答不思考。Pub2MD 备用默认不用（Flash 不会被阿里云审核拦）。DeepSeek 高峰两倍、Anthropic 写缓存 1.25 倍、汇率 6.7 照 Peck；账单按美元，人民币的另写人民币。首页「本月账单」小票放右边一屏「求职近况」下面，「一网打尽」往下挪了一点。
+  - **Meta 接口**照 Meta 官方文档（`https://api.meta.ai/v1`，OpenAI 兼容，`reasoning_effort` 从 minimal 到 max、关不掉）接的，没用真 Key 试过；流式回答里带不带用量文档没写清，不带时这一笔按字估。
+  - **升级测试**：临时目录里照 1.2.3 的格式建好 `youzi.db` 45，放进 OpenRouter 模型、各处的 `cloud:` 选择、自己写的提示词；新包打开后升到 46、留了「升级前」备份，选择都换成预设，提示词、清单、对话都在；打开首页写今日简报时记了一笔模拟的账（¥0.000991，折 $0.000148，算得对）。`pnpm check` 全过（Rust 718 个过、62 个默认忽略），`ui-lint` 全部页面（加了两页新设置和两个弹窗）清零。
+- **PDFium**（1.2.2 起）：`scripts/pdfium.sh` 从 engine-pdf 的 `local/pdfium/` 用 `cp -c` 克隆到 `src-tauri/vendor/pdfium/`（不进 Git），`pnpm check` / `app:dev` / `app:build` / `app:install` 先跑它；许可证随 App 在 `Resources/THIRD_PARTY.txt`。1.2 的对照程序是 `youzi/pdf.rs` 末尾的 `compare`（`#[ignore]`）。1.2.0 真跑的记录在 `~/Downloads/v1.2 验收/`，1.2.1 代验的在 `~/Downloads/v1.2.1 验收/`（看完整个文件夹能删）。
+- **库和格式的版本**：`pomelo.db` 43、`youzi.db` 46（1.2.5 加了 `bill`）、`search.db` 3、`ocr.db` 1、`janitor.db` 2、数据文件格式 44。
+- **正式版 1.2.5**（12-01 装）。rclone 1.76 用 Homebrew 装在这台 Mac 上（PikPak 要它；没装时「备份」页会说）。
 - **视觉方案** Pomelo `1.0.2`（Atlas 的设计 Tabloid 1.1.1，1.0.x 做的照 1.0.3 画）。Design System「Pomelo 柚儿园」云端那份还是 1.0.1（1.0.2 多的 14 个小图标只在本地，你说要再发）。
 - **visual-atelier**：那边还有它自己的会话（照它的 `ROADMAP.md` 做）。这边对 Atelier 有全部权限：Pomelo 那一块和 Atelier 本体都能直接改、发版、提交，只有改别的项目的方案、给 Atelier 加新功能先问；用到前先读它的 `CLAUDE.md`（见 `CLAUDE.md`「visual-atelier」）。visual-atelier 要 Pomelo 接的改动，那边写进 `docs/atelier-sync.md`（用时再建，做完删）。
 
@@ -24,7 +21,11 @@
 
 ## 等你做的
 
-0. **装 1.2.4 正式版**：你说在别的会话里和小改动一起装。钉的 tag 都已推。
+0. **1.2.5 装好以后**：
+   - 「设置 → API 接口」填 Meta 的 Key（「Ember」预设要用），看一眼 Anthropic、OpenAI、DeepSeek 的 Key 还在（Sonnet / Opus 写作、Terra、Flash 要用）；打开新版时钥匙串照例弹一次授权。
+   - 「设置 → 模型预设 → 月度账单」设月度限额（默认不限）、看汇率对不对。
+   - 想用的话问 Ember、Terra 各一句，再看账单里那两行的钱数对不对（Meta 没有真 Key 试过）。
+   - 你在正式版里改过的 Pub2MD「使用说明」不会自动换：新的默认写的是预设（「恢复默认」能看到）。
 1. **用你自己的 PDF 试 1.2**：engine-pdf v0.8.0 清单的五条已在正式版 1.2.1 用编的样本代验（结果和截图见 `~/Downloads/v1.2.1 验收/验收记录.md`）。没代验的是真材料：知识库放一份自己的扫描件（开 App 20 秒后自己识别，文件夹那一行写着第几页），问一句、点出处看那一页；Pub2MD 放一份 100 页以上的会停在「等你确认」。
 2. **四个旧图标里的小点从来没显示过**（做 1.0.2 时发现：半径 0.9 以下的实心点画不出来）：「磁盘」`hard-drive` 的两个指示灯、`calendar-days`、「是什么」`circle-question-mark`、`message-circle-question`。它们是批过的，要改得开新名字重画，你定要不要改。
 3. **DevJanitor 的 SKILL**：你改过的那份里没有第 8 条「备份」，Agent 看备份时少了这一条的说明（1.1.3 又改了：只在硬盘上的都是归档、不提；不找硬盘上的重复）。想加：先复制你的，在 DevJanitor「设置 → 发给 Agent 的说明」点「恢复默认」看原文，再贴回你的、加上第 8 条。
@@ -44,6 +45,7 @@
 
 ## 要留意
 
+- **模型预设**（1.2.5）：各处只存预设（`profile:<id>`），预设删了回到柚子现在选的；对话以前记的思考开关和强度不再读。旧的 OpenRouter Key 还在钥匙串那一项里，下次存、删任何 Key 时自动去掉。账单从 1.2.5 装好那一刻起记，没有以前的；Pub2MD 联网查术语的搜索费（OpenAI、Claude、Gemini 自带的搜索）不计价。
 - **碎行的 PDF**（1.2.3）：1.2.3 以前建进知识库的 Notion 导出 PDF，段落还是一两个字一行的碎片（文件没改，扫描时不会重读）；在那个来源的菜单里点「重新建立索引」就换成整行。以前附进对话、项目文件里的那份字是附的时候读的，没去动。
 - **柚子的 PDF 工具箱**（1.2 Phase 4，`skills/pdfkit.rs`）：插件库多了 general-pdf-toolkit；读文件、查知识库不再读 PDF（按意思搜、列文件照旧）。Mathpix 照 engine-pdf 的花钱规矩：一次超过 $0.5、或所有接 engine-pdf 的 App 最近 24 小时合计超过 $5 才出「问我」卡片。共用账本是 `~/Library/Application Support/engine-pdf/mathpix-ledger.jsonl`（Peck、Pith 接进来后也记在这里；今天真跑的 $0.065 记成「Pomelo（测试）」）；开发版的在开发数据目录的 `ledgers/engine-pdf/` 下，模拟的服务不记账。Mathpix 的 Key 和 Pub2MD 共用。检索到的知识库、资料段落正好是 PDF 的一页时，出处也存页码、点开画那一页（1.2.1 起的回答，`cite.rs` 的 `pdf_page_of`；之前的回答点开还是那段字）。
 - **Pub2MD 换成引擎**（1.2 Phase 5）：上传一拿到就存进 `.pub2md/job.json`，停止、退出后继续不会再传；1.1 留下的半截任务（只有 `pdfId`）接着等、下载。过了花钱的门槛（100 页以上、没存页数的 Word、24 小时合计过 $5）停在「等你确认」，点「上传」才传，柚子也会冒一句。另存为偶尔某个格式转不出来（Mathpix 那边），engine-pdf 自己隔 15 秒把那几种再交一次（只一次，转格式不扣费）；还不行就照旧记在工作日志里。远端的识别结果照旧不删（另存为要用它的图片链接）。
@@ -62,6 +64,5 @@
 - 每装一次新版，打开时 macOS 弹一次钥匙串授权框（Key），第一次用 Touch ID 开芝麻开门前再弹一次：输登录密码、点「始终允许」（原因见 `architecture.md`「开发版和正式版」）。
 - Importer：没有月份的截图靠星期几推月份，微信转账算支出还是不计收支，都因模型而异，导入前加一条提示词清单最稳。
 - 卡片练习、面试的追问和复盘建议，参考答案偶尔会替你补资料里没有的过程，存进题库前看一眼。
-- OpenRouter 的 GLM 5.3 FlashX 思考要设「只能思考」。
 - Atlas：12 月 31 日真模型第一次写完全年，再按写出来的样子调各幕的提示词。
 - `prototype/` 里现在没有真实的导入文件（`pomelo-import.json` 等），`transfer::tests::real_` 和 `seed_scratch_db` 会报「文件不在」，要用时先放回去。
