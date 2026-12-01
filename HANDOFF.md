@@ -4,7 +4,7 @@
 
 ## 现在（2026-12-01）
 
-- **1.2.3 做完，正式版还是 1.2.2**：engine-pdf 改钉 `v1.0.2`（碎成一两个字一行的文字层，见 `docs/roadmap.md`「已完成的版本」）；这一轮在 engine-pdf 的会话里做（站主 12-01 让引擎修好后直接改钉三家）。引擎的 `v1.0.2` 还没推，`src-tauri/Cargo.toml` 的两行还写 `v1.0.1`，末尾加了 `[patch]` 指本机的 engine-pdf，`Cargo.lock` 跟着换。**等推**：站主推了 engine-pdf 的 tag 以后，两行改钉 `v1.0.2`、拿掉 `[patch]`、`pnpm check`，做升级测试再 `pnpm app:install` 装 1.2.3（说一声，Claude 来做）。`pnpm check` 过（Rust 711 个过、62 个默认忽略；新加 `scans::tests::fragmented_text_layers_read_whole`：引擎的碎行样本在知识库里读成原样 24 行）。
+- **1.2.3 做完，正式版是 1.2.3**（12-01 装）：engine-pdf 钉 `v1.0.2`（碎成一两个字一行的文字层，见 `docs/roadmap.md`「已完成的版本」）；这一轮在 engine-pdf 的会话里做（站主 12-01 让引擎修好后直接改钉三家）。先用 `[patch]` 指本机的引擎提交了一笔，站主推了 tag 以后换回钉 `v1.0.2`、拿掉 `[patch]`。`pnpm check` 过（Rust 711 个过、62 个默认忽略；新加 `scans::tests::fragmented_text_layers_read_whole`：引擎的碎行样本在知识库里读成原样 24 行）。升级测试（没有新 migration）：正式版 1.2.2 在临时目录建好数据、写一条标记，新包 1.2.3 打开同一个目录：两个都起得来，`pomelo.db` 43、`youzi.db` 45 和表数不变，标记还在，照常做了每日备份。装的时候退出了正在运行的正式版，没有替你重开。
 
 - **规则更新（2026-12-01，在总仓库的会话里改的）**：`CLAUDE.md`「开工前」「引擎」加了「引擎的会话来改 Pomelo」和「统一钉最新版本」（总仓库 `docs/decisions/0017`）。代码没动；现在钉的 engine-pdf v1.0.1 是最新。
 
@@ -12,7 +12,7 @@
   - PDFium 静态库：`scripts/pdfium.sh` 从 engine-pdf 的 `local/pdfium/` 用 `cp -c` 克隆到 `src-tauri/vendor/pdfium/`（不进 Git），`pnpm check` / `app:dev` / `app:build` / `app:install` 先跑它；`.cargo/config.toml` 指过去。正式版二进制 29 MB → 35 MB，PDFium 的许可证随 App 在 `Resources/THIRD_PARTY.txt`（源在 `src-tauri/licenses/`）。
   - Phase 1 的对照程序是 `youzi/pdf.rs` 末尾的 `compare`（`#[ignore]`，59 份真实和样本 PDF，旧实现 vs 引擎）。
 - **库和格式的版本**：`pomelo.db` 43、`youzi.db` 45（1.2 加了出处的 PDF 位置）、`search.db` 3、`ocr.db` 1（1.2 新加）、`janitor.db` 2、数据文件格式 43。
-- **正式版 1.2.2**（11-30 装）。rclone 1.76 用 Homebrew 装在这台 Mac 上（PikPak 要它；没装时「备份」页会说）。
+- **正式版 1.2.3**（12-01 装）。rclone 1.76 用 Homebrew 装在这台 Mac 上（PikPak 要它；没装时「备份」页会说）。
 - **视觉方案** Pomelo `1.0.2`（Atlas 的设计 Tabloid 1.1.1，1.0.x 做的照 1.0.3 画）。Design System「Pomelo 柚儿园」云端那份还是 1.0.1（1.0.2 多的 14 个小图标只在本地，你说要再发）。
 - **visual-atelier**：那边还有它自己的会话（照它的 `ROADMAP.md` 做）。这边对 Atelier 有全部权限：Pomelo 那一块和 Atelier 本体都能直接改、发版、提交，只有改别的项目的方案、给 Atelier 加新功能先问；用到前先读它的 `CLAUDE.md`（见 `CLAUDE.md`「visual-atelier」）。visual-atelier 要 Pomelo 接的改动，那边写进 `docs/atelier-sync.md`（用时再建，做完删）。
 

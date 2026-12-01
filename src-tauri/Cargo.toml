@@ -48,15 +48,10 @@ ferrous-opencc = "0.4"
 tauri-plugin-global-shortcut = "2"
 # PDF (v1.2): the shared engine; `pdfium` puts lost ligatures back (PDFium linked statically, scripts/pdfium.sh); `fake` is the
 # simulated Mathpix of mock mode
-engine-pdf = { git = "https://github.com/elenskye/engine-pdf", tag = "v1.0.1", features = ["pdfium", "fake"] }
+engine-pdf = { git = "https://github.com/elenskye/engine-pdf", tag = "v1.0.2", features = ["pdfium", "fake"] }
 
 [dev-dependencies]
-engine-pdf = { git = "https://github.com/elenskye/engine-pdf", tag = "v1.0.1", features = ["pdfium", "samples"] }
-
-# 1.2.3: engine-pdf v1.0.2 (text layers chopped into one- or two-letter lines) isn't pushed yet, so the local repo stands in.
-# Once it is: both lines above to tag v1.0.2, drop this, then install the release build.
-[patch."https://github.com/elenskye/engine-pdf"]
-engine-pdf = { path = "../../personal-engine-studio/engine-pdf" }
+engine-pdf = { git = "https://github.com/elenskye/engine-pdf", tag = "v1.0.2", features = ["pdfium", "samples"] }
 
 [profile.release]
 codegen-units = 1
