@@ -1128,7 +1128,7 @@ async fn stream_round(app: &AppHandle, shared: &Shared, target: &Target, message
             }
             Event::ToolCalls(c) => r.calls = c,
             Event::ReasoningDetails(d) => r.details = d,
-            Event::Usage { prompt, completion } => b.usage = Some((prompt, completion)),
+            Event::Usage { prompt, completion, .. } => b.usage = Some((prompt, completion)),
             Event::Finished(_) => {}
             Event::Queued(on) => {
                 shared.queued.store(on, Ordering::SeqCst);
@@ -1709,6 +1709,9 @@ async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_json::Value], 
 }
 
 async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request: Request) {
+    // 思考 and 思考强度 are the profile's (v1.2.5), whatever the conversation kept
+    request.thinking = route.level.thinking();
+    request.effort = route.level.effort();
     let window = context::window(&route).await;
     {
         let mut b = shared.buf.lock().unwrap_or_else(|e| e.into_inner());
@@ -2487,7 +2490,7 @@ pub(crate) mod tests {
             }
         }
         fn new(pomelo: Connection, access: data::Access) -> Self {
-            TestHost { pomelo, access, requests: vec![], recorded: Default::default(), content: String::new(), greedy: false, with_ask: false, rounds: Default::default(), script: vec![], images: vec![], kb_image: None, reject_tools: false, target: Target::Mock { thinking: false }, reasoning: String::new(), sources: Sources::default(), proposals: vec![], question: String::new(), asked: vec![], youzi: None, materials: vec![], word_files: vec![], text_files: vec![], excel_files: vec![], run_id: 0, files_dir: None, looked: 0 }
+            TestHost { pomelo, access, requests: vec![], recorded: Default::default(), content: String::new(), greedy: false, with_ask: false, rounds: Default::default(), script: vec![], images: vec![], kb_image: None, reject_tools: false, target: Target::Mock { thinking: false, bill: None }, reasoning: String::new(), sources: Sources::default(), proposals: vec![], question: String::new(), asked: vec![], youzi: None, materials: vec![], word_files: vec![], text_files: vec![], excel_files: vec![], run_id: 0, files_dir: None, looked: 0 }
         }
     }
 
@@ -3092,7 +3095,7 @@ pub(crate) mod tests {
     }
 
     /// A real cloud model for the opt-in tests: POMELO_CLOUD_KEY_FILE=<a file holding the key>
-    /// [POMELO_CLOUD_SERVICE=deepseek|openrouter|openai|anthropic|google|aliyun] [POMELO_CLOUD_MODEL=<api model>]
+    /// [POMELO_CLOUD_SERVICE=deepseek|meta|openai|anthropic|google|aliyun] [POMELO_CLOUD_MODEL=<api model>]
     /// [POMELO_CLOUD_WINDOW=<context>] [POMELO_CLOUD_MAX_OUT=<max output>]. Never the keychain.
     pub(crate) fn cloud_target() -> Option<(Target, i64)> {
         let f = std::env::var("POMELO_CLOUD_KEY_FILE").ok()?;
@@ -3105,7 +3108,7 @@ pub(crate) mod tests {
         }
         m.default_effort = std::env::var("POMELO_CLOUD_DEFAULT_EFFORT").ok();
         let service = match std::env::var("POMELO_CLOUD_SERVICE").as_deref() {
-            Ok("openrouter") => Some(Service::OpenRouter),
+            Ok("meta") => Some(Service::Meta),
             Ok("openai") => Some(Service::OpenAi),
             Ok("anthropic") => Some(Service::Anthropic),
             Ok("google") => Some(Service::Google),
@@ -3125,7 +3128,7 @@ pub(crate) mod tests {
         if let Some(n) = std::env::var("POMELO_CLOUD_MAX_OUT").ok().and_then(|w| w.parse().ok()) {
             m.max_output_tokens = n;
         }
-        // a model that can't stop thinking (GLM-5.3 on OpenRouter) or can't think
+        // a model that can't stop thinking (Muse) or can't think
         match std::env::var("POMELO_CLOUD_THINK").as_deref() {
             Ok("always") => m.thinking = crate::youzi::cloud::Think::Always,
             Ok("never") => m.thinking = crate::youzi::cloud::Think::Never,
@@ -3437,7 +3440,7 @@ pub(crate) mod tests {
             let model = std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into());
             (Target::Local { model }, tauri::async_runtime::block_on(provider::local_window()).unwrap_or(16384))
         } else if std::env::var("POMELO_TB_MOCK").as_deref() == Ok("1") {
-            (Target::Mock { thinking: false }, context::MOCK_WINDOW)
+            (Target::Mock { thinking: false, bill: None }, context::MOCK_WINDOW)
         } else {
             return;
         };

@@ -2,18 +2,16 @@
 // list and searches); 新对话 throws it away, 「在 Pomelo 里继续对话」 lists it and opens it on the 柚子 page.
 // The 柚子 page's model (switched here too) and memories; 思考 as a new conversation's. Records a reply
 // links open in the main window. Loaded only when the tab is (it brings 柚子's Markdown).
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useRef, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Send, Square, SquarePen } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button, IconButton, TextArea } from "@/shared/ui";
-import { youziApi, useYouziStatus, type ChatMessage } from "@/modules/youzi/api";
-import { toolClass } from "@/modules/youzi/Composer";
+import { onLocal, youziApi, useYouziStatus, type ChatMessage } from "@/modules/youzi/api";
 import { openFile } from "@/modules/youzi/Files";
 import { IssueNotice, ModelMenu } from "@/modules/youzi/ModelMenu";
-import { ThinkingButton } from "@/modules/youzi/Thinking";
 import { Transcript, type TranscriptHandle } from "@/modules/youzi/Transcript";
 import { PrepNotices, activeIn, messagesKey, useLiveReply, usePrepare } from "@/modules/youzi/useChat";
 import { captureApi } from "./api";
@@ -57,16 +55,12 @@ function Chat(props: Props) {
   const status = useYouziStatus().data;
   const chat = useQuery({ queryKey: CHAT_KEY, queryFn: captureApi.chat });
   const current = chat.data?.id ?? null;
-  const [draftThinking, setDraftThinking] = useState(true);
-  const thinking = chat.data ? chat.data.thinking : draftThinking;
-  const [draftEffort, setDraftEffort] = useState<string | null>(null);
-  const effort = chat.data ? (chat.data.effort ?? null) : draftEffort;
   const transcript = useRef<TranscriptHandle>(null);
   const { live, busyHere, run, shownWith, followUp } = useLiveReply({
     current,
     status,
     // the window's conversation now (set at once: the reply being written follows it)
-    onSent: (id) => qc.setQueryData(CHAT_KEY, { id, thinking, effort }),
+    onSent: (id) => qc.setQueryData(CHAT_KEY, { id }),
     onStart: () => transcript.current?.toBottom(),
   });
   const activeHere = activeIn(status, current);
@@ -80,7 +74,7 @@ function Chat(props: Props) {
   const prep = usePrepare({ current, draftProject: null, draftOff: false, projectId: null, knowledge: null, knowledgeOn: false });
   const busy = busyHere || prep.preparing != null;
   const talking = shown.length > 0;
-  const issue = status && status.selection === "local" ? status.local.issue : null;
+  const issue = onLocal(status) ? status!.local.issue : null;
 
   // the window is taller while there's a conversation (and back when the tab goes)
   useEffect(() => void captureApi.fit(talking).catch(() => {}), [talking]);
@@ -94,7 +88,7 @@ function Chat(props: Props) {
     if ("error" in got) return prep.failCard(got, () => void send());
     props.onText("");
     const extras = { attachments: [], files: [], passages: got.passages, memories: got.memories };
-    const sent = await run("send", text, (on) => youziApi.send(current, null, null, false, current == null ? thinking : null, current == null ? effort : null, text, extras, null, [], null, on, true));
+    const sent = await run("send", text, (on) => youziApi.send(current, null, null, false, null, null, text, extras, null, [], null, on, true));
     if (!sent) props.onText(text);
   };
   const versionRun = async (m: ChatMessage, text: string | null) => {
@@ -113,20 +107,7 @@ function Chat(props: Props) {
       () => qc.invalidateQueries({ queryKey: messagesKey(current) }),
       (e) => toast(errorText(e), "error"),
     );
-  const toggleThinking = () => {
-    if (!chat.data) return setDraftThinking(!thinking);
-    void captureApi.chatThinking(!thinking).then(
-      () => qc.invalidateQueries({ queryKey: CHAT_KEY }),
-      (e) => toast(errorText(e), "error"),
-    );
-  };
-  const pickEffort = (next: string | null) => {
-    if (!chat.data) return setDraftEffort(next);
-    void captureApi.chatEffort(next).then(
-      () => qc.invalidateQueries({ queryKey: CHAT_KEY }),
-      (e) => toast(errorText(e), "error"),
-    );
-  };
+
   const clear = () =>
     void captureApi.chatClear().then(
       () => qc.setQueryData(CHAT_KEY, null),
@@ -187,7 +168,6 @@ function Chat(props: Props) {
             <SquarePen size={15} />
           </IconButton>
         )}
-        <ThinkingButton on={thinking} effort={effort} onToggle={toggleThinking} onEffort={pickEffort} className={toolClass} />
         <span className="flex-1" />
         {talking && current != null && (
           <Button variant="ghost" onClick={keep}>

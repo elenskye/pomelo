@@ -10,7 +10,8 @@ export type BatchSummary = { id: number; name: string; title: string | null; sor
 export type ImportBatch = { summary: BatchSummary; rows: ImportRow[] };
 /** Importer (youzi/assistants/importer.rs): the 提示词清单 and the model. */
 export type ImporterPoint = { text: string; on: boolean };
-export type ImporterSettings = { model: string | null; level: string; points: ImporterPoint[] };
+/** `model`: a cloud 模型预设 (profile:<id>), the one used last. */
+export type ImporterSettings = { model: string | null; points: ImporterPoint[] };
 export type ImporterSummary = { tidied: number; linked: number; review: number; errors: string[] };
 export const importerApi = {
   settings: () => invoke<ImporterSettings>("youzi_importer"),

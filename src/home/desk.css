@@ -61,6 +61,13 @@
 .dk-receipt .rtape { position: absolute; left: 92px; top: -12px; width: 80px; height: 24px; z-index: 3; }
 .dk-receipt .rflip { position: absolute; right: 10px; top: 10px; z-index: 3; display: flex; color: var(--color-pen); }
 
+/* 本月账单：柚子的小票 */
+.dk-bill { position: relative; }
+.dk-bill .pm-receipt { filter: drop-shadow(0 6px 10px var(--color-shadow)); }
+.dk-bill .pm-receipt .soft { font-size: 13px; color: var(--color-ink-soft); }
+.dk-bill .pm-receipt-head { margin-bottom: 6px; }
+.dk-bill .rtape { position: absolute; left: 70px; top: -12px; width: 80px; height: 24px; z-index: 3; }
+
 /* 念念不忘一条 */
 .dk-sticky { padding: 20px 20px 16px; }
 .dk-sticky .txt { font-size: 17px; max-height: calc(1.625em * 7); margin-right: -12px; padding-right: 12px; overflow-x: hidden; overflow-y: auto; text-align: left; cursor: pointer; outline: none; }

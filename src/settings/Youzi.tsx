@@ -1,35 +1,13 @@
 // 设置 → 柚子: model services (status, switch, stop), the embedding and rerank services, 使用记忆, 发给云端 (which modules'
-// data a cloud model may get when 柚子 looks things up), cloud API keys (keychain
-// only: shown as 已保存, never read back) and the cloud model list (a summary; 编辑 opens the list: drag to
-// reorder, edit, delete, add). Rules live in Rust (src-tauri/src/youzi).
-import { useEffect, useRef, useState, type FormEvent } from "react";
+// data a cloud model may get when 柚子 looks things up) and the helpers' two 模型预设. Keys are 设置 → API 接口 (Api.tsx), the
+// models and profiles 设置 → 模型预设 (Profiles.tsx). Rules live in Rust (src-tauri/src/youzi).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, GripVertical, Pencil, Plus, Trash2, X } from "@/shared/icons";
-import { Dropdown, type DropdownOption } from "@/shared/Dropdown";
-import { errorText, useConfirm, useToast } from "@/shared/feedback";
-import { Modal } from "@/shared/Modal";
-import { Button, Field, IconButton, Segmented, Switch, TextInput } from "@/shared/ui";
-import { showDialog } from "@/shared/dialog";
-import {
-  MEMORY_ENABLED_KEY,
-  SERVICE_NAMES,
-  youziApi,
-  useYouziStatus,
-  useRefreshStatus,
-  type CloudData,
-  type CloudModel,
-  type Level,
-  type YouziStatus,
-  type Service,
-  type ServiceKind,
-  type ServiceStatus,
-  type Think,
-} from "@/modules/youzi/api";
-import { THINK_LABELS, levelFor, levelsOf, thinkOf } from "@/modules/youzi/Thinking";
-import { IssueNotice, ModelMenu, StatusDot, modelOptions } from "@/modules/youzi/ModelMenu";
+import { Dropdown } from "@/shared/Dropdown";
+import { errorText, useToast } from "@/shared/feedback";
+import { Button, Switch } from "@/shared/ui";
+import { MEMORY_ENABLED_KEY, youziApi, useYouziStatus, useRefreshStatus, type CloudData, type Helpers, type ServiceKind, type ServiceStatus, type YouziStatus } from "@/modules/youzi/api";
+import { IssueNotice, ProfilePicker, StatusDot } from "@/modules/youzi/ModelMenu";
 import { searchApi } from "@/shared/searchApi";
-import { isStringArray, useSetting } from "@/shared/settings";
-import { useSortable } from "@/shared/sortable";
 import { Path, Row, Section } from "./layout";
 import { StorageRow } from "./YouziStorage";
 import { useTabs } from "@/app/tabs";
@@ -83,250 +61,24 @@ function ServiceRow(props: { kind: ServiceKind; status: ServiceStatus }) {
     </>
   );
 }
-const KEY_HELP = "Key 只存在这台 Mac 的钥匙串里，不进数据库、备份和导出，保存后也不会再显示出来。";
-
-function KeyRow(props: { service: Service; saved: boolean }) {
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState("");
+/** Starts (or switches to, or stops) a local model; which 模型预设 uses it is 设置 → 模型预设's. */
+function LocalMenu(props: { status: YouziStatus }) {
   const toast = useToast();
   const refresh = useRefreshStatus();
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      await youziApi.keySave(props.service, value);
-      setValue("");
-      setEditing(false);
-      void refresh();
-      toast(`已保存 ${SERVICE_NAMES[props.service]} 的 Key`);
-    } catch (err) {
-      toast(errorText(err), "error");
-    }
-  };
-  const remove = () => void youziApi.keyRemove(props.service).then(refresh, (e) => toast(errorText(e), "error"));
-  const label = SERVICE_NAMES[props.service];
-  if (editing || !props.saved)
-    return (
-      <Row label={label} help={KEY_HELP}>
-        <form onSubmit={save} className="flex items-center gap-2">
-          <TextInput type="password" autoComplete="off" aria-label={`${label} API Key`} placeholder="API Key" value={value} onChange={(e) => setValue(e.target.value)} className="max-w-72 font-mono" />
-          <Button type="submit" variant="primary" disabled={!value.trim()}>
-            保存
-          </Button>
-          {editing && <Button onClick={() => (setEditing(false), setValue(""))}>取消</Button>}
-        </form>
-      </Row>
-    );
+  const s = props.status;
+  const busy = s.local.working || s.active.some((a) => a.model.startsWith("local:"));
+  const fail = (e: unknown) => toast(errorText(e), "error");
+  if (!s.local.models.length) return null;
   return (
-    <Row
-      label={label}
-      help={KEY_HELP}
-      actions={
-        <>
-          <Button onClick={() => setEditing(true)}>更新</Button>
-          <Button variant="ghost-danger" onClick={remove}>
-            移除
-          </Button>
-        </>
-      }
-    >
-      Key 已保存
-    </Row>
-  );
-}
-
-const EMPTY: CloudModel = { id: "", name: "", apiModel: "", service: "deepSeek", contextWindow: 131072, maxOutputTokens: 8192, thinking: "switch", efforts: [], defaultEffort: null };
-
-function CloudModelDialog(props: { model: CloudModel; onClose: () => void; onSaved?: (m: CloudModel) => void }) {
-  const [m, setM] = useState(props.model);
-  const [error, setError] = useState<string | null>(null);
-  const [leveled, setLeveled] = useState(props.model.efforts.length > 0);
-  const [levels, setLevels] = useState(props.model.efforts.join(", "));
-  const refresh = useRefreshStatus();
-  const num = (v: string) => Number(v.replace(/[^\d]/g, "")) || 0;
-  const words = leveled ? levels.split(/[\s,，、/]+/).filter(Boolean) : [];
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      const saved = await youziApi.cloudModelSave({ ...m, efforts: words, defaultEffort: m.defaultEffort && words.includes(m.defaultEffort) ? m.defaultEffort : null });
-      void refresh();
-      props.onSaved?.(saved);
-      props.onClose();
-    } catch (err) {
-      setError(errorText(err));
-    }
-  };
-  return (
-    <Modal title={props.model.id ? "编辑云端模型" : "新增云端模型"} onClose={props.onClose} onSubmit={submit} error={error} submitLabel="保存">
-      <Field label="名称">
-        <TextInput autoFocus value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} />
-      </Field>
-      <Field label="服务">
-        <Dropdown<Service>
-          ariaLabel="服务"
-          value={m.service}
-          options={(Object.keys(SERVICE_NAMES) as Service[]).map((s) => ({ value: s, label: SERVICE_NAMES[s] }))}
-          onChange={(service) => setM({ ...m, service })}
-        />
-      </Field>
-      <Field label="接口模型名">
-        <TextInput className="font-mono" value={m.apiModel} onChange={(e) => setM({ ...m, apiModel: e.target.value })} />
-      </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="上下文（令牌）">
-          <TextInput inputMode="numeric" value={String(m.contextWindow)} onChange={(e) => setM({ ...m, contextWindow: num(e.target.value) })} />
-        </Field>
-        <Field label="回复上限（令牌）">
-          <TextInput inputMode="numeric" value={String(m.maxOutputTokens)} onChange={(e) => setM({ ...m, maxOutputTokens: num(e.target.value) })} />
-        </Field>
-      </div>
-      <Field label="思考">
-        <div>
-          <Segmented<Think>
-            ariaLabel="思考"
-            value={m.thinking}
-            options={(["never", "switch", "always"] as Think[]).map((t) => ({ value: t, label: THINK_LABELS[t] }))}
-            onChange={(thinking) => setM({ ...m, thinking })}
-          />
-        </div>
-      </Field>
-      {m.thinking !== "never" && (
-        <Field label="思考强度">
-          <div className="space-y-2">
-            <label className="flex items-center gap-2 text-sm">
-              <Switch label="支持思考强度" checked={leveled} onChange={setLeveled} /> 支持
-            </label>
-            {leveled && (
-              <div className="flex items-center gap-2">
-                <TextInput aria-label="强度选项" className="min-w-0 flex-1 font-mono" placeholder="low, high, max" value={levels} onChange={(e) => setLevels(e.target.value)} />
-                <Dropdown<string | null> ariaLabel="默认强度" value={m.defaultEffort && words.includes(m.defaultEffort) ? m.defaultEffort : null} options={[{ value: null, label: "默认：不固定" }, ...words.map((w) => ({ value: w as string | null, label: `默认：${w}` }))]} onChange={(defaultEffort) => setM({ ...m, defaultEffort })} />
-              </div>
-            )}
-          </div>
-        </Field>
-      )}
-    </Modal>
-  );
-}
-
-function CloudModels(props: { status: YouziStatus }) {
-  const [open, setOpen] = useState(false);
-  const list = props.status.cloud;
-  return (
-    <>
-      <Row
-        label="云端模型"
-        actions={
-          <Button onClick={() => setOpen(true)}>
-            <Pencil size={14} /> 编辑
-          </Button>
-        }
-      >
-        {list.length === 0 ? <span className="text-muted-foreground">还没有</span> : <span className="block truncate">{byService(list).map(([sv, ms]) => `${SERVICE_NAMES[sv]} ${ms.length}`).join(" · ")}</span>}
-      </Row>
-      {open && <CloudModelsDialog models={list} onClose={() => setOpen(false)} />}
-    </>
-  );
-}
-
-const k = (n: number) => (n % 1024 === 0 ? `${n / 1024}K` : n.toLocaleString());
-
-/** The models by provider, in the order the list first names each. */
-function byService(models: CloudModel[]): [Service, CloudModel[]][] {
-  return [...new Set(models.map((m) => m.service))].map((sv) => [sv, models.filter((m) => m.service === sv)]);
-}
-
-/** The cloud model list by provider (each folds; the open ones are remembered): drag a row to reorder within its provider (the model menu follows), edit, delete, add. */
-function CloudModelsDialog(props: { models: CloudModel[]; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const [editing, setEditing] = useState<CloudModel | null>(null);
-  const [confirm, confirmDialog] = useConfirm();
-  const toast = useToast();
-  const refresh = useRefreshStatus();
-  const [shown, setShown] = useSetting<string[]>("youzi.cloudGroups", [], isStringArray);
-  const toggle = (sv: Service, open: boolean) => setShown(open ? [...shown.filter((x) => x !== sv), sv] : shown.filter((x) => x !== sv));
-  // a provider's new order, its models keeping the places they had in the whole list
-  const reorder = (group: CloudModel[], order: number[]) => {
-    const next = order.map((i) => group[i]);
-    const ids = props.models.map((m) => (m.service === group[0].service ? next.shift()!.id : m.id));
-    void youziApi.cloudModelsReorder(ids).then(refresh, (e) => toast(errorText(e), "error"));
-  };
-  useEffect(() => {
-    showDialog(ref.current);
-  }, []);
-  const remove = async (m: CloudModel) => {
-    if (!(await confirm({ title: `删除「${m.name}」？`, confirmLabel: "删除", danger: true }))) return;
-    youziApi.cloudModelDelete(m.id).then(refresh, (e) => toast(errorText(e), "error"));
-  };
-  return (
-    <dialog
-      ref={ref}
-      aria-label="云端模型"
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!editing) props.onClose();
-      }}
-      className="m-auto flex max-h-[70vh] w-[640px] max-w-[92vw] flex-col overflow-hidden rounded-card border bg-popover p-0 text-foreground shadow-xl backdrop:bg-black/30"
-    >
-      <div className="flex items-center gap-4 border-b px-5 py-3">
-        <p className="text-base font-bold">云端模型</p>
-        <div className="flex-1" />
-        <IconButton label="关闭" onClick={props.onClose}>
-          <X size={16} />
-        </IconButton>
-      </div>
-      {/* sized by its rows (the dialog has only a max height), scrolling past it */}
-      <div className="-m-1 min-h-0 flex-auto overflow-y-auto p-1 px-3 py-2">
-        {props.models.length === 0 && <p className="px-2 py-6 text-center text-sm text-muted-foreground">还没有</p>}
-        {byService(props.models).map(([sv, ms]) => (
-          <CloudGroup key={sv} service={sv} models={ms} open={shown.includes(sv)} onToggle={(open) => toggle(sv, open)} onReorder={(order) => reorder(ms, order)} onEdit={setEditing} onRemove={(m) => void remove(m)} />
-        ))}
-      </div>
-      <div className="border-t p-2">
-        <button type="button" onClick={() => setEditing(EMPTY)} className="flex items-center gap-1.5 rounded-control px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
-          <Plus size={14} /> 新增
-        </button>
-      </div>
-      {editing && <CloudModelDialog model={editing} onClose={() => setEditing(null)} onSaved={(m) => toggle(m.service, true)} />}
-      {confirmDialog}
-    </dialog>
-  );
-}
-
-/** One provider's models: its heading folds them; a row drags within the provider. */
-function CloudGroup(props: { service: Service; models: CloudModel[]; open: boolean; onToggle: (open: boolean) => void; onReorder: (order: number[]) => void; onEdit: (m: CloudModel) => void; onRemove: (m: CloudModel) => void }) {
-  const sort = useSortable(props.onReorder);
-  return (
-    <div>
-      <button type="button" aria-expanded={props.open} onClick={() => props.onToggle(!props.open)} className="flex w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted/70">
-        {props.open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        <span className="text-foreground">{SERVICE_NAMES[props.service]}</span>
-        <span className="text-xs">{props.models.length}</span>
-      </button>
-      {props.open && (
-        <div ref={sort.listRef} className="pl-4">
-          {props.models.map((m, i) => (
-            <div key={m.id} {...sort.item(i)} className="rounded-control bg-popover">
-              <div {...sort.handle(i)} className="group flex items-center gap-3 rounded-control px-2 py-2 text-sm hover:bg-muted/70">
-                <GripVertical size={14} className="shrink-0 cursor-grab text-muted-foreground/60" />
-                <span className="shrink-0">{m.name}</span>
-                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                  <span className="font-mono">{m.apiModel}</span> · 上下文 {k(m.contextWindow)} · 回复 {k(m.maxOutputTokens)} · {THINK_LABELS[m.thinking]}
-                  {m.efforts.length > 0 && ` · ${m.efforts.join(" / ")}${m.defaultEffort ? `（默认 ${m.defaultEffort}）` : ""}`}
-                </span>
-                <span className="flex opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
-                  <IconButton label="编辑" onClick={() => props.onEdit(m)}>
-                    <Pencil size={14} />
-                  </IconButton>
-                  <IconButton label="删除" danger onClick={() => props.onRemove(m)}>
-                    <Trash2 size={14} />
-                  </IconButton>
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    <Dropdown<string>
+      ariaLabel="本地模型"
+      align="end"
+      value={s.local.active?.key ?? ""}
+      placeholder="启动一个"
+      options={s.local.models.map((m) => ({ value: m.key, label: m.name }))}
+      actions={s.local.active && !busy ? [{ label: "停止本地模型", onSelect: () => void youziApi.stopModel().then(refresh, fail) }] : []}
+      onChange={(key) => void youziApi.select(`local:${key}`).then(refresh, fail)}
+    />
   );
 }
 
@@ -393,45 +145,26 @@ function SearchIndexRow() {
   );
 }
 
-const ASSIST_MODEL = ["youzi", "assistModel"];
-const ASSIST_LEVEL = ["youzi", "assistLevel"];
+const ASSIST_MODELS = ["youzi", "assistModels"];
 
-/** 面板帮手 (润色, 一句话填好, 贴 JD…): its model; whether it thinks and how hard follow what that model can do. */
-function AssistRow(props: { status: YouziStatus }) {
+/** 面板帮手: two 模型预设, 写 (润色, 见字如面's 润色 and 续写, 呦呦漫游's English) and 填 (the rest). */
+function AssistRow() {
   const qc = useQueryClient();
   const toast = useToast();
-  const { status } = props;
-  const model = useQuery({ queryKey: ASSIST_MODEL, queryFn: youziApi.assistModel }).data;
-  const stored = useQuery({ queryKey: ASSIST_LEVEL, queryFn: youziApi.assistLevel }).data;
-  if (model === undefined || stored == null) return null;
-  const setModel = (m: string | null) => void youziApi.assistModelSet(m).then((v) => qc.setQueryData(ASSIST_MODEL, v), (e) => toast(errorText(e), "error"));
-  const setLevel = (l: Level) => void youziApi.assistLevelSet(l).then((v) => qc.setQueryData(ASSIST_LEVEL, v), (e) => toast(errorText(e), "error"));
-  const code = model ?? status.selection;
-  const level = levelFor(status, code, stored);
-  const thinking = level !== "off";
-  const { efforts, fixed } = levelsOf(status, code);
-  const options: DropdownOption<string | null>[] = [{ value: null, label: "柚子现在选的" }, ...modelOptions(status)];
-  if (model && !options.some((o) => o.value === model)) options.push({ value: model, label: "（已经不在了）", group: "" });
+  const helpers = useQuery({ queryKey: ASSIST_MODELS, queryFn: youziApi.assistModels }).data;
+  if (!helpers) return null;
+  const set = (helper: keyof Helpers, model: string | null) => void youziApi.assistModelSet(helper, model).then((v) => qc.setQueryData(ASSIST_MODELS, v), (e) => toast(errorText(e), "error"));
   const label = "text-xs text-muted-foreground";
   return (
-    <Row label="面板帮手" help="润色、一句话填好、贴 JD、拆子任务、补全书影信息、打包清单都用这里的模型和思考。是否思考和思考强度跟着选的模型变。">
+    <Row label="面板帮手" help="「写」：润色、见字如面的润色和续写、呦呦漫游的英文标题和摘要；「填」：一句话填好、贴 JD、拆子任务、补全书影信息、打包清单。思不思考、多用力跟着预设。">
       <div className="flex flex-wrap items-center gap-x-8 gap-y-2.5">
         <div className="flex items-center gap-3">
-          <span className={label}>模型选择</span>
-          <Dropdown<string | null> ariaLabel="面板帮手的模型" foldKey="models" value={model} options={options} onChange={setModel} />
+          <span className={label}>写</span>
+          <ProfilePicker label="面板帮手 · 写" follow="柚子现在选的" value={helpers.write} onChange={(m) => set("write", m)} />
         </div>
         <div className="flex items-center gap-3">
-          <span className={label}>是否思考</span>
-          <Switch label="面板帮手是否思考" checked={thinking} disabled={thinkOf(status, code) !== "switch"} onChange={(on) => setLevel(on ? "on" : "off")} />
-          {thinkOf(status, code) !== "switch" && <span className={label}>这个模型{THINK_LABELS[thinkOf(status, code)]}</span>}
-        </div>
-        <div className="flex items-center gap-3">
-          <span className={label}>思考强度</span>
-          {thinking && efforts.length > 0 ? (
-            <Dropdown<Level> ariaLabel="面板帮手的思考强度" value={level} options={[{ value: "on", label: `默认${fixed ? `（${fixed}）` : ""}` }, ...efforts.map((e) => ({ value: e, label: e }))]} onChange={setLevel} />
-          ) : (
-            <span className={label}>{thinking ? "这个模型没有强度" : "不思考"}</span>
-          )}
+          <span className={label}>填</span>
+          <ProfilePicker label="面板帮手 · 填" follow="柚子现在选的" value={helpers.fill} onChange={(m) => set("fill", m)} />
         </div>
       </div>
     </Row>
@@ -454,7 +187,7 @@ export function YouziSection() {
           <span className="text-muted-foreground">模拟</span>
         </Row>
       )}
-      <Row label="本地模型" actions={status.error ? undefined : <ModelMenu status={{ ...status, selection: "local", cloud: [] }} />}>
+      <Row label="本地模型" actions={status.error ? undefined : <LocalMenu status={status} />}>
         <span className="flex items-center gap-2">
           <StatusDot dot={local.presentation.dot} />
           {local.presentation.title}
@@ -472,10 +205,6 @@ export function YouziSection() {
     </Section>
     <Section title="云端模型" help={CLOUD_HELP}>
       <CloudDataRow />
-      {status.keys.map((k) => (
-        <KeyRow key={k.service} service={k.service} saved={k.saved} />
-      ))}
-      <CloudModels status={status} />
     </Section>
     <Section title="记忆和帮手">
       {memoryOn.data != null && (
@@ -498,7 +227,7 @@ export function YouziSection() {
           <span className="text-muted-foreground">{memoryOn.data ? "开" : "关"}</span>
         </Row>
       )}
-      <AssistRow status={status} />
+      <AssistRow />
     </Section>
     <Section title="柚子的数据">
       {info && (

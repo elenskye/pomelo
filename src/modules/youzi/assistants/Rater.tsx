@@ -18,6 +18,7 @@ import { Modal } from "@/shared/Modal";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button, EmptyState, Field, IconButton, SearchInput, Segmented, TextArea, TextInput } from "@/shared/ui";
 import { ModelRow } from "./ModelRow";
+import { useYouziStatus } from "../api";
 import { RaterCards } from "./RaterCards";
 import { RaterInterview } from "./RaterInterview";
 import { Chip, PickRow, SelectBar, SelectButton, SortGroup, picked, useSelect } from "./select";
@@ -25,7 +26,7 @@ import { SeekerRules, type SeekerWrite } from "./SeekerLibrary";
 import { SeekerDiff } from "./SeekerParts";
 import { flushSeekerDraft } from "./seekerDraft";
 import { SEEKER_KEY, seekerApi, type SeekerRecord, type SeekerWorkspace } from "./seekerApi";
-import { RATER_CATEGORIES, RATER_FEATURES, RATER_KEY, RATER_LIMIT, RATER_MODES, RATER_OPTIONS_KEY, RATER_POLISH, RATER_PRACTICE_KEY, RATER_UNSURE, RATER_USES, raterApi, raterChoice, type RaterAsk, type RaterBank, type RaterCan, type RaterChoice, type RaterFeature, type RaterOptions, type RaterProposal, type RaterQuestion } from "./raterApi";
+import { RATER_CATEGORIES, RATER_FEATURES, RATER_KEY, RATER_LIMIT, RATER_MODES, RATER_OPTIONS_KEY, RATER_POLISH, RATER_PRACTICE_KEY, RATER_UNSURE, RATER_USES, raterApi, type RaterAsk, type RaterBank, type RaterCan, type RaterChoice, type RaterFeature, type RaterOptions, type RaterProposal, type RaterQuestion } from "./raterApi";
 
 type Tab = "bank" | "cards" | "interview" | "rules" | "settings";
 const ALL = "全部";
@@ -56,7 +57,8 @@ export function RaterPage() {
     qc.setQueryData(SEEKER_KEY, await action());
   });
   const { options, set } = useRaterOptions();
-  const can: RaterCan = (f) => raterChoice(options, f).model != null;
+  const profiles = useYouziStatus().data?.profiles.length ?? 0;
+  const can: RaterCan = () => profiles > 0;
   const failed = bank.isError ? bank.error : seeker.isError ? seeker.error : null;
   if (failed) return <EmptyState title="Rater 暂时打不开" hint={errorText(failed)} action={<Button onClick={() => { void bank.refetch(); void seeker.refetch(); }}>重试</Button>} />;
   if (!bank.data || !seeker.data) return <EmptyState title="正在读取 Rater…" />;
@@ -82,13 +84,13 @@ function useRaterOptions() {
   const toast = useToast();
   const options = useQuery({ queryKey: RATER_OPTIONS_KEY, queryFn: raterApi.options });
   const set = (next: RaterOptions) => void raterApi.setOptions(next).then((o) => qc.setQueryData(RATER_OPTIONS_KEY, o), (e) => toast(errorText(e), "error"));
-  return { options: options.data ?? { model: null, thinking: false, effort: null, features: {} }, set };
+  return { options: options.data ?? { model: null, features: {} }, set };
 }
 
 /** The settings page's sections: the default, then each function by where it is. */
 const SETTING_GROUPS: [string, RaterFeature[]][] = [["题库", ["suggest", "polish"]], ["卡片练习", ["pick", "follow", "comment"]], ["面试", ["prep"]], ["复盘", ["record", "summary"]]];
 
-/** 设置: the default model and 思考; each function follows it (跟默认) or has its own. */
+/** 设置: the default 模型预设; each function follows it (跟默认) or has its own. */
 function RaterSettings(props: { options: RaterOptions; set: (o: RaterOptions) => void }) {
   const o = props.options;
   const label = (f: RaterFeature) => RATER_FEATURES.find(([k]) => k === f)![1].split(" · ").at(-1)!;

@@ -74,6 +74,23 @@ export function useJobWatch() {
   }, []);
 }
 
+/** The month's bill at 80% of its limit, or at it (Rust bill.rs): the pomelo says so once a month for each (this viewer). */
+export function useBillWatch() {
+  const bill = useYouziStatus().data?.bill;
+  useEffect(() => {
+    if (!bill || bill.level === "ok") return;
+    const key = "pomelo.billWarned";
+    const mark = `${bill.month}:${bill.level}`;
+    try {
+      if (localStorage.getItem(key) === mark) return;
+      localStorage.setItem(key, mark);
+    } catch {
+      // no storage: said each time the level is seen anew
+    }
+    reportProblem(bill.level === "over" ? "这个月的云端花费到限额了，云端模型先不用了（设置 → 模型预设）" : "这个月的云端花费到限额的八成了");
+  }, [bill?.month, bill?.level]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 const BRIEF_FACE: Record<string, Face> = { calm: "idle", busy: "thinking", good: "success", worry: "worried", plain: "idle" };
 /** The brief's face stays this long after it's done. */
 const BRIEF_MS = 3600_000;

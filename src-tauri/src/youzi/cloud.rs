@@ -1,10 +1,11 @@
-//! Cloud models (OpenRouter, DeepSeek, OpenAI, Anthropic, Google, Aliyun):
+//! Cloud models (API 接口: Anthropic, OpenAI, Gemini, Meta, Aliyun, DeepSeek; v1.2.5 dropped OpenRouter):
 //! - Requests go only to each service's fixed official HTTPS endpoint (provider.rs). Anthropic
-//!   speaks its own Messages API; Google and Aliyun (Qwen, the Beijing region: the user's account)
-//!   their OpenAI-compatible endpoints; the rest chat completions.
-//! - The model list (name, API model name, token limits) lives in youzi.db `preferences`
-//!   (`cloud.models`; its presence, even `[]`, marks the defaults as seeded — deleted defaults stay
-//!   deleted). Keys never enter the database, backups, exports or logs: only the keychain
+//!   speaks its own Messages API; Google (Gemini), Meta and Aliyun their OpenAI-compatible endpoints; the rest chat
+//!   completions. The Chinese services use their China sites: Aliyun Beijing (the user's account), DeepSeek's only one.
+//! - The model list (设置 → 模型预设's 模型: name, API model name, token limits, what it can do about thinking, price)
+//!   lives in youzi.db `preferences` (`cloud.models`; its presence, even `[]`, marks the defaults as seeded — deleted
+//!   defaults stay deleted). Every call goes through a 模型预设 (profiles.rs), never a model directly.
+//!   Keys never enter the database, backups, exports or logs: only the keychain
 //!   (service "Pomelo OS Agent", labels 「Pomelo OS Agent · DeepSeek」; account = service code, or a
 //!   skill's key: tavily, tmdb, Mathpix). The release build is signed with a fixed self-signed
 //!   certificate, so an update can still read them. Keys saved under the old service 「Pomelo OS 小拾」
@@ -12,11 +13,11 @@
 //! - Mock mode keeps keys in memory.
 //! - Each model says whether it can think (`Think`; set by the user, default 能开关): only a 能开关 one
 //!   gets the service's thinking switch; the others are sent without it (provider.rs).
-//! - How hard a thinking model thinks (思考强度): the user lists the levels a model takes, in its API's own words
-//!   (`efforts`, none = it has none), and may fix one as its default (`default_effort`). provider.rs `stream` is the one
-//!   place a request gets its level: what it asked if this model has it, else the model's default, else none (the model's
-//!   own). So every call of 柚子 has the default without doing anything, and the few that let me choose (`Level`: Pub2MD,
-//!   Importer; a conversation's own) override it. A local model has only the switch.
+//! - The levels a thinking model takes (思考强度), in its API's own words (`efforts`, none = it has none); a profile picks
+//!   one. provider.rs `level_for` is the one place a request gets it: what it asked if this model has it, else
+//!   `default_effort` (none since profiles: the API's own). Intermediate steps ask none. A local model has only the switch.
+//! - Price (`Price`, per million tokens: in, out, cache read; DeepSeek and Aliyun in CNY at their China sites' prices,
+//!   the rest USD) prices the monthly bill (bill.rs).
 
 use super::store::{pref_get, pref_set};
 use crate::modules::common::err;
@@ -29,53 +30,74 @@ pub const MODELS_KEY: &str = "cloud.models";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Service {
-    #[serde(rename = "openRouter")]
-    OpenRouter,
-    #[serde(rename = "deepSeek")]
-    DeepSeek,
-    #[serde(rename = "openAI")]
-    OpenAi,
     #[serde(rename = "anthropic")]
     Anthropic,
+    #[serde(rename = "openAI")]
+    OpenAi,
+    /// Gemini (the code stays `google`: the keychain account of a key saved before).
     #[serde(rename = "google")]
     Google,
+    #[serde(rename = "meta")]
+    Meta,
     #[serde(rename = "aliyun")]
     Aliyun,
+    #[serde(rename = "deepSeek")]
+    DeepSeek,
 }
 
 impl Service {
-    pub const ALL: [Service; 6] = [Service::OpenRouter, Service::DeepSeek, Service::OpenAi, Service::Anthropic, Service::Google, Service::Aliyun];
+    /// API 接口's order.
+    pub const ALL: [Service; 6] = [Service::Anthropic, Service::OpenAi, Service::Google, Service::Meta, Service::Aliyun, Service::DeepSeek];
 
     pub fn name(self) -> &'static str {
         match self {
-            Service::OpenRouter => "OpenRouter",
-            Service::DeepSeek => "DeepSeek",
-            Service::OpenAi => "OpenAI",
             Service::Anthropic => "Anthropic",
-            Service::Google => "Google",
+            Service::OpenAi => "OpenAI",
+            Service::Google => "Gemini",
+            Service::Meta => "Meta",
             Service::Aliyun => "Aliyun",
+            Service::DeepSeek => "DeepSeek",
         }
     }
-    /// The only place a key is ever sent.
+    /// The only place a key is ever sent (the Chinese ones: their China sites).
     pub fn base_url(self) -> &'static str {
         match self {
-            Service::OpenRouter => "https://openrouter.ai/api/v1",
-            Service::DeepSeek => "https://api.deepseek.com/v1",
-            Service::OpenAi => "https://api.openai.com/v1",
             Service::Anthropic => "https://api.anthropic.com/v1",
+            Service::OpenAi => "https://api.openai.com/v1",
             Service::Google => "https://generativelanguage.googleapis.com/v1beta/openai",
+            Service::Meta => "https://api.meta.ai/v1",
             Service::Aliyun => "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            Service::DeepSeek => "https://api.deepseek.com/v1",
         }
     }
     pub fn code(self) -> &'static str {
         match self {
-            Service::OpenRouter => "openRouter",
-            Service::DeepSeek => "deepSeek",
-            Service::OpenAi => "openAI",
             Service::Anthropic => "anthropic",
+            Service::OpenAi => "openAI",
             Service::Google => "google",
+            Service::Meta => "meta",
             Service::Aliyun => "aliyun",
+            Service::DeepSeek => "deepSeek",
         }
+    }
+    /// Priced in CNY (the China sites' own prices).
+    pub fn yuan(self) -> bool {
+        matches!(self, Service::Aliyun | Service::DeepSeek)
+    }
+}
+
+/// What a model costs per million tokens, in its service's currency (`Service::yuan`): sent, written, read from the cache.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Price {
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: f64,
+}
+
+impl Price {
+    fn ok(&self) -> bool {
+        [self.input, self.output, self.cache_read].iter().all(|v| v.is_finite() && (0.0..=10_000.0).contains(v))
     }
 }
 
@@ -93,14 +115,6 @@ impl Think {
     /// A local model from the catalog (`thinking`: its template has the switch).
     pub fn local(thinking: bool) -> Think {
         if thinking { Think::Switch } else { Think::Never }
-    }
-    /// Whether a request that wants `on` can have it.
-    pub fn allows(self, on: bool) -> bool {
-        match self {
-            Think::Switch => true,
-            Think::Never => !on,
-            Think::Always => on,
-        }
     }
     /// Thinking actually happens when `on` is asked for.
     pub fn thinks(self, on: bool) -> bool {
@@ -164,7 +178,7 @@ pub fn effort_room(word: Option<&str>) -> i64 {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudModel {
     pub id: String,
@@ -182,10 +196,17 @@ pub struct CloudModel {
     /// The level a request gets when it doesn't choose (none: the model's own).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<String>,
+    /// None: not priced (its calls count in the bill with no cost, said as such).
+    #[serde(default)]
+    pub price: Option<Price>,
+    /// The 模型预设 a route made of it carries (the bill's line); never kept.
+    #[serde(skip)]
+    pub profile: String,
 }
 
 pub const BAD_MODEL: &str = "请检查模型名称、接口模型名和令牌上限。";
 pub const BAD_EFFORTS: &str = "思考强度写接口用的英文词（如 low、high、max），最多 12 个，不重复。";
+pub const BAD_PRICE: &str = "定价写每百万 token 的价格（0 到 10000）。";
 
 impl CloudModel {
     /// The level a request gets: what it asked if this model has it, else the default.
@@ -205,7 +226,10 @@ impl CloudModel {
         let id_ok = !v.id.is_empty() && v.id.len() <= 100 && v.id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
         let name_ok = !v.name.is_empty() && v.name.chars().count() <= 128 && !v.name.chars().any(char::is_control);
         let api_ok = !v.api_model.is_empty() && v.api_model.len() <= 256 && v.api_model.bytes().all(|b| (33..=126).contains(&b));
-        let limits_ok = (2048..=4_194_304).contains(&v.context_window) && (16..=393_216).contains(&v.max_output_tokens) && v.max_output_tokens < v.context_window;
+        let limits_ok = (2048..=4_194_304).contains(&v.context_window) && (16..=1_048_576).contains(&v.max_output_tokens) && v.max_output_tokens < v.context_window;
+        if v.price.is_some_and(|p| !p.ok()) {
+            return Err(BAD_PRICE.into());
+        }
         if id_ok && name_ok && api_ok && limits_ok {
             Ok(v)
         } else {
@@ -214,9 +238,31 @@ impl CloudModel {
     }
 }
 
+/// The recommended models (v1.2.5; limits, levels and prices as Peck's and Pith's lists of 2026-12-01 and Meta's docs):
+/// DeepSeek V4.1 Flash (the everyday one), GPT-6.1 Terra, Muse Ember, Claude Sonnet 5.5 and Opus 5.5 (writing).
 pub fn defaults() -> Vec<CloudModel> {
-    let m = |id: &str, name: &str| CloudModel { id: id.into(), name: name.into(), api_model: id.into(), service: Service::DeepSeek, context_window: 1_048_576, max_output_tokens: 8192, thinking: Think::Switch, efforts: ["low", "high", "max"].map(String::from).to_vec(), default_effort: None };
-    vec![m("deepseek-flash", "DeepSeek Flash"), m("deepseek-v4-pro", "DeepSeek V4 Pro")]
+    let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let m = |id: &str, name: &str, service: Service, context_window: i64, max_output_tokens: i64, thinking: Think, efforts: &[&str], price: (f64, f64, f64)| CloudModel {
+        id: id.into(),
+        name: name.into(),
+        api_model: id.into(),
+        service,
+        context_window,
+        max_output_tokens,
+        thinking,
+        efforts: words(efforts),
+        default_effort: None,
+        price: Some(Price { input: price.0, output: price.1, cache_read: price.2 }),
+        profile: String::new(),
+    };
+    const FIVE: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+    vec![
+        m("deepseek-flash", "DeepSeek V4.1 Flash 1017", Service::DeepSeek, 1_048_576, 393_216, Think::Switch, &["low", "high", "max"], (1.0, 4.0, 0.02)),
+        m("gpt-6.1-terra", "GPT-6.1 Terra", Service::OpenAi, 1_050_000, 128_000, Think::Switch, FIVE, (1.0, 5.0, 0.05)),
+        m("muse-ember-1.0", "Muse Ember", Service::Meta, 1_048_576, 524_288, Think::Always, &["minimal", "low", "medium", "high", "xhigh", "max"], (0.1, 0.5, 0.004)),
+        m("claude-sonnet-5-5", "Claude Sonnet 5.5", Service::Anthropic, 1_000_000, 128_000, Think::Switch, FIVE, (2.0, 10.0, 0.1)),
+        m("claude-opus-5-5", "Claude Opus 5.5", Service::Anthropic, 1_000_000, 128_000, Think::Always, FIVE, (4.0, 20.0, 0.2)),
+    ]
 }
 
 fn validated_all(models: &[CloudModel]) -> Result<Vec<CloudModel>, String> {
@@ -324,6 +370,11 @@ impl KeyStore {
     pub fn memory() -> Self {
         KeyStore { kind: KeyKind::Memory(Mutex::default()) }
     }
+    /// In memory, with a pretend key for each interface (dev builds; never sent anywhere: mock targets).
+    pub fn pretend() -> Self {
+        let keys = Service::ALL.iter().map(|s| (s.code().to_string(), "mock-key".to_string())).collect();
+        KeyStore { kind: KeyKind::Memory(Mutex::new(keys)) }
+    }
 
     /// Reads the keychain item (may show the system prompt). At launch, on its own thread.
     pub fn load(&self) {
@@ -399,6 +450,7 @@ impl KeyStore {
         let KeyKind::Keychain { service, state, .. } = &self.kind else { return Ok(()) };
         let mut keys = self.loaded().map_err(|_| "钥匙串没有允许读取 Key，这次没有保存。".to_string())?;
         f(&mut keys);
+        keys.remove("openRouter"); // the interface 1.2.5 dropped
         write_all(service, &keys)?;
         *state.lock().map_err(err)? = Loaded::Ok(keys);
         Ok(())
@@ -524,7 +576,7 @@ mod tests {
 
     #[test]
     fn efforts_are_the_apis_words_and_the_default_is_one_of_them() {
-        let base = CloudModel { id: "m".into(), name: "M".into(), api_model: "m".into(), service: Service::Anthropic, context_window: 200_000, max_output_tokens: 8192, thinking: Think::Switch, efforts: vec![" Low ".into(), "max".into(), " ".into()], default_effort: Some(" MAX ".into()) };
+        let base = CloudModel { id: "m".into(), name: "M".into(), api_model: "m".into(), service: Service::Anthropic, context_window: 200_000, max_output_tokens: 8192, thinking: Think::Switch, efforts: vec![" Low ".into(), "max".into(), " ".into()], default_effort: Some(" MAX ".into()), price: None, profile: String::new() };
         let v = base.validated().unwrap();
         assert_eq!((v.efforts.clone(), v.default_effort.as_deref()), (vec!["low".to_string(), "max".to_string()], Some("max")));
         // a default not in the list goes; a model that can't think has none
@@ -545,9 +597,9 @@ mod tests {
         crate::db::configure(&c).unwrap();
         crate::db::migrate_with(&mut c, &crate::youzi::store::MIGRATIONS[..31], None).unwrap();
         let m = |id: &str, service: &str, thinking: &str| format!(r#"{{"id":"{id}","name":"{id}","apiModel":"{id}","service":"{service}","contextWindow":200000,"maxOutputTokens":8192,"thinking":"{thinking}"}}"#);
-        let saved = format!("[{},{},{},{},{}]", m("ds", "deepSeek", "switch"), m("h", "anthropic", "switch"), m("or", "openRouter", "always"), m("q", "aliyun", "switch"), m("n", "openAI", "never"));
+        let saved = format!("[{},{},{},{},{}]", m("ds", "deepSeek", "switch"), m("h", "anthropic", "switch"), m("or", "google", "always"), m("q", "aliyun", "switch"), m("n", "openAI", "never"));
         c.execute("INSERT INTO preferences (key, value) VALUES ('cloud.models', ?1)", [saved]).unwrap();
-        crate::db::migrate_with(&mut c, crate::youzi::store::MIGRATIONS, None).unwrap();
+        crate::db::migrate_with(&mut c, &crate::youzi::store::MIGRATIONS[..45], None).unwrap();
         let list = models(&c).unwrap();
         let levels = |id: &str| list.iter().find(|m| m.id == id).unwrap().efforts.join(",");
         assert_eq!((levels("ds"), levels("h"), levels("or"), levels("q"), levels("n")), ("low,high,max".to_string(), "low,medium,high,xhigh,max".to_string(), "low,medium,high".to_string(), String::new(), String::new()));
@@ -559,20 +611,22 @@ mod tests {
     #[test]
     fn defaults_seed_once_and_deletions_stick() {
         let c = memory_db();
-        assert_eq!(models(&c).unwrap().len(), 2);
+        assert_eq!(models(&c).unwrap().len(), 5);
+        assert!(models(&c).unwrap().iter().all(|m| m.validated().is_ok() && m.price.is_some()));
         let ids: Vec<String> = models(&c).unwrap().iter().map(|m| m.id.clone()).rev().collect();
         reorder_models(&c, &ids).unwrap();
         assert_eq!(models(&c).unwrap().iter().map(|m| m.id.clone()).collect::<Vec<_>>(), ids);
         assert!(reorder_models(&c, &ids[1..]).is_err());
-        delete_model(&c, "deepseek-flash").unwrap();
-        delete_model(&c, "deepseek-v4-pro").unwrap();
+        for id in &ids {
+            delete_model(&c, id).unwrap();
+        }
         assert!(models(&c).unwrap().is_empty()); // [] still marks "seeded"
     }
 
     #[test]
     fn a_list_saved_before_thinking_reads_as_switchable() {
         let c = memory_db();
-        c.execute("INSERT INTO preferences (key, value) VALUES ('cloud.models', ?1)", [r#"[{"id":"g","name":"Gemini","apiModel":"google/gemini","service":"openRouter","contextWindow":1048576,"maxOutputTokens":65536}]"#]).unwrap();
+        c.execute("INSERT INTO preferences (key, value) VALUES ('cloud.models', ?1)", [r#"[{"id":"g","name":"Gemini","apiModel":"gemini-3.8-flash","service":"google","contextWindow":1048576,"maxOutputTokens":65536}]"#]).unwrap();
         assert_eq!(models(&c).unwrap()[0].thinking, Think::Switch);
         let saved = save_model(&c, CloudModel { thinking: Think::Always, ..models(&c).unwrap()[0].clone() }).unwrap();
         assert_eq!(model(&c, &saved.id).unwrap().unwrap().thinking, Think::Always);
@@ -581,22 +635,23 @@ mod tests {
     #[test]
     fn save_validates_and_assigns_ids() {
         let c = memory_db();
-        let base = CloudModel { id: String::new(), name: " GPT ".into(), api_model: "gpt-5".into(), service: Service::OpenAi, context_window: 200_000, max_output_tokens: 8192, thinking: Think::Switch, efforts: vec![], default_effort: None };
+        let base = CloudModel { id: String::new(), name: " GPT ".into(), api_model: "gpt-5".into(), service: Service::OpenAi, context_window: 200_000, max_output_tokens: 8192, thinking: Think::Switch, efforts: vec![], default_effort: None, price: Some(Price { input: 1.0, output: 5.0, cache_read: 0.05 }), profile: String::new() };
         let saved = save_model(&c, base.clone()).unwrap();
         assert!(saved.id.starts_with("m-"));
         assert_eq!(saved.name, "GPT");
-        assert_eq!(models(&c).unwrap().len(), 3);
+        assert_eq!(models(&c).unwrap().len(), 6);
         let edited = save_model(&c, CloudModel { name: "GPT 5".into(), ..saved.clone() }).unwrap();
         assert_eq!(model(&c, &saved.id).unwrap().unwrap().name, "GPT 5");
         assert_eq!(edited.id, saved.id);
         for bad in [
             CloudModel { api_model: "has space".into(), ..base.clone() },
-            CloudModel { max_output_tokens: 300_000, ..base.clone() },
+            CloudModel { max_output_tokens: 300_000, context_window: 200_000, ..base.clone() },
             CloudModel { context_window: 1000, ..base.clone() },
             CloudModel { name: "  ".into(), ..base.clone() },
         ] {
             assert_eq!(save_model(&c, bad).unwrap_err(), BAD_MODEL);
         }
+        assert_eq!(save_model(&c, CloudModel { price: Some(Price { input: -1.0, ..Price::default() }), ..base.clone() }).unwrap_err(), BAD_PRICE);
     }
 
     #[test]
@@ -606,8 +661,9 @@ mod tests {
         assert_eq!(serde_json::to_string(&Level::word("high")).unwrap(), "\"high\"");
         assert_eq!((serde_json::from_str::<Level>("\"high\"").unwrap().effort().as_deref(), Level::default().thinking(), Level::on().effort()), (Some("high"), false, None));
         assert_eq!((Level::off().name().as_str(), Level::on().name().as_str(), Level::word("max").name().as_str()), ("不思考", "思考", "思考 · max"));
-        let m: CloudModel = serde_json::from_str(r#"{"id":"x","name":"X","apiModel":"x","service":"openRouter","contextWindow":131072,"maxOutputTokens":8192}"#).unwrap();
-        assert_eq!(m.service, Service::OpenRouter);
+        let m: CloudModel = serde_json::from_str(r#"{"id":"x","name":"X","apiModel":"x","service":"meta","contextWindow":131072,"maxOutputTokens":8192}"#).unwrap();
+        assert_eq!((m.service, m.price), (Service::Meta, None));
+        assert_eq!((Service::Google.code(), Service::Google.name(), Service::DeepSeek.yuan(), Service::Meta.yuan()), ("google", "Gemini", true, false));
     }
 
     #[test]

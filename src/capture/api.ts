@@ -30,9 +30,7 @@ export const captureApi = {
   todo: (title: string, due: string | null, group: number) => invoke<void>("capture_todo", { title, due, group }),
   undo: () => invoke<{ label: string | null }>("capture_undo"),
   /** The window's conversation (out of 柚子's list), if any. */
-  chat: () => invoke<{ id: number; thinking: boolean; effort?: string | null } | null>("capture_chat"),
-  chatThinking: (on: boolean) => invoke<void>("capture_chat_thinking", { on }),
-  chatEffort: (effort: string | null) => invoke<void>("capture_chat_effort", { effort }),
+  chat: () => invoke<{ id: number } | null>("capture_chat"),
   /** 新对话: the conversation goes. */
   chatClear: () => invoke<void>("capture_chat_clear"),
   /** 在 Pomelo 里继续对话: listed and opened on the 柚子 page; the window hides. */

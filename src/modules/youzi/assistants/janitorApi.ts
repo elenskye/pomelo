@@ -94,7 +94,8 @@ export type JanitorCard = {
   drive: string | null;
   task: JanitorTaskPlan | null;
 };
-export type JanitorChoice = { model: string | null; thinking: boolean; effort?: string | null };
+/** The Agent's 模型预设 (null: 柚子现在选的). */
+export type JanitorChoice = { model: string | null };
 type JanitorAgent = { session: number; choice: JanitorChoice };
 
 export const JANITOR_KEY = ["janitor"] as const;

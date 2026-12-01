@@ -8,8 +8,7 @@
 //! - Dropping into a list changes membership: 置顶 pins (keeps the project), a project moves in and
 //!   unpins, 最近 leaves the project and unpins, 归档 archives; out of 归档 restores. Sending in an
 //!   archived session restores it too (chat.rs).
-//! - 思考 (`thinking`, on for new ones): the conversation's switch, set from the composer (undoable); `effort`: its 思考强度
-//!   (none: the model's default; a level the model doesn't have counts as none, see cloud.rs).
+//! - 思考 (`thinking`, `effort`): kept from before 1.2.5, no longer read (the 模型预设 says how a reply thinks).
 //!   知识库 (`knowledge`, off for new ones) and the libraries it chose (knowledge.rs) likewise; a
 //!   project's libraries are saved with its settings.
 //! - 私密 (`private`): stays in its list with a lock; 年度总结 and 柚子's pomelo_search / pomelo_read
@@ -335,18 +334,6 @@ pub fn set_private(conn: &Connection, ids: &[i64], private: bool) -> Result<(), 
     tx.commit()
 }
 
-/// A conversation's 思考强度 (None: the model's default).
-pub fn set_effort(conn: &Connection, id: i64, effort: Option<&str>) -> Result<(), String> {
-    row(conn, id)?;
-    conn.execute("UPDATE sessions SET effort = ?1 WHERE id = ?2 AND effort IS NOT ?1", params![effort, id]).map(|_| ()).map_err(err)
-}
-
-/// A conversation's 思考 switch (its replies ask the model to think when it can).
-pub fn set_thinking(conn: &Connection, id: i64, on: bool) -> Result<(), String> {
-    row(conn, id)?;
-    conn.execute("UPDATE sessions SET thinking = ?1 WHERE id = ?2 AND thinking <> ?1", params![on, id]).map(|_| ()).map_err(err)
-}
-
 /// `project` None = out of any project.
 pub fn move_to(conn: &Connection, ids: &[i64], project: Option<i64>) -> Result<(), String> {
     let tx = Tx::begin(conn)?;
@@ -501,16 +488,6 @@ pub fn youzi_pin(state: State<AppState>, ids: Vec<i64>, pinned: bool) -> Result<
 #[tauri::command]
 pub fn youzi_archive(state: State<AppState>, ids: Vec<i64>, archived: bool) -> Result<(), String> {
     state.with_youzi_undo(if archived { "归档" } else { "恢复" }, |c| set_archived(c, &ids, archived))
-}
-
-#[tauri::command]
-pub fn youzi_conversation_effort(state: State<AppState>, session_id: i64, effort: Option<String>) -> Result<(), String> {
-    state.with_youzi_undo("改本会话的思考强度", |c| set_effort(c, session_id, effort.as_deref()))
-}
-
-#[tauri::command]
-pub fn youzi_conversation_thinking(state: State<AppState>, session_id: i64, on: bool) -> Result<(), String> {
-    state.with_youzi_undo(if on { "本会话开启思考" } else { "本会话关闭思考" }, |c| set_thinking(c, session_id, on))
 }
 
 #[tauri::command]
@@ -686,19 +663,6 @@ mod tests {
         set_private(&c, &[b], false).unwrap();
         assert_eq!(private_ids(&c).unwrap(), HashSet::from([a]));
         assert!(set_private(&c, &[999], true).is_err());
-        // 思考: on for new ones, the switch sticks to the conversation
-        assert!(library(&c).unwrap().recent[0].thinking);
-        set_thinking(&c, b, false).unwrap();
-        assert!(!library(&c).unwrap().recent[0].thinking);
-        assert!(!crate::youzi::context::request(&c, b, &[], "q").unwrap().thinking);
-        assert!(crate::youzi::context::request(&c, a, &[], "q").unwrap().thinking);
-        // its 思考强度: the request has it, none = the model's default
-        assert_eq!(crate::youzi::context::request(&c, a, &[], "q").unwrap().effort, None);
-        set_effort(&c, a, Some("max")).unwrap();
-        assert_eq!(crate::youzi::context::request(&c, a, &[], "q").unwrap().effort.as_deref(), Some("max"));
-        assert_eq!(row(&c, a).unwrap().effort.as_deref(), Some("max"));
-        set_effort(&c, a, None).unwrap();
-        assert_eq!(crate::youzi::context::request(&c, a, &[], "q").unwrap().effort, None);
     }
 
     #[test]

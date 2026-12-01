@@ -579,11 +579,11 @@ pub async fn youzi_rater_interviews(state: tauri::State<'_, AppState>) -> Result
 pub async fn youzi_rater_prep(app: AppHandle, ask: PrepAsk) -> Result<Interviews, String> {
     let state = app.state::<AppState>();
     let (w, bank, opts) = workspace(&state)?;
-    let (model, level) = qbank::chosen_model(&w, &opts, "prep")?;
+    let (model, level) = qbank::chosen_model(&state.youzi, &w, &opts, "prep")?;
     if !LANGS.contains(&ask.lang.as_str()) {
         return Err("面试语言只能是中文或 English".into());
     }
-    let (job, employer, found) = qbank::job_context(&app, Some(ask.job), model.starts_with("cloud:")).await?;
+    let (job, employer, found) = qbank::job_context(&app, Some(ask.job), qbank::is_cloud(&state.youzi, &model)).await?;
     let job = job.ok_or("岗位不存在，请重新选择")?;
     let used = resume_on_disk(&state, &w, &job, &ask.lang);
     let (system, user) = prep_prompt(&w, &bank, &ask, &job, used.as_ref(), &employer)?;
@@ -631,7 +631,7 @@ pub async fn youzi_rater_review_save(state: tauri::State<'_, AppState>, review: 
 pub async fn youzi_rater_summarize(app: AppHandle, reviews: Vec<String>, prep: Option<String>) -> Result<Interviews, String> {
     let state = app.state::<AppState>();
     let (w, bank, opts) = workspace(&state)?;
-    let (model, level) = qbank::chosen_model(&w, &opts, "summary")?;
+    let (model, level) = qbank::chosen_model(&state.youzi, &w, &opts, "summary")?;
     let all = state.youzi.with_db(|c| read_all(c))?;
     let mut chosen: Vec<&Review> = reviews.iter().map(|id| all.reviews.iter().find(|r| &r.id == id).ok_or_else(|| "有复盘已经删除了".to_string())).collect::<Result<_, _>>()?;
     let first = chosen.first().ok_or("至少选一次复盘")?.job.clone();

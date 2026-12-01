@@ -87,13 +87,11 @@ impl Record {
 /// Kinds that are both languages' whatever their `lang` says.
 pub const SHARED: [&str; 3] = ["fact", "application", "application_line"];
 
-/// The default model and 思考 and the functions that have their own (`features`, by `model.rs` `FUNCTIONS` kind).
+/// The default 模型预设 (None: 柚子现在选的) and the functions that have their own (`features`, by `model.rs` `FUNCTIONS` kind).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", from = "StoredSettings")]
 pub struct Settings {
     pub model: Option<String>,
-    pub thinking: bool,
-    pub effort: Option<String>,
     pub features: std::collections::BTreeMap<String, Choice>,
     pub cloud_allowed: bool,
     /// The language the page shows (`en`; else Chinese); 投石问路's 「做简历」 uses it.
@@ -105,9 +103,9 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// The model and 思考 a function uses.
+    /// The profile a function uses.
     pub fn of(&self, kind: &str) -> Choice {
-        self.features.get(kind).cloned().unwrap_or(Choice { model: self.model.clone(), thinking: self.thinking, effort: self.effort.clone() })
+        self.features.get(kind).cloned().filter(|c| c.model.is_some()).unwrap_or(Choice { model: self.model.clone() })
     }
 }
 
@@ -117,8 +115,6 @@ impl Settings {
 #[serde(rename_all = "camelCase", default)]
 struct StoredSettings {
     model: Option<String>,
-    thinking: bool,
-    effort: Option<String>,
     features: std::collections::BTreeMap<String, Choice>,
     cloud_allowed: bool,
     lang: String,
@@ -132,9 +128,9 @@ impl From<StoredSettings> for Settings {
         let model = s.model.or(s.review_model);
         let mut features = s.features;
         if let Some(own) = s.selection_model.filter(|m| Some(m) != model.as_ref()) {
-            features.entry("select".into()).or_insert(Choice { model: Some(own), thinking: s.thinking, effort: None });
+            features.entry("select".into()).or_insert(Choice { model: Some(own) });
         }
-        Settings { model, thinking: s.thinking, effort: s.effort, features, cloud_allowed: s.cloud_allowed, lang: s.lang, company_names: s.company_names }
+        Settings { model, features, cloud_allowed: s.cloud_allowed, lang: s.lang, company_names: s.company_names }
     }
 }
 

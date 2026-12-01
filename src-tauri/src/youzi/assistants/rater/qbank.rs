@@ -135,20 +135,18 @@ pub fn rules_of(w: &Workspace, groups: &[&str], answers: bool) -> String {
 /// Rater's AI functions (设置 page): each may have its own model and 思考, else the default.
 pub const FEATURES: [(&str, &str); 8] = [("suggest", "补题"), ("polish", "润色答案"), ("pick", "卡片练习 · 按 JD 挑卡"), ("follow", "卡片练习 · 追问"), ("comment", "卡片练习 · 点评"), ("prep", "面试 · 准备"), ("record", "复盘 · 记录"), ("summary", "复盘 · 总结")];
 
-/// The default model and 思考, and the functions that have their own (`features`, by key).
+/// The default 模型预设 (None: 柚子现在选的), and the functions that have their own (`features`, by key).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Options {
     pub model: Option<String>,
-    pub thinking: bool,
-    pub effort: Option<String>,
     pub features: BTreeMap<String, Choice>,
 }
 
 impl Options {
-    /// The model and 思考 a function uses.
+    /// The profile a function uses.
     pub fn of(&self, feature: &str) -> Choice {
-        self.features.get(feature).cloned().unwrap_or(Choice { model: self.model.clone(), thinking: self.thinking, effort: self.effort.clone() })
+        self.features.get(feature).cloned().filter(|c| c.model.is_some()).unwrap_or(Choice { model: self.model.clone() })
     }
 }
 
@@ -484,19 +482,19 @@ pub(super) async fn job_context(app: &AppHandle, job: Option<i64>, cloud: bool) 
     Ok((Some(job), employer, found))
 }
 
-/// The model (and 思考) a Rater function uses (`feature`, `FEATURES`), checked: a cloud one only
-/// when Seeker allows it (Rater follows it).
-pub(crate) fn chosen_model(w: &Workspace, opts: &Options, feature: &str) -> Result<(String, Level), String> {
-    let pick = opts.of(feature);
-    let level = pick.level();
-    let model = pick.model.ok_or("请先在 Rater 的设置里选模型")?;
-    if !model.starts_with("local:") && !model.starts_with("cloud:") {
-        return Err("请在 Rater 的设置里重新选择模型".into());
+/// The profile a Rater function uses (`feature`, `FEATURES`; its code, and how it thinks), checked: a cloud one
+/// only when Seeker allows it (Rater follows it).
+pub(crate) fn chosen_model(p: &crate::youzi::Youzi, w: &Workspace, opts: &Options, feature: &str) -> Result<(String, Level), String> {
+    let prof = p.profile(opts.of(feature).model.as_deref())?;
+    if prof.cloud_id().is_some() && !w.catalog.settings.cloud_allowed {
+        return Err("Seeker 资料（Rater 也照它）还没允许发给云端，请在 Seeker 的设置里打开，或选本地模型的预设".into());
     }
-    if model.starts_with("cloud:") && !w.catalog.settings.cloud_allowed {
-        return Err("Seeker 资料（Rater 也照它）还没允许发给云端，请在 Seeker 的设置里打开，或选本地模型".into());
-    }
-    Ok((model, level))
+    Ok((prof.code(), prof.level()))
+}
+
+/// A profile's code names a cloud one.
+pub(crate) fn is_cloud(p: &crate::youzi::Youzi, code: &str) -> bool {
+    p.profile(Some(code)).is_ok_and(|x| x.cloud_id().is_some())
 }
 
 /// What one call to Rater's model gave: its JSON (None: the mock model; the caller makes the answer
@@ -542,8 +540,8 @@ pub async fn generate(app: &AppHandle, ask: Ask) -> Result<Proposal, String> {
         bank.questions.retain(|x| x.id != q.id);
         bank.questions.push(q.clone());
     }
-    let (model, level) = chosen_model(&w, &opts, if ask.kind == POLISH { "polish" } else { "suggest" })?;
-    let cloud = model.starts_with("cloud:");
+    let (model, level) = chosen_model(&state.youzi, &w, &opts, if ask.kind == POLISH { "polish" } else { "suggest" })?;
+    let cloud = is_cloud(&state.youzi, &model);
     if ask.kind == "突击题" && ask.job.is_none() {
         return Err("突击题要先选一个岗位".into());
     }

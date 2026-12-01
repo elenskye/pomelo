@@ -108,7 +108,7 @@ fn the_mock_model_reads_a_file_end_to_end() {
     std::fs::write(&path, workbook(&statement_rows(3))).unwrap();
     let source = read_source(path.to_str().unwrap()).unwrap();
     assert!(source.preview.is_none());
-    let m = Model { target: Target::Mock { thinking: false }, name: "模拟".into(), level: Level::off(), max_tokens: OUTPUT };
+    let m = Model { target: Target::Mock { thinking: false, bill: None }, name: "模拟".into(), level: Level::off(), max_tokens: OUTPUT };
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let (parsed, errors) = rt.block_on(read_statement(&m, "账单.xlsx", &source, &[], &kinds, TODAY)).unwrap();
     assert!(errors.is_empty());
@@ -195,7 +195,7 @@ fn later_page_groups_bring_page_one_for_the_period() {
 
 #[test]
 fn checklist_is_a_markdown_list_of_the_points_in_force() {
-    let s = checked(Settings { model: None, level: Level::off(), points: vec![
+    let s = checked(Settings { model: None, points: vec![
         Point { text: "  账单中出现 Steam 的明细，\n统一把备注写成“Steam 充值” ".into(), on: true },
         Point { text: "不生效的".into(), on: false },
         Point { text: "   ".into(), on: true },
@@ -206,7 +206,7 @@ fn checklist_is_a_markdown_list_of_the_points_in_force() {
     let sent = system(READ, &s.points);
     assert!(sent.ends_with("## 我的要求（优先于上面的做法）\n\n- 账单中出现 Steam 的明细， 统一把备注写成“Steam 充值”\n- Wise 是新币"));
     assert_eq!(system(READ, &[Point { text: "关着".into(), on: false }]), READ);
-    assert!(checked(Settings { model: None, level: Level::off(), points: vec![Point { text: "长".repeat(501), on: true }] }).is_err());
+    assert!(checked(Settings { model: None, points: vec![Point { text: "长".repeat(501), on: true }] }).is_err());
     // kept with the model in youzi.db
     let c = crate::youzi::store::tests::memory_db();
     pref_set(&c, KEY, &s).unwrap();

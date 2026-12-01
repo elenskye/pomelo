@@ -296,8 +296,7 @@ pub async fn maybe(app: &AppHandle, force: bool) -> Result<bool, String> {
     if j.backup.running() {
         return Err("正在备份，等它做完".into());
     }
-    let level = st.youzi.with_db(|c| Ok(super::super::settings(c).agent.level()))?;
-    let session = st.youzi.with_db(|c| agent::open_chat(c, &level))?;
+    let session = st.youzi.with_db(|c| agent::open_chat(c))?;
     if st.youzi.runs.busy_in(session) {
         return Err("Agent 正在回答，等它说完".into());
     }

@@ -769,7 +769,7 @@ pub struct AgentView {
 #[tauri::command]
 pub fn janitor_agent(state: State<'_, AppState>) -> Result<AgentView, String> {
     let s = load_settings(&state);
-    let session = state.youzi.with_db(|c| agent::open_chat(c, &s.agent.level()))?;
+    let session = state.youzi.with_db(|c| agent::open_chat(c))?;
     Ok(AgentView { session, choice: s.agent })
 }
 
@@ -780,12 +780,13 @@ pub fn janitor_agent_new(state: State<'_, AppState>) -> Result<AgentView, String
     if state.youzi.runs.busy_in(state.youzi.with_db(|c| agent::chat(c))?.unwrap_or(-1)) {
         return Err("还在回答，等它写完或先停止".into());
     }
-    let session = state.youzi.with_db(|c| agent::new_chat(c, &s.agent.level()))?;
+    let session = state.youzi.with_db(|c| agent::new_chat(c))?;
     Ok(AgentView { session, choice: s.agent })
 }
 
 #[tauri::command]
 pub fn janitor_agent_set(state: State<'_, AppState>, choice: crate::youzi::assistants::Choice) -> Result<AgentView, String> {
+    crate::youzi::schedule::check_model(&state.youzi, &choice.model)?;
     let mut s = load_settings(&state);
     s.agent = choice;
     state.youzi.with_db(|c| pref_set(c, KEY, &s))?;

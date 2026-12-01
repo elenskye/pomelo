@@ -5,11 +5,9 @@
 // goes on in Rust when the page is left: the page polls while it runs. ⌘↩ in 原文 translates. The working
 // parts are in translator.tsx (the 速记小窗 translates too).
 import { useQuery } from "@tanstack/react-query";
-import { Dropdown } from "@/shared/Dropdown";
 import { Button, TextArea } from "@/shared/ui";
 import { youziApi, type TranslateSettings, type TranslateView } from "../api";
-import { useModels } from "../Schedules";
-import { ThinkingButton, fromLevel } from "../Thinking";
+import { ProfilePicker } from "../ModelMenu";
 import { useSubNav, useSubPage } from "@/app/subpage";
 import { LanguagePickers, TranslateOutput, useTranslator } from "./translator";
 import { MdField } from "@/shared/editor/MdField";
@@ -43,23 +41,12 @@ function TranslateTab(props: {
   onStop: () => void;
 }) {
   const { data, settings: s } = props;
-  const { models, keep } = useModels(s.model, s.thinking);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
         <LanguagePickers data={data} settings={s} onSettings={props.onSettings} />
         <span className="mx-1 h-4 border-l" />
-        <Dropdown<string | null> ariaLabel="模型" value={s.model} options={models} foldKey="models" onChange={(v) => props.onSettings({ ...s, model: v })} menuMaxHeight={360} />
-        <ThinkingButton
-          model={s.model}
-          on={s.thinking}
-          effort={s.effort ?? null}
-          onLevel={(l) => {
-            const v = fromLevel(l);
-            props.onSettings({ ...s, ...v, model: keep(s.model, v.thinking) });
-          }}
-          className="flex items-center gap-1 rounded-control px-2 py-1 text-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        />
+        <ProfilePicker label="模型" follow="柚子现在选的" value={s.model} onChange={(v) => props.onSettings({ ...s, model: v })} />
         <div className="flex-1" />
         {data.running ? (
           <Button onClick={props.onStop}>停止</Button>

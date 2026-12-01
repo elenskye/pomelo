@@ -18,10 +18,11 @@
 ## 界面：`?mock`
 
 - 用 Bash 后台跑 `pnpm dev`（预览面板没有「文稿」权限，起不来），再用 `.claude/launch.json` 的 `ui-mock` 开 `http://localhost:1420/?mock`（内存里的模拟数据，不走 Rust），某页用 `/?mock#/finance`。改仓库里任何文件（文档也算）页面都会刷新、模拟数据清空，等结果时别动文件。
-- 截图常慢一拍，关键结果用 JS 读页面（下拉的选项是 `[popover] [data-index]`；模型菜单按服务折叠，先点分组行）；拖拽用 `left_click_drag`，勾选用带 modifiers 的点击。
+- 截图常慢一拍，关键结果用 JS 读页面（下拉的选项是 `[popover] [data-index]`）；拖拽用 `left_click_drag`，勾选用带 modifiers 的点击。
 - **地址参数**：
   - `&vault=new|open`（默认锁着，测试主密码 `mock-master-1`）、`&touch=fail|none`。
   - `&youzi=ready`：一打开就有模拟的本地模型，「模板」有置顶模板。
+  - `&bill=near|over`：月度账单到限额的八成 / 已经到了（首页的小票、设置、顶栏的柚子提醒；到了限额云端的回答失败）。
   - `&kb=demo`：先放两个知识库（一个扫描件、一个读不了的文件）；打开知识库后扫描件走一遍本机识别（准备识别、识别中，能停下、接着识别）。
   - PDF 工具箱：问「合同 PDF 里押金那段在哪一页」，回答引用 PDF 的一页，点开在卡片里看那一页（找到的字画出来）。
   - `&brief=fail|off`：今日简报；`&mood=calm|busy|good|worry|plain` 换简报的心情，柚子跟着变。
@@ -75,7 +76,7 @@
 ## 外框和首页
 
 - **贴纸簿、找东西、勾待办**：点顶栏「＋」再按 Esc，`document.querySelector('.topbar').getBoundingClientRect().top` 还是 0；找东西打一个常见的字（`a`），`.sres` 的 `scrollHeight` 比 `clientHeight` 大，700 毫秒后 `.srow.pm-print-row` 一个不剩；`?mock#/todo` 勾一件，勾选框马上是 `aria-checked="true"`、带 `is-pop`，这一行 0.6 秒后才挪进「已完成」。
-- **设置的五页**：`?mock#/settings/general`、`/data`、`/youzi`、`/modules`、`/health`，纸签是 `.ftabs [role=tab]`；`#/settings` 到上次看的那一页（第一次是通用）。
+- **设置的七页**：`?mock#/settings/general`、`/data`、`/youzi`、`/api`、`/profiles`、`/modules`、`/health`，纸签是 `.ftabs [role=tab]`；`#/settings` 到上次看的那一页（第一次是通用）。
 - **外观**：`?mock#/settings/general` 最上面「外观」，改了马上换（JS 读 `document.documentElement.dataset.palette` / `.theme`）；存在 `appearance` 设置里，localStorage 也留一份（`pomelo.appearance`），清掉它刷新能看到开窗时先用哪份。
 - **首页和月历**：`?mock#/`、`?mock#/calendar`。Rust：`home`、`calendar`。
 - **图标库**：`?mock#/todo` 新分组 / 编辑分组、目标，点名字前那一格；`?mock#/notes` 点标签前的图标。Rust：`todo`、`transfer`。

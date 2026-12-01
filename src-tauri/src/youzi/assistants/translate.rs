@@ -135,11 +135,8 @@ pub struct Settings {
     pub source: String,
     /// zh-en | a LANGS code
     pub target: String,
-    /// local:<key> | cloud:<id>; None = 柚子现在选的.
+    /// A 模型预设 (profile:<id>; it says whether and how hard it thinks); None = 柚子现在选的.
     pub model: Option<String>,
-    pub thinking: bool,
-    /// Its 思考强度 (None: the model's default).
-    pub effort: Option<String>,
     /// The user's own paragraph.
     pub prompt: String,
     /// Group key → choice key (one per group at most).
@@ -148,7 +145,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { source: AUTO.into(), target: ZH_EN.into(), model: None, thinking: false, effort: None, prompt: String::new(), keywords: BTreeMap::new() }
+        Settings { source: AUTO.into(), target: ZH_EN.into(), model: None, prompt: String::new(), keywords: BTreeMap::new() }
     }
 }
 
@@ -160,14 +157,13 @@ pub fn checked(mut s: Settings) -> Result<Settings, String> {
     if s.target != ZH_EN && lang(&s.target).is_none() {
         return Err("不认识这个目标语言".into());
     }
-    if s.model.as_deref().is_some_and(|m| !(m.starts_with("local:") || m.starts_with("cloud:"))) {
-        return Err("不认识这个模型".into());
+    if s.model.as_deref().is_some_and(|m| crate::youzi::profiles::id_of(m).is_none()) {
+        return Err("不认识这个预设".into());
     }
     if s.prompt.chars().count() > PROMPT_CHARS {
         return Err(format!("提示词最多 {PROMPT_CHARS} 字"));
     }
     s.keywords.retain(|g, c| GROUPS.iter().any(|x| x.key == g && x.choices.iter().any(|y| y.key == c)));
-    s.effort = s.effort.take().filter(|e| s.thinking && !e.trim().is_empty());
     Ok(s)
 }
 
@@ -378,7 +374,7 @@ pub enum Update {
 pub async fn translate_with(route: &Route, settings: &Settings, input: &str, mut on: impl FnMut(Update) + Send) -> Result<(), String> {
     let (from, to) = direction(settings, input)?;
     let system = instructions(settings, from, to);
-    let thinks = route.think.thinks(settings.thinking);
+    let thinks = route.think.thinks(route.level.thinking());
     let room = route.window - if thinks { context::think_room(route.window) } else { 0 } - context::estimate(&system) - 512;
     let budget = (room / 3).clamp(200, PIECE_MAX);
     let list = pieces(input, budget);
@@ -402,9 +398,9 @@ pub async fn translate_with(route: &Route, settings: &Settings, input: &str, mut
             sys.push_str(&format!("\n- 上一部分的译文结尾如下，只用来对齐术语、专有名词、编号和格式，不要再输出它；这一部分的原文要从第一句起完整翻译，一句也不要省：\n{tail}"));
         }
         previous.clear();
-        let max = route.with_thinking(context::estimate(&p.text) * 2 + 256, settings.thinking);
+        let max = route.with_thinking(context::estimate(&p.text) * 2 + 256, route.level.thinking());
         let (mut cut, mut wrote, mut said) = (false, false, false);
-        provider::stream(route.target.clone(), vec![Msg::new("system", &sys), Msg::new("user", &p.text)], Options { max_tokens: Some(max), thinking: Some(settings.thinking), effort: settings.effort.clone(), ..Default::default() }, |e| match e {
+        provider::stream(route.target.clone(), vec![Msg::new("system", &sys), Msg::new("user", &p.text)], Options { max_tokens: Some(max), thinking: Some(route.level.thinking()), effort: route.level.effort(), ..Default::default() }, |e| match e {
             Event::Reasoning(_) if !wrote && !said => {
                 said = true;
                 on(Update::Status("正在思考…".into()));
@@ -545,7 +541,7 @@ async fn run(app: AppHandle, token: u64, settings: Settings, input: String) {
             f(&mut g);
         }
     };
-    let local = settings.model.as_deref().map_or(p.selection() == super::super::Selection::Local, |m| m.starts_with("local:"));
+    let local = p.profile(settings.model.as_deref()).is_ok_and(|x| x.local_key().is_some());
     if local && p.runtime.ready_model().is_none() {
         set(&|g| g.status = Some("正在启动本地模型…".into()));
     }
@@ -670,7 +666,7 @@ mod tests {
     use crate::youzi::provider::Target;
 
     fn route(window: i64) -> Route {
-        Route { target: Target::Mock { thinking: true }, model: "local:mock".into(), name: "Mock".into(), window, think: Think::Switch }
+        Route { target: Target::Mock { thinking: true, bill: None }, model: "local:mock".into(), name: "Mock".into(), window, think: Think::Switch, level: crate::youzi::cloud::Level::on() }
     }
 
     #[test]
@@ -737,8 +733,7 @@ mod tests {
 
     #[test]
     fn the_mock_model_translates_piece_by_piece() {
-        assert!(!Settings::default().thinking); // off unless turned on
-        let s = Settings { thinking: true, ..Settings::default() };
+        let s = Settings::default();
         let mut out = String::new();
         let mut statuses = vec![];
         tauri::async_runtime::block_on(translate_with(&route(16_384), &s, "你好。\n\n再见。", |u| match u {
@@ -773,11 +768,10 @@ mod tests {
             return;
         }
         let model = std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into());
-        let route = Route { target: Target::Local { model }, model: "local:qwen359b".into(), name: "Qwen3.5 9B".into(), window: 32_768, think: Think::Switch };
         // POMELO_THINK=0: without thinking (Qwen3.5 9B thinks thousands of tokens even for two sentences)
         let think = std::env::var("POMELO_THINK").as_deref() != Ok("0");
+        let route = Route { target: Target::Local { model }, model: "local:qwen359b".into(), name: "Qwen3.5 9B".into(), window: 32_768, think: Think::Switch, level: crate::youzi::cloud::Level::of(think, None) };
         let go = |label: &str, s: &Settings, text: &str| -> (String, Vec<String>) {
-            let s = &Settings { thinking: think, ..s.clone() };
             let t = std::time::Instant::now();
             let (mut out, mut statuses) = (String::new(), vec![]);
             let r = tauri::async_runtime::block_on(translate_with(&route, s, text, |u| match u {

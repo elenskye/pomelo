@@ -162,7 +162,8 @@ impl Format {
 const ABOUT_CHARS: usize = 4000;
 
 /// The backup model at first: DeepSeek Flash (柚子's default cloud model).
-pub const BACKUP: &str = "cloud:deepseek-flash";
+/// None by default: the everyday profile (Flash Max) isn't turned down by Aliyun's content check.
+pub const BACKUP: &str = "";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -172,12 +173,10 @@ pub struct Settings {
     pub md: bool,
     /// Bilingual text: keep only the English.
     pub english_only: bool,
-    /// local:<key> | cloud:<id>; None = 柚子现在选的.
+    /// 模型预设 (profile:<id>, which says how each thinks); None = 柚子现在选的.
     pub worker: Option<String>,
-    pub worker_level: Level,
     pub supervisor: Option<String>,
-    pub supervisor_level: Level,
-    /// cloud:<id> for a request a content check turned down; "" = 不用.
+    /// A cloud profile for a request a content check turned down; "" = 不用.
     pub backup: String,
     /// Chunks at the same time.
     pub parallel: u8,
@@ -209,9 +208,7 @@ impl Default for Settings {
             md: false,
             english_only: false,
             worker: None,
-            worker_level: Level::off(),
             supervisor: None,
-            supervisor_level: Level::word("high"),
             backup: BACKUP.into(),
             parallel: 4,
             folder: None,
@@ -230,12 +227,12 @@ impl Default for Settings {
 
 pub fn checked(mut s: Settings) -> Result<Settings, String> {
     for m in [&s.worker, &s.supervisor] {
-        if m.as_deref().is_some_and(|m| !(m.starts_with("local:") || m.starts_with("cloud:"))) {
-            return Err("不认识这个模型".into());
+        if m.as_deref().is_some_and(|m| crate::youzi::profiles::id_of(m).is_none()) {
+            return Err("不认识这个预设".into());
         }
     }
-    if !(s.backup.is_empty() || s.backup.starts_with("cloud:")) {
-        return Err("备用模型只能选云端模型".into());
+    if !(s.backup.is_empty() || crate::youzi::profiles::id_of(&s.backup).is_some()) {
+        return Err("备用的不是一个预设".into());
     }
     s.parallel = s.parallel.clamp(1, MAX_PARALLEL);
     if !STYLES.iter().any(|x| x.0 == s.style) {
@@ -749,8 +746,9 @@ mod tests {
         let st2 = st.clone();
         std::thread::spawn(move || tx.send(view(&st2).map(|v| (v.settings.supervisor.clone(), v.web_default))));
         let v = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the page's view hung").unwrap();
-        assert_eq!(v, (None, false));
-        assert!(search::service_of(&st.youzi, None).is_none() && search::service_of(&st.youzi, Some("cloud:deepseek-flash")).is_some());
+        assert_eq!(v, (None, true)); // 柚子现在选的 is Flash Max: DeepSeek searches
+        assert_eq!(search::service_of(&st.youzi, None), Some(crate::youzi::cloud::Service::DeepSeek));
+        assert_eq!(search::service_of(&st.youzi, Some("profile:ember")), Some(crate::youzi::cloud::Service::Meta));
     }
 
     #[test]
@@ -792,7 +790,7 @@ mod tests {
     #[test]
     fn settings_and_recent() {
         let s = checked(Settings { parallel: 20, ..Default::default() }).unwrap();
-        assert_eq!((s.parallel, s.supervisor_level, s.worker_level), (MAX_PARALLEL, Level::word("high"), Level::off()));
+        assert_eq!((s.parallel, s.backup.as_str()), (MAX_PARALLEL, ""));
         assert!(checked(Settings { worker: Some("x".into()), ..Default::default() }).is_err());
         assert!(checked(Settings { folder: Some("/no/such/folder".into()), ..Default::default() }).is_err());
         assert_eq!((Level::word("medium").effort().as_deref(), Level::off().thinking()), (Some("medium"), false));
@@ -800,7 +798,7 @@ mod tests {
         let s = checked(Settings { domains: vec!["cs".into(), "general".into(), "public".into(), "cs".into(), "nope".into()], ..Default::default() }).unwrap();
         assert_eq!((s.domains.clone(), domain_names(&s.domains), domain_names(&[])), (vec!["public".to_string(), "cs".to_string()], "公共管理、计算机".to_string(), "通用".to_string()));
         let old: Settings = serde_json::from_str(r#"{"style":"academic","domain":"cs"}"#).unwrap();
-        assert_eq!((old.domains, old.style.as_str(), old.supervisor_level), (vec!["cs".to_string()], "academic", Level::word("high")));
+        assert_eq!((old.domains, old.style.as_str()), (vec!["cs".to_string()], "academic"));
         let saved: Settings = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
         assert_eq!(saved.domains, s.domains);
         // 使用说明: blank is the page's own; a save from before has none; too long is turned down

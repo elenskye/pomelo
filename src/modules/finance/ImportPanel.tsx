@@ -20,7 +20,7 @@ import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { KINDS_KEY, UNCATEGORIZED, useKinds } from "@/shared/kinds/api";
 import { Button, Field, IconButton, TextInput } from "@/shared/ui";
 import { youziApi, useYouziStatus } from "@/modules/youzi/api";
-import { LevelPicker } from "@/modules/youzi/Thinking";
+import { profileOptions } from "@/modules/youzi/ModelMenu";
 import { FIN_KEY, IN_KINDS, OUT_KINDS } from "./api";
 import { AmountInput, CurrencyPicker } from "./fields";
 import { importApi, importerApi, TREATMENTS, useRefundCandidates, type BatchSummary, type ImportDraft, type ImporterPoint, type ImporterSettings, type ImportRow } from "./importApi";
@@ -376,20 +376,21 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
   const qc = useQueryClient();
   const toast = useToast();
   const [confirm, confirmDialog] = useConfirm();
-  const cloud = useYouziStatus().data?.cloud ?? [];
+  const youzi = useYouziStatus().data;
   const settings = useQuery({ queryKey: SETTINGS, queryFn: importerApi.settings });
   const points = settings.data?.points ?? [];
-  const models = cloud.map((m) => ({ value: `cloud:${m.id}`, label: m.name }));
+  // cloud profiles only: the one used last, else the first
+  const models = profileOptions(youzi, true);
   const model = [settings.data?.model].find((m) => m && models.some((x) => x.value === m)) ?? models[0]?.value ?? null;
   // 收支 local only (设置 → 柚子): nothing to read with
   const flowOut = useQuery({ queryKey: ["youzi", "data-cloud"], queryFn: youziApi.dataCloud }).data?.find((m) => m.module === "finance/flow")?.allowed !== false;
   const aiOk = !!model && flowOut;
-  const noAi = !flowOut ? "钱来钱往 · 收支不发给云端" : !model ? "没有云端模型" : null;
+  const noAi = !flowOut ? "钱来钱往 · 收支不发给云端" : !model ? "没有云端的预设" : null;
   const job = useImportJob();
   const previews = job.previews;
   const busy = job.doing;
   const saveSettings = (change: Partial<ImporterSettings>) => {
-    const next = { model: settings.data?.model ?? null, level: settings.data?.level ?? "off", points, ...change };
+    const next = { model: settings.data?.model ?? null, points, ...change };
     qc.setQueryData(SETTINGS, next);
     importerApi.save(next).then((saved) => qc.setQueryData(SETTINGS, saved), (e) => setError(errorText(e)));
   };
@@ -582,8 +583,7 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
         <Bird size={14} aria-label="柚子的助手 Importer" style={{ color: "var(--module-youzi)" }} />
         <span className="mr-auto" />
         {noAi && <span className="text-xs text-muted-foreground">{noAi}</span>}
-        <Dropdown ariaLabel="模型" value={model} options={models.length ? models : [{ value: null, label: "没有云端模型" }]} onChange={(m) => m && saveSettings({ model: m })} align="end" />
-        <LevelPicker label="思考" model={model} value={settings.data?.level ?? "off"} onChange={(level) => saveSettings({ level })} />
+        <Dropdown<string | null> ariaLabel="模型预设" value={model} options={models.length ? models : [{ value: null, label: "没有云端的预设" }]} onChange={(m) => m && saveSettings({ model: m })} align="end" />
         <Button variant="primary" disabled={locked || !aiOk} onClick={() => void pick()}>
           <FileDown size={14} /> {busy || "导入"}
         </Button>

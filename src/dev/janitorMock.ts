@@ -25,7 +25,7 @@ let skill: string | null = null;
 const prompt = (): JanitorPrompt => ({ skill: skill ?? SKILL, custom: skill != null, head: "你是 DevJanitor，柚儿园里帮用户管这台 Mac 磁盘的助手（模拟）。个人文件夹是 /Users/me。", situation: "（模拟）磁盘 494.4 GB，还剩 200.1 GB。\n清理页有一份清单：一键清理 9 类 31 项，能清 22.6 GB（用户自己点）；只列出来、等用户挑的 7 组。要看清单里有什么，用 pomelo_janitor_look 的 cleanup。" });
 
 /** The Agent's conversation (mockIpc makes it) and its model. */
-export const janitorChat: { id: number | null; choice: JanitorChoice } = { id: null, choice: { model: null, thinking: true, effort: null } };
+export const janitorChat: { id: number | null; choice: JanitorChoice } = { id: null, choice: { model: null } };
 /** Its cards, by reply. */
 export const janitorCards = new Map<number, JanitorCard[]>();
 let nextCard = 1;

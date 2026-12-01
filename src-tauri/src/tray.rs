@@ -64,11 +64,16 @@ fn icon(s: &Status) -> tauri::Result<Image<'static>> {
 }
 
 /// The first line: the selected model and its state.
+/// 柚子现在选的: a cloud profile's name, else the local model's state.
 fn headline(s: &Status) -> String {
-    match s.selection.strip_prefix("cloud:").and_then(|id| s.cloud.iter().find(|m| m.id == id)) {
-        Some(m) => format!("{} · 云端", m.name),
-        None => s.local.presentation.menu_title.clone(),
+    match current(s) {
+        Some(p) if p.cloud_id().is_some() => format!("{} · 云端", p.name),
+        _ => s.local.presentation.menu_title.clone(),
     }
+}
+
+fn current(s: &Status) -> Option<&crate::youzi::profiles::Profile> {
+    s.profiles.iter().find(|p| p.code() == s.selection)
 }
 
 fn service(s: &Status, svc: Svc) -> &ServiceStatus {
@@ -85,7 +90,7 @@ fn service_title(s: &Status, svc: Svc) -> String {
 /// Everything the menu shows; a change rebuilds it.
 fn signature(s: &Status) -> String {
     let local: Vec<String> = s.local.models.iter().map(|m| format!("{}|{}", m.key, m.name)).collect();
-    let cloud: Vec<String> = s.cloud.iter().map(|m| format!("{}|{}", m.id, m.name)).collect();
+    let cloud: Vec<String> = s.profiles.iter().map(|p| format!("{}|{}|{}", p.id, p.name, p.model)).collect();
     format!(
         "{}\n{:?}\n{:?}|{:?}|{}\n{}\n{}|{:?}|{}|{:?}\n{}\n{:?}\n{:?}",
         headline(s),
@@ -107,7 +112,7 @@ fn signature(s: &Status) -> String {
 fn build(app: &AppHandle, s: &Status) -> tauri::Result<Menu<Wry>> {
     let item = |id: &str, text: &str, enabled: bool| MenuItem::with_id(app, id, text, enabled, None::<&str>);
     let sep = || PredefinedMenuItem::separator(app);
-    let local_selected = s.selection == "local";
+    let local_selected = current(s).is_some_and(|p| p.local_key().is_some());
     let active = s.local.active.as_ref().map(|m| m.key.as_str());
 
     let mut top: Vec<Box<dyn IsMenuItem<Wry>>> = vec![Box::new(item("status", &headline(s), false)?)];
@@ -124,25 +129,18 @@ fn build(app: &AppHandle, s: &Status) -> tauri::Result<Menu<Wry>> {
         item("capture", "速记（⌥Space 被别的 App 占用）", true)?
     }));
 
-    // 切换聊天模型
-    let mut models: Vec<Box<dyn IsMenuItem<Wry>>> = vec![Box::new(item("h-local", "本地模型", false)?)];
-    for m in &s.local.models {
-        let on = local_selected && active == Some(m.key.as_str());
-        models.push(Box::new(CheckMenuItem::with_id(app, format!("model:local:{}", m.key), &m.name, !on && !s.local.working, on, None::<&str>)?));
+    // 切换模型预设
+    let mut models: Vec<Box<dyn IsMenuItem<Wry>>> = vec![];
+    for p in &s.profiles {
+        let on = s.selection == p.code();
+        let busy = p.local_key().is_some_and(|k| s.local.working && active != Some(k));
+        models.push(Box::new(CheckMenuItem::with_id(app, format!("model:{}", p.code()), &p.name, !on && !busy, on, None::<&str>)?));
     }
-    if s.local.models.is_empty() {
-        models.push(Box::new(item("h-none", "模型清单里没有可用的模型", false)?));
-    }
-    if !s.cloud.is_empty() {
-        models.push(Box::new(sep()?));
-        models.push(Box::new(item("h-cloud", "云端模型", false)?));
-        for m in &s.cloud {
-            let on = s.selection == format!("cloud:{}", m.id);
-            models.push(Box::new(CheckMenuItem::with_id(app, format!("model:cloud:{}", m.id), &m.name, !on, on, None::<&str>)?));
-        }
+    if s.profiles.is_empty() {
+        models.push(Box::new(item("h-none", "还没有模型预设", false)?));
     }
     let refs: Vec<&dyn IsMenuItem<Wry>> = models.iter().map(|b| b.as_ref()).collect();
-    let switch = Submenu::with_id_and_items(app, "switch", if s.generating { "切换聊天模型（正在生成回复）" } else { "切换聊天模型" }, !s.generating, &refs)?;
+    let switch = Submenu::with_id_and_items(app, "switch", if s.generating { "切换模型预设（正在生成回复）" } else { "切换模型预设" }, !s.generating, &refs)?;
     top.push(Box::new(switch));
     top.push(Box::new(item("stop", "停止本地模型", active.is_some() && !s.local.working && !s.generating)?));
     top.push(Box::new(sep()?));

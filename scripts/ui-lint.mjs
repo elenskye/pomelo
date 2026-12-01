@@ -18,10 +18,12 @@ const palette = process.argv[5] || 'yellow';
 const theme = process.argv[6] || 'light';
 const only = process.env.ROUTES ? process.env.ROUTES.split(',') : null;
 
-const ROUTES = ['/', '/todo', '/books', '/films', '/games', '/drawing', '/packing', '/finance', '/finance/assets', '/finance/reports', '/finance/import', '/jobs', '/jobs/table', '/jobs/stats', '/notes', '/articles', '/articles/write', '/articles/settings', '/days', '/site', '/site/publish', '/site/works', '/site/now', '/site/about', '/site/career', '/site/assets', '/site/site', '/canvas', '/atlas', '/vault', '/bookmarks', '/youzi', '/translate', '/translate/prompt', '/pub2md', '/pub2md/work', '/pub2md/prompt', '/pub2md/settings', '/seeker', '/seeker/resume', '/seeker/library', '/seeker/dossiers', '/seeker/rules', '/seeker/apply', '/seeker/history', '/seeker/settings', '/rater', '/rater/bank', '/rater/cards', '/rater/interview', '/rater/rules', '/rater/settings', '/janitor', '/janitor/disk', '/janitor/clean', '/janitor/backup', '/janitor/env', '/janitor/agent', '/janitor/settings', '/calendar', '/settings', '/settings/general', '/settings/data', '/settings/youzi', '/settings/modules', '/settings/health'];
+const ROUTES = ['/', '/todo', '/books', '/films', '/games', '/drawing', '/packing', '/finance', '/finance/assets', '/finance/reports', '/finance/import', '/jobs', '/jobs/table', '/jobs/stats', '/notes', '/articles', '/articles/write', '/articles/settings', '/days', '/site', '/site/publish', '/site/works', '/site/now', '/site/about', '/site/career', '/site/assets', '/site/site', '/canvas', '/atlas', '/vault', '/bookmarks', '/youzi', '/translate', '/translate/prompt', '/pub2md', '/pub2md/work', '/pub2md/prompt', '/pub2md/settings', '/seeker', '/seeker/resume', '/seeker/library', '/seeker/dossiers', '/seeker/rules', '/seeker/apply', '/seeker/history', '/seeker/settings', '/rater', '/rater/bank', '/rater/cards', '/rater/interview', '/rater/rules', '/rater/settings', '/janitor', '/janitor/disk', '/janitor/clean', '/janitor/backup', '/janitor/env', '/janitor/agent', '/janitor/settings', '/calendar', '/settings', '/settings/general', '/settings/data', '/settings/youzi', '/settings/api', '/settings/profiles', '/settings/modules', '/settings/health'];
 
 // extra states: [route, label, async (page) => void]
 const EXTRA = [
+  ['/settings/profiles', 'new profile', async (p) => p.getByRole('button', { name: '新增预设' }).click({ timeout: 2000 })],
+  ['/settings/profiles', 'new model', async (p) => p.getByRole('button', { name: '新增模型' }).click({ timeout: 2000 })],
   ['/atlas', 'a year', async (p) => p.getByRole('button', { name: /^时间穿梭：2025/ }).click({ timeout: 2000 })],
   ['/atlas', 'designs', async (p) => { const back = p.locator('.pm-page-head button', { hasText: '全部年份' }); if (await back.count()) await back.click(); await p.locator('.pm-page-head button', { hasText: '样式' }).click({ timeout: 2000 }); }],
   ['/finance', 'entry panel', async (p) => p.locator('.pm-sheet tbody tr').first().click({ timeout: 2000 })],
@@ -61,8 +63,9 @@ const lint = () => {
   }
   // 2. plain CSS boxes: drawn by the browser (straight lines), not by hand. Atlas's covers are drawn by a frozen design
   //    (its 「截至」 stamp is a rubber stamp on purpose) and checked in visual-atelier, like the 小报 in its frame.
+  //    Dialogs and popovers keep their lines (design.md: what's in 菜单、弹窗 isn't hand-drawn).
   for (const el of root.querySelectorAll('*')) {
-    if (el.closest('[data-hand-painted],[data-nolint],.atlas-cover-art') || el.dataset.hand || el.hasAttribute('data-auto-card') || !vis(el)) continue;
+    if (el.closest('[data-hand-painted],[data-nolint],.atlas-cover-art,dialog,[popover]') || el.dataset.hand || el.hasAttribute('data-auto-card') || !vis(el)) continue;
     // small chips (附件、文件名的小签) keep a fine line on purpose
     if (el.tagName === 'BUTTON' && el.getBoundingClientRect().height <= 34 && el.getBoundingClientRect().width <= 240) continue;
     if (/^(INPUT|IMG|IFRAME|VIDEO|CANVAS|TEXTAREA|SELECT|svg|path)$/i.test(el.tagName)) continue;

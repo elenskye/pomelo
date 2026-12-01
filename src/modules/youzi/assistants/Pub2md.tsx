@@ -11,14 +11,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { FileText, FolderOpen, X } from "@/shared/icons";
 import { MmdPreview } from "./MmdPreview";
-import { Dropdown, type DropdownOption } from "@/shared/Dropdown";
+import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { useDropTarget } from "@/shared/attachments/target";
 import { Button, IconButton, Segmented, Switch, TextInput } from "@/shared/ui";
-import { youziApi, useYouziStatus, type Level, type Pub2mdFormat, type Pub2mdPart, type Pub2mdRecent, type Pub2mdSettings, type Pub2mdStaged, type Pub2mdView } from "../api";
-import { modelOptions } from "../ModelMenu";
-import { useModels } from "../Schedules";
-import { LevelPicker } from "../Thinking";
+import { youziApi, type Pub2mdFormat, type Pub2mdPart, type Pub2mdRecent, type Pub2mdSettings, type Pub2mdStaged, type Pub2mdView } from "../api";
+import { ProfilePicker } from "../ModelMenu";
 import { useSubNav, useSubPage } from "@/app/subpage";
 import { watchJob } from "@/app/Pomelo";
 import { MdField } from "@/shared/editor/MdField";
@@ -197,22 +195,9 @@ export function Pub2mdPage() {
   );
 }
 
-function ModelRow(props: { name: string; model: string | null; level: Level; onChange: (model: string | null, level: Level) => void }) {
-  const { models, keep } = useModels(props.model, props.level !== "off");
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Dropdown<string | null> ariaLabel={`${props.name} 的模型`} value={props.model} options={models} foldKey="models" onChange={(m) => props.onChange(m, props.level)} menuMaxHeight={360} />
-      <LevelPicker label={`${props.name} 的思考`} model={props.model} value={props.level} onChange={(l) => props.onChange(keep(props.model, l !== "off"), l)} />
-    </div>
-  );
-}
-
-/** The backup model: a cloud one (a local one can't see the pages and would have to be started), or 不用. */
+/** The backup: a cloud profile (a local one can't see the pages and would have to be started), or 不用. */
 function BackupRow(props: { value: string; onChange: (v: string) => void }) {
-  const status = useYouziStatus().data;
-  const options: DropdownOption<string>[] = [...modelOptions(status).filter((o) => o.value.startsWith("cloud:")), { value: "", label: "不用" }];
-  if (!options.some((o) => o.value === props.value)) options.unshift({ value: props.value, label: "（已经不在了）" });
-  return <Dropdown<string> ariaLabel="备用模型" value={props.value} options={options} foldKey="models" onChange={props.onChange} menuMaxHeight={360} />;
+  return <ProfilePicker label="备用模型" cloudOnly follow="不用" value={props.value || null} onChange={(v) => props.onChange(v ?? "")} />;
 }
 
 function Options(props: { settings: Pub2mdSettings; onChange: (s: Pub2mdSettings) => void; data: Pub2mdView }) {
@@ -385,15 +370,14 @@ function Current(props: { data: Pub2mdView; onStop: () => void; onOpen: (folder:
   );
 }
 
-/** 使用说明 until 设置 changes it: what it does and the model pairs the real tests settled on
- *  (~/Downloads/Pub2MD 测试/测试记录.md). */
+/** 使用说明 until 设置 changes it: what it does and which 模型预设 to pick (1.2.5: Flash Max where it can; the earlier
+ *  real tests are in ~/Downloads/Pub2MD 测试/测试记录.md). */
 const ABOUT = `PDF、Word、图片经 Mathpix 识别，分块整理、翻译成中文。Worker 逐块做；Supervisor 审定切块、定术语表、排查出错的块、通读全文，开精修时再逐块审一遍。
 
-- **日常**：GPT-6.1 Sol（思考 中）+ DeepSeek Flash · 35 页论文约 4 分钟、0.5 美元
-- **Claude**：Claude Sonnet 5.5（思考 高）+ DeepSeek Flash · Sonnet 5.5 要开高思考，通读才够细；比 Sol 贵约一半
+- **日常**：Worker、Supervisor 都用「Flash Max」（跟柚子现在选的）
+- **Claude**：Supervisor 用「Sonnet 写作」，Worker 用「Flash Max」 · 通读更细，贵一些
 - **精修**：交作业、交稿时开 · 多改出漏译和意思偏差，费用约翻倍；日常阅读不必开
-- **短论文**：Sol + GLM-5.3 FlashX（思考选「总是」） · 公式编号补得最全；长文慢、贵
-- **备用模型**：DeepSeek Flash · 被内容审核拦下或请求一直失败时接手`;
+- **备用模型**：Supervisor 用阿里云的预设时才要选（被内容审核拦下时接手）；DeepSeek 不会被它拦`;
 
 function About(props: { text: string }) {
   return (
@@ -411,10 +395,10 @@ function SettingsTab(props: { data: Pub2mdView; settings: Pub2mdSettings; onChan
       <div className="mx-auto max-w-3xl py-5">
         <Section title="模型">
           <Row label="Worker">
-            <ModelRow name="Worker" model={s.worker} level={s.workerLevel} onChange={(worker, workerLevel) => props.onChange({ ...s, worker, workerLevel })} />
+            <ProfilePicker label="Worker 的模型" follow="柚子现在选的" value={s.worker} onChange={(worker) => props.onChange({ ...s, worker })} />
           </Row>
           <Row label="Supervisor">
-            <ModelRow name="Supervisor" model={s.supervisor} level={s.supervisorLevel} onChange={(supervisor, supervisorLevel) => props.onChange({ ...s, supervisor, supervisorLevel })} />
+            <ProfilePicker label="Supervisor 的模型" follow="柚子现在选的" value={s.supervisor} onChange={(supervisor) => props.onChange({ ...s, supervisor })} />
           </Row>
           <Row label="备用模型">
             <BackupRow value={s.backup} onChange={(backup) => props.onChange({ ...s, backup })} />

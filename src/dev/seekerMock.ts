@@ -83,7 +83,7 @@ const sample = (): SeekerCatalog => ({
   ],
   revisions: [],
   groups: [],
-  settings: { model: null, thinking: false, effort: null, features: {}, cloudAllowed: false },
+  settings: { model: null, features: {}, cloudAllowed: false },
 });
 /** knowledge/ of the mock Seeker folder: one folder per company; names as 招聘索引.md would give them. */
 const COMPANIES: { folder: string; auto: string; names: string[] }[] = [
@@ -160,7 +160,7 @@ const sampleBank = (): RaterBank => ({
 });
 /** 400 字 in 90 s: a CJK character one 字, a Latin word or number two (rater.rs `seconds`). */
 const seconds = (text: string) => Math.ceil((((text.match(/[\u3400-\u9fff\uf900-\ufaff]/g) ?? []).length + 2 * (text.match(/[A-Za-z0-9]+(?:['’.\-][A-Za-z0-9]+)*/g) ?? []).length) * 90) / 400);
-let raterOptions: RaterOptions = { model: null, thinking: false, effort: null, features: {} };
+let raterOptions: RaterOptions = { model: null, features: {} };
 /** The rules the program brings (Rust rater/qbank.rs `builtins`), shortened. */
 const BUILTINS: RaterBuiltin[] = [
   { category: "简历题", title: "工作流", points: ["面试官照着简历问，要有问必答：按每段经历各出几道。", "只用素材和经历档案里有的事实。"], whole: true },
@@ -170,7 +170,7 @@ const BUILTINS: RaterBuiltin[] = [
   { category: "复盘", title: "复盘记录", points: ["按面试里问的顺序一题一题记：问题、用户当时怎么答的、面试官当场的反应。", "一次只问一两件事；用户说得笼统时追问细节。", "都记齐了，把整张表念一遍给用户确认。"], whole: false },
   { category: "复盘", title: "复盘卡", points: ["summary：一两句总评，发生的事实和个人判断分开说。", "hits / misses：准备到了的和没准备到的，asked 写问的序号。", "questions：值得加进题库的题；rules：最多 2 条长期规则的提议。"], whole: false },
 ];
-const choice = (feature: string) => raterOptions.features[feature] ?? { model: raterOptions.model, thinking: raterOptions.thinking, effort: raterOptions.effort };
+const choice = (feature: string) => (raterOptions.features[feature]?.model ? raterOptions.features[feature] : { model: raterOptions.model });
 const bankView = (): RaterBank => structuredClone({ ...seekerMock.rater, seconds: Object.fromEntries(seekerMock.rater.questions.map((q) => [q.id, seconds(q.answer)])), practice: tallies(seekerMock.practice) });
 
 // ---- 卡片练习 (Rust rater/practice.rs, loosely) ----
@@ -213,10 +213,9 @@ const onScreen = (id: unknown, card: unknown) => {
   if (i !== card) throw new Error("卡片对不上了，请重新打开这一轮");
   return r;
 };
+/** qbank.rs `chosen_model`: the function's profile (none: 柚子现在选的); a cloud one needs Seeker's 允许发给云端. */
 const modelCheck = (feature: string) => {
-  const model = choice(feature).model;
-  if (!model) throw new Error("请先在 Rater 的设置里选模型");
-  if (model.startsWith("cloud:") && !catalog().settings.cloudAllowed) throw new Error("Seeker 资料（Rater 也照它）还没允许发给云端，请在 Seeker 的设置里打开，或选本地模型");
+  if (seekerMock.profileIsCloud(choice(feature).model) && !catalog().settings.cloudAllowed) throw new Error("Seeker 资料（Rater 也照它）还没允许发给云端，请在 Seeker 的设置里打开，或选本地模型的预设");
 };
 const canFollow = (r: RaterRound, card: number) => {
   const k = r.cards[card];
@@ -433,7 +432,7 @@ const practiceHandlers: Record<string, (a: Args) => unknown> = {
 type Job = { id: number; company: string; position: string | null; location: string | null; link: string | null; note: string | null; createdAt: string };
 const emptyDesk = (): SeekerDesk => ({ draft: null, updatedAt: null, baseline: null });
 /** `job`: 投石问路's jobs (mockIpc sets it). */
-export const seekerMock: { workspace: SeekerWorkspace; rater: RaterBank; practice: RaterRound[]; interviews: RaterInterviews; job: (id: number) => Job | undefined; wrap: <T>(label: string, f: () => T) => T; modelCheck: (feature: string) => void; jobLink: (id: number) => RaterJob } = { rater: sampleBank(), practice: [], interviews: { preps: [], reviews: [], summaries: [] }, modelCheck: (f) => modelCheck(f), jobLink: (id) => jobLink(id), wrap: (_label, f) => f(), workspace: { folder: "", ...emptyDesk(), en: emptyDesk(), catalog: sample(), output: { template: null, templateEn: null, exports: [], links: [] } }, job: () => undefined };
+export const seekerMock: { workspace: SeekerWorkspace; rater: RaterBank; practice: RaterRound[]; interviews: RaterInterviews; job: (id: number) => Job | undefined; wrap: <T>(label: string, f: () => T) => T; modelCheck: (feature: string) => void; choiceOf: (feature: string) => string | null; profileIsCloud: (code: string | null) => boolean; jobLink: (id: number) => RaterJob } = { rater: sampleBank(), practice: [], interviews: { preps: [], reviews: [], summaries: [] }, modelCheck: (f) => modelCheck(f), choiceOf: (f) => choice(f).model, profileIsCloud: () => true, jobLink: (id) => jobLink(id), wrap: (_label, f) => f(), workspace: { folder: "", ...emptyDesk(), en: emptyDesk(), catalog: sample(), output: { template: null, templateEn: null, exports: [], links: [] } }, job: () => undefined };
 const catalog = () => seekerMock.workspace.catalog;
 const langOf = (a: { lang?: unknown }): SeekerLang => (a.lang === "en" ? "en" : "cn");
 /** The Chinese desk is the workspace itself (its names from before English). */
@@ -835,9 +834,9 @@ export const seekerHandlers: Record<string, (a: Args) => unknown> = {
     const c = catalog();
     const record = a.kind === "material" ? structuredClone(c.records.find((r) => r.id === a.recordId) ?? null) : null;
     const lang: SeekerLang = record ? (record.lang === "en" ? "en" : "cn") : langOf(a);
-    const model = (c.settings.features[a.kind as string] ?? c.settings).model;
-    if (!model) throw new Error("请先在 Seeker 的设置里给这项工作选模型");
-    if (model.startsWith("cloud:") && !c.settings.cloudAllowed) throw new Error("Seeker 资料还没允许发给云端");
+    // model.rs `ask`: the function's profile (none: 柚子现在选的); a cloud one needs 允许发给云端
+    const model = (c.settings.features[a.kind as string]?.model ?? c.settings.model) ?? null;
+    if (seekerMock.profileIsCloud(model) && !c.settings.cloudAllowed) throw new Error("Seeker 资料尚未允许发给云端，请在 Seeker 设置里打开，或选本地模型的预设");
     if (!["select", "material"].includes(a.kind as string)) throw new Error("未知的建议类型");
     await wait(1500);
     if (String(a.request ?? "").includes("失败测试")) throw new Error("模拟的失败：模型回复被截断，请缩小处理范围后重试");
@@ -861,9 +860,9 @@ export const seekerHandlers: Record<string, (a: Args) => unknown> = {
     const lang = langOf(a);
     const kind = a.kind as string;
     const points = (a.points as string[] | undefined) ?? [];
-    const model = (c.settings.features[kind] ?? c.settings).model;
-    if (!model) throw new Error("请先在 Seeker 的设置里给这项工作选模型");
-    if (model.startsWith("cloud:") && !c.settings.cloudAllowed) throw new Error("Seeker 资料还没允许发给云端");
+    // model.rs `ask`: the function's profile (none: 柚子现在选的); a cloud one needs 允许发给云端
+    const model = (c.settings.features[kind]?.model ?? c.settings.model) ?? null;
+    if (seekerMock.profileIsCloud(model) && !c.settings.cloudAllowed) throw new Error("Seeker 资料尚未允许发给云端，请在 Seeker 设置里打开，或选本地模型的预设");
     if (kind === "polish" && !points.length) throw new Error("请先在简历里选中要润色的要点");
     const draft = desk(lang).draft;
     if (!draft) throw new Error("还没有简历草稿");

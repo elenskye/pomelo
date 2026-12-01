@@ -20,7 +20,7 @@ import { useHiddenModules } from "./hidden";
 import { useLookColors } from "./moduleLooks";
 import { moduleLabel } from "./modules";
 import { usePublishedContext, type PageContext } from "./pageContext";
-import { reportProblem, useJobWatch } from "./Pomelo";
+import { reportProblem, useJobWatch, useBillWatch } from "./Pomelo";
 import { SearchBox } from "./Search";
 import { TabsProvider, useTabs } from "./tabs";
 import { TopBar } from "./TopBar";
@@ -277,6 +277,7 @@ function Shell() {
   useVaultIdleLock(ok);
   useSearchKey(ok, openSearch);
   useJobWatch();
+  useBillWatch();
   useLookColors();
   // 柚子's 小窗: not on the 柚子 page, not when 柚子 is hidden
   const [hidden] = useHiddenModules();

@@ -514,7 +514,7 @@ pub async fn summarize(target: &Target, counter: &Counter, window: i64, thinking
         provider::stream(target.clone(), messages, Options { max_tokens: Some(output), thinking: Some(thinking), ..Default::default() }, |e| match e {
             Event::Content(t) => result.push_str(&t),
             Event::Finished(r) => cut = r == "length",
-            Event::Usage { prompt, completion } => reported = Some((prompt, completion)),
+            Event::Usage { prompt, completion, .. } => reported = Some((prompt, completion)),
             Event::Reasoning(_) | Event::ToolCalls(_) | Event::ReasoningDetails(_) | Event::Queued(_) => {}
         })
         .await?;
@@ -571,8 +571,7 @@ pub fn end(app: &AppHandle, job: &SummaryJob, state: &'static str, result: Optio
 async fn run(app: AppHandle, job: Arc<SummaryJob>, route: Route, plan: Plan) {
     let window = window(&route).await;
     let counter = Counter::for_target(&route.target);
-    let thinking = app.state::<AppState>().youzi.with_db(|c| c.query_row("SELECT thinking FROM sessions WHERE id = ?1", [job.session_id], |r| r.get(0)).map_err(super::super::modules::common::err)).unwrap_or(true);
-    match summarize(&route.target, &counter, window, thinking, &plan).await {
+    match summarize(&route.target, &counter, window, route.level.thinking(), &plan).await {
         Ok(r) => end(&app, &job, "completed", Some(r), window, None),
         Err(e) => end(&app, &job, "failed", None, window, Some(e)),
     }
@@ -601,8 +600,8 @@ pub async fn youzi_context(app: AppHandle, session_id: i64, prompt: String) -> R
     })?;
     let window = window(&route).await;
     let counter = Counter::for_target(&route.target);
-    // as sending will: earlier lookups that may go, room kept for looking things up in Pomelo
-    let (mut req, mut kept) = (req, 0);
+    // as sending will: the profile's 思考, earlier lookups that may go, room kept for looking things up in Pomelo
+    let (mut req, mut kept) = (Request { thinking: route.level.thinking(), effort: route.level.effort(), ..req }, 0);
     match chat::access_for(&app, &route) {
         Some((access, today)) => {
             req.with_lookups(|q| access.may_send(q));
@@ -757,10 +756,10 @@ mod tests {
     fn chunked_summaries_with_the_mock_model() {
         let plan = Plan { through: 1, source: "用户：\n".to_string() + &"很长的问题。".repeat(3000), previous: Some("旧摘要".into()) };
         let counter = Counter { local: None };
-        let (text, (p, k)) = tauri::async_runtime::block_on(summarize(&Target::Mock { thinking: true }, &counter, 4096, false, &plan)).unwrap();
+        let (text, (p, k)) = tauri::async_runtime::block_on(summarize(&Target::Mock { thinking: true, bill: None }, &counter, 4096, false, &plan)).unwrap();
         assert!(text.starts_with("模拟摘要") && p > 0 && k > 0, "{text}");
         // a window too small for even the instructions
-        let tiny = tauri::async_runtime::block_on(summarize(&Target::Mock { thinking: false }, &counter, 300, false, &plan));
+        let tiny = tauri::async_runtime::block_on(summarize(&Target::Mock { thinking: false, bill: None }, &counter, 300, false, &plan));
         assert!(tiny.unwrap_err().contains("无法容纳"));
     }
 }

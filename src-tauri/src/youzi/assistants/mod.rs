@@ -15,20 +15,13 @@ pub mod seeker;
 pub mod site;
 pub mod translate;
 
-/// A function's model and 思考 on an assistant's settings page (Rater's, Seeker's).
+/// A function's 模型预设 on an assistant's settings page (Rater's, Seeker's, DevJanitor's): `profile:<id>`, None =
+/// the default (柚子现在选的, or the assistant's own default). What was kept before 1.2.5 (`thinking`, `effort`) is
+/// no longer read: the profile says how it thinks.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Choice {
     pub model: Option<String>,
-    pub thinking: bool,
-    /// Its 思考强度 (None: the model's default).
-    pub effort: Option<String>,
-}
-
-impl Choice {
-    pub fn level(&self) -> super::cloud::Level {
-        super::cloud::Level::of(self.thinking, self.effort.as_deref())
-    }
 }
 
 /// What the assistants are doing right now (in memory).

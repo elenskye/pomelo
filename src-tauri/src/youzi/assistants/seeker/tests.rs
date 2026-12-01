@@ -451,7 +451,7 @@ fn the_workspace_goes_through_the_data_file_whole() {
     let seeker = rec.seeker.as_ref().unwrap();
     assert_eq!((seeker.catalog.records.len(), seeker.catalog.revisions.len(), seeker.catalog.groups.len(), seeker.output.exports.len(), seeker.output.links.len()), (16, 1, 1, 1, 1)); // the two 个人约定 are one rule now
     assert!(!seeker.output.exports[0].materials.is_empty());
-    assert!(seeker.output.template.is_some() && seeker.catalog.settings.thinking && seeker.cn.baseline.is_some());
+    assert!(seeker.output.template.is_some() && seeker.cn.baseline.is_some());
     assert_eq!((seeker.job_companies.len(), seeker.cn.draft.as_ref().unwrap().job.as_ref().map(|j| j.id), seeker.cn.draft.as_ref().unwrap().notes.len()), (1, Some(4), 1));
 
     let b = memory_db();
@@ -1440,13 +1440,13 @@ fn settings_from_before_the_settings_page_become_the_default_and_a_function_of_i
     let read = |json: &str| serde_json::from_str::<catalog::Settings>(json).unwrap();
     let s = read(r#"{"selectionModel":"local:qwen","reviewModel":"cloud:d","thinking":true,"cloudAllowed":true}"#);
     assert_eq!((s.model.as_deref(), s.of("select").model.as_deref(), s.of("polish").model.as_deref()), (Some("cloud:d"), Some("local:qwen"), Some("cloud:d")));
-    assert!(s.of("select").thinking && s.of("material").thinking && s.cloud_allowed);
+    assert!(s.cloud_allowed);
     assert_eq!(read(&serde_json::to_string(&s).unwrap()), s, "saved and read again");
     // the same model: nothing of its own; only 选材's: the others still have none
     assert!(read(r#"{"selectionModel":"local:a","reviewModel":"local:a"}"#).features.is_empty());
     let only = read(r#"{"selectionModel":"local:a"}"#);
     assert_eq!((only.of("select").model.as_deref(), only.of("review").model), (Some("local:a"), None));
-    // a function's own level, the default's level
-    let s = read(r#"{"model":"cloud:d","thinking":true,"effort":"high","features":{"review":{"model":"cloud:h","thinking":true,"effort":"max"}}}"#);
-    assert_eq!((s.of("review").level().0.as_str(), s.of("select").level().0.as_str()), ("max", "high"));
+    // since 1.2.5 the profile says how it thinks: what was kept beside the model is no longer read
+    let s = read(r#"{"model":"profile:flash-max","thinking":true,"effort":"high","features":{"review":{"model":"profile:terra","thinking":true,"effort":"max"},"polish":{}}}"#);
+    assert_eq!((s.of("review").model.as_deref(), s.of("select").model.as_deref(), s.of("polish").model.as_deref()), (Some("profile:terra"), Some("profile:flash-max"), Some("profile:flash-max")));
 }

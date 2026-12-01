@@ -927,18 +927,19 @@ const finEntry = (id: unknown) => {
   return e;
 };
 const finScreenshotPreview = "data:image/svg+xml;charset=utf-8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="700"><rect width="600" height="700" fill="#f5f2eb"/><g font-family="sans-serif" font-size="24" fill="#242424"><text x="30" y="60">Screenshot preview (test)</text><text x="30" y="180">Cafe</text><text x="410" y="180">-12.50</text><text x="30" y="400">Shop</text><text x="410" y="400">-8.00</text></g></svg>');
-/** importer.rs `route`: one of 柚子's cloud models, while 钱来钱往 · 收支 may go to the cloud; its name. */
+/** importer.rs `route`: a cloud 模型预设 (another code: 柚子现在选的), while 钱来钱往 · 收支 may go to the cloud; its name. */
 const finModel = (model: unknown) => {
-  const m = pky.cloud.find((x) => `cloud:${x.id}` === model);
-  if (!m) throw "先选一个云端模型";
+  const prof = pProfileOf(typeof model === "string" ? model : null);
+  if (!prof) throw P_NO_PROFILE;
+  if (!prof.model.startsWith("cloud:")) throw "Importer 要用云端模型（本地模型看不了图片），换一个预设";
   if (!pDataCloud().find((x) => x.module === "finance/flow")?.allowed) throw "钱来钱往 · 收支设成了不发给云端（设置 → 柚子），用不了 Importer";
-  return m.name;
+  return pRoute(`profile:${prof.id}`).modelName;
 };
 /** A new 账单 goes on top of the list. */
 const finTop = () => Math.min(1, ...fin.imports.map((b) => b.summary.sortOrder)) - 1;
 /** The model takes a moment. */
 const finLater = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 400));
-let finImporter: { model: string | null; level: string; points: { text: string; on: boolean }[] } = { model: null, level: "off", points: [] };
+let finImporter: { model: string | null; points: { text: string; on: boolean }[] } = { model: null, points: [] };
 const finHandlers: Record<string, (a: Args) => unknown> = {
   fin_range: (a) => {
     const from = String(a.from), to = String(a.to);
@@ -956,7 +957,7 @@ const finHandlers: Record<string, (a: Args) => unknown> = {
   youzi_importer: () => finImporter,
   youzi_importer_save: (a) => {
     const v = a.settings as typeof finImporter;
-    finImporter = { model: v.model, level: v.level, points: v.points.map((p) => ({ ...p, text: p.text.trim() })).filter((p) => p.text) };
+    finImporter = { model: v.model, points: v.points.map((p) => ({ ...p, text: p.text.trim() })).filter((p) => p.text) };
     return finImporter;
   },
   // importer.rs: a file → a batch, read by the model. A screenshot has a preview; &finance=dbs is a PDF with a same-amount entry.
@@ -2452,6 +2453,11 @@ const pModels: PModel[] = (
 /** A reply or summary being written; model "local:<key>" | "cloud:<id>"; queued = waiting for the local model. */
 type PAsk = { id: number; runId: number; questions: { question: string; kind: string; options: string[] }[]; answers: { picked: string[]; other: string }[] | null; state: string };
 type PRunState = { asking?: boolean; id: number; session: number; kind: "reply" | "summary"; model: string; msg: PMsg | null; timer: number; done: (state: string, error: string | null) => void; reading?: { current: number; total: number; label: string } | null; queued?: boolean };
+type PCloud = { id: string; name: string; apiModel: string; service: string; contextWindow: number; maxOutputTokens: number; thinking: string; efforts: string[]; defaultEffort: string | null; price: { input: number; output: number; cacheRead: number } | null };
+type PProfile = { id: string; name: string; model: string; thinking: boolean; effort: string | null; maxInput: number | null; maxOutput: number | null; note: string };
+/** API 接口 (cloud.rs `Service::ALL`): code, name. */
+const P_SERVICES = [["anthropic", "Anthropic"], ["openAI", "OpenAI"], ["google", "Gemini"], ["meta", "Meta"], ["aliyun", "Aliyun"], ["deepSeek", "DeepSeek"]] as const;
+const P_YUAN = ["aliyun", "deepSeek"];
 const pky = {
   active: (new URLSearchParams(location.search).get("youzi") === "ready" ? pModels[1] : null) as PModel | null,
   readiness: (new URLSearchParams(location.search).get("youzi") === "ready" ? "ready" : "idle") as "idle" | "loading" | "ready",
@@ -2461,18 +2467,27 @@ const pky = {
     embedding: { state: "stopped" as "stopped" | "starting" | "running", working: false, ours: false },
     rerank: { state: "stopped" as "stopped" | "starting" | "running", working: false, ours: false },
   },
-  selection: "local",
+  /** 柚子现在选的 (profiles.rs): "profile:<id>". */
+  selection: "profile:flash-max",
+  /** 设置 → 模型预设's models: the recommended ones (cloud.rs `defaults`). */
   cloud: [
-    { id: "deepseek-flash", name: "DeepSeek Flash", apiModel: "deepseek-flash", service: "deepSeek", contextWindow: 1048576, maxOutputTokens: 8192, thinking: "switch", efforts: ["low", "high", "max"], defaultEffort: "high" },
-    { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", apiModel: "deepseek-v4-pro", service: "deepSeek", contextWindow: 1048576, maxOutputTokens: 8192, thinking: "switch", efforts: ["low", "high", "max"], defaultEffort: null },
-    // a long list across providers (the menus fold it by provider)
-    { id: "gpt-6-1-sol", name: "GPT-6.1 Sol", apiModel: "gpt-6.1-sol", service: "openAI", contextWindow: 1048576, maxOutputTokens: 32768, thinking: "switch", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: null },
-    { id: "haiku-5-5", name: "Haiku 5.5", apiModel: "claude-haiku-5-5", service: "anthropic", contextWindow: 262144, maxOutputTokens: 32768, thinking: "switch", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "xhigh" },
-    { id: "qwen-max", name: "Qwen3.8 Max", apiModel: "qwen/qwen3.8-max-0902", service: "openRouter", contextWindow: 1000000, maxOutputTokens: 32768, thinking: "switch", efforts: ["low", "medium", "high"], defaultEffort: null },
-    { id: "qwen-flash", name: "Qwen3.8 Flash", apiModel: "qwen/qwen3.8-flash", service: "openRouter", contextWindow: 1000000, maxOutputTokens: 32768, thinking: "switch", efforts: [], defaultEffort: null },
-    { id: "glm-flashx", name: "GLM-5.3 FlashX", apiModel: "z-ai/glm-5.3-flashx", service: "openRouter", contextWindow: 1048576, maxOutputTokens: 32768, thinking: "always", efforts: ["low", "medium", "high"], defaultEffort: null },
-  ] as { id: string; name: string; apiModel: string; service: string; contextWindow: number; maxOutputTokens: number; thinking: string; efforts: string[]; defaultEffort: string | null }[],
-  keys: new Set<string>(),
+    { id: "deepseek-flash", name: "DeepSeek V4.1 Flash 1017", apiModel: "deepseek-flash", service: "deepSeek", contextWindow: 1048576, maxOutputTokens: 393216, thinking: "switch", efforts: ["low", "high", "max"], defaultEffort: null, price: { input: 1, output: 4, cacheRead: 0.02 } },
+    { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", apiModel: "gpt-6.1-terra", service: "openAI", contextWindow: 1050000, maxOutputTokens: 128000, thinking: "switch", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: null, price: { input: 1, output: 5, cacheRead: 0.05 } },
+    { id: "muse-ember-1.0", name: "Muse Ember", apiModel: "muse-ember-1.0", service: "meta", contextWindow: 1048576, maxOutputTokens: 524288, thinking: "always", efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], defaultEffort: null, price: { input: 0.1, output: 0.5, cacheRead: 0.004 } },
+    { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", apiModel: "claude-sonnet-5-5", service: "anthropic", contextWindow: 1000000, maxOutputTokens: 128000, thinking: "switch", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: null, price: { input: 2, output: 10, cacheRead: 0.1 } },
+    { id: "claude-opus-5-5", name: "Claude Opus 5.5", apiModel: "claude-opus-5-5", service: "anthropic", contextWindow: 1000000, maxOutputTokens: 128000, thinking: "always", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: null, price: { input: 4, output: 20, cacheRead: 0.2 } },
+  ] as PCloud[],
+  /** The 模型预设 (profiles.rs `defaults`). */
+  profiles: [
+    { id: "flash-max", name: "Flash Max", model: "cloud:deepseek-flash", thinking: true, effort: "max", maxInput: null, maxOutput: null, note: "日常主力，便宜、能看图。大部分功能先用它，它写得够好就说明这个功能好用。" },
+    { id: "sonnet-write", name: "Sonnet 写作", model: "cloud:claude-sonnet-5-5", thinking: true, effort: "high", maxInput: null, maxOutput: null, note: "写作要求高的地方：润色、续写、简历、年度总结。" },
+    { id: "opus-write", name: "Opus 写作", model: "cloud:claude-opus-5-5", thinking: true, effort: "high", maxInput: null, maxOutput: null, note: "写作、排版设计、去 AI 味最好的，价格是 Sonnet 的两倍。" },
+    { id: "terra", name: "Terra", model: "cloud:gpt-6.1-terra", thinking: true, effort: "medium", maxInput: 272000, maxOutput: null, note: "性价比高、很稳；272K 以内不涨价。" },
+    { id: "ember", name: "Ember", model: "cloud:muse-ember-1.0", thinking: true, effort: null, maxInput: 180000, maxOutput: null, note: "便宜、快、能看图，适合文件分类、改名、看图归档；180K 就压缩（200K 以上涨价）。" },
+    { id: "flash-quick", name: "Flash 快答", model: "cloud:deepseek-flash", thinking: false, effort: null, maxInput: null, maxOutput: null, note: "不思考，快：翻译、速记这类短活。" },
+  ] as PProfile[],
+  /** A dev build runs on the mock services: a pretend key for each interface (cloud.rs `KeyStore::pretend`). */
+  keys: new Set<string>(["anthropic", "openAI", "google", "meta", "aliyun", "deepSeek"]),
   sessions: [] as PSession[],
   projects: [] as { id: number; name: string; instructions: string; sortOrder: number; includeGlobalMemories?: boolean }[],
   memories: [] as PMemory[],
@@ -2538,7 +2553,7 @@ const pMemoryPlan = (sessionId: number | null, projectId: number | null, draftOf
   else if (nextOff) out.off = "nextMessage";
   if (out.off) return out;
   const includeGlobal = pky.projects.find((x) => x.id === project)?.includeGlobalMemories ?? true;
-  const cloud = pky.selection.startsWith("cloud:");
+  const cloud = pOnCloud();
   for (const m of [...pky.memories].reverse()) {
     if (!m.enabled) continue;
     const applies = project == null ? m.projectId == null : m.projectId == null ? includeGlobal : m.projectId === project || m.sharedProjectIds.includes(project);
@@ -2612,15 +2627,121 @@ const pSvcStatus = (svc: "embedding" | "rerank") => {
   const s = pky.svc[svc];
   return { ...s, text: s.working ? "正在处理…" : { stopped: "未运行", starting: "正在启动…", running: "已就绪" }[s.state], issue: null, model: pSvcModels[svc], models: [pSvcModels[svc]] };
 };
+// ---- 模型预设 (profiles.rs) and the monthly bill (bill.rs) ----
+/** 柚子现在选的 (a deleted one: the first). */
+const pSelected = (): PProfile | undefined => pky.profiles.find((x) => `profile:${x.id}` === pky.selection) ?? pky.profiles[0];
+/** `Youzi::profile`: profile:<id>; none, another code or a deleted one → 柚子现在选的. */
+const pProfileOf = (code?: string | null): PProfile | undefined => (code?.startsWith("profile:") ? pky.profiles.find((x) => `profile:${x.id}` === code) : undefined) ?? pSelected();
+const pCloudOf = (x?: PProfile) => (x?.model.startsWith("cloud:") ? pky.cloud.find((m) => `cloud:${m.id}` === x.model) : undefined);
+/** The profile a choice names is a cloud one (none: 柚子现在选的). */
+const pOnCloud = (code?: string | null) => !!pProfileOf(code)?.model.startsWith("cloud:");
+const P_NO_PROFILE = "还没有模型预设，请在「设置 → 模型预设」里建一个。";
+seekerMock.profileIsCloud = (code) => pOnCloud(code);
+/** `Youzi::route_of`: where work for a choice goes; the shown name is the profile's, 思考 is the profile's. */
+const pRoute = (code?: string | null) => {
+  const prof = pProfileOf(code);
+  if (!prof) throw P_NO_PROFILE;
+  if (prof.model.startsWith("cloud:")) {
+    const m = pCloudOf(prof);
+    if (!m) throw "这个预设用的模型已经被删除了，请在「设置 → 模型预设」里改一下。";
+    if (!pky.keys.has(m.service)) throw `还没有保存 ${P_SERVICES.find(([c]) => c === m.service)?.[1] ?? m.service} 的 API Key（设置 → API 接口）。`;
+    return { modelName: prof.name, ability: m.thinking, on: prof.thinking, model: `cloud:${m.id}`, profile: prof };
+  }
+  if (!pky.active || pky.readiness !== "ready" || pky.op) throw pky.op || pky.readiness === "loading" ? "模型还在加载，等它就绪再发送。" : "本地模型还没有运行。";
+  return { modelName: prof.name, ability: pky.active.thinking ? "switch" : "never", on: prof.thinking, model: `local:${pky.active.key}`, profile: prof };
+};
+/** profiles.rs `fitted`: a profile fitted to its model, or what's wrong. */
+const pFitProfile = (input: PProfile): PProfile => {
+  const x = { ...input, name: String(input.name ?? "").trim(), note: String(input.note ?? "").trim() };
+  if (!x.name || [...x.name].length > 40 || [...x.name].some((c) => c < " ")) throw "预设名要写，最多 40 个字。";
+  if ([...x.note].length > 500) throw "预设说明最多 500 个字。";
+  const cloud = x.model?.startsWith("cloud:") ? pky.cloud.find((m) => `cloud:${m.id}` === x.model) : undefined;
+  const local = x.model?.startsWith("local:") ? pModels.find((m) => `local:${m.key}` === x.model) : undefined;
+  const fits = cloud ? { think: cloud.thinking, efforts: cloud.efforts, window: cloud.contextWindow, maxOutput: cloud.maxOutputTokens } : local ? { think: local.thinking ? "switch" : "never", efforts: [] as string[], window: local.context, maxOutput: Math.floor(local.context / 2) } : null;
+  if (!fits) throw "选一个模型。";
+  x.thinking = fits.think === "never" ? false : fits.think === "always" ? true : !!x.thinking;
+  const e = x.effort?.trim().toLowerCase() ?? null;
+  x.effort = e && x.thinking && fits.efforts.includes(e) ? e : null;
+  const k = (n: number) => (n % 1000 === 0 ? `${n / 1000}K` : String(n));
+  if (x.maxInput != null && !(x.maxInput >= 4096 && x.maxInput <= fits.window)) throw `最大输入要在 4096 到这个模型的上限 ${k(fits.window)} 之间。`;
+  const window = x.maxInput ?? fits.window;
+  if (x.maxOutput != null && (!(x.maxOutput >= 256 && x.maxOutput <= fits.maxOutput) || x.maxOutput >= window)) throw `最大输出要在 256 到这个模型的上限 ${k(Math.min(fits.maxOutput, window - 1))} 之间，并且小于最大输入。`;
+  return x;
+};
+type PBillEntry = { at: string; service: string; model: string; profile: string; prompt: number; completion: number; cached: number; currency: "USD" | "CNY"; cost: number | null; usd: number };
+const pBill = { fx: 6.7, limit: null as number | null, entries: [] as PBillEntry[] };
+const P_OVER = "本月云端花费已经到了月度限额，这次没有发送。可以在「设置 → 模型预设」调高限额，或者等到下个月。";
+/** Beijing's weekday 9–12 and 14–18 (DeepSeek's peak, bill.rs `peak`). */
+const pPeak = (ms: number) => {
+  const local = ms + 8 * 3600000;
+  const weekday = (((Math.floor(local / 86400000) + 3) % 7) + 7) % 7;
+  const hour = Math.floor((((local % 86400000) + 86400000) % 86400000) / 3600000);
+  return weekday < 5 && ((hour >= 9 && hour < 12) || (hour >= 14 && hour < 18));
+};
+const pStamp = (d: Date) => `${toYmd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+/** bill.rs `record`: what a call cost, in its currency and in USD. */
+const pBillAdd = (m: PCloud, profile: string, prompt: number, completion: number, cached: number, at: Date) => {
+  const p = m.price;
+  const native = p ? (((Math.max(0, prompt - cached) * p.input + cached * p.cacheRead + completion * p.output) / 1e6) * (m.service === "deepSeek" && pPeak(at.getTime()) ? 2 : 1)) : null;
+  const yuan = P_YUAN.includes(m.service);
+  pBill.entries.push({ at: pStamp(at), service: m.service, model: m.name, profile, prompt, completion, cached, currency: yuan ? "CNY" : "USD", cost: native, usd: native == null ? 0 : yuan ? native / pBill.fx : native });
+};
+const pBillLevel = (usd: number, limit: number | null) => (limit != null && usd >= limit ? "over" : limit != null && usd >= limit * 0.8 ? "near" : "ok");
+const pMonthNow = () => toYmd(new Date()).slice(0, 7);
+const pBillUsd = (month: string) => pBill.entries.filter((e) => e.at.startsWith(month)).reduce((n, e) => n + e.usd, 0);
+const pBillGauge = () => {
+  const month = pMonthNow();
+  const usd = pBillUsd(month);
+  return { month, usd, limit: pBill.limit, level: pBillLevel(usd, pBill.limit) };
+};
+/** bill.rs `summary`. */
+const pBillSummary = (month: string) => {
+  const rows = pBill.entries.filter((e) => e.at.startsWith(month));
+  const lines = (by: (e: PBillEntry) => string) => {
+    const groups = new Map<string, PBillEntry[]>();
+    for (const e of rows) groups.set(`${by(e)}\u0000${e.service}`, [...(groups.get(`${by(e)}\u0000${e.service}`) ?? []), e]);
+    return [...groups.entries()]
+      .map(([k, es]) => ({ name: k.split("\u0000")[0], service: es[0].service, usd: es.reduce((n, e) => n + e.usd, 0), yuan: es.some((e) => e.currency === "CNY") ? es.filter((e) => e.currency === "CNY").reduce((n, e) => n + (e.cost ?? 0), 0) : null, calls: es.length, prompt: es.reduce((n, e) => n + e.prompt, 0), completion: es.reduce((n, e) => n + e.completion, 0), cached: es.reduce((n, e) => n + e.cached, 0), unpriced: es.filter((e) => e.cost == null).length }))
+      .sort((a, b) => b.usd - a.usd || b.calls - a.calls);
+  };
+  const models = lines((e) => e.model);
+  const sum = (es: PBillEntry[]) => es.reduce((n, e) => n + e.usd, 0);
+  const days = [...new Set(rows.map((e) => e.at.slice(0, 10)))].sort().map((d) => [d, sum(rows.filter((e) => e.at.startsWith(d)))] as [string, number]);
+  const months = [...new Set(pBill.entries.map((e) => e.at.slice(0, 7)))].filter((m) => m <= month).sort().reverse().slice(0, 12).map((m) => [m, pBillUsd(m)] as [string, number]);
+  const usd = models.reduce((n, l) => n + l.usd, 0);
+  return { month, usd, limit: pBill.limit, fx: pBill.fx, level: pBillLevel(usd, pBill.limit), calls: rows.length, models, profiles: lines((e) => e.profile || e.model), days, months };
+};
+// a believable history: this month and the two before (Flash Max mostly); `?bill=near` / `?bill=over` set a limit at ~85% / past it
+(() => {
+  const today = new Date();
+  const seed: [number, number, number, string, number, number, number][] = [
+    [0, 1, 9, "flash-max", 42000, 3800, 30000], [0, 1, 21, "flash-max", 18000, 2100, 12000], [0, 2, 10, "sonnet-write", 6200, 1400, 0], [0, 3, 15, "flash-max", 120000, 9600, 96000],
+    [0, 4, 20, "ember", 160000, 2400, 120000], [0, 5, 11, "flash-max", 36000, 4100, 24000], [0, 6, 22, "opus-write", 9000, 2600, 4000], [0, 8, 9, "flash-quick", 3000, 900, 0],
+    [-1, 3, 10, "flash-max", 80000, 6000, 60000], [-1, 9, 14, "sonnet-write", 12000, 3000, 6000], [-1, 18, 21, "flash-max", 64000, 5200, 40000], [-1, 27, 9, "flash-max", 30000, 2500, 20000],
+    [-2, 5, 10, "flash-max", 52000, 4400, 30000], [-2, 16, 15, "sonnet-write", 8000, 1800, 0], [-2, 28, 20, "flash-max", 44000, 3600, 28000],
+  ];
+  for (const [mo, day, hour, id, prompt, completion, cached] of seed) {
+    const last = new Date(today.getFullYear(), today.getMonth() + mo + 1, 0).getDate();
+    const d = new Date(today.getFullYear(), today.getMonth() + mo, mo === 0 ? Math.min(day, today.getDate()) : Math.min(day, last), hour, 17, 5);
+    const prof = pky.profiles.find((x) => x.id === id)!;
+    pBillAdd(pCloudOf(prof)!, prof.name, prompt, completion, cached, d);
+  }
+  const want = new URLSearchParams(location.search).get("bill");
+  const usd = pBillUsd(pMonthNow());
+  if (want === "near") pBill.limit = Math.ceil((usd / 0.85) * 100) / 100;
+  if (want === "over") pBill.limit = Math.floor(usd * 0.9 * 100) / 100;
+})();
 const pStatus = () => ({
   mode: "mock",
   error: null,
   local: { models: pModels, catalogError: null, active: pky.active, readiness: pky.readiness, served: pky.readiness === "ready" ? pky.active?.alias ?? null : null, working: !!pky.op, issue: pky.issue, presentation: pPresent() },
   embedding: pSvcStatus("embedding"),
   rerank: pSvcStatus("rerank"),
-  selection: pky.cloud.some((m) => `cloud:${m.id}` === pky.selection) ? pky.selection : "local",
+  selection: pSelected() ? `profile:${pSelected()!.id}` : "",
   cloud: pky.cloud,
-  keys: (["openRouter", "deepSeek", "openAI", "anthropic", "google", "aliyun"] as const).map((s) => ({ service: s, name: { openRouter: "OpenRouter", deepSeek: "DeepSeek", openAI: "OpenAI", anthropic: "Anthropic", google: "Google", aliyun: "Aliyun" }[s], saved: pky.keys.has(s) })),
+  profiles: pky.profiles,
+  keys: P_SERVICES.map(([service, name]) => ({ service, name, saved: pky.keys.has(service) })),
+  bill: pBillGauge(),
   generating: pky.runs.size > 0,
   active: [...pky.runs.values()].map((r) => ({ run: r.id, session: r.session, kind: r.kind, model: r.model, reading: r.reading ?? null, queued: !!r.queued, asking: !!r.asking })),
   unseen: pky.sessions.filter((s) => s.unseen).length,
@@ -2700,7 +2821,7 @@ const pKbScope = (sessionId: number | null, projectId: number | null, draft: { o
   if (!ids.length && project != null) ids = pKbOwn("p", project);
   const libs = pKbLibs().filter((l) => !ids.length || ids.includes(l.id));
   if (!libs.length) return null;
-  const cloud = pky.selection.startsWith("cloud:");
+  const cloud = pOnCloud();
   const all = pkb.sources.filter((x) => libs.some((l) => l.id === x.libraryId));
   return { libraries: libs.map((l) => l.name), sources: all.filter((x) => !cloud || x.cloud), skipped: all.filter((x) => cloud && !x.cloud).map(pKbName), names: new Map(libs.map((l) => [l.id, l.name])) };
 };
@@ -2712,20 +2833,20 @@ const P_GROUPS = [
   { key: "tone", name: "语气", choices: [["formal", "正式", "语气正式、得体"], ["neutral", "中性", "语气中性、客观"], ["casual", "口语", "口语化，像平时说话一样自然"], ["warm", "亲切", "语气亲切温和"]] },
   { key: "fidelity", name: "意译或直译", choices: [["literal", "直译", "直译：尽量贴着原文的结构和用词"], ["balanced", "平衡", "在忠实原文和读起来自然之间取平衡"], ["free", "意译", "意译：按目标语言的习惯重新组织句子，读起来像母语者写的"]] },
 ].map((g) => ({ ...g, choices: g.choices.map(([key, label, says]) => ({ key, label, says })) }));
-type PTrSettings = { source: string; target: string; model: string | null; thinking: boolean; effort?: string | null; prompt: string; keywords: Record<string, string> };
+type PTrSettings = { source: string; target: string; model: string | null; prompt: string; keywords: Record<string, string> };
 const pTr = {
-  saved: { settings: { source: "auto", target: "zh-en", model: null, thinking: false, prompt: "", keywords: {} } as PTrSettings, input: "", output: "", error: null as string | null, note: null as string | null, modelName: null as string | null },
+  saved: { settings: { source: "auto", target: "zh-en", model: null, prompt: "", keywords: {} } as PTrSettings, input: "", output: "", error: null as string | null, note: null as string | null, modelName: null as string | null },
   running: false,
   status: null as string | null,
   timer: 0,
 };
 // ---- Pub2MD (assistants/pub2md/): a document at a time, simulated step by step; 「失败测试」 in a file
 // name stops at its third chunk once (继续 goes on); `&pub2md=keys` shows the Mathpix keys as in the real app ----
-type P2Settings = { steps: "extract" | "clean" | "translate"; md: boolean; englishOnly: boolean; worker: string | null; workerLevel: string; supervisor: string | null; supervisorLevel: string; backup: string; parallel: number; folder: string | null; lang: string; style: string; domains: string[]; prompt: string; web: boolean | null; refine: boolean; skip: string[]; formats: string[] };
+type P2Settings = { steps: "extract" | "clean" | "translate"; md: boolean; englishOnly: boolean; worker: string | null; supervisor: string | null; backup: string; parallel: number; folder: string | null; lang: string; style: string; domains: string[]; prompt: string; web: boolean | null; refine: boolean; skip: string[]; formats: string[] };
 type P2Recent = { name: string; folder: string; at: string; state: "running" | "done" | "stopped" | "failed" | "confirm"; message: string | null; outputs: string[] };
 type P2Job = { name: string; folder: string; step: string; chunks: number; done: number; workerRequests: number; supervisorRequests: number; elapsed: number; models: string | null; tick: number; steps: "extract" | "clean" | "translate"; md: boolean; text: boolean; cleaned: number; translated: number; failed?: boolean; read?: boolean; approved?: boolean };
 const p2 = {
-  settings: { steps: "translate", md: false, englishOnly: false, worker: null, workerLevel: "off", supervisor: null, supervisorLevel: "high", backup: "cloud:deepseek-flash", parallel: 4, folder: null, lang: "enZh", style: "general", domains: [], prompt: "", web: null, refine: false, skip: ["front", "acknowledgments", "references", "appendix"], formats: ["docx"] } as P2Settings,
+  settings: { steps: "translate", md: false, englishOnly: false, worker: null, supervisor: null, backup: "", parallel: 4, folder: null, lang: "enZh", style: "general", domains: [], prompt: "", web: null, refine: false, skip: ["front", "acknowledgments", "references", "appendix"], formats: ["docx"] } as P2Settings,
   recent: [] as P2Recent[],
   queue: [] as ({ kind: "new"; name: string } | { kind: "resume"; folder: string })[],
   current: null as P2Job | null,
@@ -2738,7 +2859,12 @@ const p2Mock = new URLSearchParams(location.search).get("pub2md") !== "keys";
 const p2Folder = () => p2.settings.folder ?? "/Users/mock/Downloads";
 const P2_STYLES: [string, string][] = [["general", "通用"], ["academic", "学术"], ["literary", "文学"], ["news", "新闻"]];
 const P2_DOMAINS: [string, string][] = [["general", "通用"], ["public", "公共管理"], ["math", "数学"], ["cs", "计算机"]];
-const p2View = () => ({ settings: p2.settings, recent: p2.recent, queue: p2.queue.map((q) => (q.kind === "new" ? q.name : q.folder.split("/").pop()!)), current: p2.current && { ...p2.current }, mathpix: p2.mathpix, mock: p2Mock, folder: p2Folder(), styles: P2_STYLES, domains: P2_DOMAINS, webDefault: false, tavily: false });
+const p2View = () => ({ settings: p2.settings, recent: p2.recent, queue: p2.queue.map((q) => (q.kind === "new" ? q.name : q.folder.split("/").pop()!)), current: p2.current && { ...p2.current }, mathpix: p2.mathpix, mock: p2Mock, folder: p2Folder(), styles: P2_STYLES, domains: P2_DOMAINS, webDefault: p2WebDefault(), tavily: false });
+/** search.rs `native`: the Supervisor's profile is a cloud one whose service searches by itself (not Meta). */
+const p2WebDefault = () => {
+  const m = pCloudOf(pProfileOf(p2.settings.supervisor));
+  return !!m && m.service !== "meta";
+};
 const p2Recent = (r: P2Recent) => {
   p2.recent = [r, ...p2.recent.filter((x) => x.folder !== r.folder)].slice(0, 10);
 };
@@ -2771,7 +2897,14 @@ const p2Next = () => {
   } else {
     let folder = `${p2Folder()}/${w.name} · 2026-10-21`;
     for (let n = 2; p2.recent.some((r) => r.folder === folder); n++) folder = `${p2Folder()}/${w.name} · 2026-10-21 (${n})`;
-    const models = `Worker：${p2.settings.worker ?? "柚子现在选的"}（${p2.settings.workerLevel === "off" ? "不思考" : "思考"}）　Supervisor：${p2.settings.supervisor ?? "柚子现在选的"}（思考 · 高）${p2.settings.backup ? "　备用：DeepSeek Flash" : ""}`;
+    // job.rs: each profile's name and how it thinks (cloud.rs `Level::name`)
+    const said = (code: string | null) => {
+      const x = pProfileOf(code);
+      const thinks = !!x && (pCloudOf(x)?.thinking === "always" || x.thinking);
+      return `${x?.name ?? "柚子现在选的"}（${!thinks ? "不思考" : x?.effort ? `思考 · ${x.effort}` : "思考"}）`;
+    };
+    const spare = p2.settings.backup ? pky.profiles.find((x) => `profile:${x.id}` === p2.settings.backup && x.model.startsWith("cloud:")) : undefined;
+    const models = `Worker：${said(p2.settings.worker)}　Supervisor：${said(p2.settings.supervisor)}${spare ? `　备用：${spare.name}` : ""}`;
     const text = /\.(md|mmd|txt)$/.test(w.name);
     const steps = text ? "translate" : p2.settings.steps;
     p2.current = { name: w.name.replace(/\.(md|mmd|txt)$/, ""), folder: folder.replace(/\.(md|mmd|txt) ·/, " ·"), step: "准备上传…", chunks: 0, done: 0, workerRequests: 0, supervisorRequests: 0, elapsed: 0, models: steps !== "extract" ? models : null, tick: text ? 3 : 0, steps, md: p2.settings.md || text, text, cleaned: 0, translated: 0 };
@@ -2912,7 +3045,7 @@ const MOCK_LABELS: Record<string, string> = {
 const pSearch = (query: string, sources: PSource[]): PQuery => {
   const words = searchAllMock(query);
   const near = similarMock(query, [], 8);
-  const cloud = pky.selection.startsWith("cloud:");
+  const cloud = pOnCloud();
   const allowed = (m: string, kind: string) => !cloud || pSends(m, kind);
   const merged = [...words.map((h) => ({ ...h, snippet: h.title })), ...near].filter((h, i, all) => allowed(h.module, h.kind) && all.findIndex((x) => x.module === h.module && x.kind === h.kind && x.id === h.id) === i).slice(0, 8);
   const lines = merged.map((h) => {
@@ -2954,7 +3087,7 @@ const pDataCloud = () => [
 /** data.rs `cloud_key`: 钱来钱往 by part (account / assets → 资产). */
 const pPart = (module: string, kind = "") => (module !== "finance" ? module : ["account", "assets"].includes(kind) ? "finance/assets" : "finance/flow");
 /** May go to the selected model (a local one: everything). */
-const pSends = (module: string, kind = "") => !pky.selection.startsWith("cloud:") || pDataCloud().find((x) => x.module === pPart(module, kind))?.allowed !== false;
+const pSends = (module: string, kind = "") => !pOnCloud() || pDataCloud().find((x) => x.module === pPart(module, kind))?.allowed !== false;
 const pPartLabel = (module: string, kind = "") => pDataCloud().find((x) => x.module === pPart(module, kind))?.label ?? P_MODULES.find((m) => m[0] === module)?.[1] ?? module;
 const pMoney = (cents: number, cur: Cur = "CNY") => {
   const sym = { CNY: "¥", SGD: "S$", HKD: "HK$", USD: "US$" }[cur];
@@ -4151,40 +4284,32 @@ const pAdd = (s: PSession, role: "user" | "assistant", content: string, parent: 
   s.updatedAt = now();
   return n;
 };
-/** The model a new reply goes to now. */
-const pModelNow = () => (pky.selection.startsWith("cloud:") ? pky.selection : `local:${pky.active?.key ?? ""}`);
+/** The model a new reply goes to now (柚子现在选的's). */
+const pModelNow = () => {
+  const x = pSelected();
+  return x?.model.startsWith("cloud:") ? x.model : `local:${pky.active?.key ?? ""}`;
+};
 const pBusyIn = (session: number | null | undefined) => session != null && [...pky.runs.values()].some((r) => r.session === session);
 const pLocalBusy = () => [...pky.runs.values()].some((r) => r.model.startsWith("local:"));
-/** `session`: the conversation the reply goes in (its slot must be free; null = a new one). */
+/** `session`: the conversation the reply goes in (its slot must be free; null = a new one). The profile decides 思考 (`on`). */
 const pTarget = (session: number | null = null) => {
   if (pBusyIn(session)) throw "这个对话正在生成回复，等它写完或先停止。";
-  // a Rater 复盘 · 记录: Rater's model (chat.rs `prepare`)
-  // DevJanitor's conversation: its model (janitor/agent.rs `route`)
-  if (session != null && janitorChat.id === session) return { modelName: "模拟模型（DevJanitor）", ability: "switch" };
+  // a Rater 复盘 · 记录: Rater's profile (chat.rs `prepare`)
+  // DevJanitor's conversation: its profile (janitor/agent.rs `route`)
+  if (session != null && janitorChat.id === session) return pRoute(janitorChat.choice.model);
   if (session != null && pRecords.has(session)) {
     seekerMock.modelCheck("record");
-    return { modelName: "模拟模型（Rater）", ability: "switch" };
+    return pRoute(seekerMock.choiceOf("record"));
   }
-  if (pky.selection.startsWith("cloud:")) {
-    const m = pky.cloud.find((x) => `cloud:${x.id}` === pky.selection)!;
-    if (!pky.keys.has(m.service)) throw "尚未保存这个云端接口的 API Key。";
-    return { modelName: m.name, ability: m.thinking ?? "switch" };
-  }
-  if (!pky.active || pky.readiness !== "ready" || pky.op) throw pky.op || pky.readiness === "loading" ? "模型还在加载，等它就绪再发送。" : "本地模型还没有运行。";
-  return { modelName: pky.active.name, ability: pky.active.thinking ? "switch" : "never" };
+  return pRoute();
 };
-/** 思考 (cloud.rs Think): what a model code can do; whether work set to `on` fits it; whether it thinks. */
-const pAbility = (code: string | null): string => {
-  const c = code ?? pky.selection;
-  if (c.startsWith("cloud:")) return pky.cloud.find((m) => `cloud:${m.id}` === c)?.thinking ?? "switch";
-  const key = c === "local" ? pky.active?.key : c.slice(6);
-  const m = pModels.find((x) => x.key === key);
-  return m ? (m.thinking ? "switch" : "never") : "switch";
-};
+/** 思考 (cloud.rs Think): whether a model that can do `ability` thinks when its profile says `on`. */
 const pThinks = (ability: string, on: boolean) => ability === "always" || (ability === "switch" && on);
-const pThinkFit = (code: string | null, on: boolean) => {
-  const a = code ? pAbility(code) : "switch";
-  if (a !== "switch" && (a === "always") !== on) throw on ? "这个模型不能思考，换一个能思考的模型，或者关掉「思考」" : "这个模型只能思考，换一个能不思考的模型，或者打开「思考」";
+/** schedule.rs `check_model`: none (柚子现在选的) or a profile that's there. */
+const pProfileCheck = (code: string | null) => {
+  if (code == null) return;
+  if (!code.startsWith("profile:") || code === "profile:") throw "不认识这个预设";
+  if (!pky.profiles.some((x) => `profile:${x.id}` === code)) throw "这个预设已经被删除了，换一个";
 };
 const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: string, a: Args, fitError: string | null = null, material: { label: string; content: string }[] = []) => {
   const ch = a.onEvent as { onmessage: (e: unknown) => void };
@@ -4193,6 +4318,8 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
   const done = (state: string, error: string | null) => {
     const r = pky.runs.get(runId);
     if (!r) return;
+    // bill.rs: a cloud reply that finished (or was cut after something came) is billed
+    if (billed && (state === "completed" || msg.content || msg.reasoning)) pBillAdd(billed, profileName, sent + 400, [...msg.reasoning].length + [...msg.content].length, 0, new Date());
     clearTimeout(r.timer);
     msg.state = state === "completed" ? "complete" : state;
     msg.error = error;
@@ -4201,6 +4328,11 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
     emit({ kind: "done", state, error, reasoningMs: msg.reasoningMs });
   };
   const model = (a.model as string | undefined) ?? pModelNow();
+  // bill.rs: no cloud request goes out once the month is at its limit
+  if (!fitError && model.startsWith("cloud:") && pBillGauge().level === "over") fitError = P_OVER;
+  const billed = model.startsWith("cloud:") && !fitError ? pky.cloud.find((m) => `cloud:${m.id}` === model) : undefined;
+  const sent = [prompt, ...material.map((m) => m.content)].join("").length;
+  const profileName = (a.profileName as string | undefined) ?? pSelected()?.name ?? "";
   const run: PRunState = { id: runId, session: s.id, kind: "reply", model, msg, timer: 0, done };
   pky.runs.set(runId, run);
   const size = material.reduce((n, m) => n + pEstimate(m.content), 0);
@@ -4397,7 +4529,7 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
 
 // ---- v0.4 phase 7: 定时任务 (youzi/schedule.rs): rules, due + catch-up (checked every 5 s here), read-only runs ----
 type PRule = { every: "day" | "week" | "month" | "year"; day: number | null; month?: number | null; at: string };
-type PSchedule = PRule & { id: number; name: string; prompt: string; model: string | null; thinking: boolean; effort?: string | null; keepChat?: boolean; enabled: boolean; builtin: string | null; sortOrder: number; since: string; lastSlot: string | null };
+type PSchedule = PRule & { id: number; name: string; prompt: string; model: string | null; keepChat?: boolean; enabled: boolean; builtin: string | null; sortOrder: number; since: string; lastSlot: string | null };
 const pLocalNow = () => {
   const d = new Date();
   return `${toYmd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -4418,14 +4550,14 @@ const pSlots = (r: PRule, now: string, dir: -1 | 1) => {
   return `${addDays(now.slice(0, 10), dir * 401)} ${r.at}`;
 };
 const pSchedules: PSchedule[] = [
-  { id: nextId++, name: "每周回顾", prompt: "回顾我上周（周一到周日）：做完了哪些事、还拖着没做完的、花了多少钱（主要花在哪）、找工作的投递有什么进展。分几块写，简洁；最后给这周一两条建议。", every: "week", day: 1, at: "09:00", model: null, thinking: true, enabled: true, builtin: "weekly", sortOrder: 0, since: pLocalNow(), lastSlot: null },
-  { id: nextId++, name: "每月回顾", prompt: "回顾我上个月：收支和总资产的变化、读完看完的书和影视、画了多少。分几块写，简洁；和再上一个月比一比。", every: "month", day: 1, at: "09:00", model: null, thinking: true, enabled: true, builtin: "monthly", sortOrder: 1, since: pLocalNow(), lastSlot: null },
-  { id: nextId++, name: "年度总结", prompt: "写我这一年的年度总结：一封写给我的信，陪我回看这一年。", every: "year", month: 12, day: 31, at: "21:00", model: null, thinking: true, enabled: true, builtin: "yearly", sortOrder: 2, since: pLocalNow(), lastSlot: null },
+  { id: nextId++, name: "每周回顾", prompt: "回顾我上周（周一到周日）：做完了哪些事、还拖着没做完的、花了多少钱（主要花在哪）、找工作的投递有什么进展。分几块写，简洁；最后给这周一两条建议。", every: "week", day: 1, at: "09:00", model: null, enabled: true, builtin: "weekly", sortOrder: 0, since: pLocalNow(), lastSlot: null },
+  { id: nextId++, name: "每月回顾", prompt: "回顾我上个月：收支和总资产的变化、读完看完的书和影视、画了多少。分几块写，简洁；和再上一个月比一比。", every: "month", day: 1, at: "09:00", model: null, enabled: true, builtin: "monthly", sortOrder: 1, since: pLocalNow(), lastSlot: null },
+  { id: nextId++, name: "年度总结", prompt: "写我这一年的年度总结：一封写给我的信，陪我回看这一年。", every: "year", month: 12, day: 31, at: "21:00", model: "profile:sonnet-write", enabled: true, builtin: "yearly", sortOrder: 2, since: pLocalNow(), lastSlot: null },
 ];
 // 年度总结's flow (yearly.rs `FLOW`; `cargo test skill_flows_json -- --ignored --nocapture`), drawn instead of its prompt
 const pYearlyFlow = [{"kind":"step","text":"到点或立即运行（1 月运行的写刚过完的那一年）"},{"kind":"check","ask":"用的是云端模型？","yes":"是","side":["不许发给云端的模块不读，在开头说一句"],"join":"按月读这一年的记录：笔记、文章（标题和开头）、做完的事和目标、画完的课、求职进展、和柚子的对话（私密对话、隐藏的模块不读）","no":"否"},{"kind":"step","text":"按月读这一年的记录：笔记、文章（标题和开头）、做完的事和目标、画完的课、求职进展、和柚子的对话（私密对话、隐藏的模块不读）"},{"kind":"step","text":"读全年的书影、画画、求职、打卡、出行、来日方长的日子、钱来钱往（收支、资产各按「发给云端」），数今年和去年同期的数字，找去年的年度总结（芝麻开门从来不读）"},{"kind":"check","ask":"整年的记录放得下模型的上下文？","yes":"是","side":["一次读完"],"join":"写成一封给你的信，写在「定时」的一个对话里（用过的每月要点折叠在下面）","no":"否"},{"kind":"step","text":"下一个有记录的月份"},{"kind":"check","ask":"记录和上次读时一样？","yes":"是","side":["用上次存的要点"],"join":"下一个有记录的月份","no":"否"},{"kind":"check","ask":"这个月的记录太多？","yes":"是","side":["分几段读，每段先记要点"],"join":"写这个月的要点，存下来","no":"否"},{"kind":"step","text":"写这个月的要点，存下来"},{"kind":"again","text":"还有月份没读（云端 4 个月一起读，本地一个一个）","back":"下一个有记录的月份"},{"kind":"check","ask":"要点加起来放不下？","yes":"是","side":["不带去年的年度总结；还放不下就停下，请你换个上下文大的模型"],"join":"写成一封给你的信，写在「定时」的一个对话里（用过的每月要点折叠在下面）","no":"否"},{"kind":"step","text":"写成一封给你的信，写在「定时」的一个对话里（用过的每月要点折叠在下面）"},{"kind":"step","text":"接着让同一个模型给 Atlas 写各幕的话、从记录里挑引用，和数字快照一起存下（这一步没写成，信照样留着）"},{"kind":"check","ask":"「留对话」开着？","yes":"否","side":["把这个对话删掉（没写成的那次留着，好看原因）"],"join":"在 Atlas 里看：年度小报和整封信","no":"是"},{"kind":"step","text":"在 Atlas 里看：年度小报和整封信"}];
 let pScheduleRunning: number | null = null;
-const pScheduleCheck = (a: Args): PRule & { name: string; prompt: string; model: string | null; thinking: boolean; effort: string | null; keepChat: boolean } => {
+const pScheduleCheck = (a: Args): PRule & { name: string; prompt: string; model: string | null; keepChat: boolean } => {
   const name = String(a.name ?? "").trim();
   const prompt = String(a.prompt ?? "").trim();
   if (!name) throw "名称不能为空";
@@ -4440,11 +4572,11 @@ const pScheduleCheck = (a: Args): PRule & { name: string; prompt: string; model:
   if (!["day", "week", "month", "year"].includes(every)) throw "请选什么时候运行";
   const m = /^(\d{1,2}):(\d{1,2})$/.exec(String(a.at ?? "").trim());
   if (!m || +m[1] > 23 || +m[2] > 59) throw "时间要写成 09:00 这样";
-  return { name, prompt, every, day: every === "day" ? null : day, month: every === "year" ? month : null, at: `${pad(+m[1])}:${pad(+m[2])}`, model: (a.model as string | null) || null, thinking: a.thinking !== false, effort: a.thinking !== false ? ((a.effort as string | null) ?? null) : null, keepChat: a.keepChat === true };
+  return { name, prompt, every, day: every === "day" ? null : day, month: every === "year" ? month : null, at: `${pad(+m[1])}:${pad(+m[2])}`, model: (a.model as string | null)?.trim() || null, keepChat: a.keepChat === true };
 };
 const pScheduleOut = (s: PSchedule) => {
   const last = [...pky.sessions].filter((x) => x.scheduleId === s.id).sort((a, b) => b.id - a.id)[0];
-  return { id: s.id, name: s.name, prompt: s.prompt, every: s.every, day: s.day, month: s.month ?? null, at: s.at, model: s.model, thinking: s.thinking, effort: s.effort ?? null, keepChat: !!s.keepChat, enabled: s.enabled, builtin: s.builtin, flow: s.builtin === "yearly" ? pYearlyFlow : null, next: s.enabled ? pSlots(s, pLocalNow(), 1) : null, lastSession: last?.id ?? null, lastAt: last?.createdAt ?? null, running: pScheduleRunning === s.id };
+  return { id: s.id, name: s.name, prompt: s.prompt, every: s.every, day: s.day, month: s.month ?? null, at: s.at, model: s.model, keepChat: !!s.keepChat, enabled: s.enabled, builtin: s.builtin, flow: s.builtin === "yearly" ? pYearlyFlow : null, next: s.enabled ? pSlots(s, pLocalNow(), 1) : null, lastSession: last?.id ?? null, lastAt: last?.createdAt ?? null, running: pScheduleRunning === s.id };
 };
 /** A run: the model (started if needed), then a read-only reply in a new conversation under 定时. */
 /** 年度总结 (yearly.rs): reading the year month by month (notes folded under the reply), then the year. */
@@ -4523,8 +4655,10 @@ const pYearly = (s: PSession, msg: PNode, year: number, whole: boolean) => {
 };
 const pScheduleRun = (s: PSchedule, slot?: string) => {
   pScheduleRunning = s.id;
-  const want = s.model?.startsWith("local:") ? s.model.slice(6) : null;
-  const cloud = (s.model ?? pky.selection).startsWith("cloud:") ? pky.cloud.find((m) => `cloud:${m.id}` === (s.model ?? pky.selection)) : undefined;
+  // schedule.rs `route`: its profile (none or a deleted one: 柚子现在选的); a local one starts its model
+  const prof = pProfileOf(s.model);
+  const want = prof?.model.startsWith("local:") ? prof.model.slice(6) : null;
+  const cloud = pCloudOf(prof);
   let started: string | null = null;
   let mine: number | null = null;
   let reply: PNode | null = null;
@@ -4544,17 +4678,17 @@ const pScheduleRun = (s: PSchedule, slot?: string) => {
     }
     const d = new Date();
     const sess = pNewSession(`${s.name} · ${d.getMonth() + 1}/${d.getDate()}`);
-    Object.assign(sess, { titleSource: "user", scheduled: true, scheduleId: s.id, unseen: true, thinking: s.thinking, effort: s.effort ?? null });
+    Object.assign(sess, { titleSource: "user", scheduled: true, scheduleId: s.id, unseen: true });
     pky.sessions.push(sess);
     mine = sess.id;
     const user = pAdd(sess, "user", s.prompt, null, null);
-    const modelName = cloud?.name ?? pky.active!.name;
+    const modelName = prof?.name ?? pky.active!.name;
     const msg = pAdd(sess, "assistant", "", user.id, modelName);
     reply = msg;
-    if (want && pky.active && pky.active.key !== want) msg.content = `（这个任务选的是 ${pModels.find((m) => m.key === want)?.name ?? want}，到点时正在运行的是 ${pky.active.name}，用了它。）\n\n`;
+    if (want && pky.active && pky.active.key !== want) msg.content = `（「${prof!.name}」用的是 ${pModels.find((m) => m.key === want)?.name ?? want}，到点时正在运行的是 ${pky.active.name}，用了它。）\n\n`;
     pShow(sess, msg);
     if (s.builtin === "yearly") pYearly(sess, msg, Number((slot ?? pLocalNow()).slice(0, 4)) - ((slot ?? pLocalNow()).slice(5, 7) === "01" ? 1 : 0), !!cloud);
-    else pRun(sess, user, msg, pThinks(cloud ? cloud.thinking : pky.active?.thinking ? "switch" : "never", s.thinking), s.prompt, { onEvent: { onmessage: () => {} }, readOnly: true, model: cloud ? `cloud:${cloud.id}` : `local:${pky.active!.key}` });
+    else pRun(sess, user, msg, pThinks(cloud ? cloud.thinking : pky.active?.thinking ? "switch" : "never", !!prof?.thinking), s.prompt, { onEvent: { onmessage: () => {} }, readOnly: true, model: cloud ? `cloud:${cloud.id}` : `local:${pky.active!.key}`, profileName: prof?.name });
     finish();
   };
   go();
@@ -4571,11 +4705,11 @@ const pBriefDefault = `你是柚子，用户自己的生活记录 App「柚儿�
 - 没读到的就一个字都不要提（比如没读到笔记，就不要说笔记）。
 - 提到具体的事照抄它的名称；不要编，也不要建议用户去记录什么。
 - 最后单独一行写今天的心情，只能是这五个之一：心情：轻松 / 心情：很忙 / 心情：有好消息 / 心情：有烦心事 / 心情：一般（看今天的事多不多、有没有好消息或烦心的事；烦心事只看今天和最近一两天的；没什么特别的就写「一般」）。`;
-const pBrief = { enabled: new URLSearchParams(location.search).get("brief") !== "off", model: null as string | null, thinking: true, effort: null as string | null, assistModel: null as string | null, assistLevel: "on", prompt: null as string | null, writing: false, phase: null as null | "starting" | "writing", days: new Map<string, PBriefDay>() };
+const pBrief = { enabled: new URLSearchParams(location.search).get("brief") !== "off", model: null as string | null, assist: { write: "profile:sonnet-write" as string | null, fill: null as string | null }, prompt: null as string | null, writing: false, phase: null as null | "starting" | "writing", days: new Map<string, PBriefDay>() };
 const pBriefOut = () => {
   const day = toYmd(new Date());
   const r = pBrief.days.get(day);
-  return { enabled: pBrief.enabled, model: pBrief.model, thinking: pBrief.thinking, effort: pBrief.effort, prompt: pBrief.prompt ?? pBriefDefault, custom: pBrief.prompt != null, day, content: r?.content ?? "", state: r?.state ?? "none", error: r?.error ?? null, modelName: r?.modelName ?? null, leftOut: r?.leftOut ?? [], phase: r?.state === "writing" ? pBrief.phase : null, mood: r?.content ? (new URLSearchParams(location.search).get("mood") ?? "busy") : null, moodAt: r?.state === "done" ? (r.doneAt ?? null) : null };
+  return { enabled: pBrief.enabled, model: pBrief.model, prompt: pBrief.prompt ?? pBriefDefault, custom: pBrief.prompt != null, day, content: r?.content ?? "", state: r?.state ?? "none", error: r?.error ?? null, modelName: r?.modelName ?? null, leftOut: r?.leftOut ?? [], phase: r?.state === "writing" ? pBrief.phase : null, mood: r?.content ? (new URLSearchParams(location.search).get("mood") ?? "busy") : null, moodAt: r?.state === "done" ? (r.doneAt ?? null) : null };
 };
 window.setInterval(() => {
   if (pScheduleRunning != null) return;
@@ -4593,8 +4727,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
   youzi_schedules: () => [...pSchedules].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id).map(pScheduleOut),
   youzi_schedule_save: (a) => {
     const input = pScheduleCheck(a.input as Args);
-    if (input.model?.startsWith("cloud:") && !pky.cloud.some((m) => `cloud:${m.id}` === input.model)) throw "这个云端模型已经被删除了";
-    pThinkFit(input.model, input.thinking);
+    pProfileCheck(input.model);
     const old = pSchedules.find((s) => s.id === a.id);
     if (a.id != null && !old) throw "这个定时任务已经被删除了";
     if (old) {
@@ -4635,8 +4768,9 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const row = pBrief.days.get(today);
     if (!pBrief.enabled || pBrief.writing || (!a.force && row && !(row.state === "failed" && row.error === "上次没写完。"))) return pBriefOut();
     pBrief.writing = true;
-    const model = pBrief.model ?? pky.selection;
-    const cloud = model.startsWith("cloud:") ? pky.cloud.find((m) => `cloud:${m.id}` === model) : undefined;
+    const prof = pProfileOf(pBrief.model);
+    const model = prof?.model ?? "";
+    const cloud = pCloudOf(prof);
     pBrief.phase = !cloud && pky.readiness !== "ready" ? "starting" : "writing";
     pBrief.days.set(today, { content: row?.content ?? "", state: "writing", error: null, modelName: null, leftOut: [] });
     const started = !cloud && !pky.active ? (pActivate(model.startsWith("local:") ? model.slice(6) : pModels[0].key), true) : false;
@@ -4648,7 +4782,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
         const fail = new URLSearchParams(location.search).get("brief") === "fail";
         pBrief.days.set(today, fail
           ? { content: row?.content ?? "", state: "failed", error: "模拟：模型没能写完。", modelName: null, leftOut: [] }
-          : { content: "这是开发版的**模拟简报**：今天要做的有几件，过期的先看一眼。\n\n有一份投递等了两周，可以跟进了；最近的笔记里常提到读书和换城市。", state: "done", error: null, modelName: cloud?.name ?? pky.active?.name ?? null, leftOut, doneAt: new Date().toISOString() });
+          : { content: "这是开发版的**模拟简报**：今天要做的有几件，过期的先看一眼。\n\n有一份投递等了两周，可以跟进了；最近的笔记里常提到读书和换城市。", state: "done", error: null, modelName: prof?.name ?? pky.active?.name ?? null, leftOut, doneAt: new Date().toISOString() });
         pBrief.writing = false;
         pBrief.phase = null;
         if (started && !pLocalBusy() && pScheduleRunning == null) (pky.active = null), (pky.readiness = "idle");
@@ -4658,19 +4792,21 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     return pBriefOut();
   },
   youzi_brief_set: (a) => {
-    const model = (a.model as string | null) || null;
-    const thinking = a.thinking !== false;
-    pThinkFit(model, thinking);
+    const model = (a.model as string | null)?.trim() || null;
+    pProfileCheck(model);
     pBrief.enabled = !!a.enabled;
     pBrief.model = model;
-    pBrief.thinking = thinking;
-    pBrief.effort = thinking ? ((a.effort as string | null) ?? null) : null;
     return pBriefOut();
   },
-  youzi_assist_model: () => pBrief.assistModel,
-  youzi_assist_model_set: (a) => (pBrief.assistModel = (a.model as string | null) || null),
-  youzi_assist_level: () => pBrief.assistLevel,
-  youzi_assist_level_set: (a) => (pBrief.assistLevel = a.level as string),
+  // 面板帮手 (assist.rs `Helper`): 写 (unset: Sonnet 写作) and 填 (unset: 柚子现在选的)
+  youzi_assist_models: () => ({ ...pBrief.assist }),
+  youzi_assist_model_set: (a) => {
+    const model = (a.model as string | null) || null;
+    pProfileCheck(model);
+    if (a.helper !== "write" && a.helper !== "fill") throw "不认识这个帮手";
+    pBrief.assist[a.helper] = model;
+    return { ...pBrief.assist };
+  },
   youzi_brief_prompt: (a) => {
     const p = a.prompt == null ? null : String(a.prompt).trim();
     if (p === "") throw "提示词不能为空";
@@ -4713,13 +4849,20 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     return n;
   },
   youzi_status: () => pStatus(),
+  // mod.rs `select`: profile:<id> becomes 柚子现在选的 (a local one starts its model); local:<key> starts that model
   youzi_select: (a) => {
-    const c = a.choice as string;
-    if (c.startsWith("local:")) {
-      if (pky.active?.key !== c.slice(6) && pLocalBusy()) throw "本地模型正在回答，等它答完再换。";
-      pky.selection = "local";
-      if (pky.active?.key !== c.slice(6)) pActivate(c.slice(6));
-    } else pky.selection = c;
+    const c = String(a.choice);
+    const activate = (key: string) => {
+      if (pky.active?.key !== key && pLocalBusy()) throw "本地模型正在回答，等它答完再换。";
+      if (pky.active?.key !== key) pActivate(key);
+    };
+    if (c.startsWith("profile:")) {
+      const prof = pky.profiles.find((x) => `profile:${x.id}` === c);
+      if (!prof) throw "这个预设已经被删除了";
+      if (prof.model.startsWith("local:")) activate(prof.model.slice(6));
+      pky.selection = c;
+    } else if (c.startsWith("local:")) activate(c.slice(6));
+    else throw `不认识的预设：${c}`;
     return null;
   },
   youzi_model_stop: () => {
@@ -4743,10 +4886,12 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
   },
   youzi_issue_dismiss: () => ((pky.issue = null), null),
   youzi_cloud_model_save: (a) => {
-    const m = { thinking: "switch", efforts: [], defaultEffort: null, ...(a.model as Record<string, unknown>) } as unknown as { id: string; name: string; apiModel: string; service: string; contextWindow: number; maxOutputTokens: number; thinking: string; efforts: string[]; defaultEffort: string | null };
+    const m = { thinking: "switch", efforts: [], defaultEffort: null, price: null, ...(a.model as Record<string, unknown>) } as unknown as PCloud;
     m.name = m.name.trim();
     m.apiModel = m.apiModel.trim();
-    if (!m.name || !m.apiModel || /\s/.test(m.apiModel) || m.contextWindow < 2048 || m.maxOutputTokens < 16 || m.maxOutputTokens >= m.contextWindow) throw "请检查模型名称、接口模型名和令牌上限。";
+    if (m.thinking === "never") m.efforts = [];
+    if (m.price && ![m.price.input, m.price.output, m.price.cacheRead].every((v) => Number.isFinite(v) && v >= 0 && v <= 10000)) throw "定价写每百万 token 的价格（0 到 10000）。";
+    if (!m.name || !m.apiModel || /\s/.test(m.apiModel) || m.contextWindow < 2048 || m.contextWindow > 4194304 || m.maxOutputTokens < 16 || m.maxOutputTokens > 1048576 || m.maxOutputTokens >= m.contextWindow) throw "请检查模型名称、接口模型名和令牌上限。";
     if (!m.id) m.id = `m-${Math.random().toString(16).slice(2, 14)}`;
     const i = pky.cloud.findIndex((x) => x.id === m.id);
     if (i >= 0) pky.cloud[i] = m;
@@ -4760,9 +4905,47 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     return null;
   },
   youzi_cloud_model_delete: (a) => {
-    pky.cloud.splice(pky.cloud.findIndex((x) => x.id === a.id), 1);
-    if (pky.selection === `cloud:${a.id}`) pky.selection = "local";
+    if ([...pky.runs.values()].some((r) => r.model === `cloud:${a.id}`)) throw "这个模型正在写回复，等它写完再删除。";
+    const users = pky.profiles.filter((x) => x.model === `cloud:${a.id}`).map((x) => x.name);
+    if (users.length) throw `先删掉或改掉用它的预设：${users.join("、")}。`;
+    pky.cloud = pky.cloud.filter((x) => x.id !== a.id);
     return null;
+  },
+  // 模型预设 (profiles.rs)
+  youzi_profile_save: (a) => {
+    const input = a.profile as PProfile;
+    const saved = pFitProfile({ ...input, id: input.id || `p-${Math.random().toString(16).slice(2, 14)}` });
+    if (pky.profiles.some((x) => x.id !== saved.id && x.name === saved.name)) throw `已经有叫「${saved.name}」的预设了。`;
+    const i = pky.profiles.findIndex((x) => x.id === saved.id);
+    if (i >= 0) pky.profiles[i] = saved;
+    else pky.profiles.push(saved);
+    return saved;
+  },
+  youzi_profile_delete: (a) => {
+    if (pky.profiles.length <= 1 && pky.profiles.some((x) => x.id === a.id)) throw "至少要留一个预设。";
+    pky.profiles = pky.profiles.filter((x) => x.id !== a.id);
+    return null;
+  },
+  youzi_profiles_reorder: (a) => {
+    const ids = a.ids as string[];
+    if (ids.length !== pky.profiles.length || new Set(ids).size !== ids.length || !ids.every((id) => pky.profiles.some((x) => x.id === id))) throw "预设列表已经变了，请重新拖一次";
+    pky.profiles = ids.map((id) => pky.profiles.find((x) => x.id === id)!);
+    return null;
+  },
+  // 月度账单 (bill.rs)
+  youzi_bill: (a) => {
+    const month = (a.month as string | null) ?? null;
+    if (month != null && (month.length !== 7 || month[4] !== "-")) throw "月份要写成 2026-12 这样";
+    return pBillSummary(month ?? pMonthNow());
+  },
+  youzi_bill_set: (a) => {
+    const limit = (a.limit as number | null) ?? null;
+    const fx = a.fx as number;
+    if (limit != null && (!Number.isFinite(limit) || limit <= 0 || limit > 1000000)) throw "月度限额写大于 0 的美元数（不限就留空）。";
+    if (!Number.isFinite(fx) || fx < 0.1 || fx >= 100) throw "汇率写 1 美元换多少人民币（如 6.7）。";
+    pBill.limit = limit;
+    pBill.fx = fx;
+    return pBillSummary(pMonthNow());
   },
   youzi_skills: () => pSkillsOut(),
   youzi_skill_set: (a) => {
@@ -4803,15 +4986,14 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const prompt = String(a.text).trim() || (attachments.length ? "请总结这些附件。" : "");
     if (!prompt) throw "问题不能为空";
     attachments.forEach(pArt);
-    const { modelName, ability } = pTarget((a.sessionId as number | null) ?? null);
+    const t = pTarget((a.sessionId as number | null) ?? null);
+    const { modelName, ability } = t;
     let s = pky.sessions.find((x) => x.id === a.sessionId);
     if (!s) {
       s = pNewSession(pTitle(prompt), (a.projectId as number | null) ?? null);
       const d = a.instructions as PSetting | null;
       if (d) Object.assign(s, { instructions: d.content.trim(), presetId: pky.presets.some((x) => x.id === d.presetId) ? d.presetId : null });
       if (a.memoryOff) pky.memoryOffSessions.add(s.id);
-      if (a.thinking === false) s.thinking = false;
-      s.effort = (a.effort as string | null) ?? null;
       const kd = a.knowledge as { on: boolean; libraries: number[] } | null;
       if (kd?.on) s.knowledge = true;
       if (kd?.libraries.length) pkb.own.set(`s${s.id}`, kd.libraries.filter((l) => pkb.libraries.some((x) => x.id === l)));
@@ -4822,7 +5004,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
         pCapChat.id = s.id;
       }
     }
-    const thinking = pThinks(ability, s.thinking !== false);
+    const thinking = pThinks(ability, t.on);
     if (s.archived) pRegroup(s, (x) => (x.archived = false));
     const path = pPath(s);
     const fit = pFitError(pRequest(s, path, prompt));
@@ -4844,7 +5026,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const msg = pAdd(s, "assistant", "", user.id, modelName);
     pky.runMemories.set(msg.id, (a.memories as never[]) ?? []);
     pShow(s, msg);
-    return pRun(s, user, msg, thinking, prompt, a, fit, pMaterial(s, path, used));
+    return pRun(s, user, msg, thinking, prompt, { ...a, model: t.model, profileName: t.modelName }, fit, pMaterial(s, path, used));
   },
   youzi_file_edit_confirm: (a) => {
     const e = [...pky.edits.values()].find((x) => x.runId === a.runId)!;
@@ -4879,8 +5061,9 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const text = String(a.text).trim();
     if (!text) throw "问题不能为空";
     const s = pky.sessions.find((x) => x.nodes.some((n) => n.id === a.messageId))!;
-    const { modelName, ability } = pTarget(s.id);
-    const thinking = pThinks(ability, s.thinking !== false);
+    const t = pTarget(s.id);
+    const { modelName, ability } = t;
+    const thinking = pThinks(ability, t.on);
     const src = s.nodes.find((n) => n.id === a.messageId)!;
     const fit = pFitError(pRequest(s, pAncestors(s, src.parent), text));
     const user = pAdd(s, "user", text, src.parent, null);
@@ -4891,19 +5074,20 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     pky.runMemories.set(msg.id, (a.memories as never[]) ?? []);
     pShow(s, msg);
     if (src.parent === null && s.titleSource === "auto") s.title = pTitle(text);
-    return pRun(s, user, msg, thinking, text, a, fit, pMaterial(s, pAncestors(s, src.parent), used));
+    return pRun(s, user, msg, thinking, text, { ...a, model: t.model, profileName: t.modelName }, fit, pMaterial(s, pAncestors(s, src.parent), used));
   },
   youzi_regenerate: (a) => {
     const s = pky.sessions.find((x) => x.nodes.some((n) => n.id === a.messageId))!;
-    const { modelName, ability } = pTarget(s.id);
-    const thinking = pThinks(ability, s.thinking !== false);
+    const t = pTarget(s.id);
+    const { modelName, ability } = t;
+    const thinking = pThinks(ability, t.on);
     const src = s.nodes.find((n) => n.id === a.messageId)!;
     const q = s.nodes.find((n) => n.id === src.parent)!;
     const fit = pFitError(pRequest(s, pAncestors(s, q.parent), q.content));
     const msg = pAdd(s, "assistant", "", q.id, modelName);
     pky.runMemories.set(msg.id, (a.memories as never[]) ?? []);
     pShow(s, msg);
-    return pRun(s, q, msg, thinking, q.content, a, fit, pMaterial(s, pAncestors(s, q.parent), pky.used.get(q.id) ?? { attachments: [], files: [] }));
+    return pRun(s, q, msg, thinking, q.content, { ...a, model: t.model, profileName: t.modelName }, fit, pMaterial(s, pAncestors(s, q.parent), pky.used.get(q.id) ?? { attachments: [], files: [] }));
   },
   youzi_switch_version: (a) => {
     const s = pky.sessions.find((x) => x.nodes.some((n) => n.id === a.messageId))!;
@@ -4931,7 +5115,9 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     return handlers.janitor_agent({});
   },
   janitor_agent_set: (a) => {
-    janitorChat.choice = a.choice as typeof janitorChat.choice;
+    const model = ((a.choice as { model?: string | null } | null)?.model ?? null) || null;
+    pProfileCheck(model);
+    janitorChat.choice = { model };
     return handlers.janitor_agent({});
   },
   youzi_rater_record_start: (a) => {
@@ -4984,7 +5170,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
   youzi_pin: (a) => ((a.ids as number[]).forEach((id) => pRegroup(pFind(id), (x) => (x.pinned = !!a.pinned))), null),
   youzi_archive: (a) => ((a.ids as number[]).forEach((id) => pRegroup(pFind(id), (x) => (x.archived = !!a.archived))), null),
   youzi_private: (a) => ((a.ids as number[]).forEach((id) => (pFind(id).private = !!a.private)), null),
-  youzi_conversation_thinking: (a) => ((pFind(a.sessionId as number).thinking = !!a.on), null),
   youzi_ask_answer: (a) => {
     const all = [...pky.asks.values()].flat();
     const q = all.find((x) => x.id === a.askId);
@@ -5002,7 +5187,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     }
     return { followUp: text };
   },
-  youzi_conversation_effort: (a) => ((pFind(a.sessionId as number).effort = (a.effort as string | null) ?? null), null),
   youzi_conversation_knowledge: (a) => ((pFind(a.sessionId as number).knowledge = !!a.on), null),
   youzi_conversation_libraries: (a) => {
     pFind(a.sessionId as number).knowledge = true;
@@ -5342,6 +5526,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
   youzi_translate: () => pTrView(),
   youzi_translate_settings: (a) => {
     const st = a.settings as PTrSettings;
+    if (st.model != null && !st.model.startsWith("profile:")) throw "不认识这个预设";
     if (st.prompt.length > 2000) throw "提示词最多 2000 字";
     pTr.saved.settings = st;
     return pTrView();
@@ -5357,21 +5542,24 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     if (!input.trim()) throw "先写要翻译的原文";
     if (pTr.running) throw "正在翻译，等它写完或先停止。";
     const to = pTrTo(st, input);
-    let modelName = "Qwen3.5 9B"; // the real one starts a stopped local model first
+    // its profile (none: 柚子现在选的) says the name and whether it thinks
+    const prof = pProfileOf(st.model);
+    const thinks = !!prof && (pCloudOf(prof)?.thinking === "always" || prof.thinking);
+    let modelName = prof?.name ?? "Qwen3.5 9B"; // the real one starts a stopped local model first
     try {
-      modelName = pTarget().modelName;
+      modelName = pRoute(st.model).modelName;
     } catch {
       /* keep */
     }
     pTr.saved = { settings: st, input, output: "", error: null, note: null, modelName };
     pTr.running = true;
-    pTr.status = st.thinking ? "正在思考…" : "正在翻译…";
+    pTr.status = thinks ? "正在思考…" : "正在翻译…";
     const text = to === "英语" ? `[Mock English] ${input}` : `（模拟译文 · ${to}）${input}`;
     let i = 0;
     let ticks = 0;
     pTr.timer = window.setInterval(() => {
       ticks += 1;
-      if (st.thinking && ticks < 5) return;
+      if (thinks && ticks < 5) return;
       if (input.includes("失败测试")) return pTrEnd("模拟的失败：模型回复意外中断。");
       pTr.status = "正在翻译…";
       pTr.saved.output += text.slice(i, i + 6);
@@ -5387,7 +5575,11 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
   ...Object.fromEntries(Object.entries(seekerHandlers).map(([key, handler]) => [key, ["youzi_rater", "youzi_rater_interviews", "youzi_rater_prep", "youzi_rater_summarize", "youzi_rater_prep_word_place", "youzi_rater_prep_word", "youzi_seeker_files", "youzi_seeker_cv_text", "youzi_rater_practice", "youzi_rater_round", "youzi_rater_pick", "youzi_rater_follow", "youzi_rater_comment", "youzi_rater_seconds", "youzi_rater_suggest", "youzi_rater_defaults", "youzi_rater_options", "youzi_rater_options_set", "youzi_seeker", "youzi_seeker_folder", "youzi_seeker_settings", "youzi_seeker_sources", "youzi_seeker_suggest", "youzi_seeker_review", "youzi_seeker_notes_settle", "youzi_seeker_export_name", "youzi_seeker_import_preview", "youzi_seeker_output_save", "youzi_seeker_knowledge", "youzi_seeker_knowledge_add", "youzi_seeker_company_names", "youzi_seeker_job_company", "youzi_seeker_job_resumes", "youzi_seeker_prompts", "youzi_rater_prompts"].includes(key) ? handler : undoable(key === "youzi_seeker_records_order" ? "调整 Seeker 资料的顺序" : key === "youzi_seeker_records_enable" ? "启用 / 停用 Seeker 资料" : key === "youzi_seeker_records_delete" ? "删除 Seeker 资料" : key === "youzi_rater_order" ? "调整题目顺序" : key === "youzi_rater_delete_many" ? "删除题目" : key === "youzi_rater_rounds_delete" ? "删除练习" : key === "youzi_rater_prep_save" ? "改速查卡" : key === "youzi_rater_prep_keep" ? "追问存进题库" : key === "youzi_rater_review_save" ? "记复盘" : key === "youzi_rater_review_keep" ? "复盘的题存进题库" : key === "youzi_rater_review_rule" ? "复盘的约定加进规则" : key === "youzi_rater_interview_delete" ? "删除面试记录" : key === "youzi_rater_add" ? "补题" : key === "youzi_rater_round_start" ? "开始练习" : key === "youzi_rater_mark" ? "练习" : key === "youzi_rater_stop" ? "停下练习" : key === "youzi_rater_round_delete" ? "删除这一轮" : key === "youzi_rater_keep" ? "追问存进题库" : key === "youzi_rater_save" ? "保存题目" : key === "youzi_rater_delete" ? "删除题目" : key === "youzi_seeker_job_resume" ? "关联简历" : key === "youzi_seeker_group_rename" ? "分组改名" : key === "youzi_seeker_use_job" ? "为岗位做简历" : key === "youzi_seeker_job_company_set" ? "选公司资料" : "编辑 Seeker", handler)])),
   youzi_pub2md: () => p2View(),
   youzi_pub2md_settings: (a) => {
-    p2.settings = { ...(a.settings as P2Settings), parallel: Math.min(8, Math.max(1, (a.settings as P2Settings).parallel)) };
+    const st = a.settings as P2Settings;
+    for (const m of [st.worker, st.supervisor]) if (m != null && !m.startsWith("profile:")) throw "不认识这个预设";
+    if (st.backup && !st.backup.startsWith("profile:")) throw "备用的不是一个预设";
+    const { workerLevel: _w, supervisorLevel: _s, ...rest } = st as P2Settings & { workerLevel?: string; supervisorLevel?: string };
+    p2.settings = { ...rest, parallel: Math.min(8, Math.max(1, st.parallel)) };
     return p2View();
   },
   youzi_pub2md_group: (a) => p2Docs([...new Set(a.paths as string[])]).map(([name, files]) => ({ name, files })),
@@ -5989,7 +6181,7 @@ type MDraft = { slug: string | null; running: boolean; title: string; summary: s
 const sDraft: MDraft = { slug: null, running: false, title: "", summary: "", body: "", status: null, error: null, modelName: null, note: null, token: 0 };
 const sDraftView = () => ({ ...sDraft, token: undefined });
 const siteCloudCheck = () => {
-  if (pky.selection.startsWith("cloud:") && !pDataCloud().find((m) => m.module === "site")!.allowed) throw "选了云端模型：呦呦漫游不发给云端。换成本地模型再用。";
+  if (pOnCloud() && !pDataCloud().find((m) => m.module === "site")!.allowed) throw "选了云端模型：呦呦漫游不发给云端。换成本地模型再用。";
 };
 const siteAssistHandlers: Record<string, (a: Args) => unknown> = {
   youzi_site_english: async (a) => {
@@ -6272,17 +6464,7 @@ const captureHandlers: Record<string, (a: Args) => unknown> = {
   capture_undo: () => handlers.undo_last({}),
   capture_chat: () => {
     const s = pky.sessions.find((x) => x.id === pCapChat.id);
-    return s ? { id: s.id, thinking: s.thinking !== false, effort: s.effort ?? null } : null;
-  },
-  capture_chat_thinking: (a) => {
-    const s = pky.sessions.find((x) => x.id === pCapChat.id);
-    if (s) s.thinking = !!a.on;
-    return null;
-  },
-  capture_chat_effort: (a) => {
-    const s = pky.sessions.find((x) => x.id === pCapChat.id);
-    if (s) s.effort = (a.effort as string | null) ?? null;
-    return null;
+    return s ? { id: s.id } : null;
   },
   capture_chat_clear: () => {
     if (pBusyIn(pCapChat.id)) throw "柚子还在写，等它写完再开新对话。";

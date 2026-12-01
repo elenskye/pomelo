@@ -8,6 +8,7 @@ import { Modal } from "@/shared/Modal";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button, EmptyState, Field, RefreshButton, SearchInput, Segmented, TextArea, TextInput } from "@/shared/ui";
 import { ModelRow } from "./ModelRow";
+import { useYouziStatus } from "../api";
 import { SeekerApplications, SeekerDossiers, SeekerImportDialog, SeekerMaterials, SeekerRules, choosable } from "./SeekerLibrary";
 import { SeekerHistory } from "./SeekerHistory";
 import { SeekerExportDialog } from "./SeekerOutput";
@@ -17,7 +18,7 @@ import { SeekerJobPicker, SeekerKnowledgeSettings } from "./SeekerJob";
 import { useSeekerFiles } from "./SeekerFiles";
 import { flushSeekerDraft, queueSeekerDraft, useSeekerDraft } from "./seekerDraft";
 import { SeekerJobLine, dropSeekerJob, seekerJobKey, startSeekerJob, useSeekerJobs } from "./seekerJobs";
-import { ON_DRAFT, SEEKER_FILES_KEY, SEEKER_JOB_RESUMES_KEY, groupName, SEEKER_KEY, SEEKER_KNOWLEDGE_KEY, deskOf, draftLang, pageLang, seekerApi, seekerModel, type SeekerCatalog, type SeekerEdit, type SeekerEntry, type SeekerForm, type SeekerHeader, type SeekerImport, type SeekerLang, type SeekerReviewed, type SeekerSelection, type SeekerWorkspace, type SourceChange } from "./seekerApi";
+import { ON_DRAFT, SEEKER_FILES_KEY, SEEKER_JOB_RESUMES_KEY, groupName, SEEKER_KEY, SEEKER_KNOWLEDGE_KEY, deskOf, draftLang, pageLang, seekerApi, type SeekerCatalog, type SeekerEdit, type SeekerEntry, type SeekerForm, type SeekerHeader, type SeekerImport, type SeekerLang, type SeekerReviewed, type SeekerSelection, type SeekerWorkspace, type SourceChange } from "./seekerApi";
 import { useSubNav, useSubPage } from "@/app/subpage";
 import { Row, Section } from "@/settings/layout";
 import { Switch } from "@/shared/ui";
@@ -27,7 +28,7 @@ type Tab = "resume" | "library" | "dossiers" | "rules" | "apply" | "history" | "
 /** The sub-pages that follow 中文 / English (档案 and 网申 are both languages'). */
 const BY_LANG: Tab[] = ["resume", "library", "rules", "history", "settings"];
 const entryText = (e: SeekerEntry) => [e.time, e.name, e.role, e.location, e.note, ...e.points.map((p) => p.text)].filter(Boolean).join("\n");
-const EMPTY: SeekerCatalog = { records: [], revisions: [], groups: [], settings: { model: null, thinking: false, effort: null, features: {}, cloudAllowed: false } };
+const EMPTY: SeekerCatalog = { records: [], revisions: [], groups: [], settings: { model: null, features: {}, cloudAllowed: false } };
 /** 设置: each AI function by where it is (Rust model.rs `FUNCTIONS`); each follows the default or has its own. */
 const SEEKER_FEATURES: [string, [string, string][]][] = [["简历", [["select", "按 JD 推荐素材"], ["review", "审查整份简历"], ["polish", "润色要点"], ["summary", "按 JD 改写 Summary"]]], ["素材", [["material", "润色一条素材"]]]];
 /** What a 审查 / 润色要点 / Summary left, for its line. */
@@ -73,7 +74,8 @@ export function SeekerPage() {
   const draft = (local.draft && draftLang(local.draft) === lang ? local.draft : null) ?? desk?.draft ?? null;
   const catalog = data?.catalog ?? EMPTY;
   const settings = catalog.settings;
-  const hasModel = (kind: string) => seekerModel(settings, kind).model != null;
+  const profiles = useYouziStatus().data?.profiles.length ?? 0;
+  const hasModel = (_kind: string) => profiles > 0;
   const flush = () => flushSeekerDraft(qc);
   // its pages are the folder tabs on the paper's top edge (the draft is saved first)
   useSubNav("seeker", (v) => {

@@ -509,7 +509,7 @@ fn the_page_reads_the_last_look_from_its_reply() {
     use crate::youzi::chat;
     let c = crate::youzi::store::tests::memory_db();
     assert!(look::view(&c, None).unwrap().is_none(), "never looked");
-    let session = agent::open_chat(&c, &Default::default()).unwrap();
+    let session = agent::open_chat(&c).unwrap();
     let b = chat::begin_run_in(&c, Some(session), &Default::default(), &look::question(fake::DRIVE), "mock", "模拟模型", &Default::default()).unwrap();
     crate::youzi::store::pref_set(&c, look::PREF, &look::LookState { fingerprint: "a".into(), reply: Some(b.reply_id), at: 100, error: None }).unwrap();
     agent::save_card(&c, b.run_id, &agent::Card { kind: "drive_trash".into(), title: "硬盘里重复的".into(), ..Default::default() }).unwrap();

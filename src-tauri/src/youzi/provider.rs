@@ -1,6 +1,6 @@
 //! One "send messages, stream the reply" interface over three backends:
 //! - local llama-server (127.0.0.1:8080, OpenAI-compatible; never through a proxy),
-//! - cloud: OpenRouter / DeepSeek / OpenAI / Google / Aliyun at their fixed official HTTPS endpoints (bearer key,
+//! - cloud: Anthropic / OpenAI / Gemini / Meta / Aliyun / DeepSeek at their fixed official HTTPS endpoints (bearer key,
 //!   redirects refused so a key is never forwarded; system proxy allowed),
 //! - mock: canned replies (dev builds / tests), no network.
 //! SSE framing is byte-based (split UTF-8 safe), bounded (4 MB per frame). Server error text is
@@ -9,18 +9,18 @@
 //! are put together and arrive as one `Event::ToolCalls` before the finish. DeepSeek (thinking on by
 //! default) wants every assistant message's `reasoning_content` back when tools are on (else 400).
 //! Thinking (`Options::thinking`, what the work wants): a cloud model set as 能开关 gets the switch
-//! (DeepSeek `thinking`, OpenRouter `reasoning.enabled`, OpenAI `reasoning_effort: none` when off);
+//! (DeepSeek `thinking`, OpenAI `reasoning_effort: none` when off; Meta's models only think);
 //! 不能 / 只能思考 ones get none. One that turns the switch down anyway (400) is asked again without it,
 //! remembered for the run of the app. Local: the template's `enable_thinking`; Aliyun: `enable_thinking`.
 //! Effort (`Options::effort`; `level_for` settles it: what the request asked if the model has it, else the model's default
 //! from its list, see cloud.rs), only for a model that thinks this time and in the words the list has: OpenAI / Google /
-//! DeepSeek / Aliyun `reasoning_effort`, OpenRouter `reasoning.effort`, Anthropic `output_config.effort`; local models have
+//! Meta / DeepSeek / Aliyun `reasoning_effort`, Anthropic `output_config.effort`; local models have
 //! only the switch. A strong level gets room for the thinking on a short reply cap (`room_fixed`: the caller counted). A level a
 //! model turns down (400) is dropped the same way (its own level), before the switch.
 //! Aliyun's content check turns a request down with a 400 of its own: said as such, never retried.
-//! OpenRouter: the reasoning blocks (`reasoning_details`: Gemini's thought signatures, Claude's signed
-//! thinking) of a response that called tools go back unchanged with its assistant message (else the
-//! next round is refused).
+//! Usage (`Event::Usage`): what was sent (cache reads and writes included) and written, and the cache's share; every
+//! cloud call (and a mock one standing for a cloud profile) is billed here (bill.rs `Tally`), and none goes out once
+//! the month's bill is at its limit (`bill::allow`).
 //! Google (OpenAI-compatible endpoint): a tool call's `extra_content` (Gemini's thought signature)
 //! goes back on that call; `reasoning_effort: none` when off; a stream may end without [DONE].
 //! Anthropic (Messages API, `anthropic_body` / `Flavor::Anthropic`): leading system messages → `system`, tool
@@ -44,8 +44,8 @@ pub struct Msg {
     pub tool_call_id: Option<String>,
     /// Assistant messages in a tool exchange: their reasoning (sent back to DeepSeek only).
     pub reasoning: Option<String>,
-    /// Assistant messages in a tool exchange: OpenRouter's reasoning blocks, Google's per-call extras
-    /// (`EXTRA` entries) or Anthropic's whole content — each sent back to its own service only.
+    /// Assistant messages in a tool exchange: Google's per-call extras (`EXTRA` entries) or Anthropic's whole
+    /// content — each sent back to its own service only.
     pub reasoning_details: Vec<Value>,
     /// User messages: images sent with the text (cloud models only; chat.rs decides).
     pub images: Vec<Image>,
@@ -66,8 +66,6 @@ const EXTRA: &str = "pomelo.tool_call_extra";
 struct Wire {
     /// DeepSeek with tools: `reasoning_content` on assistant messages.
     reasoning: bool,
-    /// OpenRouter: `reasoning_details` back, and no empty text beside tool calls.
-    details: bool,
     /// Google: each tool call's `extra_content` back on it.
     extras: bool,
 }
@@ -84,26 +82,19 @@ impl Msg {
     fn wire(&self, w: Wire) -> Value {
         let mut v = json!({ "role": self.role, "content": self.content });
         if self.role == "user" && !self.images.is_empty() {
-            // OpenAI-style parts (OpenAI, OpenRouter, Google's compatible endpoint): the text, then data URLs
+            // OpenAI-style parts (OpenAI, Meta, Aliyun, Google's compatible endpoint): the text, then data URLs
             let mut parts = vec![json!({ "type": "text", "text": self.content })];
             parts.extend(self.images.iter().map(|i| json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{}", i.media_type, i.data) } })));
             v["content"] = json!(parts);
         }
         if !self.tool_calls.is_empty() {
             v["tool_calls"] = self.tool_calls.iter().map(|c| json!({ "id": c.id, "type": "function", "function": { "name": c.name, "arguments": c.arguments } })).collect();
-            if w.details && self.content.is_empty() {
-                v["content"] = Value::Null;
-            }
         }
         if let Some(id) = &self.tool_call_id {
             v["tool_call_id"] = json!(id);
         }
         if w.reasoning && self.role == "assistant" {
             v["reasoning_content"] = json!(self.reasoning.as_deref().unwrap_or(""));
-        }
-        let own: Vec<&Value> = self.reasoning_details.iter().filter(|d| d["type"] != EXTRA).collect();
-        if w.details && self.role == "assistant" && !own.is_empty() {
-            v["reasoning_details"] = json!(own);
         }
         if w.extras {
             for d in self.reasoning_details.iter().filter(|d| d["type"] == EXTRA) {
@@ -130,11 +121,13 @@ pub enum Event {
     Content(String),
     /// The calls of this response, complete (before `Finished`).
     ToolCalls(Vec<ToolCall>),
-    /// OpenRouter: this response's reasoning blocks, put together (before its tool calls).
+    /// A response's reasoning blocks (`reasoning_details`), put together (before its tool calls); none of the
+    /// services now sends them back.
     ReasoningDetails(Vec<Value>),
     /// stop | length | content_filter | tool_calls
     Finished(String),
-    Usage { prompt: i64, completion: i64 },
+    /// Tokens: `prompt` all that was sent (cache reads `cached` and writes `written` included), `completion` written.
+    Usage { prompt: i64, completion: i64, cached: i64, written: i64 },
     /// true = waiting: for the local server (it is answering another request), or before asking a
     /// cloud service again (a rate limit, a moment's outage); false = going on now.
     Queued(bool),
@@ -145,7 +138,19 @@ pub enum Target {
     /// `model`: the name the running server serves.
     Local { model: String },
     Cloud { model: CloudModel, key: String },
-    Mock { thinking: bool },
+    /// `bill`: the cloud model a mock route stands for (its calls billed with the mock's usage).
+    Mock { thinking: bool, bill: Option<Box<CloudModel>> },
+}
+
+impl Target {
+    /// The model its calls are billed as (bill.rs).
+    pub fn billed(&self) -> Option<&CloudModel> {
+        match self {
+            Target::Cloud { model, .. } => Some(model),
+            Target::Mock { bill, .. } => bill.as_deref(),
+            Target::Local { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -181,8 +186,6 @@ pub mod failure {
     pub const UNAUTHORIZED: &str = "云端接口认证失败，请检查 API Key。";
     pub const CREDITS: &str = "云端接口余额不足或无权使用此模型。";
     pub const LIMITED: &str = "云端接口请求过于频繁或额度已用尽。";
-    /// OpenRouter: the model's provider limits everyone's requests together.
-    pub const UPSTREAM_LIMITED: &str = "这个模型在 OpenRouter 上被限流了（它的供应商限的是所有人加起来的请求）：请过一会儿再试，或者换个模型。";
     pub const REQUEST: &str = "云端接口拒绝了请求，请检查模型名和令牌上限。";
     pub const UNAVAILABLE: &str = "云端模型暂时不可用，请稍后重试。";
     pub const NETWORK: &str = "无法连接云端接口，请检查网络。";
@@ -377,7 +380,7 @@ pub fn body(target: &Target, messages: &[Msg], opts: &Options) -> Value {
         }
     }
     let service = |s: Service| matches!(target, Target::Cloud { model, .. } if model.service == s);
-    let w = Wire { reasoning: !opts.tools.is_empty() && service(Service::DeepSeek), details: service(Service::OpenRouter), extras: service(Service::Google) };
+    let w = Wire { reasoning: !opts.tools.is_empty() && service(Service::DeepSeek), extras: service(Service::Google) };
     let messages: Vec<Value> = messages.iter().map(|m| m.wire(w)).collect();
     let mut b = match target {
         Target::Local { model } => {
@@ -416,13 +419,11 @@ pub fn body(target: &Target, messages: &[Msg], opts: &Options) -> Value {
                         b["reasoning_effort"] = json!(e);
                     }
                 }
-                Service::OpenRouter => {
-                    b["max_tokens"] = json!(max);
-                    // a level turns it on
+                Service::Meta => {
+                    // Muse models always think ("none" is turned down); a level only
+                    b["max_completion_tokens"] = json!(max);
                     if let Some(e) = effort {
-                        b["reasoning"] = json!({ "effort": e });
-                    } else if let Some(t) = thinking {
-                        b["reasoning"] = json!({ "enabled": t });
+                        b["reasoning_effort"] = json!(e);
                     }
                 }
                 Service::Google => {
@@ -481,12 +482,20 @@ async fn local_turn(on: &mut impl FnMut(Event)) -> tokio::sync::SemaphorePermit<
 /// Streams one reply, calling `on` for every event in arrival order. Ok(()) = the stream ended
 /// properly ([DONE]; cloud also needs a finish reason). Cancel by dropping / aborting the task.
 pub async fn stream(target: Target, messages: Vec<Msg>, opts: Options, mut on: impl FnMut(Event) + Send) -> Result<(), String> {
+    if target.billed().is_some() {
+        super::bill::allow()?;
+    }
+    let mut tally = super::bill::Tally::new(target.billed(), matches!(target, Target::Mock { .. }), &messages);
+    let mut on = |e: Event| {
+        tally.see(&e);
+        on(e)
+    };
     let _turn = match &target {
         Target::Local { .. } => Some(local_turn(&mut on).await),
         _ => None,
     };
     match &target {
-        Target::Mock { thinking } => mock_stream(*thinking && opts.thinking != Some(false), &messages, &opts, &mut on).await,
+        Target::Mock { thinking, .. } => mock_stream(*thinking && opts.thinking != Some(false), &messages, &opts, &mut on).await,
         Target::Local { .. } => {
             let client = reqwest::Client::builder()
                 .no_proxy()
@@ -533,8 +542,7 @@ pub async fn stream(target: Target, messages: Vec<Msg>, opts: Options, mut on: i
                 opts.effort = None;
             }
             // a rate limit, a moment's outage or a dropped connection before anything was shown is
-            // asked again (OpenRouter's upstream providers limit bursts: a tool exchange sends several
-            // requests in a row)
+            // asked again (a tool exchange sends several requests in a row)
             let mut attempt = 0;
             loop {
                 let mut shown = false;
@@ -598,7 +606,6 @@ pub async fn stream(target: Target, messages: Vec<Msg>, opts: Options, mut on: i
                         on(Event::Queued(false));
                         attempt += 1;
                     }
-                    Err(e) if e == failure::LIMITED && model.service == Service::OpenRouter => return Err(failure::UPSTREAM_LIMITED.into()),
                     r => return r,
                 }
             }
@@ -606,15 +613,14 @@ pub async fn stream(target: Target, messages: Vec<Msg>, opts: Options, mut on: i
     }
 }
 
-/// The body carries a thinking switch a model set as 能开关 may still turn down (OpenRouter's
-/// `reasoning`, OpenAI's / Google's `reasoning_effort`, Anthropic's `disabled`, Aliyun's
-/// `enable_thinking`): a 400 is worth asking again without it.
+/// The body carries a thinking switch a model set as 能开关 may still turn down (OpenAI's / Google's
+/// `reasoning_effort`, Anthropic's `disabled`, Aliyun's `enable_thinking`): a 400 is worth asking again without it.
 fn switch_sent(model: &CloudModel, opts: &Options) -> bool {
     model.thinking == Think::Switch
         && match model.service {
-            Service::OpenRouter | Service::Aliyun => opts.thinking.is_some(),
+            Service::Aliyun => opts.thinking.is_some(),
             Service::OpenAi | Service::Google | Service::Anthropic => opts.thinking == Some(false),
-            Service::DeepSeek => false,
+            Service::DeepSeek | Service::Meta => false,
         }
 }
 
@@ -625,7 +631,7 @@ fn effort_sent(model: &CloudModel, opts: &Options) -> bool {
 
 /// Aliyun's content check (`data_inspection_failed`; DataInspectionFailed on its own API).
 fn inspected(error_body: &str) -> bool {
-    // OpenRouter may pass on only Alibaba's words: "Upstream error from Alibaba: Output data may contain inappropriate content."
+    // or only its words: "Output data may contain inappropriate content."
     error_body.contains("data_inspection_failed") || error_body.contains("DataInspectionFailed") || error_body.contains("may contain inappropriate content")
 }
 
@@ -736,7 +742,7 @@ pub struct Parser {
     saw_finish: bool,
     /// Tool calls being streamed, by their `index`.
     calls: Vec<ToolCall>,
-    /// OpenRouter's reasoning blocks so far (fragments of one block joined) and their size;
+    /// `reasoning_details` blocks so far (fragments of one block joined) and their size;
     /// Anthropic: the response's finished content blocks, in order.
     details: Vec<Value>,
     details_bytes: usize,
@@ -747,6 +753,9 @@ pub struct Parser {
     /// thinking was already shown (a later block starts on a new paragraph).
     block: Option<Block>,
     prompt: i64,
+    /// Anthropic: the cache's reads and writes within `prompt`.
+    cached: i64,
+    written: i64,
     shown: (bool, bool),
 }
 
@@ -766,6 +775,8 @@ impl Parser {
             extras: vec![],
             block: None,
             prompt: 0,
+            cached: 0,
+            written: 0,
             shown: (false, false),
         }
     }
@@ -932,8 +943,8 @@ impl Parser {
             if cfg!(test) && cloud {
                 eprintln!("[cloud] error in the stream: {}", text.chars().take(2000).collect::<String>());
             }
-            // OpenRouter passes its upstream provider's status on (429: a burst limit), and Alibaba's
-            // content check (on the output too: it can come after the reasoning has begun)
+            // a status in the stream (429: a burst limit), and Alibaba's content check (on the output
+            // too: it can come after the reasoning has begun)
             if cloud && inspected(&text) {
                 return Err(failure::INSPECTED.into());
             }
@@ -994,7 +1005,10 @@ impl Parser {
             _ => None,
         };
         if let Some((p, c)) = pair.filter(|(p, c)| *p >= 0 && *c >= 0) {
-            out.push(Event::Usage { prompt: p, completion: c });
+            // the cache's share: OpenAI-style `prompt_tokens_details.cached_tokens`, DeepSeek `prompt_cache_hit_tokens`
+            let u = &v["usage"];
+            let cached = u["prompt_tokens_details"]["cached_tokens"].as_i64().or_else(|| u["prompt_cache_hit_tokens"].as_i64()).unwrap_or(0).clamp(0, p);
+            out.push(Event::Usage { prompt: p, completion: c, cached, written: 0 });
         }
         Ok(out)
     }
@@ -1005,7 +1019,12 @@ impl Parser {
         let mut out = vec![];
         let input = |u: &Value| ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| u[*k].as_i64()).sum::<i64>();
         match v["type"].as_str().unwrap_or("") {
-            "message_start" => self.prompt = input(&v["message"]["usage"]),
+            "message_start" => {
+                let u = &v["message"]["usage"];
+                self.prompt = input(u);
+                self.cached = u["cache_read_input_tokens"].as_i64().unwrap_or(0);
+                self.written = u["cache_creation_input_tokens"].as_i64().unwrap_or(0);
+            }
             "content_block_start" => {
                 let b = &v["content_block"];
                 let kind = b["type"].as_str().unwrap_or("").to_string();
@@ -1064,6 +1083,8 @@ impl Parser {
                 let u = &v["usage"];
                 if input(u) > 0 {
                     self.prompt = input(u);
+                    self.cached = u["cache_read_input_tokens"].as_i64().unwrap_or(self.cached);
+                    self.written = u["cache_creation_input_tokens"].as_i64().unwrap_or(self.written);
                 }
                 if let Some(r) = v["delta"]["stop_reason"].as_str() {
                     if !self.saw_finish {
@@ -1080,7 +1101,7 @@ impl Parser {
                     }
                 }
                 if let Some(c) = u["output_tokens"].as_i64().filter(|c| *c >= 0) {
-                    out.push(Event::Usage { prompt: self.prompt, completion: c });
+                    out.push(Event::Usage { prompt: self.prompt, completion: c, cached: self.cached, written: self.written });
                 }
             }
             "message_stop" => self.done = true,
@@ -1227,7 +1248,7 @@ async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options, on: &mut 
     }
     let prompt: usize = messages.iter().map(|m| m.content.chars().count()).sum();
     on(Event::Finished("stop".into()));
-    on(Event::Usage { prompt: prompt as i64, completion: reply.chars().count() as i64 });
+    on(Event::Usage { prompt: prompt as i64, completion: reply.chars().count() as i64, cached: 0, written: 0 });
     Ok(())
 }
 
@@ -1282,7 +1303,7 @@ mod tests {
         ok.unwrap();
         assert_eq!(
             events,
-            [Event::Reasoning("想".into()), Event::Content("你好".into()), Event::Finished("stop".into()), Event::Usage { prompt: 5, completion: 2 }]
+            [Event::Reasoning("想".into()), Event::Content("你好".into()), Event::Finished("stop".into()), Event::Usage { prompt: 5, completion: 2, cached: 0, written: 0 }]
         );
     }
 
@@ -1328,7 +1349,7 @@ mod tests {
             &[b"data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"r\",\"content\":\"c\"}},{\"index\":1,\"delta\":{\"content\":\"x\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4}}\n\ndata: [DONE]\n\n"],
         );
         ok.unwrap();
-        assert_eq!(e, [Event::Reasoning("r".into()), Event::Content("c".into()), Event::Finished("length".into()), Event::Usage { prompt: 3, completion: 4 }]);
+        assert_eq!(e, [Event::Reasoning("r".into()), Event::Content("c".into()), Event::Finished("length".into()), Event::Usage { prompt: 3, completion: 4, cached: 0, written: 0 }]);
     }
 
     #[test]
@@ -1339,13 +1360,13 @@ mod tests {
         assert_eq!(local["max_tokens"], 100);
         assert_eq!(local["chat_template_kwargs"]["enable_thinking"], false);
         assert_eq!(local["stream_options"]["include_usage"], true);
-        let model = |service| CloudModel { id: "x".into(), name: "X".into(), api_model: "api-x".into(), service, context_window: 131_072, max_output_tokens: 8192, thinking: Think::Switch, efforts: vec![], default_effort: None };
+        let model = |service| CloudModel { id: "x".into(), name: "X".into(), api_model: "api-x".into(), service, context_window: 131_072, max_output_tokens: 8192, thinking: Think::Switch, efforts: vec![], default_effort: None, price: None, profile: String::new() };
         let oa = body(&Target::Cloud { model: model(Service::OpenAi), key: "k".into() }, &msgs, &Options { max_tokens: Some(99_999), thinking: None, ..Default::default() });
         assert_eq!((oa["max_completion_tokens"].as_i64(), oa["store"].as_bool(), oa.get("max_tokens")), (Some(8192), Some(false), None));
         let ds = body(&Target::Cloud { model: model(Service::DeepSeek), key: "k".into() }, &msgs, &Options { max_tokens: None, thinking: Some(true), ..Default::default() });
         assert_eq!((ds["max_tokens"].as_i64(), ds["thinking"]["type"].as_str()), (Some(8192), Some("enabled")));
-        let or = body(&Target::Cloud { model: model(Service::OpenRouter), key: "k".into() }, &msgs, &Options { max_tokens: None, thinking: Some(false), ..Default::default() });
-        assert_eq!(or["reasoning"]["enabled"], false);
+        let meta = body(&Target::Cloud { model: model(Service::Meta), key: "k".into() }, &msgs, &Options { max_tokens: None, thinking: Some(false), ..Default::default() });
+        assert_eq!((meta["max_completion_tokens"].as_i64(), meta.get("reasoning_effort"), meta.get("thinking")), (Some(8192), None, None)); // never "none"
         assert!(!oa.to_string().contains("\"k\"")); // the key is never in the body
     }
 
@@ -1366,7 +1387,7 @@ mod tests {
             ToolCall { id: "call_1".into(), name: "pomelo_jobs".into(), arguments: r#"{"view":"stats"}"#.into() },
             ToolCall { id: "call_2".into(), name: "pomelo_finance".into(), arguments: "{}".into() },
         ];
-        assert_eq!(e, [Event::Reasoning("查一下".into()), Event::ToolCalls(calls.clone()), Event::Finished("tool_calls".into()), Event::Usage { prompt: 9, completion: 3 }]);
+        assert_eq!(e, [Event::Reasoning("查一下".into()), Event::ToolCalls(calls.clone()), Event::Finished("tool_calls".into()), Event::Usage { prompt: 9, completion: 3, cached: 0, written: 0 }]);
         // llama-server may end without a finish reason for the calls: they still come at [DONE]
         let local = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"\",\"function\":{\"name\":\"pomelo_jobs\",\"arguments\":\"{}\"}}]}}]}\n\ndata: [DONE]\n\n";
         let (e, ok) = parse_all(Flavor::Local, &[local.as_bytes()]);
@@ -1385,7 +1406,7 @@ mod tests {
             Msg { role: "assistant".into(), content: String::new(), tool_calls: vec![call], reasoning: Some("想".into()), ..Default::default() },
             Msg::tool("c1", "结果"),
         ];
-        let model = |service| CloudModel { id: "x".into(), name: "X".into(), api_model: "api-x".into(), service, context_window: 131_072, max_output_tokens: 8192, thinking: Think::Switch, efforts: vec![], default_effort: None };
+        let model = |service| CloudModel { id: "x".into(), name: "X".into(), api_model: "api-x".into(), service, context_window: 131_072, max_output_tokens: 8192, thinking: Think::Switch, efforts: vec![], default_effort: None, price: None, profile: String::new() };
         let opts = Options { tools: tools.clone(), ..Default::default() };
         let ds = body(&Target::Cloud { model: model(Service::DeepSeek), key: "k".into() }, &msgs, &opts);
         assert_eq!(ds["tools"], json!(tools));
@@ -1429,18 +1450,15 @@ mod tests {
         let (e, ok) = parse_all(Flavor::Cloud, &[body_text.as_bytes()]);
         ok.unwrap();
         assert_eq!(e, [Event::Reasoning("想".into()), Event::Reasoning("一下".into()), Event::ReasoningDetails(details.clone()), Event::ToolCalls(vec![call.clone()]), Event::Finished("tool_calls".into())]);
-        // the next round: unchanged on the assistant message, no empty text beside the calls (OpenRouter only)
+        // the next round: none of the services gets them back
         let msgs = [
             Msg::new("user", "q"),
             Msg { role: "assistant".into(), content: String::new(), tool_calls: vec![call], reasoning: Some("想一下".into()), reasoning_details: details.clone(), ..Default::default() },
             Msg::tool("tool_1", "结果"),
         ];
-        let model = |service| CloudModel { id: "x".into(), name: "X".into(), api_model: "api-x".into(), service, context_window: 131_072, max_output_tokens: 8192, thinking: Think::Switch, efforts: vec![], default_effort: None };
+        let model = |service| CloudModel { id: "x".into(), name: "X".into(), api_model: "api-x".into(), service, context_window: 131_072, max_output_tokens: 8192, thinking: Think::Switch, efforts: vec![], default_effort: None, price: None, profile: String::new() };
         let opts = Options { tools: vec![json!({ "type": "function", "function": { "name": "pomelo_jobs" } })], ..Default::default() };
-        let or = body(&Target::Cloud { model: model(Service::OpenRouter), key: "k".into() }, &msgs, &opts);
-        assert_eq!((or["messages"][1]["reasoning_details"].clone(), or["messages"][1]["content"].clone()), (json!(details), Value::Null));
-        assert!(or["messages"][1].get("reasoning_content").is_none() && or["messages"][0].get("reasoning_details").is_none());
-        for service in [Service::DeepSeek, Service::OpenAi] {
+        for service in [Service::DeepSeek, Service::OpenAi, Service::Meta, Service::Aliyun] {
             let b = body(&Target::Cloud { model: model(service), key: "k".into() }, &msgs, &opts);
             assert!(b["messages"][1].get("reasoning_details").is_none() && b["messages"][1]["content"] == "");
         }
@@ -1453,20 +1471,18 @@ mod tests {
     #[test]
     fn thinking_follows_what_the_model_can_and_a_refused_switch_is_dropped() {
         let (on, off) = (Options { thinking: Some(true), ..Default::default() }, Options { thinking: Some(false), ..Default::default() });
-        let model = |service, thinking| CloudModel { id: "x".into(), name: "X".into(), api_model: "api-x".into(), service, context_window: 131_072, max_output_tokens: 8192, thinking, efforts: vec![], default_effort: None };
+        let model = |service, thinking| CloudModel { id: "x".into(), name: "X".into(), api_model: "api-x".into(), service, context_window: 131_072, max_output_tokens: 8192, thinking, efforts: vec![], default_effort: None, price: None, profile: String::new() };
         let sent = |service, thinking, o: &Options| body(&Target::Cloud { model: model(service, thinking), key: "k".into() }, &[Msg::new("user", "hi")], o);
         assert_eq!(sent(Service::DeepSeek, Think::Switch, &off)["thinking"]["type"], "disabled");
-        assert_eq!(sent(Service::OpenRouter, Think::Switch, &on)["reasoning"]["enabled"], true);
         assert_eq!(sent(Service::OpenAi, Think::Switch, &off)["reasoning_effort"], "none");
         assert!(sent(Service::OpenAi, Think::Switch, &on).get("reasoning_effort").is_none());
         for t in [Think::Never, Think::Always] {
-            assert!(sent(Service::DeepSeek, t, &off).get("thinking").is_none() && sent(Service::OpenRouter, t, &on).get("reasoning").is_none() && sent(Service::OpenAi, t, &off).get("reasoning_effort").is_none());
+            assert!(sent(Service::DeepSeek, t, &off).get("thinking").is_none() && sent(Service::Aliyun, t, &on).get("enable_thinking").is_none() && sent(Service::OpenAi, t, &off).get("reasoning_effort").is_none());
         }
-        assert!(switch_sent(&model(Service::OpenRouter, Think::Switch), &off) && switch_sent(&model(Service::OpenRouter, Think::Switch), &on));
+        assert!(switch_sent(&model(Service::Aliyun, Think::Switch), &off) && switch_sent(&model(Service::Aliyun, Think::Switch), &on));
         assert!(switch_sent(&model(Service::OpenAi, Think::Switch), &off) && !switch_sent(&model(Service::OpenAi, Think::Switch), &on));
-        assert!(!switch_sent(&model(Service::OpenRouter, Think::Always), &on) && !switch_sent(&model(Service::DeepSeek, Think::Switch), &off));
-        assert!(!switch_sent(&model(Service::OpenRouter, Think::Switch), &Options::default()));
-        assert!(Think::Switch.allows(true) && Think::Switch.allows(false) && !Think::Never.allows(true) && !Think::Always.allows(false));
+        assert!(!switch_sent(&model(Service::Aliyun, Think::Always), &on) && !switch_sent(&model(Service::DeepSeek, Think::Switch), &off) && !switch_sent(&model(Service::Meta, Think::Switch), &off));
+        assert!(!switch_sent(&model(Service::Aliyun, Think::Switch), &Options::default()));
         assert!(Think::Always.thinks(false) && !Think::Never.thinks(true) && Think::Switch.thinks(true) && !Think::Switch.thinks(false));
         assert!(!fixed_reasoning("google/gemini-x"));
         remember(&FIXED_REASONING, "google/gemini-x");
@@ -1477,13 +1493,13 @@ mod tests {
 
     #[test]
     fn effort_in_each_services_words_only_when_thinking() {
-        let model = |service, thinking| CloudModel { id: "x".into(), name: "X".into(), api_model: "api-x".into(), service, context_window: 131_072, max_output_tokens: 8192, thinking, efforts: vec![], default_effort: None };
+        let model = |service, thinking| CloudModel { id: "x".into(), name: "X".into(), api_model: "api-x".into(), service, context_window: 131_072, max_output_tokens: 8192, thinking, efforts: vec![], default_effort: None, price: None, profile: String::new() };
         let sent = |service, thinking, o: &Options| body(&Target::Cloud { model: model(service, thinking), key: "k".into() }, &[Msg::new("user", "hi")], o);
         let at = |e: &str| Options { thinking: Some(true), effort: Some(e.to_string()), ..Default::default() };
         let high = at("high");
         assert_eq!(sent(Service::OpenAi, Think::Switch, &high)["reasoning_effort"], "high");
         assert_eq!(sent(Service::Google, Think::Always, &at("medium"))["reasoning_effort"], "medium");
-        assert_eq!(sent(Service::OpenRouter, Think::Switch, &at("low"))["reasoning"], json!({ "effort": "low" }));
+        assert_eq!(sent(Service::Meta, Think::Always, &at("low"))["reasoning_effort"], "low");
         let ds = sent(Service::DeepSeek, Think::Switch, &at("max"));
         assert_eq!((ds["thinking"]["type"].as_str(), ds["reasoning_effort"].as_str()), (Some("enabled"), Some("max")));
         assert_eq!(sent(Service::DeepSeek, Think::Always, &at("low"))["reasoning_effort"], "low");
@@ -1496,7 +1512,7 @@ mod tests {
         // no level when it doesn't think this time
         let off = Options { thinking: Some(false), effort: Some("high".into()), ..Default::default() };
         assert_eq!(sent(Service::OpenAi, Think::Switch, &off)["reasoning_effort"], "none");
-        assert_eq!(sent(Service::OpenRouter, Think::Switch, &off)["reasoning"], json!({ "enabled": false }));
+        assert!(sent(Service::Meta, Think::Always, &Options { effort: None, ..off.clone() }).get("reasoning_effort").is_none());
         assert!(sent(Service::DeepSeek, Think::Never, &high).get("reasoning_effort").is_none());
         let c = body(&Target::Cloud { model: claude("claude-sonnet-5", Think::Switch), key: "k".into() }, &[Msg::new("user", "hi")], &off);
         assert_eq!((c["thinking"]["type"].as_str(), c.get("output_config")), (Some("disabled"), None));
@@ -1508,7 +1524,7 @@ mod tests {
 
     #[test]
     fn a_request_gets_what_it_asked_if_the_model_has_it_else_the_default() {
-        let m = CloudModel { id: "h".into(), name: "H".into(), api_model: "claude-haiku-5-5".into(), service: Service::Anthropic, context_window: 1_000_000, max_output_tokens: 128_000, thinking: Think::Switch, efforts: ["low", "high", "max"].map(String::from).to_vec(), default_effort: Some("high".into()) };
+        let m = CloudModel { id: "h".into(), name: "H".into(), api_model: "claude-haiku-5-5".into(), service: Service::Anthropic, context_window: 1_000_000, max_output_tokens: 128_000, thinking: Think::Switch, efforts: ["low", "high", "max"].map(String::from).to_vec(), default_effort: Some("high".into()), price: None, profile: String::new() };
         let thinking = |effort: Option<&str>, max| Options { thinking: Some(true), effort: effort.map(str::to_string), max_tokens: Some(max), ..Default::default() };
         // the override, and the default for the many calls that don't choose
         assert_eq!(level_for(&m, thinking(Some("max"), 100_000)).effort.as_deref(), Some("max"));
@@ -1534,7 +1550,7 @@ mod tests {
 
     #[test]
     fn aliyun_has_the_switch_only_and_its_content_check_is_said() {
-        let model = |thinking| CloudModel { id: "q".into(), name: "Qwen".into(), api_model: "qwen3.8-max".into(), service: Service::Aliyun, context_window: 262_144, max_output_tokens: 32_768, thinking, efforts: vec![], default_effort: None };
+        let model = |thinking| CloudModel { id: "q".into(), name: "Qwen".into(), api_model: "qwen3.8-max".into(), service: Service::Aliyun, context_window: 262_144, max_output_tokens: 32_768, thinking, efforts: vec![], default_effort: None, price: None, profile: String::new() };
         let sent = |thinking, o: &Options| body(&Target::Cloud { model: model(thinking), key: "sk-1".into() }, &[Msg::new("user", "hi")], o);
         let b = sent(Think::Switch, &Options { thinking: Some(true), max_tokens: Some(1000), ..Default::default() });
         assert_eq!((b["model"].as_str(), b["max_tokens"].as_i64(), b["enable_thinking"].as_bool()), (Some("qwen3.8-max"), Some(1000), Some(true)));
@@ -1554,7 +1570,7 @@ mod tests {
     }
 
     fn claude(api_model: &str, thinking: Think) -> CloudModel {
-        CloudModel { id: "c".into(), name: "Claude".into(), api_model: api_model.into(), service: Service::Anthropic, context_window: 1_048_576, max_output_tokens: 131_072, thinking, efforts: vec![], default_effort: None }
+        CloudModel { id: "c".into(), name: "Claude".into(), api_model: api_model.into(), service: Service::Anthropic, context_window: 1_048_576, max_output_tokens: 131_072, thinking, efforts: vec![], default_effort: None, price: None, profile: String::new() }
     }
 
     #[test]
@@ -1575,7 +1591,7 @@ mod tests {
             Msg::tool("c1", "[1] 图片《白板.png》附在下面那条消息里"),
             Msg { role: "user".into(), content: "（这是刚才用 pomelo_kb 看的 1 张图片）".into(), images: vec![Image { media_type: "image/png".into(), data: "iVBOR".into() }], ..Default::default() },
         ];
-        let or = body(&Target::Cloud { model: CloudModel { service: Service::OpenRouter, ..claude("x", Think::Switch) }, key: "k".into() }, &looked, &opts);
+        let or = body(&Target::Cloud { model: CloudModel { service: Service::Meta, ..claude("x", Think::Switch) }, key: "k".into() }, &looked, &opts);
         assert_eq!((or["messages"][2]["role"].as_str(), or["messages"][3]["role"].as_str(), or["messages"][3]["content"][1]["type"].as_str()), (Some("tool"), Some("user"), Some("image_url")));
         let a = body(&Target::Cloud { model: claude("claude-opus-5-5", Think::Always), key: "k".into() }, &looked, &opts);
         let last = &a["messages"][2];
@@ -1685,7 +1701,7 @@ mod tests {
         let tail: Vec<&Event> = events.iter().skip_while(|e| !matches!(e, Event::ReasoningDetails(_))).collect();
         assert_eq!(tail[1], &Event::ToolCalls(vec![ToolCall { id: "toolu_1".into(), name: "pomelo_todo".into(), arguments: r#"{"day":"今天"}"#.into() }]));
         assert_eq!(tail[2], &Event::Finished("tool_calls".into()));
-        assert_eq!(tail[3], &Event::Usage { prompt: 1000, completion: 42 });
+        assert_eq!(tail[3], &Event::Usage { prompt: 1000, completion: 42, cached: 900, written: 0 });
         // replayed next round exactly as received
         let next = Msg { role: "assistant".into(), content: content.clone(), tool_calls: vec![ToolCall { id: "toolu_1".into(), name: "pomelo_todo".into(), arguments: "{}".into() }], reasoning_details: details.clone(), ..Default::default() };
         assert_eq!(anthropic_assistant(&next), details);
@@ -1736,15 +1752,15 @@ mod tests {
         assert!(Parser::new(Flavor::Cloud).verdict().is_err());
         let details = events.iter().find_map(|e| if let Event::ReasoningDetails(d) = e { Some(d.clone()) } else { None }).unwrap();
         let calls = events.iter().find_map(|e| if let Event::ToolCalls(c) = e { Some(c.clone()) } else { None }).unwrap();
-        let model = CloudModel { id: "g".into(), name: "Gemini".into(), api_model: "gemini-3-flash".into(), service: Service::Google, context_window: 1_048_576, max_output_tokens: 65_536, thinking: Think::Switch, efforts: vec![], default_effort: None };
+        let model = CloudModel { id: "g".into(), name: "Gemini".into(), api_model: "gemini-3-flash".into(), service: Service::Google, context_window: 1_048_576, max_output_tokens: 65_536, thinking: Think::Switch, efforts: vec![], default_effort: None, price: None, profile: String::new() };
         let msgs = [Msg::new("user", "今天"), Msg { role: "assistant".into(), tool_calls: calls, reasoning_details: details.clone(), ..Default::default() }, Msg::tool("c1", "两件"), Msg::tool("c2", "无")];
         let b = body(&Target::Cloud { model: model.clone(), key: "k".into() }, &msgs, &Options { thinking: Some(false), ..Default::default() });
         assert_eq!(b["messages"][1]["tool_calls"][0]["extra_content"], json!({ "google": { "thought_signature": "SIG" } }));
         assert!(b["messages"][1]["tool_calls"][1].get("extra_content").is_none() && b["messages"][1].get("reasoning_details").is_none());
         assert_eq!((b["max_tokens"].as_i64(), b["reasoning_effort"].as_str()), (Some(65_536), Some("none")));
         assert!(switch_sent(&model, &Options { thinking: Some(false), ..Default::default() }));
-        // OpenRouter never gets Google's entries back, and its own stream keeps no extras
-        let or = CloudModel { service: Service::OpenRouter, ..model };
+        // another service never gets Google's entries back, and its own stream keeps no extras
+        let or = CloudModel { service: Service::Meta, ..model };
         assert!(body(&Target::Cloud { model: or, key: "k".into() }, &msgs, &Options::default())["messages"][1].get("reasoning_details").is_none());
         let mut p = Parser::new(Flavor::Cloud);
         let events = p.push(body_sse.as_bytes()).unwrap();

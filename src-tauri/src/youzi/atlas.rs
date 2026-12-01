@@ -848,7 +848,7 @@ async fn say(target: &Target, messages: Vec<Msg>, max_tokens: i64, thinking: boo
     let streamed = super::provider::stream(target.clone(), messages, super::provider::Options { max_tokens: Some(max_tokens), thinking: Some(thinking), effort, room_fixed: true, ..Default::default() }, |e| match e {
         super::provider::Event::Content(t) => out.push_str(&t),
         super::provider::Event::Finished(r) => finish = r,
-        super::provider::Event::Usage { prompt, completion } => usage = Some((prompt, completion)),
+        super::provider::Event::Usage { prompt, completion, .. } => usage = Some((prompt, completion)),
         _ => {}
     });
     match tokio::time::timeout(ANSWER_LIMIT, streamed).await {
@@ -1226,7 +1226,7 @@ mod tests {
 
     #[test]
     fn snapshot_and_scenes_after_the_letter() {
-        let mut s = sink(seeded_for_atlas(), Target::Mock { thinking: false });
+        let mut s = sink(seeded_for_atlas(), Target::Mock { thinking: false, bill: None });
         let target = s.target.clone();
         tauri::async_runtime::block_on(crate::youzi::yearly::compose(&mut s, &target, ("local:x", "X"), 32_768, false, None, &Access::default(), "2026", "2026-10-12", "", "写我这一年")).unwrap();
         let (snap, scenes, error): (String, Option<String>, Option<String>) =
@@ -1270,7 +1270,7 @@ mod tests {
              INSERT INTO settings (key, value) VALUES ('ui.module_look', '{"progress/2":{"mark":"translate"}}');"#,
         )
         .unwrap();
-        let mut s = sink(c, Target::Mock { thinking: false });
+        let mut s = sink(c, Target::Mock { thinking: false, bill: None });
         let target = s.target.clone();
         tauri::async_runtime::block_on(crate::youzi::yearly::compose(&mut s, &target, ("local:x", "X"), 32_768, false, None, &Access::default(), "2026", "2026-10-12", "", "写我这一年")).unwrap();
         let (snap, scenes): (String, String) = s.youzi.query_row("SELECT snapshot, scenes FROM year_atlas WHERE year = '2026'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
@@ -1311,7 +1311,7 @@ mod tests {
              INSERT INTO article_tags (article_id, tag) VALUES (1, '旅行/东京'), (1, '生活'), (2, '旅行/海边'), (4, '旅行'), (5, '旅行'), (6, '旅行');",
         )
         .unwrap();
-        let mut s = sink(c, Target::Mock { thinking: false });
+        let mut s = sink(c, Target::Mock { thinking: false, bill: None });
         let target = s.target.clone();
         tauri::async_runtime::block_on(crate::youzi::yearly::compose(&mut s, &target, ("local:x", "X"), 32_768, false, None, &Access::default(), "2026", "2026-10-12", "", "写我这一年")).unwrap();
         let (snap, scenes): (String, String) = s.youzi.query_row("SELECT snapshot, scenes FROM year_atlas WHERE year = '2026'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
@@ -1360,7 +1360,7 @@ mod tests {
 
     #[test]
     fn hidden_and_cloud_refused_parts_stay_out() {
-        let mut s = sink(seeded_for_atlas(), Target::Mock { thinking: false });
+        let mut s = sink(seeded_for_atlas(), Target::Mock { thinking: false, bill: None });
         let target = s.target.clone();
         let access = Access { hidden: vec!["days".into()], cloud: true, cloud_allowed: ["notes", "todo", "books", "films", "drawing", "packing", "jobs", "days", data::FIN_FLOW].map(String::from).to_vec(), made: vec![] };
         tauri::async_runtime::block_on(crate::youzi::yearly::compose(&mut s, &target, ("local:x", "X"), 32_768, false, None, &access, "2026", "2026-10-12", "", "写")).unwrap();
@@ -1514,7 +1514,7 @@ mod tests {
     fn weeks_and_job_stages_in_the_snapshot() {
         assert_eq!(weeks_of(&["2026-01-01".into(), "2026-01-07".into(), "2026-01-08".into(), "2026-12-31".into()])[..2], [2, 1]);
         assert_eq!(weeks_of(&["2026-12-31".into()])[52], 1);
-        let mut s = sink(seeded_for_atlas(), Target::Mock { thinking: false });
+        let mut s = sink(seeded_for_atlas(), Target::Mock { thinking: false, bill: None });
         let target = s.target.clone();
         tauri::async_runtime::block_on(crate::youzi::yearly::compose(&mut s, &target, ("local:x", "X"), 32_768, false, None, &Access::default(), "2026", "2026-10-12", "", "写")).unwrap();
         let full = get(&s.youzi, list(&s.youzi).unwrap()[0].id).unwrap();

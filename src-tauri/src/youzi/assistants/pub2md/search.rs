@@ -6,8 +6,9 @@
 //! - Anthropic: the Messages API with the `web_search` / `web_fetch` server tools (newest set it takes,
 //!   dynamic filtering; a paused turn is sent on; `fallbacks` as in provider.rs);
 //! - Google: generateContent with `google_search`;
-//! - anything else (OpenRouter, local models): Tavily when its key is saved, else no lookup.
-//! The OpenAI / Anthropic / Google calls aren't streamed (one answer: the JSON term list).
+//! - anything else (Meta, local models): Tavily when its key is saved, else no lookup.
+//! The OpenAI / Anthropic / Google calls aren't streamed (one answer: the JSON term list); they don't go through
+//! provider.rs, so they check the month's limit and are billed here (bill.rs; the search tools' own fees aren't priced).
 
 use super::Level;
 #[cfg(test)]
@@ -18,23 +19,16 @@ use crate::youzi::{skills, Youzi, Route};
 use serde_json::{json, Value};
 use std::time::Duration;
 
-/// The service of the model a choice names (None = 柚子现在选的); None for a local model.
-/// Takes 柚子's database lock itself (twice: the selection, then the model), so never call it holding it.
+/// The service of the profile a choice names (None = 柚子现在选的); None for a local one.
+/// Takes 柚子's database lock itself (twice: the profile, then the model), so never call it holding it.
 pub fn service_of(p: &Youzi, choice: Option<&str>) -> Option<Service> {
-    let code = match choice {
-        Some(c) => c.to_string(),
-        None => match p.selection() {
-            crate::youzi::Selection::Cloud(id) => format!("cloud:{id}"),
-            crate::youzi::Selection::Local => return None,
-        },
-    };
-    let id = code.strip_prefix("cloud:")?.to_string();
+    let id = p.profile(choice).ok()?.cloud_id()?.to_string();
     p.with_db(|c| crate::youzi::cloud::model(c, &id)).ok().flatten().map(|m| m.service)
 }
 
 /// Has its own search.
 pub fn native(s: Service) -> bool {
-    !matches!(s, Service::OpenRouter)
+    !matches!(s, Service::Meta)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +69,7 @@ pub async fn ask(route: &Route, level: &Level, system: &str, user: &str, max: i6
             let (text, n) = tool_loop(route, level, system, user, max, &Runner::Tavily(key.clone())).await?;
             Ok((text, format!("用 Tavily 查了 {n} 次")))
         }
+        (Lookup::Native, Target::Cloud { model, .. }) if matches!(model.service, Service::OpenAi | Service::Anthropic | Service::Google) && crate::youzi::bill::allow().is_err() => Err(crate::youzi::bill::OVER.into()),
         (Lookup::Native, Target::Cloud { model, key }) => match model.service {
             Service::DeepSeek => {
                 let (text, n) = tool_loop(route, level, system, user, max, &Runner::DeepSeek(key.clone())).await?;
@@ -84,7 +79,7 @@ pub async fn ask(route: &Route, level: &Level, system: &str, user: &str, max: i6
             Service::OpenAi => openai(model, key, system, user, level, max, &route.name).await.map(|(t, n)| (t, format!("用 OpenAI 自带的搜索查了 {n} 次"))),
             Service::Anthropic => anthropic(model, key, system, user, level, max, &route.name).await.map(|(t, n, f)| (t, if f > 0 { format!("用 Claude 自带的搜索查了 {n} 次、读了 {f} 个网页") } else { format!("用 Claude 自带的搜索查了 {n} 次") })),
             Service::Google => google(model, key, system, user, level, max).await.map(|(t, n)| (t, format!("用 Gemini 自带的搜索查了 {n} 次"))),
-            Service::OpenRouter => Ok((stream_text(route, system, user, plain()).await?, "没联网查".into())),
+            Service::Meta => Ok((stream_text(route, system, user, plain()).await?, "没联网查".into())),
         },
         (Lookup::Native, _) => Ok((stream_text(route, system, user, plain()).await?, "没联网查".into())),
     }
@@ -95,7 +90,7 @@ async fn stream_text(route: &Route, system: &str, user: &str, opts: Options) -> 
     provider::stream(route.target.clone(), vec![Msg::new("system", system), Msg::new("user", user)], opts, |e| match e {
         Event::Content(t) => out.push_str(&t),
         #[cfg(test)]
-        Event::Usage { prompt, completion } => super::job::tests::used(&route.name, prompt, completion),
+        Event::Usage { prompt, completion, .. } => super::job::tests::used(&route.name, prompt, completion),
         _ => {}
     })
     .await?;
@@ -249,9 +244,12 @@ async fn openai(model: &CloudModel, key: &str, system: &str, user: &str, level: 
             _ => {}
         }
     }
+    let u = &v["usage"];
+    let n = |x: &Value| x.as_i64().unwrap_or(0);
+    crate::youzi::bill::record(model, crate::youzi::bill::Usage { prompt: n(&u["input_tokens"]), completion: n(&u["output_tokens"]), cached: n(&u["input_tokens_details"]["cached_tokens"]), written: 0 }, false, false);
     #[cfg(test)]
     {
-        super::job::tests::used(_who, v["usage"]["input_tokens"].as_i64().unwrap_or(0), v["usage"]["output_tokens"].as_i64().unwrap_or(0));
+        super::job::tests::used(_who, n(&u["input_tokens"]), n(&u["output_tokens"]));
         eprintln!("[用量] 联网 {searches} 次");
     }
     Ok((text, searches))
@@ -343,11 +341,13 @@ async fn anthropic(model: &CloudModel, key: &str, system: &str, user: &str, leve
         if status != 200 {
             return Err(provider::http_failure(status).into());
         }
-        #[cfg(test)]
         {
             let u = &v["usage"];
-            let input = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| u[*k].as_i64()).sum::<i64>();
-            super::job::tests::used(_who, input, u["output_tokens"].as_i64().unwrap_or(0));
+            let n = |k: &str| u[k].as_i64().unwrap_or(0);
+            let input = n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens");
+            crate::youzi::bill::record(model, crate::youzi::bill::Usage { prompt: input, completion: n("output_tokens"), cached: n("cache_read_input_tokens"), written: n("cache_creation_input_tokens") }, false, false);
+            #[cfg(test)]
+            super::job::tests::used(_who, input, n("output_tokens"));
         }
         let paused = v["stop_reason"] == "pause_turn";
         if v["stop_reason"] == "refusal" {
@@ -390,6 +390,9 @@ async fn google(model: &CloudModel, key: &str, system: &str, user: &str, level: 
     let c = &v["candidates"][0];
     let text: String = c["content"]["parts"].as_array().into_iter().flatten().filter(|p| p["thought"] != true).filter_map(|p| p["text"].as_str()).collect();
     let searches = c["groundingMetadata"]["webSearchQueries"].as_array().map_or(0, |q| q.len());
+    let u = &v["usageMetadata"];
+    let n = |k: &str| u[k].as_i64().unwrap_or(0);
+    crate::youzi::bill::record(model, crate::youzi::bill::Usage { prompt: n("promptTokenCount"), completion: n("candidatesTokenCount") + n("thoughtsTokenCount"), cached: n("cachedContentTokenCount"), written: 0 }, false, false);
     Ok((text, searches))
 }
 
@@ -398,8 +401,8 @@ mod tests {
     use super::*;
 
     fn cloud(service: Service) -> Route {
-        let model = CloudModel { id: "x".into(), name: "X".into(), api_model: "x".into(), service, context_window: 131_072, max_output_tokens: 8192, thinking: Think::Switch, efforts: vec![], default_effort: None };
-        Route { target: Target::Cloud { model, key: "k".into() }, model: "cloud:x".into(), name: "X".into(), window: 131_072, think: Think::Switch }
+        let model = CloudModel { id: "x".into(), name: "X".into(), api_model: "x".into(), service, context_window: 131_072, max_output_tokens: 8192, thinking: Think::Switch, efforts: vec![], default_effort: None, price: None, profile: String::new() };
+        Route { target: Target::Cloud { model, key: "k".into() }, model: "cloud:x".into(), name: "X".into(), window: 131_072, think: Think::Switch, level: crate::youzi::cloud::Level::on() }
     }
 
     #[test]
@@ -407,12 +410,12 @@ mod tests {
         let tavily = Some("tvly".to_string());
         assert_eq!(lookup(None, &cloud(Service::OpenAi), tavily.clone()), Lookup::Native);
         assert_eq!(lookup(None, &cloud(Service::DeepSeek), None), Lookup::Native);
-        // OpenRouter: off unless switched on, then Tavily (if its key is there)
-        assert_eq!(lookup(None, &cloud(Service::OpenRouter), tavily.clone()), Lookup::Off);
-        assert_eq!(lookup(Some(true), &cloud(Service::OpenRouter), tavily.clone()), Lookup::Tavily("tvly".into()));
-        assert_eq!(lookup(Some(true), &cloud(Service::OpenRouter), None), Lookup::Off);
+        // Meta: off unless switched on, then Tavily (if its key is there)
+        assert_eq!(lookup(None, &cloud(Service::Meta), tavily.clone()), Lookup::Off);
+        assert_eq!(lookup(Some(true), &cloud(Service::Meta), tavily.clone()), Lookup::Tavily("tvly".into()));
+        assert_eq!(lookup(Some(true), &cloud(Service::Meta), None), Lookup::Off);
         assert_eq!(lookup(Some(false), &cloud(Service::Google), tavily.clone()), Lookup::Off);
-        let mock = Route { target: Target::Mock { thinking: false }, model: "local:mock".into(), name: "M".into(), window: 8192, think: Think::Switch };
+        let mock = Route { target: Target::Mock { thinking: false, bill: None }, model: "local:mock".into(), name: "M".into(), window: 8192, think: Think::Switch, level: crate::youzi::cloud::Level::on() };
         assert_eq!(lookup(Some(true), &mock, tavily), Lookup::Off);
         assert!(Runner::DeepSeek("k".into()).tools().len() == 2 && Runner::Tavily("k".into()).tools().len() == 1);
     }
@@ -424,7 +427,7 @@ mod tests {
         assert_eq!(newest[1], json!({ "type": "web_fetch_20260318", "name": "web_fetch", "max_uses": 4, "max_content_tokens": 8000, "response_inclusion": "excluded" }));
         assert!(claude_tools(1)[1]["type"] == "web_fetch_20260209" && claude_tools(1)[1].get("response_inclusion").is_none());
         assert_eq!(claude_tools(3).as_array().unwrap().len(), 1);
-        let sonnet = CloudModel { id: "s".into(), name: "Sonnet".into(), api_model: "claude-sonnet-5-5".into(), service: Service::Anthropic, context_window: 1_048_576, max_output_tokens: 131_072, thinking: Think::Switch, efforts: vec!["low".into()], default_effort: None };
+        let sonnet = CloudModel { id: "s".into(), name: "Sonnet".into(), api_model: "claude-sonnet-5-5".into(), service: Service::Anthropic, context_window: 1_048_576, max_output_tokens: 131_072, thinking: Think::Switch, efforts: vec!["low".into()], default_effort: None, price: None, profile: String::new() };
         let msgs = [json!({ "role": "user", "content": "全文" })];
         let b = claude_body(&sonnet, "定术语表", &msgs, &Level::word("low"), 8000, 0);
         assert!(b["fallbacks"] == "default" && b["thinking"]["type"] == "adaptive" && b["output_config"]["effort"] == "low" && b["cache_control"]["type"] == "ephemeral");

@@ -1,7 +1,7 @@
 //! 柚子's part of the Pomelo data file (「设置 → 导出 / 导入」, module `youzi`, from format version
 //! 11): the global instructions, projects (name, background instructions, whether they use global
 //! memories), purpose presets, templates, memories (sharing by project name) and, from 12, 定时任务
-//! (from 13 with 思考; before: on), and from 19 the Seeker workspace (seeker.rs; replaced whole; from 20 with
+//! (from 13 with 思考; before: on; from 44 their model is a 模型预设 and 思考 goes with it), and from 19 the Seeker workspace (seeker.rs; replaced whole; from 20 with
 //! the draft's job and the jobs' 公司资料 choices; from 21 records with 技术栈, 档案 links and 个人约定; from
 //! 22 the English draft, template and records, older ones: `seeker::from_before_english`), and from 23
 //! Rater's question bank (rater.rs; replaced whole).
@@ -10,8 +10,8 @@
 //! Import replaces the global instructions, templates and memories; projects and presets are
 //! matched by name (updated or added; others are kept, so conversations keep theirs). Schedules
 //! (when the file has them) replace too, matched by name so their conversations stay linked; they
-//! count from the import on (nothing runs for the past); a cloud model not set up here → 柚子's
-//! selection.
+//! count from the import on (nothing runs for the past); a profile not set up here (or a model from
+//! before 44) → 柚子现在选的.
 //! Export → import into an empty youzi.db → export gives the same record (see test).
 
 use super::assistants::{rater, seeker};
@@ -91,12 +91,6 @@ pub struct ScheduleRec {
     pub enabled: bool,
     #[serde(default)]
     pub builtin: Option<String>,
-    /// From format 13 (before: on).
-    #[serde(default = "crate::modules::common::yes")]
-    pub thinking: bool,
-    /// From format 36.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
     /// 年度总结's 留对话, from format 43 (before: off).
     #[serde(default)]
     pub keep_chat: bool,
@@ -104,7 +98,9 @@ pub struct ScheduleRec {
 
 impl ScheduleRec {
     fn input(&self) -> schedule::ScheduleInput {
-        schedule::ScheduleInput { name: self.name.clone(), prompt: self.prompt.clone(), every: self.every.clone(), day: self.day, month: self.month, at: self.at.clone(), model: self.model.clone(), thinking: self.thinking, effort: self.effort.clone(), keep_chat: self.keep_chat }
+        // a model from before profiles (format < 44) → 柚子现在选的
+        let model = self.model.clone().filter(|m| super::profiles::id_of(m).is_some());
+        schedule::ScheduleInput { name: self.name.clone(), prompt: self.prompt.clone(), every: self.every.clone(), day: self.day, month: self.month, at: self.at.clone(), model, keep_chat: self.keep_chat }
     }
 }
 
@@ -174,7 +170,7 @@ pub fn export(conn: &Connection) -> Result<YouziRecord, String> {
         schedules: Some(
             schedule::list(conn, "2000-01-01 00:00")?
                 .into_iter()
-                .map(|s| ScheduleRec { name: s.name, prompt: s.prompt, every: s.rule.every, day: s.rule.day, month: s.rule.month, at: s.rule.at, model: s.model, enabled: s.enabled, builtin: s.builtin, thinking: s.thinking, effort: s.effort, keep_chat: s.keep_chat })
+                .map(|s| ScheduleRec { name: s.name, prompt: s.prompt, every: s.rule.every, day: s.rule.day, month: s.rule.month, at: s.rule.at, model: s.model, enabled: s.enabled, builtin: s.builtin, keep_chat: s.keep_chat })
                 .collect(),
         ),
     })
@@ -301,10 +297,12 @@ fn import_schedules(conn: &Connection, list: &[ScheduleRec]) -> Result<(), Strin
     }
     for (i, s) in list.iter().enumerate() {
         let mut input = s.input();
-        if let Some(id) = input.model.as_deref().and_then(|m| m.strip_prefix("cloud:")) {
-            if super::cloud::model(conn, id)?.is_none() {
-                input.model = None;
-            }
+        let known = match input.model.as_deref().map(super::profiles::id_of) {
+            Some(Some(id)) => super::profiles::get(conn, id)?.is_some(),
+            _ => false,
+        };
+        if !known {
+            input.model = None;
         }
         let id = match have.iter().find(|h| h.1 == s.name.trim()) {
             Some((id, _)) => {
@@ -341,7 +339,7 @@ mod tests {
         templates::create(&a, &templates::TemplateInput { title: "解释".into(), category: "".into(), body: "x".into() }).unwrap();
         memory::create(&a, &memory::MemoryInput { content: "住在新加坡".into(), enabled: true, local_only: true, ..Default::default() }, "manual", None).unwrap();
         memory::create(&a, &memory::MemoryInput { content: "用 APA".into(), project_id: Some(p1), shared_project_ids: vec![p2], enabled: false, ..Default::default() }, "command", Some(1)).unwrap();
-        let mine = schedule::ScheduleInput { name: "早报".into(), prompt: "今天要做什么".into(), every: "day".into(), day: None, month: None, at: "08:30".into(), model: Some("local:qwen".into()), thinking: true, effort: Some("high".into()), keep_chat: false };
+        let mine = schedule::ScheduleInput { name: "早报".into(), prompt: "今天要做什么".into(), every: "day".into(), day: None, month: None, at: "08:30".into(), model: Some("profile:terra".into()), keep_chat: false };
         let early = schedule::create(&a, &mine).unwrap();
         schedule::set_enabled(&a, early, false).unwrap();
         let monthly = schedule::list(&a, "2026-10-14 10:00").unwrap()[1].id;
@@ -354,7 +352,7 @@ mod tests {
         let b = memory_db();
         replace(&b, &serde_json::from_value(serde_json::to_value(&rec).unwrap()).unwrap()).unwrap();
         assert_eq!(export(&b).unwrap(), rec);
-        // a file from before schedules leaves them; a cloud model not set up here → the selection
+        // a file from before schedules leaves them; a model from before profiles (or one not set up here) → 柚子现在选的
         let old = YouziRecord { schedules: None, ..rec.clone() };
         replace(&b, &old).unwrap();
         assert_eq!(export(&b).unwrap(), rec);

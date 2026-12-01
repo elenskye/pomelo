@@ -1,6 +1,6 @@
 # 数据结构
 
-`pomelo.db` 50 张表、版本 43；柚子的 `youzi.db` 56 张表、版本 45；搜索索引 `search.db` 版本 3；知识库扫描件的识别结果 `ocr.db` 版本 1；DevJanitor 的 `janitor.db` 版本 2；数据文件格式 43。这里只写有哪些表、存什么、怎么关联，需求里没写的计算规则、数据文件格式和版本记录；功能和看得到的规则见 `requirements.md`，存放、备份、撤销、加密的做法见 `architecture.md`，细则在各 Rust 文件开头（模块的在 `modules/<模块>.rs`）。
+`pomelo.db` 50 张表、版本 43；柚子的 `youzi.db` 57 张表、版本 46；搜索索引 `search.db` 版本 3；知识库扫描件的识别结果 `ocr.db` 版本 1；DevJanitor 的 `janitor.db` 版本 2；数据文件格式 44。这里只写有哪些表、存什么、怎么关联，需求里没写的计算规则、数据文件格式和版本记录；功能和看得到的规则见 `requirements.md`，存放、备份、撤销、加密的做法见 `architecture.md`，细则在各 Rust 文件开头（模块的在 `modules/<模块>.rs`）。
 
 ## 通用约定
 
@@ -154,7 +154,7 @@
 
 **Seeker**（`body` 的细则在 `seeker.rs`、`seeker/` 各文件开头）：
 
-- **seeker_settings**（一行，不进撤销）：`folder`（只记位置，导入预览时才读）、`options`（模型、思考和强度，各功能单独选的 `features`，允许发云端，页面语言，公司文件夹的自定义名称 `companyNames`）、`template` · `template_en`（不用，导出用内置模板）。
+- **seeker_settings**（一行，不进撤销）：`folder`（只记位置，导入预览时才读）、`options`（默认的模型预设 `model`，各功能单独选的 `features`，允许发云端，页面语言，公司文件夹的自定义名称 `companyNames`）、`template` · `template_en`（不用，导出用内置模板）。
 - **seeker_draft**（每种语言一行，`lang` `cn` / `en`）：`body` 草稿（页首、章节 → 经历 → 要点、JD、为哪个岗位；经历记着来自哪条素材的哪一版；`notes` 批注）；`baseline`「修改差异」的底稿。所有块的编号不空、不重复。
 - **seeker_records**（资料，一条一小块）：`body.kind`（`material` 素材 / `profile` 基本信息 / `fact` 已确认事实和经历档案 / `rule` 规则 / `example` 豁免情况 / `application` · `application_line` 网申）、`body.category` 分组（必填）、`body.lang`（`cn` / `en` / 空 = 中英共用）、`body.enabled`「用于选材 / 发给模型」。列：`source` 从 `transfer/` 导入的来源（`路径#标题:第几个`，唯一）、`revision`（每次保存加一，要和打开时的一样）、`sort` 自己拖的顺序。**seeker_record_history**：每次改或删之前的样子。
 - **seeker_exports**（不改、不进撤销）：每次成功导出的文件名、位置、语言、时间、用的素材编号；不存简历副本。
@@ -174,26 +174,30 @@
 
 | 键 | 内容 |
 |---|---|
-| `model.selection` · `model.last_local` | 选的模型（`local` / `cloud:<id>`）、上次的本地模型 |
-| `cloud.models` | 常用云端模型（顺序即菜单顺序）：名称、服务、接口模型名、上下文、回复上限、思考 `never` / `switch` / `always`（没写算 `switch`）、`efforts` 接口用的强度词（空 = 不支持）、`defaultEffort` 固定的默认（可没有）；第一次打开放两个 DeepSeek，删了不再加回 |
+| `model.selection` · `model.last_local` | 柚子现在选的（`profile:<id>`）、上次的本地模型 |
+| `cloud.models` | 模型预设的「模型」（顺序即设置里的顺序）：名称、接口 `service`、接口模型名、最大输入 `contextWindow`、最大输出、思考 `never` / `switch` / `always`（没写算 `switch`）、`efforts` 接口用的强度词（空 = 不支持）、`defaultEffort`（不再填）、`price`（`input` · `output` · `cacheRead` 每百万 token，币种跟接口；空 = 不计价）；第一次打开放推荐的五个，删了不再加回 |
+| `ai.profiles` | 模型预设（顺序即菜单顺序）：`id`、`name`、`model`（`cloud:<id>` / `local:<key>`）、`thinking`、`effort`、`maxInput` · `maxOutput`（空 = 模型的）、`note`；第一次打开放推荐的六个 |
+| `bill.limit` · `bill.fx` | 月度限额（美元，空 = 不限）、1 美元换多少人民币（默认 6.7） |
 | `data.cloud` | 各模块能否发给云端（只存改过的）；钱来钱往分 `finance/flow` 收支、`finance/assets` 资产，旧键 `finance` 算资产 |
 | `capture.chat` | 速记小窗在聊的对话（`sessions` 编号；私密，不进列表和搜索，只有一个） |
 | `memory.enabled` | 记忆总开关（默认开） |
 | `skills` · `skills.contact` | 各技能的「启用」「柚子自己决定用」（只存改过的）；书单 / 影单检索的联系邮箱 |
-| `assist.model` · `assist.level` | 面板帮手的模型（`local:<key>` / `cloud:<id>`，空 = 柚子现在选的）、思考（`off` / `on` 模型的默认（默认）/ 某个强度） |
-| `brief.enabled` · `.model` · `.thinking` · `.effort` · `.prompt` | 今日简报的开关、模型、思考、强度、提示词（空 = 默认的；`brief.rs` 开头） |
-| `assistant.importer` | Importer：上次的模型（`cloud:<id>`）、思考 `level`（同 `assist.level`）、提示词清单 `points`（`{ text, on }`） |
-| `assistant.pub2md` | Pub2MD 的设置（步骤、格式、语言、两个模型和 `workerLevel` / `supervisorLevel`（同 `assist.level`）等）和最近 10 份（`pub2md/mod.rs`） |
+| `assist.write` · `assist.fill` | 面板帮手「写」「填」的预设（`profile:<id>`，`""` = 柚子现在选的；没存过：写是 Sonnet 写作、填是柚子现在选的） |
+| `brief.enabled` · `.model` · `.prompt` | 今日简报的开关、预设（空 = 柚子现在选的）、提示词（空 = 默认的；`brief.rs` 开头） |
+| `assistant.importer` | Importer：上次的预设（云端的 `profile:<id>`）、提示词清单 `points`（`{ text, on }`） |
+| `assistant.pub2md` | Pub2MD 的设置（步骤、格式、语言、两个预设和备用的云端预设等）和最近 10 份（`pub2md/mod.rs`） |
 | `assistant.translate` | Translator 的上一次：设置、原文、译文、怎么结束的、用的模型 |
-| `rater.options` | Rater 的模型、思考和强度：默认的和各功能单独选的 `features` |
+| `rater.options` | Rater 的预设：默认的和各功能单独选的 `features` |
 | `rater.word_folder` · `work.folder` | 速查卡「另存 Word」、「保存为 Word」上次的文件夹（后者不在了用「文稿」） |
 | `ui.*` | 上次打开的对话、列表收起、收起的项目、归档展开、开着的助手 |
 
 DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
+**bill**（月度账单，一次云端调用一行；不进撤销和数据文件，`bill.rs` 开头）：`at`（本地时间）、`service`、`model` 接口模型名、`model_name`、`profile` 预设名、`prompt` · `completion` · `cached` · `written`（发出（含缓存读写）、写出、缓存读、缓存写的 token）、`currency`（`USD` / `CNY`）、`cost`（当时的价算的，空 = 没定价）、`usd`（当时的汇率折的）、`estimated`（停下、断开时估的）、`mock`（开发版模拟的）。
+
 ### 对话和项目
 
-**sessions**：`title`、`title_source`（`auto` 取第一个问题的第一行、最多 40 字 / `user`；改成空回到自动）、`active_root_id` 显示的路径从哪条开始、`project_id`、`pinned_at`、`archived_at`、`sort_order`、`instructions` 对话指令、`preset_id`（删预设时清空）、`memory_disabled`、`thinking` · `effort`（空 = 模型的默认）、`knowledge` 知识库开关、`private`、`scheduled` 定时任务写的（任务删了也还是）· `schedule_id` · `unseen` 还没打开过（不进撤销）。`updated_at` = 最后一次发消息，整理操作不碰。删对话连消息和调用记录一起删。
+**sessions**：`title`、`title_source`（`auto` 取第一个问题的第一行、最多 40 字 / `user`；改成空回到自动）、`active_root_id` 显示的路径从哪条开始、`project_id`、`pinned_at`、`archived_at`、`sort_order`、`instructions` 对话指令、`preset_id`（删预设时清空）、`memory_disabled`、`thinking` · `effort`（1.2.5 起不再读：思考跟模型预设）、`knowledge` 知识库开关、`private`、`scheduled` 定时任务写的（任务删了也还是）· `schedule_id` · `unseen` 还没打开过（不进撤销）。`updated_at` = 最后一次发消息，整理操作不碰。删对话连消息和调用记录一起删。
 
 **manual_lists**：拖过顺序的列表（`pinned`、`recent`、`archived`、`project:<id>`）；没拖过的按最后发消息的时间排。
 
@@ -333,5 +337,6 @@ JSON，格式版本 43（`transfer.rs` 的 `FORMAT_VERSION`）。旧格式都能
 | 43 | `schedules.keep_chat` |
 | 44 | `backup_runs` |
 | 45 | `run_sources` 加 `pdf_page`、`pdf_label`、`pdf_rects`（1.2.0） |
+| 46 | `bill`；模型清单换成推荐的，各处选的模型换成预设（1.2.5） |
 
-**search.db**：1 搜索索引；2 知识库 `kb_docs`、`kb_chunks`；3 柚子的记录改记 `youzi`。**ocr.db**：1 识别出的页和队列。**janitor.db**：1 扫描结果；2 `backup_seen`。**数据文件**（各版本见 `transfer.rs` 开头）：40 分组和目标带 `icon`；41 `articles`；42 `games`；43 定时任务带 `keepChat`。
+**search.db**：1 搜索索引；2 知识库 `kb_docs`、`kb_chunks`；3 柚子的记录改记 `youzi`。**ocr.db**：1 识别出的页和队列。**janitor.db**：1 扫描结果；2 `backup_seen`。**数据文件**（各版本见 `transfer.rs` 开头）：40 分组和目标带 `icon`；41 `articles`；42 `games`；43 定时任务带 `keepChat`；44 定时任务的模型是预设、不带思考。

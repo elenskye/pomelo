@@ -13,7 +13,7 @@ import { payload, pillText, type PageContext } from "@/app/pageContext";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useToast } from "@/shared/feedback";
 import { IconButton } from "@/shared/ui";
-import { LIBRARY_KEY, MEMORIES_KEY, STATUS_KEY, WEB_SKILL, parseRemember, youziApi, useLibrary, useYouziStatus, useYouziUi, useTemplates, type ChatMessage, type Query } from "./api";
+import { LIBRARY_KEY, MEMORIES_KEY, STATUS_KEY, WEB_SKILL, onLocal, parseRemember, youziApi, useLibrary, useYouziStatus, useYouziUi, useTemplates, type ChatMessage, type Query } from "./api";
 import { Composer, toolClass, type ComposerHandle } from "./Composer";
 import { SkillChips, useAskedSkills } from "./Plugins";
 import { openFile } from "./Files";
@@ -21,7 +21,6 @@ import { ManageDialog } from "./Manage";
 import { RememberDialog } from "./Memory";
 import { IssueNotice, ModelMenu } from "./ModelMenu";
 import { KnowledgeButton, KnowledgeDialog, useKnowledge } from "./Knowledge";
-import { ThinkingButton, useThinking } from "./Thinking";
 import { Transcript, type TranscriptHandle } from "./Transcript";
 import { PrepNotices, activeIn, messagesKey, useLiveReply, usePrepare } from "./useChat";
 
@@ -69,7 +68,6 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
   const draftKey = `side:${current ?? "new"}`;
   const ask = useAskedSkills(draftKey);
   const web = ask.skills.find((s) => s.key === WEB_SKILL);
-  const thinking = useThinking(current, draftKey);
   const knowledge = useKnowledge(current, draftKey, null);
   const projectId = (current != null && all.find((s) => s.id === current)?.projectId) || null;
   const prep = usePrepare({ current, draftProject: null, draftOff: false, projectId, knowledge: knowledge.forSend, knowledgeOn: knowledge.on });
@@ -96,7 +94,7 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
     const shownPage: Query | null = pill ? { module: props.context!.module, label: pill, state: "ok", result: "", records: [] } : null;
     const extras = { attachments: [], files: [], passages: got.passages, memories: got.memories };
     const key = draftKey;
-    const sent = await run("send", text, (on) => youziApi.send(current, null, null, false, thinking.forSend, thinking.effortForSend, text, extras, ctx, ask.asked, knowledge.forSend, on), [], shownPage);
+    const sent = await run("send", text, (on) => youziApi.send(current, null, null, false, null, null, text, extras, ctx, ask.asked, knowledge.forSend, on), [], shownPage);
     if (sent) {
       ask.clear(key);
       knowledge.clear(key);
@@ -153,7 +151,7 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
     if (mine) recent.unshift(mine);
   }
   const title = current == null ? "新对话" : (all.find((s) => s.id === current)?.title ?? "对话");
-  const issue = status && status.selection === "local" ? status.local.issue : null;
+  const issue = onLocal(status) ? status!.local.issue : null;
 
   return (
     <aside
@@ -219,7 +217,6 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
               onAskSkill={ask.toggle}
               tools={
                 <>
-                  <ThinkingButton on={thinking.on} effort={thinking.effort} onToggle={thinking.toggle} onEffort={thinking.setEffort} className={toolClass} />
                   {web?.enabled && (
                     <button
                       type="button"

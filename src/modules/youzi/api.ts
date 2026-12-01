@@ -7,7 +7,8 @@ import type { JanitorCard } from "./assistants/janitorApi";
 type Mode = "real" | "mock";
 type Readiness = "idle" | "loading" | "ready";
 export type Dot = "off" | "loading" | "ready" | "error";
-export type Service = "openRouter" | "deepSeek" | "openAI" | "anthropic" | "google" | "aliyun";
+/** API 接口 (Rust cloud.rs `Service`; `google` is Gemini). */
+export type Service = "anthropic" | "openAI" | "google" | "meta" | "aliyun" | "deepSeek";
 
 type LocalModel = { key: string; name: string; title: string; note: string | null; quant: string; alias: string; context: number; thinking: boolean; listed: boolean };
 
@@ -39,7 +40,16 @@ export type ServiceStatus = {
 
 /** What a model can do about thinking: 不能思考 / 能开关 / 只能思考. */
 export type Think = "never" | "switch" | "always";
-export type CloudModel = { id: string; name: string; apiModel: string; service: Service; contextWindow: number; maxOutputTokens: number; thinking: Think; efforts: string[]; defaultEffort?: string | null };
+/** Per million tokens, in the service's currency (DeepSeek, Aliyun: CNY; `YUAN`). */
+export type Price = { input: number; output: number; cacheRead: number };
+export type CloudModel = { id: string; name: string; apiModel: string; service: Service; contextWindow: number; maxOutputTokens: number; thinking: Think; efforts: string[]; defaultEffort?: string | null; price: Price | null };
+/** 模型预设 (Rust profiles.rs): `model` cloud:<id> | local:<key>; null limits: the model's. */
+export type Profile = { id: string; name: string; model: string; thinking: boolean; effort: string | null; maxInput: number | null; maxOutput: number | null; note: string };
+/** This month's bill as the top bar knows it (Rust bill.rs `Gauge`). */
+export type BillGauge = { month: string; usd: number; limit: number | null; level: "ok" | "near" | "over" };
+export type BillLine = { name: string; service: string; usd: number; yuan: number | null; calls: number; prompt: number; completion: number; cached: number; unpriced: number };
+export type Bill = { month: string; usd: number; limit: number | null; fx: number; level: BillGauge["level"]; calls: number; models: BillLine[]; profiles: BillLine[]; days: [string, number][]; months: [string, number][] };
+export type Helpers = { write: string | null; fill: string | null };
 
 export type YouziStatus = {
   mode: Mode;
@@ -57,9 +67,11 @@ export type YouziStatus = {
   };
   embedding: ServiceStatus;
   rerank: ServiceStatus;
-  /** "local" | "cloud:<id>" */
+  /** 柚子现在选的: "profile:<id>" ("" when there are none). */
   selection: string;
   cloud: CloudModel[];
+  profiles: Profile[];
+  bill: BillGauge;
   keys: { service: Service; name: string; saved: boolean }[];
   /** Anything being written. */
   generating: boolean;
@@ -228,11 +240,8 @@ export type EditTarget = { path: string; name: string };
 type EditItem = { position: number; paragraph: number; label?: string | null; before: string; after: string; checked: boolean };
 /** kind new-word / new-excel (the 工具箱 create): name, path = the folder it goes to (then the file), the Markdown in items[0].after. excel: each item's label says where. */
 export type FileEdit = { runId: number; path: string; name: string; kind: "markdown" | "text" | "word" | "excel" | "new-word" | "new-excel"; total: number; state: "pending" | "written" | "cancelled"; error: string | null; items: EditItem[] };
-/** 翻译 (assistants/translate.rs): its settings (`model` null = 柚子现在选的; `keywords`: group → choice). */
-export type TranslateSettings = { source: string; target: string; model: string | null; thinking: boolean; effort?: string | null; prompt: string; keywords: Record<string, string> };
-/** Pub2MD (assistants/pub2md/): how hard a model thinks. */
-/** "off", "on" (at the model's default) or one of the model's levels. */
-export type Level = string;
+/** 翻译 (assistants/translate.rs): its settings (`model` a 模型预设, null = 柚子现在选的; `keywords`: group → choice). */
+export type TranslateSettings = { source: string; target: string; model: string | null; prompt: string; keywords: Record<string, string> };
 export type Pub2mdPart = "front" | "abstract" | "body" | "conclusion" | "acknowledgments" | "references" | "appendix";
 export type Pub2mdFormat = "docx" | "pdf" | "latex" | "html";
 /** A document picked but not sent yet (images together are one). */
@@ -241,11 +250,10 @@ export type Pub2mdSettings = {
   steps: "extract" | "clean" | "translate";
   md: boolean;
   englishOnly: boolean;
+  /** 模型预设 (profile:<id>); null = 柚子现在选的. */
   worker: string | null;
-  workerLevel: Level;
   supervisor: string | null;
-  supervisorLevel: Level;
-  /** cloud:<id> asked when a content check turns a request down; "" = 不用. */
+  /** A cloud profile asked when a content check turns a request down; "" = 不用. */
   backup: string;
   parallel: number;
   folder: string | null;
@@ -357,7 +365,9 @@ type SummaryEvent = { kind: "done"; state: string; error: string | null };
 export type StoredFile = FileInfo & { bytes: number; messages: number; projectFiles: number; knowledge: number };
 type StorageUsage = { dbBytes: number; filesBytes: number; files: StoredFile[]; strays: { name: string; bytes: number }[]; emptySessions: number };
 
-export const SERVICE_NAMES: Record<Service, string> = { openRouter: "OpenRouter", deepSeek: "DeepSeek", openAI: "OpenAI", anthropic: "Anthropic", google: "Google", aliyun: "Aliyun" };
+export const SERVICE_NAMES: Record<Service, string> = { anthropic: "Anthropic", openAI: "OpenAI", google: "Gemini", meta: "Meta", aliyun: "Aliyun", deepSeek: "DeepSeek" };
+/** Priced in CNY (the China sites). */
+export const YUAN: Service[] = ["aliyun", "deepSeek"];
 
 export const youziApi = {
   info: () => invoke<YouziInfo>("youzi_info"),
@@ -373,6 +383,11 @@ export const youziApi = {
   cloudModelDelete: (id: string) => invoke<void>("youzi_cloud_model_delete", { id }),
   /** The whole list in its new order (the model menu follows it). */
   cloudModelsReorder: (ids: string[]) => invoke<void>("youzi_cloud_models_reorder", { ids }),
+  profileSave: (profile: Profile) => invoke<Profile>("youzi_profile_save", { profile }),
+  profileDelete: (id: string) => invoke<void>("youzi_profile_delete", { id }),
+  profilesReorder: (ids: string[]) => invoke<void>("youzi_profiles_reorder", { ids }),
+  bill: (month?: string | null) => invoke<Bill>("youzi_bill", { month: month ?? null }),
+  billSet: (limit: number | null, fx: number) => invoke<Bill>("youzi_bill_set", { limit, fx }),
   keySave: (service: Service, key: string) => invoke<void>("youzi_cloud_key_save", { service, key }),
   keyRemove: (service: Service) => invoke<void>("youzi_cloud_key_remove", { service }),
   // ---- v0.4 phase 6: 插件库 (skills/) ----
@@ -416,11 +431,9 @@ export const youziApi = {
   brief: () => invoke<Brief>("youzi_brief"),
   /** force false: only when there's none today (首页 on showing); true: 重写 / 重试. Returns at once. */
   briefWrite: (force: boolean) => invoke<Brief>("youzi_brief_write", { force }),
-  briefSet: (enabled: boolean, model: string | null, thinking: boolean, effort: string | null) => invoke<Brief>("youzi_brief_set", { enabled, model, thinking, effort }),
-  assistModel: () => invoke<string | null>("youzi_assist_model"),
-  assistModelSet: (model: string | null) => invoke<string | null>("youzi_assist_model_set", { model }),
-  assistLevel: () => invoke<Level>("youzi_assist_level"),
-  assistLevelSet: (level: Level) => invoke<Level>("youzi_assist_level_set", { level }),
+  briefSet: (enabled: boolean, model: string | null) => invoke<Brief>("youzi_brief_set", { enabled, model }),
+  assistModels: () => invoke<Helpers>("youzi_assist_models"),
+  assistModelSet: (helper: keyof Helpers, model: string | null) => invoke<Helpers>("youzi_assist_model_set", { helper, model }),
   /** null = back to the built-in prompt. */
   briefPrompt: (prompt: string | null) => invoke<Brief>("youzi_brief_prompt", { prompt }),
   rename: (id: number, title: string) => invoke<void>("youzi_rename", { id, title }),
@@ -566,8 +579,6 @@ export const youziApi = {
   conversationMemory: (sessionId: number, off: boolean) => invoke<void>("youzi_conversation_memory", { sessionId, off }),
   /** `followUp`: the reply it belonged to ended (the app quit): send this as a new message. */
   askAnswer: (askId: number, answers: AskAnswer[]) => invoke<{ followUp: string | null }>("youzi_ask_answer", { askId, answers }),
-  conversationThinking: (sessionId: number, on: boolean) => invoke<void>("youzi_conversation_thinking", { sessionId, on }),
-  conversationEffort: (sessionId: number, effort: string | null) => invoke<void>("youzi_conversation_effort", { sessionId, effort }),
   /** Which memories the next reply may use (a conversation, or a draft with its own switch). */
   memoryPlan: (sessionId: number | null, projectId: number | null, draftOff: boolean, nextOff: boolean) =>
     invoke<MemoryPlan>("youzi_memory_plan", { sessionId, projectId, draftOff, nextOff }),
@@ -604,12 +615,35 @@ export function useRefreshStatus() {
   return () => qc.invalidateQueries({ queryKey: STATUS_KEY });
 }
 
-/** What the model button says for the current selection. */
+/** The profile a choice names (profile:<id>; none, another code or a deleted one: 柚子现在选的), as Rust's `Youzi::profile`. */
+export function profileOf(s: YouziStatus | undefined, code: string | null | undefined): Profile | undefined {
+  if (!s) return undefined;
+  const own = code?.startsWith("profile:") ? s.profiles.find((p) => `profile:${p.id}` === code) : undefined;
+  return own ?? s.profiles.find((p) => `profile:${p.id}` === s.selection) ?? s.profiles[0];
+}
+
+export const BILL_KEY = ["youzi", "bill"];
+/** The monthly bill (`month` "YYYY-MM"; null: this one). Refetched now and then: calls add to it. */
+export function useBill(month: string | null = null) {
+  return useQuery({ queryKey: [...BILL_KEY, month], queryFn: () => youziApi.bill(month), refetchInterval: month ? false : 60_000 });
+}
+/** "$3.21" ($<0.01 for less than a cent). */
+export const usd = (v: number) => "$" + (v < 0.01 && v > 0 ? "<0.01" : v.toFixed(2));
+
+/** 柚子现在选的 is a local profile / a cloud one. */
+export const onLocal = (s: YouziStatus | undefined) => !!profileOf(s, s?.selection)?.model.startsWith("local:");
+export const onCloud = (s: YouziStatus | undefined) => !!profileOf(s, s?.selection)?.model.startsWith("cloud:");
+
+/** A profile's cloud model (none: a local one). */
+export const cloudOf = (s: YouziStatus | undefined, p: Profile | undefined) => (p?.model.startsWith("cloud:") ? s?.cloud.find((m) => `cloud:${m.id}` === p.model) : undefined);
+
+/** What the model button says for 柚子现在选的: a cloud profile's name, or the local model's state. */
 export function selectedLabel(s: YouziStatus): { title: string; dot: Dot | "cloud"; missingKey: boolean } {
-  const id = s.selection.startsWith("cloud:") ? s.selection.slice(6) : null;
-  const cloud = id ? s.cloud.find((m) => m.id === id) : undefined;
-  if (cloud) return { title: cloud.name, dot: "cloud", missingKey: !s.keys.find((k) => k.service === cloud.service)?.saved };
-  return { title: s.local.presentation.title, dot: s.local.presentation.dot, missingKey: false };
+  const p = profileOf(s, s.selection);
+  const cloud = cloudOf(s, p);
+  if (p && cloud) return { title: p.name, dot: "cloud", missingKey: !s.keys.find((k) => k.service === cloud.service)?.saved };
+  if (p) return { title: p.name, dot: s.local.presentation.dot, missingKey: false };
+  return { title: "还没有预设", dot: "off", missingKey: false };
 }
 
 /** 柚子's own UI state (youzi.db `ui.*`), like useSetting. */
@@ -633,9 +667,9 @@ export function useYouziUi<T>(key: string, fallback: T, valid: (v: unknown) => v
 }
 
 /** 定时任务 (rules in Rust schedule.rs). every: day | week | month; day: 周几 1–7 / 几号 1–31; at: "HH:MM";
- * model: local:<key> | cloud:<id> | null (= 柚子现在选的). next: "YYYY-MM-DD HH:MM" (null when off). */
+ * model: a 模型预设 (profile:<id>) | null (= 柚子现在选的). next: "YYYY-MM-DD HH:MM" (null when off). */
 type ScheduleRule = { every: "day" | "week" | "month" | "year"; day: number | null; month?: number | null; at: string };
-export type ScheduleInput = ScheduleRule & { name: string; prompt: string; model: string | null; thinking: boolean; effort: string | null; keepChat: boolean };
+export type ScheduleInput = ScheduleRule & { name: string; prompt: string; model: string | null; keepChat: boolean };
 /** `flow`: a workflow (年度总结), drawn instead of its prompt. `keepChat`: 年度总结 keeps its conversation under 定时 (Rust schedule.rs `drop_chat`). */
 export type Schedule = ScheduleInput & { id: number; enabled: boolean; builtin: string | null; flow: SkillFlowNode[] | null; next: string | null; lastSession: number | null; lastAt: string | null; running: boolean };
 export const SCHEDULES_KEY = ["youzi", "schedules"];
@@ -652,10 +686,9 @@ export function ruleText(r: ScheduleRule): string {
 
 /** 今日简报 (rules in Rust brief.rs). state: none | writing | done | failed; content stays while rewriting / after a failure. */
 export type Brief = {
-  effort: string | null;
   enabled: boolean;
+  /** A 模型预设 (profile:<id>); null = 柚子现在选的. */
   model: string | null;
-  thinking: boolean;
   /** The prompt in use; `custom`: rewritten (else the built-in one). */
   prompt: string;
   custom: boolean;

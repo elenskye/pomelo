@@ -1,23 +1,26 @@
-// 设置: five pages on the paper's folder tabs (纸签) — 通用 (外观、启动、通知、关于), 数据 (数据、导出与导入、备份), 柚子,
-// 模块 (呦呦漫游、芝麻开门) and 体检 (Health.tsx). A bare /settings shows the one open last.
+// 设置: seven pages on the paper's folder tabs (纸签) — 通用 (外观、启动、通知、关于), 数据 (数据、导出与导入、备份), 柚子,
+// API 接口 (Api.tsx: the keys), 模型预设 (Profiles.tsx: models, profiles, the monthly bill), 模块 (呦呦漫游、芝麻开门) and
+// 体检 (Health.tsx). A bare /settings shows the one open last.
 import { useQuery } from "@tanstack/react-query";
 import { FolderOpen } from "@/shared/icons";
 import { useSubNav, useSubPage } from "@/app/subpage";
 import { api } from "@/shared/ipc";
 import { Button, PageHeader } from "@/shared/ui";
 import { AppearanceSection } from "./Appearance";
+import { ApiSection } from "./Api";
 import { AttachmentsRow } from "./Attachments";
 import { BackupsSection } from "./Backups";
 import HealthPage from "./Health";
 import { YouziSection } from "./Youzi";
 import { Path, Row, Section } from "./layout";
 import { NotifySection } from "./Notify";
+import { ProfilesPage } from "./Profiles";
 import { SiteSection } from "./Site";
 import { StartupSection } from "./Startup";
 import { ExportRow, ImportRow } from "./Transfer";
 import { VaultSection } from "./Vault";
 
-type Page = "general" | "data" | "youzi" | "modules" | "health";
+type Page = "general" | "data" | "youzi" | "api" | "profiles" | "modules" | "health";
 
 export default function SettingsPage() {
   const [page, setPage] = useSubPage<Page>("settings");
@@ -75,6 +78,8 @@ export default function SettingsPage() {
           </>
         )}
         {page === "youzi" && <YouziSection />}
+        {page === "api" && <ApiSection />}
+        {page === "profiles" && <ProfilesPage />}
         {page === "modules" && (
           <>
             <SiteSection />

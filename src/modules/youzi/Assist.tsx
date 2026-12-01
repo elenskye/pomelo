@@ -15,7 +15,7 @@ import { useHiddenModules } from "@/app/hidden";
 import { diff } from "@/shared/diff";
 import { errorText } from "@/shared/feedback";
 import { Button, IconButton, TextInput } from "@/shared/ui";
-import { useYouziStatus, type YouziStatus } from "./api";
+import { onLocal, useYouziStatus, type YouziStatus } from "./api";
 
 type WorkFill = { creator: string | null; country: string | null; kindId: number | null };
 export type JobFill = { company: string | null; position: string | null; location: string | null };
@@ -155,7 +155,7 @@ export function QuickFill(props: { module: QuickModule; record?: number | null; 
 
 /** What a help says while it waits. */
 export const assistBusyText = (s: YouziStatus | undefined, doing: string) =>
-  s && s.selection === "local" && !s.local.active ? "正在启动本地模型…" : doing;
+  s && onLocal(s) && !s.local.active ? "正在启动本地模型…" : doing;
 
 /** Wraps a note field: the corner button and, when open, the 润色 box under it. */
 export function Polish(props: { module: string; value: string; onChange: (text: string) => void; children: ReactNode }) {

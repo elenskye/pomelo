@@ -693,7 +693,7 @@ pub(crate) mod tests {
         // nothing two years ago: no comparison
         assert!(data::compare_text(&last, &data::year_counts(&c, &all, "2024-01-01", "2024-12-31").unwrap().into_iter().map(|x| Count { n: 0, ..x }).collect::<Vec<_>>()).is_none());
         // the year so far: last year up to the same day (the 2025-12-20 note is after 03-31)
-        let s = sink(seeded(), Target::Mock { thinking: false });
+        let s = sink(seeded(), Target::Mock { thinking: false, bill: None });
         let f = facts(&s, &all, "2026", "2026-03-31", vec![]).unwrap();
         let (cmp, counted) = f.compare.unwrap();
         assert!(cmp.contains("- 笔记：今年 3 条，去年 0 条，多 3 条") && counted.starts_with("两年都算到 3 月 31 日"), "{cmp}");
@@ -702,7 +702,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_whole_year_in_one_go_when_it_fits() {
-        let mut s = sink(seeded(), Target::Mock { thinking: false });
+        let mut s = sink(seeded(), Target::Mock { thinking: false, bill: None });
         run_at(&mut s, 16384, "2026-03-31", true, Some("high"));
         assert_eq!(s.effort.as_deref(), Some("high"));
         assert_eq!((*s.calls.borrow(), s.months.borrow().len()), (1, 0), "no month readers (the one call: Atlas's scenes)");
@@ -728,7 +728,7 @@ pub(crate) mod tests {
 
     #[test]
     fn month_readers_when_it_doesnt_fit_and_months_are_reused_until_they_change() {
-        let mut s = sink(busy(), Target::Mock { thinking: false });
+        let mut s = sink(busy(), Target::Mock { thinking: false, bill: None });
         run(&mut s, 6144, "2026-03-31");
         assert_eq!(s.months.borrow().iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["2026-01", "2026-03"]); // February had nothing
         assert!(s.article.contains("读了 2 个月的要点"), "{}", s.article);
@@ -751,7 +751,7 @@ pub(crate) mod tests {
         for i in 0..40 {
             c.execute("INSERT INTO notes (content, created_at) VALUES (?1, ?2)", params![format!("第 {i} 条：{}", "很长的一段话。".repeat(60)), format!("2026-05-{:02}T0{}:00:00.000Z", i % 28 + 1, i % 9)]).unwrap();
         }
-        let mut s = sink(c, Target::Mock { thinking: false });
+        let mut s = sink(c, Target::Mock { thinking: false, bill: None });
         // a small window: May doesn't fit in one request
         run(&mut s, 8192, "2026-05-31");
         assert!(*s.calls.borrow() > 2, "pieces, then the month");
@@ -771,7 +771,7 @@ pub(crate) mod tests {
 
     #[test]
     fn last_years_letter_goes_along_but_not_a_private_one() {
-        let mut s = sink(seeded(), Target::Mock { thinking: false });
+        let mut s = sink(seeded(), Target::Mock { thinking: false, bill: None });
         let mid = letter(&s.youzi, "2025", "2025-10-01T02:00:00.000Z", "**这一年的关键词**：十月写的");
         run(&mut s, 16384, "2026-03-31");
         assert!(s.request.1.contains("【去年的年度总结】（只用来和去年比，不要照抄）\n**这一年的关键词**：十月写的"));
@@ -783,7 +783,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_letter_whose_conversation_was_deleted_is_read_from_atlas() {
-        let mut s = sink(seeded_for_atlas(), Target::Mock { thinking: false });
+        let mut s = sink(seeded_for_atlas(), Target::Mock { thinking: false, bill: None });
         let target = s.target.clone();
         // a whole 2025 written on New Year's Day: Atlas's copy (the test sink keeps no conversation) …
         tauri::async_runtime::block_on(compose(&mut s, &target, ("local:x", "X"), 32_768, false, None, &Access::default(), "2025", "2026-01-01", "", "写我这一年")).unwrap();

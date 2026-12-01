@@ -107,12 +107,12 @@ pub fn is_chat(c: &Connection, session: i64) -> Result<bool, String> {
     Ok(chat(c)? == Some(session))
 }
 
-/// The conversation (made when missing): private, thinking as DevJanitor's model is set.
-pub fn open_chat(c: &Connection, level: &crate::youzi::cloud::Level) -> Result<i64, String> {
+/// The conversation (made when missing): private.
+pub fn open_chat(c: &Connection) -> Result<i64, String> {
     if let Some(id) = chat(c)? {
         return Ok(id);
     }
-    c.execute("INSERT INTO sessions (title, title_source, private, thinking, effort) VALUES ('DevJanitor', 'user', 1, ?1, ?2)", params![level.thinking(), level.effort()]).map_err(err)?;
+    c.execute("INSERT INTO sessions (title, title_source, private) VALUES ('DevJanitor', 'user', 1)", []).map_err(err)?;
     let id = c.last_insert_rowid();
     pref_set(c, CHAT, &id)?;
     Ok(id)
@@ -120,22 +120,20 @@ pub fn open_chat(c: &Connection, level: &crate::youzi::cloud::Level) -> Result<i
 
 /// 新对话: the old one goes (not undone: it never was in 柚子's list), a new one starts.
 /// New row first: deleting the highest rowid first would hand the same id back, and the page, keyed on it, wouldn't switch.
-pub fn new_chat(c: &Connection, level: &crate::youzi::cloud::Level) -> Result<i64, String> {
+pub fn new_chat(c: &Connection) -> Result<i64, String> {
     let old = chat(c)?;
     pref_set(c, CHAT, &Value::Null)?;
-    let id = open_chat(c, level)?;
+    let id = open_chat(c)?;
     if let Some(old) = old {
         c.execute("DELETE FROM sessions WHERE id = ?1", [old]).map_err(err)?;
     }
     Ok(id)
 }
 
-/// Where a reply goes: DevJanitor's model (None: 柚子's selection); the session's 思考 follows it.
-pub async fn route(app: &AppHandle, session: i64) -> Result<crate::youzi::Route, String> {
+/// Where a reply goes: DevJanitor's profile (None: 柚子现在选的), which says how it thinks.
+pub async fn route(app: &AppHandle, _session: i64) -> Result<crate::youzi::Route, String> {
     let st = app.state::<AppState>();
     let s = st.youzi.with_db(|c| Ok(super::settings(c)))?;
-    let level = s.agent.level();
-    st.youzi.with_db(|c| c.execute("UPDATE sessions SET thinking = ?1, effort = ?3 WHERE id = ?2", params![level.thinking(), session, level.effort()]).map(|_| ()).map_err(err))?;
     Ok(crate::youzi::schedule::route(&st.youzi, s.agent.model.as_deref()).await?.0)
 }
 

@@ -1,4 +1,4 @@
-//! 柚子 helps in the edit panels (润色和补全): one model call each, thinking at `assist.level` (面板帮手),
+//! 柚子 helps in the edit panels (润色和补全): one model call each, thinking as its 模型预设 says (面板帮手),
 //! nothing kept in 柚子's conversations. Results only go into the panel or a list to pick from — the
 //! user saves / adds (undoable as usual); nothing here writes Pomelo data.
 //! - 润色: a note rewritten to this time's request (任务内容、目标复盘、投递备注、书影 / 课节 / 出行 /
@@ -9,14 +9,16 @@
 //! - 见字如面 (`article_assist`): 润色 the passage picked, 续写 at the caret (what is before it and after it);
 //!   only the proposed text comes back (the page shows it on a card and writes it). A locked article or one
 //!   in the trash is refused before any model.
-//! - Model: `assist.model` (面板帮手), none = 柚子's selection; a stopped local model is started first (the last
-//!   one picked, else the first in the list). A module a cloud model may not get (钱来钱往 by default) is refused.
+//! - Model (v1.2.5): two 模型预设 (设置 → 柚子 → 面板帮手), `Helper::Write` for writing (润色, 见字如面's 润色 and 续写,
+//!   呦呦漫游's English title and summary; `assist.write`, unset = Sonnet 写作) and `Helper::Fill` for the rest
+//!   (`assist.fill`, unset = 柚子现在选的); "" = 柚子现在选的. A stopped local model is started first (schedule.rs
+//!   `route`). A module a cloud model may not get (钱来钱往 by default) is refused.
 
 use super::cloud::Level;
 use super::data::{self, Access};
 use super::provider::{self, Event, Msg, Options};
 use super::store::{pref_get, pref_set};
-use super::{Mode, Youzi, Route, Selection};
+use super::{Mode, Youzi, Route};
 use crate::modules::{common, kinds, packing, todo};
 use crate::AppState;
 use serde::{Deserialize, Serialize};
@@ -32,18 +34,27 @@ const START_WAIT: Duration = Duration::from_secs(180);
 
 // ---------- the model ----------
 
-/// Where a help goes: the model chosen for the helpers (设置 → 柚子 → 面板帮手), else the selected one (also when the
-/// chosen cloud model was deleted since); a stopped local one is started.
-async fn route(p: &Youzi) -> Result<Route, String> {
-    let chosen = p.with_db(|c| Ok(model_choice(c))).unwrap_or(None).filter(|m| match m.strip_prefix("cloud:") {
-        Some(id) => p.with_db(|c| super::cloud::model(c, id)).ok().flatten().is_some(),
-        None => true,
-    });
-    let choice = chosen.as_deref().map_or_else(|| p.selection(), Selection::parse);
-    if choice == Selection::Local {
-        ready_local(p, chosen.as_deref().and_then(|m| m.strip_prefix("local:"))).await?;
+/// The two kinds of help, each with its own profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Helper {
+    Write,
+    Fill,
+}
+
+impl Helper {
+    fn key(self) -> &'static str {
+        match self {
+            Helper::Write => "assist.write",
+            Helper::Fill => "assist.fill",
+        }
     }
-    p.route_with(&choice, true)
+}
+
+/// Where a help goes: its profile (a deleted one: 柚子现在选的); a stopped local model is started.
+async fn route(p: &Youzi, helper: Helper) -> Result<Route, String> {
+    let code = p.with_db(|c| Ok(model_choice(c, helper))).unwrap_or(None);
+    Ok(super::schedule::route(p, code.as_deref()).await?.0)
 }
 
 /// A local model ready for work: the running one (or the one starting), else `want` (if listed),
@@ -93,21 +104,13 @@ pub(crate) fn check(p: &Youzi, route: &Route, module: &str) -> Result<(), String
     }
 }
 
-/// How the helpers think (设置 → 柚子 → 面板帮手; preference `assist.level`, a setting: not undoable). Default: at the model's default.
-const LEVEL: &str = "assist.level";
-/// The helpers' own model (`local:<key>` / `cloud:<id>`; none: 柚子's selection).
-const MODEL: &str = "assist.model";
-
-pub fn model_choice(c: &rusqlite::Connection) -> Option<String> {
-    pref_get::<String>(c, MODEL).ok().flatten().filter(|m| !m.is_empty())
-}
-
-pub fn level(c: &rusqlite::Connection) -> Level {
-    pref_get::<Level>(c, LEVEL).ok().flatten().unwrap_or_else(Level::on)
-}
-
-fn level_now(p: &Youzi) -> Level {
-    p.with_db(|c| Ok(level(c))).unwrap_or_else(|_: String| Level::on())
+/// A helper's profile code (None: 柚子现在选的). Unset, 写 is Sonnet 写作.
+pub fn model_choice(c: &rusqlite::Connection, helper: Helper) -> Option<String> {
+    match pref_get::<String>(c, helper.key()).ok().flatten() {
+        Some(m) => Some(m).filter(|m| !m.is_empty()),
+        None if helper == Helper::Write => Some(format!("{}sonnet-write", super::profiles::CODE)),
+        None => None,
+    }
 }
 
 /// One answer, whole, at `level` (with room for it).
@@ -174,14 +177,14 @@ pub async fn youzi_polish(app: AppHandle, module: String, text: String, request:
         return Err("文字太长了（最多 5000 字）".into());
     }
     let p = &app.state::<AppState>().youzi;
-    let route = route(p).await?;
+    let route = route(p, Helper::Write).await?;
     check(p, &route, module)?;
     let request = match request.trim() {
         "" => "改得更通顺、自然，意思不变",
         r => r,
     };
     let user = format!("这次的要求：{request}\n\n原文：\n{text}");
-    let out = clean_text(&ask(&route, &level_now(p), POLISH, &user, (super::context::estimate(text) * 2 + 256).clamp(256, 8192)).await?);
+    let out = clean_text(&ask(&route, &route.level, POLISH, &user, (super::context::estimate(text) * 2 + 256).clamp(256, 8192)).await?);
     if out.is_empty() {
         return Err("模型没有给出改好的文字，再试一次吧".into());
     }
@@ -233,12 +236,12 @@ async fn article_assist_on(st: &AppState, id: i64, mode: &str, text: &str, after
         return Err("先写几句，柚子再接着写".into());
     }
     let p = &st.youzi;
-    let route = route(p).await?;
+    let route = route(p, Helper::Write).await?;
     check(p, &route, "articles")?;
     let named = if title.trim().is_empty() { String::new() } else { format!("文章：《{title}》\n") };
     let reply = if mode == "polish" {
         let user = format!("{named}这次的要求：{}\n\n原文：\n{passage}", request.unwrap_or("改得更通顺、自然，意思不变"));
-        ask(&route, &level_now(p), ARTICLE_POLISH, &user, (super::context::estimate(passage) * 2 + 256).clamp(256, 16384)).await?
+        ask(&route, &route.level, ARTICLE_POLISH, &user, (super::context::estimate(passage) * 2 + 256).clamp(256, 16384)).await?
     } else {
         let n = text.chars().count();
         let before: String = text.chars().skip(n.saturating_sub(BEFORE_CARET)).collect();
@@ -249,7 +252,7 @@ async fn article_assist_on(st: &AppState, id: i64, mode: &str, text: &str, after
         if let Some(r) = request {
             user.push_str(&format!("\n\n这次的要求：{r}"));
         }
-        ask(&route, &level_now(p), ARTICLE_CONTINUE, &user, 1536).await?
+        ask(&route, &route.level, ARTICLE_CONTINUE, &user, 1536).await?
     };
     let out = clean_text(&reply);
     if out.is_empty() {
@@ -285,9 +288,9 @@ pub async fn youzi_site_english(app: AppHandle, title: String, summary: String, 
         return Err("先写中文的标题或正文".into());
     }
     let p = &app.state::<AppState>().youzi;
-    let route = route(p).await?;
+    let route = route(p, Helper::Write).await?;
     check(p, &route, "site")?;
-    site_english_with(&route, &level_now(p), title, summary, body).await
+    site_english_with(&route, &route.level, title, summary, body).await
 }
 
 pub(crate) async fn site_english_with(route: &Route, level: &Level, title: &str, summary: &str, body: &str) -> Result<SiteEnglish, String> {
@@ -352,10 +355,10 @@ pub async fn youzi_fill_work(app: AppHandle, module: String, title: String) -> R
     }
     let p = &app.state::<AppState>().youzi;
     let by_model = async {
-        let route = route(p).await?;
+        let route = route(p, Helper::Fill).await?;
         check(p, &route, module)?;
         let system = work_prompt(module, &names.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>());
-        parse_work(&ask(&route, &level_now(p), &system, &format!("名称：{}", common::clean(Some(title.chars().take(200).collect())).unwrap_or_default()), 512).await?, &names)
+        parse_work(&ask(&route, &route.level, &system, &format!("名称：{}", common::clean(Some(title.chars().take(200).collect())).unwrap_or_default()), 512).await?, &names)
     }
     .await;
     match (looked, by_model) {
@@ -389,10 +392,10 @@ pub async fn youzi_fill_job(app: AppHandle, jd: String) -> Result<JobFill, Strin
         return Err("先贴进 JD".into());
     }
     let p = &app.state::<AppState>().youzi;
-    let route = route(p).await?;
+    let route = route(p, Helper::Fill).await?;
     check(p, &route, "jobs")?;
     let jd: String = jd.chars().take(8000).collect();
-    parse_job(&ask(&route, &level_now(p), JOB, &jd, 512).await?)
+    parse_job(&ask(&route, &route.level, JOB, &jd, 512).await?)
 }
 
 pub const SPLIT: &str = "把用户的任务拆成 3～8 个具体、一次能做完的子任务，按先后顺序，避开已经有的子任务。只输出一个 JSON 数组，每项是一个子任务标题（20 字以内，不要编号），比如 [\"查资料\", \"写提纲\"]。";
@@ -435,7 +438,7 @@ pub fn parse_list(reply: &str, max: usize, have: &[String]) -> Result<Vec<String
 pub async fn youzi_split_task(app: AppHandle, task_id: i64) -> Result<Vec<String>, String> {
     let app = &app;
     let p = &app.state::<AppState>().youzi;
-    let route = route(p).await?;
+    let route = route(p, Helper::Fill).await?;
     check(p, &route, "todo")?;
     let (user, have) = app.state::<AppState>().with_db(|c| {
         let t = todo::task(c, task_id)?;
@@ -460,7 +463,7 @@ pub async fn youzi_split_task(app: AppHandle, task_id: i64) -> Result<Vec<String
         }
         Ok((user, have))
     })?;
-    parse_list(&ask(&route, &level_now(p), SPLIT, &user, 1024).await?, 8, &have)
+    parse_list(&ask(&route, &route.level, SPLIT, &user, 1024).await?, 8, &have)
 }
 
 /// The cards the model wrote for a note: each read like 一句话填好's task (the model's 分组 / 目标 kept), without a
@@ -494,7 +497,7 @@ pub fn parse_note_tasks(reply: &str, places: &TaskPlaces, note: &str, have: &[St
 pub async fn youzi_note_tasks(app: AppHandle, note_id: i64) -> Result<Vec<QuickFill>, String> {
     let app = &app;
     let p = &app.state::<AppState>().youzi;
-    let route = route(p).await?;
+    let route = route(p, Helper::Fill).await?;
     check(p, &route, "notes")?;
     check(p, &route, "todo")?;
     let (system, user, places, content, have) = app.state::<AppState>().with_db(|c| {
@@ -510,7 +513,7 @@ pub async fn youzi_note_tasks(app: AppHandle, note_id: i64) -> Result<Vec<QuickF
         }
         Ok((system, user, places, n.content, have))
     })?;
-    parse_note_tasks(&ask(&route, &level_now(p), &system, &user, 2048).await?, &places, &content, &have)
+    parse_note_tasks(&ask(&route, &route.level, &system, &user, 2048).await?, &places, &content, &have)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -554,7 +557,7 @@ pub fn parse_items(reply: &str, kinds: &[(i64, String)], have: &[String]) -> Res
 pub async fn youzi_trip_missing(app: AppHandle, trip_id: i64) -> Result<Vec<ItemIdea>, String> {
     let app = &app;
     let p = &app.state::<AppState>().youzi;
-    let route = route(p).await?;
+    let route = route(p, Helper::Fill).await?;
     check(p, &route, "packing")?;
     let st = app.state::<AppState>();
     let (user, names, have) = st.with_db(|c| {
@@ -578,7 +581,7 @@ pub async fn youzi_trip_missing(app: AppHandle, trip_id: i64) -> Result<Vec<Item
         Ok((user, names, have))
     })?;
     let system = trip_prompt(&names.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>());
-    parse_items(&ask(&route, &level_now(p), &system, &user, 1024).await?, &names, &have)
+    parse_items(&ask(&route, &route.level, &system, &user, 1024).await?, &names, &have)
 }
 
 // ---------- 一句话填好 ----------
@@ -1048,7 +1051,7 @@ pub async fn youzi_quick_fill(app: AppHandle, module: String, sentence: String, 
         return Err("先写一句话".into());
     }
     let p = &app.state::<AppState>().youzi;
-    let route = route(p).await?;
+    let route = route(p, Helper::Fill).await?;
     check(p, &route, module)?;
     let editing = record.is_some();
     let (system, read, today) = app.state::<AppState>().with_db(|c| {
@@ -1064,7 +1067,7 @@ pub async fn youzi_quick_fill(app: AppHandle, module: String, sentence: String, 
         };
         Ok((system, read, today))
     })?;
-    let reply = ask(&route, &level_now(p), &system, &sentence.chars().take(300).collect::<String>(), 1024).await?;
+    let reply = ask(&route, &route.level, &system, &sentence.chars().take(300).collect::<String>(), 1024).await?;
     let v = json_in(&reply).filter(Value::is_object).ok_or("没看懂这句话，换个说法试试")?;
     let mut f = read(&v, sentence);
     fix_dates(module, &mut f, sentence, &today);
@@ -1232,34 +1235,29 @@ fn mock_note_tasks(user: &str) -> String {
 
 // ---------- commands ----------
 
-/// 设置 → 柚子 → 面板帮手: its model (None: 柚子's selection), whether and how hard it thinks.
-#[tauri::command]
-pub fn youzi_assist_model(state: tauri::State<AppState>) -> Result<Option<String>, String> {
-    state.youzi.with_db(|c| Ok(model_choice(c)))
+/// 设置 → 柚子 → 面板帮手: the two profiles (None: 柚子现在选的).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Helpers {
+    pub write: Option<String>,
+    pub fill: Option<String>,
+}
+
+fn helpers(c: &rusqlite::Connection) -> Helpers {
+    Helpers { write: model_choice(c, Helper::Write), fill: model_choice(c, Helper::Fill) }
 }
 
 #[tauri::command]
-pub fn youzi_assist_model_set(state: tauri::State<AppState>, model: Option<String>) -> Result<Option<String>, String> {
+pub fn youzi_assist_models(state: tauri::State<AppState>) -> Result<Helpers, String> {
+    state.youzi.with_db(|c| Ok(helpers(c)))
+}
+
+#[tauri::command]
+pub fn youzi_assist_model_set(state: tauri::State<AppState>, helper: Helper, model: Option<String>) -> Result<Helpers, String> {
     let model = model.filter(|m| !m.is_empty());
-    if let Some(id) = model.as_deref().and_then(|m| m.strip_prefix("cloud:")) {
-        state.youzi.with_db(|c| super::cloud::model(c, id))?.ok_or("这个云端模型已经被删除了")?;
-    }
+    super::schedule::check_model(&state.youzi, &model)?;
     state.youzi.with_db(|c| {
-        pref_set(c, MODEL, &model.clone().unwrap_or_default())?;
-        Ok(model_choice(c))
-    })
-}
-
-#[tauri::command]
-pub fn youzi_assist_level(state: tauri::State<AppState>) -> Result<Level, String> {
-    state.youzi.with_db(|c| Ok(level(c)))
-}
-
-#[tauri::command]
-pub fn youzi_assist_level_set(state: tauri::State<AppState>, level: Level) -> Result<Level, String> {
-    state.youzi.with_db(|c| {
-        pref_set(c, LEVEL, &level)?;
-        Ok(self::level(c))
+        pref_set(c, helper.key(), &model.clone().unwrap_or_default())?;
+        Ok(helpers(c))
     })
 }
 
@@ -1346,7 +1344,7 @@ mod tests {
             return;
         }
         let model = std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into());
-        let route = Route { target: crate::youzi::provider::Target::Local { model }, model: "local:x".into(), name: "X".into(), window: 32768, think: crate::youzi::cloud::Think::Switch };
+        let route = Route { target: crate::youzi::provider::Target::Local { model }, model: "local:x".into(), name: "X".into(), window: 32768, think: crate::youzi::cloud::Think::Switch, level: crate::youzi::cloud::Level::on() };
         let run = |label: &str, system: &str, user: &str| {
             let t = std::time::Instant::now();
             let out = tauri::async_runtime::block_on(ask(&route, &Level::on(), system, user, 1024)).unwrap();
@@ -1383,16 +1381,21 @@ mod tests {
         let p = Youzi::init(&DataPaths::new(dir.to_path_buf()), &dir, Mode::Mock);
         p.with_db(|c| Ok(remember_local(c, "ministral14b"))).unwrap();
         assert!(p.runtime.ready_model().is_none());
-        let r = tauri::async_runtime::block_on(route(&p)).unwrap();
-        assert_eq!(r.model, "local:ministral14b"); // the one picked last
-        // 面板帮手's own model wins over the selection; one deleted since goes back to the selection
-        p.with_db(|c| pref_set(c, MODEL, &"cloud:deepseek-flash".to_string())).unwrap();
+        // 填 follows 柚子现在选的 (Flash Max), 写 is Sonnet 写作 until changed
         p.keys.save(super::super::cloud::Service::DeepSeek.code(), "x").unwrap();
-        assert_eq!(tauri::async_runtime::block_on(route(&p)).unwrap().model, "cloud:deepseek-flash");
-        p.with_db(|c| pref_set(c, MODEL, &"cloud:gone".to_string())).unwrap();
-        assert_eq!(tauri::async_runtime::block_on(route(&p)).unwrap().model, "local:ministral14b");
-        p.with_db(|c| pref_set(c, MODEL, &String::new())).unwrap();
-        assert_eq!(p.with_db(|c| Ok(model_choice(c))).unwrap(), None);
+        p.keys.save(super::super::cloud::Service::Anthropic.code(), "x").unwrap();
+        assert_eq!(tauri::async_runtime::block_on(route(&p, Helper::Fill)).unwrap().model, "cloud:deepseek-flash");
+        assert_eq!(tauri::async_runtime::block_on(route(&p, Helper::Write)).unwrap().name, "Sonnet 写作");
+        // a local profile: its model is started (the one picked last)
+        let local = p.with_db(|c| super::super::profiles::save(c, super::super::profiles::Profile { id: String::new(), name: "本地".into(), model: "local:ministral14b".into(), thinking: false, effort: None, max_input: None, max_output: None, note: String::new() }, Some(&super::super::profiles::Fits::local(false, 32_768)))).unwrap();
+        p.with_db(|c| pref_set(c, Helper::Fill.key(), &local.code())).unwrap();
+        let r = tauri::async_runtime::block_on(route(&p, Helper::Fill)).unwrap();
+        assert_eq!(r.model, "local:ministral14b");
+        // one deleted since goes back to 柚子现在选的; "" is 柚子现在选的
+        p.with_db(|c| pref_set(c, Helper::Write.key(), &"profile:gone".to_string())).unwrap();
+        assert_eq!(tauri::async_runtime::block_on(route(&p, Helper::Write)).unwrap().name, "Flash Max");
+        p.with_db(|c| pref_set(c, Helper::Write.key(), &String::new())).unwrap();
+        assert_eq!(p.with_db(|c| Ok(model_choice(c, Helper::Write))).unwrap(), None);
         assert!(check(&p, &r, "finance").is_ok()); // local: everything
         let cloud = Route { model: "cloud:deepseek-flash".into(), ..r };
         assert!(check(&p, &cloud, "finance").is_ok()); // 收支 goes by default
@@ -1408,6 +1411,7 @@ mod tests {
         use crate::modules::articles;
         let dir = crate::db::tests::temp_dir("youzi-article-assist");
         let st = AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, Mode::Mock);
+        st.youzi.keys.save(super::super::cloud::Service::Anthropic.code(), "x").unwrap(); // 写: Sonnet 写作
         let make = |content: &str| st.with_db(|c| Ok(articles::create(c, serde_json::from_value(serde_json::json!({ "content": content })).unwrap())?.id)).unwrap();
         let id = make("# 东京的第三天\n早上很早就醒了。");
         let run = |id: i64, mode: &str, text: &str, after: Option<&str>| tauri::async_runtime::block_on(article_assist_on(&st, id, mode, text, after, None));
@@ -1571,7 +1575,7 @@ mod tests {
             return;
         }
         let model = std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into());
-        let route = Route { target: crate::youzi::provider::Target::Local { model }, model: "local:x".into(), name: "X".into(), window: 32768, think: crate::youzi::cloud::Think::Switch };
+        let route = Route { target: crate::youzi::provider::Target::Local { model }, model: "local:x".into(), name: "X".into(), window: 32768, think: crate::youzi::cloud::Think::Switch, level: crate::youzi::cloud::Level::on() };
         let c = memory_db();
         let g = todo::create_group(&c, "学业").unwrap().id;
         todo::create_group(&c, "个人项目").unwrap();

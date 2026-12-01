@@ -8,6 +8,7 @@ import { ownTint } from "@/app/looks";
 import { useModuleLooks } from "@/app/moduleLooks";
 import type { CalendarEntry } from "@/calendar/api";
 import { useSiteIcons, type Bookmark } from "@/modules/bookmarks/api";
+import { usd, useBill } from "@/modules/youzi/api";
 import { SiteIcon } from "@/modules/bookmarks/SiteIcon";
 import { countText, nthText, type Day } from "@/modules/days/api";
 import { money, type Currency } from "@/modules/finance/money";
@@ -653,5 +654,51 @@ export function LinksNote(props: { links: Bookmark[]; go: () => void }) {
         </button>
       ))}
     </Card>
+  );
+}
+
+// ---------- 本月账单：柚子用云端模型花的钱（小票） ----------
+/** This month's bill (Rust youzi/bill.rs) as a small receipt: the total and the limit (at 80% its share is marked, at
+ *  100% in red, and the profile that cost most); opens 设置 → 模型预设. Nothing until a cloud model was used this month. */
+export function BillNote(props: { go: () => void }) {
+  const bill = useBill().data;
+  if (!bill || (bill.calls === 0 && bill.limit == null)) return null;
+  const share = bill.limit ? Math.round((bill.usd / bill.limit) * 100) : null;
+  const tone = bill.level === "over" ? { color: "var(--color-danger)" } : undefined;
+  const most = bill.profiles[0];
+  return (
+    <div className="dk-bill">
+      <button type="button" className="pm-receipt" style={{ width: 220, textAlign: "left" }} onClick={props.go}>
+        <div className="pm-receipt-head">— 柚子 · {+bill.month.slice(5)} 月账单 —</div>
+        <div className="pm-receipt-row pm-receipt-total">
+          <span>合计</span>
+          <span className="pm-num" style={{ fontSize: 22, ...tone }}>
+            {usd(bill.usd)}
+          </span>
+        </div>
+        {bill.limit != null && share != null ? (
+          <div className="pm-receipt-row">
+            <span className="soft">限额 ${bill.limit}</span>
+            {bill.level === "ok" ? (
+              <span className="pm-num soft">{share}%</span>
+            ) : (
+              <span className="pm-num pm-mark" data-hand="marker" data-seed={1391} style={tone}>
+                {bill.level === "over" ? "到限额了" : `${share}%`}
+              </span>
+            )}
+          </div>
+        ) : (
+          most && (
+            <div className="pm-receipt-row">
+              <span className="soft truncate">{most.name}</span>
+              <span className="pm-num soft">{usd(most.usd)}</span>
+            </div>
+          )
+        )}
+      </button>
+      <span className="rtape">
+        <Tape kind="yuzu" rot={-3} />
+      </span>
+    </div>
   );
 }

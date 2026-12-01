@@ -1,38 +1,26 @@
 // 定时 (its own dialog beside 管理 and 插件库 at the bottom of the conversation list; rules in Rust schedule.rs): the list on the left (今日简报 first, then the tasks:
-// name, when, off / running), the chosen one on the right: 名称, 什么时候, 模型 and 思考 (LevelPicker: what that model has), 提示词 (a workflow —
-// 年度总结 — draws its flow instead, as the 插件库 does), saved with 保存 (one undoable step); 打开 switch, 立即运行, 删除, and
-// 下次 / 上次 (opens the conversation it wrote last). 今日简报 (brief.rs) has 打开, 模型 and 思考, its 提示词 (保存 /
-// 恢复默认; a setting, not undoable), 重写今天的. With 思考 on only models that can think are
-// listed, off only ones that can do without; a chosen one that doesn't fit goes back to 柚子现在选的.
+// name, when, off / running), the chosen one on the right: 名称, 什么时候, 模型 (a 模型预设, which says how it thinks), 提示词 (a
+// workflow — 年度总结 — draws its flow instead, as the 插件库 does), saved with 保存 (one undoable step); 打开 switch, 立即运行, 删除,
+// and 下次 / 上次 (opens the conversation it wrote last). 今日简报 (brief.rs) has 打开, 模型, its 提示词 (保存 / 恢复默认; a
+// setting, not undoable), 重写今天的.
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "@/shared/icons";
-import { Dropdown, type DropdownOption } from "@/shared/Dropdown";
+import { Dropdown } from "@/shared/Dropdown";
 import { formatDay, pad, toYmd, weekday } from "@/shared/dates";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button, IconButton, Segmented, Switch, TextInput } from "@/shared/ui";
-import { BRIEF_KEY, LIBRARY_KEY, SCHEDULES_KEY, youziApi, ruleText, useBrief, useYouziStatus, useSchedules, type Schedule, type ScheduleInput } from "./api";
-import { modelOptions } from "./ModelMenu";
+import { BRIEF_KEY, LIBRARY_KEY, SCHEDULES_KEY, youziApi, ruleText, useBrief, useSchedules, type Schedule, type ScheduleInput } from "./api";
+import { ProfilePicker } from "./ModelMenu";
 import { FlowChart } from "./Plugins";
-import { LevelPicker, fromLevel, levelOf, thinkFits, thinkOf } from "./Thinking";
 import { MdField } from "@/shared/editor/MdField";
 import { showDialog } from "@/shared/dialog";
 
 type Confirm = ReturnType<typeof useConfirm>[0];
 
-const BLANK: ScheduleInput = { name: "", prompt: "", every: "day", day: null, month: null, at: "09:00", model: null, thinking: true, effort: null, keepChat: false };
+const BLANK: ScheduleInput = { name: "", prompt: "", every: "day", day: null, month: null, at: "09:00", model: null, keepChat: false };
 const DAYS = (day: number | null) => [...Array.from({ length: 28 }, (_, i) => ({ value: i + 1, label: `${i + 1} 号` })), ...(day && day > 28 && day < 31 ? [{ value: day, label: `${day} 号` }] : []), { value: 31, label: "最后一天" }];
 
-/** The model menu: 柚子现在选的, then the local and cloud models that fit 思考 (one gone stays, marked). */
-export function useModels(current: string | null, thinking: boolean) {
-  const status = useYouziStatus().data;
-  const fits = (code: string) => thinkFits(thinkOf(status, code), thinking);
-  const models: DropdownOption<string | null>[] = [{ value: null, label: "柚子现在选的" }, ...modelOptions(status)].filter((m) => m.value == null || m.value === current || fits(m.value));
-  if (current && !models.some((m) => m.value === current)) models.push({ value: current, label: "（已经不在了）", group: "" });
-  /** The model to keep when 思考 changes (one that no longer fits → 柚子现在选的). */
-  const keep = (model: string | null, on: boolean) => (model && !thinkFits(thinkOf(status, model), on) ? null : model);
-  return { models, keep };
-}
 const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 
 /** "2026-10-19 09:00" → 「10 月 19 日 周一 09:00」 */
@@ -136,13 +124,12 @@ function BriefEditor() {
   const qc = useQueryClient();
   const toast = useToast();
   const b = useBrief().data;
-  const { models, keep } = useModels(b?.model ?? null, b?.thinking ?? true);
   const [draft, setDraft] = useState<string | null>(null);
   if (!b) return null;
   const text = draft ?? b.prompt;
   const dirty = draft != null && draft !== b.prompt;
-  const put = (enabled: boolean, model: string | null, thinking = b.thinking, effort = b.effort) =>
-    void youziApi.briefSet(enabled, model, thinking, effort).then(
+  const put = (enabled: boolean, model: string | null) =>
+    void youziApi.briefSet(enabled, model).then(
       (v) => qc.setQueryData(BRIEF_KEY, v),
       (e) => toast(errorText(e), "error"),
     );
@@ -175,16 +162,7 @@ function BriefEditor() {
       <div className="flex flex-col gap-1.5">
         <span className="text-xs text-muted-foreground">模型</span>
         <div className="flex items-center gap-4">
-          <Dropdown<string | null> ariaLabel="模型" value={b.model} options={models} foldKey="models" onChange={(m) => put(b.enabled, m)} />
-          <LevelPicker
-            label="思考"
-            model={b.model}
-            value={levelOf(b.thinking, b.effort)}
-            onChange={(l) => {
-              const { thinking, effort } = fromLevel(l);
-              put(b.enabled, keep(b.model, thinking), thinking, effort);
-            }}
-          />
+          <ProfilePicker label="模型" follow="柚子现在选的" value={b.model} onChange={(m) => put(b.enabled, m)} />
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-1.5">
@@ -210,7 +188,7 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
   const qc = useQueryClient();
   const toast = useToast();
   const s = props.schedule;
-  const initial: ScheduleInput = s ? { name: s.name, prompt: s.prompt, every: s.every, day: s.day, month: s.month ?? null, at: s.at, model: s.model, thinking: s.thinking, effort: s.effort, keepChat: s.keepChat } : BLANK;
+  const initial: ScheduleInput = s ? { name: s.name, prompt: s.prompt, every: s.every, day: s.day, month: s.month ?? null, at: s.at, model: s.model, keepChat: s.keepChat } : BLANK;
   const [form, setForm] = useState<ScheduleInput>(initial);
   const set = (p: Partial<ScheduleInput>) => setForm((f) => ({ ...f, ...p }));
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
@@ -250,8 +228,6 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
   };
   const enable = (on: boolean) =>
     void youziApi.scheduleEnable(s!.id, on).then(refresh, fail);
-
-  const { models, keep } = useModels(form.model, form.thinking);
 
   return (
     <div className="flex h-full flex-col gap-4 p-5">
@@ -300,16 +276,7 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
         <div className="flex flex-col gap-1.5">
           <span className="text-xs text-muted-foreground">模型</span>
           <div className="flex items-center gap-4">
-            <Dropdown<string | null> ariaLabel="模型" value={form.model} options={models} foldKey="models" onChange={(model) => set({ model })} />
-            <LevelPicker
-              label="思考"
-              model={form.model}
-              value={levelOf(form.thinking, form.effort)}
-              onChange={(l) => {
-                const v = fromLevel(l);
-                set({ ...v, model: keep(form.model, v.thinking) });
-              }}
-            />
+            <ProfilePicker label="模型" follow="柚子现在选的" value={form.model} onChange={(model) => set({ model })} />
           </div>
         </div>
         {/* 年度总结 writes into Atlas: its conversation under 定时 stays only when asked (saved with the rest) */}

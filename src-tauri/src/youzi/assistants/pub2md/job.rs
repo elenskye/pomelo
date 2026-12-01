@@ -389,10 +389,11 @@ async fn steps(app: &AppHandle, report: &Report, folder: &Path, job: &mut Job, s
     report.step("准备模型…");
     let (worker, wn, _) = schedule::route(&st.youzi, settings.worker.as_deref()).await?;
     let (sup, sn, _) = schedule::route(&st.youzi, settings.supervisor.as_deref()).await?;
-    // the backup: a cloud model with its key (none when it's gone or has no key)
-    let backup = settings.backup.strip_prefix("cloud:").and_then(|id| st.youzi.route_with(&crate::youzi::Selection::Cloud(id.into()), true).ok());
+    // the backup: a cloud profile with its key (none when it's gone or has no key)
+    let p = &st.youzi;
+    let backup = crate::youzi::profiles::id_of(&settings.backup).and_then(|id| p.with_db(|c| crate::youzi::profiles::get(c, id)).ok().flatten()).filter(|x| x.cloud_id().is_some()).and_then(|x| p.route_of(&x, true).ok());
     let spare = backup.as_ref().map_or(String::new(), |b| format!("　备用：{}", b.name));
-    job.models = format!("Worker：{}（{}）　Supervisor：{}（{}）{spare}{wn}{sn}", worker.name, settings.worker_level.name(), sup.name, settings.supervisor_level.name());
+    job.models = format!("Worker：{}（{}）　Supervisor：{}（{}）{spare}{wn}{sn}", worker.name, worker.level.name(), sup.name, sup.level.name());
     (report.0)(Change::Models(job.models.clone()));
     if job.rendered == 0 && !matches!(job.kind, Some(Kind::Word) | Some(Kind::Text)) {
         report.step("画原页图…");
@@ -411,7 +412,8 @@ async fn steps(app: &AppHandle, report: &Report, folder: &Path, job: &mut Job, s
         return Err("没有识别出文字".into());
     }
     let blocks = Arc::new(blocks);
-    let models = Models { worker, sup, wl: settings.worker_level.clone(), sl: settings.supervisor_level.clone(), parallel: settings.parallel as usize, backup };
+    let (wl, sl) = (worker.level.clone(), sup.level.clone());
+    let models = Models { worker, sup, wl, sl, parallel: settings.parallel as usize, backup };
     // the term list starts now, beside the cut and 整理
     let mut set = JoinSet::new();
     if needs_terms(job) && job.terms.is_none() {
@@ -845,7 +847,7 @@ async fn ask(route: &Route, level: &Level, system: String, user: String, images:
         Event::Content(t) => out.push_str(&t),
         Event::Finished(r) => cut = r == "length",
         #[cfg(test)]
-        Event::Usage { prompt, completion } => tests::used(&route.name, prompt, completion),
+        Event::Usage { prompt, completion, .. } => tests::used(&route.name, prompt, completion),
         _ => {}
     })
     .await?;
@@ -2127,7 +2129,7 @@ pub(crate) mod tests {
     use crate::youzi::cloud::Think;
 
     fn mock(window: i64) -> Route {
-        Route { target: Target::Mock { thinking: false }, model: "local:mock".into(), name: "Mock".into(), window, think: Think::Switch }
+        Route { target: Target::Mock { thinking: false, bill: None }, model: "local:mock".into(), name: "Mock".into(), window, think: Think::Switch, level: crate::youzi::cloud::Level::on() }
     }
 
     fn models(parallel: usize) -> Models {
@@ -2163,7 +2165,7 @@ pub(crate) mod tests {
     #[test]
     fn a_step_blocked_by_the_content_check_goes_to_the_backup() {
         // the mock turns 审核测试 down for a model that thinks
-        let thinker = |model: &str| Route { target: Target::Mock { thinking: true }, model: model.into(), ..mock(32_768) };
+        let thinker = |model: &str| Route { target: Target::Mock { thinking: true, bill: None }, model: model.into(), ..mock(32_768) };
         let backup = Route { model: "cloud:deepseek-flash".into(), name: "DeepSeek Flash".into(), ..mock(32_768) };
         let dir = crate::db::tests::temp_dir("pub2md-inspected");
         let text = PAPER.replacen("Attention Is All You Need", "Attention Is All You Need 审核测试", 1);
@@ -2782,7 +2784,7 @@ pub(crate) mod tests {
     fn real_routes(target: Target, window: i64) -> (Route, Route, Option<Route>) {
         let route = |t: Target, window: i64, name: &str| {
             let think = if let Target::Cloud { model, .. } = &t { model.thinking } else { crate::youzi::cloud::Think::Switch };
-            Route { target: t, model: format!("cloud:{name}"), name: name.into(), window, think }
+            Route { target: t, model: format!("cloud:{name}"), name: name.into(), window, think, level: crate::youzi::cloud::Level::on() }
         };
         // cloud_target with POMELO_<who>_… in place of POMELO_CLOUD_…
         let target_of = |who: &str| {
@@ -2870,7 +2872,7 @@ pub(crate) mod tests {
                     Event::Reasoning(t) => reasoning += t.chars().count(),
                     Event::Content(t) => content.push_str(&t),
                     Event::Finished(r) => end = r,
-                    Event::Usage { prompt, completion } => usage = (prompt, completion),
+                    Event::Usage { prompt, completion, .. } => usage = (prompt, completion),
                     _ => {}
                 })
                 .await;

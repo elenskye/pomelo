@@ -339,7 +339,7 @@ impl Reader<'_> {
         provider::stream(self.target.clone(), msgs, Options { max_tokens: Some(output), thinking: Some(self.thinking), ..Default::default() }, |e| match e {
             Event::Content(t) => text.push_str(&t),
             Event::Finished(r) => cut = r == "length",
-            Event::Usage { prompt, completion } => reported = Some((prompt, completion)),
+            Event::Usage { prompt, completion, .. } => reported = Some((prompt, completion)),
             Event::Reasoning(_) | Event::ToolCalls(_) | Event::ReasoningDetails(_) | Event::Queued(_) => {}
         })
         .await?;
@@ -496,11 +496,11 @@ mod tests {
 
     #[test]
     fn reading_and_compressing_with_the_mock_model() {
-        let counter = Counter::for_target(&Target::Mock { thinking: false });
+        let counter = Counter::for_target(&Target::Mock { thinking: false, bill: None });
         let seen = std::sync::Mutex::new(vec![]);
         let notes = std::sync::Mutex::new(vec![]);
         let r = Reader {
-            target: &Target::Mock { thinking: true },
+            target: &Target::Mock { thinking: true, bill: None },
             counter: &counter,
             window: 4096,
             instructions: "用中文",

@@ -9,12 +9,14 @@
 //!   dev builds, tests and scratch data dirs are `Mock`: built-in catalog, simulated operations,
 //!   canned replies, keys in memory — no script, no network, no keychain.
 //! - Model control, cloud keys and 芝麻开门 are never AI tools.
-//! - Selection ("local" | "cloud:<id>", preference `model.selection`) is shared by the page and the
-//!   menu bar; it can't change while a reply is being written.
+//! - Every call goes through a 模型预设 (profiles.rs). 柚子现在选的 (`profile:<id>`, preference `model.selection`) is
+//!   shared by the page and the menu bar; a reply being written keeps the one it started with. A route (`Route`) is
+//!   made of a profile: its model, window, reply cap, 思考 and 思考强度 (`level`), and what the bill needs.
 
 pub mod act;
 pub mod ask;
 pub mod atlas;
+pub mod bill;
 pub mod made;
 pub mod assist;
 pub mod assistants;
@@ -36,6 +38,7 @@ pub mod library;
 pub mod memory;
 pub mod office;
 pub mod pdf;
+pub mod profiles;
 pub mod provider;
 pub mod reading;
 pub mod rerank;
@@ -56,6 +59,7 @@ use crate::backup;
 use crate::paths::DataPaths;
 use crate::AppState;
 use cloud::{CloudModel, KeyStore, Service};
+use profiles::Profile;
 use provider::Target;
 use rusqlite::Connection;
 use runtime::{Action, IssueKind, LocalStatus, Runtime, ServiceStatus, Svc};
@@ -95,27 +99,6 @@ pub fn mode(data_dir_overridden: bool) -> Mode {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Selection {
-    Local,
-    Cloud(String),
-}
-
-impl Selection {
-    fn parse(s: &str) -> Self {
-        match s.strip_prefix("cloud:") {
-            Some(id) if !id.is_empty() => Selection::Cloud(id.into()),
-            _ => Selection::Local,
-        }
-    }
-    fn code(&self) -> String {
-        match self {
-            Selection::Local => "local".into(),
-            Selection::Cloud(id) => format!("cloud:{id}"),
-        }
-    }
-}
-
 pub struct Youzi {
     pub mode: Mode,
     conn: Mutex<Option<Connection>>,
@@ -152,6 +135,9 @@ impl Youzi {
             Ok(c) => (Some(c), None),
             Err(e) => (None, Some(e)),
         };
+        if let Some(c) = conn.as_ref() {
+            bill::load(c);
+        }
         let runtime = Runtime::new(mode, runtime::LlmPaths::new(home));
         for svc in Svc::ALL {
             runtime.choose(svc, conn.as_ref().and_then(|c| store::pref_get::<String>(c, &service_key(svc)).ok().flatten()));
@@ -163,7 +149,12 @@ impl Youzi {
             db_path: paths.youzi_db.clone(),
             files_dir: paths.youzi_files.clone(),
             runtime,
-            keys: if mode == Mode::Real { KeyStore::keychain() } else { KeyStore::memory() },
+            keys: match mode {
+                Mode::Real => KeyStore::keychain(),
+                // a dev build runs on the mock services: a pretend key for each interface, so a cloud profile works as it comes
+                Mode::Mock if !cfg!(test) => KeyStore::pretend(),
+                Mode::Mock => KeyStore::memory(),
+            },
             runs: chat::Runs::default(),
             index_jobs: index::Jobs::default(),
             kb: knowledge::Jobs::default(),
@@ -191,6 +182,7 @@ impl Youzi {
     }
 
     pub fn set_app(&self, app: AppHandle) {
+        bill::sink(&app);
         let _ = self.app.set(app);
     }
 
@@ -201,70 +193,96 @@ impl Youzi {
         }
     }
 
-    pub fn selection(&self) -> Selection {
-        self.with_db(|c| store::pref_get::<String>(c, SELECTION_KEY)).ok().flatten().map_or(Selection::Local, |s| Selection::parse(&s))
+    /// 柚子现在选的: the profile the top bar has (a deleted one: the first). None only when there are none.
+    pub fn selection(&self) -> Option<Profile> {
+        self.with_db(|c| {
+            let all = profiles::list(c)?;
+            let code: Option<String> = store::pref_get(c, SELECTION_KEY)?;
+            let id = code.as_deref().and_then(profiles::id_of).map(String::from);
+            Ok(id.and_then(|id| all.iter().find(|p| p.id == id).cloned()).or_else(|| all.into_iter().next()))
+        })
+        .ok()
+        .flatten()
     }
 
-    fn set_selection(&self, s: &Selection) -> Result<(), String> {
-        self.with_db(|c| store::pref_set(c, SELECTION_KEY, &s.code()))
+    fn set_selection(&self, code: &str) -> Result<(), String> {
+        self.with_db(|c| store::pref_set(c, SELECTION_KEY, &code))
+    }
+
+    /// The profile a choice names: `profile:<id>`; none, another code or a deleted one → 柚子现在选的.
+    pub fn profile(&self, code: Option<&str>) -> Result<Profile, String> {
+        let own = match code.and_then(profiles::id_of) {
+            Some(id) => self.with_db(|c| profiles::get(c, id))?,
+            None => None,
+        };
+        own.or_else(|| self.selection()).ok_or_else(|| NO_PROFILE.to_string())
     }
 
     pub fn status(&self) -> Status {
-        let cloud = self.with_db(|c| cloud::models(c)).unwrap_or_default();
-        let selection = match self.selection() {
-            Selection::Cloud(id) if !cloud.iter().any(|m| m.id == id) => Selection::Local, // deleted meanwhile
-            s => s,
-        };
+        let (cloud, profiles) = self.with_db(|c| Ok((cloud::models(c)?, profiles::list(c)?))).unwrap_or_default();
         Status {
             mode: self.mode,
             error: self.error.clone(),
             local: self.runtime.local_status(),
             embedding: self.runtime.service_status(Svc::Embedding),
             rerank: self.runtime.service_status(Svc::Rerank),
-            selection: selection.code(),
+            selection: self.selection().map(|p| p.code()).unwrap_or_default(),
             keys: Service::ALL.iter().map(|s| KeyInfo { service: *s, name: s.name().into(), saved: self.keys.has(s.code()) }).collect(),
             cloud,
+            profiles,
             generating: self.runs.busy(),
             active: self.runs.list(),
             unseen: self.with_db(|c| Ok(schedule::unseen(c))).unwrap_or(0),
+            bill: bill::gauge(),
         }
     }
 
-    /// Where a new reply (or summary) goes.
+    /// Where a new reply (or summary) goes: 柚子现在选的.
     pub fn target(&self) -> Result<Route, String> {
-        self.route(true)
+        self.route_for(None, true)
     }
 
     /// For measuring only (the context check while typing): never reads the keychain, so a cloud
     /// route carries no key and must not be sent to.
     pub fn measure_route(&self) -> Result<Route, String> {
-        self.route(false)
+        self.route_for(None, false)
     }
 
-    fn route(&self, with_key: bool) -> Result<Route, String> {
-        self.route_with(&self.selection(), with_key)
+    /// Where work for a choice goes (`profile:<id>`; see `profile`). A local profile uses the local model running now
+    /// (callers that may start one: schedule.rs `route`).
+    pub fn route_for(&self, code: Option<&str>, with_key: bool) -> Result<Route, String> {
+        let p = self.profile(code)?;
+        self.route_of(&p, with_key)
     }
 
-    /// Where work for `selection` goes (a 定时任务 has its own model); local = the running model.
-    fn route_with(&self, selection: &Selection, with_key: bool) -> Result<Route, String> {
-        match selection.clone() {
-            Selection::Local => {
-                let Some((m, served)) = self.runtime.ready_model() else {
-                    let s = self.runtime.local_status();
-                    return Err(if s.working || s.readiness == runtime::Readiness::Loading { "模型还在加载，等它就绪再发送。".into() } else { "本地模型还没有运行。".into() });
-                };
-                let (target, window) = if self.mode == Mode::Mock { (Target::Mock { thinking: m.thinking }, context::MOCK_WINDOW) } else { (Target::Local { model: served }, m.context) };
-                Ok(Route { target, model: format!("local:{}", m.key), name: m.name, window, think: cloud::Think::local(m.thinking) })
-            }
-            Selection::Cloud(id) => {
-                let m = self.with_db(|c| cloud::model(c, &id))?.ok_or("这个云端模型已经被删除了，请重新选择。")?;
-                let key = if with_key { self.keys.read(m.service.code()).map_err(|_| "尚未保存这个云端接口的 API Key。".to_string())? } else { String::new() };
-                let (target, window) = if self.mode == Mode::Mock { (Target::Mock { thinking: m.thinking != cloud::Think::Never }, context::MOCK_WINDOW) } else { (Target::Cloud { model: m.clone(), key }, m.context_window) };
-                Ok(Route { target, model: format!("cloud:{}", m.id), name: m.name, window, think: m.thinking })
-            }
+    pub fn route_of(&self, p: &Profile, with_key: bool) -> Result<Route, String> {
+        let level = p.level();
+        if p.local_key().is_some() {
+            let Some((m, served)) = self.runtime.ready_model() else {
+                let s = self.runtime.local_status();
+                return Err(if s.working || s.readiness == runtime::Readiness::Loading { "模型还在加载，等它就绪再发送。".into() } else { "本地模型还没有运行。".into() });
+            };
+            let window = p.max_input.map_or(m.context, |n| n.min(m.context));
+            let (target, window) = if self.mode == Mode::Mock { (Target::Mock { thinking: m.thinking, bill: None }, context::MOCK_WINDOW.min(window)) } else { (Target::Local { model: served }, window) };
+            let level = if m.thinking { level } else { cloud::Level::off() };
+            return Ok(Route { target, model: format!("local:{}", m.key), name: p.name.clone(), window, think: cloud::Think::local(m.thinking), level });
         }
+        let id = p.cloud_id().unwrap_or_default();
+        let mut m = self.with_db(|c| cloud::model(c, id))?.ok_or("这个预设用的模型已经被删除了，请在「设置 → 模型预设」里改一下。")?;
+        m.context_window = p.max_input.map_or(m.context_window, |n| n.min(m.context_window));
+        m.max_output_tokens = p.max_output.map_or(m.max_output_tokens, |n| n.min(m.max_output_tokens)).min(m.context_window - 1);
+        m.profile = p.name.clone();
+        let key = if with_key { self.keys.read(m.service.code()).map_err(|_| format!("还没有保存 {} 的 API Key（设置 → API 接口）。", m.service.name()))? } else { String::new() };
+        let window = m.context_window;
+        let think = m.thinking;
+        let model = format!("cloud:{}", m.id);
+        let target = if self.mode == Mode::Mock { Target::Mock { thinking: think != cloud::Think::Never, bill: Some(Box::new(m)) } } else { Target::Cloud { model: m, key } };
+        let window = if self.mode == Mode::Mock { context::MOCK_WINDOW.min(window) } else { window };
+        Ok(Route { target, model, name: p.name.clone(), window, think, level })
     }
 }
+
+pub const NO_PROFILE: &str = "还没有模型预设，请在「设置 → 模型预设」里建一个。";
 
 /// Where model work goes: the backend, the run's model id, the name shown in history, and the
 /// window from the catalog / cloud settings (a local server's own value wins, context.rs).
@@ -276,6 +294,8 @@ pub struct Route {
     pub window: i64,
     /// What the model can do about thinking.
     pub think: cloud::Think,
+    /// The profile's 思考 and 思考强度: what every call on this route asks (intermediate steps: no level).
+    pub level: cloud::Level,
 }
 
 impl Route {
@@ -303,9 +323,13 @@ pub struct Status {
     pub local: LocalStatus,
     pub embedding: ServiceStatus,
     pub rerank: ServiceStatus,
-    /// "local" | "cloud:<id>"
+    /// 柚子现在选的: "profile:<id>" ("" when there are none).
     pub selection: String,
+    /// 设置 → 模型预设: the models and the profiles made of them.
     pub cloud: Vec<CloudModel>,
+    pub profiles: Vec<Profile>,
+    /// This month's bill (bill.rs), for the warnings.
+    pub bill: bill::Gauge,
     pub keys: Vec<KeyInfo>,
     /// Anything being written.
     pub generating: bool,
@@ -382,29 +406,39 @@ where
 
 const LOCAL_BUSY: &str = "本地模型正在回答，等它答完再换。";
 
-/// "local:<key>" switches to (starting if needed) that local model; "cloud:<id>" picks a cloud model.
-/// Any time (replies being written keep their model), except changing the local model while it answers.
+/// "profile:<id>" makes it 柚子现在选的 (a local one starts its model when another or none is running); "local:<key>"
+/// (the menu bar, 重试) starts that local model. Any time (replies being written keep theirs), except changing the
+/// local model while it answers.
 pub fn select(app: &AppHandle, choice: &str) -> Result<(), String> {
     let st = app.state::<AppState>();
     let p = &st.youzi;
-    if let Some(key) = choice.strip_prefix("local:") {
-        let running = p.runtime.local_status().active.is_some_and(|m| m.key == key);
-        if !running && p.runs.using("local") {
-            return Err(LOCAL_BUSY.into());
+    if let Some(id) = profiles::id_of(choice) {
+        let prof = p.with_db(|c| profiles::get(c, id))?.ok_or("这个预设已经被删除了")?;
+        if let Some(key) = prof.local_key() {
+            activate_local(app, key)?;
         }
-        p.set_selection(&Selection::Local)?;
-        let _ = p.with_db(|c| Ok(assist::remember_local(c, key)));
-        if !running {
-            let key = key.to_string();
-            spawn_op(app, move |app| async move { app.state::<AppState>().youzi.runtime.activate(&key).await });
-        }
-    } else if let Some(id) = choice.strip_prefix("cloud:") {
-        p.with_db(|c| cloud::model(c, id))?.ok_or("这个云端模型已经被删除了")?;
-        p.set_selection(&Selection::Cloud(id.into()))?;
+        p.set_selection(&prof.code())?;
+    } else if let Some(key) = choice.strip_prefix("local:") {
+        activate_local(app, key)?;
     } else {
-        return Err(format!("不认识的模型：{choice}"));
+        return Err(format!("不认识的预设：{choice}"));
     }
     p.changed();
+    Ok(())
+}
+
+/// Starts (or switches to) local model `key`, unless it's running.
+fn activate_local(app: &AppHandle, key: &str) -> Result<(), String> {
+    let p = &app.state::<AppState>().youzi;
+    let running = p.runtime.local_status().active.is_some_and(|m| m.key == key);
+    if !running && p.runs.using("local") {
+        return Err(LOCAL_BUSY.into());
+    }
+    let _ = p.with_db(|c| Ok(assist::remember_local(c, key)));
+    if !running {
+        let key = key.to_string();
+        spawn_op(app, move |app| async move { app.state::<AppState>().youzi.runtime.activate(&key).await });
+    }
     Ok(())
 }
 
@@ -569,11 +603,42 @@ pub fn youzi_cloud_model_delete(state: State<AppState>, id: String) -> Result<()
     if p.runs.using(&format!("cloud:{id}")) {
         return Err("这个模型正在写回复，等它写完再删除。".into());
     }
-    p.with_db(|c| cloud::delete_model(c, &id))?;
-    if p.selection() == Selection::Cloud(id) {
-        p.set_selection(&Selection::Local)?;
-    }
+    p.with_db(|c| {
+        let users = profiles::using(c, &id)?;
+        if !users.is_empty() {
+            return Err(format!("先删掉或改掉用它的预设：{}。", users.join("、")));
+        }
+        cloud::delete_model(c, &id)
+    })?;
     p.changed();
+    Ok(())
+}
+
+/// Saves a 模型预设 (added when its id is ""), fitted to its model.
+#[tauri::command]
+pub fn youzi_profile_save(state: State<AppState>, profile: Profile) -> Result<Profile, String> {
+    let p = &state.youzi;
+    let fits = match (profile.cloud_id(), profile.local_key()) {
+        (Some(id), _) => p.with_db(|c| cloud::model(c, id))?.map(|m| profiles::Fits::cloud(&m)),
+        (_, Some(key)) => p.runtime.local_status().models.into_iter().find(|m| m.key == key).map(|m| profiles::Fits::local(m.thinking, m.context)),
+        _ => None,
+    };
+    let saved = p.with_db(|c| profiles::save(c, profile, fits.as_ref()))?;
+    p.changed();
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn youzi_profile_delete(state: State<AppState>, id: String) -> Result<(), String> {
+    state.youzi.with_db(|c| profiles::delete(c, &id))?;
+    state.youzi.changed();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn youzi_profiles_reorder(state: State<AppState>, ids: Vec<String>) -> Result<(), String> {
+    state.youzi.with_db(|c| profiles::reorder(c, &ids))?;
+    state.youzi.changed();
     Ok(())
 }
 
@@ -598,36 +663,43 @@ mod tests {
     }
 
     #[test]
-    fn selection_codes() {
-        assert_eq!(Selection::parse("cloud:deepseek-flash"), Selection::Cloud("deepseek-flash".into()));
-        assert_eq!(Selection::parse("local"), Selection::Local);
-        assert_eq!(Selection::parse("cloud:"), Selection::Local);
-        assert_eq!(Selection::Cloud("x".into()).code(), "cloud:x");
-    }
-
-    #[test]
-    fn targets_follow_selection_and_readiness() {
+    fn routes_follow_the_profile() {
         let dir = crate::db::tests::temp_dir("youzi-state");
         let p = Youzi::init(&DataPaths::new(dir.to_path_buf()), &dir, Mode::Mock);
+        // 柚子现在选的: Flash Max until chosen otherwise
+        assert_eq!(p.selection().unwrap().id, profiles::FIRST);
+        assert!(p.target().err().unwrap().contains("还没有保存 DeepSeek 的 API Key"));
+        let measured = p.measure_route().unwrap(); // measuring never needs the key
+        assert_eq!((measured.model.as_str(), measured.name.as_str(), measured.level.effort().as_deref()), ("cloud:deepseek-flash", "Flash Max", Some("max")));
+        p.keys.save(Service::DeepSeek.code(), "sk-test").unwrap();
+        let r = p.target().unwrap();
+        let Target::Mock { thinking: true, bill: Some(m) } = &r.target else { panic!("a mock route billed as its model") };
+        assert_eq!((m.profile.as_str(), m.api_model.as_str()), ("Flash Max", "deepseek-flash"));
+        // another profile's limits; a code that isn't a profile's (or a deleted one) → 柚子现在选的
+        p.keys.save(Service::Meta.code(), "LLM_test").unwrap();
+        let ember = p.route_for(Some("profile:ember"), true).unwrap();
+        let Target::Mock { bill: Some(m), .. } = &ember.target else { panic!() };
+        assert_eq!((m.context_window, ember.level.thinking(), ember.name.as_str()), (180_000, true, "Ember"));
+        for code in [None, Some("cloud:deepseek-flash"), Some("profile:gone")] {
+            assert_eq!(p.route_for(code, false).unwrap().name, "Flash Max");
+        }
+        // a local profile uses the model running now
+        let local = p.with_db(|c| profiles::save(c, Profile { id: String::new(), name: "本地".into(), model: "local:ministral14b".into(), thinking: true, effort: None, max_input: None, max_output: None, note: String::new() }, Some(&profiles::Fits::local(false, 32_768)))).unwrap();
+        assert!(!local.thinking);
+        p.set_selection(&local.code()).unwrap();
         assert_eq!(p.target().err().as_deref(), Some("本地模型还没有运行。"));
         tauri::async_runtime::block_on(p.runtime.activate("ministral14b"));
         let r = p.target().unwrap();
-        assert!(matches!(r.target, Target::Mock { thinking: false }));
-        assert_eq!((r.model.as_str(), r.name.as_str(), r.window), ("local:ministral14b", "Ministral 3 14B", context::MOCK_WINDOW));
-
-        p.set_selection(&Selection::Cloud("deepseek-flash".into())).unwrap();
-        assert!(p.target().err().unwrap().contains("尚未保存"));
-        assert_eq!(p.measure_route().unwrap().model, "cloud:deepseek-flash"); // measuring never needs the key
-        p.keys.save(Service::DeepSeek.code(), "sk-test").unwrap();
-        let r = p.target().unwrap();
-        assert_eq!((r.model.as_str(), r.name.as_str()), ("cloud:deepseek-flash", "DeepSeek Flash"));
+        assert!(matches!(r.target, Target::Mock { thinking: false, bill: None }));
+        assert_eq!((r.model.as_str(), r.name.as_str()), ("local:ministral14b", "本地"));
 
         let s = p.status();
-        assert_eq!((s.mode, s.selection.as_str(), s.cloud.len(), s.generating), (Mode::Mock, "cloud:deepseek-flash", 2, false));
+        assert_eq!((s.mode, s.selection.as_str(), s.cloud.len(), s.profiles.len(), s.generating), (Mode::Mock, local.code().as_str(), 5, 7, false));
         assert!(s.keys.iter().any(|k| k.service == Service::DeepSeek && k.saved));
-        // a deleted cloud model falls back to local in the status
-        p.with_db(|c| cloud::delete_model(c, "deepseek-flash")).unwrap();
-        assert_eq!(p.status().selection, "local");
+        assert_eq!(s.keys.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["Anthropic", "OpenAI", "Gemini", "Meta", "Aliyun", "DeepSeek"]);
+        // a deleted profile falls back to the first
+        p.with_db(|c| profiles::delete(c, &local.id)).unwrap();
+        assert_eq!(p.status().selection, "profile:flash-max");
     }
 
     #[test]

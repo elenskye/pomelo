@@ -14,17 +14,15 @@
 //!   is started (the schedule's, else the last used) and stopped after if this run started it and
 //!   nothing else is writing; another local model running → that one is used and the result says so
 //!   at the top. Can't get a model → the conversation holds a failed reply saying why.
-//! - 思考 (`thinking`, default on; `effort`: its 思考强度, None = the model's default): the run asks its model
-//!   to think (or not); its model must be able to (`check_model`: a cloud model's 思考能力, a local one's catalog
-//!   entry; None = the selection, taken as it is at run time). The conversation it writes keeps both.
+//! - Its model is a 模型预设 (`model`: `profile:<id>`; None or a deleted one = 柚子现在选的, taken at run time),
+//!   which also says whether and how hard it thinks (v1.2.5; the columns `thinking`, `effort` are no longer read).
 //! - 立即运行 runs it now without touching its times. One schedule runs at a time.
 //! - Edits are undoable (`with_youzi_undo`); the bookkeeping (`schedule_state`, sessions.unseen) is
 //!   not, and undoable edits never touch it.
 
 use super::chat::{self, Extras, NewSession, Outcome};
 use super::store::NOW;
-use super::cloud::Think;
-use super::{assist, Youzi, Route, Selection};
+use super::{assist, profiles, Youzi, Route};
 use crate::modules::common::{self, err, require, Tx};
 use crate::AppState;
 use rusqlite::{params, Connection};
@@ -116,8 +114,6 @@ pub struct Schedule {
     #[serde(flatten)]
     pub rule: Rule,
     pub model: Option<String>,
-    pub thinking: bool,
-    pub effort: Option<String>,
     pub enabled: bool,
     pub builtin: Option<String>,
     /// 年度总结: a run keeps its conversation under 定时 (off: it goes once the letter is written, `drop_chat`).
@@ -146,10 +142,6 @@ pub struct ScheduleInput {
     pub at: String,
     #[serde(default)]
     pub model: Option<String>,
-    #[serde(default = "common::yes")]
-    pub thinking: bool,
-    #[serde(default)]
-    pub effort: Option<String>,
     /// 年度总结 only (the others write into their conversation, so it always stays).
     #[serde(default)]
     pub keep_chat: bool,
@@ -178,17 +170,16 @@ fn checked(i: &ScheduleInput) -> Result<ScheduleInput, String> {
         }
     };
     let model = i.model.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(String::from);
-    if model.as_deref().is_some_and(|m| !(m.starts_with("local:") || m.starts_with("cloud:"))) {
-        return Err("不认识这个模型".into());
+    if model.as_deref().is_some_and(|m| profiles::id_of(m).is_none()) {
+        return Err("不认识这个预设".into());
     }
-    let effort = i.effort.as_deref().map(str::trim).filter(|e| i.thinking && !e.is_empty()).map(String::from);
-    Ok(ScheduleInput { name, prompt, every: i.every.clone(), day, month, at, model, thinking: i.thinking, effort, keep_chat: i.keep_chat })
+    Ok(ScheduleInput { name, prompt, every: i.every.clone(), day, month, at, model, keep_chat: i.keep_chat })
 }
 
 const COLS: &str = "s.id, s.name, s.prompt, s.every, s.day, s.at, s.model, s.enabled, s.builtin, \
     (SELECT max(x.id) FROM sessions x WHERE x.schedule_id = s.id), \
     (SELECT x.created_at FROM sessions x WHERE x.schedule_id = s.id ORDER BY x.id DESC LIMIT 1), \
-    st.last_slot, strftime('%Y-%m-%d %H:%M', s.since, 'localtime'), s.month, s.thinking, s.effort, s.keep_chat";
+    st.last_slot, strftime('%Y-%m-%d %H:%M', s.since, 'localtime'), s.month, s.keep_chat";
 
 struct Row {
     s: Schedule,
@@ -208,12 +199,10 @@ fn rows(conn: &Connection, filter: &str, args: &[&dyn rusqlite::ToSql]) -> Resul
                     prompt: r.get(2)?,
                     rule: Rule { every: r.get(3)?, day: r.get(4)?, month: r.get(13)?, at: r.get(5)? },
                     model: r.get(6)?,
-                    thinking: r.get(14)?,
-                    effort: r.get(15)?,
                     enabled: r.get(7)?,
                     flow: (r.get::<_, Option<String>>(8)?.as_deref() == Some(super::yearly::BUILTIN)).then_some(super::yearly::FLOW),
                     builtin: r.get(8)?,
-                    keep_chat: r.get(16)?,
+                    keep_chat: r.get(14)?,
                     next: None,
                     last_session: r.get(9)?,
                     last_at: r.get(10)?,
@@ -249,8 +238,8 @@ pub fn get(conn: &Connection, id: i64) -> Result<Schedule, String> {
 pub fn create(conn: &Connection, input: &ScheduleInput) -> Result<i64, String> {
     let i = checked(input)?;
     conn.execute(
-        "INSERT INTO schedules (name, prompt, every, day, month, at, model, thinking, effort, keep_chat, sort_order) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, (SELECT coalesce(max(sort_order), -1) + 1 FROM schedules))",
-        params![i.name, i.prompt, i.every, i.day, i.month, i.at, i.model, i.thinking, i.effort, i.keep_chat],
+        "INSERT INTO schedules (name, prompt, every, day, month, at, model, keep_chat, sort_order) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, (SELECT coalesce(max(sort_order), -1) + 1 FROM schedules))",
+        params![i.name, i.prompt, i.every, i.day, i.month, i.at, i.model, i.keep_chat],
     )
     .map_err(err)?;
     Ok(conn.last_insert_rowid())
@@ -263,8 +252,8 @@ pub fn update(conn: &Connection, id: i64, input: &ScheduleInput) -> Result<(), S
     let rule = Rule { every: i.every.clone(), day: i.day, month: i.month, at: i.at.clone() };
     let since = if rule != old.rule { NOW } else { "since" };
     conn.execute(
-        &format!("UPDATE schedules SET name = ?1, prompt = ?2, every = ?3, day = ?4, month = ?5, at = ?6, model = ?7, thinking = ?9, effort = ?10, keep_chat = ?11, since = {since}, updated_at = {NOW} WHERE id = ?8"),
-        params![i.name, i.prompt, i.every, i.day, i.month, i.at, i.model, id, i.thinking, i.effort, i.keep_chat],
+        &format!("UPDATE schedules SET name = ?1, prompt = ?2, every = ?3, day = ?4, month = ?5, at = ?6, model = ?7, keep_chat = ?9, since = {since}, updated_at = {NOW} WHERE id = ?8"),
+        params![i.name, i.prompt, i.every, i.day, i.month, i.at, i.model, id, i.keep_chat],
     )
     .map_err(err)?;
     Ok(())
@@ -329,7 +318,7 @@ pub fn drop_chat(conn: &Connection, s: &Schedule, session: i64, outcome: &Option
 /// Saves the question and an empty reply in a new conversation under 定时.
 pub fn begin(conn: &Connection, s: &Schedule, now: &str, model: &str, model_name: &str) -> Result<chat::Begun, String> {
     let tx = Tx::begin(conn)?;
-    let b = chat::begin_run_in(&tx, None, &NewSession { thinking_off: !s.thinking, effort: s.effort.clone(), ..Default::default() }, &s.prompt, model, model_name, &Extras::default())?;
+    let b = chat::begin_run_in(&tx, None, &NewSession::default(), &s.prompt, model, model_name, &Extras::default())?;
     tx.execute(
         "UPDATE sessions SET scheduled = 1, schedule_id = ?1, unseen = 1, title = ?2, title_source = 'user' WHERE id = ?3",
         params![s.id, title(&s.name, now), b.session_id],
@@ -407,36 +396,22 @@ impl Drop for Claim {
     }
 }
 
-/// What a run of `s` sends to: its model (None = the selection). A local one gets started if none
-/// is running (returns its key, to stop after); another running local model is used instead, said
-/// in the notice.
+/// What a run sends to: its profile (`model`: a profile's code; None or a deleted one = 柚子现在选的). A local profile's
+/// model gets started if none is running (returns its key, to stop after); another running local model is used
+/// instead, said in the notice.
 pub(crate) async fn route(p: &Youzi, model: Option<&str>) -> Result<(Route, String, Option<String>), String> {
-    let choice = match model {
-        Some(m) => Selection::parse(m),
-        None => p.selection(),
+    let prof = p.profile(model)?;
+    let Some(want) = prof.local_key().map(String::from) else { return Ok((p.route_of(&prof, true)?, String::new(), None)) };
+    let started = assist::ready_local(p, Some(&want)).await?;
+    let route = p.route_of(&prof, true)?;
+    let used = route.model.strip_prefix("local:").unwrap_or_default();
+    let notice = if want != used {
+        let name = |k: &str| p.runtime.local_status().models.into_iter().find(|m| m.key == k).map_or(k.to_string(), |m| m.name);
+        format!("（「{}」用的是 {}，到点时正在运行的是 {}，用了它。）", prof.name, name(&want), name(used))
+    } else {
+        String::new()
     };
-    match &choice {
-        Selection::Cloud(id) => {
-            if p.with_db(|c| super::cloud::model(c, id))?.is_none() {
-                return Err(if model.is_some() { "这个任务选的云端模型已经被删除了，请在「定时」里换一个。".into() } else { "选的云端模型已经被删除了。".into() });
-            }
-            Ok((p.route_with(&choice, true)?, String::new(), None))
-        }
-        Selection::Local => {
-            let want = model.and_then(|m| m.strip_prefix("local:"));
-            let started = assist::ready_local(p, want).await?;
-            let route = p.route_with(&Selection::Local, true)?;
-            let used = route.model.strip_prefix("local:").unwrap_or_default();
-            let notice = match want {
-                Some(w) if w != used => {
-                    let name = p.runtime.local_status().models.into_iter().find(|m| m.key == w).map_or(w.to_string(), |m| m.name);
-                    format!("（这个任务选的是 {name}，到点时正在运行的是 {}，用了它。）", route.name)
-                }
-                _ => String::new(),
-            };
-            Ok((route, notice, started))
-        }
-    }
+    Ok((route, notice, started))
 }
 
 /// Starts the note (the mock model answers by it).
@@ -484,7 +459,7 @@ async fn run(app: &AppHandle, id: i64, slot: Option<String>) -> Result<(), Strin
             (session, ended)
         }
         Err(e) => {
-            let code = s.model.clone().unwrap_or_else(|| p.selection().code());
+            let code = p.profile(s.model.as_deref()).map(|x| x.code()).unwrap_or_default();
             (p.with_db(|c| failed(c, &s, &at, &code, &model_name(p, &code), &e))?, Some(Err(e)))
         }
     };
@@ -500,6 +475,7 @@ async fn run(app: &AppHandle, id: i64, slot: Option<String>) -> Result<(), Strin
 
 pub(crate) fn model_name(p: &Youzi, code: &str) -> String {
     match code.split_once(':') {
+        Some(("profile", id)) => p.with_db(|c| profiles::get(c, id)).ok().flatten().map_or(id.to_string(), |x| x.name),
         Some(("cloud", id)) => p.with_db(|c| super::cloud::model(c, id)).ok().flatten().map_or(id.to_string(), |m| m.name),
         Some((_, key)) => p.runtime.local_status().models.into_iter().find(|m| m.key == key).map_or(key.to_string(), |m| m.name),
         None => "本地模型".into(),
@@ -529,28 +505,15 @@ pub async fn check(app: AppHandle) {
 
 // ---------- commands ----------
 
-/// `model` exists and can do what `thinking` asks (None = the selection: taken as it is at run time).
-pub(crate) fn check_model(p: &Youzi, model: &Option<String>, thinking: bool) -> Result<(), String> {
-    let think = match model.as_deref().and_then(|m| m.split_once(':')) {
-        Some(("cloud", id)) => p.with_db(|c| super::cloud::model(c, id))?.ok_or("这个云端模型已经被删除了")?.thinking,
-        Some(("local", key)) => {
-            let models = p.runtime.local_status().models;
-            if models.is_empty() {
-                return Ok(());
-            }
-            Think::local(models.iter().find(|m| m.key == key).ok_or("模型清单里没有这个本地模型")?.thinking)
-        }
-        _ => return Ok(()),
-    };
-    think_fits(think, thinking)
-}
-
-/// 思考 on needs a model that can think; off, one that can do without.
-pub fn think_fits(think: Think, thinking: bool) -> Result<(), String> {
-    match think.allows(thinking) {
-        true => Ok(()),
-        false if thinking => Err("这个模型不能思考，换一个能思考的模型，或者关掉「思考」".into()),
-        false => Err("这个模型只能思考，换一个能不思考的模型，或者打开「思考」".into()),
+/// `model` names a profile that's there (None = 柚子现在选的: taken as it is at run time).
+pub(crate) fn check_model(p: &Youzi, model: &Option<String>) -> Result<(), String> {
+    match model.as_deref() {
+        None => Ok(()),
+        Some(m) => match profiles::id_of(m) {
+            Some(id) if p.with_db(|c| profiles::get(c, id))?.is_some() => Ok(()),
+            Some(_) => Err("这个预设已经被删除了，换一个".into()),
+            None => Err("不认识这个预设".into()),
+        },
     }
 }
 
@@ -562,7 +525,7 @@ pub fn youzi_schedules(state: State<AppState>) -> Result<Vec<Schedule>, String> 
 /// `id` None = a new one. Returns its id.
 #[tauri::command]
 pub fn youzi_schedule_save(state: State<AppState>, id: Option<i64>, input: ScheduleInput) -> Result<i64, String> {
-    check_model(&state.youzi, &input.model, input.thinking)?;
+    check_model(&state.youzi, &input.model)?;
     match id {
         Some(id) => state.with_youzi_undo("修改定时任务", |c| update(c, id, &input).map(|_| id)),
         None => state.with_youzi_undo("新建定时任务", |c| create(c, &input)),
@@ -641,7 +604,7 @@ mod tests {
         Rule { every: every.into(), day, month: None, at: at.into() }
     }
     fn input(name: &str, every: &str, day: Option<i64>, at: &str) -> ScheduleInput {
-        ScheduleInput { name: name.into(), prompt: "回顾一下".into(), every: every.into(), day, month: None, at: at.into(), model: None, thinking: true, effort: None, keep_chat: false }
+        ScheduleInput { name: name.into(), prompt: "回顾一下".into(), every: every.into(), day, month: None, at: at.into(), model: None, keep_chat: false }
     }
 
     #[test]
@@ -730,32 +693,16 @@ mod tests {
     }
 
     #[test]
-    fn thinking_needs_a_model_that_can_and_goes_with_the_conversation() {
-        assert!(think_fits(Think::Switch, true).is_ok() && think_fits(Think::Switch, false).is_ok());
-        assert!(think_fits(Think::Always, true).is_ok() && think_fits(Think::Never, false).is_ok());
-        assert_eq!(think_fits(Think::Never, true).unwrap_err(), "这个模型不能思考，换一个能思考的模型，或者关掉「思考」");
-        assert!(think_fits(Think::Always, false).unwrap_err().contains("只能思考"));
+    fn the_model_is_a_profile() {
         let c = memory_db();
-        // ready-made ones think
-        assert!(list(&c, "2026-10-14 10:00").unwrap().iter().all(|s| s.thinking));
-        let id = create(&c, &ScheduleInput { thinking: false, ..input("早报", "day", None, "08:00") }).unwrap();
-        assert!(!get(&c, id).unwrap().thinking);
-        update(&c, id, &input("早报", "day", None, "08:00")).unwrap();
-        assert!(get(&c, id).unwrap().thinking);
-        // its 思考强度 goes with the conversation; none without thinking
-        update(&c, id, &ScheduleInput { effort: Some(" high ".into()), ..input("早报", "day", None, "08:00") }).unwrap();
-        assert_eq!(get(&c, id).unwrap().effort.as_deref(), Some("high"));
-        let b = begin(&c, &get(&c, id).unwrap(), "2026-10-14 10:00", "local:x", "X").unwrap();
-        assert_eq!(b.request.effort.as_deref(), Some("high"));
-        update(&c, id, &ScheduleInput { thinking: false, effort: Some("high".into()), ..input("早报", "day", None, "08:00") }).unwrap();
-        assert_eq!(get(&c, id).unwrap().effort, None);
-        let b = begin(&c, &get(&c, id).unwrap(), "2026-10-14 08:00", "local:x", "X").unwrap();
-        assert!(!b.request.thinking);
-        assert!(!library::library(&c).unwrap().recent[0].thinking);
-        // a file from before 思考 (format 12) reads as on
-        let old: ScheduleInput = serde_json::from_str(r#"{"name":"a","prompt":"b","every":"day","at":"09:00"}"#).unwrap();
-        assert!(old.thinking);
-        assert!(!old.keep_chat);
+        let id = create(&c, &ScheduleInput { model: Some(" profile:terra ".into()), ..input("早报", "day", None, "08:00") }).unwrap();
+        assert_eq!(get(&c, id).unwrap().model.as_deref(), Some("profile:terra"));
+        assert_eq!(create(&c, &ScheduleInput { model: Some("cloud:deepseek-flash".into()), ..input("晚报", "day", None, "20:00") }).unwrap_err(), "不认识这个预设");
+        // a file from before 思考 (format 12) still reads; its 思考 is the profile's now
+        let old: ScheduleInput = serde_json::from_str(r#"{"name":"a","prompt":"b","every":"day","at":"09:00","thinking":false,"effort":"high"}"#).unwrap();
+        assert!(old.model.is_none() && !old.keep_chat);
+        let b = begin(&c, &get(&c, id).unwrap(), "2026-10-14 10:00", "cloud:gpt-6.1-terra", "Terra").unwrap();
+        assert_eq!(b.session_id, library::library(&c).unwrap().recent[0].id);
     }
 
     #[test]

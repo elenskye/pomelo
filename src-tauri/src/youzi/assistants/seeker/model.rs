@@ -405,11 +405,9 @@ pub fn mock_answer(kind: &str, draft: &Draft, points: &[String]) -> String {
 #[allow(clippy::too_many_arguments)]
 async fn ask(app: &tauri::AppHandle, state: &AppState, view: &Workspace, kind: &str, record_id: Option<&str>, points: &[String], request: &str, lang: &str) -> Result<(Option<String>, Suggestion), String> {
     let settings = view.catalog.settings.clone();
-    let choice = settings.of(kind);
-    let level = choice.level();
-    let model = choice.model.as_deref().ok_or("请先在 Seeker 的设置里给这项工作选模型")?;
-    if !model.starts_with("local:") && !model.starts_with("cloud:") { return Err("请重新选择模型".into()); }
-    if model.starts_with("cloud:") && !settings.cloud_allowed { return Err("Seeker 资料尚未允许发给云端，请在 Seeker 设置里打开，或选本地模型".into()); }
+    let prof = state.youzi.profile(settings.of(kind).model.as_deref())?;
+    let cloud = prof.cloud_id().is_some();
+    if cloud && !settings.cloud_allowed { return Err("Seeker 资料尚未允许发给云端，请在 Seeker 设置里打开，或选本地模型的预设".into()); }
     let draft = view.draft(lang);
     let job = draft.and_then(|d| d.job.clone());
     let query: String = draft.map_or("", |d| d.jd.trim()).chars().take(600).collect();
@@ -417,7 +415,7 @@ async fn ask(app: &tauri::AppHandle, state: &AppState, view: &Workspace, kind: &
     let mut employer = String::new();
     let mut found = String::new();
     if matches!(kind, "select" | "review" | "summary") {
-        let lookup = super::company::lookup(app, job.as_ref(), &query, model.starts_with("cloud:")).await;
+        let lookup = super::company::lookup(app, job.as_ref(), &query, cloud).await;
         if !lookup.passages.is_empty() {
             let company = lookup.company.clone().unwrap_or_default();
             employer = format!("\n公司资料（{company}，来自招聘资料，是招聘方的情况，不是用户的经历；只用来判断岗位看重什么）：\n{}", lookup.passages.iter().enumerate().map(|(i, p)| format!("[{}] {}\n{}", i + 1, p.label, p.content)).collect::<Vec<_>>().join("\n\n"));
@@ -427,7 +425,8 @@ async fn ask(app: &tauri::AppHandle, state: &AppState, view: &Workspace, kind: &
         }
     }
     let (system, user, mut result) = prompt(view, kind, record_id, points, request, lang, &employer)?;
-    let (route, note, _) = schedule::route(&state.youzi, Some(model)).await?;
+    let (route, note, _) = schedule::route(&state.youzi, Some(&prof.code())).await?;
+    let level = route.level.clone();
     result.model = route.name.clone();
     result.note = [note, found].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
     let output = route.with_thinking(4096, level.thinking());

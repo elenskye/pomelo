@@ -171,6 +171,8 @@ const PLACES: ModuleDef[] = [
       { value: "general", label: "通用" },
       { value: "data", label: "数据" },
       { value: "youzi", label: "柚子" },
+      { value: "api", label: "API 接口" },
+      { value: "profiles", label: "模型预设" },
       { value: "modules", label: "模块" },
       { value: "health", label: "体检" },
     ],

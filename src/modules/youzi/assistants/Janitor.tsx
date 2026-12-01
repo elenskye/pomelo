@@ -17,13 +17,11 @@ import { useSubNav, useSubPage } from "@/app/subpage";
 import { Section } from "@/settings/layout";
 import { StackBar, Sunburst, type SunNode } from "@/shared/charts";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
-import { Dropdown } from "@/shared/Dropdown";
 import { Button, EmptyState, IconButton, Switch, TextInput } from "@/shared/ui";
 import { youziApi, useYouziStatus, useTemplates, type ChatMessage } from "../api";
 import { Composer, type ComposerHandle } from "../Composer";
 import { openFile } from "../Files";
-import { useModels } from "../Schedules";
-import { LevelPicker, fromLevel, levelOf } from "../Thinking";
+import { ProfilePicker } from "../ModelMenu";
 import { Transcript, type TranscriptHandle } from "../Transcript";
 import { PrepNotices, activeIn, messagesKey, useLiveReply, usePrepare } from "../useChat";
 import { JanitorCards } from "./JanitorCards";
@@ -245,7 +243,7 @@ function AgentTab() {
   return <AgentChat key={agent.data.session} session={agent.data.session} choice={agent.data.choice} />;
 }
 
-function AgentChat(props: { session: number; choice: { model: string | null; thinking: boolean; effort?: string | null } }) {
+function AgentChat(props: { session: number; choice: { model: string | null } }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [confirm, confirmDialog] = useConfirm();
@@ -262,8 +260,7 @@ function AgentChat(props: { session: number; choice: { model: string | null; thi
   const prep = usePrepare({ current, draftProject: null, draftOff: true, projectId: null, knowledge: null, knowledgeOn: false });
   const busy = writing || prep.preparing != null;
   const draftKey = `janitor-agent:${current}`;
-  const { models, keep } = useModels(props.choice.model, props.choice.thinking);
-  const setChoice = (c: { model: string | null; thinking: boolean; effort?: string | null }) => janitorApi.agentSet(c).then((v) => qc.setQueryData(AGENT_KEY, v), (e) => toast(errorText(e), "error"));
+  const setChoice = (c: { model: string | null }) => janitorApi.agentSet(c).then((v) => qc.setQueryData(AGENT_KEY, v), (e) => toast(errorText(e), "error"));
   const send = async (text: string) => {
     prep.clearFail();
     const got = await prep.prepareFor(text, [], false);
@@ -290,8 +287,7 @@ function AgentChat(props: { session: number; choice: { model: string | null; thi
     <div className="flex min-h-0 flex-1 flex-col">
       {confirmDialog}
       <div className="flex flex-wrap items-center gap-2 pb-2">
-        <div className="w-64"><Dropdown<string | null> block ariaLabel="Agent · 模型" value={props.choice.model} options={models} onChange={(m) => void setChoice({ ...props.choice, model: m })} /></div>
-        <LevelPicker label="Agent · 思考" model={props.choice.model} value={levelOf(props.choice.thinking, props.choice.effort ?? null)} onChange={(l) => { const v = fromLevel(l); void setChoice({ model: keep(props.choice.model, v.thinking), ...v }); }} />
+        <div className="w-64"><ProfilePicker block label="Agent · 模型" follow="柚子现在选的" value={props.choice.model} onChange={(model) => void setChoice({ model })} /></div>
         <Button className="ml-auto" disabled={busy} onClick={() => void fresh()}><Plus size={14} /> 新对话</Button>
       </div>
       <Transcript ref={transcript} sessionKey={`janitor-agent-${current}`} messages={shownWith(messages.data ?? [])} busy={busy} empty={<p className="text-base">想清哪里、拿不准哪个能删，问我。</p>} onEdit={(m, text) => void versionRun(m, text)} onRegenerate={(m) => void versionRun(m, null)} onSwitch={switchVersion} onOpenFile={(id) => openFile(id, toast)} onStop={stop}

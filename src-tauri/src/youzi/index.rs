@@ -603,9 +603,9 @@ fn project_of(conn: &Connection, session: Option<i64>, project: Option<i64>) -> 
     }
 }
 
-/// The 知识库 a question searches (a draft: `knowledge`), under the selected model's rules.
+/// The 知识库 a question searches (a draft: `knowledge`), under the rules of 柚子现在选的.
 fn kb_scope(st: &AppState, session: Option<i64>, project: Option<i64>, knowledge: Option<&super::knowledge::Draft>) -> Result<Option<super::knowledge::Scope>, String> {
-    let cloud = matches!(st.youzi.selection(), super::Selection::Cloud(_));
+    let cloud = st.youzi.selection().is_some_and(|p| p.cloud_id().is_some());
     st.youzi.with_db(|c| super::knowledge::scope(c, session, project, knowledge, cloud))
 }
 

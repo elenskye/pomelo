@@ -510,7 +510,7 @@ pub async fn arrange(target: &Target, thinking: bool, made: &[MadeYear], letter:
             super::provider::Options { max_tokens: Some(room), thinking: Some(think), effort: (attempt > 0).then(|| "low".to_string()), room_fixed: true, ..Default::default() },
             |e| match e {
                 super::provider::Event::Content(t) => out.push_str(&t),
-                super::provider::Event::Usage { prompt, completion } => usage = Some((prompt, completion)),
+                super::provider::Event::Usage { prompt, completion, .. } => usage = Some((prompt, completion)),
                 _ => {}
             },
         );

@@ -15,7 +15,7 @@ import type { Hit } from "@/shared/open";
 import { useOverview } from "./api";
 import { BriefCard } from "./BriefCard";
 import { Desk, DeskNote } from "./Desk";
-import { AssetsNote, DaysNote, DrawingNote, JobsNote, LinksNote, MonthNote, MonthsNote, ReadingNote, RecentNote, StickyNote, ThenNote, TodoNote, YearNote } from "./notes";
+import { AssetsNote, DaysNote, DrawingNote, JobsNote, LinksNote, MonthNote, MonthsNote, ReadingNote, RecentNote, StickyNote, ThenNote, TodoNote, YearNote, BillNote } from "./notes";
 import { YearCard } from "./YearCard";
 
 /** Local clock, re-read every minute and when the window comes back. */
@@ -92,7 +92,8 @@ const SPOT: Record<string, [number, number, number]> = {
   drawing: [1384, 360, 300],
   recent: [1704, 304, 330],
   then: [2054, 340, 230],
-  links: [2300, 330, 244],
+  links: [2300, 452, 244],
+  bill: [2312, 296, 220],
 };
 
 export default function HomePage() {
@@ -159,6 +160,7 @@ export default function HomePage() {
         {data && data.recent.length > 0 && note("recent", "最近记录", <RecentNote items={data.recent} when={(at) => when(at, today)} open={open.record} />)}
         {data && data.then.length > 0 && note("then", "那年今日", <ThenNote years={data.then} open={open.record} />)}
         {data?.bookmarks && data.bookmarks.length > 0 && note("links", "一网打尽", <LinksNote links={data.bookmarks} go={() => open.module("bookmarks")} />)}
+        {shown("youzi") && note("bill", "本月账单", <BillNote go={() => tabs.open("/settings/profiles")} />)}
       </Desk>
     </div>
   );

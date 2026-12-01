@@ -379,36 +379,12 @@ pub fn capture_undo(app: AppHandle, state: State<AppState>) -> Result<crate::und
 #[serde(rename_all = "camelCase")]
 pub struct Chat {
     pub id: i64,
-    pub thinking: bool,
-    pub effort: Option<String>,
 }
 
-/// The window's conversation, if there is one.
+/// The window's conversation, if there is one (it thinks as 柚子现在选的 模型预设 says).
 #[tauri::command]
 pub fn capture_chat(state: State<AppState>) -> Result<Option<Chat>, String> {
-    state.youzi.with_db(|c| {
-        let Some(id) = library::capture_chat(c)? else { return Ok(None) };
-        let (thinking, effort) = c.query_row("SELECT thinking, effort FROM sessions WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
-        Ok(Some(Chat { id, thinking, effort }))
-    })
-}
-
-/// Its 思考 switch (not undoable: it isn't in the list).
-#[tauri::command]
-pub fn capture_chat_thinking(state: State<AppState>, on: bool) -> Result<(), String> {
-    state.youzi.with_db(|c| match library::capture_chat(c)? {
-        Some(id) => library::set_thinking(c, id, on),
-        None => Ok(()),
-    })
-}
-
-/// Its 思考强度.
-#[tauri::command]
-pub fn capture_chat_effort(state: State<AppState>, effort: Option<String>) -> Result<(), String> {
-    state.youzi.with_db(|c| match library::capture_chat(c)? {
-        Some(id) => library::set_effort(c, id, effort.as_deref()),
-        None => Ok(()),
-    })
+    state.youzi.with_db(|c| Ok(library::capture_chat(c)?.map(|id| Chat { id })))
 }
 
 /// 新对话: the conversation goes.

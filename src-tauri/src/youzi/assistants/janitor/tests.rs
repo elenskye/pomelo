@@ -486,14 +486,13 @@ mod agent_tests {
     #[test]
     fn its_conversation_is_hidden_and_new_drops_the_old() {
         let c = crate::youzi::store::tests::memory_db();
-        let level = crate::youzi::cloud::Level::of(true, None);
-        let s = agent::open_chat(&c, &level).unwrap();
-        assert_eq!(agent::open_chat(&c, &level).unwrap(), s);
+        let s = agent::open_chat(&c).unwrap();
+        assert_eq!(agent::open_chat(&c).unwrap(), s);
         assert!(agent::is_chat(&c, s).unwrap());
         let listed: i64 = c.query_row(concat!("SELECT count(*) FROM sessions WHERE id NOT IN ", crate::youzi::library::unlisted!()), [], |r| r.get(0)).unwrap();
         assert_eq!(listed, 0, "not in 柚子's list, search, ⌘K or the 模块坞's count");
         c.execute("INSERT INTO messages (session_id, role, content, state) VALUES (?1, 'user', '旧的', 'complete')", [s]).unwrap();
-        let n = agent::new_chat(&c, &level).unwrap();
+        let n = agent::new_chat(&c).unwrap();
         assert_ne!(n, s, "a new id: the page switches on it");
         assert!(agent::is_chat(&c, n).unwrap());
         let (sessions, messages): (i64, i64) = c.query_row("SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM messages)", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();

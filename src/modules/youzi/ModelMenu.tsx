@@ -1,18 +1,25 @@
-// The model button (page header): cloud models (by provider) + local models in one menu; choosing a local model
-// switches to it (starting it if needed). Shares its state with the menu bar (Rust keeps both).
+// The model button (page header): 柚子现在选的, one of the 模型预设 (设置 → 模型预设); choosing a local one starts its model
+// if needed. Shares its state with the menu bar (Rust keeps both). `ProfilePicker` is the same choice where it's a setting
+// (定时, the helpers, each assistant): nowhere else picks a model or how it thinks.
 import { ChevronDown, Cloud } from "@/shared/icons";
 import { Dropdown, type DropdownAction, type DropdownOption } from "@/shared/Dropdown";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button } from "@/shared/ui";
-import { youziApi, selectedLabel, SERVICE_NAMES, useRefreshStatus, type Dot, type Issue, type IssueAction, type YouziStatus } from "./api";
+import { youziApi, selectedLabel, useRefreshStatus, useYouziStatus, type Dot, type Issue, type IssueAction, type YouziStatus } from "./api";
 
-/** Every model to choose from: the cloud ones by provider (in the order the list first names each), then the local ones. */
-export function modelOptions(s: YouziStatus | undefined): DropdownOption<string>[] {
-  const cloud = s?.cloud ?? [];
-  return [
-    ...[...new Set(cloud.map((m) => m.service))].flatMap((sv) => cloud.filter((m) => m.service === sv).map((m) => ({ value: `cloud:${m.id}`, label: m.name, group: SERVICE_NAMES[sv] }))),
-    ...(s?.local.models ?? []).map((m) => ({ value: `local:${m.key}`, label: m.name, group: "本地" })),
-  ];
+/** The profiles, in their order (`cloudOnly`: Importer, a backup). */
+export function profileOptions(s: YouziStatus | undefined, cloudOnly = false): DropdownOption<string>[] {
+  return (s?.profiles ?? []).filter((p) => !cloudOnly || p.model.startsWith("cloud:")).map((p) => ({ value: `profile:${p.id}`, label: p.name }));
+}
+
+/** A setting's 模型预设: `follow` names the empty choice (柚子现在选的, 跟默认…; none: one must be picked). A deleted one reads as such. */
+export function ProfilePicker(props: { label: string; value: string | null; onChange: (v: string | null) => void; follow?: string; cloudOnly?: boolean; block?: boolean; extra?: DropdownOption<string>[] }) {
+  const status = useYouziStatus().data;
+  const own = profileOptions(status, props.cloudOnly);
+  const options: DropdownOption<string>[] = [...(props.follow ? [{ value: "", label: props.follow }] : []), ...own, ...(props.extra ?? [])];
+  const value = props.value ?? "";
+  if (value && !options.some((o) => o.value === value)) options.push({ value, label: "（已经删除了）" });
+  return <Dropdown<string> block={props.block} ariaLabel={props.label} value={value} placeholder="选择预设" options={options} onChange={(v) => props.onChange(v || null)} />;
 }
 
 const DOT_COLOR: Record<Dot, string> = {
@@ -38,9 +45,7 @@ export function ModelMenu(props: { status: YouziStatus }) {
   const toast = useToast();
   const refresh = useRefreshStatus();
   const label = selectedLabel(s);
-  const value = s.selection === "local" ? (s.local.active ? `local:${s.local.active.key}` : "") : s.selection;
-  const options = modelOptions(s);
-  // replies being written keep their model: switching is fine, except the local model while it answers
+  // replies being written keep their profile: switching is fine, except the local model while it answers
   const localBusy = s.active.some((a) => a.model.startsWith("local:"));
   const actions: DropdownAction[] =
     s.local.active && !s.local.working && !localBusy
@@ -57,11 +62,10 @@ export function ModelMenu(props: { status: YouziStatus }) {
     return <span className="inline-flex items-center gap-1.5 rounded-control border bg-card py-1.5 pr-3 pl-3 text-sm text-muted-foreground">{trigger}</span>;
   return (
     <Dropdown
-      ariaLabel="选择模型"
+      ariaLabel="选择模型预设"
       align="end"
-      foldKey="models"
-      value={value}
-      options={options}
+      value={s.selection}
+      options={profileOptions(s)}
       actions={actions}
       onChange={(choice) => void youziApi.select(choice).then(refresh, (e) => toast(errorText(e), "error"))}
       renderTrigger={(_, open) => (

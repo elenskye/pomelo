@@ -11,15 +11,15 @@
 //!   固定支出 posted, 3 between statements), through no other channel (`CHANNELS`), merges; any other it asks me about.
 //! - Again (`youzi_importer_tidy`): rows I haven't saved (or the ticked ones), redone from their text under the
 //!   current 提示词清单, then checked again.
-//! - 提示词清单: my own points, sent as a Markdown list with all three, above the built-in rules. They, the model and
-//!   its 思考 (`Level`, off by default: it reads quickly, a level is my choice) are in youzi.db `assistant.importer`:
-//!   never undone, never exported, like the other 助手.
-//! - Models: 柚子's cloud models only (a local model can't see images), while 钱来钱往 · 收支 may go to the cloud and
+//! - 提示词清单: my own points, sent as a Markdown list with all three, above the built-in rules. They and the model (a
+//!   模型预设, which says how it thinks) are in youzi.db `assistant.importer`: never undone, never exported, like the
+//!   other 助手.
+//! - Models: cloud profiles only (a local model can't see images), while 钱来钱往 · 收支 may go to the cloud and
 //!   钱来钱往 isn't hidden; the mock model in dev and tests. Results wait for 入账 and go in by one ⌘Z step each.
 use super::super::provider::{self, Event, Image, Msg, Options, Target};
 use super::super::store::{pref_get, pref_set};
 use super::super::cloud::Level;
-use super::super::{assist, cloud, data, office, pdf, schedule};
+use super::super::{assist, data, office, pdf, schedule};
 use crate::modules::common::{self, err};
 use crate::modules::finance::import::{self, read_record, write_record, Batch, Draft, ImportRow, Parsed, SourceRow};
 use crate::modules::finance::{self, check_amount, check_day, Currency, Flow};
@@ -112,12 +112,9 @@ pub struct Point {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
-    /// "cloud:<id>", the one used last.
+    /// "profile:<id>", the one used last.
     #[serde(default)]
     pub model: Option<String>,
-    /// How it thinks: "off", "on" (the model's default) or one of the model's levels.
-    #[serde(default)]
-    pub level: Level,
     #[serde(default)]
     pub points: Vec<Point>,
 }
@@ -165,12 +162,12 @@ pub struct Model { pub target: Target, pub name: String, level: Level, max_token
 
 async fn route(state: &AppState, model: &str) -> Result<Model, String> {
     let p = &state.youzi;
-    let id = model.strip_prefix("cloud:").ok_or("先选一个云端模型")?;
-    if p.with_db(|c| cloud::model(c, id))?.is_none() { return Err("这个云端模型已经被删除了，换一个再试".into()); }
+    let prof = p.profile(Some(model))?;
+    if prof.cloud_id().is_none() { return Err("Importer 要用云端模型（本地模型看不了图片），换一个预设".into()); }
     if !p.with_db(|c| Ok(data::cloud_allowed(c, &[])))?.iter().any(|k| k == data::FIN_FLOW) { return Err("钱来钱往 · 收支设成了不发给云端（设置 → 柚子），用不了 Importer".into()); }
     if state.with_db(|c| Ok(data::hidden(c)))?.iter().any(|h| h == finance::KEY) { return Err("钱来钱往隐藏着，用不了 Importer".into()); }
-    let (route, ..) = schedule::route(p, Some(model)).await?;
-    let level = p.with_db(|c| Ok(load(c).level))?;
+    let (route, ..) = schedule::route(p, Some(&prof.code())).await?;
+    let level = route.level.clone();
     Ok(Model { max_tokens: route.with_thinking(OUTPUT, level.thinking()), name: route.name, target: route.target, level })
 }
 
@@ -187,7 +184,7 @@ async fn ask(m: Model, system: String, user: String, images: Vec<Image>) -> Resu
         Event::Content(s) => text.push_str(&s),
         Event::Finished(s) => finish = s,
         #[cfg(test)]
-        Event::Usage { prompt, completion } => { let mut u = USAGE.lock().unwrap(); u.0 += prompt; u.1 += completion; u.2 += 1; }
+        Event::Usage { prompt, completion, .. } => { let mut u = USAGE.lock().unwrap(); u.0 += prompt; u.1 += completion; u.2 += 1; }
         _ => {}
     })).await.map_err(|_| "模型超过 10 分钟没答完，已停止等待")??;
     if finish == "length" { return Err(TOO_LONG.into()); }

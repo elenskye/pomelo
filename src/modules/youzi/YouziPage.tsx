@@ -34,6 +34,8 @@ import {
   MEMORIES_KEY,
   STATUS_KEY,
   parseRemember,
+  onCloud,
+  onLocal,
   youziApi,
   useLibrary,
   useYouziStatus,
@@ -64,7 +66,6 @@ import { SchedulesDialog } from "./Schedules";
 import { MemoryButton, RememberDialog } from "./Memory";
 import { summary } from "./slots";
 import { IssueNotice, ModelMenu } from "./ModelMenu";
-import { ThinkingButton, useThinking } from "./Thinking";
 import { Transcript, type TranscriptHandle } from "./Transcript";
 import { PrepNotices, activeIn, messagesKey, useLiveReply, usePrepare } from "./useChat";
 
@@ -219,7 +220,6 @@ export default function YouziPage() {
   const draftKey = current == null ? `new:${draftProject ?? ""}` : `s${current}`;
   const ask = useAskedSkills(draftKey);
   const web = ask.skills.find((s) => s.key === WEB_SKILL);
-  const thinking = useThinking(current, draftKey);
   const knowledge = useKnowledge(current, draftKey, draftProject);
   const draftSetting = draftSettings[draftKey] ?? NO_SETTING;
 
@@ -248,7 +248,7 @@ export default function YouziPage() {
     });
   const removeAttachment = (id: number) => setAttach((m) => ({ ...m, [draftKey]: atts.filter((a) => a.id !== id) }));
   /** An image the local model can't see says so on its chip. */
-  const unseen = (f: FileInfo) => (f.format === "图片" && !status?.selection.startsWith("cloud:") ? "本地模型看不了图片" : null);
+  const unseen = (f: FileInfo) => (f.format === "图片" && !onCloud(status) ? "本地模型看不了图片" : null);
   // files dropped on the window become attachments of the open draft
   useEffect(() => {
     let alive = true;
@@ -363,7 +363,7 @@ export default function YouziPage() {
     const sent = await run(
       "send",
       text || EMPTY_QUESTION,
-      (on) => youziApi.send(current, current == null ? draftProject : null, current == null ? draftSetting : null, draftOff, thinking.forSend, thinking.effortForSend, text, extras, null, ask.asked, knowledge.forSend, on),
+      (on) => youziApi.send(current, current == null ? draftProject : null, current == null ? draftSetting : null, draftOff, null, null, text, extras, null, ask.asked, knowledge.forSend, on),
       shownFiles,
     );
     if (!sent) return false;
@@ -405,7 +405,7 @@ export default function YouziPage() {
     void run("version", text ?? "", (on) => (text != null ? youziApi.edit(m.id, text, got.passages, got.memories, on) : youziApi.regenerate(m.id, got.passages, got.memories, on)));
   };
   const pinnedTemplates = templates.filter((t) => t.pinned).slice(0, 4);
-  const issue = status && status.selection === "local" ? status.local.issue : null;
+  const issue = onLocal(status) ? status!.local.issue : null;
   const ListToggle = collapsed ? PanelLeftOpen : PanelLeftClose;
   const title = current == null ? null : (allSessions?.find((x) => x.id === current)?.title ?? null);
 
@@ -575,7 +575,6 @@ export default function YouziPage() {
                     }
                     tools={
                       <>
-                        <ThinkingButton on={thinking.on} effort={thinking.effort} onToggle={thinking.toggle} onEffort={thinking.setEffort} className={toolClass} />
                         {web?.enabled && (
                           <button
                             type="button"
@@ -599,7 +598,7 @@ export default function YouziPage() {
                               ? {
                                   selected: selFiles.map((f) => currentFile(f)?.name ?? "资料"),
                                   plan: plan.data ?? null,
-                                  cloud: !!status?.selection.startsWith("cloud:"),
+                                  cloud: onCloud(status),
                                   onManage: () => setFilesFor(projectId),
                                 }
                               : null
