@@ -4,6 +4,8 @@
 
 ## 现在（2026-11-30）
 
+- **规则更新（2026-12-01，在总仓库的会话里改的）**：`CLAUDE.md`「开工前」「引擎」加了「引擎的会话来改 Pomelo」和「统一钉最新版本」（总仓库 `docs/decisions/0017`）。代码没动；现在钉的 engine-pdf v1.0.1 是最新。
+
 - **1.2.2 做完**：engine-pdf 钉 `v1.0.1`（1.0 完全体之后的维护版：工具结果会提示换用识别或 Mathpix，见 `docs/roadmap.md`「已完成的版本」）；这一版在 Peck 的会话里做（站主 11-30 让这边直接改）。引擎 v0.8.0 的用户验收清单五条在 1.2.1 都过了。1.2.0 真跑的记录在 `~/Downloads/v1.2 验收/`，1.2.1 代验的在 `~/Downloads/v1.2.1 验收/`（各有 `验收记录.md`，看完整个文件夹能删）。
   - PDFium 静态库：`scripts/pdfium.sh` 从 engine-pdf 的 `local/pdfium/` 用 `cp -c` 克隆到 `src-tauri/vendor/pdfium/`（不进 Git），`pnpm check` / `app:dev` / `app:build` / `app:install` 先跑它；`.cargo/config.toml` 指过去。正式版二进制 29 MB → 35 MB，PDFium 的许可证随 App 在 `Resources/THIRD_PARTY.txt`（源在 `src-tauri/licenses/`）。
   - Phase 1 的对照程序是 `youzi/pdf.rs` 末尾的 `compare`（`#[ignore]`，59 份真实和样本 PDF，旧实现 vs 引擎）。

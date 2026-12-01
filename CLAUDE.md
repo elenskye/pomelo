@@ -4,7 +4,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 
 ## 开工前
 
-1. **先问我这次属于哪种程度的开发**（见「版本」），定了版本号再动手。
+1. **先问我这次属于哪种程度的开发**（见「版本」），定了版本号再动手。引擎的会话来改 Pomelo 时不用问，见「引擎」。
 2. 读 `HANDOFF.md`（交接：现在到哪、正式版装到哪个版本、没做完的、等我做的）、`docs/roadmap.md`（以后做什么、做完的版本）和 `docs/requirements.md` 里要动的那几节。
 3. 按需读：`docs/schema.md`（表和规则）、`docs/design.md`（视觉、共用的摆法和控件）、`docs/architecture.md`（存放、备份、安全、柚子的做法）、`docs/testing.md`（怎么测）。
 4. 这次要用到 visual-atelier（改视觉、同步方案、用 `dw` 看画布、改 Atelier 本身），开工前先读它的 `CLAUDE.md`（见「visual-atelier」）。
@@ -44,6 +44,8 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 
 - Pomelo 用到的引擎（`src-tauri/Cargo.toml` 里依赖它，或当期版本正在接它；隔几层的也算，如 engine-pdf 用的 engine-core）在 `~/Documents/GitHub/personal-engine-studio/engine-*`。这边的会话可以直接改它们、照那边的规矩提交和打 tag，不用问、不用另开会话；动之前读它的 `CLAUDE.md`、`HANDOFF.md`、`ROADMAP.md`。
 - 细则（改已有接口先问我、版本号、开发时怎么指本机路径、push 先后）见引擎 `CLAUDE.md`「二」末尾「改用到的引擎」（总仓库 `docs/decisions/0009`）。没用到的引擎只读。
+- **引擎的会话来改 Pomelo**（2026-12-01 我定，总仓库 `docs/decisions/0017`）：Pomelo 用到的引擎（直接、间接用到的和当期正在接的）的会话可以直接改 Pomelo：改钉、跟着改调用的代码、优化接口，不用另开会话。必读本文件，照这里的规矩做（测试、Git、`HANDOFF.md`、正式版、数据目录）。版本是「开工前」第 1 条的例外，不用先问程度：Pomelo 正在做某一版就算进那一版；没在做新版时升最后一位（如 1.2.2 → 1.2.3），照「工作方式」做完直接装正式版（先做升级测试；钉的 tag 要已经推上 GitHub，没推先用 `[patch]` 指本机路径提交，正式版等推了、换回钉 tag 再装）。要给 Pomelo 加功能、改界面和我看得见的行为，照旧先问我。
+- **统一钉最新版本**（同上）：Pomelo 引用的引擎都钉它最新的 tag，即使只用到其中一部分；开了哪些 feature、用哪些工具写在 `docs/architecture.md`。
 - **本机已有的大文件**（2026-11-28 我定）：别的仓库里已经有的大文件（预编译库、模型这类，不进 Git）要在这边用时，用 APFS 克隆（`cp -c`）放一份到这边不进 Git 的文件夹：同一块盘上不多占空间，这边自己就能编，那边删了也不影响。不软链、不跨仓库指路径、不重新下载。现在有的：PDFium 静态库（`scripts/pdfium.sh` 克隆到 `src-tauri/vendor/pdfium/`，`.cargo/config.toml` 指过去）。
 
 ## 数据规则
