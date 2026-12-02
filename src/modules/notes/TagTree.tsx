@@ -314,7 +314,7 @@ function Tree(props: { tags: TagCount[]; pinned: string[]; active: string | null
           e.preventDefault();
         }}
         className={`group/tag side-row !min-h-0 ${into ? "bg-accent ring-2 ring-primary/50" : on ? "on" : ""} ${drag?.path === t.tag ? "opacity-40" : ""}`}
-        style={{ paddingLeft: 6 + depth * 14 }}
+        style={{ paddingLeft: 6 + depth * 11 }}
       >
         {on && !into && <Picked seed={1426} />}
         <button
@@ -352,14 +352,15 @@ function Tree(props: { tags: TagCount[]; pinned: string[]; active: string | null
             type="button"
             aria-current={on}
             onClick={() => props.onSelect(t.tag)}
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-control py-1.5 pr-1 pl-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            title={t.tag}
+            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-control py-1.5 pr-1 pl-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span className="min-w-0 flex-1 truncate">{label}</span>
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-hover/tag:invisible group-has-[[aria-expanded=true]]/tag:invisible">{t.count}</span>
           </button>
         )}
         {/* ⋯ takes the count's place on hover instead of a slot of its own: a narrow column keeps the names */}
-        <span className={`absolute top-1/2 right-[26px] -translate-y-1/2 ${renaming?.tag === t.tag ? "hidden" : "flex"}`}>
+        <span className={`absolute top-1/2 right-[22px] -translate-y-1/2 ${renaming?.tag === t.tag ? "hidden" : "flex"}`}>
           <Dropdown<string | null>
             plain
             ariaLabel={`「${t.tag}」的更多操作`}
@@ -371,7 +372,7 @@ function Tree(props: { tags: TagCount[]; pinned: string[]; active: string | null
             triggerClassName="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 outline-none group-hover/tag:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100"
           />
         </span>
-        <span className="mr-1.5 flex w-[18px] shrink-0 justify-center">
+        <span className="mr-1 flex w-4 shrink-0 justify-center">
           {kids && (
             <button
               type="button"

@@ -56,8 +56,10 @@ const VIEWS: { id: View; label: string; icon: typeof Notebook }[] = [
 
 type Cols = { t: number; l: number };
 const isCols = (v: unknown): v is Cols => !!v && typeof (v as Cols).t === "number" && typeof (v as Cols).l === "number";
-const MIN = { t: 150, l: 220, e: 380 };
+const MIN = { t: 168, l: 220, e: 380 };
 const MAX = { t: 300, l: 440 };
+// widths saved before a minimum went up open at the new minimum
+const atLeast = (c: Cols): Cols => ({ t: Math.max(MIN.t, c.t), l: Math.max(MIN.l, c.l) });
 
 /** Bear's spacing (its default, measured): 17 px, lines 1.9 apart, a fifth of the size after each line, blank lines whole. */
 const DEFAULT_LOOK: Look2 = { size: 17, leading: 1.9, para: 0.2, width: 680, bar: "always" };
@@ -235,8 +237,8 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   const m = useArticleMutations();
   const [look, setLook] = useLook();
   const [cols, setCols] = useSetting<Cols>("articles.cols", { t: 196, l: 300 }, isCols);
-  const [w, setW] = useState(cols);
-  useEffect(() => setW(cols), [cols]);
+  const [w, setW] = useState(() => atLeast(cols));
+  useEffect(() => setW(atLeast(cols)), [cols]);
   const [view, setView] = useState<View>("all");
   const [tag, setTag] = useState<string | null>(null);
   const [search, setSearch] = useState("");
