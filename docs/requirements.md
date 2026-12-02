@@ -404,6 +404,7 @@
   - general-book-lookup、general-film-lookup（书单检索、影单检索）。
   - general-web-search（联网搜索）：只在按了联网或点名的那一条用，那一条先拿问题本身搜一次。
   - general-file-reader、general-knowledge-base（读文件、查知识库）：问题带了文件、对话有能查的知识库时才给；PDF 不归它们。
+  - 引擎的工具（1.3.0 起，来自装好的 `engine` 命令，重装就有新的）：跟着同类文件的技能给，PDF 工具箱、Word 工具箱、文本工具箱、Excel 工具箱、联网搜索各带自己那个引擎的只读工具；只读这次带的文件和知识库里的文件。
   - general-pdf-toolkit（PDF 工具箱）：问题带了 PDF、对话有知识库时才给。用 engine-pdf 自己的工具按页读、按字找（繁简、跨行都找得到）、看目录和信息、看某一页的样子（只给云端模型）；扫描的页在本机识别；只读这次带的 PDF 和知识库里的 PDF。引用按原文件的物理页码。公式、复杂排版能交给 Mathpix（用 Pub2MD 填的 Key）：一次超过 $0.5、或所有接 engine-pdf 的 App 最近 24 小时合计超过 $5 才用「问我」卡片问，不同意就一个请求都不发；花了多少记在引擎的账本（所有 App 共用），「查了」里写着这一次花的。
   - general-word-toolkit、general-text-toolkit、general-excel-toolkit（Word、文本、Excel 工具箱，见「Work」）：文本工具箱只在有能改的 Markdown、纯文本文件时给；定时任务也有这三个。
   - seeker-toolkit（读 Seeker 和 Rater 的资料）和 rater-qbank-resume、rater-qbank-general、rater-qbank-job（见「Seeker」「Rater」）。

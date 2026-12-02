@@ -11,7 +11,7 @@
 | 数据层 | Rust + SQLite |
 | 柚子（AI） | Rust 用 reqwest 连模型、收流式回复；消息排版用 markdown-it、highlight.js、KaTeX |
 | 见字如面 | 自己的 `LiveText` 加 Bear 的 Flavor；highlight.js、KaTeX（和柚子共用）、Mermaid（真有流程图时才加载）；从 Bear 搬家调只读的 `bearcli`；PDF 用系统的 WebKit 排版、engine-pdf 合成，Word 自己写 XML（zip），不加依赖 |
-| 读写文件 | 共用引擎 engine-pdf（PDF：PDFKit 取字和画页、PDFium 补连字，静态链进 App，PDFium 的许可证随 App 带在 `THIRD_PARTY.txt`）、`textutil`（读 Word）、`sips`（缩图片）；`zip` + `quick-xml`（PowerPoint、改写 Word），`calamine`（表格），`dom_smoothie`（网页正文） |
+| 读写文件 | 共用引擎 agent-engine 的 engine-pdf（PDF：PDFKit 取字和画页、PDFium 补连字，静态链进 App，PDFium 的许可证随 App 带在 `THIRD_PARTY.txt`）、`textutil`（读 Word）、`sips`（缩图片）；`zip` + `quick-xml`（PowerPoint、改写 Word），`calamine`（表格），`dom_smoothie`（网页正文） |
 | 系统通知 | UserNotifications（`objc2-user-notifications`） |
 | 辅助脚本 | TypeScript（Node），不用 Python |
 
@@ -201,7 +201,7 @@ App 本体约 25 MB，运行时约 130 MB 内存；`pomelo.db` 很小（十年�
 - **定时**（`schedule.rs`）：后台循环每 30 秒看一次到点的，和发消息走同一条路，只是只读、系统消息说我不在；要用的本地模型没开就先启动，跑完只停自己启动的。
 - **今日简报**（`brief.rs`）、**年度总结**（`yearly.rs`）：Rust 先用 `data.rs` 读好要用的再发请求。简报一次请求，不占对话的生成位置；年度总结放不下就先按月整理要点（没变的月份直接用）再写全年。「定时」里的流程图是 `yearly.rs` 的 `FLOW`，改流程要一起改。
 - **知识库**（`knowledge.rs`）：`youzi.db` 只记库、来源、开关这类选择（能撤销）；文件清单、分段和向量在 `search.db`（后台扫描只写它，不挡 ⌘Z）。不监听文件，定时比大小和修改时间；文字没变的段落沿用旧向量。「打开文件」先查路径没出文件夹。扫描件（`scans.rs`）：建立索引时 PDF 先用自己的字和已经识别好的页，等识别的页进 `ocr.db` 的队列；后台一个 worker 一份一份、一页一页用 engine-pdf 的 Vision 识别，每页存一次（停下、退出都不白做），一份做完把它标成待更新，再建一次时只给新段落算向量。识别结果按文件内容存，和 `search.db` 分开：搜索索引重建不用重新识别。检索到 PDF 的段落时现画那一页给云端模型（`plan_shots`：页码从段落的标签来，文件的大小和修改时间要和建立索引时一样），不存页图。
-- **PDF 工具箱**（`skills/pdfkit.rs`）：柚子直接用 engine-pdf 的工具（工具名、说明、结果都是引擎的，Pomelo 只按工具名覆盖默认值、关掉不给的），在后台线程跑；只放行这次问题带的 PDF 和知识库里的 PDF（模型写文件名或知识库路径，`resolve`）。结果里读到、找到的按页编号成出处（`run_sources` 的 `pdf_*` 列），出处卡片现画那一页、按引擎的 `page_box` 把框换到页图上。Mathpix 花钱照引擎的规矩（engine-pdf `decisions/0023`）：要问时 `chat.rs` 先出「问我」卡片再执行准备好的那一次调用；账本在引擎里，所有 App 共用，模拟模式用引擎的假服务和开发数据目录里自己的账本。
+- **引擎工具**（`skills/enginekit.rs`，1.3.0 起）：柚子的 `pdf_*`、`word_*`、`txt_*`、`excel_*`、`web_*` 来自装好的 `engine` 命令（agent-engine，engine-core 的 `runtime`），不编进 Pomelo：第一次要给工具时读一次 `engine tools`，重装 `engine` 就有新工具。每个引擎的工具跟插件库里那类文件的技能走（pdf → PDF 工具箱，word → Word 工具箱，txt → 文本工具箱，excel → Excel 工具箱，web → 联网搜索，新引擎 → 读文件），技能给了才给。只给不改文件的（`effects.writes = none`，覆盖关掉其余的）；花钱的只在正式版、有 Key 时给。每次调用起一个 `engine call --json --context -`（在后台线程）：模型写文件名或知识库路径（`resolve`），Pomelo 换成真实路径、只让引擎读这几份（context 的 `read`），结果里的路径换回名字。没装、太旧（`MIN_VERSION`）就不给这些工具。结果里读到、找到的按页编号成出处（`run_sources` 的 `pdf_*` 列），出处卡片现画那一页、按引擎的 `page_box` 把框换到页图上。花钱照引擎的规矩：引擎说要问（退出码 3，`Called::Quote`）时 `chat.rs` 先出「问我」卡片，同意了再调一次（`--yes`）；账本在引擎里，所有 App 共用。开发版不给花钱的工具，也不记账。
 - **助手**（`assistants/`）：设置和上一次的结果在偏好 `assistant.<名字>`，不进撤销和导出。Translator（`translate.rs`）长文按段切块依次流式翻，后一块带上前一块译文的结尾；在后台任务里跑，页面轮询。呦呦漫游的按中文起草（`site.rs`）用同一套，结果只在内存。
 - **Pub2MD**（`assistants/pub2md/`，流程在 `job.rs` 开头）：Mathpix 走 engine-pdf 的分步接口（上传、等、下载，另存为走它的 `convert`），上传一拿到就把引擎的续跑记录存进 `.pub2md/job.json`，「继续」不会再传一次；每步都存（「继续」从那里接着做），停止时连引擎在后台线程里的活一起停。上传前照引擎的花钱规矩，过了门槛停在「等你确认」，点「上传」才传（Word 按文件里存的页数报价）；花的钱只记在引擎的账本里。远端的识别结果不删（另存为要用它的图片链接，30 天）。简繁用 ferrous-opencc；预览用 mathpix-markdown-it，放进不能跑脚本的 iframe；模拟版用引擎的假 Mathpix。
 - **Work**（`work.rs`、`word.rs`、`skills/toolbox.rs`）：.docx 自己生成。改文件只改 Rust 列出的文件，提议逐段查过放进卡片（记下指纹），写入时文件变了就不写；Word 只改变了的字，其余原样，改不了的拒绝。**Excel 工具箱**（`excel.rs`）：不加新库（zip + quick-xml；calamine 只读），只重写动到的表，挪不好的拒绝，写入时要求打开时全部重算；读大文件在锁外。

@@ -23,7 +23,7 @@
 //! - Not a tool, ever: starting / stopping models, 芝麻开门, import / export, backups (act/).
 
 pub mod files;
-pub mod pdfkit;
+pub mod enginekit;
 pub mod qbank;
 pub mod seeker;
 pub mod toolbox;
@@ -391,7 +391,7 @@ impl Skill {
 }
 
 fn by_tool(tool: &str) -> Option<&'static Skill> {
-    SKILLS.iter().find(|s| s.tool == tool || (s.key == PDF && pdfkit::is_tool(tool)))
+    SKILLS.iter().find(|s| s.tool == tool || (enginekit::is_tool(tool) && s.key == enginekit::skill_of(tool)))
 }
 
 pub fn is_tool(name: &str) -> bool {
@@ -463,7 +463,6 @@ pub fn checked_forced(conn: &Connection, p: &super::Youzi, asked: &[String]) -> 
 pub fn tools(skills: &[&Skill]) -> Vec<Value> {
     let s = |d: &str| json!({ "type": "string", "description": d });
     let titles = |d: &str| json!({ "type": "array", "items": { "type": "string" }, "description": d });
-    let pdf = skills.iter().any(|sk| sk.key == PDF);
     let mut out: Vec<Value> = skills
         .iter()
         .filter(|sk| sk.key != PDF)
@@ -496,10 +495,9 @@ pub fn tools(skills: &[&Skill]) -> Vec<Value> {
             json!({ "type": "function", "function": { "name": sk.tool, "description": description, "parameters": { "type": "object", "properties": props, "required": required } } })
         })
         .collect();
-    // PDF 工具箱: the engine's own definitions (chat.rs drops the Mathpix two without its keys)
-    if pdf {
-        out.extend(pdfkit::definitions(true));
-    }
+    // the installed engine's tools that go with these skills (enginekit.rs; chat.rs drops the paid ones it can't pay for)
+    let keys: Vec<&str> = skills.iter().map(|sk| sk.key).collect();
+    out.extend(enginekit::definitions(&keys));
     out
 }
 
@@ -807,7 +805,7 @@ pub fn mock_calls(question: &str, system: &str) -> Vec<(&'static str, Value)> {
             out.push(("pomelo_find_book", json!({ "titles": titles })));
         }
     }
-    // PDF 工具箱 (pdfkit.rs): a PDF named in the question — 「在 合同.pdf 里找「押金」」 finds, 「合同.pdf 第 2 页」 reads, else its info
+    // PDF 工具箱 (enginekit.rs): a PDF named in the question — 「在 合同.pdf 里找「押金」」 finds, 「合同.pdf 第 2 页」 reads, else its info
     if let Some(file) = q.split(|c: char| c.is_whitespace() || "，。？！、「」《》".contains(c)).find(|w| w.to_lowercase().ends_with(".pdf") && w.len() > 4) {
         let page: Option<u64> = q.split_once(file).and_then(|(_, r)| r.split_once('页')).map(|(b, _)| b.chars().filter(char::is_ascii_digit).collect::<String>()).and_then(|d| d.parse().ok());
         match (q.split_once('「').and_then(|(_, r)| r.split_once('」')).map(|(t, _)| t.to_string()), page) {
@@ -909,9 +907,11 @@ mod tests {
     fn tools_instructions_and_the_mock() {
         let all: Vec<&Skill> = SKILLS.iter().collect();
         let defs = tools(&all);
-        // twelve skills of one tool each, and the PDF 工具箱's seven (the engine's)
-        assert_eq!(defs.len(), 12 + pdfkit::TOOLS.len());
-        assert!(pdfkit::TOOLS.iter().all(|t| is_tool(t) && defs.iter().any(|d| d["function"]["name"] == *t)));
+        // twelve skills of one tool each, and the engine's tools (in tests engine-pdf's own list, all with PDF 工具箱)
+        let engine = &enginekit::catalog().tools;
+        assert!(engine.len() >= 7 && engine.iter().all(|(e, _)| e == "pdf"));
+        assert_eq!(defs.len(), 12 + engine.len());
+        assert!(engine.iter().all(|(_, t)| is_tool(&t.name) && by_tool(&t.name).map(|s| s.key) == Some(PDF) && defs.iter().any(|d| d["function"]["name"] == t.name)));
         assert!(defs.iter().any(|t| t["function"]["name"] == files::TOOL) && defs.iter().any(|t| t["function"]["name"] == KB_TOOL));
         // 读文件 / 查知识库 / 文本工具箱 only where the question has something for them; Word 和 Excel 工具箱 always
         // (it can also make a new document)

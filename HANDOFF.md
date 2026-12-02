@@ -4,11 +4,12 @@
 
 ## 现在（2026-12-02）
 
-- **1.2.6 做完，正式版是 1.2.6**（12-02 装）：界面少写字（定为最高原则，见 `CLAUDE.md`）、几个界面问题、DeepSeek 把查数据写成文字时照样去查（做了什么见 `docs/roadmap.md`「已完成的版本」）。
-  - **我自己定的**：菜单右边的快捷键（⌘B 这些）留着，那是 `design.md` 批过的「快捷键靠右」，不算说明；预设删了的地方，有「柚子现在选的」的显示它（Rust 也这样退），Seeker、Rater 各功能那一格（「跟默认」）退的不是默认，照旧写「已删除」；体检都好时只放一个开心的柚子和「都好」；DevJanitor 各类的「怎么重建」原文照旧发给 Agent，界面上收进 (?)；投石问路「新投递」放在筛选那一行最右，统计页照旧单独一行；模型预设列表不再显示预设说明（编辑里还在）。
-  - **旧数据**：`youzi.db` 升到 47：1.2.5 的升级把 Translator、Pub2MD 选的模型改错了地方（它们存在 `settings` 里），旧的模型代号一直留着（实际一直用的是柚子现在选的、备用「不用」，页面上却写「已删除」）。47 在对的地方重设，1.2.5 以后选过的预设不动。
-  - **验证**：`pnpm check` 全过（Rust 720 个过、62 个默认忽略），`ui-lint` 172 个页面状态清零，`hooks-lint` 干净。DeepSeek 写成文字的那种查询只用单元测试模拟（照 12-01「每月回顾」里漏出来的样子，拆在几段里收），没用真模型复现。升级测试：临时目录里建好 `youzi.db` 46（照正式版留着 Translator、Pub2MD 的旧模型代号），新包打开后升到 47、留了「升级前」备份，两处重设了、Importer 没动。钥匙串授权后在正式版里把修好的几处都点过一遍（弹窗分段高亮、Translator / Pub2MD 的模型、预设列表、体检、记忆开关、书影游标题、呦呦漫游、新投递、折线图、一步一步、DevJanitor 和 Seeker 的 (?)、见字如面标签栏）。见字如面标签栏最窄从 150 加到 168，以前拖到更窄的打开时按 168 画（存的宽度不改，下次拖时才存新的）。
-- **PDFium**（1.2.2 起）：`scripts/pdfium.sh` 从 engine-pdf 的 `local/pdfium/` 用 `cp -c` 克隆到 `src-tauri/vendor/pdfium/`（不进 Git），`pnpm check` / `app:dev` / `app:build` / `app:install` 先跑它；许可证随 App 在 `Resources/THIRD_PARTY.txt`。1.2 的对照程序是 `youzi/pdf.rs` 末尾的 `compare`（`#[ignore]`）。
+- **1.3.0 做完代码，正式版还是 1.2.6**（12-02）：引擎合并成公开仓库 agent-engine（Pith `decisions/0053`），柚子的引擎工具改走装好的 `engine` 命令（`skills/enginekit.rs`，原来的 `pdfkit.rs`）。做了什么见 `docs/roadmap.md`「已完成的版本」。
+  - **站主定的**：版本 1.3.0；柚子的工具「全部都给」：PDF、Word、文本、Excel 工具箱和联网搜索各带自己那个引擎的只读工具（`web_*` 也给，Tavily 的要 Key）。
+  - **我自己定的**：只给不改文件的（`effects.writes = none`）；花钱的（Mathpix、Tavily）只在正式版、有 Key 时给，开发版不给也不记账（引擎经命令行没有假服务）；新出的引擎的工具跟读文件走；`engine` 没装或比 1.0.0 旧就不给这些工具。Pub2MD、知识库识别、见字如面导出照旧编进 App（钉 agent-engine 的 `engine-core`、`engine-pdf`）。没有阅读器网页套件要存（Pomelo 不用）。
+  - **钉的还是本机路径**：`src-tauri/Cargo.toml` 里 `path = "../../agent-engine/…"`，因为 GitHub 上还没有 agent-engine。站主推了 `v1.0.0` 以后换成 `git = "https://github.com/elenskye/agent-engine", tag = "v1.0.0"`、`cargo update`、再跑 `pnpm check`，然后装正式版（先做升级测试：这版没改库）。
+  - **验证**：`pnpm check` 全过（Rust 721 个过、62 个默认忽略）。引擎的测试真经装好的 `engine` 调：读页（带页图、出处带页码）、找字（繁简、跨行、扫描页，带框）、只能读这次的文件、报价后问过再调。没用真模型跑一遍对话。
+- **PDFium**（1.2.2 起）：`scripts/pdfium.sh` 从 agent-engine 的 `local/pdf/pdfium/` 用 `cp -c` 克隆到 `src-tauri/vendor/pdfium/`（不进 Git），`pnpm check` / `app:dev` / `app:build` / `app:install` 先跑它；许可证随 App 在 `Resources/THIRD_PARTY.txt`。1.2 的对照程序是 `youzi/pdf.rs` 末尾的 `compare`（`#[ignore]`）。
 - **库和格式的版本**：`pomelo.db` 43、`youzi.db` 47（1.2.6 的 47 只改数据）、`search.db` 3、`ocr.db` 1、`janitor.db` 2、数据文件格式 44。
 - **正式版 1.2.6**（12-02 装）。rclone 1.76 用 Homebrew 装在这台 Mac 上（PikPak 要它；没装时「备份」页会说）。
 - **视觉方案** Pomelo `1.0.2`（Atlas 的设计 Tabloid 1.1.1，1.0.x 做的照 1.0.3 画）。Design System「Pomelo 柚儿园」云端那份还是 1.0.1（1.0.2 多的 14 个小图标只在本地，你说要再发）。
@@ -19,6 +20,8 @@
 1. **备份的真实情况**（11-27 20:50 在正式版里重新对比过）：本地和云端都完整。Downloads 里勾了的 5 个都和硬盘上一样（只在硬盘上的是归档，留着）；清单勾了的 6 个在 PikPak 上都和硬盘上一样。硬盘 2 TB 还剩 1.2 TB；PikPak 用了 1.7 TB / 11 TB。真名只在对话里。
 
 ## 等你做的
+
+0. **推 agent-engine**（命令见这一轮的汇报）：推了说一声，换回钉 tag、装 1.3.0 正式版。装好后带一份 Word 问柚子，「查了」里该有 `word_*`。
 
 人工验收清单（1.2.5 及以前的）已在正式版里代做完：Key 都在、月度限额 $10、DevJanitor 的 SKILL 加上了第 8 条「备份」、一步一步分组的 emoji、今日简报的提示词、柚子的右键菜单、柚子瓣、贴纸簿关掉后顶栏、年度总结「留对话」默认关，都看过了。剩下只有你能做的：
 
@@ -35,7 +38,7 @@
 
 - **模型预设**（1.2.5）：各处只存预设（`profile:<id>`），预设删了回到柚子现在选的；对话以前记的思考开关和强度不再读。旧的 OpenRouter Key 还在钥匙串那一项里，下次存、删任何 Key 时自动去掉。账单从 1.2.5 装好那一刻起记，没有以前的；Pub2MD 联网查术语的搜索费（OpenAI、Claude、Gemini 自带的搜索）不计价。
 - **碎行的 PDF**（1.2.3）：1.2.3 以前建进知识库的 Notion 导出 PDF，段落还是一两个字一行的碎片（文件没改，扫描时不会重读）；在那个来源的菜单里点「重新建立索引」就换成整行。以前附进对话、项目文件里的那份字是附的时候读的，没去动。
-- **柚子的 PDF 工具箱**（1.2 Phase 4，`skills/pdfkit.rs`）：插件库多了 general-pdf-toolkit；读文件、查知识库不再读 PDF（按意思搜、列文件照旧）。Mathpix 照 engine-pdf 的花钱规矩：一次超过 $0.5、或所有接 engine-pdf 的 App 最近 24 小时合计超过 $5 才出「问我」卡片。共用账本是 `~/Library/Application Support/engine-pdf/mathpix-ledger.jsonl`（Peck、Pith 接进来后也记在这里；今天真跑的 $0.065 记成「Pomelo（测试）」）；开发版的在开发数据目录的 `ledgers/engine-pdf/` 下，模拟的服务不记账。Mathpix 的 Key 和 Pub2MD 共用。检索到的知识库、资料段落正好是 PDF 的一页时，出处也存页码、点开画那一页（1.2.1 起的回答，`cite.rs` 的 `pdf_page_of`；之前的回答点开还是那段字）。
+- **柚子的 PDF 工具箱**（1.2 Phase 4，1.3.0 起 `skills/enginekit.rs`）：插件库多了 general-pdf-toolkit；读文件、查知识库不再读 PDF（按意思搜、列文件照旧）。Mathpix 照 engine-pdf 的花钱规矩：一次超过 $0.5、或所有接 engine-pdf 的 App 最近 24 小时合计超过 $5 才出「问我」卡片。共用账本是 `~/Library/Application Support/engine-pdf/mathpix-ledger.jsonl`（Peck、Pith 接进来后也记在这里；今天真跑的 $0.065 记成「Pomelo（测试）」）；开发版的在开发数据目录的 `ledgers/engine-pdf/` 下，模拟的服务不记账。Mathpix 的 Key 和 Pub2MD 共用。检索到的知识库、资料段落正好是 PDF 的一页时，出处也存页码、点开画那一页（1.2.1 起的回答，`cite.rs` 的 `pdf_page_of`；之前的回答点开还是那段字）。
 - **Pub2MD 换成引擎**（1.2 Phase 5）：上传一拿到就存进 `.pub2md/job.json`，停止、退出后继续不会再传；1.1 留下的半截任务（只有 `pdfId`）接着等、下载。过了花钱的门槛（100 页以上、没存页数的 Word、24 小时合计过 $5）停在「等你确认」，点「上传」才传，柚子也会冒一句。另存为偶尔某个格式转不出来（Mathpix 那边），engine-pdf 自己隔 15 秒把那几种再交一次（只一次，转格式不扣费）；还不行就照旧记在工作日志里。远端的识别结果照旧不删（另存为要用它的图片链接）。
 
 - **知识库扫描件的本机识别**（1.2 Phase 2，`youzi/scans.rs`）：开发版、测试、模拟模式也用真的 Vision（在本机、不联网，不是模型）。启动 20 秒后 worker 开始，先把 1.2 之前只列名字的扫描件排进队列；「停下」只管那个文件夹、到下次启动为止。识别完的文件要等向量服务开着（或下次用知识库提问）才建索引。Vision 中文约一成错字，段落标「本机识别」。
@@ -43,7 +46,7 @@
 - **DevJanitor 的大小**：克隆出来的（Peck 评测的工作区、访达里复制的）共用的部分只算一次；清理页每项写的是删了真能腾出来的，环境页项目的 target 也照这个写。Claude 桌面版的数据里 `vm_bundles` 有 11 GB（它的虚拟机映像），不在一键清理里，要清得先关掉 Claude。
 - **.DS_Store**：清掉后那些文件夹的图标位置、排序回到默认，访达再打开时会再建，删了还会回来。
 - **visual-atelier 的权限**（2026-11-27 定）：这边的会话对 Atelier 有全部权限（本体也能直接改、照那边的规矩提交和打 tag），用到前先读它的 `CLAUDE.md`，见 `CLAUDE.md`「visual-atelier」。
-- **改用到的引擎**（2026-11-27 定）：Pomelo 用到的引擎（含间接用到的）可以直接改、照那边的规矩提交和打 tag，见 `CLAUDE.md`「引擎」和总仓库 `personal-engine-studio/docs/decisions/0009`。
+- **改用到的引擎**（2026-11-27 定）：Pomelo 用到的引擎（含间接用到的）可以直接改、照那边的规矩提交和打 tag，见 `CLAUDE.md`「引擎」；1.3.0 起引擎都在 `~/Documents/GitHub/agent-engine`。
 - 柚子自动看一眼备份：线索变了才问 Agent 的模型（云端的话名字和路径会发出去）；Downloads 里没在清单里勾的文件夹，柚子只说一句、不出卡片；只在硬盘上的是归档，不提。本地 9B 模型不开思考时偶尔只写建议、不出卡片，DevJanitor 的 Agent 用本地模型时开思考更稳。
 - Downloads 里新出现的文件夹（比如测试结果）会出在清单里、默认不勾，柚子看一眼时会提一句；不打算留的看完就删。
 - 真模型测试要读站主数据拷贝的（比如 Atlas 的年度总结）会被自动模式的安全检查拦下，只能跑不碰真数据的那种。

@@ -1,5 +1,5 @@
-Pomelo OS includes PDFium (chromium/8085), linked statically through engine-pdf
-(https://github.com/elenskye/engine-pdf), from the prebuilt package of libviprs-dep
+Pomelo OS includes PDFium (chromium/8085), linked statically through engine-pdf of agent-engine
+(https://github.com/elenskye/agent-engine), from the prebuilt package of libviprs-dep
 (https://github.com/libviprs/libviprs-dep/releases/tag/pdfium-8085).
 
 PDFium also carries these components, under their own licenses:

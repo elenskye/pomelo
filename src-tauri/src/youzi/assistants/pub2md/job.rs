@@ -29,7 +29,7 @@
 //!    noted). Not fatal: a failure is noted in the log, the MMD results stay.
 //! Steps 2–4 report progress through `Report` (the page's line; nothing in tests). 停止 aborts the run and
 //! cancels its `Cancel`, which stops the engine's work in the blocking pool (Mathpix's waits, the page images).
-//! Mock: the same code against the engine's simulated Mathpix (skills/pdfkit.rs `options`).
+//! Mock: the same code against the engine's simulated Mathpix (skills/enginekit.rs `options`).
 
 use super::chunk::{self, Article, Budget, Chunk, Plan};
 use super::mmd::{self, Block, Part};
@@ -501,10 +501,10 @@ impl Mathpix {
             Mode::Mock => mathpix::Keys::new("mock-id", "mock-key"),
             Mode::Real => {
                 let read = |a: &str| st.youzi.keys.read(a).map_err(|_| "先填上 Mathpix 的 App ID 和 App Key".to_string());
-                mathpix::Keys::new(read(skills::pdfkit::ID_ACCOUNT)?, read(skills::pdfkit::KEY_ACCOUNT)?)
+                mathpix::Keys::new(read(skills::enginekit::ID_ACCOUNT)?, read(skills::enginekit::KEY_ACCOUNT)?)
             }
         };
-        Ok(Mathpix::with(keys, skills::pdfkit::options(st.youzi.mode, &st.paths.root)))
+        Ok(Mathpix::with(keys, skills::enginekit::options(st.youzi.mode, &st.paths.root)))
     }
 
     /// 提取's settings: the .mmd.zip (text and cropped images), headers and footers kept (整理 decides), an hour

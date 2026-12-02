@@ -10,7 +10,7 @@
 //! - Settings and the last 10 documents live in youzi.db `preferences` (`assistant.pub2md`); never undone,
 //!   never exported. One document at a time; files added meanwhile wait in a queue (in memory).
 //! - Mathpix is engine-pdf's (its client, spend rule and ledger shared by every app; job.rs `Mathpix`). The App ID
-//!   and App Key live in the keychain (skills/pdfkit.rs accounts, also the PDF 工具箱's), filled in on the page,
+//!   and App Key live in the keychain (skills/enginekit.rs accounts, also the PDF 工具箱's), filled in on the page,
 //!   never in a job file, the log or an error.
 //! - 另存为 (Word, PDF, LaTeX, HTML): the results are sent to Mathpix's converter at the end (job.rs
 //!   `convert`); their images by Mathpix's own links (kept 30 days after 提取).
@@ -28,7 +28,7 @@ pub mod search;
 pub mod source;
 
 pub use crate::youzi::cloud::Level;
-use crate::youzi::skills::pdfkit::{ID_ACCOUNT, KEY_ACCOUNT};
+use crate::youzi::skills::enginekit::{ID_ACCOUNT, KEY_ACCOUNT};
 use crate::youzi::store::{pref_get, pref_set};
 use crate::AppState;
 use rusqlite::Connection;

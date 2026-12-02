@@ -135,7 +135,7 @@
   - 长资料补读：`real_read_file`（编的 60 章手册，`POMELO_ASK` 换问题）。
   - Word / 文本 / Excel 工具箱：`real_toolbox`（编的文件，打出调用、卡片和写入后读回的结果；`POMELO_TB_CASE=kb,table,excel-cells…` 挑几个，`POMELO_TB_DUMP=1` 只看读出来的段落）。
   - 定时任务：`real_schedule`（定时任务的工具，搜索结果是模拟的；`POMELO_ASK` 换提示词）。
-  - PDF 工具箱：`real_pdf_toolkit`（engine-pdf 的 10 页样本：扫描页、繁体、跨行、看页图；`POMELO_PDF_CASE=scan,trad,lines,look,mathpix` 挑；加 `POMELO_MATHPIX_KEY_FILE=…` 时 `mathpix` 那题真的识别 1 页，记进引擎的共用账本「Pomelo（测试）」）。
+  - PDF 工具箱：`real_pdf_toolkit`（走装好的 `engine`，没装就跳过；engine-pdf 的 10 页样本：扫描页、繁体、跨行、看页图；`POMELO_PDF_CASE=scan,trad,lines,look,mathpix` 挑；加 `POMELO_MATHPIX_KEY_FILE=…` 时 `mathpix` 那题真的识别 1 页，记进引擎的共用账本「Pomelo（测试）」）。
   - 看图：`real_file_images`（编的带图的 Word、PowerPoint 和扫描 PDF；`POMELO_IMG_CASE=docx,pptx,pdf` 挑，`POMELO_IMG_OUT=<文件夹>` 只写出这几份文件和编的预算表，拿去 App 里试）、`real_kb_image`（知识库里的图）；只能用云端。
   - 呦呦漫游的补全、按中文起草：`POMELO_REAL_LLM=1` 跑 `real_site_draft`（编的作品）。
 - **向量和重排**：`llmctl.sh start embedding`（或 `rerank`）后跑 `real_embedding`、`real_rerank`，用完停；`real_services_start_and_stop`、`real_meaning_search`、`real_knowledge`（临时目录里编的文件夹）自己启停（先确认都没在跑）。

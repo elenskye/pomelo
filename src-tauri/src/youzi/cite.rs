@@ -15,7 +15,7 @@
 //!   belong to their own reply.
 //! - Web pages (v0.4 phase 6, skills/: 联网搜索, 书单 / 影单检索) are numbered too (kind web, with
 //!   their url; the same url keeps its number) and open in the browser.
-//! - PDF pages (1.2.0, skills/pdfkit.rs): what the pdf_* tools read or found keeps its place — the physical page, its
+//! - PDF pages (1.2.0, skills/enginekit.rs): what the pdf_* tools read or found keeps its place — the physical page, its
 //!   label, pdf_find's boxes (`pdf_*` columns) — and opens as that page drawn with the boxes on it (`youzi_pdf_page`).
 
 use super::data::{self, clip, Access, Answer, PageRef};

@@ -1058,11 +1058,16 @@ pub(crate) async fn lookup_plan(app: &AppHandle, access: data::Access, today: St
         tools.retain(|t| !t["function"]["name"].as_str().is_some_and(act::is_act));
     }
     tools.extend(skills::tools(&offered));
-    // PDF 工具箱: Mathpix only with its keys (mock mode needs none)
-    let mathpix = st.youzi.mode == super::Mode::Mock || (st.youzi.keys.has(skills::pdfkit::ID_ACCOUNT) && st.youzi.keys.has(skills::pdfkit::KEY_ACCOUNT));
-    if !mathpix {
-        tools.retain(|t| !t["function"]["name"].as_str().is_some_and(|n| skills::pdfkit::MATHPIX.contains(&n)));
-    }
+    // engine tools that cost money: only in the real app (mock mode has no simulated service through the engine),
+    // Mathpix with its keys, Tavily's with 联网搜索's
+    let keys = &st.youzi.keys;
+    let real = st.youzi.mode == super::Mode::Real;
+    let mathpix = real && keys.has(skills::enginekit::ID_ACCOUNT) && keys.has(skills::enginekit::KEY_ACCOUNT);
+    let tavily = real && keys.has(skills::web::ACCOUNT);
+    tools.retain(|t| {
+        let Some(n) = t["function"]["name"].as_str() else { return true };
+        !skills::enginekit::metered(n) || if skills::enginekit::MATHPIX.contains(&n) { mathpix } else { tavily }
+    });
     if tools.is_empty() {
         return None;
     }
@@ -1250,94 +1255,74 @@ impl AppHost<'_> {
         Ok(text)
     }
 
-    /// The PDFs this question may read with the pdf_* tools: its own PDF files (stored copies) and its 知识库's.
-    fn pdf_files(&self) -> Vec<skills::pdfkit::Allowed> {
+    /// The files this question may hand the engine: its own files (stored copies) and its 知识库's.
+    fn engine_files(&self) -> Vec<skills::enginekit::Allowed> {
         let st = self.app.state::<AppState>();
         let dir = st.youzi.files_dir().to_path_buf();
-        let mut out: Vec<skills::pdfkit::Allowed> = st
+        let mut out: Vec<skills::enginekit::Allowed> = st
             .youzi
-            .with_db(|c| {
-                Ok(self
-                    .materials
-                    .iter()
-                    .filter(|m| skills::files::ext_of(&m.name) == "pdf")
-                    .filter_map(|m| files::path_of(c, &dir, m.artifact).ok().map(|path| skills::pdfkit::Allowed { id: m.name.clone(), path, artifact: Some(m.artifact), kb: None }))
-                    .collect())
-            })
+            .with_db(|c| Ok(self.materials.iter().filter_map(|m| files::path_of(c, &dir, m.artifact).ok().map(|path| skills::enginekit::Allowed { id: m.name.clone(), path, artifact: Some(m.artifact), kb: None })).collect()))
             .unwrap_or_default();
         if let Some(scope) = &self.kb {
             let listed = st.search.with_db(|c| knowledge::listed(c, scope)).unwrap_or_default();
-            out.extend(listed.into_iter().filter(|l| l.source.kind == "folder" && super::scans::is_pdf(&l.path)).filter_map(|l| {
+            out.extend(listed.into_iter().filter(|l| l.source.kind == "folder").filter_map(|l| {
                 let path = knowledge::file_path(&l.source, &l.path).ok()?;
-                Some(skills::pdfkit::Allowed { id: l.shown.clone(), path, artifact: None, kb: Some(knowledge::KbRef { source: l.source.id, path: l.path.clone(), library: l.library.clone() }) })
+                Some(skills::enginekit::Allowed { id: l.shown.clone(), path, artifact: None, kb: Some(knowledge::KbRef { source: l.source.id, path: l.path.clone(), library: l.library.clone() }) })
             }));
         }
         out
     }
 
-    /// PDF 工具箱 (skills/pdfkit.rs): an engine-pdf tool on the question's PDFs, off the main thread. A paid call the
+    /// 引擎工具 (skills/enginekit.rs): one `engine call` on the question's files, off the main thread. A paid call the
     /// engine's spend rule asks about waits for a 问我 card first; no sends nothing.
-    async fn pdf(&mut self, call: &ToolCall, budget: i64) -> data::Answer {
-        use skills::pdfkit;
+    async fn engine(&mut self, call: &ToolCall, budget: i64) -> data::Answer {
+        use skills::enginekit;
         let name = call.name.clone();
-        let failed = |text: String| data::Answer { module: None, label: format!("PDF · {name} · 没成"), state: "failed", text: format!("没成：{text}"), records: vec![] };
+        let failed = |text: String| data::Answer { module: None, label: format!("引擎 · {name} · 没成"), state: "failed", text: format!("没成：{text}"), records: vec![] };
         let cloud = matches!(self.target, Target::Cloud { .. });
         let room = MAX_IMAGES.saturating_sub(self.looked);
-        let args = match pdfkit::adjust(&name, serde_json::from_str(&call.arguments).unwrap_or_default(), cloud, room) {
+        let args = match enginekit::adjust(&name, serde_json::from_str(&call.arguments).unwrap_or_default(), cloud, room) {
             Ok(a) => a,
             Err(e) => return failed(e),
         };
-        let allowed = self.pdf_files();
-        let file = args["file"].as_str().and_then(|f| pdfkit::resolve(&allowed, f).ok()).cloned();
+        let allowed = self.engine_files();
+        let file = args["file"].as_str().and_then(|f| enginekit::resolve(&allowed, f).ok()).cloned();
         let st = self.app.state::<AppState>();
-        let options = pdfkit::options(st.youzi.mode, &st.paths.root);
-        let keys = match st.youzi.mode {
-            super::Mode::Mock => Some((zeroize::Zeroizing::new("mock-id".to_string()), zeroize::Zeroizing::new("mock-key".to_string()))),
-            super::Mode::Real => st.youzi.keys.read(pdfkit::ID_ACCOUNT).ok().zip(st.youzi.keys.read(pdfkit::KEY_ACCOUNT).ok()).map(|(i, k)| (zeroize::Zeroizing::new(i), zeroize::Zeroizing::new(k))),
+        let mode = st.youzi.mode;
+        let read = |account: &str| st.youzi.keys.read(account).ok().map(zeroize::Zeroizing::new);
+        let keys = enginekit::Keys {
+            mathpix: if enginekit::MATHPIX.contains(&name.as_str()) { read(enginekit::ID_ACCOUNT).zip(read(enginekit::KEY_ACCOUNT)) } else { None },
+            tavily: if enginekit::metered(&name) && !enginekit::MATHPIX.contains(&name.as_str()) { read(skills::web::ACCOUNT) } else { None },
         };
-        if name == pdfkit::MATHPIX_RUN && keys.is_none() {
-            return failed("还没填 Mathpix 的 App ID 和 App Key（在 Pub2MD 的设置里填）。告诉用户。".into());
-        }
-        let result = if name == pdfkit::MATHPIX_RUN {
-            let (a, n, k, o, keys2) = (allowed.clone(), name.clone(), args.clone(), options.clone(), keys.clone());
-            let prepared = tauri::async_runtime::spawn_blocking(move || pdfkit::prepare(&pdfkit::toolkit(o), &n, &k, &pdfkit::Host { allowed: &a, keys: keys2, yes: false })).await;
-            let prepared = match prepared {
-                Ok(Ok(p)) => p,
-                Ok(Err(e)) => return pdfkit::failed(&name, &e),
-                Err(e) => return failed(e.to_string()),
-            };
-            // the engine's spend rule: asked when it says so (a card that waits for me)
-            let why = prepared.why().copied();
-            let yes = match (prepared.needs_confirm(), prepared.quote()) {
-                (false, _) => true,
-                (true, Some(quote)) => {
-                    let q = pdfkit::ask_question(file.as_ref().map_or("PDF", |f| f.id.as_str()), quote, &why.map(|w| w.to_string()).unwrap_or_default());
-                    match self.ask_questions(&[q]).await {
-                        Ok(answer) => pdfkit::said_yes(&answer),
-                        Err(e) => return failed(e),
-                    }
-                }
-                (true, None) => false,
+        let run = |yes: bool| {
+            let (a, n, k, keys) = (allowed.clone(), name.clone(), args.clone(), keys.clone());
+            tauri::async_runtime::spawn_blocking(move || enginekit::call(&n, &k, &a, &keys, mode, yes))
+        };
+        let mut result = run(false).await;
+        // the engine's spend rule: asked when it says so (a card that waits for me), then again with yes
+        if let Ok(Ok(engine_core::runtime::Called::Quote { quote, why })) = &result {
+            let q = enginekit::ask_question(&name, file.as_ref().map_or("文件", |f| f.id.as_str()), quote.as_ref(), why.as_deref().unwrap_or(""));
+            let yes = match self.ask_questions(&[q]).await {
+                Ok(answer) => enginekit::said_yes(&answer),
+                Err(e) => return failed(e),
             };
             if !yes {
-                return data::Answer { module: None, label: "PDF · Mathpix · 你没同意".into(), state: "failed", text: "用户没同意，没有上传，一个请求都没发。别再试这一次的 Mathpix，用 pdf_read 读。".into(), records: vec![] };
+                return data::Answer { module: None, label: format!("引擎 · {name} · 你没同意"), state: "failed", text: format!("用户没同意，没有上传，一个请求都没发。别再试这一次的 {name}。"), records: vec![] };
             }
-            let (a, o) = (allowed.clone(), options);
-            tauri::async_runtime::spawn_blocking(move || pdfkit::run_prepared(&pdfkit::toolkit(o), prepared, &pdfkit::Host { allowed: &a, keys, yes })).await
-        } else {
-            let (a, n, k) = (allowed.clone(), name.clone(), args.clone());
-            tauri::async_runtime::spawn_blocking(move || pdfkit::call(&pdfkit::toolkit(options), &n, &k, &pdfkit::Host { allowed: &a, keys, yes: false })).await
-        };
+            result = run(true).await;
+        }
         match result {
-            Ok(Ok(out)) => {
+            Ok(Ok(engine_core::runtime::Called::Done(out))) => {
                 let before = self.sources.0.len();
-                let (a, images) = pdfkit::answer(&name, file.as_ref(), out, &mut self.sources, cloud, room, self.images.len(), budget);
+                let (a, images) = enginekit::answer(&name, file.as_ref(), &allowed, &out, &mut self.sources, cloud, room, self.images.len(), budget);
                 publish(self.app, self.shared, &self.sources, before);
                 self.looked += images.len();
                 self.images.extend(images);
                 a
             }
-            Ok(Err(e)) => pdfkit::failed(&name, &e),
+            Ok(Ok(engine_core::runtime::Called::Quote { why, .. })) => failed(why.unwrap_or_else(|| "说了好还是要先问".into())),
+            Ok(Ok(engine_core::runtime::Called::Failed(e))) => enginekit::failed(&name, &e),
+            Ok(Err(e)) => failed(e),
             Err(e) => failed(e.to_string()),
         }
     }
@@ -1589,7 +1574,7 @@ impl Host for AppHost<'_> {
                 .youzi
                 .with_db(|c| Ok(skills::seeker::run(c, self.app.state::<AppState>().youzi.mode, &self.access, &call.arguments, budget)))
                 .unwrap_or_else(|e| data::Answer { module: None, label: "Seeker 资料 · 没读成".into(), state: "failed", text: format!("没读成：{e}"), records: vec![] }),
-            name if skills::pdfkit::is_tool(name) => self.pdf(call, budget).await,
+            name if skills::enginekit::is_tool(name) => self.engine(call, budget).await,
             name if skills::is_tool(name) => {
                 let before = self.sources.0.len();
                 let a = skills::run(self.app, &mut self.sources, name, &call.arguments, budget).await;
@@ -2421,36 +2406,37 @@ pub(crate) mod tests {
     }
 
     impl TestHost {
-        /// PDF 工具箱 as AppHost runs it (on the question's stored PDFs; the simulated Mathpix, no ledger, no card).
-        fn pdf(&mut self, name: &str, arguments: &str, budget: i64) -> data::Answer {
-            use skills::pdfkit;
-            let (Some(youzi), Some(dir)) = (&self.youzi, &self.files_dir) else { return data::Answer { module: None, label: "PDF · 没有文件".into(), state: "failed", text: "没有文件".into(), records: vec![] } };
-            let allowed: Vec<pdfkit::Allowed> = self.materials.iter().filter(|m| skills::files::ext_of(&m.name) == "pdf").filter_map(|m| files::path_of(youzi, dir, m.artifact).ok().map(|path| pdfkit::Allowed { id: m.name.clone(), path, artifact: Some(m.artifact), kb: None })).collect();
+        /// 引擎工具 as AppHost runs them, through the installed `engine` (on the question's stored files; no ledger in
+        /// mock mode, nothing paid). POMELO_MATHPIX_KEY_FILE (real_pdf_toolkit): the real Mathpix, into the shared
+        /// ledger, and a quote the spend rule asks about is answered no.
+        fn engine(&mut self, name: &str, arguments: &str, budget: i64) -> data::Answer {
+            use skills::enginekit;
+            let failed = |text: String| data::Answer { module: None, label: format!("引擎 · {name} · 没成"), state: "failed", text, records: vec![] };
+            let (Some(youzi), Some(dir)) = (&self.youzi, &self.files_dir) else { return failed("没有文件".into()) };
+            let Some(cat) = enginekit::installed_for_tests() else { return failed("没装 engine".into()) };
+            let allowed: Vec<enginekit::Allowed> = self.materials.iter().filter_map(|m| files::path_of(youzi, dir, m.artifact).ok().map(|path| enginekit::Allowed { id: m.name.clone(), path, artifact: Some(m.artifact), kb: None })).collect();
             let cloud = matches!(self.target, Target::Cloud { .. });
             let room = MAX_IMAGES.saturating_sub(self.looked);
-            let args = match pdfkit::adjust(name, serde_json::from_str(arguments).unwrap_or_default(), cloud, room) {
+            let args = match enginekit::adjust(name, serde_json::from_str(arguments).unwrap_or_default(), cloud, room) {
                 Ok(a) => a,
-                Err(e) => return data::Answer { module: None, label: format!("PDF · {name} · 没成"), state: "failed", text: e, records: vec![] },
+                Err(e) => return failed(e),
             };
-            let file = args["file"].as_str().and_then(|f| pdfkit::resolve(&allowed, f).ok()).cloned();
-            // POMELO_MATHPIX_KEY_FILE (real_pdf_toolkit): the real Mathpix, into the shared ledger, and what the spend
-            // rule asks about is answered no
-            let real = std::env::var("POMELO_MATHPIX_KEY_FILE").ok().map(|f| {
+            let file = args["file"].as_str().and_then(|f| enginekit::resolve(&allowed, f).ok()).cloned();
+            let mathpix = std::env::var("POMELO_MATHPIX_KEY_FILE").ok().map(|f| {
                 let lines: Vec<String> = std::fs::read_to_string(f).expect("the Mathpix key file").lines().map(|l| l.trim().rsplit('=').next().unwrap_or("").trim().to_string()).filter(|l| !l.is_empty()).collect();
                 (zeroize::Zeroizing::new(lines[0].clone()), zeroize::Zeroizing::new(lines[1].clone()))
             });
-            let (options, yes) = match real {
-                Some(_) => (engine_pdf::mathpix::Options { app: "Pomelo（测试）".into(), ..engine_pdf::mathpix::Options::default() }, false),
-                None => (engine_pdf::mathpix::Options { ledger: engine_pdf::mathpix::spend::Ledger::Off, ..pdfkit::options(crate::youzi::Mode::Mock, dir) }, true),
-            };
-            match pdfkit::call(&pdfkit::toolkit(options), name, &args, &pdfkit::Host { allowed: &allowed, keys: real, yes }) {
-                Ok(out) => {
-                    let (a, images) = pdfkit::answer(name, file.as_ref(), out, &mut self.sources, cloud, room, self.images.len(), budget);
+            let mode = if mathpix.is_some() { crate::youzi::Mode::Real } else { crate::youzi::Mode::Mock };
+            match enginekit::call_with(&cat, name, &args, &allowed, &enginekit::Keys { mathpix, tavily: None }, mode, false) {
+                Ok(engine_core::runtime::Called::Done(out)) => {
+                    let (a, images) = enginekit::answer(name, file.as_ref(), &allowed, &out, &mut self.sources, cloud, room, self.images.len(), budget);
                     self.looked += images.len();
                     self.images.extend(images);
                     a
                 }
-                Err(e) => pdfkit::failed(name, &e),
+                Ok(engine_core::runtime::Called::Quote { why, .. }) => failed(format!("要先问用户（{}），测试里答否，没发请求。", why.unwrap_or_default())),
+                Ok(engine_core::runtime::Called::Failed(e)) => enginekit::failed(name, &e),
+                Err(e) => failed(e),
             }
         }
 
@@ -2548,7 +2534,7 @@ pub(crate) mod tests {
                     let found = crate::search::query::found_by_words(&s, &req.text, mask, &exclude, 12).unwrap();
                     cite::results(&req.text, &crate::search::query::Answer { found, note: None }, &mut self.sources, budget)
                 }
-                name if skills::pdfkit::is_tool(name) => self.pdf(name, &call.arguments, budget),
+                name if skills::enginekit::is_tool(name) => self.engine(name, &call.arguments, budget),
                 skills::files::TOOL if matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("images" | "look")) => self.file_images(&call.arguments),
                 skills::files::TOOL => match &self.youzi {
                     Some(p) => skills::files::run(p, &self.materials, &mut self.sources, &call.arguments, budget),
