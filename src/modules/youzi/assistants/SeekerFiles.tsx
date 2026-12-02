@@ -30,7 +30,7 @@ export function SeekerCvHistory(props: { lang: SeekerLang }) {
   if (!files.data) return null;
   if (files.data.error) return <p className="text-sm text-destructive">{files.data.error}</p>;
   const list = files.data.cv.filter((f) => f.lang === props.lang);
-  if (!list.length) return <EmptyState title="cv/ 里没有这种语言的简历" />;
+  if (!list.length) return <EmptyState title="cv/ 里没有这种语言的" />;
   const series = [...new Set(list.map((f) => f.series))];
   const read = async (f: SeekerCvFile, older?: SeekerCvFile) => {
     setError(null);

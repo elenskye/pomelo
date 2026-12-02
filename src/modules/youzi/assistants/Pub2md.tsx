@@ -66,7 +66,7 @@ const watchPub2md = (start: Pub2mdView) => {
     const failed = v.recent.find((r) => stuck(r) && !seen.has(failKey(r)));
     if (failed) {
       seen.add(failKey(failed));
-      if (failed.state === "confirm") return `Pub2MD「${failed.name}」等你点「上传」：${failed.message ?? ""}`;
+      if (failed.state === "confirm") return `Pub2MD「${failed.name}」等你确认：${failed.message ?? ""}`;
       return `Pub2MD 没做完「${failed.name}」：${failed.message ?? "出错了"}`;
     }
     return v.current || v.queue.length ? null : "";
@@ -118,7 +118,7 @@ export function Pub2mdPage() {
       }, fail);
   };
   const remove = async (r: Pub2mdRecent) => {
-    if (await confirm({ title: `删除「${r.name}」？`, message: "它的文件夹（做完的部分和「继续」要用的中间结果）会移到废纸篓。", confirmLabel: "删除", danger: true }))
+    if (await confirm({ title: `删除「${r.name}」？`, message: "文件夹会移到废纸篓", confirmLabel: "删除", danger: true }))
       void youziApi.pub2mdDelete(r.folder).then(set, fail);
   };
   const page = useRef<HTMLDivElement>(null);
@@ -150,10 +150,9 @@ export function Pub2mdPage() {
           <Button variant="primary" onClick={send} disabled={!staged.length || (!data.mock && !data.mathpix)}>
             发送
           </Button>
-          <span className="text-muted-foreground">PDF · Word · 图片 · MD · TXT</span>
           {!data.mock && !data.mathpix && (
             <span className="flex items-center gap-2 text-muted-foreground">
-              · 还没填 Mathpix 的 Key
+              还没填 Mathpix 的 Key
               <Button variant="ghost" onClick={() => setTab("settings")}>
                 去设置
               </Button>
@@ -308,7 +307,7 @@ function MathpixKeys(props: { saved: boolean; onView: (v: Pub2mdView) => void })
         setId("");
         setKey("");
         setEditing(false);
-        toast("已保存 Mathpix 的 Key");
+        toast("已保存");
       },
       (e) => toast(errorText(e), "error"),
     );
@@ -485,8 +484,8 @@ function PromptTab(props: { data: Pub2mdView; settings: Pub2mdSettings; onChange
   return (
     <div className="-m-1 mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-4 overflow-y-auto p-1 pb-6 text-sm">
       <div className="flex flex-col gap-1.5">
-        <span>自己写的要求</span>
-        <MdField label="自己写的要求" rows={5} value={s.prompt} onChange={(prompt) => props.onChange({ ...s, prompt }, true)} className="font-reading" />
+        <span>我的要求</span>
+        <MdField label="我的要求" rows={5} value={s.prompt} onChange={(prompt) => props.onChange({ ...s, prompt }, true)} className="font-reading" />
       </div>
       <div className="flex flex-col gap-2.5">
         {rows.map((g) => (
@@ -515,7 +514,7 @@ function PromptTab(props: { data: Pub2mdView; settings: Pub2mdSettings; onChange
       {told.data && (
         <div className="flex flex-col gap-4 border-t pt-4">
           <span className="text-muted-foreground">发给模型的说明</span>
-          {told.data.length === 0 && <p className="text-muted-foreground">只提取不用模型。</p>}
+          {told.data.length === 0 && <p className="text-muted-foreground">不用模型</p>}
           {told.data.map(([who, text]) => (
             <section key={who} aria-label={who} className="flex flex-col gap-1">
               <span className="text-xs font-medium">{who}</span>
@@ -555,7 +554,7 @@ function PreviewDialog(props: { recent: Pub2mdRecent; file: string; onFile: (f: 
           <Segmented ariaLabel="预览哪个文件" value={props.file} onChange={props.onFile} options={files.map((f) => ({ value: f, label: f.replace(/\.(mmd|md)$/, "") }))} />
         </div>
         <div className="flex-1" />
-        <Button onClick={() => props.onOpen(props.recent.folder, props.file)}>用默认程序打开</Button>
+        <Button onClick={() => props.onOpen(props.recent.folder, props.file)}>打开</Button>
         <IconButton label="关闭" onClick={props.onClose}>
           <X size={16} />
         </IconButton>

@@ -4,7 +4,7 @@
 // it) · 最近 (what a 定时任务 wrote too) · 归档 (folded).
 // 项目 and 最近 fold too (their label; remembered); 归档 starts folded. The 助手 aren't listed here: each is a module.
 // Each list follows last activity until dragged by hand. A dot marks a 定时 conversation not opened yet.
-// ⋯ on a row: 改名 / 置顶 / 私密 (a lock; stays in its list) / 复制整段对话 /
+// ⋯ on a row: 改名 / 置顶 / 私密 (a lock; stays in its list) / 复制对话 /
 // 导出 / 移到项目 / 归档 / 删除.
 // ⌘-click / ⇧-click select several (a bar at the bottom acts on them; no dragging meanwhile). Drag a row:
 // onto another row = that place in its list; onto a list or project header = its top. Into a project
@@ -269,7 +269,7 @@ export function ConversationList(props: {
       { value: "rename", label: "改名" },
       { value: s.pinned ? "unpin" : "pin", label: s.pinned ? "取消置顶" : "置顶" },
       { value: s.private ? "public" : "private", label: s.private ? "取消私密" : "设为私密" },
-      { value: "copy", label: "复制整段对话" },
+      { value: "copy", label: "复制对话" },
       { value: "md", label: "导出 Markdown…" },
       { value: "pkg", label: "导出完整包…" },
       ...lib.projects.filter((p) => p.id !== s.projectId).map((p) => ({ value: `move:${p.id}`, label: p.name, group: "移到项目" })),
@@ -450,7 +450,7 @@ export function ConversationList(props: {
   };
 
   const removeProject = async (p: ProjectRow) => {
-    if (await act.confirm({ title: `删除项目「${p.name}」？`, message: "里面的对话会留下，移到「最近」。", confirmLabel: "删除", danger: true }))
+    if (await act.confirm({ title: `删除项目「${p.name}」？`, message: "资料一起删掉，对话留下。", confirmLabel: "删除", danger: true }))
       void youziApi.projectDelete(p.id).then(refresh, (e) => toast(errorText(e), "error"));
   };
 
@@ -464,7 +464,7 @@ export function ConversationList(props: {
         <span style={{ color: "var(--color-pen)" }}>
           <HandIcon name="search" size={16} />
         </span>
-        <span>搜索对话</span>
+        <span>搜索</span>
       </button>
       <div ref={box} className="-m-1 min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-1">
         {(lib.pinned.length > 0 || dragging) && label("置顶", "pinned")}

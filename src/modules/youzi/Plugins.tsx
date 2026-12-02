@@ -1,5 +1,5 @@
 // 插件库 (v0.4 phase 6; beside 管理 at the bottom of the conversation list): the skills (rules in
-// Rust skills/). Left the list, right the chosen one: what it does and sends, 启用 / 柚子自己决定用, its
+// Rust skills/). Left the list, right the chosen one: what it does and sends, 启用 / 自动用, its
 // keys (keychain only: shown as 已保存, never read back). 小工具 get their own group when one exists.
 // Also here: the skills a draft asks for (chips above the input, the 联网 button), sent with it.
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -80,8 +80,8 @@ function SkillPane(props: { skill: Skill }) {
             <Switch label="启用" checked={s.enabled} onChange={(v) => set({ enabled: v })} />
           </label>
           <label className={`flex items-center justify-between gap-4 ${s.enabled ? "" : "opacity-50"}`}>
-            <span>柚子自己决定用</span>
-            <Switch label="柚子自己决定用" checked={s.auto} onChange={(v) => s.enabled && set({ auto: v })} />
+            <span>自动用</span>
+            <Switch label="自动用" checked={s.auto} onChange={(v) => s.enabled && set({ auto: v })} />
           </label>
         </div>
         {s.usesContact && <ContactField value={s.contact} />}
@@ -243,17 +243,14 @@ function ContactField(props: { value: string | null }) {
     e.preventDefault();
     try {
       qc.setQueryData(SKILLS_KEY, await youziApi.skillContactSet(value));
-      toast(value.trim() ? "已保存联系邮箱" : "已清掉联系邮箱");
+      toast(value.trim() ? "已保存" : "已清掉");
     } catch (err) {
       toast(errorText(err), "error");
     }
   };
   return (
     <div className="flex flex-col gap-1.5 border-t pt-4">
-      <p>
-        联系邮箱<span className="text-muted-foreground">（general-book-lookup、general-film-lookup 共用）</span>
-      </p>
-      <p className="text-muted-foreground">只发给 Wikidata 和 Open Library。填了 Wikidata 每分钟给 200 次请求，不填只有 10 次，几本一起查时会慢、可能查不全。</p>
+      <p>联系邮箱</p>
       <form onSubmit={save} className="flex items-center gap-2">
         <TextInput type="email" autoComplete="off" aria-label="联系邮箱" value={value} onChange={(e) => setValue(e.target.value)} className="min-w-0 flex-1" />
         <Button type="submit" variant="primary" disabled={value.trim() === (props.value ?? "")}>
@@ -276,7 +273,7 @@ function KeyField(props: { spec: SkillKey }) {
       qc.setQueryData(SKILLS_KEY, await youziApi.skillKeySave(k.account, value));
       setValue("");
       setEditing(false);
-      toast(`已保存 ${k.label}`);
+      toast("已保存");
     } catch (err) {
       toast(errorText(err), "error");
     }
@@ -290,7 +287,7 @@ function KeyField(props: { spec: SkillKey }) {
     <div className="flex flex-col gap-1.5 border-t pt-4">
       <p>
         {k.label}
-        {!k.required && <span className="text-muted-foreground">（可不填）</span>}
+        {!k.required && <span className="text-muted-foreground">（选填）</span>}
       </p>
       {editing || !k.saved ? (
         <form onSubmit={save} className="flex items-center gap-2">
@@ -302,7 +299,7 @@ function KeyField(props: { spec: SkillKey }) {
         </form>
       ) : (
         <div className="flex items-center gap-2">
-          <span className="flex-1 text-muted-foreground">已保存在钥匙串里</span>
+          <span className="flex-1 text-muted-foreground">已保存</span>
           <Button onClick={() => setEditing(true)}>更新</Button>
           <Button variant="ghost-danger" onClick={remove}>
             移除
@@ -325,7 +322,7 @@ export function useAskedSkills(draftKey: string) {
   const toggle = (key: string) => {
     const s = skills.find((x) => x.key === key);
     if (!s?.enabled) return;
-    if (!s.ready) return toast(`${s.name}还没填 ${s.keys.filter((k) => k.required).map((k) => k.label).join("、")}（插件库）`, "error");
+    if (!s.ready) return toast(`${s.name}缺 ${s.keys.filter((k) => k.required).map((k) => k.label).join("、")}`, "error");
     setAsked((m) => ({ ...m, [draftKey]: now.includes(key) ? now.filter((k) => k !== key) : [...now, key] }));
   };
   const clear = (key: string) => setAsked(({ [key]: _, ...rest }) => rest);

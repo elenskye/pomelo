@@ -46,13 +46,12 @@ function DeleteDialog(props: { entry: RegEntry; onClose: () => void; onDeleted: 
               </li>
             ))}
           </ul>
-          <p className="text-xs text-muted-foreground">只删登记，文件留着。</p>
         </div>
       ) : (
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" checked={withFile} onChange={(ev) => setWithFile(ev.target.checked)} className="mt-1 size-3.5 shrink-0 accent-[var(--primary)]" />
           {/* one run of text: in a flex row, text and the path would each wrap on their own */}
-          <span className="min-w-0">没有地方在用，文件 <span className="break-all font-mono text-xs">{e.file}</span> 也删掉</span>
+          <span className="min-w-0">文件 <span className="break-all font-mono text-xs">{e.file}</span> 也删掉</span>
         </label>
       )}
     </Modal>
@@ -119,8 +118,8 @@ export function AssetsPage(props: { onError: (e: unknown) => void; onChanged: ()
           value={kind}
           onChange={setKind}
           options={[
-            { value: "image", label: <>图片 <span className="text-xs text-muted-foreground">{count("image")}</span></> },
-            { value: "document", label: <>文档 <span className="text-xs text-muted-foreground">{count("document")}</span></> },
+            { value: "image", label: <>图片 <span className="ml-0.5 text-xs text-muted-foreground">{count("image")}</span></> },
+            { value: "document", label: <>文档 <span className="ml-0.5 text-xs text-muted-foreground">{count("document")}</span></> },
           ]}
         />
         <div className="flex items-center gap-3">
@@ -132,7 +131,7 @@ export function AssetsPage(props: { onError: (e: unknown) => void; onChanged: ()
       </div>
       {loose.length > 0 && (
         <p className="mx-6 mb-2 text-xs text-muted-foreground">
-          文件夹里还有 {loose.length} 个文件没登记
+          {loose.length} 个文件没登记
           <button type="button" className="ml-2 rounded px-1 text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => added(pageApi.adopt(kind))}>
             登记
           </button>

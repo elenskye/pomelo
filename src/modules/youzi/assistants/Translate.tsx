@@ -86,8 +86,8 @@ function PromptTab(props: { data: TranslateView; settings: TranslateSettings; on
   return (
     <div className="-m-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-1 pb-4 text-sm">
       <div className="flex flex-col gap-1.5">
-        <span>自己写的提示词</span>
-        <MdField label="自己写的提示词" rows={5} value={s.prompt} onChange={(prompt) => props.onSettings({ ...s, prompt }, true)} className="font-reading" />
+        <span>我的提示词</span>
+        <MdField label="我的提示词" rows={5} value={s.prompt} onChange={(prompt) => props.onSettings({ ...s, prompt }, true)} className="font-reading" />
       </div>
       <div className="flex flex-col gap-2.5">
         {props.data.lists.groups.map((g) => (

@@ -184,7 +184,7 @@ function OpenVault() {
                   value: t.value,
                   label: (
                     <>
-                      {t.label} <span className="text-xs text-muted-foreground">{count(t.value)}</span>
+                      {t.label} <span className="ml-0.5 text-xs text-muted-foreground">{count(t.value)}</span>
                     </>
                   ),
                 }))}

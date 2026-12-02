@@ -240,7 +240,7 @@ pub fn checked(mut s: Settings) -> Result<Settings, String> {
     }
     s.domains = known_domains(&s.domains);
     if s.prompt.chars().count() > PROMPT_CHARS {
-        return Err(format!("自己写的要求最多 {PROMPT_CHARS} 字"));
+        return Err(format!("我的要求最多 {PROMPT_CHARS} 字"));
     }
     s.about = s.about.map(|t| t.trim_end().to_string()).filter(|t| !t.trim().is_empty());
     if s.about.as_deref().is_some_and(|t| t.chars().count() > ABOUT_CHARS) {

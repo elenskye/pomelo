@@ -70,7 +70,7 @@ export function Shelf(props: {
       const target = targetOf.current.get(n.id);
       if (!target) {
         props.onHover(-1, -1);
-        return toast("这条笔记还没准备好，再拖一次", "error");
+        return toast("这条还没准备好", "error");
       }
       try {
         props.onDrop(ev.clientX, ev.clientY, `![[${target}]]`);

@@ -53,7 +53,7 @@ export function RaterPage() {
   const writeBank = (action: () => Promise<RaterBank>) => guarded(async () => { qc.setQueryData(RATER_KEY, await action()); });
   // Rater's rules are Seeker records: a pending Seeker draft goes first (undo keeps the order)
   const writeSeeker: SeekerWrite = (action) => guarded(async () => {
-    if (!await flushSeekerDraft(qc)) throw new Error("Seeker 的草稿没保存上，请先到 Seeker 重试保存");
+    if (!await flushSeekerDraft(qc)) throw new Error("Seeker 草稿没保存上");
     qc.setQueryData(SEEKER_KEY, await action());
   });
   const { options, set } = useRaterOptions();
@@ -129,10 +129,10 @@ function QuestionBank(p: BankProps) {
     return raterApi.bank();
   });
   const removeMany = async () => {
-    if (await confirm({ title: `删除 ${sel.count} 道题？`, message: "它们的历史里还留着最后一版。", danger: true, confirmLabel: "删除" })) void p.write(() => raterApi.removeMany([...sel.picked])).then((ok) => ok && sel.exit());
+    if (await confirm({ title: `删除 ${sel.count} 道题？`, danger: true, confirmLabel: "删除" })) void p.write(() => raterApi.removeMany([...sel.picked])).then((ok) => ok && sel.exit());
   };
   const remove = async (q: RaterQuestion) => {
-    if (await confirm({ title: `删除「${q.question}」？`, message: "它的历史里还留着这一版。", danger: true, confirmLabel: "删除" })) void p.write(() => raterApi.remove(q.id));
+    if (await confirm({ title: `删除「${q.question}」？`, danger: true, confirmLabel: "删除" })) void p.write(() => raterApi.remove(q.id));
   };
   const runPolish = async (q: RaterQuestion) => {
     if (polishing) return;
@@ -228,7 +228,7 @@ function SuggestDialog(props: { seeker: SeekerWorkspace; materials: SeekerRecord
   const name = (id: string | null) => props.materials.find((m) => m.id === id)?.title;
   const from = (id: string | null) => props.bank.questions.find((q) => q.id === id)?.question;
   const ticked = result?.questions.filter((q) => !off.has(q.id)) ?? [];
-  if (result) return <Modal size="xl" title="柚子出的题" error={error} onClose={props.close} submitLabel={`写进题库（${ticked.length} 道）`} submitDisabled={props.busy || !ticked.length} footerLeft={<Button disabled={props.busy} onClick={() => setResult(null)}>返回</Button>} onSubmit={(e) => { e.preventDefault(); void props.write(() => raterApi.add(ticked)).then((ok) => (ok ? props.close() : setError("没写进去，请重试"))); }}>
+  if (result) return <Modal size="xl" title="柚子出的题" error={error} onClose={props.close} submitLabel={`写进题库（${ticked.length} 道）`} submitDisabled={props.busy || !ticked.length} footerLeft={<Button disabled={props.busy} onClick={() => setResult(null)}>返回</Button>} onSubmit={(e) => { e.preventDefault(); void props.write(() => raterApi.add(ticked)).then((ok) => (ok ? props.close() : setError("没写进去"))); }}>
     <div className="-m-1 max-h-[62vh] space-y-3 overflow-y-auto p-1">
       <p className="text-xs text-muted-foreground">{[result.model, result.note].filter(Boolean).join(" · ")}</p>
       {result.advice && <p className="whitespace-pre-wrap text-sm">{result.advice}</p>}
@@ -241,7 +241,7 @@ function SuggestDialog(props: { seeker: SeekerWorkspace; materials: SeekerRecord
     <fieldset disabled={running} className="-m-1 max-h-[62vh] space-y-3 overflow-y-auto p-1">
       <Segmented<string> ariaLabel="补哪一类" value={kind} onChange={setKind} options={RATER_CATEGORIES.map((c) => ({ value: c, label: c }))} />
       {kind === "简历题" && <Field label="经历"><div className="flex flex-wrap gap-1.5">{experiences.map((m) => <Chip key={m.id} on={materials.includes(m.id)} onClick={() => setMaterials((s) => (s.includes(m.id) ? s.filter((x) => x !== m.id) : [...s, m.id]))} className="max-w-full truncate">{m.title}{inDraft.has(m.id) && <span className="ml-1.5 text-xs text-muted-foreground">简历上</span>}</Chip>)}{!experiences.length && <p className="text-sm text-muted-foreground">还没有中文素材</p>}</div></Field>}
-      {kind === "突击题" && <Field label="岗位"><PickField<number | null> block ariaLabel="岗位" title="出题的岗位" value={job} placeholder="选择岗位" options={jobPicks(jobs.data ?? [])} onChange={setJob} /></Field>}
+      {kind === "突击题" && <Field label="岗位"><PickField<number | null> block ariaLabel="岗位" title="岗位" value={job} placeholder="选择岗位" options={jobPicks(jobs.data ?? [])} onChange={setJob} /></Field>}
       <div className="grid grid-cols-[8rem_1fr] gap-3">
         <Field label="出几道"><TextInput inputMode="numeric" value={count} placeholder="默认" onChange={(e) => setCount(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
         <Field label="本次要求"><TextInput value={request} onChange={(e) => setRequest(e.target.value)} /></Field>
@@ -279,19 +279,19 @@ function QuestionEditor(props: { initial: RaterQuestion; questions: RaterQuestio
     if (!review) { setReview(true); return; }
     // only what the category uses goes with it
     const out: RaterQuestion = { ...value, material: value.category === "简历题" ? value.material : null, job: value.category === "突击题" ? value.job : null };
-    void props.write(() => raterApi.save(out)).then((ok) => (ok ? props.close() : setError("没存上，请重试或重新打开这道题")));
+    void props.write(() => raterApi.save(out)).then((ok) => (ok ? props.close() : setError("没存上")));
   }}>
     {review ? <SeekerDiff before={props.initial.revision ? questionText(props.initial, name, from) : ""} after={questionText(value, name, from)} /> : <fieldset disabled={props.busy} className="-m-1 max-h-[62vh] space-y-3 overflow-y-auto p-1">
       <div className="grid grid-cols-[8rem_1fr] gap-3">
         <Field label="类别"><Dropdown block ariaLabel="类别" value={v.category} options={RATER_CATEGORIES.map((c) => ({ value: c, label: c }))} onChange={(category) => set({ category })} /></Field>
         <Field label="问题"><TextInput autoFocus value={v.question} onChange={(e) => set({ question: e.target.value })} /></Field>
       </div>
-      {v.category === "简历题" && <Field label="素材"><PickField<string | null> block ariaLabel="素材" title="这道题问的素材" value={v.material} placeholder="不挂" options={[{ value: null, label: "不挂" }, ...props.materials.map((m) => ({ value: m.id as string | null, label: m.title, group: m.category }))]} onChange={(material) => set({ material })} /></Field>}
-      {v.category === "突击题" && <Field label="岗位"><PickField<number | null> block ariaLabel="岗位" title="这道突击题的岗位" value={job?.id ?? null} placeholder={v.job?.label ?? "不关联"} options={[{ value: null, label: "不关联" }, ...jobPicks(jobs.data ?? [])]} onChange={(id) => { const j = jobs.data?.find((x) => x.id === id); set({ job: j ? { id: j.id, createdAt: j.createdAt, label: jobLabel(j) } : null }); }} /></Field>}
+      {v.category === "简历题" && <Field label="素材"><PickField<string | null> block ariaLabel="素材" title="素材" value={v.material} placeholder="不挂" options={[{ value: null, label: "不挂" }, ...props.materials.map((m) => ({ value: m.id as string | null, label: m.title, group: m.category }))]} onChange={(material) => set({ material })} /></Field>}
+      {v.category === "突击题" && <Field label="岗位"><PickField<number | null> block ariaLabel="岗位" title="岗位" value={job?.id ?? null} placeholder={v.job?.label ?? "不关联"} options={[{ value: null, label: "不关联" }, ...jobPicks(jobs.data ?? [])]} onChange={(id) => { const j = jobs.data?.find((x) => x.id === id); set({ job: j ? { id: j.id, createdAt: j.createdAt, label: jobLabel(j) } : null }); }} /></Field>}
       <Field label="答案" action={seconds != null ? <span className={`text-xs ${seconds > RATER_LIMIT ? "text-primary" : "text-muted-foreground"}`}>约 {seconds} 秒</span> : undefined}><TextArea rows={10} value={v.answer} onChange={(e) => set({ answer: e.target.value })} /></Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="标签"><TextInput aria-label="标签" value={tagText} onChange={(e) => setTagText(e.target.value)} /></Field>
-        <Field label="改自"><PickField<string | null> block ariaLabel="改自" title="改自哪道题" value={v.from} placeholder="不是改写的" options={[{ value: null, label: "不是改写的" }, ...props.questions.filter((q) => q.id !== v.id).map((q) => ({ value: q.id as string | null, label: q.question, group: q.category }))]} onChange={(f) => set({ from: f })} /></Field>
+        <Field label="改自"><PickField<string | null> block ariaLabel="改自" title="改自" value={v.from} placeholder="不是改写的" options={[{ value: null, label: "不是改写的" }, ...props.questions.filter((q) => q.id !== v.id).map((q) => ({ value: q.id as string | null, label: q.question, group: q.category }))]} onChange={(f) => set({ from: f })} /></Field>
       </div>
     </fieldset>}
   </Modal>;

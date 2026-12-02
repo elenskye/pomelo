@@ -757,6 +757,11 @@ pub struct Parser {
     cached: i64,
     written: i64,
     shown: (bool, bool),
+    /// OpenAI-style content not shown yet: a tail that may start a tool call written as text (`textcalls`), then
+    /// that block itself; `recovered`: calls came from it (the finish becomes tool_calls).
+    hold: String,
+    leak: Option<String>,
+    recovered: bool,
 }
 
 impl Parser {
@@ -778,6 +783,9 @@ impl Parser {
             cached: 0,
             written: 0,
             shown: (false, false),
+            hold: String::new(),
+            leak: None,
+            recovered: false,
         }
     }
 
@@ -786,9 +794,50 @@ impl Parser {
         self
     }
 
+    /// A piece of OpenAI-style content: shown unless it may begin (or is inside) a tool call written as text.
+    fn content(&mut self, t: &str, out: &mut Vec<Event>) {
+        if let Some(block) = self.leak.as_mut() {
+            block.push_str(t);
+            if block.len() > textcalls::LIMIT {
+                out.push(Event::Content(std::mem::take(block)));
+                self.leak = None;
+            }
+            return;
+        }
+        self.hold.push_str(t);
+        if let Some(at) = textcalls::start(&self.hold) {
+            if at > 0 {
+                out.push(Event::Content(self.hold[..at].into()));
+            }
+            self.leak = Some(self.hold[at..].into());
+            self.hold.clear();
+            return;
+        }
+        let cut = self.hold.len() - textcalls::partial(&self.hold);
+        if cut > 0 {
+            out.push(Event::Content(self.hold.drain(..cut).collect()));
+        }
+    }
+
+    /// End of the content: what was held back shows; a tool-call block becomes calls (or shows as it was).
+    fn settle(&mut self, out: &mut Vec<Event>) {
+        if !self.hold.is_empty() {
+            out.push(Event::Content(std::mem::take(&mut self.hold)));
+        }
+        let Some(block) = self.leak.take() else { return };
+        match textcalls::parse(&block) {
+            Some(calls) if self.calls.iter().all(|c| c.name.is_empty()) => {
+                self.calls = calls;
+                self.recovered = true;
+            }
+            _ => out.push(Event::Content(block)),
+        }
+    }
+
     /// The reasoning blocks, then the finished tool calls, once (unnamed fragments dropped).
     fn take_calls(&mut self) -> Vec<Event> {
         let mut out = vec![];
+        self.settle(&mut out);
         let extras = std::mem::take(&mut self.extras);
         let mut calls: Vec<ToolCall> = vec![];
         for (i, c) in std::mem::take(&mut self.calls).into_iter().enumerate() {
@@ -969,7 +1018,7 @@ impl Parser {
                 out.push(Event::Reasoning(r.into()));
             }
             if let Some(t) = d["content"].as_str().filter(|s| !s.is_empty()) {
-                out.push(Event::Content(t.into()));
+                self.content(t, &mut out);
             }
             for call in d["tool_calls"].as_array().into_iter().flatten() {
                 self.add_call_delta(call)?;
@@ -991,7 +1040,7 @@ impl Parser {
                     self.saw_finish = true;
                 }
                 out.extend(self.take_calls());
-                out.push(Event::Finished(r.into()));
+                out.push(Event::Finished(if self.recovered && r == "stop" { "tool_calls" } else { r }.into()));
             }
         }
         let usage = (v["usage"]["prompt_tokens"].as_i64(), v["usage"]["completion_tokens"].as_i64());
@@ -1252,6 +1301,57 @@ async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options, on: &mut 
     Ok(())
 }
 
+/// Tool calls a model wrote into its reply as text (DeepSeek, now and then, after a few rounds of real calls):
+/// `<|open|>tools<|sep|><|open|>call tool="pomelo_finance" index="1"<|sep|><|open|>argument key="view"
+/// type="string"<|sep|>entries<|close|>argument<|sep|><|close|>call<|sep|>…<|close|>tools<|sep|>` (bars may be
+/// full-width). Held back from the stream and run as calls; anything that doesn't parse shows as it came.
+mod textcalls {
+    use super::ToolCall;
+    use serde_json::{json, Map, Value};
+
+    const MARKS: [&str; 2] = ["<|open|>tools", "<｜open｜>tools"];
+    /// A block longer than this is not a tool call: it shows.
+    pub const LIMIT: usize = 64 * 1024;
+
+    pub fn start(s: &str) -> Option<usize> {
+        MARKS.iter().filter_map(|m| s.find(m)).min()
+    }
+
+    /// Bytes at the end of `s` that could be the start of a mark (held back until the next piece).
+    pub fn partial(s: &str) -> usize {
+        let from = s.len().saturating_sub(MARKS[1].len());
+        s.char_indices().filter(|(i, c)| *i >= from && *c == '<').map(|(i, _)| &s[i..]).find(|tail| MARKS.iter().any(|m| m.starts_with(tail))).map_or(0, str::len)
+    }
+
+    pub fn parse(block: &str) -> Option<Vec<ToolCall>> {
+        let b = block.replace('｜', "|");
+        let mut out = vec![];
+        for part in b.split("<|open|>call ").skip(1) {
+            let (head, body) = part.split_once("<|sep|>")?;
+            let name = attr(head, "tool")?;
+            let body = body.split("<|close|>call").next().unwrap_or(body);
+            let mut args = Map::new();
+            for a in body.split("<|open|>argument ").skip(1) {
+                let (head, rest) = a.split_once("<|sep|>")?;
+                let (raw, _) = rest.split_once("<|close|>argument")?;
+                let value = match attr(head, "type") {
+                    None | Some("string") => json!(raw),
+                    _ => serde_json::from_str(raw.trim()).unwrap_or_else(|_| json!(raw)),
+                };
+                args.insert(attr(head, "key")?.into(), value);
+            }
+            out.push(ToolCall { id: format!("txtcall{:02}", out.len() + 1), name: name.into(), arguments: Value::Object(args).to_string() });
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    fn attr<'a>(head: &'a str, key: &str) -> Option<&'a str> {
+        let at = head.find(&format!("{key}=\""))? + key.len() + 2;
+        let len = head[at..].find('"')?;
+        Some(&head[at..at + len]).filter(|v| !v.is_empty())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1368,6 +1468,31 @@ mod tests {
         let meta = body(&Target::Cloud { model: model(Service::Meta), key: "k".into() }, &msgs, &Options { max_tokens: None, thinking: Some(false), ..Default::default() });
         assert_eq!((meta["max_completion_tokens"].as_i64(), meta.get("reasoning_effort"), meta.get("thinking")), (Some(8192), None, None)); // never "none"
         assert!(!oa.to_string().contains("\"k\"")); // the key is never in the body
+    }
+
+    #[test]
+    fn tool_calls_written_as_text_run_as_calls() {
+        // DeepSeek's markup in the content, split anywhere (here inside the opening mark and a full-width bar)
+        let text = "抱歉，重新查：<|open|>tools<|sep|><|open|>call tool=\"pomelo_finance\" index=\"1\"<|sep|><|open|>argument key=\"view\" type=\"string\"<|sep|>entries<|close|>argument<|sep|><|open|>argument key=\"limit\" type=\"number\"<|sep|>5<|close|>argument<|sep|><|close|>call<|sep|><｜open｜>call tool=\"pomelo_search\" index=\"2\"<｜sep｜><｜open｜>argument key=\"query\" type=\"string\"<｜sep｜>The Last of Us 通关<｜close｜>argument<｜sep｜><｜close｜>call<｜sep｜><|close|>tools<|sep|><|close|>message<|sep|>";
+        let cut = [text.find("<|op").unwrap() + 3, text.find("｜open｜>call").unwrap() + 3];
+        let piece = |t: &str| format!("data: {}\n\n", json!({ "choices": [{ "index": 0, "delta": { "content": t } }] }));
+        let body = [piece(&text[..cut[0]]), piece(&text[cut[0]..cut[1]]), piece(&text[cut[1]..]), "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into()];
+        let (e, ok) = parse_all(Flavor::Cloud, &body.iter().map(|b| b.as_bytes()).collect::<Vec<_>>());
+        assert!(ok.is_ok());
+        let shown: String = e.iter().filter_map(|x| if let Event::Content(t) = x { Some(t.as_str()) } else { None }).collect();
+        assert_eq!(shown, "抱歉，重新查：");
+        let calls = vec![
+            ToolCall { id: "txtcall01".into(), name: "pomelo_finance".into(), arguments: r#"{"limit":5,"view":"entries"}"#.into() },
+            ToolCall { id: "txtcall02".into(), name: "pomelo_search".into(), arguments: r#"{"query":"The Last of Us 通关"}"#.into() },
+        ];
+        assert_eq!(e[e.len() - 2..], [Event::ToolCalls(calls), Event::Finished("tool_calls".into())]);
+
+        // what doesn't parse shows as it came; a lone "<" at a piece's end is only held until the next one
+        let odd = "看 <|open|>tools<|sep|>什么也没有";
+        let (e, _) = parse_all(Flavor::Cloud, &[piece("a <").as_bytes(), piece("b ").as_bytes(), piece(odd).as_bytes(), b"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"]);
+        let shown: String = e.iter().filter_map(|x| if let Event::Content(t) = x { Some(t.as_str()) } else { None }).collect();
+        assert_eq!(shown, format!("a <b {odd}"));
+        assert_eq!(e.last(), Some(&Event::Finished("stop".into())));
     }
 
     #[test]

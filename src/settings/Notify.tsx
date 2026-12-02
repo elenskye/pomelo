@@ -8,13 +8,12 @@ import { Button, Switch, TextInput } from "@/shared/ui";
 import { Row, Section } from "./layout";
 
 const KEY = ["app", "notify"];
-const LATE = "那时 Mac 在睡或柚儿园没开着，就等下次打开时补上。";
 
 const KINDS: { key: keyof NotifyKinds; label: string; help: string; daily: boolean }[] = [
-  { key: "todo", label: "一步一步", help: `今天到期和已过期的待办，每天到这个时间弹一条；${LATE}`, daily: true },
-  { key: "jobs", label: "投石问路", help: `等回音满 14 天、该跟进的投递，每天到这个时间弹一条；${LATE}`, daily: true },
-  { key: "days", label: "来日方长", help: `到了提前提醒的那几天和当天，还有过期的证件，每天到这个时间弹一条；${LATE}`, daily: true },
-  { key: "schedule", label: "定时任务", help: "跟着每个定时任务自己的时间：写好了或没写成时弹，点了打开那个对话（年度总结打开 Atlas）。", daily: false },
+  { key: "todo", label: "一步一步", help: "今天到期和过期的待办", daily: true },
+  { key: "jobs", label: "投石问路", help: "等回音满 14 天的投递", daily: true },
+  { key: "days", label: "来日方长", help: "要提醒的日子和过期证件", daily: true },
+  { key: "schedule", label: "定时任务", help: "写好或没写成时弹", daily: false },
 ];
 
 /** HH:MM, saved on blur / Enter; Esc puts the saved one back. */
@@ -64,10 +63,10 @@ export function NotifySection() {
     void save({ kinds }, { ...data, kinds }).catch(() => {});
   };
   return (
-    <Section title="通知" help={data.posts ? undefined : "这里只记下设置，正式版才会弹系统通知。"}>
+    <Section title="通知" help={data.posts ? undefined : "正式版才弹通知"}>
       {data.allowed === false && (
         <Row label="系统设置" actions={<Button onClick={() => void api.notifyOpenSystem().catch((e) => toast(errorText(e), "error"))}>打开系统设置</Button>}>
-          <span className="text-muted-foreground">系统设置里没允许柚儿园发通知</span>
+          <span className="text-muted-foreground">没允许发通知</span>
         </Row>
       )}
       {KINDS.map((k) => (

@@ -87,7 +87,7 @@ function SchedulesTab(props: { confirm: Confirm; onOpenSession: (id: number) => 
             className={`block w-full rounded-control px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected === "brief" ? "bg-accent" : "hover:bg-muted/70"}`}
           >
             <span className={`block truncate text-sm ${brief?.enabled === false ? "text-muted-foreground" : ""}`}>今日简报</span>
-            <span className="block truncate text-xs text-muted-foreground">{brief?.enabled === false ? "已关闭" : "每天第一次打开首页时"}</span>
+            <span className="block truncate text-xs text-muted-foreground">{brief?.enabled === false ? "已关闭" : "每天"}</span>
           </button>
           {list.map((s) => (
             <button
@@ -103,7 +103,7 @@ function SchedulesTab(props: { confirm: Confirm; onOpenSession: (id: number) => 
         </div>
         <div className="border-t p-2">
           <button type="button" onClick={() => setSelected("new")} className="flex items-center gap-1.5 rounded-control px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
-            <Plus size={14} /> 新建定时任务
+            <Plus size={14} /> 新建任务
           </button>
         </div>
       </div>
@@ -141,7 +141,7 @@ function BriefEditor() {
     );
   const rewrite = () =>
     void youziApi.briefWrite(true).then(
-      (v) => (qc.setQueryData(BRIEF_KEY, v), toast("开始重写今天的简报了，写好后在首页")),
+      (v) => (qc.setQueryData(BRIEF_KEY, v), toast("开始重写了")),
       (e) => toast(errorText(e), "error"),
     );
   return (
@@ -157,7 +157,7 @@ function BriefEditor() {
       </div>
       <div className="flex flex-col gap-1.5">
         <span className="text-xs text-muted-foreground">什么时候</span>
-        <p className="text-sm">每天第一次打开首页时写，当天不再变</p>
+        <p className="text-sm">每天首次打开首页时</p>
       </div>
       <div className="flex flex-col gap-1.5">
         <span className="text-xs text-muted-foreground">模型</span>
@@ -206,7 +206,7 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
   };
   const remove = async () => {
     if (!s) return;
-    if (!(await props.confirm({ title: `删除定时任务「${s.name}」？`, message: "它写过的对话还在「定时」里。", confirmLabel: "删除", danger: true }))) return;
+    if (!(await props.confirm({ title: `删除定时任务「${s.name}」？`, confirmLabel: "删除", danger: true }))) return;
     try {
       await youziApi.scheduleDelete(s.id);
       props.onSaved(null);
@@ -219,7 +219,7 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
     if (!s) return;
     try {
       await youziApi.scheduleRun(s.id);
-      toast(`「${s.name}」开始运行了，写好后在「定时」里`);
+      toast("开始运行了");
       await refresh();
       void qc.invalidateQueries({ queryKey: LIBRARY_KEY });
     } catch (e) {

@@ -25,8 +25,8 @@ export function SiteSection() {
   };
   const help =
     o.mode === "sandbox"
-      ? "开发版默认用开发数据目录里的副本（在呦呦漫游里点「建副本」），只推到旁边的假远端，不会推到真的 GitHub。"
-      : "呦呦漫游编辑、发布的就是这个文件夹里的网站。它是独立的项目，有自己的 git 历史；发布时推到它的 GitHub。";
+      ? "开发版用副本，只推到假远端"
+      : "发布时推到它的 GitHub";
   return (
     <Section title="呦呦漫游">
       <Row

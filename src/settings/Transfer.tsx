@@ -26,7 +26,7 @@ export function ExportRow() {
   return (
     <Row
       label="导出"
-      help="把所有模块存成一个 Pomelo 数据文件（.json），适合长期保存、换电脑，也能再导入。"
+      help="所有模块存成一个 .json，能再导入"
       actions={
         <Button onClick={() => void run()}>
           <FileOutput size={14} /> 导出…
@@ -55,12 +55,12 @@ export function ImportRow() {
           <ul className="space-y-1">
             {p.modules.map((m) => (
               <li key={m.key}>
-                {m.label}：文件里有 {m.incoming} 条
-                {m.existing > 0 && <span className="text-destructive">，会替换现有的 {m.existing} 条</span>}
+                {m.label}：{m.incoming} 条
+                {m.existing > 0 && <span className="text-destructive">，替换现有 {m.existing} 条</span>}
               </li>
             ))}
-            {p.skipped.length > 0 && <li>暂不支持，会跳过：{p.skipped.map(moduleLabel).join("、")}</li>}
-            {overwrite && <li>覆盖前会自动备份现有数据。</li>}
+            {p.skipped.length > 0 && <li>跳过：{p.skipped.map(moduleLabel).join("、")}</li>}
+            {overwrite && <li>覆盖前自动备份</li>}
           </ul>
         ),
       });
@@ -76,7 +76,7 @@ export function ImportRow() {
   return (
     <Row
       label="导入"
-      help="从 Pomelo 数据文件导入，比如导出的文件、由 Excel 或 Markdown 待办转换来的文件。文件里有的模块会被替换，替换前会先确认并备份。"
+      help="文件里有的模块会整个替换"
       actions={
         <Button onClick={() => void run()}>
           <FileInput size={14} /> 选择文件…

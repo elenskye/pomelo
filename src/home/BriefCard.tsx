@@ -41,7 +41,7 @@ export function BriefCard(props: { today: string; onTitle: () => void }) {
         )}
       </div>
       {writing && (
-        <p className="mt-2 animate-pulse text-sm text-muted-foreground">{b.phase === "starting" ? "正在启动本地模型…" : b.content ? "正在重写…" : "正在写…"}</p>
+        <p className="mt-2 animate-pulse text-sm text-muted-foreground">{b.phase === "starting" ? "启动模型…" : b.content ? "正在重写…" : "正在写…"}</p>
       )}
       {b.state === "failed" && b.error && <p className="mt-2 text-sm text-destructive">{b.error}</p>}
       {paragraphs.length > 0 && (
@@ -53,7 +53,7 @@ export function BriefCard(props: { today: string; onTitle: () => void }) {
           ))}
         </div>
       )}
-      {b.state === "done" && b.leftOut.length > 0 && <p className="mt-2 text-xs text-muted-foreground">没看：{b.leftOut.join("、")}（不发给云端）</p>}
+      {b.state === "done" && b.leftOut.length > 0 && <p className="mt-2 text-xs text-muted-foreground">没看：{b.leftOut.join("、")}</p>}
     </section>
   );
 }

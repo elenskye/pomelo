@@ -7,8 +7,7 @@ import { Button, Field, TextInput } from "@/shared/ui";
 import { VAULT_KEY, VAULT_STATUS_KEY, useVaultStatus, vaultApi } from "@/modules/vault/api";
 import { Row, Section } from "./layout";
 
-const HELP =
-  "平时用 Touch ID 打开。指纹框里 3 次都没对上、距上次输主密码超过 3 天、或者 App 更新后，就要输一次主密码。闲置 5 分钟自动锁上。复制的内容 30 秒后从剪贴板清掉。密码加密后才存进数据库，备份里也是加密的；导出文件里没有密码。主密码只有你知道，忘了就打不开，也没法重设。";
+const HELP = "忘了主密码就打不开，也没法重设";
 
 function ChangeDialog(props: { onClose: () => void }) {
   const [old, setOld] = useState("");
@@ -22,7 +21,7 @@ function ChangeDialog(props: { onClose: () => void }) {
     e.preventDefault();
     if (busy) return;
     setError(null);
-    if (a !== b) return setError("两次输入的新主密码不一样");
+    if (a !== b) return setError("两次不一样");
     setBusy(true);
     try {
       qc.setQueryData(VAULT_STATUS_KEY, await vaultApi.changePassword({ old, new: a }));
@@ -37,7 +36,7 @@ function ChangeDialog(props: { onClose: () => void }) {
   };
   return (
     <Modal title="修改主密码" onClose={props.onClose} onSubmit={submit} error={error} submitLabel={busy ? "正在修改…" : "修改"}>
-      <Field label="原来的主密码">
+      <Field label="原主密码">
         <TextInput type="password" autoFocus autoComplete="current-password" value={old} onChange={(e) => setOld(e.target.value)} />
       </Field>
       <Field label="新主密码">

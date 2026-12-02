@@ -11,8 +11,8 @@ import { AddRow, BodyField, DocBar, RowControls, SITE_ICONS, SizedInput, addTo, 
 import { AssetPicker } from "./WorkEditor";
 
 const MODES: { value: Section["mode"]; label: string }[] = [
-  { value: "simple", label: "小标题 + 要点" },
-  { value: "detailed", label: "时间 + 角色 + 机构 + 要点" },
+  { value: "simple", label: "简单" },
+  { value: "detailed", label: "详细" },
 ];
 const small = "py-1 text-xs";
 
@@ -166,7 +166,7 @@ export function CareerPage(props: { setDirty: (d: boolean) => void; onError: (e:
         <div className={`mx-auto grid gap-8 px-6 py-5 ${langs.length === 2 ? "max-w-[1200px] grid-cols-2" : "max-w-[760px]"}`}>
           {langs.map((l) => {
             const v = d[l];
-            if (!v) return <p key={l} className="text-sm text-muted-foreground">{l === "en" ? "网站里还没有英文版的职业页" : "网站里还没有中文版的职业页"}</p>;
+            if (!v) return <p key={l} className="text-sm text-muted-foreground">{l === "en" ? "还没有英文版" : "还没有中文版"}</p>;
             return (
               <div key={l} className="space-y-5">
                 <Field label="联系邮箱">

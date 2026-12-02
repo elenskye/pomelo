@@ -132,7 +132,7 @@ function PickDrive(props: { ov: BackupOverview }) {
   if (!vols.length) return <EmptyState title="移动硬盘还没来" />;
   return (
     <EmptyState
-      title="用哪块移动硬盘备份？"
+      title="用哪块硬盘？"
       action={
         <Dropdown
           ariaLabel="选移动硬盘"
@@ -163,7 +163,7 @@ function BackupBody(props: { ov: BackupOverview }) {
   const toast = useToast();
   const [confirm, confirmDialog] = useConfirm();
   const forget = async (r: BackupRecord) => {
-    if (!(await confirm({ title: "删掉这条记录？", message: "只删这条记录，硬盘和 PikPak 上的文件不动。", confirmLabel: "删除", danger: true }))) return;
+    if (!(await confirm({ title: "删掉这条记录？", confirmLabel: "删除", danger: true }))) return;
     backupApi.forget(r.id).then((o) => qc.setQueryData(BACKUP_KEY, o), (e) => toast(errorText(e), "error"));
   };
   return (
@@ -222,7 +222,7 @@ function DownloadsCard(props: { ov: BackupOverview }) {
           ))}
         </ul>
       ) : (
-        <p className="border-t px-4 py-3 text-sm text-muted-foreground">清单里没勾 Downloads 里的文件夹</p>
+        <p className="border-t px-4 py-3 text-sm text-muted-foreground">清单里没勾</p>
       )}
     </section>
   );
@@ -282,7 +282,7 @@ function TaskRow(props: { ov: BackupOverview; t: BackupTask; on: boolean; toggle
         <div className="min-w-0 flex-1">
           <p className="min-w-0 truncate">{t.target}</p>
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
-            {t.problem ? <span className="text-destructive">{t.problem}</span> : d ? <span>{counts.length ? counts.join(" · ") : "和硬盘上一样"}</span> : <span>{ov.drive?.connected ? "正在对比…" : "插上移动硬盘才能对比"}</span>}
+            {t.problem ? <span className="text-destructive">{t.problem}</span> : d ? <span>{counts.length ? counts.join(" · ") : "和硬盘上一样"}</span> : <span>{ov.drive?.connected ? "正在对比…" : "硬盘没插上"}</span>}
             {t.last && <span>· 上次 {when(t.last)}</span>}
           </div>
           {d && counts.length > 0 && <Unfold open={open} toggle={() => setOpen((o) => !o)} />}
@@ -334,7 +334,7 @@ function DiffView(props: { ov: BackupOverview; t: BackupTask; d: BackupDiff }) {
   const row = (r: { path: string; size: number }) => ({ key: r.path, left: r.path, right: bytes(r.size) });
   const follow = async () => {
     if (!moves.length) return;
-    if (!(await confirm({ title: `在移动硬盘上跟着改 ${moves.length} 个？`, message: "把硬盘上的这些文件挪到电脑上现在的位置和名字，不重新复制。", confirmLabel: "跟着改" }))) return;
+    if (!(await confirm({ title: `在硬盘上跟着改 ${moves.length} 个？`, confirmLabel: "跟着改" }))) return;
     backupApi.move(t.id, moves.map((m) => m.to)).then(
       (r) => {
         qc.setQueryData(BACKUP_KEY, r.overview);
@@ -347,11 +347,11 @@ function DiffView(props: { ov: BackupOverview; t: BackupTask; d: BackupDiff }) {
     <div className="mt-2 ml-6 space-y-3 border-l pl-3">
       {confirmDialog}
       <Rows title="新加的" count={d.new.count} size={d.new.bytes} rows={d.new.rows.map(row)} />
-      <Rows title="改过的" note="硬盘上那份挪进 ARCHIVE" count={d.changed.count} size={d.changed.bytes} rows={d.changed.rows.map(row)} />
+      <Rows title="改过的" note="旧的进 ARCHIVE" count={d.changed.count} size={d.changed.bytes} rows={d.changed.rows.map(row)} />
       {d.moved.count > 0 && (
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-xs text-muted-foreground">改了名或挪了位置 · {d.moved.count} 个 · {bytes(d.moved.bytes)} · 不复制，等你决定</p>
+            <p className="text-xs text-muted-foreground">改名或挪了 · {d.moved.count} 个 · {bytes(d.moved.bytes)}</p>
             <Button className="ml-auto" disabled={!moves.length || props.ov.run.running} onClick={() => void follow()}>在硬盘上跟着改（{moves.length}）</Button>
           </div>
           <ul className="selectable mt-1 max-h-56 overflow-y-auto">
@@ -368,7 +368,7 @@ function DiffView(props: { ov: BackupOverview; t: BackupTask; d: BackupDiff }) {
         </div>
       )}
       <Rows title="不覆盖" count={d.held.count} size={d.held.bytes} rows={d.held.rows.map((h) => ({ key: h.path, left: h.path, right: h.why }))} />
-      <Rows title="电脑上刚删的" note="上次备份时电脑上还有，硬盘上留着" count={d.recent.count} size={d.recent.bytes} rows={d.recent.rows.map(row)} />
+      <Rows title="电脑上刚删的" note="硬盘上留着" count={d.recent.count} size={d.recent.bytes} rows={d.recent.rows.map(row)} />
       <Rows title="只在硬盘上" note="留着" count={d.archived.count} size={d.archived.bytes} rows={d.archived.rows.map(row)} />
       {d.denied.length > 0 && <p className="text-xs text-destructive">读不了：{d.denied.join("、")}</p>}
     </div>
@@ -386,7 +386,7 @@ function LookCard(props: { look: BackupLook }) {
         <h2 className="text-sm text-muted-foreground">柚子看了一眼</h2>
         <div className="flex shrink-0 items-center gap-2">
           <span className="text-xs text-muted-foreground tabular-nums">{when(l.at)}{l.stale ? " · 之后有变化" : ""}</span>
-          <Button onClick={() => subNav("janitor")?.("agent")}>在 Agent 里接着聊</Button>
+          <Button onClick={() => subNav("janitor")?.("agent")}>接着聊</Button>
         </div>
       </div>
       <div className="selectable px-1">
@@ -430,7 +430,7 @@ function PikPakCard(props: { ov: BackupOverview }) {
   const start = () => backupApi.pikpakStart(picked.map((f) => f.name)).then((o) => { qc.setQueryData(BACKUP_KEY, o); setOver(new Map()); }, fail);
   const stop = () => void backupApi.pikpakStop().then(() => qc.invalidateQueries({ queryKey: BACKUP_KEY }), fail);
   const status = !p.installed
-    ? "没装 rclone：在终端里跑 brew install rclone"
+    ? "没装 rclone"
     : !p.account
       ? "没登录"
       : p.running
@@ -440,7 +440,7 @@ function PikPakCard(props: { ov: BackupOverview }) {
         : p.comparing
           ? "正在和 PikPak 对比…"
           : (p.error ?? p.waiting ?? (p.folders.some(busy) ? `选了 ${picked.length} 个文件夹 · 要传 ${total.files} 个、${bytes(total.bytes)}` : p.folders.length && p.comparedAt ? "都和硬盘上一样" : ""));
-  const facts = p.account ? [p.account, `PikPak 上的「${p.folder}」${p.missing ? "（还没有，同步时新建）" : ""}`, limitText(p.limit), p.used != null && p.total ? `用了 ${bytes(p.used)} / ${bytes(p.total)}` : ""].filter(Boolean) : [];
+  const facts = p.account ? [p.account, `PikPak 上的「${p.folder}」${p.missing ? "（还没有）" : ""}`, limitText(p.limit), p.used != null && p.total ? `用了 ${bytes(p.used)} / ${bytes(p.total)}` : ""].filter(Boolean) : [];
   return (
     <section className="rounded-card border bg-card">
       <CardHead title="PikPak" status={status} danger={!!p.error && !p.running && !p.comparing}>
@@ -462,7 +462,7 @@ function PikPakCard(props: { ov: BackupOverview }) {
           ))}
         </ul>
       ) : (
-        <p className="border-t px-4 py-3 text-sm text-muted-foreground">清单里没勾硬盘上的文件夹</p>
+        <p className="border-t px-4 py-3 text-sm text-muted-foreground">清单里没勾</p>
       )}
       {dialog === "login" && <PikPakLogin p={p} close={() => setDialog(null)} />}
       {dialog === "settings" && <PikPakSettings p={p} close={() => setDialog(null)} />}
@@ -502,10 +502,10 @@ function CloudRow(props: { p: PikPakView; f: CloudFolder; on: boolean; locked: b
       {open && d && (
         <div className="mt-2 ml-6 space-y-3 border-l pl-3">
           <Rows title="新加的" count={d.new.count} size={d.new.bytes} rows={d.new.rows.map((r) => ({ key: r.path, left: r.path, right: bytes(r.size) }))} />
-          <Rows title="大小不一样的" note="PikPak 上那份挪进 ARCHIVE" count={d.changed.count} size={d.changed.bytes} rows={d.changed.rows.map((r) => ({ key: r.path, left: r.path, right: bytes(r.size) }))} />
-          <Rows title="在 PikPak 上挪" note="不重新传" count={d.moved.count} size={d.moved.bytes} rows={d.moved.rows.map((m) => ({ key: m.to, left: `${m.from} → ${m.to}`, right: bytes(m.size) }))} />
+          <Rows title="大小不一样的" note="旧的进 ARCHIVE" count={d.changed.count} size={d.changed.bytes} rows={d.changed.rows.map((r) => ({ key: r.path, left: r.path, right: bytes(r.size) }))} />
+          <Rows title="在 PikPak 上挪" count={d.moved.count} size={d.moved.bytes} rows={d.moved.rows.map((m) => ({ key: m.to, left: `${m.from} → ${m.to}`, right: bytes(m.size) }))} />
           <Rows title="只在 PikPak 上" note="挪进 ARCHIVE" count={d.extra.count} size={d.extra.bytes} rows={d.extra.rows.map((r) => ({ key: r.path, left: r.path, right: bytes(r.size) }))} />
-          <Rows title="传到 PikPak 上会撞名" note="改掉一个再同步" count={d.clash.count} size={d.clash.bytes} rows={d.clash.rows.map((r) => ({ key: r.path, left: r.path, right: bytes(r.size) }))} />
+          <Rows title="会撞名" count={d.clash.count} size={d.clash.bytes} rows={d.clash.rows.map((r) => ({ key: r.path, left: r.path, right: bytes(r.size) }))} />
         </div>
       )}
     </li>
@@ -564,7 +564,7 @@ function PikPakSettings(props: { p: PikPakView; close: () => void }) {
     }
   };
   const logout = async () => {
-    if (!(await confirm({ title: "退出 PikPak？", message: "PikPak 上的文件都不动。", confirmLabel: "退出", danger: true }))) return;
+    if (!(await confirm({ title: "退出 PikPak？", confirmLabel: "退出", danger: true }))) return;
     backupApi.pikpakLogout().then((o) => { qc.setQueryData(BACKUP_KEY, o); props.close(); }, (err) => toast(errorText(err), "error"));
   };
   return (

@@ -11,7 +11,6 @@
 .yz-pomelo > button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .yz-pomelo > svg { margin-top: -10px; }
 .yz-pomelo ellipse { fill: var(--color-shadow); }
-.yz-poke { margin-top: 2px; font-size: 13px; line-height: 20px; opacity: .75; }
 
 .yz-list { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
 

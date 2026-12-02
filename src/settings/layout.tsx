@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { CircleQuestionMark } from "@/shared/icons";
 
-function HelpTip(props: { text: ReactNode }) {
+export function HelpTip(props: { text: ReactNode }) {
   return (
     <span className="group/help relative inline-flex align-middle">
       <button

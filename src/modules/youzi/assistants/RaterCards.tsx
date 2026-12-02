@@ -88,11 +88,11 @@ function StartRound(p: Props & { practice: RaterPractice; write: Write; open: (i
     void p.write(() => raterApi.start({ mode, job: mode === "按 JD" ? job : null, questions: chosen, count: mode === "随机" ? Number(count) || 0 : 0, advice: mode === "按 JD" ? pick?.advice ?? "" : "" }));
   };
   const removeRound = async (id: string) => {
-    if (await confirm({ title: "删除这一轮？", message: "这一轮的会 / 不熟也从练习记录里去掉。", danger: true, confirmLabel: "删除" })) void p.write(() => raterApi.removeRound(id));
+    if (await confirm({ title: "删除这一轮？", message: "这一轮的记录一起删掉", danger: true, confirmLabel: "删除" })) void p.write(() => raterApi.removeRound(id));
   };
   const rounds = useSelect(p.practice.rounds.map((r) => r.id));
   const removeRounds = async () => {
-    if (await confirm({ title: `删除 ${rounds.count} 轮？`, message: "这几轮的会 / 不熟也从练习记录里去掉。", danger: true, confirmLabel: "删除" })) void p.write(() => raterApi.removeRounds([...rounds.picked]), () => rounds.exit());
+    if (await confirm({ title: `删除 ${rounds.count} 轮？`, message: "这几轮的记录一起删掉", danger: true, confirmLabel: "删除" })) void p.write(() => raterApi.removeRounds([...rounds.picked]), () => rounds.exit());
   };
   const toggle = (id: string) => setOff((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const row = (q: RaterQuestion, right: ReactNode) => <div key={q.id} className="flex min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-sm hover:bg-muted/60">
@@ -125,7 +125,7 @@ function StartRound(p: Props & { practice: RaterPractice; write: Write; open: (i
       </div>}
       {mode === "按 JD" && <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <PickField<number | null> ariaLabel="岗位" title="按哪个岗位挑卡" value={job} placeholder="选择岗位" options={jobPicks(jobs.data ?? [])} onChange={(j) => { setJob(j); setPick(null); }} />
+          <PickField<number | null> ariaLabel="岗位" title="岗位" value={job} placeholder="选择岗位" options={jobPicks(jobs.data ?? [])} onChange={(j) => { setJob(j); setPick(null); }} />
           <Button disabled={p.busy || picking || job == null || !p.can("pick")} onClick={() => void runPick()}><Sparkles size={14} />{picking ? "正在挑…" : pick ? "重新挑" : "让柚子挑"}</Button>
         </div>
         {pick && <div className="space-y-2">
@@ -209,8 +209,8 @@ function Practice(p: Props & { round: RaterRound; write: Write; ended: (out: Rat
           </div>
           <div className={`rater-flip-face rater-flip-back flex min-h-64 flex-col gap-3 rounded-card border bg-card p-6 shadow-sm ${card.follow ? "border-[1.5px] border-dashed" : ""}`}>
             <span className="text-xs text-muted-foreground">{card.text}</span>
-            {card.follow && <span className="text-xs text-muted-foreground">柚子的参考答案</span>}
-            <span className="whitespace-pre-wrap leading-relaxed">{q || card.follow ? answer.trim() || "还没写答案" : "这道题已经删除了"}</span>
+            {card.follow && <span className="text-xs text-muted-foreground">参考答案</span>}
+            <span className="whitespace-pre-wrap leading-relaxed">{q || card.follow ? answer.trim() || "还没写答案" : "题已删除"}</span>
           </div>
         </div>
       </button>
@@ -263,7 +263,7 @@ function RoundView(p: Props & { id: string; fresh: boolean; write: Write; back: 
   const note = (i: number) => r.feedback?.notes.find((n) => n.card === i)?.text;
   const keep = (i: number) => void p.guarded(async () => { qc.setQueryData(key, await raterApi.keep(r.id, i)); await qc.invalidateQueries({ queryKey: RATER_KEY, exact: true }); });
   const remove = async () => {
-    if (await confirm({ title: "删除这一轮？", message: "这一轮的会 / 不熟也从练习记录里去掉。", danger: true, confirmLabel: "删除" })) void p.write(() => raterApi.removeRound(r.id), () => p.back());
+    if (await confirm({ title: "删除这一轮？", message: "这一轮的记录一起删掉", danger: true, confirmLabel: "删除" })) void p.write(() => raterApi.removeRound(r.id), () => p.back());
   };
   const line = ({ c, i }: { c: RaterCard; i: number }) => <li key={i} className={`space-y-1 rounded-control border bg-card px-3 py-2 text-sm ${c.follow ? "border-[1.5px] border-dashed" : ""}`}>
     <div className="flex items-start gap-2"><span className="min-w-0 flex-1 font-medium">{c.text}</span>{c.follow && <span className={`shrink-0 text-xs ${c.mark === RATER_UNSURE ? "text-primary" : "text-muted-foreground"}`}>{c.mark ?? "没练到"}</span>}</div>

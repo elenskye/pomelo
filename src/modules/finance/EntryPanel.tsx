@@ -124,7 +124,7 @@ export function EntryPanel(props: {
     ev.preventDefault();
     setError(null);
     const amount = parseMoney(d.amount);
-    if (amount === null || amount <= 0) return setError("请填一个大于 0 的金额");
+    if (amount === null || amount <= 0) return setError("金额要大于 0");
     const patch = { isRefund: d.isRefund, refundOf: d.isRefund ? d.refundOf : null, flow: d.flow, amount, currency: d.currency, day: d.day, endDay: d.endDay || null, kindId: d.kindId, note: d.note.trim() || null };
     try {
       if (e) {
@@ -156,7 +156,7 @@ export function EntryPanel(props: {
       onSubmit={save}
       onDelete={e ? () => void del() : undefined}
       error={error}
-      meta={from ? `由固定支出「${from.name}」自动记上` : undefined}
+      meta={from ? `来自固定支出「${from.name}」` : undefined}
       extra={confirmDialog}
     >
       {quick && <QuickFill module="finance" record={e?.id} onFill={fill} autoFocus={!e} />}
@@ -230,7 +230,7 @@ export function FixedPanel(props: {
     ev.preventDefault();
     setError(null);
     const amount = parseMoney(d.amount);
-    if (amount === null || amount <= 0) return setError("请填一个大于 0 的金额");
+    if (amount === null || amount <= 0) return setError("金额要大于 0");
     const patch = {
       name: d.name,
       flow: d.flow,
@@ -256,7 +256,7 @@ export function FixedPanel(props: {
     }
   };
   const del = async () => {
-    if (!f || !(await confirm({ title: `删除固定支出「${f.name}」？`, message: "已经记上的那些笔会留着。", confirmLabel: "删除", danger: true }))) return;
+    if (!f || !(await confirm({ title: `删除固定支出「${f.name}」？`, confirmLabel: "删除", danger: true }))) return;
     m.deleteFixed.mutate(f.id, {
       onSuccess: () => {
         toast("已删除");

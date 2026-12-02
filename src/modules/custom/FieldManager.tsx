@@ -116,7 +116,6 @@ export function FieldManager(props: { moduleId: number; fields: Field[]; itemCou
       <div className="flex items-center gap-2.5 border-b px-1 pb-2 text-sm">
         <span className="w-4" />
         <span className="flex-1">名称</span>
-        <span className="text-xs text-muted-foreground">每一条都有</span>
       </div>
       <div ref={sort.listRef} className="-m-1 max-h-[50vh] overflow-y-auto p-1">
         {props.fields.map((f) => (

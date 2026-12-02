@@ -25,14 +25,14 @@ export function SeekerJobPicker(props: { lang: SeekerLang; draft: SeekerDraft | 
     const next = jobs.data?.find((j) => j.id === id);
     const jd = props.draft?.jd.trim() ?? "";
     const note = next?.note?.trim() ?? "";
-    if (next && note && jd && note !== jd && !(await confirm({ title: "换成这个岗位？", message: "目标 JD 会换成这个岗位的备注。" }))) return;
+    if (next && note && jd && note !== jd && !(await confirm({ title: "换成这个岗位？", message: "目标 JD 会换成它的备注" }))) return;
     await props.write(() => seekerApi.useJob(id, props.draft ? draftLang(props.draft) : props.lang));
   };
   return (
     <>
     <fieldset disabled={props.busy} className="flex flex-col gap-1.5">
       <span className="text-xs text-muted-foreground">岗位</span>
-      <PickField<number | null> block ariaLabel="简历的岗位" title="这份简历的岗位" value={job?.id ?? null} options={[{ value: null, label: "不关联岗位" }, ...jobPicks(jobs.data ?? [])]} onChange={(id) => void pick(id)} />
+      <PickField<number | null> block ariaLabel="简历的岗位" title="岗位" value={job?.id ?? null} options={[{ value: null, label: "不关联" }, ...jobPicks(jobs.data ?? [])]} onChange={(id) => void pick(id)} />
       {job && !!knowledge.data?.companies.length && company.data && (
         <p className="text-xs text-muted-foreground">公司资料：{folder ? (company.data.companies.find((c) => c.folder === folder)?.name ?? folder) : "没对上"}</p>
       )}
@@ -61,7 +61,7 @@ export function SeekerKnowledgeSettings(props: { folder: string; busy: boolean }
   const problem = k.isError ? errorText(k.error) : d?.error;
   return (
     <Section title="知识库">
-      <Row label="位置">{problem ? <span className="text-destructive">{problem}</span> : d?.path ? <Path value={d.path} /> : <span className="text-muted-foreground">Seeker 文件夹里没有 knowledge/</span>}</Row>
+      <Row label="位置">{problem ? <span className="text-destructive">{problem}</span> : d?.path ? <Path value={d.path} /> : <span className="text-muted-foreground">没有 knowledge/</span>}</Row>
       {d?.path && (
         <>
           <Row label="知识库" actions={!d.library && <Button disabled={props.busy} onClick={() => void add()}>加进知识库</Button>}>{d.library ? `在「${d.library}」里` : <span className="text-muted-foreground">还没加</span>}</Row>

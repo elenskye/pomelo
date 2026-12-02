@@ -322,18 +322,22 @@ export default function TodoPage() {
               <PlacedList items={agenda.overdue} today={today} selectedId={selectedId} onOpen={(t) => void openEdit(t)} />
             </Section>
           )}
-          {agenda && agenda.due.length > 0 && (
-            <Section title={`今天 ${agenda.due.length}`}>
+          {/* the view is 今天: its list needs a title only next to 已过期 */}
+          {agenda && agenda.due.length > 0 &&
+            (agenda.overdue.length > 0 ? (
+              <Section title={`今天 ${agenda.due.length}`}>
+                <PlacedList items={agenda.due} today={today} selectedId={selectedId} onOpen={(t) => void openEdit(t)} />
+              </Section>
+            ) : (
               <PlacedList items={agenda.due} today={today} selectedId={selectedId} onOpen={(t) => void openEdit(t)} />
-            </Section>
-          )}
+            ))}
           {agenda && agenda.overdue.length + agenda.due.length === 0 && (
             <EmptyState art="todo" title="今天没有安排，喝杯茶吧" />
           )}
           {gid !== null && (
             <QuickAdd
               inputRef={quickRef}
-              placeholder="添加今天要做的事"
+              placeholder="今天要做的事"
               onAdd={(title) => mut.createTask.mutateAsync({ title, groupId: gid, dueDate: today })}
               extra={
                 <Dropdown
@@ -464,7 +468,7 @@ export default function TodoPage() {
           <ProgressBar done={g.done} total={g.total} />
           {allDone && (
             <div className="flex items-center justify-between gap-3 rounded-card border bg-card px-4 py-2.5 text-sm">
-              <span>全部完成了 🎉 要把这个目标标为「已完成」，写几句复盘吗？</span>
+              <span>全部完成了 🎉</span>
               <Button variant="primary" onClick={() => setGoalDialog({ goal: g, groupId: g.groupId, presetStatus: "done" })}>
                 标为已完成
               </Button>

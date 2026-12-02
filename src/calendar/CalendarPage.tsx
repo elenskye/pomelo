@@ -2,7 +2,7 @@
 // a page, not a module — the desk's 本月小月历 opens it (站主 2026-11-08). 一步一步、来日方长、出门走走、投石问路 on one
 // month (calendar.rs decides what goes where), read-only: 6 weeks from Monday, each day lists its things (3 at most,
 // else 2 and「还有 N 项」); ‹ › change the month,「今天」comes back, the chips choose which kinds show. Click one: a
-// card with what it is, and「去某模块看这一条」opens the record there.
+// card with what it is, and「打开」opens the record there.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useHiddenModules } from "@/app/hidden";
@@ -16,7 +16,7 @@ import { useCalendar, type CalendarEntry } from "./api";
 import "./calendar.css";
 
 const NAMES: Record<CalendarEntry["source"], string> = { todo: "待办", day: "日子", trip: "出行", job: "面试" };
-const STATE: Record<CalendarEntry["state"], string> = { due: "截止", next: "重复的下一次", done: "做完了", day: "纪念日", birthday: "生日", document: "证件到期", depart: "出发", active: "在进行", got: "拿到" };
+const STATE: Record<CalendarEntry["state"], string> = { due: "截止", next: "下一次", done: "做完了", day: "纪念日", birthday: "生日", document: "证件到期", depart: "出发", active: "在进行", got: "拿到" };
 
 export default function CalendarPage() {
   const today = toYmd(new Date());
@@ -146,7 +146,7 @@ export default function CalendarPage() {
               {Number(pop.e.day.slice(5, 7))} 月 {Number(pop.e.day.slice(8))} 日{pop.e.note ? ` · ${pop.e.note}` : ""}
             </div>
             <button type="button" className="pm-link" onClick={() => void navigate(`/${pop.e.module}`, { state: { open: pop.e } })}>
-              去「{moduleById(pop.e.module).label}」看这一条
+              打开
             </button>
           </div>
         )}

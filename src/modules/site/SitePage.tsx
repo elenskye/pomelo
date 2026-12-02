@@ -1,7 +1,7 @@
 // 呦呦漫游: the personal website. Header: 正式网站 · love-shuyu (the hidden page, online) · 本地预览 (starts the
 // site's dev server first) · GitHub · Vercel. Pages: 发布 · 作品 · Now · 关于我 · 职业 · 资源库 · 站点; leaving unsaved edits (another work, another
-// page) asks first. A folder that can't be used shows why (开发版 without its copy: 建副本). The ↻ at the
-// sub-page row reads the folder again (after changes made outside Pomelo; unsaved edits are asked about first).
+// page) asks first. A folder that can't be used shows why (开发版 without its copy: 建副本). The ↻ after the
+// header's links reads the folder again (after changes made outside Pomelo; unsaved edits are asked about first).
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -47,7 +47,7 @@ function Entry(props: { label: string; onClick: () => void; dot?: boolean; busy?
   );
 }
 
-function Entries(props: { o: Overview; vercelUrl: string | null }) {
+function Entries(props: { o: Overview; vercelUrl: string | null; reread?: () => Promise<void> }) {
   const { o } = props;
   const qc = useQueryClient();
   const toast = useToast();
@@ -103,6 +103,7 @@ function Entries(props: { o: Overview; vercelUrl: string | null }) {
           <Entry label="Vercel" onClick={() => open(props.vercelUrl!)} />
         </>
       )}
+      {props.reread && <span className="ml-1.5 flex"><RefreshButton label="重新读网站文件夹" onRefresh={props.reread} /></span>}
     </div>
   );
 }
@@ -170,16 +171,12 @@ export default function SitePage() {
   usePageContext({ module: "site", page: TABS.find((t) => t.value === tab)!.label });
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
-      <PageHeader title={m.label} right={o && <Entries o={o} vercelUrl={history?.vercelUrl ?? null} />} />
+      <PageHeader title={m.label} right={o && <Entries o={o} vercelUrl={history?.vercelUrl ?? null} reread={o.problem ? undefined : reread} />} />
       {o &&
         (o.problem ? (
           <ProblemView o={o} />
         ) : (
           <>
-            <div className="flex shrink-0 items-center gap-2 px-8 pb-3">
-              <span className="flex-1" />
-              <RefreshButton label="重新读网站文件夹" onRefresh={reread} />
-            </div>
             {tab === "publish" ? (
               <PublishPage o={o} history={history ?? null} />
             ) : tab === "works" ? (

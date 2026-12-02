@@ -39,7 +39,7 @@ export function StatsView() {
         <Kpi label="拿到" value={fmt(s.got)} />
       </div>
       <ChartCard
-        title={span === "day" ? "最近 30 天每天投了几份" : "最近 12 周每周投了几份"}
+        title={span === "day" ? "最近 30 天" : "最近 12 周"}
         actions={
           <Segmented
             ariaLabel="按天还是按周"

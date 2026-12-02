@@ -1,5 +1,5 @@
 // A note set into an article (`![[念念不忘/…]]`, bear.ts) as HTML: a small white card — 念念不忘's sticker and the time,
-// 「去念念不忘看这一条」 at the right, then the note's whole text the way its card reads (bold, highlight, underline,
+// 「打开」 at the right, then the note's whole text the way its card reads (bold, highlight, underline,
 // lists, #tags, links as names). Gone: a dashed box 「这条笔记不在了」.
 import { markSvg } from "@/shared/marks";
 import { atoms, LIST, pairMarks } from "@/shared/editor/lite";
@@ -73,5 +73,5 @@ export function noteCardHtml(t: Thing | null | undefined, sticker: (module: stri
       return li ? `<div class="emb-li">${li[3] ? `${li[3]}.` : "•"} ${lineHtml(li[5], sticker)}</div>` : `<div>${lineHtml(l.trimStart(), sticker)}</div>`;
     })
     .join("");
-  return `<div class="emb-card"><div class="emb-h">${sticker("notes")}<span>${esc(noteWhen(t.date ?? ""))}</span><span class="emb-op" data-open-note="${t.id}" title="去念念不忘看这一条">${open}</span></div><div class="emb-t">${body}</div></div>`;
+  return `<div class="emb-card"><div class="emb-h">${sticker("notes")}<span>${esc(noteWhen(t.date ?? ""))}</span><span class="emb-op" data-open-note="${t.id}" title="打开">${open}</span></div><div class="emb-t">${body}</div></div>`;
 }

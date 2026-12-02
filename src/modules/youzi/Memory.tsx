@@ -34,7 +34,7 @@ function ScopePicker(props: { projects: ProjectRow[]; value: number | null; onCh
     <Dropdown<number | null>
       ariaLabel="保存到"
       value={props.value}
-      options={[{ value: null, label: "全局（所有对话）" }, ...props.projects.map((p) => ({ value: p.id, label: `项目：${p.name}` }))]}
+      options={[{ value: null, label: "全局" }, ...props.projects.map((p) => ({ value: p.id, label: `项目：${p.name}` }))]}
       onChange={props.onChange}
     />
   );
@@ -174,10 +174,10 @@ export function MemoriesTab(props: { projects: ProjectRow[]; sessionIds: number[
   const scope = (m: Memory) => {
     if (m.projectId == null) return "全局";
     const shared = m.sharedProjectIds.map(name).filter(Boolean);
-    return `项目：${name(m.projectId) ?? "已删除的项目"}${shared.length ? `，同时用于 ${shared.join("、")}` : ""}`;
+    return `项目：${name(m.projectId) ?? "已删除"}${shared.length ? `，也用于 ${shared.join("、")}` : ""}`;
   };
   const sourceText = (m: Memory) =>
-    m.source === "import" ? "从用途预设拆分" : m.source === "manual" ? "手动添加" : m.sourceSessionId == null || props.sessionIds.includes(m.sourceSessionId) ? "对话中保存" : "对话中保存（对话已删除）";
+    m.source === "import" ? "来自预设" : m.source === "manual" ? "手动添加" : m.sourceSessionId == null || props.sessionIds.includes(m.sourceSessionId) ? "来自对话" : "来自已删除的对话";
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-3 px-5 pt-4 pb-2">
@@ -195,7 +195,7 @@ export function MemoriesTab(props: { projects: ProjectRow[]; sessionIds: number[
       </div>
       <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
         <div className="space-y-2 px-5 pb-4">
-          {!shown.length && <p className="py-6 text-center text-sm text-muted-foreground">{list.length ? "这个范围里没有记忆" : "还没有记忆"}</p>}
+          {!shown.length && <p className="py-6 text-center text-sm text-muted-foreground">{list.length ? "这里没有记忆" : "还没有记忆"}</p>}
           {shown.map((m) => (
             <div key={m.id} className="flex items-start gap-3 rounded-card border bg-card px-4 py-3">
               <div className="min-w-0 flex-1">
@@ -224,13 +224,13 @@ export function MemoriesTab(props: { projects: ProjectRow[]; sessionIds: number[
                 align="end"
                 options={[
                   { value: "edit", label: "编辑…" },
-                  { value: "local", label: m.localOnly ? "允许云端模型使用" : "设为仅本地" },
+                  { value: "local", label: m.localOnly ? "取消仅本地" : "设为仅本地" },
                 ]}
                 actions={[
                   {
                     label: <span className="text-destructive">删除…</span>,
                     onSelect: () =>
-                      void props.confirm({ title: "删除这条记忆？", message: "用过它的回复仍会显示当时的内容。", confirmLabel: "删除", danger: true }).then((ok) => ok && act(youziApi.memoryDelete(m.id))),
+                      void props.confirm({ title: "删除这条记忆？", confirmLabel: "删除", danger: true }).then((ok) => ok && act(youziApi.memoryDelete(m.id))),
                   },
                 ]}
                 onChange={(v) => (v === "edit" ? setEditing(m) : v === "local" ? act(youziApi.memoryFlag(m.id, "localOnly", !m.localOnly)) : null)}
@@ -305,7 +305,7 @@ export function UsedMemories(props: { memories: UsedMemory[] }) {
     <details className="youzi-think group/mem mt-1.5" data-find-skip>
       <summary className="inline-flex cursor-default list-none items-center gap-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
         <ChevronRight size={12} className="transition-transform duration-150 group-open/mem:rotate-90" />
-        本轮使用了 {props.memories.length} 条记忆
+        用了 {props.memories.length} 条记忆
       </summary>
       <ul className="mt-1 space-y-1 border-l-2 pl-3 font-reading text-[13.5px] text-muted-foreground">
         {props.memories.map((m, i) => (

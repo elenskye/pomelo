@@ -141,9 +141,9 @@ export function StickerBook(props: { onClose: () => void; onAsk: ((text: string)
       y: e.clientY,
       rows: [
         { label: "改名", icon: <Pencil size={14} />, onSelect: () => setEditCat(id) },
-        { label: "在这里新建「五花八门」", icon: <ListChecks size={14} />, onSelect: () => setMaking({ template: "list", cat: id }) },
-        { label: "在这里新建「循序渐进」", icon: <TrendingUp size={14} />, onSelect: () => setMaking({ template: "progress", cat: id }) },
-        ...(empty ? ["-" as const, { label: "删除这个分类", icon: <Trash2 size={14} />, onSelect: () => dock.deleteCat(id) }] : []),
+        { label: "新建「五花八门」", icon: <ListChecks size={14} />, onSelect: () => setMaking({ template: "list", cat: id }) },
+        { label: "新建「循序渐进」", icon: <TrendingUp size={14} />, onSelect: () => setMaking({ template: "progress", cat: id }) },
+        ...(empty ? ["-" as const, { label: "删除", icon: <Trash2 size={14} />, onSelect: () => dock.deleteCat(id) }] : []),
       ],
     });
   };
@@ -155,10 +155,7 @@ export function StickerBook(props: { onClose: () => void; onAsk: ((text: string)
         <div className="bin">
           <div className="bhead">
             <PomeloFace face={wow ? "wow" : "idle"} size={64} />
-            <div>
-              <div className="bt">柚子的贴纸簿</div>
-              <div className="bsub">撕一张贴纸，就去那里 · 拖出簿子放到桌上也行</div>
-            </div>
+            <div className="bt">柚子的贴纸簿</div>
             <div className="badd">
               <button
                 type="button"
@@ -214,7 +211,7 @@ export function StickerBook(props: { onClose: () => void; onAsk: ((text: string)
               }}
             >
               <HandIcon name="sparkle" size={14} />
-              <span>没有这一页，问柚子「{q.trim()}」</span>
+              <span>问柚子「{q.trim()}」</span>
             </button>
           )}
           <div className="bgrid">

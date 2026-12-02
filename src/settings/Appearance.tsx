@@ -15,7 +15,7 @@ export function AppearanceSection() {
   const mode = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
   return (
     <Section title="外观">
-      <Row label="配色" help="5 套配色，每套都有浅色和深色。速记小窗跟着一起换。">
+      <Row label="配色">
         <div role="radiogroup" aria-label="配色" className="flex flex-wrap gap-3 py-1">
           {PALETTES.map((p) => {
             const on = p.id === a.palette;

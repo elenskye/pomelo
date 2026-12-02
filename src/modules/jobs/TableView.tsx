@@ -25,8 +25,8 @@ function When({ j }: { j: Job }) {
   );
 }
 
-/** `onFilter`: the filters as shown (for the 小窗), null = none. */
-export function TableView(props: { jobs: Job[]; selectedId: number | null; onOpen: (j: Job) => void; onFilter?: (text: string | null) => void }) {
+/** `onFilter`: the filters as shown (for the 小窗), null = none; `action`: the page's 新投递, at the end of the filter row. */
+export function TableView(props: { jobs: Job[]; selectedId: number | null; onOpen: (j: Job) => void; onFilter?: (text: string | null) => void; action?: React.ReactNode }) {
   const { data: statuses = [] } = useStatuses();
   const { data: channels = [] } = useKinds(CHANNELS);
   const m = useJobMutations();
@@ -71,8 +71,9 @@ export function TableView(props: { jobs: Job[]; selectedId: number | null; onOpe
       <div className="flex flex-wrap items-center gap-2">
         <Segmented ariaLabel="筛选" value={filter} onChange={setFilter} options={filters.map((f) => ({ value: f.value, label: `${f.label} ${props.jobs.filter((j) => inFilter(j, f.value)).length}` }))} />
         <div className="w-56">
-          <SearchInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索公司、岗位、地点" aria-label="搜索" />
+          <SearchInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索" aria-label="搜索" />
         </div>
+        {props.action && <div className="ml-auto">{props.action}</div>}
       </div>
       {shown.length === 0 ? (
         props.jobs.length === 0 ? <EmptyState art="jobs" title="还没有投递" /> : <p className="py-10 text-center text-muted-foreground">没有符合的投递</p>

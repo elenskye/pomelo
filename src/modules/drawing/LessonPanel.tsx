@@ -111,7 +111,7 @@ export function LessonPanel(props: {
       onSubmit={save}
       onDelete={lesson ? () => void del() : undefined}
       error={error}
-      meta={isNew ? "新课节会加在这门课的最后。" : `添加于 ${new Date(lesson.createdAt).toLocaleDateString("zh-CN")}`}
+      meta={isNew ? undefined : `添加于 ${new Date(lesson.createdAt).toLocaleDateString("zh-CN")}`}
       extra={confirmDialog}
     >
       <Field label="课名">

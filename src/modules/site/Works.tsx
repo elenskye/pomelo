@@ -75,7 +75,7 @@ function NewWorkDialog(props: { onClose: () => void; onCreated: (slug: string) =
       <Field label="标题">
         <TextInput autoFocus value={title} onChange={(e) => setTitle(e.target.value)} />
       </Field>
-      <Field label="slug（网址里的名字）">
+      <Field label="slug">
         <TextInput value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} className="font-mono" />
       </Field>
     </Modal>

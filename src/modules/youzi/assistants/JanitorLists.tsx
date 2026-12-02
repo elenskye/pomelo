@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppWindow, Archive, Bot, Braces, CircleQuestionMark, Code, Container, Copy, Database, Disc3, Download, Dustpan, FolderOpen, Ghost, Hammer, Mail, Package, Smartphone, Sparkles, Weight, Wrench, type IconType } from "@/shared/icons";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button, EmptyState, IconButton, Picked } from "@/shared/ui";
+import { HelpTip } from "@/settings/layout";
 import { JANITOR_KEY, ago, bytes, janitorApi, type JanitorEnv, type JanitorEnvItem, type JanitorGroup, type JanitorItem, type JanitorOutcome, type JanitorOverview } from "./janitorApi";
 
 type Tone = "mint" | "sky" | "pink" | "orange" | "grape";
@@ -133,10 +134,10 @@ function CategoryCard(props: { g: JanitorGroup; home: string; on: (it: JanitorIt
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-baseline gap-2">
             <span className="min-w-0 truncate font-bold">{g.name}</span>
+            {g.rebuild && <HelpTip text={[g.rebuild, g.takes, g.network ? "要联网" : "不用联网"].filter(Boolean).join(" · ")} />}
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{g.items.length} 项</span>
             <span className="ml-auto shrink-0 tabular-nums">{bytes(g.size)}</span>
           </div>
-          {g.rebuild && <p className="text-xs text-muted-foreground">{[g.rebuild, g.takes, g.network ? "要联网" : "不用联网"].filter(Boolean).join(" · ")}</p>}
         </div>
       </div>
       <ul className="divide-y">
@@ -153,12 +154,14 @@ function LitterCard(props: { g: JanitorGroup; busy: boolean; clean: (it: Janitor
   return (
     <section className="mb-5 rounded-card border bg-card px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span className="font-bold">{props.g.name}</span>
+        <span className="flex items-center gap-1.5 font-bold">
+          {props.g.name}
+          {props.g.rebuild && <HelpTip text={props.g.rebuild} />}
+        </span>
         <span className="text-sm text-muted-foreground tabular-nums">{it.tag} · {bytes(it.size)}</span>
         {it.inUse && <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs">在用 · {it.inUse}</span>}
         <Button className="ml-auto" disabled={props.busy || !!it.inUse} onClick={() => props.clean(it)}>清理这 {it.tag}</Button>
       </div>
-      {props.g.rebuild && <p className="mt-1 text-xs text-muted-foreground">{props.g.rebuild}</p>}
     </section>
   );
 }
@@ -250,22 +253,22 @@ export function CleanTab(props: { ov: JanitorOverview }) {
   };
   const clean = async () => {
     if (!chosen.length) return;
-    if (!(await confirm({ title: `清理选中的 ${chosen.length} 项？`, message: `腾出约 ${bytes(chosenSize)}。直接删除，不进废纸篓。`, confirmLabel: "清理", danger: true }))) return;
+    if (!(await confirm({ title: `清理选中的 ${chosen.length} 项？`, message: `约 ${bytes(chosenSize)} · 不进废纸篓`, confirmLabel: "清理", danger: true }))) return;
     await run("clean", () => janitorApi.clean(chosen.map((i) => i.id)), "清理");
   };
   const cleanLitter = async (g: JanitorGroup, it: JanitorItem) => {
-    if (!(await confirm({ title: `清理 ${it.tag} ${g.name}？`, message: `一共 ${bytes(it.size)}。直接删除，不进废纸篓。`, confirmLabel: "清理", danger: true }))) return;
+    if (!(await confirm({ title: `清理 ${it.tag} ${g.name}？`, message: `${bytes(it.size)} · 不进废纸篓`, confirmLabel: "清理", danger: true }))) return;
     await run("litter", () => janitorApi.clean([it.id]), "清理", (o) => `清理了 ${it.tag} ${g.name}，腾出 ${bytes(o.freed)}`);
   };
   const toTrash = async () => {
     if (!listedItems.length) return;
-    if (!(await confirm({ title: `把 ${listedItems.length} 项移到废纸篓？`, message: `一共 ${bytes(listedSize)}，在废纸篓里还能放回去。`, confirmLabel: "移到废纸篓" }))) return;
+    if (!(await confirm({ title: `把 ${listedItems.length} 项移到废纸篓？`, message: bytes(listedSize), confirmLabel: "移到废纸篓" }))) return;
     const guarded = listedItems.filter((i) => i.protected);
     let ok = false;
     if (guarded.length) {
       ok = await confirm({
-        title: `其中 ${guarded.length} 项在受保护的地方`,
-        message: guarded.slice(0, 5).map((i) => `${i.title}（${i.protected}）`).join("、") + (guarded.length > 5 ? " 等" : "") + "。也移到废纸篓吗？",
+        title: `${guarded.length} 项受保护，也移走？`,
+        message: guarded.slice(0, 5).map((i) => `${i.title}（${i.protected}）`).join("、") + (guarded.length > 5 ? " 等" : ""),
         confirmLabel: "也移走",
         danger: true,
       });
@@ -276,7 +279,7 @@ export function CleanTab(props: { ov: JanitorOverview }) {
   };
   const emptyTrash = async () => {
     if (!summary) return;
-    if (!(await confirm({ title: "清空废纸篓？", message: `${summary.trash.count} 项、${bytes(summary.trash.size)}，清空后找不回来。`, confirmLabel: "清空", danger: true }))) return;
+    if (!(await confirm({ title: "清空废纸篓？", message: `${summary.trash.count} 项 · ${bytes(summary.trash.size)} · 找不回来`, confirmLabel: "清空", danger: true }))) return;
     await run("empty", janitorApi.emptyTrash, "清空");
   };
   if (!summary) return <EmptyState title={props.ov.scan.running ? "正在扫描磁盘…" : "还没扫描"} />;
@@ -344,7 +347,7 @@ export function CleanTab(props: { ov: JanitorOverview }) {
                       ))}
                     </ul>
                   ) : (
-                    <p className="px-4 py-2 text-sm text-muted-foreground">Docker 没开，只知道一共多大</p>
+                    <p className="px-4 py-2 text-sm text-muted-foreground">Docker 没开</p>
                   )}
                 </section>
               ) : (

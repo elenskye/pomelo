@@ -237,7 +237,7 @@ function IndexControl(props: { file: ProjectFile; act: (p: Promise<unknown>) => 
               <span className="block h-full bg-primary" style={{ width: `${(s.done / s.total) * 100}%` }} />
             </span>
           ) : null}
-          {s.kind === "queued" ? "等待建立索引" : s.total > 0 ? `正在建立索引 ${s.done}/${s.total}` : "正在建立索引…"}
+          {s.kind === "queued" ? "排队中" : s.total > 0 ? `索引中 ${s.done}/${s.total}` : "索引中…"}
           <button type="button" className={small} onClick={() => props.act(youziApi.indexStop(f.id))}>
             停止
           </button>
@@ -246,7 +246,7 @@ function IndexControl(props: { file: ProjectFile; act: (p: Promise<unknown>) => 
     case "ready":
       return (
         <span className="flex items-center gap-1 text-xs text-muted-foreground">
-          <CircleCheck size={13} /> 已建立索引
+          <CircleCheck size={13} /> 已索引
         </span>
       );
     case "failed":
@@ -261,7 +261,7 @@ function IndexControl(props: { file: ProjectFile; act: (p: Promise<unknown>) => 
     case "incomplete":
       return (
         <button type="button" className={small} disabled={!usableFile(f)} onClick={() => props.act(youziApi.indexRebuild(f.id))}>
-          重新建立索引
+          重建索引
         </button>
       );
   }
@@ -293,7 +293,7 @@ export function ProjectFiles(props: { projectId: number; projectName: string; on
   };
   const remove = async (f: ProjectFile) => {
     const name = currentFile(f)?.name ?? "资料";
-    if (await confirm({ title: `移除资料「${name}」？`, message: "项目里的对话不再用它，索引一起删掉；用过它的消息仍会显示它。文件副本留在附件库。", confirmLabel: "移除", danger: true }))
+    if (await confirm({ title: `移除资料「${name}」？`, message: "索引一起删掉。", confirmLabel: "移除", danger: true }))
       act(youziApi.projectFileRemove(f.id));
   };
   return (
@@ -346,7 +346,7 @@ export function ProjectFiles(props: { projectId: number; projectName: string; on
                   align="end"
                   options={[
                     ...old.map((v) => ({ value: `v${v.version}`, label: `打开第 ${v.version} 版`, group: "旧版本" })),
-                    { value: "replace", label: "替换为新版本…" },
+                    { value: "replace", label: "换新版本…" },
                     ...(f.indexed ? [{ value: "unindex", label: "取消索引" }] : []),
                   ]}
                   actions={[{ label: <span className="text-destructive">移除…</span>, onSelect: () => void remove(f) }]}
@@ -402,7 +402,7 @@ export function FilesButton(props: { files: ProjectFile[]; selected: number[]; o
             className="z-40 w-80 animate-pop-in rounded-card border bg-popover p-1.5 text-foreground shadow-lg"
           >
             <div className="-m-1 max-h-72 overflow-y-auto p-1">
-              {!props.files.length && <p className="px-2 py-1.5 text-sm text-muted-foreground">这个项目还没有资料</p>}
+              {!props.files.length && <p className="px-2 py-1.5 text-sm text-muted-foreground">还没有资料</p>}
               {props.files.map((f) => {
                 const cur = currentFile(f);
                 const on = props.selected.includes(f.id);

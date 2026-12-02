@@ -43,14 +43,14 @@ export function useConversationActions() {
       });
       return ok && run(() => youziApi.remove(ids));
     },
-    copy: (id: number) => run(() => youziApi.copyConversation(id), "已复制整段对话"),
+    copy: (id: number) => run(() => youziApi.copyConversation(id), "已复制"),
     exportMarkdown: async (id: number, title: string) => {
       const path = await save({ defaultPath: `${fileName(title)}.md`, filters: [{ name: "Markdown", extensions: ["md"] }] });
       if (path) await run(() => youziApi.exportMarkdown(id, path), "已导出");
     },
     exportPackage: async (id: number, title: string) => {
       const path = await save({ defaultPath: fileName(title) });
-      if (path) await run(() => youziApi.exportPackage(id, path), "已导出完整包");
+      if (path) await run(() => youziApi.exportPackage(id, path), "已导出");
     },
   };
 }

@@ -92,7 +92,7 @@ const REVIEW: Record<Review["status"], string> = { proposed: "待批", approved:
 /** A board's 批准状态 after its title, as the bench words it; 退回 shows why on hover. */
 function ReviewMark({ r }: { r: Review }) {
   const label = `${REVIEW[r.status]}${r.changed ? " · 改过" : ""}`;
-  const tip = [r.note && `${r.status === "rejected" ? "原因" : "备注"}：${r.note}`, r.changed && "标完以后这张板又改过"].filter(Boolean).join("\n");
+  const tip = r.note ? `${r.status === "rejected" ? "原因" : "备注"}：${r.note}` : "";
   return (
     <span className={`cv-review ${r.status}`} title={tip || undefined}>
       {label}
@@ -313,7 +313,7 @@ export default function CanvasPage() {
     }
   };
   const remove = async (r: CanvasRow, page: Page | null) => {
-    if (page && pages.length < 2) return toast("只剩这一页了：要删就删整块画布", "error");
+    if (page && pages.length < 2) return toast("只剩这一页了", "error");
     const n = page ? (detail?.boards.filter((b) => b.page === page.id).length ?? 0) : r.boards;
     const ok = await confirm({
       title: page ? `删除「${page.name}」这一页？` : `删除「${r.title}」？`,

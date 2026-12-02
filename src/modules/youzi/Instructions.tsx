@@ -18,12 +18,12 @@ export const NO_SETTING: SessionSetting = { content: "", presetId: null };
 type FilesPreview = { selected: string[]; plan: RetrievalPlan | null; cloud: boolean; onManage: () => void };
 
 function filesLines(f: FilesPreview) {
-  const out = [f.selected.length ? `这条消息使用全文：${f.selected.join("、")}。` : "这条消息没有选用资料。"];
   const ready = f.plan?.readyNames.length ?? 0;
-  if (ready) out.push(`发送时从 ${ready} 份已建立索引的资料中检索相关段落。`);
-  else out.push(f.selected.length ? "没有其他已建立索引的资料，不会自动检索。" : "没有已建立索引的资料，不会自动检索。");
-  if (f.plan?.pending) out.push(`${f.plan.pending} 份资料的索引未完成，暂不检索。`);
-  if (f.cloud && (f.selected.length || ready)) out.push("当前是云端模型，资料内容会一并发送。");
+  const out = f.selected.length ? [`全文：${f.selected.join("、")}`] : [];
+  if (ready) out.push(`检索 ${ready} 份`);
+  else if (!f.selected.length) out.push("不用资料");
+  if (f.plan?.pending) out.push(`${f.plan.pending} 份索引中`);
+  if (f.cloud && (f.selected.length || ready)) out.push("会发给云端");
   return out;
 }
 
@@ -109,7 +109,7 @@ export function InstructionsButton(props: {
             style={{ position: "fixed", left: pos?.left ?? 0, bottom: pos?.bottom ?? 0, visibility: pos ? "visible" : "hidden" }}
             className="z-40 w-[380px] animate-pop-in rounded-card border bg-popover p-4 text-sm text-foreground shadow-lg"
           >
-            <p className="font-bold">本轮生效的指令</p>
+            <p className="font-bold">本轮指令</p>
             <div className="-m-1 mt-2 max-h-80 space-y-3 overflow-y-auto p-1">
               {v && v.layers.length === 0 && <p className="text-muted-foreground">没有指令</p>}
               {v?.layers.map((l) => (
@@ -176,7 +176,7 @@ export function InstructionsButton(props: {
                 }}
                 className="rounded-control px-1 py-1 text-xs text-muted-foreground hover:text-foreground"
               >
-                编辑全局指令与预设…
+                全局指令与预设…
               </button>
             </div>
           </div>,

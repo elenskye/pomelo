@@ -552,7 +552,7 @@ export default function PackingPage() {
               ? {
                   label: "删除模板",
                   confirmTitle: `删除模板「${template.name}」？`,
-                  confirmMessage: `其中的 ${template.itemCount} 件物品会一起删除。用它建过的出行不受影响。`,
+                  confirmMessage: `其中的 ${template.itemCount} 件物品会一起删除。`,
                   run: async () => {
                     await mut.deleteTemplate.mutateAsync(template.id);
                     toast(`已删除模板「${template.name}」`);

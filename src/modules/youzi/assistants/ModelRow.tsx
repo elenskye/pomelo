@@ -13,6 +13,7 @@ export function ModelRow(props: { label: string; name?: string; choice: ModelCho
         block
         label={`${name} · 模型`}
         follow={props.fallback ? "跟默认" : "柚子现在选的"}
+        markGone={!!props.fallback}
         value={props.choice?.model ?? null}
         onChange={(model) => props.onChange(props.fallback && !model ? null : { model })}
       />

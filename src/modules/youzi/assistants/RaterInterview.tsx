@@ -88,7 +88,7 @@ export function RaterInterview(p: Props) {
     <div className="mx-auto max-w-3xl space-y-6">
       <div className="space-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <PickField<number | null> ariaLabel="岗位" title="哪个岗位的面试" value={jobId} placeholder="选择岗位" options={list.map((j, i) => { const n = of(j); const base = jobPicks([j])[0]; return { ...base, detail: count(n) ? `准备 ${n.preps.length} · 复盘 ${n.reviews.length}` : base.detail, group: count(n) ? "有面试记录" : "其他岗位", value: list[i].id as number | null }; }).sort((a, b) => Number(a.group !== "有面试记录") - Number(b.group !== "有面试记录"))} onChange={setJobId} />
+          <PickField<number | null> ariaLabel="岗位" title="岗位" value={jobId} placeholder="选择岗位" options={list.map((j, i) => { const n = of(j); const base = jobPicks([j])[0]; return { ...base, detail: count(n) ? `准备 ${n.preps.length} · 复盘 ${n.reviews.length}` : base.detail, group: count(n) ? "有面试记录" : "其他岗位", value: list[i].id as number | null }; }).sort((a, b) => Number(a.group !== "有面试记录") - Number(b.group !== "有面试记录"))} onChange={setJobId} />
           <span className="flex-1" />
           <Button disabled={!job || p.busy || !p.can("prep")} onClick={() => setPrepping(true)}><Sparkles size={14} />准备面试</Button>
           <Button disabled={!job || p.busy || !p.can("record")} onClick={() => setRecording({ start: true })}><MessageSquare size={14} />复盘</Button>
@@ -103,14 +103,14 @@ export function RaterInterview(p: Props) {
           {mine.reviews.map((x, i) => <ReviewCard key={x.id} review={x} first={i === 0 && !mine.drafts.length} {...p} write={write} edit={() => setEditing(structuredClone(x))} />)}
         </section>}
         {mine.summaries.length > 0 && <section className="space-y-2"><h3 className="text-sm font-bold">总结<span className="ml-2 font-normal text-muted-foreground">{mine.summaries.length}</span></h3>{mine.summaries.map((x, i) => <SummaryCard key={x.id} summary={x} first={i === 0} reviews={data.reviews} preps={mine.preps} {...p} write={write} />)}</section>}
-        {!count(mine) && <EmptyState title="这个岗位还没有准备和复盘" />}
+        {!count(mine) && <EmptyState title="还没有准备和复盘" />}
       </>}
     </div>
     {prepping && job && <PrepDialog job={job} ready={p.can("prep")} close={() => setPrepping(false)} done={(out) => { qc.setQueryData(RATER_INTERVIEWS_KEY, out); setPrepping(false); }} />}
     {editing && job && <ReviewEditor initial={editing} busy={p.busy} close={() => setEditing(null)} save={(r) => write(() => interviewApi.reviewSave(r, r.id ? null : job.id), () => setEditing(null))} />}
     {recording && "start" in recording && <RecordStart jobs={list} job={jobId} next={(j) => { const n = j ? of(j) : null; return ROUNDS[Math.min(ROUNDS.length - 1, n ? n.reviews.length + n.drafts.length : 0)]; }} close={() => setRecording(null)} started={(d) => { setJobId(d.review.job.id); void qc.invalidateQueries({ queryKey: RATER_RECORDS_KEY }); setRecording({ session: d.session }); }} />}
     {recording && "session" in recording && <RecordChat key={recording.session} session={recording.session} close={() => { setRecording(null); void qc.invalidateQueries({ queryKey: RATER_RECORDS_KEY }); }} saved={(out, more) => { qc.setQueryData(RATER_INTERVIEWS_KEY, out); qc.setQueryData<RaterRecord[]>(RATER_RECORDS_KEY, (old) => old?.filter((x) => x.session !== recording.session)); void qc.invalidateQueries({ queryKey: RATER_RECORDS_KEY }); setRecording(more ? { start: true } : null); }} />}
-    {summing && job && <SummaryDialog job={job} preps={mine.preps} reviews={mine.reviews} close={() => setSumming(false)} start={(reviews, prep) => { setSumming(false); startSeekerJob(summaryJob(job.id), async () => { const out = await interviewApi.summarize(reviews, prep); qc.setQueryData(RATER_INTERVIEWS_KEY, out); return { message: "总结好了，在下面「总结」里" }; }); }} />}
+    {summing && job && <SummaryDialog job={job} preps={mine.preps} reviews={mine.reviews} close={() => setSumming(false)} start={(reviews, prep) => { setSumming(false); startSeekerJob(summaryJob(job.id), async () => { const out = await interviewApi.summarize(reviews, prep); qc.setQueryData(RATER_INTERVIEWS_KEY, out); return { message: "总结好了" }; }); }} />}
   </div>;
 }
 
@@ -179,7 +179,7 @@ function PrepCard(p: Props & { prep: RaterPrep; first: boolean; write: Write }) 
     qc.setQueryData(RATER_PRACTICE_KEY, await raterApi.start({ mode: RATER_MODES[0], job: null, questions: picks.map((q) => q.id), count: 0, advice: "" }));
     p.toCards();
   });
-  const remove = async () => { if (await confirm({ title: "删除这份准备？", message: "速查卡和挑的题都去掉（存进题库的题还在）。", danger: true, confirmLabel: "删除" })) void p.write(() => interviewApi.remove(x.id)); };
+  const remove = async () => { if (await confirm({ title: "删除这份准备？", message: "速查卡和挑的题一起删掉，题库不动", danger: true, confirmLabel: "删除" })) void p.write(() => interviewApi.remove(x.id)); };
   return <Card first={p.first} title={`${day(x.createdAt)} · ${x.lang}${x.form ? ` · ${x.form}` : ""}`} meta={x.model} actions={<>
     <IconButton label="编辑速查卡" disabled={p.busy} onClick={() => setSheet(x.sheet)}><Pencil size={14} /></IconButton>
     <IconButton label="另存 Word" onClick={() => setSaving(true)}><FileDown size={14} /></IconButton>
@@ -190,7 +190,7 @@ function PrepCard(p: Props & { prep: RaterPrep; first: boolean; write: Write }) 
     {sheet != null
       ? <div className="space-y-2"><TextArea aria-label="速查卡" rows={18} className="font-mono text-xs" value={sheet} onChange={(e) => setSheet(e.target.value)} /><div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setSheet(null)}>取消</Button><Button variant="primary" disabled={p.busy || !sheet.trim()} onClick={() => void p.write(() => interviewApi.prepSave({ ...x, sheet }), () => setSheet(null))}>保存</Button></div></div>
       : <div className="rounded-card border bg-card px-4 py-3"><MarkdownView source={x.sheet} /></div>}
-    <div className="flex flex-wrap gap-2"><Button onClick={() => setSaving(true)}><FileDown size={14} />另存 Word</Button>{picks.length > 0 && <Button disabled={p.busy} onClick={practice}><Play size={14} />用这些题练一轮</Button>}</div>
+    <div className="flex flex-wrap gap-2"><Button onClick={() => setSaving(true)}><FileDown size={14} />另存 Word</Button>{picks.length > 0 && <Button disabled={p.busy} onClick={practice}><Play size={14} />练一轮</Button>}</div>
     {picks.length > 0 && <div className="space-y-1"><p className="text-xs text-muted-foreground">挑的题 {picks.length}</p><ol className="list-decimal space-y-0.5 pl-5">{picks.map((q) => <li key={q.id}>{q.question}<span className="ml-2 text-xs text-muted-foreground">{q.category}</span></li>)}</ol></div>}
     {x.follows.length > 0 && <div className="space-y-2"><p className="text-xs text-muted-foreground">可能的追问 {x.follows.length}</p><ul className="space-y-2">{x.follows.map((f, i) => <FollowItem key={i} f={f} busy={p.busy} keep={() => void p.write(() => interviewApi.prepKeep(x.id, i))} />)}</ul></div>}
     {saving && <WordDialog id={x.id} toast={toast} close={() => setSaving(false)} />}
@@ -237,7 +237,7 @@ function AnalysisView(props: { a: RaterAnalysis; asked: (m: { review?: string; a
 function ReviewCard(p: Props & { review: RaterReview; first: boolean; write: Write; edit: () => void }) {
   const r = p.review;
   const [confirm, dialog] = useConfirm();
-  const remove = async () => { if (await confirm({ title: "删除这次复盘？", message: "记下的问答都去掉（存进题库、加进规则的还在）。", danger: true, confirmLabel: "删除" })) void p.write(() => interviewApi.remove(r.id)); };
+  const remove = async () => { if (await confirm({ title: "删除这次复盘？", message: "记下的问答一起删掉，题库和规则不动", danger: true, confirmLabel: "删除" })) void p.write(() => interviewApi.remove(r.id)); };
   const tone = r.result === "通过" ? "text-green-700 dark:text-green-400" : r.result === "没过" ? "text-destructive" : "text-muted-foreground";
   return <Card first={p.first} title={reviewTitle(r)} meta={<span className={tone}>{r.result}</span>} actions={<>
     <IconButton label="编辑" disabled={p.busy} onClick={p.edit}><Pencil size={14} /></IconButton>
@@ -281,7 +281,7 @@ function ReviewFields(props: { v: RaterReview; set: (patch: Partial<RaterReview>
 function ReviewEditor(props: { initial: RaterReview; busy: boolean; close: () => void; save: (r: RaterReview) => Promise<boolean> }) {
   const [v, setV] = useState(props.initial);
   const [error, setError] = useState<string | null>(null);
-  return <Modal size="xl" title="编辑复盘" error={error} onClose={props.close} submitLabel="保存" submitDisabled={props.busy} onSubmit={(e) => { e.preventDefault(); void props.save(v).then((ok) => { if (!ok) setError("没存上，请重试"); }); }}>
+  return <Modal size="xl" title="编辑复盘" error={error} onClose={props.close} submitLabel="保存" submitDisabled={props.busy} onSubmit={(e) => { e.preventDefault(); void props.save(v).then((ok) => { if (!ok) setError("没存上"); }); }}>
     <ReviewFields v={v} set={(patch) => setV((x) => ({ ...x, ...patch }))} busy={props.busy} />
   </Modal>;
 }
@@ -324,7 +324,7 @@ function RecordStart(props: { jobs: Job[]; job: number | null; next: (j: Job | n
         <Field label="日期"><DateInput ariaLabel="日期" value={date} onChange={setDate} /></Field>
         <Field label="第几轮"><Dropdown block ariaLabel="第几轮" value={round} options={ROUNDS.map((r) => ({ value: r, label: r }))} onChange={setRound} /></Field>
       </div>
-      <Field label="岗位"><PickField<number | null> block ariaLabel="岗位" title="复盘哪个岗位的面试" value={jobId} placeholder="选择岗位" options={jobPicks(props.jobs)} onChange={(id) => { setJobId(id); setRound(props.next(props.jobs.find((j) => j.id === id) ?? null)); }} /></Field>
+      <Field label="岗位"><PickField<number | null> block ariaLabel="岗位" title="岗位" value={jobId} placeholder="选择岗位" options={jobPicks(props.jobs)} onChange={(id) => { setJobId(id); setRound(props.next(props.jobs.find((j) => j.id === id) ?? null)); }} /></Field>
     </fieldset>
   </Modal>;
 }
@@ -398,7 +398,7 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
       </header>
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
-          <Transcript ref={transcript} compact sessionKey={`rater-record-${current}`} messages={shownWith(messages.data ?? [])} busy={busy} empty={<p className="text-base">说说这场面试吧，从第一个问题开始。</p>} onEdit={(m, text) => void versionRun(m, text)} onRegenerate={(m) => void versionRun(m, null)} onSwitch={switchVersion} onOpenFile={(id) => openFile(id, toast)} onStop={stop} />
+          <Transcript ref={transcript} compact sessionKey={`rater-record-${current}`} messages={shownWith(messages.data ?? [])} busy={busy} empty={<p className="text-base">说说这场面试吧</p>} onEdit={(m, text) => void versionRun(m, text)} onRegenerate={(m) => void versionRun(m, null)} onSwitch={switchVersion} onOpenFile={(id) => openFile(id, toast)} onStop={stop} />
           <div className="space-y-2 px-4 pt-2 pb-4">
             <PrepNotices prep={prep} />
             <Composer ref={composer} draftKey={draftKey} busy={busy} templates={templates} onManageTemplates={() => toast("模板在柚子页管理")} skills={ask.usable} onAskSkill={ask.toggle}
@@ -456,7 +456,7 @@ function SummaryDialog(props: { job: Job; preps: RaterPrep[]; reviews: RaterRevi
   const toggle = (id: string) => { setTouched(true); setPicked((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id])); };
   return <Modal wide title={`总结复盘 · ${jobLabel(props.job)}`} error={null} onClose={props.close} submitLabel="总结" submitDisabled={!picked.length} onSubmit={(e) => { e.preventDefault(); props.start(oldest.filter((r) => picked.includes(r.id)).map((r) => r.id), prep || null); }}>
     <div className="space-y-3">
-      <Field label="速查卡"><Dropdown<string> block ariaLabel="对照哪份速查卡" value={prep} options={[...props.preps.map((x) => ({ value: x.id, label: `${day(x.createdAt)} · ${x.lang}${x.form ? ` · ${x.form}` : ""}` })), { value: NONE, label: "不对照速查卡（只对照题库）" }]} onChange={(v) => { setPrep(v); if (!touched) setPicked(auto(v)); }} /></Field>
+      <Field label="速查卡"><Dropdown<string> block ariaLabel="对照哪份速查卡" value={prep} options={[...props.preps.map((x) => ({ value: x.id, label: `${day(x.createdAt)} · ${x.lang}${x.form ? ` · ${x.form}` : ""}` })), { value: NONE, label: "不对照" }]} onChange={(v) => { setPrep(v); if (!touched) setPicked(auto(v)); }} /></Field>
       <Field label="复盘"><div className="-m-1 max-h-[40vh] space-y-1.5 overflow-y-auto p-1">{oldest.map((r) => <PickRow key={r.id} on={picked.includes(r.id)} onClick={() => toggle(r.id)} framed className="px-3 py-2"><span className="min-w-0 flex-1 truncate">{reviewTitle(r)}</span><span className="shrink-0 text-xs text-muted-foreground">{[r.result, `${r.items.length} 个问题`].filter(Boolean).join(" · ")}</span></PickRow>)}</div></Field>
     </div>
   </Modal>;
@@ -468,10 +468,10 @@ function SummaryCard(p: Props & { summary: RaterSummary; first: boolean; reviews
   const rs = s.reviews.map((id) => p.reviews.find((r) => r.id === id));
   const prep = p.preps.find((x) => x.id === s.prep);
   const name = (r: RaterReview | undefined) => (r ? r.round || day(r.date) : "已删除");
-  const asked = (m: { review?: string; asked: number }) => { const r = p.reviews.find((x) => x.id === m.review); const q = r?.items[m.asked]?.question ?? "（这次复盘已删除）"; return s.reviews.length > 1 ? `${name(r)} · ${q}` : q; };
-  const remove = async () => { if (await confirm({ title: "删除这份总结？", message: "存进题库、加进规则的还在。", danger: true, confirmLabel: "删除" })) void p.write(() => interviewApi.remove(s.id)); };
+  const asked = (m: { review?: string; asked: number }) => { const r = p.reviews.find((x) => x.id === m.review); const q = r?.items[m.asked]?.question ?? "（复盘已删除）"; return s.reviews.length > 1 ? `${name(r)} · ${q}` : q; };
+  const remove = async () => { if (await confirm({ title: "删除这份总结？", danger: true, confirmLabel: "删除" })) void p.write(() => interviewApi.remove(s.id)); };
   return <Card first={p.first} title={`${day(s.createdAt)} · ${rs.map(name).join("、")}`} meta={s.analysis.model} actions={<IconButton label="删除" danger disabled={p.busy} onClick={() => void remove()}><Trash2 size={14} /></IconButton>}>
-    <p className="text-xs text-muted-foreground">{prep ? `对照速查卡：${day(prep.createdAt)} · ${prep.lang}${prep.form ? ` · ${prep.form}` : ""}` : s.prep ? "对照的速查卡已删除" : "没对照速查卡，只对照题库"}</p>
+    <p className="text-xs text-muted-foreground">{prep ? `对照速查卡：${day(prep.createdAt)} · ${prep.lang}${prep.form ? ` · ${prep.form}` : ""}` : s.prep ? "速查卡已删除" : "没对照速查卡"}</p>
     <AnalysisView a={s.analysis} asked={asked} busy={p.busy} keep={(i) => void p.write(() => interviewApi.reviewKeep(s.id, i))} rule={(i) => void p.write(() => interviewApi.reviewRule(s.id, i))} />
     {dialog}
   </Card>;

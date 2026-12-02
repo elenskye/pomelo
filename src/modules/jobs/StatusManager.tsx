@@ -88,7 +88,7 @@ export function StatusManager(props: { onClose: () => void }) {
         ))}
       </ul>
       <form onSubmit={add} className="mt-3 flex items-center gap-2">
-        <TextInput value={name} onChange={(e) => setName(e.target.value)} placeholder="新状态的名字" maxLength={20} />
+        <TextInput value={name} onChange={(e) => setName(e.target.value)} placeholder="新状态" maxLength={20} />
         <Button type="submit" disabled={!name.trim()}>
           <Plus size={14} /> 添加
         </Button>

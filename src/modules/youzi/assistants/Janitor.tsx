@@ -14,7 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, FolderOpen, Plus, Trash2, X } from "@/shared/icons";
 import { ClassBadge, CleanTab, EnvTab } from "./JanitorLists";
 import { useSubNav, useSubPage } from "@/app/subpage";
-import { Section } from "@/settings/layout";
+import { HelpTip, Section } from "@/settings/layout";
 import { StackBar, Sunburst, type SunNode } from "@/shared/charts";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button, EmptyState, IconButton, Switch, TextInput } from "@/shared/ui";
@@ -274,7 +274,7 @@ function AgentChat(props: { session: number; choice: { model: string | null } })
   const stop = () => { const runId = live?.runId ?? activeHere?.run; if (runId != null) void youziApi.stop(runId).catch((e) => toast(errorText(e), "error")); };
   const switchVersion = (m: ChatMessage, delta: -1 | 1) => void youziApi.switchVersion(m.id, delta).then(() => qc.invalidateQueries({ queryKey: messagesKey(current) }), (e) => toast(errorText(e), "error"));
   const fresh = async () => {
-    if ((messages.data ?? []).length && !(await confirm({ title: "开个新对话？", message: "现在这个对话会删掉。", confirmLabel: "新对话" }))) return;
+    if ((messages.data ?? []).length && !(await confirm({ title: "开个新对话？", message: "这个对话会删掉", confirmLabel: "新对话" }))) return;
     try {
       const v = await janitorApi.agentNew();
       qc.removeQueries({ queryKey: messagesKey(v.session) });
@@ -290,7 +290,7 @@ function AgentChat(props: { session: number; choice: { model: string | null } })
         <div className="w-64"><ProfilePicker block label="Agent · 模型" follow="柚子现在选的" value={props.choice.model} onChange={(model) => void setChoice({ model })} /></div>
         <Button className="ml-auto" disabled={busy} onClick={() => void fresh()}><Plus size={14} /> 新对话</Button>
       </div>
-      <Transcript ref={transcript} sessionKey={`janitor-agent-${current}`} messages={shownWith(messages.data ?? [])} busy={busy} empty={<p className="text-base">想清哪里、拿不准哪个能删，问我。</p>} onEdit={(m, text) => void versionRun(m, text)} onRegenerate={(m) => void versionRun(m, null)} onSwitch={switchVersion} onOpenFile={(id) => openFile(id, toast)} onStop={stop}
+      <Transcript ref={transcript} sessionKey={`janitor-agent-${current}`} messages={shownWith(messages.data ?? [])} busy={busy} empty={<p className="text-base">想清哪里，问我</p>} onEdit={(m, text) => void versionRun(m, text)} onRegenerate={(m) => void versionRun(m, null)} onSwitch={switchVersion} onOpenFile={(id) => openFile(id, toast)} onStop={stop}
         extra={(m, streaming) => (m.janitor?.length ? <JanitorCards cards={m.janitor} streaming={streaming || writing} /> : null)} />
       <div className="space-y-2 pt-2">
         <PrepNotices prep={prep} />
@@ -322,15 +322,15 @@ function SettingsTab() {
   };
   return (
     <div className="mx-auto w-full max-w-2xl">
-      <Section title="一键清理里放哪些">
+      <Section title="一键清理">
         <ul className="divide-y">
           {view.data.categories.map((c) => (
             <li key={c.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
               <ClassBadge id={c.class} />
-              <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <NameEdit
                   name={s.names?.[c.id] ?? c.name}
-                  hint={s.names?.[c.id] ? `原来叫「${c.name}」，清空就改回去` : undefined}
+                  hint={s.names?.[c.id] ? `原来叫「${c.name}」` : undefined}
                   onSave={(n) => {
                     const names = { ...(s.names ?? {}) };
                     if (n && n !== c.name) names[c.id] = n;
@@ -338,7 +338,7 @@ function SettingsTab() {
                     void save({ ...s, names });
                   }}
                 />
-                <div className="text-xs text-muted-foreground">{c.rebuild}</div>
+                {c.rebuild && <HelpTip text={c.rebuild} />}
               </div>
               <Switch label={s.names?.[c.id] ?? c.name} checked={!s.off.includes(c.id)} onChange={(v) => void save({ ...s, off: v ? s.off.filter((o) => o !== c.id) : [...s.off, c.id] })} />
             </li>
@@ -346,17 +346,17 @@ function SettingsTab() {
         </ul>
       </Section>
       {view.data.rules.length > 0 && (
-        <Section title="Agent 加进一键清理的">
+        <Section title="Agent 加的">
           <ul className="divide-y">
             {view.data.rules.map((r) => (
               <li key={r.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-baseline gap-2">
                     <NameEdit name={r.name} onSave={(n) => n && void janitorApi.ruleRename(r.id, n).then((v) => { qc.setQueryData([...JANITOR_KEY, "settings"], v); void qc.invalidateQueries({ queryKey: OVERVIEW }); }, (e) => toast(errorText(e), "error"))} />
+                    {r.rebuild && <HelpTip text={r.rebuild} />}
                     {r.checked && <span className="shrink-0 text-xs text-muted-foreground">默认勾上</span>}
                   </div>
                   <div className="truncate font-mono text-xs text-muted-foreground">{r.pattern}</div>
-                  {r.rebuild && <div className="text-xs text-muted-foreground">{r.rebuild}</div>}
                 </div>
                 <IconButton label={`删掉「${r.name}」`} tip="删除" onClick={() => void janitorApi.ruleDelete(r.id).then((v) => { qc.setQueryData([...JANITOR_KEY, "settings"], v); void qc.invalidateQueries({ queryKey: OVERVIEW }); }, (e) => toast(errorText(e), "error"))}><Trash2 size={14} /></IconButton>
               </li>
@@ -364,7 +364,7 @@ function SettingsTab() {
           </ul>
         </Section>
       )}
-      <Section title="很久没动的项目" help="项目里的文件这么多天都没改过，它的依赖和编译结果在一键清理里默认勾上。">
+      <Section title="很久没动的项目" help="这么多天没改过的项目，一键清理默认勾上">
         <div className="flex items-center gap-2 px-4 py-2.5 text-sm">
           <span className="shrink-0 whitespace-nowrap">没动过</span>
           <div className="ml-auto w-20 shrink-0">
@@ -449,10 +449,9 @@ function AgentPrompt() {
     <Section
       bare
       title="发给 Agent 的说明"
-      help="SKILL 是 Agent 做事的规矩，能改；开头和「现在的情况」由程序每次写好。"
       actions={
         <>
-          <Button variant="ghost" onClick={() => { void prompt.refetch(); setShowing(true); }}>开头和现在的情况</Button>
+          <Button variant="ghost" onClick={() => { void prompt.refetch(); setShowing(true); }}>开头和现状</Button>
           {p.custom && !dirty && <Button onClick={() => save(null)}>恢复默认</Button>}
           {dirty && <Button onClick={() => setDraft(null)}>还原</Button>}
           <Button variant="primary" disabled={!dirty || !text.trim()} onClick={() => save(text)}>保存</Button>
@@ -471,10 +470,10 @@ function PromptHead(props: { text: string; onClose: () => void }) {
     showDialog(ref.current);
   }, []);
   return (
-    <dialog ref={ref} aria-label="开头和现在的情况" onCancel={(e) => { e.preventDefault(); props.onClose(); }} className="m-auto h-fit max-h-[80vh] w-[720px] max-w-[calc(100vw-48px)] rounded-card border bg-popover p-0 text-foreground shadow-xl backdrop:bg-black/30">
+    <dialog ref={ref} aria-label="开头和现状" onCancel={(e) => { e.preventDefault(); props.onClose(); }} className="m-auto h-fit max-h-[80vh] w-[720px] max-w-[calc(100vw-48px)] rounded-card border bg-popover p-0 text-foreground shadow-xl backdrop:bg-black/30">
       <div className="flex max-h-[80vh] flex-col">
         <div className="flex items-center gap-2 border-b px-5 py-3">
-          <p className="min-w-0 flex-1 truncate text-base font-bold">开头和现在的情况</p>
+          <p className="min-w-0 flex-1 truncate text-base font-bold">开头和现状</p>
           <IconButton label="关闭" onClick={props.onClose}><X size={16} /></IconButton>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">

@@ -216,7 +216,7 @@ export function Capture() {
   const undo = async () => {
     try {
       const r = await captureApi.undo();
-      say(r.label ? `已撤销：${r.label}` : "没有可以撤销的了");
+      say(r.label ? `已撤销：${r.label}` : "没有可撤销的");
     } catch (e) {
       fail(e);
     }

@@ -248,7 +248,7 @@ export default function YouziPage() {
     });
   const removeAttachment = (id: number) => setAttach((m) => ({ ...m, [draftKey]: atts.filter((a) => a.id !== id) }));
   /** An image the local model can't see says so on its chip. */
-  const unseen = (f: FileInfo) => (f.format === "图片" && !onCloud(status) ? "本地模型看不了图片" : null);
+  const unseen = (f: FileInfo) => (f.format === "图片" && !onCloud(status) ? "本地模型看不了" : null);
   // files dropped on the window become attachments of the open draft
   useEffect(() => {
     let alive = true;
@@ -499,13 +499,13 @@ export default function YouziPage() {
                   {issue && <IssueNotice issue={issue} />}
                   {summarizingHere ? (
                     <div className="rounded-card border bg-card px-3 py-2 text-sm">
-                      <p className="font-bold">正在总结较早的内容…</p>
+                      <p className="font-bold">正在总结…</p>
                     </div>
                   ) : (
                     assessment?.nearLimit &&
                     !dismissed && (
                       <div className="rounded-card border bg-card px-3 py-2 text-sm">
-                        <p className="font-bold">这段对话已用掉约 {assessment.percent}% 的上下文</p>
+                        <p className="font-bold">上下文已用 {assessment.percent}%</p>
                         <div className="mt-2 flex gap-2">
                           <Button className="py-1" disabled={!assessment.summarizable || busy} onClick={() => void summarize()}>
                             总结并继续

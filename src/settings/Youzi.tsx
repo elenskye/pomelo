@@ -14,12 +14,11 @@ import { useTabs } from "@/app/tabs";
 import { useLibrary } from "@/modules/youzi/api";
 import { showArchived } from "@/modules/youzi/ConversationList";
 
-const HELP =
-  "本地模型、向量和重排服务由 ~/Documents/LLM 里的脚本和模型清单管理，柚子只启动、切换和停止它们，不改里面的文件；同一时间只运行一个本地模型；退出柚儿园时，柚子启动的本地模型、向量和重排服务都会停掉。";
-const CLOUD_HELP = "选云端模型时，这一轮的消息会发给那家服务。";
-const SERVICE: Record<ServiceKind, { label: string; port: number; use: string }> = {
-  embedding: { label: "向量服务", port: 8081, use: "挑选记忆、给资料建索引时" },
-  rerank: { label: "重排服务", port: 8082, use: "给搜索结果重新排序时" },
+const HELP = "清单在 ~/Documents/LLM；退出柚儿园时停掉";
+const CLOUD_HELP = "消息会发给那家服务";
+const SERVICE: Record<ServiceKind, { label: string; port: number }> = {
+  embedding: { label: "向量服务", port: 8081 },
+  rerank: { label: "重排服务", port: 8082 },
 };
 
 function ServiceRow(props: { kind: ServiceKind; status: ServiceStatus }) {
@@ -33,7 +32,7 @@ function ServiceRow(props: { kind: ServiceKind; status: ServiceStatus }) {
     <>
       <Row
         label={meta.label}
-        help={`127.0.0.1:${meta.port}，${meta.use}自动启动；柚子启动的闲置 30 分钟后自动停。模型从 ~/Documents/LLM 的模型清单里选${kind === "embedding" ? "，换了会在后台重算搜索用的向量" : ""}。`}
+        help={`127.0.0.1:${meta.port}，闲置 30 分钟自动停${kind === "embedding" ? "；换模型会重算向量" : ""}`}
         actions={
           s.model && (
             <>
@@ -76,7 +75,7 @@ function LocalMenu(props: { status: YouziStatus }) {
       value={s.local.active?.key ?? ""}
       placeholder="启动一个"
       options={s.local.models.map((m) => ({ value: m.key, label: m.name }))}
-      actions={s.local.active && !busy ? [{ label: "停止本地模型", onSelect: () => void youziApi.stopModel().then(refresh, fail) }] : []}
+      actions={s.local.active && !busy ? [{ label: "停止", onSelect: () => void youziApi.stopModel().then(refresh, fail) }] : []}
       onChange={(key) => void youziApi.select(`local:${key}`).then(refresh, fail)}
     />
   );
@@ -96,7 +95,7 @@ function CloudDataRow() {
       (e) => toast(errorText(e), "error"),
     );
   return (
-    <Row label="发给云端" help="选云端模型时，柚子只查选中的模块，查到的内容会发给那家服务；没选中的只给本地模型。钱来钱往的收支和资产分开选，导入账单的 AI 跟着收支。芝麻开门和模块坞里隐藏的模块，柚子都不读。">
+    <Row label="发给云端" help="没选中的只给本地模型">
       <div className="flex flex-wrap gap-1.5">
         {list.map((m) => (
           <button
@@ -128,11 +127,11 @@ function SearchIndexRow() {
   const s = q.data;
   if (!s) return null;
   const left = s.records - s.done;
-  const text = s.rebuilding || s.filling ? `正在算向量 ${count(s.done)} / ${count(s.records)}` : left > 0 ? `${count(s.records)} 条 · ${count(left)} 条待补算` : `${count(s.records)} 条 · 已全部算好`;
+  const text = s.rebuilding || s.filling ? `正在算向量 ${count(s.done)} / ${count(s.records)}` : left > 0 ? `${count(s.records)} 条 · ${count(left)} 条待补算` : `${count(s.records)} 条 · 已算好`;
   return (
     <Row
       label="搜索索引"
-      help="从各模块的记录和柚子的对话算出来的搜索用的数据（按字找的索引和按意思找的向量；芝麻开门不算进去），单独存在数据目录的 search.db 里，不进备份和导出，删掉会自动重建。改过的记录，在按意思搜索时或向量服务开着时补算向量。"
+      help="存在 search.db，不进备份，删了会重建"
     >
       <span className="flex flex-col">
         <span>
@@ -156,7 +155,7 @@ function AssistRow() {
   const set = (helper: keyof Helpers, model: string | null) => void youziApi.assistModelSet(helper, model).then((v) => qc.setQueryData(ASSIST_MODELS, v), (e) => toast(errorText(e), "error"));
   const label = "text-xs text-muted-foreground";
   return (
-    <Row label="面板帮手" help="「写」：润色、见字如面的润色和续写、呦呦漫游的英文标题和摘要；「填」：一句话填好、贴 JD、拆子任务、补全书影信息、打包清单。思不思考、多用力跟着预设。">
+    <Row label="面板帮手" help="写：润色、续写；填：一句话填好、贴 JD 这类">
       <div className="flex flex-wrap items-center gap-x-8 gap-y-2.5">
         <div className="flex items-center gap-3">
           <span className={label}>写</span>
@@ -183,7 +182,7 @@ export function YouziSection() {
     <>
     <Section title="本地模型" help={HELP}>
       {status.mode === "mock" && (
-        <Row label="模型" help="开发版只用模拟的模型：不启动、不切换你的模型，不连真实接口，也不碰钥匙串。">
+        <Row label="模型" help="不碰真模型、接口和钥匙串">
           <span className="text-muted-foreground">模拟</span>
         </Row>
       )}
@@ -210,7 +209,7 @@ export function YouziSection() {
       {memoryOn.data != null && (
         <Row
           label="使用记忆"
-          help="发送时按问题从可用的记忆里挑选相关的几条（要用向量服务）。关掉后所有对话都不用记忆，记下的内容还在。"
+          help="要用向量服务；关掉不删记忆"
           actions={
             <Switch
               label="使用记忆"
@@ -223,15 +222,13 @@ export function YouziSection() {
               }
             />
           }
-        >
-          <span className="text-muted-foreground">{memoryOn.data ? "开" : "关"}</span>
-        </Row>
+        />
       )}
       <AssistRow />
     </Section>
     <Section title="柚子的数据">
       {info && (
-        <Row label="数据库" help="柚子的对话和设置单独存在这个文件里，和生活数据分开备份、分开恢复。">
+        <Row label="数据库" help="和生活数据分开备份">
           <Path value={info.dbPath} />
           <span className="ml-2 text-xs text-muted-foreground">版本 {info.schemaVersion ?? "—"}</span>
         </Row>

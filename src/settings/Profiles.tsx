@@ -4,7 +4,7 @@
 // 月度账单 (this month's spending by profile and model, the limit, the rate, the months before).
 import { useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { GripVertical, Pencil, Plus, Trash2 } from "@/shared/icons";
+import { Pencil, Plus, Trash2 } from "@/shared/icons";
 import { Dropdown, type DropdownOption } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Modal } from "@/shared/Modal";
@@ -40,7 +40,7 @@ function ModelDialog(props: { model: CloudModel; onClose: () => void }) {
     e.preventDefault();
     const priced = price.some((p) => p.trim() !== "");
     const n = price.map((p) => Number(p.trim() || "0"));
-    if (priced && n.some((v) => !Number.isFinite(v) || v < 0)) return setError("定价写每百万 token 的价格（0 到 10000）。");
+    if (priced && n.some((v) => !Number.isFinite(v) || v < 0)) return setError("定价要在 0 到 10000");
     try {
       await youziApi.cloudModelSave({ ...m, efforts: m.thinking === "never" ? [] : levels.split(/[\s,，、/]+/).filter(Boolean), defaultEffort: null, price: priced ? { input: n[0], output: n[1], cacheRead: n[2] } : null });
       void refresh();
@@ -60,7 +60,7 @@ function ModelDialog(props: { model: CloudModel; onClose: () => void }) {
           <Dropdown<Service> block ariaLabel="接口" value={m.service} options={(Object.keys(SERVICE_NAMES) as Service[]).map((s) => ({ value: s, label: SERVICE_NAMES[s] }))} onChange={(service) => setM({ ...m, service })} />
         </Field>
       </div>
-      <Field label="模型名（发给接口的）">
+      <Field label="API 模型名">
         <TextInput className="font-mono" value={m.apiModel} onChange={(e) => setM({ ...m, apiModel: e.target.value })} />
       </Field>
       <div className="grid grid-cols-2 gap-3">
@@ -77,11 +77,11 @@ function ModelDialog(props: { model: CloudModel; onClose: () => void }) {
         </div>
       </Field>
       {m.thinking !== "never" && (
-        <Field label="思考强度（接口用的词，空着就是没有）">
-          <TextInput aria-label="思考强度" className="font-mono" placeholder="low, high, max" value={levels} onChange={(e) => setLevels(e.target.value)} />
+        <Field label="思考强度">
+          <TextInput aria-label="思考强度" className="font-mono" value={levels} onChange={(e) => setLevels(e.target.value)} />
         </Field>
       )}
-      <Field label={`定价（${unit}；空着就不计价）`}>
+      <Field label={`定价（${unit}）`}>
         <div className="grid grid-cols-3 gap-3">
           {(["输入", "输出", "缓存读"] as const).map((label, i) => (
             <label key={label} className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -116,7 +116,7 @@ function ModelsSection(props: { status: YouziStatus }) {
   return (
     <Section
       title="模型"
-      help="价格是每百万 token 的，DeepSeek、阿里云按人民币（中国站的价），其余按美元。DeepSeek 工作日 9–12、14–18 点（北京时间）按两倍算，Anthropic 写缓存按输入价的 1.25 倍算。"
+      help="DeepSeek、阿里云按人民币，其余按美元"
       actions={
         <Button onClick={() => setEditing(EMPTY_MODEL)}>
           <Plus size={14} /> 新增模型
@@ -128,7 +128,6 @@ function ModelsSection(props: { status: YouziStatus }) {
         {list.map((m, i) => (
           <div key={m.id} {...sort.item(i)} className="border-b bg-card last:border-b-0">
             <div {...sort.handle(i)} className="group flex min-h-12 items-center gap-3 px-4 py-2 text-sm">
-              <GripVertical size={14} className="shrink-0 cursor-grab text-muted-foreground/60" />
               <div className="min-w-0 flex-1">
                 <p className="truncate">
                   {m.name} <span className="font-mono text-xs text-muted-foreground">{m.apiModel}</span>
@@ -147,7 +146,7 @@ function ModelsSection(props: { status: YouziStatus }) {
           </div>
         ))}
       </div>
-      <Row label="本地模型" help="~/Documents/LLM 的模型清单里的聊天模型，不用填，建预设时能选；不计价。">
+      <Row label="本地模型" help="来自 ~/Documents/LLM，不计价">
         <span className="block truncate text-muted-foreground">{local.length ? local.map((m) => m.name).join("、") : "模型清单里没有"}</span>
       </Row>
       {editing && <ModelDialog model={editing} onClose={() => setEditing(null)} />}
@@ -197,7 +196,7 @@ function ProfileDialog(props: { status: YouziStatus; profile: Profile; onClose: 
     }
   };
   const options = modelOptions(props.status);
-  if (p.model && !options.some((o) => o.value === p.model)) options.push({ value: p.model, label: "（已经删除了）", group: "" });
+  if (p.model && !options.some((o) => o.value === p.model)) options.push({ value: p.model, label: "（已删除）", group: "" });
   return (
     <Modal title={props.profile.id ? "编辑预设" : "新增预设"} onClose={props.onClose} onSubmit={submit} error={error} submitLabel="保存" submitDisabled={!p.model}>
       <div className="grid grid-cols-2 gap-3">
@@ -212,21 +211,21 @@ function ProfileDialog(props: { status: YouziStatus; profile: Profile; onClose: 
         <Field label="思考">
           <div className="flex h-9 items-center gap-2 text-sm">
             <Switch label="思考" checked={thinks} disabled={!fits || fits.think !== "switch"} onChange={(thinking) => setP({ ...p, thinking })} />
-            {fits && fits.think !== "switch" && <span className="text-xs text-muted-foreground">这个模型{THINK_LABELS[fits.think]}</span>}
+            {fits && fits.think !== "switch" && <span className="text-xs text-muted-foreground">{THINK_LABELS[fits.think]}</span>}
           </div>
         </Field>
         <Field label="思考强度">
           {thinks && fits && fits.efforts.length > 0 ? (
             <Dropdown<string> block ariaLabel="思考强度" value={p.effort ?? ""} options={[{ value: "", label: "接口默认" }, ...fits.efforts.map((e) => ({ value: e, label: e }))]} onChange={(e) => setP({ ...p, effort: e || null })} />
           ) : (
-            <p className="flex h-9 items-center text-sm text-muted-foreground">{!fits ? "先选模型" : thinks ? "这个模型没有强度" : "不思考"}</p>
+            <p className="flex h-9 items-center text-sm text-muted-foreground">{!fits ? "先选模型" : thinks ? "没有强度" : "不思考"}</p>
           )}
         </Field>
       </div>
       <div className="grid grid-cols-2 gap-3">
         {(["最大输入", "最大输出"] as const).map((label, i) => (
           <Field key={label} label={`${label}（token）`}>
-            <TextInput aria-label={label} inputMode="numeric" placeholder={fits ? `空着：${tokens(i === 0 ? fits.window : fits.maxOutput)}` : "空着：模型的上限"} value={limits[i]} onChange={(e) => setLimits(limits.map((v, j) => (j === i ? e.target.value : v)))} />
+            <TextInput aria-label={label} inputMode="numeric" placeholder={fits ? tokens(i === 0 ? fits.window : fits.maxOutput) : "上限"} value={limits[i]} onChange={(e) => setLimits(limits.map((v, j) => (j === i ? e.target.value : v)))} />
           </Field>
         ))}
       </div>
@@ -241,7 +240,7 @@ function profileLine(s: YouziStatus, p: Profile): string {
   const f = fitsOf(s, p.model);
   const think = !p.thinking ? "不思考" : p.effort ? `思考 · ${p.effort}` : "思考";
   const limits = [p.maxInput != null && `输入 ${tokens(p.maxInput)}`, p.maxOutput != null && `输出 ${tokens(p.maxOutput)}`].filter(Boolean);
-  return [f?.name ?? "（模型已经删除了）", think, ...limits].join(" · ");
+  return [f?.name ?? "（模型已删除）", think, ...limits].join(" · ");
 }
 
 function ProfilesSection(props: { status: YouziStatus }) {
@@ -253,7 +252,7 @@ function ProfilesSection(props: { status: YouziStatus }) {
   const list = s.profiles;
   const sort = useSortable((order) => void youziApi.profilesReorder(order.map((i) => list[i].id)).then(refresh, (e) => toast(errorText(e), "error")));
   const remove = async (p: Profile) => {
-    if (!(await confirm({ title: `删除预设「${p.name}」？`, message: "选了它的地方会改用柚子现在选的。", confirmLabel: "删除", danger: true }))) return;
+    if (!(await confirm({ title: `删除预设「${p.name}」？`, message: "用它的地方改用柚子现在选的", confirmLabel: "删除", danger: true }))) return;
     youziApi.profileDelete(p.id).then(refresh, (e) => toast(errorText(e), "error"));
   };
   const missing = (p: Profile) => {
@@ -263,7 +262,7 @@ function ProfilesSection(props: { status: YouziStatus }) {
   return (
     <Section
       title="预设"
-      help="柚子的对话、定时任务、今日简报、面板帮手和各个助手都只选预设：用哪个模型、思不思考、多用力、最多读多少写多少，都在预设里定。最大输入是对话压缩前能带的篇幅。"
+      help="最大输入：对话压缩前能带的篇幅"
       actions={
         <Button onClick={() => setEditing(EMPTY_PROFILE)}>
           <Plus size={14} /> 新增预设
@@ -274,7 +273,6 @@ function ProfilesSection(props: { status: YouziStatus }) {
         {list.map((p, i) => (
           <div key={p.id} {...sort.item(i)} className="border-b bg-card last:border-b-0">
             <div {...sort.handle(i)} className="group flex min-h-12 items-center gap-3 px-4 py-2 text-sm">
-              <GripVertical size={14} className="shrink-0 cursor-grab text-muted-foreground/60" />
               <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-2">
                   <span className="truncate">{p.name}</span>
@@ -282,7 +280,6 @@ function ProfilesSection(props: { status: YouziStatus }) {
                   {missing(p) && <span className="shrink-0 text-xs text-destructive">缺 Key</span>}
                 </p>
                 <p className="truncate text-xs text-muted-foreground">{profileLine(s, p)}</p>
-                {p.note && <p className="truncate text-xs text-muted-foreground">{p.note}</p>}
               </div>
               <span className="pm-tip-host flex opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
                 <IconButton label={`编辑「${p.name}」`} tip="编辑" onClick={() => setEditing(p)}>
@@ -325,7 +322,7 @@ function LimitRow(props: { bill: Bill }) {
   return (
     <Row
       label="月度限额"
-      help="到八成时首页的账单和柚子会提醒；到了限额，这个月不再发云端请求（本地模型照用），调高限额或到下个月恢复。人民币按这里的汇率折成美元。"
+      help="到八成提醒，到限额停用云端"
       actions={draft && <Button variant="primary" onClick={save}>保存</Button>}
     >
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
@@ -344,7 +341,7 @@ function LimitRow(props: { bill: Bill }) {
 }
 
 function Lines(props: { lines: BillLine[]; total: number }) {
-  if (!props.lines.length) return <span className="text-muted-foreground">这个月还没用过云端模型</span>;
+  if (!props.lines.length) return <span className="text-muted-foreground">还没用过</span>;
   return (
     <ul className="space-y-1.5">
       {props.lines.map((l, i) => (
@@ -373,7 +370,7 @@ function BillSection() {
   const months: DropdownOption<string | null>[] = [{ value: null, label: "本月" }, ...now.months.filter(([m]) => m !== now.month).map(([m]) => ({ value: m as string | null, label: `${m.replace("-", " 年 ")} 月` }))];
   const tone = bill.level === "over" ? "text-destructive" : bill.level === "near" ? "text-[var(--status-doing-fg)]" : "";
   return (
-    <Section title="月度账单" help="按每次调用接口回报的用量和模型的定价算，记的是当时的价；停下、断开的按发出和收到的字估。本地模型不计。" actions={<Dropdown<string | null> ariaLabel="哪个月" align="end" value={month} options={months} onChange={setMonth} />}>
+    <Section title="月度账单" help="按接口回报的用量和当时的定价算" actions={<Dropdown<string | null> ariaLabel="哪个月" align="end" value={month} options={months} onChange={setMonth} />}>
       <Row label={month ? `${month.replace("-", " 年 ")} 月` : "本月"}>
         <div className="space-y-1.5">
           <p className={`text-base tabular-nums ${tone}`}>

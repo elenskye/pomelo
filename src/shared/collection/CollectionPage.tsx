@@ -104,17 +104,10 @@ export function CollectionPage({ config, api }: { config: CollectionConfig; api:
     onEscape: sel !== null ? () => void panel.request(null) : undefined,
   });
 
+  // the filter row already counts each state
   const stats = (
     <p className="pointer-events-none text-sm text-muted-foreground">
       共 <b className="text-base text-foreground">{items.length}</b>
-      {(["done", "doing", "todo", "unmarked"] as const)
-        .filter((s) => s !== "unmarked" || counts.unmarked > 0)
-        .map((s) => (
-          <span key={s}>
-            {" · "}
-            {labels[s]} <b className="text-base text-foreground">{counts[s]}</b>
-          </span>
-        ))}
     </p>
   );
 
@@ -136,7 +129,7 @@ export function CollectionPage({ config, api }: { config: CollectionConfig; api:
               ref={searchRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={config.noCreator ? `搜索${config.titleLabel}、国家、备注` : `搜索${config.titleLabel}、${config.creatorLabel}、国家、备注`}
+              placeholder="搜索"
             />
           </div>
           <Segmented

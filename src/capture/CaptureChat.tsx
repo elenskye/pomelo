@@ -1,5 +1,5 @@
 // 速记小窗 · 问柚子 (Rust capture.rs): chats right in the window, in a conversation of its own (out of 柚子's
-// list and searches); 新对话 throws it away, 「在 Pomelo 里继续对话」 lists it and opens it on the 柚子 page.
+// list and searches); 新对话 throws it away, 「去 Pomelo 接着聊」 lists it and opens it on the 柚子 page.
 // The 柚子 page's model (switched here too) and memories; 思考 as a new conversation's. Records a reply
 // links open in the main window. Loaded only when the tab is (it brings 柚子's Markdown).
 import { useEffect, useRef, type Ref } from "react";
@@ -171,7 +171,7 @@ function Chat(props: Props) {
         <span className="flex-1" />
         {talking && current != null && (
           <Button variant="ghost" onClick={keep}>
-            在 Pomelo 里继续对话
+            去 Pomelo 接着聊
           </Button>
         )}
         {busyHere ? (

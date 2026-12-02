@@ -179,7 +179,7 @@ export function EntriesView(props: { focus?: Hit | null; showMonth?: string | nu
     });
   };
   const setKind = (e: Entry, kindId: number | null) =>
-    e.isRefund && e.refundOf ? toast("退款分类跟随原支出，请修改原支出的分类") : m.updateEntry.mutate({ id: e.id, patch: { kindId } }, { onError: (err) => toast(errorText(err), "error") });
+    e.isRefund && e.refundOf ? toast("退款跟着原支出的分类") : m.updateEntry.mutate({ id: e.id, patch: { kindId } }, { onError: (err) => toast(errorText(err), "error") });
 
   const kindOptions = [
     { value: "all" as const, label: "全部分类" },

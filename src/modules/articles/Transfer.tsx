@@ -243,15 +243,15 @@ export function BearDialog(props: { onClose: () => void }) {
       submitDisabled={busy || !p || once}
       error={error ?? (preview.error ? errorText(preview.error) : null)}
     >
-      {!p && !preview.error && <p className="text-sm text-muted-foreground">正在看 Bear 里有什么…</p>}
+      {!p && !preview.error && <p className="text-sm text-muted-foreground">正在读 Bear…</p>}
       {p && (
         <div className="space-y-1 text-sm">
           <p>
             Bear 里有 {p.notes} 篇{p.archived ? `、归档 ${p.archived} 篇` : ""}
             {p.trashed ? `、废纸篓 ${p.trashed} 篇` : ""}，{p.tags} 个标签，{p.files} 个附件。
           </p>
-          {p.locked > 0 && <p className="text-muted-foreground">{p.locked} 篇加密了，Bear 的命令行读不出来，搬不过来。</p>}
-          {once ? <p className="text-destructive">已经搬过了（{p.here} 篇在这里）。</p> : <p className="text-muted-foreground">Bear 那边什么都不动。</p>}
+          {p.locked > 0 && <p className="text-muted-foreground">{p.locked} 篇加密的搬不过来。</p>}
+          {once && <p className="text-destructive">已经搬过了（{p.here} 篇在这里）。</p>}
         </div>
       )}
     </Modal>

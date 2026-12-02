@@ -49,7 +49,7 @@ export function AboutPage(props: { setDirty: (d: boolean) => void; onError: (e: 
   const setImages = (k: "portraits" | "artworks", list: string[]) => doc.setDraft((x) => (x ? { ...x, images: { ...x.images, [k]: list } } : x));
   const startDraft = async () => {
     if (!d.zh?.story.trim() || !d.en) return;
-    if (d.en.story.trim() && !(await confirm({ title: "用按中文起草的英文替换现在的「一点故事」？", message: "保存了才写进文件。", confirmLabel: "起草" }))) return;
+    if (d.en.story.trim() && !(await confirm({ title: "换掉现在的英文「一点故事」？", confirmLabel: "起草" }))) return;
     await english.start({ title: "", summary: "", body: d.zh.story });
   };
   return (
@@ -70,7 +70,7 @@ export function AboutPage(props: { setDirty: (d: boolean) => void; onError: (e: 
           <div className={`mx-auto grid gap-8 px-6 py-5 ${langs.length === 2 ? "max-w-[1200px] grid-cols-2" : "max-w-[760px]"}`}>
             {langs.map((l) => {
               const v = d[l];
-              if (!v) return <p key={l} className="text-sm text-muted-foreground">{l === "en" ? "网站里还没有英文版的关于我" : "网站里还没有中文版的关于我"}</p>;
+              if (!v) return <p key={l} className="text-sm text-muted-foreground">{l === "en" ? "还没有英文版" : "还没有中文版"}</p>;
               const locked = l === "en" && english.drafting;
               return (
                 <div key={l} className="space-y-5">

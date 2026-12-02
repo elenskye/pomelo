@@ -32,7 +32,7 @@ export function useModuleMenu(dock: Dock) {
   const toast = useToast();
   const del = async (m: string, id: number) => {
     const name = dock.defs.get(m)?.label ?? "";
-    const ok = await confirm({ title: `删除「${name}」？`, message: "里面记的也会一起删掉。", confirmLabel: "删除", danger: true });
+    const ok = await confirm({ title: `删除「${name}」？`, message: "里面记的一起删掉", confirmLabel: "删除", danger: true });
     if (!ok) return;
     remove.mutate(id, {
       onSuccess: () => {

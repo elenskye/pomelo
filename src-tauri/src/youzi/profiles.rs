@@ -257,6 +257,32 @@ mod tests {
         assert_eq!((id_of("cloud:x"), id_of("profile:")), (None, None));
     }
 
+    /// Translator and Pub2MD keep their settings under `settings` (v46 reset the top level): v47 resets them there.
+    #[test]
+    fn v47_resets_translator_and_pub2md_where_their_choices_are() {
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::configure(&c).unwrap();
+        crate::db::migrate_with(&mut c, &crate::youzi::store::MIGRATIONS[..45], None).unwrap();
+        let prefs = [
+            ("assistant.translate", r#"{"settings":{"model":"cloud:x","thinking":true,"source":"auto"},"input":"hi","output":"你好","modelName":"X"}"#),
+            ("assistant.pub2md", r#"{"settings":{"worker":"cloud:x","supervisor":"profile:terra","backup":"cloud:y","style":"academic"},"recent":[{"folder":"/tmp/a"}]}"#),
+        ];
+        for (k, v) in prefs {
+            c.execute("INSERT INTO preferences (key, value) VALUES (?1, ?2)", [k, v]).unwrap();
+        }
+        crate::db::migrate_with(&mut c, &crate::youzi::store::MIGRATIONS[..46], None).unwrap();
+        crate::db::migrate_with(&mut c, crate::youzi::store::MIGRATIONS, None).unwrap();
+        let json = |k: &str| serde_json::from_str::<serde_json::Value>(&c.query_row("SELECT value FROM preferences WHERE key = ?1", [k], |r| r.get::<_, String>(0)).unwrap()).unwrap();
+        let t = json("assistant.translate");
+        assert_eq!(t, serde_json::json!({ "settings": { "model": null, "thinking": true, "source": "auto" }, "input": "hi", "output": "你好", "modelName": "X" }));
+        // a profile picked after 1.2.5 stays
+        let p = json("assistant.pub2md");
+        assert_eq!(p, serde_json::json!({ "settings": { "worker": null, "supervisor": "profile:terra", "backup": "", "style": "academic" }, "recent": [{ "folder": "/tmp/a" }] }));
+        let saved = crate::youzi::assistants::pub2md::load(&c).settings;
+        assert_eq!((saved.worker, saved.supervisor.as_deref(), saved.backup.as_str()), (None, Some("profile:terra"), ""));
+        assert_eq!(crate::youzi::assistants::translate::load(&c).settings.model, None);
+    }
+
     #[test]
     fn v46_starts_every_choice_over_as_a_profile() {
         let mut c = rusqlite::Connection::open_in_memory().unwrap();
@@ -279,7 +305,7 @@ mod tests {
         }
         c.execute("INSERT INTO seeker_settings (id, options) VALUES (1, ?1)", [r#"{"model":"cloud:x","cloudAllowed":true,"features":{"select":{"model":"local:q"}}}"#]).unwrap();
         c.execute("UPDATE schedules SET model = 'cloud:x'", []).unwrap();
-        crate::db::migrate_with(&mut c, crate::youzi::store::MIGRATIONS, None).unwrap();
+        crate::db::migrate_with(&mut c, &crate::youzi::store::MIGRATIONS[..46], None).unwrap();
         let pref = |k: &str| c.query_row("SELECT value FROM preferences WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok();
         let json = |k: &str| serde_json::from_str::<serde_json::Value>(&pref(k).unwrap()).unwrap();
         // the recommended models and profiles, seeded on the next read

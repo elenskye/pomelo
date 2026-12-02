@@ -153,7 +153,7 @@ function EditBox(props: { initial: string; onCancel: () => void; onSubmit: (text
 function Notice(props: { m: ChatMessage; retry?: () => void }) {
   const { m } = props;
   const text =
-    m.state === "failed" ? `生成失败：${m.error ?? "原因不明"}` : m.state === "cancelled" ? "已停止" : m.state === "interrupted" ? "回复没写完：上次退出时中断了" : null;
+    m.state === "failed" ? `生成失败：${m.error ?? "原因不明"}` : m.state === "cancelled" ? "已停止" : m.state === "interrupted" ? "回复中断了" : null;
   if (!text) return null;
   return (
     <div data-find-skip className={`mt-1.5 flex items-center gap-3 text-sm ${m.state === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
@@ -187,7 +187,7 @@ function Reading(props: { r: ReadingProgress; onStop?: () => void }) {
         <div className="h-full bg-primary transition-[width] duration-300" style={{ width: `${(current / Math.max(1, total)) * 100}%` }} />
       </div>
       <p className="mt-1 truncate text-xs text-muted-foreground">
-        {monthly ? `第 ${current} 个月，共 ${total} 个月 · ${label}` : `第 ${current} 段，共 ${total} 段${label && ` · ${label}`}`}
+        {current}/{total}{label && ` · ${label}`}
       </p>
     </div>
   );
@@ -589,7 +589,7 @@ function Item(p: ItemProps) {
       {m.edit && <EditCard edit={m.edit} streaming={streaming} onChanged={() => void qc.invalidateQueries({ queryKey: ["youzi", "messages"] })} />}
       {p.extra?.(m, streaming)}
       {!streaming && <SourceList sources={citedIn(m.content, m.sources ?? [])} onOpen={p.onOpenSource} />}
-      {writingNow && !m.content && !m.reasoning && !m.reading && (m.queued ? <p className="animate-pulse font-reading text-sm text-muted-foreground">{m.model?.startsWith("cloud:") ? "云端模型忙，等一下再试…" : "排队中（本地模型正在回答别的）"}</p> : <ThinkLine>柚子在想…</ThinkLine>)}
+      {writingNow && !m.content && !m.reasoning && !m.reading && (m.queued ? <p className="animate-pulse font-reading text-sm text-muted-foreground">{m.model?.startsWith("cloud:") ? "云端忙，稍等…" : "排队中…"}</p> : <ThinkLine>柚子在想…</ThinkLine>)}
       {!streaming && <UsedMemories memories={m.memories ?? []} />}
       <Notice m={m} retry={p.last && !p.busy && RETRYABLE.has(m.state) ? p.onRegenerate : undefined} />
       {!streaming && (

@@ -250,7 +250,7 @@ export function SeekerRules(p: PageProps) {
       return <Group key={u} title={name} onAdd={() => a.add("rule", u)} addLabel={`在「${name}」里新增规则`} note={fedTo(u, prompts)} menu={!query && groups.menu("rule", u, name, p.catalog.records.filter((r) => r.kind === "rule" && r.category === u && recordIn(r, p.lang)).map((r) => r.id))} move={!query && move(u)}>
         <Cards rows={rules} p={p} sel={sel}>{(r, drag) => <Card r={r} a={a} sel={sel} drag={drag} meta={shared(r)} actions={<Actions r={r} a={a} p={p} />}><RulePoints points={r.points} /></Card>}</Cards>
         {!query && (p.defaults ?? []).filter((d) => d.category === u && (d.whole ? !rules.some((r) => r.enabled) : !rules.some((r) => r.enabled && r.title.trim() === d.title))).map((d) => <article key={d.title} className="rounded-card border border-dashed px-4 py-3 text-sm">
-          <div className="mb-2 flex items-center gap-2"><span className="mr-auto"><span className="font-medium">{d.title}</span><span className="ml-2 text-xs text-muted-foreground">程序自带的</span></span><Button variant="ghost" disabled={p.busy} onClick={() => a.add("rule", u, "", d.title, d.points)}><Pencil size={13} />改成我的</Button></div>
+          <div className="mb-2 flex items-center gap-2"><span className="mr-auto font-medium">{d.title}</span><Button variant="ghost" disabled={p.busy} onClick={() => a.add("rule", u, "", d.title, d.points)}><Pencil size={13} />改成我的</Button></div>
           <RulePoints points={d.points.map((text, i) => ({ id: String(i), text }))} />
         </article>)}
       </Group>;
@@ -310,7 +310,7 @@ function RecordEditor(props: { initial: SeekerRecord; catalog: SeekerCatalog; bu
   const use = <Field label="用于"><Dropdown block ariaLabel="用于" value={v.category} options={uses.some((u) => u.value === v.category) ? uses : [...uses, { value: v.category, label: v.category }]} onChange={(category) => set({ category })} /></Field>;
   const language = props.uses ? null : <Field label="语言"><Dropdown block ariaLabel="语言" value={v.lang ?? "cn"} options={LANGS} onChange={(lang) => set({ lang })} /></Field>;
   const materials = props.catalog.records.filter((r) => r.kind === "material");
-  const hang = (key: "material" | "materialEn", lang: string, label: string) => <Field label={label}><PickField<string | null> block ariaLabel={label} title={`档案挂到的${label}`} value={v[key] ?? null} placeholder="不挂" options={[{ value: null, label: "不挂" }, ...materials.filter((m) => (m.lang ?? "cn") === lang).map((m) => ({ value: m.id as string | null, label: m.title, group: m.category }))]} onChange={(id) => set({ [key]: id })} /></Field>;
+  const hang = (key: "material" | "materialEn", lang: string, label: string) => <Field label={label}><PickField<string | null> block ariaLabel={label} title={label} value={v[key] ?? null} placeholder="不挂" options={[{ value: null, label: "不挂" }, ...materials.filter((m) => (m.lang ?? "cn") === lang).map((m) => ({ value: m.id as string | null, label: m.title, group: m.category }))]} onChange={(id) => set({ [key]: id })} /></Field>;
   const body = (() => {
     switch (v.kind) {
       case "material":
@@ -370,7 +370,7 @@ function RecordEditor(props: { initial: SeekerRecord; catalog: SeekerCatalog; bu
   })();
   const toggle = v.kind === "material" ? "用于选材" : v.kind === "profile" || v.kind.startsWith("application") ? null : "发给模型";
   const ready = v.title.trim() && !(SHARED_KINDS.includes(v.kind) && !v.category.trim()) && !(v.kind === "rule" && !v.points.some((x) => x.text.trim()));
-  return <Modal size="xl" title={review ? "确认修改" : props.initial.revision ? `编辑${name}` : `新增${name}`} error={error} onClose={props.close} submitDisabled={props.busy || !ready} submitLabel={review ? "确认保存" : "查看差异"} footerLeft={review ? <Button disabled={props.busy} onClick={() => setReview(false)}>返回编辑</Button> : toggle ? <div className="flex items-center gap-2 text-sm"><Switch label={toggle} checked={v.enabled} onChange={(enabled) => set({ enabled })} /><span>{toggle}</span></div> : undefined} onSubmit={(e) => { e.preventDefault(); if (!review) { setReview(true); return; } void props.write(() => seekerApi.recordSave(v)).then((ok) => (ok ? props.close() : setError("没存上，请重试或重新打开这一条"))); }}>
+  return <Modal size="xl" title={review ? "确认修改" : props.initial.revision ? `编辑${name}` : `新增${name}`} error={error} onClose={props.close} submitDisabled={props.busy || !ready} submitLabel={review ? "确认保存" : "查看差异"} footerLeft={review ? <Button disabled={props.busy} onClick={() => setReview(false)}>返回编辑</Button> : toggle ? <div className="flex items-center gap-2 text-sm"><Switch label={toggle} checked={v.enabled} onChange={(enabled) => set({ enabled })} /><span>{toggle}</span></div> : undefined} onSubmit={(e) => { e.preventDefault(); if (!review) { setReview(true); return; } void props.write(() => seekerApi.recordSave(v)).then((ok) => (ok ? props.close() : setError("没存上"))); }}>
     {review ? <SeekerDiff before={props.initial.revision ? recordText(props.initial) : ""} after={recordText(v)} /> : <fieldset disabled={props.busy} className="-m-1 max-h-[62vh] space-y-3 overflow-y-auto p-1">{body}</fieldset>}
   </Modal>;
 }
@@ -392,15 +392,15 @@ export function SeekerImportDialog(props: { preview: SeekerImport; busy: boolean
     <PickRow on={on} label={title} onClick={flipIt} className="items-center gap-2 px-2 py-1"><span className="min-w-0 truncate">{title}</span><span className="shrink-0 text-xs text-muted-foreground">{meta}</span></PickRow>
     {diff && <details className="mt-1 pl-2"><summary className="cursor-pointer text-xs text-muted-foreground">差异</summary><div className="mt-1">{diff}</div></details>}
   </div>;
-  return <Modal size="xl" title="从 transfer/ 导入" onClose={props.close} error={error} submitLabel={label} submitDisabled={props.busy || (!chosen.size && !removing.size)} onSubmit={(e) => { e.preventDefault(); void props.write(() => seekerApi.import(items.filter((i) => chosen.has(i.incoming.id)).map((i) => i.incoming), [...removing])).then((ok) => (ok ? props.close() : setError("没导入完；资料要是变了，请重新打开导入"))); }}>
+  return <Modal size="xl" title="从 transfer/ 导入" onClose={props.close} error={error} submitLabel={label} submitDisabled={props.busy || (!chosen.size && !removing.size)} onSubmit={(e) => { e.preventDefault(); void props.write(() => seekerApi.import(items.filter((i) => chosen.has(i.incoming.id)).map((i) => i.incoming), [...removing])).then((ok) => (ok ? props.close() : setError("没导入完"))); }}>
     <fieldset disabled={props.busy} className="-m-1 max-h-[60vh] space-y-4 overflow-y-auto p-1">
       {pages.map((page) => {
         const here = items.filter((i) => pageOf(i.incoming) === page);
         if (!here.length) return null;
         return <section key={page}><div className="flex items-center gap-2"><h3 className="text-sm font-bold">{page}<span className="ml-2 font-normal text-muted-foreground">{here.length}</span></h3><button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => setChosen((s) => new Set([...s, ...here.map((i) => i.incoming.id)]))}>全选</button></div><div className="divide-y">{here.map((i) => row(i.incoming.id, chosen.has(i.incoming.id), () => setChosen((s) => flip(s, i.incoming.id)), i.incoming.title, `${i.current ? "有变化" : "新的"} · ${i.incoming.lang === "en" ? "English · " : ""}${i.incoming.category}`, <SeekerDiff before={recordText(i.current)} after={recordText(i.incoming)} />))}</div></section>;
       })}
-      {gone.length > 0 && <section><h3 className="text-sm font-bold">文件里没有了<span className="ml-2 font-normal text-muted-foreground">勾上的会删掉</span></h3><div className="divide-y">{gone.map((r) => row(r.id, removing.has(r.id), () => setRemoving((s) => flip(s, r.id)), r.title, `${pageOf(r)} · ${r.category}`))}</div></section>}
-      {!items.length && !gone.length && <p className="text-sm text-muted-foreground">和 transfer/ 一样，没有要导入的</p>}
+      {gone.length > 0 && <section><h3 className="text-sm font-bold">文件里没有了</h3><div className="divide-y">{gone.map((r) => row(r.id, removing.has(r.id), () => setRemoving((s) => flip(s, r.id)), r.title, `${pageOf(r)} · ${r.category}`))}</div></section>}
+      {!items.length && !gone.length && <p className="text-sm text-muted-foreground">没有要导入的</p>}
       {props.preview.skipped.length > 0 && <details><summary className="cursor-pointer text-xs text-muted-foreground">没导入的文件（{props.preview.skipped.length}）</summary><div className="mt-1 space-y-0.5">{props.preview.skipped.map((s, i) => <p key={i} className="text-xs text-muted-foreground">{s}</p>)}</div></details>}
     </fieldset>
   </Modal>;

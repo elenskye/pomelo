@@ -345,7 +345,7 @@ function ReviewRow(props: { row: ImportRow; preview?: string; dirty: boolean; on
       )}
       {row.resolution === "linked" && (
         <div className="flex items-center gap-2 text-sm">
-          <span className="text-muted-foreground">已关联，只算一笔</span>
+          <span className="text-muted-foreground">已关联</span>
           <Button disabled={busy} onClick={() => void act(() => importApi.unlink(row.id))}>
             解除
           </Button>
@@ -385,7 +385,7 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
   // 收支 local only (设置 → 柚子): nothing to read with
   const flowOut = useQuery({ queryKey: ["youzi", "data-cloud"], queryFn: youziApi.dataCloud }).data?.find((m) => m.module === "finance/flow")?.allowed !== false;
   const aiOk = !!model && flowOut;
-  const noAi = !flowOut ? "钱来钱往 · 收支不发给云端" : !model ? "没有云端的预设" : null;
+  const noAi = !flowOut ? "收支不发给云端" : !model ? "没有云端的预设" : null;
   const job = useImportJob();
   const previews = job.previews;
   const busy = job.doing;
@@ -454,7 +454,7 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
     for (const path of picked) {
       const name = fileName(path);
       const old = summaries.data?.find((b) => b.name === name);
-      if (old && !(await confirm({ title: `「${old.title ?? name}」导入过了，再导入一次？`, message: "再读一遍会多一份账单，重复的会列出来。", confirmLabel: "再导入" }))) continue;
+      if (old && !(await confirm({ title: `「${old.title ?? name}」导入过了，再导入一次？`, confirmLabel: "再导入" }))) continue;
       paths.push(path);
     }
     if (paths.length) await runImport(qc, paths, model);
@@ -503,7 +503,7 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
     if (title !== null) void run(async () => (await importApi.rename(id, title), await refresh()));
   };
   const removeBatch = async (b: BatchSummary) => {
-    if (!(await confirm({ title: `删除「${b.title ?? b.name}」？`, message: "已入账的收支留着。", confirmLabel: "删除", danger: true }))) return;
+    if (!(await confirm({ title: `删除「${b.title ?? b.name}」？`, confirmLabel: "删除", danger: true }))) return;
     await run(async () => {
       await importApi.remove(b.id);
       const left = (summaries.data ?? []).filter((x) => x.id !== b.id);

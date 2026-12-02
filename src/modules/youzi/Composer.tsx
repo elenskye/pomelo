@@ -27,7 +27,7 @@ export type ComposerHandle = {
 };
 
 /** 「/记住」 in the "/" menu once a letter follows "/" (a bare "/" keeps templates first). */
-const REMEMBER: Template = { id: -1, title: "记住", category: "保存为记忆", body: "/记住 ", pinned: false, lastUsedAt: null };
+const REMEMBER: Template = { id: -1, title: "记住", category: "", body: "/记住 ", pinned: false, lastUsedAt: null };
 const commandsFor = (q: string) => (q && ("记住".startsWith(q) || "jizhu".startsWith(q.toLowerCase())) ? [REMEMBER] : []);
 
 const toolClass =

@@ -57,7 +57,7 @@ export function LookPicker(props: { mark: string; tint: Tint | null; taken: Map<
               role="radio"
               aria-checked={on}
               aria-label={who ? `${TINT_NAMES[t]}（${who}在用）` : TINT_NAMES[t]}
-              title={who ? `${who}在用这张贴纸的${TINT_NAMES[t]}` : undefined}
+              title={who ? `${who}在用` : undefined}
               disabled={!!who}
               onClick={() => props.onTint(t)}
               className="group/sw flex flex-col items-center gap-1 rounded-control px-1 py-0.5 text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-30"
@@ -103,7 +103,7 @@ export function LookDialog(props: { def: ModuleDef; onClose: () => void }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const who = taken.get(lookKey(mark, tint));
-    if (who) return setError(`和「${who}」一模一样了，换一张贴纸或一种颜色`);
+    if (who) return setError(`和「${who}」撞衫了`);
     const id = madeId(def.id);
     const icon = id !== null ? iconForMark(mark) : null;
     if (id !== null && icon && MADE_MARKS[icon] !== own.mark) {

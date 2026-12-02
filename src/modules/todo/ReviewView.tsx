@@ -92,7 +92,7 @@ export function ReviewView(props: { today: string; selectedId: number | null; on
     <>
       <ViewHeader
         title="回看"
-        sub={`${range.label} · 完成了 ${items.length} 件`}
+        sub={range.label}
         actions={
           <>
             <Segmented

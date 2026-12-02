@@ -44,7 +44,7 @@ export function LinkPicker(props: { at: Anchor; except: [string, number] | null;
           autoFocus
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="找一篇文章、一条笔记、书影游…"
+          placeholder="找…"
           aria-label="找要链接的"
           className="h-8 min-w-0 flex-1 rounded-control bg-transparent px-2 text-sm outline-none"
           onKeyDown={(e) => {

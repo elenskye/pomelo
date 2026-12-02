@@ -116,7 +116,7 @@ export function KnowledgeButton(props: { kb: ReturnType<typeof useKnowledge>; pl
                     </button>
                   ))}
                 </div>
-                {kb.on && props.plan && props.plan.skipped.length > 0 && <p className="px-2 pt-1 text-xs text-muted-foreground">用云端模型时不查：{props.plan.skipped.join("、")}</p>}
+                {kb.on && props.plan && props.plan.skipped.length > 0 && <p className="px-2 pt-1 text-xs text-muted-foreground">云端不查：{props.plan.skipped.join("、")}</p>}
               </>
             )}
             <div className="mx-1 my-1 border-t" />
@@ -231,7 +231,7 @@ export function KnowledgeDialog(props: { onClose: () => void }) {
           )}
         </nav>
         <div className="-m-1 min-w-0 flex-1 overflow-y-auto p-1 px-6 py-5">
-          {data?.error && <p className="mb-3 rounded-control bg-destructive/10 px-3 py-2 text-sm text-destructive">没能建立索引：{data.error}</p>}
+          {data?.error && <p className="mb-3 rounded-control bg-destructive/10 px-3 py-2 text-sm text-destructive">索引失败：{data.error}</p>}
           {shown ? <LibraryPane library={shown} onChanged={refresh} /> : data && <p className="py-10 text-center text-sm text-muted-foreground">还没有知识库</p>}
         </div>
       </div>
@@ -283,7 +283,7 @@ function LibraryPane(props: { library: KbLibrary; onChanged: () => void }) {
     if (typeof picked === "string") act(youziApi.kbFolderAdd(l.id, picked));
   };
   const removeLibrary = async () => {
-    if (await confirm({ title: `删除知识库「${l.name}」？`, message: "文件夹里的文件不受影响。", confirmLabel: "删除", danger: true })) act(youziApi.kbLibraryDelete(l.id));
+    if (await confirm({ title: `删除知识库「${l.name}」？`, confirmLabel: "删除", danger: true })) act(youziApi.kbLibraryDelete(l.id));
   };
   return (
     <div className="flex flex-col gap-3">
@@ -350,17 +350,17 @@ function LibraryPane(props: { library: KbLibrary; onChanged: () => void }) {
 
 /** How a source's index stands, in a few words. */
 function status(s: KbSource): { text: string; bad?: boolean } {
-  if (s.missing) return { text: s.kind === "web" ? "网页副本已删除" : "找不到这个文件夹", bad: true };
-  if (s.building) return { text: `正在建立索引 ${s.ready + s.failed.length}/${s.files}` };
-  if (s.kind === "folder" && s.files === 0 && s.images === 0 && !s.scans) return { text: "没有柚子能读的文件" };
-  const parts = [s.kind === "folder" ? `${s.files} 个文件` : s.pending ? "还没建立索引" : "已建立索引"];
+  if (s.missing) return { text: s.kind === "web" ? "网页副本已删除" : "找不到文件夹", bad: true };
+  if (s.building) return { text: `索引中 ${s.ready + s.failed.length}/${s.files}` };
+  if (s.kind === "folder" && s.files === 0 && s.images === 0 && !s.scans) return { text: "没有能读的文件" };
+  const parts = [s.kind === "folder" ? `${s.files} 个文件` : s.pending ? "未索引" : "已索引"];
   if (s.images > 0) parts.push(`${s.images} 张图片`);
   if (s.scans > 0) parts.push(`${s.scans} 个扫描件`);
   if (s.recognizing) parts.push(s.preparing ? "准备识别" : `识别中 第 ${s.recognizing.page}/${s.recognizing.total} 页`);
   const queued = s.waiting - (s.recognizing ? 1 : 0);
-  if (queued > 0) parts.push(s.paused ? `${queued} 份停下了识别` : s.recognizing ? `还有 ${queued} 份` : `${queued} 份等着识别`);
+  if (queued > 0) parts.push(s.paused ? `${queued} 份已暂停` : s.recognizing ? `还有 ${queued} 份` : `${queued} 份待识别`);
   if (s.kind === "folder" && s.pending > 0) parts.push(`${s.pending} 个待更新`);
-  if (s.truncated) parts.push("文件太多，只读了前 2000 个");
+  if (s.truncated) parts.push("只读了前 2000 个");
   return { text: parts.join(" · ") };
 }
 
@@ -372,7 +372,7 @@ function SourceRow(props: { source: KbSource; act: (p: Promise<unknown>) => void
   const Icon = s.kind === "web" ? Globe : Folder;
   const open = (path: string) => void youziApi.kbOpen(s.id, path).catch((e) => toast(errorText(e), "error"));
   const remove = async () => {
-    if (await props.confirm({ title: `从知识库移除「${s.name}」？`, message: s.kind === "folder" ? "文件夹里的文件不受影响。" : undefined, confirmLabel: "移除", danger: true })) props.act(youziApi.kbSourceRemove(s.id));
+    if (await props.confirm({ title: `从知识库移除「${s.name}」？`, confirmLabel: "移除", danger: true })) props.act(youziApi.kbSourceRemove(s.id));
   };
   return (
     <div className="border-b py-2.5 last:border-b-0">
@@ -407,7 +407,7 @@ function SourceRow(props: { source: KbSource; act: (p: Promise<unknown>) => void
           align="end"
           options={[
             { value: "open", label: s.kind === "web" ? "打开网页" : "在访达中打开" },
-            { value: "rebuild", label: "重新建立索引" },
+            { value: "rebuild", label: "重建索引" },
           ]}
           actions={[{ label: <span className="text-destructive">移除…</span>, onSelect: () => void remove() }]}
           onChange={(v) => (v === "open" ? open("") : v === "rebuild" ? props.act(youziApi.kbSourceRebuild(s.id)) : null)}

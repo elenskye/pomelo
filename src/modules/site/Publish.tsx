@@ -135,7 +135,7 @@ function PublishDialog(props: { changes: Changes; onClose: () => void; onStarted
       props.onStarted(await siteApi.publish(message, token));
       // the pomelo says it if it fails after this page is left
       watchJob("site", () =>
-        siteApi.overview().then((o) => (!o.job || o.job.state === "running" ? null : o.job.state === "failed" ? `${o.job.step === "deploy" ? "网站没上线" : "发布没成功"}：${o.job.error ?? "看呦呦漫游的发布页"}` : "")),
+        siteApi.overview().then((o) => (!o.job || o.job.state === "running" ? null : o.job.state === "failed" ? `${o.job.step === "deploy" ? "网站没上线" : "发布没成功"}${o.job.error ? `：${o.job.error}` : ""}` : "")),
       );
     } catch (err) {
       setError(errorText(err));
@@ -245,8 +245,9 @@ function JobCard(props: { job: Job; siteUrl: string | null; onDismiss: () => voi
   );
 }
 
+// 上线了 is the usual case: a check, no words on every row
 const STATE: Record<string, { label: string; cls: string }> = {
-  success: { label: "已上线", cls: "text-[var(--status-done-fg)]" },
+  success: { label: "", cls: "text-[var(--status-done-fg)]" },
   pending: { label: "上线中", cls: "text-[var(--status-doing-fg)]" },
   failure: { label: "没上线", cls: "text-destructive" },
   error: { label: "没上线", cls: "text-destructive" },
@@ -265,7 +266,7 @@ function HistoryRows(props: { items: Published[]; githubUrl: string | null }) {
           <button key={p.sha} type="button" onClick={() => open(p)} className={`${rowClass} transition-colors duration-150 outline-none hover:bg-muted/70 focus-visible:bg-muted/70`}>
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{whenText(p.time)}</span>
             <span className="min-w-0 flex-1 truncate">{p.subject}</span>
-            {st && <span className={`shrink-0 text-xs ${st.cls}`}>{st.label}</span>}
+            {st && (st.label ? <span className={`shrink-0 text-xs ${st.cls}`}>{st.label}</span> : <Check size={14} aria-label="已上线" className={`shrink-0 ${st.cls}`} />)}
           </button>
         );
       })}

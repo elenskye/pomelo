@@ -136,7 +136,7 @@ export function KindEditor(props: { kinds: EditableKind[]; ops: KindOps; moduleL
       </ul>
 
       <form onSubmit={add} className="mt-3 flex gap-2">
-        <TextInput value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={`新${noun}的名字`} maxLength={20} />
+        <TextInput value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={`新${noun}`} maxLength={20} />
         <Button type="submit">
           <Plus size={14} /> 添加
         </Button>

@@ -32,7 +32,7 @@ function TermRows(props: { label: string; rows: TermIn[]; known: Set<string>; se
   const [confirm, confirmDialog] = useConfirm();
   const remove = async (i: number) => {
     const t = props.rows[i];
-    if (t.used && !(await confirm({ title: `删除${props.label}「${t.zh || t.slug}」？`, message: `${t.used} 篇作品用着它，会变成没有这个${props.label}。`, confirmLabel: "删除", danger: true }))) return;
+    if (t.used && !(await confirm({ title: `删除${props.label}「${t.zh || t.slug}」？`, message: `${t.used} 篇作品在用它。`, confirmLabel: "删除", danger: true }))) return;
     props.set(props.rows.filter((_, j) => j !== i));
   };
   return (

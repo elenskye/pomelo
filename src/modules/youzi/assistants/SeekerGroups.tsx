@@ -1,7 +1,7 @@
 // Groups of 素材 and 规则 (Rust catalog.rs `rename_group`): ⋯ → 重命名 (a built-in group only shows the new
 // name; one of the user's own moves its records) or 删除这一组 (its records, one undo step). 规则, 档案 and 网申
 // groups move up and down (`useGroupMove`; Rust `order_groups`, one undo step). The 规则 page
-// says under each group which functions read it, and 「发给模型的说明」 shows each function's system message
+// shows which functions read each group in a (?) by its title, and 「发给模型的说明」 shows each function's system message
 // as the real call builds it (Rust model.rs / rater.rs `previews`).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -11,6 +11,7 @@ import { Dropdown } from "@/shared/Dropdown";
 import { Modal } from "@/shared/Modal";
 import { useConfirm } from "@/shared/feedback";
 import { Button, IconButton, TextInput } from "@/shared/ui";
+import { HelpTip } from "@/settings/layout";
 import { raterApi } from "./raterApi";
 import { seekerApi, seekerBatch, type SeekerGroupKind, type SeekerLang, type SeekerPromptView, type SeekerWorkspace } from "./seekerApi";
 import { showDialog } from "@/shared/dialog";
@@ -40,7 +41,7 @@ export function useGroupActions(write: Write, lang: SeekerLang, busy: boolean) {
   const dialogs = (
     <>
       {renaming && (
-        <Modal title="重命名分组" error={error} onClose={() => setRenaming(null)} submitLabel="保存" submitDisabled={busy || !renaming.name.trim()} onSubmit={(e) => { e.preventDefault(); void write(() => seekerApi.groupRename(renaming.kind, renaming.kind === "rule" ? "" : lang, renaming.category, renaming.name)).then((ok) => (ok ? setRenaming(null) : setError("没改成，请重试"))); }}>
+        <Modal title="重命名分组" error={error} onClose={() => setRenaming(null)} submitLabel="保存" submitDisabled={busy || !renaming.name.trim()} onSubmit={(e) => { e.preventDefault(); void write(() => seekerApi.groupRename(renaming.kind, renaming.kind === "rule" ? "" : lang, renaming.category, renaming.name)).then((ok) => (ok ? setRenaming(null) : setError("没改成"))); }}>
           <TextInput autoFocus aria-label="分组名" maxLength={30} value={renaming.name} onChange={(e) => setRenaming({ ...renaming, name: e.target.value })} />
         </Modal>
       )}
@@ -140,8 +141,7 @@ function PromptsDialog(props: { title: string; list: SeekerPromptView[]; label: 
 export function GroupHead(props: { title: string; add?: ReactNode; menu?: ReactNode; move?: ReactNode; note?: string }) {
   return (
     <div>
-      <div className="flex h-7 items-center gap-1"><h3 className="text-sm font-bold">{props.title}</h3>{props.add}{props.menu}{props.move}</div>
-      {props.note && <p className="text-xs text-muted-foreground">{props.note}</p>}
+      <div className="flex h-7 items-center gap-1"><h3 className="text-sm font-bold">{props.title}</h3>{props.note && <HelpTip text={props.note} />}{props.add}{props.menu}{props.move}</div>
     </div>
   );
 }

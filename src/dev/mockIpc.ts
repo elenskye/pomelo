@@ -5919,7 +5919,7 @@ const canvasHandlers: Record<string, (a: Args) => unknown> = {
       return { id, canvas: r.name, page: b.page, file: b.file, title: b.title };
     }
     if (a.page) {
-      if (r.pages.length < 2) throw "只剩这一页了：要删就删整块画布";
+      if (r.pages.length < 2) throw "只剩这一页了";
       const i = r.pages.findIndex((x) => x.id === a.page);
       if (i < 0) throw `没有这一页：${String(a.page)}`;
       const [p] = r.pages.splice(i, 1);

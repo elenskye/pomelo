@@ -42,7 +42,7 @@ const BASE_SCOPE: TagScope = {
   openKey: "articles.tags_open",
   color: "var(--module-articles)",
   unit: "篇笔记",
-  withItems: { option: "连笔记一起移到废纸篓", button: (n) => `把 ${n} 篇移到废纸篓`, done: (n) => `已把 ${n} 篇移到废纸篓`, explain: (n) => `用到它和子标签的 ${n} 篇都移到废纸篓，能捡回来。` },
+  withItems: { option: "连笔记一起移到废纸篓", button: (n) => `把 ${n} 篇移到废纸篓`, done: (n) => `已把 ${n} 篇移到废纸篓`, explain: (n) => `用到它和子标签的 ${n} 篇都移到废纸篓。` },
 };
 
 const VIEWS: { id: View; label: string; icon: typeof Notebook }[] = [
@@ -151,7 +151,7 @@ function Settings() {
           </Button>
         </Row>
         <Row label="格式条">
-          <Segmented<BarMode> ariaLabel="格式条" value={look.bar} onChange={(bar) => set({ bar })} options={[{ value: "always", label: "一直在" }, { value: "select", label: "选中文字时才出来" }]} />
+          <Segmented<BarMode> ariaLabel="格式条" value={look.bar} onChange={(bar) => set({ bar })} options={[{ value: "always", label: "一直在" }, { value: "select", label: "选中时" }]} />
         </Row>
         <Row label="从 Bear 搬家">
           <Button onClick={() => setBear(true)}>开始…</Button>
@@ -457,7 +457,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
           void qc.invalidateQueries({ queryKey: VAULT_STATUS_KEY });
         }
         await m.lock.mutateAsync({ id: a.id, lock: what === "lock" });
-        toast(what === "lock" ? "加密了：芝麻开门锁上时它也锁上" : "已取消加密");
+        toast(what === "lock" ? "已加密" : "已取消加密");
       }
       if (what === "trash") {
         await editor.current?.flush();

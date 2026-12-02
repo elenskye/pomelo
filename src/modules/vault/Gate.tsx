@@ -58,7 +58,7 @@ export function Setup(props: { color: string }) {
           设置
         </Button>
       </form>
-      <p className="text-xs leading-relaxed text-balance text-muted-foreground">主密码只记在你心里，Pomelo 不保存它。忘了就再也打不开。</p>
+      <p className="text-xs leading-relaxed text-balance text-muted-foreground">忘了就再也打不开。</p>
     </Card>
   );
 }

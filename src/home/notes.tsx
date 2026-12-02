@@ -258,7 +258,7 @@ export function AssetsNote(props: { points: Point[]; go: () => void }) {
         <div className="pm-flip-face pm-flip-back">
           <div className="pm-receipt" style={{ width: 262, height: 320 }}>
             <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 8 }}>这几次的余额</div>
-            {p.length > 1 ? curve(p.slice(-12), 214, 150) : <p className="dk-empty">记过两次以后有曲线</p>}
+            {p.length > 1 ? curve(p.slice(-12), 214, 150) : <p className="dk-empty">曲线还在路上</p>}
             <div className="flex justify-between" style={{ width: 214, marginTop: 4, fontSize: 12, color: "var(--color-ink-soft)" }}>
               <span>{ymdText(p[Math.max(0, p.length - 12)].day)}</span>
               <span>{ymdText(last.day)}</span>

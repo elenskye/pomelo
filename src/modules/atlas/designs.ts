@@ -68,7 +68,7 @@ const loaded = new Map<string, Promise<Design>>();
 export function loadDesign(key: string): Promise<Design> {
   const at = resolve(key);
   const load = loaders.get(at);
-  if (!load) return Promise.reject(new Error("这个版本的柚儿园里没有 Atlas 的设计"));
+  if (!load) return Promise.reject(new Error("找不到这一版设计"));
   let p = loaded.get(at);
   if (!p) {
     p = load().then((m) => m.design);

@@ -29,7 +29,7 @@ function renderer(): Promise<Renderer> {
     };
     script.onerror = () => {
       loading = null;
-      reject(new Error("预览的显示库没能加载"));
+      reject(new Error("预览没加载上"));
     };
     document.head.appendChild(script);
   });

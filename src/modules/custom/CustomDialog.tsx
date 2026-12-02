@@ -39,7 +39,7 @@ export function CustomDialog(props: { template: Template; custom?: Custom; onClo
     e.preventDefault();
     setError(null);
     const who = taken.get(lookKey(mark, tint));
-    if (who) return setError(`图标和颜色和「${who}」一模一样了，换一张贴纸或一种颜色`);
+    if (who) return setError(`和「${who}」的图标、颜色一样了`);
     const icon = iconForMark(mark) ?? c?.icon ?? "shapes";
     const patch = { name, icon, ...(progress ? { courseWord: words.course, lessonWord: words.lesson } : {}) };
     try {

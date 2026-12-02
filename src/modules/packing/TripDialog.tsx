@@ -67,7 +67,7 @@ export function TripDialog(props: {
       } else {
         const id = source ? Number(source.slice(2)) : null;
         const t = await m.createTrip.mutateAsync({ patch, templateId: source.startsWith("t:") ? id : null, fromTripId: source.startsWith("p:") ? id : null });
-        toast(t.total > 0 ? `已新建「${t.name}」，清单里有 ${t.total} 件物品` : `已新建「${t.name}」`);
+        toast(t.total > 0 ? `已新建「${t.name}」· ${t.total} 件` : `已新建「${t.name}」`);
         props.onCreated(t);
       }
       props.onClose();
@@ -80,7 +80,7 @@ export function TripDialog(props: {
     if (!trip) return;
     const ok = await confirm({
       title: `删除「${trip.name}」？`,
-      message: "这次出行的清单会一起删除，模板不受影响。",
+      message: "这次出行的清单会一起删除。",
       confirmLabel: "删除",
       danger: true,
     });

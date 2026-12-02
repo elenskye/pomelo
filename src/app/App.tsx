@@ -183,7 +183,7 @@ function useUndoKeys(enabled: boolean) {
       const redo = e.shiftKey;
       try {
         const r = await (redo ? api.redo() : api.undo());
-        if (!r.label) return toast(redo ? "没有可以重做的了" : "没有可以撤销的了");
+        if (!r.label) return toast(redo ? "没有可重做的" : "没有可撤销的");
         await qc.invalidateQueries();
         toast(`${redo ? "已重做" : "已撤销"}：${r.label}`);
       } catch (err) {
@@ -236,7 +236,7 @@ function StartupError({ info }: { info: AppInfo }) {
       <p className="selectable max-w-xl text-sm text-muted-foreground">{info.startupError}</p>
       <p className="selectable font-mono text-xs text-muted-foreground">{info.dataDir}</p>
       <Button onClick={() => api.revealDataDir()}>
-        <FolderOpen size={14} /> 在 Finder 中打开数据目录
+        <FolderOpen size={14} /> 打开数据目录
       </Button>
     </div>
   );

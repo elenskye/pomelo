@@ -895,7 +895,7 @@ export const ArticleEditor = forwardRef<
       <BarButton label="更多格式" onClick={(e) => openMenu("more", e)}>
         <Ellipsis size={18} />
       </BarButton>
-      <BarButton label={props.look.bar === "always" ? "选中文字时才出来" : "钉住格式条"} on={props.look.bar === "always"} onClick={() => props.onBar(props.look.bar === "always" ? "select" : "always")}>
+      <BarButton label={props.look.bar === "always" ? "取消钉住" : "钉住"} on={props.look.bar === "always"} onClick={() => props.onBar(props.look.bar === "always" ? "select" : "always")}>
         {props.look.bar === "always" ? <Pin size={18} /> : <PinOff size={18} />}
       </BarButton>
     </div>

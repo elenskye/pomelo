@@ -18,6 +18,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 ## 最高原则
 
 - **个人、轻量**：一台 Mac、一个人。不做账号、协作、云端、跨平台，不做「以后可能用得上」的抽象。只做当前版本（或 Phase）的事。
+- **界面少写字**（2026-12-02 我定，优先级最高）：界面上尽量不写任何说明文字（使用提示、解释、副标题、示例、空状态里的操作说明都不写）；非写不可的（按钮、标签、状态、出错、确认）限几个字，能用图标、颜色、形状、位置这些图形表示的就不用字。新写、改界面都先照这条自查。
 - **重要决定先问我**：数据结构、页面结构、新增依赖、功能范围，给推荐方案、写清后果，由我来定。一两个决定用提问功能问；大范围的需求用问卷页（照 visual-atelier 的 `questionnaire` Skill 做，源文件放 visual-atelier 的 `canvases/pomelo-<名字>/`，发成 Artifact，答案存在页面存储里读回；结论写进 `requirements.md` 后问我删不删）。界面大改先在 `prototype/ui-rN/` 做本地网页原型给我看。
 
 ## 工作方式
@@ -105,7 +106,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 
 做界面的规矩只写在这里；视觉、共用的摆法和控件表见 `docs/design.md`。
 
-- 不写使用提示，列表行只放最必要的信息；只有一种东西的列表不写小标题。
+- 少写字照「最高原则」的「界面少写字」；列表行只放最必要的信息；只有一种东西的列表不写小标题。
 - 先用现成的组件（控件表、`PageHeader`、`SidePanel`、`.side-row` + `<Picked />`、`charts.tsx`、手画的 `TextInput` `MdField` `Dropdown` `PickField` `Button`），不用细边框的原生输入框，不自己拼 `pm-*` 类名；我能挑图标的地方用图标库（`IconDialog` / `IconField` / `StoredIcon`，存成 `i:<键>`）；小按钮的名字用 `pm-tip-host` + `<Tip>`，纸签只写动作（「删除」，不写「删除「某某」」：记录名放 `IconButton` 的 `label`、纸签写 `tip`）；浮在字或按钮旁的卡用 `.pm-float` + `src/shared/fit.ts`（量了再摆，不出窗口；带标题的能拖，`useDragFit`）；弹窗用 `Modal`，自己写 `<dialog>` 的用 `shared/dialog.ts` 的 `showDialog` 打开。
 - 颜色只用变量（图表只用 `--chart-*`；新模块的颜色 `--module-<键>` 在那边的 `schemes/pomelo/tokens/targets.json` 定、同步过来，这边在 `app/modules.ts` 写 `color: "var(--module-<键>)"`）；字体只用 `font-sans`（不直接写 `Hannotate SC`；柚子消息正文和见字如面的正文用苹方 `font-reading`，是仅有的例外）；便签（`.pm-note`）上用便签的墨色。
 - 白卡照写 `rounded-card border bg-card`，在纸上自己变成手画卡。手画的边画在字下面一层：会滚、会裁的盒子外面一层画边、里面一层滚，能滚的区域用 `-m-1 … p-1`。拖动排序用鼠标事件（`src/shared/sortable`），不用浏览器自带的拖放。

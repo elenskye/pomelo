@@ -6,7 +6,7 @@ import { Button, TextInput } from "@/shared/ui";
 import { SERVICE_NAMES, youziApi, useRefreshStatus, useYouziStatus, type Service } from "@/modules/youzi/api";
 import { Row, Section } from "./layout";
 
-const KEY_HELP = "Key 只存在这台 Mac 的钥匙串里，不进数据库、备份和导出，保存后也不会再显示出来。";
+const KEY_HELP = "只存在钥匙串，保存后不再显示";
 const SITE: Partial<Record<Service, string>> = { aliyun: "中国站（北京）", deepSeek: "中国站" };
 
 function KeyRow(props: { service: Service; saved: boolean }) {
@@ -22,7 +22,7 @@ function KeyRow(props: { service: Service; saved: boolean }) {
       setValue("");
       setEditing(false);
       void refresh();
-      toast(`已保存 ${label} 的 Key`);
+      toast("已保存");
     } catch (err) {
       toast(errorText(err), "error");
     }
@@ -54,7 +54,7 @@ function KeyRow(props: { service: Service; saved: boolean }) {
         </>
       }
     >
-      Key 已保存{site}
+      已保存{site}
     </Row>
   );
 }
@@ -65,7 +65,7 @@ export function ApiSection() {
   return (
     <Section title="API 接口" help={KEY_HELP}>
       {status.mode === "mock" && (
-        <Row label="开发版" help="开发版不连真实接口：每个接口都有一个假的 Key，模型的回答是模拟的。">
+        <Row label="开发版" help="假 Key，回答是模拟的">
           <span className="text-muted-foreground">模拟</span>
         </Row>
       )}

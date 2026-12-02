@@ -49,9 +49,9 @@ export function JobSeekerExports(props: { job: Job; disabled: boolean }) {
   const make = async () => {
     const jd = (view.data ? deskOf(view.data, lang).draft?.jd.trim() : "") ?? "";
     const note = props.job.note?.trim() ?? "";
-    if (jd && note && jd !== note && !(await confirm({ title: "为这个岗位做简历？", message: "Seeker 草稿的目标 JD 会换成这个岗位的备注，正文不动。" }))) return;
+    if (jd && note && jd !== note && !(await confirm({ title: "为这个岗位做简历？", message: "目标 JD 会换成它的备注" }))) return;
     await run(async () => {
-      if (!(await flushSeekerDraft(qc))) throw new Error("Seeker 草稿还没保存好，请先打开 Seeker 重试保存");
+      if (!(await flushSeekerDraft(qc))) throw new Error("Seeker 草稿没保存上");
       qc.setQueryData(SEEKER_KEY, await seekerApi.useJob(props.job.id, lang));
       tabs.open("/seeker/resume");
     });
@@ -65,7 +65,7 @@ export function JobSeekerExports(props: { job: Job; disabled: boolean }) {
   const now = r?.linked.find((l) => l.current);
   return <>
     {companies > 0 && c && <Field label="公司资料">
-      <PickField<string> block ariaLabel="公司资料" title="这个岗位用哪家公司的资料" value={c.chosen ?? c.auto ?? ""} options={[{ value: "", label: "不用" }, ...c.companies.map((x) => ({ value: x.folder, label: x.name, detail: x.folder === c.auto ? "按名字对上" : undefined }))]} onChange={(v) => void choose(v)} />
+      <PickField<string> block ariaLabel="公司资料" title="公司资料" value={c.chosen ?? c.auto ?? ""} options={[{ value: "", label: "不用" }, ...c.companies.map((x) => ({ value: x.folder, label: x.name, detail: x.folder === c.auto ? "自动" : undefined }))]} onChange={(v) => void choose(v)} />
     </Field>}
     <Field label="Seeker" action={<AssistAction disabled={props.disabled || busy} onClick={() => void make()}>做简历</AssistAction>}><div className="space-y-2">
       {(resumes.isError || r?.error) && <p className="text-sm text-destructive">{resumes.isError ? errorText(resumes.error) : r?.error}</p>}
@@ -96,13 +96,13 @@ function ResumePicker(props: { job: Job; files: SeekerCvFile[]; linked: SeekerLi
   const list = props.files.filter((f) => f.lang === lang && words.every((w) => f.name.toLowerCase().includes(w)));
   const series = [...new Set(list.map((f) => f.series))].sort((a, b) => Number(list.some((f) => f.series === b && f.jobs.includes(label))) - Number(list.some((f) => f.series === a && f.jobs.includes(label))));
   const tag = (f: SeekerCvFile) => [props.linked.some((l) => l.path === f.path) ? (f.path === current ? "本次使用" : "用过") : "", f.export ? "Pomelo 导出" : ""].filter(Boolean).join(" · ");
-  return <Modal size="xl" title={`选择简历 · ${label}`} error={null} onClose={() => { if (!props.busy) props.onClose(); }} submitLabel={props.busy ? "正在关联…" : "用于本次投递"} submitDisabled={props.busy || !picked || picked === current} onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); if (picked) props.onPick(picked); }}>
+  return <Modal size="xl" title={`选择简历 · ${label}`} error={null} onClose={() => { if (!props.busy) props.onClose(); }} submitLabel={props.busy ? "正在关联…" : "用这份"} submitDisabled={props.busy || !picked || picked === current} onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); if (picked) props.onPick(picked); }}>
     <div className="flex items-center gap-3">
       <Segmented<SeekerLang> ariaLabel="简历语言" value={lang} onChange={setLang} options={[{ value: "cn", label: "中文" }, { value: "en", label: "English" }]} />
-      <div className="min-w-0 flex-1"><SearchInput aria-label="按文件名找" placeholder="按文件名找" value={filter} onChange={(e) => setFilter(e.target.value)} /></div>
+      <div className="min-w-0 flex-1"><SearchInput aria-label="按文件名找" placeholder="搜索" value={filter} onChange={(e) => setFilter(e.target.value)} /></div>
     </div>
     <div role="listbox" aria-label="cv/ 里的简历" className="-m-1 max-h-[52vh] space-y-3 overflow-auto p-1">
-      {!list.length && <p className="py-6 text-center text-sm text-muted-foreground">{props.files.some((f) => f.lang === lang) ? "没有名字里有这些字的简历" : "cv/ 里没有这种语言的简历"}</p>}
+      {!list.length && <p className="py-6 text-center text-sm text-muted-foreground">{props.files.some((f) => f.lang === lang) ? "没有符合的" : "cv/ 里没有这种语言的"}</p>}
       {series.map((s) => {
         const versions = list.filter((f) => f.series === s);
         const jobs = [...new Set(versions.flatMap((f) => f.jobs))];

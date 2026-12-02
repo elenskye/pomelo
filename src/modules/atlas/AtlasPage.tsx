@@ -191,21 +191,11 @@ export default function AtlasPage() {
   const run = async (y: string) => {
     const now = y === thisYear;
     const again = byYear.has(y);
-    const ok = await confirm({
-      title: now ? `写 ${y} 年到今天的年度小报？` : again ? `再做一份 ${y} 年的年度小报？` : `补做 ${y} 年的年度小报？`,
-      message: (
-        <>
-          柚子照「年度总结」的流程把这一年读一遍、写一封信，再做成小报，用的是「定时」里年度总结选的模型，要等一会儿。
-          {again && " 以前做过的那几份都留着。"}
-          {now && " 今年还没过完，封面上会盖「截至今天」。"}
-        </>
-      ),
-      confirmLabel: "开始写",
-    });
+    const ok = await confirm({ title: now ? `写 ${y} 年到今天？` : again ? `再做一份 ${y} 年？` : `补做 ${y} 年？`, confirmLabel: "开始写" });
     if (!ok) return;
     try {
       await atlasApi.run(now ? null : y);
-      toast("柚子开始写了，写好了会出现在这里");
+      toast("柚子开始写了");
       void qc.invalidateQueries({ queryKey: OVERVIEW_KEY });
     } catch (e) {
       toast(errorText(e), "error");
@@ -254,14 +244,14 @@ export default function AtlasPage() {
                   样式
                 </Button>
                 <Button variant="primary" disabled={!!o.writing} onClick={() => void run(thisYear)}>
-                  <Play size={14} /> 立即运行（写到今天）
+                  <Play size={14} /> 立即运行
                 </Button>
               </>
             ) : at.at === "year" ? (
               <>
                 {back}
                 <Button disabled={!!o.writing} onClick={() => void run(at.year)}>
-                  <Plus size={14} /> {at.year === thisYear ? "再写一份（到今天）" : "再做一份"}
+                  <Plus size={14} /> 再做一份
                 </Button>
               </>
             ) : (
@@ -354,11 +344,11 @@ export default function AtlasPage() {
                   </button>
                   <div className="mt-3 font-bold tabular-nums">
                     {designLabel(d.key)}
-                    {d.key === resolve(o.design) && <span className="ml-2 text-xs font-normal text-muted-foreground">新做的用这一版</span>}
+                    {d.key === resolve(o.design) && <span className="ml-2 text-xs font-normal text-muted-foreground">在用</span>}
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {d.frozen ? `${d.frozen} 定稿 · ` : ""}
-                    {made.length ? `${made.length} 份照它画` : "还没有照它画的"}
+                    {made.length ? `${made.length} 份` : "还没用过"}
                   </div>
                   {d.note && <p className="mt-1 text-xs leading-5 text-muted-foreground">{d.note}</p>}
                 </div>

@@ -10,7 +10,7 @@ import { Modal } from "@/shared/Modal";
 import { Button, IconButton, Segmented, Switch, TextInput } from "@/shared/ui";
 import { INSTRUCTIONS_KEY, PRESETS_KEY, TEMPLATES_KEY, youziApi, usePresets, useTemplates, type Preset, type ProjectRow, type Template } from "./api";
 import { MemoriesTab } from "./Memory";
-import { slots, templateGroups } from "./slots";
+import { templateGroups } from "./slots";
 import { MdField } from "@/shared/editor/MdField";
 import { showDialog } from "@/shared/dialog";
 
@@ -92,7 +92,7 @@ function Templates(props: { confirm: Confirm }) {
     }
   };
   const remove = async (t: Template) => {
-    if (!(await props.confirm({ title: `删除模板「${t.title}」？`, message: "已经发出的消息不受影响。", confirmLabel: "删除", danger: true }))) return;
+    if (!(await props.confirm({ title: `删除模板「${t.title}」？`, confirmLabel: "删除", danger: true }))) return;
     try {
       await youziApi.templateDelete(t.id);
       setSelected(null);
@@ -164,7 +164,6 @@ function TemplateEditor(props: { template: Template; categories: string[]; onDel
       () => qc.invalidateQueries({ queryKey: TEMPLATES_KEY }),
       (e) => toast(errorText(e), "error"),
     );
-  const names = [...new Set(slots(body).map((s) => s.name))];
 
   return (
     <div className="flex h-full flex-col gap-3 p-5">
@@ -204,11 +203,9 @@ function TemplateEditor(props: { template: Template; categories: string[]; onDel
         <span className="text-xs text-muted-foreground">内容</span>
         <MdField label="内容" value={body} onChange={setBody} onBlur={() => void flush()} className="min-h-0 flex-1 font-reading" />
       </div>
-      <div className="flex items-center gap-3">
-        {names.length > 0 && <p className="text-xs text-muted-foreground">待填位置：{names.join("、")}</p>}
-        <div className="flex-1" />
+      <div className="flex justify-end">
         <Button variant="ghost" className="text-destructive" onClick={props.onDelete}>
-          删除模板…
+          删除…
         </Button>
       </div>
     </div>
@@ -222,7 +219,7 @@ function Presets(props: { confirm: Confirm }) {
   const [editing, setEditing] = useState<Preset | "new" | null>(null);
   const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: PRESETS_KEY }), qc.invalidateQueries({ queryKey: INSTRUCTIONS_KEY })]);
   const remove = async (p: Preset) => {
-    if (!(await props.confirm({ title: `删除预设「${p.name}」？`, message: "用它的对话会改为不用预设。", confirmLabel: "删除", danger: true }))) return;
+    if (!(await props.confirm({ title: `删除预设「${p.name}」？`, confirmLabel: "删除", danger: true }))) return;
     void youziApi.presetDelete(p.id).then(refresh, (e) => toast(errorText(e), "error"));
   };
   return (
@@ -266,7 +263,7 @@ function PresetDialog(props: { preset: Preset | null; onClose: () => void; onSav
     }
   };
   return (
-    <Modal title={props.preset ? "编辑用途预设" : "新建用途预设"} onClose={props.onClose} onSubmit={submit} error={error} submitLabel="保存" wide>
+    <Modal title={props.preset ? "编辑预设" : "新建预设"} onClose={props.onClose} onSubmit={submit} error={error} submitLabel="保存" wide>
       <div className="flex flex-col gap-1.5">
         <span className="text-xs text-muted-foreground">名称</span>
         <TextInput autoFocus value={name} maxLength={30} onChange={(e) => setName(e.target.value)} />

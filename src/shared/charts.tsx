@@ -264,8 +264,13 @@ export function LineChart(props: {
               <path d={byHand(seg.map((p, j) => `${j ? "L" : "M"}${n2(x(p.i))} ${n2(y(p.v))}`).join(" "), "stroke", 90 + k, 0.6)} fill="none" stroke={color} strokeWidth={2.4} strokeLinejoin="round" strokeLinecap="round" />
             </g>
           ))}
+          {/* the last label always shows, ending at the edge (centred it would be cut); one too close before it gives way */}
           {props.labels.map((label, i) =>
-            i % every === 0 || i === n - 1 ? (
+            i === n - 1 && n > 1 ? (
+              <text key={i} x={width - 1} y={height - 6} textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">
+                {label}
+              </text>
+            ) : n === 1 || (i % every === 0 && (n - 1 - i) * step > 56) ? (
               <text key={i} x={x(i)} y={height - 6} textAnchor="middle" className="fill-muted-foreground text-[11px] tabular-nums">
                 {label}
               </text>

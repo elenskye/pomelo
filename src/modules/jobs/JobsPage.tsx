@@ -38,6 +38,11 @@ export default function JobsPage() {
     record: editing ? { kind: "job", id: editing.id, label: `投递：${jobLabel(editing)}` } : null,
   });
 
+  const add = (
+    <Button variant="primary" onClick={() => void panel.request("new")}>
+      <Plus size={14} /> 新投递
+    </Button>
+  );
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
       <PageHeader
@@ -55,12 +60,14 @@ export default function JobsPage() {
         }
       />
       <div className="flex min-h-0 flex-1 flex-col px-8 pb-6">
-        <div className="flex shrink-0 items-center justify-end gap-4 pb-3">
-          <Button variant="primary" onClick={() => void panel.request("new")}>
-            <Plus size={14} /> 新投递
-          </Button>
-        </div>
-        {view === "table" ? <TableView jobs={jobs} selectedId={editing?.id ?? null} onOpen={(j) => void panel.request(j.id)} onFilter={setFilter} /> : <StatsView />}
+        {view === "table" ? (
+          <TableView jobs={jobs} selectedId={editing?.id ?? null} onOpen={(j) => void panel.request(j.id)} onFilter={setFilter} action={add} />
+        ) : (
+          <>
+            <div className="flex shrink-0 items-center justify-end gap-4 pb-3">{add}</div>
+            <StatsView />
+          </>
+        )}
       </div>
       {(panel.selection === "new" || editing) && (
         <JobPanel

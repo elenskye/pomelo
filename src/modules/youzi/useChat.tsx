@@ -243,10 +243,9 @@ export function usePrepare(opts: { current: number | null; draftProject: number 
       const files = !!rp?.readyNames.length;
       const kb = rp?.knowledge ?? null;
       const searchKb = !!kb && kb.ready + kb.pending > 0;
-      retrieval = files && searchKb ? "项目资料和知识库" : searchKb ? "知识库" : files ? "项目资料" : null;
+      retrieval = files && searchKb ? "资料和知识库" : searchKb ? "知识库" : files ? "资料" : null;
       if (!memory && !retrieval) return { passages: [], memories: [] };
-      const doing = kb?.pending ? `更新并检索${retrieval}` : `检索${retrieval}`;
-      setPreparing(memory && retrieval ? `正在挑选记忆并${doing}…` : retrieval ? `正在${doing}…` : "正在挑选相关记忆…");
+      setPreparing(memory && retrieval ? `正在挑记忆、检索${retrieval}…` : retrieval ? `正在检索${retrieval}…` : "正在挑记忆…");
       const memories = memory ? await youziApi.chooseMemories(current, proj, draftOff, nextOff, question) : [];
       const passages = retrieval ? await youziApi.retrieve(current, proj, question, exclude, knowledge) : [];
       return { passages, memories };
@@ -259,8 +258,8 @@ export function usePrepare(opts: { current: number | null; draftProject: number 
   /** Shows the card for a failed preparation; `again` repeats the send (once without, or as is). */
   const failCard = (f: { error: string; memory: boolean; retrieval: string | null }, again: () => void) =>
     setPrepFail({
-      title: f.memory && f.retrieval ? `无法挑选记忆和检索${f.retrieval}` : f.retrieval ? `无法检索${f.retrieval}` : "无法挑选记忆",
-      withoutLabel: f.memory && f.retrieval ? "不用记忆和检索发送" : f.retrieval ? "不检索直接发送" : "不用记忆发送",
+      title: f.memory && f.retrieval ? `无法挑记忆、检索${f.retrieval}` : f.retrieval ? `无法检索${f.retrieval}` : "无法挑记忆",
+      withoutLabel: "直接发送",
       message: f.error,
       without: () => {
         skipNext.current = true;

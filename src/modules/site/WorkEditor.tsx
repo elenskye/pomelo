@@ -155,7 +155,7 @@ function RenameDialog(props: { slug: string; onClose: () => void; onRename: (to:
   };
   return (
     <Modal title="改 slug" onClose={props.onClose} onSubmit={(e) => void submit(e)} error={error} submitLabel="改名" submitDisabled={!to.trim() || to.trim() === props.slug}>
-      <Field label="slug（网址里的名字）">
+      <Field label="slug">
         <TextInput autoFocus value={to} onChange={(e) => setTo(e.target.value.toLowerCase())} className="font-mono" />
       </Field>
     </Modal>
@@ -441,7 +441,7 @@ export function WorkEditor(props: { slug: string; taxonomy: Taxonomy; view: View
     }
   };
   const remove = async () => {
-    if (!(await confirm({ title: `删除「${w.zh?.title || w.en?.title || w.slug}」？`, message: [w.zh && "中文版", w.en && "英文版"].filter(Boolean).join("和") + "的文件一起删掉，图片留着。", confirmLabel: "删除", danger: true }))) return;
+    if (!(await confirm({ title: `删除「${w.zh?.title || w.en?.title || w.slug}」？`, message: [w.zh && "中文版", w.en && "英文版"].filter(Boolean).join("和") + "的文件一起删掉。", confirmLabel: "删除", danger: true }))) return;
     try {
       await workApi.remove(w.slug, saved!.prints);
       props.setDirty(false);
@@ -461,7 +461,7 @@ export function WorkEditor(props: { slug: string; taxonomy: Taxonomy; view: View
   const startDraft = async () => {
     const { zh, en } = w;
     if (!zh || !en) return;
-    if ((en.body.trim() || en.summary.trim()) && !(await confirm({ title: "用按中文起草的英文替换现在的英文版？", message: "标题、摘要和正文都换成新起草的，保存了才写进文件。", confirmLabel: "起草" }))) return;
+    if ((en.body.trim() || en.summary.trim()) && !(await confirm({ title: "换掉现在的英文版？", message: "标题、摘要和正文都会换掉。", confirmLabel: "起草" }))) return;
     await english.start(zh);
   };
   const drafting = english.drafting;

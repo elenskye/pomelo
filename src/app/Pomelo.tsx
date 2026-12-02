@@ -87,7 +87,7 @@ export function useBillWatch() {
     } catch {
       // no storage: said each time the level is seen anew
     }
-    reportProblem(bill.level === "over" ? "这个月的云端花费到限额了，云端模型先不用了（设置 → 模型预设）" : "这个月的云端花费到限额的八成了");
+    reportProblem(bill.level === "over" ? "云端花费到限额，先停用了" : "云端花费到限额八成了");
   }, [bill?.month, bill?.level]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 

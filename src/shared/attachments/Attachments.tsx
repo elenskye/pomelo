@@ -86,7 +86,7 @@ function Viewer(props: { images: FileInfo[]; index: number; onClose: () => void 
             onClick={() => void attachmentsApi.open(img.id).catch((e) => toast(errorText(e), "error"))}
             className="flex items-center gap-1 rounded-control px-2 py-1 hover:bg-white/15"
           >
-            <ExternalLink size={13} /> 用默认程序打开
+            <ExternalLink size={13} /> 打开
           </button>
           <button type="button" aria-label="关闭" onClick={props.onClose} className="rounded-full p-1 hover:bg-white/15">
             <X size={16} />

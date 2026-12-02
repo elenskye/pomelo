@@ -1,6 +1,6 @@
 # 数据结构
 
-`pomelo.db` 50 张表、版本 43；柚子的 `youzi.db` 57 张表、版本 46；搜索索引 `search.db` 版本 3；知识库扫描件的识别结果 `ocr.db` 版本 1；DevJanitor 的 `janitor.db` 版本 2；数据文件格式 44。这里只写有哪些表、存什么、怎么关联，需求里没写的计算规则、数据文件格式和版本记录；功能和看得到的规则见 `requirements.md`，存放、备份、撤销、加密的做法见 `architecture.md`，细则在各 Rust 文件开头（模块的在 `modules/<模块>.rs`）。
+`pomelo.db` 50 张表、版本 43；柚子的 `youzi.db` 57 张表、版本 47；搜索索引 `search.db` 版本 3；知识库扫描件的识别结果 `ocr.db` 版本 1；DevJanitor 的 `janitor.db` 版本 2；数据文件格式 44。这里只写有哪些表、存什么、怎么关联，需求里没写的计算规则、数据文件格式和版本记录；功能和看得到的规则见 `requirements.md`，存放、备份、撤销、加密的做法见 `architecture.md`，细则在各 Rust 文件开头（模块的在 `modules/<模块>.rs`）。
 
 ## 通用约定
 
@@ -181,7 +181,7 @@
 | `data.cloud` | 各模块能否发给云端（只存改过的）；钱来钱往分 `finance/flow` 收支、`finance/assets` 资产，旧键 `finance` 算资产 |
 | `capture.chat` | 速记小窗在聊的对话（`sessions` 编号；私密，不进列表和搜索，只有一个） |
 | `memory.enabled` | 记忆总开关（默认开） |
-| `skills` · `skills.contact` | 各技能的「启用」「柚子自己决定用」（只存改过的）；书单 / 影单检索的联系邮箱 |
+| `skills` · `skills.contact` | 各技能的「启用」「自动用」（只存改过的）；书单 / 影单检索的联系邮箱 |
 | `assist.write` · `assist.fill` | 面板帮手「写」「填」的预设（`profile:<id>`，`""` = 柚子现在选的；没存过：写是 Sonnet 写作、填是柚子现在选的） |
 | `brief.enabled` · `.model` · `.prompt` | 今日简报的开关、预设（空 = 柚子现在选的）、提示词（空 = 默认的；`brief.rs` 开头） |
 | `assistant.importer` | Importer：上次的预设（云端的 `profile:<id>`）、提示词清单 `points`（`{ text, on }`） |
@@ -338,5 +338,6 @@ JSON，格式版本 43（`transfer.rs` 的 `FORMAT_VERSION`）。旧格式都能
 | 44 | `backup_runs` |
 | 45 | `run_sources` 加 `pdf_page`、`pdf_label`、`pdf_rects`（1.2.0） |
 | 46 | `bill`；模型清单换成推荐的，各处选的模型换成预设（1.2.5） |
+| 47 | Translator、Pub2MD 选的模型也照 46 重设（46 改错了地方）（1.2.6） |
 
 **search.db**：1 搜索索引；2 知识库 `kb_docs`、`kb_chunks`；3 柚子的记录改记 `youzi`。**ocr.db**：1 识别出的页和队列。**janitor.db**：1 扫描结果；2 `backup_seen`。**数据文件**（各版本见 `transfer.rs` 开头）：40 分组和目标带 `icon`；41 `articles`；42 `games`；43 定时任务带 `keepChat`；44 定时任务的模型是预设、不带思考。

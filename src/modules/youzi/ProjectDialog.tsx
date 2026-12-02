@@ -37,7 +37,7 @@ export function ProjectDialog(props: { project: ProjectRow | null; onClose: () =
         <MdField label="背景指令" rows={6} value={instructions} onChange={setInstructions} className="font-reading" />
       </Field>
       <span className="flex items-center gap-2 text-sm">
-        同时使用全局记忆 <Switch label="同时使用全局记忆" checked={globalMemories} onChange={setGlobalMemories} />
+        全局记忆 <Switch label="全局记忆" checked={globalMemories} onChange={setGlobalMemories} />
       </span>
       <ProjectLibraries value={libraries} onChange={setLibraries} />
     </Modal>

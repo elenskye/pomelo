@@ -101,7 +101,7 @@ function MonthEditor(props: { month: string; view: View; setView: (v: View) => v
   };
   const startDraft = async () => {
     if (!d.zh?.trim() || d.en === null) return;
-    if (d.en.trim() && !(await confirm({ title: "用按中文起草的英文替换现在的英文？", message: "保存了才写进文件。", confirmLabel: "起草" }))) return;
+    if (d.en.trim() && !(await confirm({ title: "换掉现在的英文？", confirmLabel: "起草" }))) return;
     await english.start({ title: "", summary: "", body: d.zh });
   };
   const lang = props.view === "en" ? "en" : "zh";

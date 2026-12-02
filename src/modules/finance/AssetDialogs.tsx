@@ -85,7 +85,7 @@ export function BalanceDialog(props: { onClose: () => void }) {
         </div>
       )}
       {currencies.length > 0 && (
-        <Field label="汇率（1 单位合多少人民币）">
+        <Field label="汇率">
           <div className="flex flex-wrap gap-x-5 gap-y-2">
             {currencies.map((c) => (
               <label key={c} className="flex items-center gap-2 text-sm whitespace-nowrap">

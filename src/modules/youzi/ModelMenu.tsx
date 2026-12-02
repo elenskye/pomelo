@@ -12,13 +12,16 @@ export function profileOptions(s: YouziStatus | undefined, cloudOnly = false): D
   return (s?.profiles ?? []).filter((p) => !cloudOnly || p.model.startsWith("cloud:")).map((p) => ({ value: `profile:${p.id}`, label: p.name }));
 }
 
-/** A setting's 模型预设: `follow` names the empty choice (柚子现在选的, 跟默认…; none: one must be picked). A deleted one reads as such. */
-export function ProfilePicker(props: { label: string; value: string | null; onChange: (v: string | null) => void; follow?: string; cloudOnly?: boolean; block?: boolean; extra?: DropdownOption<string>[] }) {
+/** A setting's 模型预设: `follow` names the empty choice (柚子现在选的, 跟默认…; none: one must be picked). A deleted one reads as
+ * the follow choice (Rust falls back the same way), or as deleted where it doesn't (`markGone`: 跟默认 ≠ 柚子现在选的). */
+export function ProfilePicker(props: { label: string; value: string | null; onChange: (v: string | null) => void; follow?: string; markGone?: boolean; cloudOnly?: boolean; block?: boolean; extra?: DropdownOption<string>[] }) {
   const status = useYouziStatus().data;
   const own = profileOptions(status, props.cloudOnly);
   const options: DropdownOption<string>[] = [...(props.follow ? [{ value: "", label: props.follow }] : []), ...own, ...(props.extra ?? [])];
-  const value = props.value ?? "";
-  if (value && !options.some((o) => o.value === value)) options.push({ value, label: "（已经删除了）" });
+  let value = props.value ?? "";
+  const gone = !!value && !options.some((o) => o.value === value);
+  if (gone && props.follow && !props.markGone && status) value = "";
+  else if (gone) options.push({ value, label: "已删除" });
   return <Dropdown<string> block={props.block} ariaLabel={props.label} value={value} placeholder="选择预设" options={options} onChange={(v) => props.onChange(v || null)} />;
 }
 

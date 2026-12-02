@@ -20,7 +20,7 @@ export function StartupSection() {
     );
   return (
     <Section title="启动">
-      <Row label="开机自动启动" help={data.registers ? "登录 Mac 时打开柚儿园，只在菜单栏，不弹窗口。" : "登录 Mac 时打开柚儿园，只在菜单栏，不弹窗口。这里只记下设置，正式版才会登记。"}>
+      <Row label="开机自动启动" help={data.registers ? "只在菜单栏，不弹窗口" : "只在菜单栏，不弹窗口；正式版才登记"}>
         <Switch label="开机自动启动" checked={data.on} onChange={set} />
       </Row>
     </Section>

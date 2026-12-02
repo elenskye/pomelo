@@ -177,15 +177,38 @@ export function Segmented<T extends string>(props: {
   const box = useRef<HTMLDivElement>(null);
   const hl = useRef<HTMLSpanElement>(null);
   const was = useRef(props.value);
-  useLayoutEffect(() => {
+  // hidden at mount (a <dialog> opens after its children's layout effects, a folded panel) it measures 0: the pick stays
+  // hidden until the box has a size, then lands without sliding in from the left
+  const place = (slide: boolean) => {
     const on = box.current?.querySelector<HTMLElement>('[aria-checked="true"]');
     const h = hl.current;
-    if (!on || !h) return;
+    if (!on || !h) return false;
+    if (!on.offsetWidth) {
+      h.style.visibility = "hidden";
+      return false;
+    }
+    if (!slide) h.style.transition = "none";
     h.style.width = `${on.offsetWidth}px`;
     h.style.setProperty("--pm-seg-x", `${on.offsetLeft - 3}px`);
-    if (was.current !== props.value) flash(h, "is-pop", 440);
+    h.style.visibility = "";
+    if (!slide) {
+      void h.offsetWidth;
+      h.style.transition = "";
+    }
+    return true;
+  };
+  useLayoutEffect(() => {
+    const moved = was.current !== props.value;
+    if (place(moved) && moved) flash(hl.current!, "is-pop", 440);
     was.current = props.value;
   });
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => place(false));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   return (
     <div ref={box} role="radiogroup" aria-label={props.ariaLabel} className={`pm-seg pm-compact shrink-0${q.cls}`} data-hand="field" data-seed="1390" data-sw="1.5" data-amp="0.55" {...q.attrs}>
       <span ref={hl} className="pm-seg-hl" data-hand="pick" data-seed="1391" />

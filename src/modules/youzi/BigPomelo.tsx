@@ -62,7 +62,6 @@ export function BigPomelo(props: { writing: boolean; asking: boolean; size: numb
       <svg width={w} height={18} aria-hidden>
         <ellipse cx={w / 2} cy={9} rx={w * 0.44} ry={7} />
       </svg>
-      <span className="yz-poke">戳戳我</span>
     </div>
   );
 }

@@ -71,7 +71,7 @@ function PathsCard(props: { card: JanitorCard; streaming: boolean }) {
     const guarded = picked.filter((i) => c.items[i].protected);
     let ok = false;
     if (guarded.length) {
-      ok = await confirm({ title: `其中 ${guarded.length} 项在受保护的地方`, message: `${guarded.map((i) => `${c.items[i].path}（${c.items[i].protected}）`).join("、")}。也移到废纸篓吗？`, confirmLabel: "也移走", danger: true });
+      ok = await confirm({ title: `${guarded.length} 项受保护，也移走？`, message: guarded.map((i) => `${c.items[i].path}（${c.items[i].protected}）`).join("、"), confirmLabel: "也移走", danger: true });
       if (!ok && guarded.length === picked.length) return;
     }
     await act(() => janitorApi.cardTrash(c.id, ok ? picked : picked.filter((i) => !c.items[i].protected), ok));
@@ -129,12 +129,12 @@ function CommandCard(props: { card: JanitorCard; streaming: boolean }) {
   const run = async () => {
     let ok = false;
     if (c.protected) {
-      ok = await confirm({ title: "这条命令碰到受保护的地方", message: `${c.protected}。确定要跑吗？`, confirmLabel: "照样跑", danger: true });
+      ok = await confirm({ title: "碰到受保护的地方，照样跑？", message: c.protected, confirmLabel: "照样跑", danger: true });
       if (!ok) return;
     }
     await act(async () => setLive(await janitorApi.cardRun(c.id, ok)));
   };
-  const copy = () => navigator.clipboard.writeText(c.command).then(() => toast("复制了，到终端里粘贴"), () => toast("复制不了", "error"));
+  const copy = () => navigator.clipboard.writeText(c.command).then(() => toast("已复制"), () => toast("复制不了", "error"));
   const lines: [string, string][] = [["做什么", c.what], ["会删掉", c.deletes], ["能不能恢复", c.recoverable], ["大概腾出", c.frees]].filter(([, v]) => !!v) as [string, string][];
   return (
     <Shell title="跑命令" card={c} footer={c.state === "pending" ? <>

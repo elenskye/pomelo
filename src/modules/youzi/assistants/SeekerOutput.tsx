@@ -37,9 +37,9 @@ export function SeekerExportDialog(props: { lang: SeekerLang; folder: string; jo
     if (busy) return;
     setBusy(true); setError(null);
     try {
-      if (!await props.flush()) { setError("请先保存当前草稿"); return; }
+      if (!await props.flush()) { setError("草稿没保存上"); return; }
       const result = await seekerApi.outputSave(directory, filename, jobId, props.lang);
-      props.saved(result.workspace); toast(`已导出：${result.export.path}`); props.close();
+      props.saved(result.workspace); toast("已导出"); props.close();
       void qc.invalidateQueries({ queryKey: SEEKER_FILES_KEY }); void qc.invalidateQueries({ queryKey: SEEKER_JOB_RESUMES_KEY });
       void ipc.openLink(result.export.path).catch((e) => toast(errorText(e), "error"));
     } catch (e) { setError(errorText(e)); setBusy(false); }
@@ -48,7 +48,7 @@ export function SeekerExportDialog(props: { lang: SeekerLang; folder: string; jo
     <fieldset disabled={busy} className="space-y-4">
       <Field label="导出到"><div className="flex items-center gap-2"><p className="selectable min-w-0 flex-1 truncate text-sm" title={directory}>{directory.replace(/^\/Users\/[^/]+/, "~") || "还没选文件夹"}</p><Button onClick={() => void open({ directory: true, multiple: false, defaultPath: directory || undefined }).then((p) => { if (typeof p === "string") setDirectory(p); }).catch((e) => setError(errorText(e)))}>选择…</Button></div></Field>
       <Field label="文件名"><TextInput aria-label="文件名" value={filename} onChange={(e) => { setTyped(true); setFilename(e.target.value); }} /></Field>
-      <Field label="关联投石问路"><PickField<number | null> block ariaLabel="关联投石问路" title="关联投石问路的岗位" value={jobId} options={[{ value: null, label: "暂不关联" }, ...jobPicks(jobs.data ?? [])]} onChange={setPicked} /></Field>
+      <Field label="岗位"><PickField<number | null> block ariaLabel="岗位" title="岗位" value={jobId} options={[{ value: null, label: "不关联" }, ...jobPicks(jobs.data ?? [])]} onChange={setPicked} /></Field>
       {jobs.isError && <p className="text-xs text-destructive">{errorText(jobs.error)}</p>}
     </fieldset>
   </Modal>;
@@ -68,6 +68,6 @@ export function SeekerExports(props: { lang: SeekerLang; output: SeekerOutput })
       <FileText size={14} className="shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1 truncate">{e.label}</span>
       <span className="shrink-0 text-xs text-muted-foreground">{stampTime(e.createdAt)}</span>
-    </button>)}</div> : <p className="text-sm text-muted-foreground">cv/ 里没有这种语言的 Word 导出</p>}
+    </button>)}</div> : <p className="text-sm text-muted-foreground">还没有</p>}
   </section>;
 }
