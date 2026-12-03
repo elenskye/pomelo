@@ -4,15 +4,15 @@
 
 ## 现在（2026-12-03）
 
-- **1.3.0 做完代码、提交了，正式版还是 1.2.6**（12-03）。这一版三件事（做了什么见 `docs/roadmap.md`「已完成的版本」，做法见 `docs/architecture.md`「引擎工具」「只开一个」）：
+- **正式版 1.3.0**（12-03 装）。这一版三件事（做了什么见 `docs/roadmap.md`「已完成的版本」，做法见 `docs/architecture.md`「引擎工具」「只开一个」）：
   - **柚子的引擎工具走装好的 `engine` 命令**（`skills/enginekit.rs`；agent-engine 1.0.1，装着的 `engine` 也是 1.0.1）。站主定的：PDF、Word、文本、Excel 工具箱和联网搜索各带自己那个引擎的只读工具。我定的：只给不改文件的；花钱的（Mathpix、Tavily）只在正式版、有 Key 时给；`engine` 没装或太旧就不给，PDF 改回读文件、查知识库自己读，插件库的 PDF 工具箱上写一句原因。Pub2MD、知识库识别、见字如面导出照旧编进 App。
   - **路径**：`~/Documents/GitHub/` 改名成 `~/Documents/Forge/`，网站和画布的默认文件夹、脚本、文档都跟着改了（脚本找旁边的仓库用相对路径）。API Key 在 `~/Documents/Sandbox/personal-api-key/`。
-  - **开机开出两个 Pomelo**：登录时 LaunchAgent（开机自动启动）和 macOS 的「重新登录时重新打开窗口」各开一个。现在同一个数据目录只留先到的那个（`paths.rs` 的 `already_open`）。**装了 1.3.0 才生效**。
-  - **钉的还是本机路径**：`src-tauri/Cargo.toml` 里 `path = "../../agent-engine/…"`。站主推了 agent-engine `v1.0.1` 以后：换成 `git = "https://github.com/elenskye/agent-engine", tag = "v1.0.1"`、`cargo update`、`pnpm check`、提交 → 升级测试（这版没改库）→ `pnpm app:install`（站主 12-02 定了这一轮装）。
+  - **开机开出两个 Pomelo**：登录时 LaunchAgent（开机自动启动）和 macOS 的「重新登录时重新打开窗口」各开一个。现在同一个数据目录只留先到的那个（`paths.rs` 的 `already_open`）。
+  - **钉 agent-engine 的 tag `v1.0.1`**（`git = "https://github.com/elenskye/agent-engine"`）。装之前的升级测试：装着的 1.2.6 里带的 migration 和这版一样（`pomelo.db` 43、`youzi.db` 47），新版用临时数据目录开起来库都到最新；这版没改库。
   - **验证**：`pnpm check` 全过（12-03：样式、类型、双指滑动、写字的框；Rust 725 个过、62 个默认忽略）。引擎的测试真经装好的 `engine` 1.0.1 调（读页、找字、只能读这次的文件、报价后问过再调、停止），没装或太旧就不过。只开一个：开发版用临时数据目录连开两次，第二个 0.02 秒退出，第一个退出后能再开。插件库里「没装 engine」那一句在 `?mock&engine=missing` 里看过。没用真模型跑一遍对话。
 - **PDFium**（1.2.2 起）：`scripts/pdfium.sh` 从 agent-engine 的 `local/pdf/pdfium/` 用 `cp -c` 克隆到 `src-tauri/vendor/pdfium/`（不进 Git），`pnpm check` / `app:dev` / `app:build` / `app:install` 先跑它；许可证随 App 在 `Resources/THIRD_PARTY.txt`。1.2 的对照程序是 `youzi/pdf.rs` 末尾的 `compare`（`#[ignore]`）。
 - **库和格式的版本**：`pomelo.db` 43、`youzi.db` 47（1.2.6 的 47 只改数据）、`search.db` 3、`ocr.db` 1、`janitor.db` 2、数据文件格式 44。
-- **正式版 1.2.6**（12-02 装）。rclone 1.76 用 Homebrew 装在这台 Mac 上（PikPak 要它；没装时「备份」页会说）。
+- rclone 1.76 用 Homebrew 装在这台 Mac 上（PikPak 要它；没装时「备份」页会说）。
 - **视觉方案** Pomelo `1.0.2`（Atlas 的设计 Tabloid 1.1.1，1.0.x 做的照 1.0.3 画）。Design System「Pomelo 柚儿园」云端那份还是 1.0.1（1.0.2 多的 14 个小图标只在本地，你说要再发）。
 - **visual-atelier**：那边还有它自己的会话（照它的 `ROADMAP.md` 做）。这边对 Atelier 有全部权限：Pomelo 那一块和 Atelier 本体都能直接改、发版、提交，只有改别的项目的方案、给 Atelier 加新功能先问；用到前先读它的 `CLAUDE.md`（见 `CLAUDE.md`「visual-atelier」）。visual-atelier 要 Pomelo 接的改动，那边写进 `docs/atelier-sync.md`（用时再建，做完删）。
 
@@ -22,8 +22,8 @@
 
 ## 等你做的
 
-0. **推 agent-engine**（`main` 和 `v1.0.1`），推了说一声：换回钉 tag、装 1.3.0 正式版。装好后：重启一次电脑看 Dock 里是不是只有一个 Pomelo；带一份 Word 问柚子，「查了」里该有 `word_*`。
-0. **在 Pomelo 里提交网站的 `AGENTS.md`**（改了一行路径，没提交）。装 1.3.0 之前「呦呦漫游」和画布的默认文件夹还是旧的 `GitHub/` 路径：打不开就在「设置 → 模块」里改指 `~/Documents/Forge/…`，或等装了新版。
+0. **1.3.0 装好了**：重启一次电脑看 Dock 里是不是只有一个 Pomelo；带一份 Word 问柚子，「查了」里该有 `word_*`。
+0. **在 Pomelo 里提交网站的 `AGENTS.md`**（改了一行路径，没提交）。「呦呦漫游」和画布的默认文件夹在 1.3.0 里已是 `~/Documents/Forge/…`；以前在「设置 → 模块」里手动指过旧路径的，改一下。
 
 人工验收清单（1.2.5 及以前的）已在正式版里代做完：Key 都在、月度限额 $10、DevJanitor 的 SKILL 加上了第 8 条「备份」、一步一步分组的 emoji、今日简报的提示词、柚子的右键菜单、柚子瓣、贴纸簿关掉后顶栏、年度总结「留对话」默认关，都看过了。剩下只有你能做的：
 
