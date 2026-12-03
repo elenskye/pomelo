@@ -18,12 +18,12 @@
 
 ## 没做完的
 
-0. **2.0.0 在对齐需求，还没开工**（版本号三处还是 1.3.0，开工时再改）。已经定的和 Phase 草案在 `docs/roadmap.md`「2.0.0（计划中）」。问卷「Pomelo 2.0 · 柚子 问卷」在云端：<https://claude.ai/artifact/VnZixnts4YqVpysfouLa8h>（slug `e91c84c8-f91d-49bd-8f7a-b5641be9e6da`，答案用 `db_get` 读 `survey/answers` 的 `summary`）；9 页 63 题加 13 张图，每题有建议。源文件在 `prototype/v2-questionnaire/`（不进 Git；`content.js` 是题目和图，`figs.css` 是图的样式，`node build.mjs` 拼进 visual-atelier 的问卷模板写出 `index.html`，再 `publish_files` 发）。站主说这份不用放进 Atelier。填完以后：结论写进 `requirements.md`「柚子（AI）」和 roadmap，Phase 定下来，再问站主删不删问卷。调研到的：Muse 是 Meta 9 月发的个人 Agent（一条主对话、side chats、能直接改的记忆文件、每人一台云端电脑）；它跑在 Meta 的云上，自定义连接器只能连公网 HTTPS，认不认 MCP 各家说法不一，真做前先用假数据试通。
+0. **2.0.0 计划定了，还没开工**（版本号三处还是 1.3.0，P1 开工时改）。下一个要做的是 **P1**。需求在 `docs/requirements.md`「柚子 2.0」，九个 Phase 的工单在 `docs/v2-plan.md`（开头写着怎么用：一个会话只做一个 Phase，做完停下），列表和验收结果在 `docs/roadmap.md`「2.0.0」。正式版只在 P5、P9 做完时装；**P3 起装上就清空旧对话**。P4、P5 的真模型验收站主已同意直接跑（每个 Phase 最多 $8，优先 Anthropic，只用编的数据），别的真模型测试照旧先问。问卷「Pomelo 2.0 · 柚子 问卷」的答案都写进文档了，云端那份（<https://claude.ai/artifact/VnZixnts4YqVpysfouLa8h>，slug `e91c84c8-f91d-49bd-8f7a-b5641be9e6da`）和源文件 `prototype/v2-questionnaire/` 删不删等站主说。
 1. **备份的真实情况**（11-27 20:50 在正式版里重新对比过）：本地和云端都完整。Downloads 里勾了的 5 个都和硬盘上一样（只在硬盘上的是归档，留着）；清单勾了的 6 个在 PikPak 上都和硬盘上一样。硬盘 2 TB 还剩 1.2 TB；PikPak 用了 1.7 TB / 11 TB。真名只在对话里。
 
 ## 等你做的
 
-0. **填 2.0 的问卷**（链接见上面「没做完的」第 0 条）：每页能「没选的都按建议填」，最后一页核对后提交，回对话说一声。
+0. **2.0**：安排会话照 `docs/v2-plan.md` 一个 Phase 一个 Phase 做。要你出面的地方：P3 开头批界面原型（`prototype/ui-r5/`）和大柚子的新动作；P4、P5 看「下载」里的验收报告；P9 在 Claude Code 里接一次只读 MCP。问卷删不删说一声。
 0. **1.3.0 装好了**：重启一次电脑看 Dock 里是不是只有一个 Pomelo；带一份 Word 问柚子，「查了」里该有 `word_*`。
 0. **在 Pomelo 里提交网站的 `AGENTS.md`**（改了一行路径，没提交）。「呦呦漫游」和画布的默认文件夹在 1.3.0 里已是 `~/Documents/Forge/…`；以前在「设置 → 模块」里手动指过旧路径的，改一下。
 

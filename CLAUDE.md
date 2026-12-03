@@ -4,8 +4,8 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 
 ## 开工前
 
-1. **先问我这次属于哪种程度的开发**（见「版本」），定了版本号再动手。引擎的会话来改 Pomelo 时不用问，见「引擎」。
-2. 读 `HANDOFF.md`（交接：现在到哪、正式版装到哪个版本、没做完的、等我做的）、`docs/roadmap.md`（以后做什么、做完的版本）和 `docs/requirements.md` 里要动的那几节。
+1. **先问我这次属于哪种程度的开发**（见「版本」），定了版本号再动手。引擎的会话来改 Pomelo 时不用问，见「引擎」；做 2.0.0 的某个 Phase 也不用问。
+2. 读 `HANDOFF.md`（交接：现在到哪、正式版装到哪个版本、没做完的、等我做的）、`docs/roadmap.md`（以后做什么、做完的版本）和 `docs/requirements.md` 里要动的那几节。做 2.0.0 的 Phase 还要读 `docs/v2-plan.md`（怎么用写在它开头；2.0 做完就删）。
 3. 按需读：`docs/schema.md`（表和规则）、`docs/design.md`（视觉、共用的摆法和控件）、`docs/architecture.md`（存放、备份、安全、柚子的做法）、`docs/testing.md`（怎么测）。
 4. 这次要用到 visual-atelier（改视觉、同步方案、用 `dw` 看画布、改 Atelier 本身），开工前先读它的 `CLAUDE.md`（见「visual-atelier」）。
 
@@ -121,7 +121,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 
 - **给我看的**：`README.md`、`CLAUDE.md`、`AGENTS.md`、`HANDOFF.md`、`docs/`。越短越好，通俗、全中文，只写现状、规则和决定，不写变更历史、不写只为旧数据的说明；各页的具体样子（布局、宽度、按钮上的字）以代码为准，不写进文档。
 - **不给我看的**：代码、注释、脚本、提交信息，按 Agent 效率最高的方式写。
-- **一件事只写在一处**，别处要提只写「见 `某文档`「某节」」：`README.md` 是什么、怎么用、数据在哪；`CLAUDE.md` 给 Agent 的规则和代码地图；`HANDOFF.md` 现状、没做完的、等我做的（每轮更新）；`roadmap.md` 以后做什么、做完的版本（一个版本或 Phase 做完更新）；`requirements.md` 功能做什么、我的决定；`architecture.md` 做法和为什么；`schema.md` 表、字段、数据文件格式和版本记录；`design.md` 视觉、共用的摆法和控件；`testing.md` 怎么测。哪样变了就改哪份。
+- **一件事只写在一处**，别处要提只写「见 `某文档`「某节」」：`README.md` 是什么、怎么用、数据在哪；`CLAUDE.md` 给 Agent 的规则和代码地图；`HANDOFF.md` 现状、没做完的、等我做的（每轮更新）；`roadmap.md` 以后做什么、做完的版本（一个版本或 Phase 做完更新）；`requirements.md` 功能做什么、我的决定；`architecture.md` 做法和为什么；`schema.md` 表、字段、数据文件格式和版本记录；`design.md` 视觉、共用的摆法和控件；`testing.md` 怎么测；`v2-plan.md` 2.0.0 每个 Phase 怎么做（临时的，做完就删）。哪样变了就改哪份。
 
 ## 代码地图
 
