@@ -602,10 +602,13 @@ pub async fn youzi_context(app: AppHandle, session_id: i64, prompt: String) -> R
     let counter = Counter::for_target(&route.target);
     // as sending will: the profile's 思考, earlier lookups that may go, room kept for looking things up in Pomelo
     let (mut req, mut kept) = (Request { thinking: route.level.thinking(), effort: route.level.effort(), ..req }, 0);
+    let (scene, situation) = chat::draft_situation(&app, session_id, route.model.starts_with("cloud:"));
     match chat::access_for(&app, &route) {
         Some((access, today)) => {
-            req.with_lookups(|q| access.may_send(q));
-            if let Some(l) = chat::lookup_plan(&app, access, today, &counter, &[], false, vec![], super::skills::Ctx::default()).await {
+            if scene != super::tools::Scene::Janitor {
+                req.with_lookups(|q| access.may_send(q));
+            }
+            if let Some(l) = chat::lookup_plan(&app, access, today, &counter, scene, &situation).await {
                 req.data = l.instructions();
                 kept = l.kept(window);
             }

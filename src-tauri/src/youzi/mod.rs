@@ -45,6 +45,7 @@ pub mod rerank;
 pub mod scans;
 pub mod schedule;
 pub mod skills;
+pub mod tools;
 pub mod runtime;
 pub mod storage;
 pub mod store;

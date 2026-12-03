@@ -1,0 +1,289 @@
+== tools
+[
+  {
+    "function": {
+      "description": "按书名查作者、国家、类型、出版年（Wikidata、Open Library）。补书的信息、核对推荐的书时用，一次可以查几本。",
+      "name": "pomelo_find_book",
+      "parameters": {
+        "properties": {
+          "author": {
+            "description": "作者（知道的话，帮着分辨同名的书）",
+            "type": "string"
+          },
+          "titles": {
+            "description": "书名（中文名或原名），最多 5 个",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "titles"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "按名称查电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）。补影视的信息、核对推荐的片子时用，一次可以查几部。",
+      "name": "pomelo_find_film",
+      "parameters": {
+        "properties": {
+          "director": {
+            "description": "导演（知道的话）",
+            "type": "string"
+          },
+          "titles": {
+            "description": "名称（中文名或原名），最多 5 个",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "titles"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "改用户的 Word（.docx）文件，或者新建 Word。只能改这个问题的附件（它们的原文件）和知识库里的 Word 文件。view=files：看能改哪些；view=read：按段号读（from、to），每段前面是【段号】，带着格式标记：段首 # 是标题（## 是二级标题），段首 - 或 1. 是列表，**加粗**、*斜体*、<u>下划线</u>，\\* 是星号本身；表格是一段，一行一行写，格子用 | 隔开，只能改格子里的字（行数、每行的格数不变，整张表照原样写回、只改要改的格子）；标着「不能改」的（域、文本框、空段、有的表格）不能改。view=edit：提议改动（changes：每段的段号和改好的整段文字，格式照上面的标记写，不改的格式原样保留；要删掉一段就写空文字；要在一段后面加新段落，就在这段的文字里空一行再写新的），会放进确认卡片，用户勾选后才写进文件；一条回答只改一个文件，改之前先 read 要改的部分。只在回答里写改法不会进卡片。段号不是出处编号：回答里写「第 n 段」，不要写成 [n]。view=create：新建一个 Word（name 文件名，content 用 Markdown 写的全文），放进确认卡片，用户点「保存」才存。",
+      "name": "pomelo_word",
+      "parameters": {
+        "properties": {
+          "changes": {
+            "description": "edit：要改的段落",
+            "items": {
+              "properties": {
+                "paragraph": {
+                  "description": "段号",
+                  "type": "integer"
+                },
+                "text": {
+                  "description": "改好的整段文字",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "paragraph",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "content": {
+            "description": "create：全文（Markdown：标题、列表、表格、加粗都行）",
+            "type": "string"
+          },
+          "file": {
+            "description": "read / edit：文件名（files 列出的；只有一个文件时可以不写）",
+            "type": "string"
+          },
+          "from": {
+            "description": "read：从第几段（1 开始）",
+            "type": "integer"
+          },
+          "name": {
+            "description": "create：文件名（不用写 .docx）",
+            "type": "string"
+          },
+          "to": {
+            "description": "read：到第几段",
+            "type": "integer"
+          },
+          "view": {
+            "enum": [
+              "files",
+              "read",
+              "edit",
+              "create"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "改用户的 Excel（.xlsx）文件，或者新建 Excel。只能改这个问题的附件（它们的原文件）和知识库里的 .xlsx。view=files：看能改哪些。view=read：读一张表（sheet，不写是第一张；from、to 是行号；keyword 只看含这些字的行），每行写成「行号：列=值 | 列=值」，公式写成 =B3*2（结果 6），日期、百分比是看得懂的样子，最上面列出每张表的大小和不能改的地方。view=edit：提议改动，放进确认卡片，用户勾选后才写进文件：changes 改格子（空格子也能填）；add_rows 在某一行后面加行（after：0 是最前面；样式照着上面那行；公式不会自动填，要写出来）；delete_rows 删行。行号都按现在读到的写，不用替前面的改动重新算；加行删行时下面的行和用到它们的公式由程序挪好。一条回答只改一个文件，改之前先 read。只在回答里写改法不会进卡片；回答里写格子的位置（B3），不要写成出处编号。公式的结果要等 Excel 打开文件时才重算。view=create：新建一个 Excel（name 文件名；sheets：每张表的 name 和 rows，第一行是表头），放进确认卡片，用户点「保存」才存。",
+      "name": "pomelo_excel",
+      "parameters": {
+        "properties": {
+          "add_rows": {
+            "description": "edit：要加的行",
+            "items": {
+              "properties": {
+                "after": {
+                  "description": "加在第几行后面（0 是最前面）",
+                  "type": "integer"
+                },
+                "rows": {
+                  "description": "一行一个数组，从 A 列写起",
+                  "items": {
+                    "items": {},
+                    "type": "array"
+                  },
+                  "type": "array"
+                },
+                "sheet": {
+                  "description": "表名",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "after",
+                "rows"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "changes": {
+            "description": "edit：要改的格子",
+            "items": {
+              "properties": {
+                "cell": {
+                  "description": "格子，如 B3",
+                  "type": "string"
+                },
+                "sheet": {
+                  "description": "表名（只有一张表时可以不写）",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "新的值：数字、文字、2026-10-01 这样的日期、15% 这样的百分比，= 开头是公式（=B3*2）；空字符串是清空；' 开头是照原样的文字（'007）"
+                }
+              },
+              "required": [
+                "cell",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "delete_rows": {
+            "description": "edit：要删的行",
+            "items": {
+              "properties": {
+                "rows": {
+                  "description": "行号",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "sheet": {
+                  "description": "表名",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rows"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "file": {
+            "description": "read / edit：文件名（files 列出的；只有一个文件时可以不写）",
+            "type": "string"
+          },
+          "from": {
+            "description": "read：从第几行",
+            "type": "integer"
+          },
+          "keyword": {
+            "description": "read：只看含这些字的行",
+            "type": "string"
+          },
+          "name": {
+            "description": "create：文件名（不用写 .xlsx）",
+            "type": "string"
+          },
+          "sheet": {
+            "description": "read：表名（不写是第一张）",
+            "type": "string"
+          },
+          "sheets": {
+            "description": "create：每张表",
+            "items": {
+              "properties": {
+                "name": {
+                  "description": "表名",
+                  "type": "string"
+                },
+                "rows": {
+                  "description": "一行一个数组，从 A 列写起",
+                  "items": {
+                    "items": {},
+                    "type": "array"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "rows"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "to": {
+            "description": "read：到第几行",
+            "type": "integer"
+          },
+          "view": {
+            "enum": [
+              "files",
+              "read",
+              "edit",
+              "create"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  }
+]
+== 查数据
+【查数据】你可以调用工具查用户在「柚儿园」（Pomelo，用户自己的生活记录 App）里的数据，只能读。今天是 2026-10-12（周一）；本周是 2026-10-12 至 2026-10-18，上周是 2026-10-05 至 2026-10-11，本月从 2026-10-01 开始。
+- 问题和这些数据有关时先查再答，可以连查几次；和这些数据无关就直接回答，不要查。
+- 用用户提问的语言回答，调用工具前后说的话也一样（用户用中文问就用中文写）。
+- 合计、平均、占比、变化、天数、预计完成这类数字以查到的为准，直接引用，不要自己重新加总或推算。
+- 用户没说时间时，自己选合适的时间段，并在回答里写明看的是哪段时间。
+- 查到的内容里没有的，就说没有记录，不要编造。提到具体的记录时写出它的完整名称。
+- 要推荐书、电影或剧时，先用 view taste 看用户的口味，再推荐用户单子里还没有的新作品（推荐的每一部先用书单检索 / 影单检索核对，再写进回答）；不要只把用户读过看过的列一遍。
+- 出行清单可能漏了什么，除了查到的，也可以按目的地和天数用常识补充。
+- 问题后面附了【我正在看的页面】时，「这条」「这个」「这些」指那里打开或选中的记录：先用它回答，不够再查。
+- 要找「关于某件事记过什么」「有没有提到过」这类分散在各处的内容，用 pomelo_search（按意思也能找到，也能找到以前跟你的对话）；要看某条结果的全部内容，用 pomelo_read。
+- 回答里用到搜到的记录、或检索到的资料段落时，在那句话后面标出它的编号，比如 [2]；只标真的用到的，不要编编号。
+== 记数据
+
+== 技能
+【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
+- 书单检索（pomelo_find_book）：要补书的作者、国家、类型，或者推荐书的时候用：推荐的每一本先核对（真的有、作者对），再写进回答，标出处。
+- 影单检索（pomelo_find_film）：电影、剧集、动漫同上。
+- Word 工具箱（pomelo_word）：用户要改 Word 文件时，read 读要改的部分，再调用 edit 把改好的整段文字放进确认卡片；要把写好的内容存成 Word 时用 create。只在回答里写改法不会进卡片：要改就一定调用 edit / create，它返回「已放进确认卡片」之后才能说放进去了；也不要说已经改好、已经存好（用户确认后才写）。只是问意见、没让改时不用 edit。
+- Excel 工具箱（pomelo_excel）：用户要改 Excel（.xlsx）、要把表格存成 Excel 时用：read 读要改的部分，再调用 edit 放进确认卡片，新建用 create。规矩同 Word 工具箱：只在回答里写改法不会进卡片，也不要说已经改好、已经存好。
+== forced [] · reads_files false · verify true · own false

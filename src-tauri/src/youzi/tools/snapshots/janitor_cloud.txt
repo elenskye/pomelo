@@ -1,0 +1,356 @@
+== tools
+[
+  {
+    "function": {
+      "description": "看这台 Mac 的磁盘（只读，只看名字、大小、时间）。",
+      "name": "pomelo_janitor_look",
+      "parameters": {
+        "properties": {
+          "ext": {
+            "description": "find：扩展名，如 dmg",
+            "type": "string"
+          },
+          "minMb": {
+            "description": "find：至少多少 MB",
+            "type": "number"
+          },
+          "name": {
+            "description": "find：文件名里有这些字",
+            "type": "string"
+          },
+          "olderDays": {
+            "description": "find：至少这么多天没改过",
+            "type": "integer"
+          },
+          "path": {
+            "description": "folder / find 的文件夹（完整路径，可以用 ~）",
+            "type": "string"
+          },
+          "view": {
+            "description": "overview 总的情况；folder 一个文件夹里的东西；find 在一个文件夹里找文件；envs 开发环境；cleanup 清理页的清单（一键清理每一类有哪些、只列出来的）",
+            "enum": [
+              "overview",
+              "folder",
+              "find",
+              "envs",
+              "cleanup"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "跑一条只读的命令看情况（不改任何东西），马上看到输出。只认只读清单里的：du、ls、stat、find（不带 -delete、-exec）、mdls、mdfind、df、ps、lsof、brew list / info / outdated / leaves / deps / --cache / cleanup -n、conda info / list / env list / clean --dry-run、pip list / show / cache dir、npm ls / root / config get、pnpm store path、docker system df / images / ps、java -version、/usr/libexec/java_home -V、xcrun simctl list、rustup show、nvm ls 这类。一条普通命令，不接管道、重定向、变量。会改东西的用 pomelo_janitor_command 提议。",
+      "name": "pomelo_janitor_run",
+      "parameters": {
+        "properties": {
+          "command": {
+            "description": "一条只读命令（不换行）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "提议把一些文件或文件夹移到废纸篓（用户在卡片上勾选、点了才移；能从废纸篓放回去）。",
+      "name": "pomelo_janitor_trash",
+      "parameters": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "path": {
+                  "description": "完整路径（可以用 ~）",
+                  "type": "string"
+                },
+                "why": {
+                  "description": "为什么能删",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "why"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "这张卡片说什么，如「旧的安装包」",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "提议跑一条终端命令（一次一条；用户在卡片上点了才跑，用用户的终端环境，nvm、conda 能用）。",
+      "name": "pomelo_janitor_command",
+      "parameters": {
+        "properties": {
+          "command": {
+            "description": "一条命令（不换行）",
+            "type": "string"
+          },
+          "deletes": {
+            "description": "会删掉什么",
+            "type": "string"
+          },
+          "frees": {
+            "description": "大概腾出多少，如「约 3 GB」",
+            "type": "string"
+          },
+          "recoverable": {
+            "description": "能不能恢复、怎么恢复",
+            "type": "string"
+          },
+          "what": {
+            "description": "做什么",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "what",
+          "deletes",
+          "recoverable"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "提议把一类以后每次都能直接删、删了能重建的文件夹加进一键清理（用户确认后才加）。",
+      "name": "pomelo_janitor_rule",
+      "parameters": {
+        "properties": {
+          "checked": {
+            "description": "在一键清理里要不要默认勾上",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "这一类叫什么，如「Whisper 的模型缓存」",
+            "type": "string"
+          },
+          "path": {
+            "description": "在哪：完整路径，* 代表一个文件夹名里的任意字（如 ~/Library/Caches/com.foo.*）",
+            "type": "string"
+          },
+          "rebuild": {
+            "description": "删了怎么重建",
+            "type": "string"
+          },
+          "recognize": {
+            "description": "怎么认出来",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "recognize",
+          "rebuild"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "看备份（只读，只看名字、大小、修改时间，看不到文件内容）。硬盘上的路径都相对移动硬盘的根目录写。",
+      "name": "pomelo_janitor_backup",
+      "parameters": {
+        "properties": {
+          "drive": {
+            "description": "compare：硬盘上的文件夹（相对根目录）",
+            "type": "string"
+          },
+          "group": {
+            "description": "diff：new 新加的、changed 改过的、moved 改名或挪了的、held 不覆盖的、recent 电脑上刚删的、archived 只在硬盘上的",
+            "enum": [
+              "new",
+              "changed",
+              "moved",
+              "held",
+              "recent",
+              "archived"
+            ],
+            "type": "string"
+          },
+          "mac": {
+            "description": "compare：电脑上的文件夹（完整路径，可以用 ~）",
+            "type": "string"
+          },
+          "path": {
+            "description": "drive：硬盘上的文件夹（相对根目录，空是根目录）",
+            "type": "string"
+          },
+          "task": {
+            "description": "diff：文件夹的编号（「现在的情况」里 # 后面的数）",
+            "type": "integer"
+          },
+          "view": {
+            "description": "overview 移动硬盘、清单、每个勾了的 Downloads 文件夹的对比和程序对出来的线索；diff 一个文件夹对比出来的一组；drive 移动硬盘上一个文件夹里有什么；compare 电脑上一个文件夹和硬盘上一个文件夹比一比（不改任何东西）",
+            "enum": [
+              "overview",
+              "diff",
+              "drive",
+              "compare"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "提议在移动硬盘上改名或挪位置（用户勾了、点了才做；不复制、不删；挪空的旧文件夹会删掉）。整个文件夹改了名就提这个文件夹，不用一个个文件提。",
+      "name": "pomelo_janitor_backup_move",
+      "parameters": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "from": {
+                  "description": "硬盘上现在的路径（相对根目录）",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "改成的路径（相对根目录，照电脑上的名字和位置）",
+                  "type": "string"
+                },
+                "why": {
+                  "description": "为什么",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "why"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "这张卡片说什么，如「照片里改了名的文件夹」",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "在网上搜（Tavily）。",
+      "name": "pomelo_web_search",
+      "parameters": {
+        "properties": {
+          "query": {
+            "description": "搜索词：说清要找什么，不要带用户的私人信息",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "把选择题或判断题发给我，显示成卡片，等我回答后再继续。只在缺了我的决定就做不下去、而且查不到时才用（比如几种做法要我选一个，要我确认一个判断）；能自己定的、查得到的不要问，闲聊时也不要问。一次最多 4 题。调用后你就暂停，我回答了你再接着做。",
+      "name": "pomelo_ask_user",
+      "parameters": {
+        "properties": {
+          "questions": {
+            "items": {
+              "properties": {
+                "kind": {
+                  "description": "single 单选，multi 多选，judge 判断题（是 / 否，不用写 options）",
+                  "enum": [
+                    "single",
+                    "multi",
+                    "judge"
+                  ],
+                  "type": "string"
+                },
+                "options": {
+                  "description": "选项，2 到 6 个，每个不超过 60 字。不用写「其他」，卡片自带",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "question": {
+                  "description": "要问的话，一句说清，不超过 200 字",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "question",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "questions"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  }
+]
+== 查数据
+
+== 记数据
+
+== 技能
+【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
+- 联网搜索（pomelo_web_search）：问到最近的事、你不知道或可能过时的事时用；可以换个说法再搜一次。
+== forced [] · reads_files false · verify false · own true

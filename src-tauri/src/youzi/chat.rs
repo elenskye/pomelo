@@ -56,6 +56,7 @@ use super::assistants::rater::record;
 use super::knowledge;
 use super::work;
 use super::skills;
+use super::tools;
 use super::cite::{self, Sources};
 use super::context::{self, Counter, Request, Sizes, SummaryJob, Turn};
 use super::data::{self, Query};
@@ -1034,71 +1035,30 @@ pub(crate) fn access_for(app: &AppHandle, route: &Route) -> Option<(data::Access
     Some((data::Access { hidden, cloud: route.model.starts_with("cloud:"), cloud_allowed: allowed, made }, today))
 }
 
-/// `asked`: the skills the question asked for (keys). `read_only`: no write tools (定时任务).
-/// `extra`: tools of this question only (查表).
-/// `ctx`: what the question has for 读文件 / 查知识库.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn lookup_plan(app: &AppHandle, access: data::Access, today: String, counter: &Counter, asked: &[String], read_only: bool, extra: Vec<serde_json::Value>, ctx: skills::Ctx) -> Option<Lookup> {
+/// What this reply is offered (tools/), with the definitions' cost; None = nothing to offer.
+pub(crate) async fn lookup_plan(app: &AppHandle, access: data::Access, today: String, counter: &Counter, scene: tools::Scene, situation: &tools::Situation) -> Option<Lookup> {
     let st = app.state::<AppState>();
-    let mut offered = st.youzi.with_db(|c| Ok(skills::offered(c, &st.youzi, asked, ctx))).unwrap_or_default();
-    // 定时任务: no 题库; the file toolboxes stay (their cards wait in the conversation)
-    if read_only {
-        offered.retain(|s| !s.writes || s.is_file_toolbox());
-    }
-    // 「Seeker 资料」: not when both Seeker and Rater are hidden; the 题库 SKILLs not when Rater is
-    offered.retain(|s| s.key != skills::SEEKER || [data::SEEKER, data::RATER].iter().any(|m| !access.hidden.iter().any(|h| h == m)));
-    offered.retain(|s| skills::qbank::category(s.tool).is_none() || !access.hidden.iter().any(|h| h == data::RATER));
-    let reads_files = offered.iter().any(|s| s.key == skills::FILES);
-    let mut tools = data::tools(&access);
-    // DevJanitor's results (read only): not when hidden, to the cloud only when allowed
-    if !access.hidden.iter().any(|h| h == janitor::MODULE) && (!access.cloud || access.cloud_allowed.iter().any(|a| a == janitor::MODULE)) {
-        tools.push(janitor::info_tool());
-    }
-    tools.extend(extra);
-    if read_only {
-        tools.retain(|t| !t["function"]["name"].as_str().is_some_and(act::is_act));
-    }
-    tools.extend(skills::tools(&offered));
-    keep_payable(&st.youzi, &mut tools);
-    if tools.is_empty() {
-        return None;
-    }
-    let writing = if read_only { String::new() } else { st.with_db(|c| act::instructions(c, &access, &today)).unwrap_or_default() };
-    let forced: Vec<String> = offered.iter().filter(|s| asked.iter().any(|a| a == s.key)).map(|s| s.tool.to_string()).collect();
-    let skilled = skills::instructions(&offered, asked);
-    let cost = counter.count(&serde_json::to_string(&tools).unwrap_or_default()).await + TOOLS_OVERHEAD;
-    Some(Lookup { access, today, writing, skilled, verify: skills::verifies(&offered), forced, tools, cost, reads_files, own: false })
+    let mut plan = st.youzi.with_db(|y| Ok(tools::offer(y, st.youzi.env(), &access, scene, situation))).ok().flatten()?;
+    let _ = st.with_db(|p| Ok(tools::with_writing(&mut plan, p, &access, &today, scene)));
+    let cost = counter.count(&serde_json::to_string(&plan.tools).unwrap_or_default()).await + TOOLS_OVERHEAD;
+    let tools::Plan { tools, writing, skilled, verify, forced, reads_files, own } = plan;
+    Some(Lookup { access, today, writing, skilled, verify, forced, tools, cost, reads_files, own })
 }
 
-/// The engine tools that cost money stay only in the real app (mock mode has no simulated service through the engine):
-/// Mathpix with its keys, Tavily's with 联网搜索's.
-fn keep_payable(youzi: &super::Youzi, tools: &mut Vec<serde_json::Value>) {
-    let keys = &youzi.keys;
-    let real = youzi.mode == super::Mode::Real;
-    let mathpix = real && keys.has(skills::enginekit::ID_ACCOUNT) && keys.has(skills::enginekit::KEY_ACCOUNT);
-    let tavily = real && keys.has(skills::web::ACCOUNT);
-    tools.retain(|t| {
-        let Some(n) = t["function"]["name"].as_str() else { return true };
-        !skills::enginekit::metered(n) || if skills::enginekit::MATHPIX.contains(&n) { mathpix } else { tavily }
-    });
-}
-
-/// DevJanitor's conversation: its tools (look, the three proposals), 联网搜索 on its own judgment (on and
-/// with its Key) and 问我 for a cloud model; no Pomelo data.
-async fn janitor_plan(app: &AppHandle, access: data::Access, today: String, counter: &Counter, asks: bool) -> Option<Lookup> {
+/// What a draft's next question would be offered, as sending will put it together (context.rs measures with it): the
+/// conversation's scene and 知识库; the draft's own files aren't known yet.
+pub(crate) fn draft_situation(app: &AppHandle, session_id: i64, cloud: bool) -> (tools::Scene, tools::Situation) {
     let st = app.state::<AppState>();
-    let ctx = skills::Ctx { files: false, kb: false, text: false, scheduled: true, pdf: false };
-    let mut web = st.youzi.with_db(|c| Ok(skills::offered(c, &st.youzi, &[], ctx))).unwrap_or_default();
-    web.retain(|s| s.key == skills::WEB);
-    let mut tools = janitor::tools();
-    tools.extend(skills::tools(&web));
-    keep_payable(&st.youzi, &mut tools);
-    if asks {
-        tools.push(ask::tool());
-    }
-    let skilled = skills::instructions(&web, &[]);
-    let cost = counter.count(&serde_json::to_string(&tools).unwrap_or_default()).await + TOOLS_OVERHEAD;
-    Some(Lookup { access, today, writing: String::new(), skilled, verify: false, forced: vec![], tools, cost, reads_files: false, own: true })
+    let (scene, kb) = st
+        .youzi
+        .with_db(|c| {
+            let scene = if janitor::is_chat(c, session_id)? { tools::Scene::Janitor } else if record::is_record(c, session_id)? { tools::Scene::Record } else { tools::Scene::Chat };
+            Ok((scene, knowledge::tool_scope(c, session_id, cloud).ok().flatten()))
+        })
+        .unwrap_or((tools::Scene::Chat, None));
+    let text = kb.is_some() && st.youzi.with_db(|c| st.search.with_db(|s| Ok(!skills::toolbox::editable(c, Some(s), &[], None, kb.as_ref(), false).is_empty()))).unwrap_or(false);
+    let ctx = skills::Ctx { files: false, kb: kb.is_some(), text, scheduled: false, pdf: kb.is_some() };
+    (scene, tools::Situation { ctx, ..Default::default() })
 }
 
 /// What one request streamed besides the shared buffer.
@@ -1779,25 +1739,18 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     };
     let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: !text_files.is_empty(), scheduled: request.read_only, pdf: !request.read_only && (kb.is_some() || materials.iter().any(|m| skills::files::ext_of(&m.name) == "pdf")) };
     // earlier lookups go with their questions only where this model may still see them
+    let scene = if jan { tools::Scene::Janitor } else if rec.is_some() { tools::Scene::Record } else if request.read_only { tools::Scene::Scheduled } else { tools::Scene::Chat };
+    // 问我 not in 备份's automatic look (nobody may be there to answer)
+    let situation = tools::Situation { asked: request.skills.clone(), ctx, tables: !tables.is_empty(), unattended: request.prompt.starts_with(super::assistants::janitor::backup::look::MARK) };
     let mut lookup = match access_for(&app, &route) {
-        Some((access, today)) if jan => {
-            request.with_page(|_| false);
-            // 问我 only for a cloud model, and not in 备份's automatic look (nobody may be there to answer)
-            let asks = route.model.starts_with("cloud:") && !request.prompt.starts_with(super::assistants::janitor::backup::look::MARK);
-            janitor_plan(&app, access, today, &counter, asks).await
-        }
         Some((access, today)) => {
-            request.with_lookups(|q| access.may_send(q));
-            request.with_page(|q| access.may_send(q));
-            let mut extra = if tables.is_empty() { vec![] } else { vec![super::office::table_tool()] };
-            if rec.is_some() {
-                extra.push(record::tool());
+            if jan {
+                request.with_page(|_| false);
+            } else {
+                request.with_lookups(|q| access.may_send(q));
+                request.with_page(|q| access.may_send(q));
             }
-            // ASK: for me in a conversation (not a 定时任务, not the 复盘 record, which is a talk anyway), from a cloud model
-            if route.model.starts_with("cloud:") && !request.read_only && rec.is_none() {
-                extra.push(ask::tool());
-            }
-            lookup_plan(&app, access, today, &counter, &request.skills, request.read_only, extra, ctx).await
+            lookup_plan(&app, access, today, &counter, scene, &situation).await
         }
         None => {
             request.looked.clear();
@@ -2030,7 +1983,7 @@ pub async fn youzi_send(
         Some((q, serde_json::to_string(&ctx).unwrap_or_default()))
     });
     let st = app.state::<AppState>();
-    let skills = st.youzi.with_db(|c| skills::checked_forced(c, &st.youzi, &skills.unwrap_or_default()))?;
+    let skills = st.youzi.with_db(|c| skills::checked_forced(c, st.youzi.env(), &skills.unwrap_or_default()))?;
     let extras = Extras { attachments, files, passages, memories, page, skills };
     let b = app.state::<AppState>().youzi.with_db(|c| begin_run_in(c, session_id, &new, prompt, &route.model, &route.name, &extras))?;
     Ok(start(&app, b, route, on_event))

@@ -426,13 +426,26 @@ pub fn set_switch(conn: &Connection, key: &str, enabled: Option<bool>, auto: Opt
 }
 
 /// Its required keys are there (mock mode needs none).
-fn ready(p: &super::Youzi, s: &Skill) -> bool {
+/// What says whether a skill is ready: the run's mode and its keys (tests make their own).
+#[derive(Clone, Copy)]
+pub struct Env<'a> {
+    pub mode: super::Mode,
+    pub keys: &'a super::cloud::KeyStore,
+}
+
+impl super::Youzi {
+    pub fn env(&self) -> Env<'_> {
+        Env { mode: self.mode, keys: &self.keys }
+    }
+}
+
+fn ready(p: Env, s: &Skill) -> bool {
     p.mode == super::Mode::Mock || s.keys.iter().filter(|k| k.required).all(|k| p.keys.has(k.account))
 }
 
 /// The skills a reply gets: on, ready, and automatic or asked for (`forced`: skill keys); 读文件 and
 /// 查知识库 only where `ctx` has something for them.
-pub fn offered(conn: &Connection, p: &super::Youzi, forced: &[String], ctx: Ctx) -> Vec<&'static Skill> {
+pub fn offered(conn: &Connection, p: Env, forced: &[String], ctx: Ctx) -> Vec<&'static Skill> {
     SKILLS
         .iter()
         .filter(|s| (s.key != FILES || ctx.files) && (s.key != KB || ctx.kb) && (s.key != TEXT || ctx.text) && (s.key != PDF || ctx.pdf))
@@ -441,7 +454,7 @@ pub fn offered(conn: &Connection, p: &super::Youzi, forced: &[String], ctx: Ctx)
 }
 
 /// Checks what a question asks for: known, on and ready (an error says which isn't).
-pub fn checked_forced(conn: &Connection, p: &super::Youzi, asked: &[String]) -> Result<Vec<String>, String> {
+pub fn checked_forced(conn: &Connection, p: Env, asked: &[String]) -> Result<Vec<String>, String> {
     let mut out = vec![];
     for k in asked {
         let s = skill(k).ok_or_else(|| format!("没有「{k}」这个技能"))?;
@@ -769,7 +782,7 @@ pub struct SkillInfo {
     pub problem: Option<String>,
 }
 
-fn infos(conn: &Connection, p: &super::Youzi) -> Vec<SkillInfo> {
+fn infos(conn: &Connection, p: Env) -> Vec<SkillInfo> {
     SKILLS
         .iter()
         .map(|s| {
@@ -802,14 +815,14 @@ fn key_spec(account: &str) -> Result<&'static KeySpec, String> {
 pub async fn youzi_skills(app: AppHandle) -> Result<Vec<SkillInfo>, String> {
     let _ = tauri::async_runtime::spawn_blocking(enginekit::catalog).await;
     let state = app.state::<AppState>();
-    state.youzi.with_db(|c| Ok(infos(c, &state.youzi)))
+    state.youzi.with_db(|c| Ok(infos(c, state.youzi.env())))
 }
 
 #[tauri::command]
 pub fn youzi_skill_set(state: State<AppState>, key: String, enabled: Option<bool>, auto: Option<bool>) -> Result<Vec<SkillInfo>, String> {
     state.youzi.with_db(|c| {
         set_switch(c, &key, enabled, auto)?;
-        Ok(infos(c, &state.youzi))
+        Ok(infos(c, state.youzi.env()))
     })
 }
 
@@ -817,14 +830,14 @@ pub fn youzi_skill_set(state: State<AppState>, key: String, enabled: Option<bool
 pub fn youzi_skill_key_save(state: State<AppState>, account: String, key: String) -> Result<Vec<SkillInfo>, String> {
     let spec = key_spec(&account)?;
     state.youzi.keys.save(spec.account, &key)?;
-    state.youzi.with_db(|c| Ok(infos(c, &state.youzi)))
+    state.youzi.with_db(|c| Ok(infos(c, state.youzi.env())))
 }
 
 #[tauri::command]
 pub fn youzi_skill_contact_set(state: State<AppState>, contact: String) -> Result<Vec<SkillInfo>, String> {
     state.youzi.with_db(|c| {
         set_contact(c, &contact)?;
-        Ok(infos(c, &state.youzi))
+        Ok(infos(c, state.youzi.env()))
     })
 }
 
@@ -832,7 +845,7 @@ pub fn youzi_skill_contact_set(state: State<AppState>, contact: String) -> Resul
 pub fn youzi_skill_key_remove(state: State<AppState>, account: String) -> Result<Vec<SkillInfo>, String> {
     let spec = key_spec(&account)?;
     state.youzi.keys.remove(spec.account)?;
-    state.youzi.with_db(|c| Ok(infos(c, &state.youzi)))
+    state.youzi.with_db(|c| Ok(infos(c, state.youzi.env())))
 }
 
 // ---------- mock model ----------
@@ -969,7 +982,7 @@ mod tests {
         let c = crate::youzi::store::tests::memory_db();
         let dir = crate::db::tests::temp_dir("skills-ctx");
         let p = crate::youzi::Youzi::init(&crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
-        let keys = |ctx| offered(&c, &p, &[], ctx).iter().map(|s| s.key).collect::<Vec<_>>();
+        let keys = |ctx| offered(&c, p.env(), &[], ctx).iter().map(|s| s.key).collect::<Vec<_>>();
         assert_eq!(keys(Ctx::default()), [BOOKS, FILMS, WORD, EXCEL, SEEKER, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]);
         assert_eq!(keys(Ctx { files: true, kb: true, text: true, scheduled: false, pdf: true }), [BOOKS, FILMS, FILES, KB, PDF, WORD, TEXT, EXCEL, SEEKER, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]);
         assert!(SKILLS.iter().filter(|s| s.writes).map(|s| s.key).eq([WORD, TEXT, EXCEL, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]));
