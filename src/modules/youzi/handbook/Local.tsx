@@ -1,6 +1,6 @@
-// 设置 → 柚子: model services (status, switch, stop), the embedding and rerank services, 使用记忆, 发给云端 (which modules'
-// data a cloud model may get when 柚子 looks things up) and the helpers' two 模型预设. Keys are 设置 → API 接口 (Api.tsx), the
-// models and profiles 设置 → 模型预设 (Profiles.tsx). Rules live in Rust (src-tauri/src/youzi).
+// 柚子 → 手册 (2.0 P1; was 设置 → 柚子): 本机服务 (local model, embedding / rerank services, the search index), 隐私 (发给云端:
+// which modules' data a cloud model may get), 数据 (youzi.db, its space, archived conversations, 使用记忆) and the helpers' two
+// 模型预设 (子代理). Keys are 设置 → API (Api.tsx), models and profiles 手册 → 预设 (Presets.tsx). Rules live in Rust.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useToast } from "@/shared/feedback";
@@ -8,8 +8,8 @@ import { Button, Switch } from "@/shared/ui";
 import { MEMORY_ENABLED_KEY, youziApi, useYouziStatus, useRefreshStatus, type CloudData, type Helpers, type ServiceKind, type ServiceStatus, type YouziStatus } from "@/modules/youzi/api";
 import { IssueNotice, ProfilePicker, StatusDot } from "@/modules/youzi/ModelMenu";
 import { searchApi } from "@/shared/searchApi";
-import { Path, Row, Section } from "./layout";
-import { StorageRow } from "./YouziStorage";
+import { Path, Row, Section } from "@/settings/layout";
+import { StorageRow } from "./Storage";
 import { useTabs } from "@/app/tabs";
 import { useLibrary } from "@/modules/youzi/api";
 import { showArchived } from "@/modules/youzi/ConversationList";
@@ -60,7 +60,7 @@ function ServiceRow(props: { kind: ServiceKind; status: ServiceStatus }) {
     </>
   );
 }
-/** Starts (or switches to, or stops) a local model; which 模型预设 uses it is 设置 → 模型预设's. */
+/** Starts (or switches to, or stops) a local model; which 模型预设 uses it is 手册 → 预设's. */
 function LocalMenu(props: { status: YouziStatus }) {
   const toast = useToast();
   const refresh = useRefreshStatus();
@@ -146,40 +146,22 @@ function SearchIndexRow() {
 
 const ASSIST_MODELS = ["youzi", "assistModels"];
 
-/** 面板帮手: two 模型预设, 写 (润色, 见字如面's 润色 and 续写, 呦呦漫游's English) and 填 (the rest). */
-function AssistRow() {
+/** 面板帮手: two 模型预设, 写 (润色, 见字如面's 润色 and 续写, 呦呦漫游's English) and 填 (the rest); `which`: one of them. */
+export function HelperPicker(props: { which: keyof Helpers }) {
   const qc = useQueryClient();
   const toast = useToast();
   const helpers = useQuery({ queryKey: ASSIST_MODELS, queryFn: youziApi.assistModels }).data;
   if (!helpers) return null;
   const set = (helper: keyof Helpers, model: string | null) => void youziApi.assistModelSet(helper, model).then((v) => qc.setQueryData(ASSIST_MODELS, v), (e) => toast(errorText(e), "error"));
-  const label = "text-xs text-muted-foreground";
-  return (
-    <Row label="面板帮手" help="写：润色、续写；填：一句话填好、贴 JD 这类">
-      <div className="flex flex-wrap items-center gap-x-8 gap-y-2.5">
-        <div className="flex items-center gap-3">
-          <span className={label}>写</span>
-          <ProfilePicker label="面板帮手 · 写" follow="柚子现在选的" value={helpers.write} onChange={(m) => set("write", m)} />
-        </div>
-        <div className="flex items-center gap-3">
-          <span className={label}>填</span>
-          <ProfilePicker label="面板帮手 · 填" follow="柚子现在选的" value={helpers.fill} onChange={(m) => set("fill", m)} />
-        </div>
-      </div>
-    </Row>
-  );
+  return <ProfilePicker label={props.which === "write" ? "面板帮手 · 写" : "面板帮手 · 填"} follow="柚子现在选的" value={helpers[props.which]} onChange={(m) => set(props.which, m)} />;
 }
 
-export function YouziSection() {
+/** 本机服务: the local model, the embedding and rerank services, the search index. */
+export function ServicesChapter() {
   const status = useYouziStatus().data;
-  const info = useQuery({ queryKey: ["youzi", "info"], queryFn: youziApi.info }).data;
-  const memoryOn = useQuery({ queryKey: MEMORY_ENABLED_KEY, queryFn: youziApi.memoryEnabled });
-  const qc = useQueryClient();
-  const toast = useToast();
   if (!status) return null;
   const local = status.local;
   return (
-    <>
     <Section title="本地模型" help={HELP}>
       {status.mode === "mock" && (
         <Row label="模型" help="不碰真模型、接口和钥匙串">
@@ -202,10 +184,34 @@ export function YouziSection() {
       <ServiceRow kind="rerank" status={status.rerank} />
       <SearchIndexRow />
     </Section>
+  );
+}
+
+/** 隐私: which modules' data may go to cloud models. */
+export function PrivacyChapter() {
+  return (
     <Section title="云端模型" help={CLOUD_HELP}>
       <CloudDataRow />
     </Section>
-    <Section title="记忆和帮手">
+  );
+}
+
+/** 数据: youzi.db, its space, the archived conversations, and 使用记忆 (the memories themselves are 管理 → 记忆). */
+export function DataChapter() {
+  const info = useQuery({ queryKey: ["youzi", "info"], queryFn: youziApi.info }).data;
+  const memoryOn = useQuery({ queryKey: MEMORY_ENABLED_KEY, queryFn: youziApi.memoryEnabled });
+  const qc = useQueryClient();
+  const toast = useToast();
+  return (
+    <Section title="柚子的数据">
+      {info && (
+        <Row label="数据库" help="和生活数据分开备份">
+          <Path value={info.dbPath} />
+          <span className="ml-2 text-xs text-muted-foreground">版本 {info.schemaVersion ?? "—"}</span>
+        </Row>
+      )}
+      <StorageRow />
+      <ArchivedRow />
       {memoryOn.data != null && (
         <Row
           label="使用记忆"
@@ -224,19 +230,7 @@ export function YouziSection() {
           }
         />
       )}
-      <AssistRow />
     </Section>
-    <Section title="柚子的数据">
-      {info && (
-        <Row label="数据库" help="和生活数据分开备份">
-          <Path value={info.dbPath} />
-          <span className="ml-2 text-xs text-muted-foreground">版本 {info.schemaVersion ?? "—"}</span>
-        </Row>
-      )}
-      <StorageRow />
-      <ArchivedRow />
-    </Section>
-    </>
   );
 }
 
@@ -253,7 +247,7 @@ function ArchivedRow() {
             variant="ghost"
             onClick={() => {
               showArchived();
-              tabs.open("/youzi");
+              tabs.open("/youzi/chat");
             }}
           >
             在柚子里看

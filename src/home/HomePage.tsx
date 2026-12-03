@@ -17,6 +17,7 @@ import { BriefCard } from "./BriefCard";
 import { Desk, DeskNote } from "./Desk";
 import { AssetsNote, DaysNote, DrawingNote, JobsNote, LinksNote, MonthNote, MonthsNote, ReadingNote, RecentNote, StickyNote, ThenNote, TodoNote, YearNote, BillNote } from "./notes";
 import { YearCard } from "./YearCard";
+import { handbookState } from "@/modules/youzi/handbook/nav";
 
 /** Local clock, re-read every minute and when the window comes back. */
 function useNow() {
@@ -160,7 +161,7 @@ export default function HomePage() {
         {data && data.recent.length > 0 && note("recent", "最近记录", <RecentNote items={data.recent} when={(at) => when(at, today)} open={open.record} />)}
         {data && data.then.length > 0 && note("then", "那年今日", <ThenNote years={data.then} open={open.record} />)}
         {data?.bookmarks && data.bookmarks.length > 0 && note("links", "一网打尽", <LinksNote links={data.bookmarks} go={() => open.module("bookmarks")} />)}
-        {shown("youzi") && note("bill", "本月账单", <BillNote go={() => tabs.open("/settings/profiles")} />)}
+        {shown("youzi") && note("bill", "本月账单", <BillNote go={() => tabs.open("/youzi/handbook", handbookState("presets"))} />)}
       </Desk>
     </div>
   );

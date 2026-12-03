@@ -12,7 +12,7 @@
 // Project headers drag to reorder projects. Esc or a drop outside cancels. Everything here can be undone.
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlarmClock, Ellipsis, Library as LibraryIcon, LibraryBig, Lock, Plus, Puzzle, Settings2, X } from "@/shared/icons";
+import { Ellipsis, Library as LibraryIcon, Lock, Plus, X } from "@/shared/icons";
 import { Dropdown, type DropdownAction, type DropdownOption } from "@/shared/Dropdown";
 import { errorText, useToast } from "@/shared/feedback";
 import { HandIcon } from "@/shared/handParts";
@@ -162,7 +162,7 @@ function RenameInput(props: { initial: string; onDone: (title: string | null) =>
   );
 }
 
-/** 设置 →「归档的对话」: the 柚子 page opens with 归档 unfolded and in view (once). */
+/** 手册 → 数据 →「归档的对话」: the 柚子 page opens with 归档 unfolded and in view (once). */
 let showArchivedNext = false;
 export function showArchived() {
   showArchivedNext = true;
@@ -177,10 +177,6 @@ export function ConversationList(props: {
   onOpen: (id: number) => void;
   onNewInProject: (projectId: number) => void;
   onSearch: () => void;
-  onManage: () => void;
-  onPlugins: () => void;
-  onSchedules: () => void;
-  onKnowledge: () => void;
   onProjectFiles: (projectId: number) => void;
 }) {
   const lib = props.library;
@@ -534,26 +530,6 @@ export function ConversationList(props: {
           </IconButton>
         </div>
       )}
-
-      <div className="yz-foot">
-        {(
-          [
-            ["管理", props.onManage, Settings2],
-            ["定时", props.onSchedules, AlarmClock],
-            ["知识库", props.onKnowledge, LibraryBig],
-            ["插件库", props.onPlugins, Puzzle],
-          ] as const
-        ).map(([label, onClick, Icon]) => (
-          <button
-            key={label}
-            type="button"
-            onClick={onClick}
-            className="yz-tool pm-press"
-          >
-            <Icon size={14} /> {label}
-          </button>
-        ))}
-      </div>
 
       {drag && (
         <div style={{ position: "fixed", left: drag.x + 12, top: drag.y + 6 }} className="pointer-events-none z-50 max-w-56 truncate rounded-control border bg-popover px-2.5 py-1 text-sm shadow-lg">

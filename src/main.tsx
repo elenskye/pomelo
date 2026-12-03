@@ -126,7 +126,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
             <Route path="progress/:id" element={<ProgressPage />} />
             <Route path="vault" element={<VaultPage />} />
             <Route path="bookmarks" element={<BookmarksPage />} />
-            <Route path="youzi" element={<Suspense fallback={null}><YouziPage /></Suspense>} />
+            <Route path="youzi/:sub?" element={<Suspense fallback={null}><YouziPage /></Suspense>} />
             <Route path="translate/:sub?" element={<Suspense fallback={null}><AssistantModule which="translate" /></Suspense>} />
             <Route path="pub2md/:sub?" element={<Suspense fallback={null}><AssistantModule which="pub2md" /></Suspense>} />
             <Route path="seeker/:sub?" element={<Suspense fallback={null}><AssistantModule which="seeker" /></Suspense>} />

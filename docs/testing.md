@@ -112,14 +112,15 @@
 
 ## 柚子
 
+- **工具和提示词清单**（2.0 起）：`tools::tests`。`offers_as_before` 拿十几种场景（云端 / 本地、隐藏模块、定时任务、带文件、知识库、点名技能、复盘记录、DevJanitor 有人 / 没人 / 本地、正式版有没有 Key）给出的工具 JSON 和查数据、记数据、技能三段，和 `src-tauri/src/youzi/tools/snapshots/` 一字一字对；不一样就报哪个场景第几行。只有有意改了给哪些工具、哪段规则时才重写快照：`POMELO_SNAPSHOT_WRITE=1 cargo test --manifest-path src-tauri/Cargo.toml offers_as_before`，再用 `git diff` 看改的是不是只有想改的。`entries_hold_together` 查清单本身（名字不重、每个技能有人用、谁能提议、定时任务只读、手册列全）。提示词：`youzi::prompts`（每处都登记、都写得出来）。
 - **问我（ASK）**：`?mock&youzi=ready#/youzi`，先 `window.__TAURI_INTERNALS__.invoke('youzi_cloud_key_save', { service: 'deepSeek', key: 'x' })` 和 `youzi_select` 选云端模型（本地模型不问），问题里写「问我测试」出三题的卡片，「问我中断测试」模拟等待时退出。Rust：`ask`。真模型（先问我）：`POMELO_CLOUD_KEY_FILE=… POMELO_ASK_OUT=<文件>` 跑 `real_ask`，报告放 `~/Downloads/ASK 测试/`。
-- **思考强度**：`?mock&youzi=ready#/youzi` 用 `window.__TAURI_INTERNALS__.invoke('youzi_select', { choice: 'cloud:haiku-5-5' })` 换模型看思考按钮：Haiku 5.5 五个强度、默认 xhigh；DeepSeek Flash 三个、默认 high；Qwen3.8 Flash 没有强度；GLM 只能思考；本地模型是开关（设置 → 云端模型能改）。跟着模型变的还有：定时（任务和今日简报）、Translator、`#/rater/settings`、`#/seeker/settings`、Pub2MD、导入账单、设置 → 柚子的「面板帮手」。Rust：`cloud`、`provider`（`level_for`）、`library`、`schedule`、`brief`、`yearly`、`seeker`。
+- **思考强度**：`?mock&youzi=ready#/youzi` 用 `window.__TAURI_INTERNALS__.invoke('youzi_select', { choice: 'cloud:haiku-5-5' })` 换模型看思考按钮：Haiku 5.5 五个强度、默认 xhigh；DeepSeek Flash 三个、默认 high；Qwen3.8 Flash 没有强度；GLM 只能思考；本地模型是开关（手册 → 预设能改）。跟着模型变的还有：定时（任务和今日简报）、Translator、`#/rater/settings`、`#/seeker/settings`、Pub2MD、导入账单、手册「子代理」的面板帮手。Rust：`cloud`、`provider`（`level_for`）、`library`、`schedule`、`brief`、`yearly`、`seeker`。
 - **面板帮手**：`?mock&youzi=ready`。「一句话填好」的模拟模型把「：」后面当内容 / 备注、http 开头的词当链接、「每天」当每天的重复（有「打卡」是打卡）、「退款」勾退款；「一句话改好」只写它找到的，「不要链接」清空链接。念念不忘卡片「⋯ → 柚子转为待办」每行一张卡片（规则同上，「下周X」是截止日，第一张放第一个分组）。Rust：`assist`、`tasks_made_from_notes`。
 - **Excel 工具箱**：`?mock&youzi=ready#/youzi`，问「存成 Excel」得到新建的卡片，「改预算表」得到改格子和加删行的卡片。Rust：`excel`（照 Excel 的结构编的 .xlsx，写完用 calamine 读回来比）。`POMELO_EXCEL_PREVIEW=<文件夹>` 跑 `excel_samples -- --ignored` 写出样例，`qlmanage -t` 能预览；用真的 Excel 打开（不弹修复提示、公式算得出来）由我来，或者我同意电脑操作时由 Claude 来。
 - **定时任务能联网、用工具箱**：`?mock&youzi=ready`，建一个提示词写「联网查最新的新闻，存成 Excel」的任务，立即运行，打开它写的对话看卡片。Rust：`skills`。
 - **看文档里的图片**：`?mock` 问「文档里的图」看「查了」。Rust：`office`、`says_which_pages_hold_images`。
-- **年度总结的「留对话」**：`?mock&youzi=ready#/youzi` →「定时」→ 年度总结，「留对话」关着、开着各立即运行一次，看对话留不留、开着时「上次」能点（该怎么样见 `requirements.md`「定时任务、今日简报、年度总结」）。Rust：`youzi::schedule`。
-- **流程图**（插件库、定时里的年度总结）：`every_flow_joins_its_own_steps`（每张图首尾是一步，分支接回、循环回到的都是这张图里的步骤）；改了 Rust 里的流程，跑 `skill_flows_json -- --ignored --nocapture` 拿 JSON，替换 `mockIpc.ts` 里 `P_SKILLS` 的 `flow`（年度总结是 `FLOW yearly` 那行，换 `pYearlyFlow`）。
+- **年度总结的「留对话」**：`?mock&youzi=ready#/youzi/schedules`→ 年度总结，「留对话」关着、开着各立即运行一次，看对话留不留、开着时「上次」能点（该怎么样见 `requirements.md`「定时任务、今日简报、年度总结」）。Rust：`youzi::schedule`。
+- **流程图**（手册的技能、定时里的年度总结）：`every_flow_joins_its_own_steps`（每张图首尾是一步，分支接回、循环回到的都是这张图里的步骤）；改了 Rust 里的流程，跑 `skill_flows_json -- --ignored --nocapture` 拿 JSON，替换 `mockIpc.ts` 里 `P_SKILLS` 的 `flow`（年度总结是 `FLOW yearly` 那行，换 `pYearlyFlow`）。
 - **搜索速度**：`cargo test --release --manifest-path src-tauri/Cargo.toml search_speed -- --ignored --nocapture`（20 万条编的数据：按字 0.1 秒内、按意思 0.3 秒内）。
 
 ## 真模型和真接口（都先问我）

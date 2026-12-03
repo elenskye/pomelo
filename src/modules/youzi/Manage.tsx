@@ -1,43 +1,35 @@
-// 管理 (bottom of the conversation list): 模板 · 用途预设 · 全局指令 · 记忆 (Memory.tsx). Template
+// 管理 (手册's 管理 chapter since 2.0 P1): 模板 · 用途预设 · 全局指令 · 记忆 (Memory.tsx). Template
 // edits save when a field loses focus (or on switching / closing); presets use a small form; the global
 // instructions save with 保存. Every save is one undoable step in Rust.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Trash2, X } from "@/shared/icons";
+import { Pencil, Plus, Trash2 } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Modal } from "@/shared/Modal";
 import { Button, IconButton, Segmented, Switch, TextInput } from "@/shared/ui";
-import { INSTRUCTIONS_KEY, PRESETS_KEY, TEMPLATES_KEY, youziApi, usePresets, useTemplates, type Preset, type ProjectRow, type Template } from "./api";
+import { INSTRUCTIONS_KEY, PRESETS_KEY, TEMPLATES_KEY, youziApi, useLibrary, usePresets, useTemplates, type Preset, type Template } from "./api";
 import { MemoriesTab } from "./Memory";
 import { templateGroups } from "./slots";
 import { MdField } from "@/shared/editor/MdField";
-import { showDialog } from "@/shared/dialog";
+import { useYouziNav } from "./handbook/nav";
 
 export type ManageTab = "templates" | "presets" | "global" | "memories";
 
-export function ManageDialog(props: { tab: ManageTab; projects: ProjectRow[]; sessionIds: number[]; onOpenSession: (id: number) => void; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const [tab, setTab] = useState<ManageTab>(props.tab);
+/** 手册 → 管理 (the old 管理 dialog, as it was until P3 / P5 / P6 take its columns): 模板 · 用途预设 · 全局指令 · 记忆. */
+export function ManageChapter(props: { tab: ManageTab; onTab: (t: ManageTab) => void }) {
   const [confirm, confirmDialog] = useConfirm();
-  useEffect(() => {
-    showDialog(ref.current);
-  }, []);
+  const lib = useLibrary().data;
+  const go = useYouziNav();
+  const tab = props.tab;
+  const projects = lib?.projects ?? [];
+  const sessionIds = lib ? [...lib.pinned, ...lib.projects.flatMap((p) => p.sessions), ...lib.recent, ...lib.archived].map((x) => x.id) : [];
   return (
-    <dialog
-      ref={ref}
-      aria-label="管理"
-      onCancel={(e) => {
-        e.preventDefault();
-        props.onClose();
-      }}
-      className="m-auto flex h-[78vh] max-h-[720px] w-[860px] max-w-[92vw] flex-col rounded-card border bg-popover p-0 text-foreground shadow-xl backdrop:bg-black/30"
-    >
-      <div className="flex items-center gap-4 border-b px-5 py-3">
-        <p className="text-base font-bold">管理</p>
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="shrink-0">
         <Segmented<ManageTab>
           value={tab}
-          onChange={setTab}
+          onChange={props.onTab}
           options={[
             { value: "templates", label: "模板" },
             { value: "presets", label: "用途预设" },
@@ -45,29 +37,15 @@ export function ManageDialog(props: { tab: ManageTab; projects: ProjectRow[]; se
             { value: "memories", label: "记忆" },
           ]}
         />
-        <div className="flex-1" />
-        <IconButton label="关闭" onClick={props.onClose}>
-          <X size={16} />
-        </IconButton>
       </div>
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 rounded-card border bg-card">
         {tab === "templates" && <Templates confirm={confirm} />}
         {tab === "presets" && <Presets confirm={confirm} />}
         {tab === "global" && <Global />}
-        {tab === "memories" && (
-          <MemoriesTab
-            projects={props.projects}
-            sessionIds={props.sessionIds}
-            confirm={confirm}
-            onOpenSession={(id) => {
-              props.onClose();
-              props.onOpenSession(id);
-            }}
-          />
-        )}
+        {tab === "memories" && <MemoriesTab projects={projects} sessionIds={sessionIds} confirm={confirm} onOpenSession={go.session} />}
       </div>
       {confirmDialog}
-    </dialog>
+    </div>
   );
 }
 
@@ -105,7 +83,7 @@ function Templates(props: { confirm: Confirm }) {
   return (
     <>
       <div className="flex w-56 shrink-0 flex-col border-r">
-        <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1 px-3 py-3">
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
           {templateGroups(list).map((g) => (
             <div key={g.title} className="mb-2">
               <p className="px-2 pt-1 pb-0.5 text-xs text-muted-foreground">{g.title}</p>

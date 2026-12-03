@@ -4,8 +4,12 @@
 
 ## 现在（2026-12-03）
 
+- **2.0.0 做到 P1**（12-03，没装，正式版还是 1.3.0；版本号三处已是 2.0.0）。P1 做了什么、验收结果见 `docs/roadmap.md`「2.0.0」，做法见 `architecture.md`「工具清单」「提示词清单」「柚子手册」。
+  - **工具清单**（`youzi/tools/`）：给哪些工具只由 `offer` 定，发消息和「上下文」算用量用同一份（以前「上下文」少算了工具）。`backup/cards.rs` 只认还在给的工具名（另两个旧名不认了）；`pomelo_kb` 的定义和执行都在 `knowledge.rs`。`tools/snapshots/` 是 1.3 的输出，改工具前后跑 `tools::tests`。
+  - **提示词清单**（`youzi/prompts.rs`）：60 处，只登记和显示，没改任何字。为了能列出来，几处函数和常量改成了 `pub(crate)`，DevJanitor 系统消息的开头拆成 `agent::head`（字没变）。「能改」先按「输出格式、工具规矩、底线不能改」标，P8 再拆。
+  - **界面**：柚子的子页是柚子、定时、知识库、手册；手册九章：工具、技能（原插件库）、提示词、子代理、预设、本机服务、隐私、数据、管理（原「管理」弹窗原样挂着）。设置剩五张纸签，「API 接口」改叫「API」。我定的：记忆总开关放手册「数据」；面板帮手的两个预设在「子代理」里选；别处跳进手册某章用 `handbook/nav.ts` 的 `useYouziNav`（跳转时带的状态，不改记住的那一章）；技能的流程图换成手画框（ui-lint 不让页面上有直线框）。旧地址 `/settings/youzi`、`/settings/profiles` 打开是设置「通用」。
 - **正式版 1.3.0**（12-03 装）。这一版三件事（做了什么见 `docs/roadmap.md`「已完成的版本」，做法见 `docs/architecture.md`「引擎工具」「只开一个」）：
-  - **柚子的引擎工具走装好的 `engine` 命令**（`skills/enginekit.rs`；agent-engine 1.0.1，装着的 `engine` 也是 1.0.1）。站主定的：PDF、Word、文本、Excel 工具箱和联网搜索各带自己那个引擎的只读工具。我定的：只给不改文件的；花钱的（Mathpix、Tavily）只在正式版、有 Key 时给；`engine` 没装或太旧就不给，PDF 改回读文件、查知识库自己读，插件库的 PDF 工具箱上写一句原因。Pub2MD、知识库识别、见字如面导出照旧编进 App。
+  - **柚子的引擎工具走装好的 `engine` 命令**（`skills/enginekit.rs`；agent-engine 1.0.1，装着的 `engine` 也是 1.0.1）。站主定的：PDF、Word、文本、Excel 工具箱和联网搜索各带自己那个引擎的只读工具。我定的：只给不改文件的；花钱的（Mathpix、Tavily）只在正式版、有 Key 时给；`engine` 没装或太旧就不给，PDF 改回读文件、查知识库自己读，手册「技能」的 PDF 工具箱上写一句原因。Pub2MD、知识库识别、见字如面导出照旧编进 App。
   - **路径**：`~/Documents/GitHub/` 改名成 `~/Documents/Forge/`，网站和画布的默认文件夹、脚本、文档都跟着改了（脚本找旁边的仓库用相对路径）。API Key 在 `~/Documents/Sandbox/personal-api-key/`。
   - **开机开出两个 Pomelo**：登录时 LaunchAgent（开机自动启动）和 macOS 的「重新登录时重新打开窗口」各开一个。现在同一个数据目录只留先到的那个（`paths.rs` 的 `already_open`）。
   - **钉 agent-engine 的 tag `v1.0.1`**（`git = "https://github.com/elenskye/agent-engine"`）。装之前的升级测试：装着的 1.2.6 里带的 migration 和这版一样（`pomelo.db` 43、`youzi.db` 47），新版用临时数据目录开起来库都到最新；这版没改库。
@@ -18,11 +22,12 @@
 
 ## 没做完的
 
-0. **2.0.0 计划定了，还没开工**（版本号三处还是 1.3.0，P1 开工时改）。下一个要做的是 **P1**。需求在 `docs/requirements.md`「柚子 2.0」，九个 Phase 的工单在 `docs/v2-plan.md`（开头写着怎么用：一个会话只做一个 Phase，做完停下），列表和验收结果在 `docs/roadmap.md`「2.0.0」。正式版只在 P5、P9 做完时装；**P3 起装上就清空旧对话**。P4、P5 的真模型验收站主已同意直接跑（每个 Phase 最多 $8，优先 Anthropic，只用编的数据），别的真模型测试照旧先问。问卷「Pomelo 2.0 · 柚子 问卷」的答案都写进文档了，云端那份（<https://claude.ai/artifact/VnZixnts4YqVpysfouLa8h>，slug `e91c84c8-f91d-49bd-8f7a-b5641be9e6da`）和源文件 `prototype/v2-questionnaire/` 删不删等站主说。
+0. **2.0.0 做完 P1，下一个是 P2**（`docs/v2-plan.md`；照它开头的用法，一个会话一个 Phase）。
 1. **备份的真实情况**（11-27 20:50 在正式版里重新对比过）：本地和云端都完整。Downloads 里勾了的 5 个都和硬盘上一样（只在硬盘上的是归档，留着）；清单勾了的 6 个在 PikPak 上都和硬盘上一样。硬盘 2 TB 还剩 1.2 TB；PikPak 用了 1.7 TB / 11 TB。真名只在对话里。
 
 ## 等你做的
 
+0. **P1 打包版的验收还差一步**：我这边正式版开着、也没拿到点窗口的授权，没在打包版里点过。你要么自己试：`pnpm app:build` 后 `open -n --env POMELO_DATA_DIR=<临时目录> "src-tauri/target/release/bundle/macos/Pomelo OS.app"`，进「柚子 → 手册」，在「预设」改一个预设、在「隐私」关一个「发给云端」，退出再开，两处都还在；要么先退出正式版、给「Pomelo OS」点窗口的授权，下一个会话代做。
 0. **2.0**：安排会话照 `docs/v2-plan.md` 一个 Phase 一个 Phase 做。要你出面的地方：P3 开头批界面原型（`prototype/ui-r5/`）和大柚子的新动作；P4、P5 看「下载」里的验收报告；P9 在 Claude Code 里接一次只读 MCP。问卷删不删说一声。
 0. **1.3.0 装好了**：重启一次电脑看 Dock 里是不是只有一个 Pomelo；带一份 Word 问柚子，「查了」里该有 `word_*`。
 0. **在 Pomelo 里提交网站的 `AGENTS.md`**（改了一行路径，没提交）。「呦呦漫游」和画布的默认文件夹在 1.3.0 里已是 `~/Documents/Forge/…`；以前在「设置 → 模块」里手动指过旧路径的，改一下。
@@ -42,7 +47,7 @@
 
 - **模型预设**（1.2.5）：各处只存预设（`profile:<id>`），预设删了回到柚子现在选的；对话以前记的思考开关和强度不再读。旧的 OpenRouter Key 还在钥匙串那一项里，下次存、删任何 Key 时自动去掉。账单从 1.2.5 装好那一刻起记，没有以前的；Pub2MD 联网查术语的搜索费（OpenAI、Claude、Gemini 自带的搜索）不计价。
 - **碎行的 PDF**（1.2.3）：1.2.3 以前建进知识库的 Notion 导出 PDF，段落还是一两个字一行的碎片（文件没改，扫描时不会重读）；在那个来源的菜单里点「重新建立索引」就换成整行。以前附进对话、项目文件里的那份字是附的时候读的，没去动。
-- **柚子的 PDF 工具箱**（1.2 Phase 4，1.3.0 起 `skills/enginekit.rs`）：插件库多了 general-pdf-toolkit；读文件、查知识库不再读 PDF（按意思搜、列文件照旧）。Mathpix 照 engine-pdf 的花钱规矩：一次超过 $0.5、或所有接 engine-pdf 的 App 最近 24 小时合计超过 $5 才出「问我」卡片。共用账本是 `~/Library/Application Support/engine-pdf/mathpix-ledger.jsonl`（Pith 也记在这里；测试真跑的记成「Pomelo（测试）」）；开发版的在开发数据目录的 `ledgers/engine-pdf/` 下，模拟的服务不记账。Mathpix 的 Key 和 Pub2MD 共用。检索到的知识库、资料段落正好是 PDF 的一页时，出处也存页码、点开画那一页（1.2.1 起的回答，`cite.rs` 的 `pdf_page_of`；之前的回答点开还是那段字）。
+- **柚子的 PDF 工具箱**（1.2 Phase 4，1.3.0 起 `skills/enginekit.rs`）：技能（手册的「技能」）多了 general-pdf-toolkit；读文件、查知识库不再读 PDF（按意思搜、列文件照旧）。Mathpix 照 engine-pdf 的花钱规矩：一次超过 $0.5、或所有接 engine-pdf 的 App 最近 24 小时合计超过 $5 才出「问我」卡片。共用账本是 `~/Library/Application Support/engine-pdf/mathpix-ledger.jsonl`（Pith 也记在这里；测试真跑的记成「Pomelo（测试）」）；开发版的在开发数据目录的 `ledgers/engine-pdf/` 下，模拟的服务不记账。Mathpix 的 Key 和 Pub2MD 共用。检索到的知识库、资料段落正好是 PDF 的一页时，出处也存页码、点开画那一页（1.2.1 起的回答，`cite.rs` 的 `pdf_page_of`；之前的回答点开还是那段字）。
 - **Pub2MD 换成引擎**（1.2 Phase 5）：上传一拿到就存进 `.pub2md/job.json`，停止、退出后继续不会再传；1.1 留下的半截任务（只有 `pdfId`）接着等、下载。过了花钱的门槛（100 页以上、没存页数的 Word、24 小时合计过 $5）停在「等你确认」，点「上传」才传，柚子也会冒一句。另存为偶尔某个格式转不出来（Mathpix 那边），engine-pdf 自己隔 15 秒把那几种再交一次（只一次，转格式不扣费）；还不行就照旧记在工作日志里。远端的识别结果照旧不删（另存为要用它的图片链接）。
 
 - **知识库扫描件的本机识别**（1.2 Phase 2，`youzi/scans.rs`）：开发版、测试、模拟模式也用真的 Vision（在本机、不联网，不是模型）。启动 20 秒后 worker 开始，先把 1.2 之前只列名字的扫描件排进队列；「停下」只管那个文件夹、到下次启动为止。识别完的文件要等向量服务开着（或下次用知识库提问）才建索引。Vision 中文约一成错字，段落标「本机识别」。

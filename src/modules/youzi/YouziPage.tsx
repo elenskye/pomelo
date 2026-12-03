@@ -15,14 +15,18 @@
 // send without, retry or cancel. A reply that reads material in segments shows its progress and notes.
 // Phase 6: memories are chosen in the same step (记忆 menu: this question / this conversation; a draft
 // keeps its own conversation switch); 「/记住 …」 opens a confirmation card instead of sending.
-// v0.4.5 阶段 7: the 知识库 button (and its manager from the list's bottom); opening the page compares the
+// v0.4.5 阶段 7: the 知识库 button (its manager is the 知识库 page now); opening the page compares the
 // library folders with their index. The 助手 are modules of their own (no entry here). Work (改文件, 新建 Word) is
 // the plugin library's Word 工具箱 / 文本工具箱 now: 柚子 uses them when it decides to (no entry here).
+// 2.0 P1: this is the 柚子 subpage; 管理 / 定时 / 知识库 / 插件库 left the list's bottom for the 定时 and 知识库 pages and the
+// 手册 (handbook/; 管理 is a chapter there, the 插件库 its 技能).
 import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Globe, PanelLeftClose, PanelLeftOpen, Pin, Plus, SquarePen } from "@/shared/icons";
 import { useDeskSide } from "@/app/Desk";
+import { useSubNav, useSubPage } from "@/app/subpage";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useToast } from "@/shared/feedback";
 import { useOpenRequest } from "@/shared/open";
@@ -59,10 +63,11 @@ import { Composer, toolClass, type ComposerHandle } from "./Composer";
 import { ConversationList } from "./ConversationList";
 import { AttachmentLibrary, FileChip, FilesButton, ProjectFiles, WebDialog, openFile, useImport } from "./Files";
 import { InstructionsButton, NO_SETTING } from "./Instructions";
-import { KnowledgeButton, KnowledgeDialog, useKnowledge } from "./Knowledge";
-import { ManageDialog, type ManageTab } from "./Manage";
-import { PluginsDialog, SkillChips, useAskedSkills } from "./Plugins";
-import { SchedulesDialog } from "./Schedules";
+import { KnowledgeButton, KnowledgePage, useKnowledge } from "./Knowledge";
+import { SkillChips, useAskedSkills } from "./Plugins";
+import { SchedulesPage } from "./Schedules";
+import { HandbookPage } from "./handbook/HandbookPage";
+import { useYouziNav } from "./handbook/nav";
 import { MemoryButton, RememberDialog } from "./Memory";
 import { summary } from "./slots";
 import { IssueNotice, ModelMenu } from "./ModelMenu";
@@ -76,7 +81,27 @@ const MESSAGES = messagesKey;
 const LAST = "ui.session";
 const COLLAPSED = "ui.list_collapsed";
 
+type Sub = "chat" | "schedules" | "kb" | "handbook";
+
+/** 柚子's pages (2.0 P1): 柚子 (the conversations), 定时, 知识库, 手册. A conversation to open (全局搜索, a 定时任务's, the
+ *  手册's 记忆) goes to 柚子 whichever page was open. */
 export default function YouziPage() {
+  const [sub, setSub] = useSubPage<Sub>("youzi");
+  useSubNav("youzi", (p) => setSub(p as Sub));
+  const location = useLocation();
+  const navigate = useNavigate();
+  const opening = !!(location.state as { open?: unknown } | null)?.open;
+  useEffect(() => {
+    if (opening && sub !== "chat") void navigate("/youzi/chat", { replace: true, state: location.state });
+  }, [opening, sub]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (opening && sub !== "chat") return null;
+  if (sub === "schedules") return <SchedulesPage />;
+  if (sub === "kb") return <KnowledgePage />;
+  if (sub === "handbook") return <HandbookPage />;
+  return <ChatPage />;
+}
+
+function ChatPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const status = useYouziStatus().data;
@@ -98,9 +123,7 @@ export default function YouziPage() {
   const transcript = useRef<TranscriptHandle>(null);
   const composer = useRef<ComposerHandle>(null);
   const templates = useTemplates().data ?? [];
-  const [manage, setManage] = useState<ManageTab | null>(null);
-  const [plugins, setPlugins] = useState(false);
-  const [schedules, setSchedules] = useState(false);
+  const go = useYouziNav();
   /** Drafts' own instructions, by draft key. */
   const [draftSettings, setDraftSettings] = useState<Record<string, SessionSetting>>({});
   const [draftText, setDraftText] = useState("");
@@ -124,7 +147,6 @@ export default function YouziPage() {
   const [dropping, setDropping] = useState(false);
   const { choose, importPaths, importPasted } = useImport();
   const [webOpen, setWebOpen] = useState(false);
-  const [kbOpen, setKbOpen] = useState(false);
   useEffect(() => void youziApi.kbScan().catch(() => {}), []);
 
   const lib = library.data;
@@ -440,10 +462,6 @@ export default function YouziPage() {
                   onOpen={open}
                   onNewInProject={(p) => newChat(p)}
                   onSearch={() => setSearching(true)}
-                  onManage={() => setManage("templates")}
-                  onPlugins={() => setPlugins(true)}
-                  onSchedules={() => setSchedules(true)}
-                  onKnowledge={() => setKbOpen(true)}
                   onProjectFiles={setFilesFor}
                 />
               )
@@ -533,7 +551,7 @@ export default function YouziPage() {
                     draftKey={draftKey}
                     busy={busy}
                     templates={templates}
-                    onManageTemplates={() => setManage("templates")}
+                    onManageTemplates={() => go.handbook("manage", "templates")}
                     onTextChange={setDraftText}
                     allowEmpty={atts.length > 0}
                     dropping={dropping}
@@ -585,14 +603,14 @@ export default function YouziPage() {
                             <Globe size={14} /> 联网
                           </button>
                         )}
-                        <KnowledgeButton kb={knowledge} plan={plan.data?.knowledge ?? null} onManage={() => setKbOpen(true)} />
+                        <KnowledgeButton kb={knowledge} plan={plan.data?.knowledge ?? null} onManage={go.kb} />
                         <InstructionsButton
                           sessionId={current}
                           projectId={current == null ? draftProject : null}
                           draft={draftSetting}
                           onDraftChange={(v) => setDraftSettings((m) => ({ ...m, [draftKey]: v }))}
                           busy={busy}
-                          onManage={() => setManage("global")}
+                          onManage={() => go.handbook("manage", "global")}
                           files={
                             projectId != null
                               ? {
@@ -617,7 +635,7 @@ export default function YouziPage() {
                                 (e) => toast(errorText(e), "error"),
                               );
                           }}
-                          onManage={() => setManage("memories")}
+                          onManage={() => go.handbook("manage", "memories")}
                         />
                         {projectId != null && (
                           <FilesButton
@@ -652,12 +670,6 @@ export default function YouziPage() {
               </div>
             </div>
         </div>
-      )}
-      {plugins && <PluginsDialog onClose={() => setPlugins(false)} />}
-      {kbOpen && <KnowledgeDialog onClose={() => setKbOpen(false)} />}
-      {schedules && <SchedulesDialog onOpenSession={open} onClose={() => setSchedules(false)} />}
-      {manage && (
-        <ManageDialog tab={manage} projects={lib?.projects ?? []} sessionIds={allSessions?.map((x) => x.id) ?? []} onOpenSession={open} onClose={() => setManage(null)} />
       )}
       {capture && (
         <RememberDialog entries={capture.entries} projects={lib?.projects ?? []} projectId={capture.projectId} onSave={saveRemember} onClose={() => setCapture(null)} />

@@ -1,4 +1,4 @@
-// 设置 → 模型预设 (rules in Rust cloud.rs, profiles.rs, bill.rs): 模型 (the models typed in: interface, API model name,
+// 柚子 → 手册 → 预设 (2.0 P1; was 设置 → 模型预设; rules in Rust cloud.rs, profiles.rs, bill.rs): 模型 (the models typed in: interface, API model name,
 // limits, what it can do about thinking, price; drag to reorder, edit, delete, add; the local ones come from the catalog),
 // 预设 (each a model with 思考, 思考强度, 最大输入 / 输出 and a note: the only thing the rest of Pomelo picks), and
 // 月度账单 (this month's spending by profile and model, the limit, the rate, the months before).
@@ -12,7 +12,7 @@ import { useSortable } from "@/shared/sortable";
 import { Button, Field, IconButton, ProgressBar, Segmented, Switch, TextArea, TextInput } from "@/shared/ui";
 import { BILL_KEY, SERVICE_NAMES, YUAN, cloudOf, usd, useBill, youziApi, useRefreshStatus, useYouziStatus, type Bill, type BillLine, type CloudModel, type Profile, type Service, type Think, type YouziStatus } from "@/modules/youzi/api";
 import { THINK_LABELS } from "@/modules/youzi/Thinking";
-import { Row, Section } from "./layout";
+import { Row, Section } from "@/settings/layout";
 
 /** 1048576 → 1M, 524288 → 512K, 128000 → 128K. */
 export function tokens(n: number): string {

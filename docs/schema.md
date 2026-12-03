@@ -189,7 +189,7 @@
 | `assistant.translate` | Translator 的上一次：设置、原文、译文、怎么结束的、用的模型 |
 | `rater.options` | Rater 的预设：默认的和各功能单独选的 `features` |
 | `rater.word_folder` · `work.folder` | 速查卡「另存 Word」、「保存为 Word」上次的文件夹（后者不在了用「文稿」） |
-| `ui.*` | 上次打开的对话、列表收起、收起的项目、归档展开、开着的助手 |
+| `ui.*` | 上次打开的对话、列表收起、收起的项目、归档展开、开着的助手、手册上次看的章（`ui.handbook`） |
 
 DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 

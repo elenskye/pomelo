@@ -1,42 +1,22 @@
-// 插件库 (v0.4 phase 6; beside 管理 at the bottom of the conversation list): the skills (rules in
+// 技能 (v0.4 phase 6 「插件库」; the 手册's 技能 chapter since 2.0 P1): the skills (rules in
 // Rust skills/). Left the list, right the chosen one: what it does and sends, 启用 / 自动用, its
 // keys (keychain only: shown as 已保存, never read back). 小工具 get their own group when one exists.
 // Also here: the skills a draft asks for (chips above the input, the 联网 button), sent with it.
-import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { X, RefreshCw } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
-import { Button, IconButton, Switch, TextInput } from "@/shared/ui";
+import { Button, Switch, TextInput } from "@/shared/ui";
 import { SKILLS_KEY, youziApi, useSkills, type Skill, type SkillFlowNode, type SkillKey } from "./api";
-import { showDialog } from "@/shared/dialog";
 
-export function PluginsDialog(props: { onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
+/** 手册 → 技能 (the old 插件库): the skills on the left, the chosen one on the right. */
+export function SkillsChapter() {
   const skills = useSkills().data ?? [];
   const [chosen, setChosen] = useState<string | null>(null);
-  useEffect(() => {
-    showDialog(ref.current);
-  }, []);
   const shown = skills.find((s) => s.key === chosen) ?? skills[0];
   return (
-    <dialog
-      ref={ref}
-      aria-label="插件库"
-      onCancel={(e) => {
-        e.preventDefault();
-        props.onClose();
-      }}
-      className="m-auto flex h-[78vh] max-h-[760px] w-[1000px] max-w-[94vw] flex-col rounded-card border bg-popover p-0 text-foreground shadow-xl backdrop:bg-black/30"
-    >
-      <div className="flex items-center gap-4 border-b px-5 py-3">
-        <p className="text-base font-bold">插件库</p>
-        <div className="flex-1" />
-        <IconButton label="关闭" onClick={props.onClose}>
-          <X size={16} />
-        </IconButton>
-      </div>
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <nav aria-label="插件" className="-m-1 w-52 shrink-0 overflow-y-auto border-r p-1 px-3 py-3">
+      <div className="flex min-h-0 flex-1 rounded-card border bg-card">
+        <nav aria-label="技能" className="w-52 shrink-0 overflow-y-auto border-r px-3 py-3">
           {skills.map((s) => (
             <button
               key={s.key}
@@ -50,9 +30,8 @@ export function PluginsDialog(props: { onClose: () => void }) {
             </button>
           ))}
         </nav>
-        <div className="-m-1 min-w-0 flex-1 overflow-y-auto p-1 px-6 py-5">{shown && <SkillPane skill={shown} />}</div>
+        <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">{shown && <SkillPane skill={shown} />}</div>
       </div>
-    </dialog>
   );
 }
 
@@ -127,9 +106,26 @@ const Down = (props: { grow?: boolean; short?: boolean }) => <span aria-hidden c
 const Half = (props: { side: "left" | "right"; at: "top" | "bottom" }) => <span aria-hidden className={`absolute h-px bg-muted-foreground/45 ${props.at === "top" ? "top-0" : "bottom-0"} ${props.side === "left" ? "right-0 left-1/2" : "right-1/2 left-0"}`} />;
 
 function Box(props: { tone?: "first" | "last" | "check"; narrow?: boolean; children: ReactNode }) {
-  const tone = props.tone === "first" ? "bg-accent text-accent-foreground" : props.tone === "last" ? "border-primary bg-card" : props.tone === "check" ? "bg-muted" : "bg-card";
-  return <span className={`block rounded-card border px-3 py-1.5 text-center ${props.narrow ? "max-w-[9rem] text-xs" : "max-w-[15rem] text-sm"} ${tone}`}>{props.children}</span>;
+  const fill = props.tone === "first" ? "var(--accent)" : props.tone === "check" ? "var(--muted)" : "var(--card)";
+  const text = typeof props.children === "string" ? props.children : "";
+  return (
+    <span
+      data-hand="frame"
+      data-r="10"
+      data-sw={props.tone === "last" ? "1.8" : "1.3"}
+      data-amp="0.5"
+      data-fill={fill}
+      data-stroke={props.tone === "last" ? "var(--primary)" : undefined}
+      data-seed={seedOf(text)}
+      className={`relative block px-3 py-1.5 text-center ${props.narrow ? "max-w-[9rem] text-xs" : "max-w-[15rem] text-sm"} ${props.tone === "first" ? "text-accent-foreground" : ""}`}
+    >
+      {props.children}
+    </span>
+  );
 }
+
+/** A steady seed per box, so its hand-drawn edge doesn't change between renders. */
+const seedOf = (text: string) => 1700 + ([...text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7) % 300);
 
 /** One side of a fork: hangs from the bar, its label, its steps; `on`: goes on down to where both meet. */
 function Branch(props: { side: "left" | "right"; label: string; on: boolean; children?: ReactNode }) {
@@ -168,7 +164,7 @@ function Node(props: { t: Tree; ends: string[]; narrow?: boolean }) {
   if (t.kind === "step") return <Box narrow={props.narrow} tone={t.text === props.ends[0] ? "first" : t.text === props.ends[1] ? "last" : undefined}>{t.text}</Box>;
   if (t.kind === "again")
     return (
-      <span className={`flex items-center gap-1.5 rounded-card border px-3 py-1 text-xs text-muted-foreground ${props.narrow ? "max-w-[9rem]" : "max-w-[15rem]"}`}>
+      <span data-hand="frame" data-r="10" data-sw="1.1" data-amp="0.5" data-stroke="var(--muted-foreground)" data-seed={seedOf(t.text)} className={`relative flex items-center gap-1.5 px-3 py-1 text-xs text-muted-foreground ${props.narrow ? "max-w-[9rem]" : "max-w-[15rem]"}`}>
         <RefreshCw size={12} className="shrink-0" />
         {t.text}，回到「{t.back}」
       </span>

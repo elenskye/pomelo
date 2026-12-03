@@ -659,7 +659,7 @@ export function LinksNote(props: { links: Bookmark[]; go: () => void }) {
 
 // ---------- 本月账单：柚子用云端模型花的钱（小票） ----------
 /** This month's bill (Rust youzi/bill.rs) as a small receipt: the total and the limit (at 80% its share is marked, at
- *  100% in red, and the profile that cost most); opens 设置 → 模型预设. Nothing until a cloud model was used this month. */
+ *  100% in red, and the profile that cost most); opens 柚子 → 手册 → 预设. Nothing until a cloud model was used this month. */
 export function BillNote(props: { go: () => void }) {
   const bill = useBill().data;
   if (!bill || (bill.calls === 0 && bill.limit == null)) return null;

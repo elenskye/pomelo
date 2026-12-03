@@ -78,7 +78,18 @@ export const MODULES: ModuleDef[] = [
   { id: "canvas", label: "有板有眼", icon: Shapes, color: "var(--module-canvas)" },
   { id: "vault", label: "芝麻开门", icon: KeyRound, color: "var(--module-vault)" },
   { id: "bookmarks", label: "一网打尽", icon: Globe, color: "var(--module-bookmarks)" },
-  { id: "youzi", label: "柚子", icon: Bird, color: "var(--module-youzi)" },
+  {
+    id: "youzi",
+    label: "柚子",
+    icon: Bird,
+    color: "var(--module-youzi)",
+    subs: [
+      { value: "chat", label: "柚子" },
+      { value: "schedules", label: "定时" },
+      { value: "kb", label: "知识库" },
+      { value: "handbook", label: "手册" },
+    ],
+  },
 ];
 
 /** 柚子's 助手 as modules (names are the user's to choose). */
@@ -170,9 +181,7 @@ const PLACES: ModuleDef[] = [
     subs: [
       { value: "general", label: "通用" },
       { value: "data", label: "数据" },
-      { value: "youzi", label: "柚子" },
-      { value: "api", label: "API 接口" },
-      { value: "profiles", label: "模型预设" },
+      { value: "api", label: "API" },
       { value: "modules", label: "模块" },
       { value: "health", label: "体检" },
     ],

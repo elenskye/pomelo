@@ -1,4 +1,4 @@
-// The model button (page header): 柚子现在选的, one of the 模型预设 (设置 → 模型预设); choosing a local one starts its model
+// The model button (page header): 柚子现在选的, one of the 模型预设 (柚子 → 手册 → 预设); choosing a local one starts its model
 // if needed. Shares its state with the menu bar (Rust keeps both). `ProfilePicker` is the same choice where it's a setting
 // (定时, the helpers, each assistant): nowhere else picks a model or how it thinks.
 import { ChevronDown, Cloud } from "@/shared/icons";

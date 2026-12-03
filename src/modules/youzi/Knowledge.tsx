@@ -1,23 +1,21 @@
-// 知识库 (v0.4.5 阶段 7; rules in Rust knowledge.rs): the manager (「知识库」 at the bottom of the conversation
-// list: libraries on the left — new, rename, delete, drag to reorder — and the chosen one's folders and saved
+// 知识库 (v0.4.5 阶段 7; rules in Rust knowledge.rs): the manager (柚子's 知识库 subpage since 2.0 P1: libraries on the left — new, rename, delete, drag to reorder — and the chosen one's folders and saved
 // web pages on the right, with how their index stands and 「发给云端」), the composer's 知识库 button (kept per
 // conversation like 思考; its menu picks the libraries: the conversation's own, else its project's, else all)
 // and the project's choice (项目设置). A draft keeps its own switch and libraries until its first question.
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { Check, ChevronDown, ChevronRight, Ellipsis, Folder, Globe, LibraryBig, Plus, X } from "@/shared/icons";
+import { Check, ChevronDown, ChevronRight, Ellipsis, Folder, Globe, LibraryBig, Plus } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { InlineName } from "@/shared/InlineName";
 import { Modal } from "@/shared/Modal";
 import { useSortable } from "@/shared/sortable";
-import { Button, IconButton, RefreshButton, Switch, TextInput } from "@/shared/ui";
+import { Button, IconButton, PageHeader, RefreshButton, Switch, TextInput } from "@/shared/ui";
 import { LIBRARY_KEY, sessionOf, youziApi, useLibrary, type KbDraft, type KbLibrary, type KbPlan, type KbSource } from "./api";
 import { toolClass, usePopover } from "./Composer";
 import { WebDialog } from "./Files";
-import { showDialog } from "@/shared/dialog";
 
 const KB_KEY = ["youzi", "kb"];
 
@@ -165,18 +163,15 @@ export function ProjectLibraries(props: { value: number[]; onChange: (ids: numbe
 
 // ---------- the manager ----------
 
-export function KnowledgeDialog(props: { onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
+/** 知识库 (柚子's subpage, 2.0 P1): the libraries on the left, the chosen one's folders and web pages on the right. */
+export function KnowledgePage() {
   const qc = useQueryClient();
   const toast = useToast();
   const data = useKnowledgeBase(true).data;
   const libraries = data?.libraries ?? [];
   const [chosen, setChosen] = useState<number | null>(null);
   const [naming, setNaming] = useState<{ id: number | null; name: string } | null>(null);
-  useEffect(() => {
-    showDialog(ref.current);
-    void youziApi.kbScan().catch(() => {});
-  }, []);
+  useEffect(() => void youziApi.kbScan().catch(() => {}), []);
   const shown = libraries.find((l) => l.id === chosen) ?? libraries[0];
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: KB_KEY });
@@ -184,25 +179,11 @@ export function KnowledgeDialog(props: { onClose: () => void }) {
   };
   const sort = useSortable((ids) => void youziApi.kbLibrariesReorder(ids).then(refresh, (e) => toast(errorText(e), "error")));
   return (
-    <dialog
-      ref={ref}
-      aria-label="知识库"
-      onCancel={(e) => {
-        e.preventDefault();
-        props.onClose();
-      }}
-      className="m-auto flex h-[72vh] max-h-[660px] w-[820px] max-w-[92vw] flex-col rounded-card border bg-popover p-0 text-foreground shadow-xl backdrop:bg-black/30"
-    >
-      <div className="flex items-center gap-4 border-b px-5 py-3">
-        <p className="text-base font-bold">知识库</p>
-        <div className="flex-1" />
-        <RefreshButton label="重新读文件夹" onRefresh={async () => { await youziApi.kbScan(); await qc.invalidateQueries({ queryKey: KB_KEY }); }} />
-        <IconButton label="关闭" onClick={props.onClose}>
-          <X size={16} />
-        </IconButton>
-      </div>
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <nav aria-label="库" className="-m-1 flex w-52 shrink-0 flex-col overflow-y-auto border-r p-1 px-3 py-3">
+    <div className="flex h-full min-h-0 flex-col">
+      <PageHeader title="知识库" right={<RefreshButton label="重新读文件夹" onRefresh={async () => { await youziApi.kbScan(); await qc.invalidateQueries({ queryKey: KB_KEY }); }} />} />
+      <div className="flex min-h-0 flex-1 px-8 pb-8">
+      <div className="flex min-h-0 flex-1 rounded-card border bg-card">
+        <nav aria-label="库" className="flex w-52 shrink-0 flex-col overflow-y-auto border-r px-3 py-3">
           <div className="flex items-center justify-end px-2 pb-1">
             <IconButton label="新建库" onClick={() => setNaming({ id: null, name: "" })}>
               <Plus size={13} />
@@ -230,10 +211,11 @@ export function KnowledgeDialog(props: { onClose: () => void }) {
             </Button>
           )}
         </nav>
-        <div className="-m-1 min-w-0 flex-1 overflow-y-auto p-1 px-6 py-5">
+        <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
           {data?.error && <p className="mb-3 rounded-control bg-destructive/10 px-3 py-2 text-sm text-destructive">索引失败：{data.error}</p>}
           {shown ? <LibraryPane library={shown} onChanged={refresh} /> : data && <p className="py-10 text-center text-sm text-muted-foreground">还没有知识库</p>}
         </div>
+      </div>
       </div>
       {naming && (
         <NameDialog
@@ -246,7 +228,7 @@ export function KnowledgeDialog(props: { onClose: () => void }) {
           onClose={() => setNaming(null)}
         />
       )}
-    </dialog>
+    </div>
   );
 }
 

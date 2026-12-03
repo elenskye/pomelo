@@ -1,5 +1,5 @@
-// 设置 → API 接口: the six interfaces' keys (keychain only: shown as 已保存, never read back; rules in Rust cloud.rs).
-// Nothing else: models and how they're called are 设置 → 模型预设.
+// 设置 → API: the six interfaces' keys (keychain only: shown as 已保存, never read back; rules in Rust cloud.rs).
+// Nothing else: models and how they're called are 柚子 → 手册 → 预设.
 import { useState, type FormEvent } from "react";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button, TextInput } from "@/shared/ui";
@@ -63,7 +63,7 @@ export function ApiSection() {
   const status = useYouziStatus().data;
   if (!status) return null;
   return (
-    <Section title="API 接口" help={KEY_HELP}>
+    <Section title="API" help={KEY_HELP}>
       {status.mode === "mock" && (
         <Row label="开发版" help="假 Key，回答是模拟的">
           <span className="text-muted-foreground">模拟</span>

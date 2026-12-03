@@ -7,7 +7,7 @@ import type { JanitorCard } from "./assistants/janitorApi";
 type Mode = "real" | "mock";
 type Readiness = "idle" | "loading" | "ready";
 export type Dot = "off" | "loading" | "ready" | "error";
-/** API 接口 (Rust cloud.rs `Service`; `google` is Gemini). */
+/** 设置 → API (Rust cloud.rs `Service`; `google` is Gemini). */
 export type Service = "anthropic" | "openAI" | "google" | "meta" | "aliyun" | "deepSeek";
 
 type LocalModel = { key: string; name: string; title: string; note: string | null; quant: string; alias: string; context: number; thinking: boolean; listed: boolean };
@@ -185,7 +185,7 @@ type CardPick = { position: number; option: number | null };
 export type Card = { runId: number; state: "pending" | "confirmed" | "cancelled"; items: CardItem[] };
 /** What a page tells the 小窗 (ids only; Rust fetches the content under its rules). */
 export type PageContextPayload = { module: string; page: string | null; filter: string | null; record: { kind: string; id: number } | null; selected: { kind: string; id: number }[] };
-/** 设置 → 柚子: which modules may go to cloud models. */
+/** 柚子 → 手册 → 隐私: which modules may go to cloud models. */
 export type CloudData = { module: string; label: string; allowed: boolean };
 type FileFormat = "PDF" | "Markdown" | "文本" | "Word" | "PowerPoint" | "Excel" | "CSV" | "图片" | "网页";
 /** pageCount: PDF pages / PowerPoint slides; rowCount: a table's rows; url: a saved web page's address. */
@@ -369,8 +369,42 @@ export const SERVICE_NAMES: Record<Service, string> = { anthropic: "Anthropic", 
 /** Priced in CNY (the China sites). */
 export const YUAN: Service[] = ["aliyun", "deepSeek"];
 
+/** 柚子手册 (2.0 P1, read only; Rust youzi/tools/ and prompts.rs): every tool, prompt and 子代理 as the program has them. */
+export type HandbookParam = { name: string; type: string; required: boolean; description: string };
+export type ToolEffect = "read" | "own" | "propose";
+export type HandbookTool = {
+  name: string;
+  label: string;
+  /** Its group's name, one of `Handbook.groups` (in their order). */
+  group: string;
+  effect: ToolEffect;
+  /** What it costs (a key, a spending rule); null = free. */
+  cost: string | null;
+  /** The switch it goes by (a module's 发给云端 / hidden); null = none. */
+  gate: string | null;
+  /** Who may get it: 对话, 定时任务, 复盘记录, DevJanitor… */
+  who: string[];
+  /** The skill (its name) it comes with. */
+  skill: string | null;
+  description: string;
+  params: HandbookParam[];
+};
+export type HandbookPrompt = { key: string; name: string; owner: string; text: string; editable: boolean; slots: string[] };
+export type HandbookAgent = {
+  /** A module id (translate…) or helper-write / helper-fill. */
+  id: string;
+  name: string;
+  /** Where each 模型预设 is used; profile: its name, null = 柚子现在选的. */
+  profiles: { label: string; profile: string | null }[];
+  prompts: string[];
+  tools: string[];
+};
+export type Handbook = { groups: string[]; owners: string[]; tools: HandbookTool[]; prompts: HandbookPrompt[]; agents: HandbookAgent[] };
+export const HANDBOOK_KEY = ["youzi", "handbook"];
+
 export const youziApi = {
   info: () => invoke<YouziInfo>("youzi_info"),
+  handbook: () => invoke<Handbook>("youzi_handbook"),
   status: () => invoke<YouziStatus>("youzi_status"),
   /** "local:<key>" (starts / switches if needed) or "cloud:<id>". */
   select: (choice: string) => invoke<void>("youzi_select", { choice }),
@@ -390,7 +424,7 @@ export const youziApi = {
   billSet: (limit: number | null, fx: number) => invoke<Bill>("youzi_bill_set", { limit, fx }),
   keySave: (service: Service, key: string) => invoke<void>("youzi_cloud_key_save", { service, key }),
   keyRemove: (service: Service) => invoke<void>("youzi_cloud_key_remove", { service }),
-  // ---- v0.4 phase 6: 插件库 (skills/) ----
+  // ---- v0.4 phase 6: 技能 (the old 插件库; skills/) ----
   skills: () => invoke<Skill[]>("youzi_skills"),
   skillSet: (key: string, enabled: boolean | null, auto: boolean | null) => invoke<Skill[]>("youzi_skill_set", { key, enabled, auto }),
   skillKeySave: (account: string, key: string) => invoke<Skill[]>("youzi_skill_key_save", { account, key }),
@@ -715,12 +749,12 @@ export function sessionOf(lib: Library | undefined, id: number | null) {
   return [...lib.pinned, ...lib.projects.flatMap((p) => p.sessions), ...lib.recent, ...lib.archived].find((s) => s.id === id);
 }
 
-/** A skill of the 插件库 (rules in Rust skills/). */
+/** A skill (手册 → 技能; the old 插件库) (rules in Rust skills/). */
 export type SkillKey = { account: string; label: string; required: boolean; saved: boolean };
 /** `contact`: what 书单 / 影单检索 send to Wikidata / Open Library (one setting for both). */
 /** One node of a skill's flow (Rust skills/mod.rs `Flow`): a step; a check with its branch (`join`: the step it goes on at, "" = it ends there; `no`: the label of the way on down); a loop back to `back`. */
 export type SkillFlowNode = { kind: "step"; text: string } | { kind: "check"; ask: string; yes: string; side: string[]; join: string; no: string } | { kind: "again"; text: string; back: string };
-/** A skill of the 插件库: `flow` drawn as a chart, `features` what it can do (Rust skills/mod.rs). `problem`: PDF 工具箱 has nothing to read with (`engine` missing, too old, stuck), in a few words. */
+/** A skill (手册 → 技能; the old 插件库): `flow` drawn as a chart, `features` what it can do (Rust skills/mod.rs). `problem`: PDF 工具箱 has nothing to read with (`engine` missing, too old, stuck), in a few words. */
 export type Skill = { key: string; name: string; command: string; flow: SkillFlowNode[]; features: string[]; enabled: boolean; auto: boolean; ready: boolean; keys: SkillKey[]; usesContact: boolean; contact: string | null; problem: string | null };
 export const SKILLS_KEY = ["youzi", "skills"];
 export const useSkills = () => useQuery({ queryKey: SKILLS_KEY, queryFn: youziApi.skills });

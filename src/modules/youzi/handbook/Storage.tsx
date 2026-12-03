@@ -1,4 +1,4 @@
-// 设置 → 柚子 → 空间: sizes, deleting stored copies / unknown files, cleaning old empty conversations
+// 柚子 → 手册 → 数据 → 空间: sizes, deleting stored copies / unknown files, cleaning old empty conversations
 // (rules in Rust youzi/storage.rs).
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -7,7 +7,7 @@ import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button } from "@/shared/ui";
 import { byteText, fileDetail, youziApi, type StoredFile } from "@/modules/youzi/api";
 import { FileBadge, Panel, openFile } from "@/modules/youzi/Files";
-import { Row } from "./layout";
+import { Row } from "@/settings/layout";
 
 const STORAGE_KEY = ["youzi", "storage"];
 

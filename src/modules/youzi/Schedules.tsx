@@ -1,20 +1,20 @@
-// 定时 (its own dialog beside 管理 and 插件库 at the bottom of the conversation list; rules in Rust schedule.rs): the list on the left (今日简报 first, then the tasks:
+// 定时 (柚子's subpage, 2.0 P1; rules in Rust schedule.rs): the list on the left (今日简报 first, then the tasks:
 // name, when, off / running), the chosen one on the right: 名称, 什么时候, 模型 (a 模型预设, which says how it thinks), 提示词 (a
-// workflow — 年度总结 — draws its flow instead, as the 插件库 does), saved with 保存 (one undoable step); 打开 switch, 立即运行, 删除,
+// workflow — 年度总结 — draws its flow instead, as the 手册's 技能 does), saved with 保存 (one undoable step); 打开 switch, 立即运行, 删除,
 // and 下次 / 上次 (opens the conversation it wrote last). 今日简报 (brief.rs) has 打开, 模型, its 提示词 (保存 / 恢复默认; a
 // setting, not undoable), 重写今天的.
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, X } from "@/shared/icons";
+import { Plus } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { formatDay, pad, toYmd, weekday } from "@/shared/dates";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
-import { Button, IconButton, Segmented, Switch, TextInput } from "@/shared/ui";
+import { Button, PageHeader, Segmented, Switch, TextInput } from "@/shared/ui";
 import { BRIEF_KEY, LIBRARY_KEY, SCHEDULES_KEY, youziApi, ruleText, useBrief, useSchedules, type Schedule, type ScheduleInput } from "./api";
 import { ProfilePicker } from "./ModelMenu";
 import { FlowChart } from "./Plugins";
 import { MdField } from "@/shared/editor/MdField";
-import { showDialog } from "@/shared/dialog";
+import { useYouziNav } from "./handbook/nav";
 
 type Confirm = ReturnType<typeof useConfirm>[0];
 
@@ -35,40 +35,20 @@ function localText(iso: string): string {
   return `${formatDay(toYmd(d))} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function SchedulesDialog(props: { onOpenSession: (id: number) => void; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
+/** 定时 (柚子's subpage): 今日简报 and the tasks on the left, the chosen one on the right. */
+export function SchedulesPage() {
   const [confirm, confirmDialog] = useConfirm();
-  useEffect(() => {
-    showDialog(ref.current);
-  }, []);
+  const go = useYouziNav();
   return (
-    <dialog
-      ref={ref}
-      aria-label="定时"
-      onCancel={(e) => {
-        e.preventDefault();
-        props.onClose();
-      }}
-      className="m-auto flex h-[78vh] max-h-[720px] w-[860px] max-w-[92vw] flex-col rounded-card border bg-popover p-0 text-foreground shadow-xl backdrop:bg-black/30"
-    >
-      <div className="flex items-center gap-4 border-b px-5 py-3">
-        <p className="text-base font-bold">定时</p>
-        <div className="flex-1" />
-        <IconButton label="关闭" onClick={props.onClose}>
-          <X size={16} />
-        </IconButton>
-      </div>
-      <div className="flex min-h-0 flex-1">
-        <SchedulesTab
-          confirm={confirm}
-          onOpenSession={(id) => {
-            props.onClose();
-            props.onOpenSession(id);
-          }}
-        />
+    <div className="flex h-full min-h-0 flex-col">
+      <PageHeader title="定时" />
+      <div className="flex min-h-0 flex-1 px-8 pb-8">
+        <div className="flex min-h-0 flex-1 rounded-card border bg-card">
+          <SchedulesTab confirm={confirm} onOpenSession={go.session} />
+        </div>
       </div>
       {confirmDialog}
-    </dialog>
+    </div>
   );
 }
 
@@ -80,7 +60,7 @@ function SchedulesTab(props: { confirm: Confirm; onOpenSession: (id: number) => 
   return (
     <>
       <div className="flex w-56 shrink-0 flex-col border-r">
-        <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1 px-3 py-3">
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
           <button
             type="button"
             onClick={() => setSelected("brief")}
@@ -231,7 +211,7 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
 
   return (
     <div className="flex h-full flex-col gap-4 p-5">
-      {/* a flow taller than the room scrolls with the fields, as in the 插件库 */}
+      {/* a flow taller than the room scrolls with the fields, as in the 手册's 技能 */}
       <div className="-m-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-1">
         <div className="flex items-end gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">

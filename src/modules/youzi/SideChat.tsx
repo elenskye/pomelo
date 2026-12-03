@@ -17,10 +17,10 @@ import { LIBRARY_KEY, MEMORIES_KEY, STATUS_KEY, WEB_SKILL, onLocal, parseRemembe
 import { Composer, toolClass, type ComposerHandle } from "./Composer";
 import { SkillChips, useAskedSkills } from "./Plugins";
 import { openFile } from "./Files";
-import { ManageDialog } from "./Manage";
 import { RememberDialog } from "./Memory";
 import { IssueNotice, ModelMenu } from "./ModelMenu";
-import { KnowledgeButton, KnowledgeDialog, useKnowledge } from "./Knowledge";
+import { KnowledgeButton, useKnowledge } from "./Knowledge";
+import { useYouziNav } from "./handbook/nav";
 import { Transcript, type TranscriptHandle } from "./Transcript";
 import { PrepNotices, activeIn, messagesKey, useLiveReply, usePrepare } from "./useChat";
 
@@ -37,8 +37,7 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
   const [sessionId, setSessionId] = useYouziUi<number | null>(LAST, null, isId);
   const transcript = useRef<TranscriptHandle>(null);
   const composer = useRef<ComposerHandle>(null);
-  const [manage, setManage] = useState(false);
-  const [kbOpen, setKbOpen] = useState(false);
+  const go = useYouziNav();
   const [capture, setCapture] = useState<{ entries: string[]; remainder: string; projectId: number | null } | null>(null);
   /** The pill × : this context (by its contents) stays out until the page says something else. */
   const [dropped, setDropped] = useState<string | null>(null);
@@ -212,7 +211,7 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
               draftKey={draftKey}
               busy={busy}
               templates={templates}
-              onManageTemplates={() => setManage(true)}
+              onManageTemplates={() => go.handbook("manage", "templates")}
               skills={ask.usable}
               onAskSkill={ask.toggle}
               tools={
@@ -227,7 +226,7 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
                       <Globe size={14} /> 联网
                     </button>
                   )}
-                  <KnowledgeButton kb={knowledge} plan={kbPlan.data?.knowledge ?? null} onManage={() => setKbOpen(true)} />
+                  <KnowledgeButton kb={knowledge} plan={kbPlan.data?.knowledge ?? null} onManage={go.kb} />
                 </>
               }
               chips={
@@ -257,8 +256,6 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
           </div>
         </>
       )}
-      {manage && <ManageDialog tab="templates" projects={lib?.projects ?? []} sessionIds={all.map((s) => s.id)} onOpenSession={open} onClose={() => setManage(false)} />}
-      {kbOpen && <KnowledgeDialog onClose={() => setKbOpen(false)} />}
       {capture && <RememberDialog entries={capture.entries} projects={lib?.projects ?? []} projectId={capture.projectId} onSave={saveRemember} onClose={() => setCapture(null)} />}
     </aside>
   );

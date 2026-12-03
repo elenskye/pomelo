@@ -932,7 +932,7 @@ const finModel = (model: unknown) => {
   const prof = pProfileOf(typeof model === "string" ? model : null);
   if (!prof) throw P_NO_PROFILE;
   if (!prof.model.startsWith("cloud:")) throw "Importer 要用云端模型（本地模型看不了图片），换一个预设";
-  if (!pDataCloud().find((x) => x.module === "finance/flow")?.allowed) throw "钱来钱往 · 收支设成了不发给云端（设置 → 柚子），用不了 Importer";
+  if (!pDataCloud().find((x) => x.module === "finance/flow")?.allowed) throw "钱来钱往 · 收支设成了不发给云端（柚子 → 手册 → 隐私），用不了 Importer";
   return pRoute(`profile:${prof.id}`).modelName;
 };
 /** A new 账单 goes on top of the list. */
@@ -2469,7 +2469,7 @@ const pky = {
   },
   /** 柚子现在选的 (profiles.rs): "profile:<id>". */
   selection: "profile:flash-max",
-  /** 设置 → 模型预设's models: the recommended ones (cloud.rs `defaults`). */
+  /** 手册 → 预设: the models: the recommended ones (cloud.rs `defaults`). */
   cloud: [
     { id: "deepseek-flash", name: "DeepSeek V4.1 Flash 1017", apiModel: "deepseek-flash", service: "deepSeek", contextWindow: 1048576, maxOutputTokens: 393216, thinking: "switch", efforts: ["low", "high", "max"], defaultEffort: null, price: { input: 1, output: 4, cacheRead: 0.02 } },
     { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", apiModel: "gpt-6.1-terra", service: "openAI", contextWindow: 1050000, maxOutputTokens: 128000, thinking: "switch", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: null, price: { input: 1, output: 5, cacheRead: 0.05 } },
@@ -2635,7 +2635,7 @@ const pProfileOf = (code?: string | null): PProfile | undefined => (code?.starts
 const pCloudOf = (x?: PProfile) => (x?.model.startsWith("cloud:") ? pky.cloud.find((m) => `cloud:${m.id}` === x.model) : undefined);
 /** The profile a choice names is a cloud one (none: 柚子现在选的). */
 const pOnCloud = (code?: string | null) => !!pProfileOf(code)?.model.startsWith("cloud:");
-const P_NO_PROFILE = "还没有模型预设，请在「设置 → 模型预设」里建一个。";
+const P_NO_PROFILE = "还没有模型预设，请在「柚子 → 手册 → 预设」里建一个。";
 seekerMock.profileIsCloud = (code) => pOnCloud(code);
 /** `Youzi::route_of`: where work for a choice goes; the shown name is the profile's, 思考 is the profile's. */
 const pRoute = (code?: string | null) => {
@@ -2643,8 +2643,8 @@ const pRoute = (code?: string | null) => {
   if (!prof) throw P_NO_PROFILE;
   if (prof.model.startsWith("cloud:")) {
     const m = pCloudOf(prof);
-    if (!m) throw "这个预设用的模型已经被删除了，请在「设置 → 模型预设」里改一下。";
-    if (!pky.keys.has(m.service)) throw `还没有保存 ${P_SERVICES.find(([c]) => c === m.service)?.[1] ?? m.service} 的 API Key（设置 → API 接口）。`;
+    if (!m) throw "这个预设用的模型已经被删除了，请在「柚子 → 手册 → 预设」里改一下。";
+    if (!pky.keys.has(m.service)) throw `还没有保存 ${P_SERVICES.find(([c]) => c === m.service)?.[1] ?? m.service} 的 API Key（设置 → API）。`;
     return { modelName: prof.name, ability: m.thinking, on: prof.thinking, model: `cloud:${m.id}`, profile: prof };
   }
   if (!pky.active || pky.readiness !== "ready" || pky.op) throw pky.op || pky.readiness === "loading" ? "模型还在加载，等它就绪再发送。" : "本地模型还没有运行。";
@@ -2670,7 +2670,7 @@ const pFitProfile = (input: PProfile): PProfile => {
 };
 type PBillEntry = { at: string; service: string; model: string; profile: string; prompt: number; completion: number; cached: number; currency: "USD" | "CNY"; cost: number | null; usd: number };
 const pBill = { fx: 6.7, limit: null as number | null, entries: [] as PBillEntry[] };
-const P_OVER = "本月云端花费已经到了月度限额，这次没有发送。可以在「设置 → 模型预设」调高限额，或者等到下个月。";
+const P_OVER = "本月云端花费已经到了月度限额，这次没有发送。可以在「柚子 → 手册 → 预设」调高限额，或者等到下个月。";
 /** Beijing's weekday 9–12 and 14–18 (DeepSeek's peak, bill.rs `peak`). */
 const pPeak = (ms: number) => {
   const local = ms + 8 * 3600000;
@@ -3871,6 +3871,87 @@ const P_SKILLS: PSkillDef[] = [
   { key: "qbank_general", name: "rater-qbank-general", tool: "pomelo_qbank_general", flow: [{"kind":"step","text":"柚子写出题目里的字或卡片编号"},{"kind":"check","ask":"改卡片里还没确认的题？","yes":"是","side":["Rater 的模型按你的话重写那道题的答案","换掉卡片里那一条"],"join":"你勾选、确认","no":"否"},{"kind":"check","ask":"说了题库里哪道题？","yes":"是","side":["按字找那道题（没找到或有几道 → 问你）","Rater 的模型重写它的答案"],"join":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）","no":"否"},{"kind":"step","text":"读基本信息、已确认事实、经历一览和已有的通用题"},{"kind":"step","text":"Rater 的模型照「通用题」工作流出题（一次调用）"},{"kind":"step","text":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）"},{"kind":"check","ask":"回答用不了？","yes":"是","side":["告诉柚子没出成"],"join":"","no":"否"},{"kind":"step","text":"放进确认卡片"},{"kind":"step","text":"你勾选、确认"},{"kind":"step","text":"写进题库（一步撤销）"}], features: ["自我介绍、为什么投、优缺点、行为题、职业规划、反问","配口述稿答案","照 Rater 规则里「通用题」的工作流，一步撤销","用 Rater 选的模型写；云端模型要 Seeker 允许发给云端"], keys: [], auto: true },
   { key: "qbank_job", name: "rater-qbank-job", tool: "pomelo_qbank_job", flow: [{"kind":"step","text":"柚子写出岗位、题目里的字或卡片编号"},{"kind":"check","ask":"改卡片里还没确认的题？","yes":"是","side":["Rater 的模型按你的话重写那道题的答案","换掉卡片里那一条"],"join":"你勾选、确认","no":"否"},{"kind":"check","ask":"说了题库里哪道题？","yes":"是","side":["按字找那道题（没找到或有几道 → 问你）","Rater 的模型重写它的答案"],"join":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）","no":"否"},{"kind":"check","ask":"投石问路里对不上一个岗位？","yes":"是","side":["没说、没找到或有几个 → 问你"],"join":"","no":"对上了"},{"kind":"step","text":"读 JD、knowledge/ 里这家公司的资料、已有的简历题和通用题"},{"kind":"step","text":"Rater 的模型照「突击题」工作流出题，也改写已有的题（记着改自哪道）"},{"kind":"step","text":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）"},{"kind":"check","ask":"回答用不了？","yes":"是","side":["告诉柚子没出成"],"join":"","no":"否"},{"kind":"step","text":"放进确认卡片"},{"kind":"step","text":"你勾选、确认"},{"kind":"step","text":"写进题库（一步撤销）"}], features: ["按投石问路里一个岗位出突击题","把已有的简历题、通用题按这家公司改写，记着改自哪道，原题不动","照 Rater 规则里「突击题」的工作流，一步撤销","用 Rater 选的模型写；云端模型要 Seeker 允许发给云端"], keys: [], auto: true },
 ];
+/** 柚子手册 (2.0 P1, Rust youzi/tools/ and prompts.rs): a sample of the lists, enough for every chapter. */
+const P_HB_GROUPS = ["查数据", "记和改", "搜索和回想", "联网", "文件和工具箱", "知识库", "问我", "各助手自己的"];
+const pHbParam = (name: string, type: string, required: boolean, description: string) => ({ name, type, required, description });
+const pHbTool = (name: string, label: string, group: string, effect: "read" | "own" | "propose", o: { cost?: string; gate?: string; who?: string[]; skill?: string; description?: string; params?: ReturnType<typeof pHbParam>[] } = {}) => ({
+  name,
+  label,
+  group,
+  effect,
+  cost: o.cost ?? null,
+  gate: o.gate ?? null,
+  who: o.who ?? ["对话", "定时任务", "复盘记录"],
+  skill: o.skill ?? null,
+  description: o.description ?? `${label}（模拟的说明）。`,
+  params: o.params ?? [],
+});
+const P_HB_VIEW = pHbParam("view", "string", true, "查哪一种：agenda / goals / done …");
+function pHandbook() {
+  const modules: [string, string, string][] = [["pomelo_todo", "一步一步", "一步一步"], ["pomelo_books", "摸鱼读读", "摸鱼读读"], ["pomelo_films", "好奇看看", "好奇看看"], ["pomelo_finance", "钱来钱往", "钱来钱往 · 收支"], ["pomelo_jobs", "投石问路", "投石问路"], ["pomelo_notes", "念念不忘", "念念不忘"], ["pomelo_days", "来日方长", "来日方长"]];
+  const chatOnly = ["对话", "复盘记录"];
+  const tools = [
+    ...modules.map(([n, l, g]) => pHbTool(n, l, "查数据", "read", { gate: g, description: `${l}：按 view 查（只读）。`, params: [P_HB_VIEW, pHbParam("from", "string", false, "开始日期 YYYY-MM-DD"), pHbParam("to", "string", false, "结束日期")] })),
+    pHbTool("pomelo_janitor_info", "DevJanitor 的扫描结果", "查数据", "read", { gate: "DevJanitor", params: [pHbParam("view", "string", true, "overview 磁盘和能清多少；envs 开发环境")] }),
+    pHbTool("pomelo_seeker", "Seeker 资料", "查数据", "read", { gate: "Seeker", skill: "seeker-toolkit" }),
+    pHbTool("pomelo_add_entry", "记一笔收支", "记和改", "propose", { gate: "钱来钱往 · 收支", who: chatOnly, params: [pHbParam("amount", "number", true, "元"), pHbParam("kind", "string", false, "分类"), pHbParam("replace", "string", false, "换掉卡片里的哪一条（编号）")] }),
+    pHbTool("pomelo_add_task", "新任务", "记和改", "propose", { gate: "一步一步", who: chatOnly, params: [pHbParam("title", "string", true, "去掉时间词"), pHbParam("due_date", "string", false, "截止或要做的那天")] }),
+    pHbTool("pomelo_add_note", "记一条笔记", "记和改", "propose", { gate: "念念不忘", who: chatOnly }),
+    pHbTool("pomelo_qbank_job", "突击题", "记和改", "propose", { gate: "Rater", who: chatOnly, skill: "rater-qbank-job" }),
+    pHbTool("pomelo_search", "搜索", "搜索和回想", "read", { params: [pHbParam("query", "string", true, "要找的事"), pHbParam("modules", "array", false, "只在这些模块里找")] }),
+    pHbTool("pomelo_read", "读一条结果", "搜索和回想", "read", { params: [pHbParam("n", "integer", true, "结果的编号")] }),
+    pHbTool("pomelo_web_search", "联网搜索", "联网", "read", { cost: "Tavily API Key", who: ["对话", "定时任务", "复盘记录", "DevJanitor"], skill: "general-web-search", params: [pHbParam("query", "string", true, "搜索词")] }),
+    pHbTool("pomelo_find_book", "书单检索", "联网", "read", { skill: "general-book-lookup" }),
+    pHbTool("pomelo_find_film", "影单检索", "联网", "read", { skill: "general-film-lookup" }),
+    pHbTool("pomelo_file", "读文件", "文件和工具箱", "read", { skill: "general-file-reader" }),
+    pHbTool("pomelo_table", "查表", "文件和工具箱", "read"),
+    pHbTool("pdf_read", "PDF 按页读", "文件和工具箱", "read", { skill: "general-pdf-toolkit" }),
+    pHbTool("pdf_mathpix", "Mathpix 识别", "文件和工具箱", "read", { cost: "Mathpix：超过 $0.5 先问", skill: "general-pdf-toolkit" }),
+    pHbTool("pomelo_word", "Word 工具箱", "文件和工具箱", "propose", { skill: "general-word-toolkit" }),
+    pHbTool("pomelo_excel", "Excel 工具箱", "文件和工具箱", "propose", { skill: "general-excel-toolkit" }),
+    pHbTool("pomelo_kb", "查知识库", "知识库", "read", { skill: "general-knowledge-base" }),
+    pHbTool("pomelo_ask", "问我", "问我", "read", { who: ["对话", "DevJanitor"] }),
+    pHbTool("pomelo_record", "填复盘表", "各助手自己的", "own", { who: ["复盘记录"] }),
+    pHbTool("pomelo_janitor_look", "看磁盘", "各助手自己的", "read", { who: ["DevJanitor"] }),
+    pHbTool("pomelo_janitor_run", "跑只读命令", "各助手自己的", "read", { who: ["DevJanitor"] }),
+    pHbTool("pomelo_janitor_trash", "移到废纸篓", "各助手自己的", "propose", { who: ["DevJanitor"] }),
+    pHbTool("pomelo_janitor_command", "跑命令", "各助手自己的", "propose", { who: ["DevJanitor"] }),
+    pHbTool("pomelo_janitor_rule", "加进一键清理", "各助手自己的", "propose", { who: ["DevJanitor"] }),
+  ];
+  const owners = ["柚子", "定时任务", "面板帮手", "Translator", "Pub2MD", "Seeker", "Rater", "Importer", "DevJanitor", "Atlas"];
+  const prompt = (key: string, name: string, owner: string, text: string, slots: string[] = []) => ({ key, name, owner, text, editable: false, slots });
+  const prompts = [
+    prompt("chat.data", "查数据", "柚子", "【查数据】今天是 {今天}。用户问到自己的数据时，用下面的工具查……\n- 合计、平均由程序算，你只解释。", ["{今天}"]),
+    prompt("chat.write", "记数据", "柚子", "【记数据】要记、要改的只提议，用户确认后才写……"),
+    prompt("chat.skills", "技能", "柚子", "【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。"),
+    prompt("chat.summary", "总结较早的对话", "柚子", "把下面这段对话总结成……"),
+    prompt("chat.reading", "分段阅读", "柚子", "这是一份长文件的第 {第几段} 段……", ["{第几段}"]),
+    prompt("schedule.note", "定时任务的说明", "定时任务", "这是定时任务「{名称}」，{什么时候}运行……", ["{名称}", "{什么时候}"]),
+    prompt("brief", "今日简报", "定时任务", "给用户写一段今天的简报……"),
+    prompt("yearly", "年度总结", "定时任务", "读这一年每个月的记录，写一份年度总结……"),
+    ...["润色", "续写", "一句话填好", "一句话改好", "贴 JD", "拆子任务", "补全书影", "打包清单", "英文标题和摘要"].map((n, i) => prompt(`assist.${i}`, n, "面板帮手", `（模拟的「${n}」提示词）`)),
+    prompt("translate", "翻译", "Translator", "把下面的文字翻译成{目标语言}……", ["{目标语言}"]),
+    prompt("pub2md.terms", "查术语", "Pub2MD", "（模拟的 Pub2MD 提示词）"),
+    prompt("seeker.summary", "改写 Summary", "Seeker", "（模拟的 Seeker 提示词）"),
+    prompt("rater.polish", "润色答案", "Rater", "（模拟的 Rater 提示词）"),
+    prompt("importer", "导入账单", "Importer", "（模拟的 Importer 提示词）"),
+    prompt("janitor.skill", "SKILL", "DevJanitor", "# DevJanitor\n\n你是这台 Mac 的电脑管家……"),
+    prompt("atlas", "年度小报", "Atlas", "（模拟的 Atlas 提示词）"),
+  ];
+  const agent = (id: string, name: string, profiles: { label: string; profile: string | null }[], ps: string[], ts: string[] = []) => ({ id, name, profiles, prompts: ps, tools: ts });
+  const agents = [
+    agent("translate", "Translator", [{ label: "翻译", profile: "Flash Max" }], ["translate"]),
+    agent("pub2md", "Pub2MD", [{ label: "识别", profile: null }, { label: "查术语", profile: "Flash 快答" }, { label: "备用", profile: "Sonnet 写作" }], ["pub2md.terms"], ["pomelo_web_search"]),
+    agent("seeker", "Seeker", [{ label: "改写 Summary", profile: "Sonnet 写作" }, { label: "贴 JD", profile: null }], ["seeker.summary"]),
+    agent("rater", "Rater", [{ label: "润色答案", profile: "Sonnet 写作" }, { label: "出题", profile: null }], ["rater.polish"], ["pomelo_record"]),
+    agent("importer", "Importer", [{ label: "导入", profile: "Flash Max" }], ["importer"]),
+    agent("janitor", "DevJanitor", [{ label: "Agent", profile: null }], ["janitor.skill"], ["pomelo_janitor_look", "pomelo_janitor_run", "pomelo_janitor_trash", "pomelo_janitor_command", "pomelo_janitor_rule", "pomelo_web_search", "pomelo_ask"]),
+    agent("atlas", "Atlas", [{ label: "年度总结", profile: "Sonnet 写作" }], ["yearly", "atlas"]),
+    agent("helper-write", "写", [], ["assist.0", "assist.1", "assist.8"]),
+    agent("helper-fill", "填", [], ["assist.2", "assist.3", "assist.4", "assist.5", "assist.6", "assist.7"]),
+  ];
+  return { groups: P_HB_GROUPS, owners, tools, prompts, agents };
+}
 const pSwitch = (key: string) => pky.skills.get(key) ?? { enabled: true, auto: P_SKILLS.find((s) => s.key === key)?.auto ?? false };
 /** Mock mode: ready without keys (as in Rust). */
 const pSkillsOut = () =>
@@ -4819,6 +4900,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     if (s) s.unseen = false;
     return null;
   },
+  youzi_handbook: () => pHandbook(),
   youzi_info: () => ({ mode: "mock", dbPath: "/mock/Pomelo OS Dev/youzi.db", filesDir: "/mock/Pomelo OS Dev/youzi-files", schemaVersion: 6, error: null }),
   youzi_storage: () => {
     const files = pky.artifacts
@@ -5013,7 +5095,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const page = pPage(a.page as PPage | null);
     if (page) pky.pages.set(user.id, page);
     const asked = (a.skills as string[] | undefined) ?? [];
-    for (const k of asked) if (!pSwitch(k).enabled) throw `「${P_SKILLS.find((x) => x.key === k)?.name ?? k}」在插件库里关着`;
+    for (const k of asked) if (!pSwitch(k).enabled) throw `「${P_SKILLS.find((x) => x.key === k)?.name ?? k}」在柚子手册的技能里关着`;
     if (asked.length) pky.asked.set(user.id, asked);
     const used: PUsed = {
       attachments,
