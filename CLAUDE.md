@@ -74,7 +74,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 
 ## 柚子（AI）
 
-- **名字**：AI 叫柚子（顶栏的柚子），代码、文件名、偏好键里叫 youzi；钥匙串的服务名「Pomelo OS Agent」不能改（改了存过的 Key 全读不到）；Old Timer 里聊天的是另一个人设，叫小拾。
+- **名字**：AI 叫柚子（顶栏的柚子），代码、文件名、偏好键里叫 youzi；钥匙串的服务名「Pomelo OS Agent」不能改（改了存过的 Key 全读不到）。
 - 数据只在 `youzi.db`（自己的升级脚本和版本号），不为柚子给 `pomelo.db` 加 migration。
 - **锁不能套着用**：`with_db` / `youzi.with_db` 的闭包里不能再调用会自己上同一把锁的函数（比如 `youzi.selection()`），会卡死整个 App。页面反复调用、可能慢的命令写成 `async`（不写的在主线程上跑，会挡住键盘和触控板的事件）。
 - **运行方式**由 `youzi::mode` 决定：只有正式数据目录的打包版（或 `POMELO_REAL_MODELS=1`）是真实的；开发版、测试、设了 `POMELO_DATA_DIR` 的打包版都是模拟（模拟模型、假的流式服务、Key 在内存，不调 `llmctl.sh`、不连 8080 / 8081 / 8082 和云端、不碰钥匙串）。
