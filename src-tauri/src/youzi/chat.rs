@@ -631,7 +631,8 @@ pub struct Shared {
     run_id: i64,
     reply_id: i64,
     buf: Mutex<Buf>,
-    done: AtomicBool,
+    /// Saved and over (finished, failed, 停止): also what ends an engine call still running (skills/enginekit.rs).
+    done: Arc<AtomicBool>,
     channel: Channel<StreamEvent>,
     /// Reading in segments now (also in the status: a page that lost the stream still shows it).
     reading: Mutex<Option<Reading>>,
@@ -1058,16 +1059,7 @@ pub(crate) async fn lookup_plan(app: &AppHandle, access: data::Access, today: St
         tools.retain(|t| !t["function"]["name"].as_str().is_some_and(act::is_act));
     }
     tools.extend(skills::tools(&offered));
-    // engine tools that cost money: only in the real app (mock mode has no simulated service through the engine),
-    // Mathpix with its keys, Tavily's with 联网搜索's
-    let keys = &st.youzi.keys;
-    let real = st.youzi.mode == super::Mode::Real;
-    let mathpix = real && keys.has(skills::enginekit::ID_ACCOUNT) && keys.has(skills::enginekit::KEY_ACCOUNT);
-    let tavily = real && keys.has(skills::web::ACCOUNT);
-    tools.retain(|t| {
-        let Some(n) = t["function"]["name"].as_str() else { return true };
-        !skills::enginekit::metered(n) || if skills::enginekit::MATHPIX.contains(&n) { mathpix } else { tavily }
-    });
+    keep_payable(&st.youzi, &mut tools);
     if tools.is_empty() {
         return None;
     }
@@ -1076,6 +1068,19 @@ pub(crate) async fn lookup_plan(app: &AppHandle, access: data::Access, today: St
     let skilled = skills::instructions(&offered, asked);
     let cost = counter.count(&serde_json::to_string(&tools).unwrap_or_default()).await + TOOLS_OVERHEAD;
     Some(Lookup { access, today, writing, skilled, verify: skills::verifies(&offered), forced, tools, cost, reads_files, own: false })
+}
+
+/// The engine tools that cost money stay only in the real app (mock mode has no simulated service through the engine):
+/// Mathpix with its keys, Tavily's with 联网搜索's.
+fn keep_payable(youzi: &super::Youzi, tools: &mut Vec<serde_json::Value>) {
+    let keys = &youzi.keys;
+    let real = youzi.mode == super::Mode::Real;
+    let mathpix = real && keys.has(skills::enginekit::ID_ACCOUNT) && keys.has(skills::enginekit::KEY_ACCOUNT);
+    let tavily = real && keys.has(skills::web::ACCOUNT);
+    tools.retain(|t| {
+        let Some(n) = t["function"]["name"].as_str() else { return true };
+        !skills::enginekit::metered(n) || if skills::enginekit::MATHPIX.contains(&n) { mathpix } else { tavily }
+    });
 }
 
 /// DevJanitor's conversation: its tools (look, the three proposals), 联网搜索 on its own judgment (on and
@@ -1087,6 +1092,7 @@ async fn janitor_plan(app: &AppHandle, access: data::Access, today: String, coun
     web.retain(|s| s.key == skills::WEB);
     let mut tools = janitor::tools();
     tools.extend(skills::tools(&web));
+    keep_payable(&st.youzi, &mut tools);
     if asks {
         tools.push(ask::tool());
     }
@@ -1295,8 +1301,8 @@ impl AppHost<'_> {
             tavily: if enginekit::metered(&name) && !enginekit::MATHPIX.contains(&name.as_str()) { read(skills::web::ACCOUNT) } else { None },
         };
         let run = |yes: bool| {
-            let (a, n, k, keys) = (allowed.clone(), name.clone(), args.clone(), keys.clone());
-            tauri::async_runtime::spawn_blocking(move || enginekit::call(&n, &k, &a, &keys, mode, yes))
+            let (a, n, k, keys, done) = (allowed.clone(), name.clone(), args.clone(), keys.clone(), self.shared.done.clone());
+            tauri::async_runtime::spawn_blocking(move || enginekit::call(&n, &k, &a, &keys, mode, yes, &done))
         };
         let mut result = run(false).await;
         // the engine's spend rule: asked when it says so (a card that waits for me), then again with yes
@@ -1349,8 +1355,9 @@ impl AppHost<'_> {
             Err(e) => return failed(format!("《{}》", m.name), e),
         };
         let ext = skills::files::ext_of(&m.name);
-        if ext == "pdf" {
-            return failed(format!("《{}》", m.name), skills::files::PDF_HINT.into());
+        // PDFs are the PDF 工具箱's while it can read them (else their images are read here like the other files')
+        if let Some(hint) = skills::files::pdf_hint().filter(|_| ext == "pdf") {
+            return failed(format!("《{}》", m.name), hint);
         }
         if !super::office::holds_images(&ext) {
             return failed(format!("《{}》", m.name), "这种文件里的图片看不了（能看 .docx、.pptx、.pdf 的）".into());
@@ -1956,7 +1963,7 @@ fn session_of_message(app: &AppHandle, message_id: i64) -> Result<i64, String> {
 /// Streams the begun reply over `on_event` (reasoning / content deltas, then one `done`).
 pub(crate) fn start(app: &AppHandle, b: Begun, route: Route, on_event: Channel<StreamEvent>) -> Sent {
     let st = app.state::<AppState>();
-    let shared = Arc::new(Shared { run_id: b.run_id, reply_id: b.reply_id, buf: Mutex::default(), done: AtomicBool::new(false), channel: on_event, reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default() });
+    let shared = Arc::new(Shared { run_id: b.run_id, reply_id: b.reply_id, buf: Mutex::default(), done: Arc::default(), channel: on_event, reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default() });
     st.youzi.runs.occupy(b.run_id, b.session_id, &route.model, Job::Reply(shared.clone()));
     let task = tauri::async_runtime::spawn(generate(app.clone(), shared, route, b.request));
     st.youzi.runs.attach(b.run_id, task);
@@ -2088,7 +2095,7 @@ pub(crate) mod tests {
     #[test]
     fn a_slot_per_conversation() {
         let runs = Runs::default();
-        let job = |run_id| Job::Reply(Arc::new(Shared { run_id, reply_id: run_id, buf: Mutex::default(), done: AtomicBool::new(false), channel: Channel::new(|_| Ok(())), reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default() }));
+        let job = |run_id| Job::Reply(Arc::new(Shared { run_id, reply_id: run_id, buf: Mutex::default(), done: Arc::default(), channel: Channel::new(|_| Ok(())), reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default() }));
         runs.occupy(1, 10, "cloud:claude", job(1));
         runs.occupy(2, 20, "local:qwen", job(2));
         assert!(runs.busy_in(10) && runs.busy_in(20) && !runs.busy_in(30));
@@ -2426,8 +2433,8 @@ pub(crate) mod tests {
                 let lines: Vec<String> = std::fs::read_to_string(f).expect("the Mathpix key file").lines().map(|l| l.trim().rsplit('=').next().unwrap_or("").trim().to_string()).filter(|l| !l.is_empty()).collect();
                 (zeroize::Zeroizing::new(lines[0].clone()), zeroize::Zeroizing::new(lines[1].clone()))
             });
-            let mode = if mathpix.is_some() { crate::youzi::Mode::Real } else { crate::youzi::Mode::Mock };
-            match enginekit::call_with(&cat, name, &args, &allowed, &enginekit::Keys { mathpix, tavily: None }, mode, false) {
+            let who = if mathpix.is_some() { (enginekit::TEST_APP.to_string(), None) } else { enginekit::app_and_ledger(crate::youzi::Mode::Mock) };
+            match enginekit::call_with(&cat, name, &args, &allowed, &enginekit::Keys { mathpix, tavily: None }, who, false, &|| false) {
                 Ok(engine_core::runtime::Called::Done(out)) => {
                     let (a, images) = enginekit::answer(name, file.as_ref(), &allowed, &out, &mut self.sources, cloud, room, self.images.len(), budget);
                     self.looked += images.len();
@@ -3721,7 +3728,7 @@ pub(crate) mod tests {
             content: String,
             reasoning: String,
         }
-        const SITE: &str = "/Users/me/Documents/GitHub/personal-website";
+        const SITE: &str = "/Users/me/Documents/Forge/personal-website";
         impl Host for JanitorHost {
             async fn stream(&mut self, messages: Vec<Msg>, opts: Options) -> (Result<(), String>, Round) {
                 let mut r = Round::default();

@@ -1,6 +1,7 @@
 //! 引擎工具 (1.3.0, Pith `decisions/0053`): 柚子's tools from the installed `engine` command (agent-engine, engine-core's
-//! runtime), not built into Pomelo: the first reply that offers them reads `engine tools` once, so a reinstalled
-//! `engine` brings new tools without changing Pomelo. Each engine's tools go with the 插件库 skill for that kind of file
+//! runtime), not built into Pomelo: the first reply that offers them (or the 插件库) reads `engine tools`, so a
+//! reinstalled `engine` brings new tools without changing Pomelo. A list that was read is kept until Pomelo quits (new
+//! tools show after a restart); one that wasn't is read again after `RETRY`. Each engine's tools go with the 插件库 skill for that kind of file
 //! (`skill_of`): pdf → PDF 工具箱 (general-pdf-toolkit, 1.2.0), word → Word 工具箱, txt → 文本工具箱, excel → Excel 工具箱,
 //! web → 联网搜索; a new engine → 读文件. They are offered when their skill is (its switches, its keys).
 //! - Only the tools that change no file (`effects.writes = none`); the paid ones (Mathpix, Tavily) only in the real app
@@ -14,8 +15,11 @@
 //!   boxes). Long text the engine put in a text attachment comes inline as far as the budget goes.
 //! - Paid calls: the engine's spend rule (engine-core `spend`) decides when to ask: the call comes back as a quote,
 //!   chat.rs asks with a 问我 card and calls again with yes (no sends nothing). Real uploads go into the engine's
-//!   ledger shared by every app, as 「Pomelo」.
-//! - `engine` not installed / too old / its list unreadable: no engine tools (`Catalog::problem`).
+//!   ledger shared by every app, as 「Pomelo」 (the tests' real Mathpix as 「Pomelo（测试）」).
+//! - A call stops with the reply (停止: `stopped`) and after `CALL_TIMEOUT`.
+//! - `engine` not installed / too old / its list unreadable: no engine tools (`Catalog::problem`, shown in the 插件库
+//!   on PDF 工具箱), and 读文件 / 查知识库 read PDFs from their stored text again (`pdf_hint`). Sentences for the model
+//!   name an engine tool only when the list has it.
 
 use crate::youzi::cite::Sources;
 use crate::youzi::data::{clip, Answer};
@@ -28,7 +32,9 @@ use engine_core::runtime::{Called, Context, Done, Engine, Manifest, Options};
 use engine_core::tool::{Cost, ToolSpec, Writes};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub const MATHPIX: [&str; 2] = ["pdf_mathpix_quote", "pdf_mathpix"];
 /// The account names of the Mathpix keys in the keychain (filled in on Pub2MD's page, used by both).
@@ -38,20 +44,34 @@ pub const KEY_ACCOUNT: &str = "mathpix-key";
 pub const MIN_VERSION: &str = "1.0.0";
 /// A page's text attachment inlined at most (characters).
 const INLINE_CHARS: usize = 6000;
+/// A list that couldn't be read is read again after this long.
+const RETRY: Duration = Duration::from_secs(10);
+/// One call runs at most this long (then it is stopped like 停止 does): a stuck `engine` can't hold the reply forever.
+const CALL_TIMEOUT: Duration = Duration::from_secs(600);
+/// The name the tests' real Mathpix goes into the shared ledger with (chat.rs `real_pdf_toolkit`).
+#[cfg(test)]
+pub const TEST_APP: &str = "Pomelo（测试）";
 
 /// The engine tools of this run of Pomelo.
 #[derive(Debug, Default)]
 pub struct Catalog {
     pub engine: Option<Engine>,
+    /// `engine`'s version.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub version: Option<String>,
     /// (engine, spec with Pomelo's overrides), in the list's order
     pub tools: Vec<(String, ToolSpec)>,
     /// Handed to the engine with each call (pdf_read's defaults).
     pub overrides: Overrides,
-    /// Why there are none.
+    /// Why there are none (a few words: the 插件库 shows it).
     pub problem: Option<String>,
 }
 
 impl Catalog {
+    fn unavailable(problem: impl Into<String>) -> Catalog {
+        Catalog { problem: Some(problem.into()), ..Catalog::default() }
+    }
+
     pub fn from_manifest(engine: Option<Engine>, manifest: &Manifest) -> Result<Catalog, String> {
         let raw: Vec<ToolSpec> = manifest.tools.iter().map(|t| t.spec.clone()).collect();
         let mut o = Overrides::new();
@@ -60,63 +80,143 @@ impl Catalog {
                 o.insert(t.spec.name.clone(), Override { disabled: true, ..Override::default() });
             }
         }
-        o.insert("pdf_read".into(), Override { defaults: json!({ "ocr": true }).as_object().cloned(), ..Override::default() });
+        // pdf_read's default, when the list has the tool (an override for a tool that isn't there spoils the whole list)
+        if manifest.get("pdf_read").is_some_and(|t| t.spec.effects.writes == Writes::None) {
+            o.insert("pdf_read".into(), Override { defaults: json!({ "ocr": true }).as_object().cloned(), ..Override::default() });
+        }
+        // the engine changed a tool so that Pomelo's override no longer fits it: only that override goes, the tools stay
+        if overrides::apply(&raw, &o).is_err() {
+            o.retain(|name, change| change.disabled || overrides::apply(&raw, &Overrides::from([(name.clone(), change.clone())])).is_ok());
+        }
         let specs = overrides::apply(&raw, &o).map_err(|e| format!("Pomelo 对引擎工具的覆盖和清单对不上：{e:?}"))?;
         let tools = specs.into_iter().filter_map(|s| Some((manifest.get(&s.name)?.engine.clone(), s))).collect();
-        Ok(Catalog { engine, tools, overrides: o, problem: None })
+        Ok(Catalog { engine, version: Some(manifest.version.clone()), tools, overrides: o, problem: None })
     }
 
     pub fn get(&self, name: &str) -> Option<&(String, ToolSpec)> {
         self.tools.iter().find(|(_, s)| s.name == name)
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.get(name).is_some()
     }
 }
 
 /// Finds `engine`, checks its version, reads its list.
 pub fn load() -> Catalog {
     let Some(engine) = Engine::find() else {
-        return Catalog { problem: Some("没装 engine（agent-engine 的 scripts/install.sh）".into()), ..Catalog::default() };
+        return Catalog::unavailable("没装 engine");
     };
     let read = || -> Result<Catalog, String> {
+        // (a stuck `engine` comes back as an error after 15 s: engine-core's runtime ends it)
         let (version, _) = engine.version()?;
         if !engine_core::runtime::at_least(&version, MIN_VERSION) {
-            return Err(format!("engine {version} 太旧，要 {MIN_VERSION} 以上"));
+            return Err(format!("engine {version} 太旧"));
         }
         Catalog::from_manifest(Some(engine.clone()), &engine.manifest(&Context::default())?)
     };
-    read().unwrap_or_else(|e| Catalog { problem: Some(e), ..Catalog::default() })
+    read().unwrap_or_else(Catalog::unavailable)
 }
 
-/// This run's engine tools (read the first time they're needed). Tests: engine-pdf's own list (built in), whatever is
-/// installed; the tests that really call the engine use `installed_for_tests`.
-pub fn catalog() -> &'static Catalog {
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    CATALOG.get_or_init(|| if cfg!(test) { built_in() } else { load() })
+/// The list as last read, and when.
+static CATALOG: Mutex<Option<(Arc<Catalog>, Instant)>> = Mutex::new(None);
+
+/// This run's engine tools: read the first time they're needed (slow, it starts `engine`: never on the main thread)
+/// and kept for the run; a list that couldn't be read (not installed, too old, stuck) is read again after `RETRY`, so
+/// an `engine` installed meanwhile is there for the next question. Tests: engine-pdf's own list (built in), whatever
+/// is installed; the tests that really call the engine use `installed_for_tests`.
+pub fn catalog() -> Arc<Catalog> {
+    static READING: Mutex<()> = Mutex::new(());
+    let usable = || CATALOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(c, at)| c.problem.is_none() || at.elapsed() < RETRY).map(|(c, _)| c.clone());
+    if let Some(c) = usable() {
+        return c;
+    }
+    // one reads at a time (the list's own lock stays free for `known`); who waited takes what that one read
+    let _one = READING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(c) = usable() {
+        return c;
+    }
+    #[cfg(test)]
+    let c = Arc::new(built_in());
+    #[cfg(not(test))]
+    let c = Arc::new(load());
+    *CATALOG.lock().unwrap_or_else(|e| e.into_inner()) = Some((c.clone(), Instant::now()));
+    c
 }
 
-fn built_in() -> Catalog {
-    let kit = engine_pdf::tools::toolkit_with_mathpix(engine_pdf::mathpix::Options::default());
-    let tools = kit.manifest().iter().map(|spec| engine_core::runtime::RemoteSpec { spec: spec.clone(), engine: "pdf".into() }).collect();
-    Catalog::from_manifest(None, &Manifest { version: engine_core::VERSION.into(), features: Default::default(), tools }).expect("engine-pdf's own list")
+/// The list as last read, without reading it (where nothing may wait for `engine`: commands on the main thread, a
+/// reply's calls after its tools were put together). None was read yet: an empty one.
+pub fn known() -> Arc<Catalog> {
+    if cfg!(test) {
+        return catalog();
+    }
+    CATALOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(c, _)| c.clone()).unwrap_or_default()
 }
 
 #[cfg(test)]
+fn built_in() -> Catalog {
+    let kit = engine_pdf::tools::toolkit_with_mathpix(engine_pdf::mathpix::Options::default());
+    let tools = kit.manifest().iter().map(|spec| engine_core::runtime::RemoteSpec { spec: spec.clone(), engine: "pdf".into() }).collect();
+    Catalog::from_manifest(None, &Manifest { version: engine_core::VERSION.into(), features: Default::default(), tools, skipped: vec![] }).expect("engine-pdf's own list")
+}
+
+/// `POMELO_SKIP_ENGINE_TESTS` is set: the tests that need the installed `engine` pass without running.
+#[cfg(test)]
+pub fn skip_engine_tests() -> bool {
+    std::env::var_os("POMELO_SKIP_ENGINE_TESTS").is_some()
+}
+
+/// The installed `engine`'s list, for the tests that really call it. They fail when it isn't installed or is older
+/// than the engine-core built in here (agent-engine's `scripts/install.sh` installs it); None (the test returns at
+/// once) only with `POMELO_SKIP_ENGINE_TESTS`.
+#[cfg(test)]
 pub fn installed_for_tests() -> Option<Catalog> {
-    let c = load();
-    if let Some(why) = &c.problem {
-        eprintln!("skipped: {why}");
+    if skip_engine_tests() {
+        eprintln!("skipped: POMELO_SKIP_ENGINE_TESTS");
         return None;
     }
+    const HOW: &str = "装：agent-engine 的 scripts/install.sh；不跑要它的测试：POMELO_SKIP_ENGINE_TESTS=1";
+    let c = load();
+    if let Some(why) = &c.problem {
+        panic!("这个测试要装好的 engine：{why}。{HOW}");
+    }
+    let version = c.version.clone().unwrap_or_default();
+    assert!(engine_core::runtime::at_least(&version, engine_core::VERSION), "装着的 engine 是 {version}，比编进来的 engine-core {} 旧。{HOW}", engine_core::VERSION);
     Some(c)
 }
 
 pub fn is_tool(name: &str) -> bool {
-    catalog().get(name).is_some()
+    known().has(name)
+}
+
+/// The PDF 工具箱's tools 读文件 and 查知识库 point at for a PDF, as far as this list has them. None: it can't read one
+/// (no pdf_read), so they read PDFs themselves, from the stored text.
+pub fn pdf_hint(cat: &Catalog) -> Option<String> {
+    if !cat.has("pdf_read") {
+        return None;
+    }
+    let tools: Vec<&str> = [("pdf_read", "pdf_read 按页读"), ("pdf_find", "pdf_find 按字找"), ("pdf_outline", "pdf_outline 看目录"), ("pdf_render", "pdf_render 看某一页")].into_iter().filter(|(n, _)| cat.has(n)).map(|(_, t)| t).collect();
+    Some(format!("PDF 用 PDF 工具箱读：{}（file 写同一个文件名或路径）", tools.join("、")))
+}
+
+/// Why the PDF 工具箱 has nothing to read with, in a few words (the 插件库 shows it). None: it has, or the list wasn't
+/// read yet.
+pub fn pdf_problem() -> Option<String> {
+    let c = CATALOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(c, _)| c.clone())?;
+    problem_of(&c)
+}
+
+fn problem_of(cat: &Catalog) -> Option<String> {
+    if cat.has("pdf_read") {
+        return None;
+    }
+    Some(cat.problem.as_deref().map_or_else(|| "engine 里没有 pdf_read".to_string(), |p| clip(p, 40)))
 }
 
 /// The 插件库 skill an engine's tools go with.
 pub fn skill_of(name: &str) -> &'static str {
     use super::{EXCEL, FILES, PDF, TEXT, WEB, WORD};
-    match catalog().get(name).map(|(e, _)| e.as_str()) {
+    match known().get(name).map(|(e, _)| e.as_str()) {
         Some("pdf") => PDF,
         Some("word") => WORD,
         Some("txt") => TEXT,
@@ -128,18 +228,18 @@ pub fn skill_of(name: &str) -> &'static str {
 
 /// A tool that costs money (Mathpix, Tavily).
 pub fn metered(name: &str) -> bool {
-    catalog().get(name).is_some_and(|(_, s)| matches!(s.cost, Cost::Metered { .. }))
+    known().get(name).is_some_and(|(_, s)| matches!(s.cost, Cost::Metered { .. }))
 }
 
-/// The definitions of the engine tools that go with these skills.
+/// The definitions of the engine tools that go with these skills. This is where a reply reads the list (`catalog`).
 pub fn definitions(skill_keys: &[&str]) -> Vec<Value> {
     let specs: Vec<ToolSpec> = catalog().tools.iter().filter(|(_, s)| skill_keys.contains(&skill_of(&s.name))).map(|(_, s)| s.clone()).collect();
     engine_core::overrides::to_openai(&specs)
 }
 
-/// The ledger and the name Pomelo calls the engine with: the real app into the shared ledger as 「Pomelo」; mock mode
-/// records nothing (its paid tools aren't offered anyway).
-pub fn app_and_ledger(mode: Mode) -> (String, Option<String>) {
+/// The ledger and the name Pomelo calls the engine with (`Who`): the real app into the shared ledger as 「Pomelo」;
+/// mock mode records nothing (its paid tools aren't offered anyway).
+pub fn app_and_ledger(mode: Mode) -> Who {
     match mode {
         Mode::Real => ("Pomelo".into(), None),
         Mode::Mock => ("Pomelo（开发版）".into(), Some("off".into())),
@@ -221,9 +321,11 @@ pub struct Keys {
 /// The model's arguments as this target may run them: a local model reads without images and can't render a page; a
 /// cloud model's images are capped at `room`. Err: what to tell the model instead.
 pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize) -> Result<Value, String> {
+    // (pdf_read named only when the list has it)
+    let read = if known().has("pdf_read") { "用 pdf_read 读" } else { "读" };
     match name {
-        "pdf_render" if !cloud => Err("现在用的是本地模型，看不了页图：用 pdf_read 读这一页的文字（告诉用户要看图得换云端模型）。".into()),
-        "pdf_render" if room == 0 => Err("这条回答已经看了够多的图片，不能再看了：用 pdf_read 读文字。".into()),
+        "pdf_render" if !cloud => Err(format!("现在用的是本地模型，看不了页图：{read}这一页的文字（告诉用户要看图得换云端模型）。")),
+        "pdf_render" if room == 0 => Err(format!("这条回答已经看了够多的图片，不能再看了：{read}文字。")),
         "pdf_read" => {
             if !cloud || room == 0 {
                 args["images"] = json!(false);
@@ -237,14 +339,19 @@ pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize) -> Result<V
     }
 }
 
+/// (the name in the ledger, the ledger: None = the one every app shares, "off" = none)
+pub type Who = (String, Option<String>);
+
 /// Runs one call through `engine` (slow: off the main thread). The model's file names become the real paths, the only
-/// files the engine may read. `yes`: the user said yes to what this call costs (after `Called::Quote`).
-pub fn call(name: &str, args: &Value, allowed: &[Allowed], keys: &Keys, mode: Mode, yes: bool) -> Result<Called, String> {
-    call_with(catalog(), name, args, allowed, keys, mode, yes)
+/// files the engine may read. `yes`: the user said yes to what this call costs (after `Called::Quote`). `stopped`:
+/// the reply's 停止 (chat.rs `Shared`), which ends the call too.
+pub fn call(name: &str, args: &Value, allowed: &[Allowed], keys: &Keys, mode: Mode, yes: bool, stopped: &AtomicBool) -> Result<Called, String> {
+    call_with(&known(), name, args, allowed, keys, app_and_ledger(mode), yes, &|| stopped.load(Ordering::SeqCst))
 }
 
-/// `call` with a given list (tests: the installed engine's).
-pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], keys: &Keys, mode: Mode, yes: bool) -> Result<Called, String> {
+/// `call` with a given list (tests: the installed engine's) and name in the ledger.
+#[allow(clippy::too_many_arguments)]
+pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], keys: &Keys, who: Who, yes: bool, stopped: &(dyn Fn() -> bool + Sync)) -> Result<Called, String> {
     let engine = cat.engine.as_ref().ok_or_else(|| cat.problem.clone().unwrap_or_else(|| "没有 engine".into()))?;
     let mut args = args.clone();
     let mut read: Vec<PathBuf> = vec![];
@@ -263,8 +370,8 @@ pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], k
             }
         }
     }
-    let (app, ledger) = app_and_ledger(mode);
-    let mut context = Context { app: Some(app), read: Some(read), ledger, overrides: cat.overrides.clone(), ..Context::default() };
+    let (app, ledger) = who;
+    let mut context = Context { app: Some(app), read, ledger, overrides: cat.overrides.clone(), ..Context::default() };
     if let Some((id, key)) = &keys.mathpix {
         context.keys.insert("mathpix_app_id".into(), id.clone());
         context.keys.insert("mathpix_app_key".into(), key.clone());
@@ -272,7 +379,11 @@ pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], k
     if let Some(t) = &keys.tavily {
         context.keys.insert("tavily".into(), t.clone());
     }
-    engine.call(name, &args, &context, &Options { yes, ..Options::default() })
+    match engine.call(name, &args, &context, &Options { yes, cancelled: Some(stopped), timeout: Some(CALL_TIMEOUT), ..Options::default() })? {
+        // ended by the time limit, not by 停止: say so
+        Called::Failed(e) if e.kind == "cancelled" && !stopped() => Ok(Called::Failed(ToolError::new("timeout", format!("跑了 {} 分钟还没完，停掉了", CALL_TIMEOUT.as_secs() / 60), "把范围缩小（少几页、短一点）再试", false))),
+        other => Ok(other),
+    }
 }
 
 /// The real paths in what the engine said, back to the names the model knows.
@@ -288,7 +399,10 @@ fn back_to_names(text: &str, allowed: &[Allowed]) -> String {
 pub fn failed(name: &str, e: &ToolError) -> Answer {
     let spent = e.usage.as_ref().filter(|u| u.usd > 0.0).map(|u| format!("（已花 ${:.3}）", u.usd)).unwrap_or_default();
     let what = if name.starts_with("pdf_") { "PDF" } else { "引擎" };
-    Answer { module: None, label: format!("{what} · {name} · 没成{spent}"), state: "failed", text: format!("没成：{}{spent}\n下一步：{}", e.message, e.hint), records: vec![] }
+    // a call that had to be ended after 停止 says nothing itself
+    let why = if e.message.is_empty() && e.kind == "cancelled" { "停了，没跑完" } else { e.message.as_str() };
+    let next = if e.hint.is_empty() { String::new() } else { format!("\n下一步：{}", e.hint) };
+    Answer { module: None, label: format!("{what} · {name} · 没成{spent}"), state: "failed", text: format!("没成：{why}{spent}{next}"), records: vec![] }
 }
 
 fn base64(bytes: &[u8]) -> String {
@@ -312,7 +426,7 @@ pub fn answer(name: &str, file: Option<&Allowed>, allowed: &[Allowed], out: &Don
         Some(sources.pdf(f.artifact, f.kb.as_ref(), &title, &f.detail(), page, label, rects, content))
     };
     let mut numbers: Vec<String> = vec![];
-    let mut label = match catalog().get(name).map(|(e, _)| e.as_str()) {
+    let mut label = match known().get(name).map(|(e, _)| e.as_str()) {
         Some("pdf") => format!("PDF · {name}"),
         _ => format!("{} · {name}", file.map(Allowed::name).unwrap_or("引擎")),
     };
@@ -470,7 +584,54 @@ mod tests {
         assert!(metered("pdf_mathpix") && !metered("pdf_mathpix_quote"));
     }
 
-    /// Through the installed `engine` (skipped when it isn't): reads and finds become page citations with boxes and images.
+    /// The engine's own PDF list without some tools.
+    fn manifest_without(gone: &[&str]) -> Manifest {
+        let kit = engine_pdf::tools::toolkit_with_mathpix(engine_pdf::mathpix::Options::default());
+        let tools = kit.manifest().iter().filter(|s| !gone.contains(&s.name.as_str())).map(|spec| engine_core::runtime::RemoteSpec { spec: spec.clone(), engine: "pdf".into() }).collect();
+        Manifest { version: "9.9.9".into(), features: Default::default(), tools, skipped: vec![] }
+    }
+
+    #[test]
+    fn a_list_without_pdf_read_still_offers_the_other_tools() {
+        let cat = Catalog::from_manifest(None, &manifest_without(&["pdf_read"])).unwrap();
+        assert!(!cat.has("pdf_read") && cat.has("pdf_find") && cat.has("pdf_info") && !cat.overrides.contains_key("pdf_read"), "{:?}", cat.tools.iter().map(|(_, s)| &s.name).collect::<Vec<_>>());
+        assert_eq!((cat.version.as_deref(), cat.problem.as_deref()), (Some("9.9.9"), None));
+        // nothing reads a PDF: 读文件 / 查知识库 aren't told to send it to the toolkit, and the 插件库 says why
+        assert_eq!(pdf_hint(&cat), None);
+        assert_eq!(problem_of(&cat).as_deref(), Some("engine 里没有 pdf_read"));
+        assert_eq!(problem_of(&Catalog::unavailable("没装 engine")).as_deref(), Some("没装 engine"));
+        // the whole list: the hint names what is there, pdf_read keeps its default
+        let all = Catalog::from_manifest(None, &manifest_without(&[])).unwrap();
+        assert_eq!(all.overrides["pdf_read"].defaults.as_ref().unwrap()["ocr"], true);
+        assert_eq!(problem_of(&all), None);
+        assert_eq!(pdf_hint(&all).as_deref(), Some("PDF 用 PDF 工具箱读：pdf_read 按页读、pdf_find 按字找、pdf_outline 看目录、pdf_render 看某一页（file 写同一个文件名或路径）"));
+        assert_eq!(pdf_hint(&Catalog::from_manifest(None, &manifest_without(&["pdf_render", "pdf_outline"])).unwrap()).as_deref(), Some("PDF 用 PDF 工具箱读：pdf_read 按页读、pdf_find 按字找（file 写同一个文件名或路径）"));
+    }
+
+    #[test]
+    fn an_override_that_no_longer_fits_goes_alone() {
+        // pdf_read as a newer engine might have it: no `ocr` to give a default to
+        let mut m = manifest_without(&[]);
+        let read = m.tools.iter_mut().find(|t| t.spec.name == "pdf_read").unwrap();
+        read.spec.params["properties"].as_object_mut().unwrap().remove("ocr");
+        read.spec.examples.clear();
+        let cat = Catalog::from_manifest(None, &m).unwrap();
+        assert!(cat.has("pdf_read") && cat.has("pdf_find") && !cat.overrides.contains_key("pdf_read"));
+        assert!(!cat.has("pdf_edit") && cat.overrides["pdf_edit"].disabled, "the tools that write stay off");
+    }
+
+    #[test]
+    fn a_stopped_call_and_one_out_of_time_say_so() {
+        let stopped = failed("pdf_read", &ToolError::of("cancelled"));
+        assert_eq!((stopped.state, stopped.text.as_str()), ("failed", "没成：停了，没跑完"));
+        let late = failed("word_read", &ToolError::new("timeout", "跑了 10 分钟还没完，停掉了", "把范围缩小（少几页、短一点）再试", false));
+        assert_eq!((late.label.as_str(), late.text.as_str()), ("引擎 · word_read · 没成", "没成：跑了 10 分钟还没完，停掉了\n下一步：把范围缩小（少几页、短一点）再试"));
+        // no engine: the call says why instead of running anything
+        let none = call_with(&Catalog::unavailable("没装 engine"), "pdf_info", &json!({}), &[], &Keys::default(), app_and_ledger(Mode::Mock), false, &|| false);
+        assert_eq!(none.unwrap_err(), "没装 engine");
+    }
+
+    /// Through the installed `engine` (`installed_for_tests`): reads and finds become page citations with boxes and images.
     #[test]
     fn reads_and_finds_become_page_citations_with_boxes_and_images() {
         let Some(cat) = installed_for_tests() else { return };
@@ -505,6 +666,9 @@ mod tests {
         assert!(images.is_empty());
         // a file that isn't this question's: not even handed to the engine
         assert!(run(&cat, "pdf_info", &json!({ "file": "/etc/hosts" }), &all, &keys).unwrap_err().contains("没有"));
+        // 停止 before it starts: the call ends as cancelled, nothing is read
+        let stopped = super::call_with(&cat, "pdf_read", &json!({ "file": "合同.pdf", "pages": [1] }), &all, &keys, app_and_ledger(Mode::Mock), false, &|| true).unwrap();
+        assert!(matches!(&stopped, Called::Failed(e) if e.kind == "cancelled"), "{stopped:?}");
     }
 
     /// pdf_find on engine-pdf's sample: 繁體 against 简体, a sentence across a line break, and a scanned page
@@ -533,7 +697,7 @@ mod tests {
         let all = allowed(&dir);
         let asked = run(&cat, "pdf_info", &json!({ "file": "合同.pdf" }), &all, &Keys::default()).unwrap();
         assert!(matches!(asked, Called::Quote { .. }), "{asked:?}");
-        let yes = super::call_with(&cat, "pdf_info", &json!({ "file": "合同.pdf" }), &all, &Keys::default(), Mode::Mock, true).unwrap();
+        let yes = super::call_with(&cat, "pdf_info", &json!({ "file": "合同.pdf" }), &all, &Keys::default(), app_and_ledger(Mode::Mock), true, &|| false).unwrap();
         assert!(matches!(yes, Called::Done(_)));
         let q = ask_question(MATHPIX[1], "合同.pdf", Some(&Quote { service: "Mathpix".into(), unit: "page".into(), units: 3.0, usd: 0.015 }), "最近 24 小时已花 $4.99。");
         assert!(q.question.contains("送 Mathpix 识别《合同.pdf》的 3 页") && q.question.contains("最近 24 小时"), "{}", q.question);
@@ -541,7 +705,7 @@ mod tests {
     }
 
     fn run(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], keys: &Keys) -> Result<Called, String> {
-        super::call_with(cat, name, args, allowed, keys, Mode::Mock, false)
+        super::call_with(cat, name, args, allowed, keys, app_and_ledger(Mode::Mock), false, &|| false)
     }
 }
 
@@ -557,7 +721,7 @@ mod real {
         let (Ok(file), Ok(query), Ok(out)) = (std::env::var("POMELO_PDF_FILE"), std::env::var("POMELO_PDF_QUERY"), std::env::var("POMELO_PDF_DUMP")) else { return };
         let all = vec![Allowed { id: "x.pdf".into(), path: PathBuf::from(&file), artifact: Some(1), kb: None }];
         let Some(cat) = installed_for_tests() else { return };
-        let Ok(Called::Done(found)) = call_with(&cat, "pdf_find", &json!({ "file": "x.pdf", "query": query }), &all, &Keys::default(), Mode::Mock, false) else { panic!() };
+        let Ok(Called::Done(found)) = call_with(&cat, "pdf_find", &json!({ "file": "x.pdf", "query": query }), &all, &Keys::default(), app_and_ledger(Mode::Mock), false, &|| false) else { panic!() };
         let mut sources = Sources::default();
         let (a, _) = answer("pdf_find", all.first(), &all, &found, &mut sources, false, 0, 0, 8000);
         println!("{}\n{}", a.label, a.text);

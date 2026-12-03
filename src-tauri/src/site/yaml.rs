@@ -615,7 +615,7 @@ mod tests {
     #[ignore]
     fn real_yaml_like_js_yaml() {
         let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
-        let site = home.join("Documents/GitHub/personal-website");
+        let site = home.join("Documents/Forge/personal-website");
         let node = crate::site::tools::node_bin(&site, &home).unwrap().join("node");
         let mut files = vec![];
         for dir in ["src/content/wander", "src/content/now", "src/content/about", "src/content/career"] {

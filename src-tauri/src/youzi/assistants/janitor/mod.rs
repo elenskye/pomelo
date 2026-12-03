@@ -628,7 +628,7 @@ pub fn empty_trash(j: &Janitor) -> Result<Outcome, String> {
 
 /// The website folder (virtual): the one 呦呦漫游 is set to, else the default.
 fn site_folder(state: &AppState, j: &Janitor) -> String {
-    let default = format!("{}/Documents/GitHub/personal-website", j.home);
+    let default = format!("{}/Documents/Forge/personal-website", j.home);
     if j.mode == Mode::Sandbox {
         return default;
     }

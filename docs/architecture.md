@@ -43,7 +43,7 @@
 | `~/Library/Application Support/Pomelo OS Dev/` | 开发用的测试数据；`janitor-sandbox/` 是 DevJanitor 的「假 Mac」，`janitor-volumes/` 是备份用的假移动硬盘，`janitor-cloud/` 是假的 PikPak | 不用 |
 | macOS 钥匙串 | 「Pomelo OS Agent」（云端、插件库、Pub2MD 的 Key 合成一项）、「Pomelo OS 芝麻开门」（Touch ID 用的钥匙） | 不进备份 |
 | `~/Documents/LLM` | 本地模型、模型清单、启停脚本 | 由 Claude 维护；Pomelo 只读清单、调脚本 |
-| `~/Documents/GitHub/personal-website` | 个人网站（呦呦漫游编辑、发布它） | 独立项目，自己的 git 和 GitHub 仓库 |
+| `~/Documents/Forge/personal-website` | 个人网站（呦呦漫游编辑、发布它） | 独立项目，自己的 git 和 GitHub 仓库 |
 
 数据库别放进 iCloud、Dropbox 这类同步文件夹（可能弄坏）；异地保存就复制**备份文件**。
 
@@ -152,7 +152,7 @@
 
 ## 有板有眼
 
-- **Pomelo 不存画布**：`canvas.rs` 只记文件夹（设置 `canvas.folder`，默认 `~/Documents/GitHub/visual-atelier`）和上次看的那块（`canvas.last`）。
+- **Pomelo 不存画布**：`canvas.rs` 只记文件夹（设置 `canvas.folder`，默认 `~/Documents/Forge/visual-atelier`）和上次看的那块（`canvas.last`）。
 - **画布服务**是 visual-atelier 的 bench（只听 127.0.0.1），Node 的找法、启停和呦呦漫游同一套（`site/tools.rs`、`site/server.rs`）。正式版用 bench 自己的 4321（碰上别处开的就直接用），开发版、测试、临时数据目录的打包版用 4331。接口照它的 `bench/README.md`「给别的程序用」，用到的地址和各 `api` 版本见 `canvas.rs` 开头；改名、删除照发，bench 不肯时把它的话原样给页面；删掉的进 visual-atelier 的回收处。批准、退回只在 bench 的界面里点。
 - **页面**（`modules/canvas/`）：画布界面放在 frame 里，左边和 frame 用消息互相跟着（`CanvasPage.tsx` 开头）；同一个名字可以既是 Design System 又是 Motion Deck，所以左边按「类 + 名字」认。页面跨域取不到 bench 的 JSON，所以列表由 Rust 去问。
 
@@ -201,7 +201,7 @@ App 本体约 25 MB，运行时约 130 MB 内存；`pomelo.db` 很小（十年�
 - **定时**（`schedule.rs`）：后台循环每 30 秒看一次到点的，和发消息走同一条路，只是只读、系统消息说我不在；要用的本地模型没开就先启动，跑完只停自己启动的。
 - **今日简报**（`brief.rs`）、**年度总结**（`yearly.rs`）：Rust 先用 `data.rs` 读好要用的再发请求。简报一次请求，不占对话的生成位置；年度总结放不下就先按月整理要点（没变的月份直接用）再写全年。「定时」里的流程图是 `yearly.rs` 的 `FLOW`，改流程要一起改。
 - **知识库**（`knowledge.rs`）：`youzi.db` 只记库、来源、开关这类选择（能撤销）；文件清单、分段和向量在 `search.db`（后台扫描只写它，不挡 ⌘Z）。不监听文件，定时比大小和修改时间；文字没变的段落沿用旧向量。「打开文件」先查路径没出文件夹。扫描件（`scans.rs`）：建立索引时 PDF 先用自己的字和已经识别好的页，等识别的页进 `ocr.db` 的队列；后台一个 worker 一份一份、一页一页用 engine-pdf 的 Vision 识别，每页存一次（停下、退出都不白做），一份做完把它标成待更新，再建一次时只给新段落算向量。识别结果按文件内容存，和 `search.db` 分开：搜索索引重建不用重新识别。检索到 PDF 的段落时现画那一页给云端模型（`plan_shots`：页码从段落的标签来，文件的大小和修改时间要和建立索引时一样），不存页图。
-- **引擎工具**（`skills/enginekit.rs`，1.3.0 起）：柚子的 `pdf_*`、`word_*`、`txt_*`、`excel_*`、`web_*` 来自装好的 `engine` 命令（agent-engine，engine-core 的 `runtime`），不编进 Pomelo：第一次要给工具时读一次 `engine tools`，重装 `engine` 就有新工具。每个引擎的工具跟插件库里那类文件的技能走（pdf → PDF 工具箱，word → Word 工具箱，txt → 文本工具箱，excel → Excel 工具箱，web → 联网搜索，新引擎 → 读文件），技能给了才给。只给不改文件的（`effects.writes = none`，覆盖关掉其余的）；花钱的只在正式版、有 Key 时给。每次调用起一个 `engine call --json --context -`（在后台线程）：模型写文件名或知识库路径（`resolve`），Pomelo 换成真实路径、只让引擎读这几份（context 的 `read`），结果里的路径换回名字。没装、太旧（`MIN_VERSION`）就不给这些工具。结果里读到、找到的按页编号成出处（`run_sources` 的 `pdf_*` 列），出处卡片现画那一页、按引擎的 `page_box` 把框换到页图上。花钱照引擎的规矩：引擎说要问（退出码 3，`Called::Quote`）时 `chat.rs` 先出「问我」卡片，同意了再调一次（`--yes`）；账本在引擎里，所有 App 共用。开发版不给花钱的工具，也不记账。
+- **引擎工具**（`skills/enginekit.rs`，1.3.0 起）：柚子的 `pdf_*`、`word_*`、`txt_*`、`excel_*`、`web_*` 来自装好的 `engine` 命令（agent-engine，engine-core 的 `runtime`），不编进 Pomelo：第一次要给工具时（或打开插件库时）读一次 `engine tools`，读成了留到退出；重装 `engine` 后重开 Pomelo 就有新工具。没读成的（没装、太旧、卡住）过 10 秒再读。每个引擎的工具跟插件库里那类文件的技能走（pdf → PDF 工具箱，word → Word 工具箱，txt → 文本工具箱，excel → Excel 工具箱，web → 联网搜索，新引擎 → 读文件），技能给了才给。只给不改文件的（`effects.writes = none`，覆盖关掉其余的）；花钱的只在正式版、有 Key 时给。每次调用起一个 `engine call --json --context -`（在后台线程）：模型写文件名或知识库路径（`resolve`），Pomelo 换成真实路径、只让引擎读这几份（context 的 `read`），结果里的路径换回名字。没装、太旧（`MIN_VERSION`）就不给这些工具：读文件、查知识库改回自己读 PDF 存下的字，提示词只提清单里真有的工具，插件库的 PDF 工具箱上写一句原因。点「停止」会结束还在跑的调用，一次调用最长 10 分钟。结果里读到、找到的按页编号成出处（`run_sources` 的 `pdf_*` 列），出处卡片现画那一页、按引擎的 `page_box` 把框换到页图上。花钱照引擎的规矩：引擎说要问（退出码 3，`Called::Quote`）时 `chat.rs` 先出「问我」卡片，同意了再调一次（`--yes`）；账本在引擎里，所有 App 共用。开发版不给花钱的工具，也不记账。
 - **助手**（`assistants/`）：设置和上一次的结果在偏好 `assistant.<名字>`，不进撤销和导出。Translator（`translate.rs`）长文按段切块依次流式翻，后一块带上前一块译文的结尾；在后台任务里跑，页面轮询。呦呦漫游的按中文起草（`site.rs`）用同一套，结果只在内存。
 - **Pub2MD**（`assistants/pub2md/`，流程在 `job.rs` 开头）：Mathpix 走 engine-pdf 的分步接口（上传、等、下载，另存为走它的 `convert`），上传一拿到就把引擎的续跑记录存进 `.pub2md/job.json`，「继续」不会再传一次；每步都存（「继续」从那里接着做），停止时连引擎在后台线程里的活一起停。上传前照引擎的花钱规矩，过了门槛停在「等你确认」，点「上传」才传（Word 按文件里存的页数报价）；花的钱只记在引擎的账本里。远端的识别结果不删（另存为要用它的图片链接，30 天）。简繁用 ferrous-opencc；预览用 mathpix-markdown-it，放进不能跑脚本的 iframe；模拟版用引擎的假 Mathpix。
 - **Work**（`work.rs`、`word.rs`、`skills/toolbox.rs`）：.docx 自己生成。改文件只改 Rust 列出的文件，提议逐段查过放进卡片（记下指纹），写入时文件变了就不写；Word 只改变了的字，其余原样，改不了的拒绝。**Excel 工具箱**（`excel.rs`）：不加新库（zip + quick-xml；calamine 只读），只重写动到的表，挪不好的拒绝，写入时要求打开时全部重算；读大文件在锁外。
@@ -218,6 +218,7 @@ App 本体约 25 MB，运行时约 130 MB 内存；`pomelo.db` 很小（十年�
 - **体检**（`health.rs`）：只读、现算，结果用全局搜索的 `Hit`，页面照 ⌘K 打开。**空间管理**（`storage.rs`）：删副本只删文件、留记录（「文件已删除」）。
 - **云端 Key**（`cloud.rs`）：界面只显示「已保存」；App 打开时读一次钥匙串那一项、放在内存，查「有没有存」从不弹框。开发版每个接口有一个假 Key（模拟的服务用不上它），云端的预设开箱就能用；单元测试是空的。
 - **开机自动启动**（`autostart.rs`）：Tauri 的 autostart 插件写一个带 `--hidden` 的 LaunchAgent（不用 AppleScript），这样打开时窗口第一次画出来前就藏起来；每次打开让登录项跟着设置里的开关。
+- **只开一个**（`paths.rs` 的 `already_open`）：同一个数据目录只留先锁上 `<数据目录>/.lock` 的那个 Pomelo，后到的在画窗口之前就退出（登录时 LaunchAgent 和 macOS 的「重新登录时重新打开窗口」会各开一个）。开发版、临时数据目录各有各的目录，能和正式版同时开。
 - **Seeker**（`assistants/seeker.rs`、`seeker/`，细则在 `seeker.rs` 开头）：打字停一下自动存（`seekerDraft.ts` 排队），一次保存一步撤销。模型每次只调一次、没有工具；发给模型的草稿带短编号，回答按编号查过才给差异或变成批注，对不上的略过。规则发给谁只写一处（`seeker/model.rs` 开头），调用和规则页都用它。页面的调用在 `seekerJobs.tsx`（不跟页面卸载）。岗位关联、「做简历」、公司资料都先读 `pomelo.db` 再锁 `youzi.db`，不嵌套。Word 照内置模板（`src-tauri/templates/`，只留格式）里样板段落的格式一段段写（`seeker/output.rs` 开头）。
 - **Rater**（`assistants/rater.rs`、`rater/`，细则在 `rater.rs` 开头）：题目、练习、面试都是一条一行 JSON，保存按版本号查、旧的进历史、一步撤销。题库 SKILL 只调一次模型、没有工具，模型回 JSON，Rust 按编号查过再交给页面或确认卡片。复盘 · 记录借一个私密、不进列表的柚子对话填表（`record.rs`）：聊天和填表不进撤销，存成复盘一步撤销。
 

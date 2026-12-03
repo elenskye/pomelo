@@ -22,8 +22,11 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 pub const TOOL: &str = "pomelo_file";
-/// What 读文件 and 查知识库 say of a PDF (the PDF 工具箱 reads them, 1.2.0).
-pub const PDF_HINT: &str = "PDF 用 PDF 工具箱读：pdf_read 按页读、pdf_find 按字找、pdf_outline 看目录、pdf_render 看某一页（file 写同一个文件名或路径）";
+/// What 读文件 and 查知识库 say of a PDF (the PDF 工具箱 reads them, 1.2.0): its tools as the engine's list has them.
+/// None: there is no pdf_read (`engine` missing, too old, stuck), so they read PDFs themselves, from the stored text.
+pub fn pdf_hint() -> Option<String> {
+    super::enginekit::pdf_hint(&super::enginekit::known())
+}
 
 fn is_pdf(m: &Material) -> bool {
     ext_of(&m.name) == "pdf"
@@ -189,6 +192,11 @@ fn failed(label: &str, why: &str) -> Answer {
 
 /// Runs `pomelo_file`.
 pub fn run(conn: &Connection, mats: &[Material], sources: &mut Sources, arguments: &str, budget: i64) -> Answer {
+    run_with(conn, mats, sources, arguments, budget, pdf_hint().as_deref())
+}
+
+/// `run` with what to say of a PDF given (`pdf_hint`; None: PDFs are read here like the other files).
+pub fn run_with(conn: &Connection, mats: &[Material], sources: &mut Sources, arguments: &str, budget: i64, pdf_hint: Option<&str>) -> Answer {
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
     if mats.is_empty() {
         return failed("没有文件", "这个问题没有带文件");
@@ -202,13 +210,14 @@ pub fn run(conn: &Connection, mats: &[Material], sources: &mut Sources, argument
     if chosen.is_empty() {
         return failed("没有这个文件", &format!("file 写文件名（有：{}）", mats.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("、")));
     }
-    // PDFs are the PDF 工具箱's (pdf_*)
-    let pdfs: Vec<String> = chosen.iter().filter(|m| is_pdf(m)).map(|m| format!("《{}》", m.name)).collect();
-    chosen.retain(|m| !is_pdf(m));
+    // PDFs are the PDF 工具箱's (pdf_*) while it can read them
+    let pdfs: Vec<String> = chosen.iter().filter(|m| pdf_hint.is_some() && is_pdf(m)).map(|m| format!("《{}》", m.name)).collect();
+    let hint = pdf_hint.unwrap_or_default();
+    chosen.retain(|m| pdf_hint.is_none() || !is_pdf(m));
     if chosen.is_empty() {
-        return failed(&pdfs.join("、"), PDF_HINT);
+        return failed(&pdfs.join("、"), hint);
     }
-    let pdf_note = if pdfs.is_empty() { String::new() } else { format!("\n\n{} 是 PDF，不在这里：{PDF_HINT}", pdfs.join("、")) };
+    let pdf_note = if pdfs.is_empty() { String::new() } else { format!("\n\n{} 是 PDF，不在这里：{hint}", pdfs.join("、")) };
     let budget = budget.min(crate::youzi::data::MAX_RESULT * 2);
     let est = context::estimate;
     let segs_of = |m: &Material| files::segments(conn, m.artifact);
@@ -424,5 +433,10 @@ mod tests {
         assert!(r.text.contains("pdf_find"), "{}", r.text);
         let f = run(&c, &mats, &mut sources, r#"{"view":"find","keyword":"Deposit"}"#, 4000);
         assert!(f.text.contains("是 PDF") && sources.0.is_empty(), "{}", f.text);
+        // no pdf_read to send them to (`engine` missing, too old, stuck): 读文件 reads the PDF's stored text itself
+        let o = run_with(&c, &mats, &mut sources, r#"{"view":"outline"}"#, 4000, None);
+        assert!(o.text.contains("Deposit") && !o.text.contains("pdf_") && !o.text.contains("是 PDF"), "{}", o.text);
+        let r = run_with(&c, &mats, &mut sources, r#"{"view":"read","file":"合同.pdf","from":1}"#, 4000, None);
+        assert!(r.state == "ok" && r.text.contains("Deposit returned in seven days") && !sources.0.is_empty(), "{}", r.text);
     }
 }

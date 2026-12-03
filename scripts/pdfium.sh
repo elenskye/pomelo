@@ -3,7 +3,7 @@
 # agent-engine's copy (local/pdf/pdfium/) into src-tauri/vendor/pdfium (not in Git). .cargo/config.toml points the build there.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-SRC=${AGENT_ENGINE_DIR:-$HOME/Documents/GitHub/agent-engine}/local/pdf/pdfium/pdfium-mac-arm64
+SRC=${AGENT_ENGINE_DIR:-$(cd .. && pwd)/agent-engine}/local/pdf/pdfium/pdfium-mac-arm64
 DST=src-tauri/vendor/pdfium
 if [ -f "$DST/lib/libpdfium.a" ]; then
   exit 0

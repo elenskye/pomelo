@@ -3874,7 +3874,7 @@ const P_SKILLS: PSkillDef[] = [
 const pSwitch = (key: string) => pky.skills.get(key) ?? { enabled: true, auto: P_SKILLS.find((s) => s.key === key)?.auto ?? false };
 /** Mock mode: ready without keys (as in Rust). */
 const pSkillsOut = () =>
-  P_SKILLS.map((s) => ({ key: s.key, name: s.name, command: `/${s.name}`, flow: s.flow, features: s.features, ...pSwitch(s.key), ready: true, keys: s.keys.map((k) => ({ ...k, saved: pky.keys.has(k.account) })), usesContact: s.key === "books" || s.key === "films", contact: pky.contact }));
+  P_SKILLS.map((s) => ({ key: s.key, name: s.name, command: `/${s.name}`, flow: s.flow, features: s.features, ...pSwitch(s.key), ready: true, keys: s.keys.map((k) => ({ ...k, saved: pky.keys.has(k.account) })), usesContact: s.key === "books" || s.key === "films", contact: pky.contact, problem: s.key === "pdf" && new URLSearchParams(location.search).get("engine") === "missing" ? "没装 engine" : null }));
 const pAskedOf = (userId: number) => pky.asked.get(userId) ?? [];
 /** skills/works.rs mock_find. */
 const P_WORKS: Record<string, { title: string; original: string; creator: string; country: string; kind: string; year: string; site: string; url: string; film: boolean }> = {
@@ -3916,7 +3916,7 @@ const pSkillCalls = (q: string, asked: string[], scheduled = false): [string, Re
   }
   // 读文件's images (chat.rs file_images): 「文档里的图」
   if (offered("files") && /(文档|Word|PPT|PowerPoint|PDF).*图/i.test(q)) out.push(["pomelo_file", { view: "images", file: "报告.docx" }], ["pomelo_file", { view: "look", file: "报告.docx", image: 1 }]);
-  // PDF 工具箱 (skills/pdfkit.rs): 「合同 PDF 里押金那段在哪一页」
+  // PDF 工具箱 (skills/enginekit.rs): 「合同 PDF 里押金那段在哪一页」
   if (offered("pdf") && /PDF/i.test(q) && /找|哪一页|哪页|第.*页/.test(q)) out.push(["pdf_find", { file: "合同.pdf", query: "押金" }]);
   // 查知识库's files / whole-file views (knowledge.rs kb_tool): 「知识库里有哪些文件」「读一下知识库里的《看房记录》」
   if (offered("kb") && pkb.sources.length && /知识库/.test(q)) {
@@ -5782,10 +5782,10 @@ const site = {
 };
 const siteToken = () => `t${site.files.length}-${site.ahead.length}-${site.jobs}`;
 const siteProblem = () =>
-  site.missing ? { kind: "missing", text: "找不到网站文件夹：/Users/me/Documents/GitHub/personal-website" } : site.sandbox && !site.hasCopy ? { kind: "no-sandbox", text: "开发版用网站的副本，还没有建" } : null;
+  site.missing ? { kind: "missing", text: "找不到网站文件夹：/Users/me/Documents/Forge/personal-website" } : site.sandbox && !site.hasCopy ? { kind: "no-sandbox", text: "开发版用网站的副本，还没有建" } : null;
 const siteOverview = () => ({
   mode: site.sandbox ? "sandbox" : "real",
-  folder: site.sandbox ? "/Users/me/Library/Application Support/Pomelo OS Dev/site-sandbox/website" : "/Users/me/Documents/GitHub/personal-website",
+  folder: site.sandbox ? "/Users/me/Library/Application Support/Pomelo OS Dev/site-sandbox/website" : "/Users/me/Documents/Forge/personal-website",
   isDefault: true,
   problem: siteProblem(),
   siteUrl: "https://elenskye.com",
@@ -5816,7 +5816,7 @@ const siteRun = (message: string) => {
 };
 // ---------- 有板有眼 (canvas.rs): a pretend bench; the frame points at 127.0.0.1:4321, where a real `dw serve` shows if one runs ----------
 let cvRunning = false;
-let cvFolder = "/Users/me/Documents/GitHub/visual-atelier";
+let cvFolder = "/Users/me/Documents/Forge/visual-atelier";
 const CV_DEFAULT = cvFolder;
 const cvOverview = () => ({ folder: cvFolder, isDefault: cvFolder === CV_DEFAULT, problem: new URLSearchParams(location.search).get("canvas") === "missing" ? `找不到 visual-atelier 文件夹：${cvFolder}` : null, state: cvRunning ? "running" : "stopped", ours: cvRunning, url: "http://127.0.0.1:4321", error: null });
 // the bench's four lists (GET /api/index)

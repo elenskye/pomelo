@@ -93,25 +93,25 @@ pub fn build(root: &Path, now: SystemTime) -> Result<(), String> {
     app(root, "Claude", "com.anthropic.claudefordesktop", 500 * MB, now)?;
     app(root, "Pomelo OS", "com.pomelo.os", 10 * MB, now)?;
     // projects: Pomelo (busy), an old blog (untouched for months), the website, a Python lab, a pnpm app
-    f("Documents/GitHub/pomelo/.git/HEAD", 30, 0)?;
-    f("Documents/GitHub/pomelo/package.json", 2_000, 0)?;
-    f("Documents/GitHub/pomelo/src/main.tsx", 4_000, 0)?;
-    f("Documents/GitHub/pomelo/node_modules/vite/dist/index.js", 600 * MB, 2)?;
-    f("Documents/GitHub/pomelo/src-tauri/Cargo.toml", 3_000, 1)?;
-    f("Documents/GitHub/pomelo/src-tauri/target/debug/deps/libpomelo.rlib", 8 * GB, 0)?;
-    f("Documents/GitHub/pomelo/src-tauri/target/debug/incremental/pomelo-1/s.bin", 4_300 * MB, 0)?;
-    f("Documents/GitHub/pomelo/src-tauri/target/debug/deps/pomelo_os-abc", 300 * MB, 0)?;
-    link(root, &format!("{HOME}/Documents/GitHub/pomelo/src-tauri/target/debug/deps/pomelo_os-abc"), &format!("{HOME}/Documents/GitHub/pomelo/src-tauri/target/debug/pomelo-os"))?;
+    f("Documents/Forge/pomelo/.git/HEAD", 30, 0)?;
+    f("Documents/Forge/pomelo/package.json", 2_000, 0)?;
+    f("Documents/Forge/pomelo/src/main.tsx", 4_000, 0)?;
+    f("Documents/Forge/pomelo/node_modules/vite/dist/index.js", 600 * MB, 2)?;
+    f("Documents/Forge/pomelo/src-tauri/Cargo.toml", 3_000, 1)?;
+    f("Documents/Forge/pomelo/src-tauri/target/debug/deps/libpomelo.rlib", 8 * GB, 0)?;
+    f("Documents/Forge/pomelo/src-tauri/target/debug/incremental/pomelo-1/s.bin", 4_300 * MB, 0)?;
+    f("Documents/Forge/pomelo/src-tauri/target/debug/deps/pomelo_os-abc", 300 * MB, 0)?;
+    link(root, &format!("{HOME}/Documents/Forge/pomelo/src-tauri/target/debug/deps/pomelo_os-abc"), &format!("{HOME}/Documents/Forge/pomelo/src-tauri/target/debug/pomelo-os"))?;
     f("Documents/GitHub/old-blog/.git/HEAD", 30, 0)?;
     f("Documents/GitHub/old-blog/package.json", 1_000, 120)?;
     f("Documents/GitHub/old-blog/index.html", 8_000, 120)?;
     f("Documents/GitHub/old-blog/node_modules/astro/dist/core.js", 450 * MB, 120)?;
     f("Documents/GitHub/old-blog/dist/index.html", 60 * MB, 120)?;
-    f("Documents/GitHub/personal-website/.git/HEAD", 30, 0)?;
-    f("Documents/GitHub/personal-website/package.json", 1_000, 3)?;
-    f("Documents/GitHub/personal-website/src/content/works/hello.md", 3_000, 3)?;
-    f("Documents/GitHub/personal-website/node_modules/astro/dist/core.js", 500 * MB, 40)?;
-    f("Documents/GitHub/personal-website/.astro/data-store.json", 25 * MB, 3)?;
+    f("Documents/Forge/personal-website/.git/HEAD", 30, 0)?;
+    f("Documents/Forge/personal-website/package.json", 1_000, 3)?;
+    f("Documents/Forge/personal-website/src/content/works/hello.md", 3_000, 3)?;
+    f("Documents/Forge/personal-website/node_modules/astro/dist/core.js", 500 * MB, 40)?;
+    f("Documents/Forge/personal-website/.astro/data-store.json", 25 * MB, 3)?;
     f("Documents/GitHub/ml-lab/.git/HEAD", 30, 0)?;
     f("Documents/GitHub/ml-lab/pyproject.toml", 1_000, 200)?;
     f("Documents/GitHub/ml-lab/train.py", 6_000, 200)?;
@@ -130,8 +130,8 @@ pub fn build(root: &Path, now: SystemTime) -> Result<(), String> {
     f(".vscode/extensions/ms-python.python-2026.1/node_modules/vscode-jsonrpc/lib/main.js", 20 * MB, 10)?;
     f(".vscode/extensions/ms-python.python-2026.1/dist/extension.js", 10 * MB, 10)?;
     f(".npm/_npx/6583fba12287d067/node_modules/create-astro/index.js", 50 * MB, 30)?;
-    f("Documents/GitHub/personal-website/.vercel/project.json", 200, 3)?;
-    f("Documents/GitHub/personal-website/.vercel/output/static/index.html", 30 * MB, 3)?;
+    f("Documents/Forge/personal-website/.vercel/project.json", 200, 3)?;
+    f("Documents/Forge/personal-website/.vercel/output/static/index.html", 30 * MB, 3)?;
     f("Library/Application Support/com.docker.install/Docker.dmg", 50 * MB, 30)?;
     f("Library/Caches/com.apple.Music/SubscriptionPlayCache/a", 20 * MB, 3)?;
     // protected places
@@ -257,7 +257,7 @@ pub fn build(root: &Path, now: SystemTime) -> Result<(), String> {
     f(".config/gh/hosts.yml", 200, 30)?;
     f("Library/Caches/wkprobe/WebKit/NetworkCache/a", 30 * MB, 4)?;
     // litter: Finder's .DS_Store (not in a bundle, Library, or a protected place) and Office's lock files
-    for p in ["Documents", "Downloads", "Desktop", "Documents/GitHub/pomelo", "Movies", "Documents/Seeker", "Documents/GitHub/personal-website", "Library", "Documents/GitHub/pomelo/node_modules"] {
+    for p in ["Documents", "Downloads", "Desktop", "Documents/Forge/pomelo", "Movies", "Documents/Seeker", "Documents/Forge/personal-website", "Library", "Documents/Forge/pomelo/node_modules"] {
         f(&format!("{p}/.DS_Store"), 6_148, 3)?;
     }
     abs("/Applications/Google Chrome.app/Contents/.DS_Store", 6_148, 30)?;
@@ -273,7 +273,7 @@ pub fn build(root: &Path, now: SystemTime) -> Result<(), String> {
     let fake = Fake {
         disk_total: 460 * GB,
         system: 30 * GB,
-        procs: vec![Proc { name: "node".into(), cwd: Some(format!("{HOME}/Documents/GitHub/pomelo")) }, Proc { name: "cargo".into(), cwd: Some(format!("{HOME}/Documents/GitHub/pomelo/src-tauri")) }],
+        procs: vec![Proc { name: "node".into(), cwd: Some(format!("{HOME}/Documents/Forge/pomelo")) }, Proc { name: "cargo".into(), cwd: Some(format!("{HOME}/Documents/Forge/pomelo/src-tauri")) }],
         apps: vec!["com.google.Chrome".into()],
         docker: Some(vec![
             DockerPart { name: "镜像".into(), size: gb(6.1), reclaimable: gb(3.9) },

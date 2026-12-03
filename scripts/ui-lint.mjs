@@ -6,9 +6,9 @@
 //   node scripts/ui-lint.mjs [地址=http://localhost:1420] [结果.json] [窗口=1440x900,1180x780] [配色=yellow] [明暗=light]
 // ROUTES=/finance,/todo 只查这几页；SHOTS=<文件夹> 存编辑面板的截图。跑的时候别改仓库里的文件（页面会刷新）。
 import { createRequire } from 'node:module';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { writeFileSync } from 'node:fs';
-const require = createRequire(`${process.env.VA_DIR ?? `${homedir()}/Documents/GitHub/visual-atelier`}/package.json`);
+const require = createRequire(`${process.env.VA_DIR ?? `${import.meta.dirname}/../../visual-atelier`}/package.json`);
 const { chromium } = require('playwright-core');
 
 const base = process.argv[2] || 'http://localhost:1420';

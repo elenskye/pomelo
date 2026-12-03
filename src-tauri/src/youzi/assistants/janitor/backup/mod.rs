@@ -177,7 +177,7 @@ fn source_problem(j: &Janitor, virt: &str) -> Option<String> {
         return Some("这个地方不能备份".into());
     }
     // the website may be backed up (its folder is protected only from deleting)
-    let protected = rules::Protected::new(&j.home, &format!("{}/Documents/GitHub/personal-website", j.home));
+    let protected = rules::Protected::new(&j.home, &format!("{}/Documents/Forge/personal-website", j.home));
     if let Some(why) = protected.of(virt).filter(|w| *w != "个人网站") {
         return Some(format!("在受保护的地方（{why}），不备份"));
     }

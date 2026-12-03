@@ -160,6 +160,11 @@ fn settings_set(state: State<AppState>, key: String, value: Value) -> Result<(),
 }
 
 pub fn run() {
+    // one Pomelo per data folder (paths.rs `already_open`): a second one leaves here, before any window or Dock icon
+    static HELD: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+    if paths::root_at_start().is_some_and(|root| paths::already_open(&root, &HELD)) {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())

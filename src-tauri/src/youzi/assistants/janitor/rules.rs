@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn protected_places() {
-        let p = Protected::new("/Users/me", "/Users/me/Documents/GitHub/personal-website");
+        let p = Protected::new("/Users/me", "/Users/me/Documents/Forge/personal-website");
         assert_eq!(p.of("/Users/me/Documents/LLM/models/a.gguf"), Some("本地模型"));
         assert_eq!(p.of("/Users/me/Documents/Seeker"), Some("Seeker 资料"));
         assert_eq!(p.of("/Users/me/Library/Application Support/Pomelo OS/backups"), Some("Pomelo 的数据"));
@@ -440,9 +440,9 @@ mod tests {
         assert_eq!(p.of("/Volumes/备份盘/vault"), Some("VAULT"));
         assert_eq!(p.of("/Users/me/Downloads/Vaulted"), None);
         // the website's sources are protected, its deps and builds aren't
-        assert_eq!(p.of("/Users/me/Documents/GitHub/personal-website/src/content"), Some("个人网站"));
-        assert_eq!(p.of("/Users/me/Documents/GitHub/personal-website/node_modules"), None);
-        assert_eq!(p.of("/Users/me/Documents/GitHub/personal-website/.astro"), None);
+        assert_eq!(p.of("/Users/me/Documents/Forge/personal-website/src/content"), Some("个人网站"));
+        assert_eq!(p.of("/Users/me/Documents/Forge/personal-website/node_modules"), None);
+        assert_eq!(p.of("/Users/me/Documents/Forge/personal-website/.astro"), None);
         // a folder holding a protected place is protected too (deleting it would take that along)
         assert_eq!(p.of("/Users/me/Documents"), Some("本地模型"));
         assert_eq!(p.of("/Users/me/Documents/LLMx"), None);

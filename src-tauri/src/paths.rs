@@ -23,6 +23,36 @@ pub fn resolve_root(base: &Path, env_override: Option<PathBuf>) -> PathBuf {
     env_override.unwrap_or_else(|| base.join(data_dir_name()))
 }
 
+/// One Pomelo per data folder. At login the LaunchAgent (autostart.rs) and macOS's "reopen windows when logging back
+/// in" each start one: two icons in the Dock, two processes on the same databases. Whoever locks `<root>/.lock` first
+/// stays (`keep` holds the lock until the process ends, however it ends); true = another Pomelo has it, and this one
+/// leaves before it draws anything (lib.rs `run`). The dev build and scratch folders (`POMELO_DATA_DIR`) have their own
+/// roots, so they run beside the installed app. A lock that can't be made or asked about never keeps Pomelo from opening.
+pub fn already_open(root: &Path, keep: &std::sync::OnceLock<std::fs::File>) -> bool {
+    if std::fs::create_dir_all(root).is_err() {
+        return false;
+    }
+    let Ok(file) = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(root.join(".lock")) else { return false };
+    match file.try_lock() {
+        Err(std::fs::TryLockError::WouldBlock) => true,
+        Err(_) => false,
+        Ok(()) => {
+            let _ = keep.set(file);
+            false
+        }
+    }
+}
+
+/// The data folder before Tauri is up (`run`'s first line); None: no home folder to look in.
+pub fn root_at_start() -> Option<PathBuf> {
+    let overridden = std::env::var_os(DATA_DIR_ENV).map(PathBuf::from);
+    if overridden.is_some() {
+        return overridden;
+    }
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    Some(resolve_root(&home.join("Library/Application Support"), None))
+}
+
 #[derive(Debug, Clone)]
 pub struct DataPaths {
     pub root: PathBuf,
@@ -56,6 +86,20 @@ impl DataPaths {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_data_folder_is_held_by_one_pomelo() {
+        let dir = crate::db::tests::temp_dir("one-pomelo");
+        let root: &Path = dir.as_ref();
+        let (first, second, other) = (std::sync::OnceLock::new(), std::sync::OnceLock::new(), std::sync::OnceLock::new());
+        assert!(!already_open(root, &first) && first.get().is_some());
+        // a second one on the same folder leaves; one on another folder (dev, scratch) stays
+        assert!(already_open(root, &second) && second.get().is_none());
+        assert!(!already_open(&root.join("scratch"), &other));
+        // the first is gone (its lock with it): the next one stays
+        drop(first);
+        assert!(!already_open(root, &second) && second.get().is_some());
+    }
 
     #[test]
     fn debug_builds_use_dev_dir() {

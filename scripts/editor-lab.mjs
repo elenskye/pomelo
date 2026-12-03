@@ -5,7 +5,6 @@
 import { createRequire } from "node:module";
 import { createServer as httpServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { homedir } from "node:os";
 import { createServer } from "vite";
 
 const safari = process.argv.includes("--safari");
@@ -26,7 +25,7 @@ const report = (r) => {
 let ok = false;
 try {
   if (!safari) {
-    const require = createRequire(`${process.env.VA_DIR ?? `${homedir()}/Documents/GitHub/visual-atelier`}/package.json`);
+    const require = createRequire(`${process.env.VA_DIR ?? `${import.meta.dirname}/../../visual-atelier`}/package.json`);
     const { chromium } = require("playwright-core");
     const browser = await chromium.launch({ channel: "chrome", args: ["--hide-scrollbars"] });
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });

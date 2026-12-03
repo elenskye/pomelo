@@ -1,6 +1,6 @@
 //! 呦呦漫游 (v0.5): the personal website (its own project, its own git history) edited and published from
 //! Pomelo. The content stays in the site folder (setting `site.folder`, default
-//! ~/Documents/GitHub/personal-website); nothing goes into pomelo.db, backups, export, undo or search.
+//! ~/Documents/Forge/personal-website); nothing goes into pomelo.db, backups, export, undo or search.
 //! - Mode (like 柚子): `Real` only for the installed app on the real data dir (or POMELO_REAL_SITE=1): the
 //!   set folder, real pushes, Vercel's result via gh. Otherwise `Sandbox`: a copy in the data dir
 //!   (`site-sandbox/website`, made by 建副本 from the site folder with APFS clones) pushing to a bare repo
@@ -83,7 +83,7 @@ impl Site {
     }
 
     pub fn real_folder(&self) -> PathBuf {
-        self.home.join("Documents/GitHub/personal-website")
+        self.home.join("Documents/Forge/personal-website")
     }
 
     pub fn default_folder(&self) -> PathBuf {
@@ -744,7 +744,7 @@ mod tests {
     fn modes_and_folders() {
         assert_eq!(mode(false), Mode::Sandbox);
         let s = Site::new(Mode::Real, Path::new("/Users/me"), Path::new("/data"));
-        assert_eq!((s.default_folder(), s.port()), (PathBuf::from("/Users/me/Documents/GitHub/personal-website"), 4328));
+        assert_eq!((s.default_folder(), s.port()), (PathBuf::from("/Users/me/Documents/Forge/personal-website"), 4328));
         let s = Site::new(Mode::Sandbox, Path::new("/Users/me"), Path::new("/data"));
         assert_eq!((s.default_folder(), s.port()), (PathBuf::from("/data/site-sandbox/website"), 4338));
     }
@@ -828,7 +828,7 @@ mod tests {
     #[ignore]
     fn real_site_read() {
         let home = PathBuf::from(std::env::var("HOME").unwrap());
-        let folder = home.join("Documents/GitHub/personal-website");
+        let folder = home.join("Documents/Forge/personal-website");
         assert_eq!(check_folder(&folder, false, true), None);
         let repo = origin_url(&folder).as_deref().and_then(github_repo);
         println!("网站 {:?} · 仓库 {repo:?} · gh {:?}", site_url(&folder), tools::gh());
@@ -850,7 +850,7 @@ mod tests {
     #[ignore]
     fn real_site_edit() {
         let home = PathBuf::from(std::env::var("HOME").unwrap());
-        let src = std::env::var_os(SOURCE_ENV).map(PathBuf::from).unwrap_or_else(|| home.join("Documents/GitHub/personal-website"));
+        let src = std::env::var_os(SOURCE_ENV).map(PathBuf::from).unwrap_or_else(|| home.join("Documents/Forge/personal-website"));
         let dir = temp_dir("site-real-edit");
         create_sandbox(&src, &dir.join("sb")).unwrap();
         let site = dir.join("sb/website");
@@ -952,7 +952,7 @@ mod tests {
     #[ignore]
     fn real_site_sandbox() {
         let home = PathBuf::from(std::env::var("HOME").unwrap());
-        let src = std::env::var_os(SOURCE_ENV).map(PathBuf::from).unwrap_or_else(|| home.join("Documents/GitHub/personal-website"));
+        let src = std::env::var_os(SOURCE_ENV).map(PathBuf::from).unwrap_or_else(|| home.join("Documents/Forge/personal-website"));
         let dir = temp_dir("site-real");
         let root = dir.join("site-sandbox");
         let t = std::time::Instant::now();
@@ -987,7 +987,7 @@ mod tests {
     #[ignore]
     fn real_site_server() {
         let home = PathBuf::from(std::env::var("HOME").unwrap());
-        let src = std::env::var_os(SOURCE_ENV).map(PathBuf::from).unwrap_or_else(|| home.join("Documents/GitHub/personal-website"));
+        let src = std::env::var_os(SOURCE_ENV).map(PathBuf::from).unwrap_or_else(|| home.join("Documents/Forge/personal-website"));
         let dir = temp_dir("site-real-server");
         let root = dir.join("site-sandbox");
         create_sandbox(&src, &root).unwrap();

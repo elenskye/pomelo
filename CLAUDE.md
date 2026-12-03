@@ -29,12 +29,12 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 - **能直接改的**：这边的文档、代码、`package.json`、版本号。
 - **正式版**（`pnpm app:install`，装之前先做升级测试，见 `docs/testing.md`）：升最后一位的（1.0.0 → 1.0.1）做完直接装；升中间一位、第一位的（→ 1.1.0、→ 2.0.0）只在最后一轮收尾时自动装，中间的 Phase 我说要装才装（我也可能自己装）。
 - **Git**：在 main 上做，每一轮开发你自己提交（不用问，可以分几个），推送由我来做。提交信息全英文（不夹中文），一行 `vX.Y.Z: 概括`，越短越好（`v1.0.1: fix some problems`、`v1.1.0: minor improvement` 都行），不署名（不加 Co-Authored-By 之类）。每轮汇报列出这一轮的提交：哈希前 7 位、提交信息、各改了什么。
-- **只在主目录做**：`~/Documents/GitHub/pomelo`（main）是我日常用的，不开 worktree；`pnpm app:install` 只在这里做。`pnpm dev` 固定 1420 端口，同时只能一个。
+- **只在主目录做**：`~/Documents/Forge/pomelo`（main）是我日常用的，不开 worktree；`pnpm app:install` 只在这里做。`pnpm dev` 固定 1420 端口，同时只能一个。
 - **代码格式**：没有格式化配置，照周围的写法手动排（长行）；不跑 prettier 这类工具。
 
 ## visual-atelier（视觉）
 
-- 方案、资产和原型在 `~/Documents/GitHub/visual-atelier`（`schemes/pomelo/`，规则在它的 `DESIGN.md`）。**用到它就先读它的 `CLAUDE.md`**；在那边做事照它的规矩：版本、Git、提交信息（`v<Atelier 的版本>: …`）、tag、几个会话一起做，不照本文件的「版本」和「Git」。那边还有别的会话（Atelier 自己的、Peck、Pith），工作区里别人没提交的改动别动、别还原，只提交自己改的。
+- 方案、资产和原型在 `~/Documents/Forge/visual-atelier`（`schemes/pomelo/`，规则在它的 `DESIGN.md`）。**用到它就先读它的 `CLAUDE.md`**；在那边做事照它的规矩：版本、Git、提交信息（`v<Atelier 的版本>: …`）、tag、几个会话一起做，不照本文件的「版本」和「Git」。那边还有别的会话（Atelier 自己的、Peck、Pith），工作区里别人没提交的改动别动、别还原，只提交自己改的。
 - **全部权限**（2026-11-27 我定）：这边的会话对 Atelier 有全部权限：Atelier 本体（`bench/`、共用的 `tooling/`、`skills/`、`docs/`、根目录的规则和配置）和 Pomelo 负责的那块（`schemes/pomelo/`、`canvases/pomelo-*/`、`tooling/atlas/`、`tooling/handmade/`）都能直接编辑、优化、更新，照那边的规矩提交、打 tag，不用问、不用另开会话；用的时候发现 Atelier 不顺就回那边改，记进它的 `CHANGELOG.md`。只有两件先问我：改别的项目的方案（Pith、Peck、Vermilion）；给 Atelier 加新功能（修小毛病、改顺手的直接做）。细则见 Atelier `CLAUDE.md`「几个会话怎么分」。方案自己的版本记在 `schemes/pomelo/scheme.json`、tag `pomelo-v<版本>`，和 App 的版本号无关。
 - **新设计**：先在 Atelier 的本地画布上出样子（Pomelo Explore 加一页，照它的 `design-loop` Skill），我在 bench 或「有板有眼」里批；Atelier 的画布和 Design System 默认只在本地，我说了才发到云端（Atelier `CLAUDE.md`「画布与 bench」；问卷页照它的 `questionnaire` Skill 发）。批了源进 `canvases/pomelo-<名字>/`、资产进 `schemes/pomelo/`，再发版、提交、打 tag、核对 tag、同步。方案发版、Design System「Pomelo 柚儿园」的更新、同步进来都由这边的会话做。
 - **同步来的资产**在 `src/vendor/pomelo/`（单向，核对 tag 后 `sync`，不手改，要改回那边改）：`pomelo.css`、`ds.css`、`tokens.ts`、手画零件 `handmade.js`、`marks/`（柚子的表情、模块贴纸、界面小图标、空状态插图、菜单栏和 App 图标……）、Atlas 的设计快照、`VERSION`、`SHA256SUMS`。根元素的 `data-palette`、`data-theme` 由 `src/shared/appearance.ts` 写，`dark:` 只看 `data-theme`。
@@ -43,7 +43,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 
 ## 引擎
 
-- Pomelo 用到的引擎都在 `~/Documents/GitHub/agent-engine`（1.3.0 起一个公开仓库、一个版本号；柚子的工具走装好的 `engine` 命令，Pub2MD、知识库识别、见字如面导出在 `src-tauri/Cargo.toml` 里钉它的 `engine-core`、`engine-pdf`）。这边的会话可以直接改它们、照那边的规矩提交和打 tag，不用问、不用另开会话；动之前读它的 `CLAUDE.md`、`HANDOFF.md`、`ROADMAP.md`。
+- Pomelo 用到的引擎都在 `~/Documents/Forge/agent-engine`（1.3.0 起一个公开仓库、一个版本号；柚子的工具走装好的 `engine` 命令，Pub2MD、知识库识别、见字如面导出在 `src-tauri/Cargo.toml` 里钉它的 `engine-core`、`engine-pdf`）。这边的会话可以直接改它们、照那边的规矩提交和打 tag，不用问、不用另开会话；动之前读它的 `CLAUDE.md`、`HANDOFF.md`、`ROADMAP.md`。
 - 细则（改已有接口先问我、版本号、开发时怎么指本机路径、push 先后）见引擎 `CLAUDE.md`「二」末尾「改用到的引擎」（总仓库 `docs/decisions/0009`）。没用到的引擎只读。
 - **引擎的会话来改 Pomelo**（2026-12-01 我定，总仓库 `docs/decisions/0017`）：Pomelo 用到的引擎（直接、间接用到的和当期正在接的）的会话可以直接改 Pomelo：改钉、跟着改调用的代码、优化接口，不用另开会话。必读本文件，照这里的规矩做（测试、Git、`HANDOFF.md`、正式版、数据目录）。版本是「开工前」第 1 条的例外，不用先问程度：Pomelo 正在做某一版就算进那一版；没在做新版时升最后一位（如 1.2.2 → 1.2.3），照「工作方式」做完直接装正式版（先做升级测试；钉的 tag 要已经推上 GitHub，没推先用 `[patch]` 指本机路径提交，正式版等推了、换回钉 tag 再装）。要给 Pomelo 加功能、改界面和我看得见的行为，照旧先问我。
 - **统一钉最新版本**（同上）：Pomelo 引用的引擎都钉它最新的 tag，即使只用到其中一部分；开了哪些 feature、用哪些工具写在 `docs/architecture.md`。
@@ -62,7 +62,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 
 ## 个人网站
 
-- `~/Documents/GitHub/personal-website`：独立项目（Astro，仓库 `elenskye/elenskye-website`，`main` 推上去 Vercel 自动上线），有自己的 `AGENTS.md`、`ROADMAP.md`、`DEPLOY.md`，碰之前先读。它的规矩：Agent 不审查、不代拟网站内容；push、PR、部署要站主授权；方案获批不等于开工。
+- `~/Documents/Forge/personal-website`：独立项目（Astro，仓库 `elenskye/elenskye-website`，`main` 推上去 Vercel 自动上线），有自己的 `AGENTS.md`、`ROADMAP.md`、`DEPLOY.md`，碰之前先读。它的规矩：Agent 不审查、不代拟网站内容；push、PR、部署要站主授权；方案获批不等于开工。
 - 内容只在「呦呦漫游」（`site/`）里编辑和发布：只在网站文件夹里，不进 `pomelo.db`、备份、导出、撤销、搜索；内容格式只在 `site/` 的 Rust 里写一份，网站改了格式我会说。
 - **真的网站文件夹只读**：只读文件、只用只读的 git 命令（status、log、diff、show），提交、推送、拉取、切分支由我做。开发和测试用副本加本机的假远端（`site::mode`），绝不往真的 GitHub 推。改网站项目里的代码和文档要我说开工，只改文件、不碰 git。
 

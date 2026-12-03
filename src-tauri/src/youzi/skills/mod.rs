@@ -501,26 +501,69 @@ pub fn tools(skills: &[&Skill]) -> Vec<Value> {
     out
 }
 
-/// The part of the system message about skills (empty when none is offered).
+/// The part of the system message about skills (empty when none is offered). The engine's tools are named as far as
+/// the list read has them (enginekit.rs).
 pub fn instructions(skills: &[&Skill], forced: &[String]) -> String {
+    let cat = enginekit::known();
+    instructions_with(skills, forced, &|name| cat.has(name))
+}
+
+/// The PDF 工具箱's line: only the tools this reply has (`has`); none of them, no line.
+fn pdf_line(has: &dyn Fn(&str) -> bool) -> String {
+    let tools: Vec<&str> = [
+        ("pdf_read", "pdf_read 按页读（扫描页会在本机识别）"),
+        ("pdf_find", "pdf_find 按字找（繁简、跨行都找得到）"),
+        ("pdf_outline", "pdf_outline 看目录"),
+        ("pdf_info", "pdf_info 看页数和信息"),
+        ("pdf_render", "pdf_render 看某一页的样子（只有云端模型能看）"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| has(n))
+    .map(|(_, t)| t)
+    .collect();
+    if tools.is_empty() {
+        return String::new();
+    }
+    let instead = if has("pdf_read") { "（读文件、查知识库不读 PDF）" } else { "" };
+    let mathpix = match (has("pdf_mathpix"), has("pdf_mathpix_quote")) {
+        (true, true) => "公式、复杂排版要逐字准时可用 pdf_mathpix（先用 pdf_mathpix_quote 看价钱和要不要先问用户；没同意就不上传）。",
+        (true, false) => "公式、复杂排版要逐字准时可用 pdf_mathpix（没同意就不上传）。",
+        _ => "",
+    };
+    format!("\n- PDF 工具箱（pdf_*）：这个问题带的 PDF 和知识库里的 PDF 都用它{instead}：{}。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。{mathpix}", tools.join("，"))
+}
+
+/// `instructions` with the engine tools this reply has given (`has`: by name).
+pub fn instructions_with(skills: &[&Skill], forced: &[String], has: &dyn Fn(&str) -> bool) -> String {
     if skills.is_empty() {
         return String::new();
     }
     let mut s = String::from("【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。");
+    // PDFs are the PDF 工具箱's only while it can read one (files.rs `run`, knowledge.rs)
+    let pdf = has("pdf_read");
     for sk in skills {
+        if sk.key == PDF {
+            s.push_str(&pdf_line(has));
+            continue;
+        }
         s.push_str(match sk.key {
             BOOKS => "\n- 书单检索（pomelo_find_book）：要补书的作者、国家、类型，或者推荐书的时候用：推荐的每一本先核对（真的有、作者对），再写进回答，标出处。",
             FILMS => "\n- 影单检索（pomelo_find_film）：电影、剧集、动漫同上。",
-            FILES => "\n- 读文件（pomelo_file）：这个问题带的附件和项目资料；没有全部给你时先看目录，再按段号读需要的部分，用到的标出处。文档里的图片用 images、look 看。PDF 不用它，用 pdf_*。",
+            FILES => "\n- 读文件（pomelo_file）：这个问题带的附件和项目资料；没有全部给你时先看目录，再按段号读需要的部分，用到的标出处。文档里的图片用 images、look 看。",
             WORD => "\n- Word 工具箱（pomelo_word）：用户要改 Word 文件时，read 读要改的部分，再调用 edit 把改好的整段文字放进确认卡片；要把写好的内容存成 Word 时用 create。只在回答里写改法不会进卡片：要改就一定调用 edit / create，它返回「已放进确认卡片」之后才能说放进去了；也不要说已经改好、已经存好（用户确认后才写）。只是问意见、没让改时不用 edit。",
             TEXT => "\n- 文本工具箱（pomelo_text）：用户要改 Markdown、纯文本文件时，read 之后调用 edit 提议改动，规矩同 Word 工具箱。",
             EXCEL => "\n- Excel 工具箱（pomelo_excel）：用户要改 Excel（.xlsx）、要把表格存成 Excel 时用：read 读要改的部分，再调用 edit 放进确认卡片，新建用 create。规矩同 Word 工具箱：只在回答里写改法不会进卡片，也不要说已经改好、已经存好。",
             QBANK_RESUME | QBANK_GENERAL | QBANK_JOB => "",
             SEEKER => "\n- Seeker 资料（pomelo_seeker）：问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用，只读；回答里引用原文，不要改写成新的事实。",
-            KB => "\n- 查知识库（pomelo_kb）：问到用户自己的文件、文档里的内容时先 search；问有哪些文件时用 files；要读完整的一份时 outline 再 read，用到的标出处；问到图片时用 files 找、look 看，文档里的图先 images 再 look；查不到就说没查到。知识库里的 PDF 要读整篇、按字找、看某一页时用 pdf_*（file 写 files 列出的路径）。",
-            PDF => "\n- PDF 工具箱（pdf_*）：这个问题带的 PDF 和知识库里的 PDF 都用它（读文件、查知识库不读 PDF）：pdf_read 按页读（扫描页会在本机识别），pdf_find 按字找（繁简、跨行都找得到），pdf_outline 看目录，pdf_info 看页数和信息，pdf_render 看某一页的样子（只有云端模型能看）。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。公式、复杂排版要逐字准时可用 pdf_mathpix（先用 pdf_mathpix_quote 看价钱和要不要先问用户；没同意就不上传）。",
+            KB => "\n- 查知识库（pomelo_kb）：问到用户自己的文件、文档里的内容时先 search；问有哪些文件时用 files；要读完整的一份时 outline 再 read，用到的标出处；问到图片时用 files 找、look 看，文档里的图先 images 再 look；查不到就说没查到。",
             _ => "\n- 联网搜索（pomelo_web_search）：问到最近的事、你不知道或可能过时的事时用；可以换个说法再搜一次。",
         });
+        if pdf && sk.key == FILES {
+            s.push_str("PDF 不用它，用 pdf_*。");
+        }
+        if pdf && sk.key == KB {
+            s.push_str("知识库里的 PDF 要读整篇、按字找、看某一页时用 pdf_*（file 写 files 列出的路径）。");
+        }
     }
     let qbank: Vec<String> = skills.iter().filter_map(|sk| qbank::category(sk.tool).map(|c| format!("{} {c}", sk.tool))).collect();
     if !qbank.is_empty() {
@@ -722,6 +765,8 @@ pub struct SkillInfo {
     /// Books / films send the contact to Wikidata / Open Library (one setting for both).
     pub uses_contact: bool,
     pub contact: Option<String>,
+    /// PDF 工具箱: why it has nothing to read with (`engine` missing, too old, stuck), in a few words.
+    pub problem: Option<String>,
 }
 
 fn infos(conn: &Connection, p: &super::Youzi) -> Vec<SkillInfo> {
@@ -741,6 +786,7 @@ fn infos(conn: &Connection, p: &super::Youzi) -> Vec<SkillInfo> {
                 keys: s.keys.iter().map(|k| KeyInfo { account: k.account, label: k.label, required: k.required, saved: p.keys.has(k.account) }).collect(),
                 uses_contact: s.key == BOOKS || s.key == FILMS,
                 contact: contact(conn),
+                problem: if s.key == PDF { enginekit::pdf_problem() } else { None },
             }
         })
         .collect()
@@ -750,8 +796,12 @@ fn key_spec(account: &str) -> Result<&'static KeySpec, String> {
     SKILLS.iter().flat_map(|s| s.keys.iter()).find(|k| k.account == account).ok_or_else(|| "没有这个 Key".to_string())
 }
 
+/// Also where the engine's list is read (again, when the last try failed) for the page: off the main thread, since
+/// it starts `engine`.
 #[tauri::command]
-pub fn youzi_skills(state: State<AppState>) -> Result<Vec<SkillInfo>, String> {
+pub async fn youzi_skills(app: AppHandle) -> Result<Vec<SkillInfo>, String> {
+    let _ = tauri::async_runtime::spawn_blocking(enginekit::catalog).await;
+    let state = app.state::<AppState>();
     state.youzi.with_db(|c| Ok(infos(c, &state.youzi)))
 }
 
@@ -908,7 +958,8 @@ mod tests {
         let all: Vec<&Skill> = SKILLS.iter().collect();
         let defs = tools(&all);
         // twelve skills of one tool each, and the engine's tools (in tests engine-pdf's own list, all with PDF 工具箱)
-        let engine = &enginekit::catalog().tools;
+        let cat = enginekit::catalog();
+        let engine = &cat.tools;
         assert!(engine.len() >= 7 && engine.iter().all(|(e, _)| e == "pdf"));
         assert_eq!(defs.len(), 12 + engine.len());
         assert!(engine.iter().all(|(_, t)| is_tool(&t.name) && by_tool(&t.name).map(|s| s.key) == Some(PDF) && defs.iter().any(|d| d["function"]["name"] == t.name)));
@@ -931,6 +982,14 @@ mod tests {
         let text = instructions(&all, &[WEB.into(), BOOKS.into()]);
         assert!(text.contains("已经用问题先搜了一次") && text.contains("先调用 pomelo_find_book"));
         assert!(instructions(&[], &[]).is_empty());
+        // the engine's tools are named only when the reply has them: all of them here (the built-in list)…
+        assert!(text.contains("PDF 不用它，用 pdf_*。") && text.contains("知识库里的 PDF 要读整篇") && text.contains("pdf_read 按页读") && text.contains("pdf_mathpix（先用 pdf_mathpix_quote"), "{text}");
+        // …no Mathpix (no keys, or the dev app), no page images…
+        let some = instructions_with(&all, &[], &|n| ["pdf_read", "pdf_find", "pdf_info"].contains(&n));
+        assert!(some.contains("pdf_read 按页读（扫描页会在本机识别），pdf_find 按字找（繁简、跨行都找得到），pdf_info 看页数和信息。file 写") && !some.contains("pdf_render") && !some.contains("pdf_outline") && !some.contains("mathpix"), "{some}");
+        // …and no `engine` at all: nothing points at pdf_*, 读文件 / 查知识库 read the PDFs
+        let none = instructions_with(&all, &[], &|_| false);
+        assert!(!none.contains("pdf_") && !none.contains("PDF 工具箱") && none.contains("读文件（pomelo_file）") && none.contains("查知识库（pomelo_kb）"), "{none}");
         assert!(mock_calls("今天有什么新闻", &text).iter().all(|c| c.0 != "pomelo_web_search")); // searched up front instead
         assert_eq!(mock_calls("查一下《三体》的作者", "")[0], ("pomelo_find_book", json!({ "titles": ["三体"] })));
         assert_eq!(mock_calls("《霸王别姬》的导演是谁", "")[0].0, "pomelo_find_film");

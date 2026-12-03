@@ -56,5 +56,5 @@
 
 ## 相关项目
 
-- 个人网站：`~/Documents/GitHub/personal-website`（独立项目，自己的文档和规则），在「呦呦漫游」里编辑和发布。
+- 个人网站：`~/Documents/Forge/personal-website`（独立项目，自己的文档和规则），在「呦呦漫游」里编辑和发布。
 - Seeker：`~/Documents/Seeker`（求职资料，不是 Git 仓库）；它的主体是柚子的助手「Seeker」（资料以 `youzi.db` 为准；`knowledge/` 和 `cv/` 能加进知识库「Seeker」；导出的 Word 存回 `cv/cn/`、`cv/en/`；`material/` 只列文件名），投石问路继续管投递。

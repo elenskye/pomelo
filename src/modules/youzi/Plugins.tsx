@@ -70,6 +70,7 @@ function SkillPane(props: { skill: Skill }) {
       <div className="flex items-baseline gap-2">
         <p className="text-base font-bold">{s.name}</p>
         <span className="rounded-control bg-muted px-1.5 text-xs text-muted-foreground">{s.command}</span>
+        {s.problem && <span className="text-xs text-destructive">{s.problem}</span>}
       </div>
       <FlowChart flow={s.flow} />
       <div className="flex max-w-lg flex-col gap-4">

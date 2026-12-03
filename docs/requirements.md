@@ -236,7 +236,7 @@
 
 ## 个人网站「呦呦漫游」
 
-- **是什么**：在 Pomelo 里编辑、发布个人网站 elenskye.com。网站是独立的项目（`~/Documents/GitHub/personal-website`，推到 GitHub 的 `main` 后 Vercel 自动上线），内容就是它文件夹里的文件；Pomelo 只记文件夹在哪（「设置 → 模块」），不另存，不进 Pomelo 的备份、导出、⌘Z、全局搜索、首页和今日简报。做法见 `architecture.md`「呦呦漫游（个人网站）」。
+- **是什么**：在 Pomelo 里编辑、发布个人网站 elenskye.com。网站是独立的项目（`~/Documents/Forge/personal-website`，推到 GitHub 的 `main` 后 Vercel 自动上线），内容就是它文件夹里的文件；Pomelo 只记文件夹在哪（「设置 → 模块」），不另存，不进 Pomelo 的备份、导出、⌘Z、全局搜索、首页和今日简报。做法见 `architecture.md`「呦呦漫游（个人网站）」。
 - **本地预览**：没开网站的本地服务就先启动，退出 Pomelo 时停掉它自己启动的。预览先保存，再在 Pomelo 的预览窗口里打开这一页（当前的语言）。
 - **发布**：
   - 待发布的改动：内容按条目列（「作品《…》中文」「图片 …」），代码列文件名，能看差异（图片看前后）；终端里提交了还没推的也列出。不放弃改动，不撤回发布，不提醒。
@@ -272,7 +272,7 @@
 
 ## 有板有眼
 
-- **是什么**：在 Pomelo 里看 visual-atelier 的 Design System、Motion Deck（动效零件）、Explore Deck（每个方案一块探索画布）和问卷页，不用开浏览器。画布由 visual-atelier 自己的引擎（bench，只听本机）显示；Pomelo 不存任何一份，只记文件夹在哪（默认 `~/Documents/GitHub/visual-atelier`，能换）。做法见 `architecture.md`「有板有眼」。
+- **是什么**：在 Pomelo 里看 visual-atelier 的 Design System、Motion Deck（动效零件）、Explore Deck（每个方案一块探索画布）和问卷页，不用开浏览器。画布由 visual-atelier 自己的引擎（bench，只听本机）显示；Pomelo 不存任何一份，只记文件夹在哪（默认 `~/Documents/Forge/visual-atelier`，能换）。做法见 `architecture.md`「有板有眼」。
 - **页面**：没在跑时先启动。左栏照 visual-atelier 的菜单分类（Design System、Motion Deck、Explore Deck、Questionnaire、Checks），每类能收起（记住）；点开的 Explore Deck 按页列出画板，默认只展开正在看的那页。平移缩放、换页、单张铺满、Tweaks、深色和减弱动效、批准和退回都在画布界面里做；左栏和画布互相跟着。缩得很小、在视野外的板定格不动，指着、选中、试玩时才动（免得拖慢 Pomelo）。能重新读画布；下次打开回到上次看的那一块。
 - **改名、删除**（左栏和画布界面里都能做，两边跟着变）：
   - Explore Deck、问卷页、画布的每一页、开着的页下面的每张画板：就地改名（画板只改标题，文件名不变）、删除（先问；进 visual-atelier 的回收处，画板连同批准记录；能撤销放回去，之后要找回让 Agent 从回收处放回）。

@@ -251,7 +251,7 @@ fn runs_are_recorded() {
 fn the_agent_never_sees_vault() {
     let (_d, j, _v) = sandbox("agent-vault");
     let js = crate::youzi::assistants::janitor::Settings::default();
-    let site = "/Users/me/Documents/GitHub/personal-website";
+    let site = "/Users/me/Documents/Forge/personal-website";
     let look = |args: &str| agent::look_with(&j, &js, &[], site, args, 8000);
     let a = look(r#"{"view":"folder","path":"~/Downloads"}"#);
     assert!(a.text.contains("资料") && !a.text.to_lowercase().contains("vault"), "{}", a.text);

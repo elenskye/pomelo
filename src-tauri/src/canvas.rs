@@ -1,5 +1,5 @@
 //! 有板有眼: visual-atelier's canvases, looked at inside Pomelo. Pomelo keeps none of it — the canvases are files in the
-//! visual-atelier folder (`~/Documents/GitHub/visual-atelier`, or the folder in the setting `canvas.folder`), shown
+//! visual-atelier folder (`~/Documents/Forge/visual-atelier`, or the folder in the setting `canvas.folder`), shown
 //! by that repository's own viewer, the bench: `node bench/bin/dw.js serve`, a server on 127.0.0.1 whose page is the
 //! canvas UI (pan, pages, one board full size, Tweaks, 批准). Pomelo starts it, asks it what there is, shows its page
 //! in a frame and stops it, all through the interface the bench gives other programs (its README「给别的程序用」):
@@ -49,7 +49,7 @@ impl Canvas {
     }
 
     pub fn default_folder(&self) -> PathBuf {
-        self.home.join("Documents/GitHub/visual-atelier")
+        self.home.join("Documents/Forge/visual-atelier")
     }
 
     /// Pomelo is quitting: the bench we started stops with it.
@@ -784,7 +784,7 @@ mod tests {
     #[ignore]
     fn real_canvas_bench() {
         let home = PathBuf::from(std::env::var("HOME").unwrap());
-        let folder = home.join("Documents/GitHub/visual-atelier");
+        let folder = home.join("Documents/Forge/visual-atelier");
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let c = Canvas { home, port, server: Server::default() };
         let t = Instant::now();

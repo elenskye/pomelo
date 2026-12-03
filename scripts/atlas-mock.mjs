@@ -4,10 +4,9 @@
 // Run when the sample or the data shape changes:  node scripts/atlas-mock.mjs
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { pathToFileURL } from "node:url";
 
-const va = process.env.VISUAL_ATELIER || path.join(os.homedir(), "Documents/GitHub/visual-atelier");
+const va = process.env.VISUAL_ATELIER || path.join(import.meta.dirname, "../../visual-atelier");
 const { sampleYear } = await import(pathToFileURL(path.join(va, "schemes/pomelo/atlas/tabloid/sample.mjs")).href);
 const shift = (run, year) => JSON.parse(JSON.stringify(run).replaceAll("2025", "#LAST#").replaceAll("2026", String(year)).replaceAll("#LAST#", String(year - 1)));
 const runs = [

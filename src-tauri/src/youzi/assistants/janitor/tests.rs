@@ -9,7 +9,7 @@ fn sandbox(name: &str) -> (TempDir, Janitor) {
     (dir, j)
 }
 
-const SITE: &str = "/Users/me/Documents/GitHub/personal-website";
+const SITE: &str = "/Users/me/Documents/Forge/personal-website";
 
 fn scanned(j: &Janitor) -> Overview {
     let out = scan::scan(&j.config(SITE, vec![]), &j.sys(), &Progress::default()).unwrap();
@@ -285,7 +285,7 @@ fn library_names() {
     assert_eq!(scan::bundle_like("Google"), None);
     assert_eq!(scan::bundle_like("Code"), None);
     let p = rules::Protected::new("/Users/me", SITE);
-    assert_eq!(p.of("/Users/me/Documents/GitHub"), Some("个人网站"));
+    assert_eq!(p.of("/Users/me/Documents/Forge"), Some("个人网站"));
 }
 
 /// The real disk, read only (asked first): `cargo test --release real_janitor_scan -- --ignored --nocapture`.
@@ -299,7 +299,7 @@ fn real_janitor_scan() {
     if !Sys::Real.full_disk_access() {
         skip.extend(scan::TCC.iter().map(|p| format!("{home}/{p}")));
     }
-    let cfg = Config { root: "/".into(), home: home.clone(), site: format!("{home}/Documents/GitHub/personal-website"), allocated: true, skip, now: unix_now(), threads: 8, rules: vec![] };
+    let cfg = Config { root: "/".into(), home: home.clone(), site: format!("{home}/Documents/Forge/personal-website"), allocated: true, skip, now: unix_now(), threads: 8, rules: vec![] };
     let sys = Sys::Real;
     let t = std::time::Instant::now();
     let out = scan::scan(&cfg, &sys, &Progress::default()).unwrap();
@@ -534,7 +534,7 @@ fn cleaning_litter() {
     for gone in ["Documents/.DS_Store", "Downloads/.DS_Store", "Documents/~$论文草稿.docx", "Documents/.~lock.报告.odt#", "Downloads/资料/~$周报.docx"] {
         assert!(!j.real_of(&format!("/Users/me/{gone}")).exists(), "{gone}");
     }
-    for kept in ["Documents/Seeker/.DS_Store", "Documents/Seeker/cv/cn/~$简历-v3.docx", "Documents/GitHub/personal-website/.DS_Store", "Library/.DS_Store", "Documents/论文草稿.docx"] {
+    for kept in ["Documents/Seeker/.DS_Store", "Documents/Seeker/cv/cn/~$简历-v3.docx", "Documents/Forge/personal-website/.DS_Store", "Library/.DS_Store", "Documents/论文草稿.docx"] {
         assert!(j.real_of(&format!("/Users/me/{kept}")).exists(), "{kept}");
     }
     assert!(j.real_of("/Applications/Google Chrome.app/Contents/.DS_Store").exists());
