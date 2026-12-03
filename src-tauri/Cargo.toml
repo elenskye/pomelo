@@ -49,15 +49,13 @@ tauri-plugin-global-shortcut = "2"
 # Engines (1.3.0: all in agent-engine, one repo, one tag; Pith decisions/0053). 柚子's engine tools are not built in: they
 # come from the installed `engine` command (engine-core's runtime, youzi/skills/enginekit.rs). What Pomelo calls itself
 # (Pub2MD, the 知识库's PDFs, scans, citations' pages) still uses the crates.
-# While developing: agent-engine isn't on GitHub yet, so local paths; once v1.0.0 is pushed:
-# `git = "https://github.com/elenskye/agent-engine", tag = "v1.0.0"`.
-engine-core = { path = "../../agent-engine/core" }
+engine-core = { git = "https://github.com/elenskye/agent-engine", tag = "v1.0.1" }
 # PDF (v1.2): `pdfium` puts lost ligatures back (PDFium linked statically, scripts/pdfium.sh); `fake` is the simulated
 # Mathpix of mock mode (Pub2MD)
-engine-pdf = { path = "../../agent-engine/engines/pdf", features = ["pdfium", "fake"] }
+engine-pdf = { git = "https://github.com/elenskye/agent-engine", tag = "v1.0.1", features = ["pdfium", "fake"] }
 
 [dev-dependencies]
-engine-pdf = { path = "../../agent-engine/engines/pdf", features = ["pdfium", "samples"] }
+engine-pdf = { git = "https://github.com/elenskye/agent-engine", tag = "v1.0.1", features = ["pdfium", "samples"] }
 
 [profile.release]
 codegen-units = 1

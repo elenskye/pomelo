@@ -1253,6 +1253,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 [[package]]
 name = "engine-core"
 version = "1.0.1"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.0.1#071fa544f053e7907fd8584334c6adbe452732cb"
 dependencies = [
  "serde",
  "serde_json",
@@ -1266,6 +1267,7 @@ dependencies = [
 [[package]]
 name = "engine-pdf"
 version = "1.0.1"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.0.1#071fa544f053e7907fd8584334c6adbe452732cb"
 dependencies = [
  "engine-core",
  "log",
