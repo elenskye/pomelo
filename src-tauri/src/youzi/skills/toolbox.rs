@@ -28,6 +28,7 @@ pub const EXCEL_TOOL: &str = "pomelo_excel";
 /// A workbook bigger than this isn't read.
 const MAX_EXCEL: u64 = 50 * 1024 * 1024;
 
+#[cfg(test)]
 pub fn is_tool(name: &str) -> bool {
     name == WORD_TOOL || name == TEXT_TOOL || name == EXCEL_TOOL
 }

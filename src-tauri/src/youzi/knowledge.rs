@@ -357,6 +357,26 @@ pub fn scope(conn: &Connection, session: Option<i64>, project: Option<i64>, draf
     scope_with(conn, session, project, draft, cloud, false)
 }
 
+/// 查知识库: the conversation's 知识库 (skills/ offers it; chat.rs runs it with `kb_tool` / `look`).
+pub const TOOL: &str = "pomelo_kb";
+
+const DESCRIPTION: &str = "查用户的知识库（自己的文件夹和保存的网页）。view=search（默认）：按意思找和问题有关的段落，重排后最多 6 段；问到用户自己的资料、文档里的内容时先用它，可以换个说法再查。view=files：列出库里有哪些文件（keyword 按路径里的字筛）。view=outline：看某个文件的目录（每段的编号和开头）；view=read：按段号读这个文件的全文（from、to）；view=find：在这个文件里按字找（keyword）。要知道有哪些文件、要读完整的一份文档时用 files 再 outline / read。图片没有文字，按意思找不到：files 里标着「图片」，view=look 看一张（file 写它的路径；一次一张，要看几张就调用几次）。Word、PowerPoint、PDF 里嵌的图片：view=images 列出，view=look 看（image 写图号，PDF 用 page 看那一页）。";
+
+pub fn tool() -> serde_json::Value {
+    use serde_json::json;
+    let sd = |d: &str| json!({ "type": "string", "description": d });
+    json!({ "type": "function", "function": { "name": TOOL, "description": DESCRIPTION, "parameters": { "type": "object", "properties": {
+        "view": { "type": "string", "enum": ["search", "files", "outline", "read", "find", "images", "look"] },
+        "query": sd("search：要找什么，一句话说清"),
+        "keyword": sd("files：路径里的字；find：要找的字（空格隔开的几个字都要有）"),
+        "file": sd("outline / read / find / images / look：文件的路径（files 列出的）"),
+        "image": { "type": "integer", "description": "look：图号（images 列出的）" },
+        "page": { "type": "integer", "description": "look：PDF 的第几页" },
+        "from": { "type": "integer", "description": "read：从第几段（1 开始）" },
+        "to": { "type": "integer", "description": "read：到第几段（默认同 from）" }
+    }, "required": ["view"] } } })
+}
+
 /// What 查知识库 (the skill) may search for a conversation: its libraries whether its switch is on or not.
 pub fn tool_scope(conn: &Connection, session: i64, cloud: bool) -> Result<Option<Scope>, String> {
     Ok(scope_with(conn, Some(session), None, None, cloud, true)?.filter(|s| !s.sources.is_empty()))

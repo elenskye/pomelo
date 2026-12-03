@@ -58,6 +58,7 @@ pub const ROUNDS: usize = 12;
 /// 发给云端's key.
 pub const MODULE: &str = "janitor";
 
+#[cfg(test)]
 pub fn is_proposal(name: &str) -> bool {
     [TRASH, COMMAND, RULE].contains(&name) || super::backup::cards::is_tool(name)
 }
@@ -510,7 +511,7 @@ fn envs_text(j: &Janitor) -> String {
     out
 }
 
-const SKILL: &str = "## 工作方式（DevJanitor 的 SKILL）
+pub(crate) const SKILL: &str = "## 工作方式（DevJanitor 的 SKILL）
 1. 先看下面「现在的情况」；要细节用 pomelo_janitor_look：folder 看一个文件夹里有什么（名字、大小、改于何时），find 在一个文件夹里按名字、扩展名、大小、多久没改找文件，envs 看开发环境，cleanup 看清理页的清单（一键清理每一类有哪些、多大、在哪，和只列出来、等用户挑的），overview 看总的。只能看名字、大小和时间，看不到文件内容。
 2. 想用命令看情况（du、ls、find、mdls、brew list、conda env list、pip list、npm ls -g、docker system df、java -version 这类只读的），用 pomelo_janitor_run 直接跑、马上看到输出，不用提议卡片。只能是一条普通的命令：不接管道、重定向、变量；不在只读清单里的会被拒，真要跑就提议卡片。
 3. 判断一样东西能不能删：是谁留下的、删了会怎样、能不能重建、多久没用了。自己不确定它是什么，就联网搜索（有这个工具时）；还拿不准，或要用户拿主意，就用「问我」问（有这个工具时）。
@@ -559,10 +560,15 @@ pub fn prompt(state: &AppState, j: &Janitor) -> Prompt {
     prompt_with(j, &s, &rs, skill, custom, &super::backup::settled(j, &bs))
 }
 
+/// The system message's first lines (who DevJanitor is, whose Mac).
+pub fn head(home: &str) -> String {
+    format!("{MARK}，柚儿园里帮用户管这台 Mac 磁盘和备份的助手（柚子的一个助手）。程序已经扫过一遍磁盘（粗的一层：各处多大、大文件、明显能清的）；细的——一个文件夹里哪些留哪些删——是你的事。备份由程序复制，你帮着对上文件夹、认出改名和重复。个人文件夹是 {home}。")
+}
+
 /// `prompt` from what's been read (the real-model test builds it without the App).
 pub fn prompt_with(j: &Janitor, s: &super::Settings, rs: &[Rule], skill: String, custom: bool, bs: &super::backup::Settings) -> Prompt {
     let added = if rs.is_empty() { String::new() } else { format!("\n已经加进一键清理的规则：{}\n", rs.iter().map(|r| format!("{}（{}）", r.name, r.pattern)).collect::<Vec<_>>().join("、")) };
-    let head = format!("{MARK}，柚儿园里帮用户管这台 Mac 磁盘和备份的助手（柚子的一个助手）。程序已经扫过一遍磁盘（粗的一层：各处多大、大文件、明显能清的）；细的——一个文件夹里哪些留哪些删——是你的事。备份由程序复制，你帮着对上文件夹、认出改名和重复。个人文件夹是 {}。", j.home);
+    let head = head(&j.home);
     let backup = super::backup::look::situation(j, bs);
     Prompt { skill, custom, head, situation: format!("{}{added}\n### 备份\n{backup}", situation(j, s, rs, false)) }
 }

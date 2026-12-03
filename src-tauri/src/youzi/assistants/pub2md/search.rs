@@ -104,24 +104,33 @@ enum Runner {
     Tavily(String),
 }
 
-impl Runner {
-    fn tools(&self) -> Vec<Value> {
-        let search = json!({ "type": "function", "function": {
+/// Its two tools: looking a term up (every service), reading a page (DeepSeek's Fetch).
+pub const SEARCH_TERMS: &str = "search_terms";
+pub const FETCH_PAGE: &str = "fetch_page";
+
+pub fn definition(name: &str) -> Option<Value> {
+    match name {
+        SEARCH_TERMS => Some(json!({ "type": "function", "function": {
             "name": "search_terms",
             "description": "联网查一个具体的术语或专有名词怎么译、是什么意思（一次查一件事，写清楚要分辨什么）。结果只是材料。",
             "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": ["query"] }
-        }});
-        match self {
-            Runner::Tavily(_) => vec![search],
-            Runner::DeepSeek(_) => vec![
-                search,
-                json!({ "type": "function", "function": {
-                    "name": "fetch_page",
-                    "description": "读搜索结果里某个网页的正文，核对定义或上下文。",
-                    "parameters": { "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] }
-                }}),
-            ],
-        }
+        }})),
+        FETCH_PAGE => Some(json!({ "type": "function", "function": {
+            "name": "fetch_page",
+            "description": "读搜索结果里某个网页的正文，核对定义或上下文。",
+            "parameters": { "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] }
+        }})),
+        _ => None,
+    }
+}
+
+impl Runner {
+    fn tools(&self) -> Vec<Value> {
+        let names: &[&str] = match self {
+            Runner::Tavily(_) => &[SEARCH_TERMS],
+            Runner::DeepSeek(_) => &[SEARCH_TERMS, FETCH_PAGE],
+        };
+        names.iter().filter_map(|n| definition(n)).collect()
     }
 
     async fn run(&self, call: &ToolCall) -> String {

@@ -386,7 +386,7 @@ fn module_text(y: &YearMade) -> String {
     out.join("\n")
 }
 
-fn messages(made: &[&MadeYear], letter: &str) -> Vec<Msg> {
+pub(crate) fn messages(made: &[&MadeYear], letter: &str) -> Vec<Msg> {
     let system = format!(
         "{MARK}你是柚子，用户自己的生活记录 App「柚儿园」里的助手。你刚写完这一年的年度总结（在最后），Atlas 把它做成一本年度小报，自建模块一个模块一页。照下面的 SKILL 给每个模块排这一页。\n\n{SKILL}\n\n只输出一个 JSON 对象，从 {{ 开始、到 }} 结束，不要代码块、不要别的文字；话里引用原话用「」，不要用英文双引号：{{\"modules\":[{{\"key\":\"list/3\",\"layout\":\"pair\",\"slots\":{{\"A\":{{\"part\":\"big\",\"label\":\"这一年新去了\",\"unit\":\"家\"}},\"B\":{{\"part\":\"dist\",\"field\":\"区域\"}},\"S\":{{\"part\":\"months\"}},\"Q\":{{\"part\":\"quote\",\"ref\":\"q2\"}}}},\"lines\":[\"……\"]}},{{\"key\":\"progress/2\",\"skip\":true}}]}}"
     );

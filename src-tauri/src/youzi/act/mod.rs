@@ -121,14 +121,20 @@ fn label_of(tool: &str, module: &str, op: Option<&Op>) -> String {
 // ---------- tools and instructions ----------
 
 /// The write tools of modules this answer is offered (hidden ones aren't; cloud-refused ones are, to say so).
+#[cfg(test)]
 pub fn tools(access: &Access) -> Vec<Value> {
+    ACTS.iter().filter_map(|a| definition(a.tool, access)).collect()
+}
+
+/// One write tool's definition, when this answer is offered its module (None: not offered).
+pub fn definition(tool: &str, access: &Access) -> Option<Value> {
     let offered: Vec<&str> = access.offered().iter().map(|m| m.key).collect();
     let s = |d: &str| json!({ "type": "string", "description": d });
     let n = |d: &str| json!({ "type": "number", "description": d });
     let words = |d: &str| json!({ "type": "array", "items": { "type": "string" }, "description": d });
     let kinds: Vec<&str> = [("books", "book"), ("films", "film")].iter().filter(|(m, _)| offered.contains(m)).map(|(_, k)| *k).collect();
     let kind = json!({ "type": "string", "enum": kinds });
-    ACTS.iter()
+    act(tool)
         .filter(|a| offered.contains(&a.module) || (is_work(a.tool) && !kinds.is_empty()))
         .map(|a| {
             let (description, props, required): (&str, Value, Vec<&str>) = match a.tool {
@@ -185,7 +191,6 @@ pub fn tools(access: &Access) -> Vec<Value> {
             props["replace"] = s(REPLACE);
             json!({ "type": "function", "function": { "name": a.tool, "description": description, "parameters": { "type": "object", "properties": props, "required": required } } })
         })
-        .collect()
 }
 
 /// The `replace` argument of every tool that proposes into the card.

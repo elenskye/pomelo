@@ -428,8 +428,7 @@ fn backup_cards_are_checked_then_done_on_the_drive() {
         (cards::MOVE, json!({ "items": [{ "from": "照片", "to": "照片/里面", "why": "x" }] }), "自己里面"),
         (cards::MOVE, json!({ "items": [{ "from": "VAULT/秘密.txt", "to": "x", "why": "x" }] }), "不能动"),
         (cards::MOVE, json!({ "items": [{ "from": "../x", "to": "x", "why": "x" }] }), "不是硬盘上的路径"),
-        (cards::TRASH, json!({ "items": [{ "path": "回忆_2606", "why": "x" }] }), "不归备份管"),
-        (cards::TASK, json!({ "source": "~/Downloads/作品", "target": "作品", "why": "x" }), "清单"),
+        ("pomelo_janitor_backup_trash", json!({ "items": [{ "path": "回忆_2606", "why": "x" }] }), "没有这个工具"),
     ] {
         let e = build(&j, &s, name, args.clone()).unwrap_err();
         assert!(e.contains(why), "{args}: {e}");

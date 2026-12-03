@@ -2,9 +2,9 @@
 //! rule ones in `janitor_cards` (agent.rs `Card`), each for the drive it was proposed on (`drive`: its UUID):
 //! - `move` (`MOVE`): renames or moves on the drive (paths relative to its root): never copies, never deletes;
 //!   a task whose drive folder moves follows it; folders a move empties go (a lone .DS_Store counts as empty).
-//! - `drive_trash` (`TRASH`, until 1.1.2): duplicates to the drive's Trash. Not the backup's business any more
-//!   (DevJanitor finds the Mac's own): none new, an old one only says so when clicked.
-//! - `task` (`TASK`, until 1.1.1): a new or changed task. The 清单 (1.1.2) makes the tasks now: likewise.
+//! - `drive_trash` (until 1.1.2): duplicates to the drive's Trash. Not the backup's business any more (DevJanitor finds
+//!   the Mac's own): no tool makes one, an old one only says so when clicked.
+//! - `task` (until 1.1.1): a new or changed task. The 清单 (1.1.2) makes the tasks now: likewise.
 //! Rust checks a proposal before it's a card (paths there, VAULT, ARCHIVE and folders not picked refused) and
 //! again when I click. None of it is undone (requirements: 跟着改名不进撤销).
 
@@ -19,12 +19,10 @@ use std::sync::atomic::AtomicBool;
 use tauri::State;
 
 pub const MOVE: &str = "pomelo_janitor_backup_move";
-pub const TRASH: &str = "pomelo_janitor_backup_trash";
-pub const TASK: &str = "pomelo_janitor_backup_task";
 const ITEMS_MAX: usize = 100;
 
 pub fn is_tool(name: &str) -> bool {
-    [MOVE, TRASH, TASK].contains(&name)
+    name == MOVE
 }
 
 pub fn is_kind(kind: &str) -> bool {
@@ -119,8 +117,6 @@ pub fn build(j: &Janitor, s: &Settings, name: &str, args: &str) -> Result<Card, 
         return Err("还没选移动硬盘（用户在「备份」页选）".into());
     }
     match name {
-        TASK => Err("任务改成了「备份」的清单：要备份 Downloads 里的文件夹，叫用户去清单里勾上，不出卡片".into()),
-        TRASH => Err("硬盘上的重复不归备份管，不提议".into()),
         MOVE => {
             let dv = drive.ok_or("移动硬盘没插上：插上了再提议")?;
             let mut items: Vec<TrashItem> = Vec::new();

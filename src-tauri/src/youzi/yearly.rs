@@ -208,7 +208,7 @@ pub fn month_spans(months: &[String]) -> String {
     out.join("、")
 }
 
-fn month_messages(year: &str, month: &str, text: &str, pieces: bool) -> Vec<Msg> {
+pub(crate) fn month_messages(year: &str, month: &str, text: &str, pieces: bool) -> Vec<Msg> {
     let system = format!(
         "{MONTH_MARK}你在帮柚子准备用户 {year} 年的年度总结，现在读 {m} 的全部记录（来自用户自己的生活记录 App「柚儿园」）。把它整理成这个月的要点，交给之后写全年的人：他看不到原始记录，所以尽量留下原样的信息。\n\
          - 这个月做了什么、做成了什么、发生了什么、在想什么、心情怎样：一条一条写，带上日期；人名、地名、书名和事情的名称照原样写。\n\
@@ -221,7 +221,7 @@ fn month_messages(year: &str, month: &str, text: &str, pieces: bool) -> Vec<Msg>
     vec![Msg::new("system", &system), Msg::new("user", text)]
 }
 
-fn piece_messages(year: &str, month: &str, i: usize, n: usize, text: &str) -> Vec<Msg> {
+pub(crate) fn piece_messages(year: &str, month: &str, i: usize, n: usize, text: &str) -> Vec<Msg> {
     let system = format!(
         "{PIECE_MARK}你在帮柚子准备用户 {year} 年的年度总结。{} 的记录太多，分 {n} 段读，这是第 {i} 段。记下这一段的要点：做了什么、发生了什么、在想什么（带日期，名称照原样写），再摘 1～3 句原话（照抄不改字，带日期）。只根据记录，不要编；不超过 500 字。",
         month_label(month)

@@ -44,6 +44,8 @@ pub mod reading;
 pub mod rerank;
 pub mod scans;
 pub mod schedule;
+pub mod handbook;
+pub mod prompts;
 pub mod skills;
 pub mod tools;
 pub mod runtime;
@@ -269,11 +271,11 @@ impl Youzi {
             return Ok(Route { target, model: format!("local:{}", m.key), name: p.name.clone(), window, think: cloud::Think::local(m.thinking), level });
         }
         let id = p.cloud_id().unwrap_or_default();
-        let mut m = self.with_db(|c| cloud::model(c, id))?.ok_or("这个预设用的模型已经被删除了，请在「设置 → 模型预设」里改一下。")?;
+        let mut m = self.with_db(|c| cloud::model(c, id))?.ok_or("这个预设用的模型已经被删除了，请在「柚子 → 手册 → 预设」里改一下。")?;
         m.context_window = p.max_input.map_or(m.context_window, |n| n.min(m.context_window));
         m.max_output_tokens = p.max_output.map_or(m.max_output_tokens, |n| n.min(m.max_output_tokens)).min(m.context_window - 1);
         m.profile = p.name.clone();
-        let key = if with_key { self.keys.read(m.service.code()).map_err(|_| format!("还没有保存 {} 的 API Key（设置 → API 接口）。", m.service.name()))? } else { String::new() };
+        let key = if with_key { self.keys.read(m.service.code()).map_err(|_| format!("还没有保存 {} 的 API Key（设置 → API）。", m.service.name()))? } else { String::new() };
         let window = m.context_window;
         let think = m.thinking;
         let model = format!("cloud:{}", m.id);
@@ -283,7 +285,7 @@ impl Youzi {
     }
 }
 
-pub const NO_PROFILE: &str = "还没有模型预设，请在「设置 → 模型预设」里建一个。";
+pub const NO_PROFILE: &str = "还没有模型预设，请在「柚子 → 手册 → 预设」里建一个。";
 
 /// Where model work goes: the backend, the run's model id, the name shown in history, and the
 /// window from the catalog / cloud settings (a local server's own value wins, context.rs).

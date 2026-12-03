@@ -692,6 +692,7 @@ pub fn run() {
             search::query::search_articles_similar,
             youzi::find::youzi_search_similar,
             youzi::skills::youzi_skills,
+            youzi::handbook::youzi_handbook,
             youzi::skills::youzi_skill_set,
             youzi::skills::youzi_skill_key_save,
             youzi::skills::youzi_skill_key_remove,

@@ -289,7 +289,13 @@ impl Sources {
 // ---------- tools ----------
 
 /// The search and read tools (no user data in them).
+#[cfg(test)]
 pub fn tools(access: &Access) -> Vec<Value> {
+    vec![search_tool(access), read_tool()]
+}
+
+/// pomelo_search, over the modules this answer may search.
+pub fn search_tool(access: &Access) -> Value {
     let mut modules: Vec<&str> = access.offered().iter().map(|m| m.key).collect();
     for t in [Template::List, Template::Progress] {
         if !access.made_offered(t).is_empty() {
@@ -297,21 +303,23 @@ pub fn tools(access: &Access) -> Vec<Value> {
         }
     }
     modules.push("youzi");
-    vec![
-        json!({ "type": "function", "function": {
-            "name": SEARCH,
-            "description": "按字和按意思一起，跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）和以前跟你的对话（youzi）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题。结果带编号 [n]：回答里用到时在那句话后面标出编号；要看某条的全部内容用 pomelo_read。",
-            "parameters": { "type": "object", "properties": {
-                "query": { "type": "string", "description": "要找的事，用自然的说法（比如「租房」「找工作时的焦虑」）" },
-                "modules": { "type": "array", "items": { "type": "string", "enum": modules }, "description": "只在这些模块里找；不填就是全部" },
-            }, "required": ["query"] },
-        } }),
-        json!({ "type": "function", "function": {
-            "name": READ,
-            "description": "读某条搜索结果的全部内容（n 是结果前面的编号）。",
-            "parameters": { "type": "object", "properties": { "n": { "type": "integer", "description": "结果的编号" } }, "required": ["n"] },
-        } }),
-    ]
+    json!({ "type": "function", "function": {
+        "name": SEARCH,
+        "description": "按字和按意思一起，跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）和以前跟你的对话（youzi）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题。结果带编号 [n]：回答里用到时在那句话后面标出编号；要看某条的全部内容用 pomelo_read。",
+        "parameters": { "type": "object", "properties": {
+            "query": { "type": "string", "description": "要找的事，用自然的说法（比如「租房」「找工作时的焦虑」）" },
+            "modules": { "type": "array", "items": { "type": "string", "enum": modules }, "description": "只在这些模块里找；不填就是全部" },
+        }, "required": ["query"] },
+    } })
+}
+
+/// pomelo_read: a search result in full.
+pub fn read_tool() -> Value {
+    json!({ "type": "function", "function": {
+        "name": READ,
+        "description": "读某条搜索结果的全部内容（n 是结果前面的编号）。",
+        "parameters": { "type": "object", "properties": { "n": { "type": "integer", "description": "结果的编号" } }, "required": ["n"] },
+    } })
 }
 
 /// The part of the system message about searching and citing.

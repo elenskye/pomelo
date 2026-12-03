@@ -46,6 +46,8 @@
 //!   can be saved as Word.
 //! - Asking me (ASK, ask.rs): a cloud model's reply may stop at a card of questions and wait, its task suspended, until I
 //!   answer on the card; the answer goes on as a tool result. The conversation stays busy meanwhile.
+//! - Tools (2.0 P1, tools/): what a reply is offered comes from `tools::offer` only (by its scene: a conversation, a
+//!   定时任务, the 复盘 record, DevJanitor's Agent); a call runs by its entry's `Handler`.
 //! - Sending / generating / switching are not undoable. No branch changes in a conversation while
 //!   its reply or summary is written (they share its slot).
 
@@ -1403,27 +1405,28 @@ impl Host for AppHost<'_> {
         stream_round(self.app, self.shared, &self.target, messages, opts, &mut self.last).await
     }
     async fn lookup(&mut self, call: &ToolCall, budget: i64) -> data::Answer {
-        match call.name.as_str() {
-            cite::SEARCH => {
+        use tools::Handler as H;
+        match tools::handler(&call.name) {
+            Some(H::Search) => {
                 let before = self.sources.0.len();
                 let a = cite::search(self.app, &self.access, &mut self.sources, &call.arguments, budget).await;
                 publish(self.app, self.shared, &self.sources, before);
                 a
             }
-            cite::READ => cite::read(self.app, &self.access, &self.sources, &call.arguments, &self.today, budget),
-            super::office::TABLE_TOOL => table_lookup(self.app, &self.tables, &call.arguments, budget),
-            skills::files::TOOL if matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("images" | "look")) => {
+            Some(H::Read) => cite::read(self.app, &self.access, &self.sources, &call.arguments, &self.today, budget),
+            Some(H::Table) => table_lookup(self.app, &self.tables, &call.arguments, budget),
+            Some(H::File) if matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("images" | "look")) => {
                 let args: serde_json::Value = serde_json::from_str(&call.arguments).unwrap_or_default();
                 self.file_images(&args).await
             }
-            skills::files::TOOL => {
+            Some(H::File) => {
                 let before = self.sources.0.len();
                 let (mats, sources) = (&self.materials, &mut self.sources);
                 let a = self.app.state::<AppState>().youzi.with_db(|c| Ok(skills::files::run(c, mats, sources, &call.arguments, budget))).unwrap_or_else(|e| data::Answer { module: None, label: "读文件 · 没读成".into(), state: "failed", text: format!("没读成：{e}"), records: vec![] });
                 publish(self.app, self.shared, &self.sources, before);
                 a
             }
-            skills::KB_TOOL => {
+            Some(H::Kb) => {
                 let before = self.sources.0.len();
                 let args: serde_json::Value = serde_json::from_str(&call.arguments).unwrap_or_default();
                 let a = match &self.kb {
@@ -1465,8 +1468,8 @@ impl Host for AppHost<'_> {
                 publish(self.app, self.shared, &self.sources, before);
                 a
             }
-            skills::toolbox::WORD_TOOL | skills::toolbox::TEXT_TOOL => {
-                let word = call.name == skills::toolbox::WORD_TOOL;
+            Some(h @ (H::Word | H::Text)) => {
+                let word = h == H::Word;
                 let files = if word { &self.word_files } else { &self.text_files };
                 let st = self.app.state::<AppState>();
                 let (a, changed) = st
@@ -1481,7 +1484,7 @@ impl Host for AppHost<'_> {
                 a
             }
             // a big workbook is read outside the database's lock
-            skills::toolbox::EXCEL_TOOL => {
+            Some(H::Excel) => {
                 let (files, arguments) = (self.excel_files.clone(), call.arguments.clone());
                 let step = tauri::async_runtime::spawn_blocking(move || skills::toolbox::excel_plan(&files, &arguments, budget)).await;
                 let st = self.app.state::<AppState>();
@@ -1497,20 +1500,20 @@ impl Host for AppHost<'_> {
                 }
                 a
             }
-            janitor::LOOK => {
+            Some(H::JanitorLook) => {
                 let (app, args) = (self.app.clone(), call.arguments.clone());
                 tauri::async_runtime::spawn_blocking(move || janitor::look(&app, &args, budget)).await.unwrap_or_else(|e| data::Answer { module: None, label: "DevJanitor · 没看成".into(), state: "failed", text: e.to_string(), records: vec![] })
             }
-            name if name == super::assistants::janitor::backup::look::BACKUP => {
+            Some(H::BackupLook) => {
                 let (app, args) = (self.app.clone(), call.arguments.clone());
                 tauri::async_runtime::spawn_blocking(move || super::assistants::janitor::backup::look::tool(&app, &args, budget)).await.unwrap_or_else(|e| data::Answer { module: None, label: "备份 · 没看成".into(), state: "failed", text: e.to_string(), records: vec![] })
             }
-            janitor::RUN => {
+            Some(H::JanitorRun) => {
                 let (app, args) = (self.app.clone(), call.arguments.clone());
                 tauri::async_runtime::spawn_blocking(move || janitor::run_readonly(&app, &args, budget)).await.unwrap_or_else(|e| data::Answer { module: None, label: "DevJanitor · 没跑成".into(), state: "failed", text: e.to_string(), records: vec![] })
             }
-            name if janitor::is_proposal(name) => {
-                let (app, name, args, run) = (self.app.clone(), name.to_string(), call.arguments.clone(), self.shared.run_id);
+            Some(H::JanitorPropose) => {
+                let (app, name, args, run) = (self.app.clone(), call.name.clone(), call.arguments.clone(), self.shared.run_id);
                 let a = tauri::async_runtime::spawn_blocking(move || janitor::propose(&app, run, &name, &args)).await.unwrap_or_else(|e| data::Answer { module: None, label: "DevJanitor · 没提议成".into(), state: "failed", text: e.to_string(), records: vec![] });
                 // the cards show while the reply goes on (and while it waits on 问我)
                 if a.state == "ok" {
@@ -1520,35 +1523,36 @@ impl Host for AppHost<'_> {
                 }
                 a
             }
-            janitor::INFO => janitor::info(self.app, &call.arguments, budget),
-            name if act::is_act(name) => self.propose(call).await,
-            ask::TOOL => self.ask_me(call).await,
-            name if skills::qbank::category(name).is_some() => {
-                let (a, run) = skills::qbank::run(self.app, &self.access, self.shared.run_id, &self.cards, name, &call.arguments).await;
+            Some(H::JanitorInfo) => janitor::info(self.app, &call.arguments, budget),
+            Some(H::Act) => self.propose(call).await,
+            Some(H::Ask) => self.ask_me(call).await,
+            Some(H::Qbank) => {
+                let (a, run) = skills::qbank::run(self.app, &self.access, self.shared.run_id, &self.cards, &call.name, &call.arguments).await;
                 self.send_card(run);
                 a
             }
-            record::TOOL => match self.record {
+            Some(H::Record) => match self.record {
                 Some(session) => self.app.state::<AppState>().youzi.with_db(|c| record::fill(c, session, &call.arguments)).map_or_else(
                     |e| data::Answer { module: None, label: "复盘表 · 没填上".into(), state: "failed", text: format!("没填上：{e}"), records: vec![] },
                     |(d, text)| data::Answer { module: None, label: format!("填复盘表（{} 个问题{}）", d.review.items.len(), if d.ready { "，填好了" } else { "" }), state: "ok", text, records: vec![] },
                 ),
                 None => data::Answer { module: None, label: "复盘表 · 没填上".into(), state: "failed", text: "这个对话不是复盘记录。".into(), records: vec![] },
             },
-            skills::SEEKER_TOOL => self
+            Some(H::Seeker) => self
                 .app
                 .state::<AppState>()
                 .youzi
                 .with_db(|c| Ok(skills::seeker::run(c, self.app.state::<AppState>().youzi.mode, &self.access, &call.arguments, budget)))
                 .unwrap_or_else(|e| data::Answer { module: None, label: "Seeker 资料 · 没读成".into(), state: "failed", text: format!("没读成：{e}"), records: vec![] }),
-            name if skills::enginekit::is_tool(name) => self.engine(call, budget).await,
-            name if skills::is_tool(name) => {
+            Some(H::Engine) => self.engine(call, budget).await,
+            Some(H::Lookup) => {
                 let before = self.sources.0.len();
-                let a = skills::run(self.app, &mut self.sources, name, &call.arguments, budget).await;
+                let a = skills::run(self.app, &mut self.sources, &call.name, &call.arguments, budget).await;
                 publish(self.app, self.shared, &self.sources, before);
                 a
             }
-            _ => self
+            // a module's views; an unknown name gets data.rs's 「没有这个查询」 (Pub2MD's tools are never offered here)
+            Some(H::Data | H::Pub2md) | None => self
                 .app
                 .state::<AppState>()
                 .with_db(|c| Ok(data::run(c, &self.access, &call.name, &call.arguments, &self.today, budget)))
@@ -1556,7 +1560,9 @@ impl Host for AppHost<'_> {
         }
     }
     fn record(&self, position: usize, round: usize, call: &ToolCall, q: Query) {
-        if act::is_act(&call.name) || call.name == ask::TOOL || (janitor::is_proposal(&call.name) && q.state == "ok") {
+        use tools::Handler as H;
+        let h = tools::handler(&call.name);
+        if matches!(h, Some(H::Act | H::Ask)) || (h == Some(H::JanitorPropose) && q.state == "ok") {
             return; // proposals and questions show as their cards, not as 「查了」 (a proposal that didn't make it does)
         }
         let _ = self.app.state::<AppState>().youzi.with_db(|c| data::save_query(c, self.shared.run_id, position, round, call, &q));
@@ -1579,7 +1585,7 @@ impl Host for AppHost<'_> {
 #[allow(clippy::too_many_arguments)]
 async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_json::Value], forced: &[String], question: &str, cost: i64, counter: &Counter, request: &Request, mut messages: Vec<Msg>, window: i64, mut used: i64) -> Result<(), String> {
     let (mut round, mut position) = (0usize, 0usize);
-    let writes: Vec<serde_json::Value> = tools.iter().filter(|t| t["function"]["name"].as_str().is_some_and(|n| act::is_act(n) || skills::toolbox::is_tool(n) || skills::qbank::category(n).is_some() || n == record::TOOL || janitor::is_proposal(n))).cloned().collect();
+    let writes: Vec<serde_json::Value> = tools.iter().filter(|t| t["function"]["name"].as_str().and_then(tools::effect).is_some_and(|e| e != tools::Effect::Read)).cloned().collect();
     let max_rounds = request.rounds.unwrap_or(data::MAX_ROUNDS);
     // 联网 asked for: the question searched first, the results after it
     if forced.iter().any(|f| f == skills::WEB_TOOL) {

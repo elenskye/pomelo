@@ -60,7 +60,7 @@ pub const LOG: &str = "工作日志.md";
 pub const TERMS_FILE: &str = "术语表.md";
 const ASSETS: &str = "assets";
 /// Tokens a chunk (less for a small window).
-const TARGET: i64 = 2400;
+pub(crate) const TARGET: i64 = 2400;
 const PAGE_SIDE: u32 = 1568;
 const IMAGES_A_CHUNK: usize = 6;
 const FIXES_PER_CHUNK: u32 = 2;

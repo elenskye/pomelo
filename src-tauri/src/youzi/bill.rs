@@ -135,7 +135,7 @@ pub fn sink(app: &AppHandle) {
     });
 }
 
-pub const OVER: &str = "本月云端花费已经到了月度限额，这次没有发送。可以在「设置 → 模型预设」调高限额，或者等到下个月。";
+pub const OVER: &str = "本月云端花费已经到了月度限额，这次没有发送。可以在「柚子 → 手册 → 预设」调高限额，或者等到下个月。";
 
 /// Whether a cloud request may go out (the month's total under the limit).
 pub fn allow() -> Result<(), String> {

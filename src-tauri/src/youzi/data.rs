@@ -300,7 +300,7 @@ fn date_param(what: &str) -> Value {
     json!({ "type": "string", "description": format!("{what}，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）") })
 }
 
-fn definition(m: &Module) -> Value {
+pub(crate) fn definition(m: &Module) -> Value {
     let text = |d: &str| json!({ "type": "string", "description": d });
     match m.key {
         "todo" => tool(
@@ -402,7 +402,7 @@ fn definition(m: &Module) -> Value {
 pub const LISTS_TOOL: &str = "pomelo_lists";
 pub const PROGRESS_TOOL: &str = "pomelo_progress";
 
-fn made_definition(t: Template) -> Value {
+pub(crate) fn made_definition(t: Template) -> Value {
     let text = |d: &str| json!({ "type": "string", "description": d });
     match t {
         Template::List => tool(
@@ -421,6 +421,7 @@ fn made_definition(t: Template) -> Value {
 }
 
 /// The modules' views, then searching across them and reading a result (cite.rs).
+#[cfg(test)]
 pub fn tools(access: &Access) -> Vec<Value> {
     let mut out: Vec<Value> = access.offered().into_iter().map(definition).collect();
     for t in [Template::List, Template::Progress] {

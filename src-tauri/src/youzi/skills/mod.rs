@@ -49,7 +49,7 @@ pub const FILMS: &str = "films";
 pub const WEB: &str = "web";
 pub const FILES: &str = "files";
 pub const KB: &str = "kb";
-pub const KB_TOOL: &str = "pomelo_kb";
+pub const KB_TOOL: &str = super::knowledge::TOOL;
 pub const WORD: &str = "word";
 pub const TEXT: &str = "text";
 pub const SEEKER: &str = "seeker";
@@ -119,9 +119,6 @@ pub struct Skill {
     pub features: &'static [&'static str],
     pub keys: &'static [KeySpec],
     pub auto: bool,
-    /// It proposes writing (a card the user confirms): for 定时任务 only the file toolboxes, whose cards wait in the
-    /// conversation they wrote; never the 题库 (Pomelo data stays read-only there).
-    pub writes: bool,
 }
 
 pub const SKILLS: &[Skill] = &[
@@ -140,7 +137,6 @@ pub const SKILLS: &[Skill] = &[
         features: &["查书的作者、国家、类型，回答标出处", "书影面板的「补全」「一句话填好」", "柚子提议新书时补上作者、国家、类型", "发出去的只有书名（和作者）"],
         keys: &[],
         auto: true,
-        writes: false,
     },
     Skill {
         key: FILMS,
@@ -158,7 +154,6 @@ pub const SKILLS: &[Skill] = &[
         features: &["查电影、剧集、动漫的导演、国家、类型，回答标出处", "书影面板的「补全」「一句话填好」，柚子提议新影视时补上", "没填 TMDb Token 时电影、剧集只用 Wikidata", "发出去的只有名称（和导演）"],
         keys: &[KeySpec { account: works::TMDB_ACCOUNT, label: "TMDb Read Access Token", required: false }],
         auto: true,
-        writes: false,
     },
     Skill {
         key: WEB,
@@ -175,7 +170,6 @@ pub const SKILLS: &[Skill] = &[
         features: &["上网查新的信息，回答带来源，点了用浏览器打开", "用斜杠命令时直接拿问题去搜（可能带上私人内容）", "搜到的存进对话，追问还用得上", "定时任务不用按「联网」，打开了、填了 Key 就能自己搜", "要填 Tavily API Key"],
         keys: &[KeySpec { account: web::ACCOUNT, label: "Tavily API Key", required: true }],
         auto: false,
-        writes: false,
     },
     Skill {
         key: FILES,
@@ -193,7 +187,6 @@ pub const SKILLS: &[Skill] = &[
         features: &["读附件和项目资料：看目录、按段号读、按字找", "资料太长时先给目录和按问题挑出的段落，再读需要的部分", "云端模型能看 Word、PowerPoint 里的图片和 PDF 的整页，一个回答最多 8 张", "只读已经带上的文件，不碰别的文件", "内容只随这个问题发给你选的模型"],
         keys: &[],
         auto: true,
-        writes: false,
     },
     Skill {
         key: KB,
@@ -211,7 +204,6 @@ pub const SKILLS: &[Skill] = &[
         features: &["按问题在知识库里找相关的段落", "列出库里有哪些文件，整篇读一个文件（看目录、按段读、按字找）", "图片和扫描件按意思找不到，云端模型能看，Word、PowerPoint、PDF 里嵌的图片也能看", "用云端模型时不查不发给云端的文件夹"],
         keys: &[],
         auto: true,
-        writes: false,
     },
     Skill {
         key: PDF,
@@ -235,7 +227,6 @@ pub const SKILLS: &[Skill] = &[
         ],
         keys: &[],
         auto: true,
-        writes: false,
     },
     Skill {
         key: WORD,
@@ -255,7 +246,6 @@ pub const SKILLS: &[Skill] = &[
         features: &["改文字和格式：加粗、斜体、下划线、标题、列表", "加段、删段", "新建一个 Word，你点「保存」才存", "只改附件和知识库里的 Word；不留备份，文件被改过就不写", "定时任务也能用：卡片留在那次的对话里，你点了才写"],
         keys: &[],
         auto: true,
-        writes: true,
     },
     Skill {
         key: TEXT,
@@ -272,7 +262,6 @@ pub const SKILLS: &[Skill] = &[
         features: &["改段、删段", "保留原来的换行和编码", "只改附件和知识库里的这类文件；不留备份，文件被改过就不写", "定时任务也能用：卡片留在那次的对话里，你点了才写"],
         keys: &[],
         auto: true,
-        writes: true,
     },
     Skill {
         key: EXCEL,
@@ -292,7 +281,6 @@ pub const SKILLS: &[Skill] = &[
         features: &["改格子里的数字、文字、日期和公式，空格子能填", "加行、删行，下面的行和用到它们的公式跟着挪", "新建一个 .xlsx，你点「保存」才存", "只认 .xlsx，只改附件和知识库里的；不留备份，文件被改过就不写", "定时任务也能用：卡片留在那次的对话里，你点了才写"],
         keys: &[],
         auto: true,
-        writes: true,
     },
     Skill {
         key: SEEKER,
@@ -309,7 +297,6 @@ pub const SKILLS: &[Skill] = &[
         features: &["Seeker：素材和基本信息、中英文简历草稿、导出过的 Word 和用在哪个岗位", "cv/ 的简历（列出来、读一份正文）和 material/ 的文件名", "Rater：题库和练习记录、最近几轮卡片练习、面试准备和复盘", "停用的素材和规则、档案、网申不读；云端模型要 Seeker 允许发给云端"],
         keys: &[],
         auto: true,
-        writes: false,
     },
     Skill {
         key: QBANK_RESUME,
@@ -327,7 +314,6 @@ pub const SKILLS: &[Skill] = &[
         features: &["按经历出面试官会追问的题，配口述稿答案", "给已有的简历题重写答案", "读选的经历（没说就是简历草稿里的）和经历档案", "照 Rater 规则里「简历题」的工作流，一步撤销", "用 Rater 选的模型写；云端模型要 Seeker 允许发给云端"],
         keys: &[],
         auto: true,
-        writes: true,
     },
     Skill {
         key: QBANK_GENERAL,
@@ -344,7 +330,6 @@ pub const SKILLS: &[Skill] = &[
         features: &["自我介绍、为什么投、优缺点、行为题、职业规划、反问", "配口述稿答案", "照 Rater 规则里「通用题」的工作流，一步撤销", "用 Rater 选的模型写；云端模型要 Seeker 允许发给云端"],
         keys: &[],
         auto: true,
-        writes: true,
     },
     Skill {
         key: QBANK_JOB,
@@ -362,7 +347,6 @@ pub const SKILLS: &[Skill] = &[
         features: &["按投石问路里一个岗位出突击题", "把已有的简历题、通用题按这家公司改写，记着改自哪道，原题不动", "照 Rater 规则里「突击题」的工作流，一步撤销", "用 Rater 选的模型写；云端模型要 Seeker 允许发给云端"],
         keys: &[],
         auto: true,
-        writes: true,
     },
 ];
 
@@ -383,17 +367,11 @@ pub fn skill(key: &str) -> Option<&'static Skill> {
     SKILLS.iter().find(|s| s.key == key)
 }
 
-impl Skill {
-    /// A toolbox for files: its proposals are cards, which a 定时任务 may leave for the user.
-    pub fn is_file_toolbox(&self) -> bool {
-        matches!(self.key, WORD | TEXT | EXCEL)
-    }
-}
-
 fn by_tool(tool: &str) -> Option<&'static Skill> {
     SKILLS.iter().find(|s| s.tool == tool || (enginekit::is_tool(tool) && s.key == enginekit::skill_of(tool)))
 }
 
+#[cfg(test)]
 pub fn is_tool(name: &str) -> bool {
     by_tool(name).is_some()
 }
@@ -459,10 +437,10 @@ pub fn checked_forced(conn: &Connection, p: Env, asked: &[String]) -> Result<Vec
     for k in asked {
         let s = skill(k).ok_or_else(|| format!("没有「{k}」这个技能"))?;
         if !switch(conn, s.key).enabled {
-            return Err(format!("「{}」在插件库里关着", s.name));
+            return Err(format!("「{}」在柚子手册的技能里关着", s.name));
         }
         if !ready(p, s) {
-            return Err(format!("「{}」还没填 {}（柚子 → 插件库）", s.name, s.keys.iter().filter(|k| k.required).map(|k| k.label).collect::<Vec<_>>().join("、")));
+            return Err(format!("「{}」还没填 {}（柚子 → 手册 → 技能）", s.name, s.keys.iter().filter(|k| k.required).map(|k| k.label).collect::<Vec<_>>().join("、")));
         }
         if !out.contains(&s.key.to_string()) {
             out.push(s.key.to_string());
@@ -473,11 +451,20 @@ pub fn checked_forced(conn: &Connection, p: Env, asked: &[String]) -> Result<Vec
 
 // ---------- tools and instructions ----------
 
+#[cfg(test)]
 pub fn tools(skills: &[&Skill]) -> Vec<Value> {
+    let mut out: Vec<Value> = skills.iter().filter_map(|sk| definition(sk)).collect();
+    // the installed engine's tools that go with these skills (enginekit.rs; chat.rs drops the paid ones it can't pay for)
+    let keys: Vec<&str> = skills.iter().map(|sk| sk.key).collect();
+    out.extend(enginekit::definitions(&keys));
+    out
+}
+
+/// A skill's own tool (None: the PDF 工具箱, whose tools are all the engine's).
+pub fn definition(sk: &Skill) -> Option<Value> {
     let s = |d: &str| json!({ "type": "string", "description": d });
     let titles = |d: &str| json!({ "type": "array", "items": { "type": "string" }, "description": d });
-    let mut out: Vec<Value> = skills
-        .iter()
+    Some(sk)
         .filter(|sk| sk.key != PDF)
         .map(|sk| {
             let (description, props, required): (&str, Value, Vec<&str>) = match sk.key {
@@ -489,29 +476,11 @@ pub fn tools(skills: &[&Skill]) -> Vec<Value> {
                 WORD => return toolbox::tool(true),
                 EXCEL => return toolbox::excel_tool(),
                 TEXT => return toolbox::tool(false),
-                KB => (
-                    "查用户的知识库（自己的文件夹和保存的网页）。view=search（默认）：按意思找和问题有关的段落，重排后最多 6 段；问到用户自己的资料、文档里的内容时先用它，可以换个说法再查。view=files：列出库里有哪些文件（keyword 按路径里的字筛）。view=outline：看某个文件的目录（每段的编号和开头）；view=read：按段号读这个文件的全文（from、to）；view=find：在这个文件里按字找（keyword）。要知道有哪些文件、要读完整的一份文档时用 files 再 outline / read。图片没有文字，按意思找不到：files 里标着「图片」，view=look 看一张（file 写它的路径；一次一张，要看几张就调用几次）。Word、PowerPoint、PDF 里嵌的图片：view=images 列出，view=look 看（image 写图号，PDF 用 page 看那一页）。",
-                    json!({
-                        "view": { "type": "string", "enum": ["search", "files", "outline", "read", "find", "images", "look"] },
-                        "query": s("search：要找什么，一句话说清"),
-                        "keyword": s("files：路径里的字；find：要找的字（空格隔开的几个字都要有）"),
-                        "file": s("outline / read / find / images / look：文件的路径（files 列出的）"),
-                        "image": { "type": "integer", "description": "look：图号（images 列出的）" },
-                        "page": { "type": "integer", "description": "look：PDF 的第几页" },
-                        "from": { "type": "integer", "description": "read：从第几段（1 开始）" },
-                        "to": { "type": "integer", "description": "read：到第几段（默认同 from）" }
-                    }),
-                    vec!["view"],
-                ),
+                KB => return super::knowledge::tool(),
                 _ => ("在网上搜（Tavily）。", json!({ "query": s("搜索词：说清要找什么，不要带用户的私人信息") }), vec!["query"]),
             };
             json!({ "type": "function", "function": { "name": sk.tool, "description": description, "parameters": { "type": "object", "properties": props, "required": required } } })
         })
-        .collect();
-    // the installed engine's tools that go with these skills (enginekit.rs; chat.rs drops the paid ones it can't pay for)
-    let keys: Vec<&str> = skills.iter().map(|sk| sk.key).collect();
-    out.extend(enginekit::definitions(&keys));
-    out
 }
 
 /// The part of the system message about skills (empty when none is offered). The engine's tools are named as far as
@@ -985,8 +954,6 @@ mod tests {
         let keys = |ctx| offered(&c, p.env(), &[], ctx).iter().map(|s| s.key).collect::<Vec<_>>();
         assert_eq!(keys(Ctx::default()), [BOOKS, FILMS, WORD, EXCEL, SEEKER, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]);
         assert_eq!(keys(Ctx { files: true, kb: true, text: true, scheduled: false, pdf: true }), [BOOKS, FILMS, FILES, KB, PDF, WORD, TEXT, EXCEL, SEEKER, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]);
-        assert!(SKILLS.iter().filter(|s| s.writes).map(|s| s.key).eq([WORD, TEXT, EXCEL, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]));
-        assert!(SKILLS.iter().filter(|s| s.writes && !s.is_file_toolbox()).map(|s| s.key).eq([QBANK_RESUME, QBANK_GENERAL, QBANK_JOB])); // never for 定时任务
         // 定时任务: 联网搜索 without pressing anything, once it has its Key
         assert!(keys(Ctx { scheduled: true, ..Ctx::default() }).contains(&WEB) && !keys(Ctx::default()).contains(&WEB));
         set_switch(&c, WEB, Some(false), None).unwrap();

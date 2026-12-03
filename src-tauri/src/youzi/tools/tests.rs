@@ -113,3 +113,32 @@ fn offers_as_before() {
     }
     assert!(differ.is_empty(), "{}", differ.join("\n"));
 }
+
+#[test]
+fn entries_hold_together() {
+    use std::collections::HashSet;
+    // one entry per name; every skill reaches some scene
+    let names: HashSet<&str> = SPECS.iter().map(|s| s.name).collect();
+    assert_eq!(names.len(), SPECS.len());
+    assert!(skills::SKILLS.iter().all(|sk| !skill_scenes(sk.key).is_empty()));
+    assert!(skills::SKILLS.iter().filter(|sk| sk.key != skills::PDF).all(|sk| spec_of(sk.tool).is_some_and(|s| s.skill == Some(sk.key))));
+    // the skills that propose: the file toolboxes and the 题库 SKILLs
+    let proposing: Vec<&str> = SPECS.iter().filter(|s| s.effect == Effect::Propose).filter_map(|s| s.skill).collect();
+    assert_eq!(proposing, [skills::WORD, skills::TEXT, skills::EXCEL, skills::QBANK_RESUME, skills::QBANK_GENERAL, skills::QBANK_JOB]);
+    // a 定时任务 writes no Pomelo data: only reads, and the file toolboxes (their cards wait in the conversation)
+    assert!(SPECS.iter().filter(|s| s.scenes.contains(&Scene::Scheduled)).all(|s| s.effect == Effect::Read || matches!(s.handler, Handler::Word | Handler::Text | Handler::Excel)));
+    // dispatch: by entry, the engine's by its list, nothing else
+    assert_eq!(handler("pomelo_todo"), Some(Handler::Data));
+    assert_eq!(handler("pdf_read"), Some(Handler::Engine));
+    assert_eq!(handler("pomelo_janitor_backup_trash"), None);
+    // the 手册 lists every entry and the engine's tools, each with what it is and its parameters
+    let cat = skills::enginekit::catalog();
+    let listed = handbook(&cat);
+    assert_eq!(listed.len(), SPECS.len() + cat.tools.len());
+    assert!(listed.iter().all(|t| !t.description.is_empty() && !t.who.is_empty()));
+    let todo = listed.iter().find(|t| t.name == "pomelo_todo").unwrap();
+    assert_eq!((todo.group, todo.gate, todo.effect), ("查数据", Some("一步一步"), Effect::Read));
+    assert!(todo.params.iter().any(|p| p.name == "view" && p.required && p.kind.starts_with("string：")));
+    let pdf = listed.iter().find(|t| t.name == "pdf_read").unwrap();
+    assert_eq!((pdf.skill, pdf.who.as_slice()), (Some("general-pdf-toolkit"), ["对话", "复盘记录"].as_slice()));
+}
