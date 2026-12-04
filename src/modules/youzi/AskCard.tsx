@@ -1,5 +1,5 @@
 // ASK (Rust youzi/ask.rs): a reply's questions to me. While it waits: a card under the text, one or a few questions, each
-// with its options (单选, 多选, 判断) and 其他, answered together. Once answered, a quiet line above the reply says what was
+// with its options (单选, 多选, 判断) and 其他, or one line to fill in (填空, 2.0 P2), answered together. Once answered, a quiet line above the reply says what was
 // asked and what I said. The composer can't send meanwhile (the conversation is busy): only this card answers, or 停止.
 // A reply that ended while waiting (the app quit): the card stays, and the answer goes on as a new message.
 import { useState } from "react";
@@ -45,7 +45,19 @@ export function AskCard(props: { ask: Ask; onFollowUp?: (text: string) => void }
               <span className="min-w-0 break-words">{o}</span>
             </label>
           ))}
-          <TextInput aria-label="其他" placeholder="其他" maxLength={1000} value={answers[i].other} onChange={(e) => set(i, { other: e.target.value, ...(q.kind === "multi" ? {} : { picked: [] }) })} className="mt-1" />
+          {q.kind === "fill" ? (
+            <TextInput
+              aria-label={q.question}
+              autoFocus={i === 0}
+              maxLength={200}
+              value={answers[i].other}
+              onChange={(e) => set(i, { other: e.target.value })}
+              onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && ready && !busy && void send()}
+              className="mt-1"
+            />
+          ) : (
+            <TextInput aria-label="其他" placeholder="其他" maxLength={1000} value={answers[i].other} onChange={(e) => set(i, { other: e.target.value, ...(q.kind === "multi" ? {} : { picked: [] }) })} className="mt-1" />
+          )}
         </fieldset>
       ))}
       <div className="flex justify-end">

@@ -749,8 +749,14 @@ pub fn mock_page(url: &str) -> (String, String) {
 /// A web page by its address: the article's text is saved as a copy (dev builds: a made-up page).
 #[tauri::command]
 pub async fn youzi_import_web(app: tauri::AppHandle, url: String) -> Result<FileInfo, String> {
+    let (url, title, text) = web_page(&app, &url).await?;
+    save(&app, &prepare_web(&url, &title, &text))
+}
+
+/// A web page's article: (address, title, text); mock mode makes one up.
+pub async fn web_page(app: &tauri::AppHandle, url: &str) -> Result<(String, String, String), String> {
     use tauri::Manager;
-    let url = clean_url(&url)?;
+    let url = clean_url(url)?;
     let (title, text) = if app.state::<crate::AppState>().youzi.mode == super::Mode::Mock {
         mock_page(&url)
     } else {
@@ -758,7 +764,7 @@ pub async fn youzi_import_web(app: tauri::AppHandle, url: String) -> Result<File
         let u = url.clone();
         tauri::async_runtime::spawn_blocking(move || super::office::web_article(&html, &u)).await.map_err(|e| e.to_string())??
     };
-    save(&app, &prepare_web(&url, &title, &text))
+    Ok((url, title, text))
 }
 
 #[tauri::command]

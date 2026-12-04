@@ -1203,6 +1203,24 @@ async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options, on: &mut 
     let summary = system == super::context::SUMMARY_INSTRUCTIONS;
     let flat: String = last.chars().filter(|c| !c.is_whitespace()).collect();
     let tools = !opts.tools.is_empty();
+    // a tool said something is missing: ask (a fill-in); answered: the call again with it
+    if tools && !opts.no_calls && last_msg.is_some_and(|m| m.role == "tool") {
+        let named: Vec<&str> = opts.tools.iter().filter_map(|t| t["function"]["name"].as_str()).collect();
+        let asked = messages.iter().rev().find(|m| m.role == "user").map_or("", |m| m.content.as_str());
+        let calls = if named.contains(&super::ask::TOOL) && last.starts_with(super::tools::MISSING) {
+            vec![super::ask::mock_fill(last)]
+        } else if last.starts_with(super::ask::ANSWER_HEAD) {
+            super::own::mock_after_answer(asked, last, &named).into_iter().map(|(name, args)| ToolCall { id: "mock-again".into(), name: name.into(), arguments: args.to_string() }).collect()
+        } else {
+            vec![]
+        };
+        if !calls.is_empty() {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            on(Event::ToolCalls(calls));
+            on(Event::Finished("tool_calls".into()));
+            return Ok(());
+        }
+    }
     if tools && !opts.no_calls && last_msg.is_some_and(|m| m.role == "user") {
         let named: Vec<&str> = opts.tools.iter().filter_map(|t| t["function"]["name"].as_str()).collect();
         let calls = if named.contains(&super::ask::TOOL) && last.contains("问我测试") {

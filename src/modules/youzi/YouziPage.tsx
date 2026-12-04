@@ -84,17 +84,19 @@ const COLLAPSED = "ui.list_collapsed";
 type Sub = "chat" | "schedules" | "kb" | "handbook";
 
 /** 柚子's pages (2.0 P1): 柚子 (the conversations), 定时, 知识库, 手册. A conversation to open (全局搜索, a 定时任务's, the
- *  手册's 记忆) goes to 柚子 whichever page was open. */
+ *  手册's 记忆) goes to 柚子 whichever page was open; a 定时任务 (the 「做了」 line) to 定时, a knowledge-base source to 知识库. */
 export default function YouziPage() {
   const [sub, setSub] = useSubPage<Sub>("youzi");
   useSubNav("youzi", (p) => setSub(p as Sub));
   const location = useLocation();
   const navigate = useNavigate();
-  const opening = !!(location.state as { open?: unknown } | null)?.open;
+  const open = (location.state as { open?: { kind?: string } } | null)?.open;
+  const target: Sub | null = open ? (open.kind === "schedule" ? "schedules" : open.kind === "kb" ? "kb" : "chat") : null;
   useEffect(() => {
-    if (opening && sub !== "chat") void navigate("/youzi/chat", { replace: true, state: location.state });
-  }, [opening, sub]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (opening && sub !== "chat") return null;
+    if (target && sub !== target) void navigate(`/youzi/${target}`, { replace: true, state: target === "kb" ? null : location.state });
+    else if (target === "kb") void navigate(location.pathname, { replace: true, state: null });
+  }, [target, sub]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (target && sub !== target) return null;
   if (sub === "schedules") return <SchedulesPage />;
   if (sub === "kb") return <KnowledgePage />;
   if (sub === "handbook") return <HandbookPage />;

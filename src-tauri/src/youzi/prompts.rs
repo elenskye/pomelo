@@ -8,7 +8,7 @@ use super::assist;
 use super::assistants::pub2md::{self, chunk::Budget, mmd::Part, prompts as p2m};
 use super::assistants::seeker::{self, model::PromptView};
 use super::assistants::{importer, janitor, rater, site, translate};
-use super::{act, atlas, brief, cite, context, data, made, memory, reading, schedule, skills, yearly};
+use super::{act, atlas, brief, cite, context, data, made, memory, reading, schedule, skills, tools, yearly};
 use rusqlite::Connection;
 use serde::Serialize;
 
@@ -87,6 +87,7 @@ pub const PROMPTS: &[Prompt] = &[
     // 对话: the three parts of the system message (data's ends with cite's), the memories, the forced search
     entry("chat.data", "查数据", "对话", false, |s| data::instructions(&s.today, &data::Access::default(), false)),
     entry("chat.act", "记数据", "对话", false, |s| s.act.clone()),
+    entry("chat.own", "自己做和缺了要问", "对话", false, |_| tools::OWN_RULES.to_string()),
     entry("chat.skills", "技能", "对话", false, |_| skills::instructions_with(&skills::SKILLS.iter().collect::<Vec<_>>(), &[], &|_| true)),
     entry("chat.cite", "出处", "对话", false, |_| cite::INSTRUCTIONS.to_string()),
     entry("chat.memory", "记忆", "对话", false, |_| memory::section(&[memory::UsedMemory { memory_id: None, content: "〔记住的一条〕".into(), noted_on: "〔日期〕".into() }])),

@@ -3,6 +3,8 @@ import type { ImportBatch, ImportRow, ImportDraft } from "@/modules/finance/impo
 // Mirrors the Rust command surface loosely (not the source of truth — Rust rules/tests are).
 // Keep in sync when adding commands. Never imported in production builds (guarded in main.tsx).
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { emit as tauriEmit } from "@tauri-apps/api/event";
+import { OPEN_PAGES, mockTime, ownCall, ruleText, type OwnCall } from "./ownMock";
 import { nextOnOrAfter } from "@/modules/finance/money";
 import { excerpt } from "@/modules/notes/NoteBody";
 import { tagSpans } from "@/shared/editor/lite";
@@ -3226,7 +3228,7 @@ const ACTS: Record<string, [string, string]> = {
   pomelo_add_entry: ["finance", "记一笔收支"], pomelo_edit_entry: ["finance", "改一笔收支"], pomelo_set_balance: ["finance", "更新余额"],
   pomelo_add_task: ["todo", "新任务"], pomelo_edit_task: ["todo", "改任务"], pomelo_add_job: ["jobs", "新投递"], pomelo_edit_job: ["jobs", "改投递"],
   pomelo_add_work: ["books", "新书影"], pomelo_edit_work: ["books", "改书影"], pomelo_finish_lesson: ["drawing", "画完一节"],
-  pomelo_add_trip: ["packing", "新出行"], pomelo_edit_trip: ["packing", "改出行清单"], pomelo_add_note: ["notes", "记一条笔记"], pomelo_edit_note: ["notes", "改笔记"],
+  pomelo_add_trip: ["packing", "新出行"], pomelo_edit_trip: ["packing", "改出行清单"], pomelo_add_note: ["notes", "记一条笔记"], pomelo_edit_note: ["notes", "改笔记"], pomelo_kb_add: ["kb", "加进知识库"],
 };
 const P_MAX = 5;
 const isWork = (tool: string) => tool === "pomelo_add_work" || tool === "pomelo_edit_work";
@@ -3666,6 +3668,17 @@ const pApply = (o: POp): PWritten => {
       return pRec("trip", o.id as number);
     case "add_note":
       return pRec("note", (H("note_create", { patch: o.patch }) as { id: number }).id);
+    case "kb_add": {
+      // act/kb.rs apply: a web page is saved now (its text was read when proposed)
+      let artifactId = 0;
+      if (o.url) {
+        const art: PArtifact = { id: nextId++, name: String(o.title), format: "网页", pageCount: null, byteCount: 1200, deleted: false, path: String(o.url), segments: ["# 示例网页\n\n这是开发版的模拟网页正文，没有联网。"], url: String(o.url) };
+        pky.artifacts.push(art);
+        artifactId = art.id;
+      }
+      const id = (o.url ? youziHandlers.youzi_kb_web_add({ libraryId: o.library, artifactId }) : youziHandlers.youzi_kb_folder_add({ libraryId: o.library, path: o.folder })) as number;
+      return { module: "kb", kind: "kb", id, parent: null, day: null, gone: false };
+    }
     default:
       return pRec("note", (H("note_update", { id: o.id, patch: o.patch }) as { id: number }).id);
   }
@@ -3682,6 +3695,7 @@ const pPrint = (kind: string, id: number): string | null => {
     lesson: () => [find(lessons)],
     trip: () => [find(tripRows), tripItems.filter((i) => i.parentId === id)],
     note: () => [find(nt.notes)],
+    kb: () => [pkb.sources.find((x) => x.id === id)],
   };
   const p = parts[kind]?.();
   return p && p[0] ? JSON.stringify(p) : null;
@@ -3872,9 +3886,10 @@ const P_SKILLS: PSkillDef[] = [
   { key: "qbank_job", name: "rater-qbank-job", tool: "pomelo_qbank_job", flow: [{"kind":"step","text":"柚子写出岗位、题目里的字或卡片编号"},{"kind":"check","ask":"改卡片里还没确认的题？","yes":"是","side":["Rater 的模型按你的话重写那道题的答案","换掉卡片里那一条"],"join":"你勾选、确认","no":"否"},{"kind":"check","ask":"说了题库里哪道题？","yes":"是","side":["按字找那道题（没找到或有几道 → 问你）","Rater 的模型重写它的答案"],"join":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）","no":"否"},{"kind":"check","ask":"投石问路里对不上一个岗位？","yes":"是","side":["没说、没找到或有几个 → 问你"],"join":"","no":"对上了"},{"kind":"step","text":"读 JD、knowledge/ 里这家公司的资料、已有的简历题和通用题"},{"kind":"step","text":"Rater 的模型照「突击题」工作流出题，也改写已有的题（记着改自哪道）"},{"kind":"step","text":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）"},{"kind":"check","ask":"回答用不了？","yes":"是","side":["告诉柚子没出成"],"join":"","no":"否"},{"kind":"step","text":"放进确认卡片"},{"kind":"step","text":"你勾选、确认"},{"kind":"step","text":"写进题库（一步撤销）"}], features: ["按投石问路里一个岗位出突击题","把已有的简历题、通用题按这家公司改写，记着改自哪道，原题不动","照 Rater 规则里「突击题」的工作流，一步撤销","用 Rater 选的模型写；云端模型要 Seeker 允许发给云端"], keys: [], auto: true },
 ];
 /** 柚子手册 (2.0 P1, Rust youzi/tools/ and prompts.rs): a sample of the lists, enough for every chapter. */
-const P_HB_GROUPS = ["查数据", "记和改", "搜索和回想", "联网", "文件和工具箱", "知识库", "问我", "各助手自己的"];
+const P_HB_GROUPS = ["查数据", "记和改", "搜索和回想", "联网", "文件和工具箱", "知识库", "定时任务", "打开页面", "问我", "各助手自己的"];
+const pHbField = (name: string, label: string, required: boolean, ask = "") => ({ name, label, required, ...(ask ? { ask } : {}) });
 const pHbParam = (name: string, type: string, required: boolean, description: string) => ({ name, type, required, description });
-const pHbTool = (name: string, label: string, group: string, effect: "read" | "own" | "propose", o: { cost?: string; gate?: string; who?: string[]; skill?: string; description?: string; params?: ReturnType<typeof pHbParam>[] } = {}) => ({
+const pHbTool = (name: string, label: string, group: string, effect: "read" | "own" | "propose", o: { cost?: string; gate?: string; who?: string[]; skill?: string; description?: string; params?: ReturnType<typeof pHbParam>[]; fields?: ReturnType<typeof pHbField>[] } = {}) => ({
   name,
   label,
   group,
@@ -3885,6 +3900,7 @@ const pHbTool = (name: string, label: string, group: string, effect: "read" | "o
   skill: o.skill ?? null,
   description: o.description ?? `${label}（模拟的说明）。`,
   params: o.params ?? [],
+  fields: o.fields ?? [],
 });
 const P_HB_VIEW = pHbParam("view", "string", true, "查哪一种：agenda / goals / done …");
 function pHandbook() {
@@ -3894,8 +3910,8 @@ function pHandbook() {
     ...modules.map(([n, l, g]) => pHbTool(n, l, "查数据", "read", { gate: g, description: `${l}：按 view 查（只读）。`, params: [P_HB_VIEW, pHbParam("from", "string", false, "开始日期 YYYY-MM-DD"), pHbParam("to", "string", false, "结束日期")] })),
     pHbTool("pomelo_janitor_info", "DevJanitor 的扫描结果", "查数据", "read", { gate: "DevJanitor", params: [pHbParam("view", "string", true, "overview 磁盘和能清多少；envs 开发环境")] }),
     pHbTool("pomelo_seeker", "Seeker 资料", "查数据", "read", { gate: "Seeker", skill: "seeker-toolkit" }),
-    pHbTool("pomelo_add_entry", "记一笔收支", "记和改", "propose", { gate: "钱来钱往 · 收支", who: chatOnly, params: [pHbParam("amount", "number", true, "元"), pHbParam("kind", "string", false, "分类"), pHbParam("replace", "string", false, "换掉卡片里的哪一条（编号）")] }),
-    pHbTool("pomelo_add_task", "新任务", "记和改", "propose", { gate: "一步一步", who: chatOnly, params: [pHbParam("title", "string", true, "去掉时间词"), pHbParam("due_date", "string", false, "截止或要做的那天")] }),
+    pHbTool("pomelo_add_entry", "记一笔收支", "记和改", "propose", { gate: "钱来钱往 · 收支", who: chatOnly, fields: [pHbField("amount", "金额", true, "问多少钱"), pHbField("flow", "收入还是支出", false), pHbField("kind", "分类", false), pHbField("day", "日期", false)], params: [pHbParam("amount", "number", true, "元"), pHbParam("kind", "string", false, "分类"), pHbParam("replace", "string", false, "换掉卡片里的哪一条（编号）")] }),
+    pHbTool("pomelo_add_task", "新任务", "记和改", "propose", { gate: "一步一步", who: chatOnly, fields: [pHbField("title", "要做什么", true), pHbField("due_date", "哪天", false), pHbField("group", "分组", false)], params: [pHbParam("title", "string", true, "去掉时间词"), pHbParam("due_date", "string", false, "截止或要做的那天")] }),
     pHbTool("pomelo_add_note", "记一条笔记", "记和改", "propose", { gate: "念念不忘", who: chatOnly }),
     pHbTool("pomelo_qbank_job", "突击题", "记和改", "propose", { gate: "Rater", who: chatOnly, skill: "rater-qbank-job" }),
     pHbTool("pomelo_search", "搜索", "搜索和回想", "read", { params: [pHbParam("query", "string", true, "要找的事"), pHbParam("modules", "array", false, "只在这些模块里找")] }),
@@ -3910,6 +3926,12 @@ function pHandbook() {
     pHbTool("pomelo_word", "Word 工具箱", "文件和工具箱", "propose", { skill: "general-word-toolkit" }),
     pHbTool("pomelo_excel", "Excel 工具箱", "文件和工具箱", "propose", { skill: "general-excel-toolkit" }),
     pHbTool("pomelo_kb", "查知识库", "知识库", "read", { skill: "general-knowledge-base" }),
+    pHbTool("pomelo_kb_add", "加进知识库", "知识库", "propose", { who: ["对话"], fields: [pHbField("folder|url", "文件夹或网页", true, "问要加哪个文件夹或网页"), pHbField("library", "加到哪个库", false)] }),
+    pHbTool("pomelo_schedules", "定时任务", "定时任务", "read", { who: ["对话"] }),
+    pHbTool("pomelo_schedule_add", "新建定时任务", "定时任务", "own", { who: ["对话"], fields: [pHbField("name", "名称", true), pHbField("every", "多久一次", true, "问每天、每周几还是每月几号"), pHbField("at", "几点", true, "问几点"), pHbField("prompt", "到点做什么", true), pHbField("profile", "预设", false)], params: [pHbParam("name", "string", true, "名称"), pHbParam("every", "string", true, "day / week / month / year"), pHbParam("at", "string", true, "几点，HH:MM"), pHbParam("prompt", "string", true, "到点时要做的事")] }),
+    pHbTool("pomelo_schedule_edit", "改定时任务", "定时任务", "own", { who: ["对话"], fields: [pHbField("id", "哪个定时任务", true, "先用 pomelo_schedules 认编号"), pHbField("enabled", "开关", false)] }),
+    pHbTool("pomelo_schedule_delete", "删定时任务", "定时任务", "own", { who: ["对话"], fields: [pHbField("id", "哪个定时任务", true, "先用 pomelo_schedules 认编号")] }),
+    pHbTool("pomelo_open", "打开页面", "打开页面", "own", { who: ["对话"], gate: "隐藏的模块；芝麻开门不开", fields: [pHbField("page", "打开哪里", true), pHbField("find", "哪一条", false), pHbField("month", "哪个月", false)] }),
     pHbTool("pomelo_ask", "问我", "问我", "read", { who: ["对话", "DevJanitor"] }),
     pHbTool("pomelo_record", "填复盘表", "各助手自己的", "own", { who: ["复盘记录"] }),
     pHbTool("pomelo_janitor_look", "看磁盘", "各助手自己的", "read", { who: ["DevJanitor"] }),
@@ -4494,6 +4516,82 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
         emit({ kind: "query", ...q });
         run.timer = pStream(msg, thinking, prompt, emit, done, ready ? "这是开发版的**模拟回答**：表填好了，看一遍没问题就保存。" : "这是开发版的**模拟回答**：记下了。还问了别的吗？说「就这些」我就把表标成填好。");
       }, 450);
+    } else if (!a.readOnly && ownCall(prompt, mockToday().slice(0, 4))) {
+      // 自己做 / 往知识库加 (own.rs, act/kb.rs `mock_call`): a 定时任务 made, a page opened, a card item; what's missing is asked
+      // first (a cloud model: a fill-in card; a local one: in the reply)
+      const qs: PQuery[] = [];
+      pky.queries.set(msg.id, qs);
+      const say = (text: string) => void (run.timer = pStream(msg, thinking, prompt, emit, done, `这是开发版的**模拟回答**：${text}`));
+      const did = (label: string, rec: PQuery["records"][number]) => {
+        const q: PQuery = { module: rec.module, label, state: "done", result: "", records: [rec] };
+        qs.push(q);
+        emit({ kind: "query", ...q });
+      };
+      const ask = (what: string, then: (said: string) => void) => {
+        if (!model.startsWith("cloud:")) return say(`还差${what}，你说一下？`);
+        const card: PAsk = { id: nextId++, runId, answers: null, state: "waiting", questions: [{ question: `模拟：${what}？`, kind: "fill", options: [] }] };
+        pky.asks.set(msg.id, [card]);
+        run.asking = true;
+        emit({ kind: "ask", ask: card });
+        pky.askWait.set(card.id, { run: runId, resume: (text) => {
+          run.asking = false;
+          emit({ kind: "ask", ask: card });
+          then(text.split("\n").filter((l) => l.startsWith("→ ")).map((l) => l.slice(2)).join(" "));
+        } });
+      };
+      const hidden = (settings.get("ui.module_hidden") as string[] | undefined) ?? [];
+      const go = (c: OwnCall): void => {
+        if (c.tool === "schedule") {
+          if (!c.at) return ask("几点", (said) => { const at = mockTime(said); return at ? go({ ...c, at }) : say("还差几点，你说一下？"); });
+          try {
+            const id = youziHandlers.youzi_schedule_save({ id: null, input: { name: c.name, prompt: c.prompt, every: c.every, day: c.day, month: null, at: c.at, model: null, keepChat: false } }) as number;
+            const when = ruleText(c.every, c.day, c.at);
+            did(`新建定时任务「${c.name}」· ${when}`, { module: "youzi", kind: "schedule", id, title: c.name });
+            void tauriEmit("youzi-schedules", null);
+            return say(`已新建定时任务：${c.name} · ${when}。`);
+          } catch (e) {
+            return say(`没建成：${e}`);
+          }
+        }
+        if (c.tool === "open") {
+          const name = OPEN_PAGES.find(([p]) => p === c.page)?.[1] ?? c.page;
+          if (hidden.includes(c.page.split("/")[0])) return say(`${name}在模块坞里隐藏了，打不开。`);
+          const path = c.page === "home" ? "/" : `/${c.page}`;
+          if (c.month) {
+            const day = `${c.month}-01`;
+            const title = `${day.slice(0, 4)} 年 ${+day.slice(5, 7)} 月的收支`;
+            void tauriEmit("youzi-open", { path, hit: { module: "finance", kind: "month", id: 0, title, detail: null, parent: null, day, amount: null, currency: null, flow: null } });
+            did(`打开了${title}`, { module: "finance", kind: "month", id: 0, title, day });
+            return say(`已打开钱来钱往 ${title}。`);
+          }
+          if (c.find) {
+            const hit = (searchAllMock(c.find) as { module: string; kind: string; id: number; title: string; parent: number | null; day: string | null }[]).find((h) => h.module === c.page.split("/")[0]);
+            if (!hit) return say(`在${name}里没找到「${c.find}」。`);
+            void tauriEmit("youzi-open", { path, hit });
+            did(`打开了「${hit.title}」`, { module: hit.module, kind: hit.kind, id: hit.id, title: hit.title, ...(hit.day ? { day: hit.day } : {}) });
+            return say(`已打开${name}里的「${hit.title}」。`);
+          }
+          void tauriEmit("youzi-open", { path, hit: null });
+          did(`打开了${name}`, { module: c.page, kind: "page", id: 0, title: name });
+          return say(`已打开${name}。`);
+        }
+        // 往知识库加: a card item (act/kb.rs prepare)
+        const libs = pKbLibs();
+        if (!libs.length) return say("还没有知识库，先在「柚子 → 知识库」建一个库。");
+        const lib = c.library ? libs.find((l) => l.name === c.library) : libs.length === 1 ? libs[0] : undefined;
+        if (!lib && !c.library) return ask(`加到哪个库（现有：${libs.map((l) => l.name).join("、")}）`, (said) => go({ ...c, library: said.trim() }));
+        if (!lib) return say(`没有叫「${c.library}」的库。`);
+        const folder = c.folder?.replace(/^~\//, "/Users/mock/");
+        if (folder && pkb.sources.some((x) => x.libraryId === lib.id && x.path === folder)) return say("没放进卡片：这个库里已经有这个文件夹了。");
+        const title = folder ? folder.split("/").pop()! : `示例网页（${c.url!.split("://")[1]?.split("/")[0] ?? c.url}）`;
+        const fields: PField[] = [{ label: "库", after: lib.name }, ...(folder ? [{ label: "文件夹", after: folder }] : [{ label: "网页", after: title }, { label: "网址", after: c.url! }])];
+        const card: PCard = pky.cards.get(msg.id) ?? { runId: msg.id, state: "pending", items: [] };
+        card.items.push({ position: card.items.length, tool: "pomelo_kb_add", module: "kb", label: "加进知识库", title, fields, options: null, chosen: null, checked: true, written: null, op: { op: "kb_add", library: lib.id, folder, url: c.url, title } });
+        pky.cards.set(msg.id, card);
+        emit({ kind: "card", card: pCardOut(card) });
+        return say("1 条已放进下面的确认卡片，看一下没问题就点「确认」。");
+      };
+      run.timer = window.setTimeout(() => go(ownCall(prompt, mockToday().slice(0, 4))!), 450);
     } else if (pSkillCalls(prompt, pAskedOf(user.id), !!a.readOnly).length) {
       // the skills the question asked for (or 「查一下《X》」), one by one, then the answer citing them
       const calls = pSkillCalls(prompt, pAskedOf(user.id), !!a.readOnly);

@@ -1239,7 +1239,7 @@
   },
   {
     "function": {
-      "description": "把选择题或判断题发给我，显示成卡片，等我回答后再继续。只在缺了我的决定就做不下去、而且查不到时才用（比如几种做法要我选一个，要我确认一个判断）；能自己定的、查得到的不要问，闲聊时也不要问。一次最多 4 题。调用后你就暂停，我回答了你再接着做。",
+      "description": "把选择题、判断题或填空题发给我，显示成卡片，等我回答后再继续。只在缺了我的决定或信息就做不下去、而且查不到时才用（比如几种做法要我选一个，要我确认一个判断，工具缺了我没说的几点、哪个库）；能自己定的、查得到的不要问，闲聊时也不要问。一次最多 4 题。调用后你就暂停，我回答了你再接着做。",
       "name": "pomelo_ask_user",
       "parameters": {
         "properties": {
@@ -1247,11 +1247,12 @@
             "items": {
               "properties": {
                 "kind": {
-                  "description": "single 单选，multi 多选，judge 判断题（是 / 否，不用写 options）",
+                  "description": "single 单选，multi 多选，judge 判断题（是 / 否，不用写 options），fill 填空（我写一行字，不用写 options）",
                   "enum": [
                     "single",
                     "multi",
-                    "judge"
+                    "judge",
+                    "fill"
                   ],
                   "type": "string"
                 },
@@ -1332,6 +1333,237 @@
         },
         "required": [
           "titles"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "提议把一个文件夹或一个网页加进知识库（放进确认卡片，我点了才加）。写明加到哪个库；我没说加到哪个库、库又不止一个时，先问我。",
+      "name": "pomelo_kb_add",
+      "parameters": {
+        "properties": {
+          "folder": {
+            "description": "文件夹的完整路径（可以 ~/ 开头）",
+            "type": "string"
+          },
+          "library": {
+            "description": "加到哪个库：库的名字",
+            "type": "string"
+          },
+          "url": {
+            "description": "网页的地址",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "列出定时任务：编号、名称、什么时候、开着没有、预设、提示词。改、开关、删之前先列出来认编号。",
+      "name": "pomelo_schedules",
+      "parameters": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "新建一个定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。名称、什么时候（多久一次和几点）、提示词都要有：我没说的不要编，先问我。建好会在回复下面冒一行，我能撤销。",
+      "name": "pomelo_schedule_add",
+      "parameters": {
+        "properties": {
+          "at": {
+            "description": "几点，24 小时制 HH:MM，如 20:00",
+            "type": "string"
+          },
+          "day": {
+            "description": "week：星期几，1 是周一，7 是周日；month / year：几号",
+            "type": "integer"
+          },
+          "every": {
+            "description": "多久一次：day 每天，week 每周，month 每月，year 每年",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "type": "string"
+          },
+          "month": {
+            "description": "year：几月",
+            "type": "integer"
+          },
+          "name": {
+            "description": "名称，30 字以内，如「下周计划」",
+            "type": "string"
+          },
+          "profile": {
+            "description": "用哪个模型预设（手册「预设」里的名字）；我没说不写，跟柚子现在选的",
+            "type": "string"
+          },
+          "prompt": {
+            "description": "到点时要做的事，写成对柚子说的话，如「提醒我做下周计划：列出下周的待办和日子」",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "every",
+          "at",
+          "prompt"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "改一个定时任务（只写要改的）：名称、什么时候、提示词、预设，或者打开、关掉。编号用 pomelo_schedules 查。",
+      "name": "pomelo_schedule_edit",
+      "parameters": {
+        "properties": {
+          "at": {
+            "description": "几点，24 小时制 HH:MM，如 20:00",
+            "type": "string"
+          },
+          "day": {
+            "description": "week：星期几，1 是周一，7 是周日；month / year：几号",
+            "type": "integer"
+          },
+          "enabled": {
+            "description": "true 打开，false 关掉",
+            "type": "boolean"
+          },
+          "every": {
+            "description": "多久一次：day 每天，week 每周，month 每月，year 每年",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "description": "定时任务的编号",
+            "type": "integer"
+          },
+          "month": {
+            "description": "year：几月",
+            "type": "integer"
+          },
+          "name": {
+            "description": "新名称",
+            "type": "string"
+          },
+          "profile": {
+            "description": "新预设的名字；写「柚子现在选的」就不再指定",
+            "type": "string"
+          },
+          "prompt": {
+            "description": "新提示词",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "删掉一个定时任务（它跑出来的对话留着）。我明确要删时才用。",
+      "name": "pomelo_schedule_delete",
+      "parameters": {
+        "properties": {
+          "id": {
+            "description": "定时任务的编号",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "在柚儿园里打开一页给我看（我说「打开…」「带我去…」时用）：某个模块、它的某一页，或者其中一条记录（写 find，按标题里的字找，打开找到的第一条），钱来钱往还能打开某个月的收支（写 month）。芝麻开门打不开。能打开的：home=首页，calendar=日历，todo=一步一步，books=摸鱼读读，films=好奇看看，games=玩物有志，drawing=随意画画，packing=出门走走，finance=钱来钱往，finance/entries=钱来钱往 · 收支，finance/assets=钱来钱往 · 资产，finance/reports=钱来钱往 · 报表，finance/import=钱来钱往 · 导入账单，jobs=投石问路，jobs/table=投石问路 · 投递，jobs/stats=投石问路 · 统计，notes=念念不忘，articles=见字如面，days=来日方长，site=呦呦漫游，site/publish=呦呦漫游 · 发布，site/works=呦呦漫游 · 作品，canvas=有板有眼，bookmarks=一网打尽，youzi=柚子，youzi/schedules=柚子 · 定时，youzi/kb=柚子 · 知识库，youzi/handbook=柚子 · 手册，translate=Translator，pub2md=Pub2MD，seeker=Seeker，rater=Rater，janitor=DevJanitor，janitor/backup=DevJanitor · 备份，atlas=Atlas，settings=设置，list/1=想去的地方，progress/2=钢琴课",
+      "name": "pomelo_open",
+      "parameters": {
+        "properties": {
+          "find": {
+            "description": "打开其中一条：记录标题里的字（书名、任务名、公司、笔记里的字…）",
+            "type": "string"
+          },
+          "month": {
+            "description": "钱来钱往：哪个月的收支，YYYY-MM",
+            "type": "string"
+          },
+          "page": {
+            "description": "打开哪里",
+            "enum": [
+              "home",
+              "calendar",
+              "todo",
+              "books",
+              "films",
+              "games",
+              "drawing",
+              "packing",
+              "finance",
+              "finance/entries",
+              "finance/assets",
+              "finance/reports",
+              "finance/import",
+              "jobs",
+              "jobs/table",
+              "jobs/stats",
+              "notes",
+              "articles",
+              "days",
+              "site",
+              "site/publish",
+              "site/works",
+              "canvas",
+              "bookmarks",
+              "youzi",
+              "youzi/schedules",
+              "youzi/kb",
+              "youzi/handbook",
+              "translate",
+              "pub2md",
+              "seeker",
+              "rater",
+              "janitor",
+              "janitor/backup",
+              "atlas",
+              "settings",
+              "list/1",
+              "progress/2"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "page"
         ],
         "type": "object"
       }
@@ -1723,6 +1955,11 @@
 - 随意画画：课程 （没有）
 - 出门走走：模板 （没有）；还没出发的出行 （没有）
 - 好奇看看：类型 电影、剧集、动漫
+
+【自己做和缺了要问】你可以自己新建、修改、打开关掉、删掉定时任务，在窗口里打开柚儿园的某一页或某条记录，也可以提议把文件夹或网页加进知识库（放进确认卡片）。
+- 这些工具和记数据的工具要的信息（几点、多久一次、提示词、哪个库、金额……），我没说的、你拿不准的，不要自己编：先问我（有「问我」就用它，填空题适合问几点、叫什么；没有就在回复里直接问），我答了再调用。工具回「缺：…」时也照此办。
+- 定时任务和打开页面做了就算数：回复下面会冒一行，我能撤销，回答里简单说一句做了什么就行。往知识库加只是放进卡片，等我确认。
+- 我明确要删时才删定时任务；芝麻开门打不开。
 == 技能
 【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
 - 书单检索（pomelo_find_book）：要补书的作者、国家、类型，或者推荐书的时候用：推荐的每一本先核对（真的有、作者对），再写进回答，标出处。

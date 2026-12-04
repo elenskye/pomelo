@@ -84,7 +84,7 @@ export type YouziStatus = {
 /** A reply or summary being written: model "local:<key>" | "cloud:<id>"; queued = waiting for the local model. */
 export type ActiveRun = { run: number; session: number; kind: "reply" | "summary"; model: string; reading: ReadingProgress | null; queued: boolean; asking?: boolean };
 /** ASK (Rust youzi/ask.rs): a reply's questions to me, as a card. */
-type AskQuestion = { question: string; kind: "single" | "multi" | "judge"; options: string[] };
+type AskQuestion = { question: string; kind: "single" | "multi" | "judge" | "fill"; options: string[] };
 export type AskAnswer = { picked: string[]; other: string };
 export type Ask = { id: number; runId: number; questions: AskQuestion[]; answers: AskAnswer[] | null; state: "waiting" | "answered" | "cancelled" };
 
@@ -149,7 +149,7 @@ export type ChatMessage = {
 /** A record in a lookup's result (opened like a 全局搜索 hit). */
 export type QueryRecord = { module: string; kind: string; id: number; title: string; parent?: number | null; day?: string | null };
 /** One lookup in Pomelo (youzi/data.rs): the 「查了」 line and what the model got. */
-export type Query = { module: string | null; label: string; state: "ok" | "blocked" | "failed" | "unsupported"; result: string; records: QueryRecord[] };
+export type Query = { module: string | null; label: string; state: "ok" | "blocked" | "failed" | "unsupported" | "done"; result: string; records: QueryRecord[] };
 /** A numbered source of a reply: a record (opens like a 全局搜索 hit), a project file or 知识库 passage (shows its text) or a web page. */
 export type Source = {
   n: number;
@@ -388,7 +388,10 @@ export type HandbookTool = {
   skill: string | null;
   description: string;
   params: HandbookParam[];
+  /** 自己做 / 提议: what it needs from me (name "a|b": either); a call missing a required one is told to ask (缺：…). */
+  fields: HandbookField[];
 };
+export type HandbookField = { name: string; label: string; required: boolean; ask?: string };
 export type HandbookPrompt = { key: string; name: string; owner: string; text: string; editable: boolean; slots: string[] };
 export type HandbookAgent = {
   /** A module id (translate…) or helper-write / helper-fill. */

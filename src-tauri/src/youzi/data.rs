@@ -2388,6 +2388,11 @@ pub fn mock_calls(question: &str, system: &str, offered: &[&str]) -> Vec<ToolCal
     if !skilled.is_empty() {
         return skilled.into_iter().enumerate().map(|(i, (name, args))| ToolCall { id: format!("mock{i}"), name: name.into(), arguments: args.to_string() }).collect();
     }
+    // 自己做 (定时任务, 打开页面) and 往知识库加, before 「提醒我」 makes a task
+    let own: Vec<(&str, Value)> = super::own::mock_calls(question, offered, &today).into_iter().chain(super::act::kb::mock_call(question).filter(|_| offered.contains(&super::act::kb::TOOL)).map(|v| (super::act::kb::TOOL, v))).collect();
+    if !own.is_empty() {
+        return own.into_iter().enumerate().map(|(i, (name, args))| ToolCall { id: format!("mock{i}"), name: name.into(), arguments: args.to_string() }).collect();
+    }
     let mut want: Vec<(&str, Value)> = super::act::mock_calls(question, system, &today);
     if !want.is_empty() {
         // something to write: only that (nothing when its module isn't offered)
@@ -2472,6 +2477,14 @@ pub fn mock_answer(messages: &[Msg]) -> String {
     }
     if let Some(filled) = results.iter().find(|r| r.starts_with(super::assistants::rater::record::FILLED)) {
         return if filled.contains("已标为填好") { "这是开发版的**模拟回答**：表填好了，看一遍没问题就保存。".into() } else { "这是开发版的**模拟回答**：记下了。还问了别的吗？说「就这些」我就把表标成填好。".into() };
+    }
+    // 自己做 (定时任务, 打开页面): say what was done; a call missing something without 问我: ask in the reply
+    let did: Vec<&str> = results.iter().filter(|r| ["已新建", "已修改", "已打开", "已关掉", "已删除", "已在窗口里打开"].iter().any(|w| r.starts_with(w))).map(|r| r.split('。').next().unwrap_or(r)).collect();
+    if !did.is_empty() {
+        return format!("{out}这是开发版的**模拟回答**：{}。", did.join("；"));
+    }
+    if let Some(m) = results.iter().find_map(|r| r.strip_prefix(super::tools::MISSING)) {
+        return format!("{out}这是开发版的**模拟回答**：还差{}，你说一下？", m.split('。').next().unwrap_or(""));
     }
     let carded = results.iter().filter(|r| r.starts_with("已放进确认卡片")).count();
     let failed: Vec<&str> = results.iter().filter_map(|r| r.strip_prefix("没放进卡片：")).collect();

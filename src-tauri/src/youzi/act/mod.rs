@@ -21,6 +21,7 @@
 //!   read (never a locked one or the trash); the card shows only the part that changes.
 
 pub mod card;
+pub mod kb;
 mod make;
 mod ops;
 

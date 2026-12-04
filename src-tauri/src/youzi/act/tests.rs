@@ -417,3 +417,45 @@ fn tool_sizes() {
     }
     println!("total {} (read tools {})", est(&json!(all)), crate::youzi::context::estimate(&serde_json::to_string(&crate::youzi::data::tools(&Access::default())).unwrap()) - est(&json!(all)));
 }
+
+#[test]
+fn a_folder_or_page_goes_into_the_knowledge_base_only_when_confirmed() {
+    use crate::youzi::knowledge;
+    let dir = crate::db::tests::temp_dir("act-kb");
+    let src = crate::db::tests::temp_dir("act-kb-src");
+    std::fs::create_dir_all(src.join("子")).unwrap();
+    let st = crate::AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
+    let root = st.paths.root.clone();
+    let err = crate::modules::common::err;
+    st.youzi.with_db(|c| c.execute_batch("INSERT INTO sessions (title) VALUES ('t'); INSERT INTO runs (session_id, model, model_name, state) VALUES (1, 'local:x', 'X', 'completed');").map_err(err)).unwrap();
+    let prep = |args: Value, page: Option<kb::Page>| st.youzi.with_db(|c| kb::prepare(c, &args, &root, page));
+    assert!(prep(json!({ "folder": src.to_string_lossy() }), None).unwrap_err().contains("还没有知识库"));
+    st.youzi.with_db(|c| knowledge::create_library(c, "工作").and_then(|_| knowledge::create_library(c, "读书"))).unwrap();
+    // which library: none named among two → 缺 (asked); one that isn't there; Pomelo's own data; folders that overlap
+    let e = prep(json!({ "folder": src.to_string_lossy() }), None).unwrap_err();
+    assert!(e.starts_with("缺：加到哪个库（现有：工作、读书）"), "{e}");
+    assert_eq!(kb::answer(Err(e), 1).state, "missing");
+    assert!(prep(json!({ "folder": src.to_string_lossy(), "library": "旅行" }), None).unwrap_err().contains("没有叫「旅行」的库"));
+    assert!(prep(json!({ "folder": root.to_string_lossy(), "library": "工作" }), None).unwrap_err().contains("Pomelo 自己的数据"));
+    let (item, title, fields) = prep(json!({ "folder": src.to_string_lossy(), "library": "工作" }), None).unwrap();
+    assert_eq!(fields.iter().map(|f| f.label.as_str()).collect::<Vec<_>>(), ["库", "文件夹"]);
+    assert_eq!(fields[0].after, "工作");
+    let page = kb::Page { url: "https://example.com/a".into(), title: "一篇文章".into(), text: "正文".into() };
+    let (web, _, web_fields) = prep(json!({ "url": page.url, "library": "读书" }), Some(page.clone())).unwrap();
+    assert_eq!(web_fields[1].after, "一篇文章");
+    let sources = || st.youzi.with_db(|c| c.query_row("SELECT count(*) FROM kb_sources", [], |r| r.get::<_, i64>(0)).map_err(err)).unwrap();
+    assert_eq!(sources(), 0); // proposing adds nothing
+    st.youzi.with_db(|c| kb::add(c, 1, &item, &title, &fields).and_then(|_| kb::add(c, 1, &web, "一篇文章", &web_fields))).unwrap();
+    let card = st.youzi.with_db(|c| card_of(c, 1)).unwrap().unwrap();
+    assert_eq!(card.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), [kb::LABEL, kb::LABEL]);
+    // a nested folder in the same library: refused when proposed (the card's isn't added yet, so only at confirming)
+    let card = confirm(&st, 1, &[Pick { position: 0, option: None }, Pick { position: 1, option: None }]).unwrap();
+    assert_eq!(sources(), 2);
+    assert!(card.items.iter().all(|i| i.written.as_ref().is_some_and(|w| w.kind == kb::KIND && !w.gone)));
+    assert!(prep(json!({ "folder": src.join("子").to_string_lossy(), "library": "工作" }), None).unwrap_err().contains("重叠"));
+    // one ⌘Z takes both back; the card shows them as gone
+    assert_eq!(crate::undo::step_back(&st, false).unwrap().label.as_deref(), Some("柚子：加进知识库"));
+    assert_eq!(sources(), 0);
+    let card = st.youzi.with_db(|c| card_of(c, 1)).unwrap().unwrap();
+    assert!(card.items.iter().all(|i| i.written.as_ref().unwrap().gone));
+}

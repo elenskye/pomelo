@@ -8,7 +8,7 @@ import { errorText, useToast } from "@/shared/feedback";
 import { api, type AppInfo } from "@/shared/ipc";
 import { Button } from "@/shared/ui";
 import { IDLE_MS, VAULT_KEY, VAULT_STATUS_KEY, vaultApi, type VaultStatus } from "@/modules/vault/api";
-import { LIBRARY_KEY, useYouziStatus } from "@/modules/youzi/api";
+import { LIBRARY_KEY, SCHEDULES_KEY, useYouziStatus } from "@/modules/youzi/api";
 import { Bloom } from "./Bloom";
 import { DeskCommon, PaperStack } from "./Desk";
 import { StickerBook } from "./StickerBook";
@@ -106,7 +106,7 @@ function useTabKeys(enabled: boolean) {
 }
 
 /** The 速记小窗 (Rust capture.rs): what it saved shows here at once; a conversation kept there and a record a
- *  reply links open here (in 柚子 / the module, as from 全局搜索). */
+ *  reply links open here (in 柚子 / the module, as from 全局搜索). Also 柚子's own 打开页面 and 定时任务 changes. */
 function useCapture(enabled: boolean) {
   const qc = useQueryClient();
   const tabs = useTabs();
@@ -122,6 +122,9 @@ function useCapture(enabled: boolean) {
         ),
       ),
       listen<{ path: string; hit: unknown }>("capture-open", (e) => open.current(e.payload.path, { open: e.payload.hit })),
+      // 柚子 opened a page (own.rs) / changed a 定时任务
+      listen<{ path: string; hit: unknown | null }>("youzi-open", (e) => open.current(e.payload.path, e.payload.hit ? { open: e.payload.hit } : undefined)),
+      listen("youzi-schedules", () => void qc.invalidateQueries({ queryKey: SCHEDULES_KEY })),
     ];
     return () => off.forEach((p) => void p.then((f) => f()));
   }, [enabled, qc]);

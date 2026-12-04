@@ -79,7 +79,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+/// A call left without what it needs (tools::missing).
+const MISSING: &str = "missing";
 
 pub const NEW_TITLE: &str = "新对话";
 const CHECKPOINT: Duration = Duration::from_millis(750);
@@ -1391,6 +1394,32 @@ impl AppHost<'_> {
     }
 }
 
+impl AppHost<'_> {
+    /// 往知识库加: checked, then into the reply's card (a web page is fetched now, its copy saved when confirmed).
+    async fn kb_add(&self, call: &ToolCall) -> data::Answer {
+        let args: serde_json::Value = serde_json::from_str(&call.arguments).unwrap_or_default();
+        let page = match args["url"].as_str().map(str::trim).filter(|u| !u.is_empty() && args["folder"].as_str().is_none_or(|f| f.trim().is_empty())) {
+            Some(u) => match super::files::web_page(self.app, u).await {
+                Ok((url, title, text)) => Some(act::kb::Page { url, title, text }),
+                Err(e) => return act::kb::answer(Err(format!("网页没打开：{e}")), self.shared.run_id),
+            },
+            None => None,
+        };
+        let st = self.app.state::<AppState>();
+        let root = st.paths.root.clone();
+        let run = self.shared.run_id;
+        let placed = st.youzi.with_db(|c| {
+            let (item, title, fields) = act::kb::prepare(c, &args, &root, page)?;
+            let n = act::kb::add(c, run, &item, &title, &fields)?;
+            Ok((n, title, fields))
+        });
+        if placed.is_ok() {
+            self.send_card(run);
+        }
+        act::kb::answer(placed, run)
+    }
+}
+
 /// Saves the sources from `from` on and sends the whole list.
 fn publish(app: &AppHandle, shared: &Shared, sources: &Sources, from: usize) {
     if sources.0.len() <= from {
@@ -1525,6 +1554,15 @@ impl Host for AppHost<'_> {
             }
             Some(H::JanitorInfo) => janitor::info(self.app, &call.arguments, budget),
             Some(H::Act) => self.propose(call).await,
+            Some(H::KbAdd) => self.kb_add(call).await,
+            Some(H::Schedule) => {
+                let a = super::own::run_schedule(&self.app.state::<AppState>(), &call.name, &call.arguments);
+                if a.state == super::own::DONE {
+                    let _ = self.app.emit("youzi-schedules", ());
+                }
+                a
+            }
+            Some(H::Open) => super::own::open(self.app, &self.access, &call.arguments),
             Some(H::Ask) => self.ask_me(call).await,
             Some(H::Qbank) => {
                 let (a, run) = skills::qbank::run(self.app, &self.access, self.shared.run_id, &self.cards, &call.name, &call.arguments).await;
@@ -1562,8 +1600,8 @@ impl Host for AppHost<'_> {
     fn record(&self, position: usize, round: usize, call: &ToolCall, q: Query) {
         use tools::Handler as H;
         let h = tools::handler(&call.name);
-        if matches!(h, Some(H::Act | H::Ask)) || (h == Some(H::JanitorPropose) && q.state == "ok") {
-            return; // proposals and questions show as their cards, not as 「查了」 (a proposal that didn't make it does)
+        if matches!(h, Some(H::Act | H::Ask)) || (matches!(h, Some(H::JanitorPropose | H::KbAdd)) && q.state == "ok") || q.state == MISSING {
+            return; // proposals and questions show as their cards, not as 「查了」 (a proposal that didn't make it does); 「缺」 not at all
         }
         let _ = self.app.state::<AppState>().youzi.with_db(|c| data::save_query(c, self.shared.run_id, position, round, call, &q));
         let _ = self.shared.channel.send(StreamEvent::Query(q));
@@ -1587,6 +1625,7 @@ async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_json::Value], 
     let (mut round, mut position) = (0usize, 0usize);
     let writes: Vec<serde_json::Value> = tools.iter().filter(|t| t["function"]["name"].as_str().and_then(tools::effect).is_some_and(|e| e != tools::Effect::Read)).cloned().collect();
     let max_rounds = request.rounds.unwrap_or(data::MAX_ROUNDS);
+    let can_ask = tools.iter().any(|t| t["function"]["name"] == ask::TOOL);
     // 联网 asked for: the question searched first, the results after it
     if forced.iter().any(|f| f == skills::WEB_TOOL) {
         let q: String = question.trim().chars().take(300).collect();
@@ -1637,18 +1676,21 @@ async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_json::Value], 
                 data::Answer { module: None, label: "放不下更多查到的内容了".into(), state: "failed", text: "上下文放不下更多查到的内容了，请根据已经查到的回答。".into(), records: vec![] }
             } else if !names.contains(&call.name.as_str()) {
                 data::Answer { module: None, label: "不能再查了".into(), state: "failed", text: "已经查了好几轮，不能再查了，请根据已经查到的回答。".into(), records: vec![] }
+            } else if let Some(text) = tools::missing(&call.name, &call.arguments, can_ask) {
+                // a 自己做 / 提议 call without what it needs: not run; the model asks
+                data::Answer { module: None, label: "缺信息".into(), state: MISSING, text, records: vec![] }
             } else {
                 host.lookup(call, budget).await
             };
             let c = counter.count(&answer.text).await + context::PER_MESSAGE;
             used += c;
             spent += c;
-            only_asked &= call.name == ask::TOOL && answer.state == "ok";
+            only_asked &= (call.name == ask::TOOL && answer.state == "ok") || answer.state == MISSING;
             messages.push(Msg::tool(&call.id, &answer.text));
             host.record(position, round, call, Query::of(&answer));
             position += 1;
         }
-        // a round spent asking me takes nothing from its lookups
+        // a round spent asking me (or told to ask) takes nothing from its lookups
         if only_asked {
             round -= 1;
         }

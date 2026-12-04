@@ -119,9 +119,14 @@ export function EntriesView(props: { focus?: Hit | null; showMonth?: string | nu
     if (props.showMonth) goMonth(props.showMonth);
   }, [props.showMonth]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 全局搜索: an entry (its month, 明细) or a 固定支出
+  // 全局搜索: an entry (its month, 明细) or a 固定支出; 柚子's 打开 (own.rs): a month
   useEffect(() => {
     const h = props.focus;
+    if (h?.kind === "month" && h.day) {
+      setTab("list");
+      goMonth(h.day.slice(0, 7));
+      return;
+    }
     if (!h || (h.kind !== "entry" && h.kind !== "fixed")) return;
     stopSelecting();
     if (h.kind === "entry") {

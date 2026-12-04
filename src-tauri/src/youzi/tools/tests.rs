@@ -114,6 +114,26 @@ fn offers_as_before() {
     assert!(differ.is_empty(), "{}", differ.join("\n"));
 }
 
+/// In the mock's window (and a 32K local model's) a chat keeps its tools: the definitions and the room kept for results
+/// (chat.rs `Lookup::kept`), then the instructions, a question and room for the reply (`context::select`).
+#[test]
+fn the_chat_tool_set_fits_the_mock_window() {
+    use crate::youzi::context::{estimate, reserve, MOCK_WINDOW};
+    let pomelo = pomelo();
+    let youzi = crate::youzi::store::tests::memory_db();
+    for case in cases().into_iter().filter(|c| c.scene == Scene::Chat && c.mode == Mode::Mock) {
+        let keys = KeyStore::memory();
+        let env = Env { mode: case.mode, keys: &keys };
+        let access = access(&pomelo, case.cloud, case.hidden);
+        let mut plan = offer(&youzi, env, &access, case.scene, &case.situation).unwrap();
+        with_writing(&mut plan, &pomelo, &access, TODAY, case.scene);
+        let kept = estimate(&serde_json::to_string(&plan.tools).unwrap()) + 64 + reserve(MOCK_WINDOW);
+        let left = MOCK_WINDOW - kept;
+        let base = estimate(&[data::instructions(TODAY, &access, plan.verify), plan.writing.clone(), plan.skilled.clone()].concat()) + 1000;
+        assert!(base + reserve(left) <= left, "{}：工具 {kept}，说明 {base}，放不进 {MOCK_WINDOW}", case.name);
+    }
+}
+
 #[test]
 fn entries_hold_together() {
     use std::collections::HashSet;
@@ -141,4 +161,40 @@ fn entries_hold_together() {
     assert!(todo.params.iter().any(|p| p.name == "view" && p.required && p.kind.starts_with("string：")));
     let pdf = listed.iter().find(|t| t.name == "pdf_read").unwrap();
     assert_eq!((pdf.skill, pdf.who.as_slice()), (Some("general-pdf-toolkit"), ["对话", "复盘记录"].as_slice()));
+}
+
+#[test]
+fn every_tool_that_does_something_lists_what_it_needs() {
+    let cat = skills::enginekit::catalog();
+    let listed = handbook(&cat);
+    for s in SPECS.iter().filter(|s| s.effect != Effect::Read) {
+        assert!(!s.fields.is_empty(), "{} has no field list", s.name);
+        // each field is a parameter of its definition (`a|b`: each of them)
+        let t = listed.iter().find(|t| t.name == s.name).unwrap();
+        for f in s.fields {
+            for k in f.name.split('|') {
+                assert!(t.params.iter().any(|p| p.name == k), "{}: no parameter {k}", s.name);
+            }
+        }
+        assert_eq!(t.fields.len(), s.fields.len());
+    }
+    assert!(SPECS.iter().filter(|s| s.effect == Effect::Read).all(|s| s.fields.is_empty()));
+}
+
+#[test]
+fn a_call_missing_what_it_needs_is_told_to_ask() {
+    let full = r#"{"name":"下周计划","every":"week","day":7,"at":"20:00","prompt":"提醒我做下周计划"}"#;
+    assert_eq!(missing(own::SCHEDULE_ADD, full, true), None);
+    let no_time = r#"{"name":"下周计划","every":"week","day":7,"at":" ","prompt":"提醒我做下周计划"}"#;
+    let told = missing(own::SCHEDULE_ADD, no_time, true).unwrap();
+    assert!(told.starts_with("缺：几点。") && told.contains(ask::TOOL) && told.contains("不要自己编"), "{told}");
+    // a local model (no 问我): in the reply
+    let told = missing(own::SCHEDULE_ADD, r#"{"every":"day"}"#, false).unwrap();
+    assert!(told.starts_with("缺：名称、几点、到点做什么。") && told.contains("在回复里直接问我") && !told.contains(ask::TOOL), "{told}");
+    // any of a|b will do; reads, unknown tools and bad JSON aren't this check's
+    assert_eq!(missing(act::EDIT_ENTRY, r#"{"on":"2026-11-02","amount":30}"#, true), None);
+    assert!(missing(act::EDIT_ENTRY, r#"{"amount":30}"#, true).unwrap().starts_with("缺：哪一笔"));
+    assert!(missing(act::kb::TOOL, r#"{"library":"工作"}"#, true).is_some());
+    assert_eq!(missing("pomelo_todo", "{}", true), None);
+    assert_eq!(missing(own::SCHEDULE_ADD, "不是 JSON", true), None);
 }

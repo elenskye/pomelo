@@ -10,7 +10,9 @@
 //!   proposal and puts the result in the item's place (`replace`, `replace_rater`) — this reply's
 //!   card or an earlier reply's on the conversation's shown path, while the user hasn't confirmed or
 //!   cancelled it. The earlier ones are listed for the model with their 编号 (`pending_text`).
+//! - 往知识库加 (2.0 P2, kb.rs) is an item too: confirming adds it to youzi.db in its own undo step, after Rater's.
 
+use super::kb;
 use super::ops::{self, Op, Written};
 use super::{act, label_of, Field, Proposal};
 use crate::modules::common::{err, Tx};
@@ -156,7 +158,7 @@ pub fn pending_text(conn: &Connection, runs: &[i64], allows: impl Fn(&str) -> bo
     let mut lines = vec![];
     for &run in runs {
         let Some(card) = card_of(conn, run)?.filter(|c| c.state == "pending") else { continue };
-        for it in card.items.iter().filter(|it| allows(super::cloud_key(&it.tool, &it.module))) {
+        for it in card.items.iter().filter(|it| it.module == kb::MODULE || allows(super::cloud_key(&it.tool, &it.module))) {
             let what = match &it.options {
                 Some(o) => format!("找到 {} 条，等用户在卡片里选", o.len()),
                 None => it.fields.iter().map(field_text).collect::<Vec<_>>().join("；"),
@@ -230,10 +232,18 @@ pub fn card_of(conn: &Connection, run_id: i64) -> Result<Option<Card>, String> {
             let written = match (kind, id) {
                 // a question of Rater's: gone when it isn't in the bank any more (youzi.db, this conn)
                 (Some(kind), Some(id)) if kind == RATER_KIND => Some(Written { module: module.clone(), gone: !conn.query_row("SELECT 1 FROM rater_questions WHERE rowid = ?1", [id], |_| Ok(())).is_ok(), kind, id, parent, day, before }),
+                // a 知识库 source (youzi.db, this conn)
+                (Some(kind), Some(id)) if kind == kb::KIND => Some(Written { module: module.clone(), gone: kb::gone(conn, id), kind, id, parent, day, before }),
                 (Some(kind), Some(id)) => Some(Written { module: module.clone(), kind, id, parent, day, gone: false, before }),
                 _ => None,
             };
-            let label = if qbank::category(&tool).is_some() { rater_label(&input) } else { label_of(&tool, &module, serde_json::from_str::<Op>(&input).ok().as_ref()) };
+            let label = if qbank::category(&tool).is_some() {
+                rater_label(&input)
+            } else if tool == kb::TOOL {
+                kb::LABEL.to_string()
+            } else {
+                label_of(&tool, &module, serde_json::from_str::<Op>(&input).ok().as_ref())
+            };
             let options = options.and_then(|o| serde_json::from_str::<Vec<Stored>>(&o).ok()).map(|v| v.into_iter().map(|s| CardOption { title: s.title, fields: s.fields }).collect());
             CardItem { position, label, tool, module, title, fields: serde_json::from_str(&fields).unwrap_or_default(), options, chosen, checked, written }
         })
@@ -247,7 +257,7 @@ pub const RATER_KIND: &str = "rater";
 /// Marks written records that are gone, or (edits) back to how they were (pomelo.db; Rater's
 /// questions are worked out in `card_of`).
 pub fn mark_gone(pomelo: &Connection, card: &mut Card) {
-    for w in card.items.iter_mut().filter_map(|it| it.written.as_mut()).filter(|w| w.kind != RATER_KIND) {
+    for w in card.items.iter_mut().filter_map(|it| it.written.as_mut()).filter(|w| w.kind != RATER_KIND && w.kind != kb::KIND) {
         let now = ops::fingerprint(pomelo, &w.kind, w.id);
         w.gone = now.is_none() || (w.before.is_some() && now == w.before);
     }
@@ -271,6 +281,7 @@ pub fn confirm(st: &AppState, run_id: i64, picks: &[Pick]) -> Result<Card, Strin
     // (position, op, chosen option); Rater's questions apart
     let mut todo_list: Vec<(i64, Op, Option<(i64, Stored)>)> = vec![];
     let mut questions: Vec<(i64, Question)> = vec![];
+    let mut sources: Vec<(i64, kb::Item)> = vec![];
     for pick in picks {
         let (_, tool, module, input, options) = stored.iter().find(|x| x.0 == pick.position).ok_or("卡片里没有这一条")?;
         if hidden.contains(module) {
@@ -278,6 +289,10 @@ pub fn confirm(st: &AppState, run_id: i64, picks: &[Pick]) -> Result<Card, Strin
         }
         if qbank::category(tool).is_some() {
             questions.push((pick.position, serde_json::from_str(input).map_err(err)?));
+            continue;
+        }
+        if tool == kb::TOOL {
+            sources.push((pick.position, serde_json::from_str(input).map_err(err)?));
             continue;
         }
         act(tool).ok_or("没有这个工具")?;
@@ -330,6 +345,20 @@ pub fn confirm(st: &AppState, run_id: i64, picks: &[Pick]) -> Result<Card, Strin
             Ok(out)
         })?
     };
+    let kb_written: Vec<(i64, i64)> = if sources.is_empty() {
+        vec![]
+    } else {
+        let (dir, root) = (st.youzi.files_dir().to_path_buf(), st.paths.root.clone());
+        st.with_youzi_undo(&format!("柚子：{}", kb::LABEL), |c| {
+            let tx = Tx::begin(c)?;
+            let mut out = vec![];
+            for (pos, item) in &sources {
+                out.push((*pos, kb::apply(&tx, &dir, &root, item)?));
+            }
+            tx.commit()?;
+            Ok(out)
+        })?
+    };
     st.youzi.with_db(|c| {
         let tx = Tx::begin(c)?;
         tx.execute(&format!("UPDATE cards SET state = 'confirmed', decided_at = {} WHERE run_id = ?1", crate::youzi::store::NOW), [run_id]).map_err(err)?;
@@ -351,6 +380,9 @@ pub fn confirm(st: &AppState, run_id: i64, picks: &[Pick]) -> Result<Card, Strin
         for (pos, rowid) in &rater_written {
             tx.execute("UPDATE card_items SET checked = 1, record_kind = ?3, record_id = ?4 WHERE run_id = ?1 AND position = ?2", params![run_id, pos, RATER_KIND, rowid]).map_err(err)?;
         }
+        for (pos, source) in &kb_written {
+            tx.execute("UPDATE card_items SET checked = 1, record_kind = ?3, record_id = ?4 WHERE run_id = ?1 AND position = ?2", params![run_id, pos, kb::KIND, source]).map_err(err)?;
+        }
         tx.commit()?;
         card_of(c, run_id)?.ok_or_else(|| "找不到这张卡片".to_string())
     })
@@ -371,6 +403,10 @@ pub fn youzi_card_confirm(app: AppHandle, window: tauri::Window, run_id: i64, pi
     let st = app.state::<AppState>();
     let mut card = confirm(&st, run_id, &picks)?;
     let _ = st.with_db(|c| Ok(mark_gone(c, &mut card)));
+    // a folder or page added to the 知识库: scanned and built, as adding on its page
+    for w in card.items.iter().filter_map(|it| it.written.as_ref()).filter(|w| w.kind == kb::KIND) {
+        crate::youzi::knowledge::scan_and_build(&app, w.id);
+    }
     // confirmed in the 速记小窗: the main window shows it
     if window.label() == crate::capture::LABEL {
         let _ = app.emit_to("main", "capture-saved", ());

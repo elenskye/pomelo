@@ -298,7 +298,7 @@
   },
   {
     "function": {
-      "description": "把选择题或判断题发给我，显示成卡片，等我回答后再继续。只在缺了我的决定就做不下去、而且查不到时才用（比如几种做法要我选一个，要我确认一个判断）；能自己定的、查得到的不要问，闲聊时也不要问。一次最多 4 题。调用后你就暂停，我回答了你再接着做。",
+      "description": "把选择题、判断题或填空题发给我，显示成卡片，等我回答后再继续。只在缺了我的决定或信息就做不下去、而且查不到时才用（比如几种做法要我选一个，要我确认一个判断，工具缺了我没说的几点、哪个库）；能自己定的、查得到的不要问，闲聊时也不要问。一次最多 4 题。调用后你就暂停，我回答了你再接着做。",
       "name": "pomelo_ask_user",
       "parameters": {
         "properties": {
@@ -306,11 +306,12 @@
             "items": {
               "properties": {
                 "kind": {
-                  "description": "single 单选，multi 多选，judge 判断题（是 / 否，不用写 options）",
+                  "description": "single 单选，multi 多选，judge 判断题（是 / 否，不用写 options），fill 填空（我写一行字，不用写 options）",
                   "enum": [
                     "single",
                     "multi",
-                    "judge"
+                    "judge",
+                    "fill"
                   ],
                   "type": "string"
                 },

@@ -37,6 +37,7 @@ pub mod knowledge;
 pub mod library;
 pub mod memory;
 pub mod office;
+pub mod own;
 pub mod pdf;
 pub mod profiles;
 pub mod provider;

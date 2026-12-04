@@ -1,4 +1,4 @@
-//! ASK: a cloud model sends me multiple-choice or yes/no questions as a card and waits (`pomelo_ask_user`, offered in
+//! ASK: a cloud model sends me multiple-choice, yes/no or fill-in (填空, one line: 2.0 P2) questions as a card and waits (`pomelo_ask_user`, offered in
 //! conversations only: no one answers a 定时任务, and a local model's window is small). The reply's task simply stays
 //! suspended on `Gate`: nothing runs and no request is open while it waits. My answer comes back as the tool's result and
 //! the loop goes on (chat.rs `answer_with_lookups`, where an answered round doesn't count as a lookup round).
@@ -25,7 +25,7 @@ pub const ANSWER_HEAD: &str = "我的回答：";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Question {
     pub question: String,
-    /// single | multi | judge
+    /// single | multi | judge | fill
     pub kind: String,
     pub options: Vec<String>,
 }
@@ -53,10 +53,10 @@ pub struct Ask {
 pub fn tool() -> Value {
     json!({ "type": "function", "function": {
         "name": TOOL,
-        "description": "把选择题或判断题发给我，显示成卡片，等我回答后再继续。只在缺了我的决定就做不下去、而且查不到时才用（比如几种做法要我选一个，要我确认一个判断）；能自己定的、查得到的不要问，闲聊时也不要问。一次最多 4 题。调用后你就暂停，我回答了你再接着做。",
+        "description": "把选择题、判断题或填空题发给我，显示成卡片，等我回答后再继续。只在缺了我的决定或信息就做不下去、而且查不到时才用（比如几种做法要我选一个，要我确认一个判断，工具缺了我没说的几点、哪个库）；能自己定的、查得到的不要问，闲聊时也不要问。一次最多 4 题。调用后你就暂停，我回答了你再接着做。",
         "parameters": { "type": "object", "properties": { "questions": { "type": "array", "minItems": 1, "maxItems": MAX_QUESTIONS, "items": { "type": "object", "properties": {
             "question": { "type": "string", "description": "要问的话，一句说清，不超过 200 字" },
-            "kind": { "type": "string", "enum": ["single", "multi", "judge"], "description": "single 单选，multi 多选，judge 判断题（是 / 否，不用写 options）" },
+            "kind": { "type": "string", "enum": ["single", "multi", "judge", "fill"], "description": "single 单选，multi 多选，judge 判断题（是 / 否，不用写 options），fill 填空（我写一行字，不用写 options）" },
             "options": { "type": "array", "items": { "type": "string" }, "description": "选项，2 到 6 个，每个不超过 60 字。不用写「其他」，卡片自带" },
         }, "required": ["question", "kind"] } } }, "required": ["questions"] },
     } })
@@ -78,6 +78,7 @@ pub fn parse(arguments: &str) -> Result<Vec<Question>, String> {
         let kind = q["kind"].as_str().unwrap_or(if given.is_empty() { "judge" } else { "single" });
         let options = match kind {
             "judge" => vec!["是".to_string(), "否".to_string()],
+            "fill" => vec![],
             "single" | "multi" => {
                 let mut seen = std::collections::HashSet::new();
                 if given.len() < 2 || given.len() > MAX_OPTIONS || !given.iter().all(|o| seen.insert(o.clone())) {
@@ -88,7 +89,7 @@ pub fn parse(arguments: &str) -> Result<Vec<Question>, String> {
                 }
                 given
             }
-            other => return Err(format!("kind 只能是 single、multi 或 judge，不是 {other}。")),
+            other => return Err(format!("kind 只能是 single、multi、judge 或 fill，不是 {other}。")),
         };
         Ok(Question { question: question.to_string(), kind: kind.to_string(), options })
     }).collect()
@@ -145,6 +146,9 @@ pub fn answer_text(questions: &[Question], answers: &[Answer]) -> Result<String,
         }
         if a.picked.is_empty() && other.is_empty() {
             return Err("每个问题都要回答".into());
+        }
+        if q.kind == "fill" && (other.contains('\n') || other.chars().count() > 200) {
+            return Err("填空只写一行，不超过 200 字".into());
         }
         if a.picked.iter().any(|p| !q.options.contains(p)) {
             return Err("选的不是卡片上的选项".into());
@@ -229,6 +233,13 @@ pub fn mock_call() -> super::provider::ToolCall {
         { "question": "模拟：要顺便写进笔记吗？", "kind": "judge" },
     ] }).to_string();
     super::provider::ToolCall { id: "ask1".into(), name: TOOL.into(), arguments }
+}
+
+/// The mock model asking for what a tool said is missing (`缺：几点…`): a fill-in question.
+pub fn mock_fill(missing: &str) -> super::provider::ToolCall {
+    let what = missing.trim_start_matches(super::tools::MISSING).split('。').next().unwrap_or("").to_string();
+    let arguments = json!({ "questions": [{ "question": format!("模拟：{what}？"), "kind": "fill" }] }).to_string();
+    super::provider::ToolCall { id: "ask2".into(), name: TOOL.into(), arguments }
 }
 
 /// The mock model, after my answer.

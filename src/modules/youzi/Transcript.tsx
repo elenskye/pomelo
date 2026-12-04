@@ -24,7 +24,7 @@
 import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { ArrowDown, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, FileDown, MapPin, Pencil, RotateCcw, X } from "@/shared/icons";
+import { AlarmClock, ArrowDown, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, ExternalLink, FileDown, MapPin, Pencil, RotateCcw, X } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
 import { ThinkLine } from "@/shared/handParts";
 import { api } from "@/shared/ipc";
@@ -243,6 +243,32 @@ function Queries(props: { queries: Query[] }) {
         ))}
       </div>
     </details>
+  );
+}
+
+/** Under a reply: what it did itself (own.rs 「做了」: a 定时任务 made, a page opened), each opening its place; ⌘Z undoes. */
+export function DoneLines(props: { queries: Query[]; onOpen: (r: QueryRecord) => void }) {
+  const done = props.queries.filter((q) => q.state === "done");
+  if (!done.length) return null;
+  return (
+    <div className="mt-2 flex max-w-full flex-col items-start gap-0.5 text-xs" data-find-skip>
+      {done.map((q, i) => {
+        const r = q.records[0];
+        const Icon = r?.kind === "schedule" ? AlarmClock : ExternalLink;
+        return (
+          <button
+            key={i}
+            type="button"
+            disabled={!r}
+            onClick={() => r && props.onOpen(r)}
+            className="flex max-w-full items-center gap-1.5 rounded-control text-left text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Icon size={13} className="shrink-0 text-primary" />
+            <span className="min-w-0 truncate">{q.label}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -569,7 +595,7 @@ function Item(p: ItemProps) {
   const thinkingLive = writingNow && !m.content;
   return (
     <div className="group" data-msg={m.id} onContextMenu={onMenu}>
-      {(m.queries?.length ?? 0) > 0 && <Queries queries={m.queries} />}
+      {m.queries?.some((q) => q.state !== "done") && <Queries queries={m.queries.filter((q) => q.state !== "done")} />}
       <AskedLines asks={asks} />
       {(m.notes?.length ?? 0) > 0 && <Notes notes={m.notes} />}
       {m.reading && <Reading r={m.reading} onStop={p.onStop} />}
@@ -588,6 +614,7 @@ function Item(p: ItemProps) {
       {m.card && <ProposalCard card={m.card} streaming={streaming} onOpen={p.onOpenRecord} />}
       {m.edit && <EditCard edit={m.edit} streaming={streaming} onChanged={() => void qc.invalidateQueries({ queryKey: ["youzi", "messages"] })} />}
       {p.extra?.(m, streaming)}
+      <DoneLines queries={m.queries ?? []} onOpen={p.onOpenRecord} />
       {!streaming && <SourceList sources={citedIn(m.content, m.sources ?? [])} onOpen={p.onOpenSource} />}
       {writingNow && !m.content && !m.reasoning && !m.reading && (m.queued ? <p className="animate-pulse font-reading text-sm text-muted-foreground">{m.model?.startsWith("cloud:") ? "云端忙，稍等…" : "排队中…"}</p> : <ThinkLine>柚子在想…</ThinkLine>)}
       {!streaming && <UsedMemories memories={m.memories ?? []} />}
@@ -890,7 +917,7 @@ export function Transcript(props: {
 
   // ----- clicks inside messages: records, links, code copy -----
   const navigate = useNavigate();
-  const openHit = (r: QueryRecord) => void navigate(`/${r.module}`, { state: { open: { ...r, detail: null, parent: r.parent ?? null, day: r.day ?? null, amount: null, currency: null, flow: null } } });
+  const openHit = (r: QueryRecord) => void navigate(r.module === "home" ? "/" : r.module === "kb" ? "/youzi" : `/${r.module}`, r.kind === "page" ? undefined : { state: { open: { ...r, detail: null, parent: r.parent ?? null, day: r.day ?? null, amount: null, currency: null, flow: null } } });
   const openRecord = (el: HTMLElement) => {
     const r = JSON.parse(el.dataset.record ?? "null") as QueryRecord | null;
     if (r) openHit(r);

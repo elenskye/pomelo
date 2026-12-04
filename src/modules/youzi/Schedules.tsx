@@ -15,6 +15,7 @@ import { ProfilePicker } from "./ModelMenu";
 import { FlowChart } from "./Plugins";
 import { MdField } from "@/shared/editor/MdField";
 import { useYouziNav } from "./handbook/nav";
+import { useOpenRequest } from "@/shared/open";
 
 type Confirm = ReturnType<typeof useConfirm>[0];
 
@@ -56,6 +57,8 @@ function SchedulesTab(props: { confirm: Confirm; onOpenSession: (id: number) => 
   const list = useSchedules().data ?? [];
   const brief = useBrief().data;
   const [selected, setSelected] = useState<number | "new" | "brief">("brief");
+  // the 「做了」 line under a reply (own.rs): the 定时任务 it made or changed
+  useOpenRequest((h) => setSelected(h.id));
   const current = typeof selected === "number" ? list.find((s) => s.id === selected) : undefined;
   return (
     <>

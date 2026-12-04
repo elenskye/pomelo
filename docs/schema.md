@@ -213,7 +213,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **context_summaries**：`session_id`、`through_message_id` 摘到哪条、`run_id`、`content`；只存写完的（`context.rs` 开头）。
 
-**run_queries**（查了什么）：`run_id`、`position`、`round`、`call_id` · `tool` · `arguments`、`module`、`label`（「查了」那一行）、`state`（`ok` / `blocked` / `failed` / `unsupported`）、`result` 交给模型的原文、`records` 列到的记录。当前页面也存一行（`call_id = page`、`position = -1`）。查数据的说法（`data.rs`）：「拖着」= 没截止日期、加了 14 天以上没做；「没动的目标」= 进行中、14 天里没完成任何东西；资产排名按期末汇率折成人民币比。
+**run_queries**（查了什么）：`run_id`、`position`、`round`、`call_id` · `tool` · `arguments`、`module`、`label`（「查了」那一行）、`state`（`ok` / `blocked` / `failed` / `unsupported`；`done` 是柚子自己做了的，界面放在回复下面，`records` 是做了的那条：定时任务 `youzi` · `schedule`、打开的页 kind `page`（`module` 是路径）、钱来钱往的月份 `finance` · `month`；缺字段没执行的不存）、`result` 交给模型的原文、`records` 列到的记录。当前页面也存一行（`call_id = page`、`position = -1`）。查数据的说法（`data.rs`）：「拖着」= 没截止日期、加了 14 天以上没做；「没动的目标」= 进行中、14 天里没完成任何东西；资产排名按期末汇率折成人民币比。
 
 **run_sources**（出处）：`run_id`、`n` 编号、`kind`（`passage` / `record` / `web`）、记录的 `module` · `record_kind` · `ref_id` · `parent` · `day`、段落的 `artifact_id` · `segment_ordinal`、知识库的 `kb_source` · `kb_path`、网页的 `url`、PDF 的一页的 `pdf_page`（原文件的物理页码）· `pdf_label`（页上印的页码）· `pdf_rects`（pdf_find 找到的字的框，JSON `[[x, y, 宽, 高], …]`，PDF 坐标：pt、左下原点、带 CropBox 偏移）、`title`、`detail`、`content` 当时给模型的文字。
 
@@ -221,7 +221,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **run_asks**（问我的卡片）：`run_id`、`questions` `{ question, kind: single / multi / judge, options }`、`answers` `{ picked, other }`（答了才有）、`state`（`waiting` / `answered` / `cancelled` 没回答）、`answered_at`。
 
-**cards**（确认卡片，一条回复一张）：`run_id`、`state`（`pending` / `confirmed` / `cancelled`）、`decided_at`。**card_items**：`position`、`tool`、`module`、`title` 一行摘要、`fields` 各项（名称、改前、改后）、`input` 确认时交给模块的操作、`checked`、`record_kind` · `record_id` · `record_parent` · `record_day` 写进去的是哪条、`options` · `chosen` 候选和选了哪条、`record_before` 改之前的指纹（记录不见了或变回原样就显示「已撤销」）。Rater 的题：`module` · `record_kind` 是 `rater`，`record_id` 是 `rater_questions` 的行号，`input` 是那道题（新题版本号 0）。
+**cards**（确认卡片，一条回复一张）：`run_id`、`state`（`pending` / `confirmed` / `cancelled`）、`decided_at`。**card_items**：`position`、`tool`、`module`、`title` 一行摘要、`fields` 各项（名称、改前、改后）、`input` 确认时交给模块的操作、`checked`、`record_kind` · `record_id` · `record_parent` · `record_day` 写进去的是哪条、`options` · `chosen` 候选和选了哪条、`record_before` 改之前的指纹（记录不见了或变回原样就显示「已撤销」）。Rater 的题：`module` · `record_kind` 是 `rater`，`record_id` 是 `rater_questions` 的行号，`input` 是那道题（新题版本号 0）。往知识库加：`module` · `record_kind` 是 `kb`，`record_id` 是 `kb_sources` 的行号，`input` 是 `{library, folder}` 或 `{library, page: {url, title, text}}`。
 
 ### 附件、资料、记忆
 

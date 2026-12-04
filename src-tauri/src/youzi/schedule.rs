@@ -361,7 +361,7 @@ static CURRENT: Mutex<Option<i64>> = Mutex::new(None);
 /// The monitor's check is going on.
 static CHECKING: AtomicBool = AtomicBool::new(false);
 
-fn current() -> Option<i64> {
+pub(crate) fn current() -> Option<i64> {
     *CURRENT.lock().unwrap_or_else(|e| e.into_inner())
 }
 

@@ -161,3 +161,14 @@ fn real_ask() {
     println!("{report}");
     if let Ok(out) = std::env::var("POMELO_ASK_OUT") { std::fs::write(out, report).unwrap(); }
 }
+
+#[test]
+fn a_fill_in_takes_one_line_of_my_own() {
+    let q = parse(r#"{"questions":[{"question":"几点提醒你？","kind":"fill","options":["不算"]}]}"#).unwrap();
+    assert_eq!((q[0].kind.as_str(), q[0].options.len()), ("fill", 0));
+    let said = |other: &str, picked: Vec<String>| answer_text(&q, &[Answer { picked, other: other.into() }]);
+    assert_eq!(said(" 晚上八点 ", vec![]).unwrap(), format!("{ANSWER_HEAD}\n几点提醒你？\n→ 晚上八点"));
+    assert!(said("", vec![]).is_err());
+    assert!(said("两行\n不行", vec![]).is_err());
+    assert!(said("", vec!["是".into()]).is_err());
+}

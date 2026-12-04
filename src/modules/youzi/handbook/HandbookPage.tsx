@@ -141,6 +141,16 @@ function ToolRow(props: { tool: HandbookTool }) {
       {open && (
         <div className="space-y-3 px-4 pt-1 pb-4 pl-[58px] text-sm">
           <p className="selectable whitespace-pre-wrap">{t.description}</p>
+          {t.fields.length > 0 && (
+            <p className="flex flex-wrap items-center gap-1.5 text-xs">
+              {t.fields.map((f) => (
+                <span key={f.name} title={f.ask || undefined} className={`rounded-full border px-2 py-0.5 ${f.required ? "" : "text-muted-foreground"}`}>
+                  {f.label}
+                  {f.required && <span className="text-destructive"> *</span>}
+                </span>
+              ))}
+            </p>
+          )}
           {t.params.length > 0 && (
             <table className="w-full table-fixed text-xs">
               <tbody>

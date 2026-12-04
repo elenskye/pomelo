@@ -10,6 +10,9 @@
 //!   skill reaches a scene only when its tool's entry lists that scene.
 //! - Order is the definitions' order in the request, as 1.3 sent them (snapshots/; tests.rs). DevJanitor's 问我 goes
 //!   last, after its 联网搜索.
+//! - Every 自己做 / 提议 tool has a field list (2.0 P2, `fields`): what it needs from me. A call that leaves out a
+//!   required one isn't run: the model is told 「缺：…」 and to ask (问我 when offered, else in its reply), never to
+//!   make it up (`missing`); that round doesn't count as a lookup round (chat.rs).
 
 #[cfg(test)]
 mod tests;
@@ -22,6 +25,7 @@ use super::assistants::pub2md::search as pub2md;
 use super::assistants::rater::record;
 use super::cite;
 use super::data;
+use super::own;
 use super::skills::{self, enginekit, qbank, toolbox, Env, Skill};
 use crate::modules::custom::Template;
 use rusqlite::Connection;
@@ -63,12 +67,14 @@ pub enum Group {
     Web,
     Files,
     Kb,
+    Schedule,
+    Open,
     Ask,
     Agent,
 }
 
 /// The 手册's order.
-pub const GROUPS: [Group; 8] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Kb, Group::Ask, Group::Agent];
+pub const GROUPS: [Group; 10] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Kb, Group::Schedule, Group::Open, Group::Ask, Group::Agent];
 
 impl Group {
     pub fn label(self) -> &'static str {
@@ -79,6 +85,8 @@ impl Group {
             Group::Web => "联网",
             Group::Files => "文件和工具箱",
             Group::Kb => "知识库",
+            Group::Schedule => "定时任务",
+            Group::Open => "打开页面",
             Group::Ask => "问我",
             Group::Agent => "各助手自己的",
         }
@@ -134,6 +142,30 @@ pub enum Handler {
     BackupLook,
     /// Run by Pub2MD's own loop, never by a reply.
     Pub2md,
+    /// 定时任务 (own.rs).
+    Schedule,
+    /// 打开页面 (own.rs).
+    Open,
+    /// 往知识库加: into the reply's card (act/kb.rs).
+    KbAdd,
+}
+
+/// One thing a 自己做 / 提议 tool needs from me: its parameter (`a|b`: any of them will do), what it is called, whether
+/// the call must have it, how to ask for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Field {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub required: bool,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub ask: &'static str,
+}
+
+const fn need(name: &'static str, label: &'static str, ask: &'static str) -> Field {
+    Field { name, label, required: true, ask }
+}
+const fn may(name: &'static str, label: &'static str) -> Field {
+    Field { name, label, required: false, ask: "" }
 }
 
 /// What `define` gets: this reply's access, scene, situation and the skills it has.
@@ -158,6 +190,8 @@ pub struct Spec {
     /// The skill it belongs to (a key of skills::SKILLS).
     pub skill: Option<&'static str>,
     pub handler: Handler,
+    /// What it needs from me (自己做 / 提议; tests.rs checks every one has a list).
+    pub fields: &'static [Field],
     /// Its definition for this reply; None = not offered this time.
     define: fn(&Offering) -> Option<Value>,
 }
@@ -166,11 +200,13 @@ const CHAT: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record];
 const WRITES: &[Scene] = &[Scene::Chat, Scene::Record];
 const ANYWHERE: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record, Scene::Janitor];
 const JANITOR: &[Scene] = &[Scene::Janitor];
+/// A conversation only (no 定时任务, no 复盘记录).
+const MAIN: &[Scene] = &[Scene::Chat];
 /// The PDF 工具箱 (all the engine's): not for a 定时任务 (it has no files of its own).
 const PDF_SCENES: &[Scene] = WRITES;
 
 const fn spec(name: &'static str, label: &'static str, group: Group, effect: Effect, scenes: &'static [Scene], handler: Handler, define: fn(&Offering) -> Option<Value>) -> Spec {
-    Spec { name, label, group, effect, cost: Cost::Free, gate: None, scenes, skill: None, handler, define }
+    Spec { name, label, group, effect, cost: Cost::Free, gate: None, scenes, skill: None, handler, fields: &[], define }
 }
 
 impl Spec {
@@ -186,7 +222,41 @@ impl Spec {
         self.skill = Some(k);
         self
     }
+    const fn fields(mut self, f: &'static [Field]) -> Spec {
+        self.fields = f;
+        self
+    }
 }
+
+// the field lists (the parameters' names as their definitions have them)
+const F_ADD_ENTRY: &[Field] = &[need("amount", "金额", "问多少钱"), may("flow", "收入还是支出"), may("kind", "分类"), may("day", "日期"), may("currency", "币种"), may("note", "备注")];
+const F_EDIT_ENTRY: &[Field] = &[need("find|on|was", "哪一笔", "问是哪天、多少钱的那笔"), may("amount", "新金额"), may("day", "新日期"), may("kind", "新分类")];
+const F_SET_BALANCE: &[Field] = &[need("account", "账户", ""), need("amount", "余额", "问现在余额多少"), may("day", "日期")];
+const F_ADD_TASK: &[Field] = &[need("title", "要做什么", ""), may("due_date", "哪天"), may("start_date", "开始"), may("group", "分组"), may("goal", "目标"), may("parent", "上一层任务"), may("note", "说明")];
+const F_EDIT_TASK: &[Field] = &[need("task", "哪个任务", ""), may("done", "完成 / 打卡"), may("due_date", "新日期"), may("group", "新分组"), may("goal", "新目标")];
+const F_ADD_JOB: &[Field] = &[need("company", "公司", ""), may("position", "岗位"), may("status", "走到哪一步"), may("day", "日期"), may("channel", "渠道"), may("location", "城市"), may("note", "备注")];
+const F_EDIT_JOB: &[Field] = &[need("job", "哪一条投递", ""), may("status", "走到哪一步"), may("day", "日期"), may("note", "备注")];
+const F_ADD_WORK: &[Field] = &[need("kind", "书还是影视", ""), need("title", "名称", ""), may("status", "想 / 在 / 完"), may("rating", "星"), may("year", "年份"), may("creator", "作者 / 导演")];
+const F_EDIT_WORK: &[Field] = &[need("kind", "书还是影视", ""), need("title", "名称", ""), may("status", "想 / 在 / 完"), may("rating", "星"), may("year", "年份")];
+const F_FINISH_LESSON: &[Field] = &[may("course", "课程"), may("lesson", "哪一节")];
+const F_ADD_TRIP: &[Field] = &[need("name", "去哪、几天", ""), may("depart_on", "出发日期"), may("template", "模板")];
+const F_EDIT_TRIP: &[Field] = &[need("add|pack", "加什么或装好了什么", ""), may("trip", "哪次出行")];
+const F_ADD_NOTE: &[Field] = &[need("content", "内容", "")];
+const F_EDIT_NOTE: &[Field] = &[need("find", "哪条笔记", ""), need("content|new", "改成什么", "")];
+const F_ADD_ARTICLE: &[Field] = &[need("content", "全文", "")];
+const F_EDIT_ARTICLE: &[Field] = &[need("id|find", "哪篇", ""), need("content|new|append", "改什么", "")];
+const F_REVIEW: &[Field] = &[need("items", "问了什么", ""), may("form", "形式"), may("result", "结果"), may("feedback", "反馈"), may("thoughts", "自己的判断")];
+const F_TRASH: &[Field] = &[need("items", "移哪些", "")];
+const F_COMMAND: &[Field] = &[need("command", "命令", ""), need("what", "做什么", ""), need("deletes", "会删掉什么", ""), need("recoverable", "能不能恢复", "")];
+const F_RULE: &[Field] = &[need("name", "叫什么", ""), need("path", "在哪", ""), need("recognize", "怎么认出来", ""), need("rebuild", "删了怎么重建", "")];
+const F_MOVE: &[Field] = &[need("items", "改名或挪哪些", "")];
+const F_TOOLBOX: &[Field] = &[need("view", "做什么", "")];
+const F_QBANK: &[Field] = &[may("request", "要什么题"), may("count", "几道")];
+const F_SCHEDULE_ADD: &[Field] = &[need("name", "名称", ""), need("every", "多久一次", "问每天、每周几还是每月几号"), need("at", "几点", "问几点（给 08:00、20:00 这样的选项，或用填空题）"), need("prompt", "到点做什么", ""), may("profile", "预设")];
+const F_SCHEDULE_EDIT: &[Field] = &[need("id", "哪个定时任务", "先用 pomelo_schedules 认编号"), may("name", "名称"), may("every|day|month|at", "什么时候"), may("prompt", "到点做什么"), may("profile", "预设"), may("enabled", "开关")];
+const F_SCHEDULE_DELETE: &[Field] = &[need("id", "哪个定时任务", "先用 pomelo_schedules 认编号")];
+const F_OPEN: &[Field] = &[need("page", "打开哪里", ""), may("find", "哪一条"), may("month", "哪个月")];
+const F_KB_ADD: &[Field] = &[need("folder|url", "文件夹或网页", "问要加哪个文件夹或网页"), may("library", "加到哪个库")];
 
 fn module(o: &Offering, key: &str) -> Option<Value> {
     o.access.offered().into_iter().find(|m| m.key == key).map(data::definition)
@@ -226,22 +296,22 @@ pub const SPECS: &[Spec] = &[
     spec(cite::SEARCH, "搜索", Group::Search, Effect::Read, CHAT, Handler::Search, |o| o.any.then(|| cite::search_tool(o.access))).gate("各模块"),
     spec(cite::READ, "读整条", Group::Search, Effect::Read, CHAT, Handler::Read, |o| o.any.then(cite::read_tool)).gate("各模块"),
     // act/ (ACTS' order)
-    spec(act::ADD_ENTRY, "记一笔收支", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_ENTRY)).gate("钱来钱往 · 收支"),
-    spec(act::EDIT_ENTRY, "改一笔收支", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_ENTRY)).gate("钱来钱往 · 收支"),
-    spec(act::SET_BALANCE, "更新余额", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::SET_BALANCE)).gate("钱来钱往 · 资产"),
-    spec(act::ADD_TASK, "新任务", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_TASK)).gate("一步一步"),
-    spec(act::EDIT_TASK, "改任务", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_TASK)).gate("一步一步"),
-    spec(act::ADD_JOB, "新投递", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_JOB)).gate("投石问路"),
-    spec(act::EDIT_JOB, "改投递", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_JOB)).gate("投石问路"),
-    spec(act::ADD_WORK, "新书影", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_WORK)).gate("摸鱼读读 · 好奇看看"),
-    spec(act::EDIT_WORK, "改书影", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_WORK)).gate("摸鱼读读 · 好奇看看"),
-    spec(act::FINISH_LESSON, "画完一节", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::FINISH_LESSON)).gate("随意画画"),
-    spec(act::ADD_TRIP, "新出行", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_TRIP)).gate("出门走走"),
-    spec(act::EDIT_TRIP, "改出行清单", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_TRIP)).gate("出门走走"),
-    spec(act::ADD_NOTE, "记一条笔记", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_NOTE)).gate("念念不忘"),
-    spec(act::EDIT_NOTE, "改笔记", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_NOTE)).gate("念念不忘"),
-    spec(act::ADD_ARTICLE, "写一篇文章", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_ARTICLE)).gate("见字如面"),
-    spec(act::EDIT_ARTICLE, "改文章", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_ARTICLE)).gate("见字如面"),
+    spec(act::ADD_ENTRY, "记一笔收支", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_ENTRY)).gate("钱来钱往 · 收支").fields(F_ADD_ENTRY),
+    spec(act::EDIT_ENTRY, "改一笔收支", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_ENTRY)).gate("钱来钱往 · 收支").fields(F_EDIT_ENTRY),
+    spec(act::SET_BALANCE, "更新余额", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::SET_BALANCE)).gate("钱来钱往 · 资产").fields(F_SET_BALANCE),
+    spec(act::ADD_TASK, "新任务", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_TASK)).gate("一步一步").fields(F_ADD_TASK),
+    spec(act::EDIT_TASK, "改任务", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_TASK)).gate("一步一步").fields(F_EDIT_TASK),
+    spec(act::ADD_JOB, "新投递", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_JOB)).gate("投石问路").fields(F_ADD_JOB),
+    spec(act::EDIT_JOB, "改投递", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_JOB)).gate("投石问路").fields(F_EDIT_JOB),
+    spec(act::ADD_WORK, "新书影", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_WORK)).gate("摸鱼读读 · 好奇看看").fields(F_ADD_WORK),
+    spec(act::EDIT_WORK, "改书影", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_WORK)).gate("摸鱼读读 · 好奇看看").fields(F_EDIT_WORK),
+    spec(act::FINISH_LESSON, "画完一节", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::FINISH_LESSON)).gate("随意画画").fields(F_FINISH_LESSON),
+    spec(act::ADD_TRIP, "新出行", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_TRIP)).gate("出门走走").fields(F_ADD_TRIP),
+    spec(act::EDIT_TRIP, "改出行清单", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_TRIP)).gate("出门走走").fields(F_EDIT_TRIP),
+    spec(act::ADD_NOTE, "记一条笔记", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_NOTE)).gate("念念不忘").fields(F_ADD_NOTE),
+    spec(act::EDIT_NOTE, "改笔记", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_NOTE)).gate("念念不忘").fields(F_EDIT_NOTE),
+    spec(act::ADD_ARTICLE, "写一篇文章", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_ARTICLE)).gate("见字如面").fields(F_ADD_ARTICLE),
+    spec(act::EDIT_ARTICLE, "改文章", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_ARTICLE)).gate("见字如面").fields(F_EDIT_ARTICLE),
     // DevJanitor's results: not when hidden, to the cloud only when allowed
     spec(janitor::INFO, "DevJanitor 的扫描结果", Group::Data, Effect::Read, CHAT, Handler::JanitorInfo, |o| {
         let a = o.access;
@@ -249,29 +319,36 @@ pub const SPECS: &[Spec] = &[
     })
     .gate("DevJanitor"),
     spec(super::office::TABLE_TOOL, "查表", Group::Files, Effect::Read, CHAT, Handler::Table, |o| o.situation.tables.then(super::office::table_tool)),
-    spec(record::TOOL, "填复盘表", Group::Agent, Effect::Own, &[Scene::Record], Handler::Record, |_| Some(record::tool())),
+    spec(record::TOOL, "填复盘表", Group::Agent, Effect::Own, &[Scene::Record], Handler::Record, |_| Some(record::tool())).fields(F_REVIEW),
     // a cloud model, someone there to answer
     spec(ask::TOOL, "问我", Group::Ask, Effect::Read, &[Scene::Chat, Scene::Janitor], Handler::Ask, |o| (o.access.cloud && !o.situation.unattended).then(ask::tool)),
     spec(janitor::LOOK, "看磁盘", Group::Agent, Effect::Read, JANITOR, Handler::JanitorLook, |_| janitor_tool(janitor::LOOK)),
     spec(janitor::RUN, "跑只读命令", Group::Agent, Effect::Read, JANITOR, Handler::JanitorRun, |_| janitor_tool(janitor::RUN)),
-    spec(janitor::TRASH, "移到废纸篓", Group::Agent, Effect::Propose, JANITOR, Handler::JanitorPropose, |_| janitor_tool(janitor::TRASH)),
-    spec(janitor::COMMAND, "跑命令", Group::Agent, Effect::Propose, JANITOR, Handler::JanitorPropose, |_| janitor_tool(janitor::COMMAND)),
-    spec(janitor::RULE, "加进一键清理", Group::Agent, Effect::Propose, JANITOR, Handler::JanitorPropose, |_| janitor_tool(janitor::RULE)),
+    spec(janitor::TRASH, "移到废纸篓", Group::Agent, Effect::Propose, JANITOR, Handler::JanitorPropose, |_| janitor_tool(janitor::TRASH)).fields(F_TRASH),
+    spec(janitor::COMMAND, "跑命令", Group::Agent, Effect::Propose, JANITOR, Handler::JanitorPropose, |_| janitor_tool(janitor::COMMAND)).fields(F_COMMAND),
+    spec(janitor::RULE, "加进一键清理", Group::Agent, Effect::Propose, JANITOR, Handler::JanitorPropose, |_| janitor_tool(janitor::RULE)).fields(F_RULE),
     spec(backup::look::BACKUP, "看备份", Group::Agent, Effect::Read, JANITOR, Handler::BackupLook, |_| janitor_tool(backup::look::BACKUP)),
-    spec(backup::cards::MOVE, "在硬盘上改名或挪", Group::Agent, Effect::Propose, JANITOR, Handler::JanitorPropose, |_| janitor_tool(backup::cards::MOVE)),
+    spec(backup::cards::MOVE, "在硬盘上改名或挪", Group::Agent, Effect::Propose, JANITOR, Handler::JanitorPropose, |_| janitor_tool(backup::cards::MOVE)).fields(F_MOVE),
     // skills (SKILLS' order; the PDF 工具箱's are the engine's)
     spec("pomelo_find_book", "书单检索", Group::Web, Effect::Read, CHAT, Handler::Lookup, |o| skill_of(o, skills::BOOKS)).skill(skills::BOOKS),
     spec("pomelo_find_film", "影单检索", Group::Web, Effect::Read, CHAT, Handler::Lookup, |o| skill_of(o, skills::FILMS)).skill(skills::FILMS),
     spec(skills::WEB_TOOL, "联网搜索", Group::Web, Effect::Read, ANYWHERE, Handler::Lookup, |o| skill_of(o, skills::WEB)).skill(skills::WEB).cost(TAVILY),
     spec(skills::files::TOOL, "读文件", Group::Files, Effect::Read, CHAT, Handler::File, |o| skill_of(o, skills::FILES)).skill(skills::FILES),
     spec(skills::KB_TOOL, "查知识库", Group::Kb, Effect::Read, CHAT, Handler::Kb, |o| skill_of(o, skills::KB)).skill(skills::KB).gate("知识库的文件夹"),
-    spec(toolbox::WORD_TOOL, "Word 工具箱", Group::Files, Effect::Propose, CHAT, Handler::Word, |o| skill_of(o, skills::WORD)).skill(skills::WORD),
-    spec(toolbox::TEXT_TOOL, "文本工具箱", Group::Files, Effect::Propose, CHAT, Handler::Text, |o| skill_of(o, skills::TEXT)).skill(skills::TEXT),
-    spec(toolbox::EXCEL_TOOL, "Excel 工具箱", Group::Files, Effect::Propose, CHAT, Handler::Excel, |o| skill_of(o, skills::EXCEL)).skill(skills::EXCEL),
+    spec(act::kb::TOOL, "往知识库加", Group::Kb, Effect::Propose, MAIN, Handler::KbAdd, |_| Some(act::kb::definition())).fields(F_KB_ADD),
+    // 自己做 (own.rs): a conversation only
+    spec(own::SCHEDULES, "列出定时任务", Group::Schedule, Effect::Read, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULES)),
+    spec(own::SCHEDULE_ADD, "新建定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULE_ADD)).fields(F_SCHEDULE_ADD),
+    spec(own::SCHEDULE_EDIT, "改定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULE_EDIT)).fields(F_SCHEDULE_EDIT),
+    spec(own::SCHEDULE_DELETE, "删定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULE_DELETE)).fields(F_SCHEDULE_DELETE),
+    spec(own::OPEN, "打开页面", Group::Open, Effect::Own, MAIN, Handler::Open, |o| Some(own::open_definition(o.access))).fields(F_OPEN).gate("隐藏的模块；芝麻开门不开"),
+    spec(toolbox::WORD_TOOL, "Word 工具箱", Group::Files, Effect::Propose, CHAT, Handler::Word, |o| skill_of(o, skills::WORD)).skill(skills::WORD).fields(F_TOOLBOX),
+    spec(toolbox::TEXT_TOOL, "文本工具箱", Group::Files, Effect::Propose, CHAT, Handler::Text, |o| skill_of(o, skills::TEXT)).skill(skills::TEXT).fields(F_TOOLBOX),
+    spec(toolbox::EXCEL_TOOL, "Excel 工具箱", Group::Files, Effect::Propose, CHAT, Handler::Excel, |o| skill_of(o, skills::EXCEL)).skill(skills::EXCEL).fields(F_TOOLBOX),
     spec(skills::SEEKER_TOOL, "Seeker 资料", Group::Data, Effect::Read, CHAT, Handler::Seeker, |o| skill_of(o, skills::SEEKER)).skill(skills::SEEKER).gate("Seeker"),
-    spec(qbank::RESUME_TOOL, "出简历题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_RESUME)).skill(skills::QBANK_RESUME).gate("Seeker · Rater"),
-    spec(qbank::GENERAL_TOOL, "出通用题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_GENERAL)).skill(skills::QBANK_GENERAL).gate("Seeker · Rater"),
-    spec(qbank::JOB_TOOL, "出突击题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_JOB)).skill(skills::QBANK_JOB).gate("Seeker · Rater"),
+    spec(qbank::RESUME_TOOL, "出简历题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_RESUME)).skill(skills::QBANK_RESUME).gate("Seeker · Rater").fields(F_QBANK),
+    spec(qbank::GENERAL_TOOL, "出通用题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_GENERAL)).skill(skills::QBANK_GENERAL).gate("Seeker · Rater").fields(F_QBANK),
+    spec(qbank::JOB_TOOL, "出突击题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_JOB)).skill(skills::QBANK_JOB).gate("Seeker · Rater").fields(F_QBANK),
     // Pub2MD's term lookup (its own loop)
     spec(pub2md::SEARCH_TERMS, "查术语", Group::Agent, Effect::Read, &[Scene::Pub2md], Handler::Pub2md, |_| pub2md::definition(pub2md::SEARCH_TERMS)),
     spec(pub2md::FETCH_PAGE, "读网页", Group::Agent, Effect::Read, &[Scene::Pub2md], Handler::Pub2md, |_| pub2md::definition(pub2md::FETCH_PAGE)),
@@ -289,6 +366,39 @@ pub fn handler(name: &str) -> Option<Handler> {
 /// What a call does (an engine tool only reads); None = no such tool.
 pub fn effect(name: &str) -> Option<Effect> {
     spec_of(name).map(|s| s.effect).or_else(|| enginekit::is_tool(name).then_some(Effect::Read))
+}
+
+/// A call's arguments say it (an empty text or list doesn't).
+fn present(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::String(t) => !t.trim().is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+        _ => true,
+    }
+}
+
+/// How a 「缺」 answer starts.
+pub const MISSING: &str = "缺：";
+
+/// The required fields a call leaves out, as the model is told (None: nothing missing, or its arguments aren't an
+/// object: its own check says so). `can_ask`: 问我 is offered this reply.
+pub fn missing(name: &str, arguments: &str, can_ask: bool) -> Option<String> {
+    let s = spec_of(name)?;
+    let args: Value = serde_json::from_str(arguments).ok().filter(Value::is_object)?;
+    let left: Vec<&Field> = s.fields.iter().filter(|f| f.required && !f.name.split('|').any(|k| present(&args[k]))).collect();
+    if left.is_empty() {
+        return None;
+    }
+    let labels = left.iter().map(|f| f.label).collect::<Vec<_>>().join("、");
+    let hints: Vec<&str> = left.iter().map(|f| f.ask).filter(|a| !a.is_empty()).collect();
+    let hint = if hints.is_empty() { String::new() } else { format!("（{}）", hints.join("；")) };
+    Some(if can_ask {
+        format!("{MISSING}{labels}。没有调用：我没说的、你拿不准的，先用问我（{}）问我{hint}，不要自己编；问到了再调用一次。", ask::TOOL)
+    } else {
+        format!("{MISSING}{labels}。没有调用：在回复里直接问我{hint}，不要自己编；我答了再调用。")
+    })
 }
 
 /// Who may get a skill's tools: its tool's entry's scenes (the PDF 工具箱's, which has no entry of its own: `PDF_SCENES`).
@@ -371,10 +481,20 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     Some(Plan { tools, writing: String::new(), skilled, verify, forced, reads_files, own: scene == Scene::Janitor })
 }
 
-/// The writing part of the system message: the names to pick from, for a scene that may propose Pomelo writes.
+/// The 底线 of the 自己做 tools and of asking for what is missing (a conversation).
+pub const OWN_RULES: &str = "【自己做和缺了要问】你可以自己新建、修改、打开关掉、删掉定时任务，在窗口里打开柚儿园的某一页或某条记录，也可以提议把文件夹或网页加进知识库（放进确认卡片）。\n\
+- 这些工具和记数据的工具要的信息（几点、多久一次、提示词、哪个库、金额……），我没说的、你拿不准的，不要自己编：先问我（有「问我」就用它，填空题适合问几点、叫什么；没有就在回复里直接问），我答了再调用。工具回「缺：…」时也照此办。\n\
+- 定时任务和打开页面做了就算数：回复下面会冒一行，我能撤销，回答里简单说一句做了什么就行。往知识库加只是放进卡片，等我确认。\n\
+- 我明确要删时才删定时任务；芝麻开门打不开。";
+
+/// The writing part of the system message: the names to pick from, for a scene that may propose Pomelo writes; a
+/// conversation also gets the 自己做 rules.
 pub fn with_writing(plan: &mut Plan, pomelo: &Connection, access: &data::Access, today: &str, scene: Scene) {
     if WRITES.contains(&scene) {
         plan.writing = act::instructions(pomelo, access, today).unwrap_or_default();
+    }
+    if scene == Scene::Chat {
+        plan.writing = [plan.writing.as_str(), OWN_RULES].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     }
 }
 
@@ -416,6 +536,8 @@ pub struct Listed {
     pub skill: Option<&'static str>,
     pub description: String,
     pub params: Vec<Param>,
+    /// 自己做 / 提议: what it needs from me.
+    pub fields: Vec<Field>,
 }
 
 fn params_of(def: &Value) -> Vec<Param> {
@@ -443,7 +565,8 @@ fn skill_name(key: &str) -> Option<&'static str> {
     skills::skill(key).map(|s| s.name)
 }
 
-fn listed(name: &str, label: &str, group: Group, effect: Effect, cost: Cost, gate: Option<&'static str>, scenes: &[Scene], skill: Option<&str>, def: &Value) -> Listed {
+#[allow(clippy::too_many_arguments)]
+fn listed(name: &str, label: &str, group: Group, effect: Effect, cost: Cost, gate: Option<&'static str>, scenes: &[Scene], skill: Option<&str>, fields: &[Field], def: &Value) -> Listed {
     Listed {
         name: name.to_string(),
         label: label.to_string(),
@@ -458,6 +581,7 @@ fn listed(name: &str, label: &str, group: Group, effect: Effect, cost: Cost, gat
         skill: skill.and_then(skill_name),
         description: def["function"]["description"].as_str().unwrap_or("").to_string(),
         params: params_of(def),
+        fields: fields.to_vec(),
     }
 }
 
@@ -472,7 +596,7 @@ pub fn handbook(cat: &enginekit::Catalog) -> Vec<Listed> {
     let situation = Situation { tables: true, ..Default::default() };
     let all: Vec<&'static Skill> = skills::SKILLS.iter().collect();
     let o = Offering { access: &access, situation: &situation, skills: &all, any: true };
-    let mut out: Vec<Listed> = SPECS.iter().filter_map(|s| (s.define)(&o).map(|def| listed(s.name, s.label, s.group, s.effect, s.cost, s.gate, s.scenes, s.skill, &def))).collect();
+    let mut out: Vec<Listed> = SPECS.iter().filter_map(|s| (s.define)(&o).map(|def| listed(s.name, s.label, s.group, s.effect, s.cost, s.gate, s.scenes, s.skill, s.fields, &def))).collect();
     for (_, spec) in &cat.tools {
         let skill = enginekit::skill_of(&spec.name);
         let def = engine_core::overrides::to_openai(std::slice::from_ref(spec)).into_iter().next().unwrap_or_default();
@@ -482,7 +606,7 @@ pub fn handbook(cat: &enginekit::Catalog) -> Vec<Listed> {
             (true, false) => TAVILY,
             _ => Cost::Free,
         };
-        out.push(listed(&spec.name, &spec.name, group, Effect::Read, cost, None, skill_scenes(skill), Some(skill), &def));
+        out.push(listed(&spec.name, &spec.name, group, Effect::Read, cost, None, skill_scenes(skill), Some(skill), &[], &def));
     }
     out
 }
