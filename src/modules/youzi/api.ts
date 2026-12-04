@@ -667,9 +667,9 @@ export function profileOf(s: YouziStatus | undefined, code: string | null | unde
 }
 
 export const BILL_KEY = ["youzi", "bill"];
-/** The monthly bill (`month` "YYYY-MM"; null: this one). Refetched now and then: calls add to it. */
+/** The monthly bill (`month` "YYYY-MM"; null: this one). Fetched on every open and now and then: calls add to it. */
 export function useBill(month: string | null = null) {
-  return useQuery({ queryKey: [...BILL_KEY, month], queryFn: () => youziApi.bill(month), refetchInterval: month ? false : 60_000 });
+  return useQuery({ queryKey: [...BILL_KEY, month], queryFn: () => youziApi.bill(month), staleTime: 0, refetchInterval: month ? false : 60_000 });
 }
 /** "$3.21" ($<0.01 for less than a cent). */
 export const usd = (v: number) => "$" + (v < 0.01 && v > 0 ? "<0.01" : v.toFixed(2));
