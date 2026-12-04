@@ -180,7 +180,7 @@
 | `bill.limit` · `bill.fx` | 月度限额（美元，空 = 不限）、1 美元换多少人民币（默认 6.7） |
 | `data.cloud` | 各模块能否发给云端（只存改过的）；钱来钱往分 `finance/flow` 收支、`finance/assets` 资产，旧键 `finance` 算资产 |
 | `capture.chat` | 速记小窗在聊的对话（`sessions` 编号；私密，不进列表和搜索，只有一个） |
-| `memory.enabled` | 记忆总开关（默认开） |
+| `memo.tidy` | 记忆本等着整理（我在手册里点了、或柚子调了 `memory_tidy`；整理完清掉） |
 | `skills` · `skills.contact` | 各技能的「启用」「自动用」（只存改过的）；书单 / 影单检索的联系邮箱 |
 | `assist.write` · `assist.fill` | 面板帮手「写」「填」的预设（`profile:<id>`，`""` = 柚子现在选的；没存过：写是 Sonnet 写作、填是柚子现在选的） |
 | `brief.enabled` · `.model` · `.prompt` | 今日简报的开关、预设（空 = 柚子现在选的）、提示词（空 = 默认的；`brief.rs` 开头） |
@@ -221,13 +221,13 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **run_sources**（出处）：`run_id`、`n` 编号、`kind`（`passage` / `record` / `web`）、记录的 `module` · `record_kind` · `ref_id` · `parent` · `day`、段落的 `artifact_id` · `segment_ordinal`、知识库的 `kb_source` · `kb_path`、网页的 `url`、PDF 的一页的 `pdf_page`（原文件的物理页码）· `pdf_label`（页上印的页码）· `pdf_rects`（pdf_find 找到的字的框，JSON `[[x, y, 宽, 高], …]`，PDF 坐标：pt、左下原点、带 CropBox 偏移）、`title`、`detail`、`content` 当时给模型的文字。
 
-**run_passages**：一次回复检索到的段落（当时的文字和标签；知识库的另记 `kb_source`、`kb_path`、`kb_library` 当时的库名）。**run_memories**：用到的记忆（当时的文字和日期）。
+**run_passages**：一次回复检索到的段落（当时的文字和标签；知识库的另记 `kb_source`、`kb_path`、`kb_library` 当时的库名）。**run_memories**：为这一句找回来的档案记忆（当时的文字和日期，`memory_id` 是记忆本的编号）。
 
 **run_asks**（问我的卡片）：`run_id`、`questions` `{ question, kind: single / multi / judge, options }`、`answers` `{ picked, other }`（答了才有）、`state`（`waiting` / `answered` / `cancelled` 没回答）、`answered_at`。
 
 **cards**（确认卡片，一条回复一张）：`run_id`、`state`（`pending` / `confirmed` / `cancelled`）、`decided_at`。**card_items**：`position`、`tool`、`module`、`title` 一行摘要、`fields` 各项（名称、改前、改后）、`input` 确认时交给模块的操作、`checked`、`record_kind` · `record_id` · `record_parent` · `record_day` 写进去的是哪条、`options` · `chosen` 候选和选了哪条、`record_before` 改之前的指纹（记录不见了或变回原样就显示「已撤销」）。Rater 的题：`module` · `record_kind` 是 `rater`，`record_id` 是 `rater_questions` 的行号，`input` 是那道题（新题版本号 0）。往知识库加：`module` · `record_kind` 是 `kb`，`record_id` 是 `kb_sources` 的行号，`input` 是 `{library, folder}` 或 `{library, page: {url, title, text}}`。
 
-### 附件、资料、记忆
+### 附件、资料
 
 **artifacts**（`youzi-files/` 里的副本；不进撤销）：`display_name`、`file_name` 随机名、`media_type`、`byte_count`、`sha256`、`page_count`（PDF 页数、PowerPoint 张数）、`text_chars`、`row_count` 表格行数、`source_url`（网页，副本是正文 Markdown）、`source_path`（点选、拖入的原文件；同样内容后加的换成它的位置）、`deleted_at`（副本删了，行留着）。
 
@@ -237,7 +237,13 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **project_files**：`project_id`、`current_version`、`indexed` 建立索引。**project_file_versions**：每版一份副本；删资料不删副本。**message_project_files**：问题用了哪些资料、第几版。
 
-**memories**：`content`（1～300 字）、`enabled`、`local_only`、`source`（`manual` / `command` 对话里 `/记住` / `import`）、`source_session_id` · `source_message_id`（不设外键）、`noted_on` 记于（改了文字记成当天）。`project_id`、`memory_projects` 2.0 起不用。
+### 记忆本
+
+规则见 `youzi/memory.rs` 开头。
+
+**memo_groups**：`name`、`position`；先放六组，只有我能加、改名、排序、删（空的才能删）。**memos**：`group_id`、`content`（1～80 字）、`layer`（`pinned` 常驻 / `archive` 档案）、`created_at` · `updated_at`；编号不重用（AUTOINCREMENT，历史跟着编号）。**memo_history**（不设外键：删了、被合并掉的也留着）：`memo_id`、`action`（`add` / `edit` / `merge` / `archive` / `pin` / `group` / `delete`）、`before` · `after`、`by`（`youzi` / `me` / `tidy`）、`message_id` 哪条回复做的、`tidy_id`。**memo_tidies**：一次整理（`reason`：`full` 常驻超过 80 / `asked` 叫了）。**memo_uses**（记账，不进撤销）：常驻的某条最近一次和哪句话对上（`last_used`、`uses`）。
+
+**memories**（旧的，48 清空）、`memory_projects` 不再读。
 
 ### 知识库、改文件
 
@@ -298,11 +304,11 @@ JSON，格式版本 45（`transfer.rs` 的 `FORMAT_VERSION`）。旧格式都能
 | `format` · `formatVersion` · `exportedAt` · `appVersion` | `pomelo-export`、格式版本、导出时间、App 版本 |
 | `kinds` | 各模块的类型名称，按顺序 |
 | `modules` | `books` · `films`（含 `rereads`）、`games`（`platform` 写平台名，`replays` 二周目起）、`drawing`（课程套课节）、`packing`（模板和出行各套物品）、`todo`（分组套目标和任务，任务套子任务和 `logs`，转自笔记的带 `fromNote`）、`finance`、`jobs`（状态列表和投递，投递套 `steps`）、`notes`（引用写成对方的 `createdAt`；`tags` 是标签设置）、`days`（生日套 `gifts`）、`custom`（每个建出来的模块：模板、名称、图标、叫法，套字段和条目（值按字段名存），或类型列表和课程、课节（课节的 `kind` 写类型名））、`bookmarks`（文件夹套 `children`，网址带 `url`、`onHome`）、`articles`（正文、置顶、归档、`trashedAt`、附件；加密的正文空，带 `sealed`（十六进制密文）和加密前的 `title`、`tags`；外层的 `tags` 是标签设置） |
-| `youzi` | `globalInstructions`、`projects`、`presets`、`templates`、`memories`（用项目名称关联）、`schedules`（不带写的对话）、`seeker`（文件夹和设置、中英草稿、资料和历史、导出记录和岗位关联、岗位的公司资料）、`rater`（题库和历史、卡片练习、面试的准备、复盘和总结；不带没记完的复盘） |
+| `youzi` | `persona`、`sideTemplates`、`templates`、`memoBook`（组按顺序，每组的记忆带层和日期；历史、用到不带）、`schedules`（不带写的对话）、`seeker`（文件夹和设置、中英草稿、资料和历史、导出记录和岗位关联、岗位的公司资料）、`rater`（题库和历史、卡片练习、面试的准备、复盘和总结；不带没记完的复盘） |
 
 - 记录之间用**名称**关联，不用编号；顺序就是列表顺序；带创建、修改时间。笔记、任务、目标、文章的附件写成 `attachments: [{ name, sha256 }]`：导入时有同样内容的文件就挂上，没有就记成「不在这台 Mac 上」；文章挂上的文件名字不同时，正文里的名字跟着改。加密的文章导到别的芝麻开门里打不开。
 - 导入时文件里有哪个模块就替换哪个（连同它的类型），没有的不动；有一条不合格就整个不导入。`custom` 整个替换，编号重新分配。
-- 柚子：人格、子对话的模板、模板、记忆、定时任务整个替换（定时任务按名称对上原来的，从导入那一刻起算，选的预设这里没有就改成跟柚子）。Seeker、Rater 各自整个替换，文件里没有的那部分不动；文件位置只是文字，导入时不读、不建文件。投石问路导入后岗位编号会变，对不上的关联留着快照，要重新关联。
+- 柚子：人格、子对话的模板、模板、记忆本、定时任务整个替换（定时任务按名称对上原来的，从导入那一刻起算，选的预设这里没有就改成跟柚子）。Seeker、Rater 各自整个替换，文件里没有的那部分不动；文件位置只是文字，导入时不读、不建文件。投石问路导入后岗位编号会变，对不上的关联留着快照，要重新关联。
 - 不在数据文件里：设置和偏好、芝麻开门、知识库、对话和附件（柚子自己导出）。
 
 ## 版本记录
@@ -345,5 +351,6 @@ JSON，格式版本 45（`transfer.rs` 的 `FORMAT_VERSION`）。旧格式都能
 | 47 | Translator、Pub2MD 选的模型也照 46 重设（46 改错了地方）（1.2.6） |
 | 48 | 主对话（2.0）：`sessions.kind` · `icon`、`messages.tag` · `unseen` · `mood`、`chat_queue`、`prompt_overrides`、`side_templates`；清掉对话（Rater 复盘记录、DevJanitor 的除外）、项目、记忆、每月小结、手排的顺序；全局指令接到人格末尾，用途预设变成子对话的模板 |
 | 49 | 主对话的整理（2.0 P4）：`talk_segments`、`talk_digests`、`run_recalls`、`runs.recall_note` |
+| 50 | 记忆本（2.0 P5）：`memo_groups`（六组）、`memos`、`memo_history`、`memo_tidies`、`memo_uses` |
 
-**search.db**：1 搜索索引；2 知识库 `kb_docs`、`kb_chunks`；3 柚子的记录改记 `youzi`；4 `talk_chunks`。**ocr.db**：1 识别出的页和队列。**janitor.db**：1 扫描结果；2 `backup_seen`。**数据文件**（各版本见 `transfer.rs` 开头）：40 分组和目标带 `icon`；41 `articles`；42 `games`；43 定时任务带 `keepChat`；44 定时任务的模型是预设、不带思考；45 柚子带 `persona`、`sideTemplates`，不再有全局指令、预设、项目（旧文件照 youzi.db 48 换）。
+**search.db**：1 搜索索引；2 知识库 `kb_docs`、`kb_chunks`；3 柚子的记录改记 `youzi`；4 `talk_chunks`。**ocr.db**：1 识别出的页和队列。**janitor.db**：1 扫描结果；2 `backup_seen`。**数据文件**（各版本见 `transfer.rs` 开头）：40 分组和目标带 `icon`；41 `articles`；42 `games`；43 定时任务带 `keepChat`；44 定时任务的模型是预设、不带思考；45 柚子带 `persona`、`sideTemplates`，不再有全局指令、预设、项目（旧文件照 youzi.db 48 换）；46 柚子带 `memoBook`，旧的 `memories` 不读（记忆本不动）。
