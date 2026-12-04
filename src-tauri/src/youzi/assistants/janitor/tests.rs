@@ -489,13 +489,13 @@ mod agent_tests {
         let s = agent::open_chat(&c).unwrap();
         assert_eq!(agent::open_chat(&c).unwrap(), s);
         assert!(agent::is_chat(&c, s).unwrap());
-        let listed: i64 = c.query_row(concat!("SELECT count(*) FROM sessions WHERE id NOT IN ", crate::youzi::library::unlisted!()), [], |r| r.get(0)).unwrap();
+        let listed: i64 = c.query_row(concat!("SELECT count(*) FROM sessions WHERE id = ?1 AND id NOT IN ", crate::youzi::library::unlisted!()), [s], |r| r.get(0)).unwrap();
         assert_eq!(listed, 0, "not in 柚子's list, search, ⌘K or the 模块坞's count");
         c.execute("INSERT INTO messages (session_id, role, content, state) VALUES (?1, 'user', '旧的', 'complete')", [s]).unwrap();
         let n = agent::new_chat(&c).unwrap();
         assert_ne!(n, s, "a new id: the page switches on it");
         assert!(agent::is_chat(&c, n).unwrap());
-        let (sessions, messages): (i64, i64) = c.query_row("SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM messages)", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let (sessions, messages): (i64, i64) = c.query_row("SELECT (SELECT count(*) FROM sessions WHERE kind <> 'main'), (SELECT count(*) FROM messages)", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((sessions, messages), (1, 0), "the old conversation is gone");
     }
 

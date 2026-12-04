@@ -10,9 +10,6 @@ import { IssueNotice, ProfilePicker, StatusDot } from "@/modules/youzi/ModelMenu
 import { searchApi } from "@/shared/searchApi";
 import { Path, Row, Section } from "@/settings/layout";
 import { StorageRow } from "./Storage";
-import { useTabs } from "@/app/tabs";
-import { useLibrary } from "@/modules/youzi/api";
-import { showArchived } from "@/modules/youzi/ConversationList";
 
 const HELP = "清单在 ~/Documents/LLM；退出柚儿园时停掉";
 const CLOUD_HELP = "消息会发给那家服务";
@@ -211,7 +208,6 @@ export function DataChapter() {
         </Row>
       )}
       <StorageRow />
-      <ArchivedRow />
       {memoryOn.data != null && (
         <Row
           label="使用记忆"
@@ -234,28 +230,3 @@ export function DataChapter() {
   );
 }
 
-/** 归档的对话: how many, and a way to them (柚子's list, 归档 unfolded). */
-function ArchivedRow() {
-  const n = useLibrary().data?.archived.length ?? 0;
-  const tabs = useTabs();
-  return (
-    <Row
-      label="归档的对话"
-      actions={
-        n > 0 && (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              showArchived();
-              tabs.open("/youzi/chat");
-            }}
-          >
-            在柚子里看
-          </Button>
-        )
-      }
-    >
-      <span className="text-muted-foreground">{n ? `${n} 段` : "没有"}</span>
-    </Row>
-  );
-}

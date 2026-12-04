@@ -6,7 +6,7 @@
 //!   shown there and freely rewritten, None = `DEFAULT_PROMPT`; settings, not undoable or exported).
 //! - Reads only: 今天的待办、快到期的（3 天内）和过期的；今天该提醒的日子（提前提醒的那几天和当天）；该跟进
 //!   的投递、在笔试面试的；最近两周的笔记里常在想什么. Rust reads them first (data.rs `brief_parts`, each part capped) and sends them in one request:
-//!   the prompt (+ the user's instructions for the tone), then the day and what was read (thinking as set, with room for it). It writes nothing but the brief.
+//!   the prompt (+ 柚子's persona for the tone, 2.0 P3), then the day and what was read (thinking as set, with room for it). It writes nothing but the brief.
 //! - Notes come with their day and how long ago, and a line on when the last one was written (a feeling
 //!   noted days ago isn't today's); the built-in prompt says so too.
 //! - Its last line (the built-in prompt asks for it) gives the day's mood (轻松 / 很忙 / 有好消息 / 有烦心事 / 一般 →
@@ -192,10 +192,10 @@ pub fn set_prompt(conn: &Connection, prompt: Option<&str>) -> Result<(), String>
     pref_set(conn, PROMPT, &own)
 }
 
-/// The request: the prompt (and the user's instructions, for the tone), then the day and what was read.
-pub fn prompt(written: &str, parts: &[Part], today: &str, instructions: &str) -> Vec<Msg> {
+/// The request: the prompt (and 柚子's persona, for the tone), then the day and what was read.
+pub fn prompt(written: &str, parts: &[Part], today: &str, persona: &str) -> Vec<Msg> {
     let wd = WEEKDAYS[(weekday(today) as usize).clamp(1, 7) - 1];
-    let tone = if instructions.trim().is_empty() { String::new() } else { format!("\n- 用户的指令只管语气：{}", instructions.trim()) };
+    let tone = if persona.trim().is_empty() { String::new() } else { format!("\n\n下面是你的人格，只管语气：\n\n{}", persona.trim()) };
     let system = format!("{MARK}{}{tone}", written.trim());
     let read: Vec<String> = parts.iter().map(|p| format!("【{}】\n{}", p.title, p.text)).collect();
     let user = if read.is_empty() {
@@ -239,10 +239,10 @@ async fn write(app: &AppHandle, day: &str) -> Result<(), String> {
     let result = async {
         let (access, today) = super::chat::access_for(app, &route).ok_or("读不到柚儿园的数据。")?;
         let (parts, left_out) = st.with_db(|c| data::brief_parts(c, &access, &today, PART_BUDGET))?;
-        let instructions = p.with_db(|c| super::instructions::global(c)).unwrap_or_default();
+        let persona = p.with_db(|c| super::prompts::persona(c)).unwrap_or_default();
         let thinking = route.level.thinking();
         let max = if thinking { MAX_TOKENS + super::context::think_room(route.window) } else { MAX_TOKENS };
-        let (text, _) = ask(&route.target, prompt(&written, &parts, &today, &instructions), max, thinking, route.level.effort()).await?;
+        let (text, _) = ask(&route.target, prompt(&written, &parts, &today, &persona), max, thinking, route.level.effort()).await?;
         if split_mood(&text).0.is_empty() {
             return Err("模型没有写出内容。".to_string());
         }

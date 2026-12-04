@@ -9,9 +9,9 @@ import { useBrief, useYouziStatus } from "@/modules/youzi/api";
 import { Tip } from "@/shared/handParts";
 import { markSvg, sizedMark } from "@/shared/marks";
 
-export type Face = "idle" | "thinking" | "success" | "error" | "wink" | "wow" | "sleepy" | "worried" | "surprised";
+export type Face = "idle" | "thinking" | "success" | "error" | "wink" | "wow" | "sleepy" | "worried" | "surprised" | "write" | "search" | "point" | "note" | "send";
 /** Pomelo's faces → the drawn ones synced from visual-atelier (marks/pomelo-*.svg). */
-const MARK_FACE: Record<Face, string> = { idle: "normal", thinking: "think", success: "happy", error: "error", wink: "wink", wow: "wow", sleepy: "sleepy", worried: "worried", surprised: "surprised" };
+const MARK_FACE: Record<Face, string> = { idle: "normal", thinking: "think", success: "happy", error: "error", wink: "wink", wow: "wow", sleepy: "sleepy", worried: "worried", surprised: "surprised", write: "write", search: "search", point: "point", note: "note", send: "send" };
 
 /**
  * 柚子 with a face (visual-atelier's 8 drawn faces) and its animation from ds.css (the Design System's motion parts

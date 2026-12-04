@@ -404,7 +404,7 @@ mod tests {
         let name = snap.file_name().unwrap().to_str().unwrap();
         assert_eq!(store_of(&b, name).unwrap(), Store::Youzi);
         let safety = restore(&mut c, &b, name).unwrap();
-        let t: String = c.query_row("SELECT title FROM sessions", [], |r| r.get(0)).unwrap();
+        let t: String = c.query_row("SELECT title FROM sessions WHERE kind = 'side'", [], |r| r.get(0)).unwrap();
         assert_eq!(t, "旧");
         assert!(safety.file_name().unwrap().to_str().unwrap().starts_with("youzi-"));
         assert!(daily_of(Store::Youzi, &c, &b).unwrap().is_some());

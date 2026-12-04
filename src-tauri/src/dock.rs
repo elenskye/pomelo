@@ -129,11 +129,12 @@ pub fn live(conn: &Connection, today: &str) -> Result<Live, String> {
 /// youzi.db's part: conversations and the 助手 (`generating` / `pub2md_busy` come from memory).
 pub fn youzi_live(conn: &Connection, generating: bool, pub2md_busy: usize) -> Result<Live, String> {
     let mut out = Live::new();
-    let sessions = count(conn, concat!("SELECT count(*) FROM sessions WHERE id NOT IN ", crate::youzi::library::unlisted!()), [])?;
+    // 2.0 P3: one main conversation; what joined it unseen (定时任务's results) is what's new
+    let unseen = crate::youzi::talk::unseen(conn);
     if generating {
         out.insert("youzi".into(), "正在写…".into());
-    } else if sessions > 0 {
-        out.insert("youzi".into(), format!("{sessions} 个对话"));
+    } else if unseen > 0 {
+        out.insert("youzi".into(), format!("{unseen} 条新的"));
     }
     let target = translate::load(conn).settings.target;
     let to = if target == translate::ZH_EN { "中英互译".to_string() } else { translate::LANGS.iter().find(|l| l.code == target).map_or(String::new(), |l| format!("译成{}", l.name)) };

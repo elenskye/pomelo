@@ -4,12 +4,13 @@
 
 ## 现在（2026-12-04）
 
-- **2.0.0 做到 P2**（12-04，没装，正式版还是 1.3.0；版本号三处已是 2.0.0）。做了什么、验收结果见 `docs/roadmap.md`「2.0.0」，做法见 `architecture.md`「工具清单」「提示词清单」「柚子手册」「字段清单、缺了就问」「自己做」「往知识库加」。
-  - **P2 新工具**：`youzi/own.rs`（定时任务的列、建、改、删，打开页面）、`act/kb.rs`（往知识库加，出卡片）；字段清单在 `tools/mod.rs` 的 `F_*`，缺了必填的不执行、回「缺：」；「问我」加填空题。只给对话（`tools::MAIN`），定时任务、复盘记录、DevJanitor 不给。快照里对话的几种多了这几个工具和 `OWN_RULES`，DevJanitor 只多了填空题，定时任务和复盘记录没变。
-  - 我定的：打开页面能打开的路径是 `own.rs` 的 `PAGES`（和 `app/modules.ts` 的子页是两份，加子页时两边都加）；钱来钱往的某个月用 kind `month` 的 `Hit`；网页在提议时就下载、正文存在卡片里，确认才存副本；只有一个库时不用说加到哪个库。`?mock` 里柚子建的定时任务不进 ⌘Z（Rust 测试覆盖撤销）。
-  - **工具清单**（`youzi/tools/`）：给哪些工具只由 `offer` 定，发消息和「上下文」算用量用同一份（以前「上下文」少算了工具）。`backup/cards.rs` 只认还在给的工具名（另两个旧名不认了）；`pomelo_kb` 的定义和执行都在 `knowledge.rs`。`tools/snapshots/` 是 1.3 的输出，改工具前后跑 `tools::tests`。
-  - **提示词清单**（`youzi/prompts.rs`）：60 处，只登记和显示，没改任何字。为了能列出来，几处函数和常量改成了 `pub(crate)`，DevJanitor 系统消息的开头拆成 `agent::head`（字没变）。「能改」先按「输出格式、工具规矩、底线不能改」标，P8 再拆。
-  - **界面**：柚子的子页是柚子、定时、知识库、手册；手册九章：工具、技能（原插件库）、提示词、子代理、预设、本机服务、隐私、数据、管理（原「管理」弹窗原样挂着）。设置剩五张纸签，「API 接口」改叫「API」。我定的：记忆总开关放手册「数据」；面板帮手的两个预设在「子代理」里选；别处跳进手册某章用 `handbook/nav.ts` 的 `useYouziNav`（跳转时带的状态，不改记住的那一章）；技能的流程图换成手画框（ui-lint 不让页面上有直线框）。旧地址 `/settings/youzi`、`/settings/profiles` 打开是设置「通用」。
+- **2.0.0 做到 P3**（12-04，没装，正式版还是 1.3.0；版本号三处已是 2.0.0）。做了什么、验收结果见 `docs/roadmap.md`「2.0.0」，做法见 `architecture.md`「主对话和几种会话」「工具清单」「提示词清单」「柚子手册」。
+  - **P3 主对话**：`youzi/talk.rs`（几种会话、主对话、排队和插话、并进来的定时结果、心情、分页、临时会话）、`library.rs` 改成子对话、`youzi.db` 48（清空旧对话、项目、记忆；全局指令接到人格末尾，用途预设变成子对话模板）、数据文件格式 45。`instructions.rs`、对话列表、项目、管理弹窗里的用途预设和全局指令都删了；手册多了「人格」一章。
+  - 我定的：日期标题右边只放「找」和预设（月历、按日期找在 P4）；排着的几句一起发时不带记忆和知识库段落（插话、连发都是）；记忆按钮先留着（P5 换记忆本）；子对话的「新建」从模板里挑或空白；小窗「存成子对话」后跳到子对话页打开它；主对话里卡片只往回找最近一页（40 条）里没确认的，附件只跟它那一问（P4 的「最近的原文」来了再换成那个界）。
+  - **留着没删的旧代码**：项目资料（`index.rs`、`files.rs`）、知识库的 `Owner::Project`、记忆的 `project_id` 读写，库里的表空着；P4 整理时一起删。
+  - 视觉方案同步到 Pomelo `1.0.3`（大柚子的新动作：写、查、委派、等点卡片……；atelier `fd4c3e6`、tag `pomelo-v1.0.3`，没推）。
+  - **P2**：新工具（`youzi/own.rs`、`act/kb.rs`）、字段清单（`tools/mod.rs` 的 `F_*`）、「问我」的填空题。打开页面能打开的路径是 `own.rs` 的 `PAGES`（和 `app/modules.ts` 的子页是两份，加子页时两边都加）。
+  - **工具清单**（`youzi/tools/`）：给哪些工具只由 `offer` 定；`tools/snapshots/` 是 1.3 的输出，改工具前后跑 `tools::tests`。**提示词清单**（`youzi/prompts.rs`）：P3 起人格存改过的（`prompt_overrides`），P8 全部能改。
 - **正式版 1.3.0**（12-03 装）。这一版三件事（做了什么见 `docs/roadmap.md`「已完成的版本」，做法见 `docs/architecture.md`「引擎工具」「只开一个」）：
   - **柚子的引擎工具走装好的 `engine` 命令**（`skills/enginekit.rs`；agent-engine 1.0.1，装着的 `engine` 也是 1.0.1）。站主定的：PDF、Word、文本、Excel 工具箱和联网搜索各带自己那个引擎的只读工具。我定的：只给不改文件的；花钱的（Mathpix、Tavily）只在正式版、有 Key 时给；`engine` 没装或太旧就不给，PDF 改回读文件、查知识库自己读，手册「技能」的 PDF 工具箱上写一句原因。Pub2MD、知识库识别、见字如面导出照旧编进 App。
   - **路径**：`~/Documents/GitHub/` 改名成 `~/Documents/Forge/`，网站和画布的默认文件夹、脚本、文档都跟着改了（脚本找旁边的仓库用相对路径）。API Key 在 `~/Documents/Sandbox/personal-api-key/`。
@@ -17,20 +18,20 @@
   - **钉 agent-engine 的 tag `v1.0.1`**（`git = "https://github.com/elenskye/agent-engine"`）。装之前的升级测试：装着的 1.2.6 里带的 migration 和这版一样（`pomelo.db` 43、`youzi.db` 47），新版用临时数据目录开起来库都到最新；这版没改库。
   - **验证**：`pnpm check` 全过（12-03：样式、类型、双指滑动、写字的框；Rust 725 个过、62 个默认忽略）。引擎的测试真经装好的 `engine` 1.0.1 调（读页、找字、只能读这次的文件、报价后问过再调、停止），没装或太旧就不过。只开一个：开发版用临时数据目录连开两次，第二个 0.02 秒退出，第一个退出后能再开。插件库里「没装 engine」那一句在 `?mock&engine=missing` 里看过。没用真模型跑一遍对话。
 - **PDFium**（1.2.2 起）：`scripts/pdfium.sh` 从 agent-engine 的 `local/pdf/pdfium/` 用 `cp -c` 克隆到 `src-tauri/vendor/pdfium/`（不进 Git），`pnpm check` / `app:dev` / `app:build` / `app:install` 先跑它；许可证随 App 在 `Resources/THIRD_PARTY.txt`。1.2 的对照程序是 `youzi/pdf.rs` 末尾的 `compare`（`#[ignore]`）。
-- **库和格式的版本**：`pomelo.db` 43、`youzi.db` 47（1.2.6 的 47 只改数据）、`search.db` 3、`ocr.db` 1、`janitor.db` 2、数据文件格式 44。
+- **库和格式的版本**：`pomelo.db` 43、`youzi.db` 48（正式版 1.3.0 是 47）、`search.db` 3、`ocr.db` 1、`janitor.db` 2、数据文件格式 45。
 - rclone 1.76 用 Homebrew 装在这台 Mac 上（PikPak 要它；没装时「备份」页会说）。
-- **视觉方案** Pomelo `1.0.2`（Atlas 的设计 Tabloid 1.1.1，1.0.x 做的照 1.0.3 画）。Design System「Pomelo 柚儿园」云端那份还是 1.0.1（1.0.2 多的 14 个小图标只在本地，你说要再发）。
+- **视觉方案** Pomelo `1.0.3`（Atlas 的设计 Tabloid 1.1.1，1.0.x 做的照 1.0.3 画）。Design System「Pomelo 柚儿园」云端那份还是 1.0.1（1.0.2、1.0.3 多的只在本地，你说要再发）。
 - **visual-atelier**：那边还有它自己的会话（照它的 `ROADMAP.md` 做）。这边对 Atelier 有全部权限：Pomelo 那一块和 Atelier 本体都能直接改、发版、提交，只有改别的项目的方案、给 Atelier 加新功能先问；用到前先读它的 `CLAUDE.md`（见 `CLAUDE.md`「visual-atelier」）。visual-atelier 要 Pomelo 接的改动，那边写进 `docs/atelier-sync.md`（用时再建，做完删）。
 
 ## 没做完的
 
-0. **2.0.0 做完 P2，下一个是 P3**（`docs/v2-plan.md`；照它开头的用法，一个会话一个 Phase）。
+0. **2.0.0 做完 P3，下一个是 P4**（`docs/v2-plan.md`；照它开头的用法，一个会话一个 Phase）。
 1. **备份的真实情况**（11-27 20:50 在正式版里重新对比过）：本地和云端都完整。Downloads 里勾了的 5 个都和硬盘上一样（只在硬盘上的是归档，留着）；清单勾了的 6 个在 PikPak 上都和硬盘上一样。硬盘 2 TB 还剩 1.2 TB；PikPak 用了 1.7 TB / 11 TB。真名只在对话里。
 
 ## 等你做的
 
-0. **P2 想亲手看一眼**（可选）：开发版或临时数据目录的打包版里对柚子说「每周日晚上八点提醒我做下周计划」，回复下面那一行点了到「定时」，⌘Z 能撤；我在打包版里只点到了「缺了先问」，建好那一步因为后台打字丢字没点成。
-0. **2.0**：安排会话照 `docs/v2-plan.md` 一个 Phase 一个 Phase 做。要你出面的地方：P3 开头批界面原型（`prototype/ui-r5/`）和大柚子的新动作；P4、P5 看「下载」里的验收报告；P9 在 Claude Code 里接一次只读 MCP。问卷删不删说一声。
+0. **P3 想亲手看一眼**（可选）：`pnpm app:dev` 或 `?mock#/youzi` 里连发几句、⌘↩ 插话、看大柚子的表情；小窗里问一句再「存成子对话」。打包版里「聊几句、重开还在」我没点成（电脑操作的授权框超时），升级和重开在打包版里看过。**别装正式版**：装上就清空旧对话（P5 做完才装）。
+0. **2.0**：安排会话照 `docs/v2-plan.md` 一个 Phase 一个 Phase 做。要你出面的地方：P4、P5 看「下载」里的验收报告；P9 在 Claude Code 里接一次只读 MCP。问卷删不删说一声。
 0. **1.3.0 装好了**：重启一次电脑看 Dock 里是不是只有一个 Pomelo；带一份 Word 问柚子，「查了」里该有 `word_*`。
 0. **在 Pomelo 里提交网站的 `AGENTS.md`**（改了一行路径，没提交）。「呦呦漫游」和画布的默认文件夹在 1.3.0 里已是 `~/Documents/Forge/…`；以前在「设置 → 模块」里手动指过旧路径的，改一下。
 

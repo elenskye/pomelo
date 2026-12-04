@@ -25,7 +25,7 @@ use std::path::Path;
 use tauri::State;
 
 pub const FORMAT: &str = "pomelo-export";
-pub const FORMAT_VERSION: u32 = 44;
+pub const FORMAT_VERSION: u32 = 45;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -701,10 +701,10 @@ mod tests {
         // files before v38 call it picky
         let text = json!({"format": FORMAT, "formatVersion": 11, "modules": {"picky": {"globalInstructions": "用中文", "projects": [{"name": "论文"}], "memories": [{"content": "住在新加坡", "project": "论文", "notedOn": "2026-10-01"}]}}}).to_string();
         let p = parse(&text).unwrap();
-        assert!(p.payloads.is_empty() && p.youzi.as_ref().unwrap().len() == 2);
+        assert!(p.payloads.is_empty() && p.youzi.as_ref().unwrap().len() == 1); // 2.0: the project is gone, its memory stays
         assert!(apply(&mut c, &text, false, &temp_dir("youzi-only")).unwrap().modules.is_empty());
         let bad = json!({"format": FORMAT, "formatVersion": 11, "modules": {"picky": {"memories": [{"content": "x", "project": "没有", "notedOn": "2026-10-01"}]}}}).to_string();
-        assert!(parse(&bad).is_err());
+        assert!(parse(&bad).is_ok()); // a memory's project is ignored now
         let now = json!({"format": FORMAT, "formatVersion": FORMAT_VERSION, "modules": {"youzi": {"globalInstructions": "用中文"}, "picky": {"globalInstructions": "x"}}}).to_string();
         assert!(parse(&now).unwrap().youzi.is_some() && parse(&now).unwrap().skipped == ["picky"]);
     }

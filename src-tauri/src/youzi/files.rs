@@ -15,7 +15,6 @@
 //!   library). Adding / replacing / removing / turning the index on or off are undoable; the index
 //!   itself is derived (index.rs).
 
-use super::store::NOW;
 use crate::modules::common::{err, Tx};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -480,17 +479,6 @@ pub fn attach(conn: &Connection, message_id: i64, ids: &[i64]) -> Result<(), Str
 /// (file, version, artifact) of each project file a question uses.
 pub type Used = (i64, i64, i64);
 
-pub fn record_used(conn: &Connection, message_id: i64, files: &[Used]) -> Result<(), String> {
-    for (i, (file, version, artifact)) in files.iter().enumerate() {
-        conn.execute(
-            "INSERT INTO message_project_files (message_id, position, file_id, version, artifact_id) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![message_id, i as i64, file, version, artifact],
-        )
-        .map_err(err)?;
-    }
-    Ok(())
-}
-
 pub fn attachments_of(conn: &Connection, message_id: i64) -> Result<Vec<FileInfo>, String> {
     let mut st = conn.prepare(&format!("SELECT {INFO_COLS} FROM message_attachments m JOIN artifacts a ON a.id = m.artifact_id WHERE m.message_id = ?1 ORDER BY m.position")).map_err(err)?;
     let rows = st.query_map([message_id], info_row).map_err(err)?;
@@ -574,94 +562,6 @@ pub fn project_file(conn: &Connection, id: i64) -> Result<ProjectFile, String> {
     let project: Option<i64> = conn.query_row("SELECT project_id FROM project_files WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(err)?;
     let project = project.ok_or("这份资料已不在项目里了")?;
     project_files(conn, Some(project))?.into_iter().find(|f| f.id == id).ok_or_else(|| "这份资料已不在项目里了".into())
-}
-
-/// Refuses bytes already in the project (another file, or one of its versions).
-fn reject_duplicate(conn: &Connection, project: i64, artifact: i64, except: Option<i64>) -> Result<(), String> {
-    let hit: Option<(i64, i64, i64)> = conn
-        .query_row(
-            "SELECT f.id, v.version, f.current_version FROM project_file_versions v
-             JOIN project_files f ON f.id = v.file_id JOIN artifacts a ON a.id = v.artifact_id
-             WHERE f.project_id = ?1 AND f.id IS NOT ?2 AND a.sha256 = (SELECT sha256 FROM artifacts WHERE id = ?3)
-             ORDER BY v.version = f.current_version DESC LIMIT 1",
-            params![project, except, artifact],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(err)?;
-    match hit {
-        None => Ok(()),
-        Some((id, v, cur)) => {
-            let name = project_file(conn, id).map(|f| f.name()).unwrap_or_else(|_| "资料".into());
-            Err(if v == cur { format!("项目里已有这份资料：{name}") } else { format!("这是项目资料「{name}」第 {v} 版的文件") })
-        }
-    }
-}
-
-pub fn add_project_file(conn: &Connection, project: i64, artifact: i64) -> Result<i64, String> {
-    usable(conn, artifact)?;
-    let tx = Tx::begin(conn)?;
-    tx.query_row("SELECT id FROM projects WHERE id = ?1", [project], |r| r.get::<_, i64>(0)).optional().map_err(err)?.ok_or("这个项目已经被删除了")?;
-    reject_duplicate(&tx, project, artifact, None)?;
-    tx.execute("INSERT INTO project_files (project_id, sort_order) VALUES (?1, (SELECT coalesce(max(sort_order), -1) + 1 FROM project_files WHERE project_id = ?1))", [project]).map_err(err)?;
-    let id = tx.last_insert_rowid();
-    tx.execute("INSERT INTO project_file_versions (file_id, version, artifact_id) VALUES (?1, 1, ?2)", [id, artifact]).map_err(err)?;
-    tx.commit()?;
-    Ok(id)
-}
-
-/// 替换为新版本: the new copy becomes current. Returns whether the file is indexed (rebuild it).
-pub fn replace_project_file(conn: &Connection, id: i64, artifact: i64) -> Result<bool, String> {
-    usable(conn, artifact)?;
-    let tx = Tx::begin(conn)?;
-    let f = project_file(&tx, id)?;
-    let sha = |a: i64| tx.query_row("SELECT sha256 FROM artifacts WHERE id = ?1", [a], |r| r.get::<_, String>(0)).map_err(err);
-    if let Some(cur) = f.current() {
-        if sha(cur.id)? == sha(artifact)? {
-            return Err("选的文件和现在的版本一样".into());
-        }
-    }
-    reject_duplicate(&tx, f.project_id, artifact, Some(id))?;
-    let next = f.versions.iter().map(|v| v.version).max().unwrap_or(0) + 1;
-    tx.execute("INSERT INTO project_file_versions (file_id, version, artifact_id) VALUES (?1, ?2, ?3)", params![id, next, artifact]).map_err(err)?;
-    tx.execute(&format!("UPDATE project_files SET current_version = ?1, updated_at = {NOW} WHERE id = ?2"), params![next, id]).map_err(err)?;
-    tx.commit()?;
-    Ok(f.indexed)
-}
-
-/// Messages that used it keep their record; the copies stay (and show in the library).
-pub fn remove_project_file(conn: &Connection, id: i64) -> Result<(), String> {
-    let tx = Tx::begin(conn)?;
-    if tx.execute("DELETE FROM project_files WHERE id = ?1", [id]).map_err(err)? == 0 {
-        return Err("这份资料已不在项目里了".into());
-    }
-    tx.commit()
-}
-
-pub fn set_indexed(conn: &Connection, id: i64, indexed: bool) -> Result<(), String> {
-    let tx = Tx::begin(conn)?;
-    let f = project_file(&tx, id)?;
-    if indexed && f.current().is_some_and(|v| v.format == "图片") {
-        return Err("图片没有文字，不能建立索引".into());
-    }
-    tx.execute("UPDATE project_files SET indexed = ?1 WHERE id = ?2 AND indexed <> ?1", params![indexed, id]).map_err(err)?;
-    tx.commit()
-}
-
-/// The current versions of `ids` (files of `project`, readable) as a question records them.
-pub fn current_versions(conn: &Connection, project: Option<i64>, ids: &[i64]) -> Result<Vec<Used>, String> {
-    let mut out: Vec<Used> = vec![];
-    for id in ids {
-        let f = project_file(conn, *id)?;
-        if Some(f.project_id) != project {
-            return Err(format!("「{}」不是这个项目的资料", f.name()));
-        }
-        let cur = f.current().filter(|c| !c.deleted).ok_or_else(|| format!("资料「{}」已删除或不能读取，请重新选择", f.name()))?;
-        if !out.iter().any(|u| u.2 == cur.id) {
-            out.push((f.id, f.current_version, cur.id));
-        }
-    }
-    Ok(out)
 }
 
 // ---------- commands ----------
@@ -786,7 +686,6 @@ pub fn youzi_open_file(app: tauri::AppHandle, id: i64) -> Result<(), String> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::youzi::library;
     use crate::youzi::store::tests::memory_db;
 
     pub fn temp_file(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
@@ -941,33 +840,7 @@ pub mod tests {
         std::fs::remove_file(path_of(&c, &dir.join("files"), a).unwrap()).unwrap();
         let b = add(&c, &dir, "笔记.md", b"# Hi\ntext");
         assert_ne!(a, b);
-        let p = library::create_project(&c, "P", "").unwrap();
-        let only = add(&c, &dir, "资料.txt", b"project only");
-        add_project_file(&c, p, only).unwrap();
         let ids: Vec<i64> = library(&c).unwrap().iter().map(|f| f.id).collect();
-        assert!(ids.contains(&b) && !ids.contains(&only));
-    }
-
-    #[test]
-    fn project_files_versions_and_duplicates() {
-        let c = memory_db();
-        let dir = crate::db::tests::temp_dir("youzi-project-files");
-        let p = library::create_project(&c, "P", "").unwrap();
-        let v1 = add(&c, &dir, "提纲.md", b"v1");
-        let f = add_project_file(&c, p, v1).unwrap();
-        assert!(add_project_file(&c, p, v1).unwrap_err().contains("已有这份资料"));
-        let v2 = add(&c, &dir, "提纲.md", b"v2");
-        assert!(replace_project_file(&c, f, v1).unwrap_err().contains("一样"));
-        assert!(!replace_project_file(&c, f, v2).unwrap());
-        let file = project_file(&c, f).unwrap();
-        assert_eq!((file.current_version, file.versions.len(), file.current().unwrap().id), (2, 2, v2));
-        assert!(add_project_file(&c, p, v1).unwrap_err().contains("第 1 版"));
-        assert_eq!(current_versions(&c, Some(p), &[f, f]).unwrap(), [(f, 2, v2)]);
-        assert!(current_versions(&c, None, &[f]).is_err());
-        set_indexed(&c, f, true).unwrap();
-        assert!(project_file(&c, f).unwrap().indexed);
-        remove_project_file(&c, f).unwrap();
-        assert!(project_files(&c, Some(p)).unwrap().is_empty());
-        assert!(library(&c).unwrap().iter().any(|x| x.id == v1)); // copies stay, now in the library
+        assert!(ids.contains(&b));
     }
 }

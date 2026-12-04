@@ -147,7 +147,7 @@ pub const SOURCES: &[Source] = &[
         db: Db::Pomelo,
         sql: "SELECT id, CASE WHEN title = '' THEN '无标题' ELSE title END, NULL, NULL, date(updated_at, 'localtime'), created_at, title || char(10) || content FROM articles WHERE sealed IS NULL AND trashed_at IS NULL",
     },
-    Source { module: "youzi", kind: "session", label: "柚子对话", db: Db::Youzi, sql: concat!("SELECT id, title, NULL, NULL, NULL, created_at, title FROM sessions WHERE id NOT IN ", crate::youzi::library::unlisted!()) },
+    Source { module: "youzi", kind: "session", label: "柚子对话", db: Db::Youzi, sql: concat!("SELECT id, CASE kind WHEN 'main' THEN '主对话' ELSE title END, NULL, NULL, NULL, created_at, CASE kind WHEN 'main' THEN '主对话' ELSE title END FROM sessions WHERE id NOT IN ", crate::youzi::library::unlisted!()) },
     Source {
         module: "youzi",
         kind: "message",
@@ -155,7 +155,7 @@ pub const SOURCES: &[Source] = &[
         db: Db::Youzi,
         // parent = the conversation; detail = who wrote it; reasoning never
         sql: concat!(
-            "SELECT m.id, s.title, CASE m.role WHEN 'user' THEN '你' ELSE coalesce(r.model_name, '柚子') END, m.session_id, NULL, m.created_at, m.content
+            "SELECT m.id, CASE s.kind WHEN 'main' THEN '主对话' ELSE s.title END, CASE m.role WHEN 'user' THEN '你' ELSE coalesce(r.model_name, '柚子') END, m.session_id, NULL, m.created_at, m.content
               FROM messages m JOIN sessions s ON s.id = m.session_id LEFT JOIN runs r ON r.id = m.run_id
               WHERE m.state <> 'streaming' AND trim(m.content) <> '' AND m.session_id NOT IN ",
             crate::youzi::library::unlisted!()

@@ -77,7 +77,7 @@ export type YouziStatus = {
   generating: boolean;
   /** What is being written, one per conversation. */
   active: ActiveRun[];
-  /** Conversations from 定时任务 not opened yet (the dot on 柚子 in the sidebar). */
+  /** Messages joined to the main conversation (定时任务) not looked at yet (the dot on 柚子 in the sticker book). */
   unseen: number;
 };
 
@@ -90,15 +90,16 @@ export type Ask = { id: number; runId: number; questions: AskQuestion[]; answers
 
 type YouziInfo = { mode: Mode; dbPath: string; filesDir: string; schemaVersion: number | null; error: string | null };
 
-/** `scheduled`: written by a 定时任务 (it lies in 最近 with the rest); `unseen`: not opened since; `private`: 私密 (年度总结 and 柚子's search leave it out); `thinking`, `effort`: its 思考 switch and 思考强度 (none: the model's default);
- *  `knowledge`: its 知识库 switch, `libraries` the ones it chose (none: its project's, then all). */
-export type SessionRow = { id: number; title: string; projectId: number | null; pinned: boolean; archived: boolean; updatedAt: string; scheduled: boolean; unseen: boolean; private: boolean; thinking: boolean; effort?: string | null; knowledge: boolean; libraries: number[] };
-/** `libraries`: the 知识库 its conversations search (none: all). */
-export type ProjectRow = { id: number; name: string; instructions: string; sessions: SessionRow[]; files: number; includeGlobalMemories: boolean; libraries: number[] };
-/** The conversation list, each part in display order. */
-export type Library = { pinned: SessionRow[]; projects: ProjectRow[]; recent: SessionRow[]; archived: SessionRow[] };
-/** "pinned" | "recent" | "archived" | "project:<id>" */
-export type ListKey = string;
+/** 2.0 P3: a 子对话 (Rust library.rs): its own prompt, no persona, memory or tools; `used`: talked in. */
+export type SideRow = { id: number; title: string; icon: string | null; prompt: string; private: boolean; updatedAt: string; used: boolean };
+/** What a new 子对话 can start from (the old 用途预设). */
+export type SideTemplate = { id: number; name: string; prompt: string };
+/** The main conversation (Rust talk.rs): its id, unseen joined messages, the last reply's mood (a face) and when. */
+export type MainInfo = { id: number; unseen: number; mood: [string, string] | null };
+/** Lines sent while a reply was being written, answered together after it. */
+export type Queued = { id: number; content: string; files: FileInfo[]; createdAt: string };
+/** 柚子's persona (手册 → 人格): `changed` from `default`; `floor`: 底线, read only. */
+export type Persona = { text: string; default: string; changed: boolean; floor: string[] };
 export type ChatHit = { sessionId: number; title: string; messageId: number | null; snippet: string | null; at: string; model: string | null; archived: boolean };
 
 export type ChatMessage = {
@@ -140,6 +141,11 @@ export type ChatMessage = {
   asks?: Ask[];
   /** Replies in DevJanitor's conversation: its cards (janitor/agent.rs). */
   janitor?: JanitorCard[];
+  /** Joined from elsewhere (「定时 · 名称」), and not looked at yet. */
+  tag?: string | null;
+  unseen?: boolean;
+  /** A main-conversation reply's mood (a face), taken off its text. */
+  mood?: string | null;
   /** Page only: a reply reading material right now. */
   reading?: ReadingProgress | null;
   /** Being written, waiting for the local model. */
@@ -349,17 +355,12 @@ export type StreamEvent =
   | { kind: "done"; state: string; error: string | null; reasoningMs: number | null };
 
 /** What a question brings besides its text. */
-type Extras = { attachments: number[]; files: number[]; passages: Passage[]; memories: UsedMemory[] };
+type Extras = { attachments: number[]; passages: Passage[]; memories: UsedMemory[] };
 
 export type Sent = { sessionId: number; runId: number; userMessageId: number; messageId: number };
 
 export type Template = { id: number; title: string; category: string; body: string; pinned: boolean; lastUsedAt: string | null };
 type TemplateInput = { title: string; category: string; body: string };
-export type Preset = { id: number; name: string; content: string };
-type Layer = { kind: "global" | "project" | "session" | "preset"; label: string; content: string };
-/** A conversation's own instructions and purpose preset. */
-export type SessionSetting = { content: string; presetId: number | null };
-type InstructionPreview = { layers: Layer[]; session: SessionSetting };
 export type Assessment = { percent: number; nearLimit: boolean; dropped: number; fits: boolean; summarizable: boolean };
 type SummaryEvent = { kind: "done"; state: string; error: string | null };
 export type StoredFile = FileInfo & { bytes: number; messages: number; projectFiles: number; knowledge: number };
@@ -434,16 +435,39 @@ export const youziApi = {
   skillKeyRemove: (account: string) => invoke<Skill[]>("youzi_skill_key_remove", { account }),
   skillContactSet: (contact: string) => invoke<Skill[]>("youzi_skill_contact_set", { contact }),
   messages: (sessionId: number) => invoke<ChatMessage[]>("youzi_messages", { sessionId }),
-  /** Returns at once; the reply arrives on `onEvent` (deltas, then one `done`). */
-  /** `projectId`: where a new conversation (sessionId null) goes. */
-  /** `instructions`: a draft's own choice (saved with the new conversation). */
-  /** `memoryOff`: a draft's 「本会话关闭记忆」; `thinking`, `effort`: its 思考 switch and 思考强度 (saved with the new conversation). */
-  /** `page`: the page it is asked on (the 小窗). */
-  /** `skills`: what the question asks for (「/书单检索」, 联网; keys). */
-  /** `knowledge`: a draft's 知识库 switch and libraries (saved with the new conversation). */
-  /** `capture`: asked in the 速记小窗 (a new conversation is the window's own, out of the list). */
-  send: (sessionId: number | null, projectId: number | null, instructions: SessionSetting | null, memoryOff: boolean, thinking: boolean | null, effort: string | null, text: string, extras: Extras, page: PageContextPayload | null, skills: string[], knowledge: KbDraft | null, onEvent: (e: StreamEvent) => void, capture = false) =>
-    invoke<Sent>("youzi_send", { sessionId, projectId, instructions, memoryOff, thinking, effort, text, ...extras, page, skills, knowledge, capture, onEvent: channel(onEvent) }),
+  /** Returns at once; the reply arrives on `onEvent` (deltas, then one `done`). `page`: the page it is asked on (the 小窗);
+   *  `skills`: what the question asks for (「/书单检索」, 联网; keys). */
+  send: (sessionId: number, text: string, extras: Extras, page: PageContextPayload | null, skills: string[], onEvent: (e: StreamEvent) => void) =>
+    invoke<Sent>("youzi_send", { sessionId, text, ...extras, page, skills, onEvent: channel(onEvent) }),
+  // ---- 2.0 P3: the main conversation, the queue, 子对话, temp sessions, the persona ----
+  main: () => invoke<MainInfo>("youzi_main"),
+  /** A page of messages ending before `before` (null: the end). */
+  page: (sessionId: number, before: number | null) => invoke<{ messages: ChatMessage[]; more: boolean }>("youzi_page", { sessionId, before }),
+  mainSeen: () => invoke<void>("youzi_main_seen"),
+  queue: (sessionId: number) => invoke<Queued[]>("youzi_queue", { sessionId }),
+  queueAdd: (sessionId: number, text: string, attachments: number[]) => invoke<number>("youzi_queue_add", { sessionId, text, attachments }),
+  unqueue: (id: number) => invoke<void>("youzi_unqueue", { id }),
+  /** Sends what is queued as one question (null: nothing queued, or already sent). */
+  sendQueued: (sessionId: number, onEvent: (e: StreamEvent) => void) => invoke<Sent | null>("youzi_send_queued", { sessionId, onEvent: channel(onEvent) }),
+  /** 插话: the reply being written stops (kept, marked) and the queue with this line goes at once. */
+  interrupt: (sessionId: number, text: string, attachments: number[], onEvent: (e: StreamEvent) => void) => invoke<Sent | null>("youzi_interrupt", { sessionId, text, attachments, onEvent: channel(onEvent) }),
+  /** The temp session of the 小窗 ("side") or the 速记小窗 ("capture"); made when missing. */
+  temp: (slot: "side" | "capture") => invoke<number>("youzi_temp", { slot }),
+  tempClear: (slot: "side" | "capture") => invoke<void>("youzi_temp_clear", { slot }),
+  /** 存成子对话: returns the 子对话's id. */
+  tempKeep: (slot: "side" | "capture") => invoke<number>("youzi_temp_keep", { slot }),
+  sides: () => invoke<SideRow[]>("youzi_sides"),
+  sideTemplates: () => invoke<SideTemplate[]>("youzi_side_templates"),
+  sideCreate: (name: string, prompt: string, icon: string | null) => invoke<number>("youzi_side_create", { name, prompt, icon }),
+  sideRename: (id: number, name: string) => invoke<void>("youzi_side_rename", { id, name }),
+  sidePrompt: (id: number, prompt: string) => invoke<void>("youzi_side_prompt", { id, prompt }),
+  sideIcon: (id: number, icon: string | null) => invoke<void>("youzi_side_icon", { id, icon }),
+  sidePrivate: (id: number, priv: boolean) => invoke<void>("youzi_side_private", { id, private: priv }),
+  sideReorder: (ids: number[]) => invoke<void>("youzi_side_reorder", { ids }),
+  sideDelete: (id: number) => invoke<void>("youzi_side_delete", { id }),
+  persona: () => invoke<Persona>("youzi_persona"),
+  /** null = back to the default. */
+  personaSave: (text: string | null) => invoke<void>("youzi_persona_save", { text }),
   /** A new version of a question (edited) and its reply (its files come along). */
   edit: (messageId: number, text: string, passages: Passage[], memories: UsedMemory[], onEvent: (e: StreamEvent) => void) =>
     invoke<Sent>("youzi_edit", { messageId, text, passages, memories, onEvent: channel(onEvent) }),
@@ -455,7 +479,6 @@ export const youziApi = {
   uiGet: <T>(key: string) => invoke<T | null>("youzi_ui_get", { key }),
   uiSet: (key: string, value: unknown) => invoke<void>("youzi_ui_set", { key, value }),
   copy: (text: string) => invoke<void>("copy_text", { text }),
-  library: () => invoke<Library>("youzi_library"),
   schedules: () => invoke<Schedule[]>("youzi_schedules"),
   /** id null = a new one; returns its id. */
   scheduleSave: (id: number | null, input: ScheduleInput) => invoke<number>("youzi_schedule_save", { id, input }),
@@ -463,8 +486,6 @@ export const youziApi = {
   scheduleDelete: (id: number) => invoke<void>("youzi_schedule_delete", { id }),
   /** 立即运行: starts in the background; the conversation appears under 定时. */
   scheduleRun: (id: number) => invoke<void>("youzi_schedule_run", { id }),
-  /** A 定时 conversation was opened: its dot goes. */
-  seen: (sessionId: number) => invoke<void>("youzi_seen", { sessionId }),
   brief: () => invoke<Brief>("youzi_brief"),
   /** force false: only when there's none today (首页 on showing); true: 重写 / 重试. Returns at once. */
   briefWrite: (force: boolean) => invoke<Brief>("youzi_brief_write", { force }),
@@ -473,20 +494,6 @@ export const youziApi = {
   assistModelSet: (helper: keyof Helpers, model: string | null) => invoke<Helpers>("youzi_assist_model_set", { helper, model }),
   /** null = back to the built-in prompt. */
   briefPrompt: (prompt: string | null) => invoke<Brief>("youzi_brief_prompt", { prompt }),
-  rename: (id: number, title: string) => invoke<void>("youzi_rename", { id, title }),
-  pin: (ids: number[], pinned: boolean) => invoke<void>("youzi_pin", { ids, pinned }),
-  archive: (ids: number[], archived: boolean) => invoke<void>("youzi_archive", { ids, archived }),
-  setPrivate: (ids: number[], priv: boolean) => invoke<void>("youzi_private", { ids, private: priv }),
-  /** projectId null = out of any project. */
-  move: (ids: number[], projectId: number | null) => invoke<void>("youzi_move", { ids, projectId }),
-  remove: (ids: number[]) => invoke<void>("youzi_delete", { ids }),
-  projectCreate: (name: string, instructions: string, includeGlobalMemories: boolean, libraries: number[]) => invoke<number>("youzi_project_create", { name, instructions, includeGlobalMemories, libraries }),
-  projectUpdate: (id: number, name: string, instructions: string, includeGlobalMemories: boolean, libraries: number[]) =>
-    invoke<void>("youzi_project_update", { id, name, instructions, includeGlobalMemories, libraries }),
-  projectDelete: (id: number) => invoke<void>("youzi_project_delete", { id }),
-  projectsReorder: (ids: number[]) => invoke<void>("youzi_projects_reorder", { ids }),
-  /** A drag: into `list` before / after a member (neither = top). False = nothing changed. */
-  drop: (id: number, list: ListKey, before: number | null, after: number | null) => invoke<boolean>("youzi_drop", { id, list, before, after }),
   search: (q: string, model: string | null, since: string | null, archived: boolean) => invoke<ChatHit[]>("youzi_search", { q, model, since, archived }),
   searchModels: () => invoke<string[]>("youzi_search_models"),
   /** 意思相近 in the search above the conversation list (may start the embedding service). */
@@ -505,15 +512,6 @@ export const youziApi = {
   templatePin: (id: number, pinned: boolean) => invoke<void>("youzi_template_pin", { id, pinned }),
   templateDelete: (id: number) => invoke<void>("youzi_template_delete", { id }),
   templateUsed: (id: number) => invoke<void>("youzi_template_used", { id }),
-  /** The layers for a conversation, or a draft (sessionId null) in a project with its own choice. */
-  instructions: (sessionId: number | null, projectId: number | null, draft: SessionSetting | null) =>
-    invoke<InstructionPreview>("youzi_instructions", { sessionId, projectId, draft }),
-  sessionInstructionsSave: (sessionId: number, setting: SessionSetting) => invoke<void>("youzi_session_instructions_save", { sessionId, setting }),
-  globalInstructions: () => invoke<string>("youzi_global_instructions"),
-  globalInstructionsSave: (content: string) => invoke<void>("youzi_global_instructions_save", { content }),
-  presets: () => invoke<Preset[]>("youzi_presets"),
-  presetSave: (id: number | null, name: string, content: string) => invoke<number>("youzi_preset_save", { id, name, content }),
-  presetDelete: (id: number) => invoke<void>("youzi_preset_delete", { id }),
   /** null while a reply is written or no model is ready. */
   context: (sessionId: number, prompt: string) => invoke<Assessment | null>("youzi_context", { sessionId, prompt }),
   /** Returns the run at once; the outcome arrives on `onEvent`. */
@@ -530,11 +528,6 @@ export const youziApi = {
   storageDeleteFile: (id: number) => invoke<void>("youzi_storage_delete_file", { id }),
   storageDeleteStray: (name: string) => invoke<void>("youzi_storage_delete_stray", { name }),
   storageCleanEmpty: () => invoke<number>("youzi_storage_clean_empty"),
-  projectFiles: (projectId: number) => invoke<ProjectFile[]>("youzi_project_files", { projectId }),
-  projectFileAdd: (projectId: number, artifactId: number) => invoke<number>("youzi_project_file_add", { projectId, artifactId }),
-  projectFileReplace: (fileId: number, artifactId: number) => invoke<void>("youzi_project_file_replace", { fileId, artifactId }),
-  projectFileRemove: (fileId: number) => invoke<void>("youzi_project_file_remove", { fileId }),
-  projectFileIndex: (fileId: number, indexed: boolean) => invoke<void>("youzi_project_file_index", { fileId, indexed }),
   indexRebuild: (fileId: number) => invoke<void>("youzi_index_rebuild", { fileId }),
   indexStop: (fileId: number) => invoke<void>("youzi_index_stop", { fileId }),
   /** What a question would search (a conversation, or a draft in a project with its 知识库 `knowledge`). */
@@ -599,6 +592,7 @@ export const youziApi = {
   /** A cited PDF page drawn, its boxes as fractions of the image (left, top, width, height). */
   pdfPage: (s: { artifactId: number | null; kbSource?: number | null; kbPath?: string | null; pdfPage: number; pdfRects?: [number, number, number, number][] | null }) =>
     invoke<{ image: string; boxes: [number, number, number, number][]; label: string | null }>("youzi_pdf_page", { artifactId: s.artifactId, kbSource: s.kbSource ?? null, kbPath: s.kbPath ?? null, page: s.pdfPage, rects: s.pdfRects ?? null }),
+  conversationKb: (sessionId: number) => invoke<{ on: boolean; libraries: number[] }>("youzi_conversation_kb", { sessionId }),
   conversationKnowledge: (sessionId: number, on: boolean) => invoke<void>("youzi_conversation_knowledge", { sessionId, on }),
   /** [] = follow the project (or all); choosing also turns the switch on. */
   conversationLibraries: (sessionId: number, libraryIds: number[]) => invoke<void>("youzi_conversation_libraries", { sessionId, libraryIds }),
@@ -744,13 +738,15 @@ export const BRIEF_KEY = ["youzi", "brief"];
 export const useBrief = (enabled = true) =>
   useQuery({ queryKey: BRIEF_KEY, queryFn: youziApi.brief, enabled, refetchInterval: (q) => (q.state.data?.state === "writing" ? 1500 : false) });
 
-export const LIBRARY_KEY = ["youzi", "library"];
-export const useLibrary = () => useQuery({ queryKey: LIBRARY_KEY, queryFn: youziApi.library });
-/** A conversation's row wherever the list holds it (置顶, a project, 最近, 归档). */
-export function sessionOf(lib: Library | undefined, id: number | null) {
-  if (!lib || id == null) return undefined;
-  return [...lib.pinned, ...lib.projects.flatMap((p) => p.sessions), ...lib.recent, ...lib.archived].find((s) => s.id === id);
-}
+/** 2.0 P3: the main conversation's id, unseen joined messages and the last mood. */
+export const MAIN_KEY = ["youzi", "main"];
+export const useMain = () => useQuery({ queryKey: MAIN_KEY, queryFn: youziApi.main });
+export const SIDES_KEY = ["youzi", "sides"];
+export const useSides = () => useQuery({ queryKey: SIDES_KEY, queryFn: youziApi.sides });
+export const SIDE_TEMPLATES_KEY = ["youzi", "side-templates"];
+export const useSideTemplates = () => useQuery({ queryKey: SIDE_TEMPLATES_KEY, queryFn: youziApi.sideTemplates });
+export const queueKey = (sessionId: number | null) => ["youzi", "queue", sessionId];
+export const PERSONA_KEY = ["youzi", "persona"];
 
 /** A skill (手册 → 技能; the old 插件库) (rules in Rust skills/). */
 export type SkillKey = { account: string; label: string; required: boolean; saved: boolean };
@@ -766,23 +762,7 @@ export const WEB_SKILL = "web";
 
 export const TEMPLATES_KEY = ["youzi", "templates"];
 export const useTemplates = () => useQuery({ queryKey: TEMPLATES_KEY, queryFn: youziApi.templates });
-export const PRESETS_KEY = ["youzi", "presets"];
-export const usePresets = () => useQuery({ queryKey: PRESETS_KEY, queryFn: youziApi.presets });
-/** Prefix of every instruction preview (invalidate after editing any layer). */
-export const INSTRUCTIONS_KEY = ["youzi", "instructions"];
 export const LIBRARY_FILES_KEY = ["youzi", "attachment-library"];
-export const projectFilesKey = (projectId: number | null) => ["youzi", "project-files", projectId];
-/** A project's files, polled while an index is being built. */
-export function useProjectFiles(projectId: number | null) {
-  return useQuery({
-    queryKey: projectFilesKey(projectId),
-    queryFn: () => (projectId == null ? Promise.resolve([] as ProjectFile[]) : youziApi.projectFiles(projectId)),
-    refetchInterval: (q) => (q.state.data?.some((f) => f.index.kind === "queued" || f.index.kind === "building") ? 800 : false),
-    refetchIntervalInBackground: true,
-  });
-}
-export const currentFile = (f: ProjectFile) => f.versions.find((v) => v.version === f.currentVersion)?.file ?? null;
-export const usableFile = (f: ProjectFile) => !!currentFile(f) && !currentFile(f)!.deleted;
 export function byteText(n: number) {
   if (n < 1000) return `${n} B`;
   if (n < 1000000) return `${Math.ceil(n / 1000)} KB`;

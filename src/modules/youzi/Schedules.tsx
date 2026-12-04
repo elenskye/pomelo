@@ -10,7 +10,7 @@ import { Dropdown } from "@/shared/Dropdown";
 import { formatDay, pad, toYmd, weekday } from "@/shared/dates";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button, PageHeader, Segmented, Switch, TextInput } from "@/shared/ui";
-import { BRIEF_KEY, LIBRARY_KEY, SCHEDULES_KEY, youziApi, ruleText, useBrief, useSchedules, type Schedule, type ScheduleInput } from "./api";
+import { BRIEF_KEY, MAIN_KEY, SCHEDULES_KEY, youziApi, ruleText, useBrief, useSchedules, type Schedule, type ScheduleInput } from "./api";
 import { ProfilePicker } from "./ModelMenu";
 import { FlowChart } from "./Plugins";
 import { MdField } from "@/shared/editor/MdField";
@@ -204,7 +204,7 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
       await youziApi.scheduleRun(s.id);
       toast("开始运行了");
       await refresh();
-      void qc.invalidateQueries({ queryKey: LIBRARY_KEY });
+      void qc.invalidateQueries({ queryKey: MAIN_KEY });
     } catch (e) {
       fail(e);
     }

@@ -8,7 +8,7 @@ import { errorText, useToast } from "@/shared/feedback";
 import { api, type AppInfo } from "@/shared/ipc";
 import { Button } from "@/shared/ui";
 import { IDLE_MS, VAULT_KEY, VAULT_STATUS_KEY, vaultApi, type VaultStatus } from "@/modules/vault/api";
-import { LIBRARY_KEY, SCHEDULES_KEY, useYouziStatus } from "@/modules/youzi/api";
+import { SCHEDULES_KEY, SIDES_KEY, useYouziStatus } from "@/modules/youzi/api";
 import { Bloom } from "./Bloom";
 import { DeskCommon, PaperStack } from "./Desk";
 import { StickerBook } from "./StickerBook";
@@ -117,8 +117,8 @@ function useCapture(enabled: boolean) {
     const off = [
       listen("capture-saved", () => void qc.invalidateQueries()),
       listen<number>("capture-chat", (e) =>
-        void qc.invalidateQueries({ queryKey: LIBRARY_KEY }).then(() =>
-          open.current("/youzi", { open: { module: "youzi", kind: "session", id: e.payload, title: "", detail: null, parent: null, day: null, amount: null, currency: null, flow: null } }),
+        void qc.invalidateQueries({ queryKey: SIDES_KEY }).then(() =>
+          open.current("/youzi/sides", { open: { module: "youzi", kind: "side", id: e.payload, title: "", detail: null, parent: null, day: null, amount: null, currency: null, flow: null } }),
         ),
       ),
       listen<{ path: string; hit: unknown }>("capture-open", (e) => open.current(e.payload.path, { open: e.payload.hit })),

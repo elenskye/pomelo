@@ -243,15 +243,9 @@ pub fn requeue_missing(app: &AppHandle) {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum IndexState {
-    /// 建立索引 not chosen.
-    None,
     Queued,
     Building { done: usize, total: usize },
-    Ready,
     Failed { message: String },
-    /// Chosen, but the current version has no complete index (stopped, or replaced while 8081 was
-    /// down): 重新建立索引 finishes it.
-    Incomplete,
 }
 
 #[derive(Default)]
@@ -511,78 +505,6 @@ pub async fn retrieve(app: &AppHandle, question: &str, plan: &Plan) -> Result<Ve
 
 // ---------- commands ----------
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FileView {
-    #[serde(flatten)]
-    pub file: files::ProjectFile,
-    pub index: IndexState,
-}
-
-fn views(app: &AppHandle, project: i64) -> Result<Vec<FileView>, String> {
-    let st = app.state::<AppState>();
-    let model = embed::model(&st.youzi);
-    let done = st.search.with_db(|c| indexed(c, &model)).unwrap_or_default();
-    let (list, cur) = st.youzi.with_db(|c| Ok((files::project_files(c, Some(project))?, wanted(c, Some(project))?)))?;
-    Ok(list
-        .into_iter()
-        .map(|f| {
-            let index = if !f.indexed {
-                IndexState::None
-            } else if let Some(s) = st.youzi.index_jobs.state(f.id) {
-                s
-            } else if cur.get(&f.id).is_some_and(|k| done.contains(k)) {
-                IndexState::Ready
-            } else {
-                IndexState::Incomplete
-            };
-            FileView { file: f, index }
-        })
-        .collect())
-}
-
-#[tauri::command]
-pub fn youzi_project_files(app: AppHandle, project_id: i64) -> Result<Vec<FileView>, String> {
-    views(&app, project_id)
-}
-
-#[tauri::command]
-pub fn youzi_project_file_add(state: State<AppState>, project_id: i64, artifact_id: i64) -> Result<i64, String> {
-    state.with_youzi_undo("添加资料", |c| files::add_project_file(c, project_id, artifact_id))
-}
-
-#[tauri::command]
-pub fn youzi_project_file_replace(app: AppHandle, file_id: i64, artifact_id: i64) -> Result<(), String> {
-    let st = app.state::<AppState>();
-    let indexed = st.with_youzi_undo("替换资料", |c| files::replace_project_file(c, file_id, artifact_id))?;
-    st.youzi.index_jobs.cancel(&app, file_id);
-    if indexed {
-        enqueue(&app, file_id);
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub fn youzi_project_file_remove(app: AppHandle, file_id: i64) -> Result<(), String> {
-    let st = app.state::<AppState>();
-    st.with_youzi_undo("移除资料", |c| files::remove_project_file(c, file_id))?;
-    st.youzi.index_jobs.cancel(&app, file_id);
-    Ok(())
-}
-
-/// 建立索引 (starts building, which may start 8081) / 取消索引.
-#[tauri::command]
-pub fn youzi_project_file_index(app: AppHandle, file_id: i64, indexed: bool) -> Result<(), String> {
-    let st = app.state::<AppState>();
-    st.with_youzi_undo(if indexed { "建立索引" } else { "取消索引" }, |c| files::set_indexed(c, file_id, indexed))?;
-    if indexed {
-        enqueue(&app, file_id);
-    } else {
-        st.youzi.index_jobs.cancel(&app, file_id);
-    }
-    Ok(())
-}
-
 #[tauri::command]
 pub fn youzi_index_rebuild(app: AppHandle, file_id: i64) -> Result<(), String> {
     app.state::<AppState>().youzi.index_jobs.cancel(&app, file_id);
@@ -638,9 +560,6 @@ pub async fn youzi_retrieve(app: AppHandle, session_id: Option<i64>, project_id:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::youzi::files::tests::add;
-    use crate::youzi::library;
-    use crate::youzi::store::tests::memory_db;
 
     #[test]
     fn splitting_packs_sentences_and_carries_a_short_last_one() {
@@ -656,41 +575,5 @@ mod tests {
         let h = halve(&"一二三四五，".repeat(20));
         assert_eq!(h.len(), 2);
         assert_eq!(h.concat(), "一二三四五，".repeat(20));
-    }
-
-    #[test]
-    fn indexes_follow_current_versions_and_retrieval_ranks() {
-        const MOCK: &str = "mock-embedding";
-        let c = memory_db();
-        let s = crate::search::store::tests::memory_db();
-        let sha = |a: i64| c.query_row("SELECT sha256 FROM artifacts WHERE id = ?1", [a], |r| r.get::<_, String>(0)).unwrap();
-        let dir = crate::db::tests::temp_dir("youzi-index");
-        let p = library::create_project(&c, "P", "").unwrap();
-        let a = add(&c, &dir, "向量.md", "# 选择\n向量数据库的选择标准。\n\n# 其他\n周末去公园散步。".as_bytes());
-        let f = files::add_project_file(&c, p, a).unwrap();
-        files::set_indexed(&c, f, true).unwrap();
-        let segs = files::segments(&c, a).unwrap();
-        let made: Vec<Chunk> = pieces(&segs).into_iter().map(|x| Chunk { vector: embed::mock_vector(&x.content), segment: x.segment, content: x.content }).collect();
-        save(&s, a, &sha(a), MOCK, &made).unwrap();
-        let pl = plan(&c, Some(p), &indexed(&s, MOCK).unwrap(), &[]).unwrap();
-        assert_eq!((pl.ready.len(), pl.pending), (1, 0));
-        assert!(plan(&c, Some(p), &indexed(&s, MOCK).unwrap(), &[f]).unwrap().ready.is_empty()); // sent in full
-        assert!(plan(&c, Some(p), &indexed(&s, "another-model").unwrap(), &[]).unwrap().ready.is_empty()); // another model's index doesn't count
-
-        let l: Loaded = Arc::new((chunks(&s, a, MOCK).unwrap(), files::segments(&c, a).unwrap().iter().map(|s| (s.ordinal, format!("向量.md · {}", s.label()))).collect()));
-        let hits = rank(&embed::mock_vector("向量数据库怎么选择"), &[(f, a, "向量.md".into(), l)]);
-        assert_eq!(hits[0].label, "向量.md · 选择");
-        assert!(hits[0].content.contains("向量数据库"));
-
-        // a new version leaves the old index out; turning it off removes it
-        let b = add(&c, &dir, "向量.md", b"new text");
-        files::replace_project_file(&c, f, b).unwrap();
-        let pl = plan(&c, Some(p), &indexed(&s, MOCK).unwrap(), &[]).unwrap();
-        assert_eq!((pl.ready.len(), pl.pending), (0, 1));
-        prune(&s, &wanted(&c, None).unwrap().into_values().collect()).unwrap();
-        assert!(indexed(&s, MOCK).unwrap().is_empty());
-        // the same artifact id with other bytes (a restored youzi.db) is not the same index
-        save(&s, b, "other-sha", MOCK, &made).unwrap();
-        assert_eq!(plan(&c, Some(p), &indexed(&s, MOCK).unwrap(), &[]).unwrap().pending, 1);
     }
 }

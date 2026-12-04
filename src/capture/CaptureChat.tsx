@@ -1,7 +1,7 @@
-// 速记小窗 · 问柚子 (Rust capture.rs): chats right in the window, in a conversation of its own (out of 柚子's
-// list and searches); 新对话 throws it away, 「去 Pomelo 接着聊」 lists it and opens it on the 柚子 page.
-// The 柚子 page's model (switched here too) and memories; 思考 as a new conversation's. Records a reply
-// links open in the main window. Loaded only when the tab is (it brings 柚子's Markdown).
+// 速记小窗 · 问柚子 (Rust capture.rs, 2.0 P3): chats right in the window, in a temp session of its own (slot "capture":
+// 柚子's persona, data and cards, apart from the main conversation); 新对话 throws it away, 存成子对话 keeps it as a
+// 子对话 and opens it in the main window. Records a reply links open in the main window. Loaded only when the tab is
+// (it brings 柚子's Markdown).
 import { useEffect, useRef, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
@@ -9,11 +9,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Send, Square, SquarePen } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button, IconButton, TextArea } from "@/shared/ui";
-import { onLocal, youziApi, useYouziStatus, type ChatMessage } from "@/modules/youzi/api";
+import { onLocal } from "@/modules/youzi/api";
+import { useConversation } from "@/modules/youzi/conversation";
+import { RememberDialog } from "@/modules/youzi/Memory";
 import { openFile } from "@/modules/youzi/Files";
 import { IssueNotice, ModelMenu } from "@/modules/youzi/ModelMenu";
 import { Transcript, type TranscriptHandle } from "@/modules/youzi/Transcript";
-import { PrepNotices, activeIn, messagesKey, useLiveReply, usePrepare } from "@/modules/youzi/useChat";
+import { PrepNotices } from "@/modules/youzi/useChat";
 import { captureApi } from "./api";
 
 const CHAT_KEY = ["capture", "chat"];
@@ -52,28 +54,11 @@ function Forward() {
 function Chat(props: Props) {
   const qc = useQueryClient();
   const toast = useToast();
-  const status = useYouziStatus().data;
   const chat = useQuery({ queryKey: CHAT_KEY, queryFn: captureApi.chat });
-  const current = chat.data?.id ?? null;
   const transcript = useRef<TranscriptHandle>(null);
-  const { live, busyHere, run, shownWith, followUp } = useLiveReply({
-    current,
-    status,
-    // the window's conversation now (set at once: the reply being written follows it)
-    onSent: (id) => qc.setQueryData(CHAT_KEY, { id }),
-    onStart: () => transcript.current?.toBottom(),
-  });
-  const activeHere = activeIn(status, current);
-  const messages = useQuery({
-    queryKey: messagesKey(current),
-    queryFn: () => (current == null ? Promise.resolve([] as ChatMessage[]) : youziApi.messages(current)),
-    refetchInterval: activeHere && !live ? 1000 : false,
-  });
-  const saved = messages.data ?? [];
-  const shown = shownWith(saved);
-  const prep = usePrepare({ current, draftProject: null, draftOff: false, projectId: null, knowledge: null, knowledgeOn: false });
-  const busy = busyHere || prep.preparing != null;
-  const talking = shown.length > 0;
+  const c = useConversation({ sessionId: chat.data?.id ?? null, kind: "temp", onStart: () => transcript.current?.toBottom() });
+  const { status, busy } = c;
+  const talking = c.shown.length > 0;
   const issue = onLocal(status) ? status!.local.issue : null;
 
   // the window is taller while there's a conversation (and back when the tab goes)
@@ -83,39 +68,17 @@ function Chat(props: Props) {
   const send = async () => {
     const text = props.text.trim();
     if (!text || busy) return;
-    prep.clearFail();
-    const got = await prep.prepareFor(text, [], false);
-    if ("error" in got) return prep.failCard(got, () => void send());
     props.onText("");
-    const extras = { attachments: [], files: [], passages: got.passages, memories: got.memories };
-    const sent = await run("send", text, (on) => youziApi.send(current, null, null, false, null, null, text, extras, null, [], null, on, true));
-    if (!sent) props.onText(text);
+    if (!(await c.send(text))) props.onText(text);
   };
-  const versionRun = async (m: ChatMessage, text: string | null) => {
-    const q = text != null ? m : saved[saved.findIndex((x) => x.id === m.id) - 1];
-    prep.clearFail();
-    const got = await prep.prepareFor(text ?? q?.content ?? "", [], false);
-    if ("error" in got) return prep.failCard(got, () => void versionRun(m, text));
-    void run("version", text ?? "", (on) => (text != null ? youziApi.edit(m.id, text, got.passages, got.memories, on) : youziApi.regenerate(m.id, got.passages, got.memories, on)));
-  };
-  const stop = () => {
-    const runId = live?.runId ?? activeHere?.run;
-    if (runId != null) void youziApi.stop(runId).catch((e) => toast(errorText(e), "error"));
-  };
-  const switchVersion = (m: ChatMessage, delta: -1 | 1) =>
-    void youziApi.switchVersion(m.id, delta).then(
-      () => qc.invalidateQueries({ queryKey: messagesKey(current) }),
-      (e) => toast(errorText(e), "error"),
-    );
-
   const clear = () =>
     void captureApi.chatClear().then(
-      () => qc.setQueryData(CHAT_KEY, null),
+      () => qc.invalidateQueries({ queryKey: CHAT_KEY }),
       (e) => toast(errorText(e), "error"),
     );
   const keep = () =>
     void captureApi.chatKeep().then(
-      () => qc.setQueryData(CHAT_KEY, null),
+      () => qc.invalidateQueries({ queryKey: CHAT_KEY }),
       (e) => toast(errorText(e), "error"),
     );
 
@@ -130,21 +93,21 @@ function Chat(props: Props) {
             <Transcript
               ref={transcript}
               compact
-              sessionKey={`capture-${current}`}
-              messages={shown}
+              sessionKey={`capture-${c.current}`}
+              messages={c.shown}
               busy={busy}
-              onAskFollowUp={followUp}
+              onAskFollowUp={c.followUp}
               empty={null}
-              onEdit={(m, text) => void versionRun(m, text)}
-              onRegenerate={(m) => void versionRun(m, null)}
-              onSwitch={switchVersion}
+              onEdit={(m, text) => void c.versionRun(m, text)}
+              onRegenerate={(m) => void c.versionRun(m, null)}
+              onSwitch={c.switchVersion}
               onOpenFile={(id) => openFile(id, toast)}
-              onStop={stop}
+              onStop={c.stop}
             />
           )
         )}
         {issue && <IssueNotice issue={issue} />}
-        <PrepNotices prep={prep} />
+        <PrepNotices prep={c.prep} />
         <TextArea
           ref={props.inputRef}
           value={props.text}
@@ -169,13 +132,13 @@ function Chat(props: Props) {
           </IconButton>
         )}
         <span className="flex-1" />
-        {talking && current != null && (
+        {talking && c.current != null && (
           <Button variant="ghost" onClick={keep}>
             去 Pomelo 接着聊
           </Button>
         )}
-        {busyHere ? (
-          <Button onClick={stop}>
+        {c.live || c.activeHere ? (
+          <Button onClick={c.stop}>
             <Square size={12} className="fill-current" /> 停止
           </Button>
         ) : (
@@ -184,6 +147,7 @@ function Chat(props: Props) {
           </Button>
         )}
       </footer>
+      {c.remember && <RememberDialog entries={c.remember.entries} projects={[]} projectId={null} onSave={c.saveRemember} onClose={() => c.setRemember(null)} />}
     </>
   );
 }

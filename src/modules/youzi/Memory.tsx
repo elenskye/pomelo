@@ -10,7 +10,9 @@ import { toYmd } from "@/shared/dates";
 import { errorText, useToast } from "@/shared/feedback";
 import { Modal } from "@/shared/Modal";
 import { Button, Field, Switch, TextArea } from "@/shared/ui";
-import { MEMORIES_KEY, MEMORY_MAX, youziApi, useMemories, type Memory, type MemoryInput, type MemoryPlan, type ProjectRow, type UsedMemory } from "./api";
+import { MEMORIES_KEY, MEMORY_MAX, youziApi, useMemories, type Memory, type MemoryInput, type MemoryPlan, type UsedMemory } from "./api";
+/** 2.0 P3: projects are gone (none are passed any more); a memory keeps only 全局. */
+type ProjectRow = { id: number; name: string };
 import { toolClass, usePopover } from "./Composer";
 
 type Confirm = (o: { title: string; message?: string; confirmLabel?: string; danger?: boolean }) => Promise<boolean>;

@@ -85,6 +85,7 @@ export const MODULES: ModuleDef[] = [
     color: "var(--module-youzi)",
     subs: [
       { value: "chat", label: "柚子" },
+      { value: "sides", label: "子对话" },
       { value: "schedules", label: "定时" },
       { value: "kb", label: "知识库" },
       { value: "handbook", label: "手册" },

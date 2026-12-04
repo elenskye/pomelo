@@ -1,14 +1,15 @@
 // Ways into 柚子's pages from elsewhere (2.0 P1): its 手册 at a chapter (and 管理's column), and a conversation on the
-// 柚子 page. Both go by the location's state, like a 全局搜索 hit (shared/open.ts): the page picks it up and clears it.
+// 柚子 page (2.0 P3: the main one, or a 子对话 there, which moves on to 子对话). Both go by the location's state, like a 全局搜索 hit (shared/open.ts): the page picks it up and clears it.
 import { useTabs } from "@/app/tabs";
 import type { ManageTab } from "../Manage";
 
-export type Chapter = "tools" | "skills" | "prompts" | "agents" | "presets" | "services" | "privacy" | "data" | "manage";
+export type Chapter = "tools" | "skills" | "prompts" | "persona" | "agents" | "presets" | "services" | "privacy" | "data" | "manage";
 
 export const CHAPTERS: readonly { value: Chapter; label: string }[] = [
   { value: "tools", label: "工具" },
   { value: "skills", label: "技能" },
   { value: "prompts", label: "提示词" },
+  { value: "persona", label: "人格" },
   { value: "agents", label: "子代理" },
   { value: "presets", label: "预设" },
   { value: "services", label: "本机服务" },

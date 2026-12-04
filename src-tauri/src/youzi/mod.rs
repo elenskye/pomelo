@@ -32,9 +32,9 @@ pub mod export;
 pub mod files;
 pub mod find;
 pub mod index;
-pub mod instructions;
 pub mod knowledge;
 pub mod library;
+pub mod talk;
 pub mod memory;
 pub mod office;
 pub mod own;
@@ -141,6 +141,9 @@ impl Youzi {
         };
         if let Some(c) = conn.as_ref() {
             bill::load(c);
+            if let Err(e) = storage::sweep_after_upgrade(c, &paths.youzi_files) {
+                eprintln!("youzi sweep after upgrade failed: {e}");
+            }
         }
         let runtime = Runtime::new(mode, runtime::LlmPaths::new(home));
         for svc in Svc::ALL {
@@ -236,7 +239,7 @@ impl Youzi {
             profiles,
             generating: self.runs.busy(),
             active: self.runs.list(),
-            unseen: self.with_db(|c| Ok(schedule::unseen(c))).unwrap_or(0),
+            unseen: self.with_db(|c| Ok(talk::unseen(c))).unwrap_or(0),
             bill: bill::gauge(),
         }
     }

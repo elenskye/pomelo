@@ -4,7 +4,7 @@
 // to its right, a paper edge and their sticker showing (hover pulls one out a little, its name hangs under the
 // sticker; a click anywhere on what shows of it brings it to the front). Motion: ds.css (page-stack, slap-in); the
 // sheet is painted (data-hand).
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { flash, reducedMotion } from "@/shared/hand";
 import { HandIcon, Tape, Tip } from "@/shared/handParts";
@@ -56,11 +56,6 @@ function FolderTabs(props: { module: string; path: string }) {
   );
 }
 
-/** A place on the desk beside the front page, for the page to fill (柚子's page: the big pomelo and the slips of
- *  what was talked about, Phase 2 final design). Null on other pages. */
-const SideCtx = createContext<HTMLElement | null>(null);
-export const useDeskSide = () => useContext(SideCtx);
-
 const RINGS = Array.from({ length: 64 }, (_, i) => i);
 
 /** A value that follows `value` after `ms`, starting from `first` (the pile behind the front page: the front page
@@ -83,7 +78,6 @@ export function PaperStack(props: { children: ReactNode }) {
   const path = useLocation().pathname;
   const [front, ...behind] = tabs.stack;
   const frontRef = useRef<HTMLDivElement>(null);
-  const [side, setSide] = useState<HTMLElement | null>(null);
   const was = useRef<{ id: number | null; ids: number[] }>({ id: null, ids: [] });
   // a page that wasn't on the desk slides in from the right; any page coming to the front slaps its sticker again
   // (before the first paint, so it doesn't show in place for a frame first)
@@ -123,18 +117,15 @@ export function PaperStack(props: { children: ReactNode }) {
           </div>
         );
       })}
-      {youzi && <div ref={setSide} className="deskside" />}
       <div ref={frontRef} key={front.id} className="pm-page front" aria-label={def.label}>
         <FolderTabs module={mod} path={path.startsWith(`/${mod}`) ? path : front.path} />
         <main className={`paper pm-sheet ${youzi ? "lined" : ""}`} data-hand="sheet" data-seed={seedOf(mod)} data-tilt="-0.3">
           <div className="paper-scroll">
-            <SideCtx.Provider value={youzi ? side : null}>
-              {ours && <Oops where={pageName(path)} reset={path}>{props.children}</Oops>}
-            </SideCtx.Provider>
+            {ours && <Oops where={pageName(path)} reset={path}>{props.children}</Oops>}
           </div>
         </main>
         {youzi ? (
-          // 柚子's page is a spiral notepad: the rings along its top edge (柚子 itself sits on the desk beside it)
+          // 柚子's page is a spiral notepad: the rings along its top edge (柚子 sits inside, left of the input)
           <span className="rings" aria-hidden>
             {RINGS.map((i) => (
               <i key={i} />

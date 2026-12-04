@@ -1,7 +1,8 @@
-// 柚子 on the desk beside its notepad (Phase 2 final design): it thinks while a reply is being written in the open
-// conversation, is happy for a moment when it's done, looks up wide-eyed while it waits for an answer (问我). Poked, it
-// changes its face — and 5 pokes in 2.5 s make it dizzy (小彩蛋, with a note stuck beside it). The pomelo in the top bar
-// follows each poke (the frame's `pomelo:face` cue).
+// 柚子 in its notepad, left of the input (2.0 P3, placement B; only on the 柚子 page): its face follows what it is doing
+// in the main conversation (thinking, looking things up, writing, waiting for a card or an answer, a failed reply), the
+// mood of its last reply for a while after, and is sleepy late at night — the page works the face out (YouziPage
+// `pomeloFace`). Poked, it changes its face — and 5 pokes in 2.5 s make it dizzy (小彩蛋, with a note stuck beside it).
+// The pomelo in the top bar follows each poke (the frame's `pomelo:face` cue).
 import { useEffect, useRef, useState } from "react";
 import { PomeloFace, type Face } from "@/app/Pomelo";
 import { cheer } from "@/shared/cheer";
@@ -9,21 +10,11 @@ import { reducedMotion } from "@/shared/hand";
 
 const POKED: Face[] = ["wow", "success", "wink", "surprised"];
 
-export function BigPomelo(props: { writing: boolean; asking: boolean; size: number }) {
+export function BigPomelo(props: { face: Face; size: number }) {
   const [poked, setPoked] = useState<Face | null>(null);
   const [dizzy, setDizzy] = useState(false);
-  const [done, setDone] = useState(false);
   const pokes = useRef<number[]>([]);
   const timer = useRef(0);
-  const was = useRef(props.writing);
-  useEffect(() => {
-    const before = was.current;
-    was.current = props.writing;
-    if (!before || props.writing) return setDone(false);
-    setDone(true);
-    const t = setTimeout(() => setDone(false), 2800);
-    return () => clearTimeout(t);
-  }, [props.writing]);
   useEffect(() => () => clearTimeout(timer.current), []);
   const show = (face: Face, ms: number) => {
     setPoked(face);
@@ -34,10 +25,9 @@ export function BigPomelo(props: { writing: boolean; asking: boolean; size: numb
       setDizzy(false);
     }, ms);
   };
-  const face: Face = poked ?? (props.asking ? "wow" : props.writing ? "thinking" : done ? "success" : "idle");
   const w = Math.round(props.size * 1.1);
   return (
-    <div className="yz-pomelo">
+    <div className="yz-pomelo" data-face={props.face}>
       <button
         type="button"
         aria-label="戳一下柚子"
@@ -57,10 +47,10 @@ export function BigPomelo(props: { writing: boolean; asking: boolean; size: numb
           show(POKED[pokes.current.length % 4], 1000);
         }}
       >
-        <PomeloFace face={face} size={props.size} dizzy={dizzy} />
+        <PomeloFace face={poked ?? props.face} size={props.size} dizzy={dizzy} />
       </button>
-      <svg width={w} height={18} aria-hidden>
-        <ellipse cx={w / 2} cy={9} rx={w * 0.44} ry={7} />
+      <svg width={w} height={14} aria-hidden>
+        <ellipse cx={w / 2} cy={7} rx={w * 0.44} ry={5} />
       </svg>
     </div>
   );

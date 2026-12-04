@@ -3,7 +3,7 @@ use crate::youzi::chat::{begin_run, finish, path, Outcome};
 use crate::youzi::store::tests::memory_db;
 
 fn card(c: &Connection) -> (i64, Ask) {
-    let b = begin_run(c, None, None, "问题", "cloud:x", "X").unwrap();
+    let b = begin_run(c, None, "问题", "cloud:x", "X").unwrap();
     let q = parse(&json!({ "questions": [{ "question": "选哪个？", "kind": "single", "options": ["甲", "乙"] }, { "question": "要写进笔记吗？", "kind": "judge" }] }).to_string()).unwrap();
     let a = save(c, b.run_id, &q).unwrap();
     (b.session_id, a)
@@ -61,13 +61,13 @@ fn the_card_stays_with_the_reply_goes_with_it_and_closes_when_the_talk_moves_on(
     let shown = path(&c, session).unwrap();
     assert_eq!(shown.last().unwrap().asks[0].state, "waiting");
     // a new question closes it
-    begin_run(&c, Some(session), None, "新问题", "cloud:x", "X").unwrap();
+    begin_run(&c, Some(session), "新问题", "cloud:x", "X").unwrap();
     assert_eq!(get(&c, a.id).unwrap().state, "cancelled");
     // answered: later questions see it with the reply
     let (session, a) = card(&c);
     let (_, _) = record_answer(&c, a.id, &[Answer { picked: vec!["甲".into()], other: String::new() }, Answer { picked: vec!["否".into()], other: String::new() }]).unwrap();
     finish(&c, a.run_id, reply_of(&c, a.run_id), &Outcome { content: "按甲做了".into(), state: "completed", ..Default::default() }).unwrap();
-    let next = begin_run(&c, Some(session), None, "接着", "cloud:x", "X").unwrap();
+    let next = begin_run(&c, Some(session), "接着", "cloud:x", "X").unwrap();
     let history = next.request.history.iter().find(|m| m.role == "assistant").unwrap();
     assert!(history.content.contains("选哪个？\n→ 甲") && history.content.ends_with("按甲做了"));
     let out = block(&path(&c, session).unwrap().iter().flat_map(|m| m.asks.clone()).collect::<Vec<_>>());
@@ -87,7 +87,7 @@ fn reply_of(c: &Connection, run: i64) -> i64 {
 #[test]
 fn only_so_many_asks_in_a_reply() {
     let c = memory_db();
-    let b = begin_run(&c, None, None, "问题", "cloud:x", "X").unwrap();
+    let b = begin_run(&c, None, "问题", "cloud:x", "X").unwrap();
     let q = parse(r#"{"questions":[{"question":"对吗？","kind":"judge"}]}"#).unwrap();
     for _ in 0..MAX_PER_REPLY { save(&c, b.run_id, &q).unwrap(); }
     assert!(save(&c, b.run_id, &q).unwrap_err().contains("不能再问了"));

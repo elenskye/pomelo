@@ -58,6 +58,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 45, name: "pdf_citations", sql: include_str!("../../migrations/youzi/0045_pdf_citations.sql") },
     Migration { version: 46, name: "profiles_bill", sql: include_str!("../../migrations/youzi/0046_profiles_bill.sql") },
     Migration { version: 47, name: "assistant_models", sql: include_str!("../../migrations/youzi/0047_assistant_models.sql") },
+    Migration { version: 48, name: "main_conversation", sql: include_str!("../../migrations/youzi/0048_main_conversation.sql") },
 ];
 
 pub use crate::modules::common::NOW;
@@ -189,9 +190,9 @@ pub mod tests {
         let p = dir.join("youzi.db");
         let c = open(&p, &dir.join("backups")).unwrap();
         c.execute_batch(
-            "INSERT INTO sessions (id, title) VALUES (1, 'a');
-             INSERT INTO runs (id, session_id, model, model_name, state) VALUES (1, 1, 'local:x', 'X', 'running');
-             INSERT INTO messages (session_id, run_id, role, content, state) VALUES (1, 1, 'assistant', '半句', 'streaming');",
+            "INSERT INTO sessions (id, title) VALUES (2, 'a');
+             INSERT INTO runs (id, session_id, model, model_name, state) VALUES (1, 2, 'local:x', 'X', 'running');
+             INSERT INTO messages (session_id, run_id, role, content, state) VALUES (2, 1, 'assistant', '半句', 'streaming');",
         )
         .unwrap();
         drop(c);
@@ -255,7 +256,7 @@ pub mod tests {
              INSERT INTO preferences (key, value) VALUES ('import.picky', '{}'), ('skills', '{"picky":1}');"#,
         )
         .unwrap();
-        db::migrate_as(&mut c, MIGRATIONS, None, Store::Youzi).unwrap();
+        db::migrate_as(&mut c, &MIGRATIONS[..47], None, Store::Youzi).unwrap(); // 48 clears the conversations
         let one = |sql: &str| c.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
         assert_eq!(one("SELECT group_concat(module || ':' || detail || ':' || content, '|') FROM (SELECT * FROM run_sources ORDER BY n)"), "youzi:柚子对话 · DeepSeek Flash:小拾说|youzi:柚子对话:我|notes:小拾对话:");
         assert_eq!(
@@ -304,5 +305,58 @@ pub mod tests {
         pref_set(&c, "k", "local").unwrap();
         pref_set(&c, "k", "cloud:x").unwrap();
         assert_eq!(pref_get::<String>(&c, "k").unwrap().as_deref(), Some("cloud:x"));
+    }
+
+    /// 2.0 P3: a 1.3 youzi.db (v47) clears into one empty main conversation; the global instructions end the persona,
+    /// the presets become templates, a Rater record and DevJanitor's conversation stay (kind agent); schedules stay.
+    #[test]
+    fn v48_clears_into_the_main_conversation() {
+        let mut c = Connection::open_in_memory().unwrap();
+        db::configure(&c).unwrap();
+        db::migrate_as(&mut c, &MIGRATIONS[..47], None, Store::Youzi).unwrap();
+        c.execute_batch(
+            "INSERT INTO projects (id, name) VALUES (1, '论文');
+             INSERT INTO sessions (id, title, project_id) VALUES (1, '找房', NULL), (2, '论文提纲', 1), (3, '复盘', NULL), (4, '管家', NULL);
+             INSERT INTO messages (session_id, role, content, state) VALUES (1, 'user', '租房', 'complete'), (2, 'user', '提纲', 'complete'), (3, 'user', '面试', 'complete');
+             INSERT INTO rater_records (session_id, body) VALUES (3, '{}');
+             INSERT INTO preferences (key, value) VALUES ('janitor.chat', '4'), ('capture.chat', '1');
+             INSERT INTO memories (content, project_id, noted_on) VALUES ('住在新加坡', NULL, '2026-10-01'), ('论文用 APA', 1, '2026-10-01');
+             INSERT INTO presets (name, content, sort_order) VALUES ('翻译', '只翻译', 1), ('写作', '帮我改文章', 0);
+             UPDATE global_instructions SET content = '  用中文回答  ';",
+        )
+        .unwrap();
+        let schedules = |c: &Connection| c.query_row("SELECT count(*) FROM schedules", [], |r| r.get::<_, i64>(0)).unwrap();
+        let before = schedules(&c);
+        db::migrate_as(&mut c, MIGRATIONS, None, Store::Youzi).unwrap();
+        let n = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        // one main conversation, empty
+        let main = crate::youzi::talk::main_id(&c).unwrap();
+        assert_eq!(n("SELECT count(*) FROM sessions WHERE kind = 'main'"), 1);
+        assert!(crate::youzi::chat::path(&c, main).unwrap().is_empty());
+        // the record and DevJanitor's conversation stay, out of every list; the rest is gone
+        let agents: String = c.query_row("SELECT group_concat(id) FROM (SELECT id FROM sessions WHERE kind = 'agent' ORDER BY id)", [], |r| r.get(0)).unwrap();
+        assert_eq!(agents, "3,4");
+        assert_eq!(n("SELECT count(*) FROM sessions WHERE kind NOT IN ('main', 'agent')"), 0);
+        assert_eq!(n("SELECT count(*) FROM messages"), 1);
+        assert!(crate::youzi::assistants::rater::record::is_record(&c, 3).unwrap());
+        assert!(crate::youzi::library::list(&c).unwrap().is_empty());
+        assert_eq!((n("SELECT count(*) FROM projects"), n("SELECT count(*) FROM memories"), n("SELECT count(*) FROM presets")), (0, 0, 0));
+        assert_eq!(n("SELECT count(*) FROM preferences WHERE key = 'capture.chat'"), 0);
+        // the persona ends with the global instructions; the presets are templates in their order
+        let persona = crate::youzi::prompts::persona(&c).unwrap();
+        assert!(persona.starts_with(crate::youzi::prompts::PERSONA) && persona.ends_with("## 以前的全局指令\n\n用中文回答"), "{persona}");
+        assert_eq!(n("SELECT count(*) FROM global_instructions WHERE content <> ''"), 0);
+        let t = crate::youzi::library::templates(&c).unwrap();
+        assert_eq!(t.iter().map(|t| (t.name.as_str(), t.prompt.as_str())).collect::<Vec<_>>(), [("写作", "帮我改文章"), ("翻译", "只翻译")]);
+        assert_eq!(schedules(&c), before);
+    }
+
+    /// The persona the migration writes before the old instructions is the one prompts.rs has.
+    #[test]
+    fn v48_writes_the_same_persona() {
+        let sql = include_str!("../../migrations/youzi/0048_main_conversation.sql");
+        let start = sql.find("SELECT 'chat.persona', '").unwrap() + "SELECT 'chat.persona', '".len();
+        let end = sql[start..].find("\n\n## 以前的全局指令").unwrap();
+        assert_eq!(&sql[start..start + end], crate::youzi::prompts::PERSONA.trim_end());
     }
 }

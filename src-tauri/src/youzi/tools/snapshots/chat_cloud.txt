@@ -1505,7 +1505,7 @@
   },
   {
     "function": {
-      "description": "在柚儿园里打开一页给我看（我说「打开…」「带我去…」时用）：某个模块、它的某一页，或者其中一条记录（写 find，按标题里的字找，打开找到的第一条），钱来钱往还能打开某个月的收支（写 month）。芝麻开门打不开。能打开的：home=首页，calendar=日历，todo=一步一步，books=摸鱼读读，films=好奇看看，games=玩物有志，drawing=随意画画，packing=出门走走，finance=钱来钱往，finance/entries=钱来钱往 · 收支，finance/assets=钱来钱往 · 资产，finance/reports=钱来钱往 · 报表，finance/import=钱来钱往 · 导入账单，jobs=投石问路，jobs/table=投石问路 · 投递，jobs/stats=投石问路 · 统计，notes=念念不忘，articles=见字如面，days=来日方长，site=呦呦漫游，site/publish=呦呦漫游 · 发布，site/works=呦呦漫游 · 作品，canvas=有板有眼，bookmarks=一网打尽，youzi=柚子，youzi/schedules=柚子 · 定时，youzi/kb=柚子 · 知识库，youzi/handbook=柚子 · 手册，translate=Translator，pub2md=Pub2MD，seeker=Seeker，rater=Rater，janitor=DevJanitor，janitor/backup=DevJanitor · 备份，atlas=Atlas，settings=设置，list/1=想去的地方，progress/2=钢琴课",
+      "description": "在柚儿园里打开一页给我看（我说「打开…」「带我去…」时用）：某个模块、它的某一页，或者其中一条记录（写 find，按标题里的字找，打开找到的第一条），钱来钱往还能打开某个月的收支（写 month）。芝麻开门打不开。能打开的：home=首页，calendar=日历，todo=一步一步，books=摸鱼读读，films=好奇看看，games=玩物有志，drawing=随意画画，packing=出门走走，finance=钱来钱往，finance/entries=钱来钱往 · 收支，finance/assets=钱来钱往 · 资产，finance/reports=钱来钱往 · 报表，finance/import=钱来钱往 · 导入账单，jobs=投石问路，jobs/table=投石问路 · 投递，jobs/stats=投石问路 · 统计，notes=念念不忘，articles=见字如面，days=来日方长，site=呦呦漫游，site/publish=呦呦漫游 · 发布，site/works=呦呦漫游 · 作品，canvas=有板有眼，bookmarks=一网打尽，youzi=柚子，youzi/sides=柚子 · 子对话，youzi/schedules=柚子 · 定时，youzi/kb=柚子 · 知识库，youzi/handbook=柚子 · 手册，translate=Translator，pub2md=Pub2MD，seeker=Seeker，rater=Rater，janitor=DevJanitor，janitor/backup=DevJanitor · 备份，atlas=Atlas，settings=设置，list/1=想去的地方，progress/2=钢琴课",
       "name": "pomelo_open",
       "parameters": {
         "properties": {
@@ -1545,6 +1545,7 @@
               "canvas",
               "bookmarks",
               "youzi",
+              "youzi/sides",
               "youzi/schedules",
               "youzi/kb",
               "youzi/handbook",

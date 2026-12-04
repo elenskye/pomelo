@@ -143,7 +143,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 | `src/modules/youzi/` | `YouziPage.tsx`（子页：柚子、定时 `Schedules.tsx`、知识库 `Knowledge.tsx`、手册）；`handbook/` 柚子手册（`HandbookPage.tsx` 各章，`nav.ts` 别处跳进手册某章或某个对话用 `useYouziNav`；`Presets.tsx` 预设和账单、`Local.tsx` 本机服务、隐私、数据，`Plugins.tsx` 技能、`Manage.tsx` 管理）；`ConversationList.tsx`、`BigPomelo.tsx`；`Transcript.tsx` · `markdown.ts`；`useChat.tsx`；`SideChat.tsx` 右侧小窗；`AskCard.tsx`；`Composer.tsx`；`Assist.tsx` 面板里的帮手；`ModelMenu.tsx` 顶栏的预设菜单和各处的 `ProfilePicker`；`assistants/` 各助手的页面（`seekerJobs.tsx` 让模型调用离开页面也跑完；`translator.tsx` 和速记小窗共用） |
 | `src/settings/` · `src/shared/` | 设置页（五张纸签；`Api.tsx` API）；共用组件：`links/` 柚子链接（改了能被链到的东西调 `links.ts` 的 `linksChanged`）、`editor/`（`LiveText` 底子、`LiteEditor` 念念不忘的格式（新模块要写字就用它）、`MdField` 写提示词的框、`MdMenu.tsx` 右键的格式）、`iconLibrary.tsx`、`tips.ts` 落签、`hand.ts` 手画零件、`ui.tsx` 基本控件、`Oops`、`InlineName` 就地改名（改名都用它，不弹窗）、`Dropdown` `PickField` `DateInput` `panel` `Modal` `sortable` `charts` 等 |
 | `src/dev/` | `mockIpc.ts` 浏览器测试用的模拟后端（新命令要加进来；各模块的 `*Mock.ts` 分开放，`backupMock` 是备份的，`janitorMock` 由 Rust 扫假 Mac 生成，`atlasMock` 由 `scripts/atlas-mock.mjs` 生成）；`perf.ts` 流畅度自测、`edtest.ts` 写字的框自测、`drive.ts` 在 Safari 里遥控（见 `docs/testing.md`） |
-| `scripts/` · `prototype/` | `install-app.sh`、`clean-build.sh`、`perf-listen.mjs`、`drive.mjs`、`ui-lint.mjs`、`hooks-lint.mjs`、`css-lint.mjs`、`editor-lab.mjs`、`swipe-sim.mjs`、`atlas-mock.mjs`、`resume-templates.ts`（生成内置简历模板）；界面原型 `prototype/ui-rN/`（不进 Git，现在是 `ui-r4`） |
+| `scripts/` · `prototype/` | `install-app.sh`、`clean-build.sh`、`perf-listen.mjs`、`drive.mjs`、`ui-lint.mjs`、`hooks-lint.mjs`、`css-lint.mjs`、`editor-lab.mjs`、`swipe-sim.mjs`、`atlas-mock.mjs`、`resume-templates.ts`（生成内置简历模板）；界面原型 `prototype/ui-rN/`（不进 Git，现在是 `ui-r5`） |
 
 ## 新增一个模块
 

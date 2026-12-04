@@ -218,7 +218,7 @@
   },
   {
     "function": {
-      "description": "在柚儿园里打开一页给我看（我说「打开…」「带我去…」时用）：某个模块、它的某一页，或者其中一条记录（写 find，按标题里的字找，打开找到的第一条），钱来钱往还能打开某个月的收支（写 month）。芝麻开门打不开。能打开的：home=首页，calendar=日历，site=呦呦漫游，site/publish=呦呦漫游 · 发布，site/works=呦呦漫游 · 作品，canvas=有板有眼，youzi=柚子，youzi/schedules=柚子 · 定时，youzi/kb=柚子 · 知识库，youzi/handbook=柚子 · 手册，translate=Translator，pub2md=Pub2MD，atlas=Atlas，settings=设置",
+      "description": "在柚儿园里打开一页给我看（我说「打开…」「带我去…」时用）：某个模块、它的某一页，或者其中一条记录（写 find，按标题里的字找，打开找到的第一条），钱来钱往还能打开某个月的收支（写 month）。芝麻开门打不开。能打开的：home=首页，calendar=日历，site=呦呦漫游，site/publish=呦呦漫游 · 发布，site/works=呦呦漫游 · 作品，canvas=有板有眼，youzi=柚子，youzi/sides=柚子 · 子对话，youzi/schedules=柚子 · 定时，youzi/kb=柚子 · 知识库，youzi/handbook=柚子 · 手册，translate=Translator，pub2md=Pub2MD，atlas=Atlas，settings=设置",
       "name": "pomelo_open",
       "parameters": {
         "properties": {
@@ -240,6 +240,7 @@
               "site/works",
               "canvas",
               "youzi",
+              "youzi/sides",
               "youzi/schedules",
               "youzi/kb",
               "youzi/handbook",

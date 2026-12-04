@@ -310,7 +310,7 @@ pub(crate) mod tests {
         use crate::youzi::{chat, store};
         let c = store::tests::memory_db();
         let mut h = History::default();
-        let b = chat::begin_run(&c, None, None, "q", "local:x", "X").unwrap();
+        let b = chat::begin_run(&c, None, "q", "local:x", "X").unwrap();
         let ((), cs) = record(&c, |c| {
             store::pref_set(c, "model.selection", "cloud:x")?;
             c.execute("DELETE FROM sessions", []).map(|_| ()).map_err(err)
@@ -325,62 +325,33 @@ pub(crate) mod tests {
         assert_eq!(h.next_store(true), Some(Store::Youzi));
     }
 
-    /// 柚子's list: a drop (membership + hand order) and deleting a project come back whole.
+    /// 子对话: making, renaming, the order, 私密 and deleting come back whole; so does the persona.
     #[test]
-    fn youzi_list_changes_undo() {
-        use crate::youzi::{chat, library, store};
+    fn youzi_side_and_persona_changes_undo() {
+        use crate::youzi::{chat, library, prompts, store};
         let c = store::tests::memory_db();
         let mut h = History::default();
-        let a = chat::begin_run(&c, None, None, "a", "local:x", "X").unwrap().session_id;
-        let b = chat::begin_run(&c, None, None, "b", "local:x", "X").unwrap().session_id;
-        let p = library::create_project(&c, "P", "").unwrap();
-        let snapshot = |c: &Connection| serde_json::to_string(&library::library(c).unwrap()).unwrap();
+        let a = chat::begin_run(&c, None, "a", "local:x", "X").unwrap().session_id;
+        let snapshot = |c: &Connection| serde_json::to_string(&(library::list(c).unwrap(), prompts::persona(c).unwrap())).unwrap();
         let before = snapshot(&c);
         let step = |c: &Connection, h: &mut History, label: &str, f: &dyn Fn(&Connection) -> Result<(), String>| {
             let ((), cs) = record(c, f).unwrap();
             h.push(Store::Youzi, label, cs.unwrap());
         };
-        step(&c, &mut h, "移到项目", &|c| library::drop(c, a, library::List::Project(p), None, None).map(|_| ()));
-        step(&c, &mut h, "删除项目", &|c| library::delete_project(c, p));
-        step(&c, &mut h, "调整顺序", &|c| library::drop(c, b, library::List::Recent, None, Some(a)).map(|_| ()));
+        step(&c, &mut h, "新建子对话", &|c| library::create(c, "考官", "你是考官", None).map(|_| ()));
+        let b = library::list(&c).unwrap()[0].id;
+        step(&c, &mut h, "调整顺序", &|c| library::reorder(c, &[a, b]));
+        step(&c, &mut h, "重命名", &|c| library::rename(c, a, "新名字"));
+        step(&c, &mut h, "设为私密", &|c| library::set_private(c, b, true));
+        step(&c, &mut h, "改人格", &|c| prompts::set_persona(c, Some("# 柚子\n\n短。")));
+        step(&c, &mut h, "删除子对话", &|c| library::delete(c, &[a]));
         assert_ne!(snapshot(&c), before);
-        for _ in 0..3 {
+        undo(&c, &mut h).unwrap();
+        assert_eq!(chat::path(&c, a).unwrap().len(), 2); // its messages come back with it
+        for _ in 0..5 {
             undo(&c, &mut h).unwrap();
         }
         assert_eq!(snapshot(&c), before);
-        assert_eq!(n(&c, "manual_lists"), 0);
-    }
-
-    /// 柚子's project files: add / replace / remove come back; indexes (derived) are never recorded.
-    #[test]
-    fn youzi_project_file_changes_undo() {
-        use crate::youzi::files::{self, tests::add};
-        use crate::youzi::{index, library, store};
-        let c = store::tests::memory_db();
-        let dir = crate::db::tests::temp_dir("undo-project-files");
-        let mut h = History::default();
-        let p = library::create_project(&c, "P", "").unwrap();
-        let v1 = add(&c, &dir, "a.md", b"one");
-        let v2 = add(&c, &dir, "a.md", b"two");
-        let step = |c: &Connection, h: &mut History, f: &dyn Fn(&Connection) -> Result<(), String>| {
-            let ((), cs) = record(c, f).unwrap();
-            h.push(Store::Youzi, "资料", cs.unwrap());
-        };
-        step(&c, &mut h, &|c| files::add_project_file(c, p, v1).map(|_| ()));
-        let f = files::project_files(&c, Some(p)).unwrap()[0].id;
-        step(&c, &mut h, &|c| files::set_indexed(c, f, true));
-        step(&c, &mut h, &|c| files::replace_project_file(c, f, v2).map(|_| ()));
-        step(&c, &mut h, &|c| files::remove_project_file(c, f));
-        assert!(files::project_files(&c, Some(p)).unwrap().is_empty());
-        undo(&c, &mut h).unwrap();
-        assert_eq!(files::project_file(&c, f).unwrap().current_version, 2);
-        undo(&c, &mut h).unwrap();
-        let back = files::project_file(&c, f).unwrap();
-        assert_eq!((back.current_version, back.versions.len(), back.indexed), (1, 1, true));
-        assert_eq!(index::wanted(&c, None).unwrap().len(), 1); // indexed again: the search indexer rebuilds it
-        undo(&c, &mut h).unwrap();
-        undo(&c, &mut h).unwrap();
-        assert!(files::project_files(&c, Some(p)).unwrap().is_empty());
     }
 
     /// 柚子's 知识库: deleting a library brings back its folders and the choices of it; the switch and
@@ -388,13 +359,12 @@ pub(crate) mod tests {
     #[test]
     fn youzi_knowledge_changes_undo() {
         use crate::youzi::knowledge::{self as kb, Owner};
-        use crate::youzi::{chat, library, store};
+        use crate::youzi::{chat, store};
         let c = store::tests::memory_db();
         let dir = crate::db::tests::temp_dir("undo-knowledge");
         std::fs::create_dir_all(dir.join("资料")).unwrap();
         let mut h = History::default();
-        let p = library::create_project(&c, "P", "").unwrap();
-        let s = chat::begin_run(&c, None, Some(p), "q", "local:x", "X").unwrap().session_id;
+        let s = chat::begin_run(&c, None, "q", "local:x", "X").unwrap().session_id;
         let step = |c: &Connection, h: &mut History, f: &dyn Fn(&Connection) -> Result<(), String>| {
             let ((), cs) = record(c, f).unwrap();
             h.push(Store::Youzi, "知识库", cs.unwrap());
@@ -404,12 +374,12 @@ pub(crate) mod tests {
         step(&c, &mut h, &|c| kb::add_folder(c, lib, &dir.join("资料"), &dir.join("data")).map(|_| ()));
         let f = kb::sources(&c, None).unwrap()[0].id;
         step(&c, &mut h, &|c| kb::set_cloud(c, f, false));
-        step(&c, &mut h, &|c| kb::set_chosen(c, Owner::Project(p), &[lib]));
+        step(&c, &mut h, &|c| kb::set_chosen(c, Owner::Session(s), &[lib]));
         step(&c, &mut h, &|c| kb::set_knowledge(c, s, true));
         step(&c, &mut h, &|c| kb::delete_library(c, lib));
-        assert!(kb::sources(&c, None).unwrap().is_empty() && kb::chosen(&c, Owner::Project(p)).unwrap().is_empty());
+        assert!(kb::sources(&c, None).unwrap().is_empty() && kb::chosen(&c, Owner::Session(s)).unwrap().is_empty());
         undo(&c, &mut h).unwrap();
-        assert_eq!((kb::sources(&c, None).unwrap()[0].cloud, kb::chosen(&c, Owner::Project(p)).unwrap()), (false, vec![lib]));
+        assert_eq!((kb::sources(&c, None).unwrap()[0].cloud, kb::chosen(&c, Owner::Session(s)).unwrap()), (false, vec![lib]));
         undo(&c, &mut h).unwrap();
         assert_eq!(kb::scope(&c, Some(s), None, None, false).unwrap(), None);
         undo(&c, &mut h).unwrap();
@@ -420,15 +390,14 @@ pub(crate) mod tests {
         assert!(kb::libraries(&c).unwrap().is_empty());
     }
 
-    /// 柚子's memories: edits come back, and deleting a project brings its memories back with it.
+    /// 柚子's memories: edits come back.
     #[test]
     fn youzi_memory_changes_undo() {
         use crate::youzi::memory::{self, MemoryInput};
-        use crate::youzi::{library, store};
+        use crate::youzi::store;
         let c = store::tests::memory_db();
         let mut h = History::default();
-        let p = library::create_project(&c, "P", "").unwrap();
-        let m = memory::create(&c, &MemoryInput { content: "论文用 APA".into(), project_id: Some(p), enabled: true, ..Default::default() }, "manual", None).unwrap();
+        let m = memory::create(&c, &MemoryInput { content: "论文用 APA".into(), enabled: true, ..Default::default() }, "manual", None).unwrap();
         let snapshot = |c: &Connection| serde_json::to_string(&memory::list(c).unwrap()).unwrap();
         let before = snapshot(&c);
         let step = |c: &Connection, h: &mut History, f: &dyn Fn(&Connection) -> Result<(), String>| {
@@ -436,43 +405,25 @@ pub(crate) mod tests {
             h.push(Store::Youzi, "记忆", cs.unwrap());
         };
         step(&c, &mut h, &|c| memory::set_flag(c, m, "localOnly", true));
-        step(&c, &mut h, &|c| library::delete_project(c, p));
-        assert_eq!(memory::list(&c).unwrap()[0].project_id, None);
         step(&c, &mut h, &|c| memory::delete(c, m));
-        for _ in 0..3 {
+        for _ in 0..2 {
             undo(&c, &mut h).unwrap();
         }
         assert_eq!(snapshot(&c), before);
     }
 
-    /// 柚子's templates, presets and instructions: deleting a preset in use comes back with its sessions.
+    /// 柚子's prompt templates come back.
     #[test]
-    fn youzi_instruction_changes_undo() {
-        use crate::youzi::{chat, instructions as ins, store, templates as tpl};
+    fn youzi_template_changes_undo() {
+        use crate::youzi::{store, templates as tpl};
         let c = store::tests::memory_db();
         let mut h = History::default();
-        let s = chat::begin_run(&c, None, None, "a", "local:x", "X").unwrap().session_id;
-        let preset = ins::create_preset(&c, "老师", "像老师").unwrap();
-        let snapshot = |c: &Connection| {
-            serde_json::to_string(&(tpl::list(c).unwrap(), ins::presets(c).unwrap(), ins::global(c).unwrap(), ins::session_setting(c, s).unwrap())).unwrap()
-        };
-        let before = snapshot(&c);
-        let step = |c: &Connection, h: &mut History, label: &str, f: &dyn Fn(&Connection) -> Result<(), String>| {
-            let ((), cs) = record(c, f).unwrap();
-            h.push(Store::Youzi, label, cs.unwrap());
-        };
+        let before = serde_json::to_string(&tpl::list(&c).unwrap()).unwrap();
         let t = tpl::TemplateInput { title: "润色".into(), category: "写作".into(), body: "{{原文}}".into() };
-        step(&c, &mut h, "新建模板", &|c| tpl::create(c, &t).and_then(|id| tpl::set_pinned(c, id, true)));
-        step(&c, &mut h, "修改全局指令", &|c| ins::set_global(c, "用中文"));
-        step(&c, &mut h, "修改会话指令", &|c| ins::set_session(c, s, &ins::SessionSetting { content: "简短".into(), preset_id: Some(preset) }));
-        step(&c, &mut h, "删除预设", &|c| ins::delete_preset(c, preset));
-        assert_eq!(ins::session_setting(&c, s).unwrap().preset_id, None);
+        let ((), cs) = record(&c, &|c: &Connection| tpl::create(c, &t).and_then(|id| tpl::set_pinned(c, id, true))).unwrap();
+        h.push(Store::Youzi, "新建模板", cs.unwrap());
         undo(&c, &mut h).unwrap();
-        assert_eq!(ins::session_setting(&c, s).unwrap().preset_id, Some(preset)); // the FK's unset comes back too
-        for _ in 0..3 {
-            undo(&c, &mut h).unwrap();
-        }
-        assert_eq!(snapshot(&c), before);
+        assert_eq!(serde_json::to_string(&tpl::list(&c).unwrap()).unwrap(), before);
     }
 
     #[test]

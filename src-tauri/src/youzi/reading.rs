@@ -488,7 +488,7 @@ mod tests {
         );
         assert_eq!((s[2].content.as_str(), s[3].content.as_str()), ("p1\n……\np2", "k1\n……\nk3"));
         // saved with the run and read back with their source
-        let run = crate::youzi::chat::begin_run(&c, None, None, "q", "local:x", "X").unwrap().run_id;
+        let run = crate::youzi::chat::begin_run(&c, None, "q", "local:x", "X").unwrap().run_id;
         record_passages(&c, run, &all).unwrap();
         let back = passages_of(&c, run).unwrap();
         assert_eq!((back.len(), back[0].kb.as_ref().map(|k| k.path.as_str()), back[1].kb.is_none()), (6, Some("d.md"), true));

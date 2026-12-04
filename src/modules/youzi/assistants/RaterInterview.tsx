@@ -341,7 +341,7 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
   const composer = useRef<ComposerHandle>(null);
   useEffect(() => showDialog(ref.current), []);
   const current = props.session;
-  const { live, busyHere, run, shownWith } = useLiveReply({ current, status, onSent: () => {}, onStart: () => transcript.current?.toBottom() });
+  const { live, busyHere, run, shownWith } = useLiveReply({ current, status, onStart: () => transcript.current?.toBottom() });
   const activeHere = activeIn(status, current);
   const messages = useQuery({ queryKey: messagesKey(current), queryFn: () => youziApi.messages(current), refetchInterval: activeHere && !live ? 1000 : false });
   const writing = busyHere || !!activeHere;
@@ -350,7 +350,7 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
   const draftKey = `rater-record:${current}`;
   const ask = useAskedSkills(draftKey);
   const web = ask.skills.find((s) => s.key === WEB_SKILL);
-  const prep = usePrepare({ current, draftProject: null, draftOff: false, projectId: null, knowledge: null, knowledgeOn: true });
+  const prep = usePrepare({ current, memory: true, knowledge: null, knowledgeOn: true });
   const busy = writing || prep.preparing != null;
   const [confirming, setConfirming] = useState(false);
   const [confirm, confirmDialog] = useConfirm();
@@ -365,8 +365,8 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
     prep.clearFail();
     const got = await prep.prepareFor(text, [], false);
     if ("error" in got) { prep.failCard(got, () => composer.current?.send()); return false; }
-    const extras = { attachments: [], files: [], passages: got.passages, memories: got.memories };
-    const sent = await run("send", text, (on) => youziApi.send(current, null, null, false, null, null, text, extras, null, ask.asked, null, on), [], null);
+    const extras = { attachments: [], passages: got.passages, memories: got.memories };
+    const sent = await run("send", [text], (on) => youziApi.send(current, text, extras, null, ask.asked, on), [], null);
     if (sent) ask.clear(draftKey);
     return !!sent;
   };
@@ -376,7 +376,7 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
     prep.clearFail();
     const got = await prep.prepareFor(text ?? q?.content ?? "", [], false);
     if ("error" in got) { prep.failCard(got, () => void versionRun(m, text)); return; }
-    void run("version", text ?? "", (on) => (text != null ? youziApi.edit(m.id, text, got.passages, got.memories, on) : youziApi.regenerate(m.id, got.passages, got.memories, on)));
+    void run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, got.passages, got.memories, on) : youziApi.regenerate(m.id, got.passages, got.memories, on)));
   };
   const stop = () => { const runId = live?.runId ?? activeHere?.run; if (runId != null) void youziApi.stop(runId).catch((e) => toast(errorText(e), "error")); };
   const switchVersion = (m: ChatMessage, delta: -1 | 1) => void youziApi.switchVersion(m.id, delta).then(() => qc.invalidateQueries({ queryKey: messagesKey(current) }), (e) => toast(errorText(e), "error"));

@@ -309,7 +309,7 @@ pub async fn maybe(app: &AppHandle, force: bool) -> Result<bool, String> {
         }
     };
     let b = st.youzi.with_db(|c| {
-        let b = crate::youzi::chat::begin_run_in(c, Some(session), &Default::default(), &question(&d.name), &route.model, &route.name, &Default::default())?;
+        let b = crate::youzi::chat::begin_run_in(c, session, &[question(&d.name)], &route.model, &route.name, &Default::default())?;
         pref_set(c, PREF, &LookState { fingerprint: fp, reply: Some(b.reply_id), at, error: None })?;
         Ok(b)
     })?;

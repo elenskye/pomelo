@@ -1,7 +1,7 @@
 // 知识库 (v0.4.5 阶段 7; rules in Rust knowledge.rs): the manager (柚子's 知识库 subpage since 2.0 P1: libraries on the left — new, rename, delete, drag to reorder — and the chosen one's folders and saved
 // web pages on the right, with how their index stands and 「发给云端」), the composer's 知识库 button (kept per
-// conversation like 思考; its menu picks the libraries: the conversation's own, else its project's, else all)
-// and the project's choice (项目设置). A draft keeps its own switch and libraries until its first question.
+// conversation like 思考; its menu picks the libraries: the conversation's own, else all). 2.0 P3: every conversation exists
+// before its first question (no drafts, no projects); its switch and libraries are read from Rust.
 import { useEffect, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,7 +13,7 @@ import { InlineName } from "@/shared/InlineName";
 import { Modal } from "@/shared/Modal";
 import { useSortable } from "@/shared/sortable";
 import { Button, IconButton, PageHeader, RefreshButton, Switch, TextInput } from "@/shared/ui";
-import { LIBRARY_KEY, sessionOf, youziApi, useLibrary, type KbDraft, type KbLibrary, type KbPlan, type KbSource } from "./api";
+import { youziApi, type KbDraft, type KbLibrary, type KbPlan, type KbSource } from "./api";
 import { toolClass, usePopover } from "./Composer";
 import { WebDialog } from "./Files";
 
@@ -26,32 +26,26 @@ function useKnowledgeBase(poll = false) {
 
 const home = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
 
-/** The switch and libraries of `current` (a draft's own under `draftKey`, in `draftProject`). */
-export function useKnowledge(current: number | null, draftKey: string, draftProject: number | null) {
+const convKey = (id: number | null) => ["youzi", "kb-conversation", id];
+
+/** The 知识库 switch and libraries of conversation `current`. */
+export function useKnowledge(current: number | null) {
   const qc = useQueryClient();
   const toast = useToast();
-  const lib = useLibrary().data;
-  const [drafts, setDrafts] = useState<Record<string, KbDraft>>({});
-  const row = sessionOf(lib, current);
-  const projectId = current == null ? draftProject : (row?.projectId ?? null);
-  const project = lib?.projects.find((p) => p.id === projectId);
-  // a new conversation in a project that chose libraries starts searching them
-  const draft = drafts[draftKey] ?? { on: !!project?.libraries.length, libraries: [] };
-  const on = current == null ? draft.on : !!row?.knowledge;
-  const own = current == null ? draft.libraries : (row?.libraries ?? []);
+  const row = useQuery({ queryKey: convKey(current), queryFn: () => youziApi.conversationKb(current!), enabled: current != null }).data;
+  const on = !!row?.on;
+  const own = row?.libraries ?? [];
   const done = (p: Promise<unknown>) =>
     void p.then(
-      () => qc.invalidateQueries({ queryKey: LIBRARY_KEY }),
+      () => qc.invalidateQueries({ queryKey: convKey(current) }),
       (e) => toast(errorText(e), "error"),
     );
-  const toggle = () => (current == null ? setDrafts((d) => ({ ...d, [draftKey]: { ...draft, on: !on } })) : done(youziApi.conversationKnowledge(current, !on)));
-  /** [] = follow the project (or all); choosing turns the switch on. */
-  const choose = (ids: number[]) => (current == null ? setDrafts((d) => ({ ...d, [draftKey]: { on: true, libraries: ids } })) : done(youziApi.conversationLibraries(current, ids)));
-  /** What a draft sends and plans with (null for a saved conversation: Rust reads its own). */
-  const forSend: KbDraft | null = current == null ? { on, libraries: own } : null;
-  /** After a draft was sent (its conversation keeps the choice). */
-  const clear = (key: string) => setDrafts(({ [key]: _, ...rest }) => rest);
-  return { on, own, project: project ?? null, toggle, choose, forSend, clear };
+  const toggle = () => current != null && done(youziApi.conversationKnowledge(current, !on));
+  /** [] = all; choosing turns the switch on. */
+  const choose = (ids: number[]) => current != null && done(youziApi.conversationLibraries(current, ids));
+  /** Rust reads a saved conversation's own choice. */
+  const forSend: KbDraft | null = null;
+  return { on, own, toggle, choose, forSend, clear: (_key: string) => {} };
 }
 
 /** The composer's 知识库 button (pressed: this conversation searches) and its menu of libraries. */
@@ -61,8 +55,7 @@ export function KnowledgeButton(props: { kb: ReturnType<typeof useKnowledge>; pl
   const p = usePopover(264);
   const none = libraries.length === 0;
   const following = kb.own.filter((id) => libraries.some((l) => l.id === id)).length === 0;
-  const projectLibs = kb.project?.libraries.filter((id) => libraries.some((l) => l.id === id)) ?? [];
-  const followLabel = projectLibs.length ? `跟着项目（${projectLibs.map((id) => libraries.find((l) => l.id === id)?.name).join("、")}）` : "全部";
+  const followLabel = "全部";
   const pick = (id: number) => {
     const next = following ? [id] : kb.own.includes(id) ? kb.own.filter((x) => x !== id) : [...kb.own, id];
     kb.choose(next);
@@ -135,32 +128,6 @@ export function KnowledgeButton(props: { kb: ReturnType<typeof useKnowledge>; pl
   );
 }
 
-/** 项目设置: the libraries its conversations search (none chosen = all). */
-export function ProjectLibraries(props: { value: number[]; onChange: (ids: number[]) => void }) {
-  const libraries = useKnowledgeBase().data?.libraries ?? [];
-  if (!libraries.length) return null;
-  const chosen = props.value.filter((id) => libraries.some((l) => l.id === id));
-  const chip = (on: boolean) => `rounded-control border px-2.5 py-1 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "border-primary bg-accent text-accent-foreground" : "hover:bg-muted"}`;
-  return (
-    <div className="flex flex-col gap-1.5 text-sm">
-      <span>知识库</span>
-      <div className="flex flex-wrap gap-1.5">
-        <button type="button" aria-pressed={!chosen.length} onClick={() => props.onChange([])} className={chip(!chosen.length)}>
-          全部
-        </button>
-        {libraries.map((l) => {
-          const on = chosen.includes(l.id);
-          return (
-            <button key={l.id} type="button" aria-pressed={on} onClick={() => props.onChange(on ? chosen.filter((x) => x !== l.id) : [...chosen, l.id])} className={chip(on)}>
-              {l.name}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 // ---------- the manager ----------
 
 /** 知识库 (柚子's subpage, 2.0 P1): the libraries on the left, the chosen one's folders and web pages on the right. */
@@ -175,7 +142,7 @@ export function KnowledgePage() {
   const shown = libraries.find((l) => l.id === chosen) ?? libraries[0];
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: KB_KEY });
-    void qc.invalidateQueries({ queryKey: LIBRARY_KEY });
+    void qc.invalidateQueries({ queryKey: ["youzi", "kb-conversation"] });
   };
   const sort = useSortable((ids) => void youziApi.kbLibrariesReorder(ids).then(refresh, (e) => toast(errorText(e), "error")));
   return (

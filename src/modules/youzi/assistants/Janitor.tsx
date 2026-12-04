@@ -252,12 +252,12 @@ function AgentChat(props: { session: number; choice: { model: string | null } })
   const transcript = useRef<TranscriptHandle>(null);
   const composer = useRef<ComposerHandle>(null);
   const current = props.session;
-  const { live, busyHere, run, shownWith } = useLiveReply({ current, status, onSent: () => {}, onStart: () => transcript.current?.toBottom() });
+  const { live, busyHere, run, shownWith } = useLiveReply({ current, status, onStart: () => transcript.current?.toBottom() });
   const activeHere = activeIn(status, current);
   // refetched on mount: a reply that ended (with its cards) while the page was closed
   const messages = useQuery({ queryKey: messagesKey(current), queryFn: () => youziApi.messages(current), refetchOnMount: "always", refetchInterval: activeHere && !live ? 1000 : false });
   const writing = busyHere || !!activeHere;
-  const prep = usePrepare({ current, draftProject: null, draftOff: true, projectId: null, knowledge: null, knowledgeOn: false });
+  const prep = usePrepare({ current, memory: false, knowledge: null, knowledgeOn: false });
   const busy = writing || prep.preparing != null;
   const draftKey = `janitor-agent:${current}`;
   const setChoice = (c: { model: string | null }) => janitorApi.agentSet(c).then((v) => qc.setQueryData(AGENT_KEY, v), (e) => toast(errorText(e), "error"));
@@ -265,11 +265,11 @@ function AgentChat(props: { session: number; choice: { model: string | null } })
     prep.clearFail();
     const got = await prep.prepareFor(text, [], false);
     if ("error" in got) { prep.failCard(got, () => composer.current?.send()); return false; }
-    const extras = { attachments: [], files: [], passages: got.passages, memories: [] };
-    return !!(await run("send", text, (on) => youziApi.send(current, null, null, false, null, null, text, extras, null, [], null, on), [], null));
+    const extras = { attachments: [], passages: got.passages, memories: [] };
+    return !!(await run("send", [text], (on) => youziApi.send(current, text, extras, null, [], on), [], null));
   };
   const versionRun = async (m: ChatMessage, text: string | null) => {
-    void run("version", text ?? "", (on) => (text != null ? youziApi.edit(m.id, text, [], [], on) : youziApi.regenerate(m.id, [], [], on)));
+    void run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, [], [], on) : youziApi.regenerate(m.id, [], [], on)));
   };
   const stop = () => { const runId = live?.runId ?? activeHere?.run; if (runId != null) void youziApi.stop(runId).catch((e) => toast(errorText(e), "error")); };
   const switchVersion = (m: ChatMessage, delta: -1 | 1) => void youziApi.switchVersion(m.id, delta).then(() => qc.invalidateQueries({ queryKey: messagesKey(current) }), (e) => toast(errorText(e), "error"));

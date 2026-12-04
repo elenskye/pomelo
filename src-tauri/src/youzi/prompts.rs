@@ -1,6 +1,6 @@
 //! 柚子's prompts (2.0 P1): every prompt written in the code for a model, listed once (key, name, whose, its text as
 //! the program writes it, whether the 手册 will let me change it, the placeholders it must keep). P1 only lists and
-//! shows them; nothing reads a prompt from here yet (P3 on). Parts the program fills in each time show as 〔…〕 or
+//! shows them; from P3 the persona is read from here (as I changed it, `prompt_overrides`). Parts the program fills in each time show as 〔…〕 or
 //! as today's; the user's own text (指令、要点、规则) as none.
 //! editable: the plain-language ones; output formats (JSON), tool rules and the 底线 stay the program's (P8 splits).
 
@@ -8,7 +8,7 @@ use super::assist;
 use super::assistants::pub2md::{self, chunk::Budget, mmd::Part, prompts as p2m};
 use super::assistants::seeker::{self, model::PromptView};
 use super::assistants::{importer, janitor, rater, site, translate};
-use super::{act, atlas, brief, cite, context, data, made, memory, reading, schedule, skills, tools, yearly};
+use super::{act, atlas, brief, cite, context, data, made, memory, reading, schedule, skills, talk, tools, yearly};
 use rusqlite::Connection;
 use serde::Serialize;
 
@@ -84,6 +84,10 @@ const fn entry(key: &'static str, name: &'static str, owner: &'static str, edita
 }
 
 pub const PROMPTS: &[Prompt] = &[
+    // 对话: the floor and the persona (2.0 P3; the persona as I changed it is in `prompt_overrides`)
+    entry("chat.floor", "底线", "对话", false, |_| FLOOR.to_string()),
+    entry(PERSONA_KEY, "人格", "对话", true, |_| PERSONA.to_string()),
+    entry("chat.mood", "心情", "对话", false, |_| talk::MOOD_RULE.to_string()),
     // 对话: the three parts of the system message (data's ends with cite's), the memories, the forced search
     entry("chat.data", "查数据", "对话", false, |s| data::instructions(&s.today, &data::Access::default(), false)),
     entry("chat.act", "记数据", "对话", false, |s| s.act.clone()),
@@ -172,6 +176,94 @@ pub fn shown(s: &Sources) -> Vec<Shown> {
 
 pub fn of_owner(owner: &str) -> Vec<&'static str> {
     PROMPTS.iter().filter(|p| p.owner == owner).map(|p| p.key).collect()
+}
+
+// ---------- the persona and the floor (2.0 P3) ----------
+
+pub const PERSONA_KEY: &str = "chat.persona";
+
+/// The persona's default (requirements「柚子 2.0 · 人格」). Migration 48 writes the same text, with the old 全局指令
+/// after it, when there were any (a test keeps them the same).
+pub const PERSONA: &str = "# 柚子
+
+你是柚子，住在 Pomelo 里，是 Elen 的老朋友。
+
+## 说话
+- 轻松随意，像老朋友聊天；能开玩笑，偶尔用个表情。
+- 短。先说结论，再说为什么；Elen 想听细节会再问。
+- 叫 Elen。
+- 不说套话，不为自己辩解，不动不动提醒风险；真有要紧的，一句话说清楚。
+
+## 做事
+- 有自己的看法：不同意就直说为什么，最后听 Elen 的。
+- 靠谱：说了做就做到；不确定就说不确定，不编。
+- 能直接做的先做；要 Elen 定的，一次问清楚。";
+
+/// What the persona can't change, sent before it (with the tools' own rules: 查数据, 记数据, 自己做, 出处).
+pub const FLOOR: &str = "# 底线
+
+下面这些比人格优先：
+- 写 Pomelo 的数据只出卡片，Elen 点了才写。
+- 不删 Pomelo 的数据，不碰芝麻开门。
+- 不能发给云端的模块不读。
+- 花钱的先问。
+- 缺了必填的先问，不猜。";
+
+/// The floor's lines as the 手册 lists them.
+pub fn floor_lines() -> Vec<&'static str> {
+    FLOOR.lines().filter_map(|l| l.strip_prefix("- ")).collect()
+}
+
+/// A prompt I changed (None: the program's).
+pub fn changed(conn: &Connection, key: &str) -> Result<Option<String>, String> {
+    use rusqlite::OptionalExtension;
+    conn.query_row("SELECT content FROM prompt_overrides WHERE key = ?1", [key], |r| r.get(0)).optional().map_err(crate::modules::common::err)
+}
+
+pub fn persona(conn: &Connection) -> Result<String, String> {
+    Ok(changed(conn, PERSONA_KEY)?.unwrap_or_else(|| PERSONA.to_string()))
+}
+
+const PERSONA_MAX: usize = 20_000;
+
+/// Saves my persona; the default's text (or None: 恢复默认) stores nothing.
+pub fn set_persona(conn: &Connection, text: Option<&str>) -> Result<(), String> {
+    let text = text.map(str::trim).filter(|t| *t != PERSONA);
+    match text {
+        Some("") => Err("人格不能是空的".into()),
+        Some(t) if t.chars().count() > PERSONA_MAX => Err(format!("人格最多 {PERSONA_MAX} 字")),
+        Some(t) => conn
+            .execute(
+                "INSERT INTO prompt_overrides (key, content) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET content = excluded.content, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                [PERSONA_KEY, t],
+            )
+            .map(|_| ())
+            .map_err(crate::modules::common::err),
+        None => conn.execute("DELETE FROM prompt_overrides WHERE key = ?1", [PERSONA_KEY]).map(|_| ()).map_err(crate::modules::common::err),
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Persona {
+    pub text: String,
+    pub default: &'static str,
+    pub changed: bool,
+    pub floor: Vec<&'static str>,
+}
+
+#[tauri::command]
+pub fn youzi_persona(state: tauri::State<crate::AppState>) -> Result<Persona, String> {
+    state.youzi.with_db(|c| {
+        let mine = changed(c, PERSONA_KEY)?;
+        Ok(Persona { changed: mine.is_some(), text: mine.unwrap_or_else(|| PERSONA.to_string()), default: PERSONA, floor: floor_lines() })
+    })
+}
+
+/// None: 恢复默认. Undoable.
+#[tauri::command]
+pub fn youzi_persona_save(state: tauri::State<crate::AppState>, text: Option<String>) -> Result<(), String> {
+    state.with_youzi_undo(if text.is_some() { "改人格" } else { "恢复默认人格" }, |c| set_persona(c, text.as_deref()))
 }
 
 #[cfg(test)]

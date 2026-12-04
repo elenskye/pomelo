@@ -249,6 +249,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("canvas", "有板有眼"),
     ("bookmarks", "一网打尽"),
     ("youzi", "柚子"),
+    ("youzi/sides", "柚子 · 子对话"),
     ("youzi/schedules", "柚子 · 定时"),
     ("youzi/kb", "柚子 · 知识库"),
     ("youzi/handbook", "柚子 · 手册"),

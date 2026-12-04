@@ -9,7 +9,8 @@
 // asks the page to add its chip (the next question asks for it).
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, FileText, Square } from "@/shared/icons";
+import { ArrowUp, CornerDownRight, FileText, Square } from "@/shared/icons";
+import { Tip } from "@/shared/handParts";
 import { Dropdown, type DropdownOption } from "@/shared/Dropdown";
 import { TEMPLATES_KEY, youziApi, type Template } from "./api";
 import { nextSlot, slashAt, slashMatches, slots } from "./slots";
@@ -92,6 +93,13 @@ export const Composer = forwardRef<
     /** Resolves false when the question was not sent (the text comes back). */
     onSend: (text: string) => Promise<boolean>;
     onStop: () => void;
+    /** The main conversation (2.0 P3): while a reply is being written Enter queues the line (answered together after it)
+     *  and ⌘Enter cuts in (插话: the reply stops and it rethinks with this line). Without them, nothing goes while busy. */
+    onQueue?: (text: string) => Promise<boolean>;
+    onCut?: (text: string) => Promise<boolean>;
+    placeholder?: string;
+    /** Something sits left of the box (the big pomelo). */
+    aside?: ReactNode;
   }
 >(function Composer(props, ref) {
   const qc = useQueryClient();
@@ -131,12 +139,14 @@ export const Composer = forwardRef<
   const items = found ? [...skillRows, ...commands, ...found.pinned, ...found.others] : [];
   const menuOpen = slash != null && (slash.start === 0 || items.length > 0);
 
-  const send = async () => {
+  const send = async (cut = false) => {
     const t = text.trim();
-    if ((!t && !props.allowEmpty) || props.busy) return;
+    if (!t && !props.allowEmpty) return;
+    const go = !props.busy ? props.onSend : cut ? props.onCut : props.onQueue;
+    if (!go) return;
     const key = props.draftKey;
     change("");
-    if (!(await props.onSend(t)) && !drafts.get(key)) {
+    if (!(await go(t)) && !drafts.get(key)) {
       drafts.set(key, text);
       if (key === props.draftKey) setText(text);
     }
@@ -235,7 +245,7 @@ export const Composer = forwardRef<
     }
     if (e.key !== "Enter" || e.shiftKey) return;
     e.preventDefault();
-    void send();
+    void send(e.metaKey);
   };
 
   const marks = slots(text);
@@ -243,7 +253,9 @@ export const Composer = forwardRef<
   const menuOptions: DropdownOption<number>[] = props.templates.filter((t) => t.pinned).map((t) => ({ value: t.id, label: t.title }));
 
   return (
-    <div className="relative">
+    <div className={props.aside ? "relative flex items-end gap-1" : "relative"}>
+      {props.aside}
+      <div className={props.aside ? "relative min-w-0 flex-1" : "contents"}>
       {menuOpen && (
         <div ref={menu} role="listbox" aria-label="模板" className="absolute bottom-full left-0 z-30 mb-2 max-h-72 w-80 overflow-y-auto rounded-card border bg-popover p-1.5 text-sm shadow-lg">
           {!items.length && <p className="px-2 py-1.5 text-muted-foreground">{props.templates.length ? "没有匹配的模板" : "暂无模板"}</p>}
@@ -310,7 +322,7 @@ export const Composer = forwardRef<
             value={text}
             spellCheck={false}
             aria-label="问题"
-            placeholder="想问点什么……"
+            placeholder={props.placeholder ?? "想问点什么……"}
             onChange={(e) => {
               change(e.target.value);
               setSel([e.target.selectionStart, e.target.selectionEnd]); // the caret, also where no select event follows typing
@@ -352,7 +364,30 @@ export const Composer = forwardRef<
             />
             {props.tools}
           </div>
-          {props.busy ? (
+          {props.busy && props.onQueue ? (
+            <div className="flex shrink-0 items-center gap-0.5">
+              {props.onCut && (
+                <button type="button" aria-label="插话" disabled={!text.trim()} onClick={() => void send(true)} className={`pm-tip-host ${toolClass} disabled:opacity-30`}>
+                  <CornerDownRight size={15} />
+                  <Tip>插话 ⌘↵</Tip>
+                </button>
+              )}
+              <button type="button" aria-label="停止" onClick={props.onStop} className={`pm-tip-host ${toolClass}`}>
+                <Square size={12} fill="currentColor" />
+                <Tip>停下</Tip>
+              </button>
+              <button
+                type="button"
+                aria-label="排在后面"
+                disabled={!text.trim()}
+                onClick={() => void send()}
+                className="pm-tip-host flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-30"
+              >
+                <ArrowUp size={16} />
+                <Tip>排在后面 ↵</Tip>
+              </button>
+            </div>
+          ) : props.busy ? (
             <button type="button" aria-label="停止" title="停止" onClick={props.onStop} className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground text-background hover:opacity-80">
               <Square size={12} fill="currentColor" />
             </button>
@@ -369,6 +404,7 @@ export const Composer = forwardRef<
             </button>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

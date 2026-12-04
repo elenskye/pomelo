@@ -532,7 +532,7 @@ mod tests {
         let other = add(&c, &dir, "别的.md", b"# x");
         let list = editable_excel(&c, None, &[att(&c, a), att(&c, other)], None);
         assert_eq!(list.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["预算.xlsx"]);
-        let rid = crate::youzi::chat::begin_run(&c, None, None, "改预算", "local:x", "X").unwrap().run_id;
+        let rid = crate::youzi::chat::begin_run(&c, None, "改预算", "local:x", "X").unwrap().run_id;
         let (r, changed) = run_excel(&c, rid, &list, r#"{"view":"read","sheet":"预算 表","from":3,"to":4}"#, 4000);
         assert!(!changed && r.text.contains("3：A=房租 | B=3000 | C=2026-10-01") && r.text.contains("合并的格子：A1:B1") && r.text.contains("「引用」"), "{r:?}");
         // cells and rows into the card; what can't be done is said; the file untouched
@@ -540,7 +540,7 @@ mod tests {
         assert!(changed && e.text.contains("已放进确认卡片") && e.text.contains("表「预算 表」B3") && e.text.contains("改左上角的 A1"), "{e:?}");
         // the 合计 stops right above the added row: said, unless this edit changes it too
         assert!(e.text.contains("注意：B6（=SUM(B3:B5)）的范围停在第 5 行：写入时会扩到新加的行"), "{e:?}");
-        let rid0 = crate::youzi::chat::begin_run(&c, None, None, "加一行", "local:x", "X").unwrap().run_id;
+        let rid0 = crate::youzi::chat::begin_run(&c, None, "加一行", "local:x", "X").unwrap().run_id;
         let (e0, _) = run_excel(&c, rid0, &list, r#"{"view":"edit","changes":[{"sheet":"预算 表","cell":"b6","value":"=SUM(B3:B6)"}],"add_rows":[{"sheet":"预算 表","after":5,"rows":[["水费",60]]}]}"#, 4000);
         assert!(!e0.text.contains("注意"), "{e0:?}");
         let (e1, _) = run_excel(&c, rid0, &list, r#"{"view":"edit","sheet":"预算 表","add_rows":[{"after":4,"rows":[["水费",60]]}]}"#, 4000);
@@ -564,13 +564,13 @@ mod tests {
         let (_, text, _) = b.read_rows("预算 表", 1, 99, "", 10_000).unwrap();
         assert!(text.contains("B=3300") && text.contains("A=水费") && text.contains("A=水电"), "{text}");
         // changed since: not written
-        let rid2 = crate::youzi::chat::begin_run(&c, None, None, "再改", "local:x", "X").unwrap().run_id;
+        let rid2 = crate::youzi::chat::begin_run(&c, None, "再改", "local:x", "X").unwrap().run_id;
         run_excel(&c, rid2, &list, r#"{"view":"edit","changes":[{"sheet":"预算 表","cell":"B3","value":"1"}]}"#, 4000);
         std::fs::write(&path, &sample).unwrap();
         let pos = work::edit_of(&c, rid2).unwrap().unwrap().items[0].position;
         assert!(work::write(&c, rid2, &[pos]).unwrap_err().contains("被改过了"));
         // a new workbook: saved where the user says, never over a file
-        let rid3 = crate::youzi::chat::begin_run(&c, None, None, "做个表", "local:x", "X").unwrap().run_id;
+        let rid3 = crate::youzi::chat::begin_run(&c, None, "做个表", "local:x", "X").unwrap().run_id;
         let (n, changed) = run_excel(&c, rid3, &[], r#"{"view":"create","name":"开销","sheets":[{"name":"十月","rows":[["项目","金额"],["房租",3000]]}]}"#, 4000);
         assert!(changed && n.label == "Excel 工具箱 · 提议新建《开销.xlsx》", "{n:?}");
         let card = work::edit_of(&c, rid3).unwrap().unwrap();
@@ -605,7 +605,7 @@ mod tests {
         assert_eq!(word.iter().map(|e| (e.name.as_str(), e.from.as_str())).collect::<Vec<_>>(), [("求职信.docx", "附件")]);
         let text = editable(&c, None, &sources, None, None, false);
         assert_eq!(text.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["周报.md"]);
-        let rid = crate::youzi::chat::begin_run(&c, None, None, "改一下", "local:x", "X").unwrap().run_id;
+        let rid = crate::youzi::chat::begin_run(&c, None, "改一下", "local:x", "X").unwrap().run_id;
         // files and read (Word with its marks)
         let (a1, _) = run(&c, rid, &word, true, r#"{"view":"files"}"#, 4000);
         assert!(a1.text.contains("- 求职信.docx（附件）"), "{a1:?}");
@@ -629,7 +629,7 @@ mod tests {
         assert_eq!(written.state, "written");
         assert_eq!(crate::youzi::word::read_docx(&std::fs::read(&doc_path).unwrap()).unwrap().items[1].text, "我对贵公司的 *产品经理* 岗位很感兴趣。");
         // a new Word: a card with its name and folder, saved on confirm
-        let rid2 = crate::youzi::chat::begin_run(&c, None, None, "写成 Word", "local:x", "X").unwrap().run_id;
+        let rid2 = crate::youzi::chat::begin_run(&c, None, "写成 Word", "local:x", "X").unwrap().run_id;
         let (n, changed) = run(&c, rid2, &[], true, r##"{"view":"create","name":"调研/报告","content":"# 调研\n\n结论。"}"##, 4000);
         assert!(changed && n.label == "Word 工具箱 · 提议新建《调研 报告.docx》", "{n:?}");
         let card = work::edit_of(&c, rid2).unwrap().unwrap();
@@ -641,7 +641,7 @@ mod tests {
         let kb_path = dir.join("资料").join("笔记.md");
         std::fs::write(&kb_path, "# 笔记\n\n旧的一段。\n").unwrap();
         let kb = [Editable { name: "资料/笔记.md".into(), path: kb_path.display().to_string(), from: "知识库 · 测试".into() }];
-        let rid3 = crate::youzi::chat::begin_run(&c, None, None, "改知识库", "local:x", "X").unwrap().run_id;
+        let rid3 = crate::youzi::chat::begin_run(&c, None, "改知识库", "local:x", "X").unwrap().run_id;
         let (k, _) = run(&c, rid3, &kb, false, r#"{"view":"edit","file":"笔记.md","changes":[{"paragraph":2,"text":"新的一段。"}]}"#, 4000);
         assert_eq!(k.state, "ok", "{k:?}");
         let pos = work::edit_of(&c, rid3).unwrap().unwrap().items[0].position;

@@ -252,7 +252,7 @@ fn clip_tokens(text: &str, max: i64) -> String {
 
 /// The request for a question asked after `turns` (the path before it) in `session_id`.
 pub fn request(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &str) -> Result<Request, String> {
-    let system = super::instructions::text(&super::instructions::preview(conn, Some(session_id), None, None)?.layers);
+    let system = super::talk::system(conn, session_id)?;
     let ids: Vec<i64> = turns.iter().map(|t| t.id).collect();
     let summary = applicable(conn, session_id, &ids)?;
     let start = summary.as_ref().and_then(|s| ids.iter().position(|id| *id == s.through)).map_or(0, |i| i + 1);
@@ -690,7 +690,7 @@ mod tests {
         let mut out = vec![];
         let mut s = None;
         for i in 1..=n {
-            let b = begin_run(c, s, None, &format!("问{i}"), "local:x", "X").unwrap();
+            let b = begin_run(c, s, &format!("问{i}"), "local:x", "X").unwrap();
             reply(c, &b, &format!("答{i}"));
             s = Some(b.session_id);
             out.push(b);
@@ -717,7 +717,7 @@ mod tests {
         assert!(p.source.contains("答2") && !p.source.contains("问3"));
 
         summarize_now(&c, s, "前两轮聊了问1和问2");
-        let next = begin_run(&c, Some(s), None, "问5", "local:x", "X").unwrap();
+        let next = begin_run(&c, Some(s), "问5", "local:x", "X").unwrap();
         let req = &next.request;
         assert_eq!(req.summary.as_deref(), Some("以下是较早对话的摘要，仅供延续对话参考：\n\n前两轮聊了问1和问2"));
         assert_eq!(req.history.first().map(|m| m.content.as_str()), Some("问3"));
@@ -753,7 +753,7 @@ mod tests {
         let (state, kind): (String, String) = c.query_row("SELECT state, kind FROM runs WHERE id = ?1", [run], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((state.as_str(), kind.as_str()), ("cancelled", "summary"));
         // nothing finished yet: nothing to summarise
-        let b = begin_run(&c, None, None, "q", "local:x", "X").unwrap();
+        let b = begin_run(&c, None, "q", "local:x", "X").unwrap();
         assert!(plan(&c, b.session_id).unwrap_err().contains("还没有可以总结"));
     }
 

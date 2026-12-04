@@ -21,7 +21,7 @@
 
 use crate::modules::common::{err, Tx};
 use crate::modules::{attachments, notes, todo};
-use crate::youzi::library;
+use crate::youzi::talk;
 use crate::{settings, AppState};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -381,25 +381,25 @@ pub struct Chat {
     pub id: i64,
 }
 
-/// The window's conversation, if there is one (it thinks as 柚子现在选的 模型预设 says).
+/// The window's temp conversation (talk.rs; made when missing; it thinks as 柚子现在选的 模型预设 says).
 #[tauri::command]
 pub fn capture_chat(state: State<AppState>) -> Result<Option<Chat>, String> {
-    state.youzi.with_db(|c| Ok(library::capture_chat(c)?.map(|id| Chat { id })))
+    state.youzi.with_db(|c| Ok(Some(Chat { id: talk::open_temp(c, "capture")? })))
 }
 
 /// 新对话: the conversation goes.
 #[tauri::command]
 pub fn capture_chat_clear(state: State<AppState>) -> Result<(), String> {
-    if state.youzi.with_db(|c| library::capture_chat(c))?.is_some_and(|id| state.youzi.runs.busy_in(id)) {
+    if state.youzi.with_db(|c| talk::temp(c, "capture"))?.is_some_and(|id| state.youzi.runs.busy_in(id)) {
         return Err("柚子还在写，等它写完再开新对话。".into());
     }
-    state.youzi.with_db(|c| library::drop_capture_chat(c))
+    state.youzi.with_db(|c| talk::drop_temp(c, "capture"))
 }
 
-/// 「在 Pomelo 里继续对话」: an ordinary conversation now, opened on the 柚子 page; this window hides.
+/// 存成子对话: a 子对话 now, opened on the 柚子 page; this window hides.
 #[tauri::command]
 pub fn capture_chat_keep(app: AppHandle, state: State<AppState>) -> Result<(), String> {
-    let id = state.youzi.with_db(|c| library::keep_capture_chat(c))?.ok_or("这个对话已经没有了")?;
+    let id = state.youzi.with_db(|c| talk::keep_temp(c, "capture"))?.ok_or("还没聊过")?;
     hide(&app, false)?;
     crate::tray::show_main(&app);
     app.emit_to("main", "capture-chat", id).map_err(err)

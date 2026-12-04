@@ -161,20 +161,25 @@ pub fn letter_of(conn: &Connection, year: &str, whole: bool, with_private: bool)
     .map_err(err)
 }
 
-/// Conversations with 柚子 started in [from, to] (local days): not 私密, not written by a 定时任务.
+/// What counts as a talk with 柚子 (2.0 P3): each 子对话 not private (by the day it was made), and each day of the main
+/// conversation I wrote on (its first question). Columns: day (MM-DD), when, title, first question.
+const TALKS: &str = "SELECT strftime('%m-%d', s.created_at, 'localtime'), s.created_at, s.title, (SELECT m.content FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1)
+     FROM sessions s WHERE s.kind = 'side' AND NOT s.private AND date(s.created_at, 'localtime') BETWEEN ?1 AND ?2
+     UNION ALL
+     SELECT strftime('%m-%d', m.created_at, 'localtime'), m.created_at, '主对话', m.content FROM (
+       SELECT min(m.id) AS id FROM messages m JOIN sessions s ON s.id = m.session_id
+       WHERE s.kind = 'main' AND m.role = 'user' AND date(m.created_at, 'localtime') BETWEEN ?1 AND ?2 GROUP BY date(m.created_at, 'localtime')
+     ) f JOIN messages m ON m.id = f.id";
+
 pub fn talk_count(conn: &Connection, from: &str, to: &str) -> Result<i64, String> {
-    conn.query_row("SELECT count(*) FROM sessions WHERE NOT private AND NOT scheduled AND date(created_at, 'localtime') BETWEEN ?1 AND ?2", [from, to], |r| r.get(0)).map_err(err)
+    conn.query_row(&format!("SELECT count(*) FROM ({TALKS})"), [from, to], |r| r.get(0)).map_err(err)
 }
 
 /// 【和柚子的对话】 of a month: each one's day, title and first question (clipped). Empty: none.
 pub fn talks(conn: &Connection, month: &str) -> Result<String, String> {
-    let mut st = conn
-        .prepare(
-            "SELECT strftime('%m-%d', s.created_at, 'localtime'), s.title, (SELECT m.content FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1)
-             FROM sessions s WHERE NOT s.private AND NOT s.scheduled AND strftime('%Y-%m', s.created_at, 'localtime') = ?1 ORDER BY s.created_at, s.id",
-        )
-        .map_err(err)?;
-    let all: Vec<(String, String, Option<String>)> = st.query_map([month], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    let (from, to) = (format!("{month}-01"), format!("{month}-31"));
+    let mut st = conn.prepare(&format!("SELECT * FROM ({TALKS}) ORDER BY 2")).map_err(err)?;
+    let all: Vec<(String, String, Option<String>)> = st.query_map([&from, &to], |r| Ok((r.get(0)?, r.get(2)?, r.get(3)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
     if all.is_empty() {
         return Ok(String::new());
     }
@@ -777,7 +782,7 @@ pub(crate) mod tests {
         assert!(s.request.1.contains("【去年的年度总结】（只用来和去年比，不要照抄）\n**这一年的关键词**：十月写的"));
         // a 私密 one isn't read for the comparison
         let whole = letter(&s.youzi, "2025", "2025-12-31T13:00:00.000Z", "**这一年的关键词**：全年");
-        crate::youzi::library::set_private(&s.youzi, &[whole], true).unwrap();
+        crate::youzi::library::set_private(&s.youzi, whole, true).unwrap();
         assert_eq!(letter_of(&s.youzi, "2025", false, false).unwrap().map(|l| l.session_id), Some(Some(mid)));
     }
 
@@ -815,15 +820,16 @@ pub(crate) mod tests {
         let p = crate::youzi::store::tests::memory_db();
         p.execute_batch(
             "INSERT INTO sessions (title, created_at) VALUES ('租房', '2026-03-02T02:00:00.000Z'), ('秘密', '2026-03-03T02:00:00.000Z'), ('三月第一句很长的问题', '2026-03-04T02:00:00.000Z');
-             INSERT INTO sessions (title, created_at, scheduled) VALUES ('每周回顾 · 3/9', '2026-03-09T01:00:00.000Z', 1);
+             INSERT INTO sessions (title, created_at, scheduled, kind) VALUES ('每周回顾 · 3/9', '2026-03-09T01:00:00.000Z', 1, 'work');
              UPDATE sessions SET private = 1 WHERE title = '秘密';
-             INSERT INTO messages (session_id, role, content, state) VALUES (1, 'user', '上海哪里租房便宜？', 'complete'), (2, 'user', '不能说的事', 'complete'), (3, 'user', '三月第一句很长的问题，后面还有', 'complete');",
+             INSERT INTO messages (session_id, role, content, state) VALUES (2, 'user', '上海哪里租房便宜？', 'complete'), (3, 'user', '不能说的事', 'complete'), (4, 'user', '三月第一句很长的问题，后面还有', 'complete');
+             INSERT INTO messages (session_id, role, content, state, created_at) VALUES (1, 'user', '今天吃什么', 'complete', '2026-03-05T02:00:00.000Z'), (1, 'user', '还有呢', 'complete', '2026-03-05T03:00:00.000Z');",
         )
         .unwrap();
         let t = talks(&p, "2026-03").unwrap();
-        assert_eq!(t, "【和柚子的对话 2 个】\n- 03-02 租房：上海哪里租房便宜？\n- 03-04 三月第一句很长的问题");
+        assert_eq!(t, "【和柚子的对话 3 个】\n- 03-02 租房：上海哪里租房便宜？\n- 03-04 三月第一句很长的问题\n- 03-05 主对话：今天吃什么"); // the main conversation: once a day
         assert!(talks(&p, "2026-04").unwrap().is_empty());
-        assert_eq!(talk_count(&p, "2026-01-01", "2026-12-31").unwrap(), 2);
+        assert_eq!(talk_count(&p, "2026-01-01", "2026-12-31").unwrap(), 3);
         assert_eq!(month_spans(&["2026-02".into(), "2026-03".into(), "2026-04".into(), "2026-07".into(), "2026-09".into(), "2026-10".into()]), "2～4 月、7 月、9～10 月");
     }
 }

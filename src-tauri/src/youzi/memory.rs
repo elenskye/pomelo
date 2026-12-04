@@ -194,13 +194,6 @@ pub fn delete(conn: &Connection, id: i64) -> Result<(), String> {
     }
 }
 
-/// Deleting a project keeps its memories: global and turned off (call inside its transaction).
-pub fn orphan(conn: &Connection, project: i64) -> Result<(), String> {
-    conn.execute("DELETE FROM memory_projects WHERE memory_id IN (SELECT id FROM memories WHERE project_id = ?1)", [project]).map_err(err)?;
-    conn.execute(&format!("UPDATE memories SET project_id = NULL, enabled = 0, updated_at = {NOW} WHERE project_id = ?1"), [project]).map_err(err)?;
-    Ok(())
-}
-
 pub fn enabled_everywhere(conn: &Connection) -> Result<bool, String> {
     Ok(store::pref_get::<bool>(conn, ENABLED_KEY)?.unwrap_or(true))
 }
@@ -453,7 +446,6 @@ pub async fn youzi_choose_memories(app: AppHandle, session_id: Option<i64>, proj
 mod tests {
     use super::*;
     use crate::youzi::chat::begin_run;
-    use crate::youzi::library;
     use crate::youzi::store::tests::memory_db;
 
     fn input(content: &str, project: Option<i64>) -> MemoryInput {
@@ -463,8 +455,9 @@ mod tests {
     #[test]
     fn scopes_sharing_switches_and_plans() {
         let c = memory_db();
-        let a = library::create_project(&c, "论文", "").unwrap();
-        let b = library::create_project(&c, "求职", "").unwrap();
+        let project = |n: &str| { c.execute("INSERT INTO projects (name) VALUES (?1)", [n]).unwrap(); c.last_insert_rowid() }; // 1.3 projects
+        let a = project("论文");
+        let b = project("求职");
         let g = create(&c, &input(" 我住在新加坡 ", None), "manual", None).unwrap();
         let pa = create(&c, &MemoryInput { shared_project_ids: vec![b, a, b], ..input("论文用 APA 格式", Some(a)) }, "manual", None).unwrap();
         let local = create(&c, &MemoryInput { local_only: true, ..input("工资 1 万", None) }, "command", Some(9)).unwrap();
@@ -486,7 +479,7 @@ mod tests {
         // switches
         assert_eq!(plan(&c, None, None, false, false, true).unwrap().off, Some("nextMessage"));
         assert_eq!(plan(&c, None, None, false, true, false).unwrap().off, Some("conversation"));
-        let s = begin_run(&c, None, None, "q", "local:x", "X").unwrap().session_id;
+        let s = begin_run(&c, None, "q", "local:x", "X").unwrap().session_id;
         set_conversation_off(&c, s, true).unwrap();
         assert_eq!(plan(&c, Some(s), None, false, false, false).unwrap().off, Some("conversation"));
         store::pref_set(&c, ENABLED_KEY, &false).unwrap();
@@ -495,15 +488,12 @@ mod tests {
         set_flag(&c, local, "enabled", false).unwrap();
         assert_eq!(plan(&c, None, None, false, false, false).unwrap().count, 1);
 
-        // a changed text is noted again; deleting the project keeps its memory, global and off
+        // a changed text is noted again
         c.execute("UPDATE memories SET noted_on = '2020-01-01' WHERE id = ?1", [pa]).unwrap();
         update(&c, pa, &MemoryInput { shared_project_ids: vec![b], ..input("论文用 APA 格式", Some(a)) }).unwrap();
         assert_eq!(list(&c).unwrap().iter().find(|m| m.id == pa).unwrap().noted_on, "2020-01-01");
         update(&c, pa, &input("论文用 MLA 格式", Some(a))).unwrap();
         assert_ne!(list(&c).unwrap().iter().find(|m| m.id == pa).unwrap().noted_on, "2020-01-01");
-        library::delete_project(&c, a).unwrap();
-        let m = list(&c).unwrap().into_iter().find(|m| m.id == pa).unwrap();
-        assert_eq!((m.project_id, m.enabled, m.shared_project_ids.len()), (None, false, 0));
     }
 
     #[test]
@@ -520,7 +510,7 @@ mod tests {
     #[test]
     fn chosen_memories_are_kept_with_the_run() {
         let c = memory_db();
-        let b = begin_run(&c, None, None, "q", "local:x", "X").unwrap();
+        let b = begin_run(&c, None, "q", "local:x", "X").unwrap();
         let used = vec![UsedMemory { memory_id: Some(5), content: "住在新加坡".into(), noted_on: "2026-10-01".into() }];
         record_used(&c, b.run_id, &used).unwrap();
         assert_eq!(used_of(&c, b.run_id).unwrap(), used);

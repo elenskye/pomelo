@@ -3,23 +3,26 @@
 //   shows at once). Each conversation has its own (several write side by side; a reply waiting for the
 //   local model shows 排队中); at most ~25 repaints a second; when the stream is lost (reload) the
 //   reading progress and the queue come from the status and the saved checkpoints are polled.
-// - usePrepare: memories and project / 知识库 passages chosen before a question is saved (through 8081 when
-//   there are any); if 8081 can't be used a card asks: send without, retry or cancel (PrepNotices).
+// - usePrepare: memories and 知识库 passages chosen before a question is saved (through 8081 when there are any); if
+//   8081 can't be used a card asks: send without, retry or cancel (PrepNotices).
+// 2.0 P3: every conversation exists before its first question (the main one, a 子对话, a temp one), so a reply always
+// knows its session; lines queued in the main conversation go as one question (several bubbles), and 插话 starts its
+// reply while the cut one is still ending.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button } from "@/shared/ui";
 import type { JanitorCard } from "./assistants/janitorApi";
-import { LIBRARY_KEY, STATUS_KEY, youziApi, type ActiveRun, type Ask, type KbDraft, type ChatMessage, type MessageFile, type Note, type Passage, type YouziStatus, type Query, type ReadingProgress, type Sent, type Source, type StreamEvent, type Card, type FileEdit, type UsedMemory } from "./api";
+import { MAIN_KEY, SIDES_KEY, STATUS_KEY, youziApi, type ActiveRun, type Ask, type KbDraft, type ChatMessage, type MessageFile, type Note, type Passage, type YouziStatus, type Query, type ReadingProgress, type Sent, type Source, type StreamEvent, type Card, type FileEdit, type UsedMemory } from "./api";
 
 export const messagesKey = (id: number | null) => ["youzi", "messages", id];
 
 type Live = {
   /** send: a new question (shown at once); version: an edit / regenerate (shown once the path has it). */
   kind: "send" | "version";
-  prompt: string;
-  /** null: a new conversation, until the question is saved. */
-  sessionId: number | null;
+  /** A new question's lines (several: queued ones sent together). */
+  prompts: string[];
+  sessionId: number;
   messageId: number | null;
   runId: number | null;
   content: string;
@@ -51,7 +54,8 @@ type Live = {
 /** What the status says is being written in `session` (a reply or a summary). */
 export const activeIn = (status: YouziStatus | undefined, session: number | null): ActiveRun | null => (session == null ? null : (status?.active.find((a) => a.session === session) ?? null));
 
-export function useLiveReply(opts: { current: number | null; status: YouziStatus | undefined; onSent: (sessionId: number) => void; onStart?: () => void }) {
+/** `onDone`: a reply in a session ended (its state) — the main conversation sends what was queued meanwhile. */
+export function useLiveReply(opts: { current: number | null; status: YouziStatus | undefined; onStart?: () => void; onDone?: (sessionId: number, state: string) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [lives, setLives] = useState<Live[]>([]);
@@ -77,14 +81,15 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
     const now = status?.active ?? [];
     const ended = lastActive.current.filter((a) => !now.some((x) => x.run === a.run));
     ended.forEach((a) => void qc.invalidateQueries({ queryKey: messagesKey(a.session) }));
-    if (ended.length) void qc.invalidateQueries({ queryKey: LIBRARY_KEY });
+    if (ended.length) void qc.invalidateQueries({ queryKey: MAIN_KEY });
     lastActive.current = now;
   }, [activeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const finishLive = useCallback(
     async (l: Live) => {
-      if (l.sessionId != null) await qc.invalidateQueries({ queryKey: messagesKey(l.sessionId) });
-      void qc.invalidateQueries({ queryKey: LIBRARY_KEY });
+      await qc.invalidateQueries({ queryKey: messagesKey(l.sessionId) });
+      void qc.invalidateQueries({ queryKey: SIDES_KEY });
+      void qc.invalidateQueries({ queryKey: MAIN_KEY });
       void qc.invalidateQueries({ queryKey: STATUS_KEY });
       if (livesRef.current.includes(l)) {
         livesRef.current = livesRef.current.filter((x) => x !== l);
@@ -122,7 +127,7 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
       l.card = e.card;
     } else if (e.kind === "earlierCard") {
       // the message that has it, in the saved path (reloaded once the reply ends anyway)
-      if (l.sessionId != null) qc.setQueryData<ChatMessage[]>(messagesKey(l.sessionId), (list) => list?.map((m) => (m.card?.runId === e.card.runId ? { ...m, card: e.card } : m)));
+      qc.setQueriesData<ChatMessage[]>({ queryKey: messagesKey(l.sessionId) }, (list) => list?.map((m) => (m.card?.runId === e.card.runId ? { ...m, card: e.card } : m)));
     } else if (e.kind === "edit") {
       l.edit = e.edit;
     } else if (e.kind === "ask") {
@@ -133,30 +138,37 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
       l.done = true;
       l.queued = false;
       l.reasoningMs = e.reasoningMs ?? l.reasoningMs;
+      opts.onDone?.(l.sessionId, e.state);
       if (l.messageId != null) void finishLive(l); // else: run() finishes once it knows the ids
     }
     paint();
   };
 
-  /** The reply being written in the open conversation (or the new question of a draft). */
-  const live = lives.find((l) => l.sessionId === current) ?? null;
+  /** The reply being written in the open conversation (the newest: a cut one may still be ending). */
+  const live = [...lives].reverse().find((l) => l.sessionId === current && (!l.done || l.messageId == null)) ?? lives.find((l) => l.sessionId === current) ?? null;
   /** The open conversation is writing (here, or per the status). */
-  const busyHere = live != null || activeIn(status, current) != null;
+  const busyHere = lives.some((l) => l.sessionId === current && !l.done) || activeIn(status, current) != null;
 
-  /** Starts a reply (send / edit / regenerate) and lays it over the path as it streams. */
-  const run = async (kind: Live["kind"], prompt: string, call: (on: (e: StreamEvent) => void) => Promise<Sent>, files: MessageFile[] = [], page: Query | null = null): Promise<Sent | null> => {
-    if (livesRef.current.some((l) => l.sessionId === current) || activeIn(status, current)) return null;
-    const l: Live = { kind, prompt, sessionId: current, messageId: null, runId: null, asks: [], janitor: null, content: "", reasoning: "", reasoningStart: null, reasoningMs: null, done: false, queued: false, files, page, reading: null, notes: [], queries: [], sources: [], card: null, edit: null };
+  /** Starts a reply (send / edit / regenerate) and lays it over the path as it streams. `cut`: 插话 — the reply being
+   *  written here is ending, this one starts anyway. The call may send nothing (null: the queue was empty). */
+  const run = async (kind: Live["kind"], prompts: string[], call: (on: (e: StreamEvent) => void) => Promise<Sent | null>, files: MessageFile[] = [], page: Query | null = null, cut = false): Promise<Sent | null> => {
+    if (current == null) return null;
+    if (!cut && (livesRef.current.some((l) => l.sessionId === current && !l.done) || activeIn(status, current))) return null;
+    const l: Live = { kind, prompts, sessionId: current, messageId: null, runId: null, asks: [], janitor: null, content: "", reasoning: "", reasoningStart: null, reasoningMs: null, done: false, queued: false, files, page, reading: null, notes: [], queries: [], sources: [], card: null, edit: null };
     livesRef.current = [...livesRef.current, l];
     repaint();
     opts.onStart?.();
     try {
       const sent = await call(handler(l));
-      Object.assign(l, { sessionId: sent.sessionId, messageId: sent.messageId, runId: sent.runId });
+      if (!sent) {
+        livesRef.current = livesRef.current.filter((x) => x !== l);
+        repaint();
+        return null;
+      }
+      Object.assign(l, { messageId: sent.messageId, runId: sent.runId });
       repaint(); // the ids now, before the saved path (which has these messages) comes back
-      opts.onSent(sent.sessionId);
       await qc.invalidateQueries({ queryKey: messagesKey(sent.sessionId) });
-      void qc.invalidateQueries({ queryKey: LIBRARY_KEY });
+      void qc.invalidateQueries({ queryKey: SIDES_KEY });
       void qc.invalidateQueries({ queryKey: STATUS_KEY });
       if (l.done) void finishLive(l);
       else paint();
@@ -194,8 +206,8 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
         const base = { createdAt: "", model: null, error: null, reasoning: "", reasoningMs: null, versionIndex: 1, versionCount: 1, notes: [], memories: [], queries: [], sources: [], card: null, page: null };
         shown = [
           ...saved,
-          { ...base, id: -1, role: "user", content: live.prompt, state: "complete", files: live.files, page: live.page },
-          overlay({ ...base, id: -2, role: "assistant", content: "", state: "streaming", files: [] }),
+          ...live.prompts.map((p, i): ChatMessage => ({ ...base, id: -1 - i, role: "user", content: p, state: "complete", files: i === live.prompts.length - 1 ? live.files : [], page: live.page })),
+          overlay({ ...base, id: -100, role: "assistant", content: "", state: "streaming", files: [] }),
         ];
       }
     }
@@ -206,10 +218,10 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
   };
 
   /** Conversations writing now (this page's and the status's): the dots in the list. */
-  const writing = [...new Set([...lives.flatMap((l) => (l.sessionId != null && !l.done ? [l.sessionId] : [])), ...(status?.active ?? []).map((a) => a.session)])];
+  const writing = [...new Set([...lives.flatMap((l) => (!l.done ? [l.sessionId] : [])), ...(status?.active ?? []).map((a) => a.session)])];
 
   /** ASK answered after its reply ended: the answer goes on as a new message. */
-  const followUp = (text: string) => void run("send", text, (on) => youziApi.send(current, null, null, false, null, null, text, { attachments: [], files: [], passages: [], memories: [] }, null, [], null, on));
+  const followUp = (text: string) => current != null && void run("send", [text], (on) => youziApi.send(current, text, { attachments: [], passages: [], memories: [] }, null, [], on));
   return { live, busyHere, run, shownWith, writing, followUp };
 }
 
@@ -217,13 +229,12 @@ type PrepFail = { title: string; withoutLabel: string; message: string; without:
 /** `retrieval`: what it searched (项目资料 / 知识库 / both), if anything. */
 type Prepared = { passages: Passage[]; memories: UsedMemory[] } | { error: string; memory: boolean; retrieval: string | null };
 
-/** `draftProject` / `draftOff`: a new conversation's project and 「本会话关闭记忆」; `knowledge`: a draft's own 知识库
- *  switch and libraries, `knowledgeOn`: the conversation's switch. */
-export function usePrepare(opts: { current: number | null; draftProject: number | null; draftOff: boolean; projectId: number | null; knowledge: KbDraft | null; knowledgeOn: boolean }) {
+/** `memory`: the conversation may use memories (not a 子对话); `knowledge`: its 知识库 libraries, `knowledgeOn`: its switch. */
+export function usePrepare(opts: { current: number | null; memory: boolean; knowledge: KbDraft | null; knowledgeOn: boolean }) {
   const [preparing, setPreparing] = useState<string | null>(null);
   const [prepFail, setPrepFail] = useState<PrepFail | null>(null);
   const skipNext = useRef(false);
-  const { current, draftProject, draftOff, projectId, knowledge, knowledgeOn } = opts;
+  const { current, knowledge, knowledgeOn } = opts;
 
   /** Memories and passages for a question (through 8081 when there are any); an error = 8081 couldn't be used. */
   const prepareFor = async (question: string, exclude: number[], nextOff: boolean): Promise<Prepared> => {
@@ -231,23 +242,20 @@ export function usePrepare(opts: { current: number | null; draftProject: number 
       skipNext.current = false;
       return { passages: [], memories: [] };
     }
-    const proj = current == null ? draftProject : null;
     let memory = false;
     let retrieval: string | null = null;
     try {
       const [mp, rp] = await Promise.all([
-        youziApi.memoryPlan(current, proj, draftOff, nextOff),
-        projectId != null || knowledgeOn ? youziApi.retrievalPlan(current, proj, exclude, knowledge) : Promise.resolve(null),
+        opts.memory ? youziApi.memoryPlan(current, null, false, nextOff) : Promise.resolve(null),
+        knowledgeOn ? youziApi.retrievalPlan(current, null, exclude, knowledge) : Promise.resolve(null),
       ]);
-      memory = mp.off == null && mp.count > 0;
-      const files = !!rp?.readyNames.length;
+      memory = !!mp && mp.off == null && mp.count > 0;
       const kb = rp?.knowledge ?? null;
-      const searchKb = !!kb && kb.ready + kb.pending > 0;
-      retrieval = files && searchKb ? "资料和知识库" : searchKb ? "知识库" : files ? "资料" : null;
+      retrieval = kb && kb.ready + kb.pending > 0 ? "知识库" : null;
       if (!memory && !retrieval) return { passages: [], memories: [] };
       setPreparing(memory && retrieval ? `正在挑记忆、检索${retrieval}…` : retrieval ? `正在检索${retrieval}…` : "正在挑记忆…");
-      const memories = memory ? await youziApi.chooseMemories(current, proj, draftOff, nextOff, question) : [];
-      const passages = retrieval ? await youziApi.retrieve(current, proj, question, exclude, knowledge) : [];
+      const memories = memory ? await youziApi.chooseMemories(current, null, false, nextOff, question) : [];
+      const passages = retrieval ? await youziApi.retrieve(current, null, question, exclude, knowledge) : [];
       return { passages, memories };
     } catch (e) {
       return { error: errorText(e), memory, retrieval };

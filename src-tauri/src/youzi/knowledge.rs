@@ -324,16 +324,6 @@ pub struct Draft {
     pub libraries: Vec<i64>,
 }
 
-/// Saves a draft's choice with its new conversation.
-pub fn save_draft(conn: &Connection, session: i64, d: &Draft) -> Result<(), String> {
-    if d.on {
-        set_knowledge(conn, session, true)?;
-    }
-    let known: HashSet<i64> = libraries(conn)?.into_iter().map(|l| l.id).collect();
-    let ids: Vec<i64> = d.libraries.iter().copied().filter(|l| known.contains(l)).collect();
-    set_chosen(conn, Owner::Session(session), &ids)
-}
-
 // ---------- what a question searches ----------
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1632,6 +1622,21 @@ pub fn youzi_kb_open(app: AppHandle, source_id: i64, path: String) -> Result<(),
     app.opener().open_path(target.display().to_string(), None::<&str>).map_err(|e| format!("打不开：{e}"))
 }
 
+/// A conversation's 知识库 switch and its own libraries (2.0 P3: the page reads them here, the list rows are gone).
+#[derive(Serialize)]
+pub struct ConversationKb {
+    pub on: bool,
+    pub libraries: Vec<i64>,
+}
+
+#[tauri::command]
+pub fn youzi_conversation_kb(state: State<AppState>, session_id: i64) -> Result<ConversationKb, String> {
+    state.youzi.with_db(|c| {
+        let on: bool = c.query_row("SELECT knowledge FROM sessions WHERE id = ?1", [session_id], |r| r.get(0)).map_err(err)?;
+        Ok(ConversationKb { on, libraries: chosen(c, Owner::Session(session_id))? })
+    })
+}
+
 #[tauri::command]
 pub fn youzi_conversation_knowledge(state: State<AppState>, session_id: i64, on: bool) -> Result<(), String> {
     state.with_youzi_undo(if on { "本会话查知识库" } else { "本会话不查知识库" }, |c| set_knowledge(c, session_id, on))
@@ -1652,7 +1657,7 @@ pub mod tests {
     use crate::youzi::files::tests::add;
     use crate::youzi::runtime::LlmPaths;
     use crate::youzi::store::tests::memory_db;
-    use crate::youzi::{library, Mode};
+    use crate::youzi::Mode;
 
     fn mock_rt() -> (Runtime, ServiceModel) {
         let rt = Runtime::new(Mode::Mock, LlmPaths::new(Path::new("/nonexistent-home")));
@@ -1748,8 +1753,9 @@ pub mod tests {
         assert!(!files::library(&c).unwrap().iter().any(|x| x.id == page));
 
         // what a question searches: own > project > all; cloud leaves out what isn't allowed
-        let p = library::create_project(&c, "P", "").unwrap();
-        let sess = crate::youzi::chat::begin_run(&c, None, Some(p), "问题", "local:x", "X").unwrap().session_id;
+        c.execute("INSERT INTO projects (name) VALUES ('P')", []).unwrap(); let p = c.last_insert_rowid(); // a 1.3 project
+        let sess = crate::youzi::chat::begin_run(&c, None, "问题", "local:x", "X").unwrap().session_id;
+        c.execute("UPDATE sessions SET project_id = ?1 WHERE id = ?2", [p, sess]).unwrap();
         assert_eq!(scope(&c, Some(sess), None, None, false).unwrap(), None); // switch off
         set_knowledge(&c, sess, true).unwrap();
         let all = scope(&c, Some(sess), None, None, false).unwrap().unwrap();

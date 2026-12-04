@@ -48,6 +48,11 @@
 //!   answer on the card; the answer goes on as a tool result. The conversation stays busy meanwhile.
 //! - Tools (2.0 P1, tools/): what a reply is offered comes from `tools::offer` only (by its scene: a conversation, a
 //!   定时任务, the 复盘 record, DevJanitor's Agent); a call runs by its entry's `Handler`.
+//! - 2.0 P3 (talk.rs): sessions have a kind. The main conversation (one, no title, never deleted) has no versions: only
+//!   its last question can be regenerated or edited and resent, and the old one goes (`begin_version`). Its replies end
+//!   with a mood line Rust takes off (talk.rs `split_mood`). A batch (the queue, talk.rs) is several questions saved in
+//!   a row and answered by one reply. What a session is told comes from its kind (`context::request`): the persona for
+//!   the main conversation, temp sessions and schedules' runs; a 子对话's own prompt (no tools, no memories).
 //! - Sending / generating / switching are not undoable. No branch changes in a conversation while
 //!   its reply or summary is written (they share its slot).
 
@@ -66,7 +71,6 @@ use super::files::{self, MessageFile};
 use super::index::Passage;
 use super::memory::{self, UsedMemory};
 use super::reading::{self, Reader};
-use super::instructions::{self, SessionSetting};
 use super::provider::{self, Event, Image, Msg, Options, Target, ToolCall};
 use super::store::NOW;
 use super::Route;
@@ -138,6 +142,11 @@ pub struct Message {
     pub asks: Vec<ask::Ask>,
     /// Replies in DevJanitor's conversation: its cards (移到废纸篓、跑命令、加进一键清理).
     pub janitor: Vec<janitor::Card>,
+    /// Joined from elsewhere: 「定时 · 名称」 (talk.rs), unseen until the main conversation is looked at.
+    pub tag: Option<String>,
+    pub unseen: bool,
+    /// The main conversation's replies: the mood their last line gave (talk.rs).
+    pub mood: Option<String>,
     #[serde(skip)]
     active_child: Option<i64>,
     #[serde(skip)]
@@ -154,7 +163,7 @@ pub struct Note {
 }
 
 const MESSAGE_COLS: &str = "m.id, m.role, m.content, m.reasoning, m.reasoning_ms, m.state, m.created_at, \
-     CASE WHEN m.role = 'assistant' THEN r.model_name END, CASE WHEN m.role = 'assistant' THEN r.error END, m.active_child_id, m.parent_id, m.run_id";
+     CASE WHEN m.role = 'assistant' THEN r.model_name END, CASE WHEN m.role = 'assistant' THEN r.error END, m.active_child_id, m.parent_id, m.run_id, m.tag, m.unseen, m.mood";
 
 fn message_row(r: &rusqlite::Row) -> rusqlite::Result<Message> {
     Ok(Message {
@@ -170,6 +179,9 @@ fn message_row(r: &rusqlite::Row) -> rusqlite::Result<Message> {
         active_child: r.get(9)?,
         parent: r.get(10)?,
         run_id: r.get(11)?,
+        tag: r.get(12)?,
+        unseen: r.get(13)?,
+        mood: r.get(14)?,
         version_index: 1,
         version_count: 1,
         files: vec![],
@@ -190,6 +202,25 @@ fn message_row(r: &rusqlite::Row) -> rusqlite::Result<Message> {
 
 /// The displayed path of a session, oldest first.
 pub fn path(conn: &Connection, session_id: i64) -> Result<Vec<Message>, String> {
+    let mut out = bare_path(conn, session_id)?;
+    fill(conn, session_id, &mut out)?;
+    Ok(out)
+}
+
+/// The last `limit` messages of the path before `before` (None: its end), and whether there are earlier ones (the main
+/// conversation loads by pages, talk.rs).
+pub fn page(conn: &Connection, session_id: i64, before: Option<i64>, limit: usize) -> Result<(Vec<Message>, bool), String> {
+    let mut all = bare_path(conn, session_id)?;
+    let end = before.and_then(|b| all.iter().position(|m| m.id == b)).unwrap_or(all.len());
+    all.truncate(end);
+    let start = end.saturating_sub(limit);
+    let mut out = all.split_off(start);
+    fill(conn, session_id, &mut out)?;
+    Ok((out, start > 0))
+}
+
+/// The path's messages without what goes with them.
+pub(crate) fn bare_path(conn: &Connection, session_id: i64) -> Result<Vec<Message>, String> {
     let root: Option<Option<i64>> = conn.query_row("SELECT active_root_id FROM sessions WHERE id = ?1", [session_id], |r| r.get(0)).optional().map_err(err)?;
     let Some(root) = root else { return Err("找不到这个对话，可能已经被删除了".into()) };
     let one = |id: i64| -> Result<Option<Message>, String> {
@@ -225,6 +256,11 @@ pub fn path(conn: &Connection, session_id: i64) -> Result<Vec<Message>, String> 
         };
         out.push(m);
     }
+    Ok(out)
+}
+
+/// What goes with each message: versions, files, lookups, cards…
+fn fill(conn: &Connection, session_id: i64, out: &mut [Message]) -> Result<(), String> {
     for m in out.iter_mut() {
         let list = siblings(conn, session_id, m.parent, &m.role)?;
         m.version_count = list.len().max(1) as i64;
@@ -248,7 +284,7 @@ pub fn path(conn: &Connection, session_id: i64) -> Result<Vec<Message>, String> 
             m.janitor = janitor::cards_of(conn, run)?;
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 // ---------- writes ----------
@@ -263,12 +299,10 @@ pub struct Begun {
     pub request: Request,
 }
 
-/// What a question brings besides its text: attachments (stored copies), project files (ids; their
-/// current versions are recorded) and passages retrieved for it.
+/// What a question brings besides its text: attachments (stored copies) and passages retrieved for it.
 #[derive(Debug, Clone, Default)]
 pub struct Extras {
     pub attachments: Vec<i64>,
-    pub files: Vec<i64>,
     pub passages: Vec<Passage>,
     /// Memories chosen for it (memory.rs).
     pub memories: Vec<UsedMemory>,
@@ -284,75 +318,59 @@ fn skills_of(conn: &Connection, run: i64) -> Result<Vec<String>, String> {
     Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
 }
 
-/// Where a new session goes and the draft's own instructions.
-#[derive(Debug, Clone, Default)]
-pub struct NewSession {
-    pub project: Option<i64>,
-    pub setting: SessionSetting,
-    /// The draft's 「本会话关闭记忆」.
-    pub memory_off: bool,
-    /// The draft's 思考 switch is off, and its 思考强度.
-    pub thinking_off: bool,
-    pub effort: Option<String>,
-    /// The draft's 知识库 switch and libraries.
-    pub knowledge: knowledge::Draft,
-    /// Asked in the 速记小窗: the window's own conversation (library.rs `start_capture_chat`).
-    pub capture: bool,
-}
-
-/// `project`: where a new session (`session` None) goes; ignored for an existing one.
+/// Tests: a question in `session`, or in a new 子对话 (None).
 #[cfg(test)]
-pub fn begin_run(conn: &Connection, session: Option<i64>, project: Option<i64>, prompt: &str, model: &str, model_name: &str) -> Result<Begun, String> {
-    begin_run_in(conn, session, &NewSession { project, ..Default::default() }, prompt, model, model_name, &Extras::default())
+pub fn begin_run(conn: &Connection, session: Option<i64>, prompt: &str, model: &str, model_name: &str) -> Result<Begun, String> {
+    let session = match session {
+        Some(s) => s,
+        None => super::library::create(conn, NEW_TITLE, "", None)?,
+    };
+    begin_run_in(conn, session, &[prompt.to_string()], model, model_name, &Extras::default())
 }
 
-pub fn begin_run_in(conn: &Connection, session: Option<i64>, new: &NewSession, prompt: &str, model: &str, model_name: &str, extras: &Extras) -> Result<Begun, String> {
-    let tx = Tx::begin(conn)?;
-    let session_id = match session {
-        Some(id) => {
-            tx.query_row("SELECT id FROM sessions WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(err)?.ok_or("找不到这个对话，可能已经被删除了")?
-        }
-        None => {
-            let project = match new.project {
-                Some(p) => Some(tx.query_row("SELECT id FROM projects WHERE id = ?1", [p], |r| r.get::<_, i64>(0)).optional().map_err(err)?.ok_or("这个项目已经被删除了")?),
-                None => None,
-            };
-            let setting = instructions::checked(&tx, &new.setting)?;
-            tx.execute(
-                "INSERT INTO sessions (title, project_id, instructions, preset_id, memory_disabled, thinking, effort) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![NEW_TITLE, project, setting.content, setting.preset_id, new.memory_off, !new.thinking_off, new.effort],
-            )
-            .map_err(err)?;
-            let id = tx.last_insert_rowid();
-            knowledge::save_draft(&tx, id, &new.knowledge)?;
-            if new.capture {
-                super::library::start_capture_chat(&tx, id)?;
-            }
-            id
-        }
+/// A turn of the path as the model gets it: a message joined from elsewhere says where from.
+fn turn_of(conn: &Connection, m: &Message) -> Result<Turn, String> {
+    let queries = if m.role == "assistant" { data::queries_of_message(conn, m.id)? } else { vec![] };
+    let content = match &m.tag {
+        Some(tag) => format!("【{tag}】\n{}", m.content),
+        None => m.content.clone(),
     };
+    Ok(Turn { id: m.id, role: m.role.clone(), content, state: m.state.clone(), queries, asks: m.asks.clone(), cards: janitor::in_history(&m.janitor) })
+}
+
+/// Saves `prompts` (one question, or a batch from the queue: several in a row, talk.rs) and an empty reply at the end
+/// of the session's path in one step. The attachments go with the last one.
+pub fn begin_run_in(conn: &Connection, session_id: i64, prompts: &[String], model: &str, model_name: &str, extras: &Extras) -> Result<Begun, String> {
+    let prompts: Vec<&str> = prompts.iter().map(|p| p.trim()).filter(|p| !p.is_empty()).collect();
+    if prompts.is_empty() {
+        return Err("问题不能为空".into());
+    }
+    let tx = Tx::begin(conn)?;
+    tx.query_row("SELECT id FROM sessions WHERE id = ?1", [session_id], |r| r.get::<_, i64>(0)).optional().map_err(err)?.ok_or("找不到这个对话，可能已经被删除了")?;
     ask::cancel_in_session(&tx, session_id)?;
     let shown = path(&tx, session_id)?;
-    let mut turns = vec![];
-    for m in &shown {
-        let queries = if m.role == "assistant" { data::queries_of_message(&tx, m.id)? } else { vec![] };
-        turns.push(Turn { id: m.id, role: m.role.clone(), content: m.content.clone(), state: m.state.clone(), queries, asks: m.asks.clone(), cards: janitor::in_history(&m.janitor) });
-    }
-    let mut request = context::request(&tx, session_id, &turns, prompt)?;
-    let leaf = shown.last().map(|m| m.id);
-    let project: Option<i64> = tx.query_row("SELECT project_id FROM sessions WHERE id = ?1", [session_id], |r| r.get(0)).map_err(err)?;
-    let used = files::current_versions(&tx, project, &extras.files)?;
-    let earlier: Vec<i64> = shown.iter().filter(|m| m.role == "user").map(|m| m.id).collect();
-    request.sources = reading::sources(&tx, &earlier, &extras.attachments, &used, &extras.passages)?;
+    let turns = shown.iter().map(|m| turn_of(&tx, m)).collect::<Result<Vec<_>, _>>()?;
+    let mut request = context::request(&tx, session_id, &turns, &prompts.join("\n\n"))?;
+    // the main conversation's attachments go with their own question only (a 子对话 or temp one keeps sending them)
+    let earlier: Vec<i64> = if super::talk::kind(&tx, session_id)? == super::talk::MAIN { vec![] } else { shown.iter().filter(|m| m.role == "user").map(|m| m.id).collect() };
+    request.sources = reading::sources(&tx, &earlier, &extras.attachments, &[], &extras.passages)?;
     request.memory = memory::section(&extras.memories);
 
     tx.execute("INSERT INTO runs (session_id, model, model_name, state) VALUES (?1, ?2, ?3, 'running')", params![session_id, model, model_name]).map_err(err)?;
     let run_id = tx.last_insert_rowid();
-    tx.execute("INSERT INTO messages (session_id, run_id, parent_id, role, content, state) VALUES (?1, ?2, ?3, 'user', ?4, 'complete')", params![session_id, run_id, leaf, prompt])
+    let mut leaf = shown.last().map(|m| m.id);
+    let mut user_id = 0;
+    for p in &prompts {
+        tx.execute("INSERT INTO messages (session_id, run_id, parent_id, role, content, state) VALUES (?1, ?2, ?3, 'user', ?4, 'complete')", params![session_id, run_id, leaf, p]).map_err(err)?;
+        user_id = tx.last_insert_rowid();
+        match leaf {
+            Some(l) => tx.execute("UPDATE messages SET active_child_id = ?1 WHERE id = ?2", [user_id, l]),
+            None => tx.execute("UPDATE sessions SET active_root_id = ?1 WHERE id = ?2", [user_id, session_id]),
+        }
         .map_err(err)?;
-    let user_id = tx.last_insert_rowid();
+        leaf = Some(user_id);
+    }
     files::attach(&tx, user_id, &extras.attachments)?;
-    files::record_used(&tx, user_id, &used)?;
     reading::record_passages(&tx, run_id, &extras.passages)?;
     memory::record_used(&tx, run_id, &extras.memories)?;
     if let Some((q, report)) = &extras.page {
@@ -366,17 +384,7 @@ pub fn begin_run_in(conn: &Connection, session: Option<i64>, new: &NewSession, p
     tx.execute("INSERT INTO messages (session_id, run_id, parent_id, role, state) VALUES (?1, ?2, ?3, 'assistant', 'streaming')", params![session_id, run_id, user_id]).map_err(err)?;
     let reply_id = tx.last_insert_rowid();
     tx.execute("UPDATE messages SET active_child_id = ?1 WHERE id = ?2", [reply_id, user_id]).map_err(err)?;
-    match leaf {
-        Some(l) => tx.execute("UPDATE messages SET active_child_id = ?1 WHERE id = ?2", [user_id, l]),
-        None => tx.execute("UPDATE sessions SET active_root_id = ?1 WHERE id = ?2", [user_id, session_id]),
-    }
-    .map_err(err)?;
-    tx.execute(
-        &format!("UPDATE sessions SET updated_at = {NOW}, title = CASE WHEN title = ?1 AND title_source = 'auto' THEN ?2 ELSE title END WHERE id = ?3"),
-        params![NEW_TITLE, auto_title(prompt), session_id],
-    )
-    .map_err(err)?;
-    restore_archived(&tx, session_id)?;
+    tx.execute(&format!("UPDATE sessions SET updated_at = {NOW} WHERE id = ?1"), [session_id]).map_err(err)?;
     tx.commit()?;
     Ok(Begun { session_id, run_id, user_id, reply_id, request })
 }
@@ -447,11 +455,13 @@ pub fn switch_version(conn: &Connection, id: i64, delta: i64) -> Result<i64, Str
 /// A new version: `edited` = a new sibling of a (finished) question plus its reply; otherwise a new
 /// reply under the reply's question (regenerate / retry — the question is never duplicated).
 /// The model only gets the question's ancestors: later messages of any branch never leak in.
-/// The question's attachments and project files (same versions) come along; `passages` were
-/// retrieved for this run.
+/// The question's attachments come along; `passages` were retrieved for this run.
+/// The main conversation (2.0 P3) has no versions: only its last question, and the old question or reply goes (what was
+/// joined after it moves under the new reply).
 pub fn begin_version(conn: &Connection, source: i64, edited: Option<&str>, model: &str, model_name: &str, passages: &[Passage], memories: &[UsedMemory]) -> Result<Begun, String> {
     let tx = Tx::begin(conn)?;
     let src = node(&tx, source)?;
+    let main = super::talk::kind(&tx, src.session_id)? == super::talk::MAIN;
     let (question, prompt) = match edited {
         Some(text) => {
             if src.role != "user" || src.state != "complete" {
@@ -488,7 +498,11 @@ pub fn begin_version(conn: &Connection, source: i64, edited: Option<&str>, model
         chain.push(n);
     }
     chain.reverse();
-    let earlier: Vec<i64> = chain.iter().filter(|m| m.role == "user").map(|m| m.id).collect();
+    let asked = question.as_ref().map_or(src.id, |q| q.id);
+    if main && super::talk::last_question(&tx, src.session_id)? != Some(asked) {
+        return Err("主对话里只能动最后一问".into());
+    }
+    let earlier: Vec<i64> = if main { vec![] } else { chain.iter().filter(|m| m.role == "user").map(|m| m.id).collect() };
     let mut turns = vec![];
     for m in chain {
         let queries = if m.role == "assistant" { data::queries_of_message(&tx, m.id)? } else { vec![] };
@@ -498,10 +512,8 @@ pub fn begin_version(conn: &Connection, source: i64, edited: Option<&str>, model
     }
     ask::cancel_in_session(&tx, src.session_id)?;
     let mut request = context::request(&tx, src.session_id, &turns, &prompt)?;
-    let asked = question.as_ref().map_or(src.id, |q| q.id);
     let attachments: Vec<i64> = files::attachments_of(&tx, asked)?.into_iter().map(|f| f.id).collect();
-    let used = files::used_of(&tx, asked)?;
-    request.sources = reading::sources(&tx, &earlier, &attachments, &used, passages)?;
+    request.sources = reading::sources(&tx, &earlier, &attachments, &[], passages)?;
     request.memory = memory::section(memories);
 
     let session_id = src.session_id;
@@ -514,7 +526,6 @@ pub fn begin_version(conn: &Connection, source: i64, edited: Option<&str>, model
                 .map_err(err)?;
             let id = tx.last_insert_rowid();
             files::attach(&tx, id, &attachments)?;
-            files::record_used(&tx, id, &used)?;
             if let Some(t) = work::target_of(&tx, asked)? {
                 work::record_target(&tx, id, &t)?;
             }
@@ -537,17 +548,28 @@ pub fn begin_version(conn: &Connection, source: i64, edited: Option<&str>, model
     let reply_id = tx.last_insert_rowid();
     show_path(&tx, reply_id)?;
     tx.execute(&format!("UPDATE sessions SET updated_at = {NOW} WHERE id = ?1"), [session_id]).map_err(err)?;
-    restore_archived(&tx, session_id)?;
-    if edited.is_some() && src.parent.is_none() {
-        tx.execute("UPDATE sessions SET title = ?1 WHERE id = ?2 AND title_source = 'auto'", params![auto_title(&prompt), session_id]).map_err(err)?;
+    if main {
+        retire(&tx, src.id, reply_id)?;
     }
     tx.commit()?;
     Ok(Begun { session_id, run_id, user_id, reply_id, request })
 }
 
-/// Sending in an archived session brings it back (first in its list).
-fn restore_archived(conn: &Connection, session_id: i64) -> Result<(), String> {
-    conn.execute("UPDATE sessions SET sort_order = NULL, archived_at = NULL WHERE id = ?1 AND archived_at IS NOT NULL", [session_id]).map(|_| ()).map_err(err)
+/// The main conversation's old question or reply, once its new version is begun: what was joined after it (a 定时
+/// result) moves under `reply`, then it goes (an old question with its replies).
+fn retire(conn: &Connection, old: i64, reply: i64) -> Result<(), String> {
+    let ends: Vec<i64> = match node(conn, old)?.role.as_str() {
+        "assistant" => vec![old],
+        _ => {
+            let mut st = conn.prepare("SELECT id FROM messages WHERE parent_id = ?1").map_err(err)?;
+            let rows = st.query_map([old], |r| r.get(0)).map_err(err)?;
+            rows.collect::<Result<_, _>>().map_err(err)?
+        }
+    };
+    for e in ends {
+        conn.execute("UPDATE messages SET parent_id = ?1 WHERE parent_id = ?2 AND id <> ?1", [reply, e]).map_err(err)?;
+    }
+    conn.execute("DELETE FROM messages WHERE id = ?1", [old]).map(|_| ()).map_err(err)
 }
 
 pub fn checkpoint(conn: &Connection, reply_id: i64, content: &str, reasoning: &str) -> Result<(), String> {
@@ -636,6 +658,9 @@ impl Buf {
 pub struct Shared {
     run_id: i64,
     reply_id: i64,
+    session_id: i64,
+    /// The main conversation: its mood line comes off, then the queue goes (talk.rs).
+    main: bool,
     buf: Mutex<Buf>,
     /// Saved and over (finished, failed, 停止): also what ends an engine call still running (skills/enginekit.rs).
     done: Arc<AtomicBool>,
@@ -712,6 +737,10 @@ impl Runs {
     pub fn holds(&self, run_id: i64) -> bool {
         self.lock().iter().any(|a| a.run_id == run_id)
     }
+    /// What is being written in `session`.
+    pub fn run_in(&self, session_id: i64) -> Option<i64> {
+        self.lock().iter().find(|a| a.session_id == session_id).map(|a| a.run_id)
+    }
     pub fn list(&self) -> Vec<ActiveRun> {
         self.lock()
             .iter()
@@ -764,12 +793,25 @@ fn end_active(app: &AppHandle, a: Active, state: &'static str) {
     }
 }
 
-/// Saves the outcome once, tells the page, frees the slot.
+/// 插话 (talk.rs): the reply being written in `session` stops, kept and marked interrupted; its open card goes.
+pub(crate) fn interrupt(app: &AppHandle, session: i64) {
+    let st = app.state::<AppState>();
+    let run = st.youzi.runs.run_in(session);
+    if let Some(a) = run.and_then(|r| st.youzi.runs.take(r)) {
+        let run = a.run_id;
+        end_active(app, a, "interrupted");
+        let _ = st.youzi.with_db(|c| ask::cancel_run(c, run));
+    }
+}
+
+/// Saves the outcome once, tells the page, frees the slot. The main conversation's reply loses its mood line, then
+/// the queue may go (talk.rs).
 fn finalize(app: &AppHandle, shared: &Shared, state: &'static str, error: Option<String>) {
     if shared.done.swap(true, Ordering::SeqCst) {
         return;
     }
     let st = app.state::<AppState>();
+    let mut mood = None;
     let outcome = {
         let mut b = shared.buf.lock().unwrap_or_else(|e| e.into_inner());
         b.close_reasoning();
@@ -778,9 +820,22 @@ fn finalize(app: &AppHandle, shared: &Shared, state: &'static str, error: Option
             (Some((p, k)), (ep, ek)) => Some((p + ep, k + ek)),
             (None, e) => Some(e),
         };
-        Outcome { content: b.content.clone(), reasoning: b.reasoning.clone(), reasoning_ms: b.reasoning_ms, state, error, usage, window: b.window }
+        let content = if shared.main {
+            let (text, m) = super::talk::split_mood(&b.content);
+            mood = m;
+            text
+        } else {
+            b.content.clone()
+        };
+        Outcome { content, reasoning: b.reasoning.clone(), reasoning_ms: b.reasoning_ms, state, error, usage, window: b.window }
     };
-    let saved = st.youzi.with_db(|c| finish(c, shared.run_id, shared.reply_id, &outcome));
+    let saved = st.youzi.with_db(|c| {
+        finish(c, shared.run_id, shared.reply_id, &outcome)?;
+        if mood.is_some() {
+            super::talk::set_mood(c, shared.reply_id, mood)?;
+        }
+        Ok(())
+    });
     // quitting leaves its card open (answered later, it goes as a new message)
     if state != "interrupted" {
         let _ = st.youzi.with_db(|c| ask::cancel_run(c, shared.run_id));
@@ -789,9 +844,13 @@ fn finalize(app: &AppHandle, shared: &Shared, state: &'static str, error: Option
         (Err(e), None) => Some(format!("回复没能保存：{e}")),
         (_, e) => e,
     };
-    let _ = shared.channel.send(StreamEvent::Done { state: state.into(), error, reasoning_ms: outcome.reasoning_ms });
+    // the slot is free before the page hears it ended (it may send the queue at once)
     st.youzi.runs.release(shared.run_id);
+    let _ = shared.channel.send(StreamEvent::Done { state: state.into(), error, reasoning_ms: outcome.reasoning_ms });
     st.youzi.changed();
+    if shared.main && state != "interrupted" {
+        super::talk::after_reply(app, shared.session_id);
+    }
 }
 
 /// The messages for the reply and its cap: the question with its material when that fits;
@@ -1182,10 +1241,14 @@ struct AppHost<'a> {
     record: Option<i64>,
 }
 
-/// The runs of the earlier replies on the conversation's shown path.
+/// The runs of the earlier replies on the conversation's shown path (the main conversation: its last page only).
 fn earlier_runs(c: &Connection, run_id: i64) -> Result<Vec<i64>, String> {
     let session: i64 = c.query_row("SELECT session_id FROM runs WHERE id = ?1", [run_id], |r| r.get(0)).map_err(err)?;
-    Ok(path(c, session)?.into_iter().filter(|m| m.role == "assistant").filter_map(|m| m.run_id).filter(|r| *r != run_id).collect())
+    let mut shown = path(c, session)?;
+    if super::talk::kind(c, session)? == super::talk::MAIN {
+        shown.drain(..shown.len().saturating_sub(super::talk::PAGE));
+    }
+    Ok(shown.into_iter().filter(|m| m.role == "assistant").filter_map(|m| m.run_id).filter(|r| *r != run_id).collect())
 }
 
 impl AppHost<'_> {
@@ -1790,7 +1853,12 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     let scene = if jan { tools::Scene::Janitor } else if rec.is_some() { tools::Scene::Record } else if request.read_only { tools::Scene::Scheduled } else { tools::Scene::Chat };
     // 问我 not in 备份's automatic look (nobody may be there to answer)
     let situation = tools::Situation { asked: request.skills.clone(), ctx, tables: !tables.is_empty(), unattended: request.prompt.starts_with(super::assistants::janitor::backup::look::MARK) };
-    let mut lookup = match access_for(&app, &route) {
+    // a 子对话 has no tools (2.0 P3; P6 lets it tick some)
+    let side = app.state::<AppState>().youzi.with_db(|c| {
+        let session: i64 = c.query_row("SELECT session_id FROM runs WHERE id = ?1", [shared.run_id], |r| r.get(0)).map_err(err)?;
+        super::talk::kind(c, session)
+    }).is_ok_and(|k| k == super::talk::SIDE);
+    let mut lookup = match access_for(&app, &route).filter(|_| !side) {
         Some((access, today)) => {
             if jan {
                 request.with_page(|_| false);
@@ -1943,16 +2011,16 @@ const BUSY_HERE: &str = "这个对话正在生成回复，等它写完或先停�
 
 /// What a new question / version needs before anything is saved: the conversation's slot is free
 /// (None: a new one), and where it goes (the selected model; a Rater 复盘 · 记录: Rater's) resolves.
-async fn prepare(app: &AppHandle, session_id: Option<i64>) -> Result<Route, String> {
+async fn prepare(app: &AppHandle, session_id: i64) -> Result<Route, String> {
     let st = app.state::<AppState>();
-    if session_id.is_some_and(|s| st.youzi.runs.busy_in(s)) {
+    if st.youzi.runs.busy_in(session_id) {
         return Err(BUSY_HERE.into());
     }
-    if let Some(s) = session_id.filter(|s| st.youzi.with_db(|c| janitor::is_chat(c, *s)).unwrap_or(false)) {
-        return janitor::route(app, s).await;
+    if st.youzi.with_db(|c| janitor::is_chat(c, session_id)).unwrap_or(false) {
+        return janitor::route(app, session_id).await;
     }
-    if let Some(s) = session_id.filter(|s| st.youzi.with_db(|c| record::is_record(c, *s)).unwrap_or(false)) {
-        return record::route(app, s).await;
+    if st.youzi.with_db(|c| record::is_record(c, session_id)).unwrap_or(false) {
+        return record::route(app, session_id).await;
     }
     st.youzi.target()
 }
@@ -1964,7 +2032,8 @@ fn session_of_message(app: &AppHandle, message_id: i64) -> Result<i64, String> {
 /// Streams the begun reply over `on_event` (reasoning / content deltas, then one `done`).
 pub(crate) fn start(app: &AppHandle, b: Begun, route: Route, on_event: Channel<StreamEvent>) -> Sent {
     let st = app.state::<AppState>();
-    let shared = Arc::new(Shared { run_id: b.run_id, reply_id: b.reply_id, buf: Mutex::default(), done: Arc::default(), channel: on_event, reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default() });
+    let main = st.youzi.with_db(|c| super::talk::kind(c, b.session_id)).is_ok_and(|k| k == super::talk::MAIN);
+    let shared = Arc::new(Shared { run_id: b.run_id, reply_id: b.reply_id, session_id: b.session_id, main, buf: Mutex::default(), done: Arc::default(), channel: on_event, reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default() });
     st.youzi.runs.occupy(b.run_id, b.session_id, &route.model, Job::Reply(shared.clone()));
     let task = tauri::async_runtime::spawn(generate(app.clone(), shared, route, b.request));
     st.youzi.runs.attach(b.run_id, task);
@@ -1972,8 +2041,6 @@ pub(crate) fn start(app: &AppHandle, b: Begun, route: Route, on_event: Channel<S
     Sent { session_id: b.session_id, run_id: b.run_id, user_message_id: b.user_id, message_id: b.reply_id }
 }
 
-/// Saves the question and an empty reply at the end of the shown path (a new session when
-/// `session_id` is None, in `project_id` with the draft's `instructions`), then streams the reply.
 /// ASK: my answer to a card. A reply waiting for it goes on; one that ended (the app quit) can't: `followUp` is what the
 /// page sends as a new message instead.
 #[derive(Serialize)]
@@ -1996,25 +2063,18 @@ pub fn youzi_ask_answer(app: AppHandle, ask_id: i64, answers: Vec<ask::Answer>) 
     Ok(Answered { follow_up: reply.is_none().then_some(text) })
 }
 
-/// Returns at once.
+/// Saves the question and an empty reply at the end of the session's path, then streams the reply. Returns at once.
+/// (The main conversation while it writes: the page puts the line in the queue instead, talk.rs.)
 #[tauri::command]
 pub async fn youzi_send(
     app: AppHandle,
-    session_id: Option<i64>,
-    project_id: Option<i64>,
-    instructions: Option<SessionSetting>,
-    memory_off: bool,
-    thinking: Option<bool>,
-    effort: Option<String>,
+    session_id: i64,
     text: String,
     attachments: Vec<i64>,
-    files: Vec<i64>,
     passages: Vec<Passage>,
     memories: Vec<UsedMemory>,
     page: Option<data::PageContext>,
     skills: Option<Vec<String>>,
-    knowledge: Option<knowledge::Draft>,
-    capture: Option<bool>,
     on_event: Channel<StreamEvent>,
 ) -> Result<Sent, String> {
     let prompt = match text.trim() {
@@ -2023,7 +2083,6 @@ pub async fn youzi_send(
         t => t,
     };
     let route = prepare(&app, session_id).await?;
-    let new = NewSession { project: project_id, setting: instructions.unwrap_or_default(), memory_off, thinking_off: thinking == Some(false), effort, knowledge: knowledge.unwrap_or_default(), capture: capture == Some(true) };
     // the page it was asked on (the 小窗): Rust fetches what it may, under this model's rules
     let page = page.and_then(|ctx| {
         let (access, today) = access_for(&app, &route)?;
@@ -2032,15 +2091,18 @@ pub async fn youzi_send(
     });
     let st = app.state::<AppState>();
     let skills = st.youzi.with_db(|c| skills::checked_forced(c, st.youzi.env(), &skills.unwrap_or_default()))?;
-    let extras = Extras { attachments, files, passages, memories, page, skills };
-    let b = app.state::<AppState>().youzi.with_db(|c| begin_run_in(c, session_id, &new, prompt, &route.model, &route.name, &extras))?;
+    // a 子对话 has no memories (2.0 P3)
+    let side = st.youzi.with_db(|c| super::talk::kind(c, session_id))? == super::talk::SIDE;
+    let memories = if side { vec![] } else { memories };
+    let extras = Extras { attachments, passages, memories, page, skills };
+    let b = st.youzi.with_db(|c| begin_run_in(c, session_id, &[prompt.to_string()], &route.model, &route.name, &extras))?;
     Ok(start(&app, b, route, on_event))
 }
 
 /// A new version of a question (edited text) and its reply.
 #[tauri::command]
 pub async fn youzi_edit(app: AppHandle, message_id: i64, text: String, passages: Vec<Passage>, memories: Vec<UsedMemory>, on_event: Channel<StreamEvent>) -> Result<Sent, String> {
-    let route = prepare(&app, Some(session_of_message(&app, message_id)?)).await?;
+    let route = prepare(&app, session_of_message(&app, message_id)?).await?;
     let b = app.state::<AppState>().youzi.with_db(|c| begin_version(c, message_id, Some(&text), &route.model, &route.name, &passages, &memories))?;
     Ok(start(&app, b, route, on_event))
 }
@@ -2048,7 +2110,7 @@ pub async fn youzi_edit(app: AppHandle, message_id: i64, text: String, passages:
 /// A new version of a reply (regenerate, or retry a failed / stopped / interrupted one).
 #[tauri::command]
 pub async fn youzi_regenerate(app: AppHandle, message_id: i64, passages: Vec<Passage>, memories: Vec<UsedMemory>, on_event: Channel<StreamEvent>) -> Result<Sent, String> {
-    let route = prepare(&app, Some(session_of_message(&app, message_id)?)).await?;
+    let route = prepare(&app, session_of_message(&app, message_id)?).await?;
     let b = app.state::<AppState>().youzi.with_db(|c| begin_version(c, message_id, None, &route.model, &route.name, &passages, &memories))?;
     Ok(start(&app, b, route, on_event))
 }
@@ -2096,7 +2158,7 @@ pub(crate) mod tests {
     #[test]
     fn a_slot_per_conversation() {
         let runs = Runs::default();
-        let job = |run_id| Job::Reply(Arc::new(Shared { run_id, reply_id: run_id, buf: Mutex::default(), done: Arc::default(), channel: Channel::new(|_| Ok(())), reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default() }));
+        let job = |run_id| Job::Reply(Arc::new(Shared { run_id, reply_id: run_id, session_id: 0, main: false, buf: Mutex::default(), done: Arc::default(), channel: Channel::new(|_| Ok(())), reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default() }));
         runs.occupy(1, 10, "cloud:claude", job(1));
         runs.occupy(2, 20, "local:qwen", job(2));
         assert!(runs.busy_in(10) && runs.busy_in(20) && !runs.busy_in(30));
@@ -2118,18 +2180,17 @@ pub(crate) mod tests {
     #[test]
     fn send_builds_the_path_and_history() {
         let c = memory_db();
-        let b1 = begin_run(&c, None, None, "第一问\n细节", "local:qwen14b", "Qwen3 14B").unwrap();
+        let b1 = begin_run(&c, None, "第一问\n细节", "local:qwen14b", "Qwen3 14B").unwrap();
         assert_eq!(b1.request.messages(), [Msg::new("user", "第一问\n细节")]);
         let p = path(&c, b1.session_id).unwrap();
         assert_eq!((p.len(), p[1].state.as_str(), p[1].model.as_deref()), (2, "streaming", Some("Qwen3 14B")));
         assert_eq!(p[0].model, None);
         reply(&c, &b1, "第一答");
-        let b2 = begin_run(&c, Some(b1.session_id), None, "第二问", "cloud:deepseek-flash", "DeepSeek Flash").unwrap();
+        let b2 = begin_run(&c, Some(b1.session_id), "第二问", "cloud:deepseek-flash", "DeepSeek Flash").unwrap();
         assert_eq!(b2.request.messages(), [Msg::new("user", "第一问\n细节"), Msg::new("assistant", "第一答"), Msg::new("user", "第二问")]);
         let ids: Vec<i64> = path(&c, b1.session_id).unwrap().iter().map(|m| m.id).collect();
         assert_eq!(ids, [b1.user_id, b1.reply_id, b2.user_id, b2.reply_id]);
-        let s = listed_titles(&c);
-        assert_eq!((s.len(), s[0].as_str()), (1, "第一问"));
+        assert_eq!(listed_titles(&c), [NEW_TITLE, ""]); // the 子对话, then the main conversation
     }
 
     /// 「《巴比伦塔》是特德·姜写的」 after a reply whose card got the wrong author: the earlier pending card
@@ -2137,7 +2198,7 @@ pub(crate) mod tests {
     #[test]
     fn a_follow_up_changes_the_earlier_replys_pending_card() {
         let c = memory_db();
-        let b1 = begin_run(&c, None, None, "读完了《巴比伦塔》三星", "local:x", "X").unwrap();
+        let b1 = begin_run(&c, None, "读完了《巴比伦塔》三星", "local:x", "X").unwrap();
         let book = |creator: &str| act::Proposal {
             tool: act::ADD_WORK.into(),
             module: "books".into(),
@@ -2148,7 +2209,7 @@ pub(crate) mod tests {
         };
         act::add(&c, b1.run_id, &book("Moses Maimonides")).unwrap();
         reply(&c, &b1, "放进卡片了");
-        let b2 = begin_run(&c, Some(b1.session_id), None, "《巴比伦塔》是特德·姜写的", "local:x", "X").unwrap();
+        let b2 = begin_run(&c, Some(b1.session_id), "《巴比伦塔》是特德·姜写的", "local:x", "X").unwrap();
         let runs = earlier_runs(&c, b2.run_id).unwrap();
         assert_eq!(runs, [b1.run_id]);
         let listed = act::card::pending_text(&c, &runs, |_| true).unwrap();
@@ -2163,29 +2224,29 @@ pub(crate) mod tests {
         let card = act::card_of(&c, b1.run_id).unwrap().unwrap();
         assert_eq!((card.items.len(), card.items[0].fields[0].after.as_str()), (1, "特德·姜"));
         // another conversation's card can't be named
-        let other = begin_run(&c, None, None, "x", "local:x", "X").unwrap();
+        let other = begin_run(&c, None, "x", "local:x", "X").unwrap();
         assert!(act::card::find_ref(&c, &earlier_runs(&c, other.run_id).unwrap(), other.run_id, &format!("{}-1", b1.run_id)).is_err());
     }
 
     #[test]
     fn failed_or_empty_replies_stay_out_of_history_and_errors_show() {
         let c = memory_db();
-        let b1 = begin_run(&c, None, None, "a", "local:x", "X").unwrap();
+        let b1 = begin_run(&c, None, "a", "local:x", "X").unwrap();
         finish(&c, b1.run_id, b1.reply_id, &Outcome { state: "failed", error: Some("连不上本地模型".into()), ..Default::default() }).unwrap();
         let p = path(&c, b1.session_id).unwrap();
         assert_eq!((p[1].state.as_str(), p[1].error.as_deref()), ("failed", Some("连不上本地模型")));
-        let b2 = begin_run(&c, Some(b1.session_id), None, "b", "local:x", "X").unwrap();
+        let b2 = begin_run(&c, Some(b1.session_id), "b", "local:x", "X").unwrap();
         assert_eq!(b2.request.messages(), [Msg::new("user", "a"), Msg::new("user", "b")]);
         // a cancelled reply with text is kept as context
         finish(&c, b2.run_id, b2.reply_id, &Outcome { content: "半句".into(), state: "cancelled", ..Default::default() }).unwrap();
-        let b3 = begin_run(&c, Some(b1.session_id), None, "c", "local:x", "X").unwrap();
+        let b3 = begin_run(&c, Some(b1.session_id), "c", "local:x", "X").unwrap();
         assert_eq!(b3.request.messages().iter().filter(|m| m.role == "assistant").count(), 1);
     }
 
     #[test]
     fn checkpoint_only_while_streaming_and_finish_records_usage() {
         let c = memory_db();
-        let b = begin_run(&c, None, None, "q", "local:x", "X").unwrap();
+        let b = begin_run(&c, None, "q", "local:x", "X").unwrap();
         checkpoint(&c, b.reply_id, "部分", "想").unwrap();
         assert_eq!(path(&c, b.session_id).unwrap()[1].content, "部分");
         finish(&c, b.run_id, b.reply_id, &Outcome { content: "全部".into(), reasoning: "想好了".into(), reasoning_ms: Some(1200), state: "completed", error: None, usage: Some((10, 20)), window: Some(8192) }).unwrap();
@@ -2203,7 +2264,7 @@ pub(crate) mod tests {
     #[test]
     fn damaged_links_fall_back_to_the_newest_child() {
         let c = memory_db();
-        let b = begin_run(&c, None, None, "q", "local:x", "X").unwrap();
+        let b = begin_run(&c, None, "q", "local:x", "X").unwrap();
         reply(&c, &b, "a");
         c.execute("UPDATE messages SET active_child_id = 9999 WHERE id = ?1", [b.user_id]).unwrap();
         c.execute("UPDATE sessions SET active_root_id = 8888", []).unwrap();
@@ -2212,7 +2273,7 @@ pub(crate) mod tests {
         // a cycle never loops
         c.execute("UPDATE messages SET active_child_id = ?1 WHERE id = ?2", [b.user_id, b.reply_id]).unwrap();
         assert_eq!(path(&c, b.session_id).unwrap().len(), 2);
-        assert!(begin_run(&c, Some(4242), None, "x", "local:x", "X").is_err());
+        assert!(begin_run(&c, Some(4242), "x", "local:x", "X").is_err());
         assert!(path(&c, 4242).is_err());
     }
 
@@ -2223,9 +2284,9 @@ pub(crate) mod tests {
     #[test]
     fn regenerate_adds_a_sibling_reply_and_versions_keep_their_continuations() {
         let c = memory_db();
-        let b1 = begin_run(&c, None, None, "q1", "local:a", "A").unwrap();
+        let b1 = begin_run(&c, None, "q1", "local:a", "A").unwrap();
         reply(&c, &b1, "a1");
-        let b2 = begin_run(&c, Some(b1.session_id), None, "q2", "local:a", "A").unwrap();
+        let b2 = begin_run(&c, Some(b1.session_id), "q2", "local:a", "A").unwrap();
         reply(&c, &b2, "a2");
 
         // regenerate the first reply: only q1 goes to the model, q2/a2 stay on the old branch
@@ -2246,24 +2307,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn edit_adds_a_sibling_question_and_retitles_the_first() {
+    fn edit_adds_a_sibling_question() {
         let c = memory_db();
-        let b1 = begin_run(&c, None, None, "第一问", "local:a", "A").unwrap();
+        let b1 = begin_run(&c, None, "第一问", "local:a", "A").unwrap();
         reply(&c, &b1, "答");
         let e = begin_version(&c, b1.user_id, Some("  改过的第一问  "), "local:a", "A", &[], &[]).unwrap();
         assert_ne!(e.user_id, b1.user_id);
         assert_eq!(e.request.messages(), [Msg::new("user", "改过的第一问")]);
         let p = path(&c, b1.session_id).unwrap();
         assert_eq!((p[0].content.as_str(), p[0].version_index, p[0].version_count), ("改过的第一问", 2, 2));
-        assert_eq!(listed_titles(&c)[0], "改过的第一问");
 
         // editing a later question keeps the earlier turns as context
         reply(&c, &e, "新答");
-        let b2 = begin_run(&c, Some(b1.session_id), None, "第二问", "local:a", "A").unwrap();
+        let b2 = begin_run(&c, Some(b1.session_id), "第二问", "local:a", "A").unwrap();
         reply(&c, &b2, "答二");
         let e2 = begin_version(&c, b2.user_id, Some("第二问改"), "local:a", "A", &[], &[]).unwrap();
         assert_eq!(e2.request.messages(), [Msg::new("user", "改过的第一问"), Msg::new("assistant", "新答"), Msg::new("user", "第二问改")]);
-        assert_eq!(listed_titles(&c)[0], "改过的第一问"); // only the first question re-titles
 
         assert!(begin_version(&c, b2.user_id, Some("   "), "local:a", "A", &[], &[]).is_err());
         assert!(begin_version(&c, b2.reply_id, Some("x"), "local:a", "A", &[], &[]).is_err()); // replies aren't edited
@@ -2272,101 +2331,100 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn projects_send_their_instructions_and_sending_restores_archived() {
-        use crate::youzi::library;
+    fn the_main_conversation_has_the_persona_batches_and_only_its_last_question_changes() {
+        use crate::youzi::{prompts, talk};
         let c = memory_db();
-        let p = library::create_project(&c, "论文", "  用中文回答，引用要注明出处。 ").unwrap();
-        let b = begin_run(&c, None, Some(p), "第一问", "local:x", "X").unwrap();
-        assert_eq!(b.request.messages(), [Msg::new("system", "用中文回答，引用要注明出处。"), Msg::new("user", "第一问")]);
-        assert_eq!(library::library(&c).unwrap().projects[0].sessions.len(), 1);
-        reply(&c, &b, "答");
-        let v = begin_version(&c, b.reply_id, None, "local:x", "X", &[], &[]).unwrap();
-        assert_eq!(v.request.messages()[0], Msg::new("system", "用中文回答，引用要注明出处。"));
-        reply(&c, &v, "再答");
-        assert!(begin_run(&c, None, Some(9999), "x", "local:x", "X").is_err());
-
-        library::set_archived(&c, &[b.session_id], true).unwrap();
-        assert_eq!(library::library(&c).unwrap().archived.len(), 1);
-        begin_run(&c, Some(b.session_id), None, "又来了", "local:x", "X").unwrap();
-        let lib = library::library(&c).unwrap();
-        assert!(lib.archived.is_empty());
-        assert_eq!(lib.projects[0].sessions[0].id, b.session_id);
+        let main = talk::main_id(&c).unwrap();
+        let b1 = begin_run_in(&c, main, &["早".to_string()], "local:x", "X", &Extras::default()).unwrap();
+        let sys = &b1.request.messages()[0].content;
+        assert!(sys.starts_with(prompts::FLOOR) && sys.contains("你是柚子") && sys.ends_with(talk::MOOD_RULE), "{sys}");
+        reply(&c, &b1, "早呀");
+        // three lines from the queue: three questions in a row, one reply that gets them together
+        let lines: Vec<String> = ["一", "二", "三"].map(String::from).to_vec();
+        let b2 = begin_run_in(&c, main, &lines, "local:x", "X", &Extras::default()).unwrap();
+        assert_eq!(b2.request.messages().last().unwrap(), &Msg::new("user", "一\n\n二\n\n三"));
+        let p = path(&c, main).unwrap();
+        assert_eq!(p.iter().map(|m| (m.role.as_str(), m.content.as_str())).collect::<Vec<_>>(), [("user", "早"), ("assistant", "早呀"), ("user", "一"), ("user", "二"), ("user", "三"), ("assistant", "")]);
+        reply(&c, &b2, "都收到");
+        // a schedule's result joins after it
+        let joined = talk::append(&c, "定时 · 早报", "今天三件事", None).unwrap();
+        // an earlier reply can't be regenerated; the last one can, and the old one goes (the joined message follows)
+        assert_eq!(begin_version(&c, b1.reply_id, None, "local:x", "X", &[], &[]).unwrap_err(), "主对话里只能动最后一问");
+        let r = begin_version(&c, b2.reply_id, None, "local:x", "X", &[], &[]).unwrap();
+        reply(&c, &r, "再说一遍");
+        let p = path(&c, main).unwrap();
+        assert_eq!(p.iter().map(|m| m.id).collect::<Vec<_>>()[5..], [r.reply_id, joined]);
+        assert!(p.iter().all(|m| m.version_count == 1));
+        assert!(node(&c, b2.reply_id).is_err());
+        // edited and resent: the old question (and its reply) go
+        let e = begin_version(&c, p[4].id, Some("三，改了"), "local:x", "X", &[], &[]).unwrap();
+        reply(&c, &e, "好");
+        let p = path(&c, main).unwrap();
+        assert_eq!(p.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["早", "早呀", "一", "二", "三，改了", "好", "今天三件事"]);
+        assert_eq!(p[6].tag.as_deref(), Some("定时 · 早报"));
+        assert!(p[6].unseen);
+        talk::seen(&c).unwrap();
+        assert_eq!(talk::unseen(&c), 0);
     }
 
     #[test]
-    fn a_new_session_keeps_the_drafts_instructions() {
+    fn the_main_conversation_looks_back_one_page_for_pending_cards() {
+        use crate::youzi::talk;
         let c = memory_db();
-        instructions::set_global(&c, "全局").unwrap();
-        let preset = instructions::create_preset(&c, "老师", "像老师").unwrap();
-        let new = NewSession { project: None, setting: SessionSetting { content: " 简短 ".into(), preset_id: Some(preset) }, memory_off: false, thinking_off: false, effort: None, knowledge: Default::default(), capture: false };
-        let b = begin_run_in(&c, None, &new, "q", "local:x", "X", &Extras::default()).unwrap();
-        assert_eq!(b.request.system, "全局\n\n简短\n\n像老师");
-        assert_eq!(instructions::session_setting(&c, b.session_id).unwrap(), SessionSetting { content: "简短".into(), preset_id: Some(preset) });
-        reply(&c, &b, "a");
-        // a saved session keeps its own; a draft's choice only applies to a new one
-        let b2 = begin_run_in(&c, Some(b.session_id), &NewSession::default(), "q2", "local:x", "X", &Extras::default()).unwrap();
-        assert_eq!(b2.request.system, "全局\n\n简短\n\n像老师");
-        // the draft's 知识库 switch and libraries come along
-        let lib = knowledge::create_library(&c, "工作").unwrap();
-        let new = NewSession { knowledge: knowledge::Draft { on: true, libraries: vec![lib, 999] }, ..Default::default() };
-        let b3 = begin_run_in(&c, None, &new, "q3", "local:x", "X", &Extras::default()).unwrap();
-        let k = knowledge::scope(&c, Some(b3.session_id), None, None, false).unwrap().unwrap();
-        assert_eq!((k.libraries, knowledge::chosen(&c, knowledge::Owner::Session(b3.session_id)).unwrap()), (vec!["工作".to_string()], vec![lib]));
+        let main = talk::main_id(&c).unwrap();
+        let mut runs = vec![];
+        for i in 0..25 {
+            let b = begin_run_in(&c, main, &[format!("问{i}")], "local:x", "X", &Extras::default()).unwrap();
+            reply(&c, &b, "好");
+            runs.push(b.run_id);
+        }
+        let back = earlier_runs(&c, runs[24]).unwrap();
+        assert_eq!(back.len(), talk::PAGE / 2 - 1);
+        assert!(!back.contains(&runs[0]) && back.contains(&runs[23]));
     }
 
     #[test]
-    fn questions_keep_their_files_and_later_questions_resend_attachments() {
+    fn attachments_go_with_their_own_question_in_the_main_conversation() {
         use crate::youzi::files::tests::add;
-        use crate::youzi::{files, library};
+        use crate::youzi::talk;
         let c = memory_db();
         let dir = crate::db::tests::temp_dir("youzi-chat-files");
-        let p = library::create_project(&c, "论文", "").unwrap();
         let att = add(&c, &dir, "初稿.md", b"# Intro\nhello");
-        let v1 = add(&c, &dir, "提纲.md", b"outline v1");
-        let f = files::add_project_file(&c, p, v1).unwrap();
         let passage = Passage { file_id: 99, artifact_id: 98, segment_ordinal: 0, label: "别的.md · 第 1 段".into(), content: "检索到的".into(), kb: None };
-        let extras = Extras { attachments: vec![att], files: vec![f], passages: vec![passage.clone()], memories: vec![], page: None, skills: vec![] };
-        let b = begin_run_in(&c, None, &NewSession { project: Some(p), ..Default::default() }, "看看", "local:x", "X", &extras).unwrap();
-        let kinds: Vec<_> = b.request.sources.iter().map(|s| s.kind).collect();
-        assert_eq!(kinds, [reading::Kind::Attachment, reading::Kind::ProjectFile, reading::Kind::Passage]);
+        let extras = Extras { attachments: vec![att], passages: vec![passage.clone()], ..Default::default() };
+        let main = talk::main_id(&c).unwrap();
+        let b = begin_run_in(&c, main, &["看看".to_string()], "local:x", "X", &extras).unwrap();
+        assert_eq!(b.request.sources.iter().map(|s| s.kind).collect::<Vec<_>>(), [reading::Kind::Attachment, reading::Kind::Passage]);
         assert_eq!(reading::passages_of(&c, b.run_id).unwrap(), [passage]);
-        let shown = path(&c, b.session_id).unwrap();
-        assert_eq!(shown[0].files.iter().map(|x| (x.file.name.as_str(), x.label.as_deref())).collect::<Vec<_>>(), [("初稿.md", None), ("提纲.md", Some("资料"))]);
+        assert_eq!(path(&c, main).unwrap()[0].files.iter().map(|x| x.file.name.as_str()).collect::<Vec<_>>(), ["初稿.md"]);
         reply(&c, &b, "好");
-
-        // a follow-up sends the earlier attachment again, but not the project file
-        let b2 = begin_run(&c, Some(b.session_id), None, "继续", "local:x", "X").unwrap();
-        assert_eq!(b2.request.sources.iter().map(|s| s.kind).collect::<Vec<_>>(), [reading::Kind::Attachment]);
-        reply(&c, &b2, "嗯");
-
-        // a new version of the file: the old question still shows version 1; an edit keeps it
-        let v2 = add(&c, &dir, "提纲.md", b"outline v2");
-        files::replace_project_file(&c, f, v2).unwrap();
-        let e = begin_version(&c, b.user_id, Some("再看看"), "local:x", "X", &[], &[]).unwrap();
-        let q = &path(&c, b.session_id).unwrap()[0];
-        assert_eq!(q.content, "再看看");
-        assert_eq!(q.files.iter().map(|x| (x.file.id, x.version)).collect::<Vec<_>>(), [(att, None), (v1, Some(1))]);
-        assert_eq!(e.request.sources.len(), 2);
+        // the next question goes without it in the main conversation, with it in a 子对话
+        let b2 = begin_run_in(&c, main, &["继续".to_string()], "local:x", "X", &Extras::default()).unwrap();
+        assert!(b2.request.sources.is_empty());
+        let s = begin_run(&c, None, "看看", "local:x", "X").unwrap();
+        files::attach(&c, s.user_id, &[att]).unwrap();
+        reply(&c, &s, "好");
+        let s2 = begin_run(&c, Some(s.session_id), "继续", "local:x", "X").unwrap();
+        assert_eq!(s2.request.sources.iter().map(|s| s.kind).collect::<Vec<_>>(), [reading::Kind::Attachment]);
         // a deleted copy can't be sent
         c.execute("UPDATE artifacts SET deleted_at = 'x' WHERE id = ?1", [att]).unwrap();
         let bad = Extras { attachments: vec![att], ..Default::default() };
-        assert!(begin_run_in(&c, Some(b.session_id), &NewSession::default(), "q", "local:x", "X", &bad).unwrap_err().contains("已删除"));
+        assert!(begin_run_in(&c, main, &["q".to_string()], "local:x", "X", &bad).unwrap_err().contains("已删除"));
     }
 
     #[test]
-    fn memories_follow_the_instructions_and_stay_with_the_run() {
+    fn memories_stay_with_the_run() {
         let c = memory_db();
-        instructions::set_global(&c, "用中文").unwrap();
+        let side = crate::youzi::library::create(&c, "考官", "你是考官", None).unwrap();
         let used = vec![UsedMemory { memory_id: Some(1), content: "住在新加坡".into(), noted_on: "2026-10-01".into() }];
         let extras = Extras { memories: used.clone(), ..Default::default() };
-        let b = begin_run_in(&c, None, &NewSession { memory_off: true, ..Default::default() }, "天气", "local:x", "X", &extras).unwrap();
+        let b = begin_run_in(&c, side, &["天气".to_string()], "local:x", "X", &extras).unwrap();
         let sys = &b.request.messages()[0].content;
-        assert!(sys.starts_with("用中文\n\n以下是用户明确让你记住的信息") && sys.ends_with("- （记于 2026-10-01）住在新加坡"), "{sys}");
-        assert!(memory::conversation_off(&c, b.session_id).unwrap());
+        assert!(sys.starts_with("你是考官\n\n以下是用户明确让你记住的信息") && sys.ends_with("- （记于 2026-10-01）住在新加坡"), "{sys}");
         reply(&c, &b, "晴");
-        assert_eq!(path(&c, b.session_id).unwrap()[1].memories, used);
+        assert_eq!(path(&c, side).unwrap()[1].memories, used);
         let r = begin_version(&c, b.reply_id, None, "local:x", "X", &[], &[]).unwrap();
-        assert_eq!(r.request.messages()[0].content, "用中文"); // a version gets the memories chosen for it
+        assert_eq!(r.request.messages()[0].content, "你是考官"); // a version gets the memories chosen for it
     }
 
     /// The lookup loop with the mock model (or a scripted one) over an in-memory pomelo.db.
@@ -2974,7 +3032,7 @@ pub(crate) mod tests {
         // POMELO_TB_DUMP=1: how the files read (paragraphs as the model gets them), nothing asked
         if std::env::var("POMELO_TB_DUMP").as_deref() == Ok("1") {
             for (f, w) in word.iter().map(|f| (f, true)).chain(text.iter().map(|f| (f, false))) {
-                let rid = begin_run(&youzi, None, None, "x", "cloud:test", "Test").unwrap().run_id;
+                let rid = begin_run(&youzi, None, "x", "cloud:test", "Test").unwrap().run_id;
                 println!("
 ==== [{}] {}
 {}", case.name, f.name, skills::toolbox::run(&youzi, rid, std::slice::from_ref(f), w, r#"{"view":"read"}"#, 100_000).0.text);
@@ -3004,7 +3062,7 @@ pub(crate) mod tests {
         let mut before = Request::default();
         for (turn, q) in case.ask.split(">>").enumerate() {
             let p = h.youzi.as_ref().unwrap();
-            h.run_id = begin_run(p, None, None, q, "cloud:test", "Test").unwrap().run_id;
+            h.run_id = begin_run(p, None, q, "cloud:test", "Test").unwrap().run_id;
             let shown: Vec<reading::Source> = sources.iter().cloned().map(|mut s| { s.earlier = turn > 0; s }).collect();
             let prompt = reading::prompt(q, &shown);
             let request = Request { data: data_text.clone(), prompt: prompt.clone(), thinking, ..before.clone() };
@@ -3378,7 +3436,7 @@ pub(crate) mod tests {
         let mut h = TestHost::new(made_up_db(), access);
         h.target = target;
         let youzi = memory_db();
-        h.run_id = begin_run(&youzi, None, None, &q, "cloud:test", "Test").unwrap().run_id;
+        h.run_id = begin_run(&youzi, None, &q, "cloud:test", "Test").unwrap().run_id;
         h.youzi = Some(youzi);
         let all: Vec<&skills::Skill> = [skills::BOOKS, skills::FILMS, skills::WEB, skills::WORD, skills::EXCEL].iter().filter_map(|k| skills::skill(k)).collect();
         let mut tools = data::tools(&h.access);
@@ -3697,10 +3755,10 @@ pub(crate) mod tests {
     #[test]
     fn renamed_titles_are_kept() {
         let c = memory_db();
-        let b = begin_run(&c, None, None, "q", "local:x", "X").unwrap();
+        let b = begin_run(&c, None, "q", "local:x", "X").unwrap();
         c.execute("UPDATE sessions SET title = '我的', title_source = 'user'", []).unwrap();
         reply(&c, &b, "a");
-        begin_run(&c, Some(b.session_id), None, "另一个问题", "local:x", "X").unwrap();
+        begin_run(&c, Some(b.session_id), "另一个问题", "local:x", "X").unwrap();
         assert_eq!(listed_titles(&c)[0], "我的");
     }
 /// DevJanitor's Agent on 备份 with a real model, against the fake Mac and drive in a temp folder (nothing real

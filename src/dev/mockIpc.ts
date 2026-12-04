@@ -2572,11 +2572,6 @@ const pMemoryPlan = (sessionId: number | null, projectId: number | null, draftOf
   out.count = out.candidates.length;
   return out;
 };
-const pFileView = (f: PFile) => {
-  const cur = pCurrent(f);
-  const index = !f.indexed ? { kind: "none" } : (pky.jobs.get(f.id) ?? (cur && pky.built.has(cur.id) ? { kind: "ready" } : { kind: "incomplete" }));
-  return { id: f.id, projectId: f.projectId, currentVersion: f.currentVersion, indexed: f.indexed, versions: f.versions.map((v) => ({ version: v.version, addedAt: v.addedAt, file: pInfo(pky.artifacts.find((a) => a.id === v.artifact)!) })), index };
-};
 const pBuild = (f: PFile) => {
   const total = 8;
   let done = 0;
@@ -2746,7 +2741,7 @@ const pStatus = () => ({
   bill: pBillGauge(),
   generating: pky.runs.size > 0,
   active: [...pky.runs.values()].map((r) => ({ run: r.id, session: r.session, kind: r.kind, model: r.model, reading: r.reading ?? null, queued: !!r.queued, asking: !!r.asking })),
-  unseen: pky.sessions.filter((s) => s.unseen).length,
+  unseen: pTalk.unseen.size,
 });
 const pActivate = (key: string) => {
   const m = pModels.find((x) => x.key === key);
@@ -4177,9 +4172,11 @@ type PSession = {
   projectId: number | null; pinned: boolean; archived: boolean; sortOrder: number | null;
   instructions: string; presetId: number | null;
   scheduled: boolean; scheduleId: number | null; unseen: boolean; createdAt: string; private?: boolean; thinking?: boolean; effort?: string | null; knowledge?: boolean;
+  /** talk.rs: main · side (子对话) · temp (小窗 / 速记) · agent · work (a schedule's run). */
+  kind: "main" | "side" | "temp" | "agent" | "work"; prompt?: string; icon?: string | null;
 };
-const pNewSession = (title: string, projectId: number | null = null): PSession => ({
-  id: nextId++, title, titleSource: "auto", updatedAt: now(), root: null, nodes: [], projectId, pinned: false, archived: false, sortOrder: null,
+const pNewSession = (title: string, projectId: number | null = null, kind: PSession["kind"] = "agent"): PSession => ({
+  id: nextId++, kind, title, titleSource: "auto", updatedAt: now(), root: null, nodes: [], projectId, pinned: false, archived: false, sortOrder: null,
   instructions: "", presetId: null, scheduled: false, scheduleId: null, unseen: false, createdAt: now(),
 });
 // ---- phase 4: templates, instructions, context (instructions.rs / templates.rs / context.rs) ----
@@ -4281,22 +4278,75 @@ const pPlan = (s: PSession) => {
 };
 /** Rater 复盘 · 记录 (rater/record.rs): a review filled in a conversation of its own, kept out of 柚子's lists. */
 const pRecords = new Map<number, RaterRecord>();
-/** The 速记小窗's conversation (library.rs `capture_chat`): private and in no list until kept. */
-const pCapChat = { id: null as number | null };
-const pUnlisted = (id: number) => pRecords.has(id) || pCapChat.id === id || janitorChat.id === id;
-/** library.rs: which list a session shows in (a 复盘 · 记录, the 速记小窗's: none). */
-const pListOf = (s: PSession) =>
-  pUnlisted(s.id) ? "unlisted" : s.archived ? "archived" : s.pinned ? "pinned" : s.projectId != null && pky.projects.some((p) => p.id === s.projectId) ? `project:${s.projectId}` : "recent";
-const pRow = (s: PSession) => ({ id: s.id, title: s.title, projectId: s.projectId, pinned: s.pinned, archived: s.archived, updatedAt: s.updatedAt, scheduled: s.scheduled, unseen: s.unseen, private: !!s.private, thinking: s.thinking !== false, effort: s.effort ?? null, knowledge: !!s.knowledge, libraries: pKbOwn("s", s.id) });
-const pMembers = (list: string) => {
-  const ms = pky.sessions.filter((x) => pListOf(x) === list).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id);
-  if (pky.manual.has(list)) ms.sort((a, b) => (a.sortOrder == null ? 0 : 1) - (b.sortOrder == null ? 0 : 1) || (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-  return ms;
+// ---- 2.0 P3 (talk.rs, library.rs): the main conversation, its queue, joined messages and moods; temp sessions; 子对话 ----
+type PQueued = { id: number; content: string; files: ReturnType<typeof pInfo>[]; createdAt: string };
+const pTalk = {
+  queue: new Map<number, PQueued[]>(),
+  /** joined messages (「定时 · 名称」) and the ones not looked at yet */
+  tags: new Map<number, string>(),
+  unseen: new Set<number>(),
+  /** the main conversation's replies: the face their 「心情：…」 line gave */
+  moods: new Map<number, string>(),
+  temps: new Map<string, number>(),
+  persona: null as string | null,
+  templates: [
+    { id: 1, name: "英语口语陪练", prompt: "你是我的英语口语陪练，按雅思口语考试的样子一题一题问我，我答完指出一两个最值得改的地方。" },
+    { id: 2, name: "翻译", prompt: "把我发的内容翻译成英文，只输出译文。" },
+  ],
 };
-const pRegroup = (s: PSession, change: (x: PSession) => void) => {
-  const before = pListOf(s);
-  change(s);
-  if (pListOf(s) !== before) s.sortOrder = null;
+const P_MOODS = ["success", "wink", "surprised", "worried", "idle"];
+/** prompts.rs PERSONA / FLOOR */
+const P_PERSONA = "# 柚子\n\n你是柚子，住在 Pomelo 里，是 Elen 的老朋友。\n\n## 说话\n- 轻松随意，像老朋友聊天；能开玩笑，偶尔用个表情。\n- 短。先说结论，再说为什么；Elen 想听细节会再问。\n- 叫 Elen。\n- 不说套话，不为自己辩解，不动不动提醒风险；真有要紧的，一句话说清楚。\n\n## 做事\n- 有自己的看法：不同意就直说为什么，最后听 Elen 的。\n- 靠谱：说了做就做到；不确定就说不确定，不编。\n- 能直接做的先做；要 Elen 定的，一次问清楚。";
+const P_FLOOR = ["写 Pomelo 的数据只出卡片，Elen 点了才写。", "不删 Pomelo 的数据，不碰芝麻开门。", "不能发给云端的模块不读。", "花钱的先问。", "缺了必填的先问，不猜。"];
+const pMain = () => {
+  let m = pky.sessions.find((x) => x.kind === "main");
+  if (!m) pky.sessions.push((m = Object.assign(pNewSession("", null, "main"), { titleSource: "user" as const })));
+  return m;
+};
+const pTemp = (slot: string) => {
+  let id = pTalk.temps.get(slot);
+  if (id == null || !pky.sessions.some((x) => x.id === id)) {
+    const t = Object.assign(pNewSession("新对话", null, "temp"), { private: true });
+    pky.sessions.push(t);
+    pTalk.temps.set(slot, (id = t.id));
+  }
+  return id;
+};
+const pSides = () => pky.sessions.filter((x) => x.kind === "side").sort((a, b) => (a.sortOrder ?? -1e9) - (b.sortOrder ?? -1e9) || b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id);
+const pSideTop = () => Math.min(0, ...pSides().map((x) => x.sortOrder ?? 0)) - 1;
+const pSide = (id: unknown) => {
+  const x = pFind(id);
+  if (x.kind !== "side") throw "这不是子对话";
+  return x;
+};
+/** A schedule's result joins the main conversation, tagged and unseen (schedule.rs `join`). */
+const pJoin = (tag: string, content: string) => {
+  const m = pMain();
+  const path = pPath(m);
+  const n = pAdd(m, "assistant", content, path[path.length - 1]?.id ?? null, null);
+  n.state = "complete";
+  pShow(m, n);
+  pTalk.tags.set(n.id, tag);
+  pTalk.unseen.add(n.id);
+};
+/** talk.rs `send_queued`: the queue goes as one batch (its lines as questions in a row, one reply). */
+const pSendQueued = (sid: number, onEvent: unknown) => {
+  const q = pTalk.queue.get(sid) ?? [];
+  if (pBusyIn(sid) || !q.length) return null;
+  pTalk.queue.set(sid, []);
+  const x = pFind(sid);
+  const t = pTarget(sid);
+  const path = pPath(x);
+  let parent = path[path.length - 1]?.id ?? null;
+  let user: PNode | null = null;
+  for (const line of q) {
+    user = pAdd(x, "user", line.content || "请总结这些附件。", parent, null);
+    pky.used.set(user.id, { attachments: line.files.map((f) => f.id), files: [] });
+    parent = user.id;
+  }
+  const msg = pAdd(x, "assistant", "", user!.id, t.modelName);
+  pShow(x, msg);
+  return pRun(x, user!, msg, pThinks(t.ability, t.on), q.map((l) => l.content).join("\n"), { onEvent: onEvent ?? { onmessage: () => {} }, model: t.model, profileName: t.modelName, batch: q.length });
 };
 const pFind = (id: unknown) => {
   const s = pky.sessions.find((x) => x.id === id);
@@ -4312,26 +4362,33 @@ const pSnippet = (content: string, needle: string) => {
 };
 const pDoc = (s: PSession) =>
   [`# ${s.title}`, ...pPath(s).map((m) => [`## ${m.role === "user" ? "我" : "柚子"}`, m.content].join("\n\n"))].join("\n\n") + "\n";
-/** `&youzi=ready`: a few finished conversations and a project to organise. */
+/** `&youzi=ready`: the main conversation over a few days (with a 定时 result not looked at yet), two 子对话. */
 const pSeed = () => {
-  const done = (s: PSession, q: string, a: string) => {
+  const day = (n: number, h: number) => new Date(Date.now() - n * 86400000 - (new Date().getHours() - h) * 3600000).toISOString();
+  const done = (s: PSession, q: string, a: string, at: string) => {
     const path = pPath(s);
     const u = pAdd(s, "user", q, path[path.length - 1]?.id ?? null, null);
-    const r = pAdd(s, "assistant", a, u.id, "Qwen3.5 9B");
+    const r = pAdd(s, "assistant", a, u.id, "Flash Max");
     r.state = "complete";
+    u.createdAt = r.createdAt = at;
     pShow(s, r);
+    return r;
   };
-  const proj = { id: nextId++, name: "毕业论文", instructions: "用中文回答，引用注明出处。", sortOrder: 0 };
-  pky.projects.push(proj);
-  const a = pNewSession("向量数据库怎么选");
-  done(a, "向量数据库怎么选", "可以先看看 **SQLite 的向量扩展**，数据量小的时候够用。");
-  const b = pNewSession("周末去哪", proj.id);
-  b.projectId = null;
-  done(b, "周末去哪", "去公园走走，顺便想想向量检索的论文。");
-  const c = pNewSession("论文提纲", proj.id);
-  done(c, "论文提纲", "1. 引言\n2. 相关工作\n3. 方法");
-  [a, b, c].forEach((x, i) => (x.updatedAt = new Date(Date.now() - (3 - i) * 3600000).toISOString()));
-  pky.sessions.push(a, b, c);
+  const m = pMain();
+  done(m, "向量数据库怎么选", "数据量小先用 **SQLite 的向量扩展**，够用了；过了百万条再考虑别的。", day(2, 10));
+  done(m, "周末去哪", "去公园走走吧，天气预报说周六晴。", day(2, 21));
+  done(m, "帮我想想论文提纲", "1. 引言\n2. 相关工作\n3. 方法\n\n先把第 3 节写出来，其余的好补。", day(1, 15));
+  pJoin("定时 · 每周回顾", "这周记了 12 笔账、完成 9 件待办；投石问路里有一份投递等了两周，可以跟进了。");
+  const last = done(m, "今天有点累", "那就早点休息，明天的事我帮你记着。", day(0, 9));
+  pTalk.moods.set(last.id, "worried");
+  const side = (name: string, prompt: string, icon: string | null, q: string, r: string, at: string) => {
+    const x = Object.assign(pNewSession(name, null, "side"), { titleSource: "user" as const, prompt, icon, sortOrder: pSideTop() });
+    done(x, q, r, at);
+    x.updatedAt = at;
+    pky.sessions.push(x);
+  };
+  side("翻译", "把我发的内容翻译成英文，只输出译文。", "i:languages", "今天天气很好", "The weather is lovely today.", day(1, 11));
+  side("英语口语", "你是我的英语口语陪练，按雅思口语考试的样子一题一题问我。", null, "Let's start Part 2.", "Describe a place you like to go to relax.", day(0, 8));
   const tpl = (title: string, category: string, body: string, pinned: boolean) =>
     pky.templates.push({ id: nextId++, title, category, body, pinnedAt: pinned ? new Date(Date.now() - (10 - pky.templates.length) * 1000).toISOString() : null, lastUsedAt: null });
   tpl("润色中文", "写作", "请润色下面这段中文：保持原意，让语气更自然，少用套话。\n\n{{原文}}", true);
@@ -4339,20 +4396,12 @@ const pSeed = () => {
   tpl("总结长文", "阅读", "用要点总结下面的资料，再列出三个值得追问的问题。\n\n{{资料}}", true);
   tpl("对比两个方案", "思考", "比较 {{方案 A}} 和 {{方案 B}}，用表格列出优缺点，最后给出建议。", true);
   tpl("改写成正式邮件", "写作", "把下面的内容改写成一封正式的邮件，收件人是 {{收件人}}。\n\n{{内容}}", false);
-  pky.presets.push({ id: nextId++, name: "老师", content: "像耐心的老师一样一步一步解释，多举例子。" }, { id: nextId++, name: "翻译", content: "把我发的内容翻译成英文，只输出译文。" });
-  pky.global = "回复用中文，先给结论再解释。";
   pky.memories.push(
     { id: nextId++, content: "我住在新加坡，平时说中文和英文。", projectId: null, sharedProjectIds: [], enabled: true, localOnly: false, source: "manual", sourceSessionId: null, notedOn: "2026-09-20", createdAt: "2026-09-20T02:00:00.000Z", updatedAt: "2026-09-20T02:00:00.000Z" },
-    { id: nextId++, content: "论文引用用 APA 格式。", projectId: proj.id, sharedProjectIds: [], enabled: true, localOnly: false, source: "command", sourceSessionId: null, notedOn: "2026-10-02", createdAt: "2026-10-02T02:00:00.000Z", updatedAt: "2026-10-02T02:00:00.000Z" },
+    { id: nextId++, content: "论文引用用 APA 格式。", projectId: null, sharedProjectIds: [], enabled: true, localOnly: false, source: "command", sourceSessionId: null, notedOn: "2026-10-02", createdAt: "2026-10-02T02:00:00.000Z", updatedAt: "2026-10-02T02:00:00.000Z" },
     { id: nextId++, content: "月薪的具体数字只给本地模型看。", projectId: null, sharedProjectIds: [], enabled: true, localOnly: true, source: "manual", sourceSessionId: null, notedOn: "2026-10-05", createdAt: "2026-10-05T02:00:00.000Z", updatedAt: "2026-10-08T02:00:00.000Z" },
   );
-  const report = youziHandlers.youzi_import_file({ path: "/mock/开题报告.pdf" }) as { id: number };
-  const fid = youziHandlers.youzi_project_file_add({ projectId: proj.id, artifactId: report.id }) as number;
-  pky.files.find((f) => f.id === fid)!.indexed = true;
-  pky.built.add(report.id);
-  const old = pNewSession("新对话");
-  old.updatedAt = new Date(Date.now() - 40 * 86400000).toISOString();
-  pky.sessions.push(old);
+  youziHandlers.youzi_import_file({ path: "/mock/开题报告.pdf" });
 };
 
 const pTitle = (prompt: string) => {
@@ -4427,6 +4476,8 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
     msg.state = state === "completed" ? "complete" : state;
     msg.error = error;
     pky.runs.delete(runId);
+    if (s.kind === "main" && state === "completed") pTalk.moods.set(msg.id, P_MOODS[msg.id % P_MOODS.length]);
+    if (s.kind === "main" && state !== "interrupted") window.setTimeout(() => pSendQueued(s.id, null), 1500);
     if (state !== "interrupted") for (const q of pky.asks.get(msg.id) ?? []) if (q.state === "waiting") q.state = "cancelled";
     emit({ kind: "done", state, error, reasoningMs: msg.reasoningMs });
   };
@@ -4685,7 +4736,8 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
       const page = pky.pages.get(user.id);
       const seen = page && `这是开发版的**模拟回答**。我看到你正在看：${page.label}\n\n> ${page.result.split("\n").join("\n> ")}\n`;
       const scheduled = a.readOnly ? "这是开发版的**模拟回答**：定时任务到点写好了。正式版会先查柚儿园的数据（只读），再写成这样一段。" : undefined;
-      run.timer = pStream(msg, thinking, prompt, emit, done, seen ?? scheduled ?? (sources.length ? `${MOCK_REPLY}（参考了检索到的资料 [1]）` : undefined));
+      const batch = (a.batch as number | undefined) ?? 1;
+      run.timer = pStream(msg, thinking, prompt, emit, done, seen ?? scheduled ?? (batch > 1 ? `这是开发版的**模拟回答**：排着的 ${batch} 句一起回你。` : undefined) ?? (sources.length ? `${MOCK_REPLY}（参考了检索到的资料 [1]）` : undefined));
     }
   };
   // the local server answers one at a time (provider.rs local_turn): wait for the earlier ones
@@ -4844,6 +4896,7 @@ const pScheduleRun = (s: PSchedule, slot?: string) => {
   const finish = () => {
     if (pBusyIn(mine)) return void setTimeout(finish, 500);
     if (started && pky.active?.key === started) (pky.active = null), (pky.readiness = "idle");
+    if (reply) pJoin(`定时 · ${s.name}`, reply.state === "failed" ? `这次没写成：${reply.error ?? ""}` : s.builtin === "yearly" && reply.state === "complete" ? `${new Date().getFullYear()} 年的年度总结写好了，在 Atlas 里。` : reply.content.trim() ? reply.content : "这次停下了，什么都没写。");
     // schedule.rs drop_chat: 年度总结 without 留对话 drops its conversation once the letter is written (a failed one stays)
     if (s.builtin === "yearly" && !s.keepChat && reply?.state === "complete") pky.sessions = pky.sessions.filter((x) => x.id !== mine);
     pScheduleRunning = null;
@@ -4856,8 +4909,8 @@ const pScheduleRun = (s: PSchedule, slot?: string) => {
       return void setTimeout(go, 500);
     }
     const d = new Date();
-    const sess = pNewSession(`${s.name} · ${d.getMonth() + 1}/${d.getDate()}`);
-    Object.assign(sess, { titleSource: "user", scheduled: true, scheduleId: s.id, unseen: true });
+    const sess = pNewSession(`${s.name} · ${d.getMonth() + 1}/${d.getDate()}`, null, "work");
+    Object.assign(sess, { titleSource: "user", scheduled: true, scheduleId: s.id });
     pky.sessions.push(sess);
     mine = sess.id;
     const user = pAdd(sess, "user", s.prompt, null, null);
@@ -4992,11 +5045,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     if (p && [...p].length > 2000) throw "提示词太长了（最多 2000 个字）";
     pBrief.prompt = p === pBriefDefault ? null : p;
     return pBriefOut();
-  },
-  youzi_seen: (a) => {
-    const s = pky.sessions.find((x) => x.id === a.sessionId);
-    if (s) s.unseen = false;
-    return null;
   },
   youzi_handbook: () => pHandbook(),
   youzi_info: () => ({ mode: "mock", dbPath: "/mock/Pomelo OS Dev/youzi.db", filesDir: "/mock/Pomelo OS Dev/youzi-files", schemaVersion: 6, error: null }),
@@ -5152,13 +5200,94 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     return null;
   },
   youzi_cloud_key_remove: (a) => (pky.keys.delete(a.service as string), null),
+  youzi_main: () => {
+    const m = pMain();
+    const last = [...m.nodes].reverse().find((n) => n.role === "assistant" && n.state === "complete" && !pTalk.tags.has(n.id));
+    const mood = last && pTalk.moods.get(last.id);
+    return { id: m.id, unseen: m.nodes.filter((n) => pTalk.unseen.has(n.id)).length, mood: mood ? [mood, last!.createdAt] : null };
+  },
+  youzi_main_seen: () => (pMain().nodes.forEach((n) => pTalk.unseen.delete(n.id)), null),
+  youzi_page: (a) => {
+    const all = youziHandlers.youzi_messages({ sessionId: a.sessionId }) as { id: number }[];
+    const at = a.before == null ? -1 : all.findIndex((m) => m.id === a.before);
+    const end = at < 0 ? all.length : at;
+    const start = Math.max(0, end - 40);
+    return { messages: all.slice(start, end), more: start > 0 };
+  },
+  youzi_queue: (a) => structuredClone(pTalk.queue.get(a.sessionId as number) ?? []),
+  youzi_queue_add: (a) => {
+    const text = String(a.text).trim();
+    const files = ((a.attachments as number[] | undefined) ?? []).map((id) => pInfo(pArt(id)));
+    if (!text && !files.length) throw "问题不能为空";
+    const list = pTalk.queue.get(a.sessionId as number) ?? [];
+    const id = nextId++;
+    list.push({ id, content: text, files, createdAt: now() });
+    pTalk.queue.set(a.sessionId as number, list);
+    return id;
+  },
+  youzi_unqueue: (a) => {
+    for (const [k, list] of pTalk.queue) pTalk.queue.set(k, list.filter((x) => x.id !== a.id));
+    return null;
+  },
+  youzi_send_queued: (a) => pSendQueued(a.sessionId as number, a.onEvent),
+  // 插话: the reply stops (kept, marked) and the queue with this line goes at once
+  youzi_interrupt: (a) => {
+    const sid = a.sessionId as number;
+    youziHandlers.youzi_queue_add({ sessionId: sid, text: a.text, attachments: a.attachments });
+    for (const r of [...pky.runs.values()]) if (r.session === sid) r.done("interrupted", null);
+    return pSendQueued(sid, a.onEvent);
+  },
+  youzi_temp: (a) => pTemp(String(a.slot)),
+  youzi_temp_clear: (a) => {
+    const id = pTalk.temps.get(String(a.slot));
+    if (pBusyIn(id)) throw "柚子还在写，等它写完再开新对话。";
+    pky.sessions = pky.sessions.filter((x) => x.id !== id);
+    pTalk.temps.delete(String(a.slot));
+    return null;
+  },
+  youzi_temp_keep: (a) => {
+    const t = pky.sessions.find((x) => x.id === pTalk.temps.get(String(a.slot)));
+    if (!t) throw "还没聊过";
+    Object.assign(t, { kind: "side", private: false, title: pTitle(pPath(t).find((m) => m.role === "user")?.content ?? ""), titleSource: "auto", sortOrder: pSideTop() });
+    pTalk.temps.delete(String(a.slot));
+    return t.id;
+  },
+  youzi_sides: () => pSides().map((x) => ({ id: x.id, title: x.title, icon: x.icon ?? null, prompt: x.prompt ?? "", private: !!x.private, updatedAt: x.updatedAt, used: x.nodes.length > 0 })),
+  youzi_side_templates: () => structuredClone(pTalk.templates),
+  youzi_side_create: (a) => {
+    const prompt = String(a.prompt ?? "").trim();
+    if ([...prompt].length > 20000) throw "提示词最多 20000 字";
+    const name = String(a.name).split(/\s+/).filter(Boolean).join(" ").slice(0, 40) || "新对话";
+    const x = Object.assign(pNewSession(name, null, "side"), { titleSource: "user" as const, prompt, icon: (a.icon as string | null) ?? null, sortOrder: pSideTop() });
+    pky.sessions.push(x);
+    return x.id;
+  },
+  youzi_side_rename: (a) => (Object.assign(pSide(a.id), { title: String(a.name).split(/\s+/).filter(Boolean).join(" ").slice(0, 40) || "新对话", titleSource: "user" }), null),
+  youzi_side_prompt: (a) => (Object.assign(pSide(a.id), { prompt: String(a.prompt).trim() }), null),
+  youzi_side_icon: (a) => (Object.assign(pSide(a.id), { icon: (a.icon as string | null) ?? null }), null),
+  youzi_side_private: (a) => ((pSide(a.id).private = !!a.private), null),
+  youzi_side_reorder: (a) => ((a.ids as number[]).forEach((id, i) => (pSide(id).sortOrder = i)), null),
+  youzi_side_delete: (a) => {
+    if (pBusyIn(a.id as number)) throw "还在回复，等它写完或先停止。";
+    pSide(a.id);
+    pky.sessions = pky.sessions.filter((x) => x.id !== a.id);
+    return null;
+  },
+  youzi_persona: () => ({ text: pTalk.persona ?? P_PERSONA, default: P_PERSONA, changed: pTalk.persona != null, floor: P_FLOOR }),
+  youzi_persona_save: (a) => {
+    const t = a.text == null ? null : String(a.text).trim();
+    if (t === "") throw "人格不能是空的";
+    pTalk.persona = t === P_PERSONA ? null : t;
+    return null;
+  },
+  youzi_conversation_kb: (a) => ({ on: !!pFind(a.sessionId).knowledge, libraries: pKbOwn("s", a.sessionId as number) }),
   youzi_messages: (a) => {
     const s = pky.sessions.find((x) => x.id === a.sessionId);
     if (!s) throw "找不到这个对话，可能已经被删除了";
     return pPath(s).map((m) => {
       const sib = pSiblings(s, m);
       const { parent: _p, activeChild: _c, ...rest } = m;
-      return { ...rest, versionIndex: sib.indexOf(m) + 1, versionCount: sib.length, files: m.role === "user" ? pMessageFiles(m) : [], notes: pky.notes.get(m.id) ?? [], atlas: pky.atlas.get(m.id) ?? null, memories: pky.runMemories.get(m.id) ?? [], queries: pky.queries.get(m.id) ?? [], sources: pky.sources.get(m.id) ?? [], asks: pky.asks.get(m.id) ?? [], janitor: structuredClone(janitorCards.get(m.id) ?? []), card: pCardOut(pky.cards.get(m.id)) ?? null, edit: pky.edits.get(m.id) ?? null, editFile: pky.editFiles.get(m.id) ?? null, page: pky.pages.get(m.id) ?? null, skills: m.role === "user" ? pAskedOf(m.id).map((k) => P_SKILLS.find((x) => x.key === k)?.name ?? k) : [] };
+      return { ...rest, versionIndex: sib.indexOf(m) + 1, versionCount: sib.length, files: m.role === "user" ? pMessageFiles(m) : [], notes: pky.notes.get(m.id) ?? [], atlas: pky.atlas.get(m.id) ?? null, memories: pky.runMemories.get(m.id) ?? [], queries: pky.queries.get(m.id) ?? [], sources: pky.sources.get(m.id) ?? [], asks: pky.asks.get(m.id) ?? [], janitor: structuredClone(janitorCards.get(m.id) ?? []), card: pCardOut(pky.cards.get(m.id)) ?? null, edit: pky.edits.get(m.id) ?? null, editFile: pky.editFiles.get(m.id) ?? null, page: pky.pages.get(m.id) ?? null, tag: pTalk.tags.get(m.id) ?? null, unseen: pTalk.unseen.has(m.id), mood: pTalk.moods.get(m.id) ?? null, skills: m.role === "user" ? pAskedOf(m.id).map((k) => P_SKILLS.find((x) => x.key === k)?.name ?? k) : [] };
     });
   },
   youzi_send: (a) => {
@@ -5168,24 +5297,9 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     attachments.forEach(pArt);
     const t = pTarget((a.sessionId as number | null) ?? null);
     const { modelName, ability } = t;
-    let s = pky.sessions.find((x) => x.id === a.sessionId);
-    if (!s) {
-      s = pNewSession(pTitle(prompt), (a.projectId as number | null) ?? null);
-      const d = a.instructions as PSetting | null;
-      if (d) Object.assign(s, { instructions: d.content.trim(), presetId: pky.presets.some((x) => x.id === d.presetId) ? d.presetId : null });
-      if (a.memoryOff) pky.memoryOffSessions.add(s.id);
-      const kd = a.knowledge as { on: boolean; libraries: number[] } | null;
-      if (kd?.on) s.knowledge = true;
-      if (kd?.libraries.length) pkb.own.set(`s${s.id}`, kd.libraries.filter((l) => pkb.libraries.some((x) => x.id === l)));
-      pky.sessions.push(s);
-      if (a.capture) {
-        pky.sessions = pky.sessions.filter((x) => x.id !== pCapChat.id);
-        s.private = true;
-        pCapChat.id = s.id;
-      }
-    }
+    const s = pFind(a.sessionId);
+    if (s.kind === "main" && (pTalk.queue.get(s.id) ?? []).length) throw "还有排着的话，先等它们发出去。";
     const thinking = pThinks(ability, t.on);
-    if (s.archived) pRegroup(s, (x) => (x.archived = false));
     const path = pPath(s);
     const fit = pFitError(pRequest(s, path, prompt));
     const leaf = path[path.length - 1] ?? null;
@@ -5332,24 +5446,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     pky.sessions = pky.sessions.filter((x) => x.id !== a.session);
     return [...pRecords.values()].map((r) => structuredClone(r));
   },
-  youzi_library: () => ({
-    pinned: pMembers("pinned").map(pRow),
-    projects: [...pky.projects]
-      .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
-      .map((p) => ({ ...p, includeGlobalMemories: p.includeGlobalMemories ?? true, sessions: pMembers(`project:${p.id}`).map(pRow), files: pky.files.filter((f) => f.projectId === p.id).length, libraries: pKbOwn("p", p.id) })),
-    recent: pMembers("recent").map(pRow),
-    archived: pMembers("archived").map(pRow),
-  }),
-  youzi_rename: (a) => {
-    const s = pFind(a.id);
-    const t = String(a.title).trim();
-    if (t) Object.assign(s, { title: t.slice(0, 120), titleSource: "user" });
-    else Object.assign(s, { title: pTitle(pPath(s).find((m) => m.role === "user")?.content ?? ""), titleSource: "auto" });
-    return null;
-  },
-  youzi_pin: (a) => ((a.ids as number[]).forEach((id) => pRegroup(pFind(id), (x) => (x.pinned = !!a.pinned))), null),
-  youzi_archive: (a) => ((a.ids as number[]).forEach((id) => pRegroup(pFind(id), (x) => (x.archived = !!a.archived))), null),
-  youzi_private: (a) => ((a.ids as number[]).forEach((id) => (pFind(id).private = !!a.private)), null),
   youzi_ask_answer: (a) => {
     const all = [...pky.asks.values()].flat();
     const q = all.find((x) => x.id === a.askId);
@@ -5372,55 +5468,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     pFind(a.sessionId as number).knowledge = true;
     pkb.own.set(`s${a.sessionId}`, a.libraryIds as number[]);
     return null;
-  },
-  youzi_move: (a) => ((a.ids as number[]).forEach((id) => pRegroup(pFind(id), (x) => (x.projectId = (a.projectId as number | null) ?? null))), null),
-  youzi_delete: (a) => {
-    if ((a.ids as number[]).some(pBusyIn)) throw "这个对话正在写回复，等它写完再删除。";
-    pky.sessions = pky.sessions.filter((x) => !(a.ids as number[]).includes(x.id));
-    return null;
-  },
-  youzi_project_create: (a) => {
-    const id = nextId++;
-    pky.projects.push({ id, name: String(a.name).trim().slice(0, 60) || "未命名项目", instructions: String(a.instructions).trim(), sortOrder: Math.min(0, ...pky.projects.map((p) => p.sortOrder)) - 1, includeGlobalMemories: a.includeGlobalMemories !== false });
-    pkb.own.set(`p${id}`, (a.libraries as number[] | undefined) ?? []);
-    return id;
-  },
-  youzi_project_update: (a) => {
-    const p = pky.projects.find((x) => x.id === a.id)!;
-    Object.assign(p, { name: String(a.name).trim().slice(0, 60) || "未命名项目", instructions: String(a.instructions).trim(), includeGlobalMemories: a.includeGlobalMemories !== false });
-    pkb.own.set(`p${p.id}`, (a.libraries as number[] | undefined) ?? []);
-    return null;
-  },
-  youzi_project_delete: (a) => {
-    pky.sessions.forEach((s) => s.projectId === a.id && pRegroup(s, (x) => (x.projectId = null)));
-    pky.memories.forEach((m) => {
-      m.sharedProjectIds = m.sharedProjectIds.filter((x) => x !== a.id);
-      if (m.projectId === a.id) Object.assign(m, { projectId: null, enabled: false, sharedProjectIds: [], updatedAt: now() });
-    });
-    pky.projects = pky.projects.filter((p) => p.id !== a.id);
-    return null;
-  },
-  youzi_projects_reorder: (a) => ((a.ids as number[]).forEach((id, i) => (pky.projects.find((p) => p.id === id)!.sortOrder = i)), null),
-  youzi_drop: (a) => {
-    const s = pFind(a.id);
-    const list = a.list as string;
-    const members = pMembers(list).map((x) => x.id);
-    const target = (a.before ?? a.after) as number | null;
-    if (target != null && !members.includes(target)) throw "对话列表已经变了，请重新拖一次";
-    if (target === s.id) return false;
-    const order = members.filter((x) => x !== s.id);
-    const at = a.before != null ? order.indexOf(a.before as number) : a.after != null ? order.indexOf(a.after as number) + 1 : 0;
-    order.splice(Math.max(0, at), 0, s.id);
-    if (pListOf(s) === list && order.join() === members.join()) return false;
-    pRegroup(s, (x) => {
-      if (list === "pinned") Object.assign(x, { pinned: true, archived: false });
-      else if (list === "recent") Object.assign(x, { pinned: false, archived: false, projectId: null });
-      else if (list === "archived") x.archived = true;
-      else Object.assign(x, { pinned: false, archived: false, projectId: Number(list.slice(8)) });
-    });
-    order.forEach((id, i) => (pFind(id).sortOrder = i));
-    pky.manual.add(list);
-    return true;
   },
   youzi_search: (a) => {
     const words = String(a.q).toLowerCase().split(/\s+/).filter(Boolean);
@@ -5528,31 +5575,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     if (x) x.lastUsedAt = now();
     return null;
   },
-  youzi_instructions: (a) => pPreview((a.sessionId as number | null) ?? null, (a.projectId as number | null) ?? null, (a.draft as PSetting | null) ?? null),
-  youzi_session_instructions_save: (a) => {
-    const st = a.setting as PSetting;
-    Object.assign(pFind(a.sessionId), { instructions: st.content.trim(), presetId: st.presetId });
-    return null;
-  },
-  youzi_global_instructions: () => pky.global,
-  youzi_global_instructions_save: (a) => ((pky.global = String(a.content).trim()), null),
-  youzi_presets: () => pky.presets,
-  youzi_preset_save: (a) => {
-    const name = String(a.name).split(/\s+/).filter(Boolean).join(" ");
-    if (!name) throw "预设要有名称";
-    if (a.id == null) {
-      const id = nextId++;
-      pky.presets.push({ id, name, content: String(a.content).trim() });
-      return id;
-    }
-    Object.assign(pky.presets.find((x) => x.id === a.id)!, { name, content: String(a.content).trim() });
-    return a.id;
-  },
-  youzi_preset_delete: (a) => {
-    pky.presets = pky.presets.filter((x) => x.id !== a.id);
-    pky.sessions.forEach((x) => x.presetId === a.id && (x.presetId = null));
-    return null;
-  },
   youzi_context: (a) => {
     if (pBusyIn(a.sessionId as number)) return null;
     try {
@@ -5631,39 +5653,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const lines = ["第七条 押金", "押金在退房验收后七天内退还，逾期按日加付利息。", "第八条 维修", "房屋自然损耗由甲方负责维修。"];
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="612" height="792" viewBox="0 0 612 792"><rect width="612" height="792" fill="white"/>${lines.map((t, i) => `<text x="90" y="${170 + i * 26}" font-size="14" fill="#222">${t}</text>`).join("")}<text x="306" y="760" font-size="11" text-anchor="middle" fill="#888">iii</text></svg>`;
     return { image: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`, boxes: rects.map(([x, y, w, h]) => [x / 612, (792 - y - h) / 792, w / 612, h / 792]), label: "iii" };
-  },
-  youzi_project_files: (a) => pky.files.filter((f) => f.projectId === a.projectId).map(pFileView),
-  youzi_project_file_add: (a) => {
-    const art = pArt(a.artifactId as number);
-    const dup = pky.files.find((f) => f.projectId === a.projectId && f.versions.some((v) => v.artifact === art.id));
-    if (dup) throw `项目里已有这份资料：${pCurrent(dup)?.name}`;
-    const id = nextId++;
-    pky.files.push({ id, projectId: a.projectId as number, currentVersion: 1, indexed: false, versions: [{ version: 1, artifact: art.id, addedAt: now() }] });
-    return id;
-  },
-  youzi_project_file_replace: (a) => {
-    const f = pky.files.find((x) => x.id === a.fileId)!;
-    const art = pArt(a.artifactId as number);
-    if (pCurrent(f)?.id === art.id) throw "选的文件和现在的版本一样";
-    const next = Math.max(...f.versions.map((v) => v.version)) + 1;
-    f.versions.push({ version: next, artifact: art.id, addedAt: now() });
-    f.currentVersion = next;
-    pky.jobs.delete(f.id);
-    if (f.indexed) pBuild(f);
-    return null;
-  },
-  youzi_project_file_remove: (a) => {
-    pky.files = pky.files.filter((x) => x.id !== a.fileId);
-    pky.jobs.delete(a.fileId as number);
-    return null;
-  },
-  youzi_project_file_index: (a) => {
-    const f = pky.files.find((x) => x.id === a.fileId)!;
-    f.indexed = !!a.indexed;
-    pky.jobs.delete(f.id);
-    if (f.indexed) pBuild(f);
-    else pky.built.delete(pCurrent(f)?.id ?? -1);
-    return null;
   },
   youzi_index_rebuild: (a) => (pBuild(pky.files.find((x) => x.id === a.fileId)!), null),
   youzi_index_stop: (a) => (pky.jobs.delete(a.fileId as number), null),
@@ -6642,24 +6631,9 @@ const captureHandlers: Record<string, (a: Args) => unknown> = {
     return null;
   },
   capture_undo: () => handlers.undo_last({}),
-  capture_chat: () => {
-    const s = pky.sessions.find((x) => x.id === pCapChat.id);
-    return s ? { id: s.id } : null;
-  },
-  capture_chat_clear: () => {
-    if (pBusyIn(pCapChat.id)) throw "柚子还在写，等它写完再开新对话。";
-    pky.sessions = pky.sessions.filter((x) => x.id !== pCapChat.id);
-    pCapChat.id = null;
-    return null;
-  },
-  capture_chat_keep: () => {
-    const s = pky.sessions.find((x) => x.id === pCapChat.id);
-    if (!s) throw "这个对话已经没有了";
-    s.private = false;
-    pCapChat.id = null;
-    console.info("[mock] 在 Pomelo 里继续对话:", s.id, s.title);
-    return null;
-  },
+  capture_chat: () => ({ id: pTemp("capture") }),
+  capture_chat_clear: () => youziHandlers.youzi_temp_clear({ slot: "capture" }),
+  capture_chat_keep: () => void console.info("[mock] 存成子对话，在主窗口打开:", youziHandlers.youzi_temp_keep({ slot: "capture" })),
   capture_fit: (a) => void console.info("[mock] 速记小窗", a.chat ? "变高（对话）" : "回到原来的高度"),
   capture_open: (a) => void console.info("[mock] 在主窗口打开", a.path, JSON.stringify(a.hit)),
   capture_hide: (a) => void console.info("[mock] 速记小窗收起", a.refocus ? "（回到原来的 App）" : ""),

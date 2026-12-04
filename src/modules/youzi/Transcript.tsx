@@ -21,16 +21,20 @@
 // - Links open in the browser (Rust); code blocks copy; right-click a formula → 复制 LaTeX; a selection
 //   spanning messages or formulas copies as plain text with formulas as written.
 // - ⌘F finds in the page with the CSS Custom Highlight API (no DOM changes).
+// - 2.0 P3, the main conversation (`main`): a date line opens each day; only the last question can be edited and only
+//   its reply regenerated (no versions kept); a reply joined from elsewhere carries its tag (「定时 · 名称」, a dot until
+//   seen); lines queued while it writes show dashed after it (× takes one back); a cut reply (插话, 停下) shows 中断.
+//   Earlier pages load when scrolled near the top (the reader stays where they were).
 import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { AlarmClock, ArrowDown, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, ExternalLink, FileDown, MapPin, Pencil, RotateCcw, X } from "@/shared/icons";
+import { AlarmClock, ArrowDown, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, ExternalLink, FileDown, Hourglass, MapPin, Pencil, RotateCcw, Square, X } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
-import { ThinkLine } from "@/shared/handParts";
+import { ThinkLine, Tip } from "@/shared/handParts";
 import { api } from "@/shared/ipc";
 import { Button } from "@/shared/ui";
 import { Menu, type MenuAt, type MenuRow } from "@/app/Menu";
-import { youziApi, type Card, type CardField, type ChatMessage, type Note, type Query, type QueryRecord, type ReadingProgress, type Source } from "./api";
+import { youziApi, type Card, type CardField, type ChatMessage, type Queued, type Note, type Query, type QueryRecord, type ReadingProgress, type Source } from "./api";
 import { MessageFiles, openFile } from "./Files";
 import { openKnowledge } from "./Knowledge";
 import { AskCard, AskedLines } from "./AskCard";
@@ -152,8 +156,14 @@ function EditBox(props: { initial: string; onCancel: () => void; onSubmit: (text
 
 function Notice(props: { m: ChatMessage; retry?: () => void }) {
   const { m } = props;
-  const text =
-    m.state === "failed" ? `生成失败：${m.error ?? "原因不明"}` : m.state === "cancelled" ? "已停止" : m.state === "interrupted" ? "回复中断了" : null;
+  if (m.state === "interrupted")
+    return (
+      <div data-find-skip className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
+        <Square size={11} className="text-destructive" />
+        中断
+      </div>
+    );
+  const text = m.state === "failed" ? `生成失败：${m.error ?? "原因不明"}` : m.state === "cancelled" ? "已停止" : null;
   if (!text) return null;
   return (
     <div data-find-skip className={`mt-1.5 flex items-center gap-3 text-sm ${m.state === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
@@ -506,6 +516,11 @@ type ItemProps = {
   pinned: boolean;
   busy: boolean;
   last: boolean;
+  /** The main conversation: only the last question changes (its reply regenerates); no versions. */
+  editable: boolean;
+  regenerable: boolean;
+  /** A date line before it (a new day). */
+  day: string | null;
   editing: boolean;
   onEdit: () => void;
   onCancelEdit: () => void;
@@ -538,10 +553,10 @@ function Item(p: ItemProps) {
       ...(tex ? [{ label: "复制 LaTeX", icon: <Copy size={14} />, onSelect: copy(tex) }, "-" as const] : []),
       { label: "复制", icon: <Copy size={14} />, onSelect: copy(m.content) },
       ...(m.role === "user"
-        ? p.busy ? [] : [{ label: "修改问题", icon: <Pencil size={14} />, onSelect: p.onEdit }]
+        ? p.busy || !p.editable ? [] : [{ label: "修改问题", icon: <Pencil size={14} />, onSelect: p.onEdit }]
         : [
             ...(m.content.trim() && m.state === "complete" ? [{ label: "保存为 Word", icon: <FileDown size={14} />, onSelect: () => setWord(true) }] : []),
-            ...(p.busy ? [] : [{ label: "重新生成", icon: <RotateCcw size={14} />, onSelect: p.onRegenerate }]),
+            ...(p.busy || !p.regenerable ? [] : [{ label: "重新生成", icon: <RotateCcw size={14} />, onSelect: p.onRegenerate }]),
           ]),
     ];
     setCtx({ x: e.clientX, y: e.clientY, rows });
@@ -549,12 +564,21 @@ function Item(p: ItemProps) {
   const menu = ctx && <Menu {...ctx} onClose={() => setCtx(null)} />;
   const links = useMemo(() => (m.queries ?? []).flatMap((q) => q.records), [m.queries]);
   const streaming = m.state === "streaming";
-  const divider = p.divider && (
-    <div data-find-skip className="flex items-center gap-3 text-xs text-muted-foreground">
-      <span className="h-px flex-1 bg-border" />
-      {p.divider}
-      <span className="h-px flex-1 bg-border" />
-    </div>
+  const divider = (
+    <>
+      {p.day && (
+        <div data-find-skip className="yz-day">
+          <span>{p.day}</span>
+        </div>
+      )}
+      {p.divider && (
+        <div data-find-skip className="flex items-center gap-3 text-xs text-muted-foreground">
+          <span className="h-px flex-1 bg-border" />
+          {p.divider}
+          <span className="h-px flex-1 bg-border" />
+        </div>
+      )}
+    </>
   );
   if (m.role === "user")
     return (
@@ -579,9 +603,11 @@ function Item(p: ItemProps) {
           {!p.editing && (
             <div className="msg-actions mt-1 flex items-center opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
               <Versions m={m} disabled={p.busy} onSwitch={p.onSwitch} />
-              <ActionButton label="修改问题" disabled={p.busy} onClick={p.onEdit}>
-                <Pencil size={14} />
-              </ActionButton>
+              {p.editable && (
+                <ActionButton label="修改问题" disabled={p.busy} onClick={p.onEdit}>
+                  <Pencil size={14} />
+                </ActionButton>
+              )}
               <CopyButton text={m.content} />
             </div>
           )}
@@ -594,7 +620,16 @@ function Item(p: ItemProps) {
   const writingNow = streaming && !waiting.length;
   const thinkingLive = writingNow && !m.content;
   return (
+    <>
+    {divider}
     <div className="group" data-msg={m.id} onContextMenu={onMenu}>
+      {m.tag && (
+        <div data-find-skip className="yz-tag">
+          <AlarmClock size={13} />
+          <span>{m.tag}</span>
+          {m.unseen && <i className="yz-dot" />}
+        </div>
+      )}
       {m.queries?.some((q) => q.state !== "done") && <Queries queries={m.queries.filter((q) => q.state !== "done")} />}
       <AskedLines asks={asks} />
       {(m.notes?.length ?? 0) > 0 && <Notes notes={m.notes} />}
@@ -618,7 +653,7 @@ function Item(p: ItemProps) {
       {!streaming && <SourceList sources={citedIn(m.content, m.sources ?? [])} onOpen={p.onOpenSource} />}
       {writingNow && !m.content && !m.reasoning && !m.reading && (m.queued ? <p className="animate-pulse font-reading text-sm text-muted-foreground">{m.model?.startsWith("cloud:") ? "云端忙，稍等…" : "排队中…"}</p> : <ThinkLine>柚子在想…</ThinkLine>)}
       {!streaming && <UsedMemories memories={m.memories ?? []} />}
-      <Notice m={m} retry={p.last && !p.busy && RETRYABLE.has(m.state) ? p.onRegenerate : undefined} />
+      <Notice m={m} retry={p.last && p.regenerable && !p.busy && RETRYABLE.has(m.state) && m.state !== "interrupted" ? p.onRegenerate : undefined} />
       {!streaming && (
         <div
           className={`msg-actions mt-1 -ml-1.5 flex items-center transition-opacity duration-150 ${p.pinned ? "" : "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"}`}
@@ -627,16 +662,31 @@ function Item(p: ItemProps) {
           <ActionButton label="保存为 Word" disabled={!m.content.trim() || m.state !== "complete"} onClick={() => setWord(true)}>
             <FileDown size={14} />
           </ActionButton>
-          <ActionButton label="重新生成" disabled={p.busy} onClick={p.onRegenerate}>
-            <RotateCcw size={14} />
-          </ActionButton>
+          {p.regenerable && (
+            <ActionButton label="重新生成" disabled={p.busy} onClick={p.onRegenerate}>
+              <RotateCcw size={14} />
+            </ActionButton>
+          )}
           <Versions m={m} disabled={p.busy} onSwitch={p.onSwitch} />
         </div>
       )}
       {word && <WordDialog messageId={m.id} onClose={() => setWord(false)} />}
       {menu}
     </div>
+    </>
   );
+}
+
+const WEEK = "日一二三四五六";
+const dayOf = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+/** 「今天 · 12 月 4 日 · 周五」 for a message's time (none: being written, today). */
+function dayLine(at: string): { key: string; label: string } {
+  const d = at ? new Date(at.includes("T") || at.endsWith("Z") ? at : at.replace(" ", "T") + "Z") : new Date();
+  const now = new Date();
+  const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const pre = dayOf(d) === dayOf(now) ? "今天 · " : dayOf(d) === dayOf(y) ? "昨天 · " : "";
+  const year = d.getFullYear() === now.getFullYear() ? "" : `${d.getFullYear()} 年 `;
+  return { key: dayOf(d), label: `${pre}${year}${d.getMonth() + 1} 月 ${d.getDate()} 日 · 周${WEEK[d.getDay()]}` };
 }
 
 /** "已切换到 X" goes on a question whose reply came from another model than the previous reply. */
@@ -776,6 +826,14 @@ export function Transcript(props: {
   compact?: boolean;
   /** More under each reply (DevJanitor's cards). */
   extra?: (m: ChatMessage, streaming: boolean) => ReactNode;
+  /** The main conversation (2.0 P3): date lines, only the last question changes. */
+  main?: boolean;
+  /** Lines waiting to go after the reply being written; × takes one back. */
+  queued?: Queued[];
+  onUnqueue?: (id: number) => void;
+  /** Earlier messages to load (scrolled near the top). */
+  more?: boolean;
+  onMore?: () => void;
 }) {
   const { messages, busy } = props;
   const toast = useToast();
@@ -803,6 +861,16 @@ export function Transcript(props: {
     setEditing(null);
     toBottom();
   }, [props.sessionKey, toBottom]);
+  // earlier messages came in above: the reader stays on what they were reading
+  const anchor = useRef<{ first: number | undefined; height: number }>({ first: undefined, height: 0 });
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const first = messages[0]?.id;
+    const a = anchor.current;
+    if (a.first !== undefined && first !== a.first && !following.current && messages.some((m) => m.id === a.first)) el.scrollTop += el.scrollHeight - a.height;
+    anchor.current = { first, height: el.scrollHeight };
+  });
   // new text: follow only while at the bottom
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -981,6 +1049,17 @@ export function Transcript(props: {
   const divs = dividers(messages);
   const lastReply = [...messages].reverse().find((m) => m.role === "assistant")?.id;
   const lastId = messages[messages.length - 1]?.id;
+  const lastQuestion = messages.map((m) => m.role).lastIndexOf("user");
+  const days = new Map<number, string>();
+  if (props.main) {
+    let prev = "";
+    for (const m of messages) {
+      const d = dayLine(m.createdAt);
+      if (d.key !== prev) days.set(m.id, d.label);
+      prev = d.key;
+    }
+  }
+  const queued = props.queued ?? [];
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -992,6 +1071,7 @@ export function Transcript(props: {
           if (d <= 4) following.current = true;
           else if (d > 60) following.current = false;
           setAway(!following.current && d > 80);
+          if (props.more && props.onMore && (scroller.current?.scrollTop ?? 1000) < 160) props.onMore();
         }}
         onWheel={(e) => {
           if (e.deltaY < 0 && distance() > 0) following.current = false;
@@ -1000,18 +1080,21 @@ export function Transcript(props: {
         onKeyDown={onKeyDown}
         className="-m-1 min-h-0 flex-1 overflow-y-auto p-1"
       >
-        {messages.length === 0 ? (
+        {messages.length === 0 && !queued.length ? (
           <div className="flex h-full items-center justify-center pb-16 text-lg">{props.empty}</div>
         ) : (
           <div ref={column} className={`relative mx-auto max-w-3xl space-y-6 pt-2 pb-6 ${props.compact ? "px-4" : "px-8"}`}>
-            {messages.map((m) => (
+            {messages.map((m, i) => (
               <Item
                 key={m.id}
                 m={m}
                 divider={divs.get(m.id) ?? null}
+                day={days.get(m.id) ?? null}
                 pinned={m.id === lastReply}
                 busy={busy}
                 last={m.id === lastId}
+                editable={!props.main || i === lastQuestion}
+                regenerable={!props.main || (i > lastQuestion && lastQuestion >= 0)}
                 editing={editing === m.id}
                 onEdit={() => setEditing(m.id)}
                 onCancelEdit={() => setEditing(null)}
@@ -1028,6 +1111,24 @@ export function Transcript(props: {
                 extra={props.extra}
                 onStop={props.onStop}
               />
+            ))}
+            {queued.map((q) => (
+              <div key={`q${q.id}`} className="flex flex-col items-end">
+                <MessageFiles files={q.files.map((f) => ({ ...f, fileId: null, version: null, label: null }))} onOpen={props.onOpenFile} />
+                <div className="yz-queued">
+                  <MarkdownView body source={q.content} />
+                  <span className="pm-tip-host yz-qmark">
+                    <Hourglass size={14} />
+                    <Tip>排着</Tip>
+                  </span>
+                  {props.onUnqueue && (
+                    <button type="button" aria-label="撤回" className="pm-tip-host yz-qx" onClick={() => props.onUnqueue!(q.id)}>
+                      <X size={12} />
+                      <Tip>撤回</Tip>
+                    </button>
+                  )}
+                </div>
+              </div>
             ))}
           </div>
         )}

@@ -614,7 +614,7 @@ mod tests {
              INSERT INTO messages (session_id, role, content, state) VALUES (1, 'user', '哪里便宜', 'complete'), (2, 'user', '不能说', 'complete');",
         )
         .unwrap();
-        super::super::library::set_private(&c, &[2], true).unwrap();
+        super::super::library::set_private(&c, 2, true).unwrap();
         let private = super::super::library::private_ids(&c).unwrap();
         let mut list = vec![found("youzi", "session", 1, "租房"), found("youzi", "session", 2, "秘密"), Found { parent: Some(2), ..found("youzi", "message", 2, "秘密") }, found("notes", "note", 2, "笔记")];
         leave_private(&mut list, &private);

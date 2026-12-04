@@ -235,7 +235,6 @@ pub fn youzi_reveal(state: State<AppState>, message_id: i64) -> Result<i64, Stri
 mod tests {
     use super::*;
     use crate::youzi::chat::{begin_run, begin_version, finish, path, Outcome};
-    use crate::youzi::library;
     use crate::youzi::store::tests::memory_db;
 
     #[test]
@@ -243,7 +242,8 @@ mod tests {
         use crate::search::query::{Found, Way};
         let c = memory_db();
         c.execute_batch(
-            "INSERT INTO sessions (id, title) VALUES (1, '找房'), (2, '旧的');
+            "DELETE FROM sessions; -- the main one has id 1
+             INSERT INTO sessions (id, title) VALUES (1, '找房'), (2, '旧的');
              UPDATE sessions SET archived_at = '2026-10-01T00:00:00Z' WHERE id = 2;
              INSERT INTO runs (id, session_id, model, model_name, state) VALUES (1, 1, 'local:a', 'A', 'completed');
              INSERT INTO messages (id, session_id, run_id, role, content, state, created_at) VALUES
@@ -271,9 +271,10 @@ mod tests {
     #[test]
     fn finds_titles_messages_and_older_versions_with_filters() {
         let c = memory_db();
-        let a = begin_run(&c, None, None, "向量数据库怎么选", "local:q", "Qwen3 14B").unwrap();
+        let a = begin_run(&c, None, "向量数据库怎么选", "local:q", "Qwen3 14B").unwrap();
+        c.execute("UPDATE sessions SET title = '向量数据库怎么选' WHERE id = ?1", [a.session_id]).unwrap();
         done(&c, &a, "可以看看 SQLite 的向量扩展。");
-        let b = begin_run(&c, None, None, "周末去哪", "local:q", "Qwen3 14B").unwrap();
+        let b = begin_run(&c, None, "周末去哪", "local:q", "Qwen3 14B").unwrap();
         done(&c, &b, "去公园，顺便想想向量");
         let v = begin_version(&c, b.reply_id, None, "cloud:d", "DeepSeek Flash", &[], &[]).unwrap();
         done(&c, &v, "去博物馆");
@@ -293,7 +294,7 @@ mod tests {
         let ds = Filter { model: Some("DeepSeek Flash".into()), ..Default::default() };
         assert_eq!(search(&c, "博物馆", &ds, 40).unwrap().len(), 1);
         assert!(search(&c, "SQLite", &ds, 40).unwrap().is_empty());
-        library::set_archived(&c, &[a.session_id], true).unwrap();
+        c.execute("UPDATE sessions SET archived_at = '2026-01-01' WHERE id = ?1", [a.session_id]).unwrap(); // archived in 1.3
         assert_eq!(search(&c, "SQLite", &Filter::default(), 40).unwrap().len(), 0);
         assert!(search(&c, "SQLite", &Filter { archived: true, ..Default::default() }, 40).unwrap()[0].archived);
         let future = Filter { since: Some("2999-01-01".into()), archived: true, ..Default::default() };

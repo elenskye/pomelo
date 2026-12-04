@@ -1,29 +1,25 @@
-// 管理 (手册's 管理 chapter since 2.0 P1): 模板 · 用途预设 · 全局指令 · 记忆 (Memory.tsx). Template
-// edits save when a field loses focus (or on switching / closing); presets use a small form; the global
-// instructions save with 保存. Every save is one undoable step in Rust.
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Trash2 } from "@/shared/icons";
+// 管理 (手册's 管理 chapter since 2.0 P1): 模板 · 记忆 (Memory.tsx). Template edits save when a field loses focus (or on
+// switching / closing). Every save is one undoable step in Rust. 2.0 P3: 用途预设 became 子对话 templates, 全局指令
+// the end of the persona (手册 → 人格).
+import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Plus } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
-import { Modal } from "@/shared/Modal";
-import { Button, IconButton, Segmented, Switch, TextInput } from "@/shared/ui";
-import { INSTRUCTIONS_KEY, PRESETS_KEY, TEMPLATES_KEY, youziApi, useLibrary, usePresets, useTemplates, type Preset, type Template } from "./api";
+import { Button, Segmented, Switch, TextInput } from "@/shared/ui";
+import { TEMPLATES_KEY, youziApi, useTemplates, type Template } from "./api";
 import { MemoriesTab } from "./Memory";
 import { templateGroups } from "./slots";
 import { MdField } from "@/shared/editor/MdField";
 import { useYouziNav } from "./handbook/nav";
 
-export type ManageTab = "templates" | "presets" | "global" | "memories";
+export type ManageTab = "templates" | "memories";
 
-/** 手册 → 管理 (the old 管理 dialog, as it was until P3 / P5 / P6 take its columns): 模板 · 用途预设 · 全局指令 · 记忆. */
+/** 手册 → 管理 (the old 管理 dialog, as it was until P5 / P6 take its columns): 模板 · 记忆. */
 export function ManageChapter(props: { tab: ManageTab; onTab: (t: ManageTab) => void }) {
   const [confirm, confirmDialog] = useConfirm();
-  const lib = useLibrary().data;
   const go = useYouziNav();
-  const tab = props.tab;
-  const projects = lib?.projects ?? [];
-  const sessionIds = lib ? [...lib.pinned, ...lib.projects.flatMap((p) => p.sessions), ...lib.recent, ...lib.archived].map((x) => x.id) : [];
+  const tab = props.tab === "memories" ? "memories" : "templates";
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="shrink-0">
@@ -32,17 +28,13 @@ export function ManageChapter(props: { tab: ManageTab; onTab: (t: ManageTab) => 
           onChange={props.onTab}
           options={[
             { value: "templates", label: "模板" },
-            { value: "presets", label: "用途预设" },
-            { value: "global", label: "全局指令" },
             { value: "memories", label: "记忆" },
           ]}
         />
       </div>
       <div className="flex min-h-0 flex-1 rounded-card border bg-card">
         {tab === "templates" && <Templates confirm={confirm} />}
-        {tab === "presets" && <Presets confirm={confirm} />}
-        {tab === "global" && <Global />}
-        {tab === "memories" && <MemoriesTab projects={projects} sessionIds={sessionIds} confirm={confirm} onOpenSession={go.session} />}
+        {tab === "memories" && <MemoriesTab projects={[]} sessionIds={[]} confirm={confirm} onOpenSession={go.session} />}
       </div>
       {confirmDialog}
     </div>
@@ -184,100 +176,6 @@ function TemplateEditor(props: { template: Template; categories: string[]; onDel
       <div className="flex justify-end">
         <Button variant="ghost" className="text-destructive" onClick={props.onDelete}>
           删除…
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function Presets(props: { confirm: Confirm }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const list = usePresets().data ?? [];
-  const [editing, setEditing] = useState<Preset | "new" | null>(null);
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: PRESETS_KEY }), qc.invalidateQueries({ queryKey: INSTRUCTIONS_KEY })]);
-  const remove = async (p: Preset) => {
-    if (!(await props.confirm({ title: `删除预设「${p.name}」？`, confirmLabel: "删除", danger: true }))) return;
-    void youziApi.presetDelete(p.id).then(refresh, (e) => toast(errorText(e), "error"));
-  };
-  return (
-    <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
-      <div className="space-y-2 px-5 py-4">
-        {list.map((p) => (
-          <div key={p.id} className="flex items-start gap-3 rounded-card border bg-card px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold">{p.name}</p>
-              <p className="mt-1 line-clamp-3 font-reading text-sm leading-relaxed whitespace-pre-wrap text-muted-foreground">{p.content}</p>
-            </div>
-            <IconButton label="编辑" onClick={() => setEditing(p)}>
-              <Pencil size={14} />
-            </IconButton>
-            <IconButton label="删除预设" danger onClick={() => void remove(p)}>
-              <Trash2 size={14} />
-            </IconButton>
-          </div>
-        ))}
-        <button type="button" onClick={() => setEditing("new")} className="flex items-center gap-1.5 rounded-control px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
-          <Plus size={14} /> 新建预设
-        </button>
-      </div>
-      {editing && <PresetDialog preset={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={refresh} />}
-    </div>
-  );
-}
-
-function PresetDialog(props: { preset: Preset | null; onClose: () => void; onSaved: () => void }) {
-  const [name, setName] = useState(props.preset?.name ?? "");
-  const [content, setContent] = useState(props.preset?.content ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      await youziApi.presetSave(props.preset?.id ?? null, name, content);
-      props.onSaved();
-      props.onClose();
-    } catch (err) {
-      setError(errorText(err));
-    }
-  };
-  return (
-    <Modal title={props.preset ? "编辑预设" : "新建预设"} onClose={props.onClose} onSubmit={submit} error={error} submitLabel="保存" wide>
-      <div className="flex flex-col gap-1.5">
-        <span className="text-xs text-muted-foreground">名称</span>
-        <TextInput autoFocus value={name} maxLength={30} onChange={(e) => setName(e.target.value)} />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <span className="text-xs text-muted-foreground">内容</span>
-        <MdField label="内容" rows={8} value={content} onChange={setContent} className="font-reading" />
-      </div>
-    </Modal>
-  );
-}
-
-function Global() {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const saved = useQuery({ queryKey: ["youzi", "global-instructions"], queryFn: youziApi.globalInstructions });
-  const [text, setText] = useState<string | null>(null);
-  const value = text ?? saved.data ?? "";
-  const dirty = text != null && text.trim() !== (saved.data ?? "");
-  const save = async () => {
-    try {
-      await youziApi.globalInstructionsSave(value);
-      await qc.invalidateQueries({ queryKey: ["youzi", "global-instructions"] });
-      void qc.invalidateQueries({ queryKey: INSTRUCTIONS_KEY });
-      setText(null);
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-  };
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 px-5 py-4">
-      <MdField label="全局指令" value={value} onChange={setText} className="min-h-0 flex-1 font-reading" />
-      <div className="flex justify-end gap-2">
-        {dirty && <Button onClick={() => setText(null)}>还原</Button>}
-        <Button variant="primary" disabled={!dirty} onClick={() => void save()}>
-          保存
         </Button>
       </div>
     </div>

@@ -366,6 +366,7 @@ export const tokens = {
           "pomelo-idle",
           "pomelo-sleepy",
           "pomelo-face",
+          "pomelo-busy",
           "atlas-envelope",
           "atlas-turn",
           "done-cheer",
@@ -470,6 +471,13 @@ export const tokens = {
         "trigger": "到桌上、进一页、出错、打开柚子瓣和贴纸簿、被吵醒",
         "maxMs": 1300,
         "loop": false
+      },
+      "pomelo-busy": {
+        "tier": "expressive",
+        "label": "大柚子在忙（写、查数据、等你点卡片）",
+        "trigger": "柚子在写、在查、回复下面有卡片",
+        "loop": true,
+        "loopMs": 2400
       },
       "atlas-envelope": {
         "tier": "expressive",

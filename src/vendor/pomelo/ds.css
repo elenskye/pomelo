@@ -1395,6 +1395,63 @@
   .pm-pomelo > svg, .pm-pomelo .pt, .pm-pomelo .wb > path { animation: none !important; }
 }
 
+/* ---------- 动效 · 柚子 · 记下了（pomelo-note，expressive） ---------- */
+/* 柚子 · 记下了（大柚子的动作）：小便签从上面拍下来、压一下贴住（0.5 秒），柚子跟着跳一下。1.1 秒。
+   白边（.wb）的第 8、9 条是便签和勾。 */
+.pm-pomelo[data-face="note"] > svg { animation: pm-pomelo-jump .7s ease-out .35s both; }
+.pm-pomelo[data-face="note"] .note, .pm-pomelo[data-face="note"] .wb > path:nth-child(n+8) { animation: pm-pomelo-slap .55s cubic-bezier(.3, 1.4, .5, 1) both; }
+@keyframes pm-pomelo-slap { 0% { opacity: 0; transform: translate(4px, -10px) scale(1.7) rotate(-16deg); } 55% { opacity: 1; transform: translate(0, 0) scale(.9) rotate(3deg); } 100% { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .pm-pomelo[data-face="note"] > svg, .pm-pomelo[data-face="note"] .pt, .pm-pomelo[data-face="note"] .wb > path { animation: none !important; }
+}
+
+/* ---------- 动效 · 柚子 · 等你点卡片（pomelo-point，expressive） ---------- */
+/* 柚子 · 等你点卡片（大柚子的动作）：身前的小卡片一下下晃着举起来（1.2 秒一下：往上抬、左右摆一下），绿色的钮跟着亮一下，
+   眼睛跟着卡片，身子慢慢呼吸。一圈 2.4 秒。白边（.wb）的第 10–12 条是卡片（卡、两行字、钮）；
+   卡片三块以画面里同一个点为轴（transform-box: view-box），一起转。 */
+.pm-pomelo[data-face="point"] > svg { animation: pm-pomelo-breathe 2.4s ease-in-out infinite; }
+.pm-pomelo[data-face="point"] .card, .pm-pomelo[data-face="point"] .wb > path:nth-child(n+10) { transform-box: view-box; transform-origin: 82px 94px; animation: pm-pomelo-wave 1.2s ease-in-out infinite; }
+.pm-pomelo[data-face="point"] .eyes { animation: pm-pomelo-peek 1.2s ease-in-out infinite; }
+@keyframes pm-pomelo-wave { 0%, 100% { transform: translateY(0) rotate(0); } 22% { transform: translateY(-4px) rotate(-5deg); } 44% { transform: translateY(-2px) rotate(4deg); } 64% { transform: translateY(0) rotate(0); } }
+@keyframes pm-pomelo-peek { 0%, 64%, 100% { transform: translateY(0); } 22% { transform: translateY(-1px); } }
+@media (prefers-reduced-motion: reduce) {
+  .pm-pomelo[data-face="point"] > svg, .pm-pomelo[data-face="point"] .pt, .pm-pomelo[data-face="point"] .wb > path { animation: none !important; }
+}
+
+/* ---------- 动效 · 柚子 · 查数据（pomelo-search，expressive） ---------- */
+/* 柚子 · 查数据（大柚子的动作）：放大镜往左挪、停一下、再往右，另一只眼睛跟着看。一圈 2.4 秒。
+   白边（.wb）的第 9–11 条是放大镜（把手、镜片、镜片里的眼睛）。 */
+.pm-pomelo[data-face="search"] > svg { animation: pm-pomelo-breathe 2.4s ease-in-out infinite; }
+.pm-pomelo[data-face="search"] .lens, .pm-pomelo[data-face="search"] .wb > path:nth-child(n+9) { animation: pm-pomelo-scan 2.4s ease-in-out infinite; }
+.pm-pomelo[data-face="search"] .eyes { animation: pm-pomelo-scan-eye 2.4s ease-in-out infinite; }
+@keyframes pm-pomelo-scan { 0%, 8%, 100% { transform: translate(0, 0); } 28%, 44% { transform: translate(-6px, 1.5px); } 64%, 82% { transform: translate(3px, -1px); } }
+@keyframes pm-pomelo-scan-eye { 0%, 8%, 100% { transform: translateX(0); } 28%, 44% { transform: translateX(-1.6px); } 64%, 82% { transform: translateX(1.4px); } }
+@media (prefers-reduced-motion: reduce) {
+  .pm-pomelo[data-face="search"] > svg, .pm-pomelo[data-face="search"] .pt, .pm-pomelo[data-face="search"] .wb > path { animation: none !important; }
+}
+
+/* ---------- 动效 · 柚子 · 委派出去了（pomelo-send，expressive） ---------- */
+/* 柚子 · 委派出去了（大柚子的动作）：纸飞机从身子右下边沿着航迹一路飞上去（1 秒，转着方向），两段航迹在它飞过后一段段出来，
+   柚子眨着眼歪一下头。1.3 秒。白边（.wb）的第 9、10 条是航迹，第 11、12 条是纸飞机。
+   飞机两块、航迹各自以画面里同一个点为轴（transform-box: view-box），转起来不会错开。 */
+.pm-pomelo[data-face="send"] > svg { animation: pm-pomelo-tilt .8s ease-in-out both; }
+.pm-pomelo[data-face="send"] .plane, .pm-pomelo[data-face="send"] .wb > path:nth-child(n+11) { transform-box: view-box; transform-origin: 89px 19px; animation: pm-pomelo-fly 1s cubic-bezier(.45, 0, .25, 1) both; }
+.pm-pomelo[data-face="send"] .trail, .pm-pomelo[data-face="send"] .wb > path:nth-child(9) { animation: pm-pomelo-trail .35s ease-out .3s both; }
+.pm-pomelo[data-face="send"] .trail + .trail, .pm-pomelo[data-face="send"] .wb > path:nth-child(10) { animation: pm-pomelo-trail .35s ease-out .55s both; }
+@keyframes pm-pomelo-tilt { 0%, 100% { transform: rotate(0); } 45% { transform: rotate(-4deg); } 75% { transform: rotate(1.5deg); } }
+@keyframes pm-pomelo-fly {
+  0% { opacity: 0; transform: translate(11px, 46px) rotate(70deg) scale(.55); }
+  12% { opacity: 1; }
+  35% { transform: translate(13px, 30px) rotate(42deg) scale(.7); }
+  60% { transform: translate(8px, 13px) rotate(18deg) scale(.86); }
+  82% { transform: translate(1px, 2px) rotate(3deg) scale(.98); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes pm-pomelo-trail { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .pm-pomelo[data-face="send"] > svg, .pm-pomelo[data-face="send"] .pt, .pm-pomelo[data-face="send"] .wb > path { animation: none !important; }
+}
+
 /* ---------- 动效 · 柚子 · 睡着了（pomelo-sleepy，expressive） ---------- */
 /* 柚子睡着了：呼吸慢下来（一下 5.2 秒），z 一个接一个往上飘、淡掉。一圈 5.2 秒。
    白边（.wb）的第 8、9 条是两个 z 的。 */
@@ -1457,6 +1514,20 @@
 .pm-pomelo[data-face="wow"] .st1, .pm-pomelo[data-face="wow"] .st2, .pm-pomelo[data-face="wow"] .wb > path:nth-child(n+9) { animation: pm-pomelo-twinkle 1.2s ease-in-out both; }
 @media (prefers-reduced-motion: reduce) {
   .pm-pomelo[data-face="wow"] > svg, .pm-pomelo[data-face="wow"] .pt, .pm-pomelo[data-face="wow"] .wb > path { animation: none !important; }
+}
+
+/* ---------- 动效 · 柚子 · 写（pomelo-write，expressive） ---------- */
+/* 柚子 · 写（大柚子的动作）：笔尖一下一下地划（0.6 秒一下），眼睛跟着笔，身子慢慢呼吸。一圈 2.4 秒。
+   白边（.wb）的第 11–13 条是笔的。笔是三块（笔杆、笔尖、橡皮），只平移不转，三块才不会错开。 */
+.pm-pomelo[data-face="write"] > svg { animation: pm-pomelo-breathe 2.4s ease-in-out infinite; }
+.pm-pomelo[data-face="write"] .pen, .pm-pomelo[data-face="write"] .wb > path:nth-child(n+11) { animation: pm-pomelo-scribble .6s ease-in-out infinite; }
+.pm-pomelo[data-face="write"] .eyes { animation: pm-pomelo-follow .6s ease-in-out infinite; }
+.pm-pomelo[data-face="write"] .ink, .pm-pomelo[data-face="write"] .wb > path:nth-child(10) { animation: pm-pomelo-ink 2.4s ease-in-out infinite; }
+@keyframes pm-pomelo-scribble { 0%, 100% { transform: translate(0, 0); } 30% { transform: translate(-2.4px, 1.6px); } 60% { transform: translate(1px, -.6px); } 80% { transform: translate(-1px, 1px); } }
+@keyframes pm-pomelo-follow { 0%, 100% { transform: translateX(0); } 30% { transform: translateX(-1px); } 60% { transform: translateX(.6px); } }
+@keyframes pm-pomelo-ink { 0%, 100% { opacity: 1; } 45%, 55% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) {
+  .pm-pomelo[data-face="write"] > svg, .pm-pomelo[data-face="write"] .pt, .pm-pomelo[data-face="write"] .wb > path { animation: none !important; }
 }
 
 /* ---------- 动效 · 按钮 · 按下扁一下（press，calm） ---------- */

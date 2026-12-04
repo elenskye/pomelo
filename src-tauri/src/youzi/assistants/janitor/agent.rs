@@ -113,7 +113,7 @@ pub fn open_chat(c: &Connection) -> Result<i64, String> {
     if let Some(id) = chat(c)? {
         return Ok(id);
     }
-    c.execute("INSERT INTO sessions (title, title_source, private) VALUES ('DevJanitor', 'user', 1)", []).map_err(err)?;
+    c.execute("INSERT INTO sessions (title, title_source, private, kind) VALUES ('DevJanitor', 'user', 1, 'agent')", []).map_err(err)?;
     let id = c.last_insert_rowid();
     pref_set(c, CHAT, &id)?;
     Ok(id)

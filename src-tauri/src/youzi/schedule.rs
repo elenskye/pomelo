@@ -6,7 +6,8 @@
 //!   (`schedule_state`) and `since` (made / time changed / switched on: never runs for the past).
 //!   The monitor checks every 30 s, so Pomelo closed at the time runs it when next open — once, for
 //!   the latest time missed. Several due run one after another.
-//! - A run: a new conversation (listed under 定时, unseen until opened, titled 「名称 · MM/DD」) asking
+//! - A run: a background conversation (kind work, 2.0 P3; titled 「名称 · MM/DD」; what it wrote joins the main
+//!   conversation tagged 「定时 · 名称」, unseen until looked at, `join`; 年度总结 only a line, Atlas keeps the letter) asking
 //!   `prompt` under the model's rules (cloud rules for a cloud model), Pomelo's data read-only (no write tools), no
 //!   memories picked; it runs beside replies being written (a local model takes turns). It may search the web (联网搜索 on
 //!   and with its Key, chat.rs) and use the file toolboxes, whose cards wait in that conversation until the user
@@ -17,15 +18,15 @@
 //! - Its model is a 模型预设 (`model`: `profile:<id>`; None or a deleted one = 柚子现在选的, taken at run time),
 //!   which also says whether and how hard it thinks (v1.2.5; the columns `thinking`, `effort` are no longer read).
 //! - 立即运行 runs it now without touching its times. One schedule runs at a time.
-//! - Edits are undoable (`with_youzi_undo`); the bookkeeping (`schedule_state`, sessions.unseen) is
+//! - Edits are undoable (`with_youzi_undo`); the bookkeeping (`schedule_state`, the joined message) is
 //!   not, and undoable edits never touch it.
 
-use super::chat::{self, Extras, NewSession, Outcome};
+use super::chat::{self, Extras, Outcome};
 use super::store::NOW;
 use super::{assist, profiles, Youzi, Route};
 use crate::modules::common::{self, err, require, Tx};
 use crate::AppState;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -315,24 +316,38 @@ pub fn drop_chat(conn: &Connection, s: &Schedule, session: i64, outcome: &Option
     Ok(true)
 }
 
-/// Saves the question and an empty reply in a new conversation under 定时.
+/// Saves the question and an empty reply in a new background conversation (kind work, 2.0 P3: in no list; what it
+/// writes joins the main conversation, `join`).
 pub fn begin(conn: &Connection, s: &Schedule, now: &str, model: &str, model_name: &str) -> Result<chat::Begun, String> {
     let tx = Tx::begin(conn)?;
-    let b = chat::begin_run_in(&tx, None, &NewSession::default(), &s.prompt, model, model_name, &Extras::default())?;
-    tx.execute(
-        "UPDATE sessions SET scheduled = 1, schedule_id = ?1, unseen = 1, title = ?2, title_source = 'user' WHERE id = ?3",
-        params![s.id, title(&s.name, now), b.session_id],
-    )
-    .map_err(err)?;
+    tx.execute("INSERT INTO sessions (title, title_source, kind, scheduled, schedule_id) VALUES (?1, 'user', 'work', 1, ?2)", params![title(&s.name, now), s.id]).map_err(err)?;
+    let session = tx.last_insert_rowid();
+    let b = chat::begin_run_in(&tx, session, &[s.prompt.clone()], model, model_name, &Extras::default())?;
     tx.commit()?;
     Ok(b)
 }
 
-/// A run that couldn't get its model: the conversation (its id) says why.
-fn failed(conn: &Connection, s: &Schedule, now: &str, model: &str, model_name: &str, error: &str) -> Result<i64, String> {
+/// A run that couldn't get its model: the conversation (its id) and its run say why.
+fn failed(conn: &Connection, s: &Schedule, now: &str, model: &str, model_name: &str, error: &str) -> Result<(i64, i64), String> {
     let b = begin(conn, s, now, model, model_name)?;
     chat::finish(conn, b.run_id, b.reply_id, &Outcome { state: "failed", error: Some(error.into()), ..Default::default() })?;
-    Ok(b.session_id)
+    Ok((b.session_id, b.run_id))
+}
+
+/// What a run wrote joins the main conversation, tagged 「定时 · 名称」 (with its run: sources, cards); 年度总结 only says
+/// where the letter is (Atlas keeps it). A failed or stopped run says so.
+pub fn join(conn: &Connection, s: &Schedule, run: i64, year: Option<&str>) -> Result<i64, String> {
+    let (state, error): (String, Option<String>) = conn.query_row("SELECT state, error FROM runs WHERE id = ?1", [run], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+    let content: String = conn.query_row("SELECT content FROM messages WHERE run_id = ?1 AND role = 'assistant' ORDER BY id DESC LIMIT 1", [run], |r| r.get(0)).optional().map_err(err)?.unwrap_or_default();
+    let tag = format!("定时 · {}", s.name);
+    let (text, keep_run) = match (state.as_str(), year) {
+        ("completed", Some(y)) => (format!("{y} 年的年度总结写好了，在 Atlas 里。"), false),
+        ("completed", None) => (content, true),
+        ("failed", _) => (format!("这次没写成：{}", error.unwrap_or_default()), false),
+        _ if content.trim().is_empty() => ("这次停下了，什么都没写。".to_string(), false),
+        _ => (content, true),
+    };
+    super::talk::append(conn, &tag, &text, keep_run.then_some(run))
 }
 
 /// How a run ended, for 系统通知: written, failed (why), or stopped (None).
@@ -343,15 +358,6 @@ fn ended(conn: &Connection, run_id: i64) -> Result<Option<Result<(), String>>, S
         "failed" => Some(Err(error.unwrap_or_default())),
         _ => None,
     })
-}
-
-pub fn seen(conn: &Connection, session: i64) -> Result<(), String> {
-    conn.execute("UPDATE sessions SET unseen = 0 WHERE id = ?1 AND unseen", [session]).map(|_| ()).map_err(err)
-}
-
-/// Unseen conversations from schedules (the dot on 柚子 in the sidebar).
-pub fn unseen(conn: &Connection) -> i64 {
-    conn.query_row("SELECT count(*) FROM sessions WHERE unseen", [], |r| r.get(0)).unwrap_or(0)
 }
 
 // ---------- running ----------
@@ -455,12 +461,16 @@ async fn run(app: &AppHandle, id: i64, slot: Option<String>) -> Result<(), Strin
                 super::atlas::set_writing(None);
             }
             let ended = p.with_db(|c| ended(c, run_id))?;
+            let year = yearly.then(|| year_of(slot.as_deref().unwrap_or(&at)));
+            p.with_db(|c| join(c, &s, run_id, year.as_deref()))?;
             p.with_db(|c| drop_chat(c, &s, session, &ended))?;
             (session, ended)
         }
         Err(e) => {
             let code = p.profile(s.model.as_deref()).map(|x| x.code()).unwrap_or_default();
-            (p.with_db(|c| failed(c, &s, &at, &code, &model_name(p, &code), &e))?, Some(Err(e)))
+            let (session, run) = p.with_db(|c| failed(c, &s, &at, &code, &model_name(p, &code), &e))?;
+            p.with_db(|c| join(c, &s, run, None))?;
+            (session, Some(Err(e)))
         }
     };
     if let Some(key) = started {
@@ -469,7 +479,9 @@ async fn run(app: &AppHandle, id: i64, slot: Option<String>) -> Result<(), Strin
         }
     }
     p.changed();
-    crate::notify::schedule_done(app, &s.name, outcome.0, yearly, outcome.1);
+    // its notification opens the main conversation, where the result joined
+    let main = p.with_db(|c| super::talk::main_id(c)).unwrap_or(outcome.0);
+    crate::notify::schedule_done(app, &s.name, main, yearly, outcome.1);
     Ok(())
 }
 
@@ -589,15 +601,9 @@ pub fn atlas_run(app: AppHandle, year: Option<String>) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn youzi_seen(state: State<AppState>, session_id: i64) -> Result<(), String> {
-    state.youzi.with_db(|c| seen(c, session_id))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::youzi::library;
     use crate::youzi::store::tests::memory_db;
 
     fn rule(every: &str, day: Option<i64>, at: &str) -> Rule {
@@ -702,7 +708,7 @@ mod tests {
         let old: ScheduleInput = serde_json::from_str(r#"{"name":"a","prompt":"b","every":"day","at":"09:00","thinking":false,"effort":"high"}"#).unwrap();
         assert!(old.model.is_none() && !old.keep_chat);
         let b = begin(&c, &get(&c, id).unwrap(), "2026-10-14 10:00", "cloud:gpt-6.1-terra", "Terra").unwrap();
-        assert_eq!(b.session_id, library::library(&c).unwrap().recent[0].id);
+        assert_eq!(super::super::talk::kind(&c, b.session_id).unwrap(), super::super::talk::WORK);
     }
 
     #[test]
@@ -738,23 +744,28 @@ mod tests {
     }
 
     #[test]
-    fn runs_write_unseen_conversations_into_recent() {
+    fn runs_join_the_main_conversation_unseen() {
         let c = memory_db();
         let id = create(&c, &input("早报", "day", None, "08:00")).unwrap();
         let s = get(&c, id).unwrap();
         let b = begin(&c, &s, "2026-10-14 08:00", "local:x", "X").unwrap();
-        let lib = library::library(&c).unwrap();
-        assert_eq!(lib.recent.iter().map(|r| (r.id, r.title.as_str(), r.unseen, r.scheduled)).collect::<Vec<_>>(), [(b.session_id, "早报 · 10/14", true, true)]);
-        assert_eq!(unseen(&c), 1);
+        assert_eq!(super::super::talk::kind(&c, b.session_id).unwrap(), super::super::talk::WORK);
         assert_eq!(get(&c, id).unwrap().last_session, Some(b.session_id));
-        seen(&c, b.session_id).unwrap();
-        assert_eq!(unseen(&c), 0);
+        chat::finish(&c, b.run_id, b.reply_id, &Outcome { state: "completed", content: "今天晴".into(), ..Default::default() }).unwrap();
+        join(&c, &s, b.run_id, None).unwrap();
+        assert_eq!(super::super::talk::unseen(&c), 1);
+        let main = super::super::talk::main_id(&c).unwrap();
+        let shown = chat::path(&c, main).unwrap();
+        assert_eq!((shown[0].tag.as_deref(), shown[0].content.as_str(), shown[0].unseen), (Some("定时 · 早报"), "今天晴", true));
+        super::super::talk::seen(&c).unwrap();
+        assert_eq!(super::super::talk::unseen(&c), 0);
         // a failed one says why
-        failed(&c, &s, "2026-10-15 08:00", "local:x", "X", "本地模型没能启动：x").unwrap();
-        let shown = chat::path(&c, get(&c, id).unwrap().last_session.unwrap()).unwrap();
-        assert_eq!((shown[0].content.as_str(), shown[1].state.as_str(), shown[1].error.as_deref()), ("回顾一下", "failed", Some("本地模型没能启动：x")));
-        // deleting the schedule keeps its conversations
-        delete(&c, id).unwrap();
-        assert_eq!(library::library(&c).unwrap().recent.len(), 2);
+        let (_, run) = failed(&c, &s, "2026-10-15 08:00", "local:x", "X", "本地模型没能启动：x").unwrap();
+        join(&c, &s, run, None).unwrap();
+        let shown = chat::path(&c, main).unwrap();
+        assert_eq!(shown[1].content, "这次没写成：本地模型没能启动：x");
+        // 年度总结 leaves one line
+        join(&c, &s, b.run_id, Some("2026")).unwrap();
+        assert_eq!(chat::path(&c, main).unwrap()[2].content, "2026 年的年度总结写好了，在 Atlas 里。");
     }
 }

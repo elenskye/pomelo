@@ -534,7 +534,7 @@ mod tests {
     #[test]
     fn markdown_and_package_follow_the_shown_path_and_keep_every_version() {
         let c = memory_db();
-        let b = begin_run(&c, None, None, "什么是向量？", "local:a", "Qwen3 14B").unwrap();
+        let b = begin_run(&c, None, "什么是向量？", "local:a", "Qwen3 14B").unwrap();
         finish(&c, b.run_id, b.reply_id, &Outcome { content: "一组数。".into(), reasoning: "想想".into(), state: "completed", ..Default::default() }).unwrap();
         let v = begin_version(&c, b.reply_id, None, "cloud:x", "DeepSeek Flash", &[], &[]).unwrap();
         finish(&c, v.run_id, v.reply_id, &Outcome { content: "有方向的量。".into(), state: "cancelled", ..Default::default() }).unwrap();
@@ -542,7 +542,7 @@ mod tests {
         let run = crate::youzi::context::begin_summary(&c, b.session_id, "local:a", "A").unwrap();
         crate::youzi::context::finish_summary(&c, run, b.session_id, b.reply_id, "completed", Some("聊了向量"), None, (1, 1), 8192).unwrap();
         let copy = copy_markdown(&c, b.session_id).unwrap();
-        assert_eq!(copy, "# 什么是向量？\n\n## 我\n\n什么是向量？\n\n## 柚子\n\n状态：已停止\n\n有方向的量。\n");
+        assert_eq!(copy, "# 新对话\n\n## 我\n\n什么是向量？\n\n## 柚子\n\n状态：已停止\n\n有方向的量。\n");
 
         let md = markdown(&c, b.session_id).unwrap();
         assert!(md.contains("## 2. 柚子 · DeepSeek Flash · 版本 2/2") && !md.contains("一组数。"), "{md}");
@@ -576,7 +576,7 @@ mod tests {
 #[cfg(test)]
 mod file_tests {
     use super::*;
-    use crate::youzi::chat::{begin_run_in, finish, Extras, NewSession, Outcome};
+    use crate::youzi::chat::{begin_run, begin_run_in, finish, Extras, Outcome};
     use crate::youzi::files::tests::add;
     use crate::youzi::store::tests::memory_db;
 
@@ -587,7 +587,8 @@ mod file_tests {
         let a = add(&c, &dir, "初稿:v1.md", b"# A\nhello");
         let gone = add(&c, &dir, "旧.txt", b"old");
         let extras = Extras { attachments: vec![a, gone], ..Default::default() };
-        let b = begin_run_in(&c, None, &NewSession::default(), "看看", "local:x", "X", &extras).unwrap();
+        let s = begin_run(&c, None, "x", "local:x", "X").unwrap().session_id;
+        let b = begin_run_in(&c, s, &["看看".to_string()], "local:x", "X", &extras).unwrap();
         crate::youzi::reading::save_note(&c, b.run_id, a, 0, "要点一").unwrap();
         finish(&c, b.run_id, b.reply_id, &Outcome { content: "好".into(), state: "completed", ..Default::default() }).unwrap();
         c.execute("UPDATE artifacts SET deleted_at = 'x' WHERE id = ?1", [gone]).unwrap();

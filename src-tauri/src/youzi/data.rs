@@ -4528,13 +4528,13 @@ pub mod tests {
     #[test]
     fn follow_ups_and_exports_carry_lookups() {
         let p = crate::youzi::store::tests::memory_db();
-        let b = crate::youzi::chat::begin_run(&p, None, None, "这周该跟进哪些投递", "local:x", "X").unwrap();
+        let b = crate::youzi::chat::begin_run(&p, None, "这周该跟进哪些投递", "local:x", "X").unwrap();
         let c = memory_db();
         seed_jobs(&c);
         let call = ToolCall { id: "c1".into(), name: "pomelo_jobs".into(), arguments: r#"{"view":"follow_up"}"#.into() };
         save_query(&p, b.run_id, 0, 1, &call, &Query::of(&ask(&c, &all(), &call.name, json!({ "view": "follow_up" })))).unwrap();
         crate::youzi::chat::finish(&p, b.run_id, b.reply_id, &crate::youzi::chat::Outcome { content: "跟进甲公司。".into(), state: "completed", ..Default::default() }).unwrap();
-        let mut next = crate::youzi::chat::begin_run(&p, Some(b.session_id), None, "甲公司是哪天投的", "local:x", "X").unwrap().request;
+        let mut next = crate::youzi::chat::begin_run(&p, Some(b.session_id), "甲公司是哪天投的", "local:x", "X").unwrap().request;
         assert_eq!(next.looked.len(), 1);
         next.with_lookups(|x| all().may_send(x));
         assert!(next.history[0].content.starts_with("这周该跟进哪些投递\n\n【回答这个问题时查到的柚儿园数据，之后可能有变化】\n### 投石问路 · 该跟进的投递"), "{}", next.history[0].content);
@@ -4604,7 +4604,8 @@ pub mod tests {
         let [a, ..] = seed_jobs(&c);
         let q = page_query(&c, &all(), TODAY, &page("jobs", Some("投递"), Some(("job", a)), &[])).unwrap();
         let extras = crate::youzi::chat::Extras { page: Some((q.clone(), "{}".into())), ..Default::default() };
-        let b = crate::youzi::chat::begin_run_in(&p, None, &Default::default(), "这条投递该怎么跟进", "local:x", "X", &extras).unwrap();
+        let s = crate::youzi::library::create(&p, "x", "", None).unwrap();
+        let b = crate::youzi::chat::begin_run_in(&p, s, &["这条投递该怎么跟进".to_string()], "local:x", "X", &extras).unwrap();
         let mut r = b.request.clone();
         r.with_page(|_| true);
         assert!(r.prompt.starts_with("这条投递该怎么跟进\n\n【我正在看的页面】\n页面：投石问路 · 投递\n打开的投递："), "{}", r.prompt);
@@ -4620,7 +4621,7 @@ pub mod tests {
         assert_eq!(v.request.page.as_ref().map(|x| x.label.as_str()), Some("投递：甲公司 · 产品经理"));
         crate::youzi::chat::finish(&p, v.run_id, v.reply_id, &crate::youzi::chat::Outcome { content: "再发一封。".into(), state: "completed", ..Default::default() }).unwrap();
         // a follow-up still knows the page (as an earlier lookup)
-        let mut next = crate::youzi::chat::begin_run(&p, Some(b.session_id), None, "邮件怎么写", "local:x", "X").unwrap().request;
+        let mut next = crate::youzi::chat::begin_run(&p, Some(b.session_id), "邮件怎么写", "local:x", "X").unwrap().request;
         next.with_lookups(|x| all().may_send(x));
         assert!(next.history[0].content.contains("### 投递：甲公司 · 产品经理"), "{}", next.history[0].content);
         assert!(next.page.is_none());
@@ -4647,7 +4648,7 @@ pub mod tests {
     #[test]
     fn queries_stay_with_the_run_and_go_with_the_conversation() {
         let p = crate::youzi::store::tests::memory_db();
-        let b = crate::youzi::chat::begin_run(&p, None, None, "q", "local:x", "X").unwrap();
+        let b = crate::youzi::chat::begin_run(&p, None, "q", "local:x", "X").unwrap();
         let c = memory_db();
         seed_jobs(&c);
         let call = ToolCall { id: "c1".into(), name: "pomelo_jobs".into(), arguments: r#"{"view":"follow_up"}"#.into() };

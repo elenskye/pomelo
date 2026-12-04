@@ -72,7 +72,7 @@ pub fn start(c: &Connection, job: JobLink, date: &str, round: &str) -> Result<Dr
         return Err("请选第几轮".into());
     }
     let tx = Tx::begin(c)?;
-    tx.execute("INSERT INTO sessions (title, title_source, private, knowledge) VALUES (?1, 'user', 1, 1)", params![format!("复盘 · {} · {round}", job.label)]).map_err(err)?;
+    tx.execute("INSERT INTO sessions (title, title_source, private, knowledge, kind) VALUES (?1, 'user', 1, 1, 'agent')", params![format!("复盘 · {} · {round}", job.label)]).map_err(err)?;
     let session = tx.last_insert_rowid();
     let d = Draft { session, review: Review { job, date: date.into(), round: round.into(), result: RESULTS[1].into(), ..Default::default() }, ready: false, fills: 0, created_at: interview::now(&tx)? };
     tx.execute("INSERT INTO rater_records (session_id, body) VALUES (?1, ?2)", params![session, serde_json::to_string(&Draft { session: 0, ..d.clone() }).map_err(err)?]).map_err(err)?;
@@ -300,7 +300,7 @@ mod tests {
         // its session is private, left out of 柚子's list
         let private: bool = c.query_row("SELECT private FROM sessions WHERE id = ?1", [d.session], |r| r.get(0)).unwrap();
         assert!(private && is_record(&c, d.session).unwrap());
-        assert!(crate::youzi::library::library(&c).unwrap().recent.iter().all(|s| s.id != d.session));
+        assert!(crate::youzi::library::list(&c).unwrap().iter().all(|s| s.id != d.session));
         assert_eq!(start(&c, job(), " ", "第 1 轮").unwrap_err(), "请填写面试日期");
 
         // the model fills the whole table; a field it leaves out stays, an unknown result is 待定
@@ -319,7 +319,7 @@ mod tests {
         let all = interview::read_all(&c).unwrap();
         assert_eq!((all.reviews.len(), all.reviews[0].job.id, all.reviews[0].round.as_str(), all.reviews[0].feedback.as_str()), (1, 4, "第 1 轮", "节奏不错"));
         assert!(list(&c).unwrap().is_empty());
-        assert_eq!(c.query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(c.query_row("SELECT count(*) FROM sessions WHERE kind <> 'main'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         crate::undo::undo(&c, &mut h).unwrap();
         assert!(interview::read_all(&c).unwrap().reviews.is_empty() && is_record(&c, d.session).unwrap());
 
