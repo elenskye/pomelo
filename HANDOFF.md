@@ -27,7 +27,6 @@
 
 ## 等你做的
 
-0. **P1 打包版的验收还差一步**：我这边正式版开着、也没拿到点窗口的授权，没在打包版里点过。你要么自己试：`pnpm app:build` 后 `open -n --env POMELO_DATA_DIR=<临时目录> "src-tauri/target/release/bundle/macos/Pomelo OS.app"`，进「柚子 → 手册」，在「预设」改一个预设、在「隐私」关一个「发给云端」，退出再开，两处都还在；要么先退出正式版、给「Pomelo OS」点窗口的授权，下一个会话代做。
 0. **2.0**：安排会话照 `docs/v2-plan.md` 一个 Phase 一个 Phase 做。要你出面的地方：P3 开头批界面原型（`prototype/ui-r5/`）和大柚子的新动作；P4、P5 看「下载」里的验收报告；P9 在 Claude Code 里接一次只读 MCP。问卷删不删说一声。
 0. **1.3.0 装好了**：重启一次电脑看 Dock 里是不是只有一个 Pomelo；带一份 Word 问柚子，「查了」里该有 `word_*`。
 0. **在 Pomelo 里提交网站的 `AGENTS.md`**（改了一行路径，没提交）。「呦呦漫游」和画布的默认文件夹在 1.3.0 里已是 `~/Documents/Forge/…`；以前在「设置 → 模块」里手动指过旧路径的，改一下。
