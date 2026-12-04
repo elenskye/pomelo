@@ -94,7 +94,10 @@ pub const PROMPTS: &[Prompt] = &[
     entry("chat.own", "自己做和缺了要问", "对话", false, |_| tools::OWN_RULES.to_string()),
     entry("chat.skills", "技能", "对话", false, |_| skills::instructions_with(&skills::SKILLS.iter().collect::<Vec<_>>(), &[], &|_| true)),
     entry("chat.cite", "出处", "对话", false, |_| cite::INSTRUCTIONS.to_string()),
-    entry("chat.memory", "记忆", "对话", false, |_| memory::section(&[memory::UsedMemory { memory_id: None, content: "〔记住的一条〕".into(), noted_on: "〔日期〕".into() }])),
+    entry("chat.memory", "记忆怎么写", "对话", false, |_| memory::RULES.to_string()),
+    entry("chat.memory.archive", "档案里的记忆", "对话", false, |_| memory::archive_block(&[memory::UsedMemory { memory_id: Some(1), content: "〔档案里的一条〕".into(), noted_on: "〔日期〕".into() }])),
+    entry("chat.first", "第一次见面", "对话", false, |_| memory::FIRST_MEETING.to_string()),
+    entry("chat.greeting", "先开口", "对话", false, |_| memory::GREETING.to_string()),
     entry("chat.searched", "先搜了", "对话", false, |_| skills::SEARCHED_FIRST.to_string()),
     // 整理: the summary of earlier turns, reading long attachments in parts
     entry("tidy.summary", "整理较早的对话", "整理", true, |_| context::SUMMARY_INSTRUCTIONS.to_string()),
@@ -104,6 +107,7 @@ pub const PROMPTS: &[Prompt] = &[
     entry("tidy.segment", "主对话 · 一段的摘要", "整理", false, |_| super::tidy::SEGMENT_PROMPT.to_string()),
     entry("tidy.week", "主对话 · 合成一周", "整理", false, |_| super::tidy::WEEK_PROMPT.to_string()),
     entry("tidy.month", "主对话 · 合成一个月", "整理", false, |_| super::tidy::MONTH_PROMPT.to_string()),
+    entry("tidy.memo", "整理记忆本", "整理", false, |_| memory::TIDY_PROMPT.to_string()),
     entry("chat.earlier", "更早的摘要", "对话", false, |_| super::tidy::EARLIER_HEAD.to_string()),
     entry("chat.recalled", "想起的旧片段", "对话", false, |_| super::recall::HEAD.to_string()),
     entry("schedule.note", "定时任务", "定时任务", false, |_| {

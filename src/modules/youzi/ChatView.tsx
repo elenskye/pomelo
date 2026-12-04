@@ -2,16 +2,14 @@
 // with its chips (skills, attachments) and tools (+ attachments, 模板, 联网, 知识库, 记忆 — not in a 子对话). The main one
 // queues and cuts in, and has the big pomelo left of the input (`aside`). Files dropped on the window join the draft.
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { Globe, Plus } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
-import { errorText, useToast } from "@/shared/feedback";
-import { MEMORIES_KEY, WEB_SKILL, onCloud, onLocal, youziApi, useTemplates, type FileInfo } from "./api";
+import { useToast } from "@/shared/feedback";
+import { WEB_SKILL, onCloud, onLocal, useTemplates, type FileInfo } from "./api";
 import { Composer, toolClass } from "./Composer";
 import type { useConversation } from "./conversation";
 import { AttachmentLibrary, FileChip, WebDialog, openFile, useImport } from "./Files";
 import { KnowledgeButton } from "./Knowledge";
-import { MemoryButton, RememberDialog } from "./Memory";
 import { IssueNotice } from "./ModelMenu";
 import { SkillChips } from "./Plugins";
 import { Transcript, type TranscriptHandle } from "./Transcript";
@@ -31,7 +29,6 @@ export function ChatView(props: {
   onJump?: (id: number, query: string) => void;
 }) {
   const { c } = props;
-  const qc = useQueryClient();
   const toast = useToast();
   const go = useYouziNav();
   const templates = useTemplates().data ?? [];
@@ -156,22 +153,6 @@ export function ChatView(props: {
                   </button>
                 )}
                 <KnowledgeButton kb={c.knowledge} plan={null} onManage={go.kb} />
-                {main && (
-                  <MemoryButton
-                    plan={c.memory.plan}
-                    nextOn={c.memory.on}
-                    conversationOff={c.memory.plan?.conversationOff ?? false}
-                    onNext={c.memory.setOn}
-                    onConversation={(off) =>
-                      c.current != null &&
-                      void youziApi.conversationMemory(c.current, off).then(
-                        () => qc.invalidateQueries({ queryKey: MEMORIES_KEY }),
-                        (e) => toast(errorText(e), "error"),
-                      )
-                    }
-                    onManage={() => go.handbook("manage", "memories")}
-                  />
-                )}
               </>
             }
             onSend={(t) => c.send(t)}
@@ -179,7 +160,6 @@ export function ChatView(props: {
           />
         </div>
       </div>
-      {c.remember && <RememberDialog entries={c.remember.entries} projects={[]} projectId={null} onSave={c.saveRemember} onClose={() => c.setRemember(null)} />}
       {webOpen && <WebDialog onAdded={(f) => c.addFiles([f])} onClose={() => setWebOpen(false)} />}
       {libraryOpen && <AttachmentLibrary pickLabel="使用" disabled={(f) => c.atts.some((a) => a.id === f.id)} onPick={(f) => c.addFiles([f])} onClose={() => setLibraryOpen(false)} />}
     </>

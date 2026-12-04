@@ -390,23 +390,31 @@ pub(crate) mod tests {
         assert!(kb::libraries(&c).unwrap().is_empty());
     }
 
-    /// 柚子's memories: edits come back.
+    /// 柚子's 记忆本: every change (and its history) comes back.
     #[test]
     fn youzi_memory_changes_undo() {
-        use crate::youzi::memory::{self, MemoryInput};
+        use crate::youzi::memory::{self, By};
         use crate::youzi::store;
         let c = store::tests::memory_db();
         let mut h = History::default();
-        let m = memory::create(&c, &MemoryInput { content: "论文用 APA".into(), enabled: true, ..Default::default() }, "manual", None).unwrap();
-        let snapshot = |c: &Connection| serde_json::to_string(&memory::list(c).unwrap()).unwrap();
+        let g = memory::groups(&c).unwrap();
+        let m = memory::add(&c, g[0].id, "论文引用用 APA 格式", "pinned", By::me()).unwrap();
+        let n = memory::add(&c, g[0].id, "论文 12 月 20 日交", "pinned", By::me()).unwrap();
+        let snapshot = |c: &Connection| {
+            let hist: i64 = c.query_row("SELECT count(*) FROM memo_history", [], |r| r.get(0)).unwrap();
+            format!("{}{hist}{}", serde_json::to_string(&memory::list(c).unwrap()).unwrap(), serde_json::to_string(&memory::groups(c).unwrap()).unwrap())
+        };
         let before = snapshot(&c);
         let step = |c: &Connection, h: &mut History, f: &dyn Fn(&Connection) -> Result<(), String>| {
             let ((), cs) = record(c, f).unwrap();
             h.push(Store::Youzi, "记忆", cs.unwrap());
         };
-        step(&c, &mut h, &|c| memory::set_flag(c, m, "localOnly", true));
-        step(&c, &mut h, &|c| memory::delete(c, m));
-        for _ in 0..2 {
+        step(&c, &mut h, &|c| memory::edit(c, m, Some("论文引用改用 MLA 格式"), Some(g[2].id), By::youzi(Some(7))).map(|_| ()));
+        step(&c, &mut h, &|c| memory::set_layer(c, n, "archive", By::me()).map(|_| ()));
+        step(&c, &mut h, &|c| memory::merge(c, &[m, n], "论文用 MLA，12 月 20 日交", None, By::youzi(None)).map(|_| ()));
+        step(&c, &mut h, &|c| memory::group_rename(c, g[5].id, "约定"));
+        step(&c, &mut h, &|c| memory::delete(c, m, By::me()).map(|_| ()));
+        for _ in 0..5 {
             undo(&c, &mut h).unwrap();
         }
         assert_eq!(snapshot(&c), before);

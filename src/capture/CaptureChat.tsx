@@ -11,7 +11,6 @@ import { errorText, useToast } from "@/shared/feedback";
 import { Button, IconButton, TextArea } from "@/shared/ui";
 import { onLocal } from "@/modules/youzi/api";
 import { useConversation } from "@/modules/youzi/conversation";
-import { RememberDialog } from "@/modules/youzi/Memory";
 import { openFile } from "@/modules/youzi/Files";
 import { IssueNotice, ModelMenu } from "@/modules/youzi/ModelMenu";
 import { Transcript, type TranscriptHandle } from "@/modules/youzi/Transcript";
@@ -147,7 +146,6 @@ function Chat(props: Props) {
           </Button>
         )}
       </footer>
-      {c.remember && <RememberDialog entries={c.remember.entries} projects={[]} projectId={null} onSave={c.saveRemember} onClose={() => c.setRemember(null)} />}
     </>
   );
 }

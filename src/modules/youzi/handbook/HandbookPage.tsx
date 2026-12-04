@@ -1,7 +1,7 @@
 // 柚子手册 (2.0 P1, read only except the settings that moved here): a 列表型 page — the chapters on the left, the chosen
 // one on the right. 工具, 提示词 and 子代理 read Rust's lists (`youzi_handbook`: youzi/tools/, prompts.rs), so they are
 // what the program really has; 技能 is the old 插件库; 预设, 本机服务, 隐私, 数据 are what was 设置 → 柚子 and 设置 → 模型预设;
-// 人格 (2.0 P3) edits the persona; 看全文 (2.0 P4) shows what the main conversation's next message sends, block by block; 管理 is the old 管理 dialog until P5 / P6 take its columns. The chapter open last is remembered; other pages open
+// 人格 (2.0 P3) edits the persona; 记忆本 (2.0 P5, Memo.tsx); 看全文 (2.0 P4) shows what the main conversation's next message sends, block by block; 管理 is what is left of the old 管理 dialog (模板) until P6. The chapter open last is remembered; other pages open
 // one with the location's state (nav.ts).
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
@@ -12,6 +12,7 @@ import { PageHeader, Picked } from "@/shared/ui";
 import { Section } from "@/settings/layout";
 import { HANDBOOK_KEY, useYouziUi, youziApi, type HandbookAgent, type HandbookPrompt, type HandbookTool, type ToolEffect } from "../api";
 import { ManageChapter, type ManageTab } from "../Manage";
+import { MemoChapter } from "../Memo";
 import { SkillsChapter } from "../Plugins";
 import { DataChapter, HelperPicker, PrivacyChapter, ServicesChapter, TidyPicker } from "./Local";
 import { PersonaChapter } from "./Persona";
@@ -62,6 +63,7 @@ export function HandbookPage() {
             {shown === "tools" && <ToolsChapter />}
             {shown === "prompts" && <PromptsChapter />}
             {shown === "persona" && <PersonaChapter />}
+            {shown === "memo" && <MemoChapter />}
             {shown === "agents" && <AgentsChapter />}
             {shown === "whole" && <WholeChapter />}
             {shown === "presets" && <ProfilesPage />}

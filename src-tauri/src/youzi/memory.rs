@@ -1,18 +1,24 @@
-//! Memories:
-//! - One or two sentences (1–300 characters) the user asked 柚子 to remember: global, or one
-//!   project's (optionally also used by other projects). A project can leave out global memories.
-//!   A memory can be turned off, or kept 「仅本地」 (never sent to a cloud model). 「记于」 is the
-//!   day it was noted (a changed text is noted again today). Creating, editing, switching and
-//!   deleting are undoable; vectors are a cache (never undone).
-//! - Which memories the next reply may use (`plan`): none when 使用记忆 is off in settings, when the
-//!   conversation turned memories off, or when 「本条使用记忆」 is unticked; otherwise enabled ones in
-//!   scope, without local-only ones for a cloud model. The preview and sending use the same rule.
-//! - Before a question is saved, at most 6 of them are chosen: v0.4 the rerank model (8082) picks from
-//!   the 12 most similar (cosine ≥ 0.30, through 8081); without it, cosine ≥ 0.35 alone; the reply's run keeps them as they read then (`run_memories`) and the reply lists them.
-//!   They go after the instructions in the system message, with their dates. Reading material in
-//!   segments gets the instructions only.
-//! - Deleting a project keeps its memories: they become global and turned off.
+//! 记忆本 (2.0 P5; requirements「柚子（AI）· 记忆本」, v2-plan「记忆本」).
+//! - Groups are mine (the 手册 adds, renames, orders, deletes an empty one); 柚子 files only into existing ones. A memo is
+//!   one thing, 1–80 characters, pinned (常驻: the whole layer goes with every sentence of the main conversation, temp
+//!   sessions and schedules' runs, `section`) or archive (档案: per sentence of the main conversation the vector service
+//!   picks 12 (cosine ≥ 0.30), the rerank model keeps 6 (`find_archive`); they go after the sentence and are kept with
+//!   the run in `run_memories`).
+//! - 柚子 writes through its tools (自己做, main conversation only: `TOOLS`), one undoable step each, a 「记下了」 line
+//!   under the reply. Rust turns down: over 80; relative time (今天、下周、最近… `RELATIVE`); what looks like a
+//!   password, an ID or card number, a code (`secret`); the same text as another; a new one too like another (cosine ≥
+//!   0.9: the answer names that one to rewrite). I edit anything in the 手册 (length and secrets checked).
+//! - Every change writes `memo_history` (before, after, who, the reply, the tidy); a deleted or merged-away memo keeps
+//!   its history.
+//! - 「用到」: each sentence of the main conversation is scored against the pinned layer by the rerank model; those at
+//!   USE_MIN or more get `memo_uses` (bookkeeping, never undone; nothing when the rerank model can't be used).
+//! - 整理 (tidy.rs's pass, the 整理 preset): when the pinned layer is over PINNED_MAX or I asked (pref `memo.tidy`,
+//!   the 手册 or memory_tidy). The model proposes merges, rewrites and moves as JSON; Rust checks each like a tool
+//!   call and applies the good ones as one undoable step; pinned memos 60 days old and unused for 60 days (while 用到
+//!   is being recorded at all) go to the archive too. A line in the main conversation lists what changed.
+//! - Vectors are a cache in search.db (`memory_vectors`, keyed by memo id with the text's hash).
 
+use super::data::{Answer, Rec};
 use super::embed::{self, Input};
 use super::store::{self, NOW};
 use crate::modules::common::{err, Tx};
@@ -20,60 +26,83 @@ use crate::modules::todo::today;
 use crate::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 
-pub const MAX_CHARS: usize = 300;
-pub const LIMIT: usize = 6;
-const MIN_SCORE: f32 = 0.35;
-/// v0.4: the pool the rerank model reorders (wider than what is sent).
+/// The groups migration 50 starts with (the 手册 lists the tools with these).
+pub const START_GROUPS: [&str; 6] = ["关于我", "正在进行", "偏好和口味", "相处方式", "人和关系", "定下的事"];
+pub const MAX_CHARS: usize = 80;
+pub const PINNED_MAX: usize = 80;
+pub const STALE_DAYS: i64 = 60;
+/// Archive memos per sentence: the pool and what is kept.
 const POOL: usize = 12;
 const POOL_MIN: f32 = 0.30;
-pub const ENABLED_KEY: &str = "memory.enabled";
+pub const LIMIT: usize = 6;
+/// Without the rerank model.
+const MIN_SCORE: f32 = 0.35;
+/// A new memo this like another isn't added.
+const SAME: f32 = 0.9;
+/// A rerank score that counts as 用到.
+const USE_MIN: f32 = 0.3;
+/// I asked for a 整理 (a preference: not undone).
+pub const TIDY_PREF: &str = "memo.tidy";
+
+pub const ADD: &str = "memory_add";
+pub const EDIT: &str = "memory_edit";
+pub const MERGE: &str = "memory_merge";
+pub const MOVE: &str = "memory_move";
+pub const DELETE: &str = "memory_delete";
+pub const FIND: &str = "memory_find";
+pub const TIDY: &str = "memory_tidy";
+
+/// What a memo must not say: time that goes stale.
+pub const RELATIVE: &[&str] = &[
+    "今天", "明天", "昨天", "前天", "后天", "最近", "近期", "近来", "这几天", "前几天", "过几天", "刚才", "刚刚", "下周", "上周", "这周", "本周", "下个月", "上个月", "这个月", "本月", "下月", "上月", "明年", "去年", "今年", "下礼拜", "上礼拜",
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Memory {
+pub struct Group {
     pub id: i64,
-    pub content: String,
-    pub project_id: Option<i64>,
-    pub shared_project_ids: Vec<i64>,
-    pub enabled: bool,
-    pub local_only: bool,
-    /// manual | command | import
-    pub source: String,
-    pub source_session_id: Option<i64>,
-    pub noted_on: String,
-    pub created_at: String,
-    pub updated_at: String,
+    pub name: String,
+    pub position: i64,
 }
 
-impl Memory {
-    /// Applies to a conversation in `project` (None = not in a project).
-    pub fn applies(&self, project: Option<i64>, include_global: bool) -> bool {
-        if !self.enabled {
-            return false;
-        }
-        match (project, self.project_id) {
-            (None, p) => p.is_none(),
-            (Some(_), None) => include_global,
-            (Some(p), Some(own)) => own == p || self.shared_project_ids.contains(&p),
-        }
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Memo {
+    pub id: i64,
+    pub group_id: i64,
+    pub group: String,
+    pub content: String,
+    /// pinned | archive
+    pub layer: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub last_used: Option<String>,
+}
+
+impl Memo {
+    pub fn pinned(&self) -> bool {
+        self.layer == "pinned"
     }
 }
 
-/// What the editor saves.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MemoryInput {
-    pub content: String,
-    pub project_id: Option<i64>,
-    #[serde(default)]
-    pub shared_project_ids: Vec<i64>,
-    pub enabled: bool,
-    pub local_only: bool,
+pub struct History {
+    pub id: i64,
+    pub memo_id: i64,
+    pub action: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub by: String,
+    pub message_id: Option<i64>,
+    pub tidy_id: Option<i64>,
+    pub created_at: String,
 }
 
-/// A memory as a reply's run received it.
+/// A memo as a reply's run received it (archive memos found for its sentence).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsedMemory {
@@ -82,217 +111,363 @@ pub struct UsedMemory {
     pub noted_on: String,
 }
 
-fn valid(content: &str) -> Result<String, String> {
-    let t = content.trim();
-    if t.is_empty() || t.chars().count() > MAX_CHARS {
-        return Err(format!("记忆需要 1 至 {MAX_CHARS} 个字。"));
-    }
-    Ok(t.to_string())
+/// Who made a change and from where.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct By {
+    pub who: &'static str,
+    pub message: Option<i64>,
+    pub tidy: Option<i64>,
 }
 
-pub fn list(conn: &Connection) -> Result<Vec<Memory>, String> {
-    let mut st = conn.prepare("SELECT memory_id, project_id FROM memory_projects ORDER BY rowid").map_err(err)?;
-    let shared: Vec<(i64, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+impl By {
+    pub fn me() -> By {
+        By { who: "me", ..Default::default() }
+    }
+    pub fn youzi(message: Option<i64>) -> By {
+        By { who: "youzi", message, tidy: None }
+    }
+}
+
+// ---------- reading ----------
+
+pub fn groups(conn: &Connection) -> Result<Vec<Group>, String> {
+    let mut st = conn.prepare("SELECT id, name, position FROM memo_groups ORDER BY position, id").map_err(err)?;
+    let rows = st.query_map([], |r| Ok(Group { id: r.get(0)?, name: r.get(1)?, position: r.get(2)? })).map_err(err)?;
+    rows.collect::<Result<_, _>>().map_err(err)
+}
+
+/// All memos: by group, pinned first, oldest first.
+pub fn list(conn: &Connection) -> Result<Vec<Memo>, String> {
     let mut st = conn
-        .prepare("SELECT id, content, project_id, enabled, local_only, source, source_session_id, noted_on, created_at, updated_at FROM memories ORDER BY created_at DESC, id DESC")
+        .prepare(
+            "SELECT m.id, m.group_id, g.name, m.content, m.layer, m.created_at, m.updated_at, u.last_used FROM memos m JOIN memo_groups g ON g.id = m.group_id
+             LEFT JOIN memo_uses u ON u.memo_id = m.id ORDER BY g.position, g.id, m.layer = 'archive', m.id",
+        )
         .map_err(err)?;
     let rows = st
-        .query_map([], |r| {
-            let id: i64 = r.get(0)?;
-            Ok(Memory {
-                id,
-                content: r.get(1)?,
-                project_id: r.get(2)?,
-                shared_project_ids: shared.iter().filter(|s| s.0 == id).map(|s| s.1).collect(),
-                enabled: r.get(3)?,
-                local_only: r.get(4)?,
-                source: r.get(5)?,
-                source_session_id: r.get(6)?,
-                noted_on: r.get(7)?,
-                created_at: r.get(8)?,
-                updated_at: r.get(9)?,
-            })
-        })
+        .query_map([], |r| Ok(Memo { id: r.get(0)?, group_id: r.get(1)?, group: r.get(2)?, content: r.get(3)?, layer: r.get(4)?, created_at: r.get(5)?, updated_at: r.get(6)?, last_used: r.get(7)? }))
         .map_err(err)?;
     rows.collect::<Result<_, _>>().map_err(err)
 }
 
-fn check_project(conn: &Connection, p: Option<i64>) -> Result<(), String> {
-    if let Some(p) = p {
-        conn.query_row("SELECT id FROM projects WHERE id = ?1", [p], |r| r.get::<_, i64>(0)).optional().map_err(err)?.ok_or("这个项目已经被删除了")?;
-    }
-    Ok(())
+pub fn pinned(conn: &Connection) -> Result<Vec<Memo>, String> {
+    Ok(list(conn)?.into_iter().filter(Memo::pinned).collect())
 }
 
-fn replace_sharing(conn: &Connection, id: i64, project: Option<i64>, shared: &[i64]) -> Result<(), String> {
-    conn.execute("DELETE FROM memory_projects WHERE memory_id = ?1", [id]).map_err(err)?;
-    if project.is_none() {
-        return Ok(());
+pub(crate) fn get(conn: &Connection, id: i64) -> Result<Memo, String> {
+    list(conn)?.into_iter().find(|m| m.id == id).ok_or_else(|| format!("没有编号 {id} 的记忆"))
+}
+
+pub fn history(conn: &Connection, id: i64) -> Result<Vec<History>, String> {
+    let mut st = conn.prepare("SELECT id, memo_id, action, before, after, by, message_id, tidy_id, created_at FROM memo_history WHERE memo_id = ?1 ORDER BY id DESC").map_err(err)?;
+    let rows = st
+        .query_map([id], |r| Ok(History { id: r.get(0)?, memo_id: r.get(1)?, action: r.get(2)?, before: r.get(3)?, after: r.get(4)?, by: r.get(5)?, message_id: r.get(6)?, tidy_id: r.get(7)?, created_at: r.get(8)? }))
+        .map_err(err)?;
+    rows.collect::<Result<_, _>>().map_err(err)
+}
+
+/// The pinned layer as the system message carries it ([编号] for the tools); empty groups left out.
+pub fn section(conn: &Connection) -> Result<String, String> {
+    let all = pinned(conn)?;
+    let mut out = String::from("【记忆本 · 常驻】柚子记下的关于我的事（方括号里是编号，改、合并、挪、删时用）：");
+    if all.is_empty() {
+        out.push_str("\n记忆本还是空的。");
+        return Ok(out);
     }
-    let mut done = vec![];
-    for p in shared.iter().filter(|p| Some(**p) != project) {
-        if done.contains(p) {
+    let mut group = String::new();
+    for m in &all {
+        if m.group != group {
+            group = m.group.clone();
+            out.push_str(&format!("\n### {group}"));
+        }
+        out.push_str(&format!("\n- [{}] {}", m.id, m.content));
+    }
+    Ok(out)
+}
+
+pub const ARCHIVE_HEAD: &str = "【档案里的记忆：和这句话可能有关、从档案里找回来的（编号同上）。用得上就用，用不上就别提】";
+
+/// The archive memos found for a sentence, as they go after it (empty for none).
+pub fn archive_block(used: &[UsedMemory]) -> String {
+    if used.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<String> = used.iter().map(|m| format!("- [{}] {}（记于 {}）", m.memory_id.unwrap_or(0), m.content, m.noted_on)).collect();
+    format!("{ARCHIVE_HEAD}\n{}", lines.join("\n"))
+}
+
+/// The book as Markdown (导出).
+pub fn markdown(conn: &Connection) -> Result<String, String> {
+    let all = list(conn)?;
+    let mut out = String::from("# 柚子的记忆本\n");
+    for g in groups(conn)? {
+        let mine: Vec<&Memo> = all.iter().filter(|m| m.group_id == g.id).collect();
+        if mine.is_empty() {
             continue;
         }
-        check_project(conn, Some(*p))?;
-        conn.execute("INSERT INTO memory_projects (memory_id, project_id) VALUES (?1, ?2)", [id, *p]).map_err(err)?;
-        done.push(*p);
+        out.push_str(&format!("\n## {}\n", g.name));
+        for (layer, title) in [("pinned", "常驻"), ("archive", "档案")] {
+            let these: Vec<&&Memo> = mine.iter().filter(|m| m.layer == layer).collect();
+            if !these.is_empty() {
+                out.push_str(&format!("\n### {title}\n\n"));
+                for m in these {
+                    out.push_str(&format!("- {}（{}）\n", m.content, m.updated_at.get(..10).unwrap_or("")));
+                }
+            }
+        }
     }
-    Ok(())
+    Ok(out)
 }
 
-/// `source`: manual | command; `session`: where a /记住 came from.
-pub fn create(conn: &Connection, m: &MemoryInput, source: &str, session: Option<i64>) -> Result<i64, String> {
-    let content = valid(&m.content)?;
-    let tx = Tx::begin(conn)?;
-    check_project(&tx, m.project_id)?;
-    tx.execute(
-        "INSERT INTO memories (content, project_id, enabled, local_only, source, source_session_id, noted_on) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![content, m.project_id, m.enabled, m.local_only, source, session, today(&tx)?],
+// ---------- the rules ----------
+
+fn norm(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Looks like a password, a code, an ID or card number.
+pub fn secret(text: &str) -> bool {
+    // 15+ digits in a row (spaces and dashes between them allowed): an ID or card number
+    let mut run = 0;
+    for c in text.chars() {
+        if c.is_ascii_digit() {
+            run += 1;
+            if run >= 15 {
+                return true;
+            }
+        } else if c != ' ' && c != '-' {
+            run = 0;
+        }
+    }
+    let lower = text.to_lowercase();
+    let word = |ws: &[&str]| ws.iter().any(|w| lower.contains(w));
+    // a code word followed by something that could be one
+    let longest = |min: usize| {
+        let mut n = 0;
+        let mut best = 0;
+        for c in text.chars() {
+            n = if c.is_ascii_alphanumeric() { n + 1 } else { 0 };
+            best = best.max(n);
+        }
+        best >= min
+    };
+    (word(&["密码", "验证码", "口令", "动态码", "password", "pin码", "pin 码", "cvv", "安全码"]) && longest(4)) || (word(&["身份证", "卡号", "护照号", "证件号", "银行卡"]) && longest(6))
+}
+
+/// A memo's text as it may be kept; `strict`: 柚子's (relative time turned down too).
+pub fn check(text: &str, strict: bool) -> Result<String, String> {
+    let t = text.trim().trim_start_matches(['-', '·', '*']).trim();
+    let n = t.chars().count();
+    if n == 0 {
+        return Err("记忆不能是空的。".into());
+    }
+    if n > MAX_CHARS {
+        return Err(format!("太长了（{n} 字）：一条只说一件事，{MAX_CHARS} 字以内。"));
+    }
+    if secret(t) {
+        return Err("像是密码、证件号、卡号或验证码：这些永远不记。".into());
+    }
+    if strict {
+        if let Some(w) = RELATIVE.iter().find(|w| t.contains(**w)) {
+            return Err(format!("写了「{w}」：换成具体的日期（看上面的「今天是」），记忆不写会过时的说法。"));
+        }
+    }
+    Ok(t.to_string())
+}
+
+pub(crate) fn group_named(conn: &Connection, name: &str) -> Result<i64, String> {
+    let all = groups(conn)?;
+    let n = norm(name);
+    all.iter().find(|g| norm(&g.name) == n).map(|g| g.id).ok_or_else(|| format!("没有叫「{}」的组，只能用：{}", name.trim(), all.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join("、")))
+}
+
+fn group_exists(conn: &Connection, id: i64) -> Result<(), String> {
+    conn.query_row("SELECT id FROM memo_groups WHERE id = ?1", [id], |r| r.get::<_, i64>(0)).optional().map_err(err)?.map(|_| ()).ok_or_else(|| "这个组已经不在了".into())
+}
+
+/// Another memo with the same text (`but`: the one being changed).
+fn same_text(conn: &Connection, text: &str, but: &[i64]) -> Result<Option<Memo>, String> {
+    let n = norm(text);
+    Ok(list(conn)?.into_iter().find(|m| !but.contains(&m.id) && norm(&m.content) == n))
+}
+
+fn log(conn: &Connection, memo: i64, action: &str, before: Option<&str>, after: Option<&str>, by: By) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO memo_history (memo_id, action, before, after, by, message_id, tidy_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![memo, action, before, after, by.who, by.message, by.tidy],
     )
-    .map_err(err)?;
+    .map(|_| ())
+    .map_err(err)
+}
+
+// ---------- changes (each its caller's undo step) ----------
+
+pub fn add(conn: &Connection, group: i64, text: &str, layer: &str, by: By) -> Result<i64, String> {
+    let content = check(text, by.who != "me")?;
+    if let Some(m) = same_text(conn, &content, &[])? {
+        return Err(format!("和编号 {} 那条一样：「{}」。", m.id, m.content));
+    }
+    let tx = Tx::begin(conn)?;
+    group_exists(&tx, group)?;
+    tx.execute("INSERT INTO memos (group_id, content, layer) VALUES (?1, ?2, ?3)", params![group, content, layer]).map_err(err)?;
     let id = tx.last_insert_rowid();
-    replace_sharing(&tx, id, m.project_id, &m.shared_project_ids)?;
+    log(&tx, id, "add", None, Some(&content), by)?;
     tx.commit()?;
     Ok(id)
 }
 
-/// A changed text is noted again today.
-pub fn update(conn: &Connection, id: i64, m: &MemoryInput) -> Result<(), String> {
-    let content = valid(&m.content)?;
+/// A new text and / or another group.
+pub fn edit(conn: &Connection, id: i64, text: Option<&str>, group: Option<i64>, by: By) -> Result<Memo, String> {
+    let old = get(conn, id)?;
     let tx = Tx::begin(conn)?;
-    let old: Option<String> = tx.query_row("SELECT content FROM memories WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(err)?;
-    let old = old.ok_or("这条记忆已经不在了")?;
-    check_project(&tx, m.project_id)?;
-    let noted = if old == content { None } else { Some(today(&tx)?) };
-    tx.execute(
-        &format!("UPDATE memories SET content = ?1, project_id = ?2, enabled = ?3, local_only = ?4, noted_on = coalesce(?5, noted_on), updated_at = {NOW} WHERE id = ?6"),
-        params![content, m.project_id, m.enabled, m.local_only, noted, id],
-    )
-    .map_err(err)?;
-    replace_sharing(&tx, id, m.project_id, &m.shared_project_ids)?;
+    if let Some(t) = text {
+        let content = check(t, by.who != "me")?;
+        if let Some(m) = same_text(&tx, &content, &[id])? {
+            return Err(format!("和编号 {} 那条一样：「{}」：要合并就用 {MERGE}。", m.id, m.content));
+        }
+        if content != old.content {
+            tx.execute(&format!("UPDATE memos SET content = ?1, updated_at = {NOW} WHERE id = ?2"), params![content, id]).map_err(err)?;
+            log(&tx, id, "edit", Some(&old.content), Some(&content), by)?;
+        }
+    }
+    if let Some(g) = group.filter(|g| *g != old.group_id) {
+        group_exists(&tx, g)?;
+        tx.execute(&format!("UPDATE memos SET group_id = ?1, updated_at = {NOW} WHERE id = ?2"), params![g, id]).map_err(err)?;
+        let name: String = tx.query_row("SELECT name FROM memo_groups WHERE id = ?1", [g], |r| r.get(0)).map_err(err)?;
+        log(&tx, id, "group", Some(&old.group), Some(&name), by)?;
+    }
+    tx.commit()?;
+    get(conn, id)
+}
+
+/// Several memos become the first one (its group unless another is given; pinned if any was).
+pub fn merge(conn: &Connection, ids: &[i64], text: &str, group: Option<i64>, by: By) -> Result<Memo, String> {
+    let mut seen = vec![];
+    for id in ids {
+        if !seen.contains(id) {
+            seen.push(*id);
+        }
+    }
+    if seen.len() < 2 {
+        return Err("合并要两条以上的编号。".into());
+    }
+    let content = check(text, by.who != "me")?;
+    let olds: Vec<Memo> = seen.iter().map(|id| get(conn, *id)).collect::<Result<_, _>>()?;
+    if let Some(m) = same_text(conn, &content, &seen)? {
+        return Err(format!("和编号 {} 那条一样：「{}」：把它也放进来合并。", m.id, m.content));
+    }
+    let keep = &olds[0];
+    let tx = Tx::begin(conn)?;
+    let g = group.unwrap_or(keep.group_id);
+    group_exists(&tx, g)?;
+    let layer = if olds.iter().any(Memo::pinned) { "pinned" } else { "archive" };
+    tx.execute(&format!("UPDATE memos SET content = ?1, group_id = ?2, layer = ?3, updated_at = {NOW} WHERE id = ?4"), params![content, g, layer, keep.id]).map_err(err)?;
+    let before = olds.iter().map(|m| format!("「{}」", m.content)).collect::<Vec<_>>().join(" + ");
+    log(&tx, keep.id, "merge", Some(&before), Some(&content), by)?;
+    for m in &olds[1..] {
+        tx.execute("DELETE FROM memos WHERE id = ?1", [m.id]).map_err(err)?;
+        log(&tx, m.id, "merge", Some(&m.content), Some(&format!("并进编号 {}：{content}", keep.id)), by)?;
+    }
+    tx.commit()?;
+    get(conn, keep.id)
+}
+
+pub fn set_layer(conn: &Connection, id: i64, layer: &str, by: By) -> Result<Memo, String> {
+    if layer != "pinned" && layer != "archive" {
+        return Err(format!("layer 只能是 pinned 或 archive，不是「{layer}」"));
+    }
+    let old = get(conn, id)?;
+    if old.layer != layer {
+        let tx = Tx::begin(conn)?;
+        tx.execute(&format!("UPDATE memos SET layer = ?1, updated_at = {NOW} WHERE id = ?2"), params![layer, id]).map_err(err)?;
+        log(&tx, id, if layer == "archive" { "archive" } else { "pin" }, None, Some(&old.content), by)?;
+        tx.commit()?;
+    }
+    get(conn, id)
+}
+
+pub fn delete(conn: &Connection, id: i64, by: By) -> Result<Memo, String> {
+    let old = get(conn, id)?;
+    let tx = Tx::begin(conn)?;
+    tx.execute("DELETE FROM memos WHERE id = ?1", [id]).map_err(err)?;
+    log(&tx, id, "delete", Some(&old.content), None, by)?;
+    tx.commit()?;
+    Ok(old)
+}
+
+// groups: mine only
+
+pub fn group_add(conn: &Connection, name: &str) -> Result<i64, String> {
+    let name = group_name(conn, name, None)?;
+    let pos: i64 = conn.query_row("SELECT coalesce(max(position), 0) + 1 FROM memo_groups", [], |r| r.get(0)).map_err(err)?;
+    conn.execute("INSERT INTO memo_groups (name, position) VALUES (?1, ?2)", params![name, pos]).map_err(err)?;
+    Ok(conn.last_insert_rowid())
+}
+
+fn group_name(conn: &Connection, name: &str, but: Option<i64>) -> Result<String, String> {
+    let n = name.trim();
+    if n.is_empty() || n.chars().count() > 12 {
+        return Err("组名要 1 至 12 个字。".into());
+    }
+    if groups(conn)?.iter().any(|g| Some(g.id) != but && norm(&g.name) == norm(n)) {
+        return Err(format!("已经有「{n}」这个组了"));
+    }
+    Ok(n.to_string())
+}
+
+pub fn group_rename(conn: &Connection, id: i64, name: &str) -> Result<(), String> {
+    group_exists(conn, id)?;
+    let name = group_name(conn, name, Some(id))?;
+    conn.execute("UPDATE memo_groups SET name = ?1 WHERE id = ?2", params![name, id]).map(|_| ()).map_err(err)
+}
+
+/// Only an empty group (move or delete its memos first); the last one stays.
+pub fn group_delete(conn: &Connection, id: i64) -> Result<(), String> {
+    group_exists(conn, id)?;
+    let n: i64 = conn.query_row("SELECT count(*) FROM memos WHERE group_id = ?1", [id], |r| r.get(0)).map_err(err)?;
+    if n > 0 {
+        return Err("组里还有记忆".into());
+    }
+    if groups(conn)?.len() <= 1 {
+        return Err("至少留一个组".into());
+    }
+    conn.execute("DELETE FROM memo_groups WHERE id = ?1", [id]).map(|_| ()).map_err(err)
+}
+
+pub fn group_order(conn: &Connection, ids: &[i64]) -> Result<(), String> {
+    let tx = Tx::begin(conn)?;
+    for (i, id) in ids.iter().enumerate() {
+        tx.execute("UPDATE memo_groups SET position = ?1 WHERE id = ?2", params![i as i64 + 1, id]).map_err(err)?;
+    }
     tx.commit()
 }
 
-/// 启用 / 停用, 仅本地 on / off.
-pub fn set_flag(conn: &Connection, id: i64, flag: &str, on: bool) -> Result<(), String> {
-    let col = match flag {
-        "enabled" => "enabled",
-        "localOnly" => "local_only",
-        _ => return Err(format!("不认识的开关：{flag}")),
-    };
-    match conn.execute(&format!("UPDATE memories SET {col} = ?1, updated_at = {NOW} WHERE id = ?2"), params![on, id]).map_err(err)? {
-        0 => Err("这条记忆已经不在了".into()),
-        _ => Ok(()),
+/// Import (transfer.rs): the whole book replaced — groups in order, each with its memos (content, layer, created, updated);
+/// history, tidies and uses go (their ids would point elsewhere).
+pub fn replace_book(conn: &Connection, book: &[(String, Vec<(String, String, String, String)>)]) -> Result<(), String> {
+    if book.is_empty() {
+        return Err("至少留一个组".into());
     }
-}
-
-pub fn delete(conn: &Connection, id: i64) -> Result<(), String> {
-    match conn.execute("DELETE FROM memories WHERE id = ?1", [id]).map_err(err)? {
-        0 => Err("这条记忆已经不在了".into()),
-        _ => Ok(()),
-    }
-}
-
-pub fn enabled_everywhere(conn: &Connection) -> Result<bool, String> {
-    Ok(store::pref_get::<bool>(conn, ENABLED_KEY)?.unwrap_or(true))
-}
-
-pub fn conversation_off(conn: &Connection, session: i64) -> Result<bool, String> {
-    Ok(conn.query_row("SELECT memory_disabled FROM sessions WHERE id = ?1", [session], |r| r.get(0)).optional().map_err(err)?.unwrap_or(false))
-}
-
-pub fn set_conversation_off(conn: &Connection, session: i64, off: bool) -> Result<(), String> {
-    let found: Option<i64> = conn.query_row("SELECT id FROM sessions WHERE id = ?1", [session], |r| r.get(0)).optional().map_err(err)?;
-    found.ok_or("找不到这个对话，可能已经被删除了")?;
-    conn.execute("UPDATE sessions SET memory_disabled = ?1 WHERE id = ?2 AND memory_disabled <> ?1", params![off, session]).map(|_| ()).map_err(err)
-}
-
-// ---------- the plan ----------
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Plan {
-    /// everywhere (settings) | conversation | nextMessage
-    pub off: Option<&'static str>,
-    #[serde(skip)]
-    pub candidates: Vec<Memory>,
-    pub count: usize,
-    pub global: usize,
-    pub project: usize,
-    pub shared: usize,
-    /// Local-only ones left out for a cloud model.
-    pub skipped_local_only: usize,
-    /// The conversation (or draft) turned memories off.
-    pub conversation_off: bool,
-}
-
-/// `draft_off`: a draft's own 「本会话关闭记忆」 (a saved conversation's comes from the database).
-pub fn plan(conn: &Connection, session: Option<i64>, project: Option<i64>, cloud: bool, draft_off: bool, next_off: bool) -> Result<Plan, String> {
-    let project = match session {
-        Some(s) => conn.query_row("SELECT project_id FROM sessions WHERE id = ?1", [s], |r| r.get(0)).optional().map_err(err)?.flatten(),
-        None => project,
-    };
-    let mut p = Plan { conversation_off: session.map_or(Ok(draft_off), |s| conversation_off(conn, s))?, ..Default::default() };
-    if !enabled_everywhere(conn)? {
-        p.off = Some("everywhere");
-    } else if p.conversation_off {
-        p.off = Some("conversation");
-    } else if next_off {
-        p.off = Some("nextMessage");
-    }
-    if p.off.is_some() {
-        return Ok(p);
-    }
-    let include_global: bool = match project {
-        Some(pid) => conn.query_row("SELECT include_global_memories FROM projects WHERE id = ?1", [pid], |r| r.get(0)).optional().map_err(err)?.unwrap_or(true),
-        None => true,
-    };
-    for m in list(conn)?.into_iter().filter(|m| m.applies(project, include_global)) {
-        if cloud && m.local_only {
-            p.skipped_local_only += 1;
-            continue;
+    let tx = Tx::begin(conn)?;
+    tx.execute_batch("DELETE FROM memo_history; DELETE FROM memo_tidies; DELETE FROM memo_uses; DELETE FROM memos; DELETE FROM memo_groups;").map_err(err)?;
+    for (i, (name, memos)) in book.iter().enumerate() {
+        tx.execute("INSERT INTO memo_groups (name, position) VALUES (?1, ?2)", params![name, i as i64 + 1]).map_err(err)?;
+        let g = tx.last_insert_rowid();
+        for (content, layer, created, updated) in memos {
+            tx.execute("INSERT INTO memos (group_id, content, layer, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)", params![g, content, layer, created, updated]).map_err(err)?;
         }
-        if m.project_id.is_none() {
-            p.global += 1;
-        } else if m.project_id == project {
-            p.project += 1;
-        } else {
-            p.shared += 1;
-        }
-        p.candidates.push(m);
     }
-    p.count = p.candidates.len();
-    Ok(p)
+    tx.commit()
 }
 
-/// The system-message section for a reply's memories (empty for none).
-pub fn section(used: &[UsedMemory]) -> String {
-    if used.is_empty() {
-        return String::new();
-    }
-    let lines: Vec<String> = used.iter().map(|m| format!("- （记于 {}）{}", m.noted_on, m.content)).collect();
-    format!("以下是用户明确让你记住的信息，括号内是记录日期。只在与当前问题相关时参考；信息可能已经过时，请结合日期判断，不要逐条复述。\n{}", lines.join("\n"))
-}
-
-/// Best first (ties keep their order), at most LIMIT scoring ≥ MIN_SCORE (without the rerank model).
-pub fn rank(query: &[f32], candidates: &[(Memory, Vec<f32>)]) -> Vec<UsedMemory> {
-    similar(query, candidates, LIMIT, MIN_SCORE)
-}
-
-fn similar(query: &[f32], candidates: &[(Memory, Vec<f32>)], keep: usize, min: f32) -> Vec<UsedMemory> {
-    let mut scored: Vec<(f32, usize, &Memory)> = candidates.iter().enumerate().map(|(i, (m, v))| (embed::cosine(query, v), i, m)).filter(|x| x.0 >= min).collect();
-    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
-    scored.into_iter().take(keep).map(|(_, _, m)| UsedMemory { memory_id: Some(m.id), content: m.content.clone(), noted_on: m.noted_on.clone() }).collect()
-}
+// ---------- vectors ----------
 
 fn hash(content: &str) -> String {
     super::pdf::sha256_hex(content.as_bytes())
 }
 
-/// search.db (v0.4): memory vectors are derived, so they live with the other indexes.
-fn cached(conn: &Connection, model: &str) -> Result<Vec<(i64, String, Vec<f32>)>, String> {
-    let mut st = conn.prepare("SELECT memory_id, content_hash, vector FROM memory_vectors WHERE model = ?1").map_err(err)?;
+fn cached(search: &Connection, model: &str) -> Result<Vec<(i64, String, Vec<f32>)>, String> {
+    let mut st = search.prepare("SELECT memory_id, content_hash, vector FROM memory_vectors WHERE model = ?1").map_err(err)?;
     let rows = st
         .query_map([model], |r| {
             let b: Vec<u8> = r.get(2)?;
@@ -302,49 +477,102 @@ fn cached(conn: &Connection, model: &str) -> Result<Vec<(i64, String, Vec<f32>)>
     rows.collect::<Result<_, _>>().map_err(err)
 }
 
-fn save_vector(conn: &Connection, id: i64, model: &str, content_hash: &str, v: &[f32]) -> Result<(), String> {
+fn save_vector(search: &Connection, id: i64, model: &str, content_hash: &str, v: &[f32]) -> Result<(), String> {
     let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
-    conn.execute(
-        "INSERT INTO memory_vectors (memory_id, model, content_hash, vector) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(memory_id) DO UPDATE SET model = excluded.model, content_hash = excluded.content_hash, vector = excluded.vector",
-        params![id, model, content_hash, bytes],
-    )
-    .map(|_| ())
-    .map_err(err)
+    search
+        .execute(
+            "INSERT INTO memory_vectors (memory_id, model, content_hash, vector) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(memory_id) DO UPDATE SET model = excluded.model, content_hash = excluded.content_hash, vector = excluded.vector",
+            params![id, model, content_hash, bytes],
+        )
+        .map(|_| ())
+        .map_err(err)
 }
 
-/// Embeds the question (and memories whose cached vector is missing or stale) and picks the best.
-pub async fn choose(app: &AppHandle, question: &str, candidates: &[Memory]) -> Result<Vec<UsedMemory>, String> {
-    if candidates.is_empty() {
-        return Ok(vec![]);
-    }
+/// The memos' vectors (made for those missing or stale) and `query`'s.
+async fn vectors(app: &AppHandle, memos: &[Memo], query: &str, input: Input) -> Result<(Vec<Vec<f32>>, Vec<f32>), String> {
     let st = app.state::<AppState>();
     let model = embed::prepare(app).await?;
     let have = st.search.with_db(|c| cached(c, &model.key))?;
-    let mut vectors: Vec<Option<Vec<f32>>> = candidates.iter().map(|m| have.iter().find(|h| h.0 == m.id && h.1 == hash(&m.content)).map(|h| h.2.clone())).collect();
-    let missing: Vec<usize> = (0..candidates.len()).filter(|i| vectors[*i].is_none()).collect();
+    let mut out: Vec<Option<Vec<f32>>> = memos.iter().map(|m| have.iter().find(|h| h.0 == m.id && h.1 == hash(&m.content)).map(|h| h.2.clone())).collect();
+    let missing: Vec<usize> = (0..memos.len()).filter(|i| out[*i].is_none()).collect();
     if !missing.is_empty() {
-        let texts: Vec<String> = missing.iter().map(|i| candidates[*i].content.clone()).collect();
+        let texts: Vec<String> = missing.iter().map(|i| memos[*i].content.clone()).collect();
         let made = embed::embed(&st.youzi.runtime, &model, &texts, Input::Document).await.map_err(String::from)?;
         if made.len() != missing.len() {
             return Err("向量服务返回的数量不对。".into());
         }
-        st.search.with_db(|c| {
-            for (i, v) in missing.iter().zip(&made) {
-                save_vector(c, candidates[*i].id, &model.key, &hash(&candidates[*i].content), v)?;
-            }
-            Ok(())
-        })?;
+        st.search.with_db(|c| missing.iter().zip(&made).try_for_each(|(i, v)| save_vector(c, memos[*i].id, &model.key, &hash(&memos[*i].content), v)))?;
         for (i, v) in missing.into_iter().zip(made) {
-            vectors[i] = Some(v);
+            out[i] = Some(v);
         }
     }
-    let q = embed::embed(&st.youzi.runtime, &model, &[question.to_string()], Input::MemoryQuery).await.map_err(String::from)?.pop().ok_or("向量服务没有返回问题的向量。")?;
-    let pairs: Vec<(Memory, Vec<f32>)> = candidates.iter().cloned().zip(vectors.into_iter().map(|v| v.unwrap_or_default())).collect();
-    // v0.4: the rerank model picks from a wider pool; without it, similarity alone
-    let pool = similar(&q, &pairs, POOL, POOL_MIN);
-    Ok(super::rerank::pick(app, question, &pool, |m| m.content.clone(), LIMIT).await.unwrap_or_else(|| rank(&q, &pairs)))
+    let q = embed::embed(&st.youzi.runtime, &model, &[query.to_string()], input).await.map_err(String::from)?.pop().ok_or("向量服务没有返回向量。")?;
+    Ok((out.into_iter().map(Option::unwrap_or_default).collect(), q))
 }
+
+fn used(m: &Memo) -> UsedMemory {
+    UsedMemory { memory_id: Some(m.id), content: m.content.clone(), noted_on: m.updated_at.get(..10).unwrap_or("").to_string() }
+}
+
+/// Best first among `scored` at `min` or more (ties keep their order), at most `keep`.
+fn best(scored: Vec<(f32, &Memo)>, keep: usize, min: f32) -> Vec<Memo> {
+    let mut s: Vec<(f32, usize, &Memo)> = scored.into_iter().enumerate().map(|(i, (x, m))| (x, i, m)).filter(|x| x.0 >= min).collect();
+    s.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+    s.into_iter().take(keep).map(|x| x.2.clone()).collect()
+}
+
+/// The archive memos for a sentence: vectors pick POOL, the rerank model keeps LIMIT (without it, similarity alone).
+/// Err: the vector service couldn't be used.
+pub async fn find_archive(app: &AppHandle, query: &str, keep: usize) -> Result<Vec<UsedMemory>, String> {
+    let archive: Vec<Memo> = app.state::<AppState>().youzi.with_db(|c| list(c))?.into_iter().filter(|m| !m.pinned()).collect();
+    if archive.is_empty() || query.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let (vs, q) = vectors(app, &archive, query, Input::MemoryQuery).await?;
+    let scored = || archive.iter().zip(&vs).map(|(m, v)| (embed::cosine(&q, v), m)).collect::<Vec<_>>();
+    let pool = best(scored(), POOL, POOL_MIN);
+    let picked = match super::rerank::pick(app, query, &pool, |m| m.content.clone(), keep).await {
+        Some(p) => p,
+        None => best(scored(), keep, MIN_SCORE),
+    };
+    Ok(picked.iter().map(used).collect())
+}
+
+/// A new memo's text against the others: the one it is too like (the vector service off: none).
+async fn too_like(app: &AppHandle, text: &str) -> Option<Memo> {
+    let all = app.state::<AppState>().youzi.with_db(|c| list(c)).ok()?;
+    if all.is_empty() {
+        return None;
+    }
+    let (vs, q) = vectors(app, &all, text, Input::Document).await.ok()?;
+    all.iter().zip(&vs).map(|(m, v)| (embed::cosine(&q, v), m)).filter(|x| x.0 >= SAME).max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)).map(|x| x.1.clone())
+}
+
+/// 用到: the pinned memos this sentence matches (the rerank model's score) get today.
+pub async fn track_uses(app: AppHandle, sentence: String) {
+    let st = app.state::<AppState>();
+    let Ok(all) = st.youzi.with_db(|c| pinned(c)) else { return };
+    if all.is_empty() || sentence.trim().is_empty() {
+        return;
+    }
+    let Ok(model) = super::rerank::prepare(&app).await else { return };
+    let texts: Vec<String> = all.iter().map(|m| m.content.clone()).collect();
+    let Ok(scores) = super::rerank::scores(&st.youzi.runtime, &model, &sentence, &texts).await else { return };
+    let hit: Vec<i64> = all.iter().zip(&scores).filter(|(_, s)| **s >= USE_MIN).map(|(m, _)| m.id).collect();
+    let _ = st.youzi.with_db(|c| record_uses(c, &hit));
+}
+
+pub fn record_uses(conn: &Connection, ids: &[i64]) -> Result<(), String> {
+    let day = today(conn)?;
+    for id in ids {
+        conn.execute("INSERT INTO memo_uses (memo_id, last_used, uses) VALUES (?1, ?2, 1) ON CONFLICT(memo_id) DO UPDATE SET last_used = excluded.last_used, uses = uses + 1", params![id, day])
+            .map_err(err)?;
+    }
+    Ok(())
+}
+
+// ---------- runs ----------
 
 pub fn record_used(conn: &Connection, run_id: i64, used: &[UsedMemory]) -> Result<(), String> {
     for (i, m) in used.iter().enumerate() {
@@ -360,159 +588,415 @@ pub fn used_of(conn: &Connection, run_id: i64) -> Result<Vec<UsedMemory>, String
     rows.collect::<Result<_, _>>().map_err(err)
 }
 
-// ---------- commands ----------
+// ---------- 柚子's tools (自己做) ----------
 
-#[tauri::command]
-pub fn youzi_memories(state: State<AppState>) -> Result<Vec<Memory>, String> {
-    state.youzi.with_db(|c| list(c))
+/// How 柚子 writes memories (the main conversation's system message, after the persona).
+pub const RULES: &str = "【记忆本】常驻的记忆见「记忆本 · 常驻」；档案里和这句话有关的会附在这句话后面（也能用 memory_find 找）。用记忆工具自己记、自己改，不用先问我；做了回复下面会冒一行，我能改、能撤。
+- 记：以后还用得上的关于我的事：身体和健康、感情和家人、朋友同事是谁、工作上具体的公司和项目、偏好和口味、我们怎么相处、定下的事。
+- 不记：收入、存款这类具体的数；一时的情绪和牢骚；柚儿园里查得到的（待办、账目、日子、书影……去查）；聊完就没用的小事。永远不记密码、证件号、卡号、验证码。
+- 写法：一条只说一件事，80 字以内，不写主语（不写「用户」「我」「他」）；写具体的数和日期（今天是哪天见「今天是」），不写「最近」「下周」「今年」这类会过时的说法。
+- 记过的有了变化（改口、有进展）：改写原来那条（memory_edit），写成现在的样子，不写「由 X 改成 Y」（旧说法自动留在这条的历史里），不另记一条；几条说的是同一件事就合并（memory_merge）；事情结束了、以后用不上了，挪到档案（memory_move）。
+- 我说「记住…」或「/记住 …」：照这个写法记；我说「忘掉…」：删掉那条；我说「整理一下记忆」：用 memory_tidy。
+- 组只能用已有的。";
+
+/// While we're just getting to know each other (the book has nothing in it yet).
+pub const FIRST_MEETING: &str = "【第一次见面】我们刚认识，记忆本还是空的。我说了怎么称呼、在忙什么、希望你怎么说话，就记下来；我不想答、说起别的，就顺着聊，别追问。";
+
+/// The greeting's request (not saved as a question): 柚子 speaks first.
+pub const GREETING: &str = "（这是我们第一次见面：主对话还是空的。你先开口，照你的人格打个招呼，自然地问我两三件事：怎么称呼我、最近在忙什么、希望你怎么跟我说话。简短，别写成问卷，也别调用工具。）";
+
+pub fn definition(tool: &str, groups: &[String]) -> Option<Value> {
+    let group = json!({ "type": "string", "enum": groups, "description": "放进哪个组（只能用已有的）" });
+    let (description, props, required): (&str, Value, Vec<&str>) = match tool {
+        ADD => ("记一条新的记忆（常驻）。一条一件事，80 字以内，不写主语，写具体的数和日期。和已有的某条说的是同一件事时别新记，改写那条。", json!({ "group": group, "content": { "type": "string", "description": "这一条，如「叫我小柚」「对芒果过敏」「2026-11-07 下午三点飞成都」" } }), vec!["group", "content"]),
+        EDIT => ("改写一条记忆（改口、有进展），或换个组。写成现在的样子，不写原来是什么（旧说法会自动留在它的历史里）。", json!({ "id": { "type": "integer", "description": "记忆的编号" }, "content": { "type": "string", "description": "改成什么" }, "group": group }), vec!["id"]),
+        MERGE => ("把说的是同一件事的几条合并成一条（留第一个编号）。", json!({ "ids": { "type": "array", "items": { "type": "integer" }, "description": "要合并的编号，两个以上" }, "content": { "type": "string", "description": "合并后的这一条" }, "group": group }), vec!["ids", "content"]),
+        MOVE => ("把一条挪到档案（事情结束了、以后用不上了；说到相关的事时还能找回来），或从档案挪回常驻。", json!({ "id": { "type": "integer", "description": "记忆的编号" }, "layer": { "type": "string", "enum": ["archive", "pinned"], "description": "archive 档案，pinned 常驻" } }), vec!["id", "layer"]),
+        DELETE => ("删掉一条记忆。只在我说忘掉、或它是记错了的时候用；过时的挪到档案。", json!({ "id": { "type": "integer", "description": "记忆的编号" } }), vec!["id"]),
+        FIND => ("在档案里按意思找记忆（常驻的都在上面，不用找）。", json!({ "query": { "type": "string", "description": "找什么" } }), vec!["query"]),
+        TIDY => ("现在整理记忆本：合并重复的、改写啰嗦的、把过时的挪到档案。在后台做，做完主对话里冒一行。我说「整理一下记忆」时用。", json!({}), vec![]),
+        _ => return None,
+    };
+    Some(json!({ "type": "function", "function": { "name": tool, "description": description, "parameters": { "type": "object", "properties": props, "required": required } } }))
 }
 
-/// `id` None = a new memory (from 管理, or confirmed /记住 entries with `session`); returns its id.
-#[tauri::command]
-pub fn youzi_memory_save(state: State<AppState>, id: Option<i64>, memory: MemoryInput) -> Result<i64, String> {
-    match id {
-        Some(id) => state.with_youzi_undo("修改记忆", |c| update(c, id, &memory).map(|_| id)),
-        None => state.with_youzi_undo("新建记忆", |c| create(c, &memory, "manual", None)),
+fn failed(label: &str, text: String) -> Answer {
+    Answer { module: None, label: label.into(), state: "failed", text, records: vec![] }
+}
+
+fn done(label: String, text: String, m: &Memo) -> Answer {
+    let rec = Rec { module: "youzi".into(), kind: "memo".into(), id: m.id, title: m.content.clone(), parent: None, day: None };
+    Answer { module: Some("youzi".into()), label, state: super::own::DONE, text, records: vec![rec] }
+}
+
+fn ids_of(a: &Value) -> Vec<i64> {
+    a["ids"].as_array().map(|v| v.iter().filter_map(|x| x.as_i64().or_else(|| x.as_str().and_then(|s| s.trim().parse().ok()))).collect()).unwrap_or_default()
+}
+
+fn int(a: &Value, k: &str) -> Option<i64> {
+    a[k].as_i64().or_else(|| a[k].as_str().and_then(|s| s.trim().trim_matches(['[', ']']).parse().ok()))
+}
+
+fn text(a: &Value, k: &str) -> Option<String> {
+    a[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
+}
+
+/// Runs a memory tool for the reply `message` (each change one undoable step).
+pub async fn run_tool(app: &AppHandle, tool: &str, arguments: &str, message: i64) -> Answer {
+    let a: Value = serde_json::from_str(arguments).unwrap_or_default();
+    let st = app.state::<AppState>();
+    let by = By::youzi(Some(message));
+    let group = |c: &Connection| text(&a, "group").map(|g| group_named(c, &g)).transpose();
+    match tool {
+        ADD => {
+            let content = text(&a, "content").unwrap_or_default();
+            if let Err(e) = check(&content, true) {
+                return failed("记忆 · 没记", format!("没记：{e}"));
+            }
+            if let Some(m) = too_like(app, &content).await {
+                return failed("记忆 · 没记", format!("没记：和编号 {} 那条很像：「{}」。是同一件事就用 {EDIT} 改写那条（或 {MERGE}）。", m.id, m.content));
+            }
+            let made = st.with_youzi_undo("柚子：记下一条记忆", |c| {
+                let g = group(c)?.ok_or("要写 group（放进哪个组）")?;
+                let id = add(c, g, &content, "pinned", by)?;
+                get(c, id)
+            });
+            match made {
+                Ok(m) => {
+                    tidy_if_full(app);
+                    done(format!("记下了：{}", m.content), format!("已记下（编号 {}，{}）。回复下面有一行，我能改、能撤。", m.id, m.group), &m)
+                }
+                Err(e) => failed("记忆 · 没记", format!("没记：{e}")),
+            }
+        }
+        EDIT => {
+            let Some(id) = int(&a, "id") else { return failed("记忆 · 没改", "要写 id（记忆的编号）".into()) };
+            match st.with_youzi_undo("柚子：改写记忆", |c| {
+                let g = group(c)?;
+                let before = get(c, id)?;
+                let after = edit(c, id, text(&a, "content").as_deref(), g, by)?;
+                Ok((before, after))
+            }) {
+                Ok((b, m)) if b.content == m.content && b.group_id == m.group_id => Answer { module: None, label: "记忆 · 没变".into(), state: "ok", text: "和原来一样，没改。".into(), records: vec![] },
+                Ok((_, m)) => done(format!("改了：{}", m.content), format!("已改（编号 {}）：{}。旧说法留在它的历史里。", m.id, m.content), &m),
+                Err(e) => failed("记忆 · 没改", format!("没改：{e}")),
+            }
+        }
+        MERGE => match st.with_youzi_undo("柚子：合并记忆", |c| {
+            let g = group(c)?;
+            merge(c, &ids_of(&a), &text(&a, "content").unwrap_or_default(), g, by)
+        }) {
+            Ok(m) => done(format!("合并成：{}", m.content), format!("已合并成编号 {}：{}。", m.id, m.content), &m),
+            Err(e) => failed("记忆 · 没合并", format!("没合并：{e}")),
+        },
+        MOVE => {
+            let Some(id) = int(&a, "id") else { return failed("记忆 · 没挪", "要写 id（记忆的编号）".into()) };
+            let layer = text(&a, "layer").unwrap_or_default();
+            match st.with_youzi_undo(if layer == "pinned" { "柚子：记忆挪回常驻" } else { "柚子：记忆挪到档案" }, |c| set_layer(c, id, &layer, by)) {
+                Ok(m) => done(format!("{}：{}", if m.pinned() { "挪回常驻" } else { "挪到档案" }, m.content), format!("编号 {} 已在{}。", m.id, if m.pinned() { "常驻" } else { "档案" }), &m),
+                Err(e) => failed("记忆 · 没挪", format!("没挪：{e}")),
+            }
+        }
+        DELETE => {
+            let Some(id) = int(&a, "id") else { return failed("记忆 · 没删", "要写 id（记忆的编号）".into()) };
+            match st.with_youzi_undo("柚子：删掉记忆", |c| delete(c, id, by)) {
+                Ok(m) => done(format!("忘掉了：{}", m.content), format!("已删掉编号 {}。⌘Z 能撤销。", m.id), &m),
+                Err(e) => failed("记忆 · 没删", format!("没删：{e}")),
+            }
+        }
+        FIND => {
+            let q = text(&a, "query").unwrap_or_default();
+            let found = match find_archive(app, &q, LIMIT).await {
+                Ok(f) => f,
+                Err(_) => {
+                    // the vector service is off: by words
+                    let n = norm(&q);
+                    let grams: Vec<String> = n.chars().collect::<Vec<_>>().windows(2).map(|w| w.iter().collect()).collect();
+                    st.youzi.with_db(|c| list(c)).unwrap_or_default().iter().filter(|m| !m.pinned() && grams.iter().any(|g| norm(&m.content).contains(g.as_str()))).take(LIMIT).map(used).collect()
+                }
+            };
+            let body = if found.is_empty() { "档案里没找到。".to_string() } else { archive_block(&found) };
+            Answer { module: None, label: format!("找档案（{} 条）", found.len()), state: "ok", text: body, records: vec![] }
+        }
+        TIDY => {
+            let _ = st.youzi.with_db(|c| store::pref_set(c, TIDY_PREF, &true));
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { super::tidy::run(app).await });
+            Answer { module: None, label: "开始整理记忆本".into(), state: "ok", text: "已经开始在后台整理，做完主对话里会冒一行。".into(), records: vec![] }
+        }
+        _ => failed("记忆", format!("不认识的工具：{tool}")),
     }
 }
 
-/// Confirmed /记住 entries (saved together, one undo step).
-#[tauri::command]
-pub fn youzi_remember(state: State<AppState>, entries: Vec<String>, project_id: Option<i64>, local_only: bool, session_id: Option<i64>) -> Result<(), String> {
-    state.with_youzi_undo("记住", |c| {
-        let tx = Tx::begin(c)?;
-        for e in &entries {
-            create(&tx, &MemoryInput { content: e.clone(), project_id, enabled: true, local_only, shared_project_ids: vec![] }, "command", session_id)?;
+/// Over PINNED_MAX: a 整理 in the background.
+fn tidy_if_full(app: &AppHandle) {
+    let full = app.state::<AppState>().youzi.with_db(|c| Ok(pinned(c)?.len() > PINNED_MAX)).unwrap_or(false);
+    if full {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { super::tidy::run(app).await });
+    }
+}
+
+/// The mock model's memory calls (only among `offered`): 「记住…」 / 「/记住 …」, 「忘掉…」, 「整理一下记忆」.
+pub fn mock_calls(q: &str, system: &str, offered: &[&str]) -> Vec<(&'static str, Value)> {
+    let q = q.trim();
+    if offered.contains(&TIDY) && q.contains("整理一下记忆") {
+        return vec![(TIDY, json!({}))];
+    }
+    if offered.contains(&DELETE) {
+        if let Some(what) = q.strip_prefix("忘掉") {
+            let what = what.trim().trim_end_matches(['。', '！', '!']);
+            let id = system.lines().filter_map(|l| l.strip_prefix("- [")).find(|l| !what.is_empty() && l.contains(what)).and_then(|l| l.split(']').next()).and_then(|n| n.parse::<i64>().ok());
+            if let Some(id) = id {
+                return vec![(DELETE, json!({ "id": id }))];
+            }
         }
-        tx.commit()
-    })
+    }
+    if offered.contains(&ADD) {
+        let rest = q.strip_prefix("/记住").or_else(|| q.strip_prefix("记住")).or_else(|| q.strip_prefix("叫我").map(|_| q));
+        if let Some(r) = rest {
+            let r = r.trim().trim_start_matches(['：', ':']).trim().trim_end_matches(['。', '！', '!']);
+            if !r.is_empty() {
+                let group = if r.starts_with("叫我") { "关于我" } else if r.contains("喜欢") || r.contains("不吃") { "偏好和口味" } else { "关于我" };
+                return vec![(ADD, json!({ "group": group, "content": r }))];
+            }
+        }
+    }
+    vec![]
 }
 
-#[tauri::command]
-pub fn youzi_memory_flag(state: State<AppState>, id: i64, flag: String, on: bool) -> Result<(), String> {
-    let label = match (flag.as_str(), on) {
-        ("enabled", true) => "启用记忆",
-        ("enabled", false) => "停用记忆",
-        (_, true) => "设为仅本地",
-        _ => "允许云端使用",
-    };
-    state.with_youzi_undo(label, |c| set_flag(c, id, &flag, on))
+// ---------- 整理 ----------
+
+pub const TIDY_MARK: &str = "【整理记忆本】";
+
+pub const TIDY_PROMPT: &str = "【整理记忆本】你在整理柚子的记忆本：关于用户的、一条一件事的笔记，分常驻（每次都带上）和档案（说到相关的事才找回来）。常驻太多会挤，过时的会误导。
+要做的：
+- 说的是同一件事、或能并成一件事的几条：合并成一条（merge）。
+- 啰嗦、写了主语、写了「最近」「下周」这类会过时的说法的：改写（edit）。
+- 事情已经结束（日期已过的安排、做完的事、换掉的说法）、或标了「60 天没用到」的常驻：挪到档案（archive）。
+- 档案里又变得常用的：挪回常驻（pin），一般不用。
+- 不删任何一条；拿不准的别动。
+规矩：一条一件事，80 字以内，不写主语，写具体的数和日期；组只能用列出来的。
+只输出一个 JSON，不要别的字：{\"ops\": [{\"op\": \"merge\", \"ids\": [3, 8], \"content\": \"合并后的一条\"}, {\"op\": \"edit\", \"id\": 5, \"content\": \"改写后\"}, {\"op\": \"archive\", \"id\": 9}, {\"op\": \"pin\", \"id\": 12}]}。没什么要整理的就输出 {\"ops\": []}。";
+
+/// What needs a 整理 now: asked | full | None.
+pub fn tidy_needed(conn: &Connection) -> Result<Option<&'static str>, String> {
+    if store::pref_get::<bool>(conn, TIDY_PREF)?.unwrap_or(false) {
+        return Ok(Some("asked"));
+    }
+    // full: once a day at most (a 整理 that kept them all waits)
+    let last: Option<String> = conn.query_row("SELECT max(created_at) FROM memo_tidies", [], |r| r.get(0)).map_err(err)?;
+    let today = today(conn)?;
+    if last.is_some_and(|l| days_between(&l, &today) < 1) {
+        return Ok(None);
+    }
+    Ok((pinned(conn)?.len() > PINNED_MAX).then_some("full"))
 }
 
-#[tauri::command]
-pub fn youzi_memory_delete(state: State<AppState>, id: i64) -> Result<(), String> {
-    state.with_youzi_undo("删除记忆", |c| delete(c, id))
+fn days_between(from: &str, to: &str) -> i64 {
+    match (from.get(..10), to.get(..10)) {
+        (Some(a), Some(b)) => crate::modules::common::day_number(b) - crate::modules::common::day_number(a),
+        _ => 0,
+    }
 }
 
-/// Settings › 使用记忆 (a setting: not undone).
-#[tauri::command]
-pub fn youzi_memory_enabled(state: State<AppState>) -> Result<bool, String> {
-    state.youzi.with_db(|c| enabled_everywhere(c))
-}
-
-#[tauri::command]
-pub fn youzi_memory_enabled_set(state: State<AppState>, on: bool) -> Result<(), String> {
-    state.youzi.with_db(|c| store::pref_set(c, ENABLED_KEY, &on))
-}
-
-#[tauri::command]
-pub fn youzi_conversation_memory(state: State<AppState>, session_id: i64, off: bool) -> Result<(), String> {
-    state.with_youzi_undo(if off { "本会话关闭记忆" } else { "本会话使用记忆" }, |c| set_conversation_off(c, session_id, off))
-}
-
-fn is_cloud(state: &AppState) -> bool {
-    state.youzi.status().selection.starts_with("cloud:")
-}
-
-#[tauri::command]
-pub fn youzi_memory_plan(state: State<AppState>, session_id: Option<i64>, project_id: Option<i64>, draft_off: bool, next_off: bool) -> Result<Plan, String> {
-    let cloud = is_cloud(&state);
-    state.youzi.with_db(|c| plan(c, session_id, project_id, cloud, draft_off, next_off))
-}
-
-/// The memories for a question (empty when none apply); an error means 8081 couldn't be used.
-#[tauri::command]
-pub async fn youzi_choose_memories(app: AppHandle, session_id: Option<i64>, project_id: Option<i64>, draft_off: bool, next_off: bool, question: String) -> Result<Vec<UsedMemory>, String> {
-    let st = app.state::<AppState>();
-    let cloud = is_cloud(&st);
-    let p = st.youzi.with_db(|c| plan(c, session_id, project_id, cloud, draft_off, next_off))?;
-    if p.off.is_some() {
+/// Pinned memos 60 days old and unused for 60 days (only while 用到 is being recorded: something was used in that time).
+pub fn stale(conn: &Connection, day: &str) -> Result<Vec<i64>, String> {
+    let alive: Option<String> = conn.query_row("SELECT max(last_used) FROM memo_uses", [], |r| r.get(0)).map_err(err)?;
+    if alive.is_none_or(|l| days_between(&l, day) >= STALE_DAYS) {
         return Ok(vec![]);
     }
-    choose(&app, question.trim(), &p.candidates).await
+    Ok(pinned(conn)?.into_iter().filter(|m| days_between(&m.created_at, day) >= STALE_DAYS && m.last_used.as_deref().is_none_or(|l| days_between(l, day) >= STALE_DAYS)).map(|m| m.id).collect())
+}
+
+/// The book as the 整理 model reads it.
+pub fn tidy_material(conn: &Connection, day: &str) -> Result<String, String> {
+    let old = stale(conn, day)?;
+    let mut out = format!("今天是 {day}。组：{}\n", groups(conn)?.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join("、"));
+    for (layer, title) in [("pinned", "常驻"), ("archive", "档案")] {
+        out.push_str(&format!("\n## {title}\n"));
+        for m in list(conn)?.into_iter().filter(|m| m.layer == layer) {
+            let note = if old.contains(&m.id) { " · 60 天没用到" } else { "" };
+            out.push_str(&format!("- [{}] {}｜{}｜记于 {}{note}\n", m.id, m.group, m.content, m.updated_at.get(..10).unwrap_or("")));
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Tidied {
+    pub changes: Vec<String>,
+    pub skipped: Vec<String>,
+}
+
+/// The model's ops applied one by one (a bad one is skipped), then the stale ones archived: one undoable step by the caller.
+pub fn apply_tidy(conn: &Connection, reason: &str, reply: &str, day: &str) -> Result<Tidied, String> {
+    let json = reply.find('{').and_then(|a| reply.rfind('}').map(|b| &reply[a..=b])).unwrap_or("{}");
+    let v: Value = serde_json::from_str(json).map_err(|e| format!("整理的结果读不懂：{e}"))?;
+    let stale_now = stale(conn, day)?;
+    let tx = Tx::begin(conn)?;
+    tx.execute("INSERT INTO memo_tidies (reason) VALUES (?1)", [reason]).map_err(err)?;
+    let by = By { who: "tidy", message: None, tidy: Some(tx.last_insert_rowid()) };
+    let mut out = Tidied::default();
+    for op in v["ops"].as_array().cloned().unwrap_or_default() {
+        let kind = op["op"].as_str().unwrap_or("");
+        let r = match kind {
+            "merge" => merge(&tx, &ids_of(&op), op["content"].as_str().unwrap_or(""), op["group"].as_str().and_then(|g| group_named(&tx, g).ok()), by).map(|m| format!("合并成：{}", m.content)),
+            "edit" => match int(&op, "id") {
+                Some(id) => get(&tx, id).and_then(|b| edit(&tx, id, op["content"].as_str(), None, by).map(|m| format!("改写：{} → {}", b.content, m.content))),
+                None => Err("没有编号".into()),
+            },
+            "archive" | "pin" => match int(&op, "id") {
+                Some(id) => set_layer(&tx, id, if kind == "pin" { "pinned" } else { "archive" }, by).map(|m| format!("{}：{}", if m.pinned() { "挪回常驻" } else { "挪到档案" }, m.content)),
+                None => Err("没有编号".into()),
+            },
+            _ => Err(format!("不认识的操作「{kind}」")),
+        };
+        match r {
+            Ok(c) => out.changes.push(c),
+            Err(e) => out.skipped.push(format!("{op}：{e}")),
+        }
+    }
+    for id in stale_now {
+        match get(&tx, id) {
+            Ok(m) if m.pinned() => {
+                set_layer(&tx, id, "archive", by)?;
+                out.changes.push(format!("挪到档案（60 天没用到）：{}", m.content));
+            }
+            _ => {}
+        }
+    }
+    tx.commit()?;
+    Ok(out)
+}
+
+/// The main conversation's line about a 整理.
+pub fn tidy_line(t: &Tidied) -> String {
+    if t.changes.is_empty() {
+        return "整理了一遍记忆本，没有要改的。".into();
+    }
+    format!("整理了一遍记忆本，改了 {} 处：\n\n{}", t.changes.len(), t.changes.iter().map(|c| format!("- {c}")).collect::<Vec<_>>().join("\n"))
+}
+
+/// The mock model's 整理: the first two pinned memos of a group merged.
+pub fn mock_tidy(material: &str) -> String {
+    let mut by_group: Vec<(String, Vec<(i64, String)>)> = vec![];
+    for l in material.split("## 档案").next().unwrap_or("").lines().filter_map(|l| l.strip_prefix("- [")) {
+        let (id, rest) = l.split_once("] ").unwrap_or(("", ""));
+        let parts: Vec<&str> = rest.split('｜').collect();
+        if let (Ok(id), [g, c, ..]) = (id.parse::<i64>(), parts.as_slice()) {
+            match by_group.iter_mut().find(|x| x.0 == *g) {
+                Some(x) => x.1.push((id, c.to_string())),
+                None => by_group.push((g.to_string(), vec![(id, c.to_string())])),
+            }
+        }
+    }
+    let ops: Vec<Value> = by_group
+        .iter()
+        .find(|x| x.1.len() >= 2)
+        .map(|x| vec![json!({ "op": "merge", "ids": [x.1[0].0, x.1[1].0], "content": format!("{}；{}", x.1[0].1, x.1[1].1).chars().take(MAX_CHARS).collect::<String>() })])
+        .unwrap_or_default();
+    json!({ "ops": ops }).to_string()
+}
+
+/// 整理 when needed (tidy.rs's pass): the 整理 preset reads the book, Rust applies what it may, a line in the main conversation.
+pub async fn tidy_pass(app: &AppHandle, target: &super::provider::Target, opts: super::provider::Options) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let Some(reason) = st.youzi.with_db(|c| tidy_needed(c))? else { return Ok(()) };
+    let day = st.youzi.with_db(|c| today(c))?;
+    let material = st.youzi.with_db(|c| tidy_material(c, &day))?;
+    let mut reply = String::new();
+    super::provider::stream(target.clone(), vec![super::provider::Msg::new("system", TIDY_PROMPT), super::provider::Msg::new("user", &material)], opts, |e| {
+        if let super::provider::Event::Content(t) = e {
+            reply.push_str(&t);
+        }
+    })
+    .await?;
+    let t = st.with_youzi_undo("柚子：整理记忆本", |c| apply_tidy(c, reason, &reply, &day))?;
+    st.youzi.with_db(|c| {
+        store::pref_set(c, TIDY_PREF, &false)?;
+        super::talk::append(c, "记忆本 · 整理", &tidy_line(&t), None).map(|_| ())
+    })?;
+    if !t.skipped.is_empty() {
+        eprintln!("[memo] 整理时跳过：{}", t.skipped.join("；"));
+    }
+    st.youzi.changed();
+    Ok(())
+}
+
+// ---------- commands (the 手册's 记忆本) ----------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Book {
+    pub groups: Vec<Group>,
+    pub memos: Vec<Memo>,
+    pub pinned_max: usize,
+    pub tidy_asked: bool,
+}
+
+#[tauri::command]
+pub fn youzi_memo_book(state: State<AppState>) -> Result<Book, String> {
+    state.youzi.with_db(|c| Ok(Book { groups: groups(c)?, memos: list(c)?, pinned_max: PINNED_MAX, tidy_asked: store::pref_get::<bool>(c, TIDY_PREF)?.unwrap_or(false) }))
+}
+
+/// `id` None: a new pinned memo in `group_id`.
+#[tauri::command]
+pub fn youzi_memo_save(state: State<AppState>, id: Option<i64>, group_id: i64, content: String) -> Result<i64, String> {
+    match id {
+        Some(id) => state.with_youzi_undo("修改记忆", |c| edit(c, id, Some(&content), Some(group_id), By::me()).map(|m| m.id)),
+        None => state.with_youzi_undo("新建记忆", |c| add(c, group_id, &content, "pinned", By::me())),
+    }
+}
+
+#[tauri::command]
+pub fn youzi_memo_layer(state: State<AppState>, id: i64, layer: String) -> Result<(), String> {
+    state.with_youzi_undo(if layer == "pinned" { "记忆挪回常驻" } else { "记忆挪到档案" }, |c| set_layer(c, id, &layer, By::me()).map(|_| ()))
+}
+
+#[tauri::command]
+pub fn youzi_memo_delete(state: State<AppState>, id: i64) -> Result<(), String> {
+    state.with_youzi_undo("删除记忆", |c| delete(c, id, By::me()).map(|_| ()))
+}
+
+#[tauri::command]
+pub fn youzi_memo_history(state: State<AppState>, id: i64) -> Result<Vec<History>, String> {
+    state.youzi.with_db(|c| history(c, id))
+}
+
+#[tauri::command]
+pub fn youzi_memo_group_add(state: State<AppState>, name: String) -> Result<i64, String> {
+    state.with_youzi_undo("新建记忆的组", |c| group_add(c, &name))
+}
+
+#[tauri::command]
+pub fn youzi_memo_group_rename(state: State<AppState>, id: i64, name: String) -> Result<(), String> {
+    state.with_youzi_undo("改记忆的组名", |c| group_rename(c, id, &name))
+}
+
+#[tauri::command]
+pub fn youzi_memo_group_delete(state: State<AppState>, id: i64) -> Result<(), String> {
+    state.with_youzi_undo("删除记忆的组", |c| group_delete(c, id))
+}
+
+#[tauri::command]
+pub fn youzi_memo_group_order(state: State<AppState>, ids: Vec<i64>) -> Result<(), String> {
+    state.with_youzi_undo("记忆的组排序", |c| group_order(c, &ids))
+}
+
+/// 整理 now (a preference, then the background pass).
+#[tauri::command]
+pub fn youzi_memo_tidy(app: AppHandle) -> Result<(), String> {
+    app.state::<AppState>().youzi.with_db(|c| store::pref_set(c, TIDY_PREF, &true))?;
+    tauri::async_runtime::spawn(async move { super::tidy::run(app).await });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn youzi_memo_export(state: State<AppState>, path: String) -> Result<(), String> {
+    let text = state.youzi.with_db(|c| markdown(c))?;
+    std::fs::write(&path, text).map_err(|e| format!("没存成：{e}"))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::youzi::chat::begin_run;
-    use crate::youzi::store::tests::memory_db;
-
-    fn input(content: &str, project: Option<i64>) -> MemoryInput {
-        MemoryInput { content: content.into(), project_id: project, enabled: true, ..Default::default() }
-    }
-
-    #[test]
-    fn scopes_sharing_switches_and_plans() {
-        let c = memory_db();
-        let project = |n: &str| { c.execute("INSERT INTO projects (name) VALUES (?1)", [n]).unwrap(); c.last_insert_rowid() }; // 1.3 projects
-        let a = project("论文");
-        let b = project("求职");
-        let g = create(&c, &input(" 我住在新加坡 ", None), "manual", None).unwrap();
-        let pa = create(&c, &MemoryInput { shared_project_ids: vec![b, a, b], ..input("论文用 APA 格式", Some(a)) }, "manual", None).unwrap();
-        let local = create(&c, &MemoryInput { local_only: true, ..input("工资 1 万", None) }, "command", Some(9)).unwrap();
-        assert!(create(&c, &input(&"长".repeat(301), None), "manual", None).is_err());
-        let all = list(&c).unwrap();
-        assert_eq!(all.iter().find(|m| m.id == pa).unwrap().shared_project_ids, [b]); // own project and repeats left out
-        assert_eq!(all.iter().find(|m| m.id == g).unwrap().content, "我住在新加坡");
-
-        // outside projects: global ones; a cloud model skips local-only ones
-        let p = plan(&c, None, None, false, false, false).unwrap();
-        assert_eq!((p.count, p.global), (2, 2));
-        let p = plan(&c, None, None, true, false, false).unwrap();
-        assert_eq!((p.count, p.skipped_local_only), (1, 1));
-        // in project b: global + shared; project b may leave out global ones
-        let p = plan(&c, None, Some(b), false, false, false).unwrap();
-        assert_eq!((p.global, p.shared, p.project), (2, 1, 0));
-        c.execute("UPDATE projects SET include_global_memories = 0 WHERE id = ?1", [b]).unwrap();
-        assert_eq!(plan(&c, None, Some(b), false, false, false).unwrap().count, 1);
-        // switches
-        assert_eq!(plan(&c, None, None, false, false, true).unwrap().off, Some("nextMessage"));
-        assert_eq!(plan(&c, None, None, false, true, false).unwrap().off, Some("conversation"));
-        let s = begin_run(&c, None, "q", "local:x", "X").unwrap().session_id;
-        set_conversation_off(&c, s, true).unwrap();
-        assert_eq!(plan(&c, Some(s), None, false, false, false).unwrap().off, Some("conversation"));
-        store::pref_set(&c, ENABLED_KEY, &false).unwrap();
-        assert_eq!(plan(&c, None, None, false, false, false).unwrap().off, Some("everywhere"));
-        store::pref_set(&c, ENABLED_KEY, &true).unwrap();
-        set_flag(&c, local, "enabled", false).unwrap();
-        assert_eq!(plan(&c, None, None, false, false, false).unwrap().count, 1);
-
-        // a changed text is noted again
-        c.execute("UPDATE memories SET noted_on = '2020-01-01' WHERE id = ?1", [pa]).unwrap();
-        update(&c, pa, &MemoryInput { shared_project_ids: vec![b], ..input("论文用 APA 格式", Some(a)) }).unwrap();
-        assert_eq!(list(&c).unwrap().iter().find(|m| m.id == pa).unwrap().noted_on, "2020-01-01");
-        update(&c, pa, &input("论文用 MLA 格式", Some(a))).unwrap();
-        assert_ne!(list(&c).unwrap().iter().find(|m| m.id == pa).unwrap().noted_on, "2020-01-01");
-    }
-
-    #[test]
-    fn ranking_and_the_prompt_section() {
-        let m = |id: i64, content: &str| (Memory { id, content: content.into(), project_id: None, shared_project_ids: vec![], enabled: true, local_only: false, source: "manual".into(), source_session_id: None, noted_on: "2026-10-01".into(), created_at: String::new(), updated_at: String::new() }, embed::mock_vector(content));
-        let cands = vec![m(1, "周末喜欢去公园散步"), m(2, "论文用 APA 格式引用"), m(3, "论文的导师姓王")];
-        let picked = rank(&embed::mock_vector("论文引用格式怎么写"), &cands);
-        assert_eq!(picked.first().and_then(|u| u.memory_id), Some(2));
-        assert!(picked.iter().all(|u| u.memory_id != Some(1)));
-        assert_eq!(section(&[]), "");
-        assert!(section(&picked).contains("- （记于 2026-10-01）论文用 APA 格式引用"));
-    }
-
-    #[test]
-    fn chosen_memories_are_kept_with_the_run() {
-        let c = memory_db();
-        let b = begin_run(&c, None, "q", "local:x", "X").unwrap();
-        let used = vec![UsedMemory { memory_id: Some(5), content: "住在新加坡".into(), noted_on: "2026-10-01".into() }];
-        record_used(&c, b.run_id, &used).unwrap();
-        assert_eq!(used_of(&c, b.run_id).unwrap(), used);
-    }
-}
+mod tests;

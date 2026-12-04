@@ -543,7 +543,9 @@ async fn pass(app: &AppHandle) -> Result<(), String> {
         Ok(main)
     })?;
     let jobs = st.youzi.with_db(|c| jobs(c, session, &now(c)?))?;
-    if !jobs.is_empty() {
+    // the 记忆本 too (2.0 P5): when I asked, or 常驻 is over its size
+    let memo = st.youzi.with_db(|c| super::memory::tidy_needed(c))?;
+    if !jobs.is_empty() || memo.is_some() {
         let code = st.youzi.with_db(|c| profile(c))?;
         let (route, _, started) = super::schedule::route(&st.youzi, Some(&code)).await?;
         // thinking and 强度 as the 整理 preset says (each job a call of its own)
@@ -552,6 +554,12 @@ async fn pass(app: &AppHandle) -> Result<(), String> {
             let r = write(&route.target, opts.clone(), job).await;
             if let Err(e) = st.youzi.with_db(|c| save(c, session, job, r)) {
                 eprintln!("[tidy] {e}");
+            }
+        }
+        if memo.is_some() {
+            let opts = Options { max_tokens: Some(4000 + if route.level.thinking() { room(route.window) } else { 0 }), ..opts.clone() };
+            if let Err(e) = super::memory::tidy_pass(app, &route.target, opts).await {
+                eprintln!("[tidy] 记忆本：{e}");
             }
         }
         let p = &st.youzi;

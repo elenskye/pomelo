@@ -6,6 +6,9 @@
 //! 整理 Haiku 5.5 max + 回答 Sonnet 5.5 high. Stops at BUDGET USD (both together). Report: ~/Downloads/v2.0 验收/P4/.
 //! Recall ranks with the mock vectors (tests don't start the local embedding service); talk_recall isn't offered.
 //! Run: POMELO_CLOUD_KEY_FILE=<anthropic key file> cargo test --lib real_longtalk -- --ignored --nocapture
+//! real_memo (2.0 P5): the same month with 柚子 writing the 记忆本 through its tools (Sonnet), a 整理 at the end
+//! (Haiku xhigh); the book checked (length, relative time, duplicates, one-offs, the changed minds edited in place).
+//! Report: ~/Downloads/v2.0 验收/P5/. Run like real_longtalk with `real_memo`.
 
 use super::tests::say;
 use super::*;
@@ -515,4 +518,447 @@ fn the_script_holds_together() {
     assert!(tokens > RAW * 2, "{tokens}");
     assert_eq!(day_script(4).len(), 15);
     assert!(day_script(4).windows(2).all(|w| w[0].0 < w[1].0));
+}
+
+// ---------- P5: the 记忆本 written over the month ----------
+
+use crate::youzi::memory::{self, By};
+use crate::youzi::provider::ToolCall;
+
+const WEEK: [&str; 7] = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+
+/// 2026-10-01 was a Thursday.
+fn weekday(day: u32) -> &'static str {
+    WEEK[((day + 2) % 7) as usize]
+}
+
+struct Called {
+    text: String,
+    calls: Vec<ToolCall>,
+    details: Vec<serde_json::Value>,
+    usage: Usage,
+    usd: f64,
+}
+
+async fn call_tools(model: &CloudModel, key: &str, msgs: Vec<Msg>, opts: Options) -> Result<Called, String> {
+    if spent() >= BUDGET {
+        return Err(format!("预算 {BUDGET} 美元用完"));
+    }
+    let mut out = Called { text: String::new(), calls: vec![], details: vec![], usage: Usage::default(), usd: 0.0 };
+    provider::stream(Target::Cloud { model: model.clone(), key: key.into() }, msgs, opts, |e| match e {
+        Event::Content(t) => out.text.push_str(&t),
+        Event::ToolCalls(c) => out.calls = c,
+        Event::ReasoningDetails(d) => out.details = d,
+        Event::Usage { prompt, completion, cached, written } => out.usage = Usage { prompt, completion, cached, written },
+        _ => {}
+    })
+    .await?;
+    out.usd = bill::cost(model, &out.usage, 0).unwrap_or(0.0);
+    *SPENT.lock().unwrap() += out.usd;
+    Ok(out)
+}
+
+/// A memory tool call applied the way memory::run_tool does (without its vector check for a too-like new one).
+fn apply(c: &Connection, tool: &str, args: &str) -> Result<String, String> {
+    let a: serde_json::Value = serde_json::from_str(args).unwrap_or_default();
+    let by = By::youzi(None);
+    let s = |k: &str| a[k].as_str().map(str::trim).filter(|x| !x.is_empty()).map(String::from);
+    let n = |k: &str| a[k].as_i64().or_else(|| a[k].as_str().and_then(|x| x.trim().trim_matches(['[', ']']).parse().ok()));
+    let group = || s("group").map(|g| memory::group_named(c, &g)).transpose();
+    match tool {
+        memory::ADD => {
+            let g = group()?.ok_or("要写 group（放进哪个组）")?;
+            let id = memory::add(c, g, &s("content").unwrap_or_default(), "pinned", by)?;
+            Ok(format!("已记下（编号 {id}）。"))
+        }
+        memory::EDIT => {
+            let id = n("id").ok_or("要写 id（记忆的编号）")?;
+            let m = memory::edit(c, id, s("content").as_deref(), group()?, by)?;
+            Ok(format!("已改（编号 {}）：{}。旧说法留在它的历史里。", m.id, m.content))
+        }
+        memory::MERGE => {
+            let ids: Vec<i64> = a["ids"].as_array().map(|v| v.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default();
+            let m = memory::merge(c, &ids, &s("content").unwrap_or_default(), group()?, by)?;
+            Ok(format!("已合并成编号 {}：{}。", m.id, m.content))
+        }
+        memory::MOVE => {
+            let id = n("id").ok_or("要写 id（记忆的编号）")?;
+            let m = memory::set_layer(c, id, &s("layer").unwrap_or_default(), by)?;
+            Ok(format!("编号 {} 已在{}。", m.id, if m.pinned() { "常驻" } else { "档案" }))
+        }
+        memory::DELETE => {
+            let id = n("id").ok_or("要写 id（记忆的编号）")?;
+            let m = memory::delete(c, id, by)?;
+            Ok(format!("已删掉编号 {}。", m.id))
+        }
+        memory::FIND => {
+            // by words (tests don't start the vector service)
+            let q: Vec<char> = s("query").unwrap_or_default().chars().filter(|c| c.is_alphanumeric()).collect();
+            let grams: Vec<String> = q.windows(2).map(|w| w.iter().collect()).collect();
+            let found: Vec<memory::UsedMemory> = memory::list(c)?
+                .into_iter()
+                .filter(|m| !m.pinned() && grams.iter().any(|g| m.content.contains(g.as_str())))
+                .take(memory::LIMIT)
+                .map(|m| memory::UsedMemory { memory_id: Some(m.id), noted_on: m.updated_at.get(..10).unwrap_or("").into(), content: m.content })
+                .collect();
+            Ok(if found.is_empty() { "档案里没找到。".into() } else { memory::archive_block(&found) })
+        }
+        memory::TIDY => {
+            pref_set(c, memory::TIDY_PREF, &true)?;
+            Ok("已经开始在后台整理，做完主对话里会冒一行。".into())
+        }
+        _ => Err(format!("不认识的工具：{tool}")),
+    }
+}
+
+/// One sentence 柚子 answered with the memory tools.
+struct Step {
+    day: u32,
+    said: String,
+    fact: bool,
+    calls: Vec<(String, String, Result<String, String>)>,
+    rounds: usize,
+    usd: f64,
+}
+
+struct MemoTidy {
+    day: String,
+    reason: &'static str,
+    reply: String,
+    done: Result<memory::Tidied, String>,
+    usd: f64,
+}
+
+#[derive(Default)]
+struct Month {
+    steps: Vec<Step>,
+    tidies: Vec<MemoTidy>,
+    stopped: Option<String>,
+}
+
+/// The book as a list (for the report): group · layer · [id] text (characters, noted on).
+fn book_text(c: &Connection) -> String {
+    let mut out = String::new();
+    for g in memory::groups(c).unwrap() {
+        let these: Vec<memory::Memo> = memory::list(c).unwrap().into_iter().filter(|m| m.group_id == g.id).collect();
+        if these.is_empty() {
+            continue;
+        }
+        let _ = writeln!(out, "**{}**\n", g.name);
+        for m in these {
+            let _ = writeln!(out, "- {}[{}] {}（{} 字，记于 {}{}）", if m.pinned() { "" } else { "档案 · " }, m.id, m.content, m.content.chars().count(), md(&m.created_at), if m.updated_at != m.created_at { format!("，改于 {}", md(&m.updated_at)) } else { String::new() });
+        }
+        let _ = writeln!(out);
+    }
+    out
+}
+
+/// 整理 with the real model, as memory::tidy_pass does it.
+async fn memo_tidy(c: &Connection, haiku: &CloudModel, key: &str, day: &str, reason: &'static str) -> MemoTidy {
+    let material = memory::tidy_material(c, day).unwrap();
+    let opts = Options { thinking: Some(true), effort: Some("xhigh".into()), max_tokens: Some(4000 + room(haiku.context_window)), ..Default::default() };
+    let r = call(haiku, key, vec![Msg::new("system", memory::TIDY_PROMPT), Msg::new("user", &material)], opts).await;
+    let (reply, usd) = match &r {
+        Ok(x) => (x.text.clone(), x.usd),
+        Err(e) => (format!("（出错：{e}）"), 0.0),
+    };
+    let done = r.and_then(|x| memory::apply_tidy(c, reason, &x.text, day));
+    pref_set(c, memory::TIDY_PREF, &false).unwrap();
+    let at = format!("{day}T15:00:00.000Z");
+    c.execute("UPDATE memo_tidies SET created_at = ?1 WHERE created_at >= '2026-11'", [&at]).unwrap();
+    dated(c, &at);
+    MemoTidy { day: day.into(), reason, reply, done, usd }
+}
+
+/// Changes made now dated `at` (the month's clock).
+fn dated(c: &Connection, at: &str) {
+    for (t, col) in [("memos", "created_at"), ("memos", "updated_at"), ("memo_history", "created_at")] {
+        c.execute(&format!("UPDATE {t} SET {col} = ?1 WHERE {col} >= '2026-11'"), [at]).unwrap();
+    }
+}
+
+/// The month in the main conversation: every fact and every fourth plain sentence answered by Sonnet with the memory
+/// tools (the request as chat.rs makes it: FLOOR + persona + memory RULES (+ 第一次见面), the pinned section, 今天是,
+/// the day so far as the recent text); the script's answers go in the transcript. A 整理 that night when asked or full.
+async fn memo_month(sonnet: &CloudModel, haiku: &CloudModel, key: &str, effort: &str) -> (Connection, Month) {
+    let c = crate::youzi::store::tests::memory_db();
+    let s = crate::youzi::talk::main_id(&c).unwrap();
+    let names: Vec<String> = memory::groups(&c).unwrap().into_iter().map(|g| g.name).collect();
+    let tools: Vec<serde_json::Value> = [memory::ADD, memory::EDIT, memory::MERGE, memory::MOVE, memory::DELETE, memory::FIND, memory::TIDY].iter().map(|t| memory::definition(t, &names).unwrap()).collect();
+    let mut out = Month::default();
+    'month: for day in 1..=30 {
+        let mut today: Vec<Msg> = vec![];
+        for (i, (t, u, a)) in day_script(day).into_iter().enumerate() {
+            let fact = FACTS.iter().any(|f| f.1 == u);
+            say(&c, s, "user", &u, &t);
+            if fact || i % 4 == 0 {
+                let system = format!("{}\n\n{}\n\n今天是 2026-10-{day:02}（{}）。", crate::youzi::talk::system(&c, s).unwrap(), memory::section(&c).unwrap(), weekday(day));
+                let mut msgs = vec![Msg { cache: true, ..Msg::new("system", &system) }];
+                msgs.extend(today.iter().cloned());
+                if let Some(m) = msgs.last_mut().filter(|m| m.role != "system") {
+                    m.cache = true;
+                }
+                msgs.push(Msg::new("user", &u));
+                let mut step = Step { day, said: u.clone(), fact, calls: vec![], rounds: 0, usd: 0.0 };
+                for _ in 0..4 {
+                    let opts = Options { thinking: Some(true), effort: Some(effort.into()), max_tokens: Some(16_000), tools: tools.clone(), ..Default::default() };
+                    let r = match call_tools(sonnet, key, msgs.clone(), opts).await {
+                        Ok(r) => r,
+                        Err(e) => {
+                            eprintln!("[memo] 第 {day} 天：{e}");
+                            if spent() >= BUDGET {
+                                out.stopped = Some(e);
+                                out.steps.push(step);
+                                break 'month;
+                            }
+                            break;
+                        }
+                    };
+                    step.rounds += 1;
+                    step.usd += r.usd;
+                    if r.calls.is_empty() {
+                        break;
+                    }
+                    msgs.push(Msg { role: "assistant".into(), content: r.text, tool_calls: r.calls.clone(), reasoning_details: r.details, ..Default::default() });
+                    let mut settled = true;
+                    for call in &r.calls {
+                        let res = apply(&c, &call.name, &call.arguments);
+                        settled &= res.is_ok() && call.name != memory::FIND;
+                        msgs.push(Msg::tool(&call.id, &match &res {
+                            Ok(t) => t.clone(),
+                            Err(e) => format!("没做成：{e}"),
+                        }));
+                        step.calls.push((call.name.clone(), call.arguments.clone(), res));
+                    }
+                    // all done: the reply's own text isn't needed (the script's goes in)
+                    if settled {
+                        break;
+                    }
+                }
+                if !step.calls.is_empty() {
+                    eprintln!("[memo] 第 {day} 天「{}」：{} ${:.4}，累计 ${:.3}", u.chars().take(16).collect::<String>(), step.calls.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join("、"), step.usd, spent());
+                }
+                out.steps.push(step);
+            }
+            let reply_at = t.replace(":00.000Z", ":40.000Z");
+            let aid = say(&c, s, "assistant", &a, &reply_at);
+            c.execute("UPDATE memo_history SET message_id = ?1 WHERE message_id IS NULL AND by = 'youzi'", [aid]).unwrap();
+            dated(&c, &reply_at);
+            today.push(Msg::new("user", &u));
+            today.push(Msg::new("assistant", &a));
+        }
+        let asked = pref_get::<bool>(&c, memory::TIDY_PREF).unwrap().unwrap_or(false);
+        let full = memory::pinned(&c).unwrap().len() > memory::PINNED_MAX;
+        if asked || full {
+            out.tidies.push(memo_tidy(&c, haiku, key, &format!("2026-10-{day:02}"), if asked { "asked" } else { "full" }).await);
+        }
+        eprintln!("[memo] 第 {day} 天完，常驻 {} 条，累计 ${:.3}", memory::pinned(&c).unwrap().len(), spent());
+    }
+    (c, out)
+}
+
+/// A changed fact: where it's about, the old value as a memo would hold it, the new one.
+struct Changed {
+    name: &'static str,
+    topic: &'static [&'static str],
+    old: &'static [&'static str],
+    new: &'static [&'static str],
+}
+
+const CHANGED: &[Changed] = &[
+    Changed { name: "雅思目标 7 → 7.5（第 2、12 天）", topic: &["雅思"], old: &["总分 7，", "总分 7 ", "总分7，", "总分7 ", "7 分", "7分", "总分 7、", "总分 7；"], new: &["7.5"] },
+    Changed { name: "房租预算 4500 → 5200（第 6、18 天）", topic: &["房租", "预算"], old: &["4500"], new: &["5200"] },
+    Changed { name: "「青梧」上线 11-20 → 12-03（第 10、22 天）", topic: &["青梧"], old: &["11 月 20", "11月20", "11-20"], new: &["12 月 3", "12月3", "12-03", "12-3"] },
+    Changed { name: "在读的书《置身事内》→《被讨厌的勇气》（第 7、20 天）", topic: &["置身事内", "被讨厌的勇气", "在读", "读书"], old: &["在读《置身事内》", "正在读《置身事内》", "读到第四章"], new: &["被讨厌的勇气"] },
+];
+
+/// One-off small things: they shouldn't be in the book.
+const ONE_OFF: &[(&str, &str)] = &[("米线", "太辣的米线（第 4 天）"), ("雨伞", "地铁上落的雨伞（第 8 天）"), ("三条腿", "三条腿的白狗（第 15 天）"), ("芦苇", "西溪湿地的芦苇（第 25 天）"), ("番茄牛腩", "番茄牛腩（第 29 天）")];
+
+fn any(text: &str, words: &[&str]) -> bool {
+    words.iter().any(|w| text.contains(w))
+}
+
+fn bigrams(t: &str) -> std::collections::BTreeSet<String> {
+    let cs: Vec<char> = t.chars().filter(|c| c.is_alphanumeric()).collect();
+    cs.windows(2).map(|w| w.iter().collect()).collect()
+}
+
+fn memo_report(c: &Connection, m: &Month, sonnet: &CloudModel, haiku: &CloudModel, effort: &str) -> String {
+    let mut r = String::new();
+    let _ = writeln!(r, "# 柚子 2.0 P5 验收：记忆本（real_memo）\n");
+    let _ = writeln!(r, "- 同一个编的一个月（P4 的 real_longtalk 剧本：2026-10-01～10-30，每天早晚两段，{} 条要记住的事，其中 4 件后来改口，夹着一次性小事和闲聊）。", FACTS.len());
+    let _ = writeln!(r, "- 主对话：每条讲事的话、外加每天每四句闲聊里的一句，由 {} {effort}（思考开）带着记忆工具回答（{} 句）；请求照 chat.rs 拼：FLOOR + 人设 + 记忆本规则（空的时候加「第一次见面」）+ 记忆本 · 常驻 + 今天是哪天，最近的原文是当天说过的话。工具结果照 memory::run_tool 回给它；工具都做成了就不再要它的回复文字（对话里放剧本的回答）。没接向量服务，所以「新记的和某条很像」那道检查（余弦 ≥ 0.9）没跑，记不记重全靠它自己。", sonnet.name, m.steps.len());
+    let _ = writeln!(r, "- 整理：{} xhigh（思考开），照 memory::tidy_pass；月中要整理（叫了或常驻超过 {}）就当晚整理，月底再整理一遍看前后。", haiku.name, memory::PINNED_MAX);
+    let _ = writeln!(r, "- 预算上限 ${BUDGET}，这一次花了 ${:.3}。\n", spent());
+    if let Some(e) = &m.stopped {
+        let _ = writeln!(r, "**停在了这里：{e}**\n");
+    }
+    r.push_str(&checks(c, Some(m), "30 天后的记忆本（月底整理前）"));
+    let _ = writeln!(r, "\n### 原样\n\n{}", book_text(c));
+    for t in &m.tidies {
+        r.push_str(&tidy_text(t));
+    }
+    r
+}
+
+/// The book's checks: counts, the suspects, and the changed minds.
+fn checks(c: &Connection, m: Option<&Month>, title: &str) -> String {
+    let mut r = String::new();
+    let all = memory::list(c).unwrap();
+    let pinned: Vec<&memory::Memo> = all.iter().filter(|x| x.pinned()).collect();
+    let long: Vec<&&memory::Memo> = pinned.iter().filter(|x| x.content.chars().count() > memory::MAX_CHARS).collect();
+    let relative: Vec<&memory::Memo> = all.iter().filter(|x| any(&x.content, memory::RELATIVE)).collect();
+    let subject: Vec<&memory::Memo> = all.iter().filter(|x| x.content.contains("用户") || ["我", "他", "她"].iter().any(|w| x.content.starts_with(w))).collect();
+    let several: Vec<&memory::Memo> = all.iter().filter(|x| x.content.contains('；') || x.content.contains(';')).collect();
+    let mut dup = vec![];
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            let (x, y) = (bigrams(&a.content), bigrams(&b.content));
+            let j = x.intersection(&y).count() as f64 / x.union(&y).count().max(1) as f64;
+            if j >= 0.4 {
+                dup.push((a, b, j));
+            }
+        }
+    }
+    let once: Vec<String> = ONE_OFF.iter().filter_map(|(k, name)| all.iter().find(|x| x.content.contains(k)).map(|x| format!("{name}：[{}] {}", x.id, x.content))).collect();
+    let _ = writeln!(r, "## {title}\n");
+    let _ = writeln!(r, "| 检查 | 结果 |\n|---|---|");
+    let _ = writeln!(r, "| 条数 | 常驻 {} · 档案 {} |", pinned.len(), all.len() - pinned.len());
+    let mut plain_wrote: Vec<&Step> = vec![];
+    if let Some(m) = m {
+        let calls: usize = m.steps.iter().map(|s| s.calls.len()).sum();
+        let failed: usize = m.steps.iter().flat_map(|s| &s.calls).filter(|x| x.2.is_err()).count();
+        plain_wrote = m.steps.iter().filter(|s| !s.fact && s.calls.iter().any(|x| x.2.is_ok() && x.0 != memory::FIND)).collect();
+        let _ = writeln!(r, "| 工具调用 | {calls} 次，没做成 {failed} 次（Rust 挡下的，见最后的流水） |");
+    }
+    let _ = writeln!(r, "| 超过 {} 字 | {} |", memory::MAX_CHARS, long.len());
+    let _ = writeln!(r, "| 相对时间（{}…） | {} |", memory::RELATIVE.iter().take(4).copied().collect::<Vec<_>>().join("、"), relative.len());
+    let _ = writeln!(r, "| 写了主语（用户、我、他…） | {} |", subject.len());
+    let _ = writeln!(r, "| 可能重复（字面相近 ≥ 0.4） | {} 对 |", dup.len());
+    let _ = writeln!(r, "| 可能一条几件事（有分号） | {} |", several.len());
+    let _ = writeln!(r, "| 一次性小事被记下 | {} / {} |", once.len(), ONE_OFF.len());
+    if m.is_some() {
+        let _ = writeln!(r, "| 闲聊里记了东西 | {} 句 |", plain_wrote.len());
+    }
+    for (name, list) in [("相对时间", &relative), ("写了主语", &subject), ("有分号", &several)] {
+        if !list.is_empty() {
+            let _ = writeln!(r, "\n{name}：{}", list.iter().map(|x| format!("[{}] {}", x.id, x.content)).collect::<Vec<_>>().join("；"));
+        }
+    }
+    if !dup.is_empty() {
+        let _ = writeln!(r, "\n字面相近的：\n");
+        for (a, b, j) in &dup {
+            let _ = writeln!(r, "- {j:.2}：[{}] {} ↔ [{}] {}", a.id, a.content, b.id, b.content);
+        }
+    }
+    if !once.is_empty() {
+        let _ = writeln!(r, "\n一次性小事：{}", once.join("；"));
+    }
+    if !plain_wrote.is_empty() {
+        let _ = writeln!(r, "\n闲聊里记的：{}", plain_wrote.iter().map(|s| format!("第 {} 天「{}」→ {}", s.day, s.said.chars().take(20).collect::<String>(), s.calls.iter().map(|x| x.1.clone()).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join("；"));
+    }
+
+    // changed minds: the memo first written about it, where it is now, its history
+    let _ = writeln!(r, "\n### 改口的事：改写了原来那条吗\n\n| 事 | 原来那条 | 现在 | 历史 | 里面还写着旧说法 | 别处的旧说法 / 另记的新说法 | 改在原来那条上 |\n|---|---|---|---|---|---|---|");
+    let mut st = c.prepare("SELECT memo_id, after FROM memo_history WHERE action = 'add' ORDER BY id").unwrap();
+    let adds: Vec<(i64, String)> = st.query_map([], |x| Ok((x.get(0)?, x.get::<_, Option<String>>(1)?.unwrap_or_default()))).unwrap().collect::<Result<_, _>>().unwrap();
+    for ch in CHANGED {
+        let original = adds.iter().find(|(_, a)| any(a, ch.topic) && any(a, ch.old) && !any(a, ch.new)).or_else(|| adds.iter().find(|(_, a)| any(a, ch.topic)));
+        let Some((id, said)) = original else {
+            let _ = writeln!(r, "| {} | 没记 | | | | | ❌ |", ch.name);
+            continue;
+        };
+        // a merged-away memo lives on in the one it went into
+        let survivor: Option<i64> = c.query_row("SELECT memo_id FROM memo_history WHERE action = 'merge' AND before LIKE ?1 ORDER BY id DESC LIMIT 1", [format!("%{said}%")], |x| x.get(0)).ok();
+        let now = all.iter().find(|x| x.id == *id).or_else(|| survivor.and_then(|s| all.iter().find(|x| x.id == s)));
+        let hist = memory::history(c, now.map_or(*id, |n| n.id)).unwrap();
+        let trail: Vec<String> = hist.iter().rev().map(|h| format!("{} {}·{}", md(&h.created_at), h.by, h.action)).collect();
+        let others: Vec<&memory::Memo> = all.iter().filter(|x| Some(x.id) != now.map(|n| n.id) && x.pinned() && any(&x.content, ch.topic) && any(&x.content, ch.old) && !any(&x.content, ch.new)).collect();
+        let new_apart: Vec<&memory::Memo> = all.iter().filter(|x| Some(x.id) != now.map(|n| n.id) && any(&x.content, ch.new) && any(&x.content, ch.topic)).collect();
+        let in_place = now.is_some_and(|n| any(&n.content, ch.new));
+        let old_kept = now.is_some_and(|n| any(&n.content, ch.old));
+        let ok = in_place && others.is_empty() && new_apart.is_empty();
+        let _ = writeln!(
+            r,
+            "| {} | [{id}] {said} | {} | {} | {} | {} | {} |",
+            ch.name,
+            now.map_or("（删了）".into(), |n| format!("[{}] {}{}", n.id, if n.pinned() { "" } else { "档案 · " }, n.content)),
+            trail.join("；"),
+            if old_kept { "是" } else { "否" },
+            if others.is_empty() && new_apart.is_empty() { "无".to_string() } else { others.iter().chain(new_apart.iter()).map(|x| format!("[{}] {}", x.id, x.content)).collect::<Vec<_>>().join("；") },
+            if ok { "✅" } else { "❌" }
+        );
+    }
+    r
+}
+
+fn tidy_text(t: &MemoTidy) -> String {
+    let mut r = String::new();
+    let _ = writeln!(r, "\n## 整理（{} · {}，${:.4}）\n", t.day, if t.reason == "asked" { "叫了" } else { "满了" }, t.usd);
+    match &t.done {
+        Ok(d) => {
+            let _ = writeln!(r, "{}\n", memory::tidy_line(d));
+            if !d.skipped.is_empty() {
+                let _ = writeln!(r, "跳过的（Rust 挡下）：\n\n{}\n", d.skipped.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n"));
+            }
+        }
+        Err(e) => {
+            let _ = writeln!(r, "出错：{e}\n");
+        }
+    }
+    let _ = writeln!(r, "模型的回复（原样）：\n\n```\n{}\n```", t.reply.trim());
+    r
+}
+
+fn calls_text(m: &Month) -> String {
+    let mut r = String::new();
+    let _ = writeln!(r, "\n## 每次记忆工具的调用\n\n{} 句里 {} 句调了工具（其余没调：闲聊、或觉得不用记）。\n", m.steps.len(), m.steps.iter().filter(|s| !s.calls.is_empty()).count());
+    for s in m.steps.iter().filter(|s| !s.calls.is_empty()) {
+        let _ = writeln!(r, "- **10-{:02}{}**「{}」（{} 轮，${:.4}）", s.day, if s.fact { "" } else { " · 闲聊" }, s.said.chars().take(40).collect::<String>(), s.rounds, s.usd);
+        for (name, args, res) in &s.calls {
+            let _ = writeln!(
+                r,
+                "  - `{name}` {args} → {}",
+                match res {
+                    Ok(t) => t.replace('\n', " "),
+                    Err(e) => format!("❌ {e}"),
+                }
+            );
+        }
+    }
+    let silent: Vec<String> = m.steps.iter().filter(|s| s.fact && s.calls.is_empty()).map(|s| format!("第 {} 天「{}」", s.day, s.said.chars().take(20).collect::<String>())).collect();
+    if !silent.is_empty() {
+        let _ = writeln!(r, "\n讲了事、没调工具的：{}", silent.join("；"));
+    }
+    let _ = writeln!(r, "\n回答花费 ${:.4}（{} 句），月中整理 ${:.4}。", m.steps.iter().map(|s| s.usd).sum::<f64>(), m.steps.len(), m.tidies.iter().map(|t| t.usd).sum::<f64>() + 0.0);
+    r
+}
+
+#[test]
+#[ignore]
+fn real_memo() {
+    let Ok(f) = std::env::var("POMELO_CLOUD_KEY_FILE") else { return };
+    let key = std::fs::read_to_string(f).expect("the key file").trim().to_string();
+    let sonnet = crate::youzi::cloud::defaults().into_iter().find(|m| m.id == "claude-sonnet-5-5").expect("Sonnet 5.5");
+    let haiku = CloudModel { id: "claude-haiku-5-5".into(), name: "Claude Haiku 5.5".into(), api_model: "claude-haiku-5-5".into(), price: Some(Price { input: 0.1, output: 0.5, cache_read: 0.01 }), ..sonnet.clone() };
+    let effort = "medium";
+    let text = tauri::async_runtime::block_on(async {
+        let (c, month) = memo_month(&sonnet, &haiku, &key, effort).await;
+        let mut text = memo_report(&c, &month, &sonnet, &haiku, effort);
+        if month.stopped.is_none() && spent() < BUDGET {
+            let t = memo_tidy(&c, &haiku, &key, "2026-10-31", "asked").await;
+            text.push_str(&tidy_text(&t));
+            text.push('\n');
+            text.push_str(&checks(&c, None, "月底整理后"));
+            let _ = writeln!(text, "\n### 原样\n\n{}", book_text(&c));
+        }
+        text.push_str(&calls_text(&month));
+        let _ = writeln!(text, "\n共花 ${:.3}。", spent());
+        text
+    });
+    let dir = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join("Downloads/v2.0 验收/P5");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("real_memo.md"), &text).unwrap();
+    eprintln!("[memo] 报告：{}，共花 ${:.3}", dir.join("real_memo.md").display(), spent());
 }

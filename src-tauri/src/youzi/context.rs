@@ -158,7 +158,7 @@ pub struct Request {
     pub system: String,
     /// Lookup rounds before it must answer (None: data::MAX_ROUNDS; DevJanitor's conversation takes more).
     pub rounds: Option<usize>,
-    /// The chosen memories' section (memory.rs), after the instructions in the same message.
+    /// The 记忆本's pinned layer (memory.rs), after the instructions in the same message.
     pub memory: String,
     /// How to look things up in Pomelo (data.rs), last in the system message; set by chat.rs.
     pub data: String,
@@ -265,17 +265,20 @@ pub fn request(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &str)
     let system = super::talk::system(conn, session_id)?;
     let (thinking, effort) = conn.query_row("SELECT thinking, effort FROM sessions WHERE id = ?1", [session_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(super::super::modules::common::err)?;
     // the main conversation (2.0 P4): what came before the recent text as summaries (tidy.rs)
-    if super::talk::kind(conn, session_id)? == super::talk::MAIN {
+    // the 记忆本's pinned layer (2.0 P5): the main conversation, temp sessions and schedules' runs read it
+    let kind = super::talk::kind(conn, session_id)?;
+    let memory = if [super::talk::MAIN, super::talk::TEMP, super::talk::WORK].contains(&kind.as_str()) { super::memory::section(conn)? } else { String::new() };
+    if kind == super::talk::MAIN {
         let from = super::tidy::raw_from(conn, session_id, super::tidy::RAW)?;
         let (history, looked) = history_of(turns.iter().filter(|t| t.id >= from));
         let summary = super::tidy::earlier(conn, session_id, from)?.text();
-        return Ok(Request { system, summary, history, prompt: prompt.to_string(), looked, thinking, effort, main_from: Some(from), ..Default::default() });
+        return Ok(Request { system, memory, summary, history, prompt: prompt.to_string(), looked, thinking, effort, main_from: Some(from), ..Default::default() });
     }
     let ids: Vec<i64> = turns.iter().map(|t| t.id).collect();
     let summary = applicable(conn, session_id, &ids)?;
     let start = summary.as_ref().and_then(|s| ids.iter().position(|id| *id == s.through)).map_or(0, |i| i + 1);
     let (history, looked) = history_of(turns[start..].iter());
-    Ok(Request { system, summary: summary.map(|s| format!("{SUMMARY_PREFIX}{}", s.content)), history, prompt: prompt.to_string(), looked, thinking, effort, ..Default::default() })
+    Ok(Request { system, memory, summary: summary.map(|s| format!("{SUMMARY_PREFIX}{}", s.content)), history, prompt: prompt.to_string(), looked, thinking, effort, ..Default::default() })
 }
 
 /// The history the model gets from `turns`, and the earlier lookups by question.

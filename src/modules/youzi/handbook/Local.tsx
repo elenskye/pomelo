@@ -1,11 +1,11 @@
 // 柚子 → 手册 (2.0 P1; was 设置 → 柚子): 本机服务 (local model, embedding / rerank services, the search index), 隐私 (发给云端:
-// which modules' data a cloud model may get), 数据 (youzi.db, its space, archived conversations, 使用记忆) and the helpers' two
+// which modules' data a cloud model may get), 数据 (youzi.db, its space, archived conversations) and the helpers' two
 // 模型预设 (子代理). Keys are 设置 → API (Api.tsx), models and profiles 手册 → 预设 (Presets.tsx). Rules live in Rust.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useToast } from "@/shared/feedback";
-import { Button, Switch } from "@/shared/ui";
-import { MEMORY_ENABLED_KEY, youziApi, useYouziStatus, useRefreshStatus, type CloudData, type Helpers, type ServiceKind, type ServiceStatus, type YouziStatus } from "@/modules/youzi/api";
+import { Button } from "@/shared/ui";
+import { youziApi, useYouziStatus, useRefreshStatus, type CloudData, type Helpers, type ServiceKind, type ServiceStatus, type YouziStatus } from "@/modules/youzi/api";
 import { IssueNotice, ProfilePicker, StatusDot } from "@/modules/youzi/ModelMenu";
 import { searchApi } from "@/shared/searchApi";
 import { Path, Row, Section } from "@/settings/layout";
@@ -203,12 +203,9 @@ export function PrivacyChapter() {
   );
 }
 
-/** 数据: youzi.db, its space, the archived conversations, and 使用记忆 (the memories themselves are 管理 → 记忆). */
+/** 数据: youzi.db, its space, the archived conversations (the 记忆本 has a chapter of its own). */
 export function DataChapter() {
   const info = useQuery({ queryKey: ["youzi", "info"], queryFn: youziApi.info }).data;
-  const memoryOn = useQuery({ queryKey: MEMORY_ENABLED_KEY, queryFn: youziApi.memoryEnabled });
-  const qc = useQueryClient();
-  const toast = useToast();
   return (
     <Section title="柚子的数据">
       {info && (
@@ -218,24 +215,6 @@ export function DataChapter() {
         </Row>
       )}
       <StorageRow />
-      {memoryOn.data != null && (
-        <Row
-          label="使用记忆"
-          help="要用向量服务；关掉不删记忆"
-          actions={
-            <Switch
-              label="使用记忆"
-              checked={memoryOn.data}
-              onChange={(on) =>
-                void youziApi.memoryEnabledSet(on).then(
-                  () => qc.invalidateQueries({ queryKey: ["youzi"] }),
-                  (e) => toast(errorText(e), "error"),
-                )
-              }
-            />
-          }
-        />
-      )}
     </Section>
   );
 }

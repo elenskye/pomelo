@@ -1,13 +1,13 @@
 // One conversation on a page (2.0 P3): the main one (YouziPage), a 子对话 (Sides.tsx) or a temp one (SideChat, 速记's
 // 问柚子). It keeps what they share: the saved path (the main one in pages of 40, more as it is scrolled up), the reply
-// being written laid over it, memories and 知识库 passages chosen before a question (not in a 子对话), skills, the
-// draft's attachments, edits and regenerations. The main conversation also queues: Enter while it writes adds the line
+// being written laid over it, 知识库 passages chosen before a question (not in a 子对话), skills, the draft's
+// attachments, edits and regenerations. 第一次见面 (2.0 P5): an empty main conversation (and 记忆本) — 柚子 speaks first. The main conversation also queues: Enter while it writes adds the line
 // to its queue (kept in youzi.db), ⌘Enter cuts in (插话); when a reply ends the queue goes as one question (Rust sends
 // it after a moment too, if no page does).
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
-import { MAIN_KEY, MEMORIES_KEY, STATUS_KEY, parseRemember, queueKey, youziApi, useYouziStatus, type ChatMessage, type FileInfo, type MessageFile, type PageContextPayload, type Query, type Queued } from "./api";
+import { MAIN_KEY, MEMO_KEY, STATUS_KEY, queueKey, youziApi, useYouziStatus, type ChatMessage, type FileInfo, type MessageFile, type PageContextPayload, type Query, type Queued } from "./api";
 import type { ComposerHandle } from "./Composer";
 import { useKnowledge } from "./Knowledge";
 import { useAskedSkills } from "./Plugins";
@@ -28,14 +28,10 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
   const [pages, setPages] = useState(1);
   const [more, setMore] = useState(false);
   const [atts, setAtts] = useState<FileInfo[]>([]);
-  const [remember, setRemember] = useState<{ entries: string[]; remainder: string } | null>(null);
-  /** 「本条使用记忆」 (back on after each question and in another conversation). */
-  const [memoryOn, setMemoryOn] = useState(true);
   useEffect(() => {
     setPages(1);
     setMore(false);
     setAtts([]);
-    setMemoryOn(true);
   }, [current]);
 
   const sendQueued = useRef<() => void>(() => {});
@@ -44,7 +40,11 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     status,
     onStart: o.onStart,
     // a reply in the main conversation ended (not cut by 插话, which sends on its own): what was queued goes now
-    onDone: (sid, state) => main && sid === current && state !== "interrupted" && sendQueued.current(),
+    onDone: (sid, state) => {
+      if (main && sid === current && state !== "interrupted") sendQueued.current();
+      // 柚子 may have written the 记忆本
+      if (main) void qc.invalidateQueries({ queryKey: MEMO_KEY });
+    },
   });
   const activeHere = activeIn(status, current);
 
@@ -82,15 +82,19 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
   const draftKey = `s${current}`;
   const ask = useAskedSkills(draftKey);
   const knowledge = useKnowledge(current);
-  const prep = usePrepare({ current, memory: o.kind !== "side", knowledge: null, knowledgeOn: knowledge.on });
+  const prep = usePrepare({ current, knowledge: null, knowledgeOn: knowledge.on });
   const busy = live.busyHere || prep.preparing != null;
-  const memoryPlan = useQuery({
-    queryKey: [...MEMORIES_KEY, "plan", current, memoryOn, status?.selection],
-    queryFn: () => youziApi.memoryPlan(current, null, false, !memoryOn),
-    enabled: o.kind !== "side" && current != null,
-  });
   const saved = messages.data ?? [];
   const shown = live.shownWith(saved);
+
+  // 第一次见面: the main conversation loaded empty, nothing queued or writing — Rust checks again (and the 记忆本)
+  const greeted = useRef<number | null>(null);
+  const empty = main && current != null && messages.isSuccess && !messages.isPlaceholderData && saved.length === 0 && queue.isSuccess && !(queue.data ?? []).length && !live.busyHere;
+  useEffect(() => {
+    if (!empty || greeted.current === current) return;
+    greeted.current = current;
+    void live.run("send", [], (on) => youziApi.greet(on));
+  }, [empty, current]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fail = (e: unknown) => toast(errorText(e), "error");
   const refreshQueue = () => qc.invalidateQueries({ queryKey: queueKey(current) });
@@ -98,18 +102,12 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
   /** A question (with the page it is asked on, the 小窗's pill). False: not sent (the text comes back). */
   const send = async (text: string, page: { ctx: PageContextPayload; shown: Query } | null = null): Promise<boolean> => {
     if (current == null) return false;
-    const r = o.kind !== "side" ? parseRemember(text) : null;
-    if (r) {
-      setRemember(r);
-      return false; // the draft stays until the card is saved
-    }
     prep.clearFail();
-    const got = await prep.prepareFor(text || EMPTY_QUESTION, [], !memoryOn);
+    const got = await prep.prepareFor(text || EMPTY_QUESTION, []);
     if ("error" in got) {
       prep.failCard(got, () => composer.current?.send());
       return false;
     }
-    setMemoryOn(true);
     const files = atts;
     const extras = { attachments: files.map((a) => a.id), passages: got.passages, memories: got.memories };
     const sent = await live.run("send", [text || EMPTY_QUESTION], (on) => youziApi.send(current, text, extras, page?.ctx ?? null, ask.asked, on), files.map(asMessageFile), page?.shown ?? null);
@@ -160,7 +158,7 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
   const versionRun = async (m: ChatMessage, text: string | null) => {
     const q = text != null ? m : saved[saved.findIndex((x) => x.id === m.id) - 1];
     prep.clearFail();
-    const got = await prep.prepareFor(text ?? q?.content ?? "", [], false);
+    const got = await prep.prepareFor(text ?? q?.content ?? "", []);
     if ("error" in got) {
       prep.failCard(got, () => void versionRun(m, text));
       return;
@@ -173,17 +171,6 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     if (runId != null) void youziApi.stop(runId).catch(fail);
   };
   const switchVersion = (m: ChatMessage, delta: -1 | 1) => void youziApi.switchVersion(m.id, delta).then(() => qc.invalidateQueries({ queryKey: messagesKey(current) }), fail);
-
-  /** /记住 confirmed: save, then send the rest of the draft. */
-  const saveRemember = async (entries: string[], _project: number | null, localOnly: boolean) => {
-    const rest = remember?.remainder ?? "";
-    await youziApi.remember(entries, null, localOnly, current);
-    void qc.invalidateQueries({ queryKey: MEMORIES_KEY });
-    setRemember(null);
-    toast(entries.length > 1 ? `记住了 ${entries.length} 条` : "记住了");
-    composer.current?.setText(rest);
-    if (rest) setTimeout(() => composer.current?.send());
-  };
 
   const addFiles = (files: FileInfo[]) => setAtts((have) => [...have, ...files.filter((f) => !have.some((h) => h.id === f.id))]);
   const removeFile = (id: number) => setAtts((have) => have.filter((a) => a.id !== id));
@@ -198,7 +185,6 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     loadMore: () => setPages((p) => p + 1),
     loading: messages.isFetching,
     queued: queue.data ?? [],
-    memory: { plan: memoryPlan.data ?? null, on: memoryOn, setOn: setMemoryOn },
     unqueue,
     busy,
     live: live.live,
@@ -216,9 +202,6 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     versionRun,
     stop,
     switchVersion,
-    remember,
-    setRemember,
-    saveRemember,
     refresh: () => {
       void qc.invalidateQueries({ queryKey: MAIN_KEY });
       void qc.invalidateQueries({ queryKey: STATUS_KEY });

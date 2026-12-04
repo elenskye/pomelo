@@ -316,6 +316,8 @@ pub struct Extras {
     pub page: Option<(Query, String)>,
     /// Skills it asked for (keys, checked).
     pub skills: Vec<String>,
+    /// 第一次见面 (2.0 P5): the prompt is no message of mine; the reply opens the conversation.
+    pub greeting: bool,
 }
 
 /// The skills a run's question asked for.
@@ -362,13 +364,12 @@ pub fn begin_run_in(conn: &Connection, session_id: i64, prompts: &[String], mode
     // the main conversation's attachments go with their own question only (a 子对话 or temp one keeps sending them)
     let earlier: Vec<i64> = if super::talk::kind(&tx, session_id)? == super::talk::MAIN { vec![] } else { shown.iter().filter(|m| m.role == "user").map(|m| m.id).collect() };
     request.sources = reading::sources(&tx, &earlier, &extras.attachments, &[], &extras.passages)?;
-    request.memory = memory::section(&extras.memories);
 
     tx.execute("INSERT INTO runs (session_id, model, model_name, state) VALUES (?1, ?2, ?3, 'running')", params![session_id, model, model_name]).map_err(err)?;
     let run_id = tx.last_insert_rowid();
     let mut leaf = shown.last().map(|m| m.id);
     let mut user_id = 0;
-    for p in &prompts {
+    for p in prompts.iter().filter(|_| !extras.greeting) {
         tx.execute("INSERT INTO messages (session_id, run_id, parent_id, role, content, state) VALUES (?1, ?2, ?3, 'user', ?4, 'complete')", params![session_id, run_id, leaf, p]).map_err(err)?;
         user_id = tx.last_insert_rowid();
         match leaf {
@@ -389,9 +390,13 @@ pub fn begin_run_in(conn: &Connection, session_id: i64, prompts: &[String], mode
         tx.execute("UPDATE runs SET skills = ?1 WHERE id = ?2", params![serde_json::to_string(&extras.skills).map_err(err)?, run_id]).map_err(err)?;
         request.skills = extras.skills.clone();
     }
-    tx.execute("INSERT INTO messages (session_id, run_id, parent_id, role, state) VALUES (?1, ?2, ?3, 'assistant', 'streaming')", params![session_id, run_id, user_id]).map_err(err)?;
+    tx.execute("INSERT INTO messages (session_id, run_id, parent_id, role, state) VALUES (?1, ?2, ?3, 'assistant', 'streaming')", params![session_id, run_id, leaf]).map_err(err)?;
     let reply_id = tx.last_insert_rowid();
-    tx.execute("UPDATE messages SET active_child_id = ?1 WHERE id = ?2", [reply_id, user_id]).map_err(err)?;
+    match leaf {
+        Some(l) => tx.execute("UPDATE messages SET active_child_id = ?1 WHERE id = ?2", [reply_id, l]),
+        None => tx.execute("UPDATE sessions SET active_root_id = ?1 WHERE id = ?2", [reply_id, session_id]),
+    }
+    .map_err(err)?;
     tx.execute(&format!("UPDATE sessions SET updated_at = {NOW} WHERE id = ?1"), [session_id]).map_err(err)?;
     tx.commit()?;
     Ok(Begun { session_id, run_id, user_id, reply_id, request })
@@ -523,7 +528,6 @@ pub fn begin_version(conn: &Connection, source: i64, edited: Option<&str>, model
     let mut request = context::request(&tx, src.session_id, &turns, &prompt)?;
     let attachments: Vec<i64> = files::attachments_of(&tx, asked)?.into_iter().map(|f| f.id).collect();
     request.sources = reading::sources(&tx, &earlier, &attachments, &[], passages)?;
-    request.memory = memory::section(memories);
 
     let session_id = src.session_id;
     tx.execute("INSERT INTO runs (session_id, model, model_name, state) VALUES (?1, ?2, ?3, 'running')", params![session_id, model, model_name]).map_err(err)?;
@@ -641,7 +645,7 @@ pub enum StreamEvent {
     /// Waiting for the local model (it is answering something else) / its turn now.
     Queued { on: bool },
     /// The main conversation: what the question recalled from long ago (recall.rs), or why nothing was.
-    Recalled { list: Vec<super::recall::Recalled>, note: Option<String> },
+    Recalled { list: Vec<super::recall::Recalled>, note: Option<String>, memories: Vec<UsedMemory> },
     #[serde(rename_all = "camelCase")]
     Done { state: String, error: Option<String>, reasoning_ms: Option<i64> },
 }
@@ -1525,6 +1529,7 @@ impl Host for AppHost<'_> {
                 publish(self.app, self.shared, &self.sources, before);
                 a
             }
+            Some(H::Memory) => memory::run_tool(self.app, &call.name, &call.arguments, self.shared.reply_id).await,
             Some(H::Read) => cite::read(self.app, &self.access, &self.sources, &call.arguments, &self.today, budget),
             Some(H::Table) => table_lookup(self.app, &self.tables, &call.arguments, budget),
             Some(H::File) if matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("images" | "look")) => {
@@ -1823,17 +1828,24 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     let question = request.prompt.clone(); // before the page joins it
     // the main conversation (2.0 P4): what this question recalls from long ago (recall.rs) and its memories go after it,
     // not into the history, so the cached prefix holds
-    if let Some(from) = request.main_from {
+    if let Some(from) = request.main_from.filter(|_| question != memory::GREETING) {
         let q = super::recall::query_text(&question, &request.history);
         let (found, note) = match super::recall::find(&app, &q, from).await {
             Ok(f) => (f, None),
             Err(e) => (vec![], Some(e)),
         };
-        let _ = app.state::<AppState>().youzi.with_db(|c| super::recall::record(c, shared.run_id, &found, note.as_deref()));
-        if !found.is_empty() || note.is_some() {
-            let _ = shared.channel.send(StreamEvent::Recalled { list: found.clone(), note: note.clone() });
+        // the archive memos for it (2.0 P5, memory.rs); the pinned ones are in the system message
+        let memos = memory::find_archive(&app, &q, memory::LIMIT).await.unwrap_or_default();
+        let _ = app.state::<AppState>().youzi.with_db(|c| {
+            super::recall::record(c, shared.run_id, &found, note.as_deref())?;
+            memory::record_used(c, shared.run_id, &memos)
+        });
+        if !found.is_empty() || note.is_some() || !memos.is_empty() {
+            let _ = shared.channel.send(StreamEvent::Recalled { list: found.clone(), note: note.clone(), memories: memos.clone() });
         }
-        let aside: Vec<String> = [std::mem::take(&mut request.memory), super::recall::block(&found)].into_iter().filter(|x| !x.is_empty()).collect();
+        // 用到: which pinned memos this sentence matches (in the background)
+        tauri::async_runtime::spawn(memory::track_uses(app.clone(), question.clone()));
+        let aside: Vec<String> = [memory::archive_block(&memos), super::recall::block(&found)].into_iter().filter(|x| !x.is_empty()).collect();
         if !aside.is_empty() {
             request.prompt = format!("{}\n\n{}", request.prompt, aside.join("\n\n"));
         }
@@ -1889,7 +1901,9 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     // earlier lookups go with their questions only where this model may still see them
     let scene = if jan { tools::Scene::Janitor } else if rec.is_some() { tools::Scene::Record } else if request.read_only { tools::Scene::Scheduled } else { tools::Scene::Chat };
     // 问我 not in 备份's automatic look (nobody may be there to answer)
-    let situation = tools::Situation { asked: request.skills.clone(), ctx, tables: !tables.is_empty(), unattended: request.prompt.starts_with(super::assistants::janitor::backup::look::MARK) };
+    // the 记忆本 is written in the main conversation only (2.0 P5)
+    let memo_groups = if shared.main { app.state::<AppState>().youzi.with_db(|c| Ok(memory::groups(c)?.into_iter().map(|g| g.name).collect::<Vec<_>>())).ok() } else { None };
+    let situation = tools::Situation { asked: request.skills.clone(), ctx, tables: !tables.is_empty(), unattended: request.prompt.starts_with(super::assistants::janitor::backup::look::MARK), memo_groups };
     // a 子对话 has no tools (2.0 P3; P6 lets it tick some)
     let side = app.state::<AppState>().youzi.with_db(|c| {
         let session: i64 = c.query_row("SELECT session_id FROM runs WHERE id = ?1", [shared.run_id], |r| r.get(0)).map_err(err)?;
@@ -2131,7 +2145,7 @@ pub async fn youzi_send(
     // a 子对话 has no memories (2.0 P3)
     let side = st.youzi.with_db(|c| super::talk::kind(c, session_id))? == super::talk::SIDE;
     let memories = if side { vec![] } else { memories };
-    let extras = Extras { attachments, passages, memories, page, skills };
+    let extras = Extras { attachments, passages, memories, page, skills, greeting: false };
     let b = st.youzi.with_db(|c| begin_run_in(c, session_id, &[prompt.to_string()], &route.model, &route.name, &extras))?;
     Ok(start(&app, b, route, on_event))
 }
@@ -2374,7 +2388,9 @@ pub(crate) mod tests {
         let main = talk::main_id(&c).unwrap();
         let b1 = begin_run_in(&c, main, &["早".to_string()], "local:x", "X", &Extras::default()).unwrap();
         let sys = &b1.request.messages()[0].content;
-        assert!(sys.starts_with(prompts::FLOOR) && sys.contains("你是柚子") && sys.ends_with(talk::MOOD_RULE), "{sys}");
+        // 2.0 P5: the 记忆本's rules (the first meeting's while it's empty) and its pinned layer
+        assert!(sys.starts_with(prompts::FLOOR) && sys.contains("你是柚子") && sys.contains(memory::RULES) && sys.contains(memory::FIRST_MEETING) && sys.contains(talk::MOOD_RULE), "{sys}");
+        assert!(sys.ends_with("【记忆本 · 常驻】柚子记下的关于我的事（方括号里是编号，改、合并、挪、删时用）：\n记忆本还是空的。"), "{sys}");
         reply(&c, &b1, "早呀");
         // three lines from the queue: three questions in a row, one reply that gets them together
         let lines: Vec<String> = ["一", "二", "三"].map(String::from).to_vec();
@@ -2456,12 +2472,10 @@ pub(crate) mod tests {
         let used = vec![UsedMemory { memory_id: Some(1), content: "住在新加坡".into(), noted_on: "2026-10-01".into() }];
         let extras = Extras { memories: used.clone(), ..Default::default() };
         let b = begin_run_in(&c, side, &["天气".to_string()], "local:x", "X", &extras).unwrap();
-        let sys = &b.request.messages()[0].content;
-        assert!(sys.starts_with("你是考官\n\n以下是用户明确让你记住的信息") && sys.ends_with("- （记于 2026-10-01）住在新加坡"), "{sys}");
+        // 2.0 P5: a 子对话 gets no 记忆本; memories found for a run (the archive's) stay with it
+        assert_eq!(b.request.messages()[0].content, "你是考官");
         reply(&c, &b, "晴");
         assert_eq!(path(&c, side).unwrap()[1].memories, used);
-        let r = begin_version(&c, b.reply_id, None, "local:x", "X", &[], &[]).unwrap();
-        assert_eq!(r.request.messages()[0].content, "你是考官"); // a version gets the memories chosen for it
     }
 
     /// The lookup loop with the mock model (or a scripted one) over an in-memory pomelo.db.

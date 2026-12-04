@@ -3,13 +3,14 @@
 import { useTabs } from "@/app/tabs";
 import type { ManageTab } from "../Manage";
 
-export type Chapter = "tools" | "skills" | "prompts" | "persona" | "agents" | "whole" | "presets" | "services" | "privacy" | "data" | "manage";
+export type Chapter = "tools" | "skills" | "prompts" | "persona" | "memo" | "agents" | "whole" | "presets" | "services" | "privacy" | "data" | "manage";
 
 export const CHAPTERS: readonly { value: Chapter; label: string }[] = [
   { value: "tools", label: "工具" },
   { value: "skills", label: "技能" },
   { value: "prompts", label: "提示词" },
   { value: "persona", label: "人格" },
+  { value: "memo", label: "记忆本" },
   { value: "agents", label: "子代理" },
   { value: "whole", label: "看全文" },
   { value: "presets", label: "预设" },
@@ -29,7 +30,10 @@ export const handbookState = (chapter: Chapter, tab?: ManageTab) => ({ handbook:
 /** The state that opens a conversation on the 柚子 page (YouziPage's useOpenRequest). */
 export const sessionState = (id: number) => ({ open: { module: "youzi", kind: "session", id, title: "", detail: null, parent: null, day: null, amount: null, currency: null, flow: null } });
 
-/** Go to 柚子's pages: the 手册 at a chapter, 定时, 知识库, or a conversation. */
+/** The state that opens the main conversation at a message (YouziPage's useOpenRequest, like a 全局搜索 hit). */
+export const messageState = (id: number) => ({ open: { module: "youzi", kind: "main", id, title: "", detail: null, parent: null, day: null, amount: null, currency: null, flow: null } });
+
+/** Go to 柚子's pages: the 手册 at a chapter, 定时, 知识库, a conversation, or a message of the main one. */
 export function useYouziNav() {
   const tabs = useTabs();
   return {
@@ -37,5 +41,6 @@ export function useYouziNav() {
     schedules: () => tabs.open("/youzi/schedules"),
     kb: () => tabs.open("/youzi/kb"),
     session: (id: number) => tabs.open("/youzi/chat", sessionState(id)),
+    message: (id: number) => tabs.open("/youzi/chat", messageState(id)),
   };
 }

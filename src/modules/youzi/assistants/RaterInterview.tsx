@@ -350,7 +350,7 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
   const draftKey = `rater-record:${current}`;
   const ask = useAskedSkills(draftKey);
   const web = ask.skills.find((s) => s.key === WEB_SKILL);
-  const prep = usePrepare({ current, memory: true, knowledge: null, knowledgeOn: true });
+  const prep = usePrepare({ current, knowledge: null, knowledgeOn: true });
   const busy = writing || prep.preparing != null;
   const [confirming, setConfirming] = useState(false);
   const [confirm, confirmDialog] = useConfirm();
@@ -363,7 +363,7 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
 
   const send = async (text: string) => {
     prep.clearFail();
-    const got = await prep.prepareFor(text, [], false);
+    const got = await prep.prepareFor(text, []);
     if ("error" in got) { prep.failCard(got, () => composer.current?.send()); return false; }
     const extras = { attachments: [], passages: got.passages, memories: got.memories };
     const sent = await run("send", [text], (on) => youziApi.send(current, text, extras, null, ask.asked, on), [], null);
@@ -374,7 +374,7 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
     const saved = messages.data ?? [];
     const q = text != null ? m : saved[saved.findIndex((x) => x.id === m.id) - 1];
     prep.clearFail();
-    const got = await prep.prepareFor(text ?? q?.content ?? "", [], false);
+    const got = await prep.prepareFor(text ?? q?.content ?? "", []);
     if ("error" in got) { prep.failCard(got, () => void versionRun(m, text)); return; }
     void run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, got.passages, got.memories, on) : youziApi.regenerate(m.id, got.passages, got.memories, on)));
   };

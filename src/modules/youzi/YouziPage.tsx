@@ -52,6 +52,9 @@ export default function YouziPage() {
 const FACES: Face[] = ["success", "wink", "surprised", "worried", "sleepy", "idle"];
 /** How long the last reply's mood shows. */
 const MOOD_MS = 10 * 60_000;
+/** After a reply that wrote the 记忆本 (2.0 P5): 柚子 is seen noting it down for a while. */
+const NOTE_MS = 2 * 60_000;
+const stamp = (t: string) => Date.parse(t.includes("T") ? t : t.replace(" ", "T") + "Z");
 
 /** The big pomelo's face: what 柚子 is doing in the main conversation, else how its last reply felt, else the hour. */
 function pomeloFace(shown: ChatMessage[], busy: boolean, asking: boolean, mood: MainInfo["mood"]): Face {
@@ -64,7 +67,8 @@ function pomeloFace(shown: ChatMessage[], busy: boolean, asking: boolean, mood: 
   }
   if (last?.state === "failed") return "error";
   if (last?.card?.state === "pending" || last?.edit?.state === "pending") return "point";
-  if (mood && FACES.includes(mood[0] as Face) && Date.now() - Date.parse(mood[1].includes("T") ? mood[1] : mood[1].replace(" ", "T") + "Z") < MOOD_MS) return mood[0] as Face;
+  if (last?.queries?.some((q) => q.state === "done" && q.records[0]?.kind === "memo") && Date.now() - stamp(last.createdAt) < NOTE_MS) return "note";
+  if (mood && FACES.includes(mood[0] as Face) && Date.now() - stamp(mood[1]) < MOOD_MS) return mood[0] as Face;
   const h = new Date().getHours();
   return h >= 23 || h < 6 ? "sleepy" : "idle";
 }

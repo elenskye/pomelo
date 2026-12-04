@@ -67,6 +67,7 @@ pub enum Group {
     Web,
     Files,
     Kb,
+    Memory,
     Schedule,
     Open,
     Ask,
@@ -74,7 +75,7 @@ pub enum Group {
 }
 
 /// The 手册's order.
-pub const GROUPS: [Group; 10] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Kb, Group::Schedule, Group::Open, Group::Ask, Group::Agent];
+pub const GROUPS: [Group; 11] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Kb, Group::Memory, Group::Schedule, Group::Open, Group::Ask, Group::Agent];
 
 impl Group {
     pub fn label(self) -> &'static str {
@@ -85,6 +86,7 @@ impl Group {
             Group::Web => "联网",
             Group::Files => "文件和工具箱",
             Group::Kb => "知识库",
+            Group::Memory => "记忆",
             Group::Schedule => "定时任务",
             Group::Open => "打开页面",
             Group::Ask => "问我",
@@ -150,6 +152,8 @@ pub enum Handler {
     KbAdd,
     /// 翻旧对话 (recall.rs).
     Recall,
+    /// 记忆本 (memory.rs).
+    Memory,
 }
 
 /// One thing a 自己做 / 提议 tool needs from me: its parameter (`a|b`: any of them will do), what it is called, whether
@@ -258,6 +262,12 @@ const F_SCHEDULE_ADD: &[Field] = &[need("name", "名称", ""), need("every", "�
 const F_SCHEDULE_EDIT: &[Field] = &[need("id", "哪个定时任务", "先用 pomelo_schedules 认编号"), may("name", "名称"), may("every|day|month|at", "什么时候"), may("prompt", "到点做什么"), may("profile", "预设"), may("enabled", "开关")];
 const F_SCHEDULE_DELETE: &[Field] = &[need("id", "哪个定时任务", "先用 pomelo_schedules 认编号")];
 const F_OPEN: &[Field] = &[need("page", "打开哪里", ""), may("find", "哪一条"), may("month", "哪个月")];
+const F_MEMO_ADD: &[Field] = &[need("group", "哪个组", ""), need("content", "记什么", "")];
+const F_MEMO_EDIT: &[Field] = &[need("id", "哪一条", ""), may("content", "改成什么"), may("group", "换到哪个组")];
+const F_MEMO_MERGE: &[Field] = &[need("ids", "哪几条", ""), need("content", "合并成什么", ""), may("group", "哪个组")];
+const F_MEMO_MOVE: &[Field] = &[need("id", "哪一条", ""), need("layer", "常驻还是档案", "")];
+const F_MEMO_DELETE: &[Field] = &[need("id", "哪一条", "")];
+const F_MEMO_TIDY: &[Field] = &[];
 const F_KB_ADD: &[Field] = &[need("folder|url", "文件夹或网页", "问要加哪个文件夹或网页"), may("library", "加到哪个库")];
 
 fn module(o: &Offering, key: &str) -> Option<Value> {
@@ -271,6 +281,10 @@ fn act_of(o: &Offering, tool: &str) -> Option<Value> {
 }
 fn skill_of(o: &Offering, key: &str) -> Option<Value> {
     o.skills.iter().find(|s| s.key == key).and_then(|s| skills::definition(s))
+}
+/// A memory tool: only where the 记忆本 is written (its groups are known then).
+fn memo(o: &Offering, tool: &str) -> Option<Value> {
+    o.situation.memo_groups.as_ref().and_then(|g| super::memory::definition(tool, g))
 }
 fn janitor_tool(name: &str) -> Option<Value> {
     janitor::tools().into_iter().find(|t| t["function"]["name"] == name)
@@ -339,6 +353,14 @@ pub const SPECS: &[Spec] = &[
     spec(skills::files::TOOL, "读文件", Group::Files, Effect::Read, CHAT, Handler::File, |o| skill_of(o, skills::FILES)).skill(skills::FILES),
     spec(skills::KB_TOOL, "查知识库", Group::Kb, Effect::Read, CHAT, Handler::Kb, |o| skill_of(o, skills::KB)).skill(skills::KB).gate("知识库的文件夹"),
     spec(act::kb::TOOL, "往知识库加", Group::Kb, Effect::Propose, MAIN, Handler::KbAdd, |_| Some(act::kb::definition())).fields(F_KB_ADD),
+    // 记忆本 (memory.rs): where the 记忆本 is written (the main conversation)
+    spec(super::memory::ADD, "记一条", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::ADD)).fields(F_MEMO_ADD),
+    spec(super::memory::EDIT, "改写", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::EDIT)).fields(F_MEMO_EDIT),
+    spec(super::memory::MERGE, "合并", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::MERGE)).fields(F_MEMO_MERGE),
+    spec(super::memory::MOVE, "挪到档案或常驻", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::MOVE)).fields(F_MEMO_MOVE),
+    spec(super::memory::DELETE, "删掉", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::DELETE)).fields(F_MEMO_DELETE),
+    spec(super::memory::FIND, "找档案", Group::Memory, Effect::Read, MAIN, Handler::Memory, |o| memo(o, super::memory::FIND)),
+    spec(super::memory::TIDY, "现在整理", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::TIDY)).fields(F_MEMO_TIDY),
     // 自己做 (own.rs): a conversation only
     spec(own::SCHEDULES, "列出定时任务", Group::Schedule, Effect::Read, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULES)),
     spec(own::SCHEDULE_ADD, "新建定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULE_ADD)).fields(F_SCHEDULE_ADD),
@@ -423,6 +445,8 @@ pub struct Situation {
     pub tables: bool,
     /// Nobody may be there to answer (备份's automatic look): no 问我.
     pub unattended: bool,
+    /// It writes the 记忆本 (the main conversation): its groups' names, for the memory tools.
+    pub memo_groups: Option<Vec<String>>,
 }
 
 /// What a reply is offered.
@@ -596,7 +620,7 @@ pub fn handbook(cat: &enginekit::Catalog) -> Vec<Listed> {
         data::Made { key: "progress/0".into(), name: String::new(), template: Template::Progress },
     ];
     let access = data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![janitor::MODULE.into()], made };
-    let situation = Situation { tables: true, ..Default::default() };
+    let situation = Situation { tables: true, memo_groups: Some(super::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() };
     let all: Vec<&'static Skill> = skills::SKILLS.iter().collect();
     let o = Offering { access: &access, situation: &situation, skills: &all, any: true };
     let mut out: Vec<Listed> = SPECS.iter().filter_map(|s| (s.define)(&o).map(|def| listed(s.name, s.label, s.group, s.effect, s.cost, s.gate, s.scenes, s.skill, s.fields, &def))).collect();

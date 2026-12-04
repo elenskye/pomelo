@@ -2380,6 +2380,11 @@ pub fn mock_calls(question: &str, system: &str, offered: &[&str]) -> Vec<ToolCal
             return vec![ToolCall { id: "mock0".into(), name: record::TOOL.into(), arguments: args.to_string() }];
         }
     }
+    // the 记忆本 (main conversation): 「记住…」, 「忘掉…」, 「整理一下记忆」
+    let memo = super::memory::mock_calls(question, system, offered);
+    if !memo.is_empty() {
+        return memo.into_iter().enumerate().map(|(i, (name, args))| ToolCall { id: format!("mock{i}"), name: name.into(), arguments: args.to_string() }).collect();
+    }
     let today = system.split("今天是 ").nth(1).map(|s| s.chars().take(10).collect::<String>()).filter(|d| common::check_date(&Some(d.clone()), "").is_ok());
     let Some(today) = today else { return vec![] };
     let has = |words: &[&str]| words.iter().any(|w| question.contains(w));

@@ -16,7 +16,6 @@ import { Composer, toolClass } from "./Composer";
 import { useConversation } from "./conversation";
 import { SkillChips } from "./Plugins";
 import { openFile } from "./Files";
-import { RememberDialog } from "./Memory";
 import { IssueNotice } from "./ModelMenu";
 import { KnowledgeButton } from "./Knowledge";
 import { useYouziNav } from "./handbook/nav";
@@ -166,7 +165,6 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
           </div>
         </>
       )}
-      {c.remember && <RememberDialog entries={c.remember.entries} projects={[]} projectId={null} onSave={c.saveRemember} onClose={() => c.setRemember(null)} />}
     </aside>
   );
 }

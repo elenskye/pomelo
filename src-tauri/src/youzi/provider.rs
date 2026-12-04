@@ -1297,6 +1297,10 @@ async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options, on: &mut 
         (1..=60).map(|i| format!("第 {i} 段模拟回复：这里有一些用于检查长内容滚动的文字。\n\n")).collect()
     } else if last.contains(super::skills::SEARCHED_FIRST) {
         "这是开发版的**模拟回答**：网上搜到的里，最相关的是这几条[1][2]。".into()
+    } else if system.starts_with(super::memory::TIDY_MARK) {
+        super::memory::mock_tidy(last)
+    } else if last.contains(super::memory::GREETING) {
+        "你好呀，我是柚子。这是开发版的**模拟招呼**：我该怎么称呼你？最近在忙什么？想让我说话正式一点，还是随意些？".into()
     } else if system.starts_with(super::tidy::MARK) {
         super::tidy::mock_reply(system, last)
     } else if system.starts_with(super::atlas::MARK) {
@@ -1324,7 +1328,7 @@ async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options, on: &mut 
         MOCK_REPLY.into()
     };
     // Pub2MD's and 整理's long replies come at once (their own progress shows the chunks)
-    let pub2md = super::assistants::pub2md::prompts::is_mine(system) || system.starts_with(super::tidy::MARK);
+    let pub2md = super::assistants::pub2md::prompts::is_mine(system) || system.starts_with(super::tidy::MARK) || system.starts_with(super::memory::TIDY_MARK);
     let mut parts: Vec<(bool, &str)> = vec![];
     if thinking {
         parts.push((true, MOCK_REASONING));

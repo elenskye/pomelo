@@ -2436,14 +2436,7 @@ type PFile = { id: number; projectId: number; currentVersion: number; indexed: b
 type PIndex = { kind: string; done?: number; total?: number; message?: string };
 type PUsed = { attachments: number[]; files: { fileId: number; version: number; artifact: number }[] };
 let pPickCount = 0;
-// ---- phase 6: memories (memory.rs) ----
-type PMemory = { id: number; content: string; projectId: number | null; sharedProjectIds: number[]; enabled: boolean; localOnly: boolean; source: string; sourceSessionId: number | null; notedOn: string; createdAt: string; updatedAt: string };
 const pToday = () => toYmd(new Date());
-const pMemoryValid = (t: string) => {
-  const v = t.trim();
-  if (!v || [...v].length > 300) throw "记忆需要 1 至 300 个字。";
-  return v;
-};
 const pModels: PModel[] = (
   [
     ["qwen14b", "Qwen3 14B", "Qwen3 14B Abliterated", "Q4_K_M", "qwen3-14b-abliterated", 16384, true],
@@ -2492,9 +2485,6 @@ const pky = {
   keys: new Set<string>(["anthropic", "openAI", "google", "meta", "aliyun", "deepSeek"]),
   sessions: [] as PSession[],
   projects: [] as { id: number; name: string; instructions: string; sortOrder: number; includeGlobalMemories?: boolean }[],
-  memories: [] as PMemory[],
-  memoryOn: true,
-  memoryOffSessions: new Set<number>(),
   runMemories: new Map<number, { memoryId: number | null; content: string; notedOn: string }[]>(),
   manual: new Set<string>(),
   ui: new Map<string, unknown>(),
@@ -2545,33 +2535,6 @@ const pArt = (id: number) => {
   return a;
 };
 const pCurrent = (f: PFile) => pky.artifacts.find((a) => a.id === f.versions.find((v) => v.version === f.currentVersion)?.artifact);
-const pMemoryPlan = (sessionId: number | null, projectId: number | null, draftOff: boolean, nextOff: boolean) => {
-  const sess = sessionId != null ? pky.sessions.find((x) => x.id === sessionId) : null;
-  const project = sess ? sess.projectId : projectId;
-  const conversationOff = sess ? pky.memoryOffSessions.has(sess.id) : draftOff;
-  const out = { off: null as string | null, count: 0, global: 0, project: 0, shared: 0, skippedLocalOnly: 0, conversationOff, candidates: [] as PMemory[] };
-  if (!pky.memoryOn) out.off = "everywhere";
-  else if (conversationOff) out.off = "conversation";
-  else if (nextOff) out.off = "nextMessage";
-  if (out.off) return out;
-  const includeGlobal = pky.projects.find((x) => x.id === project)?.includeGlobalMemories ?? true;
-  const cloud = pOnCloud();
-  for (const m of [...pky.memories].reverse()) {
-    if (!m.enabled) continue;
-    const applies = project == null ? m.projectId == null : m.projectId == null ? includeGlobal : m.projectId === project || m.sharedProjectIds.includes(project);
-    if (!applies) continue;
-    if (cloud && m.localOnly) {
-      out.skippedLocalOnly++;
-      continue;
-    }
-    if (m.projectId == null) out.global++;
-    else if (m.projectId === project) out.project++;
-    else out.shared++;
-    out.candidates.push(m);
-  }
-  out.count = out.candidates.length;
-  return out;
-};
 const pBuild = (f: PFile) => {
   const total = 8;
   let done = 0;
@@ -4320,12 +4283,99 @@ const pLocalDay = (iso: string) => {
   const d = new Date(iso);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
+// ---- 2.0 P5: the 记忆本 (memory.rs) ----
+/** `?mock&youzi=first`: the main conversation and the 记忆本 start empty (第一次见面). */
+const P_FIRST = new URLSearchParams(location.search).get("youzi") === "first";
+/** memory.rs GREETING (the greeting's request, not saved as a question). */
+const P_GREETING = "（这是我们第一次见面：主对话还是空的。你先开口，照你的人格打个招呼，自然地问我两三件事：怎么称呼我、最近在忙什么、希望你怎么跟我说话。简短，别写成问卷，也别调用工具。）";
+type PMemo = { id: number; groupId: number; content: string; layer: "pinned" | "archive"; createdAt: string; updatedAt: string; lastUsed: string | null };
+type PMemoHist = { id: number; memoId: number; action: string; before: string | null; after: string | null; by: "youzi" | "me" | "tidy"; messageId: number | null; tidyId: number | null; createdAt: string };
+const P_MEMO_MAX = 80;
+const P_RELATIVE = ["今天", "明天", "昨天", "最近", "下周", "上周", "这周", "本周", "下个月", "上个月", "这个月", "明年", "去年", "今年", "刚才", "刚刚"];
+const pMemo = {
+  groups: ["关于我", "正在进行", "偏好和口味", "相处方式", "人和关系", "定下的事"].map((name, i) => ({ id: 9001 + i, name, position: i + 1 })),
+  memos: [] as PMemo[],
+  history: [] as PMemoHist[],
+  tidyAsked: false,
+  next: 9100,
+};
+const pMemoGroup = (id: number) => pMemo.groups.find((g) => g.id === id) ?? (() => { throw "这个组已经不在了"; })();
+const pMemoGet = (id: number) => pMemo.memos.find((m) => m.id === id) ?? (() => { throw `没有编号 ${id} 的记忆`; })();
+const pMemoNorm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+/** memory.rs `check`: 1–80, never a secret, 柚子's without relative time, not the same text as another. */
+const pMemoCheck = (text: string, strict: boolean, but: number[] = []) => {
+  const t = text.trim();
+  if (!t) throw "记忆不能是空的。";
+  if ([...t].length > P_MEMO_MAX) throw `太长了（${[...t].length} 字）：一条只说一件事，${P_MEMO_MAX} 字以内。`;
+  if (/\d[\d -]{14,}/.test(t) || (/(密码|验证码|口令|身份证|卡号)/.test(t) && /[A-Za-z0-9]{4,}/.test(t))) throw "像是密码、证件号、卡号或验证码：这些永远不记。";
+  const w = strict ? P_RELATIVE.find((x) => t.includes(x)) : undefined;
+  if (w) throw `写了「${w}」：换成具体的日期，记忆不写会过时的说法。`;
+  const same = pMemo.memos.find((m) => !but.includes(m.id) && pMemoNorm(m.content) === pMemoNorm(t));
+  if (same) throw `和编号 ${same.id} 那条一样：「${same.content}」。`;
+  return t;
+};
+const pMemoLog = (memoId: number, action: string, before: string | null, after: string | null, by: PMemoHist["by"], messageId: number | null = null) =>
+  pMemo.history.push({ id: pMemo.next++, memoId, action, before, after, by, messageId, tidyId: null, createdAt: now() });
+const pMemoAdd = (groupId: number, text: string, by: PMemoHist["by"], messageId: number | null = null, layer: PMemo["layer"] = "pinned") => {
+  pMemoGroup(groupId);
+  const content = pMemoCheck(text, by !== "me");
+  const m: PMemo = { id: pMemo.next++, groupId, content, layer, createdAt: now(), updatedAt: now(), lastUsed: null };
+  pMemo.memos.push(m);
+  pMemoLog(m.id, "add", null, content, by, messageId);
+  return m;
+};
+const pMemoOut = (m: PMemo) => ({ ...m, group: pMemoGroup(m.groupId).name });
+const pMemoList = () => pMemo.groups.flatMap((g) => pMemo.memos.filter((m) => m.groupId === g.id).sort((a, b) => Number(a.layer === "archive") - Number(b.layer === "archive") || a.id - b.id)).map(pMemoOut);
+/** The archive memos a sentence brings back (memory.rs `find_archive`, mocked: two characters in a row in common). */
+const pMemoFind = (prompt: string) => {
+  const pairs = [...prompt].slice(0, -1).map((c, i) => c + [...prompt][i + 1]).filter((x) => !/[\s，。？！、]/.test(x));
+  return pMemo.memos.filter((m) => m.layer === "archive" && pairs.some((p) => m.content.includes(p))).slice(0, 6).map((m) => ({ memoryId: m.id, content: m.content, notedOn: m.updatedAt.slice(0, 10) }));
+};
+/** 整理 (memory.rs `mock_tidy`): the first two pinned memos of a group merged; a line in the main conversation. */
+const pMemoTidy = () => {
+  const changes: string[] = [];
+  for (const g of pMemo.groups) {
+    const two = pMemo.memos.filter((m) => m.groupId === g.id && m.layer === "pinned").slice(0, 2);
+    if (two.length < 2) continue;
+    const content = `${two[0].content}；${two[1].content}`.slice(0, P_MEMO_MAX);
+    pMemoLog(two[0].id, "merge", two.map((m) => `「${m.content}」`).join(" + "), content, "tidy");
+    pMemoLog(two[1].id, "merge", two[1].content, `并进编号 ${two[0].id}：${content}`, "tidy");
+    Object.assign(two[0], { content, updatedAt: now() });
+    pMemo.memos = pMemo.memos.filter((m) => m.id !== two[1].id);
+    changes.push(`合并成：${content}`);
+    break;
+  }
+  pMemo.tidyAsked = false;
+  const main = pMain();
+  const leaf = pPath(main).at(-1) ?? null;
+  const line = pAdd(main, "assistant", changes.length ? `整理了一遍记忆本，改了 ${changes.length} 处：\n\n${changes.map((c) => `- ${c}`).join("\n")}` : "整理了一遍记忆本，没有要改的。", leaf?.id ?? null, null);
+  line.state = "complete";
+  pTalk.tags.set(line.id, "记忆本 · 整理");
+  pTalk.unseen.add(line.id);
+  pShow(main, line);
+};
+/** 柚子's memory tools in the main conversation (memory.rs `mock_calls`): 「记住…」 / 「/记住 …」 / 「叫我…」, 「忘掉…」, 「整理一下记忆」. */
+const pMemoCall = (prompt: string): { tool: "add"; group: string; content: string } | { tool: "delete"; id: number } | { tool: "tidy" } | null => {
+  const q = prompt.trim();
+  if (q.includes("整理一下记忆")) return { tool: "tidy" };
+  if (q.startsWith("忘掉")) {
+    const what = q.slice(2).replace(/[。！!]+$/, "").trim();
+    const m = what && pMemo.memos.find((x) => x.content.includes(what));
+    return m ? { tool: "delete", id: m.id } : null;
+  }
+  const rest = q.startsWith("/记住") ? q.slice(3) : q.startsWith("记住") ? q.slice(2) : q.startsWith("叫我") ? q : null;
+  if (rest == null) return null;
+  const content = rest.replace(/^[\s：:]+/, "").replace(/[。！!]+$/, "").trim();
+  if (!content) return null;
+  return { tool: "add", group: content.startsWith("叫我") ? "关于我" : /喜欢|不吃|爱吃/.test(content) ? "偏好和口味" : "关于我", content };
+};
+
 const pMain = () => {
   let m = pky.sessions.find((x) => x.kind === "main");
   if (!m) {
     pky.sessions.push((m = Object.assign(pNewSession("", null, "main"), { titleSource: "user" as const })));
     let parent: number | null = null;
-    for (const [ago, topic, q, a] of P_EARLIER) {
+    for (const [ago, topic, q, a] of P_FIRST ? [] : P_EARLIER) {
       const at = new Date(Date.now() - ago * 86400000);
       at.setHours(20, 5, 0, 0);
       const u = pAdd(m, "user", q, parent, null);
@@ -4445,11 +4495,15 @@ const pSeed = () => {
   tpl("总结长文", "阅读", "用要点总结下面的资料，再列出三个值得追问的问题。\n\n{{资料}}", true);
   tpl("对比两个方案", "思考", "比较 {{方案 A}} 和 {{方案 B}}，用表格列出优缺点，最后给出建议。", true);
   tpl("改写成正式邮件", "写作", "把下面的内容改写成一封正式的邮件，收件人是 {{收件人}}。\n\n{{内容}}", false);
-  pky.memories.push(
-    { id: nextId++, content: "我住在新加坡，平时说中文和英文。", projectId: null, sharedProjectIds: [], enabled: true, localOnly: false, source: "manual", sourceSessionId: null, notedOn: "2026-09-20", createdAt: "2026-09-20T02:00:00.000Z", updatedAt: "2026-09-20T02:00:00.000Z" },
-    { id: nextId++, content: "论文引用用 APA 格式。", projectId: null, sharedProjectIds: [], enabled: true, localOnly: false, source: "command", sourceSessionId: null, notedOn: "2026-10-02", createdAt: "2026-10-02T02:00:00.000Z", updatedAt: "2026-10-02T02:00:00.000Z" },
-    { id: nextId++, content: "月薪的具体数字只给本地模型看。", projectId: null, sharedProjectIds: [], enabled: true, localOnly: true, source: "manual", sourceSessionId: null, notedOn: "2026-10-05", createdAt: "2026-10-05T02:00:00.000Z", updatedAt: "2026-10-08T02:00:00.000Z" },
-  );
+  if (!P_FIRST) {
+    const g = (name: string) => pMemo.groups.find((x) => x.name === name)!.id;
+    for (const [group, content, layer] of [
+      ["关于我", "叫我小柚", "pinned"], ["关于我", "住在新加坡，平时说中文和英文", "pinned"], ["正在进行", "在写毕业论文，2026-12-20 交初稿", "pinned"], ["正在进行", "准备 2026-06 的雅思", "archive"],
+      ["偏好和口味", "不吃香菜", "pinned"], ["偏好和口味", "喜欢手冲咖啡，浅烘", "pinned"], ["相处方式", "说话随意些，别客套", "pinned"], ["人和关系", "林小满是大学室友，在杭州做设计", "pinned"],
+      ["定下的事", "论文引用用 APA 格式", "pinned"],
+    ] as const) pMemoAdd(g(group), content, "youzi", null, layer);
+    pMemo.history.forEach((h, i) => (h.createdAt = new Date(Date.now() - (30 - i) * 86400000).toISOString()));
+  }
   youziHandlers.youzi_import_file({ path: "/mock/开题报告.pdf" });
 };
 
@@ -4542,7 +4596,9 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
     // 「回想测试」: the services are down
     const r = prompt.includes("回想测试") ? { list: [], note: "向量服务没开" } : { list: pRecall(s, prompt), note: null };
     pTalk.recalls.set(msg.id, r);
-    if (r.list.length || r.note) window.setTimeout(() => emit({ kind: "recalled", ...r }), 0);
+    const memories = prompt === P_GREETING ? [] : pMemoFind(prompt);
+    pky.runMemories.set(msg.id, memories);
+    if (r.list.length || r.note || memories.length) window.setTimeout(() => emit({ kind: "recalled", ...r, memories }), 0);
   }
   const size = material.reduce((n, m) => n + pEstimate(m.content), 0);
   // retrieved passages are [1]… (cite.rs); read in segments they become notes instead
@@ -4622,6 +4678,40 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
         emit({ kind: "query", ...q });
         run.timer = pStream(msg, thinking, prompt, emit, done, ready ? "这是开发版的**模拟回答**：表填好了，看一遍没问题就保存。" : "这是开发版的**模拟回答**：记下了。还问了别的吗？说「就这些」我就把表标成填好。");
       }, 450);
+    } else if (prompt === P_GREETING) {
+      run.timer = pStream(msg, thinking, prompt, emit, done, "你好呀，我是柚子。这是开发版的**模拟招呼**：我该怎么称呼你？最近在忙什么？想让我说话正式一点，还是随意些？");
+    } else if (s.kind === "main" && !a.readOnly && pMemoCall(prompt)) {
+      // 记忆本 (memory.rs): written at once, a 「记下了」 line under the reply (click: change or delete); ⌘Z undoes
+      const c = pMemoCall(prompt)!;
+      const say = (text: string) => void (run.timer = pStream(msg, thinking, prompt, emit, done, `这是开发版的**模拟回答**：${text}`));
+      const did = (label: string, m: PMemo | null) => {
+        const q: PQuery = m ? { module: "youzi", label, state: "done", result: "", records: [{ module: "youzi", kind: "memo", id: m.id, title: m.content }] } : { module: null, label, state: "ok", result: "", records: [] };
+        pky.queries.set(msg.id, [q]);
+        emit({ kind: "query", ...q });
+      };
+      run.timer = window.setTimeout(() => {
+        try {
+          if (c.tool === "tidy") {
+            pMemo.tidyAsked = true;
+            window.setTimeout(pMemoTidy, 1500);
+            did("开始整理记忆本", null);
+            return say("在后台整理记忆本，做完主对话里会冒一行。");
+          }
+          if (c.tool === "delete") {
+            const m = pMemoGet(c.id);
+            pMemo.memos = pMemo.memos.filter((x) => x.id !== m.id);
+            pMemoLog(m.id, "delete", m.content, null, "youzi", msg.id);
+            did(`忘掉了：${m.content}`, m);
+            return say("好，忘掉了。");
+          }
+          const g = pMemo.groups.find((x) => x.name === c.group)!;
+          const m = pMemoAdd(g.id, c.content, "youzi", msg.id);
+          did(`记下了：${m.content}`, m);
+          return say("记下了。");
+        } catch (e) {
+          return say(`没记：${e}`);
+        }
+      }, 300);
     } else if (!a.readOnly && ownCall(prompt, mockToday().slice(0, 4))) {
       // 自己做 / 往知识库加 (own.rs, act/kb.rs `mock_call`): a 定时任务 made, a page opened, a card item; what's missing is asked
       // first (a cloud model: a fill-in card; a local one: in the reply)
@@ -5928,62 +6018,86 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
   },
   youzi_kb_scan: () => null,
   youzi_kb_open: () => null,
-  youzi_memories: () => [...pky.memories].reverse(),
-  youzi_memory_save: (a) => {
-    const m = a.memory as { content: string; projectId: number | null; sharedProjectIds: number[]; enabled: boolean; localOnly: boolean };
-    const content = pMemoryValid(m.content);
-    const shared = m.projectId == null ? [] : [...new Set(m.sharedProjectIds.filter((x) => x !== m.projectId))];
-    if (a.id == null) {
-      const id = nextId++;
-      pky.memories.push({ id, content, projectId: m.projectId, sharedProjectIds: shared, enabled: m.enabled, localOnly: m.localOnly, source: "manual", sourceSessionId: null, notedOn: pToday(), createdAt: now(), updatedAt: now() });
-      return id;
+  // ---- 2.0 P5: the 记忆本 (memory.rs) ----
+  youzi_memo_book: () => ({ groups: pMemo.groups.map((g) => ({ ...g })), memos: pMemoList(), pinnedMax: 80, tidyAsked: pMemo.tidyAsked }),
+  youzi_memo_save: (a) => {
+    const content = String(a.content);
+    if (a.id == null) return pMemoAdd(a.groupId as number, content, "me").id;
+    const m = pMemoGet(a.id as number);
+    const t = pMemoCheck(content, false, [m.id]);
+    if (t !== m.content) {
+      pMemoLog(m.id, "edit", m.content, t, "me");
+      Object.assign(m, { content: t, updatedAt: now() });
     }
-    const x = pky.memories.find((y) => y.id === a.id)!;
-    if (x.content !== content) x.notedOn = pToday();
-    Object.assign(x, { content, projectId: m.projectId, sharedProjectIds: shared, enabled: m.enabled, localOnly: m.localOnly, updatedAt: now() });
-    return x.id;
+    if (a.groupId !== m.groupId) {
+      const before = pMemoGroup(m.groupId).name;
+      m.groupId = pMemoGroup(a.groupId as number).id;
+      pMemoLog(m.id, "group", before, pMemoGroup(m.groupId).name, "me");
+    }
+    return m.id;
   },
-  youzi_remember: (a) => {
-    const contents = (a.entries as string[]).map(pMemoryValid);
-    for (const content of contents)
-      pky.memories.push({ id: nextId++, content, projectId: (a.projectId as number | null) ?? null, sharedProjectIds: [], enabled: true, localOnly: !!a.localOnly, source: "command", sourceSessionId: (a.sessionId as number | null) ?? null, notedOn: pToday(), createdAt: now(), updatedAt: now() });
+  youzi_memo_layer: (a) => {
+    const m = pMemoGet(a.id as number);
+    if (m.layer !== a.layer) {
+      m.layer = a.layer as PMemo["layer"];
+      pMemoLog(m.id, m.layer === "archive" ? "archive" : "pin", null, m.content, "me");
+    }
     return null;
   },
-  youzi_memory_flag: (a) => {
-    const x = pky.memories.find((y) => y.id === a.id)!;
-    if (a.flag === "enabled") x.enabled = !!a.on;
-    else x.localOnly = !!a.on;
-    x.updatedAt = now();
+  youzi_memo_delete: (a) => {
+    const m = pMemoGet(a.id as number);
+    pMemo.memos = pMemo.memos.filter((x) => x.id !== m.id);
+    pMemoLog(m.id, "delete", m.content, null, "me");
     return null;
   },
-  youzi_memory_delete: (a) => ((pky.memories = pky.memories.filter((y) => y.id !== a.id)), null),
-  youzi_memory_enabled: () => pky.memoryOn,
-  youzi_memory_enabled_set: (a) => ((pky.memoryOn = !!a.on), null),
+  youzi_memo_history: (a) => pMemo.history.filter((h) => h.memoId === a.id).reverse(),
+  youzi_memo_group_add: (a) => {
+    const name = String(a.name).trim();
+    if (!name || [...name].length > 12) throw "组名要 1 至 12 个字。";
+    if (pMemo.groups.some((g) => g.name === name)) throw `已经有「${name}」这个组了`;
+    const g = { id: pMemo.next++, name, position: pMemo.groups.length + 1 };
+    pMemo.groups.push(g);
+    return g.id;
+  },
+  youzi_memo_group_rename: (a) => {
+    const name = String(a.name).trim();
+    if (!name || [...name].length > 12) throw "组名要 1 至 12 个字。";
+    if (pMemo.groups.some((g) => g.name === name && g.id !== a.id)) throw `已经有「${name}」这个组了`;
+    pMemoGroup(a.id as number).name = name;
+    return null;
+  },
+  youzi_memo_group_delete: (a) => {
+    if (pMemo.memos.some((m) => m.groupId === a.id)) throw "组里还有记忆";
+    if (pMemo.groups.length <= 1) throw "至少留一个组";
+    pMemo.groups = pMemo.groups.filter((g) => g.id !== a.id);
+    return null;
+  },
+  youzi_memo_group_order: (a) => {
+    const ids = a.ids as number[];
+    pMemo.groups.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id));
+    pMemo.groups.forEach((g, i) => (g.position = i + 1));
+    return null;
+  },
+  youzi_memo_tidy: () => {
+    pMemo.tidyAsked = true;
+    window.setTimeout(pMemoTidy, 1500);
+    return null;
+  },
+  youzi_memo_export: () => null,
+  /** 第一次见面 (talk.rs `youzi_greet`): an empty main conversation and 记忆本 — 柚子 speaks first, no question before it. */
+  youzi_greet: (a) => {
+    const s = pMain();
+    if (s.nodes.length || pMemo.memos.length || (pTalk.queue.get(s.id) ?? []).length || [...pky.runs.values()].some((r) => r.session === s.id)) return null;
+    const t = pTarget(s.id);
+    const msg = pAdd(s, "assistant", "", null, t.modelName);
+    pShow(s, msg);
+    return pRun(s, msg, msg, pThinks(t.ability, t.on), P_GREETING, { ...a, model: t.model, profileName: t.modelName });
+  },
   youzi_data_cloud: () => pDataCloud(),
   youzi_data_cloud_set: (a) => {
     if (a.module === "finance" || !pDataCloud().some((m) => m.module === a.module)) throw `没有这个模块：${a.module}`;
     pky.dataCloud.set(a.module as string, !!a.allowed);
     return null;
-  },
-  youzi_conversation_memory: (a) => (a.off ? pky.memoryOffSessions.add(a.sessionId as number) : pky.memoryOffSessions.delete(a.sessionId as number), null),
-  youzi_memory_plan: (a) => {
-    const { candidates: _c, ...plan } = pMemoryPlan((a.sessionId as number | null) ?? null, (a.projectId as number | null) ?? null, !!a.draftOff, !!a.nextOff);
-    return plan;
-  },
-  youzi_choose_memories: async (a) => {
-    const plan = pMemoryPlan((a.sessionId as number | null) ?? null, (a.projectId as number | null) ?? null, !!a.draftOff, !!a.nextOff);
-    if (plan.off || !plan.count) return [];
-    await new Promise((r) => setTimeout(r, 500));
-    const q = String(a.question);
-    if (q.includes("向量失败测试")) throw "模拟：8081 向量服务没有就绪。";
-    // shared characters stand in for similarity
-    const score = (t: string) => [...new Set([...t])].filter((ch) => /\p{L}/u.test(ch) && q.includes(ch)).length;
-    return plan.candidates
-      .map((m) => ({ m, s: score(m.content) }))
-      .filter((x) => x.s >= 2)
-      .sort((x, y) => y.s - x.s)
-      .slice(0, 6)
-      .map(({ m }) => ({ memoryId: m.id, content: m.content, notedOn: m.notedOn }));
   },
   youzi_stop: (a) => {
     pky.runs.get(a.runId as number)?.done("cancelled", null);
@@ -7171,7 +7285,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
       { key: "films", label: "好奇看看", incoming: handlers["films__count"]({}) },
       { key: "drawing", label: "随意画画", incoming: courses.length },
       { key: "packing", label: "出门走走", incoming: tpls.length + tripRows.length },
-      { key: "youzi", label: "柚子", incoming: pky.projects.length + pky.presets.length + pky.templates.length + pky.memories.length },
+      { key: "youzi", label: "柚子", incoming: pky.projects.length + pky.presets.length + pky.templates.length + pMemo.memos.length },
     ],
   }),
   backups_list: () => [...backups].sort((x, y) => y.createdAt.localeCompare(x.createdAt)),

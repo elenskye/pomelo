@@ -50,6 +50,7 @@ fn cases() -> Vec<Case> {
         Case { situation: Situation { ctx: skills::Ctx { scheduled: true, ..ctx(false, false, false, false) }, ..Default::default() }, ..plain("scheduled", true, Scene::Scheduled) },
         Case { situation: Situation { ctx: ctx(true, false, true, true), tables: true, ..Default::default() }, ..plain("chat_files", false, Scene::Chat) },
         Case { situation: Situation { ctx: ctx(false, true, true, true), asked: vec![skills::WEB.into(), skills::BOOKS.into()], ..Default::default() }, ..plain("chat_kb_asked", true, Scene::Chat) },
+        Case { situation: Situation { memo_groups: Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() }, ..plain("chat_main", true, Scene::Chat) },
         plain("record", true, Scene::Record),
         plain("janitor_cloud", true, Scene::Janitor),
         Case { situation: Situation { unattended: true, ..Default::default() }, ..plain("janitor_unattended", true, Scene::Janitor) },
@@ -168,9 +169,9 @@ fn every_tool_that_does_something_lists_what_it_needs() {
     let cat = skills::enginekit::catalog();
     let listed = handbook(&cat);
     for s in SPECS.iter().filter(|s| s.effect != Effect::Read) {
-        assert!(!s.fields.is_empty(), "{} has no field list", s.name);
-        // each field is a parameter of its definition (`a|b`: each of them)
+        // each field is a parameter of its definition (`a|b`: each of them); one with no parameters needs none
         let t = listed.iter().find(|t| t.name == s.name).unwrap();
+        assert!(!s.fields.is_empty() || t.params.is_empty(), "{} has no field list", s.name);
         for f in s.fields {
             for k in f.name.split('|') {
                 assert!(t.params.iter().any(|p| p.name == k), "{}: no parameter {k}", s.name);

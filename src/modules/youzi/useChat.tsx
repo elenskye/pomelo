@@ -3,7 +3,7 @@
 //   shows at once). Each conversation has its own (several write side by side; a reply waiting for the
 //   local model shows 排队中); at most ~25 repaints a second; when the stream is lost (reload) the
 //   reading progress and the queue come from the status and the saved checkpoints are polled.
-// - usePrepare: memories and 知识库 passages chosen before a question is saved (through 8081 when there are any); if
+// - usePrepare: 知识库 passages chosen before a question is saved (through 8081 when there are any); if
 //   8081 can't be used a card asks: send without, retry or cancel (PrepNotices).
 // 2.0 P3: every conversation exists before its first question (the main one, a 子对话, a temp one), so a reply always
 // knows its session; lines queued in the main conversation go as one question (several bubbles), and 插话 starts its
@@ -50,7 +50,7 @@ type Live = {
   /** DevJanitor: its cards so far. */
   janitor: JanitorCard[] | null;
   /** The main conversation: what the question recalled. */
-  recalled: { list: Recalled[]; note: string | null } | null;
+  recalled: { list: Recalled[]; note: string | null; memories: UsedMemory[] } | null;
 };
 
 /** What the status says is being written in `session` (a reply or a summary). */
@@ -137,7 +137,7 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
     } else if (e.kind === "janitor") {
       l.janitor = e.cards;
     } else if (e.kind === "recalled") {
-      l.recalled = { list: e.list, note: e.note };
+      l.recalled = { list: e.list, note: e.note, memories: e.memories };
     } else {
       l.done = true;
       l.queued = false;
@@ -206,6 +206,7 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
         janitor: live.janitor ?? m.janitor,
         recalls: live.recalled?.list ?? m.recalls,
         recallNote: live.recalled ? live.recalled.note : m.recallNote,
+        memories: live.recalled?.memories ?? m.memories,
       });
       if (live.messageId != null && saved.some((m) => m.id === live.messageId)) shown = saved.map((m) => (m.id === live.messageId ? overlay(m) : m));
       else if (live.kind === "send") {
@@ -233,46 +234,41 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
 
 type PrepFail = { title: string; withoutLabel: string; message: string; without: () => void; retry: () => void };
 /** `retrieval`: what it searched (项目资料 / 知识库 / both), if anything. */
-type Prepared = { passages: Passage[]; memories: UsedMemory[] } | { error: string; memory: boolean; retrieval: string | null };
+// 2.0 P5: the 记忆本 is Rust's (pinned in the system message, the archive found per sentence): `memories` stays empty.
+type Prepared = { passages: Passage[]; memories: UsedMemory[] } | { error: string; retrieval: string | null };
 
-/** `memory`: the conversation may use memories (not a 子对话); `knowledge`: its 知识库 libraries, `knowledgeOn`: its switch. */
-export function usePrepare(opts: { current: number | null; memory: boolean; knowledge: KbDraft | null; knowledgeOn: boolean }) {
+/** `knowledge`: the conversation's 知识库 libraries, `knowledgeOn`: its switch. */
+export function usePrepare(opts: { current: number | null; knowledge: KbDraft | null; knowledgeOn: boolean }) {
   const [preparing, setPreparing] = useState<string | null>(null);
   const [prepFail, setPrepFail] = useState<PrepFail | null>(null);
   const skipNext = useRef(false);
   const { current, knowledge, knowledgeOn } = opts;
 
-  /** Memories and passages for a question (through 8081 when there are any); an error = 8081 couldn't be used. */
-  const prepareFor = async (question: string, exclude: number[], nextOff: boolean): Promise<Prepared> => {
+  /** Passages for a question (through 8081 when there are any); an error = 8081 couldn't be used. */
+  const prepareFor = async (question: string, exclude: number[]): Promise<Prepared> => {
     if (skipNext.current) {
       skipNext.current = false;
       return { passages: [], memories: [] };
     }
-    let memory = false;
     let retrieval: string | null = null;
     try {
-      const [mp, rp] = await Promise.all([
-        opts.memory ? youziApi.memoryPlan(current, null, false, nextOff) : Promise.resolve(null),
-        knowledgeOn ? youziApi.retrievalPlan(current, null, exclude, knowledge) : Promise.resolve(null),
-      ]);
-      memory = !!mp && mp.off == null && mp.count > 0;
+      const rp = knowledgeOn ? await youziApi.retrievalPlan(current, null, exclude, knowledge) : null;
       const kb = rp?.knowledge ?? null;
       retrieval = kb && kb.ready + kb.pending > 0 ? "知识库" : null;
-      if (!memory && !retrieval) return { passages: [], memories: [] };
-      setPreparing(memory && retrieval ? `正在挑记忆、检索${retrieval}…` : retrieval ? `正在检索${retrieval}…` : "正在挑记忆…");
-      const memories = memory ? await youziApi.chooseMemories(current, null, false, nextOff, question) : [];
-      const passages = retrieval ? await youziApi.retrieve(current, null, question, exclude, knowledge) : [];
-      return { passages, memories };
+      if (!retrieval) return { passages: [], memories: [] };
+      setPreparing(`正在检索${retrieval}…`);
+      const passages = await youziApi.retrieve(current, null, question, exclude, knowledge);
+      return { passages, memories: [] };
     } catch (e) {
-      return { error: errorText(e), memory, retrieval };
+      return { error: errorText(e), retrieval };
     } finally {
       setPreparing(null);
     }
   };
   /** Shows the card for a failed preparation; `again` repeats the send (once without, or as is). */
-  const failCard = (f: { error: string; memory: boolean; retrieval: string | null }, again: () => void) =>
+  const failCard = (f: { error: string; retrieval: string | null }, again: () => void) =>
     setPrepFail({
-      title: f.memory && f.retrieval ? `无法挑记忆、检索${f.retrieval}` : f.retrieval ? `无法检索${f.retrieval}` : "无法挑记忆",
+      title: `无法检索${f.retrieval ?? ""}`,
       withoutLabel: "直接发送",
       message: f.error,
       without: () => {

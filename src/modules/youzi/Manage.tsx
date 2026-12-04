@@ -1,4 +1,4 @@
-// 管理 (手册's 管理 chapter since 2.0 P1): 模板 · 记忆 (Memory.tsx). Template edits save when a field loses focus (or on
+// 管理 (手册's 管理 chapter since 2.0 P1): 模板 (2.0 P5: 记忆 became the 手册's 记忆本, Memo.tsx). Template edits save when a field loses focus (or on
 // switching / closing). Every save is one undoable step in Rust. 2.0 P3: 用途预设 became 子对话 templates, 全局指令
 // the end of the persona (手册 → 人格).
 import { useEffect, useRef, useState } from "react";
@@ -6,35 +6,20 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
-import { Button, Segmented, Switch, TextInput } from "@/shared/ui";
+import { Button, Switch, TextInput } from "@/shared/ui";
 import { TEMPLATES_KEY, youziApi, useTemplates, type Template } from "./api";
-import { MemoriesTab } from "./Memory";
 import { templateGroups } from "./slots";
 import { MdField } from "@/shared/editor/MdField";
-import { useYouziNav } from "./handbook/nav";
 
-export type ManageTab = "templates" | "memories";
+export type ManageTab = "templates";
 
-/** 手册 → 管理 (the old 管理 dialog, as it was until P5 / P6 take its columns): 模板 · 记忆. */
-export function ManageChapter(props: { tab: ManageTab; onTab: (t: ManageTab) => void }) {
+/** 手册 → 管理 (the old 管理 dialog, until P6 takes its last column): 模板. */
+export function ManageChapter(_props: { tab: ManageTab; onTab: (t: ManageTab) => void }) {
   const [confirm, confirmDialog] = useConfirm();
-  const go = useYouziNav();
-  const tab = props.tab === "memories" ? "memories" : "templates";
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <div className="shrink-0">
-        <Segmented<ManageTab>
-          value={tab}
-          onChange={props.onTab}
-          options={[
-            { value: "templates", label: "模板" },
-            { value: "memories", label: "记忆" },
-          ]}
-        />
-      </div>
       <div className="flex min-h-0 flex-1 rounded-card border bg-card">
-        {tab === "templates" && <Templates confirm={confirm} />}
-        {tab === "memories" && <MemoriesTab projects={[]} sessionIds={[]} confirm={confirm} onOpenSession={go.session} />}
+        <Templates confirm={confirm} />
       </div>
       {confirmDialog}
     </div>

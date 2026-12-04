@@ -227,23 +227,14 @@ export type ProjectFile = {
   versions: { version: number; file: FileInfo; addedAt: string }[];
   index: IndexState;
 };
-export type Memory = {
-  id: number;
-  content: string;
-  projectId: number | null;
-  sharedProjectIds: number[];
-  enabled: boolean;
-  localOnly: boolean;
-  source: "manual" | "command" | "import";
-  sourceSessionId: number | null;
-  notedOn: string;
-  createdAt: string;
-  updatedAt: string;
-};
-export type MemoryInput = { content: string; projectId: number | null; sharedProjectIds: number[]; enabled: boolean; localOnly: boolean };
 export type UsedMemory = { memoryId: number | null; content: string; notedOn: string };
-export type MemoryPlan = { off: "everywhere" | "conversation" | "nextMessage" | null; count: number; global: number; project: number; shared: number; skippedLocalOnly: number; conversationOff: boolean };
-export const MEMORY_MAX = 300;
+/** 记忆本 (2.0 P5, Rust memory.rs): groups are mine; a memo is one thing, pinned (常驻) or archive (档案). */
+export type MemoGroup = { id: number; name: string; position: number };
+export type MemoLayer = "pinned" | "archive";
+export type Memo = { id: number; groupId: number; group: string; content: string; layer: MemoLayer; createdAt: string; updatedAt: string; lastUsed: string | null };
+export type MemoHistory = { id: number; memoId: number; action: "add" | "edit" | "merge" | "archive" | "pin" | "group" | "delete"; before: string | null; after: string | null; by: "youzi" | "me" | "tidy"; messageId: number | null; tidyId: number | null; createdAt: string };
+export type MemoBook = { groups: MemoGroup[]; memos: Memo[]; pinnedMax: number; tidyAsked: boolean };
+export const MEMO_MAX = 80;
 /** `kb`: from a 知识库 (its source, file and library). */
 export type Passage = { fileId: number; artifactId: number; segmentOrdinal: number; label: string; content: string; kb?: { source: number; path: string; library: string } | null };
 /** `knowledge`: the conversation's 知识库 when its switch is on — files ready / still to update, sources not sent to a cloud model. */
@@ -364,7 +355,7 @@ export type StreamEvent =
   | { kind: "janitor"; cards: JanitorCard[] }
   | { kind: "queued"; on: boolean }
   /** The main conversation: what the question recalled from long ago, or why nothing was. */
-  | { kind: "recalled"; list: Recalled[]; note: string | null }
+  | { kind: "recalled"; list: Recalled[]; note: string | null; memories: UsedMemory[] }
   | { kind: "done"; state: string; error: string | null; reasoningMs: number | null };
 
 /** What a question brings besides its text. */
@@ -472,6 +463,8 @@ export const youziApi = {
   /** Sends what is queued as one question (null: nothing queued, or already sent). */
   sendQueued: (sessionId: number, onEvent: (e: StreamEvent) => void) => invoke<Sent | null>("youzi_send_queued", { sessionId, onEvent: channel(onEvent) }),
   /** 插话: the reply being written stops (kept, marked) and the queue with this line goes at once. */
+  /** 第一次见面: the main conversation (and the 记忆本) is empty — 柚子 speaks first (null: there is something). */
+  greet: (onEvent: (e: StreamEvent) => void) => invoke<Sent | null>("youzi_greet", { onEvent: channel(onEvent) }),
   interrupt: (sessionId: number, text: string, attachments: number[], onEvent: (e: StreamEvent) => void) => invoke<Sent | null>("youzi_interrupt", { sessionId, text, attachments, onEvent: channel(onEvent) }),
   /** The temp session of the 小窗 ("side") or the 速记小窗 ("capture"); made when missing. */
   temp: (slot: "side" | "capture") => invoke<number>("youzi_temp", { slot }),
@@ -618,26 +611,24 @@ export const youziApi = {
   conversationKnowledge: (sessionId: number, on: boolean) => invoke<void>("youzi_conversation_knowledge", { sessionId, on }),
   /** [] = follow the project (or all); choosing also turns the switch on. */
   conversationLibraries: (sessionId: number, libraryIds: number[]) => invoke<void>("youzi_conversation_libraries", { sessionId, libraryIds }),
-  memories: () => invoke<Memory[]>("youzi_memories"),
-  /** id null = new; returns its id. */
-  memorySave: (id: number | null, memory: MemoryInput) => invoke<number>("youzi_memory_save", { id, memory }),
-  /** Confirmed /记住 entries. */
-  remember: (entries: string[], projectId: number | null, localOnly: boolean, sessionId: number | null) => invoke<void>("youzi_remember", { entries, projectId, localOnly, sessionId }),
-  memoryFlag: (id: number, flag: "enabled" | "localOnly", on: boolean) => invoke<void>("youzi_memory_flag", { id, flag, on }),
-  memoryDelete: (id: number) => invoke<void>("youzi_memory_delete", { id }),
-  memoryEnabled: () => invoke<boolean>("youzi_memory_enabled"),
   dataCloud: () => invoke<CloudData[]>("youzi_data_cloud"),
   dataCloudSet: (module: string, allowed: boolean) => invoke<void>("youzi_data_cloud_set", { module, allowed }),
-  memoryEnabledSet: (on: boolean) => invoke<void>("youzi_memory_enabled_set", { on }),
-  conversationMemory: (sessionId: number, off: boolean) => invoke<void>("youzi_conversation_memory", { sessionId, off }),
+  memoBook: () => invoke<MemoBook>("youzi_memo_book"),
+  /** id null: a new pinned memo in the group; returns its id. */
+  memoSave: (id: number | null, groupId: number, content: string) => invoke<number>("youzi_memo_save", { id, groupId, content }),
+  memoLayer: (id: number, layer: MemoLayer) => invoke<void>("youzi_memo_layer", { id, layer }),
+  memoDelete: (id: number) => invoke<void>("youzi_memo_delete", { id }),
+  /** Newest first. */
+  memoHistory: (id: number) => invoke<MemoHistory[]>("youzi_memo_history", { id }),
+  memoGroupAdd: (name: string) => invoke<number>("youzi_memo_group_add", { name }),
+  memoGroupRename: (id: number, name: string) => invoke<void>("youzi_memo_group_rename", { id, name }),
+  memoGroupDelete: (id: number) => invoke<void>("youzi_memo_group_delete", { id }),
+  memoGroupOrder: (ids: number[]) => invoke<void>("youzi_memo_group_order", { ids }),
+  /** 整理 now, in the background (a line in the main conversation when done). */
+  memoTidy: () => invoke<void>("youzi_memo_tidy"),
+  memoExport: (path: string) => invoke<void>("youzi_memo_export", { path }),
   /** `followUp`: the reply it belonged to ended (the app quit): send this as a new message. */
   askAnswer: (askId: number, answers: AskAnswer[]) => invoke<{ followUp: string | null }>("youzi_ask_answer", { askId, answers }),
-  /** Which memories the next reply may use (a conversation, or a draft with its own switch). */
-  memoryPlan: (sessionId: number | null, projectId: number | null, draftOff: boolean, nextOff: boolean) =>
-    invoke<MemoryPlan>("youzi_memory_plan", { sessionId, projectId, draftOff, nextOff }),
-  /** The memories for a question; an error means 8081 couldn't be used. */
-  chooseMemories: (sessionId: number | null, projectId: number | null, draftOff: boolean, nextOff: boolean, question: string) =>
-    invoke<UsedMemory[]>("youzi_choose_memories", { sessionId, projectId, draftOff, nextOff, question }),
 };
 
 function channel<E>(onEvent: (e: E) => void) {
@@ -802,17 +793,5 @@ export const fileDetail = (f: FileInfo) =>
           ? `${f.pageCount} 页`
           : byteText(f.byteCount);
 export const FILE_EXTENSIONS = ["txt", "text", "md", "markdown", "pdf", "docx", "doc", "pptx", "xlsx", "xlsm", "xls", "ods", "csv", "png", "jpg", "jpeg", "gif", "webp", "heic", "heif"];
-export const MEMORIES_KEY = ["youzi", "memories"];
-export const useMemories = () => useQuery({ queryKey: MEMORIES_KEY, queryFn: youziApi.memories });
-export const MEMORY_ENABLED_KEY = ["youzi", "memory-enabled"];
-/** 「/记住 …」: each paragraph starting with it is one memory; the rest is still sent. Null = none. */
-export function parseRemember(text: string): { entries: string[]; remainder: string } | null {
-  const entries: string[] = [];
-  const rest: string[] = [];
-  for (const para of text.replace(/\r\n/g, "\n").split("\n\n")) {
-    const t = para.trim();
-    if (t.startsWith("/记住")) entries.push(t.slice(3).replace(/^[\s：:，,]+/, "").trim());
-    else rest.push(para);
-  }
-  return entries.length ? { entries, remainder: rest.join("\n\n").trim() } : null;
-}
+export const MEMO_KEY = ["youzi", "memo"];
+export const useMemoBook = () => useQuery({ queryKey: MEMO_KEY, queryFn: youziApi.memoBook });

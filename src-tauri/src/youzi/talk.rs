@@ -194,7 +194,11 @@ pub fn system(conn: &Connection, session: i64) -> Result<String, String> {
     let (kind, own): (String, String) = conn.query_row("SELECT kind, instructions FROM sessions WHERE id = ?1", [session], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?.ok_or("找不到这个对话，可能已经被删除了")?;
     let persona = || super::prompts::persona(conn);
     Ok(match kind.as_str() {
-        MAIN => format!("{}\n\n{}\n\n{MOOD_RULE}", super::prompts::FLOOR, persona()?),
+        // 2.0 P5: how it writes the 记忆本 (and, while the book is empty, that we've just met)
+        MAIN => {
+            let first = if super::memory::list(conn)?.is_empty() { format!("\n\n{}", super::memory::FIRST_MEETING) } else { String::new() };
+            format!("{}\n\n{}\n\n{}{first}\n\n{MOOD_RULE}", super::prompts::FLOOR, persona()?, super::memory::RULES)
+        }
         TEMP | WORK => format!("{}\n\n{}", super::prompts::FLOOR, persona()?),
         SIDE => own.trim().to_string(),
         _ => String::new(),
@@ -343,6 +347,26 @@ pub fn youzi_unqueue(state: State<AppState>, id: i64) -> Result<(), String> {
 #[tauri::command]
 pub async fn youzi_send_queued(app: AppHandle, session_id: i64, on_event: Channel<StreamEvent>) -> Result<Option<Sent>, String> {
     send_queued(&app, session_id, on_event).await
+}
+
+/// 第一次见面 (2.0 P5): the main conversation is empty (and the 记忆本 too) — 柚子 opens it, the model writing its own
+/// greeting (no message of mine before it). None: there is something already.
+#[tauri::command]
+pub async fn youzi_greet(app: AppHandle, on_event: Channel<StreamEvent>) -> Result<Option<Sent>, String> {
+    let st = app.state::<AppState>();
+    let session = st.youzi.with_db(|c| main_id(c))?;
+    let empty = |c: &Connection| -> Result<bool, String> { Ok(!st.youzi.runs.busy_in(session) && chat::path(c, session)?.is_empty() && queue_rows(c, session)?.is_empty() && super::memory::list(c)?.is_empty()) };
+    if !st.youzi.with_db(|c| empty(c))? {
+        return Ok(None);
+    }
+    let route = st.youzi.target()?;
+    let b = st.youzi.with_db(|c| {
+        if !empty(c)? {
+            return Ok(None);
+        }
+        chat::begin_run_in(c, session, &[super::memory::GREETING.to_string()], &route.model, &route.name, &chat::Extras { greeting: true, ..Default::default() }).map(Some)
+    })?;
+    Ok(b.map(|b| chat::start(&app, b, route, on_event)))
 }
 
 /// 插话 (⌘Enter): the reply being written stops (kept, interrupted), then the queue goes with this line.

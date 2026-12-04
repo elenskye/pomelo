@@ -31,7 +31,7 @@
 import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { AlarmClock, ArrowDown, History, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, ExternalLink, FileDown, Hourglass, MapPin, Pencil, RotateCcw, Square, X } from "@/shared/icons";
+import { AlarmClock, ArrowDown, History, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, ExternalLink, FileDown, Hourglass, MapPin, NotebookPen, Pencil, RotateCcw, Square, X } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
 import { ThinkLine, Tip } from "@/shared/handParts";
 import { api } from "@/shared/ipc";
@@ -42,7 +42,7 @@ import { MessageFiles, openFile } from "./Files";
 import { openKnowledge } from "./Knowledge";
 import { AskCard, AskedLines } from "./AskCard";
 import { EditCard, EditFileTag, WordDialog } from "./Work";
-import { UsedMemories } from "./Memory";
+import { UsedMemories, useMemoBox } from "./Memo";
 import { DiffView } from "./Assist";
 import { MarkdownView, citedIn } from "./MarkdownView";
 import { showDialog } from "@/shared/dialog";
@@ -259,21 +259,24 @@ function Queries(props: { queries: Query[] }) {
   );
 }
 
-/** Under a reply: what it did itself (own.rs 「做了」: a 定时任务 made, a page opened), each opening its place; ⌘Z undoes. */
+/** Under a reply: what it did itself (own.rs 「做了」: a 定时任务 made, a page opened; memory.rs 「记下了」: a memo
+ *  written, which opens its box to change or delete it), each opening its place; ⌘Z undoes. */
 export function DoneLines(props: { queries: Query[]; onOpen: (r: QueryRecord) => void }) {
+  const memo = useMemoBox();
   const done = props.queries.filter((q) => q.state === "done");
   if (!done.length) return null;
   return (
     <div className="mt-2 flex max-w-full flex-col items-start gap-0.5 text-xs" data-find-skip>
+      {memo.box}
       {done.map((q, i) => {
         const r = q.records[0];
-        const Icon = r?.kind === "schedule" ? AlarmClock : ExternalLink;
+        const Icon = r?.kind === "schedule" ? AlarmClock : r?.kind === "memo" ? NotebookPen : ExternalLink;
         return (
           <button
             key={i}
             type="button"
             disabled={!r}
-            onClick={() => r && props.onOpen(r)}
+            onClick={(e) => r && (r.kind === "memo" ? memo.open(r.id, e.currentTarget) : props.onOpen(r))}
             className="flex max-w-full items-center gap-1.5 rounded-control text-left text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Icon size={13} className="shrink-0 text-primary" />
@@ -1173,7 +1176,7 @@ export function Transcript(props: {
                 busy={busy}
                 last={m.id === lastId}
                 editable={!props.main || i === lastQuestion}
-                regenerable={!props.main || (i > lastQuestion && lastQuestion >= 0)}
+                regenerable={!props.main || (i > lastQuestion && lastQuestion >= 0 && !m.tag)}
                 editing={editing === m.id}
                 onEdit={() => setEditing(m.id)}
                 onCancelEdit={() => setEditing(null)}

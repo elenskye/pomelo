@@ -1,12 +1,14 @@
 //! 柚子's part of the Pomelo data file (「设置 → 导出 / 导入」, module `youzi`, from format version 11): templates,
 //! memories and, from 12, 定时任务 (from 44 their model is a 模型预设), from 19 the Seeker workspace (seeker.rs; replaced
 //! whole; older drafts: `seeker::from_before_english`), from 23 Rater's question bank (rater.rs; replaced whole), and from 45
-//! (2.0 P3) the persona as I changed it and the 子对话 templates.
+//! (2.0 P3) the persona as I changed it and the 子对话 templates, and from 46 (2.0 P5) the 记忆本 (groups in order, their
+//! memos with layer and dates; history and uses stay out). Memories in a file before 46 are ignored (the old memories were
+//! cleared by 48) and the 记忆本 stays.
 //! Files before 45 had 全局指令, 用途预设 and 项目 instead: the 全局指令 go to the end of the default persona (as migration
 //! 48 did), each 用途预设 becomes a template, projects are dropped (memories keep their text).
 //! Conversations (also the ones schedules wrote), files and indexes stay out (they live in youzi.db and its backups).
 //! Import replaces the persona (a file from 45 without one: the default), the templates, the prompt templates and
-//! memories. Schedules (when the file has them) replace too, matched by name; they count from the import on (nothing
+//! the 记忆本 (from 46). Schedules (when the file has them) replace too, matched by name; they count from the import on (nothing
 //! runs for the past); a profile not set up here (or a model from before 44) → 柚子现在选的.
 //! Export → import into an empty youzi.db → export gives the same record (see test).
 
@@ -45,15 +47,25 @@ pub struct TemplateRec {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MemoryRec {
-    pub content: String,
-    #[serde(default = "crate::modules::common::yes")]
-    pub enabled: bool,
+pub struct MemoGroupRec {
+    pub name: String,
     #[serde(default)]
-    pub local_only: bool,
-    #[serde(default = "manual")]
-    pub source: String,
-    pub noted_on: String,
+    pub memos: Vec<MemoRec>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoRec {
+    pub content: String,
+    /// pinned | archive
+    #[serde(default = "pinned")]
+    pub layer: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+fn pinned() -> String {
+    "pinned".into()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -86,10 +98,6 @@ impl ScheduleRec {
     }
 }
 
-fn manual() -> String {
-    "manual".into()
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YouziRecord {
@@ -112,8 +120,12 @@ pub struct YouziRecord {
     pub presets: Vec<PresetRec>,
     #[serde(default)]
     pub templates: Vec<TemplateRec>,
-    #[serde(default)]
-    pub memories: Vec<MemoryRec>,
+    /// Before 46 (ignored).
+    #[serde(default, skip_serializing)]
+    pub memories: Vec<serde_json::Value>,
+    /// From 46: the 记忆本's groups in order (None: an older file — the 记忆本 stays).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memo_book: Option<Vec<MemoGroupRec>>,
     /// None: a file from before schedules (format 11) — the ones here stay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedules: Option<Vec<ScheduleRec>>,
@@ -121,20 +133,23 @@ pub struct YouziRecord {
 
 impl YouziRecord {
     pub fn len(&self) -> usize {
-        self.side_templates.len() + self.presets.len() + self.templates.len() + self.memories.len() + self.schedules.as_ref().map_or(0, Vec::len) + self.seeker.as_ref().map_or(0, seeker::Workspace::len) + self.rater.as_ref().map_or(0, rater::Bank::len)
+        self.side_templates.len() + self.presets.len() + self.templates.len() + self.memo_book.iter().flatten().map(|g| 1 + g.memos.len()).sum::<usize>() + self.schedules.as_ref().map_or(0, Vec::len) + self.seeker.as_ref().map_or(0, seeker::Workspace::len) + self.rater.as_ref().map_or(0, rater::Bank::len)
     }
 }
 
 pub fn export(conn: &Connection) -> Result<YouziRecord, String> {
-    let mut mems = memory::list(conn)?;
-    mems.reverse(); // oldest first
+    let memos = memory::list(conn)?;
+    let book = memory::groups(conn)?
+        .into_iter()
+        .map(|g| MemoGroupRec { memos: memos.iter().filter(|m| m.group_id == g.id).map(|m| MemoRec { content: m.content.clone(), layer: m.layer.clone(), created_at: m.created_at.clone(), updated_at: m.updated_at.clone() }).collect(), name: g.name })
+        .collect();
     Ok(YouziRecord {
         seeker: Some(seeker::Workspace { choices: vec![], ..seeker::read(conn)?.without_warnings() }),
         rater: Some(rater::export(conn)?),
         persona: prompts::changed(conn, prompts::PERSONA_KEY)?,
         side_templates: library::templates(conn)?.into_iter().map(|t| PresetRec { name: t.name, content: t.prompt }).collect(),
         templates: templates::list(conn)?.into_iter().map(|t| TemplateRec { title: t.title, category: t.category, body: t.body, pinned: t.pinned }).collect(),
-        memories: mems.into_iter().map(|m| MemoryRec { content: m.content, enabled: m.enabled, local_only: m.local_only, source: m.source, noted_on: m.noted_on }).collect(),
+        memo_book: Some(book),
         schedules: Some(
             schedule::list(conn, "2000-01-01 00:00")?
                 .into_iter()
@@ -172,10 +187,19 @@ pub fn validate(r: &YouziRecord) -> Result<(), String> {
             return Err(format!("柚子：有两个定时任务都叫「{}」", s.name.trim()));
         }
     }
-    for m in &r.memories {
-        let n = m.content.trim().chars().count();
-        if n == 0 || n > memory::MAX_CHARS {
-            return Err(format!("柚子：记忆需要 1 至 {} 个字", memory::MAX_CHARS));
+    if r.memo_book.as_ref().is_some_and(Vec::is_empty) {
+        return Err("柚子：记忆本至少要有一个组".into());
+    }
+    let mut names = std::collections::HashSet::new();
+    for g in r.memo_book.iter().flatten() {
+        if g.name.trim().is_empty() || !names.insert(g.name.trim()) {
+            return Err("柚子：记忆本的组名是空的或重复".into());
+        }
+        for m in &g.memos {
+            let n = m.content.trim().chars().count();
+            if n == 0 || n > memory::MAX_CHARS || !matches!(m.layer.as_str(), "pinned" | "archive") {
+                return Err(format!("柚子：记忆需要 1 至 {} 个字", memory::MAX_CHARS));
+            }
         }
     }
     Ok(())
@@ -183,7 +207,7 @@ pub fn validate(r: &YouziRecord) -> Result<(), String> {
 
 /// What an import would replace or update.
 pub fn count(conn: &Connection) -> Result<i64, String> {
-    let base: i64 = conn.query_row("SELECT (SELECT count(*) FROM side_templates) + (SELECT count(*) FROM templates) + (SELECT count(*) FROM memories) + (SELECT count(*) FROM schedules)", [], |r| r.get(0)).map_err(err)?;
+    let base: i64 = conn.query_row("SELECT (SELECT count(*) FROM side_templates) + (SELECT count(*) FROM templates) + (SELECT count(*) FROM memos) + (SELECT count(*) FROM schedules)", [], |r| r.get(0)).map_err(err)?;
     Ok(base + seeker::read(conn)?.len() as i64 + rater::read(conn)?.len() as i64)
 }
 
@@ -205,12 +229,8 @@ pub fn replace(conn: &Connection, r: &YouziRecord) -> Result<usize, String> {
             tx.execute("UPDATE templates SET pinned_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1) WHERE id = ?2", params![format!("+{:.3} seconds", i as f64 / 1000.0), id]).map_err(err)?;
         }
     }
-    tx.execute("DELETE FROM memories", []).map_err(err)?;
-    for m in &r.memories {
-        let input = memory::MemoryInput { content: m.content.clone(), project_id: None, shared_project_ids: vec![], enabled: m.enabled, local_only: m.local_only };
-        let source = if ["manual", "command", "import"].contains(&m.source.as_str()) { m.source.as_str() } else { "manual" };
-        let id = memory::create(&tx, &input, source, None)?;
-        tx.execute("UPDATE memories SET noted_on = ?1 WHERE id = ?2", params![m.noted_on, id]).map_err(err)?;
+    if let Some(book) = &r.memo_book {
+        memory::replace_book(&tx, &book.iter().map(|g| (g.name.trim().to_string(), g.memos.iter().map(|m| (m.content.trim().to_string(), m.layer.clone(), m.created_at.clone(), m.updated_at.clone())).collect())).collect::<Vec<_>>())?;
     }
     if let Some(list) = &r.schedules {
         import_schedules(&tx, list)?;
@@ -273,15 +293,20 @@ mod tests {
         let t = templates::create(&a, &templates::TemplateInput { title: "润色".into(), category: "写作".into(), body: "{{原文}}".into() }).unwrap();
         templates::set_pinned(&a, t, true).unwrap();
         templates::create(&a, &templates::TemplateInput { title: "解释".into(), category: "".into(), body: "x".into() }).unwrap();
-        memory::create(&a, &memory::MemoryInput { content: "住在新加坡".into(), enabled: true, local_only: true, ..Default::default() }, "manual", None).unwrap();
-        memory::create(&a, &memory::MemoryInput { content: "用 APA".into(), enabled: false, ..Default::default() }, "command", Some(1)).unwrap();
+        let gs = memory::groups(&a).unwrap();
+        memory::add(&a, gs[0].id, "住在新加坡", "pinned", memory::By::me()).unwrap();
+        let apa = memory::add(&a, gs[2].id, "论文引用用 APA 格式", "pinned", memory::By::me()).unwrap();
+        memory::set_layer(&a, apa, "archive", memory::By::me()).unwrap();
+        let extra = memory::group_add(&a, "雅思").unwrap();
+        memory::group_order(&a, &std::iter::once(extra).chain(gs.iter().map(|g| g.id)).collect::<Vec<_>>()).unwrap();
         let mine = schedule::ScheduleInput { name: "早报".into(), prompt: "今天要做什么".into(), every: "day".into(), day: None, month: None, at: "08:30".into(), model: Some("profile:terra".into()), keep_chat: false };
         let early = schedule::create(&a, &mine).unwrap();
         schedule::set_enabled(&a, early, false).unwrap();
         let monthly = schedule::list(&a, "2026-10-14 10:00").unwrap()[1].id;
         schedule::delete(&a, monthly).unwrap();
         let rec = export(&a).unwrap();
-        assert_eq!(rec.len(), 1 + 2 + 2 + 3);
+        assert_eq!(rec.len(), 1 + 2 + (7 + 2) + 3);
+        assert_eq!(rec.memo_book.as_ref().unwrap()[0].name, "雅思");
         assert_eq!(rec.persona.as_deref(), Some("# 柚子\n\n说话短。"));
         assert_eq!(rec.schedules.as_ref().unwrap().iter().map(|s| (s.name.as_str(), s.enabled, s.month)).collect::<Vec<_>>(), [("每周回顾", true, None), ("年度总结", true, Some(12)), ("早报", false, None)]);
 
@@ -315,7 +340,8 @@ mod tests {
         let rec = export(&c).unwrap();
         assert_eq!(rec.persona.unwrap(), format!("{}\n\n## 以前的全局指令\n\n用中文", prompts::PERSONA));
         assert_eq!(rec.side_templates.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["老师", "考官"]);
-        assert_eq!(rec.memories[0].content, "用 APA");
+        // its memories are ignored, the 记忆本 stays
+        assert!(rec.memo_book.unwrap().iter().all(|g| g.memos.is_empty()));
         // an export from 45 on writes none of the old keys
         let v = serde_json::to_value(export(&c).unwrap()).unwrap();
         assert!(v.get("globalInstructions").is_none() && v.get("presets").is_none() && v.get("projects").is_none());
