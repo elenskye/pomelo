@@ -1,0 +1,66 @@
+== tools
+[
+  {
+    "function": {
+      "description": "查用户的知识库（自己的文件夹和保存的网页）。view=search（默认）：按意思找和问题有关的段落，重排后最多 6 段；问到用户自己的资料、文档里的内容时先用它，可以换个说法再查。view=files：列出库里有哪些文件（keyword 按路径里的字筛）。view=outline：看某个文件的目录（每段的编号和开头）；view=read：按段号读这个文件的全文（from、to）；view=find：在这个文件里按字找（keyword）。要知道有哪些文件、要读完整的一份文档时用 files 再 outline / read。图片没有文字，按意思找不到：files 里标着「图片」，view=look 看一张（file 写它的路径；一次一张，要看几张就调用几次）。Word、PowerPoint、PDF 里嵌的图片：view=images 列出，view=look 看（image 写图号，PDF 用 page 看那一页）。",
+      "name": "pomelo_kb",
+      "parameters": {
+        "properties": {
+          "file": {
+            "description": "outline / read / find / images / look：文件的路径（files 列出的）",
+            "type": "string"
+          },
+          "from": {
+            "description": "read：从第几段（1 开始）",
+            "type": "integer"
+          },
+          "image": {
+            "description": "look：图号（images 列出的）",
+            "type": "integer"
+          },
+          "keyword": {
+            "description": "files：路径里的字；find：要找的字（空格隔开的几个字都要有）",
+            "type": "string"
+          },
+          "page": {
+            "description": "look：PDF 的第几页",
+            "type": "integer"
+          },
+          "query": {
+            "description": "search：要找什么，一句话说清",
+            "type": "string"
+          },
+          "to": {
+            "description": "read：到第几段（默认同 from）",
+            "type": "integer"
+          },
+          "view": {
+            "enum": [
+              "search",
+              "files",
+              "outline",
+              "read",
+              "find",
+              "images",
+              "look"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  }
+]
+== 查数据
+
+== 记数据
+
+== 技能
+【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
+- 查知识库（pomelo_kb）：问到用户自己的文件、文档里的内容时先 search；问有哪些文件时用 files；要读完整的一份时 outline 再 read，用到的标出处；问到图片时用 files 找、look 看，文档里的图先 images 再 look；查不到就说没查到。知识库里的 PDF 要读整篇、按字找、看某一页时用 pdf_*（file 写 files 列出的路径）。
+== forced [] · reads_files false · verify false · own true

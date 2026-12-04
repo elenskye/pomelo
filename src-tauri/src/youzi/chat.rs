@@ -357,12 +357,14 @@ pub fn begin_run_in(conn: &Connection, session_id: i64, prompts: &[String], mode
     tx.query_row("SELECT id FROM sessions WHERE id = ?1", [session_id], |r| r.get::<_, i64>(0)).optional().map_err(err)?.ok_or("找不到这个对话，可能已经被删除了")?;
     ask::cancel_in_session(&tx, session_id)?;
     let shown = path(&tx, session_id)?;
-    // the main conversation: only its recent text is history (2.0 P4, tidy.rs)
-    let from = if super::talk::kind(&tx, session_id)? == super::talk::MAIN { super::tidy::raw_from(&tx, session_id, super::tidy::RAW)? } else { 0 };
+    // the main conversation and a 子对话: only the recent text is history (2.0 P4, P6; tidy.rs)
+    let kind = super::talk::kind(&tx, session_id)?;
+    let from = if super::tidy::tidied(&kind) { super::tidy::raw_from(&tx, session_id, super::tidy::RAW)? } else { 0 };
     let turns = shown.iter().filter(|m| m.id >= from).map(|m| turn_of(&tx, m)).collect::<Result<Vec<_>, _>>()?;
     let mut request = context::request(&tx, session_id, &turns, &prompts.join("\n\n"))?;
-    // the main conversation's attachments go with their own question only (a 子对话 or temp one keeps sending them)
-    let earlier: Vec<i64> = if super::talk::kind(&tx, session_id)? == super::talk::MAIN { vec![] } else { shown.iter().filter(|m| m.role == "user").map(|m| m.id).collect() };
+    // the main conversation's attachments go with their own question only (a 子对话's within its recent text, a temp one's
+    // all keep going)
+    let earlier: Vec<i64> = if kind == super::talk::MAIN { vec![] } else { shown.iter().filter(|m| m.role == "user" && m.id >= from).map(|m| m.id).collect() };
     request.sources = reading::sources(&tx, &earlier, &extras.attachments, &[], &extras.passages)?;
 
     tx.execute("INSERT INTO runs (session_id, model, model_name, state) VALUES (?1, ?2, ?3, 'running')", params![session_id, model, model_name]).map_err(err)?;
@@ -515,8 +517,8 @@ pub fn begin_version(conn: &Connection, source: i64, edited: Option<&str>, model
     if main && super::talk::last_question(&tx, src.session_id)? != Some(asked) {
         return Err("主对话里只能动最后一问".into());
     }
-    let earlier: Vec<i64> = if main { vec![] } else { chain.iter().filter(|m| m.role == "user").map(|m| m.id).collect() };
-    let from = if main { super::tidy::raw_from(&tx, src.session_id, super::tidy::RAW)? } else { 0 };
+    let from = if super::tidy::tidied(&super::talk::kind(&tx, src.session_id)?) { super::tidy::raw_from(&tx, src.session_id, super::tidy::RAW)? } else { 0 };
+    let earlier: Vec<i64> = if main { vec![] } else { chain.iter().filter(|m| m.role == "user" && m.id >= from).map(|m| m.id).collect() };
     let mut turns = vec![];
     for m in chain.into_iter().filter(|m| m.id >= from) {
         let queries = if m.role == "assistant" { data::queries_of_message(&tx, m.id)? } else { vec![] };
@@ -1118,26 +1120,41 @@ pub(crate) fn access_for(app: &AppHandle, route: &Route) -> Option<(data::Access
 pub(crate) async fn lookup_plan(app: &AppHandle, access: data::Access, today: String, counter: &Counter, scene: tools::Scene, situation: &tools::Situation) -> Option<Lookup> {
     let st = app.state::<AppState>();
     let mut plan = st.youzi.with_db(|y| Ok(tools::offer(y, st.youzi.env(), &access, scene, situation))).ok().flatten()?;
-    let _ = st.with_db(|p| Ok(tools::with_writing(&mut plan, p, &access, &today, scene)));
+    let _ = st.with_db(|p| Ok(tools::with_writing(&mut plan, p, &access, &today, scene, situation)));
     let cost = counter.count(&serde_json::to_string(&plan.tools).unwrap_or_default()).await + TOOLS_OVERHEAD;
     let tools::Plan { tools, writing, skilled, verify, forced, reads_files, own } = plan;
     Some(Lookup { access, today, writing, skilled, verify, forced, tools, cost, reads_files, own })
 }
 
+/// A session's tool groups (a 子对话's ticks; None: whatever its scene gets) and the 记忆本's groups when it writes it
+/// (the main conversation; a 子对话 with 写记忆).
+pub(crate) fn session_tools(c: &Connection, session: i64) -> Result<(Option<Vec<tools::Group>>, Option<Vec<String>>), String> {
+    let kind = super::talk::kind(c, session)?;
+    let memo = || -> Result<Option<Vec<String>>, String> { Ok(Some(memory::groups(c)?.into_iter().map(|g| g.name).collect())) };
+    match kind.as_str() {
+        super::talk::MAIN => Ok((None, memo()?)),
+        super::talk::SIDE => {
+            let setup = super::library::setup(c, session)?;
+            Ok((Some(setup.groups()), if setup.memo_write { memo()? } else { None }))
+        }
+        _ => Ok((None, None)),
+    }
+}
+
 /// What a draft's next question would be offered, as sending will put it together (context.rs measures with it): the
-/// conversation's scene and 知识库; the draft's own files aren't known yet.
+/// conversation's scene, 知识库 and groups; the draft's own files aren't known yet.
 pub(crate) fn draft_situation(app: &AppHandle, session_id: i64, cloud: bool) -> (tools::Scene, tools::Situation) {
     let st = app.state::<AppState>();
-    let (scene, kb) = st
+    let (scene, kb, (groups, memo_groups)) = st
         .youzi
         .with_db(|c| {
             let scene = if janitor::is_chat(c, session_id)? { tools::Scene::Janitor } else if record::is_record(c, session_id)? { tools::Scene::Record } else { tools::Scene::Chat };
-            Ok((scene, knowledge::tool_scope(c, session_id, cloud).ok().flatten()))
+            Ok((scene, knowledge::tool_scope(c, session_id, cloud).ok().flatten(), session_tools(c, session_id).unwrap_or((None, None))))
         })
-        .unwrap_or((tools::Scene::Chat, None));
+        .unwrap_or((tools::Scene::Chat, None, (None, None)));
     let text = kb.is_some() && st.youzi.with_db(|c| st.search.with_db(|s| Ok(!skills::toolbox::editable(c, Some(s), &[], None, kb.as_ref(), false).is_empty()))).unwrap_or(false);
     let ctx = skills::Ctx { files: false, kb: kb.is_some(), text, scheduled: false, pdf: kb.is_some() };
-    (scene, tools::Situation { ctx, ..Default::default() })
+    (scene, tools::Situation { ctx, groups, memo_groups, ..Default::default() })
 }
 
 /// What one request streamed besides the shared buffer.
@@ -1263,7 +1280,7 @@ fn earlier_runs(c: &Connection, run_id: i64) -> Result<Vec<i64>, String> {
     if super::talk::kind(c, session)? == super::talk::MAIN {
         // one page back, within the recent text the model sees
         shown.drain(..shown.len().saturating_sub(super::talk::PAGE));
-        let from = super::tidy::raw_start(c)?;
+        let from = super::tidy::raw_start(c, session)?;
         shown.retain(|m| m.id >= from);
     }
     Ok(shown.into_iter().filter(|m| m.role == "assistant").filter_map(|m| m.run_id).filter(|r| *r != run_id).collect())
@@ -1499,6 +1516,39 @@ impl AppHost<'_> {
         }
         act::kb::answer(placed, run)
     }
+
+    /// 开子对话: checked, then into the reply's card (or in place of a pending item of it, `replace`).
+    fn side_open(&self, call: &ToolCall) -> data::Answer {
+        let st = self.app.state::<AppState>();
+        let (replace, arguments) = act::replacing(&call.arguments);
+        let args: serde_json::Value = serde_json::from_str(&arguments).unwrap_or_default();
+        let run = self.shared.run_id;
+        let placed = st.youzi.with_db(|c| {
+            let target = match &replace {
+                Some(r) => match act::card::find_ref(c, &self.cards, run, r)? {
+                    (run, pos, tool) if tool == act::side::TOOL => Some((run, pos)),
+                    _ => return Err(format!("编号 {r} 不是开子对话的那一条")),
+                },
+                None => None,
+            };
+            let (item, title, fields) = act::side::prepare(c, &args)?;
+            let (at, n) = match target {
+                Some((at, pos)) => {
+                    act::side::replace(c, at, pos, &item, &title, &fields)?;
+                    (at, pos as usize + 1)
+                }
+                None => (run, act::side::add(c, run, &item, &title, &fields)?),
+            };
+            Ok((at, n, title, fields))
+        });
+        match placed {
+            Ok((at, n, title, fields)) => {
+                self.send_card(at);
+                act::side::answer(Ok((n, title, fields)), at, replace.is_some())
+            }
+            Err(e) => act::side::answer(Err(e), run, false),
+        }
+    }
 }
 
 /// Saves the sources from `from` on and sends the whole list.
@@ -1643,6 +1693,7 @@ impl Host for AppHost<'_> {
             Some(H::JanitorInfo) => janitor::info(self.app, &call.arguments, budget),
             Some(H::Act) => self.propose(call).await,
             Some(H::KbAdd) => self.kb_add(call).await,
+            Some(H::SideOpen) => self.side_open(call),
             Some(H::Schedule) => {
                 let a = super::own::run_schedule(&self.app.state::<AppState>(), &call.name, &call.arguments);
                 if a.state == super::own::DONE {
@@ -1688,7 +1739,7 @@ impl Host for AppHost<'_> {
     fn record(&self, position: usize, round: usize, call: &ToolCall, q: Query) {
         use tools::Handler as H;
         let h = tools::handler(&call.name);
-        if matches!(h, Some(H::Act | H::Ask)) || (matches!(h, Some(H::JanitorPropose | H::KbAdd)) && q.state == "ok") || q.state == MISSING {
+        if matches!(h, Some(H::Act | H::Ask)) || (matches!(h, Some(H::JanitorPropose | H::KbAdd | H::SideOpen)) && q.state == "ok") || q.state == MISSING {
             return; // proposals and questions show as their cards, not as 「查了」 (a proposal that didn't make it does); 「缺」 not at all
         }
         let _ = self.app.state::<AppState>().youzi.with_db(|c| data::save_query(c, self.shared.run_id, position, round, call, &q));
@@ -1849,6 +1900,16 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
         if !aside.is_empty() {
             request.prompt = format!("{}\n\n{}", request.prompt, aside.join("\n\n"));
         }
+    } else if request.archive {
+        // a 子对话 with 读记忆 (2.0 P6): its archive memos too (nothing recalled)
+        let q = super::recall::query_text(&question, &request.history);
+        let memos = memory::find_archive(&app, &q, memory::LIMIT).await.unwrap_or_default();
+        let _ = app.state::<AppState>().youzi.with_db(|c| memory::record_used(c, shared.run_id, &memos));
+        if !memos.is_empty() {
+            let _ = shared.channel.send(StreamEvent::Recalled { list: vec![], note: None, memories: memos.clone() });
+            request.prompt = format!("{}\n\n{}", request.prompt, memory::archive_block(&memos));
+        }
+        tauri::async_runtime::spawn(memory::track_uses(app.clone(), question.clone()));
     }
     // Rater 复盘 · 记录: its task and table go with 柚子's instructions; its tool with the lookups
     let rec = app.state::<AppState>().youzi.with_db(|c| {
@@ -1901,15 +1962,10 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     // earlier lookups go with their questions only where this model may still see them
     let scene = if jan { tools::Scene::Janitor } else if rec.is_some() { tools::Scene::Record } else if request.read_only { tools::Scene::Scheduled } else { tools::Scene::Chat };
     // 问我 not in 备份's automatic look (nobody may be there to answer)
-    // the 记忆本 is written in the main conversation only (2.0 P5)
-    let memo_groups = if shared.main { app.state::<AppState>().youzi.with_db(|c| Ok(memory::groups(c)?.into_iter().map(|g| g.name).collect::<Vec<_>>())).ok() } else { None };
-    let situation = tools::Situation { asked: request.skills.clone(), ctx, tables: !tables.is_empty(), unattended: request.prompt.starts_with(super::assistants::janitor::backup::look::MARK), memo_groups };
-    // a 子对话 has no tools (2.0 P3; P6 lets it tick some)
-    let side = app.state::<AppState>().youzi.with_db(|c| {
-        let session: i64 = c.query_row("SELECT session_id FROM runs WHERE id = ?1", [shared.run_id], |r| r.get(0)).map_err(err)?;
-        super::talk::kind(c, session)
-    }).is_ok_and(|k| k == super::talk::SIDE);
-    let mut lookup = match access_for(&app, &route).filter(|_| !side) {
+    // the 记忆本 is written in the main conversation and a 子对话 with 写记忆 (2.0 P5, P6); a 子对话 has the groups it ticked
+    let (groups, memo_groups) = app.state::<AppState>().youzi.with_db(|c| session_tools(c, shared.session_id)).unwrap_or((None, None));
+    let situation = tools::Situation { asked: request.skills.clone(), ctx, tables: !tables.is_empty(), unattended: request.prompt.starts_with(super::assistants::janitor::backup::look::MARK), memo_groups, groups };
+    let mut lookup = match access_for(&app, &route) {
         Some((access, today)) => {
             if jan {
                 request.with_page(|_| false);
@@ -2073,7 +2129,13 @@ async fn prepare(app: &AppHandle, session_id: i64) -> Result<Route, String> {
     if st.youzi.with_db(|c| record::is_record(c, session_id)).unwrap_or(false) {
         return record::route(app, session_id).await;
     }
-    st.youzi.target()
+    // a 子对话's own 模型预设 (2.0 P6; a deleted one: 柚子现在选的)
+    let own = st.youzi.with_db(|c| Ok(if super::talk::kind(c, session_id)? == super::talk::SIDE { super::library::setup(c, session_id)?.profile } else { None })).ok().flatten();
+    match own {
+        // a local one is started when it isn't running (as picking it in the header does)
+        Some(code) => super::schedule::route(&st.youzi, Some(&code)).await.map(|r| r.0),
+        None => st.youzi.target(),
+    }
 }
 
 fn session_of_message(app: &AppHandle, message_id: i64) -> Result<i64, String> {
@@ -2142,12 +2204,16 @@ pub async fn youzi_send(
     });
     let st = app.state::<AppState>();
     let skills = st.youzi.with_db(|c| skills::checked_forced(c, st.youzi.env(), &skills.unwrap_or_default()))?;
-    // a 子对话 has no memories (2.0 P3)
-    let side = st.youzi.with_db(|c| super::talk::kind(c, session_id))? == super::talk::SIDE;
+    // a 子对话's memories come with 读记忆 only (2.0 P6)
+    let side = st.youzi.with_db(|c| Ok(super::talk::kind(c, session_id)? == super::talk::SIDE && !super::library::setup(c, session_id)?.memo_read))?;
     let memories = if side { vec![] } else { memories };
+    let sent_files = attachments.clone();
     let extras = Extras { attachments, passages, memories, page, skills, greeting: false };
     let b = st.youzi.with_db(|c| begin_run_in(c, session_id, &[prompt.to_string()], &route.model, &route.name, &extras))?;
-    Ok(start(&app, b, route, on_event))
+    let sent = start(&app, b, route, on_event);
+    // the attachments go into the Inbox too (2.0 P6)
+    knowledge::attach_to_inbox(&app, session_id, &sent_files);
+    Ok(sent)
 }
 
 /// A new version of a question (edited text) and its reply.
@@ -2220,6 +2286,11 @@ pub(crate) mod tests {
         assert!(runs.take(1).is_some() && !runs.busy());
     }
 
+    /// Without the cache marks (a 子对话's history has them, as the main conversation's).
+    fn uncached(m: Vec<Msg>) -> Vec<Msg> {
+        m.into_iter().map(|m| Msg { cache: false, ..m }).collect()
+    }
+
     #[test]
     fn titles() {
         assert_eq!(auto_title("\n\n  你好   世界 \n第二行"), "你好 世界");
@@ -2232,13 +2303,13 @@ pub(crate) mod tests {
     fn send_builds_the_path_and_history() {
         let c = memory_db();
         let b1 = begin_run(&c, None, "第一问\n细节", "local:qwen14b", "Qwen3 14B").unwrap();
-        assert_eq!(b1.request.messages(), [Msg::new("user", "第一问\n细节")]);
+        assert_eq!(uncached(b1.request.messages()), [Msg::new("user", "第一问\n细节")]);
         let p = path(&c, b1.session_id).unwrap();
         assert_eq!((p.len(), p[1].state.as_str(), p[1].model.as_deref()), (2, "streaming", Some("Qwen3 14B")));
         assert_eq!(p[0].model, None);
         reply(&c, &b1, "第一答");
         let b2 = begin_run(&c, Some(b1.session_id), "第二问", "cloud:deepseek-flash", "DeepSeek Flash").unwrap();
-        assert_eq!(b2.request.messages(), [Msg::new("user", "第一问\n细节"), Msg::new("assistant", "第一答"), Msg::new("user", "第二问")]);
+        assert_eq!(uncached(b2.request.messages()), [Msg::new("user", "第一问\n细节"), Msg::new("assistant", "第一答"), Msg::new("user", "第二问")]);
         let ids: Vec<i64> = path(&c, b1.session_id).unwrap().iter().map(|m| m.id).collect();
         assert_eq!(ids, [b1.user_id, b1.reply_id, b2.user_id, b2.reply_id]);
         assert_eq!(listed_titles(&c), [NEW_TITLE, ""]); // the 子对话, then the main conversation
@@ -2287,7 +2358,7 @@ pub(crate) mod tests {
         let p = path(&c, b1.session_id).unwrap();
         assert_eq!((p[1].state.as_str(), p[1].error.as_deref()), ("failed", Some("连不上本地模型")));
         let b2 = begin_run(&c, Some(b1.session_id), "b", "local:x", "X").unwrap();
-        assert_eq!(b2.request.messages(), [Msg::new("user", "a"), Msg::new("user", "b")]);
+        assert_eq!(uncached(b2.request.messages()), [Msg::new("user", "a"), Msg::new("user", "b")]);
         // a cancelled reply with text is kept as context
         finish(&c, b2.run_id, b2.reply_id, &Outcome { content: "半句".into(), state: "cancelled", ..Default::default() }).unwrap();
         let b3 = begin_run(&c, Some(b1.session_id), "c", "local:x", "X").unwrap();
@@ -2342,7 +2413,7 @@ pub(crate) mod tests {
 
         // regenerate the first reply: only q1 goes to the model, q2/a2 stay on the old branch
         let r = begin_version(&c, b1.reply_id, None, "cloud:x", "X", &[], &[]).unwrap();
-        assert_eq!(r.request.messages(), [Msg::new("user", "q1")]);
+        assert_eq!(uncached(r.request.messages()), [Msg::new("user", "q1")]);
         assert_eq!(r.user_id, b1.user_id); // the question is not duplicated
         assert_eq!(ids(&c, b1.session_id), [b1.user_id, r.reply_id]);
         let p = path(&c, b1.session_id).unwrap();
@@ -2364,7 +2435,7 @@ pub(crate) mod tests {
         reply(&c, &b1, "答");
         let e = begin_version(&c, b1.user_id, Some("  改过的第一问  "), "local:a", "A", &[], &[]).unwrap();
         assert_ne!(e.user_id, b1.user_id);
-        assert_eq!(e.request.messages(), [Msg::new("user", "改过的第一问")]);
+        assert_eq!(uncached(e.request.messages()), [Msg::new("user", "改过的第一问")]);
         let p = path(&c, b1.session_id).unwrap();
         assert_eq!((p[0].content.as_str(), p[0].version_index, p[0].version_count), ("改过的第一问", 2, 2));
 
@@ -2373,7 +2444,7 @@ pub(crate) mod tests {
         let b2 = begin_run(&c, Some(b1.session_id), "第二问", "local:a", "A").unwrap();
         reply(&c, &b2, "答二");
         let e2 = begin_version(&c, b2.user_id, Some("第二问改"), "local:a", "A", &[], &[]).unwrap();
-        assert_eq!(e2.request.messages(), [Msg::new("user", "改过的第一问"), Msg::new("assistant", "新答"), Msg::new("user", "第二问改")]);
+        assert_eq!(uncached(e2.request.messages()), [Msg::new("user", "改过的第一问"), Msg::new("assistant", "新答"), Msg::new("user", "第二问改")]);
 
         assert!(begin_version(&c, b2.user_id, Some("   "), "local:a", "A", &[], &[]).is_err());
         assert!(begin_version(&c, b2.reply_id, Some("x"), "local:a", "A", &[], &[]).is_err()); // replies aren't edited

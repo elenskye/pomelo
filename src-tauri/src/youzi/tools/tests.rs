@@ -51,6 +51,12 @@ fn cases() -> Vec<Case> {
         Case { situation: Situation { ctx: ctx(true, false, true, true), tables: true, ..Default::default() }, ..plain("chat_files", false, Scene::Chat) },
         Case { situation: Situation { ctx: ctx(false, true, true, true), asked: vec![skills::WEB.into(), skills::BOOKS.into()], ..Default::default() }, ..plain("chat_kb_asked", true, Scene::Chat) },
         Case { situation: Situation { memo_groups: Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() }, ..plain("chat_main", true, Scene::Chat) },
+        // 子对话 (2.0 P6): nothing ticked (查知识库 only, with a 知识库); some groups and 写记忆
+        Case { situation: Situation { ctx: ctx(false, true, false, false), groups: Some(vec![]), ..Default::default() }, ..plain("side_bare", true, Scene::Chat) },
+        Case {
+            situation: Situation { groups: Some(vec![Group::Data, Group::Web, Group::Ask]), memo_groups: Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() },
+            ..plain("side_some", true, Scene::Chat)
+        },
         plain("record", true, Scene::Record),
         plain("janitor_cloud", true, Scene::Janitor),
         Case { situation: Situation { unattended: true, ..Default::default() }, ..plain("janitor_unattended", true, Scene::Janitor) },
@@ -73,7 +79,7 @@ fn render(case: &Case, pomelo: &Connection, youzi: &Connection) -> String {
     let env = Env { mode: case.mode, keys: &keys };
     let access = access(pomelo, case.cloud, case.hidden);
     let Some(mut plan) = offer(youzi, env, &access, case.scene, &case.situation) else { return "(nothing offered)\n".into() };
-    with_writing(&mut plan, pomelo, &access, TODAY, case.scene);
+    with_writing(&mut plan, pomelo, &access, TODAY, case.scene, &case.situation);
     let data_part = if plan.own { String::new() } else { data::instructions(TODAY, &access, plan.verify) };
     format!(
         "== tools\n{}\n== 查数据\n{}\n== 记数据\n{}\n== 技能\n{}\n== forced {:?} · reads_files {} · verify {} · own {}\n",
@@ -127,7 +133,7 @@ fn the_chat_tool_set_fits_the_mock_window() {
         let env = Env { mode: case.mode, keys: &keys };
         let access = access(&pomelo, case.cloud, case.hidden);
         let mut plan = offer(&youzi, env, &access, case.scene, &case.situation).unwrap();
-        with_writing(&mut plan, &pomelo, &access, TODAY, case.scene);
+        with_writing(&mut plan, &pomelo, &access, TODAY, case.scene, &case.situation);
         let kept = estimate(&serde_json::to_string(&plan.tools).unwrap()) + 64 + reserve(MOCK_WINDOW);
         let left = MOCK_WINDOW - kept;
         let base = estimate(&[data::instructions(TODAY, &access, plan.verify), plan.writing.clone(), plan.skilled.clone()].concat()) + 1000;

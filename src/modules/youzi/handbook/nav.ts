@@ -1,9 +1,8 @@
-// Ways into 柚子's pages from elsewhere (2.0 P1): its 手册 at a chapter (and 管理's column), and a conversation on the
+// Ways into 柚子's pages from elsewhere (2.0 P1): its 手册 at a chapter, and a conversation on the
 // 柚子 page (2.0 P3: the main one, or a 子对话 there, which moves on to 子对话). Both go by the location's state, like a 全局搜索 hit (shared/open.ts): the page picks it up and clears it.
 import { useTabs } from "@/app/tabs";
-import type { ManageTab } from "../Manage";
 
-export type Chapter = "tools" | "skills" | "prompts" | "persona" | "memo" | "agents" | "whole" | "presets" | "services" | "privacy" | "data" | "manage";
+export type Chapter = "tools" | "skills" | "prompts" | "persona" | "memo" | "sides" | "templates" | "agents" | "whole" | "presets" | "services" | "privacy" | "data";
 
 export const CHAPTERS: readonly { value: Chapter; label: string }[] = [
   { value: "tools", label: "工具" },
@@ -11,21 +10,22 @@ export const CHAPTERS: readonly { value: Chapter; label: string }[] = [
   { value: "prompts", label: "提示词" },
   { value: "persona", label: "人格" },
   { value: "memo", label: "记忆本" },
+  { value: "sides", label: "子对话模板" },
+  { value: "templates", label: "提示词模板" },
   { value: "agents", label: "子代理" },
   { value: "whole", label: "看全文" },
   { value: "presets", label: "预设" },
   { value: "services", label: "本机服务" },
   { value: "privacy", label: "隐私" },
   { value: "data", label: "数据" },
-  { value: "manage", label: "管理" },
 ];
 
 export const isChapter = (v: unknown): v is Chapter => CHAPTERS.some((c) => c.value === v);
 
-export type HandbookRequest = { chapter: Chapter; tab?: ManageTab };
+export type HandbookRequest = { chapter: Chapter };
 
-/** The state that opens the 手册 at `chapter` (管理 at `tab`). */
-export const handbookState = (chapter: Chapter, tab?: ManageTab) => ({ handbook: { chapter, tab } satisfies HandbookRequest });
+/** The state that opens the 手册 at `chapter`. */
+export const handbookState = (chapter: Chapter) => ({ handbook: { chapter } satisfies HandbookRequest });
 
 /** The state that opens a conversation on the 柚子 page (YouziPage's useOpenRequest). */
 export const sessionState = (id: number) => ({ open: { module: "youzi", kind: "session", id, title: "", detail: null, parent: null, day: null, amount: null, currency: null, flow: null } });
@@ -37,7 +37,7 @@ export const messageState = (id: number) => ({ open: { module: "youzi", kind: "m
 export function useYouziNav() {
   const tabs = useTabs();
   return {
-    handbook: (chapter: Chapter, tab?: ManageTab) => tabs.open("/youzi/handbook", handbookState(chapter, tab)),
+    handbook: (chapter: Chapter) => tabs.open("/youzi/handbook", handbookState(chapter)),
     schedules: () => tabs.open("/youzi/schedules"),
     kb: () => tabs.open("/youzi/kb"),
     session: (id: number) => tabs.open("/youzi/chat", sessionState(id)),

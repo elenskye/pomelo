@@ -1,7 +1,8 @@
 //! 2.0 P4 整理: the main conversation in segments, their summaries, and those folded by week and month (requirements
-//! 「柚子（AI）· 主对话」).
-//! - Segments (`talk_segments`) cover message ids first_id..=last_id (the main conversation has no versions, so ids run
-//!   in order). `sync` keeps them in step: a gap of GAP_MIN minutes starts a new one; one whose text passes
+//! 「柚子（AI）· 主对话」). 2.0 P6: every 子对话 the same way (its own segments, digests and recent text; no chunks, so
+//! nothing is recalled from it: the main conversation finds it with talk_recall).
+//! - Segments (`talk_segments`) cover message ids first_id..=last_id (ids run in order along a path; a 子对话 with versions
+//!   counts only the messages on its shown path, `lines`; segments made before a version switch stay as they were). `sync` keeps them in step: a gap of GAP_MIN minutes starts a new one; one whose text passes
 //!   SEGMENT_TOKENS closes at its next reply; the open one closes once GAP_MIN minutes pass with nothing said.
 //! - A closed segment gets a topic (≤ 8 字) and a summary (≤ 300 字) from the 整理 preset (preference `tidy.model`, default
 //!   Flash 快答) in the background (`run`: every minute from youzi/mod.rs, one at a time); after 3 failures it counts as
@@ -11,7 +12,7 @@
 //!   that exists merges with what is new. The segments and weeks keep pointing at what they went into.
 //! - Chunks: closed segments are cut into pieces (`pieces`: a message's sentences up to PIECE chars, with who said it)
 //!   and embedded into search.db (`talk_chunks`) for recall.rs. Derived: a rebuilt search.db is refilled by `run`.
-//! - The recent text (`raw_from`, preference `talk.raw_from`, a message id): about RAW tokens; it moves forward only
+//! - The recent text (`raw_from`, preference `talk.raw_from` / `talk.raw_from.<session>` for a 子对话, a message id): about RAW tokens; it moves forward only
 //!   once the text from it passes 1.25× that, to the start of a done segment (earlier ones all done), so the cached
 //!   prefix holds between messages. A smaller window than RAW needs is left to context.rs `fit` (oldest dropped).
 //! - What a request gets before the recent text (`earlier`): months, unfolded weeks, unfolded summaries of segments
@@ -94,8 +95,10 @@ pub struct Line {
     pub at: String,
 }
 
-/// Messages with text after `after` up to `upto`, in order, stopping before one still being written.
+/// Messages with text after `after` up to `upto`, in order, stopping before one still being written (a 子对话: on its
+/// shown path only).
 pub fn lines(conn: &Connection, session: i64, after: i64, upto: i64) -> Result<Vec<Line>, String> {
+    let on_path: Option<std::collections::HashSet<i64>> = if super::talk::kind(conn, session)? == super::talk::SIDE { Some(super::chat::bare_path(conn, session)?.into_iter().map(|m| m.id).collect()) } else { None };
     let mut st = conn.prepare("SELECT id, role, content, state, created_at, tag FROM messages WHERE session_id = ?1 AND id > ?2 AND id <= ?3 ORDER BY id").map_err(err)?;
     let rows = st
         .query_map(params![session, after, upto], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, Option<String>>(5)?)))
@@ -106,7 +109,7 @@ pub fn lines(conn: &Connection, session: i64, after: i64, upto: i64) -> Result<V
         if state == "streaming" {
             break;
         }
-        if content.trim().is_empty() || (role != "user" && role != "assistant") {
+        if content.trim().is_empty() || (role != "user" && role != "assistant") || on_path.as_ref().is_some_and(|p| !p.contains(&id)) {
             continue;
         }
         let text = match tag {
@@ -173,7 +176,8 @@ pub fn sync(conn: &Connection, session: i64, now: &str) -> Result<(), String> {
 
 /// Where the recent text starts for a budget of `budget` tokens (moves the stored start forward when it has to).
 pub fn raw_from(conn: &Connection, session: i64, budget: i64) -> Result<i64, String> {
-    let from: i64 = pref_get(conn, RAW_FROM)?.unwrap_or(0);
+    let key = raw_key(conn, session)?;
+    let from: i64 = pref_get(conn, &key)?.unwrap_or(0);
     let sizes: Vec<(i64, i64)> = lines(conn, session, from - 1, i64::MAX)?.iter().map(|l| (l.id, estimate(&l.text))).collect();
     let total: i64 = sizes.iter().map(|s| s.1).sum();
     if total <= budget * 5 / 4 {
@@ -194,13 +198,23 @@ pub fn raw_from(conn: &Connection, session: i64, budget: i64) -> Result<i64, Str
     if best <= from {
         return Ok(from);
     }
-    pref_set(conn, RAW_FROM, &best)?;
+    pref_set(conn, &key, &best)?;
     Ok(best)
 }
 
+/// Where a session keeps its recent text's start.
+fn raw_key(conn: &Connection, session: i64) -> Result<String, String> {
+    Ok(if super::talk::kind(conn, session)? == super::talk::MAIN { RAW_FROM.to_string() } else { format!("{RAW_FROM}.{session}") })
+}
+
 /// The stored start, as it is.
-pub fn raw_start(conn: &Connection) -> Result<i64, String> {
-    Ok(pref_get(conn, RAW_FROM)?.unwrap_or(0))
+pub fn raw_start(conn: &Connection, session: i64) -> Result<i64, String> {
+    Ok(pref_get(conn, &raw_key(conn, session)?)?.unwrap_or(0))
+}
+
+/// The sessions kept in segments: the main conversation and every 子对话.
+pub fn tidied(kind: &str) -> bool {
+    kind == super::talk::MAIN || kind == super::talk::SIDE
 }
 
 // ---------- what goes before it ----------
@@ -214,14 +228,20 @@ pub struct Earlier {
 }
 
 pub const EARLIER_HEAD: &str = "【更早聊过的，整理成了摘要（原文还在，要细节用 talk_recall 找）】";
+/// A 子对话's (it may have no talk_recall).
+pub const EARLIER_SIDE_HEAD: &str = "【这个对话更早聊过的，整理成了摘要】";
 
 impl Earlier {
     pub fn text(&self) -> Option<String> {
+        self.text_under(EARLIER_HEAD)
+    }
+
+    pub fn text_under(&self, head: &str) -> Option<String> {
         if self.items.is_empty() {
             return None;
         }
         let body: Vec<String> = self.items.iter().map(|(h, t)| format!("### {h}\n{t}")).collect();
-        Some(format!("{EARLIER_HEAD}\n\n{}", body.join("\n\n")))
+        Some(format!("{head}\n\n{}", body.join("\n\n")))
     }
 }
 
@@ -318,7 +338,7 @@ pub fn jobs(conn: &Connection, session: i64, now: &str) -> Result<Vec<Job>, Stri
         let text = segment_text(conn, session, &s)?;
         out.push(Job::Summary(s, text));
     }
-    let from = raw_start(conn)?;
+    let from = raw_start(conn, session)?;
     // weeks: done segments more than 7 days old, before the recent text, not folded yet
     let mut st = conn
         .prepare(
@@ -537,12 +557,24 @@ async fn pass(app: &AppHandle) -> Result<(), String> {
     if !st.youzi.is_open() {
         return Ok(());
     }
-    let session = st.youzi.with_db(|c| {
+    // the main conversation, then each 子对话 (not while it writes)
+    let (session, sessions) = st.youzi.with_db(|c| {
         let main = super::talk::main_id(c)?;
-        sync(c, main, &now(c)?)?;
-        Ok(main)
+        let mut all = vec![main];
+        let mut q = c.prepare("SELECT id FROM sessions WHERE kind = 'side' AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id) ORDER BY id").map_err(err)?;
+        let sides = q.query_map([], |r| r.get::<_, i64>(0)).map_err(err)?.collect::<Result<Vec<_>, _>>().map_err(err)?;
+        all.extend(sides);
+        Ok((main, all))
     })?;
-    let jobs = st.youzi.with_db(|c| jobs(c, session, &now(c)?))?;
+    let mut todo: Vec<(i64, Job)> = vec![];
+    for s in sessions.into_iter().filter(|s| *s == session || !st.youzi.runs.busy_in(*s)) {
+        let mine = st.youzi.with_db(|c| {
+            sync(c, s, &now(c)?)?;
+            jobs(c, s, &now(c)?)
+        })?;
+        todo.extend(mine.into_iter().map(|j| (s, j)));
+    }
+    let jobs = todo;
     // the 记忆本 too (2.0 P5): when I asked, or 常驻 is over its size
     let memo = st.youzi.with_db(|c| super::memory::tidy_needed(c))?;
     if !jobs.is_empty() || memo.is_some() {
@@ -550,9 +582,9 @@ async fn pass(app: &AppHandle) -> Result<(), String> {
         let (route, _, started) = super::schedule::route(&st.youzi, Some(&code)).await?;
         // thinking and 强度 as the 整理 preset says (each job a call of its own)
         let opts = Options { thinking: Some(route.level.thinking()), effort: route.level.effort(), max_tokens: Some(2000 + if route.level.thinking() { room(route.window) } else { 0 }), ..Default::default() };
-        for job in &jobs {
+        for (s, job) in &jobs {
             let r = write(&route.target, opts.clone(), job).await;
-            if let Err(e) = st.youzi.with_db(|c| save(c, session, job, r)) {
+            if let Err(e) = st.youzi.with_db(|c| save(c, *s, job, r)) {
                 eprintln!("[tidy] {e}");
             }
         }

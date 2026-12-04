@@ -70,12 +70,18 @@ pub enum Group {
     Memory,
     Schedule,
     Open,
+    /// 开子对话 (2.0 P6).
+    Side,
     Ask,
     Agent,
 }
 
 /// The 手册's order.
-pub const GROUPS: [Group; 11] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Kb, Group::Memory, Group::Schedule, Group::Open, Group::Ask, Group::Agent];
+pub const GROUPS: [Group; 12] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Kb, Group::Memory, Group::Schedule, Group::Open, Group::Side, Group::Ask, Group::Agent];
+
+/// What a 子对话 can tick (2.0 P6), in this order. 查知识库 needs no tick (the Inbox and its libraries); the 记忆 tools go
+/// with its 写记忆 switch; 开子对话 and 各助手自己的 are never a 子对话's.
+pub const SIDE_GROUPS: [Group; 8] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Schedule, Group::Open, Group::Ask];
 
 impl Group {
     pub fn label(self) -> &'static str {
@@ -89,9 +95,32 @@ impl Group {
             Group::Memory => "记忆",
             Group::Schedule => "定时任务",
             Group::Open => "打开页面",
+            Group::Side => "子对话",
             Group::Ask => "问我",
             Group::Agent => "各助手自己的",
         }
+    }
+
+    /// As a 子对话 stores it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Group::Data => "data",
+            Group::Write => "write",
+            Group::Search => "search",
+            Group::Web => "web",
+            Group::Files => "files",
+            Group::Kb => "kb",
+            Group::Memory => "memory",
+            Group::Schedule => "schedule",
+            Group::Open => "open",
+            Group::Side => "side",
+            Group::Ask => "ask",
+            Group::Agent => "agent",
+        }
+    }
+
+    pub fn of_key(key: &str) -> Option<Group> {
+        GROUPS.into_iter().find(|g| g.key() == key)
     }
 }
 
@@ -150,6 +179,8 @@ pub enum Handler {
     Open,
     /// 往知识库加: into the reply's card (act/kb.rs).
     KbAdd,
+    /// 开子对话: into the reply's card (act/side.rs).
+    SideOpen,
     /// 翻旧对话 (recall.rs).
     Recall,
     /// 记忆本 (memory.rs).
@@ -258,8 +289,8 @@ const F_RULE: &[Field] = &[need("name", "叫什么", ""), need("path", "在哪",
 const F_MOVE: &[Field] = &[need("items", "改名或挪哪些", "")];
 const F_TOOLBOX: &[Field] = &[need("view", "做什么", "")];
 const F_QBANK: &[Field] = &[may("request", "要什么题"), may("count", "几道")];
-const F_SCHEDULE_ADD: &[Field] = &[need("name", "名称", ""), need("every", "多久一次", "问每天、每周几还是每月几号"), need("at", "几点", "问几点（给 08:00、20:00 这样的选项，或用填空题）"), need("prompt", "到点做什么", ""), may("profile", "预设")];
-const F_SCHEDULE_EDIT: &[Field] = &[need("id", "哪个定时任务", "先用 pomelo_schedules 认编号"), may("name", "名称"), may("every|day|month|at", "什么时候"), may("prompt", "到点做什么"), may("profile", "预设"), may("enabled", "开关")];
+const F_SCHEDULE_ADD: &[Field] = &[need("name", "名称", ""), need("every", "多久一次", "问每天、每周几还是每月几号"), need("at", "几点", "问几点（给 08:00、20:00 这样的选项，或用填空题）"), need("prompt", "到点做什么", ""), may("profile", "预设"), may("into", "写进哪个子对话")];
+const F_SCHEDULE_EDIT: &[Field] = &[need("id", "哪个定时任务", "先用 pomelo_schedules 认编号"), may("name", "名称"), may("every|day|month|at", "什么时候"), may("prompt", "到点做什么"), may("profile", "预设"), may("into", "写进哪个子对话"), may("enabled", "开关")];
 const F_SCHEDULE_DELETE: &[Field] = &[need("id", "哪个定时任务", "先用 pomelo_schedules 认编号")];
 const F_OPEN: &[Field] = &[need("page", "打开哪里", ""), may("find", "哪一条"), may("month", "哪个月")];
 const F_MEMO_ADD: &[Field] = &[need("group", "哪个组", ""), need("content", "记什么", "")];
@@ -268,6 +299,7 @@ const F_MEMO_MERGE: &[Field] = &[need("ids", "哪几条", ""), need("content", "
 const F_MEMO_MOVE: &[Field] = &[need("id", "哪一条", ""), need("layer", "常驻还是档案", "")];
 const F_MEMO_DELETE: &[Field] = &[need("id", "哪一条", "")];
 const F_MEMO_TIDY: &[Field] = &[];
+const F_SIDE_OPEN: &[Field] = &[need("name", "名字", "问这个子对话叫什么"), may("prompt", "提示词"), may("template", "从哪个模板开")];
 const F_KB_ADD: &[Field] = &[need("folder|url", "文件夹或网页", "问要加哪个文件夹或网页"), may("library", "加到哪个库")];
 
 fn module(o: &Offering, key: &str) -> Option<Value> {
@@ -353,6 +385,7 @@ pub const SPECS: &[Spec] = &[
     spec(skills::files::TOOL, "读文件", Group::Files, Effect::Read, CHAT, Handler::File, |o| skill_of(o, skills::FILES)).skill(skills::FILES),
     spec(skills::KB_TOOL, "查知识库", Group::Kb, Effect::Read, CHAT, Handler::Kb, |o| skill_of(o, skills::KB)).skill(skills::KB).gate("知识库的文件夹"),
     spec(act::kb::TOOL, "往知识库加", Group::Kb, Effect::Propose, MAIN, Handler::KbAdd, |_| Some(act::kb::definition())).fields(F_KB_ADD),
+    spec(act::side::TOOL, "开子对话", Group::Side, Effect::Propose, MAIN, Handler::SideOpen, |_| Some(act::side::definition())).fields(F_SIDE_OPEN),
     // 记忆本 (memory.rs): where the 记忆本 is written (the main conversation)
     spec(super::memory::ADD, "记一条", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::ADD)).fields(F_MEMO_ADD),
     spec(super::memory::EDIT, "改写", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::EDIT)).fields(F_MEMO_EDIT),
@@ -445,8 +478,27 @@ pub struct Situation {
     pub tables: bool,
     /// Nobody may be there to answer (备份's automatic look): no 问我.
     pub unattended: bool,
-    /// It writes the 记忆本 (the main conversation): its groups' names, for the memory tools.
+    /// It writes the 记忆本 (the main conversation, a 子对话 with 写记忆): its groups' names, for the memory tools.
     pub memo_groups: Option<Vec<String>>,
+    /// A 子对话 (2.0 P6): the groups it ticked — only their tools, plus 查知识库 and (with `memo_groups`) the memory
+    /// tools. None: whatever the scene gets.
+    pub groups: Option<Vec<Group>>,
+}
+
+impl Situation {
+    /// This reply may have tools of this group.
+    pub fn has(&self, g: Group) -> bool {
+        self.groups.as_ref().map_or(true, |gs| gs.contains(&g))
+    }
+
+    fn allows(&self, sp: &Spec) -> bool {
+        self.has(sp.group) || sp.name == skills::KB_TOOL || (sp.group == Group::Memory && self.memo_groups.is_some())
+    }
+}
+
+/// A skill's group in the 手册 (its tool's; the PDF 工具箱's is 文件和工具箱).
+fn skill_group(key: &str) -> Group {
+    SPECS.iter().find(|s| s.skill == Some(key)).map_or(Group::Files, |s| s.group)
 }
 
 /// What a reply is offered.
@@ -462,7 +514,7 @@ pub struct Plan {
     pub forced: Vec<String>,
     /// 读文件 is offered: long material goes as an outline and excerpts (skills/files.rs).
     pub reads_files: bool,
-    /// DevJanitor's conversation: its own tools, no Pomelo data.
+    /// No Pomelo data (DevJanitor's conversation, a 子对话 without 查数据): no 查数据 part.
     pub own: bool,
 }
 
@@ -473,6 +525,8 @@ fn chosen(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, s: 
     let (asked, ctx) = if scene == Scene::Janitor { (&[][..], janitor) } else { (&s.asked[..], s.ctx) };
     let mut offered = skills::offered(youzi, env, asked, ctx);
     offered.retain(|sk| skill_scenes(sk.key).contains(&scene));
+    // a 子对话: the skills of the groups it ticked (查知识库 always)
+    offered.retain(|sk| sk.key == skills::KB || s.has(skill_group(sk.key)));
     // 「Seeker 资料」: not when both Seeker and Rater are hidden; the 题库 SKILLs not when Rater is
     offered.retain(|sk| sk.key != skills::SEEKER || [data::SEEKER, data::RATER].iter().any(|m| !access.hidden.iter().any(|h| h == m)));
     offered.retain(|sk| qbank::category(sk.tool).is_none() || !access.hidden.iter().any(|h| h == data::RATER));
@@ -485,7 +539,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let skills_now = chosen(youzi, env, access, scene, s);
     let any = !access.offered().is_empty() || [Template::List, Template::Progress].iter().any(|t| !access.made_offered(*t).is_empty());
     let o = Offering { access, situation: s, skills: &skills_now, any };
-    let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.scenes.contains(&scene)).filter_map(|sp| (sp.define)(&o)).collect();
+    let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.scenes.contains(&scene) && s.allows(sp)).filter_map(|sp| (sp.define)(&o)).collect();
     // the installed engine's tools that go with these skills (this is where a reply reads its list)
     let keys: Vec<&str> = skills_now.iter().map(|sk| sk.key).collect();
     tools.extend(enginekit::definitions(&keys));
@@ -505,7 +559,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let skilled = skills::instructions(&skills_now, asked);
     let verify = scene != Scene::Janitor && skills::verifies(&skills_now);
     let reads_files = skills_now.iter().any(|sk| sk.key == skills::FILES);
-    Some(Plan { tools, writing: String::new(), skilled, verify, forced, reads_files, own: scene == Scene::Janitor })
+    Some(Plan { tools, writing: String::new(), skilled, verify, forced, reads_files, own: scene == Scene::Janitor || !s.has(Group::Data) })
 }
 
 /// The 底线 of the 自己做 tools and of asking for what is missing (a conversation).
@@ -515,12 +569,12 @@ pub const OWN_RULES: &str = "【自己做和缺了要问】你可以自己新建
 - 我明确要删时才删定时任务；芝麻开门打不开。";
 
 /// The writing part of the system message: the names to pick from, for a scene that may propose Pomelo writes; a
-/// conversation also gets the 自己做 rules.
-pub fn with_writing(plan: &mut Plan, pomelo: &Connection, access: &data::Access, today: &str, scene: Scene) {
-    if WRITES.contains(&scene) {
+/// conversation also gets the 自己做 rules (a 子对话: only with 记和改 / 定时任务 / 打开页面 ticked).
+pub fn with_writing(plan: &mut Plan, pomelo: &Connection, access: &data::Access, today: &str, scene: Scene, s: &Situation) {
+    if WRITES.contains(&scene) && s.has(Group::Write) {
         plan.writing = act::instructions(pomelo, access, today).unwrap_or_default();
     }
-    if scene == Scene::Chat {
+    if scene == Scene::Chat && [Group::Write, Group::Schedule, Group::Open].iter().any(|g| s.has(*g)) {
         plan.writing = [plan.writing.as_str(), OWN_RULES].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     }
 }

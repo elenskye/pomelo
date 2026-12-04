@@ -1,21 +1,23 @@
 // 知识库 (v0.4.5 阶段 7; rules in Rust knowledge.rs): the manager (柚子's 知识库 subpage since 2.0 P1: libraries on the left — new, rename, delete, drag to reorder — and the chosen one's folders and saved
 // web pages on the right, with how their index stands and 「发给云端」), the composer's 知识库 button (kept per
 // conversation like 思考; its menu picks the libraries: the conversation's own, else all). 2.0 P3: every conversation exists
-// before its first question (no drafts, no projects); its switch and libraries are read from Rust.
+// before its first question (no drafts, no projects); its switch and libraries are read from Rust. 2.0 P6: the Inbox, first
+// and fixed (no rename, delete or drag): what was attached, plus files and pages added here; a copy there can be renamed or
+// taken out (the attachment stays in its conversation).
 import { useEffect, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { Check, ChevronDown, ChevronRight, Ellipsis, Folder, Globe, LibraryBig, Plus } from "@/shared/icons";
+import { Archive, Check, ChevronDown, ChevronRight, Ellipsis, FileText, Folder, Globe, LibraryBig, Plus } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { InlineName } from "@/shared/InlineName";
 import { Modal } from "@/shared/Modal";
 import { useSortable } from "@/shared/sortable";
-import { Button, IconButton, PageHeader, RefreshButton, Switch, TextInput } from "@/shared/ui";
+import { IconButton, PageHeader, RefreshButton, Switch, TextInput } from "@/shared/ui";
 import { youziApi, type KbDraft, type KbLibrary, type KbPlan, type KbSource } from "./api";
 import { toolClass, usePopover } from "./Composer";
-import { WebDialog } from "./Files";
+import { WebDialog, useImport } from "./Files";
 
 const KB_KEY = ["youzi", "kb"];
 
@@ -156,8 +158,23 @@ export function KnowledgePage() {
               <Plus size={13} />
             </IconButton>
           </div>
+          {libraries
+            .filter((l) => l.inbox)
+            .map((l) => (
+              <button
+                key={l.id}
+                type="button"
+                onClick={() => setChosen(l.id)}
+                aria-current={l.id === shown?.id}
+                className={`flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${l.id === shown?.id ? "bg-accent" : "hover:bg-muted/70"}`}
+              >
+                <Archive size={14} className="shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">{l.name}</span>
+                {l.sources.some((s) => s.building) && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" aria-label="正在建立索引" />}
+              </button>
+            ))}
           <div ref={sort.listRef}>
-            {libraries.map((l) => (
+            {libraries.filter((l) => !l.inbox).map((l) => (
               <div key={l.id} {...sort.item(l.id)} className="group">
                 <button
                   type="button"
@@ -172,11 +189,6 @@ export function KnowledgePage() {
               </div>
             ))}
           </div>
-          {data && !libraries.length && (
-            <Button className="mx-2 mt-2" onClick={() => setNaming({ id: null, name: "" })}>
-              <Plus size={14} /> 新建库
-            </Button>
-          )}
         </nav>
         <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
           {data?.error && <p className="mb-3 rounded-control bg-destructive/10 px-3 py-2 text-sm text-destructive">索引失败：{data.error}</p>}
@@ -226,7 +238,11 @@ function LibraryPane(props: { library: KbLibrary; onChanged: () => void }) {
   const [renaming, setRenaming] = useState(false);
   const [confirm, confirmDialog] = useConfirm();
   const [web, setWeb] = useState(false);
+  const { choose } = useImport();
   const act = (p: Promise<unknown>) => void p.then(props.onChanged, (e) => toast(errorText(e), "error"));
+  const addFiles = async () => {
+    for (const f of await choose(true)) act(youziApi.kbFileAdd(f.id));
+  };
   const addFolder = async () => {
     const picked = await openDialog({ directory: true, multiple: false, title: "添加文件夹" });
     if (typeof picked === "string") act(youziApi.kbFolderAdd(l.id, picked));
@@ -257,17 +273,15 @@ function LibraryPane(props: { library: KbLibrary; onChanged: () => void }) {
           ariaLabel="添加"
           value={null}
           align="end"
-          options={[
-            { value: "folder", label: "文件夹…" },
-            { value: "web", label: "网页…" },
-          ]}
-          onChange={(v) => (v === "folder" ? void addFolder() : v === "web" ? setWeb(true) : null)}
+          options={[l.inbox ? { value: "file", label: "文件…" } : { value: "folder", label: "文件夹…" }, { value: "web", label: "网页…" }]}
+          onChange={(v) => (v === "folder" ? void addFolder() : v === "file" ? void addFiles() : v === "web" ? setWeb(true) : null)}
           renderTrigger={() => (
             <span className="flex items-center gap-1">
               <Plus size={14} /> 添加
             </span>
           )}
         />
+        {!l.inbox && (
         <Dropdown<string | null>
           plain
           ariaLabel={`知识库操作：${l.name}`}
@@ -279,8 +293,9 @@ function LibraryPane(props: { library: KbLibrary; onChanged: () => void }) {
           renderTrigger={() => <Ellipsis size={14} />}
           triggerClassName="rounded-control p-1.5 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         />
+        )}
       </div>
-      {!l.sources.length && <p className="py-8 text-center text-sm text-muted-foreground">还没有文件夹或网页</p>}
+      {!l.sources.length && !l.inbox && <p className="py-8 text-center text-sm text-muted-foreground">还没有文件夹或网页</p>}
       <div className="flex flex-col">
         {l.sources.map((s) => (
           <SourceRow key={s.id} source={s} act={act} confirm={confirm} />
@@ -288,7 +303,7 @@ function LibraryPane(props: { library: KbLibrary; onChanged: () => void }) {
       </div>
       {web && (
         <WebDialog
-          onAdded={(f) => act(youziApi.kbWebAdd(l.id, f.id))}
+          onAdded={(f) => act(l.inbox ? youziApi.kbFileAdd(f.id) : youziApi.kbWebAdd(l.id, f.id))}
           onClose={() => setWeb(false)}
         />
       )}
@@ -299,7 +314,7 @@ function LibraryPane(props: { library: KbLibrary; onChanged: () => void }) {
 
 /** How a source's index stands, in a few words. */
 function status(s: KbSource): { text: string; bad?: boolean } {
-  if (s.missing) return { text: s.kind === "web" ? "网页副本已删除" : "找不到文件夹", bad: true };
+  if (s.missing) return { text: s.kind === "web" ? "网页副本已删除" : s.kind === "file" ? "文件副本已删除" : "找不到文件夹", bad: true };
   if (s.building) return { text: `索引中 ${s.ready + s.failed.length}/${s.files}` };
   if (s.kind === "folder" && s.files === 0 && s.images === 0 && !s.scans) return { text: "没有能读的文件" };
   const parts = [s.kind === "folder" ? `${s.files} 个文件` : s.pending ? "未索引" : "已索引"];
@@ -317,8 +332,9 @@ function SourceRow(props: { source: KbSource; act: (p: Promise<unknown>) => void
   const s = props.source;
   const toast = useToast();
   const [showFailed, setShowFailed] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const st = status(s);
-  const Icon = s.kind === "web" ? Globe : Folder;
+  const Icon = s.kind === "web" ? Globe : s.kind === "file" ? FileText : Folder;
   const open = (path: string) => void youziApi.kbOpen(s.id, path).catch((e) => toast(errorText(e), "error"));
   const remove = async () => {
     if (await props.confirm({ title: `从知识库移除「${s.name}」？`, confirmLabel: "移除", danger: true })) props.act(youziApi.kbSourceRemove(s.id));
@@ -328,9 +344,21 @@ function SourceRow(props: { source: KbSource; act: (p: Promise<unknown>) => void
       <div className="flex items-center gap-3">
         <Icon size={16} className="shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
-          <button type="button" onClick={() => open("")} className="block max-w-full truncate text-left text-sm hover:underline">
-            {s.name}
-          </button>
+          {renaming ? (
+            <InlineName
+              initial={s.name}
+              label="名字"
+              max={80}
+              onDone={(name) => {
+                setRenaming(false);
+                if (name !== null) props.act(youziApi.kbSourceRename(s.id, name));
+              }}
+            />
+          ) : (
+            <button type="button" onClick={() => open("")} className="block max-w-full truncate text-left text-sm hover:underline">
+              {s.name}
+            </button>
+          )}
           <p className="truncate text-xs text-muted-foreground">{s.kind === "folder" ? home(s.path ?? "") : (s.url ?? "")}</p>
           <p className={`text-xs ${st.bad ? "text-destructive" : "text-muted-foreground"}`}>
             {st.text}
@@ -355,11 +383,12 @@ function SourceRow(props: { source: KbSource; act: (p: Promise<unknown>) => void
           value={null}
           align="end"
           options={[
-            { value: "open", label: s.kind === "web" ? "打开网页" : "在访达中打开" },
+            { value: "open", label: s.kind === "web" ? "打开网页" : s.kind === "file" ? "打开" : "在访达中打开" },
+            ...(s.kind === "folder" ? [] : [{ value: "rename", label: "改名" }]),
             { value: "rebuild", label: "重建索引" },
           ]}
           actions={[{ label: <span className="text-destructive">移除…</span>, onSelect: () => void remove() }]}
-          onChange={(v) => (v === "open" ? open("") : v === "rebuild" ? props.act(youziApi.kbSourceRebuild(s.id)) : null)}
+          onChange={(v) => (v === "open" ? open("") : v === "rename" ? setRenaming(true) : v === "rebuild" ? props.act(youziApi.kbSourceRebuild(s.id)) : null)}
           renderTrigger={() => <Ellipsis size={14} />}
           triggerClassName="rounded-control p-1.5 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         />

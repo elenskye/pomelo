@@ -1,26 +1,28 @@
 // 柚子 → 子对话 (2.0 P3, docs/requirements.md「柚子（AI）」): conversations of their own beside the main one, each with its own
-// prompt and none of 柚子's persona, memories or tools (rules in Rust talk.rs). The list (drag to reorder, newest first),
-// 新建 (blank or from a 模板), and one open: its name renamed in place, 配置 (icon, prompt, 私密, delete), versions.
+// prompt and (2.0 P6) what it is set up with — nothing unless ticked (rules in Rust talk.rs, library.rs). The list (drag to
+// reorder, newest first; a dot: a 定时任务 wrote there), 新建 (blank or from a 模板), and one open: its name renamed in place,
+// 配置 (SideSetup.tsx, 私密, delete), its own 预设 in the header, versions.
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, GripVertical, Lock, Plus, SlidersHorizontal, Trash2 } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
-import { IconField, StoredIcon } from "@/shared/iconLibrary";
+import { StoredIcon } from "@/shared/iconLibrary";
 import { InlineName } from "@/shared/InlineName";
-import { MdField } from "@/shared/editor/MdField";
 import { useOpenRequest } from "@/shared/open";
 import { usePageKeys } from "@/shared/panel";
 import { useSortable } from "@/shared/sortable";
 import { stampDay } from "@/shared/dates";
 import { Button, IconButton, PageHeader, Switch } from "@/shared/ui";
 import { usePageContext } from "@/app/pageContext";
-import { SIDES_KEY, youziApi, useSides, useSideTemplates, type SideRow } from "./api";
+import { SIDES_KEY, youziApi, useSides, useSideTemplates, useYouziStatus, type SideRow } from "./api";
 import { ChatView } from "./ChatView";
 import { useConversation } from "./conversation";
-import { ModelMenu } from "./ModelMenu";
+import { SideModelMenu } from "./ModelMenu";
+import { SideSetupForm, type SideDraft } from "./SideSetup";
 import type { TranscriptHandle } from "./Transcript";
+import { messagesKey } from "./useChat";
 
 export function SidesPage() {
   const location = useLocation();
@@ -36,6 +38,10 @@ export function SidesPage() {
     setReveal(h.parent != null ? { id: h.parent, query: "", key: Date.now() } : null);
   });
   const sides = useSides().data;
+  // a 定时任务 that writes into a 子对话 added to the unseen count: its dot shows
+  const qc = useQueryClient();
+  const unseen = useYouziStatus().data?.unseen;
+  useEffect(() => void qc.invalidateQueries({ queryKey: SIDES_KEY }), [unseen]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = sides?.find((s) => s.id === openId) ?? null;
   usePageContext({ module: "youzi", page: "子对话", record: open ? { kind: "session", id: open.id, label: open.title } : null });
   if (openId != null && sides && !open) setOpenId(null);
@@ -55,7 +61,7 @@ function SideList(props: { sides: SideRow[]; onOpen: (id: number) => void }) {
   );
   const create = (tpl: number | null) => {
     const t = templates.find((x) => x.id === tpl);
-    youziApi.sideCreate(t?.name ?? "新的子对话", t?.prompt ?? "", null).then(
+    youziApi.sideCreate(t?.name ?? "新的子对话", t?.prompt ?? "", t?.icon ?? null, t?.setup ?? null).then(
       (id) => qc.invalidateQueries({ queryKey: SIDES_KEY }).then(() => props.onOpen(id)),
       (e) => toast(errorText(e), "error"),
     );
@@ -90,6 +96,7 @@ function SideList(props: { sides: SideRow[]; onOpen: (id: number) => void }) {
                 <StoredIcon icon={s.icon} size={20} fallback={<span className="yz-side-dot" />} />
                 <span className="min-w-0 flex-1 truncate">{s.title}</span>
                 {s.private && <Lock size={13} className="shrink-0 text-muted-foreground" />}
+                {s.unseen > 0 && <span aria-label="有新的" className="size-2 shrink-0 rounded-full bg-primary" />}
                 <span className="shrink-0 text-xs text-muted-foreground">{stampDay(s.updatedAt)}</span>
               </button>
             </div>
@@ -109,9 +116,12 @@ function SideOpen(props: { side: SideRow; reveal: { id: number; query: string; k
   const c = useConversation({ sessionId: s.id, kind: "side", onStart: () => transcript.current?.toBottom() });
   const [renaming, setRenaming] = useState(false);
   const [config, setConfig] = useState(false);
-  const [prompt, setPrompt] = useState(s.prompt);
   const refresh = () => qc.invalidateQueries({ queryKey: SIDES_KEY });
   const fail = (e: unknown) => toast(errorText(e), "error");
+  // what a 定时任务 wrote here shows, and counts as seen once it is open
+  useEffect(() => {
+    if (s.unseen > 0) void Promise.all([qc.invalidateQueries({ queryKey: messagesKey(s.id) }), youziApi.sideSeen(s.id).then(refresh)]);
+  }, [s.id, s.unseen]); // eslint-disable-line react-hooks/exhaustive-deps
   usePageKeys({
     onFind: () => transcript.current?.openFind(),
     onEscape: () => {
@@ -158,32 +168,56 @@ function SideOpen(props: { side: SideRow; reveal: { id: number; query: string; k
           <IconButton label={`配置「${s.title}」`} tip="配置" onClick={() => setConfig((x) => !x)}>
               <SlidersHorizontal size={16} />
             </IconButton>
-          {c.status && !c.status.error && <ModelMenu status={c.status} />}
+          {c.status && !c.status.error && <SideModelMenu status={c.status} profile={s.setup.profile} onChange={(p) => youziApi.sideProfile(s.id, p).then(refresh, fail)} />}
         </div>
       </header>
-      {config && (
-        <div className="yz-side-config rounded-card border bg-card">
-          <div className="flex items-center gap-3">
-            <IconField icon={s.icon} label="图标" onChange={(icon) => youziApi.sideIcon(s.id, icon).then(refresh, fail)} />
-            <button type="button" className="min-w-0 flex-1 truncate text-left" onClick={() => setRenaming(true)}>
-              {s.title}
-            </button>
-          </div>
-          <MdField label="提示词" rows={6} value={prompt} onChange={setPrompt} onBlur={() => prompt !== s.prompt && youziApi.sidePrompt(s.id, prompt).then(refresh, fail)} />
-          <div className="flex items-center gap-3 text-sm">
-            <Switch label="私密" checked={s.private} onChange={(v) => youziApi.sidePrivate(s.id, v).then(refresh, fail)} />
-            <span>私密</span>
-            <span className="flex-1" />
-            <Button variant="ghost" className="text-destructive" onClick={() => void remove()}>
-              <Trash2 size={14} /> 删除
-            </Button>
-          </div>
-        </div>
-      )}
+      {config && <SideConfig side={s} onDelete={() => void remove()} />}
       <div className="flex min-h-0 flex-1 flex-col pb-5">
         <ChatView c={c} kind="side" transcript={transcript} reveal={props.reveal} />
       </div>
       {confirmDialog}
+    </div>
+  );
+}
+
+/** 配置: saved as it changes (typing: when the field is left). */
+function SideConfig(props: { side: SideRow; onDelete: () => void }) {
+  const s = props.side;
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [draft, setDraft] = useState<SideDraft>({ name: s.title, prompt: s.prompt, icon: s.icon, setup: s.setup });
+  const refresh = () => qc.invalidateQueries({ queryKey: SIDES_KEY });
+  const fail = (e: unknown) => toast(errorText(e), "error");
+  const change = (d: SideDraft) => {
+    if (d.icon !== draft.icon) youziApi.sideIcon(s.id, d.icon).then(refresh, fail);
+    if (JSON.stringify(d.setup) !== JSON.stringify(draft.setup)) youziApi.sideSetup(s.id, d.setup).then(refresh, fail);
+    setDraft(d);
+  };
+  const blur = () => {
+    if (draft.name.trim() && draft.name.trim() !== s.title) youziApi.sideRename(s.id, draft.name).then(refresh, fail);
+    if (draft.prompt !== s.prompt) youziApi.sidePrompt(s.id, draft.prompt).then(refresh, fail);
+  };
+  // the header's preset menu changes it too
+  useEffect(() => setDraft((d) => ({ ...d, setup: { ...d.setup, profile: s.setup.profile } })), [s.setup.profile]);
+  return (
+    <div className="yz-side-config rounded-card border bg-card">
+      <div className="-m-1 flex min-h-0 flex-col gap-2.5 overflow-y-auto p-1">
+        <SideSetupForm
+          value={draft}
+          onChange={change}
+          onBlur={blur}
+          extra={
+            <div className="flex items-center gap-3 text-sm">
+              <Switch label="私密" checked={s.private} onChange={(v) => youziApi.sidePrivate(s.id, v).then(refresh, fail)} />
+              <span>私密</span>
+              <span className="flex-1" />
+              <Button variant="ghost" className="text-destructive" onClick={props.onDelete}>
+                <Trash2 size={14} /> 删除
+              </Button>
+            </div>
+          }
+        />
+      </div>
     </div>
   );
 }

@@ -88,7 +88,8 @@ pub fn drop_temp(conn: &Connection, slot: &str) -> Result<(), String> {
     conn.execute("DELETE FROM preferences WHERE key = ?1", [temp_key(slot)?]).map(|_| ()).map_err(err)
 }
 
-/// 存成子对话: the slot's temp session becomes a 子对话 (named by its first question, first in the list). Its id.
+/// 存成子对话: the slot's temp session becomes a 子对话 (named by its first question, first in the list; set up to do what
+/// it did: `Setup::of_temp`). Its id.
 pub fn keep_temp(conn: &Connection, slot: &str) -> Result<Option<i64>, String> {
     let Some(id) = temp(conn, slot)? else { return Ok(None) };
     let first = chat::bare_path(conn, id)?.into_iter().find(|m| m.role == "user").map(|m| m.content).unwrap_or_default();
@@ -99,6 +100,7 @@ pub fn keep_temp(conn: &Connection, slot: &str) -> Result<Option<i64>, String> {
     )
     .map_err(err)?;
     tx.execute("DELETE FROM preferences WHERE key = ?1", [temp_key(slot)?]).map_err(err)?;
+    super::library::set_setup(&tx, id, &super::library::Setup::of_temp())?;
     tx.commit()?;
     Ok(Some(id))
 }
@@ -158,7 +160,11 @@ pub fn unqueue(conn: &Connection, id: i64) -> Result<(), String> {
 /// Appends a reply from elsewhere to the main conversation (unseen), tagged; `run`: the run it came from (its sources,
 /// cards). Its id.
 pub fn append(conn: &Connection, tag: &str, content: &str, run: Option<i64>) -> Result<i64, String> {
-    let main = main_id(conn)?;
+    append_to(conn, main_id(conn)?, tag, content, run)
+}
+
+/// The same at the end of a session's shown path (a 子对话 a 定时任务 writes into, 2.0 P6).
+pub fn append_to(conn: &Connection, main: i64, tag: &str, content: &str, run: Option<i64>) -> Result<i64, String> {
     let leaf = chat::bare_path(conn, main)?.last().map(|m| m.id);
     let tx = Tx::begin(conn)?;
     tx.execute(
@@ -189,7 +195,9 @@ pub fn unseen(conn: &Connection) -> i64 {
 // ---------- what each kind is told ----------
 
 /// The system message's own part by kind: the floor, the persona (and the mood line) for the main conversation; the floor
-/// and the persona for temp sessions and schedules' runs; a 子对话's own prompt; nothing for an agent's (they add theirs).
+/// and the persona for temp sessions and schedules' runs; for a 子对话 (2.0 P6) the floor when it ticked any tools, the
+/// persona when 柚子的人格 is on, how to write the 记忆本 when 写记忆 is, then its own prompt; nothing for an agent's (they
+/// add theirs).
 pub fn system(conn: &Connection, session: i64) -> Result<String, String> {
     let (kind, own): (String, String) = conn.query_row("SELECT kind, instructions FROM sessions WHERE id = ?1", [session], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?.ok_or("找不到这个对话，可能已经被删除了")?;
     let persona = || super::prompts::persona(conn);
@@ -200,7 +208,13 @@ pub fn system(conn: &Connection, session: i64) -> Result<String, String> {
             format!("{}\n\n{}\n\n{}{first}\n\n{MOOD_RULE}", super::prompts::FLOOR, persona()?, super::memory::RULES)
         }
         TEMP | WORK => format!("{}\n\n{}", super::prompts::FLOOR, persona()?),
-        SIDE => own.trim().to_string(),
+        SIDE => {
+            let setup = super::library::setup(conn, session)?;
+            let floor = (!setup.tools.is_empty()).then_some(super::prompts::FLOOR.to_string());
+            let persona = if setup.persona { Some(persona()?) } else { None };
+            let rules = setup.memo_write.then_some(super::memory::RULES.to_string());
+            [floor, persona, rules, Some(own.trim().to_string())].into_iter().flatten().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
+        }
         _ => String::new(),
     })
 }
@@ -268,11 +282,15 @@ pub async fn send_queued(app: &AppHandle, session: i64, on_event: Channel<Stream
         if lines.is_empty() {
             return Ok(None);
         }
-        let b = chat::begin_run_in(&tx, session, &lines, &route.model, &route.name, &chat::Extras { attachments, ..Default::default() })?;
+        let b = chat::begin_run_in(&tx, session, &lines, &route.model, &route.name, &chat::Extras { attachments: attachments.clone(), ..Default::default() })?;
         tx.commit()?;
-        Ok(Some(b))
+        Ok(Some((b, attachments)))
     })?;
-    Ok(b.map(|b| chat::start(app, b, route, on_event)))
+    Ok(b.map(|(b, files)| {
+        let sent = chat::start(app, b, route, on_event);
+        super::knowledge::attach_to_inbox(app, session, &files);
+        sent
+    }))
 }
 
 // ---------- commands ----------

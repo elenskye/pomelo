@@ -103,12 +103,13 @@ pub const PROMPTS: &[Prompt] = &[
     entry("tidy.summary", "整理较早的对话", "整理", true, |_| context::SUMMARY_INSTRUCTIONS.to_string()),
     entry("tidy.extract", "分段阅读 · 要点", "整理", true, |_| reading::EXTRACTION.to_string()),
     entry("tidy.compress", "分段阅读 · 合并", "整理", true, |_| reading::COMPRESSION.to_string()),
-    // 整理: the main conversation's segments, weeks and months (2.0 P4, tidy.rs); what goes before the recent text and after the question
-    entry("tidy.segment", "主对话 · 一段的摘要", "整理", false, |_| super::tidy::SEGMENT_PROMPT.to_string()),
-    entry("tidy.week", "主对话 · 合成一周", "整理", false, |_| super::tidy::WEEK_PROMPT.to_string()),
-    entry("tidy.month", "主对话 · 合成一个月", "整理", false, |_| super::tidy::MONTH_PROMPT.to_string()),
+    // 整理: the main conversation's (and from P6 each 子对话's) segments, weeks and months (2.0 P4, tidy.rs); what goes before the recent text and after the question
+    entry("tidy.segment", "对话 · 一段的摘要", "整理", false, |_| super::tidy::SEGMENT_PROMPT.to_string()),
+    entry("tidy.week", "对话 · 合成一周", "整理", false, |_| super::tidy::WEEK_PROMPT.to_string()),
+    entry("tidy.month", "对话 · 合成一个月", "整理", false, |_| super::tidy::MONTH_PROMPT.to_string()),
     entry("tidy.memo", "整理记忆本", "整理", false, |_| memory::TIDY_PROMPT.to_string()),
     entry("chat.earlier", "更早的摘要", "对话", false, |_| super::tidy::EARLIER_HEAD.to_string()),
+    entry("chat.earlier_side", "子对话更早的摘要", "对话", false, |_| super::tidy::EARLIER_SIDE_HEAD.to_string()),
     entry("chat.recalled", "想起的旧片段", "对话", false, |_| super::recall::HEAD.to_string()),
     entry("schedule.note", "定时任务", "定时任务", false, |_| {
         schedule::note("〔任务名〕", &schedule::Rule { every: "week".into(), day: Some(1), month: None, at: "09:00".into() }, "〔时间〕")

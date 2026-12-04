@@ -22,6 +22,7 @@
 
 pub mod card;
 pub mod kb;
+pub mod side;
 mod make;
 mod ops;
 

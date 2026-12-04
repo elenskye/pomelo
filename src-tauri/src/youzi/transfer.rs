@@ -3,7 +3,9 @@
 //! whole; older drafts: `seeker::from_before_english`), from 23 Rater's question bank (rater.rs; replaced whole), and from 45
 //! (2.0 P3) the persona as I changed it and the 子对话 templates, and from 46 (2.0 P5) the 记忆本 (groups in order, their
 //! memos with layer and dates; history and uses stay out). Memories in a file before 46 are ignored (the old memories were
-//! cleared by 48) and the 记忆本 stays.
+//! cleared by 48) and the 记忆本 stays. From 47 (2.0 P6) a 子对话 template also has its icon and setup (its 知识库 by name:
+//! ones not here are skipped; a profile not set up here → 柚子现在选的); an older template gets nothing ticked. Which
+//! 子对话 a 定时任务 writes into stays out (子对话 do): a schedule matched by name keeps its own.
 //! Files before 45 had 全局指令, 用途预设 and 项目 instead: the 全局指令 go to the end of the default persona (as migration
 //! 48 did), each 用途预设 becomes a template, projects are dropped (memories keep their text).
 //! Conversations (also the ones schedules wrote), files and indexes stay out (they live in youzi.db and its backups).
@@ -31,6 +33,25 @@ pub struct PresetRec {
     pub name: String,
     #[serde(default)]
     pub content: String,
+    /// From 47.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// From 47 (None: nothing ticked).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<SetupRec>,
+}
+
+/// A template's setup (library.rs `Setup`) with its 知识库 by name.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SetupRec {
+    pub persona: bool,
+    pub memo_read: bool,
+    pub memo_write: bool,
+    pub tools: Vec<String>,
+    pub libraries: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -94,7 +115,7 @@ impl ScheduleRec {
     fn input(&self) -> schedule::ScheduleInput {
         // a model from before profiles (format < 44) → 柚子现在选的
         let model = self.model.clone().filter(|m| super::profiles::id_of(m).is_some());
-        schedule::ScheduleInput { name: self.name.clone(), prompt: self.prompt.clone(), every: self.every.clone(), day: self.day, month: self.month, at: self.at.clone(), model, keep_chat: self.keep_chat }
+        schedule::ScheduleInput { name: self.name.clone(), prompt: self.prompt.clone(), every: self.every.clone(), day: self.day, month: self.month, at: self.at.clone(), model, keep_chat: self.keep_chat, target: None }
     }
 }
 
@@ -147,7 +168,17 @@ pub fn export(conn: &Connection) -> Result<YouziRecord, String> {
         seeker: Some(seeker::Workspace { choices: vec![], ..seeker::read(conn)?.without_warnings() }),
         rater: Some(rater::export(conn)?),
         persona: prompts::changed(conn, prompts::PERSONA_KEY)?,
-        side_templates: library::templates(conn)?.into_iter().map(|t| PresetRec { name: t.name, content: t.prompt }).collect(),
+        side_templates: {
+            let libraries = super::knowledge::libraries(conn)?;
+            library::templates(conn)?
+                .into_iter()
+                .map(|t| {
+                    let s = t.setup;
+                    let names = s.libraries.iter().filter_map(|id| libraries.iter().find(|l| l.id == *id)).map(|l| l.name.clone()).collect();
+                    PresetRec { name: t.name, content: t.prompt, icon: t.icon, setup: Some(SetupRec { persona: s.persona, memo_read: s.memo_read, memo_write: s.memo_write, tools: s.tools, libraries: names, profile: s.profile }) }
+                })
+                .collect()
+        },
         templates: templates::list(conn)?.into_iter().map(|t| TemplateRec { title: t.title, category: t.category, body: t.body, pinned: t.pinned }).collect(),
         memo_book: Some(book),
         schedules: Some(
@@ -217,9 +248,21 @@ pub fn replace(conn: &Connection, r: &YouziRecord) -> Result<usize, String> {
     prompts::set_persona(&tx, persona_of(r).as_deref())?;
     // 子对话 templates (a file before 45: its 用途预设), replaced
     tx.execute("DELETE FROM side_templates", []).map_err(err)?;
+    let libraries = super::knowledge::libraries(&tx)?;
     for (i, p) in r.side_templates.iter().chain(&r.presets).enumerate() {
         let name = p.name.split_whitespace().collect::<Vec<_>>().join(" ");
-        tx.execute("INSERT INTO side_templates (name, prompt, sort_order) VALUES (?1, ?2, ?3)", params![name, p.content.trim(), i as i64]).map_err(err)?;
+        let rec = p.setup.clone().unwrap_or_default();
+        let profile = match rec.profile.as_deref().and_then(super::profiles::id_of) {
+            Some(id) if super::profiles::get(&tx, id)?.is_some() => rec.profile.clone(),
+            _ => None,
+        };
+        let ids = rec.libraries.iter().filter_map(|n| libraries.iter().find(|l| &l.name == n && !l.inbox)).map(|l| l.id).collect();
+        let s = library::Setup { persona: rec.persona, memo_read: rec.memo_read, memo_write: rec.memo_write, tools: rec.tools, libraries: ids, profile }.cleaned();
+        tx.execute(
+            "INSERT INTO side_templates (name, prompt, sort_order, icon, persona, memo_read, memo_write, tool_groups, libraries, profile) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![name, p.content.trim(), i as i64, library::icon_of(p.icon.as_deref()), s.persona, s.memo_read, s.memo_write, serde_json::to_string(&s.tools).map_err(err)?, serde_json::to_string(&s.libraries).map_err(err)?, s.profile],
+        )
+        .map_err(err)?;
     }
     // templates and memories: replaced (pinned ones keep their order)
     tx.execute("DELETE FROM templates", []).map_err(err)?;
@@ -266,6 +309,8 @@ fn import_schedules(conn: &Connection, list: &[ScheduleRec]) -> Result<(), Strin
         }
         let id = match have.iter().find(|h| h.1 == s.name.trim()) {
             Some((id, _)) => {
+                // where it writes stays (子对话 aren't in the file)
+                input.target = conn.query_row("SELECT target FROM schedules WHERE id = ?1", [id], |x| x.get(0)).map_err(err)?;
                 schedule::update(conn, *id, &input)?;
                 *id
             }
@@ -289,7 +334,7 @@ mod tests {
     fn export_import_roundtrip() {
         let a = memory_db();
         prompts::set_persona(&a, Some("# 柚子\n\n说话短。")).unwrap();
-        a.execute("INSERT INTO side_templates (name, prompt) VALUES ('老师', '像老师')", []).unwrap();
+        a.execute("INSERT INTO side_templates (name, prompt, icon, persona, memo_read, tool_groups) VALUES ('老师', '像老师', 'i:mic', 1, 1, '[\"data\",\"web\"]')", []).unwrap();
         let t = templates::create(&a, &templates::TemplateInput { title: "润色".into(), category: "写作".into(), body: "{{原文}}".into() }).unwrap();
         templates::set_pinned(&a, t, true).unwrap();
         templates::create(&a, &templates::TemplateInput { title: "解释".into(), category: "".into(), body: "x".into() }).unwrap();
@@ -299,7 +344,7 @@ mod tests {
         memory::set_layer(&a, apa, "archive", memory::By::me()).unwrap();
         let extra = memory::group_add(&a, "雅思").unwrap();
         memory::group_order(&a, &std::iter::once(extra).chain(gs.iter().map(|g| g.id)).collect::<Vec<_>>()).unwrap();
-        let mine = schedule::ScheduleInput { name: "早报".into(), prompt: "今天要做什么".into(), every: "day".into(), day: None, month: None, at: "08:30".into(), model: Some("profile:terra".into()), keep_chat: false };
+        let mine = schedule::ScheduleInput { name: "早报".into(), prompt: "今天要做什么".into(), every: "day".into(), day: None, month: None, at: "08:30".into(), model: Some("profile:terra".into()), keep_chat: false, target: None };
         let early = schedule::create(&a, &mine).unwrap();
         schedule::set_enabled(&a, early, false).unwrap();
         let monthly = schedule::list(&a, "2026-10-14 10:00").unwrap()[1].id;
@@ -308,6 +353,8 @@ mod tests {
         assert_eq!(rec.len(), 1 + 2 + (7 + 2) + 3);
         assert_eq!(rec.memo_book.as_ref().unwrap()[0].name, "雅思");
         assert_eq!(rec.persona.as_deref(), Some("# 柚子\n\n说话短。"));
+        let t = &rec.side_templates[0];
+        assert_eq!((t.icon.as_deref(), t.setup.as_ref().map(|s| (s.persona, s.memo_read, s.tools.clone()))), (Some("i:mic"), Some((true, true, vec!["data".to_string(), "web".to_string()]))));
         assert_eq!(rec.schedules.as_ref().unwrap().iter().map(|s| (s.name.as_str(), s.enabled, s.month)).collect::<Vec<_>>(), [("每周回顾", true, None), ("年度总结", true, Some(12)), ("早报", false, None)]);
 
         let b = memory_db();
@@ -340,6 +387,7 @@ mod tests {
         let rec = export(&c).unwrap();
         assert_eq!(rec.persona.unwrap(), format!("{}\n\n## 以前的全局指令\n\n用中文", prompts::PERSONA));
         assert_eq!(rec.side_templates.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["老师", "考官"]);
+        assert_eq!(rec.side_templates[0].setup.as_ref().map(|s| s.persona), Some(false)); // nothing ticked
         // its memories are ignored, the 记忆本 stays
         assert!(rec.memo_book.unwrap().iter().all(|g| g.memos.is_empty()));
         // an export from 45 on writes none of the old keys

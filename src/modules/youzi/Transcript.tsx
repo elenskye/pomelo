@@ -44,6 +44,7 @@ import { AskCard, AskedLines } from "./AskCard";
 import { EditCard, EditFileTag, WordDialog } from "./Work";
 import { UsedMemories, useMemoBox } from "./Memo";
 import { DiffView } from "./Assist";
+import { SideItemDialog } from "./SideSetup";
 import { MarkdownView, citedIn } from "./MarkdownView";
 import { showDialog } from "@/shared/dialog";
 
@@ -344,7 +345,11 @@ function CardFields(props: { fields: CardField[] }) {
 
 /** Under a reply that proposed writes: one tick per item (several records fit: pick one), then 取消 / 确认. */
 function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r: QueryRecord) => void }) {
-  const { card } = props;
+  // 开子对话: changed on the card (Rust answers with the card as it is now)
+  const [edited, setEdited] = useState<Card | null>(null);
+  const [editing, setEditing] = useState<number | null>(null);
+  useEffect(() => setEdited(null), [props.card]);
+  const card = edited ?? props.card;
   const qc = useQueryClient();
   const toast = useToast();
   const [off, setOff] = useState<Set<number>>(() => new Set());
@@ -356,7 +361,7 @@ function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r: Query
   const decide = async (confirm: boolean) => {
     setBusy(true);
     try {
-      await (confirm ? youziApi.confirmCard(card.runId, ticked.map((i) => ({ position: i.position, option: chosen.get(i.position) ?? null }))) : youziApi.cancelCard(card.runId));
+      setEdited(await (confirm ? youziApi.confirmCard(card.runId, ticked.map((i) => ({ position: i.position, option: chosen.get(i.position) ?? null }))) : youziApi.cancelCard(card.runId)));
       await qc.invalidateQueries(); // the records show in their modules too
     } catch (err) {
       toast(errorText(err), "error");
@@ -384,7 +389,16 @@ function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r: Query
                 className="mt-1 size-3.5 shrink-0 accent-[var(--primary)]"
               />
               <div className="min-w-0 flex-1">
-                <p className="font-bold">{it.label}</p>
+                <p className="flex items-center gap-1 font-bold">
+                  {it.label}
+                  {pending && it.side && (
+                    <button type="button" aria-label="改" disabled={busy || props.streaming} onClick={() => setEditing(it.position)} className="pm-tip-host rounded-control p-0.5 font-normal text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                      <Pencil size={12} />
+                      <Tip>改</Tip>
+                    </button>
+                  )}
+                </p>
+                {it.side && <p className="mt-0.5 text-xs">{it.title}</p>}
                 {choosing && (
                   <div role="radiogroup" aria-label={`${it.label}：选是哪一条`} className="mt-1 flex flex-col gap-1 text-xs">
                     {it.options!.map((o, k) => (
@@ -411,10 +425,10 @@ function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r: Query
                 ) : (
                   <button
                     type="button"
-                    onClick={() => props.onOpen({ module: w.module, kind: w.kind, id: w.id, title: it.title, parent: w.parent, day: w.day })}
+                    onClick={() => props.onOpen(w.kind === "side" ? { module: "youzi", kind: "side", id: w.id, title: it.title, parent: null, day: null } : { module: w.module, kind: w.kind, id: w.id, title: it.title, parent: w.parent, day: w.day })}
                     className="shrink-0 rounded-control text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {it.fields.some((f) => f.before != null) ? "已改好" : "已记下"}
+                    {w.kind === "side" ? "打开" : it.fields.some((f) => f.before != null) ? "已改好" : "已记下"}
                   </button>
                 ))}
             </li>
@@ -435,6 +449,9 @@ function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r: Query
           <span className="text-xs text-muted-foreground">{card.state === "confirmed" ? "已确认" : "已取消"}</span>
         )}
       </div>
+      {editing != null && card.items.find((i) => i.position === editing)?.side && (
+        <SideItemDialog item={card.items.find((i) => i.position === editing)!.side!} onClose={() => setEditing(null)} onSave={(item) => youziApi.cardSideEdit(card.runId, editing, item).then(setEdited)} />
+      )}
     </div>
   );
 }

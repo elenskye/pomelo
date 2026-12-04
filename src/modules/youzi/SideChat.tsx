@@ -120,7 +120,7 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
               draftKey={`temp:${c.current}`}
               busy={c.busy}
               templates={templates}
-              onManageTemplates={() => go.handbook("manage", "templates")}
+              onManageTemplates={() => go.handbook("templates")}
               skills={c.ask.usable}
               onAskSkill={c.ask.toggle}
               tools={

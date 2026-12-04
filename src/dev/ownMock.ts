@@ -3,7 +3,8 @@
 export type OwnCall =
   | { tool: "schedule"; name: string; every: "day" | "week" | "month"; day: number | null; at: string | null; prompt: string }
   | { tool: "open"; page: string; month?: string; find?: string }
-  | { tool: "kb"; folder?: string; url?: string; library?: string };
+  | { tool: "kb"; folder?: string; url?: string; library?: string }
+  | { tool: "side"; name: string };
 
 export const OPEN_PAGES: [string, string][] = [
   ["home", "首页"], ["calendar", "日历"], ["todo", "一步一步"], ["books", "摸鱼读读"], ["films", "好奇看看"], ["games", "玩物有志"], ["drawing", "随意画画"], ["packing", "出门走走"],
@@ -65,6 +66,9 @@ export const ownCall = (q: string, year: string): OwnCall | null => {
     const library = /^的?「?([^」库]+)/.exec(kb[3].trim())?.[1]?.trim();
     return { tool: "kb", ...(what.startsWith("http") ? { url: what } : { folder: what }), ...(library ? { library } : {}) };
   }
+  // 开子对话 (act/side.rs `mock_call`): 「开个雅思口语考官」
+  const side = /^(?:帮我)?开(?:一)?个(.+)$/.exec(t.replace(/[。！!吧]+$/, ""))?.[1].trim().replace(/^叫/, "").replace(/子对话$/, "").replace(/的$/, "").replace(/^「|」$/g, "").trim();
+  if (side && [...side].length <= 20) return { tool: "side", name: side };
   const rest = /^(打开|带我去)(.*)$/.exec(t)?.[2].trim().replace(/[。！!]+$/, "");
   if (rest == null) return null;
   if (/的(账|收支)$/.test(rest)) {

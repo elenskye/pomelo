@@ -1124,6 +1124,73 @@
   },
   {
     "function": {
+      "description": "提议开一个子对话（放进确认卡片，我可以改了再开）：一个专门做一件事的对话，比如练口语、改简历。新开的什么都不带：要它像柚子一样说话、读写记忆本、用工具、查知识库，就写出来。可以从一个子对话模板开（template 写模板名），写了的参数盖过模板。",
+      "name": "talk_side_open",
+      "parameters": {
+        "properties": {
+          "libraries": {
+            "description": "能查的知识库：库的名字（Inbox 本来就能查）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "memo_read": {
+            "description": "读记忆本里常驻的",
+            "type": "boolean"
+          },
+          "memo_write": {
+            "description": "能往记忆本里记",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "子对话的名字，几个字",
+            "type": "string"
+          },
+          "persona": {
+            "description": "带柚子的人格",
+            "type": "boolean"
+          },
+          "prompt": {
+            "description": "它的提示词：扮演谁、做什么、怎么回答",
+            "type": "string"
+          },
+          "replace": {
+            "description": "换掉卡片里的哪一条（编号）",
+            "type": "string"
+          },
+          "template": {
+            "description": "从哪个子对话模板开：模板名",
+            "type": "string"
+          },
+          "tools": {
+            "description": "能用的工具",
+            "items": {
+              "enum": [
+                "查数据",
+                "记和改",
+                "搜索和回想",
+                "联网",
+                "文件和工具箱",
+                "定时任务",
+                "打开页面",
+                "问我"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
       "description": "列出定时任务：编号、名称、什么时候、开着没有、预设、提示词。改、开关、删之前先列出来认编号。",
       "name": "pomelo_schedules",
       "parameters": {
@@ -1158,6 +1225,10 @@
             ],
             "type": "string"
           },
+          "into": {
+            "description": "结果写进哪个子对话（它的名字）；我没说不写，接在主对话后面",
+            "type": "string"
+          },
           "month": {
             "description": "year：几月",
             "type": "integer"
@@ -1188,7 +1259,7 @@
   },
   {
     "function": {
-      "description": "改一个定时任务（只写要改的）：名称、什么时候、提示词、预设，或者打开、关掉。编号用 pomelo_schedules 查。",
+      "description": "改一个定时任务（只写要改的）：名称、什么时候、提示词、预设、结果写进哪，或者打开、关掉。编号用 pomelo_schedules 查。",
       "name": "pomelo_schedule_edit",
       "parameters": {
         "properties": {
@@ -1217,6 +1288,10 @@
           "id": {
             "description": "定时任务的编号",
             "type": "integer"
+          },
+          "into": {
+            "description": "结果改写进哪个子对话（它的名字）；写「主对话」就接回主对话后面",
+            "type": "string"
           },
           "month": {
             "description": "year：几月",

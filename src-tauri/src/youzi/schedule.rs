@@ -119,6 +119,9 @@ pub struct Schedule {
     pub builtin: Option<String>,
     /// 年度总结: a run keeps its conversation under 定时 (off: it goes once the letter is written, `drop_chat`).
     pub keep_chat: bool,
+    /// The 子对话 its result goes into (2.0 P6), and its name; None: the main conversation.
+    pub target: Option<i64>,
+    pub target_name: Option<String>,
     /// A workflow (年度总结): how it goes, drawn in 定时 instead of its prompt.
     pub flow: Option<&'static [super::skills::Flow]>,
     /// The next time it runs ("YYYY-MM-DD HH:MM"; None when off).
@@ -146,6 +149,9 @@ pub struct ScheduleInput {
     /// 年度总结 only (the others write into their conversation, so it always stays).
     #[serde(default)]
     pub keep_chat: bool,
+    /// A 子对话 to write into (None: the main conversation).
+    #[serde(default)]
+    pub target: Option<i64>,
 }
 
 /// Cleaned, or what's wrong.
@@ -174,13 +180,23 @@ fn checked(i: &ScheduleInput) -> Result<ScheduleInput, String> {
     if model.as_deref().is_some_and(|m| profiles::id_of(m).is_none()) {
         return Err("不认识这个预设".into());
     }
-    Ok(ScheduleInput { name, prompt, every: i.every.clone(), day, month, at, model, keep_chat: i.keep_chat })
+    Ok(ScheduleInput { name, prompt, every: i.every.clone(), day, month, at, model, keep_chat: i.keep_chat, target: i.target })
+}
+
+/// A target has to be a 子对话 that is there.
+fn check_target(conn: &Connection, target: Option<i64>) -> Result<(), String> {
+    let Some(id) = target else { return Ok(()) };
+    match conn.query_row("SELECT kind FROM sessions WHERE id = ?1", [id], |r| r.get::<_, String>(0)).optional().map_err(err)? {
+        Some(k) if k == super::talk::SIDE => Ok(()),
+        _ => Err("要写进的子对话不在了".into()),
+    }
 }
 
 const COLS: &str = "s.id, s.name, s.prompt, s.every, s.day, s.at, s.model, s.enabled, s.builtin, \
     (SELECT max(x.id) FROM sessions x WHERE x.schedule_id = s.id), \
     (SELECT x.created_at FROM sessions x WHERE x.schedule_id = s.id ORDER BY x.id DESC LIMIT 1), \
-    st.last_slot, strftime('%Y-%m-%d %H:%M', s.since, 'localtime'), s.month, s.keep_chat";
+    st.last_slot, strftime('%Y-%m-%d %H:%M', s.since, 'localtime'), s.month, s.keep_chat, \
+    s.target, (SELECT x.title FROM sessions x WHERE x.id = s.target)";
 
 struct Row {
     s: Schedule,
@@ -204,6 +220,8 @@ fn rows(conn: &Connection, filter: &str, args: &[&dyn rusqlite::ToSql]) -> Resul
                     flow: (r.get::<_, Option<String>>(8)?.as_deref() == Some(super::yearly::BUILTIN)).then_some(super::yearly::FLOW),
                     builtin: r.get(8)?,
                     keep_chat: r.get(14)?,
+                    target: r.get(15)?,
+                    target_name: r.get(16)?,
                     next: None,
                     last_session: r.get(9)?,
                     last_at: r.get(10)?,
@@ -238,9 +256,10 @@ pub fn get(conn: &Connection, id: i64) -> Result<Schedule, String> {
 
 pub fn create(conn: &Connection, input: &ScheduleInput) -> Result<i64, String> {
     let i = checked(input)?;
+    check_target(conn, i.target)?;
     conn.execute(
-        "INSERT INTO schedules (name, prompt, every, day, month, at, model, keep_chat, sort_order) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, (SELECT coalesce(max(sort_order), -1) + 1 FROM schedules))",
-        params![i.name, i.prompt, i.every, i.day, i.month, i.at, i.model, i.keep_chat],
+        "INSERT INTO schedules (name, prompt, every, day, month, at, model, keep_chat, target, sort_order) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT coalesce(max(sort_order), -1) + 1 FROM schedules))",
+        params![i.name, i.prompt, i.every, i.day, i.month, i.at, i.model, i.keep_chat, i.target],
     )
     .map_err(err)?;
     Ok(conn.last_insert_rowid())
@@ -249,12 +268,13 @@ pub fn create(conn: &Connection, input: &ScheduleInput) -> Result<i64, String> {
 /// A changed time counts only from now on.
 pub fn update(conn: &Connection, id: i64, input: &ScheduleInput) -> Result<(), String> {
     let i = checked(input)?;
+    check_target(conn, i.target)?;
     let old = get(conn, id)?;
     let rule = Rule { every: i.every.clone(), day: i.day, month: i.month, at: i.at.clone() };
     let since = if rule != old.rule { NOW } else { "since" };
     conn.execute(
-        &format!("UPDATE schedules SET name = ?1, prompt = ?2, every = ?3, day = ?4, month = ?5, at = ?6, model = ?7, keep_chat = ?9, since = {since}, updated_at = {NOW} WHERE id = ?8"),
-        params![i.name, i.prompt, i.every, i.day, i.month, i.at, i.model, id, i.keep_chat],
+        &format!("UPDATE schedules SET name = ?1, prompt = ?2, every = ?3, day = ?4, month = ?5, at = ?6, model = ?7, keep_chat = ?9, target = ?10, since = {since}, updated_at = {NOW} WHERE id = ?8"),
+        params![i.name, i.prompt, i.every, i.day, i.month, i.at, i.model, id, i.keep_chat, i.target],
     )
     .map_err(err)?;
     Ok(())
@@ -334,8 +354,9 @@ fn failed(conn: &Connection, s: &Schedule, now: &str, model: &str, model_name: &
     Ok((b.session_id, b.run_id))
 }
 
-/// What a run wrote joins the main conversation, tagged 「定时 · 名称」 (with its run: sources, cards); 年度总结 only says
-/// where the letter is (Atlas keeps it). A failed or stopped run says so.
+/// What a run wrote joins the main conversation — or the 子对话 it writes into (2.0 P6; one deleted since: the main
+/// conversation) — tagged 「定时 · 名称」 (with its run: sources, cards); 年度总结 only says where the letter is (Atlas
+/// keeps it). A failed or stopped run says so.
 pub fn join(conn: &Connection, s: &Schedule, run: i64, year: Option<&str>) -> Result<i64, String> {
     let (state, error): (String, Option<String>) = conn.query_row("SELECT state, error FROM runs WHERE id = ?1", [run], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
     let content: String = conn.query_row("SELECT content FROM messages WHERE run_id = ?1 AND role = 'assistant' ORDER BY id DESC LIMIT 1", [run], |r| r.get(0)).optional().map_err(err)?.unwrap_or_default();
@@ -347,7 +368,14 @@ pub fn join(conn: &Connection, s: &Schedule, run: i64, year: Option<&str>) -> Re
         _ if content.trim().is_empty() => ("这次停下了，什么都没写。".to_string(), false),
         _ => (content, true),
     };
-    super::talk::append(conn, &tag, &text, keep_run.then_some(run))
+    let side: Option<i64> = match s.target {
+        Some(t) => conn.query_row("SELECT id FROM sessions WHERE id = ?1 AND kind = 'side'", [t], |r| r.get(0)).optional().map_err(err)?,
+        None => None,
+    };
+    match side {
+        Some(t) => super::talk::append_to(conn, t, &tag, &text, keep_run.then_some(run)),
+        None => super::talk::append(conn, &tag, &text, keep_run.then_some(run)),
+    }
 }
 
 /// How a run ended, for 系统通知: written, failed (why), or stopped (None).
@@ -610,7 +638,7 @@ mod tests {
         Rule { every: every.into(), day, month: None, at: at.into() }
     }
     fn input(name: &str, every: &str, day: Option<i64>, at: &str) -> ScheduleInput {
-        ScheduleInput { name: name.into(), prompt: "回顾一下".into(), every: every.into(), day, month: None, at: at.into(), model: None, keep_chat: false }
+        ScheduleInput { name: name.into(), prompt: "回顾一下".into(), every: every.into(), day, month: None, at: at.into(), model: None, keep_chat: false, target: None }
     }
 
     #[test]
@@ -767,5 +795,36 @@ mod tests {
         // 年度总结 leaves one line
         join(&c, &s, b.run_id, Some("2026")).unwrap();
         assert_eq!(chat::path(&c, main).unwrap()[2].content, "2026 年的年度总结写好了，在 Atlas 里。");
+    }
+
+    /// 2.0 P6: one set to a 子对话 writes there, run after run; deleting that 子对话 sends it back to the main conversation.
+    #[test]
+    fn runs_go_on_in_the_side_conversation_they_write_into() {
+        use super::super::{library, talk};
+        let c = memory_db();
+        let side = library::create(&c, "晨读", "", None).unwrap();
+        assert!(create(&c, &ScheduleInput { target: Some(talk::main_id(&c).unwrap()), ..input("早报", "day", None, "08:00") }).unwrap_err().contains("子对话"));
+        let id = create(&c, &ScheduleInput { target: Some(side), ..input("早报", "day", None, "08:00") }).unwrap();
+        let s = get(&c, id).unwrap();
+        assert_eq!((s.target, s.target_name.as_deref()), (Some(side), Some("晨读")));
+        for (day, text) in [("2026-10-14", "第一篇"), ("2026-10-15", "第二篇")] {
+            let b = begin(&c, &s, &format!("{day} 08:00"), "local:x", "X").unwrap();
+            chat::finish(&c, b.run_id, b.reply_id, &Outcome { state: "completed", content: text.into(), ..Default::default() }).unwrap();
+            join(&c, &s, b.run_id, None).unwrap();
+        }
+        let shown = chat::path(&c, side).unwrap();
+        assert_eq!(shown.iter().map(|m| (m.tag.as_deref(), m.content.as_str(), m.unseen)).collect::<Vec<_>>(), [(Some("定时 · 早报"), "第一篇", true), (Some("定时 · 早报"), "第二篇", true)]);
+        assert!(chat::path(&c, talk::main_id(&c).unwrap()).unwrap().is_empty());
+        assert_eq!(library::list(&c).unwrap()[0].unseen, 2);
+        library::seen(&c, side).unwrap();
+        assert_eq!(library::list(&c).unwrap()[0].unseen, 0);
+        // the 子对话 deleted: back to the main conversation
+        library::delete(&c, &[side]).unwrap();
+        let s = get(&c, id).unwrap();
+        assert_eq!(s.target, None);
+        let b = begin(&c, &s, "2026-10-16 08:00", "local:x", "X").unwrap();
+        chat::finish(&c, b.run_id, b.reply_id, &Outcome { state: "completed", content: "第三篇".into(), ..Default::default() }).unwrap();
+        join(&c, &s, b.run_id, None).unwrap();
+        assert_eq!(chat::path(&c, talk::main_id(&c).unwrap()).unwrap()[0].content, "第三篇");
     }
 }

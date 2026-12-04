@@ -2,16 +2,19 @@
 
 每轮开发收尾时更新（规则见 `CLAUDE.md`「工作方式」）。不是日志，也不是计划：只写接手的人要知道的现状、没做完的、等站主做的、要留意的。做完的删掉，做过什么看 `docs/roadmap.md`「已完成的版本」和 Git。
 
-## 现在（2026-12-04）
+## 现在（2026-12-05）
 
-- **2.0.0 做到 P5，正式版装的就是它**（12-04；版本号三处是 2.0.0，P9 做完再装一次）。做了什么、验收结果见 `docs/roadmap.md`「2.0.0」，做法见 `architecture.md`「主对话和几种会话」「工具清单」「提示词清单」「柚子手册」。
+- **2.0.0 做到 P6；正式版装的是 P5**（12-04；版本号三处是 2.0.0，P9 做完再装一次）。做了什么、验收结果见 `docs/roadmap.md`「2.0.0」，做法见 `architecture.md`「主对话和几种会话」「工具清单」「提示词清单」「柚子手册」。
+  - **P6 子对话的配置、模板、Inbox**：子对话的配置在 `library.rs` 的 `Setup`（三个开关、工具组、库、预设），界面共用 `SideSetup.tsx`；主对话的「开子对话」卡片在 `act/side.rs`（工具 `talk_side_open`，卡片那条带 `side`，确认前能 `youzi_card_side_edit`）；定时任务「写到」一个子对话（`schedules.target`，删了回主对话）；Inbox 是 `kb_libraries.fixed = 'inbox'`，附件副本是 `kb_sources.kind = 'file'`，发消息时 `knowledge::attach_to_inbox` 放进去。手册多了「子对话模板」（`handbook/SideTemplates.tsx`）、「提示词模板」（原来的管理弹窗，`handbook/PromptTemplates.tsx`），「管理」和附件库（`youzi_attachment_library`、`files::library`）删了。`youzi.db` 51、数据文件格式 47。
+  - 我定的：Inbox 永远第一、不能拖，不放文件夹，「往知识库加」不往它里加；升级时开着知识库没选库的子对话选上全部库，关着的放掉选的；没整理过的子对话还用以前「压缩」的摘要；没勾查数据的子对话不带查数据的规矩；柚子开子对话没给提示词、名字又和某个模板一样就照模板；导入定时任务时原来写到的子对话照旧；子对话里的知识库在配置里选，输入框不再有知识库按钮；知识库只剩 Inbox 时去掉了那个大的「新建库」按钮（左上的「+」还在）；顶栏柚子的没看过的数也算子对话里的。你定的（ASK）：子对话顶上的预设菜单改它自己的；升级时以前的附件放进 Inbox，从 Inbox 删只是拿掉；临时对话的附件进 Inbox、也能查它；写到的子对话删了回主对话。
+  - 顺手修了 P5 的一处：`memory::tidy_needed` 拿 UTC 日期比本地日期，早上 8 点前会以为今天整理过了。
   - **P5 记忆本**：`youzi/memory.rs`（把关、七个工具、整理、第一次见面）、`youzi.db` 50（`memo_groups` 六组、`memos`、`memo_history`、`memo_tidies`、`memo_uses`）、数据文件格式 46（`memoBook`）。手册多了「记忆本」一章（`Memo.tsx`），旧的记忆页、「使用记忆」开关、`/记住` 的确认卡片、设置里的总开关都删了；整理跟着 `tidy.rs` 的后台那一遍。
   - 我定的：记忆工具只给主对话；整理满了一天最多一次；整理和导入都不碰历史以外的东西（导入整本替换、不带历史）；记忆的编号不重用；「记下了」点开的小框能改字、换组、删；大柚子在写了记忆的回复后两分钟摆记东西的样子。你定的：第一次见面模型现写；Rater 复盘 · 记录不带记忆。
   - **P4 整理和回想**：`youzi/tidy.rs`（分段、每段摘要、满 7 天合成周、满 12 周合成月、「最近的原文」从哪条起、后台整理）、`youzi/recall.rs`（每句话按意思找旧片段、`talk_recall` 工具）、`youzi.db` 49（`talk_segments`、`talk_digests`、`run_recalls`）、`search.db` 4（`talk_chunks`）。主对话的日期点开月历跳到那天，⌘F 一条条往前找；手册多了「看全文」，「预设」多了「用途 · 整理」（默认 Flash 快答）；年度总结和 Atlas 读每月摘要。Anthropic 的请求在更早的摘要、最近的原文后面打缓存断点。
   - 我定的：整理开思考时多留回复长度（`tidy::room`，窗口的 1/4，最多 32K；不留的话 Haiku max 的思考会把回复长度用完、写不出摘要）；「看全文」只读、四块折着；想起的片段在回复上方一行「想起了」，点了跳过去。
   - **P3 主对话**：`youzi/talk.rs`（几种会话、主对话、排队和插话、并进来的定时结果、心情、分页、临时会话）、`library.rs` 改成子对话、`youzi.db` 48（清空旧对话、项目、记忆；全局指令接到人格末尾，用途预设变成子对话模板）、数据文件格式 45。`instructions.rs`、对话列表、项目、管理弹窗里的用途预设和全局指令都删了；手册多了「人格」一章。
   - 我定的：日期标题右边只放「找」和预设（月历、按日期找在 P4）；排着的几句一起发时不带记忆和知识库段落（插话、连发都是）；子对话的「新建」从模板里挑或空白；小窗「存成子对话」后跳到子对话页打开它；主对话里卡片只往回找最近一页（40 条）里没确认的，附件只跟它那一问（P4 的「最近的原文」来了再换成那个界）。
-  - **留着没删的旧代码**：项目资料（`index.rs`、`files.rs`）、知识库的 `Owner::Project`，库里的表空着（旧的 `memories` 表、偏好 `memory.enabled` 也还在，没人读）。旧记忆的代码 P5 全删了；其余等 2.0 收尾或单开一版。
+  - **留着没删的旧代码**：项目资料（`index.rs`、`files.rs` 里项目那部分）、知识库的 `Owner::Project`，库里的表空着（旧的 `memories` 表、偏好 `memory.enabled` 也还在，没人读）。旧记忆的代码 P5 全删了；其余等 2.0 收尾或单开一版。
   - 视觉方案同步到 Pomelo `1.0.3`（大柚子的新动作：写、查、委派、等点卡片……；atelier `fd4c3e6`、tag `pomelo-v1.0.3`，没推）。
   - **P2**：新工具（`youzi/own.rs`、`act/kb.rs`）、字段清单（`tools/mod.rs` 的 `F_*`）、「问我」的填空题。打开页面能打开的路径是 `own.rs` 的 `PAGES`（和 `app/modules.ts` 的子页是两份，加子页时两边都加）。
   - **工具清单**（`youzi/tools/`）：给哪些工具只由 `offer` 定；`tools/snapshots/` 是 1.3 的输出，改工具前后跑 `tools::tests`。**提示词清单**（`youzi/prompts.rs`）：P3 起人格存改过的（`prompt_overrides`），P8 全部能改。
@@ -22,14 +25,14 @@
   - **钉 agent-engine 的 tag `v1.0.1`**（`git = "https://github.com/elenskye/agent-engine"`）。装之前的升级测试：装着的 1.2.6 里带的 migration 和这版一样（`pomelo.db` 43、`youzi.db` 47），新版用临时数据目录开起来库都到最新；这版没改库。
   - **验证**：`pnpm check` 全过（12-03：样式、类型、双指滑动、写字的框；Rust 725 个过、62 个默认忽略）。引擎的测试真经装好的 `engine` 1.0.1 调（读页、找字、只能读这次的文件、报价后问过再调、停止），没装或太旧就不过。只开一个：开发版用临时数据目录连开两次，第二个 0.02 秒退出，第一个退出后能再开。插件库里「没装 engine」那一句在 `?mock&engine=missing` 里看过。没用真模型跑一遍对话。
 - **PDFium**（1.2.2 起）：`scripts/pdfium.sh` 从 agent-engine 的 `local/pdf/pdfium/` 用 `cp -c` 克隆到 `src-tauri/vendor/pdfium/`（不进 Git），`pnpm check` / `app:dev` / `app:build` / `app:install` 先跑它；许可证随 App 在 `Resources/THIRD_PARTY.txt`。1.2 的对照程序是 `youzi/pdf.rs` 末尾的 `compare`（`#[ignore]`）。
-- **库和格式的版本**：`pomelo.db` 43、`youzi.db` 50、`search.db` 4、`ocr.db` 1、`janitor.db` 2、数据文件格式 46。
+- **库和格式的版本**：`pomelo.db` 43、`youzi.db` 51、`search.db` 4、`ocr.db` 1、`janitor.db` 2、数据文件格式 47。
 - rclone 1.76 用 Homebrew 装在这台 Mac 上（PikPak 要它；没装时「备份」页会说）。
 - **视觉方案** Pomelo `1.0.3`（Atlas 的设计 Tabloid 1.1.1，1.0.x 做的照 1.0.3 画）。Design System「Pomelo 柚儿园」云端那份还是 1.0.1（1.0.2、1.0.3 多的只在本地，你说要再发）。
 - **visual-atelier**：那边还有它自己的会话（照它的 `ROADMAP.md` 做）。这边对 Atelier 有全部权限：Pomelo 那一块和 Atelier 本体都能直接改、发版、提交，只有改别的项目的方案、给 Atelier 加新功能先问；用到前先读它的 `CLAUDE.md`（见 `CLAUDE.md`「visual-atelier」）。visual-atelier 要 Pomelo 接的改动，那边写进 `docs/atelier-sync.md`（用时再建，做完删）。
 
 ## 没做完的
 
-0. **2.0.0 做完 P5，下一个是 P6**（`docs/v2-plan.md`；照它开头的用法，一个会话一个 Phase）。
+0. **2.0.0 做完 P6，下一个是 P7**（`docs/v2-plan.md`；照它开头的用法，一个会话一个 Phase）。P6 只在 `?mock` 和 Rust 测试里验过，没装正式版、没用真模型跑「开个雅思口语考官」。
 1. **备份的真实情况**（11-27 20:50 在正式版里重新对比过）：本地和云端都完整。Downloads 里勾了的 5 个都和硬盘上一样（只在硬盘上的是归档，留着）；清单勾了的 6 个在 PikPak 上都和硬盘上一样。硬盘 2 TB 还剩 1.2 TB；PikPak 用了 1.7 TB / 11 TB。真名只在对话里。
 
 ## 等你做的
@@ -49,6 +52,8 @@
 
 ## 要留意
 
+- **Inbox 的图标**借了收纳盒 `Archive`（图标库里没有 Inbox 的）；要专门的就回 visual-atelier 画一个。
+- `node scripts/ui-lint.mjs` 全量跑时，钱来钱往的「entry panel」「new entry」「imported row」和 Seeker 简历的两个抽屉没走到（not reached）；P6 没碰这几页，没查原因。柚子那几页清零。
 - **记忆本的真模型表现**（P5 报告）：一条常带两三处相关的细节（猫和猫粮、雅思目标和考试日期），没拆；改口时偶尔还在括号里写原来的（「原定 11-20，已推迟」），整理会清掉；「在读的书」这类它当聊天、没记。「新记的和某条很像」那道检查用向量，测试里没起向量服务，没在真向量上测过。
 - **整理用 Haiku max 不划算**：真模型测过，max 一段要想三四分钟（几万 token 的思考），前 3 天 1762 秒、8 次里 2 次没写出摘要；xhigh 一段二十秒、全写出，花费是 max 的 1/16。整理的预设别选 max。
 - **周摘要会丢一次性的小事**：P4 报告里答错的 4 题，每段的摘要里都有，合成周摘要后没了，靠回想找原文；测试里回想用的是模拟向量（没起本机向量服务），真向量找不找得回没测。更早的摘要才用了 1.4K（上限 6K），P5 或以后可以考虑近几周留段摘要不合。Sonnet 5.5 不能关思考（关了会 400，`provider.rs` 去掉再发一次，能用）。

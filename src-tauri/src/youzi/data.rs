@@ -2394,7 +2394,7 @@ pub fn mock_calls(question: &str, system: &str, offered: &[&str]) -> Vec<ToolCal
         return skilled.into_iter().enumerate().map(|(i, (name, args))| ToolCall { id: format!("mock{i}"), name: name.into(), arguments: args.to_string() }).collect();
     }
     // 自己做 (定时任务, 打开页面) and 往知识库加, before 「提醒我」 makes a task
-    let own: Vec<(&str, Value)> = super::own::mock_calls(question, offered, &today).into_iter().chain(super::act::kb::mock_call(question).filter(|_| offered.contains(&super::act::kb::TOOL)).map(|v| (super::act::kb::TOOL, v))).collect();
+    let own: Vec<(&str, Value)> = super::own::mock_calls(question, offered, &today).into_iter().chain(super::act::kb::mock_call(question).filter(|_| offered.contains(&super::act::kb::TOOL)).map(|v| (super::act::kb::TOOL, v))).chain(super::act::side::mock_call(question).filter(|_| offered.contains(&super::act::side::TOOL)).map(|v| (super::act::side::TOOL, v))).collect();
     if !own.is_empty() {
         return own.into_iter().enumerate().map(|(i, (name, args))| ToolCall { id: format!("mock{i}"), name: name.into(), arguments: args.to_string() }).collect();
     }

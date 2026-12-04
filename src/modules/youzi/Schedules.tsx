@@ -1,5 +1,6 @@
 // 定时 (柚子's subpage, 2.0 P1; rules in Rust schedule.rs): the list on the left (今日简报 first, then the tasks:
-// name, when, off / running), the chosen one on the right: 名称, 什么时候, 模型 (a 模型预设, which says how it thinks), 提示词 (a
+// name, when, off / running), the chosen one on the right: 名称, 什么时候, 模型 (a 模型预设, which says how it thinks), 写到 (2.0 P6:
+// the main conversation or one 子对话, each run going on there; not 年度总结, which writes into Atlas), 提示词 (a
 // workflow — 年度总结 — draws its flow instead, as the 手册's 技能 does), saved with 保存 (one undoable step); 打开 switch, 立即运行, 删除,
 // and 下次 / 上次 (opens the conversation it wrote last). 今日简报 (brief.rs) has 打开, 模型, its 提示词 (保存 / 恢复默认; a
 // setting, not undoable), 重写今天的.
@@ -10,7 +11,7 @@ import { Dropdown } from "@/shared/Dropdown";
 import { formatDay, pad, toYmd, weekday } from "@/shared/dates";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button, PageHeader, Segmented, Switch, TextInput } from "@/shared/ui";
-import { BRIEF_KEY, MAIN_KEY, SCHEDULES_KEY, youziApi, ruleText, useBrief, useSchedules, type Schedule, type ScheduleInput } from "./api";
+import { BRIEF_KEY, MAIN_KEY, SCHEDULES_KEY, youziApi, ruleText, useBrief, useSchedules, useSides, type Schedule, type ScheduleInput } from "./api";
 import { ProfilePicker } from "./ModelMenu";
 import { FlowChart } from "./Plugins";
 import { MdField } from "@/shared/editor/MdField";
@@ -19,7 +20,7 @@ import { useOpenRequest } from "@/shared/open";
 
 type Confirm = ReturnType<typeof useConfirm>[0];
 
-const BLANK: ScheduleInput = { name: "", prompt: "", every: "day", day: null, month: null, at: "09:00", model: null, keepChat: false };
+const BLANK: ScheduleInput = { name: "", prompt: "", every: "day", day: null, month: null, at: "09:00", model: null, keepChat: false, target: null };
 const DAYS = (day: number | null) => [...Array.from({ length: 28 }, (_, i) => ({ value: i + 1, label: `${i + 1} 号` })), ...(day && day > 28 && day < 31 ? [{ value: day, label: `${day} 号` }] : []), { value: 31, label: "最后一天" }];
 
 const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
@@ -171,7 +172,8 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
   const qc = useQueryClient();
   const toast = useToast();
   const s = props.schedule;
-  const initial: ScheduleInput = s ? { name: s.name, prompt: s.prompt, every: s.every, day: s.day, month: s.month ?? null, at: s.at, model: s.model, keepChat: s.keepChat } : BLANK;
+  const initial: ScheduleInput = s ? { name: s.name, prompt: s.prompt, every: s.every, day: s.day, month: s.month ?? null, at: s.at, model: s.model, keepChat: s.keepChat, target: s.target } : BLANK;
+  const sides = useSides().data ?? [];
   const [form, setForm] = useState<ScheduleInput>(initial);
   const set = (p: Partial<ScheduleInput>) => setForm((f) => ({ ...f, ...p }));
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
@@ -262,6 +264,20 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
             <ProfilePicker label="模型" follow="柚子现在选的" value={form.model} onChange={(model) => set({ model })} />
           </div>
         </div>
+        {s?.builtin !== "yearly" && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs text-muted-foreground">写到</span>
+            <div className="flex items-center gap-4">
+              <Dropdown<number>
+                ariaLabel="写到"
+                value={form.target ?? 0}
+                menuMaxHeight={280}
+                options={[{ value: 0, label: "主对话" }, ...sides.map((x) => ({ value: x.id, label: x.title }))]}
+                onChange={(t) => set({ target: t || null })}
+              />
+            </div>
+          </div>
+        )}
         {/* 年度总结 writes into Atlas: its conversation under 定时 stays only when asked (saved with the rest) */}
         {s?.builtin === "yearly" && (
           <div className="flex items-center gap-2 text-sm">

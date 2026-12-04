@@ -59,7 +59,8 @@ fn home_expanded(p: &str) -> PathBuf {
 
 /// The library the call names (one there and none named: that one).
 fn library(conn: &Connection, named: Option<&str>) -> Result<(i64, String), String> {
-    let all = knowledge::libraries(conn)?;
+    // the Inbox takes what is attached (and what I add on its page)
+    let all: Vec<_> = knowledge::libraries(conn)?.into_iter().filter(|l| !l.inbox).collect();
     let names = || all.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join("、");
     match (named.map(str::trim).filter(|n| !n.is_empty()), all.as_slice()) {
         (_, []) => Err("还没有知识库：请用户先在「柚子 → 知识库」建一个库".into()),

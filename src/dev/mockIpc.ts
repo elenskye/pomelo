@@ -2723,7 +2723,7 @@ type Emit = (e: Record<string, unknown>) => void;
 type PSource = { n: number; kind: "record" | "passage" | "web"; module: string | null; recordKind: string | null; id: number | null; parent: number | null; day: string | null; artifactId: number | null; segment: number | null; title: string; detail: string | null; content: string; url?: string; kbSource?: number | null; kbPath?: string | null; pdfPage?: number; pdfLabel?: string; pdfRects?: [number, number, number, number][] };
 // ---- v0.4.5 阶段 7: 知识库 (knowledge.rs): libraries of folders (made-up files) and saved pages; a build takes ~2.5 s ----
 type PKbDoc = { path: string; text: string; error?: string; image?: boolean };
-type PKbSource = { id: number; libraryId: number; kind: "folder" | "web"; path: string | null; artifactId: number | null; cloud: boolean; docs: PKbDoc[]; buildUntil: number | null; ocr?: { from: number; stoppedAt: number | null } };
+type PKbSource = { id: number; libraryId: number; kind: "folder" | "web" | "file"; name?: string | null; path: string | null; artifactId: number | null; cloud: boolean; docs: PKbDoc[]; buildUntil: number | null; ocr?: { from: number; stoppedAt: number | null } };
 /** 1.2 本机识别 (scans.rs): after a build the scans wait for Vision (1.5 s), then 12 pages at 1.5 s; 停下 freezes it. */
 const P_OCR = { prepare: 1500, page: 1500, pages: 12 };
 const pKbOcr = (src: PKbSource) => {
@@ -2749,13 +2749,35 @@ const P_KB_FILES: PKbDoc[] = [
   { path: "照片/白板.png", text: "", image: true },
 ];
 const pkb = {
-  libraries: [] as { id: number; name: string; sortOrder: number }[],
+  /** 2.0 P6: the Inbox (knowledge.rs) is always there, always first */
+  libraries: [{ id: 9900, name: "Inbox", sortOrder: -1, inbox: true }] as { id: number; name: string; sortOrder: number; inbox?: boolean }[],
   sources: [] as PKbSource[],
   own: new Map<string, number[]>(),
 };
 const pKbOwn = (who: "s" | "p", id: number) => (pkb.own.get(`${who}${id}`) ?? []).filter((l) => pkb.libraries.some((x) => x.id === l));
-const pKbLibs = () => [...pkb.libraries].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
-const pKbName = (src: PKbSource) => (src.kind === "folder" ? (src.path ?? "").split("/").pop()! : (pky.artifacts.find((a) => a.id === src.artifactId)?.name ?? "网页"));
+const pKbLibs = () => [...pkb.libraries].sort((a, b) => Number(!!b.inbox) - Number(!!a.inbox) || a.sortOrder - b.sortOrder || a.id - b.id);
+const pKbInbox = () => pkb.libraries.find((l) => l.inbox)!;
+const pKbName = (src: PKbSource) => (src.kind === "folder" ? (src.path ?? "").split("/").pop()! : src.name || (pky.artifacts.find((a) => a.id === src.artifactId)?.name ?? "网页"));
+/** knowledge.rs `add_file`: a copy of an attachment into the Inbox (a page stays a page). */
+const pKbFileAdd = (artifactId: number, quiet: boolean) => {
+  const inbox = pKbInbox().id;
+  const dup = pkb.sources.find((x) => x.libraryId === inbox && x.artifactId === artifactId);
+  if (dup) {
+    if (quiet) return dup.id;
+    throw "Inbox 里已经有它了";
+  }
+  const art = pArt(artifactId);
+  const src: PKbSource = { id: nextId++, libraryId: inbox, kind: art.url ? "web" : "file", path: null, artifactId: art.id, cloud: true, docs: [{ path: "", text: art.segments.join("\n\n") }], buildUntil: null };
+  pKbBuild(src);
+  pkb.sources.push(src);
+  return src.id;
+};
+/** knowledge.rs `inbox_attach`: what was sent in the main conversation, a 临时 one or a 子对话 not 私密. */
+const pKbAttach = (sessionId: number, artifacts: number[]) => {
+  const s = pky.sessions.find((x) => x.id === sessionId);
+  if (!s || !(s.kind === "main" || s.kind === "temp" || (s.kind === "side" && !s.private))) return;
+  for (const a of artifacts) if (pky.artifacts.some((x) => x.id === a && !x.deleted)) pKbFileAdd(a, true);
+};
 const pKbBuilt = (src: PKbSource) => src.buildUntil != null && Date.now() >= src.buildUntil;
 const pKbView = (src: PKbSource) => {
   const ocr = pKbOcr(src);
@@ -2779,6 +2801,8 @@ const pKbScope = (sessionId: number | null, projectId: number | null, draft: { o
   const project = sess ? sess.projectId : projectId;
   let ids = sess ? pKbOwn("s", sess.id) : (draft?.libraries ?? []).filter((l) => pkb.libraries.some((x) => x.id === l));
   if (!ids.length && project != null) ids = pKbOwn("p", project);
+  // 2.0 P6: a conversation always has the Inbox too; a 子对话 nothing it didn't choose besides
+  if (sess && ["main", "temp", "side"].includes(sess.kind) && ids.length) ids = [...ids, pKbInbox().id];
   const libs = pKbLibs().filter((l) => !ids.length || ids.includes(l.id));
   if (!libs.length) return null;
   const cloud = pOnCloud();
@@ -3179,14 +3203,28 @@ type PWritten = { module: string; kind: string; id: number; parent: number | nul
 type PField = { label: string; before?: string; after: string; long?: boolean };
 type POp = { op: string } & Record<string, unknown>;
 type PChoice = { title: string; fields: PField[]; op: POp };
-type PCardItem = { position: number; tool: string; module: string; label: string; title: string; fields: PField[]; options: PChoice[] | null; chosen: number | null; checked: boolean; written: PWritten | null; op: POp };
+type PSideItem = { name: string; prompt: string; icon: string | null; setup: PSetup };
+type PCardItem = { position: number; tool: string; module: string; label: string; title: string; fields: PField[]; options: PChoice[] | null; chosen: number | null; checked: boolean; written: PWritten | null; op: POp; side?: PSideItem };
+/** act/side.rs `fields` */
+const pSideFields = (x: PSideItem): PField[] => {
+  const on = [x.setup.persona && "柚子的人格", x.setup.memoRead && "读记忆", x.setup.memoWrite && "写记忆"].filter(Boolean).join("、");
+  const groups: Record<string, string> = { data: "查数据", write: "写数据", search: "搜索", web: "联网", files: "文件", schedule: "定时", open: "打开页面", ask: "问我" };
+  const libs = x.setup.libraries.map((l) => pkb.libraries.find((y) => y.id === l)?.name).filter(Boolean).join("、");
+  return [
+    ...(x.prompt ? [{ label: "提示词", after: x.prompt, long: true }] : []),
+    ...(on ? [{ label: "开着", after: on }] : []),
+    ...(x.setup.tools.length ? [{ label: "工具", after: x.setup.tools.map((g) => groups[g]).join("、") }] : []),
+    ...(libs ? [{ label: "知识库", after: libs }] : []),
+    ...(x.setup.profile ? [{ label: "预设", after: x.setup.profile }] : []),
+  ];
+};
 type PCard = { runId: number; state: "pending" | "confirmed" | "cancelled"; items: PCardItem[] };
 type PPlan = { ops: [POp, PField[]][]; more: number; note: string | null };
 const ACTS: Record<string, [string, string]> = {
   pomelo_add_entry: ["finance", "记一笔收支"], pomelo_edit_entry: ["finance", "改一笔收支"], pomelo_set_balance: ["finance", "更新余额"],
   pomelo_add_task: ["todo", "新任务"], pomelo_edit_task: ["todo", "改任务"], pomelo_add_job: ["jobs", "新投递"], pomelo_edit_job: ["jobs", "改投递"],
   pomelo_add_work: ["books", "新书影"], pomelo_edit_work: ["books", "改书影"], pomelo_finish_lesson: ["drawing", "画完一节"],
-  pomelo_add_trip: ["packing", "新出行"], pomelo_edit_trip: ["packing", "改出行清单"], pomelo_add_note: ["notes", "记一条笔记"], pomelo_edit_note: ["notes", "改笔记"], pomelo_kb_add: ["kb", "加进知识库"],
+  pomelo_add_trip: ["packing", "新出行"], pomelo_edit_trip: ["packing", "改出行清单"], pomelo_add_note: ["notes", "记一条笔记"], pomelo_edit_note: ["notes", "改笔记"], pomelo_kb_add: ["kb", "加进知识库"], talk_side_open: ["side", "开子对话"],
 };
 const P_MAX = 5;
 const isWork = (tool: string) => tool === "pomelo_add_work" || tool === "pomelo_edit_work";
@@ -3626,6 +3664,11 @@ const pApply = (o: POp): PWritten => {
       return pRec("trip", o.id as number);
     case "add_note":
       return pRec("note", (H("note_create", { patch: o.patch }) as { id: number }).id);
+    case "side_open": {
+      const x = o.side as PSideItem;
+      const id = youziHandlers.youzi_side_create({ name: x.name, prompt: x.prompt, icon: x.icon, setup: x.setup }) as number;
+      return { module: "side", kind: "side", id, parent: null, day: null, gone: false };
+    }
     case "kb_add": {
       // act/kb.rs apply: a web page is saved now (its text was read when proposed)
       let artifactId = 0;
@@ -3654,6 +3697,7 @@ const pPrint = (kind: string, id: number): string | null => {
     trip: () => [find(tripRows), tripItems.filter((i) => i.parentId === id)],
     note: () => [find(nt.notes)],
     kb: () => [pkb.sources.find((x) => x.id === id)],
+    side: () => [pky.sessions.find((x) => x.id === id && x.kind === "side")?.id],
   };
   const p = parts[kind]?.();
   return p && p[0] ? JSON.stringify(p) : null;
@@ -3886,6 +3930,7 @@ function pHandbook() {
     pHbTool("pomelo_excel", "Excel 工具箱", "文件和工具箱", "propose", { skill: "general-excel-toolkit" }),
     pHbTool("pomelo_kb", "查知识库", "知识库", "read", { skill: "general-knowledge-base" }),
     pHbTool("pomelo_kb_add", "加进知识库", "知识库", "propose", { who: ["对话"], fields: [pHbField("folder|url", "文件夹或网页", true, "问要加哪个文件夹或网页"), pHbField("library", "加到哪个库", false)] }),
+    pHbTool("talk_side_open", "开子对话", "子对话", "propose", { who: ["对话"], fields: [pHbField("name", "名字", true, "问子对话叫什么"), pHbField("prompt", "提示词", false), pHbField("template", "模板", false)] }),
     pHbTool("pomelo_schedules", "定时任务", "定时任务", "read", { who: ["对话"] }),
     pHbTool("pomelo_schedule_add", "新建定时任务", "定时任务", "own", { who: ["对话"], fields: [pHbField("name", "名称", true), pHbField("every", "多久一次", true, "问每天、每周几还是每月几号"), pHbField("at", "几点", true, "问几点"), pHbField("prompt", "到点做什么", true), pHbField("profile", "预设", false)], params: [pHbParam("name", "string", true, "名称"), pHbParam("every", "string", true, "day / week / month / year"), pHbParam("at", "string", true, "几点，HH:MM"), pHbParam("prompt", "string", true, "到点时要做的事")] }),
     pHbTool("pomelo_schedule_edit", "改定时任务", "定时任务", "own", { who: ["对话"], fields: [pHbField("id", "哪个定时任务", true, "先用 pomelo_schedules 认编号"), pHbField("enabled", "开关", false)] }),
@@ -4142,6 +4187,25 @@ type PSession = {
   scheduled: boolean; scheduleId: number | null; unseen: boolean; createdAt: string; private?: boolean; thinking?: boolean; effort?: string | null; knowledge?: boolean;
   /** talk.rs: main · side (子对话) · temp (小窗 / 速记) · agent · work (a schedule's run). */
   kind: "main" | "side" | "temp" | "agent" | "work"; prompt?: string; icon?: string | null;
+  /** 2.0 P6 (library.rs `Setup`; its 知识库 is pkb.own) */
+  setup?: { persona: boolean; memoRead: boolean; memoWrite: boolean; tools: string[]; profile: string | null };
+};
+type PSetup = { persona: boolean; memoRead: boolean; memoWrite: boolean; tools: string[]; libraries: number[]; profile: string | null };
+const P_SIDE_GROUPS = ["data", "write", "search", "web", "files", "schedule", "open", "ask"];
+const P_NO_SETUP: PSetup = { persona: false, memoRead: false, memoWrite: false, tools: [], libraries: [], profile: null };
+/** Only what can be ticked, in order; libraries there, once; a profile that looks like one (library.rs `cleaned`). */
+const pCleanSetup = (s: Partial<PSetup> | null | undefined): PSetup => ({
+  persona: !!s?.persona, memoRead: !!s?.memoRead, memoWrite: !!s?.memoWrite,
+  tools: P_SIDE_GROUPS.filter((g) => (s?.tools ?? []).includes(g)),
+  libraries: [...new Set(s?.libraries ?? [])].filter((l) => pkb.libraries.some((x) => x.id === l)),
+  profile: s?.profile?.startsWith("profile:") ? s.profile : null,
+});
+const pSetupOf = (x: PSession): PSetup => ({ ...P_NO_SETUP, ...x.setup, libraries: pKbOwn("s", x.id) });
+const pSetSetup = (x: PSession, s: Partial<PSetup> | null | undefined) => {
+  const c = pCleanSetup(s);
+  x.setup = { persona: c.persona, memoRead: c.memoRead, memoWrite: c.memoWrite, tools: c.tools, profile: c.profile };
+  pkb.own.set(`s${x.id}`, c.libraries);
+  x.knowledge = c.libraries.length > 0;
 };
 const pNewSession = (title: string, projectId: number | null = null, kind: PSession["kind"] = "agent"): PSession => ({
   id: nextId++, kind, title, titleSource: "auto", updatedAt: now(), root: null, nodes: [], projectId, pinned: false, archived: false, sortOrder: null,
@@ -4248,6 +4312,7 @@ const pPlan = (s: PSession) => {
 const pRecords = new Map<number, RaterRecord>();
 // ---- 2.0 P3 (talk.rs, library.rs): the main conversation, its queue, joined messages and moods; temp sessions; 子对话 ----
 type PQueued = { id: number; content: string; files: ReturnType<typeof pInfo>[]; createdAt: string };
+const P_NO_SETUP_T = { persona: false, memoRead: false, memoWrite: false, tools: [] as string[], libraries: [] as number[], profile: null as string | null };
 const pTalk = {
   queue: new Map<number, PQueued[]>(),
   /** joined messages (「定时 · 名称」) and the ones not looked at yet */
@@ -4262,8 +4327,8 @@ const pTalk = {
   topics: new Map<number, string>(),
   tidy: "profile:flash-quick",
   templates: [
-    { id: 1, name: "英语口语陪练", prompt: "你是我的英语口语陪练，按雅思口语考试的样子一题一题问我，我答完指出一两个最值得改的地方。" },
-    { id: 2, name: "翻译", prompt: "把我发的内容翻译成英文，只输出译文。" },
+    { id: 1, name: "英语口语陪练", prompt: "你是我的英语口语陪练，按雅思口语考试的样子一题一题问我，我答完指出一两个最值得改的地方。", icon: null as string | null, setup: { ...P_NO_SETUP_T, persona: true, memoRead: true, tools: ["web"] } },
+    { id: 2, name: "翻译", prompt: "把我发的内容翻译成英文，只输出译文。", icon: null as string | null, setup: P_NO_SETUP_T },
   ],
 };
 const P_MOODS = ["success", "wink", "surprised", "worried", "idle"];
@@ -4418,9 +4483,9 @@ const pSide = (id: unknown) => {
   if (x.kind !== "side") throw "这不是子对话";
   return x;
 };
-/** A schedule's result joins the main conversation, tagged and unseen (schedule.rs `join`). */
-const pJoin = (tag: string, content: string) => {
-  const m = pMain();
+/** A schedule's result joins the main conversation — or the 子对话 it writes into (2.0 P6) — tagged and unseen (schedule.rs `join`). */
+const pJoin = (tag: string, content: string, into: number | null = null) => {
+  const m = pky.sessions.find((x) => x.id === into && x.kind === "side") ?? pMain();
   const path = pPath(m);
   const n = pAdd(m, "assistant", content, path[path.length - 1]?.id ?? null, null);
   n.state = "complete";
@@ -4441,6 +4506,7 @@ const pSendQueued = (sid: number, onEvent: unknown) => {
   for (const line of q) {
     user = pAdd(x, "user", line.content || "请总结这些附件。", parent, null);
     pky.used.set(user.id, { attachments: line.files.map((f) => f.id), files: [] });
+    pKbAttach(x.id, line.files.map((f) => f.id));
     parent = user.id;
   }
   const msg = pAdd(x, "assistant", "", user!.id, t.modelName);
@@ -4712,7 +4778,7 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
           return say(`没记：${e}`);
         }
       }, 300);
-    } else if (!a.readOnly && ownCall(prompt, mockToday().slice(0, 4))) {
+    } else if (!a.readOnly && ownCall(prompt, mockToday().slice(0, 4)) && (s.kind !== "side" || ownCall(prompt, mockToday().slice(0, 4))!.tool !== "side")) {
       // 自己做 / 往知识库加 (own.rs, act/kb.rs `mock_call`): a 定时任务 made, a page opened, a card item; what's missing is asked
       // first (a cloud model: a fill-in card; a local one: in the reply)
       const qs: PQuery[] = [];
@@ -4740,7 +4806,7 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
         if (c.tool === "schedule") {
           if (!c.at) return ask("几点", (said) => { const at = mockTime(said); return at ? go({ ...c, at }) : say("还差几点，你说一下？"); });
           try {
-            const id = youziHandlers.youzi_schedule_save({ id: null, input: { name: c.name, prompt: c.prompt, every: c.every, day: c.day, month: null, at: c.at, model: null, keepChat: false } }) as number;
+            const id = youziHandlers.youzi_schedule_save({ id: null, input: { name: c.name, prompt: c.prompt, every: c.every, day: c.day, month: null, at: c.at, model: null, keepChat: false, target: null } }) as number;
             const when = ruleText(c.every, c.day, c.at);
             did(`新建定时任务「${c.name}」· ${when}`, { module: "youzi", kind: "schedule", id, title: c.name });
             void tauriEmit("youzi-schedules", null);
@@ -4770,6 +4836,16 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
           void tauriEmit("youzi-open", { path, hit: null });
           did(`打开了${name}`, { module: c.page, kind: "page", id: 0, title: name });
           return say(`已打开${name}。`);
+        }
+        if (c.tool === "side") {
+          // 开子对话: a card item to change before confirming (act/side.rs prepare)
+          const t = pTalk.templates.find((x) => x.name === c.name);
+          const side = t ? { name: t.name, prompt: t.prompt, icon: t.icon, setup: pCleanSetup(t.setup) } : { name: c.name, prompt: `你是${c.name}。照这个身份和我对话，一次只说一段。`, icon: null, setup: P_NO_SETUP };
+          const card: PCard = pky.cards.get(msg.id) ?? { runId: msg.id, state: "pending", items: [] };
+          card.items.push({ position: card.items.length, tool: "talk_side_open", module: "side", label: "开子对话", title: side.name, fields: pSideFields(side), options: null, chosen: null, checked: true, written: null, op: { op: "side_open" }, side });
+          pky.cards.set(msg.id, card);
+          emit({ kind: "card", card: pCardOut(card) });
+          return say("放进下面的卡片了，可以先点「改」调一调，再点「确认」。");
         }
         // 往知识库加: a card item (act/kb.rs prepare)
         const libs = pKbLibs();
@@ -4905,7 +4981,7 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
 
 // ---- v0.4 phase 7: 定时任务 (youzi/schedule.rs): rules, due + catch-up (checked every 5 s here), read-only runs ----
 type PRule = { every: "day" | "week" | "month" | "year"; day: number | null; month?: number | null; at: string };
-type PSchedule = PRule & { id: number; name: string; prompt: string; model: string | null; keepChat?: boolean; enabled: boolean; builtin: string | null; sortOrder: number; since: string; lastSlot: string | null };
+type PSchedule = PRule & { id: number; name: string; prompt: string; model: string | null; keepChat?: boolean; target?: number | null; enabled: boolean; builtin: string | null; sortOrder: number; since: string; lastSlot: string | null };
 const pLocalNow = () => {
   const d = new Date();
   return `${toYmd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -4933,7 +5009,7 @@ const pSchedules: PSchedule[] = [
 // 年度总结's flow (yearly.rs `FLOW`; `cargo test skill_flows_json -- --ignored --nocapture`), drawn instead of its prompt
 const pYearlyFlow = [{"kind":"step","text":"到点或立即运行（1 月运行的写刚过完的那一年）"},{"kind":"check","ask":"用的是云端模型？","yes":"是","side":["不许发给云端的模块不读，在开头说一句"],"join":"按月读这一年的记录：笔记、文章（标题和开头）、做完的事和目标、画完的课、求职进展、和柚子的对话（私密对话、隐藏的模块不读）","no":"否"},{"kind":"step","text":"按月读这一年的记录：笔记、文章（标题和开头）、做完的事和目标、画完的课、求职进展、和柚子的对话（私密对话、隐藏的模块不读）"},{"kind":"step","text":"读全年的书影、画画、求职、打卡、出行、来日方长的日子、钱来钱往（收支、资产各按「发给云端」），数今年和去年同期的数字，找去年的年度总结（芝麻开门从来不读）"},{"kind":"check","ask":"整年的记录放得下模型的上下文？","yes":"是","side":["一次读完"],"join":"写成一封给你的信，写在「定时」的一个对话里（用过的每月要点折叠在下面）","no":"否"},{"kind":"step","text":"下一个有记录的月份"},{"kind":"check","ask":"记录和上次读时一样？","yes":"是","side":["用上次存的要点"],"join":"下一个有记录的月份","no":"否"},{"kind":"check","ask":"这个月的记录太多？","yes":"是","side":["分几段读，每段先记要点"],"join":"写这个月的要点，存下来","no":"否"},{"kind":"step","text":"写这个月的要点，存下来"},{"kind":"again","text":"还有月份没读（云端 4 个月一起读，本地一个一个）","back":"下一个有记录的月份"},{"kind":"check","ask":"要点加起来放不下？","yes":"是","side":["不带去年的年度总结；还放不下就停下，请你换个上下文大的模型"],"join":"写成一封给你的信，写在「定时」的一个对话里（用过的每月要点折叠在下面）","no":"否"},{"kind":"step","text":"写成一封给你的信，写在「定时」的一个对话里（用过的每月要点折叠在下面）"},{"kind":"step","text":"接着让同一个模型给 Atlas 写各幕的话、从记录里挑引用，和数字快照一起存下（这一步没写成，信照样留着）"},{"kind":"check","ask":"「留对话」开着？","yes":"否","side":["把这个对话删掉（没写成的那次留着，好看原因）"],"join":"在 Atlas 里看：年度小报和整封信","no":"是"},{"kind":"step","text":"在 Atlas 里看：年度小报和整封信"}];
 let pScheduleRunning: number | null = null;
-const pScheduleCheck = (a: Args): PRule & { name: string; prompt: string; model: string | null; keepChat: boolean } => {
+const pScheduleCheck = (a: Args): PRule & { name: string; prompt: string; model: string | null; keepChat: boolean; target: number | null } => {
   const name = String(a.name ?? "").trim();
   const prompt = String(a.prompt ?? "").trim();
   if (!name) throw "名称不能为空";
@@ -4948,11 +5024,14 @@ const pScheduleCheck = (a: Args): PRule & { name: string; prompt: string; model:
   if (!["day", "week", "month", "year"].includes(every)) throw "请选什么时候运行";
   const m = /^(\d{1,2}):(\d{1,2})$/.exec(String(a.at ?? "").trim());
   if (!m || +m[1] > 23 || +m[2] > 59) throw "时间要写成 09:00 这样";
-  return { name, prompt, every, day: every === "day" ? null : day, month: every === "year" ? month : null, at: `${pad(+m[1])}:${pad(+m[2])}`, model: (a.model as string | null)?.trim() || null, keepChat: a.keepChat === true };
+  const target = (a.target as number | null | undefined) ?? null;
+  if (target != null && !pky.sessions.some((x) => x.id === target && x.kind === "side")) throw "只能写进一个子对话";
+  return { name, prompt, every, day: every === "day" ? null : day, month: every === "year" ? month : null, at: `${pad(+m[1])}:${pad(+m[2])}`, model: (a.model as string | null)?.trim() || null, keepChat: a.keepChat === true, target };
 };
 const pScheduleOut = (s: PSchedule) => {
   const last = [...pky.sessions].filter((x) => x.scheduleId === s.id).sort((a, b) => b.id - a.id)[0];
-  return { id: s.id, name: s.name, prompt: s.prompt, every: s.every, day: s.day, month: s.month ?? null, at: s.at, model: s.model, keepChat: !!s.keepChat, enabled: s.enabled, builtin: s.builtin, flow: s.builtin === "yearly" ? pYearlyFlow : null, next: s.enabled ? pSlots(s, pLocalNow(), 1) : null, lastSession: last?.id ?? null, lastAt: last?.createdAt ?? null, running: pScheduleRunning === s.id };
+  const into = pky.sessions.find((x) => x.id === s.target && x.kind === "side");
+  return { id: s.id, name: s.name, prompt: s.prompt, every: s.every, day: s.day, month: s.month ?? null, at: s.at, model: s.model, keepChat: !!s.keepChat, target: into?.id ?? null, targetName: into?.title ?? null, enabled: s.enabled, builtin: s.builtin, flow: s.builtin === "yearly" ? pYearlyFlow : null, next: s.enabled ? pSlots(s, pLocalNow(), 1) : null, lastSession: last?.id ?? null, lastAt: last?.createdAt ?? null, running: pScheduleRunning === s.id };
 };
 /** A run: the model (started if needed), then a read-only reply in a new conversation under 定时. */
 /** 年度总结 (yearly.rs): reading the year month by month (notes folded under the reply), then the year. */
@@ -5041,7 +5120,7 @@ const pScheduleRun = (s: PSchedule, slot?: string) => {
   const finish = () => {
     if (pBusyIn(mine)) return void setTimeout(finish, 500);
     if (started && pky.active?.key === started) (pky.active = null), (pky.readiness = "idle");
-    if (reply) pJoin(`定时 · ${s.name}`, reply.state === "failed" ? `这次没写成：${reply.error ?? ""}` : s.builtin === "yearly" && reply.state === "complete" ? `${new Date().getFullYear()} 年的年度总结写好了，在 Atlas 里。` : reply.content.trim() ? reply.content : "这次停下了，什么都没写。");
+    if (reply) pJoin(`定时 · ${s.name}`, reply.state === "failed" ? `这次没写成：${reply.error ?? ""}` : s.builtin === "yearly" && reply.state === "complete" ? `${new Date().getFullYear()} 年的年度总结写好了，在 Atlas 里。` : reply.content.trim() ? reply.content : "这次停下了，什么都没写。", s.target ?? null);
     // schedule.rs drop_chat: 年度总结 without 留对话 drops its conversation once the letter is written (a failed one stays)
     if (s.builtin === "yearly" && !s.keepChat && reply?.state === "complete") pky.sessions = pky.sessions.filter((x) => x.id !== mine);
     pScheduleRunning = null;
@@ -5414,16 +5493,51 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const t = pky.sessions.find((x) => x.id === pTalk.temps.get(String(a.slot)));
     if (!t) throw "还没聊过";
     Object.assign(t, { kind: "side", private: false, title: pTitle(pPath(t).find((m) => m.role === "user")?.content ?? ""), titleSource: "auto", sortOrder: pSideTop() });
+    pSetSetup(t, { persona: true, memoRead: true, tools: P_SIDE_GROUPS });
     pTalk.temps.delete(String(a.slot));
     return t.id;
   },
-  youzi_sides: () => pSides().map((x) => ({ id: x.id, title: x.title, icon: x.icon ?? null, prompt: x.prompt ?? "", private: !!x.private, updatedAt: x.updatedAt, used: x.nodes.length > 0 })),
-  youzi_side_templates: () => structuredClone(pTalk.templates),
+  youzi_sides: () => pSides().map((x) => ({ id: x.id, title: x.title, icon: x.icon ?? null, prompt: x.prompt ?? "", private: !!x.private, updatedAt: x.updatedAt, used: x.nodes.length > 0, setup: pSetupOf(x), unseen: x.nodes.filter((n) => pTalk.unseen.has(n.id)).length })),
+  youzi_side_templates: () => pTalk.templates.map((t) => ({ ...structuredClone(t), setup: { ...t.setup, libraries: t.setup.libraries.filter((l) => pkb.libraries.some((x) => x.id === l)) } })),
+  youzi_side_setup: (a) => (pSetSetup(pSide(a.id), a.setup as PSetup), null),
+  youzi_side_profile: (a) => {
+    const x = pSide(a.id);
+    pSetSetup(x, { ...pSetupOf(x), profile: (a.profile as string | null) ?? null });
+    return null;
+  },
+  youzi_side_seen: (a) => (pSide(a.id).nodes.forEach((n) => pTalk.unseen.delete(n.id)), null),
+  youzi_side_template_save: (a) => {
+    const t = a.template as { name: string; prompt: string; icon: string | null; setup: PSetup };
+    const name = String(t.name).split(/\s+/).filter(Boolean).join(" ").slice(0, 40);
+    if (!name) throw "模板要有名字";
+    if ([...String(t.prompt).trim()].length > 20000) throw "提示词最多 20000 字";
+    const row = { name, prompt: String(t.prompt).trim(), icon: t.icon?.startsWith("i:") ? t.icon : null, setup: pCleanSetup(t.setup) };
+    if (a.id == null) {
+      const id = nextId++;
+      pTalk.templates.push({ id, ...row });
+      return id;
+    }
+    const old = pTalk.templates.find((x) => x.id === a.id);
+    if (!old) throw "找不到这个模板，可能已经被删除了";
+    Object.assign(old, row);
+    return old.id;
+  },
+  youzi_side_template_delete: (a) => {
+    if (!pTalk.templates.some((x) => x.id === a.id)) throw "找不到这个模板，可能已经被删除了";
+    pTalk.templates = pTalk.templates.filter((x) => x.id !== a.id);
+    return null;
+  },
+  youzi_side_templates_reorder: (a) => {
+    const ids = a.ids as number[];
+    pTalk.templates.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id));
+    return null;
+  },
   youzi_side_create: (a) => {
     const prompt = String(a.prompt ?? "").trim();
     if ([...prompt].length > 20000) throw "提示词最多 20000 字";
     const name = String(a.name).split(/\s+/).filter(Boolean).join(" ").slice(0, 40) || "新对话";
     const x = Object.assign(pNewSession(name, null, "side"), { titleSource: "user" as const, prompt, icon: (a.icon as string | null) ?? null, sortOrder: pSideTop() });
+    pSetSetup(x, (a.setup as PSetup | null) ?? P_NO_SETUP);
     pky.sessions.push(x);
     return x.id;
   },
@@ -5436,6 +5550,8 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     if (pBusyIn(a.id as number)) throw "还在回复，等它写完或先停止。";
     pSide(a.id);
     pky.sessions = pky.sessions.filter((x) => x.id !== a.id);
+    // schedule.rs: one that wrote here writes into the main conversation again
+    for (const s of pSchedules) if (s.target === a.id) s.target = null;
     return null;
   },
   youzi_persona: () => ({ text: pTalk.persona ?? P_PERSONA, default: P_PERSONA, changed: pTalk.persona != null, floor: P_FLOOR }),
@@ -5482,6 +5598,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
       }),
     };
     pky.used.set(user.id, used);
+    pKbAttach(s.id, attachments);
     const msg = pAdd(s, "assistant", "", user.id, modelName);
     pky.runMemories.set(msg.id, (a.memories as never[]) ?? []);
     pShow(s, msg);
@@ -5669,10 +5786,10 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     });
     const label = todo.length === 1 ? `柚子：${pActLabel(todo[0].it.tool, todo[0].it.module, todo[0].op)}` : `柚子：卡片里的 ${todo.length} 条`;
     const written = undoable(label, () =>
-      todo.map(({ op }) => {
+      todo.map(({ op, it }) => {
         const target = actTarget(op);
         const before = target && pPrint(target[0], target[1]);
-        return { ...pApply(op), before };
+        return { ...pApply(it.side ? { ...op, side: it.side } : op), before };
       }),
     )({}) as PWritten[];
     c.state = "confirmed";
@@ -5681,6 +5798,20 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
       Object.assign(it, { checked: true, written: written[n] });
       if (choice) Object.assign(it, { chosen: k, title: choice.title, fields: choice.fields });
     });
+    return pCardOut(c);
+  },
+  youzi_card_side_edit: (a) => {
+    const c = pky.cards.get(a.runId as number);
+    if (!c) throw "找不到这张卡片";
+    if (c.state !== "pending") throw "这张卡片已经处理过了";
+    const it = c.items.find((i) => i.position === a.position);
+    if (!it?.side) throw "这一条不是开子对话";
+    const x = a.item as PSideItem;
+    const name = String(x.name).split(/\s+/).filter(Boolean).join(" ");
+    if (!name) throw "缺：名字";
+    if ([...name].length > 40) throw "名字最多 40 字";
+    const side: PSideItem = { name, prompt: String(x.prompt ?? "").trim(), icon: x.icon?.startsWith("i:") ? x.icon : null, setup: pCleanSetup(x.setup) };
+    Object.assign(it, { side, title: name, fields: pSideFields(side) });
     return pCardOut(c);
   },
   youzi_card_cancel: (a) => {
@@ -5807,11 +5938,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     pky.artifacts.push(art);
     return pInfo(art);
   },
-  youzi_attachment_library: () =>
-    [...pky.artifacts]
-      .reverse()
-      .filter((x) => !x.deleted && ([...pky.used.values()].some((u) => u.attachments.includes(x.id)) || !pky.files.some((f) => f.versions.some((v) => v.artifact === x.id))))
-      .map(pInfo),
   youzi_open_file: () => null,
   youzi_pdf_page: (a) => {
     const rects = (a.rects as [number, number, number, number][] | null) ?? [];
@@ -5962,7 +6088,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     return p2View();
   },
   youzi_pub2md_keys_remove: () => ((p2.mathpix = false), p2View()),
-  youzi_kb_overview: () => ({ libraries: pKbLibs().map((l) => ({ id: l.id, name: l.name, sources: pkb.sources.filter((x) => x.libraryId === l.id).map(pKbView) })), error: null }),
+  youzi_kb_overview: () => ({ libraries: pKbLibs().map((l) => ({ id: l.id, name: l.name, inbox: !!l.inbox, sources: pkb.sources.filter((x) => x.libraryId === l.id).map(pKbView) })), error: null }),
   youzi_kb_library_create: (a) => {
     const name = String(a.name).trim();
     if (!name) throw "请填写库的名称";
@@ -5975,16 +6101,30 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const name = String(a.name).trim();
     if (!name) throw "请填写库的名称";
     if (pkb.libraries.some((l) => l.name === name && l.id !== a.id)) throw `已经有叫「${name}」的库了`;
-    pkb.libraries.find((l) => l.id === a.id)!.name = name.slice(0, 30);
+    const l = pkb.libraries.find((x) => x.id === a.id)!;
+    if (l.inbox) throw "Inbox 不能改名";
+    l.name = name.slice(0, 30);
     return null;
   },
   youzi_kb_library_delete: (a) => {
+    if (pkb.libraries.find((x) => x.id === a.id)?.inbox) throw "Inbox 不能删";
     pkb.libraries = pkb.libraries.filter((l) => l.id !== a.id);
     pkb.sources = pkb.sources.filter((x) => x.libraryId !== a.id);
     return null;
   },
-  youzi_kb_libraries_reorder: (a) => ((a.ids as number[]).forEach((id, i) => (pkb.libraries.find((l) => l.id === id)!.sortOrder = i)), null),
+  youzi_kb_libraries_reorder: (a) => ((a.ids as number[]).filter((id) => !pkb.libraries.find((l) => l.id === id)?.inbox).forEach((id, i) => (pkb.libraries.find((l) => l.id === id)!.sortOrder = i)), null),
+  youzi_kb_file_add: (a) => pKbFileAdd(a.artifactId as number, false),
+  youzi_kb_source_rename: (a) => {
+    const src = pkb.sources.find((x) => x.id === a.id);
+    if (!src) throw "这个文件夹或网页已经不在知识库里了";
+    if (src.kind === "folder") throw "文件夹不能改名";
+    const n = String(a.name).split(/\s+/).filter(Boolean).join(" ");
+    if ([...n].length > 80) throw "名字最多 80 个字";
+    src.name = n || null;
+    return null;
+  },
   youzi_kb_folder_add: (a) => {
+    if (pkb.libraries.find((l) => l.id === a.libraryId)?.inbox) throw "Inbox 里只放文件和网页";
     const path = String(a.path);
     for (const x of pkb.sources.filter((y) => y.libraryId === a.libraryId && y.path)) {
       if (x.path === path) throw "这个库里已经有这个文件夹了";

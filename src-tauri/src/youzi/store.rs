@@ -61,6 +61,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 48, name: "main_conversation", sql: include_str!("../../migrations/youzi/0048_main_conversation.sql") },
     Migration { version: 49, name: "talk_segments", sql: include_str!("../../migrations/youzi/0049_talk_segments.sql") },
     Migration { version: 50, name: "memo_book", sql: include_str!("../../migrations/youzi/0050_memo_book.sql") },
+    Migration { version: 51, name: "side_config", sql: include_str!("../../migrations/youzi/0051_side_config.sql") },
 ];
 
 pub use crate::modules::common::NOW;
@@ -144,6 +145,33 @@ pub mod tests {
         db::configure(&c).unwrap();
         db::migrate_as(&mut c, MIGRATIONS, None, Store::Youzi).unwrap();
         c
+    }
+
+    /// 51 (2.0 P6): attachments sent so far go into the Inbox (not a 私密 子对话's); a 子对话's 知识库 becomes what it chose.
+    #[test]
+    fn upgrade_51_fills_the_inbox() {
+        let mut c = Connection::open_in_memory().unwrap();
+        db::configure(&c).unwrap();
+        db::migrate_as(&mut c, &MIGRATIONS[..50], None, Store::Youzi).unwrap();
+        c.execute_batch(
+            "INSERT INTO kb_libraries (id, name, sort_order) VALUES (1, 'Inbox', 0), (2, '工作', 1);
+             INSERT INTO sessions (id, title, kind, private, knowledge) VALUES (10, '甲', 'side', 0, 1), (11, '乙', 'side', 1, 0), (12, '丙', 'side', 0, 0);
+             INSERT INTO session_libraries VALUES (12, 2);
+             INSERT INTO artifacts (id, display_name, file_name, media_type, byte_count, sha256, text_chars, source_url) VALUES
+               (1, 'a.md', 'f1', 'text/markdown', 1, 'x', 1, NULL), (2, '页', 'f2', 'text/markdown', 1, 'y', 1, 'https://example.com'), (3, 'b.md', 'f3', 'text/markdown', 1, 'z', 1, NULL);
+             INSERT INTO messages (id, session_id, role, state) VALUES (1, (SELECT id FROM sessions WHERE kind = 'main'), 'user', 'completed'), (2, 10, 'user', 'completed'), (3, 11, 'user', 'completed');
+             INSERT INTO message_attachments VALUES (1, 1, 0), (2, 2, 0), (2, 1, 1), (3, 3, 0);",
+        )
+        .unwrap();
+        db::migrate_as(&mut c, MIGRATIONS, None, Store::Youzi).unwrap();
+        let libraries = super::super::knowledge::libraries(&c).unwrap();
+        assert_eq!(libraries.iter().map(|l| (l.name.as_str(), l.inbox)).collect::<Vec<_>>(), [("Inbox", true), ("Inbox（原）", false), ("工作", false)]);
+        let inbox = super::super::knowledge::sources(&c, Some(libraries[0].id)).unwrap();
+        assert_eq!(inbox.iter().map(|s| (s.kind.as_str(), s.artifact_id)).collect::<Vec<_>>(), [("file", Some(1)), ("web", Some(2))]);
+        let chosen = |s| super::super::knowledge::chosen(&c, super::super::knowledge::Owner::Session(s)).unwrap();
+        assert_eq!((chosen(10).len(), chosen(12)), (2, vec![])); // 「on, none chosen」: all there were; 「off」: none
+        let on: Vec<bool> = [10, 12].iter().map(|s| c.query_row("SELECT knowledge FROM sessions WHERE id = ?1", [s], |r| r.get(0)).unwrap()).collect();
+        assert_eq!(on, [true, false]);
     }
 
     #[test]

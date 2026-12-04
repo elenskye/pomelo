@@ -189,6 +189,10 @@ pub struct Request {
     /// The main conversation (2.0 P4): where its recent text starts (the summaries of what came before are `summary`;
     /// recall.rs looks before it). Its messages carry Anthropic cache breakpoints after the summaries and the history.
     pub main_from: Option<i64>,
+    /// A 子对话 (2.0 P6): where its recent text starts (no recall; the same cache breakpoints).
+    pub side_from: Option<i64>,
+    /// Archive memos are found for the question (the main conversation always; a 子对话 with 读记忆).
+    pub archive: bool,
 }
 
 impl Request {
@@ -230,7 +234,7 @@ impl Request {
         if let Some(s) = &self.summary {
             out.push(Msg::new("system", s));
         }
-        let cache = self.main_from.is_some();
+        let cache = self.main_from.is_some() || self.side_from.is_some();
         if let (true, Some(m)) = (cache, out.last_mut()) {
             m.cache = true;
         }
@@ -266,13 +270,28 @@ pub fn request(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &str)
     let (thinking, effort) = conn.query_row("SELECT thinking, effort FROM sessions WHERE id = ?1", [session_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(super::super::modules::common::err)?;
     // the main conversation (2.0 P4): what came before the recent text as summaries (tidy.rs)
     // the 记忆本's pinned layer (2.0 P5): the main conversation, temp sessions and schedules' runs read it
+    // a 子对话 (2.0 P6) when its 读记忆 is on; and it is tidied like the main conversation
     let kind = super::talk::kind(conn, session_id)?;
-    let memory = if [super::talk::MAIN, super::talk::TEMP, super::talk::WORK].contains(&kind.as_str()) { super::memory::section(conn)? } else { String::new() };
-    if kind == super::talk::MAIN {
+    let side_reads = kind == super::talk::SIDE && super::library::setup(conn, session_id)?.memo_read;
+    let memory = if [super::talk::MAIN, super::talk::TEMP, super::talk::WORK].contains(&kind.as_str()) || side_reads { super::memory::section(conn)? } else { String::new() };
+    if super::tidy::tidied(&kind) {
         let from = super::tidy::raw_from(conn, session_id, super::tidy::RAW)?;
         let (history, looked) = history_of(turns.iter().filter(|t| t.id >= from));
-        let summary = super::tidy::earlier(conn, session_id, from)?.text();
-        return Ok(Request { system, memory, summary, history, prompt: prompt.to_string(), looked, thinking, effort, main_from: Some(from), ..Default::default() });
+        let earlier = super::tidy::earlier(conn, session_id, from)?;
+        if kind == super::talk::MAIN {
+            return Ok(Request { system, memory, summary: earlier.text(), history, prompt: prompt.to_string(), looked, thinking, effort, main_from: Some(from), ..Default::default() });
+        }
+        let summary = earlier.text_under(super::tidy::EARLIER_SIDE_HEAD);
+        // not tidied yet: a summary made before (「压缩」) still stands in for what it covers
+        let old = if summary.is_none() { applicable(conn, session_id, &turns.iter().map(|t| t.id).collect::<Vec<_>>())? } else { None };
+        let (summary, history, looked) = match old {
+            Some(s) => {
+                let (history, looked) = history_of(turns.iter().filter(|t| t.id > s.through && t.id >= from));
+                (Some(format!("{SUMMARY_PREFIX}{}", s.content)), history, looked)
+            }
+            None => (summary, history, looked),
+        };
+        return Ok(Request { system, memory, summary, history, prompt: prompt.to_string(), looked, thinking, effort, side_from: Some(from), archive: side_reads, ..Default::default() });
     }
     let ids: Vec<i64> = turns.iter().map(|t| t.id).collect();
     let summary = applicable(conn, session_id, &ids)?;

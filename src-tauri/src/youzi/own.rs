@@ -54,16 +54,18 @@ pub fn definition(tool: &str) -> Option<Value> {
                 "name": { "type": "string", "description": "名称，30 字以内，如「下周计划」" },
                 "prompt": { "type": "string", "description": "到点时要做的事，写成对柚子说的话，如「提醒我做下周计划：列出下周的待办和日子」" },
                 "profile": { "type": "string", "description": "用哪个模型预设（手册「预设」里的名字）；我没说不写，跟柚子现在选的" },
+                "into": { "type": "string", "description": "结果写进哪个子对话（它的名字）；我没说不写，接在主对话后面" },
             }),
             vec!["name", "every", "at", "prompt"],
         ),
         SCHEDULE_EDIT => (
-            "改一个定时任务（只写要改的）：名称、什么时候、提示词、预设，或者打开、关掉。编号用 pomelo_schedules 查。",
+            "改一个定时任务（只写要改的）：名称、什么时候、提示词、预设、结果写进哪，或者打开、关掉。编号用 pomelo_schedules 查。",
             json!({
                 "id": { "type": "integer", "description": "定时任务的编号" },
                 "name": { "type": "string", "description": "新名称" },
                 "prompt": { "type": "string", "description": "新提示词" },
                 "profile": { "type": "string", "description": "新预设的名字；写「柚子现在选的」就不再指定" },
+                "into": { "type": "string", "description": "结果改写进哪个子对话（它的名字）；写「主对话」就接回主对话后面" },
                 "enabled": { "type": "boolean", "description": "true 打开，false 关掉" },
             }),
             vec!["id"],
@@ -82,6 +84,20 @@ pub fn definition(tool: &str) -> Option<Value> {
 fn profile_text(c: &Connection, model: &Option<String>) -> String {
     let names = profiles::list(c).unwrap_or_default();
     model.as_deref().and_then(|m| names.iter().find(|p| p.code() == m)).map_or("柚子现在选的".into(), |p| p.name.clone())
+}
+
+/// A 子对话 named by the model (None = the main conversation).
+fn side_of(c: &Connection, name: &str) -> Result<Option<i64>, String> {
+    let name = name.trim();
+    if name.is_empty() || name == "主对话" {
+        return Ok(None);
+    }
+    let sides = super::library::list(c)?;
+    let n = common::norm(name);
+    sides.iter().find(|s| s.title == name).or_else(|| sides.iter().find(|s| common::norm(&s.title) == n)).map(|s| Some(s.id)).ok_or_else(|| {
+        let names: Vec<&str> = sides.iter().map(|s| s.title.as_str()).collect();
+        if names.is_empty() { format!("没有叫「{name}」的子对话，现在一个子对话也没有") } else { format!("没有叫「{name}」的子对话，现有：{}", names.join("、")) }
+    })
 }
 
 /// A preset named by the model: its code (None = 柚子现在选的).
@@ -104,7 +120,8 @@ fn listed(c: &Connection) -> Result<String, String> {
         .iter()
         .map(|s| {
             let prompt: String = if s.flow.is_some() { "（年度总结，按固定的流程写）".into() } else { s.prompt.chars().take(60).collect() };
-            format!("- 编号 {} · {} · {} · {} · 预设 {} · {prompt}", s.id, s.name, s.rule.text(), if s.enabled { "开着" } else { "关着" }, profile_text(c, &s.model))
+            let into = s.target_name.as_deref().map_or("主对话".to_string(), |n| format!("子对话「{n}」"));
+            format!("- 编号 {} · {} · {} · {} · 预设 {} · 写进{into} · {prompt}", s.id, s.name, s.rule.text(), if s.enabled { "开着" } else { "关着" }, profile_text(c, &s.model))
         })
         .collect();
     Ok(format!("定时任务 {} 个：\n{}", all.len(), lines.join("\n")))
@@ -152,7 +169,8 @@ pub fn run_schedule(st: &AppState, tool: &str, arguments: &str) -> Answer {
             let input = with_when(base, &a);
             let made = st.with_youzi_undo("柚子：新建定时任务", |c| {
                 let model = profile_of(c, &text(&a, "profile").unwrap_or_default())?;
-                let i = ScheduleInput { model, ..input.clone() };
+                let target = side_of(c, &text(&a, "into").unwrap_or_default())?;
+                let i = ScheduleInput { model, target, ..input.clone() };
                 let id = schedule::create(c, &i)?;
                 Ok((schedule::get(c, id)?, profile_text(c, &i.model)))
             });
@@ -182,7 +200,7 @@ pub fn run_schedule(st: &AppState, tool: &str, arguments: &str) -> Answer {
             }
             let changed = st.with_youzi_undo("柚子：修改定时任务", |c| {
                 let old = schedule::get(c, id)?;
-                let base = ScheduleInput { name: old.name.clone(), prompt: old.prompt.clone(), every: old.rule.every.clone(), day: old.rule.day, month: old.rule.month, at: old.rule.at.clone(), model: old.model.clone(), keep_chat: old.keep_chat };
+                let base = ScheduleInput { name: old.name.clone(), prompt: old.prompt.clone(), every: old.rule.every.clone(), day: old.rule.day, month: old.rule.month, at: old.rule.at.clone(), model: old.model.clone(), keep_chat: old.keep_chat, target: old.target };
                 let mut i = with_when(base, &a);
                 if let Some(n) = text(&a, "name") {
                     i.name = n;
@@ -192,6 +210,9 @@ pub fn run_schedule(st: &AppState, tool: &str, arguments: &str) -> Answer {
                 }
                 if let Some(p) = a["profile"].as_str() {
                     i.model = profile_of(c, p)?;
+                }
+                if let Some(t) = a["into"].as_str() {
+                    i.target = side_of(c, t)?;
                 }
                 schedule::update(c, id, &i)?;
                 if let Some(on) = a["enabled"].as_bool() {

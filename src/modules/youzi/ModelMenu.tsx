@@ -1,6 +1,7 @@
 // The model button (page header): 柚子现在选的, one of the 模型预设 (柚子 → 手册 → 预设); choosing a local one starts its model
 // if needed. Shares its state with the menu bar (Rust keeps both). `ProfilePicker` is the same choice where it's a setting
-// (定时, the helpers, each assistant): nowhere else picks a model or how it thinks.
+// (定时, the helpers, each assistant, a 子对话's setup): nowhere else picks a model or how it thinks. A 子对话's header has
+// `SideModelMenu`: its own preset.
 import { ChevronDown, Cloud } from "@/shared/icons";
 import { Dropdown, type DropdownAction, type DropdownOption } from "@/shared/Dropdown";
 import { errorText, useToast } from "@/shared/feedback";
@@ -74,6 +75,32 @@ export function ModelMenu(props: { status: YouziStatus }) {
       renderTrigger={(_, open) => (
         <>
           {trigger}
+          <ChevronDown size={14} className={`text-muted-foreground transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
+        </>
+      )}
+    />
+  );
+}
+
+/** A 子对话's header (2.0 P6): its own 模型预设 (empty = 柚子现在选的, shown as what that is now). */
+export function SideModelMenu(props: { status: YouziStatus; profile: string | null; onChange: (profile: string | null) => void }) {
+  const s = props.status;
+  const own = profileOptions(s);
+  const mine = (s.profiles ?? []).find((p) => `profile:${p.id}` === props.profile);
+  const label = selectedLabel(s);
+  return (
+    <Dropdown<string>
+      ariaLabel="这个子对话的预设"
+      align="end"
+      value={mine ? props.profile! : ""}
+      options={[{ value: "", label: "柚子现在选的" }, ...own]}
+      onChange={(v) => props.onChange(v || null)}
+      renderTrigger={(_, open) => (
+        <>
+          <span className="flex items-center gap-2">
+            {mine ? <StatusDot dot={mine.model.startsWith("cloud:") ? "cloud" : "off"} /> : <StatusDot dot={label.dot} />}
+            <span className="max-w-56 truncate">{mine?.name ?? label.title}</span>
+          </span>
           <ChevronDown size={14} className={`text-muted-foreground transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
         </>
       )}

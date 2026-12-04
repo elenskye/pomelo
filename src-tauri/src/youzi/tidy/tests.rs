@@ -96,7 +96,7 @@ fn the_recent_text_moves_only_past_its_slack_to_a_done_segment() {
     // now to the first message after a done segment that leaves at most the budget
     let from = raw_from(&c, s, 1000).unwrap();
     assert_eq!(from, 7);
-    assert_eq!(raw_start(&c).unwrap(), 7);
+    assert_eq!(raw_start(&c, s).unwrap(), 7);
     // what came before is in the summaries
     let e = earlier(&c, s, from).unwrap();
     assert_eq!((e.items.len(), e.dropped), (3, 0));
@@ -145,7 +145,7 @@ fn thirty_days_are_summarised_folded_and_recalled() {
     assert!(all.iter().all(|x| x.state == "done" && !x.summary.is_empty() && !x.topic.is_empty()), "{all:?}");
     assert!(all[1].summary.contains("雅思目标是总分 7 分"));
     // weeks: every done segment over 7 days old and before the recent text went into its week
-    let from = raw_start(&c).unwrap();
+    let from = raw_start(&c, s).unwrap();
     let digest_of = |id: i64| c.query_row("SELECT digest_id FROM talk_segments WHERE id = ?1", [id], |r| r.get::<_, Option<i64>>(0)).unwrap();
     let folded: Vec<bool> = all.iter().map(|x| digest_of(x.id).is_some()).collect();
     let weeks: i64 = c.query_row("SELECT count(*) FROM talk_digests WHERE level = 'week'", [], |r| r.get(0)).unwrap();

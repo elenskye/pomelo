@@ -23,7 +23,7 @@ const ROUTES = ['/', '/todo', '/books', '/films', '/games', '/drawing', '/packin
 // extra states: [route, label, async (page) => void]
 const EXTRA = [
   // 柚子手册's chapters (the default one is the route itself)
-  ...['技能', '提示词', '人格', '记忆本', '子代理', '看全文', '预设', '本机服务', '隐私', '数据', '管理'].map((ch) => ['/youzi/handbook', ch, async (p) => p.getByRole('navigation', { name: '章' }).getByRole('button', { name: ch, exact: true }).click({ timeout: 2000 })]),
+  ...['技能', '提示词', '人格', '记忆本', '子对话模板', '提示词模板', '子代理', '看全文', '预设', '本机服务', '隐私', '数据'].map((ch) => ['/youzi/handbook', ch, async (p) => p.getByRole('navigation', { name: '章' }).getByRole('button', { name: ch, exact: true }).click({ timeout: 2000 })]),
   ['/youzi/handbook', 'new profile', async (p) => { await p.getByRole('navigation', { name: '章' }).getByRole('button', { name: '预设', exact: true }).click({ timeout: 2000 }); await p.getByRole('button', { name: '新增预设' }).click({ timeout: 2000 }); }],
   ['/youzi/handbook', 'new model', async (p) => { await p.keyboard.press('Escape'); await p.waitForTimeout(300); await p.getByRole('navigation', { name: '章' }).getByRole('button', { name: '预设', exact: true }).click({ timeout: 2000 }); await p.getByRole('button', { name: '新增模型' }).click({ timeout: 2000 }); }],
   ['/youzi/chat', 'calendar', async (p) => { await p.locator('.yz-datebtn').click({ timeout: 2000 }); await p.locator('.yz-cal').waitFor({ timeout: 2000 }); }],

@@ -1,16 +1,14 @@
-// Attachments on the page: chips in the input, cards on questions, the attachment library. Rules live in Rust
+// Attachments on the page: chips in the input, cards on questions (2.0 P6: sent ones go into the Inbox, Knowledge.tsx). Rules live in Rust
 // (files.rs); copies are opened in their default app. (2.0 P3: projects and their files are gone.)
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { Plus, X } from "@/shared/icons";
+import { X } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
 import { Modal } from "@/shared/Modal";
-import { Button, IconButton, TextInput } from "@/shared/ui";
+import { IconButton, TextInput } from "@/shared/ui";
 import { showDialog } from "@/shared/dialog";
 import {
   FILE_EXTENSIONS,
-  LIBRARY_FILES_KEY,
   fileDetail,
   youziApi,
   type FileInfo,
@@ -73,7 +71,6 @@ export function MessageFiles(props: { files: MessageFile[]; onOpen: (id: number)
 /** Pick files (txt / md / pdf) and store a copy of each; errors are shown one by one. */
 export function useImport() {
   const toast = useToast();
-  const qc = useQueryClient();
   const importPaths = async (paths: string[]) => {
     const out: FileInfo[] = [];
     for (const p of paths) {
@@ -83,7 +80,6 @@ export function useImport() {
         toast(`没能添加「${p.split("/").pop()}」：${errorText(e)}`, "error");
       }
     }
-    void qc.invalidateQueries({ queryKey: LIBRARY_FILES_KEY });
     return out;
   };
   const choose = async (multiple: boolean) => {
@@ -102,7 +98,6 @@ export function useImport() {
         toast(`没能添加图片：${errorText(e)}`, "error");
       }
     }
-    void qc.invalidateQueries({ queryKey: LIBRARY_FILES_KEY });
     return out;
   };
   return { choose, importPaths, importPasted };
@@ -113,15 +108,13 @@ export function WebDialog(props: { onAdded: (f: FileInfo) => void; onClose: () =
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const qc = useQueryClient();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setBusy(true);
     try {
       const f = await youziApi.importWeb(url);
-      void qc.invalidateQueries({ queryKey: LIBRARY_FILES_KEY });
-      props.onAdded(f);
+        props.onAdded(f);
       props.onClose();
     } catch (err) {
       setError(errorText(err));
@@ -167,43 +160,3 @@ export function Panel(props: { title: ReactNode; right?: ReactNode; onClose: () 
     </dialog>
   );
 }
-
-/** 附件库: stored copies (newest first); `pick` adds one (to the draft, or to a project). */
-export function AttachmentLibrary(props: { pickLabel: string; disabled?: (f: FileInfo) => boolean; onPick: (f: FileInfo) => void; onClose: () => void }) {
-  const toast = useToast();
-  const { choose } = useImport();
-  const list = useQuery({ queryKey: LIBRARY_FILES_KEY, queryFn: youziApi.attachmentLibrary }).data ?? [];
-  return (
-    <Panel
-      title="附件库"
-      onClose={props.onClose}
-      right={
-        <Button onClick={() => void choose(true).then((fs) => fs.forEach(props.onPick))}>
-          <Plus size={14} /> 添加文件…
-        </Button>
-      }
-    >
-      <div className="-m-1 min-h-40 overflow-y-auto p-1">
-        <div className="px-3 py-2">
-          {!list.length && <p className="px-2 py-6 text-center text-sm text-muted-foreground">暂无附件</p>}
-          {list.map((f) => (
-            <div key={f.id} className="flex items-center gap-3 rounded-control px-2 py-2 hover:bg-muted/50">
-              <FileBadge format={f.format} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm">{f.name}</p>
-                <p className="text-xs text-muted-foreground">{fileDetail(f)}</p>
-              </div>
-              <Button className="py-1" onClick={() => openFile(f.id, toast)}>
-                打开
-              </Button>
-              <Button className="py-1" disabled={props.disabled?.(f)} onClick={() => props.onPick(f)}>
-                {props.pickLabel}
-              </Button>
-            </div>
-          ))}
-        </div>
-      </div>
-    </Panel>
-  );
-}
-

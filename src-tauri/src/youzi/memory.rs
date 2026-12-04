@@ -785,7 +785,7 @@ pub fn tidy_needed(conn: &Connection) -> Result<Option<&'static str>, String> {
         return Ok(Some("asked"));
     }
     // full: once a day at most (a 整理 that kept them all waits)
-    let last: Option<String> = conn.query_row("SELECT max(created_at) FROM memo_tidies", [], |r| r.get(0)).map_err(err)?;
+    let last: Option<String> = conn.query_row("SELECT date(max(created_at), 'localtime') FROM memo_tidies", [], |r| r.get(0)).map_err(err)?;
     let today = today(conn)?;
     if last.is_some_and(|l| days_between(&l, &today) < 1) {
         return Ok(None);

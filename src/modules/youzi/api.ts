@@ -90,10 +90,28 @@ export type Ask = { id: number; runId: number; questions: AskQuestion[]; answers
 
 type YouziInfo = { mode: Mode; dbPath: string; filesDir: string; schemaVersion: number | null; error: string | null };
 
-/** 2.0 P3: a 子对话 (Rust library.rs): its own prompt, no persona, memory or tools; `used`: talked in. */
-export type SideRow = { id: number; title: string; icon: string | null; prompt: string; private: boolean; updatedAt: string; used: boolean };
-/** What a new 子对话 can start from (the old 用途预设). */
-export type SideTemplate = { id: number; name: string; prompt: string };
+/** 2.0 P6: what a 子对话 (or its template) is set up with (Rust library.rs `Setup`): the three switches, the tool groups
+ * ticked (`SIDE_GROUPS` keys), the 知识库 chosen (the Inbox is searched anyway), its 模型预设 (null = 柚子现在选的). */
+export type SideSetup = { persona: boolean; memoRead: boolean; memoWrite: boolean; tools: string[]; libraries: number[]; profile: string | null };
+export const NO_SETUP: SideSetup = { persona: false, memoRead: false, memoWrite: false, tools: [], libraries: [], profile: null };
+/** The tool groups a 子对话 can tick (Rust tools/mod.rs `SIDE_GROUPS`). */
+export const SIDE_GROUPS: readonly { key: string; label: string }[] = [
+  { key: "data", label: "查数据" },
+  { key: "write", label: "记和改" },
+  { key: "search", label: "搜索和回想" },
+  { key: "web", label: "联网" },
+  { key: "files", label: "文件和工具箱" },
+  { key: "schedule", label: "定时任务" },
+  { key: "open", label: "打开页面" },
+  { key: "ask", label: "问我" },
+];
+/** 2.0 P3: a 子对话 (Rust library.rs): its own prompt and setup; `used`: talked in; `unseen`: what a 定时任务 wrote, not seen yet. */
+export type SideRow = { id: number; title: string; icon: string | null; prompt: string; private: boolean; updatedAt: string; used: boolean; setup: SideSetup; unseen: number };
+/** What a new 子对话 can start from (手册 → 子对话模板). */
+export type SideTemplate = { id: number; name: string; prompt: string; icon: string | null; setup: SideSetup };
+export type SideTemplateInput = { name: string; prompt: string; icon: string | null; setup: SideSetup };
+/** 开子对话 on a card (Rust act/side.rs): what confirming makes. */
+export type SideItem = { name: string; prompt: string; icon: string | null; setup: SideSetup };
 /** The main conversation (Rust talk.rs): its id, unseen joined messages, the last reply's mood (a face) and when. */
 export type MainInfo = { id: number; unseen: number; mood: [string, string] | null };
 /** Lines sent while a reply was being written, answered together after it. */
@@ -197,7 +215,7 @@ export type CardField = { label: string; before?: string | null; after: string; 
 type CardWritten = { module: string; kind: string; id: number; parent: number | null; day: string | null; gone: boolean };
 /** Several records fit an edit: pick one (after confirming: `chosen`, its title and fields on the item). */
 type CardOption = { title: string; fields: CardField[] };
-type CardItem = { position: number; tool: string; module: string; label: string; title: string; fields: CardField[]; options: CardOption[] | null; chosen: number | null; checked: boolean; written: CardWritten | null };
+type CardItem = { position: number; tool: string; module: string; label: string; title: string; fields: CardField[]; options: CardOption[] | null; chosen: number | null; checked: boolean; written: CardWritten | null; side?: SideItem };
 type CardPick = { position: number; option: number | null };
 export type Card = { runId: number; state: "pending" | "confirmed" | "cancelled"; items: CardItem[] };
 /** What a page tells the 小窗 (ids only; Rust fetches the content under its rules). */
@@ -313,7 +331,8 @@ export type TranslateView = {
 export type KbSource = {
   id: number;
   libraryId: number;
-  kind: "folder" | "web";
+  /** file: a stored copy in the Inbox. */
+  kind: "folder" | "web" | "file";
   name: string;
   path: string | null;
   url: string | null;
@@ -336,7 +355,7 @@ export type KbSource = {
   missing: boolean;
   truncated: boolean;
 };
-export type KbLibrary = { id: number; name: string; sources: KbSource[] };
+export type KbLibrary = { id: number; name: string; inbox: boolean; sources: KbSource[] };
 type KbOverview = { libraries: KbLibrary[]; error: string | null };
 
 export type StreamEvent =
@@ -473,7 +492,14 @@ export const youziApi = {
   tempKeep: (slot: "side" | "capture") => invoke<number>("youzi_temp_keep", { slot }),
   sides: () => invoke<SideRow[]>("youzi_sides"),
   sideTemplates: () => invoke<SideTemplate[]>("youzi_side_templates"),
-  sideCreate: (name: string, prompt: string, icon: string | null) => invoke<number>("youzi_side_create", { name, prompt, icon }),
+  sideCreate: (name: string, prompt: string, icon: string | null, setup: SideSetup | null = null) => invoke<number>("youzi_side_create", { name, prompt, icon, setup }),
+  sideSetup: (id: number, setup: SideSetup) => invoke<void>("youzi_side_setup", { id, setup }),
+  /** The header's preset menu in a 子对话: its own (null = 柚子现在选的). */
+  sideProfile: (id: number, profile: string | null) => invoke<void>("youzi_side_profile", { id, profile }),
+  sideSeen: (id: number) => invoke<void>("youzi_side_seen", { id }),
+  sideTemplateSave: (id: number | null, template: SideTemplateInput) => invoke<number>("youzi_side_template_save", { id, template }),
+  sideTemplateDelete: (id: number) => invoke<void>("youzi_side_template_delete", { id }),
+  sideTemplatesReorder: (ids: number[]) => invoke<void>("youzi_side_templates_reorder", { ids }),
   sideRename: (id: number, name: string) => invoke<void>("youzi_side_rename", { id, name }),
   sidePrompt: (id: number, prompt: string) => invoke<void>("youzi_side_prompt", { id, prompt }),
   sideIcon: (id: number, icon: string | null) => invoke<void>("youzi_side_icon", { id, icon }),
@@ -514,6 +540,8 @@ export const youziApi = {
   /** 意思相近 in the search above the conversation list (may start the embedding service). */
   confirmCard: (runId: number, picks: CardPick[]) => invoke<Card>("youzi_card_confirm", { runId, picks }),
   cancelCard: (runId: number) => invoke<Card>("youzi_card_cancel", { runId }),
+  /** 开子对话: the item changed before confirming. */
+  cardSideEdit: (runId: number, position: number, item: SideItem) => invoke<Card>("youzi_card_side_edit", { runId, position, item }),
   searchSimilar: (q: string, model: string | null, since: string | null, archived: boolean) => invoke<ChatHit[]>("youzi_search_similar", { q, model, since, archived }),
   /** Shows the version a message is on; returns its conversation. */
   reveal: (messageId: number) => invoke<number>("youzi_reveal", { messageId }),
@@ -537,7 +565,6 @@ export const youziApi = {
   importImage: (name: string, bytes: number[]) => invoke<FileInfo>("youzi_import_image", { name, bytes }),
   /** A web page by address: its article's text is saved. */
   importWeb: (url: string) => invoke<FileInfo>("youzi_import_web", { url }),
-  attachmentLibrary: () => invoke<FileInfo[]>("youzi_attachment_library"),
   openFile: (id: number) => invoke<void>("youzi_open_file", { id }),
   storage: () => invoke<StorageUsage>("youzi_storage"),
   storageDeleteFile: (id: number) => invoke<void>("youzi_storage_delete_file", { id }),
@@ -596,6 +623,10 @@ export const youziApi = {
   kbFolderAdd: (libraryId: number, path: string) => invoke<number>("youzi_kb_folder_add", { libraryId, path }),
   /** After importWeb saved the page. */
   kbWebAdd: (libraryId: number, artifactId: number) => invoke<number>("youzi_kb_web_add", { libraryId, artifactId }),
+  /** An attachment (stored copy) into the Inbox. */
+  kbFileAdd: (artifactId: number) => invoke<number>("youzi_kb_file_add", { artifactId }),
+  /** A copy in the Inbox: its own name ("" = its file's). */
+  kbSourceRename: (id: number, name: string) => invoke<void>("youzi_kb_source_rename", { id, name }),
   kbSourceRemove: (id: number) => invoke<void>("youzi_kb_source_remove", { id }),
   kbSourceCloud: (id: number, on: boolean) => invoke<void>("youzi_kb_source_cloud", { id, on }),
   kbSourceRebuild: (id: number) => invoke<void>("youzi_kb_source_rebuild", { id }),
@@ -713,9 +744,10 @@ export function useYouziUi<T>(key: string, fallback: T, valid: (v: unknown) => v
 /** 定时任务 (rules in Rust schedule.rs). every: day | week | month; day: 周几 1–7 / 几号 1–31; at: "HH:MM";
  * model: a 模型预设 (profile:<id>) | null (= 柚子现在选的). next: "YYYY-MM-DD HH:MM" (null when off). */
 type ScheduleRule = { every: "day" | "week" | "month" | "year"; day: number | null; month?: number | null; at: string };
-export type ScheduleInput = ScheduleRule & { name: string; prompt: string; model: string | null; keepChat: boolean };
+/** target: the 子对话 its result goes into (null = the main conversation). */
+export type ScheduleInput = ScheduleRule & { name: string; prompt: string; model: string | null; keepChat: boolean; target: number | null };
 /** `flow`: a workflow (年度总结), drawn instead of its prompt. `keepChat`: 年度总结 keeps its conversation under 定时 (Rust schedule.rs `drop_chat`). */
-export type Schedule = ScheduleInput & { id: number; enabled: boolean; builtin: string | null; flow: SkillFlowNode[] | null; next: string | null; lastSession: number | null; lastAt: string | null; running: boolean };
+export type Schedule = ScheduleInput & { targetName: string | null; id: number; enabled: boolean; builtin: string | null; flow: SkillFlowNode[] | null; next: string | null; lastSession: number | null; lastAt: string | null; running: boolean };
 export const SCHEDULES_KEY = ["youzi", "schedules"];
 export const useSchedules = () => useQuery({ queryKey: SCHEDULES_KEY, queryFn: youziApi.schedules, refetchInterval: (q) => (q.state.data?.some((s) => s.running) ? 1500 : 30_000) });
 
@@ -775,7 +807,6 @@ export const WEB_SKILL = "web";
 
 export const TEMPLATES_KEY = ["youzi", "templates"];
 export const useTemplates = () => useQuery({ queryKey: TEMPLATES_KEY, queryFn: youziApi.templates });
-export const LIBRARY_FILES_KEY = ["youzi", "attachment-library"];
 export function byteText(n: number) {
   if (n < 1000) return `${n} B`;
   if (n < 1000000) return `${Math.ceil(n / 1000)} KB`;

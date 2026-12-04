@@ -420,20 +420,6 @@ pub fn info(conn: &Connection, id: i64) -> Result<Option<FileInfo>, String> {
     conn.query_row(&format!("SELECT {INFO_COLS} FROM artifacts a WHERE a.id = ?1"), [id], info_row).optional().map_err(err)
 }
 
-/// Newest first; copies kept only as project files or 知识库 web pages stay out (they belong there).
-pub fn library(conn: &Connection) -> Result<Vec<FileInfo>, String> {
-    let mut st = conn
-        .prepare(&format!(
-            "SELECT {INFO_COLS} FROM artifacts a WHERE a.deleted_at IS NULL
-               AND (EXISTS (SELECT 1 FROM message_attachments m WHERE m.artifact_id = a.id)
-                    OR NOT (EXISTS (SELECT 1 FROM project_file_versions v WHERE v.artifact_id = a.id) OR EXISTS (SELECT 1 FROM kb_sources k WHERE k.artifact_id = a.id)))
-             ORDER BY a.created_at DESC, a.id DESC"
-        ))
-        .map_err(err)?;
-    let rows = st.query_map([], info_row).map_err(err)?;
-    rows.collect::<Result<_, _>>().map_err(err)
-}
-
 pub fn segments(conn: &Connection, id: i64) -> Result<Vec<Segment>, String> {
     let mut st = conn.prepare("SELECT ordinal, page_start, page_end, heading, content FROM artifact_segments WHERE artifact_id = ?1 ORDER BY ordinal").map_err(err)?;
     let rows = st.query_map([id], |r| Ok(Segment { ordinal: r.get(0)?, page_start: r.get(1)?, page_end: r.get(2)?, heading: r.get(3)?, content: r.get(4)? })).map_err(err)?;
@@ -667,11 +653,6 @@ pub async fn web_page(app: &tauri::AppHandle, url: &str) -> Result<(String, Stri
     Ok((url, title, text))
 }
 
-#[tauri::command]
-pub fn youzi_attachment_library(state: tauri::State<crate::AppState>) -> Result<Vec<FileInfo>, String> {
-    state.youzi.with_db(|c| library(c))
-}
-
 /// Opens a stored copy in its default app.
 #[tauri::command]
 pub fn youzi_open_file(app: tauri::AppHandle, id: i64) -> Result<(), String> {
@@ -829,7 +810,7 @@ pub mod tests {
     }
 
     #[test]
-    fn same_bytes_are_stored_once_and_the_library_leaves_out_project_only_files() {
+    fn same_bytes_are_stored_once() {
         let c = memory_db();
         let dir = crate::db::tests::temp_dir("youzi-store");
         let a = add(&c, &dir, "笔记.md", b"# Hi\ntext");
@@ -840,7 +821,5 @@ pub mod tests {
         std::fs::remove_file(path_of(&c, &dir.join("files"), a).unwrap()).unwrap();
         let b = add(&c, &dir, "笔记.md", b"# Hi\ntext");
         assert_ne!(a, b);
-        let ids: Vec<i64> = library(&c).unwrap().iter().map(|f| f.id).collect();
-        assert!(ids.contains(&b));
     }
 }

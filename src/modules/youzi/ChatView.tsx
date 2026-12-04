@@ -1,5 +1,5 @@
 // What the main conversation and an open 子对话 look like (2.0 P3, docs/design.md「柚子」): the transcript, then the input
-// with its chips (skills, attachments) and tools (+ attachments, 模板, 联网, 知识库, 记忆 — not in a 子对话). The main one
+// with its chips (skills, attachments) and tools (+ attachments, 模板, 联网, 知识库 — a 子对话's 知识库 is in its 配置). The main one
 // queues and cuts in, and has the big pomelo left of the input (`aside`). Files dropped on the window join the draft.
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Globe, Plus } from "@/shared/icons";
@@ -8,7 +8,7 @@ import { useToast } from "@/shared/feedback";
 import { WEB_SKILL, onCloud, onLocal, useTemplates, type FileInfo } from "./api";
 import { Composer, toolClass } from "./Composer";
 import type { useConversation } from "./conversation";
-import { AttachmentLibrary, FileChip, WebDialog, openFile, useImport } from "./Files";
+import { FileChip, WebDialog, openFile, useImport } from "./Files";
 import { KnowledgeButton } from "./Knowledge";
 import { IssueNotice } from "./ModelMenu";
 import { SkillChips } from "./Plugins";
@@ -34,7 +34,6 @@ export function ChatView(props: {
   const templates = useTemplates().data ?? [];
   const { choose, importPaths, importPasted } = useImport();
   const [webOpen, setWebOpen] = useState(false);
-  const [libraryOpen, setLibraryOpen] = useState(false);
   const [dropping, setDropping] = useState(false);
   const main = props.kind === "main";
   const status = c.status;
@@ -105,7 +104,7 @@ export function ChatView(props: {
             onCut={main ? c.cut : undefined}
             placeholder={main ? "跟柚子说…" : undefined}
             templates={templates}
-            onManageTemplates={() => go.handbook("manage", "templates")}
+            onManageTemplates={() => go.handbook("templates")}
             allowEmpty={c.atts.length > 0}
             dropping={dropping}
             skills={main ? c.ask.usable : []}
@@ -129,12 +128,10 @@ export function ChatView(props: {
                 options={[
                   { value: "file", label: "添加文件…" },
                   { value: "web", label: "添加网页…" },
-                  { value: "library", label: "附件库…" },
                 ]}
                 onChange={(v) => {
                   if (v === "file") void choose(true).then(c.addFiles);
                   else if (v === "web") setWebOpen(true);
-                  else if (v === "library") setLibraryOpen(true);
                 }}
                 renderTrigger={() => <Plus size={15} />}
                 triggerClassName={toolClass}
@@ -152,7 +149,7 @@ export function ChatView(props: {
                     <Globe size={14} /> 联网
                   </button>
                 )}
-                <KnowledgeButton kb={c.knowledge} plan={null} onManage={go.kb} />
+                {main && <KnowledgeButton kb={c.knowledge} plan={null} onManage={go.kb} />}
               </>
             }
             onSend={(t) => c.send(t)}
@@ -161,7 +158,6 @@ export function ChatView(props: {
         </div>
       </div>
       {webOpen && <WebDialog onAdded={(f) => c.addFiles([f])} onClose={() => setWebOpen(false)} />}
-      {libraryOpen && <AttachmentLibrary pickLabel="使用" disabled={(f) => c.atts.some((a) => a.id === f.id)} onPick={(f) => c.addFiles([f])} onClose={() => setLibraryOpen(false)} />}
     </>
   );
 }

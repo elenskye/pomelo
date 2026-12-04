@@ -1,5 +1,11 @@
 //! 知识库 (v0.4.5 阶段 7): libraries of folders and saved web pages that a conversation searches
 //! while its 知识库 switch is on (the composer's button, kept per conversation like 思考).
+//! - The Inbox (2.0 P6): a fixed library (`kb_libraries.fixed = 'inbox'`, never renamed or deleted) of stored copies:
+//!   every attachment sent in the main conversation, a temp one or a 子对话 that isn't 私密 goes in (`inbox_attach`, as
+//!   sending; a web page as kind 'web', any other file as 'file'), and I add files and pages on its page, rename them
+//!   (`kb_sources.name`) and take them out (the attachment stays with its message). Built like a saved web page. 查知识库
+//!   always has it in a conversation (`scope_with`): the main one and temp ones search their libraries (none chosen: all)
+//!   and the Inbox, a 子对话 only its own libraries and the Inbox.
 //! - youzi.db (undoable, `with_youzi_undo`): libraries (name, order); their sources — a folder (its
 //!   absolute path: files are read in place, never copied) or a saved web page (its article, a copy
 //!   like 添加网页) — each with 「发给云端」 (default on); the libraries a conversation or a project
@@ -86,6 +92,13 @@ pub struct KbRef {
 pub struct Library {
     pub id: i64,
     pub name: String,
+    /// The Inbox.
+    pub inbox: bool,
+}
+
+/// Kinds whose source is a stored copy (artifact_id) rather than a folder.
+pub fn is_copy(kind: &str) -> bool {
+    kind == "web" || kind == "file"
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -93,9 +106,9 @@ pub struct Library {
 pub struct Source {
     pub id: i64,
     pub library_id: i64,
-    /// folder | web
+    /// folder | web | file (a stored copy in the Inbox)
     pub kind: String,
-    /// A folder's last part, or the page's title.
+    /// A folder's last part, the page's title, or the file's name (one I gave it first).
     pub name: String,
     pub path: Option<String>,
     /// A web page: its address and its copy (deleted by storage management: no passages).
@@ -109,11 +122,11 @@ fn folder_name(p: &str) -> String {
     Path::new(p).file_name().map_or_else(|| p.to_string(), |n| n.to_string_lossy().to_string())
 }
 
-const SOURCE_COLS: &str = "s.id, s.library_id, s.kind, s.path, s.artifact_id, s.cloud, a.display_name, a.source_url, a.deleted_at IS NOT NULL";
+const SOURCE_COLS: &str = "s.id, s.library_id, s.kind, s.path, s.artifact_id, s.cloud, a.display_name, a.source_url, a.deleted_at IS NOT NULL, s.name";
 
 fn source_row(r: &rusqlite::Row) -> rusqlite::Result<Source> {
     let path: Option<String> = r.get(3)?;
-    let title: Option<String> = r.get(6)?;
+    let title: Option<String> = r.get::<_, Option<String>>(9)?.or(r.get(6)?);
     let name = match &path {
         Some(p) => folder_name(p),
         None => title.unwrap_or_else(|| "网页".into()),
@@ -122,9 +135,23 @@ fn source_row(r: &rusqlite::Row) -> rusqlite::Result<Source> {
 }
 
 pub fn libraries(conn: &Connection) -> Result<Vec<Library>, String> {
-    let mut st = conn.prepare("SELECT id, name FROM kb_libraries ORDER BY sort_order, id").map_err(err)?;
-    let rows = st.query_map([], |r| Ok(Library { id: r.get(0)?, name: r.get(1)? })).map_err(err)?;
+    let mut st = conn.prepare("SELECT id, name, fixed IS 'inbox' FROM kb_libraries ORDER BY sort_order, id").map_err(err)?;
+    let rows = st.query_map([], |r| Ok(Library { id: r.get(0)?, name: r.get(1)?, inbox: r.get(2)? })).map_err(err)?;
     rows.collect::<Result<_, _>>().map_err(err)
+}
+
+/// The Inbox's id (made again, first, if it is somehow missing).
+pub fn inbox(conn: &Connection) -> Result<i64, String> {
+    if let Some(id) = conn.query_row("SELECT id FROM kb_libraries WHERE fixed = 'inbox'", [], |r| r.get(0)).optional().map_err(err)? {
+        return Ok(id);
+    }
+    let name = if conn.query_row("SELECT EXISTS (SELECT 1 FROM kb_libraries WHERE name = 'Inbox')", [], |r| r.get::<_, bool>(0)).map_err(err)? { "Inbox · 附件" } else { "Inbox" };
+    conn.execute("INSERT INTO kb_libraries (name, sort_order, fixed) VALUES (?1, (SELECT coalesce(min(sort_order), 0) - 1 FROM kb_libraries), 'inbox')", [name]).map_err(err)?;
+    Ok(conn.last_insert_rowid())
+}
+
+fn fixed(conn: &Connection, id: i64) -> Result<bool, String> {
+    conn.query_row("SELECT fixed IS 'inbox' FROM kb_libraries WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(err).map(|f| f.unwrap_or(false))
 }
 
 /// Every source (or one library's), in list order.
@@ -174,12 +201,18 @@ pub fn create_library(conn: &Connection, name: &str) -> Result<i64, String> {
 
 pub fn rename_library(conn: &Connection, id: i64, name: &str) -> Result<(), String> {
     library_exists(conn, id)?;
+    if fixed(conn, id)? {
+        return Err("Inbox 不能改名".into());
+    }
     let name = library_name(conn, name, Some(id))?;
     conn.execute("UPDATE kb_libraries SET name = ?1 WHERE id = ?2 AND name <> ?1", params![name, id]).map(|_| ()).map_err(err)
 }
 
 /// Its sources and the choices of it go too; the folders themselves are never touched.
 pub fn delete_library(conn: &Connection, id: i64) -> Result<(), String> {
+    if fixed(conn, id)? {
+        return Err("Inbox 不能删".into());
+    }
     let tx = Tx::begin(conn)?;
     if tx.execute("DELETE FROM kb_libraries WHERE id = ?1", [id]).map_err(err)? == 0 {
         return Err("这个库已经被删除了".into());
@@ -188,10 +221,14 @@ pub fn delete_library(conn: &Connection, id: i64) -> Result<(), String> {
 }
 
 /// `ids`: every library, in their new order.
+/// The libraries in this order; the Inbox stays first.
 pub fn reorder_libraries(conn: &Connection, ids: &[i64]) -> Result<(), String> {
     let tx = Tx::begin(conn)?;
-    let have: HashSet<i64> = libraries(&tx)?.into_iter().map(|l| l.id).collect();
-    if have != ids.iter().copied().collect::<HashSet<_>>() || have.len() != ids.len() {
+    let all = libraries(&tx)?;
+    let inbox: Vec<i64> = all.iter().filter(|l| l.inbox).map(|l| l.id).collect();
+    let have: HashSet<i64> = all.iter().filter(|l| !l.inbox).map(|l| l.id).collect();
+    let ids: Vec<i64> = inbox.iter().copied().chain(ids.iter().copied().filter(|i| !inbox.contains(i))).collect();
+    if have != ids.iter().copied().filter(|i| !inbox.contains(i)).collect::<HashSet<_>>() || have.len() + inbox.len() != ids.len() {
         return Err("库变了，请重新打开再拖".into());
     }
     for (i, id) in ids.iter().enumerate() {
@@ -202,6 +239,9 @@ pub fn reorder_libraries(conn: &Connection, ids: &[i64]) -> Result<(), String> {
 
 /// `data`: Pomelo's own data folder (never in a library). Folders of one library don't overlap.
 pub fn add_folder(conn: &Connection, library: i64, path: &Path, data: &Path) -> Result<i64, String> {
+    if fixed(conn, library)? {
+        return Err("Inbox 里只放文件和网页".into());
+    }
     let real = std::fs::canonicalize(path).map_err(|_| "找不到这个文件夹".to_string())?;
     if !real.is_dir() {
         return Err("请选择一个文件夹".into());
@@ -255,6 +295,57 @@ pub fn add_web(conn: &Connection, library: i64, artifact: i64) -> Result<i64, St
     let id = tx.last_insert_rowid();
     tx.commit()?;
     Ok(id)
+}
+
+/// A stored file (or a page) into the Inbox (`quiet`: one already there is fine — sending; else it says so). Its source.
+pub fn add_file(conn: &Connection, artifact: i64, quiet: bool) -> Result<i64, String> {
+    let f = files::usable(conn, artifact)?;
+    let tx = Tx::begin(conn)?;
+    let library = inbox(&tx)?;
+    let dup: Option<i64> = tx.query_row("SELECT id FROM kb_sources WHERE library_id = ?1 AND artifact_id = ?2", [library, artifact], |r| r.get(0)).optional().map_err(err)?;
+    if let Some(d) = dup {
+        return if quiet { Ok(d) } else { Err("Inbox 里已经有它了".into()) };
+    }
+    let kind = if f.url.is_some() { "web" } else { "file" };
+    tx.execute(
+        "INSERT INTO kb_sources (library_id, kind, artifact_id, sort_order) VALUES (?1, ?2, ?3, (SELECT coalesce(max(sort_order), -1) + 1 FROM kb_sources WHERE library_id = ?1))",
+        params![library, kind, artifact],
+    )
+    .map_err(err)?;
+    let id = tx.last_insert_rowid();
+    tx.commit()?;
+    Ok(id)
+}
+
+/// A question's attachments go into the Inbox — unless they were sent in a 私密 子对话, or somewhere not a
+/// conversation of mine (an assistant's, a 定时任务's). The sources added.
+pub fn inbox_attach(conn: &Connection, session: i64, artifacts: &[i64]) -> Result<Vec<i64>, String> {
+    let (kind, private): (String, bool) = conn.query_row("SELECT kind, private FROM sessions WHERE id = ?1", [session], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+    let takes = kind == super::talk::MAIN || kind == super::talk::TEMP || (kind == super::talk::SIDE && !private);
+    if !takes {
+        return Ok(vec![]);
+    }
+    let mut out = vec![];
+    for a in artifacts {
+        if files::usable(conn, *a).is_ok() {
+            out.push(add_file(conn, *a, true)?);
+        }
+    }
+    Ok(out)
+}
+
+/// A name for a stored copy (empty: its file's again).
+pub fn rename_source(conn: &Connection, id: i64, name: &str) -> Result<(), String> {
+    let src = source(conn, id)?;
+    if !is_copy(&src.kind) {
+        return Err("文件夹不能改名".into());
+    }
+    let n = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if n.chars().count() > 80 {
+        return Err("名字最多 80 个字".into());
+    }
+    let n = (!n.is_empty()).then_some(n);
+    conn.execute("UPDATE kb_sources SET name = ?1 WHERE id = ?2 AND name IS NOT ?1", params![n, id]).map(|_| ()).map_err(err)
 }
 
 pub fn remove_source(conn: &Connection, id: i64) -> Result<(), String> {
@@ -373,13 +464,13 @@ pub fn tool_scope(conn: &Connection, session: i64, cloud: bool) -> Result<Option
 }
 
 fn scope_with(conn: &Connection, session: Option<i64>, project: Option<i64>, draft: Option<&Draft>, cloud: bool, always: bool) -> Result<Option<Scope>, String> {
-    let (on, own, project) = match session {
+    let (on, own, project, kind) = match session {
         Some(s) => {
-            let (on, project): (bool, Option<i64>) =
-                conn.query_row("SELECT knowledge, project_id FROM sessions WHERE id = ?1", [s], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?.ok_or("找不到这个对话，可能已经被删除了")?;
-            (on, chosen(conn, Owner::Session(s))?, project)
+            let (on, project, kind): (bool, Option<i64>, String) =
+                conn.query_row("SELECT knowledge, project_id, kind FROM sessions WHERE id = ?1", [s], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(err)?.ok_or("找不到这个对话，可能已经被删除了")?;
+            (on, chosen(conn, Owner::Session(s))?, project, kind)
         }
-        None => (draft.is_some_and(|d| d.on), draft.map(|d| d.libraries.clone()).unwrap_or_default(), project),
+        None => (draft.is_some_and(|d| d.on), draft.map(|d| d.libraries.clone()).unwrap_or_default(), project, String::new()),
     };
     if !on && !always {
         return Ok(None);
@@ -390,6 +481,18 @@ fn scope_with(conn: &Connection, session: Option<i64>, project: Option<i64>, dra
         if let Some(p) = project {
             ids = chosen(conn, Owner::Project(p))?;
         }
+    }
+    // 查知识库 in a conversation always has the Inbox (2.0 P6); a 子对话 nothing it didn't choose besides
+    let side = kind == super::talk::SIDE;
+    let talks = [super::talk::MAIN, super::talk::TEMP, super::talk::SIDE].contains(&kind.as_str());
+    if always && talks && !ids.is_empty() {
+        ids.extend(all.iter().filter(|l| l.inbox).map(|l| l.id));
+    }
+    if side && ids.is_empty() {
+        if !always {
+            return Ok(None);
+        }
+        ids.extend(all.iter().filter(|l| l.inbox).map(|l| l.id));
     }
     let picked: Vec<&Library> = all.iter().filter(|l| ids.is_empty() || ids.contains(&l.id)).collect();
     if picked.is_empty() {
@@ -619,8 +722,8 @@ pub type Read = (String, String, Vec<Segment>);
 /// A folder's file (or a web page's copy) as text, and how many of a PDF's pages still wait for 本机识别.
 /// Err: it can't be read (kept as its error).
 pub fn read_doc(youzi: &Connection, scans: &Scans, src: &Source, doc: &Doc) -> Result<(Read, usize), String> {
-    if src.kind == "web" {
-        let id = src.artifact_id.ok_or("网页的副本不见了")?;
+    if is_copy(&src.kind) {
+        let id = src.artifact_id.ok_or("副本不见了")?;
         files::usable(youzi, id)?;
         let sha: String = youzi.query_row("SELECT sha256 FROM artifacts WHERE id = ?1", [id], |r| r.get(0)).map_err(err)?;
         return Ok(((src.name.clone(), sha, files::segments(youzi, id)?), 0));
@@ -731,7 +834,7 @@ pub async fn embed_doc(rt: &Runtime, model: &ServiceModel, name: &str, segs: &[S
 async fn build_doc(app: &AppHandle, model: &ServiceModel, doc: &Doc, src: &Source) -> Result<(), String> {
     let st = app.state::<AppState>();
     let scans = &st.youzi.scans;
-    let read = if src.kind == "web" {
+    let read = if is_copy(&src.kind) {
         st.youzi.with_db(|c| Ok(read_doc(c, scans, src, doc)))?
     } else {
         let (sc, s, d) = (scans.clone(), src.clone(), doc.clone());
@@ -1085,7 +1188,7 @@ pub fn listed(search: &Connection, scope: &Scope) -> Result<Vec<Listed>, String>
         let rows = st.query_map([src.id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?))).map_err(err)?;
         for row in rows {
             let (path, size, date, error) = row.map_err(err)?;
-            let shown = if src.kind == "web" { src.name.clone() } else { format!("{}/{path}", src.name) };
+            let shown = if is_copy(&src.kind) { src.name.clone() } else { format!("{}/{path}", src.name) };
             out.push(Listed { source: src.clone(), library: library.clone(), path, shown, size, date: date.unwrap_or_default(), error });
         }
     }
@@ -1108,6 +1211,8 @@ pub fn files_view(search: &Connection, scope: &Scope, args: &serde_json::Value, 
     for (i, l) in hits.iter().enumerate() {
         let kind = if l.source.kind == "web" {
             "网页".to_string()
+        } else if l.source.kind == "file" {
+            Path::new(&l.source.name).extension().map_or("文件".into(), |e| e.to_string_lossy().to_uppercase())
         } else if is_image(&l.path) {
             "图片，用 look 看".to_string()
         } else if is_scan(l.error.as_deref()) {
@@ -1159,8 +1264,8 @@ pub fn whole(youzi: &Connection, scans: &Scans, l: &Listed) -> Result<Read, Stri
     if let Some(e) = &l.error {
         return Err(format!("这个文件读不了：{e}"));
     }
-    if l.source.kind == "web" {
-        let id = l.source.artifact_id.ok_or("网页的副本不见了")?;
+    if is_copy(&l.source.kind) {
+        let id = l.source.artifact_id.ok_or("副本不见了")?;
         files::usable(youzi, id)?;
         return Ok((l.source.name.clone(), String::new(), files::segments(youzi, id)?));
     }
@@ -1176,7 +1281,7 @@ pub fn whole_view(l: &Listed, read: Read, sources: &mut super::cite::Sources, ar
     }
     let budget = budget.min(super::data::MAX_RESULT * 2);
     let kb = KbRef { source: l.source.id, path: l.path.clone(), library: l.library.clone() };
-    let artifact = if l.source.kind == "web" { l.source.artifact_id.unwrap_or(0) } else { 0 };
+    let artifact = if is_copy(&l.source.kind) { l.source.artifact_id.unwrap_or(0) } else { 0 };
     let mut cite = |s: &Segment, label: &str, content: &str| sources.knowledge(&Passage { file_id: 0, artifact_id: artifact, segment_ordinal: s.ordinal, label: label.into(), content: content.into(), kb: Some(kb.clone()) });
     use super::skills::files as views;
     match args["view"].as_str().unwrap_or("outline") {
@@ -1207,7 +1312,7 @@ async fn browse(app: &AppHandle, scope: &Scope, sources: &mut super::cite::Sourc
     if let Some(hint) = super::skills::files::pdf_hint().filter(|_| l.source.kind == "folder" && scans::is_pdf(&l.path)) {
         return browse_failed(&format!("《{}》", l.shown), &format!("{hint}；file 写「{}」", l.shown));
     }
-    let read = if l.source.kind == "web" {
+    let read = if is_copy(&l.source.kind) {
         st.youzi.with_db(|c| Ok(whole(c, &st.youzi.scans, &l)))
     } else {
         let (one, sc) = (l.clone(), st.youzi.scans.clone());
@@ -1477,6 +1582,8 @@ pub struct SourceView {
 pub struct LibraryView {
     pub id: i64,
     pub name: String,
+    /// The Inbox (2.0 P6).
+    pub inbox: bool,
     pub sources: Vec<SourceView>,
 }
 
@@ -1518,7 +1625,7 @@ fn overview(app: &AppHandle) -> Result<Overview, String> {
             }
             views.push(v);
         }
-        out.push(LibraryView { id: l.id, name: l.name, sources: views });
+        out.push(LibraryView { id: l.id, name: l.name, inbox: l.inbox, sources: views });
     }
     Ok(Overview { libraries: out, error })
 }
@@ -1565,6 +1672,35 @@ pub fn youzi_kb_web_add(app: AppHandle, library_id: i64, artifact_id: i64) -> Re
     let id = app.state::<AppState>().with_youzi_undo("添加网页", |c| add_web(c, library_id, artifact_id))?;
     scan_and_build(&app, id);
     Ok(id)
+}
+
+/// A file stored by youzi_import_files, into the Inbox (2.0 P6).
+#[tauri::command]
+pub fn youzi_kb_file_add(app: AppHandle, artifact_id: i64) -> Result<i64, String> {
+    let id = app.state::<AppState>().with_youzi_undo("添加文件", |c| add_file(c, artifact_id, false))?;
+    scan_and_build(&app, id);
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn youzi_kb_source_rename(state: State<AppState>, id: i64, name: String) -> Result<(), String> {
+    state.with_youzi_undo("重命名", |c| rename_source(c, id, &name))
+}
+
+/// Attachments just sent: into the Inbox (as sending, not undoable), then scanned and built.
+pub fn attach_to_inbox(app: &AppHandle, session: i64, artifacts: &[i64]) {
+    if artifacts.is_empty() {
+        return;
+    }
+    let added = app.state::<AppState>().youzi.with_db(|c| inbox_attach(c, session, artifacts)).unwrap_or_default();
+    if added.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        scan(&app).await;
+        request(&app, &added, false);
+    });
 }
 
 #[tauri::command]
@@ -1614,6 +1750,10 @@ pub fn youzi_kb_open(app: AppHandle, source_id: i64, path: String) -> Result<(),
     let src = app.state::<AppState>().youzi.with_db(|c| source(c, source_id))?;
     if let Some(url) = src.url.as_deref().filter(|_| src.kind == "web") {
         return app.opener().open_url(url, None::<&str>).map_err(|e| format!("打不开这个网页：{e}"));
+    }
+    // an Inbox file: its stored copy
+    if let (Some(a), "file") = (src.artifact_id, src.kind.as_str()) {
+        return super::files::youzi_open_file(app.clone(), a);
     }
     let target = if path.is_empty() { PathBuf::from(src.path.clone().unwrap_or_default()) } else { file_path(&src, &path)? };
     if !target.exists() {
@@ -1727,9 +1867,9 @@ pub mod tests {
         let work = create_library(&c, "工作").unwrap();
         assert!(create_library(&c, "工作").unwrap_err().contains("已经有"));
         let life = create_library(&c, "生活").unwrap();
-        assert_eq!(libraries(&c).unwrap().iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["工作", "生活"]);
+        assert_eq!(libraries(&c).unwrap().iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Inbox", "工作", "生活"]);
         reorder_libraries(&c, &[life, work]).unwrap();
-        assert_eq!(libraries(&c).unwrap()[0].id, life);
+        assert_eq!(libraries(&c).unwrap()[1].id, life); // the Inbox stays first
         assert!(reorder_libraries(&c, &[life]).is_err());
         rename_library(&c, life, "日常").unwrap();
 
@@ -1749,17 +1889,15 @@ pub mod tests {
         let w = add_web(&c, work, page).unwrap();
         assert!(add_web(&c, work, page).is_err());
         assert_eq!(source(&c, w).unwrap().name, "租房指南");
-        // the attachment library leaves a library's pages out
-        assert!(!files::library(&c).unwrap().iter().any(|x| x.id == page));
 
         // what a question searches: own > project > all; cloud leaves out what isn't allowed
         c.execute("INSERT INTO projects (name) VALUES ('P')", []).unwrap(); let p = c.last_insert_rowid(); // a 1.3 project
         let sess = crate::youzi::chat::begin_run(&c, None, "问题", "local:x", "X").unwrap().session_id;
-        c.execute("UPDATE sessions SET project_id = ?1 WHERE id = ?2", [p, sess]).unwrap();
+        c.execute("UPDATE sessions SET project_id = ?1, kind = 'temp' WHERE id = ?2", [p, sess]).unwrap(); // a 子对话 has only what it chose
         assert_eq!(scope(&c, Some(sess), None, None, false).unwrap(), None); // switch off
         set_knowledge(&c, sess, true).unwrap();
         let all = scope(&c, Some(sess), None, None, false).unwrap().unwrap();
-        assert_eq!(all.libraries, ["日常", "工作"]);
+        assert_eq!(all.libraries, ["Inbox", "日常", "工作"]); // all of them, the Inbox too
         set_chosen(&c, Owner::Project(p), &[work]).unwrap();
         let proj = scope(&c, Some(sess), None, None, true).unwrap().unwrap();
         assert_eq!((proj.libraries.clone(), proj.sources.len(), proj.skipped.clone()), (vec!["工作".to_string()], 1, vec!["工作".to_string()]));
@@ -1770,7 +1908,7 @@ pub mod tests {
         // deleting a library takes its sources and choices
         delete_library(&c, life).unwrap();
         assert!(chosen(&c, Owner::Session(sess)).unwrap().is_empty());
-        assert_eq!(scope(&c, Some(sess), None, None, false).unwrap().unwrap().libraries, ["工作"]);
+        assert_eq!(scope(&c, Some(sess), None, None, false).unwrap().unwrap().libraries, ["工作"]); // the project's
         remove_source(&c, w).unwrap();
         assert_eq!(sources(&c, None).unwrap().len(), 1);
     }

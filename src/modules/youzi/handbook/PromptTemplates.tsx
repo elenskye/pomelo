@@ -1,20 +1,16 @@
-// 管理 (手册's 管理 chapter since 2.0 P1): 模板 (2.0 P5: 记忆 became the 手册's 记忆本, Memo.tsx). Template edits save when a field loses focus (or on
-// switching / closing). Every save is one undoable step in Rust. 2.0 P3: 用途预设 became 子对话 templates, 全局指令
-// the end of the persona (手册 → 人格).
+// 手册 → 提示词模板 (2.0 P6, what was 管理's last column): templates the input's 模板 button fills in. Edits save when a
+// field loses focus (or on switching / closing); every save is one undoable step in Rust.
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button, Switch, TextInput } from "@/shared/ui";
-import { TEMPLATES_KEY, youziApi, useTemplates, type Template } from "./api";
-import { templateGroups } from "./slots";
+import { TEMPLATES_KEY, youziApi, useTemplates, type Template } from "../api";
+import { templateGroups } from "../slots";
 import { MdField } from "@/shared/editor/MdField";
 
-export type ManageTab = "templates";
-
-/** 手册 → 管理 (the old 管理 dialog, until P6 takes its last column): 模板. */
-export function ManageChapter(_props: { tab: ManageTab; onTab: (t: ManageTab) => void }) {
+export function PromptTemplatesChapter() {
   const [confirm, confirmDialog] = useConfirm();
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">

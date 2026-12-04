@@ -370,7 +370,7 @@ pub(crate) mod tests {
             h.push(Store::Youzi, "知识库", cs.unwrap());
         };
         step(&c, &mut h, &|c| kb::create_library(c, "工作").map(|_| ()));
-        let lib = kb::libraries(&c).unwrap()[0].id;
+        let lib = kb::libraries(&c).unwrap().iter().find(|l| !l.inbox).unwrap().id;
         step(&c, &mut h, &|c| kb::add_folder(c, lib, &dir.join("资料"), &dir.join("data")).map(|_| ()));
         let f = kb::sources(&c, None).unwrap()[0].id;
         step(&c, &mut h, &|c| kb::set_cloud(c, f, false));
@@ -387,7 +387,7 @@ pub(crate) mod tests {
         assert!(kb::sources(&c, None).unwrap()[0].cloud);
         undo(&c, &mut h).unwrap();
         undo(&c, &mut h).unwrap();
-        assert!(kb::libraries(&c).unwrap().is_empty());
+        assert!(kb::libraries(&c).unwrap().iter().all(|l| l.inbox));
     }
 
     /// 柚子's 记忆本: every change (and its history) comes back.

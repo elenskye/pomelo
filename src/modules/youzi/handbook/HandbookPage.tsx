@@ -1,7 +1,8 @@
 // 柚子手册 (2.0 P1, read only except the settings that moved here): a 列表型 page — the chapters on the left, the chosen
 // one on the right. 工具, 提示词 and 子代理 read Rust's lists (`youzi_handbook`: youzi/tools/, prompts.rs), so they are
 // what the program really has; 技能 is the old 插件库; 预设, 本机服务, 隐私, 数据 are what was 设置 → 柚子 and 设置 → 模型预设;
-// 人格 (2.0 P3) edits the persona; 记忆本 (2.0 P5, Memo.tsx); 看全文 (2.0 P4) shows what the main conversation's next message sends, block by block; 管理 is what is left of the old 管理 dialog (模板) until P6. The chapter open last is remembered; other pages open
+// 人格 (2.0 P3) edits the persona; 记忆本 (2.0 P5, Memo.tsx); 子对话模板 and 提示词模板 (2.0 P6: SideTemplates.tsx,
+// PromptTemplates.tsx); 看全文 (2.0 P4) shows what the main conversation's next message sends, block by block. The chapter open last is remembered; other pages open
 // one with the location's state (nav.ts).
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
@@ -11,21 +12,21 @@ import { Tip } from "@/shared/handParts";
 import { PageHeader, Picked } from "@/shared/ui";
 import { Section } from "@/settings/layout";
 import { HANDBOOK_KEY, useYouziUi, youziApi, type HandbookAgent, type HandbookPrompt, type HandbookTool, type ToolEffect } from "../api";
-import { ManageChapter, type ManageTab } from "../Manage";
 import { MemoChapter } from "../Memo";
 import { SkillsChapter } from "../Plugins";
 import { DataChapter, HelperPicker, PrivacyChapter, ServicesChapter, TidyPicker } from "./Local";
 import { PersonaChapter } from "./Persona";
+import { PromptTemplatesChapter } from "./PromptTemplates";
+import { SideTemplatesChapter } from "./SideTemplates";
 import { ProfilesPage } from "./Presets";
 import { WholeChapter } from "./Whole";
 import { CHAPTERS, isChapter, type Chapter, type HandbookRequest } from "./nav";
 
 /** Chapters that fill the room and scroll inside themselves (a list beside a pane). */
-const FILL: Chapter[] = ["skills", "manage"];
+const FILL: Chapter[] = ["skills", "sides", "templates"];
 
 export function HandbookPage() {
   const [chapter, setChapter] = useYouziUi<Chapter>("ui.handbook", "tools", isChapter);
-  const [tab, setTab] = useState<ManageTab>("templates");
   const location = useLocation();
   const navigate = useNavigate();
   const req = (location.state as { handbook?: HandbookRequest } | null)?.handbook;
@@ -33,7 +34,6 @@ export function HandbookPage() {
     if (!req) return;
     void navigate(location.pathname, { replace: true, state: null });
     setChapter(req.chapter);
-    if (req.tab) setTab(req.tab);
   }, [req]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = req?.chapter ?? chapter;
   return (
@@ -57,7 +57,7 @@ export function HandbookPage() {
           </div>
         </nav>
         {FILL.includes(shown) ? (
-          <section className="flex min-w-0 flex-1 flex-col">{shown === "skills" ? <SkillsChapter /> : <ManageChapter tab={tab} onTab={setTab} />}</section>
+          <section className="flex min-w-0 flex-1 flex-col">{shown === "skills" ? <SkillsChapter /> : shown === "sides" ? <SideTemplatesChapter /> : <PromptTemplatesChapter />}</section>
         ) : (
           <section className="-m-1 min-w-0 flex-1 overflow-y-auto p-1">
             {shown === "tools" && <ToolsChapter />}
