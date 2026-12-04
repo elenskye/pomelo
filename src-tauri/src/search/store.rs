@@ -14,12 +14,14 @@
 //!   what its passages were made from (sha256, model); its passages (label, text, int8 vector).
 //!   youzi/knowledge.rs keeps them in line with the folders.
 //! - v3: 柚子's docs are module `youzi` (were `picky`); nothing else changed.
+//! - talk_chunks (v4, 2.0 P4): the main conversation's closed segments (youzi/tidy.rs) cut into pieces of a message (`text`
+//!   carries who said it), with their f32 vectors per model; recall.rs finds them.
 
 use crate::db;
 use rusqlite::Connection;
 use std::path::Path;
 
-pub const VERSION: i64 = 3;
+pub const VERSION: i64 = 4;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (
@@ -95,6 +97,15 @@ CREATE TABLE kb_chunks (
   content TEXT NOT NULL,
   vector  BLOB NOT NULL,
   PRIMARY KEY (doc_id, ordinal)
+) STRICT;
+CREATE TABLE talk_chunks (
+  segment_id INTEGER NOT NULL,
+  ordinal    INTEGER NOT NULL,
+  message_id INTEGER NOT NULL,
+  model      TEXT NOT NULL,
+  text       TEXT NOT NULL,
+  vector     BLOB NOT NULL,
+  PRIMARY KEY (segment_id, ordinal)
 ) STRICT;
 INSERT INTO meta (key, value) VALUES ('rebuild', '1');
 ";

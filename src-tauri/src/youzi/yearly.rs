@@ -79,6 +79,8 @@ const LAST_LETTER_CHARS: usize = 6000;
 const MIN_LETTER: i64 = 2048;
 /// Conversations listed per month.
 const TALK_LINES: usize = 40;
+/// How much of the main conversation's month summary 年度总结 reads.
+const MAIN_CHARS: usize = 800;
 
 /// The months to read: January up to December, or up to this month for the current year.
 pub fn months_of(year: &str, today: &str) -> Vec<String> {
@@ -175,26 +177,31 @@ pub fn talk_count(conn: &Connection, from: &str, to: &str) -> Result<i64, String
     conn.query_row(&format!("SELECT count(*) FROM ({TALKS})"), [from, to], |r| r.get(0)).map_err(err)
 }
 
-/// 【和柚子的对话】 of a month: each one's day, title and first question (clipped). Empty: none.
+/// 【和柚子的对话】 of a month: what the main conversation's summary says (2.0 P4, tidy.rs) and the 子对话 started then
+/// (not 私密), each with its day and name. Empty: none.
 pub fn talks(conn: &Connection, month: &str) -> Result<String, String> {
     let (from, to) = (format!("{month}-01"), format!("{month}-31"));
-    let mut st = conn.prepare(&format!("SELECT * FROM ({TALKS}) ORDER BY 2")).map_err(err)?;
-    let all: Vec<(String, String, Option<String>)> = st.query_map([&from, &to], |r| Ok((r.get(0)?, r.get(2)?, r.get(3)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
-    if all.is_empty() {
+    let mut parts = vec![];
+    if let Some(m) = super::tidy::month(conn, month)? {
+        let topics = if m.topics.is_empty() { String::new() } else { format!("（常聊：{}）", m.topics.iter().take(8).cloned().collect::<Vec<_>>().join("、")) };
+        let summary = if m.summary.is_empty() { "还没整理出摘要".to_string() } else { data::clip(&m.summary, MAIN_CHARS) };
+        parts.push(format!("主对话{topics}：\n{summary}"));
+    }
+    let mut st = conn
+        .prepare("SELECT strftime('%m-%d', created_at, 'localtime'), title FROM sessions WHERE kind = 'side' AND NOT private AND date(created_at, 'localtime') BETWEEN ?1 AND ?2 ORDER BY created_at, id")
+        .map_err(err)?;
+    let sides: Vec<(String, String)> = st.query_map([&from, &to], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    if !sides.is_empty() {
+        let mut lines: Vec<String> = sides.iter().take(TALK_LINES).map(|(day, title)| format!("- {day} {}", data::clip(title, 60))).collect();
+        if sides.len() > TALK_LINES {
+            lines.push(format!("……还有 {} 个没列出", sides.len() - TALK_LINES));
+        }
+        parts.push(format!("子对话 {} 个：\n{}", sides.len(), lines.join("\n")));
+    }
+    if parts.is_empty() {
         return Ok(String::new());
     }
-    let mut lines: Vec<String> = all
-        .iter()
-        .take(TALK_LINES)
-        .map(|(day, title, first)| match first.as_deref().map(|f| data::clip(f, 60)).filter(|f| !f.is_empty() && !f.starts_with(title.trim_end_matches('…'))) {
-            Some(q) => format!("- {day} {}：{q}", data::clip(title, 30)),
-            None => format!("- {day} {}", data::clip(title, 60)),
-        })
-        .collect();
-    if all.len() > TALK_LINES {
-        lines.push(format!("……还有 {} 个没列出", all.len() - TALK_LINES));
-    }
-    Ok(format!("【和柚子的对话 {} 个】\n{}", all.len(), lines.join("\n")))
+    Ok(format!("【和柚子的对话】\n{}", parts.join("\n")))
 }
 
 /// 「3～5 月、7 月」
@@ -827,7 +834,15 @@ pub(crate) mod tests {
         )
         .unwrap();
         let t = talks(&p, "2026-03").unwrap();
-        assert_eq!(t, "【和柚子的对话 3 个】\n- 03-02 租房：上海哪里租房便宜？\n- 03-04 三月第一句很长的问题\n- 03-05 主对话：今天吃什么"); // the main conversation: once a day
+        // the main conversation not tidied yet: no summary; the 子对话 by name (not private, not scheduled)
+        assert_eq!(t, "【和柚子的对话】\n主对话：\n还没整理出摘要\n子对话 2 个：\n- 03-02 租房\n- 03-04 三月第一句很长的问题");
+        // tidied: its segments' topics and summaries, then the month's
+        crate::youzi::tidy::sync(&p, 1, "2026-03-06T02:00:00.000Z").unwrap();
+        let seg: i64 = p.query_row("SELECT id FROM talk_segments", [], |r| r.get(0)).unwrap();
+        crate::youzi::tidy::save_summary(&p, seg, "话题：吃饭\n问了今天吃什么").unwrap();
+        assert!(talks(&p, "2026-03").unwrap().starts_with("【和柚子的对话】\n主对话（常聊：吃饭）：\n吃饭：问了今天吃什么\n子对话 2 个"));
+        p.execute("INSERT INTO talk_digests (session_id, level, period, content) VALUES (1, 'month', '2026-03', '三月聊了吃饭')", []).unwrap();
+        assert!(talks(&p, "2026-03").unwrap().contains("主对话（常聊：吃饭）：\n三月聊了吃饭\n"));
         assert!(talks(&p, "2026-04").unwrap().is_empty());
         assert_eq!(talk_count(&p, "2026-01-01", "2026-12-31").unwrap(), 3);
         assert_eq!(month_spans(&["2026-02".into(), "2026-03".into(), "2026-04".into(), "2026-07".into(), "2026-09".into(), "2026-10".into()]), "2～4 月、7 月、9～10 月");

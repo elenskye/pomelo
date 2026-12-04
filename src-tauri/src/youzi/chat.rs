@@ -147,6 +147,9 @@ pub struct Message {
     pub unseen: bool,
     /// The main conversation's replies: the mood their last line gave (talk.rs).
     pub mood: Option<String>,
+    /// The main conversation's replies: what their question recalled from long ago (recall.rs), or why nothing could be.
+    pub recalls: Vec<super::recall::Recalled>,
+    pub recall_note: Option<String>,
     #[serde(skip)]
     active_child: Option<i64>,
     #[serde(skip)]
@@ -197,6 +200,8 @@ fn message_row(r: &rusqlite::Row) -> rusqlite::Result<Message> {
         asks: vec![],
         janitor: vec![],
         edit: None,
+        recalls: vec![],
+        recall_note: None,
     })
 }
 
@@ -282,6 +287,7 @@ fn fill(conn: &Connection, session_id: i64, out: &mut [Message]) -> Result<(), S
             m.edit = work::edit_of(conn, run)?;
             m.asks = ask::of_run(conn, run)?;
             m.janitor = janitor::cards_of(conn, run)?;
+            (m.recalls, m.recall_note) = super::recall::of_run(conn, run)?;
         }
     }
     Ok(())
@@ -349,7 +355,9 @@ pub fn begin_run_in(conn: &Connection, session_id: i64, prompts: &[String], mode
     tx.query_row("SELECT id FROM sessions WHERE id = ?1", [session_id], |r| r.get::<_, i64>(0)).optional().map_err(err)?.ok_or("找不到这个对话，可能已经被删除了")?;
     ask::cancel_in_session(&tx, session_id)?;
     let shown = path(&tx, session_id)?;
-    let turns = shown.iter().map(|m| turn_of(&tx, m)).collect::<Result<Vec<_>, _>>()?;
+    // the main conversation: only its recent text is history (2.0 P4, tidy.rs)
+    let from = if super::talk::kind(&tx, session_id)? == super::talk::MAIN { super::tidy::raw_from(&tx, session_id, super::tidy::RAW)? } else { 0 };
+    let turns = shown.iter().filter(|m| m.id >= from).map(|m| turn_of(&tx, m)).collect::<Result<Vec<_>, _>>()?;
     let mut request = context::request(&tx, session_id, &turns, &prompts.join("\n\n"))?;
     // the main conversation's attachments go with their own question only (a 子对话 or temp one keeps sending them)
     let earlier: Vec<i64> = if super::talk::kind(&tx, session_id)? == super::talk::MAIN { vec![] } else { shown.iter().filter(|m| m.role == "user").map(|m| m.id).collect() };
@@ -503,8 +511,9 @@ pub fn begin_version(conn: &Connection, source: i64, edited: Option<&str>, model
         return Err("主对话里只能动最后一问".into());
     }
     let earlier: Vec<i64> = if main { vec![] } else { chain.iter().filter(|m| m.role == "user").map(|m| m.id).collect() };
+    let from = if main { super::tidy::raw_from(&tx, src.session_id, super::tidy::RAW)? } else { 0 };
     let mut turns = vec![];
-    for m in chain {
+    for m in chain.into_iter().filter(|m| m.id >= from) {
         let queries = if m.role == "assistant" { data::queries_of_message(&tx, m.id)? } else { vec![] };
         let asks = if m.role == "assistant" { ask::of_message(&tx, m.id)? } else { vec![] };
         let cards = if m.role == "assistant" { janitor::in_history(&janitor::of_message(&tx, m.id)?) } else { String::new() };
@@ -631,6 +640,8 @@ pub enum StreamEvent {
     Janitor { cards: Vec<janitor::Card> },
     /// Waiting for the local model (it is answering something else) / its turn now.
     Queued { on: bool },
+    /// The main conversation: what the question recalled from long ago (recall.rs), or why nothing was.
+    Recalled { list: Vec<super::recall::Recalled>, note: Option<String> },
     #[serde(rename_all = "camelCase")]
     Done { state: String, error: Option<String>, reasoning_ms: Option<i64> },
 }
@@ -1246,7 +1257,10 @@ fn earlier_runs(c: &Connection, run_id: i64) -> Result<Vec<i64>, String> {
     let session: i64 = c.query_row("SELECT session_id FROM runs WHERE id = ?1", [run_id], |r| r.get(0)).map_err(err)?;
     let mut shown = path(c, session)?;
     if super::talk::kind(c, session)? == super::talk::MAIN {
+        // one page back, within the recent text the model sees
         shown.drain(..shown.len().saturating_sub(super::talk::PAGE));
+        let from = super::tidy::raw_start(c)?;
+        shown.retain(|m| m.id >= from);
     }
     Ok(shown.into_iter().filter(|m| m.role == "assistant").filter_map(|m| m.run_id).filter(|r| *r != run_id).collect())
 }
@@ -1502,6 +1516,12 @@ impl Host for AppHost<'_> {
             Some(H::Search) => {
                 let before = self.sources.0.len();
                 let a = cite::search(self.app, &self.access, &mut self.sources, &call.arguments, budget).await;
+                publish(self.app, self.shared, &self.sources, before);
+                a
+            }
+            Some(H::Recall) => {
+                let before = self.sources.0.len();
+                let a = super::recall::search(self.app, &self.access, &mut self.sources, &call.arguments, budget).await;
                 publish(self.app, self.shared, &self.sources, before);
                 a
             }
@@ -1801,6 +1821,23 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     }
     let counter = Counter::for_target(&route.target);
     let question = request.prompt.clone(); // before the page joins it
+    // the main conversation (2.0 P4): what this question recalls from long ago (recall.rs) and its memories go after it,
+    // not into the history, so the cached prefix holds
+    if let Some(from) = request.main_from {
+        let q = super::recall::query_text(&question, &request.history);
+        let (found, note) = match super::recall::find(&app, &q, from).await {
+            Ok(f) => (f, None),
+            Err(e) => (vec![], Some(e)),
+        };
+        let _ = app.state::<AppState>().youzi.with_db(|c| super::recall::record(c, shared.run_id, &found, note.as_deref()));
+        if !found.is_empty() || note.is_some() {
+            let _ = shared.channel.send(StreamEvent::Recalled { list: found.clone(), note: note.clone() });
+        }
+        let aside: Vec<String> = [std::mem::take(&mut request.memory), super::recall::block(&found)].into_iter().filter(|x| !x.is_empty()).collect();
+        if !aside.is_empty() {
+            request.prompt = format!("{}\n\n{}", request.prompt, aside.join("\n\n"));
+        }
+    }
     // Rater 复盘 · 记录: its task and table go with 柚子's instructions; its tool with the lookups
     let rec = app.state::<AppState>().youzi.with_db(|c| {
         let session: i64 = c.query_row("SELECT session_id FROM runs WHERE id = ?1", [shared.run_id], |r| r.get(0)).map_err(err)?;

@@ -1,6 +1,6 @@
 # 数据结构
 
-`pomelo.db` 50 张表、版本 43；柚子的 `youzi.db` 60 张表、版本 48；搜索索引 `search.db` 版本 3；知识库扫描件的识别结果 `ocr.db` 版本 1；DevJanitor 的 `janitor.db` 版本 2；数据文件格式 45。这里只写有哪些表、存什么、怎么关联，需求里没写的计算规则、数据文件格式和版本记录；功能和看得到的规则见 `requirements.md`，存放、备份、撤销、加密的做法见 `architecture.md`，细则在各 Rust 文件开头（模块的在 `modules/<模块>.rs`）。
+`pomelo.db` 50 张表、版本 43；柚子的 `youzi.db` 63 张表、版本 49；搜索索引 `search.db` 版本 4；知识库扫描件的识别结果 `ocr.db` 版本 1；DevJanitor 的 `janitor.db` 版本 2；数据文件格式 45。这里只写有哪些表、存什么、怎么关联，需求里没写的计算规则、数据文件格式和版本记录；功能和看得到的规则见 `requirements.md`，存放、备份、撤销、加密的做法见 `architecture.md`，细则在各 Rust 文件开头（模块的在 `modules/<模块>.rs`）。
 
 ## 通用约定
 
@@ -211,7 +211,9 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **messages**：`session_id`、`run_id`、`parent_id` 上一条、`active_child_id` 显示的下一条、`role`（`user` / `assistant`）、`content`、`reasoning` 思考过程（不发回模型）· `reasoning_ms`、`state`（`complete` / `streaming` / `cancelled` / `failed` / `interrupted`）、`tag` 从别处并进主对话的（「定时 · 名称」）· `unseen` 还没看过、`mood` 主对话的回复最后一行给的心情（从正文里拿掉）。同一条的几个版本 = 同一个上一条下、角色相同的几条（主对话没有版本：改问题、重新生成只动最后一问，旧的删掉）。
 
-**runs**（每次调用模型）：`session_id`、`kind`（`reply` / `summary` 总结 / `reading` 分段阅读）、`model`（`local:<key>` / `cloud:<id>`）· `model_name`、`state`（`running` / `completed` / `cancelled` / `failed` / `interrupted`）、`error`、`prompt_tokens` · `completion_tokens` · `context_window`、`started_at` · `ended_at`、`skills` 这一问要先用的技能（重新生成、改问题时照抄）。
+**runs**（每次调用模型）：`session_id`、`kind`（`reply` / `summary` 总结 / `reading` 分段阅读）、`model`（`local:<key>` / `cloud:<id>`）· `model_name`、`state`（`running` / `completed` / `cancelled` / `failed` / `interrupted`）、`error`、`prompt_tokens` · `completion_tokens` · `context_window`、`started_at` · `ended_at`、`skills` 这一问要先用的技能（重新生成、改问题时照抄）、`recall_note` 主对话这一问没能回想的原因。
+
+**主对话的整理**（`tidy.rs`、`recall.rs` 开头）：**talk_segments** 一段（`first_id`～`last_id` 这几条消息、起止时间、`state` `open` 还在长 / `closed` 等摘要 / `done`、`topic` · `summary` 整理写的、`tries` 写失败的次数（三次就当做完、没有摘要）、`digest_id` 合进了哪一周）；**talk_digests** 合好的摘要（`level` `week`（`period` 是那周的周一）/ `month`（`YYYY-MM`）、`content`、`month_id` 周合进了哪个月）；**run_recalls** 一次回复想起的旧片段（照当时的样子抄下日期、话题、原文，`segment_id`、`message_id` 用来跳过去）。偏好 `tidy.model` 整理用的预设、`talk.raw_from`「最近的原文」从哪条开始。都不进撤销和导出，删了会重新整理。
 
 **context_summaries**：`session_id`、`through_message_id` 摘到哪条、`run_id`、`content`；只存写完的（`context.rs` 开头）。
 
@@ -260,7 +262,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 从数据算出来的（`search/store.rs` 开头），不进备份、导出和撤销，版本不对就重建；芝麻开门不进来。
 
 - **docs** · **docs_fts**：每条能搜的记录一行（各模块的记录、建出来的模块的条目和课节、柚子的对话标题和每条消息）和按字找的全文索引。**vectors**：记录分段的向量（按向量模型分开，8 位整数）。
-- **file_indexes** · **file_chunks**：项目资料的分段和向量（只留「建立索引」的资料的当前版本）。**memory_vectors**：记忆的向量。
+- **file_indexes** · **file_chunks**：项目资料的分段和向量（只留「建立索引」的资料的当前版本）。**memory_vectors**：记忆的向量。**talk_chunks**：主对话做完的段切成的块（一条消息一块，带谁说的；`segment_id` · `ordinal`、`message_id`）和向量（按向量模型分开）。
 - **kb_docs** · **kb_chunks**：知识库文件夹里每个能读的文件（网页算一个）和它的分段、向量。**待更新** = 文件变了，或不是当前向量模型算的；读不了的记下原因，文件再变才重试。扫描件（PDF 的页都在等本机识别、或什么都没认出）也记在 `error`（`scans.rs` 的 `WAITING`、`NOTHING`），按扫描件算、不算读不了；`sha256` 是分段从什么来的：PDF 用了识别出的页时是「文件的 sha256+ocr页数」。本机识别的页，分段的 `label` 是「第 3 页 · 本机识别」。
 - **meta**：`rules` 文字规则的版本、`model` 当前向量模型、`rebuild` 正在重建。
 
@@ -342,5 +344,6 @@ JSON，格式版本 45（`transfer.rs` 的 `FORMAT_VERSION`）。旧格式都能
 | 46 | `bill`；模型清单换成推荐的，各处选的模型换成预设（1.2.5） |
 | 47 | Translator、Pub2MD 选的模型也照 46 重设（46 改错了地方）（1.2.6） |
 | 48 | 主对话（2.0）：`sessions.kind` · `icon`、`messages.tag` · `unseen` · `mood`、`chat_queue`、`prompt_overrides`、`side_templates`；清掉对话（Rater 复盘记录、DevJanitor 的除外）、项目、记忆、每月小结、手排的顺序；全局指令接到人格末尾，用途预设变成子对话的模板 |
+| 49 | 主对话的整理（2.0 P4）：`talk_segments`、`talk_digests`、`run_recalls`、`runs.recall_note` |
 
-**search.db**：1 搜索索引；2 知识库 `kb_docs`、`kb_chunks`；3 柚子的记录改记 `youzi`。**ocr.db**：1 识别出的页和队列。**janitor.db**：1 扫描结果；2 `backup_seen`。**数据文件**（各版本见 `transfer.rs` 开头）：40 分组和目标带 `icon`；41 `articles`；42 `games`；43 定时任务带 `keepChat`；44 定时任务的模型是预设、不带思考；45 柚子带 `persona`、`sideTemplates`，不再有全局指令、预设、项目（旧文件照 youzi.db 48 换）。
+**search.db**：1 搜索索引；2 知识库 `kb_docs`、`kb_chunks`；3 柚子的记录改记 `youzi`；4 `talk_chunks`。**ocr.db**：1 识别出的页和队列。**janitor.db**：1 扫描结果；2 `backup_seen`。**数据文件**（各版本见 `transfer.rs` 开头）：40 分组和目标带 `icon`；41 `articles`；42 `games`；43 定时任务带 `keepChat`；44 定时任务的模型是预设、不带思考；45 柚子带 `persona`、`sideTemplates`，不再有全局指令、预设、项目（旧文件照 youzi.db 48 换）。

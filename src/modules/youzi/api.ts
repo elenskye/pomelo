@@ -102,6 +102,13 @@ export type Queued = { id: number; content: string; files: FileInfo[]; createdAt
 export type Persona = { text: string; default: string; changed: boolean; floor: string[] };
 export type ChatHit = { sessionId: number; title: string; messageId: number | null; snippet: string | null; at: string; model: string | null; archived: boolean };
 
+/** A piece of the main conversation a reply recalled: its day (YYYY-MM-DD), its segment's topic and the message. */
+export type Recalled = { segmentId: number | null; messageId: number | null; day: string; topic: string; text: string };
+
+/** 手册 → 看全文: what the next message of the main conversation sends, block by block (tidy.rs `whole`). */
+export type WholeBlock = { key: "system" | "earlier" | "raw" | "recalled"; tokens: number; count: number; text: string };
+export type Whole = { blocks: WholeBlock[]; dropped: number; rawDay: string | null };
+
 export type ChatMessage = {
   id: number;
   role: "user" | "assistant";
@@ -146,6 +153,10 @@ export type ChatMessage = {
   unseen?: boolean;
   /** A main-conversation reply's mood (a face), taken off its text. */
   mood?: string | null;
+  /** Main-conversation replies: what their question recalled from long ago (recall.rs), and why nothing was when the
+   *  services were down. */
+  recalls?: Recalled[];
+  recallNote?: string | null;
   /** Page only: a reply reading material right now. */
   reading?: ReadingProgress | null;
   /** Being written, waiting for the local model. */
@@ -352,6 +363,8 @@ export type StreamEvent =
   /** DevJanitor: the reply's cards so far, after each proposal. */
   | { kind: "janitor"; cards: JanitorCard[] }
   | { kind: "queued"; on: boolean }
+  /** The main conversation: what the question recalled from long ago, or why nothing was. */
+  | { kind: "recalled"; list: Recalled[]; note: string | null }
   | { kind: "done"; state: string; error: string | null; reasoningMs: number | null };
 
 /** What a question brings besides its text. */
@@ -444,6 +457,15 @@ export const youziApi = {
   /** A page of messages ending before `before` (null: the end). */
   page: (sessionId: number, before: number | null) => invoke<{ messages: ChatMessage[]; more: boolean }>("youzi_page", { sessionId, before }),
   mainSeen: () => invoke<void>("youzi_main_seen"),
+  /** The main conversation's days with messages in a month (YYYY-MM), and the first message of a day (or after it). */
+  mainDays: (month: string) => invoke<string[]>("youzi_main_days", { month }),
+  mainDay: (day: string) => invoke<number | null>("youzi_main_day", { day }),
+  /** Page find: its messages with every word, oldest first. */
+  mainFind: (q: string) => invoke<number[]>("youzi_main_find", { q }),
+  mainWhole: () => invoke<Whole>("youzi_main_whole"),
+  /** The 整理 preset (a profile code). */
+  tidyProfile: () => invoke<string>("youzi_tidy_profile"),
+  tidyProfileSet: (model: string) => invoke<string>("youzi_tidy_profile_set", { model }),
   queue: (sessionId: number) => invoke<Queued[]>("youzi_queue", { sessionId }),
   queueAdd: (sessionId: number, text: string, attachments: number[]) => invoke<number>("youzi_queue_add", { sessionId, text, attachments }),
   unqueue: (id: number) => invoke<void>("youzi_unqueue", { id }),

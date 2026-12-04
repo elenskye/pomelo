@@ -20,7 +20,16 @@ import { PrepNotices } from "./useChat";
 
 type Conversation = ReturnType<typeof useConversation>;
 
-export function ChatView(props: { c: Conversation; kind: "main" | "side"; transcript: Ref<TranscriptHandle>; aside?: ReactNode; reveal?: { id: number; query: string; key: number } | null }) {
+export function ChatView(props: {
+  c: Conversation;
+  kind: "main" | "side";
+  transcript: Ref<TranscriptHandle>;
+  aside?: ReactNode;
+  reveal?: { id: number; query: string; key: number } | null;
+  /** The main conversation: ⌘F over all of it, and jumping to a message (YouziPage loads back to it). */
+  findAll?: (q: string) => Promise<number[]>;
+  onJump?: (id: number, query: string) => void;
+}) {
   const { c } = props;
   const qc = useQueryClient();
   const toast = useToast();
@@ -83,6 +92,8 @@ export function ChatView(props: { c: Conversation; kind: "main" | "side"; transc
         onOpenFile={(id) => openFile(id, toast)}
         onStop={c.stop}
         reveal={props.reveal}
+        findAll={props.findAll}
+        onJump={props.onJump}
       />
       <div className={main ? "pt-2 pr-8 pl-4" : "px-8 pt-2"}>
         <div className={`mx-auto space-y-2 ${main ? "max-w-[50rem]" : "max-w-3xl"}`}>

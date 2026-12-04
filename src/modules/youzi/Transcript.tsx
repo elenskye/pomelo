@@ -25,16 +25,19 @@
 //   its reply regenerated (no versions kept); a reply joined from elsewhere carries its tag (「定时 · 名称」, a dot until
 //   seen); lines queued while it writes show dashed after it (× takes one back); a cut reply (插话, 停下) shows 中断.
 //   Earlier pages load when scrolled near the top (the reader stays where they were).
+// - 2.0 P4, the main conversation: 「想起了 10/3 聊的…」 above a reply whose question recalled something from long ago
+//   (a click jumps there, loading earlier pages); ⌘F finds in the whole conversation (`findAll`), newest first, each
+//   step jumping to its message (`onJump`).
 import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { AlarmClock, ArrowDown, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, ExternalLink, FileDown, Hourglass, MapPin, Pencil, RotateCcw, Square, X } from "@/shared/icons";
+import { AlarmClock, ArrowDown, History, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, ExternalLink, FileDown, Hourglass, MapPin, Pencil, RotateCcw, Square, X } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
 import { ThinkLine, Tip } from "@/shared/handParts";
 import { api } from "@/shared/ipc";
 import { Button } from "@/shared/ui";
 import { Menu, type MenuAt, type MenuRow } from "@/app/Menu";
-import { youziApi, type Card, type CardField, type ChatMessage, type Queued, type Note, type Query, type QueryRecord, type ReadingProgress, type Source } from "./api";
+import { youziApi, type Card, type CardField, type ChatMessage, type Queued, type Note, type Query, type QueryRecord, type ReadingProgress, type Recalled, type Source } from "./api";
 import { MessageFiles, openFile } from "./Files";
 import { openKnowledge } from "./Knowledge";
 import { AskCard, AskedLines } from "./AskCard";
@@ -534,7 +537,45 @@ type ItemProps = {
   onStop?: () => void;
   /** More under a reply (DevJanitor's cards). */
   extra?: (m: ChatMessage, streaming: boolean) => ReactNode;
+  /** The main conversation: jump to a recalled message. */
+  onRecall?: (id: number) => void;
 };
+
+/** 「10/3」 (with the year when it isn't this one). */
+const shortDay = (day: string) => {
+  const [y, m, d] = day.split("-").map(Number);
+  return `${y === new Date().getFullYear() ? "" : `${y}/`}${m}/${d}`;
+};
+
+/** 想起了: what the question recalled from long ago, a segment each (a click jumps there); or why nothing was. */
+function RecallLine(props: { recalls: Recalled[]; note?: string | null; onOpen?: (id: number) => void }) {
+  const seen = new Set<number | null>();
+  const list = props.recalls.filter((r) => !seen.has(r.segmentId) && !!seen.add(r.segmentId));
+  if (!list.length && !props.note) return null;
+  if (!list.length)
+    return (
+      <p data-find-skip className="yz-recall">
+        <History size={13} />
+        <span>没回想 · {props.note}</span>
+      </p>
+    );
+  return (
+    <div data-find-skip className="yz-recall">
+      <History size={13} />
+      <span>想起了</span>
+      {list.slice(0, 3).map((r, i) => (
+        <Fragment key={`${r.segmentId}-${i}`}>
+          {i > 0 && <span className="yz-sep">、</span>}
+          <button type="button" className="pm-tip-host" disabled={r.messageId == null || !props.onOpen} onClick={() => r.messageId != null && props.onOpen?.(r.messageId)}>
+            {shortDay(r.day)} 聊的{r.topic}
+            <Tip>{r.text.length > 80 ? `${r.text.slice(0, 80)}…` : r.text}</Tip>
+          </button>
+        </Fragment>
+      ))}
+      {list.length > 3 && <span>等 {list.length} 段</span>}
+    </div>
+  );
+}
 
 function Item(p: ItemProps) {
   const { m } = p;
@@ -630,6 +671,7 @@ function Item(p: ItemProps) {
           {m.unseen && <i className="yz-dot" />}
         </div>
       )}
+      <RecallLine recalls={m.recalls ?? []} note={m.recallNote} onOpen={p.onRecall} />
       {m.queries?.some((q) => q.state !== "done") && <Queries queries={m.queries.filter((q) => q.state !== "done")} />}
       <AskedLines asks={asks} />
       {(m.notes?.length ?? 0) > 0 && <Notes notes={m.notes} />}
@@ -834,6 +876,9 @@ export function Transcript(props: {
   /** Earlier messages to load (scrolled near the top). */
   more?: boolean;
   onMore?: () => void;
+  /** The main conversation: ⌘F over all of it (message ids, oldest first), and a jump to a message (loading earlier pages). */
+  findAll?: (q: string) => Promise<number[]>;
+  onJump?: (id: number, query: string) => void;
 }) {
   const { messages, busy } = props;
   const toast = useToast();
@@ -902,11 +947,44 @@ export function Transcript(props: {
     el.scrollTop += rect.top - box.top - box.height / 2;
     setAway(distance() > 80);
   };
+  // the whole main conversation: its matching messages, newest first; a step jumps to the next older one
+  const [all, setAll] = useState<{ query: string; ids: number[]; at: number } | null>(null);
+  const { findAll, onJump } = props;
+  useEffect(() => {
+    const q = find?.query.trim() ?? "";
+    if (!findAll || !onJump) return;
+    if (!q) {
+      setAll(null);
+      return;
+    }
+    let alive = true;
+    const t = setTimeout(() => {
+      void findAll(q)
+        .then((ids) => {
+          if (!alive) return;
+          const newest = [...ids].reverse();
+          setAll({ query: q, ids: newest, at: 0 });
+          if (newest[0] != null) onJump(newest[0], q);
+        })
+        .catch(() => alive && setAll(null));
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [find?.query, findAll, onJump]);
   const onQuery = (query: string) => {
     const res = runFind(query);
-    reveal(res?.ranges[res.index]);
+    if (!findAll) reveal(res?.ranges[res.index]);
   };
   const step = (d: 1 | -1) => {
+    if (all && onJump) {
+      if (!all.ids.length) return;
+      const at = (all.at + d + all.ids.length) % all.ids.length;
+      setAll({ ...all, at });
+      onJump(all.ids[at], all.query);
+      return;
+    }
     if (!find || !find.ranges.length) return;
     const index = (find.index + d + find.ranges.length) % find.ranges.length;
     paintFind(find.ranges, index);
@@ -916,6 +994,7 @@ export function Transcript(props: {
   const closeFind = () => {
     clearFind();
     setFind(null);
+    setAll(null);
   };
   // content changed under an open find: re-mark without moving the reader
   const findQuery = find?.query;
@@ -1063,7 +1142,7 @@ export function Transcript(props: {
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      {find && <FindBar query={find.query} count={find.ranges.length} index={find.index} onQuery={onQuery} onStep={step} onClose={closeFind} />}
+      {find && <FindBar query={find.query} count={all && all.query === find.query.trim() ? all.ids.length : find.ranges.length} index={all && all.query === find.query.trim() ? all.at : find.index} onQuery={onQuery} onStep={step} onClose={closeFind} />}
       <div
         ref={scroller}
         onScroll={() => {
@@ -1110,6 +1189,7 @@ export function Transcript(props: {
                 onAskFollowUp={props.onAskFollowUp}
                 extra={props.extra}
                 onStop={props.onStop}
+                onRecall={props.onJump ? (id) => props.onJump!(id, "") : undefined}
               />
             ))}
             {queued.map((q) => (

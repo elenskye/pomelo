@@ -294,18 +294,23 @@ pub fn tools(access: &Access) -> Vec<Value> {
     vec![search_tool(access), read_tool()]
 }
 
-/// pomelo_search, over the modules this answer may search.
-pub fn search_tool(access: &Access) -> Value {
-    let mut modules: Vec<&str> = access.offered().iter().map(|m| m.key).collect();
+/// The modules pomelo_search may look in for this answer (conversations are 翻旧对话's, recall.rs).
+fn searchable(access: &Access) -> Vec<&'static str> {
+    let mut modules: Vec<&'static str> = access.offered().iter().map(|m| m.key).collect();
     for t in [Template::List, Template::Progress] {
         if !access.made_offered(t).is_empty() {
             modules.push(t.as_str());
         }
     }
-    modules.push("youzi");
+    modules
+}
+
+/// pomelo_search, over the modules this answer may search.
+pub fn search_tool(access: &Access) -> Value {
+    let modules = searchable(access);
     json!({ "type": "function", "function": {
         "name": SEARCH,
-        "description": "按字和按意思一起，跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）和以前跟你的对话（youzi）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题。结果带编号 [n]：回答里用到时在那句话后面标出编号；要看某条的全部内容用 pomelo_read。",
+        "description": "按字和按意思一起，跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题；以前聊过的话用 talk_recall。结果带编号 [n]：回答里用到时在那句话后面标出编号；要看某条的全部内容用 pomelo_read。",
         "parameters": { "type": "object", "properties": {
             "query": { "type": "string", "description": "要找的事，用自然的说法（比如「租房」「找工作时的焦虑」）" },
             "modules": { "type": "array", "items": { "type": "string", "enum": modules }, "description": "只在这些模块里找；不填就是全部" },
@@ -323,7 +328,7 @@ pub fn read_tool() -> Value {
 }
 
 /// The part of the system message about searching and citing.
-pub const INSTRUCTIONS: &str = "- 要找「关于某件事记过什么」「有没有提到过」这类分散在各处的内容，用 pomelo_search（按意思也能找到，也能找到以前跟你的对话）；要看某条结果的全部内容，用 pomelo_read。\n- 回答里用到搜到的记录、或检索到的资料段落时，在那句话后面标出它的编号，比如 [2]；只标真的用到的，不要编编号。";
+pub const INSTRUCTIONS: &str = "- 要找「关于某件事记过什么」「有没有提到过」这类分散在各处的内容，用 pomelo_search（按意思也能找到）；要看某条结果的全部内容，用 pomelo_read。\n- 回答里用到搜到的记录、或检索到的资料段落时，在那句话后面标出它的编号，比如 [2]；只标真的用到的，不要编编号。";
 
 fn answer(label: String, state: &'static str, text: String) -> Answer {
     Answer { module: None, label, state, text, records: vec![] }
@@ -340,7 +345,11 @@ pub fn request(access: &Access, arguments: &str) -> Result<query::Request, Answe
     if q.is_empty() {
         return Err(answer("搜索 · 没有要找的内容".into(), "failed", "没搜：query 不能为空。".into()));
     }
-    let modules: Vec<String> = args["modules"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).map(String::from).collect();
+    let allowed = searchable(access);
+    let mut modules: Vec<String> = args["modules"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter(|m| allowed.contains(m)).map(String::from).collect();
+    if modules.is_empty() {
+        modules = allowed.into_iter().map(String::from).collect();
+    }
     Ok(query::Request { text: q, way: Way::Both, modules, kinds: vec![], for_cloud: access.cloud, limit: Some(RESULTS) })
 }
 
@@ -458,10 +467,28 @@ fn conversation_text(c: &Connection, kind: &str, id: i64) -> Result<String, Stri
     if kind == "session" {
         return c.query_row("SELECT title FROM sessions WHERE id = ?1", [id], |r| r.get::<_, String>(0)).map(|t| format!("对话：{t}")).map_err(|_| "这个对话已经删了".to_string());
     }
-    c.query_row("SELECT s.title, m.role, m.content, m.created_at FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.id = ?1", [id], |r| {
-        Ok(format!("对话：{}\n{}（{}）：\n{}", r.get::<_, String>(0)?, if r.get::<_, String>(1)? == "user" { "用户问" } else { "你答" }, r.get::<_, String>(3)?.get(..10).unwrap_or_default(), r.get::<_, String>(2)?))
-    })
-    .map_err(|_| "这条消息已经删了".to_string())
+    let (session, title, kind): (i64, String, String) = c
+        .query_row("SELECT s.id, s.title, s.kind FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|_| "这条消息已经删了".to_string())?;
+    // with the two messages before and after it (2.0 P4)
+    let mut st = c
+        .prepare(
+            "SELECT id, role, content, date(created_at, 'localtime') FROM (
+               SELECT * FROM (SELECT * FROM messages WHERE session_id = ?1 AND id < ?2 AND state = 'complete' AND role IN ('user', 'assistant') ORDER BY id DESC LIMIT 2)
+               UNION ALL SELECT * FROM messages WHERE id = ?2
+               UNION ALL SELECT * FROM (SELECT * FROM messages WHERE session_id = ?1 AND id > ?2 AND state = 'complete' AND role IN ('user', 'assistant') ORDER BY id LIMIT 2)
+             ) ORDER BY id",
+        )
+        .map_err(err)?;
+    let rows = st.query_map(params![session, id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))).map_err(err)?;
+    let mut parts = vec![];
+    for row in rows {
+        let (mid, role, content, day) = row.map_err(err)?;
+        let who = if role == "user" { "用户" } else { "你" };
+        parts.push(format!("{}{who}（{day}）：\n{content}", if mid == id { "▶ " } else { "" }));
+    }
+    let name = if kind == super::talk::MAIN { "主对话".to_string() } else { title };
+    Ok(format!("对话：{name}（▶ 是搜到的那条，前后各两条一起给）\n\n{}", parts.join("\n\n")))
 }
 
 // ---------- youzi.db ----------

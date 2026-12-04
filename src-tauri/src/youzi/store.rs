@@ -59,6 +59,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 46, name: "profiles_bill", sql: include_str!("../../migrations/youzi/0046_profiles_bill.sql") },
     Migration { version: 47, name: "assistant_models", sql: include_str!("../../migrations/youzi/0047_assistant_models.sql") },
     Migration { version: 48, name: "main_conversation", sql: include_str!("../../migrations/youzi/0048_main_conversation.sql") },
+    Migration { version: 49, name: "talk_segments", sql: include_str!("../../migrations/youzi/0049_talk_segments.sql") },
 ];
 
 pub use crate::modules::common::NOW;

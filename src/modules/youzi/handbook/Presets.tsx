@@ -13,6 +13,7 @@ import { Button, Field, IconButton, ProgressBar, Segmented, Switch, TextArea, Te
 import { BILL_KEY, SERVICE_NAMES, YUAN, cloudOf, usd, useBill, youziApi, useRefreshStatus, useYouziStatus, type Bill, type BillLine, type CloudModel, type Profile, type Service, type Think, type YouziStatus } from "@/modules/youzi/api";
 import { THINK_LABELS } from "@/modules/youzi/Thinking";
 import { Row, Section } from "@/settings/layout";
+import { TidyPicker } from "./Local";
 
 /** 1048576 → 1M, 524288 → 512K, 128000 → 128K. */
 export function tokens(n: number): string {
@@ -396,6 +397,11 @@ export function ProfilesPage() {
     <>
       <ModelsSection status={status} />
       <ProfilesSection status={status} />
+      <Section title="用途">
+        <Row label="整理">
+          <TidyPicker />
+        </Row>
+      </Section>
       <BillSection />
     </>
   );

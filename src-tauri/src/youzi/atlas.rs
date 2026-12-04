@@ -417,13 +417,32 @@ fn pomelo_part(c: &Connection, access: &Access, year: &str, from: &str, to: &str
 pub(crate) fn snapshot(sink: &impl Sink, access: &Access, year: &str, facts: &Facts) -> Result<Snapshot, String> {
     let (from, to) = (format!("{year}-01-01"), facts.until.clone().unwrap_or_else(|| format!("{year}-12-31")));
     let mut p = sink.with_pomelo(|c| pomelo_part(c, access, year, &from, &to))?;
+    // 和柚子聊的: the 子对话 by name (not 私密), the main conversation a month at a time (its topics; `talk:m<first message>`)
     let talks = sink.with_youzi(|c| {
-        rows(c, "SELECT id, date(created_at, 'localtime'), title FROM sessions WHERE NOT private AND NOT scheduled AND date(created_at, 'localtime') BETWEEN ?1 AND ?2 ORDER BY created_at, id", [&from, &to], id_day_text)
+        rows(c, "SELECT id, date(created_at, 'localtime'), title FROM sessions WHERE kind = 'side' AND NOT private AND date(created_at, 'localtime') BETWEEN ?1 AND ?2 ORDER BY created_at, id", [&from, &to], id_day_text)
     })?;
     for (id, day, title) in talks {
         let e = p.heat.entry(day.clone()).or_default();
         e.1 += 1;
         p.records.push(rec("talk", id, Some(day), title));
+    }
+    let main = sink.with_youzi(|c| {
+        let days = rows(c, "SELECT 0, date(m.created_at, 'localtime'), '' FROM messages m JOIN sessions s ON s.id = m.session_id WHERE s.kind = 'main' AND m.role = 'user' AND date(m.created_at, 'localtime') BETWEEN ?1 AND ?2 GROUP BY 2", [&from, &to], id_day_text)?;
+        let mut months: Vec<(String, super::tidy::Month)> = vec![];
+        for m in (1..=12).map(|m| format!("{year}-{m:02}")).filter(|m| *m <= to[..7].to_string()) {
+            if let Some(x) = super::tidy::month(c, &m)? {
+                months.push((m, x));
+            }
+        }
+        Ok((days, months))
+    })?;
+    for (_, day, _) in &main.0 {
+        p.heat.entry(day.clone()).or_default().1 += 1;
+    }
+    for (m, x) in main.1 {
+        let topics = if x.topics.is_empty() { data::clip(&x.summary, 60) } else { x.topics.iter().take(6).cloned().collect::<Vec<_>>().join("、") };
+        let text = format!("{} 月和柚子聊了：{}", m[5..].trim_start_matches('0'), if topics.is_empty() { "些日常".to_string() } else { topics });
+        p.records.push(Record { key: format!("talk:m{}", x.first_id), kind: "talk".into(), day: Some(format!("{m}-01")), text, tags: vec![] });
     }
     let numbers: Vec<Number> = facts
         .this

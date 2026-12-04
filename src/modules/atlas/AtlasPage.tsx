@@ -213,6 +213,11 @@ export default function AtlasPage() {
   };
   const openRecord = (key: string) => {
     const [kind, id] = key.split(":");
+    // a month of the main conversation (`talk:m<its first message>`): 柚子 opens there
+    if (kind === "talk" && id?.startsWith("m")) {
+      const hit: Hit = { module: "youzi", kind: "main", id: Number(id.slice(1)), title: "", detail: null, parent: null, day: null, amount: null, currency: null, flow: null };
+      return void tabs.open("/youzi", { open: hit });
+    }
     // a made module's item (`list/3:41`) or course (`progress/2:21`), Tabloid 1.1.0
     const made = /^(list|progress)\/\d+$/.exec(kind);
     const to = made ? ([kind, made[1] === "list" ? "list_item" : "progress_course"] as [string, string]) : RECORDS[kind];

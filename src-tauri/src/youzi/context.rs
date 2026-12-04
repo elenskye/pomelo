@@ -186,6 +186,9 @@ pub struct Request {
     pub effort: Option<String>,
     /// 改文件 (work.rs): the file the question asked to change; its reply proposes changes instead.
     pub edit: Option<super::work::Target>,
+    /// The main conversation (2.0 P4): where its recent text starts (the summaries of what came before are `summary`;
+    /// recall.rs looks before it). Its messages carry Anthropic cache breakpoints after the summaries and the history.
+    pub main_from: Option<i64>,
 }
 
 impl Request {
@@ -227,7 +230,14 @@ impl Request {
         if let Some(s) = &self.summary {
             out.push(Msg::new("system", s));
         }
+        let cache = self.main_from.is_some();
+        if let (true, Some(m)) = (cache, out.last_mut()) {
+            m.cache = true;
+        }
         out.extend(self.history.iter().skip(skip).cloned());
+        if let (true, Some(m)) = (cache, out.last_mut().filter(|m| m.role != "system")) {
+            m.cache = true;
+        }
         out.push(Msg::new("user", last));
         out
     }
@@ -253,18 +263,32 @@ fn clip_tokens(text: &str, max: i64) -> String {
 /// The request for a question asked after `turns` (the path before it) in `session_id`.
 pub fn request(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &str) -> Result<Request, String> {
     let system = super::talk::system(conn, session_id)?;
+    let (thinking, effort) = conn.query_row("SELECT thinking, effort FROM sessions WHERE id = ?1", [session_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(super::super::modules::common::err)?;
+    // the main conversation (2.0 P4): what came before the recent text as summaries (tidy.rs)
+    if super::talk::kind(conn, session_id)? == super::talk::MAIN {
+        let from = super::tidy::raw_from(conn, session_id, super::tidy::RAW)?;
+        let (history, looked) = history_of(turns.iter().filter(|t| t.id >= from));
+        let summary = super::tidy::earlier(conn, session_id, from)?.text();
+        return Ok(Request { system, summary, history, prompt: prompt.to_string(), looked, thinking, effort, main_from: Some(from), ..Default::default() });
+    }
     let ids: Vec<i64> = turns.iter().map(|t| t.id).collect();
     let summary = applicable(conn, session_id, &ids)?;
     let start = summary.as_ref().and_then(|s| ids.iter().position(|id| *id == s.through)).map_or(0, |i| i + 1);
+    let (history, looked) = history_of(turns[start..].iter());
+    Ok(Request { system, summary: summary.map(|s| format!("{SUMMARY_PREFIX}{}", s.content)), history, prompt: prompt.to_string(), looked, thinking, effort, ..Default::default() })
+}
+
+/// The history the model gets from `turns`, and the earlier lookups by question.
+#[allow(clippy::type_complexity)]
+fn history_of<'a>(turns: impl Iterator<Item = &'a Turn>) -> (Vec<Msg>, Vec<(usize, Vec<super::data::Query>)>) {
     let (mut history, mut looked) = (vec![], vec![]);
-    for t in turns[start..].iter().filter(|t| t.in_history()) {
+    for t in turns.filter(|t| t.in_history()) {
         if t.role == "assistant" && !t.queries.is_empty() && history.last().is_some_and(|m: &Msg| m.role == "user") {
             looked.push((history.len() - 1, t.queries.clone()));
         }
         history.push(Msg::new(&t.role, &format!("{}{}", super::ask::in_history(&t.content, &t.asks), t.cards)));
     }
-    let (thinking, effort) = conn.query_row("SELECT thinking, effort FROM sessions WHERE id = ?1", [session_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(super::super::modules::common::err)?;
-    Ok(Request { system, summary: summary.map(|s| format!("{SUMMARY_PREFIX}{}", s.content)), history, prompt: prompt.to_string(), looked, thinking, effort, ..Default::default() })
+    (history, looked)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

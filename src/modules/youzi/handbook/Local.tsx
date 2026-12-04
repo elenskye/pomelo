@@ -153,6 +153,16 @@ export function HelperPicker(props: { which: keyof Helpers }) {
   return <ProfilePicker label={props.which === "write" ? "面板帮手 · 写" : "面板帮手 · 填"} follow="柚子现在选的" value={helpers[props.which]} onChange={(m) => set(props.which, m)} />;
 }
 
+/** 整理: the preset that summarises the main conversation (tidy.rs). */
+export function TidyPicker() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const value = useQuery({ queryKey: TIDY_KEY, queryFn: youziApi.tidyProfile }).data;
+  if (value === undefined) return null;
+  return <ProfilePicker label="整理" value={value} onChange={(m) => m && void youziApi.tidyProfileSet(m).then((v) => qc.setQueryData(TIDY_KEY, v), (e) => toast(errorText(e), "error"))} />;
+}
+const TIDY_KEY = ["youzi", "tidy-profile"];
+
 /** 本机服务: the local model, the embedding and rerank services, the search index. */
 export function ServicesChapter() {
   const status = useYouziStatus().data;

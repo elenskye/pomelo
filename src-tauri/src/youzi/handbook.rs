@@ -76,6 +76,7 @@ fn agents(c: &Connection) -> Vec<Agent> {
         Agent { id: "importer", name: "Importer", profiles: vec![one("识别账单", pref_at(c, "assistant.importer", "$.model"))], prompts: prompts::of_owner("Importer"), tools: vec![] },
         Agent { id: "janitor", name: "DevJanitor", profiles: vec![one("Agent", pref_at(c, "assistant.janitor", "$.agent.model"))], prompts: prompts::of_owner("DevJanitor"), tools: janitor_tools },
         Agent { id: "atlas", name: "Atlas", profiles: vec![one("年度总结", yearly)], prompts: prompts::of_owner("Atlas"), tools: vec![] },
+        Agent { id: "tidy", name: "整理", profiles: vec![one("整理", super::tidy::profile(c).ok())], prompts: prompts::of_owner("整理"), tools: vec![] },
         Agent { id: "helper-write", name: "写", profiles: vec![one("写", assist::model_choice(c, Helper::Write))], prompts: prompts::of_owner("面板帮手 · 写"), tools: vec![] },
         Agent { id: "helper-fill", name: "填", profiles: vec![one("填", assist::model_choice(c, Helper::Fill))], prompts: prompts::of_owner("面板帮手 · 填"), tools: vec![] },
     ]

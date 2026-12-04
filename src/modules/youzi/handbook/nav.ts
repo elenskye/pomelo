@@ -3,7 +3,7 @@
 import { useTabs } from "@/app/tabs";
 import type { ManageTab } from "../Manage";
 
-export type Chapter = "tools" | "skills" | "prompts" | "persona" | "agents" | "presets" | "services" | "privacy" | "data" | "manage";
+export type Chapter = "tools" | "skills" | "prompts" | "persona" | "agents" | "whole" | "presets" | "services" | "privacy" | "data" | "manage";
 
 export const CHAPTERS: readonly { value: Chapter; label: string }[] = [
   { value: "tools", label: "工具" },
@@ -11,6 +11,7 @@ export const CHAPTERS: readonly { value: Chapter; label: string }[] = [
   { value: "prompts", label: "提示词" },
   { value: "persona", label: "人格" },
   { value: "agents", label: "子代理" },
+  { value: "whole", label: "看全文" },
   { value: "presets", label: "预设" },
   { value: "services", label: "本机服务" },
   { value: "privacy", label: "隐私" },

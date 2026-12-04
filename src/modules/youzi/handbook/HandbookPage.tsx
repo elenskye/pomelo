@@ -1,7 +1,7 @@
 // 柚子手册 (2.0 P1, read only except the settings that moved here): a 列表型 page — the chapters on the left, the chosen
 // one on the right. 工具, 提示词 and 子代理 read Rust's lists (`youzi_handbook`: youzi/tools/, prompts.rs), so they are
 // what the program really has; 技能 is the old 插件库; 预设, 本机服务, 隐私, 数据 are what was 设置 → 柚子 and 设置 → 模型预设;
-// 人格 (2.0 P3) edits the persona; 管理 is the old 管理 dialog until P5 / P6 take its columns. The chapter open last is remembered; other pages open
+// 人格 (2.0 P3) edits the persona; 看全文 (2.0 P4) shows what the main conversation's next message sends, block by block; 管理 is the old 管理 dialog until P5 / P6 take its columns. The chapter open last is remembered; other pages open
 // one with the location's state (nav.ts).
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
@@ -13,9 +13,10 @@ import { Section } from "@/settings/layout";
 import { HANDBOOK_KEY, useYouziUi, youziApi, type HandbookAgent, type HandbookPrompt, type HandbookTool, type ToolEffect } from "../api";
 import { ManageChapter, type ManageTab } from "../Manage";
 import { SkillsChapter } from "../Plugins";
-import { DataChapter, HelperPicker, PrivacyChapter, ServicesChapter } from "./Local";
+import { DataChapter, HelperPicker, PrivacyChapter, ServicesChapter, TidyPicker } from "./Local";
 import { PersonaChapter } from "./Persona";
 import { ProfilesPage } from "./Presets";
+import { WholeChapter } from "./Whole";
 import { CHAPTERS, isChapter, type Chapter, type HandbookRequest } from "./nav";
 
 /** Chapters that fill the room and scroll inside themselves (a list beside a pane). */
@@ -62,6 +63,7 @@ export function HandbookPage() {
             {shown === "prompts" && <PromptsChapter />}
             {shown === "persona" && <PersonaChapter />}
             {shown === "agents" && <AgentsChapter />}
+            {shown === "whole" && <WholeChapter />}
             {shown === "presets" && <ProfilesPage />}
             {shown === "services" && <ServicesChapter />}
             {shown === "privacy" && <PrivacyChapter />}
@@ -262,6 +264,8 @@ function AgentCard(props: { agent: HandbookAgent; prompts: HandbookPrompt[]; too
       <Line label="预设">
         {helper ? (
           <HelperPicker which={helper} />
+        ) : a.id === "tidy" ? (
+          <TidyPicker />
         ) : (
           <span className="flex flex-wrap gap-x-4 gap-y-1">
             {a.profiles.map((p) => (

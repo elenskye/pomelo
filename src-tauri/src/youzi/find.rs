@@ -1,7 +1,8 @@
 //! Searching conversations (plain substring matching like Pomelo's 全局搜索: every word must appear, case-insensitive; the data is small).
 //! - The 柚子 search: titles and every finished message (all versions), filtered by the reply's model,
 //!   a start time and whether archived ones count. One hit per session: title matches first, then
-//!   the newest matching message; the hit carries that message (possibly an older version).
+//!   the newest matching message; the hit carries that message (possibly an older version). The main conversation
+//!   (2.0 P4) gives one hit per matching message instead, its snippet as the title.
 //! - ⌘K (search.rs) gets the same without archived sessions, at most PER_SOURCE.
 //! - Opening a hit on an older version first shows that version (`reveal`).
 //! - 意思相近 (v0.4): the search index's meaning hits among 柚子's messages and titles, with the
@@ -85,7 +86,7 @@ pub fn search(conn: &Connection, q: &str, f: &Filter, limit: usize) -> Result<Ve
     // newest matching message per session
     let msg_sql = format!(
         concat!(
-            "SELECT m.session_id, s.title, m.id, m.content, m.created_at, r.model_name, s.archived_at IS NOT NULL
+            "SELECT m.session_id, s.title, m.id, m.content, m.created_at, r.model_name, s.archived_at IS NOT NULL, s.kind = 'main'
          FROM messages m JOIN sessions s ON s.id = m.session_id LEFT JOIN runs r ON r.id = m.run_id
          WHERE m.state <> 'streaming' AND s.id NOT IN ",
             super::library::unlisted!(),
@@ -101,16 +102,17 @@ pub fn search(conn: &Connection, q: &str, f: &Filter, limit: usize) -> Result<Ve
     let mut st = conn.prepare(&msg_sql).map_err(err)?;
     let rows = st
         .query_map(params_from_iter(args.iter()), |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, Option<String>>(5)?, r.get::<_, bool>(6)?))
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, Option<String>>(5)?, r.get::<_, bool>(6)?, r.get::<_, bool>(7)?))
         })
         .map_err(err)?;
     let mut by_message: Vec<ChatHit> = vec![];
     for row in rows {
-        let (sid, title, mid, content, at, model, arch) = row.map_err(err)?;
-        if by_message.iter().any(|h| h.session_id == sid) {
+        let (sid, title, mid, content, at, model, arch, main) = row.map_err(err)?;
+        if !main && by_message.iter().any(|h| h.session_id == sid) {
             continue;
         }
-        by_message.push(ChatHit { session_id: sid, title, message_id: Some(mid), snippet: Some(snippet(&content, &ws[0], 28)), at, model, archived: arch });
+        let snip = snippet(&content, &ws[0], 28);
+        by_message.push(ChatHit { session_id: sid, title: if main { snip.clone() } else { title }, message_id: Some(mid), snippet: (!main).then_some(snip), at, model, archived: arch });
     }
 
     let title_sql = format!(
@@ -151,23 +153,25 @@ pub fn similar(conn: &Connection, found: &[crate::search::query::Found], f: &Fil
     let mut out: Vec<ChatHit> = vec![];
     for h in found {
         let (session, message) = if h.kind == "message" { (h.parent.unwrap_or_default(), Some(h.id)) } else { (h.id, None) };
-        if out.iter().any(|x| x.session_id == session) {
-            continue;
-        }
         let row = conn
             .query_row(
-                "SELECT s.title, s.archived_at IS NOT NULL, coalesce(m.created_at, s.updated_at), r.model_name FROM sessions s
+                "SELECT s.title, s.archived_at IS NOT NULL, coalesce(m.created_at, s.updated_at), r.model_name, s.kind = 'main' FROM sessions s
                  LEFT JOIN messages m ON m.id = ?2 AND m.session_id = s.id LEFT JOIN runs r ON r.id = m.run_id WHERE s.id = ?1",
                 rusqlite::params![session, message],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?)),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, bool>(4)?)),
             )
             .optional()
             .map_err(err)?;
-        let Some((title, archived, at, model)) = row else { continue };
+        let Some((title, archived, at, model, main)) = row else { continue };
+        // the main conversation: one per message
+        if (!main || message.is_none()) && out.iter().any(|x| x.session_id == session) {
+            continue;
+        }
         if (archived && !f.archived) || f.since.as_ref().is_some_and(|s| &at < s) || f.model.as_ref().is_some_and(|m| model.as_ref() != Some(m)) {
             continue;
         }
-        out.push(ChatHit { session_id: session, title, message_id: message, snippet: message.map(|_| h.snippet.clone()), at, model, archived });
+        let title = if main { h.snippet.clone() } else { title };
+        out.push(ChatHit { session_id: session, title, message_id: message, snippet: message.filter(|_| !main).map(|_| h.snippet.clone()), at, model, archived });
         if out.len() >= limit {
             break;
         }
@@ -201,7 +205,29 @@ pub fn global(conn: &Connection, q: &str) -> Result<Vec<Hit>, String> {
         .collect())
 }
 
+/// Page find in the main conversation: its finished messages with every word, oldest first (the page loads back to
+/// the one it steps to).
+pub fn main_matches(conn: &Connection, q: &str) -> Result<Vec<i64>, String> {
+    let ws = words(q);
+    if ws.is_empty() {
+        return Ok(vec![]);
+    }
+    let main = super::talk::main_id(conn)?;
+    let cond = (1..=ws.len()).map(|i| format!("instr(lower(content), ?{i}) > 0")).collect::<Vec<_>>().join(" AND ");
+    let mut args: Vec<Value> = ws.iter().map(|w| Value::Text(w.clone())).collect();
+    args.push(Value::Integer(main));
+    let sql = format!("SELECT id FROM messages WHERE session_id = ?{} AND state <> 'streaming' AND role IN ('user', 'assistant') AND {cond} ORDER BY id", ws.len() + 1);
+    let mut st = conn.prepare(&sql).map_err(err)?;
+    let rows = st.query_map(params_from_iter(args.iter()), |r| r.get(0)).map_err(err)?;
+    rows.collect::<Result<_, _>>().map_err(err)
+}
+
 // ---------- commands ----------
+
+#[tauri::command]
+pub fn youzi_main_find(state: State<AppState>, q: String) -> Result<Vec<i64>, String> {
+    state.youzi.with_db(|c| main_matches(c, &q))
+}
 
 #[tauri::command]
 pub fn youzi_search(state: State<AppState>, q: String, model: Option<String>, since: Option<String>, archived: bool) -> Result<Vec<ChatHit>, String> {
@@ -302,6 +328,20 @@ mod tests {
         assert_eq!(models(&c).unwrap().len(), 2);
         let g = global(&c, "博物馆").unwrap();
         assert_eq!((g[0].module.as_str(), g[0].kind, g[0].id, g[0].parent), ("youzi", "chat", b.session_id, Some(v.reply_id)));
+    }
+
+    #[test]
+    fn the_main_conversation_gives_a_hit_per_message() {
+        let c = memory_db();
+        let main = crate::youzi::talk::main_id(&c).unwrap();
+        for t in ["雅思口语练了半小时", "今天没练", "雅思写作也要练"] {
+            c.execute("INSERT INTO messages (session_id, role, content, state) VALUES (?1, 'user', ?2, 'complete')", rusqlite::params![main, t]).unwrap();
+        }
+        let hits = search(&c, "雅思 练", &Filter::default(), 10).unwrap();
+        assert_eq!(hits.iter().map(|h| (h.session_id, h.message_id)).collect::<Vec<_>>(), [(main, Some(3)), (main, Some(1))]);
+        assert_eq!((hits[0].title.as_str(), hits[0].snippet.as_deref()), ("雅思写作也要练", None));
+        assert_eq!(main_matches(&c, "雅思 练").unwrap(), [1, 3]);
+        assert_eq!(global(&c, "练").unwrap().len(), 3);
     }
 
     #[test]

@@ -148,6 +148,8 @@ pub enum Handler {
     Open,
     /// 往知识库加: into the reply's card (act/kb.rs).
     KbAdd,
+    /// 翻旧对话 (recall.rs).
+    Recall,
 }
 
 /// One thing a 自己做 / 提议 tool needs from me: its parameter (`a|b`: any of them will do), what it is called, whether
@@ -294,6 +296,7 @@ pub const SPECS: &[Spec] = &[
     spec(data::LISTS_TOOL, "五花八门", Group::Data, Effect::Read, CHAT, Handler::Data, |o| made(o, Template::List)).gate("五花八门"),
     spec(data::PROGRESS_TOOL, "循序渐进", Group::Data, Effect::Read, CHAT, Handler::Data, |o| made(o, Template::Progress)).gate("循序渐进"),
     spec(cite::SEARCH, "搜索", Group::Search, Effect::Read, CHAT, Handler::Search, |o| o.any.then(|| cite::search_tool(o.access))).gate("各模块"),
+    spec(super::recall::TOOL, "翻旧对话", Group::Search, Effect::Read, MAIN, Handler::Recall, |_| Some(super::recall::tool())),
     spec(cite::READ, "读整条", Group::Search, Effect::Read, CHAT, Handler::Read, |o| o.any.then(cite::read_tool)).gate("各模块"),
     // act/ (ACTS' order)
     spec(act::ADD_ENTRY, "记一笔收支", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_ENTRY)).gate("钱来钱往 · 收支").fields(F_ADD_ENTRY),

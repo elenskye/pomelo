@@ -3910,6 +3910,7 @@ function pHandbook() {
     pHbTool("pomelo_add_note", "记一条笔记", "记和改", "propose", { gate: "念念不忘", who: chatOnly }),
     pHbTool("pomelo_qbank_job", "突击题", "记和改", "propose", { gate: "Rater", who: chatOnly, skill: "rater-qbank-job" }),
     pHbTool("pomelo_search", "搜索", "搜索和回想", "read", { params: [pHbParam("query", "string", true, "要找的事"), pHbParam("modules", "array", false, "只在这些模块里找")] }),
+    pHbTool("talk_recall", "翻旧对话", "搜索和回想", "read", { who: ["对话"], params: [pHbParam("query", "string", true, "要找的事"), pHbParam("since", "string", false, "从哪天起"), pHbParam("until", "string", false, "到哪天为止")] }),
     pHbTool("pomelo_read", "读一条结果", "搜索和回想", "read", { params: [pHbParam("n", "integer", true, "结果的编号")] }),
     pHbTool("pomelo_web_search", "联网搜索", "联网", "read", { cost: "Tavily API Key", who: ["对话", "定时任务", "复盘记录", "DevJanitor"], skill: "general-web-search", params: [pHbParam("query", "string", true, "搜索词")] }),
     pHbTool("pomelo_find_book", "书单检索", "联网", "read", { skill: "general-book-lookup" }),
@@ -3935,7 +3936,7 @@ function pHandbook() {
     pHbTool("pomelo_janitor_command", "跑命令", "各助手自己的", "propose", { who: ["DevJanitor"] }),
     pHbTool("pomelo_janitor_rule", "加进一键清理", "各助手自己的", "propose", { who: ["DevJanitor"] }),
   ];
-  const owners = ["柚子", "定时任务", "面板帮手", "Translator", "Pub2MD", "Seeker", "Rater", "Importer", "DevJanitor", "Atlas"];
+  const owners = ["柚子", "定时任务", "面板帮手", "整理", "Translator", "Pub2MD", "Seeker", "Rater", "Importer", "DevJanitor", "Atlas"];
   const prompt = (key: string, name: string, owner: string, text: string, slots: string[] = []) => ({ key, name, owner, text, editable: false, slots });
   const prompts = [
     prompt("chat.data", "查数据", "柚子", "【查数据】今天是 {今天}。用户问到自己的数据时，用下面的工具查……\n- 合计、平均由程序算，你只解释。", ["{今天}"]),
@@ -3954,6 +3955,9 @@ function pHandbook() {
     prompt("importer", "导入账单", "Importer", "（模拟的 Importer 提示词）"),
     prompt("janitor.skill", "SKILL", "DevJanitor", "# DevJanitor\n\n你是这台 Mac 的电脑管家……"),
     prompt("atlas", "年度小报", "Atlas", "（模拟的 Atlas 提示词）"),
+    prompt("tidy.segment", "主对话 · 一段的摘要", "整理", "【整理】下面是 Elen 和柚子（你）的一段对话。写这段的摘要……"),
+    prompt("tidy.week", "主对话 · 合成一周", "整理", "【整理】下面是同一周里几段对话的摘要……"),
+    prompt("tidy.month", "主对话 · 合成一个月", "整理", "【整理】下面是同一个月里几周的摘要……"),
   ];
   const agent = (id: string, name: string, profiles: { label: string; profile: string | null }[], ps: string[], ts: string[] = []) => ({ id, name, profiles, prompts: ps, tools: ts });
   const agents = [
@@ -3964,6 +3968,7 @@ function pHandbook() {
     agent("importer", "Importer", [{ label: "导入", profile: "Flash Max" }], ["importer"]),
     agent("janitor", "DevJanitor", [{ label: "Agent", profile: null }], ["janitor.skill"], ["pomelo_janitor_look", "pomelo_janitor_run", "pomelo_janitor_trash", "pomelo_janitor_command", "pomelo_janitor_rule", "pomelo_web_search", "pomelo_ask"]),
     agent("atlas", "Atlas", [{ label: "年度总结", profile: "Sonnet 写作" }], ["yearly", "atlas"]),
+    agent("tidy", "整理", [{ label: "整理", profile: "Flash 快答" }], ["tidy.segment", "tidy.week", "tidy.month"]),
     agent("helper-write", "写", [], ["assist.0", "assist.1", "assist.8"]),
     agent("helper-fill", "填", [], ["assist.2", "assist.3", "assist.4", "assist.5", "assist.6", "assist.7"]),
   ];
@@ -4289,6 +4294,10 @@ const pTalk = {
   moods: new Map<number, string>(),
   temps: new Map<string, number>(),
   persona: null as string | null,
+  /** 2.0 P4: what a main-conversation reply recalled (recall.rs), the made-up segments' topics, the 整理 preset */
+  recalls: new Map<number, { list: PRecalled[]; note: string | null }>(),
+  topics: new Map<number, string>(),
+  tidy: "profile:flash-quick",
   templates: [
     { id: 1, name: "英语口语陪练", prompt: "你是我的英语口语陪练，按雅思口语考试的样子一题一题问我，我答完指出一两个最值得改的地方。" },
     { id: 2, name: "翻译", prompt: "把我发的内容翻译成英文，只输出译文。" },
@@ -4298,10 +4307,50 @@ const P_MOODS = ["success", "wink", "surprised", "worried", "idle"];
 /** prompts.rs PERSONA / FLOOR */
 const P_PERSONA = "# 柚子\n\n你是柚子，住在 Pomelo 里，是 Elen 的老朋友。\n\n## 说话\n- 轻松随意，像老朋友聊天；能开玩笑，偶尔用个表情。\n- 短。先说结论，再说为什么；Elen 想听细节会再问。\n- 叫 Elen。\n- 不说套话，不为自己辩解，不动不动提醒风险；真有要紧的，一句话说清楚。\n\n## 做事\n- 有自己的看法：不同意就直说为什么，最后听 Elen 的。\n- 靠谱：说了做就做到；不确定就说不确定，不编。\n- 能直接做的先做；要 Elen 定的，一次问清楚。";
 const P_FLOOR = ["写 Pomelo 的数据只出卡片，Elen 点了才写。", "不删 Pomelo 的数据，不碰芝麻开门。", "不能发给云端的模块不读。", "花钱的先问。", "缺了必填的先问，不猜。"];
+type PRecalled = { segmentId: number | null; messageId: number | null; day: string; topic: string; text: string };
+/** Made-up earlier days of the main conversation (days ago, topic, question, reply), for the calendar and 想起了. */
+const P_EARLIER: [number, string, string, string][] = [
+  [26, "雅思计划", "我的雅思目标是总分 7 分，口语至少 6.5。", "记住了：总分 7，口语 6.5。口语每周两次模考？"],
+  [19, "周末骑车", "周末想去西湖边骑车。", "天气不错，记得带水。"],
+  [12, "雅思计划", "雅思目标改一下，总分要 7.5 了。", "好，改成 7.5，写作也得跟上。"],
+  [5, "番茄炒蛋", "最近在学做番茄炒蛋。", "先炒蛋盛出，再炒番茄，最后合在一起。"],
+  [1, "吉他", "晚上练了半小时吉他。", "手指疼是正常的，过两周就好。"],
+];
+const pLocalDay = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 const pMain = () => {
   let m = pky.sessions.find((x) => x.kind === "main");
-  if (!m) pky.sessions.push((m = Object.assign(pNewSession("", null, "main"), { titleSource: "user" as const })));
+  if (!m) {
+    pky.sessions.push((m = Object.assign(pNewSession("", null, "main"), { titleSource: "user" as const })));
+    let parent: number | null = null;
+    for (const [ago, topic, q, a] of P_EARLIER) {
+      const at = new Date(Date.now() - ago * 86400000);
+      at.setHours(20, 5, 0, 0);
+      const u = pAdd(m, "user", q, parent, null);
+      const r = pAdd(m, "assistant", a, u.id, "Flash 快答");
+      u.createdAt = at.toISOString();
+      r.createdAt = new Date(at.getTime() + 60000).toISOString();
+      r.state = "complete";
+      pTalk.topics.set(u.id, topic);
+      pShow(m, r);
+      parent = r.id;
+    }
+  }
   return m;
+};
+/** recall.rs, mocked: older main-conversation questions sharing two characters in a row with the question. */
+const pRecall = (s: PSession, prompt: string): PRecalled[] => {
+  const pairs = new Set([...prompt].slice(0, -1).map((c, i) => c + [...prompt][i + 1]).filter((x) => !/[\s，。？！、]/.test(x)));
+  const old = Date.now() - 2 * 86400000;
+  return pPath(s)
+    .filter((n) => n.role === "user" && Date.parse(n.createdAt) < old && [...pairs].some((p) => n.content.includes(p)))
+    .slice(-3)
+    .map((n) => {
+      const reply = s.nodes.find((x) => x.parent === n.id);
+      return { segmentId: n.id, messageId: n.id, day: pLocalDay(n.createdAt), topic: pTalk.topics.get(n.id) ?? "", text: `Elen：${n.content}${reply ? `\n柚子：${reply.content}` : ""}` };
+    });
 };
 const pTemp = (slot: string) => {
   let id = pTalk.temps.get(slot);
@@ -4489,6 +4538,12 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
   const profileName = (a.profileName as string | undefined) ?? pSelected()?.name ?? "";
   const run: PRunState = { id: runId, session: s.id, kind: "reply", model, msg, timer: 0, done };
   pky.runs.set(runId, run);
+  if (s.kind === "main") {
+    // 「回想测试」: the services are down
+    const r = prompt.includes("回想测试") ? { list: [], note: "向量服务没开" } : { list: pRecall(s, prompt), note: null };
+    pTalk.recalls.set(msg.id, r);
+    if (r.list.length || r.note) window.setTimeout(() => emit({ kind: "recalled", ...r }), 0);
+  }
   const size = material.reduce((n, m) => n + pEstimate(m.content), 0);
   // retrieved passages are [1]… (cite.rs); read in segments they become notes instead
   const sources: PSource[] =
@@ -5207,6 +5262,26 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     return { id: m.id, unseen: m.nodes.filter((n) => pTalk.unseen.has(n.id)).length, mood: mood ? [mood, last!.createdAt] : null };
   },
   youzi_main_seen: () => (pMain().nodes.forEach((n) => pTalk.unseen.delete(n.id)), null),
+  youzi_main_days: (a) => [...new Set(pPath(pMain()).filter((n) => n.state !== "streaming").map((n) => pLocalDay(n.createdAt)))].filter((d) => d.startsWith(String(a.month))).sort(),
+  youzi_main_day: (a) => pPath(pMain()).find((n) => pLocalDay(n.createdAt) >= String(a.day))?.id ?? null,
+  youzi_main_find: (a) => {
+    const ws = String(a.q).toLowerCase().split(/\s+/).filter(Boolean);
+    return ws.length ? pPath(pMain()).filter((n) => n.state !== "streaming" && ws.every((w) => n.content.toLowerCase().includes(w))).map((n) => n.id) : [];
+  },
+  youzi_main_whole: () => {
+    const path = pPath(pMain());
+    const raw = path.slice(-40);
+    const rawText = raw.map((n) => `${n.role === "user" ? "Elen" : "柚子"}：${n.content}`).join("\n\n");
+    const earlier = path.length > 40 ? "【更早聊过的，整理成了摘要（原文还在，要细节用 talk_recall 找）】\n\n### 模拟摘要\n聊了雅思目标和周末骑车。" : "";
+    const last = [...path].reverse().find((n) => n.role === "assistant");
+    const rec = (last && pTalk.recalls.get(last.id)?.list) ?? [];
+    const recText = rec.length ? `【想起的旧片段】\n\n${rec.map((r) => `### ${r.day} · ${r.topic}\n${r.text}`).join("\n\n")}` : "";
+    const system = `# 底线\n${P_FLOOR.map((x) => `- ${x}`).join("\n")}\n\n${pTalk.persona ?? P_PERSONA}`;
+    const block = (key: string, text: string, count: number) => ({ key, tokens: pEstimate(text), count, text });
+    return { blocks: [block("system", system, 0), block("earlier", earlier, earlier ? 1 : 0), block("raw", rawText, raw.length), block("recalled", recText, rec.length)], dropped: 0, rawDay: raw[0] ? pLocalDay(raw[0].createdAt) : null };
+  },
+  youzi_tidy_profile: () => pTalk.tidy,
+  youzi_tidy_profile_set: (a) => (pTalk.tidy = String(a.model)),
   youzi_page: (a) => {
     const all = youziHandlers.youzi_messages({ sessionId: a.sessionId }) as { id: number }[];
     const at = a.before == null ? -1 : all.findIndex((m) => m.id === a.before);
@@ -5287,7 +5362,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     return pPath(s).map((m) => {
       const sib = pSiblings(s, m);
       const { parent: _p, activeChild: _c, ...rest } = m;
-      return { ...rest, versionIndex: sib.indexOf(m) + 1, versionCount: sib.length, files: m.role === "user" ? pMessageFiles(m) : [], notes: pky.notes.get(m.id) ?? [], atlas: pky.atlas.get(m.id) ?? null, memories: pky.runMemories.get(m.id) ?? [], queries: pky.queries.get(m.id) ?? [], sources: pky.sources.get(m.id) ?? [], asks: pky.asks.get(m.id) ?? [], janitor: structuredClone(janitorCards.get(m.id) ?? []), card: pCardOut(pky.cards.get(m.id)) ?? null, edit: pky.edits.get(m.id) ?? null, editFile: pky.editFiles.get(m.id) ?? null, page: pky.pages.get(m.id) ?? null, tag: pTalk.tags.get(m.id) ?? null, unseen: pTalk.unseen.has(m.id), mood: pTalk.moods.get(m.id) ?? null, skills: m.role === "user" ? pAskedOf(m.id).map((k) => P_SKILLS.find((x) => x.key === k)?.name ?? k) : [] };
+      return { ...rest, versionIndex: sib.indexOf(m) + 1, versionCount: sib.length, files: m.role === "user" ? pMessageFiles(m) : [], notes: pky.notes.get(m.id) ?? [], atlas: pky.atlas.get(m.id) ?? null, memories: pky.runMemories.get(m.id) ?? [], queries: pky.queries.get(m.id) ?? [], sources: pky.sources.get(m.id) ?? [], asks: pky.asks.get(m.id) ?? [], janitor: structuredClone(janitorCards.get(m.id) ?? []), card: pCardOut(pky.cards.get(m.id)) ?? null, edit: pky.edits.get(m.id) ?? null, editFile: pky.editFiles.get(m.id) ?? null, page: pky.pages.get(m.id) ?? null, tag: pTalk.tags.get(m.id) ?? null, unseen: pTalk.unseen.has(m.id), mood: pTalk.moods.get(m.id) ?? null, recalls: pTalk.recalls.get(m.id)?.list ?? [], recallNote: pTalk.recalls.get(m.id)?.note ?? null, skills: m.role === "user" ? pAskedOf(m.id).map((k) => P_SKILLS.find((x) => x.key === k)?.name ?? k) : [] };
     });
   },
   youzi_send: (a) => {

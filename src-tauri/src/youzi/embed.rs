@@ -19,6 +19,7 @@ use tauri::{AppHandle, Manager};
 const MEMORY_TASK: &str = "Given a user's message, retrieve the personal notes that are relevant to it";
 const PASSAGE_TASK: &str = "Given a user's question, retrieve passages from their project documents that help answer it";
 const RECORD_TASK: &str = "Given a search query, retrieve the user's notes, records and conversations that match its meaning";
+const TALK_TASK: &str = "Given the latest turns of a chat, retrieve earlier passages of the same long-running chat that are relevant to them";
 pub const MOCK_FAILURE: &str = "向量失败测试";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +29,8 @@ pub enum Input {
     PassageQuery,
     /// A search over Pomelo's records (search/query.rs).
     RecordQuery,
+    /// The main conversation's latest turns, against its earlier chunks (recall.rs).
+    TalkQuery,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +78,7 @@ pub async fn embed(rt: &Runtime, model: &ServiceModel, texts: &[String], input: 
                 Input::PassageQuery => model.question(PASSAGE_TASK, t),
                 Input::RecordQuery => model.question(RECORD_TASK, t),
                 Input::MemoryQuery => model.question(MEMORY_TASK, t),
+                Input::TalkQuery => model.question(TALK_TASK, t),
                 Input::Document => t.clone(),
             })
             .collect();

@@ -3,10 +3,12 @@
 // input whose face follows what 柚子 is doing and the mood of its last reply. Enter while it writes queues the line,
 // ⌘Enter cuts in (conversation.tsx). What a 定时任务 wrote joins it, tagged, with a dot until looked at. A search hit in
 // a 子对话 (here or from ⌘K) opens on 子对话; one in the main conversation scrolls there (loading earlier pages).
-import { useEffect, useRef, useState } from "react";
+// 2.0 P4: the date at the top opens a month calendar (a dot on days talked; a click jumps to the day); ⌘F finds in the
+// whole main conversation; 「想起了」 and Atlas's months jump there too.
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { useQueryClient } from "@tanstack/react-query";
-import { Search } from "@/shared/icons";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Search } from "@/shared/icons";
 import { useSubNav, useSubPage } from "@/app/subpage";
 import type { Face } from "@/app/Pomelo";
 import { useOpenRequest } from "@/shared/open";
@@ -97,6 +99,8 @@ function ChatPage() {
     return () => clearTimeout(t);
   }, [unseen, qc]);
 
+  const jump = useCallback((messageId: number, query: string) => setReveal({ id: messageId, query, key: Date.now() }), []);
+  const [cal, setCal] = useState(false);
   /** A hit: in a 子对话 → 子对话; in the main conversation → there (earlier pages load until it is in). */
   const openAt = (sessionId: number, messageId: number | null, query: string) => {
     if (id != null && sessionId !== id) {
@@ -105,7 +109,8 @@ function ChatPage() {
     }
     if (messageId != null) setReveal({ id: messageId, query, key: Date.now() });
   };
-  useOpenRequest((h) => openAt(h.id, h.parent ?? null, ""));
+  // Atlas's month of the main conversation (`kind: "main"`, its first message)
+  useOpenRequest((h) => (h.kind === "main" ? jump(h.id, "") : openAt(h.id, h.parent ?? null, "")));
   useEffect(() => {
     if (reveal && !c.saved.some((m) => m.id === reveal.id) && c.more && !c.loading) c.loadMore();
   }, [reveal, c.saved, c.more, c.loading]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -118,10 +123,14 @@ function ChatPage() {
   const now = new Date();
   const face = pomeloFace(c.shown, c.busy, !!c.activeHere?.asking, info?.mood ?? null);
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
       <header data-tauri-drag-region className="yz-top">
-        <h1 className="pointer-events-none">
-          {now.getMonth() + 1} 月 {now.getDate()} 日 <span>· 周{WEEK[now.getDay()]}</span>
+        <h1>
+          <button type="button" className="yz-datebtn" aria-expanded={cal} onClick={() => setCal((x) => !x)}>
+            <CalendarDays size={18} />
+            {now.getMonth() + 1} 月 {now.getDate()} 日 <span>· 周{WEEK[now.getDay()]}</span>
+            <ChevronDown size={14} />
+          </button>
         </h1>
         <div className="flex shrink-0 items-center justify-end gap-2 text-sm">
           <IconButton label="在对话里找" onClick={() => transcript.current?.openFind()}>
@@ -130,15 +139,89 @@ function ChatPage() {
           {status && !status.error && <ModelMenu status={status} />}
         </div>
       </header>
+      {cal && (
+        <MonthCalendar
+          onPick={(day) => {
+            setCal(false);
+            void youziApi.mainDay(day).then((m) => m != null && jump(m, ""));
+          }}
+          onClose={() => setCal(false)}
+        />
+      )}
       {status?.error ? (
         <div className="flex flex-1 items-center justify-center px-16">
           <p className="selectable max-w-xl text-center text-sm text-destructive">{status.error}</p>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col pb-5">
-          <ChatView c={c} kind="main" transcript={transcript} reveal={reveal} aside={<BigPomelo face={face} size={88} />} />
+          <ChatView c={c} kind="main" transcript={transcript} reveal={reveal} findAll={youziApi.mainFind} onJump={jump} aside={<BigPomelo face={face} size={88} />} />
         </div>
       )}
+    </div>
+  );
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** The month calendar under the date: Monday first, a dot on the days talked; a click jumps to that day. */
+function MonthCalendar(props: { onPick: (day: string) => void; onClose: () => void }) {
+  const today = new Date();
+  const [at, setAt] = useState({ y: today.getFullYear(), m: today.getMonth() });
+  const month = `${at.y}-${pad(at.m + 1)}`;
+  const days = useQuery({ queryKey: ["youzi", "main-days", month], queryFn: () => youziApi.mainDays(month) }).data ?? [];
+  const box = useRef<HTMLDivElement>(null);
+  const close = useRef(props.onClose);
+  close.current = props.onClose;
+  useEffect(() => {
+    const outside = (e: MouseEvent) => {
+      const t = e.target as Element;
+      if (!box.current?.contains(t) && !t.closest(".yz-datebtn")) close.current();
+    };
+    const key = (e: KeyboardEvent) => e.key === "Escape" && close.current();
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("keydown", key);
+    };
+  }, []);
+  const first = (new Date(at.y, at.m, 1).getDay() + 6) % 7;
+  const count = new Date(at.y, at.m + 1, 0).getDate();
+  const isNow = at.y === today.getFullYear() && at.m === today.getMonth();
+  const move = (d: number) => setAt(({ y, m }) => ({ y: m + d < 0 ? y - 1 : m + d > 11 ? y + 1 : y, m: (m + d + 12) % 12 }));
+  return (
+    <div ref={box} className="yz-cal rounded-card border bg-card">
+      <div className="yz-cal-h">
+        <IconButton label="上个月" onClick={() => move(-1)}>
+          <ChevronLeft size={16} />
+        </IconButton>
+        <b>
+          {at.y} 年 {at.m + 1} 月
+        </b>
+        <IconButton label="下个月" disabled={isNow} onClick={() => move(1)}>
+          <ChevronRight size={16} />
+        </IconButton>
+      </div>
+      <div className="yz-cal-w">
+        {"一二三四五六日".split("").map((w) => (
+          <span key={w}>{w}</span>
+        ))}
+      </div>
+      <div className="yz-cal-g">
+        {Array.from({ length: first }, (_, i) => (
+          <span key={`e${i}`} />
+        ))}
+        {Array.from({ length: count }, (_, i) => {
+          const day = `${month}-${pad(i + 1)}`;
+          const has = days.includes(day);
+          const cls = [has ? "has" : "", isNow && i + 1 === today.getDate() ? "today" : ""].filter(Boolean).join(" ");
+          return (
+            <button key={day} type="button" className={cls} disabled={!has} onClick={() => props.onPick(day)}>
+              {i + 1}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

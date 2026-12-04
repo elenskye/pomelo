@@ -27,7 +27,8 @@
 //! results → `tool_result` blocks. A response's whole content (signed thinking, text, tool calls, in
 //! order) goes back verbatim within the run's tool rounds; earlier turns carry no thinking (they are
 //! rebuilt from saved text). Thinking: adaptive with summaries and `drop_block` (a later round's
-//! changed tool list must not turn the request down), `disabled` when off.
+//! changed tool list must not turn the request down), `disabled` when off. Cache: the whole request (top-level
+//! `cache_control`), or (2.0 P4) breakpoints after the messages marked `cache` (the system part as blocks).
 
 use super::cloud::{effort_room, CloudModel, Service, Think};
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,9 @@ pub struct Msg {
     pub reasoning_details: Vec<Value>,
     /// User messages: images sent with the text (cloud models only; chat.rs decides).
     pub images: Vec<Image>,
+    /// Anthropic: a cache breakpoint at the end of this message (2.0 P4, the main conversation: after the earlier
+    /// summaries and after the history). With none marked the whole request is cached as before.
+    pub cache: bool,
 }
 
 /// An image as sent: its media type and the bytes in base64.
@@ -276,9 +280,20 @@ fn anthropic_assistant(m: &Msg) -> Vec<Value> {
     blocks
 }
 
+/// A breakpoint on a message's last content block (a plain text turns into one block).
+fn cache_last_block(msg: &mut Value) {
+    if let Some(t) = msg["content"].as_str().map(str::to_string) {
+        msg["content"] = json!([{ "type": "text", "text": t }]);
+    }
+    if let Some(last) = msg["content"].as_array_mut().and_then(|a| a.last_mut()) {
+        last["cache_control"] = json!({ "type": "ephemeral" });
+    }
+}
+
 fn anthropic_body(model: &CloudModel, messages: &[Msg], opts: &Options, max: i64) -> Value {
     let lead = messages.iter().take_while(|m| m.role == "system").count();
     let system: Vec<&str> = messages[..lead].iter().map(|m| m.content.as_str()).filter(|s| !s.trim().is_empty()).collect();
+    let marked = !opts.one_off && messages.iter().any(|m| m.cache);
     let mut out: Vec<Value> = vec![];
     let mut results: Vec<Value> = vec![];
     let flush = |out: &mut Vec<Value>, results: &mut Vec<Value>| {
@@ -302,6 +317,7 @@ fn anthropic_body(model: &CloudModel, messages: &[Msg], opts: &Options, max: i64
             continue;
         }
         flush(&mut out, &mut results);
+        let before = out.len();
         if m.role == "assistant" {
             let blocks = anthropic_assistant(m);
             // the conversation starts with the user (a history cut can leave a reply first)
@@ -315,13 +331,26 @@ fn anthropic_body(model: &CloudModel, messages: &[Msg], opts: &Options, max: i64
         } else if !m.content.trim().is_empty() {
             out.push(json!({ "role": "user", "content": m.content }));
         }
+        if marked && m.cache && out.len() > before {
+            cache_last_block(out.last_mut().expect("pushed"));
+        }
     }
     flush(&mut out, &mut results);
     let mut b = json!({ "model": model.api_model, "max_tokens": max, "messages": out, "stream": true });
-    if !opts.one_off {
+    if !opts.one_off && !marked {
         b["cache_control"] = json!({ "type": "ephemeral" });
     }
-    if !system.is_empty() {
+    if marked && !system.is_empty() {
+        // the system part as blocks, a breakpoint after the last marked one
+        let last = messages[..lead].iter().rposition(|m| m.cache && !m.content.trim().is_empty());
+        let blocks: Vec<Value> = messages[..lead]
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| !m.content.trim().is_empty())
+            .map(|(i, m)| if Some(i) == last { json!({ "type": "text", "text": m.content, "cache_control": { "type": "ephemeral" } }) } else { json!({ "type": "text", "text": m.content }) })
+            .collect();
+        b["system"] = json!(blocks);
+    } else if !system.is_empty() {
         b["system"] = json!(system.join("\n\n"));
     }
     if anthropic_thinks(model, opts) {
@@ -1268,6 +1297,8 @@ async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options, on: &mut 
         (1..=60).map(|i| format!("第 {i} 段模拟回复：这里有一些用于检查长内容滚动的文字。\n\n")).collect()
     } else if last.contains(super::skills::SEARCHED_FIRST) {
         "这是开发版的**模拟回答**：网上搜到的里，最相关的是这几条[1][2]。".into()
+    } else if system.starts_with(super::tidy::MARK) {
+        super::tidy::mock_reply(system, last)
     } else if system.starts_with(super::atlas::MARK) {
         super::atlas::mock_reply(last)
     } else if system.starts_with(super::made::MARK) {
@@ -1292,7 +1323,8 @@ async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options, on: &mut 
     } else {
         MOCK_REPLY.into()
     };
-    let pub2md = super::assistants::pub2md::prompts::is_mine(system);
+    // Pub2MD's and 整理's long replies come at once (their own progress shows the chunks)
+    let pub2md = super::assistants::pub2md::prompts::is_mine(system) || system.starts_with(super::tidy::MARK);
     let mut parts: Vec<(bool, &str)> = vec![];
     if thinking {
         parts.push((true, MOCK_REASONING));
@@ -1307,7 +1339,6 @@ async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options, on: &mut 
             on(if is_reasoning { Event::Reasoning(piece) } else { Event::Content(piece) });
             i += n;
             step += 1;
-            // Pub2MD's long replies come at once (its own progress shows the chunks)
             if !pub2md {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
@@ -1797,6 +1828,29 @@ mod tests {
         assert_eq!(body(&Target::Cloud { model: sw.clone(), key: "k".into() }, &msgs[3..4], &Options::default())["thinking"]["type"], "adaptive");
         let never = body(&Target::Cloud { model: claude("claude-haiku-4-5", Think::Never), key: "k".into() }, &msgs[3..4], &Options { thinking: Some(true), ..Default::default() });
         assert!(never.get("thinking").is_none() && never.get("system").is_none());
+    }
+
+    #[test]
+    fn anthropic_cache_breakpoints_where_marked() {
+        // the main conversation (2.0 P4): after the summaries and after the history's last message, not the question
+        let msgs = vec![
+            Msg::new("system", "底子和人设"),
+            Msg { cache: true, ..Msg::new("system", "更早的摘要") },
+            Msg::new("user", "旧问"),
+            Msg { cache: true, ..Msg::new("assistant", "旧答") },
+            Msg::new("user", "这一句\n\n【想起的旧片段】"),
+        ];
+        let target = Target::Cloud { model: claude("claude-sonnet-5-5", Think::Switch), key: "k".into() };
+        let b = body(&target, &msgs, &Options::default());
+        assert!(b.get("cache_control").is_none());
+        assert_eq!(b["system"], json!([{ "type": "text", "text": "底子和人设" }, { "type": "text", "text": "更早的摘要", "cache_control": { "type": "ephemeral" } }]));
+        let m = b["messages"].as_array().unwrap();
+        assert_eq!(m[1]["content"], json!([{ "type": "text", "text": "旧答", "cache_control": { "type": "ephemeral" } }]));
+        assert_eq!(m[2]["content"], "这一句\n\n【想起的旧片段】");
+        assert_eq!(b.to_string().matches("cache_control").count(), 2);
+        // a one-off request ignores the marks
+        let one = body(&target, &msgs, &Options { one_off: true, ..Default::default() });
+        assert!(!one.to_string().contains("cache_control"));
     }
 
     #[test]
