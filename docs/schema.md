@@ -1,6 +1,6 @@
 # 数据结构
 
-`pomelo.db` 50 张表、版本 43；柚子的 `youzi.db` 63 张表、版本 49；搜索索引 `search.db` 版本 4；知识库扫描件的识别结果 `ocr.db` 版本 1；DevJanitor 的 `janitor.db` 版本 2；数据文件格式 45。这里只写有哪些表、存什么、怎么关联，需求里没写的计算规则、数据文件格式和版本记录；功能和看得到的规则见 `requirements.md`，存放、备份、撤销、加密的做法见 `architecture.md`，细则在各 Rust 文件开头（模块的在 `modules/<模块>.rs`）。
+`pomelo.db` 50 张表、版本 43；柚子的 `youzi.db` 69 张表、版本 52；搜索索引 `search.db` 版本 4；知识库扫描件的识别结果 `ocr.db` 版本 1；DevJanitor 的 `janitor.db` 版本 2；数据文件格式 47。这里只写有哪些表、存什么、怎么关联，需求里没写的计算规则、数据文件格式和版本记录；功能和看得到的规则见 `requirements.md`，存放、备份、撤销、加密的做法见 `architecture.md`，细则在各 Rust 文件开头（模块的在 `modules/<模块>.rs`）。
 
 ## 通用约定
 
@@ -182,6 +182,7 @@
 | `capture.chat` | 速记小窗在聊的对话（`sessions` 编号；私密，不进列表和搜索，只有一个） |
 | `memo.tidy` | 记忆本等着整理（我在手册里点了、或柚子调了 `memory_tidy`；整理完清掉） |
 | `skills` · `skills.contact` | 各技能的「启用」「自动用」（只存改过的）；书单 / 影单检索的联系邮箱 |
+| `assistant.worker` | Worker 的预设 `model`（`profile:<id>`，空 = 柚子现在选的） |
 | `assist.write` · `assist.fill` | 面板帮手「写」「填」的预设（`profile:<id>`，`""` = 柚子现在选的；没存过：写是 Sonnet 写作、填是柚子现在选的） |
 | `brief.enabled` · `.model` · `.prompt` | 今日简报的开关、预设（空 = 柚子现在选的）、提示词（空 = 默认的；`brief.rs` 开头） |
 | `assistant.importer` | Importer：上次的预设（云端的 `profile:<id>`）、提示词清单 `points`（`{ text, on }`） |
@@ -197,7 +198,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 ### 对话
 
-**sessions**：`kind`（`main` 主对话，只有一个、没有名字 / `side` 子对话 / `temp` 小窗和速记的问柚子，各一个，偏好 `temp.<位置>` 记是哪个 / `agent` Rater 复盘记录、DevJanitor 的 Agent / `work` 定时任务在后台跑的那次，结果并进主对话）、`icon` 子对话的图标（`i:<键>`）、`title`、`title_source`（`auto` 取第一个问题的第一行、最多 40 字 / `user`；改成空回到自动）、`active_root_id` 显示的路径从哪条开始、`project_id`、`pinned_at`、`archived_at`、`sort_order`、`instructions` 子对话的提示词、`memory_disabled`、`thinking` · `effort`（1.2.5 起不再读：思考跟模型预设）、`knowledge` 知识库开关（子对话：选了库就开着）、`persona` · `memo_read` · `memo_write` 子对话的三个开关、`tool_groups` 子对话勾的工具组（JSON，`tools/mod.rs` 的 `Group::key`）、`profile` 子对话的预设（`profile:<id>`，空 = 柚子现在选的）、`private`、`scheduled` 定时任务写的（任务删了也还是）· `schedule_id` · `unseen` 还没打开过（不进撤销）。`updated_at` = 最后一次发消息，整理操作不碰。删对话连消息和调用记录一起删。`project_id`、`pinned_at`、`archived_at`、`preset_id` 2.0 起不再用。
+**sessions**：`kind`（`main` 主对话，只有一个、没有名字 / `side` 子对话 / `temp` 小窗和速记的问柚子，各一个，偏好 `temp.<位置>` 记是哪个 / `agent` Rater 复盘记录、DevJanitor 的 Agent / `work` 定时任务在后台跑的那次（结果并进主对话），或委派给 Worker、DevJanitor 的那次）、`icon` 子对话的图标（`i:<键>`）、`title`、`title_source`（`auto` 取第一个问题的第一行、最多 40 字 / `user`；改成空回到自动）、`active_root_id` 显示的路径从哪条开始、`project_id`、`pinned_at`、`archived_at`、`sort_order`、`instructions` 子对话的提示词、`memory_disabled`、`thinking` · `effort`（1.2.5 起不再读：思考跟模型预设）、`knowledge` 知识库开关（子对话：选了库就开着）、`persona` · `memo_read` · `memo_write` 子对话的三个开关、`tool_groups` 子对话勾的工具组（JSON，`tools/mod.rs` 的 `Group::key`）、`profile` 子对话的预设（`profile:<id>`，空 = 柚子现在选的）、`private`、`scheduled` 定时任务写的（任务删了也还是）· `schedule_id` · `unseen` 还没打开过（不进撤销）。`updated_at` = 最后一次发消息，整理操作不碰。删对话连消息和调用记录一起删。`project_id`、`pinned_at`、`archived_at`、`preset_id` 2.0 起不再用。
 
 **chat_queue**（主对话在写回复时我又发的，写完一起回；重启还在）：`session_id`、`content`、`attachments` 附件编号（JSON）。
 
@@ -209,7 +210,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 ### 消息和调用
 
-**messages**：`session_id`、`run_id`、`parent_id` 上一条、`active_child_id` 显示的下一条、`role`（`user` / `assistant`）、`content`、`reasoning` 思考过程（不发回模型）· `reasoning_ms`、`state`（`complete` / `streaming` / `cancelled` / `failed` / `interrupted`）、`tag` 从别处并进主对话的（「定时 · 名称」）· `unseen` 还没看过、`mood` 主对话的回复最后一行给的心情（从正文里拿掉）。同一条的几个版本 = 同一个上一条下、角色相同的几条（主对话没有版本：改问题、重新生成只动最后一问，旧的删掉）。
+**messages**：`session_id`、`run_id`、`parent_id` 上一条、`active_child_id` 显示的下一条、`role`（`user` / `assistant`）、`content`、`reasoning` 思考过程（不发回模型）· `reasoning_ms`、`state`（`complete` / `streaming` / `cancelled` / `failed` / `interrupted`）、`tag` 从别处并进主对话的（「定时 · 名称」「委派 · 名字」）· `unseen` 还没看过、`mood` 主对话的回复最后一行给的心情（从正文里拿掉）。同一条的几个版本 = 同一个上一条下、角色相同的几条（主对话没有版本：改问题、重新生成只动最后一问，旧的删掉）。
 
 **runs**（每次调用模型）：`session_id`、`kind`（`reply` / `summary` 总结 / `reading` 分段阅读）、`model`（`local:<key>` / `cloud:<id>`）· `model_name`、`state`（`running` / `completed` / `cancelled` / `failed` / `interrupted`）、`error`、`prompt_tokens` · `completion_tokens` · `context_window`、`started_at` · `ended_at`、`skills` 这一问要先用的技能（重新生成、改问题时照抄）、`recall_note` 主对话这一问没能回想的原因。
 
@@ -224,6 +225,8 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 **run_passages**：一次回复检索到的段落（当时的文字和标签；知识库的另记 `kb_source`、`kb_path`、`kb_library` 当时的库名）。**run_memories**：为这一句找回来的档案记忆（当时的文字和日期，`memory_id` 是记忆本的编号）。
 
 **run_asks**（问我的卡片）：`run_id`、`questions` `{ question, kind: single / multi / judge, options }`、`answers` `{ picked, other }`（答了才有）、`state`（`waiting` / `answered` / `cancelled` 没回答）、`answered_at`。
+
+**delegations**（委派，`delegate.rs` 开头；对话的一部分，不进撤销和数据文件）：`run_id` 委派的那次回复（删了变空）、`agent`（`translate` / `pub2md` / `janitor` / `worker`）、`task` 任务说明、`text` 交过去的文字、`files` 交过去的附件（`{ artifact, name }`）、`target` Translator 的目标语言（空 = 照它的设置）、`state`（`queued` / `running` / `done` / `stopped` / `failed`）、`session_id` Worker、DevJanitor 那次的 work 会话、`folder` Pub2MD 的输出文件夹、`progress` 卡上那几个字、`log` 过程（JSON，最多 200 行）、`output` 结论、`error`、`delivered` 接进主对话的那条问题（空 = 还没接，0 = 不接：退出 App 时停掉的）、`created_at` · `started_at` · `ended_at`。
 
 **cards**（确认卡片，一条回复一张）：`run_id`、`state`（`pending` / `confirmed` / `cancelled`）、`decided_at`。**card_items**：`position`、`tool`、`module`、`title` 一行摘要、`fields` 各项（名称、改前、改后）、`input` 确认时交给模块的操作、`checked`、`record_kind` · `record_id` · `record_parent` · `record_day` 写进去的是哪条、`options` · `chosen` 候选和选了哪条、`record_before` 改之前的指纹（记录不见了或变回原样就显示「已撤销」）。Rater 的题：`module` · `record_kind` 是 `rater`，`record_id` 是 `rater_questions` 的行号，`input` 是那道题（新题版本号 0）。往知识库加：`module` · `record_kind` 是 `kb`，`record_id` 是 `kb_sources` 的行号，`input` 是 `{library, folder}` 或 `{library, page: {url, title, text}}`。
 
@@ -353,5 +356,6 @@ JSON，格式版本 47（`transfer.rs` 的 `FORMAT_VERSION`）。旧格式都能
 | 49 | 主对话的整理（2.0 P4）：`talk_segments`、`talk_digests`、`run_recalls`、`runs.recall_note` |
 | 50 | 记忆本（2.0 P5）：`memo_groups`（六组）、`memos`、`memo_history`、`memo_tidies`、`memo_uses` |
 | 51 | 子对话的配置（2.0 P6）：`sessions` 和 `side_templates` 加三个开关、工具组、预设（模板还有图标、库）；`schedules.target`；`kb_libraries.fixed` 建好 Inbox，`kb_sources` 能放文件（`kind` 加 `file`、`name`），以前发过的附件（私密子对话的除外）都放进 Inbox；开着知识库没选库的子对话选上全部库，关着的放掉选的 |
+| 52 | 委派（2.0 P7）：`delegations` |
 
 **search.db**：1 搜索索引；2 知识库 `kb_docs`、`kb_chunks`；3 柚子的记录改记 `youzi`；4 `talk_chunks`。**ocr.db**：1 识别出的页和队列。**janitor.db**：1 扫描结果；2 `backup_seen`。**数据文件**（各版本见 `transfer.rs` 开头）：40 分组和目标带 `icon`；41 `articles`；42 `games`；43 定时任务带 `keepChat`；44 定时任务的模型是预设、不带思考；45 柚子带 `persona`、`sideTemplates`，不再有全局指令、预设、项目（旧文件照 youzi.db 48 换）；46 柚子带 `memoBook`，旧的 `memories` 不读（记忆本不动）；47 子对话的模板带 `icon`、`setup`（库按名字）。

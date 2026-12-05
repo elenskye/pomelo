@@ -45,6 +45,8 @@ pub enum Scene {
     Janitor,
     /// Pub2MD looking terms up (its own loop, search.rs).
     Pub2md,
+    /// Worker (2.0 P7, a 委派): reads what it was given, the web and Pomelo's data; no writes, no one to ask.
+    Worker,
 }
 
 impl Scene {
@@ -55,6 +57,7 @@ impl Scene {
             Scene::Record => "复盘记录",
             Scene::Janitor => "DevJanitor",
             Scene::Pub2md => "Pub2MD",
+            Scene::Worker => "Worker",
         }
     }
 }
@@ -72,15 +75,17 @@ pub enum Group {
     Open,
     /// 开子对话 (2.0 P6).
     Side,
+    /// 委派 (2.0 P7).
+    Delegate,
     Ask,
     Agent,
 }
 
 /// The 手册's order.
-pub const GROUPS: [Group; 12] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Kb, Group::Memory, Group::Schedule, Group::Open, Group::Side, Group::Ask, Group::Agent];
+pub const GROUPS: [Group; 13] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Kb, Group::Memory, Group::Schedule, Group::Open, Group::Side, Group::Delegate, Group::Ask, Group::Agent];
 
 /// What a 子对话 can tick (2.0 P6), in this order. 查知识库 needs no tick (the Inbox and its libraries); the 记忆 tools go
-/// with its 写记忆 switch; 开子对话 and 各助手自己的 are never a 子对话's.
+/// with its 写记忆 switch; 开子对话, 委派 and 各助手自己的 are never a 子对话's.
 pub const SIDE_GROUPS: [Group; 8] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Schedule, Group::Open, Group::Ask];
 
 impl Group {
@@ -96,6 +101,7 @@ impl Group {
             Group::Schedule => "定时任务",
             Group::Open => "打开页面",
             Group::Side => "子对话",
+            Group::Delegate => "委派",
             Group::Ask => "问我",
             Group::Agent => "各助手自己的",
         }
@@ -114,6 +120,7 @@ impl Group {
             Group::Schedule => "schedule",
             Group::Open => "open",
             Group::Side => "side",
+            Group::Delegate => "delegate",
             Group::Ask => "ask",
             Group::Agent => "agent",
         }
@@ -181,6 +188,8 @@ pub enum Handler {
     KbAdd,
     /// 开子对话: into the reply's card (act/side.rs).
     SideOpen,
+    /// 委派 (delegate.rs): a 子代理 starts in the background.
+    Delegate,
     /// 翻旧对话 (recall.rs).
     Recall,
     /// 记忆本 (memory.rs).
@@ -234,13 +243,15 @@ pub struct Spec {
 }
 
 const CHAT: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record];
+/// Reads Worker has too (Pomelo's data, files, the toolboxes' 列出 and 读).
+const READS: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record, Scene::Worker];
 const WRITES: &[Scene] = &[Scene::Chat, Scene::Record];
-const ANYWHERE: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record, Scene::Janitor];
+const ANYWHERE: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record, Scene::Janitor, Scene::Worker];
 const JANITOR: &[Scene] = &[Scene::Janitor];
 /// A conversation only (no 定时任务, no 复盘记录).
 const MAIN: &[Scene] = &[Scene::Chat];
-/// The PDF 工具箱 (all the engine's): not for a 定时任务 (it has no files of its own).
-const PDF_SCENES: &[Scene] = WRITES;
+/// The PDF 工具箱 (all the engine's): not for a 定时任务 (it has no files of its own); Worker's free ones.
+const PDF_SCENES: &[Scene] = &[Scene::Chat, Scene::Record, Scene::Worker];
 
 const fn spec(name: &'static str, label: &'static str, group: Group, effect: Effect, scenes: &'static [Scene], handler: Handler, define: fn(&Offering) -> Option<Value>) -> Spec {
     Spec { name, label, group, effect, cost: Cost::Free, gate: None, scenes, skill: None, handler, fields: &[], define }
@@ -300,6 +311,7 @@ const F_MEMO_MOVE: &[Field] = &[need("id", "哪一条", ""), need("layer", "常�
 const F_MEMO_DELETE: &[Field] = &[need("id", "哪一条", "")];
 const F_MEMO_TIDY: &[Field] = &[];
 const F_SIDE_OPEN: &[Field] = &[need("name", "名字", "问这个子对话叫什么"), may("prompt", "提示词"), may("template", "从哪个模板开")];
+const F_DELEGATE: &[Field] = &[need("agent", "交给谁", ""), need("task", "做什么", ""), may("text", "材料"), may("files", "文件"), may("to", "译成什么语言")];
 const F_KB_ADD: &[Field] = &[need("folder|url", "文件夹或网页", "问要加哪个文件夹或网页"), may("library", "加到哪个库")];
 
 fn module(o: &Offering, key: &str) -> Option<Value> {
@@ -327,23 +339,23 @@ const MATHPIX: Cost = Cost::Asks("Mathpix：一次超过 $0.5 或 24 小时合�
 
 pub const SPECS: &[Spec] = &[
     // the modules' views (data.rs MODULES' order)
-    spec("pomelo_todo", "一步一步", Group::Data, Effect::Read, CHAT, Handler::Data, |o| module(o, "todo")).gate("一步一步"),
-    spec("pomelo_books", "摸鱼读读", Group::Data, Effect::Read, CHAT, Handler::Data, |o| module(o, "books")).gate("摸鱼读读"),
-    spec("pomelo_films", "好奇看看", Group::Data, Effect::Read, CHAT, Handler::Data, |o| module(o, "films")).gate("好奇看看"),
-    spec("pomelo_games", "玩物有志", Group::Data, Effect::Read, CHAT, Handler::Data, |o| module(o, "games")).gate("玩物有志"),
-    spec("pomelo_drawing", "随意画画", Group::Data, Effect::Read, CHAT, Handler::Data, |o| module(o, "drawing")).gate("随意画画"),
-    spec("pomelo_packing", "出门走走", Group::Data, Effect::Read, CHAT, Handler::Data, |o| module(o, "packing")).gate("出门走走"),
-    spec("pomelo_finance", "钱来钱往", Group::Data, Effect::Read, CHAT, Handler::Data, |o| module(o, "finance")).gate("钱来钱往"),
-    spec("pomelo_jobs", "投石问路", Group::Data, Effect::Read, CHAT, Handler::Data, |o| module(o, "jobs")).gate("投石问路"),
-    spec("pomelo_notes", "念念不忘", Group::Data, Effect::Read, CHAT, Handler::Data, |o| module(o, "notes")).gate("念念不忘"),
-    spec("pomelo_articles", "见字如面", Group::Data, Effect::Read, CHAT, Handler::Data, |o| module(o, "articles")).gate("见字如面"),
-    spec("pomelo_days", "来日方长", Group::Data, Effect::Read, CHAT, Handler::Data, |o| module(o, "days")).gate("来日方长"),
-    spec("pomelo_bookmarks", "一网打尽", Group::Data, Effect::Read, CHAT, Handler::Data, |o| module(o, "bookmarks")).gate("一网打尽"),
-    spec(data::LISTS_TOOL, "五花八门", Group::Data, Effect::Read, CHAT, Handler::Data, |o| made(o, Template::List)).gate("五花八门"),
-    spec(data::PROGRESS_TOOL, "循序渐进", Group::Data, Effect::Read, CHAT, Handler::Data, |o| made(o, Template::Progress)).gate("循序渐进"),
-    spec(cite::SEARCH, "搜索", Group::Search, Effect::Read, CHAT, Handler::Search, |o| o.any.then(|| cite::search_tool(o.access))).gate("各模块"),
+    spec("pomelo_todo", "一步一步", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "todo")).gate("一步一步"),
+    spec("pomelo_books", "摸鱼读读", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "books")).gate("摸鱼读读"),
+    spec("pomelo_films", "好奇看看", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "films")).gate("好奇看看"),
+    spec("pomelo_games", "玩物有志", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "games")).gate("玩物有志"),
+    spec("pomelo_drawing", "随意画画", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "drawing")).gate("随意画画"),
+    spec("pomelo_packing", "出门走走", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "packing")).gate("出门走走"),
+    spec("pomelo_finance", "钱来钱往", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "finance")).gate("钱来钱往"),
+    spec("pomelo_jobs", "投石问路", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "jobs")).gate("投石问路"),
+    spec("pomelo_notes", "念念不忘", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "notes")).gate("念念不忘"),
+    spec("pomelo_articles", "见字如面", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "articles")).gate("见字如面"),
+    spec("pomelo_days", "来日方长", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "days")).gate("来日方长"),
+    spec("pomelo_bookmarks", "一网打尽", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "bookmarks")).gate("一网打尽"),
+    spec(data::LISTS_TOOL, "五花八门", Group::Data, Effect::Read, READS, Handler::Data, |o| made(o, Template::List)).gate("五花八门"),
+    spec(data::PROGRESS_TOOL, "循序渐进", Group::Data, Effect::Read, READS, Handler::Data, |o| made(o, Template::Progress)).gate("循序渐进"),
+    spec(cite::SEARCH, "搜索", Group::Search, Effect::Read, READS, Handler::Search, |o| o.any.then(|| cite::search_tool(o.access))).gate("各模块"),
     spec(super::recall::TOOL, "翻旧对话", Group::Search, Effect::Read, MAIN, Handler::Recall, |_| Some(super::recall::tool())),
-    spec(cite::READ, "读整条", Group::Search, Effect::Read, CHAT, Handler::Read, |o| o.any.then(cite::read_tool)).gate("各模块"),
+    spec(cite::READ, "读整条", Group::Search, Effect::Read, READS, Handler::Read, |o| o.any.then(cite::read_tool)).gate("各模块"),
     // act/ (ACTS' order)
     spec(act::ADD_ENTRY, "记一笔收支", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_ENTRY)).gate("钱来钱往 · 收支").fields(F_ADD_ENTRY),
     spec(act::EDIT_ENTRY, "改一笔收支", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_ENTRY)).gate("钱来钱往 · 收支").fields(F_EDIT_ENTRY),
@@ -362,12 +374,12 @@ pub const SPECS: &[Spec] = &[
     spec(act::ADD_ARTICLE, "写一篇文章", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_ARTICLE)).gate("见字如面").fields(F_ADD_ARTICLE),
     spec(act::EDIT_ARTICLE, "改文章", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_ARTICLE)).gate("见字如面").fields(F_EDIT_ARTICLE),
     // DevJanitor's results: not when hidden, to the cloud only when allowed
-    spec(janitor::INFO, "DevJanitor 的扫描结果", Group::Data, Effect::Read, CHAT, Handler::JanitorInfo, |o| {
+    spec(janitor::INFO, "DevJanitor 的扫描结果", Group::Data, Effect::Read, READS, Handler::JanitorInfo, |o| {
         let a = o.access;
         (!a.hidden.iter().any(|h| h == janitor::MODULE) && (!a.cloud || a.cloud_allowed.iter().any(|x| x == janitor::MODULE))).then(janitor::info_tool)
     })
     .gate("DevJanitor"),
-    spec(super::office::TABLE_TOOL, "查表", Group::Files, Effect::Read, CHAT, Handler::Table, |o| o.situation.tables.then(super::office::table_tool)),
+    spec(super::office::TABLE_TOOL, "查表", Group::Files, Effect::Read, READS, Handler::Table, |o| o.situation.tables.then(super::office::table_tool)),
     spec(record::TOOL, "填复盘表", Group::Agent, Effect::Own, &[Scene::Record], Handler::Record, |_| Some(record::tool())).fields(F_REVIEW),
     // a cloud model, someone there to answer
     spec(ask::TOOL, "问我", Group::Ask, Effect::Read, &[Scene::Chat, Scene::Janitor], Handler::Ask, |o| (o.access.cloud && !o.situation.unattended).then(ask::tool)),
@@ -382,10 +394,11 @@ pub const SPECS: &[Spec] = &[
     spec("pomelo_find_book", "书单检索", Group::Web, Effect::Read, CHAT, Handler::Lookup, |o| skill_of(o, skills::BOOKS)).skill(skills::BOOKS),
     spec("pomelo_find_film", "影单检索", Group::Web, Effect::Read, CHAT, Handler::Lookup, |o| skill_of(o, skills::FILMS)).skill(skills::FILMS),
     spec(skills::WEB_TOOL, "联网搜索", Group::Web, Effect::Read, ANYWHERE, Handler::Lookup, |o| skill_of(o, skills::WEB)).skill(skills::WEB).cost(TAVILY),
-    spec(skills::files::TOOL, "读文件", Group::Files, Effect::Read, CHAT, Handler::File, |o| skill_of(o, skills::FILES)).skill(skills::FILES),
+    spec(skills::files::TOOL, "读文件", Group::Files, Effect::Read, READS, Handler::File, |o| skill_of(o, skills::FILES)).skill(skills::FILES),
     spec(skills::KB_TOOL, "查知识库", Group::Kb, Effect::Read, CHAT, Handler::Kb, |o| skill_of(o, skills::KB)).skill(skills::KB).gate("知识库的文件夹"),
     spec(act::kb::TOOL, "往知识库加", Group::Kb, Effect::Propose, MAIN, Handler::KbAdd, |_| Some(act::kb::definition())).fields(F_KB_ADD),
     spec(act::side::TOOL, "开子对话", Group::Side, Effect::Propose, MAIN, Handler::SideOpen, |_| Some(act::side::definition())).fields(F_SIDE_OPEN),
+    spec(super::delegate::TOOL, "委派", Group::Delegate, Effect::Own, MAIN, Handler::Delegate, |_| Some(super::delegate::definition())).fields(F_DELEGATE),
     // 记忆本 (memory.rs): where the 记忆本 is written (the main conversation)
     spec(super::memory::ADD, "记一条", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::ADD)).fields(F_MEMO_ADD),
     spec(super::memory::EDIT, "改写", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::EDIT)).fields(F_MEMO_EDIT),
@@ -400,10 +413,10 @@ pub const SPECS: &[Spec] = &[
     spec(own::SCHEDULE_EDIT, "改定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULE_EDIT)).fields(F_SCHEDULE_EDIT),
     spec(own::SCHEDULE_DELETE, "删定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULE_DELETE)).fields(F_SCHEDULE_DELETE),
     spec(own::OPEN, "打开页面", Group::Open, Effect::Own, MAIN, Handler::Open, |o| Some(own::open_definition(o.access))).fields(F_OPEN).gate("隐藏的模块；芝麻开门不开"),
-    spec(toolbox::WORD_TOOL, "Word 工具箱", Group::Files, Effect::Propose, CHAT, Handler::Word, |o| skill_of(o, skills::WORD)).skill(skills::WORD).fields(F_TOOLBOX),
-    spec(toolbox::TEXT_TOOL, "文本工具箱", Group::Files, Effect::Propose, CHAT, Handler::Text, |o| skill_of(o, skills::TEXT)).skill(skills::TEXT).fields(F_TOOLBOX),
-    spec(toolbox::EXCEL_TOOL, "Excel 工具箱", Group::Files, Effect::Propose, CHAT, Handler::Excel, |o| skill_of(o, skills::EXCEL)).skill(skills::EXCEL).fields(F_TOOLBOX),
-    spec(skills::SEEKER_TOOL, "Seeker 资料", Group::Data, Effect::Read, CHAT, Handler::Seeker, |o| skill_of(o, skills::SEEKER)).skill(skills::SEEKER).gate("Seeker"),
+    spec(toolbox::WORD_TOOL, "Word 工具箱", Group::Files, Effect::Propose, READS, Handler::Word, |o| skill_of(o, skills::WORD)).skill(skills::WORD).fields(F_TOOLBOX),
+    spec(toolbox::TEXT_TOOL, "文本工具箱", Group::Files, Effect::Propose, READS, Handler::Text, |o| skill_of(o, skills::TEXT)).skill(skills::TEXT).fields(F_TOOLBOX),
+    spec(toolbox::EXCEL_TOOL, "Excel 工具箱", Group::Files, Effect::Propose, READS, Handler::Excel, |o| skill_of(o, skills::EXCEL)).skill(skills::EXCEL).fields(F_TOOLBOX),
+    spec(skills::SEEKER_TOOL, "Seeker 资料", Group::Data, Effect::Read, READS, Handler::Seeker, |o| skill_of(o, skills::SEEKER)).skill(skills::SEEKER).gate("Seeker"),
     spec(qbank::RESUME_TOOL, "出简历题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_RESUME)).skill(skills::QBANK_RESUME).gate("Seeker · Rater").fields(F_QBANK),
     spec(qbank::GENERAL_TOOL, "出通用题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_GENERAL)).skill(skills::QBANK_GENERAL).gate("Seeker · Rater").fields(F_QBANK),
     spec(qbank::JOB_TOOL, "出突击题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_JOB)).skill(skills::QBANK_JOB).gate("Seeker · Rater").fields(F_QBANK),
@@ -544,6 +557,15 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let keys: Vec<&str> = skills_now.iter().map(|sk| sk.key).collect();
     tools.extend(enginekit::definitions(&keys));
     keep_payable(env, &mut tools);
+    if scene == Scene::Worker {
+        // Worker: the toolboxes list and read only; nothing that costs money by the call (nobody to ask)
+        tools.retain(|t| t["function"]["name"].as_str().is_none_or(|n| !enginekit::metered(n)));
+        for t in tools.iter_mut().filter(|t| matches!(t["function"]["name"].as_str(), Some(toolbox::WORD_TOOL | toolbox::TEXT_TOOL | toolbox::EXCEL_TOOL))) {
+            if let Some(view) = t["function"]["parameters"]["properties"].get_mut("view") {
+                view["enum"] = serde_json::json!(["files", "read"]);
+            }
+        }
+    }
     if scene == Scene::Janitor {
         // 1.3's order: DevJanitor's 问我 after its 联网搜索
         if let Some(i) = tools.iter().position(|t| t["function"]["name"] == ask::TOOL) {

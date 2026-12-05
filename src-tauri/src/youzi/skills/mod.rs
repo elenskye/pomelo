@@ -874,11 +874,11 @@ mod tests {
     use super::*;
     use crate::youzi::store::tests::memory_db;
 
-    /// Each flow (the skills', 年度总结's) starts and ends with a step, and a branch goes on at / a loop
+    /// Each flow (the skills', 年度总结's, the 子代理's in 柚子手册) starts and ends with a step, and a branch goes on at / a loop
     /// goes back to one of its own steps.
     #[test]
     fn every_flow_joins_its_own_steps() {
-        for (name, flow) in SKILLS.iter().map(|s| (s.name, s.flow)).chain([("年度总结", crate::youzi::yearly::FLOW)]) {
+        for (name, flow) in SKILLS.iter().map(|s| (s.name, s.flow)).chain([("年度总结", crate::youzi::yearly::FLOW)]).chain(crate::youzi::handbook::FLOWS) {
             let steps: Vec<&str> = flow.iter().filter_map(|f| if let Flow::Step { text } = f { Some(*text) } else { None }).collect();
             assert!(matches!(flow.first(), Some(Flow::Step { .. })) && matches!(flow.last(), Some(Flow::Step { .. })), "{name}");
             for f in flow {

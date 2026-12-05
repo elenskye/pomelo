@@ -142,6 +142,8 @@ pub struct Message {
     pub asks: Vec<ask::Ask>,
     /// Replies in DevJanitor's conversation: its cards (移到废纸篓、跑命令、加进一键清理).
     pub janitor: Vec<janitor::Card>,
+    /// Replies: what they delegated (their 委派卡, 2.0 P7).
+    pub delegations: Vec<super::delegate::Delegation>,
     /// Joined from elsewhere: 「定时 · 名称」 (talk.rs), unseen until the main conversation is looked at.
     pub tag: Option<String>,
     pub unseen: bool,
@@ -199,6 +201,7 @@ fn message_row(r: &rusqlite::Row) -> rusqlite::Result<Message> {
         edit_file: None,
         asks: vec![],
         janitor: vec![],
+        delegations: vec![],
         edit: None,
         recalls: vec![],
         recall_note: None,
@@ -287,6 +290,7 @@ fn fill(conn: &Connection, session_id: i64, out: &mut [Message]) -> Result<(), S
             m.edit = work::edit_of(conn, run)?;
             m.asks = ask::of_run(conn, run)?;
             m.janitor = janitor::cards_of(conn, run)?;
+            m.delegations = super::delegate::of_run(conn, run)?;
             (m.recalls, m.recall_note) = super::recall::of_run(conn, run)?;
         }
     }
@@ -318,6 +322,8 @@ pub struct Extras {
     pub skills: Vec<String>,
     /// 第一次见面 (2.0 P5): the prompt is no message of mine; the reply opens the conversation.
     pub greeting: bool,
+    /// Joined from elsewhere (2.0 P7, a 委派's conclusion): the question is tagged so, unseen until looked at.
+    pub tag: Option<String>,
 }
 
 /// The skills a run's question asked for.
@@ -372,7 +378,7 @@ pub fn begin_run_in(conn: &Connection, session_id: i64, prompts: &[String], mode
     let mut leaf = shown.last().map(|m| m.id);
     let mut user_id = 0;
     for p in prompts.iter().filter(|_| !extras.greeting) {
-        tx.execute("INSERT INTO messages (session_id, run_id, parent_id, role, content, state) VALUES (?1, ?2, ?3, 'user', ?4, 'complete')", params![session_id, run_id, leaf, p]).map_err(err)?;
+        tx.execute("INSERT INTO messages (session_id, run_id, parent_id, role, content, state, tag, unseen) VALUES (?1, ?2, ?3, 'user', ?4, 'complete', ?5, ?6)", params![session_id, run_id, leaf, p, extras.tag, extras.tag.is_some()]).map_err(err)?;
         user_id = tx.last_insert_rowid();
         match leaf {
             Some(l) => tx.execute("UPDATE messages SET active_child_id = ?1 WHERE id = ?2", [user_id, l]),
@@ -644,6 +650,8 @@ pub enum StreamEvent {
     Ask { ask: ask::Ask },
     /// DevJanitor: the reply's cards so far, after each proposal.
     Janitor { cards: Vec<janitor::Card> },
+    /// 委派 (2.0 P7): the reply's 委派卡 so far, after each one.
+    Delegations { list: Vec<super::delegate::Delegation> },
     /// Waiting for the local model (it is answering something else) / its turn now.
     Queued { on: bool },
     /// The main conversation: what the question recalled from long ago (recall.rs), or why nothing was.
@@ -1271,6 +1279,8 @@ struct AppHost<'a> {
     cards: Vec<i64>,
     /// Rater 复盘 · 记录: the session whose table `record::TOOL` fills.
     record: Option<i64>,
+    /// Worker (2.0 P7): the toolboxes only list and read.
+    reads_only: bool,
 }
 
 /// The runs of the earlier replies on the conversation's shown path (the main conversation: its last page only).
@@ -1635,6 +1645,9 @@ impl Host for AppHost<'_> {
                 publish(self.app, self.shared, &self.sources, before);
                 a
             }
+            Some(H::Word | H::Text | H::Excel) if self.reads_only && !matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("files" | "read")) => {
+                data::Answer { module: None, label: "工具箱 · 只能读".into(), state: "failed", text: "你只能列出和读文件（view 用 files 或 read），不能改或新建。".into(), records: vec![] }
+            }
             Some(h @ (H::Word | H::Text)) => {
                 let word = h == H::Word;
                 let files = if word { &self.word_files } else { &self.text_files };
@@ -1694,6 +1707,15 @@ impl Host for AppHost<'_> {
             Some(H::Act) => self.propose(call).await,
             Some(H::KbAdd) => self.kb_add(call).await,
             Some(H::SideOpen) => self.side_open(call),
+            Some(H::Delegate) => {
+                let a = super::delegate::start(self.app, self.shared.run_id, &call.arguments, &self.materials);
+                if a.state == "ok" {
+                    if let Ok(list) = self.app.state::<AppState>().youzi.with_db(|c| super::delegate::of_run(c, self.shared.run_id)) {
+                        let _ = self.shared.channel.send(StreamEvent::Delegations { list });
+                    }
+                }
+                a
+            }
             Some(H::Schedule) => {
                 let a = super::own::run_schedule(&self.app.state::<AppState>(), &call.name, &call.arguments);
                 if a.state == super::own::DONE {
@@ -1739,7 +1761,7 @@ impl Host for AppHost<'_> {
     fn record(&self, position: usize, round: usize, call: &ToolCall, q: Query) {
         use tools::Handler as H;
         let h = tools::handler(&call.name);
-        if matches!(h, Some(H::Act | H::Ask)) || (matches!(h, Some(H::JanitorPropose | H::KbAdd | H::SideOpen)) && q.state == "ok") || q.state == MISSING {
+        if matches!(h, Some(H::Act | H::Ask)) || (matches!(h, Some(H::JanitorPropose | H::KbAdd | H::SideOpen | H::Delegate)) && q.state == "ok") || q.state == MISSING {
             return; // proposals and questions show as their cards, not as 「查了」 (a proposal that didn't make it does); 「缺」 not at all
         }
         let _ = self.app.state::<AppState>().youzi.with_db(|c| data::save_query(c, self.shared.run_id, position, round, call, &q));
@@ -1924,10 +1946,14 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
         request.system = [request.system.as_str(), task.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n");
     }
     // DevJanitor's conversation: its SKILL and the scan's situation, more rounds to look a folder at a time
-    let jan = app.state::<AppState>().youzi.with_db(|c| {
-        let session: i64 = c.query_row("SELECT session_id FROM runs WHERE id = ?1", [shared.run_id], |r| r.get(0)).map_err(err)?;
-        janitor::is_chat(c, session)
-    }).unwrap_or(false);
+    // a 委派's own conversation (2.0 P7): DevJanitor's as its page's, Worker's with its own tools
+    let delegated = app.state::<AppState>().youzi.with_db(|c| Ok(super::delegate::agent_of(c, shared.session_id))).ok().flatten();
+    let worker = delegated.as_deref() == Some("worker");
+    let jan = delegated.as_deref() == Some("janitor")
+        || app.state::<AppState>().youzi.with_db(|c| {
+            let session: i64 = c.query_row("SELECT session_id FROM runs WHERE id = ?1", [shared.run_id], |r| r.get(0)).map_err(err)?;
+            janitor::is_chat(c, session)
+        }).unwrap_or(false);
     if jan {
         let task = janitor::system(&app.state::<AppState>(), &app.state::<super::assistants::janitor::Janitor>());
         request.system = [request.system.as_str(), task.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n");
@@ -1936,7 +1962,7 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     let tables = app.state::<AppState>().youzi.with_db(|c| Ok(big_tables(c, &request.sources))).unwrap_or_default();
     // 读文件: the question's files; 查知识库: the conversation's libraries under this model's rules
     let materials = skills::files::materials(&request.sources);
-    let kb = app
+    let kb = if worker { None } else { app
         .state::<AppState>()
         .youzi
         .with_db(|c| {
@@ -1944,7 +1970,7 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
             knowledge::tool_scope(c, session, route.model.starts_with("cloud:"))
         })
         .ok()
-        .flatten();
+        .flatten() };
     // Word 工具箱 / 文本工具箱: the files with an original (attachments from disk, an older question's
     // file) and the 知识库's
     let (word_files, text_files) = {
@@ -1960,7 +1986,7 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     };
     let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: !text_files.is_empty(), scheduled: request.read_only, pdf: !request.read_only && (kb.is_some() || materials.iter().any(|m| skills::files::ext_of(&m.name) == "pdf")) };
     // earlier lookups go with their questions only where this model may still see them
-    let scene = if jan { tools::Scene::Janitor } else if rec.is_some() { tools::Scene::Record } else if request.read_only { tools::Scene::Scheduled } else { tools::Scene::Chat };
+    let scene = if jan { tools::Scene::Janitor } else if worker { tools::Scene::Worker } else if rec.is_some() { tools::Scene::Record } else if request.read_only { tools::Scene::Scheduled } else { tools::Scene::Chat };
     // 问我 not in 备份's automatic look (nobody may be there to answer)
     // the 记忆本 is written in the main conversation and a 子对话 with 写记忆 (2.0 P5, P6); a 子对话 has the groups it ticked
     let (groups, memo_groups) = app.state::<AppState>().youzi.with_db(|c| session_tools(c, shared.session_id)).unwrap_or((None, None));
@@ -2023,7 +2049,7 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     publish(&app, &shared, &sources, 0);
     let result = match lookup {
         Some(l) if !read => {
-            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), tables, materials, kb, word_files, text_files, excel_files, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s) };
+            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), tables, materials, kb, word_files, text_files, excel_files, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
             answer_with_lookups(&mut host, &l.tools, &l.forced, &question, l.cost, &counter, &request, messages, window, window - kept - max_tokens).await
         }
         _ => {
@@ -2208,7 +2234,7 @@ pub async fn youzi_send(
     let side = st.youzi.with_db(|c| Ok(super::talk::kind(c, session_id)? == super::talk::SIDE && !super::library::setup(c, session_id)?.memo_read))?;
     let memories = if side { vec![] } else { memories };
     let sent_files = attachments.clone();
-    let extras = Extras { attachments, passages, memories, page, skills, greeting: false };
+    let extras = Extras { attachments, passages, memories, page, skills, greeting: false, tag: None };
     let b = st.youzi.with_db(|c| begin_run_in(c, session_id, &[prompt.to_string()], &route.model, &route.name, &extras))?;
     let sent = start(&app, b, route, on_event);
     // the attachments go into the Inbox too (2.0 P6)

@@ -2,7 +2,7 @@
 //! - Kinds (`sessions.kind`): main (one; migration 48 makes it, `main_id` again if it's missing; no title, never deleted,
 //!   no versions: chat.rs `begin_version`) · side (子对话, library.rs) · temp (the 小窗's and 速记's 问柚子: one each, in
 //!   no list, preference `temp.<slot>`; 新对话 drops it, 存成子对话 makes it a side one) · agent (Rater 复盘记录,
-//!   DevJanitor's Agent) · work (a schedule's run, schedule.rs).
+//!   DevJanitor's Agent) · work (a schedule's run, schedule.rs; or a 委派 to Worker / DevJanitor, delegate.rs).
 //! - The queue (`chat_queue`): what I send while the main conversation's reply is being written waits there (kept across
 //!   a restart) and goes as one batch once it is done (chat.rs `begin_run_in`): the page sends it at once (`youzi_send_queued`);
 //!   with no page to do it Rust does a moment later. 插话 (`youzi_interrupt`) stops the reply (what it wrote stays, marked
@@ -207,7 +207,13 @@ pub fn system(conn: &Connection, session: i64) -> Result<String, String> {
             let first = if super::memory::list(conn)?.is_empty() { format!("\n\n{}", super::memory::FIRST_MEETING) } else { String::new() };
             format!("{}\n\n{}\n\n{}{first}\n\n{MOOD_RULE}", super::prompts::FLOOR, persona()?, super::memory::RULES)
         }
-        TEMP | WORK => format!("{}\n\n{}", super::prompts::FLOOR, persona()?),
+        // a 委派's own conversation (2.0 P7): Worker the floor and its own prompt, DevJanitor nothing (its own is added)
+        WORK => match super::delegate::agent_of(conn, session).as_deref() {
+            Some("worker") => format!("{}\n\n{}", super::prompts::FLOOR, super::delegate::WORKER_PROMPT),
+            Some(_) => String::new(),
+            None => format!("{}\n\n{}", super::prompts::FLOOR, persona()?),
+        },
+        TEMP => format!("{}\n\n{}", super::prompts::FLOOR, persona()?),
         SIDE => {
             let setup = super::library::setup(conn, session)?;
             let floor = (!setup.tools.is_empty()).then_some(super::prompts::FLOOR.to_string());
@@ -257,12 +263,15 @@ pub fn set_mood(conn: &Connection, reply: i64, mood: Option<&str>) -> Result<(),
 
 // ---------- after a reply ----------
 
-/// The main conversation's reply ended: with no page sending the queue, Rust does a moment later.
+/// The main conversation's reply ended: with no page sending the queue, Rust does a moment later; then a 委派's conclusion
+/// waiting may join (delegate.rs).
 pub fn after_reply(app: &AppHandle, session: i64) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(1500)).await;
-        let _ = send_queued(&app, session, Channel::new(|_| Ok(()))).await;
+        if let Ok(None) = send_queued(&app, session, Channel::new(|_| Ok(()))).await {
+            super::delegate::deliver(&app);
+        }
     });
 }
 

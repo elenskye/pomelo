@@ -4,7 +4,10 @@
 
 ## 现在（2026-12-05）
 
-- **2.0.0 做到 P6；正式版装的是 P5**（12-04；版本号三处是 2.0.0，P9 做完再装一次）。做了什么、验收结果见 `docs/roadmap.md`「2.0.0」，做法见 `architecture.md`「主对话和几种会话」「工具清单」「提示词清单」「柚子手册」。
+- **2.0.0 做到 P7；正式版装的是 P5**（12-04；版本号三处是 2.0.0，P9 做完再装一次）。做了什么、验收结果见 `docs/roadmap.md`「2.0.0」，做法见 `architecture.md`「主对话和几种会话」「委派」「工具清单」「提示词清单」「柚子手册」。
+  - **P7 委派、Worker**：`youzi/delegate.rs`（工具 `pomelo_delegate`、最多 3 个同时做、`deliver` 接回主对话）、`youzi.db` 52（`delegations`）、委派卡 `Delegations.tsx`（挂在回复下面，DevJanitor 的卡片接在它下面）。Worker、DevJanitor 跑在 work 会话里；Worker 是 `tools/` 的 `Scene::Worker`（快照 `worker.txt`），预设在偏好 `assistant.worker`（手册「子代理」里选）。Pub2MD 多了 `enqueue`、`watch`、`stop_doc` 给委派用。手册「子代理」每项多了流程图（`handbook.rs`），大柚子委派后摆 `send`。
+  - 我定的：委派是「自己做」那类工具，只给主对话，材料只能是写出来的文字和这一问带的附件；Worker 不给花钱的引擎工具、工具箱只给列文件和读；接回主对话一次一件，主对话在写或有排着的话就等写完；结论超过 3000 字截断（全文在卡上）；退出 App 时没做完的标停了、不再接回来；交给 Pub2MD 的附件先复制到临时文件夹（没做完的留着，它页面上「继续」要读），输出照它设置的文件夹；Worker 的图标是足迹、用主色。你定的（ASK）：存 `youzi.db` 新表；委派卡挂在委派的那条回复下面；Worker 的预设在手册「子代理」里选；Pub2MD 只靠它自己的花钱规矩，不先出问我。
+  - ui-lint 全量跑时钱来钱往、Seeker 那 5 个状态没走到，是脚本旧了（a00a101 修好）：直接开 `/finance` 停在模块上次的页、上一个状态开着的面板挡住下一个按钮、收支表藏在导入页下面、Seeker 抽屉按钮改名「助手」且只在窄窗口有。
   - **P6 子对话的配置、模板、Inbox**：子对话的配置在 `library.rs` 的 `Setup`（三个开关、工具组、库、预设），界面共用 `SideSetup.tsx`；主对话的「开子对话」卡片在 `act/side.rs`（工具 `talk_side_open`，卡片那条带 `side`，确认前能 `youzi_card_side_edit`）；定时任务「写到」一个子对话（`schedules.target`，删了回主对话）；Inbox 是 `kb_libraries.fixed = 'inbox'`，附件副本是 `kb_sources.kind = 'file'`，发消息时 `knowledge::attach_to_inbox` 放进去。手册多了「子对话模板」（`handbook/SideTemplates.tsx`）、「提示词模板」（原来的管理弹窗，`handbook/PromptTemplates.tsx`），「管理」和附件库（`youzi_attachment_library`、`files::library`）删了。`youzi.db` 51、数据文件格式 47。
   - 我定的：Inbox 永远第一、不能拖，不放文件夹，「往知识库加」不往它里加；升级时开着知识库没选库的子对话选上全部库，关着的放掉选的；没整理过的子对话还用以前「压缩」的摘要；没勾查数据的子对话不带查数据的规矩；柚子开子对话没给提示词、名字又和某个模板一样就照模板；导入定时任务时原来写到的子对话照旧；子对话里的知识库在配置里选，输入框不再有知识库按钮；知识库只剩 Inbox 时去掉了那个大的「新建库」按钮（左上的「+」还在）；顶栏柚子的没看过的数也算子对话里的。你定的（ASK）：子对话顶上的预设菜单改它自己的；升级时以前的附件放进 Inbox，从 Inbox 删只是拿掉；临时对话的附件进 Inbox、也能查它；写到的子对话删了回主对话。
   - 顺手修了 P5 的一处：`memory::tidy_needed` 拿 UTC 日期比本地日期，早上 8 点前会以为今天整理过了。
@@ -25,14 +28,14 @@
   - **钉 agent-engine 的 tag `v1.0.1`**（`git = "https://github.com/elenskye/agent-engine"`）。装之前的升级测试：装着的 1.2.6 里带的 migration 和这版一样（`pomelo.db` 43、`youzi.db` 47），新版用临时数据目录开起来库都到最新；这版没改库。
   - **验证**：`pnpm check` 全过（12-03：样式、类型、双指滑动、写字的框；Rust 725 个过、62 个默认忽略）。引擎的测试真经装好的 `engine` 1.0.1 调（读页、找字、只能读这次的文件、报价后问过再调、停止），没装或太旧就不过。只开一个：开发版用临时数据目录连开两次，第二个 0.02 秒退出，第一个退出后能再开。插件库里「没装 engine」那一句在 `?mock&engine=missing` 里看过。没用真模型跑一遍对话。
 - **PDFium**（1.2.2 起）：`scripts/pdfium.sh` 从 agent-engine 的 `local/pdf/pdfium/` 用 `cp -c` 克隆到 `src-tauri/vendor/pdfium/`（不进 Git），`pnpm check` / `app:dev` / `app:build` / `app:install` 先跑它；许可证随 App 在 `Resources/THIRD_PARTY.txt`。1.2 的对照程序是 `youzi/pdf.rs` 末尾的 `compare`（`#[ignore]`）。
-- **库和格式的版本**：`pomelo.db` 43、`youzi.db` 51、`search.db` 4、`ocr.db` 1、`janitor.db` 2、数据文件格式 47。
+- **库和格式的版本**：`pomelo.db` 43、`youzi.db` 52、`search.db` 4、`ocr.db` 1、`janitor.db` 2、数据文件格式 47。
 - rclone 1.76 用 Homebrew 装在这台 Mac 上（PikPak 要它；没装时「备份」页会说）。
 - **视觉方案** Pomelo `1.0.3`（Atlas 的设计 Tabloid 1.1.1，1.0.x 做的照 1.0.3 画）。Design System「Pomelo 柚儿园」云端那份还是 1.0.1（1.0.2、1.0.3 多的只在本地，你说要再发）。
 - **visual-atelier**：那边还有它自己的会话（照它的 `ROADMAP.md` 做）。这边对 Atelier 有全部权限：Pomelo 那一块和 Atelier 本体都能直接改、发版、提交，只有改别的项目的方案、给 Atelier 加新功能先问；用到前先读它的 `CLAUDE.md`（见 `CLAUDE.md`「visual-atelier」）。visual-atelier 要 Pomelo 接的改动，那边写进 `docs/atelier-sync.md`（用时再建，做完删）。
 
 ## 没做完的
 
-0. **2.0.0 做完 P6，下一个是 P7**（`docs/v2-plan.md`；照它开头的用法，一个会话一个 Phase）。P6 只在 `?mock` 和 Rust 测试里验过，没装正式版、没用真模型跑「开个雅思口语考官」。
+0. **2.0.0 做完 P7，下一个是 P8**（`docs/v2-plan.md`；照它开头的用法，一个会话一个 Phase）。P6、P7 只在 `?mock` 和 Rust 测试里验过，没装正式版、没用真模型跑「开个雅思口语考官」和委派（真模型会不会自己想到委派、Worker 的结论写得怎样都没看过）。
 1. **备份的真实情况**（11-27 20:50 在正式版里重新对比过）：本地和云端都完整。Downloads 里勾了的 5 个都和硬盘上一样（只在硬盘上的是归档，留着）；清单勾了的 6 个在 PikPak 上都和硬盘上一样。硬盘 2 TB 还剩 1.2 TB；PikPak 用了 1.7 TB / 11 TB。真名只在对话里。
 
 ## 等你做的
@@ -53,7 +56,6 @@
 ## 要留意
 
 - **Inbox 的图标**借了收纳盒 `Archive`（图标库里没有 Inbox 的）；要专门的就回 visual-atelier 画一个。
-- `node scripts/ui-lint.mjs` 全量跑时，钱来钱往的「entry panel」「new entry」「imported row」和 Seeker 简历的两个抽屉没走到（not reached）；P6 没碰这几页，没查原因。柚子那几页清零。
 - **记忆本的真模型表现**（P5 报告）：一条常带两三处相关的细节（猫和猫粮、雅思目标和考试日期），没拆；改口时偶尔还在括号里写原来的（「原定 11-20，已推迟」），整理会清掉；「在读的书」这类它当聊天、没记。「新记的和某条很像」那道检查用向量，测试里没起向量服务，没在真向量上测过。
 - **整理用 Haiku max 不划算**：真模型测过，max 一段要想三四分钟（几万 token 的思考），前 3 天 1762 秒、8 次里 2 次没写出摘要；xhigh 一段二十秒、全写出，花费是 max 的 1/16。整理的预设别选 max。
 - **周摘要会丢一次性的小事**：P4 报告里答错的 4 题，每段的摘要里都有，合成周摘要后没了，靠回想找原文；测试里回想用的是模拟向量（没起本机向量服务），真向量找不找得回没测。更早的摘要才用了 1.4K（上限 6K），P5 或以后可以考虑近几周留段摘要不合。Sonnet 5.5 不能关思考（关了会 400，`provider.rs` 去掉再发一次，能用）。

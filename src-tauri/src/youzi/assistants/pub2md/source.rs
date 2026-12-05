@@ -27,6 +27,12 @@ fn file_name(p: &Path) -> String {
     p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string()
 }
 
+/// A file Pub2MD takes, by its name (委派).
+pub fn takes(name: &str) -> bool {
+    let e = ext(Path::new(name));
+    e == "pdf" || WORD.contains(&e.as_str()) || TEXT.contains(&e.as_str()) || IMAGES.contains(&e.as_str())
+}
+
 /// Dropped or picked files as documents: the images together, every other file on its own.
 pub fn group(paths: &[PathBuf]) -> Result<Vec<Vec<PathBuf>>, String> {
     let (mut docs, mut images, mut other) = (vec![], vec![], vec![]);

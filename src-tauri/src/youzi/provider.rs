@@ -1269,7 +1269,11 @@ async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options, on: &mut 
             return Ok(());
         }
     }
-    let reply: String = if system.starts_with(super::assist::MARK) {
+    let reply: String = if last.ends_with(super::delegate::BACK_RULE) {
+        super::delegate::mock_back(last)
+    } else if system.contains(super::delegate::WORKER_MARK) && last_msg.is_some_and(|m| m.role == "user") {
+        super::delegate::mock_worker(last)
+    } else if system.starts_with(super::assist::MARK) {
         super::assist::mock_reply(system, last)
     } else if system.starts_with(super::assistants::translate::MARK) {
         super::assistants::translate::mock_reply(system, last)

@@ -54,12 +54,17 @@ const FACES: Face[] = ["success", "wink", "surprised", "worried", "sleepy", "idl
 const MOOD_MS = 10 * 60_000;
 /** After a reply that wrote the 记忆本 (2.0 P5): 柚子 is seen noting it down for a while. */
 const NOTE_MS = 2 * 60_000;
+/** 委派出去了 (pomelo-send, 1.3 s): right after a reply delegated. */
+const SEND_MS = 1600;
+/** When the shown path's last reply last delegated (0: never). */
+const sentAt = (shown: ChatMessage[]) => Math.max(0, ...([...shown].reverse().find((m) => m.role === "assistant")?.delegations ?? []).map((d) => stamp(d.createdAt)));
 const stamp = (t: string) => Date.parse(t.includes("T") ? t : t.replace(" ", "T") + "Z");
 
 /** The big pomelo's face: what 柚子 is doing in the main conversation, else how its last reply felt, else the hour. */
 function pomeloFace(shown: ChatMessage[], busy: boolean, asking: boolean, mood: MainInfo["mood"]): Face {
   const last = [...shown].reverse().find((m) => m.role === "assistant");
   if (asking || last?.asks?.some((a) => a.state === "waiting")) return "wow";
+  if (Date.now() - sentAt(shown) < SEND_MS) return "send";
   if (busy) {
     if (last?.state === "streaming" && last.content) return "write";
     if (last?.state === "streaming" && (last.queries?.length || last.reading)) return "search";
@@ -126,6 +131,14 @@ function ChatPage() {
 
   const now = new Date();
   const face = pomeloFace(c.shown, c.busy, !!c.activeHere?.asking, info?.mood ?? null);
+  // the send face ends by itself
+  const sent = sentAt(c.shown);
+  useEffect(() => {
+    const left = sent + SEND_MS - Date.now();
+    if (left <= 0) return;
+    const t = setTimeout(() => tick((x) => x + 1), left + 50);
+    return () => clearTimeout(t);
+  }, [sent]);
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
       <header data-tauri-drag-region className="yz-top">

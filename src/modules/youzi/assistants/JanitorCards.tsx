@@ -26,6 +26,7 @@ function useCardActions(card: JanitorCard) {
       setBusy(false);
       await qc.invalidateQueries({ queryKey: ["youzi", "messages"] });
       await qc.invalidateQueries({ queryKey: JANITOR_KEY });
+      await qc.invalidateQueries({ queryKey: ["youzi", "delegation"] });
     }
   };
   return { busy, act, cancel: () => act(() => janitorApi.cardCancel(card.id)) };
@@ -121,6 +122,7 @@ function CommandCard(props: { card: JanitorCard; streaming: boolean }) {
         if (x.state !== "running") {
           void qc.invalidateQueries({ queryKey: ["youzi", "messages"] });
           void qc.invalidateQueries({ queryKey: JANITOR_KEY });
+          void qc.invalidateQueries({ queryKey: ["youzi", "delegation"] });
         }
       }, () => {});
     }, 800);

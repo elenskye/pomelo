@@ -62,6 +62,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 49, name: "talk_segments", sql: include_str!("../../migrations/youzi/0049_talk_segments.sql") },
     Migration { version: 50, name: "memo_book", sql: include_str!("../../migrations/youzi/0050_memo_book.sql") },
     Migration { version: 51, name: "side_config", sql: include_str!("../../migrations/youzi/0051_side_config.sql") },
+    Migration { version: 52, name: "delegations", sql: include_str!("../../migrations/youzi/0052_delegations.sql") },
 ];
 
 pub use crate::modules::common::NOW;
@@ -114,7 +115,8 @@ pub fn recover_interrupted(conn: &Connection) -> Result<(), String> {
         "UPDATE messages SET state = 'interrupted' WHERE state = 'streaming';
          UPDATE runs SET state = 'interrupted', ended_at = {NOW} WHERE state = 'running';"
     ))
-    .map_err(err)
+    .map_err(err)?;
+    super::delegate::recover(conn)
 }
 
 pub fn pref_get<T: DeserializeOwned>(conn: &Connection, key: &str) -> Result<Option<T>, String> {

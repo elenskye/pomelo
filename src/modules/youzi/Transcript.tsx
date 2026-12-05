@@ -31,7 +31,7 @@
 import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { AlarmClock, ArrowDown, History, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, ExternalLink, FileDown, Hourglass, MapPin, NotebookPen, Pencil, RotateCcw, Square, X } from "@/shared/icons";
+import { AlarmClock, ArrowDown, Send, History, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, ExternalLink, FileDown, Hourglass, MapPin, NotebookPen, Pencil, RotateCcw, Square, X } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
 import { ThinkLine, Tip } from "@/shared/handParts";
 import { api } from "@/shared/ipc";
@@ -45,6 +45,7 @@ import { EditCard, EditFileTag, WordDialog } from "./Work";
 import { UsedMemories, useMemoBox } from "./Memo";
 import { DiffView } from "./Assist";
 import { SideItemDialog } from "./SideSetup";
+import { DelegationCards } from "./Delegations";
 import { MarkdownView, citedIn } from "./MarkdownView";
 import { showDialog } from "@/shared/dialog";
 
@@ -641,6 +642,28 @@ function Item(p: ItemProps) {
       )}
     </>
   );
+  // a 委派's conclusion, back (2.0 P7): not a question of mine
+  if (m.role === "user" && m.tag)
+    return (
+      <>
+        {divider}
+        <div className="group" data-msg={m.id} onContextMenu={onMenu}>
+          <div data-find-skip className="yz-tag">
+            <Send size={13} />
+            <span>{m.tag}</span>
+            {m.unseen && <i className="yz-dot" />}
+          </div>
+          <details className="yz-back group/back">
+            <summary className="flex cursor-default list-none items-center gap-1 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+              <ChevronRight size={12} className="shrink-0 transition-transform duration-150 group-open/back:rotate-90" />
+              <span className="min-w-0 truncate">{m.content.split("\n")[0]}</span>
+            </summary>
+            <MarkdownView className="mt-1 border-l-2 pl-3" body source={m.content.split("\n").slice(1).join("\n").trim()} />
+          </details>
+        </div>
+        {menu}
+      </>
+    );
   if (m.role === "user")
     return (
       <>
@@ -710,6 +733,7 @@ function Item(p: ItemProps) {
       {!streaming && m.atlas && <AtlasNote note={m.atlas} />}
       {m.card && <ProposalCard card={m.card} streaming={streaming} onOpen={p.onOpenRecord} />}
       {m.edit && <EditCard edit={m.edit} streaming={streaming} onChanged={() => void qc.invalidateQueries({ queryKey: ["youzi", "messages"] })} />}
+      {(m.delegations?.length ?? 0) > 0 && <DelegationCards list={m.delegations!} />}
       {p.extra?.(m, streaming)}
       <DoneLines queries={m.queries ?? []} onOpen={p.onOpenRecord} />
       {!streaming && <SourceList sources={citedIn(m.content, m.sources ?? [])} onOpen={p.onOpenSource} />}

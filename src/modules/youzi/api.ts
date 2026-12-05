@@ -127,6 +127,29 @@ export type Recalled = { segmentId: number | null; messageId: number | null; day
 export type WholeBlock = { key: "system" | "earlier" | "raw" | "recalled"; tokens: number; count: number; text: string };
 export type Whole = { blocks: WholeBlock[]; dropped: number; rawDay: string | null };
 
+/** 委派 (delegate.rs): a task a 子代理 does in the background. */
+export type Delegation = {
+  id: number;
+  agent: "translate" | "pub2md" | "janitor" | "worker";
+  name: string;
+  task: string;
+  text: string;
+  files: string[];
+  target: string | null;
+  state: "queued" | "running" | "done" | "stopped" | "failed";
+  progress: string;
+  output: string;
+  error: string | null;
+  folder: string | null;
+  /** Pub2MD stopped before its upload: 「上传」 goes on. */
+  confirm: boolean;
+  sessionId: number | null;
+  janitor: JanitorCard[];
+  createdAt: string;
+  endedAt: string | null;
+};
+export type DelegationProcess = { delegation: Delegation; log: string[]; messages: ChatMessage[] };
+
 export type ChatMessage = {
   id: number;
   role: "user" | "assistant";
@@ -166,7 +189,9 @@ export type ChatMessage = {
   asks?: Ask[];
   /** Replies in DevJanitor's conversation: its cards (janitor/agent.rs). */
   janitor?: JanitorCard[];
-  /** Joined from elsewhere (「定时 · 名称」), and not looked at yet. */
+  /** Replies: what they delegated (their 委派卡, delegate.rs). */
+  delegations?: Delegation[];
+  /** Joined from elsewhere (「定时 · 名称」; a question: 「委派 · 名字」, a conclusion back), and not looked at yet. */
   tag?: string | null;
   unseen?: boolean;
   /** A main-conversation reply's mood (a face), taken off its text. */
@@ -372,6 +397,8 @@ export type StreamEvent =
   | { kind: "ask"; ask: Ask }
   /** DevJanitor: the reply's cards so far, after each proposal. */
   | { kind: "janitor"; cards: JanitorCard[] }
+  /** 委派: the reply's 委派卡 so far. */
+  | { kind: "delegations"; list: Delegation[] }
   | { kind: "queued"; on: boolean }
   /** The main conversation: what the question recalled from long ago, or why nothing was. */
   | { kind: "recalled"; list: Recalled[]; note: string | null; memories: UsedMemory[] }
@@ -421,10 +448,12 @@ export type HandbookAgent = {
   /** A module id (translate…) or helper-write / helper-fill. */
   id: string;
   name: string;
-  /** Where each 模型预设 is used; profile: its name, null = 柚子现在选的. */
-  profiles: { label: string; profile: string | null }[];
+  /** Where each 模型预设 is used; profile: its name, code: as stored (profile:<id>); null = 柚子现在选的. */
+  profiles: { label: string; profile: string | null; code: string | null }[];
   prompts: string[];
   tools: string[];
+  /** What its code does, drawn like a skill's flow. */
+  flow: SkillFlowNode[];
 };
 export type Handbook = { groups: string[]; owners: string[]; tools: HandbookTool[]; prompts: HandbookPrompt[]; agents: HandbookAgent[] };
 export const HANDBOOK_KEY = ["youzi", "handbook"];
@@ -476,6 +505,8 @@ export const youziApi = {
   /** The 整理 preset (a profile code). */
   tidyProfile: () => invoke<string>("youzi_tidy_profile"),
   tidyProfileSet: (model: string) => invoke<string>("youzi_tidy_profile_set", { model }),
+  /** Worker's preset (null: 柚子现在选的). */
+  workerProfile: (model: string | null) => invoke<void>("youzi_worker_profile", { model }),
   queue: (sessionId: number) => invoke<Queued[]>("youzi_queue", { sessionId }),
   queueAdd: (sessionId: number, text: string, attachments: number[]) => invoke<number>("youzi_queue_add", { sessionId, text, attachments }),
   unqueue: (id: number) => invoke<void>("youzi_unqueue", { id }),
@@ -497,6 +528,10 @@ export const youziApi = {
   /** The header's preset menu in a 子对话: its own (null = 柚子现在选的). */
   sideProfile: (id: number, profile: string | null) => invoke<void>("youzi_side_profile", { id, profile }),
   sideSeen: (id: number) => invoke<void>("youzi_side_seen", { id }),
+  delegation: (id: number) => invoke<Delegation>("youzi_delegation", { id }),
+  delegationProcess: (id: number) => invoke<DelegationProcess>("youzi_delegation_process", { id }),
+  delegationStop: (id: number) => invoke<void>("youzi_delegation_stop", { id }),
+  delegationUpload: (id: number) => invoke<void>("youzi_delegation_upload", { id }),
   sideTemplateSave: (id: number | null, template: SideTemplateInput) => invoke<number>("youzi_side_template_save", { id, template }),
   sideTemplateDelete: (id: number) => invoke<void>("youzi_side_template_delete", { id }),
   sideTemplatesReorder: (ids: number[]) => invoke<void>("youzi_side_templates_reorder", { ids }),

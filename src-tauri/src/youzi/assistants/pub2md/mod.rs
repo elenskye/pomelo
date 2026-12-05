@@ -335,7 +335,7 @@ pub enum Waiting {
 }
 
 impl Waiting {
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         match self {
             Waiting::New(paths) => source::name_of(paths),
             Waiting::Resume(folder) => folder.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string(),
@@ -489,6 +489,74 @@ fn next(app: &AppHandle) {
     let mut g = st.youzi.assistants.pub2md.lock();
     if g.token == token && g.job.is_some() {
         g.task = Some(task);
+    }
+}
+
+// ---------- 委派 (delegate.rs) ----------
+
+/// The files as documents into the queue (as 发送 does); the documents.
+pub fn enqueue(app: &AppHandle, paths: Vec<PathBuf>) -> Result<Vec<Waiting>, String> {
+    let st = app.state::<AppState>();
+    keys_ready(&st)?;
+    let docs: Vec<Waiting> = source::group(&paths)?.into_iter().map(Waiting::New).collect();
+    if docs.is_empty() {
+        return Err("没有能处理的文件".into());
+    }
+    st.youzi.assistants.pub2md.lock().queue.extend(docs.iter().cloned());
+    next(app);
+    Ok(docs)
+}
+
+/// Where a delegated document is.
+#[derive(Debug, Clone)]
+pub enum Watch {
+    Queued,
+    Running { folder: String, step: String, done: usize, chunks: usize },
+    /// Out of the queue and not at work: its recent entry (done, stopped, failed, confirm).
+    Ended(Recent),
+    /// Nowhere to be found.
+    Gone,
+}
+
+/// `folder`: the document's, once it is known (its first run names it).
+pub fn watch(st: &AppState, doc: &Waiting, folder: Option<&str>) -> Watch {
+    {
+        let g = st.youzi.assistants.pub2md.lock();
+        let resume = folder.map(|f| Waiting::Resume(PathBuf::from(f)));
+        if g.queue.iter().any(|w| w == doc || Some(w) == resume.as_ref()) {
+            return Watch::Queued;
+        }
+        if let Some(j) = &g.job {
+            let ours = match folder {
+                Some(f) => j.folder == f,
+                None => j.name == doc.name(),
+            };
+            if ours {
+                return Watch::Running { folder: j.folder.clone(), step: j.step.clone(), done: j.done, chunks: j.chunks };
+            }
+        }
+    }
+    let Some(f) = folder else { return Watch::Gone };
+    match st.youzi.with_db(|c| Ok(load(c).recent.into_iter().find(|r| r.folder == f))) {
+        Ok(Some(r)) if r.state != "running" => Watch::Ended(r),
+        Ok(Some(_)) => Watch::Queued,
+        _ => Watch::Gone,
+    }
+}
+
+/// 停止 a delegated document: out of the queue, or stopped at work.
+pub fn stop_doc(app: &AppHandle, doc: &Waiting) {
+    let st = app.state::<AppState>();
+    let at_work = {
+        let mut g = st.youzi.assistants.pub2md.lock();
+        g.queue.retain(|w| w != doc);
+        match doc {
+            Waiting::Resume(f) => g.job.as_ref().is_some_and(|j| Path::new(&j.folder) == f.as_path()),
+            Waiting::New(_) => g.job.as_ref().is_some_and(|j| j.folder.is_empty() && j.name == doc.name()),
+        }
+    };
+    if at_work {
+        let _ = youzi_pub2md_stop(app.clone());
     }
 }
 

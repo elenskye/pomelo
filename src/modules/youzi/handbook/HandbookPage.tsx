@@ -6,14 +6,16 @@
 // one with the location's state (nav.ts).
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { errorText, useToast } from "@/shared/feedback";
 import { ChevronDown, ChevronRight, CircleCheck, Eye, Hammer, Lock } from "@/shared/icons";
 import { Tip } from "@/shared/handParts";
 import { PageHeader, Picked } from "@/shared/ui";
 import { Section } from "@/settings/layout";
 import { HANDBOOK_KEY, useYouziUi, youziApi, type HandbookAgent, type HandbookPrompt, type HandbookTool, type ToolEffect } from "../api";
 import { MemoChapter } from "../Memo";
-import { SkillsChapter } from "../Plugins";
+import { ProfilePicker } from "../ModelMenu";
+import { FlowChart, SkillsChapter } from "../Plugins";
 import { DataChapter, HelperPicker, PrivacyChapter, ServicesChapter, TidyPicker } from "./Local";
 import { PersonaChapter } from "./Persona";
 import { PromptTemplatesChapter } from "./PromptTemplates";
@@ -268,6 +270,8 @@ function AgentCard(props: { agent: HandbookAgent; prompts: HandbookPrompt[]; too
           <HelperPicker which={helper} />
         ) : a.id === "tidy" ? (
           <TidyPicker />
+        ) : a.id === "worker" ? (
+          <WorkerPicker value={a.profiles[0]?.code ?? null} />
         ) : (
           <span className="flex flex-wrap gap-x-4 gap-y-1">
             {a.profiles.map((p) => (
@@ -306,8 +310,21 @@ function AgentCard(props: { agent: HandbookAgent; prompts: HandbookPrompt[]; too
           <span className="flex flex-wrap gap-1.5">{a.tools.map((n) => chip("mint", props.tools.find((t) => t.name === n)?.label ?? n))}</span>
         </Line>
       )}
+      {a.flow.length > 0 && (
+        <Line label="流程">
+          <FlowChart flow={a.flow} />
+        </Line>
+      )}
     </div>
   );
+}
+
+/** Worker's preset (delegate.rs `WORKER_PREF`; null = 柚子现在选的). */
+function WorkerPicker(props: { value: string | null }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const set = (m: string | null) => void youziApi.workerProfile(m).then(() => qc.invalidateQueries({ queryKey: HANDBOOK_KEY }), (e) => toast(errorText(e), "error"));
+  return <ProfilePicker label="Worker" follow="柚子现在选的" value={props.value} onChange={set} />;
 }
 
 function Line(props: { label: string; children: ReactNode }) {

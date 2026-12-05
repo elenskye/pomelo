@@ -58,6 +58,8 @@ fn cases() -> Vec<Case> {
             ..plain("side_some", true, Scene::Chat)
         },
         plain("record", true, Scene::Record),
+        // Worker (2.0 P7): its files, reading like a 定时任务 (no one to ask)
+        Case { situation: Situation { ctx: skills::Ctx { scheduled: true, ..ctx(true, false, true, true) }, tables: true, ..Default::default() }, ..plain("worker", true, Scene::Worker) },
         plain("janitor_cloud", true, Scene::Janitor),
         Case { situation: Situation { unattended: true, ..Default::default() }, ..plain("janitor_unattended", true, Scene::Janitor) },
         plain("janitor_local", false, Scene::Janitor),
@@ -167,7 +169,7 @@ fn entries_hold_together() {
     assert_eq!((todo.group, todo.gate, todo.effect), ("查数据", Some("一步一步"), Effect::Read));
     assert!(todo.params.iter().any(|p| p.name == "view" && p.required && p.kind.starts_with("string：")));
     let pdf = listed.iter().find(|t| t.name == "pdf_read").unwrap();
-    assert_eq!((pdf.skill, pdf.who.as_slice()), (Some("general-pdf-toolkit"), ["对话", "复盘记录"].as_slice()));
+    assert_eq!((pdf.skill, pdf.who.as_slice()), (Some("general-pdf-toolkit"), ["对话", "复盘记录", "Worker"].as_slice()));
 }
 
 #[test]

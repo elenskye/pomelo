@@ -3905,6 +3905,21 @@ const pHbTool = (name: string, label: string, group: string, effect: "read" | "o
   fields: o.fields ?? [],
 });
 const P_HB_VIEW = pHbParam("view", "string", true, "查哪一种：agenda / goals / done …");
+// 柚子手册's 子代理 flows (handbook.rs `FLOWS`; `cargo test handbook_flows_json -- --ignored --nocapture`); Atlas's is pYearlyFlow
+const P_AGENT_FLOWS: Record<string, unknown[]> = {
+  "translate": [{"kind":"step","text":"原文（页面上写的，或柚子委派的）"},{"kind":"check","ask":"选的本地模型没在运行？","yes":"是","side":["先启动它"],"join":"定方向：中英互译时中文多 → 英语，其余 → 简体中文","no":"否"},{"kind":"step","text":"定方向：中英互译时中文多 → 英语，其余 → 简体中文"},{"kind":"step","text":"按换行（再按句末）切成放得下的几段"},{"kind":"step","text":"下一段交给模型（第二段起带上一段译文的结尾）"},{"kind":"check","ask":"译文被截断？","yes":"是","side":["停下：已经写的留着"],"join":"","no":"否"},{"kind":"again","text":"还有没翻的段","back":"下一段交给模型（第二段起带上一段译文的结尾）"},{"kind":"step","text":"译文（边写边存，停止时写好的留着）"}],
+  "pub2md": [{"kind":"step","text":"一份文档：PDF、Word、图片（MD、TXT 直接当原文）"},{"kind":"check","ask":"同样的文件提取过？","yes":"是","side":["用上次 Mathpix 的结果"],"join":"原文.mmd 和图片","no":"否"},{"kind":"check","ask":"超过花钱规则（一份 $0.5，24 小时 $5）？","yes":"是","side":["停下，等你点「上传」"],"join":"交给 Mathpix 提取","no":"否"},{"kind":"step","text":"交给 Mathpix 提取"},{"kind":"step","text":"原文.mmd 和图片"},{"kind":"check","ask":"只提取？","yes":"是","side":["另存为选的格式"],"join":"","no":"否"},{"kind":"step","text":"画原页图（PDF、图片）"},{"kind":"check","ask":"英译中？","yes":"是","side":["同时：把关模型上网查术语，定术语表"],"join":"切成段：工作模型起草，把关模型审","no":"否"},{"kind":"step","text":"切成段：工作模型起草，把关模型审"},{"kind":"step","text":"下一段的下一步：整理 → 翻译（几段同时做，前面的先）"},{"kind":"step","text":"工作模型做（整理时云端模型看原页图；简繁先 OpenCC 转）"},{"kind":"check","ask":"请求失败？","yes":"是","side":["再问一次，再不行换备用模型"],"join":"程序检查这一步","no":"否"},{"kind":"step","text":"程序检查这一步"},{"kind":"check","ask":"没过？","yes":"是","side":["把关模型排错：带提示重试、拆开、多想、自己做、接受或停下","每段每步最多 2 次、整份最多 6 次，超了就停（做完的留着）"],"join":"存下进度（停了能「继续」）","no":"过了"},{"kind":"check","ask":"精修开着？","yes":"是","side":["把关模型挑出要改的，原话只出现一次才改"],"join":"存下进度（停了能「继续」）","no":"否"},{"kind":"step","text":"存下进度（停了能「继续」）"},{"kind":"again","text":"还有没做完的段","back":"下一段的下一步：整理 → 翻译（几段同时做，前面的先）"},{"kind":"check","ask":"要翻译？","yes":"是","side":["把关模型通读全文，改跨段的问题"],"join":"写出译文、整理稿、术语表、工作日志","no":"否"},{"kind":"step","text":"写出译文、整理稿、术语表、工作日志"},{"kind":"check","ask":"选了另存为？","yes":"是","side":["Mathpix 转成 Word、PDF、LaTeX、HTML（不收费）"],"join":"结果在输出文件夹","no":"否"},{"kind":"step","text":"结果在输出文件夹"}],
+  "seeker": [{"kind":"step","text":"你点一个功能：选材、审查、润色要点、改写 Summary、润色一条素材"},{"kind":"check","ask":"云端模型，Seeker 没允许发云端？","yes":"是","side":["不发：请你打开，或换本地模型"],"join":"","no":"否"},{"kind":"check","ask":"选材、审查、改写 Summary，简历是为某个岗位做的？","yes":"是","side":["用 JD 找这家公司资料里最像的段落"],"join":"读这项功能的规则、豁免、已确认事实、相关经历档案（同一种语言）","no":"否"},{"kind":"step","text":"读这项功能的规则、豁免、已确认事实、相关经历档案（同一种语言）"},{"kind":"step","text":"简历写成带短名的 Markdown（S1 章节、E1 经历、P1 要点）"},{"kind":"check","ask":"超出模型的上下文？","yes":"是","side":["停下：请你少用些规则、素材，或换模型"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次（不用工具，最多等 5 分钟）"},{"kind":"step","text":"按它能改的短名核对，认不出的那条丢掉"},{"kind":"check","ask":"选材、润色一条素材？","yes":"是","side":["建议回到页面，什么都不存","你看了再采用"],"join":"","no":"否"},{"kind":"step","text":"批注留在草稿上（一步撤销）"},{"kind":"step","text":"你在草稿上采用或不要"}],
+  "rater": [{"kind":"step","text":"你点一个功能：补题、润色答案、挑卡、追问、点评、准备面试、复盘"},{"kind":"check","ask":"云端模型，Seeker 没允许发云端？","yes":"是","side":["不发（Rater 照 Seeker 的设置）"],"join":"","no":"否"},{"kind":"check","ask":"复盘 · 记录？","yes":"是","side":["开一个只给这次复盘的对话（不进对话列表）","模型边问边填复盘表","你确认：存成复盘、删掉对话（一步撤销）"],"join":"","no":"否"},{"kind":"step","text":"读这项功能的规则、答案骨架和要用的资料（素材、经历档案、JD、公司资料、题库）"},{"kind":"check","ask":"超出模型的上下文？","yes":"是","side":["停下：请你少选些，或换模型"],"join":"","no":"否"},{"kind":"step","text":"Rater 的模型回答一次，给 JSON（不用工具）"},{"kind":"step","text":"程序核对编号和条数"},{"kind":"check","ask":"补题、润色答案？","yes":"是","side":["列出来让你勾选，或给出改动让你采用"],"join":"要进题库或规则的，你点了才写（一步撤销）","no":"否"},{"kind":"step","text":"挑的卡、追问、点评、速查卡、总结放在页面上"},{"kind":"step","text":"要进题库或规则的，你点了才写（一步撤销）"}],
+  "importer": [{"kind":"step","text":"你选几份账单：Excel、PDF、截图"},{"kind":"check","ask":"不是云端模型，或钱来钱往不许发云端、隐藏着？","yes":"是","side":["用不了：换预设或改设置"],"join":"","no":"否"},{"kind":"step","text":"Excel 变成编号的文字行，PDF 和截图变成图片，分成几份"},{"kind":"step","text":"几份同时交给模型，读出每一笔（算作、分类、备注、疑点）"},{"kind":"check","ask":"回答太长被截断？","yes":"是","side":["这份拆成两半再读"],"join":"几份同时交给模型，读出每一笔（算作、分类、备注、疑点）","no":"否"},{"kind":"check","ask":"有 Excel 行漏了？","yes":"是","side":["再问一次，还漏就单列一行待核对"],"join":"逐个值检查，不对的留空、标疑点","no":"否"},{"kind":"step","text":"逐个值检查，不对的留空、标疑点"},{"kind":"step","text":"存成一批待核对的行（一步撤销）"},{"kind":"step","text":"查重：每一笔和日期前后的账对照，模型判断合并、新的或问你"},{"kind":"check","ask":"要合并，但金额、币种、时间、渠道对不上？","yes":"是","side":["不合并，改成问你"],"join":"你核对后入账（一步撤销）","no":"否"},{"kind":"step","text":"你核对后入账（一步撤销）"}],
+  "janitor": [{"kind":"step","text":"你在 Agent 页说一句（或柚子委派）"},{"kind":"step","text":"系统消息带上 SKILL 和这次扫描的情况"},{"kind":"step","text":"模型看概览、文件夹、按条件找、开发环境（只看名字和大小）"},{"kind":"check","ask":"要跑只读命令（du、ls、brew list……）？","yes":"是","side":["直接跑，输出交回模型（假 Mac 里不真跑）"],"join":"模型看概览、文件夹、按条件找、开发环境（只看名字和大小）","no":"否"},{"kind":"again","text":"不够就再看、再搜（一条回答最多 12 轮）","back":"模型看概览、文件夹、按条件找、开发环境（只看名字和大小）"},{"kind":"step","text":"提议卡片：移到废纸篓、跑命令、加进一键清理（备份另有几种）"},{"kind":"step","text":"Rust 先查：路径在不在、碰没碰受保护的地方"},{"kind":"check","ask":"命令含 sudo？","yes":"是","side":["只给命令，不出「执行」"],"join":"","no":"否"},{"kind":"check","ask":"碰到受保护的地方？","yes":"是","side":["标「受保护」，执行前再确认一次"],"join":"你点了才执行","no":"否"},{"kind":"step","text":"你点了才执行"},{"kind":"step","text":"废纸篓、命令不能撤销；规则一步撤销，再扫一遍"}],
+  "worker": [{"kind":"step","text":"柚子委派一件事（只带这件事和点名的材料）"},{"kind":"check","ask":"已经有 3 个在做？","yes":"是","side":["排队，前面的做完一个就开始"],"join":"开一个后台对话，用 Worker 的预设","no":"否"},{"kind":"step","text":"开一个后台对话，用 Worker 的预设"},{"kind":"step","text":"读交给它的文件、联网搜索、查柚儿园的数据（工具箱只列、只读）"},{"kind":"again","text":"不够就再查","back":"读交给它的文件、联网搜索、查柚儿园的数据（工具箱只列、只读）"},{"kind":"step","text":"写结论：先说结果，再写要点和出处（不记、不改、不提卡片，不问你）"},{"kind":"check","ask":"你按了停止？","yes":"是","side":["已经写的就是结论"],"join":"结论回到主对话，柚子说一句","no":"否"},{"kind":"step","text":"结论回到主对话，柚子说一句"}],
+  "tidy": [{"kind":"step","text":"每分钟一次：主对话和各个子对话（正在写的子对话跳过）"},{"kind":"step","text":"停了 30 分钟或一段太长，就分出一段"},{"kind":"step","text":"分好的段：整理的模型写话题（8 字内）和摘要（300 字内；3 次不成就不写）"},{"kind":"check","ask":"有段过了 7 天，或周过了 12 周？","yes":"是","side":["合成这一周的、这个月的摘要"],"join":"记忆本要整理（你叫了，或常驻太多）就整理","no":"否"},{"kind":"step","text":"记忆本要整理（你叫了，或常驻太多）就整理"},{"kind":"step","text":"分好的段切成小块存进向量，以后按意思找回"},{"kind":"step","text":"下次提问：最近的原文照发，更早的换成月、周、段的摘要"}],
+  "helper-write": [{"kind":"step","text":"你在面板上点润色、续写，或英文标题和摘要"},{"kind":"check","ask":"念念不忘的笔记，或文章加密了、在废纸篓里？","yes":"是","side":["不帮，直接说"],"join":"","no":"否"},{"kind":"check","ask":"云端模型，这个模块不许发云端？","yes":"是","side":["不发：请你换本地模型"],"join":"","no":"否"},{"kind":"check","ask":"选的本地模型没在运行？","yes":"是","side":["先启动它"],"join":"模型回答一次（只给这段文字和这次的要求）","no":"否"},{"kind":"step","text":"模型回答一次（只给这段文字和这次的要求）"},{"kind":"step","text":"去掉引号、代码框和「改好的：」这类开头"},{"kind":"step","text":"放在面板上，你决定用不用"}],
+  "helper-fill": [{"kind":"step","text":"你在面板上点补全、贴 JD、拆子任务、一句话填好或改好……"},{"kind":"check","ask":"云端模型，这个模块不许发云端？","yes":"是","side":["不发：请你换本地模型"],"join":"","no":"否"},{"kind":"check","ask":"选的本地模型没在运行？","yes":"是","side":["先启动它"],"join":"模型回答一次，给 JSON（带上这个模块的字段和类型）","no":"否"},{"kind":"step","text":"模型回答一次，给 JSON（带上这个模块的字段和类型）"},{"kind":"step","text":"Rust 逐个字段读，对不上的丢掉（日期再核一遍）"},{"kind":"check","ask":"一句话填好新书、新影视？","yes":"是","side":["书单 / 影单检索按名字查作者、国家、类型，查到就用它的"],"join":"填进面板或列出来让你挑，你保存才写","no":"否"},{"kind":"step","text":"填进面板或列出来让你挑，你保存才写"}],
+};
+/** Worker's preset (delegate.rs `WORKER_PREF`; null = 柚子现在选的). */
+let pWorkerModel: string | null = null;
 function pHandbook() {
   const modules: [string, string, string][] = [["pomelo_todo", "一步一步", "一步一步"], ["pomelo_books", "摸鱼读读", "摸鱼读读"], ["pomelo_films", "好奇看看", "好奇看看"], ["pomelo_finance", "钱来钱往", "钱来钱往 · 收支"], ["pomelo_jobs", "投石问路", "投石问路"], ["pomelo_notes", "念念不忘", "念念不忘"], ["pomelo_days", "来日方长", "来日方长"]];
   const chatOnly = ["对话", "复盘记录"];
@@ -3944,7 +3959,7 @@ function pHandbook() {
     pHbTool("pomelo_janitor_command", "跑命令", "各助手自己的", "propose", { who: ["DevJanitor"] }),
     pHbTool("pomelo_janitor_rule", "加进一键清理", "各助手自己的", "propose", { who: ["DevJanitor"] }),
   ];
-  const owners = ["柚子", "定时任务", "面板帮手", "整理", "Translator", "Pub2MD", "Seeker", "Rater", "Importer", "DevJanitor", "Atlas"];
+  const owners = ["柚子", "定时任务", "面板帮手", "整理", "Translator", "Pub2MD", "Seeker", "Rater", "Importer", "DevJanitor", "Worker", "Atlas"];
   const prompt = (key: string, name: string, owner: string, text: string, slots: string[] = []) => ({ key, name, owner, text, editable: false, slots });
   const prompts = [
     prompt("chat.data", "查数据", "柚子", "【查数据】今天是 {今天}。用户问到自己的数据时，用下面的工具查……\n- 合计、平均由程序算，你只解释。", ["{今天}"]),
@@ -3962,12 +3977,14 @@ function pHandbook() {
     prompt("rater.polish", "润色答案", "Rater", "（模拟的 Rater 提示词）"),
     prompt("importer", "导入账单", "Importer", "（模拟的 Importer 提示词）"),
     prompt("janitor.skill", "SKILL", "DevJanitor", "# DevJanitor\n\n你是这台 Mac 的电脑管家……"),
+    prompt("worker", "Worker", "Worker", "【Worker】你是柚子派出去的帮手 Worker，在后台做一件交给你的事，做完写一份结论带回去……"),
     prompt("atlas", "年度小报", "Atlas", "（模拟的 Atlas 提示词）"),
     prompt("tidy.segment", "主对话 · 一段的摘要", "整理", "【整理】下面是 Elen 和柚子（你）的一段对话。写这段的摘要……"),
     prompt("tidy.week", "主对话 · 合成一周", "整理", "【整理】下面是同一周里几段对话的摘要……"),
     prompt("tidy.month", "主对话 · 合成一个月", "整理", "【整理】下面是同一个月里几周的摘要……"),
   ];
-  const agent = (id: string, name: string, profiles: { label: string; profile: string | null }[], ps: string[], ts: string[] = []) => ({ id, name, profiles, prompts: ps, tools: ts });
+  const agent = (id: string, name: string, profiles: { label: string; profile: string | null; code?: string | null }[], ps: string[], ts: string[] = []) => ({ id, name, profiles: profiles.map((p) => ({ code: null, ...p })), prompts: ps, tools: ts, flow: id === "atlas" ? pYearlyFlow : (P_AGENT_FLOWS[id] ?? []) });
+  const worker = pky.profiles.find((x) => `profile:${x.id}` === pWorkerModel);
   const agents = [
     agent("translate", "Translator", [{ label: "翻译", profile: "Flash Max" }], ["translate"]),
     agent("pub2md", "Pub2MD", [{ label: "识别", profile: null }, { label: "查术语", profile: "Flash 快答" }, { label: "备用", profile: "Sonnet 写作" }], ["pub2md.terms"], ["pomelo_web_search"]),
@@ -3975,6 +3992,7 @@ function pHandbook() {
     agent("rater", "Rater", [{ label: "润色答案", profile: "Sonnet 写作" }, { label: "出题", profile: null }], ["rater.polish"], ["pomelo_record"]),
     agent("importer", "Importer", [{ label: "导入", profile: "Flash Max" }], ["importer"]),
     agent("janitor", "DevJanitor", [{ label: "Agent", profile: null }], ["janitor.skill"], ["pomelo_janitor_look", "pomelo_janitor_run", "pomelo_janitor_trash", "pomelo_janitor_command", "pomelo_janitor_rule", "pomelo_web_search", "pomelo_ask"]),
+    agent("worker", "Worker", [{ label: "工作", profile: worker?.name ?? null, code: worker ? pWorkerModel : null }], ["worker"], ["pomelo_web_search", "pomelo_todo", "pomelo_file"]),
     agent("atlas", "Atlas", [{ label: "年度总结", profile: "Sonnet 写作" }], ["yearly", "atlas"]),
     agent("tidy", "整理", [{ label: "整理", profile: "Flash 快答" }], ["tidy.segment", "tidy.week", "tidy.month"]),
     agent("helper-write", "写", [], ["assist.0", "assist.1", "assist.8"]),
@@ -4493,6 +4511,112 @@ const pJoin = (tag: string, content: string, into: number | null = null) => {
   pTalk.tags.set(n.id, tag);
   pTalk.unseen.add(n.id);
 };
+// ---------- 委派 (delegate.rs): fake runs on timers, at most 3 at once, the conclusion joins the main conversation ----------
+type PDelegAgent = "translate" | "pub2md" | "janitor" | "worker";
+type PDeleg = {
+  id: number; agent: PDelegAgent; name: string; task: string; text: string; files: string[]; target: string | null;
+  state: "queued" | "running" | "done" | "stopped" | "failed"; progress: string; output: string; error: string | null; folder: string | null;
+  createdAt: string; endedAt: string | null; msgId: number; log: string[]; delivered: boolean; timer: number; cardsMsg: number | null;
+};
+const pDeleg: PDeleg[] = [];
+const P_DELEG_NAMES: Record<PDelegAgent, string> = { translate: "Translator", pub2md: "Pub2MD", janitor: "DevJanitor", worker: "Worker" };
+const P_BACK_RULE = "（上面是你委派出去的活带回来的结果，不是 Elen 说的话。用一两句话告诉 Elen 结果、要不要接着做什么；不用复述全文，全文在委派卡上。）";
+const pDelegOut = (d: PDeleg) => ({
+  id: d.id, agent: d.agent, name: d.name, task: d.task, text: d.text, files: d.files, target: d.target, state: d.state, progress: d.progress, output: d.output, error: d.error, folder: d.folder,
+  confirm: false, sessionId: null, janitor: structuredClone(d.cardsMsg != null ? (janitorCards.get(d.cardsMsg) ?? []) : []), createdAt: d.createdAt, endedAt: d.endedAt,
+});
+const pDelegOf = (msgId: number) => pDeleg.filter((d) => d.msgId === msgId).map(pDelegOut);
+const pDelegGet = (id: unknown) => {
+  const d = pDeleg.find((x) => x.id === id);
+  if (!d) throw new Error("找不到这次委派");
+  return d;
+};
+/** delegate.rs `mock_calls`: only when it says 委派 / 交给 / 后台. */
+const pDelegCalls = (q: string): { agent: PDelegAgent; task: string; text?: string; to?: string }[] => {
+  if (!["委派", "交给", "后台"].some((w) => q.includes(w))) return [];
+  const out: { agent: PDelegAgent; task: string; text?: string; to?: string }[] = [];
+  if (q.includes("翻") || q.includes("译")) {
+    const m = /「([^」]+)」|“([^”]+)”|"([^"]+)"/.exec(q);
+    const text = m && (m[1] ?? m[2] ?? m[3]).trim();
+    if (text) out.push({ agent: "translate", task: "翻译这段文字", text, ...(q.includes("英") ? { to: "en" } : q.includes("日") ? { to: "ja" } : {}) });
+  }
+  if (["磁盘", "硬盘", "清理", "空间"].some((w) => q.includes(w))) out.push({ agent: "janitor", task: "看看这台 Mac 的磁盘：哪些占地方、哪些能清，能清的提议出来" });
+  if (q.includes("Worker") || q.includes("查一查")) out.push({ agent: "worker", task: (q.split("：")[1] ?? q).trim() });
+  if (q.includes("Pub2MD")) out.push({ agent: "pub2md", task: "把论文转成 Markdown 并翻译" });
+  return out;
+};
+/** What each one does, a step every 1.2 s (the last: its conclusion). */
+const P_DELEG_STEPS: Record<PDelegAgent, string[]> = {
+  translate: ["正在翻译 1/2", "正在翻译 2/2"],
+  pub2md: ["上传到 Mathpix", "Mathpix 识别中 6/12 页", "整理 2/4", "翻译 4/4"],
+  janitor: ["在想", "查了 1 次", "查了 2 次", "在写结论"],
+  worker: ["在想", "查了 1 次", "在写结论"],
+};
+const pDelegConclusion = (d: PDeleg) =>
+  d.agent === "translate" ? (d.target === "en" ? `(Mock translation) ${d.text}` : `（模拟译文）${d.text}`)
+  : d.agent === "pub2md" ? "文件夹：/Users/mock/Downloads/论文\n结果：论文（译文）.md、论文（整理稿）.md、术语表.md、工作日志.md"
+  : d.agent === "janitor" ? "这是开发版的**模拟回答**：看了 2 处，放进了 3 张卡片，看过没问题再点。"
+  : `这是开发版的**模拟结论**（Worker）：\n\n- 交代的事：${d.task.slice(0, 40)}\n- 结果：查过了，没发现要担心的。\n- 依据：模拟的数据。`;
+const pDelegStep = (d: PDeleg, i: number) => {
+  if (d.state !== "running") return;
+  const steps = P_DELEG_STEPS[d.agent];
+  if (i >= steps.length) return pDelegEnd(d, "done", pDelegConclusion(d), null);
+  d.progress = steps[i];
+  d.log.push(steps[i]);
+  if (d.agent === "translate" && i > 0) d.output = pDelegConclusion(d).slice(0, Math.ceil(pDelegConclusion(d).length / 2));
+  // DevJanitor's cards come as it looks (agent.rs `mock_calls`: 删、命令、规则)
+  if (d.agent === "janitor" && i === 2 && d.cardsMsg == null) {
+    d.cardsMsg = nextId++;
+    janitorReply("删 命令 规则", d.cardsMsg);
+  }
+  d.timer = window.setTimeout(() => pDelegStep(d, i + 1), 1200);
+};
+const pDelegPump = () => {
+  for (const d of pDeleg) {
+    if (pDeleg.filter((x) => x.state === "running").length >= 3) return;
+    if (d.state !== "queued") continue;
+    d.state = "running";
+    d.progress = "开始了";
+    d.log.push(`用 ${pSelected()?.name ?? "柚子现在选的"}`);
+    d.timer = window.setTimeout(() => pDelegStep(d, 0), 600);
+  }
+};
+const pDelegEnd = (d: PDeleg, state: "done" | "stopped" | "failed", output: string, error: string | null) => {
+  if (d.state !== "queued" && d.state !== "running") return;
+  clearTimeout(d.timer);
+  Object.assign(d, { state, output, error, progress: "", endedAt: new Date().toISOString() });
+  d.log.push(state === "done" ? "做完了" : state === "stopped" ? "停了" : `没做成：${error}`);
+  pDelegPump();
+  pDelegDeliver();
+};
+/** delegate.rs `back_text`. */
+const pDelegBackText = (d: PDeleg) => {
+  const cut = (t: string) => (t.length > 3000 ? `${t.slice(0, 3000)}……（后面还有，全文在委派卡上）` : t.trim());
+  const body = d.state === "done" ? (d.output.trim() ? cut(d.output) : "做完了，没写结论。") : d.state === "stopped" ? (d.output.trim() ? `停了。停之前写到：\n${cut(d.output)}` : "停了，什么都还没写。") : `没做成：${d.error ?? "不知道为什么"}`;
+  return `委派的事：${d.task}\n\n${body}`;
+};
+/** delegate.rs `deliver`: the oldest ended one joins the main conversation (tagged, unseen) and 柚子 answers it. */
+const pDelegDeliver = () => {
+  const main = pMain();
+  if (pBusyIn(main.id) || (pTalk.queue.get(main.id) ?? []).length) return;
+  const d = pDeleg.filter((x) => !x.delivered && ["done", "stopped", "failed"].includes(x.state)).sort((a, b) => (a.endedAt ?? "").localeCompare(b.endedAt ?? ""))[0];
+  if (!d) return;
+  d.delivered = true;
+  const t = pTarget(main.id);
+  const path = pPath(main);
+  const tag = `委派 · ${d.name}`;
+  const user = pAdd(main, "user", pDelegBackText(d), path[path.length - 1]?.id ?? null, null);
+  pTalk.tags.set(user.id, tag);
+  pTalk.unseen.add(user.id);
+  const msg = pAdd(main, "assistant", "", user.id, t.modelName);
+  pShow(main, msg);
+  pRun(main, user, msg, false, `【${tag}】\n${user.content}\n\n${P_BACK_RULE}`, { onEvent: { onmessage: () => {} }, model: t.model, profileName: t.modelName });
+};
+/** delegate.rs `mock_back`. */
+const pDelegBack = (prompt: string) => {
+  const who = /【委派 · ([^】]+)】/.exec(prompt)?.[1] ?? "子代理";
+  return prompt.includes("\n\n停了") || prompt.includes("没做成") ? `${who} 那边停了，没做完。要的话我再交一次。` : `${who} 做完了，结论在上面那张委派卡上，要我接着做什么吗？`;
+};
 /** talk.rs `send_queued`: the queue goes as one batch (its lines as questions in a row, one reply). */
 const pSendQueued = (sid: number, onEvent: unknown) => {
   const q = pTalk.queue.get(sid) ?? [];
@@ -4646,7 +4770,7 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
     msg.error = error;
     pky.runs.delete(runId);
     if (s.kind === "main" && state === "completed") pTalk.moods.set(msg.id, P_MOODS[msg.id % P_MOODS.length]);
-    if (s.kind === "main" && state !== "interrupted") window.setTimeout(() => pSendQueued(s.id, null), 1500);
+    if (s.kind === "main" && state !== "interrupted") window.setTimeout(() => pSendQueued(s.id, null) ?? pDelegDeliver(), 1500);
     if (state !== "interrupted") for (const q of pky.asks.get(msg.id) ?? []) if (q.state === "waiting") q.state = "cancelled";
     emit({ kind: "done", state, error, reasoningMs: msg.reasoningMs });
   };
@@ -4684,6 +4808,18 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
     // ask.rs: a new question closes a card its ended reply left
     for (const n of s.nodes) for (const q of pky.asks.get(n.id) ?? []) if (q.state === "waiting" && !pky.runs.has(q.runId)) q.state = "cancelled";
     if (fitError) run.timer = window.setTimeout(() => done("failed", fitError), 300);
+    else if (prompt.endsWith(P_BACK_RULE)) run.timer = pStream(msg, thinking, prompt, emit, done, pDelegBack(prompt));
+    else if (s.kind === "main" && !a.readOnly && pDelegCalls(prompt).length) {
+      // 委派 (delegate.rs): the 委派卡 under the reply, the runs on timers
+      const calls = pDelegCalls(prompt);
+      run.timer = window.setTimeout(() => {
+        const waits = pDeleg.filter((x) => x.state === "running" || x.state === "queued").length + calls.length > 3;
+        for (const c of calls) pDeleg.push({ id: nextId++, agent: c.agent, name: P_DELEG_NAMES[c.agent], task: c.task, text: c.text ?? "", files: c.agent === "pub2md" ? ["论文.pdf"] : [], target: c.to ?? null, state: "queued", progress: "", output: "", error: null, folder: null, createdAt: new Date().toISOString(), endedAt: null, msgId: msg.id, log: [`交给 ${P_DELEG_NAMES[c.agent]}：${c.task}`], delivered: false, timer: 0, cardsMsg: null });
+        pDelegPump();
+        emit({ kind: "delegations", list: pDelegOf(msg.id) });
+        run.timer = pStream(msg, thinking, prompt, emit, done, `这是开发版的**模拟回答**：交给 ${calls.map((c) => P_DELEG_NAMES[c.agent]).join("、")} 了${waits ? "（有的在排队）" : ""}，在后台做，做完我告诉你。`);
+      }, 450);
+    }
     else if (prompt.includes("问我") && prompt.includes("测试") && model.startsWith("cloud:")) {
       // ASK (ask.rs `mock_call`): a card, waits; 「问我中断测试」: the app quits while it waits
       const ask: PAsk = { id: nextId++, runId, answers: null, state: "waiting", questions: [{ question: "模拟：这件事想怎么做？", kind: "single", options: ["简单做", "做完整"] }, { question: "模拟：要顺便写进笔记吗？", kind: "judge", options: ["是", "否"] }, { question: "模拟：哪几天方便？", kind: "multi", options: ["周一", "周三", "周五"] }] };
@@ -5451,6 +5587,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
   },
   youzi_tidy_profile: () => pTalk.tidy,
   youzi_tidy_profile_set: (a) => (pTalk.tidy = String(a.model)),
+  youzi_worker_profile: (a) => void (pWorkerModel = (a.model as string | null) || null),
   youzi_page: (a) => {
     const all = youziHandlers.youzi_messages({ sessionId: a.sessionId }) as { id: number }[];
     const at = a.before == null ? -1 : all.findIndex((m) => m.id === a.before);
@@ -5505,6 +5642,17 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     pSetSetup(x, { ...pSetupOf(x), profile: (a.profile as string | null) ?? null });
     return null;
   },
+  youzi_delegation: (a) => pDelegOut(pDelegGet(a.id)),
+  youzi_delegation_process: (a) => {
+    const d = pDelegGet(a.id);
+    return { delegation: pDelegOut(d), log: [...d.log], messages: [] };
+  },
+  youzi_delegation_stop: (a) => {
+    const d = pDelegGet(a.id);
+    pDelegEnd(d, "stopped", d.agent === "translate" ? d.output : "", null);
+    return null;
+  },
+  youzi_delegation_upload: () => null,
   youzi_side_seen: (a) => (pSide(a.id).nodes.forEach((n) => pTalk.unseen.delete(n.id)), null),
   youzi_side_template_save: (a) => {
     const t = a.template as { name: string; prompt: string; icon: string | null; setup: PSetup };
@@ -5568,7 +5716,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     return pPath(s).map((m) => {
       const sib = pSiblings(s, m);
       const { parent: _p, activeChild: _c, ...rest } = m;
-      return { ...rest, versionIndex: sib.indexOf(m) + 1, versionCount: sib.length, files: m.role === "user" ? pMessageFiles(m) : [], notes: pky.notes.get(m.id) ?? [], atlas: pky.atlas.get(m.id) ?? null, memories: pky.runMemories.get(m.id) ?? [], queries: pky.queries.get(m.id) ?? [], sources: pky.sources.get(m.id) ?? [], asks: pky.asks.get(m.id) ?? [], janitor: structuredClone(janitorCards.get(m.id) ?? []), card: pCardOut(pky.cards.get(m.id)) ?? null, edit: pky.edits.get(m.id) ?? null, editFile: pky.editFiles.get(m.id) ?? null, page: pky.pages.get(m.id) ?? null, tag: pTalk.tags.get(m.id) ?? null, unseen: pTalk.unseen.has(m.id), mood: pTalk.moods.get(m.id) ?? null, recalls: pTalk.recalls.get(m.id)?.list ?? [], recallNote: pTalk.recalls.get(m.id)?.note ?? null, skills: m.role === "user" ? pAskedOf(m.id).map((k) => P_SKILLS.find((x) => x.key === k)?.name ?? k) : [] };
+      return { ...rest, versionIndex: sib.indexOf(m) + 1, versionCount: sib.length, files: m.role === "user" ? pMessageFiles(m) : [], notes: pky.notes.get(m.id) ?? [], atlas: pky.atlas.get(m.id) ?? null, memories: pky.runMemories.get(m.id) ?? [], queries: pky.queries.get(m.id) ?? [], sources: pky.sources.get(m.id) ?? [], asks: pky.asks.get(m.id) ?? [], janitor: structuredClone(janitorCards.get(m.id) ?? []), delegations: pDelegOf(m.id), card: pCardOut(pky.cards.get(m.id)) ?? null, edit: pky.edits.get(m.id) ?? null, editFile: pky.editFiles.get(m.id) ?? null, page: pky.pages.get(m.id) ?? null, tag: pTalk.tags.get(m.id) ?? null, unseen: pTalk.unseen.has(m.id), mood: pTalk.moods.get(m.id) ?? null, recalls: pTalk.recalls.get(m.id)?.list ?? [], recallNote: pTalk.recalls.get(m.id)?.note ?? null, skills: m.role === "user" ? pAskedOf(m.id).map((k) => P_SKILLS.find((x) => x.key === k)?.name ?? k) : [] };
     });
   },
   youzi_send: (a) => {

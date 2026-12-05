@@ -1191,6 +1191,65 @@
   },
   {
     "function": {
+      "description": "把一件事委派给子代理，在后台做，你和我照常聊；做完它的结论会接回这个对话，你再用一两句话告诉我。不用先问我要不要委派；同时最多 3 个，多的排队。\n- translate（Translator）：翻译一段文字。原文放 text；to 可指定译成什么语言（默认中英互译）。\n- pub2md（Pub2MD）：把这个问题附的 PDF、Word、图片或 MD / TXT 转成 Markdown 并翻译，结果存在文件夹里。files 写文件名。花钱照 Pub2MD 自己的规矩（超了会停下等我点上传）。\n- janitor（DevJanitor）：看这台 Mac 的磁盘、开发环境和备份，找出能清的。它只提议（卡片），我点了才做。\n- worker（Worker）：通用的只读帮手：读交给它的文件、联网搜索、查柚儿园的数据，写成一份结论。不能记录或修改。\n只交给它要的：task 写清要做什么、结论要什么样；材料放 text（文字）或 files（这个问题附的文件名）。调用后在回复里简单说一句交出去了。",
+      "name": "pomelo_delegate",
+      "parameters": {
+        "properties": {
+          "agent": {
+            "description": "交给谁",
+            "enum": [
+              "translate",
+              "pub2md",
+              "janitor",
+              "worker"
+            ],
+            "type": "string"
+          },
+          "files": {
+            "description": "这个问题附的文件，写文件名",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "task": {
+            "description": "要它做什么、结论要什么样（它只看得到这句和材料）",
+            "type": "string"
+          },
+          "text": {
+            "description": "要交给它的文字（Translator 的原文写在这里）",
+            "type": "string"
+          },
+          "to": {
+            "description": "Translator：译成什么语言；不写照它自己的设置",
+            "enum": [
+              "zh",
+              "zh-Hant",
+              "en",
+              "ja",
+              "ko",
+              "fr",
+              "de",
+              "es",
+              "it",
+              "pt",
+              "ru",
+              "ar"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "task"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
       "description": "列出定时任务：编号、名称、什么时候、开着没有、预设、提示词。改、开关、删之前先列出来认编号。",
       "name": "pomelo_schedules",
       "parameters": {

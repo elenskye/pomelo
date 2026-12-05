@@ -26,6 +26,7 @@ pub mod chat;
 pub mod cite;
 pub mod cloud;
 pub mod data;
+pub mod delegate;
 pub mod context;
 pub mod embed;
 pub mod export;
@@ -121,6 +122,8 @@ pub struct Youzi {
     pub scans: scans::Scans,
     /// 助手 at work (assistants/).
     pub assistants: assistants::State,
+    /// 委派 running (delegate.rs).
+    pub delegations: delegate::Live,
     app: OnceLock<AppHandle>,
 }
 
@@ -169,6 +172,7 @@ impl Youzi {
             kb: knowledge::Jobs::default(),
             scans: scans::Scans::new(&paths.root),
             assistants: assistants::State::default(),
+            delegations: delegate::Live::default(),
             app: OnceLock::new(),
         }
     }

@@ -77,7 +77,7 @@ fn pub2md_wishes() -> String {
 }
 
 /// Whose prompts, in the 手册's order.
-pub const OWNERS: [&str; 13] = ["对话", "整理", "定时任务", "今日简报", "面板帮手 · 写", "面板帮手 · 填", "Translator", "Pub2MD", "Seeker", "Rater", "Importer", "DevJanitor", "Atlas"];
+pub const OWNERS: [&str; 14] = ["对话", "整理", "定时任务", "今日简报", "面板帮手 · 写", "面板帮手 · 填", "Translator", "Pub2MD", "Seeker", "Rater", "Importer", "DevJanitor", "Worker", "Atlas"];
 
 const fn entry(key: &'static str, name: &'static str, owner: &'static str, editable: bool, text: fn(&Sources) -> String) -> Prompt {
     Prompt { key, name, owner, editable, slots: &[], text }
@@ -164,6 +164,9 @@ pub const PROMPTS: &[Prompt] = &[
     entry("importer.match", "查重", "Importer", false, |_| importer::MATCH.to_string()),
     entry("janitor.head", "开头", "DevJanitor", false, |_| janitor::agent::head("〔个人文件夹〕")),
     entry("janitor.skill", "SKILL", "DevJanitor", true, |_| janitor::agent::SKILL.to_string()),
+    // Worker (2.0 P7, a 委派) and what 柚子 is told when a 委派 comes back
+    entry("worker.system", "Worker", "Worker", false, |_| super::delegate::WORKER_PROMPT.to_string()),
+    entry("chat.delegate_back", "委派带回来了", "对话", false, |_| format!("【委派 · 〔子代理〕】\n委派的事：〔任务〕\n\n〔结论〕\n\n{}", super::delegate::BACK_RULE)),
     entry("atlas.letter", "年度总结 · 信", "Atlas", true, |_| first(yearly::year_messages(YEAR, "", yearly::Read::Whole(&[]), &yearly::Facts::default(), ""))),
     entry("atlas.month", "年度总结 · 每月要点", "Atlas", true, |_| first(yearly::month_messages(YEAR, "2026-01", "", false)).replace("1 月", "〔月份〕")),
     entry("atlas.piece", "年度总结 · 分段要点", "Atlas", true, |_| first(yearly::piece_messages(YEAR, "2026-01", 1, 2, "")).replace("1 月", "〔月份〕")),

@@ -2385,6 +2385,11 @@ pub fn mock_calls(question: &str, system: &str, offered: &[&str]) -> Vec<ToolCal
     if !memo.is_empty() {
         return memo.into_iter().enumerate().map(|(i, (name, args))| ToolCall { id: format!("mock{i}"), name: name.into(), arguments: args.to_string() }).collect();
     }
+    // 委派 (2.0 P7): 「委派 / 交给…」 hands translations, a disk look, a Worker task to the background
+    let delegated: Vec<Value> = if offered.contains(&super::delegate::TOOL) { super::delegate::mock_calls(question) } else { vec![] };
+    if !delegated.is_empty() {
+        return delegated.into_iter().enumerate().map(|(i, args)| ToolCall { id: format!("mock{i}"), name: super::delegate::TOOL.into(), arguments: args.to_string() }).collect();
+    }
     let today = system.split("今天是 ").nth(1).map(|s| s.chars().take(10).collect::<String>()).filter(|d| common::check_date(&Some(d.clone()), "").is_ok());
     let Some(today) = today else { return vec![] };
     let has = |words: &[&str]| words.iter().any(|w| question.contains(w));
