@@ -15,7 +15,9 @@
 //! - 整理 (tidy.rs's pass, the 整理 preset): when the pinned layer is over PINNED_MAX or I asked (pref `memo.tidy`,
 //!   the 手册 or memory_tidy). The model proposes merges, rewrites and moves as JSON; Rust checks each like a tool
 //!   call and applies the good ones as one undoable step; pinned memos 60 days old and unused for 60 days (while 用到
-//!   is being recorded at all) go to the archive too. A line in the main conversation lists what changed. What it is
+//!   is being recorded at all) go to the archive too, then — still over PINNED_MAX — the longest unused, down to it. A line
+//!   in the main conversation lists what changed (after the reply being written; none for a full book's 整理 that changed
+//!   nothing). The history pointing at a reply regenerated away leads to its new one (`replaced`). What it is
 //!   told is mine to change (prompts.rs `TIDY_KEY`; the JSON stays the program's).
 //! - Vectors are a cache in search.db (`memory_vectors`, keyed by memo id with the text's hash).
 
@@ -57,8 +59,11 @@ pub const FIND: &str = "memory_find";
 pub const TIDY: &str = "memory_tidy";
 
 /// What a memo must not say: time that goes stale.
+/// (「下下周」「这周末」「今年年底」 are caught by what they contain; 「周末」「月底」「年底」「上次」「下次」 alone aren't here: 「每个
+/// 周末去爬山」 is a habit, 「2026 年底」 a date, and 上次 / 下次 have no date to write instead.)
 pub const RELATIVE: &[&str] = &[
     "今天", "明天", "昨天", "前天", "后天", "最近", "近期", "近来", "这几天", "前几天", "过几天", "刚才", "刚刚", "下周", "上周", "这周", "本周", "下个月", "上个月", "这个月", "本月", "下月", "上月", "明年", "去年", "今年", "下礼拜", "上礼拜",
+    "今早", "今晨", "今晚", "昨晚", "明早", "明晚", "前年", "后年", "这两天", "前两天", "前阵子", "这阵子",
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -164,7 +169,44 @@ pub fn history(conn: &Connection, id: i64) -> Result<Vec<History>, String> {
     let rows = st
         .query_map([id], |r| Ok(History { id: r.get(0)?, memo_id: r.get(1)?, action: r.get(2)?, before: r.get(3)?, after: r.get(4)?, by: r.get(5)?, message_id: r.get(6)?, tidy_id: r.get(7)?, created_at: r.get(8)? }))
         .map_err(err)?;
-    rows.collect::<Result<_, _>>().map_err(err)
+    let mut out: Vec<History> = rows.collect::<Result<_, _>>().map_err(err)?;
+    let moved: std::collections::HashMap<String, i64> = store::pref_get(conn, REPLACED)?.unwrap_or_default();
+    for h in out.iter_mut() {
+        // a reply regenerated away: its new one (and that one's, if it went too)
+        for _ in 0..32 {
+            match h.message_id.and_then(|m| moved.get(&m.to_string())) {
+                Some(next) => h.message_id = Some(*next),
+                None => break,
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Replies regenerated away that the history points at → the reply that took their place (a preference: the rows
+/// themselves were written by undoable steps, and changing them would block ⌘Z).
+const REPLACED: &str = "memo.replaced";
+
+/// The main conversation's `gone` messages (an old reply, an old question with its replies) make way for `reply`
+/// (chat.rs `retire`): the history pointing at them leads there.
+pub fn replaced(conn: &Connection, gone: &[i64], reply: i64) -> Result<(), String> {
+    let mut moved: std::collections::HashMap<String, i64> = store::pref_get(conn, REPLACED)?.unwrap_or_default();
+    let mut changed = false;
+    for g in gone {
+        // one led here earlier leads on
+        for to in moved.values_mut().filter(|to| **to == *g) {
+            *to = reply;
+            changed = true;
+        }
+        if conn.query_row("SELECT EXISTS (SELECT 1 FROM memo_history WHERE message_id = ?1)", [g], |r| r.get::<_, bool>(0)).map_err(err)? {
+            moved.insert(g.to_string(), reply);
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(());
+    }
+    store::pref_set(conn, REPLACED, &moved)
 }
 
 /// The pinned layer as the system message carries it ([编号] for the tools); empty groups left out.
@@ -240,19 +282,48 @@ pub fn secret(text: &str) -> bool {
             run = 0;
         }
     }
-    let lower = text.to_lowercase();
-    let word = |ws: &[&str]| ws.iter().any(|w| lower.contains(w));
-    // a code word followed by something that could be one
-    let longest = |min: usize| {
-        let mut n = 0;
-        let mut best = 0;
-        for c in text.chars() {
-            n = if c.is_ascii_alphanumeric() { n + 1 } else { 0 };
-            best = best.max(n);
-        }
-        best >= min
-    };
-    (word(&["密码", "验证码", "口令", "动态码", "password", "pin码", "pin 码", "cvv", "安全码"]) && longest(4)) || (word(&["身份证", "卡号", "护照号", "证件号", "银行卡"]) && longest(6))
+    // a code word with what could be one right after it (「密码是 abcd1234」), not anywhere in the text (「密码学课 2026 年」)
+    code_after(text, &["密码", "验证码", "口令", "动态码", "password", "pin码", "pin 码", "cvv", "安全码"], 4) || code_after(text, &["身份证", "卡号", "护照号", "证件号", "银行卡"], 6)
+}
+
+/// Between a code word and its code: at most this many characters…
+const CODE_GAP: usize = 6;
+/// …of these (spaces, punctuation and ASCII words count too): 「是」「改成了」「设为」「：」.
+const CODE_LINKS: &str = "是为成改设换用叫了都号码的：:=＝，,、 ";
+
+/// One of `words` followed within CODE_GAP characters (only CODE_LINKS, punctuation or short ASCII words between) by a run
+/// of `min` or more ASCII letters and digits.
+fn code_after(text: &str, words: &[&str], min: usize) -> bool {
+    let lower: Vec<char> = text.to_lowercase().chars().collect();
+    words.iter().any(|w| {
+        let w: Vec<char> = w.chars().collect();
+        (0..lower.len().saturating_sub(w.len() - 1)).filter(|&i| lower[i..].starts_with(&w)).any(|i| {
+            let rest = &lower[i + w.len()..];
+            let mut j = 0;
+            while j < rest.len() && j <= CODE_GAP {
+                let c = rest[j];
+                if c.is_ascii_alphanumeric() {
+                    let run = rest[j..].iter().take_while(|c| c.is_ascii_alphanumeric()).count();
+                    if run >= min {
+                        return true;
+                    }
+                    j += run;
+                } else if CODE_LINKS.contains(c) || c.is_ascii_punctuation() || c.is_whitespace() {
+                    j += 1;
+                } else {
+                    return false;
+                }
+            }
+            false
+        })
+    })
+}
+
+/// The relative time word `text` says, if any (「以前年轻时」「以后年纪大了」 aren't 前年 / 后年).
+pub fn relative(text: &str) -> Option<&'static str> {
+    RELATIVE.iter().copied().find(|w| {
+        text.match_indices(*w).any(|(i, _)| !(matches!(*w, "前年" | "后年") && text[..i].ends_with(['以', '之', '然'])))
+    })
 }
 
 /// A memo's text as it may be kept; `strict`: 柚子's (relative time turned down too).
@@ -269,7 +340,7 @@ pub fn check(text: &str, strict: bool) -> Result<String, String> {
         return Err("像是密码、证件号、卡号或验证码：这些永远不记。".into());
     }
     if strict {
-        if let Some(w) = RELATIVE.iter().find(|w| t.contains(**w)) {
+        if let Some(w) = relative(t) {
             return Err(format!("写了「{w}」：换成具体的日期（看上面的「今天是」），记忆不写会过时的说法。"));
         }
     }
@@ -874,8 +945,25 @@ pub fn apply_tidy(conn: &Connection, reason: &str, reply: &str, day: &str) -> Re
             _ => {}
         }
     }
+    // still over PINNED_MAX (the model moved too little): the longest unused (用到, else last changed) go to the archive
+    let mut left = pinned(&tx)?;
+    if left.len() > PINNED_MAX {
+        let when = |m: &Memo| m.last_used.clone().unwrap_or_else(|| m.updated_at.clone()).chars().take(10).collect::<String>();
+        left.sort_by(|a, b| when(a).cmp(&when(b)).then(a.id.cmp(&b.id)));
+        let over = left.len() - PINNED_MAX;
+        for m in left.into_iter().take(over) {
+            set_layer(&tx, m.id, "archive", by)?;
+            out.changes.push(format!("挪到档案（常驻满了，最久没用到）：{}", m.content));
+        }
+    }
     tx.commit()?;
     Ok(out)
+}
+
+/// A 整理 gets its line in the main conversation: always when I asked; when the book was full only if something changed
+/// (else it said 「没有要改的」 every day).
+pub fn says(reason: &str, t: &Tidied) -> bool {
+    reason == "asked" || !t.changes.is_empty()
 }
 
 /// The main conversation's line about a 整理.
@@ -923,7 +1011,11 @@ pub async fn tidy_pass(app: &AppHandle, target: &super::provider::Target, opts: 
     let t = st.with_youzi_undo("柚子：整理记忆本", |c| apply_tidy(c, reason, &reply, &day))?;
     st.youzi.with_db(|c| {
         store::pref_set(c, TIDY_PREF, &false)?;
-        super::talk::append(c, "记忆本 · 整理", &tidy_line(&t), None).map(|_| ())
+        // after the reply being written, if one is (talk.rs `post`); a 整理 nobody asked for that changed nothing says nothing
+        if !says(reason, &t) {
+            return Ok(());
+        }
+        super::talk::post(c, None, "记忆本 · 整理", &tidy_line(&t), None, &|s| st.youzi.runs.busy_in(s))
     })?;
     if !t.skipped.is_empty() {
         eprintln!("[memo] 整理时跳过：{}", t.skipped.join("；"));

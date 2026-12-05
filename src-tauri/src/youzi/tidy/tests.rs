@@ -60,6 +60,48 @@ fn segments_close_on_gaps_and_size() {
     assert_eq!(segments(&c, s).unwrap().len(), 3);
 }
 
+/// 2.0 review: in a window too small for RAW beside the rest, the recent text starts later (at a done segment), so what
+/// doesn't fit is summarised and recalled, never dropped by `fit`; recall looks before the same start, and the start
+/// stays where it moved.
+#[test]
+fn a_small_window_moves_the_recent_text_instead_of_dropping_it() {
+    use crate::youzi::context::{self, raw_budget, recent_from, Counter, Sizes, MIN_RAW, TOOLS_ROOM};
+    let c = memory_db();
+    let s = crate::youzi::talk::main_id(&c).unwrap();
+    // ten talks of six long messages, hours apart: about 30K tokens, within RAW
+    for g in 0..10 {
+        for i in 0..6 {
+            let role = if i % 2 == 0 { "user" } else { "assistant" };
+            say(&c, s, role, &format!("第 {g} 段第 {i} 句：{}", "字".repeat(490)), &at(1 + g, 1, i));
+        }
+    }
+    let now = at(20, 0, 0);
+    sync(&c, s, &now).unwrap();
+    do_jobs(&c, s, &now);
+    assert!(states(&c, s).iter().all(|x| x == "done"));
+    assert_eq!((raw_budget(None, 0), raw_budget(Some(1_000_000), 3000)), (RAW, RAW));
+    assert_eq!(raw_budget(Some(16_384), 3000), MIN_RAW);
+    assert_eq!(recent_from(&c, s, "问", None).unwrap(), 0);
+    // a 64K window: later, at a done segment's start, with what follows within its budget
+    let window = 65_536;
+    let from = recent_from(&c, s, "问", Some(window)).unwrap();
+    assert!(from > 0);
+    assert!(segments(&c, s).unwrap().iter().any(|g| g.last_id + 1 == from && g.state == "done"));
+    let after: i64 = lines(&c, s, from - 1, i64::MAX).unwrap().iter().map(|l| estimate(&l.text)).sum();
+    assert!(after <= raw_budget(Some(window), 0), "{after}");
+    // the request: the summaries before it, recall before the same start, and all of it fits beside the tools
+    let (_, turns) = context::turns_from(&c, s, from).unwrap();
+    let req = context::request_at(&c, s, &turns, "问", Some(from)).unwrap();
+    assert_eq!(req.main_from, Some(from));
+    assert!(req.summary.as_deref().is_some_and(|t| t.contains("模拟摘要")));
+    let sizes = tauri::async_runtime::block_on(Sizes::of(&req, &Counter::for_target(&crate::youzi::provider::Target::Mock { thinking: false, bill: None })));
+    let room = window - TOOLS_ROOM - context::reserve(window);
+    assert_eq!(context::select(&sizes, room).map(|x| x.dropped), Some(0));
+    // it stays where it moved (the cached prefix holds), a bigger window too
+    assert_eq!(recent_from(&c, s, "问", Some(window)).unwrap(), from);
+    assert_eq!(recent_from(&c, s, "问", Some(1_000_000)).unwrap(), from);
+}
+
 #[test]
 fn summaries_parse_and_give_up_after_three_failures() {
     assert_eq!(parse_summary("话题：雅思口语计划安排\n聊了目标"), ("雅思口语计划安排".into(), "聊了目标".into()));

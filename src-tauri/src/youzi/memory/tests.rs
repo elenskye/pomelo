@@ -37,6 +37,24 @@ fn the_rules_turn_down() {
     assert!(check("手机尾号 1234", false).is_ok());
 }
 
+/// 2.0 review: the code right after its word, not a word and a number anywhere; the words for time that goes stale that
+/// were missing, and the habits and dates that aren't.
+#[test]
+fn secrets_need_the_code_by_the_word_and_more_time_words_go_stale() {
+    for t in ["密码学课 2026 年开", "在学密码学，教材是 2nd 版", "验证码一般发到 iPhone 15 上", "护照照片 2026 年换", "银行卡丢了，2026-03 补办", "用 1Password 管密码", "pin 码改过，4 位"] {
+        assert!(check(t, false).is_ok(), "{t}");
+    }
+    for t in ["WiFi 密码：pomelo2026", "密码改成了 abcd1234", "password: hunter22", "门禁 pin 码 4821", "身份证号码 11010119900101", "护照号 E12345678", "卡号是 622202020000"] {
+        assert!(check(t, false).unwrap_err().contains("永远不记"), "{t}");
+    }
+    for t in ["今晚去吃火锅", "明早 8 点的车", "前年去过京都", "后年想换工作", "这两天在搬家", "前阵子换了工作", "下下周要交论文", "这周末去爬山", "今年年底考雅思"] {
+        assert!(check(t, true).unwrap_err().contains("具体的日期"), "{t}");
+    }
+    for t in ["每个周末去爬山", "每个月底交房租", "2026 年底考雅思", "以前年轻时学过钢琴", "以后年纪大了想住海边", "下次见面带书"] {
+        assert!(check(t, true).is_ok(), "{t}");
+    }
+}
+
 #[test]
 fn add_edit_merge_move_delete_keep_their_history() {
     let c = memory_db();
@@ -169,11 +187,47 @@ fn when_a_tidy_is_needed() {
         add(&c, g, &format!("第 {i} 条"), "pinned", By::me()).unwrap();
     }
     assert_eq!(tidy_needed(&c).unwrap(), Some("full"));
-    // a 整理 today that kept them all: not again until tomorrow
-    apply_tidy(&c, "full", "{}", &today(&c).unwrap()).unwrap();
+    // a 整理 brings 常驻 down to PINNED_MAX even when the model moved nothing (2.0 review)
+    let t = apply_tidy(&c, "full", "{}", &today(&c).unwrap()).unwrap();
+    assert_eq!(pinned(&c).unwrap().len(), PINNED_MAX);
+    assert_eq!(t.changes, ["挪到档案（常驻满了，最久没用到）：第 0 条"]);
+    // over again the same day: not until tomorrow
+    add(&c, g, "又一条", "pinned", By::me()).unwrap();
     assert_eq!(tidy_needed(&c).unwrap(), None);
     c.execute("UPDATE memo_tidies SET created_at = '2020-01-01T00:00:00Z'", []).unwrap();
     assert_eq!(tidy_needed(&c).unwrap(), Some("full"));
+}
+
+/// 2.0 review: over PINNED_MAX after the model's ops, the longest unused (用到, else last changed) go to the archive, in
+/// the same step and the same changes; a full book's 整理 that changed nothing says nothing in the main conversation.
+#[test]
+fn a_tidy_keeps_the_pinned_layer_within_its_size() {
+    let c = memory_db();
+    let g = gid(&c, "关于我");
+    let ids: Vec<i64> = (0..PINNED_MAX + 2).map(|i| add(&c, g, &format!("第 {i} 条"), "pinned", By::me()).unwrap()).collect();
+    c.execute("UPDATE memos SET updated_at = '2026-11-01T08:00:00.000Z'", []).unwrap();
+    c.execute("INSERT INTO memo_uses (memo_id, last_used, uses) VALUES (?1, '2026-12-01', 4), (?2, '2026-10-01', 1)", [ids[0], ids[10]]).unwrap();
+    // the model merges two: one over still, so the longest unused goes (the one used in October, before the rest's November)
+    let reply = format!("{{\"ops\": [{{\"op\": \"merge\", \"ids\": [{}, {}], \"content\": \"第 1 条和第 2 条\"}}]}}", ids[1], ids[2]);
+    let t = apply_tidy(&c, "full", &reply, "2026-12-02").unwrap();
+    assert_eq!(t.changes, ["合并成：第 1 条和第 2 条", "挪到档案（常驻满了，最久没用到）：第 10 条"]);
+    assert_eq!(pinned(&c).unwrap().len(), PINNED_MAX);
+    assert_eq!(get(&c, ids[10]).unwrap().layer, "archive");
+    assert_eq!(get(&c, ids[0]).unwrap().layer, "pinned");
+    // the next ones by when they last changed, then by number
+    for i in 0..3 {
+        add(&c, g, &format!("新的 {i}"), "pinned", By::me()).unwrap();
+    }
+    let t = apply_tidy(&c, "full", "{}", "2026-12-02").unwrap();
+    assert_eq!(t.changes, ["挪到档案（常驻满了，最久没用到）：第 3 条", "挪到档案（常驻满了，最久没用到）：第 4 条", "挪到档案（常驻满了，最久没用到）：第 5 条"]);
+    // undone in one step with the rest of the 整理 (the caller's with_youzi_undo): one tidy, its history rows
+    let tidy: i64 = c.query_row("SELECT max(id) FROM memo_tidies", [], |r| r.get(0)).unwrap();
+    let rows: i64 = c.query_row("SELECT count(*) FROM memo_history WHERE tidy_id = ?1 AND action = 'archive'", [tidy], |r| r.get(0)).unwrap();
+    assert_eq!(rows, 3);
+    // its line: always when asked; when full only if something changed
+    assert!(says("asked", &Tidied::default()));
+    assert!(!says("full", &Tidied::default()));
+    assert!(says("full", &t));
 }
 
 #[test]

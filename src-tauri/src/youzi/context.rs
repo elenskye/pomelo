@@ -278,18 +278,72 @@ pub fn reads_memory(conn: &Connection, session_id: i64, kind: &str) -> Result<bo
     })
 }
 
-/// The request for a question asked after `turns` (the path before it) in `session_id`.
-pub fn request(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &str) -> Result<Request, String> {
+/// What the system message carries for `session_id`: its own part, the 记忆本's pinned layer (when it goes), its kind, and
+/// whether a 子对话 reads the 记忆本.
+fn told(conn: &Connection, session_id: i64) -> Result<(String, String, String, bool), String> {
     let system = super::talk::system(conn, session_id)?;
-    let (thinking, effort) = conn.query_row("SELECT thinking, effort FROM sessions WHERE id = ?1", [session_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(super::super::modules::common::err)?;
-    // the main conversation (2.0 P4): what came before the recent text as summaries (tidy.rs)
     // the 记忆本's pinned layer (2.0 P5): the main conversation, temp sessions and schedules' runs read it
-    // a 子对话 (2.0 P6) when its 读记忆 is on; and it is tidied like the main conversation
+    // a 子对话 (2.0 P6) when its 读记忆 is on
     let kind = super::talk::kind(conn, session_id)?;
     let side_reads = kind == super::talk::SIDE && super::library::setup(conn, session_id)?.memo_read;
     let memory = if reads_memory(conn, session_id, &kind)? || side_reads { super::memory::section(conn)? } else { String::new() };
+    Ok((system, memory, kind, side_reads))
+}
+
+/// Besides the recent text, what a window must hold that the request doesn't show yet: the tools' definitions with the
+/// lookup, writing and skill rules (the main conversation's whole set: `tools::tests`), and what follows the question
+/// (recalled passages, archive memos).
+pub const TOOLS_ROOM: i64 = 24_000;
+pub const ASIDE_ROOM: i64 = 4000;
+/// The recent text's least budget.
+pub const MIN_RAW: i64 = 1000;
+
+/// The recent text's budget in `window` (None: tidy.rs's RAW as it is), `fixed` being what always goes with it (the
+/// system message with the 记忆本 and the question): RAW, or — in a window too small for it beside that, the summaries
+/// (EARLIER_TOKENS at most), TOOLS_ROOM, ASIDE_ROOM and the room `chat::generate` keeps (`reserve` for the results, then
+/// `select`'s for the reply) — what is left, at 4/5: the text grows to 1.25× before tidy.rs moves its start, and still
+/// fits (2.0 review: past a fixed RAW a small window's `fit` dropped the oldest of it every time, summarised nowhere and
+/// recalled from nowhere).
+pub fn raw_budget(window: Option<i64>, fixed: i64) -> i64 {
+    let Some(w) = window else { return super::tidy::RAW };
+    let left = w - TOOLS_ROOM - reserve(w);
+    let room = left - reserve(left) - fixed - ASIDE_ROOM - super::tidy::EARLIER_TOKENS - PROMPT_OVERHEAD - 3 * PER_MESSAGE;
+    super::tidy::RAW.min(room * 4 / 5).max(MIN_RAW)
+}
+
+/// Where a tidied session's recent text starts for a question `prompt` answered in `window` (`raw_budget`; moves the
+/// stored start when it must); 0 for one that isn't tidied (all of it is history). Recall looks before the same start.
+pub fn recent_from(conn: &Connection, session_id: i64, prompt: &str, window: Option<i64>) -> Result<i64, String> {
+    if !super::tidy::tidied(&super::talk::kind(conn, session_id)?) {
+        return Ok(0);
+    }
+    let budget = match window {
+        None => super::tidy::RAW,
+        Some(_) => {
+            let (system, memory, _, _) = told(conn, session_id)?;
+            raw_budget(window, estimate(&system) + estimate(&memory) + estimate(prompt))
+        }
+    };
+    super::tidy::raw_from(conn, session_id, budget)
+}
+
+/// The request for a question asked after `turns` (the path before it) in `session_id`.
+#[cfg(test)]
+pub fn request(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &str) -> Result<Request, String> {
+    request_at(conn, session_id, turns, prompt, None)
+}
+
+/// `request` with the recent text starting at `from` (`recent_from`; None: for tidy.rs's RAW).
+pub fn request_at(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &str, from: Option<i64>) -> Result<Request, String> {
+    let (thinking, effort) = conn.query_row("SELECT thinking, effort FROM sessions WHERE id = ?1", [session_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(super::super::modules::common::err)?;
+    // the main conversation (2.0 P4): what came before the recent text as summaries (tidy.rs)
+    // a 子对话 (2.0 P6) is tidied like the main conversation
+    let (system, memory, kind, side_reads) = told(conn, session_id)?;
     if super::tidy::tidied(&kind) {
-        let from = super::tidy::raw_from(conn, session_id, super::tidy::RAW)?;
+        let from = match from {
+            Some(f) => f,
+            None => super::tidy::raw_from(conn, session_id, super::tidy::RAW)?,
+        };
         let (history, looked) = history_of(turns.iter().filter(|t| t.id >= from));
         let earlier = super::tidy::earlier(conn, session_id, from)?;
         if kind == super::talk::MAIN {
@@ -641,9 +695,16 @@ async fn run(app: AppHandle, job: Arc<SummaryJob>, route: Route, plan: Plan) {
     }
 }
 
-/// The conversation's shown path and its turns as the next question's request reads them (`request`).
+/// The conversation's shown path (a tidied one's recent text) and its turns as the next question's request reads them
+/// (`request`).
+#[cfg(test)]
 pub fn turns_of(c: &Connection, session_id: i64) -> Result<(Vec<chat::Message>, Vec<Turn>), String> {
-    let shown = chat::path(c, session_id)?;
+    turns_from(c, session_id, recent_from(c, session_id, "", None)?)
+}
+
+/// The same from message `from` on (`recent_from`): the main conversation reads only those (chat.rs `path_from`).
+pub fn turns_from(c: &Connection, session_id: i64, from: i64) -> Result<(Vec<chat::Message>, Vec<Turn>), String> {
+    let (shown, _) = chat::path_from(c, session_id, from)?;
     let mut turns = vec![];
     for m in &shown {
         let queries = if m.role == "assistant" { super::data::queries_of_message(c, m.id)? } else { vec![] };
@@ -663,12 +724,16 @@ pub async fn youzi_context(app: AppHandle, session_id: i64, prompt: String) -> R
         return Ok(None);
     }
     let Ok(route) = st.youzi.measure_route() else { return Ok(None) };
-    let (req, summarizable) = st.youzi.with_db(|c| {
-        let (shown, turns) = turns_of(c, session_id)?;
-        let summarizable = shown.iter().any(|m| m.role == "assistant" && m.state == "complete" && !m.content.trim().is_empty());
-        Ok((request(c, session_id, &turns, prompt.trim())?, summarizable))
-    })?;
     let window = window(&route).await;
+    let (req, summarizable) = st.youzi.with_db(|c| {
+        // as sending will: the recent text for this window, and only it read
+        let from = recent_from(c, session_id, prompt.trim(), Some(window))?;
+        let (shown, turns) = turns_from(c, session_id, from)?;
+        let finished = |m: &chat::Message| m.role == "assistant" && m.state == "complete" && !m.content.trim().is_empty();
+        let summarizable = shown.iter().any(finished)
+            || (from > 0 && c.query_row("SELECT EXISTS (SELECT 1 FROM messages WHERE session_id = ?1 AND role = 'assistant' AND state = 'complete' AND trim(content) <> '')", [session_id], |r| r.get(0)).map_err(err)?);
+        Ok((request_at(c, session_id, &turns, prompt.trim(), Some(from))?, summarizable))
+    })?;
     let counter = Counter::for_target(&route.target);
     // as sending will: the profile's 思考, earlier lookups that may go, room kept for looking things up in Pomelo
     let (mut req, mut kept) = (Request { thinking: route.level.thinking(), effort: route.level.effort(), ..req }, 0);

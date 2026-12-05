@@ -357,7 +357,8 @@ pub struct Status {
 /// and keeps the menu bar current. Mock mode only refreshes the menu bar and the idle stops.
 /// Every 5 minutes it also takes the day's backups if missing: Pomelo may stay hidden in the menu
 /// bar for days, so launch / window focus alone can no longer be relied on. Every 30 s (first 5 s
-/// after launch) it runs the 定时任务 that are due (schedule.rs), every minute it tidies the main conversation (tidy.rs), and posts the day's 系统通知 once their time comes
+/// after launch) it runs the 定时任务 that are due (schedule.rs), every minute it tidies the main conversation (tidy.rs), every 30 s (10 s after launch) it sends
+/// what waits for an idle main conversation (talk.rs `resume`), and posts the day's 系统通知 once their time comes
 /// (notify.rs), 20 s in it starts 本机识别 of the 知识库 scans (scans.rs), and every 10 minutes it compares the
 /// 知识库 folders with their index (knowledge.rs).
 pub fn spawn_monitor(app: AppHandle) {
@@ -383,6 +384,10 @@ pub fn spawn_monitor(app: AppHandle) {
             }
             if tick % 60 == 40 && st.youzi.is_open() {
                 tauri::async_runtime::spawn(tidy::run(app.clone()));
+            }
+            // what waits for an idle main conversation (a restart left its queue, a 定时 result, a 委派's conclusion)
+            if tick % 30 == 10 && st.youzi.is_open() {
+                tauri::async_runtime::spawn(talk::resume(app.clone()));
             }
             if tick % 30 == 15 {
                 crate::notify::check(&app);

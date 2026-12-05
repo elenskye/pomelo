@@ -209,10 +209,15 @@ pub async fn search(app: &AppHandle, access: &Access, sources: &mut Sources, arg
 /// The main conversation's days with messages in `month` (YYYY-MM), local.
 pub fn days(conn: &Connection, month: &str) -> Result<Vec<String>, String> {
     let main = super::talk::main_id(conn)?;
+    // the month's local start and end as UTC times, so `messages_by_day` finds its messages (not the whole conversation
+    // turned into local days)
     let mut st = conn
-        .prepare("SELECT DISTINCT date(created_at, 'localtime') AS d FROM messages WHERE session_id = ?1 AND state <> 'streaming' AND d LIKE ?2 ORDER BY d")
+        .prepare(
+            "SELECT DISTINCT date(created_at, 'localtime') AS d FROM messages WHERE session_id = ?1 AND state <> 'streaming'
+             AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', ?2, 'utc') AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ', ?2, '+1 month', 'utc') ORDER BY d",
+        )
         .map_err(err)?;
-    let rows = st.query_map(params![main, format!("{month}%")], |r| r.get(0)).map_err(err)?;
+    let rows = st.query_map(params![main, format!("{month}-01")], |r| r.get(0)).map_err(err)?;
     rows.collect::<Result<_, _>>().map_err(err)
 }
 

@@ -218,24 +218,127 @@ pub fn path(conn: &Connection, session_id: i64) -> Result<Vec<Message>, String> 
 /// The last `limit` messages of the path before `before` (None: its end), and whether there are earlier ones (the main
 /// conversation loads by pages, talk.rs).
 pub fn page(conn: &Connection, session_id: i64, before: Option<i64>, limit: usize) -> Result<(Vec<Message>, bool), String> {
+    let (mut out, more) = bare_page(conn, session_id, before, limit)?;
+    fill(conn, session_id, &mut out)?;
+    Ok((out, more))
+}
+
+/// `page` without what goes with the messages. The main conversation walks back from where the page ends (`main_leaf`).
+fn bare_page(conn: &Connection, session_id: i64, before: Option<i64>, limit: usize) -> Result<(Vec<Message>, bool), String> {
+    if let Some(leaf) = main_leaf(conn, session_id)? {
+        // before one of its messages: from the one before it; else from its end (as the path does)
+        let start = match before.map(|b| bare_one(conn, session_id, b)).transpose()?.flatten() {
+            Some(b) => b.parent,
+            None => leaf,
+        };
+        if let Some((mut back, next)) = walk_back(conn, session_id, start, |got| got.len() >= limit)? {
+            back.reverse();
+            return Ok((back, next.is_some()));
+        }
+    }
     let mut all = bare_path(conn, session_id)?;
     let end = before.and_then(|b| all.iter().position(|m| m.id == b)).unwrap_or(all.len());
     all.truncate(end);
     let start = end.saturating_sub(limit);
-    let mut out = all.split_off(start);
-    fill(conn, session_id, &mut out)?;
+    let out = all.split_off(start);
     Ok((out, start > 0))
+}
+
+/// The shown path from message `from` on (by id, as tidy.rs's recent text), oldest first, with what goes with them; and
+/// the path's last message. The main conversation reads only those (`main_leaf`), any other walks its whole path.
+pub(crate) fn path_from(conn: &Connection, session_id: i64, from: i64) -> Result<(Vec<Message>, Option<i64>), String> {
+    let (mut out, leaf) = bare_tail(conn, session_id, from)?;
+    fill(conn, session_id, &mut out)?;
+    Ok((out, leaf))
+}
+
+fn bare_tail(conn: &Connection, session_id: i64, from: i64) -> Result<(Vec<Message>, Option<i64>), String> {
+    if let Some(leaf) = main_leaf(conn, session_id)? {
+        let want: i64 = conn.query_row("SELECT count(*) FROM messages WHERE session_id = ?1 AND id >= ?2", [session_id, from], |r| r.get(0)).map_err(err)?;
+        let mut got = 0;
+        let walked = walk_back(conn, session_id, leaf, |back| {
+            if back.last().is_some_and(|m| m.id >= from) {
+                got += 1;
+            }
+            got >= want
+        })?;
+        if let Some((back, _)) = walked {
+            let out: Vec<Message> = back.into_iter().rev().filter(|m| m.id >= from).collect();
+            // all of them on its one line (else walk the path as for any other)
+            if out.len() as i64 == want {
+                return Ok((out, leaf));
+            }
+        }
+    }
+    let all = bare_path(conn, session_id)?;
+    let leaf = all.last().map(|m| m.id);
+    Ok((all.into_iter().filter(|m| m.id >= from).collect(), leaf))
+}
+
+/// The path's last message (where a new one goes).
+pub(crate) fn leaf(conn: &Connection, session_id: i64) -> Result<Option<i64>, String> {
+    match main_leaf(conn, session_id)? {
+        Some(leaf) => Ok(leaf),
+        None => Ok(bare_path(conn, session_id)?.last().map(|m| m.id)),
+    }
+}
+
+/// The main conversation is one line (no versions; `begin_version` and `retire` keep it so): its shown path is everything
+/// from its one root to its one leaf, so it is walked back from there reading only what is wanted, not whole (months of
+/// talk made each sentence and each page walk and fill thousands). The leaf: Some(None) when it is empty; None when the
+/// session isn't the main conversation, or isn't one line after all (then the path is walked as for any other).
+fn main_leaf(conn: &Connection, session_id: i64) -> Result<Option<Option<i64>>, String> {
+    let kind: Option<String> = conn.query_row("SELECT kind FROM sessions WHERE id = ?1", [session_id], |r| r.get(0)).optional().map_err(err)?;
+    if kind.as_deref() != Some(super::talk::MAIN) {
+        return Ok(None);
+    }
+    let mut st = conn.prepare("SELECT id FROM messages m WHERE m.session_id = ?1 AND NOT EXISTS (SELECT 1 FROM messages c WHERE c.parent_id = m.id) LIMIT 2").map_err(err)?;
+    let leaves: Vec<i64> = st.query_map([session_id], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    Ok(match leaves.as_slice() {
+        [one] => Some(Some(*one)),
+        [] if !conn.query_row("SELECT EXISTS (SELECT 1 FROM messages WHERE session_id = ?1)", [session_id], |r| r.get::<_, bool>(0)).map_err(err)? => Some(None),
+        _ => None,
+    })
+}
+
+/// Walks back from `start` (read) through the parents until `enough` says so (asked before each step, with what was read,
+/// newest first): those, and the one it would read next. None: a link left the session or looped.
+fn walk_back(conn: &Connection, session_id: i64, start: Option<i64>, mut enough: impl FnMut(&[Message]) -> bool) -> Result<Option<(Vec<Message>, Option<i64>)>, String> {
+    let mut out: Vec<Message> = vec![];
+    let mut seen = HashSet::new();
+    let mut next = start;
+    while let Some(id) = next {
+        if enough(&out) {
+            break;
+        }
+        if !seen.insert(id) {
+            return Ok(None);
+        }
+        let Some(m) = bare_one(conn, session_id, id)? else { return Ok(None) };
+        next = m.parent;
+        out.push(m);
+    }
+    Ok(Some((out, next)))
+}
+
+// Tests: messages read one by one, and filled (the main conversation must read only what it needs).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static READS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// One message of the session without what goes with it.
+fn bare_one(conn: &Connection, session_id: i64, id: i64) -> Result<Option<Message>, String> {
+    #[cfg(test)]
+    READS.with(|r| r.set((r.get().0 + 1, r.get().1)));
+    conn.query_row(&format!("SELECT {MESSAGE_COLS} FROM messages m LEFT JOIN runs r ON r.id = m.run_id WHERE m.id = ?1 AND m.session_id = ?2"), [id, session_id], message_row).optional().map_err(err)
 }
 
 /// The path's messages without what goes with them.
 pub(crate) fn bare_path(conn: &Connection, session_id: i64) -> Result<Vec<Message>, String> {
     let root: Option<Option<i64>> = conn.query_row("SELECT active_root_id FROM sessions WHERE id = ?1", [session_id], |r| r.get(0)).optional().map_err(err)?;
     let Some(root) = root else { return Err("找不到这个对话，可能已经被删除了".into()) };
-    let one = |id: i64| -> Result<Option<Message>, String> {
-        conn.query_row(&format!("SELECT {MESSAGE_COLS} FROM messages m LEFT JOIN runs r ON r.id = m.run_id WHERE m.id = ?1 AND m.session_id = ?2"), [id, session_id], message_row)
-            .optional()
-            .map_err(err)
-    };
+    let one = |id: i64| bare_one(conn, session_id, id);
     // newest child of `parent` (NULL = roots): the fallback when a link is missing or broken
     let newest = |parent: Option<i64>| -> Result<Option<i64>, String> {
         conn.query_row(
@@ -269,6 +372,8 @@ pub(crate) fn bare_path(conn: &Connection, session_id: i64) -> Result<Vec<Messag
 
 /// What goes with each message: versions, files, lookups, cards…
 fn fill(conn: &Connection, session_id: i64, out: &mut [Message]) -> Result<(), String> {
+    #[cfg(test)]
+    READS.with(|r| r.set((r.get().0, r.get().1 + out.len())));
     for m in out.iter_mut() {
         let list = siblings(conn, session_id, m.parent, &m.role)?;
         m.version_count = list.len().max(1) as i64;
@@ -324,6 +429,9 @@ pub struct Extras {
     pub greeting: bool,
     /// Joined from elsewhere (2.0 P7, a 委派's conclusion): the question is tagged so, unseen until looked at.
     pub tag: Option<String>,
+    /// The window the reply will work in: a tidied conversation's recent text fits it (context.rs `recent_from`); None:
+    /// tidy.rs's RAW as it is.
+    pub window: Option<i64>,
 }
 
 /// The skills a run's question asked for.
@@ -362,20 +470,21 @@ pub fn begin_run_in(conn: &Connection, session_id: i64, prompts: &[String], mode
     let tx = Tx::begin(conn)?;
     tx.query_row("SELECT id FROM sessions WHERE id = ?1", [session_id], |r| r.get::<_, i64>(0)).optional().map_err(err)?.ok_or("找不到这个对话，可能已经被删除了")?;
     ask::cancel_in_session(&tx, session_id)?;
-    let shown = path(&tx, session_id)?;
-    // the main conversation and a 子对话: only the recent text is history (2.0 P4, P6; tidy.rs)
+    // the main conversation and a 子对话: only the recent text is history (2.0 P4, P6; tidy.rs), and only it is read
     let kind = super::talk::kind(&tx, session_id)?;
-    let from = if super::tidy::tidied(&kind) { super::tidy::raw_from(&tx, session_id, super::tidy::RAW)? } else { 0 };
-    let turns = shown.iter().filter(|m| m.id >= from).map(|m| turn_of(&tx, m)).collect::<Result<Vec<_>, _>>()?;
-    let mut request = context::request(&tx, session_id, &turns, &prompts.join("\n\n"))?;
+    let prompt = prompts.join("\n\n");
+    let from = context::recent_from(&tx, session_id, &prompt, extras.window)?;
+    let (shown, leaf) = path_from(&tx, session_id, from)?;
+    let turns = shown.iter().map(|m| turn_of(&tx, m)).collect::<Result<Vec<_>, _>>()?;
+    let mut request = context::request_at(&tx, session_id, &turns, &prompt, Some(from))?;
     // the main conversation's attachments go with their own question only (a 子对话's within its recent text, a temp one's
     // all keep going)
-    let earlier: Vec<i64> = if kind == super::talk::MAIN { vec![] } else { shown.iter().filter(|m| m.role == "user" && m.id >= from).map(|m| m.id).collect() };
+    let earlier: Vec<i64> = if kind == super::talk::MAIN { vec![] } else { shown.iter().filter(|m| m.role == "user").map(|m| m.id).collect() };
     request.sources = reading::sources(&tx, &earlier, &extras.attachments, &[], &extras.passages)?;
 
     tx.execute("INSERT INTO runs (session_id, model, model_name, state) VALUES (?1, ?2, ?3, 'running')", params![session_id, model, model_name]).map_err(err)?;
     let run_id = tx.last_insert_rowid();
-    let mut leaf = shown.last().map(|m| m.id);
+    let mut leaf = leaf;
     let mut user_id = 0;
     for p in prompts.iter().filter(|_| !extras.greeting) {
         tx.execute("INSERT INTO messages (session_id, run_id, parent_id, role, content, state, tag, unseen) VALUES (?1, ?2, ?3, 'user', ?4, 'complete', ?5, ?6)", params![session_id, run_id, leaf, p, extras.tag, extras.tag.is_some()]).map_err(err)?;
@@ -479,13 +588,25 @@ pub fn switch_version(conn: &Connection, id: i64, delta: i64) -> Result<i64, Str
 /// The question's attachments come along; `passages` were retrieved for this run.
 /// The main conversation (2.0 P3) has no versions: only its last question, and the old question or reply goes (what was
 /// joined after it moves under the new reply).
+#[cfg(test)]
 pub fn begin_version(conn: &Connection, source: i64, edited: Option<&str>, model: &str, model_name: &str, passages: &[Passage], memories: &[UsedMemory]) -> Result<Begun, String> {
+    begin_version_in(conn, source, edited, model, model_name, passages, memories, None)
+}
+
+/// `begin_version` with the window the reply will work in (`Extras::window`).
+#[allow(clippy::too_many_arguments)]
+pub fn begin_version_in(conn: &Connection, source: i64, edited: Option<&str>, model: &str, model_name: &str, passages: &[Passage], memories: &[UsedMemory], window: Option<i64>) -> Result<Begun, String> {
     let tx = Tx::begin(conn)?;
     let src = node(&tx, source)?;
     let main = super::talk::kind(&tx, src.session_id)? == super::talk::MAIN;
     let (question, prompt) = match edited {
         Some(text) => {
             if src.role != "user" || src.state != "complete" {
+                return Err("只能修改自己的问题".into());
+            }
+            // a 委派's conclusion came back as a question (tagged): it isn't mine to change
+            let tagged: bool = tx.query_row("SELECT tag IS NOT NULL FROM messages WHERE id = ?1", [src.id], |r| r.get(0)).map_err(err)?;
+            if tagged {
                 return Err("只能修改自己的问题".into());
             }
             let p = text.trim();
@@ -503,37 +624,56 @@ pub fn begin_version(conn: &Connection, source: i64, edited: Option<&str>, model
             (Some(q), p)
         }
     };
-    // the question's ancestors, oldest first
-    let mut chain = vec![];
-    let mut seen = HashSet::new();
-    let mut up = match &question {
-        Some(q) => q.parent,
-        None => src.parent,
-    };
-    while let Some(id) = up {
-        if !seen.insert(id) {
-            return Err("这个对话的消息链接坏了".into());
-        }
-        let n = node(&tx, id)?;
-        up = n.parent;
-        chain.push(n);
-    }
-    chain.reverse();
     let asked = question.as_ref().map_or(src.id, |q| q.id);
-    if main && super::talk::last_question(&tx, src.session_id)? != Some(asked) {
-        return Err("主对话里只能动最后一问".into());
+    // the main conversation: its last question only (edited: the last of mine; regenerated: the last one asked, a 委派's
+    // conclusion too)
+    if main {
+        let last = if edited.is_some() { super::talk::last_question(&tx, src.session_id)? } else { super::talk::last_asked(&tx, src.session_id)? };
+        if last != Some(asked) {
+            return Err("主对话里只能动最后一问".into());
+        }
     }
-    let from = if super::tidy::tidied(&super::talk::kind(&tx, src.session_id)?) { super::tidy::raw_from(&tx, src.session_id, super::tidy::RAW)? } else { 0 };
-    let earlier: Vec<i64> = if main { vec![] } else { chain.iter().filter(|m| m.role == "user" && m.id >= from).map(|m| m.id).collect() };
+    let from = context::recent_from(&tx, src.session_id, &prompt, window)?;
+    // the question's ancestors from `from` on, oldest first: the main conversation's path up to it (only the recent part
+    // read), any other's walked up from it
+    let fast = if main {
+        let (shown, _) = bare_tail(&tx, src.session_id, from)?;
+        shown.iter().position(|m| m.id == asked).map(|i| shown[..i].iter().map(|m| Node { id: m.id, session_id: src.session_id, parent: m.parent, role: m.role.clone(), content: m.content.clone(), state: m.state.clone() }).collect::<Vec<_>>())
+    } else {
+        None
+    };
+    let chain = match fast {
+        Some(chain) => chain,
+        None => {
+            let mut chain = vec![];
+            let mut seen = HashSet::new();
+            let mut up = match &question {
+                Some(q) => q.parent,
+                None => src.parent,
+            };
+            while let Some(id) = up {
+                if !seen.insert(id) {
+                    return Err("这个对话的消息链接坏了".into());
+                }
+                let n = node(&tx, id)?;
+                up = n.parent;
+                chain.push(n);
+            }
+            chain.reverse();
+            chain.retain(|m| m.id >= from);
+            chain
+        }
+    };
+    let earlier: Vec<i64> = if main { vec![] } else { chain.iter().filter(|m| m.role == "user").map(|m| m.id).collect() };
     let mut turns = vec![];
-    for m in chain.into_iter().filter(|m| m.id >= from) {
+    for m in chain {
         let queries = if m.role == "assistant" { data::queries_of_message(&tx, m.id)? } else { vec![] };
         let asks = if m.role == "assistant" { ask::of_message(&tx, m.id)? } else { vec![] };
         let cards = if m.role == "assistant" { janitor::in_history(&janitor::of_message(&tx, m.id)?) } else { String::new() };
         turns.push(Turn { id: m.id, role: m.role, content: m.content, state: m.state, queries, asks, cards });
     }
     ask::cancel_in_session(&tx, src.session_id)?;
-    let mut request = context::request(&tx, src.session_id, &turns, &prompt)?;
+    let mut request = context::request_at(&tx, src.session_id, &turns, &prompt, Some(from))?;
     let attachments: Vec<i64> = files::attachments_of(&tx, asked)?.into_iter().map(|f| f.id).collect();
     request.sources = reading::sources(&tx, &earlier, &attachments, &[], passages)?;
 
@@ -577,7 +717,8 @@ pub fn begin_version(conn: &Connection, source: i64, edited: Option<&str>, model
 }
 
 /// The main conversation's old question or reply, once its new version is begun: what was joined after it (a 定时
-/// result) moves under `reply`, then it goes (an old question with its replies).
+/// result) moves under `reply`, then it goes (an old question with its replies). The 记忆本's history keeps pointing at
+/// it (an undoable step wrote that row: changing it would block ⌘Z) and is led on to `reply` (memory.rs `replaced`).
 fn retire(conn: &Connection, old: i64, reply: i64) -> Result<(), String> {
     let ends: Vec<i64> = match node(conn, old)?.role.as_str() {
         "assistant" => vec![old],
@@ -587,9 +728,13 @@ fn retire(conn: &Connection, old: i64, reply: i64) -> Result<(), String> {
             rows.collect::<Result<_, _>>().map_err(err)?
         }
     };
-    for e in ends {
-        conn.execute("UPDATE messages SET parent_id = ?1 WHERE parent_id = ?2 AND id <> ?1", [reply, e]).map_err(err)?;
+    for e in &ends {
+        conn.execute("UPDATE messages SET parent_id = ?1 WHERE parent_id = ?2 AND id <> ?1", [reply, *e]).map_err(err)?;
     }
+    // the 记忆本's history that pointed at the reply going now leads to the new one (「跳到那句话」)
+    let mut gone = ends;
+    gone.push(old);
+    memory::replaced(conn, &gone, reply)?;
     conn.execute("DELETE FROM messages WHERE id = ?1", [old]).map(|_| ()).map_err(err)
 }
 
@@ -875,6 +1020,9 @@ fn finalize(app: &AppHandle, shared: &Shared, state: &'static str, error: Option
     st.youzi.changed();
     if shared.main && state != "interrupted" {
         super::talk::after_reply(app, shared.session_id);
+    } else if state != "interrupted" {
+        // a 定时 result waiting for this 子对话's reply joins now (talk.rs)
+        super::talk::flush_joins(app);
     }
 }
 
@@ -1307,13 +1455,15 @@ struct AppHost<'a> {
 /// The runs of the earlier replies on the conversation's shown path (the main conversation: its last page only).
 fn earlier_runs(c: &Connection, run_id: i64) -> Result<Vec<i64>, String> {
     let session: i64 = c.query_row("SELECT session_id FROM runs WHERE id = ?1", [run_id], |r| r.get(0)).map_err(err)?;
-    let mut shown = path(c, session)?;
-    if super::talk::kind(c, session)? == super::talk::MAIN {
+    let shown = if super::talk::kind(c, session)? == super::talk::MAIN {
         // one page back, within the recent text the model sees
-        shown.drain(..shown.len().saturating_sub(super::talk::PAGE));
+        let (mut shown, _) = bare_page(c, session, None, super::talk::PAGE)?;
         let from = super::tidy::raw_start(c, session)?;
         shown.retain(|m| m.id >= from);
-    }
+        shown
+    } else {
+        bare_path(c, session)?
+    };
     Ok(shown.into_iter().filter(|m| m.role == "assistant").filter_map(|m| m.run_id).filter(|r| *r != run_id).collect())
 }
 
@@ -1870,13 +2020,15 @@ async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_json::Value], 
             } else {
                 host.lookup(call, budget).await
             };
+            // saved before anything else awaits (a local model's count does): a reply stopped by 插话 right after a call
+            // (a memo written) still shows what it did
+            host.record(position, round, call, Query::of(&answer));
+            position += 1;
             let c = counter.count(&answer.text).await + context::PER_MESSAGE;
             used += c;
             spent += c;
             only_asked &= (call.name == ask::TOOL && answer.state == "ok") || answer.state == MISSING;
             messages.push(Msg::tool(&call.id, &answer.text));
-            host.record(position, round, call, Query::of(&answer));
-            position += 1;
         }
         // a round spent asking me (or told to ask) takes nothing from its lookups
         if only_asked {
@@ -2261,20 +2413,33 @@ pub async fn youzi_send(
     // a 子对话's memories come with 读记忆 only (2.0 P6)
     let side = st.youzi.with_db(|c| Ok(super::talk::kind(c, session_id)? == super::talk::SIDE && !super::library::setup(c, session_id)?.memo_read))?;
     let memories = if side { vec![] } else { memories };
-    let sent_files = attachments.clone();
-    let extras = Extras { attachments, passages, memories, page, skills, greeting: false, tag: None };
-    let b = st.youzi.with_db(|c| begin_run_in(c, session_id, &[prompt.to_string()], &route.model, &route.name, &extras))?;
+    let window = Some(context::window(&route).await);
+    let extras = Extras { attachments, passages, memories, page, skills, greeting: false, tag: None, window };
+    let (b, sent_files) = st.youzi.with_db(|c| begin_after_queue(c, session_id, prompt, &route.model, &route.name, extras))?;
     let sent = start(&app, b, route, on_event);
     // the attachments go into the Inbox too (2.0 P6)
     knowledge::attach_to_inbox(&app, session_id, &sent_files);
     Ok(sent)
 }
 
+/// A question sent while nothing is written. The main conversation's lines still queued (a restart left them, talk.rs)
+/// go first, in one batch with it, so it never jumps ahead of them; the attachments sent.
+pub(crate) fn begin_after_queue(c: &Connection, session_id: i64, prompt: &str, model: &str, model_name: &str, extras: Extras) -> Result<(Begun, Vec<i64>), String> {
+    let tx = Tx::begin(c)?;
+    let (mut lines, mut files) = if super::talk::kind(&tx, session_id)? == super::talk::MAIN { super::talk::take_queue(&tx, session_id)? } else { (vec![], vec![]) };
+    lines.push(prompt.to_string());
+    files.extend(extras.attachments.iter().copied());
+    let b = begin_run_in(&tx, session_id, &lines, model, model_name, &Extras { attachments: files.clone(), ..extras })?;
+    tx.commit()?;
+    Ok((b, files))
+}
+
 /// A new version of a question (edited text) and its reply.
 #[tauri::command]
 pub async fn youzi_edit(app: AppHandle, message_id: i64, text: String, passages: Vec<Passage>, memories: Vec<UsedMemory>, on_event: Channel<StreamEvent>) -> Result<Sent, String> {
     let route = prepare(&app, session_of_message(&app, message_id)?).await?;
-    let b = app.state::<AppState>().youzi.with_db(|c| begin_version(c, message_id, Some(&text), &route.model, &route.name, &passages, &memories))?;
+    let window = Some(context::window(&route).await);
+    let b = app.state::<AppState>().youzi.with_db(|c| begin_version_in(c, message_id, Some(&text), &route.model, &route.name, &passages, &memories, window))?;
     Ok(start(&app, b, route, on_event))
 }
 
@@ -2282,7 +2447,8 @@ pub async fn youzi_edit(app: AppHandle, message_id: i64, text: String, passages:
 #[tauri::command]
 pub async fn youzi_regenerate(app: AppHandle, message_id: i64, passages: Vec<Passage>, memories: Vec<UsedMemory>, on_event: Channel<StreamEvent>) -> Result<Sent, String> {
     let route = prepare(&app, session_of_message(&app, message_id)?).await?;
-    let b = app.state::<AppState>().youzi.with_db(|c| begin_version(c, message_id, None, &route.model, &route.name, &passages, &memories))?;
+    let window = Some(context::window(&route).await);
+    let b = app.state::<AppState>().youzi.with_db(|c| begin_version_in(c, message_id, None, &route.model, &route.name, &passages, &memories, window))?;
     Ok(start(&app, b, route, on_event))
 }
 
@@ -2559,6 +2725,145 @@ pub(crate) mod tests {
         let back = earlier_runs(&c, runs[24]).unwrap();
         assert_eq!(back.len(), talk::PAGE / 2 - 1);
         assert!(!back.contains(&runs[0]) && back.contains(&runs[23]));
+    }
+
+    fn reads() -> (usize, usize) {
+        READS.with(|r| r.replace((0, 0)))
+    }
+
+    /// 2.0 review: a main conversation of thousands of messages; sending, a page, the last question read only what they use
+    /// (the old whole-path walk is the reference), even after a regenerated reply moved a joined one under it.
+    #[test]
+    fn the_main_conversation_reads_only_its_recent_part() {
+        use crate::youzi::{store, talk};
+        let c = memory_db();
+        let main = talk::main_id(&c).unwrap();
+        let tx = Tx::begin(&c).unwrap();
+        let mut parent: Option<i64> = None;
+        let mut ids = vec![];
+        for i in 0..3000 {
+            let role = if i % 2 == 0 { "user" } else { "assistant" };
+            tx.execute("INSERT INTO messages (session_id, parent_id, role, content, state) VALUES (?1, ?2, ?3, ?4, 'complete')", params![main, parent, role, format!("第 {i} 句")]).unwrap();
+            let id = tx.last_insert_rowid();
+            match parent {
+                Some(p) => tx.execute("UPDATE messages SET active_child_id = ?1 WHERE id = ?2", [id, p]),
+                None => tx.execute("UPDATE sessions SET active_root_id = ?1 WHERE id = ?2", [id, main]),
+            }
+            .unwrap();
+            parent = Some(id);
+            ids.push(id);
+        }
+        tx.commit().unwrap();
+        // a 定时 result joined, then the last reply regenerated: the joined one now follows a reply with a larger id
+        let joined = talk::append(&c, "定时 · 早报", "今天三件事", None).unwrap();
+        let r = begin_version(&c, ids[2999], None, "local:x", "X", &[], &[]).unwrap();
+        reply(&c, &r, "第 2999 句，重写的");
+        let from = ids[2900];
+        store::pref_set(&c, "talk.raw_from", &from).unwrap();
+        let all = path(&c, main).unwrap();
+        assert_eq!(all.iter().rev().take(2).map(|m| m.id).collect::<Vec<_>>(), [joined, r.reply_id]);
+        assert_eq!(all.len(), 3001);
+
+        // pages, as the whole path cuts them
+        reads();
+        let (p, more) = page(&c, main, None, talk::PAGE).unwrap();
+        assert_eq!((p.as_slice(), more), (&all[all.len() - talk::PAGE..], true));
+        let (n, filled) = reads();
+        assert!(n <= talk::PAGE + 1 && filled == talk::PAGE, "{n} {filled}");
+        assert_eq!(page(&c, main, Some(all[100].id), talk::PAGE).unwrap(), (all[60..100].to_vec(), true));
+        assert_eq!(page(&c, main, Some(all[10].id), talk::PAGE).unwrap(), (all[..10].to_vec(), false));
+        assert_eq!(page(&c, main, Some(all[0].id), talk::PAGE).unwrap(), (vec![], false));
+        // the last question and the end, without walking
+        assert_eq!(talk::last_question(&c, main).unwrap(), all.iter().rev().find(|m| m.role == "user").map(|m| m.id));
+        assert_eq!(leaf(&c, main).unwrap(), Some(joined));
+
+        // sending: the request is what the whole path gave, and only the recent part was read
+        let recent: Vec<&Message> = all.iter().filter(|m| m.id >= from).collect();
+        let turns = recent.iter().map(|m| turn_of(&c, m)).collect::<Result<Vec<_>, _>>().unwrap();
+        let want = context::request_at(&c, main, &turns, "新的一句", Some(from)).unwrap();
+        reads();
+        let b = begin_run_in(&c, main, &["新的一句".to_string()], "local:x", "X", &Extras::default()).unwrap();
+        let (n, filled) = reads();
+        assert_eq!((b.request.history.clone(), b.request.main_from), (want.history, Some(from)));
+        assert!(n <= recent.len() + 1 && filled == recent.len(), "read {n}, filled {filled} of {}", recent.len());
+        // it went at the end (after the joined one)
+        let q: Option<i64> = c.query_row("SELECT parent_id FROM messages WHERE id = ?1", [b.user_id], |x| x.get(0)).unwrap();
+        assert_eq!(q, Some(joined));
+        reply(&c, &b, "好");
+
+        // regenerating it: its history is the path up to the question, from `from` on
+        let all = path(&c, main).unwrap();
+        let at = all.iter().position(|m| m.id == b.user_id).unwrap();
+        let before: Vec<String> = all[..at].iter().filter(|m| m.id >= from && !m.content.trim().is_empty()).map(|m| m.content.clone()).collect();
+        reads();
+        let v = begin_version(&c, b.reply_id, None, "local:x", "X", &[], &[]).unwrap();
+        let (n, _) = reads();
+        assert_eq!(v.request.history.iter().map(|m| m.content.clone()).collect::<Vec<_>>(), before);
+        assert!(n < 200, "{n}");
+    }
+
+    /// 2.0 review: a line sent while the queue isn't empty (a restart left it) goes behind the queued ones, in one batch.
+    #[test]
+    fn a_new_line_goes_behind_the_queue() {
+        use crate::youzi::talk;
+        let c = memory_db();
+        let main = talk::main_id(&c).unwrap();
+        talk::enqueue(&c, main, "一", &[]).unwrap();
+        talk::enqueue(&c, main, "二", &[]).unwrap();
+        let (b, files) = begin_after_queue(&c, main, "三", "local:x", "X", Extras::default()).unwrap();
+        assert!(files.is_empty());
+        assert_eq!(b.request.messages().last().unwrap().content, "一\n\n二\n\n三");
+        assert_eq!(path(&c, main).unwrap().iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["一", "二", "三", ""]);
+        assert!(talk::queue(&c, main).unwrap().is_empty());
+        // nothing queued: just the line
+        reply(&c, &b, "好");
+        let (b, _) = begin_after_queue(&c, main, "四", "local:x", "X", Extras::default()).unwrap();
+        assert_eq!(b.request.messages().last().unwrap().content, "四");
+    }
+
+    /// 2.0 review: a 委派's conclusion (a tagged question) isn't mine to edit, nor the last question of mine; its reply is
+    /// regenerated as the last one.
+    #[test]
+    fn a_conclusion_that_came_back_is_no_question_of_mine() {
+        use crate::youzi::talk;
+        let c = memory_db();
+        let main = talk::main_id(&c).unwrap();
+        let q = begin_run_in(&c, main, &["查一查".to_string()], "local:x", "X", &Extras::default()).unwrap();
+        reply(&c, &q, "交给 Worker 了");
+        let d = begin_run_in(&c, main, &["委派的事：查一查\n\n做完了".to_string()], "local:x", "X", &Extras { tag: Some("委派 · Worker".into()), ..Default::default() }).unwrap();
+        reply(&c, &d, "Worker 做完了");
+        assert_eq!(talk::last_question(&c, main).unwrap(), Some(q.user_id));
+        assert_eq!(talk::last_asked(&c, main).unwrap(), Some(d.user_id));
+        assert_eq!(begin_version(&c, d.user_id, Some("改"), "local:x", "X", &[], &[]).unwrap_err(), "只能修改自己的问题");
+        assert_eq!(begin_version(&c, q.reply_id, None, "local:x", "X", &[], &[]).unwrap_err(), "主对话里只能动最后一问");
+        let again = begin_version(&c, d.reply_id, None, "local:x", "X", &[], &[]).unwrap();
+        reply(&c, &again, "再说一遍");
+        // my own last question may still be changed and resent
+        let e = begin_version(&c, q.user_id, Some("查一查，改了"), "local:x", "X", &[], &[]).unwrap();
+        assert_eq!(e.request.prompt, "查一查，改了");
+    }
+
+    /// 2.0 review: the 记忆本's history pointing at a reply that was regenerated (or whose question was edited) leads to
+    /// the new reply; the row itself stays as the undoable step wrote it.
+    #[test]
+    fn the_memo_history_follows_a_regenerated_reply() {
+        use crate::youzi::{memory, talk};
+        let c = memory_db();
+        let main = talk::main_id(&c).unwrap();
+        let b = begin_run_in(&c, main, &["记住我不吃香菜".to_string()], "local:x", "X", &Extras::default()).unwrap();
+        let g = memory::groups(&c).unwrap()[0].id;
+        let m = memory::add(&c, g, "不吃香菜", "pinned", memory::By::youzi(Some(b.reply_id))).unwrap();
+        reply(&c, &b, "记下了");
+        let r = begin_version(&c, b.reply_id, None, "local:x", "X", &[], &[]).unwrap();
+        reply(&c, &r, "记下了。");
+        assert_eq!(memory::history(&c, m).unwrap()[0].message_id, Some(r.reply_id));
+        let r2 = begin_version(&c, r.reply_id, None, "local:x", "X", &[], &[]).unwrap();
+        reply(&c, &r2, "好");
+        assert_eq!(memory::history(&c, m).unwrap()[0].message_id, Some(r2.reply_id));
+        let e = begin_version(&c, b.user_id, Some("记住我不吃香菜和葱"), "local:x", "X", &[], &[]).unwrap();
+        assert_eq!(memory::history(&c, m).unwrap()[0].message_id, Some(e.reply_id));
+        let row: Option<i64> = c.query_row("SELECT message_id FROM memo_history WHERE memo_id = ?1", [m], |x| x.get(0)).unwrap();
+        assert_eq!(row, Some(b.reply_id));
     }
 
     #[test]

@@ -6,9 +6,11 @@
 //! - The queue (`chat_queue`): what I send while the main conversation's reply is being written waits there (kept across
 //!   a restart) and goes as one batch once it is done (chat.rs `begin_run_in`): the page sends it at once (`youzi_send_queued`);
 //!   with no page to do it Rust does a moment later. 插话 (`youzi_interrupt`) stops the reply (what it wrote stays, marked
-//!   interrupted) and sends the queue with the new line.
+//!   interrupted) and sends the queue with the new line. A line sent while the queue isn't empty goes behind it in the
+//!   same batch (chat.rs `begin_after_queue`); a queue nobody sent (a restart) goes once nothing is written (`resume`).
 //! - Joined messages: a schedule's result is appended to the main conversation as a reply tagged 「定时 · 名称」, with its
-//!   run (sources, cards); unseen until the main conversation is looked at (the dot on 柚子).
+//!   run (sources, cards); unseen until the main conversation is looked at (the dot on 柚子). It (and the 记忆本's 整理
+//!   line) never joins under a reply being written: it waits in line (`post`, kept across a restart) until that ends.
 //! - Mood: the main conversation's replies end with 「心情：…」 (`MOOD_RULE`); Rust takes the line off and keeps the mood
 //!   (`messages.mood`) for the big pomelo. A line the model got wrong stays as text.
 //! - Pages: `PAGE` messages at a time, earlier ones when scrolled up.
@@ -20,7 +22,7 @@ use super::store::{pref_get, pref_set, NOW};
 use crate::modules::common::{err, Tx};
 use crate::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -46,9 +48,15 @@ pub fn main_id(conn: &Connection) -> Result<i64, String> {
     Ok(conn.last_insert_rowid())
 }
 
-/// The last question of the shown path (the only one the main conversation lets me change).
+/// The main conversation's last question of mine (the only one it lets me change; a 委派's conclusion joins as a tagged
+/// question and isn't one). It is one line and a new question is always its newest: no path to walk.
 pub fn last_question(conn: &Connection, session: i64) -> Result<Option<i64>, String> {
-    Ok(chat::bare_path(conn, session)?.iter().rev().find(|m| m.role == "user").map(|m| m.id))
+    conn.query_row("SELECT id FROM messages WHERE session_id = ?1 AND role = 'user' AND tag IS NULL ORDER BY id DESC LIMIT 1", [session], |r| r.get(0)).optional().map_err(err)
+}
+
+/// The main conversation's last question, mine or a 委派's conclusion (the last reply's: the one regenerated).
+pub fn last_asked(conn: &Connection, session: i64) -> Result<Option<i64>, String> {
+    conn.query_row("SELECT id FROM messages WHERE session_id = ?1 AND role = 'user' ORDER BY id DESC LIMIT 1", [session], |r| r.get(0)).optional().map_err(err)
 }
 
 // ---------- temp sessions ----------
@@ -158,14 +166,15 @@ pub fn unqueue(conn: &Connection, id: i64) -> Result<(), String> {
 // ---------- joined messages ----------
 
 /// Appends a reply from elsewhere to the main conversation (unseen), tagged; `run`: the run it came from (its sources,
-/// cards). Its id.
+/// cards). Its id. (What arrives on its own goes through `post`: never under a reply being written.)
+#[cfg(test)]
 pub fn append(conn: &Connection, tag: &str, content: &str, run: Option<i64>) -> Result<i64, String> {
     append_to(conn, main_id(conn)?, tag, content, run)
 }
 
 /// The same at the end of a session's shown path (a 子对话 a 定时任务 writes into, 2.0 P6).
 pub fn append_to(conn: &Connection, main: i64, tag: &str, content: &str, run: Option<i64>) -> Result<i64, String> {
-    let leaf = chat::bare_path(conn, main)?.last().map(|m| m.id);
+    let leaf = chat::leaf(conn, main)?;
     let tx = Tx::begin(conn)?;
     tx.execute(
         "INSERT INTO messages (session_id, run_id, parent_id, role, content, state, tag, unseen) VALUES (?1, ?2, ?3, 'assistant', ?4, 'complete', ?5, 1)",
@@ -190,6 +199,87 @@ pub fn seen(conn: &Connection) -> Result<(), String> {
 /// Unseen joined messages (the dot on 柚子 in the sticker book).
 pub fn unseen(conn: &Connection) -> i64 {
     conn.query_row("SELECT count(*) FROM messages WHERE unseen", [], |r| r.get(0)).unwrap_or(0)
+}
+
+/// What waits to join (a preference: kept across a restart, never undone).
+const JOINS: &str = "talk.joins";
+
+/// A reply from elsewhere waiting to join: `session` None = the main conversation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Join {
+    session: Option<i64>,
+    tag: String,
+    content: String,
+    run: Option<i64>,
+}
+
+/// A reply from elsewhere (a 定时 result, the 记忆本's 整理 line) for the main conversation (`session` None) or a 子对话: it
+/// waits in line behind what came before it and joins once nothing is being written there (`busy`) — never under a reply
+/// still being written; then the line goes on when that reply ends (`flush_joins`), or after a restart (`resume`).
+pub fn post(conn: &Connection, session: Option<i64>, tag: &str, content: &str, run: Option<i64>, busy: &dyn Fn(i64) -> bool) -> Result<(), String> {
+    let tx = Tx::begin(conn)?;
+    let mut list: Vec<Join> = pref_get(&tx, JOINS)?.unwrap_or_default();
+    list.push(Join { session, tag: tag.into(), content: content.into(), run });
+    pref_set(&tx, JOINS, &list)?;
+    flush(&tx, busy)?;
+    tx.commit()
+}
+
+/// Joins what waits where nothing is being written, in order (one waiting keeps those after it for the same session
+/// waiting too). A 子对话 deleted meanwhile: the main conversation; a run gone: without it. How many joined.
+pub fn flush(conn: &Connection, busy: &dyn Fn(i64) -> bool) -> Result<usize, String> {
+    let list: Vec<Join> = pref_get(conn, JOINS)?.unwrap_or_default();
+    if list.is_empty() {
+        return Ok(0);
+    }
+    let tx = Tx::begin(conn)?;
+    let main = main_id(&tx)?;
+    let (mut held, mut kept, mut n) = (std::collections::HashSet::new(), vec![], 0);
+    for j in list {
+        let side = match j.session {
+            Some(s) => tx.query_row("SELECT id FROM sessions WHERE id = ?1 AND kind = 'side'", [s], |r| r.get::<_, i64>(0)).optional().map_err(err)?,
+            None => None,
+        };
+        let to = side.unwrap_or(main);
+        if held.contains(&to) || busy(to) {
+            held.insert(to);
+            kept.push(j);
+            continue;
+        }
+        let run = match j.run {
+            Some(r) => tx.query_row("SELECT id FROM runs WHERE id = ?1", [r], |x| x.get::<_, i64>(0)).optional().map_err(err)?,
+            None => None,
+        };
+        append_to(&tx, to, &j.tag, &j.content, run)?;
+        n += 1;
+    }
+    pref_set(&tx, JOINS, &kept)?;
+    tx.commit()?;
+    Ok(n)
+}
+
+/// `flush` as the app runs it (each session's slot says whether it is being written).
+pub fn flush_joins(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    match st.youzi.with_db(|c| flush(c, &|s| st.youzi.runs.busy_in(s))) {
+        Ok(n) if n > 0 => st.youzi.changed(),
+        Ok(_) => {}
+        Err(e) => eprintln!("[talk] {e}"),
+    }
+}
+
+/// What still waits for the main conversation once nothing is being written there (the monitor, every 30 s; a restart
+/// left it): the queue goes, else what waits to join, then a 委派's conclusion.
+pub async fn resume(app: AppHandle) {
+    let st = app.state::<AppState>();
+    let Ok(main) = st.youzi.with_db(|c| main_id(c)) else { return };
+    if st.youzi.runs.busy_in(main) {
+        return;
+    }
+    if let Ok(None) = send_queued(&app, main, Channel::new(|_| Ok(()))).await {
+        flush_joins(&app);
+        super::delegate::deliver(&app);
+    }
 }
 
 // ---------- what each kind is told ----------
@@ -268,13 +358,14 @@ pub fn set_mood(conn: &Connection, reply: i64, mood: Option<&str>) -> Result<(),
 
 // ---------- after a reply ----------
 
-/// The main conversation's reply ended: with no page sending the queue, Rust does a moment later; then a 委派's conclusion
-/// waiting may join (delegate.rs).
+/// The main conversation's reply ended: with no page sending the queue, Rust does a moment later; then what waited to join
+/// behind the reply (`post`) and a 委派's conclusion (delegate.rs).
 pub fn after_reply(app: &AppHandle, session: i64) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         if let Ok(None) = send_queued(&app, session, Channel::new(|_| Ok(()))).await {
+            flush_joins(&app);
             super::delegate::deliver(&app);
         }
     });
@@ -287,6 +378,7 @@ pub async fn send_queued(app: &AppHandle, session: i64, on_event: Channel<Stream
         return Ok(None);
     }
     let route = st.youzi.target()?;
+    let window = Some(super::context::window(&route).await);
     let b = st.youzi.with_db(|c| {
         if st.youzi.runs.busy_in(session) {
             return Ok(None);
@@ -296,7 +388,7 @@ pub async fn send_queued(app: &AppHandle, session: i64, on_event: Channel<Stream
         if lines.is_empty() {
             return Ok(None);
         }
-        let b = chat::begin_run_in(&tx, session, &lines, &route.model, &route.name, &chat::Extras { attachments: attachments.clone(), ..Default::default() })?;
+        let b = chat::begin_run_in(&tx, session, &lines, &route.model, &route.name, &chat::Extras { attachments: attachments.clone(), window, ..Default::default() })?;
         tx.commit()?;
         Ok(Some((b, attachments)))
     })?;
@@ -387,16 +479,17 @@ pub async fn youzi_send_queued(app: AppHandle, session_id: i64, on_event: Channe
 pub async fn youzi_greet(app: AppHandle, on_event: Channel<StreamEvent>) -> Result<Option<Sent>, String> {
     let st = app.state::<AppState>();
     let session = st.youzi.with_db(|c| main_id(c))?;
-    let empty = |c: &Connection| -> Result<bool, String> { Ok(!st.youzi.runs.busy_in(session) && chat::path(c, session)?.is_empty() && queue_rows(c, session)?.is_empty() && super::memory::list(c)?.is_empty()) };
+    let empty = |c: &Connection| -> Result<bool, String> { Ok(!st.youzi.runs.busy_in(session) && chat::leaf(c, session)?.is_none() && queue_rows(c, session)?.is_empty() && super::memory::list(c)?.is_empty()) };
     if !st.youzi.with_db(|c| empty(c))? {
         return Ok(None);
     }
     let route = st.youzi.target()?;
+    let window = Some(super::context::window(&route).await);
     let b = st.youzi.with_db(|c| {
         if !empty(c)? {
             return Ok(None);
         }
-        chat::begin_run_in(c, session, &[super::memory::GREETING.to_string()], &route.model, &route.name, &chat::Extras { greeting: true, ..Default::default() }).map(Some)
+        chat::begin_run_in(c, session, &[super::memory::GREETING.to_string()], &route.model, &route.name, &chat::Extras { greeting: true, window, ..Default::default() }).map(Some)
     })?;
     Ok(b.map(|b| chat::start(&app, b, route, on_event)))
 }
@@ -462,6 +555,43 @@ mod tests {
         assert_eq!(queue(&c, main).unwrap().iter().map(|q| q.content.as_str()).collect::<Vec<_>>(), ["一", "三"]);
         assert_eq!(take_queue(&c, main).unwrap().0, ["一", "三"]);
         assert!(queue(&c, main).unwrap().is_empty());
+    }
+
+    /// 2.0 review: what joins on its own (a 定时 result, the 整理 line) waits while a reply is being written there, in order,
+    /// across a restart, and joins after that reply once it ends; a 子对话 deleted meanwhile sends it to the main one.
+    #[test]
+    fn joins_wait_for_the_reply_being_written() {
+        let dir = crate::db::tests::temp_dir("youzi-joins");
+        let file = dir.join("youzi.db");
+        let (main, side, reply) = {
+            let c = super::super::store::open(&file, &dir).unwrap();
+            let main = main_id(&c).unwrap();
+            let side = super::super::library::create(&c, "晨读", "", None).unwrap();
+            let b = chat::begin_run_in(&c, main, &["写一首诗".to_string()], "local:x", "X", &chat::Extras::default()).unwrap();
+            // the main conversation is writing: both wait; the 子对话 isn't: its own joins at once
+            let busy = |s: i64| s == main;
+            post(&c, None, "定时 · 早报", "今天晴", Some(b.run_id), &busy).unwrap();
+            post(&c, None, "记忆本 · 整理", "整理了一遍记忆本", None, &busy).unwrap();
+            post(&c, Some(side), "定时 · 晨读", "第一篇", None, &busy).unwrap();
+            assert_eq!(chat::path(&c, main).unwrap().len(), 2);
+            assert_eq!(chat::path(&c, side).unwrap().iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["第一篇"]);
+            // one for the 子对话, deleted before it joins: the main conversation
+            post(&c, Some(side), "定时 · 晨读", "第二篇", None, &|_| true).unwrap();
+            super::super::library::delete(&c, &[side]).unwrap();
+            assert_eq!(flush(&c, &busy).unwrap(), 0);
+            chat::finish(&c, b.run_id, b.reply_id, &chat::Outcome { content: "诗".into(), state: "completed", ..Default::default() }).unwrap();
+            (main, side, b.reply_id)
+        };
+        // after a restart, once the reply has ended
+        let c = super::super::store::open(&file, &dir).unwrap();
+        assert_eq!(flush(&c, &|_| false).unwrap(), 3);
+        let shown = chat::path(&c, main).unwrap();
+        assert_eq!(shown.iter().map(|m| (m.tag.as_deref(), m.content.as_str())).collect::<Vec<_>>()[1..], [(None, "诗"), (Some("定时 · 早报"), "今天晴"), (Some("记忆本 · 整理"), "整理了一遍记忆本"), (Some("定时 · 晨读"), "第二篇")]);
+        assert_eq!(shown[1].id, reply);
+        let run: Option<i64> = c.query_row("SELECT run_id FROM messages WHERE id = ?1", [shown[2].id], |r| r.get(0)).unwrap();
+        assert!(run.is_some() && shown[3].unseen);
+        assert_eq!(flush(&c, &|_| false).unwrap(), 0);
+        assert!(kind(&c, side).is_err());
     }
 
     #[test]

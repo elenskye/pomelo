@@ -712,7 +712,7 @@ pub fn deliver(app: &AppHandle) {
         let Some(id) = c.query_row("SELECT id FROM delegations WHERE delivered IS NULL AND state IN ('done', 'stopped', 'failed') ORDER BY ended_at, id LIMIT 1", [], |r| r.get::<_, i64>(0)).optional().map_err(err)? else { return Ok(None) };
         let d = get(c, id)?;
         let tx = Tx::begin(c)?;
-        let b = chat::begin_run_in(&tx, main, &[back_text(&d)], &route.model, &route.name, &Extras { tag: Some(tag_of(&d)), ..Default::default() })?;
+        let b = chat::begin_run_in(&tx, main, &[back_text(&d)], &route.model, &route.name, &Extras { tag: Some(tag_of(&d)), window: Some(route.window), ..Default::default() })?;
         tx.execute("UPDATE delegations SET delivered = ?1 WHERE id = ?2", [b.user_id, id]).map_err(err)?;
         tx.commit()?;
         Ok(Some((b, d)))

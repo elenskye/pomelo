@@ -140,6 +140,9 @@ fn the_chat_tool_set_fits_the_mock_window() {
         let left = MOCK_WINDOW - kept;
         let base = estimate(&[data::instructions(TODAY, &access, plan.verify), plan.writing.clone(), plan.skilled.clone()].concat()) + 1000;
         assert!(base + reserve(left) <= left, "{}：工具 {kept}，说明 {base}，放不进 {MOCK_WINDOW}", case.name);
+        // the recent text's budget keeps room for them (context.rs `raw_budget`)
+        let tools_and_rules = kept - reserve(MOCK_WINDOW) + base - 1000;
+        assert!(tools_and_rules <= crate::youzi::context::TOOLS_ROOM, "{}：工具和说明 {tools_and_rules} 超过 TOOLS_ROOM", case.name);
     }
 }
 

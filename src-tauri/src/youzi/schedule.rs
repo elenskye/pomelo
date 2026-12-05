@@ -356,8 +356,9 @@ fn failed(conn: &Connection, s: &Schedule, now: &str, model: &str, model_name: &
 
 /// What a run wrote joins the main conversation — or the 子对话 it writes into (2.0 P6; one deleted since: the main
 /// conversation) — tagged 「定时 · 名称」 (with its run: sources, cards); 年度总结 only says where the letter is (Atlas
-/// keeps it). A failed or stopped run says so.
-pub fn join(conn: &Connection, s: &Schedule, run: i64, year: Option<&str>) -> Result<i64, String> {
+/// keeps it). A failed or stopped run says so. Not under a reply still being written there (`busy`): it waits for it to
+/// end (talk.rs `post`).
+pub fn join(conn: &Connection, s: &Schedule, run: i64, year: Option<&str>, busy: &dyn Fn(i64) -> bool) -> Result<(), String> {
     let (state, error): (String, Option<String>) = conn.query_row("SELECT state, error FROM runs WHERE id = ?1", [run], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
     let content: String = conn.query_row("SELECT content FROM messages WHERE run_id = ?1 AND role = 'assistant' ORDER BY id DESC LIMIT 1", [run], |r| r.get(0)).optional().map_err(err)?.unwrap_or_default();
     let tag = format!("定时 · {}", s.name);
@@ -372,10 +373,7 @@ pub fn join(conn: &Connection, s: &Schedule, run: i64, year: Option<&str>) -> Re
         Some(t) => conn.query_row("SELECT id FROM sessions WHERE id = ?1 AND kind = 'side'", [t], |r| r.get(0)).optional().map_err(err)?,
         None => None,
     };
-    match side {
-        Some(t) => super::talk::append_to(conn, t, &tag, &text, keep_run.then_some(run)),
-        None => super::talk::append(conn, &tag, &text, keep_run.then_some(run)),
-    }
+    super::talk::post(conn, side, &tag, &text, keep_run.then_some(run), busy)
 }
 
 /// How a run ended, for 系统通知: written, failed (why), or stopped (None).
@@ -490,14 +488,14 @@ async fn run(app: &AppHandle, id: i64, slot: Option<String>) -> Result<(), Strin
             }
             let ended = p.with_db(|c| ended(c, run_id))?;
             let year = yearly.then(|| year_of(slot.as_deref().unwrap_or(&at)));
-            p.with_db(|c| join(c, &s, run_id, year.as_deref()))?;
+            p.with_db(|c| join(c, &s, run_id, year.as_deref(), &|x| p.runs.busy_in(x)))?;
             p.with_db(|c| drop_chat(c, &s, session, &ended))?;
             (session, ended)
         }
         Err(e) => {
             let code = p.profile(s.model.as_deref()).map(|x| x.code()).unwrap_or_default();
             let (session, run) = p.with_db(|c| failed(c, &s, &at, &code, &model_name(p, &code), &e))?;
-            p.with_db(|c| join(c, &s, run, None))?;
+            p.with_db(|c| join(c, &s, run, None, &|x| p.runs.busy_in(x)))?;
             (session, Some(Err(e)))
         }
     };
@@ -780,7 +778,7 @@ mod tests {
         assert_eq!(super::super::talk::kind(&c, b.session_id).unwrap(), super::super::talk::WORK);
         assert_eq!(get(&c, id).unwrap().last_session, Some(b.session_id));
         chat::finish(&c, b.run_id, b.reply_id, &Outcome { state: "completed", content: "今天晴".into(), ..Default::default() }).unwrap();
-        join(&c, &s, b.run_id, None).unwrap();
+        join(&c, &s, b.run_id, None, &|_| false).unwrap();
         assert_eq!(super::super::talk::unseen(&c), 1);
         let main = super::super::talk::main_id(&c).unwrap();
         let shown = chat::path(&c, main).unwrap();
@@ -789,12 +787,17 @@ mod tests {
         assert_eq!(super::super::talk::unseen(&c), 0);
         // a failed one says why
         let (_, run) = failed(&c, &s, "2026-10-15 08:00", "local:x", "X", "本地模型没能启动：x").unwrap();
-        join(&c, &s, run, None).unwrap();
+        join(&c, &s, run, None, &|_| false).unwrap();
         let shown = chat::path(&c, main).unwrap();
         assert_eq!(shown[1].content, "这次没写成：本地模型没能启动：x");
         // 年度总结 leaves one line
-        join(&c, &s, b.run_id, Some("2026")).unwrap();
+        join(&c, &s, b.run_id, Some("2026"), &|_| false).unwrap();
         assert_eq!(chat::path(&c, main).unwrap()[2].content, "2026 年的年度总结写好了，在 Atlas 里。");
+        // a reply being written there: it waits for it to end (2.0 review)
+        join(&c, &s, b.run_id, None, &|_| true).unwrap();
+        assert_eq!(chat::path(&c, main).unwrap().len(), 3);
+        super::super::talk::flush(&c, &|_| false).unwrap();
+        assert_eq!(chat::path(&c, main).unwrap()[3].content, "今天晴");
     }
 
     /// 2.0 P6: one set to a 子对话 writes there, run after run; deleting that 子对话 sends it back to the main conversation.
@@ -810,7 +813,7 @@ mod tests {
         for (day, text) in [("2026-10-14", "第一篇"), ("2026-10-15", "第二篇")] {
             let b = begin(&c, &s, &format!("{day} 08:00"), "local:x", "X").unwrap();
             chat::finish(&c, b.run_id, b.reply_id, &Outcome { state: "completed", content: text.into(), ..Default::default() }).unwrap();
-            join(&c, &s, b.run_id, None).unwrap();
+            join(&c, &s, b.run_id, None, &|_| false).unwrap();
         }
         let shown = chat::path(&c, side).unwrap();
         assert_eq!(shown.iter().map(|m| (m.tag.as_deref(), m.content.as_str(), m.unseen)).collect::<Vec<_>>(), [(Some("定时 · 早报"), "第一篇", true), (Some("定时 · 早报"), "第二篇", true)]);
@@ -824,7 +827,7 @@ mod tests {
         assert_eq!(s.target, None);
         let b = begin(&c, &s, "2026-10-16 08:00", "local:x", "X").unwrap();
         chat::finish(&c, b.run_id, b.reply_id, &Outcome { state: "completed", content: "第三篇".into(), ..Default::default() }).unwrap();
-        join(&c, &s, b.run_id, None).unwrap();
+        join(&c, &s, b.run_id, None, &|_| false).unwrap();
         assert_eq!(chat::path(&c, talk::main_id(&c).unwrap()).unwrap()[0].content, "第三篇");
     }
 }

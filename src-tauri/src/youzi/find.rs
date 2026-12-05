@@ -224,9 +224,10 @@ pub fn main_matches(conn: &Connection, q: &str) -> Result<Vec<i64>, String> {
 
 // ---------- commands ----------
 
+/// Async: it reads the whole main conversation (off the main thread, which would hold the keyboard and trackpad meanwhile).
 #[tauri::command]
-pub fn youzi_main_find(state: State<AppState>, q: String) -> Result<Vec<i64>, String> {
-    state.youzi.with_db(|c| main_matches(c, &q))
+pub async fn youzi_main_find(app: tauri::AppHandle, q: String) -> Result<Vec<i64>, String> {
+    app.state::<AppState>().youzi.with_db(|c| main_matches(c, &q))
 }
 
 #[tauri::command]

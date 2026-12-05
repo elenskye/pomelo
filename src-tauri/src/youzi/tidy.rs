@@ -14,7 +14,8 @@
 //!   and embedded into search.db (`talk_chunks`) for recall.rs. Derived: a rebuilt search.db is refilled by `run`.
 //! - The recent text (`raw_from`, preference `talk.raw_from` / `talk.raw_from.<session>` for a 子对话, a message id): about RAW tokens; it moves forward only
 //!   once the text from it passes 1.25× that, to the start of a done segment (earlier ones all done), so the cached
-//!   prefix holds between messages. A smaller window than RAW needs is left to context.rs `fit` (oldest dropped).
+//!   prefix holds between messages. A window too small for RAW beside the rest gets a smaller budget (context.rs
+//!   `raw_budget`), so what doesn't fit is summarised and recalled rather than dropped by `fit`.
 //! - What a request gets before the recent text (`earlier`): months, unfolded weeks, unfolded summaries of segments
 //!   before it, oldest dropped past EARLIER_TOKENS.
 //! - Times are compared in SQL (UTC ISO strings, days in local time); `now` is a parameter so tests can move the clock.
@@ -759,10 +760,18 @@ pub const RULES_LABEL: &str = "规矩和工具";
 /// puts it together for sending: its system message, the 记忆本 (when it goes), the earlier summaries, the recent text;
 /// and what the last reply recalled. The lookup / writing / skill parts and the tools' definitions need the databases'
 /// other lock and a model's access: `youzi_whole` adds them (`RULES_LABEL`).
+#[cfg(test)]
 pub fn whole(conn: &Connection, side: Option<i64>) -> Result<Whole, String> {
+    whole_in(conn, side, None)
+}
+
+/// `whole` for the window the next reply would work in (its recent text fits it: context.rs `recent_from`); only that
+/// recent text is read.
+pub fn whole_in(conn: &Connection, side: Option<i64>, window: Option<i64>) -> Result<Whole, String> {
     let session = session_of(conn, side)?;
-    let (_, turns) = super::context::turns_of(conn, session)?;
-    let req = super::context::request(conn, session, &turns, "")?;
+    let from = super::context::recent_from(conn, session, "", window)?;
+    let (_, turns) = super::context::turns_from(conn, session, from)?;
+    let req = super::context::request_at(conn, session, &turns, "", Some(from))?;
     let from = req.main_from.or(req.side_from).map_or_else(|| raw_from(conn, session, RAW), Ok)?;
     let earlier = earlier(conn, session, from)?;
     let raw_text: Vec<String> = req.history.iter().map(|m| format!("{}：{}", who(&m.role), m.content)).collect();
@@ -810,9 +819,15 @@ pub async fn youzi_whole(app: AppHandle, target: String) -> Result<Whole, String
         Some(id) => Some(id.parse::<i64>().map_err(|_| "找不到这个对话，可能已经被删除了")?),
         None => None,
     };
-    // one lock at a time: the text first, then (as youzi_context) what the next question would be offered
-    let (session, mut w) = st.youzi.with_db(|c| Ok((session_of(c, side)?, whole(c, side)?)))?;
-    if let Ok(route) = st.youzi.measure_route() {
+    // one lock at a time: the text first (its recent part as the next reply's window holds it), then (as youzi_context)
+    // what the next question would be offered
+    let route = st.youzi.measure_route();
+    let window = match &route {
+        Ok(r) => Some(super::context::window(r).await),
+        Err(_) => None,
+    };
+    let (session, mut w) = st.youzi.with_db(|c| Ok((session_of(c, side)?, whole_in(c, side, window)?)))?;
+    if let Ok(route) = route {
         let counter = super::context::Counter::for_target(&route.target);
         let (scene, situation) = super::chat::draft_situation(&app, session, route.model.starts_with("cloud:"));
         if let Some((access, today)) = super::chat::access_for(&app, &route) {
