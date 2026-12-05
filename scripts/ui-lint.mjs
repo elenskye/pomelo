@@ -20,7 +20,8 @@ const only = process.env.ROUTES ? process.env.ROUTES.split(',') : null;
 
 const ROUTES = ['/', '/todo', '/books', '/films', '/games', '/drawing', '/packing', '/finance', '/finance/assets', '/finance/reports', '/finance/import', '/jobs', '/jobs/table', '/jobs/stats', '/notes', '/articles', '/articles/write', '/articles/settings', '/days', '/site', '/site/publish', '/site/works', '/site/now', '/site/about', '/site/career', '/site/assets', '/site/site', '/canvas', '/atlas', '/vault', '/bookmarks', '/youzi', '/youzi/chat', '/youzi/sides', '/youzi/schedules', '/youzi/kb', '/youzi/handbook', '/translate', '/translate/prompt', '/pub2md', '/pub2md/work', '/pub2md/prompt', '/pub2md/settings', '/seeker', '/seeker/resume', '/seeker/library', '/seeker/dossiers', '/seeker/rules', '/seeker/apply', '/seeker/history', '/seeker/settings', '/rater', '/rater/bank', '/rater/cards', '/rater/interview', '/rater/rules', '/rater/settings', '/janitor', '/janitor/disk', '/janitor/clean', '/janitor/backup', '/janitor/env', '/janitor/agent', '/janitor/settings', '/calendar', '/settings', '/settings/general', '/settings/data', '/settings/api', '/settings/modules', '/settings/health'];
 
-// extra states: [route, label, async (page) => void]
+// extra states: [route, label, async (page) => void | 'skip' (not at this window size)]; each starts from a fresh load
+// (else a bare /finance shows the module's last page, an open panel stays over the next button, the mock keeps the last one's import)
 const EXTRA = [
   // 柚子手册's chapters (the default one is the route itself)
   ...['技能', '提示词', '人格', '记忆本', '子对话模板', '提示词模板', '子代理', '看全文', '预设', '本机服务', '隐私', '数据'].map((ch) => ['/youzi/handbook', ch, async (p) => p.getByRole('navigation', { name: '章' }).getByRole('button', { name: ch, exact: true }).click({ timeout: 2000 })]),
@@ -31,17 +32,18 @@ const EXTRA = [
   ['/atlas', 'a year', async (p) => p.getByRole('button', { name: /^时间穿梭：2025/ }).click({ timeout: 2000 })],
   ['/atlas', 'designs', async (p) => { const back = p.locator('.pm-page-head button', { hasText: '全部年份' }); if (await back.count()) await back.click(); await p.locator('.pm-page-head button', { hasText: '样式' }).click({ timeout: 2000 }); }],
   ['/finance', 'entry panel', async (p) => p.locator('.pm-sheet tbody tr').first().click({ timeout: 2000 })],
-  ['/finance', 'new entry', async (p) => p.getByRole('button', { name: /记一笔|新记录|添加/ }).first().click({ timeout: 2000 })],
+  ['/finance', 'new entry', async (p) => p.getByRole('button', { name: '记一笔', exact: true }).click({ timeout: 2000 })],
   ['/finance/assets', 'account panel', async (p) => p.locator('.pm-sheet tbody tr').first().click({ timeout: 2000 })],
   ['/finance/import', 'imported', async (p) => { await p.getByRole('button', { name: '导入', exact: true }).click({ timeout: 2000 }); await p.waitForTimeout(2500); }],
-  ['/finance/import', 'imported row', async (p) => { await p.getByRole('button', { name: '导入', exact: true }).click({ timeout: 2000 }); await p.waitForTimeout(2500); await p.locator('.pm-sheet tbody tr').first().click({ timeout: 2000 }); }],
+  ['/finance/import', 'imported row', async (p) => { await p.getByRole('button', { name: '导入', exact: true }).click({ timeout: 2000 }); await p.waitForTimeout(2500); await p.locator('.pm-sheet tbody tr:visible').first().click({ timeout: 2000 }); }],
   ['/todo', 'task panel', async (p) => p.locator('.pm-sheet .task-title').first().click({ timeout: 2000 })],
   ['/books', 'book panel', async (p) => p.locator('.pm-sheet [data-auto-card] button, .pm-sheet tbody tr').first().click({ timeout: 2000 })],
   ['/games', 'game panel', async (p) => p.locator('.pm-sheet tbody tr').last().click({ timeout: 2000 })],
   ['/jobs/table', 'job panel', async (p) => p.locator('.pm-sheet tbody tr').first().click({ timeout: 2000 })],
   ['/days', 'day panel', async (p) => p.locator('.pm-sheet [data-auto-card] button').first().click({ timeout: 2000 })],
-  ['/seeker/resume', 'drawer assistant', async (p) => p.getByRole('button', { name: /岗位与建议|建议/ }).first().click({ timeout: 2000 })],
-  ['/seeker/resume', 'drawer materials', async (p) => p.getByRole('button', { name: /选材/ }).first().click({ timeout: 2000 })],
+  // the drawers are only below xl (1280px); wider, both columns lie on the page
+  ['/seeker/resume', 'drawer assistant', async (p) => p.viewportSize().width >= 1280 ? 'skip' : p.locator('.pm-page.front').getByRole('button', { name: '助手', exact: true }).click({ timeout: 2000 })],
+  ['/seeker/resume', 'drawer materials', async (p) => p.viewportSize().width >= 1280 ? 'skip' : p.locator('.pm-page.front').getByRole('button', { name: '选材', exact: true }).click({ timeout: 2000 })],
   ['/janitor/backup', 'list', async (p) => p.getByRole('radio', { name: '清单' }).click({ timeout: 2000 })],
   ['/janitor/backup', 'unfolded', async (p) => { const more = p.getByRole('button', { name: '看看有什么' }); for (let i = 0; i < 20 && (await more.count()); i++) await more.first().click({ timeout: 2000 }); }],
 ];
@@ -186,7 +188,7 @@ for (const [w, h] of sizes) {
   const errs = [];
   page.on('pageerror', (e) => errs.push(String(e.message)));
   page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 300)); });
-  await page.addInitScript(([pal, th]) => { localStorage.setItem('pomelo.appearance', JSON.stringify({ palette: pal, theme: th })); }, [palette, theme]);
+  await page.addInitScript(([pal, th]) => { if (location.protocol.startsWith('http')) localStorage.setItem('pomelo.appearance', JSON.stringify({ palette: pal, theme: th })); }, [palette, theme]);
   await page.goto(`${base}/?mock#/`);
   await page.waitForTimeout(1500);
   await page.evaluate(([pal, th]) => { document.documentElement.dataset.palette = pal; document.documentElement.dataset.theme = th; }, [palette, theme]);
@@ -201,11 +203,12 @@ for (const [w, h] of sizes) {
   for (const [route, label, act] of EXTRA) {
     if (only && !only.includes(route)) continue;
     errs.length = 0;
+    await page.goto('about:blank');
     await page.goto(`${base}/?mock#${route}`);
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(1500);
     await page.evaluate(([pal, th]) => { document.documentElement.dataset.palette = pal; document.documentElement.dataset.theme = th; }, [palette, theme]);
     let ok = true;
-    try { await act(page); } catch (e) { ok = false; }
+    try { if ((await act(page)) === 'skip') continue; } catch (e) { ok = false; }
     await settle();
     report.push({ size: `${w}x${h}`, route, state: label + (ok ? '' : ' (not reached)'), items: ok ? await page.evaluate(lint) : [], errs: [...errs] });
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${w}-${route.replace(/\//g, '_')}-${label.replace(/\s/g, '_')}.png` });
