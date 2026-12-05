@@ -2,13 +2,13 @@
 // one on the right. 工具, 提示词 and 子代理 read Rust's lists (`youzi_handbook`: youzi/tools/, prompts.rs), so they are
 // what the program really has; 技能 is the old 插件库; 预设, 本机服务, 隐私, 数据 are what was 设置 → 柚子 and 设置 → 模型预设;
 // 人格 (2.0 P3) edits the persona; 记忆本 (2.0 P5, Memo.tsx); 子对话模板 and 提示词模板 (2.0 P6: SideTemplates.tsx,
-// PromptTemplates.tsx); 看全文 (2.0 P4) shows what the main conversation's next message sends, block by block. The chapter open last is remembered; other pages open
+// PromptTemplates.tsx); 每处的预设 (2.0 P8, Places.tsx); 看全文 (2.0 P4) shows what the main conversation's next message sends, block by block. The chapter open last is remembered; other pages open
 // one with the location's state (nav.ts).
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
-import { ChevronDown, ChevronRight, CircleCheck, Eye, Hammer, Lock } from "@/shared/icons";
+import { ChevronDown, ChevronRight, CircleCheck, Eye, Hammer } from "@/shared/icons";
 import { Tip } from "@/shared/handParts";
 import { PageHeader, Picked } from "@/shared/ui";
 import { Section } from "@/settings/layout";
@@ -18,6 +18,8 @@ import { ProfilePicker } from "../ModelMenu";
 import { FlowChart, SkillsChapter } from "../Plugins";
 import { DataChapter, HelperPicker, PrivacyChapter, ServicesChapter, TidyPicker } from "./Local";
 import { PersonaChapter } from "./Persona";
+import { PlacesChapter } from "./Places";
+import { PromptBody, PromptMarks, UpgradeDot } from "./PromptEdit";
 import { PromptTemplatesChapter } from "./PromptTemplates";
 import { SideTemplatesChapter } from "./SideTemplates";
 import { ProfilesPage } from "./Presets";
@@ -38,6 +40,11 @@ export function HandbookPage() {
     setChapter(req.chapter);
   }, [req]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = req?.chapter ?? chapter;
+  const [focus, setFocus] = useState<string | null>(null);
+  useEffect(() => {
+    if (req?.prompt) setFocus(req.prompt);
+  }, [req]);
+  const upgraded = useHandbook()?.prompts.some((p) => p.base != null) ?? false;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader title="手册" />
@@ -53,7 +60,10 @@ export function HandbookPage() {
                 className={`side-row w-full px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring ${c.value === shown ? "on" : ""}`}
               >
                 {c.value === shown && <Picked seed={1460 + i} />}
-                {c.label}
+                <span className="flex items-center gap-1.5">
+                  {c.label}
+                  {upgraded && (c.value === "prompts" || c.value === "agents") && <UpgradeDot />}
+                </span>
               </button>
             ))}
           </div>
@@ -63,12 +73,13 @@ export function HandbookPage() {
         ) : (
           <section className="-m-1 min-w-0 flex-1 overflow-y-auto p-1">
             {shown === "tools" && <ToolsChapter />}
-            {shown === "prompts" && <PromptsChapter />}
+            {shown === "prompts" && <PromptsChapter focus={focus} />}
             {shown === "persona" && <PersonaChapter />}
             {shown === "memo" && <MemoChapter />}
             {shown === "agents" && <AgentsChapter />}
             {shown === "whole" && <WholeChapter />}
             {shown === "presets" && <ProfilesPage />}
+            {shown === "places" && <PlacesChapter />}
             {shown === "services" && <ServicesChapter />}
             {shown === "privacy" && <PrivacyChapter />}
             {shown === "data" && <DataChapter />}
@@ -183,7 +194,7 @@ function ToolRow(props: { tool: HandbookTool }) {
 
 // ---------- 提示词 ----------
 
-function PromptsChapter() {
+function PromptsChapter(props: { focus: string | null }) {
   const book = useHandbook();
   if (!book) return null;
   return (
@@ -194,7 +205,7 @@ function PromptsChapter() {
         return (
           <Section key={o} title={o}>
             {list.map((p) => (
-              <PromptRow key={p.key} prompt={p} />
+              <PromptRow key={p.key} prompt={p} focus={props.focus === p.key} />
             ))}
           </Section>
         );
@@ -203,43 +214,29 @@ function PromptsChapter() {
   );
 }
 
-function PromptText(props: { prompt: HandbookPrompt }) {
+function PromptRow(props: { prompt: HandbookPrompt; focus: boolean }) {
   const p = props.prompt;
-  return (
-    <div className="space-y-2">
-      {p.slots.length > 0 && <div className="flex flex-wrap gap-1.5">{p.slots.map((s) => chip("yuzu", s))}</div>}
-      <pre className="selectable max-h-[60vh] overflow-y-auto rounded-control bg-muted/50 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap">{p.text}</pre>
-    </div>
-  );
-}
-
-function PromptRow(props: { prompt: HandbookPrompt }) {
-  const p = props.prompt;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(props.focus);
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!props.focus) return;
+    setOpen(true);
+    requestAnimationFrame(() => row.current?.scrollIntoView({ block: "start" }));
+  }, [props.focus]);
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <div className="border-b last:border-b-0">
+    <div ref={row} className="border-b last:border-b-0">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring">
         <Chevron size={14} className="shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate">{p.name}</span>
-        {!p.editable && <Lockish />}
+        <PromptMarks prompt={p} />
       </button>
       {open && (
         <div className="px-4 pt-1 pb-4 pl-[38px]">
-          <PromptText prompt={p} />
+          <PromptBody prompt={p} />
         </div>
       )}
     </div>
-  );
-}
-
-/** 「只读」: a small lock (P8 makes the editable ones editable). */
-function Lockish() {
-  return (
-    <span className="pm-tip-host inline-flex shrink-0 text-muted-foreground" aria-label="只读">
-      <Lock size={13} />
-      <Tip>只读</Tip>
-    </span>
   );
 }
 
@@ -249,7 +246,7 @@ function AgentsChapter() {
   const book = useHandbook();
   if (!book) return null;
   return (
-    <div className="grid gap-4 xl:grid-cols-2">
+    <div className="grid items-start gap-4 2xl:grid-cols-2">
       {book.agents.map((a) => (
         <AgentCard key={a.id} agent={a} prompts={book.prompts} tools={book.tools} />
       ))}
@@ -297,34 +294,38 @@ function AgentCard(props: { agent: HandbookAgent; prompts: HandbookPrompt[]; too
                   className="pm-chip pm-cat-yuzu outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   style={prompt === k ? ({ boxShadow: "inset 0 0 0 1.6px var(--color-pen)" } as CSSProperties) : undefined}
                 >
-                  {p?.name ?? k}
+                  <span className="flex items-center gap-1">
+                    {p?.name ?? k}
+                    {p?.base != null && <UpgradeDot />}
+                    {p?.changed && <span className="size-1.5 rounded-full bg-current opacity-50" aria-label="改过" />}
+                  </span>
                 </button>
               );
             })}
           </span>
         </Line>
       )}
-      {shownPrompt && <PromptText prompt={shownPrompt} />}
+      {shownPrompt && <PromptBody prompt={shownPrompt} />}
       {a.tools.length > 0 && (
         <Line label="工具">
           <span className="flex flex-wrap gap-1.5">{a.tools.map((n) => chip("mint", props.tools.find((t) => t.name === n)?.label ?? n))}</span>
         </Line>
       )}
       {a.flow.length > 0 && (
-        <Line label="流程">
+        <div aria-label="流程" className="border-t pt-3">
           <FlowChart flow={a.flow} />
-        </Line>
+        </div>
       )}
     </div>
   );
 }
 
 /** Worker's preset (delegate.rs `WORKER_PREF`; null = 柚子现在选的). */
-function WorkerPicker(props: { value: string | null }) {
+export function WorkerPicker(props: { value: string | null; block?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const set = (m: string | null) => void youziApi.workerProfile(m).then(() => qc.invalidateQueries({ queryKey: HANDBOOK_KEY }), (e) => toast(errorText(e), "error"));
-  return <ProfilePicker label="Worker" follow="柚子现在选的" value={props.value} onChange={set} />;
+  return <ProfilePicker label="Worker" follow="柚子现在选的" value={props.value} onChange={set} block={props.block} />;
 }
 
 function Line(props: { label: string; children: ReactNode }) {

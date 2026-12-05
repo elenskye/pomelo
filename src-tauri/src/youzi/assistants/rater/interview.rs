@@ -417,7 +417,7 @@ pub struct PrepAsk {
 }
 
 /// 准备面试: the system message and the request (no model call); `employer`: what knowledge/ says.
-pub fn prep_prompt(w: &Workspace, bank: &Bank, ask: &PrepAsk, job: &JobSnapshot, resume: Option<&Used>, employer: &str) -> Result<(String, String), String> {
+pub fn prep_prompt_with(part: &str, w: &Workspace, bank: &Bank, ask: &PrepAsk, job: &JobSnapshot, resume: Option<&Used>, employer: &str) -> Result<(String, String), String> {
     let lang = if ask.lang == LANGS[1] { LANGS[1] } else { LANGS[0] };
     // the resume's experiences: their 简历题 and 档案 (a file not made by Pomelo: every 简历题)
     let on_resume: Vec<&Record> = resume.map(|u| u.materials.iter().filter_map(|id| w.catalog.records.iter().find(|r| &r.id == id && r.enabled)).filter(|r| r.kind == "material" && !["技能", "摘要", "证书"].contains(&r.category.as_str())).collect()).unwrap_or_default();
@@ -453,14 +453,24 @@ pub fn prep_prompt(w: &Workspace, bank: &Bank, ask: &PrepAsk, job: &JobSnapshot,
     }
     let english = lang == LANGS[1];
     let system = format!(
-        "你是用户的中文面试准备助手，说明用中文。\n\n工作原则：\n{}\n\n任务：为这场面试做准备（面试语言：{lang}；形式：{}），照规则里的「速查卡」写出 questions（挑的题）、follows（可能的追问）和 sheet（速查卡）。{}\n仅输出 JSON：{{\"advice\":\"这次准备的重点、还缺什么（中文，一两句）\",\"questions\":[\"题目编号\"],\"follows\":[{{\"about\":\"…\",\"category\":\"简历题\",\"question\":\"…\",\"answer\":\"…\"}}],\"sheet\":\"Markdown\"}}\n\n规则：\n{}{employer}",
-        seeker::model::principles(&[]),
+        "{part}\n\n任务：为这场面试做准备（面试语言：{lang}；形式：{}），照规则里的「速查卡」写出 questions（挑的题）、follows（可能的追问）和 sheet（速查卡）。{}\n仅输出 JSON：{{\"advice\":\"这次准备的重点、还缺什么（中文，一两句）\",\"questions\":[\"题目编号\"],\"follows\":[{{\"about\":\"…\",\"category\":\"简历题\",\"question\":\"…\",\"answer\":\"…\"}}],\"sheet\":\"Markdown\"}}\n\n规则：\n{}{employer}",
         if ask.form.trim().is_empty() { "没说" } else { ask.form.trim() },
         if english { "\n面试语言是英文：自我介绍、答案要点和追问的应对用英文，标题和提醒用中文。" } else { "" },
         qbank::rules_of(w, &PREP_READS, true)
     );
     let user = format!("用户本次要求：{}\n\n资料：\n{}", if ask.request.trim().is_empty() { "（没有）" } else { ask.request.trim() }, sources.join("\n\n"));
     Ok((system, user))
+}
+
+/// `prep_prompt_with` / `summary_prompt_with` on the built-in parts.
+#[cfg(test)]
+pub fn prep_prompt(w: &Workspace, bank: &Bank, ask: &PrepAsk, job: &JobSnapshot, resume: Option<&Used>, employer: &str) -> Result<(String, String), String> {
+    prep_prompt_with(&super::part("rater.prep"), w, bank, ask, job, resume, employer)
+}
+
+#[cfg(test)]
+pub fn summary_prompt(w: &Workspace, bank: &Bank, reviews: &[&Review], prep: Option<&Prep>, job: Option<&JobSnapshot>) -> (String, String) {
+    summary_prompt_with(&super::part("rater.summary"), w, bank, reviews, prep, job)
 }
 
 pub fn parse_prep(v: &Value, bank: &Bank) -> Result<(Vec<String>, Vec<Follow>, String, String), String> {
@@ -485,7 +495,7 @@ pub fn parse_prep(v: &Value, bank: &Bank) -> Result<(Vec<String>, Vec<Follow>, S
 
 /// 总结复盘: the reviews (oldest first; their questions numbered on through them all: `asked`), the
 /// prep they are held against (none: the bank only), the job's bank questions, the JD.
-pub fn summary_prompt(w: &Workspace, bank: &Bank, reviews: &[&Review], prep: Option<&Prep>, job: Option<&JobSnapshot>) -> (String, String) {
+pub fn summary_prompt_with(part: &str, w: &Workspace, bank: &Bank, reviews: &[&Review], prep: Option<&Prep>, job: Option<&JobSnapshot>) -> (String, String) {
     let mut user = vec![];
     let mut n = 0;
     for (k, r) in reviews.iter().enumerate() {
@@ -521,7 +531,7 @@ pub fn summary_prompt(w: &Workspace, bank: &Bank, reviews: &[&Review], prep: Opt
     }
     user.extend(qbank::experiences(w));
     let many = if reviews.len() > 1 { "这几场面试（问的序号接着往下数）" } else { "这场面试" };
-    let system = format!("你是用户的中文面试复盘助手，说明用中文。\n\n工作原则：\n{}\n\n任务：对照面试前的准备总结{many}，照规则里的「复盘卡」写出 summary、hits、misses、questions 和 rules。asked 写「问」的序号。\n仅输出 JSON：{{\"summary\":\"…\",\"hits\":[{{\"asked\":1,\"text\":\"…\"}}],\"misses\":[{{\"asked\":2,\"text\":\"…\"}}],\"questions\":[{{\"category\":\"简历题\",\"question\":\"…\",\"answer\":\"…\"}}],\"rules\":[{{\"use\":\"{}\",\"title\":\"…\",\"text\":\"…\",\"why\":\"…\"}}]}}\n\n规则：\n{}", seeker::model::principles(&[]), RULE_USES[0], qbank::rules_of(w, &SUMMARY_READS, true));
+    let system = format!("{part}\n\n任务：对照面试前的准备总结{many}，照规则里的「复盘卡」写出 summary、hits、misses、questions 和 rules。asked 写「问」的序号。\n仅输出 JSON：{{\"summary\":\"…\",\"hits\":[{{\"asked\":1,\"text\":\"…\"}}],\"misses\":[{{\"asked\":2,\"text\":\"…\"}}],\"questions\":[{{\"category\":\"简历题\",\"question\":\"…\",\"answer\":\"…\"}}],\"rules\":[{{\"use\":\"{}\",\"title\":\"…\",\"text\":\"…\",\"why\":\"…\"}}]}}\n\n规则：\n{}", RULE_USES[0], qbank::rules_of(w, &SUMMARY_READS, true));
     (system, user.join("\n\n"))
 }
 
@@ -586,7 +596,7 @@ pub async fn youzi_rater_prep(app: AppHandle, ask: PrepAsk) -> Result<Interviews
     let (job, employer, found) = qbank::job_context(&app, Some(ask.job), qbank::is_cloud(&state.youzi, &model)).await?;
     let job = job.ok_or("岗位不存在，请重新选择")?;
     let used = resume_on_disk(&state, &w, &job, &ask.lang);
-    let (system, user) = prep_prompt(&w, &bank, &ask, &job, used.as_ref(), &employer)?;
+    let (system, user) = prep_prompt_with(&crate::youzi::prompts::part_of(&state.youzi, "rater.prep"), &w, &bank, &ask, &job, used.as_ref(), &employer)?;
     let reply = qbank::call(&state, &model, &system, &user, 6144, &level).await?;
     let (questions, follows, sheet, advice) = parse_prep(&reply.json.unwrap_or_else(|| mock_prep(&bank, &job)), &bank)?;
     let resume = used.map(|u| u.name).unwrap_or_else(|| "（没有简历）".into());
@@ -648,7 +658,7 @@ pub async fn youzi_rater_summarize(app: AppHandle, reviews: Vec<String>, prep: O
         None => None,
     };
     let job = seeker::output::job(&state, first.id).ok().filter(|j| j.created_at == first.created_at);
-    let (system, user) = summary_prompt(&w, &bank, &chosen, prep, job.as_ref());
+    let (system, user) = summary_prompt_with(&crate::youzi::prompts::part_of(&state.youzi, "rater.summary"), &w, &bank, &chosen, prep, job.as_ref());
     let reply = qbank::call(&state, &model, &system, &user, 4096, &level).await?;
     let analysis = Analysis { model: reply.model, prep: prep.map(|p| p.id.clone()), ..parse_summary(&reply.json.unwrap_or_else(|| mock_summary(&chosen)), &chosen, &bank)? };
     let summary = Summary { job: first, prep: prep.map(|p| p.id.clone()), reviews: chosen.iter().map(|r| r.id.clone()).collect(), analysis, ..Default::default() };

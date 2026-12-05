@@ -121,7 +121,6 @@ export const janitorApi = {
   agentSet: (choice: JanitorChoice) => invoke<JanitorAgent>("janitor_agent_set", { choice }),
   agentPrompt: () => invoke<JanitorPrompt>("janitor_agent_prompt"),
   /** null: back to the built-in SKILL. */
-  agentSkill: (skill: string | null) => invoke<JanitorPrompt>("janitor_agent_skill", { skill }),
   card: (id: number) => invoke<JanitorCard>("janitor_card", { id }),
   cardTrash: (id: number, picked: number[], protectedOk: boolean) => invoke<JanitorCard>("janitor_card_trash", { id, picked, protectedOk }),
   cardRun: (id: number, protectedOk: boolean) => invoke<JanitorCard>("janitor_card_run", { id, protectedOk }),

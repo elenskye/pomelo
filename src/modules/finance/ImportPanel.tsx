@@ -23,12 +23,12 @@ import { youziApi, useYouziStatus } from "@/modules/youzi/api";
 import { profileOptions } from "@/modules/youzi/ModelMenu";
 import { FIN_KEY, IN_KINDS, OUT_KINDS } from "./api";
 import { AmountInput, CurrencyPicker } from "./fields";
-import { importApi, importerApi, TREATMENTS, useRefundCandidates, type BatchSummary, type ImportDraft, type ImporterPoint, type ImporterSettings, type ImportRow } from "./importApi";
+import { IMPORTER_KEY, importApi, importerApi, TREATMENTS, useRefundCandidates, type BatchSummary, type ImportDraft, type ImporterPoint, type ImporterSettings, type ImportRow } from "./importApi";
 import { fileName, importJobPreview, importJobTake, runImport, runTidy, useImportJob } from "./importJob";
 import { CURRENCIES, CURRENCY_NAME, money, moneyInput, parseMoney } from "./money";
 import { showDialog } from "@/shared/dialog";
 
-const SETTINGS = ["importer"];
+const SETTINGS = IMPORTER_KEY;
 const NO_FILTERS = { from: "", to: "", currency: "", treatment: "", category: "", text: "" };
 const open_ = (s: string) => s === "pending" || s === "ready";
 /** Duplicates still to decide. */

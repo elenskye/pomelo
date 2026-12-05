@@ -144,22 +144,22 @@ function SearchIndexRow() {
 const ASSIST_MODELS = ["youzi", "assistModels"];
 
 /** 面板帮手: two 模型预设, 写 (润色, 见字如面's 润色 and 续写, 呦呦漫游's English) and 填 (the rest); `which`: one of them. */
-export function HelperPicker(props: { which: keyof Helpers }) {
+export function HelperPicker(props: { which: keyof Helpers; block?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const helpers = useQuery({ queryKey: ASSIST_MODELS, queryFn: youziApi.assistModels }).data;
   if (!helpers) return null;
   const set = (helper: keyof Helpers, model: string | null) => void youziApi.assistModelSet(helper, model).then((v) => qc.setQueryData(ASSIST_MODELS, v), (e) => toast(errorText(e), "error"));
-  return <ProfilePicker label={props.which === "write" ? "面板帮手 · 写" : "面板帮手 · 填"} follow="柚子现在选的" value={helpers[props.which]} onChange={(m) => set(props.which, m)} />;
+  return <ProfilePicker label={props.which === "write" ? "面板帮手 · 写" : "面板帮手 · 填"} follow="柚子现在选的" value={helpers[props.which]} onChange={(m) => set(props.which, m)} block={props.block} />;
 }
 
 /** 整理: the preset that summarises the main conversation (tidy.rs). */
-export function TidyPicker() {
+export function TidyPicker(props: { block?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const value = useQuery({ queryKey: TIDY_KEY, queryFn: youziApi.tidyProfile }).data;
   if (value === undefined) return null;
-  return <ProfilePicker label="整理" value={value} onChange={(m) => m && void youziApi.tidyProfileSet(m).then((v) => qc.setQueryData(TIDY_KEY, v), (e) => toast(errorText(e), "error"))} />;
+  return <ProfilePicker label="整理" block={props.block} value={value} onChange={(m) => m && void youziApi.tidyProfileSet(m).then((v) => qc.setQueryData(TIDY_KEY, v), (e) => toast(errorText(e), "error"))} />;
 }
 const TIDY_KEY = ["youzi", "tidy-profile"];
 

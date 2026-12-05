@@ -21,7 +21,7 @@ const envs: JanitorEnv[] = (data.envs as unknown as JanitorEnv[]).map((e) => ({ 
 let settings: JanitorSettings = { off: [], staleDays: 30 };
 let rules: JanitorRule[] = [];
 const SKILL = "## 工作方式（DevJanitor 的 SKILL）\n1. 先看下面「现在的情况」；要细节用 pomelo_janitor_look（模拟）。\n2. 只读的命令用 pomelo_janitor_run 直接跑。\n3. 只能提议，用户在卡片上点了才执行。";
-let skill: string | null = null;
+const skill: string | null = null;
 const prompt = (): JanitorPrompt => ({ skill: skill ?? SKILL, custom: skill != null, head: "你是 DevJanitor，柚儿园里帮用户管这台 Mac 磁盘的助手（模拟）。个人文件夹是 /Users/me。", situation: "（模拟）磁盘 494.4 GB，还剩 200.1 GB。\n清理页有一份清单：一键清理 9 类 31 项，能清 22.6 GB（用户自己点）；只列出来、等用户挑的 7 组。要看清单里有什么，用 pomelo_janitor_look 的 cleanup。" });
 
 /** The Agent's conversation (mockIpc makes it) and its model. */
@@ -193,11 +193,6 @@ export const janitorHandlers: Record<string, (a: Args) => unknown> = {
     return { settings, categories: CATEGORIES, rules };
   },
   janitor_agent_prompt: () => prompt(),
-  janitor_agent_skill: (a) => {
-    const t = typeof a.skill === "string" ? a.skill.trim() : "";
-    skill = t && t !== SKILL ? t : null;
-    return prompt();
-  },
   janitor_card: (a) => {
     const c = findCard(a.id as number);
     if (!c) throw new Error("这张卡片已经不在了");

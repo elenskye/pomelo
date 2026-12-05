@@ -271,9 +271,9 @@ async fn tidy_all(c: &Connection, s: i64, now: &str, haiku: &CloudModel, key: &s
             return;
         }
         for j in &todo {
-            let (system, user) = request(j);
+            let (system, user) = request(j, &Parts::default());
             let opts = Options { thinking: Some(true), effort: Some(out.effort.into()), max_tokens: Some(2000 + room(haiku.context_window)), ..Default::default() };
-            let r = call(haiku, key, vec![Msg::new("system", system), Msg::new("user", &user)], opts).await;
+            let r = call(haiku, key, vec![Msg::new("system", &system), Msg::new("user", &user)], opts).await;
             let e = out.nights.entry(day.to_string()).or_default();
             match &r {
                 Ok(x) => {
@@ -657,7 +657,7 @@ fn book_text(c: &Connection) -> String {
 async fn memo_tidy(c: &Connection, haiku: &CloudModel, key: &str, day: &str, reason: &'static str) -> MemoTidy {
     let material = memory::tidy_material(c, day).unwrap();
     let opts = Options { thinking: Some(true), effort: Some("xhigh".into()), max_tokens: Some(4000 + room(haiku.context_window)), ..Default::default() };
-    let r = call(haiku, key, vec![Msg::new("system", memory::TIDY_PROMPT), Msg::new("user", &material)], opts).await;
+    let r = call(haiku, key, vec![Msg::new("system", &memory::tidy_prompt(memory::TIDY_PART)), Msg::new("user", &material)], opts).await;
     let (reply, usd) = match &r {
         Ok(x) => (x.text.clone(), x.usd),
         Err(e) => (format!("（出错：{e}）"), 0.0),

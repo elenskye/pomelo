@@ -6,7 +6,7 @@
 // setting, not undoable), 重写今天的.
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus } from "@/shared/icons";
+import { Plus, SquarePen } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { formatDay, pad, toYmd, weekday } from "@/shared/dates";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
@@ -107,20 +107,12 @@ function SchedulesTab(props: { confirm: Confirm; onOpenSession: (id: number) => 
 function BriefEditor() {
   const qc = useQueryClient();
   const toast = useToast();
+  const nav = useYouziNav();
   const b = useBrief().data;
-  const [draft, setDraft] = useState<string | null>(null);
   if (!b) return null;
-  const text = draft ?? b.prompt;
-  const dirty = draft != null && draft !== b.prompt;
   const put = (enabled: boolean, model: string | null) =>
     void youziApi.briefSet(enabled, model).then(
       (v) => qc.setQueryData(BRIEF_KEY, v),
-      (e) => toast(errorText(e), "error"),
-    );
-  /** null = back to the built-in prompt. */
-  const savePrompt = (prompt: string | null) =>
-    void youziApi.briefPrompt(prompt).then(
-      (v) => (qc.setQueryData(BRIEF_KEY, v), setDraft(null)),
       (e) => toast(errorText(e), "error"),
     );
   const rewrite = () =>
@@ -150,18 +142,17 @@ function BriefEditor() {
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-        <span className="text-xs text-muted-foreground">提示词</span>
-        <MdField label="提示词" value={text} onChange={setDraft} className="min-h-0 flex-1 font-reading" />
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          提示词
+          <Button variant="ghost" onClick={() => nav.prompt("brief.prompt")}>
+            <SquarePen size={14} /> 改
+          </Button>
+        </span>
+        <pre className="selectable min-h-0 flex-1 overflow-y-auto rounded-control bg-muted/50 px-3 py-2 font-reading text-sm leading-relaxed whitespace-pre-wrap">{b.prompt}</pre>
       </div>
       <div className="flex items-center gap-2">
-        <Button onClick={rewrite} disabled={!b.enabled || b.state === "writing" || dirty}>
+        <Button onClick={rewrite} disabled={!b.enabled || b.state === "writing"}>
           重写今天的
-        </Button>
-        <div className="flex-1" />
-        {b.custom && !dirty && <Button onClick={() => savePrompt(null)}>恢复默认</Button>}
-        {dirty && <Button onClick={() => setDraft(null)}>还原</Button>}
-        <Button variant="primary" disabled={!dirty || !text.trim()} onClick={() => savePrompt(text)}>
-          保存
         </Button>
       </div>
     </div>

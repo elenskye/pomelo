@@ -958,6 +958,7 @@ async fn compose(app: &AppHandle, shared: &Shared, route: &Route, request: &Requ
         },
         usage: Default::default(),
         thinking: request.thinking,
+        tasks: st.youzi.with_db(|c| Ok(reading::tasks(c)))?,
     };
     let kinds = reading::kinds(&sources);
     let earlier = reading::earlier_names(&sources);
@@ -1590,6 +1591,12 @@ impl Host for AppHost<'_> {
                 a
             }
             Some(H::Memory) => memory::run_tool(self.app, &call.name, &call.arguments, self.shared.reply_id).await,
+            Some(H::Mine) => {
+                let on = self.app.state::<AppState>().youzi.with_db(|c| skills::mine::list(c)).unwrap_or_default().into_iter().filter(|m| m.enabled).collect::<Vec<_>>();
+                let text = skills::mine::read(&on, &call.arguments);
+                let found = text.starts_with("# /") || text.contains("没写做法");
+                data::Answer { module: None, label: format!("我的技能 · {}", serde_json::from_str::<serde_json::Value>(&call.arguments).ok().and_then(|v| v["name"].as_str().map(|n| n.trim().trim_start_matches('/').to_string())).unwrap_or_default()), state: if found { "ok" } else { "failed" }, text, records: vec![] }
+            }
             Some(H::Read) => cite::read(self.app, &self.access, &self.sources, &call.arguments, &self.today, budget),
             Some(H::Table) => table_lookup(self.app, &self.tables, &call.arguments, budget),
             Some(H::File) if matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("images" | "look")) => {

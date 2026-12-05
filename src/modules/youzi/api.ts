@@ -123,8 +123,9 @@ export type ChatHit = { sessionId: number; title: string; messageId: number | nu
 /** A piece of the main conversation a reply recalled: its day (YYYY-MM-DD), its segment's topic and the message. */
 export type Recalled = { segmentId: number | null; messageId: number | null; day: string; topic: string; text: string };
 
-/** 手册 → 看全文: what the next message of the main conversation sends, block by block (tidy.rs `whole`). */
-export type WholeBlock = { key: "system" | "earlier" | "raw" | "recalled"; tokens: number; count: number; text: string };
+/** 手册 → 看全文: what the next message of the main conversation or a 子对话 sends, block by block (tidy.rs `whole`); a
+ * 子代理's: each of its prompts as sent (`prompt`, with its name). */
+export type WholeBlock = { key: "system" | "earlier" | "raw" | "recalled" | "prompt"; label: string | null; tokens: number; count: number; text: string };
 export type Whole = { blocks: WholeBlock[]; dropped: number; rawDay: string | null };
 
 /** 委派 (delegate.rs): a task a 子代理 does in the background. */
@@ -443,7 +444,21 @@ export type HandbookTool = {
   fields: HandbookField[];
 };
 export type HandbookField = { name: string; label: string; required: boolean; ask?: string };
-export type HandbookPrompt = { key: string; name: string; owner: string; text: string; editable: boolean; slots: string[] };
+export type HandbookPrompt = {
+  key: string;
+  name: string;
+  owner: string;
+  /** The whole text as sent (with my parts). */
+  text: string;
+  editable: boolean;
+  slots: string[];
+  /** Editable: the part now (mine or the built-in), the built-in part, whether it's mine. */
+  part: string | null;
+  default: string | null;
+  changed: boolean;
+  /** Mine, and the built-in part changed since: the built-in text I had changed (compare with `default`). */
+  base: string | null;
+};
 export type HandbookAgent = {
   /** A module id (translate…) or helper-write / helper-fill. */
   id: string;
@@ -483,6 +498,9 @@ export const youziApi = {
   // ---- v0.4 phase 6: 技能 (the old 插件库; skills/) ----
   skills: () => invoke<Skill[]>("youzi_skills"),
   skillSet: (key: string, enabled: boolean | null, auto: boolean | null) => invoke<Skill[]>("youzi_skill_set", { key, enabled, auto }),
+  /** One of my skills (id null: new): its SKILL.md (its name from the front matter) and the tools it ticks; one ⌘Z step. The key. */
+  mySkillSave: (id: number | null, skill: string, tools: string[]) => invoke<string>("youzi_my_skill_save", { id, skill, tools }),
+  mySkillDelete: (id: number) => invoke<void>("youzi_my_skill_delete", { id }),
   skillKeySave: (account: string, key: string) => invoke<Skill[]>("youzi_skill_key_save", { account, key }),
   skillKeyRemove: (account: string) => invoke<Skill[]>("youzi_skill_key_remove", { account }),
   skillContactSet: (contact: string) => invoke<Skill[]>("youzi_skill_contact_set", { contact }),
@@ -501,7 +519,8 @@ export const youziApi = {
   mainDay: (day: string) => invoke<number | null>("youzi_main_day", { day }),
   /** Page find: its messages with every word, oldest first. */
   mainFind: (q: string) => invoke<number[]>("youzi_main_find", { q }),
-  mainWhole: () => invoke<Whole>("youzi_main_whole"),
+  /** target: "main", "side:<id>" or "agent:<id>" (a 子代理 of the 手册). */
+  whole: (target: string) => invoke<Whole>("youzi_whole", { target }),
   /** The 整理 preset (a profile code). */
   tidyProfile: () => invoke<string>("youzi_tidy_profile"),
   tidyProfileSet: (model: string) => invoke<string>("youzi_tidy_profile_set", { model }),
@@ -544,6 +563,10 @@ export const youziApi = {
   persona: () => invoke<Persona>("youzi_persona"),
   /** null = back to the default. */
   personaSave: (text: string | null) => invoke<void>("youzi_persona_save", { text }),
+  /** My part of a prompt (null: 恢复默认 / 换成新的); one ⌘Z step. */
+  promptSave: (key: string, text: string | null) => invoke<void>("youzi_prompt_save", { key, text }),
+  /** 保留我的: the upgraded built-in's dot goes. */
+  promptKeep: (key: string) => invoke<void>("youzi_prompt_keep", { key }),
   /** A new version of a question (edited) and its reply (its files come along). */
   edit: (messageId: number, text: string, passages: Passage[], memories: UsedMemory[], onEvent: (e: StreamEvent) => void) =>
     invoke<Sent>("youzi_edit", { messageId, text, passages, memories, onEvent: channel(onEvent) }),
@@ -569,7 +592,6 @@ export const youziApi = {
   assistModels: () => invoke<Helpers>("youzi_assist_models"),
   assistModelSet: (helper: keyof Helpers, model: string | null) => invoke<Helpers>("youzi_assist_model_set", { helper, model }),
   /** null = back to the built-in prompt. */
-  briefPrompt: (prompt: string | null) => invoke<Brief>("youzi_brief_prompt", { prompt }),
   search: (q: string, model: string | null, since: string | null, archived: boolean) => invoke<ChatHit[]>("youzi_search", { q, model, since, archived }),
   searchModels: () => invoke<string[]>("youzi_search_models"),
   /** 意思相近 in the search above the conversation list (may start the embedding service). */
@@ -834,7 +856,23 @@ export type SkillKey = { account: string; label: string; required: boolean; save
 /** One node of a skill's flow (Rust skills/mod.rs `Flow`): a step; a check with its branch (`join`: the step it goes on at, "" = it ends there; `no`: the label of the way on down); a loop back to `back`. */
 export type SkillFlowNode = { kind: "step"; text: string } | { kind: "check"; ask: string; yes: string; side: string[]; join: string; no: string } | { kind: "again"; text: string; back: string };
 /** A skill (手册 → 技能; the old 插件库): `flow` drawn as a chart, `features` what it can do (Rust skills/mod.rs). `problem`: PDF 工具箱 has nothing to read with (`engine` missing, too old, stuck), in a few words. */
-export type Skill = { key: string; name: string; command: string; flow: SkillFlowNode[]; features: string[]; enabled: boolean; auto: boolean; ready: boolean; keys: SkillKey[]; usesContact: boolean; contact: string | null; problem: string | null };
+export type Skill = {
+  /** A built-in's key (books…), or `my:<id>` for one of mine (2.0 P8). */
+  key: string;
+  name: string;
+  command: string;
+  flow: SkillFlowNode[];
+  features: string[];
+  enabled: boolean;
+  auto: boolean;
+  ready: boolean;
+  keys: SkillKey[];
+  usesContact: boolean;
+  contact: string | null;
+  problem: string | null;
+  /** Mine: its id, SKILL.md and the tools it ticks (names); a built-in's SKILL.md is the 手册 prompt `skill.<key>`. */
+  mine: { id: number; skill: string; tools: string[] } | null;
+};
 export const SKILLS_KEY = ["youzi", "skills"];
 export const useSkills = () => useQuery({ queryKey: SKILLS_KEY, queryFn: youziApi.skills });
 /** The skill the 联网 button asks for. */

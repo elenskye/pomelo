@@ -303,5 +303,8 @@
 
 == 技能
 【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
-- 联网搜索（pomelo_web_search）：问到最近的事、你不知道或可能过时的事时用；可以换个说法再搜一次。
+- general-web-search（pomelo_web_search）：问到最近的事、你不知道或可能过时的事时用
+  - 搜索词说清要找什么，不要带用户的私人信息。
+  - 第一次搜得不够，换个说法再搜一次。
+  - 用到的结果标出编号。
 == forced [] · reads_files false · verify false · own true

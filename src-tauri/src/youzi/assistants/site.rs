@@ -4,6 +4,7 @@
 //! addresses and Markdoc tags kept). The cloud rule is 呦呦漫游's (设置 → 柚子 → 发给云端).
 //! - In memory only, for the page to take into the English version (the user edits and saves): never
 //!   in youzi.db, the translate page's last result untouched. One at a time; 停止 keeps what was written.
+//! - The note on the site's Markdown is mine to change in the 手册 (prompts.rs `NOTE_KEY`).
 //! - The page polls `youzi_site_draft` while it runs and clears it once taken (`youzi_site_draft_clear`).
 
 use super::super::assist;
@@ -14,7 +15,8 @@ use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
-/// Added to the translation prompt: the body is the site's Markdown.
+/// Added to the translation prompt: the body is the site's Markdown (its key in the prompts' list; mine to change).
+pub const NOTE_KEY: &str = "translate.site";
 pub const NOTE: &str = "原文是个人网站上一篇作品的 Markdown：标题行、列表、引用、表格和 {% … %} 这类标签保持原样；图片 ![描述](地址) 只翻译方括号里的描述，链接 [文字](地址) 只翻译文字，地址都不改。";
 
 #[derive(Default)]
@@ -82,10 +84,10 @@ fn set(app: &AppHandle, token: u64, f: impl FnOnce(&mut Inner)) {
 async fn run(app: AppHandle, token: u64, title: String, summary: String, body: String) {
     let st = app.state::<AppState>();
     let p = &st.youzi;
-    let saved = p.with_db(|c| Ok(translate::load(c).settings)).unwrap_or_default();
+    let (saved, head, note) = p.with_db(|c| Ok((translate::load(c).settings, translate::part(c), crate::youzi::prompts::part(c, NOTE_KEY)))).unwrap_or_else(|_| (Default::default(), translate::SYSTEM.into(), NOTE.into()));
     let mut settings = saved.clone();
     (settings.source, settings.target) = ("zh".into(), "en".into());
-    settings.prompt = [saved.prompt.trim(), NOTE].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n");
+    settings.prompt = [saved.prompt.trim(), note.trim()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n");
     let local = p.profile(settings.model.as_deref()).is_ok_and(|x| x.local_key().is_some());
     if local && p.runtime.ready_model().is_none() {
         set(&app, token, |g| g.status = Some("正在启动本地模型…".into()));
@@ -106,7 +108,7 @@ async fn run(app: AppHandle, token: u64, title: String, summary: String, body: S
             continue;
         }
         let app2 = app.clone();
-        let result = translate_with(&route, &settings, text, move |u| {
+        let result = translate_with(&route, &head, &settings, text, move |u| {
             set(&app2, token, |g| match u {
                 Update::Status(s) => g.status = Some(format!("{part} · {s}")),
                 Update::Content(t) => match part {
@@ -217,7 +219,7 @@ mod tests {
         (s.source, s.target, s.prompt) = ("zh".into(), "en".into(), NOTE.into());
         let body = "## 河边\n\n![樱花](/images/wander/a/b.jpg)\n\n见[相册](https://example.com)。\n";
         let mut out = String::new();
-        tauri::async_runtime::block_on(translate_with(&route, &s, body, |u| {
+        tauri::async_runtime::block_on(translate_with(&route, translate::SYSTEM, &s, body, |u| {
             if let Update::Content(t) = u {
                 out.push_str(&t)
             }
@@ -242,14 +244,14 @@ mod tests {
         let title = "春天的散步";
         let body = "## 河边\n\n沿着河边走了一圈，樱花开了一半，风里还有一点凉。**最好看**的是桥下那一段，水很清。\n\n![桥下的河水和樱花](/images/wander/spring-walk/river.jpg)\n\n- 早上七点出门\n- 带了相机和一本书\n\n{% sharedImage image=\"wander-spring-card\" /%}\n\n更多照片见[相册](https://example.com/album)。\n";
         let t = std::time::Instant::now();
-        let english = tauri::async_runtime::block_on(assist::site_english_with(&route, &crate::youzi::cloud::Level::on(), title, "", body)).unwrap();
+        let english = tauri::async_runtime::block_on(assist::site_english_with(&route, &crate::youzi::cloud::Level::on(), assist::SITE_EN, title, "", body)).unwrap();
         println!("===== 补全（{:.1}s）\n{english:?}", t.elapsed().as_secs_f64());
         let mut s = translate::Settings::default();
         (s.source, s.target, s.prompt) = ("zh".into(), "en".into(), NOTE.into());
         let t = std::time::Instant::now();
         let (mut out, mut head) = (String::new(), String::new());
-        tauri::async_runtime::block_on(translate_with(&route, &s, title, |u| if let Update::Content(c) = u { head.push_str(&c) })).unwrap();
-        tauri::async_runtime::block_on(translate_with(&route, &s, body, |u| if let Update::Content(c) = u { out.push_str(&c) })).unwrap();
+        tauri::async_runtime::block_on(translate_with(&route, translate::SYSTEM, &s, title, |u| if let Update::Content(c) = u { head.push_str(&c) })).unwrap();
+        tauri::async_runtime::block_on(translate_with(&route, translate::SYSTEM, &s, body, |u| if let Update::Content(c) = u { out.push_str(&c) })).unwrap();
         println!("===== 起草（{:.1}s）\n标题：{}\n{out}", t.elapsed().as_secs_f64(), clean_title(&head));
         assert!(out.contains("](/images/wander/spring-walk/river.jpg)") && out.contains("](https://example.com/album)") && out.contains("{% sharedImage") && out.contains("## "));
     }
@@ -260,7 +262,7 @@ mod tests {
         (s.source, s.target) = ("zh".into(), "en".into());
         s.prompt = format!("{}\n{NOTE}", s.prompt);
         let (from, to) = translate::direction(&s, "中文").unwrap();
-        let sys = translate::instructions(&s, from, to);
+        let sys = translate::instructions(translate::SYSTEM, &s, from, to);
         assert!(sys.contains("从简体中文翻译成英语") && sys.contains("人名不译") && sys.contains("地址都不改"));
     }
 }

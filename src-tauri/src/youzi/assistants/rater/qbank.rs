@@ -277,8 +277,8 @@ pub(super) fn question_line(q: &Question) -> String {
 }
 
 /// The system message and the request for one ask (no model call). `job`, `employer`: 突击题's job
-/// and what its company's knowledge/ says.
-pub fn prompt(w: &Workspace, bank: &Bank, ask: &Ask, job: Option<&JobSnapshot>, employer: &str) -> Result<(String, String), String> {
+/// and what its company's knowledge/ says. `parts`: a key's part in use (`super::part`).
+pub fn prompt_with(parts: &dyn Fn(&str) -> String, w: &Workspace, bank: &Bank, ask: &Ask, job: Option<&JobSnapshot>, employer: &str) -> Result<(String, String), String> {
     let polish = ask.kind == POLISH;
     let target = match (&ask.question, polish) {
         (Some(id), true) => Some(bank.questions.iter().find(|q| &q.id == id).ok_or("这道题已经删除了")?),
@@ -338,12 +338,8 @@ pub fn prompt(w: &Workspace, bank: &Bank, ask: &Ask, job: Option<&JobSnapshot>, 
         };
         format!("仅输出 JSON：{{\"advice\":\"这次出了什么、还缺什么（中文，一两句）\",\"questions\":[{{\"question\":\"问题\",\"answer\":\"口述稿\"{extra},\"tags\":[\"标签（可不写）\"]}}]}}")
     };
-    let task = if polish {
-        format!("把下面这道{category}的答案改写一版：更像能直接说出口的口述稿，结构照答案骨架，事实只用资料里有的，不编；不改问题。{shape}")
-    } else {
-        format!("按工作流出满 {count} 道新的{category}（本次要求只是补充，不减少题数），每道配一份答案。不要和已有的题重复；事实只用资料里有的，缺的写「（待补：缺什么）」，不编；资料里没写的做法和过程不按常理补全；地点、意愿、薪资、到岗时间这类个人情况只照已确认事实写，岗位的地点、要求不等于用户的情况。{shape}")
-    };
-    let system = format!("你是用户的中文面试准备助手，说明用中文。\n\n工作原则：\n{}\n\n任务：{task}\n\n规则：\n{rules}{employer}", seeker::model::principles(&["你只提议，用户确认后才写进题库。"]));
+    let head = if polish { parts(POLISH_KEY).replace(CATEGORY, category) } else { parts(BANK_KEYS[CATEGORIES.iter().position(|c| *c == category).unwrap_or(0)]).replace(COUNT, &count.to_string()) };
+    let system = format!("{head}{shape}\n\n规则：\n{rules}{employer}");
     let mut user = vec![format!("用户本次要求：{}", if ask.request.trim().is_empty() { "（没有）" } else { ask.request.trim() })];
     if let Some(t) = target {
         user.push(format!("要润色的题：\n{}", question_line(t)));
@@ -556,7 +552,7 @@ pub async fn generate(app: &AppHandle, ask: Ask) -> Result<Proposal, String> {
         Err(_) if ask.kind == POLISH => (None, String::new(), String::new()),
         Err(e) => return Err(e),
     };
-    let (system, user) = prompt(&w, &bank, &ask, job.as_ref(), &employer)?;
+    let (system, user) = prompt_with(&|k| crate::youzi::prompts::part_of(&state.youzi, k), &w, &bank, &ask, job.as_ref(), &employer)?;
     let reply = call(&state, &model, &system, &user, if ask.kind == POLISH { 2048 } else { 6144 }, &level).await?;
     let json = reply.json.unwrap_or_else(|| mock(&w, &bank, &ask));
     let mut proposal = parse(&json, &w, &bank, &ask, job.as_ref())?;
@@ -614,6 +610,12 @@ pub async fn youzi_rater_options_set(state: tauri::State<'_, AppState>, options:
         pref_set(c, OPTIONS, &options)?;
         Ok(options.clone())
     })
+}
+
+/// `prompt_with` on the built-in parts.
+#[cfg(test)]
+pub fn prompt(w: &Workspace, bank: &Bank, ask: &Ask, job: Option<&JobSnapshot>, employer: &str) -> Result<(String, String), String> {
+    prompt_with(&part, w, bank, ask, job, employer)
 }
 
 #[cfg(test)]

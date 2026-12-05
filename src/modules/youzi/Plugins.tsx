@@ -2,40 +2,64 @@
 // Rust skills/). Left the list, right the chosen one: what it does and sends, 启用 / 自动用, its
 // keys (keychain only: shown as 已保存, never read back). 小工具 get their own group when one exists.
 // Also here: the skills a draft asks for (chips above the input, the 联网 button), sent with it.
-import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { X, RefreshCw } from "@/shared/icons";
-import { errorText, useToast } from "@/shared/feedback";
-import { Button, Switch, TextInput } from "@/shared/ui";
-import { SKILLS_KEY, youziApi, useSkills, type Skill, type SkillFlowNode, type SkillKey } from "./api";
+// 2.0 P8: each built-in has a SKILL.md (the 手册 prompt `skill.<key>`: what the model is told of it, mine to change); 我的
+// are my own skills — a SKILL.md and the tools it ticks, 启用 / 自动用 like the others, 「/名字」 to ask for one.
+import { Fragment, useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { X, RefreshCw, Plus, Trash2 } from "@/shared/icons";
+import { MdField } from "@/shared/editor/MdField";
+import { errorText, useConfirm, useToast } from "@/shared/feedback";
+import { Button, IconButton, Switch, TextInput } from "@/shared/ui";
+import { HANDBOOK_KEY, SKILLS_KEY, youziApi, useSkills, type Skill, type SkillFlowNode, type SkillKey } from "./api";
+import { PromptBody } from "./handbook/PromptEdit";
 
-/** 手册 → 技能 (the old 插件库): the skills on the left, the chosen one on the right. */
+/** A new skill's SKILL.md. */
+const NEW_SKILL = "---\nname: my-skill\ndescription: 什么时候用\n---\n\n怎么做";
+
+/** 手册 → 技能 (the old 插件库): the skills on the left (内置, 我的), the chosen one on the right. */
 export function SkillsChapter() {
+  const qc = useQueryClient();
+  const toast = useToast();
   const skills = useSkills().data ?? [];
   const [chosen, setChosen] = useState<string | null>(null);
   const shown = skills.find((s) => s.key === chosen) ?? skills[0];
+  const create = () =>
+    void youziApi.mySkillSave(null, NEW_SKILL.replace("my-skill", `my-skill-${skills.filter((s) => s.mine).length + 1}`), []).then(
+      (key) => (void qc.invalidateQueries({ queryKey: SKILLS_KEY }), setChosen(key)),
+      (e) => toast(errorText(e), "error"),
+    );
+  const row = (s: Skill) => (
+    <button
+      key={s.key}
+      type="button"
+      onClick={() => setChosen(s.key)}
+      aria-current={s.key === shown?.key}
+      className={`flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${s.key === shown?.key ? "bg-accent" : "hover:bg-muted/70"} ${s.enabled ? "" : "text-muted-foreground"}`}
+    >
+      <span className="min-w-0 flex-1 truncate">{s.name}</span>
+      {s.enabled && !s.ready && <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-label="还缺 Key" />}
+    </button>
+  );
+  const mine = skills.filter((s) => s.mine);
   return (
       <div className="flex min-h-0 flex-1 rounded-card border bg-card">
         <nav aria-label="技能" className="w-52 shrink-0 overflow-y-auto border-r px-3 py-3">
-          {skills.map((s) => (
-            <button
-              key={s.key}
-              type="button"
-              onClick={() => setChosen(s.key)}
-              aria-current={s.key === shown?.key}
-              className={`flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${s.key === shown?.key ? "bg-accent" : "hover:bg-muted/70"} ${s.enabled ? "" : "text-muted-foreground"}`}
-            >
-              <span className="min-w-0 flex-1 truncate">{s.name}</span>
-              {s.enabled && !s.ready && <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-label="还缺 Key" />}
-            </button>
-          ))}
+          <p className="px-2 pb-0.5 text-xs text-muted-foreground">内置</p>
+          {skills.filter((s) => !s.mine).map(row)}
+          <div className="flex items-center px-2 pt-3 pb-0.5">
+            <p className="flex-1 text-xs text-muted-foreground">我的</p>
+            <IconButton label="新建技能" tip="新建" onClick={create}>
+              <Plus size={14} />
+            </IconButton>
+          </div>
+          {mine.map(row)}
         </nav>
-        <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">{shown && <SkillPane skill={shown} />}</div>
+        <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">{shown && (shown.mine ? <MySkillPane key={shown.key} skill={shown} onDeleted={() => setChosen(null)} /> : <SkillPane skill={shown} />)}</div>
       </div>
   );
 }
 
-function SkillPane(props: { skill: Skill }) {
+function Switches(props: { skill: Skill }) {
   const s = props.skill;
   const qc = useQueryClient();
   const toast = useToast();
@@ -44,6 +68,23 @@ function SkillPane(props: { skill: Skill }) {
       (list) => qc.setQueryData(SKILLS_KEY, list),
       (e) => toast(errorText(e), "error"),
     );
+  return (
+    <div className="flex flex-col gap-2.5 border-t pt-4">
+      <label className="flex items-center justify-between gap-4">
+        <span>启用</span>
+        <Switch label="启用" checked={s.enabled} onChange={(v) => set({ enabled: v })} />
+      </label>
+      <label className={`flex items-center justify-between gap-4 ${s.enabled ? "" : "opacity-50"}`}>
+        <span>自动用</span>
+        <Switch label="自动用" checked={s.auto} onChange={(v) => s.enabled && set({ auto: v })} />
+      </label>
+    </div>
+  );
+}
+
+function SkillPane(props: { skill: Skill }) {
+  const s = props.skill;
+  const md = useQuery({ queryKey: HANDBOOK_KEY, queryFn: youziApi.handbook }).data?.prompts.find((p) => p.key === `skill.${s.key}`);
   return (
     <div className="flex flex-col gap-4 text-sm">
       <div className="flex items-baseline gap-2">
@@ -54,21 +95,99 @@ function SkillPane(props: { skill: Skill }) {
       <FlowChart flow={s.flow} />
       <div className="flex max-w-lg flex-col gap-4">
         <ul className="list-disc space-y-1 pl-5 leading-relaxed">{s.features.map((f) => <li key={f}>{f}</li>)}</ul>
-        <div className="flex flex-col gap-2.5 border-t pt-4">
-          <label className="flex items-center justify-between gap-4">
-            <span>启用</span>
-            <Switch label="启用" checked={s.enabled} onChange={(v) => set({ enabled: v })} />
-          </label>
-          <label className={`flex items-center justify-between gap-4 ${s.enabled ? "" : "opacity-50"}`}>
-            <span>自动用</span>
-            <Switch label="自动用" checked={s.auto} onChange={(v) => s.enabled && set({ auto: v })} />
-          </label>
-        </div>
+        <Switches skill={s} />
         {s.usesContact && <ContactField value={s.contact} />}
         {s.keys.map((k) => (
           <KeyField key={k.account} spec={k} />
         ))}
       </div>
+      {md && (
+        <div className="flex max-w-2xl flex-col gap-1.5 border-t pt-4">
+          <span className="text-xs text-muted-foreground">SKILL.md</span>
+          <PromptBody prompt={md} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One of mine: SKILL.md (saved when it loses focus), the tools it ticks, 启用 / 自动用, delete. */
+function MySkillPane(props: { skill: Skill; onDeleted: () => void }) {
+  const s = props.skill;
+  const mine = s.mine!;
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [confirm, confirmDialog] = useConfirm();
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => setText(null), [mine.skill]);
+  const tools = (useQuery({ queryKey: HANDBOOK_KEY, queryFn: youziApi.handbook }).data?.tools ?? []).filter((t) => t.who.includes("对话") && t.name !== "pomelo_skill" && t.name !== "pomelo_ask_user");
+  const groups = [...new Set(tools.map((t) => t.group))];
+  const save = (skill: string, picked: string[]) =>
+    void youziApi.mySkillSave(mine.id, skill, picked).then(
+      () => (void qc.invalidateQueries({ queryKey: SKILLS_KEY }), setText(null)),
+      (e) => toast(errorText(e), "error"),
+    );
+  const remove = async () => {
+    if (!(await confirm({ title: `删除技能「${s.name}」？`, confirmLabel: "删除", danger: true }))) return;
+    try {
+      await youziApi.mySkillDelete(mine.id);
+      await qc.invalidateQueries({ queryKey: SKILLS_KEY });
+      props.onDeleted();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+  const toggle = (name: string) => save(text ?? mine.skill, mine.tools.includes(name) ? mine.tools.filter((t) => t !== name) : [...mine.tools, name]);
+  return (
+    <div className="flex flex-col gap-4 text-sm">
+      <div className="flex items-center gap-2">
+        <p className="text-base font-bold">{s.name}</p>
+        <span className="rounded-control bg-muted px-1.5 text-xs text-muted-foreground">{s.command}</span>
+        <span className="flex-1" />
+        <IconButton label={`删除技能「${s.name}」`} tip="删除" danger onClick={() => void remove()}>
+          <Trash2 size={14} />
+        </IconButton>
+      </div>
+      <MdField
+        label="SKILL.md"
+        rows={12}
+        value={text ?? mine.skill}
+        onChange={setText}
+        onBlur={() => {
+          if (text == null || text === mine.skill) return setText(null);
+          save(text, mine.tools);
+        }}
+        className="max-w-2xl font-mono text-xs"
+      />
+      <div className="flex max-w-2xl flex-col gap-2">
+        <span className="text-xs text-muted-foreground">工具</span>
+        {groups.map((g) => (
+          <div key={g} className="flex flex-wrap items-center gap-1.5">
+            <span className="w-20 shrink-0 text-xs text-muted-foreground">{g}</span>
+            {tools
+              .filter((t) => t.group === g)
+              .map((t) => {
+                const on = mine.tools.includes(t.name);
+                return (
+                  <button
+                    key={t.name}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => toggle(t.name)}
+                    className={`pm-chip outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "pm-cat-mint" : "text-muted-foreground"}`}
+                    style={on ? ({ boxShadow: "inset 0 0 0 1.6px var(--color-pen)" } as CSSProperties) : undefined}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+          </div>
+        ))}
+      </div>
+      <div className="max-w-lg">
+        <Switches skill={s} />
+      </div>
+      {confirmDialog}
     </div>
   );
 }
@@ -101,9 +220,9 @@ function grow(nodes: SkillFlowNode[], exit: string | null): Tree[] {
 }
 
 /** A line down (`grow`: as long as its branch). */
-const Down = (props: { grow?: boolean; short?: boolean }) => <span aria-hidden className={`block w-px shrink-0 bg-muted-foreground/45 ${props.grow ? "min-h-3 flex-1" : props.short ? "h-2" : "h-3.5"}`} />;
+const Down = (props: { grow?: boolean; short?: boolean }) => <span aria-hidden className={`block w-px shrink-0 bg-muted-foreground/60 ${props.grow ? "min-h-3 flex-1" : props.short ? "h-2" : "h-3.5"}`} />;
 /** A branch's half of the bar it hangs from (top) or meets the other on (bottom): the half toward the middle. */
-const Half = (props: { side: "left" | "right"; at: "top" | "bottom" }) => <span aria-hidden className={`absolute h-px bg-muted-foreground/45 ${props.at === "top" ? "top-0" : "bottom-0"} ${props.side === "left" ? "right-0 left-1/2" : "right-1/2 left-0"}`} />;
+const Half = (props: { side: "left" | "right"; at: "top" | "bottom" }) => <span aria-hidden className={`absolute h-px bg-muted-foreground/60 ${props.at === "top" ? "top-0" : "bottom-0"} ${props.side === "left" ? "right-0 left-1/2" : "right-1/2 left-0"}`} />;
 
 function Box(props: { tone?: "first" | "last" | "check"; narrow?: boolean; children: ReactNode }) {
   const fill = props.tone === "first" ? "var(--accent)" : props.tone === "check" ? "var(--muted)" : "var(--card)";
@@ -111,7 +230,7 @@ function Box(props: { tone?: "first" | "last" | "check"; narrow?: boolean; child
   return (
     <span
       data-hand="frame"
-      data-r="10"
+      data-r={props.tone === "check" ? "18" : "10"}
       data-sw={props.tone === "last" ? "1.8" : "1.3"}
       data-amp="0.5"
       data-fill={fill}
@@ -166,7 +285,7 @@ function Node(props: { t: Tree; ends: string[]; narrow?: boolean }) {
     return (
       <span data-hand="frame" data-r="10" data-sw="1.1" data-amp="0.5" data-stroke="var(--muted-foreground)" data-seed={seedOf(t.text)} className={`relative flex items-center gap-1.5 px-3 py-1 text-xs text-muted-foreground ${props.narrow ? "max-w-[9rem]" : "max-w-[15rem]"}`}>
         <RefreshCw size={12} className="shrink-0" />
-        {t.text}，回到「{t.back}」
+        <span className="min-w-0">{t.text}<span className="block opacity-80">回到「{t.back}」</span></span>
       </span>
     );
   const c = t.check;

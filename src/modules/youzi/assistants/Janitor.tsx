@@ -11,7 +11,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, FolderOpen, Plus, Trash2, X } from "@/shared/icons";
+import { ChevronRight, FolderOpen, Plus, SquarePen, Trash2, X } from "@/shared/icons";
 import { ClassBadge, CleanTab, EnvTab } from "./JanitorLists";
 import { useSubNav, useSubPage } from "@/app/subpage";
 import { HelpTip, Section } from "@/settings/layout";
@@ -27,8 +27,8 @@ import { PrepNotices, activeIn, messagesKey, useLiveReply, usePrepare } from "..
 import { JanitorCards } from "./JanitorCards";
 import { BackupBar, BackupTab, type BackupView } from "./JanitorBackup";
 import { JANITOR_KEY, bytes, dayOf, janitorApi, type JanitorOverview, type JanitorRing } from "./janitorApi";
-import { MdField } from "@/shared/editor/MdField";
 import { showDialog } from "@/shared/dialog";
+import { useYouziNav } from "../handbook/nav";
 import { pad } from "@/shared/dates";
 
 type Tab = "disk" | "clean" | "backup" | "env" | "agent" | "settings";
@@ -234,7 +234,7 @@ function findRing(n: JanitorRing, path: string): JanitorRing | null {
 
 // ---- Agent ----
 
-const AGENT_KEY = [...JANITOR_KEY, "agent"];
+export const AGENT_KEY = [...JANITOR_KEY, "agent"];
 
 function AgentTab() {
   const agent = useQuery({ queryKey: AGENT_KEY, queryFn: janitorApi.agent });
@@ -428,23 +428,14 @@ function NameEdit(props: { name: string; hint?: string; onSave: (name: string) =
 
 const PROMPT_KEY = [...JANITOR_KEY, "prompt"];
 
-/** What the Agent is told: its SKILL (mine to rewrite; 恢复默认 brings the built-in one back) and what the
- *  program writes each time (the opening and the situation now). */
+/** What the Agent is told: its SKILL (mine to rewrite in the 手册 → 提示词) and what the program writes each time (the
+ *  opening and the situation now). */
 function AgentPrompt() {
-  const qc = useQueryClient();
-  const toast = useToast();
+  const nav = useYouziNav();
   const prompt = useQuery({ queryKey: PROMPT_KEY, queryFn: janitorApi.agentPrompt, refetchOnMount: "always" });
-  const [draft, setDraft] = useState<string | null>(null);
   const [showing, setShowing] = useState(false);
   const p = prompt.data;
   if (!p) return null;
-  const text = draft ?? p.skill;
-  const dirty = draft != null && draft !== p.skill;
-  const save = (skill: string | null) =>
-    void janitorApi.agentSkill(skill).then(
-      (v) => (qc.setQueryData(PROMPT_KEY, v), setDraft(null)),
-      (e) => toast(errorText(e), "error"),
-    );
   return (
     <Section
       bare
@@ -452,13 +443,13 @@ function AgentPrompt() {
       actions={
         <>
           <Button variant="ghost" onClick={() => { void prompt.refetch(); setShowing(true); }}>开头和现状</Button>
-          {p.custom && !dirty && <Button onClick={() => save(null)}>恢复默认</Button>}
-          {dirty && <Button onClick={() => setDraft(null)}>还原</Button>}
-          <Button variant="primary" disabled={!dirty || !text.trim()} onClick={() => save(text)}>保存</Button>
+          <Button variant="ghost" onClick={() => nav.prompt("janitor.skill")}>
+            <SquarePen size={14} /> 改
+          </Button>
         </>
       }
     >
-      <MdField label="SKILL" value={text} onChange={setDraft} rows={16} className="font-reading text-xs" />
+      <pre className="selectable max-h-[28rem] overflow-y-auto rounded-control bg-muted/50 px-3 py-2 font-reading text-xs leading-relaxed whitespace-pre-wrap">{p.skill}</pre>
       {showing && createPortal(<PromptHead text={`${p.head}\n\n## 现在的情况\n${p.situation}`} onClose={() => setShowing(false)} />, document.body)}
     </Section>
   );

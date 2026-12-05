@@ -15,7 +15,8 @@
 //! - 整理 (tidy.rs's pass, the 整理 preset): when the pinned layer is over PINNED_MAX or I asked (pref `memo.tidy`,
 //!   the 手册 or memory_tidy). The model proposes merges, rewrites and moves as JSON; Rust checks each like a tool
 //!   call and applies the good ones as one undoable step; pinned memos 60 days old and unused for 60 days (while 用到
-//!   is being recorded at all) go to the archive too. A line in the main conversation lists what changed.
+//!   is being recorded at all) go to the archive too. A line in the main conversation lists what changed. What it is
+//!   told is mine to change (prompts.rs `TIDY_KEY`; the JSON stays the program's).
 //! - Vectors are a cache in search.db (`memory_vectors`, keyed by memo id with the text's hash).
 
 use super::data::{Answer, Rec};
@@ -769,15 +770,22 @@ pub fn mock_calls(q: &str, system: &str, offered: &[&str]) -> Vec<(&'static str,
 
 pub const TIDY_MARK: &str = "【整理记忆本】";
 
-pub const TIDY_PROMPT: &str = "【整理记忆本】你在整理柚子的记忆本：关于用户的、一条一件事的笔记，分常驻（每次都带上）和档案（说到相关的事才找回来）。常驻太多会挤，过时的会误导。
+/// Its key in the prompts' list (prompts.rs) and the part I may change; the program adds `TIDY_MARK` and the JSON it reads.
+pub const TIDY_KEY: &str = "tidy.memo";
+pub const TIDY_PART: &str = "你在整理柚子的记忆本：关于用户的、一条一件事的笔记，分常驻（每次都带上）和档案（说到相关的事才找回来）。常驻太多会挤，过时的会误导。
 要做的：
 - 说的是同一件事、或能并成一件事的几条：合并成一条（merge）。
 - 啰嗦、写了主语、写了「最近」「下周」这类会过时的说法的：改写（edit）。
 - 事情已经结束（日期已过的安排、做完的事、换掉的说法）、或标了「60 天没用到」的常驻：挪到档案（archive）。
 - 档案里又变得常用的：挪回常驻（pin），一般不用。
 - 不删任何一条；拿不准的别动。
-规矩：一条一件事，80 字以内，不写主语，写具体的数和日期；组只能用列出来的。
-只输出一个 JSON，不要别的字：{\"ops\": [{\"op\": \"merge\", \"ids\": [3, 8], \"content\": \"合并后的一条\"}, {\"op\": \"edit\", \"id\": 5, \"content\": \"改写后\"}, {\"op\": \"archive\", \"id\": 9}, {\"op\": \"pin\", \"id\": 12}]}。没什么要整理的就输出 {\"ops\": []}。";
+规矩：一条一件事，80 字以内，不写主语，写具体的数和日期；组只能用列出来的。";
+const TIDY_FORMAT: &str = "只输出一个 JSON，不要别的字：{\"ops\": [{\"op\": \"merge\", \"ids\": [3, 8], \"content\": \"合并后的一条\"}, {\"op\": \"edit\", \"id\": 5, \"content\": \"改写后\"}, {\"op\": \"archive\", \"id\": 9}, {\"op\": \"pin\", \"id\": 12}]}。没什么要整理的就输出 {\"ops\": []}。";
+
+/// The 整理's instructions: `part` (mine or `TIDY_PART`) and the JSON it answers in.
+pub fn tidy_prompt(part: &str) -> String {
+    format!("{TIDY_MARK}{part}\n{TIDY_FORMAT}")
+}
 
 /// What needs a 整理 now: asked | full | None.
 pub fn tidy_needed(conn: &Connection) -> Result<Option<&'static str>, String> {
@@ -904,9 +912,9 @@ pub async fn tidy_pass(app: &AppHandle, target: &super::provider::Target, opts: 
     let st = app.state::<AppState>();
     let Some(reason) = st.youzi.with_db(|c| tidy_needed(c))? else { return Ok(()) };
     let day = st.youzi.with_db(|c| today(c))?;
-    let material = st.youzi.with_db(|c| tidy_material(c, &day))?;
+    let (material, part) = st.youzi.with_db(|c| Ok((tidy_material(c, &day)?, super::prompts::part(c, TIDY_KEY))))?;
     let mut reply = String::new();
-    super::provider::stream(target.clone(), vec![super::provider::Msg::new("system", TIDY_PROMPT), super::provider::Msg::new("user", &material)], opts, |e| {
+    super::provider::stream(target.clone(), vec![super::provider::Msg::new("system", &tidy_prompt(&part)), super::provider::Msg::new("user", &material)], opts, |e| {
         if let super::provider::Event::Content(t) = e {
             reply.push_str(&t);
         }

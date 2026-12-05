@@ -1,0 +1,184 @@
+// 手册: one prompt (2.0 P8, Rust prompts.rs). Locked ones show their text. Mine to change: the part in an MdField (saves when
+// it loses focus, one ⌘Z step; 恢复默认 back to the built-in one; slots it must keep as chips), the whole text as sent
+// behind the eye. A built-in part that changed since I changed mine: a dot, the built-in old → new as a line diff,
+// 换成新的 (mine goes) or 保留我的 (the dot goes).
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Eye, Lock, Pencil, RotateCcw } from "@/shared/icons";
+import { MdField } from "@/shared/editor/MdField";
+import { errorText, useToast } from "@/shared/feedback";
+import { Tip } from "@/shared/handParts";
+import { Button, IconButton } from "@/shared/ui";
+import { HANDBOOK_KEY, PERSONA_KEY, youziApi, type HandbookPrompt } from "../api";
+
+export const promptChip = (text: string) => (
+  <span key={text} className="pm-chip pm-cat-yuzu whitespace-nowrap">
+    {text}
+  </span>
+);
+
+function FullText(props: { text: string }) {
+  return <pre className="selectable max-h-[60vh] overflow-y-auto rounded-control bg-muted/50 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap">{props.text}</pre>;
+}
+
+/** The marks beside a prompt's name: upgraded (a dot), mine (a pen), locked (a lock). */
+export function PromptMarks(props: { prompt: HandbookPrompt }) {
+  const p = props.prompt;
+  if (!p.editable)
+    return (
+      <span className="pm-tip-host inline-flex shrink-0 text-muted-foreground" aria-label="只读">
+        <Lock size={13} />
+        <Tip>只读</Tip>
+      </span>
+    );
+  return (
+    <>
+      {p.base != null && <UpgradeDot />}
+      {p.changed && (
+        <span className="pm-tip-host inline-flex shrink-0 text-muted-foreground" aria-label="改过">
+          <Pencil size={13} />
+          <Tip>改过</Tip>
+        </span>
+      )}
+    </>
+  );
+}
+
+export function UpgradeDot() {
+  return (
+    <span className="pm-tip-host inline-flex shrink-0" aria-label="内置的更新了">
+      <span className="size-2 rounded-full bg-primary" />
+      <Tip>内置的更新了</Tip>
+    </span>
+  );
+}
+
+export function PromptBody(props: { prompt: HandbookPrompt }) {
+  const p = props.prompt;
+  if (!p.editable || p.part == null)
+    return (
+      <div className="space-y-2">
+        {p.slots.length > 0 && <div className="flex flex-wrap gap-1.5">{p.slots.map(promptChip)}</div>}
+        <FullText text={p.text} />
+      </div>
+    );
+  return <PromptEditor prompt={p} />;
+}
+
+function PromptEditor(props: { prompt: HandbookPrompt }) {
+  const p = props.prompt;
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [text, setText] = useState<string | null>(null);
+  const [whole, setWhole] = useState(false);
+  // a save, ⌘Z or 恢复默认 elsewhere: the field follows unless it is being edited
+  useEffect(() => setText(null), [p.part]);
+  const shown = text ?? p.part ?? "";
+  const done = () => Promise.all([qc.invalidateQueries({ queryKey: HANDBOOK_KEY }), qc.invalidateQueries({ queryKey: PERSONA_KEY })]);
+  const run = async (f: () => Promise<void>) => {
+    try {
+      await f();
+      await done();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    setText(null);
+  };
+  const save = (value: string | null) => run(() => youziApi.promptSave(p.key, value));
+  return (
+    <div className="space-y-2">
+      {p.base != null && p.default != null && <Upgrade base={p.base} next={p.default} onTake={() => void save(null)} onKeep={() => void run(() => youziApi.promptKeep(p.key))} />}
+      <MdField
+        label={p.name}
+        rows={Math.min(16, Math.max(5, shown.split("\n").length + 1))}
+        value={shown}
+        onChange={setText}
+        onBlur={() => {
+          if (text == null || text === p.part) return setText(null);
+          void save(text);
+        }}
+      />
+      <div className="flex flex-wrap items-center gap-1.5">
+        {p.slots.map(promptChip)}
+        <span className="flex-1" />
+        <IconButton label="发出去的全文" on={whole} onClick={() => setWhole((w) => !w)}>
+          <Eye size={14} />
+        </IconButton>
+        <Button variant="ghost" disabled={!p.changed && text == null} onClick={() => void save(null)}>
+          <RotateCcw size={14} /> 恢复默认
+        </Button>
+      </div>
+      {whole && <FullText text={p.text} />}
+    </div>
+  );
+}
+
+/** The built-in part, old → new, line by line; take the new one or keep mine. */
+function Upgrade(props: { base: string; next: string; onTake: () => void; onKeep: () => void }) {
+  const rows = diffLines(props.base, props.next);
+  return (
+    <div className="space-y-2 rounded-control border border-dashed px-3 py-2">
+      <div className="flex items-center gap-2">
+        <UpgradeDot />
+        <span className="flex-1 text-xs text-muted-foreground">内置的</span>
+        <Button variant="ghost" onClick={props.onKeep}>
+          保留我的
+        </Button>
+        <Button variant="primary" onClick={props.onTake}>
+          换成新的
+        </Button>
+      </div>
+      <div className="selectable max-h-72 overflow-y-auto font-mono text-xs leading-relaxed">
+        {rows.map((r, i) => (
+          <div key={i} className={`whitespace-pre-wrap px-1.5 ${r.kind === "add" ? "rounded-[3px] bg-accent text-accent-foreground" : r.kind === "del" ? "text-muted-foreground line-through decoration-destructive/60" : "text-muted-foreground"}`}>
+            <span aria-hidden className="mr-1.5 inline-block w-2 select-none">
+              {r.kind === "add" ? "+" : r.kind === "del" ? "−" : ""}
+            </span>
+            {r.text || " "}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type DiffRow = { kind: "same" | "add" | "del"; text: string };
+
+/** Lines of `a` → `b` (LCS); unchanged runs longer than 4 lines fold to their ends. */
+export function diffLines(a: string, b: string): DiffRow[] {
+  const x = a.split("\n");
+  const y = b.split("\n");
+  const n = x.length;
+  const m = y.length;
+  const lcs = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i][j] = x[i] === y[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+  const rows: DiffRow[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) {
+      rows.push({ kind: "same", text: x[i] });
+      i++;
+      j++;
+    } else if (j < m && (i === n || lcs[i][j + 1] >= lcs[i + 1][j])) rows.push({ kind: "add", text: y[j++] });
+    else rows.push({ kind: "del", text: x[i++] });
+  }
+  // fold long unchanged runs: keep two lines on each side of a change
+  const out: DiffRow[] = [];
+  let k = 0;
+  while (k < rows.length) {
+    if (rows[k].kind !== "same") {
+      out.push(rows[k++]);
+      continue;
+    }
+    let e = k;
+    while (e < rows.length && rows[e].kind === "same") e++;
+    const run = rows.slice(k, e);
+    const head = k === 0 ? 0 : 2;
+    const tail = e === rows.length ? 0 : 2;
+    if (run.length > head + tail + 1) out.push(...run.slice(0, head), { kind: "same", text: "⋯" }, ...run.slice(run.length - tail));
+    else out.push(...run);
+    k = e;
+  }
+  return out;
+}

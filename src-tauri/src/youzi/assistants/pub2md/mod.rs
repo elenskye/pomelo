@@ -780,7 +780,8 @@ pub async fn youzi_pub2md_prompts(app: AppHandle, settings: Settings) -> Result<
     let state = app.state::<AppState>();
     let settings = checked(settings)?;
     let web = settings.web.unwrap_or_else(|| search::service_of(&state.youzi, settings.supervisor.as_deref()).is_some_and(search::native));
-    Ok(job::prompts_shown(&settings, web))
+    let parts = state.youzi.with_db(|c| Ok(prompts::Parts::read(c)))?;
+    Ok(job::prompts_shown(&settings, web, &parts))
 }
 
 #[tauri::command]

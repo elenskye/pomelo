@@ -23,6 +23,8 @@
 //! - Not a tool, ever: starting / stopping models, 芝麻开门, import / export, backups (act/).
 
 pub mod files;
+pub mod md;
+pub mod mine;
 pub mod enginekit;
 pub mod qbank;
 pub mod seeker;
@@ -435,6 +437,16 @@ pub fn offered(conn: &Connection, p: Env, forced: &[String], ctx: Ctx) -> Vec<&'
 pub fn checked_forced(conn: &Connection, p: Env, asked: &[String]) -> Result<Vec<String>, String> {
     let mut out = vec![];
     for k in asked {
+        if let Some(id) = mine::id_of(k) {
+            let m = mine::get(conn, id)?.ok_or("这个技能已经删掉了")?;
+            if !m.enabled {
+                return Err(format!("「{}」在柚子手册的技能里关着", m.name));
+            }
+            if !out.contains(k) {
+                out.push(k.clone());
+            }
+            continue;
+        }
         let s = skill(k).ok_or_else(|| format!("没有「{k}」这个技能"))?;
         if !switch(conn, s.key).enabled {
             return Err(format!("「{}」在柚子手册的技能里关着", s.name));
@@ -483,11 +495,17 @@ pub fn definition(sk: &Skill) -> Option<Value> {
         })
 }
 
-/// The part of the system message about skills (empty when none is offered). The engine's tools are named as far as
-/// the list read has them (enginekit.rs).
+/// The part of the system message about skills (empty when none is offered), from the built-in SKILL.md (tests, the
+/// 手册's listing). The engine's tools are named as far as the list read has them (enginekit.rs).
 pub fn instructions(skills: &[&Skill], forced: &[String]) -> String {
     let cat = enginekit::known();
-    instructions_with(skills, forced, &|name| cat.has(name))
+    instructions_with(skills, forced, &|name| cat.has(name), &|k| md::default(k).to_string())
+}
+
+/// `instructions` with each SKILL.md as I changed it (a reply).
+pub fn instructions_in(conn: &Connection, skills: &[&Skill], forced: &[String]) -> String {
+    let cat = enginekit::known();
+    instructions_with(skills, forced, &|name| cat.has(name), &|k| super::prompts::part(conn, &md::key(k)))
 }
 
 /// The PDF 工具箱's line: only the tools this reply has (`has`); none of them, no line.
@@ -512,11 +530,12 @@ fn pdf_line(has: &dyn Fn(&str) -> bool) -> String {
         (true, false) => "公式、复杂排版要逐字准时可用 pdf_mathpix（没同意就不上传）。",
         _ => "",
     };
-    format!("\n- PDF 工具箱（pdf_*）：这个问题带的 PDF 和知识库里的 PDF 都用它{instead}：{}。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。{mathpix}", tools.join("，"))
+    format!("{instead}\n  能用的：{}。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。{mathpix}", tools.join("，"))
 }
 
-/// `instructions` with the engine tools this reply has given (`has`: by name).
-pub fn instructions_with(skills: &[&Skill], forced: &[String], has: &dyn Fn(&str) -> bool) -> String {
+/// `instructions` with the engine tools this reply has (`has`: by name) and the SKILL.md of each (`skill_md`: by key).
+/// Each skill: its name and tool, when to use it, how (its body, indented); then what the program adds.
+pub fn instructions_with(skills: &[&Skill], forced: &[String], has: &dyn Fn(&str) -> bool, skill_md: &dyn Fn(&str) -> String) -> String {
     if skills.is_empty() {
         return String::new();
     }
@@ -524,32 +543,31 @@ pub fn instructions_with(skills: &[&Skill], forced: &[String], has: &dyn Fn(&str
     // PDFs are the PDF 工具箱's only while it can read one (files.rs `run`, knowledge.rs)
     let pdf = has("pdf_read");
     for sk in skills {
-        if sk.key == PDF {
-            s.push_str(&pdf_line(has));
+        let tools = if sk.key == PDF { pdf_line(has) } else { String::new() };
+        if sk.key == PDF && tools.is_empty() {
             continue;
         }
-        s.push_str(match sk.key {
-            BOOKS => "\n- 书单检索（pomelo_find_book）：要补书的作者、国家、类型，或者推荐书的时候用：推荐的每一本先核对（真的有、作者对），再写进回答，标出处。",
-            FILMS => "\n- 影单检索（pomelo_find_film）：电影、剧集、动漫同上。",
-            FILES => "\n- 读文件（pomelo_file）：这个问题带的附件和项目资料；没有全部给你时先看目录，再按段号读需要的部分，用到的标出处。文档里的图片用 images、look 看。",
-            WORD => "\n- Word 工具箱（pomelo_word）：用户要改 Word 文件时，read 读要改的部分，再调用 edit 把改好的整段文字放进确认卡片；要把写好的内容存成 Word 时用 create。只在回答里写改法不会进卡片：要改就一定调用 edit / create，它返回「已放进确认卡片」之后才能说放进去了；也不要说已经改好、已经存好（用户确认后才写）。只是问意见、没让改时不用 edit。",
-            TEXT => "\n- 文本工具箱（pomelo_text）：用户要改 Markdown、纯文本文件时，read 之后调用 edit 提议改动，规矩同 Word 工具箱。",
-            EXCEL => "\n- Excel 工具箱（pomelo_excel）：用户要改 Excel（.xlsx）、要把表格存成 Excel 时用：read 读要改的部分，再调用 edit 放进确认卡片，新建用 create。规矩同 Word 工具箱：只在回答里写改法不会进卡片，也不要说已经改好、已经存好。",
-            QBANK_RESUME | QBANK_GENERAL | QBANK_JOB => "",
-            SEEKER => "\n- Seeker 资料（pomelo_seeker）：问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用，只读；回答里引用原文，不要改写成新的事实。",
-            KB => "\n- 查知识库（pomelo_kb）：问到用户自己的文件、文档里的内容时先 search；问有哪些文件时用 files；要读完整的一份时 outline 再 read，用到的标出处；问到图片时用 files 找、look 看，文档里的图先 images 再 look；查不到就说没查到。",
-            _ => "\n- 联网搜索（pomelo_web_search）：问到最近的事、你不知道或可能过时的事时用；可以换个说法再搜一次。",
-        });
+        let (description, body) = md::split(sk.key, &skill_md(sk.key));
+        let tool = if sk.key == PDF { "pdf_*" } else { sk.tool };
+        // the PDF 工具箱: what it stands in for after its description, the tools this reply has after its body
+        let (instead, can) = tools.split_once('\n').unwrap_or(("", ""));
+        s.push_str(&format!("\n- {}（{tool}）：{description}{instead}", sk.name));
+        for line in body.lines().filter(|l| !l.trim().is_empty()) {
+            s.push_str(&format!("\n  {}", line.trim_end()));
+        }
+        if !can.is_empty() {
+            s.push_str(&format!("\n{can}"));
+        }
         if pdf && sk.key == FILES {
-            s.push_str("PDF 不用它，用 pdf_*。");
+            s.push_str("\n  PDF 不用它，用 pdf_*。");
         }
         if pdf && sk.key == KB {
-            s.push_str("知识库里的 PDF 要读整篇、按字找、看某一页时用 pdf_*（file 写 files 列出的路径）。");
+            s.push_str("\n  知识库里的 PDF 要读整篇、按字找、看某一页时用 pdf_*（file 写 files 列出的路径）。");
         }
     }
     let qbank: Vec<String> = skills.iter().filter_map(|sk| qbank::category(sk.tool).map(|c| format!("{} {c}", sk.tool))).collect();
     if !qbank.is_empty() {
-        s.push_str(&format!("\n- 题库（{}）：用户要出面试题、写或改答案时用，出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。", qbank.join("、")));
+        s.push_str(&format!("\n- 题库（{}）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。", qbank.join("、")));
     }
     for f in forced.iter().filter_map(|f| skill(f)) {
         s.push_str(&if f.key == WEB {
@@ -735,8 +753,8 @@ pub struct KeyInfo {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillInfo {
-    pub key: &'static str,
-    pub name: &'static str,
+    pub key: String,
+    pub name: String,
     pub command: String,
     pub flow: &'static [Flow],
     pub features: &'static [&'static str],
@@ -749,6 +767,16 @@ pub struct SkillInfo {
     pub contact: Option<String>,
     /// PDF 工具箱: why it has nothing to read with (`engine` missing, too old, stuck), in a few words.
     pub problem: Option<String>,
+    /// One of mine (2.0 P8).
+    pub mine: Option<MineInfo>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MineInfo {
+    pub id: i64,
+    pub skill: String,
+    pub tools: Vec<String>,
 }
 
 fn infos(conn: &Connection, p: Env) -> Vec<SkillInfo> {
@@ -757,8 +785,8 @@ fn infos(conn: &Connection, p: Env) -> Vec<SkillInfo> {
         .map(|s| {
             let sw = switch(conn, s.key);
             SkillInfo {
-                key: s.key,
-                name: s.name,
+                key: s.key.into(),
+                name: s.name.into(),
                 command: format!("/{}", s.name),
                 flow: s.flow,
                 features: s.features,
@@ -769,8 +797,24 @@ fn infos(conn: &Connection, p: Env) -> Vec<SkillInfo> {
                 uses_contact: s.key == BOOKS || s.key == FILMS,
                 contact: contact(conn),
                 problem: if s.key == PDF { enginekit::pdf_problem() } else { None },
+                mine: None,
             }
         })
+        .chain(mine::list(conn).unwrap_or_default().into_iter().map(|m| SkillInfo {
+            key: m.key(),
+            command: format!("/{}", m.name),
+            flow: &[],
+            features: &[],
+            enabled: m.enabled,
+            auto: m.auto,
+            ready: true,
+            keys: vec![],
+            uses_contact: false,
+            contact: None,
+            problem: None,
+            mine: Some(MineInfo { id: m.id, skill: m.skill, tools: m.tools }),
+            name: m.name,
+        }))
         .collect()
 }
 
@@ -789,10 +833,24 @@ pub async fn youzi_skills(app: AppHandle) -> Result<Vec<SkillInfo>, String> {
 
 #[tauri::command]
 pub fn youzi_skill_set(state: State<AppState>, key: String, enabled: Option<bool>, auto: Option<bool>) -> Result<Vec<SkillInfo>, String> {
-    state.youzi.with_db(|c| {
-        set_switch(c, &key, enabled, auto)?;
-        Ok(infos(c, state.youzi.env()))
-    })
+    match mine::id_of(&key) {
+        // mine: one ⌘Z step (the built-ins' switches are settings)
+        Some(id) => state.with_youzi_undo("切换技能", |c| mine::set(c, id, enabled, auto))?,
+        None => state.youzi.with_db(|c| set_switch(c, &key, enabled, auto))?,
+    }
+    state.youzi.with_db(|c| Ok(infos(c, state.youzi.env())))
+}
+
+/// Saves a skill of mine (None: a new one); its key.
+#[tauri::command]
+pub fn youzi_my_skill_save(state: State<AppState>, id: Option<i64>, skill: String, tools: Vec<String>) -> Result<String, String> {
+    let label = if id.is_some() { "改技能" } else { "新建技能" };
+    state.with_youzi_undo(label, |c| mine::save(c, id, &skill, &tools)).map(|id| format!("{}{id}", mine::PREFIX))
+}
+
+#[tauri::command]
+pub fn youzi_my_skill_delete(state: State<AppState>, id: i64) -> Result<(), String> {
+    state.with_youzi_undo("删除技能", |c| mine::delete(c, id))
 }
 
 #[tauri::command]
@@ -965,11 +1023,14 @@ mod tests {
         // the engine's tools are named only when the reply has them: all of them here (the built-in list)…
         assert!(text.contains("PDF 不用它，用 pdf_*。") && text.contains("知识库里的 PDF 要读整篇") && text.contains("pdf_read 按页读") && text.contains("pdf_mathpix（先用 pdf_mathpix_quote"), "{text}");
         // …no Mathpix (no keys, or the dev app), no page images…
-        let some = instructions_with(&all, &[], &|n| ["pdf_read", "pdf_find", "pdf_info"].contains(&n));
+        let some = instructions_with(&all, &[], &|n| ["pdf_read", "pdf_find", "pdf_info"].contains(&n), &|k| md::default(k).to_string());
         assert!(some.contains("pdf_read 按页读（扫描页会在本机识别），pdf_find 按字找（繁简、跨行都找得到），pdf_info 看页数和信息。file 写") && !some.contains("pdf_render") && !some.contains("pdf_outline") && !some.contains("mathpix"), "{some}");
         // …and no `engine` at all: nothing points at pdf_*, 读文件 / 查知识库 read the PDFs
-        let none = instructions_with(&all, &[], &|_| false);
-        assert!(!none.contains("pdf_") && !none.contains("PDF 工具箱") && none.contains("读文件（pomelo_file）") && none.contains("查知识库（pomelo_kb）"), "{none}");
+        let none = instructions_with(&all, &[], &|_| false, &|k| md::default(k).to_string());
+        assert!(!none.contains("pdf_") && !none.contains("general-pdf-toolkit") && none.contains("general-file-reader（pomelo_file）") && none.contains("general-knowledge-base（pomelo_kb）"), "{none}");
+        // a SKILL.md I changed is what goes; one that no longer parses: the default
+        let mine = instructions_with(&all, &[], &|_| false, &|k| if k == WEB { "---\nname: general-web-search\ndescription: 只在我说时用\n---\n\n只搜英文网站。".into() } else { "坏的".into() });
+        assert!(mine.contains("general-web-search（pomelo_web_search）：只在我说时用\n  只搜英文网站。") && mine.contains("先 search；问有哪些文件时用 files。"), "{mine}");
         assert!(mock_calls("今天有什么新闻", &text).iter().all(|c| c.0 != "pomelo_web_search")); // searched up front instead
         assert_eq!(mock_calls("查一下《三体》的作者", "")[0], ("pomelo_find_book", json!({ "titles": ["三体"] })));
         assert_eq!(mock_calls("《霸王别姬》的导演是谁", "")[0].0, "pomelo_find_film");

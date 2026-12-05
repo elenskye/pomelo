@@ -8,6 +8,9 @@
 //! 子对话 a 定时任务 writes into stays out (子对话 do): a schedule matched by name keeps its own.
 //! Files before 45 had 全局指令, 用途预设 and 项目 instead: the 全局指令 go to the end of the default persona (as migration
 //! 48 did), each 用途预设 becomes a template, projects are dropped (memories keep their text).
+//! From 48 (2.0 P8) the prompt parts I changed (besides the persona; with the built-in text each replaced, so a newer one
+//! shows its dot) and my own skills: both replaced whole when the file has them. A part whose prompt is gone or can't be
+//! changed, or that lacks a slot this version needs, is skipped (the built-in one stays); a skill's tools that aren't here are dropped.
 //! Conversations (also the ones schedules wrote), files and indexes stay out (they live in youzi.db and its backups).
 //! Import replaces the persona (a file from 45 without one: the default), the templates, the prompt templates and
 //! the 记忆本 (from 46). Schedules (when the file has them) replace too, matched by name; they count from the import on (nothing
@@ -150,11 +153,40 @@ pub struct YouziRecord {
     /// None: a file from before schedules (format 11) — the ones here stay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedules: Option<Vec<ScheduleRec>>,
+    /// From 48: the parts I changed, besides the persona (None: an older file — they stay).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompts: Option<Vec<PromptRec>>,
+    /// From 48 (None: an older file — they stay).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub my_skills: Option<Vec<MySkillRec>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptRec {
+    pub key: String,
+    pub content: String,
+    /// The built-in text it replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MySkillRec {
+    /// The whole SKILL.md.
+    pub skill: String,
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default = "crate::modules::common::yes")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub auto: bool,
 }
 
 impl YouziRecord {
     pub fn len(&self) -> usize {
-        self.side_templates.len() + self.presets.len() + self.templates.len() + self.memo_book.iter().flatten().map(|g| 1 + g.memos.len()).sum::<usize>() + self.schedules.as_ref().map_or(0, Vec::len) + self.seeker.as_ref().map_or(0, seeker::Workspace::len) + self.rater.as_ref().map_or(0, rater::Bank::len)
+        self.side_templates.len() + self.presets.len() + self.templates.len() + self.memo_book.iter().flatten().map(|g| 1 + g.memos.len()).sum::<usize>() + self.schedules.as_ref().map_or(0, Vec::len) + self.seeker.as_ref().map_or(0, seeker::Workspace::len) + self.rater.as_ref().map_or(0, rater::Bank::len) + self.prompts.as_ref().map_or(0, Vec::len) + self.my_skills.as_ref().map_or(0, Vec::len)
     }
 }
 
@@ -187,6 +219,13 @@ pub fn export(conn: &Connection) -> Result<YouziRecord, String> {
                 .map(|s| ScheduleRec { name: s.name, prompt: s.prompt, every: s.rule.every, day: s.rule.day, month: s.rule.month, at: s.rule.at, model: s.model, enabled: s.enabled, builtin: s.builtin, keep_chat: s.keep_chat })
                 .collect(),
         ),
+        prompts: Some({
+            let bases = prompts::bases(conn)?;
+            let mut list: Vec<PromptRec> = prompts::mine(conn)?.into_iter().filter(|(k, _)| k != prompts::PERSONA_KEY).map(|(key, content)| PromptRec { base: bases.get(&key).cloned(), key, content }).collect();
+            list.sort_by(|a, b| a.key.cmp(&b.key));
+            list
+        }),
+        my_skills: Some(super::skills::mine::list(conn)?.into_iter().map(|m| MySkillRec { skill: m.skill, tools: m.tools, enabled: m.enabled, auto: m.auto }).collect()),
         ..Default::default()
     })
 }
@@ -218,6 +257,13 @@ pub fn validate(r: &YouziRecord) -> Result<(), String> {
             return Err(format!("柚子：有两个定时任务都叫「{}」", s.name.trim()));
         }
     }
+    let mut skills = std::collections::HashSet::new();
+    for m in r.my_skills.iter().flatten() {
+        let (name, _, _) = super::skills::mine::parse(&m.skill).map_err(|e| format!("柚子：我的技能：{e}"))?;
+        if !skills.insert(name.clone()) {
+            return Err(format!("柚子：有两个技能都叫「{name}」"));
+        }
+    }
     if r.memo_book.as_ref().is_some_and(Vec::is_empty) {
         return Err("柚子：记忆本至少要有一个组".into());
     }
@@ -238,7 +284,7 @@ pub fn validate(r: &YouziRecord) -> Result<(), String> {
 
 /// What an import would replace or update.
 pub fn count(conn: &Connection) -> Result<i64, String> {
-    let base: i64 = conn.query_row("SELECT (SELECT count(*) FROM side_templates) + (SELECT count(*) FROM templates) + (SELECT count(*) FROM memos) + (SELECT count(*) FROM schedules)", [], |r| r.get(0)).map_err(err)?;
+    let base: i64 = conn.query_row(&format!("SELECT (SELECT count(*) FROM side_templates) + (SELECT count(*) FROM templates) + (SELECT count(*) FROM memos) + (SELECT count(*) FROM schedules) + (SELECT count(*) FROM my_skills) + (SELECT count(*) FROM prompt_overrides WHERE key != '{}')", prompts::PERSONA_KEY), [], |r| r.get(0)).map_err(err)?;
     Ok(base + seeker::read(conn)?.len() as i64 + rater::read(conn)?.len() as i64)
 }
 
@@ -283,6 +329,20 @@ pub fn replace(conn: &Connection, r: &YouziRecord) -> Result<usize, String> {
     }
     if let Some(bank) = &r.rater {
         rater::replace(&tx, bank)?;
+    }
+    if let Some(list) = &r.prompts {
+        tx.execute("DELETE FROM prompt_overrides WHERE key != ?1", [prompts::PERSONA_KEY]).map_err(err)?;
+        for p in list.iter().filter(|p| p.key != prompts::PERSONA_KEY) {
+            // gone, locked or missing a slot now: the built-in part stays
+            if prompts::save(&tx, &p.key, Some(&p.content)).is_ok() {
+                if let Some(base) = &p.base {
+                    tx.execute("UPDATE prompt_overrides SET base = ?2 WHERE key = ?1", [&p.key, base]).map_err(err)?;
+                }
+            }
+        }
+    }
+    if let Some(list) = &r.my_skills {
+        super::skills::mine::replace(&tx, &list.iter().map(|m| (m.skill.clone(), m.tools.clone(), m.enabled, m.auto)).collect::<Vec<_>>())?;
     }
     tx.commit()?;
     Ok(r.len())
@@ -349,8 +409,13 @@ mod tests {
         schedule::set_enabled(&a, early, false).unwrap();
         let monthly = schedule::list(&a, "2026-10-14 10:00").unwrap()[1].id;
         schedule::delete(&a, monthly).unwrap();
+        prompts::save(&a, super::super::brief::PROMPT, Some("只说三件事。")).unwrap();
+        let skill = super::super::skills::mine::save(&a, None, "---\nname: ielts\ndescription: 练口语时用\n---\n\n一题一题问。", &["pomelo_web_search".into()]).unwrap();
+        super::super::skills::mine::set(&a, skill, None, Some(true)).unwrap();
         let rec = export(&a).unwrap();
-        assert_eq!(rec.len(), 1 + 2 + (7 + 2) + 3);
+        assert_eq!(rec.len(), 1 + 2 + (7 + 2) + 3 + 1 + 1);
+        assert_eq!(rec.prompts.as_ref().unwrap()[0].content, "只说三件事。");
+        assert_eq!(rec.my_skills.as_ref().unwrap()[0].tools, ["pomelo_web_search"]);
         assert_eq!(rec.memo_book.as_ref().unwrap()[0].name, "雅思");
         assert_eq!(rec.persona.as_deref(), Some("# 柚子\n\n说话短。"));
         let t = &rec.side_templates[0];
@@ -360,6 +425,15 @@ mod tests {
         let b = memory_db();
         replace(&b, &serde_json::from_value(serde_json::to_value(&rec).unwrap()).unwrap()).unwrap();
         assert_eq!(export(&b).unwrap(), rec);
+        // a part for a prompt that's gone (or locked) is skipped; two skills of one name are refused
+        let mut odd = rec.clone();
+        odd.prompts.as_mut().unwrap().push(PromptRec { key: "gone.prompt".into(), content: "x".into(), base: None });
+        replace(&b, &odd).unwrap();
+        assert_eq!(export(&b).unwrap(), rec);
+        let mut twin = rec.clone();
+        let first = twin.my_skills.as_ref().unwrap()[0].clone();
+        twin.my_skills.as_mut().unwrap().push(first);
+        assert!(validate(&twin).is_err());
         // a file from before schedules leaves them; a model from before profiles (or one not set up here) → 柚子现在选的
         let old = YouziRecord { schedules: None, ..rec.clone() };
         replace(&b, &old).unwrap();

@@ -6,6 +6,7 @@
 //!   conversation of its own; its cards show under the 委派卡) and Worker (no workbench: reads the files it was given,
 //!   searches the web, queries Pomelo's data; no persona, memory, 知识库, cards or writes; its preset `WORKER_PREF`).
 //!   Worker and DevJanitor run as a background conversation (kind 'work', like a 定时任务's run; talk.rs `system`).
+//!   Worker's prompt is mine to change in the 手册 but for what it can do (`WORKER_PART`, prompts.rs).
 //! - 柚子 delegates on its own (`TOOL`, 自己做): only the task and the materials it names go (text, the question's files).
 //! - At most `MAX_RUNNING` at once; more wait (`queued`) and start as one ends (`pump`, claimed in one statement).
 //! - 停止 any time: a waiting one at once; a conversation's run is stopped (what it wrote is the conclusion); a
@@ -53,9 +54,19 @@ pub fn name_of(agent: &str) -> &'static str {
 
 /// Starts Worker's system message (the mock model answers by it).
 pub const WORKER_MARK: &str = "【Worker】";
-pub const WORKER_PROMPT: &str = "【Worker】你是柚子派出去的帮手 Worker，在后台做一件交给你的事，做完写一份结论带回去。\n\
-- 你能读交给你的文件、联网搜索、查柚儿园的数据；不能记录、修改任何东西，也没有卡片可提，不能问人：拿不准的写进结论。\n\
+pub const WORKER_KEY: &str = "worker.system";
+/// Where what a Worker can do (its tools: the program's) stands in its part.
+pub const CAN: &str = "〔能做的〕";
+const CAN_DO: &str = "- 你能读交给你的文件、联网搜索、查柚儿园的数据；不能记录、修改任何东西，也没有卡片可提，不能问人：拿不准的写进结论。";
+/// Worker's part as built in (mine to change in the 手册).
+pub const WORKER_PART: &str = "你是柚子派出去的帮手 Worker，在后台做一件交给你的事，做完写一份结论带回去。\n\
+〔能做的〕\n\
 - 只做交代的这件事，不闲聊。结论开头一两句先说结果，再写要点和依据（用到的出处照常标 [n]）；做不到的直说缺什么。";
+
+/// Worker's prompt with `part` (the mark first, for the mock model).
+pub fn worker_prompt(part: &str) -> String {
+    format!("{WORKER_MARK}{}", part.replace(CAN, CAN_DO))
+}
 
 /// After a conclusion (the end of the message 柚子 answers).
 pub const BACK_RULE: &str = "（上面是你委派出去的活带回来的结果，不是 Elen 说的话。用一两句话告诉 Elen 结果、要不要接着做什么；不用复述全文，全文在委派卡上。）";
@@ -457,7 +468,7 @@ async fn run_talk(app: &AppHandle, d: &Delegation) {
 async fn run_translate(app: &AppHandle, d: &Delegation) {
     let st = app.state::<AppState>();
     let id = d.id;
-    let mut settings = st.youzi.with_db(|c| Ok(translate::load(c).settings)).unwrap_or_default();
+    let (mut settings, head) = st.youzi.with_db(|c| Ok((translate::load(c).settings, translate::part(c)))).unwrap_or_else(|_| (Default::default(), translate::SYSTEM.into()));
     if let Some(t) = &d.target {
         settings.target = t.clone();
     }
@@ -471,7 +482,7 @@ async fn run_translate(app: &AppHandle, d: &Delegation) {
     }
     let _ = st.youzi.with_db(|c| log(c, id, &format!("用 {}", route.name)));
     let mut last = Instant::now();
-    let result = translate::translate_with(&route, &settings, &d.text, |u| match u {
+    let result = translate::translate_with(&route, &head, &settings, &d.text, |u| match u {
         translate::Update::Status(s) => {
             let _ = st.youzi.with_db(|c| {
                 log(c, id, &s)?;

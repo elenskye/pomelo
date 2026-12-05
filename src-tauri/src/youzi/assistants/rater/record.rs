@@ -176,7 +176,7 @@ pub fn tool() -> Value {
 
 /// The system message's part for a record's conversation: the task, the table so far, the JD, the
 /// job's newest 速查卡, its earlier reviews, the rules 复盘.
-pub fn system(w: &Workspace, all: &Interviews, d: &Draft, job: Option<&JobSnapshot>) -> String {
+pub fn system_with(part: &str, w: &Workspace, all: &Interviews, d: &Draft, job: Option<&JobSnapshot>) -> String {
     let r = &d.review;
     let same = |j: &JobLink| j.id == r.job.id && j.created_at == r.job.created_at;
     let mut sources = vec![];
@@ -192,8 +192,7 @@ pub fn system(w: &Workspace, all: &Interviews, d: &Draft, job: Option<&JobSnapsh
         sources.push(format!("这个岗位以前记过的复盘（问了什么）：\n{}", earlier.join("\n")));
     }
     format!(
-        "# Rater · 记录复盘\n你在陪用户记一场面试的复盘，说明用中文，口语、简短。\n\n工作原则：\n{}\n\n任务：照规则里的「复盘记录」，通过对话把这张复盘表填好。每听到新内容就调用 {TOOL} 写进整张表（已记的照抄，items 写全部问题）；用户确认表填齐了，再调用一次并把 ready 写成 true。表里只写用户说过或确认过的。\n\n这场面试：{} · {} · {}（日期和第几轮用户已经选好了）\n{TABLE}{}\n\n资料：\n{}\n\n规则：\n{}",
-        seeker::model::principles(&[]),
+        "{part}\n\n任务：照规则里的「复盘记录」，通过对话把这张复盘表填好。每听到新内容就调用 {TOOL} 写进整张表（已记的照抄，items 写全部问题）；用户确认表填齐了，再调用一次并把 ready 写成 true。表里只写用户说过或确认过的。\n\n这场面试：{} · {} · {}（日期和第几轮用户已经选好了）\n{TABLE}{}\n\n资料：\n{}\n\n规则：\n{}",
         r.job.label,
         r.date,
         r.round,
@@ -205,9 +204,9 @@ pub fn system(w: &Workspace, all: &Interviews, d: &Draft, job: Option<&JobSnapsh
 
 /// `system` for a record's session, read now (the job from 投石问路: gone → without the JD).
 pub fn system_now(state: &AppState, session: i64) -> Result<String, String> {
-    let (w, all, d) = state.youzi.with_db(|c| Ok((seeker::read(c)?, interview::read_all(c)?, get(c, session)?)))?;
+    let (w, all, d, part) = state.youzi.with_db(|c| Ok((seeker::read(c)?, interview::read_all(c)?, get(c, session)?, crate::youzi::prompts::part(c, "rater.record"))))?;
     let job = seeker::output::job(state, d.review.job.id).ok().filter(|j| j.created_at == d.review.job.created_at);
-    Ok(system(&w, &all, &d, job.as_ref()))
+    Ok(system_with(&part, &w, &all, &d, job.as_ref()))
 }
 
 /// Where a record's reply goes: Rater's 「复盘 · 记录」 profile (which says how it thinks).
@@ -282,6 +281,12 @@ pub async fn youzi_rater_record_discard(state: tauri::State<'_, AppState>, sessi
         discard(c, session)?;
         list(c)
     })
+}
+
+/// `system_with` on the built-in part.
+#[cfg(test)]
+pub fn system(w: &Workspace, all: &Interviews, d: &Draft, job: Option<&JobSnapshot>) -> String {
+    system_with(&super::part("rater.record"), w, all, d, job)
 }
 
 #[cfg(test)]

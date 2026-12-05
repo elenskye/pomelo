@@ -20,6 +20,7 @@
 //!   content, 3～5 quotes with dates, 之最, last year woven in, 写给明年; length by how much there is;
 //!   empty months / parts in a sentence; nothing about how it was read. The schedule's prompt (定时 shows
 //!   `FLOW` instead) comes last and wins.
+//! - The letter's 怎么写 and what the month readers keep are mine to change in the 手册 (`Parts`, prompts.rs).
 //! - The year: the run's time (one in January → the year just ended, schedule.rs `year_of`); kept
 //!   with the run (`year_runs`) for next year's comparison. The letter
 //!   is kept twice, in its conversation and in Atlas (`year_atlas.letter`): with the conversation deleted,
@@ -30,6 +31,7 @@
 //!   fails the letter.
 
 use super::context::{self, size, Counter};
+use super::prompts;
 use super::data::{self, month_label, Access, Count};
 use super::provider::{Msg, Options, Target};
 use super::skills::{again, check, s, Flow};
@@ -40,33 +42,88 @@ use std::collections::VecDeque;
 
 pub const BUILTIN: &str = "yearly";
 
-const READ: &str = "按月读这一年的记录：笔记、文章（标题和开头）、做完的事和目标、画完的课、求职进展、和柚子的对话（私密对话、隐藏的模块不读）";
+const READ: &str = "读每月的记录和对话、全年的数字和去年的信（芝麻开门不读）";
 const NEXT: &str = "下一个有记录的月份";
 const MONTH: &str = "写这个月的要点，存下来";
-const DONE: &str = "在 Atlas 里看：年度小报和整封信";
-const LETTER: &str = "写成一封给你的信，写在「定时」的一个对话里（用过的每月要点折叠在下面）";
+const LETTER: &str = "写成一封给你的信";
+const DONE: &str = "主对话说一句；在 Atlas 里看小报和整封信";
 /// How a run goes (`compose`), drawn in 定时 instead of its prompt.
 pub const FLOW: &[Flow] = &[
-    s("到点或立即运行（1 月运行的写刚过完的那一年）"),
-    check("用的是云端模型？", "是", &["不许发给云端的模块不读，在开头说一句"], READ, "否"),
+    s("到点或立即运行（1 月写刚过完的那一年）"),
+    check("用的是云端模型？", "是", &["不许发云端的模块不读，开头说一句"], READ, "否"),
     s(READ),
-    s("读全年的书影、画画、求职、打卡、出行、来日方长的日子、钱来钱往（收支、资产各按「发给云端」），数今年和去年同期的数字，找去年的年度总结（芝麻开门从来不读）"),
-    check("整年的记录放得下模型的上下文？", "是", &["一次读完"], LETTER, "否"),
+    check("整年放得下模型的上下文？", "是", &["一次读完"], LETTER, "否"),
     s(NEXT),
-    check("记录和上次读时一样？", "是", &["用上次存的要点"], NEXT, "否"),
-    check("这个月的记录太多？", "是", &["分几段读，每段先记要点"], MONTH, "否"),
+    check("和上次读时一样？", "是", &["用上次存的要点"], NEXT, "否"),
+    check("这个月太长？", "是", &["分几段读，每段先记要点"], MONTH, "否"),
     s(MONTH),
-    again("还有月份没读（云端 4 个月一起读，本地一个一个）", NEXT),
-    check("要点加起来放不下？", "是", &["不带去年的年度总结；还放不下就停下，请你换个上下文大的模型"], LETTER, "否"),
+    again("还有月份没读（云端 4 个一起）", NEXT),
+    check("要点加起来放不下？", "是", &["先不带去年的信；还放不下就停下"], LETTER, "否"),
     s(LETTER),
-    s("接着让同一个模型给 Atlas 写各幕的话、从记录里挑引用，和数字快照一起存下（这一步没写成，信照样留着）"),
-    check("「留对话」开着？", "否", &["把这个对话删掉（没写成的那次留着，好看原因）"], DONE, "是"),
+    s("再给 Atlas 写各幕、挑引用（没成不影响信）"),
+    check("「留对话」开着？", "否", &["删掉这次的对话（没写成的留着）"], DONE, "是"),
     s(DONE),
 ];
 /// Start the system messages (the mock model answers by them).
 pub const MONTH_MARK: &str = "【年度总结 · 每月要点】";
 pub const PIECE_MARK: &str = "【年度总结 · 分段要点】";
 pub const YEAR_MARK: &str = "【年度总结】";
+
+// ---------- the parts I may change (prompts.rs, `atlas.letter` / `atlas.month` / `atlas.piece`) ----------
+
+pub const LETTER_KEY: &str = "atlas.letter";
+pub const MONTH_KEY: &str = "atlas.month";
+pub const PIECE_KEY: &str = "atlas.piece";
+/// What the program fills in: the comparison with last year (or nothing), the month, what the month is read from.
+pub const COMPARE: &str = "〔和去年比〕";
+pub const MONTH_SLOT: &str = "〔月份〕";
+pub const WHAT_READ: &str = "〔下面的记录〕";
+/// The letter's 怎么写 (who it is and for which year stay the program's).
+pub const LETTER_PART: &str = "\
+         怎么写：\n\
+         - 称呼用户「你」。口吻温暖、具体、真诚，像朋友聊天；不要写成报告，不要堆形容词和空泛的鼓励，不要说教。\n\
+         - 用 Markdown，按这个顺序：\n\
+         \x20 1. 第一行：**这一年的关键词**：词 · 词 · 词（3～5 个，从这一年的内容里提炼）\n\
+         \x20 2. 一段总述：这一年整体是什么样的。\n\
+         \x20 3. 「## 这一年的数字」：从【这一年的数字】里挑有意义的，写成几行或一小段。数字照抄，不要自己加减、估算或换算。\n\
+         \x20 4. 按主题分几块，每块一个「## 小标题」：比如读书观影、创作、学业和工作、感情和家人、身体和习惯、钱、和柚子聊的事……只写这一年真有内容的主题，标题按内容起。每块写具体的事：书名、人名、地名、日期照原样写，说说它们在这一年里的分量和变化。\n\
+         \x20 5. 「## 你写下的话」：摘 3～5 句用户在笔记里写下的原话，照抄不改字（可以只截一句里的一段），每句一行，写成「> 原话（3 月 12 日）」。\n\
+         \x20 6. 「## 这一年之最」：几条，有依据的才写，比如写笔记最多的月份、最常出现的人和事、打卡坚持最久的、评分最高的书影。〔和去年比〕\n\
+         \x20 8. 最后「## 写给明年」：几句对明年的期待，或者留给明年的一两个问题。\n\
+         - 篇幅看这一年的内容：内容多就写长、写细，内容少就写短，不要硬凑。\n\
+         - 没有记录的月份、没有内容的事（比如这一年没画完课），一句带过（像「3～9 月几乎没有记录」），不要单独成块。\n\
+         - 只根据下面给你的内容写，不要编；拿不准的就不写。\n\
+         - 【来日方长】里是记着的纪念日、生日，可以提到那一天，但不是这一年做成的事；钱的数字照【钱来钱往】写，不要自己加总或换算。\n\
+         - 只写信本身：不要提你是怎么读的、读了什么没读什么、用了哪些要点或小结，结尾不要加说明或备注。\n\
+         - 用户的要求（最后一段）和上面冲突时，照用户的要求。";
+/// What a month reader keeps.
+pub const MONTH_PART: &str = "把它整理成这个月的要点，交给之后写全年的人：他看不到原始记录，所以尽量留下原样的信息。\n\
+         - 这个月做了什么、做成了什么、发生了什么、在想什么、心情怎样：一条一条写，带上日期；人名、地名、书名和事情的名称照原样写。\n\
+         - 原话：从笔记里摘 2～4 句最能代表这个月的原话，照抄不改字，写成「原话」（〔月份〕几日）这样。没有笔记就不摘。\n\
+         - 有和柚子的对话的，用一句话说聊了哪些话题。\n\
+         - 只根据〔下面的记录〕，不要编，不要评价；不要标题、开场白和总结语。不超过 800 字。";
+/// What a piece of a month keeps.
+pub const PIECE_PART: &str = "记下这一段的要点：做了什么、发生了什么、在想什么（带日期，名称照原样写），再摘 1～3 句原话（照抄不改字，带日期）。只根据记录，不要编；不超过 500 字。";
+
+/// The three parts in use (mine or the program's), read once a run.
+#[derive(Clone)]
+pub struct Parts {
+    pub letter: String,
+    pub month: String,
+    pub piece: String,
+}
+
+impl Default for Parts {
+    fn default() -> Self {
+        Parts { letter: LETTER_PART.into(), month: MONTH_PART.into(), piece: PIECE_PART.into() }
+    }
+}
+
+impl Parts {
+    pub fn read(c: &Connection) -> Self {
+        Parts { letter: prompts::part(c, LETTER_KEY), month: prompts::part(c, MONTH_KEY), piece: prompts::part(c, PIECE_KEY) }
+    }
+}
 const MONTH_TOKENS: i64 = 1600;
 const PIECE_TOKENS: i64 = 900;
 /// Bumped when what a month reads or how it's summarised changes (old summaries are written again).
@@ -220,24 +277,15 @@ pub fn month_spans(months: &[String]) -> String {
     out.join("、")
 }
 
-pub(crate) fn month_messages(year: &str, month: &str, text: &str, pieces: bool) -> Vec<Msg> {
-    let system = format!(
-        "{MONTH_MARK}你在帮柚子准备用户 {year} 年的年度总结，现在读 {m} 的全部记录（来自用户自己的生活记录 App「柚儿园」）。把它整理成这个月的要点，交给之后写全年的人：他看不到原始记录，所以尽量留下原样的信息。\n\
-         - 这个月做了什么、做成了什么、发生了什么、在想什么、心情怎样：一条一条写，带上日期；人名、地名、书名和事情的名称照原样写。\n\
-         - 原话：从笔记里摘 2～4 句最能代表这个月的原话，照抄不改字，写成「原话」（{m}几日）这样。没有笔记就不摘。\n\
-         - 有和柚子的对话的，用一句话说聊了哪些话题。\n\
-         - 只根据{}，不要编，不要评价；不要标题、开场白和总结语。不超过 800 字。",
-        if pieces { "下面分段读出来的要点" } else { "下面的记录" },
-        m = month_label(month),
-    );
+pub(crate) fn month_messages(part: &str, year: &str, month: &str, text: &str, pieces: bool) -> Vec<Msg> {
+    let m = month_label(month);
+    let part = prompts::fill(part, &[(MONTH_SLOT, &m), (WHAT_READ, if pieces { "下面分段读出来的要点" } else { "下面的记录" })]);
+    let system = format!("{MONTH_MARK}你在帮柚子准备用户 {year} 年的年度总结，现在读 {m} 的全部记录（来自用户自己的生活记录 App「柚儿园」）。{part}");
     vec![Msg::new("system", &system), Msg::new("user", text)]
 }
 
-pub(crate) fn piece_messages(year: &str, month: &str, i: usize, n: usize, text: &str) -> Vec<Msg> {
-    let system = format!(
-        "{PIECE_MARK}你在帮柚子准备用户 {year} 年的年度总结。{} 的记录太多，分 {n} 段读，这是第 {i} 段。记下这一段的要点：做了什么、发生了什么、在想什么（带日期，名称照原样写），再摘 1～3 句原话（照抄不改字，带日期）。只根据记录，不要编；不超过 500 字。",
-        month_label(month)
-    );
+pub(crate) fn piece_messages(part: &str, year: &str, month: &str, i: usize, n: usize, text: &str) -> Vec<Msg> {
+    let system = format!("{PIECE_MARK}你在帮柚子准备用户 {year} 年的年度总结。{} 的记录太多，分 {n} 段读，这是第 {i} 段。{part}", month_label(month));
     vec![Msg::new("system", &system), Msg::new("user", text)]
 }
 
@@ -268,38 +316,19 @@ pub enum Read<'a> {
     Notes(&'a [(String, String)]),
 }
 
-fn year_system(year: &str, facts: &Facts) -> String {
+fn year_system(part: &str, year: &str, facts: &Facts) -> String {
     let until = facts.until.as_deref().map(|d| format!("这一年还没过完，写到 {}为止。", data::span(d, d))).unwrap_or_default();
     let compare = if facts.compare.is_some() {
         "\n  7. 和去年比：自然地写进相关的块里（「比去年多读了 4 本」「去年你在想……，今年……」），数字照【和去年比】写，不用单独成块。"
     } else {
         ""
     };
-    format!(
-        "{YEAR_MARK}你是柚子，用户自己的生活记录 App「柚儿园」里的助手。现在给用户写 {year} 年的年度总结：一封写给用户的信，像一个熟悉用户的朋友，陪用户回看这一年。{until}\n\
-         \n\
-         怎么写：\n\
-         - 称呼用户「你」。口吻温暖、具体、真诚，像朋友聊天；不要写成报告，不要堆形容词和空泛的鼓励，不要说教。\n\
-         - 用 Markdown，按这个顺序：\n\
-         \x20 1. 第一行：**这一年的关键词**：词 · 词 · 词（3～5 个，从这一年的内容里提炼）\n\
-         \x20 2. 一段总述：这一年整体是什么样的。\n\
-         \x20 3. 「## 这一年的数字」：从【这一年的数字】里挑有意义的，写成几行或一小段。数字照抄，不要自己加减、估算或换算。\n\
-         \x20 4. 按主题分几块，每块一个「## 小标题」：比如读书观影、创作、学业和工作、感情和家人、身体和习惯、钱、和柚子聊的事……只写这一年真有内容的主题，标题按内容起。每块写具体的事：书名、人名、地名、日期照原样写，说说它们在这一年里的分量和变化。\n\
-         \x20 5. 「## 你写下的话」：摘 3～5 句用户在笔记里写下的原话，照抄不改字（可以只截一句里的一段），每句一行，写成「> 原话（3 月 12 日）」。\n\
-         \x20 6. 「## 这一年之最」：几条，有依据的才写，比如写笔记最多的月份、最常出现的人和事、打卡坚持最久的、评分最高的书影。{compare}\n\
-         \x20 8. 最后「## 写给明年」：几句对明年的期待，或者留给明年的一两个问题。\n\
-         - 篇幅看这一年的内容：内容多就写长、写细，内容少就写短，不要硬凑。\n\
-         - 没有记录的月份、没有内容的事（比如这一年没画完课），一句带过（像「3～9 月几乎没有记录」），不要单独成块。\n\
-         - 只根据下面给你的内容写，不要编；拿不准的就不写。\n\
-         - 【来日方长】里是记着的纪念日、生日，可以提到那一天，但不是这一年做成的事；钱的数字照【钱来钱往】写，不要自己加总或换算。\n\
-         - 只写信本身：不要提你是怎么读的、读了什么没读什么、用了哪些要点或小结，结尾不要加说明或备注。\n\
-         - 用户的要求（最后一段）和上面冲突时，照用户的要求。"
-    )
+    format!("{YEAR_MARK}你是柚子，用户自己的生活记录 App「柚儿园」里的助手。现在给用户写 {year} 年的年度总结：一封写给用户的信，像一个熟悉用户的朋友，陪用户回看这一年。{until}\n\n{}", part.replace(COMPARE, compare))
 }
 
 /// The request for the letter: the rules first, then everything read, the schedule's prompt last.
-pub fn year_messages(year: &str, system: &str, read: Read, facts: &Facts, instruction: &str) -> Vec<Msg> {
-    let rules = year_system(year, facts);
+pub fn year_messages(part: &str, year: &str, system: &str, read: Read, facts: &Facts, instruction: &str) -> Vec<Msg> {
+    let rules = year_system(part, year, facts);
     let system = [system.trim(), rules.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     let mut parts = vec![format!("【这一年的数字】\n{}", if facts.numbers.is_empty() { "（没有）" } else { &facts.numbers })];
     if let Some((text, counted)) = &facts.compare {
@@ -356,21 +385,21 @@ async fn ask_month(target: &Target, messages: Vec<Msg>, max: i64, thinking: bool
 
 /// One month's notes (a month reader): one request, or pieces first when it doesn't fit. Also the
 /// usage of each request.
-async fn summarise(target: Target, window: i64, thinking: bool, year: String, month: String, text: String) -> Result<(String, Vec<Option<(i64, i64)>>), String> {
+async fn summarise(target: Target, window: i64, thinking: bool, parts: Parts, year: String, month: String, text: String) -> Result<(String, Vec<Option<(i64, i64)>>), String> {
     let counter = Counter::for_target(&target);
     let extra = if thinking { context::think_room(window) } else { 0 };
     let room = window - context::reserve(window).max(MONTH_TOKENS + extra) - context::PROMPT_OVERHEAD - 800;
     let mut usage = vec![];
     let notes = if counter.count(&text).await <= room {
-        ask_month(&target, month_messages(&year, &month, &text, false), MONTH_TOKENS + extra, thinking, &month, &mut usage).await?
+        ask_month(&target, month_messages(&parts.month, &year, &month, &text, false), MONTH_TOKENS + extra, thinking, &month, &mut usage).await?
     } else {
         let pieces = split(&text, room, &counter).await;
         let mut got = vec![];
         for (i, piece) in pieces.iter().enumerate() {
-            let n = ask_month(&target, piece_messages(&year, &month, i + 1, pieces.len(), piece), PIECE_TOKENS + extra, thinking, &month, &mut usage).await?;
+            let n = ask_month(&target, piece_messages(&parts.piece, &year, &month, i + 1, pieces.len(), piece), PIECE_TOKENS + extra, thinking, &month, &mut usage).await?;
             got.push(format!("（第 {} 段）{n}", i + 1));
         }
-        ask_month(&target, month_messages(&year, &month, &got.join("\n\n"), true), MONTH_TOKENS + extra, thinking, &month, &mut usage).await?
+        ask_month(&target, month_messages(&parts.month, &year, &month, &got.join("\n\n"), true), MONTH_TOKENS + extra, thinking, &month, &mut usage).await?
     };
     Ok((notes, usage))
 }
@@ -456,7 +485,7 @@ impl Drop for Readers {
 
 /// The month readers: each month's notes, reused when its records haven't changed, otherwise
 /// written (several at once on a cloud model) and saved as each is done.
-async fn read_months(sink: &impl Sink, target: &Target, model: (&str, &str), window: i64, thinking: bool, year: &str, months: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+async fn read_months(sink: &impl Sink, target: &Target, model: (&str, &str), window: i64, thinking: bool, parts: &Parts, year: &str, months: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
     let mut notes: Vec<Option<String>> = vec![None; months.len()];
     let mut waiting = VecDeque::new();
     for (i, (month, text)) in months.iter().enumerate() {
@@ -472,7 +501,7 @@ async fn read_months(sink: &impl Sink, target: &Target, model: (&str, &str), win
         while running.0.len() < lanes {
             let Some((i, fp)) = waiting.pop_front() else { break };
             let (t, y, m, x) = (target.clone(), year.to_string(), months[i].0.clone(), months[i].1.clone());
-            running.0.push_back((i, fp, tauri::async_runtime::spawn(summarise(t, window, thinking, y, m, x))));
+            running.0.push_back((i, fp, tauri::async_runtime::spawn(summarise(t, window, thinking, parts.clone(), y, m, x))));
         }
         let Some((i, fp, reader)) = running.0.pop_front() else { break };
         let done = notes.iter().filter(|n| n.is_some()).count();
@@ -515,18 +544,19 @@ pub(crate) async fn compose(sink: &mut impl Sink, target: &Target, model: (&str,
         }
     }
     let mut facts = facts(sink, access, year, today, quiet)?;
-    let whole = year_messages(year, system, Read::Whole(&months), &facts, instruction);
+    let parts = sink.with_youzi(|c| Ok(Parts::read(c)))?;
+    let whole = year_messages(&parts.letter, year, system, Read::Whole(&months), &facts, instruction);
     let used = size(&counter, &whole).await;
     if used + out_room(target, window) <= window {
         let letter = sink.article(whole, letter_opts(window - used, thinking, effort)).await?;
         super::atlas::write(sink, target, model, window, thinking, access, year, &facts, &letter).await;
         return Ok(());
     }
-    let notes = read_months(sink, target, model, window, thinking, year, &months).await?;
-    let mut messages = year_messages(year, system, Read::Notes(&notes), &facts, instruction);
+    let notes = read_months(sink, target, model, window, thinking, &parts, year, &months).await?;
+    let mut messages = year_messages(&parts.letter, year, system, Read::Notes(&notes), &facts, instruction);
     let mut used = size(&counter, &messages).await;
     if used + MIN_LETTER > window && facts.last_letter.take().is_some() {
-        messages = year_messages(year, system, Read::Notes(&notes), &facts, instruction);
+        messages = year_messages(&parts.letter, year, system, Read::Notes(&notes), &facts, instruction);
         used = size(&counter, &messages).await;
     }
     if used + MIN_LETTER > window {

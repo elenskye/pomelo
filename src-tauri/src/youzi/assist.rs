@@ -13,6 +13,7 @@
 //!   呦呦漫游's English title and summary; `assist.write`, unset = Sonnet 写作) and `Helper::Fill` for the rest
 //!   (`assist.fill`, unset = 柚子现在选的); "" = 柚子现在选的. A stopped local model is started first (schedule.rs
 //!   `route`). A module a cloud model may not get (钱来钱往 by default) is refused.
+//! - Each help's plain-language part is mine to change in the 手册 (prompts.rs, `*_KEY`); the JSON each answers in stays here.
 
 use super::cloud::Level;
 use super::data::{self, Access};
@@ -113,6 +114,11 @@ pub fn model_choice(c: &rusqlite::Connection, helper: Helper) -> Option<String> 
     }
 }
 
+/// A help's part in use (mine or the built-in one).
+fn part(p: &Youzi, key: &str) -> String {
+    super::prompts::part_of(p, key)
+}
+
 /// One answer, whole, at `level` (with room for it).
 async fn ask(route: &Route, level: &Level, system: &str, user: &str, max_tokens: i64) -> Result<String, String> {
     let mut out = String::new();
@@ -161,6 +167,18 @@ pub fn clean_text(reply: &str) -> String {
 
 // ---------- 润色 ----------
 
+/// The helps' keys in the prompts' list (prompts.rs).
+pub const POLISH_KEY: &str = "write.polish";
+pub const ARTICLE_POLISH_KEY: &str = "write.article_polish";
+pub const ARTICLE_CONTINUE_KEY: &str = "write.article_continue";
+pub const SITE_EN_KEY: &str = "write.site_en";
+pub const JOB_KEY: &str = "fill.job";
+pub const SPLIT_KEY: &str = "fill.split";
+pub const NOTE_TASKS_KEY: &str = "fill.note_tasks";
+pub const TRIP_KEY: &str = "fill.trip";
+pub const QUICK_KEY: &str = "fill.quick";
+pub const QUICK_EDIT_KEY: &str = "fill.quick_edit";
+
 pub const POLISH: &str = "你是文字润色助手。按用户这次的要求改写原文，保持原意和原来的语言，保留原文的换行和列表；只输出改好的全文，不要解释，不要加引号或标题。";
 
 #[tauri::command]
@@ -184,7 +202,7 @@ pub async fn youzi_polish(app: AppHandle, module: String, text: String, request:
         r => r,
     };
     let user = format!("这次的要求：{request}\n\n原文：\n{text}");
-    let out = clean_text(&ask(&route, &route.level, POLISH, &user, (super::context::estimate(text) * 2 + 256).clamp(256, 8192)).await?);
+    let out = clean_text(&ask(&route, &route.level, &part(p, POLISH_KEY), &user, (super::context::estimate(text) * 2 + 256).clamp(256, 8192)).await?);
     if out.is_empty() {
         return Err("模型没有给出改好的文字，再试一次吧".into());
     }
@@ -241,7 +259,7 @@ async fn article_assist_on(st: &AppState, id: i64, mode: &str, text: &str, after
     let named = if title.trim().is_empty() { String::new() } else { format!("文章：《{title}》\n") };
     let reply = if mode == "polish" {
         let user = format!("{named}这次的要求：{}\n\n原文：\n{passage}", request.unwrap_or("改得更通顺、自然，意思不变"));
-        ask(&route, &route.level, ARTICLE_POLISH, &user, (super::context::estimate(passage) * 2 + 256).clamp(256, 16384)).await?
+        ask(&route, &route.level, &part(p, ARTICLE_POLISH_KEY), &user, (super::context::estimate(passage) * 2 + 256).clamp(256, 16384)).await?
     } else {
         let n = text.chars().count();
         let before: String = text.chars().skip(n.saturating_sub(BEFORE_CARET)).collect();
@@ -252,7 +270,7 @@ async fn article_assist_on(st: &AppState, id: i64, mode: &str, text: &str, after
         if let Some(r) = request {
             user.push_str(&format!("\n\n这次的要求：{r}"));
         }
-        ask(&route, &route.level, ARTICLE_CONTINUE, &user, 1536).await?
+        ask(&route, &route.level, &part(p, ARTICLE_CONTINUE_KEY), &user, 1536).await?
     };
     let out = clean_text(&reply);
     if out.is_empty() {
@@ -269,7 +287,13 @@ pub struct SiteEnglish {
     pub summary: Option<String>,
 }
 
-pub const SITE_EN: &str = "你帮我给个人网站上一篇中文作品起草英文标题和英文摘要，它们显示在英文页上（读者还看不到英文全文）。标题译得自然、简洁，专有名词照常用的英文写法；摘要用一两句英文说这篇写了什么，不超过 50 个词，语气平实，不夸张。只输出 JSON：{\"title\": \"…\", \"summary\": \"…\"}。";
+pub const SITE_EN: &str = "你帮我给个人网站上一篇中文作品起草英文标题和英文摘要，它们显示在英文页上（读者还看不到英文全文）。标题译得自然、简洁，专有名词照常用的英文写法；摘要用一两句英文说这篇写了什么，不超过 50 个词，语气平实，不夸张。";
+const SITE_EN_FORMAT: &str = "只输出 JSON：{\"title\": \"…\", \"summary\": \"…\"}。";
+
+/// `part` (mine or `SITE_EN`) and the JSON it answers in.
+pub fn site_en(part: &str) -> String {
+    format!("{part}{SITE_EN_FORMAT}")
+}
 
 pub fn parse_site_english(reply: &str) -> Result<SiteEnglish, String> {
     let v = json_in(reply).ok_or("模型没有给出英文标题和摘要，再试一次吧")?;
@@ -290,17 +314,17 @@ pub async fn youzi_site_english(app: AppHandle, title: String, summary: String, 
     let p = &app.state::<AppState>().youzi;
     let route = route(p, Helper::Write).await?;
     check(p, &route, "site")?;
-    site_english_with(&route, &route.level, title, summary, body).await
+    site_english_with(&route, &route.level, &part(p, SITE_EN_KEY), title, summary, body).await
 }
 
-pub(crate) async fn site_english_with(route: &Route, level: &Level, title: &str, summary: &str, body: &str) -> Result<SiteEnglish, String> {
+pub(crate) async fn site_english_with(route: &Route, level: &Level, part: &str, title: &str, summary: &str, body: &str) -> Result<SiteEnglish, String> {
     let body: String = body.trim().chars().take(3000).collect();
     let mut user = format!("标题：{}\n", title.trim());
     if !summary.trim().is_empty() {
         user += &format!("摘要：{}\n", summary.trim());
     }
     user += &format!("正文：\n{body}");
-    parse_site_english(&ask(route, level, SITE_EN, &user, 600).await?)
+    parse_site_english(&ask(route, level, &site_en(part), &user, 600).await?)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -312,16 +336,30 @@ pub struct WorkFill {
     pub kind_id: Option<i64>,
 }
 
-pub fn work_prompt(module: &str, kinds: &[String]) -> String {
+/// 补全's parts (mine to change: `work_key`).
+pub const WORK_BOOKS: &str = "用户给出一部书的名称，请用你自己的知识补全信息，不确定的留空字符串，不要编造。";
+pub const WORK_FILMS: &str = "用户给出一部电影或剧的名称，请用你自己的知识补全信息，不确定的留空字符串，不要编造。";
+pub const WORK_GAMES: &str = "用户给出一个游戏的名称，请用你自己的知识补全信息，不确定的留空字符串，不要编造。";
+
+pub fn work_key(module: &str) -> &'static str {
+    match module {
+        "books" => "fill.books",
+        "films" => "fill.films",
+        _ => "fill.games",
+    }
+}
+
+/// `part` (mine or `WORK_*`) and the JSON it answers in, with the module's 类型.
+pub fn work_prompt(part: &str, module: &str, kinds: &[String]) -> String {
     if module == "games" {
         return format!(
-            "用户给出一个游戏的名称，请用你自己的知识补全信息，不确定的留空字符串，不要编造。只输出一个 JSON 对象：{{\"country\": \"做这个游戏的公司所在的国家（中文，如 日本）\", \"kind\": \"从这些类型里选一个：{}；都不合适就留空\"}}",
+            "{part}只输出一个 JSON 对象：{{\"country\": \"做这个游戏的公司所在的国家（中文，如 日本）\", \"kind\": \"从这些类型里选一个：{}；都不合适就留空\"}}",
             kinds.join("、")
         );
     }
-    let (thing, who) = if module == "books" { ("书", "作者") } else { ("电影或剧", "导演") };
+    let who = if module == "books" { "作者" } else { "导演" };
     format!(
-        "用户给出一部{thing}的名称，请用你自己的知识补全信息，不确定的留空字符串，不要编造。只输出一个 JSON 对象：{{\"creator\": \"{who}（多人用「 / 」隔开，用常见的中文译名）\", \"country\": \"国家（中文，如 美国）\", \"kind\": \"从这些类型里选一个：{}；都不合适就留空\"}}",
+        "{part}只输出一个 JSON 对象：{{\"creator\": \"{who}（多人用「 / 」隔开，用常见的中文译名）\", \"country\": \"国家（中文，如 美国）\", \"kind\": \"从这些类型里选一个：{}；都不合适就留空\"}}",
         kinds.join("、")
     )
 }
@@ -357,7 +395,7 @@ pub async fn youzi_fill_work(app: AppHandle, module: String, title: String) -> R
     let by_model = async {
         let route = route(p, Helper::Fill).await?;
         check(p, &route, module)?;
-        let system = work_prompt(module, &names.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>());
+        let system = work_prompt(&part(p, work_key(module)), module, &names.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>());
         parse_work(&ask(&route, &route.level, &system, &format!("名称：{}", common::clean(Some(title.chars().take(200).collect())).unwrap_or_default()), 512).await?, &names)
     }
     .await;
@@ -377,7 +415,13 @@ pub struct JobFill {
     pub location: Option<String>,
 }
 
-pub const JOB: &str = "从用户贴的招聘信息（JD）里找出公司名称、岗位名称、工作地点。只输出一个 JSON 对象：{\"company\": \"公司\", \"position\": \"岗位\", \"location\": \"城市（几个城市用「 / 」隔开）\"}；找不到的写空字符串，不要编造。";
+pub const JOB: &str = "从用户贴的招聘信息（JD）里找出公司名称、岗位名称、工作地点。";
+const JOB_FORMAT: &str = "只输出一个 JSON 对象：{\"company\": \"公司\", \"position\": \"岗位\", \"location\": \"城市（几个城市用「 / 」隔开）\"}；找不到的写空字符串，不要编造。";
+
+/// `part` (mine or `JOB`) and the JSON it answers in.
+pub fn job_prompt(part: &str) -> String {
+    format!("{part}{JOB_FORMAT}")
+}
 
 pub fn parse_job(reply: &str) -> Result<JobFill, String> {
     let v = json_in(reply).filter(Value::is_object).ok_or("模型的回答看不懂，再试一次吧")?;
@@ -395,12 +439,24 @@ pub async fn youzi_fill_job(app: AppHandle, jd: String) -> Result<JobFill, Strin
     let route = route(p, Helper::Fill).await?;
     check(p, &route, "jobs")?;
     let jd: String = jd.chars().take(8000).collect();
-    parse_job(&ask(&route, &route.level, JOB, &jd, 512).await?)
+    parse_job(&ask(&route, &route.level, &job_prompt(&part(p, JOB_KEY)), &jd, 512).await?)
 }
 
-pub const SPLIT: &str = "把用户的任务拆成 3～8 个具体、一次能做完的子任务，按先后顺序，避开已经有的子任务。只输出一个 JSON 数组，每项是一个子任务标题（20 字以内，不要编号），比如 [\"查资料\", \"写提纲\"]。";
+pub const SPLIT: &str = "把用户的任务拆成 3～8 个具体、一次能做完的子任务，按先后顺序，避开已经有的子任务。";
+const SPLIT_FORMAT: &str = "只输出一个 JSON 数组，每项是一个子任务标题（20 字以内，不要编号），比如 [\"查资料\", \"写提纲\"]。";
 
-pub const NOTE_TASKS: &str = "用户要把一条笔记转成待办。先看笔记里有几件要做的事：可能只有一件（整条笔记说的是一件事，就写一张），也可能有好几件（每件一张，按笔记里的顺序）；笔记里没提到的事不要加，已经转成待办的不要再写。每张待办卡片照下面的字段写，只写能从笔记里确定的；笔记里的日期词按笔记记下的那天算。只输出一个 JSON 数组，每项是一个对象，比如 [{\"title\": \"交水电费\", \"due_date\": \"2026-10-20\"}]；没有要做的事就输出 []。";
+pub const NOTE_TASKS: &str = "用户要把一条笔记转成待办。先看笔记里有几件要做的事：可能只有一件（整条笔记说的是一件事，就写一张），也可能有好几件（每件一张，按笔记里的顺序）；笔记里没提到的事不要加，已经转成待办的不要再写。每张待办卡片照下面的字段写，只写能从笔记里确定的；笔记里的日期词按笔记记下的那天算。";
+const NOTE_TASKS_FORMAT: &str = "只输出一个 JSON 数组，每项是一个对象，比如 [{\"title\": \"交水电费\", \"due_date\": \"2026-10-20\"}]；没有要做的事就输出 []。";
+
+/// `part` (mine or `SPLIT`) and the JSON it answers in.
+pub fn split_prompt(part: &str) -> String {
+    format!("{part}{SPLIT_FORMAT}")
+}
+
+/// `part` (mine or `NOTE_TASKS`) and the JSON it answers in (the calendar and fields go after).
+pub fn note_tasks_prompt(part: &str) -> String {
+    format!("{part}{NOTE_TASKS_FORMAT}")
+}
 
 /// A reply's list: its JSON array, else one item per line (small models sometimes write `[一项]` lines).
 fn list_in(reply: &str) -> Vec<Value> {
@@ -463,7 +519,7 @@ pub async fn youzi_split_task(app: AppHandle, task_id: i64) -> Result<Vec<String
         }
         Ok((user, have))
     })?;
-    parse_list(&ask(&route, &route.level, SPLIT, &user, 1024).await?, 8, &have)
+    parse_list(&ask(&route, &route.level, &split_prompt(&part(p, SPLIT_KEY)), &user, 1024).await?, 8, &have)
 }
 
 /// The cards the model wrote for a note: each read like 一句话填好's task (the model's 分组 / 目标 kept), without a
@@ -500,13 +556,14 @@ pub async fn youzi_note_tasks(app: AppHandle, note_id: i64) -> Result<Vec<QuickF
     let route = route(p, Helper::Fill).await?;
     check(p, &route, "notes")?;
     check(p, &route, "todo")?;
+    let tasks = note_tasks_prompt(&part(p, NOTE_TASKS_KEY));
     let (system, user, places, content, have) = app.state::<AppState>().with_db(|c| {
         let today = todo::today(c)?;
         let n = crate::modules::notes::get(c, note_id)?;
         let have: Vec<String> = n.tasks.iter().map(|t| t.title.replace("**", "")).collect();
         let written: String = c.query_row("SELECT strftime('%Y-%m-%d', ?1, 'localtime')", [&n.created_at], |r| r.get(0)).unwrap_or_else(|_| today.clone());
         let places = TaskPlaces::of(c)?;
-        let system = format!("{NOTE_TASKS}\n{}\n每项的字段：{}", calendar(&today), places.fields(false));
+        let system = format!("{tasks}\n{}\n每项的字段：{}", calendar(&today), places.fields(false));
         let mut user = format!("笔记（记于 {written}）：\n{}", n.content.trim());
         if !have.is_empty() {
             user.push_str(&format!("\n\n已经转成的待办：{}", have.join("、")));
@@ -523,9 +580,13 @@ pub struct ItemIdea {
     pub kind_id: Option<i64>,
 }
 
-pub fn trip_prompt(kinds: &[String]) -> String {
+/// 可能漏带的's part (mine to change: `TRIP_KEY`).
+pub const TRIP: &str = "用户要出门。按目的地、天数和季节，结合他以前常带的东西，建议这次清单里可能漏的东西（最多 12 件，最重要的在前），不要重复清单里已有的。";
+
+/// `part` (mine or `TRIP`) and the JSON it answers in, with the 类别.
+pub fn trip_prompt(part: &str, kinds: &[String]) -> String {
     format!(
-        "用户要出门。按目的地、天数和季节，结合他以前常带的东西，建议这次清单里可能漏的东西（最多 12 件，最重要的在前），不要重复清单里已有的。只输出一个 JSON 数组，每项 {{\"name\": \"物品名（10 字以内）\", \"kind\": \"从这些类别里选：{}\"}}。",
+        "{part}只输出一个 JSON 数组，每项 {{\"name\": \"物品名（10 字以内）\", \"kind\": \"从这些类别里选：{}\"}}。",
         kinds.join("、")
     )
 }
@@ -580,7 +641,7 @@ pub async fn youzi_trip_missing(app: AppHandle, trip_id: i64) -> Result<Vec<Item
         }
         Ok((user, names, have))
     })?;
-    let system = trip_prompt(&names.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>());
+    let system = trip_prompt(&part(p, TRIP_KEY), &names.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>());
     parse_items(&ask(&route, &route.level, &system, &user, 1024).await?, &names, &have)
 }
 
@@ -589,7 +650,8 @@ pub async fn youzi_trip_missing(app: AppHandle, trip_id: i64) -> Result<Vec<Item
 // (dates real, 分类 / 渠道 / 状态 / 模板 / 分组 / 目标 matched by name, 币种 known, amounts in cents)
 // and the panel fills what came back. One thing per sentence (several are v0.5).
 
-pub const QUICK: &str = "用户用一句话说要新建的一条记录，你把它拆成各个字段。只输出一个 JSON 对象，只写这句话里说到的、或能确定的字段，其他的不要写，不要编造。日期写成 YYYY-MM-DD，按下面的日历算。";
+pub const QUICK: &str = "用户用一句话说要新建的一条记录，你把它拆成各个字段。";
+const QUICK_FORMAT: &str = "只输出一个 JSON 对象，只写这句话里说到的、或能确定的字段，其他的不要写，不要编造。日期写成 YYYY-MM-DD，按下面的日历算。";
 
 /// Today and the weeks around it written as the words people use (这周五 / 下周五 / 上周三…), so a
 /// small model copies the date instead of counting.
@@ -1040,7 +1102,13 @@ fn record_kind(module: &str) -> Option<&'static str> {
 }
 
 /// 一句话改好's prompt head: change only what the sentence says.
-pub const QUICK_EDIT: &str = "用户用一句话说要怎么改一条已有的记录（最后是它现在的样子），你写出要改的字段。只输出一个 JSON 对象，只写这句话要改的字段，没提到的不要写，不要编造；要清空的字段把字段名放进 \"clear\" 数组（比如 {\"clear\": [\"link\"]}）；改内容、备注这类长文字时写改好后的全文。日期写成 YYYY-MM-DD，按下面的日历算。";
+pub const QUICK_EDIT: &str = "用户用一句话说要怎么改一条已有的记录（最后是它现在的样子），你写出要改的字段。";
+const QUICK_EDIT_FORMAT: &str = "只输出一个 JSON 对象，只写这句话要改的字段，没提到的不要写，不要编造；要清空的字段把字段名放进 \"clear\" 数组（比如 {\"clear\": [\"link\"]}）；改内容、备注这类长文字时写改好后的全文。日期写成 YYYY-MM-DD，按下面的日历算。";
+
+/// 一句话填好's (`edit` false) or 改好's instructions: `part` (mine or `QUICK` / `QUICK_EDIT`) and the JSON it answers in.
+pub fn quick_prompt(part: &str, edit: bool) -> String {
+    format!("{part}{}", if edit { QUICK_EDIT_FORMAT } else { QUICK_FORMAT })
+}
 
 /// 一句话填好 (`record` None: a new one) or 改好 (the record the panel edits).
 #[tauri::command]
@@ -1054,15 +1122,16 @@ pub async fn youzi_quick_fill(app: AppHandle, module: String, sentence: String, 
     let route = route(p, Helper::Fill).await?;
     check(p, &route, module)?;
     let editing = record.is_some();
+    let head = quick_prompt(&part(p, if editing { QUICK_EDIT_KEY } else { QUICK_KEY }), editing);
     let (system, read, today) = app.state::<AppState>().with_db(|c| {
         let today = todo::today(c)?;
         let (fields, read) = quick_fields(c, module, &today, editing)?;
         let system = match record {
-            None => format!("{QUICK}\n{}\n{fields}", calendar(&today)),
+            None => format!("{head}\n{}\n{fields}", calendar(&today)),
             Some(id) => {
                 let kind = record_kind(module).ok_or_else(|| format!("这里不能一句话改好：{module}"))?;
                 let (_, now, _) = data::record_text(c, &today, &data::PageRef { kind: kind.into(), id })?;
-                format!("{QUICK_EDIT}\n{}\n{fields}\n\n现在的样子：\n{now}", calendar(&today))
+                format!("{head}\n{}\n{fields}\n\n现在的样子：\n{now}", calendar(&today))
             }
         };
         Ok((system, read, today))
@@ -1280,7 +1349,7 @@ mod tests {
 
     #[test]
     fn site_english_from_the_reply() {
-        let reply = mock_reply(&format!("{MARK}{SITE_EN}"), "标题：春天的散步\n正文：\n沿着河边走了一圈");
+        let reply = mock_reply(&format!("{MARK}{}", site_en(SITE_EN)), "标题：春天的散步\n正文：\n沿着河边走了一圈");
         assert_eq!(parse_site_english(&reply).unwrap(), SiteEnglish { title: Some("[Mock] 春天的散步".into()), summary: Some("A mock summary of this piece.".into()) });
         assert_eq!(parse_site_english("{\"title\": \"Big Fish\"}").unwrap().summary, None);
         assert!(parse_site_english("Sorry").is_err() && parse_site_english("{\"title\": \"\"}").is_err());
@@ -1322,16 +1391,16 @@ mod tests {
         let ask = |system: &str, user: &str| mock_reply(&format!("{MARK}{system}"), user);
         assert_eq!(clean_text(&ask(POLISH, "这次的要求：通顺\n\n原文：\n很好")), "非常好（模拟润色）");
         let kinds = vec![(1, "虚构".to_string())];
-        assert_eq!(parse_work(&ask(&work_prompt("books", &["虚构".into()]), "名称：沙丘"), &kinds).unwrap().kind_id, Some(1));
-        assert_eq!(parse_job(&ask(JOB, "招聘")).unwrap().company.as_deref(), Some("模拟公司"));
-        assert_eq!(parse_list(&ask(SPLIT, "任务：写论文"), 8, &[]).unwrap().len(), 3);
+        assert_eq!(parse_work(&ask(&work_prompt(WORK_BOOKS, "books", &["虚构".into()]), "名称：沙丘"), &kinds).unwrap().kind_id, Some(1));
+        assert_eq!(parse_job(&ask(&job_prompt(JOB), "招聘")).unwrap().company.as_deref(), Some("模拟公司"));
+        assert_eq!(parse_list(&ask(&split_prompt(SPLIT), "任务：写论文"), 8, &[]).unwrap().len(), 3);
         let c = memory_db();
         let places = TaskPlaces::of(&c).unwrap();
         let note = "周末要做的 #生活\n- 交水电费\n- 给房东打电话：问续租\n- 每天背单词";
-        let todos = parse_note_tasks(&ask(NOTE_TASKS, &format!("笔记（记于 2026-10-10）：\n{note}\n\n已经转成的待办：交水电费")), &places, note, &["交水电费".into()]).unwrap();
+        let todos = parse_note_tasks(&ask(&note_tasks_prompt(NOTE_TASKS), &format!("笔记（记于 2026-10-10）：\n{note}\n\n已经转成的待办：交水电费")), &places, note, &["交水电费".into()]).unwrap();
         assert_eq!(todos.iter().map(|t| t.title.as_deref().unwrap()).collect::<Vec<_>>(), ["周末要做的 #生活", "给房东打电话", "每天背单词"]);
         assert_eq!((todos[1].note.as_deref(), todos[2].task_type.as_deref(), todos[2].rule.as_deref()), (Some("问续租"), Some("checkin"), Some("daily")));
-        let items = parse_items(&ask(&trip_prompt(&["随身".into()]), "出行：东京"), &[(9, "随身".into())], &[]).unwrap();
+        let items = parse_items(&ask(&trip_prompt(TRIP, &["随身".into()]), "出行：东京"), &[(9, "随身".into())], &[]).unwrap();
         assert_eq!((items.len(), items[0].kind_id), (3, Some(9)));
     }
 
@@ -1356,18 +1425,18 @@ mod tests {
         println!("--> {}", clean_text(&run("润色：默认", POLISH, &format!("这次的要求：改得更通顺、自然，意思不变\n\n原文：\n{text}"))));
         let books: Vec<(i64, String)> = ["虚构", "非虚构", "漫画", "其他"].iter().enumerate().map(|(i, n)| (i as i64, n.to_string())).collect();
         let names: Vec<String> = books.iter().map(|b| b.1.clone()).collect();
-        println!("--> {:?}", parse_work(&run("书：沙丘", &work_prompt("books", &names), "名称：沙丘"), &books));
-        println!("--> {:?}", parse_work(&run("书：人类简史", &work_prompt("books", &names), "名称：人类简史"), &books));
+        println!("--> {:?}", parse_work(&run("书：沙丘", &work_prompt(WORK_BOOKS, "books", &names), "名称：沙丘"), &books));
+        println!("--> {:?}", parse_work(&run("书：人类简史", &work_prompt(WORK_BOOKS, "books", &names), "名称：人类简史"), &books));
         let films: Vec<(i64, String)> = ["电影", "剧集", "动漫"].iter().enumerate().map(|(i, n)| (i as i64, n.to_string())).collect();
-        println!("--> {:?}", parse_work(&run("影：星际穿越", &work_prompt("films", &films.iter().map(|b| b.1.clone()).collect::<Vec<_>>()), "名称：星际穿越"), &films));
+        println!("--> {:?}", parse_work(&run("影：星际穿越", &work_prompt(WORK_FILMS, "films", &films.iter().map(|b| b.1.clone()).collect::<Vec<_>>()), "名称：星际穿越"), &films));
         let jd = "【字节跳动】产品经理-抖音电商（北京/上海）\n岗位职责：\n1. 负责抖音电商商家端产品规划\n2. 分析用户需求，推动产品迭代\n任职要求：本科及以上，2027 届毕业生";
-        println!("--> {:?}", parse_job(&run("JD", JOB, jd)));
-        println!("--> {:?}", parse_list(&run("拆子任务", SPLIT, "任务：写毕业论文开题报告\n内容：下周五前交给导师，要有研究背景、方法和时间安排\n截止：2026-10-23"), 8, &[]));
+        println!("--> {:?}", parse_job(&run("JD", &job_prompt(JOB), jd)));
+        println!("--> {:?}", parse_list(&run("拆子任务", &split_prompt(SPLIT), "任务：写毕业论文开题报告\n内容：下周五前交给导师，要有研究背景、方法和时间安排\n截止：2026-10-23"), 8, &[]));
         let packing: Vec<(i64, String)> = ["重要物品", "随身", "护理", "兴趣"].iter().enumerate().map(|(i, n)| (i as i64, n.to_string())).collect();
         println!(
             "--> {:?}",
             parse_items(
-                &run("出门漏带", &trip_prompt(&packing.iter().map(|b| b.1.clone()).collect::<Vec<_>>()), "出行：东京五天\n出发：2026-11-01（今天 2026-10-12）\n这次的清单：身份证、手机、充电器、牙刷、换洗衣服\n模板和以前的出行里有、这次没有的：护照（2 次）、转换插头（2 次）、画本（1 次）"),
+                &run("出门漏带", &trip_prompt(TRIP, &packing.iter().map(|b| b.1.clone()).collect::<Vec<_>>()), "出行：东京五天\n出发：2026-11-01（今天 2026-10-12）\n这次的清单：身份证、手机、充电器、牙刷、换洗衣服\n模板和以前的出行里有、这次没有的：护照（2 次）、转换插头（2 次）、画本（1 次）"),
                 &packing,
                 &["身份证".into(), "手机".into(), "充电器".into(), "牙刷".into(), "换洗衣服".into()]
             )
@@ -1435,7 +1504,7 @@ mod tests {
     /// One sentence through the mock model, read back like the command does.
     fn quick(c: &rusqlite::Connection, module: &str, sentence: &str) -> QuickFill {
         let (fields, read) = quick_fields(c, module, TODAY, false).unwrap();
-        let system = format!("{MARK}{QUICK}\n{}\n{fields}", calendar(TODAY));
+        let system = format!("{MARK}{}\n{}\n{fields}", quick_prompt(QUICK, false), calendar(TODAY));
         let mut f = read(&json_in(&mock_reply(&system, sentence)).unwrap(), sentence);
         fix_dates(module, &mut f, sentence, TODAY);
         f
@@ -1445,7 +1514,7 @@ mod tests {
     fn change(c: &rusqlite::Connection, module: &str, id: i64, sentence: &str) -> QuickFill {
         let (fields, read) = quick_fields(c, module, TODAY, true).unwrap();
         let (_, now, _) = data::record_text(c, TODAY, &data::PageRef { kind: record_kind(module).unwrap().into(), id }).unwrap();
-        let system = format!("{MARK}{QUICK_EDIT}\n{}\n{fields}\n\n现在的样子：\n{now}", calendar(TODAY));
+        let system = format!("{MARK}{}\n{}\n{fields}\n\n现在的样子：\n{now}", quick_prompt(QUICK_EDIT, true), calendar(TODAY));
         let mut f = read(&json_in(&mock_reply(&system, sentence)).unwrap(), sentence);
         fix_dates(module, &mut f, sentence, TODAY);
         f
@@ -1598,7 +1667,7 @@ mod tests {
         ];
         for (module, sentence) in cases {
             let (fields, read) = quick_fields(&c, module, TODAY, false).unwrap();
-            let system = format!("{QUICK}\n{}\n{fields}", calendar(TODAY));
+            let system = format!("{}\n{}\n{fields}", quick_prompt(QUICK, false), calendar(TODAY));
             let t = std::time::Instant::now();
             let reply = tauri::async_runtime::block_on(ask(&route, &Level::on(), &system, sentence, 512)).unwrap();
             let got = json_in(&reply).filter(Value::is_object).map(|v| {

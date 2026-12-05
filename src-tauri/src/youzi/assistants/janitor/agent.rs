@@ -13,7 +13,7 @@
 //! - `RUN`: a read-only command (readonly.rs's list: du, ls, brew list, conda env list…) run right away, its output
 //!   back to the model (shown as a 「查了」 line); anything else is a `COMMAND` card. The fake Mac doesn't run it.
 //! - Plus 联网搜索 on its own judgment (on and with its Key) and 问我 (cloud models).
-//! - The SKILL is mine to rewrite (preference `SKILL_PREF`, None = `SKILL`); the situation is written each time,
+//! - The SKILL is mine to rewrite (手册 → 提示词, `SKILL_KEY` in prompts.rs, None = `SKILL`); the situation is written each time,
 //!   the 一键清理 list only on request (`LOOK` cleanup). Cards I ran go back with their reply (`in_history`).
 //! - Running a card: the Trash (sandbox: the fake Mac's), a command in my login shell (`zsh -lic`, from
 //!   home; sandbox: not run, a made-up result), a rule into `janitor_rules` (one undo step, then a rescan).
@@ -49,8 +49,6 @@ pub const COMMAND: &str = "pomelo_janitor_command";
 pub const RULE: &str = "pomelo_janitor_rule";
 /// A read-only command, run right away (readonly.rs).
 pub const RUN: &str = "pomelo_janitor_run";
-/// My own SKILL (None: `SKILL`).
-pub const SKILL_PREF: &str = "janitor.skill";
 /// 柚子's read-only look at DevJanitor.
 pub const INFO: &str = "pomelo_janitor_info";
 /// Lookup rounds a reply may take (a folder at a time needs more than 柚子's).
@@ -531,18 +529,21 @@ pub(crate) const SKILL: &str = "## 工作方式（DevJanitor 的 SKILL）
    - 拿不准对不对得上，先用 pomelo_janitor_backup 的 compare 比一比、drive 往里看。「ARCHIVE」是用户的归档和被覆盖的旧版本，不在备份里，不提议。
 9. 回答用中文、简洁：先说结论（能腾出多少、建议怎么做），再说为什么；卡片里已经写了路径和大小，回答里不用一一重复。";
 
+/// Its key in the prompts' list (prompts.rs; 手册 changes it).
+pub const SKILL_KEY: &str = "janitor.skill";
+
 /// The SKILL in use: mine, or the built-in one (and whether it's mine).
 pub fn skill(c: &Connection) -> (String, bool) {
-    match pref_get::<Option<String>>(c, SKILL_PREF).ok().flatten().flatten().filter(|t| !t.trim().is_empty()) {
+    match crate::youzi::prompts::changed(c, SKILL_KEY).ok().flatten() {
         Some(t) => (t, true),
         None => (SKILL.to_string(), false),
     }
 }
 
-/// My SKILL (None or blank: back to the built-in one). A setting: not undone, not exported.
+/// My SKILL (None or blank: back to the built-in one). Undoable from the 手册 (prompts.rs).
+#[cfg(test)]
 pub fn set_skill(c: &Connection, text: Option<&str>) -> Result<(), String> {
-    let t = text.map(str::trim).filter(|t| !t.is_empty() && *t != SKILL.trim()).map(|t| t.chars().take(20_000).collect::<String>());
-    pref_set(c, SKILL_PREF, &t)
+    crate::youzi::prompts::save(c, SKILL_KEY, text.filter(|t| !t.trim().is_empty()))
 }
 
 /// What 设置 shows of the system message: the SKILL (mine to rewrite) and the rest, written each time.

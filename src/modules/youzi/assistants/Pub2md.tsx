@@ -26,7 +26,7 @@ import "./pub2md.css";
 import { chipLook } from "./select";
 import { showDialog } from "@/shared/dialog";
 
-const PUB2MD_KEY = ["youzi", "pub2md"];
+export const PUB2MD_KEY = ["youzi", "pub2md"];
 type Tab = "work" | "prompt" | "settings";
 const EXTENSIONS = ["pdf", "docx", "doc", "png", "jpg", "jpeg", "heic", "heif", "webp", "tif", "tiff", "bmp", "gif", "md", "mmd", "txt", "markdown"];
 const LANGS: { value: Pub2mdSettings["lang"]; label: string }[] = [

@@ -110,7 +110,7 @@ fn the_mock_model_reads_a_file_end_to_end() {
     assert!(source.preview.is_none());
     let m = Model { target: Target::Mock { thinking: false, bill: None }, name: "模拟".into(), level: Level::off(), max_tokens: OUTPUT };
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let (parsed, errors) = rt.block_on(read_statement(&m, "账单.xlsx", &source, &[], &kinds, TODAY)).unwrap();
+    let (parsed, errors) = rt.block_on(read_statement(&m, "账单.xlsx", &source, &[], &kinds, TODAY, READ)).unwrap();
     assert!(errors.is_empty());
     let b = ingest(&c, "账单.xlsx", parsed, Some("模拟")).unwrap();
     assert_eq!(b.rows.len(), 3);
@@ -467,7 +467,7 @@ fn real_importer() {
         let started = std::time::Instant::now();
         let before = *USAGE.lock().unwrap();
         let source = read_source(path.to_str().unwrap()).unwrap();
-        match rt.block_on(read_statement(&m, &name, &source, &points, &kinds, &today)) {
+        match rt.block_on(read_statement(&m, &name, &source, &points, &kinds, &today, READ)) {
             Ok((parsed, errors)) => {
                 let batch = ingest(&c, &name, parsed, Some(&m.name)).unwrap();
                 ids.push(batch.summary.id);
@@ -495,7 +495,7 @@ fn real_importer() {
         for r in &open { c.execute("UPDATE fin_import_rows SET resolution = 'new' WHERE id = ?1", [r]).unwrap(); }
         commit(&c, id, &open).unwrap();
         let source = read_source(&format!("{dir}/{name}")).unwrap();
-        let (parsed, _) = rt.block_on(read_statement(&m, &name, &source, &points, &kinds, &today)).unwrap();
+        let (parsed, _) = rt.block_on(read_statement(&m, &name, &source, &points, &kinds, &today, READ)).unwrap();
         let again = ingest(&c, &format!("再一次 {name}"), parsed, Some(&m.name)).unwrap();
         ids.push(again.summary.id);
         let rows = open_rows(&c, &[again.summary.id], None).unwrap();

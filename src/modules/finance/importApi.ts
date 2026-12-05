@@ -12,6 +12,7 @@ export type ImportBatch = { summary: BatchSummary; rows: ImportRow[] };
 export type ImporterPoint = { text: string; on: boolean };
 /** `model`: a cloud 模型预设 (profile:<id>), the one used last. */
 export type ImporterSettings = { model: string | null; points: ImporterPoint[] };
+export const IMPORTER_KEY = ["importer"];
 export type ImporterSummary = { tidied: number; linked: number; review: number; errors: string[] };
 export const importerApi = {
   settings: () => invoke<ImporterSettings>("youzi_importer"),

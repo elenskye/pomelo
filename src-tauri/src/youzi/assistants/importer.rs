@@ -14,6 +14,7 @@
 //! - 提示词清单: my own points, sent as a Markdown list with all three, above the built-in rules. They and the model (a
 //!   模型预设, which says how it thinks) are in youzi.db `assistant.importer`: never undone, never exported, like the
 //!   other 助手.
+//! - The prompts' plain part (before their JSON) is mine to change in the 手册 (`PARTS`, prompts.rs).
 //! - Models: cloud profiles only (a local model can't see images), while 钱来钱往 · 收支 may go to the cloud and
 //!   钱来钱往 isn't hidden; the mock model in dev and tests. Results wait for 入账 and go in by one ⌘Z step each.
 use super::super::provider::{self, Event, Image, Msg, Options, Target};
@@ -135,6 +136,25 @@ fn checked(mut s: Settings) -> Result<Settings, String> {
 /// The points in force, as a Markdown list.
 pub fn checklist(points: &[Point]) -> String {
     points.iter().filter(|p| p.on).map(|p| format!("- {}", p.text)).collect::<Vec<_>>().join("\n")
+}
+
+/// Each prompt's key (prompts.rs), its built-in text and where its part ends: the part (mine to change in the 手册) is
+/// what comes before; the output's JSON from there on stays the program's.
+const PARTS: [(&str, &str, &str); 3] = [("importer.read", READ, "\n\n只输出 JSON："), ("importer.tidy", TIDY, "\n\n只输出 JSON："), ("importer.match", MATCH, "\n\nreason 不超过 60 字")];
+
+fn parts_of(key: &str) -> (&'static str, &'static str) {
+    PARTS.iter().find(|p| p.0 == key).map_or(("", ""), |p| (p.1, &p.1[p.1.find(p.2).unwrap_or(p.1.len())..]))
+}
+
+/// A prompt's built-in part.
+pub fn part(key: &str) -> String {
+    let (text, tail) = parts_of(key);
+    text[..text.len() - tail.len()].to_string()
+}
+
+/// A prompt with `part` in place of its built-in part.
+pub fn built(key: &str, part: &str) -> String {
+    format!("{part}{}", parts_of(key).1)
 }
 
 fn system(base: &str, points: &[Point]) -> String {
@@ -453,11 +473,11 @@ fn mock_statement(source: &Source, kinds: &Value, today: &str) -> Value {
 #[serde(rename_all = "camelCase")]
 pub struct Extracted { batch: Batch, preview: Option<String>, errors: Vec<String> }
 
-async fn read_statement(m: &Model, name: &str, source: &Source, points: &[Point], kinds: &Value, today: &str) -> Result<(Parsed, Vec<String>), String> {
+async fn read_statement(m: &Model, name: &str, source: &Source, points: &[Point], kinds: &Value, today: &str, base: &str) -> Result<(Parsed, Vec<String>), String> {
     let answers = if matches!(m.target, Target::Mock { .. }) {
         vec![(source.parts.first().cloned().unwrap_or_default(), Ok(mock_statement(source, kinds, today)))]
     } else {
-        let sys = system(READ, points);
+        let sys = system(base, points);
         let mut answers = read_parts(m, name, source.parts.clone(), source, &sys, kinds, today).await;
         // What it left out is asked once more: rows mustn't go missing.
         let again = unread(&answers, source);
@@ -477,9 +497,9 @@ pub async fn youzi_importer_extract(state: State<'_, AppState>, path: String, mo
     let m = route(&state, &model).await?;
     let name = Path::new(&path).file_name().and_then(|s| s.to_str()).ok_or("文件名无效")?.to_string();
     let source = tauri::async_runtime::spawn_blocking(move || read_source(&path)).await.map_err(err)??;
-    let points = state.youzi.with_db(|c| Ok(load(c)))?.points;
+    let (points, read) = state.youzi.with_db(|c| Ok((load(c).points, crate::youzi::prompts::part(c, "importer.read"))))?;
     let (kinds, today) = state.with_db(|c| Ok((categories(c)?, crate::modules::todo::today(c)?)))?;
-    let (parsed, errors) = read_statement(&m, &name, &source, &points, &kinds, &today).await?;
+    let (parsed, errors) = read_statement(&m, &name, &source, &points, &kinds, &today, &built("importer.read", &read)).await?;
     let batch = state.with_undo("导入账单", |c| import::ingest(c, &name, parsed, Some(&m.name)))?;
     Ok(Extracted { batch, preview: source.preview, errors })
 }
@@ -805,7 +825,8 @@ async fn check_ledger(state: &AppState, m: &Model, ids: &[i64], only: Option<&[i
     })?;
     if jobs.is_empty() { return Ok(Summary::default()); }
     let snapshot = before.clone();
-    let results = run_jobs(m, &system(MATCH, points), jobs, |job, rows| {
+    let base = built("importer.match", &crate::youzi::prompts::part_of(&state.youzi, "importer.match"));
+    let results = run_jobs(m, &system(&base, points), jobs, |job, rows| {
         let prompt = state.with_db(|c| match_prompt(c, job.batch, &snapshot, rows)).unwrap_or(Value::Null);
         Job { batch: job.batch, rows: rows.to_vec(), prompt }
     }, |job| job.prompt["rows"].as_array().map_or(vec![], |rows| rows.iter().map(|r| {
@@ -827,14 +848,14 @@ pub async fn youzi_importer_match(state: State<'_, AppState>, ids: Vec<i64>, mod
 #[tauri::command]
 pub async fn youzi_importer_tidy(state: State<'_, AppState>, ids: Vec<i64>, rows: Option<Vec<i64>>, model: String) -> Result<Summary, String> {
     let m = route(&state, &model).await?;
-    let points = state.youzi.with_db(|c| Ok(load(c)))?.points;
+    let (points, tidy) = state.youzi.with_db(|c| Ok((load(c).points, crate::youzi::prompts::part(c, "importer.tidy"))))?;
     let only = rows.as_deref();
     let (before, kinds) = state.with_db(|c| Ok((open_rows(c, &ids, only)?, categories(c)?)))?;
     let pending: Vec<&ImportRow> = before.iter().filter(|o| o.row.state == "pending").map(|o| &o.row).collect();
     let jobs: Vec<Job> = pending.chunks(LINES_PER_PART).map(|part| Job { batch: 0, rows: part.iter().map(|r| r.id).collect(), prompt: json!({"rows": part.iter().map(|r| tidy_row(r)).collect::<Vec<_>>(), "categories": kinds}) }).collect();
     let mut summary = Summary::default();
     if !jobs.is_empty() {
-        let results = run_jobs(&m, &system(TIDY, &points), jobs, |job, rows| {
+        let results = run_jobs(&m, &system(&built("importer.tidy", &tidy), &points), jobs, |job, rows| {
             let part: Vec<Value> = job.prompt["rows"].as_array().map_or(vec![], |all| all.iter().filter(|r| r["id"].as_i64().is_some_and(|id| rows.contains(&id))).cloned().collect());
             Job { batch: 0, rows: rows.to_vec(), prompt: json!({"rows": part, "categories": job.prompt["categories"]}) }
         }, |job| job.prompt["rows"].as_array().map_or(vec![], |rows| rows.iter().map(|r| {

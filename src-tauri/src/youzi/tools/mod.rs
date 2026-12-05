@@ -26,7 +26,7 @@ use super::assistants::rater::record;
 use super::cite;
 use super::data;
 use super::own;
-use super::skills::{self, enginekit, qbank, toolbox, Env, Skill};
+use super::skills::{self, enginekit, mine, qbank, toolbox, Env, Skill};
 use crate::modules::custom::Template;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -78,11 +78,13 @@ pub enum Group {
     /// 委派 (2.0 P7).
     Delegate,
     Ask,
+    /// 我的技能 (2.0 P8): reading their bodies.
+    Mine,
     Agent,
 }
 
 /// The 手册's order.
-pub const GROUPS: [Group; 13] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Kb, Group::Memory, Group::Schedule, Group::Open, Group::Side, Group::Delegate, Group::Ask, Group::Agent];
+pub const GROUPS: [Group; 14] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Kb, Group::Memory, Group::Schedule, Group::Open, Group::Side, Group::Delegate, Group::Ask, Group::Mine, Group::Agent];
 
 /// What a 子对话 can tick (2.0 P6), in this order. 查知识库 needs no tick (the Inbox and its libraries); the 记忆 tools go
 /// with its 写记忆 switch; 开子对话, 委派 and 各助手自己的 are never a 子对话's.
@@ -103,6 +105,7 @@ impl Group {
             Group::Side => "子对话",
             Group::Delegate => "委派",
             Group::Ask => "问我",
+            Group::Mine => "我的技能",
             Group::Agent => "各助手自己的",
         }
     }
@@ -122,6 +125,7 @@ impl Group {
             Group::Side => "side",
             Group::Delegate => "delegate",
             Group::Ask => "ask",
+            Group::Mine => "mine",
             Group::Agent => "agent",
         }
     }
@@ -194,6 +198,8 @@ pub enum Handler {
     Recall,
     /// 记忆本 (memory.rs).
     Memory,
+    /// 读我的技能 (skills/mine.rs).
+    Mine,
 }
 
 /// One thing a 自己做 / 提议 tool needs from me: its parameter (`a|b`: any of them will do), what it is called, whether
@@ -219,6 +225,8 @@ pub struct Offering<'a> {
     pub access: &'a data::Access,
     pub situation: &'a Situation,
     pub skills: &'a [&'static Skill],
+    /// My skills in use this reply.
+    pub mine: &'a [mine::Mine],
     /// Some module or made module has a tool (else no searching and no writing either).
     any: bool,
 }
@@ -382,6 +390,7 @@ pub const SPECS: &[Spec] = &[
     spec(super::office::TABLE_TOOL, "查表", Group::Files, Effect::Read, READS, Handler::Table, |o| o.situation.tables.then(super::office::table_tool)),
     spec(record::TOOL, "填复盘表", Group::Agent, Effect::Own, &[Scene::Record], Handler::Record, |_| Some(record::tool())).fields(F_REVIEW),
     // a cloud model, someone there to answer
+    spec(mine::TOOL, "读我的技能", Group::Mine, Effect::Read, &[Scene::Chat, Scene::Scheduled], Handler::Mine, |o| (!o.mine.is_empty()).then(mine::tool)),
     spec(ask::TOOL, "问我", Group::Ask, Effect::Read, &[Scene::Chat, Scene::Janitor], Handler::Ask, |o| (o.access.cloud && !o.situation.unattended).then(ask::tool)),
     spec(janitor::LOOK, "看磁盘", Group::Agent, Effect::Read, JANITOR, Handler::JanitorLook, |_| janitor_tool(janitor::LOOK)),
     spec(janitor::RUN, "跑只读命令", Group::Agent, Effect::Read, JANITOR, Handler::JanitorRun, |_| janitor_tool(janitor::RUN)),
@@ -505,7 +514,7 @@ impl Situation {
     }
 
     fn allows(&self, sp: &Spec) -> bool {
-        self.has(sp.group) || sp.name == skills::KB_TOOL || (sp.group == Group::Memory && self.memo_groups.is_some())
+        self.has(sp.group) || sp.name == skills::KB_TOOL || sp.group == Group::Mine || (sp.group == Group::Memory && self.memo_groups.is_some())
     }
 }
 
@@ -533,13 +542,14 @@ pub struct Plan {
 
 /// The skills this reply has: on, ready, automatic or asked for, with something to work on (skills::offered), and
 /// meant for this scene. DevJanitor's asks for none and has no files: 联网搜索 on its own judgment (like a 定时任务).
-fn chosen(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, s: &Situation) -> Vec<&'static Skill> {
+/// `also`: built-in skills a skill of mine ticked a tool of (they come as if asked for, without the 「要求用」 line).
+fn chosen(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, s: &Situation, also: &[String]) -> Vec<&'static Skill> {
     let janitor = skills::Ctx { files: false, kb: false, text: false, scheduled: true, pdf: false };
-    let (asked, ctx) = if scene == Scene::Janitor { (&[][..], janitor) } else { (&s.asked[..], s.ctx) };
-    let mut offered = skills::offered(youzi, env, asked, ctx);
+    let (asked, ctx) = if scene == Scene::Janitor { (vec![], janitor) } else { (s.asked.iter().chain(also).cloned().collect(), s.ctx) };
+    let mut offered = skills::offered(youzi, env, &asked, ctx);
     offered.retain(|sk| skill_scenes(sk.key).contains(&scene));
     // a 子对话: the skills of the groups it ticked (查知识库 always)
-    offered.retain(|sk| sk.key == skills::KB || s.has(skill_group(sk.key)));
+    offered.retain(|sk| sk.key == skills::KB || s.has(skill_group(sk.key)) || also.iter().any(|a| a == sk.key));
     // 「Seeker 资料」: not when both Seeker and Rater are hidden; the 题库 SKILLs not when Rater is
     offered.retain(|sk| sk.key != skills::SEEKER || [data::SEEKER, data::RATER].iter().any(|m| !access.hidden.iter().any(|h| h == m)));
     offered.retain(|sk| qbank::category(sk.tool).is_none() || !access.hidden.iter().any(|h| h == data::RATER));
@@ -549,10 +559,15 @@ fn chosen(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, s: 
 /// The tools and their parts of the system message for one reply; None = nothing to offer (every module hidden…).
 /// The writing part needs pomelo.db: `with_writing` adds it (the two databases' locks are never held together).
 pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, s: &Situation) -> Option<Plan> {
-    let skills_now = chosen(youzi, env, access, scene, s);
+    let used = mine_in_use(youzi, scene, s);
+    let ticked: Vec<&str> = used.iter().flat_map(|m| m.tools.iter().map(String::as_str)).collect();
+    // a built-in skill's tool (the engine's too) comes with its skill
+    let also: Vec<String> = SPECS.iter().filter(|sp| ticked.contains(&sp.name)).filter_map(|sp| sp.skill).chain(ticked.iter().filter(|n| enginekit::is_tool(n)).map(|n| enginekit::skill_of(n))).map(String::from).collect();
+    let skills_now = chosen(youzi, env, access, scene, s, &also);
     let any = !access.offered().is_empty() || [Template::List, Template::Progress].iter().any(|t| !access.made_offered(*t).is_empty());
-    let o = Offering { access, situation: s, skills: &skills_now, any };
-    let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.scenes.contains(&scene) && s.allows(sp)).filter_map(|sp| (sp.define)(&o)).collect();
+    let o = Offering { access, situation: s, skills: &skills_now, mine: &used, any };
+    // a skill of mine brings the tools it ticked (as far as the scene has them; a 子对话 needn't tick their groups)
+    let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.scenes.contains(&scene) && (s.allows(sp) || ticked.contains(&sp.name))).filter_map(|sp| (sp.define)(&o)).collect();
     // the installed engine's tools that go with these skills (this is where a reply reads its list)
     let keys: Vec<&str> = skills_now.iter().map(|sk| sk.key).collect();
     tools.extend(enginekit::definitions(&keys));
@@ -578,10 +593,19 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     }
     let asked: &[String] = if scene == Scene::Janitor { &[] } else { &s.asked };
     let forced: Vec<String> = skills_now.iter().filter(|sk| asked.iter().any(|a| a == sk.key)).map(|sk| sk.tool.to_string()).collect();
-    let skilled = skills::instructions(&skills_now, asked);
+    let skilled = [skills::instructions_in(youzi, &skills_now, asked), mine::instructions(&used, asked)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
     let verify = scene != Scene::Janitor && skills::verifies(&skills_now);
     let reads_files = skills_now.iter().any(|sk| sk.key == skills::FILES);
     Some(Plan { tools, writing: String::new(), skilled, verify, forced, reads_files, own: scene == Scene::Janitor || !s.has(Group::Data) })
+}
+
+/// My skills in a reply: conversations (asked for or automatic) and 定时任务 (automatic only).
+pub fn mine_in_use(youzi: &Connection, scene: Scene, s: &Situation) -> Vec<mine::Mine> {
+    match scene {
+        Scene::Chat => mine::in_use(youzi, &s.asked, false),
+        Scene::Scheduled => mine::in_use(youzi, &[], true),
+        _ => vec![],
+    }
 }
 
 /// The 底线 of the 自己做 tools and of asking for what is missing (a conversation).
@@ -698,7 +722,8 @@ pub fn handbook(cat: &enginekit::Catalog) -> Vec<Listed> {
     let access = data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![janitor::MODULE.into()], made };
     let situation = Situation { tables: true, memo_groups: Some(super::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() };
     let all: Vec<&'static Skill> = skills::SKILLS.iter().collect();
-    let o = Offering { access: &access, situation: &situation, skills: &all, any: true };
+    let one = [mine::Mine { id: 0, name: String::new(), description: String::new(), body: String::new(), skill: String::new(), tools: vec![], enabled: true, auto: true }];
+    let o = Offering { access: &access, situation: &situation, skills: &all, mine: &one, any: true };
     let mut out: Vec<Listed> = SPECS.iter().filter_map(|s| (s.define)(&o).map(|def| listed(s.name, s.label, s.group, s.effect, s.cost, s.gate, s.scenes, s.skill, s.fields, &def))).collect();
     for (_, spec) in &cat.tools {
         let skill = enginekit::skill_of(&spec.name);

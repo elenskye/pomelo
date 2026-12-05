@@ -24,7 +24,7 @@ const ROUTES = ['/', '/todo', '/books', '/films', '/games', '/drawing', '/packin
 // (else a bare /finance shows the module's last page, an open panel stays over the next button, the mock keeps the last one's import)
 const EXTRA = [
   // 柚子手册's chapters (the default one is the route itself)
-  ...['技能', '提示词', '人格', '记忆本', '子对话模板', '提示词模板', '子代理', '看全文', '预设', '本机服务', '隐私', '数据'].map((ch) => ['/youzi/handbook', ch, async (p) => p.getByRole('navigation', { name: '章' }).getByRole('button', { name: ch, exact: true }).click({ timeout: 2000 })]),
+  ...['技能', '提示词', '人格', '记忆本', '子对话模板', '提示词模板', '子代理', '看全文', '预设', '每处的预设', '本机服务', '隐私', '数据'].map((ch) => ['/youzi/handbook', ch, async (p) => p.getByRole('navigation', { name: '章' }).getByRole('button', { name: ch, exact: true }).click({ timeout: 2000 })]),
   ['/youzi/handbook', 'new profile', async (p) => { await p.getByRole('navigation', { name: '章' }).getByRole('button', { name: '预设', exact: true }).click({ timeout: 2000 }); await p.getByRole('button', { name: '新增预设' }).click({ timeout: 2000 }); }],
   ['/youzi/handbook', 'new model', async (p) => { await p.keyboard.press('Escape'); await p.waitForTimeout(300); await p.getByRole('navigation', { name: '章' }).getByRole('button', { name: '预设', exact: true }).click({ timeout: 2000 }); await p.getByRole('button', { name: '新增模型' }).click({ timeout: 2000 }); }],
   ['/youzi/chat', 'delegation', async (p) => { await p.getByPlaceholder('跟柚子说…').fill('委派：把「早上好」翻成日文，看看磁盘空间', { timeout: 2000 }); await p.keyboard.press('Enter'); await p.waitForTimeout(8000); await p.getByRole('button', { name: '展开' }).last().click({ timeout: 2000 }); }],

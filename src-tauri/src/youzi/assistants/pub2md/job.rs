@@ -413,7 +413,8 @@ async fn steps(app: &AppHandle, report: &Report, folder: &Path, job: &mut Job, s
     }
     let blocks = Arc::new(blocks);
     let (wl, sl) = (worker.level.clone(), sup.level.clone());
-    let models = Models { worker, sup, wl, sl, parallel: settings.parallel as usize, backup };
+    let parts = p.with_db(|c| Ok(prompts::Parts::read(c))).unwrap_or_default();
+    let models = Models { worker, sup, wl, sl, parallel: settings.parallel as usize, backup, parts };
     // the term list starts now, beside the cut and 整理
     let mut set = JoinSet::new();
     if needs_terms(job) && job.terms.is_none() {
@@ -893,7 +894,7 @@ pub async fn plan(report: &Report, folder: &Path, job: &mut Job, blocks: &[Block
             report.step("Supervisor 审定切块…");
             job.supervisor_requests += 1;
             report.counts(job);
-            let asked = ask_sup(m, level, prompts::plan_system(budget.target, budget.max), prompts::plan_message(&job.name, job.pages, &outline, full), vec![], 1500 + 150 * draft.len() as i64).await;
+            let asked = ask_sup(m, level, prompts::plan_system(&m.parts.plan, budget.target, budget.max), prompts::plan_message(&job.name, job.pages, &outline, full), vec![], 1500 + 150 * draft.len() as i64).await;
             if let Ok((_, _, true)) = asked {
                 job.supervisor_requests += 1;
                 event(job, by_backup("审定切块", m));
@@ -945,6 +946,8 @@ pub struct Models {
     pub parallel: usize,
     /// For a request a content check turned down (a cloud model; None: 不用, or it can't be reached).
     pub backup: Option<Route>,
+    /// What the two models are told: the parts in use (mine or the built-in ones), read when the job starts.
+    pub parts: prompts::Parts,
 }
 
 impl Models {
@@ -1094,7 +1097,7 @@ fn terms_task(job: &Job, text: &str, m: &Models, lookup: Lookup) -> impl std::fu
     let (from, to) = job.lang.says();
     let room = (m.sup.window / 2 - 6000).max(2000);
     let (body, cut) = fit(text, room);
-    let system = prompts::terms_system(from, to, &wishes(job), lookup != Lookup::Off);
+    let system = prompts::terms_system(&m.parts.terms, from, to, &wishes(job), lookup != Lookup::Off);
     let user = prompts::terms_message(&job.name, &body, cut);
     let m = m.clone();
     async move {
@@ -1317,7 +1320,7 @@ enum Decision {
 async fn ask_fix(ctx: &Ctx, k: usize, n: usize, part: Part, cuts: Option<&[usize]>, source: &str, output: &str, said: &str, images: Vec<Image>, notes: &mut Vec<String>) -> Decision {
     let m = &ctx.models;
     ctx.count(true);
-    let asked = ask_sup(m, &m.sl, prompts::fix_system(cuts.is_none(), ctx.md), prompts::fix_message(k, n, part, cuts, source, output, said), images, 1200).await;
+    let asked = ask_sup(m, &m.sl, prompts::fix_system(&m.parts.fix, cuts.is_none(), ctx.md), prompts::fix_message(k, n, part, cuts, source, output, said), images, 1200).await;
     if let Ok((_, _, true)) = asked {
         ctx.count(true);
         notes.push(by_backup("排查", m));
@@ -1389,7 +1392,7 @@ async fn clean_one(ctx: Arc<Ctx>, c: Chunk, k: usize, n: usize, before: String, 
         let strong = Level::word("high");
         let (route, level) = if let Some(b) = backup { (b, &m.wl) } else if o.by_supervisor { (&m.sup, &m.sl) } else if think { (&m.worker, &strong) } else { (&m.worker, &m.wl) };
         let images = page_images(&ctx, route, chunk::image_pages(&blocks, &c));
-        let system = prompts::worker_system(ctx.md, ctx.english, c.part, !images.is_empty());
+        let system = prompts::worker_system(&ctx.models.parts.worker, ctx.md, ctx.english, c.part, !images.is_empty());
         let user = prompts::worker_message(&WorkerAsk { note: &c.note, hint: hint.as_deref(), part: c.part, pages, k, n, before: &before, source: &marked });
         let max = reply_room(route, context::estimate(&marked) * 2 + 1024, level) + if roomier { 16_384 } else { 0 };
         o.requests += 1;
@@ -1514,9 +1517,9 @@ async fn translate_one(ctx: Arc<Ctx>, c: Chunk, k: usize, n: usize, source: Stri
                 if let Some(h) = &hint {
                     user = format!("【Supervisor 的提示】上一次没通过检查。{h}\n\n{user}");
                 }
-                (prompts::script_system(ctx.lang.script() == Some(true), &ctx.wishes), user)
+                (prompts::script_system(&ctx.models.parts.script, ctx.lang.script() == Some(true), &ctx.wishes), user)
             }
-            None => (prompts::translate_system(from, to, ctx.md, &ctx.wishes, title_only), prompts::translate_message(&TranslateAsk { note: &c.note, hint: hint.as_deref(), part: c.part, k, n, terms: &terms, before: &before, source: &source })),
+            None => (prompts::translate_system(&ctx.models.parts.translate, from, to, ctx.md, &ctx.wishes, title_only), prompts::translate_message(&TranslateAsk { note: &c.note, hint: hint.as_deref(), part: c.part, k, n, terms: &terms, before: &before, source: &source })),
         };
         let max = reply_room(route, context::estimate(&source) * 3 + 1024, level) + if roomier { 16_384 } else { 0 };
         o.requests += 1;
@@ -1612,7 +1615,7 @@ async fn review_one(ctx: Arc<Ctx>, c: Chunk, stage: Stage, source: String, outpu
     let images = if translating { vec![] } else { page_images(&ctx, &m.sup, pages) };
     o.requests += 1;
     ctx.count(true);
-    let asked = ask_sup(m, &m.sl, prompts::review_system(translating, ctx.md), prompts::review_message(&source, &output), images, context::estimate(&output) / 2 + 2000).await;
+    let asked = ask_sup(m, &m.sl, prompts::review_system(&m.parts.review, translating, ctx.md), prompts::review_message(&source, &output), images, context::estimate(&output) / 2 + 2000).await;
     if let Ok((_, _, true)) = asked {
         o.requests += 1;
         ctx.count(true);
@@ -1716,7 +1719,7 @@ async fn read_through(report: &Report, folder: &Path, job: &mut Job, m: &Models)
         read_n += 1;
         job.supervisor_requests += 1;
         report.counts(job);
-        let asked = ask_sup(m, &m.sl, prompts::read_system(), prompts::read_message(&terms, &text, &left, &kept), vec![], 4000).await;
+        let asked = ask_sup(m, &m.sl, prompts::read_system(&m.parts.read), prompts::read_message(&terms, &text, &left, &kept), vec![], 4000).await;
         if let Ok((_, _, true)) = asked {
             job.supervisor_requests += 1;
             job.read_notes.push(by_backup("通读", m));
@@ -1994,8 +1997,8 @@ pub fn inline_images(text: &str, folder: &Path) -> String {
 }
 
 /// What the two models are told with these settings (the page's 提示词): (who · what, the rules), marks
-/// left off. `web`: 联网查术语 as it would be.
-pub fn prompts_shown(s: &Settings, web: bool) -> Vec<(String, String)> {
+/// left off. `web`: 联网查术语 as it would be; `p`: the parts in use.
+pub fn prompts_shown(s: &Settings, web: bool, p: &prompts::Parts) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = vec![];
     if s.steps == Steps::Extract {
         return out;
@@ -2004,21 +2007,21 @@ pub fn prompts_shown(s: &Settings, web: bool) -> Vec<(String, String)> {
     let w = prompts::wishes(&s.style, &s.domains, &s.prompt);
     let (from, to) = s.lang.says();
     let mut add = |who: &str, text: String| out.push((who.to_string(), prompts::unmarked(&text).to_string()));
-    add("Worker · 整理", prompts::worker_system(s.md, s.english_only, Part::Body, true));
+    add("Worker · 整理", prompts::worker_system(&p.worker, s.md, s.english_only, Part::Body, true));
     if translate {
-        add("Worker · 翻译", if s.lang.script().is_some() { prompts::script_system(s.lang.script() == Some(true), &w) } else { prompts::translate_system(from, to, s.md, &w, false) });
+        add("Worker · 翻译", if s.lang.script().is_some() { prompts::script_system(&p.script, s.lang.script() == Some(true), &w) } else { prompts::translate_system(&p.translate, from, to, s.md, &w, false) });
     }
     let b = Budget::for_window(131_072, TARGET);
-    add("Supervisor · 审定切块", prompts::plan_system(b.target, b.max));
+    add("Supervisor · 审定切块", prompts::plan_system(&p.plan, b.target, b.max));
     if translate && s.lang == Lang::EnZh {
-        add("Supervisor · 术语表", prompts::terms_system(from, to, &w, web));
+        add("Supervisor · 术语表", prompts::terms_system(&p.terms, from, to, &w, web));
     }
-    add("Supervisor · 出错排查", prompts::fix_system(false, s.md));
+    add("Supervisor · 出错排查", prompts::fix_system(&p.fix, false, s.md));
     if s.refine {
-        add("Supervisor · 精修", prompts::review_system(translate, s.md));
+        add("Supervisor · 精修", prompts::review_system(&p.review, translate, s.md));
     }
     if translate {
-        add("Supervisor · 通读", prompts::read_system());
+        add("Supervisor · 通读", prompts::read_system(&p.read));
     }
     out
 }
@@ -2133,7 +2136,7 @@ pub(crate) mod tests {
     }
 
     fn models(parallel: usize) -> Models {
-        Models { worker: mock(32_768), sup: mock(32_768), wl: Level::off(), sl: Level::word("high"), parallel, backup: None }
+        Models { worker: mock(32_768), sup: mock(32_768), wl: Level::off(), sl: Level::word("high"), parallel, backup: None, parts: Default::default() }
     }
 
     fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -2170,7 +2173,7 @@ pub(crate) mod tests {
         let dir = crate::db::tests::temp_dir("pub2md-inspected");
         let text = PAPER.replacen("Attention Is All You Need", "Attention Is All You Need 审核测试", 1);
         let (mut job, blocks) = job_for(&dir, &text, Steps::Translate);
-        let mut m = Models { worker: mock(32_768), sup: thinker("cloud:qwen"), wl: Level::off(), sl: Level::word("high"), parallel: 4, backup: Some(backup.clone()) };
+        let mut m = Models { worker: mock(32_768), sup: thinker("cloud:qwen"), wl: Level::off(), sl: Level::word("high"), parallel: 4, backup: Some(backup.clone()), parts: Default::default() };
         tauri::async_runtime::block_on(plan(&Report::none(), &dir, &mut job, &blocks, &m)).unwrap();
         assert!(job.planned && job.events.iter().any(|e| e.ends_with("审定切块被阿里云的内容审核拦下，改用备用模型 DeepSeek Flash")) && (job.worker_requests, job.supervisor_requests) == (0, 2), "{:?}", job.events);
         assert!(matches!(tauri::async_runtime::block_on(terms_task(&job, &text, &m, Lookup::Off)), Finished::Terms(Ok((t, how)), true) if !t.is_empty() && how.starts_with("定术语表被阿里云")));
@@ -2182,7 +2185,7 @@ pub(crate) mod tests {
         // the Worker turned down: the backup does the chunk
         let dir = crate::db::tests::temp_dir("pub2md-inspected-worker");
         let (mut job, blocks) = job_for(&dir, &text, Steps::Clean);
-        let m = Models { worker: thinker("cloud:qwen-flash"), sup: mock(32_768), wl: Level::word("high"), sl: Level::off(), parallel: 4, backup: Some(backup) };
+        let m = Models { worker: thinker("cloud:qwen-flash"), sup: mock(32_768), wl: Level::word("high"), sl: Level::off(), parallel: 4, backup: Some(backup), parts: Default::default() };
         run_mock(&dir, &mut job, &blocks, m).unwrap();
         let first = &job.chunks[0];
         assert!(job.chunks.iter().all(|c| c.state == State::Done) && !first.by_supervisor && first.notes == ["整理被阿里云的内容审核拦下，这一块改用备用模型 DeepSeek Flash"], "{:?}", first.notes);
@@ -2343,7 +2346,7 @@ pub(crate) mod tests {
     fn clean_with_the_mock_models() {
         let dir = crate::db::tests::temp_dir("pub2md-flow");
         let (mut job, blocks) = job_for(&dir, PAPER, Steps::Clean);
-        tauri::async_runtime::block_on(plan(&Report::none(), &dir, &mut job, &blocks, &Models { worker: mock(4_000), sup: mock(32_768), wl: Level::off(), sl: Level::word("high"), parallel: 4, backup: None })).unwrap();
+        tauri::async_runtime::block_on(plan(&Report::none(), &dir, &mut job, &blocks, &Models { worker: mock(4_000), sup: mock(32_768), wl: Level::off(), sl: Level::word("high"), parallel: 4, backup: None, parts: Default::default() })).unwrap();
         assert!(job.planned && job.chunks.len() >= 2 && job.supervisor_requests == 1, "{:?}", job.chunks.len());
         assert!(job.chunks.iter().all(|c| c.chunk.note.starts_with("模拟交代")));
         let names = run_mock(&dir, &mut job, &blocks, models(4)).unwrap();
@@ -2607,12 +2610,12 @@ pub(crate) mod tests {
 
     #[test]
     fn prompts_shown_follow_the_settings() {
-        let who = |s: &Settings| prompts_shown(s, true).into_iter().map(|(w, _)| w).collect::<Vec<_>>();
+        let who = |s: &Settings| prompts_shown(s, true, &prompts::Parts::default()).into_iter().map(|(w, _)| w).collect::<Vec<_>>();
         let s = Settings::default();
         assert_eq!(who(&s), ["Worker · 整理", "Worker · 翻译", "Supervisor · 审定切块", "Supervisor · 术语表", "Supervisor · 出错排查", "Supervisor · 通读"]);
         assert_eq!(who(&Settings { steps: Steps::Clean, refine: true, ..s.clone() }), ["Worker · 整理", "Supervisor · 审定切块", "Supervisor · 出错排查", "Supervisor · 精修"]);
         assert!(who(&Settings { steps: Steps::Extract, ..s.clone() }).is_empty());
-        let shown = prompts_shown(&Settings { prompt: "人名保留英文".into(), ..s }, false);
+        let shown = prompts_shown(&Settings { prompt: "人名保留英文".into(), ..s }, false, &prompts::Parts::default());
         assert!(shown.iter().all(|(_, t)| !t.starts_with("【")) && shown[1].1.contains("人名保留英文") && shown[3].1.contains("这次不联网"));
     }
 
@@ -2719,7 +2722,7 @@ pub(crate) mod tests {
             }
         }));
         let started = Instant::now();
-        let m = Models { worker, sup, wl, sl, parallel, backup };
+        let m = Models { worker, sup, wl, sl, parallel, backup, parts: Default::default() };
         let result: Result<Vec<String>, String> = tauri::async_runtime::block_on(async {
             if kind == Kind::Text && !job.extracted {
                 take_text(&folder, &mut job)?;
@@ -2828,7 +2831,7 @@ pub(crate) mod tests {
         if probe == "search" {
             // the term list as the job asks it, looking up with the Supervisor's own search
             let level = terms_level(&level);
-            let system = prompts::terms_system(from, to, &wishes(&job), true);
+            let system = prompts::terms_system(prompts::TERMS_PART, from, to, &wishes(&job), true);
             let user = prompts::terms_message(&job.name, &fit(&text, 20_000).0, false);
             let started = Instant::now();
             let r = tauri::async_runtime::block_on(search::ask(&sup, &level, &system, &user, reply_room(&sup, 8000, &level), &Lookup::Native));
@@ -2843,14 +2846,14 @@ pub(crate) mod tests {
             let budget = Budget::for_window(window, TARGET);
             let draft = chunk::draft(&blocks, &parts, budget);
             let outline = chunk::outline(&blocks, &parts, &draft, true);
-            asks.push(("审定切块", prompts::plan_system(budget.target, budget.max), prompts::plan_message("probe", mmd::blocks(&text).1, &outline, true), reply_room(&sup, 1500 + 150 * draft.len() as i64, &level), vec![], level.clone()));
+            asks.push(("审定切块", prompts::plan_system(prompts::PLAN_PART, budget.target, budget.max), prompts::plan_message("probe", mmd::blocks(&text).1, &outline, true), reply_room(&sup, 1500 + 150 * draft.len() as i64, &level), vec![], level.clone()));
         }
         if probe == "read" {
             // POMELO_PUB2MD_MMD is the translation here, its chunks marked ⟦第 k 块⟧
-            asks.push(("通读", prompts::read_system(), prompts::read_message("", &text, &check::leftovers(&text), &[]), reply_room(&sup, 4000, &level), vec![], level.clone()));
+            asks.push(("通读", prompts::read_system(prompts::READ_PART), prompts::read_message("", &text, &check::leftovers(&text), &[]), reply_room(&sup, 4000, &level), vec![], level.clone()));
         }
         if probe.is_empty() || probe == "terms" {
-            asks.push(("术语表", prompts::terms_system(from, to, &wishes(&job), false), prompts::terms_message(&job.name, &fit(&text, 20_000).0, false), reply_room(&sup, 8000, &terms_level(&level)), vec![], terms_level(&level)));
+            asks.push(("术语表", prompts::terms_system(prompts::TERMS_PART, from, to, &wishes(&job), false), prompts::terms_message(&job.name, &fit(&text, 20_000).0, false), reply_room(&sup, 8000, &terms_level(&level)), vec![], terms_level(&level)));
         }
         if probe.is_empty() || probe == "fix" {
             let c = Chunk { start: 0, end: blocks.len(), ..Default::default() };
@@ -2858,7 +2861,7 @@ pub(crate) mod tests {
             let output: String = blocks.iter().filter(|b| !b.text.contains("\\begin{tabular}")).map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n\n");
             let issues = check::said(&check::check(&plain, &output, false));
             let images: Vec<Image> = std::env::var("POMELO_PROBE_PAGES").map(|d| (1..=IMAGES_A_CHUNK).filter_map(|n| std::fs::read(PathBuf::from(&d).join(pdf::page_name(n))).ok()).map(|d| Image { media_type: "image/jpeg".into(), data: office::base64(&d) }).collect()).unwrap_or_default();
-            asks.push(("排查", prompts::fix_system(false, false), prompts::fix_message(1, 1, Part::Body, Some(&[]), &plain, &output, &issues), reply_room(&sup, 1200, &level), images, level.clone()));
+            asks.push(("排查", prompts::fix_system(prompts::FIX_PART, false, false), prompts::fix_message(1, 1, Part::Body, Some(&[]), &plain, &output, &issues), reply_room(&sup, 1200, &level), images, level.clone()));
         }
         tauri::async_runtime::block_on(async {
             for (what, system, user, max, images, level) in asks {

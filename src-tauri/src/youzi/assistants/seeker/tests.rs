@@ -859,7 +859,7 @@ fn real_seeker() {
         }
         // 润色要点: every point of the draft
         let points: Vec<String> = if kind == "polish" { view.draft(lang).unwrap().sections.iter().flat_map(|s| &s.entries).flat_map(|e| &e.points).map(|p| p.id.clone()).collect() } else { vec![] };
-        let (system, user, result) = model::prompt(&view, kind, record, &points, "", lang, "").unwrap();
+        let (system, user, result) = model::prompt(&view, kind, record, &points, "", lang, "", &|_| model::principles_part()).unwrap();
         let room = match &target {
             Target::Cloud { model, .. } if model.thinking.thinks(think) => crate::youzi::context::think_room(model.context_window),
             _ if think => crate::youzi::context::think_room(16384),
@@ -1168,7 +1168,7 @@ fn each_function_shows_the_groups_it_reads_and_its_system_message() {
         catalog::put(&c, &catalog::Record { id: title.into(), kind: "rule".into(), category: category.into(), title: title.into(), text: text.into(), lang: "".into(), ..Default::default() }).unwrap();
     }
     let w = read(&c).unwrap();
-    let cn = model::previews(&w, "cn");
+    let cn = model::previews(&w, "cn", &|_| model::principles_part());
     assert_eq!(cn.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), ["select", "review", "polish", "material"]);
     let of = |k: &str| cn.iter().find(|p| p.key == k).unwrap();
     assert!(of("select").system.contains("REVIEW-ONLY") && !of("select").system.contains("POLISH-ONLY"), "{}", of("select").system);
@@ -1181,10 +1181,10 @@ fn each_function_shows_the_groups_it_reads_and_its_system_message() {
     assert!(system.contains("6. 你只给建议") && !system.contains("共用准则"), "{system}");
     // no draft yet: a fresh one with a placeholder JD; English has the Summary too
     assert!(cn.iter().all(|p| !p.system.starts_with("（现在看不了")), "{cn:?}");
-    assert_eq!(model::previews(&w, "en").len(), 5);
+    assert_eq!(model::previews(&w, "en", &|_| model::principles_part()).len(), 5);
     // Rater: every function, from the same builders as the calls
     let bank = crate::youzi::assistants::rater::read(&c).unwrap();
-    let rater = crate::youzi::assistants::rater::previews(&w, &bank);
+    let rater = crate::youzi::assistants::rater::previews(&w, &bank, &crate::youzi::assistants::rater::part);
     assert_eq!(rater.len(), 10);
     assert_eq!((rater.iter().find(|p| p.key == "record").unwrap().groups.clone(), rater.iter().find(|p| p.key == "summary").unwrap().groups.clone()), (vec!["复盘".to_string()], vec!["题库维护".to_string(), "复盘".to_string()]));
     // 润色答案 and 挑卡 need a question in the bank: they say so
@@ -1228,7 +1228,7 @@ fn prompts_of_a_copy() {
     let w = read(&c).unwrap();
     let bank = crate::youzi::assistants::rater::read(&c).unwrap();
     let mut out = vec![];
-    for (who, list) in [("Seeker · 中文", model::previews(&w, "cn")), ("Seeker · English", model::previews(&w, "en")), ("Rater", crate::youzi::assistants::rater::previews(&w, &bank))] {
+    for (who, list) in [("Seeker · 中文", model::previews(&w, "cn", &|_| model::principles_part())), ("Seeker · English", model::previews(&w, "en", &|_| model::principles_part())), ("Rater", crate::youzi::assistants::rater::previews(&w, &bank, &crate::youzi::assistants::rater::part))] {
         for p in list {
             out.push(format!("## {who} · {}\n\n读的规则：{}\n\n```\n{}\n```\n", p.label, p.groups.join("、"), p.system));
         }
@@ -1346,7 +1346,7 @@ fn review_notes_sit_on_their_blocks_and_go_when_taken_or_done() {
     let short = |id: &str| names.iter().find(|(_, real)| real == id).unwrap().0.clone();
     assert_eq!((short(&d.sections[1].id), short(&project.id)), ("S2".to_string(), "E3".to_string()));
     assert!(text.contains(&format!("## [S2] 项目经历\n### [E3] 柚子笔记 | 独立开发 | 2026.03 - 至今\n读书笔记整理工具\n- [{}] **数据整理**", short(&pa))));
-    let (system, user, _) = model::prompt(&read(&c).unwrap(), "polish", None, std::slice::from_ref(&pb), "", "cn", "").unwrap();
+    let (system, user, _) = model::prompt(&read(&c).unwrap(), "polish", None, std::slice::from_ref(&pb), "", "cn", "", &|_| model::principles_part()).unwrap();
     assert!(user.contains(&format!("待润色：{}", short(&pb))) && !user.contains(&pa) && system.contains("待润色"));
 
     // 审查: a note on the whole, one with an edit, an edit that changes nothing (kept as a note), one on an

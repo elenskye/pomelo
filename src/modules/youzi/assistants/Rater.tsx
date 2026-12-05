@@ -79,7 +79,7 @@ export function RaterPage() {
 type BankProps = { bank: RaterBank; seeker: SeekerWorkspace; materials: SeekerRecord[]; can: RaterCan; busy: boolean; write: (action: () => Promise<RaterBank>) => Promise<boolean>; toCards?: () => void };
 
 /** Rater's models and 思考 (not undone, like the other assistants' settings). */
-function useRaterOptions() {
+export function useRaterOptions() {
   const qc = useQueryClient();
   const toast = useToast();
   const options = useQuery({ queryKey: RATER_OPTIONS_KEY, queryFn: raterApi.options });

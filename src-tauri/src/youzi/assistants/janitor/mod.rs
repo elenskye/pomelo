@@ -799,13 +799,6 @@ pub async fn janitor_agent_prompt(state: State<'_, AppState>, janitor: State<'_,
     Ok(agent::prompt(&state, &janitor))
 }
 
-/// My SKILL for the Agent (None: back to the built-in one). A setting: not undone.
-#[tauri::command]
-pub async fn janitor_agent_skill(state: State<'_, AppState>, janitor: State<'_, Janitor>, skill: Option<String>) -> Result<agent::Prompt, String> {
-    state.youzi.with_db(|c| agent::set_skill(c, skill.as_deref()))?;
-    Ok(agent::prompt(&state, &janitor))
-}
-
 #[tauri::command]
 pub fn janitor_card(app: tauri::AppHandle, id: i64) -> Result<agent::Card, String> {
     agent::card_now(&app, id)

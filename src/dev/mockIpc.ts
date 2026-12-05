@@ -3888,7 +3888,7 @@ const P_SKILLS: PSkillDef[] = [
   { key: "qbank_job", name: "rater-qbank-job", tool: "pomelo_qbank_job", flow: [{"kind":"step","text":"柚子写出岗位、题目里的字或卡片编号"},{"kind":"check","ask":"改卡片里还没确认的题？","yes":"是","side":["Rater 的模型按你的话重写那道题的答案","换掉卡片里那一条"],"join":"你勾选、确认","no":"否"},{"kind":"check","ask":"说了题库里哪道题？","yes":"是","side":["按字找那道题（没找到或有几道 → 问你）","Rater 的模型重写它的答案"],"join":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）","no":"否"},{"kind":"check","ask":"投石问路里对不上一个岗位？","yes":"是","side":["没说、没找到或有几个 → 问你"],"join":"","no":"对上了"},{"kind":"step","text":"读 JD、knowledge/ 里这家公司的资料、已有的简历题和通用题"},{"kind":"step","text":"Rater 的模型照「突击题」工作流出题，也改写已有的题（记着改自哪道）"},{"kind":"step","text":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）"},{"kind":"check","ask":"回答用不了？","yes":"是","side":["告诉柚子没出成"],"join":"","no":"否"},{"kind":"step","text":"放进确认卡片"},{"kind":"step","text":"你勾选、确认"},{"kind":"step","text":"写进题库（一步撤销）"}], features: ["按投石问路里一个岗位出突击题","把已有的简历题、通用题按这家公司改写，记着改自哪道，原题不动","照 Rater 规则里「突击题」的工作流，一步撤销","用 Rater 选的模型写；云端模型要 Seeker 允许发给云端"], keys: [], auto: true },
 ];
 /** 柚子手册 (2.0 P1, Rust youzi/tools/ and prompts.rs): a sample of the lists, enough for every chapter. */
-const P_HB_GROUPS = ["查数据", "记和改", "搜索和回想", "联网", "文件和工具箱", "知识库", "定时任务", "打开页面", "问我", "各助手自己的"];
+const P_HB_GROUPS = ["查数据", "记和改", "搜索和回想", "联网", "文件和工具箱", "知识库", "定时任务", "打开页面", "问我", "我的技能", "各助手自己的"];
 const pHbField = (name: string, label: string, required: boolean, ask = "") => ({ name, label, required, ...(ask ? { ask } : {}) });
 const pHbParam = (name: string, type: string, required: boolean, description: string) => ({ name, type, required, description });
 const pHbTool = (name: string, label: string, group: string, effect: "read" | "own" | "propose", o: { cost?: string; gate?: string; who?: string[]; skill?: string; description?: string; params?: ReturnType<typeof pHbParam>[]; fields?: ReturnType<typeof pHbField>[] } = {}) => ({
@@ -3907,16 +3907,16 @@ const pHbTool = (name: string, label: string, group: string, effect: "read" | "o
 const P_HB_VIEW = pHbParam("view", "string", true, "查哪一种：agenda / goals / done …");
 // 柚子手册's 子代理 flows (handbook.rs `FLOWS`; `cargo test handbook_flows_json -- --ignored --nocapture`); Atlas's is pYearlyFlow
 const P_AGENT_FLOWS: Record<string, unknown[]> = {
-  "translate": [{"kind":"step","text":"原文（页面上写的，或柚子委派的）"},{"kind":"check","ask":"选的本地模型没在运行？","yes":"是","side":["先启动它"],"join":"定方向：中英互译时中文多 → 英语，其余 → 简体中文","no":"否"},{"kind":"step","text":"定方向：中英互译时中文多 → 英语，其余 → 简体中文"},{"kind":"step","text":"按换行（再按句末）切成放得下的几段"},{"kind":"step","text":"下一段交给模型（第二段起带上一段译文的结尾）"},{"kind":"check","ask":"译文被截断？","yes":"是","side":["停下：已经写的留着"],"join":"","no":"否"},{"kind":"again","text":"还有没翻的段","back":"下一段交给模型（第二段起带上一段译文的结尾）"},{"kind":"step","text":"译文（边写边存，停止时写好的留着）"}],
-  "pub2md": [{"kind":"step","text":"一份文档：PDF、Word、图片（MD、TXT 直接当原文）"},{"kind":"check","ask":"同样的文件提取过？","yes":"是","side":["用上次 Mathpix 的结果"],"join":"原文.mmd 和图片","no":"否"},{"kind":"check","ask":"超过花钱规则（一份 $0.5，24 小时 $5）？","yes":"是","side":["停下，等你点「上传」"],"join":"交给 Mathpix 提取","no":"否"},{"kind":"step","text":"交给 Mathpix 提取"},{"kind":"step","text":"原文.mmd 和图片"},{"kind":"check","ask":"只提取？","yes":"是","side":["另存为选的格式"],"join":"","no":"否"},{"kind":"step","text":"画原页图（PDF、图片）"},{"kind":"check","ask":"英译中？","yes":"是","side":["同时：把关模型上网查术语，定术语表"],"join":"切成段：工作模型起草，把关模型审","no":"否"},{"kind":"step","text":"切成段：工作模型起草，把关模型审"},{"kind":"step","text":"下一段的下一步：整理 → 翻译（几段同时做，前面的先）"},{"kind":"step","text":"工作模型做（整理时云端模型看原页图；简繁先 OpenCC 转）"},{"kind":"check","ask":"请求失败？","yes":"是","side":["再问一次，再不行换备用模型"],"join":"程序检查这一步","no":"否"},{"kind":"step","text":"程序检查这一步"},{"kind":"check","ask":"没过？","yes":"是","side":["把关模型排错：带提示重试、拆开、多想、自己做、接受或停下","每段每步最多 2 次、整份最多 6 次，超了就停（做完的留着）"],"join":"存下进度（停了能「继续」）","no":"过了"},{"kind":"check","ask":"精修开着？","yes":"是","side":["把关模型挑出要改的，原话只出现一次才改"],"join":"存下进度（停了能「继续」）","no":"否"},{"kind":"step","text":"存下进度（停了能「继续」）"},{"kind":"again","text":"还有没做完的段","back":"下一段的下一步：整理 → 翻译（几段同时做，前面的先）"},{"kind":"check","ask":"要翻译？","yes":"是","side":["把关模型通读全文，改跨段的问题"],"join":"写出译文、整理稿、术语表、工作日志","no":"否"},{"kind":"step","text":"写出译文、整理稿、术语表、工作日志"},{"kind":"check","ask":"选了另存为？","yes":"是","side":["Mathpix 转成 Word、PDF、LaTeX、HTML（不收费）"],"join":"结果在输出文件夹","no":"否"},{"kind":"step","text":"结果在输出文件夹"}],
-  "seeker": [{"kind":"step","text":"你点一个功能：选材、审查、润色要点、改写 Summary、润色一条素材"},{"kind":"check","ask":"云端模型，Seeker 没允许发云端？","yes":"是","side":["不发：请你打开，或换本地模型"],"join":"","no":"否"},{"kind":"check","ask":"选材、审查、改写 Summary，简历是为某个岗位做的？","yes":"是","side":["用 JD 找这家公司资料里最像的段落"],"join":"读这项功能的规则、豁免、已确认事实、相关经历档案（同一种语言）","no":"否"},{"kind":"step","text":"读这项功能的规则、豁免、已确认事实、相关经历档案（同一种语言）"},{"kind":"step","text":"简历写成带短名的 Markdown（S1 章节、E1 经历、P1 要点）"},{"kind":"check","ask":"超出模型的上下文？","yes":"是","side":["停下：请你少用些规则、素材，或换模型"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次（不用工具，最多等 5 分钟）"},{"kind":"step","text":"按它能改的短名核对，认不出的那条丢掉"},{"kind":"check","ask":"选材、润色一条素材？","yes":"是","side":["建议回到页面，什么都不存","你看了再采用"],"join":"","no":"否"},{"kind":"step","text":"批注留在草稿上（一步撤销）"},{"kind":"step","text":"你在草稿上采用或不要"}],
-  "rater": [{"kind":"step","text":"你点一个功能：补题、润色答案、挑卡、追问、点评、准备面试、复盘"},{"kind":"check","ask":"云端模型，Seeker 没允许发云端？","yes":"是","side":["不发（Rater 照 Seeker 的设置）"],"join":"","no":"否"},{"kind":"check","ask":"复盘 · 记录？","yes":"是","side":["开一个只给这次复盘的对话（不进对话列表）","模型边问边填复盘表","你确认：存成复盘、删掉对话（一步撤销）"],"join":"","no":"否"},{"kind":"step","text":"读这项功能的规则、答案骨架和要用的资料（素材、经历档案、JD、公司资料、题库）"},{"kind":"check","ask":"超出模型的上下文？","yes":"是","side":["停下：请你少选些，或换模型"],"join":"","no":"否"},{"kind":"step","text":"Rater 的模型回答一次，给 JSON（不用工具）"},{"kind":"step","text":"程序核对编号和条数"},{"kind":"check","ask":"补题、润色答案？","yes":"是","side":["列出来让你勾选，或给出改动让你采用"],"join":"要进题库或规则的，你点了才写（一步撤销）","no":"否"},{"kind":"step","text":"挑的卡、追问、点评、速查卡、总结放在页面上"},{"kind":"step","text":"要进题库或规则的，你点了才写（一步撤销）"}],
-  "importer": [{"kind":"step","text":"你选几份账单：Excel、PDF、截图"},{"kind":"check","ask":"不是云端模型，或钱来钱往不许发云端、隐藏着？","yes":"是","side":["用不了：换预设或改设置"],"join":"","no":"否"},{"kind":"step","text":"Excel 变成编号的文字行，PDF 和截图变成图片，分成几份"},{"kind":"step","text":"几份同时交给模型，读出每一笔（算作、分类、备注、疑点）"},{"kind":"check","ask":"回答太长被截断？","yes":"是","side":["这份拆成两半再读"],"join":"几份同时交给模型，读出每一笔（算作、分类、备注、疑点）","no":"否"},{"kind":"check","ask":"有 Excel 行漏了？","yes":"是","side":["再问一次，还漏就单列一行待核对"],"join":"逐个值检查，不对的留空、标疑点","no":"否"},{"kind":"step","text":"逐个值检查，不对的留空、标疑点"},{"kind":"step","text":"存成一批待核对的行（一步撤销）"},{"kind":"step","text":"查重：每一笔和日期前后的账对照，模型判断合并、新的或问你"},{"kind":"check","ask":"要合并，但金额、币种、时间、渠道对不上？","yes":"是","side":["不合并，改成问你"],"join":"你核对后入账（一步撤销）","no":"否"},{"kind":"step","text":"你核对后入账（一步撤销）"}],
-  "janitor": [{"kind":"step","text":"你在 Agent 页说一句（或柚子委派）"},{"kind":"step","text":"系统消息带上 SKILL 和这次扫描的情况"},{"kind":"step","text":"模型看概览、文件夹、按条件找、开发环境（只看名字和大小）"},{"kind":"check","ask":"要跑只读命令（du、ls、brew list……）？","yes":"是","side":["直接跑，输出交回模型（假 Mac 里不真跑）"],"join":"模型看概览、文件夹、按条件找、开发环境（只看名字和大小）","no":"否"},{"kind":"again","text":"不够就再看、再搜（一条回答最多 12 轮）","back":"模型看概览、文件夹、按条件找、开发环境（只看名字和大小）"},{"kind":"step","text":"提议卡片：移到废纸篓、跑命令、加进一键清理（备份另有几种）"},{"kind":"step","text":"Rust 先查：路径在不在、碰没碰受保护的地方"},{"kind":"check","ask":"命令含 sudo？","yes":"是","side":["只给命令，不出「执行」"],"join":"","no":"否"},{"kind":"check","ask":"碰到受保护的地方？","yes":"是","side":["标「受保护」，执行前再确认一次"],"join":"你点了才执行","no":"否"},{"kind":"step","text":"你点了才执行"},{"kind":"step","text":"废纸篓、命令不能撤销；规则一步撤销，再扫一遍"}],
-  "worker": [{"kind":"step","text":"柚子委派一件事（只带这件事和点名的材料）"},{"kind":"check","ask":"已经有 3 个在做？","yes":"是","side":["排队，前面的做完一个就开始"],"join":"开一个后台对话，用 Worker 的预设","no":"否"},{"kind":"step","text":"开一个后台对话，用 Worker 的预设"},{"kind":"step","text":"读交给它的文件、联网搜索、查柚儿园的数据（工具箱只列、只读）"},{"kind":"again","text":"不够就再查","back":"读交给它的文件、联网搜索、查柚儿园的数据（工具箱只列、只读）"},{"kind":"step","text":"写结论：先说结果，再写要点和出处（不记、不改、不提卡片，不问你）"},{"kind":"check","ask":"你按了停止？","yes":"是","side":["已经写的就是结论"],"join":"结论回到主对话，柚子说一句","no":"否"},{"kind":"step","text":"结论回到主对话，柚子说一句"}],
-  "tidy": [{"kind":"step","text":"每分钟一次：主对话和各个子对话（正在写的子对话跳过）"},{"kind":"step","text":"停了 30 分钟或一段太长，就分出一段"},{"kind":"step","text":"分好的段：整理的模型写话题（8 字内）和摘要（300 字内；3 次不成就不写）"},{"kind":"check","ask":"有段过了 7 天，或周过了 12 周？","yes":"是","side":["合成这一周的、这个月的摘要"],"join":"记忆本要整理（你叫了，或常驻太多）就整理","no":"否"},{"kind":"step","text":"记忆本要整理（你叫了，或常驻太多）就整理"},{"kind":"step","text":"分好的段切成小块存进向量，以后按意思找回"},{"kind":"step","text":"下次提问：最近的原文照发，更早的换成月、周、段的摘要"}],
-  "helper-write": [{"kind":"step","text":"你在面板上点润色、续写，或英文标题和摘要"},{"kind":"check","ask":"念念不忘的笔记，或文章加密了、在废纸篓里？","yes":"是","side":["不帮，直接说"],"join":"","no":"否"},{"kind":"check","ask":"云端模型，这个模块不许发云端？","yes":"是","side":["不发：请你换本地模型"],"join":"","no":"否"},{"kind":"check","ask":"选的本地模型没在运行？","yes":"是","side":["先启动它"],"join":"模型回答一次（只给这段文字和这次的要求）","no":"否"},{"kind":"step","text":"模型回答一次（只给这段文字和这次的要求）"},{"kind":"step","text":"去掉引号、代码框和「改好的：」这类开头"},{"kind":"step","text":"放在面板上，你决定用不用"}],
-  "helper-fill": [{"kind":"step","text":"你在面板上点补全、贴 JD、拆子任务、一句话填好或改好……"},{"kind":"check","ask":"云端模型，这个模块不许发云端？","yes":"是","side":["不发：请你换本地模型"],"join":"","no":"否"},{"kind":"check","ask":"选的本地模型没在运行？","yes":"是","side":["先启动它"],"join":"模型回答一次，给 JSON（带上这个模块的字段和类型）","no":"否"},{"kind":"step","text":"模型回答一次，给 JSON（带上这个模块的字段和类型）"},{"kind":"step","text":"Rust 逐个字段读，对不上的丢掉（日期再核一遍）"},{"kind":"check","ask":"一句话填好新书、新影视？","yes":"是","side":["书单 / 影单检索按名字查作者、国家、类型，查到就用它的"],"join":"填进面板或列出来让你挑，你保存才写","no":"否"},{"kind":"step","text":"填进面板或列出来让你挑，你保存才写"}],
+  "translate": [{"kind":"step","text":"原文：页面上写的，或柚子委派的"},{"kind":"step","text":"定方向（中英互译：中文多译英，否则译中）"},{"kind":"check","ask":"选的本地模型没在运行？","yes":"是","side":["有别的在运行就用它，没有就启动"],"join":"按换行、句末切成放得下的几段","no":"否"},{"kind":"step","text":"按换行、句末切成放得下的几段"},{"kind":"step","text":"下一段交给模型（带上一段的结尾）"},{"kind":"check","ask":"译文被截断？","yes":"是","side":["停下：写好的留着"],"join":"","no":"否"},{"kind":"again","text":"还有没翻的段","back":"下一段交给模型（带上一段的结尾）"},{"kind":"step","text":"译文边写边存，停止时写好的留着"}],
+  "pub2md": [{"kind":"step","text":"一份文档：PDF、Word、图片或文本"},{"kind":"check","ask":"文本，或同样的文件提取过？","yes":"是","side":["直接用，不上传"],"join":"原文.mmd 和图片","no":"否"},{"kind":"check","ask":"超过花钱规则？","yes":"是","side":["停下，等你点「上传」"],"join":"交给 Mathpix 提取","no":"否"},{"kind":"step","text":"交给 Mathpix 提取"},{"kind":"step","text":"原文.mmd 和图片"},{"kind":"check","ask":"只提取？","yes":"是","side":["另存为选的格式"],"join":"","no":"否"},{"kind":"step","text":"切成块（英译中时同时定术语表）"},{"kind":"step","text":"工作模型整理或翻译一块"},{"kind":"check","ask":"请求失败？","yes":"是","side":["过一会再问，再不行换备用模型"],"join":"工作模型整理或翻译一块","no":"否"},{"kind":"check","ask":"程序检查没过？","yes":"是","side":["把关模型选：重做、拆开、自己做、接受或停下"],"join":"工作模型整理或翻译一块","no":"过了"},{"kind":"check","ask":"精修开着？","yes":"是","side":["把关模型挑错改字"],"join":"存下进度（停了能「继续」）","no":"否"},{"kind":"step","text":"存下进度（停了能「继续」）"},{"kind":"again","text":"还有没做完的块（几块同时做）","back":"工作模型整理或翻译一块"},{"kind":"check","ask":"要翻译？","yes":"是","side":["把关模型通读全文，改跨块的问题"],"join":"写出译文、整理稿、术语表和日志","no":"否"},{"kind":"step","text":"写出译文、整理稿、术语表和日志"},{"kind":"check","ask":"选了另存为？","yes":"是","side":["Mathpix 转成 Word、PDF 等（不收费）"],"join":"结果在输出文件夹","no":"否"},{"kind":"step","text":"结果在输出文件夹"}],
+  "seeker": [{"kind":"step","text":"你点一个功能：选材、审查、润色……"},{"kind":"check","ask":"云端模型，Seeker 没允许发云端？","yes":"是","side":["不发：请你打开，或换本地模型"],"join":"","no":"否"},{"kind":"check","ask":"选材、审查、Summary，简历挂了岗位？","yes":"是","side":["按 JD 找这家公司资料里最像的段落"],"join":"读这项功能的规则、事实和经历档案","no":"否"},{"kind":"step","text":"读这项功能的规则、事实和经历档案"},{"kind":"check","ask":"超出模型的上下文？","yes":"是","side":["停下：请你少用些规则、素材，或换模型"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次（不用工具，最多等 5 分钟）"},{"kind":"check","ask":"回答被截断？","yes":"是","side":["停下：请你缩小范围再试"],"join":"","no":"否"},{"kind":"check","ask":"选材、润色一条素材？","yes":"是","side":["编号对不上就整个不用","建议回到页面，你看了再采用"],"join":"","no":"否"},{"kind":"step","text":"按短名写成批注，认不出的那条丢掉"},{"kind":"step","text":"批注留在草稿上（一步撤销），你采用或不要"}],
+  "rater": [{"kind":"step","text":"你点一个功能：补题、练习、面试、复盘……"},{"kind":"check","ask":"云端模型，Seeker 没允许发云端？","yes":"是","side":["不发（Rater 照 Seeker 的设置）"],"join":"","no":"否"},{"kind":"check","ask":"复盘 · 记录？","yes":"是","side":["开一个只给这次复盘的对话","模型边问边填复盘表","你确认：存成复盘、删掉对话"],"join":"","no":"否"},{"kind":"step","text":"读规则、答案骨架和要用的资料"},{"kind":"check","ask":"超出模型的上下文？","yes":"是","side":["停下：请你少选些，或换模型"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次，给 JSON（最多等 5 分钟）"},{"kind":"check","ask":"被截断，或编号、条数对不上？","yes":"是","side":["停下：请你重试或换模型"],"join":"","no":"否"},{"kind":"check","ask":"补题、润色答案、挑卡？","yes":"是","side":["列在页面上，你勾选、采用才写"],"join":"","no":"否"},{"kind":"step","text":"追问、点评、速查卡、总结直接存下（一步撤销）"},{"kind":"step","text":"要进题库或规则的，你点了才写"}],
+  "importer": [{"kind":"step","text":"你选几份账单：Excel、PDF、截图"},{"kind":"check","ask":"本地模型，或收支不发云端、隐藏着？","yes":"是","side":["用不了：换预设或改设置"],"join":"","no":"否"},{"kind":"step","text":"Excel 变成编号的行，PDF、截图变成图片"},{"kind":"step","text":"分几份同时让模型读出每一笔"},{"kind":"check","ask":"回答太长被截断？","yes":"是","side":["这份拆成两半再读"],"join":"分几份同时让模型读出每一笔","no":"否"},{"kind":"check","ask":"有 Excel 行漏了？","yes":"是","side":["再问一次，还漏就单列一行待核对"],"join":"逐个值检查，不对的留空、标疑点","no":"否"},{"kind":"step","text":"逐个值检查，不对的留空、标疑点"},{"kind":"step","text":"存成一批待核对的行（一步撤销）"},{"kind":"step","text":"模型查重：合并、算新的，或问你"},{"kind":"check","ask":"要合并，但金额、日期、渠道对不上？","yes":"是","side":["不合并，改成问你"],"join":"你核对后入账（一步撤销）","no":"否"},{"kind":"step","text":"你核对后入账（一步撤销）"}],
+  "janitor": [{"kind":"step","text":"你说一句、柚子委派，或插上硬盘自动看"},{"kind":"step","text":"带上 SKILL 和这次扫描、备份的情况"},{"kind":"step","text":"模型看名字和大小，跑只读命令"},{"kind":"again","text":"不够就再看、再搜（一条回答最多 12 轮）","back":"模型看名字和大小，跑只读命令"},{"kind":"step","text":"提议卡片：废纸篓、命令、一键清理、硬盘上改名"},{"kind":"check","ask":"路径不在，或碰到不能动的地方？","yes":"是","side":["不出卡片，告诉模型"],"join":"","no":"否"},{"kind":"check","ask":"命令含 sudo？","yes":"是","side":["只给命令，你去终端跑"],"join":"","no":"否"},{"kind":"check","ask":"碰到受保护的地方？","yes":"是","side":["标「受保护」，执行前再确认一次"],"join":"你点了才执行","no":"否"},{"kind":"step","text":"你点了才执行"},{"kind":"step","text":"规则能撤销并重扫；别的都不能撤销"}],
+  "worker": [{"kind":"step","text":"柚子委派一件事，只带它和点名的材料"},{"kind":"check","ask":"已经有 3 个在做？","yes":"是","side":["排队，空出一个就开始"],"join":"开一个后台对话，用 Worker 的预设","no":"否"},{"kind":"step","text":"开一个后台对话，用 Worker 的预设"},{"kind":"step","text":"读文件、联网搜索、查柚儿园的数据（只读）"},{"kind":"again","text":"不够就再查（一条回答最多 4 轮）","back":"读文件、联网搜索、查柚儿园的数据（只读）"},{"kind":"step","text":"写结论：先说结果，再写要点和出处"},{"kind":"check","ask":"你按了停止？","yes":"是","side":["已经写的就是结论"],"join":"等主对话空下来，接回结论，柚子说一句","no":"否"},{"kind":"step","text":"等主对话空下来，接回结论，柚子说一句"}],
+  "tidy": [{"kind":"step","text":"每分钟看一遍各个对话（在写的子对话跳过）"},{"kind":"step","text":"停了 30 分钟或一段太长，就分出一段"},{"kind":"step","text":"整理的模型给每段写话题和摘要（3 次不成就算了）"},{"kind":"check","ask":"段过了 7 天，或周过了 12 周？","yes":"是","side":["合成这一周、这个月的摘要"],"join":"记忆本要整理（你叫了或常驻太多）就整理","no":"否"},{"kind":"step","text":"记忆本要整理（你叫了或常驻太多）就整理"},{"kind":"step","text":"主对话的段存进向量，以后按意思找回"},{"kind":"step","text":"下次提问：最近的原文照发，更早的换成摘要"}],
+  "helper-write": [{"kind":"step","text":"你点润色、续写，或英文标题和摘要"},{"kind":"check","ask":"笔记，或加密、在废纸篓里的文章？","yes":"是","side":["不帮，直接说"],"join":"","no":"否"},{"kind":"check","ask":"本地还是云端？","yes":"本地","side":["有在运行的就用它，没有就启动"],"join":"模型回答一次（只给这段文字和要求）","no":"云端"},{"kind":"check","ask":"这个模块不许发云端？","yes":"是","side":["不发：请你换本地模型"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次（只给这段文字和要求）"},{"kind":"check","ask":"什么都没写出？","yes":"是","side":["说没写出，请你再试"],"join":"","no":"否"},{"kind":"step","text":"只留改好的文字，你决定用不用"}],
+  "helper-fill": [{"kind":"step","text":"你点补全、拆子任务、一句话填好……"},{"kind":"check","ask":"补全书、影视，检索全查到了？","yes":"是","side":["直接填，不叫模型"],"join":"","no":"否"},{"kind":"check","ask":"本地还是云端？","yes":"本地","side":["有在运行的就用它，没有就启动"],"join":"模型回答一次，给 JSON（带上字段和类型）","no":"云端"},{"kind":"check","ask":"这个模块不许发云端？","yes":"是","side":["不发：请你换本地模型"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次，给 JSON（带上字段和类型）"},{"kind":"step","text":"逐个字段核对，对不上的丢掉"},{"kind":"check","ask":"补全或一句话填好书、影视？","yes":"是","side":["检索查到的优先"],"join":"填进面板或列出来让你挑，你保存才写","no":"否"},{"kind":"step","text":"填进面板或列出来让你挑，你保存才写"}],
 };
 /** Worker's preset (delegate.rs `WORKER_PREF`; null = 柚子现在选的). */
 let pWorkerModel: string | null = null;
@@ -3951,59 +3951,93 @@ function pHandbook() {
     pHbTool("pomelo_schedule_edit", "改定时任务", "定时任务", "own", { who: ["对话"], fields: [pHbField("id", "哪个定时任务", true, "先用 pomelo_schedules 认编号"), pHbField("enabled", "开关", false)] }),
     pHbTool("pomelo_schedule_delete", "删定时任务", "定时任务", "own", { who: ["对话"], fields: [pHbField("id", "哪个定时任务", true, "先用 pomelo_schedules 认编号")] }),
     pHbTool("pomelo_open", "打开页面", "打开页面", "own", { who: ["对话"], gate: "隐藏的模块；芝麻开门不开", fields: [pHbField("page", "打开哪里", true), pHbField("find", "哪一条", false), pHbField("month", "哪个月", false)] }),
-    pHbTool("pomelo_ask", "问我", "问我", "read", { who: ["对话", "DevJanitor"] }),
-    pHbTool("pomelo_record", "填复盘表", "各助手自己的", "own", { who: ["复盘记录"] }),
+    pHbTool("pomelo_ask_user", "问我", "问我", "read", { who: ["对话", "DevJanitor"] }),
+    pHbTool("pomelo_skill", "读我的技能", "我的技能", "read", { who: ["对话", "定时任务"], description: "读我的技能的做法（SKILL.md 的正文）。要用某个我的技能、只看到它的说明时先读。", params: [pHbParam("name", "string", true, "技能名（/ 后面的部分）")] }),
+    pHbTool("pomelo_review_fill", "填复盘表", "各助手自己的", "own", { who: ["复盘记录"] }),
     pHbTool("pomelo_janitor_look", "看磁盘", "各助手自己的", "read", { who: ["DevJanitor"] }),
     pHbTool("pomelo_janitor_run", "跑只读命令", "各助手自己的", "read", { who: ["DevJanitor"] }),
     pHbTool("pomelo_janitor_trash", "移到废纸篓", "各助手自己的", "propose", { who: ["DevJanitor"] }),
     pHbTool("pomelo_janitor_command", "跑命令", "各助手自己的", "propose", { who: ["DevJanitor"] }),
     pHbTool("pomelo_janitor_rule", "加进一键清理", "各助手自己的", "propose", { who: ["DevJanitor"] }),
+    pHbTool("pomelo_janitor_backup", "看备份", "各助手自己的", "read", { who: ["DevJanitor"] }),
+    pHbTool("pomelo_janitor_backup_move", "硬盘上改名", "各助手自己的", "propose", { who: ["DevJanitor"] }),
+    pHbTool("search_terms", "查术语", "各助手自己的", "read", { who: ["Pub2MD"] }),
+    pHbTool("fetch_page", "读网页", "各助手自己的", "read", { who: ["Pub2MD"] }),
   ];
-  const owners = ["柚子", "定时任务", "面板帮手", "整理", "Translator", "Pub2MD", "Seeker", "Rater", "Importer", "DevJanitor", "Worker", "Atlas"];
-  const prompt = (key: string, name: string, owner: string, text: string, slots: string[] = []) => ({ key, name, owner, text, editable: false, slots });
+  const owners = ["对话", "技能", "整理", "定时任务", "今日简报", "面板帮手 · 写", "面板帮手 · 填", "Translator", "Pub2MD", "Seeker", "Rater", "Importer", "DevJanitor", "Worker", "Atlas"];
+  const prompt = (key: string, name: string, owner: string, text: string, slots: string[] = []) => ({ key, name, owner, text, editable: false, slots, part: null, default: null, changed: false, base: null });
+  /** prompts.rs `edit`: `part` is the built-in part, `fixed` what the program adds after it. */
+  const edit = (key: string, name: string, owner: string, part: string, fixed = "", slots: string[] = []) => {
+    const mine = pPromptMine.get(key);
+    const now = mine?.content ?? part;
+    return { key, name, owner, text: fixed ? `${now}\n\n${fixed}` : now, editable: true, slots, part: now, default: part, changed: !!mine, base: mine?.base != null && mine.base !== part ? mine.base : null };
+  };
   const prompts = [
-    prompt("chat.data", "查数据", "柚子", "【查数据】今天是 {今天}。用户问到自己的数据时，用下面的工具查……\n- 合计、平均由程序算，你只解释。", ["{今天}"]),
-    prompt("chat.write", "记数据", "柚子", "【记数据】要记、要改的只提议，用户确认后才写……"),
-    prompt("chat.skills", "技能", "柚子", "【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。"),
-    prompt("chat.summary", "总结较早的对话", "柚子", "把下面这段对话总结成……"),
-    prompt("chat.reading", "分段阅读", "柚子", "这是一份长文件的第 {第几段} 段……", ["{第几段}"]),
-    prompt("schedule.note", "定时任务的说明", "定时任务", "这是定时任务「{名称}」，{什么时候}运行……", ["{名称}", "{什么时候}"]),
-    prompt("brief", "今日简报", "定时任务", "给用户写一段今天的简报……"),
-    prompt("yearly", "年度总结", "定时任务", "读这一年每个月的记录，写一份年度总结……"),
-    ...["润色", "续写", "一句话填好", "一句话改好", "贴 JD", "拆子任务", "补全书影", "打包清单", "英文标题和摘要"].map((n, i) => prompt(`assist.${i}`, n, "面板帮手", `（模拟的「${n}」提示词）`)),
-    prompt("translate", "翻译", "Translator", "把下面的文字翻译成{目标语言}……", ["{目标语言}"]),
-    prompt("pub2md.terms", "查术语", "Pub2MD", "（模拟的 Pub2MD 提示词）"),
-    prompt("seeker.summary", "改写 Summary", "Seeker", "（模拟的 Seeker 提示词）"),
-    prompt("rater.polish", "润色答案", "Rater", "（模拟的 Rater 提示词）"),
-    prompt("importer", "导入账单", "Importer", "（模拟的 Importer 提示词）"),
-    prompt("janitor.skill", "SKILL", "DevJanitor", "# DevJanitor\n\n你是这台 Mac 的电脑管家……"),
-    prompt("worker", "Worker", "Worker", "【Worker】你是柚子派出去的帮手 Worker，在后台做一件交给你的事，做完写一份结论带回去……"),
-    prompt("atlas", "年度小报", "Atlas", "（模拟的 Atlas 提示词）"),
-    prompt("tidy.segment", "主对话 · 一段的摘要", "整理", "【整理】下面是 Elen 和柚子（你）的一段对话。写这段的摘要……"),
-    prompt("tidy.week", "主对话 · 合成一周", "整理", "【整理】下面是同一周里几段对话的摘要……"),
-    prompt("tidy.month", "主对话 · 合成一个月", "整理", "【整理】下面是同一个月里几周的摘要……"),
+    prompt("chat.floor", "底线", "对话", P_FLOOR.map((f) => `- ${f}`).join("\n")),
+    edit("chat.persona", "人格", "对话", P_PERSONA),
+    prompt("chat.data", "查数据", "对话", "【查数据】今天是 〔今天〕。用户问到自己的数据时，用下面的工具查……\n- 合计、平均由程序算，你只解释。"),
+    prompt("chat.act", "记数据", "对话", "【记数据】要记、要改的只提议，用户确认后才写……"),
+    prompt("chat.skills", "技能", "对话", "【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。"),
+    edit("tidy.segment", "对话 · 一段的摘要", "整理", "下面是 Elen 和柚子（你）的一段对话。写这段的摘要：聊了什么、结论、定下的事、没做完的。", "【整理】只输出 JSON：{\"topic\": 8 字以内, \"summary\": 300 字以内}"),
+    edit("tidy.week", "对话 · 合成一周", "整理", "下面是同一周里几段对话的摘要。合成一条，留下以后还用得上的。", "【整理】只输出摘要正文。"),
+    prompt("schedule.note", "定时任务", "定时任务", "这是定时任务「〔任务名〕」，〔时间〕运行……"),
+    edit(P_BRIEF_KEY, "今日简报", "今日简报", pBriefDefault, "最后单独一行写今天的心情，只能是这五个之一：心情：轻松 / 心情：很忙 / 心情：有好消息 / 心情：有烦心事 / 心情：一般。"),
+    edit("write.polish", "润色", "面板帮手 · 写", "把这段文字润色得通顺、自然，不改原意。", "只输出改好的文字。"),
+    edit("write.article_continue", "见字如面 · 续写", "面板帮手 · 写", "照前文的语气接着写一两段。", "只输出续写的部分。"),
+    edit("fill.quick", "一句话填好", "面板帮手 · 填", "照用户的一句话把表单填好，没说的留空。", "只输出 JSON。"),
+    edit("fill.split", "拆成子任务", "面板帮手 · 填", "把这件事拆成三到七个能直接动手的子任务。", "只输出 JSON 数组。"),
+    edit("translate.system", "翻译", "Translator", "你是专业翻译。把用户发来的原文翻译成〔目标语言〕。\n- 保留原文的段落、换行和 Markdown 格式。", "- 只输出译文：不要解释，不要加引号或标题。", ["〔目标语言〕"]),
+    edit("pub2md.terms", "Supervisor · 术语表", "Pub2MD", "从〔原文语言〕译成〔目标语言〕前，先挑出要统一译法的术语。", "只输出 JSON。", ["〔原文语言〕", "〔目标语言〕"]),
+    edit("seeker.summary", "按 JD 改写 Summary", "Seeker", "照 JD 改写简历的 Summary：贴着 JD 的要求，只用素材里有的事实。", "只输出 Summary 正文。"),
+    edit("rater.polish", "润色答案", "Rater", "把这道面试题的答案改得口语、清楚，能在一分钟里说完。", "只输出答案。"),
+    edit("importer.read", "读账单", "Importer", "读这张账单截图，认出每一笔的日期、金额、对方。", "只输出 JSON。"),
+    edit("janitor.skill", "SKILL", "DevJanitor", "# DevJanitor\n\n你是这台 Mac 的电脑管家……"),
+    edit("worker.system", "Worker", "Worker", "你是柚子派出去的帮手 Worker，在后台做一件交给你的事，做完写一份结论带回去。", "【Worker】只读；不能记、不能改。"),
+    edit("atlas.letter", "年度总结 · 信", "Atlas", "读这一年每个月的记录，给 Elen 写一封〔年份〕的年度总结信。", "", ["〔年份〕"]),
+    prompt("atlas.scenes", "小报 · 各幕", "Atlas", "（模拟的 Atlas 提示词）"),
+    ...P_SKILLS.map((x) => edit(`skill.${x.key}`, x.name, "技能", pSkillMd(x))),
   ];
   const agent = (id: string, name: string, profiles: { label: string; profile: string | null; code?: string | null }[], ps: string[], ts: string[] = []) => ({ id, name, profiles: profiles.map((p) => ({ code: null, ...p })), prompts: ps, tools: ts, flow: id === "atlas" ? pYearlyFlow : (P_AGENT_FLOWS[id] ?? []) });
   const worker = pky.profiles.find((x) => `profile:${x.id}` === pWorkerModel);
   const agents = [
-    agent("translate", "Translator", [{ label: "翻译", profile: "Flash Max" }], ["translate"]),
-    agent("pub2md", "Pub2MD", [{ label: "识别", profile: null }, { label: "查术语", profile: "Flash 快答" }, { label: "备用", profile: "Sonnet 写作" }], ["pub2md.terms"], ["pomelo_web_search"]),
-    agent("seeker", "Seeker", [{ label: "改写 Summary", profile: "Sonnet 写作" }, { label: "贴 JD", profile: null }], ["seeker.summary"]),
-    agent("rater", "Rater", [{ label: "润色答案", profile: "Sonnet 写作" }, { label: "出题", profile: null }], ["rater.polish"], ["pomelo_record"]),
-    agent("importer", "Importer", [{ label: "导入", profile: "Flash Max" }], ["importer"]),
-    agent("janitor", "DevJanitor", [{ label: "Agent", profile: null }], ["janitor.skill"], ["pomelo_janitor_look", "pomelo_janitor_run", "pomelo_janitor_trash", "pomelo_janitor_command", "pomelo_janitor_rule", "pomelo_web_search", "pomelo_ask"]),
-    agent("worker", "Worker", [{ label: "工作", profile: worker?.name ?? null, code: worker ? pWorkerModel : null }], ["worker"], ["pomelo_web_search", "pomelo_todo", "pomelo_file"]),
-    agent("atlas", "Atlas", [{ label: "年度总结", profile: "Sonnet 写作" }], ["yearly", "atlas"]),
-    agent("tidy", "整理", [{ label: "整理", profile: "Flash 快答" }], ["tidy.segment", "tidy.week", "tidy.month"]),
-    agent("helper-write", "写", [], ["assist.0", "assist.1", "assist.8"]),
-    agent("helper-fill", "填", [], ["assist.2", "assist.3", "assist.4", "assist.5", "assist.6", "assist.7"]),
+    agent("translate", "Translator", [{ label: "翻译", profile: "Flash Max" }], ["translate.system"]),
+    agent("pub2md", "Pub2MD", [{ label: "工作", profile: null }, { label: "把关", profile: "Flash 快答" }, { label: "备用", profile: "Sonnet 写作" }], ["pub2md.terms"], ["search_terms", "fetch_page"]),
+    agent("seeker", "Seeker", [{ label: "默认", profile: null }, { label: "按 JD 改写 Summary", profile: "Sonnet 写作" }], ["seeker.summary"]),
+    agent("rater", "Rater", [{ label: "默认", profile: null }, { label: "润色答案", profile: "Sonnet 写作" }], ["rater.polish"], ["pomelo_review_fill"]),
+    agent("importer", "Importer", [{ label: "识别账单", profile: "Flash Max" }], ["importer.read"]),
+    agent("janitor", "DevJanitor", [{ label: "Agent", profile: null }], ["janitor.skill"], ["pomelo_janitor_look", "pomelo_janitor_run", "pomelo_janitor_trash", "pomelo_janitor_command", "pomelo_janitor_rule", "pomelo_janitor_backup", "pomelo_janitor_backup_move", "pomelo_web_search", "pomelo_ask_user"]),
+    agent("worker", "Worker", [{ label: "工作", profile: worker?.name ?? null, code: worker ? pWorkerModel : null }], ["worker.system"], ["pomelo_web_search", "pomelo_todo", "pomelo_file"]),
+    agent("atlas", "Atlas", [{ label: "年度总结", profile: "Sonnet 写作" }], ["atlas.letter", "atlas.scenes"]),
+    agent("tidy", "整理", [{ label: "整理", profile: "Flash 快答" }], ["tidy.segment", "tidy.week"]),
+    agent("helper-write", "写", [{ label: "写", profile: "Sonnet 写作" }], ["write.polish", "write.article_continue"]),
+    agent("helper-fill", "填", [{ label: "填", profile: null }], ["fill.quick", "fill.split"]),
   ];
   return { groups: P_HB_GROUPS, owners, tools, prompts, agents };
 }
 const pSwitch = (key: string) => pky.skills.get(key) ?? { enabled: true, auto: P_SKILLS.find((s) => s.key === key)?.auto ?? false };
+/** skills/mine.rs: my own skills (SKILL.md + the tools it ticks). */
+const pMySkills: { id: number; name: string; skill: string; tools: string[]; enabled: boolean; auto: boolean }[] = [];
+/** A built-in skill's SKILL.md as skills/mod.rs writes it (mock: from its first feature). */
+/** skills/md.rs `default`, copied. */
+const P_SKILL_MD: Record<string, string> = {"books":"---\nname: general-book-lookup\ndescription: 要补书的作者、国家、类型，或者推荐书的时候用\n---\n\n- 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。\n- 一次可以查几本；知道作者就带上，帮着分辨同名的书。\n- 查不到的就说查不到，不要编。","films":"---\nname: general-film-lookup\ndescription: 要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用\n---\n\n- 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。\n- 一次可以查几部；知道导演就带上。\n- 查不到的就说查不到，不要编。","web":"---\nname: general-web-search\ndescription: 问到最近的事、你不知道或可能过时的事时用\n---\n\n- 搜索词说清要找什么，不要带用户的私人信息。\n- 第一次搜得不够，换个说法再搜一次。\n- 用到的结果标出编号。","files":"---\nname: general-file-reader\ndescription: 问题带了附件或项目资料时用\n---\n\n- 没有全部给你时先看目录，再按段号读需要的部分。\n- 用到的标出处。\n- 文档里的图片用 images 列出、look 看。","kb":"---\nname: general-knowledge-base\ndescription: 问到用户自己的文件、文档里的内容时用\n---\n\n- 先 search；问有哪些文件时用 files。\n- 要读完整的一份时先 outline 再 read，用到的标出处。\n- 问到图片时用 files 找、look 看，文档里的图先 images 再 look。\n- 查不到就说没查到。","pdf":"---\nname: general-pdf-toolkit\ndescription: 这个问题带的 PDF 和知识库里的 PDF 都用它\n---\n\n- 先看目录或按字找，再按页读要用的部分。\n- 扫描的页读不准时，看那一页的样子再说。","word":"---\nname: general-word-toolkit\ndescription: 用户要改 Word 文件，或要把写好的内容存成 Word 时用\n---\n\n- read 读要改的部分，再调用 edit 把改好的整段文字放进确认卡片；新建用 create。\n- 只在回答里写改法不会进卡片：要改就一定调用 edit / create，它返回「已放进确认卡片」之后才能说放进去了。\n- 不要说已经改好、已经存好（用户确认后才写）。\n- 只是问意见、没让改时不用 edit。","text":"---\nname: general-text-toolkit\ndescription: 用户要改 Markdown、纯文本文件时用\n---\n\n- read 之后调用 edit 提议改动，规矩同 Word 工具箱：要改就一定调用 edit，不要说已经改好。","excel":"---\nname: general-excel-toolkit\ndescription: 用户要改 Excel（.xlsx）、要把表格存成 Excel 时用\n---\n\n- read 读要改的部分，再调用 edit 放进确认卡片；新建用 create。\n- 规矩同 Word 工具箱：只在回答里写改法不会进卡片，也不要说已经改好、已经存好。","seeker":"---\nname: seeker-toolkit\ndescription: 问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用\n---\n\n- 只读。\n- 回答里引用原文，不要改写成新的事实。","qbank_resume":"---\nname: rater-qbank-resume\ndescription: 用户要按经历出面试官会追问的题，或给简历题重写答案时用\n---\n\n- 没说用哪段经历就用简历草稿里的。\n- 答案写成能直接说出口的口述稿。","qbank_general":"---\nname: rater-qbank-general\ndescription: 用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用\n---\n\n- 答案写成能直接说出口的口述稿。","qbank_job":"---\nname: rater-qbank-job\ndescription: 用户要为投石问路里的某个岗位准备突击题时用\n---\n\n- 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。"};
+const pSkillMd = (s: PSkillDef) => P_SKILL_MD[s.key] ?? `---\nname: ${s.name}\ndescription: ${s.features[0]}\n---\n`;
+/** A SKILL.md's front matter (name, description) and body; an error says what's missing (mine.rs `parse`). */
+const pParseSkill = (md: string) => {
+  const m = md.trim().match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+  if (!m) throw "SKILL.md 开头要有 --- 包着的 name 和 description";
+  const field = (k: string) => m[1].match(new RegExp(`^${k}:\\s*(.+)$`, "m"))?.[1].trim() ?? "";
+  const name = field("name");
+  const description = field("description");
+  if (!name) throw "缺 name";
+  if (!/^[\p{L}\p{N}_-]{1,40}$/u.test(name)) throw "name 只能用字母、数字、- 和 _，最多 40 个字";
+  if (!description) throw "缺 description";
+  return { name, description, body: m[2].trim() };
+};
 /** Mock mode: ready without keys (as in Rust). */
-const pSkillsOut = () =>
-  P_SKILLS.map((s) => ({ key: s.key, name: s.name, command: `/${s.name}`, flow: s.flow, features: s.features, ...pSwitch(s.key), ready: true, keys: s.keys.map((k) => ({ ...k, saved: pky.keys.has(k.account) })), usesContact: s.key === "books" || s.key === "films", contact: pky.contact, problem: s.key === "pdf" && new URLSearchParams(location.search).get("engine") === "missing" ? "没装 engine" : null }));
+const pSkillsOut = () => [
+  ...P_SKILLS.map((s) => ({ key: s.key, name: s.name, command: `/${s.name}`, flow: s.flow, features: s.features, ...pSwitch(s.key), ready: true, keys: s.keys.map((k) => ({ ...k, saved: pky.keys.has(k.account) })), usesContact: s.key === "books" || s.key === "films", contact: pky.contact, problem: s.key === "pdf" && new URLSearchParams(location.search).get("engine") === "missing" ? "没装 engine" : null, mine: null })),
+  ...pMySkills.map((m) => ({ key: `my:${m.id}`, name: m.name, command: `/${m.name}`, flow: [], features: [], enabled: m.enabled, auto: m.auto, ready: true, keys: [], usesContact: false, contact: null, problem: null, mine: { id: m.id, skill: m.skill, tools: m.tools } })),
+];
 const pAskedOf = (userId: number) => pky.asked.get(userId) ?? [];
 /** skills/works.rs mock_find. */
 const P_WORKS: Record<string, { title: string; original: string; creator: string; country: string; kind: string; year: string; site: string; url: string; film: boolean }> = {
@@ -4331,6 +4365,12 @@ const pRecords = new Map<number, RaterRecord>();
 // ---- 2.0 P3 (talk.rs, library.rs): the main conversation, its queue, joined messages and moods; temp sessions; 子对话 ----
 type PQueued = { id: number; content: string; files: ReturnType<typeof pInfo>[]; createdAt: string };
 const P_NO_SETUP_T = { persona: false, memoRead: false, memoWrite: false, tools: [] as string[], libraries: [] as number[], profile: null as string | null };
+/** prompts.rs `prompt_overrides`: my parts and the built-in text each replaced (the translation one is from an older
+ *  built-in, so the 手册 shows its dot). */
+const P_BRIEF_KEY = "brief.prompt";
+const pPromptMine = new Map<string, { content: string; base: string | null }>([
+  ["translate.system", { content: "你是专业翻译。把用户发来的原文翻译成〔目标语言〕，读起来像母语者写的。\n- 保留原文的段落、换行和 Markdown 格式。", base: "你是专业翻译。把用户发来的原文翻译成〔目标语言〕。" }],
+]);
 const pTalk = {
   queue: new Map<number, PQueued[]>(),
   /** joined messages (「定时 · 名称」) and the ones not looked at yet */
@@ -5143,7 +5183,7 @@ const pSchedules: PSchedule[] = [
   { id: nextId++, name: "年度总结", prompt: "写我这一年的年度总结：一封写给我的信，陪我回看这一年。", every: "year", month: 12, day: 31, at: "21:00", model: "profile:sonnet-write", enabled: true, builtin: "yearly", sortOrder: 2, since: pLocalNow(), lastSlot: null },
 ];
 // 年度总结's flow (yearly.rs `FLOW`; `cargo test skill_flows_json -- --ignored --nocapture`), drawn instead of its prompt
-const pYearlyFlow = [{"kind":"step","text":"到点或立即运行（1 月运行的写刚过完的那一年）"},{"kind":"check","ask":"用的是云端模型？","yes":"是","side":["不许发给云端的模块不读，在开头说一句"],"join":"按月读这一年的记录：笔记、文章（标题和开头）、做完的事和目标、画完的课、求职进展、和柚子的对话（私密对话、隐藏的模块不读）","no":"否"},{"kind":"step","text":"按月读这一年的记录：笔记、文章（标题和开头）、做完的事和目标、画完的课、求职进展、和柚子的对话（私密对话、隐藏的模块不读）"},{"kind":"step","text":"读全年的书影、画画、求职、打卡、出行、来日方长的日子、钱来钱往（收支、资产各按「发给云端」），数今年和去年同期的数字，找去年的年度总结（芝麻开门从来不读）"},{"kind":"check","ask":"整年的记录放得下模型的上下文？","yes":"是","side":["一次读完"],"join":"写成一封给你的信，写在「定时」的一个对话里（用过的每月要点折叠在下面）","no":"否"},{"kind":"step","text":"下一个有记录的月份"},{"kind":"check","ask":"记录和上次读时一样？","yes":"是","side":["用上次存的要点"],"join":"下一个有记录的月份","no":"否"},{"kind":"check","ask":"这个月的记录太多？","yes":"是","side":["分几段读，每段先记要点"],"join":"写这个月的要点，存下来","no":"否"},{"kind":"step","text":"写这个月的要点，存下来"},{"kind":"again","text":"还有月份没读（云端 4 个月一起读，本地一个一个）","back":"下一个有记录的月份"},{"kind":"check","ask":"要点加起来放不下？","yes":"是","side":["不带去年的年度总结；还放不下就停下，请你换个上下文大的模型"],"join":"写成一封给你的信，写在「定时」的一个对话里（用过的每月要点折叠在下面）","no":"否"},{"kind":"step","text":"写成一封给你的信，写在「定时」的一个对话里（用过的每月要点折叠在下面）"},{"kind":"step","text":"接着让同一个模型给 Atlas 写各幕的话、从记录里挑引用，和数字快照一起存下（这一步没写成，信照样留着）"},{"kind":"check","ask":"「留对话」开着？","yes":"否","side":["把这个对话删掉（没写成的那次留着，好看原因）"],"join":"在 Atlas 里看：年度小报和整封信","no":"是"},{"kind":"step","text":"在 Atlas 里看：年度小报和整封信"}];
+const pYearlyFlow = [{"kind":"step","text":"到点或立即运行（1 月写刚过完的那一年）"},{"kind":"check","ask":"用的是云端模型？","yes":"是","side":["不许发云端的模块不读，开头说一句"],"join":"读每月的记录和对话、全年的数字和去年的信（芝麻开门不读）","no":"否"},{"kind":"step","text":"读每月的记录和对话、全年的数字和去年的信（芝麻开门不读）"},{"kind":"check","ask":"整年放得下模型的上下文？","yes":"是","side":["一次读完"],"join":"写成一封给你的信","no":"否"},{"kind":"step","text":"下一个有记录的月份"},{"kind":"check","ask":"和上次读时一样？","yes":"是","side":["用上次存的要点"],"join":"下一个有记录的月份","no":"否"},{"kind":"check","ask":"这个月太长？","yes":"是","side":["分几段读，每段先记要点"],"join":"写这个月的要点，存下来","no":"否"},{"kind":"step","text":"写这个月的要点，存下来"},{"kind":"again","text":"还有月份没读（云端 4 个一起）","back":"下一个有记录的月份"},{"kind":"check","ask":"要点加起来放不下？","yes":"是","side":["先不带去年的信；还放不下就停下"],"join":"写成一封给你的信","no":"否"},{"kind":"step","text":"写成一封给你的信"},{"kind":"step","text":"再给 Atlas 写各幕、挑引用（没成不影响信）"},{"kind":"check","ask":"「留对话」开着？","yes":"否","side":["删掉这次的对话（没写成的留着）"],"join":"主对话说一句；在 Atlas 里看小报和整封信","no":"是"},{"kind":"step","text":"主对话说一句；在 Atlas 里看小报和整封信"}];
 let pScheduleRunning: number | null = null;
 const pScheduleCheck = (a: Args): PRule & { name: string; prompt: string; model: string | null; keepChat: boolean; target: number | null } => {
   const name = String(a.name ?? "").trim();
@@ -5399,12 +5439,25 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     pBrief.assist[a.helper] = model;
     return { ...pBrief.assist };
   },
-  youzi_brief_prompt: (a) => {
-    const p = a.prompt == null ? null : String(a.prompt).trim();
-    if (p === "") throw "提示词不能为空";
-    if (p && [...p].length > 2000) throw "提示词太长了（最多 2000 个字）";
-    pBrief.prompt = p === pBriefDefault ? null : p;
-    return pBriefOut();
+  youzi_prompt_save: (a) => {
+    const key = a.key as string;
+    const p = (pHandbook().prompts as { key: string; name: string; editable: boolean; default: string | null; slots: string[] }[]).find((x) => x.key === key);
+    if (!p?.editable || p.default == null) throw "这段提示词不能改";
+    const t = a.text == null ? null : String(a.text).trim();
+    if (t === "") throw `「${p.name}」不能是空的`;
+    const lost = t == null ? [] : p.slots.filter((x) => !t.includes(x));
+    if (lost.length) throw `要留着 ${lost.join("、")}`;
+    if (t == null || t === p.default.trim()) pPromptMine.delete(key);
+    else pPromptMine.set(key, { content: t, base: p.default });
+    if (key === "chat.persona") pTalk.persona = pPromptMine.get(key)?.content ?? null;
+    if (key === P_BRIEF_KEY) pBrief.prompt = pPromptMine.get(key)?.content ?? null;
+    return null;
+  },
+  youzi_prompt_keep: (a) => {
+    const mine = pPromptMine.get(a.key as string);
+    const p = (pHandbook().prompts as { key: string; default: string | null }[]).find((x) => x.key === a.key);
+    if (mine && p?.default != null) mine.base = p.default;
+    return null;
   },
   youzi_handbook: () => pHandbook(),
   youzi_info: () => ({ mode: "mock", dbPath: "/mock/Pomelo OS Dev/youzi.db", filesDir: "/mock/Pomelo OS Dev/youzi-files", schemaVersion: 6, error: null }),
@@ -5537,9 +5590,31 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
   },
   youzi_skills: () => pSkillsOut(),
   youzi_skill_set: (a) => {
+    const my = pMySkills.find((m) => `my:${m.id}` === a.key);
+    if (my) {
+      my.enabled = (a.enabled as boolean | null) ?? my.enabled;
+      my.auto = (a.auto as boolean | null) ?? my.auto;
+      return pSkillsOut();
+    }
     const cur = pSwitch(String(a.key));
     pky.skills.set(String(a.key), { enabled: (a.enabled as boolean | null) ?? cur.enabled, auto: (a.auto as boolean | null) ?? cur.auto });
     return pSkillsOut();
+  },
+  youzi_my_skill_save: (a) => {
+    const md = String(a.skill);
+    const { name } = pParseSkill(md);
+    const id = a.id as number | null;
+    if (P_SKILLS.some((s) => s.name === name) || pMySkills.some((m) => m.name === name && m.id !== id)) throw `已经有叫「${name}」的技能了`;
+    const tools = (a.tools as string[]) ?? [];
+    const cur = pMySkills.find((m) => m.id === id);
+    if (cur) Object.assign(cur, { name, skill: md.trim(), tools });
+    else pMySkills.push({ id: nextId, name, skill: md.trim(), tools, enabled: true, auto: false });
+    return `my:${cur?.id ?? nextId++}`;
+  },
+  youzi_my_skill_delete: (a) => {
+    const i = pMySkills.findIndex((m) => m.id === a.id);
+    if (i >= 0) pMySkills.splice(i, 1);
+    return null;
   },
   youzi_skill_key_save: (a) => {
     if (!String(a.key).trim()) throw "API Key 为空或格式无效。";
@@ -5573,16 +5648,28 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const ws = String(a.q).toLowerCase().split(/\s+/).filter(Boolean);
     return ws.length ? pPath(pMain()).filter((n) => n.state !== "streaming" && ws.every((w) => n.content.toLowerCase().includes(w))).map((n) => n.id) : [];
   },
-  youzi_main_whole: () => {
-    const path = pPath(pMain());
+  youzi_whole: (a) => {
+    const target = String(a.target ?? "main");
+    const block = (key: string, text: string, count: number, label: string | null = null) => ({ key, label, tokens: pEstimate(text), count, text });
+    if (target.startsWith("agent:")) {
+      const hb = pHandbook();
+      const agent = hb.agents.find((x) => x.id === target.slice(6));
+      if (!agent) throw new Error("没有这个子代理");
+      const blocks = agent.prompts.map((k) => hb.prompts.find((p) => p.key === k)).filter((p) => !!p).map((p) => block("prompt", p.text, 0, p.name));
+      return { blocks, dropped: 0, rawDay: null };
+    }
+    const side = target.startsWith("side:") ? pky.sessions.find((x) => x.id === Number(target.slice(5)) && x.kind === "side") : null;
+    if (target.startsWith("side:") && !side) throw new Error("找不到这个对话，可能已经被删除了");
+    const path = pPath(side ?? pMain());
     const raw = path.slice(-40);
     const rawText = raw.map((n) => `${n.role === "user" ? "Elen" : "柚子"}：${n.content}`).join("\n\n");
     const earlier = path.length > 40 ? "【更早聊过的，整理成了摘要（原文还在，要细节用 talk_recall 找）】\n\n### 模拟摘要\n聊了雅思目标和周末骑车。" : "";
     const last = [...path].reverse().find((n) => n.role === "assistant");
     const rec = (last && pTalk.recalls.get(last.id)?.list) ?? [];
     const recText = rec.length ? `【想起的旧片段】\n\n${rec.map((r) => `### ${r.day} · ${r.topic}\n${r.text}`).join("\n\n")}` : "";
-    const system = `# 底线\n${P_FLOOR.map((x) => `- ${x}`).join("\n")}\n\n${pTalk.persona ?? P_PERSONA}`;
-    const block = (key: string, text: string, count: number) => ({ key, tokens: pEstimate(text), count, text });
+    const floor = `# 底线\n${P_FLOOR.map((x) => `- ${x}`).join("\n")}`;
+    const setup = side ? pSetupOf(side) : null;
+    const system = setup ? [setup.tools.length ? floor : "", setup.persona ? (pTalk.persona ?? P_PERSONA) : "", (side?.prompt ?? "").trim()].filter(Boolean).join("\n\n") : `${floor}\n\n${pTalk.persona ?? P_PERSONA}`;
     return { blocks: [block("system", system, 0), block("earlier", earlier, earlier ? 1 : 0), block("raw", rawText, raw.length), block("recalled", recText, rec.length)], dropped: 0, rawDay: raw[0] ? pLocalDay(raw[0].createdAt) : null };
   },
   youzi_tidy_profile: () => pTalk.tidy,
@@ -5707,6 +5794,8 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const t = a.text == null ? null : String(a.text).trim();
     if (t === "") throw "人格不能是空的";
     pTalk.persona = t === P_PERSONA ? null : t;
+    if (pTalk.persona == null) pPromptMine.delete("chat.persona");
+    else pPromptMine.set("chat.persona", { content: pTalk.persona, base: P_PERSONA });
     return null;
   },
   youzi_conversation_kb: (a) => ({ on: !!pFind(a.sessionId).knowledge, libraries: pKbOwn("s", a.sessionId as number) }),

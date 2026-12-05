@@ -207,3 +207,30 @@ fn a_call_missing_what_it_needs_is_told_to_ask() {
     assert_eq!(missing("pomelo_todo", "{}", true), None);
     assert_eq!(missing(own::SCHEDULE_ADD, "不是 JSON", true), None);
 }
+
+/// 2.0 P8: a skill of mine brings the tools it ticked only when it's in use (asked for, or automatic), even in a
+/// 子对话 that ticked none of their groups; a built-in skill's tool comes with that skill.
+#[test]
+fn my_skill_brings_its_tools_when_asked_for() {
+    let pomelo = pomelo();
+    let youzi = crate::youzi::store::tests::memory_db();
+    let keys = KeyStore::memory();
+    let env = Env { mode: Mode::Mock, keys: &keys };
+    let access = access(&pomelo, true, &[]);
+    let names = |s: &Situation, scene: Scene| offer(&youzi, env, &access, scene, s).map(|p| (p.tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect::<Vec<_>>(), p.skilled)).unwrap_or_default();
+    let id = mine::save(&youzi, None, "---\nname: digest\ndescription: 回顾旧对话时用\n---\n\n先翻旧对话，再上网核对。", &[super::super::recall::TOOL.into(), skills::WEB_TOOL.into()]).unwrap();
+    let side = Situation { groups: Some(vec![]), ..Default::default() };
+    let (tools, skilled) = names(&side, Scene::Chat);
+    assert!(!tools.iter().any(|t| t == super::super::recall::TOOL || t == skills::WEB_TOOL || t == mine::TOOL), "{tools:?}");
+    assert!(!skilled.contains("digest"));
+    let asked = Situation { asked: vec![format!("{}{id}", mine::PREFIX)], ..side.clone() };
+    let (tools, skilled) = names(&asked, Scene::Chat);
+    assert!([super::super::recall::TOOL, skills::WEB_TOOL, mine::TOOL].iter().all(|n| tools.iter().any(|t| t == n)), "{tools:?}");
+    assert!(skilled.contains("/digest：回顾旧对话时用") && skilled.contains("先翻旧对话，再上网核对。") && !skilled.contains("要求用「general-web-search」"), "{skilled}");
+    // a 定时任务 only gets the automatic ones (and only the tools it may have)
+    assert!(!names(&Situation::default(), Scene::Scheduled).0.iter().any(|t| t == mine::TOOL));
+    mine::set(&youzi, id, None, Some(true)).unwrap();
+    let (tools, skilled) = names(&Situation::default(), Scene::Scheduled);
+    assert!(tools.iter().any(|t| t == mine::TOOL) && tools.iter().any(|t| t == skills::WEB_TOOL) && !tools.iter().any(|t| t == super::super::recall::TOOL), "{tools:?}");
+    assert!(skilled.contains("/digest") && !skilled.contains("先翻旧对话"), "{skilled}");
+}

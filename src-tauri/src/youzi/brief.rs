@@ -2,8 +2,8 @@
 //! - A card at the top of 首页: a few sentences 柚子 writes the first time 首页 is shown each day
 //!   (the page asks for it), kept for the day; 「重写」 writes it again. On / off and its model are set
 //!   in 管理 → 定时 (preferences `brief.enabled`, default on; `brief.model`, a 模型预设, None = 柚子现在选的, which also
-//!   says whether and how hard it thinks; `brief.prompt`, the prompt
-//!   shown there and freely rewritten, None = `DEFAULT_PROMPT`; settings, not undoable or exported).
+//!   says whether and how hard it thinks). Its prompt is mine to change there and in the 手册 (prompts.rs, key `PROMPT`;
+//!   None = `DEFAULT_PROMPT`); the mood line's rule is the program's (`with_mood`).
 //! - Reads only: 今天的待办、快到期的（3 天内）和过期的；今天该提醒的日子（提前提醒的那几天和当天）；该跟进
 //!   的投递、在笔试面试的；最近两周的笔记里常在想什么. Rust reads them first (data.rs `brief_parts`, each part capped) and sends them in one request:
 //!   the prompt (+ 柚子's persona for the tone, 2.0 P3), then the day and what was read (thinking as set, with room for it). It writes nothing but the brief.
@@ -36,7 +36,8 @@ use tauri::{AppHandle, Manager, State};
 pub const MARK: &str = "【今日简报】";
 const ENABLED: &str = "brief.enabled";
 const MODEL: &str = "brief.model";
-const PROMPT: &str = "brief.prompt";
+/// Its key in the prompts' list (prompts.rs; 手册 changes it).
+pub const PROMPT: &str = "brief.prompt";
 /// Tokens each part (待办, 日子, 投递, 笔记) may take.
 const PART_BUDGET: i64 = 1200;
 const MAX_TOKENS: i64 = 800;
@@ -164,39 +165,46 @@ fn save_failed(conn: &Connection, day: &str, error: &str) -> Result<(), String> 
     conn.execute(&format!("UPDATE briefs SET state = 'failed', error = ?2, updated_at = {NOW} WHERE day = ?1"), params![day, error]).map(|_| ()).map_err(err)
 }
 
-/// The prompt 定时 shows and the user may rewrite (preference `brief.prompt`, None = this). Its last
-/// rule gives the mood line; without one the face goes by the hour.
+/// The prompt 定时 and the 手册 show and I may rewrite (None = this); `with_mood` adds the mood line's rule (without a
+/// mood line the face goes by the hour).
 pub const DEFAULT_PROMPT: &str = "你是柚子，用户自己的生活记录 App「柚儿园」里的助手，在帮用户写今天的简报。
 - 根据读到的数据写 3～6 句话，可以分两三小段；称呼用户「你」；不要标题、不要开场白和客套话。
 - 只写这几件事：今天要做的、快到期的和过期的待办（看【一步一步】）；快到的日子，还有几天或者就是今天（看【来日方长】）；该跟进的投递、正在笔试面试的（看【投石问路】）；最近两周的笔记里常在想什么，一两句，像朋友一样提一下（看【念念不忘】）。
 - 笔记都带着日期，写的是记下那天的想法和心情，不代表今天。几天前的笔记里有低落、烦心的情绪，之后好几天没再记，不要当成用户现在还不开心；可以轻轻问一句最近心境有没有变化。
 - 没读到的就一个字都不要提（比如没读到笔记，就不要说笔记）。
-- 提到具体的事照抄它的名称；不要编，也不要建议用户去记录什么。
-- 最后单独一行写今天的心情，只能是这五个之一：心情：轻松 / 心情：很忙 / 心情：有好消息 / 心情：有烦心事 / 心情：一般（看今天的事多不多、有没有好消息或烦心的事；烦心事只看今天和最近一两天的；没什么特别的就写「一般」）。";
+- 提到具体的事照抄它的名称；不要编，也不要建议用户去记录什么。";
+/// What `split_mood` reads, added after a prompt that doesn't ask for it already (an old one of mine may).
+const MOOD_RULE: &str = "- 最后单独一行写今天的心情，只能是这五个之一：心情：轻松 / 心情：很忙 / 心情：有好消息 / 心情：有烦心事 / 心情：一般（看今天的事多不多、有没有好消息或烦心的事；烦心事只看今天和最近一两天的；没什么特别的就写「一般」）。";
+#[cfg(test)]
 const PROMPT_MAX: usize = 2000;
 
-/// The prompt in use, and whether it's the user's own.
+/// The prompt in use, and whether it's the user's own (手册 → 提示词, prompts.rs).
 pub fn prompt_of(conn: &Connection) -> (String, bool) {
-    match pref_get::<Option<String>>(conn, PROMPT).ok().flatten().flatten() {
+    match super::prompts::changed(conn, PROMPT).ok().flatten() {
         Some(p) => (p, true),
         None => (DEFAULT_PROMPT.into(), false),
     }
 }
 
 /// None or the built-in text = back to the built-in one.
+#[cfg(test)]
 pub fn set_prompt(conn: &Connection, prompt: Option<&str>) -> Result<(), String> {
-    let own = match prompt {
-        Some(p) => Some(crate::modules::common::require(p, "提示词", PROMPT_MAX)?).filter(|p| p != DEFAULT_PROMPT),
-        None => None,
-    };
-    pref_set(conn, PROMPT, &own)
+    if let Some(p) = prompt {
+        crate::modules::common::require(p, "提示词", PROMPT_MAX)?;
+    }
+    super::prompts::save(conn, PROMPT, prompt)
+}
+
+/// The prompt as sent: `part` (mine or `DEFAULT_PROMPT`) and the mood line's rule, unless it asks for that already.
+pub fn with_mood(part: &str) -> String {
+    if part.contains("心情：轻松") { part.to_string() } else { format!("{}\n{MOOD_RULE}", part.trim_end()) }
 }
 
 /// The request: the prompt (and 柚子's persona, for the tone), then the day and what was read.
 pub fn prompt(written: &str, parts: &[Part], today: &str, persona: &str) -> Vec<Msg> {
     let wd = WEEKDAYS[(weekday(today) as usize).clamp(1, 7) - 1];
     let tone = if persona.trim().is_empty() { String::new() } else { format!("\n\n下面是你的人格，只管语气：\n\n{}", persona.trim()) };
-    let system = format!("{MARK}{}{tone}", written.trim());
+    let system = format!("{MARK}{}{tone}", with_mood(written).trim());
     let read: Vec<String> = parts.iter().map(|p| format!("【{}】\n{}", p.title, p.text)).collect();
     let user = if read.is_empty() {
         format!("今天是 {today}（周{wd}）。这次什么数据都不能读，就写一句今天没什么要提醒的。")
@@ -307,16 +315,6 @@ pub fn youzi_brief_set(state: State<AppState>, enabled: bool, model: Option<Stri
     let day = state.with_db(|c| crate::modules::todo::today(c))?;
     state.youzi.with_db(|c| {
         set_settings(c, enabled, model.as_deref())?;
-        get(c, &day)
-    })
-}
-
-/// 管理 → 定时: the prompt (None = back to the built-in one). A setting: not undoable.
-#[tauri::command]
-pub fn youzi_brief_prompt(state: State<AppState>, prompt: Option<String>) -> Result<Brief, String> {
-    let day = state.with_db(|c| crate::modules::todo::today(c))?;
-    state.youzi.with_db(|c| {
-        set_prompt(c, prompt.as_deref())?;
         get(c, &day)
     })
 }

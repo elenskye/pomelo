@@ -28,8 +28,8 @@ fn do_jobs(c: &Connection, session: i64, now: &str) -> usize {
             return n;
         }
         for j in &jobs {
-            let (system, user) = request(j);
-            save(c, session, j, Ok(mock_reply(system, &user))).unwrap();
+            let (system, user) = request(j, &Parts::default());
+            save(c, session, j, Ok(mock_reply(&system, &user))).unwrap();
             n += 1;
         }
     }
@@ -195,10 +195,16 @@ fn the_whole_shows_every_block() {
     let s = crate::youzi::talk::main_id(&c).unwrap();
     say(&c, s, "user", "你好", &at(1, 1, 0));
     say(&c, s, "assistant", "你好呀", &at(1, 1, 1));
-    let w = whole(&c).unwrap();
+    let w = whole(&c, None).unwrap();
     assert_eq!(w.blocks.iter().map(|b| b.key).collect::<Vec<_>>(), ["system", "earlier", "raw", "recalled"]);
     assert_eq!(w.blocks[2].count, 2);
     assert!(w.blocks[0].tokens > 0 && w.blocks[1].text.is_empty());
+    // a 子对话 (2.0 P8): its own system message and text; the main one isn't one
+    let side = crate::youzi::library::create(&c, "口语", "像雅思考官那样问我。", None).unwrap();
+    say(&c, side, "user", "Part 1 开始", &at(1, 2, 0));
+    let w = whole(&c, Some(side)).unwrap();
+    assert!(w.blocks[0].text.contains("像雅思考官那样问我。") && w.blocks[2].text.contains("Part 1 开始") && !w.blocks[2].text.contains("你好呀"), "{w:?}");
+    assert!(whole(&c, Some(s)).is_err());
 }
 
 #[test]

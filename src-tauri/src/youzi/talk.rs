@@ -209,7 +209,7 @@ pub fn system(conn: &Connection, session: i64) -> Result<String, String> {
         }
         // a 委派's own conversation (2.0 P7): Worker the floor and its own prompt, DevJanitor nothing (its own is added)
         WORK => match super::delegate::agent_of(conn, session).as_deref() {
-            Some("worker") => format!("{}\n\n{}", super::prompts::FLOOR, super::delegate::WORKER_PROMPT),
+            Some("worker") => format!("{}\n\n{}", super::prompts::FLOOR, super::delegate::worker_prompt(&super::prompts::part(conn, super::delegate::WORKER_KEY))),
             Some(_) => String::new(),
             None => format!("{}\n\n{}", super::prompts::FLOOR, persona()?),
         },

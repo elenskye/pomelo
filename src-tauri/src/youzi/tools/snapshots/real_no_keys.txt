@@ -2651,13 +2651,46 @@
 - 我明确要删时才删定时任务；芝麻开门打不开。
 == 技能
 【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
-- 书单检索（pomelo_find_book）：要补书的作者、国家、类型，或者推荐书的时候用：推荐的每一本先核对（真的有、作者对），再写进回答，标出处。
-- 影单检索（pomelo_find_film）：电影、剧集、动漫同上。
-- 读文件（pomelo_file）：这个问题带的附件和项目资料；没有全部给你时先看目录，再按段号读需要的部分，用到的标出处。文档里的图片用 images、look 看。PDF 不用它，用 pdf_*。
-- 查知识库（pomelo_kb）：问到用户自己的文件、文档里的内容时先 search；问有哪些文件时用 files；要读完整的一份时 outline 再 read，用到的标出处；问到图片时用 files 找、look 看，文档里的图先 images 再 look；查不到就说没查到。知识库里的 PDF 要读整篇、按字找、看某一页时用 pdf_*（file 写 files 列出的路径）。
-- PDF 工具箱（pdf_*）：这个问题带的 PDF 和知识库里的 PDF 都用它（读文件、查知识库不读 PDF）：pdf_read 按页读（扫描页会在本机识别），pdf_find 按字找（繁简、跨行都找得到），pdf_outline 看目录，pdf_info 看页数和信息，pdf_render 看某一页的样子（只有云端模型能看）。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。公式、复杂排版要逐字准时可用 pdf_mathpix（先用 pdf_mathpix_quote 看价钱和要不要先问用户；没同意就不上传）。
-- Word 工具箱（pomelo_word）：用户要改 Word 文件时，read 读要改的部分，再调用 edit 把改好的整段文字放进确认卡片；要把写好的内容存成 Word 时用 create。只在回答里写改法不会进卡片：要改就一定调用 edit / create，它返回「已放进确认卡片」之后才能说放进去了；也不要说已经改好、已经存好（用户确认后才写）。只是问意见、没让改时不用 edit。
-- Excel 工具箱（pomelo_excel）：用户要改 Excel（.xlsx）、要把表格存成 Excel 时用：read 读要改的部分，再调用 edit 放进确认卡片，新建用 create。规矩同 Word 工具箱：只在回答里写改法不会进卡片，也不要说已经改好、已经存好。
-- Seeker 资料（pomelo_seeker）：问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用，只读；回答里引用原文，不要改写成新的事实。
-- 题库（pomelo_qbank_resume 简历题、pomelo_qbank_general 通用题、pomelo_qbank_job 突击题）：用户要出面试题、写或改答案时用，出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
+- general-book-lookup（pomelo_find_book）：要补书的作者、国家、类型，或者推荐书的时候用
+  - 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。
+  - 一次可以查几本；知道作者就带上，帮着分辨同名的书。
+  - 查不到的就说查不到，不要编。
+- general-film-lookup（pomelo_find_film）：要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用
+  - 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。
+  - 一次可以查几部；知道导演就带上。
+  - 查不到的就说查不到，不要编。
+- general-file-reader（pomelo_file）：问题带了附件或项目资料时用
+  - 没有全部给你时先看目录，再按段号读需要的部分。
+  - 用到的标出处。
+  - 文档里的图片用 images 列出、look 看。
+  PDF 不用它，用 pdf_*。
+- general-knowledge-base（pomelo_kb）：问到用户自己的文件、文档里的内容时用
+  - 先 search；问有哪些文件时用 files。
+  - 要读完整的一份时先 outline 再 read，用到的标出处。
+  - 问到图片时用 files 找、look 看，文档里的图先 images 再 look。
+  - 查不到就说没查到。
+  知识库里的 PDF 要读整篇、按字找、看某一页时用 pdf_*（file 写 files 列出的路径）。
+- general-pdf-toolkit（pdf_*）：这个问题带的 PDF 和知识库里的 PDF 都用它（读文件、查知识库不读 PDF）
+  - 先看目录或按字找，再按页读要用的部分。
+  - 扫描的页读不准时，看那一页的样子再说。
+  能用的：pdf_read 按页读（扫描页会在本机识别），pdf_find 按字找（繁简、跨行都找得到），pdf_outline 看目录，pdf_info 看页数和信息，pdf_render 看某一页的样子（只有云端模型能看）。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。公式、复杂排版要逐字准时可用 pdf_mathpix（先用 pdf_mathpix_quote 看价钱和要不要先问用户；没同意就不上传）。
+- general-word-toolkit（pomelo_word）：用户要改 Word 文件，或要把写好的内容存成 Word 时用
+  - read 读要改的部分，再调用 edit 把改好的整段文字放进确认卡片；新建用 create。
+  - 只在回答里写改法不会进卡片：要改就一定调用 edit / create，它返回「已放进确认卡片」之后才能说放进去了。
+  - 不要说已经改好、已经存好（用户确认后才写）。
+  - 只是问意见、没让改时不用 edit。
+- general-excel-toolkit（pomelo_excel）：用户要改 Excel（.xlsx）、要把表格存成 Excel 时用
+  - read 读要改的部分，再调用 edit 放进确认卡片；新建用 create。
+  - 规矩同 Word 工具箱：只在回答里写改法不会进卡片，也不要说已经改好、已经存好。
+- seeker-toolkit（pomelo_seeker）：问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用
+  - 只读。
+  - 回答里引用原文，不要改写成新的事实。
+- rater-qbank-resume（pomelo_qbank_resume）：用户要按经历出面试官会追问的题，或给简历题重写答案时用
+  - 没说用哪段经历就用简历草稿里的。
+  - 答案写成能直接说出口的口述稿。
+- rater-qbank-general（pomelo_qbank_general）：用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用
+  - 答案写成能直接说出口的口述稿。
+- rater-qbank-job（pomelo_qbank_job）：用户要为投石问路里的某个岗位准备突击题时用
+  - 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。
+- 题库（pomelo_qbank_resume 简历题、pomelo_qbank_general 通用题、pomelo_qbank_job 突击题）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
 == forced [] · reads_files true · verify true · own false

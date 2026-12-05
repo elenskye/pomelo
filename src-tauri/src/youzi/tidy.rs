@@ -19,6 +19,7 @@
 //!   before it, oldest dropped past EARLIER_TOKENS.
 //! - Times are compared in SQL (UTC ISO strings, days in local time); `now` is a parameter so tests can move the clock.
 //! - Not undoable, not exported (conversation, like sending).
+//! - What a segment, week and month are told is mine to change (prompts.rs `SEGMENT_KEY`…; the 话题 line stays the program's).
 
 use super::context::estimate;
 use super::provider::{self, Event, Msg, Options, Target};
@@ -45,9 +46,15 @@ const TRIES: i64 = 3;
 pub const PIECE: usize = 240;
 
 pub const MARK: &str = "【整理】";
-pub const SEGMENT_PROMPT: &str = "【整理】下面是 Elen 和柚子（你）的一段对话。写这段的摘要，留给你以后自己看：聊了什么、结论、定下的事、没做完的、提到的记录（书名、人名、地名、日期、数字照原样写）。说法前后变了的以后来的为准。300 字以内；只写对话里有的，不编，不写客套。\n第一行写「话题：」加 8 个字以内的话题名，第二行起写摘要。";
-pub const WEEK_PROMPT: &str = "【整理】下面是同一周里几段对话的摘要（可能还有这一周已经合好的摘要）。把它们合成这一周的摘要：同一件事归在一起，留下结论、定下的事、没做完的、具体的名字、日期和数字；前后说法变了的以后来的为准，并写明改过。500 字以内，不编。只输出摘要正文。";
-pub const MONTH_PROMPT: &str = "【整理】下面是同一个月里几周的摘要（可能还有这个月已经合好的摘要）。把它们合成这个月的摘要：同一件事归在一起，留下结论、定下的事、还没做完的、具体的名字、日期和数字；前后说法变了的以后来的为准。600 字以内，不编。只输出摘要正文。";
+/// Their keys in the prompts' list (prompts.rs) and the parts I may change; the program adds `MARK` and the 话题 line.
+pub const SEGMENT_KEY: &str = "tidy.segment";
+pub const WEEK_KEY: &str = "tidy.week";
+pub const MONTH_KEY: &str = "tidy.month";
+pub const SEGMENT_PART: &str = "下面是 Elen 和柚子（你）的一段对话。写这段的摘要，留给你以后自己看：聊了什么、结论、定下的事、没做完的、提到的记录（书名、人名、地名、日期、数字照原样写）。说法前后变了的以后来的为准。300 字以内；只写对话里有的，不编，不写客套。";
+/// What `save_summary` reads.
+const SEGMENT_FORMAT: &str = "第一行写「话题：」加 8 个字以内的话题名，第二行起写摘要。";
+pub const WEEK_PART: &str = "下面是同一周里几段对话的摘要（可能还有这一周已经合好的摘要）。把它们合成这一周的摘要：同一件事归在一起，留下结论、定下的事、没做完的、具体的名字、日期和数字；前后说法变了的以后来的为准，并写明改过。500 字以内，不编。只输出摘要正文。";
+pub const MONTH_PART: &str = "下面是同一个月里几周的摘要（可能还有这个月已经合好的摘要）。把它们合成这个月的摘要：同一件事归在一起，留下结论、定下的事、还没做完的、具体的名字、日期和数字；前后说法变了的以后来的为准。600 字以内，不编。只输出摘要正文。";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Segment {
@@ -427,13 +434,39 @@ pub fn save_fold(conn: &Connection, session: i64, job: &Job, content: &str) -> R
     tx.commit()
 }
 
+/// A segment's instructions: `part` (mine or `SEGMENT_PART`) and the 话题 line.
+pub fn segment_prompt(part: &str) -> String {
+    format!("{MARK}{part}\n{SEGMENT_FORMAT}")
+}
+
+/// The parts in use (mine or the built-in ones), read once a pass.
+#[derive(Debug, Clone)]
+pub struct Parts {
+    pub segment: String,
+    pub week: String,
+    pub month: String,
+}
+
+impl Default for Parts {
+    fn default() -> Self {
+        Parts { segment: SEGMENT_PART.into(), week: WEEK_PART.into(), month: MONTH_PART.into() }
+    }
+}
+
+impl Parts {
+    pub fn read(conn: &Connection) -> Self {
+        let p = |k| super::prompts::part(conn, k);
+        Parts { segment: p(SEGMENT_KEY), week: p(WEEK_KEY), month: p(MONTH_KEY) }
+    }
+}
+
 /// What a job sends: the instructions and the material.
-pub fn request(job: &Job) -> (&'static str, String) {
+pub fn request(job: &Job, parts: &Parts) -> (String, String) {
     match job {
-        Job::Summary(_, text) => (SEGMENT_PROMPT, text.clone()),
+        Job::Summary(_, text) => (segment_prompt(&parts.segment), text.clone()),
         Job::Week { had, text, .. } | Job::Month { had, text, .. } => {
-            let prompt = if matches!(job, Job::Week { .. }) { WEEK_PROMPT } else { MONTH_PROMPT };
-            (prompt, match had {
+            let part = if matches!(job, Job::Week { .. }) { &parts.week } else { &parts.month };
+            (format!("{MARK}{part}"), match had {
                 Some(h) => format!("【已经合好的】\n{h}\n\n【新加的】\n{text}"),
                 None => text.clone(),
             })
@@ -442,10 +475,10 @@ pub fn request(job: &Job) -> (&'static str, String) {
 }
 
 /// One model call for a job: its text.
-pub async fn write(target: &Target, opts: Options, job: &Job) -> Result<String, String> {
-    let (system, user) = request(job);
+pub async fn write(target: &Target, opts: Options, job: &Job, parts: &Parts) -> Result<String, String> {
+    let (system, user) = request(job, parts);
     let mut out = String::new();
-    provider::stream(target.clone(), vec![Msg::new("system", system), Msg::new("user", &user)], opts, |e| {
+    provider::stream(target.clone(), vec![Msg::new("system", &system), Msg::new("user", &user)], opts, |e| {
         if let Event::Content(t) = e {
             out.push_str(&t);
         }
@@ -470,14 +503,14 @@ pub fn save(conn: &Connection, session: i64, job: &Job, r: Result<String, String
 /// The mock model's replies (provider.rs).
 pub fn mock_reply(system: &str, user: &str) -> String {
     let says = |l: &str| l.strip_prefix("Elen：").map(|t| t.split(['。', '！', '？', '\n']).next().unwrap_or("").to_string());
-    if system == SEGMENT_PROMPT {
+    if system.ends_with(SEGMENT_FORMAT) {
         let asked: Vec<String> = user.lines().filter_map(says).filter(|s| !s.is_empty()).collect();
         let topic: String = asked.first().map(|s| s.chars().take(6).collect()).unwrap_or_else(|| "闲聊".into());
         format!("话题：{topic}\n模拟摘要：{}。", asked.join("；"))
     } else {
         // what was merged and what is new, kept
         let said: Vec<&str> = user.split("摘要：").skip(1).map(|p| p.split('。').next().unwrap_or("")).filter(|p| !p.is_empty()).collect();
-        format!("模拟{}摘要：{}。", if system == WEEK_PROMPT { "周" } else { "月" }, said.join("；"))
+        format!("模拟{}摘要：{}。", if system.contains("同一个月") { "月" } else { "周" }, said.join("；"))
     }
 }
 
@@ -578,12 +611,12 @@ async fn pass(app: &AppHandle) -> Result<(), String> {
     // the 记忆本 too (2.0 P5): when I asked, or 常驻 is over its size
     let memo = st.youzi.with_db(|c| super::memory::tidy_needed(c))?;
     if !jobs.is_empty() || memo.is_some() {
-        let code = st.youzi.with_db(|c| profile(c))?;
+        let (code, parts) = st.youzi.with_db(|c| Ok((profile(c)?, Parts::read(c))))?;
         let (route, _, started) = super::schedule::route(&st.youzi, Some(&code)).await?;
         // thinking and 强度 as the 整理 preset says (each job a call of its own)
         let opts = Options { thinking: Some(route.level.thinking()), effort: route.level.effort(), max_tokens: Some(2000 + if route.level.thinking() { room(route.window) } else { 0 }), ..Default::default() };
         for (s, job) in &jobs {
-            let r = write(&route.target, opts.clone(), job).await;
+            let r = write(&route.target, opts.clone(), job, &parts).await;
             if let Err(e) = st.youzi.with_db(|c| save(c, *s, job, r)) {
                 eprintln!("[tidy] {e}");
             }
@@ -691,7 +724,9 @@ pub fn youzi_tidy_profile_set(state: tauri::State<AppState>, model: String) -> R
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Block {
+    /// system | earlier | raw | recalled; a 子代理's: prompt (with its name in `label`).
     pub key: &'static str,
+    pub label: Option<String>,
     pub tokens: i64,
     /// How many (messages, summaries, snippets); 0 for one text.
     pub count: usize,
@@ -707,10 +742,14 @@ pub struct Whole {
     pub raw_day: Option<String>,
 }
 
-/// What the next message of the main conversation sends before its own text: the floor and persona, the earlier
-/// summaries, the recent text; and what the last reply recalled.
-pub fn whole(conn: &Connection) -> Result<Whole, String> {
-    let session = super::talk::main_id(conn)?;
+/// What the next message of the main conversation (None) or a 子对话 sends before its own text: its system message, the
+/// earlier summaries, the recent text; and what the last reply recalled.
+pub fn whole(conn: &Connection, side: Option<i64>) -> Result<Whole, String> {
+    let session = match side {
+        Some(id) if super::talk::kind(conn, id)? == super::talk::SIDE => id,
+        Some(_) => return Err("找不到这个对话，可能已经被删除了".into()),
+        None => super::talk::main_id(conn)?,
+    };
     let system = super::talk::system(conn, session)?;
     let from = raw_from(conn, session, RAW)?;
     let earlier = earlier(conn, session, from)?;
@@ -723,23 +762,32 @@ pub fn whole(conn: &Connection) -> Result<Whole, String> {
         Some(run) => super::recall::of_run(conn, run)?.0,
         None => vec![],
     };
-    let earlier_text = earlier.text().unwrap_or_default();
+    let earlier_text = if side.is_some() { earlier.text_under(EARLIER_SIDE_HEAD) } else { earlier.text() }.unwrap_or_default();
     let recall_text = super::recall::block(&recalled);
     Ok(Whole {
         blocks: vec![
-            Block { key: "system", tokens: estimate(&system), count: 0, text: system },
-            Block { key: "earlier", tokens: estimate(&earlier_text), count: earlier.items.len(), text: earlier_text },
-            Block { key: "raw", tokens: estimate(&raw_text), count: raw.len(), text: raw_text },
-            Block { key: "recalled", tokens: estimate(&recall_text), count: recalled.len(), text: recall_text },
+            Block { key: "system", label: None, tokens: estimate(&system), count: 0, text: system },
+            Block { key: "earlier", label: None, tokens: estimate(&earlier_text), count: earlier.items.len(), text: earlier_text },
+            Block { key: "raw", label: None, tokens: estimate(&raw_text), count: raw.len(), text: raw_text },
+            Block { key: "recalled", label: None, tokens: estimate(&recall_text), count: recalled.len(), text: recall_text },
         ],
         dropped: earlier.dropped,
         raw_day,
     })
 }
 
+/// 手册 → 看全文: `main`, `side:<id>` or `agent:<id>` (a 子代理: each of its prompts as sent, handbook.rs).
 #[tauri::command]
-pub fn youzi_main_whole(state: tauri::State<AppState>) -> Result<Whole, String> {
-    state.youzi.with_db(|c| whole(c))
+pub fn youzi_whole(state: tauri::State<AppState>, target: String) -> Result<Whole, String> {
+    if let Some(id) = target.strip_prefix("agent:") {
+        let blocks = super::handbook::agent_prompts(&state, id)?.into_iter().map(|(name, text)| Block { key: "prompt", label: Some(name), tokens: estimate(&text), count: 0, text }).collect();
+        return Ok(Whole { blocks, dropped: 0, raw_day: None });
+    }
+    let side = match target.strip_prefix("side:") {
+        Some(id) => Some(id.parse::<i64>().map_err(|_| "找不到这个对话，可能已经被删除了")?),
+        None => None,
+    };
+    state.youzi.with_db(|c| whole(c, side))
 }
 
 #[cfg(test)]
