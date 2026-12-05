@@ -56,8 +56,6 @@ function FolderTabs(props: { module: string; path: string }) {
   );
 }
 
-const RINGS = Array.from({ length: 64 }, (_, i) => i);
-
 /** A value that follows `value` after `ms`, starting from `first` (the pile behind the front page: the front page
  *  paints first, also when coming back from the desk). */
 function useLate<T>(value: T, ms: number, first: T): T {
@@ -94,7 +92,6 @@ export function PaperStack(props: { children: ReactNode }) {
   if (!front) return null;
   const mod = splitPath(front.path).module;
   const def = moduleById(mod);
-  const youzi = mod === "youzi";
   // the front page and the address change in two renders (closing or opening a page): until the address is this
   // page's, the paper stays blank — else the old page mounts here for a frame and runs its effects again
   // (芝麻开门 met locked would start Touch ID as the page closes)
@@ -119,25 +116,16 @@ export function PaperStack(props: { children: ReactNode }) {
       })}
       <div ref={frontRef} key={front.id} className="pm-page front" aria-label={def.label}>
         <FolderTabs module={mod} path={path.startsWith(`/${mod}`) ? path : front.path} />
-        <main className={`paper pm-sheet ${youzi ? "lined" : ""}`} data-hand="sheet" data-seed={seedOf(mod)} data-tilt="-0.3">
+        <main className="paper pm-sheet" data-hand="sheet" data-seed={seedOf(mod)} data-tilt="-0.3">
           <div className="paper-scroll">
             {ours && <Oops where={pageName(path)} reset={path}>{props.children}</Oops>}
           </div>
         </main>
-        {youzi ? (
-          // 柚子's page is a spiral notepad: the rings along its top edge (柚子 sits inside, left of the input)
-          <span className="rings" aria-hidden>
-            {RINGS.map((i) => (
-              <i key={i} />
-            ))}
+        <span className="slap pm-slap-in is-in" style={{ "--pm-delay": ".3s" } as React.CSSProperties} aria-hidden>
+          <span style={{ transform: "rotate(-8deg)", display: "inline-flex" }}>
+            <ModuleIcon def={def} size={64} />
           </span>
-        ) : (
-          <span className="slap pm-slap-in is-in" style={{ "--pm-delay": ".3s" } as React.CSSProperties} aria-hidden>
-            <span style={{ transform: "rotate(-8deg)", display: "inline-flex" }}>
-              <ModuleIcon def={def} size={64} />
-            </span>
-          </span>
-        )}
+        </span>
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 // 柚子 (2.0 P3, docs/design.md「柚子」): its pages are 柚子 (the main conversation), 子对话 (Sides.tsx), 定时, 知识库 and 手册.
-// The main conversation is one, with no title: a spiral notepad of days (a date line each), the big pomelo left of the
+// The main conversation is one, with no title: one page of days (a date line each), the big pomelo left of the
 // input whose face follows what 柚子 is doing and the mood of its last reply. Enter while it writes queues the line,
 // ⌘Enter cuts in (conversation.tsx). What a 定时任务 wrote joins it, tagged, with a dot until looked at. A search hit in
 // a 子对话 (here or from ⌘K) opens on 子对话; one in the main conversation scrolls there (loading earlier pages).

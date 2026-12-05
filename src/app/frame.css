@@ -55,14 +55,9 @@
 .paper { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 0 0 0 16px; }
 .paper.pm-sheet { padding: 0 0 0 16px; }
 .paper-scroll { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; }
-/* 柚子那一页是横线本 */
-.paper.lined > [data-hand-painted] { background-image: repeating-linear-gradient(transparent 0 33px, color-mix(in srgb, var(--color-line) 85%, transparent) 33px 34.5px) !important; background-position: 0 70px !important; background-size: auto !important; }
 .peek { position: absolute; left: calc(100% - 26px); top: 80px; z-index: 2; }
 .peek > .pm-tip { top: 50px; }
 .slap { position: absolute; left: -22px; top: -30px; z-index: 20; pointer-events: none; }
-/* 柚子那一页是线圈本：上边一排线圈 */
-.rings { position: absolute; left: 26px; right: 18px; top: -11px; z-index: 12; display: flex; gap: 25px; height: 24px; overflow: hidden; pointer-events: none; }
-.rings > i { flex: none; width: 12px; height: 22px; border: 2.5px solid var(--color-pen); border-radius: 6px; background: var(--color-desk); opacity: .85; }
 /* 纸签比纸上面那条桌面矮 5：手画的上边和抬起来的那 4 都不会被顶栏切掉 */
 .ftabs { position: absolute; left: 150px; top: -25px; display: flex; gap: 6px; height: 35px; z-index: 0; }
 .ft { position: relative; height: 35px; padding: 0 18px 10px; font-size: 15px; outline: none; }
