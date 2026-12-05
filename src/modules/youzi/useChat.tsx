@@ -13,7 +13,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button } from "@/shared/ui";
 import type { JanitorCard } from "./assistants/janitorApi";
-import { MAIN_KEY, SIDES_KEY, STATUS_KEY, youziApi, type ActiveRun, type Ask, type ChatMessage, type MessageFile, type Note, type Passage, type YouziStatus, type Query, type ReadingProgress, type Sent, type Source, type StreamEvent, type Card, type FileEdit, type UsedMemory, type Recalled, type Delegation } from "./api";
+import { MAIN_KEY, SIDES_KEY, STATUS_KEY, youziApi, type ActiveRun, type Ask, type ChatMessage, type FileInfo, type Note, type Passage, type YouziStatus, type Query, type ReadingProgress, type Sent, type Source, type StreamEvent, type Card, type FileEdit, type UsedMemory, type Recalled, type Delegation } from "./api";
 
 export const messagesKey = (id: number | null) => ["youzi", "messages", id];
 
@@ -33,7 +33,7 @@ type Live = {
   /** Waiting for the local model. */
   queued: boolean;
   /** A new question's files and page (shown at once with it). */
-  files: MessageFile[];
+  files: FileInfo[];
   page: Query | null;
   reading: ReadingProgress | null;
   notes: Note[];
@@ -177,7 +177,7 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
 
   /** Starts a reply (send / edit / regenerate) and lays it over the path as it streams. `cut`: 插话 — the reply being
    *  written here is ending, this one starts anyway. The call may send nothing (null: the queue was empty). */
-  const run = async (kind: Live["kind"], prompts: string[], call: (on: (e: StreamEvent) => void) => Promise<Sent | null>, files: MessageFile[] = [], page: Query | null = null, cut = false): Promise<Sent | null> => {
+  const run = async (kind: Live["kind"], prompts: string[], call: (on: (e: StreamEvent) => void) => Promise<Sent | null>, files: FileInfo[] = [], page: Query | null = null, cut = false): Promise<Sent | null> => {
     if (current == null) return null;
     if (!cut && (livesRef.current.some((l) => l.sessionId === current && !l.done) || activeIn(status, current))) return null;
     const l: Live = { kind, prompts, sessionId: current, messageId: null, runId: null, asks: [], janitor: null, delegations: null, recalled: null, content: "", reasoning: "", reasoningStart: null, reasoningMs: null, done: false, queued: false, files, page, reading: null, notes: [], queries: [], sources: [], card: null, edit: null };
@@ -251,7 +251,7 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
   const writing = [...new Set([...lives.flatMap((l) => (!l.done ? [l.sessionId] : [])), ...(status?.active ?? []).map((a) => a.session)])];
 
   /** ASK answered after its reply ended: the answer goes on as a new message. */
-  const followUp = (text: string) => current != null && void run("send", [text], (on) => youziApi.send(current, text, { attachments: [], passages: [], memories: [] }, null, [], on));
+  const followUp = (text: string) => current != null && void run("send", [text], (on) => youziApi.send(current, text, { attachments: [], passages: [] }, null, [], on));
   return { live, busyHere, run, shownWith, writing, followUp };
 }
 

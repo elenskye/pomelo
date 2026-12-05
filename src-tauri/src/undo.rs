@@ -358,7 +358,7 @@ pub(crate) mod tests {
     /// 「发给云端」 are steps too.
     #[test]
     fn youzi_knowledge_changes_undo() {
-        use crate::youzi::knowledge::{self as kb, Owner};
+        use crate::youzi::knowledge as kb;
         use crate::youzi::{chat, store};
         let c = store::tests::memory_db();
         let dir = crate::db::tests::temp_dir("undo-knowledge");
@@ -374,14 +374,14 @@ pub(crate) mod tests {
         step(&c, &mut h, &|c| kb::add_folder(c, lib, &dir.join("资料"), &dir.join("data")).map(|_| ()));
         let f = kb::sources(&c, None).unwrap()[0].id;
         step(&c, &mut h, &|c| kb::set_cloud(c, f, false));
-        step(&c, &mut h, &|c| kb::set_chosen(c, Owner::Session(s), &[lib]));
+        step(&c, &mut h, &|c| kb::set_chosen(c, s, &[lib]));
         step(&c, &mut h, &|c| kb::set_knowledge(c, s, true));
         step(&c, &mut h, &|c| kb::delete_library(c, lib));
-        assert!(kb::sources(&c, None).unwrap().is_empty() && kb::chosen(&c, Owner::Session(s)).unwrap().is_empty());
+        assert!(kb::sources(&c, None).unwrap().is_empty() && kb::chosen(&c, s).unwrap().is_empty());
         undo(&c, &mut h).unwrap();
-        assert_eq!((kb::sources(&c, None).unwrap()[0].cloud, kb::chosen(&c, Owner::Session(s)).unwrap()), (false, vec![lib]));
+        assert_eq!((kb::sources(&c, None).unwrap()[0].cloud, kb::chosen(&c, s).unwrap()), (false, vec![lib]));
         undo(&c, &mut h).unwrap();
-        assert_eq!(kb::scope(&c, Some(s), None, None, false).unwrap(), None);
+        assert_eq!(kb::scope(&c, Some(s), None, false).unwrap(), None);
         undo(&c, &mut h).unwrap();
         undo(&c, &mut h).unwrap();
         assert!(kb::sources(&c, None).unwrap()[0].cloud);

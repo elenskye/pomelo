@@ -11,11 +11,11 @@
 //! - A new one starts blank or from a template (`side_templates`: name, prompt, icon and setup; the 手册's 子对话模板,
 //!   mine to make, change, reorder and delete; the old 用途预设 became these), or from the main conversation's card
 //!   (act/side.rs).
-//! - Unlisted (`unlisted!`): every kind but main and side stays out of ⌘K, 对话搜索 and the sticker book's count.
+//! - Unlisted (`unlisted!`): every kind but main and side stays out of ⌘K and the sticker book's count.
 //! - Everything here is undoable (`with_youzi_undo`); none of it touches `updated_at` (= last activity).
 
 use super::chat::NEW_TITLE;
-use super::knowledge::{self, Owner};
+use super::knowledge;
 use super::tools::{Group, SIDE_GROUPS};
 use crate::modules::common::{err, Tx};
 use crate::AppState;
@@ -161,7 +161,7 @@ pub fn list(conn: &Connection) -> Result<Vec<SideRow>, String> {
         .map_err(err)?;
     let mut out: Vec<SideRow> = rows.collect::<Result<_, _>>().map_err(err)?;
     for row in &mut out {
-        row.setup.libraries = knowledge::chosen(conn, Owner::Session(row.id))?;
+        row.setup.libraries = knowledge::chosen(conn, row.id)?;
     }
     Ok(out)
 }
@@ -175,7 +175,7 @@ pub fn setup(conn: &Connection, session: i64) -> Result<Setup, String> {
         .optional()
         .map_err(err)?
         .ok_or("找不到这个对话，可能已经被删除了")?;
-    s.libraries = knowledge::chosen(conn, Owner::Session(session))?;
+    s.libraries = knowledge::chosen(conn, session)?;
     Ok(s)
 }
 
@@ -192,7 +192,7 @@ pub fn set_setup(conn: &Connection, id: i64, setup: &Setup) -> Result<(), String
     .map_err(err)?;
     let known: HashSet<i64> = knowledge::libraries(&tx)?.into_iter().map(|l| l.id).collect();
     let libraries: Vec<i64> = s.libraries.into_iter().filter(|l| known.contains(l)).collect();
-    knowledge::set_chosen(&tx, Owner::Session(id), &libraries)?;
+    knowledge::set_chosen(&tx, id, &libraries)?;
     knowledge::set_knowledge(&tx, id, !libraries.is_empty())?;
     tx.commit()
 }
@@ -509,9 +509,9 @@ mod tests {
         let lib = knowledge::create_library(&c, "雅思").unwrap();
         set_setup(&c, id, &Setup { libraries: vec![lib, lib, 999], ..on.clone() }).unwrap();
         assert_eq!(setup(&c, id).unwrap().libraries, [lib]);
-        assert!(knowledge::scope(&c, Some(id), None, None, false).unwrap().is_some_and(|s| s.libraries == ["雅思"]));
+        assert!(knowledge::scope(&c, Some(id), None, false).unwrap().is_some_and(|s| s.libraries == ["雅思"]));
         set_setup(&c, id, &Setup { memo_read: false, ..Setup::default() }).unwrap();
-        assert!(req(&c).memory.is_empty() && knowledge::scope(&c, Some(id), None, None, false).unwrap().is_none());
+        assert!(req(&c).memory.is_empty() && knowledge::scope(&c, Some(id), None, false).unwrap().is_none());
         // the main conversation can't be set up
         assert!(set_setup(&c, talk::main_id(&c).unwrap(), &on).is_err());
         // templates carry the same
@@ -540,7 +540,7 @@ mod tests {
         // a third 子对话 with nothing chosen: 查知识库 searches the Inbox; its switch stays off
         let other = create(&c, "丙", "", None).unwrap();
         assert_eq!(knowledge::tool_scope(&c, other, false).unwrap().map(|s| s.libraries), Some(vec!["Inbox".to_string()]));
-        assert!(knowledge::scope(&c, Some(other), None, None, false).unwrap().is_none());
+        assert!(knowledge::scope(&c, Some(other), None, false).unwrap().is_none());
         // the Inbox is never renamed or deleted; a copy can be renamed; taking it out leaves the file
         assert!(knowledge::rename_library(&c, inbox, "收件箱").is_err() && knowledge::delete_library(&c, inbox).is_err());
         knowledge::rename_source(&c, there[0].id, "笔记").unwrap();

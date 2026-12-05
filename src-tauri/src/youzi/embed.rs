@@ -1,4 +1,4 @@
-//! Turning text into vectors, for project file indexes and memories:
+//! Turning text into vectors (search.db, the 知识库, the main conversation's recall, memories):
 //! - Real: the manifest's embedding model behind llmctl.sh on 127.0.0.1:8081 (OpenAI-compatible,
 //!   never through a proxy). `prepare` starts it when needed (runtime::ensure). Questions are
 //!   phrased with the model's `query` template; stored text is embedded as is.

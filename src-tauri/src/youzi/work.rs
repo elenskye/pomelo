@@ -605,10 +605,10 @@ mod tests {
         record_target(&c, b.user_id, &t).unwrap();
         finish(&c, b.run_id, b.reply_id, &Outcome { content: "改了 1 段".into(), state: "completed", ..Default::default() }).unwrap();
         assert_eq!(chat::path(&c, b.session_id).unwrap()[0].edit_file.as_ref(), Some(&t));
-        let again = chat::begin_version(&c, b.reply_id, None, "local:x", "X", &[], &[]).unwrap();
+        let again = chat::begin_version(&c, b.reply_id, None, "local:x", "X", &[]).unwrap();
         assert_eq!(again.request.edit.as_ref(), Some(&t));
         finish(&c, again.run_id, again.reply_id, &Outcome { content: "x".into(), state: "completed", ..Default::default() }).unwrap();
-        let edited = chat::begin_version(&c, b.user_id, Some("只改错别字"), "local:x", "X", &[], &[]).unwrap();
+        let edited = chat::begin_version(&c, b.user_id, Some("只改错别字"), "local:x", "X", &[]).unwrap();
         assert_eq!(edited.request.edit.as_ref(), Some(&t));
         assert_eq!(target_of(&c, edited.user_id).unwrap().as_ref(), Some(&t));
     }

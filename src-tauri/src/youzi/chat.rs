@@ -1,11 +1,11 @@
-//! Conversations (projects / attachments come in later phases):
+//! Conversations:
 //! - A session's displayed path starts at `active_root_id` and follows each message's
 //!   `active_child_id`; versions are siblings. Damaged links fall back to the newest child.
 //! - Sending appends a question and an empty streaming reply to the end of that path in one
 //!   transaction (a new session is created in the same step: drafts never leave empty sessions),
 //!   then one background task streams the reply: deltas go to the page, the text is checkpointed
 //!   every 0.75 s, and the run is finished exactly once (completed / failed / cancelled /
-//!   interrupted on quit). One reply (or summary) at a time per conversation; different conversations,
+//!   interrupted on quit). One reply at a time per conversation; different conversations,
 //!   定时任务 and assistants run side by side (cloud models answer together; the local server takes
 //!   requests in turn, provider.rs `local_turn`, and a waiting reply shows 排队中).
 //! - Versions (phase 2): editing a question adds a sibling question + reply; regenerate / retry add
@@ -14,13 +14,11 @@
 //!   question's ancestors.
 //! - Title = the first non-empty line of the first question (40 chars) unless the user renamed it
 //!   (editing the first question re-titles an auto title).
-//! - What the model gets (phase 4, context.rs): the composed instructions, the applicable summary,
-//!   the history after it and the question, fitted into the model's window when the reply starts.
-//!   A new session saves the draft's own instructions / preset with its first question.
-//! - Files (phase 5): a question keeps its attachments and the project files (versions) it used;
-//!   an edited question keeps them too. The material goes with the question, or is read in
+//! - What the model gets (context.rs): the composed instructions, the summaries of what came before the recent text
+//!   (tidy.rs), the recent text and the question, fitted into the model's window when the reply starts.
+//! - Files (phase 5): a question keeps its attachments; an edited question keeps them too. The material goes with the question, or is read in
 //!   segments when it doesn't fit (reading.rs). Retrieved passages are kept with the run.
-//! - Memories (phase 6) chosen before the question is saved go with the run (memory.rs).
+//! - The 记忆本's archive memos found for the question (`generate`, memory.rs) are kept with the run.
 //! - Looking things up in Pomelo (v0.3.5, data.rs): a reply may call the modules' read-only tools
 //!   for up to `data::MAX_ROUNDS` rounds, then must answer. Room is kept for the definitions and the
 //!   results (cut to fit); each lookup is saved with the run (run_queries) and shown as it happens.
@@ -38,8 +36,8 @@
 //!   类型 from 书单 / 影单检索 first.
 //! - Citations (v0.4, cite.rs): retrieved passages and what 柚子's search finds are numbered as
 //!   the reply goes (saved and sent as they grow); the reply cites them as [n].
-//! - 知识库 (v0.4.5, knowledge.rs): its passages come like project file passages (the page retrieves
-//!   them before sending); a new conversation keeps the draft's switch and libraries. A folder's
+//! - 知识库 (v0.4.5, knowledge.rs): its passages go with the question (the page retrieves them before sending,
+//!   `youzi_retrieve`); a new conversation keeps the draft's switch and libraries. A folder's
 //!   passage has no stored copy, so reading in segments keeps no note row for it.
 //! - Work (v0.4.5 阶段 9, work.rs): a question may carry a file to change (改文件; its new versions keep
 //!   it); its reply proposes changes paragraph by paragraph into a card instead of answering. Any reply
@@ -52,9 +50,9 @@
 //!   its last question can be regenerated or edited and resent, and the old one goes (`begin_version`). Its replies end
 //!   with a mood line Rust takes off (talk.rs `split_mood`). A batch (the queue, talk.rs) is several questions saved in
 //!   a row and answered by one reply. What a session is told comes from its kind (`context::request`): the persona for
-//!   the main conversation, temp sessions and schedules' runs; a 子对话's own prompt (no tools, no memories).
+//!   the main conversation, temp sessions and schedules' runs; a 子对话's own prompt and its setup (library.rs).
 //! - Sending / generating / switching are not undoable. No branch changes in a conversation while
-//!   its reply or summary is written (they share its slot).
+//!   its reply is written.
 
 use super::act;
 use super::ask;
@@ -65,9 +63,9 @@ use super::work;
 use super::skills;
 use super::tools;
 use super::cite::{self, Sources};
-use super::context::{self, Counter, Request, Sizes, SummaryJob, Turn};
+use super::context::{self, Counter, Request, Sizes, Turn};
 use super::data::{self, Query};
-use super::files::{self, MessageFile};
+use super::files::{self, FileInfo};
 use super::index::Passage;
 use super::memory::{self, UsedMemory};
 use super::reading::{self, Reader};
@@ -116,8 +114,8 @@ pub struct Message {
     /// 1-based position among its versions, and how many there are.
     pub version_index: i64,
     pub version_count: i64,
-    /// Questions: attachments, then project files.
-    pub files: Vec<MessageFile>,
+    /// Questions: their attachments.
+    pub files: Vec<FileInfo>,
     /// Replies: notes from reading material in segments.
     pub notes: Vec<Note>,
     /// 年度总结: Atlas's scenes, folded under the letter (atlas.rs `preview`).
@@ -379,7 +377,7 @@ fn fill(conn: &Connection, session_id: i64, out: &mut [Message]) -> Result<(), S
         m.version_count = list.len().max(1) as i64;
         m.version_index = list.iter().position(|x| *x == m.id).map_or(1, |i| i as i64 + 1);
         if m.role == "user" {
-            m.files = files::message_files(conn, m.id)?;
+            m.files = files::attachments_of(conn, m.id)?;
             m.edit_file = work::target_of(conn, m.id)?;
             if let Some(run) = m.run_id {
                 m.page = data::page_of(conn, run)?;
@@ -419,8 +417,6 @@ pub struct Begun {
 pub struct Extras {
     pub attachments: Vec<i64>,
     pub passages: Vec<Passage>,
-    /// Memories chosen for it (memory.rs).
-    pub memories: Vec<UsedMemory>,
     /// The page it was asked on (the 小窗), and the page's own report.
     pub page: Option<(Query, String)>,
     /// Skills it asked for (keys, checked).
@@ -480,7 +476,7 @@ pub fn begin_run_in(conn: &Connection, session_id: i64, prompts: &[String], mode
     // the main conversation's attachments go with their own question only (a 子对话's within its recent text, a temp one's
     // all keep going)
     let earlier: Vec<i64> = if kind == super::talk::MAIN { vec![] } else { shown.iter().filter(|m| m.role == "user").map(|m| m.id).collect() };
-    request.sources = reading::sources(&tx, &earlier, &extras.attachments, &[], &extras.passages)?;
+    request.sources = reading::sources(&tx, &earlier, &extras.attachments, &extras.passages)?;
 
     tx.execute("INSERT INTO runs (session_id, model, model_name, state) VALUES (?1, ?2, ?3, 'running')", params![session_id, model, model_name]).map_err(err)?;
     let run_id = tx.last_insert_rowid();
@@ -498,7 +494,6 @@ pub fn begin_run_in(conn: &Connection, session_id: i64, prompts: &[String], mode
     }
     files::attach(&tx, user_id, &extras.attachments)?;
     reading::record_passages(&tx, run_id, &extras.passages)?;
-    memory::record_used(&tx, run_id, &extras.memories)?;
     if let Some((q, report)) = &extras.page {
         data::save_page(&tx, run_id, report, q)?;
         request.page = Some(q.clone());
@@ -589,13 +584,12 @@ pub fn switch_version(conn: &Connection, id: i64, delta: i64) -> Result<i64, Str
 /// The main conversation (2.0 P3) has no versions: only its last question, and the old question or reply goes (what was
 /// joined after it moves under the new reply).
 #[cfg(test)]
-pub fn begin_version(conn: &Connection, source: i64, edited: Option<&str>, model: &str, model_name: &str, passages: &[Passage], memories: &[UsedMemory]) -> Result<Begun, String> {
-    begin_version_in(conn, source, edited, model, model_name, passages, memories, None)
+pub fn begin_version(conn: &Connection, source: i64, edited: Option<&str>, model: &str, model_name: &str, passages: &[Passage]) -> Result<Begun, String> {
+    begin_version_in(conn, source, edited, model, model_name, passages, None)
 }
 
 /// `begin_version` with the window the reply will work in (`Extras::window`).
-#[allow(clippy::too_many_arguments)]
-pub fn begin_version_in(conn: &Connection, source: i64, edited: Option<&str>, model: &str, model_name: &str, passages: &[Passage], memories: &[UsedMemory], window: Option<i64>) -> Result<Begun, String> {
+pub fn begin_version_in(conn: &Connection, source: i64, edited: Option<&str>, model: &str, model_name: &str, passages: &[Passage], window: Option<i64>) -> Result<Begun, String> {
     let tx = Tx::begin(conn)?;
     let src = node(&tx, source)?;
     let main = super::talk::kind(&tx, src.session_id)? == super::talk::MAIN;
@@ -675,7 +669,7 @@ pub fn begin_version_in(conn: &Connection, source: i64, edited: Option<&str>, mo
     ask::cancel_in_session(&tx, src.session_id)?;
     let mut request = context::request_at(&tx, src.session_id, &turns, &prompt, Some(from))?;
     let attachments: Vec<i64> = files::attachments_of(&tx, asked)?.into_iter().map(|f| f.id).collect();
-    request.sources = reading::sources(&tx, &earlier, &attachments, &[], passages)?;
+    request.sources = reading::sources(&tx, &earlier, &attachments, passages)?;
 
     let session_id = src.session_id;
     tx.execute("INSERT INTO runs (session_id, model, model_name, state) VALUES (?1, ?2, ?3, 'running')", params![session_id, model, model_name]).map_err(err)?;
@@ -695,7 +689,6 @@ pub fn begin_version_in(conn: &Connection, source: i64, edited: Option<&str>, mo
     };
     request.edit = work::target_of(&tx, asked)?;
     reading::record_passages(&tx, run_id, passages)?;
-    memory::record_used(&tx, run_id, memories)?;
     // the question keeps the page it was asked on (an edit's copy shows on the new question)
     let asked_run: Option<i64> = tx.query_row("SELECT run_id FROM messages WHERE id = ?1", [asked], |r| r.get(0)).map_err(err)?;
     if let Some(from) = asked_run.filter(|r| *r != run_id) {
@@ -850,28 +843,22 @@ pub struct Reading {
     pub label: String,
 }
 
-/// What holds the slot: a reply or a summary.
-pub enum Job {
-    Reply(Arc<Shared>),
-    Summary(Arc<SummaryJob>),
-}
-
 struct Active {
     run_id: i64,
     session_id: i64,
     /// "local:<key>" | "cloud:<id>"
     model: String,
-    job: Job,
+    shared: Arc<Shared>,
     task: Option<tauri::async_runtime::JoinHandle<()>>,
 }
 
-/// A reply or summary being written (the status: what the pages show and can stop).
+/// A reply being written (the status: what the pages show and can stop).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveRun {
     pub run: i64,
     pub session: i64,
-    /// reply | summary
+    /// Always "reply" (the page's type still has "summary", which no longer runs).
     pub kind: &'static str,
     pub model: String,
     /// Reading material in segments: where it is.
@@ -882,7 +869,7 @@ pub struct ActiveRun {
     pub asking: bool,
 }
 
-/// Model work being written: one slot per conversation (a reply or a summary).
+/// Replies being written: one slot per conversation.
 #[derive(Default)]
 pub struct Runs {
     active: Mutex<Vec<Active>>,
@@ -915,16 +902,13 @@ impl Runs {
         self.lock()
             .iter()
             .map(|a| {
-                let (kind, reading, queued, asking) = match &a.job {
-                    Job::Reply(s) => ("reply", s.reading.lock().unwrap_or_else(|e| e.into_inner()).clone(), s.queued.load(Ordering::SeqCst), s.ask.waiting()),
-                    Job::Summary(_) => ("summary", None, false, false),
-                };
-                ActiveRun { run: a.run_id, session: a.session_id, kind, model: a.model.clone(), reading, queued, asking }
+                let s = &a.shared;
+                ActiveRun { run: a.run_id, session: a.session_id, kind: "reply", model: a.model.clone(), reading: s.reading.lock().unwrap_or_else(|e| e.into_inner()).clone(), queued: s.queued.load(Ordering::SeqCst), asking: s.ask.waiting() }
             })
             .collect()
     }
-    pub fn occupy(&self, run_id: i64, session_id: i64, model: &str, job: Job) {
-        self.lock().push(Active { run_id, session_id, model: model.to_string(), job, task: None });
+    pub fn occupy(&self, run_id: i64, session_id: i64, model: &str, shared: Arc<Shared>) {
+        self.lock().push(Active { run_id, session_id, model: model.to_string(), shared, task: None });
     }
     pub fn attach(&self, run_id: i64, task: tauri::async_runtime::JoinHandle<()>) {
         if let Some(a) = self.lock().iter_mut().find(|a| a.run_id == run_id) {
@@ -937,10 +921,7 @@ impl Runs {
     }
     /// ASK: my answer, to the reply waiting for it; that reply, if one was.
     fn answer(&self, run_id: i64, ask_id: i64, text: String) -> Option<Arc<Shared>> {
-        match self.lock().iter().find(|a| a.run_id == run_id).map(|a| &a.job) {
-            Some(Job::Reply(s)) if s.ask.answer(ask_id, text) => Some(s.clone()),
-            _ => None,
-        }
+        self.lock().iter().find(|a| a.run_id == run_id).map(|a| a.shared.clone()).filter(|s| s.ask.answer(ask_id, text))
     }
     fn take(&self, run_id: i64) -> Option<Active> {
         let mut g = self.lock();
@@ -957,10 +938,7 @@ fn end_active(app: &AppHandle, a: Active, state: &'static str) {
     if let Some(t) = &a.task {
         t.abort();
     }
-    match &a.job {
-        Job::Reply(shared) => finalize(app, shared, state, None),
-        Job::Summary(job) => context::end(app, job, state, None, 0, None),
-    }
+    finalize(app, &a.shared, state, None);
 }
 
 /// 插话 (talk.rs): the reply being written in `session` stops, kept and marked interrupted; its open card goes.
@@ -1067,9 +1045,9 @@ async fn compose(app: &AppHandle, shared: &Shared, route: &Route, request: &Requ
         return Ok((attach(request.messages_with(sel.dropped, &full)), sel.max_tokens, false, None));
     }
     // 读文件: the outline and the picked segments (smaller until they fit), the rest read with the tool
-    if reads_files && sources.iter().any(|s| matches!(s.kind, reading::Kind::Attachment | reading::Kind::ProjectFile)) {
+    if reads_files && sources.iter().any(|s| s.kind == reading::Kind::Attachment) {
         let st = app.state::<AppState>();
-        let kept: Vec<reading::Source> = sources.iter().filter(|s| !matches!(s.kind, reading::Kind::Attachment | reading::Kind::ProjectFile)).cloned().collect();
+        let kept: Vec<reading::Source> = sources.iter().filter(|s| s.kind != reading::Kind::Attachment).cloned().collect();
         let mut budget = window / 2;
         while budget >= 400 {
             let (directory, picked) = st.youzi.with_db(|c| skills::files::excerpts(c, &request.prompt, &sources, budget))?;
@@ -1179,10 +1157,10 @@ async fn load_images(app: &AppHandle, sources: &[reading::Source]) -> Result<Vec
     .map_err(|e| e.to_string())?
 }
 
-/// Big tables the question carries (attachments and project files): (artifact, name).
+/// Big tables the question carries (its attachments): (artifact, name).
 fn big_tables(conn: &Connection, sources: &[reading::Source]) -> Vec<(i64, String)> {
     let mut out: Vec<(i64, String)> = vec![];
-    for s in sources.iter().filter(|s| matches!(s.kind, reading::Kind::Attachment | reading::Kind::ProjectFile)) {
+    for s in sources.iter().filter(|s| s.kind == reading::Kind::Attachment) {
         if out.iter().any(|t| t.0 == s.artifact) {
             continue;
         }
@@ -2353,7 +2331,7 @@ pub(crate) fn start(app: &AppHandle, b: Begun, route: Route, on_event: Channel<S
     let st = app.state::<AppState>();
     let main = st.youzi.with_db(|c| super::talk::kind(c, b.session_id)).is_ok_and(|k| k == super::talk::MAIN);
     let shared = Arc::new(Shared { run_id: b.run_id, reply_id: b.reply_id, session_id: b.session_id, main, buf: Mutex::default(), done: Arc::default(), channel: on_event, reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default() });
-    st.youzi.runs.occupy(b.run_id, b.session_id, &route.model, Job::Reply(shared.clone()));
+    st.youzi.runs.occupy(b.run_id, b.session_id, &route.model, shared.clone());
     let task = tauri::async_runtime::spawn(generate(app.clone(), shared, route, b.request));
     st.youzi.runs.attach(b.run_id, task);
     st.youzi.changed();
@@ -2391,7 +2369,6 @@ pub async fn youzi_send(
     text: String,
     attachments: Vec<i64>,
     passages: Vec<Passage>,
-    memories: Vec<UsedMemory>,
     page: Option<data::PageContext>,
     skills: Option<Vec<String>>,
     on_event: Channel<StreamEvent>,
@@ -2410,11 +2387,8 @@ pub async fn youzi_send(
     });
     let st = app.state::<AppState>();
     let skills = st.youzi.with_db(|c| skills::checked_forced(c, st.youzi.env(), &skills.unwrap_or_default()))?;
-    // a 子对话's memories come with 读记忆 only (2.0 P6)
-    let side = st.youzi.with_db(|c| Ok(super::talk::kind(c, session_id)? == super::talk::SIDE && !super::library::setup(c, session_id)?.memo_read))?;
-    let memories = if side { vec![] } else { memories };
     let window = Some(context::window(&route).await);
-    let extras = Extras { attachments, passages, memories, page, skills, greeting: false, tag: None, window };
+    let extras = Extras { attachments, passages, page, skills, greeting: false, tag: None, window };
     let (b, sent_files) = st.youzi.with_db(|c| begin_after_queue(c, session_id, prompt, &route.model, &route.name, extras))?;
     let sent = start(&app, b, route, on_event);
     // the attachments go into the Inbox too (2.0 P6)
@@ -2436,19 +2410,19 @@ pub(crate) fn begin_after_queue(c: &Connection, session_id: i64, prompt: &str, m
 
 /// A new version of a question (edited text) and its reply.
 #[tauri::command]
-pub async fn youzi_edit(app: AppHandle, message_id: i64, text: String, passages: Vec<Passage>, memories: Vec<UsedMemory>, on_event: Channel<StreamEvent>) -> Result<Sent, String> {
+pub async fn youzi_edit(app: AppHandle, message_id: i64, text: String, passages: Vec<Passage>, on_event: Channel<StreamEvent>) -> Result<Sent, String> {
     let route = prepare(&app, session_of_message(&app, message_id)?).await?;
     let window = Some(context::window(&route).await);
-    let b = app.state::<AppState>().youzi.with_db(|c| begin_version_in(c, message_id, Some(&text), &route.model, &route.name, &passages, &memories, window))?;
+    let b = app.state::<AppState>().youzi.with_db(|c| begin_version_in(c, message_id, Some(&text), &route.model, &route.name, &passages, window))?;
     Ok(start(&app, b, route, on_event))
 }
 
 /// A new version of a reply (regenerate, or retry a failed / stopped / interrupted one).
 #[tauri::command]
-pub async fn youzi_regenerate(app: AppHandle, message_id: i64, passages: Vec<Passage>, memories: Vec<UsedMemory>, on_event: Channel<StreamEvent>) -> Result<Sent, String> {
+pub async fn youzi_regenerate(app: AppHandle, message_id: i64, passages: Vec<Passage>, on_event: Channel<StreamEvent>) -> Result<Sent, String> {
     let route = prepare(&app, session_of_message(&app, message_id)?).await?;
     let window = Some(context::window(&route).await);
-    let b = app.state::<AppState>().youzi.with_db(|c| begin_version_in(c, message_id, None, &route.model, &route.name, &passages, &memories, window))?;
+    let b = app.state::<AppState>().youzi.with_db(|c| begin_version_in(c, message_id, None, &route.model, &route.name, &passages, window))?;
     Ok(start(&app, b, route, on_event))
 }
 
@@ -2465,7 +2439,7 @@ pub fn youzi_switch_version(state: State<AppState>, message_id: i64, delta: i64)
     state.youzi.with_db(|c| switch_version(c, message_id, delta))
 }
 
-/// Stops the reply (what arrived so far is kept, marked cancelled) or the summary (nothing saved).
+/// Stops the reply (what arrived so far is kept, marked cancelled).
 #[tauri::command]
 pub fn youzi_stop(app: AppHandle, run_id: i64) -> Result<(), String> {
     let st = app.state::<AppState>();
@@ -2495,7 +2469,7 @@ pub(crate) mod tests {
     #[test]
     fn a_slot_per_conversation() {
         let runs = Runs::default();
-        let job = |run_id| Job::Reply(Arc::new(Shared { run_id, reply_id: run_id, session_id: 0, main: false, buf: Mutex::default(), done: Arc::default(), channel: Channel::new(|_| Ok(())), reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default() }));
+        let job = |run_id| Arc::new(Shared { run_id, reply_id: run_id, session_id: 0, main: false, buf: Mutex::default(), done: Arc::default(), channel: Channel::new(|_| Ok(())), reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default() });
         runs.occupy(1, 10, "cloud:claude", job(1));
         runs.occupy(2, 20, "local:qwen", job(2));
         assert!(runs.busy_in(10) && runs.busy_in(20) && !runs.busy_in(30));
@@ -2632,7 +2606,7 @@ pub(crate) mod tests {
         reply(&c, &b2, "a2");
 
         // regenerate the first reply: only q1 goes to the model, q2/a2 stay on the old branch
-        let r = begin_version(&c, b1.reply_id, None, "cloud:x", "X", &[], &[]).unwrap();
+        let r = begin_version(&c, b1.reply_id, None, "cloud:x", "X", &[]).unwrap();
         assert_eq!(uncached(r.request.messages()), [Msg::new("user", "q1")]);
         assert_eq!(r.user_id, b1.user_id); // the question is not duplicated
         assert_eq!(ids(&c, b1.session_id), [b1.user_id, r.reply_id]);
@@ -2653,7 +2627,7 @@ pub(crate) mod tests {
         let c = memory_db();
         let b1 = begin_run(&c, None, "第一问", "local:a", "A").unwrap();
         reply(&c, &b1, "答");
-        let e = begin_version(&c, b1.user_id, Some("  改过的第一问  "), "local:a", "A", &[], &[]).unwrap();
+        let e = begin_version(&c, b1.user_id, Some("  改过的第一问  "), "local:a", "A", &[]).unwrap();
         assert_ne!(e.user_id, b1.user_id);
         assert_eq!(uncached(e.request.messages()), [Msg::new("user", "改过的第一问")]);
         let p = path(&c, b1.session_id).unwrap();
@@ -2663,13 +2637,13 @@ pub(crate) mod tests {
         reply(&c, &e, "新答");
         let b2 = begin_run(&c, Some(b1.session_id), "第二问", "local:a", "A").unwrap();
         reply(&c, &b2, "答二");
-        let e2 = begin_version(&c, b2.user_id, Some("第二问改"), "local:a", "A", &[], &[]).unwrap();
+        let e2 = begin_version(&c, b2.user_id, Some("第二问改"), "local:a", "A", &[]).unwrap();
         assert_eq!(uncached(e2.request.messages()), [Msg::new("user", "改过的第一问"), Msg::new("assistant", "新答"), Msg::new("user", "第二问改")]);
 
-        assert!(begin_version(&c, b2.user_id, Some("   "), "local:a", "A", &[], &[]).is_err());
-        assert!(begin_version(&c, b2.reply_id, Some("x"), "local:a", "A", &[], &[]).is_err()); // replies aren't edited
-        assert!(begin_version(&c, e2.reply_id, None, "local:a", "A", &[], &[]).is_err()); // still streaming
-        assert!(begin_version(&c, b2.user_id, None, "local:a", "A", &[], &[]).is_err()); // questions aren't regenerated
+        assert!(begin_version(&c, b2.user_id, Some("   "), "local:a", "A", &[]).is_err());
+        assert!(begin_version(&c, b2.reply_id, Some("x"), "local:a", "A", &[]).is_err()); // replies aren't edited
+        assert!(begin_version(&c, e2.reply_id, None, "local:a", "A", &[]).is_err()); // still streaming
+        assert!(begin_version(&c, b2.user_id, None, "local:a", "A", &[]).is_err()); // questions aren't regenerated
     }
 
     #[test]
@@ -2693,15 +2667,15 @@ pub(crate) mod tests {
         // a schedule's result joins after it
         let joined = talk::append(&c, "定时 · 早报", "今天三件事", None).unwrap();
         // an earlier reply can't be regenerated; the last one can, and the old one goes (the joined message follows)
-        assert_eq!(begin_version(&c, b1.reply_id, None, "local:x", "X", &[], &[]).unwrap_err(), "主对话里只能动最后一问");
-        let r = begin_version(&c, b2.reply_id, None, "local:x", "X", &[], &[]).unwrap();
+        assert_eq!(begin_version(&c, b1.reply_id, None, "local:x", "X", &[]).unwrap_err(), "主对话里只能动最后一问");
+        let r = begin_version(&c, b2.reply_id, None, "local:x", "X", &[]).unwrap();
         reply(&c, &r, "再说一遍");
         let p = path(&c, main).unwrap();
         assert_eq!(p.iter().map(|m| m.id).collect::<Vec<_>>()[5..], [r.reply_id, joined]);
         assert!(p.iter().all(|m| m.version_count == 1));
         assert!(node(&c, b2.reply_id).is_err());
         // edited and resent: the old question (and its reply) go
-        let e = begin_version(&c, p[4].id, Some("三，改了"), "local:x", "X", &[], &[]).unwrap();
+        let e = begin_version(&c, p[4].id, Some("三，改了"), "local:x", "X", &[]).unwrap();
         reply(&c, &e, "好");
         let p = path(&c, main).unwrap();
         assert_eq!(p.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["早", "早呀", "一", "二", "三，改了", "好", "今天三件事"]);
@@ -2756,7 +2730,7 @@ pub(crate) mod tests {
         tx.commit().unwrap();
         // a 定时 result joined, then the last reply regenerated: the joined one now follows a reply with a larger id
         let joined = talk::append(&c, "定时 · 早报", "今天三件事", None).unwrap();
-        let r = begin_version(&c, ids[2999], None, "local:x", "X", &[], &[]).unwrap();
+        let r = begin_version(&c, ids[2999], None, "local:x", "X", &[]).unwrap();
         reply(&c, &r, "第 2999 句，重写的");
         let from = ids[2900];
         store::pref_set(&c, "talk.raw_from", &from).unwrap();
@@ -2796,7 +2770,7 @@ pub(crate) mod tests {
         let at = all.iter().position(|m| m.id == b.user_id).unwrap();
         let before: Vec<String> = all[..at].iter().filter(|m| m.id >= from && !m.content.trim().is_empty()).map(|m| m.content.clone()).collect();
         reads();
-        let v = begin_version(&c, b.reply_id, None, "local:x", "X", &[], &[]).unwrap();
+        let v = begin_version(&c, b.reply_id, None, "local:x", "X", &[]).unwrap();
         let (n, _) = reads();
         assert_eq!(v.request.history.iter().map(|m| m.content.clone()).collect::<Vec<_>>(), before);
         assert!(n < 200, "{n}");
@@ -2834,12 +2808,12 @@ pub(crate) mod tests {
         reply(&c, &d, "Worker 做完了");
         assert_eq!(talk::last_question(&c, main).unwrap(), Some(q.user_id));
         assert_eq!(talk::last_asked(&c, main).unwrap(), Some(d.user_id));
-        assert_eq!(begin_version(&c, d.user_id, Some("改"), "local:x", "X", &[], &[]).unwrap_err(), "只能修改自己的问题");
-        assert_eq!(begin_version(&c, q.reply_id, None, "local:x", "X", &[], &[]).unwrap_err(), "主对话里只能动最后一问");
-        let again = begin_version(&c, d.reply_id, None, "local:x", "X", &[], &[]).unwrap();
+        assert_eq!(begin_version(&c, d.user_id, Some("改"), "local:x", "X", &[]).unwrap_err(), "只能修改自己的问题");
+        assert_eq!(begin_version(&c, q.reply_id, None, "local:x", "X", &[]).unwrap_err(), "主对话里只能动最后一问");
+        let again = begin_version(&c, d.reply_id, None, "local:x", "X", &[]).unwrap();
         reply(&c, &again, "再说一遍");
         // my own last question may still be changed and resent
-        let e = begin_version(&c, q.user_id, Some("查一查，改了"), "local:x", "X", &[], &[]).unwrap();
+        let e = begin_version(&c, q.user_id, Some("查一查，改了"), "local:x", "X", &[]).unwrap();
         assert_eq!(e.request.prompt, "查一查，改了");
     }
 
@@ -2854,13 +2828,13 @@ pub(crate) mod tests {
         let g = memory::groups(&c).unwrap()[0].id;
         let m = memory::add(&c, g, "不吃香菜", "pinned", memory::By::youzi(Some(b.reply_id))).unwrap();
         reply(&c, &b, "记下了");
-        let r = begin_version(&c, b.reply_id, None, "local:x", "X", &[], &[]).unwrap();
+        let r = begin_version(&c, b.reply_id, None, "local:x", "X", &[]).unwrap();
         reply(&c, &r, "记下了。");
         assert_eq!(memory::history(&c, m).unwrap()[0].message_id, Some(r.reply_id));
-        let r2 = begin_version(&c, r.reply_id, None, "local:x", "X", &[], &[]).unwrap();
+        let r2 = begin_version(&c, r.reply_id, None, "local:x", "X", &[]).unwrap();
         reply(&c, &r2, "好");
         assert_eq!(memory::history(&c, m).unwrap()[0].message_id, Some(r2.reply_id));
-        let e = begin_version(&c, b.user_id, Some("记住我不吃香菜和葱"), "local:x", "X", &[], &[]).unwrap();
+        let e = begin_version(&c, b.user_id, Some("记住我不吃香菜和葱"), "local:x", "X", &[]).unwrap();
         assert_eq!(memory::history(&c, m).unwrap()[0].message_id, Some(e.reply_id));
         let row: Option<i64> = c.query_row("SELECT message_id FROM memo_history WHERE memo_id = ?1", [m], |x| x.get(0)).unwrap();
         assert_eq!(row, Some(b.reply_id));
@@ -2873,13 +2847,13 @@ pub(crate) mod tests {
         let c = memory_db();
         let dir = crate::db::tests::temp_dir("youzi-chat-files");
         let att = add(&c, &dir, "初稿.md", b"# Intro\nhello");
-        let passage = Passage { file_id: 99, artifact_id: 98, segment_ordinal: 0, label: "别的.md · 第 1 段".into(), content: "检索到的".into(), kb: None };
+        let passage = Passage { artifact_id: 0, segment_ordinal: 0, label: "别的.md · 第 1 段".into(), content: "检索到的".into(), kb: Some(knowledge::KbRef { source: 5, path: "别的.md".into(), library: "生活".into() }) };
         let extras = Extras { attachments: vec![att], passages: vec![passage.clone()], ..Default::default() };
         let main = talk::main_id(&c).unwrap();
         let b = begin_run_in(&c, main, &["看看".to_string()], "local:x", "X", &extras).unwrap();
-        assert_eq!(b.request.sources.iter().map(|s| s.kind).collect::<Vec<_>>(), [reading::Kind::Attachment, reading::Kind::Passage]);
+        assert_eq!(b.request.sources.iter().map(|s| s.kind).collect::<Vec<_>>(), [reading::Kind::Attachment, reading::Kind::Knowledge]);
         assert_eq!(reading::passages_of(&c, b.run_id).unwrap(), [passage]);
-        assert_eq!(path(&c, main).unwrap()[0].files.iter().map(|x| x.file.name.as_str()).collect::<Vec<_>>(), ["初稿.md"]);
+        assert_eq!(path(&c, main).unwrap()[0].files.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["初稿.md"]);
         reply(&c, &b, "好");
         // the next question goes without it in the main conversation, with it in a 子对话
         let b2 = begin_run_in(&c, main, &["继续".to_string()], "local:x", "X", &Extras::default()).unwrap();
@@ -2900,8 +2874,8 @@ pub(crate) mod tests {
         let c = memory_db();
         let side = crate::youzi::library::create(&c, "考官", "你是考官", None).unwrap();
         let used = vec![UsedMemory { memory_id: Some(1), content: "住在新加坡".into(), noted_on: "2026-10-01".into() }];
-        let extras = Extras { memories: used.clone(), ..Default::default() };
-        let b = begin_run_in(&c, side, &["天气".to_string()], "local:x", "X", &extras).unwrap();
+        let b = begin_run_in(&c, side, &["天气".to_string()], "local:x", "X", &Extras::default()).unwrap();
+        memory::record_used(&c, b.run_id, &used).unwrap();
         // 2.0 P5: a 子对话 gets no 记忆本; memories found for a run (the archive's) stay with it
         assert_eq!(b.request.messages()[0].content, "你是考官");
         reply(&c, &b, "晴");
@@ -3377,7 +3351,7 @@ pub(crate) mod tests {
             let youzi = crate::youzi::store::tests::memory_db();
             let dir = crate::db::tests::temp_dir("real-read-file");
             let a = files::tests::add(&youzi, &dir, "物业手册.md", manual.as_bytes());
-            let sources = reading::sources(&youzi, &[], &[a], &[], &[]).unwrap();
+            let sources = reading::sources(&youzi, &[], &[a], &[]).unwrap();
             let total: i64 = sources.iter().map(|s| context::estimate(&s.content)).sum();
             let (directory, picked) = skills::files::excerpts(&youzi, q, &sources, window / 3).unwrap();
             println!("\n==================== {q}\nmanual ≈ {total} tokens, window {window}; picked: {:?}", picked.iter().map(|p| p.label.clone()).collect::<Vec<_>>());
@@ -3503,7 +3477,7 @@ pub(crate) mod tests {
                 ids.push(a);
             }
         }
-        let sources = reading::sources(&youzi, &[], &ids, &[], &[]).unwrap();
+        let sources = reading::sources(&youzi, &[], &ids, &[]).unwrap();
         let mut word = skills::toolbox::editable(&youzi, None, &sources, None, None, true);
         word.extend(kb_word);
         let mut text = skills::toolbox::editable(&youzi, None, &sources, None, None, false);
@@ -3831,7 +3805,7 @@ pub(crate) mod tests {
             let here = dir.join(case);
             let youzi = memory_db();
             let a = files::tests::add(&youzi, &here, name, &bytes);
-            let sources = reading::sources(&youzi, &[], &[a], &[], &[]).unwrap();
+            let sources = reading::sources(&youzi, &[], &[a], &[]).unwrap();
             let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
             h.target = target.clone();
             h.materials = skills::files::materials(&sources);
@@ -3879,7 +3853,7 @@ pub(crate) mod tests {
             let here = dir.join(case);
             let youzi = memory_db();
             let a = files::tests::add(&youzi, &here, "样本.pdf", &bytes);
-            let sources = reading::sources(&youzi, &[], &[a], &[], &[]).unwrap();
+            let sources = reading::sources(&youzi, &[], &[a], &[]).unwrap();
             let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
             h.target = target.clone();
             h.materials = skills::files::materials(&sources);
@@ -4128,7 +4102,7 @@ pub(crate) mod tests {
         let dir = crate::db::tests::temp_dir("chat-pdf");
         let youzi = memory_db();
         let a = files::tests::add(&youzi, &dir, "合同.pdf", &crate::youzi::pdf::tests::sample_pdf(&["Lease terms overview", "Deposit returned within seven days"]));
-        let sources = reading::sources(&youzi, &[], &[a], &[], &[]).unwrap();
+        let sources = reading::sources(&youzi, &[], &[a], &[]).unwrap();
         let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
         h.materials = skills::files::materials(&sources);
         h.youzi = Some(youzi);

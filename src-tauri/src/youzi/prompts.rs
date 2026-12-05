@@ -11,7 +11,7 @@ use super::assist;
 use super::assistants::pub2md::{self, chunk::Budget, mmd::Part, prompts as p2m};
 use super::assistants::seeker::{self, model::PromptView};
 use super::assistants::{importer, janitor, rater, site, translate};
-use super::{act, atlas, brief, cite, context, data, made, memory, reading, schedule, skills, talk, tidy, tools, yearly};
+use super::{act, atlas, brief, cite, data, made, memory, reading, schedule, skills, talk, tidy, tools, yearly};
 use crate::modules::common::err;
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
@@ -138,8 +138,7 @@ pub const PROMPTS: &[Prompt] = &[
     edit("skill.qbank_resume", "rater-qbank-resume", "技能", || skills::md::default(skills::QBANK_RESUME).to_string(), &[], |s| s.part("skill.qbank_resume")),
     edit("skill.qbank_general", "rater-qbank-general", "技能", || skills::md::default(skills::QBANK_GENERAL).to_string(), &[], |s| s.part("skill.qbank_general")),
     edit("skill.qbank_job", "rater-qbank-job", "技能", || skills::md::default(skills::QBANK_JOB).to_string(), &[], |s| s.part("skill.qbank_job")),
-    // 对话: the summary of earlier turns, reading long attachments in parts (on the conversation's own model)
-    edit(context::SUMMARY_KEY, "整理较早的对话", "对话", || context::SUMMARY_INSTRUCTIONS.to_string(), &[], |s| s.part(context::SUMMARY_KEY)),
+    // 对话: reading long attachments in parts (on the conversation's own model)
     edit(reading::EXTRACT_KEY, "分段阅读 · 要点", "对话", || reading::EXTRACTION.to_string(), &[], |s| s.part(reading::EXTRACT_KEY)),
     edit(reading::COMPRESS_KEY, "分段阅读 · 合并", "对话", || reading::COMPRESSION.to_string(), &[], |s| s.part(reading::COMPRESS_KEY)),
     // 整理: the main conversation's (and from P6 each 子对话's) segments, weeks and months (2.0 P4, tidy.rs); what goes before the recent text and after the question

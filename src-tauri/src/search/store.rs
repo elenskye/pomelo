@@ -6,8 +6,6 @@
 //!   vhash what the vectors are made from.
 //! - vectors: per model, one vector per passage of a doc (int8, vectors.rs), with the doc's hash
 //!   when computed (a different hash = stale).
-//! - file_indexes / file_chunks: 柚子 project file passages and vectors (f32), per model and
-//!   artifact (sha256 guards against a restored youzi.db reusing the id for other bytes).
 //! - memory_vectors: 柚子 memory vectors (f32), with the text hash they were made from.
 //! - kb_docs / kb_chunks (v2, 知识库): every readable file a library folder holds (path relative to
 //!   the folder; a saved web page is one doc with path ""), with the size and mtime last seen and
@@ -16,12 +14,13 @@
 //! - v3: 柚子's docs are module `youzi` (were `picky`); nothing else changed.
 //! - talk_chunks (v4, 2.0 P4): the main conversation's closed segments (youzi/tidy.rs) cut into pieces of a message (`text`
 //!   carries who said it), with their f32 vectors per model; recall.rs finds them.
+//! - v5: without 1.3's project file indexes (file_indexes, file_chunks).
 
 use crate::db;
 use rusqlite::Connection;
 use std::path::Path;
 
-pub const VERSION: i64 = 4;
+pub const VERSION: i64 = 5;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (
@@ -53,24 +52,6 @@ CREATE TABLE vectors (
   PRIMARY KEY (model, doc_id, ordinal)
 ) STRICT;
 CREATE INDEX vectors_by_doc ON vectors(doc_id);
-CREATE TABLE file_indexes (
-  artifact_id INTEGER NOT NULL,
-  model       TEXT NOT NULL,
-  sha256      TEXT NOT NULL,
-  chunk_count INTEGER NOT NULL,
-  built_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  PRIMARY KEY (artifact_id, model)
-) STRICT;
-CREATE TABLE file_chunks (
-  artifact_id     INTEGER NOT NULL,
-  model           TEXT NOT NULL,
-  ordinal         INTEGER NOT NULL,
-  segment_ordinal INTEGER NOT NULL,
-  content         TEXT NOT NULL,
-  vector          BLOB NOT NULL,
-  PRIMARY KEY (artifact_id, model, ordinal),
-  FOREIGN KEY (artifact_id, model) REFERENCES file_indexes(artifact_id, model) ON DELETE CASCADE
-) STRICT;
 CREATE TABLE memory_vectors (
   memory_id    INTEGER PRIMARY KEY,
   model        TEXT NOT NULL,

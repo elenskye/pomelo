@@ -82,7 +82,7 @@ export type YouziStatus = {
 };
 
 /** A reply or summary being written: model "local:<key>" | "cloud:<id>"; queued = waiting for the local model. */
-export type ActiveRun = { run: number; session: number; kind: "reply" | "summary"; model: string; reading: ReadingProgress | null; queued: boolean; asking?: boolean };
+export type ActiveRun = { run: number; session: number; kind: "reply"; model: string; reading: ReadingProgress | null; queued: boolean; asking?: boolean };
 /** ASK (Rust youzi/ask.rs): a reply's questions to me, as a card. */
 type AskQuestion = { question: string; kind: "single" | "multi" | "judge" | "fill"; options: string[] };
 export type AskAnswer = { picked: string[]; other: string };
@@ -164,7 +164,7 @@ export type ChatMessage = {
   versionIndex: number;
   versionCount: number;
   /** Questions: attachments, then project files. */
-  files: MessageFile[];
+  files: FileInfo[];
   /** Replies: notes from reading material in segments. */
   notes: Note[];
   /** 年度总结: Atlas's scenes (folded under the letter). */
@@ -253,8 +253,6 @@ export type McpInfo = { enabled: boolean; command: string; line: string; modules
 type FileFormat = "PDF" | "Markdown" | "文本" | "Word" | "PowerPoint" | "Excel" | "CSV" | "图片" | "网页";
 /** pageCount: PDF pages / PowerPoint slides; rowCount: a table's rows; url: a saved web page's address. */
 export type FileInfo = { id: number; name: string; format: FileFormat; pageCount: number | null; byteCount: number; deleted: boolean; rowCount: number | null; url: string | null };
-/** A file as a question used it; project files carry their file, version and label ("资料 · 第 2 版"). */
-export type MessageFile = FileInfo & { fileId: number | null; version: number | null; label: string | null };
 export type Note = { label: string; content: string };
 export type ReadingProgress = { current: number; total: number; label: string };
 export type UsedMemory = { memoryId: number | null; content: string; notedOn: string };
@@ -266,7 +264,7 @@ export type MemoHistory = { id: number; memoId: number; action: "add" | "edit" |
 type MemoBook = { groups: MemoGroup[]; memos: Memo[]; pinnedMax: number; tidyAsked: boolean };
 export const MEMO_MAX = 80;
 /** `kb`: from a 知识库 (its source, file and library). */
-export type Passage = { fileId: number; artifactId: number; segmentOrdinal: number; label: string; content: string; kb?: { source: number; path: string; library: string } | null };
+export type Passage = { artifactId: number; segmentOrdinal: number; label: string; content: string; kb?: { source: number; path: string; library: string } | null };
 /** `knowledge`: the conversation's 知识库 when its switch is on — files ready / still to update, sources not sent to a cloud model. */
 type RetrievalPlan = { knowledge: KbPlan | null };
 export type KbPlan = { libraries: string[]; ready: number; pending: number; skipped: string[] };
@@ -392,13 +390,13 @@ export type StreamEvent =
   | { kind: "done"; state: string; error: string | null; reasoningMs: number | null };
 
 /** What a question brings besides its text. */
-type Extras = { attachments: number[]; passages: Passage[]; memories: UsedMemory[] };
+type Extras = { attachments: number[]; passages: Passage[] };
 
 export type Sent = { sessionId: number; runId: number; userMessageId: number; messageId: number };
 
 export type Template = { id: number; title: string; category: string; body: string; pinned: boolean; lastUsedAt: string | null };
 type TemplateInput = { title: string; category: string; body: string };
-export type StoredFile = FileInfo & { bytes: number; messages: number; projectFiles: number; knowledge: number };
+export type StoredFile = FileInfo & { bytes: number; messages: number; knowledge: number };
 type StorageUsage = { dbBytes: number; filesBytes: number; files: StoredFile[]; strays: { name: string; bytes: number }[]; emptySessions: number };
 
 export const SERVICE_NAMES: Record<Service, string> = { anthropic: "Anthropic", openAI: "OpenAI", google: "Gemini", meta: "Meta", aliyun: "Aliyun", deepSeek: "DeepSeek" };
@@ -552,11 +550,11 @@ export const youziApi = {
   /** 保留我的: the upgraded built-in's dot goes. */
   promptKeep: (key: string) => invoke<void>("youzi_prompt_keep", { key }),
   /** A new version of a question (edited) and its reply (its files come along). */
-  edit: (messageId: number, text: string, passages: Passage[], memories: UsedMemory[], onEvent: (e: StreamEvent) => void) =>
-    invoke<Sent>("youzi_edit", { messageId, text, passages, memories, onEvent: channel(onEvent) }),
+  edit: (messageId: number, text: string, passages: Passage[], onEvent: (e: StreamEvent) => void) =>
+    invoke<Sent>("youzi_edit", { messageId, text, passages, onEvent: channel(onEvent) }),
   /** A new version of a reply (regenerate / retry). */
-  regenerate: (messageId: number, passages: Passage[], memories: UsedMemory[], onEvent: (e: StreamEvent) => void) =>
-    invoke<Sent>("youzi_regenerate", { messageId, passages, memories, onEvent: channel(onEvent) }),
+  regenerate: (messageId: number, passages: Passage[], onEvent: (e: StreamEvent) => void) =>
+    invoke<Sent>("youzi_regenerate", { messageId, passages, onEvent: channel(onEvent) }),
   /** delta -1 / +1; returns the shown version. */
   switchVersion: (messageId: number, delta: -1 | 1) => invoke<number>("youzi_switch_version", { messageId, delta }),
   uiGet: <T>(key: string) => invoke<T | null>("youzi_ui_get", { key }),
@@ -579,8 +577,6 @@ export const youziApi = {
   cancelCard: (runId: number) => invoke<Card>("youzi_card_cancel", { runId }),
   /** 开子对话: the item changed before confirming. */
   cardSideEdit: (runId: number, position: number, item: SideItem) => invoke<Card>("youzi_card_side_edit", { runId, position, item }),
-  /** Shows the version a message is on; returns its conversation. */
-  reveal: (messageId: number) => invoke<number>("youzi_reveal", { messageId }),
   exportMarkdown: (id: number, path: string) => invoke<void>("youzi_export_markdown", { id, path }),
   exportPackage: (id: number, path: string) => invoke<string>("youzi_export_package", { id, path }),
   stop: (runId: number) => invoke<void>("youzi_stop", { runId }),
@@ -602,9 +598,9 @@ export const youziApi = {
   storageDeleteStray: (name: string) => invoke<void>("youzi_storage_delete_stray", { name }),
   storageCleanEmpty: () => invoke<number>("youzi_storage_clean_empty"),
   /** What a question in a conversation would search (its 知识库). */
-  retrievalPlan: (sessionId: number | null, knowledge: KbDraft | null) => invoke<RetrievalPlan>("youzi_retrieval_plan", { sessionId, projectId: null, excludeFiles: [], knowledge }),
+  retrievalPlan: (sessionId: number | null, knowledge: KbDraft | null) => invoke<RetrievalPlan>("youzi_retrieval_plan", { sessionId, knowledge }),
   /** Passages for a question from the 知识库; an error means 8081 couldn't be used. */
-  retrieve: (sessionId: number | null, question: string, knowledge: KbDraft | null) => invoke<Passage[]>("youzi_retrieve", { sessionId, projectId: null, question, excludeFiles: [], knowledge }),
+  retrieve: (sessionId: number | null, question: string, knowledge: KbDraft | null) => invoke<Passage[]>("youzi_retrieve", { sessionId, question, knowledge }),
   // ---- v0.4.5 阶段 9: Work in conversations (work.rs) ----
   fileEditConfirm: (runId: number, positions: number[]) => invoke<FileEdit>("youzi_file_edit_confirm", { runId, positions }),
   fileEditCancel: (runId: number) => invoke<FileEdit>("youzi_file_edit_cancel", { runId }),

@@ -1,9 +1,9 @@
 //! 柚子's space (设置 → 柚子 → 空间管理):
 //! - What it takes: youzi.db (with its -wal) and the copies in youzi-files/ (backups are in the
 //!   backup list).
-//! - Every stored copy with its size and what uses it (questions, project files, 知识库 web pages).
+//! - Every stored copy with its size and what uses it (questions, 知识库 web pages and Inbox files).
 //!   Deleting one (confirmed on the page) removes the file and marks it 「文件已删除」: messages keep
-//!   its name, a project file using it can't be read any more, its index goes (a 知识库 page's too). Files in youzi-files/ that no
+//!   its name, a 知识库 source using it loses its passages. Files in youzi-files/ that no
 //!   record knows can be removed too. Neither is undoable.
 //! - 子对话 without any message, untouched for 30 days, can be cleaned (undoable).
 //! - After the 2.0 upgrade (migration 48) the copies nothing uses any more go once (`sweep_after_upgrade`).
@@ -23,8 +23,7 @@ pub struct FileRow {
     /// Size on disk now (0 when the copy is gone).
     pub bytes: u64,
     pub messages: i64,
-    pub project_files: i64,
-    /// 知识库 web pages it is the copy of.
+    /// 知识库 sources it is the copy of (web pages, Inbox files).
     pub knowledge: i64,
 }
 
@@ -56,20 +55,19 @@ pub fn usage(conn: &Connection, db: &Path, dir: &Path) -> Result<Usage, String> 
     let mut st = conn
         .prepare(
             "SELECT a.id, a.file_name,
-                    (SELECT count(*) FROM message_attachments m WHERE m.artifact_id = a.id) + (SELECT count(*) FROM message_project_files m WHERE m.artifact_id = a.id),
-                    (SELECT count(*) FROM project_file_versions v WHERE v.artifact_id = a.id),
+                    (SELECT count(*) FROM message_attachments m WHERE m.artifact_id = a.id),
                     (SELECT count(*) FROM kb_sources k WHERE k.artifact_id = a.id)
              FROM artifacts a",
         )
         .map_err(err)?;
-    let all: Vec<(i64, String, i64, i64, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    let all: Vec<(i64, String, i64, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
     let mut files = vec![];
-    for (id, file_name, messages, project_files, knowledge) in &all {
+    for (id, file_name, messages, knowledge) in &all {
         let Some(info) = super::files::info(conn, *id)? else { continue };
         if info.deleted {
             continue;
         }
-        files.push(FileRow { bytes: size(&dir.join(file_name)), file: info, messages: *messages, project_files: *project_files, knowledge: *knowledge });
+        files.push(FileRow { bytes: size(&dir.join(file_name)), file: info, messages: *messages, knowledge: *knowledge });
     }
     files.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.file.id.cmp(&b.file.id)));
     let known: Vec<&String> = all.iter().map(|x| &x.1).collect();
@@ -129,14 +127,13 @@ pub fn clean_empty(conn: &Connection) -> Result<usize, String> {
 /// Set by migration 48 (2.0 P3): the copies nothing uses any more are removed once, after the upgrade.
 pub const SWEEP: &str = "upgrade.sweep_files";
 
-/// Copies no question, queued line, project file, 知识库 page or kept source uses: their files go and their rows are
+/// Copies no question, queued line, 知识库 source or kept citation uses: their files go and their rows are
 /// marked deleted. How many.
 pub fn sweep_unused(conn: &Connection, dir: &Path) -> Result<usize, String> {
     let mut st = conn
         .prepare(
             "SELECT a.id, a.file_name FROM artifacts a WHERE a.deleted_at IS NULL
                AND NOT EXISTS (SELECT 1 FROM message_attachments m WHERE m.artifact_id = a.id)
-               AND NOT EXISTS (SELECT 1 FROM project_file_versions v WHERE v.artifact_id = a.id)
                AND NOT EXISTS (SELECT 1 FROM kb_sources k WHERE k.artifact_id = a.id)
                AND NOT EXISTS (SELECT 1 FROM run_sources r WHERE r.artifact_id = a.id)
                AND NOT EXISTS (SELECT 1 FROM chat_queue q, json_each(q.attachments) j WHERE j.value = a.id)",

@@ -5,7 +5,7 @@
 //!   service when needed (runtime::ensure); it stops again after 30 idle minutes.
 //! - Speed: about 3600 tokens a second on this Mac (30 passages of ~200 tokens ≈ 1.7 s), so
 //!   callers send a few dozen short snippets, not whole records.
-//! - `pick` (project file passages, memories): a wider pool by similarity, reordered here, the
+//! - `pick` (知识库 passages, memories): a wider pool by similarity, reordered here, the
 //!   clearly unrelated (score < FLOOR) dropped; None when the service can't be used, and the caller
 //!   keeps its similarity order (a question is never held up by this).
 //! - Mock (dev / tests): cosine of the mock vectors; 「重排失败测试」 fails like an unavailable

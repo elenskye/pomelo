@@ -266,11 +266,11 @@ function AgentChat(props: { session: number; choice: { model: string | null } })
     prep.clearFail();
     const got = await prep.prepareFor(text);
     if ("error" in got) { prep.failCard(got, () => composer.current?.send()); return false; }
-    const extras = { attachments: [], passages: got.passages, memories: [] };
+    const extras = { attachments: [], passages: got.passages };
     return !!(await run("send", [text], (on) => youziApi.send(current, text, extras, null, [], on), [], null));
   };
   const versionRun = async (m: ChatMessage, text: string | null) => {
-    void run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, [], [], on) : youziApi.regenerate(m.id, [], [], on)));
+    void run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, [], on) : youziApi.regenerate(m.id, [], on)));
   };
   const stop = () => { const runId = live?.runId ?? activeHere?.run; if (runId != null) void youziApi.stop(runId).catch((e) => toast(errorText(e), "error")); };
   const switchVersion = (m: ChatMessage, delta: -1 | 1) => void youziApi.switchVersion(m.id, delta).then(() => qc.invalidateQueries({ queryKey: messagesKey(current) }), (e) => toast(errorText(e), "error"));

@@ -8,17 +8,16 @@
 //!   and the Inbox, a 子对话 only its own libraries and the Inbox.
 //! - youzi.db (undoable, `with_youzi_undo`): libraries (name, order); their sources — a folder (its
 //!   absolute path: files are read in place, never copied) or a saved web page (its article, a copy
-//!   like 添加网页) — each with 「发给云端」 (default on); the libraries a conversation or a project
-//!   chose; the conversation's switch.
-//! - What a question searches (`scope`): the conversation's own libraries, else its project's, else
-//!   all. A new conversation in a project that chose libraries starts with the switch on (the page).
-//!   With a cloud model, sources not allowed there are left out (`Scope::skipped`, shown in the menu).
+//!   like 添加网页) — each with 「发给云端」 (default on); the libraries a conversation chose; the conversation's
+//!   switch.
+//! - What a question searches (`scope`; the page asks `youzi_retrieval_plan`, then `youzi_retrieve`): the
+//!   conversation's own libraries, else all (a 子对话: only its own). With a cloud model, sources not allowed there are left out (`Scope::skipped`, shown in the menu).
 //! - search.db (derived, never undone): every readable file of each folder (`kb_docs`: path, size and
 //!   mtime last seen, what its passages were made from) and its passages with int8 vectors
 //!   (`kb_chunks`). `scan` (opening 柚子, every 10 minutes, after adding) compares size and mtime:
 //!   new and changed files become pending, gone ones go. Building a pending file reads it again
 //!   (`read_file`: files::read, the formats attachments take, whole tables; a PDF with what 本机识别 has
-//!   done so far, scans.rs), cuts it like project files (index::pieces) and embeds what changed —
+//!   done so far, scans.rs), cuts it into passages (index::pieces) and embeds what changed —
 //!   passages whose text is the same keep their vectors; the same bytes only mark it current. Images
 //!   are listed but never built (no text: `PENDING` leaves them out); a PDF whose pages all wait for
 //!   本机识别, or where nothing was recognized, is listed by name the same way (`is_scan`); a cloud model
@@ -31,7 +30,7 @@
 //! - Folders: hidden files and folders, Office lock files (~$), symlinks, packages (.app…) and
 //!   node_modules are skipped; at most 2000 files, 200 MB each. A folder that can't be found keeps
 //!   its passages (shown as missing); a web page whose copy was deleted loses them.
-//! - Retrieval: like project files (index.rs): a pool of 20 passages ≥ 0.30 by similarity, reordered
+//! - Retrieval (index.rs's numbers): a pool of 20 passages ≥ 0.30 by similarity, reordered
 //!   by the rerank model, at most 6 (without it: ≥ 0.35, the best 6). Each passage carries its
 //!   source (`KbRef`) for its citation, which opens the file (or the page) it came from.
 //! - 查知识库 (`kb_tool`) also lists the files of the libraries searched (`files_view`: as last
@@ -382,41 +381,24 @@ pub fn set_cloud(conn: &Connection, id: i64, on: bool) -> Result<(), String> {
 
 // ---------- youzi.db: choices ----------
 
-#[derive(Debug, Clone, Copy)]
-pub enum Owner {
-    Session(i64),
-    Project(i64),
-}
-
-impl Owner {
-    fn parts(self) -> (&'static str, &'static str, i64) {
-        match self {
-            Owner::Session(id) => ("session_libraries", "session_id", id),
-            Owner::Project(id) => ("project_libraries", "project_id", id),
-        }
-    }
-}
-
-/// The libraries a conversation or project chose, in library order.
-pub fn chosen(conn: &Connection, owner: Owner) -> Result<Vec<i64>, String> {
-    let (table, col, id) = owner.parts();
-    let mut st = conn.prepare(&format!("SELECT c.library_id FROM {table} c JOIN kb_libraries l ON l.id = c.library_id WHERE c.{col} = ?1 ORDER BY l.sort_order, l.id")).map_err(err)?;
-    let rows = st.query_map([id], |r| r.get(0)).map_err(err)?;
+/// The libraries a conversation chose, in library order.
+pub fn chosen(conn: &Connection, session: i64) -> Result<Vec<i64>, String> {
+    let mut st = conn.prepare("SELECT c.library_id FROM session_libraries c JOIN kb_libraries l ON l.id = c.library_id WHERE c.session_id = ?1 ORDER BY l.sort_order, l.id").map_err(err)?;
+    let rows = st.query_map([session], |r| r.get(0)).map_err(err)?;
     rows.collect::<Result<_, _>>().map_err(err)
 }
 
 /// Only the difference is written (so an unchanged choice records nothing).
-pub fn set_chosen(conn: &Connection, owner: Owner, ids: &[i64]) -> Result<(), String> {
-    let (table, col, id) = owner.parts();
+pub fn set_chosen(conn: &Connection, session: i64, ids: &[i64]) -> Result<(), String> {
     let tx = Tx::begin(conn)?;
-    let have: HashSet<i64> = chosen(&tx, owner)?.into_iter().collect();
+    let have: HashSet<i64> = chosen(&tx, session)?.into_iter().collect();
     let want: HashSet<i64> = ids.iter().copied().collect();
     for l in want.difference(&have) {
         library_exists(&tx, *l)?;
-        tx.execute(&format!("INSERT INTO {table} ({col}, library_id) VALUES (?1, ?2)"), [id, *l]).map_err(err)?;
+        tx.execute("INSERT INTO session_libraries (session_id, library_id) VALUES (?1, ?2)", [session, *l]).map_err(err)?;
     }
     for l in have.difference(&want) {
-        tx.execute(&format!("DELETE FROM {table} WHERE {col} = ?1 AND library_id = ?2"), [id, *l]).map_err(err)?;
+        tx.execute("DELETE FROM session_libraries WHERE session_id = ?1 AND library_id = ?2", [session, *l]).map_err(err)?;
     }
     tx.commit()
 }
@@ -453,9 +435,9 @@ impl Scope {
     }
 }
 
-/// None when the switch is off or there is no library. `session` None: a draft (`draft`, in `project`).
-pub fn scope(conn: &Connection, session: Option<i64>, project: Option<i64>, draft: Option<&Draft>, cloud: bool) -> Result<Option<Scope>, String> {
-    scope_with(conn, session, project, draft, cloud, false)
+/// None when the switch is off or there is no library. `session` None: a draft (`draft`).
+pub fn scope(conn: &Connection, session: Option<i64>, draft: Option<&Draft>, cloud: bool) -> Result<Option<Scope>, String> {
+    scope_with(conn, session, draft, cloud, false)
 }
 
 /// 查知识库: the conversation's 知识库 (skills/ offers it; chat.rs runs it with `kb_tool` / `look`).
@@ -480,28 +462,23 @@ pub fn tool() -> serde_json::Value {
 
 /// What 查知识库 (the skill) may search for a conversation: its libraries whether its switch is on or not.
 pub fn tool_scope(conn: &Connection, session: i64, cloud: bool) -> Result<Option<Scope>, String> {
-    Ok(scope_with(conn, Some(session), None, None, cloud, true)?.filter(|s| !s.sources.is_empty()))
+    Ok(scope_with(conn, Some(session), None, cloud, true)?.filter(|s| !s.sources.is_empty()))
 }
 
-fn scope_with(conn: &Connection, session: Option<i64>, project: Option<i64>, draft: Option<&Draft>, cloud: bool, always: bool) -> Result<Option<Scope>, String> {
-    let (on, own, project, kind) = match session {
+fn scope_with(conn: &Connection, session: Option<i64>, draft: Option<&Draft>, cloud: bool, always: bool) -> Result<Option<Scope>, String> {
+    let (on, own, kind) = match session {
         Some(s) => {
-            let (on, project, kind): (bool, Option<i64>, String) =
-                conn.query_row("SELECT knowledge, project_id, kind FROM sessions WHERE id = ?1", [s], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(err)?.ok_or("找不到这个对话，可能已经被删除了")?;
-            (on, chosen(conn, Owner::Session(s))?, project, kind)
+            let (on, kind): (bool, String) =
+                conn.query_row("SELECT knowledge, kind FROM sessions WHERE id = ?1", [s], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?.ok_or("找不到这个对话，可能已经被删除了")?;
+            (on, chosen(conn, s)?, kind)
         }
-        None => (draft.is_some_and(|d| d.on), draft.map(|d| d.libraries.clone()).unwrap_or_default(), project, String::new()),
+        None => (draft.is_some_and(|d| d.on), draft.map(|d| d.libraries.clone()).unwrap_or_default(), String::new()),
     };
     if !on && !always {
         return Ok(None);
     }
     let all = libraries(conn)?;
     let mut ids: Vec<i64> = own.into_iter().filter(|id| all.iter().any(|l| l.id == *id)).collect();
-    if ids.is_empty() {
-        if let Some(p) = project {
-            ids = chosen(conn, Owner::Project(p))?;
-        }
-    }
     // 查知识库 in a conversation always has the Inbox (2.0 P6); a 子对话 nothing it didn't choose besides
     let side = kind == super::talk::SIDE;
     let talks = [super::talk::MAIN, super::talk::TEMP, super::talk::SIDE].contains(&kind.as_str());
@@ -1110,7 +1087,6 @@ fn passage(h: &Hit, scope: &Scope) -> Passage {
     let name = if h.path.is_empty() { src.map_or_else(|| "网页".into(), |s| s.name.clone()) } else { folder_name(&h.path) };
     let label = if h.label.is_empty() { name } else { format!("{name} · {}", h.label) };
     Passage {
-        file_id: 0,
         artifact_id: src.and_then(|s| s.artifact_id).unwrap_or(0),
         segment_ordinal: h.segment,
         label,
@@ -1302,7 +1278,7 @@ pub fn whole_view(l: &Listed, read: Read, sources: &mut super::cite::Sources, ar
     let budget = budget.min(super::data::MAX_RESULT * 2);
     let kb = KbRef { source: l.source.id, path: l.path.clone(), library: l.library.clone() };
     let artifact = if is_copy(&l.source.kind) { l.source.artifact_id.unwrap_or(0) } else { 0 };
-    let mut cite = |s: &Segment, label: &str, content: &str| sources.knowledge(&Passage { file_id: 0, artifact_id: artifact, segment_ordinal: s.ordinal, label: label.into(), content: content.into(), kb: Some(kb.clone()) });
+    let mut cite = |s: &Segment, label: &str, content: &str| sources.knowledge(&Passage { artifact_id: artifact, segment_ordinal: s.ordinal, label: label.into(), content: content.into(), kb: Some(kb.clone()) });
     use super::skills::files as views;
     match args["view"].as_str().unwrap_or("outline") {
         "read" => views::read_view("知识库", &name, &segs, args, budget, &mut cite),
@@ -1405,7 +1381,7 @@ pub async fn look(app: &AppHandle, scope: &Scope, sources: &mut super::cite::Sou
         return match shrunk {
             Ok((place, media_type, data)) => {
                 let kb = KbRef { source: l.source.id, path: l.path.clone(), library: l.library.clone() };
-                let n = sources.knowledge(&Passage { file_id: 0, artifact_id: 0, segment_ordinal: 0, label: format!("{} · {place}", l.shown), content: format!("（看的是图片：{place}）"), kb: Some(kb) });
+                let n = sources.knowledge(&Passage { artifact_id: 0, segment_ordinal: 0, label: format!("{} · {place}", l.shown), content: format!("（看的是图片：{place}）"), kb: Some(kb) });
                 let text = format!("[{n}] 《{}》{place}（知识库 · {}）附在下面那条消息里：看了再回答，用到时标 [{n}]。", l.shown, l.library);
                 (super::data::Answer { module: None, label: format!("知识库 · 看《{}》{place}", l.shown), state: "ok", text, records: vec![] }, Some(super::provider::Image { media_type, data }))
             }
@@ -1432,7 +1408,7 @@ pub async fn look(app: &AppHandle, scope: &Scope, sources: &mut super::cite::Sou
     match shrunk {
         Ok((media_type, data)) => {
             let kb = KbRef { source: l.source.id, path: l.path.clone(), library: l.library.clone() };
-            let n = sources.knowledge(&Passage { file_id: 0, artifact_id: 0, segment_ordinal: 0, label: format!("{} · 图片", l.shown), content: String::new(), kb: Some(kb) });
+            let n = sources.knowledge(&Passage { artifact_id: 0, segment_ordinal: 0, label: format!("{} · 图片", l.shown), content: String::new(), kb: Some(kb) });
             let text = format!("[{n}] 图片《{}》（知识库 · {}）附在下面那条消息里：看了再回答，用到时标 [{n}]。", l.shown, l.library);
             (super::data::Answer { module: None, label: format!("知识库 · 看图《{}》", l.shown), state: "ok", text, records: vec![] }, Some(super::provider::Image { media_type, data }))
         }
@@ -1793,7 +1769,7 @@ pub struct ConversationKb {
 pub fn youzi_conversation_kb(state: State<AppState>, session_id: i64) -> Result<ConversationKb, String> {
     state.youzi.with_db(|c| {
         let on: bool = c.query_row("SELECT knowledge FROM sessions WHERE id = ?1", [session_id], |r| r.get(0)).map_err(err)?;
-        Ok(ConversationKb { on, libraries: chosen(c, Owner::Session(session_id))? })
+        Ok(ConversationKb { on, libraries: chosen(c, session_id)? })
     })
 }
 
@@ -1802,13 +1778,46 @@ pub fn youzi_conversation_knowledge(state: State<AppState>, session_id: i64, on:
     state.with_youzi_undo(if on { "本会话查知识库" } else { "本会话不查知识库" }, |c| set_knowledge(c, session_id, on))
 }
 
-/// `library_ids` empty: follow the project (or all).
+/// `library_ids` empty: all (a 子对话: none but the Inbox for 查知识库).
 #[tauri::command]
 pub fn youzi_conversation_libraries(state: State<AppState>, session_id: i64, library_ids: Vec<i64>) -> Result<(), String> {
     state.with_youzi_undo("选择知识库", |c| {
         set_knowledge(c, session_id, true)?;
-        set_chosen(c, Owner::Session(session_id), &library_ids)
+        set_chosen(c, session_id, &library_ids)
     })
+}
+
+/// What a question would search: the conversation's 知识库 (a draft: `knowledge`), under the rules of 柚子现在选的.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct RetrievalPlan {
+    /// None when the switch is off or there is no library.
+    pub knowledge: Option<KbPlan>,
+}
+
+fn question_scope(st: &AppState, session: Option<i64>, knowledge: Option<&Draft>) -> Result<Option<Scope>, String> {
+    let cloud = st.youzi.selection().is_some_and(|p| p.cloud_id().is_some());
+    st.youzi.with_db(|c| scope(c, session, knowledge, cloud))
+}
+
+#[tauri::command]
+pub fn youzi_retrieval_plan(state: State<AppState>, session_id: Option<i64>, knowledge: Option<Draft>) -> Result<RetrievalPlan, String> {
+    let model = embed::model(&state.youzi);
+    let knowledge = match question_scope(&state, session_id, knowledge.as_ref())? {
+        Some(scope) => Some(state.search.with_db(|c| plan(c, &scope, &model))?),
+        None => None,
+    };
+    Ok(RetrievalPlan { knowledge })
+}
+
+/// The 知识库's passages for a question (empty when there is nothing to search); an error means 8081 couldn't be used
+/// and the page asks what to do.
+#[tauri::command]
+pub async fn youzi_retrieve(app: AppHandle, session_id: Option<i64>, question: String, knowledge: Option<Draft>) -> Result<Vec<Passage>, String> {
+    let st = app.state::<AppState>();
+    match question_scope(&st, session_id, knowledge.as_ref())? {
+        Some(scope) => retrieve(&app, question.trim(), &scope).await,
+        None => Ok(vec![]),
+    }
 }
 
 #[cfg(test)]
@@ -1910,25 +1919,24 @@ pub mod tests {
         assert!(add_web(&c, work, page).is_err());
         assert_eq!(source(&c, w).unwrap().name, "租房指南");
 
-        // what a question searches: own > project > all; cloud leaves out what isn't allowed
-        c.execute("INSERT INTO projects (name) VALUES ('P')", []).unwrap(); let p = c.last_insert_rowid(); // a 1.3 project
+        // what a question searches: own > all; cloud leaves out what isn't allowed
         let sess = crate::youzi::chat::begin_run(&c, None, "问题", "local:x", "X").unwrap().session_id;
-        c.execute("UPDATE sessions SET project_id = ?1, kind = 'temp' WHERE id = ?2", [p, sess]).unwrap(); // a 子对话 has only what it chose
-        assert_eq!(scope(&c, Some(sess), None, None, false).unwrap(), None); // switch off
+        c.execute("UPDATE sessions SET kind = 'temp' WHERE id = ?1", [sess]).unwrap(); // a 子对话 has only what it chose
+        assert_eq!(scope(&c, Some(sess), None, false).unwrap(), None); // switch off
         set_knowledge(&c, sess, true).unwrap();
-        let all = scope(&c, Some(sess), None, None, false).unwrap().unwrap();
+        let all = scope(&c, Some(sess), None, false).unwrap().unwrap();
         assert_eq!(all.libraries, ["Inbox", "日常", "工作"]); // all of them, the Inbox too
-        set_chosen(&c, Owner::Project(p), &[work]).unwrap();
-        let proj = scope(&c, Some(sess), None, None, true).unwrap().unwrap();
-        assert_eq!((proj.libraries.clone(), proj.sources.len(), proj.skipped.clone()), (vec!["工作".to_string()], 1, vec!["工作".to_string()]));
-        set_chosen(&c, Owner::Session(sess), &[life]).unwrap();
-        assert_eq!(scope(&c, Some(sess), None, None, false).unwrap().unwrap().libraries, ["日常"]);
-        let d = Draft { on: true, libraries: vec![] };
-        assert_eq!(scope(&c, None, Some(p), Some(&d), false).unwrap().unwrap().libraries, ["工作"]);
+        set_chosen(&c, sess, &[work]).unwrap();
+        let own = scope(&c, Some(sess), None, true).unwrap().unwrap();
+        assert_eq!((own.libraries.clone(), own.sources.len(), own.skipped.clone()), (vec!["工作".to_string()], 1, vec!["工作".to_string()]));
+        set_chosen(&c, sess, &[life]).unwrap();
+        assert_eq!(scope(&c, Some(sess), None, false).unwrap().unwrap().libraries, ["日常"]);
+        let d = Draft { on: true, libraries: vec![work] };
+        assert_eq!(scope(&c, None, Some(&d), false).unwrap().unwrap().libraries, ["工作"]);
         // deleting a library takes its sources and choices
         delete_library(&c, life).unwrap();
-        assert!(chosen(&c, Owner::Session(sess)).unwrap().is_empty());
-        assert_eq!(scope(&c, Some(sess), None, None, false).unwrap().unwrap().libraries, ["工作"]); // the project's
+        assert!(chosen(&c, sess).unwrap().is_empty());
+        assert_eq!(scope(&c, Some(sess), None, false).unwrap().unwrap().libraries, ["Inbox", "工作"]); // all again
         remove_source(&c, w).unwrap();
         assert_eq!(sources(&c, None).unwrap().len(), 1);
     }

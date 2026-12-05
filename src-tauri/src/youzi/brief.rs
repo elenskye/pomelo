@@ -1,7 +1,7 @@
 //! 今日简报 (v0.4 phase 8; requirements「柚子 · 定时任务、今日简报、年度总结」):
 //! - A card at the top of 首页: a few sentences 柚子 writes the first time 首页 is shown each day
 //!   (the page asks for it), kept for the day; 「重写」 writes it again. On / off and its model are set
-//!   in 管理 → 定时 (preferences `brief.enabled`, default on; `brief.model`, a 模型预设, None = 柚子现在选的, which also
+//!   in 柚子's 定时 subpage (preferences `brief.enabled`, default on; `brief.model`, a 模型预设, None = 柚子现在选的, which also
 //!   says whether and how hard it thinks). Its prompt is mine to change there and in the 手册 (prompts.rs, key `PROMPT`;
 //!   None = `DEFAULT_PROMPT`); the mood line's rule is the program's (`with_mood`).
 //! - Reads only: 今天的待办、快到期的（3 天内）和过期的；今天该提醒的日子（提前提醒的那几天和当天）；该跟进
@@ -271,7 +271,7 @@ fn start(app: &AppHandle, force: bool) -> Result<Brief, String> {
     let day = st.with_db(|c| crate::modules::todo::today(c))?;
     let b = st.youzi.with_db(|c| get(c, &day))?;
     if force && !b.enabled {
-        return Err("今日简报关着（柚子 → 管理 → 定时）。".into());
+        return Err("今日简报关着（柚子 → 定时）。".into());
     }
     if !needs(&b, force) || WRITING.swap(true, Ordering::SeqCst) {
         return Ok(b);
@@ -307,7 +307,7 @@ pub fn youzi_brief_write(app: AppHandle, force: bool) -> Result<Brief, String> {
     start(&app, force)
 }
 
-/// 管理 → 定时: on / off, the profile (None = 柚子现在选的).
+/// 柚子 → 定时: on / off, the profile (None = 柚子现在选的).
 #[tauri::command]
 pub fn youzi_brief_set(state: State<AppState>, enabled: bool, model: Option<String>) -> Result<Brief, String> {
     let model = model.filter(|m| !m.trim().is_empty());

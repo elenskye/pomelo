@@ -819,7 +819,7 @@ pub async fn youzi_whole(app: AppHandle, target: String) -> Result<Whole, String
         Some(id) => Some(id.parse::<i64>().map_err(|_| "找不到这个对话，可能已经被删除了")?),
         None => None,
     };
-    // one lock at a time: the text first (its recent part as the next reply's window holds it), then (as youzi_context)
+    // one lock at a time: the text first (its recent part as the next reply's window holds it), then (as sending would)
     // what the next question would be offered
     let route = st.youzi.measure_route();
     let window = match &route {

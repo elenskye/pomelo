@@ -1,15 +1,12 @@
 //! Exporting a conversation:
-//! - 复制整段对话: the shown path as Markdown (no reasoning).
 //! - 导出 Markdown: the shown path, numbered, with version marks, states and folded reasoning.
 //! - 导出完整包: a new folder (never merged into an existing one; written beside it, then renamed in
 //!   one step) holding 对话.md (shown path), 全部版本.md (every message) and 完整记录.json (the message
-//!   tree, runs and context summaries). Both Markdown files end with the context summaries (对话.md:
-//!   those on the shown path). Questions list their attachments and project files; replies fold
-//!   their reading notes. The package also holds 附件/ with a copy of every file the conversation
-//!   used (deleted ones are noted), linked from the Markdown; the JSON keeps passages and memories
-//!   per run (memories stay out of the Markdown).
+//!   tree and runs). Questions list their attachments; replies fold their reading notes. The package also holds
+//!   附件/ with a copy of every file the conversation used (deleted ones are noted), linked from the Markdown; the
+//!   JSON keeps passages and memories per run (memories stay out of the Markdown).
 //! - Lookups in Pomelo (v0.3.5): replies show 「查了：…」 and fold what each lookup returned, in every
-//!   Markdown form (复制 only the line); the JSON keeps them per message (with their records). A question
+//!   Markdown form; the JSON keeps them per message (with their records). A question
 //!   asked in the 小窗 shows 「带着：…」 (the page it went with) the same way.
 //! - Citations (v0.4): a reply is followed by 「来源」, the sources its text cites ([n] …), in every
 //!   Markdown form; the JSON keeps every numbered source per run.
@@ -17,7 +14,7 @@
 //!   in every Markdown form; the JSON keeps the card with its fields.
 
 use super::chat;
-use super::files::{self, MessageFile};
+use super::files::{self, FileInfo};
 use super::index::Passage;
 use super::reading;
 use crate::modules::common::err;
@@ -46,7 +43,7 @@ struct Node {
     version_index: i64,
     version_count: i64,
     created_at: String,
-    files: Vec<MessageFile>,
+    files: Vec<FileInfo>,
     notes: Vec<NoteRecord>,
     queries: Vec<super::data::Query>,
     sources: Vec<super::cite::Source>,
@@ -81,24 +78,6 @@ struct RunRecord {
     passages: Vec<Passage>,
     memories: Vec<super::memory::UsedMemory>,
     sources: Vec<super::cite::Source>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SummaryRecord {
-    id: i64,
-    through_message_id: i64,
-    run_id: Option<i64>,
-    content: String,
-    created_at: String,
-}
-
-fn summaries(conn: &Connection, id: i64) -> Result<Vec<SummaryRecord>, String> {
-    let mut st = conn.prepare("SELECT id, through_message_id, run_id, content, created_at FROM context_summaries WHERE session_id = ?1 ORDER BY created_at, id").map_err(err)?;
-    let rows = st
-        .query_map([id], |r| Ok(SummaryRecord { id: r.get(0)?, through_message_id: r.get(1)?, run_id: r.get(2)?, content: r.get(3)?, created_at: r.get(4)? }))
-        .map_err(err)?;
-    rows.collect::<Result<_, _>>().map_err(err)
 }
 
 fn title(conn: &Connection, id: i64) -> Result<String, String> {
@@ -152,7 +131,7 @@ fn all_messages(conn: &Connection, id: i64) -> Result<Vec<Node>, String> {
     }
     for n in nodes.iter_mut() {
         if n.role == "user" {
-            n.files = files::message_files(conn, n.id)?;
+            n.files = files::attachments_of(conn, n.id)?;
             n.edit_file = super::work::target_of(conn, n.id)?;
             if let Some(run) = n.run_id {
                 n.page = super::data::page_of(conn, run)?;
@@ -257,47 +236,8 @@ fn looked_line(queries: &[super::data::Query]) -> String {
     format!("查了：{}", queries.iter().map(|q| q.label.as_str()).collect::<Vec<_>>().join("；"))
 }
 
-/// 复制整段对话.
-pub fn copy_markdown(conn: &Connection, id: i64) -> Result<String, String> {
-    let mut parts = vec![format!("# {}", title(conn, id)?)];
-    for m in chat::path(conn, id)? {
-        let mut lines = vec![format!("## {}", if m.role == "user" { "我" } else { "柚子" })];
-        if let Some(s) = state_label(&m.state) {
-            lines.push(format!("状态：{s}"));
-        }
-        lines.extend(m.files.iter().map(|f| format!("{}：{}", if f.file_id.is_some() { "资料" } else { "附件" }, f.file.name.replace('\n', " "))));
-        if let Some(t) = &m.edit_file {
-            lines.push(format!("改文件：{}", t.name));
-        }
-        if let Some(p) = &m.page {
-            lines.push(format!("带着：{}", p.label));
-        }
-        if !m.queries.is_empty() {
-            lines.push(looked_line(&m.queries));
-        }
-        if !m.content.is_empty() {
-            lines.push(m.content.clone());
-        }
-        if !m.asks.is_empty() {
-            lines.push(super::ask::block(&m.asks));
-        }
-        if let Some(card) = &m.card {
-            lines.push(card_block(card));
-        }
-        if let Some(e) = &m.edit {
-            lines.push(edit_block(e));
-        }
-        let cites = cited_block(&m.content, &m.sources);
-        if !cites.is_empty() {
-            lines.push(cites);
-        }
-        parts.push(lines.join("\n\n"));
-    }
-    Ok(parts.join("\n\n") + "\n")
-}
-
 /// `links`: the package's copy of each file (artifact → path under 附件/).
-fn document(heading: &str, msgs: &[Node], all: bool, sums: &[SummaryRecord], links: &HashMap<i64, String>) -> String {
+fn document(heading: &str, msgs: &[Node], all: bool, links: &HashMap<i64, String>) -> String {
     let mut out = format!("# {heading}\n\n");
     for (i, m) in msgs.iter().enumerate() {
         out += &format!("## {}. {}", i + 1, role_label(&m.role, m.model.as_deref()));
@@ -316,9 +256,9 @@ fn document(heading: &str, msgs: &[Node], all: bool, sums: &[SummaryRecord], lin
             out += &format!("状态：{s}\n\n");
         }
         for f in &m.files {
-            let kind = f.label.clone().unwrap_or_else(|| "附件".into());
-            let name = f.file.name.replace('\n', " ");
-            out += &match (f.file.deleted, links.get(&f.file.id)) {
+            let kind = "附件";
+            let name = f.name.replace('\n', " ");
+            out += &match (f.deleted, links.get(&f.id)) {
                 (true, _) => format!("{kind}：{name}（文件已删除）\n\n"),
                 (false, Some(l)) => format!("{kind}：[{name}](<{l}>)\n\n"),
                 (false, None) => format!("{kind}：{name}\n\n"),
@@ -371,17 +311,6 @@ fn document(heading: &str, msgs: &[Node], all: bool, sums: &[SummaryRecord], lin
             out += "</details>\n\n";
         }
     }
-    let relevant: Vec<&SummaryRecord> = sums.iter().filter(|x| all || msgs.iter().any(|m| m.id == x.through_message_id)).collect();
-    if !relevant.is_empty() {
-        out += "## 上下文摘要\n\n";
-        for x in relevant {
-            if all {
-                out += &format!("截至消息：`{}`\n\n", x.through_message_id);
-            }
-            out += &x.content;
-            out += "\n\n";
-        }
-    }
     out
 }
 
@@ -393,7 +322,7 @@ fn shown(conn: &Connection, id: i64, all: &[Node]) -> Result<Vec<Node>, String> 
 /// The shown path as a Markdown file.
 pub fn markdown(conn: &Connection, id: i64) -> Result<String, String> {
     let all = all_messages(conn, id)?;
-    Ok(document(&title(conn, id)?, &shown(conn, id, &all)?, false, &summaries(conn, id)?, &HashMap::new()))
+    Ok(document(&title(conn, id)?, &shown(conn, id, &all)?, false, &HashMap::new()))
 }
 
 pub fn export_markdown(conn: &Connection, id: i64, path: &Path) -> Result<(), String> {
@@ -427,7 +356,6 @@ pub fn export_package(conn: &Connection, id: i64, dest: &Path, files_dir: &Path)
     let t = title(conn, id)?;
     let all = all_messages(conn, id)?;
     let path = shown(conn, id, &all)?;
-    let sums = summaries(conn, id)?;
     let mut st = conn
         .prepare("SELECT id, kind, model, model_name, state, error, prompt_tokens, completion_tokens, started_at, ended_at FROM runs WHERE session_id = ?1 ORDER BY started_at, id")
         .map_err(err)?;
@@ -463,12 +391,12 @@ pub fn export_package(conn: &Connection, id: i64, dest: &Path, files_dir: &Path)
     let mut links: HashMap<i64, String> = HashMap::new();
     let mut taken: Vec<String> = vec![];
     for f in all.iter().flat_map(|n| n.files.iter()) {
-        if f.file.deleted || links.contains_key(&f.file.id) {
+        if f.deleted || links.contains_key(&f.id) {
             continue;
         }
-        if let Ok(src) = files::path_of(conn, files_dir, f.file.id) {
-            let name = unique_name(&f.file.name, &mut taken);
-            links.insert(f.file.id, format!("附件/{name}"));
+        if let Ok(src) = files::path_of(conn, files_dir, f.id) {
+            let name = unique_name(&f.name, &mut taken);
+            links.insert(f.id, format!("附件/{name}"));
             copies.push((src, name));
         }
     }
@@ -480,7 +408,6 @@ pub fn export_package(conn: &Connection, id: i64, dest: &Path, files_dir: &Path)
         "activeMessageIds": path.iter().map(|m| m.id).collect::<Vec<_>>(),
         "messages": all,
         "runs": runs,
-        "summaries": sums,
     });
     let mut salt = [0u8; 6];
     let _ = getrandom::fill(&mut salt);
@@ -493,8 +420,8 @@ pub fn export_package(conn: &Connection, id: i64, dest: &Path, files_dir: &Path)
                 std::fs::copy(src, stage.join("附件").join(name))?;
             }
         }
-        std::fs::write(stage.join("对话.md"), document(&t, &path, false, &sums, &links))?;
-        std::fs::write(stage.join("全部版本.md"), document(&format!("{t} · 全部版本"), &all, true, &sums, &links))?;
+        std::fs::write(stage.join("对话.md"), document(&t, &path, false, &links))?;
+        std::fs::write(stage.join("全部版本.md"), document(&format!("{t} · 全部版本"), &all, true, &links))?;
         std::fs::write(stage.join("完整记录.json"), serde_json::to_string_pretty(&record).unwrap_or_default())?;
         std::fs::rename(&stage, dest)
     };
@@ -506,13 +433,6 @@ pub fn export_package(conn: &Connection, id: i64, dest: &Path, files_dir: &Path)
 }
 
 // ---------- commands ----------
-
-#[tauri::command]
-pub fn youzi_copy_conversation(state: State<AppState>, id: i64) -> Result<(), String> {
-    let text = state.youzi.with_db(|c| copy_markdown(c, id))?;
-    crate::secure::copy_plain(&text);
-    Ok(())
-}
 
 #[tauri::command]
 pub fn youzi_export_markdown(state: State<AppState>, id: i64, path: String) -> Result<(), String> {
@@ -536,36 +456,27 @@ mod tests {
         let c = memory_db();
         let b = begin_run(&c, None, "什么是向量？", "local:a", "Qwen3 14B").unwrap();
         finish(&c, b.run_id, b.reply_id, &Outcome { content: "一组数。".into(), reasoning: "想想".into(), state: "completed", ..Default::default() }).unwrap();
-        let v = begin_version(&c, b.reply_id, None, "cloud:x", "DeepSeek Flash", &[], &[]).unwrap();
+        let v = begin_version(&c, b.reply_id, None, "cloud:x", "DeepSeek Flash", &[]).unwrap();
         finish(&c, v.run_id, v.reply_id, &Outcome { content: "有方向的量。".into(), state: "cancelled", ..Default::default() }).unwrap();
-
-        let run = crate::youzi::context::begin_summary(&c, b.session_id, "local:a", "A").unwrap();
-        crate::youzi::context::finish_summary(&c, run, b.session_id, b.reply_id, "completed", Some("聊了向量"), None, (1, 1), 8192).unwrap();
-        let copy = copy_markdown(&c, b.session_id).unwrap();
-        assert_eq!(copy, "# 新对话\n\n## 我\n\n什么是向量？\n\n## 柚子\n\n状态：已停止\n\n有方向的量。\n");
 
         let md = markdown(&c, b.session_id).unwrap();
         assert!(md.contains("## 2. 柚子 · DeepSeek Flash · 版本 2/2") && !md.contains("一组数。"), "{md}");
-        assert!(!md.contains("上下文摘要")); // its message isn't on the shown path
         // a reply's card
         let choice = crate::youzi::act::Choice { title: "10/12 午饭 ¥35".into(), fields: vec![], op: crate::youzi::act::Op::AddEntry { patch: serde_json::json!({}) } };
         let p = crate::youzi::act::Proposal { tool: crate::youzi::act::ADD_ENTRY.into(), module: "finance".into(), label: "记一笔收支".into(), choices: vec![choice], more: 0, note: None };
         crate::youzi::act::add(&c, v.run_id, &p).unwrap();
         assert!(markdown(&c, b.session_id).unwrap().contains("有方向的量。\n\n确认卡片（还没确认）：\n\n- 记一笔收支：10/12 午饭 ¥35\n"));
-        assert!(copy_markdown(&c, b.session_id).unwrap().contains("确认卡片（还没确认）"));
 
         let dir = crate::db::tests::temp_dir("youzi-export");
         let dest = dir.join("向量");
         export_package(&c, b.session_id, &dest, &dir.join("files")).unwrap();
         let all = std::fs::read_to_string(dest.join("全部版本.md")).unwrap();
         assert!(all.contains("一组数。") && all.contains("有方向的量。") && all.contains("<summary>思考过程</summary>"));
-        assert!(all.contains("## 上下文摘要\n\n截至消息：") && all.contains("聊了向量"));
         let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dest.join("完整记录.json")).unwrap()).unwrap();
         assert_eq!(json["format"], FORMAT);
         assert_eq!(json["messages"].as_array().unwrap().len(), 3);
         assert_eq!(json["activeMessageIds"].as_array().unwrap().len(), 2);
-        assert_eq!(json["runs"].as_array().unwrap().len(), 3);
-        assert_eq!(json["summaries"][0]["content"], "聊了向量");
+        assert_eq!(json["runs"].as_array().unwrap().len(), 2);
         assert!(json["messages"].as_array().unwrap().iter().any(|m| m["card"]["items"][0]["title"] == "10/12 午饭 ¥35"));
         // never merged into an existing folder; no staging folder left behind
         assert!(export_package(&c, b.session_id, &dest, &dir.join("files")).is_err());
@@ -592,7 +503,6 @@ mod file_tests {
         crate::youzi::reading::save_note(&c, b.run_id, a, 0, "要点一").unwrap();
         finish(&c, b.run_id, b.reply_id, &Outcome { content: "好".into(), state: "completed", ..Default::default() }).unwrap();
         c.execute("UPDATE artifacts SET deleted_at = 'x' WHERE id = ?1", [gone]).unwrap();
-        assert!(copy_markdown(&c, b.session_id).unwrap().contains("附件：初稿:v1.md"));
         let dest = dir.join("包");
         export_package(&c, b.session_id, &dest, &dir.join("files")).unwrap();
         let md = std::fs::read_to_string(dest.join("对话.md")).unwrap();

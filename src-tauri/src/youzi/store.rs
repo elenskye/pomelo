@@ -64,6 +64,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 51, name: "side_config", sql: include_str!("../../migrations/youzi/0051_side_config.sql") },
     Migration { version: 52, name: "delegations", sql: include_str!("../../migrations/youzi/0052_delegations.sql") },
     Migration { version: 53, name: "handbook_edits", sql: include_str!("../../migrations/youzi/0053_handbook_edits.sql") },
+    Migration { version: 54, name: "old_tables", sql: include_str!("../../migrations/youzi/0054_old_tables.sql") },
 ];
 
 pub use crate::modules::common::NOW;
@@ -171,7 +172,7 @@ pub mod tests {
         assert_eq!(libraries.iter().map(|l| (l.name.as_str(), l.inbox)).collect::<Vec<_>>(), [("Inbox", true), ("Inbox（原）", false), ("工作", false)]);
         let inbox = super::super::knowledge::sources(&c, Some(libraries[0].id)).unwrap();
         assert_eq!(inbox.iter().map(|s| (s.kind.as_str(), s.artifact_id)).collect::<Vec<_>>(), [("file", Some(1)), ("web", Some(2))]);
-        let chosen = |s| super::super::knowledge::chosen(&c, super::super::knowledge::Owner::Session(s)).unwrap();
+        let chosen = |s| super::super::knowledge::chosen(&c, s).unwrap();
         assert_eq!((chosen(10).len(), chosen(12)), (2, vec![])); // 「on, none chosen」: all there were; 「off」: none
         let on: Vec<bool> = [10, 12].iter().map(|s| c.query_row("SELECT knowledge FROM sessions WHERE id = ?1", [s], |r| r.get(0)).unwrap()).collect();
         assert_eq!(on, [true, false]);
@@ -360,6 +361,10 @@ pub mod tests {
         .unwrap();
         let schedules = |c: &Connection| c.query_row("SELECT count(*) FROM schedules", [], |r| r.get::<_, i64>(0)).unwrap();
         let before = schedules(&c);
+        // the tables 54 drops: emptied here
+        db::migrate_as(&mut c, &MIGRATIONS[..53], None, Store::Youzi).unwrap();
+        let n53 = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((n53("SELECT count(*) FROM memories"), n53("SELECT count(*) FROM global_instructions WHERE content <> ''")), (0, 0));
         db::migrate_as(&mut c, MIGRATIONS, None, Store::Youzi).unwrap();
         let n = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
         // one main conversation, empty
@@ -373,15 +378,91 @@ pub mod tests {
         assert_eq!(n("SELECT count(*) FROM messages"), 1);
         assert!(crate::youzi::assistants::rater::record::is_record(&c, 3).unwrap());
         assert!(crate::youzi::library::list(&c).unwrap().is_empty());
-        assert_eq!((n("SELECT count(*) FROM projects"), n("SELECT count(*) FROM memories"), n("SELECT count(*) FROM presets")), (0, 0, 0));
+        assert_eq!((n("SELECT count(*) FROM projects"), n("SELECT count(*) FROM presets")), (0, 0));
         assert_eq!(n("SELECT count(*) FROM preferences WHERE key = 'capture.chat'"), 0);
         // the persona ends with the global instructions; the presets are templates in their order
         let persona = crate::youzi::prompts::persona(&c).unwrap();
         assert!(persona.starts_with(crate::youzi::prompts::PERSONA) && persona.ends_with("## 以前的全局指令\n\n用中文回答"), "{persona}");
-        assert_eq!(n("SELECT count(*) FROM global_instructions WHERE content <> ''"), 0);
         let t = crate::youzi::library::templates(&c).unwrap();
         assert_eq!(t.iter().map(|t| (t.name.as_str(), t.prompt.as_str())).collect::<Vec<_>>(), [("写作", "帮我改文章"), ("翻译", "只翻译")]);
         assert_eq!(schedules(&c), before);
+    }
+
+    /// 54: the old tables, columns and preferences go; every row and value of what stays is as it was, no foreign key is
+    /// left pointing nowhere (writing to the tables that stay still works).
+    #[test]
+    fn v54_drops_what_nothing_reads() {
+        const TABLES: [&str; 9] = ["message_project_files", "project_file_versions", "project_files", "project_libraries", "memory_projects", "memories", "global_instructions", "manual_lists", "context_summaries"];
+        const SESSION_COLS: [&str; 6] = ["pinned_at", "archived_at", "memory_disabled", "unseen", "thinking", "effort"];
+        const PREFS: &str = "('memory.enabled', 'ui.archive_open', 'ui.collapsed_projects', 'ui.folded_lists')";
+        let mut c = Connection::open_in_memory().unwrap();
+        db::configure(&c).unwrap();
+        db::migrate_as(&mut c, &MIGRATIONS[..53], None, Store::Youzi).unwrap();
+        c.execute_batch(
+            "INSERT INTO kb_libraries (id, name, sort_order) VALUES (5, '雅思', 1);
+             INSERT INTO sessions (id, title, kind, instructions, persona, memo_read, tool_groups, profile, icon, knowledge, thinking, effort, unseen, pinned_at, archived_at, memory_disabled)
+               VALUES (20, '考官', 'side', '你是考官', 1, 1, '[\"web\"]', 'profile:p1', 'i:book', 1, 0, 'high', 1, '2026-01-01', '2026-01-02', 1);
+             INSERT INTO session_libraries VALUES (20, 5);
+             INSERT INTO runs (id, session_id, model, model_name, state) VALUES (1, (SELECT id FROM sessions WHERE kind = 'main'), 'cloud:x', 'X', 'completed'), (2, 20, 'cloud:x', 'X', 'completed');
+             INSERT INTO messages (id, session_id, run_id, role, content, state, tag, unseen, mood) VALUES
+               (1, (SELECT id FROM sessions WHERE kind = 'main'), 1, 'user', '早', 'complete', NULL, 0, NULL),
+               (2, (SELECT id FROM sessions WHERE kind = 'main'), 1, 'assistant', '早呀', 'complete', '定时 · 早报', 1, 'calm'),
+               (3, 20, 2, 'user', 'Part 1', 'complete', NULL, 0, NULL);
+             UPDATE messages SET parent_id = 1 WHERE id = 2;
+             INSERT INTO context_summaries (session_id, through_message_id, run_id, content) VALUES (20, 3, 2, '旧摘要');
+             INSERT INTO memories (content, noted_on) VALUES ('旧记忆', '2026-01-01');
+             INSERT INTO projects (id, name) VALUES (1, '论文');
+             INSERT INTO project_libraries VALUES (1, 5);
+             INSERT INTO schedules (name, prompt, every, at, model, thinking, effort, target) VALUES ('早报', '说说今天', 'day', '08:00', 'profile:p1', 0, 'low', 20);
+             INSERT INTO preferences (key, value) VALUES ('memory.enabled', 'true'), ('ui.archive_open', 'true'), ('ui.collapsed_projects', '[]'), ('ui.folded_lists', '[]'), ('ui.handbook', '\"tools\"'), ('temp.side', '20');
+             INSERT INTO prompt_overrides (key, content) VALUES ('tidy.summary', '我的摘要'), ('tidy.extract', '我的要点');",
+        )
+        .unwrap();
+        let tables = |c: &Connection| -> Vec<String> { c.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap() };
+        let columns = |c: &Connection, t: &str| -> Vec<String> { c.prepare("SELECT name FROM pragma_table_info(?1) ORDER BY cid").unwrap().query_map([t], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap() };
+        // every row of what stays, as text, by the columns that stay
+        let dump = |c: &Connection, t: &str, cols: &[String]| -> Vec<String> {
+            let row = cols.iter().map(|x| format!("quote(\"{x}\")")).collect::<Vec<_>>().join(" || '|' || ");
+            let filter = match t {
+                "preferences" => format!("WHERE key NOT IN {PREFS}"),
+                "prompt_overrides" => "WHERE key <> 'tidy.summary'".into(),
+                _ => String::new(),
+            };
+            c.prepare(&format!("SELECT {row} FROM \"{t}\" {filter} ORDER BY rowid")).unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+        };
+        let gone = |t: &str, col: &str| (t == "sessions" && SESSION_COLS.contains(&col)) || (t == "schedules" && ["thinking", "effort"].contains(&col));
+        let kept: Vec<(String, Vec<String>)> = tables(&c).into_iter().filter(|t| !TABLES.contains(&t.as_str())).map(|t| (t.clone(), columns(&c, &t).into_iter().filter(|x| !gone(&t, x)).collect())).collect();
+        let before: Vec<Vec<String>> = kept.iter().map(|(t, cols)| dump(&c, t, cols)).collect();
+        assert!(before.iter().map(Vec::len).sum::<usize>() > 20);
+
+        db::migrate_as(&mut c, MIGRATIONS, None, Store::Youzi).unwrap();
+        assert_eq!(tables(&c), kept.iter().map(|k| k.0.clone()).collect::<Vec<_>>()); // the old tables are gone, no other
+        for ((t, cols), rows) in kept.iter().zip(&before) {
+            assert_eq!(&columns(&c, t), cols, "{t}");
+            assert_eq!(&dump(&c, t, cols), rows, "{t}");
+        }
+        let n = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(n(&format!("SELECT count(*) FROM preferences WHERE key IN {PREFS}")), 0);
+        assert_eq!(n("SELECT count(*) FROM prompt_overrides WHERE key = 'tidy.summary'"), 0);
+        assert_eq!(n("SELECT count(*) FROM sqlite_master WHERE name = 'sessions_by_project'"), 0);
+        assert_eq!(n("SELECT count(*) FROM pragma_foreign_key_check"), 0);
+        // nothing points nowhere: every table that stays takes a new row and lets it go again
+        c.execute_batch(
+            "INSERT INTO sessions (id, title, kind) VALUES (30, '新', 'side');
+             INSERT INTO runs (id, session_id, model, model_name, state) VALUES (30, 30, 'cloud:x', 'X', 'running');
+             INSERT INTO messages (id, session_id, run_id, role, content, state) VALUES (30, 30, 30, 'user', 'q', 'complete');
+             INSERT INTO kb_libraries (id, name, sort_order) VALUES (30, '新库', 9);
+             INSERT INTO session_libraries VALUES (30, 30);
+             UPDATE sessions SET title = '改' WHERE id = 20;
+             DELETE FROM kb_libraries WHERE id = 30;
+             DELETE FROM messages WHERE id = 30;
+             DELETE FROM runs WHERE id = 30;
+             DELETE FROM sessions WHERE id = 30;
+             DELETE FROM sessions WHERE id = 20;",
+        )
+        .unwrap();
+        assert_eq!((n("SELECT count(*) FROM session_libraries"), n("SELECT count(*) FROM messages WHERE session_id = 20"), n("SELECT count(*) FROM schedules WHERE name = '早报' AND target IS NULL")), (0, 0, 1));
+        assert_eq!(n("SELECT count(*) FROM pragma_foreign_key_check"), 0);
     }
 
     /// The persona the migration writes before the old instructions is the one prompts.rs has.

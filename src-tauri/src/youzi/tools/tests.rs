@@ -123,6 +123,16 @@ fn offers_as_before() {
     assert!(differ.is_empty(), "{}", differ.join("\n"));
 }
 
+/// One snapshot per case, none left over from a case that is gone (or renamed).
+#[test]
+fn snapshots_are_the_cases() {
+    let mut files: Vec<String> = std::fs::read_dir(dir()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    let mut want: Vec<String> = cases().iter().map(|c| format!("{}.txt", c.name)).collect();
+    files.sort();
+    want.sort();
+    assert_eq!(files, want);
+}
+
 /// In the mock's window (and a 32K local model's) a chat keeps its tools: the definitions and the room kept for results
 /// (chat.rs `Lookup::kept`), then the instructions, a question and room for the reply (`context::select`).
 #[test]

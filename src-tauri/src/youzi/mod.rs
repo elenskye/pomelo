@@ -115,7 +115,6 @@ pub struct Youzi {
     pub runtime: Runtime,
     pub keys: KeyStore,
     pub runs: chat::Runs,
-    pub index_jobs: index::Jobs,
     /// 知识库 scans and builds (knowledge.rs).
     pub kb: knowledge::Jobs,
     /// 知识库 PDFs' pages recognized on this Mac, in the background (scans.rs; ocr.db).
@@ -168,7 +167,6 @@ impl Youzi {
                 Mode::Mock => KeyStore::memory(),
             },
             runs: chat::Runs::default(),
-            index_jobs: index::Jobs::default(),
             kb: knowledge::Jobs::default(),
             scans: scans::Scans::new(&paths.root),
             assistants: assistants::State::default(),
@@ -177,7 +175,7 @@ impl Youzi {
         }
     }
 
-    /// Where stored copies of attachments and project files live (youzi-files/).
+    /// Where stored copies of attachments (and the Inbox's files) live (youzi-files/).
     pub fn files_dir(&self) -> &Path {
         &self.files_dir
     }
@@ -488,7 +486,7 @@ pub fn service(app: &AppHandle, svc: Svc, action: &str) -> Result<(), String> {
 pub struct Info {
     pub mode: Mode,
     pub db_path: String,
-    /// Attachments and project files (used from phase 5).
+    /// Attachments (and the Inbox's files).
     pub files_dir: String,
     pub schema_version: Option<i64>,
     pub error: Option<String>,

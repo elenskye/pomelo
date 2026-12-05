@@ -8,8 +8,9 @@
 //! - The definitions' texts live with their modules (data.rs, act/, cite.rs, skills/…); entries only point at them.
 //! - Skills (skills/) decide which of their tools are offered (switches, keys, the question's `Ctx`, asked for); a
 //!   skill reaches a scene only when its tool's entry lists that scene.
-//! - Order is the definitions' order in the request, as 1.3 sent them (snapshots/; tests.rs). DevJanitor's 问我 goes
-//!   last, after its 联网搜索.
+//! - Order is the definitions' order in the request (first set as 1.3 sent them). DevJanitor's 问我 goes last, after its
+//!   联网搜索. tests.rs keeps what each of a dozen-odd scenes is offered in snapshots/ (one file a scene, none left over);
+//!   they are rewritten only when what is offered is meant to change (docs/testing.md「柚子」).
 //! - Every 自己做 / 提议 tool has a field list (2.0 P2, `fields`): what it needs from me. A call that leaves out a
 //!   required one isn't run: the model is told 「缺：…」 and to ask (问我 when offered, else in its reply), never to
 //!   make it up (`missing`); that round doesn't count as a lookup round (chat.rs).

@@ -38,7 +38,6 @@ import { api } from "@/shared/ipc";
 import { Button } from "@/shared/ui";
 import { Menu, type MenuAt, type MenuRow } from "@/app/Menu";
 import { youziApi, type Card, type CardField, type ChatMessage, type Queued, type Note, type Query, type QueryRecord, type ReadingProgress, type Recalled, type Source } from "./api";
-import { asMessageFile } from "./conversation";
 import { MessageFiles, openFile } from "./Files";
 import { openKnowledge } from "./Knowledge";
 import { AskCard, AskedLines } from "./AskCard";
@@ -1242,7 +1241,7 @@ export function Transcript(props: {
             ))}
             {queued.map((q) => (
               <div key={`q${q.id}`} className="flex flex-col items-end">
-                <MessageFiles files={q.files.map(asMessageFile)} onOpen={props.onOpenFile} />
+                <MessageFiles files={q.files} onOpen={props.onOpenFile} />
                 <div className="yz-queued">
                   <MarkdownView body source={q.content} />
                   <span className="pm-tip-host yz-qmark">

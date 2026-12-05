@@ -1,22 +1,22 @@
 //! 定时任务 (v0.4 phase 7; requirements「柚子 · 定时任务、今日简报、年度总结」):
-//! - A schedule: 名称, when (every day / a weekday / a day of the month, at HH:MM local time; a month
-//!   without that day uses its last), the model (None = what 柚子 has selected), 提示词 (the question
-//!   it asks; a workflow — 年度总结 — shows its `flow` instead), on / off. Ready-made (migration 12, editable and deletable): 每周回顾, 每月回顾.
+//! - A schedule: 名称, when (every day / a weekday / a day of the month / a day of a month, at HH:MM local time; a month
+//!   without that day uses its last), the 模型预设, 提示词 (the question it asks; a workflow — 年度总结 — shows its
+//!   `flow` instead), where the result goes (`target`: a 子对话, None = the main conversation), on / off. Ready-made
+//!   (`builtin`, editable and deletable, never put back): 每周回顾, 每月回顾, 年度总结.
 //! - Due = enabled and its latest time (≤ now) is after both the last time it ran for
 //!   (`schedule_state`) and `since` (made / time changed / switched on: never runs for the past).
 //!   The monitor checks every 30 s, so Pomelo closed at the time runs it when next open — once, for
 //!   the latest time missed. Several due run one after another.
 //! - A run: a background conversation (kind work, 2.0 P3; titled 「名称 · MM/DD」; what it wrote joins the main
 //!   conversation tagged 「定时 · 名称」, unseen until looked at, `join`; 年度总结 only a line, Atlas keeps the letter) asking
-//!   `prompt` under the model's rules (cloud rules for a cloud model), Pomelo's data read-only (no write tools), no
-//!   memories picked; it runs beside replies being written (a local model takes turns). It may search the web (联网搜索 on
+//!   `prompt` under the model's rules (cloud rules for a cloud model), Pomelo's data read-only (no write tools), the
+//!   记忆本's pinned layer with it (context.rs `reads_memory`); it runs beside replies being written (a local model takes turns). It may search the web (联网搜索 on
 //!   and with its Key, chat.rs) and use the file toolboxes, whose cards wait in that conversation until the user
-//!   ticks them (v0.8). A local model that isn't running
-//!   is started (the schedule's, else the last used) and stopped after if this run started it and
-//!   nothing else is writing; another local model running → that one is used and the result says so
-//!   at the top. Can't get a model → the conversation holds a failed reply saying why.
-//! - Its model is a 模型预设 (`model`: `profile:<id>`; None or a deleted one = 柚子现在选的, taken at run time),
-//!   which also says whether and how hard it thinks (v1.2.5; the columns `thinking`, `effort` are no longer read).
+//!   ticks them (v0.8). Can't get a model → the conversation holds a failed reply saying why.
+//! - Its 模型预设 (`model`: `profile:<id>`; None or a deleted one = 柚子现在选的, taken at run time) says the model and
+//!   whether and how hard it thinks (`route`). A local one that isn't running is started and stopped after if this run
+//!   started it and nothing else is writing; another local model running → that one is used and the result says so at
+//!   the top.
 //! - 立即运行 runs it now without touching its times. One schedule runs at a time.
 //! - Edits are undoable (`with_youzi_undo`); the bookkeeping (`schedule_state`, the joined message) is
 //!   not, and undoable edits never touch it.

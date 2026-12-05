@@ -367,7 +367,7 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
     prep.clearFail();
     const got = await prep.prepareFor(text);
     if ("error" in got) { prep.failCard(got, () => composer.current?.send()); return false; }
-    const extras = { attachments: [], passages: got.passages, memories: [] };
+    const extras = { attachments: [], passages: got.passages };
     const sent = await run("send", [text], (on) => youziApi.send(current, text, extras, null, ask.asked, on), [], null);
     if (sent) ask.clear(draftKey);
     return !!sent;
@@ -378,7 +378,7 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
     prep.clearFail();
     const got = await prep.prepareFor(text ?? q?.content ?? "");
     if ("error" in got) { prep.failCard(got, () => void versionRun(m, text)); return; }
-    void run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, got.passages, [], on) : youziApi.regenerate(m.id, got.passages, [], on)));
+    void run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, got.passages, on) : youziApi.regenerate(m.id, got.passages, on)));
   };
   const stop = () => { const runId = live?.runId ?? activeHere?.run; if (runId != null) void youziApi.stop(runId).catch((e) => toast(errorText(e), "error")); };
   const switchVersion = (m: ChatMessage, delta: -1 | 1) => void youziApi.switchVersion(m.id, delta).then(() => qc.invalidateQueries({ queryKey: messagesKey(current) }), (e) => toast(errorText(e), "error"));

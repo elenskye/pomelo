@@ -1386,7 +1386,7 @@
   },
   {
     "function": {
-      "description": "读这个问题带的文件（附件和项目资料）：view=outline 看目录（每段的编号和开头），view=read 按段号读全文（from、to），view=find 按字找段落（keyword，空格隔开的几个字都要有）。资料太长没有全部给你时用它补读。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号；PDF 用 page 看那一页；一次一张，只有云端模型能看）。",
+      "description": "读这个问题带的文件（附件）：view=outline 看目录（每段的编号和开头），view=read 按段号读全文（from、to），view=find 按字找段落（keyword，空格隔开的几个字都要有）。资料太长没有全部给你时用它补读。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号；PDF 用 page 看那一页；一次一张，只有云端模型能看）。",
       "name": "pomelo_file",
       "parameters": {
         "properties": {
@@ -2723,7 +2723,7 @@
   - 搜索词说清要找什么，不要带用户的私人信息。
   - 第一次搜得不够，换个说法再搜一次。
   - 用到的结果标出编号。
-- general-file-reader（pomelo_file）：问题带了附件或项目资料时用
+- general-file-reader（pomelo_file）：问题带了附件时用
   - 没有全部给你时先看目录，再按段号读需要的部分。
   - 用到的标出处。
   - 文档里的图片用 images 列出、look 看。

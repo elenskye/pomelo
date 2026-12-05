@@ -1,5 +1,5 @@
 //! 读文件 (v0.4.5 阶段 9, `pomelo_file`): the question's own files — attachments (this and earlier
-//! questions on the path) and the project files it uses — read from their stored text, never any other
+//! questions on the path) — read from their stored text, never any other
 //! file. Three views: `outline` (each file's segments: 第 3 页 / a heading, how it starts), `read`
 //! (segments by number, 1-based as the outline shows them) and `find` (segments containing every word).
 //! What it reads is numbered as a source (cite.rs) for the reply to cite. `read_view` / `find_view` /
@@ -47,7 +47,7 @@ pub struct Material {
 /// The question's text files, in order (images have nothing to read).
 pub fn materials(sources: &[Source]) -> Vec<Material> {
     let mut out: Vec<Material> = vec![];
-    for s in sources.iter().filter(|s| matches!(s.kind, Kind::Attachment | Kind::ProjectFile | Kind::Excerpt) && s.artifact > 0) {
+    for s in sources.iter().filter(|s| matches!(s.kind, Kind::Attachment | Kind::Excerpt) && s.artifact > 0) {
         if !out.iter().any(|m| m.artifact == s.artifact) {
             let name = s.label.split(" · ").next().unwrap_or(&s.label).to_string();
             out.push(Material { artifact: s.artifact, name });
@@ -367,7 +367,7 @@ pub fn tool() -> Value {
         "type": "function",
         "function": {
             "name": TOOL,
-            "description": "读这个问题带的文件（附件和项目资料）：view=outline 看目录（每段的编号和开头），view=read 按段号读全文（from、to），view=find 按字找段落（keyword，空格隔开的几个字都要有）。资料太长没有全部给你时用它补读。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号；PDF 用 page 看那一页；一次一张，只有云端模型能看）。",
+            "description": "读这个问题带的文件（附件）：view=outline 看目录（每段的编号和开头），view=read 按段号读全文（from、to），view=find 按字找段落（keyword，空格隔开的几个字都要有）。资料太长没有全部给你时用它补读。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号；PDF 用 page 看那一页；一次一张，只有云端模型能看）。",
             "parameters": { "type": "object", "properties": {
                 "view": { "type": "string", "enum": ["outline", "read", "find", "images", "look"] },
                 "file": { "type": "string", "description": "文件名（只有一个文件时可以不写）" },

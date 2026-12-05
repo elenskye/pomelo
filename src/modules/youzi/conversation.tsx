@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Globe } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
-import { MAIN_KEY, MEMO_KEY, STATUS_KEY, WEB_SKILL, queueKey, youziApi, useYouziStatus, type ChatMessage, type FileInfo, type MessageFile, type PageContextPayload, type Query, type Queued } from "./api";
+import { MAIN_KEY, MEMO_KEY, STATUS_KEY, WEB_SKILL, queueKey, youziApi, useYouziStatus, type ChatMessage, type FileInfo, type PageContextPayload, type Query, type Queued } from "./api";
 import { toolClass, type ComposerHandle } from "./Composer";
 import { openFile } from "./Files";
 import { KnowledgeButton, useKnowledge } from "./Knowledge";
@@ -18,7 +18,6 @@ import { useAskedSkills } from "./skills";
 import { activeIn, messagesKey, useLiveReply, usePrepare } from "./useChat";
 
 const EMPTY_QUESTION = "请总结这些附件。";
-export const asMessageFile = (f: FileInfo): MessageFile => ({ ...f, fileId: null, version: null, label: null });
 
 export type Kind = "main" | "side" | "temp";
 
@@ -113,8 +112,8 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
       return false;
     }
     const files = atts;
-    const extras = { attachments: files.map((a) => a.id), passages: got.passages, memories: [] };
-    const sent = await live.run("send", [text || EMPTY_QUESTION], (on) => youziApi.send(current, text, extras, page?.ctx ?? null, ask.asked, on), files.map(asMessageFile), page?.shown ?? null);
+    const extras = { attachments: files.map((a) => a.id), passages: got.passages };
+    const sent = await live.run("send", [text || EMPTY_QUESTION], (on) => youziApi.send(current, text, extras, page?.ctx ?? null, ask.asked, on), files, page?.shown ?? null);
     if (!sent) return false;
     ask.clear(draftKey);
     setAtts([]);
@@ -142,7 +141,7 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     const lines = [...(queue.data ?? []).map((q) => q.content || EMPTY_QUESTION), text || EMPTY_QUESTION];
     setAtts([]);
     qc.setQueryData<Queued[]>(queueKey(current), []);
-    await live.run("send", lines, (on) => youziApi.interrupt(current, text, files.map((a) => a.id), on), files.map(asMessageFile), null, true);
+    await live.run("send", lines, (on) => youziApi.interrupt(current, text, files.map((a) => a.id), on), files, null, true);
     void refreshQueue();
     return true;
   };
@@ -152,7 +151,7 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     const q = await youziApi.queue(current).catch(() => [] as Queued[]);
     if (!q.length) return;
     qc.setQueryData<Queued[]>(queueKey(current), []);
-    await live.run("send", q.map((x) => x.content || EMPTY_QUESTION), (on) => youziApi.sendQueued(current, on), q.flatMap((x) => x.files.map(asMessageFile)), null, true);
+    await live.run("send", q.map((x) => x.content || EMPTY_QUESTION), (on) => youziApi.sendQueued(current, on), q.flatMap((x) => x.files), null, true);
     void refreshQueue();
   };
 
@@ -167,7 +166,7 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
       prep.failCard(got, () => void versionRun(m, text));
       return;
     }
-    void live.run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, got.passages, [], on) : youziApi.regenerate(m.id, got.passages, [], on)));
+    void live.run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, got.passages, on) : youziApi.regenerate(m.id, got.passages, on)));
   };
 
   const stop = () => {

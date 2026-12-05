@@ -3,10 +3,9 @@
 //! - Same pomelo.db, undo history and menu bar as the main window: a saved note / task is one ⌘Z step
 //!   (the main window's ⌘Z, or 撤销 right after saving); the main window is told (`capture-saved`), also
 //!   when a 柚子 card is confirmed here (act/card.rs).
-//! - 问柚子 chats right here, in a conversation of the window's own (youzi.db preference `capture.chat`,
-//!   library.rs): private and out of 柚子's list and searches, at most one; 新对话 deletes it, 「在 Pomelo 里
-//!   继续对话」 makes it an ordinary one and opens it on the 柚子 page (event `capture-chat`). The page's
-//!   model and memories; no attachments, 知识库 or page. The window grows for a conversation and goes
+//! - 问柚子 chats right here, in the window's temp conversation (talk.rs: kind `temp`, youzi.db preference
+//!   `temp.capture`): in no list, at most one; 新对话 drops it, 「在 Pomelo 里继续对话」 makes it a 子对话 and opens
+//!   it on the 柚子 page (event `capture-chat`). 柚子现在选的模型预设 and the 记忆本; no attachments, 知识库 or page. The window grows for a conversation and goes
 //!   back to its size after (`capture_fit`).
 //! - The draft (`capture.draft`: tab, note text, task title / date / group, the question), the note's
 //!   attachments (`capture.files`, ids of stored copies) and the pin (`capture.pin`) are settings: not

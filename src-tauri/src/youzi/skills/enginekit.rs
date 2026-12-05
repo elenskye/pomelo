@@ -6,7 +6,7 @@
 //! web → 联网搜索; a new engine → 读文件. They are offered when their skill is (its switches, its keys).
 //! - Only the tools that change no file (`effects.writes = none`); the paid ones (Mathpix, Tavily) only in the real app
 //!   (mock mode has no simulated service here), Mathpix only with its keys (Pub2MD's), Tavily's with 联网搜索's key.
-//! - Files (`Allowed`): only the question's attachments and project files (their stored copies) and the 知识库's files
+//! - Files (`Allowed`): only the question's attachments (their stored copies) and the 知识库's files
 //!   (read in place); the model names one by its file name or the path 查知识库 view=files lists (`resolve`), Pomelo
 //!   hands the engine the real path and lets it read only those (`read`).
 //! - Page images go to a cloud model, counted with the reply's others (chat.rs `MAX_IMAGES`); a local model gets
@@ -276,7 +276,7 @@ pub struct Allowed {
     /// What the model writes as `file`: an attachment's name, a 知识库 file's listed path (「文件夹/相对路径」).
     pub id: String,
     pub path: PathBuf,
-    /// An attachment or project file.
+    /// An attachment.
     pub artifact: Option<i64>,
     pub kb: Option<KbRef>,
 }

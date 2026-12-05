@@ -6,10 +6,8 @@
 //! - Vectors (the user's choice): computed only while the embedding service runs anyway, or when
 //!   a meaning search / 柚子 needs them (`fill` before searching), except a rebuild — fresh
 //!   search.db, other embedding model, other text rules — which starts the service and fills
-//!   everything (`meta.rebuild`), newest records first. Once complete, other models' vectors,
-//!   file indexes and memory vectors are dropped.
-//! - Project files whose index is missing for the current model are queued again (youzi::index)
-//!   on launch and when a rebuild starts; memory vectors refill when memories are next picked.
+//!   everything (`meta.rebuild`), newest records first. Once complete, other models' vectors
+//!   and memory vectors are dropped; memory vectors refill when memories are next picked.
 //! - search.db deleted while running: opened again empty (= rebuild).
 
 use super::sources::{self, Db, Row, SOURCES};
@@ -229,7 +227,7 @@ impl Search {
     fn finish_rebuild(&self, model: &str) -> Result<(), String> {
         self.with_db(|c| {
             let tx = Tx::begin(c)?;
-            for table in ["vectors", "file_indexes", "memory_vectors"] {
+            for table in ["vectors", "memory_vectors"] {
                 tx.execute(&format!("DELETE FROM {table} WHERE model <> ?1"), [model]).map_err(err)?;
             }
             store::set_meta(&tx, "rebuild", "0")?;
@@ -474,11 +472,7 @@ async fn tick(app: &AppHandle, first: bool) -> bool {
         Ok(_) if s.status().error.as_deref().is_some_and(|e| e.starts_with("搜索索引没能更新")) => s.set_status(|x| x.error = None),
         Ok(_) => {}
     }
-    if first || started {
-        crate::youzi::index::requeue_missing(app);
-    }
     if first || started || synced == Ok(true) {
-        let _ = crate::youzi::index::prune_with(app);
         let (records, done) = s.count(&model.key).unwrap_or_default();
         s.set_status(|x| (x.records, x.done) = (records, done));
     }

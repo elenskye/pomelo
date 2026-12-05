@@ -1229,7 +1229,6 @@ async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options, on: &mut 
         return Err(failure::INSPECTED.into());
     }
     let system = messages.first().filter(|m| m.role == "system").map_or("", |m| m.content.as_str());
-    let summary = system == super::context::SUMMARY_INSTRUCTIONS;
     let flat: String = last.chars().filter(|c| !c.is_whitespace()).collect();
     let tools = !opts.tools.is_empty();
     // a tool said something is missing: ask (a fill-in); answered: the call again with it
@@ -1293,10 +1292,6 @@ async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options, on: &mut 
         format!("模拟要点：这一段约 {} 字，讲到「{piece}」。", last.chars().count())
     } else if system.ends_with(super::reading::COMPRESSION) {
         format!("模拟合并：{} 条要点合在一起。", last.matches("模拟").count().max(1))
-    } else if summary {
-        let n = last.chars().count();
-        let start: String = last.chars().filter(|c| !c.is_whitespace()).skip_while(|c| *c != '：').skip(1).take(12).collect();
-        format!("模拟摘要：较早的对话约 {n} 字，从「{start}」聊起。")
     } else if last.contains("滚动测试") {
         (1..=60).map(|i| format!("第 {i} 段模拟回复：这里有一些用于检查长内容滚动的文字。\n\n")).collect()
     } else if last.contains(super::skills::SEARCHED_FIRST) {

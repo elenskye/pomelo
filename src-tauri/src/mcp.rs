@@ -75,9 +75,13 @@ pub fn enabled(youzi: &Connection) -> bool {
 
 /// What an Agent may read now: as a cloud model's reply (发给云端, hidden modules).
 pub fn access(pomelo: &Connection, youzi: &Connection) -> data::Access {
-    let made = data::made(pomelo);
+    access_with(data::hidden(pomelo), data::made(pomelo), youzi)
+}
+
+/// `access` from what pomelo.db said (the app reads it first and takes one lock at a time).
+fn access_with(hidden: Vec<String>, made: Vec<data::Made>, youzi: &Connection) -> data::Access {
     let keys: Vec<String> = made.iter().map(|m| m.key.clone()).collect();
-    data::Access { hidden: data::hidden(pomelo), cloud: true, cloud_allowed: data::cloud_allowed(youzi, &keys), made }
+    data::Access { hidden, cloud: true, cloud_allowed: data::cloud_allowed(youzi, &keys), made }
 }
 
 /// The modules an Agent can read now (their names), for the 手册.
@@ -341,9 +345,7 @@ pub fn line(command: &str, overridden: Option<&Path>) -> String {
 pub fn youzi_mcp(state: tauri::State<AppState>) -> Result<McpState, String> {
     let enabled = state.youzi.with_db(|c| Ok(enabled(c)))?;
     let (hidden, made) = state.with_db(|c| Ok((data::hidden(c), data::made(c))))?;
-    let keys: Vec<String> = made.iter().map(|m| m.key.clone()).collect();
-    let cloud_allowed = state.youzi.with_db(|c| Ok(data::cloud_allowed(c, &keys)))?;
-    let access = data::Access { hidden, cloud: true, cloud_allowed, made };
+    let access = state.youzi.with_db(|c| Ok(access_with(hidden, made, c)))?;
     let command = std::env::current_exe().map(|p| p.with_file_name(COMMAND).display().to_string()).unwrap_or_default();
     let overridden = std::env::var_os(crate::paths::DATA_DIR_ENV).map(PathBuf::from);
     Ok(McpState { enabled, line: line(&command, overridden.as_deref()), command, modules: readable(&access), log: recent(&state.paths.root, 50) })

@@ -4552,7 +4552,6 @@ pub mod tests {
         let md = crate::youzi::export::markdown(&p, b.session_id).unwrap();
         assert!(md.contains("查了：投石问路 · 该跟进的投递（1 份，本周还有 1 份）\n\n<details>\n<summary>查到的内容</summary>"), "{md}");
         assert!(md.contains("```text\n今天 2026-10-12。"), "{md}");
-        assert!(crate::youzi::export::copy_markdown(&p, b.session_id).unwrap().contains("查了：投石问路"));
     }
 
     fn page(module: &str, page: Option<&str>, record: Option<(&str, i64)>, selected: &[(&str, i64)]) -> PageContext {
@@ -4627,7 +4626,7 @@ pub mod tests {
         assert!(shown[1].queries.is_empty()); // the page isn't a lookup
         crate::youzi::chat::finish(&p, b.run_id, b.reply_id, &crate::youzi::chat::Outcome { content: "发邮件问问。".into(), state: "completed", ..Default::default() }).unwrap();
         // a new version of the reply sends the page again
-        let v = crate::youzi::chat::begin_version(&p, b.reply_id, None, "local:x", "X", &[], &[]).unwrap();
+        let v = crate::youzi::chat::begin_version(&p, b.reply_id, None, "local:x", "X", &[]).unwrap();
         assert_eq!(v.request.page.as_ref().map(|x| x.label.as_str()), Some("投递：甲公司 · 产品经理"));
         crate::youzi::chat::finish(&p, v.run_id, v.reply_id, &crate::youzi::chat::Outcome { content: "再发一封。".into(), state: "completed", ..Default::default() }).unwrap();
         // a follow-up still knows the page (as an earlier lookup)

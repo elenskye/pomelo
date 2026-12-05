@@ -1,5 +1,5 @@
 //! 助手 (v0.4.5 阶段 8): small agents 柚子 provides, each with its own page (not a conversation), its own
-//! way of working, prompt and settings. Listed in 柚子's left column between 项目 and 定时 (the page side
+//! way of working, prompt and settings. Opened from the 贴纸簿 like modules (the page side
 //! keeps the list: `src/modules/youzi/assistants/`). Built in: 翻译, Pub2MD, Seeker, Rater, Importer (its page is
 //! 钱来钱往 · 导入账单), DevJanitor and Atlas (youzi/atlas.rs); site.rs drafts for 呦呦漫游.
 //! - 翻译, Pub2MD, Importer and DevJanitor keep settings (and 翻译 / Pub2MD their last work) in youzi.db `preferences`

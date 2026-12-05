@@ -1,4 +1,4 @@
-//! Files the user adds (attachments, project files):
+//! Files the user adds (attachments; the 知识库's Inbox keeps them too, knowledge.rs):
 //! - Formats: .txt / .text (UTF-8, or UTF-16 with a BOM), .md / .markdown, .pdf (engine-pdf; pages with
 //!   text — a scanned PDF is refused); since v0.4.5 Word, PowerPoint, Excel / CSV, images and saved web
 //!   pages (office.rs). Only a regular file the user chose (no folders, no symlinks), at most 200 MB,
@@ -6,14 +6,9 @@
 //! - Adding copies the bytes into youzi-files/ (random name, never overwriting) and extracts the text
 //!   once into segments: a PDF page, or a Markdown section, each at most 6000 characters. The same
 //!   bytes are stored once (sha256) while that copy is intact. Storing is not undoable (it only adds
-//!   a copy; storage management cleans up in phase 7).
+//!   a copy; 存储 in the 手册 cleans up, storage.rs).
 //! - Attachments belong to the question they were sent with; questions earlier on the path send
-//!   theirs again (chat.rs). The attachment library lists stored copies, except those kept only as
-//!   project files.
-//! - Project files: per project, never the same bytes twice. Replacing adds a version (messages keep
-//!   the version they used, `message_project_files`); removing keeps the copies (they show in the
-//!   library). Adding / replacing / removing / turning the index on or off are undoable; the index
-//!   itself is derived (index.rs).
+//!   theirs again (chat.rs).
 
 use crate::modules::common::{err, Tx};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -437,18 +432,6 @@ pub fn usable(conn: &Connection, id: i64) -> Result<FileInfo, String> {
 
 // ---------- in messages ----------
 
-/// A file as one question used it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MessageFile {
-    #[serde(flatten)]
-    pub file: FileInfo,
-    /// Project files: the file and the version used ("资料" / "资料 · 第 2 版").
-    pub file_id: Option<i64>,
-    pub version: Option<i64>,
-    pub label: Option<String>,
-}
-
 pub fn attach(conn: &Connection, message_id: i64, ids: &[i64]) -> Result<(), String> {
     let mut seen = vec![];
     for id in ids {
@@ -462,92 +445,10 @@ pub fn attach(conn: &Connection, message_id: i64, ids: &[i64]) -> Result<(), Str
     Ok(())
 }
 
-/// (file, version, artifact) of each project file a question uses.
-pub type Used = (i64, i64, i64);
-
 pub fn attachments_of(conn: &Connection, message_id: i64) -> Result<Vec<FileInfo>, String> {
     let mut st = conn.prepare(&format!("SELECT {INFO_COLS} FROM message_attachments m JOIN artifacts a ON a.id = m.artifact_id WHERE m.message_id = ?1 ORDER BY m.position")).map_err(err)?;
     let rows = st.query_map([message_id], info_row).map_err(err)?;
     rows.collect::<Result<_, _>>().map_err(err)
-}
-
-pub fn used_of(conn: &Connection, message_id: i64) -> Result<Vec<Used>, String> {
-    let mut st = conn.prepare("SELECT file_id, version, artifact_id FROM message_project_files WHERE message_id = ?1 ORDER BY position").map_err(err)?;
-    let rows = st.query_map([message_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
-    rows.collect::<Result<_, _>>().map_err(err)
-}
-
-/// Attachments, then project files, as the message shows them.
-pub fn message_files(conn: &Connection, message_id: i64) -> Result<Vec<MessageFile>, String> {
-    let mut out: Vec<MessageFile> = attachments_of(conn, message_id)?.into_iter().map(|file| MessageFile { file, file_id: None, version: None, label: None }).collect();
-    for (file_id, version, artifact) in used_of(conn, message_id)? {
-        if let Some(file) = info(conn, artifact)? {
-            let label = if version > 1 { format!("资料 · 第 {version} 版") } else { "资料".into() };
-            out.push(MessageFile { file, file_id: Some(file_id), version: Some(version), label: Some(label) });
-        }
-    }
-    Ok(out)
-}
-
-// ---------- project files ----------
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Version {
-    pub version: i64,
-    pub file: FileInfo,
-    pub added_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectFile {
-    pub id: i64,
-    pub project_id: i64,
-    pub current_version: i64,
-    pub indexed: bool,
-    /// Oldest first.
-    pub versions: Vec<Version>,
-}
-
-impl ProjectFile {
-    pub fn current(&self) -> Option<&FileInfo> {
-        self.versions.iter().find(|v| v.version == self.current_version).map(|v| &v.file)
-    }
-    pub fn usable(&self) -> bool {
-        self.current().is_some_and(|f| !f.deleted)
-    }
-    pub fn name(&self) -> String {
-        self.current().map_or("资料".into(), |f| f.name.clone())
-    }
-}
-
-/// A project's files (every project's with None), in list order.
-pub fn project_files(conn: &Connection, project: Option<i64>) -> Result<Vec<ProjectFile>, String> {
-    let mut st = conn
-        .prepare("SELECT id, project_id, current_version, indexed FROM project_files WHERE ?1 IS NULL OR project_id = ?1 ORDER BY sort_order, created_at, id")
-        .map_err(err)?;
-    let mut files: Vec<ProjectFile> = st
-        .query_map([project], |r| Ok(ProjectFile { id: r.get(0)?, project_id: r.get(1)?, current_version: r.get(2)?, indexed: r.get(3)?, versions: vec![] }))
-        .map_err(err)?
-        .collect::<Result<_, _>>()
-        .map_err(err)?;
-    let mut st = conn.prepare("SELECT version, artifact_id, added_at FROM project_file_versions WHERE file_id = ?1 ORDER BY version").map_err(err)?;
-    for f in files.iter_mut() {
-        let rows: Vec<(i64, i64, String)> = st.query_map([f.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
-        for (version, artifact, added_at) in rows {
-            if let Some(file) = info(conn, artifact)? {
-                f.versions.push(Version { version, file, added_at });
-            }
-        }
-    }
-    Ok(files)
-}
-
-pub fn project_file(conn: &Connection, id: i64) -> Result<ProjectFile, String> {
-    let project: Option<i64> = conn.query_row("SELECT project_id FROM project_files WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(err)?;
-    let project = project.ok_or("这份资料已不在项目里了")?;
-    project_files(conn, Some(project))?.into_iter().find(|f| f.id == id).ok_or_else(|| "这份资料已不在项目里了".into())
 }
 
 // ---------- commands ----------

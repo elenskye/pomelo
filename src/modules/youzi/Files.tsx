@@ -12,7 +12,6 @@ import {
   fileDetail,
   youziApi,
   type FileInfo,
-  type MessageFile,
 } from "./api";
 
 const BADGE: Record<FileInfo["format"], string> = { PDF: "PDF", Markdown: "MD", 文本: "TXT", Word: "DOC", PowerPoint: "PPT", Excel: "XLS", CSV: "CSV", 图片: "图", 网页: "网" };
@@ -27,11 +26,10 @@ export function FileBadge(props: { format: FileInfo["format"] }) {
   );
 }
 
-/** A file in the input (an attachment of the draft, or a project file chosen for it). */
-/** `note`: said after it (an image the local model can't see). */
-export function FileChip(props: { file: FileInfo; project?: boolean; note?: string | null; onOpen: () => void; onRemove: () => void }) {
+/** A file in the input (an attachment of the draft). `note`: said after it (an image the local model can't see). */
+export function FileChip(props: { file: FileInfo; note?: string | null; onOpen: () => void; onRemove: () => void }) {
   return (
-    <span className={`inline-flex max-w-80 items-center gap-1.5 rounded-control py-1 pr-1 pl-1.5 text-xs ${props.project ? "bg-primary/10" : "bg-muted"}`}>
+    <span className="inline-flex max-w-80 items-center gap-1.5 rounded-control bg-muted py-1 pr-1 pl-1.5 text-xs">
       <button type="button" onClick={props.onOpen} className="flex min-w-0 items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <FileBadge format={props.file.format} />
         <span className="truncate">{props.file.name}</span>
@@ -45,7 +43,7 @@ export function FileChip(props: { file: FileInfo; project?: boolean; note?: stri
 }
 
 /** Cards above a question: what it was sent with. */
-export function MessageFiles(props: { files: MessageFile[]; onOpen: (id: number) => void }) {
+export function MessageFiles(props: { files: FileInfo[]; onOpen: (id: number) => void }) {
   if (!props.files.length) return null;
   return (
     <div data-find-skip className="mb-1.5 flex max-w-[85%] flex-wrap justify-end gap-1.5">
@@ -60,7 +58,7 @@ export function MessageFiles(props: { files: MessageFile[]; onOpen: (id: number)
           <FileBadge format={f.format} />
           <span className="flex min-w-0 flex-col">
             <span className="truncate text-sm">{f.name}</span>
-            <span className="truncate text-xs text-muted-foreground">{[f.label, fileDetail(f)].filter(Boolean).join(" · ")}</span>
+            <span className="truncate text-xs text-muted-foreground">{fileDetail(f)}</span>
           </span>
         </button>
       ))}

@@ -1,7 +1,6 @@
-//! 出处 (v0.4 phase 3): what a reply is given gets a number — the question's retrieved project file
-//! passages first (reading::prompt shows them as 【[1] 资料 · 第 3 页】; then the 知识库's, v0.4.5, which
-//! keep their source and file to open), then the records 柚子's search
-//! finds — and the reply marks what it used with [n]. The list is kept per run (`run_sources`) as it
+//! 出处 (v0.4 phase 3): what a reply is given gets a number — the question's retrieved 知识库 passages first
+//! (reading::prompt shows them as 【[1] 文件 · 第 3 页】; they keep their source and file to open), then the records
+//! 柚子's search finds — and the reply marks what it used with [n]. The list is kept per run (`run_sources`) as it
 //! grows; the page shows the cited ones under the reply and opens them (records like a 全局搜索 hit,
 //! passages as their text). Memories are not numbered (they keep their own list).
 //! - pomelo_search: words and meaning together, reranked (search::query, Way::Both), within what
@@ -99,14 +98,12 @@ fn pdf_page_of(label: &str, kb: Option<&super::knowledge::KbRef>, artifact: i64)
 }
 
 impl Sources {
-    /// The question's retrieved passages (project files', then the 知识库's), numbered in the order
-    /// reading::prompt shows them.
+    /// The question's retrieved passages (the 知识库's), then excerpts, numbered in the order reading::prompt shows them.
     pub fn of_material(material: &[reading::Source]) -> Sources {
         Sources(
             material
                 .iter()
-                .filter(|s| s.kind == Kind::Passage)
-                .chain(material.iter().filter(|s| s.kind == Kind::Knowledge))
+                .filter(|s| s.kind == Kind::Knowledge)
                 .chain(material.iter().filter(|s| s.kind == Kind::Excerpt))
                 .enumerate()
                 .map(|(i, s)| Source {
@@ -120,10 +117,9 @@ impl Sources {
                     artifact_id: Some(s.artifact).filter(|a| *a > 0),
                     segment: Some(s.ordinal),
                     title: s.label.clone(),
-                    detail: Some(match (&s.kb, s.kind) {
-                        (Some(k), _) => format!("知识库 · {}", k.library),
-                        (None, Kind::Excerpt) => "附件和资料".into(),
-                        _ => "项目资料".into(),
+                    detail: Some(match &s.kb {
+                        Some(k) => format!("知识库 · {}", k.library),
+                        None => "附件和资料".into(),
                     }),
                     content: s.content.clone(),
                     url: None,
@@ -185,7 +181,7 @@ impl Sources {
         n
     }
 
-    /// A PDF page the pdf_* tools read (1.2.0): `artifact` (an attachment or project file) or `kb` (a 知识库 file), the
+    /// A PDF page the pdf_* tools read (1.2.0): `artifact` (an attachment) or `kb` (a 知识库 file), the
     /// physical page, its label, pdf_find's boxes. The same place (page and boxes) keeps its first number.
     #[allow(clippy::too_many_arguments)]
     pub fn pdf(&mut self, artifact: Option<i64>, kb: Option<&super::knowledge::KbRef>, title: &str, detail: &str, page: i64, label: Option<&str>, rects: Option<Vec<[f64; 4]>>, content: &str) -> i64 {
@@ -219,7 +215,7 @@ impl Sources {
 
     /// A 知识库 passage (查知识库): its number (the same passage keeps its first one).
     pub fn knowledge(&mut self, p: &super::index::Passage) -> i64 {
-        let Some(k) = &p.kb else { return self.passage(p.artifact_id, p.segment_ordinal, &p.label, "项目资料", &p.content) };
+        let Some(k) = &p.kb else { return self.passage(p.artifact_id, p.segment_ordinal, &p.label, "知识库", &p.content) };
         if let Some(s) = self.0.iter().find(|s| s.kb_source == Some(k.source) && s.kb_path.as_deref() == Some(k.path.as_str()) && s.content == p.content) {
             return s.n;
         }
@@ -580,14 +576,15 @@ mod tests {
     fn passages_first_then_records_keep_their_numbers() {
         let material = vec![
             reading::Source { kind: Kind::Attachment, artifact: 9, ordinal: 0, label: "附件".into(), content: "x".into(), kb: None, earlier: false },
+            reading::Source { kind: Kind::Excerpt, artifact: 3, ordinal: 2, label: "租房.md · 押金".into(), content: "押金怎么退".into(), kb: None, earlier: false },
             reading::Source { kind: Kind::Knowledge, artifact: 0, ordinal: 1, label: "合同.md · 第 2 段".into(), content: "合同".into(), kb: Some(super::super::knowledge::KbRef { source: 4, path: "合同.md".into(), library: "生活".into() }), earlier: false },
-            reading::Source { kind: Kind::Passage, artifact: 3, ordinal: 2, label: "租房.md · 押金".into(), content: "押金怎么退".into(), kb: None, earlier: false },
         ];
         let mut s = Sources::of_material(&material);
-        assert_eq!((s.0.len(), s.0[0].n, s.0[0].kind.as_str(), s.0[0].segment), (2, 1, "passage", Some(2)));
-        // the 知识库 passage comes after the project file's, with what opens its file
-        let k = &s.0[1];
-        assert_eq!((k.n, k.artifact_id, k.kb_source, k.kb_path.as_deref(), k.detail.as_deref()), (2, None, Some(4), Some("合同.md"), Some("知识库 · 生活")));
+        // the 知识库 passage first, with what opens its file; then the excerpt
+        let k = &s.0[0];
+        assert_eq!((s.0.len(), k.n, k.kind.as_str(), k.segment), (2, 1, "passage", Some(1)));
+        assert_eq!((k.artifact_id, k.kb_source, k.kb_path.as_deref(), k.detail.as_deref()), (None, Some(4), Some("合同.md"), Some("知识库 · 生活")));
+        assert_eq!((s.0[1].n, s.0[1].artifact_id, s.0[1].detail.as_deref()), (2, Some(3), Some("附件和资料")));
         assert_eq!(s.number(&found("notes", "note", 7, "看房")), (3, true));
         assert_eq!(s.number(&found("books", "book", 7, "小王子")), (4, true));
         assert_eq!(s.number(&found("notes", "note", 7, "看房")), (3, false)); // found again: same number
@@ -600,8 +597,8 @@ mod tests {
         let kb = |path: &str| Some(super::super::knowledge::KbRef { source: 4, path: path.into(), library: "生活".into() });
         let one = |kind, artifact, label: &str, kb| reading::Source { kind, artifact, ordinal: 0, label: label.into(), content: "x".into(), kb, earlier: false };
         let material = vec![
-            one(Kind::Passage, 3, "合同 · 附录.pdf · 第 4 页", None),
-            one(Kind::Passage, 3, "讲稿.pptx · 第 2 页", None),
+            one(Kind::Excerpt, 3, "合同 · 附录.pdf · 第 4 页", None),
+            one(Kind::Excerpt, 3, "讲稿.pptx · 第 2 页", None),
             one(Kind::Knowledge, 0, "简报.pdf · 第 2 页", kb("2026/简报.pdf")),
             one(Kind::Knowledge, 0, "扫描.PDF · 第 5 页 · 本机识别", kb("扫描.PDF")),
             one(Kind::Knowledge, 0, "简报.pdf · 第 3–4 页", kb("简报.pdf")),
@@ -609,10 +606,10 @@ mod tests {
             one(Kind::Excerpt, 0, "长文.pdf · 第 7 页", None),
         ];
         let s = Sources::of_material(&material);
-        assert_eq!(s.0.iter().map(|x| x.pdf_page).collect::<Vec<_>>(), vec![Some(4), None, Some(2), Some(5), None, None, None]);
+        assert_eq!(s.0.iter().map(|x| x.pdf_page).collect::<Vec<_>>(), vec![Some(2), Some(5), None, None, Some(4), None, None]);
         // 查知识库 the same way; a pdf_* page of that file still gets its own number
         let mut s = Sources::default();
-        let p = super::super::index::Passage { file_id: 0, artifact_id: 0, segment_ordinal: 1, label: "简报.pdf · 第 2 页".into(), content: "游客".into(), kb: kb("2026/简报.pdf") };
+        let p = super::super::index::Passage { artifact_id: 0, segment_ordinal: 1, label: "简报.pdf · 第 2 页".into(), content: "游客".into(), kb: kb("2026/简报.pdf") };
         let n = s.knowledge(&p);
         assert_eq!((s.0[0].pdf_page, s.0[0].kb_path.as_deref()), (Some(2), Some("2026/简报.pdf")));
         assert_ne!(s.pdf(None, kb("2026/简报.pdf").as_ref(), "简报.pdf · 第 2 页", "知识库 · 生活", 2, None, None, "游客"), n);
@@ -743,7 +740,7 @@ pub fn pdf_page(path: &std::path::Path, page: u32, rects: &[[f64; 4]]) -> Result
     Ok(PdfPage { image: format!("data:image/jpeg;base64,{}", super::office::base64(&image.bytes)), boxes, label: doc.label(page) })
 }
 
-/// A cited PDF page (an attachment or project file by `artifact_id`, a 知识库 file by `kb_source` and `kb_path`).
+/// A cited PDF page (an attachment by `artifact_id`, a 知识库 file by `kb_source` and `kb_path`).
 #[tauri::command]
 pub async fn youzi_pdf_page(app: tauri::AppHandle, artifact_id: Option<i64>, kb_source: Option<i64>, kb_path: Option<String>, page: u32, rects: Option<Vec<[f64; 4]>>) -> Result<PdfPage, String> {
     use tauri::Manager;

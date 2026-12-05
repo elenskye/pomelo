@@ -2528,7 +2528,7 @@ const pArt = (id: number) => {
 const pMessageFiles = (m: PNode) => {
   const u = pky.used.get(m.id);
   if (!u) return [];
-  return u.attachments.map((id) => ({ ...pInfo(pky.artifacts.find((a) => a.id === id)!), fileId: null, version: null, label: null }));
+  return u.attachments.map((id) => pInfo(pky.artifacts.find((a) => a.id === id)!));
 };
 /** What a question sends: attachments of earlier questions and its own. */
 const pMaterial = (_s: PSession, chain: PNode[], used: PUsed) => {
@@ -3860,9 +3860,9 @@ const P_SKILLS: PSkillDef[] = [
   { key: "books", name: "general-book-lookup", tool: "pomelo_find_book", flow: [{"kind":"step","text":"书名（和作者）"},{"kind":"step","text":"Wikidata 按书名找，作者对得上的优先"},{"kind":"check","ask":"Wikidata 没找到？","yes":"是","side":["Open Library 按书名找","也没有就说查不到，不编"],"join":"作者 · 国家 · 类型","no":"找到了"},{"kind":"step","text":"Open Library 核对作者"},{"kind":"check","ask":"作者对不上？","yes":"是","side":["以 Wikidata 为准，注明不一样"],"join":"作者 · 国家 · 类型","no":"对得上"},{"kind":"step","text":"作者 · 国家 · 类型"}], features: ["查书的作者、国家、类型，回答标出处","书影面板的「补全」「一句话填好」","柚子提议新书时补上作者、国家、类型","发出去的只有书名（和作者）"], keys: [], auto: true },
   { key: "films", name: "general-film-lookup", tool: "pomelo_find_film", flow: [{"kind":"step","text":"名称（和导演）"},{"kind":"step","text":"Wikidata 按名称找，导演对得上的优先"},{"kind":"check","ask":"Wikidata 没找到？","yes":"是","side":["TMDb（填了 Token）或 Jikan 按名称找","也没有就说查不到，不编"],"join":"导演 · 国家 · 类型","no":"找到了"},{"kind":"check","ask":"电影、剧集，填了 TMDb Token？","yes":"是","side":["TMDb 核对导演"],"join":"导演 · 国家 · 类型","no":"否"},{"kind":"check","ask":"是动漫？","yes":"是","side":["Jikan 核对"],"join":"导演 · 国家 · 类型","no":"否"},{"kind":"step","text":"不核对，只用 Wikidata"},{"kind":"step","text":"导演 · 国家 · 类型"}], features: ["查电影、剧集、动漫的导演、国家、类型，回答标出处","书影面板的「补全」「一句话填好」，柚子提议新影视时补上","没填 TMDb Token 时电影、剧集只用 Wikidata","发出去的只有名称（和导演）"], keys: [{ account: "tmdb", label: "TMDb Read Access Token", required: false }], auto: true },
   { key: "web", name: "general-web-search", tool: "pomelo_web_search", flow: [{"kind":"step","text":"问题"},{"kind":"check","ask":"用了斜杠命令或「联网」？","yes":"是","side":["先拿问题直接搜一次，结果和问题一起给柚子"],"join":"柚子写搜索词","no":"否"},{"kind":"step","text":"柚子写搜索词"},{"kind":"step","text":"Tavily 搜索，读搜到的网页摘要"},{"kind":"again","text":"不够就换个词再搜（一条回答最多查 4 轮）","back":"柚子写搜索词"},{"kind":"step","text":"回答带来源"}], features: ["上网查新的信息，回答带来源，点了用浏览器打开","用斜杠命令时直接拿问题去搜（可能带上私人内容）","搜到的存进对话，追问还用得上","定时任务不用按「联网」，打开了、填了 Key 就能自己搜","要填 Tavily API Key"], keys: [{ account: "tavily", label: "Tavily API Key", required: true }], auto: false },
-  { key: "files", name: "general-file-reader", tool: "pomelo_file", flow: [{"kind":"step","text":"这个问题带的文件"},{"kind":"check","ask":"放得进这次的篇幅？","yes":"是","side":["全文随问题发给模型"],"join":"回答标出处","no":"放不下"},{"kind":"step","text":"先给目录和按问题挑出的段落"},{"kind":"step","text":"柚子按段号读 / 按字找"},{"kind":"again","text":"不够就再读（一条回答最多查 4 轮）","back":"柚子按段号读 / 按字找"},{"kind":"check","ask":"问到文档里的图？","yes":"是","side":["列出 Word、PowerPoint、PDF 里的图片","云端模型看一张（PDF 看整页），本地模型看不了"],"join":"回答标出处","no":"否"},{"kind":"step","text":"回答标出处"}], features: ["读附件和项目资料：看目录、按段号读、按字找","资料太长时先给目录和按问题挑出的段落，再读需要的部分","云端模型能看 Word、PowerPoint 里的图片和 PDF 的整页，一个回答最多 8 张","只读已经带上的文件，不碰别的文件","内容只随这个问题发给你选的模型"], keys: [], auto: true },
-  { key: "kb", name: "general-knowledge-base", tool: "pomelo_kb", flow: [{"kind":"step","text":"问题"},{"kind":"step","text":"选库：对话 → 项目 → 全部"},{"kind":"check","ask":"用的是云端模型？","yes":"是","side":["跳过设成不发给云端的文件夹"],"join":"找段落 / 列文件 / 读整篇","no":"否"},{"kind":"step","text":"找段落 / 列文件 / 读整篇"},{"kind":"check","ask":"是图片、扫描件或文档里的图？","yes":"是","side":["按意思找不到，只认文件名；云端模型能看"],"join":"回答标出处","no":"否"},{"kind":"again","text":"不够就再查（一条回答最多查 4 轮）","back":"找段落 / 列文件 / 读整篇"},{"kind":"step","text":"回答标出处"}], features: ["按问题在知识库里找相关的段落","列出库里有哪些文件，整篇读一个文件（看目录、按段读、按字找）","图片和扫描件按意思找不到，云端模型能看，Word、PowerPoint、PDF 里嵌的图片也能看","用云端模型时不查不发给云端的文件夹"], keys: [], auto: true },
-  { key: "pdf", name: "general-pdf-toolkit", tool: "pdf_read", flow: [{"kind":"step","text":"这个问题带的 PDF、知识库里的 PDF"},{"kind":"step","text":"柚子按页读 / 按字找 / 看目录 / 看信息"},{"kind":"check","ask":"扫描的页？","yes":"是","side":["在这台 Mac 上识别（断网也行）"],"join":"回答按页标出处","no":"有字"},{"kind":"check","ask":"要看某一页的样子？","yes":"是","side":["现画那一页给云端模型（本地模型看不了）"],"join":"回答按页标出处","no":"否"},{"kind":"again","text":"不够就再读（一条回答最多查 4 轮）","back":"柚子按页读 / 按字找 / 看目录 / 看信息"},{"kind":"check","ask":"公式、复杂排版要准（Mathpix）？","yes":"是","side":["先报价","一次超过 $0.5 或所有 App 最近 24 小时合计超过 $5：问你","只上传那几页，记进引擎的账本"],"join":"回答按页标出处","no":"否"},{"kind":"step","text":"回答按页标出处"}], features: ["读附件、项目资料和知识库里的 PDF：按页读、按字找（繁简、跨行也找得到）、看目录和信息","扫描的页在这台 Mac 上识别，云端模型能看某一页的样子","出处按原文件的页码，点开直接看那一页（找到的字画出来）","公式、复杂排版能交给 Mathpix（用 Pub2MD 填的 Key）：一次超过 $0.5 或所有 App 最近 24 小时合计超过 $5 才问你","只读这次能读的 PDF，不碰别的文件"], keys: [], auto: true },
+  { key: "files", name: "general-file-reader", tool: "pomelo_file", flow: [{"kind":"step","text":"这个问题带的文件"},{"kind":"check","ask":"放得进这次的篇幅？","yes":"是","side":["全文随问题发给模型"],"join":"回答标出处","no":"放不下"},{"kind":"step","text":"先给目录和按问题挑出的段落"},{"kind":"step","text":"柚子按段号读 / 按字找"},{"kind":"again","text":"不够就再读（一条回答最多查 4 轮）","back":"柚子按段号读 / 按字找"},{"kind":"check","ask":"问到文档里的图？","yes":"是","side":["列出 Word、PowerPoint、PDF 里的图片","云端模型看一张（PDF 看整页），本地模型看不了"],"join":"回答标出处","no":"否"},{"kind":"step","text":"回答标出处"}], features: ["读附件：看目录、按段号读、按字找","资料太长时先给目录和按问题挑出的段落，再读需要的部分","云端模型能看 Word、PowerPoint 里的图片和 PDF 的整页，一个回答最多 8 张","只读已经带上的文件，不碰别的文件","内容只随这个问题发给你选的模型"], keys: [], auto: true },
+  { key: "kb", name: "general-knowledge-base", tool: "pomelo_kb", flow: [{"kind":"step","text":"问题"},{"kind":"step","text":"选库：对话选的和 Inbox，没选就全部"},{"kind":"check","ask":"用的是云端模型？","yes":"是","side":["跳过设成不发给云端的文件夹"],"join":"找段落 / 列文件 / 读整篇","no":"否"},{"kind":"step","text":"找段落 / 列文件 / 读整篇"},{"kind":"check","ask":"是图片、扫描件或文档里的图？","yes":"是","side":["按意思找不到，只认文件名；云端模型能看"],"join":"回答标出处","no":"否"},{"kind":"again","text":"不够就再查（一条回答最多查 4 轮）","back":"找段落 / 列文件 / 读整篇"},{"kind":"step","text":"回答标出处"}], features: ["按问题在知识库里找相关的段落","列出库里有哪些文件，整篇读一个文件（看目录、按段读、按字找）","图片和扫描件按意思找不到，云端模型能看，Word、PowerPoint、PDF 里嵌的图片也能看","用云端模型时不查不发给云端的文件夹"], keys: [], auto: true },
+  { key: "pdf", name: "general-pdf-toolkit", tool: "pdf_read", flow: [{"kind":"step","text":"这个问题带的 PDF、知识库里的 PDF"},{"kind":"step","text":"柚子按页读 / 按字找 / 看目录 / 看信息"},{"kind":"check","ask":"扫描的页？","yes":"是","side":["在这台 Mac 上识别（断网也行）"],"join":"回答按页标出处","no":"有字"},{"kind":"check","ask":"要看某一页的样子？","yes":"是","side":["现画那一页给云端模型（本地模型看不了）"],"join":"回答按页标出处","no":"否"},{"kind":"again","text":"不够就再读（一条回答最多查 4 轮）","back":"柚子按页读 / 按字找 / 看目录 / 看信息"},{"kind":"check","ask":"公式、复杂排版要准（Mathpix）？","yes":"是","side":["先报价","一次超过 $0.5 或所有 App 最近 24 小时合计超过 $5：问你","只上传那几页，记进引擎的账本"],"join":"回答按页标出处","no":"否"},{"kind":"step","text":"回答按页标出处"}], features: ["读附件和知识库里的 PDF：按页读、按字找（繁简、跨行也找得到）、看目录和信息","扫描的页在这台 Mac 上识别，云端模型能看某一页的样子","出处按原文件的页码，点开直接看那一页（找到的字画出来）","公式、复杂排版能交给 Mathpix（用 Pub2MD 填的 Key）：一次超过 $0.5 或所有 App 最近 24 小时合计超过 $5 才问你","只读这次能读的 PDF，不碰别的文件"], keys: [], auto: true },
   { key: "word", name: "general-word-toolkit", tool: "pomelo_word", flow: [{"kind":"step","text":"问题"},{"kind":"check","ask":"要新建一个 Word？","yes":"是","side":["名称和内容放进卡片","你选文件夹、点「保存」才存"],"join":"","no":"改已有的"},{"kind":"step","text":"附件或知识库里的 Word，读成编号的段落"},{"kind":"step","text":"柚子提出修改"},{"kind":"check","ask":"这一段改不了（表格、域，或格式对不上）？","yes":"是","side":["不放进卡片，告诉柚子为什么"],"join":"柚子提出修改","no":"能改"},{"kind":"step","text":"放进确认卡片（同一段再改就换掉）"},{"kind":"step","text":"你勾选、点「写入文件」"},{"kind":"check","ask":"文件这之间被改过？","yes":"是","side":["不写，要重新读"],"join":"","no":"没有"},{"kind":"step","text":"写入文件（只动改了的字，不留备份）"}], features: ["改文字和格式：加粗、斜体、下划线、标题、列表","加段、删段","新建一个 Word，你点「保存」才存","只改附件和知识库里的 Word；不留备份，文件被改过就不写","定时任务也能用：卡片留在那次的对话里，你点了才写"], keys: [], auto: true },
   { key: "text", name: "general-text-toolkit", tool: "pomelo_text", flow: [{"kind":"step","text":"附件或知识库里的 Markdown / 文本，读成编号的段落"},{"kind":"step","text":"柚子提出修改"},{"kind":"step","text":"放进确认卡片（同一段再改就换掉）"},{"kind":"step","text":"你勾选、点「写入文件」"},{"kind":"check","ask":"文件这之间被改过？","yes":"是","side":["不写，要重新读"],"join":"","no":"没有"},{"kind":"step","text":"写入文件（保留原来的换行和编码，不留备份）"}], features: ["改段、删段","保留原来的换行和编码","只改附件和知识库里的这类文件；不留备份，文件被改过就不写","定时任务也能用：卡片留在那次的对话里，你点了才写"], keys: [], auto: true },
   { key: "excel", name: "general-excel-toolkit", tool: "pomelo_excel", flow: [{"kind":"step","text":"问题"},{"kind":"check","ask":"要新建一个 Excel？","yes":"是","side":["表和内容放进卡片","你选文件夹、点「保存」才存"],"join":"","no":"改已有的"},{"kind":"step","text":"附件或知识库里的 .xlsx，读成一行行带位置的格子"},{"kind":"step","text":"柚子提出修改：改格子、加行、删行"},{"kind":"check","ask":"改不了（合并的格子、设了保护的表，有图表的表不能加删行）？","yes":"是","side":["不放进卡片，告诉柚子为什么"],"join":"柚子提出修改：改格子、加行、删行","no":"能改"},{"kind":"step","text":"放进确认卡片（同一格再改就换掉）"},{"kind":"step","text":"你勾选、点「写入文件」"},{"kind":"check","ask":"文件这之间被改过？","yes":"是","side":["不写，要重新读"],"join":"","no":"没有"},{"kind":"step","text":"写入文件（下面的行和公式挪好，样式不动，不留备份）"}], features: ["改格子里的数字、文字、日期和公式，空格子能填","加行、删行，下面的行和用到它们的公式跟着挪","新建一个 .xlsx，你点「保存」才存","只认 .xlsx，只改附件和知识库里的；不留备份，文件被改过就不写","定时任务也能用：卡片留在那次的对话里，你点了才写"], keys: [], auto: true },
@@ -4003,7 +4003,7 @@ const pSwitch = (key: string) => pky.skills.get(key) ?? { enabled: true, auto: P
 const pMySkills: { id: number; name: string; skill: string; tools: string[]; enabled: boolean; auto: boolean }[] = [];
 /** A built-in skill's SKILL.md as skills/mod.rs writes it (mock: from its first feature). */
 /** skills/md.rs `default`, copied. */
-const P_SKILL_MD: Record<string, string> = {"books":"---\nname: general-book-lookup\ndescription: 要补书的作者、国家、类型，或者推荐书的时候用\n---\n\n- 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。\n- 一次可以查几本；知道作者就带上，帮着分辨同名的书。\n- 查不到的就说查不到，不要编。","films":"---\nname: general-film-lookup\ndescription: 要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用\n---\n\n- 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。\n- 一次可以查几部；知道导演就带上。\n- 查不到的就说查不到，不要编。","web":"---\nname: general-web-search\ndescription: 问到最近的事、你不知道或可能过时的事时用\n---\n\n- 搜索词说清要找什么，不要带用户的私人信息。\n- 第一次搜得不够，换个说法再搜一次。\n- 用到的结果标出编号。","files":"---\nname: general-file-reader\ndescription: 问题带了附件或项目资料时用\n---\n\n- 没有全部给你时先看目录，再按段号读需要的部分。\n- 用到的标出处。\n- 文档里的图片用 images 列出、look 看。","kb":"---\nname: general-knowledge-base\ndescription: 问到用户自己的文件、文档里的内容时用\n---\n\n- 先 search；问有哪些文件时用 files。\n- 要读完整的一份时先 outline 再 read，用到的标出处。\n- 问到图片时用 files 找、look 看，文档里的图先 images 再 look。\n- 查不到就说没查到。","pdf":"---\nname: general-pdf-toolkit\ndescription: 这个问题带的 PDF 和知识库里的 PDF 都用它\n---\n\n- 先看目录或按字找，再按页读要用的部分。\n- 扫描的页读不准时，看那一页的样子再说。","word":"---\nname: general-word-toolkit\ndescription: 用户要改 Word 文件，或要把写好的内容存成 Word 时用\n---\n\n- read 读要改的部分，再调用 edit 把改好的整段文字放进确认卡片；新建用 create。\n- 只在回答里写改法不会进卡片：要改就一定调用 edit / create，它返回「已放进确认卡片」之后才能说放进去了。\n- 不要说已经改好、已经存好（用户确认后才写）。\n- 只是问意见、没让改时不用 edit。","text":"---\nname: general-text-toolkit\ndescription: 用户要改 Markdown、纯文本文件时用\n---\n\n- read 之后调用 edit 提议改动，规矩同 Word 工具箱：要改就一定调用 edit，不要说已经改好。","excel":"---\nname: general-excel-toolkit\ndescription: 用户要改 Excel（.xlsx）、要把表格存成 Excel 时用\n---\n\n- read 读要改的部分，再调用 edit 放进确认卡片；新建用 create。\n- 规矩同 Word 工具箱：只在回答里写改法不会进卡片，也不要说已经改好、已经存好。","seeker":"---\nname: seeker-toolkit\ndescription: 问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用\n---\n\n- 只读。\n- 回答里引用原文，不要改写成新的事实。","qbank_resume":"---\nname: rater-qbank-resume\ndescription: 用户要按经历出面试官会追问的题，或给简历题重写答案时用\n---\n\n- 没说用哪段经历就用简历草稿里的。\n- 答案写成能直接说出口的口述稿。","qbank_general":"---\nname: rater-qbank-general\ndescription: 用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用\n---\n\n- 答案写成能直接说出口的口述稿。","qbank_job":"---\nname: rater-qbank-job\ndescription: 用户要为投石问路里的某个岗位准备突击题时用\n---\n\n- 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。"};
+const P_SKILL_MD: Record<string, string> = {"books":"---\nname: general-book-lookup\ndescription: 要补书的作者、国家、类型，或者推荐书的时候用\n---\n\n- 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。\n- 一次可以查几本；知道作者就带上，帮着分辨同名的书。\n- 查不到的就说查不到，不要编。","films":"---\nname: general-film-lookup\ndescription: 要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用\n---\n\n- 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。\n- 一次可以查几部；知道导演就带上。\n- 查不到的就说查不到，不要编。","web":"---\nname: general-web-search\ndescription: 问到最近的事、你不知道或可能过时的事时用\n---\n\n- 搜索词说清要找什么，不要带用户的私人信息。\n- 第一次搜得不够，换个说法再搜一次。\n- 用到的结果标出编号。","files":"---\nname: general-file-reader\ndescription: 问题带了附件时用\n---\n\n- 没有全部给你时先看目录，再按段号读需要的部分。\n- 用到的标出处。\n- 文档里的图片用 images 列出、look 看。","kb":"---\nname: general-knowledge-base\ndescription: 问到用户自己的文件、文档里的内容时用\n---\n\n- 先 search；问有哪些文件时用 files。\n- 要读完整的一份时先 outline 再 read，用到的标出处。\n- 问到图片时用 files 找、look 看，文档里的图先 images 再 look。\n- 查不到就说没查到。","pdf":"---\nname: general-pdf-toolkit\ndescription: 这个问题带的 PDF 和知识库里的 PDF 都用它\n---\n\n- 先看目录或按字找，再按页读要用的部分。\n- 扫描的页读不准时，看那一页的样子再说。","word":"---\nname: general-word-toolkit\ndescription: 用户要改 Word 文件，或要把写好的内容存成 Word 时用\n---\n\n- read 读要改的部分，再调用 edit 把改好的整段文字放进确认卡片；新建用 create。\n- 只在回答里写改法不会进卡片：要改就一定调用 edit / create，它返回「已放进确认卡片」之后才能说放进去了。\n- 不要说已经改好、已经存好（用户确认后才写）。\n- 只是问意见、没让改时不用 edit。","text":"---\nname: general-text-toolkit\ndescription: 用户要改 Markdown、纯文本文件时用\n---\n\n- read 之后调用 edit 提议改动，规矩同 Word 工具箱：要改就一定调用 edit，不要说已经改好。","excel":"---\nname: general-excel-toolkit\ndescription: 用户要改 Excel（.xlsx）、要把表格存成 Excel 时用\n---\n\n- read 读要改的部分，再调用 edit 放进确认卡片；新建用 create。\n- 规矩同 Word 工具箱：只在回答里写改法不会进卡片，也不要说已经改好、已经存好。","seeker":"---\nname: seeker-toolkit\ndescription: 问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用\n---\n\n- 只读。\n- 回答里引用原文，不要改写成新的事实。","qbank_resume":"---\nname: rater-qbank-resume\ndescription: 用户要按经历出面试官会追问的题，或给简历题重写答案时用\n---\n\n- 没说用哪段经历就用简历草稿里的。\n- 答案写成能直接说出口的口述稿。","qbank_general":"---\nname: rater-qbank-general\ndescription: 用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用\n---\n\n- 答案写成能直接说出口的口述稿。","qbank_job":"---\nname: rater-qbank-job\ndescription: 用户要为投石问路里的某个岗位准备突击题时用\n---\n\n- 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。"};
 const pSkillMd = (s: PSkillDef) => P_SKILL_MD[s.key] ?? `---\nname: ${s.name}\ndescription: ${s.features[0]}\n---\n`;
 /** A SKILL.md's front matter (name, description) and body; an error says what's missing (mine.rs `parse`). */
 const pParseSkill = (md: string) => {
@@ -4779,7 +4779,7 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
           const ps = (a.passages as { artifactId: number; segmentOrdinal: number; label: string; content: string; kb?: { source: number; path: string; library: string } | null }[] | undefined) ?? [];
           return [...ps.filter((p) => !p.kb), ...ps.filter((p) => p.kb)].map((p, i) => ({
             n: i + 1, kind: "passage" as const, module: null, recordKind: null, id: null, parent: null, day: null, artifactId: p.artifactId || null, segment: p.segmentOrdinal, title: p.label,
-            detail: p.kb ? `知识库 · ${p.kb.library}` : "项目资料", content: p.content, kbSource: p.kb?.source ?? null, kbPath: p.kb?.path ?? null,
+            detail: p.kb ? `知识库 · ${p.kb.library}` : "知识库", content: p.content, kbSource: p.kb?.source ?? null, kbPath: p.kb?.path ?? null,
           }));
         })();
   pky.sources.set(msg.id, sources);
@@ -5348,7 +5348,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
   },
   youzi_brief: () => pBriefOut(),
   youzi_brief_write: (a) => {
-    if (a.force && !pBrief.enabled) throw "今日简报关着（柚子 → 管理 → 定时）。";
+    if (a.force && !pBrief.enabled) throw "今日简报关着（柚子 → 定时）。";
     const today = toYmd(new Date());
     const row = pBrief.days.get(today);
     if (!pBrief.enabled || pBrief.writing || (!a.force && row && !(row.state === "failed" && row.error === "上次没写完。"))) return pBriefOut();
@@ -5421,7 +5421,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
         ...pInfo(x),
         bytes: x.byteCount,
         messages: [...pky.used.values()].filter((u) => u.attachments.includes(x.id)).length,
-        projectFiles: 0,
         knowledge: pkb.sources.filter((k) => k.artifactId === x.id).length,
       }))
       .sort((p, q) => q.bytes - p.bytes || p.id - q.id);
@@ -5789,7 +5788,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     pky.used.set(user.id, used);
     pKbAttach(s.id, attachments);
     const msg = pAdd(s, "assistant", "", user.id, modelName);
-    pky.runMemories.set(msg.id, (a.memories as never[]) ?? []);
     pShow(s, msg);
     return pRun(s, user, msg, thinking, prompt, { ...a, model: t.model, profileName: t.modelName }, fit, pMaterial(s, path, used));
   },
@@ -5836,7 +5834,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const used = pky.used.get(src.id) ?? { attachments: [] };
     pky.used.set(user.id, used);
     const msg = pAdd(s, "assistant", "", user.id, modelName);
-    pky.runMemories.set(msg.id, (a.memories as never[]) ?? []);
     pShow(s, msg);
     if (src.parent === null && s.titleSource === "auto") s.title = pTitle(text);
     return pRun(s, user, msg, thinking, text, { ...a, model: t.model, profileName: t.modelName }, fit, pMaterial(s, pAncestors(s, src.parent), used));
@@ -5850,7 +5847,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const q = s.nodes.find((n) => n.id === src.parent)!;
     const fit = pFitError(pRequest(s, pAncestors(s, q.parent), q.content));
     const msg = pAdd(s, "assistant", "", q.id, modelName);
-    pky.runMemories.set(msg.id, (a.memories as never[]) ?? []);
     pShow(s, msg);
     return pRun(s, q, msg, thinking, q.content, { ...a, model: t.model, profileName: t.modelName }, fit, pMaterial(s, pAncestors(s, q.parent), pky.used.get(q.id) ?? { attachments: [] }));
   },
@@ -6064,16 +6060,15 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="612" height="792" viewBox="0 0 612 792"><rect width="612" height="792" fill="white"/>${lines.map((t, i) => `<text x="90" y="${170 + i * 26}" font-size="14" fill="#222">${t}</text>`).join("")}<text x="306" y="760" font-size="11" text-anchor="middle" fill="#888">iii</text></svg>`;
     return { image: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`, boxes: rects.map(([x, y, w, h]) => [x / 612, (792 - y - h) / 792, w / 612, h / 792]), label: "iii" };
   },
-  // `projectId` and `excludeFiles` still come along; nothing uses them
   youzi_retrieval_plan: (a) => {
     const scope = pKbScope((a.sessionId as number | null) ?? null, (a.knowledge as { on: boolean; libraries: number[] } | null) ?? null);
     const views = scope?.sources.map(pKbView) ?? [];
     const knowledge = scope && { libraries: scope.libraries, ready: views.reduce((n, v) => n + v.ready, 0), pending: views.reduce((n, v) => n + v.pending, 0), skipped: scope.skipped };
-    return { readyNames: [], pending: 0, knowledge };
+    return { knowledge };
   },
   youzi_retrieve: async (a) => {
-    const plan = youziHandlers.youzi_retrieval_plan(a) as { readyNames: string[]; knowledge: { ready: number; pending: number } | null };
-    if (!plan.readyNames.length && !(plan.knowledge && plan.knowledge.ready + plan.knowledge.pending)) return [];
+    const plan = youziHandlers.youzi_retrieval_plan(a) as { knowledge: { ready: number; pending: number } | null };
+    if (!(plan.knowledge && plan.knowledge.ready + plan.knowledge.pending)) return [];
     await new Promise((r) => setTimeout(r, 600));
     if (String(a.question).includes("向量失败测试")) throw "模拟：8081 向量服务没有就绪。";
     const out: unknown[] = [];
@@ -6083,11 +6078,11 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
       const lib = scope!.names.get(src.libraryId) ?? "";
       if (src.kind === "web") {
         const art = pky.artifacts.find((x) => x.id === src.artifactId);
-        if (art && !art.deleted) out.push({ fileId: 0, artifactId: art.id, segmentOrdinal: 0, label: `${art.name} · 第 1 段`, content: art.segments[0].slice(0, 120), kb: { source: src.id, path: "", library: lib } });
+        if (art && !art.deleted) out.push({ artifactId: art.id, segmentOrdinal: 0, label: `${art.name} · 第 1 段`, content: art.segments[0].slice(0, 120), kb: { source: src.id, path: "", library: lib } });
         continue;
       }
       for (const d of src.docs.filter((x) => !x.error).slice(0, 2))
-        out.push({ fileId: 0, artifactId: 0, segmentOrdinal: 0, label: `${d.path.split("/").pop()} · 第 1 段`, content: d.text, kb: { source: src.id, path: d.path, library: lib } });
+        out.push({ artifactId: 0, segmentOrdinal: 0, label: `${d.path.split("/").pop()} · 第 1 段`, content: d.text, kb: { source: src.id, path: d.path, library: lib } });
     }
     return out;
   },
