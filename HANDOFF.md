@@ -4,7 +4,10 @@
 
 ## 现在（2026-12-05）
 
-- **2.0.0 做到 P8；正式版装的是 P5**（12-04；版本号三处是 2.0.0，P9 做完再装一次）。做了什么、验收结果见 `docs/roadmap.md`「2.0.0」，做法见 `architecture.md`「主对话和几种会话」「委派」「工具清单」「提示词清单」「柚子手册」「插件库」。
+- **2.0.0 做完了（P1～P9），12-05 装了正式版**。做了什么、验收结果见 `docs/roadmap.md`「已完成的版本」，做法见 `architecture.md`「主对话和几种会话」「委派」「工具清单」「提示词清单」「柚子手册」「插件库」。
+  - **P9 只读 MCP**：`src-tauri/src/mcp.rs`（JSON-RPC over stdio：initialize、ping、tools/list、tools/call；只读打开 `pomelo.db` / `youzi.db` / `search.db`，库比这版旧就不读、等 Pomelo 升级）、可执行文件 `src/bin/pomelo-mcp.rs`（Tauri 把 `src/bin` 的都打进 `Contents/MacOS` 并签名，`Cargo.toml` 写了 `default-run = "pomelo"`）、工具来自 `tools/mod.rs` 的 `Scene::Mcp` / `for_mcp`（各模块的只读查看、自建模块、`pomelo_search` 只按字搜、`pomelo_read`）。开关是 `youzi.db` 偏好 `mcp.enabled`（设置，不进撤销），最近 200 次记在数据目录的 `mcp.log`（一行一个 JSON）。手册「MCP」（`handbook/Mcp.tsx`）：开关、登记命令（复制）、能读的模块、最近。测试：`mcp/tests.rs` 和 `tests/mcp.rs`（真起 `pomelo-mcp`）。
+  - 我定的：只给发给云端的模块（芝麻开门、隐藏的、不发给云端的都不给），不给 DevJanitor、Seeker；搜索只按字（不起向量服务）；开关放在手册「MCP」、默认关；`skills::instructions` 只在测试里用，改成 `#[cfg(test)]`。
+  - **P9 正式版验收**（12-05，你同意在正式数据里跑、跑完清掉）：真模型 Flash Max 验了我的技能、开子对话、委派 Translator 和 DevJanitor（细节见 roadmap）；验完把 `youzi.db` 里这次加的对话、会话、run、卡片、委派、会话段、我的技能 week-review、MCP 开关和 `mcp.log` 删掉，手册上次停的页、两个设置的时间戳还原，逐表对比和验之前的拷贝一致；只留了账单里 18 行（¥0.16，真花了的）。
   - **P8 手册能改、我的技能**：`prompts.rs` 的 `edit` 条目（说明部分能改，格式和工具规矩留在代码里；调用处经 `prompts::part` / `part_of` 读；占位 `〔…〕` 登记成 slots）、命令 `youzi_prompt_save` / `youzi_prompt_keep`、界面 `handbook/PromptEdit.tsx`（恢复默认、内置升级的逐行对比）；内置技能的 SKILL.md 在 `skills/md.rs`（提示词 `skill.<键>`），「技能」那段系统消息从它来（工具快照全部重写过，只变了这段）；我的技能 `skills/mine.rs`（`my_skills`、工具 `pomelo_skill`、`tools::offer` 里 `mine_in_use`）；看全文 `youzi_whole(target)`（主对话、子对话、子代理）；手册「每处的预设」`handbook/Places.tsx`（复用各页的 hook，「预设」里的「用途 · 整理」删了）；速记小窗的「提示词」`capture/CapturePrompts.tsx`。`youzi.db` 53（`prompt_overrides.base`、`my_skills`；今日简报的提示词、DevJanitor 的 SKILL 从偏好搬进来）、数据文件格式 48（`prompts`、`mySkills`）。手册里流程图都照代码对过、改短（帮手的「本地还是云端？」、Atlas 的），子代理的卡片在 2xl 以下一列、流程图占满整宽不再横着滚。
   - 我定的：对话的底线、工具规矩、定时任务那几段锁着；DevJanitor 的开头、Atlas 的各幕和自建模块那两段、日历的填表、Seeker 的角色和任务（跟语言、格式和 JSON 绑着）也锁着，Seeker 只开放工作原则；「整理较早的对话」「分段阅读」两段归到「对话」（它们用对话自己的模型，不用整理的预设）；今日简报的心情那行拆到程序里（改过简报提示词的那份会出点，内容照用）；我的技能的 name 只能用字母、数字、- 和 _，和内置的也不重名，最多勾 30 个、只能勾对话能用的工具；子对话没勾那组也给我的技能勾的工具；复盘记录、DevJanitor、Worker 不用我的技能；每处的预设不列子对话（各自配）和定时任务（改模型要整张表存一次）；看全文的子代理是它每段提示词照真发出去的拼好；速记小窗的提示词「新建」直接建一条「新模板」打开。你定的（ASK）：能改的是子代理和帮手的说明部分；今日简报、DevJanitor 的提示词统一在手册改，页面上只读留「改」（Translator 的「另外」照旧在它页上）；我的技能用在对话和定时任务；小窗点一条是复制、小窗不动。
   - **P7 委派、Worker**：`youzi/delegate.rs`（工具 `pomelo_delegate`、最多 3 个同时做、`deliver` 接回主对话）、`youzi.db` 52（`delegations`）、委派卡 `Delegations.tsx`（挂在回复下面，DevJanitor 的卡片接在它下面）。Worker、DevJanitor 跑在 work 会话里；Worker 是 `tools/` 的 `Scene::Worker`（快照 `worker.txt`），预设在偏好 `assistant.worker`（手册「子代理」里选）。Pub2MD 多了 `enqueue`、`watch`、`stop_doc` 给委派用。手册「子代理」每项多了流程图（`handbook.rs`），大柚子委派后摆 `send`。
@@ -37,18 +40,19 @@
 
 ## 没做完的
 
-0. **2.0.0 做完 P8，下一个是 P9**（`docs/v2-plan.md`；照它开头的用法，一个会话一个 Phase）。P6、P7、P8 只在 `?mock` 和 Rust 测试里验过，没装正式版、没用真模型跑「开个雅思口语考官」、委派和我的技能（真模型会不会自己想到委派、会不会照 SKILL.md 做都没看过）。
-0. **`youzi_summarize`**（「整理较早的对话」`tidy.summary` 的命令）界面上已经没人调了，像是旧代码；删不删等 2.0 收尾一起定。
+0. **2.0 留下的旧代码**：`youzi_summarize`（「整理较早的对话」`tidy.summary` 的命令）界面上已经没人调；项目资料那部分（见上「留着没删的旧代码」）。下一版（2.0.x）清。
+0. **MCP 还没让 Claude Code 真调过工具**：`claude mcp add` 登记后 `claude mcp list` 是 ✔ Connected，但这台 Mac 上 `claude -p` 的登录过期了，没在 Claude Code 里真问一句；打包版里的 `pomelo-mcp` 用 stdin / stdout 读过正式数据。
 1. **备份的真实情况**（11-27 20:50 在正式版里重新对比过）：本地和云端都完整。Downloads 里勾了的 5 个都和硬盘上一样（只在硬盘上的是归档，留着）；清单勾了的 6 个在 PikPak 上都和硬盘上一样。硬盘 2 TB 还剩 1.2 TB；PikPak 用了 1.7 TB / 11 TB。真名只在对话里。
 
 ## 等你做的
 
 0. **P4、P5 的验收报告**：`~/Downloads/v2.0 验收/P4/real_longtalk.md`（聊一个月后问 27 题）、`P5/real_memo.md`（柚子自己记一个月后的记忆本、改口的事、整理前后、每次调用）；同一个文件夹里还有代验用的 Word、扫描件和导出的 PDF / Word / Markdown。看完不留就删。
-0. **2.0**：安排会话照 `docs/v2-plan.md` 一个 Phase 一个 Phase 做。要你出面的地方：P4、P5 看「下载」里的验收报告；P9 在 Claude Code 里接一次只读 MCP。问卷删不删说一声。
+0. **接一次只读 MCP**：手册「MCP」打开开关、复制命令在终端跑，然后在 Claude Code 里问一句（比如「今天有什么待办」）。不用时关掉开关。
+0. **2.0 的问卷**删不删说一声。
 0. **重启一次电脑**看 Dock 里是不是只有一个 Pomelo（1.3.0 的修复；手动连开两次已经看过）。
 0. **在 Pomelo 里提交网站的 `AGENTS.md`**（改了一行路径，没提交）。「呦呦漫游」和画布的默认文件夹在 1.3.0 里已是 `~/Documents/Forge/…`；以前在「设置 → 模块」里手动指过旧路径的，改一下。
 
-人工验收清单（P5 及以前的）已在正式版里代做完（P5 的见 `docs/roadmap.md`「2.0.0」P5 那行）。剩下只有你能做的：
+人工验收清单（到 2.0.0 P9）已在正式版里代做完。剩下只有你能做的：
 
 1. **四个旧图标里的小点从来没显示过**（半径 0.9 以下的实心点画不出来）：「磁盘」`hard-drive` 的两个指示灯、`calendar-days`、「是什么」`circle-question-mark`、`message-circle-question`。是批过的，要改得开新名字重画，你定要不要改。
 2. **见字如面用输入法打几个字**：代验时文字是直接插进去的，没走输入法的拼写过程。

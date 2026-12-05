@@ -184,12 +184,13 @@
 | `skills` · `skills.contact` | 各技能的「启用」「自动用」（只存改过的）；书单 / 影单检索的联系邮箱 |
 | `assistant.worker` | Worker 的预设 `model`（`profile:<id>`，空 = 柚子现在选的） |
 | `assist.write` · `assist.fill` | 面板帮手「写」「填」的预设（`profile:<id>`，`""` = 柚子现在选的；没存过：写是 Sonnet 写作、填是柚子现在选的） |
-| `brief.enabled` · `.model` · `.prompt` | 今日简报的开关、预设（空 = 柚子现在选的）、提示词（空 = 默认的；`brief.rs` 开头） |
+| `brief.enabled` · `.model` | 今日简报的开关、预设（空 = 柚子现在选的）；提示词改过的在 `prompt_overrides`（`brief.prompt`） |
 | `assistant.importer` | Importer：上次的预设（云端的 `profile:<id>`）、提示词清单 `points`（`{ text, on }`） |
 | `assistant.pub2md` | Pub2MD 的设置（步骤、格式、语言、两个预设和备用的云端预设等）和最近 10 份（`pub2md/mod.rs`） |
 | `assistant.translate` | Translator 的上一次：设置、原文、译文、怎么结束的、用的模型 |
 | `rater.options` | Rater 的预设：默认的和各功能单独选的 `features` |
 | `rater.word_folder` · `work.folder` | 速查卡「另存 Word」、「保存为 Word」上次的文件夹（后者不在了用「文稿」） |
+| `mcp.enabled` | 只读 MCP 的总开关（默认关）；读了什么记在数据目录的 `mcp.log`（一行一个 JSON：时间、工具、标签、结果，留最近 200 行），不在库里 |
 | `ui.*` | 上次打开的对话、列表收起、收起的项目、归档展开、开着的助手、手册上次看的章（`ui.handbook`） |
 
 DevJanitor 的偏好见「DevJanitor 的扫描结果」。

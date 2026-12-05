@@ -4,8 +4,8 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 
 ## 开工前
 
-1. **先问我这次属于哪种程度的开发**（见「版本」），定了版本号再动手。引擎的会话来改 Pomelo 时不用问，见「引擎」；做 2.0.0 的某个 Phase 也不用问。
-2. 读 `HANDOFF.md`（交接：现在到哪、正式版装到哪个版本、没做完的、等我做的）、`docs/roadmap.md`（以后做什么、做完的版本）和 `docs/requirements.md` 里要动的那几节。做 2.0.0 的 Phase 还要读 `docs/v2-plan.md`（怎么用写在它开头；2.0 做完就删）。
+1. **先问我这次属于哪种程度的开发**（见「版本」），定了版本号再动手。引擎的会话来改 Pomelo 时不用问，见「引擎」。
+2. 读 `HANDOFF.md`（交接：现在到哪、正式版装到哪个版本、没做完的、等我做的）、`docs/roadmap.md`（以后做什么、做完的版本）和 `docs/requirements.md` 里要动的那几节。
 3. 按需读：`docs/schema.md`（表和规则）、`docs/design.md`（视觉、共用的摆法和控件）、`docs/architecture.md`（存放、备份、安全、柚子的做法）、`docs/testing.md`（怎么测）。
 4. 这次要用到 visual-atelier（改视觉、同步方案、用 `dw` 看画布、改 Atelier 本身），开工前先读它的 `CLAUDE.md`（见「visual-atelier」）。
 
@@ -122,7 +122,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 
 - **给我看的**：`README.md`、`CLAUDE.md`、`AGENTS.md`、`HANDOFF.md`、`docs/`。越短越好，通俗、全中文，只写现状、规则和决定，不写变更历史、不写只为旧数据的说明；各页的具体样子（布局、宽度、按钮上的字）以代码为准，不写进文档。
 - **不给我看的**：代码、注释、脚本、提交信息，按 Agent 效率最高的方式写。
-- **一件事只写在一处**，别处要提只写「见 `某文档`「某节」」：`README.md` 是什么、怎么用、数据在哪；`CLAUDE.md` 给 Agent 的规则和代码地图；`HANDOFF.md` 现状、没做完的、等我做的（每轮更新）；`roadmap.md` 以后做什么、做完的版本（一个版本或 Phase 做完更新）；`requirements.md` 功能做什么、我的决定；`architecture.md` 做法和为什么；`schema.md` 表、字段、数据文件格式和版本记录；`design.md` 视觉、共用的摆法和控件；`testing.md` 怎么测；`v2-plan.md` 2.0.0 每个 Phase 怎么做（临时的，做完就删）。哪样变了就改哪份。
+- **一件事只写在一处**，别处要提只写「见 `某文档`「某节」」：`README.md` 是什么、怎么用、数据在哪；`CLAUDE.md` 给 Agent 的规则和代码地图；`HANDOFF.md` 现状、没做完的、等我做的（每轮更新）；`roadmap.md` 以后做什么、做完的版本（一个版本或 Phase 做完更新）；`requirements.md` 功能做什么、我的决定；`architecture.md` 做法和为什么；`schema.md` 表、字段、数据文件格式和版本记录；`design.md` 视觉、共用的摆法和控件；`testing.md` 怎么测。哪样变了就改哪份。
 
 ## 代码地图
 
@@ -135,7 +135,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 | `src-tauri/src/youzi/` 能力 | `tools/` 工具清单（每个工具登记一处：分组、读写、谁能用、跟哪个技能、谁执行；这一次给哪些只由 `offer` 定；`snapshots/` 对 1.3 的输出）；`prompts.rs` 提示词清单（能改的部分、恢复默认、内置升级后的点）；`handbook.rs` 柚子手册的数据；`data.rs` 查 Pomelo 数据；`cite.rs` 出处；`ask.rs` 问我；`delegate.rs` 委派（委派卡、Worker、接回主对话）；`act/` 写数据的工具和确认卡片（`kb.rs` 往知识库加、`side.rs` 开子对话）；`own.rs` 自己做（定时任务、打开页面，做了在回复下面冒一行）；`assist.rs` 润色、补全、一句话填好 / 改好；`skills/` 插件库（`mod.rs` 每个技能的流程图 `Flow`，照代码真实的判断和循环写；`md.rs` 内置技能默认的 SKILL.md；`mine.rs` 我的技能（SKILL.md 加勾的工具、`pomelo_skill`）；`enginekit.rs` 引擎工具：装好的 `engine` 的工具清单、跟哪个技能走、能读哪些文件、出处和花钱前的卡片）；`schedule.rs` 定时任务；`brief.rs` 今日简报；`yearly.rs` 年度总结（流程图 `FLOW`）；`atlas.rs` Atlas 的「呈现结果」、历史、首页信封；`made.rs` 自建模块的一幕 |
 | `src-tauri/src/youzi/assistants/` | `seeker.rs` + `seeker/`（内置简历模板在 `src-tauri/templates/`）；`rater.rs` + `rater/`；`translate.rs`；`importer.rs`；`janitor/`（`rules.rs` 类别、受保护的地方和 VAULT、`backup/` 备份（`diff.rs` 对比、`copy.rs` 复制和 ARCHIVE 里的旧版、`volumes.rs` 认移动硬盘、`hints.rs` 给柚子的线索、`cards.rs` 柚子的卡片、`look.rs` Agent 看备份和自动看一眼、`rclone.rs` rclone（加密配置、同步、进度）、`pikpak.rs` PikPak 对比、同步、记录）、`scan.rs`、`store.rs` janitor.db、`system.rs`、`env.rs` 开发环境、`agent.rs`、`readonly.rs`、`fake.rs` 假 Mac、`mod.rs` 运行方式和清理）；`site.rs` 呦呦漫游的起草；`pub2md/`（流程在 `job.rs`） |
 | `src-tauri/src/site/` | 呦呦漫游：`mod.rs` 运行方式、副本、命令；`tools.rs` git / gh / Node；`server.rs` 本地服务；`changes.rs` · `publish.rs`；`yaml.rs`（照 js-yaml 写，`yaml_cases.rs` 对照）· `doc.rs` 内容文件；各页 `wander.rs` `now.rs` `about.rs` `career.rs`；`registry.rs` · `images.rs` · `terms.rs` |
-| `src-tauri/src/` 其他 | `home.rs` 首页；`calendar.rs`；`health.rs` 体检；`dock.rs` 贴纸簿的实时小字；`icons.rs` 网站图标；`canvas.rs` 有板有眼（启停、询问 visual-atelier 的 bench，不存数据）；`tray.rs` 菜单栏的柚子；`menu.rs` Mac 菜单；`capture.rs` 速记小窗；`print.rs` 见字如面导出 PDF / Word 的隐藏窗口；`autostart.rs`；`notify.rs` 系统通知；`undo.rs` 撤销（SQLite session，分两个库）；`secure.rs` 钥匙串、Touch ID、剪贴板；`transfer.rs` · `backup.rs`；`db.rs` · `migrations/`；`paths.rs`；`settings.rs` |
+| `src-tauri/src/` 其他 | `mcp.rs` 只读 MCP（可执行文件 `src/bin/pomelo-mcp.rs`，打包时一起进 App）；`home.rs` 首页；`calendar.rs`；`health.rs` 体检；`dock.rs` 贴纸簿的实时小字；`icons.rs` 网站图标；`canvas.rs` 有板有眼（启停、询问 visual-atelier 的 bench，不存数据）；`tray.rs` 菜单栏的柚子；`menu.rs` Mac 菜单；`capture.rs` 速记小窗；`print.rs` 见字如面导出 PDF / Word 的隐藏窗口；`autostart.rs`；`notify.rs` 系统通知；`undo.rs` 撤销（SQLite session，分两个库）；`secure.rs` 钥匙串、Touch ID、剪贴板；`transfer.rs` · `backup.rs`；`db.rs` · `migrations/`；`paths.rs`；`settings.rs` |
 | `src/app/` | `App.tsx` 外壳、⌘Z / ⌘K / ⌘J、例行检查；`TopBar.tsx`；`tabs.tsx` 开着的页和前进后退、`subpage.ts` 子页；`Desk.tsx` 桌面上的纸和「常用」；`StickerBook.tsx` 贴纸簿；`Bloom.tsx` 柚子瓣；`dock.ts` 分类、置顶、隐藏（代码里还叫模块坞）；`LookPicker.tsx` · `moduleLooks.ts` · `looks.ts` 模块的图标和颜色；`Pomelo.tsx` 柚子的表情；`modules.ts`（模块、助手、子页）；`Search.tsx`；`pageContext.ts` |
 | `src/home/` · `src/calendar/` | 首页（`HomePage.tsx`、`Desk.tsx` 拖桌面和便签、`notes.tsx`、`BriefCard.tsx`、`YearCard.tsx` 新年的信封）；日历页 |
 | `src/print/` · `src/capture/` | Vite 的另两个入口：`print.html` 见字如面导出用的打印页（`layout.ts` 排成 A4 页、拆成 Word 的块；`print.html?mock&id=…` 在浏览器里看）；`capture.html` 速记小窗（`main.tsx` 和主窗口一样要 `startHand()`；`CapturePrompts.tsx` 提示词，和柚子的提示词模板是同一份） |
