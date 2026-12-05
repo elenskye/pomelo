@@ -1,6 +1,6 @@
 # 数据结构
 
-`pomelo.db` 50 张表、版本 43；柚子的 `youzi.db` 69 张表、版本 52；搜索索引 `search.db` 版本 4；知识库扫描件的识别结果 `ocr.db` 版本 1；DevJanitor 的 `janitor.db` 版本 2；数据文件格式 47。这里只写有哪些表、存什么、怎么关联，需求里没写的计算规则、数据文件格式和版本记录；功能和看得到的规则见 `requirements.md`，存放、备份、撤销、加密的做法见 `architecture.md`，细则在各 Rust 文件开头（模块的在 `modules/<模块>.rs`）。
+`pomelo.db` 50 张表、版本 43；柚子的 `youzi.db` 70 张表、版本 53；搜索索引 `search.db` 版本 4；知识库扫描件的识别结果 `ocr.db` 版本 1；DevJanitor 的 `janitor.db` 版本 2；数据文件格式 48。这里只写有哪些表、存什么、怎么关联，需求里没写的计算规则、数据文件格式和版本记录；功能和看得到的规则见 `requirements.md`，存放、备份、撤销、加密的做法见 `architecture.md`，细则在各 Rust 文件开头（模块的在 `modules/<模块>.rs`）。
 
 ## 通用约定
 
@@ -202,7 +202,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **chat_queue**（主对话在写回复时我又发的，写完一起回；重启还在）：`session_id`、`content`、`attachments` 附件编号（JSON）。
 
-**prompt_overrides**：改过的提示词（键是 `prompts.rs` 的，只存改过的；人格是 `chat.persona`）。**side_templates** 子对话的模板：`name`、`prompt`、`icon`、`sort_order`，和子对话一样的 `persona` · `memo_read` · `memo_write` · `tool_groups` · `profile`，`libraries` 选的库（JSON，删了的跳过）。
+**prompt_overrides**：改过的提示词（键是 `prompts.rs` 的，只存改过的；人格是 `chat.persona`，内置技能的 SKILL.md 是 `skill.<键>`），`base` 存改的时候内置的那份，和现在的内置不一样就出点。**my_skills** 我的技能：`name`（「/名字」，和内置的也不重名）、`skill` 整份 SKILL.md、`tools` 勾的工具（JSON）、`enabled`、`auto`、`sort_order`。**side_templates** 子对话的模板：`name`、`prompt`、`icon`、`sort_order`，和子对话一样的 `persona` · `memo_read` · `memo_write` · `tool_groups` · `profile`，`libraries` 选的库（JSON，删了的跳过）。
 
 子对话的顺序在 `sort_order`（新的在最上）。`manual_lists`、`projects`、`presets`、`global_instructions`、`month_summaries` 2.0 起空着不用。
 
@@ -300,7 +300,7 @@ DevJanitor 在 `youzi.db` 里的：
 
 ## 数据文件（导出 / 导入）
 
-JSON，格式版本 47（`transfer.rs` 的 `FORMAT_VERSION`）。旧格式都能读：缺的模块不动，缺的字段按默认（`transfer.rs` 开头和各模块 `serde` 的默认值，有测试）。
+JSON，格式版本 48（`transfer.rs` 的 `FORMAT_VERSION`）。旧格式都能读：缺的模块不动，缺的字段按默认（`transfer.rs` 开头和各模块 `serde` 的默认值，有测试）。
 
 | 部分 | 内容 |
 |---|---|
@@ -357,5 +357,6 @@ JSON，格式版本 47（`transfer.rs` 的 `FORMAT_VERSION`）。旧格式都能
 | 50 | 记忆本（2.0 P5）：`memo_groups`（六组）、`memos`、`memo_history`、`memo_tidies`、`memo_uses` |
 | 51 | 子对话的配置（2.0 P6）：`sessions` 和 `side_templates` 加三个开关、工具组、预设（模板还有图标、库）；`schedules.target`；`kb_libraries.fixed` 建好 Inbox，`kb_sources` 能放文件（`kind` 加 `file`、`name`），以前发过的附件（私密子对话的除外）都放进 Inbox；开着知识库没选库的子对话选上全部库，关着的放掉选的 |
 | 52 | 委派（2.0 P7）：`delegations` |
+| 53 | 手册能改（2.0 P8）：`prompt_overrides.base`；今日简报的提示词、DevJanitor 的 SKILL 从偏好搬进 `prompt_overrides`；`my_skills` |
 
-**search.db**：1 搜索索引；2 知识库 `kb_docs`、`kb_chunks`；3 柚子的记录改记 `youzi`；4 `talk_chunks`。**ocr.db**：1 识别出的页和队列。**janitor.db**：1 扫描结果；2 `backup_seen`。**数据文件**（各版本见 `transfer.rs` 开头）：40 分组和目标带 `icon`；41 `articles`；42 `games`；43 定时任务带 `keepChat`；44 定时任务的模型是预设、不带思考；45 柚子带 `persona`、`sideTemplates`，不再有全局指令、预设、项目（旧文件照 youzi.db 48 换）；46 柚子带 `memoBook`，旧的 `memories` 不读（记忆本不动）；47 子对话的模板带 `icon`、`setup`（库按名字）。
+**search.db**：1 搜索索引；2 知识库 `kb_docs`、`kb_chunks`；3 柚子的记录改记 `youzi`；4 `talk_chunks`。**ocr.db**：1 识别出的页和队列。**janitor.db**：1 扫描结果；2 `backup_seen`。**数据文件**（各版本见 `transfer.rs` 开头）：40 分组和目标带 `icon`；41 `articles`；42 `games`；43 定时任务带 `keepChat`；44 定时任务的模型是预设、不带思考；45 柚子带 `persona`、`sideTemplates`，不再有全局指令、预设、项目（旧文件照 youzi.db 48 换）；46 柚子带 `memoBook`，旧的 `memories` 不读（记忆本不动）；47 子对话的模板带 `icon`、`setup`（库按名字）；48 柚子带 `prompts`（改过的提示词，人格除外，带 `base`）、`mySkills`（旧文件两样都不动；对不上的提示词跳过）。
