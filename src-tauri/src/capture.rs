@@ -16,8 +16,10 @@
 //!   it too unless pinned. It floats on every desktop, also over full-screen apps.
 //! - 存为 .md (`save_markdown`): the note to a Markdown file I pick, its attachments copied beside it; not a note,
 //!   not undoable, the draft stays.
-//! - A tab whose module is hidden (念念不忘, 一步一步, 柚子; 翻译 also with Translator) is not offered.
+//! - A tab whose module is hidden (念念不忘, 一步一步, 柚子; 翻译 also with Translator; 提示词 with 柚子) is not offered.
 //! - 翻译 is 柚子's Translator (assistants/translate.rs, its own commands and 上一次): nothing of it in the draft.
+//! - 提示词 (2.0 P8) is 柚子's 提示词模板 (youzi/templates.rs, its own commands, undoable): copied to paste elsewhere,
+//!   made and edited here too; the page tells the main window (`capture-saved`).
 
 use crate::modules::common::{err, Tx};
 use crate::modules::{attachments, notes, todo};

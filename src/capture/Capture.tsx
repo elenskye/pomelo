@@ -3,7 +3,8 @@
 // focus back to the app that was in front; a click elsewhere hides it too unless the pin is on.
 // The note's text scrolls inside its box, its attachments stay in a row along the box's bottom edge.
 // 存为 .md writes the note (and copies of its attachments) to a file of my choosing: not a 念念不忘 note, the draft stays.
-// 问柚子 chats right here, 翻译 is 柚子's Translator (CaptureChat, CaptureTranslate; loaded when first opened).
+// 问柚子 chats right here, 翻译 is 柚子's Translator, 提示词 copies 柚子's 提示词模板 (CaptureChat, CaptureTranslate,
+// CapturePrompts; loaded when first opened).
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -23,6 +24,7 @@ import "./capture.css";
 
 const CaptureChat = lazy(() => import("./CaptureChat"));
 const CaptureTranslate = lazy(() => import("./CaptureTranslate"));
+const CapturePrompts = lazy(() => import("./CapturePrompts"));
 
 /** `modules`: hiding any of them takes the tab away (助手 go with 柚子). */
 const TABS: { value: CaptureTab; label: string; modules: string[] }[] = [
@@ -30,6 +32,7 @@ const TABS: { value: CaptureTab; label: string; modules: string[] }[] = [
   { value: "todo", label: "待办", modules: ["todo"] },
   { value: "ask", label: "问柚子", modules: ["youzi"] },
   { value: "translate", label: "翻译", modules: ["youzi", "translate"] },
+  { value: "prompts", label: "提示词", modules: ["youzi"] },
 ];
 const offered = (hidden: string[] | undefined) => TABS.filter((t) => !t.modules.some((m) => hidden?.includes(m)));
 /** Typing settles this long before the draft is written. */
@@ -58,6 +61,7 @@ export function Capture() {
   const editor = useRef<LiveTextHandle>(null);
   const title = useRef<HTMLInputElement>(null);
   const question = useRef<HTMLTextAreaElement>(null);
+  const find = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
   /** The header's place for the chat's model menu. */
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
@@ -98,7 +102,7 @@ export function Capture() {
       else if (t === "translate") {
         question.current?.focus();
         question.current?.select(); // the next paste replaces the last text
-      }
+      } else if (t === "prompts") find.current?.focus();
     });
   }, []);
 
@@ -273,6 +277,18 @@ export function Capture() {
       ) : tab === "translate" && meta ? (
         <Suspense fallback={<div className="flex-1" />}>
           <CaptureTranslate inputRef={question} slot={slot} />
+        </Suspense>
+      ) : tab === "prompts" && meta ? (
+        <Suspense fallback={<div className="flex-1" />}>
+          <CapturePrompts
+            inputRef={find}
+            say={(text, error) => say(text, { error })}
+            status={
+              <span role="status" className={`min-w-0 truncate text-xs ${status?.error ? "text-destructive" : "text-muted-foreground"}`}>
+                {status?.text}
+              </span>
+            }
+          />
         </Suspense>
       ) : (
         <>
