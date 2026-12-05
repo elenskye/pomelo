@@ -1,20 +1,23 @@
 // 柚子 → 子对话 (2.0 P3, docs/requirements.md「柚子（AI）」): conversations of their own beside the main one, each with its own
 // prompt and (2.0 P6) what it is set up with — nothing unless ticked (rules in Rust talk.rs, library.rs). The list (drag to
-// reorder, newest first; a dot: a 定时任务 wrote there), 新建 (blank or from a 模板), and one open: its name renamed in place,
+// reorder, newest first; a dot: a 定时任务 wrote there), 新增 (blank or from a 模板), and one open: its name renamed in place,
 // 配置 (SideSetup.tsx, 私密, delete), its own 预设 in the header, versions.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, GripVertical, Lock, Plus, SlidersHorizontal, Trash2 } from "@/shared/icons";
-import { Dropdown } from "@/shared/Dropdown";
+import { ChevronLeft, GripVertical, Lock, Plus, SlidersHorizontal } from "@/shared/icons";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
+import { buttonAnchor, useFit, type Anchor } from "@/shared/fit";
 import { StoredIcon } from "@/shared/iconLibrary";
 import { InlineName } from "@/shared/InlineName";
+import { Oops } from "@/shared/Oops";
 import { useOpenRequest } from "@/shared/open";
 import { usePageKeys } from "@/shared/panel";
 import { useSortable } from "@/shared/sortable";
 import { stampDay } from "@/shared/dates";
-import { Button, IconButton, PageHeader, Switch } from "@/shared/ui";
+import { Button, EmptyState, IconButton, PageHeader, Switch } from "@/shared/ui";
+import { Menu, type MenuAt } from "@/app/Menu";
 import { usePageContext } from "@/app/pageContext";
 import { SIDES_KEY, youziApi, useSides, useSideTemplates, useYouziStatus, type SideRow } from "./api";
 import { ChatView } from "./ChatView";
@@ -44,11 +47,14 @@ export function SidesPage() {
   useEffect(() => void qc.invalidateQueries({ queryKey: SIDES_KEY }), [unseen]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = sides?.find((s) => s.id === openId) ?? null;
   usePageContext({ module: "youzi", page: "子对话", record: open ? { kind: "session", id: open.id, label: open.title } : null });
-  if (openId != null && sides && !open) setOpenId(null);
-  return open ? <SideOpen key={open.id} side={open} reveal={reveal} onBack={() => setOpenId(null)} /> : <SideList sides={sides ?? []} onOpen={(id) => setOpenId(id)} />;
+  // the open one deleted (here or by ⌘Z): back to the list
+  useEffect(() => {
+    if (openId != null && sides && !open) setOpenId(null);
+  }, [openId, sides, open]);
+  return open ? <SideOpen key={open.id} side={open} reveal={reveal} onBack={() => setOpenId(null)} /> : <SideList sides={sides ?? []} loaded={!!sides} onOpen={(id) => setOpenId(id)} />;
 }
 
-function SideList(props: { sides: SideRow[]; onOpen: (id: number) => void }) {
+function SideList(props: { sides: SideRow[]; loaded: boolean; onOpen: (id: number) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const templates = useSideTemplates().data ?? [];
@@ -67,42 +73,44 @@ function SideList(props: { sides: SideRow[]; onOpen: (id: number) => void }) {
     );
   };
   usePageKeys({ onNew: () => create(null) });
+  // 新增: blank, or (when there are templates) a menu of 空白 and the templates under the button
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  const add = (e: MouseEvent<HTMLButtonElement>) => {
+    if (!templates.length) return create(null);
+    const r = e.currentTarget.getBoundingClientRect();
+    setMenu({ x: r.left, y: r.bottom + 4, rows: [{ label: "空白", onSelect: () => create(null) }, "-", ...templates.map((t) => ({ label: t.name, onSelect: () => create(t.id) }))] });
+  };
   return (
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader
         title="子对话"
         right={
-          <Dropdown<number | null>
-            plain
-            ariaLabel="新建子对话"
-            value={null}
-            align="end"
-            options={[{ value: -1, label: "空白" }, ...templates.map((t) => ({ value: t.id as number | null, label: t.name }))]}
-            onChange={(v) => create(v === -1 ? null : v)}
-            renderTrigger={() => (
-              <span className="flex items-center gap-1">
-                <Plus size={14} /> 新建
-              </span>
-            )}
-          />
+          <Button variant="primary" onClick={add}>
+            <Plus size={14} /> 新增
+          </Button>
         }
       />
-      <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
-        <div ref={sort.listRef} className="yz-sides mx-auto flex max-w-2xl flex-col gap-2.5 px-8 pb-8">
-          {list.map((s, i) => (
-            <div key={s.id} {...sort.item(i)}>
-              <button type="button" {...sort.handle(i)} onClick={() => props.onOpen(s.id)} className="group flex h-14 w-full items-center gap-3 rounded-card border bg-card pr-4 pl-2 text-left">
-                <GripVertical size={14} className="shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100" />
-                <StoredIcon icon={s.icon} size={20} fallback={<span className="yz-side-dot" />} />
-                <span className="min-w-0 flex-1 truncate">{s.title}</span>
-                {s.private && <Lock size={13} className="shrink-0 text-muted-foreground" />}
-                {s.unseen > 0 && <span aria-label="有新的" className="size-2 shrink-0 rounded-full bg-primary" />}
-                <span className="shrink-0 text-xs text-muted-foreground">{stampDay(s.updatedAt)}</span>
-              </button>
-            </div>
-          ))}
+      {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
+      {!props.loaded ? null : !list.length ? (
+        <EmptyState title="小灶还没开张" />
+      ) : (
+        <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
+          <div ref={sort.listRef} className="yz-sides mx-auto flex max-w-2xl flex-col gap-2.5 px-8 pb-8">
+            {list.map((s, i) => (
+              <div key={s.id} {...sort.item(i)}>
+                <button type="button" {...sort.handle(i)} onClick={() => props.onOpen(s.id)} className="group flex h-14 w-full items-center gap-3 rounded-card border bg-card pr-4 pl-2 text-left">
+                  <GripVertical size={14} className="shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100" />
+                  <StoredIcon icon={s.icon} size={20} fallback={<span className="yz-side-dot" />} />
+                  <span className="min-w-0 flex-1 truncate">{s.title}</span>
+                  {s.private && <Lock size={13} className="shrink-0 text-muted-foreground" />}
+                  {s.unseen > 0 && <span aria-label="有新的" className="size-2 shrink-0 rounded-full bg-primary" />}
+                  <span className="shrink-0 text-xs text-muted-foreground">{stampDay(s.updatedAt)}</span>
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -115,7 +123,9 @@ function SideOpen(props: { side: SideRow; reveal: { id: number; query: string; k
   const transcript = useRef<TranscriptHandle>(null);
   const c = useConversation({ sessionId: s.id, kind: "side", onStart: () => transcript.current?.toBottom() });
   const [renaming, setRenaming] = useState(false);
-  const [config, setConfig] = useState(false);
+  /** 配置 open: under its button. */
+  const [config, setConfig] = useState<Anchor | null>(null);
+  const configButton = useRef<HTMLSpanElement>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: SIDES_KEY });
   const fail = (e: unknown) => toast(errorText(e), "error");
   // what a 定时任务 wrote here shows, and counts as seen once it is open
@@ -126,7 +136,7 @@ function SideOpen(props: { side: SideRow; reveal: { id: number; query: string; k
     onFind: () => transcript.current?.openFind(),
     onEscape: () => {
       if (transcript.current?.closeFind()) return;
-      if (config) setConfig(false);
+      if (config) setConfig(null);
     },
   });
   const remove = async () => {
@@ -165,13 +175,19 @@ function SideOpen(props: { side: SideRow; reveal: { id: number; query: string; k
           )}
         </div>
         <div className="flex shrink-0 items-center justify-end gap-2 text-sm">
-          <IconButton label={`配置「${s.title}」`} tip="配置" onClick={() => setConfig((x) => !x)}>
+          <span ref={configButton} className="inline-flex">
+            <IconButton label={`配置「${s.title}」`} tip="配置" on={!!config} onClick={() => setConfig((x) => (x || !configButton.current ? null : buttonAnchor(configButton.current)))}>
               <SlidersHorizontal size={16} />
             </IconButton>
+          </span>
           {c.status && !c.status.error && <SideModelMenu status={c.status} profile={s.setup.profile} onChange={(p) => youziApi.sideProfile(s.id, p).then(refresh, fail)} />}
         </div>
       </header>
-      {config && <SideConfig side={s} onDelete={() => void remove()} />}
+      {config && (
+        <Oops where="子对话的配置" look="layer" onClose={() => setConfig(null)}>
+          <SideConfig side={s} at={config} onDelete={() => void remove()} />
+        </Oops>
+      )}
       <div className="flex min-h-0 flex-1 flex-col pb-5">
         <ChatView c={c} kind="side" transcript={transcript} reveal={props.reveal} />
       </div>
@@ -180,9 +196,11 @@ function SideOpen(props: { side: SideRow; reveal: { id: number; query: string; k
   );
 }
 
-/** 配置: saved as it changes (typing: when the field is left). */
-function SideConfig(props: { side: SideRow; onDelete: () => void }) {
+/** 配置: a card floating under its button (.pm-float); saved as it changes (typing: when the field is left). */
+function SideConfig(props: { side: SideRow; at: Anchor; onDelete: () => void }) {
   const s = props.side;
+  const box = useRef<HTMLDivElement>(null);
+  const place = useFit(box, props.at);
   const qc = useQueryClient();
   const toast = useToast();
   const [draft, setDraft] = useState<SideDraft>({ name: s.title, prompt: s.prompt, icon: s.icon, setup: s.setup });
@@ -199,8 +217,8 @@ function SideConfig(props: { side: SideRow; onDelete: () => void }) {
   };
   // the header's preset menu changes it too
   useEffect(() => setDraft((d) => ({ ...d, setup: { ...d.setup, profile: s.setup.profile } })), [s.setup.profile]);
-  return (
-    <div className="yz-side-config rounded-card border bg-card">
+  return createPortal(
+    <div ref={box} role="dialog" aria-label="配置" className="yz-side-config pm-float animate-pop-in" style={place} data-hand="card" data-seed={1612} data-amp="0.8">
       <div className="-m-1 flex min-h-0 flex-col gap-2.5 overflow-y-auto p-1">
         <SideSetupForm
           value={draft}
@@ -211,13 +229,14 @@ function SideConfig(props: { side: SideRow; onDelete: () => void }) {
               <Switch label="私密" checked={s.private} onChange={(v) => youziApi.sidePrivate(s.id, v).then(refresh, fail)} />
               <span>私密</span>
               <span className="flex-1" />
-              <Button variant="ghost" className="text-destructive" onClick={props.onDelete}>
-                <Trash2 size={14} /> 删除
+              <Button variant="ghost-danger" onClick={props.onDelete}>
+                删除
               </Button>
             </div>
           }
         />
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

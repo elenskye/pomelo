@@ -20,13 +20,14 @@ const SWITCHES: readonly { key: "persona" | "memoRead" | "memoWrite"; label: str
   { key: "memoWrite", label: "写记忆" },
 ];
 
-function Pick(props: { on: boolean; label: string; onClick: () => void }) {
+/** A small block pressed on or off (the selected color under it): tools, 知识库, 发给云端, a skill's tools. */
+export function Pick(props: { on: boolean; label: React.ReactNode; onClick: () => void; small?: boolean }) {
   return (
     <button
       type="button"
       aria-pressed={props.on}
       onClick={props.onClick}
-      className={`pm-press rounded-control px-2 py-1 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${props.on ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+      className={`pm-press rounded-control px-2 py-1 ${props.small ? "text-xs" : "text-sm"} outline-none focus-visible:ring-2 focus-visible:ring-ring ${props.on ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
     >
       {props.label}
     </button>
@@ -75,10 +76,9 @@ export function SideSetupForm(props: { value: SideDraft; onChange: (v: SideDraft
           ))}
         </Row>
       )}
-      <div className="flex flex-col gap-1">
-        <span className="text-xs text-muted-foreground">预设</span>
+      <Row label="预设">
         <ProfilePicker label="预设" value={s.profile} follow="柚子现在选的" onChange={(profile) => set({ profile })} block />
-      </div>
+      </Row>
       {props.extra}
     </>
   );
@@ -94,7 +94,7 @@ export function SideItemDialog(props: { item: SideItem; onSave: (item: SideItem)
       title="开子对话"
       size="xl"
       error={error}
-      submitLabel="好"
+      submitLabel="保存"
       submitDisabled={!draft.name.trim()}
       onClose={props.onClose}
       onSubmit={(e) => {

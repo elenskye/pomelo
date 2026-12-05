@@ -3,12 +3,15 @@
 // being written the next question can be typed; sending waits until it's done (the button stops it).
 // Templates (slots.ts): a "/filter" word at the cursor opens the "/" menu — at the start
 // or after other text (↑↓ Enter, Esc closes it for that text; mid-text only while something matches);
-// choosing replaces that word, the 模板 menu and the empty page insert at the cursor. `{{名称}}` places are tinted (a mirror behind the transparent textarea) and Tab / Shift-Tab
+// choosing replaces that word, the 模板 menu inserts at the cursor. `{{名称}}` places are tinted (a mirror behind the transparent textarea) and Tab / Shift-Tab
 // step through them. Inserting goes through the editor's own insert so ⌘Z in the field still works.
 // Skills (v0.4 phase 6): the "/" menu lists them first (技能); choosing one clears the "/" draft and
-// asks the page to add its chip (the next question asks for it).
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+// asks the page to add its chip (the next question asks for it). 「/记住」 only where 柚子 can write the 记忆本 (`remember`).
+// The page holds a handle to send the draft again (after a failed preparation) and to focus the box.
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { useFit, type Anchor } from "@/shared/fit";
 import { ArrowUp, CornerDownRight, FileText, Square } from "@/shared/icons";
 import { Tip } from "@/shared/handParts";
 import { Dropdown, type DropdownOption } from "@/shared/Dropdown";
@@ -17,15 +20,7 @@ import { nextSlot, slashAt, slashMatches, slots } from "./slots";
 
 const drafts = new Map<string, string>();
 
-export type ComposerHandle = {
-  /** Inserts a template's body (replacing a "/" draft) and selects its first place to fill. */
-  insert: (t: Template) => void;
-  send: () => void;
-  text: () => string;
-  /** Replaces the draft (after /记住 was saved, the rest of it). */
-  setText: (t: string) => void;
-  focus: () => void;
-};
+export type ComposerHandle = { send: () => void; focus: () => void };
 
 /** 「/记住」 in the "/" menu once a letter follows "/" (a bare "/" keeps templates first). */
 const REMEMBER: Template = { id: -1, title: "记住", category: "", body: "/记住 ", pinned: false, lastUsedAt: null };
@@ -33,39 +28,6 @@ const commandsFor = (q: string) => (q && ("记住".startsWith(q) || "jizhu".star
 
 const toolClass =
   "flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40";
-
-/** A tool button's popover above it (closes on Esc and clicks outside); its left edge stays `room` px from the window's right. */
-export function usePopover<T extends HTMLElement = HTMLDivElement>(room: number) {
-  const [open, setOpen] = useState(false);
-  const anchor = useRef<T>(null);
-  const pop = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
-  useLayoutEffect(() => {
-    if (!open || !anchor.current) return;
-    const r = anchor.current.getBoundingClientRect();
-    setPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - room)), bottom: window.innerHeight - r.top + 6 });
-  }, [open, room]);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!pop.current?.contains(t) && !anchor.current?.contains(t)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", outside);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("mousedown", outside);
-      window.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
-  return { open, setOpen, anchor, pop, pos };
-}
 
 export const Composer = forwardRef<
   ComposerHandle,
@@ -100,6 +62,8 @@ export const Composer = forwardRef<
     placeholder?: string;
     /** Something sits left of the box (the big pomelo). */
     aside?: ReactNode;
+    /** 「/记住」 in the "/" menu: 柚子 can write the 记忆本 here (the main conversation, a 子对话 allowed to). */
+    remember?: boolean;
   }
 >(function Composer(props, ref) {
   const qc = useQueryClient();
@@ -111,6 +75,7 @@ export const Composer = forwardRef<
   const area = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLDivElement>(null);
   const pendingSel = useRef<[number, number] | null>(null);
   const onText = useRef(props.onTextChange);
   onText.current = props.onTextChange;
@@ -132,7 +97,7 @@ export const Composer = forwardRef<
   const query = slash?.query ?? null;
   const found = query == null ? null : slashMatches(props.templates, query);
   // 「/记住」 is a whole message: only at its start
-  const commands = query == null || slash?.start !== 0 ? [] : commandsFor(query);
+  const commands = !props.remember || query == null || slash?.start !== 0 ? [] : commandsFor(query);
   // skills as menu rows: ids -100, -101… (their keys by position)
   const skillList = query == null ? [] : (props.skills ?? []).filter((s) => !query || s.name.includes(query));
   const skillRows: Template[] = skillList.map((s, i) => ({ id: -100 - i, title: s.name, category: "", body: "", pinned: false, lastUsedAt: null }));
@@ -190,7 +155,7 @@ export const Composer = forwardRef<
     );
   };
 
-  useImperativeHandle(ref, () => ({ insert, send: () => void send(), text: () => text, setText: change, focus: () => area.current?.focus() }));
+  useImperativeHandle(ref, () => ({ send: () => void send(), focus: () => area.current?.focus() }));
 
   // after an insert: select the first place to fill
   useLayoutEffect(() => {
@@ -208,6 +173,13 @@ export const Composer = forwardRef<
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
     if (mirror.current) mirror.current.scrollTop = el.scrollTop;
   }, [text]);
+
+  // the "/" menu hangs over the box (fit.ts: below only when there is no room above)
+  const [menuAt, setMenuAt] = useState<Anchor | null>(null);
+  useLayoutEffect(() => {
+    const r = menuOpen ? card.current?.getBoundingClientRect() : null;
+    setMenuAt((p) => (!r ? null : p && p.left === r.left && p.top === r.top ? p : { left: r.left, top: r.top, bottom: window.innerHeight }));
+  }, [menuOpen, text]);
 
   useEffect(() => {
     menu.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
@@ -256,8 +228,8 @@ export const Composer = forwardRef<
     <div className={props.aside ? "relative flex items-end gap-1" : "relative"}>
       {props.aside}
       <div className={props.aside ? "relative min-w-0 flex-1" : "contents"}>
-      {menuOpen && (
-        <div ref={menu} role="listbox" aria-label="模板" className="absolute bottom-full left-0 z-30 mb-2 max-h-72 w-80 overflow-y-auto rounded-card border bg-popover p-1.5 text-sm shadow-lg">
+      {menuOpen && menuAt && (
+        <SlashMenu box={menu} at={menuAt}>
           {!items.length && <p className="px-2 py-1.5 text-muted-foreground">{props.templates.length ? "没有匹配的模板" : "暂无模板"}</p>}
           {found &&
             (
@@ -291,9 +263,9 @@ export const Composer = forwardRef<
                   </div>
                 ),
             )}
-        </div>
+        </SlashMenu>
       )}
-      <div className={`pm-composer rounded-card border bg-card ${props.dropping ? "ring-2 ring-primary/60" : ""}`}>
+      <div ref={card} className={`pm-composer rounded-card border bg-card ${props.dropping ? "ring-2 ring-primary/60" : ""}`}>
         {props.chips}
         <div className="relative px-4 pt-2">
           {marks.length > 0 && (
@@ -369,12 +341,12 @@ export const Composer = forwardRef<
               {props.onCut && (
                 <button type="button" aria-label="插话" disabled={!text.trim()} onClick={() => void send(true)} className={`pm-tip-host ${toolClass} disabled:opacity-30`}>
                   <CornerDownRight size={15} />
-                  <Tip>插话 ⌘↵</Tip>
+                  <Tip>插话</Tip>
                 </button>
               )}
               <button type="button" aria-label="停止" onClick={props.onStop} className={`pm-tip-host ${toolClass}`}>
                 <Square size={12} fill="currentColor" />
-                <Tip>停下</Tip>
+                <Tip>停止</Tip>
               </button>
               <button
                 type="button"
@@ -384,23 +356,24 @@ export const Composer = forwardRef<
                 className="pm-tip-host flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-30"
               >
                 <ArrowUp size={16} />
-                <Tip>排在后面 ↵</Tip>
+                <Tip>排在后面</Tip>
               </button>
             </div>
           ) : props.busy ? (
-            <button type="button" aria-label="停止" title="停止" onClick={props.onStop} className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground text-background hover:opacity-80">
+            <button type="button" aria-label="停止" onClick={props.onStop} className="pm-tip-host flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground text-background hover:opacity-80">
               <Square size={12} fill="currentColor" />
+              <Tip>停止</Tip>
             </button>
           ) : (
             <button
               type="button"
               aria-label="发送"
-              title="发送"
               disabled={!text.trim() && !props.allowEmpty}
               onClick={() => void send()}
-              className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-30"
+              className="pm-tip-host flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-30"
             >
               <ArrowUp size={16} />
+              <Tip>发送</Tip>
             </button>
           )}
         </div>
@@ -409,5 +382,16 @@ export const Composer = forwardRef<
     </div>
   );
 });
+
+/** The "/" menu: a floating card over the input (keys stay in the text box; its rows keep the focus there). */
+function SlashMenu(props: { box: RefObject<HTMLDivElement | null>; at: Anchor; children: ReactNode }) {
+  const place = useFit(props.box, props.at);
+  return createPortal(
+    <div ref={props.box} role="listbox" aria-label="模板" className="pm-float w-80 text-sm" style={{ ...place, padding: "8px" }} data-hand="card" data-seed={1613} data-amp="0.8">
+      <div className="-m-1 min-h-0 max-h-72 overflow-y-auto p-1">{props.children}</div>
+    </div>,
+    document.body,
+  );
+}
 
 export { toolClass };

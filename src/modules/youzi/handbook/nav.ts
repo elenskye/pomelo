@@ -30,22 +30,28 @@ export type HandbookRequest = { chapter: Chapter; prompt?: string };
 /** The state that opens the 手册 at `chapter` (and a prompt there). */
 export const handbookState = (chapter: Chapter, prompt?: string) => ({ handbook: { chapter, prompt } satisfies HandbookRequest });
 
-/** The state that opens a conversation on the 柚子 page (YouziPage's useOpenRequest). */
-export const sessionState = (id: number) => ({ open: { module: "youzi", kind: "session", id, title: "", detail: null, parent: null, day: null, amount: null, currency: null, flow: null } });
+/** The state that opens something on the 柚子 page (YouziPage's useOpenRequest, like a 全局搜索 hit). */
+const openState = (kind: "session" | "main" | "side", id: number, parent: number | null = null) => ({ open: { module: "youzi", kind, id, title: "", detail: null, parent, day: null, amount: null, currency: null, flow: null } });
 
-/** The state that opens the main conversation at a message (YouziPage's useOpenRequest, like a 全局搜索 hit). */
-export const messageState = (id: number) => ({ open: { module: "youzi", kind: "main", id, title: "", detail: null, parent: null, day: null, amount: null, currency: null, flow: null } });
+/** A conversation on the 柚子 page. */
+const sessionState = (id: number) => openState("session", id);
 
-/** Go to 柚子's pages: the 手册 at a chapter, 定时, 知识库, a conversation, or a message of the main one. */
+/** The main conversation at a message. */
+const messageState = (id: number) => openState("main", id);
+
+/** A 子对话 on 子对话 (`/youzi/sides`), scrolled to message `at` if given. */
+export const sideState = (id: number, at: number | null = null) => openState("side", id, at);
+
+/** Go to 柚子's pages: the 手册 at a chapter, 知识库, a conversation, a 子对话, or a message of the main one. */
 export function useYouziNav() {
   const tabs = useTabs();
   return {
     handbook: (chapter: Chapter) => tabs.open("/youzi/handbook", handbookState(chapter)),
     /** 手册 → 提示词 with this prompt open (a page's own prompt: 今日简报, DevJanitor's SKILL). */
     prompt: (key: string) => tabs.open("/youzi/handbook", handbookState("prompts", key)),
-    schedules: () => tabs.open("/youzi/schedules"),
     kb: () => tabs.open("/youzi/kb"),
     session: (id: number) => tabs.open("/youzi/chat", sessionState(id)),
+    side: (id: number) => tabs.open("/youzi/sides", sideState(id)),
     message: (id: number) => tabs.open("/youzi/chat", messageState(id)),
   };
 }

@@ -11,6 +11,7 @@ import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { useFit, type Anchor } from "@/shared/fit";
 import { InlineName } from "@/shared/InlineName";
+import { Oops } from "@/shared/Oops";
 import { DragHandle, useSortable } from "@/shared/sortable";
 import { Button, IconButton, Segmented, TextInput } from "@/shared/ui";
 import { MEMO_KEY, MEMO_MAX, youziApi, useMemoBook, type Memo, type MemoGroup, type MemoHistory, type MemoLayer, type UsedMemory } from "./api";
@@ -174,7 +175,7 @@ function MemoRow(props: { memo: Memo; groups: MemoGroup[]; confirm: Confirm }) {
             <InlineName initial={m.content} label="改这一条" max={MEMO_MAX} onDone={(t) => (setEditing(false), t && void act(youziApi.memoSave(m.id, m.groupId, t)))} />
           </div>
         ) : (
-          <button type="button" onClick={() => setEditing(true)} className="min-w-0 flex-1 rounded-control text-left font-reading text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <button type="button" onClick={() => setEditing(true)} className="min-w-0 flex-1 rounded-control text-left text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring">
             {m.content}
           </button>
         )}
@@ -218,7 +219,7 @@ function MemoHistoryList(props: { id: number }) {
           <span className="shrink-0">
             {WHO[h.by]} · {DID[h.action]}
           </span>
-          <span className="min-w-0 font-reading text-foreground">
+          <span className="min-w-0 text-foreground">
             {h.before && h.after && h.action !== "archive" && h.action !== "pin" ? (
               <>
                 <s className="text-muted-foreground">{h.before}</s> → {h.after}
@@ -245,6 +246,7 @@ export function MemoBox(props: { id: number; at: Anchor; onClose: () => void }) 
   const book = useMemoBook().data;
   const m = book?.memos.find((x) => x.id === props.id);
   const { act } = useMemoActions();
+  const [confirm, confirmDialog] = useConfirm();
   const [text, setText] = useState<string | null>(null);
   const [group, setGroup] = useState<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -274,14 +276,14 @@ export function MemoBox(props: { id: number; at: Anchor; onClose: () => void }) 
           <p className="text-sm text-muted-foreground">已删除</p>
         ) : (
           <div className="flex flex-col gap-2">
-            <TextInput autoFocus aria-label="记忆" value={v} maxLength={MEMO_MAX} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && void submit()} className="font-reading" />
+            <TextInput autoFocus aria-label="记忆" value={v} maxLength={MEMO_MAX} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && void submit()} />
             <div className="flex items-center gap-2">
               <Dropdown<number> ariaLabel="组" value={g} options={(book.groups ?? []).map((x) => ({ value: x.id, label: x.name }))} onChange={setGroup} />
               <span className={`text-xs ${count(v) > MEMO_MAX ? "text-destructive" : "text-muted-foreground"}`}>
                 {count(v)}/{MEMO_MAX}
               </span>
               <span className="flex-1" />
-              <IconButton label="删除" danger onClick={() => void act(youziApi.memoDelete(m.id)).then((ok) => ok && props.onClose())}>
+              <IconButton label={`删除「${m.content}」`} tip="删除" danger onClick={() => void confirm({ title: "删除这一条？", message: m.content, confirmLabel: "删除", danger: true }).then((ok) => ok && act(youziApi.memoDelete(m.id))).then((ok) => ok && props.onClose())}>
                 <Trash2 size={15} />
               </IconButton>
               <Button variant="primary" className="py-1" disabled={!changed || !count(v) || count(v) > MEMO_MAX} onClick={() => void submit()}>
@@ -291,6 +293,7 @@ export function MemoBox(props: { id: number; at: Anchor; onClose: () => void }) 
           </div>
         )}
       </div>
+      {confirmDialog}
     </>,
     document.body,
   );
@@ -304,7 +307,11 @@ export function useMemoBox() {
       const r = el.getBoundingClientRect();
       setAt({ id, anchor: { left: r.left, top: r.top, bottom: r.bottom } });
     },
-    box: at && <MemoBox id={at.id} at={at.anchor} onClose={() => setAt(null)} />,
+    box: at && (
+      <Oops where="记忆" look="layer" onClose={() => setAt(null)}>
+        <MemoBox id={at.id} at={at.anchor} onClose={() => setAt(null)} />
+      </Oops>
+    ),
   };
 }
 
@@ -317,7 +324,7 @@ export function UsedMemories(props: { memories: UsedMemory[] }) {
         <ChevronRight size={12} className="transition-transform duration-150 group-open/mem:rotate-90" />
         <Archive size={12} /> {props.memories.length}
       </summary>
-      <ul className="mt-1 space-y-1 border-l-2 pl-3 font-reading text-[13.5px] text-muted-foreground">
+      <ul className="mt-1 space-y-1 border-l-2 pl-3 text-[13.5px] text-muted-foreground">
         {props.memories.map((m, i) => (
           <li key={i}>
             <span className="mr-1.5 text-xs">{day(m.notedOn)}</span>

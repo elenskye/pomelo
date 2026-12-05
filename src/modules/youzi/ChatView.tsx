@@ -2,14 +2,13 @@
 // with its chips (skills, attachments) and tools (+ attachments, 模板, 联网, 知识库 — a 子对话's 知识库 is in its 配置). The main one
 // queues and cuts in, and has the big pomelo left of the input (`aside`). Files dropped on the window join the draft.
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { Globe, Plus } from "@/shared/icons";
+import { Plus } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { useToast } from "@/shared/feedback";
-import { WEB_SKILL, onCloud, onLocal, useTemplates, type FileInfo } from "./api";
+import { onCloud, onLocal, useTemplates, type FileInfo } from "./api";
 import { Composer, toolClass } from "./Composer";
-import type { useConversation } from "./conversation";
+import { ChatTools, transcriptActions, type useConversation } from "./conversation";
 import { FileChip, WebDialog, openFile, useImport } from "./Files";
-import { KnowledgeButton } from "./Knowledge";
 import { IssueNotice } from "./ModelMenu";
 import { SkillChips } from "./Plugins";
 import { Transcript, type TranscriptHandle } from "./Transcript";
@@ -23,6 +22,8 @@ export function ChatView(props: {
   kind: "main" | "side";
   transcript: Ref<TranscriptHandle>;
   aside?: ReactNode;
+  /** A 子对话 that may write the 记忆本 (its 配置): 「/记住」 in the "/" menu (the main one always has it). */
+  remember?: boolean;
   reveal?: { id: number; query: string; key: number } | null;
   /** The main conversation: ⌘F over all of it, and jumping to a message (YouziPage loads back to it). */
   findAll?: (q: string) => Promise<number[]>;
@@ -37,7 +38,6 @@ export function ChatView(props: {
   const [dropping, setDropping] = useState(false);
   const main = props.kind === "main";
   const status = c.status;
-  const web = c.ask.skills.find((s) => s.key === WEB_SKILL);
   const issue = onLocal(status) ? status!.local.issue : null;
   /** An image the local model can't see says so on its chip. */
   const unseen = (f: FileInfo) => (f.format === "图片" && !onCloud(status) ? "本地模型看不了" : null);
@@ -80,13 +80,7 @@ export function ChatView(props: {
         onUnqueue={main ? c.unqueue : undefined}
         more={c.more}
         onMore={() => !c.loading && c.loadMore()}
-        onAskFollowUp={c.followUp}
-        empty={null}
-        onEdit={(m, text) => void c.versionRun(m, text)}
-        onRegenerate={(m) => void c.versionRun(m, null)}
-        onSwitch={c.switchVersion}
-        onOpenFile={(id) => openFile(id, toast)}
-        onStop={c.stop}
+        {...transcriptActions(c, toast)}
         reveal={props.reveal}
         findAll={props.findAll}
         onJump={props.onJump}
@@ -105,6 +99,7 @@ export function ChatView(props: {
             placeholder={main ? "跟柚子说…" : undefined}
             templates={templates}
             onManageTemplates={() => go.handbook("templates")}
+            remember={main || !!props.remember}
             allowEmpty={c.atts.length > 0}
             dropping={dropping}
             skills={main ? c.ask.usable : []}
@@ -137,21 +132,7 @@ export function ChatView(props: {
                 triggerClassName={toolClass}
               />
             }
-            tools={
-              <>
-                {main && web?.enabled && (
-                  <button
-                    type="button"
-                    aria-pressed={c.ask.asked.includes(WEB_SKILL)}
-                    onClick={() => c.ask.toggle(WEB_SKILL)}
-                    className={`${toolClass} ${c.ask.asked.includes(WEB_SKILL) ? "bg-accent text-accent-foreground" : ""}`}
-                  >
-                    <Globe size={14} /> 联网
-                  </button>
-                )}
-                {main && <KnowledgeButton kb={c.knowledge} plan={null} onManage={go.kb} />}
-              </>
-            }
+            tools={main && <ChatTools c={c} />}
             onSend={(t) => c.send(t)}
             onStop={c.stop}
           />

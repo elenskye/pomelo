@@ -6,11 +6,14 @@ export type OwnCall =
   | { tool: "kb"; folder?: string; url?: string; library?: string }
   | { tool: "side"; name: string };
 
+/** own.rs `PAGES` (copied: modules.ts has more pages than open_page knows). */
 export const OPEN_PAGES: [string, string][] = [
   ["home", "首页"], ["calendar", "日历"], ["todo", "一步一步"], ["books", "摸鱼读读"], ["films", "好奇看看"], ["games", "玩物有志"], ["drawing", "随意画画"], ["packing", "出门走走"],
-  ["finance", "钱来钱往"], ["finance/entries", "钱来钱往 · 收支"], ["finance/assets", "钱来钱往 · 资产"], ["finance/reports", "钱来钱往 · 报表"], ["jobs", "投石问路"], ["notes", "念念不忘"],
-  ["articles", "见字如面"], ["days", "来日方长"], ["site", "呦呦漫游"], ["canvas", "有板有眼"], ["bookmarks", "一网打尽"], ["youzi", "柚子"], ["youzi/schedules", "柚子 · 定时"],
-  ["youzi/kb", "柚子 · 知识库"], ["youzi/handbook", "柚子 · 手册"], ["janitor", "DevJanitor"], ["atlas", "Atlas"], ["settings", "设置"],
+  ["finance", "钱来钱往"], ["finance/entries", "钱来钱往 · 收支"], ["finance/assets", "钱来钱往 · 资产"], ["finance/reports", "钱来钱往 · 报表"], ["finance/import", "钱来钱往 · 导入账单"],
+  ["jobs", "投石问路"], ["jobs/table", "投石问路 · 投递"], ["jobs/stats", "投石问路 · 统计"], ["notes", "念念不忘"], ["articles", "见字如面"], ["days", "来日方长"], ["site", "呦呦漫游"],
+  ["site/publish", "呦呦漫游 · 发布"], ["site/works", "呦呦漫游 · 作品"], ["canvas", "有板有眼"], ["bookmarks", "一网打尽"], ["youzi", "柚子"], ["youzi/sides", "柚子 · 子对话"], ["youzi/schedules", "柚子 · 定时"],
+  ["youzi/kb", "柚子 · 知识库"], ["youzi/handbook", "柚子 · 手册"], ["translate", "Translator"], ["pub2md", "Pub2MD"], ["seeker", "Seeker"], ["rater", "Rater"], ["janitor", "DevJanitor"],
+  ["janitor/backup", "DevJanitor · 备份"], ["atlas", "Atlas"], ["settings", "设置"],
 ];
 
 const WEEK = "一二三四五六日";

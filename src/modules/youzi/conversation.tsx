@@ -3,17 +3,21 @@
 // being written laid over it, 知识库 passages chosen before a question (not in a 子对话), skills, the draft's
 // attachments, edits and regenerations. 第一次见面 (2.0 P5): an empty main conversation (and 记忆本) — 柚子 speaks first. The main conversation also queues: Enter while it writes adds the line
 // to its queue (kept in youzi.db), ⌘Enter cuts in (插话); when a reply ends the queue goes as one question (Rust sends
-// it after a moment too, if no page does).
+// it after a moment too, if no page does). What the pages show of it the same way: the input's 联网 and 知识库
+// (ChatTools) and what the transcript does with its messages (transcriptActions).
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Globe } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
-import { MAIN_KEY, MEMO_KEY, STATUS_KEY, queueKey, youziApi, useYouziStatus, type ChatMessage, type FileInfo, type MessageFile, type PageContextPayload, type Query, type Queued } from "./api";
-import type { ComposerHandle } from "./Composer";
-import { useKnowledge } from "./Knowledge";
+import { MAIN_KEY, MEMO_KEY, STATUS_KEY, WEB_SKILL, queueKey, youziApi, useYouziStatus, type ChatMessage, type FileInfo, type MessageFile, type PageContextPayload, type Query, type Queued } from "./api";
+import { toolClass, type ComposerHandle } from "./Composer";
+import { openFile } from "./Files";
+import { KnowledgeButton, useKnowledge } from "./Knowledge";
+import { useYouziNav } from "./handbook/nav";
 import { useAskedSkills } from "./Plugins";
 import { activeIn, messagesKey, useLiveReply, usePrepare } from "./useChat";
 
-export const EMPTY_QUESTION = "请总结这些附件。";
+const EMPTY_QUESTION = "请总结这些附件。";
 export const asMessageFile = (f: FileInfo): MessageFile => ({ ...f, fileId: null, version: null, label: null });
 
 export type Kind = "main" | "side" | "temp";
@@ -82,7 +86,7 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
   const draftKey = `s${current}`;
   const ask = useAskedSkills(draftKey);
   const knowledge = useKnowledge(current);
-  const prep = usePrepare({ current, knowledge: null, knowledgeOn: knowledge.on });
+  const prep = usePrepare({ current, knowledgeOn: knowledge.on });
   const busy = live.busyHere || prep.preparing != null;
   const saved = messages.data ?? [];
   const shown = live.shownWith(saved);
@@ -103,13 +107,13 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
   const send = async (text: string, page: { ctx: PageContextPayload; shown: Query } | null = null): Promise<boolean> => {
     if (current == null) return false;
     prep.clearFail();
-    const got = await prep.prepareFor(text || EMPTY_QUESTION, []);
+    const got = await prep.prepareFor(text || EMPTY_QUESTION);
     if ("error" in got) {
       prep.failCard(got, () => composer.current?.send());
       return false;
     }
     const files = atts;
-    const extras = { attachments: files.map((a) => a.id), passages: got.passages, memories: got.memories };
+    const extras = { attachments: files.map((a) => a.id), passages: got.passages, memories: [] };
     const sent = await live.run("send", [text || EMPTY_QUESTION], (on) => youziApi.send(current, text, extras, page?.ctx ?? null, ask.asked, on), files.map(asMessageFile), page?.shown ?? null);
     if (!sent) return false;
     ask.clear(draftKey);
@@ -158,12 +162,12 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
   const versionRun = async (m: ChatMessage, text: string | null) => {
     const q = text != null ? m : saved[saved.findIndex((x) => x.id === m.id) - 1];
     prep.clearFail();
-    const got = await prep.prepareFor(text ?? q?.content ?? "", []);
+    const got = await prep.prepareFor(text ?? q?.content ?? "");
     if ("error" in got) {
       prep.failCard(got, () => void versionRun(m, text));
       return;
     }
-    void live.run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, got.passages, got.memories, on) : youziApi.regenerate(m.id, got.passages, got.memories, on)));
+    void live.run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, got.passages, [], on) : youziApi.regenerate(m.id, got.passages, [], on)));
   };
 
   const stop = () => {
@@ -207,4 +211,34 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
       void qc.invalidateQueries({ queryKey: STATUS_KEY });
     },
   };
+}
+
+type Conversation = ReturnType<typeof useConversation>;
+
+/** What <Transcript> does with a conversation's messages (edit, regenerate, versions, files, stop, ASK answered late). */
+export const transcriptActions = (c: Conversation, toast: ReturnType<typeof useToast>) => ({
+  onEdit: (m: ChatMessage, text: string) => void c.versionRun(m, text),
+  onRegenerate: (m: ChatMessage) => void c.versionRun(m, null),
+  onSwitch: c.switchVersion,
+  onOpenFile: (id: number) => openFile(id, toast),
+  onStop: c.stop,
+  onAskFollowUp: c.followUp,
+});
+
+/** By the input: 联网 (when that skill is on) and the 知识库 button. */
+export function ChatTools(props: { c: Conversation }) {
+  const { c } = props;
+  const go = useYouziNav();
+  const web = c.ask.skills.find((s) => s.key === WEB_SKILL);
+  const asked = c.ask.asked.includes(WEB_SKILL);
+  return (
+    <>
+      {web?.enabled && (
+        <button type="button" aria-pressed={asked} onClick={() => c.ask.toggle(WEB_SKILL)} className={`${toolClass} ${asked ? "bg-accent text-accent-foreground" : ""}`}>
+          <Globe size={14} /> 联网
+        </button>
+      )}
+      <KnowledgeButton kb={c.knowledge} onManage={go.kb} />
+    </>
+  );
 }

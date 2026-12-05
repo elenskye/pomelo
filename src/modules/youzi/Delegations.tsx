@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BrushCleaning, ChevronDown, CircleCheck, FileOutput, Footprints, Hourglass, Languages, Square, TriangleAlert } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
-import { ThinkLine } from "@/shared/handParts";
+import { ThinkLine, Tip } from "@/shared/handParts";
 import { Button, IconButton } from "@/shared/ui";
 import { JanitorCards } from "./assistants/JanitorCards";
 import { MarkdownView } from "./MarkdownView";
@@ -53,7 +53,7 @@ function DelegationCard(props: { initial: Delegation }) {
   };
   return (
     <>
-      <div className="yz-deleg rounded-card border bg-card text-sm" data-state={d.state}>
+      <div className="rounded-card border bg-card text-sm" data-state={d.state}>
         <div className="flex items-center gap-2 px-3 py-2">
           <Icon size={15} className="shrink-0" style={{ color: COLORS[d.agent] }} />
           <span className="shrink-0 font-bold">{d.name}</span>
@@ -84,26 +84,17 @@ function DelegationCard(props: { initial: Delegation }) {
 
 function State(props: { d: Delegation }) {
   const d = props.d;
-  if (d.state === "queued")
-    return (
-      <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-        <Hourglass size={13} />
-        排队
-      </span>
-    );
   if (d.state === "running") return <ThinkLine>{d.progress || "在做"}</ThinkLine>;
-  if (d.state === "done") return <CircleCheck size={15} className="shrink-0 text-primary" aria-label="做完了" />;
-  if (d.state === "stopped")
-    return (
-      <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-        <Square size={12} />
-        停了
-      </span>
-    );
+  const tip = d.state === "queued" ? "排队" : d.state === "done" ? "做完了" : d.state === "stopped" ? "停了" : "没成";
+  const icon =
+    d.state === "queued" ? <Hourglass size={13} className="text-muted-foreground" />
+    : d.state === "done" ? <CircleCheck size={15} className="text-primary" />
+    : d.state === "stopped" ? <Square size={12} className="text-muted-foreground" />
+    : <TriangleAlert size={13} className="text-destructive" />;
   return (
-    <span className="flex shrink-0 items-center gap-1 text-xs text-danger">
-      <TriangleAlert size={13} />
-      没成
+    <span className="pm-tip-host flex shrink-0 items-center" aria-label={tip}>
+      {icon}
+      <Tip>{tip}</Tip>
     </span>
   );
 }
@@ -115,7 +106,7 @@ function Detail(props: { d: Delegation }) {
   const log = p.data?.log ?? [];
   const replies = (p.data?.messages ?? []).filter((m) => m.role === "assistant" && m.content.trim() && m.content.trim() !== d.output.trim());
   return (
-    <div className="yz-deleg-body space-y-3 border-t px-3 py-2.5">
+    <div className="space-y-3 border-t px-3 py-2.5">
       {(d.text || d.files.length > 0) && (
         <Part label="材料">
           {d.files.length > 0 && <p className="text-xs text-muted-foreground">{d.files.join("、")}</p>}
@@ -136,7 +127,7 @@ function Detail(props: { d: Delegation }) {
       )}
       {(d.output.trim() || d.error) && (
         <Part label="结论">
-          {d.error && <p className="text-xs text-danger">{d.error}</p>}
+          {d.error && <p className="text-xs text-destructive">{d.error}</p>}
           {d.output.trim() && <MarkdownView body source={d.output} streaming={live(d)} />}
         </Part>
       )}

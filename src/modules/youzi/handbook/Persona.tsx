@@ -31,8 +31,7 @@ export function PersonaChapter() {
   return (
     <div className="space-y-6 pb-4">
       <section className="space-y-2">
-        <div className="flex items-center gap-2">
-          <h2 className="flex-1 text-base font-bold">人格</h2>
+        <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" disabled={!persona.changed && text == null} onClick={() => void save(null)}>
             <RotateCcw size={14} /> 恢复默认
           </Button>

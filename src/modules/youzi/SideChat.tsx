@@ -5,29 +5,25 @@
 // Skills can be asked for here too (「/名称」, 联网), and the 知识库 button works as on the page.
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bird, FolderPlus, Globe, MapPin, SquarePen, X } from "@/shared/icons";
+import { Bird, FolderPlus, MapPin, SquarePen, X } from "@/shared/icons";
 import { moduleLabel } from "@/app/modules";
 import { payload, pillText, type PageContext } from "@/app/pageContext";
-import { useTabs } from "@/app/tabs";
 import { errorText, useToast } from "@/shared/feedback";
 import { IconButton } from "@/shared/ui";
-import { SIDES_KEY, WEB_SKILL, onLocal, youziApi, useTemplates, type Query } from "./api";
-import { Composer, toolClass } from "./Composer";
-import { useConversation } from "./conversation";
+import { SIDES_KEY, onLocal, youziApi, useTemplates, type Query } from "./api";
+import { Composer } from "./Composer";
+import { ChatTools, transcriptActions, useConversation } from "./conversation";
 import { SkillChips } from "./Plugins";
-import { openFile } from "./Files";
 import { IssueNotice } from "./ModelMenu";
-import { KnowledgeButton } from "./Knowledge";
 import { useYouziNav } from "./handbook/nav";
 import { Transcript, type TranscriptHandle } from "./Transcript";
 import { PrepNotices, messagesKey } from "./useChat";
 
-export const TEMP_KEY = (slot: "side" | "capture") => ["youzi", "temp", slot];
+const TEMP_KEY = (slot: "side" | "capture") => ["youzi", "temp", slot];
 
 export function SideChat(props: { context: PageContext | null; floating: boolean; leaving?: boolean; ask?: { text: string; n: number } | null; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const tabs = useTabs();
   const templates = useTemplates().data ?? [];
   const temp = useQuery({ queryKey: TEMP_KEY("side"), queryFn: () => youziApi.temp("side") });
   const transcript = useRef<TranscriptHandle>(null);
@@ -39,7 +35,6 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
   const ctxKey = props.context ? JSON.stringify(props.context) : null;
   useEffect(() => setDropped((d) => (d === ctxKey ? d : null)), [ctxKey]);
   const pill = props.context && ctxKey !== dropped ? pillText(props.context, props.context.module === "home" ? "首页" : props.context.module === "settings" ? "设置" : moduleLabel(props.context.module)) : null;
-  const web = c.ask.skills.find((s) => s.key === WEB_SKILL);
   const fail = (e: unknown) => toast(errorText(e), "error");
 
   const send = (text: string) => {
@@ -66,7 +61,7 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
   const keep = () =>
     void youziApi.tempKeep("side").then(async (id) => {
       await Promise.all([qc.invalidateQueries({ queryKey: TEMP_KEY("side") }), qc.invalidateQueries({ queryKey: SIDES_KEY })]);
-      tabs.open("/youzi/sides", { open: { module: "youzi", kind: "side", id, title: "", detail: null, parent: null, day: null, amount: null, currency: null, flow: null } });
+      go.side(id);
     }, fail);
   const empty = c.saved.length === 0 && !c.live;
   const issue = onLocal(status) ? status!.local.issue : null;
@@ -85,33 +80,20 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
         <Bird size={16} className="mb-1.5 shrink-0" style={{ color: "var(--module-youzi)" }} />
         <span className="mb-1 min-w-0 flex-1 truncate font-bold">问柚子</span>
         <IconButton label="存成子对话" disabled={empty || c.busy} onClick={keep}>
-            <FolderPlus size={15} />
-          </IconButton>
+          <FolderPlus size={15} />
+        </IconButton>
         <IconButton label="新对话" disabled={empty || c.busy} onClick={clear}>
-            <SquarePen size={15} />
-          </IconButton>
+          <SquarePen size={15} />
+        </IconButton>
         <IconButton label="关上" onClick={props.onClose}>
-            <X size={16} />
-          </IconButton>
+          <X size={16} />
+        </IconButton>
       </header>
       {status?.error ? (
         <p className="selectable flex-1 px-6 pt-10 text-center text-sm text-destructive">{status.error}</p>
       ) : (
         <>
-          <Transcript
-            onAskFollowUp={c.followUp}
-            ref={transcript}
-            compact
-            sessionKey={`temp-${c.current}`}
-            messages={c.shown}
-            busy={c.busy}
-            empty={null}
-            onEdit={(m, text) => void c.versionRun(m, text)}
-            onRegenerate={(m) => void c.versionRun(m, null)}
-            onSwitch={c.switchVersion}
-            onOpenFile={(id) => openFile(id, toast)}
-            onStop={c.stop}
-          />
+          <Transcript ref={transcript} compact sessionKey={`temp-${c.current}`} messages={c.shown} busy={c.busy} {...transcriptActions(c, toast)} />
           <div className="space-y-2 px-4 pt-2 pb-4">
             {issue && <IssueNotice issue={issue} />}
             <PrepNotices prep={c.prep} />
@@ -123,21 +105,7 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
               onManageTemplates={() => go.handbook("templates")}
               skills={c.ask.usable}
               onAskSkill={c.ask.toggle}
-              tools={
-                <>
-                  {web?.enabled && (
-                    <button
-                      type="button"
-                      aria-pressed={c.ask.asked.includes(WEB_SKILL)}
-                      onClick={() => c.ask.toggle(WEB_SKILL)}
-                      className={`${toolClass} ${c.ask.asked.includes(WEB_SKILL) ? "bg-accent text-accent-foreground" : ""}`}
-                    >
-                      <Globe size={14} /> 联网
-                    </button>
-                  )}
-                  <KnowledgeButton kb={c.knowledge} plan={null} onManage={go.kb} />
-                </>
-              }
+              tools={<ChatTools c={c} />}
               chips={
                 (pill || c.ask.asked.length > 0) && (
                   <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
@@ -150,7 +118,7 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
                           type="button"
                           aria-label="这次不带"
                           onClick={() => setDropped(ctxKey)}
-                          className="shrink-0 rounded-full p-0.5 outline-none hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/10"
+                          className="shrink-0 rounded-full p-0.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <X size={12} />
                         </button>

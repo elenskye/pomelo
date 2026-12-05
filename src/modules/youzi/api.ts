@@ -41,12 +41,12 @@ export type ServiceStatus = {
 /** What a model can do about thinking: 不能思考 / 能开关 / 只能思考. */
 export type Think = "never" | "switch" | "always";
 /** Per million tokens, in the service's currency (DeepSeek, Aliyun: CNY; `YUAN`). */
-export type Price = { input: number; output: number; cacheRead: number };
+type Price = { input: number; output: number; cacheRead: number };
 export type CloudModel = { id: string; name: string; apiModel: string; service: Service; contextWindow: number; maxOutputTokens: number; thinking: Think; efforts: string[]; defaultEffort?: string | null; price: Price | null };
 /** 模型预设 (Rust profiles.rs): `model` cloud:<id> | local:<key>; null limits: the model's. */
 export type Profile = { id: string; name: string; model: string; thinking: boolean; effort: string | null; maxInput: number | null; maxOutput: number | null; note: string };
 /** This month's bill as the top bar knows it (Rust bill.rs `Gauge`). */
-export type BillGauge = { month: string; usd: number; limit: number | null; level: "ok" | "near" | "over" };
+type BillGauge = { month: string; usd: number; limit: number | null; level: "ok" | "near" | "over" };
 export type BillLine = { name: string; service: string; usd: number; yuan: number | null; calls: number; prompt: number; completion: number; cached: number; unpriced: number };
 export type Bill = { month: string; usd: number; limit: number | null; fx: number; level: BillGauge["level"]; calls: number; models: BillLine[]; profiles: BillLine[]; days: [string, number][]; months: [string, number][] };
 export type Helpers = { write: string | null; fill: string | null };
@@ -109,7 +109,7 @@ export const SIDE_GROUPS: readonly { key: string; label: string }[] = [
 export type SideRow = { id: number; title: string; icon: string | null; prompt: string; private: boolean; updatedAt: string; used: boolean; setup: SideSetup; unseen: number };
 /** What a new 子对话 can start from (手册 → 子对话模板). */
 export type SideTemplate = { id: number; name: string; prompt: string; icon: string | null; setup: SideSetup };
-export type SideTemplateInput = { name: string; prompt: string; icon: string | null; setup: SideSetup };
+type SideTemplateInput = { name: string; prompt: string; icon: string | null; setup: SideSetup };
 /** 开子对话 on a card (Rust act/side.rs): what confirming makes. */
 export type SideItem = { name: string; prompt: string; icon: string | null; setup: SideSetup };
 /** The main conversation (Rust talk.rs): its id, unseen joined messages, the last reply's mood (a face) and when. */
@@ -118,7 +118,6 @@ export type MainInfo = { id: number; unseen: number; mood: [string, string] | nu
 export type Queued = { id: number; content: string; files: FileInfo[]; createdAt: string };
 /** 柚子's persona (手册 → 人格): `changed` from `default`; `floor`: 底线, read only. */
 export type Persona = { text: string; default: string; changed: boolean; floor: string[] };
-export type ChatHit = { sessionId: number; title: string; messageId: number | null; snippet: string | null; at: string; model: string | null; archived: boolean };
 
 /** A piece of the main conversation a reply recalled: its day (YYYY-MM-DD), its segment's topic and the message. */
 export type Recalled = { segmentId: number | null; messageId: number | null; day: string; topic: string; text: string };
@@ -149,7 +148,7 @@ export type Delegation = {
   createdAt: string;
   endedAt: string | null;
 };
-export type DelegationProcess = { delegation: Delegation; log: string[]; messages: ChatMessage[] };
+type DelegationProcess = { delegation: Delegation; log: string[]; messages: ChatMessage[] };
 
 export type ChatMessage = {
   id: number;
@@ -258,34 +257,18 @@ export type FileInfo = { id: number; name: string; format: FileFormat; pageCount
 export type MessageFile = FileInfo & { fileId: number | null; version: number | null; label: string | null };
 export type Note = { label: string; content: string };
 export type ReadingProgress = { current: number; total: number; label: string };
-type IndexState =
-  | { kind: "none" }
-  | { kind: "queued" }
-  | { kind: "building"; done: number; total: number }
-  | { kind: "ready" }
-  | { kind: "failed"; message: string }
-  | { kind: "incomplete" };
-export type ProjectFile = {
-  id: number;
-  projectId: number;
-  currentVersion: number;
-  indexed: boolean;
-  /** Oldest first. */
-  versions: { version: number; file: FileInfo; addedAt: string }[];
-  index: IndexState;
-};
 export type UsedMemory = { memoryId: number | null; content: string; notedOn: string };
 /** 记忆本 (2.0 P5, Rust memory.rs): groups are mine; a memo is one thing, pinned (常驻) or archive (档案). */
 export type MemoGroup = { id: number; name: string; position: number };
 export type MemoLayer = "pinned" | "archive";
 export type Memo = { id: number; groupId: number; group: string; content: string; layer: MemoLayer; createdAt: string; updatedAt: string; lastUsed: string | null };
 export type MemoHistory = { id: number; memoId: number; action: "add" | "edit" | "merge" | "archive" | "pin" | "group" | "delete"; before: string | null; after: string | null; by: "youzi" | "me" | "tidy"; messageId: number | null; tidyId: number | null; createdAt: string };
-export type MemoBook = { groups: MemoGroup[]; memos: Memo[]; pinnedMax: number; tidyAsked: boolean };
+type MemoBook = { groups: MemoGroup[]; memos: Memo[]; pinnedMax: number; tidyAsked: boolean };
 export const MEMO_MAX = 80;
 /** `kb`: from a 知识库 (its source, file and library). */
 export type Passage = { fileId: number; artifactId: number; segmentOrdinal: number; label: string; content: string; kb?: { source: number; path: string; library: string } | null };
 /** `knowledge`: the conversation's 知识库 when its switch is on — files ready / still to update, sources not sent to a cloud model. */
-export type RetrievalPlan = { readyNames: string[]; pending: number; knowledge: KbPlan | null };
+type RetrievalPlan = { knowledge: KbPlan | null };
 export type KbPlan = { libraries: string[]; ready: number; pending: number; skipped: string[] };
 /** A new conversation's 知识库 switch and libraries (saved with its first question). */
 export type KbDraft = { on: boolean; libraries: number[] };
@@ -415,8 +398,6 @@ export type Sent = { sessionId: number; runId: number; userMessageId: number; me
 
 export type Template = { id: number; title: string; category: string; body: string; pinned: boolean; lastUsedAt: string | null };
 type TemplateInput = { title: string; category: string; body: string };
-export type Assessment = { percent: number; nearLimit: boolean; dropped: number; fits: boolean; summarizable: boolean };
-type SummaryEvent = { kind: "done"; state: string; error: string | null };
 export type StoredFile = FileInfo & { bytes: number; messages: number; projectFiles: number; knowledge: number };
 type StorageUsage = { dbBytes: number; filesBytes: number; files: StoredFile[]; strays: { name: string; bytes: number }[]; emptySessions: number };
 
@@ -425,7 +406,7 @@ export const SERVICE_NAMES: Record<Service, string> = { anthropic: "Anthropic", 
 export const YUAN: Service[] = ["aliyun", "deepSeek"];
 
 /** 柚子手册 (2.0 P1, read only; Rust youzi/tools/ and prompts.rs): every tool, prompt and 子代理 as the program has them. */
-export type HandbookParam = { name: string; type: string; required: boolean; description: string };
+type HandbookParam = { name: string; type: string; required: boolean; description: string };
 export type ToolEffect = "read" | "own" | "propose";
 export type HandbookTool = {
   name: string;
@@ -446,7 +427,7 @@ export type HandbookTool = {
   /** 自己做 / 提议: what it needs from me (name "a|b": either); a call missing a required one is told to ask (缺：…). */
   fields: HandbookField[];
 };
-export type HandbookField = { name: string; label: string; required: boolean; ask?: string };
+type HandbookField = { name: string; label: string; required: boolean; ask?: string };
 export type HandbookPrompt = {
   key: string;
   name: string;
@@ -473,7 +454,7 @@ export type HandbookAgent = {
   /** What its code does, drawn like a skill's flow. */
   flow: SkillFlowNode[];
 };
-export type Handbook = { groups: string[]; owners: string[]; tools: HandbookTool[]; prompts: HandbookPrompt[]; agents: HandbookAgent[] };
+type Handbook = { groups: string[]; owners: string[]; tools: HandbookTool[]; prompts: HandbookPrompt[]; agents: HandbookAgent[] };
 export const HANDBOOK_KEY = ["youzi", "handbook"];
 
 export const youziApi = {
@@ -594,15 +575,10 @@ export const youziApi = {
   briefSet: (enabled: boolean, model: string | null) => invoke<Brief>("youzi_brief_set", { enabled, model }),
   assistModels: () => invoke<Helpers>("youzi_assist_models"),
   assistModelSet: (helper: keyof Helpers, model: string | null) => invoke<Helpers>("youzi_assist_model_set", { helper, model }),
-  /** null = back to the built-in prompt. */
-  search: (q: string, model: string | null, since: string | null, archived: boolean) => invoke<ChatHit[]>("youzi_search", { q, model, since, archived }),
-  searchModels: () => invoke<string[]>("youzi_search_models"),
-  /** 意思相近 in the search above the conversation list (may start the embedding service). */
   confirmCard: (runId: number, picks: CardPick[]) => invoke<Card>("youzi_card_confirm", { runId, picks }),
   cancelCard: (runId: number) => invoke<Card>("youzi_card_cancel", { runId }),
   /** 开子对话: the item changed before confirming. */
   cardSideEdit: (runId: number, position: number, item: SideItem) => invoke<Card>("youzi_card_side_edit", { runId, position, item }),
-  searchSimilar: (q: string, model: string | null, since: string | null, archived: boolean) => invoke<ChatHit[]>("youzi_search_similar", { q, model, since, archived }),
   /** Shows the version a message is on; returns its conversation. */
   reveal: (messageId: number) => invoke<number>("youzi_reveal", { messageId }),
   copyConversation: (id: number) => invoke<void>("youzi_copy_conversation", { id }),
@@ -615,10 +591,6 @@ export const youziApi = {
   templatePin: (id: number, pinned: boolean) => invoke<void>("youzi_template_pin", { id, pinned }),
   templateDelete: (id: number) => invoke<void>("youzi_template_delete", { id }),
   templateUsed: (id: number) => invoke<void>("youzi_template_used", { id }),
-  /** null while a reply is written or no model is ready. */
-  context: (sessionId: number, prompt: string) => invoke<Assessment | null>("youzi_context", { sessionId, prompt }),
-  /** Returns the run at once; the outcome arrives on `onEvent`. */
-  summarize: (sessionId: number, onEvent: (e: SummaryEvent) => void) => invoke<number>("youzi_summarize", { sessionId, onEvent: channel(onEvent) }),
   /** Stores a copy of a chosen / dropped file. */
   importFile: (path: string) => invoke<FileInfo>("youzi_import_file", { path }),
   /** A pasted image (⌘V). */
@@ -630,14 +602,10 @@ export const youziApi = {
   storageDeleteFile: (id: number) => invoke<void>("youzi_storage_delete_file", { id }),
   storageDeleteStray: (name: string) => invoke<void>("youzi_storage_delete_stray", { name }),
   storageCleanEmpty: () => invoke<number>("youzi_storage_clean_empty"),
-  indexRebuild: (fileId: number) => invoke<void>("youzi_index_rebuild", { fileId }),
-  indexStop: (fileId: number) => invoke<void>("youzi_index_stop", { fileId }),
-  /** What a question would search (a conversation, or a draft in a project with its 知识库 `knowledge`). */
-  retrievalPlan: (sessionId: number | null, projectId: number | null, excludeFiles: number[], knowledge: KbDraft | null) =>
-    invoke<RetrievalPlan>("youzi_retrieval_plan", { sessionId, projectId, excludeFiles, knowledge }),
-  /** Passages for a question (project files, then the 知识库); an error means 8081 couldn't be used. */
-  retrieve: (sessionId: number | null, projectId: number | null, question: string, excludeFiles: number[], knowledge: KbDraft | null) =>
-    invoke<Passage[]>("youzi_retrieve", { sessionId, projectId, question, excludeFiles, knowledge }),
+  /** What a question in a conversation would search (its 知识库). */
+  retrievalPlan: (sessionId: number | null, knowledge: KbDraft | null) => invoke<RetrievalPlan>("youzi_retrieval_plan", { sessionId, projectId: null, excludeFiles: [], knowledge }),
+  /** Passages for a question from the 知识库; an error means 8081 couldn't be used. */
+  retrieve: (sessionId: number | null, question: string, knowledge: KbDraft | null) => invoke<Passage[]>("youzi_retrieve", { sessionId, projectId: null, question, excludeFiles: [], knowledge }),
   // ---- v0.4.5 阶段 9: Work in conversations (work.rs) ----
   fileEditConfirm: (runId: number, positions: number[]) => invoke<FileEdit>("youzi_file_edit_confirm", { runId, positions }),
   fileEditCancel: (runId: number) => invoke<FileEdit>("youzi_file_edit_cancel", { runId }),
@@ -753,7 +721,7 @@ export function useRefreshStatus() {
 }
 
 /** The profile a choice names (profile:<id>; none, another code or a deleted one: 柚子现在选的), as Rust's `Youzi::profile`. */
-export function profileOf(s: YouziStatus | undefined, code: string | null | undefined): Profile | undefined {
+function profileOf(s: YouziStatus | undefined, code: string | null | undefined): Profile | undefined {
   if (!s) return undefined;
   const own = code?.startsWith("profile:") ? s.profiles.find((p) => `profile:${p.id}` === code) : undefined;
   return own ?? s.profiles.find((p) => `profile:${p.id}` === s.selection) ?? s.profiles[0];

@@ -1,10 +1,10 @@
-// 柚子 → 手册 → 数据 → 空间: sizes, deleting stored copies / unknown files, cleaning old empty conversations
+// 柚子 → 手册 → 数据 → 空间: sizes, deleting stored copies / unknown files, cleaning old empty 子对话
 // (rules in Rust youzi/storage.rs).
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { HardDrive } from "@/shared/icons";
+import { HardDrive, Trash2 } from "@/shared/icons";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
-import { Button } from "@/shared/ui";
+import { Button, IconButton } from "@/shared/ui";
 import { byteText, fileDetail, youziApi, type StoredFile } from "@/modules/youzi/api";
 import { FileBadge, Panel, openFile } from "@/modules/youzi/Files";
 import { Row } from "@/settings/layout";
@@ -29,22 +29,20 @@ function StorageDialog(props: { onClose: () => void }) {
       title: `删除「${f.name}」？`,
       confirmLabel: "删除",
       danger: true,
-      message: (
-        <ul className="space-y-1">
-          <li>原文件不受影响</li>
-          {f.messages > 0 && <li>{f.messages} 个问题里显示「已删除」</li>}
-          {f.projectFiles > 0 && <li>项目资料里的这一版和索引也删掉</li>}
-          {f.knowledge > 0 && <li>知识库里的这个网页和索引也删掉</li>}
-          <li>不能撤销</li>
-        </ul>
-      ),
+      message:
+        f.messages > 0 || f.knowledge > 0 ? (
+          <ul className="space-y-1">
+            {f.messages > 0 && <li>{f.messages} 个问题里显示「已删除」</li>}
+            {f.knowledge > 0 && <li>知识库里的这个网页和索引也删掉</li>}
+          </ul>
+        ) : undefined,
     });
     if (ok) act(youziApi.storageDeleteFile(f.id));
   };
   const removeStray = async (name: string) => {
-    if (await confirm({ title: `删除「${name}」？`, message: "不能撤销", confirmLabel: "删除", danger: true })) act(youziApi.storageDeleteStray(name));
+    if (await confirm({ title: `删除「${name}」？`, confirmLabel: "删除", danger: true })) act(youziApi.storageDeleteStray(name));
   };
-  const uses = (f: StoredFile) => [f.messages > 0 && `用于 ${f.messages} 个问题`, f.projectFiles > 0 && "项目资料", f.knowledge > 0 && "知识库"].filter(Boolean).join(" · ") || "没有用到";
+  const uses = (f: StoredFile) => [f.messages > 0 && `用于 ${f.messages} 个问题`, f.knowledge > 0 && "知识库"].filter(Boolean).join(" · ") || "没有用到";
   const head = "px-2 pt-3 pb-1 text-xs text-muted-foreground";
   return (
     <Panel title="空间管理" onClose={props.onClose}>
@@ -55,8 +53,8 @@ function StorageDialog(props: { onClose: () => void }) {
               数据库 {byteText(u.dbBytes)} · 附件和资料 {byteText(u.filesBytes)}
             </p>
             <div className="flex items-center gap-3 rounded-control px-2 py-2">
-              <p className="min-w-0 flex-1 text-sm">30 天没动过的空对话 {u.emptySessions} 个</p>
-              <Button className="py-1" disabled={!u.emptySessions} onClick={() => act(youziApi.storageCleanEmpty(), `已清理 ${u.emptySessions} 个空对话`)}>
+              <p className="min-w-0 flex-1 text-sm">30 天没动过的空子对话 {u.emptySessions} 个</p>
+              <Button className="py-1" disabled={!u.emptySessions} onClick={() => act(youziApi.storageCleanEmpty(), `已清理 ${u.emptySessions} 个空子对话`)}>
                 清理
               </Button>
             </div>
@@ -74,9 +72,9 @@ function StorageDialog(props: { onClose: () => void }) {
                 <Button className="py-1" onClick={() => openFile(f.id, toast)}>
                   打开
                 </Button>
-                <Button className="py-1" variant="ghost-danger" onClick={() => void removeFile(f)}>
-                  删除
-                </Button>
+                <IconButton label={`删除「${f.name}」`} tip="删除" danger onClick={() => void removeFile(f)}>
+                  <Trash2 size={14} />
+                </IconButton>
               </div>
             ))}
             {u.strays.length > 0 && (
@@ -88,9 +86,9 @@ function StorageDialog(props: { onClose: () => void }) {
                       <p className="truncate font-mono text-xs">{s.name}</p>
                       <p className="text-xs text-muted-foreground">{byteText(s.bytes)}</p>
                     </div>
-                    <Button className="py-1" variant="ghost-danger" onClick={() => void removeStray(s.name)}>
-                      删除
-                    </Button>
+                    <IconButton label={`删除「${s.name}」`} tip="删除" danger onClick={() => void removeStray(s.name)}>
+                      <Trash2 size={14} />
+                    </IconButton>
                   </div>
                 ))}
               </>

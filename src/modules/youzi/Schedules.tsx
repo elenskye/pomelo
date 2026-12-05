@@ -1,5 +1,5 @@
 // 定时 (柚子's subpage, 2.0 P1; rules in Rust schedule.rs): the list on the left (今日简报 first, then the tasks:
-// name, when, off / running), the chosen one on the right: 名称, 什么时候, 模型 (a 模型预设, which says how it thinks), 写到 (2.0 P6:
+// name, when, off / running; 新增 at its top), the chosen one on the right: 名称, 什么时候, 预设 (a 模型预设, which says how it thinks), 写到 (2.0 P6:
 // the main conversation or one 子对话, each run going on there; not 年度总结, which writes into Atlas), 提示词 (a
 // workflow — 年度总结 — draws its flow instead, as the 手册's 技能 does), saved with 保存 (one undoable step); 打开 switch, 立即运行, 删除,
 // and 下次 / 上次 (opens the conversation it wrote last). 今日简报 (brief.rs) has 打开, 模型, its 提示词 (保存 / 恢复默认; a
@@ -10,7 +10,8 @@ import { Plus, SquarePen } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { formatDay, pad, toYmd, weekday } from "@/shared/dates";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
-import { Button, PageHeader, Segmented, Switch, TextInput } from "@/shared/ui";
+import { Button, Field, IconButton, PageHeader, Picked, Segmented, Switch, TextInput } from "@/shared/ui";
+import { usePageContext } from "@/app/pageContext";
 import { BRIEF_KEY, MAIN_KEY, SCHEDULES_KEY, youziApi, ruleText, useBrief, useSchedules, useSides, type Schedule, type ScheduleInput } from "./api";
 import { ProfilePicker } from "./ModelMenu";
 import { FlowChart } from "./Plugins";
@@ -61,36 +62,29 @@ function SchedulesTab(props: { confirm: Confirm; onOpenSession: (id: number) => 
   // the 「做了」 line under a reply (own.rs): the 定时任务 it made or changed
   useOpenRequest((h) => setSelected(h.id));
   const current = typeof selected === "number" ? list.find((s) => s.id === selected) : undefined;
+  usePageContext({ module: "youzi", page: `定时 · ${selected === "brief" ? "今日简报" : (current?.name ?? "新增")}` });
+  const row = (key: string, on: boolean, seed: number, onClick: () => void, name: string, off: boolean, sub: string) => (
+    <button key={key} type="button" aria-current={on} onClick={onClick} className={`side-row w-full px-3 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "on" : ""}`}>
+      {on && <Picked seed={seed} />}
+      <span className="min-w-0 flex-1">
+        <span className={`block truncate text-sm ${off ? "text-muted-foreground" : ""}`}>{name}</span>
+        <span className="block truncate text-xs font-normal text-muted-foreground">{sub}</span>
+      </span>
+    </button>
+  );
   return (
     <>
-      <div className="flex w-56 shrink-0 flex-col border-r">
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-          <button
-            type="button"
-            onClick={() => setSelected("brief")}
-            className={`block w-full rounded-control px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected === "brief" ? "bg-accent" : "hover:bg-muted/70"}`}
-          >
-            <span className={`block truncate text-sm ${brief?.enabled === false ? "text-muted-foreground" : ""}`}>今日简报</span>
-            <span className="block truncate text-xs text-muted-foreground">{brief?.enabled === false ? "已关闭" : "每天"}</span>
-          </button>
-          {list.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => setSelected(s.id)}
-              className={`block w-full rounded-control px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring ${current?.id === s.id ? "bg-accent" : "hover:bg-muted/70"}`}
-            >
-              <span className={`block truncate text-sm ${s.enabled ? "" : "text-muted-foreground"}`}>{s.name}</span>
-              <span className="block truncate text-xs text-muted-foreground">{s.running ? "正在运行…" : s.enabled ? ruleText(s) : "已关闭"}</span>
-            </button>
-          ))}
+      <nav aria-label="定时" className="side-list flex w-56 shrink-0 flex-col p-3">
+        <div className="flex justify-end pb-1">
+          <IconButton label="新增" on={selected === "new"} onClick={() => setSelected("new")}>
+            <Plus size={14} />
+          </IconButton>
         </div>
-        <div className="border-t p-2">
-          <button type="button" onClick={() => setSelected("new")} className="flex items-center gap-1.5 rounded-control px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
-            <Plus size={14} /> 新建任务
-          </button>
+        <div className="-m-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1">
+          {row("brief", selected === "brief", 1470, () => setSelected("brief"), "今日简报", brief?.enabled === false, brief?.enabled === false ? "已关闭" : "每天")}
+          {list.map((s, i) => row(String(s.id), current?.id === s.id, 1471 + (i % 9), () => setSelected(s.id), s.name, !s.enabled, s.running ? "正在运行…" : s.enabled ? ruleText(s) : "已关闭"))}
         </div>
-      </div>
+      </nav>
       <div className="min-w-0 flex-1">
         {selected === "brief" ? (
           <BriefEditor />
@@ -123,32 +117,35 @@ function BriefEditor() {
   return (
     <div className="flex h-full flex-col gap-4 p-5">
       <div className="flex items-end gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <span className="text-xs text-muted-foreground">名称</span>
-          <p className="py-1.5 text-sm">今日简报</p>
+        <div className="min-w-0 flex-1">
+          <Field label="名称">
+            <p className="py-1.5 text-sm">今日简报</p>
+          </Field>
         </div>
         <div className="flex items-center gap-2 pb-2 text-sm">
           打开 <Switch label="打开" checked={b.enabled} onChange={(on) => put(on, b.model)} />
         </div>
       </div>
-      <div className="flex flex-col gap-1.5">
-        <span className="text-xs text-muted-foreground">什么时候</span>
-        <p className="text-sm">每天首次打开首页时</p>
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <span className="text-xs text-muted-foreground">模型</span>
+      <Field label="什么时候">
+        <p className="text-sm">每天</p>
+      </Field>
+      <Field label="预设">
         <div className="flex items-center gap-4">
-          <ProfilePicker label="模型" follow="柚子现在选的" value={b.model} onChange={(m) => put(b.enabled, m)} />
+          <ProfilePicker label="预设" follow="柚子现在选的" value={b.model} onChange={(m) => put(b.enabled, m)} />
         </div>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-        <span className="flex items-center gap-2 text-xs text-muted-foreground">
-          提示词
-          <Button variant="ghost" onClick={() => nav.prompt("brief.prompt")}>
-            <SquarePen size={14} /> 改
-          </Button>
-        </span>
-        <pre className="selectable min-h-0 flex-1 overflow-y-auto rounded-control bg-muted/50 px-3 py-2 font-reading text-sm leading-relaxed whitespace-pre-wrap">{b.prompt}</pre>
+      </Field>
+      {/* the Field fills the room left, its text scrolling inside */}
+      <div className="flex min-h-0 flex-1 flex-col [&>div]:min-h-0 [&>div]:flex-1">
+        <Field
+          label="提示词"
+          action={
+            <Button variant="ghost" onClick={() => nav.prompt("brief.prompt")}>
+              <SquarePen size={14} /> 改
+            </Button>
+          }
+        >
+          <pre className="selectable min-h-0 flex-1 overflow-y-auto rounded-control bg-muted/50 px-3 py-2 font-sans text-sm leading-relaxed whitespace-pre-wrap">{b.prompt}</pre>
+        </Field>
       </div>
       <div className="flex items-center gap-2">
         <Button onClick={rewrite} disabled={!b.enabled || b.state === "writing"}>
@@ -210,9 +207,10 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
       {/* a flow taller than the room scrolls with the fields, as in the 手册's 技能 */}
       <div className="-m-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-1">
         <div className="flex items-end gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <span className="text-xs text-muted-foreground">名称</span>
-            <TextInput aria-label="名称" value={form.name} maxLength={30} onChange={(e) => set({ name: e.target.value })} />
+          <div className="min-w-0 flex-1">
+            <Field label="名称">
+              <TextInput aria-label="名称" value={form.name} maxLength={30} onChange={(e) => set({ name: e.target.value })} />
+            </Field>
           </div>
           {s && (
             <div className="flex items-center gap-2 pb-2 text-sm">
@@ -220,8 +218,7 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
             </div>
           )}
         </div>
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs text-muted-foreground">什么时候</span>
+        <Field label="什么时候">
           <div className="flex flex-wrap items-center gap-2">
             <Segmented<ScheduleInput["every"]>
               value={form.every}
@@ -248,16 +245,14 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
             )}
             <TextInput aria-label="几点" value={form.at} maxLength={5} inputMode="numeric" onChange={(e) => set({ at: e.target.value })} className="max-w-20 text-center tabular-nums" />
           </div>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs text-muted-foreground">模型</span>
+        </Field>
+        <Field label="预设">
           <div className="flex items-center gap-4">
-            <ProfilePicker label="模型" follow="柚子现在选的" value={form.model} onChange={(model) => set({ model })} />
+            <ProfilePicker label="预设" follow="柚子现在选的" value={form.model} onChange={(model) => set({ model })} />
           </div>
-        </div>
+        </Field>
         {s?.builtin !== "yearly" && (
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs text-muted-foreground">写到</span>
+          <Field label="写到">
             <div className="flex items-center gap-4">
               <Dropdown<number>
                 ariaLabel="写到"
@@ -267,7 +262,7 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
                 onChange={(t) => set({ target: t || null })}
               />
             </div>
-          </div>
+          </Field>
         )}
         {/* 年度总结 writes into Atlas: its conversation under 定时 stays only when asked (saved with the rest) */}
         {s?.builtin === "yearly" && (
@@ -276,14 +271,14 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
           </div>
         )}
         {s?.flow ? (
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs text-muted-foreground">流程</span>
+          <Field label="流程">
             <FlowChart flow={s.flow} />
-          </div>
+          </Field>
         ) : (
-          <div className="flex min-h-40 flex-1 flex-col gap-1.5">
-            <span className="text-xs text-muted-foreground">提示词</span>
-            <MdField label="提示词" value={form.prompt} onChange={(prompt) => set({ prompt })} className="min-h-0 flex-1 font-reading" />
+          <div className="flex min-h-40 flex-1 flex-col [&>div]:min-h-0 [&>div]:flex-1">
+            <Field label="提示词">
+              <MdField label="提示词" value={form.prompt} onChange={(prompt) => set({ prompt })} className="min-h-0 flex-1" />
+            </Field>
           </div>
         )}
       </div>
@@ -300,8 +295,8 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
       <div className="flex items-center gap-2">
         {s && (
           <>
-            <Button variant="ghost" className="text-destructive" onClick={() => void remove()}>
-              删除…
+            <Button variant="ghost-danger" onClick={() => void remove()}>
+              删除
             </Button>
             <Button onClick={() => void run()} disabled={s.running || dirty}>
               立即运行

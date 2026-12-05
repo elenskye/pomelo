@@ -246,6 +246,7 @@ function AgentTab() {
 function AgentChat(props: { session: number; choice: { model: string | null } }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const go = useYouziNav();
   const [confirm, confirmDialog] = useConfirm();
   const status = useYouziStatus().data;
   const templates = useTemplates().data ?? [];
@@ -257,13 +258,13 @@ function AgentChat(props: { session: number; choice: { model: string | null } })
   // refetched on mount: a reply that ended (with its cards) while the page was closed
   const messages = useQuery({ queryKey: messagesKey(current), queryFn: () => youziApi.messages(current), refetchOnMount: "always", refetchInterval: activeHere && !live ? 1000 : false });
   const writing = busyHere || !!activeHere;
-  const prep = usePrepare({ current, knowledge: null, knowledgeOn: false });
+  const prep = usePrepare({ current, knowledgeOn: false });
   const busy = writing || prep.preparing != null;
   const draftKey = `janitor-agent:${current}`;
   const setChoice = (c: { model: string | null }) => janitorApi.agentSet(c).then((v) => qc.setQueryData(AGENT_KEY, v), (e) => toast(errorText(e), "error"));
   const send = async (text: string) => {
     prep.clearFail();
-    const got = await prep.prepareFor(text, []);
+    const got = await prep.prepareFor(text);
     if ("error" in got) { prep.failCard(got, () => composer.current?.send()); return false; }
     const extras = { attachments: [], passages: got.passages, memories: [] };
     return !!(await run("send", [text], (on) => youziApi.send(current, text, extras, null, [], on), [], null));
@@ -294,7 +295,7 @@ function AgentChat(props: { session: number; choice: { model: string | null } })
         extra={(m, streaming) => (m.janitor?.length ? <JanitorCards cards={m.janitor} streaming={streaming || writing} /> : null)} />
       <div className="space-y-2 pt-2">
         <PrepNotices prep={prep} />
-        <Composer ref={composer} draftKey={draftKey} busy={busy} templates={templates} onManageTemplates={() => toast("模板在柚子页管理")} onSend={send} onStop={stop} />
+        <Composer ref={composer} draftKey={draftKey} busy={busy} templates={templates} onManageTemplates={() => go.handbook("templates")} onSend={send} onStop={stop} />
       </div>
     </div>
   );
@@ -449,7 +450,7 @@ function AgentPrompt() {
         </>
       }
     >
-      <pre className="selectable max-h-[28rem] overflow-y-auto rounded-control bg-muted/50 px-3 py-2 font-reading text-xs leading-relaxed whitespace-pre-wrap">{p.skill}</pre>
+      <pre className="selectable max-h-[28rem] overflow-y-auto rounded-control bg-muted/50 px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap">{p.skill}</pre>
       {showing && createPortal(<PromptHead text={`${p.head}\n\n## 现在的情况\n${p.situation}`} onClose={() => setShowing(false)} />, document.body)}
     </Section>
   );

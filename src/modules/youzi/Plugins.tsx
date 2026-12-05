@@ -4,17 +4,18 @@
 // Also here: the skills a draft asks for (chips above the input, the 联网 button), sent with it.
 // 2.0 P8: each built-in has a SKILL.md (the 手册 prompt `skill.<key>`: what the model is told of it, mine to change); 我的
 // are my own skills — a SKILL.md and the tools it ticks, 启用 / 自动用 like the others, 「/名字」 to ask for one.
-import { Fragment, useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { X, RefreshCw, Plus, Trash2 } from "@/shared/icons";
+import { X, RefreshCw, Plus } from "@/shared/icons";
 import { MdField } from "@/shared/editor/MdField";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
-import { Button, IconButton, Switch, TextInput } from "@/shared/ui";
+import { Button, IconButton, Picked, Switch, TextInput } from "@/shared/ui";
 import { HANDBOOK_KEY, SKILLS_KEY, youziApi, useSkills, type Skill, type SkillFlowNode, type SkillKey } from "./api";
 import { PromptBody } from "./handbook/PromptEdit";
+import { Pick } from "./SideSetup";
 
-/** A new skill's SKILL.md. */
-const NEW_SKILL = "---\nname: my-skill\ndescription: 什么时候用\n---\n\n怎么做";
+/** A new skill's SKILL.md: the front matter only (Rust mine.rs wants both fields filled). */
+const NEW_SKILL = "---\nname: my-skill\ndescription: 新技能\n---\n";
 
 /** 手册 → 技能 (the old 插件库): the skills on the left (内置, 我的), the chosen one on the right. */
 export function SkillsChapter() {
@@ -28,34 +29,42 @@ export function SkillsChapter() {
       (key) => (void qc.invalidateQueries({ queryKey: SKILLS_KEY }), setChosen(key)),
       (e) => toast(errorText(e), "error"),
     );
-  const row = (s: Skill) => (
-    <button
-      key={s.key}
-      type="button"
-      onClick={() => setChosen(s.key)}
-      aria-current={s.key === shown?.key}
-      className={`flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${s.key === shown?.key ? "bg-accent" : "hover:bg-muted/70"} ${s.enabled ? "" : "text-muted-foreground"}`}
-    >
-      <span className="min-w-0 flex-1 truncate">{s.name}</span>
-      {s.enabled && !s.ready && <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-label="还缺 Key" />}
-    </button>
-  );
+  const row = (s: Skill, i: number) => {
+    const on = s.key === shown?.key;
+    return (
+      <button
+        key={s.key}
+        type="button"
+        onClick={() => setChosen(s.key)}
+        aria-current={on}
+        className={`side-row w-full gap-2 px-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "on" : ""} ${s.enabled ? "" : "text-muted-foreground"}`}
+      >
+        {on && <Picked seed={1500 + (i % 9)} />}
+        <span className="min-w-0 flex-1 truncate">{s.name}</span>
+        {s.enabled && !s.ready && <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-label="还缺 Key" />}
+      </button>
+    );
+  };
   const mine = skills.filter((s) => s.mine);
   return (
-      <div className="flex min-h-0 flex-1 rounded-card border bg-card">
-        <nav aria-label="技能" className="w-52 shrink-0 overflow-y-auto border-r px-3 py-3">
-          <p className="px-2 pb-0.5 text-xs text-muted-foreground">内置</p>
+    <div className="flex min-h-0 flex-1 rounded-card border bg-card">
+      <nav aria-label="技能" className="side-list flex w-52 shrink-0 flex-col p-3">
+        <div className="flex justify-end pb-1">
+          <IconButton label="新增" onClick={create}>
+            <Plus size={14} />
+          </IconButton>
+        </div>
+        <div className="-m-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1">
+          {mine.length > 0 && <p className="px-3 pb-0.5 text-xs text-muted-foreground">内置</p>}
           {skills.filter((s) => !s.mine).map(row)}
-          <div className="flex items-center px-2 pt-3 pb-0.5">
-            <p className="flex-1 text-xs text-muted-foreground">我的</p>
-            <IconButton label="新建技能" tip="新建" onClick={create}>
-              <Plus size={14} />
-            </IconButton>
-          </div>
+          {mine.length > 0 && <p className="px-3 pt-3 pb-0.5 text-xs text-muted-foreground">我的</p>}
           {mine.map(row)}
-        </nav>
-        <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">{shown && (shown.mine ? <MySkillPane key={shown.key} skill={shown} onDeleted={() => setChosen(null)} /> : <SkillPane skill={shown} />)}</div>
+        </div>
+      </nav>
+      <div className="flex min-w-0 flex-1 flex-col px-6 py-5">
+        <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">{shown && (shown.mine ? <MySkillPane key={shown.key} skill={shown} onDeleted={() => setChosen(null)} /> : <SkillPane skill={shown} />)}</div>
       </div>
+    </div>
   );
 }
 
@@ -143,10 +152,6 @@ function MySkillPane(props: { skill: Skill; onDeleted: () => void }) {
       <div className="flex items-center gap-2">
         <p className="text-base font-bold">{s.name}</p>
         <span className="rounded-control bg-muted px-1.5 text-xs text-muted-foreground">{s.command}</span>
-        <span className="flex-1" />
-        <IconButton label={`删除技能「${s.name}」`} tip="删除" danger onClick={() => void remove()}>
-          <Trash2 size={14} />
-        </IconButton>
       </div>
       <MdField
         label="SKILL.md"
@@ -168,24 +173,18 @@ function MySkillPane(props: { skill: Skill; onDeleted: () => void }) {
               .filter((t) => t.group === g)
               .map((t) => {
                 const on = mine.tools.includes(t.name);
-                return (
-                  <button
-                    key={t.name}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => toggle(t.name)}
-                    className={`pm-chip outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "pm-cat-mint" : "text-muted-foreground"}`}
-                    style={on ? ({ boxShadow: "inset 0 0 0 1.6px var(--color-pen)" } as CSSProperties) : undefined}
-                  >
-                    {t.label}
-                  </button>
-                );
+                return <Pick key={t.name} small on={on} label={t.label} onClick={() => toggle(t.name)} />;
               })}
           </div>
         ))}
       </div>
       <div className="max-w-lg">
         <Switches skill={s} />
+      </div>
+      <div className="flex">
+        <Button variant="ghost-danger" onClick={() => void remove()}>
+          删除
+        </Button>
       </div>
       {confirmDialog}
     </div>
@@ -403,7 +402,6 @@ function KeyField(props: { spec: SkillKey }) {
     <div className="flex flex-col gap-1.5 border-t pt-4">
       <p>
         {k.label}
-        {!k.required && <span className="text-muted-foreground">（选填）</span>}
       </p>
       {editing || !k.saved ? (
         <form onSubmit={save} className="flex items-center gap-2">
@@ -454,7 +452,7 @@ export function SkillChips(props: { skills: Skill[]; asked: string[]; onRemove: 
         return (
           <span key={k} className="inline-flex h-6 items-center gap-1 rounded-full bg-accent pr-1 pl-2.5 text-xs text-accent-foreground">
             {s?.command ?? k}
-            <button type="button" aria-label={`不用${s?.name ?? k}`} onClick={() => props.onRemove(k)} className="rounded-full p-0.5 outline-none hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-ring">
+            <button type="button" aria-label={`不用${s?.name ?? k}`} onClick={() => props.onRemove(k)} className="rounded-full p-0.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
               <X size={11} />
             </button>
           </span>

@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
-import { Button, Switch, TextInput } from "@/shared/ui";
+import { Button, Field, IconButton, Picked, Switch, TextInput } from "@/shared/ui";
 import { TEMPLATES_KEY, youziApi, useTemplates, type Template } from "../api";
 import { templateGroups } from "../slots";
 import { MdField } from "@/shared/editor/MdField";
@@ -55,30 +55,35 @@ function Templates(props: { confirm: Confirm }) {
 
   return (
     <>
-      <div className="flex w-56 shrink-0 flex-col border-r">
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+      <nav aria-label="提示词模板" className="side-list flex w-56 shrink-0 flex-col p-3">
+        <div className="flex justify-end pb-1">
+          <IconButton label="新增" onClick={() => void create()}>
+            <Plus size={14} />
+          </IconButton>
+        </div>
+        <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
           {templateGroups(list).map((g) => (
-            <div key={g.title} className="mb-2">
-              <p className="px-2 pt-1 pb-0.5 text-xs text-muted-foreground">{g.title}</p>
-              {g.items.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setSelected(t.id)}
-                  className={`block w-full truncate rounded-control px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${current?.id === t.id ? "bg-accent" : "hover:bg-muted/70"}`}
-                >
-                  {t.title}
-                </button>
-              ))}
+            <div key={g.title} className="mb-2 space-y-0.5">
+              <p className="px-3 pt-1 pb-0.5 text-xs text-muted-foreground">{g.title}</p>
+              {g.items.map((t, i) => {
+                const on = current?.id === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-current={on}
+                    onClick={() => setSelected(t.id)}
+                    className={`side-row w-full px-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "on" : ""}`}
+                  >
+                    {on && <Picked seed={1480 + (i % 9)} />}
+                    <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                  </button>
+                );
+              })}
             </div>
           ))}
         </div>
-        <div className="border-t p-2">
-          <button type="button" onClick={() => void create()} className="flex items-center gap-1.5 rounded-control px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
-            <Plus size={14} /> 新建模板
-          </button>
-        </div>
-      </div>
+      </nav>
       <div className="min-w-0 flex-1">{current && <TemplateEditor key={current.id} template={current} categories={[...new Set(list.map((t) => t.category).filter(Boolean))].sort()} onDelete={() => void remove(current)} />}</div>
     </>
   );
@@ -118,13 +123,11 @@ function TemplateEditor(props: { template: Template; categories: string[]; onDel
 
   return (
     <div className="flex h-full flex-col gap-3 p-5">
-      <div className="flex flex-col gap-1.5">
-        <span className="text-xs text-muted-foreground">名称</span>
+      <Field label="名称">
         <TextInput aria-label="名称" value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} onBlur={() => void flush()} />
-      </div>
+      </Field>
       <div className="flex items-end gap-3">
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs text-muted-foreground">分类</span>
+        <Field label="分类">
           <div className="flex items-center gap-1">
             <TextInput aria-label="分类" className="w-40" value={category} maxLength={20} onChange={(e) => setCategory(e.target.value)} onBlur={() => void flush()} />
             {props.categories.length > 0 && (
@@ -144,19 +147,21 @@ function TemplateEditor(props: { template: Template; categories: string[]; onDel
               />
             )}
           </div>
-        </div>
+        </Field>
         <div className="flex-1" />
         <div className="flex items-center gap-2 pb-2 text-sm">
           置顶 <Switch label="置顶" checked={t.pinned} onChange={pin} />
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-        <span className="text-xs text-muted-foreground">内容</span>
-        <MdField label="内容" value={body} onChange={setBody} onBlur={() => void flush()} className="min-h-0 flex-1 font-reading" />
+      {/* the Field fills the room left, its text scrolling inside */}
+      <div className="flex min-h-0 flex-1 flex-col [&>div]:min-h-0 [&>div]:flex-1">
+        <Field label="内容">
+          <MdField label="内容" value={body} onChange={setBody} onBlur={() => void flush()} className="min-h-0 flex-1" />
+        </Field>
       </div>
-      <div className="flex justify-end">
-        <Button variant="ghost" className="text-destructive" onClick={props.onDelete}>
-          删除…
+      <div className="flex">
+        <Button variant="ghost-danger" onClick={props.onDelete}>
+          删除
         </Button>
       </div>
     </div>

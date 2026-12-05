@@ -13,7 +13,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button } from "@/shared/ui";
 import type { JanitorCard } from "./assistants/janitorApi";
-import { MAIN_KEY, SIDES_KEY, STATUS_KEY, youziApi, type ActiveRun, type Ask, type KbDraft, type ChatMessage, type MessageFile, type Note, type Passage, type YouziStatus, type Query, type ReadingProgress, type Sent, type Source, type StreamEvent, type Card, type FileEdit, type UsedMemory, type Recalled, type Delegation } from "./api";
+import { MAIN_KEY, SIDES_KEY, STATUS_KEY, youziApi, type ActiveRun, type Ask, type ChatMessage, type MessageFile, type Note, type Passage, type YouziStatus, type Query, type ReadingProgress, type Sent, type Source, type StreamEvent, type Card, type FileEdit, type UsedMemory, type Recalled, type Delegation } from "./api";
 
 export const messagesKey = (id: number | null) => ["youzi", "messages", id];
 
@@ -53,6 +53,25 @@ type Live = {
   /** The main conversation: what the question recalled. */
   recalled: { list: Recalled[]; note: string | null; memories: UsedMemory[] } | null;
 };
+
+const MOODS = ["开心", "调皮", "惊讶", "担心", "困", "平常"];
+const MOOD_EDGE = /^[*_「」（）()]+|[*_「」（）()]+$/g;
+/** The reply without its 「心情：…」 line, as Rust's talk.rs split_mood leaves it (looked for among the last three filled
+ *  lines); `writing`: a last line that may still become it is hidden too (no flash before Rust takes it away). */
+function hideMood(text: string, writing: boolean): string {
+  const lines = text.trimEnd().split("\n");
+  const filled = lines.flatMap((l, i) => (l.trim() ? [i] : [])).slice(-3).reverse();
+  for (const i of filled) {
+    const line = lines[i].trim().replace(MOOD_EDGE, "");
+    const word = line.startsWith("心情") ? line.slice(2).replace(/^[：: ]+/, "").trim() : null;
+    const coming = writing && i === filled[0] && (word == null ? line !== "" && "心情".startsWith(line) : MOODS.some((m) => m.startsWith(word)));
+    if (!coming && (word == null || !MOODS.includes(word))) continue;
+    const head = lines.slice(0, i).join("\n").trimEnd();
+    const tail = lines.slice(i + 1).join("\n");
+    return (tail.trim() ? `${head}\n${tail.replace(/^\n+/, "")}` : head).replace(/^\n+/, "");
+  }
+  return text;
+}
 
 /** What the status says is being written in `session` (a reply or a summary). */
 export const activeIn = (status: YouziStatus | undefined, session: number | null): ActiveRun | null => (session == null ? null : (status?.active.find((a) => a.session === session) ?? null));
@@ -194,7 +213,7 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
     if (live) {
       const overlay = (m: ChatMessage): ChatMessage => ({
         ...m,
-        content: live.content,
+        content: hideMood(live.content, !live.done),
         reasoning: live.reasoning,
         reasoningMs: live.reasoningMs,
         state: live.done ? m.state : "streaming",
@@ -236,33 +255,32 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
   return { live, busyHere, run, shownWith, writing, followUp };
 }
 
-type PrepFail = { title: string; withoutLabel: string; message: string; without: () => void; retry: () => void };
-/** `retrieval`: what it searched (项目资料 / 知识库 / both), if anything. */
-// 2.0 P5: the 记忆本 is Rust's (pinned in the system message, the archive found per sentence): `memories` stays empty.
-type Prepared = { passages: Passage[]; memories: UsedMemory[] } | { error: string; retrieval: string | null };
+type PrepFail = { title: string; message: string; without: () => void; retry: () => void };
+/** `retrieval`: 知识库 when it was searched. (The 记忆本 is Rust's since 2.0 P5: nothing to pick here.) */
+type Prepared = { passages: Passage[] } | { error: string; retrieval: string | null };
 
-/** `knowledge`: the conversation's 知识库 libraries, `knowledgeOn`: its switch. */
-export function usePrepare(opts: { current: number | null; knowledge: KbDraft | null; knowledgeOn: boolean }) {
+/** `knowledgeOn`: the conversation's 知识库 switch (Rust reads its libraries). */
+export function usePrepare(opts: { current: number | null; knowledgeOn: boolean }) {
   const [preparing, setPreparing] = useState<string | null>(null);
   const [prepFail, setPrepFail] = useState<PrepFail | null>(null);
   const skipNext = useRef(false);
-  const { current, knowledge, knowledgeOn } = opts;
+  const { current, knowledgeOn } = opts;
 
   /** Passages for a question (through 8081 when there are any); an error = 8081 couldn't be used. */
-  const prepareFor = async (question: string, exclude: number[]): Promise<Prepared> => {
+  const prepareFor = async (question: string): Promise<Prepared> => {
     if (skipNext.current) {
       skipNext.current = false;
-      return { passages: [], memories: [] };
+      return { passages: [] };
     }
     let retrieval: string | null = null;
     try {
-      const rp = knowledgeOn ? await youziApi.retrievalPlan(current, null, exclude, knowledge) : null;
+      const rp = knowledgeOn ? await youziApi.retrievalPlan(current, null) : null;
       const kb = rp?.knowledge ?? null;
       retrieval = kb && kb.ready + kb.pending > 0 ? "知识库" : null;
-      if (!retrieval) return { passages: [], memories: [] };
+      if (!retrieval) return { passages: [] };
       setPreparing(`正在检索${retrieval}…`);
-      const passages = await youziApi.retrieve(current, null, question, exclude, knowledge);
-      return { passages, memories: [] };
+      const passages = await youziApi.retrieve(current, question, null);
+      return { passages };
     } catch (e) {
       return { error: errorText(e), retrieval };
     } finally {
@@ -273,7 +291,6 @@ export function usePrepare(opts: { current: number | null; knowledge: KbDraft | 
   const failCard = (f: { error: string; retrieval: string | null }, again: () => void) =>
     setPrepFail({
       title: `无法检索${f.retrieval ?? ""}`,
-      withoutLabel: "直接发送",
       message: f.error,
       without: () => {
         skipNext.current = true;
@@ -284,7 +301,7 @@ export function usePrepare(opts: { current: number | null; knowledge: KbDraft | 
   return { prepareFor, failCard, preparing, prepFail, clearFail: () => setPrepFail(null) };
 }
 
-/** 「正在挑选相关记忆…」 and the card when 8081 couldn't be used. */
+/** 「正在检索知识库…」 and the card when 8081 couldn't be used. */
 export function PrepNotices(props: { prep: ReturnType<typeof usePrepare> }) {
   const { preparing, prepFail, clearFail } = props.prep;
   return (
@@ -301,7 +318,7 @@ export function PrepNotices(props: { prep: ReturnType<typeof usePrepare> }) {
                 prepFail.without();
               }}
             >
-              {prepFail.withoutLabel}
+              直接发送
             </Button>
             <Button
               className="py-1"

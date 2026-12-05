@@ -41,7 +41,7 @@ export function WholeChapter() {
                 .join(" · ")}
             </span>
           </summary>
-          {b.text && open.includes(id(b, i)) && <pre className="selectable mx-4 mb-3 font-reading text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted-foreground">{b.text}</pre>}
+          {b.text && open.includes(id(b, i)) && <pre className="selectable mx-4 mb-3 font-sans text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted-foreground">{b.text}</pre>}
         </details>
       ))}
     </Section>

@@ -8,7 +8,7 @@
 //   the lookups returned are linked where the finished reply names them; a click opens them like 全局搜索.
 // - A question asked in the 小窗 shows 「带着：…」 (the page it went with), unfolding to what was sent.
 // - Citations (v0.4): a finished reply's [n] become chips and the sources it cites are listed under it
-//   (来源); a record opens like 全局搜索 (a past conversation opens in 柚子), a project file passage
+//   (来源); a record opens like 全局搜索 (a past conversation opens in 柚子), a file or 知识库 passage
 //   shows its text with 打开文件.
 // - Cards (v0.4): a reply that proposed writes shows its card under the text: one tick per item (all on);
 //   an edit the words fit several records lists them to pick one; long text shows its changes marked.
@@ -38,6 +38,7 @@ import { api } from "@/shared/ipc";
 import { Button } from "@/shared/ui";
 import { Menu, type MenuAt, type MenuRow } from "@/app/Menu";
 import { youziApi, type Card, type CardField, type ChatMessage, type Queued, type Note, type Query, type QueryRecord, type ReadingProgress, type Recalled, type Source } from "./api";
+import { asMessageFile } from "./conversation";
 import { MessageFiles, openFile } from "./Files";
 import { openKnowledge } from "./Knowledge";
 import { AskCard, AskedLines } from "./AskCard";
@@ -263,7 +264,7 @@ function Queries(props: { queries: Query[] }) {
 
 /** Under a reply: what it did itself (own.rs 「做了」: a 定时任务 made, a page opened; memory.rs 「记下了」: a memo
  *  written, which opens its box to change or delete it), each opening its place; ⌘Z undoes. */
-export function DoneLines(props: { queries: Query[]; onOpen: (r: QueryRecord) => void }) {
+function DoneLines(props: { queries: Query[]; onOpen: (r: QueryRecord) => void }) {
   const memo = useMemoBox();
   const done = props.queries.filter((q) => q.state === "done");
   if (!done.length) return null;
@@ -457,7 +458,7 @@ function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r: Query
   );
 }
 
-/** A cited project file or 知识库 passage: its text, and the whole file (a 知识库 one opens where it lives). */
+/** A cited file or 知识库 passage: its text, and the whole file (a 知识库 one opens where it lives). */
 function PassageDialog(props: { source: Source; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const toast = useToast();
@@ -504,7 +505,7 @@ function PdfPageView(props: { source: Source & { pdfPage: number } }) {
   return (
     <div className="-m-1 mt-3 max-h-[64vh] overflow-y-auto p-1">
       <p className="text-xs text-muted-foreground">
-        原文件第 {s.pdfPage} 页{label && label !== String(s.pdfPage) ? `（页上印着 ${label}）` : ""}
+        第 {s.pdfPage} 页{label && label !== String(s.pdfPage) ? ` · ${label}` : ""}
       </p>
       {page.data ? (
         <div className="relative mt-2 overflow-clip rounded-control border">
@@ -897,7 +898,8 @@ export function Transcript(props: {
   sessionKey: string;
   messages: ChatMessage[];
   busy: boolean;
-  empty: ReactNode;
+  /** What an empty conversation shows. */
+  empty?: ReactNode;
   onEdit: (m: ChatMessage, text: string) => void;
   onRegenerate: (m: ChatMessage) => void;
   /** ASK answered after its reply ended: send this as a new message. */
@@ -1172,7 +1174,9 @@ export function Transcript(props: {
   const divs = dividers(messages);
   const lastReply = [...messages].reverse().find((m) => m.role === "assistant")?.id;
   const lastId = messages[messages.length - 1]?.id;
-  const lastQuestion = messages.map((m) => m.role).lastIndexOf("user");
+  const lastAsked = messages.map((m) => m.role).lastIndexOf("user");
+  /** The main conversation's last question of mine (a 委派's conclusion joins as a tagged one: not to be changed). */
+  const lastQuestion = messages.reduce((at, m, i) => (m.role === "user" && !m.tag ? i : at), -1);
   const days = new Map<number, string>();
   if (props.main) {
     let prev = "";
@@ -1217,7 +1221,7 @@ export function Transcript(props: {
                 busy={busy}
                 last={m.id === lastId}
                 editable={!props.main || i === lastQuestion}
-                regenerable={!props.main || (i > lastQuestion && lastQuestion >= 0 && !m.tag)}
+                regenerable={!props.main || (i > lastAsked && lastAsked >= 0 && !m.tag)}
                 editing={editing === m.id}
                 onEdit={() => setEditing(m.id)}
                 onCancelEdit={() => setEditing(null)}
@@ -1238,7 +1242,7 @@ export function Transcript(props: {
             ))}
             {queued.map((q) => (
               <div key={`q${q.id}`} className="flex flex-col items-end">
-                <MessageFiles files={q.files.map((f) => ({ ...f, fileId: null, version: null, label: null }))} onOpen={props.onOpenFile} />
+                <MessageFiles files={q.files.map(asMessageFile)} onOpen={props.onOpenFile} />
                 <div className="yz-queued">
                   <MarkdownView body source={q.content} />
                   <span className="pm-tip-host yz-qmark">

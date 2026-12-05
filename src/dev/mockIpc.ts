@@ -2429,12 +2429,10 @@ function homeMock(hidden: string[]) {
 type PModel = { key: string; name: string; title: string; note: string | null; quant: string; alias: string; context: number; thinking: boolean; listed: boolean };
 type PIssue = { kind: string; title: string; message: string; details: string | null; actions: { kind: string; key?: string }[] };
 type PMsg = { id: number; role: "user" | "assistant"; content: string; reasoning: string; reasoningMs: number | null; state: string; createdAt: string; model: string | null; error: string | null };
-// ---- phase 5: stored copies, project files (files.rs / index.rs) ----
+// ---- stored copies (files.rs) ----
 type PFormat = "PDF" | "Markdown" | "文本" | "Word" | "PowerPoint" | "Excel" | "CSV" | "图片" | "网页";
 type PArtifact = { id: number; name: string; format: PFormat; pageCount: number | null; byteCount: number; deleted: boolean; path: string; segments: string[]; rowCount?: number | null; url?: string | null };
-type PFile = { id: number; projectId: number; currentVersion: number; indexed: boolean; versions: { version: number; artifact: number; addedAt: string }[] };
-type PIndex = { kind: string; done?: number; total?: number; message?: string };
-type PUsed = { attachments: number[]; files: { fileId: number; version: number; artifact: number }[] };
+type PUsed = { attachments: number[] };
 let pPickCount = 0;
 const pToday = () => toYmd(new Date());
 const pModels: PModel[] = (
@@ -2445,9 +2443,9 @@ const pModels: PModel[] = (
     ["ministral14b", "Ministral 3 14B", "Ministral 3 14B Abliterated", "Q4_K_M", "ministral-3-14b-abliterated", 16384, false],
   ] as const
 ).map(([key, name, title, quant, alias, context, thinking]) => ({ key, name, title, note: "模拟清单", quant, alias, context, thinking, listed: true }));
-/** A reply or summary being written; model "local:<key>" | "cloud:<id>"; queued = waiting for the local model. */
+/** A reply being written; model "local:<key>" | "cloud:<id>"; queued = waiting for the local model. */
 type PAsk = { id: number; runId: number; questions: { question: string; kind: string; options: string[] }[]; answers: { picked: string[]; other: string }[] | null; state: string };
-type PRunState = { asking?: boolean; id: number; session: number; kind: "reply" | "summary"; model: string; msg: PMsg | null; timer: number; done: (state: string, error: string | null) => void; reading?: { current: number; total: number; label: string } | null; queued?: boolean };
+type PRunState = { asking?: boolean; id: number; session: number; kind: "reply"; model: string; msg: PMsg | null; timer: number; done: (state: string, error: string | null) => void; reading?: { current: number; total: number; label: string } | null; queued?: boolean };
 type PCloud = { id: string; name: string; apiModel: string; service: string; contextWindow: number; maxOutputTokens: number; thinking: string; efforts: string[]; defaultEffort: string | null; price: { input: number; output: number; cacheRead: number } | null };
 type PProfile = { id: string; name: string; model: string; thinking: boolean; effort: string | null; maxInput: number | null; maxOutput: number | null; note: string };
 /** API 接口 (cloud.rs `Service::ALL`): code, name. */
@@ -2484,23 +2482,16 @@ const pky = {
   /** A dev build runs on the mock services: a pretend key for each interface (cloud.rs `KeyStore::pretend`). */
   keys: new Set<string>(["anthropic", "openAI", "google", "meta", "aliyun", "deepSeek"]),
   sessions: [] as PSession[],
-  projects: [] as { id: number; name: string; instructions: string; sortOrder: number; includeGlobalMemories?: boolean }[],
+  /** Replies: the 记忆本 memos their run was given (a main-conversation reply's recall; what the page sends with 发送 / 改 / 重写). */
   runMemories: new Map<number, { memoryId: number | null; content: string; notedOn: string }[]>(),
   manual: new Set<string>(),
   ui: new Map<string, unknown>(),
-  /** Replies / summaries being written, one per conversation (chat.rs Runs). */
+  /** Replies being written, one per conversation (chat.rs Runs). */
   runs: new Map<number, PRunState>(),
   asks: new Map<number, PAsk[]>(),
   askWait: new Map<number, { run: number; resume: (text: string) => void }>(),
   templates: [] as { id: number; title: string; category: string; body: string; pinnedAt: string | null; lastUsedAt: string | null }[],
-  presets: [] as { id: number; name: string; content: string }[],
-  global: "",
-  summaries: [] as { id: number; sessionId: number; through: number; content: string }[],
   artifacts: [] as PArtifact[],
-  files: [] as PFile[],
-  /** project file → index job state; built indexes by artifact */
-  jobs: new Map<number, PIndex>(),
-  built: new Set<number>(),
   used: new Map<number, PUsed>(),
   notes: new Map<number, { label: string; content: string }[]>(),
   /** 年度总结: Atlas's scenes folded under the letter (atlas.rs preview). */
@@ -2509,7 +2500,7 @@ const pky = {
   queries: new Map<number, PQuery[]>(),
   /** Replies: numbered sources (youzi/cite.rs). */
   sources: new Map<number, PSource[]>(),
-  /** 插件库: switches by skill; the skills each question asked for (by user message id). */
+  /** 技能: switches by skill; the skills each question asked for (by user message id). */
   skills: new Map<string, { enabled: boolean; auto: boolean }>(),
   contact: null as string | null,
   asked: new Map<number, string[]>(),
@@ -2534,39 +2525,17 @@ const pArt = (id: number) => {
   if (!a || a.deleted) throw "附件不存在了，请重新选择";
   return a;
 };
-const pCurrent = (f: PFile) => pky.artifacts.find((a) => a.id === f.versions.find((v) => v.version === f.currentVersion)?.artifact);
-const pBuild = (f: PFile) => {
-  const total = 8;
-  let done = 0;
-  pky.jobs.set(f.id, { kind: "building", done, total });
-  const tick = () => {
-    if (pky.jobs.get(f.id)?.kind !== "building") return;
-    done += 1;
-    if (done >= total) {
-      pky.jobs.delete(f.id);
-      const cur = pCurrent(f);
-      if (cur && f.indexed) pky.built.add(cur.id);
-      return;
-    }
-    pky.jobs.set(f.id, { kind: "building", done, total });
-    window.setTimeout(tick, 300);
-  };
-  window.setTimeout(tick, 300);
-};
 const pMessageFiles = (m: PNode) => {
   const u = pky.used.get(m.id);
   if (!u) return [];
-  return [
-    ...u.attachments.map((id) => ({ ...pInfo(pky.artifacts.find((a) => a.id === id)!), fileId: null, version: null, label: null })),
-    ...u.files.map((f) => ({ ...pInfo(pky.artifacts.find((a) => a.id === f.artifact)!), fileId: f.fileId, version: f.version, label: f.version > 1 ? `资料 · 第 ${f.version} 版` : "资料" })),
-  ];
+  return u.attachments.map((id) => ({ ...pInfo(pky.artifacts.find((a) => a.id === id)!), fileId: null, version: null, label: null }));
 };
-/** What a question sends: attachments of earlier questions and its own, its project files. */
+/** What a question sends: attachments of earlier questions and its own. */
 const pMaterial = (_s: PSession, chain: PNode[], used: PUsed) => {
   const ids: number[] = [];
   for (const m of chain) if (m.role === "user") for (const id of pky.used.get(m.id)?.attachments ?? []) if (!ids.includes(id)) ids.push(id);
   for (const id of used.attachments) if (!ids.includes(id)) ids.push(id);
-  const arts = [...ids, ...used.files.map((f) => f.artifact).filter((id) => !ids.includes(id))].map((id) => pky.artifacts.find((a) => a.id === id)!).filter((a) => a && !a.deleted);
+  const arts = ids.map((id) => pky.artifacts.find((a) => a.id === id)!).filter((a) => a && !a.deleted);
   return arts.flatMap((a) => a.segments.map((seg, i) => ({ label: `${a.name} · ${a.format === "PDF" ? `第 ${i + 1} 页` : `第 ${i + 1} 段`}`, content: seg })));
 };
 const pPresent = () => {
@@ -2754,7 +2723,7 @@ const pkb = {
   sources: [] as PKbSource[],
   own: new Map<string, number[]>(),
 };
-const pKbOwn = (who: "s" | "p", id: number) => (pkb.own.get(`${who}${id}`) ?? []).filter((l) => pkb.libraries.some((x) => x.id === l));
+const pKbOwn = (id: number) => (pkb.own.get(`s${id}`) ?? []).filter((l) => pkb.libraries.some((x) => x.id === l));
 const pKbLibs = () => [...pkb.libraries].sort((a, b) => Number(!!b.inbox) - Number(!!a.inbox) || a.sortOrder - b.sortOrder || a.id - b.id);
 const pKbInbox = () => pkb.libraries.find((l) => l.inbox)!;
 const pKbName = (src: PKbSource) => (src.kind === "folder" ? (src.path ?? "").split("/").pop()! : src.name || (pky.artifacts.find((a) => a.id === src.artifactId)?.name ?? "网页"));
@@ -2793,14 +2762,12 @@ const pKbView = (src: PKbSource) => {
   };
 };
 const pKbBuild = (src: PKbSource) => (src.buildUntil = Date.now() + 2500);
-/** What a question searches (knowledge.rs scope): own > project > all; a cloud model skips what isn't allowed. */
-const pKbScope = (sessionId: number | null, projectId: number | null, draft: { on: boolean; libraries: number[] } | null) => {
+/** What a question searches (knowledge.rs scope): own > all; a cloud model skips what isn't allowed. */
+const pKbScope = (sessionId: number | null, draft: { on: boolean; libraries: number[] } | null) => {
   const sess = sessionId != null ? pky.sessions.find((x) => x.id === sessionId) : null;
   const on = sess ? !!sess.knowledge : !!draft?.on;
   if (!on) return null;
-  const project = sess ? sess.projectId : projectId;
-  let ids = sess ? pKbOwn("s", sess.id) : (draft?.libraries ?? []).filter((l) => pkb.libraries.some((x) => x.id === l));
-  if (!ids.length && project != null) ids = pKbOwn("p", project);
+  let ids = sess ? pKbOwn(sess.id) : (draft?.libraries ?? []).filter((l) => pkb.libraries.some((x) => x.id === l));
   // 2.0 P6: a conversation always has the Inbox too; a 子对话 nothing it didn't choose besides
   if (sess && ["main", "temp", "side"].includes(sess.kind) && ids.length) ids = [...ids, pKbInbox().id];
   const libs = pKbLibs().filter((l) => !ids.length || ids.includes(l.id));
@@ -3887,7 +3854,7 @@ const pCardOut = (c: PCard | undefined) =>
     }),
   };
 
-// ---- v0.4 phase 6: 插件库 (skills/): switches, keys, mock lookups and web search ----
+// ---- 技能 (skills/): switches, keys, mock lookups and web search ----
 type PSkillDef = { key: string; name: string; tool: string; flow: SkillFlowNode[]; features: string[]; keys: { account: string; label: string; required: boolean }[]; auto: boolean };
 const P_SKILLS: PSkillDef[] = [
   { key: "books", name: "general-book-lookup", tool: "pomelo_find_book", flow: [{"kind":"step","text":"书名（和作者）"},{"kind":"step","text":"Wikidata 按书名找，作者对得上的优先"},{"kind":"check","ask":"Wikidata 没找到？","yes":"是","side":["Open Library 按书名找","也没有就说查不到，不编"],"join":"作者 · 国家 · 类型","no":"找到了"},{"kind":"step","text":"Open Library 核对作者"},{"kind":"check","ask":"作者对不上？","yes":"是","side":["以 Wikidata 为准，注明不一样"],"join":"作者 · 国家 · 类型","no":"对得上"},{"kind":"step","text":"作者 · 国家 · 类型"}], features: ["查书的作者、国家、类型，回答标出处","书影面板的「补全」「一句话填好」","柚子提议新书时补上作者、国家、类型","发出去的只有书名（和作者）"], keys: [], auto: true },
@@ -4251,8 +4218,8 @@ const pStream = (msg: PMsg, thinking: boolean, prompt: string, emit: Emit, done:
 type PNode = PMsg & { parent: number | null; activeChild: number | null };
 type PSession = {
   id: number; title: string; titleSource: "auto" | "user"; updatedAt: string; root: number | null; nodes: PNode[];
-  projectId: number | null; pinned: boolean; archived: boolean; sortOrder: number | null;
-  instructions: string; presetId: number | null;
+  /** 子对话 order (library.rs) */
+  sortOrder: number | null;
   scheduled: boolean; scheduleId: number | null; unseen: boolean; createdAt: string; private?: boolean; thinking?: boolean; effort?: string | null; knowledge?: boolean;
   /** talk.rs: main · side (子对话) · temp (小窗 / 速记) · agent · work (a schedule's run). */
   kind: "main" | "side" | "temp" | "agent" | "work"; prompt?: string; icon?: string | null;
@@ -4269,43 +4236,23 @@ const pCleanSetup = (s: Partial<PSetup> | null | undefined): PSetup => ({
   libraries: [...new Set(s?.libraries ?? [])].filter((l) => pkb.libraries.some((x) => x.id === l)),
   profile: s?.profile?.startsWith("profile:") ? s.profile : null,
 });
-const pSetupOf = (x: PSession): PSetup => ({ ...P_NO_SETUP, ...x.setup, libraries: pKbOwn("s", x.id) });
+const pSetupOf = (x: PSession): PSetup => ({ ...P_NO_SETUP, ...x.setup, libraries: pKbOwn(x.id) });
 const pSetSetup = (x: PSession, s: Partial<PSetup> | null | undefined) => {
   const c = pCleanSetup(s);
   x.setup = { persona: c.persona, memoRead: c.memoRead, memoWrite: c.memoWrite, tools: c.tools, profile: c.profile };
   pkb.own.set(`s${x.id}`, c.libraries);
   x.knowledge = c.libraries.length > 0;
 };
-const pNewSession = (title: string, projectId: number | null = null, kind: PSession["kind"] = "agent"): PSession => ({
-  id: nextId++, kind, title, titleSource: "auto", updatedAt: now(), root: null, nodes: [], projectId, pinned: false, archived: false, sortOrder: null,
-  instructions: "", presetId: null, scheduled: false, scheduleId: null, unseen: false, createdAt: now(),
+const pNewSession = (title: string, kind: PSession["kind"] = "agent"): PSession => ({
+  id: nextId++, kind, title, titleSource: "auto", updatedAt: now(), root: null, nodes: [], sortOrder: null,
+  scheduled: false, scheduleId: null, unseen: false, createdAt: now(),
 });
-// ---- phase 4: templates, instructions, context (instructions.rs / templates.rs / context.rs) ----
+// ---- templates, context (templates.rs / context.rs) ----
 const pCmp = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
 const pTemplates = () =>
   [...pky.templates]
     .sort((a, b) => (a.pinnedAt == null ? 1 : 0) - (b.pinnedAt == null ? 1 : 0) || pCmp(a.pinnedAt ?? "", b.pinnedAt ?? "") || pCmp(a.category, b.category) || pCmp(a.title, b.title) || a.id - b.id)
     .map(({ id, title, category, body, pinnedAt, lastUsedAt }) => ({ id, title, category, body, pinned: pinnedAt != null, lastUsedAt }));
-const pLayers = (global: string, project: string, session: string, preset: string) =>
-  (
-    [
-      ["global", "全局", global],
-      ["project", "项目", project],
-      ["session", "会话", session],
-      ["preset", "预设", preset],
-    ] as const
-  )
-    .map(([kind, label, c]) => ({ kind, label, content: c.trim() }))
-    .filter((l) => l.content);
-type PSetting = { content: string; presetId: number | null };
-const pPreview = (sessionId: number | null, projectId: number | null, draft: PSetting | null) => {
-  const sess = sessionId == null ? null : pFind(sessionId);
-  const pid = sess ? sess.projectId : projectId;
-  const project = pky.projects.find((x) => x.id === pid)?.instructions ?? "";
-  const setting = sess ? { content: sess.instructions, presetId: sess.presetId } : { content: draft?.content ?? "", presetId: pky.presets.some((x) => x.id === draft?.presetId) ? draft!.presetId : null };
-  const preset = pky.presets.find((x) => x.id === setting.presetId)?.content ?? "";
-  return { layers: pLayers(pky.global, project, setting.content, preset), session: setting };
-};
 const MOCK_WINDOW = 16384;
 const pEstimate = (t: string) => {
   let w = 0, o = 0;
@@ -4317,29 +4264,19 @@ const pEstimate = (t: string) => {
   return w + Math.floor((o + 2) / 3) + 1;
 };
 const pReserve = (w: number) => Math.min(8192, Math.max(1024, Math.floor(w / 4)));
-const pApplicable = (sid: number, ids: number[]) => {
-  let best: { i: number; x: (typeof pky.summaries)[number] } | null = null;
-  for (const x of [...pky.summaries].reverse()) {
-    const i = ids.indexOf(x.through);
-    if (x.sessionId === sid && i >= 0 && (!best || i > best.i)) best = { i, x };
-  }
-  return best;
-};
-/** context.rs request(): sizes of what goes, before fitting. */
-const pRequest = (s: PSession, turns: PNode[], prompt: string) => {
-  const system = pPreview(s.id, null, null).layers.map((l) => l.content).join("\n\n");
-  const sum = pApplicable(s.id, turns.map((t) => t.id));
-  const history = turns.slice(sum ? sum.i + 1 : 0).filter((t) => t.role === "user" || (t.state !== "streaming" && t.content.trim()));
+/** context.rs request(): sizes of what goes, before fitting (the system part: the persona). */
+const pRequest = (_s: PSession, turns: PNode[], prompt: string) => {
+  const system = pTalk.persona ?? P_PERSONA;
+  const history = turns.filter((t) => t.role === "user" || (t.state !== "streaming" && t.content.trim()));
   return {
     system: system ? pEstimate(system) : null,
-    summary: sum ? pEstimate("以下是较早对话的摘要，仅供延续对话参考：\n\n" + sum.x.content) : null,
     history: history.map((t) => pEstimate(t.content)),
     prompt: pEstimate(prompt),
   };
 };
 const pSelect = (r: ReturnType<typeof pRequest>) => {
   const reserve = pReserve(MOCK_WINDOW);
-  let used = 32 + r.prompt + 8 + (r.system != null ? r.system + 8 : 0) + (r.summary != null ? r.summary + 8 : 0);
+  let used = 32 + r.prompt + 8 + (r.system != null ? r.system + 8 : 0);
   if (used + reserve > MOCK_WINDOW) return null;
   let kept = 0;
   for (const t of [...r.history].reverse()) {
@@ -4352,8 +4289,8 @@ const pSelect = (r: ReturnType<typeof pRequest>) => {
 const pFitError = (r: ReturnType<typeof pRequest>) =>
   pSelect(r)
     ? null
-    : pSelect({ system: null, summary: null, history: [], prompt: r.prompt })
-      ? `指令或摘要太长：约 ${(r.system ?? 0) + (r.summary ?? 0)} token，加上这条消息后放不进当前模型的 ${MOCK_WINDOW} token 上下文。请缩短指令，或切换上下文更大的模型。`
+    : pSelect({ system: null, history: [], prompt: r.prompt })
+      ? `指令或摘要太长：约 ${r.system ?? 0} token，加上这条消息后放不进当前模型的 ${MOCK_WINDOW} token 上下文。请缩短指令，或切换上下文更大的模型。`
       : `这条消息太长：约 ${r.prompt} token，当前模型的上下文只有 ${MOCK_WINDOW} token，还要给回复留出空间。请缩短后再发送。`;
 const pAncestors = (s: PSession, id: number | null) => {
   const out: PNode[] = [];
@@ -4364,18 +4301,6 @@ const pAncestors = (s: PSession, id: number | null) => {
     cur = s.nodes.find((n) => n.id === c.parent);
   }
   return out;
-};
-const pPlan = (s: PSession) => {
-  const shown = pPath(s);
-  const done = (m: PNode) => m.state === "complete" && m.content.trim() !== "";
-  const completed = shown.filter(done);
-  const keep = completed.length > 6 ? 4 : completed.length > 2 ? 2 : 0;
-  const boundary = completed.slice(0, completed.length - keep).reverse().find((m) => m.role === "assistant");
-  if (!boundary) throw "还没有可以总结的较早回复，请先完成一轮对话";
-  const prefix = shown.slice(0, shown.indexOf(boundary) + 1);
-  const prev = pApplicable(s.id, prefix.map((m) => m.id));
-  const source = prefix.slice(prev ? prev.i + 1 : 0).filter(done).map((m) => (m.role === "user" ? "用户：\n" : "助手：\n") + m.content).join("\n\n");
-  return { through: boundary.id, source, previous: prev?.x.content ?? null };
 };
 /** Rater 复盘 · 记录 (rater/record.rs): a review filled in a conversation of its own, kept out of 柚子's lists. */
 const pRecords = new Map<number, RaterRecord>();
@@ -4513,7 +4438,7 @@ const pMemoCall = (prompt: string): { tool: "add"; group: string; content: strin
 const pMain = () => {
   let m = pky.sessions.find((x) => x.kind === "main");
   if (!m) {
-    pky.sessions.push((m = Object.assign(pNewSession("", null, "main"), { titleSource: "user" as const })));
+    pky.sessions.push((m = Object.assign(pNewSession("", "main"), { titleSource: "user" as const })));
     let parent: number | null = null;
     for (const [ago, topic, q, a] of P_FIRST ? [] : P_EARLIER) {
       const at = new Date(Date.now() - ago * 86400000);
@@ -4545,7 +4470,7 @@ const pRecall = (s: PSession, prompt: string): PRecalled[] => {
 const pTemp = (slot: string) => {
   let id = pTalk.temps.get(slot);
   if (id == null || !pky.sessions.some((x) => x.id === id)) {
-    const t = Object.assign(pNewSession("新对话", null, "temp"), { private: true });
+    const t = Object.assign(pNewSession("新对话", "temp"), { private: true });
     pky.sessions.push(t);
     pTalk.temps.set(slot, (id = t.id));
   }
@@ -4686,7 +4611,7 @@ const pSendQueued = (sid: number, onEvent: unknown) => {
   let user: PNode | null = null;
   for (const line of q) {
     user = pAdd(x, "user", line.content || "请总结这些附件。", parent, null);
-    pky.used.set(user.id, { attachments: line.files.map((f) => f.id), files: [] });
+    pky.used.set(user.id, { attachments: line.files.map((f) => f.id) });
     pKbAttach(x.id, line.files.map((f) => f.id));
     parent = user.id;
   }
@@ -4728,7 +4653,7 @@ const pSeed = () => {
   const last = done(m, "今天有点累", "那就早点休息，明天的事我帮你记着。", day(0, 9));
   pTalk.moods.set(last.id, "worried");
   const side = (name: string, prompt: string, icon: string | null, q: string, r: string, at: string) => {
-    const x = Object.assign(pNewSession(name, null, "side"), { titleSource: "user" as const, prompt, icon, sortOrder: pSideTop() });
+    const x = Object.assign(pNewSession(name, "side"), { titleSource: "user" as const, prompt, icon, sortOrder: pSideTop() });
     done(x, q, r, at);
     x.updatedAt = at;
     pky.sessions.push(x);
@@ -5326,7 +5251,7 @@ const pScheduleRun = (s: PSchedule, slot?: string) => {
       return void setTimeout(go, 500);
     }
     const d = new Date();
-    const sess = pNewSession(`${s.name} · ${d.getMonth() + 1}/${d.getDate()}`, null, "work");
+    const sess = pNewSession(`${s.name} · ${d.getMonth() + 1}/${d.getDate()}`, "work");
     Object.assign(sess, { titleSource: "user", scheduled: true, scheduleId: s.id });
     pky.sessions.push(sess);
     mine = sess.id;
@@ -5372,6 +5297,19 @@ window.setInterval(() => {
   pScheduleRun(due, due.lastSlot);
 }, 5000);
 
+/** The conversations' part of the global search (search_all): each with its newest matching message. */
+const pChatSearch = (q: string) => {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const has = (t: string) => words.every((w) => t.toLowerCase().includes(w));
+  const out: { sessionId: number; title: string; messageId: number | null; snippet: string | null; at: string }[] = [];
+  for (const s of [...pky.sessions].sort((x, y) => y.updatedAt.localeCompare(x.updatedAt))) {
+    const m = s.nodes.filter((n) => n.state !== "streaming" && has(n.content)).sort((x, y) => y.createdAt.localeCompare(x.createdAt))[0];
+    if (!m && !has(s.title)) continue;
+    out.push({ sessionId: s.id, title: s.title, messageId: m?.id ?? null, snippet: m ? pSnippet(m.content, words[0]) : null, at: m?.createdAt ?? s.updatedAt });
+  }
+  return out;
+};
 const youziHandlers: Record<string, (a: Args) => unknown> = {
   youzi_schedules: () => [...pSchedules].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id).map(pScheduleOut),
   youzi_schedule_save: (a) => {
@@ -5484,8 +5422,8 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
       .map((x) => ({
         ...pInfo(x),
         bytes: x.byteCount,
-        messages: [...pky.used.values()].filter((u) => u.attachments.includes(x.id) || u.files.some((f) => f.artifact === x.id)).length,
-        projectFiles: pky.files.filter((f) => f.versions.some((v) => v.artifact === x.id)).length,
+        messages: [...pky.used.values()].filter((u) => u.attachments.includes(x.id)).length,
+        projectFiles: 0,
         knowledge: pkb.sources.filter((k) => k.artifactId === x.id).length,
       }))
       .sort((p, q) => q.bytes - p.bytes || p.id - q.id);
@@ -5496,7 +5434,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     if (pky.runs.size) throw "正在生成回复，等它写完再删。";
     const x = pArt(a.id as number);
     x.deleted = true;
-    pky.built.delete(x.id);
   },
   youzi_storage_delete_stray: (a) => {
     pky.strays = pky.strays.filter((x) => x.name !== a.name);
@@ -5788,7 +5725,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const prompt = String(a.prompt ?? "").trim();
     if ([...prompt].length > 20000) throw "提示词最多 20000 字";
     const name = String(a.name).split(/\s+/).filter(Boolean).join(" ").slice(0, 40) || "新对话";
-    const x = Object.assign(pNewSession(name, null, "side"), { titleSource: "user" as const, prompt, icon: (a.icon as string | null) ?? null, sortOrder: pSideTop() });
+    const x = Object.assign(pNewSession(name, "side"), { titleSource: "user" as const, prompt, icon: (a.icon as string | null) ?? null, sortOrder: pSideTop() });
     pSetSetup(x, (a.setup as PSetup | null) ?? P_NO_SETUP);
     pky.sessions.push(x);
     return x.id;
@@ -5815,7 +5752,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     else pPromptMine.set("chat.persona", { content: pTalk.persona, base: P_PERSONA });
     return null;
   },
-  youzi_conversation_kb: (a) => ({ on: !!pFind(a.sessionId).knowledge, libraries: pKbOwn("s", a.sessionId as number) }),
+  youzi_conversation_kb: (a) => ({ on: !!pFind(a.sessionId).knowledge, libraries: pKbOwn(a.sessionId as number) }),
   youzi_messages: (a) => {
     const s = pky.sessions.find((x) => x.id === a.sessionId);
     if (!s) throw "找不到这个对话，可能已经被删除了";
@@ -5844,13 +5781,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const asked = (a.skills as string[] | undefined) ?? [];
     for (const k of asked) if (!pSwitch(k).enabled) throw `「${P_SKILLS.find((x) => x.key === k)?.name ?? k}」在柚子手册的技能里关着`;
     if (asked.length) pky.asked.set(user.id, asked);
-    const used: PUsed = {
-      attachments,
-      files: ((a.files as number[] | undefined) ?? []).map((id) => {
-        const f = pky.files.find((x) => x.id === id)!;
-        return { fileId: id, version: f.currentVersion, artifact: pCurrent(f)!.id };
-      }),
-    };
+    const used: PUsed = { attachments };
     pky.used.set(user.id, used);
     pKbAttach(s.id, attachments);
     const msg = pAdd(s, "assistant", "", user.id, modelName);
@@ -5898,7 +5829,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const fit = pFitError(pRequest(s, pAncestors(s, src.parent), text));
     const user = pAdd(s, "user", text, src.parent, null);
     if (pAskedOf(src.id).length) pky.asked.set(user.id, pAskedOf(src.id));
-    const used = pky.used.get(src.id) ?? { attachments: [], files: [] };
+    const used = pky.used.get(src.id) ?? { attachments: [] };
     pky.used.set(user.id, used);
     const msg = pAdd(s, "assistant", "", user.id, modelName);
     pky.runMemories.set(msg.id, (a.memories as never[]) ?? []);
@@ -5917,7 +5848,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const msg = pAdd(s, "assistant", "", q.id, modelName);
     pky.runMemories.set(msg.id, (a.memories as never[]) ?? []);
     pShow(s, msg);
-    return pRun(s, q, msg, thinking, q.content, { ...a, model: t.model, profileName: t.modelName }, fit, pMaterial(s, pAncestors(s, q.parent), pky.used.get(q.id) ?? { attachments: [], files: [] }));
+    return pRun(s, q, msg, thinking, q.content, { ...a, model: t.model, profileName: t.modelName }, fit, pMaterial(s, pAncestors(s, q.parent), pky.used.get(q.id) ?? { attachments: [] }));
   },
   youzi_switch_version: (a) => {
     const s = pky.sessions.find((x) => x.nodes.some((n) => n.id === a.messageId))!;
@@ -6005,22 +5936,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     pkb.own.set(`s${a.sessionId}`, a.libraryIds as number[]);
     return null;
   },
-  youzi_search: (a) => {
-    const words = String(a.q).toLowerCase().split(/\s+/).filter(Boolean);
-    if (!words.length) return [];
-    const has = (t: string) => words.every((w) => t.toLowerCase().includes(w));
-    const out: unknown[] = [];
-    for (const s of [...pky.sessions].sort((x, y) => y.updatedAt.localeCompare(x.updatedAt))) {
-      if (s.archived && !a.archived) continue;
-      const msgs = s.nodes
-        .filter((m) => m.state !== "streaming" && has(m.content) && (!a.model || m.model === a.model || (m.role === "user" && s.nodes.some((r) => r.parent === m.id && r.model === a.model))) && (!a.since || m.createdAt >= (a.since as string)))
-        .sort((x, y) => y.createdAt.localeCompare(x.createdAt));
-      const m = msgs[0];
-      if (!m && !has(s.title)) continue;
-      out.push({ sessionId: s.id, title: s.title, messageId: m?.id ?? null, snippet: m ? pSnippet(m.content, words[0]) : null, at: m?.createdAt ?? s.updatedAt, model: m?.model ?? null, archived: s.archived });
-    }
-    return out;
-  },
   youzi_card_confirm: (a) => {
     const c = pky.cards.get(a.runId as number);
     if (!c) throw "找不到这张卡片";
@@ -6075,23 +5990,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     c.state = "cancelled";
     return pCardOut(c);
   },
-  youzi_search_similar: async (a) => {
-    await new Promise((r) => setTimeout(r, 500));
-    const want = mockChars(String(a.q));
-    const out: unknown[] = [];
-    for (const s of [...pky.sessions].sort((x, y) => y.updatedAt.localeCompare(x.updatedAt))) {
-      if (s.archived && !a.archived) continue;
-      const m = s.nodes.find((n) => n.state !== "streaming" && (!a.since || n.createdAt >= (a.since as string)) && [...want].filter((c) => mockChars(n.content).has(c)).length / Math.max(1, want.size) >= 0.3);
-      if (m) out.push({ sessionId: s.id, title: s.title, messageId: m.id, snippet: m.content.replace(/\s+/g, " ").slice(0, 60), at: m.createdAt, model: m.model ?? null, archived: s.archived });
-    }
-    return out.slice(0, 20);
-  },
-  youzi_search_models: () => [...new Set(pky.sessions.flatMap((s) => s.nodes.map((n) => n.model).filter(Boolean)))],
-  youzi_reveal: (a) => {
-    const s = pky.sessions.find((x) => x.nodes.some((n) => n.id === a.messageId))!;
-    pShow(s, s.nodes.find((n) => n.id === a.messageId)!);
-    return s.id;
-  },
   youzi_copy_conversation: (a) => (void navigator.clipboard?.writeText(pDoc(pFind(a.id))).catch(() => {}), null),
   youzi_export_markdown: () => null,
   youzi_export_package: (a) => a.path,
@@ -6124,42 +6022,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const x = pky.templates.find((y) => y.id === a.id);
     if (x) x.lastUsedAt = now();
     return null;
-  },
-  youzi_context: (a) => {
-    if (pBusyIn(a.sessionId as number)) return null;
-    try {
-      pTarget();
-    } catch {
-      return null;
-    }
-    const sess = pFind(a.sessionId);
-    const shown = pPath(sess);
-    const r = pRequest(sess, shown, String(a.prompt).trim());
-    const used = 32 + r.prompt + 8 + (r.system != null ? r.system + 8 : 0) + (r.summary != null ? r.summary + 8 : 0) + r.history.reduce((n, t) => n + t + 8, 0);
-    const sel = pSelect(r);
-    const percent = Math.round((used / Math.max(1, MOCK_WINDOW - pReserve(MOCK_WINDOW))) * 100);
-    const dropped = sel ? sel.dropped : r.history.length;
-    return { percent, nearLimit: percent >= 85 || dropped > 0 || !sel, dropped, fits: !!sel, summarizable: shown.some((m) => m.role === "assistant" && m.state === "complete" && m.content.trim()) };
-  },
-  youzi_summarize: (a) => {
-    pTarget(a.sessionId as number);
-    const sess = pFind(a.sessionId);
-    const plan = pPlan(sess);
-    const ch = a.onEvent as { onmessage: (e: unknown) => void };
-    const runId = nextId++;
-    const done = (state: string, error: string | null) => {
-      const r = pky.runs.get(runId);
-      if (!r) return;
-      clearTimeout(r.timer);
-      pky.runs.delete(runId);
-      if (state === "completed") {
-        const start = plan.source.replace(/\s/g, "").split("：").slice(1).join("：").slice(0, 12);
-        pky.summaries.push({ id: nextId++, sessionId: sess.id, through: plan.through, content: `模拟摘要：较早的对话约 ${[...plan.source].length} 字，从「${start}」聊起。` });
-      }
-      ch.onmessage({ kind: "done", state, error });
-    };
-    pky.runs.set(runId, { id: runId, session: sess.id, kind: "summary", model: pModelNow(), msg: null, timer: window.setTimeout(() => done("completed", null), 1500), done });
-    return runId;
   },
   youzi_import_file: (a) => {
     const path = String(a.path);
@@ -6199,31 +6061,20 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="612" height="792" viewBox="0 0 612 792"><rect width="612" height="792" fill="white"/>${lines.map((t, i) => `<text x="90" y="${170 + i * 26}" font-size="14" fill="#222">${t}</text>`).join("")}<text x="306" y="760" font-size="11" text-anchor="middle" fill="#888">iii</text></svg>`;
     return { image: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`, boxes: rects.map(([x, y, w, h]) => [x / 612, (792 - y - h) / 792, w / 612, h / 792]), label: "iii" };
   },
-  youzi_index_rebuild: (a) => (pBuild(pky.files.find((x) => x.id === a.fileId)!), null),
-  youzi_index_stop: (a) => (pky.jobs.delete(a.fileId as number), null),
+  // `projectId` and `excludeFiles` still come along; nothing uses them
   youzi_retrieval_plan: (a) => {
-    const proj = a.sessionId != null ? pFind(a.sessionId).projectId : ((a.projectId as number | null) ?? null);
-    const fs_ = pky.files.filter((f) => f.projectId === proj && f.indexed && !(a.excludeFiles as number[]).includes(f.id));
-    const ready = fs_.filter((f) => pky.built.has(pCurrent(f)?.id ?? -1));
-    const scope = pKbScope((a.sessionId as number | null) ?? null, proj, (a.knowledge as { on: boolean; libraries: number[] } | null) ?? null);
+    const scope = pKbScope((a.sessionId as number | null) ?? null, (a.knowledge as { on: boolean; libraries: number[] } | null) ?? null);
     const views = scope?.sources.map(pKbView) ?? [];
     const knowledge = scope && { libraries: scope.libraries, ready: views.reduce((n, v) => n + v.ready, 0), pending: views.reduce((n, v) => n + v.pending, 0), skipped: scope.skipped };
-    return { readyNames: ready.map((f) => pCurrent(f)!.name), pending: fs_.length - ready.length, knowledge };
+    return { readyNames: [], pending: 0, knowledge };
   },
   youzi_retrieve: async (a) => {
     const plan = youziHandlers.youzi_retrieval_plan(a) as { readyNames: string[]; knowledge: { ready: number; pending: number } | null };
     if (!plan.readyNames.length && !(plan.knowledge && plan.knowledge.ready + plan.knowledge.pending)) return [];
     await new Promise((r) => setTimeout(r, 600));
     if (String(a.question).includes("向量失败测试")) throw "模拟：8081 向量服务没有就绪。";
-    const proj = a.sessionId != null ? pFind(a.sessionId).projectId : ((a.projectId as number | null) ?? null);
-    const out: unknown[] = pky.files
-      .filter((f) => f.projectId === proj && f.indexed && pky.built.has(pCurrent(f)?.id ?? -1) && !(a.excludeFiles as number[]).includes(f.id))
-      .slice(0, 2)
-      .map((f) => {
-        const art = pCurrent(f)!;
-        return { fileId: f.id, artifactId: art.id, segmentOrdinal: 0, label: `${art.name} · 第 1 段`, content: art.segments[0].slice(0, 80) };
-      });
-    const scope = pKbScope((a.sessionId as number | null) ?? null, proj, (a.knowledge as { on: boolean; libraries: number[] } | null) ?? null);
+    const out: unknown[] = [];
+    const scope = pKbScope((a.sessionId as number | null) ?? null, (a.knowledge as { on: boolean; libraries: number[] } | null) ?? null);
     for (const src of scope?.sources ?? []) {
       if (!pKbBuilt(src)) src.buildUntil = Date.now(); // what changed is built before searching
       const lib = scope!.names.get(src.libraryId) ?? "";
@@ -7284,7 +7135,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
       .filter((x) => !x.trashed && !x.locked)
       .slice(0, 6)
       .map((x) => ({ module: "articles", kind: "article", id: x.id, title: x.title || "无标题", detail: x.archived ? "归档" : null, parent: null, day: x.updatedAt.slice(0, 10), amount: null, currency: null, flow: null })),
-    ...(youziHandlers.youzi_search({ q: a.q, model: null, since: null, archived: false }) as { sessionId: number; title: string; messageId: number | null; snippet: string | null; at: string }[])
+    ...pChatSearch(String(a.q))
       .slice(0, 6)
       .map((h) => ({ module: "youzi", kind: "chat", id: h.sessionId, title: h.title, detail: h.snippet, parent: h.messageId, day: h.at.slice(0, 10), amount: null, currency: null, flow: null })),
   ],
@@ -7681,7 +7532,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
       { key: "films", label: "好奇看看", incoming: handlers["films__count"]({}) },
       { key: "drawing", label: "随意画画", incoming: courses.length },
       { key: "packing", label: "出门走走", incoming: tpls.length + tripRows.length },
-      { key: "youzi", label: "柚子", incoming: pky.projects.length + pky.presets.length + pky.templates.length + pMemo.memos.length },
+      { key: "youzi", label: "柚子", incoming: pky.templates.length + pMemo.memos.length },
     ],
   }),
   backups_list: () => [...backups].sort((x, y) => y.createdAt.localeCompare(x.createdAt)),

@@ -7,6 +7,7 @@ import { errorText, useToast } from "@/shared/feedback";
 import { Button } from "@/shared/ui";
 import { youziApi, useYouziStatus, useRefreshStatus, type CloudData, type Helpers, type ServiceKind, type ServiceStatus, type YouziStatus } from "@/modules/youzi/api";
 import { IssueNotice, ProfilePicker, StatusDot } from "@/modules/youzi/ModelMenu";
+import { Pick } from "@/modules/youzi/SideSetup";
 import { searchApi } from "@/shared/searchApi";
 import { Path, Row, Section } from "@/settings/layout";
 import { StorageRow } from "./Storage";
@@ -29,7 +30,7 @@ function ServiceRow(props: { kind: ServiceKind; status: ServiceStatus }) {
     <>
       <Row
         label={meta.label}
-        help={`127.0.0.1:${meta.port}，闲置 30 分钟自动停${kind === "embedding" ? "；换模型会重算向量" : ""}`}
+        help={`闲置 30 分钟自动停${kind === "embedding" ? "；换模型会重算向量" : ""}`}
         actions={
           s.model && (
             <>
@@ -95,17 +96,7 @@ function CloudDataRow() {
     <Row label="发给云端" help="没选中的只给本地模型">
       <div className="flex flex-wrap gap-1.5">
         {list.map((m) => (
-          <button
-            key={m.module}
-            type="button"
-            aria-pressed={m.allowed}
-            onClick={() => toggle(m)}
-            className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-              m.allowed ? "border-transparent bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted"
-            }`}
-          >
-            {m.label}
-          </button>
+          <Pick key={m.module} on={m.allowed} label={m.label} onClick={() => toggle(m)} />
         ))}
       </div>
     </Row>

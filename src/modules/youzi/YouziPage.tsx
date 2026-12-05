@@ -2,15 +2,18 @@
 // The main conversation is one, with no title: one page of days (a date line each), the big pomelo left of the
 // input whose face follows what 柚子 is doing and the mood of its last reply. Enter while it writes queues the line,
 // ⌘Enter cuts in (conversation.tsx). What a 定时任务 wrote joins it, tagged, with a dot until looked at. A search hit in
-// a 子对话 (here or from ⌘K) opens on 子对话; one in the main conversation scrolls there (loading earlier pages).
+// a 子对话 (from ⌘K) opens on 子对话; one in the main conversation scrolls there (loading earlier pages).
 // 2.0 P4: the date at the top opens a month calendar (a dot on days talked; a click jumps to the day); ⌘F finds in the
 // whole main conversation; 「想起了」 and Atlas's months jump there too.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Search } from "@/shared/icons";
 import { useSubNav, useSubPage } from "@/app/subpage";
+import { usePageContext } from "@/app/pageContext";
 import type { Face } from "@/app/Pomelo";
+import { useFit, type Anchor } from "@/shared/fit";
 import { useOpenRequest } from "@/shared/open";
 import { usePageKeys } from "@/shared/panel";
 import { IconButton } from "@/shared/ui";
@@ -23,6 +26,7 @@ import { ModelMenu } from "./ModelMenu";
 import { SchedulesPage } from "./Schedules";
 import { SidesPage } from "./Sides";
 import { HandbookPage } from "./handbook/HandbookPage";
+import { sideState } from "./handbook/nav";
 import type { TranscriptHandle } from "./Transcript";
 import { messagesKey } from "./useChat";
 
@@ -87,6 +91,7 @@ function ChatPage() {
   const id = info?.id ?? null;
   const transcript = useRef<TranscriptHandle>(null);
   const c = useConversation({ sessionId: id, kind: "main", onStart: () => transcript.current?.toBottom() });
+  usePageContext({ module: "youzi", page: "柚子" });
   const status = c.status;
   const [reveal, setReveal] = useState<{ id: number; query: string; key: number } | null>(null);
   const [, tick] = useState(0);
@@ -109,11 +114,12 @@ function ChatPage() {
   }, [unseen, qc]);
 
   const jump = useCallback((messageId: number, query: string) => setReveal({ id: messageId, query, key: Date.now() }), []);
-  const [cal, setCal] = useState(false);
+  /** The month calendar, hung under the date. */
+  const [cal, setCal] = useState<Anchor | null>(null);
   /** A hit: in a 子对话 → 子对话; in the main conversation → there (earlier pages load until it is in). */
   const openAt = (sessionId: number, messageId: number | null, query: string) => {
     if (id != null && sessionId !== id) {
-      void navigate("/youzi/sides", { state: { open: { module: "youzi", kind: "side", id: sessionId, title: "", detail: null, parent: messageId, day: null, amount: null, currency: null, flow: null } } });
+      void navigate("/youzi/sides", { state: sideState(sessionId, messageId) });
       return;
     }
     if (messageId != null) setReveal({ id: messageId, query, key: Date.now() });
@@ -143,7 +149,15 @@ function ChatPage() {
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
       <header data-tauri-drag-region className="yz-top">
         <h1>
-          <button type="button" className="yz-datebtn" aria-expanded={cal} onClick={() => setCal((x) => !x)}>
+          <button
+            type="button"
+            className="yz-datebtn"
+            aria-expanded={!!cal}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setCal(cal ? null : { left: r.left, top: r.top, bottom: r.bottom });
+            }}
+          >
             <CalendarDays size={18} />
             {now.getMonth() + 1} 月 {now.getDate()} 日 <span>· 周{WEEK[now.getDay()]}</span>
             <ChevronDown size={14} />
@@ -158,11 +172,12 @@ function ChatPage() {
       </header>
       {cal && (
         <MonthCalendar
+          at={cal}
           onPick={(day) => {
-            setCal(false);
+            setCal(null);
             void youziApi.mainDay(day).then((m) => m != null && jump(m, ""));
           }}
-          onClose={() => setCal(false)}
+          onClose={() => setCal(null)}
         />
       )}
       {status?.error ? (
@@ -180,13 +195,15 @@ function ChatPage() {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/** The month calendar under the date: Monday first, a dot on the days talked; a click jumps to that day. */
-function MonthCalendar(props: { onPick: (day: string) => void; onClose: () => void }) {
+/** The month calendar under the date (a floating card, fit.ts keeps it in the window): Monday first, a dot on the days
+ *  talked; a click jumps to that day. */
+function MonthCalendar(props: { at: Anchor; onPick: (day: string) => void; onClose: () => void }) {
   const today = new Date();
   const [at, setAt] = useState({ y: today.getFullYear(), m: today.getMonth() });
   const month = `${at.y}-${pad(at.m + 1)}`;
   const days = useQuery({ queryKey: ["youzi", "main-days", month], queryFn: () => youziApi.mainDays(month) }).data ?? [];
   const box = useRef<HTMLDivElement>(null);
+  const place = useFit(box, props.at);
   const close = useRef(props.onClose);
   close.current = props.onClose;
   useEffect(() => {
@@ -206,8 +223,8 @@ function MonthCalendar(props: { onPick: (day: string) => void; onClose: () => vo
   const count = new Date(at.y, at.m + 1, 0).getDate();
   const isNow = at.y === today.getFullYear() && at.m === today.getMonth();
   const move = (d: number) => setAt(({ y, m }) => ({ y: m + d < 0 ? y - 1 : m + d > 11 ? y + 1 : y, m: (m + d + 12) % 12 }));
-  return (
-    <div ref={box} className="yz-cal rounded-card border bg-card">
+  return createPortal(
+    <div ref={box} role="dialog" aria-label="月历" className="yz-cal pm-float animate-pop-in" style={place} data-hand="card" data-seed={1614} data-amp="0.8">
       <div className="yz-cal-h">
         <IconButton label="上个月" onClick={() => move(-1)}>
           <ChevronLeft size={16} />
@@ -239,6 +256,7 @@ function MonthCalendar(props: { onPick: (day: string) => void; onClose: () => vo
           );
         })}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

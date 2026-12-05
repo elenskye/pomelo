@@ -4,22 +4,22 @@
 // 人格 (2.0 P3) edits the persona; 记忆本 (2.0 P5, Memo.tsx); 子对话模板 and 提示词模板 (2.0 P6: SideTemplates.tsx,
 // PromptTemplates.tsx); 每处的预设 (2.0 P8, Places.tsx); 看全文 (2.0 P4) shows what the main conversation's next message sends, block by block. The chapter open last is remembered; other pages open
 // one with the location's state (nav.ts).
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { errorText, useToast } from "@/shared/feedback";
+import { useQuery } from "@tanstack/react-query";
+import { usePageContext } from "@/app/pageContext";
 import { ChevronDown, ChevronRight, CircleCheck, Eye, Hammer } from "@/shared/icons";
 import { Tip } from "@/shared/handParts";
 import { PageHeader, Picked } from "@/shared/ui";
 import { Section } from "@/settings/layout";
 import { HANDBOOK_KEY, useYouziUi, youziApi, type HandbookAgent, type HandbookPrompt, type HandbookTool, type ToolEffect } from "../api";
 import { MemoChapter } from "../Memo";
-import { ProfilePicker } from "../ModelMenu";
 import { FlowChart, SkillsChapter } from "../Plugins";
-import { DataChapter, HelperPicker, PrivacyChapter, ServicesChapter, TidyPicker } from "./Local";
+import { Pick } from "../SideSetup";
+import { DataChapter, PrivacyChapter, ServicesChapter } from "./Local";
 import { McpChapter } from "./Mcp";
 import { PersonaChapter } from "./Persona";
-import { PlacesChapter } from "./Places";
+import { AgentPresets, PlacesChapter, agentPicks } from "./Places";
 import { PromptBody, PromptMarks, UpgradeDot } from "./PromptEdit";
 import { PromptTemplatesChapter } from "./PromptTemplates";
 import { SideTemplatesChapter } from "./SideTemplates";
@@ -46,6 +46,7 @@ export function HandbookPage() {
     if (req?.prompt) setFocus(req.prompt);
   }, [req]);
   const upgraded = useHandbook()?.prompts.some((p) => p.base != null) ?? false;
+  usePageContext({ module: "youzi", page: `手册 · ${CHAPTERS.find((c) => c.value === shown)?.label ?? ""}` });
   return (
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader title="手册" />
@@ -165,9 +166,10 @@ function ToolRow(props: { tool: HandbookTool }) {
           {t.fields.length > 0 && (
             <p className="flex flex-wrap items-center gap-1.5 text-xs">
               {t.fields.map((f) => (
-                <span key={f.name} title={f.ask || undefined} className={`rounded-full border px-2 py-0.5 ${f.required ? "" : "text-muted-foreground"}`}>
+                <span key={f.name} className="pm-chip pm-cat-sky pm-tip-host">
                   {f.label}
-                  {f.required && <span className="text-destructive"> *</span>}
+                  {f.required && <span className="text-destructive">*</span>}
+                  {f.ask && <Tip>{f.ask}</Tip>}
                 </span>
               ))}
             </p>
@@ -259,18 +261,13 @@ function AgentsChapter() {
 function AgentCard(props: { agent: HandbookAgent; prompts: HandbookPrompt[]; tools: HandbookTool[] }) {
   const a = props.agent;
   const [prompt, setPrompt] = useState<string | null>(null);
-  const helper = a.id === "helper-write" ? "write" : a.id === "helper-fill" ? "fill" : null;
   const shownPrompt = props.prompts.find((p) => p.key === prompt);
   return (
     <div className="space-y-3 rounded-card border bg-card px-4 py-3 text-sm">
       <p className="font-bold">{a.name}</p>
       <Line label="预设">
-        {helper ? (
-          <HelperPicker which={helper} />
-        ) : a.id === "tidy" ? (
-          <TidyPicker />
-        ) : a.id === "worker" ? (
-          <WorkerPicker value={a.profiles[0]?.code ?? null} />
+        {agentPicks(a.id) ? (
+          <AgentPresets id={a.id} />
         ) : (
           <span className="flex flex-wrap gap-x-4 gap-y-1">
             {a.profiles.map((p) => (
@@ -288,20 +285,19 @@ function AgentCard(props: { agent: HandbookAgent; prompts: HandbookPrompt[]; too
             {a.prompts.map((k) => {
               const p = props.prompts.find((x) => x.key === k);
               return (
-                <button
+                <Pick
                   key={k}
-                  type="button"
-                  aria-pressed={prompt === k}
+                  small
+                  on={prompt === k}
                   onClick={() => setPrompt(prompt === k ? null : k)}
-                  className="pm-chip pm-cat-yuzu outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  style={prompt === k ? ({ boxShadow: "inset 0 0 0 1.6px var(--color-pen)" } as CSSProperties) : undefined}
-                >
-                  <span className="flex items-center gap-1">
-                    {p?.name ?? k}
-                    {p?.base != null && <UpgradeDot />}
-                    {p?.changed && <span className="size-1.5 rounded-full bg-current opacity-50" aria-label="改过" />}
-                  </span>
-                </button>
+                  label={
+                    <span className="flex items-center gap-1">
+                      {p?.name ?? k}
+                      {p?.base != null && <UpgradeDot />}
+                      {p?.changed && <span className="size-1.5 rounded-full bg-current opacity-50" aria-label="改过" />}
+                    </span>
+                  }
+                />
               );
             })}
           </span>
@@ -320,14 +316,6 @@ function AgentCard(props: { agent: HandbookAgent; prompts: HandbookPrompt[]; too
       )}
     </div>
   );
-}
-
-/** Worker's preset (delegate.rs `WORKER_PREF`; null = 柚子现在选的). */
-export function WorkerPicker(props: { value: string | null; block?: boolean }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const set = (m: string | null) => void youziApi.workerProfile(m).then(() => qc.invalidateQueries({ queryKey: HANDBOOK_KEY }), (e) => toast(errorText(e), "error"));
-  return <ProfilePicker label="Worker" follow="柚子现在选的" value={props.value} onChange={set} block={props.block} />;
 }
 
 function Line(props: { label: string; children: ReactNode }) {

@@ -1,6 +1,6 @@
 // 今日简报 (top of 首页; rules in Rust youzi/brief.rs): on showing, asks for today's brief once
 // (written in the background, polled while writing); 重写 / 重试 write it again. Hidden when 柚子 is
-// hidden or the brief is off (管理 → 定时).
+// hidden or the brief is off (柚子 → 定时).
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { BRIEF_KEY, youziApi, useBrief, type Brief } from "@/modules/youzi/api";

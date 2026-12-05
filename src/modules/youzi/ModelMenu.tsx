@@ -44,6 +44,20 @@ export function StatusDot(props: { dot: Dot | "cloud" }) {
   );
 }
 
+/** The header menus' face: a status dot, the name, then (when it opens) an arrow. */
+function MenuFace(props: { dot: Dot | "cloud"; name: string; missingKey?: boolean; open?: boolean }) {
+  return (
+    <>
+      <span className="flex items-center gap-2">
+        <StatusDot dot={props.dot} />
+        <span className="max-w-56 truncate">{props.name}</span>
+        {props.missingKey && <span className="text-xs text-destructive">缺 Key</span>}
+      </span>
+      {props.open !== undefined && <ChevronDown size={14} className={`text-muted-foreground transition-transform duration-150 ${props.open ? "rotate-180" : ""}`} />}
+    </>
+  );
+}
+
 export function ModelMenu(props: { status: YouziStatus }) {
   const s = props.status;
   const toast = useToast();
@@ -55,29 +69,21 @@ export function ModelMenu(props: { status: YouziStatus }) {
     s.local.active && !s.local.working && !localBusy
       ? [{ label: "停止本地模型", onSelect: () => void youziApi.stopModel().then(refresh, (e) => toast(errorText(e), "error")) }]
       : [];
-  const trigger = (
-    <span className="flex items-center gap-2">
-      <StatusDot dot={label.dot} />
-      <span className="max-w-56 truncate">{label.title}</span>
-      {label.missingKey && <span className="text-xs text-destructive">缺 Key</span>}
-    </span>
-  );
   if (s.local.working)
-    return <span className="inline-flex items-center gap-1.5 rounded-control border bg-card py-1.5 pr-3 pl-3 text-sm text-muted-foreground">{trigger}</span>;
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-control border bg-card py-1.5 pr-3 pl-3 text-sm text-muted-foreground">
+        <MenuFace dot={label.dot} name={label.title} missingKey={label.missingKey} />
+      </span>
+    );
   return (
     <Dropdown
-      ariaLabel="选择模型预设"
+      ariaLabel="选择预设"
       align="end"
       value={s.selection}
       options={profileOptions(s)}
       actions={actions}
       onChange={(choice) => void youziApi.select(choice).then(refresh, (e) => toast(errorText(e), "error"))}
-      renderTrigger={(_, open) => (
-        <>
-          {trigger}
-          <ChevronDown size={14} className={`text-muted-foreground transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
-        </>
-      )}
+      renderTrigger={(_, open) => <MenuFace dot={label.dot} name={label.title} missingKey={label.missingKey} open={open} />}
     />
   );
 }
@@ -95,15 +101,7 @@ export function SideModelMenu(props: { status: YouziStatus; profile: string | nu
       value={mine ? props.profile! : ""}
       options={[{ value: "", label: "柚子现在选的" }, ...own]}
       onChange={(v) => props.onChange(v || null)}
-      renderTrigger={(_, open) => (
-        <>
-          <span className="flex items-center gap-2">
-            {mine ? <StatusDot dot={mine.model.startsWith("cloud:") ? "cloud" : "off"} /> : <StatusDot dot={label.dot} />}
-            <span className="max-w-56 truncate">{mine?.name ?? label.title}</span>
-          </span>
-          <ChevronDown size={14} className={`text-muted-foreground transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
-        </>
-      )}
+      renderTrigger={(_, open) => <MenuFace dot={mine ? (mine.model.startsWith("cloud:") ? "cloud" : "off") : label.dot} name={mine?.name ?? label.title} open={open} />}
     />
   );
 }

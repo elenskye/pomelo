@@ -9,6 +9,7 @@ import { api, type AppInfo } from "@/shared/ipc";
 import { Button } from "@/shared/ui";
 import { IDLE_MS, VAULT_KEY, VAULT_STATUS_KEY, vaultApi, type VaultStatus } from "@/modules/vault/api";
 import { SCHEDULES_KEY, SIDES_KEY, useYouziStatus } from "@/modules/youzi/api";
+import { sideState } from "@/modules/youzi/handbook/nav";
 import { Bloom } from "./Bloom";
 import { DeskCommon, PaperStack } from "./Desk";
 import { StickerBook } from "./StickerBook";
@@ -118,7 +119,7 @@ function useCapture(enabled: boolean) {
       listen("capture-saved", () => void qc.invalidateQueries()),
       listen<number>("capture-chat", (e) =>
         void qc.invalidateQueries({ queryKey: SIDES_KEY }).then(() =>
-          open.current("/youzi/sides", { open: { module: "youzi", kind: "side", id: e.payload, title: "", detail: null, parent: null, day: null, amount: null, currency: null, flow: null } }),
+          open.current("/youzi/sides", sideState(e.payload)),
         ),
       ),
       listen<{ path: string; hit: unknown }>("capture-open", (e) => open.current(e.payload.path, { open: e.payload.hit })),
@@ -385,7 +386,7 @@ function Shell() {
           )}
           {tabs.book && ok && (
             <Oops where="贴纸簿" look="layer" onClose={() => tabs.setBook(false)}>
-              <StickerBook onClose={() => tabs.setBook(false)} onAsk={ok && !hidden.includes("youzi") && !path.startsWith("/youzi") ? askChat : null} />
+              <StickerBook onClose={() => tabs.setBook(false)} onAsk={chatUsable ? askChat : null} />
             </Oops>
           )}
         </div>
@@ -398,15 +399,7 @@ function Shell() {
         )}
         {bloom && ok && (
           <Oops where="柚子瓣" look="layer" onClose={() => setBloom(null)}>
-          <Bloom
-            anchor={bloom}
-            onClose={() => setBloom(null)}
-            onAsk={
-              ok && !hidden.includes("youzi") && !path.startsWith("/youzi")
-                ? askChat
-                : null
-            }
-          />
+            <Bloom anchor={bloom} onClose={() => setBloom(null)} onAsk={chatUsable ? askChat : null} />
           </Oops>
         )}
       </div>
@@ -414,7 +407,7 @@ function Shell() {
       <CheerLayer />
       {searching && (
         <Oops where="找东西" look="layer" onClose={() => setSearching(false)}>
-          <SearchBox onClose={() => setSearching(false)} onAsk={ok && !hidden.includes("youzi") && !path.startsWith("/youzi") ? askChat : null} />
+          <SearchBox onClose={() => setSearching(false)} onAsk={chatUsable ? askChat : null} />
         </Oops>
       )}
     </div>

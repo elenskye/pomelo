@@ -6,12 +6,11 @@ import { useEffect, useRef, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Send, Square, SquarePen } from "@/shared/icons";
+import { FolderPlus, Send, Square, SquarePen } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button, IconButton, TextArea } from "@/shared/ui";
 import { onLocal } from "@/modules/youzi/api";
-import { useConversation } from "@/modules/youzi/conversation";
-import { openFile } from "@/modules/youzi/Files";
+import { transcriptActions, useConversation } from "@/modules/youzi/conversation";
 import { IssueNotice, ModelMenu } from "@/modules/youzi/ModelMenu";
 import { Transcript, type TranscriptHandle } from "@/modules/youzi/Transcript";
 import { PrepNotices } from "@/modules/youzi/useChat";
@@ -89,20 +88,7 @@ function Chat(props: Props) {
           <p className="selectable flex-1 px-2 pt-6 text-center text-sm text-destructive">{status.error}</p>
         ) : (
           talking && (
-            <Transcript
-              ref={transcript}
-              compact
-              sessionKey={`capture-${c.current}`}
-              messages={c.shown}
-              busy={busy}
-              onAskFollowUp={c.followUp}
-              empty={null}
-              onEdit={(m, text) => void c.versionRun(m, text)}
-              onRegenerate={(m) => void c.versionRun(m, null)}
-              onSwitch={c.switchVersion}
-              onOpenFile={(id) => openFile(id, toast)}
-              onStop={c.stop}
-            />
+            <Transcript ref={transcript} compact sessionKey={`capture-${c.current}`} messages={c.shown} busy={busy} {...transcriptActions(c, toast)} />
           )
         )}
         {issue && <IssueNotice issue={issue} />}
@@ -132,9 +118,9 @@ function Chat(props: Props) {
         )}
         <span className="flex-1" />
         {talking && c.current != null && (
-          <Button variant="ghost" onClick={keep}>
-            去 Pomelo 接着聊
-          </Button>
+          <IconButton label="存成子对话" disabled={busy} onClick={keep}>
+            <FolderPlus size={15} />
+          </IconButton>
         )}
         {c.live || c.activeHere ? (
           <Button onClick={c.stop}>

@@ -4,19 +4,20 @@
 // before its first question (no drafts, no projects); its switch and libraries are read from Rust. 2.0 P6: the Inbox, first
 // and fixed (no rename, delete or drag): what was attached, plus files and pages added here; a copy there can be renamed or
 // taken out (the attachment stays in its conversation).
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { Archive, Check, ChevronDown, ChevronRight, Ellipsis, FileText, Folder, Globe, LibraryBig, Plus } from "@/shared/icons";
+import { Archive, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, FileText, Folder, Globe, LibraryBig, Plus } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
+import { useFit, type Anchor } from "@/shared/fit";
+import { Tip } from "@/shared/handParts";
 import { InlineName } from "@/shared/InlineName";
-import { Modal } from "@/shared/Modal";
 import { useSortable } from "@/shared/sortable";
-import { IconButton, PageHeader, RefreshButton, Switch, TextInput } from "@/shared/ui";
-import { youziApi, type KbDraft, type KbLibrary, type KbPlan, type KbSource } from "./api";
-import { toolClass, usePopover } from "./Composer";
+import { EmptyState, IconButton, PageHeader, Picked, RefreshButton, Switch } from "@/shared/ui";
+import { youziApi, type KbLibrary, type KbSource } from "./api";
+import { toolClass } from "./Composer";
 import { WebDialog, useImport } from "./Files";
 
 const KB_KEY = ["youzi", "kb"];
@@ -30,7 +31,7 @@ const home = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
 
 const convKey = (id: number | null) => ["youzi", "kb-conversation", id];
 
-/** The 知识库 switch and libraries of conversation `current`. */
+/** The 知识库 switch and libraries of conversation `current` (Rust reads them when a question goes). */
 export function useKnowledge(current: number | null) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -45,19 +46,21 @@ export function useKnowledge(current: number | null) {
   const toggle = () => current != null && done(youziApi.conversationKnowledge(current, !on));
   /** [] = all; choosing turns the switch on. */
   const choose = (ids: number[]) => current != null && done(youziApi.conversationLibraries(current, ids));
-  /** Rust reads a saved conversation's own choice. */
-  const forSend: KbDraft | null = null;
-  return { on, own, toggle, choose, forSend, clear: (_key: string) => {} };
+  return { on, own, toggle, choose };
 }
 
 /** The composer's 知识库 button (pressed: this conversation searches) and its menu of libraries. */
-export function KnowledgeButton(props: { kb: ReturnType<typeof useKnowledge>; plan: KbPlan | null; onManage: () => void }) {
+export function KnowledgeButton(props: { kb: ReturnType<typeof useKnowledge>; onManage: () => void }) {
   const { kb } = props;
   const libraries = useKnowledgeBase().data?.libraries ?? [];
-  const p = usePopover(264);
+  const anchor = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<Anchor | null>(null);
+  const toggleMenu = () => {
+    const r = anchor.current?.getBoundingClientRect();
+    setAt(at || !r ? null : { left: r.left, top: r.top, bottom: r.bottom });
+  };
   const none = libraries.length === 0;
   const following = kb.own.filter((id) => libraries.some((l) => l.id === id)).length === 0;
-  const followLabel = "全部";
   const pick = (id: number) => {
     const next = following ? [id] : kb.own.includes(id) ? kb.own.filter((x) => x !== id) : [...kb.own, id];
     kb.choose(next);
@@ -67,66 +70,76 @@ export function KnowledgeButton(props: { kb: ReturnType<typeof useKnowledge>; pl
   const check = (on: boolean) => <Check size={14} className={`shrink-0 text-primary ${on ? "" : "invisible"}`} />;
   return (
     <>
-      <div ref={p.anchor} className="flex shrink-0 items-center">
-        <button
-          type="button"
-          aria-pressed={pressed}
-          onClick={() => (none ? p.setOpen(!p.open) : kb.toggle())}
-          className={`${toolClass} rounded-r-none pr-1 ${pressed ? "bg-accent text-accent-foreground" : ""}`}
-        >
+      <div ref={anchor} className="flex shrink-0 items-center">
+        <button type="button" aria-pressed={pressed} onClick={() => (none ? toggleMenu() : kb.toggle())} className={`${toolClass} rounded-r-none pr-1 ${pressed ? "bg-accent text-accent-foreground" : ""}`}>
           <LibraryBig size={14} /> 知识库
         </button>
         <button
           type="button"
           aria-label="选择知识库"
-          aria-expanded={p.open}
-          onClick={() => p.setOpen(!p.open)}
-          className={`${toolClass} rounded-l-none px-1 ${pressed ? "bg-accent text-accent-foreground" : ""} ${p.open ? "bg-muted text-foreground" : ""}`}
+          aria-expanded={!!at}
+          onClick={toggleMenu}
+          className={`${toolClass} rounded-l-none px-1 ${pressed ? "bg-accent text-accent-foreground" : ""} ${at ? "bg-muted text-foreground" : ""}`}
         >
           <ChevronDown size={12} />
         </button>
       </div>
-      {p.open &&
-        createPortal(
-          <div
-            ref={p.pop}
-            role="dialog"
-            aria-label="知识库"
-            style={{ position: "fixed", left: p.pos?.left ?? 0, bottom: p.pos?.bottom ?? 0, visibility: p.pos ? "visible" : "hidden" }}
-            className="z-40 w-64 animate-pop-in rounded-card border bg-popover p-1.5 text-foreground shadow-lg"
+      {at && (
+        <KbMenu at={at} onClose={() => setAt(null)}>
+          {none ? (
+            <p className="px-2 py-1.5 text-sm text-muted-foreground">还没有知识库</p>
+          ) : (
+            <div className="-m-1 min-h-0 overflow-y-auto p-1">
+              <button type="button" role="menuitemradio" aria-checked={following} onClick={() => kb.choose([])} className={row}>
+                {check(following)} <span className="min-w-0 flex-1 truncate">全部</span>
+              </button>
+              {libraries.map((l) => (
+                <button key={l.id} type="button" role="menuitemcheckbox" aria-checked={!following && kb.own.includes(l.id)} onClick={() => pick(l.id)} className={row}>
+                  {check(!following && kb.own.includes(l.id))} <span className="min-w-0 flex-1 truncate">{l.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="mx-1 my-1 shrink-0 border-t" />
+          <button
+            type="button"
+            className={`${row} shrink-0`}
+            onClick={() => {
+              setAt(null);
+              props.onManage();
+            }}
           >
-            {none ? (
-              <p className="px-2 py-1.5 text-sm text-muted-foreground">还没有知识库</p>
-            ) : (
-              <>
-                <div className="-m-1 max-h-60 overflow-y-auto p-1">
-                  <button type="button" role="menuitemradio" aria-checked={following} onClick={() => kb.choose([])} className={row}>
-                    {check(following)} <span className="min-w-0 flex-1 truncate">{followLabel}</span>
-                  </button>
-                  {libraries.map((l) => (
-                    <button key={l.id} type="button" role="menuitemcheckbox" aria-checked={!following && kb.own.includes(l.id)} onClick={() => pick(l.id)} className={row}>
-                      {check(!following && kb.own.includes(l.id))} <span className="min-w-0 flex-1 truncate">{l.name}</span>
-                    </button>
-                  ))}
-                </div>
-                {kb.on && props.plan && props.plan.skipped.length > 0 && <p className="px-2 pt-1 text-xs text-muted-foreground">云端不查：{props.plan.skipped.join("、")}</p>}
-              </>
-            )}
-            <div className="mx-1 my-1 border-t" />
-            <button
-              type="button"
-              className={row}
-              onClick={() => {
-                p.setOpen(false);
-                props.onManage();
-              }}
-            >
-              <span className="w-3.5" /> 管理知识库…
-            </button>
-          </div>,
-          document.body,
-        )}
+            <span className="w-3.5" /> 知识库
+          </button>
+        </KbMenu>
+      )}
     </>
+  );
+}
+
+/** The 知识库 menu: a floating card by its button (fit.ts keeps it in the window); a press outside or Esc closes it. */
+function KbMenu(props: { at: Anchor; onClose: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const place = useFit(box, props.at);
+  const close = useRef(props.onClose);
+  close.current = props.onClose;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      close.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  return createPortal(
+    <>
+      <div className="fixed inset-0 z-[69]" onMouseDown={props.onClose} aria-hidden />
+      <div ref={box} role="dialog" aria-label="知识库" className="pm-float w-64 animate-pop-in text-foreground" style={{ ...place, padding: "8px" }} data-hand="card" data-seed={1612} data-amp="0.8">
+        {props.children}
+      </div>
+    </>,
+    document.body,
   );
 }
 
@@ -139,95 +152,91 @@ export function KnowledgePage() {
   const data = useKnowledgeBase(true).data;
   const libraries = data?.libraries ?? [];
   const [chosen, setChosen] = useState<number | null>(null);
-  const [naming, setNaming] = useState<{ id: number | null; name: string } | null>(null);
+  /** 新增: the name is typed in place at the top of the column. */
+  const [adding, setAdding] = useState(false);
   useEffect(() => void youziApi.kbScan().catch(() => {}), []);
   const shown = libraries.find((l) => l.id === chosen) ?? libraries[0];
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: KB_KEY });
     void qc.invalidateQueries({ queryKey: ["youzi", "kb-conversation"] });
   };
-  const sort = useSortable((ids) => void youziApi.kbLibrariesReorder(ids).then(refresh, (e) => toast(errorText(e), "error")));
+  const fail = (e: unknown) => toast(errorText(e), "error");
+  const sort = useSortable((ids) => void youziApi.kbLibrariesReorder(ids).then(refresh, fail));
+  const create = (name: string) =>
+    void youziApi.kbLibraryCreate(name).then((id) => {
+      setChosen(id);
+      refresh();
+    }, fail);
+  const rowClass = (on: boolean) => `side-row w-full gap-2 px-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "on" : ""}`;
+  const building = (l: KbLibrary) => l.sources.some((s) => s.building) && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" aria-label="正在建立索引" />;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="知识库" right={<RefreshButton label="重新读文件夹" onRefresh={async () => { await youziApi.kbScan(); await qc.invalidateQueries({ queryKey: KB_KEY }); }} />} />
+      <PageHeader
+        title="知识库"
+        right={
+          <RefreshButton
+            label="重新读文件夹"
+            onRefresh={async () => {
+              await youziApi.kbScan();
+              await qc.invalidateQueries({ queryKey: KB_KEY });
+            }}
+          />
+        }
+      />
       <div className="flex min-h-0 flex-1 px-8 pb-8">
-      <div className="flex min-h-0 flex-1 rounded-card border bg-card">
-        <nav aria-label="库" className="flex w-52 shrink-0 flex-col overflow-y-auto border-r px-3 py-3">
-          <div className="flex items-center justify-end px-2 pb-1">
-            <IconButton label="新建库" onClick={() => setNaming({ id: null, name: "" })}>
-              <Plus size={13} />
-            </IconButton>
-          </div>
-          {libraries
-            .filter((l) => l.inbox)
-            .map((l) => (
-              <button
-                key={l.id}
-                type="button"
-                onClick={() => setChosen(l.id)}
-                aria-current={l.id === shown?.id}
-                className={`flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${l.id === shown?.id ? "bg-accent" : "hover:bg-muted/70"}`}
-              >
-                <Archive size={14} className="shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate">{l.name}</span>
-                {l.sources.some((s) => s.building) && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" aria-label="正在建立索引" />}
-              </button>
-            ))}
-          <div ref={sort.listRef}>
-            {libraries.filter((l) => !l.inbox).map((l) => (
-              <div key={l.id} {...sort.item(l.id)} className="group">
-                <button
-                  type="button"
-                  {...sort.handle(l.id)}
-                  onClick={() => setChosen(l.id)}
-                  aria-current={l.id === shown?.id}
-                  className={`flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${l.id === shown?.id ? "bg-accent" : "hover:bg-muted/70"}`}
-                >
-                  <span className="min-w-0 flex-1 truncate">{l.name}</span>
-                  {l.sources.some((s) => s.building) && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" aria-label="正在建立索引" />}
-                </button>
+        <div className="flex min-h-0 flex-1 rounded-card border bg-card">
+          <nav aria-label="库" className="side-list flex w-52 shrink-0 flex-col px-3 py-3">
+            <div className="flex items-center justify-end px-2 pb-1">
+              <IconButton label="新增" onClick={() => setAdding(true)}>
+                <Plus size={13} />
+              </IconButton>
+            </div>
+            {adding && (
+              <div className="px-1 pb-1">
+                <InlineName
+                  initial=""
+                  label="名称"
+                  max={30}
+                  onDone={(name) => {
+                    setAdding(false);
+                    if (name) create(name);
+                  }}
+                />
               </div>
-            ))}
+            )}
+            <div className="-m-1 min-h-0 flex-1 space-y-1 overflow-y-auto p-1">
+              {libraries
+                .filter((l) => l.inbox)
+                .map((l) => (
+                  <button key={l.id} type="button" onClick={() => setChosen(l.id)} aria-current={l.id === shown?.id} className={rowClass(l.id === shown?.id)}>
+                    {l.id === shown?.id && <Picked seed={1480} />}
+                    <Archive size={14} className="shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">{l.name}</span>
+                    {building(l)}
+                  </button>
+                ))}
+              <div ref={sort.listRef} className="space-y-1">
+                {libraries
+                  .filter((l) => !l.inbox)
+                  .map((l, i) => (
+                    <div key={l.id} {...sort.item(l.id)}>
+                      <button type="button" {...sort.handle(l.id)} onClick={() => setChosen(l.id)} aria-current={l.id === shown?.id} className={rowClass(l.id === shown?.id)}>
+                        {l.id === shown?.id && <Picked seed={1481 + i} />}
+                        <span className="min-w-0 flex-1 truncate">{l.name}</span>
+                        {building(l)}
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          </nav>
+          <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-6 py-5">
+            {data?.error && <p className="mb-3 rounded-control bg-destructive/10 px-3 py-2 text-sm text-destructive">索引失败：{data.error}</p>}
+            {shown ? <LibraryPane library={shown} onChanged={refresh} /> : data && <EmptyState title="还没有知识库" />}
           </div>
-        </nav>
-        <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
-          {data?.error && <p className="mb-3 rounded-control bg-destructive/10 px-3 py-2 text-sm text-destructive">索引失败：{data.error}</p>}
-          {shown ? <LibraryPane library={shown} onChanged={refresh} /> : data && <p className="py-10 text-center text-sm text-muted-foreground">还没有知识库</p>}
         </div>
       </div>
-      </div>
-      {naming && (
-        <NameDialog
-          initial={naming.name}
-          title="新建库"
-          onSave={async (name) => {
-            setChosen(await youziApi.kbLibraryCreate(name));
-            refresh();
-          }}
-          onClose={() => setNaming(null)}
-        />
-      )}
     </div>
-  );
-}
-
-/** 新建库：只要一个名字。 */
-function NameDialog(props: { title: string; initial: string; onSave: (name: string) => Promise<void>; onClose: () => void }) {
-  const [name, setName] = useState(props.initial);
-  const [error, setError] = useState<string | null>(null);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      await props.onSave(name);
-      props.onClose();
-    } catch (err) {
-      setError(errorText(err));
-    }
-  };
-  return (
-    <Modal title={props.title} onClose={props.onClose} onSubmit={submit} error={error} submitLabel="保存">
-      <TextInput autoFocus aria-label="名称" value={name} maxLength={30} onChange={(e) => setName(e.target.value)} />
-    </Modal>
   );
 }
 
@@ -251,7 +260,7 @@ function LibraryPane(props: { library: KbLibrary; onChanged: () => void }) {
     if (await confirm({ title: `删除知识库「${l.name}」？`, confirmLabel: "删除", danger: true })) act(youziApi.kbLibraryDelete(l.id));
   };
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex items-center gap-2">
         {renaming ? (
           <div className="min-w-0 flex-1">
@@ -282,20 +291,20 @@ function LibraryPane(props: { library: KbLibrary; onChanged: () => void }) {
           )}
         />
         {!l.inbox && (
-        <Dropdown<string | null>
-          plain
-          ariaLabel={`知识库操作：${l.name}`}
-          value={null}
-          align="end"
-          options={[{ value: "rename", label: "改名" }]}
-          actions={[{ label: <span className="text-destructive">删除库…</span>, onSelect: () => void removeLibrary() }]}
-          onChange={(v) => v === "rename" && setRenaming(true)}
-          renderTrigger={() => <Ellipsis size={14} />}
-          triggerClassName="rounded-control p-1.5 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        />
+          <Dropdown<string | null>
+            plain
+            ariaLabel={`知识库操作：${l.name}`}
+            value={null}
+            align="end"
+            options={[{ value: "rename", label: "改名" }]}
+            actions={[{ label: <span className="text-destructive">删除库…</span>, onSelect: () => void removeLibrary() }]}
+            onChange={(v) => v === "rename" && setRenaming(true)}
+            renderTrigger={() => <Ellipsis size={14} />}
+            triggerClassName="rounded-control p-1.5 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          />
         )}
       </div>
-      {!l.sources.length && !l.inbox && <p className="py-8 text-center text-sm text-muted-foreground">还没有文件夹或网页</p>}
+      {!l.sources.length && !l.inbox && <EmptyState title="还没有文件夹或网页" />}
       <div className="flex flex-col">
         {l.sources.map((s) => (
           <SourceRow key={s.id} source={s} act={act} confirm={confirm} />
@@ -374,8 +383,10 @@ function SourceRow(props: { source: KbSource; act: (p: Promise<unknown>) => void
             )}
           </p>
         </div>
-        <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-          发给云端 <Switch label={`${s.name} 发给云端`} checked={s.cloud} onChange={(v) => props.act(youziApi.kbSourceCloud(s.id, v))} />
+        <label className="pm-tip-host flex shrink-0 items-center gap-1.5 text-muted-foreground">
+          <Cloud size={14} />
+          <Switch label={`${s.name} 发给云端`} checked={s.cloud} onChange={(v) => props.act(youziApi.kbSourceCloud(s.id, v))} />
+          <Tip>发给云端</Tip>
         </label>
         <Dropdown<string | null>
           plain

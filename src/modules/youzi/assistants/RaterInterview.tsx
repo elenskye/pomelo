@@ -21,6 +21,7 @@ import { Button, EmptyState, Field, IconButton, Segmented, TextArea, TextInput }
 import { MarkdownView } from "../MarkdownView";
 import { WEB_SKILL, youziApi, useYouziStatus, useTemplates, type ChatMessage } from "../api";
 import { Composer, toolClass, type ComposerHandle } from "../Composer";
+import { useYouziNav } from "../handbook/nav";
 import { openFile } from "../Files";
 import { SkillChips, useAskedSkills } from "../Plugins";
 import { Transcript, type TranscriptHandle } from "../Transcript";
@@ -334,6 +335,7 @@ function RecordStart(props: { jobs: Job[]; job: number | null; next: (j: Job | n
 function RecordChat(props: { session: number; close: () => void; saved: (out: RaterInterviews, more: boolean) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const go = useYouziNav();
   const status = useYouziStatus().data;
   const templates = useTemplates().data ?? [];
   const ref = useRef<HTMLDialogElement>(null);
@@ -350,7 +352,7 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
   const draftKey = `rater-record:${current}`;
   const ask = useAskedSkills(draftKey);
   const web = ask.skills.find((s) => s.key === WEB_SKILL);
-  const prep = usePrepare({ current, knowledge: null, knowledgeOn: true });
+  const prep = usePrepare({ current, knowledgeOn: true });
   const busy = writing || prep.preparing != null;
   const [confirming, setConfirming] = useState(false);
   const [confirm, confirmDialog] = useConfirm();
@@ -363,9 +365,9 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
 
   const send = async (text: string) => {
     prep.clearFail();
-    const got = await prep.prepareFor(text, []);
+    const got = await prep.prepareFor(text);
     if ("error" in got) { prep.failCard(got, () => composer.current?.send()); return false; }
-    const extras = { attachments: [], passages: got.passages, memories: got.memories };
+    const extras = { attachments: [], passages: got.passages, memories: [] };
     const sent = await run("send", [text], (on) => youziApi.send(current, text, extras, null, ask.asked, on), [], null);
     if (sent) ask.clear(draftKey);
     return !!sent;
@@ -374,9 +376,9 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
     const saved = messages.data ?? [];
     const q = text != null ? m : saved[saved.findIndex((x) => x.id === m.id) - 1];
     prep.clearFail();
-    const got = await prep.prepareFor(text ?? q?.content ?? "", []);
+    const got = await prep.prepareFor(text ?? q?.content ?? "");
     if ("error" in got) { prep.failCard(got, () => void versionRun(m, text)); return; }
-    void run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, got.passages, got.memories, on) : youziApi.regenerate(m.id, got.passages, got.memories, on)));
+    void run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, got.passages, [], on) : youziApi.regenerate(m.id, got.passages, [], on)));
   };
   const stop = () => { const runId = live?.runId ?? activeHere?.run; if (runId != null) void youziApi.stop(runId).catch((e) => toast(errorText(e), "error")); };
   const switchVersion = (m: ChatMessage, delta: -1 | 1) => void youziApi.switchVersion(m.id, delta).then(() => qc.invalidateQueries({ queryKey: messagesKey(current) }), (e) => toast(errorText(e), "error"));
@@ -401,7 +403,7 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
           <Transcript ref={transcript} compact sessionKey={`rater-record-${current}`} messages={shownWith(messages.data ?? [])} busy={busy} empty={<p className="text-base">说说这场面试吧</p>} onEdit={(m, text) => void versionRun(m, text)} onRegenerate={(m) => void versionRun(m, null)} onSwitch={switchVersion} onOpenFile={(id) => openFile(id, toast)} onStop={stop} />
           <div className="space-y-2 px-4 pt-2 pb-4">
             <PrepNotices prep={prep} />
-            <Composer ref={composer} draftKey={draftKey} busy={busy} templates={templates} onManageTemplates={() => toast("模板在柚子页管理")} skills={ask.usable} onAskSkill={ask.toggle}
+            <Composer ref={composer} draftKey={draftKey} busy={busy} templates={templates} onManageTemplates={() => go.handbook("templates")} skills={ask.usable} onAskSkill={ask.toggle}
               tools={web?.enabled && <button type="button" aria-pressed={ask.asked.includes(WEB_SKILL)} onClick={() => ask.toggle(WEB_SKILL)} className={`${toolClass} ${ask.asked.includes(WEB_SKILL) ? "bg-accent text-accent-foreground" : ""}`}><Globe size={14} /> 联网</button>}
               chips={ask.asked.length > 0 && <div className="flex flex-wrap gap-1.5 px-3 pt-2.5"><SkillChips skills={ask.skills} asked={ask.asked} onRemove={ask.toggle} /></div>}
               onSend={send} onStop={stop} />
