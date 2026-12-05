@@ -14,7 +14,7 @@ import { toolClass, type ComposerHandle } from "./Composer";
 import { openFile } from "./Files";
 import { KnowledgeButton, useKnowledge } from "./Knowledge";
 import { useYouziNav } from "./handbook/nav";
-import { useAskedSkills } from "./Plugins";
+import { useAskedSkills } from "./skills";
 import { activeIn, messagesKey, useLiveReply, usePrepare } from "./useChat";
 
 const EMPTY_QUESTION = "请总结这些附件。";

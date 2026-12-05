@@ -14,7 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, FolderOpen, Plus, SquarePen, Trash2, X } from "@/shared/icons";
 import { ClassBadge, CleanTab, EnvTab } from "./JanitorLists";
 import { useSubNav, useSubPage } from "@/app/subpage";
-import { HelpTip, Section } from "@/settings/layout";
+import { HelpTip, Section } from "@/shared/sections";
 import { StackBar, Sunburst, type SunNode } from "@/shared/charts";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button, EmptyState, IconButton, Switch, TextInput } from "@/shared/ui";

@@ -185,10 +185,10 @@ export function KnowledgePage() {
       />
       <div className="flex min-h-0 flex-1 px-8 pb-8">
         <div className="flex min-h-0 flex-1 rounded-card border bg-card">
-          <nav aria-label="库" className="side-list flex w-52 shrink-0 flex-col px-3 py-3">
-            <div className="flex items-center justify-end px-2 pb-1">
+          <nav aria-label="库" className="side-list flex w-56 shrink-0 flex-col p-3">
+            <div className="flex justify-end pb-1">
               <IconButton label="新增" onClick={() => setAdding(true)}>
-                <Plus size={13} />
+                <Plus size={14} />
               </IconButton>
             </div>
             {adding && (
@@ -204,7 +204,7 @@ export function KnowledgePage() {
                 />
               </div>
             )}
-            <div className="-m-1 min-h-0 flex-1 space-y-1 overflow-y-auto p-1">
+            <div className="-m-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1">
               {libraries
                 .filter((l) => l.inbox)
                 .map((l) => (
@@ -215,7 +215,7 @@ export function KnowledgePage() {
                     {building(l)}
                   </button>
                 ))}
-              <div ref={sort.listRef} className="space-y-1">
+              <div ref={sort.listRef} className="space-y-0.5">
                 {libraries
                   .filter((l) => !l.inbox)
                   .map((l, i) => (

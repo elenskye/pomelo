@@ -20,7 +20,7 @@ import { flushSeekerDraft, queueSeekerDraft, useSeekerDraft } from "./seekerDraf
 import { SeekerJobLine, dropSeekerJob, seekerJobKey, startSeekerJob, useSeekerJobs } from "./seekerJobs";
 import { ON_DRAFT, SEEKER_FILES_KEY, SEEKER_JOB_RESUMES_KEY, groupName, SEEKER_KEY, SEEKER_KNOWLEDGE_KEY, deskOf, draftLang, pageLang, seekerApi, type SeekerCatalog, type SeekerEdit, type SeekerEntry, type SeekerForm, type SeekerHeader, type SeekerImport, type SeekerLang, type SeekerReviewed, type SeekerSelection, type SeekerWorkspace, type SourceChange } from "./seekerApi";
 import { useSubNav, useSubPage } from "@/app/subpage";
-import { Row, Section } from "@/settings/layout";
+import { Row, Section } from "@/shared/sections";
 import { Switch } from "@/shared/ui";
 import { PickRow } from "./select";
 

@@ -5,7 +5,7 @@ import { errorText, useToast } from "@/shared/feedback";
 import { Modal } from "@/shared/Modal";
 import { Button, Field, TextInput } from "@/shared/ui";
 import { VAULT_KEY, VAULT_STATUS_KEY, useVaultStatus, vaultApi } from "@/modules/vault/api";
-import { Row, Section } from "./layout";
+import { Row, Section } from "@/shared/sections";
 
 const HELP = "忘了主密码就打不开，也没法重设";
 

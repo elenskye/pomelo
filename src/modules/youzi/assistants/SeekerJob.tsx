@@ -7,7 +7,7 @@ import { useJobs, jobPicks } from "@/modules/jobs/api";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Modal } from "@/shared/Modal";
 import { Button, TextInput } from "@/shared/ui";
-import { Path, Row, Section } from "@/settings/layout";
+import { Path, Row, Section } from "@/shared/sections";
 import { SEEKER_KNOWLEDGE_KEY, draftLang, jobCompanyFolder, seekerApi, seekerJobCompanyKey, type SeekerCompany, type SeekerDraft, type SeekerLang, type SeekerWorkspace } from "./seekerApi";
 
 export const useSeekerKnowledge = () => useQuery({ queryKey: SEEKER_KNOWLEDGE_KEY, queryFn: seekerApi.knowledge });

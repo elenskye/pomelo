@@ -20,7 +20,7 @@ export type RaterBank = { questions: RaterQuestion[]; revisions: RaterRevision[]
 export type RaterAsk = { kind: string; materials: string[]; job: number | null; count: number; question: string | null; request: string };
 /** New questions (revision 0, checked by Rust) to tick, or one question with its new answer. */
 export type RaterProposal = { kind: string; model: string; note: string; advice: string; questions: RaterQuestion[]; before: RaterQuestion | null; after: RaterQuestion | null };
-/** Rater's 模型预设 (not undone): the default (null: 柚子现在选的), and the functions with their own (Rust qbank.rs `Options`). */
+/** Rater's 预设 (not undone): the default (null: 柚子现在选的), and the functions with their own (Rust qbank.rs `Options`). */
 export type RaterChoice = { model: string | null };
 export type RaterOptions = RaterChoice & { features: Record<string, RaterChoice> };
 /** Rater's AI functions (设置 page rows; Rust qbank.rs `FEATURES`). */

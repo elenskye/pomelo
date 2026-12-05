@@ -7,7 +7,7 @@ import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button, IconButton } from "@/shared/ui";
 import { byteText, fileDetail, youziApi, type StoredFile } from "@/modules/youzi/api";
 import { FileBadge, Panel, openFile } from "@/modules/youzi/Files";
-import { Row } from "@/settings/layout";
+import { Row } from "@/shared/sections";
 
 const STORAGE_KEY = ["youzi", "storage"];
 

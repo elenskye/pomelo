@@ -13,7 +13,7 @@ import { IconButton } from "@/shared/ui";
 import { SIDES_KEY, onLocal, youziApi, useTemplates, type Query } from "./api";
 import { Composer } from "./Composer";
 import { ChatTools, transcriptActions, useConversation } from "./conversation";
-import { SkillChips } from "./Plugins";
+import { SkillChips } from "./skills";
 import { IssueNotice } from "./ModelMenu";
 import { useYouziNav } from "./handbook/nav";
 import { Transcript, type TranscriptHandle } from "./Transcript";

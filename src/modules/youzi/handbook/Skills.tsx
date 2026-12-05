@@ -1,0 +1,267 @@
+// 手册 → 技能 (v0.4 phase 6, the 手册's chapter since 2.0 P1): the skills (rules in Rust skills/). Left the list, right the
+// chosen one: what it does and sends (its flow, FlowChart.tsx), 启用 / 自动用, its keys (keychain only: shown as 已保存, never
+// read back). 2.0 P8: each built-in has a SKILL.md (the 手册 prompt `skill.<key>`: what the model is told of it, mine to
+// change); 我的 are my own skills — a SKILL.md and the tools it ticks, 启用 / 自动用 like the others, 「/名字」 to ask for one.
+import { useEffect, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Plus } from "@/shared/icons";
+import { MdField } from "@/shared/editor/MdField";
+import { errorText, useConfirm, useToast } from "@/shared/feedback";
+import { Button, IconButton, Picked, Switch, TextInput } from "@/shared/ui";
+import { SKILLS_KEY, youziApi, useHandbook, useSkills, type Skill, type SkillKey } from "../api";
+import { FlowChart } from "../FlowChart";
+import { Pick } from "../SideSetup";
+import { PromptBody } from "./PromptEdit";
+
+/** A new skill's SKILL.md: the front matter only (Rust mine.rs wants both fields filled). */
+const NEW_SKILL = "---\nname: my-skill\ndescription: 新技能\n---\n";
+
+/** 手册 → 技能: the skills on the left (内置, 我的), the chosen one on the right. */
+export function SkillsChapter() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const skills = useSkills().data ?? [];
+  const [chosen, setChosen] = useState<string | null>(null);
+  const shown = skills.find((s) => s.key === chosen) ?? skills[0];
+  const create = () =>
+    void youziApi.mySkillSave(null, NEW_SKILL.replace("my-skill", `my-skill-${skills.filter((s) => s.mine).length + 1}`), []).then(
+      (key) => (void qc.invalidateQueries({ queryKey: SKILLS_KEY }), setChosen(key)),
+      (e) => toast(errorText(e), "error"),
+    );
+  const row = (s: Skill, i: number) => {
+    const on = s.key === shown?.key;
+    return (
+      <button
+        key={s.key}
+        type="button"
+        onClick={() => setChosen(s.key)}
+        aria-current={on}
+        className={`side-row w-full gap-2 px-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "on" : ""} ${s.enabled ? "" : "text-muted-foreground"}`}
+      >
+        {on && <Picked seed={1500 + (i % 9)} />}
+        <span className="min-w-0 flex-1 truncate">{s.name}</span>
+        {s.enabled && !s.ready && <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-label="还缺 Key" />}
+      </button>
+    );
+  };
+  const mine = skills.filter((s) => s.mine);
+  return (
+    <div className="flex min-h-0 flex-1 rounded-card border bg-card">
+      <nav aria-label="技能" className="side-list flex w-56 shrink-0 flex-col p-3">
+        <div className="flex justify-end pb-1">
+          <IconButton label="新增" onClick={create}>
+            <Plus size={14} />
+          </IconButton>
+        </div>
+        <div className="-m-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1">
+          {mine.length > 0 && <p className="px-3 pb-0.5 text-xs text-muted-foreground">内置</p>}
+          {skills.filter((s) => !s.mine).map(row)}
+          {mine.length > 0 && <p className="px-3 pt-3 pb-0.5 text-xs text-muted-foreground">我的</p>}
+          {mine.map(row)}
+        </div>
+      </nav>
+      <div className="flex min-w-0 flex-1 flex-col px-6 py-5">
+        <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">{shown && (shown.mine ? <MySkillPane key={shown.key} skill={shown} onDeleted={() => setChosen(null)} /> : <SkillPane skill={shown} />)}</div>
+      </div>
+    </div>
+  );
+}
+
+function Switches(props: { skill: Skill }) {
+  const s = props.skill;
+  const qc = useQueryClient();
+  const toast = useToast();
+  const set = (p: { enabled?: boolean; auto?: boolean }) =>
+    void youziApi.skillSet(s.key, p.enabled ?? null, p.auto ?? null).then(
+      (list) => qc.setQueryData(SKILLS_KEY, list),
+      (e) => toast(errorText(e), "error"),
+    );
+  return (
+    <div className="flex flex-col gap-2.5 border-t pt-4">
+      <label className="flex items-center justify-between gap-4">
+        <span>启用</span>
+        <Switch label="启用" checked={s.enabled} onChange={(v) => set({ enabled: v })} />
+      </label>
+      <label className={`flex items-center justify-between gap-4 ${s.enabled ? "" : "opacity-50"}`}>
+        <span>自动用</span>
+        <Switch label="自动用" checked={s.auto} onChange={(v) => s.enabled && set({ auto: v })} />
+      </label>
+    </div>
+  );
+}
+
+function SkillPane(props: { skill: Skill }) {
+  const s = props.skill;
+  const md = useHandbook().data?.prompts.find((p) => p.key === `skill.${s.key}`);
+  return (
+    <div className="flex flex-col gap-4 text-sm">
+      <div className="flex items-baseline gap-2">
+        <p className="text-base font-bold">{s.name}</p>
+        <span className="rounded-control bg-muted px-1.5 text-xs text-muted-foreground">{s.command}</span>
+        {s.problem && <span className="text-xs text-destructive">{s.problem}</span>}
+      </div>
+      <FlowChart flow={s.flow} />
+      <div className="flex max-w-lg flex-col gap-4">
+        <ul className="list-disc space-y-1 pl-5 leading-relaxed">{s.features.map((f) => <li key={f}>{f}</li>)}</ul>
+        <Switches skill={s} />
+        {s.usesContact && <ContactField value={s.contact} />}
+        {s.keys.map((k) => (
+          <KeyField key={k.account} spec={k} />
+        ))}
+      </div>
+      {md && (
+        <div className="flex max-w-2xl flex-col gap-1.5 border-t pt-4">
+          <span className="text-xs text-muted-foreground">SKILL.md</span>
+          <PromptBody prompt={md} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One of mine: SKILL.md (saved when it loses focus), the tools it ticks, 启用 / 自动用, delete. */
+function MySkillPane(props: { skill: Skill; onDeleted: () => void }) {
+  const s = props.skill;
+  const mine = s.mine!;
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [confirm, confirmDialog] = useConfirm();
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => setText(null), [mine.skill]);
+  const tools = (useHandbook().data?.tools ?? []).filter((t) => t.who.includes("对话") && t.name !== "pomelo_skill" && t.name !== "pomelo_ask_user");
+  const groups = [...new Set(tools.map((t) => t.group))];
+  const save = (skill: string, picked: string[]) =>
+    void youziApi.mySkillSave(mine.id, skill, picked).then(
+      () => (void qc.invalidateQueries({ queryKey: SKILLS_KEY }), setText(null)),
+      (e) => toast(errorText(e), "error"),
+    );
+  const remove = async () => {
+    if (!(await confirm({ title: `删除技能「${s.name}」？`, confirmLabel: "删除", danger: true }))) return;
+    try {
+      await youziApi.mySkillDelete(mine.id);
+      await qc.invalidateQueries({ queryKey: SKILLS_KEY });
+      props.onDeleted();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  };
+  const toggle = (name: string) => save(text ?? mine.skill, mine.tools.includes(name) ? mine.tools.filter((t) => t !== name) : [...mine.tools, name]);
+  return (
+    <div className="flex flex-col gap-4 text-sm">
+      <div className="flex items-center gap-2">
+        <p className="text-base font-bold">{s.name}</p>
+        <span className="rounded-control bg-muted px-1.5 text-xs text-muted-foreground">{s.command}</span>
+      </div>
+      <MdField
+        label="SKILL.md"
+        rows={12}
+        value={text ?? mine.skill}
+        onChange={setText}
+        onBlur={() => {
+          if (text == null || text === mine.skill) return setText(null);
+          save(text, mine.tools);
+        }}
+        className="max-w-2xl font-mono text-xs"
+      />
+      <div className="flex max-w-2xl flex-col gap-2">
+        <span className="text-xs text-muted-foreground">工具</span>
+        {groups.map((g) => (
+          <div key={g} className="flex flex-wrap items-center gap-1.5">
+            <span className="w-20 shrink-0 text-xs text-muted-foreground">{g}</span>
+            {tools
+              .filter((t) => t.group === g)
+              .map((t) => {
+                const on = mine.tools.includes(t.name);
+                return <Pick key={t.name} small on={on} label={t.label} onClick={() => toggle(t.name)} />;
+              })}
+          </div>
+        ))}
+      </div>
+      <div className="max-w-lg">
+        <Switches skill={s} />
+      </div>
+      <div className="flex">
+        <Button variant="ghost-danger" onClick={() => void remove()}>
+          删除
+        </Button>
+      </div>
+      {confirmDialog}
+    </div>
+  );
+}
+
+/** The contact general-book-lookup / general-film-lookup send to Wikidata and Open Library (one for both). */
+function ContactField(props: { value: string | null }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [value, setValue] = useState(props.value ?? "");
+  useEffect(() => setValue(props.value ?? ""), [props.value]);
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      qc.setQueryData(SKILLS_KEY, await youziApi.skillContactSet(value));
+      toast(value.trim() ? "已保存" : "已清掉");
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+  };
+  return (
+    <div className="flex flex-col gap-1.5 border-t pt-4">
+      <p>联系邮箱</p>
+      <form onSubmit={save} className="flex items-center gap-2">
+        <TextInput type="email" autoComplete="off" aria-label="联系邮箱" value={value} onChange={(e) => setValue(e.target.value)} className="min-w-0 flex-1" />
+        <Button type="submit" variant="primary" disabled={value.trim() === (props.value ?? "")}>
+          保存
+        </Button>
+      </form>
+    </div>
+  );
+}
+
+function KeyField(props: { spec: SkillKey }) {
+  const k = props.spec;
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      qc.setQueryData(SKILLS_KEY, await youziApi.skillKeySave(k.account, value));
+      setValue("");
+      setEditing(false);
+      toast("已保存");
+    } catch (err) {
+      toast(errorText(err), "error");
+    }
+  };
+  const remove = () =>
+    void youziApi.skillKeyRemove(k.account).then(
+      (list) => qc.setQueryData(SKILLS_KEY, list),
+      (e) => toast(errorText(e), "error"),
+    );
+  return (
+    <div className="flex flex-col gap-1.5 border-t pt-4">
+      <p>
+        {k.label}
+      </p>
+      {editing || !k.saved ? (
+        <form onSubmit={save} className="flex items-center gap-2">
+          <TextInput type="password" autoComplete="off" aria-label={k.label} value={value} onChange={(e) => setValue(e.target.value)} className="min-w-0 flex-1 font-mono" />
+          <Button type="submit" variant="primary" disabled={!value.trim()}>
+            保存
+          </Button>
+          {editing && <Button onClick={() => (setEditing(false), setValue(""))}>取消</Button>}
+        </form>
+      ) : (
+        <div className="flex items-center gap-2">
+          <span className="flex-1 text-muted-foreground">已保存</span>
+          <Button onClick={() => setEditing(true)}>更新</Button>
+          <Button variant="ghost-danger" onClick={remove}>
+            移除
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}

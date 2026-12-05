@@ -1,4 +1,4 @@
-// 柚子 → 手册 → 预设 (2.0 P1; was 设置 → 模型预设; rules in Rust cloud.rs, profiles.rs, bill.rs): 模型 (the models typed in: interface, API model name,
+// 柚子 → 手册 → 预设 (2.0 P1; rules in Rust cloud.rs, profiles.rs, bill.rs): 模型 (the models typed in: interface, API model name,
 // limits, what it can do about thinking, price; drag to reorder, edit, delete, add; the local ones come from the catalog),
 // 预设 (each a model with 思考, 思考强度, 最大输入 / 输出 and a note: the only thing the rest of Pomelo picks), and
 // 月度账单 (this month's spending by profile and model, the limit, the rate, the months before).
@@ -10,18 +10,12 @@ import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Modal } from "@/shared/Modal";
 import { useSortable } from "@/shared/sortable";
 import { Button, Field, IconButton, ProgressBar, Segmented, Switch, TextArea, TextInput } from "@/shared/ui";
-import { BILL_KEY, SERVICE_NAMES, YUAN, cloudOf, usd, useBill, youziApi, useRefreshStatus, useYouziStatus, type Bill, type BillLine, type CloudModel, type Profile, type Service, type Think, type YouziStatus } from "@/modules/youzi/api";
-import { THINK_LABELS } from "@/modules/youzi/Thinking";
-import { Row, Section } from "@/settings/layout";
+import { BILL_KEY, SERVICE_NAMES, YUAN, cloudOf, tokens, usd, useBill, youziApi, useRefreshStatus, useYouziStatus, type Bill, type BillLine, type CloudModel, type Profile, type Service, type Think, type YouziStatus } from "@/modules/youzi/api";
+import { Row, Section } from "@/shared/sections";
 
-/** 1048576 → 1M, 524288 → 512K, 128000 → 128K. */
-export function tokens(n: number): string {
-  if (n % 1_048_576 === 0) return `${n / 1_048_576}M`;
-  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(2)}M`;
-  if (n % 1024 === 0 && n % 1000 !== 0) return `${n / 1024}K`;
-  if (n % 1000 === 0) return `${n / 1000}K`;
-  return n.toLocaleString("zh-CN");
-}
+// 思考 (rules in Rust: cloud.rs `Think`, profiles.rs): what a model can do about thinking. How a call thinks and how hard is
+// its 预设's: nothing else switches it.
+const THINK_LABELS: Record<Think, string> = { never: "不能思考", switch: "能开关", always: "只能思考" };
 const sign = (s: Service) => (YUAN.includes(s) ? "¥" : "$");
 const money = (v: number) => String(+v.toFixed(4));
 
@@ -389,7 +383,7 @@ function BillSection() {
   );
 }
 
-export function ProfilesPage() {
+export function PresetsChapter() {
   const status = useYouziStatus().data;
   if (!status) return null;
   return (

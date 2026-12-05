@@ -6,7 +6,7 @@ import { ArchiveRestore, DatabaseBackup, FolderOpen } from "@/shared/icons";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { api, type BackupInfo } from "@/shared/ipc";
 import { Button } from "@/shared/ui";
-import { Section } from "./layout";
+import { Section } from "@/shared/sections";
 
 const COLLAPSED = 8;
 

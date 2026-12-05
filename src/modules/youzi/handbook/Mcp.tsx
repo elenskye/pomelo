@@ -6,7 +6,7 @@ import { errorText, useToast } from "@/shared/feedback";
 import { Tip } from "@/shared/handParts";
 import { Check, Copy, EyeOff, Lock, TriangleAlert, type IconType } from "@/shared/icons";
 import { IconButton, Switch } from "@/shared/ui";
-import { Row, Section } from "@/settings/layout";
+import { Row, Section } from "@/shared/sections";
 import { youziApi, type McpInfo, type McpRead } from "@/modules/youzi/api";
 
 const MCP_KEY = ["youzi", "mcp"];

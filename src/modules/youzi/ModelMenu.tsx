@@ -1,4 +1,4 @@
-// The model button (page header): 柚子现在选的, one of the 模型预设 (柚子 → 手册 → 预设); choosing a local one starts its model
+// The model button (page header): 柚子现在选的, one of the 预设 (柚子 → 手册 → 预设); choosing a local one starts its model
 // if needed. Shares its state with the menu bar (Rust keeps both). `ProfilePicker` is the same choice where it's a setting
 // (定时, the helpers, each assistant, a 子对话's setup): nowhere else picks a model or how it thinks. A 子对话's header has
 // `SideModelMenu`: its own preset.
@@ -13,7 +13,7 @@ export function profileOptions(s: YouziStatus | undefined, cloudOnly = false): D
   return (s?.profiles ?? []).filter((p) => !cloudOnly || p.model.startsWith("cloud:")).map((p) => ({ value: `profile:${p.id}`, label: p.name }));
 }
 
-/** A setting's 模型预设: `follow` names the empty choice (柚子现在选的, 跟默认…; none: one must be picked). A deleted one reads as
+/** A setting's 预设: `follow` names the empty choice (柚子现在选的, 跟默认…; none: one must be picked). A deleted one reads as
  * the follow choice (Rust falls back the same way), or as deleted where it doesn't (`markGone`: 跟默认 ≠ 柚子现在选的). */
 export function ProfilePicker(props: { label: string; value: string | null; onChange: (v: string | null) => void; follow?: string; markGone?: boolean; cloudOnly?: boolean; block?: boolean; extra?: DropdownOption<string>[] }) {
   const status = useYouziStatus().data;
@@ -88,7 +88,7 @@ export function ModelMenu(props: { status: YouziStatus }) {
   );
 }
 
-/** A 子对话's header (2.0 P6): its own 模型预设 (empty = 柚子现在选的, shown as what that is now). */
+/** A 子对话's header (2.0 P6): its own 预设 (empty = 柚子现在选的, shown as what that is now). */
 export function SideModelMenu(props: { status: YouziStatus; profile: string | null; onChange: (profile: string | null) => void }) {
   const s = props.status;
   const own = profileOptions(s);

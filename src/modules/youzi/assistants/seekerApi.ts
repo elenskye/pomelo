@@ -23,7 +23,7 @@ export const SHARED_KINDS = ["fact", "application", "application_line"];
 export const recordIn = (r: SeekerRecord, lang: SeekerLang) => SHARED_KINDS.includes(r.kind) || r.lang === "" || (r.lang ?? "cn") === lang;
 /** lang: the language the page shows ("en"; else Chinese). */
 type SeekerModel = { model: string | null };
-/** The default 模型预设 (null: 柚子现在选的), and the functions that have their own (Rust catalog.rs `Settings`). */
+/** The default 预设 (null: 柚子现在选的), and the functions that have their own (Rust catalog.rs `Settings`). */
 export type SeekerSettings = SeekerModel & { features: Record<string, SeekerModel>; cloudAllowed: boolean; lang?: string };
 type SeekerRevision = { id: number; recordId: string; body: SeekerRecord; savedAt: string };
 /** A page's group (Rust catalog.rs `GroupName`): the name a built-in group of 素材 / 规则 shows (`label`, "" = its own) and its place (`sort`, 上移 / 下移). kind: the page (application: both 网申 kinds; rule: 豁免情况 too); lang: 素材's, else "". */

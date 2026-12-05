@@ -1,4 +1,4 @@
-// Template text helpers: `{{名称}}` places to fill, the "/" menu's query and ordering, and the list grouped for 管理
+// Template text helpers: `{{名称}}` places to fill, the "/" menu's query and ordering, and the list grouped for the template lists
 // (手册 → 提示词模板, the 速记 window's 提示词).
 import type { Template } from "./api";
 
@@ -43,7 +43,7 @@ export function slashMatches(all: Template[], query: string): { pinned: Template
   return { pinned: found.filter((t) => t.pinned), others };
 }
 
-/** The list grouped for 管理: 置顶, then each category, 未分类 last. */
+/** The list grouped (手册 → 提示词模板, the 小窗's 提示词): 置顶, then each category, 未分类 last. */
 export function templateGroups(all: Template[]): { title: string; items: Template[] }[] {
   const out: { title: string; items: Template[] }[] = [];
   const pinned = all.filter((t) => t.pinned);

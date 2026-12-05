@@ -1,7 +1,7 @@
 // 设置 › 外观：配色（5 套）和明暗。改了马上换，主窗口和速记小窗都跟着（shared/appearance.ts）。
 import { PALETTES, useAppearance, type ThemeChoice } from "@/shared/appearance";
 import { Segmented } from "@/shared/ui";
-import { Row, Section } from "./layout";
+import { Row, Section } from "@/shared/sections";
 
 const THEMES: { value: ThemeChoice; label: string }[] = [
   { value: "system", label: "跟随系统" },

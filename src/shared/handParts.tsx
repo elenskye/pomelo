@@ -45,17 +45,19 @@ export function Tape(props: { kind?: "mint" | "yuzu"; rot?: number }) {
 }
 
 /** 「柚子在想…」: a little curl drawn, held, wiped and drawn again, 1.6 s round, in step with 柚子's 在想 face
- *  (motion part think-line; the same stroke as the prototype's). */
-export function ThinkLine(props: { children: ReactNode }) {
+ *  (motion part think-line; the same stroke as the prototype's). `size`: its width (a list row's small mark: no words, `label`
+ *  for the screen reader; the stroke keeps its weight). */
+export function ThinkLine(props: { children?: ReactNode; size?: number; label?: string }) {
+  const w = props.size ?? 34;
   const d = useMemo(() => {
     const raw = "M10 30 C4 22 12 12 20 18 C28 24 22 34 16 28 C10 20 20 6 32 10 C40 13 40 22 34 22";
     const h = handNs();
     return h ? h.handStroke(h.P(raw), { amp: 0.6, wave: 10, seed: 3, sp: 1 }) : raw;
   }, []);
   return (
-    <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-      <svg className="pm-think-line" width="34" height="31" viewBox="0 0 44 40" style={{ overflow: "visible" }} aria-hidden>
-        <path pathLength={1} d={d} fill="none" stroke="var(--color-pen)" strokeWidth="2.4" strokeLinecap="round" />
+    <span role={props.label ? "img" : undefined} aria-label={props.label} className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+      <svg className="pm-think-line" width={w} height={Math.round((w * 40) / 44)} viewBox="0 0 44 40" style={{ overflow: "visible" }} aria-hidden>
+        <path pathLength={1} d={d} fill="none" stroke="var(--color-pen)" strokeWidth={(2.4 * 34) / w} strokeLinecap="round" />
       </svg>
       {props.children}
     </span>

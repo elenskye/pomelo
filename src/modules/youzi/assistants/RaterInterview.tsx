@@ -23,7 +23,7 @@ import { WEB_SKILL, youziApi, useYouziStatus, useTemplates, type ChatMessage } f
 import { Composer, toolClass, type ComposerHandle } from "../Composer";
 import { useYouziNav } from "../handbook/nav";
 import { openFile } from "../Files";
-import { SkillChips, useAskedSkills } from "../Plugins";
+import { SkillChips, useAskedSkills } from "../skills";
 import { Transcript, type TranscriptHandle } from "../Transcript";
 import { PrepNotices, activeIn, messagesKey, useLiveReply, usePrepare } from "../useChat";
 import { PickRow } from "./select";

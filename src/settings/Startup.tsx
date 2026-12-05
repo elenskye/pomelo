@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
 import { api } from "@/shared/ipc";
 import { Switch } from "@/shared/ui";
-import { Row, Section } from "./layout";
+import { Row, Section } from "@/shared/sections";
 
 const KEY = ["app", "autostart"];
 

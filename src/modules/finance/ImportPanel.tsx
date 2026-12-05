@@ -583,7 +583,7 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
         <Bird size={14} aria-label="柚子的助手 Importer" style={{ color: "var(--module-youzi)" }} />
         <span className="mr-auto" />
         {noAi && <span className="text-xs text-muted-foreground">{noAi}</span>}
-        <Dropdown<string | null> ariaLabel="模型预设" value={model} options={models.length ? models : [{ value: null, label: "没有云端的预设" }]} onChange={(m) => m && saveSettings({ model: m })} align="end" />
+        <Dropdown<string | null> ariaLabel="预设" value={model} options={models.length ? models : [{ value: null, label: "没有云端的预设" }]} onChange={(m) => m && saveSettings({ model: m })} align="end" />
         <Button variant="primary" disabled={locked || !aiOk} onClick={() => void pick()}>
           <FileDown size={14} /> {busy || "导入"}
         </Button>

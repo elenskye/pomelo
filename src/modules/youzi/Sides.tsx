@@ -1,16 +1,18 @@
 // 柚子 → 子对话 (2.0 P3, docs/requirements.md「柚子（AI）」): conversations of their own beside the main one, each with its own
 // prompt and (2.0 P6) what it is set up with — nothing unless ticked (rules in Rust talk.rs, library.rs). The list (drag to
-// reorder, newest first; a dot: a 定时任务 wrote there), 新增 (blank or from a 模板), and one open: its name renamed in place,
-// 配置 (SideSetup.tsx, 私密, delete), its own 预设 in the header, versions.
+// reorder, newest first; a curl: writing now, a dot: written there and not seen yet), 新增 (blank or from a 模板), and one
+// open: its name renamed in place, 配置 (SideSetup.tsx, 私密, 导出, delete), its own 预设 in the header, versions.
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
+import { save } from "@tauri-apps/plugin-dialog";
 import { useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, GripVertical, Lock, Plus, SlidersHorizontal } from "@/shared/icons";
+import { ChevronLeft, Download, GripVertical, Lock, Plus, SlidersHorizontal } from "@/shared/icons";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { buttonAnchor, useFit, type Anchor } from "@/shared/fit";
 import { StoredIcon } from "@/shared/iconLibrary";
 import { InlineName } from "@/shared/InlineName";
+import { ThinkLine } from "@/shared/handParts";
 import { Oops } from "@/shared/Oops";
 import { useOpenRequest } from "@/shared/open";
 import { usePageKeys } from "@/shared/panel";
@@ -43,18 +45,22 @@ export function SidesPage() {
   const sides = useSides().data;
   // a 定时任务 that writes into a 子对话 added to the unseen count: its dot shows
   const qc = useQueryClient();
-  const unseen = useYouziStatus().data?.unseen;
-  useEffect(() => void qc.invalidateQueries({ queryKey: SIDES_KEY }), [unseen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const status = useYouziStatus().data;
+  // writing now (the status's runs; none streams on this page while the list shows): a curl in place of the dot
+  const writing = [...new Set((status?.active ?? []).map((a) => a.session))];
+  const unseen = status?.unseen;
+  // one finished (or a 定时任务 wrote): its dot, its date
+  useEffect(() => void qc.invalidateQueries({ queryKey: SIDES_KEY }), [unseen, writing.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = sides?.find((s) => s.id === openId) ?? null;
   usePageContext({ module: "youzi", page: "子对话", record: open ? { kind: "session", id: open.id, label: open.title } : null });
   // the open one deleted (here or by ⌘Z): back to the list
   useEffect(() => {
     if (openId != null && sides && !open) setOpenId(null);
   }, [openId, sides, open]);
-  return open ? <SideOpen key={open.id} side={open} reveal={reveal} onBack={() => setOpenId(null)} /> : <SideList sides={sides ?? []} loaded={!!sides} onOpen={(id) => setOpenId(id)} />;
+  return open ? <SideOpen key={open.id} side={open} reveal={reveal} onBack={() => setOpenId(null)} /> : <SideList sides={sides ?? []} loaded={!!sides} writing={writing} onOpen={(id) => setOpenId(id)} />;
 }
 
-function SideList(props: { sides: SideRow[]; loaded: boolean; onOpen: (id: number) => void }) {
+function SideList(props: { sides: SideRow[]; loaded: boolean; writing: number[]; onOpen: (id: number) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const templates = useSideTemplates().data ?? [];
@@ -103,7 +109,7 @@ function SideList(props: { sides: SideRow[]; loaded: boolean; onOpen: (id: numbe
                   <StoredIcon icon={s.icon} size={20} fallback={<span className="yz-side-dot" />} />
                   <span className="min-w-0 flex-1 truncate">{s.title}</span>
                   {s.private && <Lock size={13} className="shrink-0 text-muted-foreground" />}
-                  {s.unseen > 0 && <span aria-label="有新的" className="size-2 shrink-0 rounded-full bg-primary" />}
+                  {props.writing.includes(s.id) ? <span className="flex shrink-0"><ThinkLine size={16} label="正在写" /></span> : s.unseen > 0 && <span aria-label="有新的" className="size-2 shrink-0 rounded-full bg-primary" />}
                   <span className="shrink-0 text-xs text-muted-foreground">{stampDay(s.updatedAt)}</span>
                 </button>
               </div>
@@ -189,7 +195,7 @@ function SideOpen(props: { side: SideRow; reveal: { id: number; query: string; k
         </Oops>
       )}
       <div className="flex min-h-0 flex-1 flex-col pb-5">
-        <ChatView c={c} kind="side" transcript={transcript} reveal={props.reveal} />
+        <ChatView c={c} kind="side" transcript={transcript} reveal={props.reveal} remember={s.setup.memoWrite} />
       </div>
       {confirmDialog}
     </div>
@@ -215,6 +221,19 @@ function SideConfig(props: { side: SideRow; at: Anchor; onDelete: () => void }) 
     if (draft.name.trim() && draft.name.trim() !== s.title) youziApi.sideRename(s.id, draft.name).then(refresh, fail);
     if (draft.prompt !== s.prompt) youziApi.sidePrompt(s.id, draft.prompt).then(refresh, fail);
   };
+  // 导出: Markdown (the shown path) or 完整包 (a new folder: every version, the record, the files), as Rust export.rs
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  const fileName = s.title.replace(/[/\\:*?"<>|\n]/g, " ").trim().slice(0, 60) || "子对话";
+  const exportAs = async (pkg: boolean) => {
+    const path = await save(pkg ? { defaultPath: fileName } : { defaultPath: `${fileName}.md`, filters: [{ name: "Markdown", extensions: ["md"] }] });
+    if (path) (pkg ? youziApi.exportPackage(s.id, path) : youziApi.exportMarkdown(s.id, path)).then(() => toast("导出了"), fail);
+  };
+  const exportButton = useRef<HTMLSpanElement>(null);
+  const exportMenu = () => {
+    if (menu || !exportButton.current) return setMenu(null);
+    const r = exportButton.current.getBoundingClientRect();
+    setMenu({ x: r.left, y: r.bottom + 4, rows: [{ label: "Markdown", onSelect: () => void exportAs(false) }, { label: "完整包", onSelect: () => void exportAs(true) }] });
+  };
   // the header's preset menu changes it too
   useEffect(() => setDraft((d) => ({ ...d, setup: { ...d.setup, profile: s.setup.profile } })), [s.setup.profile]);
   return createPortal(
@@ -229,6 +248,11 @@ function SideConfig(props: { side: SideRow; at: Anchor; onDelete: () => void }) 
               <Switch label="私密" checked={s.private} onChange={(v) => youziApi.sidePrivate(s.id, v).then(refresh, fail)} />
               <span>私密</span>
               <span className="flex-1" />
+              <span ref={exportButton} className="inline-flex">
+                <IconButton label={`导出「${s.title}」`} tip="导出" on={!!menu} onClick={exportMenu}>
+                  <Download size={15} />
+                </IconButton>
+              </span>
               <Button variant="ghost-danger" onClick={props.onDelete}>
                 删除
               </Button>
@@ -236,6 +260,7 @@ function SideConfig(props: { side: SideRow; at: Anchor; onDelete: () => void }) 
           }
         />
       </div>
+      {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
     </div>,
     document.body,
   );

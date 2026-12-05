@@ -9,7 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppWindow, Archive, Bot, Braces, CircleQuestionMark, Code, Container, Copy, Database, Disc3, Download, Dustpan, FolderOpen, Ghost, Hammer, Mail, Package, Smartphone, Sparkles, Weight, Wrench, type IconType } from "@/shared/icons";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button, EmptyState, IconButton, Picked } from "@/shared/ui";
-import { HelpTip } from "@/settings/layout";
+import { HelpTip } from "@/shared/sections";
 import { JANITOR_KEY, ago, bytes, janitorApi, type JanitorEnv, type JanitorEnvItem, type JanitorGroup, type JanitorItem, type JanitorOutcome, type JanitorOverview } from "./janitorApi";
 
 type Tone = "mint" | "sky" | "pink" | "orange" | "grape";

@@ -929,7 +929,7 @@ const finEntry = (id: unknown) => {
   return e;
 };
 const finScreenshotPreview = "data:image/svg+xml;charset=utf-8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="700"><rect width="600" height="700" fill="#f5f2eb"/><g font-family="sans-serif" font-size="24" fill="#242424"><text x="30" y="60">Screenshot preview (test)</text><text x="30" y="180">Cafe</text><text x="410" y="180">-12.50</text><text x="30" y="400">Shop</text><text x="410" y="400">-8.00</text></g></svg>');
-/** importer.rs `route`: a cloud 模型预设 (another code: 柚子现在选的), while 钱来钱往 · 收支 may go to the cloud; its name. */
+/** importer.rs `route`: a cloud 预设 (another code: 柚子现在选的), while 钱来钱往 · 收支 may go to the cloud; its name. */
 const finModel = (model: unknown) => {
   const prof = pProfileOf(typeof model === "string" ? model : null);
   if (!prof) throw P_NO_PROFILE;
@@ -2470,7 +2470,7 @@ const pky = {
     { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", apiModel: "claude-sonnet-5-5", service: "anthropic", contextWindow: 1000000, maxOutputTokens: 128000, thinking: "switch", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: null, price: { input: 2, output: 10, cacheRead: 0.1 } },
     { id: "claude-opus-5-5", name: "Claude Opus 5.5", apiModel: "claude-opus-5-5", service: "anthropic", contextWindow: 1000000, maxOutputTokens: 128000, thinking: "always", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: null, price: { input: 4, output: 20, cacheRead: 0.2 } },
   ] as PCloud[],
-  /** The 模型预设 (profiles.rs `defaults`). */
+  /** The 预设 (profiles.rs `defaults`). */
   profiles: [
     { id: "flash-max", name: "Flash Max", model: "cloud:deepseek-flash", thinking: true, effort: "max", maxInput: null, maxOutput: null, note: "日常主力，便宜、能看图。大部分功能先用它，它写得够好就说明这个功能好用。" },
     { id: "sonnet-write", name: "Sonnet 写作", model: "cloud:claude-sonnet-5-5", thinking: true, effort: "high", maxInput: null, maxOutput: null, note: "写作要求高的地方：润色、续写、简历、年度总结。" },
@@ -2556,7 +2556,7 @@ const pSvcStatus = (svc: "embedding" | "rerank") => {
   const s = pky.svc[svc];
   return { ...s, text: s.working ? "正在处理…" : { stopped: "未运行", starting: "正在启动…", running: "已就绪" }[s.state], issue: null, model: pSvcModels[svc], models: [pSvcModels[svc]] };
 };
-// ---- 模型预设 (profiles.rs) and the monthly bill (bill.rs) ----
+// ---- 预设 (profiles.rs) and the monthly bill (bill.rs) ----
 /** 柚子现在选的 (a deleted one: the first). */
 const pSelected = (): PProfile | undefined => pky.profiles.find((x) => `profile:${x.id}` === pky.selection) ?? pky.profiles[0];
 /** `Youzi::profile`: profile:<id>; none, another code or a deleted one → 柚子现在选的. */
@@ -4631,8 +4631,6 @@ const pSnippet = (content: string, needle: string) => {
   const end = Math.min(flat.length, at + needle.length + 28);
   return (start > 0 ? "…" : "") + flat.slice(start, end) + (end < flat.length ? "…" : "");
 };
-const pDoc = (s: PSession) =>
-  [`# ${s.title}`, ...pPath(s).map((m) => [`## ${m.role === "user" ? "我" : "柚子"}`, m.content].join("\n\n"))].join("\n\n") + "\n";
 /** `&youzi=ready`: the main conversation over a few days (with a 定时 result not looked at yet), two 子对话. */
 const pSeed = () => {
   const day = (n: number, h: number) => new Date(Date.now() - n * 86400000 - (new Date().getHours() - h) * 3600000).toISOString();
@@ -5506,7 +5504,7 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     pky.cloud = pky.cloud.filter((x) => x.id !== a.id);
     return null;
   },
-  // 模型预设 (profiles.rs)
+  // 预设 (profiles.rs)
   youzi_profile_save: (a) => {
     const input = a.profile as PProfile;
     const saved = pFitProfile({ ...input, id: input.id || `p-${Math.random().toString(16).slice(2, 14)}` });
@@ -5624,7 +5622,13 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     const floor = `# 底线\n${P_FLOOR.map((x) => `- ${x}`).join("\n")}`;
     const setup = side ? pSetupOf(side) : null;
     const system = setup ? [setup.tools.length ? floor : "", setup.persona ? (pTalk.persona ?? P_PERSONA) : "", (side?.prompt ?? "").trim()].filter(Boolean).join("\n\n") : `${floor}\n\n${pTalk.persona ?? P_PERSONA}`;
-    return { blocks: [block("system", system, 0), block("earlier", earlier, earlier ? 1 : 0), block("raw", rawText, raw.length), block("recalled", recText, rec.length)], dropped: 0, rawDay: raw[0] ? pLocalDay(raw[0].createdAt) : null };
+    // as Rust tidy.rs `whole`: 记忆本 (what 柚子 reads; none when not read) and 规矩和工具 (the instructions and the tools offered) after the system
+    const memoOn = !setup || setup.memoRead;
+    const memoText = memoOn ? pMemo.memos.filter((m) => m.layer === "pinned").map((m) => `- [${pMemoGroup(m.groupId).name}] ${m.content}`).join("\n") : "";
+    const tools = !setup ? ["pomelo_todo", "pomelo_finance", "pomelo_notes", "talk_recall", "web_search", "memo_write"] : setup.tools.length ? ["pomelo_todo", "talk_recall"] : [];
+    const rulesText = tools.length ? `# 查数据\n先调用只读工具查 Pomelo 的数据，再回答。\n\n工具 ${tools.length} 个（定义约 ${tools.length * 180} tokens）：${tools.join("、")}` : "";
+    const rules = { ...block("prompt", rulesText, tools.length, "规矩和工具"), tokens: pEstimate(rulesText) + tools.length * 180 };
+    return { blocks: [block("system", system, 0), block("prompt", memoText, 0, "记忆本"), rules, block("earlier", earlier, earlier ? 1 : 0), block("raw", rawText, raw.length), block("recalled", recText, rec.length)], dropped: 0, rawDay: raw[0] ? pLocalDay(raw[0].createdAt) : null };
   },
   youzi_tidy_profile: () => pTalk.tidy,
   youzi_tidy_profile_set: (a) => (pTalk.tidy = String(a.model)),
@@ -5990,7 +5994,6 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     c.state = "cancelled";
     return pCardOut(c);
   },
-  youzi_copy_conversation: (a) => (void navigator.clipboard?.writeText(pDoc(pFind(a.id))).catch(() => {}), null),
   youzi_export_markdown: () => null,
   youzi_export_package: (a) => a.path,
   youzi_ui_get: (a) => pky.ui.get(a.key as string) ?? null,

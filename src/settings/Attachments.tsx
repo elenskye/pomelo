@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ATTACHMENTS_KEY, attachmentsApi, fileSize } from "@/shared/attachments/api";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button } from "@/shared/ui";
-import { Row } from "./layout";
+import { Row } from "@/shared/sections";
 
 export function AttachmentsRow() {
   const qc = useQueryClient();

@@ -7,7 +7,7 @@ import { moduleById } from "@/app/modules";
 import type { Hit } from "@/shared/open";
 import { Mark, markSvg } from "@/shared/marks";
 import { PageHeader } from "@/shared/ui";
-import { Section } from "./layout";
+import { Section } from "@/shared/sections";
 
 type Group = { key: string; title: string; total: number; items: Hit[] };
 

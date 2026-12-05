@@ -1,12 +1,12 @@
-// 柚子 → 手册 → 每处的预设 (2.0 P8): every place that calls a model, each with its 模型预设. Each picker reads and writes what
+// 柚子 → 手册 → 每处的预设 (2.0 P8): every place that calls a model, each with its 预设. Each picker reads and writes what
 // that place's own page does (same command, same query key), so a change here shows there and back. Left out: 子对话 (per
 // conversation) and the 定时任务 (年度总结 included: their only setter saves the whole task). The 子代理 chapter's cards use
 // the same pickers (AgentPresets), so the two stay one value.
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
-import { Row, Section } from "@/settings/layout";
-import { BRIEF_KEY, HANDBOOK_KEY, selectedLabel, useBrief, useRefreshStatus, useYouziStatus, youziApi } from "../api";
+import { Row, Section } from "@/shared/sections";
+import { BRIEF_KEY, HANDBOOK_KEY, selectedLabel, useBrief, useHandbook, useRefreshStatus, useYouziStatus, youziApi } from "../api";
 import { ProfilePicker, profileOptions } from "../ModelMenu";
 import { useTranslator } from "../assistants/translator";
 import { PUB2MD_KEY } from "../assistants/Pub2md";
@@ -132,7 +132,7 @@ function MainPicker() {
 function Worker(props: { block?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const book = useQuery({ queryKey: HANDBOOK_KEY, queryFn: youziApi.handbook }).data;
+  const book = useHandbook().data;
   if (!book) return null;
   const set = (m: string | null) => void youziApi.workerProfile(m).then(() => qc.invalidateQueries({ queryKey: HANDBOOK_KEY }), (e) => toast(errorText(e), "error"));
   return <ProfilePicker label="Worker · 预设" follow="柚子现在选的" value={book.agents.find((a) => a.id === "worker")?.profiles[0]?.code ?? null} onChange={set} block={props.block} />;

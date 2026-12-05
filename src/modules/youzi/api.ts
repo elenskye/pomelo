@@ -43,7 +43,7 @@ export type Think = "never" | "switch" | "always";
 /** Per million tokens, in the service's currency (DeepSeek, Aliyun: CNY; `YUAN`). */
 type Price = { input: number; output: number; cacheRead: number };
 export type CloudModel = { id: string; name: string; apiModel: string; service: Service; contextWindow: number; maxOutputTokens: number; thinking: Think; efforts: string[]; defaultEffort?: string | null; price: Price | null };
-/** 模型预设 (Rust profiles.rs): `model` cloud:<id> | local:<key>; null limits: the model's. */
+/** 预设 (Rust profiles.rs): `model` cloud:<id> | local:<key>; null limits: the model's. */
 export type Profile = { id: string; name: string; model: string; thinking: boolean; effort: string | null; maxInput: number | null; maxOutput: number | null; note: string };
 /** This month's bill as the top bar knows it (Rust bill.rs `Gauge`). */
 type BillGauge = { month: string; usd: number; limit: number | null; level: "ok" | "near" | "over" };
@@ -91,7 +91,7 @@ export type Ask = { id: number; runId: number; questions: AskQuestion[]; answers
 type YouziInfo = { mode: Mode; dbPath: string; filesDir: string; schemaVersion: number | null; error: string | null };
 
 /** 2.0 P6: what a 子对话 (or its template) is set up with (Rust library.rs `Setup`): the three switches, the tool groups
- * ticked (`SIDE_GROUPS` keys), the 知识库 chosen (the Inbox is searched anyway), its 模型预设 (null = 柚子现在选的). */
+ * ticked (`SIDE_GROUPS` keys), the 知识库 chosen (the Inbox is searched anyway), its 预设 (null = 柚子现在选的). */
 export type SideSetup = { persona: boolean; memoRead: boolean; memoWrite: boolean; tools: string[]; libraries: number[]; profile: string | null };
 export const NO_SETUP: SideSetup = { persona: false, memoRead: false, memoWrite: false, tools: [], libraries: [], profile: null };
 /** The tool groups a 子对话 can tick (Rust tools/mod.rs `SIDE_GROUPS`). */
@@ -278,7 +278,7 @@ export type EditTarget = { path: string; name: string };
 type EditItem = { position: number; paragraph: number; label?: string | null; before: string; after: string; checked: boolean };
 /** kind new-word / new-excel (the 工具箱 create): name, path = the folder it goes to (then the file), the Markdown in items[0].after. excel: each item's label says where. */
 export type FileEdit = { runId: number; path: string; name: string; kind: "markdown" | "text" | "word" | "excel" | "new-word" | "new-excel"; total: number; state: "pending" | "written" | "cancelled"; error: string | null; items: EditItem[] };
-/** 翻译 (assistants/translate.rs): its settings (`model` a 模型预设, null = 柚子现在选的; `keywords`: group → choice). */
+/** 翻译 (assistants/translate.rs): its settings (`model` a 预设, null = 柚子现在选的; `keywords`: group → choice). */
 export type TranslateSettings = { source: string; target: string; model: string | null; prompt: string; keywords: Record<string, string> };
 export type Pub2mdPart = "front" | "abstract" | "body" | "conclusion" | "acknowledgments" | "references" | "appendix";
 export type Pub2mdFormat = "docx" | "pdf" | "latex" | "html";
@@ -288,7 +288,7 @@ export type Pub2mdSettings = {
   steps: "extract" | "clean" | "translate";
   md: boolean;
   englishOnly: boolean;
-  /** 模型预设 (profile:<id>); null = 柚子现在选的. */
+  /** 预设 (profile:<id>); null = 柚子现在选的. */
   worker: string | null;
   supervisor: string | null;
   /** A cloud profile asked when a content check turns a request down; "" = 不用. */
@@ -447,7 +447,7 @@ export type HandbookAgent = {
   /** A module id (translate…) or helper-write / helper-fill. */
   id: string;
   name: string;
-  /** Where each 模型预设 is used; profile: its name, code: as stored (profile:<id>); null = 柚子现在选的. */
+  /** Where each 预设 is used; profile: its name, code: as stored (profile:<id>); null = 柚子现在选的. */
   profiles: { label: string; profile: string | null; code: string | null }[];
   prompts: string[];
   tools: string[];
@@ -479,7 +479,7 @@ export const youziApi = {
   billSet: (limit: number | null, fx: number) => invoke<Bill>("youzi_bill_set", { limit, fx }),
   keySave: (service: Service, key: string) => invoke<void>("youzi_cloud_key_save", { service, key }),
   keyRemove: (service: Service) => invoke<void>("youzi_cloud_key_remove", { service }),
-  // ---- v0.4 phase 6: 技能 (the old 插件库; skills/) ----
+  // ---- v0.4 phase 6: 技能 (手册 → 技能; skills/) ----
   skills: () => invoke<Skill[]>("youzi_skills"),
   skillSet: (key: string, enabled: boolean | null, auto: boolean | null) => invoke<Skill[]>("youzi_skill_set", { key, enabled, auto }),
   /** One of my skills (id null: new): its SKILL.md (its name from the front matter) and the tools it ticks; one ⌘Z step. The key. */
@@ -581,7 +581,6 @@ export const youziApi = {
   cardSideEdit: (runId: number, position: number, item: SideItem) => invoke<Card>("youzi_card_side_edit", { runId, position, item }),
   /** Shows the version a message is on; returns its conversation. */
   reveal: (messageId: number) => invoke<number>("youzi_reveal", { messageId }),
-  copyConversation: (id: number) => invoke<void>("youzi_copy_conversation", { id }),
   exportMarkdown: (id: number, path: string) => invoke<void>("youzi_export_markdown", { id, path }),
   exportPackage: (id: number, path: string) => invoke<string>("youzi_export_package", { id, path }),
   stop: (runId: number) => invoke<void>("youzi_stop", { runId }),
@@ -772,7 +771,7 @@ export function useYouziUi<T>(key: string, fallback: T, valid: (v: unknown) => v
 }
 
 /** 定时任务 (rules in Rust schedule.rs). every: day | week | month; day: 周几 1–7 / 几号 1–31; at: "HH:MM";
- * model: a 模型预设 (profile:<id>) | null (= 柚子现在选的). next: "YYYY-MM-DD HH:MM" (null when off). */
+ * model: a 预设 (profile:<id>) | null (= 柚子现在选的). next: "YYYY-MM-DD HH:MM" (null when off). */
 type ScheduleRule = { every: "day" | "week" | "month" | "year"; day: number | null; month?: number | null; at: string };
 /** target: the 子对话 its result goes into (null = the main conversation). */
 export type ScheduleInput = ScheduleRule & { name: string; prompt: string; model: string | null; keepChat: boolean; target: number | null };
@@ -793,7 +792,7 @@ export function ruleText(r: ScheduleRule): string {
 /** 今日简报 (rules in Rust brief.rs). state: none | writing | done | failed; content stays while rewriting / after a failure. */
 export type Brief = {
   enabled: boolean;
-  /** A 模型预设 (profile:<id>); null = 柚子现在选的. */
+  /** A 预设 (profile:<id>); null = 柚子现在选的. */
   model: string | null;
   /** The prompt in use; `custom`: rewritten (else the built-in one). */
   prompt: string;
@@ -823,12 +822,12 @@ export const useSideTemplates = () => useQuery({ queryKey: SIDE_TEMPLATES_KEY, q
 export const queueKey = (sessionId: number | null) => ["youzi", "queue", sessionId];
 export const PERSONA_KEY = ["youzi", "persona"];
 
-/** A skill (手册 → 技能; the old 插件库) (rules in Rust skills/). */
+/** A skill (手册 → 技能) (rules in Rust skills/). */
 export type SkillKey = { account: string; label: string; required: boolean; saved: boolean };
 /** `contact`: what 书单 / 影单检索 send to Wikidata / Open Library (one setting for both). */
 /** One node of a skill's flow (Rust skills/mod.rs `Flow`): a step; a check with its branch (`join`: the step it goes on at, "" = it ends there; `no`: the label of the way on down); a loop back to `back`. */
 export type SkillFlowNode = { kind: "step"; text: string } | { kind: "check"; ask: string; yes: string; side: string[]; join: string; no: string } | { kind: "again"; text: string; back: string };
-/** A skill (手册 → 技能; the old 插件库): `flow` drawn as a chart, `features` what it can do (Rust skills/mod.rs). `problem`: PDF 工具箱 has nothing to read with (`engine` missing, too old, stuck), in a few words. */
+/** A skill (手册 → 技能): `flow` drawn as a chart, `features` what it can do (Rust skills/mod.rs). `problem`: PDF 工具箱 has nothing to read with (`engine` missing, too old, stuck), in a few words. */
 export type Skill = {
   /** A built-in's key (books…), or `my:<id>` for one of mine (2.0 P8). */
   key: string;
@@ -848,6 +847,8 @@ export type Skill = {
 };
 export const SKILLS_KEY = ["youzi", "skills"];
 export const useSkills = () => useQuery({ queryKey: SKILLS_KEY, queryFn: youziApi.skills });
+/** 柚子手册's lists (tools, prompts, 子代理…; Rust handbook.rs). */
+export const useHandbook = () => useQuery({ queryKey: HANDBOOK_KEY, queryFn: youziApi.handbook });
 /** The skill the 联网 button asks for. */
 export const WEB_SKILL = "web";
 
@@ -857,6 +858,14 @@ export function byteText(n: number) {
   if (n < 1000) return `${n} B`;
   if (n < 1000000) return `${Math.ceil(n / 1000)} KB`;
   return `${(n / 1000000).toFixed(1)} MB`;
+}
+/** 1048576 → 1M, 524288 → 512K, 128000 → 128K. */
+export function tokens(n: number): string {
+  if (n % 1_048_576 === 0) return `${n / 1_048_576}M`;
+  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(2)}M`;
+  if (n % 1024 === 0 && n % 1000 !== 0) return `${n / 1024}K`;
+  if (n % 1000 === 0) return `${n / 1000}K`;
+  return n.toLocaleString("zh-CN");
 }
 /** "12 页" / "35 KB" / "文件已删除". */
 export const fileDetail = (f: FileInfo) =>

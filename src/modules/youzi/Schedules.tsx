@@ -1,9 +1,9 @@
 // 定时 (柚子's subpage, 2.0 P1; rules in Rust schedule.rs): the list on the left (今日简报 first, then the tasks:
-// name, when, off / running; 新增 at its top), the chosen one on the right: 名称, 什么时候, 预设 (a 模型预设, which says how it thinks), 写到 (2.0 P6:
+// name, when, off / running; 新增 at its top), the chosen one on the right: 名称, 什么时候, 预设 (which says how it thinks), 写到 (2.0 P6:
 // the main conversation or one 子对话, each run going on there; not 年度总结, which writes into Atlas), 提示词 (a
 // workflow — 年度总结 — draws its flow instead, as the 手册's 技能 does), saved with 保存 (one undoable step); 打开 switch, 立即运行, 删除,
-// and 下次 / 上次 (opens the conversation it wrote last). 今日简报 (brief.rs) has 打开, 模型, its 提示词 (保存 / 恢复默认; a
-// setting, not undoable), 重写今天的.
+// and 下次 / 上次 (opens the conversation it wrote last). 今日简报 (brief.rs) has 打开, 预设, its 提示词 (read only here; 改
+// opens it in 手册 → 提示词, where 恢复默认 is), 重写今天的.
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, SquarePen } from "@/shared/icons";
@@ -14,7 +14,7 @@ import { Button, Field, IconButton, PageHeader, Picked, Segmented, Switch, TextI
 import { usePageContext } from "@/app/pageContext";
 import { BRIEF_KEY, MAIN_KEY, SCHEDULES_KEY, youziApi, ruleText, useBrief, useSchedules, useSides, type Schedule, type ScheduleInput } from "./api";
 import { ProfilePicker } from "./ModelMenu";
-import { FlowChart } from "./Plugins";
+import { FlowChart } from "./FlowChart";
 import { MdField } from "@/shared/editor/MdField";
 import { useYouziNav } from "./handbook/nav";
 import { useOpenRequest } from "@/shared/open";
@@ -42,20 +42,6 @@ function localText(iso: string): string {
 export function SchedulesPage() {
   const [confirm, confirmDialog] = useConfirm();
   const go = useYouziNav();
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="定时" />
-      <div className="flex min-h-0 flex-1 px-8 pb-8">
-        <div className="flex min-h-0 flex-1 rounded-card border bg-card">
-          <SchedulesTab confirm={confirm} onOpenSession={go.session} />
-        </div>
-      </div>
-      {confirmDialog}
-    </div>
-  );
-}
-
-function SchedulesTab(props: { confirm: Confirm; onOpenSession: (id: number) => void }) {
   const list = useSchedules().data ?? [];
   const brief = useBrief().data;
   const [selected, setSelected] = useState<number | "new" | "brief">("brief");
@@ -73,35 +59,41 @@ function SchedulesTab(props: { confirm: Confirm; onOpenSession: (id: number) => 
     </button>
   );
   return (
-    <>
-      <nav aria-label="定时" className="side-list flex w-56 shrink-0 flex-col p-3">
-        <div className="flex justify-end pb-1">
-          <IconButton label="新增" on={selected === "new"} onClick={() => setSelected("new")}>
-            <Plus size={14} />
-          </IconButton>
+    <div className="flex h-full min-h-0 flex-col">
+      <PageHeader title="定时" />
+      <div className="flex min-h-0 flex-1 px-8 pb-8">
+        <div className="flex min-h-0 flex-1 rounded-card border bg-card">
+          <nav aria-label="定时" className="side-list flex w-56 shrink-0 flex-col p-3">
+            <div className="flex justify-end pb-1">
+              <IconButton label="新增" on={selected === "new"} onClick={() => setSelected("new")}>
+                <Plus size={14} />
+              </IconButton>
+            </div>
+            <div className="-m-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1">
+              {row("brief", selected === "brief", 1470, () => setSelected("brief"), "今日简报", brief?.enabled === false, brief?.enabled === false ? "已关闭" : "每天")}
+              {list.map((s, i) => row(String(s.id), current?.id === s.id, 1471 + (i % 9), () => setSelected(s.id), s.name, !s.enabled, s.running ? "正在运行…" : s.enabled ? ruleText(s) : "已关闭"))}
+            </div>
+          </nav>
+          <div className="min-w-0 flex-1">
+            {selected === "brief" ? (
+              <BriefEditor onPrompt={() => go.prompt("brief.prompt")} />
+            ) : selected === "new" ? (
+              <ScheduleEditor key="new" schedule={null} confirm={confirm} onSaved={(id) => setSelected(id ?? "brief")} onOpenSession={go.session} />
+            ) : (
+              current && <ScheduleEditor key={current.id} schedule={current} confirm={confirm} onSaved={(id) => setSelected(id ?? "brief")} onOpenSession={go.session} />
+            )}
+          </div>
         </div>
-        <div className="-m-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1">
-          {row("brief", selected === "brief", 1470, () => setSelected("brief"), "今日简报", brief?.enabled === false, brief?.enabled === false ? "已关闭" : "每天")}
-          {list.map((s, i) => row(String(s.id), current?.id === s.id, 1471 + (i % 9), () => setSelected(s.id), s.name, !s.enabled, s.running ? "正在运行…" : s.enabled ? ruleText(s) : "已关闭"))}
-        </div>
-      </nav>
-      <div className="min-w-0 flex-1">
-        {selected === "brief" ? (
-          <BriefEditor />
-        ) : selected === "new" ? (
-          <ScheduleEditor key="new" schedule={null} confirm={props.confirm} onSaved={(id) => setSelected(id ?? "brief")} onOpenSession={props.onOpenSession} />
-        ) : (
-          current && <ScheduleEditor key={current.id} schedule={current} confirm={props.confirm} onSaved={(id) => setSelected(id ?? "brief")} onOpenSession={props.onOpenSession} />
-        )}
       </div>
-    </>
+      {confirmDialog}
+    </div>
   );
 }
 
-function BriefEditor() {
+/** 今日简报: its prompt is read only here (改 opens it in 手册 → 提示词). */
+function BriefEditor(props: { onPrompt: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const nav = useYouziNav();
   const b = useBrief().data;
   if (!b) return null;
   const put = (enabled: boolean, model: string | null) =>
@@ -139,7 +131,7 @@ function BriefEditor() {
         <Field
           label="提示词"
           action={
-            <Button variant="ghost" onClick={() => nav.prompt("brief.prompt")}>
+            <Button variant="ghost" onClick={props.onPrompt}>
               <SquarePen size={14} /> 改
             </Button>
           }

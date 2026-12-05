@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
 import { api, type NotifyKinds, type NotifySettings } from "@/shared/ipc";
 import { Button, Switch, TextInput } from "@/shared/ui";
-import { Row, Section } from "./layout";
+import { Row, Section } from "@/shared/sections";
 
 const KEY = ["app", "notify"];
 

@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button, TextInput } from "@/shared/ui";
 import { SERVICE_NAMES, youziApi, useRefreshStatus, useYouziStatus, type Service } from "@/modules/youzi/api";
-import { Row, Section } from "./layout";
+import { Row, Section } from "@/shared/sections";
 
 const KEY_HELP = "只存在钥匙串，保存后不再显示";
 const SITE: Partial<Record<Service, string>> = { aliyun: "中国站（北京）", deepSeek: "中国站" };

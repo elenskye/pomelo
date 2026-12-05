@@ -9,7 +9,7 @@ import { PickField } from "@/shared/PickField";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, History, Pencil, Plus, Sparkles, Trash2 } from "@/shared/icons";
-import { Section } from "@/settings/layout";
+import { Section } from "@/shared/sections";
 import { useSubNav, useSubPage } from "@/app/subpage";
 import { jobLabel, useJobs, jobPicks } from "@/modules/jobs/api";
 import { stampTime } from "@/shared/dates";
@@ -90,7 +90,7 @@ export function useRaterOptions() {
 /** The settings page's sections: the default, then each function by where it is. */
 const SETTING_GROUPS: [string, RaterFeature[]][] = [["题库", ["suggest", "polish"]], ["卡片练习", ["pick", "follow", "comment"]], ["面试", ["prep"]], ["复盘", ["record", "summary"]]];
 
-/** 设置: the default 模型预设; each function follows it (跟默认) or has its own. */
+/** 设置: the default 预设; each function follows it (跟默认) or has its own. */
 function RaterSettings(props: { options: RaterOptions; set: (o: RaterOptions) => void }) {
   const o = props.options;
   const label = (f: RaterFeature) => RATER_FEATURES.find(([k]) => k === f)![1].split(" · ").at(-1)!;

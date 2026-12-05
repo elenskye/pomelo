@@ -1,9 +1,10 @@
 // 手册 → 子对话模板 (2.0 P6, Rust library.rs): what a new 子对话 can start from — its name, icon, prompt and setup
 // (SideSetup.tsx); the ones P3 made from 用途预设 are here too. The list (drag to reorder) and the chosen one; edits save as
 // they change (typing: when the field is left, or on switching / closing), each one undoable step in Rust.
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { GripVertical, Plus } from "@/shared/icons";
+import { useAutosave } from "@/shared/autosave";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { StoredIcon } from "@/shared/iconLibrary";
 import { useSortable } from "@/shared/sortable";
@@ -84,22 +85,19 @@ function TemplateEditor(props: { template: SideTemplate; onDelete: () => void })
   const qc = useQueryClient();
   const toast = useToast();
   const t = props.template;
-  const [draft, setDraft] = useState<SideDraft>({ name: t.name, prompt: t.prompt, icon: t.icon, setup: t.setup });
-  const latest = useRef(draft);
-  latest.current = draft;
-  const saved = useRef(JSON.stringify(draft));
-  const flush = async (d: SideDraft = latest.current) => {
-    if (JSON.stringify(d) === saved.current || !d.name.trim()) return;
-    saved.current = JSON.stringify(d);
-    try {
-      await youziApi.sideTemplateSave(t.id, d);
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-    void qc.invalidateQueries({ queryKey: SIDE_TEMPLATES_KEY });
-  };
-  // switching templates or closing saves what was typed
-  useEffect(() => () => void flush(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // switching templates or closing saves what was typed; not with an empty name
+  const { value: draft, setValue: setDraft, flush } = useAutosave<SideDraft>(
+    { name: t.name, prompt: t.prompt, icon: t.icon, setup: t.setup },
+    async (d) => {
+      try {
+        await youziApi.sideTemplateSave(t.id, d);
+      } catch (e) {
+        toast(errorText(e), "error");
+      }
+      void qc.invalidateQueries({ queryKey: SIDE_TEMPLATES_KEY });
+    },
+    (d) => !d.name.trim(),
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col p-5">
       <div className="-m-1 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-1">

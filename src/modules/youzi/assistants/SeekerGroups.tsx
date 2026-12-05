@@ -11,7 +11,7 @@ import { Dropdown } from "@/shared/Dropdown";
 import { Modal } from "@/shared/Modal";
 import { useConfirm } from "@/shared/feedback";
 import { Button, IconButton, TextInput } from "@/shared/ui";
-import { HelpTip } from "@/settings/layout";
+import { HelpTip } from "@/shared/sections";
 import { raterApi } from "./raterApi";
 import { seekerApi, seekerBatch, type SeekerGroupKind, type SeekerLang, type SeekerPromptView, type SeekerWorkspace } from "./seekerApi";
 import { showDialog } from "@/shared/dialog";

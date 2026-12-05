@@ -5,9 +5,8 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
-import { Section } from "@/settings/layout";
-import { HANDBOOK_KEY, useSides, youziApi, type WholeBlock } from "../api";
-import { tokens } from "./Presets";
+import { Section } from "@/shared/sections";
+import { tokens, useHandbook, useSides, youziApi, type WholeBlock } from "../api";
 
 const NAMES: Record<Exclude<WholeBlock["key"], "prompt">, string> = { system: "底子和人设", earlier: "更早的摘要", raw: "最近的原文", recalled: "上一句想起的" };
 
@@ -19,7 +18,7 @@ const md = (day: string) => {
 export function WholeChapter() {
   const [target, setTarget] = useState("main");
   const sides = useSides().data ?? [];
-  const agents = useQuery({ queryKey: HANDBOOK_KEY, queryFn: youziApi.handbook }).data?.agents ?? [];
+  const agents = useHandbook().data?.agents ?? [];
   const options = [{ value: "main", label: "主对话" }, ...sides.map((s) => ({ value: `side:${s.id}`, label: s.title || "子对话", group: "子对话" })), ...agents.filter((a) => a.prompts.length).map((a) => ({ value: `agent:${a.id}`, label: a.name, group: "子代理" }))];
   // a 子对话 deleted meanwhile: back to the main conversation
   const now = options.some((o) => o.value === target) ? target : "main";

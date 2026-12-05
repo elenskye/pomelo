@@ -1,6 +1,6 @@
-// One AI function's row on an assistant's settings page (Rater's, Seeker's): its 模型预设 (or 跟默认, when `fallback` is
+// One AI function's row on an assistant's settings page (Rater's, Seeker's): its 预设 (or 跟默认, when `fallback` is
 // given; the profile says how it thinks).
-import { Row } from "@/settings/layout";
+import { Row } from "@/shared/sections";
 import { ProfilePicker } from "../ModelMenu";
 
 type ModelChoice = { model: string | null };
@@ -11,7 +11,7 @@ export function ModelRow(props: { label: string; name?: string; choice: ModelCho
     <Row label={props.label}>
       <ProfilePicker
         block
-        label={`${name} · 模型`}
+        label={`${name} · 预设`}
         follow={props.fallback ? "跟默认" : "柚子现在选的"}
         markGone={!!props.fallback}
         value={props.choice?.model ?? null}

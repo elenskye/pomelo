@@ -10,7 +10,7 @@ import { Composer, toolClass } from "./Composer";
 import { ChatTools, transcriptActions, type useConversation } from "./conversation";
 import { FileChip, WebDialog, openFile, useImport } from "./Files";
 import { IssueNotice } from "./ModelMenu";
-import { SkillChips } from "./Plugins";
+import { SkillChips } from "./skills";
 import { Transcript, type TranscriptHandle } from "./Transcript";
 import { useYouziNav } from "./handbook/nav";
 import { PrepNotices } from "./useChat";

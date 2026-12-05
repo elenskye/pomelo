@@ -20,7 +20,7 @@ import { ProfilePicker } from "../ModelMenu";
 import { useSubNav, useSubPage } from "@/app/subpage";
 import { watchJob } from "@/app/Pomelo";
 import { MdField } from "@/shared/editor/MdField";
-import { Row, Section } from "@/settings/layout";
+import { Row, Section } from "@/shared/sections";
 import { MarkdownView } from "../MarkdownView";
 import "./pub2md.css";
 import { chipLook } from "./select";
@@ -369,7 +369,7 @@ function Current(props: { data: Pub2mdView; onStop: () => void; onOpen: (folder:
   );
 }
 
-/** 使用说明 until 设置 changes it: what it does and which 模型预设 to pick (1.2.5: Flash Max where it can; the earlier
+/** 使用说明 until 设置 changes it: what it does and which 预设 to pick (1.2.5: Flash Max where it can; the earlier
  *  real tests are in ~/Downloads/Pub2MD 测试/测试记录.md). */
 const ABOUT = `PDF、Word、图片经 Mathpix 识别，分块整理、翻译成中文。Worker 逐块做；Supervisor 审定切块、定术语表、排查出错的块、通读全文，开精修时再逐块审一遍。
 

@@ -7,7 +7,7 @@ import { localToday } from "@/shared/dates";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { api } from "@/shared/ipc";
 import { Button } from "@/shared/ui";
-import { Row } from "./layout";
+import { Row } from "@/shared/sections";
 
 const FILTERS = [{ name: "Pomelo 数据文件", extensions: ["json"] }];
 

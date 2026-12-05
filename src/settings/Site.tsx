@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { OVERVIEW_KEY, SITE_KEY, siteApi } from "@/modules/site/api";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button } from "@/shared/ui";
-import { Path, Row, Section } from "./layout";
+import { Path, Row, Section } from "@/shared/sections";
 
 export function SiteSection() {
   const qc = useQueryClient();

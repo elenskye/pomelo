@@ -11,7 +11,7 @@ import { ApiSection } from "./Api";
 import { AttachmentsRow } from "./Attachments";
 import { BackupsSection } from "./Backups";
 import HealthPage from "./Health";
-import { Path, Row, Section } from "./layout";
+import { Path, Row, Section } from "@/shared/sections";
 import { NotifySection } from "./Notify";
 import { SiteSection } from "./Site";
 import { StartupSection } from "./Startup";

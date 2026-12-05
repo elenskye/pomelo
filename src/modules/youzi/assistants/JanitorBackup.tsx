@@ -13,7 +13,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, HardDrive, Settings2, Trash2 } from "@/shared/icons";
-import { Section } from "@/settings/layout";
+import { Section } from "@/shared/sections";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Dropdown } from "@/shared/Dropdown";
 import { Modal } from "@/shared/Modal";
