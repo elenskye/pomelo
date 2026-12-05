@@ -2,7 +2,7 @@
 // 柚子 page (2.0 P3: the main one, or a 子对话 there, which moves on to 子对话). Both go by the location's state, like a 全局搜索 hit (shared/open.ts): the page picks it up and clears it.
 import { useTabs } from "@/app/tabs";
 
-export type Chapter = "tools" | "skills" | "prompts" | "persona" | "memo" | "sides" | "templates" | "agents" | "whole" | "presets" | "places" | "services" | "privacy" | "data";
+export type Chapter = "tools" | "skills" | "prompts" | "persona" | "memo" | "sides" | "templates" | "agents" | "whole" | "presets" | "places" | "services" | "privacy" | "mcp" | "data";
 
 export const CHAPTERS: readonly { value: Chapter; label: string }[] = [
   { value: "tools", label: "工具" },
@@ -18,6 +18,7 @@ export const CHAPTERS: readonly { value: Chapter; label: string }[] = [
   { value: "places", label: "每处的预设" },
   { value: "services", label: "本机服务" },
   { value: "privacy", label: "隐私" },
+  { value: "mcp", label: "MCP" },
   { value: "data", label: "数据" },
 ];
 

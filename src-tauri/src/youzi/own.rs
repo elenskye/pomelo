@@ -1,4 +1,4 @@
-//! 「自己做」 tools (2.0 P2; v2-plan「P2」): 柚子 changes only its own things or the window, without a card. Each one
+//! 「自己做」 tools (2.0 P2): 柚子 changes only its own things or the window, without a card. Each one
 //! done shows as a 「做了」 line under the reply (a `run_queries` row with state `done`: icon, a few words, the place to
 //! open); data changes are one `with_youzi_undo` step each, so ⌘Z takes them back.
 //! - 定时任务: list (只读), add, edit (on / off too), delete: schedule.rs's own checks; a preset by its name (none =

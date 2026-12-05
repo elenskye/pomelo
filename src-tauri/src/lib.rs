@@ -13,6 +13,7 @@ mod health;
 mod home;
 mod icons;
 mod menu;
+pub mod mcp;
 mod modules;
 mod notify;
 mod paths;
@@ -714,6 +715,8 @@ pub fn run() {
             youzi::find::youzi_search_similar,
             youzi::skills::youzi_skills,
             youzi::handbook::youzi_handbook,
+            mcp::youzi_mcp,
+            mcp::youzi_mcp_set,
             youzi::skills::youzi_skill_set,
             youzi::skills::youzi_my_skill_save,
             youzi::skills::youzi_my_skill_delete,

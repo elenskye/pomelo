@@ -17,6 +17,7 @@ import { MemoChapter } from "../Memo";
 import { ProfilePicker } from "../ModelMenu";
 import { FlowChart, SkillsChapter } from "../Plugins";
 import { DataChapter, HelperPicker, PrivacyChapter, ServicesChapter, TidyPicker } from "./Local";
+import { McpChapter } from "./Mcp";
 import { PersonaChapter } from "./Persona";
 import { PlacesChapter } from "./Places";
 import { PromptBody, PromptMarks, UpgradeDot } from "./PromptEdit";
@@ -82,6 +83,7 @@ export function HandbookPage() {
             {shown === "places" && <PlacesChapter />}
             {shown === "services" && <ServicesChapter />}
             {shown === "privacy" && <PrivacyChapter />}
+            {shown === "mcp" && <McpChapter />}
             {shown === "data" && <DataChapter />}
           </section>
         )}

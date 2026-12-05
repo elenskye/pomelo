@@ -1,0 +1,367 @@
+//! 只读 MCP (2.0 P9; requirements「柚子（AI）· 只读 MCP」). `pomelo-mcp` (src/bin) is started by an Agent on
+//! this Mac (Claude Code…) and speaks MCP over stdin / stdout: JSON-RPC, one message a line; only initialize, ping,
+//! tools/list and tools/call (notifications are taken and dropped). Nothing else is printed to stdout.
+//! - The databases are opened read only (`SQLITE_OPEN_READ_ONLY`), each call anew, so it works with Pomelo closed and sees
+//!   what Pomelo wrote a moment ago. A database of another version than this build's is refused (open Pomelo once).
+//! - What it gives: the tools whose entry lists `Scene::Mcp` (tools/mod.rs `for_mcp`): the modules' views, the made
+//!   modules', 搜索 by words only (search.db as it is; by meaning needs the vector service) and 读整条 of a result of
+//!   this process's searches. Gated as a cloud model's reply is: hidden modules have no tool, the「发给云端」switches
+//!   (youzi.db) refuse. Never: 芝麻开门, the 记忆本, conversations, the 知识库, Seeker (no entry lists Mcp).
+//! - The switch is youzi.db pref `mcp.enabled`, off by default: initialize, tools/list and every call say it is off.
+//!   Set from the 手册 (`youzi_mcp_set`; a setting: no undo).
+//! - Every call is logged in `<data dir>/mcp.log` (JSON lines, the last `LOG_KEEP`; tool, label, state — no data), not
+//!   in a database; the 手册 shows it (`youzi_mcp`).
+
+use crate::db;
+use crate::paths::DataPaths;
+use crate::search::query;
+use crate::youzi::{cite, data, store, tools};
+use crate::AppState;
+use rusqlite::{Connection, OpenFlags};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+/// youzi.db pref: the switch.
+pub const ENABLED: &str = "mcp.enabled";
+/// The log, in the data folder.
+pub const LOG: &str = "mcp.log";
+const LOG_KEEP: usize = 200;
+/// The executable, beside Pomelo's own in the app.
+pub const COMMAND: &str = "pomelo-mcp";
+/// The protocol versions answered as asked (else the newest).
+const PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+/// What a result may take (as a reply's lookups).
+const BUDGET: i64 = data::MAX_RESULT;
+const SEARCH_RESULTS: usize = 12;
+
+pub const OFF: &str = "柚儿园的 MCP 没开：在柚子手册「MCP」里打开。";
+
+/// The two databases, read only.
+pub struct Dbs {
+    pub pomelo: Connection,
+    pub youzi: Connection,
+}
+
+fn open_ro(path: &Path, what: &str) -> Result<Connection, String> {
+    if !path.exists() {
+        return Err(format!("没有找到{what}：先打开一次柚儿园。"));
+    }
+    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI).map_err(|e| format!("{what}打不开：{e}"))?;
+    let _ = c.busy_timeout(std::time::Duration::from_secs(5));
+    Ok(c)
+}
+
+fn same_version(c: &Connection, latest: i64, what: &str) -> Result<(), String> {
+    match db::user_version(c)? {
+        v if v == latest => Ok(()),
+        v if v < latest => Err(format!("{what}还是旧版本：先打开一次柚儿园，让它升级。")),
+        _ => Err(format!("{what}比这个命令新：用新版柚儿园里带的 {COMMAND}。")),
+    }
+}
+
+pub fn open(paths: &DataPaths) -> Result<Dbs, String> {
+    let pomelo = open_ro(&paths.db, "柚儿园的数据")?;
+    same_version(&pomelo, db::MIGRATIONS.last().map_or(0, |m| m.version), "柚儿园的数据")?;
+    let youzi = open_ro(&paths.youzi_db, "柚子的数据")?;
+    same_version(&youzi, store::MIGRATIONS.last().map_or(0, |m| m.version), "柚子的数据")?;
+    Ok(Dbs { pomelo, youzi })
+}
+
+pub fn enabled(youzi: &Connection) -> bool {
+    store::pref_get::<bool>(youzi, ENABLED).ok().flatten().unwrap_or(false)
+}
+
+/// What an Agent may read now: as a cloud model's reply (发给云端, hidden modules).
+pub fn access(pomelo: &Connection, youzi: &Connection) -> data::Access {
+    let made = data::made(pomelo);
+    let keys: Vec<String> = made.iter().map(|m| m.key.clone()).collect();
+    data::Access { hidden: data::hidden(pomelo), cloud: true, cloud_allowed: data::cloud_allowed(youzi, &keys), made }
+}
+
+/// The modules an Agent can read now (their names), for the 手册.
+pub fn readable(access: &data::Access) -> Vec<String> {
+    let fixed = access.offered().into_iter().filter(|m| access.allows(m.key) || (m.key == "finance" && [data::FIN_FLOW, data::FIN_ASSETS].iter().any(|p| access.allows(p)))).map(|m| m.label.to_string());
+    let made = access.made.iter().filter(|m| access.allows(&m.key)).map(|m| m.name.clone());
+    fixed.chain(made).collect()
+}
+
+/// pomelo_search's description here: by words only, no conversations.
+const SEARCH_DESCRIPTION: &str = "按字跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题；只按字找，换几个关键词多搜几次。结果带编号 [n]；要看某条的全部内容用 pomelo_read。";
+
+/// The tools as MCP lists them.
+pub fn list(access: &data::Access) -> Vec<Value> {
+    tools::for_mcp(access)
+        .into_iter()
+        .map(|(spec, def)| {
+            let f = &def["function"];
+            let description = if spec.name == cite::SEARCH { SEARCH_DESCRIPTION } else { f["description"].as_str().unwrap_or("") };
+            json!({
+                "name": spec.name,
+                "title": spec.label,
+                "description": description,
+                "inputSchema": f["parameters"],
+                "annotations": { "title": spec.label, "readOnlyHint": true, "openWorldHint": false },
+            })
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LogEntry {
+    pub at: String,
+    pub tool: String,
+    pub label: String,
+    /// ok · blocked · failed · off
+    pub state: String,
+}
+
+/// The last `n` reads, newest first.
+pub fn recent(root: &Path, n: usize) -> Vec<LogEntry> {
+    let text = std::fs::read_to_string(root.join(LOG)).unwrap_or_default();
+    text.lines().rev().filter_map(|l| serde_json::from_str(l).ok()).take(n).collect()
+}
+
+fn log(root: &Path, e: &LogEntry) {
+    let path = root.join(LOG);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let line = serde_json::to_string(e).unwrap_or_default();
+    lines.push(&line);
+    let keep = &lines[lines.len().saturating_sub(LOG_KEEP)..];
+    let _ = std::fs::write(&path, keep.join("\n") + "\n");
+}
+
+fn now(c: &Connection) -> String {
+    c.query_row("SELECT strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime')", [], |r| r.get(0)).unwrap_or_default()
+}
+
+/// One Agent's session (one process): its searches' numbers, for pomelo_read.
+pub struct Server {
+    paths: DataPaths,
+    sources: cite::Sources,
+}
+
+fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+fn rpc_result(id: &Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+fn text_result(text: &str, error: bool) -> Value {
+    json!({ "content": [{ "type": "text", "text": text }], "isError": error })
+}
+
+impl Server {
+    pub fn new(root: PathBuf) -> Server {
+        Server { paths: DataPaths::new(root), sources: cite::Sources::default() }
+    }
+
+    /// The databases, and whether the switch is on.
+    fn ready(&self) -> Result<Dbs, String> {
+        let dbs = open(&self.paths)?;
+        if !enabled(&dbs.youzi) {
+            return Err(OFF.into());
+        }
+        Ok(dbs)
+    }
+
+    /// One message; None for a notification (or a response from the client).
+    pub fn handle(&mut self, msg: &Value) -> Option<Value> {
+        let method = msg["method"].as_str()?;
+        let Some(id) = msg.get("id").filter(|v| !v.is_null()) else { return None };
+        Some(match method {
+            "initialize" => match self.ready() {
+                Ok(_) => {
+                    let asked = msg["params"]["protocolVersion"].as_str().unwrap_or("");
+                    let version = PROTOCOLS.into_iter().find(|v| *v == asked).unwrap_or(PROTOCOLS[0]);
+                    rpc_result(
+                        id,
+                        json!({
+                            "protocolVersion": version,
+                            "capabilities": { "tools": {} },
+                            "serverInfo": { "name": "pomelo", "title": "柚儿园", "version": env!("CARGO_PKG_VERSION") },
+                            "instructions": "柚儿园（Pomelo OS）里站主的个人记录，只读：各模块的查询、按字搜索和读整条。有的模块站主设成不给（会说明），不要猜它的内容。",
+                        }),
+                    )
+                }
+                Err(e) => rpc_error(id, -32000, &e),
+            },
+            "ping" => rpc_result(id, json!({})),
+            "tools/list" => match self.ready() {
+                Ok(dbs) => rpc_result(id, json!({ "tools": list(&access(&dbs.pomelo, &dbs.youzi)) })),
+                Err(e) => rpc_error(id, -32000, &e),
+            },
+            "tools/call" => {
+                let name = msg["params"]["name"].as_str().unwrap_or("");
+                let args = msg["params"].get("arguments").filter(|a| a.is_object()).cloned().unwrap_or_else(|| json!({}));
+                rpc_result(id, self.call(name, &args.to_string()))
+            }
+            _ => rpc_error(id, -32601, &format!("不支持 {method}")),
+        })
+    }
+
+    /// tools/call's result (a refusal is a result too, with isError).
+    pub fn call(&mut self, name: &str, arguments: &str) -> Value {
+        let dbs = match open(&self.paths) {
+            Ok(d) => d,
+            Err(e) => return text_result(&e, true),
+        };
+        let entry = |label: &str, state: &str| LogEntry { at: now(&dbs.pomelo), tool: name.to_string(), label: label.to_string(), state: state.to_string() };
+        if !enabled(&dbs.youzi) {
+            log(&self.paths.root, &entry("没开", "off"));
+            return text_result(OFF, true);
+        }
+        let access = access(&dbs.pomelo, &dbs.youzi);
+        let offered = tools::for_mcp(&access).into_iter().any(|(s, _)| s.name == name);
+        let answer = if !offered {
+            data::Answer { module: None, label: format!("没有这个工具：{}", data::clip(name, 40)), state: "failed", text: format!("没有叫 {name} 的工具（隐藏了的模块没有工具），只能用 tools/list 列出的这些。"), records: vec![] }
+        } else {
+            let today = crate::modules::todo::today(&dbs.pomelo).unwrap_or_default();
+            match tools::handler(name) {
+                Some(tools::Handler::Search) => self.search(&dbs.pomelo, &access, arguments),
+                Some(tools::Handler::Read) => cite::read_with(&access, &self.sources, arguments, BUDGET, |module, kind, id| {
+                    if module == "youzi" {
+                        return Err("和柚子的对话不给".into());
+                    }
+                    data::record_text(&dbs.pomelo, &today, &data::PageRef { kind: kind.into(), id }).map(|(_, text, _)| text)
+                }),
+                _ => data::run(&dbs.pomelo, &access, name, arguments, &today, BUDGET),
+            }
+        };
+        log(&self.paths.root, &entry(&answer.label, answer.state));
+        let text = if answer.state == "blocked" { blocked_text(&answer) } else { answer.text };
+        text_result(&text, answer.state == "failed")
+    }
+
+    /// pomelo_search by words, over search.db as it is.
+    fn search(&mut self, pomelo: &Connection, access: &data::Access, arguments: &str) -> data::Answer {
+        let req = match cite::request(access, arguments) {
+            Ok(r) => r,
+            Err(a) => return a,
+        };
+        let failed = |e: String| data::Answer { module: None, label: format!("搜索「{}」· 没搜成", data::clip(&req.text, 20)), state: "failed", text: format!("没搜成：{e}"), records: vec![] };
+        let search = match open_ro(&self.paths.search_db, "搜索索引").and_then(|c| same_version(&c, crate::search::store::VERSION, "搜索索引").map(|_| c)) {
+            Ok(c) => c,
+            Err(e) => return failed(e),
+        };
+        let customs = data::custom_keys(pomelo);
+        let mask = query::allowed(&req.modules, &[], &access.hidden, Some(&access.cloud_allowed));
+        let exclude = query::excluded(&customs, &req.modules, &access.hidden, Some(&access.cloud_allowed));
+        match query::found_by_words(&search, &req.text, mask, &exclude, SEARCH_RESULTS) {
+            Ok(found) => cite::results(&req.text, &query::Answer { found: found.into_iter().filter(|f| f.module != "youzi").collect(), note: None }, &mut self.sources, BUDGET),
+            Err(e) => failed(e),
+        }
+    }
+}
+
+/// A refused module, said for an Agent (the reply's wording asks to switch to a local model).
+fn blocked_text(a: &data::Answer) -> String {
+    let what = a.label.split(" · ").next().unwrap_or("这个模块");
+    if a.label.contains("隐藏") {
+        format!("没有查：「{what}」在柚儿园里隐藏了，MCP 不给。")
+    } else if a.text.starts_with("没读") {
+        "没有读：这条记录所在的模块现在不给（隐藏了，或在柚儿园里设成不发给云端模型；MCP 照这个开关）。".into()
+    } else {
+        format!("没有查：「{what}」在柚儿园里设成不发给云端模型，MCP 照这个开关，不给。")
+    }
+}
+
+/// Serves one Agent until its input ends.
+pub fn serve(root: PathBuf, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
+    let mut server = Server::new(root);
+    for line in input.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let reply = match serde_json::from_str::<Value>(&line) {
+            Ok(msg) => server.handle(&msg),
+            Err(e) => Some(rpc_error(&Value::Null, -32700, &format!("读不懂：{e}"))),
+        };
+        if let Some(r) = reply {
+            writeln!(output, "{r}")?;
+            output.flush()?;
+        }
+    }
+    Ok(())
+}
+
+/// `pomelo-mcp`'s main: the data folder as Pomelo's own (this build's; `POMELO_DATA_DIR` overrides).
+pub fn main() {
+    let Some(root) = crate::paths::root_at_start() else {
+        eprintln!("找不到用户文件夹");
+        std::process::exit(1);
+    };
+    if let Err(e) = serve(root, std::io::stdin().lock(), std::io::stdout().lock()) {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}
+
+// ---------- the 手册 ----------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct McpState {
+    pub enabled: bool,
+    /// The executable beside this one.
+    pub command: String,
+    /// The line that adds it to Claude Code.
+    pub line: String,
+    pub modules: Vec<String>,
+    pub log: Vec<LogEntry>,
+}
+
+/// The line for Claude Code (a scratch data folder goes along).
+pub fn line(command: &str, overridden: Option<&Path>) -> String {
+    let env = overridden.map(|p| format!("-e {}=\"{}\" ", crate::paths::DATA_DIR_ENV, p.display())).unwrap_or_default();
+    format!("claude mcp add pomelo {env}-- \"{command}\"")
+}
+
+#[tauri::command]
+pub fn youzi_mcp(state: tauri::State<AppState>) -> Result<McpState, String> {
+    let enabled = state.youzi.with_db(|c| Ok(enabled(c)))?;
+    let (hidden, made) = state.with_db(|c| Ok((data::hidden(c), data::made(c))))?;
+    let keys: Vec<String> = made.iter().map(|m| m.key.clone()).collect();
+    let cloud_allowed = state.youzi.with_db(|c| Ok(data::cloud_allowed(c, &keys)))?;
+    let access = data::Access { hidden, cloud: true, cloud_allowed, made };
+    let command = std::env::current_exe().map(|p| p.with_file_name(COMMAND).display().to_string()).unwrap_or_default();
+    let overridden = std::env::var_os(crate::paths::DATA_DIR_ENV).map(PathBuf::from);
+    Ok(McpState { enabled, line: line(&command, overridden.as_deref()), command, modules: readable(&access), log: recent(&state.paths.root, 50) })
+}
+
+#[tauri::command]
+pub fn youzi_mcp_set(state: tauri::State<AppState>, on: bool) -> Result<(), String> {
+    state.youzi.with_db(|c| store::pref_set(c, ENABLED, &on))
+}
+
+/// Made-up data in an empty folder, for the tests (here and tests/mcp.rs, which starts the real executable): a task due
+/// today, a birthday, a book; 摸鱼读读 not sent to the cloud, 念念不忘 hidden; the search index built; the switch `on`.
+#[doc(hidden)]
+pub fn sample(root: &Path, on: bool) -> Result<(), String> {
+    let paths = DataPaths::new(root.to_path_buf());
+    paths.ensure()?;
+    let mut pomelo = db::open(&paths.db)?;
+    db::migrate_with(&mut pomelo, db::MIGRATIONS, None)?;
+    let today = crate::modules::todo::today(&pomelo)?;
+    fn from<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
+        serde_json::from_value(v).map_err(|e| e.to_string())
+    }
+    let g = crate::modules::todo::create_group_with(&pomelo, "学习", None)?.id;
+    crate::modules::todo::create_task_on(&pomelo, from(json!({ "groupId": g, "title": "交开题报告", "dueDate": today }))?, &today)?;
+    crate::modules::days::create(&pomelo, from(json!({ "kind": "birthday", "name": "妈妈", "date": "1965-10-19" }))?, &today)?;
+    pomelo.execute("INSERT INTO books (title, status) VALUES ('小王子', 'done')", []).map_err(|e| e.to_string())?;
+    crate::settings::set(&pomelo, data::HIDDEN_KEY, &json!(["notes"]))?;
+    let youzi = store::open(&paths.youzi_db, &paths.backups)?;
+    data::set_cloud(&youzi, "books", false, &[])?;
+    store::pref_set(&youzi, ENABLED, &on)?;
+    let search = crate::search::store::open(&paths.search_db)?;
+    for (i, s) in crate::search::sources::SOURCES.iter().enumerate().filter(|(_, s)| s.db == crate::search::sources::Db::Pomelo) {
+        crate::search::indexer::apply(&search, i, crate::search::sources::read(&pomelo, s)?)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

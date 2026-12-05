@@ -248,6 +248,9 @@ export type Card = { runId: number; state: "pending" | "confirmed" | "cancelled"
 export type PageContextPayload = { module: string; page: string | null; filter: string | null; record: { kind: string; id: number } | null; selected: { kind: string; id: number }[] };
 /** 柚子 → 手册 → 隐私: which modules may go to cloud models. */
 export type CloudData = { module: string; label: string; allowed: boolean };
+/** 柚子 → 手册 → MCP: the read-only pomelo-mcp (switch, the line to register it, what it may read, recent reads newest first). */
+export type McpRead = { at: string; tool: string; label: string; state: "ok" | "blocked" | "failed" | "off" };
+export type McpInfo = { enabled: boolean; command: string; line: string; modules: string[]; log: McpRead[] };
 type FileFormat = "PDF" | "Markdown" | "文本" | "Word" | "PowerPoint" | "Excel" | "CSV" | "图片" | "网页";
 /** pageCount: PDF pages / PowerPoint slides; rowCount: a table's rows; url: a saved web page's address. */
 export type FileInfo = { id: number; name: string; format: FileFormat; pageCount: number | null; byteCount: number; deleted: boolean; rowCount: number | null; url: string | null };
@@ -701,6 +704,8 @@ export const youziApi = {
   conversationLibraries: (sessionId: number, libraryIds: number[]) => invoke<void>("youzi_conversation_libraries", { sessionId, libraryIds }),
   dataCloud: () => invoke<CloudData[]>("youzi_data_cloud"),
   dataCloudSet: (module: string, allowed: boolean) => invoke<void>("youzi_data_cloud_set", { module, allowed }),
+  mcp: () => invoke<McpInfo>("youzi_mcp"),
+  mcpSet: (on: boolean) => invoke<void>("youzi_mcp_set", { on }),
   memoBook: () => invoke<MemoBook>("youzi_memo_book"),
   /** id null: a new pinned memo in the group; returns its id. */
   memoSave: (id: number | null, groupId: number, content: string) => invoke<number>("youzi_memo_save", { id, groupId, content }),

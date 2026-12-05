@@ -495,8 +495,9 @@ pub fn definition(sk: &Skill) -> Option<Value> {
         })
 }
 
-/// The part of the system message about skills (empty when none is offered), from the built-in SKILL.md (tests, the
-/// 手册's listing). The engine's tools are named as far as the list read has them (enginekit.rs).
+/// The part of the system message about skills (empty when none is offered), from the built-in SKILL.md (tests; a
+/// reply uses `instructions_in`). The engine's tools are named as far as the list read has them (enginekit.rs).
+#[cfg(test)]
 pub fn instructions(skills: &[&Skill], forced: &[String]) -> String {
     let cat = enginekit::known();
     instructions_with(skills, forced, &|name| cat.has(name), &|k| md::default(k).to_string())

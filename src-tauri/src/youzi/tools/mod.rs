@@ -1,4 +1,4 @@
-//! 柚子's tools (2.0 P1; v2-plan「工具层」): every tool a model may be given is one entry here (`SPECS`, plus the
+//! 柚子's tools (2.0 P1): every tool a model may be given is one entry here (`SPECS`, plus the
 //! installed engine's, `all`). An entry says what it is called, its group, its effect (只读 · 自己做 · 提议; what is never
 //! a tool has no entry: CLAUDE.md「柚子（AI）」), whether it costs money, which switch governs it, who may get it
 //! (`Scene`), its skill, how chat.rs runs it (`Handler`) and how its definition is made for this reply (`define`, which
@@ -47,6 +47,8 @@ pub enum Scene {
     Pub2md,
     /// Worker (2.0 P7, a 委派): reads what it was given, the web and Pomelo's data; no writes, no one to ask.
     Worker,
+    /// 只读 MCP (2.0 P9, mcp.rs): an Agent on this Mac; the modules' views, 搜索 (by words) and 读整条 only.
+    Mcp,
 }
 
 impl Scene {
@@ -58,6 +60,7 @@ impl Scene {
             Scene::Janitor => "DevJanitor",
             Scene::Pub2md => "Pub2MD",
             Scene::Worker => "Worker",
+            Scene::Mcp => "MCP",
         }
     }
 }
@@ -253,6 +256,8 @@ pub struct Spec {
 const CHAT: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record];
 /// Reads Worker has too (Pomelo's data, files, the toolboxes' 列出 and 读).
 const READS: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record, Scene::Worker];
+/// The modules' views, 搜索 and 读整条: what READS has, and the 只读 MCP.
+const MODULE_READS: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record, Scene::Worker, Scene::Mcp];
 const WRITES: &[Scene] = &[Scene::Chat, Scene::Record];
 const ANYWHERE: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record, Scene::Janitor, Scene::Worker];
 const JANITOR: &[Scene] = &[Scene::Janitor];
@@ -347,23 +352,23 @@ const MATHPIX: Cost = Cost::Asks("Mathpix：一次超过 $0.5 或 24 小时合�
 
 pub const SPECS: &[Spec] = &[
     // the modules' views (data.rs MODULES' order)
-    spec("pomelo_todo", "一步一步", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "todo")).gate("一步一步"),
-    spec("pomelo_books", "摸鱼读读", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "books")).gate("摸鱼读读"),
-    spec("pomelo_films", "好奇看看", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "films")).gate("好奇看看"),
-    spec("pomelo_games", "玩物有志", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "games")).gate("玩物有志"),
-    spec("pomelo_drawing", "随意画画", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "drawing")).gate("随意画画"),
-    spec("pomelo_packing", "出门走走", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "packing")).gate("出门走走"),
-    spec("pomelo_finance", "钱来钱往", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "finance")).gate("钱来钱往"),
-    spec("pomelo_jobs", "投石问路", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "jobs")).gate("投石问路"),
-    spec("pomelo_notes", "念念不忘", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "notes")).gate("念念不忘"),
-    spec("pomelo_articles", "见字如面", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "articles")).gate("见字如面"),
-    spec("pomelo_days", "来日方长", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "days")).gate("来日方长"),
-    spec("pomelo_bookmarks", "一网打尽", Group::Data, Effect::Read, READS, Handler::Data, |o| module(o, "bookmarks")).gate("一网打尽"),
-    spec(data::LISTS_TOOL, "五花八门", Group::Data, Effect::Read, READS, Handler::Data, |o| made(o, Template::List)).gate("五花八门"),
-    spec(data::PROGRESS_TOOL, "循序渐进", Group::Data, Effect::Read, READS, Handler::Data, |o| made(o, Template::Progress)).gate("循序渐进"),
-    spec(cite::SEARCH, "搜索", Group::Search, Effect::Read, READS, Handler::Search, |o| o.any.then(|| cite::search_tool(o.access))).gate("各模块"),
+    spec("pomelo_todo", "一步一步", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "todo")).gate("一步一步"),
+    spec("pomelo_books", "摸鱼读读", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "books")).gate("摸鱼读读"),
+    spec("pomelo_films", "好奇看看", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "films")).gate("好奇看看"),
+    spec("pomelo_games", "玩物有志", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "games")).gate("玩物有志"),
+    spec("pomelo_drawing", "随意画画", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "drawing")).gate("随意画画"),
+    spec("pomelo_packing", "出门走走", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "packing")).gate("出门走走"),
+    spec("pomelo_finance", "钱来钱往", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "finance")).gate("钱来钱往"),
+    spec("pomelo_jobs", "投石问路", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "jobs")).gate("投石问路"),
+    spec("pomelo_notes", "念念不忘", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "notes")).gate("念念不忘"),
+    spec("pomelo_articles", "见字如面", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "articles")).gate("见字如面"),
+    spec("pomelo_days", "来日方长", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "days")).gate("来日方长"),
+    spec("pomelo_bookmarks", "一网打尽", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "bookmarks")).gate("一网打尽"),
+    spec(data::LISTS_TOOL, "五花八门", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| made(o, Template::List)).gate("五花八门"),
+    spec(data::PROGRESS_TOOL, "循序渐进", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| made(o, Template::Progress)).gate("循序渐进"),
+    spec(cite::SEARCH, "搜索", Group::Search, Effect::Read, MODULE_READS, Handler::Search, |o| o.any.then(|| cite::search_tool(o.access))).gate("各模块"),
     spec(super::recall::TOOL, "翻旧对话", Group::Search, Effect::Read, MAIN, Handler::Recall, |_| Some(super::recall::tool())),
-    spec(cite::READ, "读整条", Group::Search, Effect::Read, READS, Handler::Read, |o| o.any.then(cite::read_tool)).gate("各模块"),
+    spec(cite::READ, "读整条", Group::Search, Effect::Read, MODULE_READS, Handler::Read, |o| o.any.then(cite::read_tool)).gate("各模块"),
     // act/ (ACTS' order)
     spec(act::ADD_ENTRY, "记一笔收支", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_ENTRY)).gate("钱来钱往 · 收支").fields(F_ADD_ENTRY),
     spec(act::EDIT_ENTRY, "改一笔收支", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_ENTRY)).gate("钱来钱往 · 收支").fields(F_EDIT_ENTRY),
@@ -597,6 +602,15 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let verify = scene != Scene::Janitor && skills::verifies(&skills_now);
     let reads_files = skills_now.iter().any(|sk| sk.key == skills::FILES);
     Some(Plan { tools, writing: String::new(), skilled, verify, forced, reads_files, own: scene == Scene::Janitor || !s.has(Group::Data) })
+}
+
+/// The 只读 MCP's tools (mcp.rs): every entry listing `Scene::Mcp`, defined as for a reply with this access (hidden
+/// modules have none; cloud-refused ones are listed and say so when called, as in a conversation).
+pub fn for_mcp(access: &data::Access) -> Vec<(&'static Spec, Value)> {
+    let any = !access.offered().is_empty() || [Template::List, Template::Progress].iter().any(|t| !access.made_offered(*t).is_empty());
+    let situation = Situation::default();
+    let o = Offering { access, situation: &situation, skills: &[], mine: &[], any };
+    SPECS.iter().filter(|sp| sp.scenes.contains(&Scene::Mcp)).filter_map(|sp| (sp.define)(&o).map(|def| (sp, def))).collect()
 }
 
 /// My skills in a reply: conversations (asked for or automatic) and 定时任务 (automatic only).

@@ -1,4 +1,4 @@
-//! 记忆本 (2.0 P5; requirements「柚子（AI）· 记忆本」, v2-plan「记忆本」).
+//! 记忆本 (2.0 P5; requirements「柚子（AI）· 记忆本」).
 //! - Groups are mine (the 手册 adds, renames, orders, deletes an empty one); 柚子 files only into existing ones. A memo is
 //!   one thing, 1–80 characters, pinned (常驻: the whole layer goes with every sentence of the main conversation, temp
 //!   sessions and schedules' runs, `section`) or archive (档案: per sentence of the main conversation the vector service

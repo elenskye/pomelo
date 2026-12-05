@@ -3069,6 +3069,23 @@ const pDataCloud = () => [
   ...cm.mods.map((m) => ({ module: cKey(m), label: m.name, allowed: pky.dataCloud.get(cKey(m)) ?? true })),
 ];
 /** data.rs `cloud_key`: 钱来钱往 by part (account / assets → 资产). */
+/** 柚子 → 手册 → MCP (mcp.rs): the switch, what pomelo-mcp may read (隐私's 发给云端), a few past reads. */
+const pMcp = { enabled: false };
+const pMcpInfo = () => {
+  const d = mockToday();
+  return {
+    enabled: pMcp.enabled,
+    command: "/Applications/Pomelo OS.app/Contents/MacOS/pomelo-mcp",
+    line: `claude mcp add pomelo -- "/Applications/Pomelo OS.app/Contents/MacOS/pomelo-mcp"`,
+    modules: pDataCloud().filter((m) => m.allowed).map((m) => m.label),
+    log: [
+      { at: `${d} 14:32:08`, tool: "pomelo_read", label: "一步一步 · 今天", state: "ok" },
+      { at: `${d} 14:31:55`, tool: "pomelo_read", label: "钱来钱往 · 资产", state: "blocked" },
+      { at: `${d} 11:04:17`, tool: "pomelo_search", label: "搜索 · 年终总结", state: "failed" },
+      { at: `${d} 09:12:40`, tool: "pomelo_read", label: "来日方长 · 本月", state: "off" },
+    ],
+  };
+};
 const pPart = (module: string, kind = "") => (module !== "finance" ? module : ["account", "assets"].includes(kind) ? "finance/assets" : "finance/flow");
 /** May go to the selected model (a local one: everything). */
 const pSends = (module: string, kind = "") => !pOnCloud() || pDataCloud().find((x) => x.module === pPart(module, kind))?.allowed !== false;
@@ -6471,6 +6488,8 @@ const youziHandlers: Record<string, (a: Args) => unknown> = {
     return pRun(s, msg, msg, pThinks(t.ability, t.on), P_GREETING, { ...a, model: t.model, profileName: t.modelName });
   },
   youzi_data_cloud: () => pDataCloud(),
+  youzi_mcp: () => pMcpInfo(),
+  youzi_mcp_set: (a) => ((pMcp.enabled = !!a.on), null),
   youzi_data_cloud_set: (a) => {
     if (a.module === "finance" || !pDataCloud().some((m) => m.module === a.module)) throw `没有这个模块：${a.module}`;
     pky.dataCloud.set(a.module as string, !!a.allowed);
