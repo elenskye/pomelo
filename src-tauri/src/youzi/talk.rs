@@ -233,16 +233,21 @@ const MOODS: [(&str, &str); 6] = [("开心", "success"), ("调皮", "wink"), ("�
 /// Told to the main conversation after its persona.
 pub const MOOD_RULE: &str = "每条回复最后单独一行写你此刻的心情，只能是这几个之一：心情：开心 / 心情：调皮 / 心情：惊讶 / 心情：担心 / 心情：困 / 心情：平常。这一行 Elen 看不到。";
 
-/// The text without its last 「心情：…」 line, and that mood's face (a line the model got wrong stays).
+/// The text without its 「心情：…」 line, and that mood's face (a line the model got wrong stays). The line is looked for
+/// among the last three: a skill asking for its own last line (「—— week-review」) pushes the mood up one.
 pub fn split_mood(text: &str) -> (String, Option<&'static str>) {
-    let trimmed = text.trim_end();
-    let (head, line) = trimmed.rsplit_once('\n').unwrap_or(("", trimmed));
-    let line = line.trim().trim_matches(|c| c == '*' || c == '_' || c == '（' || c == '）' || c == '(' || c == ')');
-    let Some(word) = line.strip_prefix("心情").map(|r| r.trim_start_matches(['：', ':', ' ']).trim()) else { return (text.to_string(), None) };
-    match MOODS.iter().find(|(w, _)| *w == word) {
-        Some((_, face)) => (head.trim_end().to_string(), Some(*face)),
-        None => (text.to_string(), None),
+    let lines: Vec<&str> = text.trim_end().split('\n').collect();
+    let filled: Vec<usize> = (0..lines.len()).rev().filter(|&i| !lines[i].trim().is_empty()).take(3).collect();
+    for i in filled {
+        let line = lines[i].trim().trim_matches(|c| c == '*' || c == '_' || c == '「' || c == '」' || c == '（' || c == '）' || c == '(' || c == ')');
+        let Some(word) = line.strip_prefix("心情").map(|r| r.trim_start_matches(['：', ':', ' ']).trim()) else { continue };
+        let Some((_, face)) = MOODS.iter().find(|(w, _)| *w == word) else { continue };
+        let head = lines[..i].join("\n");
+        let tail = lines[i + 1..].join("\n");
+        let rest = if tail.trim().is_empty() { head.trim_end().to_string() } else { format!("{}\n{}", head.trim_end(), tail.trim_start_matches('\n')) };
+        return (rest.trim_start_matches('\n').to_string(), Some(*face));
     }
+    (text.to_string(), None)
 }
 
 /// The face the main conversation's last finished reply gave, and when.
@@ -465,6 +470,8 @@ mod tests {
         assert_eq!(split_mood("嗯\n**心情：担心**\n"), ("嗯".to_string(), Some("worried")));
         assert_eq!(split_mood("心情：开心"), (String::new(), Some("success")));
         assert_eq!(split_mood("好\n心情：糟透了").1, None);
+        assert_eq!(split_mood("复盘写好了。\n心情：担心\n—— week-review"), ("复盘写好了。\n—— week-review".to_string(), Some("worried")));
+        assert_eq!(split_mood("心情：开心\n一\n二\n三").1, None);
         assert_eq!(split_mood("没有心情这一行").1, None);
     }
 }

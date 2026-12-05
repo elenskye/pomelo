@@ -327,7 +327,7 @@ function CardFields(props: { fields: CardField[] }) {
         f.long ? (
           <Fragment key={f.label}>
             <dt className="col-span-2 text-muted-foreground">{f.label}</dt>
-            <dd className="col-span-2 min-w-0 text-[13px]">{f.before != null ? <DiffView from={f.before} to={f.after} /> : <p className="max-h-60 overflow-y-auto whitespace-pre-wrap">{f.after}</p>}</dd>
+            <dd className="col-span-2 min-w-0 text-[13px]">{f.before != null ? <DiffView from={f.before} to={f.after} /> : <p className="max-h-60 overflow-y-auto pr-3 break-words whitespace-pre-wrap">{f.after}</p>}</dd>
           </Fragment>
         ) : (
           <Fragment key={f.label}>
