@@ -86,7 +86,7 @@ fn profile_text(c: &Connection, model: &Option<String>) -> String {
     model.as_deref().and_then(|m| names.iter().find(|p| p.code() == m)).map_or("柚子现在选的".into(), |p| p.name.clone())
 }
 
-/// A 子对话 named by the model (None = the main conversation).
+/// A 子对话 named by the model (None = the main conversation). Private ones aren't named back when it isn't found.
 fn side_of(c: &Connection, name: &str) -> Result<Option<i64>, String> {
     let name = name.trim();
     if name.is_empty() || name == "主对话" {
@@ -95,7 +95,7 @@ fn side_of(c: &Connection, name: &str) -> Result<Option<i64>, String> {
     let sides = super::library::list(c)?;
     let n = common::norm(name);
     sides.iter().find(|s| s.title == name).or_else(|| sides.iter().find(|s| common::norm(&s.title) == n)).map(|s| Some(s.id)).ok_or_else(|| {
-        let names: Vec<&str> = sides.iter().map(|s| s.title.as_str()).collect();
+        let names: Vec<&str> = sides.iter().filter(|s| !s.private).map(|s| s.title.as_str()).collect();
         if names.is_empty() { format!("没有叫「{name}」的子对话，现在一个子对话也没有") } else { format!("没有叫「{name}」的子对话，现有：{}", names.join("、")) }
     })
 }
@@ -120,7 +120,13 @@ fn listed(c: &Connection) -> Result<String, String> {
         .iter()
         .map(|s| {
             let prompt: String = if s.flow.is_some() { "（年度总结，按固定的流程写）".into() } else { s.prompt.chars().take(60).collect() };
-            let into = s.target_name.as_deref().map_or("主对话".to_string(), |n| format!("子对话「{n}」"));
+            // a private 子对话 is not 柚子's to know: not by its name
+            let private = s.target.is_some_and(|t| c.query_row("SELECT private FROM sessions WHERE id = ?1", [t], |r| r.get::<_, bool>(0)).unwrap_or(true));
+            let into = match s.target_name.as_deref() {
+                _ if private => "一个私密的子对话".to_string(),
+                Some(n) => format!("子对话「{n}」"),
+                None => "主对话".to_string(),
+            };
             format!("- 编号 {} · {} · {} · {} · 预设 {} · 写进{into} · {prompt}", s.id, s.name, s.rule.text(), if s.enabled { "开着" } else { "关着" }, profile_text(c, &s.model))
         })
         .collect();
@@ -539,5 +545,29 @@ mod tests {
         // and the one that made it
         crate::undo::step_back(&st, false).unwrap();
         assert_eq!(st.youzi.with_db(|c| schedule::list(c, &schedule::now(c)?)).unwrap().len(), before);
+    }
+
+    /// A private 子对话's name never reaches 柚子: not in the list, not among 「现有」.
+    #[test]
+    fn private_sides_are_not_named() {
+        let dir = crate::db::tests::temp_dir("own-private");
+        let st = crate::AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
+        let run = |tool: &str, args: Value| run_schedule(&st, tool, &args.to_string());
+        let (_, secret) = st
+            .youzi
+            .with_db(|c| {
+                let setup = super::super::library::Setup::default();
+                Ok((super::super::library::create_with(c, "晨读", "", None, &setup)?, super::super::library::create_with(c, "心事本", "", None, &setup)?))
+            })
+            .unwrap();
+        let a = run(SCHEDULE_ADD, json!({ "name": "晨读", "every": "day", "at": "07:00", "prompt": "读一段", "into": "晨读" }));
+        assert_eq!(a.state, DONE);
+        let b = run(SCHEDULE_ADD, json!({ "name": "记一笔", "every": "day", "at": "22:00", "prompt": "问我今天怎样", "into": "心事本" }));
+        assert_eq!(b.state, DONE);
+        st.youzi.with_db(|c| super::super::library::set_private(c, secret, true)).unwrap();
+        let list = run(SCHEDULES, json!({})).text;
+        assert!(list.contains("写进子对话「晨读」") && list.contains("写进一个私密的子对话") && !list.contains("心事本"), "{list}");
+        let wrong = run(SCHEDULE_ADD, json!({ "name": "x", "every": "day", "at": "07:00", "prompt": "x", "into": "没有这个" })).text;
+        assert!(wrong.contains("现有：晨读") && !wrong.contains("心事本"), "{wrong}");
     }
 }

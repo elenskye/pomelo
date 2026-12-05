@@ -274,6 +274,17 @@ pub fn add(c: &Connection, run: Option<i64>, a: &Asked) -> Result<i64, String> {
     Ok(c.last_insert_rowid())
 }
 
+/// Only the main conversation delegates (the conclusion joins it); a reply anywhere else is refused (tools::offer
+/// doesn't offer it there either).
+fn from_main(c: &Connection, run: i64) -> Result<(), String> {
+    let session: i64 = c.query_row("SELECT session_id FROM runs WHERE id = ?1", [run], |r| r.get(0)).map_err(err)?;
+    if talk::kind(c, session)? == talk::MAIN {
+        Ok(())
+    } else {
+        Err("委派只在主对话里用".into())
+    }
+}
+
 /// The tool: saved (waiting), then started when there's room.
 pub fn start(app: &AppHandle, run: i64, arguments: &str, materials: &[skills::files::Material]) -> Answer {
     let failed = |text: String| Answer { module: None, label: "委派 · 没交出去".into(), state: "failed", text: format!("没交出去：{text}"), records: vec![] };
@@ -283,6 +294,7 @@ pub fn start(app: &AppHandle, run: i64, arguments: &str, materials: &[skills::fi
     };
     let st = app.state::<AppState>();
     let added = st.youzi.with_db(|c| {
+        from_main(c, run)?;
         let id = add(c, Some(run), &asked)?;
         Ok((id, running(c) >= MAX_RUNNING))
     });
@@ -885,6 +897,18 @@ mod tests {
         assert!(back_text(&d).contains("停了"));
         d.output = "x".repeat(SHOWN + 10);
         assert!(back_text(&d).contains("全文在委派卡上"));
+    }
+
+    #[test]
+    fn only_the_main_conversation_delegates() {
+        let c = memory_db();
+        let main = chat::begin_run(&c, Some(talk::main_id(&c).unwrap()), "q", "mock", "M").unwrap();
+        assert!(from_main(&c, main.run_id).is_ok());
+        let temp = chat::begin_run(&c, Some(talk::open_temp(&c, "side").unwrap()), "q", "mock", "M").unwrap();
+        let other = chat::begin_run(&c, None, "q", "mock", "M").unwrap();
+        for run in [temp.run_id, other.run_id] {
+            assert_eq!(from_main(&c, run).unwrap_err(), "委派只在主对话里用");
+        }
     }
 
     #[test]

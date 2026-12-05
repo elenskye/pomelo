@@ -90,7 +90,7 @@ pub enum Group {
 pub const GROUPS: [Group; 14] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Kb, Group::Memory, Group::Schedule, Group::Open, Group::Side, Group::Delegate, Group::Ask, Group::Mine, Group::Agent];
 
 /// What a 子对话 can tick (2.0 P6), in this order. 查知识库 needs no tick (the Inbox and its libraries); the 记忆 tools go
-/// with its 写记忆 switch; 开子对话, 委派 and 各助手自己的 are never a 子对话's.
+/// with its 写记忆 switch; 问我 also comes with any other group ticked; 开子对话, 委派 and 各助手自己的 are never a 子对话's.
 pub const SIDE_GROUPS: [Group; 8] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Schedule, Group::Open, Group::Ask];
 
 impl Group {
@@ -323,7 +323,7 @@ const F_MEMO_MERGE: &[Field] = &[need("ids", "哪几条", ""), need("content", "
 const F_MEMO_MOVE: &[Field] = &[need("id", "哪一条", ""), need("layer", "常驻还是档案", "")];
 const F_MEMO_DELETE: &[Field] = &[need("id", "哪一条", "")];
 const F_MEMO_TIDY: &[Field] = &[];
-const F_SIDE_OPEN: &[Field] = &[need("name", "名字", "问这个子对话叫什么"), may("prompt", "提示词"), may("template", "从哪个模板开")];
+const F_SIDE_OPEN: &[Field] = &[need("name|template", "名字", "问这个子对话叫什么"), may("prompt", "提示词"), may("template", "从哪个模板开")];
 const F_DELEGATE: &[Field] = &[need("agent", "交给谁", ""), need("task", "做什么", ""), may("text", "材料"), may("files", "文件"), may("to", "译成什么语言")];
 const F_KB_ADD: &[Field] = &[need("folder|url", "文件夹或网页", "问要加哪个文件夹或网页"), may("library", "加到哪个库")];
 
@@ -472,18 +472,29 @@ pub const MISSING: &str = "缺：";
 pub fn missing(name: &str, arguments: &str, can_ask: bool) -> Option<String> {
     let s = spec_of(name)?;
     let args: Value = serde_json::from_str(arguments).ok().filter(Value::is_object)?;
-    let left: Vec<&Field> = s.fields.iter().filter(|f| f.required && !f.name.split('|').any(|k| present(&args[k]))).collect();
+    let mut left: Vec<(&str, &str)> = s.fields.iter().filter(|f| f.required && !f.name.split('|').any(|k| present(&args[k]))).map(|f| (f.label, f.ask)).collect();
+    left.extend(also_needed(name, &args));
     if left.is_empty() {
         return None;
     }
-    let labels = left.iter().map(|f| f.label).collect::<Vec<_>>().join("、");
-    let hints: Vec<&str> = left.iter().map(|f| f.ask).filter(|a| !a.is_empty()).collect();
+    let labels = left.iter().map(|(l, _)| *l).collect::<Vec<_>>().join("、");
+    let hints: Vec<&str> = left.iter().map(|(_, a)| *a).filter(|a| !a.is_empty()).collect();
     let hint = if hints.is_empty() { String::new() } else { format!("（{}）", hints.join("；")) };
     Some(if can_ask {
         format!("{MISSING}{labels}。没有调用：我没说的、你拿不准的，先用问我（{}）问我{hint}，不要自己编；问到了再调用一次。", ask::TOOL)
     } else {
         format!("{MISSING}{labels}。没有调用：在回复里直接问我{hint}，不要自己编；我答了再调用。")
     })
+}
+
+/// What a call needs beyond its field list, by what else it says (label, how to ask): a new 定时任务 every week / month /
+/// year needs its day.
+fn also_needed(name: &str, args: &Value) -> Vec<(&'static str, &'static str)> {
+    let every = args["every"].as_str().map(str::trim);
+    if name == own::SCHEDULE_ADD && matches!(every, Some("week" | "month" | "year")) && !present(&args["day"]) {
+        return vec![("哪天", "问每周几还是每月几号")];
+    }
+    vec![]
 }
 
 /// Who may get a skill's tools: its tool's entry's scenes (the PDF 工具箱's, which has no entry of its own: `PDF_SCENES`).
@@ -510,6 +521,8 @@ pub struct Situation {
     /// A 子对话 (2.0 P6): the groups it ticked — only their tools, plus 查知识库 and (with `memo_groups`) the memory
     /// tools. None: whatever the scene gets.
     pub groups: Option<Vec<Group>>,
+    /// A 临时会话 (the 小窗, 速记's 问柚子): no 委派 (only the main conversation delegates).
+    pub temp: bool,
 }
 
 impl Situation {
@@ -519,7 +532,12 @@ impl Situation {
     }
 
     fn allows(&self, sp: &Spec) -> bool {
-        self.has(sp.group) || sp.name == skills::KB_TOOL || sp.group == Group::Mine || (sp.group == Group::Memory && self.memo_groups.is_some())
+        if sp.group == Group::Delegate && self.temp {
+            return false;
+        }
+        // a 子对话 that ticked any tools may ask too (its definition still wants a cloud model and someone there)
+        let side_asks = sp.group == Group::Ask && self.groups.as_ref().is_some_and(|gs| !gs.is_empty());
+        self.has(sp.group) || sp.name == skills::KB_TOOL || sp.group == Group::Mine || (sp.group == Group::Memory && self.memo_groups.is_some()) || side_asks
     }
 }
 

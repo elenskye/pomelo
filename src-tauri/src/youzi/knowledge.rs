@@ -334,6 +334,26 @@ pub fn inbox_attach(conn: &Connection, session: i64, artifacts: &[i64]) -> Resul
     Ok(out)
 }
 
+/// A 子对话 made 私密 afterwards: the Inbox copies that came only from it go (library.rs `set_private`, in its step). Only
+/// from it = attached in its messages and in no other conversation's, and the copy made when it was attached there
+/// (not before: the same file added to the Inbox by hand earlier stays — artifacts are shared by their bytes). The
+/// sources taken out.
+pub fn drop_private_copies(conn: &Connection, session: i64) -> Result<Vec<i64>, String> {
+    let mut st = conn
+        .prepare(
+            "SELECT k.id FROM kb_sources k
+              WHERE k.library_id = (SELECT id FROM kb_libraries WHERE fixed = 'inbox') AND k.kind IN ('file', 'web') AND k.artifact_id IS NOT NULL
+                AND EXISTS (SELECT 1 FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE a.artifact_id = k.artifact_id AND m.session_id = ?1 AND m.created_at <= k.created_at)
+                AND NOT EXISTS (SELECT 1 FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE a.artifact_id = k.artifact_id AND m.session_id <> ?1)",
+        )
+        .map_err(err)?;
+    let ids: Vec<i64> = st.query_map([session], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    for id in &ids {
+        remove_source(conn, *id)?;
+    }
+    Ok(ids)
+}
+
 /// A name for a stored copy (empty: its file's again).
 pub fn rename_source(conn: &Connection, id: i64, name: &str) -> Result<(), String> {
     let src = source(conn, id)?;

@@ -243,10 +243,15 @@ pub fn set_icon(conn: &Connection, id: i64, icon: Option<&str>) -> Result<(), St
     conn.execute("UPDATE sessions SET icon = ?1 WHERE id = ?2", params![icon_of(icon), id]).map(|_| ()).map_err(err)
 }
 
-/// 私密: 年度总结 and 柚子's search leave it out.
+/// 私密: 年度总结 and 柚子's search leave it out; made 私密, the Inbox copies only it brought go too (one step).
 pub fn set_private(conn: &Connection, id: i64, private: bool) -> Result<(), String> {
     side(conn, id)?;
-    conn.execute("UPDATE sessions SET private = ?1 WHERE id = ?2", params![private, id]).map(|_| ()).map_err(err)
+    let tx = Tx::begin(conn)?;
+    tx.execute("UPDATE sessions SET private = ?1 WHERE id = ?2", params![private, id]).map_err(err)?;
+    if private {
+        knowledge::drop_private_copies(&tx, id)?;
+    }
+    tx.commit()
 }
 
 pub fn private_ids(conn: &Connection) -> Result<HashSet<i64>, String> {
@@ -542,6 +547,46 @@ mod tests {
         assert_eq!(knowledge::source(&c, there[0].id).unwrap().name, "笔记");
         knowledge::remove_source(&c, there[0].id).unwrap();
         assert!(crate::youzi::files::usable(&c, a).is_ok());
+    }
+
+    /// A 子对话 made 私密 afterwards: the Inbox copies only it brought go, in the same undo step; a file also attached in
+    /// another conversation, or put in the Inbox by hand before, stays.
+    #[test]
+    fn a_side_made_private_takes_its_inbox_copies_back() {
+        let dir = crate::db::tests::temp_dir("private-inbox");
+        let st = crate::AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
+        let names = |st: &crate::AppState| -> Vec<String> { st.youzi.with_db(|c| knowledge::sources(c, Some(knowledge::inbox(c)?))).unwrap().into_iter().map(|s| s.name).collect() };
+        let side = st
+            .youzi
+            .with_db(|c| {
+                let file = |name: &str| crate::youzi::files::tests::add(c, &dir, name, name.as_bytes());
+                let (own, shared, by_hand) = (file("own.md"), file("shared.md"), file("hand.md"));
+                // by hand into the Inbox first; then sent with a question in the 子对话 (and one also in the main conversation)
+                let hand = knowledge::add_file(c, by_hand, false)?;
+                c.execute("UPDATE kb_sources SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?1", [hand]).map_err(err)?;
+                let side = create(c, "日记", "", None)?;
+                let main = talk::main_id(c)?;
+                for (session, artifacts) in [(side, vec![own, shared, by_hand]), (main, vec![shared])] {
+                    c.execute("INSERT INTO messages (session_id, role, content, state) VALUES (?1, 'user', 'q', 'complete')", [session]).map_err(err)?;
+                    let m = c.last_insert_rowid();
+                    for (i, a) in artifacts.iter().enumerate() {
+                        c.execute("INSERT INTO message_attachments (message_id, artifact_id, position) VALUES (?1, ?2, ?3)", params![m, a, i as i64]).map_err(err)?;
+                    }
+                    knowledge::inbox_attach(c, session, &artifacts)?;
+                }
+                Ok(side)
+            })
+            .unwrap();
+        let mut all = names(&st);
+        all.sort();
+        assert_eq!(all, ["hand.md", "own.md", "shared.md"]);
+        st.with_youzi_undo("设为私密", |c| set_private(c, side, true)).unwrap();
+        let mut left = names(&st);
+        left.sort();
+        assert_eq!(left, ["hand.md", "shared.md"]);
+        assert_eq!(crate::undo::step_back(&st, false).unwrap().label.as_deref(), Some("设为私密"));
+        assert_eq!(names(&st).len(), 3);
+        assert!(!st.youzi.with_db(|c| private_ids(c)).unwrap().contains(&side));
     }
 
     #[test]

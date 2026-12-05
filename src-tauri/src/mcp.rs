@@ -9,7 +9,7 @@
 //!   (youzi.db) refuse. Never: 芝麻开门, the 记忆本, conversations, the 知识库, Seeker (no entry lists Mcp).
 //! - The switch is youzi.db pref `mcp.enabled`, off by default: initialize, tools/list and every call say it is off.
 //!   Set from the 手册 (`youzi_mcp_set`; a setting: no undo).
-//! - Every call is logged in `<data dir>/mcp.log` (JSON lines, the last `LOG_KEEP`; tool, label, state — no data), not
+//! - Every call is logged in `<data dir>/mcp.log` (JSON lines appended, cut to the last `LOG_KEEP`; tool, label, state — no data), not
 //!   in a database; the 手册 shows it (`youzi_mcp`).
 
 use crate::db;
@@ -117,20 +117,31 @@ pub struct LogEntry {
     pub state: String,
 }
 
-/// The last `n` reads, newest first.
+/// The last `n` reads (at most `LOG_KEEP`), newest first.
 pub fn recent(root: &Path, n: usize) -> Vec<LogEntry> {
     let text = std::fs::read_to_string(root.join(LOG)).unwrap_or_default();
-    text.lines().rev().filter_map(|l| serde_json::from_str(l).ok()).take(n).collect()
+    text.lines().rev().filter_map(|l| serde_json::from_str(l).ok()).take(n.min(LOG_KEEP)).collect()
 }
 
+/// One line appended (several MCP processes may log at once: an append of one line doesn't lose another's); past
+/// twice `LOG_KEEP` lines it is cut back to the last `LOG_KEEP` through a temporary file renamed over it.
 fn log(root: &Path, e: &LogEntry) {
     let path = root.join(LOG);
+    let line = serde_json::to_string(e).unwrap_or_default() + "\n";
+    let appended = std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut f| f.write_all(line.as_bytes()));
+    if appended.is_err() {
+        return;
+    }
     let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    let line = serde_json::to_string(e).unwrap_or_default();
-    lines.push(&line);
-    let keep = &lines[lines.len().saturating_sub(LOG_KEEP)..];
-    let _ = std::fs::write(&path, keep.join("\n") + "\n");
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.len() <= LOG_KEEP * 2 {
+        return;
+    }
+    let keep = lines[lines.len() - LOG_KEEP..].join("\n") + "\n";
+    let tmp = root.join(format!("{LOG}.{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, keep).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 fn now(c: &Connection) -> String {
@@ -247,13 +258,20 @@ impl Server {
             Err(e) => return failed(e),
         };
         let customs = data::custom_keys(pomelo);
-        let mask = query::allowed(&req.modules, &[], &access.hidden, Some(&access.cloud_allowed));
+        let mask = search_mask(&req.modules, access);
         let exclude = query::excluded(&customs, &req.modules, &access.hidden, Some(&access.cloud_allowed));
         match query::found_by_words(&search, &req.text, mask, &exclude, SEARCH_RESULTS) {
-            Ok(found) => cite::results(&req.text, &query::Answer { found: found.into_iter().filter(|f| f.module != "youzi").collect(), note: None }, &mut self.sources, BUDGET),
+            Ok(found) => cite::results(&req.text, &query::Answer { found, note: None }, &mut self.sources, BUDGET),
             Err(e) => failed(e),
         }
     }
+}
+
+/// The sources pomelo_search looks in: as a cloud model's search, without 柚子's own (conversations are never given), so
+/// they take none of the results' places.
+fn search_mask(modules: &[String], access: &data::Access) -> u32 {
+    let youzi = crate::search::sources::SOURCES.iter().enumerate().filter(|(_, s)| s.module == "youzi").fold(0u32, |m, (i, _)| m | 1 << i);
+    query::allowed(modules, &[], &access.hidden, Some(&access.cloud_allowed)) & !youzi
 }
 
 /// A refused module, said for an Agent (the reply's wording asks to switch to a local model).

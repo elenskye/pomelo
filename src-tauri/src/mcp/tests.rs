@@ -131,6 +131,61 @@ fn the_log_keeps_the_last_ones() {
     let all = recent(&dir, 1000);
     assert_eq!(all.len(), LOG_KEEP);
     assert_eq!(all[0].tool, format!("t{}", LOG_KEEP + 4));
+    // past twice the limit the file is cut back to the last ones (no temporary file left)
+    for i in 0..(LOG_KEEP * 2) {
+        log(&dir, &LogEntry { at: String::new(), tool: format!("u{i}"), label: String::new(), state: "ok".into() });
+    }
+    let lines = std::fs::read_to_string(dir.join(LOG)).unwrap().lines().count();
+    assert!(lines <= LOG_KEEP * 2 && lines >= LOG_KEEP, "{lines}");
+    assert_eq!(recent(&dir, 1)[0].tool, format!("u{}", LOG_KEEP * 2 - 1));
+    assert!(std::fs::read_dir(&*dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+}
+
+/// Several MCP processes logging at once: each line appended, none lost.
+#[test]
+fn logs_written_at_once_all_stay() {
+    let dir = temp_dir("mcp-log-race");
+    let root = dir.to_path_buf();
+    let threads: Vec<_> = (0..4)
+        .map(|t| {
+            let root = root.clone();
+            std::thread::spawn(move || {
+                for i in 0..40 {
+                    log(&root, &LogEntry { at: String::new(), tool: format!("t{t}-{i}"), label: String::new(), state: "ok".into() });
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    let all = recent(&root, 1000);
+    assert_eq!(all.len(), 160);
+    assert!(all.iter().all(|e| e.tool.starts_with('t')));
+}
+
+/// 柚子's conversations take none of the search's places: a task among many conversations of its name is still found.
+#[test]
+fn searching_leaves_conversations_out_before_counting() {
+    let dir = temp_dir("mcp-search-youzi");
+    sample(&dir, true).unwrap();
+    let paths = DataPaths::new(dir.to_path_buf());
+    let youzi = store::open(&paths.youzi_db, &paths.backups).unwrap();
+    let pomelo = db::open(&paths.db).unwrap();
+    // 20 conversations named like the task, indexed
+    for i in 0..20 {
+        crate::youzi::library::create(&youzi, &format!("开题报告 {i}"), "", None).unwrap();
+    }
+    let search = crate::search::store::open(&paths.search_db).unwrap();
+    for (i, s) in crate::search::sources::SOURCES.iter().enumerate().filter(|(_, s)| s.db == crate::search::sources::Db::Youzi) {
+        crate::search::indexer::apply(&search, i, crate::search::sources::read(&youzi, s).unwrap()).unwrap();
+    }
+    let mask = search_mask(&[], &access(&pomelo, &youzi));
+    assert!(crate::search::sources::SOURCES.iter().enumerate().all(|(i, s)| s.module != "youzi" || mask & (1 << i) == 0));
+    drop((youzi, pomelo, search));
+    let mut s = Server::new(dir.to_path_buf());
+    let (text, err) = call(&mut s, "pomelo_search", json!({ "query": "开题报告" }));
+    assert!(!err && text.contains("交开题报告"), "{text}");
 }
 
 #[test]

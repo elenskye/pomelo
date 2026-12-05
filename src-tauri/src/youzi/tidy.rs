@@ -742,19 +742,30 @@ pub struct Whole {
     pub raw_day: Option<String>,
 }
 
-/// What the next message of the main conversation (None) or a 子对话 sends before its own text: its system message, the
-/// earlier summaries, the recent text; and what the last reply recalled.
+/// The main conversation (None) or a 子对话.
+fn session_of(conn: &Connection, side: Option<i64>) -> Result<i64, String> {
+    match side {
+        Some(id) if super::talk::kind(conn, id)? == super::talk::SIDE => Ok(id),
+        Some(_) => Err("找不到这个对话，可能已经被删除了".into()),
+        None => super::talk::main_id(conn),
+    }
+}
+
+/// The 记忆本 block's label, and the rules-and-tools block's (both `prompt` blocks: 看全文 shows their label).
+pub const MEMORY_LABEL: &str = "记忆本";
+pub const RULES_LABEL: &str = "规矩和工具";
+
+/// What the next message of the main conversation (None) or a 子对话 sends before its own text, as `context::request`
+/// puts it together for sending: its system message, the 记忆本 (when it goes), the earlier summaries, the recent text;
+/// and what the last reply recalled. The lookup / writing / skill parts and the tools' definitions need the databases'
+/// other lock and a model's access: `youzi_whole` adds them (`RULES_LABEL`).
 pub fn whole(conn: &Connection, side: Option<i64>) -> Result<Whole, String> {
-    let session = match side {
-        Some(id) if super::talk::kind(conn, id)? == super::talk::SIDE => id,
-        Some(_) => return Err("找不到这个对话，可能已经被删除了".into()),
-        None => super::talk::main_id(conn)?,
-    };
-    let system = super::talk::system(conn, session)?;
-    let from = raw_from(conn, session, RAW)?;
+    let session = session_of(conn, side)?;
+    let (_, turns) = super::context::turns_of(conn, session)?;
+    let req = super::context::request(conn, session, &turns, "")?;
+    let from = req.main_from.or(req.side_from).map_or_else(|| raw_from(conn, session, RAW), Ok)?;
     let earlier = earlier(conn, session, from)?;
-    let raw = lines(conn, session, from - 1, i64::MAX)?;
-    let raw_text: Vec<String> = raw.iter().map(|l| format!("{}：{}", who(&l.role), l.text)).collect();
+    let raw_text: Vec<String> = req.history.iter().map(|m| format!("{}：{}", who(&m.role), m.content)).collect();
     let raw_text = raw_text.join("\n\n");
     let raw_day: Option<String> = conn.query_row("SELECT date(min(created_at), 'localtime') FROM messages WHERE session_id = ?1 AND id >= ?2", params![session, from], |r| r.get(0)).optional().map_err(err)?.flatten();
     let last: Option<i64> = conn.query_row("SELECT max(run_id) FROM messages WHERE session_id = ?1 AND role = 'assistant'", [session], |r| r.get(0)).map_err(err)?;
@@ -762,13 +773,15 @@ pub fn whole(conn: &Connection, side: Option<i64>) -> Result<Whole, String> {
         Some(run) => super::recall::of_run(conn, run)?.0,
         None => vec![],
     };
-    let earlier_text = if side.is_some() { earlier.text_under(EARLIER_SIDE_HEAD) } else { earlier.text() }.unwrap_or_default();
+    let earlier_text = req.summary.clone().unwrap_or_default();
+    let earlier_count = if earlier_text.is_empty() { 0 } else { earlier.items.len().max(1) };
     let recall_text = super::recall::block(&recalled);
     Ok(Whole {
         blocks: vec![
-            Block { key: "system", label: None, tokens: estimate(&system), count: 0, text: system },
-            Block { key: "earlier", label: None, tokens: estimate(&earlier_text), count: earlier.items.len(), text: earlier_text },
-            Block { key: "raw", label: None, tokens: estimate(&raw_text), count: raw.len(), text: raw_text },
+            Block { key: "system", label: None, tokens: estimate(&req.system), count: 0, text: req.system.clone() },
+            Block { key: "prompt", label: Some(MEMORY_LABEL.into()), tokens: estimate(&req.memory), count: 0, text: req.memory.clone() },
+            Block { key: "earlier", label: None, tokens: estimate(&earlier_text), count: earlier_count, text: earlier_text },
+            Block { key: "raw", label: None, tokens: estimate(&raw_text), count: req.history.len(), text: raw_text },
             Block { key: "recalled", label: None, tokens: estimate(&recall_text), count: recalled.len(), text: recall_text },
         ],
         dropped: earlier.dropped,
@@ -776,18 +789,41 @@ pub fn whole(conn: &Connection, side: Option<i64>) -> Result<Whole, String> {
     })
 }
 
-/// 手册 → 看全文: `main`, `side:<id>` or `agent:<id>` (a 子代理: each of its prompts as sent, handbook.rs).
+/// The rules-and-tools block: the lookup, writing and skill parts of the system message and the tools' definitions (their
+/// names; their size counted as sending counts it), as the next question there would be offered them now.
+fn rules(instructions: String, tools: &[String], cost: i64) -> Block {
+    let list = if tools.is_empty() { String::new() } else { format!("工具 {} 个（定义约 {cost} tokens）：{}", tools.len(), tools.join("、")) };
+    let text = [instructions, list].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
+    Block { key: "prompt", label: Some(RULES_LABEL.into()), tokens: estimate(&text) + cost, count: tools.len(), text }
+}
+
+/// 手册 → 看全文: `main`, `side:<id>` or `agent:<id>` (a 子代理: each of its prompts as sent, handbook.rs). Async: it reads
+/// the whole recent text, and counts the tools as sending does.
 #[tauri::command]
-pub fn youzi_whole(state: tauri::State<AppState>, target: String) -> Result<Whole, String> {
+pub async fn youzi_whole(app: AppHandle, target: String) -> Result<Whole, String> {
+    let st = app.state::<AppState>();
     if let Some(id) = target.strip_prefix("agent:") {
-        let blocks = super::handbook::agent_prompts(&state, id)?.into_iter().map(|(name, text)| Block { key: "prompt", label: Some(name), tokens: estimate(&text), count: 0, text }).collect();
+        let blocks = super::handbook::agent_prompts(&st, id)?.into_iter().map(|(name, text)| Block { key: "prompt", label: Some(name), tokens: estimate(&text), count: 0, text }).collect();
         return Ok(Whole { blocks, dropped: 0, raw_day: None });
     }
     let side = match target.strip_prefix("side:") {
         Some(id) => Some(id.parse::<i64>().map_err(|_| "找不到这个对话，可能已经被删除了")?),
         None => None,
     };
-    state.youzi.with_db(|c| whole(c, side))
+    // one lock at a time: the text first, then (as youzi_context) what the next question would be offered
+    let (session, mut w) = st.youzi.with_db(|c| Ok((session_of(c, side)?, whole(c, side)?)))?;
+    if let Ok(route) = st.youzi.measure_route() {
+        let counter = super::context::Counter::for_target(&route.target);
+        let (scene, situation) = super::chat::draft_situation(&app, session, route.model.starts_with("cloud:"));
+        if let Some((access, today)) = super::chat::access_for(&app, &route) {
+            if let Some(l) = super::chat::lookup_plan(&app, access, today, &counter, scene, &situation).await {
+                let (tools, cost) = l.definitions();
+                // after the 记忆本, where the system message has it
+                w.blocks.insert(2, rules(l.instructions(), &tools, cost));
+            }
+        }
+    }
+    Ok(w)
 }
 
 #[cfg(test)]

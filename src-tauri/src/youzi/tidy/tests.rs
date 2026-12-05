@@ -193,18 +193,34 @@ fn thirty_days_are_summarised_folded_and_recalled() {
 fn the_whole_shows_every_block() {
     let c = memory_db();
     let s = crate::youzi::talk::main_id(&c).unwrap();
-    say(&c, s, "user", "你好", &at(1, 1, 0));
-    say(&c, s, "assistant", "你好呀", &at(1, 1, 1));
+    // a path, as replies make it (context::request reads the shown path)
+    let q = say(&c, s, "user", "你好", &at(1, 1, 0));
+    let a = say(&c, s, "assistant", "你好呀", &at(1, 1, 1));
+    c.execute("UPDATE messages SET parent_id = ?1 WHERE id = ?2", [q, a]).unwrap();
+    let g = crate::youzi::memory::groups(&c).unwrap()[0].id;
+    crate::youzi::memory::add(&c, g, "我在准备雅思", "pinned", crate::youzi::memory::By::me()).unwrap();
     let w = whole(&c, None).unwrap();
-    assert_eq!(w.blocks.iter().map(|b| b.key).collect::<Vec<_>>(), ["system", "earlier", "raw", "recalled"]);
-    assert_eq!(w.blocks[2].count, 2);
-    assert!(w.blocks[0].tokens > 0 && w.blocks[1].text.is_empty());
-    // a 子对话 (2.0 P8): its own system message and text; the main one isn't one
+    assert_eq!(w.blocks.iter().map(|b| (b.key, b.label.as_deref())).collect::<Vec<_>>(), [("system", None), ("prompt", Some(MEMORY_LABEL)), ("earlier", None), ("raw", None), ("recalled", None)]);
+    assert_eq!(w.blocks[3].count, 2);
+    assert!(w.blocks[0].tokens > 0 && w.blocks[2].text.is_empty());
+    // the blocks are what sending puts together (context::request): the 记忆本 included
+    let (_, turns) = crate::youzi::context::turns_of(&c, s).unwrap();
+    let req = crate::youzi::context::request(&c, s, &turns, "").unwrap();
+    assert_eq!((w.blocks[0].text.as_str(), w.blocks[1].text.as_str()), (req.system.as_str(), req.memory.as_str()));
+    assert!(w.blocks[1].text.contains("我在准备雅思") && w.blocks[3].text.contains("你好呀"));
+    // a 子对话 (2.0 P8): its own system message and text, the 记忆本 only with 读记忆; the main one isn't one
     let side = crate::youzi::library::create(&c, "口语", "像雅思考官那样问我。", None).unwrap();
     say(&c, side, "user", "Part 1 开始", &at(1, 2, 0));
     let w = whole(&c, Some(side)).unwrap();
-    assert!(w.blocks[0].text.contains("像雅思考官那样问我。") && w.blocks[2].text.contains("Part 1 开始") && !w.blocks[2].text.contains("你好呀"), "{w:?}");
+    assert!(w.blocks[0].text.contains("像雅思考官那样问我。") && w.blocks[3].text.contains("Part 1 开始") && !w.blocks[3].text.contains("你好呀"), "{w:?}");
+    assert!(w.blocks[1].text.is_empty());
+    let on = crate::youzi::library::Setup { memo_read: true, ..Default::default() };
+    crate::youzi::library::set_setup(&c, side, &on).unwrap();
+    assert!(whole(&c, Some(side)).unwrap().blocks[1].text.contains("我在准备雅思"));
     assert!(whole(&c, Some(s)).is_err());
+    // the rules-and-tools block counts the definitions as well as its text
+    let r = rules("查数据的说明".into(), &["pomelo_todo".into()], 500);
+    assert!(r.tokens > 500 && r.text.contains("pomelo_todo") && r.label.as_deref() == Some(RULES_LABEL));
 }
 
 #[test]

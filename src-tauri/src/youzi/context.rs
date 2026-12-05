@@ -267,6 +267,17 @@ fn clip_tokens(text: &str, max: i64) -> String {
     out
 }
 
+/// The 记忆本's pinned layer goes with this session by its kind: the main conversation, temp sessions and schedules'
+/// runs; a 委派's own conversation (Worker, DevJanitor: also `work`) never — a 子代理 neither reads nor writes it. A
+/// 子对话 by its 读记忆 (`library::setup`), not here.
+pub fn reads_memory(conn: &Connection, session_id: i64, kind: &str) -> Result<bool, String> {
+    Ok(match kind {
+        super::talk::MAIN | super::talk::TEMP => true,
+        super::talk::WORK => super::delegate::agent_of(conn, session_id).is_none(),
+        _ => false,
+    })
+}
+
 /// The request for a question asked after `turns` (the path before it) in `session_id`.
 pub fn request(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &str) -> Result<Request, String> {
     let system = super::talk::system(conn, session_id)?;
@@ -276,7 +287,7 @@ pub fn request(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &str)
     // a 子对话 (2.0 P6) when its 读记忆 is on; and it is tidied like the main conversation
     let kind = super::talk::kind(conn, session_id)?;
     let side_reads = kind == super::talk::SIDE && super::library::setup(conn, session_id)?.memo_read;
-    let memory = if [super::talk::MAIN, super::talk::TEMP, super::talk::WORK].contains(&kind.as_str()) || side_reads { super::memory::section(conn)? } else { String::new() };
+    let memory = if reads_memory(conn, session_id, &kind)? || side_reads { super::memory::section(conn)? } else { String::new() };
     if super::tidy::tidied(&kind) {
         let from = super::tidy::raw_from(conn, session_id, super::tidy::RAW)?;
         let (history, looked) = history_of(turns.iter().filter(|t| t.id >= from));
@@ -630,6 +641,17 @@ async fn run(app: AppHandle, job: Arc<SummaryJob>, route: Route, plan: Plan) {
     }
 }
 
+/// The conversation's shown path and its turns as the next question's request reads them (`request`).
+pub fn turns_of(c: &Connection, session_id: i64) -> Result<(Vec<chat::Message>, Vec<Turn>), String> {
+    let shown = chat::path(c, session_id)?;
+    let mut turns = vec![];
+    for m in &shown {
+        let queries = if m.role == "assistant" { super::data::queries_of_message(c, m.id)? } else { vec![] };
+        turns.push(Turn { id: m.id, role: m.role.clone(), content: m.content.clone(), state: m.state.clone(), queries, asks: m.asks.clone(), cards: super::assistants::janitor::agent::in_history(&m.janitor) });
+    }
+    Ok((shown, turns))
+}
+
 // ---------- commands ----------
 
 /// How full the open conversation is with `prompt` as the next question. None while its reply is
@@ -642,12 +664,7 @@ pub async fn youzi_context(app: AppHandle, session_id: i64, prompt: String) -> R
     }
     let Ok(route) = st.youzi.measure_route() else { return Ok(None) };
     let (req, summarizable) = st.youzi.with_db(|c| {
-        let shown = chat::path(c, session_id)?;
-        let mut turns = vec![];
-        for m in &shown {
-            let queries = if m.role == "assistant" { super::data::queries_of_message(c, m.id)? } else { vec![] };
-            turns.push(Turn { id: m.id, role: m.role.clone(), content: m.content.clone(), state: m.state.clone(), queries, asks: m.asks.clone(), cards: super::assistants::janitor::agent::in_history(&m.janitor) });
-        }
+        let (shown, turns) = turns_of(c, session_id)?;
         let summarizable = shown.iter().any(|m| m.role == "assistant" && m.state == "complete" && !m.content.trim().is_empty());
         Ok((request(c, session_id, &turns, prompt.trim())?, summarizable))
     })?;
@@ -806,6 +823,25 @@ mod tests {
         // nothing finished yet: nothing to summarise
         let b = begin_run(&c, None, "q", "local:x", "X").unwrap();
         assert!(plan(&c, b.session_id).unwrap_err().contains("还没有可以总结"));
+    }
+
+    /// A 委派's own conversation (work, with a delegations row) gets no 记忆本; a 定时任务's run (work too) does.
+    #[test]
+    fn a_delegated_conversation_carries_no_memory() {
+        let c = memory_db();
+        let g = crate::youzi::memory::groups(&c).unwrap()[0].id;
+        crate::youzi::memory::add(&c, g, "我在准备雅思", "pinned", crate::youzi::memory::By::me()).unwrap();
+        let work = |c: &Connection| -> i64 {
+            c.execute("INSERT INTO sessions (title, title_source, kind) VALUES ('t', 'user', 'work')", []).unwrap();
+            c.last_insert_rowid()
+        };
+        let scheduled = work(&c);
+        assert!(request(&c, scheduled, &[], "q").unwrap().memory.contains("我在准备雅思"));
+        for agent in ["worker", "janitor"] {
+            let s = work(&c);
+            c.execute("INSERT INTO delegations (agent, task, session_id) VALUES (?1, '查', ?2)", rusqlite::params![agent, s]).unwrap();
+            assert!(request(&c, s, &[], "q").unwrap().memory.is_empty(), "{agent}");
+        }
     }
 
     #[test]

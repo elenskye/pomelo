@@ -1101,6 +1101,10 @@ impl Lookup {
         let data = if self.own { String::new() } else { data::instructions(&self.today, &self.access, self.verify) };
         [data, self.writing.clone(), self.skilled.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
+    /// The tools offered (their names) and the tokens their definitions take.
+    pub(crate) fn definitions(&self) -> (Vec<String>, i64) {
+        (self.tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect(), self.cost)
+    }
     /// Room kept in the window: the definitions and the results.
     pub(crate) fn kept(&self, window: i64) -> i64 {
         self.cost + context::reserve(window)
@@ -1150,20 +1154,36 @@ pub(crate) fn session_tools(c: &Connection, session: i64) -> Result<(Option<Vec<
     }
 }
 
+/// A 临时会话 (the 小窗, 速记's 问柚子): no 委派 (its conclusion joins the main conversation, so only that one delegates).
+pub(crate) fn is_temp(c: &Connection, session: i64) -> bool {
+    super::talk::kind(c, session).is_ok_and(|k| k == super::talk::TEMP)
+}
+
+/// Nobody may be there to answer — 备份's automatic look, a 委派's own conversation (2.0 P7) — so no 问我.
+pub(crate) fn unattended(prompt: &str, delegated: bool) -> bool {
+    delegated || prompt.starts_with(super::assistants::janitor::backup::look::MARK)
+}
+
+/// The PDF 工具箱 for this question: a 知识库, or a PDF among its files; not a 定时任务's (read only, no files of its
+/// own), but Worker's (read only too: the PDFs it was handed).
+pub(crate) fn offers_pdf(read_only: bool, worker: bool, kb: bool, materials: &[skills::files::Material]) -> bool {
+    (!read_only || worker) && (kb || materials.iter().any(|m| skills::files::ext_of(&m.name) == "pdf"))
+}
+
 /// What a draft's next question would be offered, as sending will put it together (context.rs measures with it): the
 /// conversation's scene, 知识库 and groups; the draft's own files aren't known yet.
 pub(crate) fn draft_situation(app: &AppHandle, session_id: i64, cloud: bool) -> (tools::Scene, tools::Situation) {
     let st = app.state::<AppState>();
-    let (scene, kb, (groups, memo_groups)) = st
+    let (scene, kb, (groups, memo_groups), temp) = st
         .youzi
         .with_db(|c| {
             let scene = if janitor::is_chat(c, session_id)? { tools::Scene::Janitor } else if record::is_record(c, session_id)? { tools::Scene::Record } else { tools::Scene::Chat };
-            Ok((scene, knowledge::tool_scope(c, session_id, cloud).ok().flatten(), session_tools(c, session_id).unwrap_or((None, None))))
+            Ok((scene, knowledge::tool_scope(c, session_id, cloud).ok().flatten(), session_tools(c, session_id).unwrap_or((None, None)), is_temp(c, session_id)))
         })
-        .unwrap_or((tools::Scene::Chat, None, (None, None)));
+        .unwrap_or((tools::Scene::Chat, None, (None, None), false));
     let text = kb.is_some() && st.youzi.with_db(|c| st.search.with_db(|s| Ok(!skills::toolbox::editable(c, Some(s), &[], None, kb.as_ref(), false).is_empty()))).unwrap_or(false);
     let ctx = skills::Ctx { files: false, kb: kb.is_some(), text, scheduled: false, pdf: kb.is_some() };
-    (scene, tools::Situation { ctx, groups, memo_groups, ..Default::default() })
+    (scene, tools::Situation { ctx, groups, memo_groups, temp, ..Default::default() })
 }
 
 /// What one request streamed besides the shared buffer.
@@ -1991,13 +2011,14 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
         let st = app.state::<AppState>();
         st.youzi.with_db(|c| Ok(st.search.with_db(|s| Ok(skills::toolbox::editable_excel(c, Some(s), &request.sources, kb.as_ref()))).unwrap_or_else(|_| skills::toolbox::editable_excel(c, None, &request.sources, None)))).unwrap_or_default()
     };
-    let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: !text_files.is_empty(), scheduled: request.read_only, pdf: !request.read_only && (kb.is_some() || materials.iter().any(|m| skills::files::ext_of(&m.name) == "pdf")) };
+    let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: !text_files.is_empty(), scheduled: request.read_only, pdf: offers_pdf(request.read_only, worker, kb.is_some(), &materials) };
     // earlier lookups go with their questions only where this model may still see them
     let scene = if jan { tools::Scene::Janitor } else if worker { tools::Scene::Worker } else if rec.is_some() { tools::Scene::Record } else if request.read_only { tools::Scene::Scheduled } else { tools::Scene::Chat };
     // 问我 not in 备份's automatic look (nobody may be there to answer)
     // the 记忆本 is written in the main conversation and a 子对话 with 写记忆 (2.0 P5, P6); a 子对话 has the groups it ticked
-    let (groups, memo_groups) = app.state::<AppState>().youzi.with_db(|c| session_tools(c, shared.session_id)).unwrap_or((None, None));
-    let situation = tools::Situation { asked: request.skills.clone(), ctx, tables: !tables.is_empty(), unattended: request.prompt.starts_with(super::assistants::janitor::backup::look::MARK), memo_groups, groups };
+    // a 委派's own conversation has nobody to answer 问我 either; a 临时会话 doesn't delegate
+    let ((groups, memo_groups), temp) = app.state::<AppState>().youzi.with_db(|c| Ok((session_tools(c, shared.session_id)?, is_temp(c, shared.session_id)))).unwrap_or(((None, None), false));
+    let situation = tools::Situation { asked: request.skills.clone(), ctx, tables: !tables.is_empty(), unattended: unattended(&request.prompt, delegated.is_some()), memo_groups, groups, temp };
     let mut lookup = match access_for(&app, &route) {
         Some((access, today)) => {
             if jan {

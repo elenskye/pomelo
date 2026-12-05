@@ -206,6 +206,46 @@ fn a_call_missing_what_it_needs_is_told_to_ask() {
     assert!(missing(act::kb::TOOL, r#"{"library":"工作"}"#, true).is_some());
     assert_eq!(missing("pomelo_todo", "{}", true), None);
     assert_eq!(missing(own::SCHEDULE_ADD, "不是 JSON", true), None);
+    // every week / month / year without its day is missing it too (not a failed check)
+    for every in ["week", "month", "year"] {
+        let told = missing(own::SCHEDULE_ADD, &format!(r#"{{"name":"下周计划","every":"{every}","at":"20:00","prompt":"提醒我"}}"#), true).unwrap();
+        assert!(told.starts_with("缺：哪天。") && told.contains(ask::TOOL), "{told}");
+    }
+    assert!(missing(own::SCHEDULE_ADD, r#"{"every":"week"}"#, false).unwrap().starts_with("缺：名称、几点、到点做什么、哪天。"));
+    assert_eq!(missing(own::SCHEDULE_ADD, r#"{"name":"喝水","every":"day","at":"08:00","prompt":"提醒我喝水"}"#, true), None);
+    // 开子对话: a template's name will do for its name
+    assert_eq!(missing(act::side::TOOL, r#"{"template":"雅思考官"}"#, true), None);
+    assert!(missing(act::side::TOOL, r#"{"prompt":"陪我练口语"}"#, true).unwrap().starts_with("缺：名字"));
+}
+
+/// Who gets 问我, 委派 and the PDF 工具箱 by where the reply is (the review of 2.0).
+#[test]
+fn ask_delegate_and_pdf_go_where_they_can_be_used() {
+    use crate::youzi::chat::{offers_pdf, unattended};
+    let pomelo = pomelo();
+    let youzi = crate::youzi::store::tests::memory_db();
+    let keys = KeyStore::memory();
+    let env = Env { mode: Mode::Mock, keys: &keys };
+    let access = access(&pomelo, true, &[]);
+    let names = |s: &Situation, scene: Scene| offer(&youzi, env, &access, scene, s).map(|p| p.tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_default();
+    let has = |s: &Situation, scene: Scene, tool: &str| names(s, scene).iter().any(|t| t == tool);
+    // a 子对话 that ticked any group may ask (a cloud model); one that ticked none may not
+    assert!(has(&Situation { groups: Some(vec![Group::Web]), ..Default::default() }, Scene::Chat, ask::TOOL));
+    assert!(!has(&Situation { groups: Some(vec![]), ..Default::default() }, Scene::Chat, ask::TOOL));
+    let local = super::data::Access { cloud: false, ..access.clone() };
+    assert!(!offer(&youzi, env, &local, Scene::Chat, &Situation { groups: Some(vec![Group::Web]), ..Default::default() }).unwrap().tools.iter().any(|t| t["function"]["name"] == ask::TOOL));
+    // the main conversation delegates; a 临时会话 doesn't
+    assert!(has(&Situation::default(), Scene::Chat, super::super::delegate::TOOL));
+    assert!(!has(&Situation { temp: true, ..Default::default() }, Scene::Chat, super::super::delegate::TOOL));
+    // a delegated DevJanitor has nobody to answer
+    assert!(has(&Situation { unattended: unattended("看看磁盘", false), ..Default::default() }, Scene::Janitor, ask::TOOL));
+    assert!(!has(&Situation { unattended: unattended("看看磁盘", true), ..Default::default() }, Scene::Janitor, ask::TOOL));
+    // Worker handed a PDF reads it with the PDF 工具箱 (a 定时任务 doesn't get it)
+    let pdf = [skills::files::Material { artifact: 7, name: "论文.pdf".into() }];
+    assert!(offers_pdf(true, true, false, &pdf) && !offers_pdf(true, false, false, &pdf) && !offers_pdf(true, true, false, &[]));
+    let worker = Situation { ctx: skills::Ctx { scheduled: true, ..ctx(true, false, false, offers_pdf(true, true, false, &pdf)) }, ..Default::default() };
+    let got = names(&worker, Scene::Worker);
+    assert!(got.iter().any(|t| t == "pdf_read") && got.iter().all(|t| !skills::enginekit::metered(t)), "{got:?}");
 }
 
 /// 2.0 P8: a skill of mine brings the tools it ticked only when it's in use (asked for, or automatic), even in a

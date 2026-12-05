@@ -7,7 +7,7 @@ use super::assistants::rater::qbank;
 use super::assistants::seeker::model as seeker_model;
 use super::profiles;
 use super::prompts;
-use super::skills::{again, check, enginekit, s, Flow};
+use super::skills::{self, again, check, enginekit, s, Env, Flow};
 use super::tools::{self, Scene};
 use crate::AppState;
 use rusqlite::{Connection, OptionalExtension};
@@ -233,8 +233,22 @@ fn flow_of(id: &str) -> &'static [Flow] {
     FLOWS.iter().find(|(k, _)| *k == id).map_or(&[], |(_, f)| f)
 }
 
+/// Worker's tools as `tools::offer` gives a delegation that has everything to work on (files with a PDF and text, big
+/// tables; every module readable): the toolboxes only list and read, the engine's free PDF reads, nothing paid by the call.
+fn worker_tools(c: &Connection, env: Env) -> Vec<String> {
+    let made = vec![
+        super::data::Made { key: "list/0".into(), name: String::new(), template: crate::modules::custom::Template::List },
+        super::data::Made { key: "progress/0".into(), name: String::new(), template: crate::modules::custom::Template::Progress },
+    ];
+    let access = super::data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![super::assistants::janitor::agent::MODULE.into()], made };
+    let ctx = skills::Ctx { files: true, kb: false, text: true, scheduled: true, pdf: true };
+    let situation = tools::Situation { ctx, tables: true, unattended: true, ..Default::default() };
+    let plan = tools::offer(c, env, &access, Scene::Worker, &situation).unwrap_or_default();
+    plan.tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect()
+}
+
 /// The 子代理, as they are set now.
-fn agents(c: &Connection) -> Vec<Agent> {
+fn agents(c: &Connection, env: Env) -> Vec<Agent> {
     let names: Vec<(String, String)> = profiles::list(c).unwrap_or_default().into_iter().map(|p| (p.code(), p.name)).collect();
     let name = |code: Option<String>| code.and_then(|code| names.iter().find(|(c, _)| *c == code).map(|(_, n)| n.clone()));
     let one = |label: &str, code: Option<String>| Use { label: label.to_string(), profile: name(code.clone()), code };
@@ -259,7 +273,7 @@ fn agents(c: &Connection) -> Vec<Agent> {
         Agent { id: "rater", name: "Rater", profiles: rater, prompts: prompts::of_owner("Rater"), tools: tools_of(Scene::Record), flow: flow_of("rater") },
         Agent { id: "importer", name: "Importer", profiles: vec![one("识别账单", pref_at(c, "assistant.importer", "$.model"))], prompts: prompts::of_owner("Importer"), tools: vec![], flow: flow_of("importer") },
         Agent { id: "janitor", name: "DevJanitor", profiles: vec![one("Agent", pref_at(c, "assistant.janitor", "$.agent.model"))], prompts: prompts::of_owner("DevJanitor"), tools: janitor_tools, flow: flow_of("janitor") },
-        Agent { id: "worker", name: "Worker", profiles: vec![one("工作", super::delegate::worker_model(c))], prompts: prompts::of_owner("Worker"), tools: tools::SPECS.iter().filter(|s| s.scenes.contains(&Scene::Worker)).map(|s| s.name.to_string()).collect(), flow: flow_of("worker") },
+        Agent { id: "worker", name: "Worker", profiles: vec![one("工作", super::delegate::worker_model(c))], prompts: prompts::of_owner("Worker"), tools: worker_tools(c, env), flow: flow_of("worker") },
         Agent { id: "atlas", name: "Atlas", profiles: vec![one("年度总结", yearly)], prompts: prompts::of_owner("Atlas"), tools: vec![], flow: flow_of("atlas") },
         Agent { id: "tidy", name: "整理", profiles: vec![one("整理", super::tidy::profile(c).ok())], prompts: prompts::of_owner("整理"), tools: vec![], flow: flow_of("tidy") },
         Agent { id: "helper-write", name: "写", profiles: vec![one("写", assist::model_choice(c, Helper::Write))], prompts: prompts::of_owner("面板帮手 · 写"), tools: vec![], flow: flow_of("helper-write") },
@@ -274,7 +288,7 @@ pub async fn youzi_handbook(app: AppHandle) -> Result<Handbook, String> {
     let st = app.state::<AppState>();
     // one lock at a time
     let (today, act) = st.with_db(|c| Ok(prompts::Sources::pomelo(c)))?;
-    let (agents, (seeker, rater), mine, bases) = st.youzi.with_db(|c| Ok((agents(c), prompts::Sources::youzi(c), prompts::mine(c)?, prompts::bases(c)?)))?;
+    let (agents, (seeker, rater), mine, bases) = st.youzi.with_db(|c| Ok((agents(c, st.youzi.env()), prompts::Sources::youzi(c), prompts::mine(c)?, prompts::bases(c)?)))?;
     let shown = prompts::shown(&prompts::Sources { today, act, seeker, rater, mine }, &bases);
     let listed = tools::handbook(&cat);
     let groups = tools::GROUPS.iter().map(|g| g.label()).filter(|g| listed.iter().any(|t| t.group == *g)).collect();
@@ -284,7 +298,7 @@ pub async fn youzi_handbook(app: AppHandle) -> Result<Handbook, String> {
 /// A 子代理's prompts as sent (看全文): name and text, mine where I changed them.
 pub fn agent_prompts(st: &AppState, id: &str) -> Result<Vec<(String, String)>, String> {
     let (today, act) = st.with_db(|c| Ok(prompts::Sources::pomelo(c)))?;
-    let (list, (seeker, rater), mine) = st.youzi.with_db(|c| Ok((agents(c), prompts::Sources::youzi(c), prompts::mine(c)?)))?;
+    let (list, (seeker, rater), mine) = st.youzi.with_db(|c| Ok((agents(c, st.youzi.env()), prompts::Sources::youzi(c), prompts::mine(c)?)))?;
     let agent = list.into_iter().find(|a| a.id == id).ok_or("没有这个子代理")?;
     let shown = prompts::shown(&prompts::Sources { today, act, seeker, rater, mine }, &Default::default());
     Ok(agent.prompts.iter().filter_map(|k| shown.iter().find(|p| p.key == *k)).map(|p| (p.name.to_string(), p.text.clone())).collect())
@@ -299,12 +313,34 @@ mod tests {
     #[test]
     fn every_agent_has_a_flow() {
         let c = memory_db();
-        let list = agents(&c);
+        let keys = crate::youzi::cloud::KeyStore::memory();
+        let list = agents(&c, Env { mode: crate::youzi::Mode::Mock, keys: &keys });
         for a in &list {
             assert!(!a.flow.is_empty(), "{}", a.id);
         }
         assert_eq!(list.len(), FLOWS.len());
         assert!(FLOWS.iter().all(|(id, _)| list.iter().any(|a| a.id == *id)));
+    }
+
+    /// Worker's tools are what `tools::offer` gives it: the toolboxes (list and read only), the engine's PDF reads; no
+    /// writing, no 问我, nothing paid by the call.
+    #[test]
+    fn worker_lists_what_it_is_offered() {
+        let c = memory_db();
+        let keys = crate::youzi::cloud::KeyStore::memory();
+        let env = Env { mode: crate::youzi::Mode::Mock, keys: &keys };
+        let list = agents(&c, env);
+        let worker = &list.iter().find(|a| a.id == "worker").unwrap().tools;
+        assert!(worker.iter().any(|t| t == "pdf_read") && worker.iter().any(|t| t == "pomelo_todo") && worker.iter().any(|t| t == skills::toolbox::WORD_TOOL), "{worker:?}");
+        let toolboxes = [skills::toolbox::WORD_TOOL, skills::toolbox::TEXT_TOOL, skills::toolbox::EXCEL_TOOL];
+        for t in worker {
+            assert!(!enginekit::metered(t) && t != super::super::ask::TOOL, "{t}");
+            assert!(tools::effect(t) == Some(tools::Effect::Read) || toolboxes.contains(&t.as_str()), "{t}");
+        }
+        // the toolboxes it gets only list and read
+        let plan = tools::offer(&c, env, &super::super::data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![], made: vec![] }, Scene::Worker, &tools::Situation { ctx: skills::Ctx { files: true, kb: false, text: true, scheduled: true, pdf: true }, ..Default::default() }).unwrap();
+        let word = plan.tools.iter().find(|t| t["function"]["name"] == skills::toolbox::WORD_TOOL).unwrap();
+        assert_eq!(word["function"]["parameters"]["properties"]["view"]["enum"], serde_json::json!(["files", "read"]));
     }
 
     /// The flows as JSON for mockIpc.ts (`cargo test handbook_flows_json -- --ignored --nocapture`).
