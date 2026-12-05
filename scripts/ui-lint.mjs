@@ -29,7 +29,7 @@ const EXTRA = [
   ['/youzi/handbook', 'new model', async (p) => { await p.keyboard.press('Escape'); await p.waitForTimeout(300); await p.getByRole('navigation', { name: '章' }).getByRole('button', { name: '预设', exact: true }).click({ timeout: 2000 }); await p.getByRole('button', { name: '新增模型' }).click({ timeout: 2000 }); }],
   ['/youzi/chat', 'delegation', async (p) => { await p.getByPlaceholder('跟柚子说…').fill('委派：把「早上好」翻成日文，看看磁盘空间', { timeout: 2000 }); await p.keyboard.press('Enter'); await p.waitForTimeout(8000); await p.getByRole('button', { name: '展开' }).last().click({ timeout: 2000 }); }],
   ['/youzi/chat', 'calendar', async (p) => { await p.locator('.yz-datebtn').click({ timeout: 2000 }); await p.locator('.yz-cal').waitFor({ timeout: 2000 }); }],
-  ['/youzi/sides', 'open side', async (p) => { await p.getByRole('button', { name: '新建子对话' }).click({ timeout: 2000 }); await p.getByRole('option', { name: '空白' }).click({ timeout: 2000 }); await p.getByRole('button', { name: /^配置/ }).click({ timeout: 2000 }); }],
+  ['/youzi/sides', 'open side', async (p) => { await p.getByRole('button', { name: '新增', exact: true }).first().click({ timeout: 2000 }); await p.getByText('空白', { exact: true }).click({ timeout: 2000 }); await p.getByRole('button', { name: /^配置/ }).click({ timeout: 2000 }); }],
   ['/atlas', 'a year', async (p) => p.getByRole('button', { name: /^时间穿梭：2025/ }).click({ timeout: 2000 })],
   ['/atlas', 'designs', async (p) => { const back = p.locator('.pm-page-head button', { hasText: '全部年份' }); if (await back.count()) await back.click(); await p.locator('.pm-page-head button', { hasText: '样式' }).click({ timeout: 2000 }); }],
   ['/finance', 'entry panel', async (p) => p.locator('.pm-sheet tbody tr').first().click({ timeout: 2000 })],

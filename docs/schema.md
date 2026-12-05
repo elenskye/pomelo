@@ -1,6 +1,6 @@
 # 数据结构
 
-`pomelo.db` 50 张表、版本 43；柚子的 `youzi.db` 70 张表、版本 53；搜索索引 `search.db` 版本 4；知识库扫描件的识别结果 `ocr.db` 版本 1；DevJanitor 的 `janitor.db` 版本 2；数据文件格式 48。这里只写有哪些表、存什么、怎么关联，需求里没写的计算规则、数据文件格式和版本记录；功能和看得到的规则见 `requirements.md`，存放、备份、撤销、加密的做法见 `architecture.md`，细则在各 Rust 文件开头（模块的在 `modules/<模块>.rs`）。
+`pomelo.db` 50 张表、版本 43；柚子的 `youzi.db` 61 张表、版本 54；搜索索引 `search.db` 版本 5；知识库扫描件的识别结果 `ocr.db` 版本 1；DevJanitor 的 `janitor.db` 版本 2；数据文件格式 48。这里只写有哪些表、存什么、怎么关联，需求里没写的计算规则、数据文件格式和版本记录；功能和看得到的规则见 `requirements.md`，存放、备份、撤销、加密的做法见 `architecture.md`，细则在各 Rust 文件开头（模块的在 `modules/<模块>.rs`）。
 
 ## 通用约定
 
@@ -154,7 +154,7 @@
 
 **Seeker**（`body` 的细则在 `seeker.rs`、`seeker/` 各文件开头）：
 
-- **seeker_settings**（一行，不进撤销）：`folder`（只记位置，导入预览时才读）、`options`（默认的模型预设 `model`，各功能单独选的 `features`，允许发云端，页面语言，公司文件夹的自定义名称 `companyNames`）、`template` · `template_en`（不用，导出用内置模板）。
+- **seeker_settings**（一行，不进撤销）：`folder`（只记位置，导入预览时才读）、`options`（默认的模型预设 `model`，各功能单独选的 `features`，允许发云端，页面语言，公司文件夹的自定义名称 `companyNames`）。
 - **seeker_draft**（每种语言一行，`lang` `cn` / `en`）：`body` 草稿（页首、章节 → 经历 → 要点、JD、为哪个岗位；经历记着来自哪条素材的哪一版；`notes` 批注）；`baseline`「修改差异」的底稿。所有块的编号不空、不重复。
 - **seeker_records**（资料，一条一小块）：`body.kind`（`material` 素材 / `profile` 基本信息 / `fact` 已确认事实和经历档案 / `rule` 规则 / `example` 豁免情况 / `application` · `application_line` 网申）、`body.category` 分组（必填）、`body.lang`（`cn` / `en` / 空 = 中英共用）、`body.enabled`「用于选材 / 发给模型」。列：`source` 从 `transfer/` 导入的来源（`路径#标题:第几个`，唯一）、`revision`（每次保存加一，要和打开时的一样）、`sort` 自己拖的顺序。**seeker_record_history**：每次改或删之前的样子。
 - **seeker_exports**（不改、不进撤销）：每次成功导出的文件名、位置、语言、时间、用的素材编号；不存简历副本。
@@ -168,18 +168,18 @@
 - **规则**存在 `seeker_records` 里（用途「题库维护」「卡片练习」「面试」「复盘」和三个题库 SKILL 的工作流）；程序自带的不存。
 - **rater_rounds**（卡片练习）：一轮一行，`body`：出卡方式、起止时间、点评和每张卡（哪道题、当时的问题、追问卡和参考答案、会 / 不熟、打的字）。没结束的最多一轮。每题的练习记录不存，读时从各轮算。
 - **rater_interviews**：`kind` `prep` 准备 / `review` 复盘 / `summary` 总结，挂在岗位上。`body`：准备（挑的题、可能的追问、速查卡……）、复盘（每个问题、反馈、判断；早先的还带「对照」，不再新做）、总结（对照哪份准备和哪几次复盘：准备到和没准备到的、建议的题、提议的规则要点）。
-- **rater_records**（复盘 · 记录；不进数据文件）：没记完的复盘，一条对话一行：`session_id`（删对话时一起删）、`body`（表、模型标的「填好了」、填过几次、开始时间）。它的对话私密、知识库打开，不进对话列表、对话搜索、⌘K 和贴纸簿的对话数；存成复盘时对话和这一行一起删（一步撤销）。
+- **rater_records**（复盘 · 记录；不进数据文件）：没记完的复盘，一条对话一行：`session_id`（删对话时一起删）、`body`（表、模型标的「填好了」、填过几次、开始时间）。它的对话私密、知识库打开，不进对话列表、⌘K 和贴纸簿的对话数；存成复盘时对话和这一行一起删（一步撤销）。
 
 **preferences**（`key`、`value` JSON，不进撤销；API Key 只在钥匙串）：
 
 | 键 | 内容 |
 |---|---|
 | `model.selection` · `model.last_local` | 柚子现在选的（`profile:<id>`）、上次的本地模型 |
-| `cloud.models` | 模型预设的「模型」（顺序即设置里的顺序）：名称、接口 `service`、接口模型名、最大输入 `contextWindow`、最大输出、思考 `never` / `switch` / `always`（没写算 `switch`）、`efforts` 接口用的强度词（空 = 不支持）、`defaultEffort`（不再填）、`price`（`input` · `output` · `cacheRead` 每百万 token，币种跟接口；空 = 不计价）；第一次打开放推荐的五个，删了不再加回 |
+| `cloud.models` | 模型预设的「模型」（顺序即手册「预设」里的顺序）：名称、接口 `service`、接口模型名、最大输入 `contextWindow`、最大输出、思考 `never` / `switch` / `always`（没写算 `switch`）、`efforts` 接口用的强度词（空 = 不支持）、`defaultEffort`（不再填）、`price`（`input` · `output` · `cacheRead` 每百万 token，币种跟接口；空 = 不计价）；第一次打开放推荐的五个，删了不再加回 |
 | `ai.profiles` | 模型预设（顺序即菜单顺序）：`id`、`name`、`model`（`cloud:<id>` / `local:<key>`）、`thinking`、`effort`、`maxInput` · `maxOutput`（空 = 模型的）、`note`；第一次打开放推荐的六个 |
 | `bill.limit` · `bill.fx` | 月度限额（美元，空 = 不限）、1 美元换多少人民币（默认 6.7） |
 | `data.cloud` | 各模块能否发给云端（只存改过的）；钱来钱往分 `finance/flow` 收支、`finance/assets` 资产，旧键 `finance` 算资产 |
-| `capture.chat` | 速记小窗在聊的对话（`sessions` 编号；私密，不进列表和搜索，只有一个） |
+| `temp.side` · `temp.capture` | 右侧小窗、速记小窗的临时对话（`sessions` 编号） |
 | `memo.tidy` | 记忆本等着整理（我在手册里点了、或柚子调了 `memory_tidy`；整理完清掉） |
 | `skills` · `skills.contact` | 各技能的「启用」「自动用」（只存改过的）；书单 / 影单检索的联系邮箱 |
 | `assistant.worker` | Worker 的预设 `model`（`profile:<id>`，空 = 柚子现在选的） |
@@ -191,7 +191,7 @@
 | `rater.options` | Rater 的预设：默认的和各功能单独选的 `features` |
 | `rater.word_folder` · `work.folder` | 速查卡「另存 Word」、「保存为 Word」上次的文件夹（后者不在了用「文稿」） |
 | `mcp.enabled` | 只读 MCP 的总开关（默认关）；读了什么记在数据目录的 `mcp.log`（一行一个 JSON：时间、工具、标签、结果，留最近 200 行），不在库里 |
-| `ui.*` | 上次打开的对话、列表收起、收起的项目、归档展开、开着的助手、手册上次看的章（`ui.handbook`） |
+| `ui.handbook` | 手册上次看的章 |
 
 DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
@@ -199,13 +199,11 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 ### 对话
 
-**sessions**：`kind`（`main` 主对话，只有一个、没有名字 / `side` 子对话 / `temp` 小窗和速记的问柚子，各一个，偏好 `temp.<位置>` 记是哪个 / `agent` Rater 复盘记录、DevJanitor 的 Agent / `work` 定时任务在后台跑的那次（结果并进主对话），或委派给 Worker、DevJanitor 的那次）、`icon` 子对话的图标（`i:<键>`）、`title`、`title_source`（`auto` 取第一个问题的第一行、最多 40 字 / `user`；改成空回到自动）、`active_root_id` 显示的路径从哪条开始、`project_id`、`pinned_at`、`archived_at`、`sort_order`、`instructions` 子对话的提示词、`memory_disabled`、`thinking` · `effort`（1.2.5 起不再读：思考跟模型预设）、`knowledge` 知识库开关（子对话：选了库就开着）、`persona` · `memo_read` · `memo_write` 子对话的三个开关、`tool_groups` 子对话勾的工具组（JSON，`tools/mod.rs` 的 `Group::key`）、`profile` 子对话的预设（`profile:<id>`，空 = 柚子现在选的）、`private`、`scheduled` 定时任务写的（任务删了也还是）· `schedule_id` · `unseen` 还没打开过（不进撤销）。`updated_at` = 最后一次发消息，整理操作不碰。删对话连消息和调用记录一起删。`project_id`、`pinned_at`、`archived_at`、`preset_id` 2.0 起不再用。
+**sessions**：`kind`（`main` 主对话，只有一个、没有名字 / `side` 子对话 / `temp` 小窗和速记的问柚子，各一个，偏好 `temp.<位置>` 记是哪个 / `agent` Rater 复盘记录、DevJanitor 的 Agent / `work` 定时任务在后台跑的那次（结果并进主对话或它写到的子对话），或委派给 Worker、DevJanitor 的那次）、`icon` 子对话的图标（`i:<键>`）、`title`、`title_source`（`auto` 取第一个问题的第一行、最多 40 字 / `user`；改成空回到自动）、`active_root_id` 显示的路径从哪条开始、`sort_order` 子对话的顺序（新的在最上）、`instructions` 子对话的提示词、`knowledge` 知识库开关（子对话：选了库就开着）、`persona` · `memo_read` · `memo_write` 子对话的三个开关、`tool_groups` 子对话勾的工具组（JSON，`tools/mod.rs` 的 `Group::key`）、`profile` 子对话的预设（`profile:<id>`，空 = 柚子现在选的）、`private`、`scheduled` · `schedule_id` 定时任务跑的（任务删了也还是）。`updated_at` = 最后一次发消息，整理操作不碰。删对话连消息和调用记录一起删。只有 main、side 进 ⌘K 和贴纸簿的数。
 
 **chat_queue**（主对话在写回复时我又发的，写完一起回；重启还在）：`session_id`、`content`、`attachments` 附件编号（JSON）。
 
 **prompt_overrides**：改过的提示词（键是 `prompts.rs` 的，只存改过的；人格是 `chat.persona`，内置技能的 SKILL.md 是 `skill.<键>`），`base` 存改的时候内置的那份，和现在的内置不一样就出点。**my_skills** 我的技能：`name`（「/名字」，和内置的也不重名）、`skill` 整份 SKILL.md、`tools` 勾的工具（JSON）、`enabled`、`auto`、`sort_order`。**side_templates** 子对话的模板：`name`、`prompt`、`icon`、`sort_order`，和子对话一样的 `persona` · `memo_read` · `memo_write` · `tool_groups` · `profile`，`libraries` 选的库（JSON，删了的跳过）。
-
-子对话的顺序在 `sort_order`（新的在最上）。`manual_lists`、`projects`、`presets`、`global_instructions`、`month_summaries` 2.0 起空着不用。
 
 **templates**：`title`（最多 60 字）、`category`（最多 20 字，空 = 未分类）、`body`（`{{名称}}` 是待填处）、`pinned_at`、`last_used_at`（只排「/」菜单，不进撤销）。
 
@@ -213,11 +211,10 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **messages**：`session_id`、`run_id`、`parent_id` 上一条、`active_child_id` 显示的下一条、`role`（`user` / `assistant`）、`content`、`reasoning` 思考过程（不发回模型）· `reasoning_ms`、`state`（`complete` / `streaming` / `cancelled` / `failed` / `interrupted`）、`tag` 从别处并进主对话的（「定时 · 名称」「委派 · 名字」）· `unseen` 还没看过、`mood` 主对话的回复最后一行给的心情（从正文里拿掉）。同一条的几个版本 = 同一个上一条下、角色相同的几条（主对话没有版本：改问题、重新生成只动最后一问，旧的删掉）。
 
-**runs**（每次调用模型）：`session_id`、`kind`（`reply` / `summary` 总结 / `reading` 分段阅读）、`model`（`local:<key>` / `cloud:<id>`）· `model_name`、`state`（`running` / `completed` / `cancelled` / `failed` / `interrupted`）、`error`、`prompt_tokens` · `completion_tokens` · `context_window`、`started_at` · `ended_at`、`skills` 这一问要先用的技能（重新生成、改问题时照抄）、`recall_note` 主对话这一问没能回想的原因。
+**runs**（每次调用模型）：`session_id`、`kind`（`reply` / `reading` 分段阅读；`summary` 只剩旧数据）、`model`（`local:<key>` / `cloud:<id>`）· `model_name`、`state`（`running` / `completed` / `cancelled` / `failed` / `interrupted`）、`error`、`prompt_tokens` · `completion_tokens` · `context_window`、`started_at` · `ended_at`、`skills` 这一问要先用的技能（重新生成、改问题时照抄）、`recall_note` 主对话这一问没能回想的原因。
 
 **主对话的整理**（`tidy.rs`、`recall.rs` 开头）：**talk_segments** 一段（`first_id`～`last_id` 这几条消息、起止时间、`state` `open` 还在长 / `closed` 等摘要 / `done`、`topic` · `summary` 整理写的、`tries` 写失败的次数（三次就当做完、没有摘要）、`digest_id` 合进了哪一周）；**talk_digests** 合好的摘要（`level` `week`（`period` 是那周的周一）/ `month`（`YYYY-MM`）、`content`、`month_id` 周合进了哪个月）；**run_recalls** 一次回复想起的旧片段（照当时的样子抄下日期、话题、原文，`segment_id`、`message_id` 用来跳过去）。偏好 `tidy.model` 整理用的预设、`talk.raw_from`「最近的原文」从哪条开始。都不进撤销和导出，删了会重新整理。
 
-**context_summaries**：`session_id`、`through_message_id` 摘到哪条、`run_id`、`content`；只存写完的（`context.rs` 开头）。
 
 **run_queries**（查了什么）：`run_id`、`position`、`round`、`call_id` · `tool` · `arguments`、`module`、`label`（「查了」那一行）、`state`（`ok` / `blocked` / `failed` / `unsupported`；`done` 是柚子自己做了的，界面放在回复下面，`records` 是做了的那条：定时任务 `youzi` · `schedule`、打开的页 kind `page`（`module` 是路径）、钱来钱往的月份 `finance` · `month`；缺字段没执行的不存）、`result` 交给模型的原文、`records` 列到的记录。当前页面也存一行（`call_id = page`、`position = -1`）。查数据的说法（`data.rs`）：「拖着」= 没截止日期、加了 14 天以上没做；「没动的目标」= 进行中、14 天里没完成任何东西；资产排名按期末汇率折成人民币比。
 
@@ -239,19 +236,15 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **message_attachments**：问题带的附件（`position`）。**reading_notes**：分段阅读时每页 / 每节的要点，属于那次 `reading` 调用，停了也留着。
 
-**project_files**：`project_id`、`current_version`、`indexed` 建立索引。**project_file_versions**：每版一份副本；删资料不删副本。**message_project_files**：问题用了哪些资料、第几版。
-
 ### 记忆本
 
 规则见 `youzi/memory.rs` 开头。
 
 **memo_groups**：`name`、`position`；先放六组，只有我能加、改名、排序、删（空的才能删）。**memos**：`group_id`、`content`（1～80 字）、`layer`（`pinned` 常驻 / `archive` 档案）、`created_at` · `updated_at`；编号不重用（AUTOINCREMENT，历史跟着编号）。**memo_history**（不设外键：删了、被合并掉的也留着）：`memo_id`、`action`（`add` / `edit` / `merge` / `archive` / `pin` / `group` / `delete`）、`before` · `after`、`by`（`youzi` / `me` / `tidy`）、`message_id` 哪条回复做的、`tidy_id`。**memo_tidies**：一次整理（`reason`：`full` 常驻超过 80 / `asked` 叫了）。**memo_uses**（记账，不进撤销）：常驻的某条最近一次和哪句话对上（`last_used`、`uses`）。
 
-**memories**（旧的，48 清空）、`memory_projects` 不再读。
-
 ### 知识库、改文件
 
-**kb_libraries**：`name`（必填，最多 30 字，不重名）、`fixed`（`inbox` = Inbox，只有一个，不能改名、删、放文件夹，永远排第一）。**kb_sources**：`library_id`、`kind`（`folder` / `web` / `file` 一份文件副本，只在 Inbox）、`path` 文件夹的完整路径、`artifact_id` 网页或文件的副本、`name` 我给副本起的名字（空 = 文件自己的）、`cloud`（默认能发）；同一个库里文件夹、网页、文件不重复，文件夹不能互相套，不能是 Pomelo 的数据文件夹。**session_libraries** / **project_libraries**：对话、项目选的库。删库连它的文件夹、网页和选它的记录一起删，原文件不动。
+**kb_libraries**：`name`（必填，最多 30 字，不重名）、`fixed`（`inbox` = Inbox，只有一个，不能改名、删、放文件夹，永远排第一）。**kb_sources**：`library_id`、`kind`（`folder` / `web` / `file` 一份文件副本，只在 Inbox）、`path` 文件夹的完整路径、`artifact_id` 网页或文件的副本、`name` 我给副本起的名字（空 = 文件自己的）、`cloud`（默认能发）；同一个库里文件夹、网页、文件不重复，文件夹不能互相套，不能是 Pomelo 的数据文件夹。**session_libraries**：对话选的库。删库连它的文件夹、网页和选它的记录一起删，原文件不动。
 
 **message_edit_files**：旧问题用「改文件…」选的文件（不再新加）：`path`、`name`；改问题、重新生成时照抄。
 
@@ -259,7 +252,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 ### 定时、简报、年度总结
 
-**schedules**：`name`（必填，最多 30 字）、`prompt`（必填，最多 2000 字；年度总结的面板里不显示）、`every`（`day` / `week` / `month` / `year`）、`day`（每周 1～7；每月、每年 1～31，没有那天就是最后一天）、`month`（1～12）、`at`（`HH:MM` 本地时间）、`model`（`local:<key>` / `cloud:<id>`，空 = 跟柚子）、`thinking`（默认开）、`effort`（空 = 模型的默认）、`enabled`、`builtin`（`weekly` / `monthly` / `yearly`；删了不再加回）、`keep_chat`（只年度总结用，默认关；关着时写成后删对话，`year_atlas.run_id` 变空）、`since` 从哪一刻起算（新建、改时间、重新打开时设）、`target` 结果写进的子对话（空 = 主对话；那个子对话删了变回空）。**schedule_state**（不进撤销）：`last_slot` 上次跑到的时间（`YYYY-MM-DD HH:MM`）。
+**schedules**：`name`（必填，最多 30 字）、`prompt`（必填，最多 2000 字；年度总结的面板里不显示）、`every`（`day` / `week` / `month` / `year`）、`day`（每周 1～7；每月、每年 1～31，没有那天就是最后一天）、`month`（1～12）、`at`（`HH:MM` 本地时间）、`model` 预设（`profile:<id>`，空或删了 = 柚子现在选的）、`enabled`、`builtin`（`weekly` / `monthly` / `yearly`；删了不再加回）、`keep_chat`（只年度总结用，默认关；关着时写成后删对话，`year_atlas.run_id` 变空）、`since` 从哪一刻起算（新建、改时间、重新打开时设）、`target` 结果写进的子对话（空 = 主对话；那个子对话删了变回空）。**schedule_state**（不进撤销）：`last_slot` 上次跑到的时间（`YYYY-MM-DD HH:MM`）。
 
 **briefs**（今日简报，每天一行；不进撤销和导出）：`day`、`content`、`state`（`writing` / `done` / `failed`）、`error`、`model` · `model_name`、`left_out` 没读的模块、`mood`（`calm` / `busy` / `good` / `worry` / `plain`，从最后一行「心情：…」取出，正文不留）。退出时还在写的，下次重写（其余见 `brief.rs` 开头）。
 
@@ -267,12 +260,16 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **year_atlas**（Atlas 的「呈现结果」，细则在 `youzi/atlas.rs` 开头）：`run_id`（删对话后变空，行留着）、`year`、`until`（今年没过完时写到哪天，空 = 全年）、`letter` 信的一份、`snapshot` 当时能读的数字和记录（能引用的记录用 `note:12` 这样的键带原文）、`scenes` 每一幕的话和引用的键（「和柚子聊的事」另有 `topics`）、`error` 各幕没写成的原因、`model` · `model_name`、`design` 照哪版设计（如 `tabloid@1.1.1`；空 = `tabloid@1.0.0`）。每运行一次多一行；只有 Atlas 的页能删（`atlas_delete`）。JSON 后来加的键旧行没有，读时当空，库的版本不变。
 
+### 留着没用的
+
+库里还在、不再读写（空着）：`projects`、`presets` 两张表和 `sessions` 的 `project_id`、`preset_id`。这两列带外键，SQLite 删不了，要删只能重建 `sessions`（二十来张表指着它），不值得；`run_passages.file_id` 一律写 0。
+
 ## 搜索索引（search.db）
 
 从数据算出来的（`search/store.rs` 开头），不进备份、导出和撤销，版本不对就重建；芝麻开门不进来。
 
 - **docs** · **docs_fts**：每条能搜的记录一行（各模块的记录、建出来的模块的条目和课节、柚子的对话标题和每条消息）和按字找的全文索引。**vectors**：记录分段的向量（按向量模型分开，8 位整数）。
-- **file_indexes** · **file_chunks**：项目资料的分段和向量（只留「建立索引」的资料的当前版本）。**memory_vectors**：记忆的向量。**talk_chunks**：主对话做完的段切成的块（一条消息一块，带谁说的；`segment_id` · `ordinal`、`message_id`）和向量（按向量模型分开）。
+- **memory_vectors**：记忆的向量。**talk_chunks**：主对话做完的段切成的块（一条消息一块，带谁说的；`segment_id` · `ordinal`、`message_id`）和向量（按向量模型分开）。
 - **kb_docs** · **kb_chunks**：知识库文件夹里每个能读的文件（网页算一个）和它的分段、向量。**待更新** = 文件变了，或不是当前向量模型算的；读不了的记下原因，文件再变才重试。扫描件（PDF 的页都在等本机识别、或什么都没认出）也记在 `error`（`scans.rs` 的 `WAITING`、`NOTHING`），按扫描件算、不算读不了；`sha256` 是分段从什么来的：PDF 用了识别出的页时是「文件的 sha256+ocr页数」。本机识别的页，分段的 `label` 是「第 3 页 · 本机识别」。
 - **meta**：`rules` 文字规则的版本、`model` 当前向量模型、`rebuild` 正在重建。
 
@@ -294,7 +291,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 DevJanitor 在 `youzi.db` 里的：
 
-- 偏好（不进撤销）：`assistant.janitor`（不进一键清理的类别、很久没动的天数（默认 30）、Agent 的模型和思考 `agent`、给自带类别起的名字 `names`：类别编号 → 名字）；`janitor.skill` 改过的 SKILL（空 = 自带的）；`janitor.chat` Agent 的对话（`sessions` 里私密的一行）。
+- 偏好（不进撤销）：`assistant.janitor`（不进一键清理的类别、很久没动的天数（默认 30）、Agent 的预设 `agent`、给自带类别起的名字 `names`：类别编号 → 名字）；`janitor.chat` Agent 的对话（`sessions` 里 `kind` 为 `agent` 的一行）。改过的 SKILL 在 `prompt_overrides`（`janitor.skill`）。
 - **janitor_rules**：我加进一键清理的 Agent 规则：`name`、`pattern` 路径（`*` 是一个文件夹名里的任意字）、`recognize` 怎么认、`rebuild` 怎么重建、`checked` 默认勾不勾。
 - **janitor_cards**（一条回复里的卡片，跟着 `runs` 删）：`kind`（`trash` / `command` / `rule`；备份的 `move`，以前的 `drive_trash` / `task` 点了只说没有了，见 `backup/cards.rs` 开头）+ `body` 卡片上写的（`janitor/agent.rs` 开头；备份的带 `drive` 硬盘的 UUID）；`state`（`pending` / `running` / `done` / `failed` / `stopped` / `cancelled`）；`result`（每项移没移、命令最后一段输出和退出码、加的规则编号）。执行不进撤销，加规则进。
 - 备份（不进撤销）：偏好 `assistant.janitor.backup`（用哪块移动硬盘：卷的 UUID 和名字；`picked` 清单里勾上的最上一层文件夹的名字（硬盘上的或 Downloads 里的；1.1.1 之前的设置没有它，插上硬盘时由旧的任务和 `skipped` 算出来：除了 `skipped` 的都勾上，再加上任务的「下载」文件夹，之后 `skipped` 清空）；任务由清单算出来（勾上的 Downloads 文件夹各一个）：`id`（同一个文件夹一直用同一个）、`source` Downloads 里的文件夹、`target` 硬盘上同名的文件夹（1.1.3 之前还有 `excludes`，读到就丢掉）；`pikpak`：登录的账号（只为显示，登录本身在 rclone 的加密配置里）、`folder` PikPak 上的文件夹（空 = 硬盘的名字）、`limit` 限速 MB/s（0 = 不限））；**backup_runs** 每次备份一行：`dest`（`drive` 往硬盘复制 / `pikpak` 同步到 PikPak；PikPak 的只在传了、挪了或没成时留一行，`files`、`bytes` 是传的，`tasks` 是同步的文件夹（编号 0、只有名字），在 PikPak 上挪了、挪进 ARCHIVE 的个数写在 `note`）、`drive` 硬盘名、`status`（`running` / `done` / `stopped` / `failed`；App 关掉时还在跑的下次打开记成 `stopped`）、`tasks`（每个任务复制了几个、多大、更新了几个、备完没有）、`files`、`bytes`、`errors`（没成的文件和原因，最多 200 条）、`note`、开始和结束时间；「备份」页能删一行（不进撤销）。偏好 `assistant.janitor.backup.look`：柚子上次自动看一眼（线索的指纹、那条回答的编号、时间、没看成的原因）。
@@ -353,11 +350,12 @@ JSON，格式版本 48（`transfer.rs` 的 `FORMAT_VERSION`）。旧格式都能
 | 45 | `run_sources` 加 `pdf_page`、`pdf_label`、`pdf_rects`（1.2.0） |
 | 46 | `bill`；模型清单换成推荐的，各处选的模型换成预设（1.2.5） |
 | 47 | Translator、Pub2MD 选的模型也照 46 重设（46 改错了地方）（1.2.6） |
-| 48 | 主对话（2.0）：`sessions.kind` · `icon`、`messages.tag` · `unseen` · `mood`、`chat_queue`、`prompt_overrides`、`side_templates`；清掉对话（Rater 复盘记录、DevJanitor 的除外）、项目、记忆、每月小结、手排的顺序；全局指令接到人格末尾，用途预设变成子对话的模板 |
-| 49 | 主对话的整理（2.0 P4）：`talk_segments`、`talk_digests`、`run_recalls`、`runs.recall_note` |
-| 50 | 记忆本（2.0 P5）：`memo_groups`（六组）、`memos`、`memo_history`、`memo_tidies`、`memo_uses` |
-| 51 | 子对话的配置（2.0 P6）：`sessions` 和 `side_templates` 加三个开关、工具组、预设（模板还有图标、库）；`schedules.target`；`kb_libraries.fixed` 建好 Inbox，`kb_sources` 能放文件（`kind` 加 `file`、`name`），以前发过的附件（私密子对话的除外）都放进 Inbox；开着知识库没选库的子对话选上全部库，关着的放掉选的 |
-| 52 | 委派（2.0 P7）：`delegations` |
-| 53 | 手册能改（2.0 P8）：`prompt_overrides.base`；今日简报的提示词、DevJanitor 的 SKILL 从偏好搬进 `prompt_overrides`；`my_skills` |
+| 48 | 主对话：`sessions.kind` · `icon`、`messages.tag` · `unseen` · `mood`、`chat_queue`、`prompt_overrides`、`side_templates`；清掉对话（Rater 复盘记录、DevJanitor 的除外）、项目和资料、记忆、每月小结、手排的顺序，不留备份（升级前的快照除外）；全局指令接到人格末尾，用途预设变成子对话的模板 |
+| 49 | 主对话的整理：`talk_segments`、`talk_digests`、`run_recalls`、`runs.recall_note` |
+| 50 | 记忆本：`memo_groups`（六组）、`memos`、`memo_history`、`memo_tidies`、`memo_uses` |
+| 51 | 子对话的配置、Inbox：`sessions` 和 `side_templates` 加三个开关、工具组、预设（模板还有图标、库）；`schedules.target`；`kb_libraries.fixed` 建好 Inbox，`kb_sources` 能放文件（`kind` 加 `file`、`name`），以前发过的附件（私密子对话的除外）都放进 Inbox；开着知识库没选库的子对话选上全部库，关着的放掉选的 |
+| 52 | 委派：`delegations` |
+| 53 | 手册能改：`prompt_overrides.base`；今日简报的提示词、DevJanitor 的 SKILL 从偏好搬进 `prompt_overrides`；`my_skills` |
+| 54 | 删掉没人读写的：项目资料、旧记忆、全局指令、手排顺序、压缩摘要的 9 张表，`sessions` 的置顶、归档、不用记忆、未读、思考、强度 6 列，`schedules` 的思考、强度，4 个旧偏好和「总结」的提示词 |
 
-**search.db**：1 搜索索引；2 知识库 `kb_docs`、`kb_chunks`；3 柚子的记录改记 `youzi`；4 `talk_chunks`。**ocr.db**：1 识别出的页和队列。**janitor.db**：1 扫描结果；2 `backup_seen`。**数据文件**（各版本见 `transfer.rs` 开头）：40 分组和目标带 `icon`；41 `articles`；42 `games`；43 定时任务带 `keepChat`；44 定时任务的模型是预设、不带思考；45 柚子带 `persona`、`sideTemplates`，不再有全局指令、预设、项目（旧文件照 youzi.db 48 换）；46 柚子带 `memoBook`，旧的 `memories` 不读（记忆本不动）；47 子对话的模板带 `icon`、`setup`（库按名字）；48 柚子带 `prompts`（改过的提示词，人格除外，带 `base`）、`mySkills`（旧文件两样都不动；对不上的提示词跳过）。
+**search.db**：1 搜索索引；2 知识库 `kb_docs`、`kb_chunks`；3 柚子的记录改记 `youzi`；4 `talk_chunks`；5 去掉项目资料的索引。**ocr.db**：1 识别出的页和队列。**janitor.db**：1 扫描结果；2 `backup_seen`。**数据文件**（各版本见 `transfer.rs` 开头）：40 分组和目标带 `icon`；41 `articles`；42 `games`；43 定时任务带 `keepChat`；44 定时任务的模型是预设、不带思考；45 柚子带 `persona`、`sideTemplates`，不再有全局指令、预设、项目（旧文件照 youzi.db 48 换）；46 柚子带 `memoBook`，旧的 `memories` 不读（记忆本不动）；47 子对话的模板带 `icon`、`setup`（库按名字）；48 柚子带 `prompts`（改过的提示词，人格除外，带 `base`）、`mySkills`（旧文件两样都不动；对不上的提示词跳过）。
