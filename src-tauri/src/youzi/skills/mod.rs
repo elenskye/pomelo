@@ -463,9 +463,10 @@ pub fn checked_forced(conn: &Connection, p: Env, asked: &[String]) -> Result<Vec
 
 // ---------- tools and instructions ----------
 
+/// These skills' tools (their entries in tools/mod.rs `SPECS`).
 #[cfg(test)]
-pub fn tools(skills: &[&Skill]) -> Vec<Value> {
-    let mut out: Vec<Value> = skills.iter().filter_map(|sk| definition(sk)).collect();
+pub fn tools(skills: &[&'static Skill]) -> Vec<Value> {
+    let mut out = super::tools::defined(&super::data::Access::default(), skills, |s| s.skill.is_some());
     // the installed engine's tools that go with these skills (enginekit.rs; chat.rs drops the paid ones it can't pay for)
     let keys: Vec<&str> = skills.iter().map(|sk| sk.key).collect();
     out.extend(enginekit::definitions(&keys));

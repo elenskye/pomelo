@@ -570,4 +570,58 @@ mod tests {
         let wrong = run(SCHEDULE_ADD, json!({ "name": "x", "every": "day", "at": "07:00", "prompt": "x", "into": "没有这个" })).text;
         assert!(wrong.contains("现有：晨读") && !wrong.contains("心事本"), "{wrong}");
     }
+
+    /// The window's pages that 打开页面 doesn't open, on purpose. A page added to src/app/modules.ts goes into `PAGES`
+    /// or here.
+    const NOT_OPENED: &[&str] = &[
+        "vault", "dock", "importer", "articles/write", "articles/settings", "site/now", "site/about", "site/career", "site/assets", "site/site", "youzi/chat", "translate/translate", "translate/prompt", "pub2md/work", "pub2md/prompt", "pub2md/settings",
+        "seeker/resume", "seeker/library", "seeker/dossiers", "seeker/rules", "seeker/apply", "seeker/history", "seeker/settings", "rater/bank", "rater/cards", "rater/interview", "rater/rules", "rater/settings",
+        "janitor/disk", "janitor/clean", "janitor/env", "janitor/agent", "janitor/settings", "settings/general", "settings/data", "settings/api", "settings/modules", "settings/health",
+    ];
+
+    /// A quoted value after `key: ` in a line of TypeScript.
+    fn quoted<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+        let rest = &line[line.find(&format!("{key}: \""))? + key.len() + 3..];
+        Some(&rest[..rest.find('"')?])
+    }
+
+    /// `PAGES` is what src/app/modules.ts calls these pages (首页 is its ""; a page reads 「模块 · 页」 as `pageName`
+    /// says), every page there is in `PAGES` or `NOT_OPENED`, and the browser mock's copy (src/dev/ownMock.ts) is the same.
+    #[test]
+    fn pages_are_the_windows() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let ts = std::fs::read_to_string(root.join("src/app/modules.ts")).unwrap();
+        let mut window: Vec<(String, String)> = vec![];
+        let mut module: Option<(String, String)> = None;
+        let mut id: Option<String> = None;
+        for line in ts.lines() {
+            if let Some(i) = quoted(line, "id") {
+                id = Some(if i.is_empty() { "home".into() } else { i.into() });
+            }
+            if let (Some(i), Some(label), None) = (id.as_ref(), quoted(line, "label"), quoted(line, "value")) {
+                window.push((i.clone(), label.into()));
+                module = Some((i.clone(), label.into()));
+                id = None;
+            }
+            if let (Some((m, label)), Some(v), Some(sub)) = (module.as_ref(), quoted(line, "value"), quoted(line, "label")) {
+                window.push((format!("{m}/{v}"), if sub == label { label.clone() } else { format!("{label} · {sub}") }));
+            }
+        }
+        assert!(window.len() > 60 && window.iter().any(|w| w.0 == "home") && window.iter().any(|w| w.0 == "janitor/backup"), "{window:?}");
+        for (path, name) in PAGES {
+            assert!(window.iter().any(|(p, n)| p == path && n == name), "{path} {name}: not in modules.ts by that name");
+        }
+        for (path, _) in &window {
+            assert!(PAGES.iter().any(|(p, _)| p == path) != NOT_OPENED.contains(&path.as_str()), "{path}: in PAGES or NOT_OPENED (only one)");
+        }
+        assert!(NOT_OPENED.iter().all(|p| window.iter().any(|(w, _)| w == p)), "NOT_OPENED has a page modules.ts doesn't");
+        let mock = std::fs::read_to_string(root.join("src/dev/ownMock.ts")).unwrap();
+        let start = mock.find("OPEN_PAGES").unwrap();
+        let list = &mock[start..start + mock[start..].find("];").unwrap()];
+        let pairs: Vec<(String, String)> = list.split("[\"").skip(1).map(|p| {
+            let mut q = p.split('"');
+            (q.next().unwrap().to_string(), q.nth(1).unwrap().to_string())
+        }).collect();
+        assert_eq!(pairs, PAGES.iter().map(|(p, n)| (p.to_string(), n.to_string())).collect::<Vec<_>>(), "ownMock.ts OPEN_PAGES");
+    }
 }

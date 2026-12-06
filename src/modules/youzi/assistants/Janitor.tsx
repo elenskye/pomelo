@@ -18,12 +18,12 @@ import { HelpTip, Section } from "@/shared/sections";
 import { StackBar, Sunburst, type SunNode } from "@/shared/charts";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button, EmptyState, IconButton, Switch, TextInput } from "@/shared/ui";
-import { youziApi, useYouziStatus, useTemplates, type ChatMessage } from "../api";
-import { Composer, type ComposerHandle } from "../Composer";
-import { openFile } from "../Files";
+import { useTemplates } from "../api";
+import { Composer } from "../Composer";
+import { transcriptActions, useConversation } from "../conversation";
 import { ProfilePicker } from "../ModelMenu";
 import { Transcript, type TranscriptHandle } from "../Transcript";
-import { PrepNotices, activeIn, messagesKey, useLiveReply, usePrepare } from "../useChat";
+import { PrepNotices, messagesKey } from "../useChat";
 import { JanitorCards } from "./JanitorCards";
 import { BackupBar, BackupTab, type BackupView } from "./JanitorBackup";
 import { JANITOR_KEY, bytes, dayOf, janitorApi, type JanitorOverview, type JanitorRing } from "./janitorApi";
@@ -248,34 +248,16 @@ function AgentChat(props: { session: number; choice: { model: string | null } })
   const toast = useToast();
   const go = useYouziNav();
   const [confirm, confirmDialog] = useConfirm();
-  const status = useYouziStatus().data;
   const templates = useTemplates().data ?? [];
   const transcript = useRef<TranscriptHandle>(null);
-  const composer = useRef<ComposerHandle>(null);
-  const current = props.session;
-  const { live, busyHere, run, shownWith } = useLiveReply({ current, status, onStart: () => transcript.current?.toBottom() });
-  const activeHere = activeIn(status, current);
+  const draftKey = `janitor-agent:${props.session}`;
   // refetched on mount: a reply that ended (with its cards) while the page was closed
-  const messages = useQuery({ queryKey: messagesKey(current), queryFn: () => youziApi.messages(current), refetchOnMount: "always", refetchInterval: activeHere && !live ? 1000 : false });
-  const writing = busyHere || !!activeHere;
-  const prep = usePrepare({ current, knowledgeOn: false });
-  const busy = writing || prep.preparing != null;
-  const draftKey = `janitor-agent:${current}`;
-  const setChoice = (c: { model: string | null }) => janitorApi.agentSet(c).then((v) => qc.setQueryData(AGENT_KEY, v), (e) => toast(errorText(e), "error"));
-  const send = async (text: string) => {
-    prep.clearFail();
-    const got = await prep.prepareFor(text);
-    if ("error" in got) { prep.failCard(got, () => composer.current?.send()); return false; }
-    const extras = { attachments: [], passages: got.passages };
-    return !!(await run("send", [text], (on) => youziApi.send(current, text, extras, null, [], on), [], null));
-  };
-  const versionRun = async (m: ChatMessage, text: string | null) => {
-    void run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, [], on) : youziApi.regenerate(m.id, [], on)));
-  };
-  const stop = () => { const runId = live?.runId ?? activeHere?.run; if (runId != null) void youziApi.stop(runId).catch((e) => toast(errorText(e), "error")); };
-  const switchVersion = (m: ChatMessage, delta: -1 | 1) => void youziApi.switchVersion(m.id, delta).then(() => qc.invalidateQueries({ queryKey: messagesKey(current) }), (e) => toast(errorText(e), "error"));
+  const c = useConversation({ sessionId: props.session, kind: "assistant", draftKey, knowledge: false, reload: true, onStart: () => transcript.current?.toBottom() });
+  const writing = c.replying;
+  const busy = writing || c.prep.preparing != null;
+  const setChoice = (v: { model: string | null }) => janitorApi.agentSet(v).then((x) => qc.setQueryData(AGENT_KEY, x), (e) => toast(errorText(e), "error"));
   const fresh = async () => {
-    if ((messages.data ?? []).length && !(await confirm({ title: "开个新对话？", message: "这个对话会删掉", confirmLabel: "新对话" }))) return;
+    if (c.saved.length && !(await confirm({ title: "开个新对话？", message: "这个对话会删掉", confirmLabel: "新对话" }))) return;
     try {
       const v = await janitorApi.agentNew();
       qc.removeQueries({ queryKey: messagesKey(v.session) });
@@ -291,11 +273,12 @@ function AgentChat(props: { session: number; choice: { model: string | null } })
         <div className="w-64"><ProfilePicker block label="Agent · 模型" follow="柚子现在选的" value={props.choice.model} onChange={(model) => void setChoice({ model })} /></div>
         <Button className="ml-auto" disabled={busy} onClick={() => void fresh()}><Plus size={14} /> 新对话</Button>
       </div>
-      <Transcript ref={transcript} sessionKey={`janitor-agent-${current}`} messages={shownWith(messages.data ?? [])} busy={busy} empty={<p className="text-base">想清哪里，问我</p>} onEdit={(m, text) => void versionRun(m, text)} onRegenerate={(m) => void versionRun(m, null)} onSwitch={switchVersion} onOpenFile={(id) => openFile(id, toast)} onStop={stop}
+      {/* an ASK answered after its reply ended isn't sent on from here */}
+      <Transcript ref={transcript} sessionKey={`janitor-agent-${c.current}`} messages={c.shown} busy={busy} empty={<p className="text-base">想清哪里，问我</p>} {...transcriptActions(c, toast)} onAskFollowUp={undefined}
         extra={(m, streaming) => (m.janitor?.length ? <JanitorCards cards={m.janitor} streaming={streaming || writing} /> : null)} />
       <div className="space-y-2 pt-2">
-        <PrepNotices prep={prep} />
-        <Composer ref={composer} draftKey={draftKey} busy={busy} templates={templates} onManageTemplates={() => go.handbook("templates")} onSend={send} onStop={stop} />
+        <PrepNotices prep={c.prep} />
+        <Composer ref={c.composer} draftKey={draftKey} busy={busy} templates={templates} onManageTemplates={() => go.handbook("templates")} onSend={c.send} onStop={c.stop} />
       </div>
     </div>
   );

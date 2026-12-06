@@ -1,6 +1,6 @@
 [package]
 name = "pomelo"
-version = "2.0.0"
+version = "2.0.1"
 description = "Pomelo OS"
 edition = "2021"
 # the app; src/bin/pomelo-mcp.rs is the 只读 MCP (2.0 P9), bundled beside it by tauri build

@@ -4,7 +4,8 @@
 // attachments, edits and regenerations. 第一次见面 (2.0 P5): an empty main conversation (and 记忆本) — 柚子 speaks first. The main conversation also queues: Enter while it writes adds the line
 // to its queue (kept in youzi.db), ⌘Enter cuts in (插话); when a reply ends the queue goes as one question (Rust sends
 // it after a moment too, if no page does). What the pages show of it the same way: the input's 联网 and 知识库
-// (ChatTools) and what the transcript does with its messages (transcriptActions).
+// (ChatTools) and what the transcript does with its messages (transcriptActions). An assistant's own conversation
+// (DevJanitor's Agent, Rater's 复盘) has its own draft key and a fixed 知识库 setting instead of the switch.
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Globe } from "@/shared/icons";
@@ -19,9 +20,10 @@ import { activeIn, messagesKey, useLiveReply, usePrepare } from "./useChat";
 
 const EMPTY_QUESTION = "请总结这些附件。";
 
-export type Kind = "main" | "side" | "temp";
+export type Kind = "main" | "side" | "temp" | "assistant";
 
-export function useConversation(o: { sessionId: number | null; kind: Kind; onStart?: () => void }) {
+/** `draftKey`: the composer's (default s<id>); `knowledge`: fixed on / off (no per-conversation switch); `reload`: refetched on mount. */
+export function useConversation(o: { sessionId: number | null; kind: Kind; onStart?: () => void; draftKey?: string; knowledge?: boolean; reload?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const status = useYouziStatus().data;
@@ -73,6 +75,7 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     placeholderData: (prev, q) => (q?.queryKey[2] === current ? prev : undefined),
     // reloaded while a reply is being written: follow the saved checkpoints
     refetchInterval: activeHere && !live.live ? 1000 : false,
+    ...(o.reload ? { refetchOnMount: "always" as const } : {}),
   });
   const queue = useQuery({
     queryKey: queueKey(current),
@@ -82,10 +85,10 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     refetchInterval: main && live.busyHere ? 1500 : false,
   });
 
-  const draftKey = `s${current}`;
+  const draftKey = o.draftKey ?? `s${current}`;
   const ask = useAskedSkills(draftKey);
-  const knowledge = useKnowledge(current);
-  const prep = usePrepare({ current, knowledgeOn: knowledge.on });
+  const knowledge = useKnowledge(o.knowledge == null ? current : null);
+  const prep = usePrepare({ current, knowledgeOn: o.knowledge ?? knowledge.on });
   const busy = live.busyHere || prep.preparing != null;
   const saved = messages.data ?? [];
   const shown = live.shownWith(saved);
@@ -190,6 +193,8 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     queued: queue.data ?? [],
     unqueue,
     busy,
+    /** A reply being written here (this page's or one the status still has), the preparation not counted. */
+    replying: live.busyHere || !!activeHere,
     live: live.live,
     activeHere,
     followUp: live.followUp,
@@ -224,8 +229,8 @@ export const transcriptActions = (c: Conversation, toast: ReturnType<typeof useT
   onAskFollowUp: c.followUp,
 });
 
-/** By the input: 联网 (when that skill is on) and the 知识库 button. */
-export function ChatTools(props: { c: Conversation }) {
+/** By the input: 联网 (when that skill is on) and the 知识库 button (`kb` false: not there). */
+export function ChatTools(props: { c: Conversation; kb?: boolean }) {
   const { c } = props;
   const go = useYouziNav();
   const web = c.ask.skills.find((s) => s.key === WEB_SKILL);
@@ -237,7 +242,7 @@ export function ChatTools(props: { c: Conversation }) {
           <Globe size={14} /> 联网
         </button>
       )}
-      <KnowledgeButton kb={c.knowledge} onManage={go.kb} />
+      {props.kb !== false && <KnowledgeButton kb={c.knowledge} onManage={go.kb} />}
     </>
   );
 }

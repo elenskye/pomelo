@@ -9,7 +9,7 @@ import { PickField } from "@/shared/PickField";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ChevronRight, FileDown, Globe, MessageSquare, Pencil, Play, Plus, Sparkles, Trash2, X } from "@/shared/icons";
+import { ChevronRight, FileDown, MessageSquare, Pencil, Play, Plus, Sparkles, Trash2, X } from "@/shared/icons";
 import { jobLabel, useJobs, type Job, jobPicks } from "@/modules/jobs/api";
 import { DateInput } from "@/shared/DateInput";
 import { localToday } from "@/shared/dates";
@@ -19,13 +19,13 @@ import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { useOpenRequest } from "@/shared/open";
 import { Button, EmptyState, Field, IconButton, Segmented, TextArea, TextInput } from "@/shared/ui";
 import { MarkdownView } from "../MarkdownView";
-import { WEB_SKILL, youziApi, useYouziStatus, useTemplates, type ChatMessage } from "../api";
-import { Composer, toolClass, type ComposerHandle } from "../Composer";
+import { useTemplates } from "../api";
+import { Composer } from "../Composer";
+import { ChatTools, transcriptActions, useConversation } from "../conversation";
 import { useYouziNav } from "../handbook/nav";
-import { openFile } from "../Files";
-import { SkillChips, useAskedSkills } from "../skills";
+import { SkillChips } from "../skills";
 import { Transcript, type TranscriptHandle } from "../Transcript";
-import { PrepNotices, activeIn, messagesKey, useLiveReply, usePrepare } from "../useChat";
+import { PrepNotices } from "../useChat";
 import { PickRow } from "./select";
 import { SEEKER_KEY, seekerApi, seekerJobResumesKey } from "./seekerApi";
 import { folderOf, openPath } from "@/shared/open";
@@ -336,24 +336,17 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
   const qc = useQueryClient();
   const toast = useToast();
   const go = useYouziNav();
-  const status = useYouziStatus().data;
   const templates = useTemplates().data ?? [];
   const ref = useRef<HTMLDialogElement>(null);
   const transcript = useRef<TranscriptHandle>(null);
-  const composer = useRef<ComposerHandle>(null);
   useEffect(() => showDialog(ref.current), []);
   const current = props.session;
-  const { live, busyHere, run, shownWith } = useLiveReply({ current, status, onStart: () => transcript.current?.toBottom() });
-  const activeHere = activeIn(status, current);
-  const messages = useQuery({ queryKey: messagesKey(current), queryFn: () => youziApi.messages(current), refetchInterval: activeHere && !live ? 1000 : false });
-  const writing = busyHere || !!activeHere;
+  const draftKey = `rater-record:${current}`;
+  const c = useConversation({ sessionId: current, kind: "assistant", draftKey, knowledge: true, onStart: () => transcript.current?.toBottom() });
+  const writing = c.replying;
   const record = useQuery({ queryKey: [...RATER_RECORDS_KEY, current], queryFn: () => interviewApi.record(current), refetchInterval: writing ? 1200 : false });
   useEffect(() => { if (!writing) void record.refetch(); }, [writing]); // eslint-disable-line react-hooks/exhaustive-deps
-  const draftKey = `rater-record:${current}`;
-  const ask = useAskedSkills(draftKey);
-  const web = ask.skills.find((s) => s.key === WEB_SKILL);
-  const prep = usePrepare({ current, knowledgeOn: true });
-  const busy = writing || prep.preparing != null;
+  const busy = writing || c.prep.preparing != null;
   const [confirming, setConfirming] = useState(false);
   const [confirm, confirmDialog] = useConfirm();
   // the model said it's filled: check it once per fill
@@ -363,25 +356,6 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
     if (d?.ready && !writing && d.fills > answered.current) { answered.current = d.fills; setConfirming(true); }
   }, [d?.ready, d?.fills, writing]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const send = async (text: string) => {
-    prep.clearFail();
-    const got = await prep.prepareFor(text);
-    if ("error" in got) { prep.failCard(got, () => composer.current?.send()); return false; }
-    const extras = { attachments: [], passages: got.passages };
-    const sent = await run("send", [text], (on) => youziApi.send(current, text, extras, null, ask.asked, on), [], null);
-    if (sent) ask.clear(draftKey);
-    return !!sent;
-  };
-  const versionRun = async (m: ChatMessage, text: string | null) => {
-    const saved = messages.data ?? [];
-    const q = text != null ? m : saved[saved.findIndex((x) => x.id === m.id) - 1];
-    prep.clearFail();
-    const got = await prep.prepareFor(text ?? q?.content ?? "");
-    if ("error" in got) { prep.failCard(got, () => void versionRun(m, text)); return; }
-    void run("version", [text ?? ""], (on) => (text != null ? youziApi.edit(m.id, text, got.passages, on) : youziApi.regenerate(m.id, got.passages, on)));
-  };
-  const stop = () => { const runId = live?.runId ?? activeHere?.run; if (runId != null) void youziApi.stop(runId).catch((e) => toast(errorText(e), "error")); };
-  const switchVersion = (m: ChatMessage, delta: -1 | 1) => void youziApi.switchVersion(m.id, delta).then(() => qc.invalidateQueries({ queryKey: messagesKey(current) }), (e) => toast(errorText(e), "error"));
   const back = (r: RaterReview) => { setConfirming(false); void interviewApi.recordEdit(current, r).then((x) => qc.setQueryData([...RATER_RECORDS_KEY, current], x), (e) => toast(errorText(e), "error")); };
   const save = async (r: RaterReview, more: boolean) => props.saved(await interviewApi.recordSave(current, r), more);
   const discard = async () => {
@@ -400,13 +374,13 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
       </header>
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
-          <Transcript ref={transcript} compact sessionKey={`rater-record-${current}`} messages={shownWith(messages.data ?? [])} busy={busy} empty={<p className="text-base">说说这场面试吧</p>} onEdit={(m, text) => void versionRun(m, text)} onRegenerate={(m) => void versionRun(m, null)} onSwitch={switchVersion} onOpenFile={(id) => openFile(id, toast)} onStop={stop} />
+          <Transcript ref={transcript} compact sessionKey={`rater-record-${current}`} messages={c.shown} busy={busy} empty={<p className="text-base">说说这场面试吧</p>} {...transcriptActions(c, toast)} />
           <div className="space-y-2 px-4 pt-2 pb-4">
-            <PrepNotices prep={prep} />
-            <Composer ref={composer} draftKey={draftKey} busy={busy} templates={templates} onManageTemplates={() => go.handbook("templates")} skills={ask.usable} onAskSkill={ask.toggle}
-              tools={web?.enabled && <button type="button" aria-pressed={ask.asked.includes(WEB_SKILL)} onClick={() => ask.toggle(WEB_SKILL)} className={`${toolClass} ${ask.asked.includes(WEB_SKILL) ? "bg-accent text-accent-foreground" : ""}`}><Globe size={14} /> 联网</button>}
-              chips={ask.asked.length > 0 && <div className="flex flex-wrap gap-1.5 px-3 pt-2.5"><SkillChips skills={ask.skills} asked={ask.asked} onRemove={ask.toggle} /></div>}
-              onSend={send} onStop={stop} />
+            <PrepNotices prep={c.prep} />
+            <Composer ref={c.composer} draftKey={draftKey} busy={busy} templates={templates} onManageTemplates={() => go.handbook("templates")} skills={c.ask.usable} onAskSkill={c.ask.toggle}
+              tools={<ChatTools c={c} kb={false} />}
+              chips={c.ask.asked.length > 0 && <div className="flex flex-wrap gap-1.5 px-3 pt-2.5"><SkillChips skills={c.ask.skills} asked={c.ask.asked} onRemove={c.ask.toggle} /></div>}
+              onSend={c.send} onStop={c.stop} />
           </div>
         </div>
         <aside aria-label="复盘表" className="flex w-[340px] shrink-0 flex-col border-l bg-card">

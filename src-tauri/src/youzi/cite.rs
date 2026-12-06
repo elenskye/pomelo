@@ -284,12 +284,6 @@ impl Sources {
 
 // ---------- tools ----------
 
-/// The search and read tools (no user data in them).
-#[cfg(test)]
-pub fn tools(access: &Access) -> Vec<Value> {
-    vec![search_tool(access), read_tool()]
-}
-
 /// The modules pomelo_search may look in for this answer (conversations are 翻旧对话's, recall.rs).
 fn searchable(access: &Access) -> Vec<&'static str> {
     let mut modules: Vec<&'static str> = access.offered().iter().map(|m| m.key).collect();

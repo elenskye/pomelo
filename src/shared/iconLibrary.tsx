@@ -18,6 +18,10 @@ const LEGACY: Record<string, string> = {
   notebook: "notebook-pen", pen: "pen-line", message: "message-circle", citrus: "pomelo", flower: "flower-2", pin: "map-pin",
   graduation: "graduation-cap", film: "clapperboard", game: "gamepad-2", food: "utensils", health: "heart-pulse", calendar: "calendar-days",
 };
+/** Files redrawn under a new name (old file → new; the old ones' dots never showed). The key a picked icon keeps is still the old
+ *  name, and the old file isn't offered. */
+const REDRAWN: Record<string, string> = { "calendar-days": "calendar-days-v2", "circle-question-mark": "circle-question-mark-v2", "hard-drive": "hard-drive-v2", "message-circle-question": "message-circle-question-v2" };
+const OLD_NAME: Record<string, string> = Object.fromEntries(Object.entries(REDRAWN).map(([o, n]) => [n, o]));
 /** Files whose own name is a legacy key for another picture. */
 const RENAMED: Record<string, string> = { pin: "pushpin", notebook: "notebook-plain" };
 
@@ -33,10 +37,11 @@ const GROUPS: [string, string[]][] = [
 const FILES = import.meta.glob<string>("/src/vendor/pomelo/marks/icons/*.svg", { query: "?raw", import: "default", eager: true });
 const ALL_FILES = Object.keys(FILES).map((p) => p.replace(/^.*\//, "").replace(/\.svg$/, "")).sort();
 const fileOf = (key: string): string | null => {
-  const file = LEGACY[key] ?? Object.entries(RENAMED).find(([, k]) => k === key)?.[0] ?? (key in RENAMED ? null : key);
+  const named = LEGACY[key] ?? Object.entries(RENAMED).find(([, k]) => k === key)?.[0] ?? (key in RENAMED || key in OLD_NAME ? null : key);
+  const file = named && (REDRAWN[named] ?? named);
   return file && markSvg(`icons/${file}`) ? file : null;
 };
-const keyOfFile = (file: string) => RENAMED[file] ?? file;
+const keyOfFile = (file: string) => RENAMED[OLD_NAME[file] ?? file] ?? OLD_NAME[file] ?? file;
 
 type Entry = { key: string; label: string; body: string };
 const entry = (key: string): Entry | null => {
@@ -60,7 +65,7 @@ const LIBRARY: { name: string; icons: Entry[] }[] = (() => {
       return [e];
     }),
   }));
-  const rest = ALL_FILES.filter((f) => !seen.has(f)).flatMap((f) => entry(keyOfFile(f)) ?? []);
+  const rest = ALL_FILES.filter((f) => !seen.has(f) && !(f in REDRAWN)).flatMap((f) => entry(keyOfFile(f)) ?? []);
   return [...groups, { name: "符号", icons: rest }].filter((g) => g.icons.length > 0);
 })();
 const BY_KEY = new Map(LIBRARY.flatMap((g) => g.icons).map((e) => [e.key, e]));

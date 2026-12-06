@@ -547,6 +547,20 @@ fn skill_group(key: &str) -> Group {
     SPECS.iter().find(|s| s.skill == Some(key)).map_or(Group::Files, |s| s.group)
 }
 
+/// Some module or made module has a tool (`Offering::any`).
+fn any_data(access: &data::Access) -> bool {
+    !access.offered().is_empty() || [Template::List, Template::Progress].iter().any(|t| !access.made_offered(*t).is_empty())
+}
+
+/// Tests' shortcut to one family of tools: what the entries `keep` picks define for this access and these skills,
+/// whatever the scene (no situation: no 查表, 记忆, 问我…; no engine tools).
+#[cfg(test)]
+pub fn defined(access: &data::Access, skills: &[&'static Skill], keep: impl Fn(&Spec) -> bool) -> Vec<Value> {
+    let situation = Situation::default();
+    let o = Offering { access, situation: &situation, skills, mine: &[], any: any_data(access) };
+    SPECS.iter().filter(|sp| keep(sp)).filter_map(|sp| (sp.define)(&o)).collect()
+}
+
 /// What a reply is offered.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Plan {
@@ -588,7 +602,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     // a built-in skill's tool (the engine's too) comes with its skill
     let also: Vec<String> = SPECS.iter().filter(|sp| ticked.contains(&sp.name)).filter_map(|sp| sp.skill).chain(ticked.iter().filter(|n| enginekit::is_tool(n)).map(|n| enginekit::skill_of(n))).map(String::from).collect();
     let skills_now = chosen(youzi, env, access, scene, s, &also);
-    let any = !access.offered().is_empty() || [Template::List, Template::Progress].iter().any(|t| !access.made_offered(*t).is_empty());
+    let any = any_data(access);
     let o = Offering { access, situation: s, skills: &skills_now, mine: &used, any };
     // a skill of mine brings the tools it ticked (as far as the scene has them; a 子对话 needn't tick their groups)
     let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.scenes.contains(&scene) && (s.allows(sp) || ticked.contains(&sp.name))).filter_map(|sp| (sp.define)(&o)).collect();
@@ -626,7 +640,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
 /// The 只读 MCP's tools (mcp.rs): every entry listing `Scene::Mcp`, defined as for a reply with this access (hidden
 /// modules have none; cloud-refused ones are listed and say so when called, as in a conversation).
 pub fn for_mcp(access: &data::Access) -> Vec<(&'static Spec, Value)> {
-    let any = !access.offered().is_empty() || [Template::List, Template::Progress].iter().any(|t| !access.made_offered(*t).is_empty());
+    let any = any_data(access);
     let situation = Situation::default();
     let o = Offering { access, situation: &situation, skills: &[], mine: &[], any };
     SPECS.iter().filter(|sp| sp.scenes.contains(&Scene::Mcp)).filter_map(|sp| (sp.define)(&o).map(|def| (sp, def))).collect()

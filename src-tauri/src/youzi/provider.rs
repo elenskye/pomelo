@@ -1366,16 +1366,31 @@ mod textcalls {
     pub const LIMIT: usize = 64 * 1024;
 
     pub fn start(s: &str) -> Option<usize> {
-        MARKS.iter().filter_map(|m| s.find(m)).min()
+        let dsml = s.char_indices().filter(|(_, c)| *c == '<').map(|(i, _)| i).find(|&i| dsml_open(&s[i..]) == Some(true));
+        MARKS.iter().filter_map(|m| s.find(m)).chain(dsml).min()
+    }
+
+    /// The other markup (DeepSeek V4.1): `<｜｜DSML｜｜ calls>` `<｜｜DSML｜｜ invoke name="pomelo_notes">`
+    /// `<｜｜DSML｜｜ parameter name="view" string="true">recent</｜｜DSML｜｜ parameter>` … (one or two bars, either width).
+    /// Some(true): `tail` opens such a tag; Some(false): it may, once more comes; None: it doesn't.
+    fn dsml_open(tail: &str) -> Option<bool> {
+        let rest = tail.strip_prefix('<')?.trim_start_matches(['|', '｜']);
+        if rest.len() < tail.len() - 1 && rest.starts_with("DSML") {
+            return Some(true);
+        }
+        "DSML".starts_with(rest).then_some(false)
     }
 
     /// Bytes at the end of `s` that could be the start of a mark (held back until the next piece).
     pub fn partial(s: &str) -> usize {
         let from = s.len().saturating_sub(MARKS[1].len());
-        s.char_indices().filter(|(i, c)| *i >= from && *c == '<').map(|(i, _)| &s[i..]).find(|tail| MARKS.iter().any(|m| m.starts_with(tail))).map_or(0, str::len)
+        s.char_indices().filter(|(i, c)| *i >= from && *c == '<').map(|(i, _)| &s[i..]).find(|tail| MARKS.iter().any(|m| m.starts_with(tail)) || dsml_open(tail).is_some()).map_or(0, str::len)
     }
 
     pub fn parse(block: &str) -> Option<Vec<ToolCall>> {
+        if block.contains("DSML") {
+            return parse_dsml(block);
+        }
         let b = block.replace('｜', "|");
         let mut out = vec![];
         for part in b.split("<|open|>call ").skip(1) {
@@ -1391,6 +1406,35 @@ mod textcalls {
                     _ => serde_json::from_str(raw.trim()).unwrap_or_else(|_| json!(raw)),
                 };
                 args.insert(attr(head, "key")?.into(), value);
+            }
+            out.push(ToolCall { id: format!("txtcall{:02}", out.len() + 1), name: name.into(), arguments: Value::Object(args).to_string() });
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    fn parse_dsml(block: &str) -> Option<Vec<ToolCall>> {
+        // one plain bar, no space after the tag's name part: `<|DSML|invoke name="…">`
+        let mut b = block.replace('｜', "|");
+        while b.contains("||") {
+            b = b.replace("||", "|");
+        }
+        while b.contains("|DSML| ") {
+            b = b.replace("|DSML| ", "|DSML|");
+        }
+        let mut out = vec![];
+        for part in b.split("<|DSML|invoke ").skip(1) {
+            let (head, body) = part.split_once('>')?;
+            let name = attr(head, "name")?;
+            let body = body.split("</|DSML|invoke>").next().unwrap_or(body);
+            let mut args = Map::new();
+            for p in body.split("<|DSML|parameter ").skip(1) {
+                let (head, rest) = p.split_once('>')?;
+                let (raw, _) = rest.split_once("</|DSML|parameter>")?;
+                let value = match attr(head, "string") {
+                    Some("false") => serde_json::from_str(raw.trim()).unwrap_or_else(|_| json!(raw)),
+                    _ => json!(raw),
+                };
+                args.insert(attr(head, "name")?.into(), value);
             }
             out.push(ToolCall { id: format!("txtcall{:02}", out.len() + 1), name: name.into(), arguments: Value::Object(args).to_string() });
         }
@@ -1536,6 +1580,19 @@ mod tests {
         let calls = vec![
             ToolCall { id: "txtcall01".into(), name: "pomelo_finance".into(), arguments: r#"{"limit":5,"view":"entries"}"#.into() },
             ToolCall { id: "txtcall02".into(), name: "pomelo_search".into(), arguments: r#"{"query":"The Last of Us 通关"}"#.into() },
+        ];
+        assert_eq!(e[e.len() - 2..], [Event::ToolCalls(calls), Event::Finished("tool_calls".into())]);
+
+        // the DSML markup (V4.1), split inside the opening tag's bars
+        let text = "\n\n<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name=\"pomelo_notes\">\n<｜｜DSML｜｜ parameter name=\"view\" string=\"true\">recent</｜｜DSML｜｜ parameter>\n<｜｜DSML｜｜ parameter name=\"limit\" string=\"false\">5</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n<|DSML| invoke name=\"pomelo_todo\">\n</|DSML| invoke>\n</｜｜DSML｜｜ calls>";
+        let cut = text.find("DSML").unwrap() - 3;
+        let (e, ok) = parse_all(Flavor::Cloud, &[piece(&text[..cut]).as_bytes(), piece(&text[cut..]).as_bytes(), b"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"]);
+        assert!(ok.is_ok());
+        let shown: String = e.iter().filter_map(|x| if let Event::Content(t) = x { Some(t.as_str()) } else { None }).collect();
+        assert_eq!(shown, "\n\n");
+        let calls = vec![
+            ToolCall { id: "txtcall01".into(), name: "pomelo_notes".into(), arguments: r#"{"limit":5,"view":"recent"}"#.into() },
+            ToolCall { id: "txtcall02".into(), name: "pomelo_todo".into(), arguments: "{}".into() },
         ];
         assert_eq!(e[e.len() - 2..], [Event::ToolCalls(calls), Event::Finished("tool_calls".into())]);
 

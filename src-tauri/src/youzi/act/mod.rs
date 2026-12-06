@@ -122,10 +122,11 @@ fn label_of(tool: &str, module: &str, op: Option<&Op>) -> String {
 
 // ---------- tools and instructions ----------
 
-/// The write tools of modules this answer is offered (hidden ones aren't; cloud-refused ones are, to say so).
+/// The write tools of modules this answer is offered (hidden ones aren't; cloud-refused ones are, to say so): their
+/// entries in tools/mod.rs `SPECS`.
 #[cfg(test)]
 pub fn tools(access: &Access) -> Vec<Value> {
-    ACTS.iter().filter_map(|a| definition(a.tool, access)).collect()
+    super::tools::defined(access, &[], |s| s.handler == super::tools::Handler::Act)
 }
 
 /// One write tool's definition, when this answer is offered its module (None: not offered).

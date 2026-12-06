@@ -9,7 +9,6 @@ import { ChevronLeft, Copy, Pin, Plus, SquarePen, Trash2 } from "@/shared/icons"
 import { Dropdown } from "@/shared/Dropdown";
 import { MdField } from "@/shared/editor/MdField";
 import { errorText, useConfirm } from "@/shared/feedback";
-import { Tip } from "@/shared/handParts";
 import { Button, IconButton, SearchInput, TextInput } from "@/shared/ui";
 import { TEMPLATES_KEY, useTemplates, youziApi, type Template } from "@/modules/youzi/api";
 import { templateGroups } from "@/modules/youzi/slots";
@@ -111,10 +110,6 @@ function Row(props: { template: Template; onCopy: () => void; onEdit: () => void
         <span className="shrink-0">{t.title}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{first}</span>
       </button>
-      <span className="pm-tip-host mr-1 hidden shrink-0 text-muted-foreground group-hover/cp:inline-flex" aria-hidden>
-        <Copy size={13} />
-        <Tip>复制</Tip>
-      </span>
       <IconButton label={`改「${t.title}」`} tip="改" onClick={props.onEdit}>
         <SquarePen size={14} />
       </IconButton>

@@ -75,6 +75,8 @@
 .md .table-scroll { overflow-x: auto; }
 .md table { border-collapse: collapse; font-size: 14px; }
 .md th, .md td { border: 1px solid var(--border); padding: 4px 10px; text-align: left; vertical-align: top; }
+/* `anywhere` would let a column shrink to one character (「12/1」「2 六」); a long word widens it and .table-scroll scrolls */
+.md td { overflow-wrap: break-word; }
 .md th { background: var(--muted); font-weight: 600; white-space: nowrap; }
 
 /* formulas */
