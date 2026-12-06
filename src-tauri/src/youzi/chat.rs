@@ -2149,7 +2149,9 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     // a 委派's own conversation has nobody to answer 问我 either; a 临时会话 doesn't delegate
     let ((groups, memo_groups), temp) = app.state::<AppState>().youzi.with_db(|c| Ok((session_tools(c, shared.session_id)?, is_temp(c, shared.session_id)))).unwrap_or(((None, None), false));
     let situation = tools::Situation { asked: request.skills.clone(), ctx, tables: !tables.is_empty(), unattended: unattended(&request.prompt, delegated.is_some()), memo_groups, groups, temp };
-    let mut lookup = match access_for(&app, &route) {
+    // 第一次见面's greeting: no tools nor how to look things up (12-06 正式版: 26K of them, and Flash Max wrote a reply to a
+    // conversation it made up)
+    let mut lookup = match access_for(&app, &route).filter(|_| question != memory::GREETING) {
         Some((access, today)) => {
             if jan {
                 request.with_page(|_| false);
