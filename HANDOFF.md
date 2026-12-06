@@ -4,10 +4,11 @@
 
 ## 现在（2026-12-06）
 
-- **正式版是 2.0.1**（做了什么见 `docs/roadmap.md`「已完成的版本」）。没有在做的版本；下一版做什么见 `docs/roadmap.md`。
+- **正式版是 2.0.2**（做了什么见 `docs/roadmap.md`「已完成的版本」）。没有在做的版本；下一版做什么见 `docs/roadmap.md`。
 - **库和格式的版本**：`pomelo.db` 43、`youzi.db` 54、`search.db` 5、`ocr.db` 1、`janitor.db` 2、数据文件格式 48。
 - **正式版的柚子是干净的**：主对话、记忆本、测试建的子对话 / 定时任务 / 知识库来源、12-04 试写的 2026 年度小报和「每月回顾 · 12/4」都清了（2025 的年度小报、三个内置定时任务、DevJanitor 的对话、账单留着）；`search.db` 删了重建，`mcp.log` 清空。主对话里只有柚子第一次见面的招呼（12-06 验收时打开主对话写的，记忆本还是空的）。
-- **agent-engine** 钉 tag `v1.0.1`，装着的 `engine` 也是 1.0.1（柚子的引擎工具走它，`skills/enginekit.rs`）。API Key 在 `~/Documents/Sandbox/personal-api-key/`。
+- **agent-engine** 钉 tag `v1.1.0`，装着的 `engine` 也是 1.1.0（柚子的引擎工具走它，`skills/enginekit.rs`）。API Key 在 `~/Documents/Sandbox/personal-api-key/`。
+- **引擎的写工具不给柚子**：`enginekit.rs` 关掉所有会出新文件的引擎工具（`effects.writes` 不是 none 的），所以 1.1.0 的 `excel_edit`、`excel_create`、`excel_format`、`excel_sheet`、`excel_chart` 都没给，`excel_chart` 只列出图表也一起没了，`web_fetch` 同理。柚子改表仍走 Pomelo 自己的 `youzi/excel.rs`（Excel 工具箱）：有图表、表格对象的表仍拒绝加删行。等引擎 v1.2.0 的 Excel 做完再换成引擎（站主 2026-12-06 定）。
 - **PDFium**（1.2.2 起）：`scripts/pdfium.sh` 从 agent-engine 的 `local/pdf/pdfium/` 用 `cp -c` 克隆到 `src-tauri/vendor/pdfium/`（不进 Git），`pnpm check` / `app:dev` / `app:build` / `app:install` 先跑它；许可证随 App 在 `Resources/THIRD_PARTY.txt`。1.2 的对照程序是 `youzi/pdf.rs` 末尾的 `compare`（`#[ignore]`）。
 - rclone 1.76 用 Homebrew 装在这台 Mac 上（PikPak 要它；没装时「备份」页会说）。
 - **视觉方案** Pomelo `1.0.4`（atelier tag `pomelo-v1.0.4`，没推；四个图标的 `-v2`，站主 12-06 直接批，没在 bench 过目；Atlas 的设计 Tabloid 1.1.1）。Design System「Pomelo 柚儿园」云端那份还是 1.0.1（之后多的只在本地，你说要再发）。
