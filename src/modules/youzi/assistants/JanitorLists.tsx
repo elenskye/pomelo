@@ -1,14 +1,14 @@
 // DevJanitor's 清理 and 环境 (1.1.5): both sorted into classes, each class a little sticker with its icon (janitor.css).
 // 清理: a side list of the classes (一键清理's, then the listed ones; what's picked in each shows beside it) and the
 // class picked on the right: each category a card with a tick for all of it; rows tick by their box, the path is
-// shortened (~, the middle folded) and Finder opens from the folder icon. .DS_Store and Office's lock files have a
+// shortened (~, the middle folded) and opens in Finder when clicked. .DS_Store and Office's lock files have a
 // button of their own. One bar on top: 清理选中的 (for good, one confirm), 移到废纸篓 (a protected one asks again),
 // 清空废纸篓. 环境: the classes as chips that jump to their section; a section's cards share two columns when wide.
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AppWindow, Archive, Bot, Braces, CircleQuestionMark, Code, Container, Copy, Database, Disc3, Download, Dustpan, FolderOpen, Ghost, Hammer, Mail, Package, Smartphone, Sparkles, Weight, Wrench, type IconType } from "@/shared/icons";
+import { AppWindow, Archive, Bot, Braces, CircleQuestionMark, Code, Container, Copy, Database, Disc3, Download, Dustpan, Ghost, Hammer, Mail, Package, Smartphone, Sparkles, Weight, Wrench, type IconType } from "@/shared/icons";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
-import { Button, EmptyState, IconButton, Picked } from "@/shared/ui";
+import { Button, EmptyState, Picked } from "@/shared/ui";
 import { HelpTip } from "@/shared/sections";
 import { JANITOR_KEY, ago, bytes, janitorApi, type JanitorEnv, type JanitorEnvItem, type JanitorGroup, type JanitorItem, type JanitorOutcome, type JanitorOverview } from "./janitorApi";
 
@@ -67,14 +67,16 @@ export function shortPath(p: string, home: string): string {
   return parts.length > 7 ? [...parts.slice(0, 3), "…", ...parts.slice(-3)].join("/") : s;
 }
 
-function Reveal(props: { path: string }) {
+/** The shortened path; a click opens it in Finder (a folder opens, a file shows in its folder). */
+function PathLink(props: { path: string; home: string; title?: string; children?: ReactNode }) {
   const toast = useToast();
   return (
-    <span className="shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
-      <IconButton label="在访达中显示" onClick={() => void janitorApi.reveal(props.path).catch((e) => toast(errorText(e), "error"))}>
-        <FolderOpen size={14} />
-      </IconButton>
-    </span>
+    <button type="button" title={props.title ?? props.path} onClick={() => void janitorApi.reveal(props.path).catch((e) => toast(errorText(e), "error"))} className="flex min-w-0 text-left font-mono outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+      <span className="min-w-0 truncate">
+        {shortPath(props.path, props.home)}
+        {props.children}
+      </span>
+    </button>
   );
 }
 
@@ -95,15 +97,13 @@ function ItemRow(props: { item: JanitorItem; home: string; on: boolean; toggle: 
           {it.protected && <span className="shrink-0 rounded-full bg-accent px-1.5 text-xs text-primary">受保护 · {it.protected}</span>}
         </div>
         <div className="flex min-w-0 items-baseline gap-x-2 text-xs text-muted-foreground">
-          <span className="min-w-0 truncate font-mono" title={it.paths.join("\n")}>
-            {shortPath(where, props.home)}
+          <PathLink path={where} home={props.home} title={it.paths.join("\n")}>
             {it.paths.length > 1 ? ` 等 ${it.paths.length} 处` : ""}
-          </span>
+          </PathLink>
           {it.newest > 0 && <span className="shrink-0">· {ago(it.newest)}</span>}
         </div>
         {it.note && <div className="text-xs text-muted-foreground">{it.note}</div>}
       </div>
-      <Reveal path={where} />
       <span className="w-20 shrink-0 pt-px text-right tabular-nums">{bytes(it.size)}</span>
     </li>
   );
@@ -390,12 +390,11 @@ function EnvRow(props: { it: JanitorEnvItem; home: string }) {
         {(it.by || it.path) && (
           <div className="flex min-w-0 items-baseline gap-x-2 text-xs text-muted-foreground">
             {it.by && <span className="shrink-0">{it.by}</span>}
-            {it.path && <span className="min-w-0 truncate font-mono" title={it.path}>{shortPath(it.path, props.home)}</span>}
+            {it.path && <PathLink path={it.path} home={props.home} />}
           </div>
         )}
         {extra && <div className="text-xs text-muted-foreground">{extra}</div>}
       </div>
-      {it.path && <Reveal path={it.path} />}
       <span className="shrink-0 pt-px tabular-nums">{bytes(it.size)}</span>
     </li>
   );

@@ -273,8 +273,7 @@ function AgentChat(props: { session: number; choice: { model: string | null } })
         <div className="w-64"><ProfilePicker block label="Agent · 模型" follow="柚子现在选的" value={props.choice.model} onChange={(model) => void setChoice({ model })} /></div>
         <Button className="ml-auto" disabled={busy} onClick={() => void fresh()}><Plus size={14} /> 新对话</Button>
       </div>
-      {/* an ASK answered after its reply ended isn't sent on from here */}
-      <Transcript ref={transcript} sessionKey={`janitor-agent-${c.current}`} messages={c.shown} busy={busy} empty={<p className="text-base">想清哪里，问我</p>} {...transcriptActions(c, toast)} onAskFollowUp={undefined}
+      <Transcript ref={transcript} sessionKey={`janitor-agent-${c.current}`} messages={c.shown} busy={busy} empty={<p className="text-base">想清哪里，问我</p>} {...transcriptActions(c, toast)}
         extra={(m, streaming) => (m.janitor?.length ? <JanitorCards cards={m.janitor} streaming={streaming || writing} /> : null)} />
       <div className="space-y-2 pt-2">
         <PrepNotices prep={c.prep} />

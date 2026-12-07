@@ -192,7 +192,7 @@ fn thirty_days_are_summarised_folded_and_recalled() {
     let folded: Vec<bool> = all.iter().map(|x| digest_of(x.id).is_some()).collect();
     let weeks: i64 = c.query_row("SELECT count(*) FROM talk_digests WHERE level = 'week'", [], |r| r.get(0)).unwrap();
     assert!(weeks >= 3, "{weeks}");
-    assert!(folded[..20].iter().all(|f| *f) && all.iter().filter(|x| x.last_id >= from).all(|x| digest_of(x.id).is_none()));
+    assert!(folded[..15].iter().all(|f| *f) && all.iter().filter(|x| x.last_id >= from).all(|x| digest_of(x.id).is_none()));
     let week_of_2: String = c.query_row("SELECT d.content FROM talk_digests d JOIN talk_segments g ON g.digest_id = d.id WHERE g.id = ?1", [all[1].id], |r| r.get(0)).unwrap();
     assert!(week_of_2.starts_with("模拟周摘要") && week_of_2.contains("雅思目标是总分 7 分"), "{week_of_2}");
     // months come only after 12 weeks

@@ -7,7 +7,7 @@
 //! - A closed segment gets a topic (≤ 8 字) and a summary (≤ 300 字) from the 整理 preset (preference `tidy.model`, default
 //!   Flash 快答) in the background (`run`: every minute from youzi/mod.rs, one at a time); after 3 failures it counts as
 //!   done without one. Calls are billed like any other (provider.rs).
-//! - Folding: done segments more than 7 days old and before the recent text merge into their week (`talk_digests`
+//! - Folding: done segments more than 14 days old and before the recent text merge into their week (`talk_digests`
 //!   week, by the local Monday); weeks more than 12 weeks old into their month (the month of their Thursday). A digest
 //!   that exists merges with what is new. The segments and weeks keep pointing at what they went into.
 //! - Chunks: closed segments are cut into pieces (`pieces`: a message's sentences up to PIECE chars, with who said it)
@@ -33,9 +33,9 @@ use tauri::{AppHandle, Manager};
 
 pub const GAP_MIN: f64 = 30.0;
 pub const SEGMENT_TOKENS: i64 = 8000;
-pub const WEEK_AFTER_DAYS: f64 = 7.0;
+pub const WEEK_AFTER_DAYS: f64 = 14.0;
 pub const MONTH_AFTER_DAYS: f64 = 12.0 * 7.0;
-pub const EARLIER_TOKENS: i64 = 6000;
+pub const EARLIER_TOKENS: i64 = 10_000;
 /// The recent text sent as is (context::estimate tokens).
 pub const RAW: i64 = 40_000;
 /// The 整理 preset (a profile code); none = DEFAULT_PROFILE.
@@ -347,7 +347,7 @@ pub fn jobs(conn: &Connection, session: i64, now: &str) -> Result<Vec<Job>, Stri
         out.push(Job::Summary(s, text));
     }
     let from = raw_start(conn, session)?;
-    // weeks: done segments more than 7 days old, before the recent text, not folded yet
+    // weeks: done segments more than 14 days old, before the recent text, not folded yet
     let mut st = conn
         .prepare(
             "SELECT id, date(ended_at, 'localtime', '-6 days', 'weekday 1'), date(started_at, 'localtime'), topic, summary FROM talk_segments

@@ -5,7 +5,7 @@ import { CircleQuestionMark } from "@/shared/icons";
 
 export function HelpTip(props: { text: ReactNode }) {
   return (
-    <span className="group/help relative inline-flex align-middle">
+    <span className="group/help relative inline-flex self-center align-middle">
       <button
         type="button"
         aria-label="说明"

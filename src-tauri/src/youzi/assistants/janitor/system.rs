@@ -427,9 +427,14 @@ pub fn bundle_id(app: &Path) -> Option<String> {
 }
 
 /// Reveals a path in Finder.
+/// A folder opens in Finder; a file (or what's gone, by its folder) is shown selected in its folder.
 pub fn reveal(real: &Path) -> Result<(), String> {
     let target = if real.exists() { real.to_path_buf() } else { real.parent().map(Path::to_path_buf).unwrap_or_default() };
-    Command::new("/usr/bin/open").arg("-R").arg(&target).status().map_err(|e| e.to_string()).and_then(|s| if s.success() { Ok(()) } else { Err("在访达中打不开".into()) })
+    let mut open = Command::new("/usr/bin/open");
+    if !target.is_dir() {
+        open.arg("-R");
+    }
+    open.arg(&target).status().map_err(|e| e.to_string()).and_then(|s| if s.success() { Ok(()) } else { Err("在访达中打不开".into()) })
 }
 
 // ---- memory (only shown; nothing is freed) ----
