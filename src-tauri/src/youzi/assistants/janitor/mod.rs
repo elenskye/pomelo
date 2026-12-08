@@ -786,8 +786,8 @@ pub fn janitor_agent_new(state: State<'_, AppState>) -> Result<AgentView, String
 
 #[tauri::command]
 pub fn janitor_agent_set(state: State<'_, AppState>, choice: crate::youzi::assistants::Choice) -> Result<AgentView, String> {
-    crate::youzi::schedule::check_model(&state.youzi, &choice.model)?;
     let mut s = load_settings(&state);
+    crate::youzi::schedule::check_model_change(&state.youzi, s.agent.model.as_deref(), &choice.model)?;
     s.agent = choice;
     state.youzi.with_db(|c| pref_set(c, KEY, &s))?;
     janitor_agent(state)

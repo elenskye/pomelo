@@ -386,7 +386,8 @@ const pTr = {
   timer: 0,
 };
 // ---- Pub2MD (assistants/pub2md/): a document at a time, simulated step by step; 「失败测试」 in a file
-// name stops at its third chunk once (继续 goes on); `&pub2md=keys` shows the Mathpix keys as in the real app ----
+// name stops at its third chunk once (继续 goes on); `&pub2md=keys` shows the Mathpix keys as in the real app; `&pub2md=gone`
+// starts with a 存到 folder that isn't there (as when it was deleted) ----
 type P2Settings = { steps: "extract" | "clean" | "translate"; md: boolean; englishOnly: boolean; worker: string | null; supervisor: string | null; backup: string; parallel: number; folder: string | null; lang: string; style: string; domains: string[]; prompt: string; web: boolean | null; refine: boolean; skip: string[]; formats: string[] };
 type P2Recent = { name: string; folder: string; at: string; state: "running" | "done" | "stopped" | "failed" | "confirm"; message: string | null; outputs: string[] };
 type P2Job = { name: string; folder: string; step: string; chunks: number; done: number; workerRequests: number; supervisorRequests: number; elapsed: number; models: string | null; tick: number; steps: "extract" | "clean" | "translate"; md: boolean; text: boolean; cleaned: number; translated: number; failed?: boolean; read?: boolean; approved?: boolean };
@@ -400,10 +401,13 @@ const p2 = {
   timer: 0,
 };
 const p2Mock = new URLSearchParams(location.search).get("pub2md") !== "keys";
-const p2Folder = () => p2.settings.folder ?? "/Users/mock/Downloads";
+const P2_GONE = "/Users/mock/Documents/旧的论文";
+if (new URLSearchParams(location.search).get("pub2md") === "gone") p2.settings.folder = P2_GONE;
+const p2Missing = () => p2.settings.folder === P2_GONE;
+const p2Folder = () => (p2Missing() ? null : p2.settings.folder) ?? "/Users/mock/Downloads";
 const P2_STYLES: [string, string][] = [["general", "通用"], ["academic", "学术"], ["literary", "文学"], ["news", "新闻"]];
 const P2_DOMAINS: [string, string][] = [["general", "通用"], ["public", "公共管理"], ["math", "数学"], ["cs", "计算机"]];
-const p2View = () => ({ settings: p2.settings, recent: p2.recent, queue: p2.queue.map((q) => (q.kind === "new" ? q.name : q.folder.split("/").pop()!)), current: p2.current && { ...p2.current }, mathpix: p2.mathpix, mock: p2Mock, folder: p2Folder(), styles: P2_STYLES, domains: P2_DOMAINS, webDefault: p2WebDefault(), tavily: false });
+const p2View = () => ({ settings: p2.settings, recent: p2.recent, queue: p2.queue.map((q) => (q.kind === "new" ? q.name : q.folder.split("/").pop()!)), current: p2.current && { ...p2.current }, mathpix: p2.mathpix, mock: p2Mock, folder: p2Folder(), folderMissing: p2Missing(), styles: P2_STYLES, domains: P2_DOMAINS, webDefault: p2WebDefault(), tavily: false });
 /** search.rs `native`: the Supervisor's profile is a cloud one whose service searches by itself (not Meta). */
 const p2WebDefault = () => {
   const m = pCloudOf(pProfileOf(p2.settings.supervisor));
@@ -617,27 +621,29 @@ const mentions = (sentence: string, name: string) => {
   return core.length === 1 ? sentence.includes(core[0]) : core.slice(1).some((c, i) => sentence.includes(core[i] + c));
 };
 /** data.rs `cloud_settings`: 钱来钱往 in two parts (资产 keeps the old switch). */
-export const pDataCloud = () => [
-  ...P_MODULES.flatMap(([module, label, def]) =>
+export const pDataCloud = () => pRules(pky.dataCloud, true);
+/** data.rs `rules`: 「发给云端」 (with the help-only modules) or 「发给 MCP」 (without), same defaults. */
+const pRules = (saved: Map<string, boolean>, help: boolean) => [
+  ...P_MODULES.filter(([module]) => help || (module !== "site" && module !== "janitor")).flatMap(([module, label, def]) =>
     module === "finance"
       ? [
-          { module: "finance/flow", label: "钱来钱往 · 收支", allowed: pky.dataCloud.get("finance/flow") ?? true },
-          { module: "finance/assets", label: "钱来钱往 · 资产", allowed: pky.dataCloud.get("finance/assets") ?? pky.dataCloud.get("finance") ?? false },
+          { module: "finance/flow", label: "钱来钱往 · 收支", allowed: saved.get("finance/flow") ?? true },
+          { module: "finance/assets", label: "钱来钱往 · 资产", allowed: saved.get("finance/assets") ?? saved.get("finance") ?? false },
         ]
-      : [{ module, label, allowed: pky.dataCloud.get(module) ?? def }],
+      : [{ module, label, allowed: saved.get(module) ?? def }],
   ),
-  ...ipc.cm.mods.map((m) => ({ module: ipc.cKey(m), label: m.name, allowed: pky.dataCloud.get(ipc.cKey(m)) ?? true })),
+  ...ipc.cm.mods.map((m) => ({ module: ipc.cKey(m), label: m.name, allowed: saved.get(ipc.cKey(m)) ?? true })),
 ];
 /** data.rs `cloud_key`: 钱来钱往 by part (account / assets → 资产). */
-/** 柚子 → 手册 → MCP (mcp.rs): the switch, what pomelo-mcp may read (隐私's 发给云端), a few past reads. */
-const pMcp = { enabled: false };
+/** 柚子 → 手册 → MCP (mcp.rs): the switch, 「发给 MCP」 (its own, youzi 55 copied 发给云端 into it), a few past reads. */
+const pMcp = { enabled: false, allowed: new Map<string, boolean>() };
 const pMcpInfo = () => {
   const d = ipc.mockToday();
   return {
     enabled: pMcp.enabled,
     command: "/Applications/Pomelo OS.app/Contents/MacOS/pomelo-mcp",
     line: `claude mcp add pomelo -- "/Applications/Pomelo OS.app/Contents/MacOS/pomelo-mcp"`,
-    modules: pDataCloud().filter((m) => m.allowed).map((m) => m.label),
+    rules: pRules(pMcp.allowed, false),
     log: [
       { at: `${d} 14:32:08`, tool: "pomelo_read", label: "一步一步 · 今天", state: "ok" },
       { at: `${d} 14:31:55`, tool: "pomelo_read", label: "钱来钱往 · 资产", state: "blocked" },
@@ -2867,7 +2873,7 @@ type PBriefDay = { content: string; state: "writing" | "done" | "failed"; error:
 // brief.rs `DEFAULT_PROMPT`
 const pBriefDefault = `你是柚子，用户自己的生活记录 App「柚儿园」里的助手，在帮用户写今天的简报。
 - 根据读到的数据写 3～6 句话，可以分两三小段；称呼用户「你」；不要标题、不要开场白和客套话。
-- 只写这几件事：今天要做的、快到期的和过期的待办（看【一步一步】）；快到的日子，还有几天或者就是今天（看【来日方长】）；该跟进的投递、正在笔试面试的（看【投石问路】）；最近两周的笔记里常在想什么，一两句，像朋友一样提一下（看【念念不忘】）。
+- 只写这几件事：今天要做的、快到期的和过期的待办（看【一步一步】）；快到的日子，还有几天或者就是今天（看【来日方长】）；该跟进的投递、正在笔试面试的（看【投石问路】）；最近两周的笔记里常在想什么，一两句，像朋友一样提一下（看【念念不忘】）；最近在写的文章，提一句写到哪了或者在想什么（看【见字如面】）。
 - 笔记都带着日期，写的是记下那天的想法和心情，不代表今天。几天前的笔记里有低落、烦心的情绪，之后好几天没再记，不要当成用户现在还不开心；可以轻轻问一句最近心境有没有变化。
 - 没读到的就一个字都不要提（比如没读到笔记，就不要说笔记）。
 - 提到具体的事照抄它的名称；不要编，也不要建议用户去记录什么。
@@ -2958,11 +2964,11 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
       if (!cloud && pky.readiness !== "ready") return void setTimeout(finish, 400);
       pBrief.phase = "writing";
       setTimeout(() => {
-        const leftOut = cloud && !pDataCloud().find((m) => m.module === "jobs")?.allowed ? ["投石问路"] : [];
+        const leftOut = cloud ? pDataCloud().filter((m) => ["todo", "days", "jobs", "notes", "articles"].includes(m.module) && !m.allowed).map((m) => m.label) : [];
         const fail = new URLSearchParams(location.search).get("brief") === "fail";
         pBrief.days.set(today, fail
           ? { content: row?.content ?? "", state: "failed", error: "模拟：模型没能写完。", modelName: null, leftOut: [] }
-          : { content: "这是开发版的**模拟简报**：今天要做的有几件，过期的先看一眼。\n\n有一份投递等了两周，可以跟进了；最近的笔记里常提到读书和换城市。", state: "done", error: null, modelName: prof?.name ?? pky.active?.name ?? null, leftOut, doneAt: new Date().toISOString() });
+          : { content: "这是开发版的**模拟简报**：今天要做的有几件，过期的先看一眼。\n\n有一份投递等了两周，可以跟进了；最近的笔记里常提到读书和换城市，那篇写换城市的文章也改了好几回。", state: "done", error: null, modelName: prof?.name ?? pky.active?.name ?? null, leftOut, doneAt: new Date().toISOString() });
         pBrief.writing = false;
         pBrief.phase = null;
         if (started && !pLocalBusy() && pScheduleRunning == null) (pky.active = null), (pky.readiness = "idle");
@@ -3737,6 +3743,7 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
     const st = a.settings as P2Settings;
     for (const m of [st.worker, st.supervisor]) if (m != null && !m.startsWith("profile:")) throw "不认识这个预设";
     if (st.backup && !st.backup.startsWith("profile:")) throw "备用的不是一个预设";
+    if (st.folder === P2_GONE && p2.settings.folder !== P2_GONE) throw "找不到这个文件夹";
     const { workerLevel: _w, supervisorLevel: _s, ...rest } = st as P2Settings & { workerLevel?: string; supervisorLevel?: string };
     p2.settings = { ...rest, parallel: Math.min(8, Math.max(1, st.parallel)) };
     return p2View();
@@ -3935,6 +3942,11 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
   youzi_data_cloud: () => pDataCloud(),
   youzi_mcp: () => pMcpInfo(),
   youzi_mcp_set: (a) => ((pMcp.enabled = !!a.on), null),
+  youzi_mcp_rule_set: (a) => {
+    if (!pRules(pMcp.allowed, false).some((m) => m.module === a.module)) throw `没有这个模块：${a.module}`;
+    pMcp.allowed.set(a.module as string, !!a.allowed);
+    return null;
+  },
   youzi_data_cloud_set: (a) => {
     if (a.module === "finance" || !pDataCloud().some((m) => m.module === a.module)) throw `没有这个模块：${a.module}`;
     pky.dataCloud.set(a.module as string, !!a.allowed);

@@ -43,9 +43,9 @@ fn shakes_hands_lists_and_reads_what_may_go() {
     assert!(!err && text.contains("交开题报告"), "{text}");
     let (text, err) = call(&mut s, "pomelo_days", json!({ "view": "list" }));
     assert!(!err && text.contains("妈妈"), "{text}");
-    // 摸鱼读读 isn't sent to the cloud: refused, said so
+    // 摸鱼读读 isn't given to MCP: refused, said so
     let (text, err) = call(&mut s, "pomelo_books", json!({ "view": "list" }));
-    assert!(!err && text.contains("不发给云端模型") && !text.contains("小王子") && !text.contains("本地模型"), "{text}");
+    assert!(!err && text.contains("不发给 MCP") && !text.contains("小王子") && !text.contains("本地模型"), "{text}");
     // hidden: no tool at all
     let (text, err) = call(&mut s, "pomelo_notes", json!({ "view": "recent" }));
     assert!(err && text.contains("没有叫 pomelo_notes"), "{text}");

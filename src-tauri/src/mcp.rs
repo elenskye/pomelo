@@ -5,8 +5,8 @@
 //!   what Pomelo wrote a moment ago. A database of another version than this build's is refused (open Pomelo once).
 //! - What it gives: the tools whose entry lists `Scene::Mcp` (tools/mod.rs `for_mcp`): the modules' views, the made
 //!   modules', 搜索 by words only (search.db as it is; by meaning needs the vector service) and 读整条 of a result of
-//!   this process's searches. Gated as a cloud model's reply is: hidden modules have no tool, the「发给云端」switches
-//!   (youzi.db) refuse. Never: 芝麻开门, the 记忆本, conversations, the 知识库, Seeker (no entry lists Mcp).
+//!   this process's searches. Gated as a cloud model's reply is, by its own switches: hidden modules have no tool, the
+//!   「发给 MCP」 ones (youzi.db `data::MCP_KEY`, 2.1; the 手册 sets them) refuse. Never: 芝麻开门, the 记忆本, conversations, the 知识库, Seeker (no entry lists Mcp).
 //! - The switch is youzi.db pref `mcp.enabled`, off by default: initialize, tools/list and every call say it is off.
 //!   Set from the 手册 (`youzi_mcp_set`; a setting: no undo).
 //! - Every call is logged in `<data dir>/mcp.log` (JSON lines appended, cut to the last `LOG_KEEP`; tool, label, state — no data), not
@@ -73,7 +73,7 @@ pub fn enabled(youzi: &Connection) -> bool {
     store::pref_get::<bool>(youzi, ENABLED).ok().flatten().unwrap_or(false)
 }
 
-/// What an Agent may read now: as a cloud model's reply (发给云端, hidden modules).
+/// What an Agent may read now: as a cloud model's reply, by 「发给 MCP」 (and hidden modules).
 pub fn access(pomelo: &Connection, youzi: &Connection) -> data::Access {
     access_with(data::hidden(pomelo), data::made(pomelo), youzi)
 }
@@ -81,14 +81,7 @@ pub fn access(pomelo: &Connection, youzi: &Connection) -> data::Access {
 /// `access` from what pomelo.db said (the app reads it first and takes one lock at a time).
 fn access_with(hidden: Vec<String>, made: Vec<data::Made>, youzi: &Connection) -> data::Access {
     let keys: Vec<String> = made.iter().map(|m| m.key.clone()).collect();
-    data::Access { hidden, cloud: true, cloud_allowed: data::cloud_allowed(youzi, &keys), made }
-}
-
-/// The modules an Agent can read now (their names), for the 手册.
-pub fn readable(access: &data::Access) -> Vec<String> {
-    let fixed = access.offered().into_iter().filter(|m| access.allows(m.key) || (m.key == "finance" && [data::FIN_FLOW, data::FIN_ASSETS].iter().any(|p| access.allows(p)))).map(|m| m.label.to_string());
-    let made = access.made.iter().filter(|m| access.allows(&m.key)).map(|m| m.name.clone());
-    fixed.chain(made).collect()
+    data::Access { hidden, cloud: true, cloud_allowed: data::mcp_allowed(youzi, &keys), made }
 }
 
 /// pomelo_search's description here: by words only, no conversations.
@@ -284,9 +277,9 @@ fn blocked_text(a: &data::Answer) -> String {
     if a.label.contains("隐藏") {
         format!("没有查：「{what}」在柚儿园里隐藏了，MCP 不给。")
     } else if a.text.starts_with("没读") {
-        "没有读：这条记录所在的模块现在不给（隐藏了，或在柚儿园里设成不发给云端模型；MCP 照这个开关）。".into()
+        "没有读：这条记录所在的模块现在不给（隐藏了，或在柚儿园里设成不发给 MCP）。".into()
     } else {
-        format!("没有查：「{what}」在柚儿园里设成不发给云端模型，MCP 照这个开关，不给。")
+        format!("没有查：「{what}」在柚儿园里设成不发给 MCP，不给。")
     }
 }
 
@@ -331,7 +324,8 @@ pub struct McpState {
     pub command: String,
     /// The line that adds it to Claude Code.
     pub line: String,
-    pub modules: Vec<String>,
+    /// 「发给 MCP」 per module (hidden ones left out: never given).
+    pub rules: Vec<data::CloudSetting>,
     pub log: Vec<LogEntry>,
 }
 
@@ -345,10 +339,18 @@ pub fn line(command: &str, overridden: Option<&Path>) -> String {
 pub fn youzi_mcp(state: tauri::State<AppState>) -> Result<McpState, String> {
     let enabled = state.youzi.with_db(|c| Ok(enabled(c)))?;
     let (hidden, made) = state.with_db(|c| Ok((data::hidden(c), data::made(c))))?;
-    let access = state.youzi.with_db(|c| Ok(access_with(hidden, made, c)))?;
+    let rules = state.youzi.with_db(|c| data::mcp_settings(c, &made))?;
+    let rules = rules.into_iter().filter(|r| !hidden.iter().any(|h| *h == r.module || (h == "finance" && data::part_label(&r.module).is_some()))).collect();
     let command = std::env::current_exe().map(|p| p.with_file_name(COMMAND).display().to_string()).unwrap_or_default();
     let overridden = std::env::var_os(crate::paths::DATA_DIR_ENV).map(PathBuf::from);
-    Ok(McpState { enabled, line: line(&command, overridden.as_deref()), command, modules: readable(&access), log: recent(&state.paths.root, 50) })
+    Ok(McpState { enabled, line: line(&command, overridden.as_deref()), command, rules, log: recent(&state.paths.root, 50) })
+}
+
+/// 「发给 MCP」 for one module (a setting: no undo).
+#[tauri::command]
+pub fn youzi_mcp_rule_set(state: tauri::State<AppState>, module: String, allowed: bool) -> Result<(), String> {
+    let made = state.with_db(|c| Ok(data::made(c)))?;
+    state.youzi.with_db(|c| data::set_mcp(c, &module, allowed, &made))
 }
 
 #[tauri::command]
@@ -357,7 +359,7 @@ pub fn youzi_mcp_set(state: tauri::State<AppState>, on: bool) -> Result<(), Stri
 }
 
 /// Made-up data in an empty folder, for the tests (here and tests/mcp.rs, which starts the real executable): a task due
-/// today, a birthday, a book; 摸鱼读读 not sent to the cloud, 念念不忘 hidden; the search index built; the switch `on`.
+/// today, a birthday, a book; 摸鱼读读 not given to MCP, 念念不忘 hidden; the search index built; the switch `on`.
 #[doc(hidden)]
 pub fn sample(root: &Path, on: bool) -> Result<(), String> {
     let paths = DataPaths::new(root.to_path_buf());
@@ -374,7 +376,7 @@ pub fn sample(root: &Path, on: bool) -> Result<(), String> {
     pomelo.execute("INSERT INTO books (title, status) VALUES ('小王子', 'done')", []).map_err(|e| e.to_string())?;
     crate::settings::set(&pomelo, data::HIDDEN_KEY, &json!(["notes"]))?;
     let youzi = store::open(&paths.youzi_db, &paths.backups)?;
-    data::set_cloud(&youzi, "books", false, &[])?;
+    data::set_mcp(&youzi, "books", false, &[])?;
     store::pref_set(&youzi, ENABLED, &on)?;
     let search = crate::search::store::open(&paths.search_db)?;
     for (i, s) in crate::search::sources::SOURCES.iter().enumerate().filter(|(_, s)| s.db == crate::search::sources::Db::Pomelo) {

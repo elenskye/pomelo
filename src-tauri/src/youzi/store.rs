@@ -65,6 +65,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 52, name: "delegations", sql: include_str!("../../migrations/youzi/0052_delegations.sql") },
     Migration { version: 53, name: "handbook_edits", sql: include_str!("../../migrations/youzi/0053_handbook_edits.sql") },
     Migration { version: 54, name: "old_tables", sql: include_str!("../../migrations/youzi/0054_old_tables.sql") },
+    Migration { version: 55, name: "mcp_rules", sql: include_str!("../../migrations/youzi/0055_mcp_rules.sql") },
 ];
 
 pub use crate::modules::common::NOW;
@@ -463,6 +464,24 @@ pub mod tests {
         .unwrap();
         assert_eq!((n("SELECT count(*) FROM session_libraries"), n("SELECT count(*) FROM messages WHERE session_id = 20"), n("SELECT count(*) FROM schedules WHERE name = '早报' AND target IS NULL")), (0, 0, 1));
         assert_eq!(n("SELECT count(*) FROM pragma_foreign_key_check"), 0);
+    }
+
+    /// 55: 「发给 MCP」 starts as 「发给云端」 is; none set, none copied (both keep their defaults).
+    #[test]
+    fn v55_mcp_rules_copy_the_cloud_ones() {
+        for saved in [Some(r#"{"books":false,"finance/assets":true,"site":false}"#), None] {
+            let mut c = Connection::open_in_memory().unwrap();
+            db::configure(&c).unwrap();
+            db::migrate_as(&mut c, &MIGRATIONS[..54], None, Store::Youzi).unwrap();
+            if let Some(v) = saved {
+                c.execute("INSERT INTO preferences (key, value) VALUES ('data.cloud', ?1)", [v]).unwrap();
+            }
+            let cloud = crate::youzi::data::cloud_settings(&c, &[]).unwrap();
+            db::migrate_as(&mut c, MIGRATIONS, None, Store::Youzi).unwrap();
+            let mcp = crate::youzi::data::mcp_settings(&c, &[]).unwrap();
+            assert!(!mcp.is_empty() && mcp.iter().all(|m| cloud.iter().any(|x| x == m)), "{mcp:?}");
+            assert_eq!(c.query_row("SELECT value FROM preferences WHERE key = 'mcp.allowed'", [], |r| r.get::<_, String>(0)).ok().as_deref(), saved);
+        }
     }
 
     /// The persona the migration writes before the old instructions is the one prompts.rs has.

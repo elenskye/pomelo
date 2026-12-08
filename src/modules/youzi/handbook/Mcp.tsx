@@ -1,13 +1,14 @@
 // 柚子 → 手册 → MCP (2.0 P9): the read-only pomelo-mcp that local agents (Claude Code) start over stdio. The switch,
-// the line to register it, which modules it may read now (Rust follows 隐私's 发给云端 and hidden modules), recent reads.
-// The switch is a setting (not undoable); the rules live in Rust.
+// the line to register it, 「发给 MCP」 per module (2.1: its own set, not 隐私's 发给云端; hidden modules aren't listed),
+// recent reads. Settings (not undoable); the rules live in Rust.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
 import { Tip } from "@/shared/handParts";
 import { Check, Copy, EyeOff, Lock, TriangleAlert, type IconType } from "@/shared/icons";
 import { IconButton, Switch } from "@/shared/ui";
 import { Row, Section } from "@/shared/sections";
-import { youziApi, type McpInfo, type McpRead } from "@/modules/youzi/api";
+import { youziApi, type CloudData, type McpInfo, type McpRead } from "@/modules/youzi/api";
+import { Pick } from "@/modules/youzi/SideSetup";
 
 const MCP_KEY = ["youzi", "mcp"];
 
@@ -39,6 +40,10 @@ export function McpChapter() {
     qc.setQueryData<McpInfo>(MCP_KEY, { ...info, enabled: on });
     void youziApi.mcpSet(on).then(() => qc.invalidateQueries({ queryKey: MCP_KEY }), (e) => (fail(e), void qc.invalidateQueries({ queryKey: MCP_KEY })));
   };
+  const rule = (m: CloudData) => {
+    qc.setQueryData<McpInfo>(MCP_KEY, { ...info, rules: info.rules.map((r) => (r.module === m.module ? { ...r, allowed: !m.allowed } : r)) });
+    void youziApi.mcpRuleSet(m.module, !m.allowed).then(() => qc.invalidateQueries({ queryKey: MCP_KEY }), (e) => (fail(e), void qc.invalidateQueries({ queryKey: MCP_KEY })));
+  };
   const copy = () => void youziApi.copy(info.line).then(() => toast("已复制"), fail);
   return (
     <>
@@ -46,18 +51,12 @@ export function McpChapter() {
         <Row label="登记" actions={<IconButton label="复制" onClick={copy}><Copy size={14} /></IconButton>}>
           <code className="selectable block rounded-control bg-muted px-3 py-2 font-mono text-xs break-words">{info.line}</code>
         </Row>
-        <Row label="能读">
-          {info.modules.length ? (
-            <div className={`flex flex-wrap gap-1.5 transition-opacity duration-150 ${info.enabled ? "" : "opacity-50"}`}>
-              {info.modules.map((m) => (
-                <span key={m} className="pm-chip pm-cat-mint whitespace-nowrap">
-                  {m}
-                </span>
-              ))}
-            </div>
-          ) : (
-            <span className="text-muted-foreground">—</span>
-          )}
+        <Row label="发给 MCP">
+          <div className={`flex flex-wrap gap-1.5 transition-opacity duration-150 ${info.enabled ? "" : "opacity-50"}`}>
+            {info.rules.map((m) => (
+              <Pick key={m.module} on={m.allowed} label={m.label} onClick={() => rule(m)} />
+            ))}
+          </div>
         </Row>
       </Section>
       {info.log.length > 0 && (

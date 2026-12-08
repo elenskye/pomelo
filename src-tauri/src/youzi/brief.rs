@@ -5,7 +5,7 @@
 //!   says whether and how hard it thinks). Its prompt is mine to change there and in the 手册 (prompts.rs, key `PROMPT`;
 //!   None = `DEFAULT_PROMPT`); the mood line's rule is the program's (`with_mood`).
 //! - Reads only: 今天的待办、快到期的（3 天内）和过期的；今天该提醒的日子（提前提醒的那几天和当天）；该跟进
-//!   的投递、在笔试面试的；最近两周的笔记里常在想什么. Rust reads them first (data.rs `brief_parts`, each part capped) and sends them in one request:
+//!   的投递、在笔试面试的；最近两周的笔记里常在想什么；最近两周写、改过的文章（见字如面, 2.1: titles and openings). Rust reads them first (data.rs `brief_parts`, each part capped) and sends them in one request:
 //!   the prompt (+ 柚子's persona for the tone, 2.0 P3), then the day and what was read (thinking as set, with room for it). It writes nothing but the brief.
 //! - Notes come with their day and how long ago, and a line on when the last one was written (a feeling
 //!   noted days ago isn't today's); the built-in prompt says so too.
@@ -38,7 +38,7 @@ const ENABLED: &str = "brief.enabled";
 const MODEL: &str = "brief.model";
 /// Its key in the prompts' list (prompts.rs; 手册 changes it).
 pub const PROMPT: &str = "brief.prompt";
-/// Tokens each part (待办, 日子, 投递, 笔记) may take.
+/// Tokens each part (待办, 日子, 投递, 笔记, 文章) may take.
 const PART_BUDGET: i64 = 1200;
 const MAX_TOKENS: i64 = 800;
 
@@ -169,7 +169,7 @@ fn save_failed(conn: &Connection, day: &str, error: &str) -> Result<(), String> 
 /// mood line the face goes by the hour).
 pub const DEFAULT_PROMPT: &str = "你是柚子，用户自己的生活记录 App「柚儿园」里的助手，在帮用户写今天的简报。
 - 根据读到的数据写 3～6 句话，可以分两三小段；称呼用户「你」；不要标题、不要开场白和客套话。
-- 只写这几件事：今天要做的、快到期的和过期的待办（看【一步一步】）；快到的日子，还有几天或者就是今天（看【来日方长】）；该跟进的投递、正在笔试面试的（看【投石问路】）；最近两周的笔记里常在想什么，一两句，像朋友一样提一下（看【念念不忘】）。
+- 只写这几件事：今天要做的、快到期的和过期的待办（看【一步一步】）；快到的日子，还有几天或者就是今天（看【来日方长】）；该跟进的投递、正在笔试面试的（看【投石问路】）；最近两周的笔记里常在想什么，一两句，像朋友一样提一下（看【念念不忘】）；最近在写的文章，提一句写到哪了或者在想什么（看【见字如面】）。
 - 笔记都带着日期，写的是记下那天的想法和心情，不代表今天。几天前的笔记里有低落、烦心的情绪，之后好几天没再记，不要当成用户现在还不开心；可以轻轻问一句最近心境有没有变化。
 - 没读到的就一个字都不要提（比如没读到笔记，就不要说笔记）。
 - 提到具体的事照抄它的名称；不要编，也不要建议用户去记录什么。";
@@ -311,7 +311,8 @@ pub fn youzi_brief_write(app: AppHandle, force: bool) -> Result<Brief, String> {
 #[tauri::command]
 pub fn youzi_brief_set(state: State<AppState>, enabled: bool, model: Option<String>) -> Result<Brief, String> {
     let model = model.filter(|m| !m.trim().is_empty());
-    schedule::check_model(&state.youzi, &model)?;
+    let old = state.youzi.with_db(|c| Ok(settings(c).1))?;
+    schedule::check_model_change(&state.youzi, old.as_deref(), &model)?;
     let day = state.with_db(|c| crate::modules::todo::today(c))?;
     state.youzi.with_db(|c| {
         set_settings(c, enabled, model.as_deref())?;
@@ -378,13 +379,20 @@ mod tests {
         let (parts, left) = data::brief_parts(&pomelo, &data::Access::default(), today, PART_BUDGET).unwrap();
         assert_eq!(parts.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(), ["一步一步", "投石问路", "念念不忘"]);
         assert!(left.is_empty());
+        // 文章: changed in two weeks, not locked or trashed; an older one alone is no part
+        pomelo.execute("INSERT INTO articles (title, content, created_at, updated_at) VALUES ('去年的游记', '# 去年的游记\n\n很久以前写的', '2026-09-01T02:00:00.000Z', '2026-09-01T02:00:00.000Z')", []).unwrap();
+        assert_eq!(data::brief_parts(&pomelo, &data::Access::default(), today, PART_BUDGET).unwrap().0.len(), 3);
+        pomelo.execute("INSERT INTO articles (title, content, created_at, updated_at) VALUES ('换城市这件事', '# 换城市这件事\n\n列了三个城市的房租和通勤', '2026-10-11T02:00:00.000Z', '2026-10-11T02:00:00.000Z')", []).unwrap();
+        let (with_articles, _) = data::brief_parts(&pomelo, &data::Access::default(), today, PART_BUDGET).unwrap();
+        let a = with_articles.iter().find(|p| p.title == "见字如面").unwrap();
+        assert!(a.text.contains("换城市这件事") && a.text.contains("列了三个城市") && !a.text.contains("去年的游记"), "{}", a.text);
         assert!(parts[2].text.contains("又在想要不要换城市"));
         // each note says when, and the part says nothing came after
         assert!(parts[2].text.contains("2 天前）：又在想要不要换城市") && parts[2].text.contains("最近一条记于 2026-10-10（2 天前），之后没有再记。"), "{}", parts[2].text);
         // cloud without 投石问路; 念念不忘 hidden: quietly left out
         let cloud = data::Access { cloud: true, cloud_allowed: vec!["todo".into(), "notes".into()], hidden: vec!["notes".into()], ..Default::default() };
         let (parts, left) = data::brief_parts(&pomelo, &cloud, today, PART_BUDGET).unwrap();
-        assert_eq!((parts.len(), left), (1, vec!["来日方长", "投石问路"]));
+        assert_eq!((parts.len(), left), (1, vec!["来日方长", "投石问路", "见字如面"]));
         let msgs = prompt(DEFAULT_PROMPT, &parts, today, "叫我小柚");
         assert!(msgs[0].content.starts_with(MARK) && msgs[0].content.contains("叫我小柚") && msgs[0].content.contains("心情：轻松"));
         assert!(msgs[1].content.contains("这次读到了：【一步一步】。") && msgs[1].content.contains("周一"));

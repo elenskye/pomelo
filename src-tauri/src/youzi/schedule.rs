@@ -545,6 +545,15 @@ pub async fn check(app: AppHandle) {
 
 /// `model` names a profile that's there (None = 柚子现在选的: taken as it is at run time).
 pub(crate) fn check_model(p: &Youzi, model: &Option<String>) -> Result<(), String> {
+    check_model_change(p, None, model)
+}
+
+/// As `check_model`, but the profile it had (`old`) passes even if deleted since: the rest of that setting must
+/// still save (the run says the profile is gone).
+pub(crate) fn check_model_change(p: &Youzi, old: Option<&str>, model: &Option<String>) -> Result<(), String> {
+    if model.is_some() && model.as_deref() == old {
+        return Ok(());
+    }
     match model.as_deref() {
         None => Ok(()),
         Some(m) => match profiles::id_of(m) {
@@ -563,7 +572,12 @@ pub fn youzi_schedules(state: State<AppState>) -> Result<Vec<Schedule>, String> 
 /// `id` None = a new one. Returns its id.
 #[tauri::command]
 pub fn youzi_schedule_save(state: State<AppState>, id: Option<i64>, input: ScheduleInput) -> Result<i64, String> {
-    check_model(&state.youzi, &input.model)?;
+    let old = match id {
+        Some(id) => state.youzi.with_db(|c| get(c, id))?.model,
+        None => None,
+    };
+    let model = input.model.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(String::from);
+    check_model_change(&state.youzi, old.as_deref(), &model)?;
     match id {
         Some(id) => state.with_youzi_undo("修改定时任务", |c| update(c, id, &input).map(|_| id)),
         None => state.with_youzi_undo("新建定时任务", |c| create(c, &input)),

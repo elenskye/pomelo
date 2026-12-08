@@ -9,7 +9,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { FileText, FolderOpen, X } from "@/shared/icons";
+import { FileText, FolderOpen, RotateCcw, TriangleAlert, X } from "@/shared/icons";
+import { Tip } from "@/shared/handParts";
 import { MmdPreview } from "./MmdPreview";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
@@ -404,10 +405,32 @@ function SettingsTab(props: { data: Pub2mdView; settings: Pub2mdSettings; onChan
           </Row>
         </Section>
         <Section title="文件">
-          <Row label="存到" actions={<Button onClick={props.onFolder}>更改…</Button>}>
-            <span className="selectable block truncate text-xs" title={props.data.folder}>
-              {props.data.folder}
-            </span>
+          <Row
+            label="存到"
+            actions={
+              <>
+                {s.folder && (
+                  <IconButton label="恢复成下载" onClick={() => props.onChange({ ...s, folder: null })}>
+                    <RotateCcw size={14} />
+                  </IconButton>
+                )}
+                <Button onClick={props.onFolder}>更改…</Button>
+              </>
+            }
+          >
+            {props.data.folderMissing ? (
+              <span className="pm-tip-host flex min-w-0 items-center gap-1.5 text-xs text-destructive">
+                <TriangleAlert size={14} className="shrink-0" />
+                <span className="selectable block truncate line-through" title={s.folder ?? ""}>
+                  {s.folder}
+                </span>
+                <Tip>不在了</Tip>
+              </span>
+            ) : (
+              <span className="selectable block truncate text-xs" title={props.data.folder}>
+                {props.data.folder}
+              </span>
+            )}
           </Row>
           {!props.data.mock && (
             <Row label="Mathpix">

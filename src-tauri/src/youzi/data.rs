@@ -108,11 +108,25 @@ pub struct CloudSetting {
     pub allowed: bool,
 }
 
+/// youzi.db pref: 「发给 MCP」 (pomelo-mcp: local agents, Muse), its own set since 2.1 (youzi 55 copied 「发给云端」 into
+/// it); same shape and defaults as `CLOUD_KEY`, without the help-only modules (MCP never helps in them).
+pub const MCP_KEY: &str = "mcp.allowed";
+
 /// Per module (youzi.db preferences), then the made ones (allowed unless turned off); unset ones keep
 /// their default.
 pub fn cloud_settings(conn: &Connection, made: &[Made]) -> Result<Vec<CloudSetting>, String> {
-    let saved: HashMap<String, bool> = pref_get(conn, CLOUD_KEY).ok().flatten().unwrap_or_default();
-    let fixed = MODULES.iter().chain(HELP_ONLY).flat_map(|m| match m.key {
+    rules(conn, CLOUD_KEY, made)
+}
+
+/// 「发给 MCP」, as `cloud_settings`.
+pub fn mcp_settings(conn: &Connection, made: &[Made]) -> Result<Vec<CloudSetting>, String> {
+    rules(conn, MCP_KEY, made)
+}
+
+fn rules(conn: &Connection, pref: &str, made: &[Made]) -> Result<Vec<CloudSetting>, String> {
+    let saved: HashMap<String, bool> = pref_get(conn, pref).ok().flatten().unwrap_or_default();
+    let help: &[Module] = if pref == MCP_KEY { &[] } else { HELP_ONLY };
+    let fixed = MODULES.iter().chain(help).flat_map(|m| match m.key {
         // 资产 keeps what the one 钱来钱往 switch was
         "finance" => FIN_PARTS
             .iter()
@@ -125,12 +139,23 @@ pub fn cloud_settings(conn: &Connection, made: &[Made]) -> Result<Vec<CloudSetti
 }
 
 pub fn set_cloud(conn: &Connection, key: &str, allowed: bool, made: &[Made]) -> Result<(), String> {
+    set_rule(conn, CLOUD_KEY, key, allowed, made)
+}
+
+pub fn set_mcp(conn: &Connection, key: &str, allowed: bool, made: &[Made]) -> Result<(), String> {
+    if HELP_ONLY.iter().any(|m| m.key == key) {
+        return Err(format!("没有这个模块：{key}"));
+    }
+    set_rule(conn, MCP_KEY, key, allowed, made)
+}
+
+fn set_rule(conn: &Connection, pref: &str, key: &str, allowed: bool, made: &[Made]) -> Result<(), String> {
     if (module(key).is_none() || key == "finance") && part_label(key).is_none() && !made.iter().any(|m| m.key == key) {
         return Err(format!("没有这个模块：{key}"));
     }
-    let mut saved: HashMap<String, bool> = pref_get(conn, CLOUD_KEY).ok().flatten().unwrap_or_default();
+    let mut saved: HashMap<String, bool> = pref_get(conn, pref).ok().flatten().unwrap_or_default();
     saved.insert(key.to_string(), allowed);
-    pref_set(conn, CLOUD_KEY, &saved)
+    pref_set(conn, pref, &saved)
 }
 
 // ---------- what this answer may read ----------
@@ -178,6 +203,12 @@ pub fn hidden(pomelo: &Connection) -> Vec<String> {
 pub fn cloud_allowed(youzi: &Connection, customs: &[String]) -> Vec<String> {
     let made: Vec<Made> = customs.iter().map(|k| Made { key: k.clone(), name: String::new(), template: Template::List }).collect();
     cloud_settings(youzi, &made).unwrap_or_default().into_iter().filter(|s| s.allowed).map(|s| s.module).collect()
+}
+
+/// Modules pomelo-mcp may give (youzi.db 「发给 MCP」), as `cloud_allowed`.
+pub fn mcp_allowed(youzi: &Connection, customs: &[String]) -> Vec<String> {
+    let made: Vec<Made> = customs.iter().map(|k| Made { key: k.clone(), name: String::new(), template: Template::List }).collect();
+    mcp_settings(youzi, &made).unwrap_or_default().into_iter().filter(|s| s.allowed).map(|s| s.module).collect()
 }
 
 impl Access {
@@ -3147,10 +3178,10 @@ fn readable(access: &Access, keys: &[&str]) -> (Vec<&'static Module>, Vec<&'stat
 }
 
 /// 今日简报: 今天的待办、快到期的和过期的; 今天该提醒的日子 (a lead day or the day); 该跟进的投递、在笔试
-/// 面试的; 最近两周的笔记 (no part for 日子 / 笔记 when there are none). Each part within `budget` tokens. Also the modules left out (not sent to this
-/// cloud model).
+/// 面试的; 最近两周的笔记; 最近两周改过的文章 (2.1: titles and openings; none locked or in the 废纸篓) (no part for 日子 /
+/// 笔记 / 文章 when there are none). Each part within `budget` tokens. Also the modules left out (not sent to this cloud model).
 pub fn brief_parts(conn: &Connection, access: &Access, today: &str, budget: i64) -> Result<(Vec<Part>, Vec<&'static str>), String> {
-    let (ok, left) = readable(access, &["todo", "days", "jobs", "notes"]);
+    let (ok, left) = readable(access, &["todo", "days", "jobs", "notes", "articles"]);
     let ask = |tool: &str, args: Value| run(conn, access, tool, &args.to_string(), today, budget).text;
     let mut parts = vec![];
     for m in ok {
@@ -3186,7 +3217,7 @@ pub fn brief_parts(conn: &Connection, access: &Access, today: &str, budget: i64)
                 }
                 format!("今天 {today}，到了提前提醒的那天或者就是今天的日子：\n{}", due.join("\n"))
             }
-            _ => {
+            "notes" => {
                 // none in two weeks: nothing to say about them
                 let from = common::add_days(today, -13);
                 let list = notes::list(conn, &notes::Filter { from: Some(from.clone()), to: Some(today.to_string()), ..Default::default() })?;
@@ -3196,6 +3227,14 @@ pub fn brief_parts(conn: &Connection, access: &Access, today: &str, budget: i64)
                 let since = if quiet >= 2 { format!("最近一条记于 {latest}（{quiet} 天前），之后没有再记。") } else { format!("最近一条记于 {latest}（{}）。", ago(&latest, today)) };
                 format!("{}\n\n{since}每条笔记写的是记下那天的想法和心情，不一定是今天的。", ask(m.tool, json!({ "view": "recent", "from": from, "to": today })))
             }
+            "articles" => {
+                let from = common::add_days(today, -13);
+                if readable_articles(conn, &articles::Filter { view: Some("any".into()), from: Some(from.clone()), to: Some(today.to_string()), ..Default::default() })?.is_empty() {
+                    continue;
+                }
+                format!("{}\n\n日期是最后改的那天；文章写的是那时在想的事，不一定是今天的。", ask(m.tool, json!({ "view": "recent", "from": from, "to": today })))
+            }
+            _ => continue,
         };
         parts.push(Part { title: m.label.into(), text });
     }

@@ -35,7 +35,7 @@ fn an_agent_starts_it_and_reads() {
     let r = ask(json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "pomelo_days", "arguments": { "view": "list" } } })).unwrap();
     assert!(text(&r).contains("妈妈"), "{r}");
     let r = ask(json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": "pomelo_books", "arguments": { "view": "list" } } })).unwrap();
-    assert!(text(&r).contains("不发给云端模型") && !text(&r).contains("小王子"), "{r}");
+    assert!(text(&r).contains("不发给 MCP") && !text(&r).contains("小王子"), "{r}");
     drop(input);
     assert!(child.wait().unwrap().success());
     let _ = std::fs::remove_dir_all(&dir);

@@ -250,12 +250,17 @@ pub fn checked(mut s: Settings) -> Result<Settings, String> {
     s.skip.dedup();
     s.formats.sort();
     s.formats.dedup();
-    if let Some(f) = s.folder.as_deref() {
-        if !Path::new(f).is_dir() {
-            return Err("找不到这个文件夹".into());
-        }
-    }
+    s.folder = s.folder.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
     Ok(s)
+}
+
+/// A folder picked now must be there; the one saved before may have gone since (documents then go to 下载 and the
+/// page says so) and doesn't stop the rest from saving.
+fn check_folder(new: Option<&str>, old: Option<&str>) -> Result<(), String> {
+    match new {
+        Some(f) if Some(f) != old && !Path::new(f).is_dir() => Err("找不到这个文件夹".into()),
+        _ => Ok(()),
+    }
 }
 
 pub fn downloads() -> PathBuf {
@@ -414,6 +419,8 @@ pub struct View {
     pub mock: bool,
     /// The output folder in use.
     pub folder: String,
+    /// The folder picked (`settings.folder`) isn't there: `folder` is 下载 meanwhile.
+    pub folder_missing: bool,
     pub styles: Vec<(&'static str, &'static str)>,
     pub domains: Vec<(&'static str, &'static str)>,
     /// 联网查术语 when not set: the Supervisor's service has its own search.
@@ -449,6 +456,7 @@ fn view(st: &AppState) -> Result<View, String> {
         web_default,
         tavily,
         folder: out_dir(&saved.settings).display().to_string(),
+        folder_missing: saved.settings.folder.as_deref().is_some_and(|f| !Path::new(f).is_dir()),
         settings: saved.settings,
         recent,
         queue,
@@ -576,6 +584,7 @@ pub async fn youzi_pub2md_settings(app: AppHandle, settings: Settings) -> Result
     let settings = checked(settings)?;
     state.youzi.with_db(|c| {
         let mut s = load(c);
+        check_folder(settings.folder.as_deref(), s.settings.folder.as_deref())?;
         s.settings = settings;
         store(c, &s)
     })?;
@@ -861,7 +870,12 @@ mod tests {
         let s = checked(Settings { parallel: 20, ..Default::default() }).unwrap();
         assert_eq!((s.parallel, s.backup.as_str()), (MAX_PARALLEL, ""));
         assert!(checked(Settings { worker: Some("x".into()), ..Default::default() }).is_err());
-        assert!(checked(Settings { folder: Some("/no/such/folder".into()), ..Default::default() }).is_err());
+        // a folder: checked only when picked now (the one saved may have gone; the rest still saves)
+        let gone = Settings { folder: Some("/no/such/folder".into()), ..Default::default() };
+        assert_eq!(checked(gone.clone()).unwrap().folder.as_deref(), Some("/no/such/folder"));
+        assert!(check_folder(gone.folder.as_deref(), None).is_err());
+        assert!(check_folder(gone.folder.as_deref(), Some("/no/such/folder")).is_ok() && check_folder(None, Some("/no/such/folder")).is_ok());
+        assert_eq!(out_dir(&gone), downloads());
         assert_eq!((Level::word("medium").effort().as_deref(), Level::off().thinking()), (Some("medium"), false));
         // 领域: several, in the page's order; a save from before (one, as a string) still reads
         let s = checked(Settings { domains: vec!["cs".into(), "general".into(), "public".into(), "cs".into(), "nope".into()], ..Default::default() }).unwrap();

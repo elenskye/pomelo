@@ -708,6 +708,7 @@ pub fn run() {
             youzi::handbook::youzi_handbook,
             mcp::youzi_mcp,
             mcp::youzi_mcp_set,
+            mcp::youzi_mcp_rule_set,
             youzi::skills::youzi_skill_set,
             youzi::skills::youzi_my_skill_save,
             youzi::skills::youzi_my_skill_delete,
