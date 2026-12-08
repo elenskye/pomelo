@@ -23,6 +23,8 @@
 // - A caret-aware flavor (见字如面) is told the caret's line and selection and drawn again whenever that line changes (not
 //   while the mouse is down or an IME composes); moves within the line go to its `onCaret` (classes only), so only the
 //   marks of what the caret is in show.
+// - Ordered lists: every edit (↩, Tab / ⇧Tab, typing, joining, the right-click list) renumbers the lists it touched, in the
+//   same ⌘Z step (lists.ts, one implementation for every flavor with `line`).
 import {
   forwardRef,
   useEffect,
@@ -39,6 +41,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { lineStart, lineStartsOf, paint, select, selectionIn, serialize, pointAt } from "./editable";
+import { asItems, renumberEdit } from "./lists";
 import { MdMenu } from "./MdMenu";
 
 /** What ↩ continues on a line: a list item or a quote; `next` starts the new line (indent + marker). */
@@ -197,10 +200,15 @@ export const LiveText = forwardRef<
     if (!at || at[0] !== sel[0] || at[1] !== sel[1]) select(el, sel[0], sel[1], starts);
   };
 
-  /** A new text: remembered for ⌘Z, drawn, reported. */
+  /** A new text: its touched ordered lists renumbered (lists.ts, the same ⌘Z step), remembered for ⌘Z, drawn, reported. */
   const commit = (text: string, sel: [number, number], typing = false) => {
     const now = Date.now();
     const kind = !typing ? null : text.length >= doc.current.text.length ? "insert" : "delete";
+    const re = props.flavor.line ? renumberEdit(doc.current.text, text, props.flavor.line) : null;
+    if (re) {
+      text = re.text;
+      sel = [re.map(sel[0]), re.map(sel[1])];
+    }
     if (text !== doc.current.text) {
       if (!(kind && kind === typed.current.kind && now - typed.current.at < 1000)) {
         past.current.push(doc.current);
@@ -467,8 +475,9 @@ export const LiveText = forwardRef<
       const has = (l: string) => (numbered ? /^ *\d+[.)] /.test(l) : l.trimStart().startsWith(f.line));
       const lines = v.slice(ls, le).split("\n");
       const off = lines.every((l) => !l.trim() || has(l)) && lines.some((l) => l.trim());
-      let n = 0;
-      const out = lines.map((l) => (off ? strip(l) : !l.trim() && lines.length > 1 ? l : (numbered ? `${++n}. ` : f.line) + strip(l))).join("\n");
+      // a list's marker goes after each line's indent (numbered by level); a heading's / quote's at the start
+      const list = /^(?:[-*+]|\d+[.)])(?: \[[ xX]\])? $/.test(f.line);
+      const out = (off ? lines.map(strip) : list ? asItems(lines, f.line, strip) : lines.map((l) => (!l.trim() && lines.length > 1 ? l : f.line + strip(l)))).join("\n");
       return replace(ls, le, out, [ls + out.length, ls + out.length]);
     }
     const [a, b] = f.around;

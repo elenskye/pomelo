@@ -3,13 +3,19 @@
 //   字没叠在一起（每段字的位置两两不重叠；一个盒子装得下它自己的字）    style   只被它自己的样式表画（别的模块的规则不碰框里的东西）
 //   text    读回来的字和原文一样；光标放到第 i 个字、读回来还是 i     paint   只改变了的行（LiveText）和整个重画一样
 //   hit     能点的（折叠箭头、「…」、待办的框、链接、标签）点得到：它在最上面
+//   list    有序列表的序号（lists.ts）：编的编辑前后各算一遍；再把 LiveText 装上三种写法，真按 ↩ / Tab / ⇧Tab / ⌘Z、
+//           浏览器式的退格并行、右键「编号列表」，看字、光标和撤销是一步
 // `?mock&edlab=1`：无头 Chrome（scripts/editor-lab.mjs 读 window.__edlab）；`&edlab=<端口>`：Safari（WebKit），结果 POST 回来。
-import { drawDoc, type Look } from "@/modules/articles/bear";
+import { createElement, createRef } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { bearFlavor, drawDoc, type Look } from "@/modules/articles/bear";
 import { renderCode, renderMath } from "@/modules/articles/render";
 import { offsetOf, paint, select, selectionIn, serialize, lineStartsOf } from "@/shared/editor/editable";
 import { liteFlavor } from "@/shared/editor/lite";
 import { markdownFlavor } from "@/shared/editor/markdown";
-import type { Flavor } from "@/shared/editor/LiveText";
+import { asItems, renumberEdit } from "@/shared/editor/lists";
+import { LiveText, type Flavor, type LiveTextHandle } from "@/shared/editor/LiveText";
 import { showGroups } from "@/shared/editor/editable";
 import "@/shared/editor/MdMenu"; // hands the icon drawings to the editors
 
@@ -291,6 +297,128 @@ function unreachable(root: HTMLElement, host: HTMLElement): string[] {
   return bad;
 }
 
+// ---------- ordered lists (lists.ts, LiveText) ----------
+
+type Check = (what: string, got: unknown, want: unknown) => void;
+const LIST_FLAVORS: [string, Flavor][] = [
+  ["念念不忘", liteFlavor({ tags: true })],
+  ["写提示词", markdownFlavor()],
+  ["见字如面", bearFlavor(() => LOOK, () => [])],
+];
+/** A text with `|` where the caret is: the text and the offset. */
+const caretIn = (t: string): [string, number] => [t.replace("|", ""), t.indexOf("|")];
+
+// [what, before, after (the edit), want (renumbered; null: left as it is), the caret in `after` → where it goes]
+const RENUMBER: [string, string, string, string | null, number?, number?][] = [
+  ["插入一项", "1. a\n2. b\n3. c", "1. a\n2. x\n2. b\n3. c", "1. a\n2. x\n3. b\n4. c"],
+  ["删掉一项", "1. a\n2. b\n3. c", "1. a\n3. c", "1. a\n2. c"],
+  ["两项并成一项", "1. a\n2. b\n3. c", "1. ab\n3. c", "1. ab\n2. c"],
+  ["缩进后那层从 1 数", "1. a\n2. b\n3. c", "1. a\n  2. b\n3. c", "1. a\n  1. b\n2. c"],
+  ["缩进进已有的一层", "1. a\n  1. x\n2. b\n3. c", "1. a\n  1. x\n  2. b\n3. c", "1. a\n  1. x\n  2. b\n2. c"],
+  ["退回外层接着数", "1. a\n  1. x\n  2. y\n  3. z\n2. b", "1. a\n  1. x\n2. y\n  3. z\n2. b", "1. a\n  1. x\n2. y\n  1. z\n3. b"],
+  ["空行不断开", "1. a\n\n2. b\n3. c", "1. a\n2. n\n\n2. b\n3. c", "1. a\n2. n\n\n3. b\n4. c"],
+  ["只动碰到的那段", "1. a\n2. b\n\n文字\n\n1. x\n1. y", "1. a\n2. n\n2. b\n\n文字\n\n1. x\n1. y", "1. a\n2. n\n3. b\n\n文字\n\n1. x\n1. y"],
+  ["隔着文字的后一段照写的数", "5. a\n6. b\n文字\n3. x\n4. y", "5. a\n6. b\n文字\n3. x\n4. n\n4. y", "5. a\n6. b\n文字\n3. x\n4. n\n5. y"],
+  ["删掉中间的文字就并成一段", "1. a\n2. b\n文字\n1. x", "1. a\n2. b\n1. x", "1. a\n2. b\n3. x"],
+  ["改列表下面的文字不碰它", "1. a\n3. b\n文字", "1. a\n3. b\n文字呀", null],
+  ["改第一项的数，后面跟着", "1. a\n2. b", "4. a\n2. b", "4. a\n5. b"],
+  ["项目符号断开数数", "1. a\n- b\n1. c", "1. a\n2. n\n- b\n1. c", null],
+  ["续行不断开", "1. a\n   续行\n2. b", "1. a\n   续行呀\n2. b\n2. c", "1. a\n   续行呀\n2. b\n3. c"],
+  ["右括号照旧", "1) a\n2) b", "1) a\n2) n\n2) b", "1) a\n2) n\n3) b"],
+  ["多一位数，光标跟着挪", "8. a\n9. b\n10. c", "8. a\n9. n\n9. b\n10. c", "8. a\n9. n\n10. b\n11. c", 20, 21],
+];
+// code fences only where the flavor has them (Markdown, 见字如面)
+const FENCED: [string, string, string, string | null][] = [
+  ["代码块里的不算", "```\n1. a\n1. b\n```", "```\n1. a\n1. bc\n```", null],
+  ["代码块隔开两段", "1. a\n```\nx\n```\n1. b", "1. a\n2. n\n```\nx\n```\n1. b", null],
+];
+
+function listUnits(check: Check) {
+  for (const [name, flavor] of LIST_FLAVORS) {
+    for (const [what, before, after, want, caret, caretWant] of [...RENUMBER, ...(name === "念念不忘" ? [] : FENCED)]) {
+      const r = renumberEdit(before, after, flavor.line!);
+      check(`${name} · ${what}`, r?.text ?? null, want);
+      if (caret !== undefined) check(`${name} · ${what}（光标）`, r?.map(caret), caretWant);
+    }
+    // a task's box stays (见字如面)
+    if (name === "见字如面") check(`${name} · 待办的框照旧`, renumberEdit("1. [ ] a\n2. [x] b", "1. [ ] a\n2. [ ] n\n2. [x] b", flavor.line!)?.text, "1. [ ] a\n2. [ ] n\n3. [x] b");
+  }
+  const strip = (l: string) => l.replace(/^ *(?:[-*+] +|\d+[.)] +)/, "");
+  check("编号列表 · 按层从 1 数、留着缩进", asItems(["a", "  b", "  c", "d", "    e"], "1. ", strip), ["1. a", "  1. b", "  2. c", "2. d", "    1. e"]);
+  check("编号列表 · 空行留着", asItems(["a", "", "b"], "1. ", strip), ["1. a", "", "2. b"]);
+  check("编号列表 · 换掉原来的记号", asItems(["- a", "  - b", "  3. c"], "1. ", strip), ["1. a", "  1. b", "  2. c"]);
+  check("列表 · 留着缩进", asItems(["1. a", "  2. b"], "- ", strip), ["- a", "  - b"]);
+}
+
+/** LiveText itself with each flavor: real keys (React handles the dispatched events), the browser's own deletion
+ *  (the DOM changed, then `input`), the right-click list's format; the text, the caret and one ⌘Z step. */
+async function listLive(check: Check) {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:0;top:0;width:480px;z-index:99999;background:var(--background)";
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const ref = createRef<LiveTextHandle>();
+  const frame = () => new Promise((r) => setTimeout(r, 10)); // no rAF: Safari's background tab
+  try {
+    for (const [name, flavor] of LIST_FLAVORS) {
+      let n = 0;
+      const mount = async (t: string) => {
+        const [text, at] = caretIn(t);
+        flushSync(() => root.render(createElement(LiveText, { key: `${name}${n++}`, ref, value: text, onChange: () => {}, flavor, label: "edlab" })));
+        ref.current!.select(at);
+        await frame();
+      };
+      const box = () => host.querySelector<HTMLElement>("[contenteditable]")!;
+      const key = (k: string, mods: { shiftKey?: boolean; metaKey?: boolean } = {}) => box().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...mods }));
+      const state = () => {
+        const t = ref.current!.text();
+        const [a] = ref.current!.selection();
+        return t.slice(0, a) + "|" + t.slice(a);
+      };
+      const run = async (what: string, start: string, act: () => void, want: string, undo: string = start.replace("|", "")) => {
+        await mount(start);
+        act();
+        await frame();
+        check(`${name} · ${what}`, state(), want);
+        key("z", { metaKey: true });
+        check(`${name} · ${what} · ⌘Z 一步`, ref.current!.text(), undo);
+      };
+      await run("↩ 插入一项", "1. a|\n2. b\n3. c", () => key("Enter"), "1. a\n2. |\n3. b\n4. c");
+      await run("Tab 那层从 1 数", "1. a\n2. b|\n3. c", () => key("Tab"), "1. a\n  1. b|\n2. c");
+      await run("⇧Tab 接着外层数", "1. a\n  1. x\n  2. y|\n  3. z\n2. b", () => key("Tab", { shiftKey: true }), "1. a\n  1. x\n2. y|\n  1. z\n3. b");
+      await run("空的子项 ↩ 退一层", "1. a\n  1. |\n2. b", () => key("Enter"), "1. a\n2. |\n3. b");
+      await run("删掉一项", "1. a\n2. b\n3. c|", () => ref.current!.edit(4, 9, "", [4, 4]), "1. a|\n2. c");
+      // ⌫ at the start of line 2 as the browser does it: the two lines' nodes in one div, then `input`
+      await run(
+        "退格并成一行",
+        "1. a\n|2. b\n3. c",
+        () => {
+          const [l1, l2] = box().children;
+          const at = serialize(l1).length;
+          l1.querySelector("br")?.remove();
+          l1.append(...l2.childNodes);
+          l2.remove();
+          select(box(), at, at);
+          box().dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }));
+        },
+        "1. a|2. b\n2. c",
+      );
+      await run(
+        "右键编号列表",
+        "|a\n  b\n  c\nd",
+        () => {
+          ref.current!.select(0, ref.current!.text().length);
+          ref.current!.applyFormat({ label: "编号列表", line: "1. " });
+        },
+        "1. a\n  1. b\n  2. c\n2. d|",
+      );
+    }
+  } finally {
+    root.unmount();
+    host.remove();
+  }
+}
+
 // ---------- the run ----------
 
 export async function runEdLab(port: string): Promise<LabResult> {
@@ -368,6 +496,12 @@ export async function runEdLab(port: string): Promise<LabResult> {
       }
       host.remove();
     }
+  const check: Check = (what, got, want) => {
+    count("list");
+    if (JSON.stringify(got) !== JSON.stringify(want)) fail("list", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);
+  };
+  listUnits(check);
+  await listLive(check);
   res.ms = Math.round(performance.now() - t0);
   res.done = true;
   (window as unknown as { __edlab?: LabResult }).__edlab = res;

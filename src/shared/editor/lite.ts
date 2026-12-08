@@ -6,6 +6,7 @@
 // 见字如面); the box not being edited shows none.
 import { endsIn, fxOpen, NO_ENDS, showGroups, type Ends } from "./editable";
 import { iconHtml, iconSpans } from "./inlineIcon";
+import { nextMarker } from "./lists";
 import { foundIn, targetOf, KINDS } from "@/shared/links/links";
 import "@/shared/links/links.css";
 import type { Flavor, Format } from "./LiveText";
@@ -221,7 +222,7 @@ export function liteFlavor(opts: { tags: boolean }): Flavor {
     line: (line) => {
       const li = LIST.exec(line);
       if (!li) return null;
-      return { kind: "list", indent: li[1].length, empty: !li[5].trim(), next: li[1] + (li[2] ? `${li[2]} ` : `${Number(li[3]) + 1}${li[4]} `) };
+      return { kind: "list", indent: li[1].length, empty: !li[5].trim(), next: `${li[1]}${nextMarker(li[2] ?? li[3] + li[4])} ` };
     },
     wraps: [
       { key: "b", mark: "**" },

@@ -117,7 +117,7 @@
 
 /* lists and tasks: a hanging indent, bullets drawn over the - */
 .ar-text .li { padding-left: var(--hang); text-indent: calc(-1 * var(--hang)); }
-.ar-text .ind { display: inline-block; overflow: hidden; white-space: pre; vertical-align: bottom; height: 1px; }
+.ar-text .ind { display: inline-block; overflow: clip; white-space: pre; vertical-align: bottom; height: 1px; }
 .ar-text .bul { position: relative; display: inline-block; width: 0.9em; color: transparent; text-indent: 0; }
 .ar-text .bul::after { content: ""; position: absolute; left: 0.22em; top: 50%; width: 0.36em; height: 0.36em; margin-top: -0.18em; border-radius: 50%; background: var(--pm-pen); opacity: 0.8; }
 .ar-text .bul-hide { display: inline-block; width: 0; overflow: hidden; vertical-align: bottom; white-space: pre; }

@@ -14,6 +14,7 @@
 // is only `![[念念不忘/…]]` the note as a small card (its source shows above it on the caret's line).
 import { showGroups } from "@/shared/editor/editable";
 import { iconHtml } from "@/shared/editor/inlineIcon";
+import { nextMarker } from "@/shared/editor/lists";
 import { esc } from "@/shared/editor/markdown";
 import type { Flavor, Format, LineKind } from "@/shared/editor/LiveText";
 import { KINDS, targetOf, type Thing } from "@/shared/links/links";
@@ -474,13 +475,10 @@ export function drawDoc(text: string, pending: number | null, active: number | n
 
 // ---------- writing ----------
 
-/** ↩ continues lists (a task's next one is open), quotes and callouts; an empty one ends. */
+/** ↩ continues lists (a task's next one is open; numbers: lists.ts), quotes and callouts; an empty one ends. */
 function lineKind(line: string): LineKind | null {
   const li = LIST.exec(line);
-  if (li) {
-    const marker = /\d/.test(li[2]) ? `${Number(li[2].slice(0, -1)) + 1}${li[2].slice(-1)}` : li[2];
-    return { kind: "list", indent: li[1].length, empty: !li[5].trim(), next: li[1] + marker + li[3] + (li[4] ? "[ ] " : "") };
-  }
+  if (li) return { kind: "list", indent: li[1].length, empty: !li[5].trim(), next: li[1] + nextMarker(li[2]) + li[3] + (li[4] ? "[ ] " : "") };
   const q = QUOTE.exec(line);
   return q ? { kind: "quote", indent: 0, empty: !q[2].trim(), next: q[1].endsWith(" ") ? q[1] : `${q[1]} ` } : null;
 }

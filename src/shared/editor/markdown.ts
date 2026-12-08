@@ -7,6 +7,7 @@
 // in it or next to it (`.fx.on`), a heading's `#` and a quote's `>` only on the caret's line (`.md-blk`).
 import { endsIn, fxGroup, NO_ENDS, showGroups, type Ends } from "./editable";
 import { iconHtml } from "./inlineIcon";
+import { nextMarker } from "./lists";
 import type { Flavor, Format } from "./LiveText";
 
 /** An image line's URL → the picture's src (null: no picture). */
@@ -126,10 +127,7 @@ export function markdownFlavor(image?: ImageSrc): Flavor {
     onCaret: showGroups,
     line: (line) => {
       const li = LIST.exec(line);
-      if (li) {
-        const marker = /\d/.test(li[2]) ? `${Number(li[2].slice(0, -1)) + 1}${li[2].slice(-1)}` : li[2];
-        return { kind: "list", indent: li[1].length, empty: !li[4].trim(), next: li[1] + marker + li[3] };
-      }
+      if (li) return { kind: "list", indent: li[1].length, empty: !li[4].trim(), next: li[1] + nextMarker(li[2]) + li[3] };
       const q = QUOTE.exec(line);
       return q ? { kind: "quote", indent: 0, empty: !q[2].trim(), next: q[1] } : null;
     },
