@@ -4,7 +4,8 @@
 
 ## 现在
 
-- **正式版 2.0.5**（12-07 装）。**在做 2.1.0**：计划和站主 12-08 的决定在 `docs/roadmap.md`「2.1.0」，P1 还没开始（三处版本号开工时改）。
+- **正式版 2.1.0 P1**（12-09 装）。**在做 2.1.0**：计划和站主 12-08 的决定在 `docs/roadmap.md`「2.1.0」；**P1 做完**（验收见 roadmap），下一步 P2。
+- **两个定时任务**（12-09 站主要的，在 App 侧栏「Scheduled」）：`pomelo-v210-phase2`、`pomelo-v210-phase3`，每小时查一次（P3 那个 12-09 02:30 前不做），上一个 Phase 做完并提交了就用 Opus 5.5 做下一个，做完自己关掉；中途要站主定的照推荐做、记进本文件「要留意」。
 - **视觉方案** Pomelo `1.0.4`（atelier tag `pomelo-v1.0.4`；Atlas 的设计 Tabloid 1.1.1）。Design System「Pomelo 柚儿园」云端那份停在 1.0.1，之后的只在本地，站主说了再发。
 
 ## 没做完的
@@ -14,12 +15,12 @@
 
 ## 等站主做的
 
+- **有序列表在 Safari 里跑一次**：`node scripts/editor-lab.mjs --safari`，跑的时候把 Safari 放在最前面（后台标签页会被挂起，P1 没跑完）。
 - **P4**：在 Muse App 里加自定义连接器、问几句（到时给地址和步骤）。
 - **P5 之前**：一个托管在 Cloudflare 的域名（或子域名）和 `cloudflared` 的登录。
 
 ## 要留意
 
-- **2.1.0 P1 的根因已查到**：Pub2MD 是 `pub2md/mod.rs` 的 `checked()` 每次存都验 `folder`（`youzi_pub2md_prompts` 也走它；`youziMock.ts` 不验，`?mock` 里复现不了）；列表编号是 `LiveText.tsx` 的 ↩ / Tab 不重排、三种写法（`markdown.ts`、`lite.ts`、`bear.ts`）各自照抄源数字；滚动遮挡还没复现。
 - **P4 可能要加 Rust 依赖**（HTTP 服务），加之前先问站主。
 
 - **16K 的本地模型（14B）可能拿不到工具**：整套工具定义约 1.3 万 token，加上留给结果的 4K 放不下时，这一问不给工具直接答。没在真的 14B 上试过。
