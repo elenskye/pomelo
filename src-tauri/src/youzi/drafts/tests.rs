@@ -330,3 +330,52 @@ fn a_new_sheets_preview_is_its_first_rows() {
     assert_eq!(md.lines().filter(|l| l.starts_with('|')).count(), PREVIEW_ROWS + 1);
     assert!(md.starts_with("| 0-0 | ") && md.lines().next().unwrap().ends_with("| 0-11 | … |") && md.ends_with("共 30 行"), "{md}");
 }
+
+/// 写入 / 保存 twice, or 取消 meanwhile (no engine needed: the card and the job made by hand).
+#[test]
+fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
+    let c = memory_db();
+    let dir = crate::db::tests::temp_dir("drafts-once");
+    let path = dir.join("表.xlsx");
+    std::fs::write(&path, b"before").unwrap();
+    let card = |tag: &str| {
+        let run = begin_run(&c, None, tag, "local:x", "X").unwrap().run_id;
+        c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, ?2, '表.xlsx', 'excel', ?3, 1)", params![run, path.display().to_string(), crate::youzi::pdf::sha256_hex(b"before")]).unwrap();
+        Job { run_id: run, name: "表.xlsx".into(), original: Some(path.clone()), sha256: crate::youzi::pdf::sha256_hex(b"before"), steps: vec![], kept: vec![] }
+    };
+    let state = |run: i64| work::edit_of(&c, run).unwrap().unwrap().state;
+
+    // a second 写入 while the first replays: refused
+    let job = card("一");
+    let w = Writing::begin(job.run_id).unwrap();
+    assert_eq!(Writing::begin(job.run_id).unwrap_err(), "正在写");
+    // 取消 during the replay wins: nothing written
+    assert_eq!(cancel(&c, job.run_id).unwrap().state, "cancelled");
+    assert!(commit(&c, &w).is_err());
+    drop(w);
+    assert_eq!(std::fs::read(&path).unwrap(), b"before");
+    assert!(Writing::begin(job.run_id).is_ok(), "free again once dropped");
+
+    // past commit: 取消 refused until written; then a second time finds it done
+    let job = card("二");
+    let w = Writing::begin(job.run_id).unwrap();
+    commit(&c, &w).unwrap();
+    assert_eq!(cancel(&c, job.run_id).unwrap_err(), "正在写");
+    let p = put(&job, b"after", None).unwrap();
+    assert_eq!(done(&c, &job, p).unwrap().state, "written");
+    drop(w);
+    assert_eq!(std::fs::read(&path).unwrap(), b"after");
+    assert!(finish(&c, &job, Ok(b"again".to_vec()), None).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"after");
+    assert!(cancel(&c, job.run_id).is_err());
+    assert_eq!(state(job.run_id), "written");
+
+    // a new workbook saved once
+    let mut job = card("三");
+    job.original = None;
+    let folder = dir.display().to_string();
+    let saved = finish(&c, &job, Ok(b"new".to_vec()), Some((&folder, "新表"))).unwrap();
+    assert_eq!(saved.state, "written");
+    assert!(finish(&c, &job, Ok(b"new".to_vec()), Some((&folder, "新表"))).is_err());
+    assert!(dir.join("新表.xlsx").exists() && !dir.join("新表 (2).xlsx").exists());
+}

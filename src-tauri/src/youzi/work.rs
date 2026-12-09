@@ -372,10 +372,10 @@ fn saved_at(conn: &Connection, run_id: i64, path: &str, kept: &[i64]) -> Result<
     edit_of(conn, run_id)?.ok_or_else(|| "找不到这份文档".into())
 }
 
-/// A new workbook's final bytes saved in `folder` as `name` (never over a file).
-pub fn saved_new(conn: &Connection, run_id: i64, folder: &str, name: &str, ext: &str, bytes: &[u8], kept: &[i64]) -> Result<FileEdit, String> {
-    let path = write_new(conn, folder, name, ext, bytes)?;
-    saved_at(conn, run_id, &path, kept)
+/// A new workbook saved by `create_new` (`path`, in `folder`): the folder remembered, the card says where.
+pub fn saved_new(conn: &Connection, run_id: i64, folder: &str, path: &str, kept: &[i64]) -> Result<FileEdit, String> {
+    pref_set(conn, FOLDER, &folder.to_string())?;
+    saved_at(conn, run_id, path, kept)
 }
 
 fn mark(conn: &Connection, run_id: i64, kept: &[i64]) -> Result<(), String> {
@@ -566,6 +566,13 @@ fn new_docx(conn: &Connection, run: i64, content: &str, folder: &str, name: &str
 
 /// A new file in `folder` (「 (2)」… rather than over a file); the folder is remembered. The path written.
 fn write_new(conn: &Connection, folder: &str, name: &str, ext: &str, bytes: &[u8]) -> Result<String, String> {
+    let path = create_new(folder, name, ext, bytes)?;
+    pref_set(conn, FOLDER, &folder.to_string())?;
+    Ok(path)
+}
+
+/// A new file in `folder` (「 (2)」… rather than over a file), without the database. The path written.
+pub fn create_new(folder: &str, name: &str, ext: &str, bytes: &[u8]) -> Result<String, String> {
     let dir = Path::new(folder);
     if !dir.is_dir() {
         return Err("找不到这个文件夹".into());
@@ -579,7 +586,6 @@ fn write_new(conn: &Connection, folder: &str, name: &str, ext: &str, bytes: &[u8
             Ok(mut f) => {
                 use std::io::Write;
                 f.write_all(bytes).map_err(|e| format!("没能保存：{e}"))?;
-                pref_set(conn, FOLDER, &folder.to_string())?;
                 return Ok(path.display().to_string());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && k < 100 => k += 1,
@@ -592,16 +598,32 @@ fn write_new(conn: &Connection, folder: &str, name: &str, ext: &str, bytes: &[u8
 
 /// An engine card (drafts.rs) replayed off the lock and the main thread, then written or saved; None: not one.
 async fn replayed(app: &AppHandle, run_id: i64, positions: &[i64], save_as: Option<(&str, &str)>) -> Option<Result<FileEdit, String>> {
+    use super::drafts;
     let st = app.state::<AppState>();
-    let job = match st.youzi.with_db(|c| super::drafts::job(c, run_id, positions)) {
+    let writing = match drafts::Writing::begin(run_id) {
+        Ok(w) => w,
+        Err(e) => return Some(Err(e)),
+    };
+    let job = match st.youzi.with_db(|c| drafts::job(c, run_id, positions)) {
         Ok(Some(job)) => job,
         Ok(None) => return None,
         Err(e) => return Some(Err(e)),
     };
     let who = super::skills::enginekit::app_and_ledger(st.youzi.mode);
     let j = job.clone();
-    let made = tauri::async_runtime::spawn_blocking(move || super::drafts::replay(&super::skills::enginekit::known(), &j, who, &|| false)).await.unwrap_or_else(|e| Err(e.to_string()));
-    Some(st.youzi.with_db(|c| super::drafts::finish(c, &job, made, save_as)))
+    let made = tauri::async_runtime::spawn_blocking(move || drafts::replay(&super::skills::enginekit::known(), &j, who, &|| false)).await.unwrap_or_else(|e| Err(e.to_string()));
+    let bytes = match made {
+        Ok(b) => b,
+        Err(e) => return Some(st.youzi.with_db(|c| drafts::failed(c, &job, &e)).and(Err(e))),
+    };
+    if let Err(e) = st.youzi.with_db(|c| drafts::commit(c, &writing)) {
+        return Some(Err(e));
+    }
+    let (j, save_as) = (job.clone(), save_as.map(|(f, n)| (f.to_string(), n.to_string())));
+    let put = tauri::async_runtime::spawn_blocking(move || drafts::put(&j, &bytes, save_as.as_ref().map(|(f, n)| (f.as_str(), n.as_str())))).await.unwrap_or_else(|e| Err(e.to_string()));
+    let done = put.and_then(|p| st.youzi.with_db(|c| drafts::done(c, &job, p)));
+    drop(writing);
+    Some(done)
 }
 
 #[tauri::command]
@@ -635,7 +657,7 @@ pub async fn youzi_file_create_confirm(app: AppHandle, run_id: i64, folder: Stri
 
 #[tauri::command]
 pub fn youzi_file_edit_cancel(state: State<AppState>, run_id: i64) -> Result<FileEdit, String> {
-    state.youzi.with_db(|c| cancel(c, run_id))
+    state.youzi.with_db(|c| super::drafts::cancel(c, run_id))
 }
 
 #[tauri::command]

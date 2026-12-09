@@ -42,7 +42,7 @@ function useNewFile(edit: FileEdit) {
 }
 
 /** Under a reply: a new Word document it proposes — its name, folder and text; 保存 writes it. */
-function NewWordCard(props: { edit: FileEdit; streaming: boolean; onChanged: () => void }) {
+function NewWordCard(props: { edit: FileEdit; streaming: boolean; onChanged: () => void; old?: boolean }) {
   const { edit } = props;
   const file = useNewFile(edit);
   const excel = edit.kind === "new-excel";
@@ -63,7 +63,7 @@ function NewWordCard(props: { edit: FileEdit; streaming: boolean; onChanged: () 
 }
 
 /** A new file's bottom bar: name, folder, 保存 (`positions`: an engine card's ticked items; none ticked — 保存 off). */
-function SaveBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => void; file: ReturnType<typeof useNewFile>; positions?: number[] }) {
+function SaveBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => void; file: ReturnType<typeof useNewFile>; positions?: number[]; old?: boolean }) {
   const { edit, file } = props;
   const { name, folder } = file;
   const toast = useToast();
@@ -86,7 +86,9 @@ function SaveBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => v
   };
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 border-t px-3 py-2">
-      {pending ? (
+      {props.old && pending ? (
+        <span className="text-xs text-muted-foreground">旧</span>
+      ) : pending ? (
         <>
           <TextInput aria-label="文件名" value={name} maxLength={80} onChange={(e) => file.setName(e.target.value)} className="w-48 py-1" />
           <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={folder}>
@@ -124,8 +126,10 @@ function SaveBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => v
 /** Under a reply: the changes it proposes to a file (or a new Word document). */
 export function EditCard(props: { edit: FileEdit; streaming: boolean; onChanged: () => void }) {
   if (props.edit.items.some((i) => i.step != null)) return <EngineCard {...props} />;
-  if (props.edit.kind === "new-word" || props.edit.kind === "new-excel") return <NewWordCard {...props} />;
-  return <ChangesCard {...props} />;
+  // an Excel card from before 2.1.0 (no engine steps): it can't be written any more, so no button that only refuses
+  const old = props.edit.kind === "excel" || props.edit.kind === "new-excel";
+  if (props.edit.kind === "new-word" || props.edit.kind === "new-excel") return <NewWordCard {...props} old={old} />;
+  return <ChangesCard {...props} old={old} />;
 }
 
 /** An engine card's tick: a step's `op` + `index` (its own items, then the ones that follow it); an item without `op` stands alone. */
@@ -265,7 +269,7 @@ function EngineItem(props: { item: EditItem }) {
   );
 }
 
-function ChangesCard(props: { edit: FileEdit; streaming: boolean; onChanged: () => void }) {
+function ChangesCard(props: { edit: FileEdit; streaming: boolean; onChanged: () => void; old?: boolean }) {
   const { edit } = props;
   const toast = useToast();
   const [off, setOff] = useState<Set<number>>(() => new Set());
@@ -295,7 +299,7 @@ function ChangesCard(props: { edit: FileEdit; streaming: boolean; onChanged: () 
             <input
               type="checkbox"
               checked={pending ? !off.has(it.position) : it.checked}
-              disabled={!pending || busy}
+              disabled={!pending || busy || props.old}
               onChange={() => setOff((s) => (s.has(it.position) ? new Set([...s].filter((x) => x !== it.position)) : new Set(s).add(it.position)))}
               aria-label={it.label ?? `第 ${it.paragraph} 段`}
               className="mt-1 size-3.5 shrink-0 accent-[var(--primary)]"
@@ -308,7 +312,9 @@ function ChangesCard(props: { edit: FileEdit; streaming: boolean; onChanged: () 
         ))}
       </ul>
       <div className="flex items-center justify-end gap-2 border-t px-3 py-2">
-        {pending ? (
+        {props.old && pending ? (
+          <span className="text-xs text-muted-foreground">旧</span>
+        ) : pending ? (
           <>
             <Button disabled={busy || props.streaming} onClick={() => void decide(false)}>
               取消

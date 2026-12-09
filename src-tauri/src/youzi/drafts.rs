@@ -15,6 +15,9 @@
 //!   with none is skipped), `check_only` and `recalc` taken out; any step failing writes nothing and the card says
 //!   why. Written as work.rs writes (a temporary file in the same folder, renamed over it, its permissions kept); a
 //!   new workbook is saved where the user picks, never over a file. Not undoable (outside Pomelo's data).
+//! - Once at a time (`Writing`): a second 写入 / 保存 of a card being written is refused; 取消 during the replay wins
+//!   (`commit` finds it no longer pending and writes nothing); from `commit` until written, 取消 is refused. The file is
+//!   read and written off the youzi.db lock (`put`), only the card's state in it (`commit`, `done`).
 //! - An Excel card from before (items without `step`, payload excel.rs's `Op`) still shows; writing it is refused.
 
 use super::skills::enginekit::{self, Allowed, Catalog, Keys, Who};
@@ -22,7 +25,9 @@ use super::skills::toolbox::{self, Editable};
 use super::work::{self, FileEdit};
 use crate::modules::common::{err, Tx};
 use engine_core::runtime::{Called, Done};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashMap;
+use std::sync::Mutex;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -439,30 +444,115 @@ pub fn replay(cat: &Catalog, job: &Job, who: Who, stopped: &(dyn Fn() -> bool + 
     last.ok_or_else(|| "没有要写的改动".into())
 }
 
-/// After the replay: the file written (or saved, a new workbook: in `folder` as `name`), or the reason on the card.
-pub fn finish(conn: &Connection, job: &Job, made: Result<Vec<u8>, String>, save_as: Option<(&str, &str)>) -> Result<FileEdit, String> {
-    let bytes = match made {
-        Ok(b) => b,
-        Err(e) => {
-            conn.execute("UPDATE file_edits SET error = ?2 WHERE run_id = ?1", params![job.run_id, e]).map_err(err)?;
-            return Err(e);
+/// The cards being written now: run id → past `commit` (the file is being written).
+static WRITING: Mutex<Option<HashMap<i64, bool>>> = Mutex::new(None);
+
+fn writing() -> std::sync::MutexGuard<'static, Option<HashMap<i64, bool>>> {
+    WRITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// One card being written (a second 写入 / 保存 of it meanwhile is refused); gone when dropped.
+#[derive(Debug)]
+pub struct Writing(i64);
+
+impl Writing {
+    pub fn begin(run_id: i64) -> Result<Writing, String> {
+        let mut w = writing();
+        let map = w.get_or_insert_with(HashMap::new);
+        if map.contains_key(&run_id) {
+            return Err("正在写".into());
         }
-    };
+        map.insert(run_id, false);
+        Ok(Writing(run_id))
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        if let Some(map) = writing().as_mut() {
+            map.remove(&self.0);
+        }
+    }
+}
+
+/// Just before the file is touched (in the lock): the card is still waiting (a 取消 during the replay wins), and from
+/// now 取消 is refused until it is written.
+pub fn commit(conn: &Connection, w: &Writing) -> Result<(), String> {
+    let state: Option<String> = conn.query_row("SELECT state FROM file_edits WHERE run_id = ?1", [w.0], |r| r.get(0)).optional().map_err(err)?;
+    if state.as_deref() != Some("pending") {
+        return Err("这些改动已经处理过了".into());
+    }
+    if let Some(map) = writing().as_mut() {
+        map.insert(w.0, true);
+    }
+    Ok(())
+}
+
+/// 取消 (in the lock): refused while the file is being written, else as `work::cancel`.
+pub fn cancel(conn: &Connection, run_id: i64) -> Result<FileEdit, String> {
+    if writing().as_ref().is_some_and(|m| m.get(&run_id) == Some(&true)) {
+        return Err("正在写".into());
+    }
+    work::cancel(conn, run_id)
+}
+
+/// A replay that failed: the reason on the card.
+pub fn failed(conn: &Connection, job: &Job, e: &str) -> Result<(), String> {
+    conn.execute("UPDATE file_edits SET error = ?2 WHERE run_id = ?1", params![job.run_id, e]).map_err(err)?;
+    Ok(())
+}
+
+/// What `put` wrote.
+#[derive(Debug)]
+pub enum Put {
+    Replaced,
+    /// A new workbook: (its folder, its path).
+    New(String, String),
+}
+
+/// The file written, off the lock: the original replaced (unless changed since it was read), or a new workbook saved
+/// in `folder` as `name` (never over a file).
+pub fn put(job: &Job, bytes: &[u8], save_as: Option<(&str, &str)>) -> Result<Put, String> {
     match (&job.original, save_as) {
         (Some(p), _) => {
             let now = std::fs::read(p).map_err(|_| "读不了这个文件，可能已经移走或删除了".to_string())?;
             if super::pdf::sha256_hex(&now) != job.sha256 {
                 return Err(changed(&job.name));
             }
-            work::replace_file(p, &job.name, &bytes)?;
-            work::written(conn, job.run_id, &job.kept)
+            work::replace_file(p, &job.name, bytes)?;
+            Ok(Put::Replaced)
         }
         (None, Some((folder, name))) => {
             let name = if name.trim().is_empty() { job.name.trim_end_matches(".xlsx").to_string() } else { name.trim().trim_end_matches(".xlsx").to_string() };
-            work::saved_new(conn, job.run_id, folder, &name, "xlsx", &bytes, &job.kept)
+            Ok(Put::New(folder.to_string(), work::create_new(folder, &name, "xlsx", bytes)?))
         }
         (None, None) => Err("找不到这份文档".into()),
     }
+}
+
+/// The card after `put` (in the lock).
+pub fn done(conn: &Connection, job: &Job, put: Put) -> Result<FileEdit, String> {
+    match put {
+        Put::Replaced => work::written(conn, job.run_id, &job.kept),
+        Put::New(folder, path) => work::saved_new(conn, job.run_id, &folder, &path, &job.kept),
+    }
+}
+
+/// After the replay, all in one (tests): the file written (or saved, a new workbook: in `folder` as `name`), or the
+/// reason on the card. The app does these steps apart (work.rs `replayed`: the file off the lock).
+#[cfg(test)]
+pub fn finish(conn: &Connection, job: &Job, made: Result<Vec<u8>, String>, save_as: Option<(&str, &str)>) -> Result<FileEdit, String> {
+    let bytes = match made {
+        Ok(b) => b,
+        Err(e) => {
+            failed(conn, job, &e)?;
+            return Err(e);
+        }
+    };
+    let w = Writing::begin(job.run_id)?;
+    commit(conn, &w)?;
+    let put = put(job, &bytes, save_as)?;
+    done(conn, job, put)
 }
 
 #[cfg(test)]
