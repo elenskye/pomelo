@@ -1,7 +1,8 @@
 // 柚子 → 手册 → 预设 (2.0 P1; rules in Rust cloud.rs, profiles.rs, bill.rs): 模型 (the models typed in: interface, API model name,
 // limits, what it can do about thinking, price; drag to reorder, edit, delete, add; the local ones come from the catalog),
 // 预设 (each a model with 思考, 思考强度, 最大输入 / 输出 and a note: the only thing the rest of Pomelo picks), and
-// 月度账单 (this month's spending by profile and model, the limit, the rate, the months before).
+// 月度账单 (this month's spending by profile and model, the limit, the rate, the months before). 模型 and 预设 side by side when
+// the chapter is wide (Columns.tsx).
 import { useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "@/shared/icons";
@@ -12,6 +13,7 @@ import { useSortable } from "@/shared/sortable";
 import { Button, Field, IconButton, ProgressBar, Segmented, Switch, TextArea, TextInput } from "@/shared/ui";
 import { BILL_KEY, SERVICE_NAMES, YUAN, cloudOf, tokens, usd, useBill, youziApi, useRefreshStatus, useYouziStatus, type Bill, type BillLine, type CloudModel, type Profile, type Service, type Think, type YouziStatus } from "@/modules/youzi/api";
 import { Row, Section } from "@/shared/sections";
+import { Columns } from "./Columns";
 
 // 思考 (rules in Rust: cloud.rs `Think`, profiles.rs): what a model can do about thinking. How a call thinks and how hard is
 // its 预设's: nothing else switches it.
@@ -388,8 +390,12 @@ export function PresetsChapter() {
   if (!status) return null;
   return (
     <>
-      <ModelsSection status={status} />
-      <ProfilesSection status={status} />
+      <Columns
+        items={[
+          { key: "models", weight: 3 + status.cloud.length, node: <ModelsSection status={status} /> },
+          { key: "profiles", weight: 2 + status.profiles.length, node: <ProfilesSection status={status} /> },
+        ]}
+      />
       <BillSection />
     </>
   );

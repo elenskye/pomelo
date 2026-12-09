@@ -1,5 +1,5 @@
 // 手册 → 记忆本 (2.0 P5; the rules are Rust's, memory.rs): both layers by group (write, edit in place, move between groups
-// and layers, delete; each memo's history with a jump to the sentence that changed it), the groups (add, rename, drag to
+// and layers, delete; each memo's history in a dialog, with a jump to the sentence that changed it), the groups (add, rename, drag to
 // order, delete an empty one), 整理 and 导出 Markdown. Every change is one undoable step in Rust.
 import { useEffect, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -11,6 +11,7 @@ import { DragHandle, useSortable } from "@/shared/sortable";
 import { IconButton, Segmented } from "@/shared/ui";
 import { MEMO_MAX, youziApi, useMemoBook, type Memo, type MemoGroup, type MemoHistory, type MemoLayer } from "../api";
 import { day, useMemoActions } from "../Memo";
+import { ViewDialog } from "./Columns";
 import { useYouziNav } from "./nav";
 
 export function MemoChapter() {
@@ -162,7 +163,7 @@ function MemoRow(props: { memo: Memo; groups: MemoGroup[]; confirm: Confirm }) {
           <IconButton label={archived ? "挪回常驻" : "挪到档案"} onClick={() => void act(youziApi.memoLayer(m.id, archived ? "pinned" : "archive"))}>
             {archived ? <ArchiveRestore size={15} /> : <Archive size={15} />}
           </IconButton>
-          <IconButton label="历史" on={open} onClick={() => setOpen((o) => !o)}>
+          <IconButton label="历史" onClick={() => setOpen(true)}>
             <History size={15} />
           </IconButton>
           <IconButton label={`删除「${m.content}」`} tip="删除" danger onClick={() => void props.confirm({ title: "删除这一条？", message: m.content, confirmLabel: "删除", danger: true }).then((ok) => ok && act(youziApi.memoDelete(m.id)))}>
@@ -170,7 +171,11 @@ function MemoRow(props: { memo: Memo; groups: MemoGroup[]; confirm: Confirm }) {
           </IconButton>
         </div>
       </div>
-      {open && <MemoHistoryList id={m.id} />}
+      {open && (
+        <ViewDialog narrow title="历史" onClose={() => setOpen(false)}>
+          <MemoHistoryList id={m.id} onGo={() => setOpen(false)} />
+        </ViewDialog>
+      )}
     </li>
   );
 }
@@ -178,14 +183,14 @@ function MemoRow(props: { memo: Memo; groups: MemoGroup[]; confirm: Confirm }) {
 const WHO: Record<MemoHistory["by"], string> = { youzi: "柚子", me: "我", tidy: "整理" };
 const DID: Record<MemoHistory["action"], string> = { add: "记", edit: "改", merge: "合并", archive: "挪到档案", pin: "挪回常驻", group: "换组", delete: "删" };
 
-/** A memo's changes, newest first; one 柚子 made in a reply jumps to that reply. */
-function MemoHistoryList(props: { id: number }) {
+/** A memo's changes, newest first; one 柚子 made in a reply jumps to that reply (`onGo` first: the dialog closes). */
+function MemoHistoryList(props: { id: number; onGo: () => void }) {
   const [list, setList] = useState<MemoHistory[] | null>(null);
   const go = useYouziNav();
   useEffect(() => void youziApi.memoHistory(props.id).then(setList, () => setList([])), [props.id]);
   if (!list) return null;
   return (
-    <ol className="mb-1 ml-1 mt-1 flex flex-col gap-0.5 border-l-2 pl-3 text-xs text-muted-foreground">
+    <ol className="flex flex-col gap-1 border-l-2 pl-3 text-sm text-muted-foreground">
       {list.map((h) => (
         <li key={h.id} className="flex items-baseline gap-1.5">
           <span className="shrink-0 tabular-nums">{day(h.createdAt)}</span>
@@ -202,7 +207,7 @@ function MemoHistoryList(props: { id: number }) {
             )}
           </span>
           {h.messageId != null && (
-            <IconButton label="跳到那句话" tip="跳过去" onClick={() => go.message(h.messageId!)}>
+            <IconButton label="跳到那句话" tip="跳过去" onClick={() => (props.onGo(), go.message(h.messageId!))}>
               <CornerDownRight size={13} />
             </IconButton>
           )}

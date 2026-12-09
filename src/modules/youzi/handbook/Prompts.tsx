@@ -1,53 +1,53 @@
-// 手册 → 提示词: Rust's list (prompts.rs) by owner; a row opens on the prompt (PromptEdit.tsx). `focus`: one another page
-// asked for (nav.ts), opened and scrolled to.
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight } from "@/shared/icons";
+// 手册 → 提示词: Rust's list (prompts.rs) by owner, in two columns when the chapter is wide (Columns.tsx); a row opens the
+// prompt's dialog (PromptEdit.tsx). `focus`: one another page asked for (nav.ts), its dialog opened; `onFocused` tells the
+// page it was, so coming back to this chapter doesn't open it again.
+import { useEffect, useState } from "react";
 import { Section } from "@/shared/sections";
 import { useHandbook, type HandbookPrompt } from "../api";
-import { PromptBody, PromptMarks } from "./PromptEdit";
+import { Columns, ROW } from "./Columns";
+import { PromptDialog, PromptMarks } from "./PromptEdit";
 
-export function PromptsChapter(props: { focus: string | null }) {
+export function PromptsChapter(props: { focus: string | null; onFocused?: () => void }) {
   const book = useHandbook().data;
+  const [open, setOpen] = useState<string | null>(props.focus);
+  useEffect(() => {
+    if (!props.focus) return;
+    setOpen(props.focus);
+    props.onFocused?.();
+  }, [props.focus]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!book) return null;
+  const shown = book.prompts.find((p) => p.key === open);
   return (
     <>
-      {book.owners.map((o) => {
-        const list = book.prompts.filter((p) => p.owner === o);
-        if (!list.length) return null;
-        return (
-          <Section key={o} title={o}>
-            {list.map((p) => (
-              <PromptRow key={p.key} prompt={p} focus={props.focus === p.key} />
-            ))}
-          </Section>
-        );
-      })}
+      <Columns
+        items={book.owners.map((o) => {
+          const list = book.prompts.filter((p) => p.owner === o);
+          return {
+            key: o,
+            weight: 2 + list.length,
+            node: list.length > 0 && (
+              <Section title={o}>
+                {list.map((p) => (
+                  <PromptRow key={p.key} prompt={p} onOpen={() => setOpen(p.key)} />
+                ))}
+              </Section>
+            ),
+          };
+        })}
+      />
+      {shown && <PromptDialog key={shown.key} prompt={shown} onClose={() => setOpen(null)} />}
     </>
   );
 }
 
-function PromptRow(props: { prompt: HandbookPrompt; focus: boolean }) {
+function PromptRow(props: { prompt: HandbookPrompt; onOpen: () => void }) {
   const p = props.prompt;
-  const [open, setOpen] = useState(props.focus);
-  const row = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!props.focus) return;
-    setOpen(true);
-    requestAnimationFrame(() => row.current?.scrollIntoView({ block: "start" }));
-  }, [props.focus]);
-  const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <div ref={row} className="border-b last:border-b-0">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring">
-        <Chevron size={14} className="shrink-0 text-muted-foreground" />
+    <div className="border-b last:border-b-0">
+      <button type="button" aria-haspopup="dialog" onClick={props.onOpen} className={ROW}>
         <span className="min-w-0 flex-1 truncate">{p.name}</span>
         <PromptMarks prompt={p} />
       </button>
-      {open && (
-        <div className="px-4 pt-1 pb-4 pl-[38px]">
-          <PromptBody prompt={p} />
-        </div>
-      )}
     </div>
   );
 }

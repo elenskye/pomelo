@@ -1,8 +1,9 @@
-// 手册: one prompt (2.0 P8, Rust prompts.rs). Locked ones show their text. Mine to change: the part in an MdField (saves when
-// it loses focus, one ⌘Z step; 恢复默认 back to the built-in one; slots it must keep as chips), the whole text as sent
-// behind the eye. A built-in part that changed since I changed mine: a dot, the built-in old → new as a line diff,
-// 换成新的 (mine goes) or 保留我的 (the dot goes).
-import { useEffect, useState } from "react";
+// 手册: one prompt (2.0 P8, Rust prompts.rs). Locked ones show their text as Markdown. Mine to change: the part in an MdField
+// (saves when it loses focus or the dialog closes, one ⌘Z step; 恢复默认 back to the built-in one; slots it must keep as
+// chips), the whole text as sent behind the eye. A built-in part that changed since I changed mine: a dot, the built-in old →
+// new as a line diff, 换成新的 (mine goes) or 保留我的 (the dot goes). PromptDialog: a row's dialog (提示词, 子代理);
+// PromptBody: the same in place (技能's SKILL.md).
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Eye, Lock, Pencil, RotateCcw } from "@/shared/icons";
 import { MdField } from "@/shared/editor/MdField";
@@ -10,6 +11,8 @@ import { errorText, useToast } from "@/shared/feedback";
 import { Tip } from "@/shared/handParts";
 import { Button, IconButton } from "@/shared/ui";
 import { HANDBOOK_KEY, PERSONA_KEY, youziApi, type HandbookPrompt } from "../api";
+import { MarkdownView } from "../MarkdownView";
+import { ViewDialog } from "./Columns";
 
 export const promptChip = (text: string) => (
   <span key={text} className="pm-chip pm-cat-yuzu whitespace-nowrap">
@@ -17,8 +20,9 @@ export const promptChip = (text: string) => (
   </span>
 );
 
-function FullText(props: { text: string }) {
-  return <pre className="selectable max-h-[60vh] overflow-y-auto rounded-control bg-muted/50 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap">{props.text}</pre>;
+/** The text as sent, drawn as Markdown; `boxed`: in place, a box that scrolls on its own. */
+function FullText(props: { text: string; boxed?: boolean }) {
+  return <MarkdownView source={props.text} className={`selectable rounded-control bg-muted/50 px-3 py-2 ${props.boxed ? "max-h-[60vh] overflow-y-auto" : ""}`} />;
 }
 
 /** The marks beside a prompt's name: upgraded (a dot), mine (a pen), locked (a lock). */
@@ -53,27 +57,62 @@ export function UpgradeDot() {
   );
 }
 
+/** In place: locked ones' text, mine in the editor. */
 export function PromptBody(props: { prompt: HandbookPrompt }) {
+  const p = props.prompt;
+  if (!p.editable || p.part == null) return <Locked prompt={p} boxed />;
+  return <InlineEditor prompt={p} />;
+}
+
+/** A prompt's dialog; mine saves what is left unsaved when it closes. */
+export function PromptDialog(props: { prompt: HandbookPrompt; onClose: () => void }) {
   const p = props.prompt;
   if (!p.editable || p.part == null)
     return (
-      <div className="space-y-2">
-        {p.slots.length > 0 && <div className="flex flex-wrap gap-1.5">{p.slots.map(promptChip)}</div>}
-        <FullText text={p.text} />
-      </div>
+      <ViewDialog title={p.name} onClose={props.onClose}>
+        <Locked prompt={p} />
+      </ViewDialog>
     );
-  return <PromptEditor prompt={p} />;
+  return <EditDialog prompt={p} onClose={props.onClose} />;
 }
 
-function PromptEditor(props: { prompt: HandbookPrompt }) {
+function Locked(props: { prompt: HandbookPrompt; boxed?: boolean }) {
   const p = props.prompt;
+  return (
+    <div className="space-y-2">
+      {p.slots.length > 0 && <div className="flex flex-wrap gap-1.5">{p.slots.map(promptChip)}</div>}
+      <FullText text={p.text} boxed={props.boxed} />
+    </div>
+  );
+}
+
+function InlineEditor(props: { prompt: HandbookPrompt }) {
+  const draft = usePromptDraft(props.prompt);
+  return <PromptEditor prompt={props.prompt} draft={draft} rows={16} boxed />;
+}
+
+function EditDialog(props: { prompt: HandbookPrompt; onClose: () => void }) {
+  const draft = usePromptDraft(props.prompt);
+  return (
+    <ViewDialog title={props.prompt.name} onClose={() => (draft.flush(), props.onClose())}>
+      <PromptEditor prompt={props.prompt} draft={draft} rows={20} />
+    </ViewDialog>
+  );
+}
+
+type Draft = ReturnType<typeof usePromptDraft>;
+
+/** The part being edited: `flush` saves it if it changed (on blur, on closing the dialog), once. */
+function usePromptDraft(p: HandbookPrompt) {
   const qc = useQueryClient();
   const toast = useToast();
   const [text, setText] = useState<string | null>(null);
-  const [whole, setWhole] = useState(false);
-  // a save, ⌘Z or 恢复默认 elsewhere: the field follows unless it is being edited
-  useEffect(() => setText(null), [p.part]);
-  const shown = text ?? p.part ?? "";
+  const pending = useRef<string | null>(null);
+  // a save, ⌘Z or 恢复默认 elsewhere: the field follows
+  useEffect(() => {
+    pending.current = null;
+    setText(null);
+  }, [p.part]);
   const done = () => Promise.all([qc.invalidateQueries({ queryKey: HANDBOOK_KEY }), qc.invalidateQueries({ queryKey: PERSONA_KEY })]);
   const run = async (f: () => Promise<void>) => {
     try {
@@ -84,31 +123,47 @@ function PromptEditor(props: { prompt: HandbookPrompt }) {
     }
     setText(null);
   };
-  const save = (value: string | null) => run(() => youziApi.promptSave(p.key, value));
+  const save = (value: string | null) => {
+    pending.current = null;
+    return run(() => youziApi.promptSave(p.key, value));
+  };
+  return {
+    shown: text ?? p.part ?? "",
+    dirty: text != null,
+    change: (v: string) => {
+      pending.current = v;
+      setText(v);
+    },
+    flush: () => {
+      const v = pending.current;
+      pending.current = null;
+      if (v == null || v === p.part) return setText(null);
+      void save(v);
+    },
+    save,
+    keep: () => void run(() => youziApi.promptKeep(p.key)),
+  };
+}
+
+function PromptEditor(props: { prompt: HandbookPrompt; draft: Draft; rows: number; boxed?: boolean }) {
+  const p = props.prompt;
+  const d = props.draft;
+  const [whole, setWhole] = useState(false);
   return (
     <div className="space-y-2">
-      {p.base != null && p.default != null && <Upgrade base={p.base} next={p.default} onTake={() => void save(null)} onKeep={() => void run(() => youziApi.promptKeep(p.key))} />}
-      <MdField
-        label={p.name}
-        rows={Math.min(16, Math.max(5, shown.split("\n").length + 1))}
-        value={shown}
-        onChange={setText}
-        onBlur={() => {
-          if (text == null || text === p.part) return setText(null);
-          void save(text);
-        }}
-      />
+      {p.base != null && p.default != null && <Upgrade base={p.base} next={p.default} onTake={() => void d.save(null)} onKeep={d.keep} />}
+      <MdField label={p.name} rows={Math.min(props.rows, Math.max(5, d.shown.split("\n").length + 1))} value={d.shown} onChange={d.change} onBlur={d.flush} />
       <div className="flex flex-wrap items-center gap-1.5">
         {p.slots.map(promptChip)}
         <span className="flex-1" />
         <IconButton label="发出去的全文" on={whole} onClick={() => setWhole((w) => !w)}>
           <Eye size={14} />
         </IconButton>
-        <Button variant="ghost" disabled={!p.changed && text == null} onClick={() => void save(null)}>
+        <Button variant="ghost" disabled={!p.changed && !d.dirty} onClick={() => void d.save(null)}>
           <RotateCcw size={14} /> 恢复默认
         </Button>
       </div>
-      {whole && <FullText text={p.text} />}
+      {whole && <FullText text={p.text} boxed={props.boxed} />}
     </div>
   );
 }

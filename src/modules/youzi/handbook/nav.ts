@@ -4,22 +4,23 @@ import { useTabs } from "@/app/tabs";
 
 export type Chapter = "tools" | "skills" | "prompts" | "persona" | "memo" | "sides" | "templates" | "agents" | "whole" | "presets" | "places" | "services" | "privacy" | "mcp" | "data";
 
-export const CHAPTERS: readonly { value: Chapter; label: string }[] = [
-  { value: "tools", label: "工具" },
-  { value: "skills", label: "技能" },
-  { value: "prompts", label: "提示词" },
-  { value: "persona", label: "人格" },
-  { value: "memo", label: "记忆本" },
-  { value: "sides", label: "子对话模板" },
-  { value: "templates", label: "提示词模板" },
-  { value: "agents", label: "子代理" },
-  { value: "whole", label: "看全文" },
-  { value: "presets", label: "预设" },
-  { value: "places", label: "每处的预设" },
-  { value: "services", label: "本机服务" },
-  { value: "privacy", label: "隐私" },
-  { value: "mcp", label: "MCP" },
-  { value: "data", label: "数据" },
+/** `icon`: the library key it starts with (shared/iconLibrary.tsx); the 手册 can change its icon, name and place (HandbookPage.tsx). */
+export const CHAPTERS: readonly { value: Chapter; label: string; icon: string }[] = [
+  { value: "tools", label: "工具", icon: "hammer" },
+  { value: "skills", label: "技能", icon: "wand-sparkles" },
+  { value: "prompts", label: "提示词", icon: "scroll-text" },
+  { value: "persona", label: "人格", icon: "smile" },
+  { value: "memo", label: "记忆本", icon: "notebook" },
+  { value: "sides", label: "子对话模板", icon: "message-square" },
+  { value: "templates", label: "提示词模板", icon: "file-text" },
+  { value: "agents", label: "子代理", icon: "bot" },
+  { value: "whole", label: "看全文", icon: "eye" },
+  { value: "presets", label: "预设", icon: "sliders-horizontal" },
+  { value: "places", label: "每处的预设", icon: "pin" },
+  { value: "services", label: "本机服务", icon: "hard-drive" },
+  { value: "privacy", label: "隐私", icon: "lock" },
+  { value: "mcp", label: "MCP", icon: "puzzle" },
+  { value: "data", label: "数据", icon: "database" },
 ];
 
 export const isChapter = (v: unknown): v is Chapter => CHAPTERS.some((c) => c.value === v);

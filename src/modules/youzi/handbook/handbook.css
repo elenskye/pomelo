@@ -1,0 +1,11 @@
+/* 手册: chapters with many sections in two columns when the chapter itself is wide (Columns.tsx). */
+.hb-wide { container-type: inline-size; }
+.hb-cols { display: flex; gap: 24px; align-items: flex-start; }
+.hb-cols > .hb-col { flex: 1 1 0; min-width: 0; }
+@container (max-width: 879px) {
+  .hb-cols { flex-direction: column; align-items: stretch; gap: 0; }
+}
+/* 子代理's cards carry flow charts: two columns only when each still has room for a fork */
+@container (max-width: 1159px) {
+  .hb-cols.hb-roomy { flex-direction: column; align-items: stretch; gap: 0; }
+}

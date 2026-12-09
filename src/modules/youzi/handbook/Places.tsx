@@ -1,7 +1,7 @@
 // 柚子 → 手册 → 每处的预设 (2.0 P8): every place that calls a model, each with its 预设. Each picker reads and writes what
 // that place's own page does (same command, same query key), so a change here shows there and back. Left out: 子对话 (per
 // conversation) and the 定时任务 (年度总结 included: their only setter saves the whole task). The 子代理 chapter's cards use
-// the same pickers (AgentPresets), so the two stay one value.
+// the same pickers (AgentPresets), so the two stay one value. Two columns when the chapter is wide (Columns.tsx).
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
@@ -18,52 +18,86 @@ import { flushSeekerDraft } from "../assistants/seekerDraft";
 import { useRaterOptions } from "../assistants/Rater";
 import { RATER_FEATURES, type RaterChoice, type RaterFeature } from "../assistants/raterApi";
 import { IMPORTER_KEY, importerApi, type ImporterSettings } from "@/modules/finance/importApi";
+import { Columns } from "./Columns";
 import { HelperPicker, TidyPicker } from "./Local";
 
 export function PlacesChapter() {
+  // weights: rows plus the title
   return (
-    <>
-      <Section title="对话">
-        <Row label="主对话">
-          <MainPicker />
-        </Row>
-        <Row label="整理">
-          <TidyPicker block />
-        </Row>
-      </Section>
-      <Section title="帮手">
-        <Row label="写">
-          <HelperPicker which="write" block />
-        </Row>
-        <Row label="填">
-          <HelperPicker which="fill" block />
-        </Row>
-      </Section>
-      <Section title="子代理">
-        <Row label="Worker">
-          <Worker block />
-        </Row>
-      </Section>
-      <Section title="定时">
-        <Row label="今日简报">
-          <BriefPicker />
-        </Row>
-      </Section>
-      <Section title="助手">
-        <Row label="Translator">
-          <TranslatorPicker block />
-        </Row>
-        <Row label="DevJanitor">
-          <JanitorPicker block />
-        </Row>
-        <Row label="Importer">
-          <ImporterPicker block />
-        </Row>
-      </Section>
-      <Pub2mdPickers lay={ROWS} />
-      <SeekerPickers lay={ROWS} />
-      <RaterPickers lay={ROWS} />
-    </>
+    <Columns
+      items={[
+        {
+          key: "talk",
+          weight: 4,
+          node: (
+            <Section title="对话">
+              <Row label="主对话">
+                <MainPicker />
+              </Row>
+              <Row label="整理">
+                <TidyPicker block />
+              </Row>
+            </Section>
+          ),
+        },
+        {
+          key: "helpers",
+          weight: 4,
+          node: (
+            <Section title="帮手">
+              <Row label="写">
+                <HelperPicker which="write" block />
+              </Row>
+              <Row label="填">
+                <HelperPicker which="fill" block />
+              </Row>
+            </Section>
+          ),
+        },
+        {
+          key: "agents",
+          weight: 3,
+          node: (
+            <Section title="子代理">
+              <Row label="Worker">
+                <Worker block />
+              </Row>
+            </Section>
+          ),
+        },
+        {
+          key: "timed",
+          weight: 3,
+          node: (
+            <Section title="定时">
+              <Row label="今日简报">
+                <BriefPicker />
+              </Row>
+            </Section>
+          ),
+        },
+        {
+          key: "assistants",
+          weight: 5,
+          node: (
+            <Section title="助手">
+              <Row label="Translator">
+                <TranslatorPicker block />
+              </Row>
+              <Row label="DevJanitor">
+                <JanitorPicker block />
+              </Row>
+              <Row label="Importer">
+                <ImporterPicker block />
+              </Row>
+            </Section>
+          ),
+        },
+        { key: "pub2md", weight: 5, node: <Pub2mdPickers lay={ROWS} /> },
+        { key: "seeker", weight: 3 + SEEKER_FEATURES.flatMap(([, rows]) => rows).length, node: <SeekerPickers lay={ROWS} /> },
+        { key: "rater", weight: 3 + RATER_FEATURES.length, node: <RaterPickers lay={ROWS} /> },
+      ]}
+    />
   );
 }
 
