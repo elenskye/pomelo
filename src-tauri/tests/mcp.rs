@@ -40,3 +40,48 @@ fn an_agent_starts_it_and_reads() {
     assert!(child.wait().unwrap().success());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// One HTTP/1.1 request on its own connection: (status, Mcp-Session-Id, body).
+fn http(addr: &str, method: &str, session: Option<&str>, body: &str) -> (u16, Option<String>, String) {
+    use std::io::Read;
+    let mut s = std::net::TcpStream::connect(addr).unwrap();
+    let sid = session.map(|v| format!("Mcp-Session-Id: {v}\r\n")).unwrap_or_default();
+    write!(s, "{method} /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n{sid}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let (head, rest) = out.split_once("\r\n\r\n").unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    let sid = head.lines().find_map(|l| l.split_once(": ").filter(|(k, _)| k.eq_ignore_ascii_case("mcp-session-id")).map(|(_, v)| v.to_string()));
+    (status, sid, rest.to_string())
+}
+
+#[test]
+fn over_http_on_scratch_data() {
+    let dir = std::env::temp_dir().join(format!("pomelo-test-{}-mcp-http-bin", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    pomelo_lib::mcp::sample(&dir, true).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pomelo-mcp")).args(["--http", "127.0.0.1:0"]).env("POMELO_DATA_DIR", &dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut err = BufReader::new(child.stderr.take().unwrap());
+    let mut first = String::new();
+    err.read_line(&mut first).unwrap();
+    let addr = first.split("http://").nth(1).and_then(|r| r.split('/').next()).unwrap().to_string();
+    std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
+
+    let (status, sid, body) = http(&addr, "POST", None, &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }).to_string());
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"pomelo\""), "{body}");
+    let sid = sid.unwrap();
+    assert_eq!(http(&addr, "POST", Some(&sid), &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string()).0, 202);
+    let (_, _, body) = http(&addr, "POST", Some(&sid), &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "pomelo_days", "arguments": { "view": "list" } } }).to_string());
+    assert!(body.contains("妈妈"), "{body}");
+    assert_eq!(http(&addr, "GET", Some(&sid), "").0, 405);
+    let _ = child.kill();
+    let _ = child.wait();
+
+    // the installed app's folder (no POMELO_DATA_DIR) is refused until there is a sign-in
+    let out = Command::new(env!("CARGO_BIN_EXE_pomelo-mcp")).args(["--http", "127.0.0.1:0"]).env_remove("POMELO_DATA_DIR").env("HOME", &dir).output().unwrap();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("临时"), "{out:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

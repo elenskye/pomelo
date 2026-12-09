@@ -574,9 +574,9 @@ mod tests {
     /// The window's pages that 打开页面 doesn't open, on purpose. A page added to src/app/modules.ts goes into `PAGES`
     /// or here.
     const NOT_OPENED: &[&str] = &[
-        "vault", "dock", "importer", "articles/write", "articles/settings", "site/now", "site/about", "site/career", "site/assets", "site/site", "youzi/chat", "translate/translate", "translate/prompt", "pub2md/work", "pub2md/prompt", "pub2md/settings",
+        "vault", "dock", "importer", "articles/write", "articles/settings", "site/now", "site/about", "site/career", "site/assets", "site/site", "youzi/chat", "translate/translate", "translate/prompt", "translate/handbook", "pub2md/work", "pub2md/prompt", "pub2md/settings",
         "seeker/resume", "seeker/library", "seeker/dossiers", "seeker/rules", "seeker/apply", "seeker/history", "seeker/settings", "rater/bank", "rater/cards", "rater/interview", "rater/rules", "rater/settings",
-        "janitor/disk", "janitor/clean", "janitor/env", "janitor/agent", "janitor/settings", "settings/general", "settings/data", "settings/api", "settings/modules", "settings/health",
+        "janitor/disk", "janitor/clean", "janitor/env", "janitor/agent", "janitor/settings", "settings/general", "settings/data", "settings/api", "settings/modules", "settings/health", "atlas/years", "atlas/handbook",
     ];
 
     /// A quoted value after `key: ` in a line of TypeScript.

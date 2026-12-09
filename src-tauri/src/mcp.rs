@@ -9,6 +9,7 @@
 //!   「发给 MCP」 ones (youzi.db `data::MCP_KEY`, 2.1; the 手册 sets them) refuse. Never: 芝麻开门, the 记忆本, conversations, the 知识库, Seeker (no entry lists Mcp).
 //! - The switch is youzi.db pref `mcp.enabled`, off by default: initialize, tools/list and every call say it is off.
 //!   Set from the 手册 (`youzi_mcp_set`; a setting: no undo).
+//! - Over HTTP too (2.1 P4, `http.rs`: `pomelo-mcp --http`), for Muse through a tunnel; scratch data only until P5.
 //! - Every call is logged in `<data dir>/mcp.log` (JSON lines appended, cut to the last `LOG_KEEP`; tool, label, state — no data), not
 //!   in a database; the 手册 shows it (`youzi_mcp`).
 
@@ -23,6 +24,8 @@ use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
+pub mod http;
+
 /// youzi.db pref: the switch.
 pub const ENABLED: &str = "mcp.enabled";
 /// The log, in the data folder.
@@ -31,7 +34,7 @@ const LOG_KEEP: usize = 200;
 /// The executable, beside Pomelo's own in the app.
 pub const COMMAND: &str = "pomelo-mcp";
 /// The protocol versions answered as asked (else the newest).
-const PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 /// What a result may take (as a reply's lookups).
 const BUDGET: i64 = data::MAX_RESULT;
 const SEARCH_RESULTS: usize = 12;
@@ -303,13 +306,19 @@ pub fn serve(root: PathBuf, input: impl BufRead, mut output: impl Write) -> std:
     Ok(())
 }
 
-/// `pomelo-mcp`'s main: the data folder as Pomelo's own (this build's; `POMELO_DATA_DIR` overrides).
+/// `pomelo-mcp`'s main: the data folder as Pomelo's own (this build's; `POMELO_DATA_DIR` overrides). `--http [addr]`:
+/// over HTTP (`http.rs`), else stdin / stdout.
 pub fn main() {
     let Some(root) = crate::paths::root_at_start() else {
         eprintln!("找不到用户文件夹");
         std::process::exit(1);
     };
-    if let Err(e) = serve(root, std::io::stdin().lock(), std::io::stdout().lock()) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let done = match args.iter().position(|a| a == "--http") {
+        Some(i) => http::serve(root, args.get(i + 1).map_or(http::DEFAULT_ADDR, String::as_str)),
+        None => serve(root, std::io::stdin().lock(), std::io::stdout().lock()).map_err(|e| e.to_string()),
+    };
+    if let Err(e) = done {
         eprintln!("{e}");
         std::process::exit(1);
     }
@@ -322,17 +331,29 @@ pub struct McpState {
     pub enabled: bool,
     /// The executable beside this one.
     pub command: String,
-    /// The line that adds it to Claude Code.
-    pub line: String,
+    /// The lines that add it to each Agent (Claude Code, Muse Code).
+    pub lines: Vec<AgentLine>,
     /// 「发给 MCP」 per module (hidden ones left out: never given).
     pub rules: Vec<data::CloudSetting>,
     pub log: Vec<LogEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentLine {
+    pub agent: String,
+    pub line: String,
 }
 
 /// The line for Claude Code (a scratch data folder goes along).
 pub fn line(command: &str, overridden: Option<&Path>) -> String {
     let env = overridden.map(|p| format!("-e {}=\"{}\" ", crate::paths::DATA_DIR_ENV, p.display())).unwrap_or_default();
     format!("claude mcp add pomelo {env}-- \"{command}\"")
+}
+
+/// The line for Muse Code (`muse mcp add <name> -- <command>`; a scratch data folder through `env`).
+pub fn muse_line(command: &str, overridden: Option<&Path>) -> String {
+    let env = overridden.map(|p| format!("env {}=\"{}\" ", crate::paths::DATA_DIR_ENV, p.display())).unwrap_or_default();
+    format!("muse mcp add pomelo -- {env}\"{command}\"")
 }
 
 #[tauri::command]
@@ -343,7 +364,11 @@ pub fn youzi_mcp(state: tauri::State<AppState>) -> Result<McpState, String> {
     let rules = rules.into_iter().filter(|r| !hidden.iter().any(|h| *h == r.module || (h == "finance" && data::part_label(&r.module).is_some()))).collect();
     let command = std::env::current_exe().map(|p| p.with_file_name(COMMAND).display().to_string()).unwrap_or_default();
     let overridden = std::env::var_os(crate::paths::DATA_DIR_ENV).map(PathBuf::from);
-    Ok(McpState { enabled, line: line(&command, overridden.as_deref()), command, rules, log: recent(&state.paths.root, 50) })
+    let lines = vec![
+        AgentLine { agent: "Claude Code".into(), line: line(&command, overridden.as_deref()) },
+        AgentLine { agent: "Muse Code".into(), line: muse_line(&command, overridden.as_deref()) },
+    ];
+    Ok(McpState { enabled, lines, command, rules, log: recent(&state.paths.root, 50) })
 }
 
 /// 「发给 MCP」 for one module (a setting: no undo).

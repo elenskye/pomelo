@@ -642,7 +642,10 @@ const pMcpInfo = () => {
   return {
     enabled: pMcp.enabled,
     command: "/Applications/Pomelo OS.app/Contents/MacOS/pomelo-mcp",
-    line: `claude mcp add pomelo -- "/Applications/Pomelo OS.app/Contents/MacOS/pomelo-mcp"`,
+    lines: [
+      { agent: "Claude Code", line: `claude mcp add pomelo -- "/Applications/Pomelo OS.app/Contents/MacOS/pomelo-mcp"` },
+      { agent: "Muse Code", line: `muse mcp add pomelo -- "/Applications/Pomelo OS.app/Contents/MacOS/pomelo-mcp"` },
+    ],
     rules: pRules(pMcp.allowed, false),
     log: [
       { at: `${d} 14:32:08`, tool: "pomelo_read", label: "一步一步 · 今天", state: "ok" },

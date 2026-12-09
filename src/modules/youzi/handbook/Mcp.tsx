@@ -1,5 +1,5 @@
-// 柚子 → 手册 → MCP (2.0 P9): the read-only pomelo-mcp that local agents (Claude Code) start over stdio. The switch,
-// the line to register it, 「发给 MCP」 per module (2.1: its own set, not 隐私's 发给云端; hidden modules aren't listed),
+// 柚子 → 手册 → MCP (2.0 P9): the read-only pomelo-mcp that local agents (Claude Code, Muse Code) start over stdio. The
+// switch, the lines to register it (one per Agent, 2.1 P4), 「发给 MCP」 per module (2.1: its own set, not 隐私's 发给云端; hidden modules aren't listed),
 // recent reads. Settings (not undoable); the rules live in Rust.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
@@ -44,13 +44,15 @@ export function McpChapter() {
     qc.setQueryData<McpInfo>(MCP_KEY, { ...info, rules: info.rules.map((r) => (r.module === m.module ? { ...r, allowed: !m.allowed } : r)) });
     void youziApi.mcpRuleSet(m.module, !m.allowed).then(() => qc.invalidateQueries({ queryKey: MCP_KEY }), (e) => (fail(e), void qc.invalidateQueries({ queryKey: MCP_KEY })));
   };
-  const copy = () => void youziApi.copy(info.line).then(() => toast("已复制"), fail);
+  const copy = (line: string) => void youziApi.copy(line).then(() => toast("已复制"), fail);
   return (
     <>
       <Section title="pomelo-mcp" actions={<Switch label="打开" checked={info.enabled} onChange={set} />}>
-        <Row label="登记" actions={<IconButton label="复制" onClick={copy}><Copy size={14} /></IconButton>}>
-          <code className="selectable block rounded-control bg-muted px-3 py-2 font-mono text-xs break-words">{info.line}</code>
-        </Row>
+        {info.lines.map((l) => (
+          <Row key={l.agent} label={l.agent} actions={<IconButton label="复制" onClick={() => copy(l.line)}><Copy size={14} /></IconButton>}>
+            <code className="selectable block rounded-control bg-muted px-3 py-2 font-mono text-xs break-words">{l.line}</code>
+          </Row>
+        ))}
         <Row label="发给 MCP">
           <div className={`flex flex-wrap gap-1.5 transition-opacity duration-150 ${info.enabled ? "" : "opacity-50"}`}>
             {info.rules.map((m) => (

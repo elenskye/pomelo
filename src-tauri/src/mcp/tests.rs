@@ -192,6 +192,8 @@ fn searching_leaves_conversations_out_before_counting() {
 fn the_line_for_claude_code() {
     assert_eq!(line("/A/pomelo-mcp", None), "claude mcp add pomelo -- \"/A/pomelo-mcp\"");
     assert_eq!(line("/A/pomelo-mcp", Some(Path::new("/tmp/x"))), "claude mcp add pomelo -e POMELO_DATA_DIR=\"/tmp/x\" -- \"/A/pomelo-mcp\"");
+    assert_eq!(muse_line("/A/pomelo-mcp", None), "muse mcp add pomelo -- \"/A/pomelo-mcp\"");
+    assert_eq!(muse_line("/A/pomelo-mcp", Some(Path::new("/tmp/x"))), "muse mcp add pomelo -- env POMELO_DATA_DIR=\"/tmp/x\" \"/A/pomelo-mcp\"");
 }
 
 /// Made-up data for trying an Agent by hand: `POMELO_MCP_SAMPLE=<empty folder> cargo test mcp::tests::sample_folder -- --ignored`.
