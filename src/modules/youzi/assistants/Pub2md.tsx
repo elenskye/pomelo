@@ -3,8 +3,9 @@
 // or dropped anywhere on the page (shown as the documents they will be, sent with 发送), the document at work (step, chunks, requests, time; 停止), what waits,
 // and the last 10 documents (an .mmd / .md result opens in the preview, other files and the folder with
 // their app; 继续 or 删除 a stopped one: its folder to the Trash), and at the bottom the 使用说明 (Markdown; ABOUT
-// until edited). 提示词: the user's own paragraph, 文体 and 领域, and what each model is told. 设置: the Worker's and
-// the Supervisor's model and thinking level, the backup model, 存到哪, the Mathpix keys (not in the mock), the 使用说明.
+// until edited). 提示词: the user's own paragraph, 文体 and 领域, and what each model is told. 手册 (was 设置; its path is
+// still `settings`): the Worker's and the Supervisor's model and thinking level, the backup model, 存到哪, the Mathpix keys
+// (not in the mock), the 使用说明, then its prompts, tools and flow (handbook/AssistantBook.tsx).
 // The work goes on in Rust when the page is left: the page polls while something is at work.
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -26,6 +27,7 @@ import { MarkdownView } from "../MarkdownView";
 import "./pub2md.css";
 import { chipLook } from "./select";
 import { showDialog } from "@/shared/dialog";
+import { AssistantBook } from "../handbook/AssistantBook";
 
 export const PUB2MD_KEY = ["youzi", "pub2md"];
 type Tab = "work" | "prompt" | "settings";
@@ -155,7 +157,7 @@ export function Pub2mdPage() {
             <span className="flex items-center gap-2 text-muted-foreground">
               还没填 Mathpix 的 Key
               <Button variant="ghost" onClick={() => setTab("settings")}>
-                去设置
+                去手册
               </Button>
             </span>
           )}
@@ -387,7 +389,7 @@ function About(props: { text: string }) {
   );
 }
 
-/** 设置: the models, where results go, the Mathpix keys and the 使用说明 (saved as they change). */
+/** 手册: the models, where results go, the Mathpix keys and the 使用说明 (saved as they change), then the rest of its 手册. */
 function SettingsTab(props: { data: Pub2mdView; settings: Pub2mdSettings; onChange: (s: Pub2mdSettings, later?: boolean) => void; onFolder: () => void; onView: (v: Pub2mdView) => void }) {
   const s = props.settings;
   return (
@@ -447,6 +449,7 @@ function SettingsTab(props: { data: Pub2mdView; settings: Pub2mdSettings; onChan
           </div>
           <MdField label="使用说明" rows={12} value={s.about ?? ABOUT} onChange={(t) => props.onChange({ ...s, about: t === ABOUT || !t.trim() ? null : t }, true)} />
         </section>
+        <AssistantBook id="pub2md" />
       </div>
     </div>
   );

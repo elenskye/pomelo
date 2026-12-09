@@ -1,22 +1,16 @@
 // 柚子 → 手册 → 每处的预设 (2.0 P8): every place that calls a model, each with its 预设. Each picker reads and writes what
 // that place's own page does (same command, same query key), so a change here shows there and back. Left out: 子对话 (per
-// conversation) and the 定时任务 (年度总结 included: their only setter saves the whole task). The 子代理 chapter's cards use
-// the same pickers (AgentPresets), so the two stay one value. Two columns when the chapter is wide (Columns.tsx).
-import type { ReactNode } from "react";
+// conversation), the 定时任务 (年度总结 included: their only setter saves the whole task) and the 助手 with their own 手册
+// (nav.ts `OWN_BOOKS`: Translator's and DevJanitor's pickers are there, AssistantBook.tsx; the others' are on their 手册 page
+// already). The 子代理 chapter's cards use the same pickers (AgentPresets), so the two stay one value. Two columns when
+// the chapter is wide (Columns.tsx).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
 import { Row, Section } from "@/shared/sections";
 import { BRIEF_KEY, HANDBOOK_KEY, selectedLabel, useBrief, useHandbook, useRefreshStatus, useYouziStatus, youziApi } from "../api";
 import { ProfilePicker, profileOptions } from "../ModelMenu";
 import { useTranslator } from "../assistants/translator";
-import { PUB2MD_KEY } from "../assistants/Pub2md";
-import { AGENT_KEY } from "../assistants/Janitor";
-import { janitorApi } from "../assistants/janitorApi";
-import { SEEKER_FEATURES } from "../assistants/Seeker";
-import { SEEKER_KEY, seekerApi, type SeekerSettings } from "../assistants/seekerApi";
-import { flushSeekerDraft } from "../assistants/seekerDraft";
-import { useRaterOptions } from "../assistants/Rater";
-import { RATER_FEATURES, type RaterChoice, type RaterFeature } from "../assistants/raterApi";
+import { AGENT_KEY, janitorApi } from "../assistants/janitorApi";
 import { IMPORTER_KEY, importerApi, type ImporterSettings } from "@/modules/finance/importApi";
 import { Columns } from "./Columns";
 import { HelperPicker, TidyPicker } from "./Local";
@@ -78,54 +72,26 @@ export function PlacesChapter() {
         },
         {
           key: "assistants",
-          weight: 5,
+          weight: 3,
           node: (
             <Section title="助手">
-              <Row label="Translator">
-                <TranslatorPicker block />
-              </Row>
-              <Row label="DevJanitor">
-                <JanitorPicker block />
-              </Row>
               <Row label="Importer">
                 <ImporterPicker block />
               </Row>
             </Section>
           ),
         },
-        { key: "pub2md", weight: 5, node: <Pub2mdPickers lay={ROWS} /> },
-        { key: "seeker", weight: 3 + SEEKER_FEATURES.flatMap(([, rows]) => rows).length, node: <SeekerPickers lay={ROWS} /> },
-        { key: "rater", weight: 3 + RATER_FEATURES.length, node: <RaterPickers lay={ROWS} /> },
       ]}
     />
   );
 }
 
-/** How an assistant's several pickers are laid out: this chapter's rows in a section, or lines on a 子代理 card. */
-type Lay = { row: (label: string, picker: ReactNode) => ReactNode; group: (title: string, rows: ReactNode) => ReactNode };
-const ROWS: Lay = {
-  row: (label, picker) => (
-    <Row key={label} label={label}>
-      {picker}
-    </Row>
-  ),
-  group: (title, rows) => <Section title={title}>{rows}</Section>,
-};
-const LINES: Lay = {
-  row: (label, picker) => (
-    <div key={label} className="flex items-center gap-2">
-      <span className="w-24 shrink-0 truncate text-xs text-muted-foreground">{label}</span>
-      <div className="min-w-0 flex-1">{picker}</div>
-    </div>
-  ),
-  group: (_, rows) => <div className="flex flex-col gap-1.5">{rows}</div>,
-};
-
-const PICKED = ["helper-write", "helper-fill", "tidy", "worker", "translate", "janitor", "importer", "pub2md", "seeker", "rater"];
-/** Whether a 子代理 card can pick its 预设 here (Atlas can't: 年度总结 is a 定时任务, saved whole). */
+const PICKED = ["helper-write", "helper-fill", "tidy", "worker", "translate", "janitor", "importer"];
+/** Whether a 子代理 card (or an assistant's 手册) can pick its 预设 (Atlas can't: 年度总结 is a 定时任务, saved whole). */
 export const agentPicks = (id: string) => PICKED.includes(id);
 
-/** 手册 → 子代理: a card's 预设 — the same pickers as this chapter's (same command, same query key). */
+/** 手册 → 子代理: a card's 预设, and an assistant's 手册 (AssistantBook.tsx) — the same pickers as this chapter's (same
+ *  command, same query key). */
 export function AgentPresets(props: { id: string }) {
   switch (props.id) {
     case "helper-write":
@@ -142,12 +108,6 @@ export function AgentPresets(props: { id: string }) {
       return <JanitorPicker block />;
     case "importer":
       return <ImporterPicker block />;
-    case "pub2md":
-      return <Pub2mdPickers lay={LINES} />;
-    case "seeker":
-      return <SeekerPickers lay={LINES} />;
-    case "rater":
-      return <RaterPickers lay={LINES} />;
   }
   return null;
 }
@@ -212,75 +172,4 @@ function ImporterPicker(props: { block?: boolean }) {
     importerApi.save(next).then((saved) => qc.setQueryData(IMPORTER_KEY, saved), (e) => toast(errorText(e), "error"));
   };
   return <ProfilePicker block={props.block} cloudOnly label="Importer · 预设" value={value} onChange={(m) => m && save(m)} />;
-}
-
-/** Pub2MD: Worker, Supervisor and the cloud 备用, as its 设置 tab. */
-function Pub2mdPickers(props: { lay: Lay }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const data = useQuery({ queryKey: PUB2MD_KEY, queryFn: youziApi.pub2md }).data;
-  if (!data) return null;
-  const s = data.settings;
-  const set = (patch: Partial<typeof s>) => void youziApi.pub2mdSettings({ ...s, ...patch }).then((v) => qc.setQueryData(PUB2MD_KEY, v), (e) => toast(errorText(e), "error"));
-  const { row, group } = props.lay;
-  return group(
-    "Pub2MD",
-    <>
-      {row("Worker", <ProfilePicker block label="Pub2MD · Worker" follow="柚子现在选的" value={s.worker} onChange={(worker) => set({ worker })} />)}
-      {row("Supervisor", <ProfilePicker block label="Pub2MD · Supervisor" follow="柚子现在选的" value={s.supervisor} onChange={(supervisor) => set({ supervisor })} />)}
-      {row("备用", <ProfilePicker block cloudOnly label="Pub2MD · 备用" follow="不用" value={s.backup || null} onChange={(v) => set({ backup: v ?? "" })} />)}
-    </>,
-  );
-}
-
-type ModelChoice = { model: string | null };
-/** One AI function's preset, as the assistants' settings pages' ModelRow: 跟默认 when there is a `fallback`. */
-const choicePicker = (name: string, choice: ModelChoice | null, onChange: (c: ModelChoice | null) => void, fallback?: ModelChoice) => (
-  <ProfilePicker block label={`${name} · 预设`} follow={fallback ? "跟默认" : "柚子现在选的"} markGone={!!fallback} value={choice?.model ?? null} onChange={(model) => onChange(fallback && !model ? null : { model })} />
-);
-
-/** Seeker: 默认, then each function (跟默认 or its own), as its 设置 tab (the draft saved first, as there). */
-function SeekerPickers(props: { lay: Lay }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const data = useQuery({ queryKey: SEEKER_KEY, queryFn: seekerApi.workspace }).data;
-  if (!data) return null;
-  const settings = data.catalog.settings;
-  const setting = (patch: Partial<SeekerSettings>) =>
-    void flushSeekerDraft(qc)
-      .then((ok) => (ok ? seekerApi.settings({ ...settings, ...patch }) : Promise.reject("草稿没保存上")))
-      .then((v) => qc.setQueryData(SEEKER_KEY, v), (e) => toast(errorText(e), "error"));
-  const feature = (kind: string, c: ModelChoice | null) => {
-    const features = { ...settings.features };
-    if (c) features[kind] = c;
-    else delete features[kind];
-    setting({ features });
-  };
-  const { row, group } = props.lay;
-  return group(
-    "Seeker",
-    <>
-      {row("默认", choicePicker("Seeker", settings, (c) => setting({ ...c })))}
-      {SEEKER_FEATURES.flatMap(([, rows]) => rows).map(([kind, label]) => row(label, choicePicker(label, settings.features[kind] ?? null, (c) => feature(kind, c), settings)))}
-    </>,
-  );
-}
-
-/** Rater: 默认, then each function, with its settings page's own hook. */
-function RaterPickers(props: { lay: Lay }) {
-  const { options: o, set } = useRaterOptions();
-  const setFeature = (f: RaterFeature, choice: RaterChoice | null) => {
-    const features = { ...o.features };
-    if (choice) features[f] = choice;
-    else delete features[f];
-    set({ ...o, features });
-  };
-  const { row, group } = props.lay;
-  return group(
-    "Rater",
-    <>
-      {row("默认", choicePicker("Rater", o, (c) => set({ ...o, ...c })))}
-      {RATER_FEATURES.map(([f, label]) => row(label, choicePicker(label, o.features[f] ?? null, (c) => setFeature(f, c as RaterChoice | null), o)))}
-    </>,
-  );
 }

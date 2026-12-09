@@ -3,15 +3,16 @@
 // 清理 and 环境 (sorted into classes, 1.1.5): JanitorLists.tsx. 备份 (1.1.0): JanitorBackup.tsx.
 // Agent (阶段 8): DevJanitor's own conversation (not in 柚子's list) with its model and 思考 above it; its
 // cards (JanitorCards.tsx) under the replies; 新对话 drops the old one.
-// 设置: which categories 一键清理 holds (with their class's sticker) and their names (click to rename), how many
-// days make a project 很久没动 (not undone); the Agent's rules (rename, 删: one undo step each); its SKILL (mine to
-// rewrite, in its own framed box) and the rest it's told.
+// 手册 (was 设置, path `settings`): which categories 一键清理 holds (with their class's sticker) and their names (click to
+// rename), how many days make a project 很久没动 (not undone); the Agent's rules (rename, 删: one undo step each); then the
+// Agent's 预设, prompts (its SKILL mine to rewrite; 开头和现状 is what the program writes each time), tools and flow
+// (handbook/AssistantBook.tsx).
 // Everything but the buttons is selectable (copy a path, a size, a card's command).
 // Opening the page scans in the background unless the last scan is fresh; the last result shows meanwhile.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, FolderOpen, Plus, SquarePen, Trash2, X } from "@/shared/icons";
+import { ChevronRight, FolderOpen, Plus, Trash2, X } from "@/shared/icons";
 import { ClassBadge, CleanTab, EnvTab } from "./JanitorLists";
 import { useSubNav, useSubPage } from "@/app/subpage";
 import { HelpTip, Section } from "@/shared/sections";
@@ -26,9 +27,10 @@ import { Transcript, type TranscriptHandle } from "../Transcript";
 import { PrepNotices, messagesKey } from "../useChat";
 import { JanitorCards } from "./JanitorCards";
 import { BackupBar, BackupTab, type BackupView } from "./JanitorBackup";
-import { JANITOR_KEY, bytes, dayOf, janitorApi, type JanitorOverview, type JanitorRing } from "./janitorApi";
+import { AGENT_KEY, JANITOR_KEY, bytes, dayOf, janitorApi, type JanitorOverview, type JanitorRing } from "./janitorApi";
 import { showDialog } from "@/shared/dialog";
 import { useYouziNav } from "../handbook/nav";
+import { AssistantBook } from "../handbook/AssistantBook";
 import { pad } from "@/shared/dates";
 
 type Tab = "disk" | "clean" | "backup" | "env" | "agent" | "settings";
@@ -234,8 +236,6 @@ function findRing(n: JanitorRing, path: string): JanitorRing | null {
 
 // ---- Agent ----
 
-export const AGENT_KEY = [...JANITOR_KEY, "agent"];
-
 function AgentTab() {
   const agent = useQuery({ queryKey: AGENT_KEY, queryFn: janitorApi.agent });
   if (agent.isError) return <EmptyState title="Agent 暂时打不开" hint={errorText(agent.error)} action={<Button onClick={() => void agent.refetch()}>重试</Button>} />;
@@ -368,7 +368,7 @@ function SettingsTab() {
           <span className="shrink-0 whitespace-nowrap">天</span>
         </div>
       </Section>
-      <AgentPrompt />
+      <AssistantBook id="janitor" presets promptActions={<AgentHead />} />
     </div>
   );
 }
@@ -411,30 +411,18 @@ function NameEdit(props: { name: string; hint?: string; onSave: (name: string) =
 
 const PROMPT_KEY = [...JANITOR_KEY, "prompt"];
 
-/** What the Agent is told: its SKILL (mine to rewrite in the 手册 → 提示词) and what the program writes each time (the
- *  opening and the situation now). */
-function AgentPrompt() {
-  const nav = useYouziNav();
+/** What the program writes before the SKILL each time: the opening and the situation now (read again on each click). */
+function AgentHead() {
   const prompt = useQuery({ queryKey: PROMPT_KEY, queryFn: janitorApi.agentPrompt, refetchOnMount: "always" });
   const [showing, setShowing] = useState(false);
   const p = prompt.data;
-  if (!p) return null;
   return (
-    <Section
-      bare
-      title="发给 Agent 的说明"
-      actions={
-        <>
-          <Button variant="ghost" onClick={() => { void prompt.refetch(); setShowing(true); }}>开头和现状</Button>
-          <Button variant="ghost" onClick={() => nav.prompt("janitor.skill")}>
-            <SquarePen size={14} /> 改
-          </Button>
-        </>
-      }
-    >
-      <pre className="selectable max-h-[28rem] overflow-y-auto rounded-control bg-muted/50 px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap">{p.skill}</pre>
-      {showing && createPortal(<PromptHead text={`${p.head}\n\n## 现在的情况\n${p.situation}`} onClose={() => setShowing(false)} />, document.body)}
-    </Section>
+    <>
+      <Button variant="ghost" disabled={!p} onClick={() => (void prompt.refetch(), setShowing(true))}>
+        开头和现状
+      </Button>
+      {showing && p && createPortal(<PromptHead text={`${p.head}\n\n## 现在的情况\n${p.situation}`} onClose={() => setShowing(false)} />, document.body)}
+    </>
   );
 }
 

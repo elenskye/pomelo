@@ -1,4 +1,4 @@
-// 翻译 (the first 助手; rules in Rust assistants/translate.rs): two tabs. 翻译: 源语言 ⇄ 目标语言, 模型 and 思考 in
+// 翻译 (the first 助手; rules in Rust assistants/translate.rs): three tabs (手册, 2.1.0 P3: handbook/AssistantBook.tsx). 翻译: 源语言 ⇄ 目标语言, 模型 and 思考 in
 // one row, 原文 above and 译文 below (copy; while it runs the status, after it the model it used and how it
 // ended). 提示词: the user's own paragraph, one keyword per group (click again to drop it) and what the
 // model is told. Settings are saved as they change, the 原文 as typed; only the last time is kept. A run
@@ -12,11 +12,24 @@ import { useSubNav, useSubPage } from "@/app/subpage";
 import { LanguagePickers, TranslateOutput, useTranslator } from "./translator";
 import { MdField } from "@/shared/editor/MdField";
 import { chipLook } from "./select";
+import { AssistantBook } from "../handbook/AssistantBook";
+
+type Tab = "translate" | "prompt" | "handbook";
 
 export function TranslatePage() {
-  const [tab, setTab] = useSubPage<"translate" | "prompt">("translate");
-  useSubNav("translate", (p) => setTab(p as "translate" | "prompt"));
+  const [tab, setTab] = useSubPage<Tab>("translate");
+  useSubNav("translate", (p) => setTab(p as Tab));
   const { data, input, settings, typed, change, run, stop } = useTranslator();
+  if (tab === "handbook")
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col px-8">
+        <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
+          <div className="mx-auto max-w-3xl py-5 text-sm">
+            <AssistantBook id="translate" presets />
+          </div>
+        </div>
+      </div>
+    );
   if (!data || input == null || !settings) return <div className="flex-1" />;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col px-8 pb-1">

@@ -1,11 +1,13 @@
 // 手册 → 工具: Rust's list (youzi/tools/: each tool's group, effect, who gets it, its skill, its fields and parameters); a
-// row opens the tool in a dialog. The groups in two columns when the chapter is wide (Columns.tsx).
+// row opens the tool in a dialog. The groups in two columns when the chapter is wide (Columns.tsx). Tools only the 助手 with
+// their own 手册 get (nav.ts `OWN_BOOKS`) are listed there instead (AssistantBook.tsx, with the same row and dialog).
 import { useState } from "react";
 import { CircleCheck, Eye, Hammer } from "@/shared/icons";
 import { Tip } from "@/shared/handParts";
 import { Section } from "@/shared/sections";
 import { useHandbook, type HandbookTool, type ToolEffect } from "../api";
 import { Columns, ROW, ViewDialog } from "./Columns";
+import { inYouziBook } from "./nav";
 
 const EFFECT: Record<ToolEffect, { label: string; color: string; icon: typeof Eye }> = {
   read: { label: "只读", color: "var(--muted-foreground)", icon: Eye },
@@ -39,7 +41,7 @@ export function ToolsChapter() {
     <>
       <Columns
         items={book.groups.map((g) => {
-          const tools = book.tools.filter((t) => t.group === g);
+          const tools = book.tools.filter((t) => t.group === g && inYouziBook.tool(t.who));
           return {
             key: g,
             weight: 2 + tools.length,
@@ -70,7 +72,7 @@ const Chips = (props: { tool: HandbookTool }) => {
   );
 };
 
-function ToolRow(props: { tool: HandbookTool; onOpen: () => void }) {
+export function ToolRow(props: { tool: HandbookTool; onOpen: () => void }) {
   const t = props.tool;
   return (
     <div className="border-b last:border-b-0">
@@ -89,7 +91,7 @@ function ToolRow(props: { tool: HandbookTool; onOpen: () => void }) {
 }
 
 /** A tool: what it does, what it needs from me, its parameters. */
-function ToolDialog(props: { tool: HandbookTool; onClose: () => void }) {
+export function ToolDialog(props: { tool: HandbookTool; onClose: () => void }) {
   const t = props.tool;
   return (
     <ViewDialog title={t.label} onClose={props.onClose}>

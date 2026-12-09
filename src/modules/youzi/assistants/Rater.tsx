@@ -26,6 +26,7 @@ import { SeekerRules, type SeekerWrite } from "./SeekerLibrary";
 import { SeekerDiff } from "./SeekerParts";
 import { flushSeekerDraft } from "./seekerDraft";
 import { SEEKER_KEY, seekerApi, type SeekerRecord, type SeekerWorkspace } from "./seekerApi";
+import { AssistantBook } from "../handbook/AssistantBook";
 import { RATER_CATEGORIES, RATER_FEATURES, RATER_KEY, RATER_LIMIT, RATER_MODES, RATER_OPTIONS_KEY, RATER_POLISH, RATER_PRACTICE_KEY, RATER_UNSURE, RATER_USES, raterApi, type RaterAsk, type RaterBank, type RaterCan, type RaterChoice, type RaterFeature, type RaterOptions, type RaterProposal, type RaterQuestion } from "./raterApi";
 
 type Tab = "bank" | "cards" | "interview" | "rules" | "settings";
@@ -87,10 +88,11 @@ export function useRaterOptions() {
   return { options: options.data ?? { model: null, features: {} }, set };
 }
 
-/** The settings page's sections: the default, then each function by where it is. */
+/** The 手册 page's sections: the default, then each function by where it is. */
 const SETTING_GROUPS: [string, RaterFeature[]][] = [["题库", ["suggest", "polish"]], ["卡片练习", ["pick", "follow", "comment"]], ["面试", ["prep"]], ["复盘", ["record", "summary"]]];
 
-/** 设置: the default 预设; each function follows it (跟默认) or has its own. */
+/** 手册 (was 设置, path `settings`): the default 预设; each function follows it (跟默认) or has its own. Then its prompts,
+ *  tools and flow (handbook/AssistantBook.tsx). */
 function RaterSettings(props: { options: RaterOptions; set: (o: RaterOptions) => void }) {
   const o = props.options;
   const label = (f: RaterFeature) => RATER_FEATURES.find(([k]) => k === f)![1].split(" · ").at(-1)!;
@@ -98,6 +100,7 @@ function RaterSettings(props: { options: RaterOptions; set: (o: RaterOptions) =>
   return <div className="-m-1 flex-1 overflow-y-auto p-1"><div className="mx-auto max-w-3xl py-5">
     <Section title="默认"><ModelRow label="模型" name="默认" choice={o} onChange={(c) => props.set({ ...o, ...c })} /></Section>
     {SETTING_GROUPS.map(([title, fs]) => <Section key={title} title={title}>{fs.map((f) => <ModelRow key={f} label={label(f)} choice={o.features[f] ?? null} fallback={o} onChange={(c) => setFeature(f, c)} />)}</Section>)}
+    <AssistantBook id="rater" />
   </div></div>;
 }
 

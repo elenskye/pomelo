@@ -99,6 +99,8 @@ export type JanitorChoice = { model: string | null };
 type JanitorAgent = { session: number; choice: JanitorChoice };
 
 export const JANITOR_KEY = ["janitor"] as const;
+/** The Agent's conversation and 预设 (its tab, and its 手册's picker). */
+export const AGENT_KEY = [...JANITOR_KEY, "agent"];
 
 export const janitorApi = {
   overview: () => invoke<JanitorOverview>("janitor_overview"),

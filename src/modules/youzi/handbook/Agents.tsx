@@ -1,5 +1,6 @@
 // 手册 → 子代理: a card each (Rust handbook.rs): its 预设 (picked here when Places.tsx has it), its prompts (each opens its
 // dialog, PromptEdit.tsx), tools and flow. Two columns when the chapter is wide enough for the flow charts (Columns.tsx).
+// The 助手 with their own 手册 (nav.ts `OWN_BOOKS`) are left out: the same is there (AssistantBook.tsx).
 import { useState, type ReactNode } from "react";
 import { useHandbook, type HandbookAgent, type HandbookPrompt, type HandbookTool } from "../api";
 import { FlowChart } from "../FlowChart";
@@ -8,6 +9,7 @@ import { AgentPresets, agentPicks } from "./Places";
 import { Columns } from "./Columns";
 import { PromptDialog, UpgradeDot } from "./PromptEdit";
 import { chip } from "./Tools";
+import { inYouziBook } from "./nav";
 
 export function AgentsChapter() {
   const book = useHandbook().data;
@@ -15,7 +17,7 @@ export function AgentsChapter() {
   return (
     <Columns
       roomy
-      items={book.agents.map((a) => ({
+      items={book.agents.filter((a) => inYouziBook.agent(a.id)).map((a) => ({
         key: a.id,
         // about rows: name and 预设, its prompts and tools, two a flow step
         weight: 3 + a.profiles.length + (a.prompts.length ? 1 : 0) + Math.ceil(a.tools.length / 5) + 2 * a.flow.length,

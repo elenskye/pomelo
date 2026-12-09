@@ -1,7 +1,7 @@
 // 柚子 → 手册 → 看全文 (2.0 P4, P8): what the next message sends before its own words, block by block with its size
 // (tidy.rs `whole`): for the main conversation or a 子对话 the system part, the earlier summaries, the recent text as is
 // and what the last question recalled; for a 子代理 each of its prompts as sent. The picker in the title switches. A block
-// opens in a dialog: the system part and prompts as Markdown, the rest as written.
+// opens in a dialog: the system part and prompts as Markdown, the rest as written. The 助手 with their own 手册 (nav.ts) aren't offered.
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Dropdown } from "@/shared/Dropdown";
@@ -9,6 +9,7 @@ import { Section } from "@/shared/sections";
 import { tokens, useHandbook, useSides, youziApi, type WholeBlock } from "../api";
 import { MarkdownView } from "../MarkdownView";
 import { ROW, ViewDialog } from "./Columns";
+import { inYouziBook } from "./nav";
 
 const NAMES: Record<Exclude<WholeBlock["key"], "prompt">, string> = { system: "底子和人设", earlier: "更早的摘要", raw: "最近的原文", recalled: "上一句想起的" };
 
@@ -21,7 +22,7 @@ export function WholeChapter() {
   const [target, setTarget] = useState("main");
   const sides = useSides().data ?? [];
   const agents = useHandbook().data?.agents ?? [];
-  const options = [{ value: "main", label: "主对话" }, ...sides.map((s) => ({ value: `side:${s.id}`, label: s.title || "子对话", group: "子对话" })), ...agents.filter((a) => a.prompts.length).map((a) => ({ value: `agent:${a.id}`, label: a.name, group: "子代理" }))];
+  const options = [{ value: "main", label: "主对话" }, ...sides.map((s) => ({ value: `side:${s.id}`, label: s.title || "子对话", group: "子对话" })), ...agents.filter((a) => a.prompts.length && inYouziBook.agent(a.id)).map((a) => ({ value: `agent:${a.id}`, label: a.name, group: "子代理" }))];
   // a 子对话 deleted meanwhile: back to the main conversation
   const now = options.some((o) => o.value === target) ? target : "main";
   const whole = useQuery({ queryKey: ["youzi", "whole", now], queryFn: () => youziApi.whole(now), refetchOnMount: "always" }).data;

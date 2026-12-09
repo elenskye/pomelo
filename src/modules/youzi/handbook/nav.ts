@@ -1,5 +1,6 @@
 // Ways into 柚子's pages from elsewhere (2.0 P1): its 手册 at a chapter, and a conversation on the
 // 柚子 page (2.0 P3: the main one, or a 子对话 there, which moves on to 子对话). Both go by the location's state, like a 全局搜索 hit (shared/open.ts): the page picks it up and clears it.
+// Also the one list of the 助手 that have their own 手册 (2.1.0 P3, `OWN_BOOKS`).
 import { useTabs } from "@/app/tabs";
 
 export type Chapter = "tools" | "skills" | "prompts" | "persona" | "memo" | "sides" | "templates" | "agents" | "whole" | "presets" | "places" | "services" | "privacy" | "mcp" | "data";
@@ -25,6 +26,32 @@ export const CHAPTERS: readonly { value: Chapter; label: string; icon: string }[
 
 export const isChapter = (v: unknown): v is Chapter => CHAPTERS.some((c) => c.value === v);
 
+/** The 助手 whose 预设, 提示词, 工具 and flow are in their own page's 手册 (2.1.0 P3, AssistantBook.tsx), not in 柚子's:
+ *  the 子代理 id (handbook.rs; their prompt keys start with `<id>.`), the prompt owner (prompts.rs `OWNERS`), the page,
+ *  and the tool scene only they get (tools/mod.rs `Scene::label`; a tool only these get leaves 柚子's 工具). */
+export const OWN_BOOKS = [
+  { id: "translate", owner: "Translator", path: "/translate/handbook", scene: null },
+  { id: "pub2md", owner: "Pub2MD", path: "/pub2md/settings", scene: "Pub2MD" },
+  { id: "seeker", owner: "Seeker", path: "/seeker/settings", scene: null },
+  { id: "rater", owner: "Rater", path: "/rater/settings", scene: "复盘记录" },
+  { id: "janitor", owner: "DevJanitor", path: "/janitor/settings", scene: "DevJanitor" },
+  { id: "atlas", owner: "Atlas", path: "/atlas/handbook", scene: null },
+] as const;
+export type BookId = (typeof OWN_BOOKS)[number]["id"];
+
+const OWN_IDS: readonly string[] = OWN_BOOKS.map((b) => b.id);
+const OWN_OWNERS: readonly string[] = OWN_BOOKS.map((b) => b.owner);
+const OWN_SCENES: readonly string[] = OWN_BOOKS.flatMap((b) => (b.scene ? [b.scene] : []));
+/** Still in 柚子's 手册: a 子代理 (by id), a prompt owner, a tool (by who gets it: someone besides these 助手). */
+export const inYouziBook = {
+  agent: (id: string) => !OWN_IDS.includes(id),
+  owner: (owner: string) => !OWN_OWNERS.includes(owner),
+  tool: (who: readonly string[]) => !who.length || who.some((w) => !OWN_SCENES.includes(w)),
+};
+
+/** The state that opens an assistant's 手册 with a prompt's dialog open (AssistantBook.tsx). */
+export const bookState = (prompt: string) => ({ bookPrompt: prompt });
+
 /** `prompt`: a prompt's key to open and scroll to (提示词). */
 export type HandbookRequest = { chapter: Chapter; prompt?: string };
 
@@ -48,8 +75,11 @@ export function useYouziNav() {
   const tabs = useTabs();
   return {
     handbook: (chapter: Chapter) => tabs.open("/youzi/handbook", handbookState(chapter)),
-    /** 手册 → 提示词 with this prompt open (a page's own prompt: 今日简报, DevJanitor's SKILL). */
-    prompt: (key: string) => tabs.open("/youzi/handbook", handbookState("prompts", key)),
+    /** A prompt's dialog: in 柚子's 手册 → 提示词 (今日简报's), or in the 手册 of the 助手 it belongs to. */
+    prompt: (key: string) => {
+      const own = OWN_BOOKS.find((b) => key.startsWith(`${b.id}.`));
+      tabs.open(own ? own.path : "/youzi/handbook", own ? bookState(key) : handbookState("prompts", key));
+    },
     kb: () => tabs.open("/youzi/kb"),
     session: (id: number) => tabs.open("/youzi/chat", sessionState(id)),
     side: (id: number) => tabs.open("/youzi/sides", sideState(id)),

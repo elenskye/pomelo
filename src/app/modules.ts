@@ -93,7 +93,8 @@ export const MODULES: ModuleDef[] = [
   },
 ];
 
-/** 柚子's 助手 as modules (names are the user's to choose). */
+/** 柚子's 助手 as modules (names are the user's to choose). 手册 (2.1.0 P3, handbook/AssistantBook.tsx) was 设置 on four of
+ *  them and keeps its path there (`settings`: open pages are saved by path). */
 export const ASSISTANT_MODULES: ModuleDef[] = [
   {
     id: "translate",
@@ -104,6 +105,7 @@ export const ASSISTANT_MODULES: ModuleDef[] = [
     subs: [
       { value: "translate", label: "Translator" },
       { value: "prompt", label: "提示词" },
+      { value: "handbook", label: "手册" },
     ],
   },
   {
@@ -115,7 +117,7 @@ export const ASSISTANT_MODULES: ModuleDef[] = [
     subs: [
       { value: "work", label: "Pub2MD" },
       { value: "prompt", label: "提示词" },
-      { value: "settings", label: "设置" },
+      { value: "settings", label: "手册" },
     ],
   },
   {
@@ -131,7 +133,7 @@ export const ASSISTANT_MODULES: ModuleDef[] = [
       { value: "rules", label: "规则" },
       { value: "apply", label: "网申" },
       { value: "history", label: "历史" },
-      { value: "settings", label: "设置" },
+      { value: "settings", label: "手册" },
     ],
   },
   {
@@ -145,7 +147,7 @@ export const ASSISTANT_MODULES: ModuleDef[] = [
       { value: "cards", label: "卡片" },
       { value: "interview", label: "面试" },
       { value: "rules", label: "规则" },
-      { value: "settings", label: "设置" },
+      { value: "settings", label: "手册" },
     ],
   },
   { id: "importer", label: "Importer", icon: FileInput, color: "var(--module-importer)", assistant: true, to: "/finance/import" },
@@ -161,11 +163,21 @@ export const ASSISTANT_MODULES: ModuleDef[] = [
       { value: "backup", label: "备份" },
       { value: "env", label: "环境" },
       { value: "agent", label: "Agent" },
-      { value: "settings", label: "设置" },
+      { value: "settings", label: "手册" },
     ],
   },
   // Atlas: 年度总结 as a 年度小报 (its own page, modules/atlas/; the writing is 柚子's 年度总结 schedule)
-  { id: "atlas", label: "Atlas", icon: ScrollText, color: "var(--module-atlas)", assistant: true },
+  {
+    id: "atlas",
+    label: "Atlas",
+    icon: ScrollText,
+    color: "var(--module-atlas)",
+    assistant: true,
+    subs: [
+      { value: "years", label: "Atlas" },
+      { value: "handbook", label: "手册" },
+    ],
+  },
 ];
 
 /** Pages that aren't modules: 首页, 模块坞, 设置. */

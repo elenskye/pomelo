@@ -1,11 +1,13 @@
 // 手册 → 提示词: Rust's list (prompts.rs) by owner, in two columns when the chapter is wide (Columns.tsx); a row opens the
 // prompt's dialog (PromptEdit.tsx). `focus`: one another page asked for (nav.ts), its dialog opened; `onFocused` tells the
-// page it was, so coming back to this chapter doesn't open it again.
+// page it was, so coming back to this chapter doesn't open it again. The 助手 with their own 手册 (nav.ts `OWN_BOOKS`) are
+// left out: their prompts are there.
 import { useEffect, useState } from "react";
 import { Section } from "@/shared/sections";
 import { useHandbook, type HandbookPrompt } from "../api";
 import { Columns, ROW } from "./Columns";
 import { PromptDialog, PromptMarks } from "./PromptEdit";
+import { inYouziBook } from "./nav";
 
 export function PromptsChapter(props: { focus: string | null; onFocused?: () => void }) {
   const book = useHandbook().data;
@@ -20,7 +22,7 @@ export function PromptsChapter(props: { focus: string | null; onFocused?: () => 
   return (
     <>
       <Columns
-        items={book.owners.map((o) => {
+        items={book.owners.filter(inYouziBook.owner).map((o) => {
           const list = book.prompts.filter((p) => p.owner === o);
           return {
             key: o,
@@ -40,7 +42,7 @@ export function PromptsChapter(props: { focus: string | null; onFocused?: () => 
   );
 }
 
-function PromptRow(props: { prompt: HandbookPrompt; onOpen: () => void }) {
+export function PromptRow(props: { prompt: HandbookPrompt; onOpen: () => void }) {
   const p = props.prompt;
   return (
     <div className="border-b last:border-b-0">

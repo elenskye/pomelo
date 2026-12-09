@@ -132,7 +132,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
             <Route path="seeker/:sub?" element={<Suspense fallback={null}><AssistantModule which="seeker" /></Suspense>} />
             <Route path="rater/:sub?" element={<Suspense fallback={null}><AssistantModule which="rater" /></Suspense>} />
             <Route path="janitor/:sub?" element={<Suspense fallback={null}><AssistantModule which="janitor" /></Suspense>} />
-            <Route path="atlas" element={<Suspense fallback={null}><AtlasPage /></Suspense>} />
+            <Route path="atlas/:sub?" element={<Suspense fallback={null}><AtlasPage /></Suspense>} />
             <Route path="importer" element={<Navigate to="/finance/import" replace />} />
             <Route path="calendar" element={<CalendarPage />} />
             <Route path="settings/:sub?" element={<SettingsPage />} />

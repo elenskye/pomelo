@@ -23,13 +23,15 @@ import { useSubNav, useSubPage } from "@/app/subpage";
 import { Row, Section } from "@/shared/sections";
 import { Switch } from "@/shared/ui";
 import { PickRow } from "./select";
+import { AssistantBook } from "../handbook/AssistantBook";
 
 type Tab = "resume" | "library" | "dossiers" | "rules" | "apply" | "history" | "settings";
 /** The sub-pages that follow 中文 / English (档案 and 网申 are both languages'). */
 const BY_LANG: Tab[] = ["resume", "library", "rules", "history", "settings"];
 const entryText = (e: SeekerEntry) => [e.time, e.name, e.role, e.location, e.note, ...e.points.map((p) => p.text)].filter(Boolean).join("\n");
 const EMPTY: SeekerCatalog = { records: [], revisions: [], groups: [], settings: { model: null, features: {}, cloudAllowed: false } };
-/** 设置: each AI function by where it is (Rust model.rs `FUNCTIONS`); each follows the default or has its own. */
+/** 手册 (was 设置, path `settings`): each AI function by where it is (Rust model.rs `FUNCTIONS`); each follows the default or
+ *  has its own. Under them its prompts, tools and flow (handbook/AssistantBook.tsx). */
 export const SEEKER_FEATURES: [string, [string, string][]][] = [["简历", [["select", "按 JD 推荐素材"], ["review", "审查整份简历"], ["polish", "润色要点"], ["summary", "按 JD 改写 Summary"]]], ["素材", [["material", "润色一条素材"]]]];
 /** What a 审查 / 润色要点 / Summary left, for its line. */
 function reviewed(kind: string, r: SeekerReviewed): string {
@@ -205,6 +207,7 @@ export function SeekerPage() {
         <ModelRow label="默认" choice={settings} onChange={(c) => setting({ ...c })} />
       </Section>
       {SEEKER_FEATURES.map(([title, rows]) => <Section key={title} title={title}>{rows.map(([kind, label]) => <ModelRow key={kind} label={label} choice={settings.features[kind] ?? null} fallback={settings} onChange={(c) => { const features = { ...settings.features }; if (c) features[kind] = c; else delete features[kind]; setting({ features }); }} />)}</Section>)}
+      <AssistantBook id="seeker" />
     </div></div>}
     {drawer && tab === "resume" && <div className="absolute inset-0 z-20 flex justify-end xl:hidden" onClick={() => setDrawer(null)}><aside className="pm-panel my-1 mr-1 flex w-80 max-w-full animate-slide-in flex-col" data-hand="card" data-seed="1502" data-amp="0.8" onClick={(e) => e.stopPropagation()}><div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-4"><Button className="self-end" variant="ghost" aria-label="关闭面板" onClick={() => setDrawer(null)}><X size={16} /></Button>{drawer === "materials" ? materialPanel : assistantPanel}</div></aside></div>}
     {exporting && <SeekerExportDialog lang={lang} folder={data.folder} job={draft?.job} flush={flush} saved={(next) => qc.setQueryData(SEEKER_KEY, next)} close={() => setExporting(false)} />}

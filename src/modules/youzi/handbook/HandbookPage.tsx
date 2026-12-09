@@ -5,7 +5,8 @@
 // 人格 (2.0 P3, Persona.tsx) edits the persona; 记忆本 (2.0 P5, Memo.tsx); 子对话模板 and 提示词模板 (2.0 P6:
 // SideTemplates.tsx, PromptTemplates.tsx); 每处的预设 (2.0 P8, Places.tsx); MCP (Mcp.tsx); 看全文 (2.0 P4, Whole.tsx) shows
 // what a conversation's next message sends, block by block. The chapter open last is remembered; other pages open one with
-// the location's state (nav.ts).
+// the location's state (nav.ts). The 助手 with a 手册 of their own (2.1.0 P3, nav.ts `OWN_BOOKS`, AssistantBook.tsx) are left
+// out of 工具, 提示词, 子代理, 每处的预设 and 看全文.
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { usePageContext } from "@/app/pageContext";
@@ -25,7 +26,7 @@ import { PresetsChapter } from "./Presets";
 import { WholeChapter } from "./Whole";
 import { ToolsChapter } from "./Tools";
 import { ChapterList, useChapters } from "./ChapterList";
-import { isChapter, type Chapter, type HandbookRequest } from "./nav";
+import { inYouziBook, isChapter, type Chapter, type HandbookRequest } from "./nav";
 
 /** Chapters that fill the room and scroll inside themselves (a list beside a pane). */
 const FILL: Chapter[] = ["skills", "sides", "templates"];
@@ -45,7 +46,8 @@ export function HandbookPage() {
   useEffect(() => {
     if (req?.prompt) setFocus(req.prompt);
   }, [req]);
-  const upgraded = useHandbook().data?.prompts.some((p) => p.base != null) ?? false;
+  // only the prompts listed here: the 助手 with their own 手册 show theirs there
+  const upgraded = useHandbook().data?.prompts.some((p) => p.base != null && inYouziBook.owner(p.owner)) ?? false;
   const chapters = useChapters();
   usePageContext({ module: "youzi", page: `手册 · ${chapters.list.find((c) => c.value === shown)?.label ?? ""}` });
   return (

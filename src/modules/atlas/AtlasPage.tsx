@@ -9,10 +9,13 @@
 //   newest run there is) with that design, to look at it. A run is drawn with the newest release of the line it was made
 //   for (designs.ts `resolve`: a patch replaces the earlier ones, so 1.0.0 and 1.0.1 runs show as 1.0.2).
 // 立即运行 writes this year up to today; 补做 writes a past year. The 小报 opens over the desk (Journey.tsx).
+// Its second page (2.1.0 P3) is its 手册: 年度总结's 预设, prompts and flow (handbook/AssistantBook.tsx).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { moduleById } from "@/app/modules";
+import { useSubNav, useSubPage } from "@/app/subpage";
 import { useTabs } from "@/app/tabs";
+import { AssistantBook } from "@/modules/youzi/handbook/AssistantBook";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { reducedMotion } from "@/shared/hand";
 import { ChevronLeft, ChevronRight, Play, Plus, TimeTravel, X } from "@/shared/icons";
@@ -142,8 +145,13 @@ export default function AtlasPage() {
   const { data: o } = useAtlasOverview();
   const [open, setOpen] = useState<{ id: number; desk: boolean; design?: string } | null>(null);
   const [view, setView] = useState<View>({ at: "years" });
-  // 首页's envelope (kind "envelope": the envelope first) and anything else that names a run
-  useOpenRequest((h) => setOpen({ id: h.id, desk: h.kind === "envelope" }));
+  const [sub, setSub] = useSubPage<"years" | "handbook">("atlas");
+  useSubNav("atlas", (p) => setSub(p as "years" | "handbook"));
+  // 首页's envelope (kind "envelope": the envelope first) and anything else that names a run (from the 手册 too)
+  useOpenRequest((h) => {
+    setSub("years");
+    setOpen({ id: h.id, desk: h.kind === "envelope" });
+  });
   // testing in the real window without clicking (docs/testing.md「真实窗口」): the setting `dev.atlas` names a run to
   // open once, like `dev.open` names the page
   useEffect(() => {
@@ -175,6 +183,19 @@ export default function AtlasPage() {
       .catch(() => {});
   }, []);
 
+  if (sub === "handbook")
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <PageHeader title={m.label} />
+        <div className="flex min-h-0 flex-1 flex-col px-8">
+          <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
+            <div className="mx-auto max-w-3xl py-5 text-sm">
+              <AssistantBook id="atlas" presets />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
   if (!o) return <div className="flex h-full flex-col"><PageHeader title={m.label} /></div>;
   const thisYear = o.today.slice(0, 4);
   const newest = (a: Entry, b: Entry) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id;
