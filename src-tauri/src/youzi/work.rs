@@ -3,19 +3,17 @@
 //!   lists and tables, and the sources it cites listed under 「出处」 at the end. Into a folder the user
 //!   picks (remembered: preference `work.folder`, default ~/Documents), named after the reply's first
 //!   heading (else the conversation) and the date; an existing file is never overwritten (「 (2)」…).
-//! - 改文件 (improve-10: the plugin library's Word 工具箱 / 文本工具箱, skills/toolbox.rs, used when 柚子
-//!   decides): a file (Markdown, plain text, Word) read in place (never copied; no backup kept — the
-//!   user's choice) as numbered paragraphs (a table, a field, an empty paragraph 不能改); each change the
-//!   model proposes is checked (a Word change must keep its formatting, word::check) into the reply's
-//!   card (`file_edits`, one file per reply, the file's sha256 when first proposed): each change shows
-//!   its paragraph before and after, ticked. 写入文件 writes the ticked ones — refused when the file
-//!   changed since — and nothing else in the file moves. Markdown / text keep their line endings and
-//!   encoding (UTF-8 with or without BOM, UTF-16). A card can instead hold a new Word document (Word
-//!   工具箱 create: its name and Markdown), saved where the user picks when they confirm.
-//! - Excel 工具箱 (v2.1.0: the engine's write tools, drafts.rs): a card of steps (`file_edit_steps`) whose items are the
-//!   engine's (`step` set, the item in `payload`), for a workbook (`excel`) or a new one (`new-excel`); written by
-//!   replaying the steps (drafts.rs), then here (`replace_file`, `written`, `saved_new`). An older Excel card (items
-//!   without `step`) still shows; writing it is refused.
+//! - 改文件 (improve-10: the plugin library's 文本工具箱, skills/toolbox.rs, used when 柚子 decides): a file (Markdown,
+//!   plain text) read in place (never copied; no backup kept — the user's choice) as numbered paragraphs; each change the
+//!   model proposes goes into the reply's card (`file_edits`, one file per reply, the file's sha256 when first
+//!   proposed): each change shows its paragraph before and after, ticked. 写入文件 writes the ticked ones — refused when
+//!   the file changed since — and nothing else in the file moves. Markdown / text keep their line endings and encoding
+//!   (UTF-8 with or without BOM, UTF-16).
+//! - Excel 工具箱 and Word 工具箱 (v2.1.0: the engine's write tools, drafts.rs): a card of steps (`file_edit_steps`) whose
+//!   items are the engine's (`step` set, the item in `payload`), for a workbook (`excel`), a document (`word`) or a new
+//!   one (`new-excel`, `new-word`); written by replaying the steps (drafts.rs), then here (`replace_file`, `written`,
+//!   `saved_new`). An older Excel or Word card (items without `step`: Pomelo's own Word 工具箱 before the engine's) still
+//!   shows; writing or saving it is refused (`OLD`).
 //! - Older questions picked their file (message_edit_files); a new version of one still has it.
 //! - Writing a file isn't undoable (it is outside Pomelo's data); proposing, writing and cancelling
 //!   aren't either (like sending).
@@ -32,6 +30,8 @@ use tauri::{AppHandle, Manager, State};
 pub const EXTS: &[&str] = &["md", "markdown", "txt", "text", "docx"];
 const MAX_TEXT: u64 = 5 * 1024 * 1024;
 const MAX_WORD: u64 = 50 * 1024 * 1024;
+/// A card from before the engine's (an Excel or Word one without steps).
+const OLD: &str = "这张是旧的卡片，写不了了：让柚子重新改一次";
 const MAX_ITEMS: usize = 5000;
 const FOLDER: &str = "work.folder";
 
@@ -68,20 +68,22 @@ enum Enc {
     Utf16 { le: bool },
 }
 
+/// The text with \n line ends, whether it had \r\n, how it was encoded, and its paragraphs (byte ranges of the
+/// blocks between blank lines).
 #[derive(Debug, Clone)]
-enum Raw {
-    /// The text with \n line ends, whether it had \r\n, how it was encoded, and its paragraphs (byte
-    /// ranges of the blocks between blank lines).
-    Text { body: String, crlf: bool, enc: Enc, blocks: Vec<(usize, usize)> },
-    Word { bytes: Vec<u8>, docx: word::Docx },
+struct Raw {
+    body: String,
+    crlf: bool,
+    enc: Enc,
+    blocks: Vec<(usize, usize)>,
 }
 
-/// A file read for changing: its paragraphs (text, why it can't be changed) and what it was.
+/// A text file read for changing: its paragraphs and what it was.
 #[derive(Debug, Clone)]
 pub struct Doc {
-    /// markdown | text | word
+    /// markdown | text
     pub kind: &'static str,
-    pub items: Vec<(String, Option<&'static str>)>,
+    pub items: Vec<String>,
     pub sha256: String,
     raw: Raw,
 }
@@ -154,17 +156,15 @@ pub fn read(path: &Path) -> Result<Doc, String> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let bytes = std::fs::read(path).map_err(|_| "读不了这个文件，可能已经移走或删除了".to_string())?;
     let sha256 = super::pdf::sha256_hex(&bytes);
-    let doc = if ext == "docx" {
-        let docx = word::read_docx(&bytes)?;
-        Doc { kind: "word", items: docx.items.iter().map(|i| (i.text.clone(), i.fixed)).collect(), sha256, raw: Raw::Word { bytes, docx } }
-    } else {
-        let (text, enc) = decode(&bytes)?;
-        let crlf = text.contains("\r\n");
-        let body = text.replace("\r\n", "\n");
-        let blocks = blocks(&body);
-        let items = blocks.iter().map(|(a, b)| (body[*a..*b].to_string(), None)).collect();
-        Doc { kind: if ext.starts_with("md") || ext == "markdown" { "markdown" } else { "text" }, items, sha256, raw: Raw::Text { body, crlf, enc, blocks } }
-    };
+    if ext == "docx" {
+        return Err("Word 用 Word 工具箱改".into());
+    }
+    let (text, enc) = decode(&bytes)?;
+    let crlf = text.contains("\r\n");
+    let body = text.replace("\r\n", "\n");
+    let blocks = blocks(&body);
+    let items = blocks.iter().map(|(a, b)| body[*a..*b].to_string()).collect();
+    let doc = Doc { kind: if ext.starts_with("md") || ext == "markdown" { "markdown" } else { "text" }, items, sha256, raw: Raw { body, crlf, enc, blocks } };
     if doc.items.is_empty() {
         return Err("文件里没有文字".into());
     }
@@ -176,43 +176,31 @@ pub fn read(path: &Path) -> Result<Doc, String> {
 
 /// The file's bytes with `changes` ((paragraph index, new text)) made.
 pub fn apply(doc: &Doc, changes: &[(usize, String)]) -> Result<Vec<u8>, String> {
-    match &doc.raw {
-        Raw::Word { bytes, .. } => word::edit_docx(bytes, changes),
-        Raw::Text { body, crlf, enc, blocks } => {
-            let mut sorted: Vec<&(usize, String)> = changes.iter().collect();
-            sorted.sort_by(|a, b| b.0.cmp(&a.0));
-            let mut out = body.clone();
-            for (i, new) in sorted {
-                let (a, b) = *blocks.get(*i).ok_or("没有这一段")?;
-                let new = new.trim_end_matches('\n');
-                if new.trim().is_empty() {
-                    // a removed paragraph takes the blank lines after it (before it, when last)
-                    let (a, b) = match (blocks.get(i + 1), i.checked_sub(1).map(|p| blocks[p])) {
-                        (Some(next), _) => (a, next.0),
-                        (None, Some(prev)) => (prev.1, b),
-                        (None, None) => (a, b),
-                    };
-                    out.replace_range(a..b, "");
-                } else {
-                    out.replace_range(a..b, new);
-                }
-            }
-            Ok(encode(&out, *crlf, *enc))
+    let Raw { body, crlf, enc, blocks } = &doc.raw;
+    let mut sorted: Vec<&(usize, String)> = changes.iter().collect();
+    sorted.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut out = body.clone();
+    for (i, new) in sorted {
+        let (a, b) = *blocks.get(*i).ok_or("没有这一段")?;
+        let new = new.trim_end_matches('\n');
+        if new.trim().is_empty() {
+            // a removed paragraph takes the blank lines after it (before it, when last)
+            let (a, b) = match (blocks.get(i + 1), i.checked_sub(1).map(|p| blocks[p])) {
+                (Some(next), _) => (a, next.0),
+                (None, Some(prev)) => (prev.1, b),
+                (None, None) => (a, b),
+            };
+            out.replace_range(a..b, "");
+        } else {
+            out.replace_range(a..b, new);
         }
     }
+    Ok(encode(&out, *crlf, *enc))
 }
 
-/// Whether item `i` is a Word table (a line per row, its cells' text can change).
-pub fn is_table(doc: &Doc, i: usize) -> bool {
-    matches!(&doc.raw, Raw::Word { docx, .. } if docx.items.get(i).is_some_and(|x| x.is_table()))
-}
-
-/// Whether paragraph `i` can become `new` (Word: with its formatting kept).
-pub fn check(doc: &Doc, i: usize, new: &str) -> Result<(), String> {
-    match &doc.raw {
-        Raw::Word { docx, .. } => word::check(docx, i, new),
-        Raw::Text { .. } => doc.items.get(i).map(|_| ()).ok_or_else(|| "没有这一段".into()),
-    }
+/// Whether paragraph `i` is there.
+pub fn check(doc: &Doc, i: usize) -> Result<(), String> {
+    doc.items.get(i).map(|_| ()).ok_or_else(|| "没有这一段".into())
 }
 
 // ---------- youzi.db ----------
@@ -260,9 +248,13 @@ pub struct EditItem {
     pub notes: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
-    /// A new workbook's sheet (excel_create): its first rows as a Markdown table (drafts.rs `sheet_preview`).
+    /// A new workbook's sheet (excel_create): its first rows as a Markdown table (drafts.rs `sheet_preview`); a new
+    /// document (word_create): its Markdown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+    /// Word's word on a paragraph (「样式 正文 → 标题 2」「格式变了，字一样」): not a warning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// A reply's proposed changes to a file.
@@ -272,7 +264,7 @@ pub struct FileEdit {
     pub run_id: i64,
     pub path: String,
     pub name: String,
-    /// markdown | text | word | excel | new-word | new-excel
+    /// markdown | text | word | excel | new-word | new-excel (word / new-word before 2.1.0: Pomelo's own)
     pub kind: String,
     pub total: i64,
     /// pending | written | cancelled
@@ -281,7 +273,8 @@ pub struct FileEdit {
     pub items: Vec<EditItem>,
 }
 
-/// A card's kind for a new Word document, for changes to a workbook and for a new one.
+/// A card's kind for changes to a document and a new one, to a workbook and a new one.
+pub const WORD: &str = "word";
 pub const NEW_WORD: &str = "new-word";
 pub const EXCEL: &str = "excel";
 pub const NEW_EXCEL: &str = "new-excel";
@@ -323,44 +316,14 @@ pub fn propose_change(conn: &Connection, run_id: i64, t: &Target, doc: &Doc, i: 
     Ok(())
 }
 
-/// A new file into the reply's card (a second one replaces it): its name, what the card shows, its data. Returns
-/// the folder it would go to (the last one used, else 文稿).
-fn propose_new(conn: &Connection, run_id: i64, file: &str, kind: &str, content: &str, payload: Option<&str>) -> Result<String, String> {
-    if let Some(e) = edit_of(conn, run_id)? {
-        if !is_new(&e.kind) {
-            return Err(format!("这条回答已经在改《{}》了：一条回答只做一件", e.name));
-        }
-        conn.execute("DELETE FROM file_edits WHERE run_id = ?1", [run_id]).map_err(err)?;
-    }
-    let folder = default_folder(conn);
-    conn.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, ?2, ?3, ?4, '', 0)", params![run_id, folder, file, kind]).map_err(err)?;
-    conn.execute("INSERT INTO file_edit_items (run_id, position, paragraph, before, after, payload) VALUES (?1, 0, 0, '', ?2, ?3)", params![run_id, content, payload]).map_err(err)?;
-    Ok(std::env::var("HOME").ok().and_then(|h| folder.strip_prefix(&h).map(|r| format!("~{r}"))).unwrap_or(folder))
-}
-
-/// A new Word document into the reply's card (its name and Markdown).
-pub fn propose_new_word(conn: &Connection, run_id: i64, name: &str, content: &str) -> Result<String, String> {
-    propose_new(conn, run_id, &format!("{name}.docx"), NEW_WORD, content, None)
-}
-
-/// Saves a proposed new document in `folder` as `name` (never over a file); the card then says where.
-pub fn create_word(conn: &Connection, run_id: i64, folder: &str, name: &str) -> Result<FileEdit, String> {
+/// Saving a new file whose card isn't the engine's (drafts.rs writes those): one from before, refused.
+pub fn create_old(conn: &Connection, run_id: i64) -> Result<FileEdit, String> {
     let e = edit_of(conn, run_id)?.filter(|e| is_new(&e.kind)).ok_or("找不到这份文档")?;
     if e.state != "pending" {
         return Err("这份文档已经处理过了".into());
     }
-    if e.kind == NEW_EXCEL {
-        // the engine's are written by drafts.rs; this is one from before
-        return Err(OLD_EXCEL.into());
-    }
-    let content = e.items.first().map(|i| i.after.clone()).unwrap_or_default();
-    let name = if name.trim().is_empty() { e.name.trim_end_matches(".docx").to_string() } else { name.to_string() };
-    let path = new_docx(conn, run_id, &content, folder, &name)?;
-    saved_at(conn, run_id, &path, &[])
+    Err(OLD.into())
 }
-
-/// An Excel card from before 2.1.0 (excel.rs is gone).
-const OLD_EXCEL: &str = "这张是旧的 Excel 卡片，写不了了：让柚子重新改一次";
 
 /// A new file saved for the card (`kept`: its items written).
 fn saved_at(conn: &Connection, run_id: i64, path: &str, kept: &[i64]) -> Result<FileEdit, String> {
@@ -423,6 +386,7 @@ pub fn edit_of(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, Strin
             };
             i.locked = step < last || (new && step == 1);
             i.preview = s("preview");
+            i.note = s("note").filter(|n| !n.is_empty());
         }
         i
     }).collect();
@@ -442,9 +406,9 @@ pub fn write(conn: &Connection, run_id: i64, positions: &[i64]) -> Result<FileEd
     let path = PathBuf::from(&e.path);
     let sha: String = conn.query_row("SELECT sha256 FROM file_edits WHERE run_id = ?1", [run_id], |r| r.get(0)).map_err(err)?;
     let changed = || format!("「{}」在这之间被改过了，没写进去：让柚子重新改一次", e.name);
-    if e.kind == EXCEL {
+    if e.kind == EXCEL || e.kind == WORD {
         // the engine's are written by drafts.rs; this is one from before
-        return Err(OLD_EXCEL.into());
+        return Err(OLD.into());
     }
     let doc = read(&path)?;
     if doc.sha256 != sha {
@@ -637,8 +601,7 @@ pub async fn youzi_file_edit_confirm(app: AppHandle, run_id: i64, positions: Vec
     app.state::<AppState>().youzi.with_db(|c| write(c, run_id, &positions))
 }
 
-/// Saves the new document a reply proposed (Word 工具箱 create; a new workbook: `positions` the ticked items, none
-/// = all).
+/// Saves the new workbook / document a reply proposed (`positions` the ticked items, none = all).
 #[tauri::command]
 pub async fn youzi_file_create_confirm(app: AppHandle, run_id: i64, folder: String, name: String, positions: Option<Vec<i64>>) -> Result<FileEdit, String> {
     let st = app.state::<AppState>();
@@ -652,7 +615,7 @@ pub async fn youzi_file_create_confirm(app: AppHandle, run_id: i64, folder: Stri
     if let Some(done) = replayed(&app, run_id, &positions, Some((&folder, &name))).await {
         return done;
     }
-    st.youzi.with_db(|c| create_word(c, run_id, &folder, &name))
+    st.youzi.with_db(|c| create_old(c, run_id))
 }
 
 #[tauri::command]
@@ -685,7 +648,7 @@ mod tests {
         std::fs::write(&p, "# 标题\r\n\r\n第一段，\r\n还是第一段。\r\n\r\n```\r\ncode\r\n\r\nmore\r\n```\r\n\r\n最后一段。\r\n").unwrap();
         let doc = read(&p).unwrap();
         assert_eq!(doc.kind, "markdown");
-        assert_eq!(doc.items.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["# 标题", "第一段，\n还是第一段。", "```\ncode\n\nmore\n```", "最后一段。"]);
+        assert_eq!(doc.items.iter().map(String::as_str).collect::<Vec<_>>(), ["# 标题", "第一段，\n还是第一段。", "```\ncode\n\nmore\n```", "最后一段。"]);
         let out = apply(&doc, &[(1, "改好的第一段。".into()), (3, String::new())]).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "# 标题\r\n\r\n改好的第一段。\r\n\r\n```\r\ncode\r\n\r\nmore\r\n```\r\n");
         // UTF-16 stays UTF-16

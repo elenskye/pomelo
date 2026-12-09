@@ -279,8 +279,8 @@ type KbFailed = { path: string; error: string };
 /** 改文件 (work.rs): the file a question asked to change, and the reply's proposed changes to it. */
 export type EditTarget = { path: string; name: string };
 /** An engine card's item (drafts.rs, `step` set): `op` + `index` the unit ticked together (its `follow` items go with it); `locked` can't be unticked. Older cards: no `step`. */
-export type EditItem = { position: number; paragraph: number; label?: string | null; before: string; after: string; checked: boolean; step?: number; op?: string; index?: number; follow?: boolean; kind?: string; sheet?: string; at?: string; status?: "ok" | "warning"; notes?: string[]; locked?: boolean; preview?: string };
-/** kind new-word (Word 工具箱 create): name, path = the folder it goes to (then the file), the Markdown in items[0].after. excel / new-excel: the engine's steps (items with `step`; a new sheet's first rows as Markdown in `preview`; older ones: label says where). */
+export type EditItem = { position: number; paragraph: number; label?: string | null; before: string; after: string; checked: boolean; step?: number; op?: string; index?: number; follow?: boolean; kind?: string; sheet?: string; at?: string; status?: "ok" | "warning"; notes?: string[]; locked?: boolean; preview?: string; note?: string };
+/** excel / new-excel / word / new-word: the engine's steps (items with `step`; a new sheet's first rows or a new document's Markdown in `preview`; Word's `note` says what else changed); path = a new file's folder (then the file). Older ones (no `step`): new-word's Markdown in items[0].after, excel's label says where. */
 export type FileEdit = { runId: number; path: string; name: string; kind: "markdown" | "text" | "word" | "excel" | "new-word" | "new-excel"; total: number; state: "pending" | "written" | "cancelled"; error: string | null; items: EditItem[] };
 /** 翻译 (assistants/translate.rs): its settings (`model` a 预设, null = 柚子现在选的; `keywords`: group → choice). */
 export type TranslateSettings = { source: string; target: string; model: string | null; prompt: string; keywords: Record<string, string> };

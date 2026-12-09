@@ -182,7 +182,8 @@ fn cited_block(text: &str, sources: &[super::cite::Source]) -> String {
 }
 
 /// 确认卡片（已确认）：each item, and whether it got written.
-/// 改文件: each changed paragraph before → after, and whether it was written.
+/// 改文件: each changed paragraph before → after, and whether it was written (a new file: its content, the engine's in
+/// `preview`).
 fn edit_block(e: &super::work::FileEdit) -> String {
     if e.kind == super::work::NEW_WORD || e.kind == super::work::NEW_EXCEL {
         let state = match e.state.as_str() {
@@ -191,7 +192,7 @@ fn edit_block(e: &super::work::FileEdit) -> String {
             _ => "还没保存".into(),
         };
         let what = if e.kind == super::work::NEW_WORD { "Word" } else { "Excel" };
-        return format!("新建 {what}「{}」（{state}）：\n\n{}", e.name, e.items.first().map(|i| i.after.as_str()).unwrap_or(""));
+        return format!("新建 {what}「{}」（{state}）：\n\n{}", e.name, e.items.first().map(|i| i.preview.as_deref().unwrap_or(&i.after)).unwrap_or(""));
     }
     let state = match e.state.as_str() {
         "written" => "已写入",

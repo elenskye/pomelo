@@ -173,7 +173,6 @@ pub enum Handler {
     Ask,
     File,
     Kb,
-    Word,
     Text,
     Seeker,
     Qbank,
@@ -264,8 +263,8 @@ const JANITOR: &[Scene] = &[Scene::Janitor];
 const MAIN: &[Scene] = &[Scene::Chat];
 /// The PDF 工具箱 (all the engine's): not for a 定时任务 (it has no files of its own); Worker's free ones.
 const PDF_SCENES: &[Scene] = &[Scene::Chat, Scene::Record, Scene::Worker];
-/// Excel 工具箱 (the engine's excel_*, v2.1.0): as Word 工具箱, a 定时任务 too (its cards wait in its conversation);
-/// Worker reads only (`offer`).
+/// Excel 工具箱 and Word 工具箱 (the engine's excel_* and word_*, v2.1.0): as 文本工具箱, a 定时任务 too (its cards wait in
+/// its conversation); Worker reads only (`offer`).
 const EXCEL_SCENES: &[Scene] = READS;
 
 const fn spec(name: &'static str, label: &'static str, group: Group, effect: Effect, scenes: &'static [Scene], handler: Handler, define: fn(&Offering) -> Option<Value>) -> Spec {
@@ -428,7 +427,6 @@ pub const SPECS: &[Spec] = &[
     spec(own::SCHEDULE_EDIT, "改定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULE_EDIT)).fields(F_SCHEDULE_EDIT),
     spec(own::SCHEDULE_DELETE, "删定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULE_DELETE)).fields(F_SCHEDULE_DELETE),
     spec(own::OPEN, "打开页面", Group::Open, Effect::Own, MAIN, Handler::Open, |o| Some(own::open_definition(o.access))).fields(F_OPEN).gate("隐藏的模块；芝麻开门不开"),
-    spec(toolbox::WORD_TOOL, "Word 工具箱", Group::Files, Effect::Propose, READS, Handler::Word, |o| skill_of(o, skills::WORD)).skill(skills::WORD).fields(F_TOOLBOX),
     spec(toolbox::TEXT_TOOL, "文本工具箱", Group::Files, Effect::Propose, READS, Handler::Text, |o| skill_of(o, skills::TEXT)).skill(skills::TEXT).fields(F_TOOLBOX),
     spec(skills::SEEKER_TOOL, "Seeker 资料", Group::Data, Effect::Read, READS, Handler::Seeker, |o| skill_of(o, skills::SEEKER)).skill(skills::SEEKER).gate("Seeker"),
     spec(qbank::RESUME_TOOL, "出简历题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_RESUME)).skill(skills::QBANK_RESUME).gate("Seeker · Rater").fields(F_QBANK),
@@ -502,7 +500,7 @@ fn skill_scenes(key: &str) -> &'static [Scene] {
     if key == skills::PDF {
         return PDF_SCENES;
     }
-    if key == skills::EXCEL {
+    if key == skills::EXCEL || key == skills::WORD {
         return EXCEL_SCENES;
     }
     SPECS.iter().find(|s| s.skill == Some(key)).map_or(&[], |s| s.scenes)
@@ -582,7 +580,7 @@ pub struct Plan {
 /// meant for this scene. DevJanitor's asks for none and has no files: 联网搜索 on its own judgment (like a 定时任务).
 /// `also`: built-in skills a skill of mine ticked a tool of (they come as if asked for, without the 「要求用」 line).
 fn chosen(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, s: &Situation, also: &[String]) -> Vec<&'static Skill> {
-    let janitor = skills::Ctx { files: false, kb: false, text: false, scheduled: true, pdf: false, tables: false };
+    let janitor = skills::Ctx { files: false, kb: false, text: false, scheduled: true, pdf: false, tables: false, docs: false };
     let (asked, ctx) = if scene == Scene::Janitor { (vec![], janitor) } else { (s.asked.iter().chain(also).cloned().collect(), s.ctx) };
     let mut offered = skills::offered(youzi, env, &asked, ctx);
     offered.retain(|sk| skill_scenes(sk.key).contains(&scene));
@@ -608,12 +606,12 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.scenes.contains(&scene) && (s.allows(sp) || ticked.contains(&sp.name))).filter_map(|sp| (sp.define)(&o)).collect();
     // the installed engine's tools that go with these skills (this is where a reply reads its list)
     let keys: Vec<&str> = skills_now.iter().map(|sk| sk.key).collect();
-    tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables }));
+    tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables, docs: s.ctx.docs }));
     keep_payable(env, &mut tools);
     if scene == Scene::Worker {
         // Worker: the toolboxes list and read only; nothing that costs money by the call (nobody to ask)
         tools.retain(|t| t["function"]["name"].as_str().is_none_or(|n| !enginekit::metered(n)));
-        for t in tools.iter_mut().filter(|t| matches!(t["function"]["name"].as_str(), Some(toolbox::WORD_TOOL | toolbox::TEXT_TOOL))) {
+        for t in tools.iter_mut().filter(|t| t["function"]["name"].as_str() == Some(toolbox::TEXT_TOOL)) {
             if let Some(view) = t["function"]["parameters"]["properties"].get_mut("view") {
                 view["enum"] = serde_json::json!(["files", "read"]);
             }

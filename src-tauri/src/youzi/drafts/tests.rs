@@ -1,6 +1,6 @@
 //! drafts.rs with the installed `engine` (`enginekit::carding_for_tests`: skipped, saying so, before agent-engine 1.2.0;
-//! `ENGINE_BIN` points at a build to run them). Files in a temporary folder only; nothing opens Excel (mock mode, no
-//! recalc, no excel_calc / excel_pages).
+//! `ENGINE_BIN` points at a build to run them). Files in a temporary folder only; nothing opens Excel or Word (mock
+//! mode, no recalc, no excel_calc / excel_pages / word_pages / word_update).
 
 use super::*;
 use crate::youzi::chat::begin_run;
@@ -298,17 +298,28 @@ fn a_card_from_before_says_it_cant_be_written() {
     let card = work::edit_of(&c, run).unwrap().unwrap();
     assert_eq!(card.items[0].step, None);
     assert_eq!(job(&c, run, &[0]).unwrap().map(|j| j.run_id), None);
-    assert!(work::write(&c, run, &[0]).unwrap_err().contains("旧的 Excel 卡片"));
+    assert!(work::write(&c, run, &[0]).unwrap_err().contains("旧的卡片"));
     let new = begin_run(&c, None, "新表", "local:x", "X").unwrap().run_id;
     c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, '/tmp', '新.xlsx', 'new-excel', '', 0)", [new]).unwrap();
     c.execute("INSERT INTO file_edit_items (run_id, position, paragraph, before, after, payload) VALUES (?1, 0, 0, '', '预览', '[]')", [new]).unwrap();
-    assert!(work::create_word(&c, new, "/tmp", "新").unwrap_err().contains("旧的 Excel 卡片"));
+    assert!(work::create_old(&c, new).unwrap_err().contains("旧的卡片"));
+    // Pomelo's own Word 工具箱's: a document's changes, a new document
+    let doc = begin_run(&c, None, "改 Word", "local:x", "X").unwrap().run_id;
+    c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, '/nowhere/简历.docx', '简历.docx', 'word', 'x', 1)", [doc]).unwrap();
+    c.execute("INSERT INTO file_edit_items (run_id, position, paragraph, before, after) VALUES (?1, 0, 2, '旧的', '新的')", [doc]).unwrap();
+    assert_eq!(job(&c, doc, &[0]).unwrap().map(|j| j.run_id), None);
+    assert!(work::write(&c, doc, &[0]).unwrap_err().contains("旧的卡片"));
+    let new_doc = begin_run(&c, None, "新 Word", "local:x", "X").unwrap().run_id;
+    c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, '/tmp', '新.docx', 'new-word', '', 0)", [new_doc]).unwrap();
+    c.execute("INSERT INTO file_edit_items (run_id, position, paragraph, before, after) VALUES (?1, 0, 0, '', '# 新')", [new_doc]).unwrap();
+    assert_eq!(work::edit_of(&c, new_doc).unwrap().unwrap().items[0].after, "# 新");
+    assert!(work::create_old(&c, new_doc).unwrap_err().contains("旧的卡片"));
 }
 
 #[test]
 fn mock_mode_never_borrows_excel() {
-    let o = enginekit::Offer { real: false, cloud: true, writes: true, tables: true };
-    for d in enginekit::offered(&[crate::youzi::skills::EXCEL], o) {
+    let o = enginekit::Offer { real: false, cloud: true, writes: true, tables: true, docs: true };
+    for d in enginekit::offered(&[crate::youzi::skills::EXCEL, crate::youzi::skills::WORD], o) {
         let n = d["function"]["name"].as_str().unwrap();
         assert!(!enginekit::BORROWS.contains(&n), "{n}");
         assert!(d["function"]["parameters"]["properties"].get("recalc").is_none(), "{n}");
@@ -319,6 +330,13 @@ fn mock_mode_never_borrows_excel() {
     // a local model: no page images
     assert!(enginekit::adjust("excel_pages", json!({}), false, 4, true).is_err());
     assert_eq!(enginekit::adjust("excel_pages", json!({ "limit": 9 }), true, 2, true).unwrap()["limit"], 2);
+    // Word's: never in mock mode; page images a cloud model's only
+    for n in ["word_pages", "word_update"] {
+        assert!(enginekit::adjust(n, json!({}), true, 4, false).unwrap_err().contains("借不了这台 Mac 的 Word"));
+    }
+    assert!(enginekit::adjust("word_pages", json!({}), false, 4, true).is_err());
+    assert!(enginekit::adjust("word_pages", json!({}), true, 0, true).is_err());
+    assert!(enginekit::adjust("word_pages", json!({}), true, 2, true).is_ok());
 }
 
 #[test]
@@ -341,7 +359,7 @@ fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
     let card = |tag: &str| {
         let run = begin_run(&c, None, tag, "local:x", "X").unwrap().run_id;
         c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, ?2, '表.xlsx', 'excel', ?3, 1)", params![run, path.display().to_string(), crate::youzi::pdf::sha256_hex(b"before")]).unwrap();
-        Job { run_id: run, name: "表.xlsx".into(), original: Some(path.clone()), sha256: crate::youzi::pdf::sha256_hex(b"before"), steps: vec![], kept: vec![] }
+        Job { run_id: run, name: "表.xlsx".into(), ext: "xlsx".into(), original: Some(path.clone()), sha256: crate::youzi::pdf::sha256_hex(b"before"), steps: vec![], kept: vec![] }
     };
     let state = |run: i64| work::edit_of(&c, run).unwrap().unwrap().state;
 
@@ -378,4 +396,124 @@ fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
     assert_eq!(saved.state, "written");
     assert!(finish(&c, &job, Ok(b"new".to_vec()), Some((&folder, "新表"))).is_err());
     assert!(dir.join("新表.xlsx").exists() && !dir.join("新表 (2).xlsx").exists());
+}
+
+// Word 工具箱 (the engine's word_* write tools)
+
+/// A document as the question's: a heading, a paragraph, a table (paragraphs 3–6), an empty paragraph, one more (8).
+fn sample_docx() -> Vec<u8> {
+    crate::youzi::word::markdown_to_docx("# 周报\n\n这周做完了知识库。\n\n| 项 | 状态 |\n|---|---|\n| A | 好 |\n\n下周做 Work。", &[]).unwrap()
+}
+
+fn paragraphs(bytes: &[u8]) -> Vec<String> {
+    crate::youzi::word::read_docx(bytes).unwrap().items.iter().map(|i| i.text.clone()).collect()
+}
+
+fn document_xml(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(&unzip(bytes, "word/document.xml")).to_string()
+}
+
+#[test]
+fn a_word_paragraph_into_the_card_then_written_signed_by_youzi() {
+    let Some(mut b) = bench("word-edit", "周报.docx", &sample_docx()) else { return };
+    let before = b.original();
+    // the model's own author is never used
+    let (text, carded) = b.propose("word_edit", json!({ "file": "周报.docx", "track": true, "author": "Agent", "edits": [{ "para": 2, "starts_with": "这周", "text": "这周做完了知识库和搜索。" }] })).unwrap();
+    assert!(carded && text.contains("已放进确认卡片") && text.contains("「周报.docx」") && !text.contains(&b.files[0].path), "{text}");
+    assert_eq!(b.original(), before);
+    let card = b.card();
+    assert_eq!((card.kind.as_str(), card.state.as_str(), card.total), ("word", "pending", 1));
+    let item = &card.items[0];
+    assert_eq!((item.op.as_deref(), item.index, item.label.as_deref(), item.before.as_str(), item.after.as_str()), (Some("edit"), Some(0), Some("第 2 段"), "这周做完了知识库。", "这周做完了知识库和搜索。"));
+    let written = b.write(&b.all()).unwrap();
+    assert_eq!(written.state, "written");
+    let xml = document_xml(&b.original());
+    assert!(xml.contains("w:author=\"柚子\"") && !xml.contains("w:author=\"Agent\""), "a tracked change by 柚子");
+}
+
+#[test]
+fn a_word_table_row_then_a_comment_then_untick_the_last_steps_one() {
+    let Some(mut b) = bench("word-steps", "周报.docx", &sample_docx()) else { return };
+    let (text, carded) = b.propose("word_table", json!({ "file": "周报.docx", "ops": [{ "op": "insert_rows", "table": 1, "after_row": 2, "rows": [["B", "差"]] }] })).unwrap();
+    assert!(carded, "{text}");
+    // step 2 on step 1's document: the last paragraph (8 before: an empty one follows the table) is 10 now
+    let (text, carded) = b.propose("word_edit", json!({ "file": "周报.docx", "edits": [{ "para": 2, "starts_with": "这周", "text": "这周做完了知识库。很顺利。" }, { "para": 10, "starts_with": "下周", "text": "下周做 Work 和 Excel。" }] })).unwrap();
+    assert!(carded, "{text}");
+    let card = b.card();
+    assert_eq!(card.total, 2);
+    assert!(card.items.iter().filter(|i| i.step == Some(1)).all(|i| i.locked && i.op.as_deref() == Some("insert_rows")));
+    let second: Vec<&EditItem> = card.items.iter().filter(|i| i.step == Some(2)).collect();
+    assert_eq!(second.iter().map(|i| (i.index, i.locked)).collect::<Vec<_>>(), [(Some(0), false), (Some(1), false)]);
+    // an earlier step's item can't be unticked
+    let first: Vec<i64> = card.items.iter().filter(|i| i.step == Some(1)).map(|i| i.position).collect();
+    assert_eq!(first.len(), 2, "the new row's two cells, one unit");
+    assert_eq!(b.write(&b.all().into_iter().filter(|p| !first.contains(p)).collect::<Vec<_>>()).unwrap_err(), "只能取消最后一步的改动");
+    // the second edit unticked: replayed without it
+    let keep: Vec<i64> = b.all().into_iter().filter(|p| *p != second[1].position).collect();
+    let written = b.write(&keep).unwrap();
+    assert!(!written.items.iter().find(|i| i.position == second[1].position).unwrap().checked);
+    let now = paragraphs(&b.original());
+    assert!(now.iter().any(|p| p == "这周做完了知识库。很顺利。"), "{now:?}");
+    assert!(now.iter().any(|p| p == "下周做 Work。") && !now.iter().any(|p| p.contains("Excel")), "{now:?}");
+    assert!(now.iter().any(|p| p.contains("差")), "the row stays: {now:?}");
+}
+
+#[test]
+fn a_word_comment_is_signed_and_a_rejected_one_never_reaches_the_card() {
+    let Some(mut b) = bench("word-comment", "周报.docx", &sample_docx()) else { return };
+    // one place not found: the whole batch stays out of the card
+    let (text, carded) = b.propose("word_comment", json!({ "file": "周报.docx", "ops": [{ "op": "add", "para": 2, "starts_with": "这周", "text": "好" }, { "op": "add", "para": 7, "starts_with": "没有这句", "text": "x" }] })).unwrap();
+    assert!(!carded && text.contains("整批没放进确认卡片"), "{text}");
+    assert!(work::edit_of(&b.c, b.run).unwrap().is_none());
+    let (text, carded) = b.propose("word_comment", json!({ "file": "周报.docx", "author": "别人", "ops": [{ "op": "add", "para": 2, "starts_with": "这周", "text": "好" }] })).unwrap();
+    assert!(carded, "{text}");
+    assert!(b.card().items.iter().any(|i| i.note.as_deref().is_some_and(|n| n.contains("批注"))), "{:?}", b.card().items);
+    b.write(&b.all()).unwrap();
+    let comments = String::from_utf8_lossy(&unzip(&b.original(), "word/comments.xml")).to_string();
+    assert!(comments.contains("w:author=\"柚子\""), "{comments}");
+    // an Excel tool never takes the document
+    assert!(b.propose("excel_edit", json!({ "file": "周报.docx", "changes": [{ "cell": "B3", "value": "1" }] })).is_err());
+}
+
+#[test]
+fn a_new_word_document_then_changed_then_saved() {
+    let Some(mut b) = bench("word-new", "周报.docx", &sample_docx()) else { return };
+    let (text, carded) = b.propose(WORD_CREATE, json!({ "name": "东京", "markdown": "# 东京三天\n\n第一天：浅草。\n\n第二天：上野。" })).unwrap();
+    assert!(carded && text.contains("「东京.docx」"), "{text}");
+    assert!(b.propose("word_edit", json!({ "file": "周报.docx", "edits": [{ "para": 2, "starts_with": "这周", "text": "x" }] })).unwrap_err().contains("一条回答只做一件"));
+    let (text, carded) = b.propose("word_edit", json!({ "file": "东京", "edits": [{ "para": 3, "starts_with": "第二天", "text": "第二天：上野、谷中。" }] })).unwrap();
+    assert!(carded, "{text}");
+    let card = b.card();
+    assert_eq!((card.kind.as_str(), card.name.as_str()), ("new-word", "东京.docx"));
+    // the create step is one locked row showing the Markdown
+    let create: Vec<&EditItem> = card.items.iter().filter(|i| i.step == Some(1)).collect();
+    assert_eq!(create.len(), 1);
+    assert!(create[0].locked && create[0].preview.as_deref() == Some("# 东京三天\n\n第一天：浅草。\n\n第二天：上野。") && create[0].label.as_deref() == Some("3 段"), "{create:?}");
+    let saved = b.write(&b.all()).unwrap();
+    assert!(saved.path.ends_with("东京.docx") && saved.state == "written", "{saved:?}");
+    assert_eq!(paragraphs(&std::fs::read(&saved.path).unwrap()), ["# 东京三天", "第一天：浅草。", "第二天：上野、谷中。"]);
+}
+
+#[test]
+fn a_word_file_changed_in_between_is_not_written() {
+    let Some(mut b) = bench("word-changed", "周报.docx", &sample_docx()) else { return };
+    b.propose("word_edit", json!({ "file": "周报.docx", "edits": [{ "para": 2, "starts_with": "这周", "text": "改了" }] })).unwrap();
+    let changed = crate::youzi::word::markdown_to_docx("# 别人改过", &[]).unwrap();
+    std::fs::write(&b.files[0].path, &changed).unwrap();
+    assert_eq!(b.write(&b.all()).unwrap_err(), "「周报.docx」在这之间被改过了，没写进去：让柚子重新改一次");
+    assert_eq!(b.original(), changed);
+}
+
+#[test]
+fn word_revise_unticks_by_its_own_list() {
+    let mut args = json!({ "accept": [1, 2], "reject": [3], "all": "accept" });
+    drop_entry("word_revise", &mut args, "accept", 1).unwrap();
+    drop_entry("word_revise", &mut args, "all", 0).unwrap();
+    assert_eq!(args, json!({ "accept": [1], "reject": [3] }));
+    let mut args = json!({ "edits": [1, 2] });
+    drop_entry("word_edit", &mut args, "edit", 0).unwrap();
+    assert_eq!(args, json!({ "edits": [2] }));
+    let mut args = json!({ "ops": [{ "op": "add" }, { "op": "reply" }] });
+    drop_entry("word_comment", &mut args, "reply", 1).unwrap();
+    assert_eq!(args, json!({ "ops": [{ "op": "add" }] }));
 }

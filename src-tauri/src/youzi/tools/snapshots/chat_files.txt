@@ -1732,71 +1732,6 @@
   },
   {
     "function": {
-      "description": "改用户的 Word（.docx）文件，或者新建 Word。只能改这个问题的附件（它们的原文件）和知识库里的 Word 文件。view=files：看能改哪些；view=read：按段号读（from、to），每段前面是【段号】，带着格式标记：段首 # 是标题（## 是二级标题），段首 - 或 1. 是列表，**加粗**、*斜体*、<u>下划线</u>，\\* 是星号本身；表格是一段，一行一行写，格子用 | 隔开，只能改格子里的字（行数、每行的格数不变，整张表照原样写回、只改要改的格子）；标着「不能改」的（域、文本框、空段、有的表格）不能改。view=edit：提议改动（changes：每段的段号和改好的整段文字，格式照上面的标记写，不改的格式原样保留；要删掉一段就写空文字；要在一段后面加新段落，就在这段的文字里空一行再写新的），会放进确认卡片，用户勾选后才写进文件；一条回答只改一个文件，改之前先 read 要改的部分。只在回答里写改法不会进卡片。段号不是出处编号：回答里写「第 n 段」，不要写成 [n]。view=create：新建一个 Word（name 文件名，content 用 Markdown 写的全文），放进确认卡片，用户点「保存」才存。",
-      "name": "pomelo_word",
-      "parameters": {
-        "properties": {
-          "changes": {
-            "description": "edit：要改的段落",
-            "items": {
-              "properties": {
-                "paragraph": {
-                  "description": "段号",
-                  "type": "integer"
-                },
-                "text": {
-                  "description": "改好的整段文字",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "paragraph",
-                "text"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "content": {
-            "description": "create：全文（Markdown：标题、列表、表格、加粗都行）",
-            "type": "string"
-          },
-          "file": {
-            "description": "read / edit：文件名（files 列出的；只有一个文件时可以不写）",
-            "type": "string"
-          },
-          "from": {
-            "description": "read：从第几段（1 开始）",
-            "type": "integer"
-          },
-          "name": {
-            "description": "create：文件名（不用写 .docx）",
-            "type": "string"
-          },
-          "to": {
-            "description": "read：到第几段",
-            "type": "integer"
-          },
-          "view": {
-            "enum": [
-              "files",
-              "read",
-              "edit",
-              "create"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "view"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
       "description": "改用户的 Markdown 和纯文本文件。只能改这个问题的附件（它们的原文件）和知识库里的这类文件。view=files：看能改哪些；view=read：按段号读（from、to），段落是空行隔开的块，每段前面是【段号】。view=edit：提议改动（changes：每段的段号和改好的整段文字，保持原来的格式标记；要删掉一段就写空文字），放进确认卡片，用户勾选后才写进文件；一条回答只改一个文件，改之前先 read 要改的部分。只在回答里写改法不会进卡片。段号不是出处编号：回答里写「第 n 段」，不要写成 [n]。",
       "name": "pomelo_text",
       "parameters": {
@@ -2471,13 +2406,8 @@
   - 先看目录或按字找，再按页读要用的部分。
   - 扫描的页读不准时，看那一页的样子再说。
   能用的：pdf_read 按页读（扫描页会在本机识别），pdf_find 按字找（繁简、跨行都找得到），pdf_outline 看目录，pdf_info 看页数和信息，pdf_render 看某一页的样子（只有云端模型能看）。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。公式、复杂排版要逐字准时可用 pdf_mathpix（先用 pdf_mathpix_quote 看价钱和要不要先问用户；没同意就不上传）。
-- general-word-toolkit（pomelo_word）：用户要改 Word 文件，或要把写好的内容存成 Word 时用
-  - read 读要改的部分，再调用 edit 把改好的整段文字放进确认卡片；新建用 create。
-  - 只在回答里写改法不会进卡片：要改就一定调用 edit / create，它返回「已放进确认卡片」之后才能说放进去了。
-  - 不要说已经改好、已经存好（用户确认后才写）。
-  - 只是问意见、没让改时不用 edit。
 - general-text-toolkit（pomelo_text）：用户要改 Markdown、纯文本文件时用
-  - read 之后调用 edit 提议改动，规矩同 Word 工具箱：要改就一定调用 edit，不要说已经改好。
+  - read 之后调用 edit 提议改动：要改就一定调用 edit，它返回「已放进确认卡片」之后才能说放进去了，不要说已经改好。
 - seeker-toolkit（pomelo_seeker）：问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用
   - 只读。
   - 回答里引用原文，不要改写成新的事实。

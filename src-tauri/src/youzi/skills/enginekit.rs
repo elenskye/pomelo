@@ -4,13 +4,14 @@
 //! tools show after a restart); one that wasn't is read again after `RETRY`. Each engine's tools go with the 插件库 skill for that kind of file
 //! (`skill_of`): pdf → PDF 工具箱 (general-pdf-toolkit, 1.2.0), word → Word 工具箱, txt → 文本工具箱, excel → Excel 工具箱,
 //! web → 联网搜索; a new engine → 读文件. They are offered when their skill is (its switches, its keys).
-//! - The tools that change no file (`effects.writes = none`), and Excel's write tools once they give `items` (agent-engine
-//!   1.2.0's mark, `CARDED`): those only propose, into the reply's card (drafts.rs). The other engines' write tools stay
-//!   off. The paid ones (Mathpix, Tavily) only in the real app (mock mode has no simulated service here), Mathpix only
-//!   with its keys (Pub2MD's), Tavily's with 联网搜索's key.
-//! - Borrowing this Mac's Excel (`BORROWS`, and `recalc` on any tool) only in the real app: mock mode (the dev app, tests,
-//!   a `POMELO_DATA_DIR` build) never opens Excel. excel_pages' page images are like pdf_render's: a cloud model's only,
-//!   counted with the reply's others.
+//! - The tools that change no file (`effects.writes = none`), and Excel's and Word's write tools once they give `items`
+//!   (agent-engine 1.2.0's mark, `CARDED`; Word's only `WORD_WRITES`): those only propose, into the reply's card
+//!   (drafts.rs). The other write tools stay off. Word's revisions and comments are signed 「柚子」 (`AUTHOR`: the
+//!   default here, and drafts.rs sets it on every call). The paid ones (Mathpix, Tavily) only in the real app (mock mode
+//!   has no simulated service here), Mathpix only with its keys (Pub2MD's), Tavily's with 联网搜索's key.
+//! - Borrowing this Mac's Excel or Word (`BORROWS`, and `recalc` on any tool) only in the real app: mock mode (the dev
+//!   app, tests, a `POMELO_DATA_DIR` build) never opens them. excel_pages' and word_pages' page images are like
+//!   pdf_render's: a cloud model's only, counted with the reply's others.
 //! - Files (`Allowed`): only the question's attachments (their stored copies; a table Excel 工具箱 may change: the
 //!   original, as it is now) and the 知识库's files (read in place); the model names one by its file name or the path
 //!   查知识库 view=files lists (`resolve`), Pomelo hands the engine the real path and lets it read only those (`read`).
@@ -43,11 +44,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const MATHPIX: [&str; 2] = ["pdf_mathpix_quote", "pdf_mathpix"];
-/// The tools that borrow this Mac's Excel (only in the real app).
-pub const BORROWS: [&str; 2] = ["excel_calc", "excel_pages"];
-/// The engines whose write tools propose into the reply's card (when they give `items`). Word's (also `check_only` and
-/// `items`) can join later.
-const CARDED: &[&str] = &["excel"];
+/// The tools that borrow this Mac's Excel or Word (only in the real app).
+pub const BORROWS: [&str; 4] = ["excel_calc", "excel_pages", "word_pages", "word_update"];
+/// The tools that hand back page images (a cloud model's only).
+const PAGES: [&str; 2] = ["excel_pages", "word_pages"];
+/// The engines whose write tools propose into the reply's card (when they give `items`).
+const CARDED: &[&str] = &["excel", "word"];
+/// Word's write tools 柚子 gets (the others — style, format, notes, references, formulas, clean, compare — stay off).
+pub const WORD_WRITES: [&str; 8] = ["word_edit", "word_create", "word_table", "word_comment", "word_revise", "word_fill", "word_image", "word_update"];
+/// Who Word's revisions and comments are by.
+pub const AUTHOR: &str = "柚子";
+/// The tools that sign what they write (`author`).
+pub const AUTHORED: [&str; 2] = ["word_edit", "word_comment"];
 /// The account names of the Mathpix keys in the keychain (filled in on Pub2MD's page, used by both).
 pub const ID_ACCOUNT: &str = "mathpix-id";
 pub const KEY_ACCOUNT: &str = "mathpix-key";
@@ -95,6 +103,12 @@ impl Catalog {
         if manifest.get("pdf_read").is_some_and(|t| t.spec.effects.writes == Writes::None) {
             o.insert("pdf_read".into(), Override { defaults: json!({ "ocr": true }).as_object().cloned(), ..Override::default() });
         }
+        // Word's revisions and comments: 柚子's
+        for name in AUTHORED {
+            if manifest.get(name).is_some_and(|t| carded(t) && t.spec.params["properties"].get("author").is_some()) {
+                o.insert(name.into(), Override { defaults: json!({ "author": AUTHOR }).as_object().cloned(), ..Override::default() });
+            }
+        }
         // the engine changed a tool so that Pomelo's override no longer fits it: only that override goes, the tools stay
         if overrides::apply(&raw, &o).is_err() {
             o.retain(|name, change| change.disabled || overrides::apply(&raw, &Overrides::from([(name.clone(), change.clone())])).is_ok());
@@ -113,9 +127,9 @@ impl Catalog {
     }
 }
 
-/// A write tool whose changes go into the reply's card: one of `CARDED`'s that gives `items`.
+/// A write tool whose changes go into the reply's card: one of `CARDED`'s that gives `items` (Word's: `WORD_WRITES`).
 fn carded(t: &engine_core::runtime::RemoteSpec) -> bool {
-    CARDED.contains(&t.engine.as_str()) && t.spec.result_schema["properties"].get("items").is_some()
+    CARDED.contains(&t.engine.as_str()) && t.spec.result_schema["properties"].get("items").is_some() && (t.engine != "word" || WORD_WRITES.contains(&t.spec.name.as_str()))
 }
 
 /// Finds `engine`, checks its version, reads its list.
@@ -169,7 +183,7 @@ pub fn known() -> Arc<Catalog> {
     CATALOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(c, _)| c.clone()).unwrap_or_default()
 }
 
-/// Tests: engine-pdf's and engine-excel's own lists (as pinned: Excel's write tools without `items`, so off).
+/// Tests: engine-pdf's and engine-excel's own lists (as pinned: Excel's write tools without `items`, so off; no Word).
 #[cfg(test)]
 fn built_in() -> Catalog {
     Catalog::from_manifest(None, &built_in_manifest()).expect("engine-pdf's and engine-excel's own lists")
@@ -183,14 +197,14 @@ pub fn built_in_manifest() -> Manifest {
     Manifest { version: engine_core::VERSION.into(), features: Default::default(), tools: pdf.chain(excel).collect(), skipped: vec![] }
 }
 
-/// The installed `engine`'s list when its Excel write tools give `items` (1.2.0), for the tests that propose into a
-/// card; None (the test says so and passes) when it is older: `pnpm check` stays green before 1.2.0 is installed, and
-/// `ENGINE_BIN=<a 1.2.0 build>` runs them.
+/// The installed `engine`'s list when its Excel and Word write tools give `items` (1.2.0), for the tests that propose
+/// into a card; None (the test says so and passes) when it is older: `pnpm check` stays green before 1.2.0 is
+/// installed, and `ENGINE_BIN=<a 1.2.0 build>` runs them.
 #[cfg(test)]
 pub fn carding_for_tests() -> Option<Catalog> {
     let c = installed_for_tests()?;
-    if !c.has("excel_edit") {
-        eprintln!("skipped: 装着的 engine 的 excel_edit 没有 items（要 agent-engine 1.2.0；ENGINE_BIN 指一个新的构建来跑）");
+    if !c.has("excel_edit") || !c.has("word_edit") {
+        eprintln!("skipped: 装着的 engine 的 excel_edit、word_edit 没有 items（要 agent-engine 1.2.0；ENGINE_BIN 指一个新的构建来跑）");
         return None;
     }
     Some(c)
@@ -242,17 +256,19 @@ pub fn pdf_problem() -> Option<String> {
     problem_of(&c)
 }
 
-/// What the 插件库 says under Excel 工具箱: no `engine` (or no excel_read), or one too old to change a file.
-pub fn excel_problem() -> Option<String> {
+/// What the 插件库 says under Excel 工具箱 (`engine` "excel") or Word 工具箱 ("word"): no `engine` (or nothing to read
+/// with), or one too old to change a file.
+pub fn write_problem(engine: &str) -> Option<String> {
     let c = CATALOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(c, _)| c.clone())?;
-    excel_problem_of(&c)
+    write_problem_of(&c, engine)
 }
 
-fn excel_problem_of(cat: &Catalog) -> Option<String> {
-    if !cat.has("excel_read") {
-        return Some(cat.problem.as_deref().map_or_else(|| "engine 里没有 excel_read".to_string(), |p| clip(p, 40)));
+fn write_problem_of(cat: &Catalog, engine: &str) -> Option<String> {
+    let (read, edit) = (format!("{engine}_read"), format!("{engine}_edit"));
+    if !cat.has(&read) {
+        return Some(cat.problem.as_deref().map_or_else(|| format!("engine 里没有 {read}"), |p| clip(p, 40)));
     }
-    (!cat.has("excel_edit")).then(|| "只能读：改要新的 engine".to_string())
+    (!cat.has(&edit)).then(|| "只能读：改要新的 engine".to_string())
 }
 
 fn problem_of(cat: &Catalog) -> Option<String> {
@@ -275,7 +291,7 @@ pub fn skill_of(name: &str) -> &'static str {
     }
 }
 
-/// A tool that changes a file: only Excel's that propose into the card are in the list (`carded`).
+/// A tool that changes a file: only Excel's and Word's that propose into the card are in the list (`carded`).
 pub fn writes(name: &str) -> bool {
     known().get(name).is_some_and(|(_, s)| s.effects.writes != Writes::None)
 }
@@ -302,16 +318,19 @@ pub struct Offer {
     pub writes: bool,
     /// Has a table to read or change (`skills::Ctx::tables`): else Excel 工具箱 only makes a new one (excel_create).
     pub tables: bool,
+    /// Has a Word document to read or change (`skills::Ctx::docs`): else Word 工具箱 only makes a new one (word_create).
+    pub docs: bool,
 }
 
-/// `definitions` for this reply: mock mode without what borrows Excel (`BORROWS`, `recalc`), a local model without
-/// excel_pages, a scene that may not propose without the write tools, no table without Excel's but excel_create.
+/// `definitions` for this reply: mock mode without what borrows Excel or Word (`BORROWS`, `recalc`), a local model
+/// without page images, a scene that may not propose without the write tools, no table without Excel's but
+/// excel_create, no document without Word's but word_create.
 pub fn offered(skill_keys: &[&str], o: Offer) -> Vec<Value> {
     let mut defs = definitions(skill_keys);
     defs.retain(|d| {
         let n = d["function"]["name"].as_str().unwrap_or("");
-        let excel = known().get(n).is_some_and(|(e, _)| e == "excel");
-        (o.real || !BORROWS.contains(&n)) && (o.cloud || n != "excel_pages") && (o.writes || !writes(n)) && (o.tables || !excel || n == "excel_create")
+        let engine = known().get(n).map(|(e, _)| e.clone()).unwrap_or_default();
+        (o.real || !BORROWS.contains(&n)) && (o.cloud || !PAGES.contains(&n)) && (o.writes || !writes(n)) && (o.tables || engine != "excel" || n == "excel_create") && (o.docs || engine != "word" || n == "word_create")
     });
     if !o.real {
         for d in &mut defs {
@@ -411,6 +430,9 @@ pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize, real: bool)
     // (pdf_read named only when the list has it)
     let read = if known().has("pdf_read") { "用 pdf_read 读" } else { "读" };
     if !real {
+        if BORROWS.contains(&name) && name.starts_with("word_") {
+            return Err("开发版借不了这台 Mac 的 Word：用 word_read 读（页数、目录页码请用户在 Word 里看）。".into());
+        }
         if BORROWS.contains(&name) {
             return Err("开发版借不了这台 Mac 的 Excel：用 excel_read 读文件里存的值。".into());
         }
@@ -426,6 +448,9 @@ pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize, real: bool)
             args["limit"] = json!(asked.clamp(1, room as u64));
             Ok(args)
         }
+        // (word_pages hands back at most 5 pages; `answer` takes only as many as there's room for)
+        "word_pages" if !cloud => Err("现在用的是本地模型，看不了页图：用 word_read 读文字（告诉用户要看排版得换云端模型）。".into()),
+        "word_pages" if room == 0 => Err("这条回答已经看了够多的图片，不能再看了：用 word_read 读文字。".into()),
         "pdf_render" if !cloud => Err(format!("现在用的是本地模型，看不了页图：{read}这一页的文字（告诉用户要看图得换云端模型）。")),
         "pdf_render" if room == 0 => Err(format!("这条回答已经看了够多的图片，不能再看了：{read}文字。")),
         "pdf_read" => {
@@ -471,17 +496,13 @@ pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], k
                 read.push(a.path.clone());
             }
         }
-        // excel_image's pictures (the question's images, drafts.rs): handed over as their real paths too
-        if name == "excel_image" {
-            for key in ["add", "replace"] {
-                for item in o.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten() {
-                    let Some(want) = item["path"].as_str() else { continue };
-                    let a = resolve(allowed, want)?;
-                    item["path"] = json!(a.path.to_string_lossy());
-                    read.push(a.path.clone());
-                }
-            }
-        }
+    }
+    // the pictures and templates a write tool names (the question's files, drafts.rs): handed over as their real paths too
+    for at in paths_mut(name, &mut args) {
+        let Some(want) = at.as_str() else { continue };
+        let a = resolve(allowed, want)?;
+        *at = json!(a.path.to_string_lossy());
+        read.push(a.path.clone());
     }
     let (app, ledger) = who;
     let mut context = Context { app: Some(app), read, ledger, overrides: cat.overrides.clone(), ..Context::default() };
@@ -497,6 +518,26 @@ pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], k
         Called::Failed(e) if e.kind == "cancelled" && !stopped() => Ok(Called::Failed(ToolError::new("timeout", format!("跑了 {} 分钟还没完，停掉了", CALL_TIMEOUT.as_secs() / 60), "把范围缩小（少几页、短一点）再试", false))),
         other => Ok(other),
     }
+}
+
+/// The places a call names a file besides `file`: excel_image's pictures (`add`, `replace`: `path`), word_image's
+/// (`ops`: `src`), word_create's template.
+pub fn paths_mut<'a>(name: &str, args: &'a mut Value) -> Vec<&'a mut Value> {
+    let mut out = vec![];
+    let Some(o) = args.as_object_mut() else { return out };
+    for (key, v) in o.iter_mut() {
+        let field = match (name, key.as_str()) {
+            ("excel_image", "add" | "replace") => "path",
+            ("word_image", "ops") => "src",
+            ("word_create", "template") => {
+                out.push(v);
+                continue;
+            }
+            _ => continue,
+        };
+        out.extend(v.as_array_mut().into_iter().flatten().filter_map(|item| item.get_mut(field)));
+    }
+    out
 }
 
 /// The real paths in what the engine said, back to the names the model knows.

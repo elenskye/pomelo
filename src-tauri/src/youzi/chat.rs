@@ -1263,8 +1263,8 @@ pub(crate) fn draft_situation(app: &AppHandle, session_id: i64, cloud: bool) -> 
             Ok((scene, knowledge::tool_scope(c, session_id, cloud).ok().flatten(), session_tools(c, session_id).unwrap_or((None, None)), is_temp(c, session_id)))
         })
         .unwrap_or((tools::Scene::Chat, None, (None, None), false));
-    let text = kb.is_some() && st.youzi.with_db(|c| st.search.with_db(|s| Ok(!skills::toolbox::editable(c, Some(s), &[], None, kb.as_ref(), false).is_empty()))).unwrap_or(false);
-    let ctx = skills::Ctx { files: false, kb: kb.is_some(), text, scheduled: false, pdf: kb.is_some(), tables: kb.is_some() };
+    let text = kb.is_some() && st.youzi.with_db(|c| st.search.with_db(|s| Ok(!skills::toolbox::editable(c, Some(s), &[], None, kb.as_ref()).is_empty()))).unwrap_or(false);
+    let ctx = skills::Ctx { files: false, kb: kb.is_some(), text, scheduled: false, pdf: kb.is_some(), tables: kb.is_some(), docs: kb.is_some() };
     (scene, tools::Situation { ctx, groups, memo_groups, temp, ..Default::default() })
 }
 
@@ -1439,8 +1439,9 @@ impl AppHost<'_> {
         Ok(text)
     }
 
-    /// The files this question may hand the engine: its own files (stored copies; a table Excel 工具箱 may change: the
-    /// original) and its 知识库's; the file this reply proposed changes to as the card leaves it.
+    /// The files this question may hand the engine: its own files (stored copies; a table or document Excel 工具箱 /
+    /// Word 工具箱 may change: the original) and its 知识库's; the file this reply proposed changes to as the card leaves
+    /// it.
     fn engine_files(&self) -> Vec<skills::enginekit::Allowed> {
         let st = self.app.state::<AppState>();
         let dir = st.youzi.files_dir().to_path_buf();
@@ -1451,8 +1452,8 @@ impl AppHost<'_> {
                     .materials
                     .iter()
                     .filter_map(|m| {
-                        // a table Excel 工具箱 may change: its original as it is now (else the stored copy, read only)
-                        let original = self.excel_files.iter().any(|f| f.name == m.name).then(|| files::source_of(c, m.artifact).ok().flatten()).flatten().map(std::path::PathBuf::from);
+                        // a file Excel 工具箱 / Word 工具箱 may change: its original as it is now (else the stored copy, read only)
+                        let original = self.excel_files.iter().chain(&self.word_files).any(|f| f.name == m.name).then(|| files::source_of(c, m.artifact).ok().flatten()).flatten().map(std::path::PathBuf::from);
                         let path = original.or_else(|| files::path_of(c, &dir, m.artifact).ok())?;
                         Some(skills::enginekit::Allowed { id: m.name.clone(), path, artifact: Some(m.artifact), kb: None })
                     })
@@ -1528,16 +1529,17 @@ impl AppHost<'_> {
         }
     }
 
-    /// Excel 工具箱's write tools (drafts.rs): the call runs off the lock on the reply's latest version; what it made
-    /// goes into the card (or, rejected or a preview, only to the model).
+    /// Excel 工具箱's and Word 工具箱's write tools (drafts.rs): the call runs off the lock on the reply's latest version;
+    /// what it made goes into the card (or, rejected or a preview, only to the model).
     async fn engine_write(&mut self, name: &str, args: &serde_json::Value, allowed: &[skills::enginekit::Allowed]) -> data::Answer {
         use skills::enginekit;
-        let failed = |text: String| data::Answer { module: None, label: format!("Excel 工具箱 · {name} · 没成"), state: "failed", text: format!("没成：{text}"), records: vec![] };
+        let (what, files) = if name.starts_with("word_") { ("Word 工具箱", &self.word_files) } else { ("Excel 工具箱", &self.excel_files) };
+        let failed = |text: String| data::Answer { module: None, label: format!("{what} · {name} · 没成"), state: "failed", text: format!("没成：{text}"), records: vec![] };
         if self.reads_only {
             return failed("你只能读文件，不能改或新建。".into());
         }
         let st = self.app.state::<AppState>();
-        let plan = match st.youzi.with_db(|c| super::drafts::plan(c, &self.draft, &self.excel_files, name, args)) {
+        let plan = match st.youzi.with_db(|c| super::drafts::plan(c, &self.draft, files, name, args)) {
             Ok(p) => p,
             Err(e) => return failed(e),
         };
@@ -1811,16 +1813,15 @@ impl Host for AppHost<'_> {
                 publish(self.app, self.shared, &self.sources, before);
                 a
             }
-            Some(H::Word | H::Text) if self.reads_only && !matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("files" | "read")) => {
+            Some(H::Text) if self.reads_only && !matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("files" | "read")) => {
                 data::Answer { module: None, label: "工具箱 · 只能读".into(), state: "failed", text: "你只能列出和读文件（view 用 files 或 read），不能改或新建。".into(), records: vec![] }
             }
-            Some(h @ (H::Word | H::Text)) => {
-                let word = h == H::Word;
-                let files = if word { &self.word_files } else { &self.text_files };
+            Some(H::Text) => {
+                let files = &self.text_files;
                 let st = self.app.state::<AppState>();
                 let (a, changed) = st
                     .youzi
-                    .with_db(|c| Ok(skills::toolbox::run(c, self.shared.run_id, files, word, &call.arguments, budget)))
+                    .with_db(|c| Ok(skills::toolbox::run(c, self.shared.run_id, files, &call.arguments, budget)))
                     .unwrap_or_else(|e| (data::Answer { module: None, label: "工具箱 · 没成".into(), state: "failed", text: format!("没成：{e}"), records: vec![] }, false));
                 if changed {
                     if let Ok(Some(edit)) = st.youzi.with_db(|c| work::edit_of(c, self.shared.run_id)) {
@@ -2125,16 +2126,15 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     // file) and the 知识库's
     let (word_files, text_files) = {
         let st = app.state::<AppState>();
-        let lists = |word: bool| -> Vec<skills::toolbox::Editable> {
-            st.youzi.with_db(|c| Ok(st.search.with_db(|s| Ok(skills::toolbox::editable(c, Some(s), &request.sources, request.edit.as_ref(), kb.as_ref(), word))).unwrap_or_else(|_| skills::toolbox::editable(c, None, &request.sources, request.edit.as_ref(), None, word)))).unwrap_or_default()
-        };
-        (lists(true), lists(false))
+        let word = st.youzi.with_db(|c| Ok(st.search.with_db(|s| Ok(skills::toolbox::editable_word(c, Some(s), &request.sources, request.edit.as_ref(), kb.as_ref()))).unwrap_or_else(|_| skills::toolbox::editable_word(c, None, &request.sources, request.edit.as_ref(), None)))).unwrap_or_default();
+        let text = st.youzi.with_db(|c| Ok(st.search.with_db(|s| Ok(skills::toolbox::editable(c, Some(s), &request.sources, request.edit.as_ref(), kb.as_ref()))).unwrap_or_else(|_| skills::toolbox::editable(c, None, &request.sources, request.edit.as_ref(), None)))).unwrap_or_default();
+        (word, text)
     };
     let excel_files = {
         let st = app.state::<AppState>();
         st.youzi.with_db(|c| Ok(st.search.with_db(|s| Ok(skills::toolbox::editable_excel(c, Some(s), &request.sources, kb.as_ref()))).unwrap_or_else(|_| skills::toolbox::editable_excel(c, None, &request.sources, None)))).unwrap_or_default()
     };
-    let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: !text_files.is_empty(), scheduled: request.read_only, pdf: offers_pdf(request.read_only, worker, kb.is_some(), &materials), tables: kb.is_some() || materials.iter().any(|m| super::office::is_table(&skills::files::ext_of(&m.name))) };
+    let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: !text_files.is_empty(), scheduled: request.read_only, pdf: offers_pdf(request.read_only, worker, kb.is_some(), &materials), tables: kb.is_some() || materials.iter().any(|m| super::office::is_table(&skills::files::ext_of(&m.name))), docs: kb.is_some() || !word_files.is_empty() || materials.iter().any(|m| super::office::is_doc(&skills::files::ext_of(&m.name))) };
     // earlier lookups go with their questions only where this model may still see them
     let scene = if jan { tools::Scene::Janitor } else if worker { tools::Scene::Worker } else if rec.is_some() { tools::Scene::Record } else if request.read_only { tools::Scene::Scheduled } else { tools::Scene::Chat };
     // 问我 not in 备份's automatic look (nobody may be there to answer)
@@ -2179,7 +2179,7 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
         let st = app.state::<AppState>();
         let dir = st.youzi.files_dir().to_path_buf();
         let images = if route.model.starts_with("cloud:") && l.reads_files { st.youzi.with_db(|c| Ok(skills::files::images_note(c, &dir, &materials))).unwrap_or_default() } else { String::new() };
-        for files in [skills::toolbox::note(&l.tools, &word_files, &text_files), skills::toolbox::excel_note(&l.tools, &excel_files), images] {
+        for files in [skills::toolbox::note(&l.tools, &text_files), skills::toolbox::engine_note(&l.tools, "word", &word_files), skills::toolbox::engine_note(&l.tools, "excel", &excel_files), images] {
             if !files.is_empty() {
                 l.skilled = format!("{}\n{files}", l.skilled);
             }

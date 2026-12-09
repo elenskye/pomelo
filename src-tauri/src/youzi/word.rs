@@ -10,16 +10,7 @@
 //!   content controls, text boxes and empty paragraphs can't be changed; nor can a table with a table
 //!   inside, a | / tab / line break in a cell, nor a cell with several paragraphs or merged into
 //!   the one above.
-//! - `edit_docx`: new text for some paragraphs, written by changing only what differs (a character
-//!   diff mapped onto the runs): unchanged words keep their run's formatting, inserted text takes the
-//!   formatting of the text next to it; a run is split only where bold / italic / underline change
-//!   (its other properties kept). A heading level or list comes from the document's own styles
-//!   (标题 N by name, the numbering of a list paragraph nearby). A blank line in the new text starts
-//!   new paragraphs after it (its properties, no section break); empty text deletes the paragraph
-//!   (not one with a bookmark, comment, picture or section break). Everything else in the file —
-//!   tables, images, comments, styles — stays byte for byte. A change to a tab or line break inside a
-//!   paragraph is refused (it isn't text in a run). A table keeps its rows and cells: only their text
-//!   changes (the same way; an empty cell gets a run with its paragraph mark's look).
+//! - Changing a document is the engine's (Word 工具箱, drafts.rs, v2.1.0).
 
 use std::io::{Read, Write};
 
@@ -361,18 +352,13 @@ pub enum ListKind {
 /// A run (`w:r`) of a paragraph: where it is, its properties and its formatting.
 #[derive(Debug, Clone)]
 struct Run {
-    range: (usize, usize),
     rpr: Option<(usize, usize)>,
     flags: Flags,
-    /// Only its properties and one text: it can be split to change formatting.
-    simple: bool,
 }
 
-/// A `w:t` element's text: where its content is in document.xml, where its start tag is, its run.
+/// A `w:t` element's text and its run.
 #[derive(Debug, Clone)]
 struct TextNode {
-    tag: (usize, usize),
-    content: (usize, usize),
     text: String,
     run: usize,
 }
@@ -405,9 +391,8 @@ pub struct Item {
     nodes: Vec<TextNode>,
     slots: Vec<Slot>,
     runs: Vec<Run>,
-    /// The `w:p` element, its start tag and its `w:pPr`.
+    /// The `w:p` element and its `w:pPr`.
     range: (usize, usize),
-    open: (usize, usize),
     ppr: Option<(usize, usize)>,
     pstyle: Option<String>,
     heading: u8,
@@ -437,22 +422,9 @@ struct TableRead {
     nested: bool,
 }
 
-/// A table's rows as written: 「| a | b |」 per line (outer bars optional; a ---- line skipped).
-fn table_rows(s: &str) -> Vec<Vec<String>> {
-    s.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !(l.contains("---") && l.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))))
-        .map(|l| {
-            let l = l.strip_prefix('|').unwrap_or(l);
-            let l = l.strip_suffix('|').unwrap_or(l);
-            l.split('|').map(|c| c.trim().to_string()).collect()
-        })
-        .collect()
-}
-
 /// The table item: editable cells shown with their marks, a line per row.
 fn table_item(t: TableRead, range: (usize, usize)) -> Item {
-    let blank = Item { text: String::new(), fixed: None, keep: Some("表格"), plain: String::new(), nodes: vec![], slots: vec![], runs: vec![], range, open: range, ppr: None, pstyle: None, heading: 0, list: None, numpr: None, table: None };
+    let blank = Item { text: String::new(), fixed: None, keep: Some("表格"), plain: String::new(), nodes: vec![], slots: vec![], runs: vec![], range, ppr: None, pstyle: None, heading: 0, list: None, numpr: None, table: None };
     let odd = t.rows.iter().flatten().flat_map(|c| &c.paras).any(|p| p.plain.contains(['|', '\n', '\t']));
     if t.nested || odd || t.rows.is_empty() {
         return Item { text: t.text.trim_end().to_string(), fixed: Some("表格"), ..blank };
@@ -494,16 +466,12 @@ impl Styles {
         let lower = s.to_lowercase();
         lower.strip_prefix("heading").and_then(|n| n.trim().parse::<u8>().ok()).filter(|n| (1..=9).contains(n)).unwrap_or(0)
     }
-    fn heading_id(&self, level: u8) -> Option<String> {
-        self.headings.iter().find(|(n, _)| *n == level).map(|(_, id)| id.clone())
-    }
 }
 
-/// The parsed document: its items and styles.
+/// The parsed document: its items.
 #[derive(Debug, Clone)]
 pub struct Docx {
     pub items: Vec<Item>,
-    styles: Styles,
     xml: String,
 }
 
@@ -599,7 +567,7 @@ fn items(xml: &str, styles: &Styles) -> Result<Vec<Item>, String> {
     // how deep the paragraph being read is (2: the body's; deeper: a table cell's)
     let mut p_depth = 2;
     let mut open_t: Option<(usize, usize)> = None; // tag range of the w:t being read
-    let empty = |range: (usize, usize), open: (usize, usize)| Item { text: String::new(), fixed: None, keep: None, plain: String::new(), nodes: vec![], slots: vec![], runs: vec![], range, open, ppr: None, pstyle: None, heading: 0, list: None, numpr: None, table: None };
+    let empty = |range: (usize, usize)| Item { text: String::new(), fixed: None, keep: None, plain: String::new(), nodes: vec![], slots: vec![], runs: vec![], range, ppr: None, pstyle: None, heading: 0, list: None, numpr: None, table: None };
     // the run being read: start, rPr range, flags, texts, other content
     let mut run: Option<(usize, Option<(usize, usize)>, Flags, usize, usize)> = None;
     let (mut ppr_at, mut rpr_at, mut numpr_at) = (0, 0, 0);
@@ -617,7 +585,7 @@ fn items(xml: &str, styles: &Styles) -> Result<Vec<Item>, String> {
                 let start = matches!(ev, Event::Start(_));
                 let in_cell = table.as_ref().is_some_and(|t| t.cell.is_some() && stack.len() == t.depth + 3);
                 if (top || in_cell) && name == "p" {
-                    let mut it = empty((before, after), (before, after));
+                    let mut it = empty((before, after));
                     if !start {
                         it.fixed = Some("空段");
                         match table.as_mut().and_then(|t| t.cell.as_mut()) {
@@ -644,7 +612,7 @@ fn items(xml: &str, styles: &Styles) -> Result<Vec<Item>, String> {
                         c.locked = Some("和上面的格子合并了");
                     }
                 } else if top && name == "sdt" && start {
-                    out.push(Item { text: "（内容控件）".into(), fixed: Some("内容控件"), ..empty((before, after), (before, after)) });
+                    out.push(Item { text: "（内容控件）".into(), fixed: Some("内容控件"), ..empty((before, after)) });
                 }
                 // a text, in a paragraph or a table
                 if name == "t" && start && stack.iter().any(|s| s == "r") {
@@ -733,7 +701,7 @@ fn items(xml: &str, styles: &Styles) -> Result<Vec<Item>, String> {
                 stack.pop();
                 match name.as_str() {
                     "t" => {
-                        if let Some((tag, start)) = open_t.take().map(|t| (t, t.1)) {
+                        if let Some(start) = open_t.take().map(|t| t.1) {
                             let raw = &xml[start..before];
                             let text = quick_xml::escape::unescape(raw).map_err(|_| bad())?.to_string();
                             if let Some(t) = table.as_mut() {
@@ -748,7 +716,7 @@ fn items(xml: &str, styles: &Styles) -> Result<Vec<Item>, String> {
                                 if let Some(x) = run.as_mut() {
                                     x.3 += 1;
                                 }
-                                c.nodes.push(TextNode { tag, content: (start, before), text, run: c.runs.len() });
+                                c.nodes.push(TextNode { text, run: c.runs.len() });
                             }
                         }
                     }
@@ -768,8 +736,8 @@ fn items(xml: &str, styles: &Styles) -> Result<Vec<Item>, String> {
                         }
                     }
                     "r" if !stack.iter().any(|s| s == "r") => {
-                        if let (Some(c), Some((s, rpr, flags, texts, others))) = (cur.as_mut(), run.take()) {
-                            c.runs.push(Run { range: (s, after), rpr, flags, simple: texts == 1 && others == 0 });
+                        if let (Some(c), Some((_, rpr, flags, _, _))) = (cur.as_mut(), run.take()) {
+                            c.runs.push(Run { rpr, flags });
                         }
                     }
                     "p" if in_p && stack.len() == p_depth => {
@@ -891,175 +859,7 @@ fn render(item: &Item) -> String {
     format!("{prefix}{body}")
 }
 
-/// One paragraph of new text: its heading level / list, and its characters with their formatting.
-#[derive(Debug, Clone, PartialEq)]
-struct NewPara {
-    heading: u8,
-    list: Option<ListKind>,
-    chars: Vec<(char, Flags)>,
-}
-
-fn parse_para(s: &str) -> NewPara {
-    let (mut heading, mut list) = (0u8, None);
-    let mut rest = s;
-    if let Some(r) = s.strip_prefix('\\').filter(|r| r.starts_with('#') || r.starts_with("- ") || is_numbered(r)) {
-        rest = r;
-    } else if s.starts_with('#') {
-        let n = s.chars().take_while(|c| *c == '#').count();
-        if (1..=9).contains(&n) && s[n..].starts_with(' ') {
-            heading = n as u8;
-            rest = s[n..].trim_start();
-        }
-    } else if let Some(r) = s.strip_prefix("- ") {
-        list = Some(ListKind::Bullet);
-        rest = r;
-    } else if is_numbered(s) {
-        list = Some(ListKind::Number);
-        rest = s.split_once(' ').map_or("", |x| x.1);
-    }
-    let mut chars = vec![];
-    let mut f = Flags::default();
-    let cs: Vec<char> = rest.chars().collect();
-    let mut i = 0;
-    while i < cs.len() {
-        let at = |t: &str| cs[i..].iter().take(t.chars().count()).collect::<String>() == t;
-        if cs[i] == '\\' && cs.get(i + 1) == Some(&'*') {
-            chars.push(('*', f));
-            i += 2;
-        } else if at("**") {
-            f.b = !f.b;
-            i += 2;
-        } else if cs[i] == '*' {
-            f.i = !f.i;
-            i += 1;
-        } else if at("<u>") {
-            f.u = true;
-            i += 3;
-        } else if at("</u>") {
-            f.u = false;
-            i += 4;
-        } else {
-            chars.push((cs[i], f));
-            i += 1;
-        }
-    }
-    NewPara { heading, list, chars }
-}
-
-/// New text for an item: its paragraphs (a blank line starts another; not when the old text has one).
-fn parse_new(item: &Item, new: &str) -> Vec<NewPara> {
-    let pieces: Vec<&str> = if item.plain.contains("\n\n") { vec![new] } else { new.split("\n\n").map(|p| p.trim_matches('\n')).filter(|p| !p.trim().is_empty()).collect() };
-    pieces.into_iter().map(parse_para).collect()
-}
-
-/// Edit operations from `old` to `new` over chars: (kind, old index or insert position, char).
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Op {
-    Keep(usize),
-    Del(usize),
-    /// Insert before old index (old.len() = at the end).
-    Ins(usize, char),
-}
-
-/// A character diff: common prefix / suffix, and the middle by longest common subsequence (a big
-/// middle is replaced whole).
-fn diff(old: &[char], new: &[char]) -> Vec<Op> {
-    let pre = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-    let suf = old[pre..].iter().rev().zip(new[pre..].iter().rev()).take_while(|(a, b)| a == b).count();
-    let (o, n) = (&old[pre..old.len() - suf], &new[pre..new.len() - suf]);
-    let mut ops: Vec<Op> = (0..pre).map(Op::Keep).collect();
-    if o.len() * n.len() > 4_000_000 {
-        ops.extend((0..o.len()).map(|i| Op::Del(pre + i)));
-        ops.extend(n.iter().map(|c| Op::Ins(pre + o.len(), *c)));
-    } else {
-        let w = n.len() + 1;
-        let mut t = vec![0u16; (o.len() + 1) * w];
-        for i in (0..o.len()).rev() {
-            for j in (0..n.len()).rev() {
-                t[i * w + j] = if o[i] == n[j] { t[(i + 1) * w + j + 1] + 1 } else { t[(i + 1) * w + j].max(t[i * w + j + 1]) };
-            }
-        }
-        let (mut i, mut j) = (0, 0);
-        while i < o.len() || j < n.len() {
-            if i < o.len() && j < n.len() && o[i] == n[j] {
-                ops.push(Op::Keep(pre + i));
-                i += 1;
-                j += 1;
-            } else if j < n.len() && (i == o.len() || t[i * w + j + 1] >= t[(i + 1) * w + j]) {
-                ops.push(Op::Ins(pre + i, n[j]));
-                j += 1;
-            } else {
-                ops.push(Op::Del(pre + i));
-                i += 1;
-            }
-        }
-    }
-    ops.extend((old.len() - suf..old.len()).map(Op::Keep));
-    ops
-}
-
-/// Each text node's new characters with their formatting; Err when a tab / break would change.
-fn retext(item: &Item, new: &[(char, Flags)]) -> Result<Vec<Vec<(char, Flags)>>, String> {
-    let old: Vec<char> = item.plain.chars().collect();
-    let plain: Vec<char> = new.iter().map(|x| x.0).collect();
-    let nodes: Vec<Vec<char>> = item.nodes.iter().map(|n| n.text.chars().collect()).collect();
-    let run_flags = |n: usize| item.runs.get(item.nodes[n].run).map_or(Flags::default(), |r| r.flags);
-    let mut kept: Vec<Vec<Option<Flags>>> = nodes.iter().map(|n| vec![None; n.len()]).collect();
-    // per node: (insert before this char offset, char, formatting); offset = len: at its end
-    let mut inserts: Vec<Vec<(usize, char, Flags)>> = vec![vec![]; nodes.len()];
-    let mut j = 0;
-    for op in diff(&old, &plain) {
-        match op {
-            Op::Keep(i) => {
-                if let Slot::Text(n, k) = item.slots[i] {
-                    kept[n][k] = Some(new[j].1);
-                }
-                j += 1;
-            }
-            Op::Del(i) => {
-                if item.slots[i] == Slot::Fixed {
-                    return Err("这段的改动碰到了制表符或换行，没法保留格式".into());
-                }
-            }
-            Op::Ins(at, c) => {
-                let f = new[j].1;
-                j += 1;
-                if c == '\t' || c == '\n' {
-                    return Err("这段的改动加了制表符或换行，没法保留格式".into());
-                }
-                let at_text = |s: &Slot| if let Slot::Text(n, k) = s { Some((*n, *k)) } else { None };
-                let prev = at.checked_sub(1).and_then(|i| at_text(&item.slots[i])).map(|(n, k)| (n, k + 1));
-                let next = item.slots.get(at).and_then(at_text);
-                // after the character before it (its formatting) — or before the next one when that
-                // one's formatting is the one wanted and this is where two runs meet
-                let spot = match (prev, next) {
-                    (Some(p), Some(nx)) if p.1 == nodes[p.0].len() && nx.1 == 0 && run_flags(p.0) != f && run_flags(nx.0) == f => nx,
-                    (Some(p), _) => p,
-                    (None, Some(nx)) => nx,
-                    (None, None) => item.slots[..at].iter().rev().find_map(at_text).map(|(n, k)| (n, k + 1)).ok_or("这一段没有文字可以改")?,
-                };
-                inserts[spot.0].push((spot.1, c, f));
-            }
-        }
-    }
-    Ok(nodes
-        .iter()
-        .enumerate()
-        .map(|(n, chars)| {
-            let mut out = vec![];
-            for k in 0..=chars.len() {
-                out.extend(inserts[n].iter().filter(|x| x.0 == k).map(|x| (x.1, x.2)));
-                if let Some(f) = kept[n].get(k).copied().flatten() {
-                    out.push((chars[k], f));
-                }
-            }
-            out
-        })
-        .collect())
-}
-
-// The schema's order of paragraph and run properties (Word refuses some files when it's off).
-const PPR_ORDER: &[&str] = &["pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr", "widowControl", "numPr", "suppressLineNumbers", "pBdr", "shd", "tabs", "suppressAutoHyphens", "kinsoku", "wordWrap", "overflowPunct", "topLinePunct", "autoSpaceDE", "autoSpaceDN", "bidi", "adjustRightInd", "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents", "suppressOverlap", "jc", "textDirection", "textAlignment", "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange"];
+// The schema's order of run properties (Word refuses some files when it's off).
 const RPR_ORDER: &[&str] = &["rStyle", "rFonts", "b", "bCs", "i", "iCs", "caps", "smallCaps", "strike", "dstrike", "outline", "shadow", "emboss", "imprint", "noProof", "snapToGrid", "vanish", "webHidden", "color", "spacing", "w", "kern", "position", "sz", "szCs", "highlight", "u", "effect", "bdr", "shd", "fitText", "vertAlign", "rtl", "cs", "em", "lang", "eastAsianLayout", "specVanish", "oMath"];
 
 /// The child elements of a properties element (`<w:pPr>…</w:pPr>`): (name, its XML).
@@ -1120,273 +920,11 @@ fn run_props(rpr: &str, was: Flags, to: Flags) -> String {
     props("rPr", kids, RPR_ORDER)
 }
 
-/// A new run: `text` (tabs and breaks as theirs) with `rpr` as its properties.
-fn new_run(rpr: &str, text: &[char]) -> String {
-    let mut out = format!("<w:r>{rpr}");
-    let mut t = String::new();
-    let flush = |out: &mut String, t: &mut String| {
-        if !t.is_empty() {
-            out.push_str(&format!(r#"<w:t xml:space="preserve">{}</w:t>"#, esc(t)));
-            t.clear();
-        }
-    };
-    for c in text {
-        match c {
-            '\t' => {
-                flush(&mut out, &mut t);
-                out.push_str("<w:tab/>");
-            }
-            '\n' => {
-                flush(&mut out, &mut t);
-                out.push_str("<w:br/>");
-            }
-            c => t.push(*c),
-        }
-    }
-    flush(&mut out, &mut t);
-    out + "</w:r>"
-}
-
-/// Runs for characters with their formatting, from base properties (`rpr`, formatting `was`).
-fn runs_for(rpr: &str, was: Flags, chars: &[(char, Flags)]) -> String {
-    let mut out = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let f = chars[i].1;
-        let n = chars[i..].iter().take_while(|x| x.1 == f).count();
-        let text: Vec<char> = chars[i..i + n].iter().map(|x| x.0).collect();
-        out.push_str(&new_run(&run_props(rpr, was, f), &text));
-        i += n;
-    }
-    out
-}
-
-/// The paragraph's properties as `para` wants them (heading level, list), in the document's own
-/// styles; `numpr`: a list paragraph's numbering to copy when it becomes one.
-fn para_props(ppr: &str, item_style: Option<&str>, was: (u8, Option<ListKind>), para: &NewPara, styles: &Styles, numpr: impl Fn(ListKind) -> Option<String>) -> Result<String, String> {
-    let mut kids: Vec<(String, String)> = children(ppr).into_iter().filter(|(n, _)| n != "sectPr").collect();
-    let set = |kids: &mut Vec<(String, String)>, name: &str, xml: Option<String>| {
-        kids.retain(|(n, _)| n != name);
-        if let Some(x) = xml {
-            kids.push((name.to_string(), x));
-        }
-    };
-    let style_xml = |id: &str| format!(r#"<w:pStyle w:val="{}"/>"#, esc(id));
-    if para.heading != was.0 {
-        if para.heading > 0 {
-            let id = styles.heading_id(para.heading).or_else(|| (styles.headings.is_empty() && item_style.is_some_and(|s| s.to_lowercase().starts_with("heading"))).then(|| format!("Heading{}", para.heading)));
-            let id = id.ok_or_else(|| format!("文档里没有「标题 {}」样式，没法改成标题", para.heading))?;
-            set(&mut kids, "pStyle", Some(style_xml(&id)));
-        } else {
-            set(&mut kids, "pStyle", None);
-        }
-    }
-    if para.list != was.1 {
-        match para.list {
-            Some(kind) => {
-                let n = numpr(kind).ok_or_else(|| format!("文档里没有{}可以照着，没法改成列表", if kind == ListKind::Bullet { "项目符号列表" } else { "编号列表" }))?;
-                set(&mut kids, "numPr", Some(n));
-                if para.heading == 0 && !kids.iter().any(|(n, _)| n == "pStyle") {
-                    if let Some(ls) = &styles.list_style {
-                        set(&mut kids, "pStyle", Some(style_xml(ls)));
-                    }
-                }
-            }
-            None => {
-                set(&mut kids, "numPr", None);
-                if styles.list_style.is_some() && item_style == styles.list_style.as_deref() && para.heading == 0 {
-                    set(&mut kids, "pStyle", None);
-                }
-            }
-        }
-    }
-    Ok(props("pPr", kids, PPR_ORDER))
-}
-
-type Patch = ((usize, usize), String);
-
-/// Bold / italic / underline a run's properties give.
-fn flags_in(rpr: &str) -> Flags {
-    let mut f = Flags::default();
-    for (name, xml) in children(rpr) {
-        let on = !["\"0\"", "\"false\"", "\"off\"", "\"none\""].iter().any(|v| xml.contains(&format!("w:val={v}")));
-        match name.as_str() {
-            "b" => f.b = on,
-            "i" => f.i = on,
-            "u" => f.u = on,
-            _ => {}
-        }
-    }
-    f
-}
-
-/// Patches for a paragraph's text becoming `chars` (`which`: how errors name it).
-fn text_patches(xml: &str, item: &Item, chars: &[(char, Flags)], which: &str) -> Result<Vec<Patch>, String> {
-    let mut out: Vec<Patch> = vec![];
-    for (node, chars) in item.nodes.iter().zip(retext(item, chars)?) {
-        let run = &item.runs[node.run];
-        if chars.iter().all(|c| c.1 == run.flags) {
-            let text: String = chars.iter().map(|c| c.0).collect();
-            if text == node.text {
-                continue;
-            }
-            let tag = &xml[node.tag.0..node.tag.1];
-            if !tag.contains("xml:space") && (text.starts_with(char::is_whitespace) || text.ends_with(char::is_whitespace)) {
-                out.push(((node.tag.0, node.tag.1), tag.replacen("<w:t", r#"<w:t xml:space="preserve""#, 1)));
-            }
-            out.push((node.content, esc(&text)));
-        } else {
-            if !run.simple {
-                return Err(format!("{which}有一处格式改不了（那里不只有文字），只能改文字"));
-            }
-            let rpr = run.rpr.map_or("", |(a, b)| &xml[a..b]);
-            out.push((run.range, runs_for(rpr, run.flags, &chars)));
-        }
-    }
-    Ok(out)
-}
-
-/// A table cell's paragraph becoming `new` (its text and bold / italic / underline only).
-fn plan_cell(xml: &str, item: &Item, new: &str, which: &str) -> Result<Vec<Patch>, String> {
-    let para = parse_para(new);
-    if (para.heading, para.list) != (item.heading, item.list) || para.chars.iter().any(|c| c.0 == '\t' || c.0 == '\n') {
-        return Err(format!("{which}只能改字和加粗、斜体、下划线"));
-    }
-    if !item.nodes.is_empty() {
-        return text_patches(xml, item, &para.chars, which);
-    }
-    if para.chars.is_empty() {
-        return Ok(vec![]);
-    }
-    // an empty cell: a run with the paragraph mark's look
-    let mark = item.ppr.map(|(a, b)| &xml[a..b]).and_then(|p| children(p).into_iter().find(|(n, _)| n == "rPr")).map(|(_, x)| x).unwrap_or_default();
-    let runs = runs_for(&mark, flags_in(&mark), &para.chars);
-    let tag = &xml[item.open.0..item.open.1];
-    Ok(vec![match item.ppr {
-        Some((_, b)) => ((b, b), runs),
-        None if tag.ends_with("/>") => (item.range, format!("{}>{runs}</w:p>", tag[..tag.len() - 2].trim_end())),
-        None => ((item.open.1, item.open.1), runs),
-    }])
-}
-
-/// Item `i`, a table, becoming `new`: the same rows and cells, the changed cells' text.
-fn plan_table(xml: &str, item: &Item, rows: &[Vec<Cell>], i: usize, new: &str) -> Result<Vec<Patch>, String> {
-    let n = i + 1;
-    if new.trim().is_empty() {
-        return Err(format!("第 {n} 段是表格，不能整个删掉"));
-    }
-    let (old, want) = (table_rows(&item.text), table_rows(new));
-    let shape = |r: &[Vec<String>]| r.iter().map(Vec::len).collect::<Vec<_>>();
-    if shape(&want) != shape(&old) {
-        return Err(format!("第 {n} 段是表格：只能改格子里的字，行数、每行的格数不变（原来 {} 行，一行一行写，格子用 | 隔开）", old.len()));
-    }
-    let mut out = vec![];
-    for (r, row) in want.iter().enumerate() {
-        for (c, text) in row.iter().enumerate() {
-            if *text == old[r][c] {
-                continue;
-            }
-            let which = format!("第 {n} 段表格第 {} 行第 {} 格", r + 1, c + 1);
-            let cell = &rows[r][c];
-            if let Some(why) = cell.locked {
-                return Err(format!("{which}{why}，不能改"));
-            }
-            out.extend(plan_cell(xml, &cell.paras[0], text, &which)?);
-        }
-    }
-    Ok(out)
-}
-
-/// The changes to document.xml for item `i` becoming `new` (an empty `new` deletes it).
-fn plan(xml: &str, doc: &Docx, i: usize, new: &str) -> Result<Vec<Patch>, String> {
-    let item = doc.items.get(i).ok_or("没有这一段")?;
-    if let Some(why) = item.fixed {
-        return Err(format!("第 {} 段是{why}，不能改", i + 1));
-    }
-    if let Some(rows) = &item.table {
-        return plan_table(xml, item, rows, i, new);
-    }
-    if new.trim().is_empty() {
-        if let Some(why) = item.keep {
-            return Err(format!("第 {} 段有{why}，不能整段删", i + 1));
-        }
-        return Ok(vec![(item.range, String::new())]);
-    }
-    let paras = parse_new(item, new);
-    let first = &paras[0];
-    let numpr = |kind: ListKind| {
-        let near = doc.items[..i].iter().rev().chain(doc.items[i + 1..].iter());
-        near.filter(|x| x.list == Some(kind)).find_map(|x| x.numpr.clone()).or_else(|| (item.list == Some(kind)).then(|| item.numpr.clone()).flatten())
-    };
-    let ppr_xml = item.ppr.map_or("", |(a, b)| &xml[a..b]);
-    // the paragraph's own text: changed characters only, a run split where its formatting changes
-    let mut out: Vec<Patch> = text_patches(xml, item, &first.chars, &format!("第 {} 段", i + 1))?;
-    if (first.heading, first.list) != (item.heading, item.list) {
-        let p = para_props(ppr_xml, item.pstyle.as_deref(), (item.heading, item.list), first, &doc.styles, numpr)?;
-        match item.ppr {
-            Some(r) => out.push((r, p)),
-            None => out.push(((item.open.1, item.open.1), p)),
-        }
-    }
-    // paragraphs after it: its properties (no section break), its first run's look
-    if paras.len() > 1 {
-        let base = item.nodes.first().and_then(|n| item.runs.get(n.run));
-        let (rpr, was) = base.map_or(("", Flags::default()), |r| (r.rpr.map_or("", |(a, b)| &xml[a..b]), r.flags));
-        let mut added = String::new();
-        for para in &paras[1..] {
-            let p = para_props(ppr_xml, item.pstyle.as_deref(), (item.heading, item.list), para, &doc.styles, numpr)?;
-            added.push_str(&format!("<w:p>{p}{}</w:p>", runs_for(rpr, was, &para.chars)));
-        }
-        out.push(((item.range.1, item.range.1), added));
-    }
-    Ok(out)
-}
-
-/// The document of a .docx: its numbered items (1-based as the model sees them) and its styles.
+/// The document of a .docx: its numbered items (1-based as the model sees them).
 pub fn read_docx(data: &[u8]) -> Result<Docx, String> {
     let styles = styles_of(part(data, "word/styles.xml")?.as_deref(), part(data, "word/numbering.xml")?.as_deref());
     let xml = document_xml(data)?;
-    Ok(Docx { items: items(&xml, &styles)?, styles, xml })
-}
-
-/// Whether item `i` can become `new` with the document's formatting kept (the reason when not).
-pub fn check(doc: &Docx, i: usize, new: &str) -> Result<(), String> {
-    plan(&doc.xml, doc, i, new).map(|_| ())
-}
-
-/// document.xml with `edits` ((item index, new text)) made.
-fn edited_xml(doc: &Docx, edits: &[(usize, String)]) -> Result<String, String> {
-    let xml = &doc.xml;
-    let mut changes: Vec<Patch> = vec![];
-    for (i, new) in edits {
-        changes.extend(plan(xml, doc, *i, new)?);
-    }
-    // from the end, so earlier offsets stay right (an insertion right after a replaced range goes last)
-    changes.sort_by(|a, b| b.0 .0.cmp(&a.0 .0).then(b.0 .1.cmp(&a.0 .1)));
-    let mut out = xml.to_string();
-    for ((a, b), text) in changes {
-        out.replace_range(a..b, &text);
-    }
-    Ok(out)
-}
-
-/// The .docx with `edits` ((item index, new text)) made; every other part of the file as it was.
-pub fn edit_docx(data: &[u8], edits: &[(usize, String)]) -> Result<Vec<u8>, String> {
-    let xml = edited_xml(&read_docx(data)?, edits)?;
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|_| bad())?;
-    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for i in 0..zip.len() {
-        let name = zip.name_for_index(i).ok_or_else(bad)?.map_err(|_| bad())?.to_string();
-        if name == DOCUMENT {
-            let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-            w.start_file(name, opts).map_err(|e| e.to_string())?;
-            w.write_all(xml.as_bytes()).map_err(|e| e.to_string())?;
-        } else {
-            let f = zip.by_index_raw(i).map_err(|_| bad())?;
-            w.raw_copy_file(f).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(w.finish().map_err(|e| e.to_string())?.into_inner())
+    Ok(Docx { items: items(&xml, &styles)?, xml })
 }
 
 // ---------- Seeker: a resume from the user's template ----------
@@ -1621,40 +1159,6 @@ pub mod tests {
         w.finish().unwrap().into_inner()
     }
 
-    #[test]
-    fn a_document_reads_as_items_and_edits_keep_formatting() {
-        let data = sample_docx();
-        let list = read_docx(&data).unwrap().items;
-        let shown: Vec<(&str, Option<&str>)> = list.iter().map(|i| (i.text.as_str(), i.fixed)).collect();
-        assert_eq!(
-            shown,
-            [("# 求职信", None), ("我对贵公司的 **产品经理** 岗位很感兴趣。", None), ("| 技能 | Rust & SQL |", None), ("电话\t123", None), ("1", Some("域（页码、目录这类）")), ("", Some("空段"))]
-        );
-        // words changed inside the bold run stay bold; inserted text takes what comes before it
-        let out = edit_docx(&data, &[(1, "我对贵公司的 高级**产品负责人** 岗位非常感兴趣。".into())]).unwrap();
-        let xml = document_xml(&out).unwrap();
-        assert!(xml.contains(r#"<w:t xml:space="preserve">我对贵公司的 高级</w:t>"#) && xml.contains(r#"<w:rPr><w:b/></w:rPr><w:t>产品负责人</w:t>"#), "{xml}");
-        assert!(xml.contains("岗位非常感兴趣。"));
-        assert_eq!(read_docx(&out).unwrap().items[1].text, "我对贵公司的 高级**产品负责人** 岗位非常感兴趣。");
-        // everything else as it was: the table, the other paragraphs, the other parts of the file
-        assert!(xml.contains("Rust &amp; SQL") && xml.contains("<w:instrText>PAGE</w:instrText>"));
-        let mut z = zip::ZipArchive::new(std::io::Cursor::new(&out)).unwrap();
-        let mut extra = String::new();
-        z.by_name("word/extra.bin").unwrap().read_to_string(&mut extra).unwrap();
-        assert_eq!(extra, "keep me");
-        // a tab stays a tab; changing it is refused; fixed items are refused
-        let out = edit_docx(&data, &[(3, "手机\t+86 123".into())]).unwrap();
-        assert_eq!(read_docx(&out).unwrap().items[3].text, "手机\t+86 123");
-        assert!(edit_docx(&data, &[(3, "手机 123".into())]).unwrap_err().contains("制表符"));
-        assert!(edit_docx(&data, &[(2, "x".into())]).unwrap_err().contains("表格"));
-        assert!(edit_docx(&data, &[(2, "".into())]).unwrap_err().contains("不能整个删掉"));
-        assert!(edit_docx(&data, &[(4, "2".into())]).is_err());
-        // special characters are escaped; leading spaces kept; a literal * reads as \*
-        let out = edit_docx(&data, &[(0, "#  求职信 <草稿> & 2\\*3".into())]).unwrap();
-        assert_eq!(read_docx(&out).unwrap().items[0].text, "# 求职信 <草稿> & 2\\*3");
-        assert!(document_xml(&out).unwrap().contains("求职信 &lt;草稿&gt; &amp; 2*3</w:t>"));
-    }
-
     /// A Word-made document: styles (标题 1–2, 列表段落), a bullet and a numbered list, a bookmark.
     pub fn styled_docx() -> Vec<u8> {
         let styles = format!(
@@ -1675,93 +1179,13 @@ pub mod tests {
         w.finish().unwrap().into_inner()
     }
 
-    /// A table's cells change their text (and bold / italic / underline); its rows and cells stay.
+    /// Reading keeps what Seeker and 读文件 rely on: headings and lists from the document's own styles, a table as rows.
     #[test]
-    fn table_cells_change_their_text() {
-        let cell = |inner: &str| format!("<w:tc>{inner}</w:tc>");
-        let para = |t: &str| format!("<w:p><w:r><w:t>{t}</w:t></w:r></w:p>");
-        let rows = [
-            format!("<w:tr>{}{}</w:tr>", cell(&para("技能")), cell(&para("程度"))),
-            format!("<w:tr>{}{}</w:tr>", cell(&para("SQL")), cell(r#"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>熟练</w:t></w:r></w:p>"#)),
-            format!("<w:tr>{}{}</w:tr>", cell(&para("Figma")), cell(r#"<w:p><w:pPr><w:rPr><w:i/></w:rPr></w:pPr></w:p>"#)),
-            format!("<w:tr>{}{}</w:tr>", cell(&format!("{}{}", para("Go"), para("（在学）"))), cell(r#"<w:tcPr><w:vMerge/></w:tcPr><w:p/>"#)),
-        ];
-        let document = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W}><w:body><w:p><w:r><w:t>技能表</w:t></w:r></w:p><w:tbl>{}</w:tbl><w:sectPr/></w:body></w:document>"#, rows.concat());
-        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        for (name, text) in [("[Content_Types].xml", CONTENT_TYPES), ("_rels/.rels", RELS), ("word/document.xml", document.as_str())] {
-            w.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
-            w.write_all(text.as_bytes()).unwrap();
-        }
-        let data = w.finish().unwrap().into_inner();
-        let doc = read_docx(&data).unwrap();
-        assert_eq!((doc.items.len(), doc.items[1].fixed, doc.items[1].is_table()), (2, None, true));
-        assert_eq!(doc.items[1].text, "| 技能 | 程度 |\n| SQL | **熟练** |\n| Figma |  |\n| Go （在学） |  |");
-        // a cell's text (bold kept), an empty cell filled, the rest as written
-        let new = "| 技能 | 程度 |\n| SQL | **精通** |\n| Figma | 一般 |\n| Go （在学） |  |";
-        let out = edit_docx(&data, &[(1, new.into())]).unwrap();
-        assert_eq!(read_docx(&out).unwrap().items[1].text, new);
-        // the marks decide: bold off, bold on (a markdown rule line is fine)
-        let out = edit_docx(&data, &[(1, "| 技能 | 程度 |\n|---|---|\n| SQL | 熟练 |\n| Figma | **一般** |\n| Go （在学） |  |".into())]).unwrap();
-        assert_eq!(read_docx(&out).unwrap().items[1].text, "| 技能 | 程度 |\n| SQL | 熟练 |\n| Figma | **一般** |\n| Go （在学） |  |");
-        let dir = crate::db::tests::temp_dir("word-table");
-        assert!(textutil_text(&dir, &out).contains("一般"));
-        // rows / cells added, a cell with two paragraphs, a merged one: refused
-        assert!(edit_docx(&data, &[(1, format!("{new}\n| Rust | 一般 |"))]).unwrap_err().contains("行数"));
-        assert!(edit_docx(&data, &[(1, new.replace("Go （在学）", "Go"))]).unwrap_err().contains("好几段"));
-        assert!(edit_docx(&data, &[(1, new.replace("Go （在学） |  |", "Go （在学） | 入门 |"))]).unwrap_err().contains("合并"));
-    }
-
-    /// Formatting, headings and lists change through their marks, in the document's own styles.
-    #[test]
-    fn marks_change_formatting_headings_and_lists() {
-        let data = styled_docx();
-        let doc = read_docx(&data).unwrap();
-        let shown: Vec<&str> = doc.items.iter().map(|i| i.text.as_str()).collect();
-        assert_eq!(shown, ["# 周报", "这周做完了知识库。", "- 测试通过", "1. 第一步", "有书签的一段", "下周计划"]);
-        // bold on part of a run: split there, its other properties (the color) kept
-        let out = edit_docx(&data, &[(1, "这周做完了**知识库**。".into())]).unwrap();
-        let xml = document_xml(&out).unwrap();
-        assert!(xml.contains(r#"<w:r><w:rPr><w:color w:val="FF0000"/></w:rPr><w:t xml:space="preserve">这周做完了</w:t></w:r><w:r><w:rPr><w:b/><w:color w:val="FF0000"/></w:rPr><w:t xml:space="preserve">知识库</w:t></w:r>"#), "{xml}");
-        assert_eq!(read_docx(&out).unwrap().items[1].text, "这周做完了**知识库**。");
-        // and off again, italic and underline too
-        let out2 = edit_docx(&out, &[(1, "这周*做完*了<u>知识库</u>。".into())]).unwrap();
-        assert_eq!(read_docx(&out2).unwrap().items[1].text, "这周*做完*了<u>知识库</u>。");
-        // a heading level by the document's own style; back to a plain paragraph
-        let out = edit_docx(&data, &[(5, "## 下周计划".into()), (0, "周报".into())]).unwrap();
-        let xml = document_xml(&out).unwrap();
-        assert!(xml.contains(r#"<w:p><w:pPr><w:pStyle w:val="2"/></w:pPr><w:r><w:t>下周计划</w:t></w:r></w:p>"#) && xml.contains("<w:p><w:r><w:t>周报</w:t></w:r></w:p>"), "{xml}");
-        assert!(edit_docx(&data, &[(5, "### 下周计划".into())]).unwrap_err().contains("标题 3"));
-        // a list item like the nearest one of its kind (its numbering, 列表段落); and out of the list
-        let out = edit_docx(&data, &[(5, "- 下周计划".into()), (3, "第一步".into())]).unwrap();
-        let after = read_docx(&out).unwrap();
-        assert_eq!((after.items[5].text.as_str(), after.items[3].text.as_str()), ("- 下周计划", "第一步"));
-        assert!(document_xml(&out).unwrap().contains(r#"<w:p><w:pPr><w:pStyle w:val="a3"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="5"/></w:numPr></w:pPr><w:r><w:t>下周计划</w:t></w:r></w:p>"#));
-        // new paragraphs after one (a blank line), with its properties; a heading among them
-        let out = edit_docx(&data, &[(1, "这周做完了知识库。\n\n还修了两个 bug。\n\n## 小结".into())]).unwrap();
-        let after = read_docx(&out).unwrap();
-        assert_eq!(after.items.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(), ["# 周报", "这周做完了知识库。", "还修了两个 bug。", "## 小结", "- 测试通过", "1. 第一步", "有书签的一段", "下周计划"]);
-        assert!(document_xml(&out).unwrap().contains(r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:color w:val="FF0000"/></w:rPr><w:t xml:space="preserve">还修了两个 bug。</w:t></w:r></w:p>"#));
-        let text = textutil_text(&crate::db::tests::temp_dir("word-marks"), &out); // still a document Word-like apps open
-        assert!(text.contains("还修了两个 bug。") && text.contains("小结") && text.contains("测试通过"), "{text}");
-        // deleting a paragraph; not one with a bookmark
-        let out = edit_docx(&data, &[(5, String::new())]).unwrap();
-        assert!(!document_xml(&out).unwrap().contains("下周计划") && read_docx(&out).unwrap().items.len() == 5);
-        assert!(edit_docx(&data, &[(4, String::new())]).unwrap_err().contains("书签"));
-        // what check says matches what writing does
-        assert!(check(&doc, 4, "").is_err() && check(&doc, 1, "**全部**改掉").is_ok());
-    }
-
-    #[test]
-    fn the_diff_maps_back() {
-        let a: Vec<char> = "abcdef".chars().collect();
-        let b: Vec<char> = "abXdeYf".chars().collect();
-        let ops = diff(&a, &b);
-        let rebuilt: String = ops.iter().filter_map(|o| match o {
-            Op::Keep(i) => Some(a[*i]),
-            Op::Ins(_, c) => Some(*c),
-            Op::Del(_) => None,
-        }).collect();
-        assert_eq!(rebuilt, "abXdeYf");
+    fn a_document_reads_as_items() {
+        let doc = read_docx(&styled_docx()).unwrap();
+        assert_eq!(doc.items.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(), ["# 周报", "这周做完了知识库。", "- 测试通过", "1. 第一步", "有书签的一段", "下周计划"]);
+        let doc = read_docx(&sample_docx()).unwrap();
+        assert!(doc.items.iter().any(|i| i.is_table()));
     }
 
     /// A one-page resume template like the user's (fictional placeholders): centred name, contact

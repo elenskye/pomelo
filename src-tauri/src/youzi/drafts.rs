@@ -1,8 +1,14 @@
-//! Excel 工具箱's changes (v2.1.0): the installed engine's write tools (excel_edit, excel_create, excel_format,
-//! excel_sheet, excel_chart, excel_image, excel_table; agent-engine 1.2.0, each result's `items` is what the card shows)
-//! only propose. A reply changes one file (work.rs `file_edits`, one per reply):
-//! - The file: one the question may change (skills/toolbox.rs `editable_excel`: an attachment's original, a 知识库
-//!   file; .xlsx/.xlsm/.csv/.tsv), named as there; or the workbook this reply's excel_create made (its `<name>.xlsx`).
+//! Excel 工具箱's and Word 工具箱's changes (v2.1.0): the installed engine's write tools (excel_edit, excel_create,
+//! excel_format, excel_sheet, excel_chart, excel_image, excel_table; word_edit, word_create, word_table, word_comment,
+//! word_revise, word_fill, word_image, word_update: enginekit.rs `WORD_WRITES`; agent-engine 1.2.0, each result's
+//! `items` is what the card shows) only propose. A reply changes one file (work.rs `file_edits`, one per reply):
+//! - The file: one the question may change (skills/toolbox.rs `editable_excel`: .xlsx/.xlsm/.csv/.tsv; `editable_word`:
+//!   .docx/.docm; an attachment's original, a 知识库 file), named as there; or the workbook / document this reply's
+//!   excel_create / word_create made (its `<name>.xlsx` / `<name>.docx`). A Word tool never takes a workbook, nor the
+//!   other way round.
+//! - Word: word_edit's and word_comment's `author` is always 「柚子」; word_create's items (one per paragraph) go into the
+//!   card as one row showing the request's Markdown (`preview`). word_fill changes the template it fills, like any
+//!   other file.
 //! - Each call really runs, on the reply's latest version of it (`Draft`: the original first, then each step's output
 //!   in a temporary folder that goes when the reply ends). A batch with something rejected, or no file, makes no card:
 //!   the model gets the engine's words as they are; so does `check_only` (a preview). Otherwise the step goes into
@@ -10,15 +16,16 @@
 //!   row each, `step` set, the item as `payload`), and later calls in the reply (reading too) see the file as the card
 //!   leaves it. `delete_rows` / `delete_cols` listing several are split first (one item, one tick, each).
 //! - Writing (`job`, `replay`, `finish`): refused when the original changed since step 1. Only the last step's items
-//!   can be unticked (a unit: `op` + `index`, its `follow` items go with it); the earlier ones and a new workbook's
-//!   excel_create are locked, here too. Replayed from the original: each step without its unticked items (a step left
+//!   can be unticked (a unit: `op` + `index`, its `follow` items go with it: Excel's `op` names the request's list, Word's
+//!   is the entry's own and `index` its place in `edits` / `ops` / `accept` / `reject`: `drop_entry`); the earlier ones
+//!   and a new file's create are locked, here too. Replayed from the original: each step without its unticked items (a step left
 //!   with none is skipped), `check_only` and `recalc` taken out; any step failing writes nothing and the card says
 //!   why. Written as work.rs writes (a temporary file in the same folder, renamed over it, its permissions kept); a
 //!   new workbook is saved where the user picks, never over a file. Not undoable (outside Pomelo's data).
 //! - Once at a time (`Writing`): a second 写入 / 保存 of a card being written is refused; 取消 during the replay wins
 //!   (`commit` finds it no longer pending and writes nothing); from `commit` until written, 取消 is refused. The file is
 //!   read and written off the youzi.db lock (`put`), only the card's state in it (`commit`, `done`).
-//! - An Excel card from before (items without `step`, payload excel.rs's `Op`) still shows; writing it is refused.
+//! - An Excel or Word card from before (items without `step`) still shows; writing it is refused (work.rs).
 
 use super::skills::enginekit::{self, Allowed, Catalog, Keys, Who};
 use super::skills::toolbox::{self, Editable};
@@ -32,20 +39,43 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 pub const CREATE: &str = "excel_create";
-const KINDS: [&str; 4] = ["xlsx", "xlsm", "csv", "tsv"];
+pub const WORD_CREATE: &str = "word_create";
+const EXCEL_KINDS: [&str; 4] = ["xlsx", "xlsm", "csv", "tsv"];
+const WORD_KINDS: [&str; 2] = ["docx", "docm"];
 
 /// What the model is told after a step went into the card (〔名字〕 the file's).
-pub const CARDED: &str = "已放进确认卡片，还没写进文件：用户勾选、点「写入文件」才写，回答里不要说已经改好了。这条回答之后读、改「〔名字〕」都照卡片改完的样子（行号、图表编号照改完的算）。";
-/// After excel_create.
+pub const CARDED: &str = "已放进确认卡片，还没写进文件：用户勾选、点「写入文件」才写，回答里不要说已经改好了。这条回答之后读、改「〔名字〕」都照卡片改完的样子（行号、段落编号、图表编号这些都照改完的算）。";
+/// After excel_create / word_create.
 pub const CARDED_NEW: &str = "已放进确认卡片：新建「〔名字〕」，还没存：用户点「保存」才存（可以换文件夹），回答里不要说已经存好了。这条回答之后接着改它，file 写「〔名字〕」。";
+/// A batch with something not done (Word's tools do the rest and say what wasn't): nothing into the card.
+pub const NOT_CARDED: &str = "有没做成的，这一批整批没放进确认卡片（文件没动）：照上面的原因改好或去掉那几处，再整批交一次。";
 
 fn ext(p: &str) -> String {
     Path::new(p).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
 /// A file Excel 工具箱 may change.
-pub fn fits(p: &str) -> bool {
-    KINDS.contains(&ext(p).as_str())
+pub fn fits_excel(p: &str) -> bool {
+    EXCEL_KINDS.contains(&ext(p).as_str())
+}
+
+/// A file Word 工具箱 may change.
+pub fn fits_word(p: &str) -> bool {
+    WORD_KINDS.contains(&ext(p).as_str())
+}
+
+/// A file either may change (what a write tool hands back).
+fn fits(p: &str) -> bool {
+    fits_excel(p) || fits_word(p)
+}
+
+fn is_word(tool: &str) -> bool {
+    tool.starts_with("word_")
+}
+
+/// A file this tool may change.
+fn fits_tool(tool: &str, p: &str) -> bool {
+    if is_word(tool) { fits_word(p) } else { fits_excel(p) }
 }
 
 // ---------- the reply's latest version ----------
@@ -56,7 +86,7 @@ pub struct Staged {
     /// The name the model writes as `file`.
     pub id: String,
     pub path: PathBuf,
-    /// A workbook excel_create made.
+    /// A workbook excel_create / a document word_create made.
     pub new: bool,
 }
 
@@ -117,7 +147,7 @@ pub struct Plan {
     pub tool: String,
     /// For the engine (`file` the target's id).
     pub args: Value,
-    /// The file it runs on (None: excel_create).
+    /// The file it runs on (None: excel_create, word_create).
     pub target: Option<Allowed>,
     check_only: bool,
     open: Option<Open>,
@@ -145,24 +175,34 @@ fn split_deletes(args: &mut Value) {
     }
 }
 
-/// Which file a write call changes, checked against the reply's card (one file per reply).
+/// Which file a write call changes, checked against the reply's card (one file per reply). `files`: what this tool's
+/// toolbox may change (Excel's or Word's).
 pub fn plan(conn: &Connection, draft: &Draft, files: &[Editable], tool: &str, args: &Value) -> Result<Plan, String> {
     let mut args = if args.is_object() { args.clone() } else { json!({}) };
-    split_deletes(&mut args);
+    if !is_word(tool) {
+        split_deletes(&mut args);
+    }
+    if enginekit::AUTHORED.contains(&tool) {
+        args["author"] = json!(enginekit::AUTHOR);
+    }
     let check_only = args["check_only"].as_bool().unwrap_or(false);
     let card = work::edit_of(conn, draft.run_id)?;
     let busy = |e: &FileEdit| if work::is_new(&e.kind) { format!("这条回答已经在新建《{}》了：一条回答只做一件", e.name) } else { format!("这条回答已经在改《{}》了：一条回答只做一件", e.name) };
-    if tool == CREATE {
+    if tool == CREATE || tool == WORD_CREATE {
         if let Some(e) = &card {
             return Err(busy(e));
         }
-        let name = work::clean_name(args["name"].as_str().unwrap_or("").trim().trim_end_matches(".xlsx"));
+        let (ext, kind) = if is_word(tool) { ("docx", work::NEW_WORD) } else { ("xlsx", work::NEW_EXCEL) };
+        // a document without a name: its title's
+        let given = [&args["name"], &args["title"]].into_iter().filter_map(Value::as_str).map(str::trim).find(|n| !n.is_empty()).unwrap_or("");
+        let name = work::clean_name(given.trim_end_matches(&format!(".{ext}")));
         args["name"] = json!(name);
-        let open = Open { path: work::default_folder(conn), name: format!("{name}.xlsx"), kind: work::NEW_EXCEL, sha256: String::new() };
+        let open = Open { path: work::default_folder(conn), name: format!("{name}.{ext}"), kind, sha256: String::new() };
         return Ok(Plan { tool: tool.into(), args, target: None, check_only, open: Some(open) });
     }
     let want = args["file"].as_str().unwrap_or("").trim().to_string();
-    let staged = draft.staged.as_ref().filter(|s| (s.new && (want == s.id || format!("{want}.xlsx") == s.id || want.is_empty())) || (!s.new && toolbox::pick(files, &want).is_ok_and(|f| f.name == s.id)));
+    let new_ext = |s: &Staged| format!("{want}.{}", ext(&s.id));
+    let staged = draft.staged.as_ref().filter(|s| fits_tool(tool, &s.id)).filter(|s| (s.new && (want == s.id || new_ext(s) == s.id || want.is_empty())) || (!s.new && toolbox::pick(files, &want).is_ok_and(|f| f.name == s.id)));
     let (target, open) = match staged {
         Some(s) => (Allowed { id: s.id.clone(), path: s.path.clone(), artifact: None, kb: None }, None),
         None => {
@@ -173,7 +213,7 @@ pub fn plan(conn: &Connection, draft: &Draft, files: &[Editable], tool: &str, ar
             }
             let open = if card.is_none() && !check_only {
                 let bytes = std::fs::read(&f.path).map_err(|_| "读不了这个文件，可能已经移走或删除了".to_string())?;
-                Some(Open { path: f.path.clone(), name: f.name.clone(), kind: work::EXCEL, sha256: super::pdf::sha256_hex(&bytes) })
+                Some(Open { path: f.path.clone(), name: f.name.clone(), kind: if is_word(tool) { work::WORD } else { work::EXCEL }, sha256: super::pdf::sha256_hex(&bytes) })
             } else {
                 None
             };
@@ -189,7 +229,8 @@ pub fn previewed(plan: &Plan) -> bool {
     plan.check_only
 }
 
-/// The files the call may read: the target first, then the question's (excel_image's pictures).
+/// The files the call may read: the target first, then the question's (excel_image's and word_image's pictures,
+/// word_create's template).
 fn reads(plan: &Plan, allowed: &[Allowed]) -> Vec<Allowed> {
     plan.target.iter().cloned().chain(allowed.iter().filter(|a| plan.target.as_ref().is_none_or(|t| t.id != a.id)).cloned()).collect()
 }
@@ -209,13 +250,33 @@ fn rejected(out: &Done) -> bool {
     out.data["rejected"].as_array().is_some_and(|r| !r.is_empty()) || out.data["items"].as_array().is_some_and(|i| i.iter().any(|x| x["status"] == "rejected"))
 }
 
+/// Why the first thing wasn't done (a replay's step that failed).
+fn first_rejected(out: &Done) -> Option<String> {
+    let r = out.data["rejected"].as_array()?.first()?;
+    r.as_str().or_else(|| r["why"].as_str()).map(String::from)
+}
+
+/// word_create's card row: the request's Markdown (else the new paragraphs as the engine read them back).
+fn doc_preview(args: &Value, items: &[Value]) -> String {
+    let md = args["markdown"].as_str().map(str::trim).filter(|m| !m.is_empty()).map(String::from);
+    let md = md.unwrap_or_else(|| items.iter().filter_map(|i| i["after"].as_str()).collect::<Vec<_>>().join("\n\n"));
+    clip(&md, PREVIEW_CHARS)
+}
+
+fn clip(s: &str, n: usize) -> String {
+    if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>()) } else { s.to_string() }
+}
+
 /// What came back: into the card (a step) or only told to the model. The text for the model; true when the card
 /// changed.
 pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allowed], out: &Done) -> Result<(String, bool), String> {
     let list = reads(plan, allowed);
     let text = enginekit::back_to_names(out.text.trim_end(), &list);
     let file = output(out);
-    if plan.check_only || rejected(out) || file.is_none() {
+    if !plan.check_only && rejected(out) {
+        return Ok((format!("{text}\n\n{NOT_CARDED}"), false));
+    }
+    if plan.check_only || file.is_none() {
         return Ok((text, false));
     }
     let (file, bytes) = file.unwrap_or_default();
@@ -225,19 +286,15 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
         (None, Some(o)) => o.name.clone(),
         (None, None) => file.clone(),
     };
-    // kept: the arguments without the file; excel_image's pictures as their real paths
+    // kept: the arguments without the file; pictures and templates as their real paths
     let mut stored = plan.args.clone();
     if let Some(o) = stored.as_object_mut() {
         o.remove("file");
         o.remove("check_only");
     }
-    if plan.tool == "excel_image" {
-        for key in ["add", "replace"] {
-            for item in stored.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten() {
-                if let Some(a) = item["path"].as_str().and_then(|w| enginekit::resolve(&list, w).ok()) {
-                    item["path"] = json!(a.path.to_string_lossy());
-                }
-            }
+    for at in enginekit::paths_mut(&plan.tool, &mut stored) {
+        if let Some(a) = at.as_str().and_then(|w| enginekit::resolve(&list, w).ok()) {
+            *at = json!(a.path.to_string_lossy());
         }
     }
     let path = draft.stage(&file, &bytes)?;
@@ -252,7 +309,15 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
         Value::String(s) => s.clone(),
         other => other.to_string(),
     };
-    for item in out.data["items"].as_array().into_iter().flatten() {
+    let items = out.data["items"].as_array().cloned().unwrap_or_default();
+    // a new document: one row, its Markdown
+    let items = if plan.tool == WORD_CREATE {
+        let n = out.data["paragraphs"].as_u64().unwrap_or(items.len() as u64);
+        vec![json!({ "op": "create", "index": 0, "kind": "added", "label": format!("{n} 段"), "preview": doc_preview(&plan.args, &items) })]
+    } else {
+        items
+    };
+    for item in &items {
         // a new workbook's sheet: its first rows too, for the card
         let mut item = item.clone();
         if plan.tool == CREATE && item["op"] == "sheets" {
@@ -264,7 +329,7 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
         let item = &item;
         tx.execute(
             "INSERT INTO file_edit_items (run_id, position, paragraph, label, before, after, payload, step) VALUES (?1, (SELECT coalesce(max(position) + 1, 0) FROM file_edit_items WHERE run_id = ?1), ?2, ?3, ?4, ?5, ?6, ?2)",
-            params![draft.run_id, step, s(&item["text"]), s(&item["before"]), s(&item["after"]), item.to_string()],
+            params![draft.run_id, step, if item["text"].is_null() { s(&item["label"]) } else { s(&item["text"]) }, s(&item["before"]), s(&item["after"]), item.to_string()],
         )
         .map_err(err)?;
     }
@@ -277,6 +342,8 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
 
 const PREVIEW_ROWS: usize = 20;
 const PREVIEW_COLS: usize = 12;
+/// A new document's Markdown on its card, at most.
+const PREVIEW_CHARS: usize = 20_000;
 
 /// A new sheet's first rows (excel_create's `rows`) as a Markdown table, the first row its header; None when empty.
 fn sheet_preview(rows: &Value) -> Option<String> {
@@ -303,11 +370,13 @@ fn sheet_preview(rows: &Value) -> Option<String> {
 
 // ---------- writing ----------
 
-/// A card to write: its steps without what was unticked, from the original (None: a new workbook).
+/// A card to write: its steps without what was unticked, from the original (None: a new workbook / document).
 #[derive(Debug, Clone)]
 pub struct Job {
     pub run_id: i64,
     pub name: String,
+    /// A new file's extension (xlsx, docx).
+    pub ext: String,
     pub original: Option<PathBuf>,
     pub sha256: String,
     pub steps: Vec<(i64, String, Value)>,
@@ -372,10 +441,7 @@ pub fn job(conn: &Connection, run_id: i64, positions: &[i64]) -> Result<Option<J
         }
         gone.sort_by(|a, b| b.2.cmp(&a.2));
         for (_, op, index) in gone {
-            let list = args.get_mut(op.as_str()).and_then(Value::as_array_mut).ok_or("这一处取消不了：全勾上再写，或者让柚子重新改")?;
-            if (*index as usize) < list.len() {
-                list.remove(*index as usize);
-            }
+            drop_entry(&tool, &mut args, op, *index as usize)?;
         }
         out.push((step, tool, args));
     }
@@ -387,7 +453,28 @@ pub fn job(conn: &Connection, run_id: i64, positions: &[i64]) -> Result<Option<J
             return Err(changed(&e.name));
         }
     }
-    Ok(Some(Job { run_id, name: e.name, original, sha256: sha, steps: out, kept }))
+    let ext = ext(&e.name);
+    Ok(Some(Job { run_id, name: e.name, ext, original, sha256: sha, steps: out, kept }))
+}
+
+/// An unticked unit out of its step's request: Excel's `op` names the list (`changes`, `add_rows`…); Word's is the
+/// entry's own, in `edits` (word_edit), `accept` / `reject` / `all` (word_revise) or `ops` (the others).
+fn drop_entry(tool: &str, args: &mut Value, op: &str, index: usize) -> Result<(), String> {
+    let key = match tool {
+        "word_edit" => "edits",
+        "word_revise" if op == "all" => {
+            args.as_object_mut().map(|o| o.remove("all"));
+            return Ok(());
+        }
+        "word_revise" => op,
+        t if is_word(t) => "ops",
+        _ => op,
+    };
+    let list = args.get_mut(key).and_then(Value::as_array_mut).ok_or("这一处取消不了：全勾上再写，或者让柚子重新改")?;
+    if index < list.len() {
+        list.remove(index);
+    }
+    Ok(())
 }
 
 /// A temporary folder for a replay.
@@ -416,18 +503,13 @@ pub fn replay(cat: &Catalog, job: &Job, who: Who, stopped: &(dyn Fn() -> bool + 
             args["file"] = json!("file");
             list.push(Allowed { id: "file".into(), path: p.clone(), artifact: None, kb: None });
         }
-        for key in ["add", "replace"] {
-            for item in args[key].as_array().into_iter().flatten() {
-                if let Some(p) = item["path"].as_str() {
-                    list.push(Allowed { id: p.into(), path: PathBuf::from(p), artifact: None, kb: None });
-                }
-            }
-        }
+        let named: Vec<String> = enginekit::paths_mut(tool, &mut args.clone()).into_iter().filter_map(|v| v.as_str().map(String::from)).collect();
+        list.extend(named.into_iter().map(|p| Allowed { id: p.clone(), path: PathBuf::from(p), artifact: None, kb: None }));
         let fail = |why: &str| format!("第 {k} 步没成，没写：{why}");
         match enginekit::call_with(cat, tool, &args, &list, &Keys::default(), who.clone(), false, stopped)? {
             Called::Done(out) => {
                 let Some((file, bytes)) = output(&out).filter(|_| !rejected(&out)) else {
-                    let why = out.data["rejected"].as_array().and_then(|r| r.first()).and_then(Value::as_str).map(String::from).unwrap_or_else(|| out.text.lines().next().unwrap_or("").to_string());
+                    let why = first_rejected(&out).unwrap_or_else(|| out.text.lines().next().unwrap_or("").to_string());
                     return Err(fail(&why));
                 };
                 let step_dir = dir.0.join(k.to_string());
@@ -506,12 +588,12 @@ pub fn failed(conn: &Connection, job: &Job, e: &str) -> Result<(), String> {
 #[derive(Debug)]
 pub enum Put {
     Replaced,
-    /// A new workbook: (its folder, its path).
+    /// A new workbook / document: (its folder, its path).
     New(String, String),
 }
 
-/// The file written, off the lock: the original replaced (unless changed since it was read), or a new workbook saved
-/// in `folder` as `name` (never over a file).
+/// The file written, off the lock: the original replaced (unless changed since it was read), or a new workbook /
+/// document saved in `folder` as `name` (never over a file).
 pub fn put(job: &Job, bytes: &[u8], save_as: Option<(&str, &str)>) -> Result<Put, String> {
     match (&job.original, save_as) {
         (Some(p), _) => {
@@ -523,8 +605,9 @@ pub fn put(job: &Job, bytes: &[u8], save_as: Option<(&str, &str)>) -> Result<Put
             Ok(Put::Replaced)
         }
         (None, Some((folder, name))) => {
-            let name = if name.trim().is_empty() { job.name.trim_end_matches(".xlsx").to_string() } else { name.trim().trim_end_matches(".xlsx").to_string() };
-            Ok(Put::New(folder.to_string(), work::create_new(folder, &name, "xlsx", bytes)?))
+            let dot = format!(".{}", job.ext);
+            let name = if name.trim().is_empty() { job.name.trim_end_matches(&dot).to_string() } else { name.trim().trim_end_matches(&dot).to_string() };
+            Ok(Put::New(folder.to_string(), work::create_new(folder, &name, &job.ext, bytes)?))
         }
         (None, None) => Err("找不到这份文档".into()),
     }

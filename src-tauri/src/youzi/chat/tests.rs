@@ -485,14 +485,15 @@ impl TestHost {
         let (Some(youzi), Some(dir)) = (&self.youzi, &self.files_dir) else { return failed("没有文件".into()) };
         let Some(cat) = enginekit::installed_for_tests() else { return failed("没装 engine".into()) };
         let mut allowed: Vec<enginekit::Allowed> = self.materials.iter().filter_map(|m| files::path_of(youzi, dir, m.artifact).ok().map(|path| enginekit::Allowed { id: m.name.clone(), path, artifact: Some(m.artifact), kb: None })).collect();
-        // the question's tables Excel 工具箱 may change: their originals; this reply's draft over them
+        // the question's tables and documents Excel 工具箱 / Word 工具箱 may change: their originals; this reply's draft over them
+        let editable: Vec<skills::toolbox::Editable> = self.excel_files.iter().chain(&self.word_files).cloned().collect();
         for a in &mut allowed {
-            if let Some(f) = self.excel_files.iter().find(|f| f.name == a.id) {
+            if let Some(f) = editable.iter().find(|f| f.name == a.id) {
                 a.path = std::path::PathBuf::from(&f.path);
             }
         }
         if self.draft.as_ref().is_none_or(|d| d.staged.is_none()) {
-            allowed.extend(self.excel_files.iter().filter(|f| !allowed.iter().any(|a| a.id == f.name)).map(|f| enginekit::Allowed { id: f.name.clone(), path: std::path::PathBuf::from(&f.path), artifact: None, kb: None }).collect::<Vec<_>>());
+            allowed.extend(editable.iter().filter(|f| !allowed.iter().any(|a| a.id == f.name)).map(|f| enginekit::Allowed { id: f.name.clone(), path: std::path::PathBuf::from(&f.path), artifact: None, kb: None }).collect::<Vec<_>>());
         }
         if let Some(d) = &self.draft {
             d.over(&mut allowed);
@@ -503,16 +504,17 @@ impl TestHost {
             Ok(a) => a,
             Err(e) => return failed(e),
         };
-        // Excel 工具箱's write tools: into the card as AppHost does (drafts.rs)
+        // Excel 工具箱's and Word 工具箱's write tools: into the card as AppHost does (drafts.rs)
         if cat.get(name).is_some_and(|(_, s)| s.effects.writes != engine_core::tool::Writes::None) {
+            let (what, files) = if name.starts_with("word_") { ("Word 工具箱", &self.word_files) } else { ("Excel 工具箱", &self.excel_files) };
             let draft = self.draft.get_or_insert_with(|| crate::youzi::drafts::Draft::new(self.run_id));
-            let plan = match crate::youzi::drafts::plan(youzi, draft, &self.excel_files, name, &args) {
+            let plan = match crate::youzi::drafts::plan(youzi, draft, files, name, &args) {
                 Ok(p) => p,
                 Err(e) => return failed(e),
             };
             return match crate::youzi::drafts::call(&cat, &plan, &allowed, enginekit::app_and_ledger(crate::youzi::Mode::Mock), &|| false) {
                 Ok(engine_core::runtime::Called::Done(out)) => match crate::youzi::drafts::settle(youzi, draft, &plan, &allowed, &out) {
-                    Ok((text, carded)) => data::Answer { module: None, label: format!("Excel 工具箱 · {name}{}", if carded { " · 放进卡片" } else { "" }), state: "ok", text, records: vec![] },
+                    Ok((text, carded)) => data::Answer { module: None, label: format!("{what} · {name}{}", if carded { " · 放进卡片" } else { "" }), state: "ok", text, records: vec![] },
                     Err(e) => failed(e),
                 },
                 Ok(engine_core::runtime::Called::Failed(e)) => enginekit::failed(name, &e),
@@ -653,10 +655,9 @@ impl Host for TestHost {
                 self.images.push(image);
                 data::Answer { module: None, label: "知识库 · 看图《白板.png》".into(), state: "ok", text: "[1] 图片《白板.png》附在下面那条消息里".into(), records: vec![] }
             }
-            skills::toolbox::WORD_TOOL | skills::toolbox::TEXT_TOOL => {
-                let word = call.name == skills::toolbox::WORD_TOOL;
+            skills::toolbox::TEXT_TOOL => {
                 match &self.youzi {
-                    Some(p) => skills::toolbox::run(p, self.run_id, if word { &self.word_files } else { &self.text_files }, word, &call.arguments, budget).0,
+                    Some(p) => skills::toolbox::run(p, self.run_id, &self.text_files, &call.arguments, budget).0,
                     None => data::Answer { module: None, label: "工具箱 · 没有文件".into(), state: "failed", text: "没有文件".into(), records: vec![] },
                 }
             }
@@ -1023,10 +1024,10 @@ fn toolbox_cases(dir: &std::path::Path) -> Vec<TbCase> {
     ]
 }
 
-/// The installed engine's Excel write tools (1.2.0, real-model harnesses: the built-in list has none).
+/// The installed engine's Excel and Word tools 柚子 gets (1.2.0, real-model harnesses: the built-in list has none).
 fn engine_writes() -> Vec<serde_json::Value> {
     let Some(cat) = skills::enginekit::carding_for_tests() else { return vec![] };
-    let specs: Vec<engine_core::tool::ToolSpec> = cat.tools.iter().filter(|(e, s)| e == "excel" && s.effects.writes != engine_core::tool::Writes::None).map(|(_, s)| s.clone()).collect();
+    let specs: Vec<engine_core::tool::ToolSpec> = cat.tools.iter().filter(|(e, s)| (e == "excel" && s.effects.writes != engine_core::tool::Writes::None) || (e == "word" && !skills::enginekit::BORROWS.contains(&s.name.as_str()))).map(|(_, s)| s.clone()).collect();
     engine_core::overrides::to_openai(&specs)
 }
 
@@ -1038,6 +1039,14 @@ fn write_engine_card(p: &Connection, run_id: i64, dir: &std::path::Path) -> Resu
     let made = crate::youzi::drafts::replay(&cat, &job, skills::enginekit::app_and_ledger(crate::youzi::Mode::Mock), &|| false);
     let folder = dir.display().to_string();
     crate::youzi::drafts::finish(p, &job, made, Some((&folder, "")))
+}
+
+/// A document's paragraphs (Pomelo's reader).
+fn docx_text(path: &str) -> String {
+    match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| crate::youzi::word::read_docx(&b)) {
+        Ok(doc) => doc.items.iter().map(|i| i.text.clone()).collect::<Vec<_>>().join("\n"),
+        Err(e) => e,
+    }
 }
 
 /// A table file's rows as 读文件 has them.
@@ -1064,9 +1073,9 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
         std::fs::write(&path, bytes).unwrap();
         if *kb {
             let e = skills::toolbox::Editable { name: format!("资料/{name}"), path: path.display().to_string(), from: "知识库 · 测试".into() };
-            if name.ends_with(".docx") {
+            if crate::youzi::drafts::fits_word(name) {
                 kb_word.push(e)
-            } else if crate::youzi::drafts::fits(name) {
+            } else if crate::youzi::drafts::fits_excel(name) {
                 kb_excel.push(e)
             } else {
                 kb_text.push(e)
@@ -1078,19 +1087,19 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
         }
     }
     let sources = reading::sources(&youzi, &[], &ids, &[]).unwrap();
-    let mut word = skills::toolbox::editable(&youzi, None, &sources, None, None, true);
+    let mut word = skills::toolbox::editable_word(&youzi, None, &sources, None, None);
     word.extend(kb_word);
-    let mut text = skills::toolbox::editable(&youzi, None, &sources, None, None, false);
+    let mut text = skills::toolbox::editable(&youzi, None, &sources, None, None);
     text.extend(kb_text);
     let mut excel = skills::toolbox::editable_excel(&youzi, None, &sources, None);
     excel.extend(kb_excel);
     // POMELO_TB_DUMP=1: how the files read (paragraphs as the model gets them), nothing asked
     if std::env::var("POMELO_TB_DUMP").as_deref() == Ok("1") {
-        for (f, w) in word.iter().map(|f| (f, true)).chain(text.iter().map(|f| (f, false))) {
+        for f in &text {
             let rid = begin_run(&youzi, None, "x", "cloud:test", "Test").unwrap().run_id;
             println!("
 ==== [{}] {}
-{}", case.name, f.name, skills::toolbox::run(&youzi, rid, std::slice::from_ref(f), w, r#"{"view":"read"}"#, 100_000).0.text);
+{}", case.name, f.name, skills::toolbox::run(&youzi, rid, std::slice::from_ref(f), r#"{"view":"read"}"#, 100_000).0.text);
         }
         return;
     }
@@ -1112,7 +1121,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
     tools.extend(skills::tools(&all));
     tools.extend(engine_writes());
     let thinking = std::env::var("POMELO_THINK").as_deref() == Ok("1");
-    let skilled = format!("{}\n{}\n{}", skills::instructions(&all, &[]), skills::toolbox::note(&tools, &h.word_files, &h.text_files), skills::toolbox::excel_note(&tools, &h.excel_files));
+    let skilled = format!("{}\n{}\n{}\n{}", skills::instructions(&all, &[]), skills::toolbox::note(&tools, &h.text_files), skills::toolbox::engine_note(&tools, "word", &h.word_files), skills::toolbox::engine_note(&tools, "excel", &h.excel_files));
     let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&all)), act::instructions(&h.pomelo, &h.access, data::tests::TODAY).unwrap(), skilled].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     h.youzi = Some(youzi);
     let mut before = Request::default();
@@ -1141,21 +1150,16 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
         let p = h.youzi.as_ref().unwrap();
         match work::edit_of(p, h.run_id).unwrap() {
             None => println!("--- no card"),
-            Some(card) if card.kind == work::NEW_EXCEL || card.kind == work::EXCEL => {
+            Some(card) if card.items.iter().any(|i| i.step.is_some()) => {
                 println!("--- card: {} {} ({} items)", card.kind, card.name, card.items.len());
                 for it in &card.items {
                     println!("    第 {} 步 {}: {} ⟶ {}", it.step.unwrap_or(0), it.label.as_deref().unwrap_or(""), short(&it.before, 100), short(&it.after, 140));
                 }
                 match write_engine_card(p, h.run_id, &here) {
                     Err(e) => println!("    ✗ write failed: {e}"),
+                    Ok(saved) if crate::youzi::drafts::fits_word(&saved.path) => println!("    written {}:\n{}", saved.path, docx_text(&saved.path)),
                     Ok(saved) => println!("    written {}:\n{}", saved.path, table_text(&saved.path)),
                 }
-            }
-            Some(card) if card.kind == work::NEW_WORD => {
-                println!("--- card: 新建 {}", card.name);
-                let saved = work::create_word(p, h.run_id, &here.display().to_string(), "").unwrap();
-                let doc = crate::youzi::word::read_docx(&std::fs::read(&saved.path).unwrap()).unwrap();
-                println!("    saved {} ({} paragraphs): {}", saved.path, doc.items.len(), doc.items.iter().take(6).map(|i| short(&i.text, 40)).collect::<Vec<_>>().join(" | "));
             }
             Some(card) => {
                 println!("--- card: {} ({}, {} items)", card.name, card.kind, card.items.len());
@@ -1167,7 +1171,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
                     Err(e) => println!("    ✗ write failed: {e}"),
                     Ok(_) => {
                         let doc = work::read(std::path::Path::new(&card.path)).unwrap();
-                        let now: Vec<&str> = doc.items.iter().map(|(t, _)| t.trim_end()).collect();
+                        let now: Vec<&str> = doc.items.iter().map(|t| t.trim_end()).collect();
                         let mut bad = 0;
                         for it in &card.items {
                             for piece in it.after.split("\n\n").map(|x| x.trim_matches('\n')).filter(|x| !x.trim().is_empty()) {
@@ -1489,7 +1493,7 @@ fn real_schedule() {
     tools.retain(|t| !t["function"]["name"].as_str().is_some_and(act::is_act));
     tools.extend(skills::tools(&all));
     tools.extend(engine_writes());
-    let skilled = [skills::instructions(&all, &[]), skills::toolbox::note(&tools, &[], &[]), skills::toolbox::excel_note(&tools, &[])].join("\n");
+    let skilled = [skills::instructions(&all, &[]), skills::toolbox::engine_note(&tools, "word", &[]), skills::toolbox::engine_note(&tools, "excel", &[])].join("\n");
     let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&all)), skilled].join("\n\n");
     let rule = crate::youzi::schedule::Rule { every: "week".into(), day: Some(1), month: None, at: "09:00".into() };
     let thinking = std::env::var("POMELO_THINK").as_deref() == Ok("1");
@@ -1517,14 +1521,14 @@ fn real_schedule() {
                 let saved = write_engine_card(p, h.run_id, &dir).unwrap();
                 println!("    saved {}\n{}", saved.path, table_text(&saved.path));
             } else if card.kind == work::NEW_WORD {
-                let saved = work::create_word(p, h.run_id, &dir.display().to_string(), "").unwrap();
-                println!("    saved {}", saved.path);
+                let saved = write_engine_card(p, h.run_id, &dir).unwrap();
+                println!("    saved {}\n{}", saved.path, docx_text(&saved.path));
             }
         }
     }
 }
 
-/// Word 工具箱 / 文本工具箱 with a real model on made-up files in a temp folder (each case a
+/// Word 工具箱 (the engine's) / Excel 工具箱 / 文本工具箱 with a real model on made-up files in a temp folder (each case a
 /// conversation): what it called, the card, and the file after writing all of the card.
 ///   POMELO_CLOUD_KEY_FILE=<a file holding the key> [POMELO_CLOUD_MODEL=<api model>]  (DeepSeek)
 ///   or POMELO_REAL_LLM=1 [POMELO_MODEL=…]  (local);  [POMELO_TB_CASE=translate,kb,…] [POMELO_THINK=1] [POMELO_SHOW=1]
@@ -1773,7 +1777,7 @@ fn at_most_four_rounds_then_it_must_answer() {
     // turned away), then the answer
     let last_call = &h.requests[data::MAX_ROUNDS].1;
     let names: Vec<&str> = last_call.tools.iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
-    assert!(!last_call.no_calls && names.iter().all(|n| act::is_act(n) || skills::toolbox::is_tool(n) || skills::qbank::category(n).is_some()) && names.contains(&skills::toolbox::WORD_TOOL), "{names:?}");
+    assert!(!last_call.no_calls && names.iter().all(|n| act::is_act(n) || skills::toolbox::is_tool(n) || skills::qbank::category(n).is_some()) && names.contains(&skills::toolbox::TEXT_TOOL), "{names:?}");
     assert!(h.requests[data::MAX_ROUNDS + 1].1.no_calls);
     let rec = h.recorded.borrow();
     assert_eq!(rec.iter().map(|r| r.0).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);

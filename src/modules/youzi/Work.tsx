@@ -1,8 +1,8 @@
-// Work in conversations (rules in Rust work.rs; the plugin library's Word 工具箱 / 文本工具箱 propose):
-// the reply's card — each changed paragraph (or cell, or row) as a diff with its tick, 写入文件 writes the ticked ones into
-// the file (refused when it changed meanwhile); or a new Word document (name, folder, its text), 保存
-// writes it. Excel 工具箱's (the engine's excel_*, drafts.rs: items with `step`) — EngineCard: step by step, one tick per
-// `op` + `index` with its follow items under it, `locked` ones stay ticked; a new workbook saves its ticked ones. An older question shows the file it picked (EditFileTag). 保存为 Word — any finished reply
+// Work in conversations (rules in Rust work.rs; the plugin library's 文本工具箱 proposes): the reply's card — each changed
+// paragraph as a diff with its tick, 写入文件 writes the ticked ones into the file (refused when it changed meanwhile).
+// Excel 工具箱's and Word 工具箱's (the engine's excel_* / word_*, drafts.rs: items with `step`) — EngineCard: step by
+// step, one tick per `op` + `index` with its follow items under it, `locked` ones stay ticked; a new workbook / document
+// (name, folder) saves its ticked ones. Excel and Word cards from before 2.1.0 (no steps) still show, marked 旧. An older question shows the file it picked (EditFileTag). 保存为 Word — any finished reply
 // into a .docx (the cited sources at the end) in a folder chosen here (remembered), then 打开 / 在访达中显示.
 import { useEffect, useState, type FormEvent } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -41,7 +41,7 @@ function useNewFile(edit: FileEdit) {
   return { name, setName, folder, setFolder };
 }
 
-/** Under a reply: a new Word document it proposes — its name, folder and text; 保存 writes it. */
+/** Under a reply: a new document or workbook from before 2.1.0 (no engine steps) — its name and text, 旧. */
 function NewWordCard(props: { edit: FileEdit; streaming: boolean; onChanged: () => void; old?: boolean }) {
   const { edit } = props;
   const file = useNewFile(edit);
@@ -126,8 +126,8 @@ function SaveBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => v
 /** Under a reply: the changes it proposes to a file (or a new Word document). */
 export function EditCard(props: { edit: FileEdit; streaming: boolean; onChanged: () => void }) {
   if (props.edit.items.some((i) => i.step != null)) return <EngineCard {...props} />;
-  // an Excel card from before 2.1.0 (no engine steps): it can't be written any more, so no button that only refuses
-  const old = props.edit.kind === "excel" || props.edit.kind === "new-excel";
+  // an Excel or Word card from before 2.1.0 (no engine steps): it can't be written any more, so no button that only refuses
+  const old = props.edit.kind === "excel" || props.edit.kind === "new-excel" || props.edit.kind === "word" || props.edit.kind === "new-word";
   if (props.edit.kind === "new-word" || props.edit.kind === "new-excel") return <NewWordCard {...props} old={old} />;
   return <ChangesCard {...props} old={old} />;
 }
@@ -154,6 +154,7 @@ function EngineCard(props: { edit: FileEdit; streaming: boolean; onChanged: () =
   const { edit } = props;
   const toast = useToast();
   const isNew = edit.kind === "new-excel" || edit.kind === "new-word";
+  const excel = edit.kind === "new-excel";
   const file = useNewFile(edit);
   const [off, setOff] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
@@ -179,7 +180,7 @@ function EngineCard(props: { edit: FileEdit; streaming: boolean; onChanged: () =
       <p className="flex items-center gap-1.5 border-b px-3 py-2 text-xs text-muted-foreground">
         {isNew ? (
           <>
-            <FilePlus2 size={12} /> 新建 Excel「{pending ? `${file.name}.xlsx` : edit.name}」
+            <FilePlus2 size={12} /> 新建 {excel ? "Excel" : "Word"}「{pending ? `${file.name}.${excel ? "xlsx" : "docx"}` : edit.name}」
           </>
         ) : (
           <>
@@ -248,7 +249,7 @@ function EngineCard(props: { edit: FileEdit; streaming: boolean; onChanged: () =
   );
 }
 
-/** One change as the engine said it: its line (before → after under it only when the line doesn't already say both), a new sheet's first rows, and its warning. */
+/** One change as the engine said it: its line (before → after under it only when the line doesn't already say both), a new sheet's first rows or a new document's Markdown, its warning, Word's note. */
 function EngineItem(props: { item: EditItem }) {
   const it = props.item;
   const line = it.label || [it.sheet && `「${it.sheet}」`, it.at].filter(Boolean).join(" ") || it.op || "";
@@ -259,6 +260,7 @@ function EngineItem(props: { item: EditItem }) {
       <p className="selectable break-words">{line}</p>
       {!(said(it.before) && said(it.after)) && (it.after ? <DiffView from={it.before} to={it.after} /> : <p className="rounded-control bg-background px-2.5 py-2 leading-relaxed text-muted-foreground line-through">{it.before}</p>)}
       {it.preview && <MarkdownView source={it.preview} />}
+      {it.note && <p className="selectable mt-1 text-xs text-muted-foreground">{it.note}</p>}
       {warn && (
         <p className="mt-1 flex items-start gap-1 text-xs text-muted-foreground">
           <TriangleAlert size={12} className="mt-0.5 shrink-0 text-destructive" />

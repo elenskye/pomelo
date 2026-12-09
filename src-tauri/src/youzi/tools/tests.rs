@@ -37,7 +37,7 @@ struct Case {
 }
 
 fn ctx(files: bool, kb: bool, text: bool, pdf: bool) -> skills::Ctx {
-    skills::Ctx { files, kb, text, scheduled: false, pdf, tables: false }
+    skills::Ctx { files, kb, text, scheduled: false, pdf, tables: false, docs: false }
 }
 
 fn cases() -> Vec<Case> {
@@ -165,15 +165,16 @@ fn entries_hold_together() {
     let names: HashSet<&str> = SPECS.iter().map(|s| s.name).collect();
     assert_eq!(names.len(), SPECS.len());
     assert!(skills::SKILLS.iter().all(|sk| !skill_scenes(sk.key).is_empty()));
-    assert!(skills::SKILLS.iter().filter(|sk| sk.key != skills::PDF && sk.key != skills::EXCEL).all(|sk| spec_of(sk.tool).is_some_and(|s| s.skill == Some(sk.key))));
+    assert!(skills::SKILLS.iter().filter(|sk| ![skills::PDF, skills::EXCEL, skills::WORD].contains(&sk.key)).all(|sk| spec_of(sk.tool).is_some_and(|s| s.skill == Some(sk.key))));
     // the skills that propose: the file toolboxes and the 题库 SKILLs (Excel 工具箱's are the engine's: below)
     let proposing: Vec<&str> = SPECS.iter().filter(|s| s.effect == Effect::Propose).filter_map(|s| s.skill).collect();
-    assert_eq!(proposing, [skills::WORD, skills::TEXT, skills::QBANK_RESUME, skills::QBANK_GENERAL, skills::QBANK_JOB]);
-    // the engine's: reads, and (once they give items) Excel's write tools that propose into the card
+    assert_eq!(proposing, [skills::TEXT, skills::QBANK_RESUME, skills::QBANK_GENERAL, skills::QBANK_JOB]);
+    // the engine's: reads, and (once they give items) Excel's and Word's write tools that propose into the card
     assert_eq!(effect("excel_read"), Some(Effect::Read));
     assert_eq!(effect("excel_edit"), enginekit::known().has("excel_edit").then_some(Effect::Propose));
+    assert_eq!(effect("word_edit"), enginekit::known().has("word_edit").then_some(Effect::Propose));
     // a 定时任务 writes no Pomelo data: only reads, and the file toolboxes (their cards wait in the conversation)
-    assert!(SPECS.iter().filter(|s| s.scenes.contains(&Scene::Scheduled)).all(|s| s.effect == Effect::Read || matches!(s.handler, Handler::Word | Handler::Text)));
+    assert!(SPECS.iter().filter(|s| s.scenes.contains(&Scene::Scheduled)).all(|s| s.effect == Effect::Read || matches!(s.handler, Handler::Text)));
     // dispatch: by entry, the engine's by its list, nothing else
     assert_eq!(handler("pomelo_todo"), Some(Handler::Data));
     assert_eq!(handler("pdf_read"), Some(Handler::Engine));

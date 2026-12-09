@@ -124,6 +124,11 @@ pub fn is_table(ext: &str) -> bool {
     matches!(ext, "xlsx" | "xlsm" | "xls" | "xlsb" | "ods" | "csv" | "tsv")
 }
 
+/// A document Word 工具箱 reads (engine word_read: Word's own, and .doc, .rtf, .odt).
+pub fn is_doc(ext: &str) -> bool {
+    matches!(ext, "docx" | "docm" | "dotx" | "dotm" | "doc" | "rtf" | "odt")
+}
+
 /// Every worksheet with content of a spreadsheet, CSV or TSV file (engine-excel).
 pub fn read_table(path: &Path, _ext: &str) -> Result<Vec<Sheet>, String> {
     use engine_excel::{Book, Open, SheetKind};
