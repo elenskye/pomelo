@@ -80,7 +80,7 @@
   - 真实窗口里直接翻开某一份：临时目录的库里除了 `dev.open` 写 `"/atlas"`，再写 `dev.atlas`（那一份的编号）；`dev.atlasView` 写 `"designs"` 是「样式」那一页，`"2025"` 是那一年做过的每一份；`dev.atlasRun` 写 `true` 立即运行写到今天，`"2025"` 补做那一年（不问、直接写）。都只管这一次启动，用过就自己清掉。要看：小报的字清不清楚、翻页顺不顺。
   - **真模型**（先问我）：年度总结的 Key 只在钥匙串，所以用打包版跑。`sqlite3 -readonly "<正式数据目录>/pomelo.db" ".backup <临时目录>/pomelo.db"`，`youzi.db` 同样拷一份（只拷这两个）；在拷贝里关掉别的定时任务（`UPDATE schedules SET enabled = 0 WHERE builtin IS NULL OR builtin <> 'yearly'`）和简报（偏好 `brief.enabled` 写 `false`），把年度总结的模型和强度改成要测的（`schedules` 的 `model`、`effort`），设置里写 `dev.open`、`dev.atlasRun`；再直接跑打包出来的程序（不用 `open`，才拿得到进程号、看得到日志）：`POMELO_DATA_DIR=<临时目录> POMELO_REAL_MODELS=1 POMELO_NO_INDEX=1 POMELO_ATLAS_DUMP=<文件夹> "<包>/Contents/MacOS/pomelo"`（`POMELO_NO_INDEX=1` 不建索引、不扫知识库，不为这份拷贝启动我的向量服务；`POMELO_ATLAS_DUMP` 存下各幕每一次的请求和回复）。写好了 `year_atlas` 多一行，用 `dev.atlas` 翻开看。新打的包第一次读钥匙串可能弹授权框，要我本人点，没点会一直等（`sample <进程号>` 里停在 `SecItemCopyMatching`），先告诉我再跑。几个模型能同时各开一个拷贝。测完杀掉进程、删掉拷贝和落盘的文件夹（里面是真实记录）。
 - **Seeker**：`?mock`（`seekerMock.ts`：编的资料，选文件夹、读模板、导出、从 transfer/ 导入都是模拟的，不写文件）；先在「手册」选模型（选云端、没允许发给云端时是失败的样子）。Rust：`seeker`（照 `transfer/` 格式编的假文件夹）。
-  - 内置简历模板：`POMELO_RESUME_PREVIEW=<文件夹>` 写出两份样例，用 Word 打开看（`qlmanage` 的预览不准）；改中文样式改 `scripts/resume-templates.ts` 重新生成（只读两份模板），生成后查一遍没有个人文字。
+  - 内置简历模板：`the_built_in_templates_come_out_as_before_the_engine` 逐段比文字和格式（期望值 `seeker/resume_layout.txt` 是换引擎前 Pomelo 自己写出来的；改了模板或写法、确认新的样子对了再重写它）；`POMELO_RESUME_PREVIEW=<文件夹>` 写出两份样例，用 Word 打开看（`qlmanage` 的预览不准）；改中文样式改 `scripts/resume-templates.ts` 重新生成（只读两份模板），生成后查一遍没有个人文字。
   - 看真实规则发给模型的样子：复制一份 youzi.db，`POMELO_PROMPTS_DB=<副本> POMELO_PROMPTS_OUT=<文件.md>` 跑 `prompts_of_a_copy -- --ignored`。
   - 真模型（先问我）：`real_seeker`（`POMELO_SEEKER_OUT=<文件>`）。
 - **Rater**：`?mock`，先在「手册」选一个本地模型。Rust：`rater`。
@@ -104,7 +104,7 @@
 - **预设的思考和强度**：`?mock&youzi=ready#/youzi/handbook` 的「预设」，改一个预设换模型，思考和强度跟着模型变。各处只选预设：定时、今日简报、Translator、`#/rater/settings`、`#/seeker/settings`、Pub2MD、导入账单、手册「子代理」的面板帮手。Rust：`cloud`、`provider`（`level_for`）、`library`、`schedule`、`brief`、`yearly`、`seeker`。
 - **模拟模型认提示词里的字**：整理的摘要、分段阅读、「同一个月」几处按提示词原文认请求类型，手册里把这几段改得面目全非后模拟版回通用的话（真模型不受影响）。
 - **面板帮手**：`?mock&youzi=ready`（模拟模型的认字规则读 `youziMock.ts`）。Rust：`assist`、`tasks_made_from_notes`。
-- **Excel 工具箱、Word 工具箱**：`?mock&youzi=ready#/youzi`，问「存成 Excel」「改预算表」「存成 Word」「把简历改正式一点」。Rust：`drafts`（真调装好的 `engine`、写完用 calamine 或 `word::read_docx` 读回来比；装着的 `engine` 没有 1.2.0 的写工具时跳过，`ENGINE_BIN=<agent-engine>/target/release/engine` 指一份新构建的才真跑）。写出来的文件对不对归引擎自己的验收；借本机 Excel、Word 的工具测试里不给。
+- **Excel 工具箱、Word 工具箱**：`?mock&youzi=ready#/youzi`，问「存成 Excel」「改预算表」「存成 Word」「把简历改正式一点」。Rust：`drafts`（真调装好的 `engine`、写完用 calamine 或 `word::text` 读回来比；装着的 `engine` 没有 1.2.0 的写工具时跳过，`ENGINE_BIN=<agent-engine>/target/release/engine` 指一份新构建的才真跑）。写出来的文件对不对归引擎自己的验收；借本机 Excel、Word 的工具测试里不给。
 - **定时任务能联网、用工具箱**：`?mock&youzi=ready`，建一个提示词写「联网查最新的新闻，存成 Excel」的任务，立即运行，打开它写的对话看卡片。Rust：`skills`。年度总结的「留对话」：`#/youzi/schedules`，开着、关着各立即运行一次（该怎么样见 `requirements.md`「定时任务、今日简报、年度总结」）。
 - **看文档里的图片**：`?mock` 问「文档里的图」看「查了」。Rust：`office`、`says_which_pages_hold_images`。
 - **流程图**（手册的技能、定时里的年度总结）：`every_flow_joins_its_own_steps`；改了 Rust 里的流程，跑 `skill_flows_json -- --ignored --nocapture` 拿 JSON，替换 `mockIpc.ts` 里 `P_SKILLS` 的 `flow`（年度总结是 `FLOW yearly` 那行，换 `pYearlyFlow`）。

@@ -11,7 +11,9 @@
 | 数据层 | Rust + SQLite |
 | 柚子（AI） | Rust 用 reqwest 连模型、收流式回复；消息排版用 markdown-it、highlight.js、KaTeX |
 | 见字如面 | 自己的 `LiveText` 加 Bear 的 Flavor；Mermaid（真有流程图时才加载）；从 Bear 搬家调只读的 `bearcli`；PDF 用系统的 WebKit 排版、engine-pdf 合成，Word 自己写 XML（zip），不加依赖 |
-| 读写文件 | 共用引擎 agent-engine 的 engine-pdf（PDFKit 取字和画页、PDFium 补连字，静态链进 App，PDFium 的许可证随 App 带在 `THIRD_PARTY.txt`）、engine-excel（添加表格时读一遍，不开 feature）、`textutil`（读 Word）、`sips`（缩图片）；`zip` + `quick-xml`（PowerPoint、改写 Word），`calamine`（导入账单的表格），`dom_smoothie`（网页正文） |
+| 读写文件 | 共用引擎 agent-engine（见下面「引擎」）、`textutil`（读附件里的 Word）、`sips`（缩图片）；`zip` + `quick-xml`（PowerPoint、Word 里的图、见字如面的 Word），`calamine`（导入账单的表格），`dom_smoothie`（网页正文） |
+
+**引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 的 tag，四个包一起钉最新的：engine-core；engine-pdf（feature `pdfium`：PDFium 补连字，静态链进 App，许可证随 App 带在 `THIRD_PARTY.txt`；`fake`：模拟运行方式的 Mathpix；测试另开 `samples`）；engine-excel（添加表格时读一遍，不开 feature）；engine-word（不开 feature：保存为 Word、Rater 速查卡用 `create`，Seeker 简历用 `fill` 的 `lines`，读简历正文用 `read`，都在 `youzi/word.rs`）。柚子的引擎工具不编进来，走装好的 `engine` 命令（见下面「柚子」）。agent-engine 1.2.0 发版前 engine-word 用 `[patch]` 指本机的仓库（见 `HANDOFF.md`）。
 | 系统通知 | UserNotifications（`objc2-user-notifications`） |
 | 辅助脚本 | TypeScript（Node），不用 Python |
 
@@ -216,9 +218,9 @@
 - **只读 MCP**（`mcp.rs`）：`pomelo-mcp`（`src/bin/`）是第二个可执行文件，和 `pomelo` 一起放进 `Contents/MacOS`、一起签名；本机的 Agent 自己启动它，走标准输入输出。每次调用都只读地重新打开 `pomelo.db`、`youzi.db`（Pomelo 没开也能读），版本和这个包的不一样就拒绝（让我先打开一次柚儿园升级）。工具是清单里标了 MCP 的，照云端模型的回答挡，但用自己那套开关（隐藏的模块没有工具，「发给 MCP」关着的查了说明不给）；搜索只按字，读整条只认这个进程搜过的编号。总开关是偏好 `mcp.enabled`（默认关）。HTTP（`mcp/http.rs`，tiny_http）把同一套接成 Streamable HTTP 给 Muse：只回 JSON 不推流，`initialize` 开一个会话（各自记读整条的编号），每个请求要带 OAuth 的令牌。登录（`mcp/oauth.rs`）是最小的 OAuth 2.1：发现、动态注册、code + PKCE、刷新令牌；没有密码，`/authorize` 的页面等柚儿园里点允许。为了公网上别人冒充不了（2.1 审核收尾）：注册和 `/authorize` 只在我点「连接」后的 2 分钟里收，而且只收一次，别的时候直接拒、不弹窗、不写盘；等待页和柚儿园的弹窗显示同一个 4 位配对码；回去的地址只认 Muse 的主机（`MUSE_HOSTS`，P5 时 Muse 注册的是 `agent.meta.ai`），https、不带用户名和端口；授权码只交给发起的那个浏览器（`/authorize` 设的 cookie）；登录的几条路径每分钟有上限。每个请求先查 `Host` 是不是自己的域名或本机端口、带了 `Origin` 就得同源，元数据里的地址用查过的 `Host` 拼，不信 `X-Forwarded-*`（防 DNS rebinding）。刷新令牌用一次换一次，上一枚再被用就整个授权作废；30 天没用或满 90 天过期。授权写进 youzi.db 按先后编号，旧的快照不会盖掉「断开」；服务停了，还在跑的请求不再写。每个请求一个短线程（同时最多 8 个），工具调用只锁自己的会话，不挡登录和界面；命令都是 async。Muse 那份由柚儿园自己开（`mcp/remote.rs`）：开关开着就在 127.0.0.1 起服务；只有正式数据目录的打包版起 Cloudflare 的命名隧道（`POMELO_REAL_MODELS=1` 也不算；Homebrew 的 `cloudflared`，用 `cloudflared tunnel login` 留下的登录；每次开都先建隧道、把域名指过去，不盖已有的记录，域名必须是子域名、不能是 www），关掉或退出一起停，上次崩溃留下的 cloudflared 每次启动就停掉；第一次打开（或比上次确认时多给了模块）先列出会给的模块确认一次，规则和本机 Agent 共用。关掉开关不删授权。登录过的客户端和授权（刷新令牌只存哈希）在 youzi.db，访问令牌只在内存。开发版和临时数据目录换个端口、不起隧道（设 `POMELO_MCP_TUNNEL=quick` 起临时隧道试）。`pomelo-mcp --http` 是给临时数据试客户端的（默认 8767 端口），登录自动允许。每次调用记一行在数据目录的 `mcp.log`（工具、标签、结果，不记内容）。
 - **助手**（`assistants/`）：设置和上一次的结果在偏好 `assistant.<名字>`，不进撤销和导出。
 - **Pub2MD**：Mathpix 走 engine-pdf 的分步接口，上传一拿到就把引擎的续跑记录存进 `.pub2md/job.json`，「继续」不会再传一次。上传前照引擎的花钱规矩，过了门槛停在「等你确认」，点「上传」才传；花的钱只记在引擎的账本里。远端的识别结果不删（另存为要用它的图片链接，30 天）。预览放进不能跑脚本的 iframe；模拟版用引擎的假 Mathpix。
-- **Seeker**：模型每次只调一次、没有工具；发给模型的草稿带短编号，回答按编号查过才给差异或变成批注，对不上的略过。岗位关联、「做简历」、公司资料都先读 `pomelo.db` 再锁 `youzi.db`，不嵌套。Word 照内置模板里样板段落的格式一段段写。
+- **Seeker**：模型每次只调一次、没有工具；发给模型的草稿带短编号，回答按编号查过才给差异或变成批注，对不上的略过。岗位关联、「做简历」、公司资料都先读 `pomelo.db` 再锁 `youzi.db`，不嵌套。Word 照内置模板里样板段落的格式一段段写（引擎的 `fill`，样板段号是引擎的段落编号，从 1 起）。
 - **Rater**：题目、练习、面试都是一条一行 JSON，保存按版本号查、旧的进历史。题库 SKILL 只调一次模型、没有工具，模型回 JSON，Rust 按编号查过再交给页面或确认卡片。复盘 · 记录借一个私密、不进列表的柚子对话填表：聊天和填表不进撤销，存成复盘一步撤销。
-- **Work**：「保存为 Word」的 .docx 自己生成。文本工具箱只改 Rust 列出的文件，提议逐段查过放进卡片（记下指纹），写入时文件变了就不写。**Excel 工具箱、Word 工具箱**（`drafts.rs`）：读、找、改、建都是引擎的 `excel_*`、`word_*`，Pomelo 不自己写表、不自己改 Word。写工具每调一次，就在这条回答的临时副本上真做一遍，成了算卡片里的一步（存下工具名和参数、引擎给的 `items`），之后的读和改都看改完的样子；有一处被引擎拒绝的整批不进卡片，引擎的话原样给模型。确认时先比原文件的指纹，再从原文件照各步重做（去勾的那几条拿掉），有一步不成就什么都不写。只有最后一步能去勾：前面的步被后面的步用着行号。
+- **Work**：「保存为 Word」用引擎的 `create` 生成（在主线程外），样子照 2.1.0 以前 Pomelo 自己写的：`word.rs` 把那套样式做成一份小模板交给引擎。文本工具箱只改 Rust 列出的文件，提议逐段查过放进卡片（记下指纹），写入时文件变了就不写。**Excel 工具箱、Word 工具箱**（`drafts.rs`）：读、找、改、建都是引擎的 `excel_*`、`word_*`，Pomelo 不自己写表、不自己改 Word。写工具每调一次，就在这条回答的临时副本上真做一遍，成了算卡片里的一步（存下工具名和参数、引擎给的 `items`），之后的读和改都看改完的样子；有一处被引擎拒绝的整批不进卡片，引擎的话原样给模型。确认时先比原文件的指纹，再从原文件照各步重做（去勾的那几条拿掉），有一步不成就什么都不写。只有最后一步能去勾：前面的步被后面的步用着行号。
 - **DevJanitor**（规则见 `CLAUDE.md`「DevJanitor」）：
   - **假 Mac**（`fake.rs`）：大文件是稀疏文件，`.janitor-fake.json` 写着假的磁盘大小、在跑的程序、Docker；删除和废纸篓都在里面，命令不真跑。
   - **扫描**：只看名字、大小、时间，结果一次整个换进 `janitor.db`。问系统只用系统自带的命令和系统库，不加依赖；完全磁盘访问权限看 TCC.db 能不能打开（不弹框）。
