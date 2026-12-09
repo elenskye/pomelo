@@ -120,7 +120,7 @@
 .ar-text .ind { display: inline-block; overflow: clip; white-space: pre; vertical-align: bottom; height: 1px; }
 .ar-text .bul { position: relative; display: inline-block; width: 0.9em; color: transparent; text-indent: 0; }
 .ar-text .bul::after { content: ""; position: absolute; left: 0.22em; top: 50%; width: 0.36em; height: 0.36em; margin-top: -0.18em; border-radius: 50%; background: var(--pm-pen); opacity: 0.8; }
-.ar-text .bul-hide { display: inline-block; width: 0; overflow: hidden; vertical-align: bottom; white-space: pre; }
+.ar-text .bul-hide { display: inline-block; width: 0; overflow: clip; vertical-align: bottom; white-space: pre; }
 .ar-text .num { color: var(--pm-pen); font-variant-numeric: tabular-nums; }
 .ar-text .task { display: inline-block; text-indent: 0; margin-right: 0.45em; vertical-align: -0.12em; cursor: pointer; user-select: none; }
 .ar-text .box { display: block; width: 1em; height: 1em; border: 1.6px solid var(--pm-pen); border-radius: 0.28em; background: var(--card); }

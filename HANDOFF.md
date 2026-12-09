@@ -4,7 +4,7 @@
 
 ## 现在
 
-- **正式版还是 2.1.0 P1**（12-09 装）。**2.1.0 的 P1–P5 都做完**（验收见 `docs/roadmap.md`「2.1.0」），站主会另开会话审核；正式版等 agent-engine v1.2.0 再装（站主 12-09 定，见下面「要留意」Excel 那条）。
+- **正式版还是 2.1.0 P1**（12-09 装）。**2.1.0 的 P1–P5 和审核收尾都做完**（验收见 `docs/roadmap.md`「2.1.0」）；正式版等 agent-engine v1.2.0 再装（站主 12-09 定，见下面「要留意」Excel 那条）。
 - **视觉方案** Pomelo `1.0.4`（atelier tag `pomelo-v1.0.4`；Atlas 的设计 Tabloid 1.1.1）。Design System「Pomelo 柚儿园」云端那份停在 1.0.1，之后的只在本地，站主说了再发。
 
 ## 没做完的
@@ -12,12 +12,12 @@
 1. **Excel 工具箱换成引擎了，还没在打包版里点过**（12-09，agent-engine 的会话做的，`youzi/drafts.rs`）：卡片只在 `?mock` 里看过，「写入文件」「保存」两个命令只有 Rust 测试。装正式版前用临时数据目录点一遍。
 2. **Atlas**：12 月 31 日真模型第一次写完全年，照写出来的样子调各幕的提示词。
 
-3. **Muse 的登录要先加固**（12-09 审核，agent-engine 的会话；细目在 agent-engine 的 `local/runs/v1.2.0/phase15/pomelo-muse.md`）：「允许」能被公网上任何人冒充（授权码经谁都能轮询的 `/authorize/status` 交回，弹窗和真 Muse 的一样）、弹窗能被刷；每次打开都带 `--overwrite-dns`（域名填错会盖掉网站的 DNS）；断开后撤销的授权重启可能复活；refresh token 不过期；没有 Host / Origin 校验。**修好之前别接真数据**。
-4. **Excel 卡片的确认没防重入**（同一次审核，`pomelo-p1-3.md`）：点两次「保存」会存出两份，重放期间点取消照样写。
+3. **Muse 的加固做完了，没和真 Muse 走过**（12-09 审核收尾，见 `docs/roadmap.md`「2.1.0」）：只有 Rust 测试和 `?mock`。要在装了正式版后接真数据时确认三件：Muse 打开的登录页（等待页）显示配对码、点允许后能回到 Muse（授权码靠 `/authorize` 设的 cookie 交回，Muse 若把登录页放进别的网站的框里 cookie 会被挡）；Muse 换 token 时没被限流挡住；回调主机还是 `agent.meta.ai`（P5 那次注册的；Muse 换了地址，注册会被拒，改 `mcp/oauth.rs` 的 `MUSE_HOSTS`）。
+4. **Excel 卡片的确认防重入只有测试**：点两次只写一次、重放期间取消就不写，Rust 测试过，打包版里没点过（和第 1 条一起点）。
 
 ## 等站主做的
 
-- **装了 2.1.0、上面第 3 条修好之后接 Muse 的真数据**：柚子手册「MCP」→ Muse 填域名 `mcp.elenskye.com`、打开开关（等它显示通了）；Muse App 里删掉现在的 pomelo 连接器（它的授权是 P5 试用时临时数据那份），重新加 `https://mcp.elenskye.com/mcp`，柚儿园弹「允许」点允许，再问几句、看手册「最近」标着 Muse。装之前 Muse 连不上（没有程序接这条隧道）。
+- **装了 2.1.0 之后接 Muse 的真数据**：柚子手册「MCP」→ Muse 填域名 `mcp.elenskye.com`、打开开关，弹出会给 Muse 的模块，看一遍点「打开」（不想给的先在「发给 MCP」里关掉；这套和本机 Agent 共用），等它显示通了；点「已连」右边的「连接」（2 分钟内有效，只收一次）；Muse App 里删掉现在的 pomelo 连接器（它的授权是 P5 试用时临时数据那份），重新加 `https://mcp.elenskye.com/mcp`；Muse 打开的页面和柚儿园弹窗各有一个 4 位数，一样才点允许（不一样就点拒绝）；再问几句、看手册「最近」标着 Muse。超时了就再点一次「连接」。装之前 Muse 连不上（没有程序接这条隧道）。
 
 ## 要留意
 

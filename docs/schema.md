@@ -171,9 +171,10 @@
 | `rater.word_folder` · `work.folder` | 「另存 Word」「保存为 Word」上次的文件夹（后者不在了用「文稿」） |
 | `mcp.enabled` | 只读 MCP 的总开关（默认关）；读了什么记在数据目录的 `mcp.log`（留最近 200 行），不在库里 |
 | `mcp.remote` · `mcp.remote.host` | Muse 的开关（默认关）和隧道用的域名；隧道进程号记在数据目录的 `mcp-tunnel.pid`（退出时删，上次没删的开时先停掉） |
-| `mcp.remote.auth` | Muse 登录的 `{clients, grants}`：注册过的客户端（最多 20 个，没授权的先挤掉）、允许过的授权（刷新令牌只存 SHA-256，用一次换一次）；时间是 unix 秒 |
+| `mcp.remote.auth` | Muse 登录的 `{clients, grants}`：注册过的客户端（最多 20 个，没授权的先挤掉）、允许过的授权（刷新令牌只存 SHA-256，用一次换一次；`prev` 是上一枚的，再被用就作废整个授权；`used` 30 天前或 `at` 90 天前的过期）；时间是 unix 秒 |
+| `mcp.remote.confirmed` | 打开 Muse 时我确认过会给的模块（键的数组）；之后多给了没确认过的，再打开时再问 |
 | `mcp.allowed` | 各模块能否发给 MCP，和 `data.cloud` 同一种写法和默认值、没有呦呦漫游和 DevJanitor；2.1 升级时照抄了当时的 `data.cloud` |
-| `ui.handbook` | 手册上次看的章 |
+| `ui.handbook` · `ui.handbook.chapters` · `ui.handbook.rail` | 手册上次看的章；左栏改过的章 `{order, names, icons}`（只存改过的，新版本加的章排在最后）；左栏收成图标条没有 |
 
 DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 

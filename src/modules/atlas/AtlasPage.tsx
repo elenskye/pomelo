@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useQueryClient } from "@tanstack/react-query";
 import { moduleById } from "@/app/modules";
 import { useSubNav, useSubPage } from "@/app/subpage";
+import { usePageContext } from "@/app/pageContext";
 import { useTabs } from "@/app/tabs";
 import { AssistantBook } from "@/modules/youzi/handbook/AssistantBook";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
@@ -147,6 +148,7 @@ export default function AtlasPage() {
   const [view, setView] = useState<View>({ at: "years" });
   const [sub, setSub] = useSubPage<"years" | "handbook">("atlas");
   useSubNav("atlas", (p) => setSub(p as "years" | "handbook"));
+  usePageContext({ module: "atlas", page: m.subs?.find((s) => s.value === sub)?.label ?? null });
   // 首页's envelope (kind "envelope": the envelope first) and anything else that names a run (from the 手册 too)
   useOpenRequest((h) => {
     setSub("years");

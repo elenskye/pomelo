@@ -2,7 +2,7 @@
 
 现在到哪、没做完的、等你做的见 `HANDOFF.md`；版本规则见 `CLAUDE.md`「版本」。这里只放以后做什么和做完的大线。
 
-## 2.1.0（12-09 做完，等审核）
+## 2.1.0（12-09 做完，审核收尾也做完）
 
 小修、柚子手册改版、给 Muse 读。每个 Phase 做完写验收结果；P1 做完先装一次正式版，其余到最后装。
 
@@ -13,6 +13,8 @@
 | P3 助手的手册 | Pub2MD、Seeker、Rater、DevJanitor 的「设置」改名「手册」，Translator、Atlas 各加一页「手册」：各自的预设、工具、提示词、SKILL 搬进去（原来设置页里的东西留着），柚子手册不再列。柚子手册只剩柚子自己的（主对话、整理、定时任务、今日简报、面板帮手、Worker）和 Importer。别处的「改」跟着指到新位置。**验收（12-09）**：六个助手的「手册」都有预设、提示词、工具、流程图（DevJanitor 的 SKILL 在它的手册里改）；柚子手册的提示词、子代理、每处的预设、工具、看全文只剩柚子自己的和 Importer；`?mock` 里逐页点过 |
 | P4 Muse 实测 | `pomelo-mcp` 加 HTTP 的接法，用编的数据和临时隧道，站主在 Muse App 里加自定义连接器。试清：账号有没有这个入口、认不认 MCP、要哪种登录、只读工具要不要每次确认。Muse Code 只是手册「MCP」多一行登记用的配置。Muse App 试不通就停在这里，回来问。**验收（12-09）**：`pomelo-mcp --http` 做完（只给 `POMELO_DATA_DIR` 指的临时数据，没有登录），手册「MCP」加了 Muse Code 那行；cloudflared 临时隧道下站主在 Muse App 加上了自定义连接器，读到了编的待办、生日，《小王子》按「不发给 MCP」挡住。试出来的：账号有入口；认 MCP（Streamable HTTP，协议 2025-03-26、2025-11-25）；没试 OAuth、不带任何登录信息就连上了；调用都从 Muse 那边的代码沙箱发出（Python urllib、curl，客户端名每次不同），所以登录只能是脚本带得上的东西（地址里的密钥或请求头），不是浏览器里点的 OAuth |
 | P5 Muse 接通 | Cloudflare Tunnel 的固定地址；手册「MCP」里单独一个开关（默认关），Pomelo 开着才通、退出一起停；登录照 P4 试出来的做，没有登录的入口永远不开；「最近读了什么」标出是本机还是 Muse。**验收（12-09）**：站主定了 OAuth（在柚儿园里点允许）；elenskye.com 的 DNS 搬到 Cloudflare（网站、邮件转发的记录核对过），隧道 `pomelo` 接 `mcp.elenskye.com`。打包版用临时数据、手动接上这条隧道，站主在 Muse App 加连接器：Muse 自己注册、走 OAuth，柚儿园弹「允许」点了以后读到编的待办，「最近」标着 Muse。`pnpm check` 全过、ui-lint 清零；`?mock` 里点过 Muse 开关、允许弹窗、断开；升级测试（youzi 55 → 56）过了。正式版等 agent-engine v1.2.0 再装（站主 12-09 定），Muse 接真数据在装了之后 |
+
+**审核收尾**（12-09，agent-engine 的会话照两份审核修）：Muse 的登录加固——点「连接」后 2 分钟只收一次登录，等待页和弹窗同一个 4 位配对码，只认 Muse 的回调主机，授权码只给发起的浏览器，登录路径限流，Host / Origin 校验，刷新令牌过期和复用作废，断开后重启不复活，请求各走短线程、命令改 async；去掉 `--overwrite-dns`、域名只收子域名；真隧道只在正式版；第一次打开 Muse 先确认给的模块。Excel 卡片的确认防重入（点两次只写一次，重放期间取消就不写），文件在锁外读写；旧 Excel 卡片不再出按钮；`.bul-hide` 改 clip；助手页和 Atlas 告诉柚子小窗在哪。**验收（12-09）**：`pnpm check` 全过（OAuth 每条拒绝路径都有 Rust 测试），ui-lint 清零、hooks-lint 过；`?mock` 里点过打开 Muse 的确认、连接倒数、带配对码的允许。没验的：真 Muse 走一遍新流程（要装正式版，见 `HANDOFF.md`）。
 
 **另**（12-09，agent-engine 的会话做的）：柚子的 Excel 工具箱换成引擎的工具，Pomelo 自己的写表退场；要 1.2.0 的 `engine`（见 `HANDOFF.md`「要留意」）。
 
