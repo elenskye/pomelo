@@ -132,7 +132,7 @@ export function EditCard(props: { edit: FileEdit; streaming: boolean; onChanged:
   return <ChangesCard {...props} old={old} />;
 }
 
-/** An engine card's tick: a step's `op` + `index` (its own items, then the ones that follow it); an item without `op` stands alone. */
+/** An engine card's tick: a step's `op` + `index` (its own items, then the ones that follow it), or the `unit` drafts.rs gives entries that share an item; an item without `op` stands alone. */
 type Unit = { key: string; own: EditItem[]; follow: EditItem[]; locked: boolean };
 function unitsOf(items: EditItem[]): { step: number; units: Unit[] }[] {
   const steps: { step: number; units: Unit[] }[] = [];
@@ -140,7 +140,7 @@ function unitsOf(items: EditItem[]): { step: number; units: Unit[] }[] {
     const step = it.step ?? 0;
     let s = steps.find((x) => x.step === step);
     if (!s) steps.push((s = { step, units: [] }));
-    const key = it.op ? `${step}|${it.op}|${it.index ?? 0}` : `#${it.position}`;
+    const key = it.op ? `${step}|${it.unit ?? `${it.op}|${it.index ?? 0}`}` : `#${it.position}`;
     let u = s.units.find((x) => x.key === key);
     if (!u) s.units.push((u = { key, own: [], follow: [], locked: false }));
     (it.follow ? u.follow : u.own).push(it);

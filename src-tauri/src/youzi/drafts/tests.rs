@@ -505,6 +505,54 @@ fn a_word_file_changed_in_between_is_not_written() {
 }
 
 #[test]
+fn two_entries_on_one_table_each_keep_their_own_tick() {
+    let Some(mut b) = bench("word-table-two", "周报.docx", &sample_docx()) else { return };
+    let (text, carded) = b.propose("word_table", json!({ "file": "周报.docx", "ops": [
+        { "op": "insert_rows", "table": 1, "after_row": 2, "rows": [["B", "差"]] },
+        { "op": "set_cells", "table": 1, "cells": [{ "row": 1, "col": 2, "text": "进度", "was": "状态" }] },
+    ] })).unwrap();
+    assert!(carded, "{text}");
+    let card = b.card();
+    let of = |op: &str| card.items.iter().filter(|i| i.op.as_deref() == Some(op)).collect::<Vec<_>>();
+    let (row, cell) = (of("insert_rows"), of("set_cells"));
+    assert!(!row.is_empty() && !cell.is_empty(), "{:?}", card.items);
+    assert!(row.iter().all(|i| i.index == Some(0)) && cell.iter().all(|i| i.index == Some(1)), "{:?}", card.items);
+    assert!(card.items.iter().all(|i| i.unit.is_none()), "nothing shared: {:?}", card.items);
+    // the cell unticked: the row goes in, the header stays
+    let off: Vec<i64> = cell.iter().map(|i| i.position).collect();
+    b.write(&b.all().into_iter().filter(|p| !off.contains(p)).collect::<Vec<_>>()).unwrap();
+    let now = paragraphs(&b.original());
+    assert!(now.iter().any(|p| p.contains("差")) && now.iter().any(|p| p.contains("状态")) && !now.iter().any(|p| p.contains("进度")), "{now:?}");
+}
+
+#[test]
+fn entries_that_share_an_item_are_one_unit() {
+    let item = |position: i64, op: &str, index: i64, shared: &[(&str, i64)]| EditItem {
+        position,
+        step: Some(1),
+        op: Some(op.into()),
+        index: Some(index),
+        shared: shared.iter().map(|(o, i)| (o.to_string(), *i)).collect(),
+        ..Default::default()
+    };
+    // 0 and 1 share an item, 1 and 2 another: all three are one unit; 3 stands alone
+    let mut items = vec![
+        item(1, "accept", 0, &[("accept", 0), ("reject", 0)]),
+        item(2, "reject", 0, &[]),
+        item(3, "reject", 0, &[("reject", 0), ("accept", 1)]),
+        item(4, "accept", 2, &[]),
+    ];
+    link_units(&mut items);
+    assert_eq!(items.iter().map(|i| i.unit.as_deref()).collect::<Vec<_>>(), [Some("accept|0"), Some("accept|0"), Some("accept|0"), None]);
+    // the same entry in another step is another unit
+    let mut other = item(5, "accept", 0, &[]);
+    other.step = Some(2);
+    let mut items = vec![items.remove(0), other];
+    link_units(&mut items);
+    assert_eq!(items[1].unit, None);
+}
+
+#[test]
 fn word_revise_unticks_by_its_own_list() {
     let mut args = json!({ "accept": [1, 2], "reject": [3], "all": "accept" });
     drop_entry("word_revise", &mut args, "accept", 1).unwrap();

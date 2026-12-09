@@ -236,6 +236,12 @@ pub struct EditItem {
     pub index: Option<i64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub follow: bool,
+    /// The entries this item can't be told apart from (the engine's `shared`: `op`, `index`), its own included.
+    #[serde(skip)]
+    pub shared: Vec<(String, i64)>,
+    /// Set when entries share items: the tick they all go under (`drafts::link_units`), in place of `op` + `index`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -375,6 +381,7 @@ pub fn edit_of(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, Strin
             i.op = s("op");
             i.index = v["index"].as_i64();
             i.follow = v["follow"].as_bool().unwrap_or(false);
+            i.shared = v["shared"].as_array().into_iter().flatten().filter_map(|u| Some((u["op"].as_str()?.to_string(), u["index"].as_i64()?))).collect();
             i.kind = s("kind");
             i.sheet = s("sheet");
             i.at = s("at");
@@ -390,6 +397,7 @@ pub fn edit_of(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, Strin
         }
         i
     }).collect();
+    super::drafts::link_units(&mut e.items);
     Ok(Some(e))
 }
 

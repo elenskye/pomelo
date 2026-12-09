@@ -16,7 +16,8 @@
 //!   row each, `step` set, the item as `payload`), and later calls in the reply (reading too) see the file as the card
 //!   leaves it. `delete_rows` / `delete_cols` listing several are split first (one item, one tick, each).
 //! - Writing (`job`, `replay`, `finish`): refused when the original changed since step 1. Only the last step's items
-//!   can be unticked (a unit: `op` + `index`, its `follow` items go with it: Excel's `op` names the request's list, Word's
+//!   can be unticked (a unit: `op` + `index`, its `follow` items go with it; entries Word says share an item, `shared`,
+//!   are one unit: `link_units`. Excel's `op` names the request's list, Word's
 //!   is the entry's own and `index` its place in `edits` / `ops` / `accept` / `reject`: `drop_entry`); the earlier ones
 //!   and a new file's create are locked, here too. Replayed from the original: each step without its unticked items (a step left
 //!   with none is skipped), `check_only` and `recalc` taken out; any step failing writes nothing and the card says
@@ -401,31 +402,38 @@ pub fn job(conn: &Connection, run_id: i64, positions: &[i64]) -> Result<Option<J
     }
     let new = work::is_new(&e.kind);
     let last = steps.last().map_or(0, |s| s.0);
-    // the units: (step, op, index) → (its own positions, its follow items' positions)
-    let mut units: Vec<((i64, String, i64), Vec<i64>, Vec<i64>)> = vec![];
+    // the units: (step, unit) → (its own positions, its follow items' positions, the request's entries in it)
+    type Entry = (String, i64);
+    let mut units: Vec<((i64, String), Vec<i64>, Vec<i64>, Vec<Entry>)> = vec![];
     for it in &e.items {
         let (Some(step), Some(op)) = (it.step, it.op.clone()) else { continue };
-        let key = (step, op, it.index.unwrap_or(0));
+        let own = (op, it.index.unwrap_or(0));
+        let key = (step, it.unit.clone().unwrap_or_else(|| unit_name(&own)));
         let i = match units.iter().position(|u| u.0 == key) {
             Some(i) => i,
             None => {
-                units.push((key, vec![], vec![]));
+                units.push((key, vec![], vec![], vec![]));
                 units.len() - 1
             }
         };
         if it.follow { units[i].2.push(it.position) } else { units[i].1.push(it.position) }
+        for entry in std::iter::once(&own).chain(&it.shared) {
+            if !units[i].3.contains(entry) {
+                units[i].3.push(entry.clone());
+            }
+        }
     }
     let ticked = |own: &[i64], follow: &[i64]| if own.is_empty() { follow.iter().any(|p| positions.contains(p)) } else { own.iter().any(|p| positions.contains(p)) };
     let mut kept = vec![];
     let mut off: Vec<(i64, String, i64)> = vec![];
-    for (key, own, follow) in &units {
+    for (key, own, follow, entries) in &units {
         let locked = key.0 < last || (new && key.0 == 1);
         if ticked(own, follow) {
             kept.extend(own.iter().chain(follow));
         } else if locked {
             return Err("只能取消最后一步的改动".into());
         } else {
-            off.push(key.clone());
+            off.extend(entries.iter().map(|(op, index)| (key.0, op.clone(), *index)));
         }
     }
     if kept.is_empty() {
@@ -435,7 +443,7 @@ pub fn job(conn: &Connection, run_id: i64, positions: &[i64]) -> Result<Option<J
     for (step, tool, args) in steps {
         let mut args: Value = serde_json::from_str(&args).map_err(err)?;
         let mut gone: Vec<&(i64, String, i64)> = off.iter().filter(|k| k.0 == step).collect();
-        let all = units.iter().filter(|u| u.0 .0 == step).count();
+        let all: usize = units.iter().filter(|u| u.0 .0 == step).map(|u| u.3.len()).sum();
         if all > 0 && gone.len() == all {
             continue;
         }
@@ -455,6 +463,40 @@ pub fn job(conn: &Connection, run_id: i64, positions: &[i64]) -> Result<Option<J
     }
     let ext = ext(&e.name);
     Ok(Some(Job { run_id, name: e.name, ext, original, sha256: sha, steps: out, kept }))
+}
+
+fn unit_name(entry: &(String, i64)) -> String {
+    format!("{}|{}", entry.0, entry.1)
+}
+
+/// Entries of a step that share an item (the engine's `shared`: changes it can't tell apart) become one unit, and so
+/// do the entries those share with: every item of theirs gets the same `unit`, the card ticks them as one, `job`
+/// takes them out of the request together. Items of entries that share nothing keep `unit` empty.
+pub fn link_units(items: &mut [work::EditItem]) {
+    type Key = (i64, String, i64);
+    let own = |it: &work::EditItem| Some((it.step?, it.op.clone()?, it.index.unwrap_or(0)));
+    let mut groups: Vec<Vec<Key>> = vec![];
+    for it in items.iter() {
+        let Some(key) = own(it) else { continue };
+        if it.shared.is_empty() {
+            continue;
+        }
+        let mut group = vec![key.clone()];
+        group.extend(it.shared.iter().map(|(op, index)| (key.0, op.clone(), *index)));
+        // merge with every group it touches
+        let (touching, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut groups).into_iter().partition(|g| g.iter().any(|k| group.contains(k)));
+        groups = rest;
+        for g in touching {
+            group.extend(g);
+        }
+        group.sort();
+        group.dedup();
+        groups.push(group);
+    }
+    for it in items.iter_mut() {
+        let Some(key) = own(it) else { continue };
+        it.unit = groups.iter().find(|g| g.len() > 1 && g.contains(&key)).map(|g| unit_name(&(g[0].1.clone(), g[0].2)));
+    }
 }
 
 /// An unticked unit out of its step's request: Excel's `op` names the list (`changes`, `add_rows`…); Word's is the
