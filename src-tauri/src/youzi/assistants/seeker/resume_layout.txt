@@ -1,0 +1,64 @@
+# cn
+pStyle(val=Title) ¦ []林小柚
+pStyle(val=Subtitle) ¦ []work@example.com  ·  +86 100 0000 0000  ·  上海
+pStyle(val=Subtitle) ¦ []个人网站：https://example.com  ·  GitHub：https://github.com/example
+pStyle(val=Heading1) ¦ []教育背景
+pStyle(val=ResumeEntry) ¦ [b()]示例大学 · 信息学院[]	[b(val=0) color(val=595959)]2025.07 - 至今
+pStyle(val=ResumeDetail) ¦ []数据科学 · 硕士
+pStyle(val=ResumeBullet) keepNext(val=0) numPr()[ilvl(val=0) numId(val=40)] ind(left=220,hanging=220) ¦ [b()]主修课程[]：机器学习、数据库
+pStyle(val=ResumeEntry) ¦ [b()]示例学院 · 经济系[]	[b(val=0) color(val=595959)]2021.09 - 2025.06
+pStyle(val=ResumeDetail) ¦ []金融学 · 本科
+pStyle(val=ResumeBullet) keepNext(val=0) numPr()[ilvl(val=0) numId(val=40)] ind(left=220,hanging=220) ¦ [b()]主修课程[]：计量经济学
+pStyle(val=ResumeBullet) keepNext(val=0) numPr()[ilvl(val=0) numId(val=40)] ind(left=220,hanging=220) ¦ [b()]在校荣誉[]：奖学金
+pStyle(val=Heading1) ¦ []专业技能
+pStyle(val=ResumeBullet) keepNext(val=0) numPr()[ilvl(val=0) numId(val=40)] ind(left=220,hanging=220) ¦ [b()]编程语言[]：Python、SQL
+pStyle(val=ResumeBullet) keepNext(val=0) numPr()[ilvl(val=0) numId(val=40)] ind(left=220,hanging=220) ¦ [b()]语言能力[]：英语六级
+pStyle(val=Heading1) ¦ []项目经历
+pStyle(val=ResumeExperienceHeader) ¦ [b()]柚子笔记[]	[b(val=0)]独立开发[]	[b(val=0) color(val=595959)]2026.03 - 至今
+pStyle(val=ResumeDetail) ¦ []读书笔记整理工具
+pStyle(val=ResumeBullet) keepNext(val=0) numPr()[ilvl(val=0) numId(val=40)] ind(left=220,hanging=220) ¦ [b()]检索改进[]：用本地向量模型做按意思搜索，在 120 条测试问题上前 5 条命中率从 54% 提到 81%
+pStyle(val=ResumeBullet) keepNext(val=0) numPr()[ilvl(val=0) numId(val=40)] ind(left=220,hanging=220) ¦ [b()]数据整理[]：把零散笔记按书合并成卷，去重后条数减少 30%
+pStyle(val=ResumeBullet) keepNext(val=0) numPr()[ilvl(val=0) numId(val=40)] ind(left=220,hanging=220) ¦ [b()]离线优先[]：全部数据存在本机 SQLite，单文件备份
+pStyle(val=ResumeExperienceHeader) ¦ [b()]橙子识别[]	[b(val=0)]课程项目[]	[b(val=0) color(val=595959)]2025.10 - 2025.12
+pStyle(val=ResumeDetail) ¦ []水果分类模型
+pStyle(val=ResumeBullet) keepNext(val=0) numPr()[ilvl(val=0) numId(val=40)] ind(left=220,hanging=220) ¦ [b()]模型迭代[]：带 3 人小组两轮调参，测试集准确率 0.91
+pStyle(val=ResumeBullet) keepNext(val=0) numPr()[ilvl(val=0) numId(val=40)] ind(left=220,hanging=220) ¦ [b()]类别均衡[]：样本 20:75 失衡，加权采样后验证集 Macro-F1 从 0.88 到 0.92
+pStyle(val=Heading1) ¦ []工作经历
+pStyle(val=ResumeExperienceHeader) ¦ [b()]示例证券 · 研究所[]	[b(val=0)]研究部实习生[]	[b(val=0) color(val=595959)]2024.01 - 2024.02
+pStyle(val=ResumeBullet) keepNext(val=0) numPr()[ilvl(val=0) numId(val=40)] ind(left=220,hanging=220) ¦ [b()]行业研究[]：整理研报
+pStyle(val=ResumeBullet) keepNext(val=0) numPr()[ilvl(val=0) numId(val=40)] ind(left=220,hanging=220) ¦ [b()]数据分析[]：写脚本
+# en
+pBdr()[bottom(val=single,sz=6,space=0,color=FFFFFF)] spacing(line=362,lineRule=atLeast) jc(val=center) rPr()[b() bCs() caps() sz(val=36) szCs(val=36)] ¦ [rFonts(eastAsia=Times New Roman) b() bCs() caps() sz(val=36) szCs(val=36)]LIN XIAOYOU
+pBdr()[bottom(val=single,sz=6,space=0,color=FFFFFF)] spacing(line=236,lineRule=atLeast) jc(val=center) ¦ [rStyle(val=personal-entityeditablefs15fw4text-left) rFonts(eastAsia=Times New Roman)]Shanghai · work@example.com · +86 100 0000 0000 · https://github.com/example · https://linkedin.com/in/example
+keepNext() pBdr()[bottom(val=single,sz=6,space=0,color=000000)] spacing(after=60,line=236,lineRule=atLeast) rPr()[b() bCs() caps()] ¦ [rFonts(eastAsia=Times New Roman) b() bCs() caps()]Profile Summary
+spacing(line=236,lineRule=atLeast) ¦ [rFonts(eastAsia=Times New Roman)]Data student who builds tools.
+spacing(line=236,lineRule=atLeast) ¦ 
+keepNext() pBdr()[bottom(val=single,sz=6,space=0,color=000000)] spacing(after=60,line=236,lineRule=atLeast) rPr()[b() bCs() caps()] ¦ [rFonts(eastAsia=Times New Roman) b() bCs() caps()]Skills
+keepNext() numPr()[ilvl(val=0) numId(val=2)] spacing(line=236,lineRule=atLeast) ind(left=330,hanging=304) ¦ [rFonts(eastAsia=Times New Roman) b()]Programming[rFonts(eastAsia=Times New Roman)]: Python, SQL
+keepNext() numPr()[ilvl(val=0) numId(val=2)] spacing(line=236,lineRule=atLeast) ind(left=330,hanging=304) ¦ [rFonts(eastAsia=Times New Roman) b()]Languages[rFonts(eastAsia=Times New Roman)]: English, Chinese
+spacing(line=236,lineRule=atLeast) ¦ 
+keepNext() pBdr()[bottom(val=single,sz=6,space=0,color=000000)] spacing(after=60,line=236,lineRule=atLeast) rPr()[b() bCs() caps()] ¦ [rFonts(eastAsia=Times New Roman) b() bCs() caps()]Education
+keepNext() tabs()[tab(val=right,pos=10770)] spacing(line=236,lineRule=atLeast) rPr()[rStyle(val=fs15fw6) b() bCs()] ¦ [rStyle(val=fs15fw6overflow-hidden) rFonts(eastAsia=Times New Roman) b() bCs()]Example University[]	[rStyle(val=fs15fw6overflow-hidden) rFonts(eastAsia=Times New Roman) b() bCs()]Jul 2025 – Present
+keepNext() spacing(line=236,lineRule=atLeast) rPr()[lang(eastAsia=zh-CN)] ¦ [rStyle(val=fs15fw4overflow-hidden) rFonts(eastAsia=Times New Roman,hint=eastAsia) lang(eastAsia=zh-CN)]MSc in Data Science
+keepNext() numPr()[ilvl(val=0) numId(val=2)] spacing(line=236,lineRule=atLeast) ind(left=330,hanging=304) ¦ [rFonts(eastAsia=Times New Roman)]Coursework: Machine Learning, Databases
+spacing(line=236,lineRule=atLeast) ¦ 
+keepNext() pBdr()[bottom(val=single,sz=6,space=0,color=000000)] spacing(after=60,line=236,lineRule=atLeast) rPr()[b() bCs() caps()] ¦ [rFonts(eastAsia=Times New Roman) b() bCs() caps()]Projects
+keepNext() tabs()[tab(val=right,pos=10770)] spacing(line=236,lineRule=atLeast) rPr()[rStyle(val=fs15fw6) b() bCs()] ¦ [rStyle(val=fs15fw6overflow-hidden) rFonts(eastAsia=Times New Roman) b() bCs()]Sole Developer[]	[rStyle(val=fs15fw6overflow-hidden) rFonts(eastAsia=Times New Roman) b() bCs()]Mar 2026 – Present
+keepNext() spacing(line=236,lineRule=atLeast) rPr()[lang(eastAsia=zh-CN)] ¦ [rStyle(val=fs15fw4overflow-hidden) rFonts(eastAsia=Times New Roman,hint=eastAsia) lang(eastAsia=zh-CN)]Pomelo Notes: Reading Notes Tool
+keepNext() numPr()[ilvl(val=0) numId(val=2)] spacing(line=236,lineRule=atLeast) ind(left=330,hanging=304) ¦ [rFonts(eastAsia=Times New Roman)]Built semantic search over 3,000 reading notes with a local embedding model; top-5 hit rate rose from 54% to 81% on 120 test questions
+keepNext() numPr()[ilvl(val=0) numId(val=2)] spacing(line=236,lineRule=atLeast) ind(left=330,hanging=304) ¦ [rFonts(eastAsia=Times New Roman)]Merged scattered notes into per-book volumes, cutting duplicates by 30%
+keepNext() numPr()[ilvl(val=0) numId(val=2)] spacing(line=236,lineRule=atLeast) ind(left=330,hanging=304) ¦ [rFonts(eastAsia=Times New Roman)]Kept every byte offline in one SQLite file with one-click backup
+spacing(line=236,lineRule=atLeast) ¦ 
+keepNext() tabs()[tab(val=right,pos=10770)] spacing(line=236,lineRule=atLeast) rPr()[rStyle(val=fs15fw6) b() bCs()] ¦ [rStyle(val=fs15fw6overflow-hidden) rFonts(eastAsia=Times New Roman) b() bCs()]Team Leader[]	[rStyle(val=fs15fw6overflow-hidden) rFonts(eastAsia=Times New Roman) b() bCs()]Oct 2025 – Dec 2025
+keepNext() spacing(line=236,lineRule=atLeast) rPr()[lang(eastAsia=zh-CN)] ¦ [rStyle(val=fs15fw4overflow-hidden) rFonts(eastAsia=Times New Roman,hint=eastAsia) lang(eastAsia=zh-CN)]Orange Classifier: Fruit CNN
+keepNext() numPr()[ilvl(val=0) numId(val=2)] spacing(line=236,lineRule=atLeast) ind(left=330,hanging=304) ¦ [rFonts(eastAsia=Times New Roman)]Led a 3-person team through two tuning rounds; test accuracy reached 0.91 on a 60-image set
+keepNext() numPr()[ilvl(val=0) numId(val=2)] spacing(line=236,lineRule=atLeast) ind(left=330,hanging=304) ¦ [rFonts(eastAsia=Times New Roman)]Rebalanced a 20:75 class split with weighted sampling; validation Macro-F1 rose from 0.88 to 0.92
+spacing(line=236,lineRule=atLeast) ¦ 
+keepNext() pBdr()[bottom(val=single,sz=6,space=0,color=000000)] spacing(after=60,line=236,lineRule=atLeast) rPr()[b() bCs() caps()] ¦ [rFonts(eastAsia=Times New Roman) b() bCs() caps()]Experience
+keepNext() tabs()[tab(val=right,pos=10770)] spacing(line=236,lineRule=atLeast) rPr()[rStyle(val=fs15fw6) b() bCs()] ¦ [rStyle(val=fs15fw6overflow-hidden) rFonts(eastAsia=Times New Roman) b() bCs()]Research Intern[]	[rStyle(val=fs15fw6overflow-hidden) rFonts(eastAsia=Times New Roman) b() bCs()]Jan 2024 – Feb 2024
+keepNext() spacing(line=236,lineRule=atLeast) rPr()[lang(eastAsia=zh-CN)] ¦ [rStyle(val=fs15fw4overflow-hidden) rFonts(eastAsia=Times New Roman,hint=eastAsia) lang(eastAsia=zh-CN)]Example Securities, Research, Hangzhou
+keepNext() numPr()[ilvl(val=0) numId(val=2)] spacing(line=236,lineRule=atLeast) ind(left=330,hanging=304) ¦ [rFonts(eastAsia=Times New Roman)]Summarised reports
+spacing(line=236,lineRule=atLeast) ¦ 
+keepNext() pBdr()[bottom(val=single,sz=6,space=0,color=000000)] spacing(after=60,line=236,lineRule=atLeast) rPr()[b() bCs() caps()] ¦ [rFonts(eastAsia=Times New Roman) b() bCs() caps()]Certifications
+keepNext() numPr()[ilvl(val=0) numId(val=2)] spacing(line=236,lineRule=atLeast) ind(left=330,hanging=304) ¦ [rFonts(eastAsia=Times New Roman) b()]IELTS Academic – Overall 7.5[rFonts(eastAsia=Times New Roman)] · May 2025
+keepNext() numPr()[ilvl(val=0) numId(val=2)] spacing(line=236,lineRule=atLeast) ind(left=330,hanging=304) ¦ [rFonts(eastAsia=Times New Roman) b()]Example Certificate[rFonts(eastAsia=Times New Roman)] Example Org · Jan 2026

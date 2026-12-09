@@ -714,7 +714,7 @@ pub async fn youzi_rater_prep_word_place(state: tauri::State<'_, AppState>, id: 
 #[tauri::command]
 pub async fn youzi_rater_prep_word(state: tauri::State<'_, AppState>, id: String, folder: String, name: String) -> Result<String, String> {
     let sheet = state.youzi.with_db(|c| get_prep(c, &id))?.sheet;
-    let bytes = crate::youzi::word::markdown_to_docx(&sheet, &[])?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || crate::youzi::word::markdown_to_docx(&sheet, &[])).await.map_err(|e| e.to_string())??;
     let path = write_new(Path::new(&folder), &name, &bytes)?;
     state.youzi.with_db(|c| pref_set(c, FOLDER, &folder))?;
     Ok(path)

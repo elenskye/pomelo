@@ -251,10 +251,9 @@ fn full_workspace(c: &Connection, dir: &Path) -> Workspace {
     read(c).unwrap()
 }
 
-/// The test template's paragraphs, chosen like the user's (word.rs `resume_template_docx`).
+/// The built-in Chinese template and its paragraphs.
 fn template() -> output::Template {
-    let slots = output::Slots { name: 0, contact: 1, contact2: Some(2), section: 3, education: Some(4), note: Some(5), point: 6, entry: 7, summary: None, blank: None };
-    output::Template { path: "t.docx".into(), slots, paragraphs: word::resume_template_items(&word::tests::resume_template_docx()).unwrap() }
+    output::builtin("cn").unwrap().0
 }
 
 fn bank() -> output::JobSnapshot {
@@ -275,7 +274,7 @@ fn the_resume_fills_the_template_and_export_never_overwrites() {
     // links go on the second contact line by name; the template's own separator
     assert_eq!(
         text[..9],
-        ["0 林小柚", "1 work@example.com  ·  +86 100 0000 0000  ·  上海", "2 个人网站：https://example.com  ·  GitHub：https://github.com/example", "3 教育背景", "4 示例大学 · 信息学院\t2025.07 - 至今", "5 数据科学 · 硕士", "6 **主修课程**：机器学习、数据库", "4 示例学院 · 经济系\t2021.09 - 2025.06", "5 金融学 · 本科"]
+        ["1 林小柚", "2 work@example.com  ·  +86 100 0000 0000  ·  上海", "3 个人网站：https://example.com  ·  GitHub：https://github.com/example", "4 教育背景", "6 示例大学 · 信息学院\t2025.07 - 至今", "7 数据科学 · 硕士", "8 **主修课程**：机器学习、数据库", "6 示例学院 · 经济系\t2021.09 - 2025.06", "7 金融学 · 本科"]
     );
     // without a second contact line: everything on the first, in order
     let mut one = t.clone();
@@ -286,15 +285,15 @@ fn the_resume_fills_the_template_and_export_never_overwrites() {
     assert_eq!(output::separator(Some("[电话]｜[邮箱]")), "｜");
     assert_eq!(output::separator(Some("[电话] [邮箱]")), " · ");
     // 技能: points only; 项目: heading 名称 ⇥ 角色 ⇥ 时间 (no 地点), the note, the points
-    let skills = text.iter().position(|l| l == "3 专业技能").unwrap();
-    assert_eq!(text[skills + 1], "6 **编程语言**：Python、SQL");
-    let project = text.iter().position(|l| l.starts_with("7 柚子笔记")).unwrap();
-    assert_eq!(text[project..project + 3], ["7 柚子笔记\t独立开发\t2026.03 - 至今", "5 读书笔记整理工具", "6 **数据整理**：把零散笔记合成卷"]);
-    let docx = word::resume_from_template(&word::tests::resume_template_docx(), &lines).unwrap();
-    let items = word::read_docx(&docx).unwrap().items;
-    assert_eq!(items[0].text, "**林小柚**");
-    assert!(items.iter().any(|i| i.text == "**柚子笔记\t独立开发\t**2026.03 - 至今"), "{:?}", items.iter().map(|i| &i.text).collect::<Vec<_>>());
-    assert!(items.iter().any(|i| i.text == "- **数据整理**：把零散笔记合成卷"));
+    let skills = text.iter().position(|l| l == "4 专业技能").unwrap();
+    assert_eq!(text[skills + 1], "8 **编程语言**：Python、SQL");
+    let project = text.iter().position(|l| l.starts_with("5 柚子笔记")).unwrap();
+    assert_eq!(text[project..project + 3], ["5 柚子笔记\t独立开发\t2026.03 - 至今", "7 读书笔记整理工具", "8 **数据整理**：把零散笔记合成卷"]);
+    let docx = word::fill_lines(output::TEMPLATE_CN, &lines).unwrap();
+    let items: Vec<String> = word::text(&docx).unwrap().lines().map(String::from).collect();
+    assert_eq!(items[0], "林小柚");
+    assert!(items.iter().any(|i| i == "**柚子笔记\t**独立开发\t2026.03 - 至今"), "{items:?}");
+    assert!(items.iter().any(|i| i == "- **数据整理**：把零散笔记合成卷"), "{items:?}");
 
     // 另存: once; the same name again is refused and leaves no record; no page count
     let out = dir.join("cv");
@@ -620,8 +619,8 @@ fn an_english_resume_has_a_summary_its_own_order_and_reminders_apart_from_the_ch
     assert!(validate(&Draft { lang: "jp".into(), ..d.clone() }).is_err());
     assert!(validate(&Draft { lang: "cn".into(), ..d.clone() }).is_err());
     // the export of an English draft checks the English one
-    let t = output::Template { path: "t.docx".into(), slots: en_slots(), paragraphs: word::resume_template_items(&word::tests::resume_template_en_docx()).unwrap() };
-    let docx = word::resume_from_template(&word::tests::resume_template_en_docx(), &output::lines(&d, &t)).unwrap();
+    let t = output::builtin("en").unwrap().0;
+    let docx = word::fill_lines(output::TEMPLATE_EN, &output::lines(&d, &t)).unwrap();
     let out = dir.join("cv-en");
     std::fs::create_dir_all(&out).unwrap();
     let export = output::save_export(&c, &d, &docx, &out, "resume.docx", None).unwrap();
@@ -631,10 +630,6 @@ fn an_english_resume_has_a_summary_its_own_order_and_reminders_apart_from_the_ch
     assert!(!body.contains("sections") && !body.contains("template") && body.contains("\"materials\""), "{body}");
 }
 
-fn en_slots() -> output::Slots {
-    output::Slots { name: 0, contact: 1, contact2: None, section: 2, summary: Some(3), blank: Some(4), point: 5, entry: 6, note: Some(7), education: None }
-}
-
 #[test]
 fn an_english_resume_writes_role_then_name_and_blank_lines_between() {
     let dir = english_folder("seeker-en-lines");
@@ -642,46 +637,47 @@ fn an_english_resume_writes_role_then_name_and_blank_lines_between() {
     let w = imported(&c, &dir);
     let pick = |title: &str| workflow::Selection { record_id: record(&w, title).id.clone(), point_ids: w.choices.iter().find(|s| s.record_id == record(&w, title).id).unwrap().point_ids.clone() };
     let d = workflow::assemble(&w.catalog.records, Some(workflow::initial(&w.catalog.records, "en").unwrap()), &[pick("Skills"), pick("Orange Classifier: Fruit CNN"), pick("Third Project"), pick("Example Securities, Research")], false, "en").unwrap();
-    let t = output::Template { path: "t.docx".into(), slots: en_slots(), paragraphs: word::resume_template_items(&word::tests::resume_template_en_docx()).unwrap() };
-    output::check_slots(&t.slots, &t.paragraphs).unwrap();
+    let t = output::builtin("en").unwrap().0;
+    output::check_slots(&t.slots, &t).unwrap();
     let text: Vec<String> = output::lines(&d, &t).iter().map(|(i, t)| format!("{i} {t}")).collect();
     assert_eq!(
         text,
         [
-            "0 LIN XIAOYOU",
-            "1 Shanghai · work@example.com · +86 100 0000 0000 · https://github.com/example",
-            "2 Profile Summary",
-            "3 Data student who builds tools.",
-            "4 ",
-            "2 Skills",
-            "5 **Programming**: Python, SQL",
-            "5 **Languages**: English, Chinese",
-            "4 ",
-            "2 Education",
-            "6 Example University\tJul 2025 – Present",
+            "1 LIN XIAOYOU",
+            "2 Shanghai · work@example.com · +86 100 0000 0000 · https://github.com/example",
+            "3 Profile Summary",
+            "4 Data student who builds tools.",
+            "5 ",
+            "3 Skills",
+            "8 **Programming**: Python, SQL",
+            "8 **Languages**: English, Chinese",
+            "5 ",
+            "3 Education",
+            "9 Example University\tJul 2025 – Present",
             "7 MSc in Data Science",
-            "5 Coursework: Machine Learning, Databases",
-            "4 ",
-            "2 Projects",
+            "8 Coursework: Machine Learning, Databases",
+            "5 ",
+            "3 Projects",
             "6 Team Leader\tOct 2025 – Dec 2025",
             "7 Orange Classifier: Fruit CNN",
-            "5 Tuned the model twice",
-            "4 ",
+            "8 Tuned the model twice",
+            "5 ",
             "6 Third Project\t2024",
-            "5 Helped",
-            "4 ",
-            "2 Experience",
+            "8 Helped",
+            "5 ",
+            "3 Experience",
             "6 Research Intern\tJan 2024 – Feb 2024",
             "7 Example Securities, Research, Hangzhou",
-            "5 Summarised reports",
+            "8 Summarised reports",
         ]
     );
-    let docx = word::resume_from_template(&word::tests::resume_template_en_docx(), &output::lines(&d, &t)).unwrap();
-    let items = word::read_docx(&docx).unwrap().items;
-    assert!(items.iter().any(|i| i.text == "**Team Leader\tOct 2025 – Dec 2025**"), "{:?}", items.iter().map(|i| &i.text).collect::<Vec<_>>());
-    // the blank paragraph only as the blank line; a text slot on a blank paragraph is refused
-    assert!(output::check_slots(&output::Slots { blank: Some(3), ..en_slots() }, &t.paragraphs).is_err());
-    assert!(output::check_slots(&output::Slots { summary: Some(4), ..en_slots() }, &t.paragraphs).is_err());
+    let docx = word::fill_lines(output::TEMPLATE_EN, &output::lines(&d, &t)).unwrap();
+    let items: Vec<String> = word::text(&docx).unwrap().lines().map(String::from).collect();
+    assert!(items.iter().any(|i| i == "**Team Leader\tOct 2025 – Dec 2025**"), "{items:?}");
+    // the blank paragraph only as the blank line; a text slot on a blank paragraph (or none) is refused
+    assert!(output::check_slots(&output::Slots { blank: Some(4), ..output::SLOTS_EN }, &t).is_err());
+    assert!(output::check_slots(&output::Slots { summary: Some(5), ..output::SLOTS_EN }, &t).is_err());
+    assert!(output::check_slots(&output::Slots { name: 0, ..output::SLOTS_EN }, &t).is_err());
     // the Chinese layout doesn't change with the English one's slots unset
     assert!(template().slots.summary.is_none() && !serde_json::to_string(&template().slots).unwrap().contains("blank"));
 }
@@ -693,7 +689,7 @@ fn both_languages_go_through_the_data_file_and_old_ones_share_the_seeker_rules()
     let w = full_workspace(&a, &dir);
     save(&a, &workflow::initial(&w.catalog.records, "en").unwrap()).unwrap();
     workflow::baseline(&a, &workflow::initial(&w.catalog.records, "en").unwrap()).unwrap();
-    let t = output::Template { path: "/x/en.docx".into(), slots: en_slots(), paragraphs: word::resume_template_items(&word::tests::resume_template_en_docx()).unwrap() };
+    let t = output::Template { path: "/x/en.docx".into(), ..output::builtin("en").unwrap().0 };
     a.execute("UPDATE seeker_settings SET template_en = ?1", [serde_json::to_string(&t).unwrap()]).unwrap();
     let rec = crate::youzi::transfer::export(&a).unwrap();
     let json = serde_json::to_value(&rec).unwrap();
@@ -770,7 +766,7 @@ fn cv_resumes_are_told_apart_by_series_and_version_and_material_is_names_only() 
     assert_eq!(files::series("Resume-20261028-v3"), ("Resume".to_string(), Some(3)));
     assert_eq!(files::series("vivo"), ("vivo".to_string(), None));
     let dir = seeker_folder("seeker-files");
-    let docx = word::tests::sample_docx();
+    let docx = word::markdown_to_docx("# 求职信\n\n我对贵公司的 **产品经理** 岗位很感兴趣。", &[]).unwrap();
     for (p, bytes) in [("cv/en/seek-it-keyreply-resume-v4.docx", docx.clone()), ("cv/en/seek-it-keyreply-resume-v5.docx", docx.clone()), ("cv/en/seek-it-iss-cv-v1.docx", docx.clone()), ("cv/cn/林小柚-简历-2026-10-20.docx", docx.clone()), ("cv/cn/模板.docx", docx.clone()), ("cv/cn/seek-it-cn-template-v1.docx", docx.clone()), ("cv/cn/seek-it-cn-template-v2.docx", docx.clone()), ("cv/en/notes.txt", vec![]), ("cv/en/~$seek-it.docx", vec![]), ("material/certificates/四级-林小柚.pdf", vec![]), ("material/证件照.jpg", vec![]), ("material/.DS_Store", vec![])] {
         let path = dir.join(p);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1010,11 +1006,11 @@ fn sample_resume(c: &Connection, dir: &Path, lang: &str) -> Draft {
 fn the_built_in_templates_take_every_part_of_a_resume() {
     for lang in LANGS {
         let (t, bytes) = output::builtin(lang).unwrap();
-        output::check_slots(&t.slots, &t.paragraphs).unwrap();
+        output::check_slots(&t.slots, &t).unwrap();
         let dir = english_folder(&format!("seeker-builtin-{lang}"));
         let c = memory_db();
         let d = sample_resume(&c, &dir, lang);
-        let docx = word::resume_from_template(bytes, &output::lines(&d, &t)).unwrap();
+        let docx = word::fill_lines(bytes, &output::lines(&d, &t)).unwrap();
         let text = word::tests::textutil_text(&dir, &docx);
         let expect: &[&str] = if lang == "en" { &["LIN XIAOYOU", "top-5 hit rate rose", "Example University", "IELTS Academic"] } else { &["林小柚", "检索改进", "示例大学", "项目经历"] };
         for part in expect {
@@ -1056,7 +1052,7 @@ fn migration_28_keeps_the_job_links_by_their_exports_path() {
 #[test]
 fn a_job_uses_any_resume_under_cv_and_the_old_field_moves_over_once() {
     let dir = seeker_folder("seeker-job-resumes");
-    let docx = word::tests::sample_docx();
+    let docx = word::markdown_to_docx("# 求职信\n\n我对贵公司的 **产品经理** 岗位很感兴趣。", &[]).unwrap();
     for p in ["cv/en/seek-it-keyreply-resume-v4.docx", "cv/en/seek-it-keyreply-resume-v5.docx", "cv/cn/林小柚-简历.docx", "material/a.pdf"] {
         std::fs::create_dir_all(dir.join(p).parent().unwrap()).unwrap();
         std::fs::write(dir.join(p), &docx).unwrap();
@@ -1449,4 +1445,108 @@ fn settings_from_before_the_settings_page_become_the_default_and_a_function_of_i
     // since 1.2.5 the profile says how it thinks: what was kept beside the model is no longer read
     let s = read(r#"{"model":"profile:flash-max","thinking":true,"effort":"high","features":{"review":{"model":"profile:terra","thinking":true,"effort":"max"},"polish":{}}}"#);
     assert_eq!((s.of("review").model.as_deref(), s.of("select").model.as_deref(), s.of("polish").model.as_deref()), (Some("profile:terra"), Some("profile:flash-max"), Some("profile:flash-max")));
+}
+
+
+/// A document's body paragraphs as text and formatting, one line each: the paragraph's properties, then its runs
+/// (`[run properties]text`, neighbours alike merged). Properties as 「name(attr=value…)」, nested ones in […]; a blank
+/// paragraph's spaces left out (the engine writes a blank line without the template's space).
+fn layout(docx: &[u8]) -> Vec<String> {
+    use quick_xml::events::{BytesStart, Event};
+    let xml = word::tests::part(docx, "word/document.xml");
+    let attrs = |e: &BytesStart| e.attributes().flatten().filter(|a| AsRef::<str>::as_ref(&a.key) != "xml:space").map(|a| format!("{}={}", AsRef::<str>::as_ref(&a.key.local_name()), quick_xml::escape::unescape(&a.value).unwrap())).collect::<Vec<_>>().join(",");
+    let name = |e: &BytesStart| AsRef::<str>::as_ref(&e.local_name()).to_string();
+    let mut r = quick_xml::Reader::from_str(&xml);
+    let (mut out, mut stack): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    // the paragraph: properties, runs (props, text); the properties being read (pPr / rPr) and their depth
+    let (mut ppr, mut runs, mut props, mut text) = (String::new(), Vec::<(String, String)>::new(), String::new(), String::new());
+    let mut in_props: Option<usize> = None;
+    let finish = |ppr: &str, runs: &mut Vec<(String, String)>, out: &mut Vec<String>| {
+        let blank = runs.iter().all(|(_, t)| t.trim().is_empty());
+        let mut merged: Vec<(String, String)> = vec![];
+        for (p, t) in runs.drain(..).filter(|(_, t)| !t.is_empty() && !(blank && t.trim().is_empty())) {
+            match merged.last_mut() {
+                Some(last) if last.0 == p => last.1.push_str(&t),
+                _ => merged.push((p, t)),
+            }
+        }
+        out.push(format!("{ppr} ¦ {}", merged.iter().map(|(p, t)| format!("[{p}]{t}")).collect::<String>()));
+    };
+    loop {
+        match r.read_event().unwrap() {
+            Event::Start(e) => {
+                let n = name(&e);
+                if let Some(d) = in_props {
+                    props.push_str(&format!("{n}({})[", attrs(&e)));
+                    let _ = d;
+                } else if (n == "pPr" && stack.last().is_some_and(|s| s == "p")) || (n == "rPr" && stack.last().is_some_and(|s| s == "r")) {
+                    in_props = Some(stack.len());
+                    props.clear();
+                } else if n == "r" {
+                    text.clear();
+                    runs.push((String::new(), String::new()));
+                }
+                stack.push(n);
+            }
+            Event::Empty(e) => {
+                let n = name(&e);
+                if in_props.is_some() {
+                    props.push_str(&format!("{n}({}) ", attrs(&e)));
+                } else if n == "p" && stack.len() == 2 {
+                    out.push(" ¦ ".into());
+                } else if let Some(run) = runs.last_mut().filter(|_| stack.last().is_some_and(|s| s == "r")) {
+                    run.1.push_str(match n.as_str() { "tab" => "\t", "br" | "cr" => "\n", _ => "" });
+                }
+            }
+            Event::Text(t) if stack.last().is_some_and(|s| s == "t") => {
+                if let Some(run) = runs.last_mut() {
+                    run.1.push_str(t.as_ref());
+                }
+            }
+            Event::GeneralRef(g) if stack.last().is_some_and(|s| s == "t") => {
+                if let Some(run) = runs.last_mut() {
+                    run.1.push_str(&quick_xml::escape::unescape(&format!("&{};", AsRef::<str>::as_ref(&g))).unwrap());
+                }
+            }
+            Event::End(e) => {
+                let n = AsRef::<str>::as_ref(&e.local_name()).to_string();
+                stack.pop();
+                if in_props == Some(stack.len()) {
+                    in_props = None;
+                    let p = props.trim().to_string();
+                    if n == "pPr" { ppr = p } else if let Some(run) = runs.last_mut() { run.0 = p }
+                } else if in_props.is_some() {
+                    props = format!("{}] ", props.trim_end());
+                } else if n == "p" && stack.len() == 2 {
+                    finish(&ppr, &mut runs, &mut out);
+                    ppr.clear();
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    out
+}
+
+
+/// The built-in templates through the engine write what Pomelo's own writer wrote before 2.1.0, paragraph by paragraph:
+/// text, paragraph properties (style, numbering, alignment, tab stops) and each run's (bold, colour…). `resume_layout.txt`
+/// is the old writer's output for the same made-up resumes; the one difference allowed is the English blank line
+/// (the old one copied the template's space, the engine writes the paragraph empty).
+#[test]
+fn the_built_in_templates_come_out_as_before_the_engine() {
+    let before = include_str!("resume_layout.txt");
+    for lang in LANGS {
+        let (t, bytes) = output::builtin(lang).unwrap();
+        let dir = english_folder(&format!("seeker-layout-{lang}"));
+        let c = memory_db();
+        let d = sample_resume(&c, &dir, lang);
+        let now = layout(&word::fill_lines(bytes, &output::lines(&d, &t)).unwrap());
+        let want: Vec<&str> = before.split("# ").find(|s| s.starts_with(&format!("{lang}\n"))).unwrap().lines().skip(1).filter(|l| !l.is_empty()).collect();
+        assert_eq!(now.len(), want.len(), "{lang}");
+        for (k, (a, b)) in now.iter().zip(&want).enumerate() {
+            assert_eq!(a, b, "{lang} paragraph {}", k + 1);
+        }
+    }
 }

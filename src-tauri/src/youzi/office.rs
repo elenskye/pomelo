@@ -341,6 +341,11 @@ fn zip_text(data: &[u8], name: &str) -> Option<String> {
     Some(text)
 }
 
+/// An attribute of an element by its local name, unescaped.
+fn attr(e: &quick_xml::events::BytesStart, key: &str) -> Option<String> {
+    e.attributes().flatten().find(|a| AsRef::<str>::as_ref(&a.key.local_name()) == key).and_then(|a| quick_xml::escape::unescape(&a.value).ok().map(|v| v.to_string()))
+}
+
 /// A part's relationships: id → its path in the zip (`dir`: the folder of the part they belong to).
 fn relations(data: &[u8], rels: &str, dir: &str) -> std::collections::HashMap<String, String> {
     use quick_xml::events::Event;
@@ -350,7 +355,7 @@ fn relations(data: &[u8], rels: &str, dir: &str) -> std::collections::HashMap<St
     loop {
         match r.read_event() {
             Ok(Event::Empty(e) | Event::Start(e)) if e.local_name().as_ref() == "Relationship" => {
-                if let (Some(id), Some(target)) = (super::word::attr(&e, "Id"), super::word::attr(&e, "Target")) {
+                if let (Some(id), Some(target)) = (attr(&e, "Id"), attr(&e, "Target")) {
                     let mut path: Vec<&str> = if target.starts_with('/') { vec![] } else { dir.split('/').collect() };
                     for piece in target.trim_start_matches('/').split('/') {
                         match piece {
@@ -397,8 +402,8 @@ fn word_images(data: &[u8]) -> Result<Vec<Embedded>, String> {
                 }
                 para.clear();
             }
-            Ok(Event::Empty(e) | Event::Start(e)) if e.local_name().as_ref() == "blip" => add(super::word::attr(&e, "embed"), if para.trim().is_empty() { &last } else { &para }),
-            Ok(Event::Empty(e) | Event::Start(e)) if e.local_name().as_ref() == "imagedata" => add(super::word::attr(&e, "id"), if para.trim().is_empty() { &last } else { &para }),
+            Ok(Event::Empty(e) | Event::Start(e)) if e.local_name().as_ref() == "blip" => add(attr(&e, "embed"), if para.trim().is_empty() { &last } else { &para }),
+            Ok(Event::Empty(e) | Event::Start(e)) if e.local_name().as_ref() == "imagedata" => add(attr(&e, "id"), if para.trim().is_empty() { &last } else { &para }),
             Ok(Event::Eof) | Err(_) => return Ok(out),
             _ => {}
         }
@@ -420,7 +425,7 @@ fn slide_images(data: &[u8]) -> Result<Vec<Embedded>, String> {
         loop {
             match r.read_event() {
                 Ok(Event::Empty(e) | Event::Start(e)) if e.local_name().as_ref() == "blip" => {
-                    if let Some(part) = super::word::attr(&e, "embed").and_then(|i| rels.get(&i).cloned()) {
+                    if let Some(part) = attr(&e, "embed").and_then(|i| rels.get(&i).cloned()) {
                         if !seen.contains(&part) {
                             seen.push(part.clone());
                             let media = embedded_media(&part);

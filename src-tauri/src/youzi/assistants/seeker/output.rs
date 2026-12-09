@@ -5,7 +5,8 @@
 //! `SLOTS_EN`: 姓名, 联系方式, 章节标题, 经历抬头, 要点; 第二行联系方式, 教育抬头, 说明, Summary, 空行); each
 //! line of the resume repeats that paragraph's
 //! properties (a numbered list's numbering too), its tab stops and each column's look; `**粗体**` in a
-//! point takes the paragraph's bold look (word.rs `resume_from_template`).
+//! point takes the paragraph's bold look (engine-word's `fill` with `lines`, word.rs `fill_lines`). Slots are the engine's
+//! paragraph numbers (from 1).
 //! - 中文: 经历抬头 名称 ⇥ 角色 ⇥ 时间 (时间 right-aligned; 地点 isn't printed), then 说明 (概览); 教育抬头 名称 ⇥ 时间, then 说明 「专业；说明」.
 //! - English (like the user's own finished resume): 经历抬头 角色 ⇥ 时间, then 说明 「名称, 地点」 and 概览;
 //!   no role: 名称 ⇥ 时间; 教育抬头 名称 ⇥ 时间, then 说明 the degree. Summary: its text in the Summary
@@ -30,7 +31,7 @@ use crate::youzi::{word, Mode};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// Paragraph indexes in the template for each part of the resume.
+/// Paragraph numbers in the template (the engine's, from 1) for each part of the resume.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Slots {
     pub name: usize,
@@ -61,8 +62,15 @@ impl Slots {
 pub struct Template {
     pub path: String,
     pub slots: Slots,
-    /// The template's paragraphs when it was set up (None: empty): a changed file asks again.
+    /// The template's paragraphs, paragraph N at N - 1 (None: empty; word.rs `paragraphs`).
     pub paragraphs: Vec<Option<String>>,
+}
+
+impl Template {
+    /// Paragraph `n`'s text (None: blank or not there).
+    pub fn paragraph(&self, n: usize) -> Option<&str> {
+        n.checked_sub(1).and_then(|i| self.paragraphs.get(i)).and_then(Option::as_deref)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -325,7 +333,7 @@ pub fn separator(paragraph: Option<&str>) -> String {
 pub fn lines(draft: &Draft, t: &Template) -> Vec<(usize, String)> {
     let s = &t.slots;
     let english = draft.lang == "en";
-    let sep = separator(t.paragraphs.get(s.contact).and_then(Option::as_deref));
+    let sep = separator(t.paragraph(s.contact));
     let mut out = vec![(s.name, draft.name.clone())];
     let shown: Vec<&HeaderField> = draft.header.iter().filter(|h| h.visible && !h.value.trim().is_empty()).collect();
     let (links, rest): (Vec<&HeaderField>, Vec<&HeaderField>) = shown.into_iter().partition(|h| s.contact2.is_some() && is_link(&h.value));
@@ -404,22 +412,22 @@ pub fn lines(draft: &Draft, t: &Template) -> Vec<(usize, String)> {
 pub const TEMPLATE_CN: &[u8] = include_bytes!("../../../../templates/resume-cn.docx");
 pub const TEMPLATE_EN: &[u8] = include_bytes!("../../../../templates/resume-en.docx");
 /// Their sample paragraphs: 姓名, 联系方式, 第二行联系方式, 章节标题, 经历抬头, 教育抬头, 说明, 要点.
-pub const SLOTS_CN: Slots = Slots { name: 0, contact: 1, contact2: Some(2), section: 3, entry: 4, education: Some(5), note: Some(6), point: 7, summary: None, blank: None };
+pub const SLOTS_CN: Slots = Slots { name: 1, contact: 2, contact2: Some(3), section: 4, entry: 5, education: Some(6), note: Some(7), point: 8, summary: None, blank: None };
 /// 姓名, 联系方式, 章节标题, Summary, 空行, 经历抬头, 第二行, 要点, 教育抬头.
-pub const SLOTS_EN: Slots = Slots { name: 0, contact: 1, section: 2, summary: Some(3), blank: Some(4), entry: 5, note: Some(6), point: 7, education: Some(8), contact2: None };
+pub const SLOTS_EN: Slots = Slots { name: 1, contact: 2, section: 3, summary: Some(4), blank: Some(5), entry: 6, note: Some(7), point: 8, education: Some(9), contact2: None };
 
 /// A language's built-in template and its bytes.
 pub fn builtin(lang: &str) -> Result<(Template, &'static [u8]), String> {
     let (bytes, slots, name) = if lang == "en" { (TEMPLATE_EN, SLOTS_EN, "内置英文模板") } else { (TEMPLATE_CN, SLOTS_CN, "内置中文模板") };
-    let paragraphs = word::resume_template_items(bytes)?;
-    check_slots(&slots, &paragraphs)?;
-    Ok((Template { path: name.into(), slots, paragraphs }, bytes))
+    let t = Template { path: name.into(), slots, paragraphs: word::paragraphs(bytes)? };
+    check_slots(&t.slots, &t)?;
+    Ok((t, bytes))
 }
 
 /// The chosen paragraphs are in the template: text ones have text, the blank one is blank.
-pub fn check_slots(s: &Slots, paragraphs: &[Option<String>]) -> Result<(), String> {
-    let text = s.texts().into_iter().all(|i| paragraphs.get(i).is_some_and(Option::is_some));
-    let blank = s.blank.is_none_or(|i| paragraphs.get(i).is_some_and(Option::is_none));
+pub fn check_slots(s: &Slots, t: &Template) -> Result<(), String> {
+    let text = s.texts().into_iter().all(|n| t.paragraph(n).is_some());
+    let blank = s.blank.is_none_or(|n| n >= 1 && n <= t.paragraphs.len() && t.paragraph(n).is_none());
     if text && blank { Ok(()) } else { Err("模板刚刚改过，请重新选择".into()) }
 }
 
@@ -466,7 +474,7 @@ pub async fn youzi_seeker_output_save(state: State<'_, AppState>, directory: Str
     let mode = state.youzi.mode;
     let directory = allowed_path(Path::new(directory.trim()), mode)?;
     let (d, t) = (draft.clone(), template.clone());
-    let docx = tauri::async_runtime::spawn_blocking(move || word::resume_from_template(bytes, &lines(&d, &t))).await.map_err(err)??;
+    let docx = tauri::async_runtime::spawn_blocking(move || word::fill_lines(bytes, &lines(&d, &t))).await.map_err(err)??;
     let export = state.youzi.with_db(|c| save_export(c, &draft, &docx, &directory, &filename, job))?;
     Ok(Saved { workspace: state.youzi.with_db(|c| read(c))?, export })
 }

@@ -1,5 +1,5 @@
 //! Work (v0.4.5 阶段 9), inside conversations (the user's choice: no page of its own).
-//! - 保存为 Word: any finished reply can be saved as a .docx (word.rs) — its Markdown as Word headings,
+//! - 保存为 Word: any finished reply can be saved as a .docx (word.rs, engine-word off the main thread) — its Markdown as Word headings,
 //!   lists and tables, and the sources it cites listed under 「出处」 at the end. Into a folder the user
 //!   picks (remembered: preference `work.folder`, default ~/Documents), named after the reply's first
 //!   heading (else the conversation) and the date; an existing file is never overwritten (「 (2)」…).
@@ -496,22 +496,19 @@ pub fn word_defaults(conn: &Connection, message_id: i64, today: &str) -> Result<
 
 /// The reply as a .docx in `folder` (never over an existing file); the path written.
 pub fn save_word(conn: &Connection, message_id: i64, folder: &str, name: &str) -> Result<String, String> {
+    let (content, sources) = word_source(conn, message_id)?;
+    let bytes = word::markdown_to_docx(&content, &sources)?;
+    write_new(conn, folder, name.trim().trim_end_matches(".docx"), "docx", &bytes)
+}
+
+/// What 保存为 Word writes for a reply: its Markdown, and the sources of its run it cites (the lines under 「出处」).
+fn word_source(conn: &Connection, message_id: i64) -> Result<(String, Vec<String>), String> {
     let (run, content, _) = reply(conn, message_id)?;
     if content.trim().is_empty() {
         return Err("这条回答是空的".into());
     }
-    new_docx(conn, run, &content, folder, name)
-}
-
-/// Markdown as a new .docx in `folder` (「 (2)」… rather than over a file), the sources of `run` it
-/// cites listed at its end; the folder is remembered. The path written.
-fn new_docx(conn: &Connection, run: i64, content: &str, folder: &str, name: &str) -> Result<String, String> {
-    let dir = Path::new(folder);
-    if !dir.is_dir() {
-        return Err("找不到这个文件夹".into());
-    }
     let sources = cite::of_run(conn, run)?;
-    let mut cited = cite::cited(content, &sources);
+    let mut cited = cite::cited(&content, &sources);
     cited.sort();
     let lines: Vec<String> = cited
         .iter()
@@ -524,8 +521,7 @@ fn new_docx(conn: &Connection, run: i64, content: &str, folder: &str, name: &str
             }
         })
         .collect();
-    let bytes = word::markdown_to_docx(content, &lines)?;
-    write_new(conn, folder, name.trim().trim_end_matches(".docx"), "docx", &bytes)
+    Ok((content, lines))
 }
 
 /// A new file in `folder` (「 (2)」… rather than over a file); the folder is remembered. The path written.
@@ -631,8 +627,13 @@ pub fn youzi_word_defaults(app: AppHandle, message_id: i64) -> Result<WordDefaul
 }
 
 #[tauri::command]
-pub fn youzi_save_word(state: State<AppState>, message_id: i64, folder: String, name: String) -> Result<String, String> {
-    state.youzi.with_db(|c| save_word(c, message_id, &folder, &name))
+pub async fn youzi_save_word(state: State<'_, AppState>, message_id: i64, folder: String, name: String) -> Result<String, String> {
+    let (content, sources) = state.youzi.with_db(|c| word_source(c, message_id))?;
+    if !Path::new(&folder).is_dir() {
+        return Err("找不到这个文件夹".into());
+    }
+    let bytes = tauri::async_runtime::spawn_blocking(move || word::markdown_to_docx(&content, &sources)).await.map_err(|e| e.to_string())??;
+    state.youzi.with_db(|c| write_new(c, &folder, name.trim().trim_end_matches(".docx"), "docx", &bytes))
 }
 
 #[cfg(test)]

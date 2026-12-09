@@ -188,7 +188,7 @@ pub fn text(root: &Path, path: &Path) -> Result<String, String> {
     }
     let bytes = std::fs::read(&p).map_err(|e| format!("读不了：{e}"))?;
     match p.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
-        Some("docx") => Ok(crate::youzi::word::read_docx(&bytes)?.items.iter().map(|i| i.text.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")),
+        Some("docx") => crate::youzi::word::text(&bytes),
         Some("pdf") => Ok(crate::youzi::pdf::pages_recognized(&bytes)?.join("\n\n")),
         _ => Err("只能读 Word（.docx）和 PDF".into()),
     }

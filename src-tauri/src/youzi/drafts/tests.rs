@@ -400,13 +400,13 @@ fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
 
 // Word 工具箱 (the engine's word_* write tools)
 
-/// A document as the question's: a heading, a paragraph, a table (paragraphs 3–6), an empty paragraph, one more (8).
+/// A document as the question's: a heading, a paragraph, a table (paragraphs 3–6), one more (7).
 fn sample_docx() -> Vec<u8> {
     crate::youzi::word::markdown_to_docx("# 周报\n\n这周做完了知识库。\n\n| 项 | 状态 |\n|---|---|\n| A | 好 |\n\n下周做 Work。", &[]).unwrap()
 }
 
 fn paragraphs(bytes: &[u8]) -> Vec<String> {
-    crate::youzi::word::read_docx(bytes).unwrap().items.iter().map(|i| i.text.clone()).collect()
+    crate::youzi::word::text(bytes).unwrap().lines().map(String::from).collect()
 }
 
 fn document_xml(bytes: &[u8]) -> String {
@@ -436,8 +436,8 @@ fn a_word_table_row_then_a_comment_then_untick_the_last_steps_one() {
     let Some(mut b) = bench("word-steps", "周报.docx", &sample_docx()) else { return };
     let (text, carded) = b.propose("word_table", json!({ "file": "周报.docx", "ops": [{ "op": "insert_rows", "table": 1, "after_row": 2, "rows": [["B", "差"]] }] })).unwrap();
     assert!(carded, "{text}");
-    // step 2 on step 1's document: the last paragraph (8 before: an empty one follows the table) is 10 now
-    let (text, carded) = b.propose("word_edit", json!({ "file": "周报.docx", "edits": [{ "para": 2, "starts_with": "这周", "text": "这周做完了知识库。很顺利。" }, { "para": 10, "starts_with": "下周", "text": "下周做 Work 和 Excel。" }] })).unwrap();
+    // step 2 on step 1's document: the last paragraph (7 before) is 9 now
+    let (text, carded) = b.propose("word_edit", json!({ "file": "周报.docx", "edits": [{ "para": 2, "starts_with": "这周", "text": "这周做完了知识库。很顺利。" }, { "para": 9, "starts_with": "下周", "text": "下周做 Work 和 Excel。" }] })).unwrap();
     assert!(carded, "{text}");
     let card = b.card();
     assert_eq!(card.total, 2);

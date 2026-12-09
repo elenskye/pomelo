@@ -1043,8 +1043,8 @@ fn write_engine_card(p: &Connection, run_id: i64, dir: &std::path::Path) -> Resu
 
 /// A document's paragraphs (Pomelo's reader).
 fn docx_text(path: &str) -> String {
-    match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| crate::youzi::word::read_docx(&b)) {
-        Ok(doc) => doc.items.iter().map(|i| i.text.clone()).collect::<Vec<_>>().join("\n"),
+    match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| crate::youzi::word::text(&b)) {
+        Ok(text) => text,
         Err(e) => e,
     }
 }
