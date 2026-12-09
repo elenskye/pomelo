@@ -16,7 +16,7 @@
 
 **审核收尾**（12-09，agent-engine 的会话照两份审核修）：Muse 的登录加固——点「连接」后 2 分钟只收一次登录，等待页和弹窗同一个 4 位配对码，只认 Muse 的回调主机，授权码只给发起的浏览器，登录路径限流，Host / Origin 校验，刷新令牌过期和复用作废，断开后重启不复活，请求各走短线程、命令改 async；去掉 `--overwrite-dns`、域名只收子域名；真隧道只在正式版；第一次打开 Muse 先确认给的模块。Excel 卡片的确认防重入（点两次只写一次，重放期间取消就不写），文件在锁外读写；旧 Excel 卡片不再出按钮；`.bul-hide` 改 clip；助手页和 Atlas 告诉柚子小窗在哪。**验收（12-09）**：`pnpm check` 全过（OAuth 每条拒绝路径都有 Rust 测试），ui-lint 清零、hooks-lint 过；`?mock` 里点过打开 Muse 的确认、连接倒数、带配对码的允许。没验的：真 Muse 走一遍新流程（要装正式版，见 `HANDOFF.md`）。
 
-**另**（12-09，agent-engine 的会话做的）：柚子的 Excel 工具箱换成引擎的工具，Pomelo 自己的写表退场；要 1.2.0 的 `engine`（见 `HANDOFF.md`「要留意」）。
+**另**（12-09，agent-engine 的会话做的）：柚子的 Excel 工具箱、Word 工具箱换成引擎的工具，Pomelo 自己的写表、改 Word（`pomelo_word`）退场；要 1.2.0 的 `engine`（见 `HANDOFF.md`「要留意」）。**Word 的验收（12-09）**：`pnpm check` 全过；`ENGINE_BIN` 指 agent-engine 本机 1.2.0 的构建再跑一遍 Rust 测试，Word 卡片的六条（改字、表格加行、新建、几步、去勾最后一步的、原文件改过不写）真调引擎都过；`?mock` 里点过多步、锁定、新建的 Word 卡片。没验的：打包版里点「写入文件」「保存」，`word_pages`、`word_update`（借本机 Word，测试里不调）。保存为 Word、Rater 速查卡、Seeker 简历、读附件还是 Pomelo 自己的 `word.rs`，下一轮换。
 
 **不做**：旧笔记里已有的错号不批量改（编辑到那段才重排）；柚子消息的列表照标准 Markdown，不动；Muse 只读，不给它写数据。
 

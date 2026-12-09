@@ -9,11 +9,12 @@
 
 ## 没做完的
 
-1. **Excel 工具箱换成引擎了，还没在打包版里点过**（12-09，agent-engine 的会话做的，`youzi/drafts.rs`）：卡片只在 `?mock` 里看过，「写入文件」「保存」两个命令只有 Rust 测试。装正式版前用临时数据目录点一遍。
+1. **Excel、Word 工具箱换成引擎了，还没在打包版里点过**（12-09，agent-engine 的会话做的，`youzi/drafts.rs`）：卡片只在 `?mock` 里看过，「写入文件」「保存」两个命令只有 Rust 测试。装正式版前用临时数据目录点一遍（Word 也点：改字、加批注、新建）。
+5. **Word 程序自己调的还没换**：保存为 Word、Rater 速查卡、Seeker 简历、读附件还用 `youzi/word.rs`（只剩生成、读、简历模板），下一轮换成引擎。
 2. **Atlas**：12 月 31 日真模型第一次写完全年，照写出来的样子调各幕的提示词。
 
 3. **Muse 的加固做完了，没和真 Muse 走过**（12-09 审核收尾，见 `docs/roadmap.md`「2.1.0」）：只有 Rust 测试和 `?mock`。要在装了正式版后接真数据时确认三件：Muse 打开的登录页（等待页）显示配对码、点允许后能回到 Muse（授权码靠 `/authorize` 设的 cookie 交回，Muse 若把登录页放进别的网站的框里 cookie 会被挡）；Muse 换 token 时没被限流挡住；回调主机还是 `agent.meta.ai`（P5 那次注册的；Muse 换了地址，注册会被拒，改 `mcp/oauth.rs` 的 `MUSE_HOSTS`）。
-4. **Excel 卡片的确认防重入只有测试**：点两次只写一次、重放期间取消就不写，Rust 测试过，打包版里没点过（和第 1 条一起点）。
+4. **Excel、Word 卡片的确认防重入只有测试**：点两次只写一次、重放期间取消就不写，Rust 测试过，打包版里没点过（和第 1 条一起点）。
 
 ## 等站主做的
 
@@ -21,8 +22,9 @@
 
 ## 要留意
 
-- **改、建 Excel 要 1.2.0 的 `engine`**：装着的是 1.1.1（没有带 `items` 的写工具），这时柚子对 Excel 只能读，新建也没有；现在的正式版（P1）还是旧写法，不受影响。**装下一次正式版之前**先等 agent-engine 发 `v1.2.0`、重装 `engine`，同时把 `Cargo.toml` 里三个引擎包改钉 `v1.2.0`。
-- **Excel 卡片的测试会自己跳过**：`drafts` 的测试真调装好的 `engine`，装的是旧的就跳过（打一行说明）；`ENGINE_BIN=<新构建的 engine>` 才真跑（见 `docs/testing.md`）。
+- **改、建 Excel 和 Word 要 1.2.0 的 `engine`**：装着的是 1.1.1（没有带 `items` 的写工具），这时柚子对 Excel、Word 只能读，新建也没有（Pomelo 自己的 Word 工具箱已拿掉，不退回旧写法）；现在的正式版（P1）还是旧写法，不受影响。
+- **引擎的 `word_table` 一次几项时条目归错了**（agent-engine 本机 1.2.0 的构建）：`ops` 里有两项以上时，所有条目的 `op`、`index` 都算成第一项的，卡片上去勾会拿掉错的那项。只一项时对。等引擎修好再发 1.2.0。**装下一次正式版之前**先等 agent-engine 发 `v1.2.0`、重装 `engine`，同时把 `Cargo.toml` 里三个引擎包改钉 `v1.2.0`。
+- **Excel、Word 卡片的测试会自己跳过**：`drafts` 的测试真调装好的 `engine`，装的是旧的就跳过（打一行说明）；`ENGINE_BIN=<新构建的 engine>` 才真跑（见 `docs/testing.md`）。
 
 - **助手的内置提示词升级了**：只在那个助手「手册」里的那一行标点，纸签和柚子手册的左栏都不标（2.1.0 P3 起）。
 - **Muse 的隧道**：elenskye.com 的 DNS 从 12-09 起在 Cloudflare（网站 A / www CNAME 是灰云，MX、SPF 照抄 Porkbun 的）；`mcp.elenskye.com` 指隧道 `pomelo`，用 Homebrew 的 `cloudflared` 和 `~/.cloudflared` 里的登录。`pomelo-mcp --http` 仍只给临时数据（登录自动允许）。
