@@ -27,6 +27,7 @@ import { TabsProvider, useTabs } from "./tabs";
 import { TopBar } from "./TopBar";
 import "./frame.css";
 import { Oops } from "@/shared/Oops";
+import { McpAsk } from "@/modules/youzi/McpAsk";
 import { TagIcons } from "@/modules/notes/tagIcons";
 
 // 柚子's 小窗 brings the Markdown / formula libraries: loaded the first time it opens
@@ -405,6 +406,11 @@ function Shell() {
       </div>
       <DragChip />
       <CheerLayer />
+      {ok && (
+        <Oops where="Muse 登录" look="layer" onClose={() => {}}>
+          <McpAsk />
+        </Oops>
+      )}
       {searching && (
         <Oops where="找东西" look="layer" onClose={() => setSearching(false)}>
           <SearchBox onClose={() => setSearching(false)} onAsk={chatUsable ? askChat : null} />

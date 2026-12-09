@@ -186,9 +186,12 @@ pub fn run() {
             app.manage(youzi::assistants::janitor::Janitor::new(youzi::assistants::janitor::mode(scratch), &home, &root));
             // 一网打尽's site icons: fetched only by the real app (dev, tests and scratch data dirs stay offline)
             app.manage(icons::Icons::new(root.join("icons"), !cfg!(debug_assertions) && !scratch));
+            app.manage(mcp::remote::Remote::new(root.clone(), mode));
             app.manage(AppState::init(DataPaths::new(root), &home, mode));
             let handle = app.handle().clone();
             app.state::<AppState>().youzi.set_app(handle.clone());
+            // Muse (2.1 P5): served while Pomelo is open, if its switch is on
+            mcp::remote::start_if_on(&handle);
             // DevJanitor 备份: compares when the drive is plugged in
             youzi::assistants::janitor::backup::watch(handle.clone());
             // the API keys' keychain item: read once now (a new build's one prompt), not mid-reply
@@ -709,6 +712,11 @@ pub fn run() {
             mcp::youzi_mcp,
             mcp::youzi_mcp_set,
             mcp::youzi_mcp_rule_set,
+            mcp::remote::youzi_mcp_remote_set,
+            mcp::remote::youzi_mcp_remote_host,
+            mcp::remote::youzi_mcp_asks,
+            mcp::remote::youzi_mcp_answer,
+            mcp::remote::youzi_mcp_revoke,
             youzi::skills::youzi_skill_set,
             youzi::skills::youzi_my_skill_save,
             youzi::skills::youzi_my_skill_delete,
@@ -899,6 +907,7 @@ pub fn run() {
                 app.state::<AppState>().youzi.runtime.stop_ours_on_exit();
                 app.state::<site::Site>().on_exit();
                 app.state::<canvas::Canvas>().on_exit();
+                app.state::<mcp::remote::Remote>().stop();
             }
             _ => {}
         });

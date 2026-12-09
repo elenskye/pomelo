@@ -25,9 +25,13 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 pub mod http;
+pub mod oauth;
+pub mod remote;
 
-/// youzi.db pref: the switch.
+/// youzi.db pref: the switch (Agents on this Mac).
 pub const ENABLED: &str = "mcp.enabled";
+/// youzi.db pref: Muse's own switch (over HTTP through the tunnel, `remote.rs`; 2.1 P5).
+pub const REMOTE: &str = "mcp.remote";
 /// The log, in the data folder.
 pub const LOG: &str = "mcp.log";
 const LOG_KEEP: usize = 200;
@@ -40,6 +44,7 @@ const BUDGET: i64 = data::MAX_RESULT;
 const SEARCH_RESULTS: usize = 12;
 
 pub const OFF: &str = "柚儿园的 MCP 没开：在柚子手册「MCP」里打开。";
+const REMOTE_OFF: &str = "柚儿园没给 Muse 开：在柚子手册「MCP」里打开。";
 
 /// The two databases, read only.
 pub struct Dbs {
@@ -73,7 +78,11 @@ pub fn open(paths: &DataPaths) -> Result<Dbs, String> {
 }
 
 pub fn enabled(youzi: &Connection) -> bool {
-    store::pref_get::<bool>(youzi, ENABLED).ok().flatten().unwrap_or(false)
+    switch(youzi, ENABLED)
+}
+
+pub fn switch(youzi: &Connection, key: &str) -> bool {
+    store::pref_get::<bool>(youzi, key).ok().flatten().unwrap_or(false)
 }
 
 /// What an Agent may read now: as a cloud model's reply, by 「发给 MCP」 (and hidden modules).
@@ -115,6 +124,9 @@ pub struct LogEntry {
     pub label: String,
     /// ok · blocked · failed · off
     pub state: String,
+    /// Who read: none = an Agent on this Mac, `muse` = over HTTP (2.1 P5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 /// The last `n` reads (at most `LOG_KEEP`), newest first.
@@ -148,10 +160,12 @@ fn now(c: &Connection) -> String {
     c.query_row("SELECT strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime')", [], |r| r.get(0)).unwrap_or_default()
 }
 
-/// One Agent's session (one process): its searches' numbers, for pomelo_read.
+/// One Agent's session (one process, or one HTTP session): its searches' numbers, for pomelo_read.
 pub struct Server {
     paths: DataPaths,
     sources: cite::Sources,
+    /// The switch it answers by (`ENABLED`, or `REMOTE` over HTTP) and who it logs as.
+    remote: bool,
 }
 
 fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
@@ -166,15 +180,26 @@ fn text_result(text: &str, error: bool) -> Value {
 
 impl Server {
     pub fn new(root: PathBuf) -> Server {
-        Server { paths: DataPaths::new(root), sources: cite::Sources::default() }
+        Server { paths: DataPaths::new(root), sources: cite::Sources::default(), remote: false }
+    }
+
+    /// Over HTTP: Muse's switch, logged as Muse.
+    pub fn remote(root: PathBuf) -> Server {
+        Server { remote: true, ..Server::new(root) }
+    }
+
+    fn on(&self, youzi: &Connection) -> Result<(), String> {
+        match (self.remote, switch(youzi, if self.remote { REMOTE } else { ENABLED })) {
+            (_, true) => Ok(()),
+            (false, false) => Err(OFF.into()),
+            (true, false) => Err(REMOTE_OFF.into()),
+        }
     }
 
     /// The databases, and whether the switch is on.
     fn ready(&self) -> Result<Dbs, String> {
         let dbs = open(&self.paths)?;
-        if !enabled(&dbs.youzi) {
-            return Err(OFF.into());
-        }
+        self.on(&dbs.youzi)?;
         Ok(dbs)
     }
 
@@ -219,10 +244,11 @@ impl Server {
             Ok(d) => d,
             Err(e) => return text_result(&e, true),
         };
-        let entry = |label: &str, state: &str| LogEntry { at: now(&dbs.pomelo), tool: name.to_string(), label: label.to_string(), state: state.to_string() };
-        if !enabled(&dbs.youzi) {
+        let via = self.remote.then(|| "muse".to_string());
+        let entry = |label: &str, state: &str| LogEntry { at: now(&dbs.pomelo), tool: name.to_string(), label: label.to_string(), state: state.to_string(), via: via.clone() };
+        if let Err(off) = self.on(&dbs.youzi) {
             log(&self.paths.root, &entry("没开", "off"));
-            return text_result(OFF, true);
+            return text_result(&off, true);
         }
         let access = access(&dbs.pomelo, &dbs.youzi);
         let offered = tools::for_mcp(&access).into_iter().any(|(s, _)| s.name == name);
@@ -336,6 +362,8 @@ pub struct McpState {
     /// 「发给 MCP」 per module (hidden ones left out: never given).
     pub rules: Vec<data::CloudSetting>,
     pub log: Vec<LogEntry>,
+    /// Muse over HTTP (2.1 P5).
+    pub remote: remote::RemoteView,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -357,7 +385,7 @@ pub fn muse_line(command: &str, overridden: Option<&Path>) -> String {
 }
 
 #[tauri::command]
-pub fn youzi_mcp(state: tauri::State<AppState>) -> Result<McpState, String> {
+pub fn youzi_mcp(app: tauri::AppHandle, state: tauri::State<AppState>) -> Result<McpState, String> {
     let enabled = state.youzi.with_db(|c| Ok(enabled(c)))?;
     let (hidden, made) = state.with_db(|c| Ok((data::hidden(c), data::made(c))))?;
     let rules = state.youzi.with_db(|c| data::mcp_settings(c, &made))?;
@@ -368,7 +396,7 @@ pub fn youzi_mcp(state: tauri::State<AppState>) -> Result<McpState, String> {
         AgentLine { agent: "Claude Code".into(), line: line(&command, overridden.as_deref()) },
         AgentLine { agent: "Muse Code".into(), line: muse_line(&command, overridden.as_deref()) },
     ];
-    Ok(McpState { enabled, lines, command, rules, log: recent(&state.paths.root, 50) })
+    Ok(McpState { enabled, lines, command, rules, log: recent(&state.paths.root, 50), remote: remote::view(&app)? })
 }
 
 /// 「发给 MCP」 for one module (a setting: no undo).
@@ -384,7 +412,7 @@ pub fn youzi_mcp_set(state: tauri::State<AppState>, on: bool) -> Result<(), Stri
 }
 
 /// Made-up data in an empty folder, for the tests (here and tests/mcp.rs, which starts the real executable): a task due
-/// today, a birthday, a book; 摸鱼读读 not given to MCP, 念念不忘 hidden; the search index built; the switch `on`.
+/// today, a birthday, a book; 摸鱼读读 not given to MCP, 念念不忘 hidden; the search index built; both switches `on`.
 #[doc(hidden)]
 pub fn sample(root: &Path, on: bool) -> Result<(), String> {
     let paths = DataPaths::new(root.to_path_buf());
@@ -403,6 +431,7 @@ pub fn sample(root: &Path, on: bool) -> Result<(), String> {
     let youzi = store::open(&paths.youzi_db, &paths.backups)?;
     data::set_mcp(&youzi, "books", false, &[])?;
     store::pref_set(&youzi, ENABLED, &on)?;
+    store::pref_set(&youzi, REMOTE, &on)?;
     let search = crate::search::store::open(&paths.search_db)?;
     for (i, s) in crate::search::sources::SOURCES.iter().enumerate().filter(|(_, s)| s.db == crate::search::sources::Db::Pomelo) {
         crate::search::indexer::apply(&search, i, crate::search::sources::read(&pomelo, s)?)?;

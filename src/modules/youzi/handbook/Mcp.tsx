@@ -1,13 +1,16 @@
 // 柚子 → 手册 → MCP (2.0 P9): the read-only pomelo-mcp that local agents (Claude Code, Muse Code) start over stdio. The
 // switch, the lines to register it (one per Agent, 2.1 P4), 「发给 MCP」 per module (2.1: its own set, not 隐私's 发给云端; hidden modules aren't listed),
-// recent reads. Settings (not undoable); the rules live in Rust.
+// recent reads (2.1 P5: marked 本机 or Muse). Muse (2.1 P5, Rust mcp/remote.rs): its own switch, the 域名 (the real app
+// runs the tunnel), the address to give Muse, who has signed in (断开). Settings (not undoable); the rules live in Rust.
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
 import { Tip } from "@/shared/handParts";
-import { Check, Copy, EyeOff, Lock, TriangleAlert, type IconType } from "@/shared/icons";
-import { IconButton, Switch } from "@/shared/ui";
+import { Bot, Check, CircleCheck, Copy, EyeOff, Globe, Hourglass, Lock, TriangleAlert, X, type IconType } from "@/shared/icons";
+import { IconButton, Switch, TextInput } from "@/shared/ui";
 import { Row, Section } from "@/shared/sections";
-import { youziApi, type CloudData, type McpInfo, type McpRead } from "@/modules/youzi/api";
+import { youziApi, type CloudData, type McpInfo, type McpRead, type McpRemote } from "@/modules/youzi/api";
+import { MCP_ASKS_KEY } from "@/modules/youzi/McpAsk";
 import { Pick } from "@/modules/youzi/SideSetup";
 
 const MCP_KEY = ["youzi", "mcp"];
@@ -27,6 +30,112 @@ function ReadState(props: { state: McpRead["state"] }) {
       <Icon size={14} />
       <Tip>{s.label}</Tip>
     </span>
+  );
+}
+
+const REMOTE: Record<McpRemote["state"], { label: string; icon: IconType; color: string } | null> = {
+  off: null,
+  starting: { label: "连接中", icon: Hourglass, color: "var(--status-doing-fg)" },
+  on: { label: "通了", icon: CircleCheck, color: "var(--status-done-fg)" },
+  failed: { label: "不通", icon: TriangleAlert, color: "var(--destructive)" },
+};
+
+function RemoteState(props: { state: McpRemote["state"] }) {
+  const s = REMOTE[props.state];
+  if (!s) return null;
+  const Icon = s.icon;
+  return (
+    <span className="pm-tip-host inline-flex shrink-0" style={{ color: s.color }} aria-label={s.label}>
+      <Icon size={14} />
+      <Tip>{s.label}</Tip>
+    </span>
+  );
+}
+
+function Via(props: { muse: boolean }) {
+  const Icon = props.muse ? Globe : Bot;
+  return (
+    <span className="pm-tip-host inline-flex shrink-0 text-muted-foreground" aria-label={props.muse ? "Muse" : "本机"}>
+      <Icon size={14} />
+      <Tip>{props.muse ? "Muse" : "本机"}</Tip>
+    </span>
+  );
+}
+
+/** "12-09 14:32" from unix seconds. */
+const when = (t: number) => {
+  const d = new Date(t * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+/** The 域名, kept on Enter / leaving the field. */
+function HostField(props: { value: string; onSave: (v: string) => void }) {
+  const [text, setText] = useState(props.value);
+  const [was, setWas] = useState(props.value);
+  if (props.value !== was) {
+    setWas(props.value);
+    setText(props.value);
+  }
+  const save = () => text.trim() !== props.value && props.onSave(text);
+  return (
+    <TextInput
+      aria-label="域名"
+      className="font-mono text-xs"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), save())}
+    />
+  );
+}
+
+function MuseSection(props: { remote: McpRemote }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const r = props.remote;
+  const fail = (e: unknown) => toast(errorText(e), "error");
+  const done = () => void qc.invalidateQueries({ queryKey: MCP_KEY }).then(() => qc.invalidateQueries({ queryKey: MCP_ASKS_KEY }));
+  const set = (on: boolean) => {
+    qc.setQueryData<McpInfo>(MCP_KEY, (i) => (i ? { ...i, remote: { ...i.remote, on, state: on ? "starting" : "off" } } : i));
+    void youziApi.mcpRemoteSet(on).then(done, (e) => (fail(e), done()));
+  };
+  const host = (v: string) => void youziApi.mcpRemoteHost(v).then(done, (e) => (fail(e), done()));
+  const revoke = (id: string) => void youziApi.mcpRevoke(id).then(done, fail);
+  const copy = () => void youziApi.copy(r.url).then(() => toast("已复制"), fail);
+  return (
+    <Section title="Muse" actions={<span className="flex items-center gap-3"><RemoteState state={r.state} /><Switch label="打开" checked={r.on} disabled={r.tunnel && !r.host} onChange={set} /></span>}>
+      {r.tunnel && (
+        <Row label="域名">
+          <HostField value={r.host} onSave={host} />
+        </Row>
+      )}
+      {r.url && (
+        <Row label="地址" actions={<IconButton label="复制" onClick={copy}><Copy size={14} /></IconButton>}>
+          <code className="selectable block rounded-control bg-muted px-3 py-2 font-mono text-xs break-words">{r.url}</code>
+        </Row>
+      )}
+      {r.error && (
+        <Row label="出错">
+          <p className="selectable text-xs whitespace-pre-wrap text-destructive">{r.error}</p>
+        </Row>
+      )}
+      {r.grants.length > 0 && (
+        <Row label="已连">
+          <ul className="text-sm">
+            {r.grants.map((g) => (
+              <li key={g.id} className="flex min-h-8 items-center gap-4">
+                <span className="min-w-0 flex-1 truncate">{g.name}</span>
+                <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{when(g.used)}</span>
+                <IconButton label={g.name} tip="断开" onClick={() => revoke(g.id)}>
+                  <X size={14} />
+                </IconButton>
+              </li>
+            ))}
+          </ul>
+        </Row>
+      )}
+    </Section>
   );
 }
 
@@ -61,11 +170,13 @@ export function McpChapter() {
           </div>
         </Row>
       </Section>
+      <MuseSection remote={info.remote} />
       {info.log.length > 0 && (
         <Section title="最近">
           <ul className="text-sm">
             {info.log.map((r, i) => (
               <li key={`${r.at}:${i}`} className="flex min-h-10 items-center gap-4 border-b px-4 py-2 last:border-b-0">
+                <Via muse={r.via === "muse"} />
                 <span className="w-24 shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{r.at.slice(5, 16)}</span>
                 <span className={`min-w-0 flex-1 truncate ${r.state === "ok" ? "" : "text-muted-foreground"}`}>{r.label}</span>
                 <span className="shrink-0 font-mono text-xs text-muted-foreground">{r.tool}</span>

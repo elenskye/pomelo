@@ -42,11 +42,11 @@ fn an_agent_starts_it_and_reads() {
 }
 
 /// One HTTP/1.1 request on its own connection: (status, Mcp-Session-Id, body).
-fn http(addr: &str, method: &str, session: Option<&str>, body: &str) -> (u16, Option<String>, String) {
+fn http(addr: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> (u16, Option<String>, String) {
     use std::io::Read;
     let mut s = std::net::TcpStream::connect(addr).unwrap();
-    let sid = session.map(|v| format!("Mcp-Session-Id: {v}\r\n")).unwrap_or_default();
-    write!(s, "{method} /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n{sid}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    let extra: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+    write!(s, "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     let mut out = String::new();
     s.read_to_string(&mut out).unwrap();
     let (head, rest) = out.split_once("\r\n\r\n").unwrap();
@@ -57,6 +57,7 @@ fn http(addr: &str, method: &str, session: Option<&str>, body: &str) -> (u16, Op
 
 #[test]
 fn over_http_on_scratch_data() {
+    use pomelo_lib::mcp::oauth;
     let dir = std::env::temp_dir().join(format!("pomelo-test-{}-mcp-http-bin", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -69,18 +70,35 @@ fn over_http_on_scratch_data() {
     let addr = first.split("http://").nth(1).and_then(|r| r.split('/').next()).unwrap().to_string();
     std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
 
-    let (status, sid, body) = http(&addr, "POST", None, &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }).to_string());
+    // no token: 401; the sign-in (approved at once on scratch data)
+    let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }).to_string();
+    assert_eq!(http(&addr, "POST", "/mcp", &[], &init).0, 401);
+    let (_, _, body) = http(&addr, "POST", "/register", &[], r#"{"client_name":"t","redirect_uris":["https://t.example/cb"]}"#);
+    let client = serde_json::from_str::<Value>(&body).unwrap()["client_id"].as_str().unwrap().to_string();
+    let verifier = "verifier-0123456789-0123456789-0123456789-xyz";
+    let (status, _, page) = http(&addr, "GET", &format!("/authorize?response_type=code&client_id={client}&code_challenge={}&code_challenge_method=S256", oauth::s256(verifier)), &[], "");
+    assert_eq!(status, 200, "{page}");
+    let id = page.split("const id=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    let (_, _, body) = http(&addr, "GET", &format!("/authorize/status?id={id}"), &[], "");
+    let to = serde_json::from_str::<Value>(&body).unwrap()["to"].as_str().unwrap().to_string();
+    let code = oauth::form(to.split_once('?').unwrap().1)["code"].clone();
+    let (_, _, body) = http(&addr, "POST", "/token", &[], &format!("grant_type=authorization_code&code={code}&client_id={client}&code_verifier={verifier}"));
+    let bearer = format!("Bearer {}", serde_json::from_str::<Value>(&body).unwrap()["access_token"].as_str().unwrap());
+    let auth = [("Authorization", bearer.as_str())];
+
+    let (status, sid, body) = http(&addr, "POST", "/mcp", &auth, &init);
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("\"pomelo\""), "{body}");
     let sid = sid.unwrap();
-    assert_eq!(http(&addr, "POST", Some(&sid), &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string()).0, 202);
-    let (_, _, body) = http(&addr, "POST", Some(&sid), &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "pomelo_days", "arguments": { "view": "list" } } }).to_string());
+    let with = [auth[0], ("Mcp-Session-Id", sid.as_str())];
+    assert_eq!(http(&addr, "POST", "/mcp", &with, &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string()).0, 202);
+    let (_, _, body) = http(&addr, "POST", "/mcp", &with, &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "pomelo_days", "arguments": { "view": "list" } } }).to_string());
     assert!(body.contains("妈妈"), "{body}");
-    assert_eq!(http(&addr, "GET", Some(&sid), "").0, 405);
+    assert_eq!(http(&addr, "GET", "/mcp", &with, "").0, 405);
     let _ = child.kill();
     let _ = child.wait();
 
-    // the installed app's folder (no POMELO_DATA_DIR) is refused until there is a sign-in
+    // the installed app's folder (no POMELO_DATA_DIR) is refused
     let out = Command::new(env!("CARGO_BIN_EXE_pomelo-mcp")).args(["--http", "127.0.0.1:0"]).env_remove("POMELO_DATA_DIR").env("HOME", &dir).output().unwrap();
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("临时"), "{out:?}");
     let _ = std::fs::remove_dir_all(&dir);

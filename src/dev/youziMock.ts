@@ -636,7 +636,12 @@ const pRules = (saved: Map<string, boolean>, help: boolean) => [
 ];
 /** data.rs `cloud_key`: 钱来钱往 by part (account / assets → 资产). */
 /** 柚子 → 手册 → MCP (mcp.rs): the switch, 「发给 MCP」 (its own, youzi 55 copied 发给云端 into it), a few past reads. */
-const pMcp = { enabled: false, allowed: new Map<string, boolean>() };
+const pMcp = {
+  enabled: false,
+  allowed: new Map<string, boolean>(),
+  // Muse (mcp/remote.rs): turning it on brings one sign-in to 允许
+  remote: { on: false, host: "mcp.example.com", asks: [] as { id: string; name: string; host: string }[], grants: [{ id: "g1", name: "Muse", at: 1796700000, used: 1796780000 }] },
+};
 const pMcpInfo = () => {
   const d = ipc.mockToday();
   return {
@@ -648,11 +653,13 @@ const pMcpInfo = () => {
     ],
     rules: pRules(pMcp.allowed, false),
     log: [
+      { at: `${d} 15:02:48`, tool: "pomelo_todo", label: "一步一步 · 今天（1 件要做，过期 0 件）", state: "ok", via: "muse" },
       { at: `${d} 14:32:08`, tool: "pomelo_read", label: "一步一步 · 今天", state: "ok" },
       { at: `${d} 14:31:55`, tool: "pomelo_read", label: "钱来钱往 · 资产", state: "blocked" },
       { at: `${d} 11:04:17`, tool: "pomelo_search", label: "搜索 · 年终总结", state: "failed" },
       { at: `${d} 09:12:40`, tool: "pomelo_read", label: "来日方长 · 本月", state: "off" },
     ],
+    remote: { on: pMcp.remote.on, host: pMcp.remote.host, tunnel: true, url: pMcp.remote.on ? `https://${pMcp.remote.host}/mcp` : "", state: pMcp.remote.on ? "on" : "off", error: null, grants: pMcp.remote.grants, asks: pMcp.remote.asks },
   };
 };
 const pPart = (module: string, kind = "") => (module !== "finance" ? module : ["account", "assets"].includes(kind) ? "finance/assets" : "finance/flow");
@@ -3984,6 +3991,20 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
   youzi_data_cloud: () => pDataCloud(),
   youzi_mcp: () => pMcpInfo(),
   youzi_mcp_set: (a) => ((pMcp.enabled = !!a.on), null),
+  youzi_mcp_remote_set: (a) => {
+    pMcp.remote.on = !!a.on;
+    pMcp.remote.asks = a.on ? [{ id: "ask1", name: "Muse", host: "muse.example" }] : [];
+    return null;
+  },
+  youzi_mcp_remote_host: (a) => (pMcp.remote.host = String(a.host).trim().replace(/^https?:\/\//, "").replace(/\/$/, "").toLowerCase()),
+  youzi_mcp_asks: () => pMcp.remote.asks,
+  youzi_mcp_answer: (a) => {
+    if (!pMcp.remote.asks.some((x) => x.id === a.id)) throw "过期了";
+    if (a.allow) pMcp.remote.grants.push({ id: `g${Date.now()}`, name: "Muse", at: Math.floor(Date.now() / 1000), used: Math.floor(Date.now() / 1000) });
+    pMcp.remote.asks = pMcp.remote.asks.filter((x) => x.id !== a.id);
+    return null;
+  },
+  youzi_mcp_revoke: (a) => ((pMcp.remote.grants = pMcp.remote.grants.filter((g) => g.id !== a.id)), null),
   youzi_mcp_rule_set: (a) => {
     if (!pRules(pMcp.allowed, false).some((m) => m.module === a.module)) throw `没有这个模块：${a.module}`;
     pMcp.allowed.set(a.module as string, !!a.allowed);

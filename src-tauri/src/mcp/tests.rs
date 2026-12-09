@@ -126,14 +126,14 @@ fn serve_reads_lines_and_answers_requests_only() {
 fn the_log_keeps_the_last_ones() {
     let dir = temp_dir("mcp-log");
     for i in 0..(LOG_KEEP + 5) {
-        log(&dir, &LogEntry { at: String::new(), tool: format!("t{i}"), label: String::new(), state: "ok".into() });
+        log(&dir, &LogEntry { at: String::new(), tool: format!("t{i}"), label: String::new(), state: "ok".into(), via: None });
     }
     let all = recent(&dir, 1000);
     assert_eq!(all.len(), LOG_KEEP);
     assert_eq!(all[0].tool, format!("t{}", LOG_KEEP + 4));
     // past twice the limit the file is cut back to the last ones (no temporary file left)
     for i in 0..(LOG_KEEP * 2) {
-        log(&dir, &LogEntry { at: String::new(), tool: format!("u{i}"), label: String::new(), state: "ok".into() });
+        log(&dir, &LogEntry { at: String::new(), tool: format!("u{i}"), label: String::new(), state: "ok".into(), via: None });
     }
     let lines = std::fs::read_to_string(dir.join(LOG)).unwrap().lines().count();
     assert!(lines <= LOG_KEEP * 2 && lines >= LOG_KEEP, "{lines}");
@@ -151,7 +151,7 @@ fn logs_written_at_once_all_stay() {
             let root = root.clone();
             std::thread::spawn(move || {
                 for i in 0..40 {
-                    log(&root, &LogEntry { at: String::new(), tool: format!("t{t}-{i}"), label: String::new(), state: "ok".into() });
+                    log(&root, &LogEntry { at: String::new(), tool: format!("t{t}-{i}"), label: String::new(), state: "ok".into(), via: None });
                 }
             })
         })
