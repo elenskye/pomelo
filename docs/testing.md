@@ -79,11 +79,11 @@
 - **Atlas**：`?mock#/atlas`；数据是 visual-atelier 的样例，`node scripts/atlas-mock.mjs` 重新生成 `src/dev/atlasMock.json`。小报在 frame 里，脚本要进 frame 找（Playwright 用 `frameLocator('.atlas-journey iframe')`）。Rust：`atlas`、`made`。
   - 真实窗口里直接翻开某一份：临时目录的库里除了 `dev.open` 写 `"/atlas"`，再写 `dev.atlas`（那一份的编号）；`dev.atlasView` 写 `"designs"` 是「样式」那一页，`"2025"` 是那一年做过的每一份；`dev.atlasRun` 写 `true` 立即运行写到今天，`"2025"` 补做那一年（不问、直接写）。都只管这一次启动，用过就自己清掉。要看：小报的字清不清楚、翻页顺不顺。
   - **真模型**（先问我）：年度总结的 Key 只在钥匙串，所以用打包版跑。`sqlite3 -readonly "<正式数据目录>/pomelo.db" ".backup <临时目录>/pomelo.db"`，`youzi.db` 同样拷一份（只拷这两个）；在拷贝里关掉别的定时任务（`UPDATE schedules SET enabled = 0 WHERE builtin IS NULL OR builtin <> 'yearly'`）和简报（偏好 `brief.enabled` 写 `false`），把年度总结的模型和强度改成要测的（`schedules` 的 `model`、`effort`），设置里写 `dev.open`、`dev.atlasRun`；再直接跑打包出来的程序（不用 `open`，才拿得到进程号、看得到日志）：`POMELO_DATA_DIR=<临时目录> POMELO_REAL_MODELS=1 POMELO_NO_INDEX=1 POMELO_ATLAS_DUMP=<文件夹> "<包>/Contents/MacOS/pomelo"`（`POMELO_NO_INDEX=1` 不建索引、不扫知识库，不为这份拷贝启动我的向量服务；`POMELO_ATLAS_DUMP` 存下各幕每一次的请求和回复）。写好了 `year_atlas` 多一行，用 `dev.atlas` 翻开看。新打的包第一次读钥匙串可能弹授权框，要我本人点，没点会一直等（`sample <进程号>` 里停在 `SecItemCopyMatching`），先告诉我再跑。几个模型能同时各开一个拷贝。测完杀掉进程、删掉拷贝和落盘的文件夹（里面是真实记录）。
-- **Seeker**：`?mock`（`seekerMock.ts`：编的资料，选文件夹、读模板、导出、从 transfer/ 导入都是模拟的，不写文件）；先在「设置」选模型（选云端、没允许发给云端时是失败的样子）。Rust：`seeker`（照 `transfer/` 格式编的假文件夹）。
+- **Seeker**：`?mock`（`seekerMock.ts`：编的资料，选文件夹、读模板、导出、从 transfer/ 导入都是模拟的，不写文件）；先在「手册」选模型（选云端、没允许发给云端时是失败的样子）。Rust：`seeker`（照 `transfer/` 格式编的假文件夹）。
   - 内置简历模板：`POMELO_RESUME_PREVIEW=<文件夹>` 写出两份样例，用 Word 打开看（`qlmanage` 的预览不准）；改中文样式改 `scripts/resume-templates.ts` 重新生成（只读两份模板），生成后查一遍没有个人文字。
   - 看真实规则发给模型的样子：复制一份 youzi.db，`POMELO_PROMPTS_DB=<副本> POMELO_PROMPTS_OUT=<文件.md>` 跑 `prompts_of_a_copy -- --ignored`。
   - 真模型（先问我）：`real_seeker`（`POMELO_SEEKER_OUT=<文件>`）。
-- **Rater**：`?mock`，先在「设置」选一个本地模型。Rust：`rater`。
+- **Rater**：`?mock`，先在「手册」选一个本地模型。Rust：`rater`。
   - 真模型（先问我）：`real_qbank`（`POMELO_QBANK_CASE=简历题|通用题|突击题|润色`、`POMELO_QBANK_OUT=<文件>`，报告放「下载/Rater 测试/第 N 轮/」）、`real_interview`（`POMELO_INTERVIEW_OUT`）、`real_practice`（`POMELO_PRACTICE_CASE=挑卡|追问|反馈`、`POMELO_PRACTICE_OUT`）。复盘 · 记录走柚子的对话，真模型要在打包版里点（临时数据目录，先问我）。
 - **DevJanitor**：Rust：`janitor`（含 `clones_count_once`：用 `cp -c` 做真的 APFS 克隆，不在 APFS 上就跳过）。界面：`?mock#/janitor/clean`、`/env`、`/disk`、`/backup`、`?mock&youzi=ready#/janitor/agent`；`disk` 的数据是 Rust 扫假 Mac 的结果（`src/dev/janitorMock.json`；改了扫描或假 Mac 用 `POMELO_JANITOR_MOCK=<文件> cargo test janitor_mock_json -- --ignored` 重新生成）。
   - 看真磁盘上的速度和准确性先问我：`cargo test --release --manifest-path src-tauri/Cargo.toml real_janitor_scan -- --ignored --nocapture`（只读，跳过 Pomelo 的数据目录、Seeker 文件夹和没权限的地方；`POMELO_JANITOR_SHOW=1` 列出开发目录、App 残留和开发环境，不列个人文件名）。真删、真跑命令、完全磁盘访问权限只在正式版里由我验收。
