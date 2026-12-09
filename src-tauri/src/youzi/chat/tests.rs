@@ -468,6 +468,8 @@ struct TestHost {
     text_files: Vec<skills::toolbox::Editable>,
     excel_files: Vec<skills::toolbox::Editable>,
     run_id: i64,
+    /// Excel 工具箱's changes in this reply (drafts.rs).
+    draft: Option<crate::youzi::drafts::Draft>,
     /// 读文件's images / look: where `youzi`'s stored copies are, and how many this reply looked at.
     files_dir: Option<std::path::PathBuf>,
     looked: usize,
@@ -482,13 +484,42 @@ impl TestHost {
         let failed = |text: String| data::Answer { module: None, label: format!("引擎 · {name} · 没成"), state: "failed", text, records: vec![] };
         let (Some(youzi), Some(dir)) = (&self.youzi, &self.files_dir) else { return failed("没有文件".into()) };
         let Some(cat) = enginekit::installed_for_tests() else { return failed("没装 engine".into()) };
-        let allowed: Vec<enginekit::Allowed> = self.materials.iter().filter_map(|m| files::path_of(youzi, dir, m.artifact).ok().map(|path| enginekit::Allowed { id: m.name.clone(), path, artifact: Some(m.artifact), kb: None })).collect();
+        let mut allowed: Vec<enginekit::Allowed> = self.materials.iter().filter_map(|m| files::path_of(youzi, dir, m.artifact).ok().map(|path| enginekit::Allowed { id: m.name.clone(), path, artifact: Some(m.artifact), kb: None })).collect();
+        // the question's tables Excel 工具箱 may change: their originals; this reply's draft over them
+        for a in &mut allowed {
+            if let Some(f) = self.excel_files.iter().find(|f| f.name == a.id) {
+                a.path = std::path::PathBuf::from(&f.path);
+            }
+        }
+        if self.draft.as_ref().is_none_or(|d| d.staged.is_none()) {
+            allowed.extend(self.excel_files.iter().filter(|f| !allowed.iter().any(|a| a.id == f.name)).map(|f| enginekit::Allowed { id: f.name.clone(), path: std::path::PathBuf::from(&f.path), artifact: None, kb: None }).collect::<Vec<_>>());
+        }
+        if let Some(d) = &self.draft {
+            d.over(&mut allowed);
+        }
         let cloud = matches!(self.target, Target::Cloud { .. });
         let room = MAX_IMAGES.saturating_sub(self.looked);
-        let args = match enginekit::adjust(name, serde_json::from_str(arguments).unwrap_or_default(), cloud, room) {
+        let args = match enginekit::adjust(name, serde_json::from_str(arguments).unwrap_or_default(), cloud, room, false) {
             Ok(a) => a,
             Err(e) => return failed(e),
         };
+        // Excel 工具箱's write tools: into the card as AppHost does (drafts.rs)
+        if cat.get(name).is_some_and(|(_, s)| s.effects.writes != engine_core::tool::Writes::None) {
+            let draft = self.draft.get_or_insert_with(|| crate::youzi::drafts::Draft::new(self.run_id));
+            let plan = match crate::youzi::drafts::plan(youzi, draft, &self.excel_files, name, &args) {
+                Ok(p) => p,
+                Err(e) => return failed(e),
+            };
+            return match crate::youzi::drafts::call(&cat, &plan, &allowed, enginekit::app_and_ledger(crate::youzi::Mode::Mock), &|| false) {
+                Ok(engine_core::runtime::Called::Done(out)) => match crate::youzi::drafts::settle(youzi, draft, &plan, &allowed, &out) {
+                    Ok((text, carded)) => data::Answer { module: None, label: format!("Excel 工具箱 · {name}{}", if carded { " · 放进卡片" } else { "" }), state: "ok", text, records: vec![] },
+                    Err(e) => failed(e),
+                },
+                Ok(engine_core::runtime::Called::Failed(e)) => enginekit::failed(name, &e),
+                Ok(_) => failed("要先问".into()),
+                Err(e) => failed(e),
+            };
+        }
         let file = args["file"].as_str().and_then(|f| enginekit::resolve(&allowed, f).ok()).cloned();
         let mathpix = std::env::var("POMELO_MATHPIX_KEY_FILE").ok().map(|f| {
             let lines: Vec<String> = std::fs::read_to_string(f).expect("the Mathpix key file").lines().map(|l| l.trim().rsplit('=').next().unwrap_or("").trim().to_string()).filter(|l| !l.is_empty()).collect();
@@ -544,7 +575,7 @@ impl TestHost {
         }
     }
     fn new(pomelo: Connection, access: data::Access) -> Self {
-        TestHost { pomelo, access, requests: vec![], recorded: Default::default(), content: String::new(), greedy: false, with_ask: false, rounds: Default::default(), script: vec![], images: vec![], kb_image: None, reject_tools: false, target: Target::Mock { thinking: false, bill: None }, reasoning: String::new(), sources: Sources::default(), proposals: vec![], question: String::new(), asked: vec![], youzi: None, materials: vec![], word_files: vec![], text_files: vec![], excel_files: vec![], run_id: 0, files_dir: None, looked: 0 }
+        TestHost { pomelo, access, requests: vec![], recorded: Default::default(), content: String::new(), greedy: false, with_ask: false, rounds: Default::default(), script: vec![], images: vec![], kb_image: None, reject_tools: false, target: Target::Mock { thinking: false, bill: None }, reasoning: String::new(), sources: Sources::default(), proposals: vec![], question: String::new(), asked: vec![], youzi: None, materials: vec![], word_files: vec![], text_files: vec![], excel_files: vec![], run_id: 0, draft: None, files_dir: None, looked: 0 }
     }
 }
 
@@ -629,10 +660,6 @@ impl Host for TestHost {
                     None => data::Answer { module: None, label: "工具箱 · 没有文件".into(), state: "failed", text: "没有文件".into(), records: vec![] },
                 }
             }
-            skills::toolbox::EXCEL_TOOL => match &self.youzi {
-                Some(p) => skills::toolbox::run_excel(p, self.run_id, &self.excel_files, &call.arguments, budget).0,
-                None => data::Answer { module: None, label: "工具箱 · 没有文件".into(), state: "failed", text: "没有文件".into(), records: vec![] },
-            },
             cite::READ => cite::read_with(&self.access, &self.sources, &call.arguments, budget, |_, kind, id| {
                 data::record_text(&self.pomelo, data::tests::TODAY, &data::PageRef { kind: kind.into(), id }).map(|(_, t, _)| t)
             }),
@@ -969,7 +996,7 @@ fn toolbox_cases(dir: &std::path::Path) -> Vec<TbCase> {
     let questionnaire = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/archive/Questionnaire-round7.docx")).unwrap();
     let notes = "# 周末计划\n\n周六上午去超市，买牛奶、鸡蛋、面包。\n\n周六下午 打扫房间 洗衣服 给妈妈打电话\n\n周日看一部电影。\n\n（这段是草稿，可以删掉）\n".as_bytes().to_vec();
     let crlf = "第一段：这周的工作很多。\r\n\r\n第二段：周三之前要交季度报告，需要和财务确认数字。\r\n\r\n第三段：周五团建。\r\n".as_bytes().to_vec();
-    let budget = crate::youzi::excel::tests::sample_xlsx();
+    let budget = crate::youzi::drafts::tests::sample_xlsx();
     let f = |n: &str, b: &Vec<u8>, kb: bool| (n.to_string(), b.clone(), kb);
     vec![
         TbCase { name: "translate", files: vec![f("SA62_Week4_Report.docx", &report, false)], ask: "把这份周报翻译成中文，格式不要变".into() },
@@ -996,6 +1023,32 @@ fn toolbox_cases(dir: &std::path::Path) -> Vec<TbCase> {
     ]
 }
 
+/// The installed engine's Excel write tools (1.2.0, real-model harnesses: the built-in list has none).
+fn engine_writes() -> Vec<serde_json::Value> {
+    let Some(cat) = skills::enginekit::carding_for_tests() else { return vec![] };
+    let specs: Vec<engine_core::tool::ToolSpec> = cat.tools.iter().filter(|(e, s)| e == "excel" && s.effects.writes != engine_core::tool::Writes::None).map(|(_, s)| s.clone()).collect();
+    engine_core::overrides::to_openai(&specs)
+}
+
+/// An engine card written whole (a new workbook saved in `dir`), as 写入文件 / 保存 do.
+fn write_engine_card(p: &Connection, run_id: i64, dir: &std::path::Path) -> Result<work::FileEdit, String> {
+    let cat = skills::enginekit::installed_for_tests().ok_or("没装 engine")?;
+    let all: Vec<i64> = work::edit_of(p, run_id)?.map(|e| e.items.iter().map(|i| i.position).collect()).unwrap_or_default();
+    let job = crate::youzi::drafts::job(p, run_id, &all)?.ok_or("不是引擎的卡片")?;
+    let made = crate::youzi::drafts::replay(&cat, &job, skills::enginekit::app_and_ledger(crate::youzi::Mode::Mock), &|| false);
+    let folder = dir.display().to_string();
+    crate::youzi::drafts::finish(p, &job, made, Some((&folder, "")))
+}
+
+/// A table file's rows as 读文件 has them.
+fn table_text(path: &str) -> String {
+    let p = std::path::Path::new(path);
+    match crate::youzi::office::read_table(p, "") {
+        Ok(sheets) => crate::youzi::office::table_segments(&sheets, "", true).0.iter().map(|s| s.content.clone()).collect::<Vec<_>>().join("\n"),
+        Err(e) => e,
+    }
+}
+
 fn short(s: &str, n: usize) -> String {
     let one = s.replace('\n', "⏎");
     if one.chars().count() > n { format!("{}…", one.chars().take(n).collect::<String>()) } else { one }
@@ -1013,7 +1066,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
             let e = skills::toolbox::Editable { name: format!("资料/{name}"), path: path.display().to_string(), from: "知识库 · 测试".into() };
             if name.ends_with(".docx") {
                 kb_word.push(e)
-            } else if name.ends_with(".xlsx") {
+            } else if crate::youzi::drafts::fits(name) {
                 kb_excel.push(e)
             } else {
                 kb_text.push(e)
@@ -1057,6 +1110,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
     let all: Vec<&skills::Skill> = keys.iter().filter_map(|k| skills::skill(k)).collect();
     let mut tools = data::tools(&h.access);
     tools.extend(skills::tools(&all));
+    tools.extend(engine_writes());
     let thinking = std::env::var("POMELO_THINK").as_deref() == Ok("1");
     let skilled = format!("{}\n{}\n{}", skills::instructions(&all, &[]), skills::toolbox::note(&tools, &h.word_files, &h.text_files), skills::toolbox::excel_note(&tools, &h.excel_files));
     let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&all)), act::instructions(&h.pomelo, &h.access, data::tests::TODAY).unwrap(), skilled].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
@@ -1087,24 +1141,14 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
         let p = h.youzi.as_ref().unwrap();
         match work::edit_of(p, h.run_id).unwrap() {
             None => println!("--- no card"),
-            Some(card) if card.kind == work::NEW_EXCEL => {
-                println!("--- card: 新建 {}\n{}", card.name, card.items.first().map(|i| i.after.as_str()).unwrap_or(""));
-                let saved = work::create_word(p, h.run_id, &here.display().to_string(), "").unwrap();
-                let b = crate::youzi::excel::Book::open(&std::fs::read(&saved.path).unwrap()).unwrap();
-                println!("    saved {}\n    {}\n{}", saved.path, b.outline(), b.read_rows(b.first_sheet(), 1, 40, "", 4000).unwrap().1);
-            }
-            Some(card) if card.kind == work::EXCEL => {
-                println!("--- card: {} ({} items)", card.name, card.items.len());
+            Some(card) if card.kind == work::NEW_EXCEL || card.kind == work::EXCEL => {
+                println!("--- card: {} {} ({} items)", card.kind, card.name, card.items.len());
                 for it in &card.items {
-                    println!("    {}: {} ⟶ {}", it.label.as_deref().unwrap_or(""), short(&it.before, 100), short(&it.after, 140));
+                    println!("    第 {} 步 {}: {} ⟶ {}", it.step.unwrap_or(0), it.label.as_deref().unwrap_or(""), short(&it.before, 100), short(&it.after, 140));
                 }
-                let positions: Vec<i64> = card.items.iter().map(|i| i.position).collect();
-                match work::write(p, h.run_id, &positions) {
+                match write_engine_card(p, h.run_id, &here) {
                     Err(e) => println!("    ✗ write failed: {e}"),
-                    Ok(_) => {
-                        let b = crate::youzi::excel::Book::open(&std::fs::read(&card.path).unwrap()).unwrap();
-                        println!("    written:\n    {}\n{}", b.outline(), b.read_rows(b.first_sheet(), 1, 40, "", 4000).unwrap().1);
-                    }
+                    Ok(saved) => println!("    written {}:\n{}", saved.path, table_text(&saved.path)),
                 }
             }
             Some(card) if card.kind == work::NEW_WORD => {
@@ -1342,7 +1386,7 @@ fn real_file_images() {
         for (_, name, bytes, _) in &cases {
             std::fs::write(out.join(name), bytes).unwrap();
         }
-        std::fs::write(out.join("十月预算.xlsx"), crate::youzi::excel::tests::sample_xlsx()).unwrap();
+        std::fs::write(out.join("十月预算.xlsx"), crate::youzi::drafts::tests::sample_xlsx()).unwrap();
         return;
     }
     let (target, window) = cloud.unwrap();
@@ -1444,6 +1488,7 @@ fn real_schedule() {
     let mut tools = data::tools(&h.access);
     tools.retain(|t| !t["function"]["name"].as_str().is_some_and(act::is_act));
     tools.extend(skills::tools(&all));
+    tools.extend(engine_writes());
     let skilled = [skills::instructions(&all, &[]), skills::toolbox::note(&tools, &[], &[]), skills::toolbox::excel_note(&tools, &[])].join("\n");
     let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&all)), skilled].join("\n\n");
     let rule = crate::youzi::schedule::Rule { every: "week".into(), day: Some(1), month: None, at: "09:00".into() };
@@ -1467,14 +1512,13 @@ fn real_schedule() {
         None => println!("--- no card"),
         Some(card) => {
             println!("--- card: {} {} ({})\n{}", card.kind, card.name, card.state, card.items.first().map(|i| i.after.as_str()).unwrap_or(""));
-            if card.kind == work::NEW_EXCEL || card.kind == work::NEW_WORD {
-                let dir = crate::db::tests::temp_dir("real-schedule");
+            let dir = crate::db::tests::temp_dir("real-schedule");
+            if card.kind == work::NEW_EXCEL {
+                let saved = write_engine_card(p, h.run_id, &dir).unwrap();
+                println!("    saved {}\n{}", saved.path, table_text(&saved.path));
+            } else if card.kind == work::NEW_WORD {
                 let saved = work::create_word(p, h.run_id, &dir.display().to_string(), "").unwrap();
                 println!("    saved {}", saved.path);
-                if card.kind == work::NEW_EXCEL {
-                    let b = crate::youzi::excel::Book::open(&std::fs::read(&saved.path).unwrap()).unwrap();
-                    println!("    {}\n{}", b.outline(), b.read_rows(b.first_sheet(), 1, 40, "", 4000).unwrap().1);
-                }
             }
         }
     }

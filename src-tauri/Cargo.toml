@@ -55,6 +55,8 @@ engine-core = { git = "https://github.com/elenskye/agent-engine", tag = "v1.1.1"
 # PDF (v1.2): `pdfium` puts lost ligatures back (PDFium linked statically, scripts/pdfium.sh); `fake` is the simulated
 # Mathpix of mock mode (Pub2MD)
 engine-pdf = { git = "https://github.com/elenskye/agent-engine", tag = "v1.1.1", features = ["pdfium", "fake"] }
+# Excel / CSV attachments into segments (youzi/office.rs); 柚子's Excel tools are the installed `engine`'s
+engine-excel = { git = "https://github.com/elenskye/agent-engine", tag = "v1.1.1" }
 # 只读 MCP over HTTP (2.1 P4): Muse reaches pomelo-mcp through a tunnel; a small sync server, no tokio
 tiny_http = "0.12"
 

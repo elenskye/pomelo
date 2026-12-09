@@ -513,3 +513,25 @@ fn real_knowledge() {
     });
     assert!(problems.is_empty(), "{problems:#?}");
 }
+
+/// Tables built before youzi v56 (old row numbers): once, their docs (a folder's table files, table copies) lose their
+/// passages and are built again; other docs, and later scans, leave them.
+#[test]
+fn old_tables_are_built_again_once() {
+    let s = crate::search::store::tests::memory_db();
+    s.execute_batch(
+        "INSERT INTO kb_docs (id, source_id, path, size, mtime, sha256, model, fresh) VALUES
+           (1, 1, '子/表.XLSX', 1, 1, 'a', 'm', 1), (2, 1, 'a.md', 1, 1, 'b', 'm', 1), (3, 2, '', 1, 0, 'c', 'm', 1), (4, 3, '', 1, 0, 'd', 'm', 1);
+         INSERT INTO kb_chunks (doc_id, ordinal, segment, label, content, vector) SELECT id, 0, 0, 'l', 'x', x'00' FROM kb_docs;",
+    )
+    .unwrap();
+    let state = |s: &Connection| -> Vec<(i64, Option<String>, i64)> {
+        let mut st = s.prepare("SELECT d.fresh, d.sha256, (SELECT count(*) FROM kb_chunks WHERE doc_id = d.id) FROM kb_docs d ORDER BY d.id").unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<Result<_, _>>().unwrap()
+    };
+    rebuild_old_tables(&s, &[2]).unwrap();
+    assert_eq!(state(&s), [(0, None, 0), (1, Some("b".into()), 1), (0, None, 0), (1, Some("d".into()), 1)]);
+    s.execute("UPDATE kb_docs SET fresh = 1, sha256 = 'new'", []).unwrap();
+    rebuild_old_tables(&s, &[2]).unwrap();
+    assert!(state(&s).iter().all(|d| d.0 == 1));
+}

@@ -57,7 +57,7 @@ pub mod storage;
 pub mod store;
 pub mod templates;
 pub mod transfer;
-pub mod excel;
+pub mod drafts;
 pub mod word;
 pub mod work;
 pub mod yearly;

@@ -2474,9 +2474,6 @@ pub fn mock_calls(question: &str, system: &str, offered: &[&str]) -> Vec<ToolCal
     if has(&["清单"]) {
         want.push((LISTS_TOOL, json!({ "view": "lists" })));
     }
-    if has(&["表格", "哪几行", "第几行"]) {
-        want.push((super::office::TABLE_TOOL, json!({ "view": "rows", "from": 1, "to": 5 })));
-    }
     if has(&["进度"]) {
         want.push((PROGRESS_TOOL, json!({ "view": "overview" })));
     }

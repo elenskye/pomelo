@@ -21,7 +21,7 @@ pub fn default(skill: &str) -> &'static str {
         PDF => "---\nname: general-pdf-toolkit\ndescription: 这个问题带的 PDF 和知识库里的 PDF 都用它\n---\n\n- 先看目录或按字找，再按页读要用的部分。\n- 扫描的页读不准时，看那一页的样子再说。",
         WORD => "---\nname: general-word-toolkit\ndescription: 用户要改 Word 文件，或要把写好的内容存成 Word 时用\n---\n\n- read 读要改的部分，再调用 edit 把改好的整段文字放进确认卡片；新建用 create。\n- 只在回答里写改法不会进卡片：要改就一定调用 edit / create，它返回「已放进确认卡片」之后才能说放进去了。\n- 不要说已经改好、已经存好（用户确认后才写）。\n- 只是问意见、没让改时不用 edit。",
         TEXT => "---\nname: general-text-toolkit\ndescription: 用户要改 Markdown、纯文本文件时用\n---\n\n- read 之后调用 edit 提议改动，规矩同 Word 工具箱：要改就一定调用 edit，不要说已经改好。",
-        EXCEL => "---\nname: general-excel-toolkit\ndescription: 用户要改 Excel（.xlsx）、要把表格存成 Excel 时用\n---\n\n- read 读要改的部分，再调用 edit 放进确认卡片；新建用 create。\n- 规矩同 Word 工具箱：只在回答里写改法不会进卡片，也不要说已经改好、已经存好。",
+        EXCEL => "---\nname: general-excel-toolkit\ndescription: 问到这个问题带的表格、知识库里的表格（Excel、CSV、TSV），要改表格或把表格存成 Excel 时用\n---\n\n- 先看结构，再按行号读或按字找；回答写清是哪张表、哪一格。\n- 要改就一定调用改文件的工具：改动放进确认卡片，用户确认后才写；只在回答里写改法不会进卡片。\n- 一次把要改的一起交；有一处被拒绝整批都不进卡片，照原因改好再交。\n- 不要说已经改好、已经存好。",
         SEEKER => "---\nname: seeker-toolkit\ndescription: 问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用\n---\n\n- 只读。\n- 回答里引用原文，不要改写成新的事实。",
         QBANK_RESUME => "---\nname: rater-qbank-resume\ndescription: 用户要按经历出面试官会追问的题，或给简历题重写答案时用\n---\n\n- 没说用哪段经历就用简历草稿里的。\n- 答案写成能直接说出口的口述稿。",
         QBANK_GENERAL => "---\nname: rater-qbank-general\ndescription: 用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用\n---\n\n- 答案写成能直接说出口的口述稿。",

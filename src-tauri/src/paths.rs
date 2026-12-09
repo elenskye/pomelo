@@ -65,12 +65,17 @@ pub struct DataPaths {
     pub backups: PathBuf,
 }
 
+/// 柚子's copies sit beside youzi.db (files.rs `renew` finds them from the connection).
+pub fn youzi_files_beside(youzi_db: &Path) -> PathBuf {
+    youzi_db.with_file_name("youzi-files")
+}
+
 impl DataPaths {
     pub fn new(root: PathBuf) -> Self {
         Self {
             db: root.join("pomelo.db"),
             youzi_db: root.join("youzi.db"),
-            youzi_files: root.join("youzi-files"),
+            youzi_files: youzi_files_beside(&root.join("youzi.db")),
             search_db: root.join("search.db"),
             backups: root.join("backups"),
             root,

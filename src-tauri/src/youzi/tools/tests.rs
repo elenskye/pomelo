@@ -37,7 +37,7 @@ struct Case {
 }
 
 fn ctx(files: bool, kb: bool, text: bool, pdf: bool) -> skills::Ctx {
-    skills::Ctx { files, kb, text, scheduled: false, pdf }
+    skills::Ctx { files, kb, text, scheduled: false, pdf, tables: false }
 }
 
 fn cases() -> Vec<Case> {
@@ -48,7 +48,9 @@ fn cases() -> Vec<Case> {
         Case { hidden: &["finance", "books", "rater", "seeker", "janitor", "list/1"], ..plain("chat_hidden", true, Scene::Chat) },
         Case { hidden: &["todo", "books", "films", "games", "drawing", "packing", "finance", "jobs", "notes", "articles", "days", "bookmarks", "list/1", "progress/2", "janitor", "rater", "seeker"], ..plain("chat_all_hidden", false, Scene::Chat) },
         Case { situation: Situation { ctx: skills::Ctx { scheduled: true, ..ctx(false, false, false, false) }, ..Default::default() }, ..plain("scheduled", true, Scene::Scheduled) },
-        Case { situation: Situation { ctx: ctx(true, false, true, true), tables: true, ..Default::default() }, ..plain("chat_files", false, Scene::Chat) },
+        Case { situation: Situation { ctx: ctx(true, false, true, true), ..Default::default() }, ..plain("chat_files", false, Scene::Chat) },
+        // a table attached: Excel 工具箱's reads (mock mode: nothing that borrows Excel)
+        Case { situation: Situation { ctx: skills::Ctx { tables: true, ..ctx(true, false, false, false) }, ..Default::default() }, ..plain("chat_tables", true, Scene::Chat) },
         Case { situation: Situation { ctx: ctx(false, true, true, true), asked: vec![skills::WEB.into(), skills::BOOKS.into()], ..Default::default() }, ..plain("chat_kb_asked", true, Scene::Chat) },
         Case { situation: Situation { memo_groups: Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() }, ..plain("chat_main", true, Scene::Chat) },
         // 子对话 (2.0 P6): nothing ticked (查知识库 only, with a 知识库); some groups and 写记忆
@@ -59,13 +61,13 @@ fn cases() -> Vec<Case> {
         },
         plain("record", true, Scene::Record),
         // Worker (2.0 P7): its files, reading like a 定时任务 (no one to ask)
-        Case { situation: Situation { ctx: skills::Ctx { scheduled: true, ..ctx(true, false, true, true) }, tables: true, ..Default::default() }, ..plain("worker", true, Scene::Worker) },
+        Case { situation: Situation { ctx: skills::Ctx { scheduled: true, tables: true, ..ctx(true, false, true, true) }, ..Default::default() }, ..plain("worker", true, Scene::Worker) },
         plain("janitor_cloud", true, Scene::Janitor),
         Case { situation: Situation { unattended: true, ..Default::default() }, ..plain("janitor_unattended", true, Scene::Janitor) },
         plain("janitor_local", false, Scene::Janitor),
         Case { situation: Situation { ctx: ctx(true, true, false, true), ..Default::default() }, mode: Mode::Real, ..plain("real_no_keys", true, Scene::Chat) },
         Case {
-            situation: Situation { ctx: ctx(true, true, false, true), asked: vec![skills::WEB.into()], ..Default::default() },
+            situation: Situation { ctx: skills::Ctx { tables: true, ..ctx(true, true, false, true) }, asked: vec![skills::WEB.into()], ..Default::default() },
             mode: Mode::Real,
             keys: &[skills::web::ACCOUNT, skills::enginekit::ID_ACCOUNT, skills::enginekit::KEY_ACCOUNT],
             ..plain("real_keys", true, Scene::Chat)
@@ -163,12 +165,15 @@ fn entries_hold_together() {
     let names: HashSet<&str> = SPECS.iter().map(|s| s.name).collect();
     assert_eq!(names.len(), SPECS.len());
     assert!(skills::SKILLS.iter().all(|sk| !skill_scenes(sk.key).is_empty()));
-    assert!(skills::SKILLS.iter().filter(|sk| sk.key != skills::PDF).all(|sk| spec_of(sk.tool).is_some_and(|s| s.skill == Some(sk.key))));
-    // the skills that propose: the file toolboxes and the 题库 SKILLs
+    assert!(skills::SKILLS.iter().filter(|sk| sk.key != skills::PDF && sk.key != skills::EXCEL).all(|sk| spec_of(sk.tool).is_some_and(|s| s.skill == Some(sk.key))));
+    // the skills that propose: the file toolboxes and the 题库 SKILLs (Excel 工具箱's are the engine's: below)
     let proposing: Vec<&str> = SPECS.iter().filter(|s| s.effect == Effect::Propose).filter_map(|s| s.skill).collect();
-    assert_eq!(proposing, [skills::WORD, skills::TEXT, skills::EXCEL, skills::QBANK_RESUME, skills::QBANK_GENERAL, skills::QBANK_JOB]);
+    assert_eq!(proposing, [skills::WORD, skills::TEXT, skills::QBANK_RESUME, skills::QBANK_GENERAL, skills::QBANK_JOB]);
+    // the engine's: reads, and (once they give items) Excel's write tools that propose into the card
+    assert_eq!(effect("excel_read"), Some(Effect::Read));
+    assert_eq!(effect("excel_edit"), enginekit::known().has("excel_edit").then_some(Effect::Propose));
     // a 定时任务 writes no Pomelo data: only reads, and the file toolboxes (their cards wait in the conversation)
-    assert!(SPECS.iter().filter(|s| s.scenes.contains(&Scene::Scheduled)).all(|s| s.effect == Effect::Read || matches!(s.handler, Handler::Word | Handler::Text | Handler::Excel)));
+    assert!(SPECS.iter().filter(|s| s.scenes.contains(&Scene::Scheduled)).all(|s| s.effect == Effect::Read || matches!(s.handler, Handler::Word | Handler::Text)));
     // dispatch: by entry, the engine's by its list, nothing else
     assert_eq!(handler("pomelo_todo"), Some(Handler::Data));
     assert_eq!(handler("pdf_read"), Some(Handler::Engine));

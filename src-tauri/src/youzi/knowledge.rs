@@ -20,7 +20,8 @@
 //!   done so far, scans.rs), cuts it into passages (index::pieces) and embeds what changed —
 //!   passages whose text is the same keep their vectors; the same bytes only mark it current. Images
 //!   are listed but never built (no text: `PENDING` leaves them out); a PDF whose pages all wait for
-//!   本机识别, or where nothing was recognized, is listed by name the same way (`is_scan`); a cloud model
+//!   本机识别, or where nothing was recognized, is listed by name the same way (`is_scan`); tables built before youzi v56
+//!   are built again once (`rebuild_old_tables`); a cloud model
 //!   looks at one with `view=look` (`look`: shrunk like an attached image, sent in a user message after
 //!   the tool results — chat.rs).
 //! - When (the user's choice): pending files are built while 8081 runs anyway (after a scan), or
@@ -666,6 +667,21 @@ pub fn force(search: &Connection, source: i64) -> Result<(), String> {
     tx.commit()
 }
 
+/// Tables were cut the old way before youzi v56 (rows numbered from the first data row): once per search.db (meta
+/// `tables`), every table doc — a folder's table files, the table copies of `copies` sources — is built again like
+/// 重新建立 (a copy cut again first, files.rs `renew`). Its old passages go now, so none is found meanwhile.
+pub fn rebuild_old_tables(search: &Connection, copies: &[i64]) -> Result<(), String> {
+    if crate::search::store::meta(search, "tables")?.as_deref() == Some("2") {
+        return Ok(());
+    }
+    let docs = format!("(lower(path) GLOB '*.xlsx' OR lower(path) GLOB '*.xlsm' OR lower(path) GLOB '*.xls' OR lower(path) GLOB '*.ods' OR lower(path) GLOB '*.csv' OR source_id IN ({}))", id_list(copies));
+    let tx = Tx::begin(search)?;
+    tx.execute(&format!("DELETE FROM kb_chunks WHERE doc_id IN (SELECT id FROM kb_docs WHERE {docs})"), []).map_err(err)?;
+    tx.execute(&format!("UPDATE kb_docs SET fresh = 0, sha256 = NULL, model = NULL, error = NULL WHERE {docs}"), []).map_err(err)?;
+    crate::search::store::set_meta(&tx, "tables", "2")?;
+    tx.commit()
+}
+
 /// A passage made for a doc.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Made {
@@ -1003,6 +1019,8 @@ fn scan_now(app: &AppHandle) -> Result<Vec<i64>, String> {
     let keep: HashSet<i64> = srcs.iter().filter(|s| !s.deleted).map(|s| s.id).collect();
     st.search.with_db(|c| keep_sources(c, &keep))?;
     st.youzi.scans.keep_sources(&keep)?;
+    let tables: Vec<i64> = st.youzi.with_db(|c| Ok(srcs.iter().filter(|s| s.artifact_id.and_then(|a| files::media_of(c, a).ok()).is_some_and(|m| files::is_table_media(&m))).map(|s| s.id).collect()))?;
+    st.search.with_db(|c| rebuild_old_tables(c, &tables))?;
     let (mut missing, mut truncated) = (HashSet::new(), HashSet::new());
     for s in srcs.iter().filter(|s| !s.deleted) {
         match (&s.path, s.artifact_id) {

@@ -273,8 +273,9 @@ export type KbDraft = { on: boolean; libraries: number[] };
 type KbFailed = { path: string; error: string };
 /** 改文件 (work.rs): the file a question asked to change, and the reply's proposed changes to it. */
 export type EditTarget = { path: string; name: string };
-type EditItem = { position: number; paragraph: number; label?: string | null; before: string; after: string; checked: boolean };
-/** kind new-word / new-excel (the 工具箱 create): name, path = the folder it goes to (then the file), the Markdown in items[0].after. excel: each item's label says where. */
+/** An engine card's item (drafts.rs, `step` set): `op` + `index` the unit ticked together (its `follow` items go with it); `locked` can't be unticked. Older cards: no `step`. */
+export type EditItem = { position: number; paragraph: number; label?: string | null; before: string; after: string; checked: boolean; step?: number; op?: string; index?: number; follow?: boolean; kind?: string; sheet?: string; at?: string; status?: "ok" | "warning"; notes?: string[]; locked?: boolean; preview?: string };
+/** kind new-word (Word 工具箱 create): name, path = the folder it goes to (then the file), the Markdown in items[0].after. excel / new-excel: the engine's steps (items with `step`; a new sheet's first rows as Markdown in `preview`; older ones: label says where). */
 export type FileEdit = { runId: number; path: string; name: string; kind: "markdown" | "text" | "word" | "excel" | "new-word" | "new-excel"; total: number; state: "pending" | "written" | "cancelled"; error: string | null; items: EditItem[] };
 /** 翻译 (assistants/translate.rs): its settings (`model` a 预设, null = 柚子现在选的; `keywords`: group → choice). */
 export type TranslateSettings = { source: string; target: string; model: string | null; prompt: string; keywords: Record<string, string> };
@@ -607,7 +608,7 @@ export const youziApi = {
   fileEditConfirm: (runId: number, positions: number[]) => invoke<FileEdit>("youzi_file_edit_confirm", { runId, positions }),
   fileEditCancel: (runId: number) => invoke<FileEdit>("youzi_file_edit_cancel", { runId }),
   /** Saves a new Word document a reply proposed (never over an existing file). */
-  fileCreateConfirm: (runId: number, folder: string, name: string) => invoke<FileEdit>("youzi_file_create_confirm", { runId, folder, name }),
+  fileCreateConfirm: (runId: number, folder: string, name: string, positions?: number[]) => invoke<FileEdit>("youzi_file_create_confirm", { runId, folder, name, positions: positions ?? null }),
   wordDefaults: (messageId: number) => invoke<{ folder: string; name: string }>("youzi_word_defaults", { messageId }),
   /** The path written (never over an existing file). */
   saveWord: (messageId: number, folder: string, name: string) => invoke<string>("youzi_save_word", { messageId, folder, name }),

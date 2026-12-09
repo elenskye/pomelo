@@ -169,14 +169,12 @@ pub enum Handler {
     /// act/: into the reply's card.
     Act,
     JanitorInfo,
-    Table,
     Record,
     Ask,
     File,
     Kb,
     Word,
     Text,
-    Excel,
     Seeker,
     Qbank,
     /// 书单 / 影单检索, 联网搜索 (skills::run).
@@ -266,6 +264,9 @@ const JANITOR: &[Scene] = &[Scene::Janitor];
 const MAIN: &[Scene] = &[Scene::Chat];
 /// The PDF 工具箱 (all the engine's): not for a 定时任务 (it has no files of its own); Worker's free ones.
 const PDF_SCENES: &[Scene] = &[Scene::Chat, Scene::Record, Scene::Worker];
+/// Excel 工具箱 (the engine's excel_*, v2.1.0): as Word 工具箱, a 定时任务 too (its cards wait in its conversation);
+/// Worker reads only (`offer`).
+const EXCEL_SCENES: &[Scene] = READS;
 
 const fn spec(name: &'static str, label: &'static str, group: Group, effect: Effect, scenes: &'static [Scene], handler: Handler, define: fn(&Offering) -> Option<Value>) -> Spec {
     Spec { name, label, group, effect, cost: Cost::Free, gate: None, scenes, skill: None, handler, fields: &[], define }
@@ -393,7 +394,6 @@ pub const SPECS: &[Spec] = &[
         (!a.hidden.iter().any(|h| h == janitor::MODULE) && (!a.cloud || a.cloud_allowed.iter().any(|x| x == janitor::MODULE))).then(janitor::info_tool)
     })
     .gate("DevJanitor"),
-    spec(super::office::TABLE_TOOL, "查表", Group::Files, Effect::Read, READS, Handler::Table, |o| o.situation.tables.then(super::office::table_tool)),
     spec(record::TOOL, "填复盘表", Group::Agent, Effect::Own, &[Scene::Record], Handler::Record, |_| Some(record::tool())).fields(F_REVIEW),
     // a cloud model, someone there to answer
     spec(mine::TOOL, "读我的技能", Group::Mine, Effect::Read, &[Scene::Chat, Scene::Scheduled], Handler::Mine, |o| (!o.mine.is_empty()).then(mine::tool)),
@@ -430,7 +430,6 @@ pub const SPECS: &[Spec] = &[
     spec(own::OPEN, "打开页面", Group::Open, Effect::Own, MAIN, Handler::Open, |o| Some(own::open_definition(o.access))).fields(F_OPEN).gate("隐藏的模块；芝麻开门不开"),
     spec(toolbox::WORD_TOOL, "Word 工具箱", Group::Files, Effect::Propose, READS, Handler::Word, |o| skill_of(o, skills::WORD)).skill(skills::WORD).fields(F_TOOLBOX),
     spec(toolbox::TEXT_TOOL, "文本工具箱", Group::Files, Effect::Propose, READS, Handler::Text, |o| skill_of(o, skills::TEXT)).skill(skills::TEXT).fields(F_TOOLBOX),
-    spec(toolbox::EXCEL_TOOL, "Excel 工具箱", Group::Files, Effect::Propose, READS, Handler::Excel, |o| skill_of(o, skills::EXCEL)).skill(skills::EXCEL).fields(F_TOOLBOX),
     spec(skills::SEEKER_TOOL, "Seeker 资料", Group::Data, Effect::Read, READS, Handler::Seeker, |o| skill_of(o, skills::SEEKER)).skill(skills::SEEKER).gate("Seeker"),
     spec(qbank::RESUME_TOOL, "出简历题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_RESUME)).skill(skills::QBANK_RESUME).gate("Seeker · Rater").fields(F_QBANK),
     spec(qbank::GENERAL_TOOL, "出通用题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_GENERAL)).skill(skills::QBANK_GENERAL).gate("Seeker · Rater").fields(F_QBANK),
@@ -451,7 +450,7 @@ pub fn handler(name: &str) -> Option<Handler> {
 
 /// What a call does (an engine tool only reads); None = no such tool.
 pub fn effect(name: &str) -> Option<Effect> {
-    spec_of(name).map(|s| s.effect).or_else(|| enginekit::is_tool(name).then_some(Effect::Read))
+    spec_of(name).map(|s| s.effect).or_else(|| enginekit::is_tool(name).then_some(if enginekit::writes(name) { Effect::Propose } else { Effect::Read }))
 }
 
 /// A call's arguments say it (an empty text or list doesn't).
@@ -503,6 +502,9 @@ fn skill_scenes(key: &str) -> &'static [Scene] {
     if key == skills::PDF {
         return PDF_SCENES;
     }
+    if key == skills::EXCEL {
+        return EXCEL_SCENES;
+    }
     SPECS.iter().find(|s| s.skill == Some(key)).map_or(&[], |s| s.scenes)
 }
 
@@ -513,8 +515,6 @@ pub struct Situation {
     pub asked: Vec<String>,
     /// What it has for 读文件 / 查知识库 / the toolboxes.
     pub ctx: skills::Ctx,
-    /// It carries big tables (查表).
-    pub tables: bool,
     /// Nobody may be there to answer (备份's automatic look): no 问我.
     pub unattended: bool,
     /// It writes the 记忆本 (the main conversation, a 子对话 with 写记忆): its groups' names, for the memory tools.
@@ -553,7 +553,7 @@ fn any_data(access: &data::Access) -> bool {
 }
 
 /// Tests' shortcut to one family of tools: what the entries `keep` picks define for this access and these skills,
-/// whatever the scene (no situation: no 查表, 记忆, 问我…; no engine tools).
+/// whatever the scene (no situation: no 记忆, 问我…; no engine tools).
 #[cfg(test)]
 pub fn defined(access: &data::Access, skills: &[&'static Skill], keep: impl Fn(&Spec) -> bool) -> Vec<Value> {
     let situation = Situation::default();
@@ -582,7 +582,7 @@ pub struct Plan {
 /// meant for this scene. DevJanitor's asks for none and has no files: 联网搜索 on its own judgment (like a 定时任务).
 /// `also`: built-in skills a skill of mine ticked a tool of (they come as if asked for, without the 「要求用」 line).
 fn chosen(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, s: &Situation, also: &[String]) -> Vec<&'static Skill> {
-    let janitor = skills::Ctx { files: false, kb: false, text: false, scheduled: true, pdf: false };
+    let janitor = skills::Ctx { files: false, kb: false, text: false, scheduled: true, pdf: false, tables: false };
     let (asked, ctx) = if scene == Scene::Janitor { (vec![], janitor) } else { (s.asked.iter().chain(also).cloned().collect(), s.ctx) };
     let mut offered = skills::offered(youzi, env, &asked, ctx);
     offered.retain(|sk| skill_scenes(sk.key).contains(&scene));
@@ -608,12 +608,12 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.scenes.contains(&scene) && (s.allows(sp) || ticked.contains(&sp.name))).filter_map(|sp| (sp.define)(&o)).collect();
     // the installed engine's tools that go with these skills (this is where a reply reads its list)
     let keys: Vec<&str> = skills_now.iter().map(|sk| sk.key).collect();
-    tools.extend(enginekit::definitions(&keys));
+    tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables }));
     keep_payable(env, &mut tools);
     if scene == Scene::Worker {
         // Worker: the toolboxes list and read only; nothing that costs money by the call (nobody to ask)
         tools.retain(|t| t["function"]["name"].as_str().is_none_or(|n| !enginekit::metered(n)));
-        for t in tools.iter_mut().filter(|t| matches!(t["function"]["name"].as_str(), Some(toolbox::WORD_TOOL | toolbox::TEXT_TOOL | toolbox::EXCEL_TOOL))) {
+        for t in tools.iter_mut().filter(|t| matches!(t["function"]["name"].as_str(), Some(toolbox::WORD_TOOL | toolbox::TEXT_TOOL))) {
             if let Some(view) = t["function"]["parameters"]["properties"].get_mut("view") {
                 view["enum"] = serde_json::json!(["files", "read"]);
             }
@@ -631,7 +631,8 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     }
     let asked: &[String] = if scene == Scene::Janitor { &[] } else { &s.asked };
     let forced: Vec<String> = skills_now.iter().filter(|sk| asked.iter().any(|a| a == sk.key)).map(|sk| sk.tool.to_string()).collect();
-    let skilled = [skills::instructions_in(youzi, &skills_now, asked), mine::instructions(&used, asked)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["function"]["name"].as_str()).collect();
+    let skilled = [skills::instructions_in(youzi, &skills_now, asked, &names), mine::instructions(&used, asked)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
     let verify = scene != Scene::Janitor && skills::verifies(&skills_now);
     let reads_files = skills_now.iter().any(|sk| sk.key == skills::FILES);
     Some(Plan { tools, writing: String::new(), skilled, verify, forced, reads_files, own: scene == Scene::Janitor || !s.has(Group::Data) })
@@ -767,7 +768,7 @@ pub fn handbook(cat: &enginekit::Catalog) -> Vec<Listed> {
         data::Made { key: "progress/0".into(), name: String::new(), template: Template::Progress },
     ];
     let access = data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![janitor::MODULE.into()], made };
-    let situation = Situation { tables: true, memo_groups: Some(super::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() };
+    let situation = Situation { memo_groups: Some(super::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() };
     let all: Vec<&'static Skill> = skills::SKILLS.iter().collect();
     let one = [mine::Mine { id: 0, name: String::new(), description: String::new(), body: String::new(), skill: String::new(), tools: vec![], enabled: true, auto: true }];
     let o = Offering { access: &access, situation: &situation, skills: &all, mine: &one, any: true };
@@ -781,7 +782,8 @@ pub fn handbook(cat: &enginekit::Catalog) -> Vec<Listed> {
             (true, false) => TAVILY,
             _ => Cost::Free,
         };
-        out.push(listed(&spec.name, &spec.name, group, Effect::Read, cost, None, skill_scenes(skill), Some(skill), &[], &def));
+        let effect = if enginekit::writes(&spec.name) { Effect::Propose } else { Effect::Read };
+        out.push(listed(&spec.name, &spec.name, group, effect, cost, None, skill_scenes(skill), Some(skill), &[], &def));
     }
     out
 }

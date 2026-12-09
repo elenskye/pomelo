@@ -241,8 +241,8 @@ fn worker_tools(c: &Connection, env: Env) -> Vec<String> {
         super::data::Made { key: "progress/0".into(), name: String::new(), template: crate::modules::custom::Template::Progress },
     ];
     let access = super::data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![super::assistants::janitor::agent::MODULE.into()], made };
-    let ctx = skills::Ctx { files: true, kb: false, text: true, scheduled: true, pdf: true };
-    let situation = tools::Situation { ctx, tables: true, unattended: true, ..Default::default() };
+    let ctx = skills::Ctx { files: true, kb: false, text: true, scheduled: true, pdf: true, tables: true };
+    let situation = tools::Situation { ctx, unattended: true, ..Default::default() };
     let plan = tools::offer(c, env, &access, Scene::Worker, &situation).unwrap_or_default();
     plan.tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect()
 }
@@ -332,13 +332,13 @@ mod tests {
         let list = agents(&c, env);
         let worker = &list.iter().find(|a| a.id == "worker").unwrap().tools;
         assert!(worker.iter().any(|t| t == "pdf_read") && worker.iter().any(|t| t == "pomelo_todo") && worker.iter().any(|t| t == skills::toolbox::WORD_TOOL), "{worker:?}");
-        let toolboxes = [skills::toolbox::WORD_TOOL, skills::toolbox::TEXT_TOOL, skills::toolbox::EXCEL_TOOL];
+        let toolboxes = [skills::toolbox::WORD_TOOL, skills::toolbox::TEXT_TOOL];
         for t in worker {
             assert!(!enginekit::metered(t) && t != super::super::ask::TOOL, "{t}");
             assert!(tools::effect(t) == Some(tools::Effect::Read) || toolboxes.contains(&t.as_str()), "{t}");
         }
         // the toolboxes it gets only list and read
-        let plan = tools::offer(&c, env, &super::super::data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![], made: vec![] }, Scene::Worker, &tools::Situation { ctx: skills::Ctx { files: true, kb: false, text: true, scheduled: true, pdf: true }, ..Default::default() }).unwrap();
+        let plan = tools::offer(&c, env, &super::super::data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![], made: vec![] }, Scene::Worker, &tools::Situation { ctx: skills::Ctx { files: true, kb: false, text: true, scheduled: true, pdf: true, tables: true }, ..Default::default() }).unwrap();
         let word = plan.tools.iter().find(|t| t["function"]["name"] == skills::toolbox::WORD_TOOL).unwrap();
         assert_eq!(word["function"]["parameters"]["properties"]["view"]["enum"], serde_json::json!(["files", "read"]));
     }

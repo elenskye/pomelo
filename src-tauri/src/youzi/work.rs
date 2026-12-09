@@ -12,8 +12,10 @@
 //!   changed since — and nothing else in the file moves. Markdown / text keep their line endings and
 //!   encoding (UTF-8 with or without BOM, UTF-16). A card can instead hold a new Word document (Word
 //!   工具箱 create: its name and Markdown), saved where the user picks when they confirm.
-//! - Excel 工具箱 (excel.rs, skills/toolbox.rs): a card of changes to a workbook's cells and rows (`excel`: each
-//!   item's `label` says where, its `payload` is the change) or a new workbook (`new-excel`), written the same way.
+//! - Excel 工具箱 (v2.1.0: the engine's write tools, drafts.rs): a card of steps (`file_edit_steps`) whose items are the
+//!   engine's (`step` set, the item in `payload`), for a workbook (`excel`) or a new one (`new-excel`); written by
+//!   replaying the steps (drafts.rs), then here (`replace_file`, `written`, `saved_new`). An older Excel card (items
+//!   without `step`) still shows; writing it is refused.
 //! - Older questions picked their file (message_edit_files); a new version of one still has it.
 //! - Writing a file isn't undoable (it is outside Pomelo's data); proposing, writing and cancelling
 //!   aren't either (like sending).
@@ -223,17 +225,44 @@ pub fn target_of(conn: &Connection, message_id: i64) -> Result<Option<Target>, S
     conn.query_row("SELECT path, name FROM message_edit_files WHERE message_id = ?1", [message_id], |r| Ok(Target { path: r.get(0)?, name: r.get(1)? })).optional().map_err(err)
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditItem {
     pub position: i64,
-    /// 1-based (Excel: a key for its place, excel.rs).
+    /// 1-based (an engine card: its step; an older Excel card: a key for its place).
     pub paragraph: i64,
-    /// Where it is when not a paragraph (Excel: 表「预算」B3).
+    /// Where it is when not a paragraph (an engine card: the engine's `text`, e.g. 表「预算」B2：3000 → 3200).
     pub label: Option<String>,
     pub before: String,
     pub after: String,
     pub checked: bool,
+    /// An engine card's (drafts.rs): the step it came from (1-based), the request's entry it belongs to (`op` +
+    /// `index`: the unit ticked together), whether it only follows that entry (can't be ticked alone), what and where
+    /// (`kind`: cell, rows, sheet…; `sheet`; `at`, before the change), `ok` | `warning`, the engine's notes, and whether
+    /// it can't be unticked (an earlier step's, a new workbook's excel_create).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub op: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index: Option<i64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub follow: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    /// A new workbook's sheet (excel_create): its first rows as a Markdown table (drafts.rs `sheet_preview`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
 }
 
 /// A reply's proposed changes to a file.
@@ -257,7 +286,7 @@ pub const NEW_WORD: &str = "new-word";
 pub const EXCEL: &str = "excel";
 pub const NEW_EXCEL: &str = "new-excel";
 
-fn is_new(kind: &str) -> bool {
+pub fn is_new(kind: &str) -> bool {
     kind == NEW_WORD || kind == NEW_EXCEL
 }
 
@@ -294,20 +323,6 @@ pub fn propose_change(conn: &Connection, run_id: i64, t: &Target, doc: &Doc, i: 
     Ok(())
 }
 
-/// One checked change to a workbook into the reply's card (`Planned.key` the same: it replaces the earlier one).
-pub fn propose_excel(conn: &Connection, run_id: i64, t: &Target, sha256: &str, sheets: i64, p: &super::excel::Planned) -> Result<(), String> {
-    card_for(conn, run_id, t, EXCEL, sha256, sheets)?;
-    let payload = serde_json::to_string(&p.op).map_err(err)?;
-    if conn.execute("UPDATE file_edit_items SET label = ?3, before = ?4, after = ?5, payload = ?6 WHERE run_id = ?1 AND paragraph = ?2", params![run_id, p.key, p.label, p.before, p.after, payload]).map_err(err)? == 0 {
-        conn.execute(
-            "INSERT INTO file_edit_items (run_id, position, paragraph, label, before, after, payload) VALUES (?1, (SELECT coalesce(max(position) + 1, 0) FROM file_edit_items WHERE run_id = ?1), ?2, ?3, ?4, ?5, ?6)",
-            params![run_id, p.key, p.label, p.before, p.after, payload],
-        )
-        .map_err(err)?;
-    }
-    Ok(())
-}
-
 /// A new file into the reply's card (a second one replaces it): its name, what the card shows, its data. Returns
 /// the folder it would go to (the last one used, else 文稿).
 fn propose_new(conn: &Connection, run_id: i64, file: &str, kind: &str, content: &str, payload: Option<&str>) -> Result<String, String> {
@@ -328,31 +343,47 @@ pub fn propose_new_word(conn: &Connection, run_id: i64, name: &str, content: &st
     propose_new(conn, run_id, &format!("{name}.docx"), NEW_WORD, content, None)
 }
 
-/// A new workbook into the reply's card (the card shows its first rows).
-pub fn propose_new_excel(conn: &Connection, run_id: i64, name: &str, sheets: &[super::excel::NewSheet]) -> Result<String, String> {
-    super::excel::new_xlsx(sheets)?; // what can't be written says so now
-    propose_new(conn, run_id, &format!("{name}.xlsx"), NEW_EXCEL, &super::excel::preview(sheets), Some(&serde_json::to_string(sheets).map_err(err)?))
-}
-
 /// Saves a proposed new document in `folder` as `name` (never over a file); the card then says where.
 pub fn create_word(conn: &Connection, run_id: i64, folder: &str, name: &str) -> Result<FileEdit, String> {
     let e = edit_of(conn, run_id)?.filter(|e| is_new(&e.kind)).ok_or("找不到这份文档")?;
     if e.state != "pending" {
         return Err("这份文档已经处理过了".into());
     }
-    let path = if e.kind == NEW_EXCEL {
-        let payload: String = conn.query_row("SELECT payload FROM file_edit_items WHERE run_id = ?1", [run_id], |r| r.get(0)).map_err(err)?;
-        let sheets: Vec<super::excel::NewSheet> = serde_json::from_str(&payload).map_err(err)?;
-        let name = if name.trim().is_empty() { e.name.trim_end_matches(".xlsx").to_string() } else { name.to_string() };
-        write_new(conn, folder, name.trim().trim_end_matches(".xlsx"), "xlsx", &super::excel::new_xlsx(&sheets)?)?
-    } else {
-        let content = e.items.first().map(|i| i.after.clone()).unwrap_or_default();
-        let name = if name.trim().is_empty() { e.name.trim_end_matches(".docx").to_string() } else { name.to_string() };
-        new_docx(conn, run_id, &content, folder, &name)?
-    };
-    let file = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().to_string());
-    conn.execute(&format!("UPDATE file_edits SET path = ?2, name = ?3, state = 'written', decided_at = {NOW} WHERE run_id = ?1"), params![run_id, path, file]).map_err(err)?;
+    if e.kind == NEW_EXCEL {
+        // the engine's are written by drafts.rs; this is one from before
+        return Err(OLD_EXCEL.into());
+    }
+    let content = e.items.first().map(|i| i.after.clone()).unwrap_or_default();
+    let name = if name.trim().is_empty() { e.name.trim_end_matches(".docx").to_string() } else { name.to_string() };
+    let path = new_docx(conn, run_id, &content, folder, &name)?;
+    saved_at(conn, run_id, &path, &[])
+}
+
+/// An Excel card from before 2.1.0 (excel.rs is gone).
+const OLD_EXCEL: &str = "这张是旧的 Excel 卡片，写不了了：让柚子重新改一次";
+
+/// A new file saved for the card (`kept`: its items written).
+fn saved_at(conn: &Connection, run_id: i64, path: &str, kept: &[i64]) -> Result<FileEdit, String> {
+    let file = Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().to_string());
+    conn.execute(&format!("UPDATE file_edits SET path = ?2, name = ?3, state = 'written', error = NULL, decided_at = {NOW} WHERE run_id = ?1"), params![run_id, path, file]).map_err(err)?;
+    if !kept.is_empty() {
+        mark(conn, run_id, kept)?;
+    }
     edit_of(conn, run_id)?.ok_or_else(|| "找不到这份文档".into())
+}
+
+/// A new workbook's final bytes saved in `folder` as `name` (never over a file).
+pub fn saved_new(conn: &Connection, run_id: i64, folder: &str, name: &str, ext: &str, bytes: &[u8], kept: &[i64]) -> Result<FileEdit, String> {
+    let path = write_new(conn, folder, name, ext, bytes)?;
+    saved_at(conn, run_id, &path, kept)
+}
+
+fn mark(conn: &Connection, run_id: i64, kept: &[i64]) -> Result<(), String> {
+    conn.execute("UPDATE file_edit_items SET checked = 0 WHERE run_id = ?1", [run_id]).map_err(err)?;
+    for p in kept {
+        conn.execute("UPDATE file_edit_items SET checked = 1 WHERE run_id = ?1 AND position = ?2", [run_id, *p]).map_err(err)?;
+    }
+    Ok(())
 }
 
 pub fn edit_of(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, String> {
@@ -365,9 +396,36 @@ pub fn edit_of(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, Strin
     else {
         return Ok(None);
     };
-    let mut st = conn.prepare("SELECT position, paragraph, label, before, after, checked FROM file_edit_items WHERE run_id = ?1 ORDER BY paragraph, position").map_err(err)?;
-    let rows = st.query_map([run_id], |r| Ok(EditItem { position: r.get(0)?, paragraph: r.get(1)?, label: r.get(2)?, before: r.get(3)?, after: r.get(4)?, checked: r.get(5)? })).map_err(err)?;
-    e.items = rows.collect::<Result<_, _>>().map_err(err)?;
+    let mut st = conn.prepare("SELECT position, paragraph, label, before, after, checked, step, payload FROM file_edit_items WHERE run_id = ?1 ORDER BY paragraph, position").map_err(err)?;
+    let rows = st
+        .query_map([run_id], |r| {
+            let item = EditItem { position: r.get(0)?, paragraph: r.get(1)?, label: r.get(2)?, before: r.get(3)?, after: r.get(4)?, checked: r.get(5)?, step: r.get(6)?, ..Default::default() };
+            Ok((item, r.get::<_, Option<String>>(7)?))
+        })
+        .map_err(err)?;
+    let rows: Vec<(EditItem, Option<String>)> = rows.collect::<Result<_, _>>().map_err(err)?;
+    let last = rows.iter().filter_map(|(i, _)| i.step).max().unwrap_or(0);
+    let new = is_new(&e.kind);
+    e.items = rows.into_iter().map(|(mut i, payload)| {
+        if let (Some(step), Some(v)) = (i.step, payload.and_then(|p| serde_json::from_str::<serde_json::Value>(&p).ok())) {
+            let s = |k: &str| v[k].as_str().map(String::from);
+            i.op = s("op");
+            i.index = v["index"].as_i64();
+            i.follow = v["follow"].as_bool().unwrap_or(false);
+            i.kind = s("kind");
+            i.sheet = s("sheet");
+            i.at = s("at");
+            i.status = s("status");
+            i.notes = match &v["notes"] {
+                serde_json::Value::Array(a) => a.iter().filter_map(|n| n.as_str().map(String::from)).collect(),
+                serde_json::Value::String(n) if !n.is_empty() => vec![n.clone()],
+                _ => vec![],
+            };
+            i.locked = step < last || (new && step == 1);
+            i.preview = s("preview");
+        }
+        i
+    }).collect();
     Ok(Some(e))
 }
 
@@ -384,42 +442,44 @@ pub fn write(conn: &Connection, run_id: i64, positions: &[i64]) -> Result<FileEd
     let path = PathBuf::from(&e.path);
     let sha: String = conn.query_row("SELECT sha256 FROM file_edits WHERE run_id = ?1", [run_id], |r| r.get(0)).map_err(err)?;
     let changed = || format!("「{}」在这之间被改过了，没写进去：让柚子重新改一次", e.name);
-    let bytes = if e.kind == EXCEL {
-        let raw = std::fs::read(&path).map_err(|_| "读不了这个文件，可能已经移走或删除了".to_string())?;
-        if super::pdf::sha256_hex(&raw) != sha {
-            return Err(changed());
-        }
-        let mut st = conn.prepare("SELECT position, payload FROM file_edit_items WHERE run_id = ?1 ORDER BY position").map_err(err)?;
-        let rows: Vec<(i64, String)> = st.query_map([run_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
-        let ops: Vec<super::excel::Op> = rows.iter().filter(|(p, _)| positions.contains(p)).map(|(_, j)| serde_json::from_str(j).map_err(err)).collect::<Result<_, _>>()?;
-        super::excel::apply(&raw, &ops)?
-    } else {
-        let doc = read(&path)?;
-        if doc.sha256 != sha {
-            return Err(changed());
-        }
-        let picked: Vec<(usize, String)> = e.items.iter().filter(|i| positions.contains(&i.position)).map(|i| (i.paragraph as usize - 1, i.after.clone())).collect();
-        apply(&doc, &picked)?
-    };
+    if e.kind == EXCEL {
+        // the engine's are written by drafts.rs; this is one from before
+        return Err(OLD_EXCEL.into());
+    }
+    let doc = read(&path)?;
+    if doc.sha256 != sha {
+        return Err(changed());
+    }
+    let picked: Vec<(usize, String)> = e.items.iter().filter(|i| positions.contains(&i.position)).map(|i| (i.paragraph as usize - 1, i.after.clone())).collect();
+    let bytes = apply(&doc, &picked)?;
+    replace_file(&path, &e.name, &bytes)?;
+    written(conn, run_id, positions)
+}
+
+/// The file's new bytes, atomically: a new file in the same folder, then renamed over it, with the old one's
+/// permissions. `name`: as the card says it.
+pub fn replace_file(path: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     // the card names a 知识库 file 「文件夹/路径」: the temporary file goes by the real name
     let file = path.file_name().map_or_else(|| "file".into(), |n| n.to_string_lossy().to_string());
     let tmp = path.with_file_name(format!(".{file}.pomelo-{}", std::process::id()));
-    let written = (|| -> std::io::Result<()> {
-        std::fs::write(&tmp, &bytes)?;
-        if let Ok(m) = std::fs::metadata(&path) {
+    let done = (|| -> std::io::Result<()> {
+        std::fs::write(&tmp, bytes)?;
+        if let Ok(m) = std::fs::metadata(path) {
             std::fs::set_permissions(&tmp, m.permissions())?;
         }
-        std::fs::rename(&tmp, &path)
+        std::fs::rename(&tmp, path)
     })();
-    if let Err(err_) = written {
+    if let Err(e) = done {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("没能写进「{}」：{err_}", e.name));
+        return Err(format!("没能写进「{name}」：{e}"));
     }
-    conn.execute(&format!("UPDATE file_edits SET state = 'written', decided_at = {NOW} WHERE run_id = ?1"), [run_id]).map_err(err)?;
-    conn.execute("UPDATE file_edit_items SET checked = 0 WHERE run_id = ?1", [run_id]).map_err(err)?;
-    for p in positions {
-        conn.execute("UPDATE file_edit_items SET checked = 1 WHERE run_id = ?1 AND position = ?2", [run_id, *p]).map_err(err)?;
-    }
+    Ok(())
+}
+
+/// The card written, `positions` ticked.
+pub fn written(conn: &Connection, run_id: i64, positions: &[i64]) -> Result<FileEdit, String> {
+    conn.execute(&format!("UPDATE file_edits SET state = 'written', error = NULL, decided_at = {NOW} WHERE run_id = ?1"), [run_id]).map_err(err)?;
+    mark(conn, run_id, positions)?;
     edit_of(conn, run_id)?.ok_or_else(|| "找不到这些改动".into())
 }
 
@@ -439,7 +499,7 @@ pub struct WordDefaults {
     pub name: String,
 }
 
-fn default_folder(conn: &Connection) -> String {
+pub fn default_folder(conn: &Connection) -> String {
     pref_get::<String>(conn, FOLDER).ok().flatten().filter(|f| Path::new(f).is_dir()).unwrap_or_else(|| std::env::var("HOME").map(|h| format!("{h}/Documents")).unwrap_or_default())
 }
 
@@ -530,21 +590,47 @@ fn write_new(conn: &Connection, folder: &str, name: &str, ext: &str, bytes: &[u8
 
 // ---------- commands ----------
 
-#[tauri::command]
-pub fn youzi_file_edit_confirm(state: State<AppState>, run_id: i64, positions: Vec<i64>) -> Result<FileEdit, String> {
-    if state.youzi.runs.holds(run_id) {
-        return Err("回答还没写完".into());
-    }
-    state.youzi.with_db(|c| write(c, run_id, &positions))
+/// An engine card (drafts.rs) replayed off the lock and the main thread, then written or saved; None: not one.
+async fn replayed(app: &AppHandle, run_id: i64, positions: &[i64], save_as: Option<(&str, &str)>) -> Option<Result<FileEdit, String>> {
+    let st = app.state::<AppState>();
+    let job = match st.youzi.with_db(|c| super::drafts::job(c, run_id, positions)) {
+        Ok(Some(job)) => job,
+        Ok(None) => return None,
+        Err(e) => return Some(Err(e)),
+    };
+    let who = super::skills::enginekit::app_and_ledger(st.youzi.mode);
+    let j = job.clone();
+    let made = tauri::async_runtime::spawn_blocking(move || super::drafts::replay(&super::skills::enginekit::known(), &j, who, &|| false)).await.unwrap_or_else(|e| Err(e.to_string()));
+    Some(st.youzi.with_db(|c| super::drafts::finish(c, &job, made, save_as)))
 }
 
-/// Saves the new Word document a reply proposed (Word 工具箱 create).
 #[tauri::command]
-pub fn youzi_file_create_confirm(state: State<AppState>, run_id: i64, folder: String, name: String) -> Result<FileEdit, String> {
-    if state.youzi.runs.holds(run_id) {
+pub async fn youzi_file_edit_confirm(app: AppHandle, run_id: i64, positions: Vec<i64>) -> Result<FileEdit, String> {
+    if app.state::<AppState>().youzi.runs.holds(run_id) {
         return Err("回答还没写完".into());
     }
-    state.youzi.with_db(|c| create_word(c, run_id, &folder, &name))
+    if let Some(done) = replayed(&app, run_id, &positions, None).await {
+        return done;
+    }
+    app.state::<AppState>().youzi.with_db(|c| write(c, run_id, &positions))
+}
+
+/// Saves the new document a reply proposed (Word 工具箱 create; a new workbook: `positions` the ticked items, none
+/// = all).
+#[tauri::command]
+pub async fn youzi_file_create_confirm(app: AppHandle, run_id: i64, folder: String, name: String, positions: Option<Vec<i64>>) -> Result<FileEdit, String> {
+    let st = app.state::<AppState>();
+    if st.youzi.runs.holds(run_id) {
+        return Err("回答还没写完".into());
+    }
+    let positions = match positions {
+        Some(p) => p,
+        None => st.youzi.with_db(|c| Ok(edit_of(c, run_id)?.map(|e| e.items.iter().map(|i| i.position).collect()).unwrap_or_default()))?,
+    };
+    if let Some(done) = replayed(&app, run_id, &positions, Some((&folder, &name))).await {
+        return done;
+    }
+    st.youzi.with_db(|c| create_word(c, run_id, &folder, &name))
 }
 
 #[tauri::command]

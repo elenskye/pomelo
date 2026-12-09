@@ -1921,154 +1921,6 @@
   },
   {
     "function": {
-      "description": "改用户的 Excel（.xlsx）文件，或者新建 Excel。只能改这个问题的附件（它们的原文件）和知识库里的 .xlsx。view=files：看能改哪些。view=read：读一张表（sheet，不写是第一张；from、to 是行号；keyword 只看含这些字的行），每行写成「行号：列=值 | 列=值」，公式写成 =B3*2（结果 6），日期、百分比是看得懂的样子，最上面列出每张表的大小和不能改的地方。view=edit：提议改动，放进确认卡片，用户勾选后才写进文件：changes 改格子（空格子也能填）；add_rows 在某一行后面加行（after：0 是最前面；样式照着上面那行；公式不会自动填，要写出来）；delete_rows 删行。行号都按现在读到的写，不用替前面的改动重新算；加行删行时下面的行和用到它们的公式由程序挪好。一条回答只改一个文件，改之前先 read。只在回答里写改法不会进卡片；回答里写格子的位置（B3），不要写成出处编号。公式的结果要等 Excel 打开文件时才重算。view=create：新建一个 Excel（name 文件名；sheets：每张表的 name 和 rows，第一行是表头），放进确认卡片，用户点「保存」才存。",
-      "name": "pomelo_excel",
-      "parameters": {
-        "properties": {
-          "add_rows": {
-            "description": "edit：要加的行",
-            "items": {
-              "properties": {
-                "after": {
-                  "description": "加在第几行后面（0 是最前面）",
-                  "type": "integer"
-                },
-                "rows": {
-                  "description": "一行一个数组，从 A 列写起",
-                  "items": {
-                    "items": {},
-                    "type": "array"
-                  },
-                  "type": "array"
-                },
-                "sheet": {
-                  "description": "表名",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "after",
-                "rows"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "changes": {
-            "description": "edit：要改的格子",
-            "items": {
-              "properties": {
-                "cell": {
-                  "description": "格子，如 B3",
-                  "type": "string"
-                },
-                "sheet": {
-                  "description": "表名（只有一张表时可以不写）",
-                  "type": "string"
-                },
-                "value": {
-                  "description": "新的值：数字、文字、2026-10-01 这样的日期、15% 这样的百分比，= 开头是公式（=B3*2）；空字符串是清空；' 开头是照原样的文字（'007）"
-                }
-              },
-              "required": [
-                "cell",
-                "value"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "delete_rows": {
-            "description": "edit：要删的行",
-            "items": {
-              "properties": {
-                "rows": {
-                  "description": "行号",
-                  "items": {
-                    "type": "integer"
-                  },
-                  "type": "array"
-                },
-                "sheet": {
-                  "description": "表名",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "rows"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "file": {
-            "description": "read / edit：文件名（files 列出的；只有一个文件时可以不写）",
-            "type": "string"
-          },
-          "from": {
-            "description": "read：从第几行",
-            "type": "integer"
-          },
-          "keyword": {
-            "description": "read：只看含这些字的行",
-            "type": "string"
-          },
-          "name": {
-            "description": "create：文件名（不用写 .xlsx）",
-            "type": "string"
-          },
-          "sheet": {
-            "description": "read：表名（不写是第一张）",
-            "type": "string"
-          },
-          "sheets": {
-            "description": "create：每张表",
-            "items": {
-              "properties": {
-                "name": {
-                  "description": "表名",
-                  "type": "string"
-                },
-                "rows": {
-                  "description": "一行一个数组，从 A 列写起",
-                  "items": {
-                    "items": {},
-                    "type": "array"
-                  },
-                  "type": "array"
-                }
-              },
-              "required": [
-                "rows"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "to": {
-            "description": "read：到第几行",
-            "type": "integer"
-          },
-          "view": {
-            "enum": [
-              "files",
-              "read",
-              "edit",
-              "create"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "view"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
       "description": "读用户的求职资料（Seeker 写简历、Rater 面试题库），只读。view=materials：简历素材和基本信息（lang 选中文 cn / 英文 en，不填两种都看；keyword 按字筛）；view=resume：现在的简历草稿；view=exports：导出过的 Word 和它们用在哪个岗位（正文用 view=cv 读）；view=questions：面试题库和练习记录（category 选类别，keyword 按字筛）；view=practice：最近几轮卡片练习；view=interviews：面试准备和复盘；view=files：cv/ 的简历和 material/ 的文件名；view=cv：读 cv/ 一份简历（keyword 写文件名）。",
       "name": "pomelo_seeker",
       "parameters": {
@@ -2674,6 +2526,203 @@
       }
     },
     "type": "function"
+  },
+  {
+    "function": {
+      "description": "看一份表格（.xlsx、.xlsm、CSV、.xls、.xlsb、.ods、Excel 2003 XML、Numbers）里有什么：每张表的名字、用到第几行哪一列、有内容的行数、猜的表头行和列名、隐藏的表行列、设了保护的、合并的格子、数组公式、有批注、透视表、扩展条件格式这类只能改格子、不能增删行列的地方（透视表数据源所在的表也算；图表、图片和表格对象不挡增删行）、图表页；表格对象（名字、范围、列名、有没有表头行和汇总行、计算列）和透视表（名字、放在哪、数据源），要读它们用 excel_read 的 table。读表、找字之前先用它看表名和表头。行号、列字母都是文件里的物理位置，excel_read、excel_find 用同一套。.xls、.xlsb 只读得到公式的结果；CSV 的值都是文字。",
+      "name": "excel_outline",
+      "parameters": {
+        "properties": {
+          "encoding": {
+            "description": "只对 CSV：强制按这个编码读，如 gbk、big5、utf-16le；不填就自己认。乱码时再用",
+            "type": "string"
+          },
+          "file": {
+            "description": "表格文件的路径（.xlsx、.xlsm、.csv、.tsv、.xls、.xlsb、.ods、.numbers）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "按行读一张表，或按条件查大表。行号是文件里的物理行号（表头也占号，隐藏的行照样占号），读、找、以后改格子都用这一套。view=cells（默认）每行写成「3：A=房租 | B=3000 | D==B3*2（结果 6000）」，公式和上次算的结果都写出来，要引用、要改格子时用；view=table 是 Markdown 表格、只写值，读大表时用。rows 给行号范围（\"3-200\"、\"5\"、\"300-\"），columns 只取几列（\"A-E\"、\"A,C\"、\"金额,日期\"），where 是几个条件、都要满足（要「或」就分两次查）：数字按数比，日期写 2026-10-01，百分比写 12.5%，文字不分大小写、简繁、全角半角。结果最多 limit 行、max_chars 字；没读完时结果最后写着接着读的 rows，照它再调一次。写着「结果待 Excel 重算」的公式，结果不可信。只有一张表时 sheet 可以不写；表名、表头先用 excel_outline 看。给了 table（表格对象或透视表的名字，excel_outline 里列着）就只读它占的那块，sheet 可以不写，rows、columns、where 在它的范围里起作用，columns、where 可以用表格对象的列名；带 where 时只在数据行里找（表头行、汇总行不算命中、不计数），不带 where 时表头行、汇总行照常列出（开头写着它们在第几行）；透视表读到的是它上次刷新时存在格子里的值，引擎不重算。",
+      "name": "excel_read",
+      "parameters": {
+        "properties": {
+          "columns": {
+            "description": "只取这几列：列字母 \"A-E\"、\"A,C,F\"，或表头里的列名 \"金额,日期\"，可以混着写",
+            "type": "string"
+          },
+          "encoding": {
+            "description": "只对 CSV：强制按这个编码读，如 gbk、big5、utf-16le；不填就自己认。乱码时再用",
+            "type": "string"
+          },
+          "file": {
+            "description": "表格文件的路径（.xlsx、.xlsm、.csv、.tsv、.xls、.xlsb、.ods、.numbers）",
+            "type": "string"
+          },
+          "header_row": {
+            "description": "表头是第几行；不写就猜（excel_outline 里写着猜的是第几行）",
+            "maximum": 1048576,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "limit": {
+            "default": 200,
+            "description": "最多列几行",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_chars": {
+            "default": 20000,
+            "description": "最多几个字，截在行边上",
+            "maximum": 100000,
+            "minimum": 200,
+            "type": "integer"
+          },
+          "rows": {
+            "description": "物理行号的范围，如 \"3-200\"、\"5\"、\"300-\"（读到最后）；不写就从第 1 行起",
+            "type": "string"
+          },
+          "sheet": {
+            "description": "表名（不分大小写）；只有一张表时可以不写",
+            "type": "string"
+          },
+          "table": {
+            "description": "表格对象或透视表的名字（不分大小写）：只读它占的那块；给了它就不用写 sheet（几张表上有同名的透视表时用 sheet 分）",
+            "type": "string"
+          },
+          "view": {
+            "default": "cells",
+            "description": "cells：带地址、写出公式；table：Markdown 表格，只写值",
+            "enum": [
+              "cells",
+              "table"
+            ],
+            "type": "string"
+          },
+          "where": {
+            "description": "几个条件，都要满足",
+            "items": {
+              "properties": {
+                "column": {
+                  "description": "列名（表头里的字）或列字母；不写就是这一行的任何一格（只能配 contains、=）",
+                  "type": "string"
+                },
+                "op": {
+                  "description": "怎么比",
+                  "enum": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "empty",
+                    "not_empty"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "description": "和什么比；empty、not_empty 不用写",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "type": "array"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "在一份表格里找一个词或一句话，交回每处的格子：表名、单元格地址（如 B3）、这一列的表头和这一行的行名，以及同一行里前后的格子（用 | 隔开）。按格子显示的样子找：日期写 2026-10-01，百分比写 12.5%，公式格找它的结果；within=formulas 找公式的文字（如 SUM、B3），both 两样都找。简繁、全角半角、大小写、弯直引号都能找到。整句只在一格里找；整句找不到时按词找，几个词在同一行就算（如「房租 3000」），并标出来。隐藏的表、行、列也找，标出来。可以用 sheets、range 只在一部分里找。没找到就换个说法、少几个词，或去掉范围；要按条件筛行用 excel_read 的 where。",
+      "name": "excel_find",
+      "parameters": {
+        "properties": {
+          "context": {
+            "default": 40,
+            "description": "前后各留多少字（同一行里的）",
+            "maximum": 200,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "encoding": {
+            "description": "只对 CSV：强制按这个编码读，如 gbk、big5、utf-16le；不填就自己认。乱码时再用",
+            "type": "string"
+          },
+          "file": {
+            "description": "表格文件的路径（.xlsx、.xlsm、.csv、.tsv、.xls、.xlsb、.ods、.numbers）",
+            "type": "string"
+          },
+          "header_row": {
+            "description": "表头是第几行；不写就猜（excel_outline 里写着猜的是第几行）",
+            "maximum": 1048576,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_hits": {
+            "default": 20,
+            "description": "最多交回几处；0 只计数",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "query": {
+            "description": "要找的词或句子",
+            "type": "string"
+          },
+          "range": {
+            "description": "只在这个区域里找，如 \"A1:F200\"",
+            "type": "string"
+          },
+          "sheets": {
+            "description": "只在这几张表里找；不写就找所有表",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "within": {
+            "default": "values",
+            "description": "values：格子显示的值；formulas：公式的文字；both：两样都找",
+            "enum": [
+              "values",
+              "formulas",
+              "both"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
   }
 ]
 == 查数据
@@ -2743,9 +2792,12 @@
   - 只在回答里写改法不会进卡片：要改就一定调用 edit / create，它返回「已放进确认卡片」之后才能说放进去了。
   - 不要说已经改好、已经存好（用户确认后才写）。
   - 只是问意见、没让改时不用 edit。
-- general-excel-toolkit（pomelo_excel）：用户要改 Excel（.xlsx）、要把表格存成 Excel 时用
-  - read 读要改的部分，再调用 edit 放进确认卡片；新建用 create。
-  - 规矩同 Word 工具箱：只在回答里写改法不会进卡片，也不要说已经改好、已经存好。
+- general-excel-toolkit（excel_*）：问到这个问题带的表格、知识库里的表格（Excel、CSV、TSV），要改表格或把表格存成 Excel 时用
+  - 先看结构，再按行号读或按字找；回答写清是哪张表、哪一格。
+  - 要改就一定调用改文件的工具：改动放进确认卡片，用户确认后才写；只在回答里写改法不会进卡片。
+  - 一次把要改的一起交；有一处被拒绝整批都不进卡片，照原因改好再交。
+  - 不要说已经改好、已经存好。
+  先 excel_outline 看结构，再按行号 excel_read、按字 excel_find。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。行号、列字母一律是文件里的物理位置。这次只能读，改不了。
 - seeker-toolkit（pomelo_seeker）：问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用
   - 只读。
   - 回答里引用原文，不要改写成新的事实。

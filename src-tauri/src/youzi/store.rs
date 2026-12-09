@@ -66,6 +66,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 53, name: "handbook_edits", sql: include_str!("../../migrations/youzi/0053_handbook_edits.sql") },
     Migration { version: 54, name: "old_tables", sql: include_str!("../../migrations/youzi/0054_old_tables.sql") },
     Migration { version: 55, name: "mcp_rules", sql: include_str!("../../migrations/youzi/0055_mcp_rules.sql") },
+    Migration { version: 56, name: "engine_cards", sql: include_str!("../../migrations/youzi/0056_engine_cards.sql") },
 ];
 
 pub use crate::modules::common::NOW;
@@ -391,6 +392,29 @@ pub mod tests {
 
     /// 54: the old tables, columns and preferences go; every row and value of what stays is as it was, no foreign key is
     /// left pointing nowhere (writing to the tables that stay still works).
+    /// 56: the cards from before stay as they were (their items without a step); engine cards get their steps.
+    #[test]
+    fn v56_keeps_the_cards_from_before() {
+        let mut c = Connection::open_in_memory().unwrap();
+        db::configure(&c).unwrap();
+        db::migrate_as(&mut c, &MIGRATIONS[..55], None, Store::Youzi).unwrap();
+        c.execute_batch(
+            "INSERT INTO runs (id, session_id, model, model_name, state) VALUES (1, (SELECT id FROM sessions WHERE kind = 'main'), 'cloud:x', 'X', 'completed');
+             INSERT INTO file_edits (run_id, path, name, kind, sha256, total, state) VALUES (1, '/x/预算.xlsx', '预算.xlsx', 'excel', 'abc', 1, 'written');
+             INSERT INTO file_edit_items (run_id, position, paragraph, label, before, after, checked, payload) VALUES (1, 0, 7, '表「预算」B3', '3000', '3200', 1, '{}');
+             INSERT INTO artifacts (id, display_name, file_name, media_type, byte_count, sha256, text_chars) VALUES (1, 'a.csv', 'a.csv', 'text/csv', 1, 'a', 1), (2, 'b.pdf', 'b.pdf', 'application/pdf', 1, 'b', 1);",
+        )
+        .unwrap();
+        db::migrate_as(&mut c, MIGRATIONS, None, Store::Youzi).unwrap();
+        let e = crate::youzi::work::edit_of(&c, 1).unwrap().unwrap();
+        assert_eq!((e.state.as_str(), e.items.len(), e.items[0].label.as_deref(), e.items[0].step, e.items[0].locked), ("written", 1, Some("表「预算」B3"), None, false));
+        c.execute("INSERT INTO file_edit_steps (run_id, step, tool, args) VALUES (1, 1, 'excel_edit', '{}')", []).unwrap();
+        c.execute("DELETE FROM file_edits WHERE run_id = 1", []).unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM file_edit_steps", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        // tables stored before are cut again when next read (files.rs `renew`)
+        assert_eq!(c.query_row("SELECT group_concat(old_table) FROM (SELECT old_table FROM artifacts ORDER BY id)", [], |r| r.get::<_, String>(0)).unwrap(), "1,0");
+    }
+
     #[test]
     fn v54_drops_what_nothing_reads() {
         const TABLES: [&str; 9] = ["message_project_files", "project_file_versions", "project_files", "project_libraries", "memory_projects", "memories", "global_instructions", "manual_lists", "context_summaries"];
@@ -436,7 +460,7 @@ pub mod tests {
         let before: Vec<Vec<String>> = kept.iter().map(|(t, cols)| dump(&c, t, cols)).collect();
         assert!(before.iter().map(Vec::len).sum::<usize>() > 20);
 
-        db::migrate_as(&mut c, MIGRATIONS, None, Store::Youzi).unwrap();
+        db::migrate_as(&mut c, &MIGRATIONS[..54], None, Store::Youzi).unwrap();
         assert_eq!(tables(&c), kept.iter().map(|k| k.0.clone()).collect::<Vec<_>>()); // the old tables are gone, no other
         for ((t, cols), rows) in kept.iter().zip(&before) {
             assert_eq!(&columns(&c, t), cols, "{t}");

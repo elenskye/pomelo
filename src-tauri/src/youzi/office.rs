@@ -2,10 +2,11 @@
 //! - Word (.docx / .doc): macOS `textutil` → plain text.
 //! - PowerPoint (.pptx): each slide's text (the zip's `ppt/slides/slideN.xml`, `<a:t>` runs, one line
 //!   per paragraph), one segment per slide.
-//! - Excel (.xlsx / .xlsm / .xls / .ods: calamine) and CSV (UTF-8 / UTF-16): sheets of rows, the first
-//!   row the header. Up to `BIG_ROWS` data rows the whole table is sent; a bigger one stores only its
-//!   header and first `PREVIEW_ROWS` rows, and the question gets `pomelo_table` to look up the rest
-//!   (read again from the stored copy each time).
+//! - Tables (v2.1.0: engine-excel, built in): .xlsx / .xlsm / .xls / .xlsb / .ods, CSV and TSV (the engine finds the
+//!   encoding and the separator; cells as they show, a formula's last result). Each worksheet's rows with content,
+//!   numbered by their row in the file (as Excel shows them); the header row the engine guesses goes on top (none:
+//!   the column letters). Up to `BIG_ROWS` data rows the whole table is sent; a bigger one stores only its header and
+//!   first `PREVIEW_ROWS` rows, saying to read the rest with excel_read / excel_find (when the engine's list has them).
 //! - Web pages: the article's text as Markdown (dom_smoothie, a Readability port); the copy is that
 //!   text, with the address kept.
 //! - Images (PNG / JPEG / GIF / WebP / HEIC): no text; sent to cloud models only (local ones are told
@@ -21,28 +22,6 @@ use std::process::Command;
 
 pub const BIG_ROWS: usize = 200;
 pub const PREVIEW_ROWS: usize = 50;
-/// Rows one 查表 call returns at most.
-pub const MAX_QUERY_ROWS: usize = 200;
-pub const TABLE_TOOL: &str = "pomelo_table";
-
-/// 查表, offered when the question carries a big table (no user data in it).
-pub fn table_tool() -> serde_json::Value {
-    let text = |d: &str| serde_json::json!({ "type": "string", "description": d });
-    serde_json::json!({ "type": "function", "function": {
-        "name": TABLE_TOOL,
-        "description": "查这次附上的大表格（Excel / CSV）里没有给出的行。view：rows 按行号取（from、to，一次最多 200 行）；find 含某些字的行（keyword）；column 某一列等于某值的行（column 填列名，value 填值）。file 填文件名；有好几张表时 sheet 填表名。",
-        "parameters": { "type": "object", "properties": {
-            "file": text("表格的文件名"),
-            "sheet": text("表名（不填就是第一张）"),
-            "view": { "type": "string", "enum": ["rows", "find", "column"] },
-            "from": { "type": "integer", "description": "rows：从第几行" },
-            "to": { "type": "integer", "description": "rows：到第几行" },
-            "keyword": text("find：要找的字"),
-            "column": text("column：列名"),
-            "value": text("column：这一列的值"),
-        }, "required": ["view"] },
-    } })
-}
 /// Long side of an image as sent.
 pub const MAX_SIDE: u32 = 1568;
 const SEGMENT_CHARS: usize = 6000;
@@ -129,43 +108,50 @@ fn slide_text(xml: &str) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sheet {
     pub name: String,
-    /// The header first; trailing empty rows and columns dropped.
-    pub rows: Vec<Vec<String>>,
+    /// The header row's cells (none found: the column letters).
+    pub header: Vec<String>,
+    /// The data rows: (row in the file, cells); trailing empty columns dropped.
+    pub rows: Vec<(u32, Vec<String>)>,
 }
 
 impl Sheet {
     pub fn data_rows(&self) -> usize {
-        self.rows.len().saturating_sub(1)
+        self.rows.len()
     }
 }
 
 pub fn is_table(ext: &str) -> bool {
-    matches!(ext, "xlsx" | "xlsm" | "xls" | "ods" | "csv")
+    matches!(ext, "xlsx" | "xlsm" | "xls" | "xlsb" | "ods" | "csv" | "tsv")
 }
 
-/// Every non-empty sheet of a spreadsheet or CSV file.
-pub fn read_table(path: &Path, ext: &str) -> Result<Vec<Sheet>, String> {
-    let sheets = if ext == "csv" {
-        let data = std::fs::read(path).map_err(|e| format!("无法读取文件：{e}"))?;
-        let text = super::files::decode(&data).map_err(|_| "认不出 CSV 的文字编码，请另存为 UTF-8 的 CSV 再添加".to_string())?;
-        let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "表".into());
-        vec![Sheet { name, rows: parse_csv(&text) }]
-    } else {
-        use calamine::{open_workbook_auto, Reader};
-        let mut wb = open_workbook_auto(path).map_err(|_| "读不了这个表格文件，可能已损坏或加了密码".to_string())?;
-        let mut out = vec![];
-        for name in wb.sheet_names() {
-            let Ok(range) = wb.worksheet_range(&name) else { continue };
-            let rows = range.rows().map(|r| r.iter().map(|c| cell(&c.to_string())).collect()).collect();
-            out.push(Sheet { name, rows });
+/// Every worksheet with content of a spreadsheet, CSV or TSV file (engine-excel).
+pub fn read_table(path: &Path, _ext: &str) -> Result<Vec<Sheet>, String> {
+    use engine_excel::{Book, Open, SheetKind};
+    let data = std::fs::read(path).map_err(|e| format!("无法读取文件：{e}"))?;
+    let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "表".into());
+    let book = Book::open(&data, &Open::new(&name)).map_err(|e| format!("读不了这个表格文件：{e}"))?;
+    let mut out = vec![];
+    for (idx, info) in book.sheets.iter().enumerate() {
+        if info.kind != SheetKind::Worksheet {
+            continue;
         }
-        out
-    };
-    let sheets: Vec<Sheet> = sheets.into_iter().map(trimmed).filter(|s| !s.rows.is_empty()).collect();
-    if sheets.is_empty() {
+        let grid = book.grid_at(idx).map_err(|e| format!("读不了这个表格文件：{e}"))?;
+        let width = grid.rows.iter().map(|r| r.cells.iter().rposition(|c| !c.trim().is_empty()).map_or(0, |i| i + 1)).max().unwrap_or(0);
+        if width == 0 {
+            continue;
+        }
+        let fit = |cells: &[String]| -> Vec<String> { (0..width).map(|i| cell(cells.get(i).map_or("", String::as_str))).collect() };
+        let header = match grid.header_row.and_then(|h| grid.rows.iter().find(|r| r.row == h)) {
+            Some(h) => fit(&h.cells),
+            None => (0..width as u32).map(|i| engine_excel::addr::col_name(grid.first_col + i)).collect(),
+        };
+        let rows = grid.rows.iter().filter(|r| Some(r.row) != grid.header_row).map(|r| (r.row, fit(&r.cells))).collect();
+        out.push(Sheet { name: info.name.clone(), header, rows });
+    }
+    if out.is_empty() {
         return Err("表格是空的，没有可以读取的内容".into());
     }
-    Ok(sheets)
+    Ok(out)
 }
 
 fn cell(s: &str) -> String {
@@ -177,83 +163,53 @@ fn cell(s: &str) -> String {
     }
 }
 
-/// Without trailing empty rows / columns (and fully empty rows anywhere).
-fn trimmed(mut s: Sheet) -> Sheet {
-    s.rows.retain(|r| r.iter().any(|c| !c.is_empty()));
-    let width = s.rows.iter().map(|r| r.iter().rposition(|c| !c.is_empty()).map_or(0, |i| i + 1)).max().unwrap_or(0);
-    for r in &mut s.rows {
-        r.resize(width, String::new());
-    }
-    s
-}
-
-/// RFC 4180-ish: commas (or tabs when a line has no comma but tabs), quotes with "" inside, CRLF.
-pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
-    let first = text.lines().next().unwrap_or("");
-    let sep = if !first.contains(',') && first.contains('\t') { '\t' } else { ',' };
-    let (mut rows, mut row, mut field, mut quoted) = (vec![], vec![], String::new(), false);
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' if quoted && chars.peek() == Some(&'"') => {
-                field.push('"');
-                chars.next();
-            }
-            '"' if quoted => quoted = false,
-            '"' if field.is_empty() => quoted = true,
-            c if c == sep && !quoted => row.push(cell(&std::mem::take(&mut field))),
-            '\n' if !quoted => {
-                row.push(cell(&std::mem::take(&mut field)));
-                rows.push(std::mem::take(&mut row));
-            }
-            '\r' if !quoted => {}
-            c => field.push(c),
-        }
-    }
-    if !field.is_empty() || !row.is_empty() {
-        row.push(cell(&field));
-        rows.push(row);
-    }
-    rows
-}
-
 fn line(cells: &[String]) -> String {
     format!("| {} |", cells.join(" | "))
 }
 
 fn header(s: &Sheet) -> String {
-    let h = &s.rows[0];
-    format!("{}\n|{}", line(h), " --- |".repeat(h.len().max(1)))
+    format!("{}\n|{}", line(&s.header), " --- |".repeat(s.header.len().max(1)))
 }
 
-/// Data row `i` (1-based) with its number in front.
+/// Data row `i` (0-based) with its row in the file in front.
 fn numbered(s: &Sheet, i: usize) -> String {
-    format!("{i}. {}", line(&s.rows[i]))
+    format!("{}. {}", s.rows[i].0, line(&s.rows[i].1))
+}
+
+/// Where a big table's other rows are (the engine's tools, when its list has them).
+fn rest_of(file: &str, sheet: &str) -> String {
+    let cat = super::skills::enginekit::known();
+    match (cat.has("excel_read"), cat.has("excel_find")) {
+        (true, true) => format!("其他行没有给出：要看用 excel_read 按行号读、excel_find 按字找（file 填「{file}」，sheet 填「{sheet}」）。"),
+        (true, false) => format!("其他行没有给出：要看用 excel_read 按行号读（file 填「{file}」，sheet 填「{sheet}」）。"),
+        (false, true) => format!("其他行没有给出：要找用 excel_find（file 填「{file}」，sheet 填「{sheet}」）。"),
+        _ => "其他行没有给出。".into(),
+    }
 }
 
 /// Segments for the stored copy and the total data rows. Small tables: every row (cut every
 /// `SEGMENT_CHARS`, each piece with the header). Big ones: the header and the first rows only.
-/// `whole`: every row even of a big table (知识库).
+/// `whole`: every row even of a big table (知识库). Row numbers are the file's.
 pub fn table_segments(sheets: &[Sheet], file: &str, whole: bool) -> (Vec<Segment>, i64) {
     let total: usize = sheets.iter().map(Sheet::data_rows).sum();
     let mut out = vec![];
     let mut push = |heading: String, content: String| out.push(Segment { ordinal: out.len() as i64, page_start: None, page_end: None, heading: Some(heading), content });
     for s in sheets {
         let n = s.data_rows();
-        let cols = s.rows[0].len();
+        let cols = s.header.len();
         if total > BIG_ROWS && !whole {
             let shown = n.min(PREVIEW_ROWS);
-            let rows: Vec<String> = (1..=shown).map(|i| numbered(s, i)).collect();
-            let more = if n > shown { format!("其他行没有给出：要看用 pomelo_table 查（file 填「{file}」，sheet 填「{}」）。", s.name) } else { String::new() };
+            let rows: Vec<String> = (0..shown).map(|i| numbered(s, i)).collect();
+            let more = if n > shown { rest_of(file, &s.name) } else { String::new() };
             push(format!("表「{}」", s.name), format!("表「{}」共 {n} 行 {cols} 列，这里是表头和前 {shown} 行（行号在前）。{more}\n{}\n{}", s.name, header(s), rows.join("\n")));
             continue;
         }
-        let mut start = 1;
-        while start <= n.max(1) {
+        let mut start = 0;
+        loop {
             let mut rows = vec![];
             let mut size = header(s).chars().count();
             let mut i = start;
-            while i <= n {
+            while i < n {
                 let l = numbered(s, i);
                 if !rows.is_empty() && size + l.chars().count() > SEGMENT_CHARS {
                     break;
@@ -262,48 +218,20 @@ pub fn table_segments(sheets: &[Sheet], file: &str, whole: bool) -> (Vec<Segment
                 rows.push(l);
                 i += 1;
             }
-            let end = (i - 1).max(start);
-            let range = if n == 0 { "只有表头".to_string() } else if start == 1 && end == n { format!("共 {n} 行") } else { format!("第 {start}–{end} 行，共 {n} 行") };
+            let range = match (s.rows.get(start), i.checked_sub(1).and_then(|e| s.rows.get(e))) {
+                _ if n == 0 => "只有表头".to_string(),
+                _ if start == 0 && i == n => format!("共 {n} 行"),
+                (Some(a), Some(b)) => format!("第 {}–{} 行，共 {n} 行", a.0, b.0),
+                _ => format!("共 {n} 行"),
+            };
             push(format!("表「{}」", s.name), format!("表「{}」（{range}，{cols} 列）\n{}\n{}", s.name, header(s), rows.join("\n")));
-            start = end + 1;
+            if i >= n {
+                break;
+            }
+            start = i;
         }
     }
     (out, total as i64)
-}
-
-/// pomelo_table: rows of one sheet by number range, by a word, or by a column's value.
-pub fn table_query(sheets: &[Sheet], args: &serde_json::Value) -> Result<String, String> {
-    let text = |k: &str| args[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
-    let num = |k: &str| args[k].as_u64().or_else(|| args[k].as_str().and_then(|s| s.trim().parse().ok())).map(|n| n as usize);
-    let s = match text("sheet") {
-        Some(name) => sheets.iter().find(|s| s.name == name).or_else(|| sheets.iter().find(|s| s.name.contains(&name))).ok_or_else(|| format!("没有叫「{name}」的表（有：{}）", sheets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("、")))?,
-        None => &sheets[0],
-    };
-    let n = s.data_rows();
-    let picked: Vec<usize> = match text("view").as_deref().unwrap_or("rows") {
-        "find" => {
-            let w = text("keyword").ok_or("find 要填 keyword")?.to_lowercase();
-            (1..=n).filter(|&i| s.rows[i].iter().any(|c| c.to_lowercase().contains(&w))).collect()
-        }
-        "column" => {
-            let col = text("column").ok_or("column 要填列名")?;
-            let j = s.rows[0].iter().position(|h| *h == col).or_else(|| s.rows[0].iter().position(|h| h.contains(&col))).ok_or_else(|| format!("没有「{col}」这一列（有：{}）", s.rows[0].join("、")))?;
-            let v = text("value").ok_or("column 要填 value")?.to_lowercase();
-            (1..=n).filter(|&i| s.rows[i][j].to_lowercase() == v || s.rows[i][j].to_lowercase().contains(&v)).collect()
-        }
-        "rows" => {
-            let from = num("from").unwrap_or(1).max(1);
-            let to = num("to").unwrap_or(from + MAX_QUERY_ROWS - 1).min(n);
-            if from > n {
-                return Err(format!("表「{}」只有 {n} 行", s.name));
-            }
-            (from..=to).collect()
-        }
-        _ => return Err("view 只能是 rows / find / column".into()),
-    };
-    let shown: Vec<String> = picked.iter().take(MAX_QUERY_ROWS).map(|&i| numbered(s, i)).collect();
-    let more = if picked.len() > shown.len() { format!("\n……还有 {} 行没列出（可以缩小范围再查）", picked.len() - shown.len()) } else { String::new() };
-    Ok(format!("表「{}」（共 {n} 行）里找到 {} 行（行号在前）：\n{}\n{}{more}", s.name, picked.len(), header(s), shown.join("\n")))
 }
 
 // ---------- web pages ----------
@@ -606,39 +534,44 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn csv_quotes_tabs_and_trims() {
-        let rows = parse_csv("名称,备注\r\n\"苹果, 红\",\"说 \"\"好\"\"\"\n香蕉,\n,\n");
-        assert_eq!(rows, [vec!["名称", "备注"], vec!["苹果, 红", "说 \"好\""], vec!["香蕉", ""], vec!["", ""]]);
-        let s = trimmed(Sheet { name: "t".into(), rows });
-        assert_eq!(s.data_rows(), 2);
-        assert_eq!(parse_csv("a\tb\n1\t2")[1], ["1", "2"]);
+    fn tables_read_by_the_engine_with_their_rows() {
+        let dir = crate::db::tests::temp_dir("office-tables");
+        // a CSV: quotes, an empty row skipped, the file's row numbers
+        let p = dir.join("水果.csv");
+        std::fs::write(&p, "名称,备注\r\n\"苹果, 红\",\"说 \"\"好\"\"\"\r\n,\r\n香蕉,黄|绿\r\n").unwrap();
+        let sheets = read_table(&p, "csv").unwrap();
+        assert_eq!(sheets.len(), 1);
+        assert_eq!(sheets[0].header, ["名称", "备注"]);
+        assert_eq!(sheets[0].rows, [(2, vec!["苹果, 红".to_string(), "说 \"好\"".to_string()]), (4, vec!["香蕉".to_string(), "黄/绿".to_string()])]);
+        // a TSV
+        let t = dir.join("表.tsv");
+        std::fs::write(&t, "a\tb\n1\t2\n").unwrap();
+        assert_eq!(read_table(&t, "tsv").unwrap()[0].rows, [(2, vec!["1".to_string(), "2".to_string()])]);
+        // an empty one
+        let e = dir.join("空.csv");
+        std::fs::write(&e, "\n\n").unwrap();
+        assert!(read_table(&e, "csv").is_err());
     }
 
     fn sheet(n: usize) -> Sheet {
-        let mut rows = vec![vec!["城市".to_string(), "人口".to_string()]];
-        rows.extend((1..=n).map(|i| vec![format!("城{i}"), format!("{}", i * 10)]));
-        Sheet { name: "Sheet1".into(), rows }
+        Sheet { name: "Sheet1".into(), header: vec!["城市".to_string(), "人口".to_string()], rows: (1..=n).map(|i| (i as u32 + 1, vec![format!("城{i}"), format!("{}", i * 10)])).collect() }
     }
 
     #[test]
-    fn small_tables_whole_big_ones_previewed_and_queried() {
+    fn small_tables_whole_big_ones_previewed() {
         let (segs, total) = table_segments(&[sheet(3)], "城市.xlsx", false);
         assert_eq!(total, 3);
-        assert!(segs[0].content.contains("共 3 行") && segs[0].content.contains("3. | 城3 | 30 |"), "{}", segs[0].content);
+        assert!(segs[0].content.contains("共 3 行") && segs[0].content.contains("4. | 城3 | 30 |"), "{}", segs[0].content);
         let big = [sheet(500)];
         let (segs, total) = table_segments(&big, "城市.xlsx", false);
         assert_eq!((segs.len(), total), (1, 500));
-        assert!(segs[0].content.contains("前 50 行") && segs[0].content.contains("50. | 城50") && !segs[0].content.contains("51. |"));
-        // 知识库: every row
+        assert!(segs[0].content.contains("前 50 行") && segs[0].content.contains("51. | 城50") && !segs[0].content.contains("52. |"));
+        // the engine's tools, as far as its list has them (tests: engine-excel's own)
+        assert!(segs[0].content.contains("excel_read 按行号读、excel_find 按字找（file 填「城市.xlsx」，sheet 填「Sheet1」）"), "{}", segs[0].content);
+        // 知识库: every row, cut into pieces each with the header
         let (segs, _) = table_segments(&big, "城市.xlsx", true);
-        assert!(segs.iter().any(|s| s.content.contains("500. | 城500")) && !segs[0].content.contains("pomelo_table"));
-        let r = table_query(&big, &json!({ "view": "rows", "from": 499 })).unwrap();
-        assert!(r.contains("找到 2 行") && r.contains("500. | 城500 | 5000 |"), "{r}");
-        let r = table_query(&big, &json!({ "view": "column", "column": "人口", "value": "4990" })).unwrap();
-        assert!(r.contains("499. | 城499"), "{r}");
-        let r = table_query(&big, &json!({ "view": "find", "keyword": "城4" })).unwrap();
-        assert!(r.contains("找到 111 行"), "{r}"); // 城4, 城40–49, 城400–499
-        assert!(table_query(&big, &json!({ "view": "column", "column": "面积", "value": "1" })).unwrap_err().contains("城市、人口"));
+        assert!(segs.len() > 1 && segs.iter().any(|s| s.content.contains("501. | 城500")) && !segs[0].content.contains("excel_read"));
+        assert!(segs[1].content.contains("| 城市 | 人口 |") && segs[1].content.contains("第 "), "{}", segs[1].content);
     }
 
     #[test]

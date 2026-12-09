@@ -18,7 +18,8 @@
 //!   offered when both are hidden; chat.rs runs it with the answer's `Access` (cloud, hidden).
 //! - v0.7 阶段 ⑤: the three 题库 SKILLs (qbank.rs; 简历题 / 通用题 / 突击题) propose questions for Rater:
 //!   they write (a card), never for 定时任务; not offered when Rater is hidden.
-//! - v0.8: Excel 工具箱 (toolbox.rs, excel.rs). 定时任务 get 联网搜索 (no one to press 联网: on and with its Key is enough) and the
+//! - v0.8: Excel 工具箱 (v2.1.0: the engine's excel_*, its write tools proposing into the card: drafts.rs; reads only
+//!   with a table or a 知识库, `Ctx::tables`). 定时任务 get 联网搜索 (no one to press 联网: on and with its Key is enough) and the
 //!   file toolboxes (their cards wait in the conversation they wrote); not the 题库 SKILLs.
 //! - Not a tool, ever: starting / stopping models, 芝麻开门, import / export, backups (act/).
 
@@ -268,19 +269,30 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: EXCEL,
         name: "general-excel-toolkit",
-        tool: toolbox::EXCEL_TOOL,
+        tool: "excel_read",
         flow: &[
-            s("问题"),
-            check("要新建一个 Excel？", "是", &["表和内容放进卡片", "你选文件夹、点「保存」才存"], "", "改已有的"),
-            s("附件或知识库里的 .xlsx，读成一行行带位置的格子"),
-            s("柚子提出修改：改格子、加行、删行"),
-            check("改不了（合并的格子、设了保护的表，有图表的表不能加删行）？", "是", &["不放进卡片，告诉柚子为什么"], "柚子提出修改：改格子、加行、删行", "能改"),
-            s("放进确认卡片（同一格再改就换掉）"),
-            s("你勾选、点「写入文件」"),
-            check("文件这之间被改过？", "是", &["不写，要重新读"], "", "没有"),
-            s("写入文件（下面的行和公式挪好，样式不动，不留备份）"),
+            s("这个问题带的表格、知识库里的表格（.xlsx、.xlsm、.csv、.tsv 能改）"),
+            s("先看结构、按行号读或按字找（读的是原文件现在的样子）"),
+            check("要改或新建？", "否", &["回答标出处"], "", "是"),
+            check("装着的 engine 能改？", "否", &["只读，插件库里说要新的 engine"], "", "能"),
+            s("柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象"),
+            check("有一处被拒绝？", "是", &["整批不进卡片，原因交给柚子"], "柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象", "没有"),
+            s("放进确认卡片（第几步、每一处改动）"),
+            again("接着改就照卡片改完的样子（一条回答只改一个文件）", "柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象"),
+            s("你勾选（只能取消最后一步的）、点「写入文件」"),
+            check("文件这之间被改过？", "是", &["不写，要重新改"], "", "没有"),
+            s("从原文件照勾的重做一遍"),
+            check("有一步没成？", "是", &["不写，卡片上写原因"], "", "都成了"),
+            s("写入文件（不留备份；新建的你选文件夹、点「保存」才存）"),
         ],
-        features: &["改格子里的数字、文字、日期和公式，空格子能填", "加行、删行，下面的行和用到它们的公式跟着挪", "新建一个 .xlsx，你点「保存」才存", "只认 .xlsx，只改附件和知识库里的；不留备份，文件被改过就不写", "定时任务也能用：卡片留在那次的对话里，你点了才写"],
+        features: &[
+            "读 .xlsx、.xlsm、.xls、.xlsb、.ods、CSV、TSV：按行号读、按条件查、按字找",
+            "改格子和公式、增删行列（下面的公式跟着挪）、排序、填充、格式、表、图表、图片、表格对象",
+            "新建一个 .xlsx，你点「保存」才存",
+            "改动先进确认卡片，你勾了才写；只改附件和知识库里的，不留备份，文件被改过就不写",
+            "开发版不借这台 Mac 的 Excel；页图只给云端模型",
+            "定时任务也能用：卡片留在那次的对话里，你点了才写",
+        ],
         keys: &[],
         auto: true,
     },
@@ -363,6 +375,9 @@ pub struct Ctx {
     pub scheduled: bool,
     /// A PDF to read: the question carries one, or there is a 知识库 (PDF 工具箱).
     pub pdf: bool,
+    /// A table to read or change: the question carries one, or there is a 知识库 (Excel 工具箱's tools but
+    /// excel_create).
+    pub tables: bool,
 }
 
 pub fn skill(key: &str) -> Option<&'static Skill> {
@@ -473,12 +488,12 @@ pub fn tools(skills: &[&'static Skill]) -> Vec<Value> {
     out
 }
 
-/// A skill's own tool (None: the PDF 工具箱, whose tools are all the engine's).
+/// A skill's own tool (None: the PDF 工具箱 and Excel 工具箱, whose tools are all the engine's).
 pub fn definition(sk: &Skill) -> Option<Value> {
     let s = |d: &str| json!({ "type": "string", "description": d });
     let titles = |d: &str| json!({ "type": "array", "items": { "type": "string" }, "description": d });
     Some(sk)
-        .filter(|sk| sk.key != PDF)
+        .filter(|sk| sk.key != PDF && sk.key != EXCEL)
         .map(|sk| {
             let (description, props, required): (&str, Value, Vec<&str>) = match sk.key {
                 BOOKS => ("按书名查作者、国家、类型、出版年（Wikidata、Open Library）。补书的信息、核对推荐的书时用，一次可以查几本。", json!({ "titles": titles("书名（中文名或原名），最多 5 个"), "author": s("作者（知道的话，帮着分辨同名的书）") }), vec!["titles"]),
@@ -487,7 +502,6 @@ pub fn definition(sk: &Skill) -> Option<Value> {
                 SEEKER => return seeker::tool(),
                 QBANK_RESUME | QBANK_GENERAL | QBANK_JOB => return qbank::tool(sk.tool),
                 WORD => return toolbox::tool(true),
-                EXCEL => return toolbox::excel_tool(),
                 TEXT => return toolbox::tool(false),
                 KB => return super::knowledge::tool(),
                 _ => ("在网上搜（Tavily）。", json!({ "query": s("搜索词：说清要找什么，不要带用户的私人信息") }), vec!["query"]),
@@ -504,10 +518,11 @@ pub fn instructions(skills: &[&Skill], forced: &[String]) -> String {
     instructions_with(skills, forced, &|name| cat.has(name), &|k| md::default(k).to_string())
 }
 
-/// `instructions` with each SKILL.md as I changed it (a reply).
-pub fn instructions_in(conn: &Connection, skills: &[&Skill], forced: &[String]) -> String {
+/// `instructions` with each SKILL.md as I changed it (a reply); Excel 工具箱's tools named as this reply has them
+/// (`offered`: depends on its tables, the mode, the model, the scene).
+pub fn instructions_in(conn: &Connection, skills: &[&Skill], forced: &[String], offered: &[&str]) -> String {
     let cat = enginekit::known();
-    instructions_with(skills, forced, &|name| cat.has(name), &|k| super::prompts::part(conn, &md::key(k)))
+    instructions_with(skills, forced, &|name| if name.starts_with("excel_") { offered.contains(&name) } else { cat.has(name) }, &|k| super::prompts::part(conn, &md::key(k)))
 }
 
 /// The PDF 工具箱's line: only the tools this reply has (`has`); none of them, no line.
@@ -535,6 +550,23 @@ fn pdf_line(has: &dyn Fn(&str) -> bool) -> String {
     format!("{instead}\n  能用的：{}。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。{mathpix}", tools.join("，"))
 }
 
+/// Excel 工具箱's line: what this reply has of it (`has`); no excel_read, no line.
+fn excel_line(has: &dyn Fn(&str) -> bool) -> String {
+    let writes = ["excel_edit", "excel_create", "excel_format", "excel_sheet", "excel_chart", "excel_image", "excel_table"].into_iter().filter(|n| has(n)).collect::<Vec<_>>();
+    if !has("excel_read") {
+        // no table this time: only a new workbook
+        return if has("excel_create") { "\n  这次没有表格可读，只能用 excel_create 新建：只是提议，放进确认卡片，用户确认后才存。".into() } else { String::new() };
+    }
+    let write = if writes.is_empty() {
+        "这次只能读，改不了。".to_string()
+    } else {
+        format!("改用 {}：只是提议，放进确认卡片，用户确认后才写；check_only 只预览。", writes.join("、"))
+    };
+    let calc = if has("excel_calc") { "要公式的新结果用 excel_calc。" } else { "" };
+    let pages = if has("excel_pages") { "看打印的样子用 excel_pages（页图）。" } else { "" };
+    format!("\n  先 excel_outline 看结构，再按行号 excel_read、按字 excel_find。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。行号、列字母一律是文件里的物理位置。{write}{calc}{pages}")
+}
+
 /// `instructions` with the engine tools this reply has (`has`: by name) and the SKILL.md of each (`skill_md`: by key).
 /// Each skill: its name and tool, when to use it, how (its body, indented); then what the program adds.
 pub fn instructions_with(skills: &[&Skill], forced: &[String], has: &dyn Fn(&str) -> bool, skill_md: &dyn Fn(&str) -> String) -> String {
@@ -545,12 +577,20 @@ pub fn instructions_with(skills: &[&Skill], forced: &[String], has: &dyn Fn(&str
     // PDFs are the PDF 工具箱's only while it can read one (files.rs `run`, knowledge.rs)
     let pdf = has("pdf_read");
     for sk in skills {
-        let tools = if sk.key == PDF { pdf_line(has) } else { String::new() };
-        if sk.key == PDF && tools.is_empty() {
+        let tools = match sk.key {
+            PDF => pdf_line(has),
+            EXCEL => excel_line(has),
+            _ => String::new(),
+        };
+        if (sk.key == PDF || sk.key == EXCEL) && tools.is_empty() {
             continue;
         }
         let (description, body) = md::split(sk.key, &skill_md(sk.key));
-        let tool = if sk.key == PDF { "pdf_*" } else { sk.tool };
+        let tool = match sk.key {
+            PDF => "pdf_*",
+            EXCEL => "excel_*",
+            _ => sk.tool,
+        };
         // the PDF 工具箱: what it stands in for after its description, the tools this reply has after its body
         let (instead, can) = tools.split_once('\n').unwrap_or(("", ""));
         s.push_str(&format!("\n- {}（{tool}）：{description}{instead}", sk.name));
@@ -798,7 +838,11 @@ fn infos(conn: &Connection, p: Env) -> Vec<SkillInfo> {
                 keys: s.keys.iter().map(|k| KeyInfo { account: k.account, label: k.label, required: k.required, saved: p.keys.has(k.account) }).collect(),
                 uses_contact: s.key == BOOKS || s.key == FILMS,
                 contact: contact(conn),
-                problem: if s.key == PDF { enginekit::pdf_problem() } else { None },
+                problem: match s.key {
+                    PDF => enginekit::pdf_problem(),
+                    EXCEL => enginekit::excel_problem(),
+                    _ => None,
+                },
                 mine: None,
             }
         })
@@ -906,9 +950,18 @@ pub fn mock_calls(question: &str, system: &str) -> Vec<(&'static str, Value)> {
             _ => out.push(("pdf_info", json!({ "file": file }))),
         }
     }
-    // 「存成 Excel」: Excel 工具箱 proposes a new workbook
+    // Excel 工具箱 (the engine's, offered only when the list has them): 「存成 Excel」 proposes a new workbook; a table
+    // named in the question is read (「把 预算.xlsx 的 B3 改成 3200」: changed)
     if ["存成", "写成", "做成", "新建"].iter().any(|w| q.contains(&format!("{w} Excel")) || q.contains(&format!("{w}Excel"))) {
-        out.push((toolbox::EXCEL_TOOL, json!({ "view": "create", "name": "柚子的表格", "sheets": [{ "name": "十月", "rows": [["项目", "金额", "日期"], ["房租", 3000, "2026-10-01"]] }] })));
+        out.push(("excel_create", json!({ "name": "柚子的表格", "sheets": [{ "name": "十月", "rows": [["项目", "金额", "日期"], ["房租", "3000", "2026-10-01"]] }] })));
+    }
+    if let Some(file) = q.split(|c: char| c.is_whitespace() || "，。？！、「」《》".contains(c)).find(|w| crate::youzi::drafts::fits(w) && w.contains('.')) {
+        let cell = q.split_once(file).and_then(|(_, r)| r.split_whitespace().find(|w| w.len() >= 2 && w.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && w[1..].chars().all(|c| c.is_ascii_digit())));
+        let to = q.split_once("改成").map(|(_, r)| r.trim().trim_end_matches(['。', '！']).to_string());
+        match (cell, to) {
+            (Some(cell), Some(value)) => out.push(("excel_edit", json!({ "file": file, "changes": [{ "cell": cell, "value": value }] }))),
+            _ => out.push(("excel_read", json!({ "file": file }))),
+        }
     }
     // 「按柚子银行的 JD 出 5 道突击题」「补 3 道通用题」: the 题库 SKILLs (job: the words between 按 and 的)
     if (q.contains('出') || q.contains('补')) && q.contains("道") && q.contains('题') {
@@ -999,12 +1052,14 @@ mod tests {
     fn tools_instructions_and_the_mock() {
         let all: Vec<&Skill> = SKILLS.iter().collect();
         let defs = tools(&all);
-        // twelve skills of one tool each, and the engine's tools (in tests engine-pdf's own list, all with PDF 工具箱)
+        // eleven skills of one tool each, and the engine's tools (in tests engine-pdf's and engine-excel's own lists: PDF
+        // 工具箱, Excel 工具箱; Excel's write tools without `items` are off)
         let cat = enginekit::catalog();
         let engine = &cat.tools;
-        assert!(engine.len() >= 7 && engine.iter().all(|(e, _)| e == "pdf"));
-        assert_eq!(defs.len(), 12 + engine.len());
-        assert!(engine.iter().all(|(_, t)| is_tool(&t.name) && by_tool(&t.name).map(|s| s.key) == Some(PDF) && defs.iter().any(|d| d["function"]["name"] == t.name)));
+        assert!(engine.iter().filter(|(e, _)| e == "pdf").count() >= 7 && engine.iter().all(|(e, _)| e == "pdf" || e == "excel"));
+        assert!(cat.has("excel_read") && !cat.has("excel_edit"));
+        assert_eq!(defs.len(), 11 + engine.len());
+        assert!(engine.iter().all(|(e, t)| is_tool(&t.name) && by_tool(&t.name).map(|s| s.key) == Some(if e == "pdf" { PDF } else { EXCEL }) && defs.iter().any(|d| d["function"]["name"] == t.name)));
         assert!(defs.iter().any(|t| t["function"]["name"] == files::TOOL) && defs.iter().any(|t| t["function"]["name"] == KB_TOOL));
         // 读文件 / 查知识库 / 文本工具箱 only where the question has something for them; Word 和 Excel 工具箱 always
         // (it can also make a new document)
@@ -1013,7 +1068,7 @@ mod tests {
         let p = crate::youzi::Youzi::init(&crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
         let keys = |ctx| offered(&c, p.env(), &[], ctx).iter().map(|s| s.key).collect::<Vec<_>>();
         assert_eq!(keys(Ctx::default()), [BOOKS, FILMS, WORD, EXCEL, SEEKER, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]);
-        assert_eq!(keys(Ctx { files: true, kb: true, text: true, scheduled: false, pdf: true }), [BOOKS, FILMS, FILES, KB, PDF, WORD, TEXT, EXCEL, SEEKER, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]);
+        assert_eq!(keys(Ctx { files: true, kb: true, text: true, scheduled: false, pdf: true, tables: true }), [BOOKS, FILMS, FILES, KB, PDF, WORD, TEXT, EXCEL, SEEKER, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]);
         // 定时任务: 联网搜索 without pressing anything, once it has its Key
         assert!(keys(Ctx { scheduled: true, ..Ctx::default() }).contains(&WEB) && !keys(Ctx::default()).contains(&WEB));
         set_switch(&c, WEB, Some(false), None).unwrap();
@@ -1040,5 +1095,13 @@ mod tests {
         assert_eq!(mock_calls("读一下 合同.pdf 第 2 页", "")[0], ("pdf_read", json!({ "file": "合同.pdf", "pages": [2] })));
         assert_eq!(mock_calls("合同.pdf 有几页", "")[0].0, "pdf_info");
         assert!(mock_calls("你好", "").is_empty());
+        // Excel 工具箱: what this reply has of it, the mock's calls (kept only when offered: data.rs)
+        assert!(text.contains("general-excel-toolkit（excel_*）") && text.contains("excel_outline 看结构") && text.contains("这次只能读"), "{text}");
+        let writing = instructions_with(&all, &[], &|n| ["excel_read", "excel_edit", "excel_create"].contains(&n), &|k| md::default(k).to_string());
+        assert!(writing.contains("改用 excel_edit、excel_create：只是提议，放进确认卡片") && !writing.contains("excel_calc"), "{writing}");
+        assert!(!none.contains("excel_"), "{none}");
+        assert_eq!(mock_calls("把 预算.xlsx 的 B3 改成 3200", "")[0], ("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "cell": "B3", "value": "3200" }] })));
+        assert_eq!(mock_calls("预算.xlsx 里最贵的是哪项", "")[0], ("excel_read", json!({ "file": "预算.xlsx" })));
+        assert_eq!(mock_calls("把这些存成 Excel", "")[0].0, "excel_create");
     }
 }

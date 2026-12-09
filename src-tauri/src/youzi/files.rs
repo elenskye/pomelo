@@ -6,7 +6,8 @@
 //! - Adding copies the bytes into youzi-files/ (random name, never overwriting) and extracts the text
 //!   once into segments: a PDF page, or a Markdown section, each at most 6000 characters. The same
 //!   bytes are stored once (sha256) while that copy is intact. Storing is not undoable (it only adds
-//!   a copy; 存储 in the 手册 cleans up, storage.rs).
+//!   a copy; 存储 in the 手册 cleans up, storage.rs). A table stored before youzi v56 is cut again from its copy the
+//!   first time its segments are read (`renew`).
 //! - Attachments belong to the question they were sent with; questions earlier on the path send
 //!   theirs again (chat.rs).
 
@@ -82,6 +83,11 @@ fn format_of(media: &str, url: bool) -> &'static str {
         m if m.starts_with("image/") => "图片",
         _ => "文本",
     }
+}
+
+/// Excel / CSV (TSV is stored as CSV).
+pub fn is_table_media(media: &str) -> bool {
+    matches!(format_of(media, false), "Excel" | "CSV")
 }
 
 pub fn is_image(media: &str) -> bool {
@@ -160,8 +166,8 @@ pub fn checked_bytes(path: &Path) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-/// `whole_tables`: every row of a big table as text (知识库 files are searched, not sent whole; 查表
-/// only exists for attachments).
+/// `whole_tables`: every row of a big table as text (知识库 files are searched, not sent whole; the rest of an
+/// attachment's big table is the engine's excel_read / excel_find).
 pub fn read(path: &Path, whole_tables: bool) -> Result<Prepared, String> {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).ok_or("请选择一个文件")?;
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -175,7 +181,7 @@ pub fn read(path: &Path, whole_tables: bool) -> Result<Prepared, String> {
         "xlsx" | "xlsm" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "xls" => "application/vnd.ms-excel",
         "ods" => "application/vnd.oasis.opendocument.spreadsheet",
-        "csv" => "text/csv",
+        "csv" | "tsv" => "text/csv",
         e => super::office::image_type(e).ok_or("只支持文本、Markdown、PDF、Word、PowerPoint、Excel、CSV 和图片")?,
     };
     let data = checked_bytes(path)?;
@@ -415,10 +421,34 @@ pub fn info(conn: &Connection, id: i64) -> Result<Option<FileInfo>, String> {
     conn.query_row(&format!("SELECT {INFO_COLS} FROM artifacts a WHERE a.id = ?1"), [id], info_row).optional().map_err(err)
 }
 
+/// A copy's segments, a table stored before youzi v56 cut again first (`renew`).
 pub fn segments(conn: &Connection, id: i64) -> Result<Vec<Segment>, String> {
+    if let Some(db) = conn.path().filter(|p| !p.is_empty()) {
+        renew(conn, &crate::paths::youzi_files_beside(Path::new(db)), id)?;
+    }
     let mut st = conn.prepare("SELECT ordinal, page_start, page_end, heading, content FROM artifact_segments WHERE artifact_id = ?1 ORDER BY ordinal").map_err(err)?;
     let rows = st.query_map([id], |r| Ok(Segment { ordinal: r.get(0)?, page_start: r.get(1)?, page_end: r.get(2)?, heading: r.get(3)?, content: r.get(4)? })).map_err(err)?;
     rows.collect::<Result<_, _>>().map_err(err)
+}
+
+/// A table stored before youzi v56 (`artifacts.old_table`: rows numbered from the first data row, a big one pointing at
+/// the gone pomelo_table) is cut again from its copy, once, as adding it would now (physical row numbers, the engine's
+/// excel_read / excel_find for the rest). A copy that is gone or can't be read keeps its old segments.
+pub fn renew(conn: &Connection, dir: &Path, id: i64) -> Result<(), String> {
+    let old: Option<(String, bool)> = conn.query_row("SELECT display_name, old_table FROM artifacts WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?;
+    let Some((name, true)) = old else { return Ok(()) };
+    let Ok(path) = path_of(conn, dir, id) else { return Ok(()) };
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let Ok(sheets) = super::office::read_table(&path, &ext) else { return Ok(()) };
+    let (segs, rows) = super::office::table_segments(&sheets, &name, false);
+    let tx = Tx::begin(conn)?;
+    tx.execute("DELETE FROM artifact_segments WHERE artifact_id = ?1", [id]).map_err(err)?;
+    for s in &segs {
+        tx.execute("INSERT INTO artifact_segments (artifact_id, ordinal, page_start, page_end, heading, content) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![id, s.ordinal, s.page_start, s.page_end, s.heading, s.content]).map_err(err)?;
+    }
+    let chars: i64 = segs.iter().map(|s| s.content.chars().count() as i64).sum();
+    tx.execute("UPDATE artifacts SET text_chars = ?1, row_count = ?2, old_table = 0 WHERE id = ?3", params![chars, rows, id]).map_err(err)?;
+    tx.commit()
 }
 
 /// A readable copy (not deleted, with text), or why not.
@@ -649,8 +679,8 @@ pub mod tests {
         ]));
         let p = prepare(&xlsx).unwrap();
         assert_eq!((format_of(p.media_type, false), p.row_count), ("Excel", Some(1)));
-        assert!(p.segments[0].content.contains("1. | 上海 | 2487 |"), "{}", p.segments[0].content);
-        // a big CSV keeps a preview; 查表 reads the copy again
+        assert!(p.segments[0].content.contains("2. | 上海 | 2487 |"), "{}", p.segments[0].content);
+        // a big CSV keeps a preview; the rest is the engine's excel_read / excel_find
         let mut csv = String::from("编号,名称\n");
         for i in 1..=300 {
             csv.push_str(&format!("{i},第{i}项\n"));
@@ -658,9 +688,8 @@ pub mod tests {
         let path = temp_file(&dir, "清单.csv", csv.as_bytes());
         let p = prepare(&path).unwrap();
         assert_eq!((p.row_count, p.segments.len()), (Some(300), 1));
-        assert!(p.segments[0].content.contains("前 50 行") && p.segments[0].content.contains("file 填「清单.csv」"));
-        let sheets = super::super::office::read_table(&path, "csv").unwrap();
-        assert!(super::super::office::table_query(&sheets, &serde_json::json!({ "view": "find", "keyword": "第299项" })).unwrap().contains("299. | 299 | 第299项 |"));
+        assert!(p.segments[0].content.contains("前 50 行") && p.segments[0].content.contains("file 填「清单.csv」") && p.segments[0].content.contains("51. | 50 | 第50项 |"), "{}", p.segments[0].content);
+        assert_eq!(read(&path, true).unwrap().segments.iter().filter(|s| s.content.contains("301. | 300 | 第300项 |")).count(), 1);
         // images: no text; a big one is shrunk for sending
         let png = dir.join("小.png");
         std::fs::write(&png, super::super::office::tests_png()).unwrap();
@@ -722,5 +751,39 @@ pub mod tests {
         std::fs::remove_file(path_of(&c, &dir.join("files"), a).unwrap()).unwrap();
         let b = add(&c, &dir, "笔记.md", b"# Hi\ntext");
         assert_ne!(a, b);
+    }
+
+    /// A table stored before youzi v56 is cut again the first time it is read (physical row numbers, no pomelo_table);
+    /// one whose copy is gone keeps its old segments.
+    #[test]
+    fn old_table_segments_are_cut_again_when_read() {
+        let root = crate::db::tests::temp_dir("youzi-old-table");
+        let mut c = Connection::open(root.join("youzi.db")).unwrap();
+        crate::db::configure(&c).unwrap();
+        crate::db::migrate_as(&mut c, crate::youzi::store::MIGRATIONS, None, crate::backup::Store::Youzi).unwrap();
+        let mut csv = String::from("编号,名称\n");
+        for i in 1..=300 {
+            csv.push_str(&format!("{i},第{i}项\n"));
+        }
+        let old = "表「清单」共 300 行 2 列，这里是表头和前 50 行（行号在前）。其他行没有给出：要看用 pomelo_table 查（file 填「清单.csv」，sheet 填「清单」）。\n| 编号 | 名称 |\n1. | 1 | 第1项 |";
+        let stored = |file: &str| {
+            c.execute("INSERT INTO artifacts (display_name, file_name, media_type, byte_count, sha256, text_chars, row_count, old_table) VALUES ('清单.csv', ?1, 'text/csv', 1, ?1, 1, 300, 1)", [file]).unwrap();
+            let id = c.last_insert_rowid();
+            c.execute("INSERT INTO artifact_segments (artifact_id, ordinal, heading, content) VALUES (?1, 0, '表「清单」', ?2)", params![id, old]).unwrap();
+            id
+        };
+        let files = crate::paths::youzi_files_beside(&root.join("youzi.db"));
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::write(files.join("a.csv"), &csv).unwrap();
+        let (a, gone) = (stored("a.csv"), stored("b.csv"));
+        let segs = segments(&c, a).unwrap();
+        let text: String = segs.iter().map(|s| s.content.as_str()).collect();
+        assert!(!text.contains("pomelo_table") && text.contains("2. | 1 | 第1项 |") && text.contains("file 填「清单.csv」"), "{text}");
+        assert_eq!(c.query_row("SELECT old_table, row_count FROM artifacts WHERE id = ?1", [a], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap(), (0, 300));
+        assert_eq!(segments(&c, a).unwrap(), segs);
+        assert_eq!(segments(&c, gone).unwrap()[0].content, old);
+        // a copy that can't be read keeps them too
+        std::fs::write(files.join("b.csv"), "\n\n").unwrap();
+        assert_eq!(segments(&c, gone).unwrap()[0].content, old);
     }
 }

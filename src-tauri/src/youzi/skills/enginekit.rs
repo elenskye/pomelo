@@ -4,11 +4,17 @@
 //! tools show after a restart); one that wasn't is read again after `RETRY`. Each engine's tools go with the 插件库 skill for that kind of file
 //! (`skill_of`): pdf → PDF 工具箱 (general-pdf-toolkit, 1.2.0), word → Word 工具箱, txt → 文本工具箱, excel → Excel 工具箱,
 //! web → 联网搜索; a new engine → 读文件. They are offered when their skill is (its switches, its keys).
-//! - Only the tools that change no file (`effects.writes = none`); the paid ones (Mathpix, Tavily) only in the real app
-//!   (mock mode has no simulated service here), Mathpix only with its keys (Pub2MD's), Tavily's with 联网搜索's key.
-//! - Files (`Allowed`): only the question's attachments (their stored copies) and the 知识库's files
-//!   (read in place); the model names one by its file name or the path 查知识库 view=files lists (`resolve`), Pomelo
-//!   hands the engine the real path and lets it read only those (`read`).
+//! - The tools that change no file (`effects.writes = none`), and Excel's write tools once they give `items` (agent-engine
+//!   1.2.0's mark, `CARDED`): those only propose, into the reply's card (drafts.rs). The other engines' write tools stay
+//!   off. The paid ones (Mathpix, Tavily) only in the real app (mock mode has no simulated service here), Mathpix only
+//!   with its keys (Pub2MD's), Tavily's with 联网搜索's key.
+//! - Borrowing this Mac's Excel (`BORROWS`, and `recalc` on any tool) only in the real app: mock mode (the dev app, tests,
+//!   a `POMELO_DATA_DIR` build) never opens Excel. excel_pages' page images are like pdf_render's: a cloud model's only,
+//!   counted with the reply's others.
+//! - Files (`Allowed`): only the question's attachments (their stored copies; a table Excel 工具箱 may change: the
+//!   original, as it is now) and the 知识库's files (read in place); the model names one by its file name or the path
+//!   查知识库 view=files lists (`resolve`), Pomelo hands the engine the real path and lets it read only those (`read`).
+//!   A file this reply already proposed changes to is read as the card leaves it (drafts.rs `Draft::over`).
 //! - Page images go to a cloud model, counted with the reply's others (chat.rs `MAX_IMAGES`); a local model gets
 //!   pdf_read without images and no pdf_render. pdf_read recognizes scanned pages (`ocr` on by default).
 //! - What a pdf_* tool reads is numbered as sources with the PDF place (cite.rs `pdf`: physical page, label, pdf_find's
@@ -37,6 +43,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const MATHPIX: [&str; 2] = ["pdf_mathpix_quote", "pdf_mathpix"];
+/// The tools that borrow this Mac's Excel (only in the real app).
+pub const BORROWS: [&str; 2] = ["excel_calc", "excel_pages"];
+/// The engines whose write tools propose into the reply's card (when they give `items`). Word's (also `check_only` and
+/// `items`) can join later.
+const CARDED: &[&str] = &["excel"];
 /// The account names of the Mathpix keys in the keychain (filled in on Pub2MD's page, used by both).
 pub const ID_ACCOUNT: &str = "mathpix-id";
 pub const KEY_ACCOUNT: &str = "mathpix-key";
@@ -76,7 +87,7 @@ impl Catalog {
         let raw: Vec<ToolSpec> = manifest.tools.iter().map(|t| t.spec.clone()).collect();
         let mut o = Overrides::new();
         for t in &manifest.tools {
-            if t.spec.effects.writes != Writes::None {
+            if t.spec.effects.writes != Writes::None && !carded(t) {
                 o.insert(t.spec.name.clone(), Override { disabled: true, ..Override::default() });
             }
         }
@@ -100,6 +111,11 @@ impl Catalog {
     pub fn has(&self, name: &str) -> bool {
         self.get(name).is_some()
     }
+}
+
+/// A write tool whose changes go into the reply's card: one of `CARDED`'s that gives `items`.
+fn carded(t: &engine_core::runtime::RemoteSpec) -> bool {
+    CARDED.contains(&t.engine.as_str()) && t.spec.result_schema["properties"].get("items").is_some()
 }
 
 /// Finds `engine`, checks its version, reads its list.
@@ -153,11 +169,31 @@ pub fn known() -> Arc<Catalog> {
     CATALOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(c, _)| c.clone()).unwrap_or_default()
 }
 
+/// Tests: engine-pdf's and engine-excel's own lists (as pinned: Excel's write tools without `items`, so off).
 #[cfg(test)]
 fn built_in() -> Catalog {
+    Catalog::from_manifest(None, &built_in_manifest()).expect("engine-pdf's and engine-excel's own lists")
+}
+
+#[cfg(test)]
+pub fn built_in_manifest() -> Manifest {
     let kit = engine_pdf::tools::toolkit_with_mathpix(engine_pdf::mathpix::Options::default());
-    let tools = kit.manifest().iter().map(|spec| engine_core::runtime::RemoteSpec { spec: spec.clone(), engine: "pdf".into() }).collect();
-    Catalog::from_manifest(None, &Manifest { version: engine_core::VERSION.into(), features: Default::default(), tools, skipped: vec![] }).expect("engine-pdf's own list")
+    let pdf = kit.manifest().iter().map(|spec| engine_core::runtime::RemoteSpec { spec: spec.clone(), engine: "pdf".into() });
+    let excel = engine_excel::tools::manifest().into_iter().map(|spec| engine_core::runtime::RemoteSpec { spec, engine: "excel".into() });
+    Manifest { version: engine_core::VERSION.into(), features: Default::default(), tools: pdf.chain(excel).collect(), skipped: vec![] }
+}
+
+/// The installed `engine`'s list when its Excel write tools give `items` (1.2.0), for the tests that propose into a
+/// card; None (the test says so and passes) when it is older: `pnpm check` stays green before 1.2.0 is installed, and
+/// `ENGINE_BIN=<a 1.2.0 build>` runs them.
+#[cfg(test)]
+pub fn carding_for_tests() -> Option<Catalog> {
+    let c = installed_for_tests()?;
+    if !c.has("excel_edit") {
+        eprintln!("skipped: 装着的 engine 的 excel_edit 没有 items（要 agent-engine 1.2.0；ENGINE_BIN 指一个新的构建来跑）");
+        return None;
+    }
+    Some(c)
 }
 
 /// `POMELO_SKIP_ENGINE_TESTS` is set: the tests that need the installed `engine` pass without running.
@@ -206,6 +242,19 @@ pub fn pdf_problem() -> Option<String> {
     problem_of(&c)
 }
 
+/// What the 插件库 says under Excel 工具箱: no `engine` (or no excel_read), or one too old to change a file.
+pub fn excel_problem() -> Option<String> {
+    let c = CATALOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(c, _)| c.clone())?;
+    excel_problem_of(&c)
+}
+
+fn excel_problem_of(cat: &Catalog) -> Option<String> {
+    if !cat.has("excel_read") {
+        return Some(cat.problem.as_deref().map_or_else(|| "engine 里没有 excel_read".to_string(), |p| clip(p, 40)));
+    }
+    (!cat.has("excel_edit")).then(|| "只能读：改要新的 engine".to_string())
+}
+
 fn problem_of(cat: &Catalog) -> Option<String> {
     if cat.has("pdf_read") {
         return None;
@@ -226,6 +275,11 @@ pub fn skill_of(name: &str) -> &'static str {
     }
 }
 
+/// A tool that changes a file: only Excel's that propose into the card are in the list (`carded`).
+pub fn writes(name: &str) -> bool {
+    known().get(name).is_some_and(|(_, s)| s.effects.writes != Writes::None)
+}
+
 /// A tool that costs money (Mathpix, Tavily).
 pub fn metered(name: &str) -> bool {
     known().get(name).is_some_and(|(_, s)| matches!(s.cost, Cost::Metered { .. }))
@@ -235,6 +289,38 @@ pub fn metered(name: &str) -> bool {
 pub fn definitions(skill_keys: &[&str]) -> Vec<Value> {
     let specs: Vec<ToolSpec> = catalog().tools.iter().filter(|(_, s)| skill_keys.contains(&skill_of(&s.name))).map(|(_, s)| s.clone()).collect();
     engine_core::overrides::to_openai(&specs)
+}
+
+/// What a reply may be given of them.
+#[derive(Debug, Clone, Copy)]
+pub struct Offer {
+    /// The real app: may borrow this Mac's Excel.
+    pub real: bool,
+    /// A cloud model: may look at page images.
+    pub cloud: bool,
+    /// May propose changes to files (not Worker).
+    pub writes: bool,
+    /// Has a table to read or change (`skills::Ctx::tables`): else Excel 工具箱 only makes a new one (excel_create).
+    pub tables: bool,
+}
+
+/// `definitions` for this reply: mock mode without what borrows Excel (`BORROWS`, `recalc`), a local model without
+/// excel_pages, a scene that may not propose without the write tools, no table without Excel's but excel_create.
+pub fn offered(skill_keys: &[&str], o: Offer) -> Vec<Value> {
+    let mut defs = definitions(skill_keys);
+    defs.retain(|d| {
+        let n = d["function"]["name"].as_str().unwrap_or("");
+        let excel = known().get(n).is_some_and(|(e, _)| e == "excel");
+        (o.real || !BORROWS.contains(&n)) && (o.cloud || n != "excel_pages") && (o.writes || !writes(n)) && (o.tables || !excel || n == "excel_create")
+    });
+    if !o.real {
+        for d in &mut defs {
+            if let Some(p) = d["function"]["parameters"]["properties"].as_object_mut() {
+                p.remove("recalc");
+            }
+        }
+    }
+    defs
 }
 
 /// The ledger and the name Pomelo calls the engine with (`Who`): the real app into the shared ledger as 「Pomelo」;
@@ -319,11 +405,27 @@ pub struct Keys {
 }
 
 /// The model's arguments as this target may run them: a local model reads without images and can't render a page; a
-/// cloud model's images are capped at `room`. Err: what to tell the model instead.
-pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize) -> Result<Value, String> {
+/// cloud model's images are capped at `room`; mock mode (`real` false) never borrows Excel. Err: what to tell the model
+/// instead.
+pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize, real: bool) -> Result<Value, String> {
     // (pdf_read named only when the list has it)
     let read = if known().has("pdf_read") { "用 pdf_read 读" } else { "读" };
+    if !real {
+        if BORROWS.contains(&name) {
+            return Err("开发版借不了这台 Mac 的 Excel：用 excel_read 读文件里存的值。".into());
+        }
+        if let Some(o) = args.as_object_mut() {
+            o.remove("recalc");
+        }
+    }
     match name {
+        "excel_pages" if !cloud => Err("现在用的是本地模型，看不了页图：用 excel_read 读格子（告诉用户要看排版得换云端模型）。".into()),
+        "excel_pages" if room == 0 => Err("这条回答已经看了够多的图片，不能再看了：用 excel_read 读格子。".into()),
+        "excel_pages" => {
+            let asked = args["limit"].as_u64().unwrap_or(4);
+            args["limit"] = json!(asked.clamp(1, room as u64));
+            Ok(args)
+        }
         "pdf_render" if !cloud => Err(format!("现在用的是本地模型，看不了页图：{read}这一页的文字（告诉用户要看图得换云端模型）。")),
         "pdf_render" if room == 0 => Err(format!("这条回答已经看了够多的图片，不能再看了：{read}文字。")),
         "pdf_read" => {
@@ -369,6 +471,17 @@ pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], k
                 read.push(a.path.clone());
             }
         }
+        // excel_image's pictures (the question's images, drafts.rs): handed over as their real paths too
+        if name == "excel_image" {
+            for key in ["add", "replace"] {
+                for item in o.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten() {
+                    let Some(want) = item["path"].as_str() else { continue };
+                    let a = resolve(allowed, want)?;
+                    item["path"] = json!(a.path.to_string_lossy());
+                    read.push(a.path.clone());
+                }
+            }
+        }
     }
     let (app, ledger) = who;
     let mut context = Context { app: Some(app), read, ledger, overrides: cat.overrides.clone(), ..Context::default() };
@@ -387,7 +500,7 @@ pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], k
 }
 
 /// The real paths in what the engine said, back to the names the model knows.
-fn back_to_names(text: &str, allowed: &[Allowed]) -> String {
+pub fn back_to_names(text: &str, allowed: &[Allowed]) -> String {
     let mut t = text.to_string();
     for a in allowed {
         t = t.replace(&*a.path.to_string_lossy(), &a.id);
@@ -565,11 +678,11 @@ mod tests {
 
     #[test]
     fn a_local_model_reads_without_images_and_a_cloud_one_within_the_room_left() {
-        assert!(adjust("pdf_render", json!({}), false, 8).is_err());
-        assert!(adjust("pdf_render", json!({}), true, 0).is_err());
-        assert_eq!(adjust("pdf_read", json!({ "file": "a" }), false, 8).unwrap()["images"], false);
-        assert_eq!(adjust("pdf_read", json!({ "max_images": 9 }), true, 3).unwrap()["max_images"], 3);
-        assert_eq!(adjust("pdf_find", json!({ "query": "x" }), false, 0).unwrap()["query"], "x");
+        assert!(adjust("pdf_render", json!({}), false, 8, false).is_err());
+        assert!(adjust("pdf_render", json!({}), true, 0, false).is_err());
+        assert_eq!(adjust("pdf_read", json!({ "file": "a" }), false, 8, false).unwrap()["images"], false);
+        assert_eq!(adjust("pdf_read", json!({ "max_images": 9 }), true, 3, false).unwrap()["max_images"], 3);
+        assert_eq!(adjust("pdf_find", json!({ "query": "x" }), false, 0, false).unwrap()["query"], "x");
     }
 
     #[test]
@@ -645,7 +758,7 @@ mod tests {
         let keys = Keys::default();
         let mut sources = Sources::default();
         // read two pages with images (a cloud model with room for one)
-        let args = adjust("pdf_read", json!({ "file": "假期.pdf", "pages": [1, 2] }), true, 1).unwrap();
+        let args = adjust("pdf_read", json!({ "file": "假期.pdf", "pages": [1, 2] }), true, 1, false).unwrap();
         let out = done(run(&cat, "pdf_read", &args, &all, &keys));
         let (a, images) = answer("pdf_read", resolve(&all, "假期.pdf").ok(), &all, &out, &mut sources, true, 1, 2, 4000);
         assert_eq!(a.label, "PDF · 读《假期.pdf》第 1–2 页");
@@ -661,7 +774,7 @@ mod tests {
         assert_eq!((hit.artifact_id, hit.pdf_page), (Some(7), Some(2)));
         assert!(hit.pdf_rects.as_ref().is_some_and(|r| !r.is_empty() && r[0][2] > 0.0));
         // a local model: no image is sent
-        let out = done(run(&cat, "pdf_read", &adjust("pdf_read", json!({ "file": "合同.pdf", "pages": [1] }), false, 8).unwrap(), &all, &keys));
+        let out = done(run(&cat, "pdf_read", &adjust("pdf_read", json!({ "file": "合同.pdf", "pages": [1] }), false, 8, false).unwrap(), &all, &keys));
         let (_, images) = answer("pdf_read", resolve(&all, "合同.pdf").ok(), &all, &out, &mut sources, false, 8, 0, 4000);
         assert!(images.is_empty());
         // a file that isn't this question's: not even handed to the engine

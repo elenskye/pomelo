@@ -1157,50 +1157,6 @@ async fn load_images(app: &AppHandle, sources: &[reading::Source]) -> Result<Vec
     .map_err(|e| e.to_string())?
 }
 
-/// Big tables the question carries (its attachments): (artifact, name).
-fn big_tables(conn: &Connection, sources: &[reading::Source]) -> Vec<(i64, String)> {
-    let mut out: Vec<(i64, String)> = vec![];
-    for s in sources.iter().filter(|s| s.kind == reading::Kind::Attachment) {
-        if out.iter().any(|t| t.0 == s.artifact) {
-            continue;
-        }
-        if let Ok(Some(f)) = files::info(conn, s.artifact) {
-            if f.row_count.unwrap_or(0) > super::office::BIG_ROWS as i64 {
-                out.push((f.id, f.name));
-            }
-        }
-    }
-    out
-}
-
-/// pomelo_table: rows of one of the question's big tables (read again from its stored copy).
-fn table_lookup(app: &AppHandle, tables: &[(i64, String)], arguments: &str, budget: i64) -> data::Answer {
-    let args: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
-    let want = args["file"].as_str().unwrap_or("").trim().to_string();
-    let pick = tables.iter().find(|(_, n)| !want.is_empty() && (*n == want || n.contains(&want) || want.contains(n.as_str()))).or(if tables.len() == 1 { tables.first() } else { None });
-    let failed = |label: String, e: String| data::Answer { module: None, label, state: "failed", text: format!("没查成：{e}"), records: vec![] };
-    let Some((id, name)) = pick else {
-        return failed("查表 · 没有这个文件".into(), format!("要用 file 说是哪个表格（有：{}）", tables.iter().map(|t| t.1.as_str()).collect::<Vec<_>>().join("、")));
-    };
-    let st = app.state::<AppState>();
-    let dir = st.youzi.files_dir().to_path_buf();
-    let result = st.youzi.with_db(|c| files::path_of(c, &dir, *id)).and_then(|p| {
-        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        super::office::read_table(&p, &ext)
-    });
-    match result.and_then(|sheets| super::office::table_query(&sheets, &args)) {
-        Ok(text) => {
-            let mut lines: Vec<&str> = text.lines().collect();
-            while lines.len() > 3 && context::estimate(&lines.join("\n")) > budget.min(data::MAX_RESULT) {
-                lines.pop();
-            }
-            let cut = if lines.len() < text.lines().count() { "\n……后面的行放不下了，可以缩小范围再查" } else { "" };
-            data::Answer { module: None, label: format!("查表 · {name}"), state: "ok", text: format!("{}{cut}", lines.join("\n")), records: vec![] }
-        }
-        Err(e) => failed(format!("查表 · {name} · 没查成"), e),
-    }
-}
-
 /// What this answer may look up in Pomelo; None = nothing to offer (every module hidden…).
 pub(crate) struct Lookup {
     access: data::Access,
@@ -1308,7 +1264,7 @@ pub(crate) fn draft_situation(app: &AppHandle, session_id: i64, cloud: bool) -> 
         })
         .unwrap_or((tools::Scene::Chat, None, (None, None), false));
     let text = kb.is_some() && st.youzi.with_db(|c| st.search.with_db(|s| Ok(!skills::toolbox::editable(c, Some(s), &[], None, kb.as_ref(), false).is_empty()))).unwrap_or(false);
-    let ctx = skills::Ctx { files: false, kb: kb.is_some(), text, scheduled: false, pdf: kb.is_some() };
+    let ctx = skills::Ctx { files: false, kb: kb.is_some(), text, scheduled: false, pdf: kb.is_some(), tables: kb.is_some() };
     (scene, tools::Situation { ctx, groups, memo_groups, temp, ..Default::default() })
 }
 
@@ -1410,8 +1366,6 @@ struct AppHost<'a> {
     sources: Sources,
     /// The question as asked (date words for proposals).
     question: String,
-    /// Its big tables (pomelo_table).
-    tables: Vec<(i64, String)>,
     /// Its files (读文件) and the 知识库 it may search (查知识库).
     materials: Vec<skills::files::Material>,
     kb: Option<knowledge::Scope>,
@@ -1419,6 +1373,8 @@ struct AppHost<'a> {
     word_files: Vec<skills::toolbox::Editable>,
     text_files: Vec<skills::toolbox::Editable>,
     excel_files: Vec<skills::toolbox::Editable>,
+    /// Excel 工具箱's changes so far in this reply (drafts.rs): the file as the card leaves it.
+    draft: super::drafts::Draft,
     /// 查知识库's look: images waiting to be sent, and how many this reply looked at.
     images: Vec<Image>,
     looked: usize,
@@ -1483,13 +1439,25 @@ impl AppHost<'_> {
         Ok(text)
     }
 
-    /// The files this question may hand the engine: its own files (stored copies) and its 知识库's.
+    /// The files this question may hand the engine: its own files (stored copies; a table Excel 工具箱 may change: the
+    /// original) and its 知识库's; the file this reply proposed changes to as the card leaves it.
     fn engine_files(&self) -> Vec<skills::enginekit::Allowed> {
         let st = self.app.state::<AppState>();
         let dir = st.youzi.files_dir().to_path_buf();
         let mut out: Vec<skills::enginekit::Allowed> = st
             .youzi
-            .with_db(|c| Ok(self.materials.iter().filter_map(|m| files::path_of(c, &dir, m.artifact).ok().map(|path| skills::enginekit::Allowed { id: m.name.clone(), path, artifact: Some(m.artifact), kb: None })).collect()))
+            .with_db(|c| {
+                Ok(self
+                    .materials
+                    .iter()
+                    .filter_map(|m| {
+                        // a table Excel 工具箱 may change: its original as it is now (else the stored copy, read only)
+                        let original = self.excel_files.iter().any(|f| f.name == m.name).then(|| files::source_of(c, m.artifact).ok().flatten()).flatten().map(std::path::PathBuf::from);
+                        let path = original.or_else(|| files::path_of(c, &dir, m.artifact).ok())?;
+                        Some(skills::enginekit::Allowed { id: m.name.clone(), path, artifact: Some(m.artifact), kb: None })
+                    })
+                    .collect())
+            })
             .unwrap_or_default();
         if let Some(scope) = &self.kb {
             let listed = st.search.with_db(|c| knowledge::listed(c, scope)).unwrap_or_default();
@@ -1498,6 +1466,7 @@ impl AppHost<'_> {
                 Some(skills::enginekit::Allowed { id: l.shown.clone(), path, artifact: None, kb: Some(knowledge::KbRef { source: l.source.id, path: l.path.clone(), library: l.library.clone() }) })
             }));
         }
+        self.draft.over(&mut out);
         out
     }
 
@@ -1509,11 +1478,15 @@ impl AppHost<'_> {
         let failed = |text: String| data::Answer { module: None, label: format!("引擎 · {name} · 没成"), state: "failed", text: format!("没成：{text}"), records: vec![] };
         let cloud = matches!(self.target, Target::Cloud { .. });
         let room = MAX_IMAGES.saturating_sub(self.looked);
-        let args = match enginekit::adjust(&name, serde_json::from_str(&call.arguments).unwrap_or_default(), cloud, room) {
+        let real = self.app.state::<AppState>().youzi.mode == super::Mode::Real;
+        let args = match enginekit::adjust(&name, serde_json::from_str(&call.arguments).unwrap_or_default(), cloud, room, real) {
             Ok(a) => a,
             Err(e) => return failed(e),
         };
         let allowed = self.engine_files();
+        if enginekit::writes(&name) {
+            return self.engine_write(&name, &args, &allowed).await;
+        }
         let file = args["file"].as_str().and_then(|f| enginekit::resolve(&allowed, f).ok()).cloned();
         let st = self.app.state::<AppState>();
         let mode = st.youzi.mode;
@@ -1552,6 +1525,45 @@ impl AppHost<'_> {
             Ok(Ok(engine_core::runtime::Called::Failed(e))) => enginekit::failed(&name, &e),
             Ok(Err(e)) => failed(e),
             Err(e) => failed(e.to_string()),
+        }
+    }
+
+    /// Excel 工具箱's write tools (drafts.rs): the call runs off the lock on the reply's latest version; what it made
+    /// goes into the card (or, rejected or a preview, only to the model).
+    async fn engine_write(&mut self, name: &str, args: &serde_json::Value, allowed: &[skills::enginekit::Allowed]) -> data::Answer {
+        use skills::enginekit;
+        let failed = |text: String| data::Answer { module: None, label: format!("Excel 工具箱 · {name} · 没成"), state: "failed", text: format!("没成：{text}"), records: vec![] };
+        if self.reads_only {
+            return failed("你只能读文件，不能改或新建。".into());
+        }
+        let st = self.app.state::<AppState>();
+        let plan = match st.youzi.with_db(|c| super::drafts::plan(c, &self.draft, &self.excel_files, name, args)) {
+            Ok(p) => p,
+            Err(e) => return failed(e),
+        };
+        let who = enginekit::app_and_ledger(st.youzi.mode);
+        let (p, a, done) = (plan.clone(), allowed.to_vec(), self.shared.done.clone());
+        let called = tauri::async_runtime::spawn_blocking(move || super::drafts::call(&enginekit::known(), &p, &a, who, &|| done.load(std::sync::atomic::Ordering::SeqCst))).await;
+        let out = match called {
+            Ok(Ok(engine_core::runtime::Called::Done(out))) => out,
+            Ok(Ok(engine_core::runtime::Called::Failed(e))) => return enginekit::failed(name, &e),
+            Ok(Ok(engine_core::runtime::Called::Quote { .. })) => return failed("要先问花钱".into()),
+            Ok(Err(e)) => return failed(e),
+            Err(e) => return failed(e.to_string()),
+        };
+        let draft = &mut self.draft;
+        match st.youzi.with_db(|c| super::drafts::settle(c, draft, &plan, allowed, &out)) {
+            Ok((text, carded)) => {
+                if carded {
+                    if let Ok(Some(edit)) = st.youzi.with_db(|c| work::edit_of(c, self.shared.run_id)) {
+                        let _ = self.shared.channel.send(StreamEvent::Edit { edit });
+                    }
+                }
+                let file = plan.target.as_ref().map_or_else(|| args["name"].as_str().unwrap_or("").to_string(), |t| t.id.clone());
+                let what = if carded { "放进卡片" } else if super::drafts::previewed(&plan) { "预览" } else { "没放进卡片" };
+                data::Answer { module: None, label: format!("Excel 工具箱 · {name} · {file} · {what}"), state: if carded || super::drafts::previewed(&plan) { "ok" } else { "failed" }, text, records: vec![] }
+            }
+            Err(e) => failed(e),
         }
     }
 
@@ -1746,7 +1758,6 @@ impl Host for AppHost<'_> {
                 data::Answer { module: None, label: format!("我的技能 · {}", serde_json::from_str::<serde_json::Value>(&call.arguments).ok().and_then(|v| v["name"].as_str().map(|n| n.trim().trim_start_matches('/').to_string())).unwrap_or_default()), state: if found { "ok" } else { "failed" }, text, records: vec![] }
             }
             Some(H::Read) => cite::read(self.app, &self.access, &self.sources, &call.arguments, &self.today, budget),
-            Some(H::Table) => table_lookup(self.app, &self.tables, &call.arguments, budget),
             Some(H::File) if matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("images" | "look")) => {
                 let args: serde_json::Value = serde_json::from_str(&call.arguments).unwrap_or_default();
                 self.file_images(&args).await
@@ -1800,7 +1811,7 @@ impl Host for AppHost<'_> {
                 publish(self.app, self.shared, &self.sources, before);
                 a
             }
-            Some(H::Word | H::Text | H::Excel) if self.reads_only && !matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("files" | "read")) => {
+            Some(H::Word | H::Text) if self.reads_only && !matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("files" | "read")) => {
                 data::Answer { module: None, label: "工具箱 · 只能读".into(), state: "failed", text: "你只能列出和读文件（view 用 files 或 read），不能改或新建。".into(), records: vec![] }
             }
             Some(h @ (H::Word | H::Text)) => {
@@ -1811,23 +1822,6 @@ impl Host for AppHost<'_> {
                     .youzi
                     .with_db(|c| Ok(skills::toolbox::run(c, self.shared.run_id, files, word, &call.arguments, budget)))
                     .unwrap_or_else(|e| (data::Answer { module: None, label: "工具箱 · 没成".into(), state: "failed", text: format!("没成：{e}"), records: vec![] }, false));
-                if changed {
-                    if let Ok(Some(edit)) = st.youzi.with_db(|c| work::edit_of(c, self.shared.run_id)) {
-                        let _ = self.shared.channel.send(StreamEvent::Edit { edit });
-                    }
-                }
-                a
-            }
-            // a big workbook is read outside the database's lock
-            Some(H::Excel) => {
-                let (files, arguments) = (self.excel_files.clone(), call.arguments.clone());
-                let step = tauri::async_runtime::spawn_blocking(move || skills::toolbox::excel_plan(&files, &arguments, budget)).await;
-                let st = self.app.state::<AppState>();
-                let (a, changed) = match step {
-                    Ok(step) => st.youzi.with_db(|c| Ok(skills::toolbox::excel_commit(c, self.shared.run_id, step))),
-                    Err(e) => Err(e.to_string()),
-                }
-                .unwrap_or_else(|e| (data::Answer { module: None, label: "Excel 工具箱 · 没成".into(), state: "failed", text: format!("没成：{e}"), records: vec![] }, false));
                 if changed {
                     if let Ok(Some(edit)) = st.youzi.with_db(|c| work::edit_of(c, self.shared.run_id)) {
                         let _ = self.shared.channel.send(StreamEvent::Edit { edit });
@@ -2116,7 +2110,6 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
         request.system = [request.system.as_str(), task.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n");
         request.rounds = Some(janitor::ROUNDS);
     }
-    let tables = app.state::<AppState>().youzi.with_db(|c| Ok(big_tables(c, &request.sources))).unwrap_or_default();
     // 读文件: the question's files; 查知识库: the conversation's libraries under this model's rules
     let materials = skills::files::materials(&request.sources);
     let kb = if worker { None } else { app
@@ -2141,14 +2134,14 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
         let st = app.state::<AppState>();
         st.youzi.with_db(|c| Ok(st.search.with_db(|s| Ok(skills::toolbox::editable_excel(c, Some(s), &request.sources, kb.as_ref()))).unwrap_or_else(|_| skills::toolbox::editable_excel(c, None, &request.sources, None)))).unwrap_or_default()
     };
-    let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: !text_files.is_empty(), scheduled: request.read_only, pdf: offers_pdf(request.read_only, worker, kb.is_some(), &materials) };
+    let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: !text_files.is_empty(), scheduled: request.read_only, pdf: offers_pdf(request.read_only, worker, kb.is_some(), &materials), tables: kb.is_some() || materials.iter().any(|m| super::office::is_table(&skills::files::ext_of(&m.name))) };
     // earlier lookups go with their questions only where this model may still see them
     let scene = if jan { tools::Scene::Janitor } else if worker { tools::Scene::Worker } else if rec.is_some() { tools::Scene::Record } else if request.read_only { tools::Scene::Scheduled } else { tools::Scene::Chat };
     // 问我 not in 备份's automatic look (nobody may be there to answer)
     // the 记忆本 is written in the main conversation and a 子对话 with 写记忆 (2.0 P5, P6); a 子对话 has the groups it ticked
     // a 委派's own conversation has nobody to answer 问我 either; a 临时会话 doesn't delegate
     let ((groups, memo_groups), temp) = app.state::<AppState>().youzi.with_db(|c| Ok((session_tools(c, shared.session_id)?, is_temp(c, shared.session_id)))).unwrap_or(((None, None), false));
-    let situation = tools::Situation { asked: request.skills.clone(), ctx, tables: !tables.is_empty(), unattended: unattended(&request.prompt, delegated.is_some()), memo_groups, groups, temp };
+    let situation = tools::Situation { asked: request.skills.clone(), ctx, unattended: unattended(&request.prompt, delegated.is_some()), memo_groups, groups, temp };
     // 第一次见面's greeting: no tools nor how to look things up (12-06 正式版: 26K of them, and Flash Max wrote a reply to a
     // conversation it made up)
     let mut lookup = match access_for(&app, &route).filter(|_| question != memory::GREETING) {
@@ -2209,7 +2202,7 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     publish(&app, &shared, &sources, 0);
     let result = match lookup {
         Some(l) if !read => {
-            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), tables, materials, kb, word_files, text_files, excel_files, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
+            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, kb, word_files, text_files, excel_files, draft: super::drafts::Draft::new(shared.run_id), images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
             answer_with_lookups(&mut host, &l.tools, &l.forced, &question, l.cost, &counter, &request, messages, window, window - kept - max_tokens).await
         }
         _ => {
