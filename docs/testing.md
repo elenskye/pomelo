@@ -111,6 +111,7 @@
 - **主对话的整理和回想**：`?mock#/youzi` 里主对话往前有五天编好的旧对话；问「雅思目标改过吗」出「想起了」，问「回想测试」出「没回想 · 向量服务没开」。Rust：`youzi::tidy`（`thirty_days_are_summarised_folded_and_recalled`）、`youzi::recall`、`find`、`provider` 的 `anthropic_cache_breakpoints_where_marked`。
 - **记忆本**：`?mock&youzi=first#/youzi` 柚子先开口打招呼，说「叫我小柚」「/记住 不吃香菜」；`?mock&youzi=ready#/youzi/handbook` 的「记忆本」。Rust：`youzi::memory`、`undo` 的 `youzi_memory_changes_undo`、`chat` 的系统消息、`tools` 的 `chat_main` 快照。
 - **只读 MCP**：Rust `mcp`（进程内）和 `cargo test --test mcp`（真的起 `pomelo-mcp`，`POMELO_DATA_DIR` 指临时目录，数据是 `mcp::sample` 编的）。界面：`?mock#/youzi/handbook` →「MCP」。打包版：`Contents/MacOS/pomelo-mcp` 在包里、签过名；接 Claude Code 用临时的配置文件、不改它的设置：`claude -p "…" --mcp-config <临时 json> --strict-mcp-config`，json 里 `command` 是包里的 `pomelo-mcp`、`env` 的 `POMELO_DATA_DIR` 指编的数据，不碰真实数据目录。HTTP：`cargo test --test mcp`（`over_http_on_scratch_data`）、Rust `mcp::http`；接 Muse 时先用 `POMELO_MCP_SAMPLE=<空文件夹> cargo test --lib mcp::tests::sample_folder -- --ignored` 编数据，`POMELO_DATA_DIR=<那个文件夹> pomelo-mcp --http`，再 `cloudflared tunnel --url http://127.0.0.1:8765`（临时地址，不要登录），站主在 Muse App 加 `<地址>/mcp`；每个请求在 stderr 一行（客户端、工具、请求头的名字）。
+- **Muse（2.1 P5）**：Rust `mcp::oauth`、`mcp::http`（带登录走一遍）、`mcp::remote`。界面：`?mock#/youzi/handbook` →「MCP」打开 Muse 弹「允许」。整套连 Muse：打包版用临时数据（`sample_folder` 编的，Muse 开关已开）`POMELO_DATA_DIR=<文件夹> POMELO_MCP_TUNNEL=quick` 起，临时隧道的地址在手册「MCP」，站主在 Muse 加连接器、在临时数据那个窗口里点允许。
 - **搜索速度**：`cargo test --release --manifest-path src-tauri/Cargo.toml search_speed -- --ignored --nocapture`（20 万条编的数据：按字 0.1 秒内、按意思 0.3 秒内）。
 
 ## 真模型和真接口（都先问我）

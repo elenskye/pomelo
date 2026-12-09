@@ -170,6 +170,8 @@
 | `assistant.worker` · `assist.write` · `assist.fill` · `brief.*` · `rater.options` · `assistant.importer` · `assistant.pub2md` · `assistant.translate` | 各处选的预设（`profile:<id>`，空 = 柚子现在选的；`assist.*` 没存过：写是 Sonnet 写作、填是柚子现在选的）和各助手上一次的设置；今日简报提示词改过的在 `prompt_overrides`（`brief.prompt`）；Pub2MD 的细则在 `pub2md/mod.rs` |
 | `rater.word_folder` · `work.folder` | 「另存 Word」「保存为 Word」上次的文件夹（后者不在了用「文稿」） |
 | `mcp.enabled` | 只读 MCP 的总开关（默认关）；读了什么记在数据目录的 `mcp.log`（留最近 200 行），不在库里 |
+| `mcp.remote` · `mcp.remote.host` | Muse 的开关（默认关）和隧道用的域名；隧道进程号记在数据目录的 `mcp-tunnel.pid`（退出时删，上次没删的开时先停掉） |
+| `mcp.remote.auth` | Muse 登录的 `{clients, grants}`：注册过的客户端（最多 20 个，没授权的先挤掉）、允许过的授权（刷新令牌只存 SHA-256，用一次换一次）；时间是 unix 秒 |
 | `mcp.allowed` | 各模块能否发给 MCP，和 `data.cloud` 同一种写法和默认值、没有呦呦漫游和 DevJanitor；2.1 升级时照抄了当时的 `data.cloud` |
 | `ui.handbook` | 手册上次看的章 |
 
