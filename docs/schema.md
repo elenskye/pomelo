@@ -209,7 +209,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 ### 附件、资料
 
-**artifacts**（`youzi-files/` 里的副本；不进撤销）：`source_url` 是网页时副本是正文 Markdown；`source_path` 是点选、拖入的原文件（同样内容后加的换成它的位置）；`deleted_at` 副本删了，行留着。**artifact_segments**：PDF、PowerPoint 每页一段，文本按 Markdown 标题分节。**message_attachments**：问题带的附件。**reading_notes**：分段阅读时每页 / 每节的要点，属于那次 `reading` 调用，停了也留着。
+**artifacts**（`youzi-files/` 里的副本；不进撤销）：`source_url` 是网页时副本是正文 Markdown；`source_path` 是点选、拖入的原文件（同样内容后加的换成它的位置）；`deleted_at` 副本删了，行留着；`old_table` 是旧办法分段的表格（行号从第一行数据起算），下次读到时从副本重新分一遍。**artifact_segments**：PDF、PowerPoint 每页一段，文本按 Markdown 标题分节。**message_attachments**：问题带的附件。**reading_notes**：分段阅读时每页 / 每节的要点，属于那次 `reading` 调用，停了也留着。
 
 ### 记忆本
 
@@ -221,7 +221,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **message_edit_files**：旧问题用「改文件…」选的文件（不再新加）；改问题、重新生成时照抄。
 
-**file_edits**（一条回复的卡片：改一个文件，或新建 Word、Excel；删对话时一起删，不进撤销）：`kind`：`markdown` / `text` / `word` / `excel` / `new-word` / `new-excel`（新建的内容在唯一一行，`path` 是要存到的文件夹，存好后是文件）；`sha256` 读时的指纹。**file_edit_items**：每段一行，`paragraph` 从 1 起，`after` 空 = 删掉；Word 的是带格式标记的文字，空一行是这段后面加的新段落；Excel 每处一行，`paragraph` 是位置编号，`payload` 是改动（`excel.rs` 的 `Op`）。
+**file_edits**（一条回复的卡片：改一个文件，或新建 Word、Excel；删对话时一起删，不进撤销）：`kind`：`markdown` / `text` / `word` / `excel` / `new-word` / `new-excel`（新建的内容在唯一一行，`path` 是要存到的文件夹，存好后是文件）；`sha256` 读时的指纹。**file_edit_items**：每段一行，`paragraph` 从 1 起，`after` 空 = 删掉；Word 的是带格式标记的文字，空一行是这段后面加的新段落；Excel 每处一行，`step` 是第几步，`payload` 是引擎结果 `items` 里的那一条（新建的表多一个 `preview`）；没有 `step` 的是换引擎之前的卡片，只显示、不能写。**file_edit_steps**：Excel 卡片的每一步：工具名和参数（不带 `file`），写入时照它从原文件重做。
 
 ### 定时、简报、年度总结
 

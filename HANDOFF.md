@@ -9,7 +9,7 @@
 
 ## 没做完的
 
-1. **引擎的 Excel**：柚子只拿引擎里不出新文件的工具（`skills/enginekit.rs` 按 `effects.writes` 挡），改表仍走 Pomelo 自己的 `youzi/excel.rs`。等 agent-engine v1.2.0 的 Excel 做完再换成引擎（站主 12-06 定）。
+1. **Excel 工具箱换成引擎了，还没在打包版里点过**（12-09，agent-engine 的会话做的，`youzi/drafts.rs`）：卡片只在 `?mock` 里看过，「写入文件」「保存」两个命令只有 Rust 测试。装正式版前用临时数据目录点一遍。
 2. **Atlas**：12 月 31 日真模型第一次写完全年，照写出来的样子调各幕的提示词。
 
 ## 等站主做的
@@ -18,6 +18,9 @@
 - **P5 之前**：一个托管在 Cloudflare 的域名（或子域名）和 `cloudflared` 的登录。
 
 ## 要留意
+
+- **改、建 Excel 要 1.2.0 的 `engine`**：装着的是 1.1.1（没有带 `items` 的写工具），这时柚子对 Excel 只能读，新建也没有；现在的正式版（P1）还是旧写法，不受影响。**装下一次正式版之前**先等 agent-engine 发 `v1.2.0`、重装 `engine`，同时把 `Cargo.toml` 里三个引擎包改钉 `v1.2.0`。
+- **Excel 卡片的测试会自己跳过**：`drafts` 的测试真调装好的 `engine`，装的是旧的就跳过（打一行说明）；`ENGINE_BIN=<新构建的 engine>` 才真跑（见 `docs/testing.md`）。
 
 - **助手的内置提示词升级了**：只在那个助手「手册」里的那一行标点，纸签和柚子手册的左栏都不标（2.1.0 P3 起）。
 - **`pomelo-mcp --http` 没有登录**：只给 `POMELO_DATA_DIR` 指的临时数据（`mcp/http.rs` 的 `scratch_only`），P5 加了登录才能放开。

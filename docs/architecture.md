@@ -11,7 +11,7 @@
 | 数据层 | Rust + SQLite |
 | 柚子（AI） | Rust 用 reqwest 连模型、收流式回复；消息排版用 markdown-it、highlight.js、KaTeX |
 | 见字如面 | 自己的 `LiveText` 加 Bear 的 Flavor；Mermaid（真有流程图时才加载）；从 Bear 搬家调只读的 `bearcli`；PDF 用系统的 WebKit 排版、engine-pdf 合成，Word 自己写 XML（zip），不加依赖 |
-| 读写文件 | 共用引擎 agent-engine 的 engine-pdf（PDFKit 取字和画页、PDFium 补连字，静态链进 App，PDFium 的许可证随 App 带在 `THIRD_PARTY.txt`）、`textutil`（读 Word）、`sips`（缩图片）；`zip` + `quick-xml`（PowerPoint、改写 Word），`calamine`（表格），`dom_smoothie`（网页正文） |
+| 读写文件 | 共用引擎 agent-engine 的 engine-pdf（PDFKit 取字和画页、PDFium 补连字，静态链进 App，PDFium 的许可证随 App 带在 `THIRD_PARTY.txt`）、engine-excel（添加表格时读一遍，不开 feature）、`textutil`（读 Word）、`sips`（缩图片）；`zip` + `quick-xml`（PowerPoint、改写 Word），`calamine`（导入账单的表格），`dom_smoothie`（网页正文） |
 | 系统通知 | UserNotifications（`objc2-user-notifications`） |
 | 辅助脚本 | TypeScript（Node），不用 Python |
 
@@ -204,8 +204,8 @@
 - **柚子手册**（`handbook.rs`，只读）：一个命令把工具清单、提示词清单和每个子代理用的预设、提示词、工具、流程图一起交给手册页；流程图（`FLOWS`、Atlas 的 `yearly::FLOW`）照代码真实的判断和循环写，改流程要一起改。
 - **技能**（`skills/`）：开着、Key 齐了、并且「自己决定用」或这一条点名要它才给；点名的在系统消息里写明必须先用（不用 `tool_choice: required`，有的服务不认）。查到的都编号成出处。改过的技能说明存成提示词 `skill.<键>`（解析不了就用默认的）。
   - **我的技能**（`skills/mine.rs`）：一份 SKILL.md（`name` 是「/名字」，和内置的也不重名）加勾的工具（只能勾对话能用的）。点名或开了「自动」才算用上（定时任务只认自动的）；没点名的要用时先调 `pomelo_skill` 读正文。
-- **引擎工具**（`skills/enginekit.rs`）：柚子的 `pdf_*`、`word_*`、`txt_*`、`excel_*`、`web_*` 来自装好的 `engine` 命令（agent-engine），不编进 Pomelo：第一次要给工具时（或打开手册时）读一次 `engine tools`，读成了留到退出；重装 `engine` 后重开 Pomelo 就有新工具。每个引擎的工具跟那类文件的技能走，技能给了才给；只给不改文件的；花钱的只在正式版、有 Key 时给。每次调用起一个 `engine call`：模型写文件名或知识库路径，Pomelo 换成真实路径、只让引擎读这几份，结果里的路径换回名字。没装、太旧（`MIN_VERSION`）就不给这些工具，手册「技能」上写原因。花钱照引擎的规矩：引擎说要问时 `chat.rs` 先出「问我」卡片，同意了再调一次；账本在引擎里，所有 App 共用。开发版不给花钱的工具，也不记账。
-- **读文件**（`files.rs`、`office.rs`、`reading.rs`、`pdf.rs`）：添加时读一次存成分段文字；大表格只存表头和前几十行（「查表」从副本现读）；网页在 Rust 里下载。图片（包括文档里的图）只给云端，发前用 `sips` 缩小，在数据库锁外读。
+- **引擎工具**（`skills/enginekit.rs`）：柚子的 `pdf_*`、`word_*`、`txt_*`、`excel_*`、`web_*` 来自装好的 `engine` 命令（agent-engine），不编进 Pomelo：第一次要给工具时（或打开手册时）读一次 `engine tools`，读成了留到退出；重装 `engine` 后重开 Pomelo 就有新工具。每个引擎的工具跟那类文件的技能走，技能给了才给；只给不改文件的，Excel 的七个写工具除外（结果里带 `items` 的才给，也就是 1.2.0 起的 `engine`；只提议，见下面「Work」）；花钱的只在正式版、有 Key 时给；借本机 Excel 的（`excel_calc`、`excel_pages`、参数 `recalc`）只在真的运行方式里给。每次调用起一个 `engine call`：模型写文件名或知识库路径，Pomelo 换成真实路径、只让引擎读这几份，结果里的路径换回名字。没装、太旧（`MIN_VERSION`）就不给这些工具，手册「技能」上写原因。花钱照引擎的规矩：引擎说要问时 `chat.rs` 先出「问我」卡片，同意了再调一次；账本在引擎里，所有 App 共用。开发版不给花钱的工具，也不记账。
+- **读文件**（`files.rs`、`office.rs`、`reading.rs`、`pdf.rs`）：添加时读一次存成分段文字；表格用 engine-excel 读，行号是文件里的行号；大表格只存表头和前几十行（其余柚子用引擎的 `excel_read`、`excel_find` 从副本读）；网页在 Rust 里下载。图片（包括文档里的图）只给云端，发前用 `sips` 缩小，在数据库锁外读。
 - **挑选和检索**：档案记忆、知识库都是先按向量相似度取一批，再用重排挑至多 6 条，重排用不了只按相似度。**出处**（`cite.rs`）：一次回复拿到的统一编号，随回复存进 `youzi.db`；「读整条」读前再按规则查一遍。
 - **查数据**（`data.rs`）：Rust 先查能不能读、能不能发云端，再查、截短交回。钱来钱往的云端按两块算（收支、资产，`cloud_key`），查询、页面、卡片、搜索结果各按自己那块挡。
 - **面板帮手**（`assist.rs`）：一问一答；Rust 写好提示（界面只传编号），回答读成字段再查一遍才交给面板（日期真实、名字对上、链接是句子里写了的）。呦呦漫游在 `data.rs` 里「只帮忙、不读」（`HELP_ONLY`）。
@@ -218,7 +218,7 @@
 - **Pub2MD**：Mathpix 走 engine-pdf 的分步接口，上传一拿到就把引擎的续跑记录存进 `.pub2md/job.json`，「继续」不会再传一次。上传前照引擎的花钱规矩，过了门槛停在「等你确认」，点「上传」才传；花的钱只记在引擎的账本里。远端的识别结果不删（另存为要用它的图片链接，30 天）。预览放进不能跑脚本的 iframe；模拟版用引擎的假 Mathpix。
 - **Seeker**：模型每次只调一次、没有工具；发给模型的草稿带短编号，回答按编号查过才给差异或变成批注，对不上的略过。岗位关联、「做简历」、公司资料都先读 `pomelo.db` 再锁 `youzi.db`，不嵌套。Word 照内置模板里样板段落的格式一段段写。
 - **Rater**：题目、练习、面试都是一条一行 JSON，保存按版本号查、旧的进历史。题库 SKILL 只调一次模型、没有工具，模型回 JSON，Rust 按编号查过再交给页面或确认卡片。复盘 · 记录借一个私密、不进列表的柚子对话填表：聊天和填表不进撤销，存成复盘一步撤销。
-- **Work**：.docx 自己生成。改文件只改 Rust 列出的文件，提议逐段查过放进卡片（记下指纹），写入时文件变了就不写；Word 只改变了的字，其余原样，改不了的拒绝。**Excel 工具箱**：不加新库（zip + quick-xml；calamine 只读），只重写动到的表，挪不好的拒绝，写入时要求打开时全部重算。
+- **Work**：.docx 自己生成。改文件只改 Rust 列出的文件，提议逐段查过放进卡片（记下指纹），写入时文件变了就不写；Word 只改变了的字，其余原样，改不了的拒绝。**Excel 工具箱**（`drafts.rs`）：读、找、改、建都是引擎的 `excel_*`，Pomelo 不自己写表。写工具每调一次，就在这条回答的临时副本上真做一遍，成了算卡片里的一步（存下工具名和参数、引擎给的 `items`），之后的读和改都看改完的样子；有一处被引擎拒绝的整批不进卡片，引擎的话原样给模型。确认时先比原文件的指纹，再从原文件照各步重做（去勾的那几条拿掉），有一步不成就什么都不写。只有最后一步能去勾：前面的步被后面的步用着行号。
 - **DevJanitor**（规则见 `CLAUDE.md`「DevJanitor」）：
   - **假 Mac**（`fake.rs`）：大文件是稀疏文件，`.janitor-fake.json` 写着假的磁盘大小、在跑的程序、Docker；删除和废纸篓都在里面，命令不真跑。
   - **扫描**：只看名字、大小、时间，结果一次整个换进 `janitor.db`。问系统只用系统自带的命令和系统库，不加依赖；完全磁盘访问权限看 TCC.db 能不能打开（不弹框）。

@@ -14,6 +14,8 @@
 | P4 Muse 实测 | `pomelo-mcp` 加 HTTP 的接法，用编的数据和临时隧道，站主在 Muse App 里加自定义连接器。试清：账号有没有这个入口、认不认 MCP、要哪种登录、只读工具要不要每次确认。Muse Code 只是手册「MCP」多一行登记用的配置。Muse App 试不通就停在这里，回来问。**验收（12-09）**：`pomelo-mcp --http` 做完（只给 `POMELO_DATA_DIR` 指的临时数据，没有登录），手册「MCP」加了 Muse Code 那行；cloudflared 临时隧道下站主在 Muse App 加上了自定义连接器，读到了编的待办、生日，《小王子》按「不发给 MCP」挡住。试出来的：账号有入口；认 MCP（Streamable HTTP，协议 2025-03-26、2025-11-25）；没试 OAuth、不带任何登录信息就连上了；调用都从 Muse 那边的代码沙箱发出（Python urllib、curl，客户端名每次不同），所以登录只能是脚本带得上的东西（地址里的密钥或请求头），不是浏览器里点的 OAuth |
 | P5 Muse 接通 | Cloudflare Tunnel 的固定地址；手册「MCP」里单独一个开关（默认关），Pomelo 开着才通、退出一起停；登录照 P4 试出来的做，没有登录的入口永远不开；「最近读了什么」标出是本机还是 Muse |
 
+**另**（12-09，agent-engine 的会话做的）：柚子的 Excel 工具箱换成引擎的工具，Pomelo 自己的写表退场；要 1.2.0 的 `engine`（见 `HANDOFF.md`「要留意」）。
+
 **不做**：旧笔记里已有的错号不批量改（编辑到那段才重排）；柚子消息的列表照标准 Markdown，不动；Muse 只读，不给它写数据。
 
 ## 以后
