@@ -1,18 +1,26 @@
 //! Muse over HTTP, served by Pomelo itself (2.1 P5, requirements「只读 MCP」): with Muse's switch on (youzi.db
 //! `mcp::REMOTE`, off by default) Pomelo serves `http.rs` (behind `oauth.rs`) on 127.0.0.1 and, in the real app, runs a
 //! Cloudflare named tunnel to it at the 域名 set in the 手册 (`HOST`). Off, or Pomelo quitting, stops both.
+//! - The named tunnel only in the installed app on its own data folder (`named_tunnel`: not the dev build, not a
+//!   `POMELO_DATA_DIR`, whatever `POMELO_REAL_MODELS` says). Those serve on another port and run no tunnel, unless
+//!   `POMELO_MCP_TUNNEL=quick` (a scratch run trying Muse: a temporary trycloudflare.com address, no login needed).
 //! - The tunnel is `cloudflared` (Homebrew's), named `TUNNEL`, under the login `cloudflared tunnel login` left in
-//!   ~/.cloudflared: on each start it is made if missing and its DNS route set to the 域名, then
+//!   ~/.cloudflared: on each start it is made if missing and its DNS route set to the 域名 (never over a record that
+//!   is there: no `--overwrite-dns`; the 域名 must be a subdomain, not www), then
 //!   `cloudflared tunnel run --url http://127.0.0.1:<port> pomelo`. "on" once cloudflared says a connection is registered.
-//!   A cloudflared left by a Pomelo that died is stopped first (its pid in `<data dir>/mcp-tunnel.pid`).
-//! - The dev build, tests and scratch data dirs serve on another port and run no tunnel, unless `POMELO_MCP_TUNNEL=quick`
-//!   (a scratch run trying Muse: a temporary trycloudflare.com address, no login needed).
-//! - Sign-ins: `允许` is asked in Pomelo's window (event `mcp-ask`, the window brought forward; `youzi_mcp_answer`).
-//!   Clients and grants are kept in youzi.db (`SAVED`; a setting: no undo); 断开 is `youzi_mcp_revoke`.
-//! - Locks: the server thread takes the `Http` lock, lets go, then writes youzi.db; commands do one at a time too.
+//!   A cloudflared left by a Pomelo that died is stopped at launch (its pid in `<data dir>/mcp-tunnel.pid`).
+//! - First time on (and when more modules are given than the 站主 saw then): the modules 「发给 MCP」 gives are listed
+//!   for one confirm (`CONFIRMED`, the ones seen); the rules are the local Agents' too.
+//! - Sign-ins: only in the window 连接 opens (`youzi_mcp_pair`, oauth.rs); `允许` is asked in Pomelo's window (event
+//!   `mcp-ask`, the window brought forward; `youzi_mcp_answer`) with the pairing code. Clients and grants are kept in
+//!   youzi.db (`SAVED`; a setting: no undo), written in ticket order (`Saver`, so 断开 is never undone by an older
+//!   snapshot); 断开 is `youzi_mcp_revoke`. Turning Muse off keeps the grants (on again, Muse reads again).
+//! - Each request on its own short thread (at most `WORKERS`, else 503): a slow one holds up no other, nor Pomelo.
+//! - Locks, in this order only: `saver` → youzi.db; `inner` / an `Auth` are let go before either.
 
-use super::http::{self, Http};
-use super::oauth::{Ask, Auth, Saved};
+use super::http::{self, lock, Guard, Http, Reply};
+use super::oauth::{self, Ask, Auth, Saved, Saver};
+use crate::youzi::data::CloudSetting;
 use crate::youzi::{store, Mode};
 use crate::AppState;
 use serde::Serialize;
@@ -20,6 +28,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -27,6 +36,8 @@ use tauri::{AppHandle, Emitter, Manager};
 pub const HOST: &str = "mcp.remote.host";
 /// youzi.db pref: the sign-in's clients and grants (`oauth::Saved`).
 pub const SAVED: &str = "mcp.remote.auth";
+/// youzi.db pref: the modules the 站主 saw given when turning Muse on (`[key]`).
+pub const CONFIRMED: &str = "mcp.remote.confirmed";
 pub const EVENT: &str = "mcp-ask";
 const TUNNEL: &str = "pomelo";
 const REAL_PORT: u16 = 8765;
@@ -34,6 +45,8 @@ const SCRATCH_PORT: u16 = 8766;
 const PID_FILE: &str = "mcp-tunnel.pid";
 const CLOUDFLARED: [&str; 2] = ["/opt/homebrew/bin/cloudflared", "/usr/local/bin/cloudflared"];
 const QUICK_ENV: &str = "POMELO_MCP_TUNNEL";
+/// Requests served at once.
+const WORKERS: usize = 8;
 
 #[derive(Default)]
 struct Tunnel {
@@ -51,7 +64,7 @@ struct Tunnel {
 struct Inner {
     server: Option<Arc<tiny_http::Server>>,
     thread: Option<std::thread::JoinHandle<()>>,
-    http: Option<Arc<Mutex<Http>>>,
+    http: Option<Arc<Http>>,
     error: Option<String>,
     /// Bumped by each start, so an old start's tunnel thread knows it is stale.
     run: u64,
@@ -65,6 +78,8 @@ pub struct Remote {
     /// Run the named tunnel (the real app).
     real: bool,
     quick: bool,
+    saver: Mutex<Saver>,
+    workers: Arc<AtomicUsize>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,17 +106,32 @@ pub struct RemoteView {
     pub error: Option<String>,
     pub grants: Vec<GrantView>,
     pub asks: Vec<Ask>,
+    /// The 连接 window's seconds left (0: shut).
+    pub pair: u64,
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// `https://Mcp.Example.com/` → `mcp.example.com`; None: not a 域名.
+/// `https://Mcp.Example.com/` → `mcp.example.com`; None: not a subdomain one could give the tunnel (an apex or `www`
+/// would take the website's record).
 pub fn clean_host(s: &str) -> Option<String> {
     let s = s.trim().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_ascii_lowercase();
-    let ok = !s.is_empty() && s.len() <= 253 && s.contains('.') && s.split('.').all(|p| !p.is_empty() && p.len() <= 63 && !p.starts_with('-') && !p.ends_with('-') && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    let labels: Vec<&str> = s.split('.').collect();
+    let label = |p: &&str| !p.is_empty() && p.len() <= 63 && !p.starts_with('-') && !p.ends_with('-') && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let tld = labels.last().is_some_and(|t| t.len() >= 2 && t.bytes().all(|b| b.is_ascii_alphabetic()));
+    let ok = s.len() <= 253 && labels.len() >= 3 && labels[0] != "www" && labels.iter().all(label) && tld;
     ok.then_some(s)
+}
+
+/// The named tunnel (the real 域名, the real data): only the installed app on its own folder.
+pub fn named_tunnel(mode: Mode, debug_build: bool, scratch_dir: bool) -> bool {
+    mode == Mode::Real && !debug_build && !scratch_dir
+}
+
+/// Turning Muse on asks first: never confirmed, or a module given now that wasn't then.
+pub fn needs_confirm(given: &[CloudSetting], seen: Option<&[String]>) -> bool {
+    match seen {
+        None => true,
+        Some(seen) => given.iter().any(|g| !seen.contains(&g.module)),
+    }
 }
 
 fn cloudflared() -> Option<&'static str> {
@@ -115,14 +145,19 @@ fn last_lines(out: &[u8], n: usize) -> String {
 }
 
 impl Remote {
-    pub fn new(root: PathBuf, mode: Mode) -> Remote {
-        let real = mode == Mode::Real && !cfg!(test);
+    /// `scratch_dir`: POMELO_DATA_DIR is set.
+    pub fn new(root: PathBuf, mode: Mode, scratch_dir: bool) -> Remote {
+        let real = !cfg!(test) && named_tunnel(mode, cfg!(debug_assertions), scratch_dir);
         let quick = !real && std::env::var(QUICK_ENV).as_deref() == Ok("quick");
-        Remote { inner: Mutex::default(), tunnel: Arc::default(), root, port: if real { REAL_PORT } else { SCRATCH_PORT }, real, quick }
+        Remote { inner: Mutex::default(), tunnel: Arc::default(), root, port: if real { REAL_PORT } else { SCRATCH_PORT }, real, quick, saver: Mutex::default(), workers: Arc::default() }
     }
 
     fn running(&self) -> bool {
         lock(&self.inner).server.is_some()
+    }
+
+    fn auth(&self) -> Option<Arc<Mutex<Auth>>> {
+        lock(&self.inner).http.as_ref().map(|h| h.auth.clone())
     }
 
     /// Serves (and tunnels); Ok when already running.
@@ -143,10 +178,11 @@ impl Remote {
                 return Err(e);
             }
         };
-        let http = Arc::new(Mutex::new(Http::new(self.root.clone(), Auth::new(saved, false))));
+        let guard = Guard::new(self.real.then_some(host.as_str()), self.port, self.quick);
+        let http = Arc::new(Http::new(self.root.clone(), Auth::new(saved, false), guard));
         let thread = {
-            let (server, http, app) = (server.clone(), http.clone(), app.clone());
-            std::thread::spawn(move || serve(&server, &http, &app))
+            let (server, http, app, workers) = (server.clone(), http.clone(), app.clone(), self.workers.clone());
+            std::thread::spawn(move || serve(&server, &http, &app, &workers))
         };
         let run = {
             let mut g = lock(&self.inner);
@@ -178,12 +214,15 @@ impl Remote {
     }
 
     pub fn stop(&self) {
-        let (server, thread) = {
+        let (server, thread, http) = {
             let mut g = lock(&self.inner);
-            g.http = None;
             g.error = None;
-            (g.server.take(), g.thread.take())
+            (g.server.take(), g.thread.take(), g.http.take())
         };
+        // a request still running keeps nothing more
+        if let Some(h) = http {
+            lock(&h.auth).close();
+        }
         if let Some(s) = server {
             s.unblock();
         }
@@ -193,17 +232,33 @@ impl Remote {
         stop_tunnel(&self.tunnel, &self.root);
     }
 
-    fn http(&self) -> Option<Arc<Mutex<Http>>> {
-        lock(&self.inner).http.clone()
+    /// Keeps a snapshot unless a newer one was written.
+    fn save(&self, app: &AppHandle, ticket: u64, saved: &Saved) -> Result<(), String> {
+        let mut saver = lock(&self.saver);
+        if !saver.take(ticket) {
+            return Ok(());
+        }
+        app.state::<AppState>().youzi.with_db(|c| store::pref_set(c, SAVED, saved))
+    }
+
+    /// Changes what is kept while nothing serves (a fresh ticket: newer than any snapshot).
+    fn save_with(&self, app: &AppHandle, change: impl FnOnce(&mut Saved)) -> Result<(), String> {
+        let mut saver = lock(&self.saver);
+        saver.take(oauth::ticket());
+        app.state::<AppState>().youzi.with_db(|c| {
+            let mut saved = store::pref_get::<Saved>(c, SAVED)?.unwrap_or_default();
+            change(&mut saved);
+            store::pref_set(c, SAVED, &saved)
+        })
     }
 
     pub fn view(&self, on: bool, host: String, saved: Saved) -> RemoteView {
-        let (grants, asks) = match self.http() {
-            Some(h) => {
-                let mut h = lock(&h);
-                (h.auth.grants(), h.auth.asks())
+        let (grants, asks, pair) = match self.auth() {
+            Some(a) => {
+                let mut a = lock(&a);
+                (a.grants(), a.asks(), a.window_left())
             }
-            None => (saved.grants, vec![]),
+            None => (saved.grants, vec![], 0),
         };
         let grants = grants.into_iter().map(|g| GrantView { id: g.id, name: g.name, at: g.at, used: g.used }).collect();
         let error = lock(&self.inner).error.clone();
@@ -219,32 +274,56 @@ impl Remote {
         } else {
             ("on", local, None)
         };
-        RemoteView { on, host, tunnel: self.real, url, state, error, grants, asks }
+        RemoteView { on, host, tunnel: self.real, url, state, error, grants, asks, pair }
     }
 }
 
-/// The server thread: requests one at a time; the sign-in's changes kept, its asks shown.
-fn serve(server: &tiny_http::Server, http: &Mutex<Http>, app: &AppHandle) {
-    for mut raw in server.incoming_requests() {
-        let Some(req) = http::read(&mut raw) else {
-            http::respond(raw, http::Reply { status: 413, body: None, content_type: "application/json", headers: vec![], asked: String::new() });
+/// Frees a worker's place when its thread ends (a panic too).
+struct Slot(Arc<AtomicUsize>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The server thread: each request on its own thread; past `WORKERS` at once, 503.
+fn serve(server: &tiny_http::Server, http: &Arc<Http>, app: &AppHandle, workers: &Arc<AtomicUsize>) {
+    for raw in server.incoming_requests() {
+        if workers.fetch_add(1, Ordering::SeqCst) >= WORKERS {
+            workers.fetch_sub(1, Ordering::SeqCst);
+            http::respond(raw, Reply::plain(503));
             continue;
-        };
-        let (reply, saved, raised) = {
-            let mut h = lock(http);
-            let reply = h.route(&req);
-            (reply, h.auth.take_dirty(), h.auth.take_raised())
-        };
-        http::respond(raw, reply);
-        if let Some(saved) = saved {
-            if let Err(e) = app.state::<AppState>().youzi.with_db(|c| store::pref_set(c, SAVED, &saved)) {
-                eprintln!("[mcp] 登录没存上：{e}");
-            }
         }
-        if !raised.is_empty() {
-            crate::tray::show_main(app);
-            let _ = app.emit(EVENT, &raised);
+        let slot = Slot(workers.clone());
+        let (http, app) = (http.clone(), app.clone());
+        std::thread::spawn(move || {
+            let _slot = slot;
+            handle(raw, &http, &app);
+        });
+    }
+}
+
+/// One request: answered, the sign-in's changes kept, its asks shown.
+fn handle(mut raw: tiny_http::Request, http: &Http, app: &AppHandle) {
+    let Some(req) = http::read(&mut raw) else {
+        http::respond(raw, Reply::plain(413));
+        return;
+    };
+    let reply = http.route(&req);
+    http::respond(raw, reply);
+    let (saved, raised) = {
+        let mut a = lock(&http.auth);
+        (a.take_dirty(), a.take_raised())
+    };
+    if let Some((ticket, saved)) = saved {
+        if let Err(e) = app.state::<Remote>().save(app, ticket, &saved) {
+            eprintln!("[mcp] 登录没存上：{e}");
         }
+    }
+    if !raised.is_empty() {
+        crate::tray::show_main(app);
+        let _ = app.emit(EVENT, &raised);
     }
 }
 
@@ -286,7 +365,8 @@ fn stop_tunnel(tunnel: &Mutex<Tunnel>, root: &std::path::Path) {
     let _ = std::fs::remove_file(root.join(PID_FILE));
 }
 
-/// Makes (if missing) and routes the named tunnel to `host`, then runs it; `host` None: a quick tunnel.
+/// Makes (if missing) and routes the named tunnel to `host` (never over an existing record), then runs it; `host`
+/// None: a quick tunnel.
 fn run_tunnel(tunnel: &Arc<Mutex<Tunnel>>, root: &std::path::Path, port: u16, host: Option<&str>) -> Result<(), String> {
     let bin = cloudflared().ok_or("没装 cloudflared")?;
     stop_leftover(root);
@@ -301,7 +381,7 @@ fn run_tunnel(tunnel: &Arc<Mutex<Tunnel>>, root: &std::path::Path, port: u16, ho
                     return Err(format!("隧道建不了（先在终端里 cloudflared tunnel login）\n{}", last_lines(&o.stderr, 3)));
                 }
             }
-            let o = quiet(&["tunnel", "route", "dns", "--overwrite-dns", TUNNEL, host])?;
+            let o = quiet(&["tunnel", "route", "dns", TUNNEL, host])?;
             if !o.status.success() {
                 return Err(format!("域名接不上\n{}", last_lines(&o.stderr, 3)));
             }
@@ -350,37 +430,57 @@ pub fn view(app: &AppHandle) -> Result<RemoteView, String> {
     Ok(app.state::<Remote>().view(on, host, saved))
 }
 
-/// At launch: serve if Muse's switch is on.
+/// At launch: a cloudflared a Pomelo that died left running stopped (the real app), then serve if Muse's switch is on.
 pub fn start_if_on(app: &AppHandle) {
+    let remote = app.state::<Remote>();
+    if remote.real {
+        stop_leftover(&remote.root);
+    }
     let on = app.state::<AppState>().youzi.with_db(|c| Ok(super::switch(c, super::REMOTE))).unwrap_or(false);
     if on {
-        if let Err(e) = app.state::<Remote>().start(app) {
+        if let Err(e) = remote.start(app) {
             eprintln!("[mcp] Muse 没开起来：{e}");
         }
     }
 }
 
-/// Muse's switch (a setting: no undo).
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+/// Muse's switch (a setting: no undo). Turning it on the first time (or with more modules given than then): the
+/// modules it would give come back to confirm, nothing started; `confirmed` again starts it.
 #[tauri::command]
-pub async fn youzi_mcp_remote_set(app: AppHandle, on: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub async fn youzi_mcp_remote_set(app: AppHandle, on: bool, confirmed: Option<bool>) -> Result<Option<Vec<CloudSetting>>, String> {
+    blocking(move || {
         let remote = app.state::<Remote>();
+        let st = app.state::<AppState>();
         if on {
+            let given: Vec<CloudSetting> = super::shown_rules(&st)?.into_iter().filter(|r| r.allowed).collect();
+            let seen = st.youzi.with_db(|c| store::pref_get::<Vec<String>>(c, CONFIRMED))?;
+            if confirmed != Some(true) && needs_confirm(&given, seen.as_deref()) {
+                return Ok(Some(given));
+            }
+            if confirmed == Some(true) {
+                let mut seen = seen.unwrap_or_default();
+                seen.extend(given.into_iter().map(|g| g.module).filter(|m| !seen.contains(m)).collect::<Vec<_>>());
+                st.youzi.with_db(|c| store::pref_set(c, CONFIRMED, &seen))?;
+            }
             remote.start(&app)?;
         } else {
             remote.stop();
         }
-        app.state::<AppState>().youzi.with_db(|c| store::pref_set(c, super::REMOTE, &on))
+        st.youzi.with_db(|c| store::pref_set(c, super::REMOTE, &on))?;
+        Ok(None)
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 /// The 域名; a running tunnel moves to it.
 #[tauri::command]
 pub async fn youzi_mcp_remote_host(app: AppHandle, host: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let host = if host.trim().is_empty() { String::new() } else { clean_host(&host).ok_or("不是域名")? };
+    blocking(move || {
+        let host = if host.trim().is_empty() { String::new() } else { clean_host(&host).ok_or("要子域名")? };
         app.state::<AppState>().youzi.with_db(|c| store::pref_set(c, HOST, &host))?;
         let remote = app.state::<Remote>();
         if remote.running() {
@@ -394,45 +494,56 @@ pub async fn youzi_mcp_remote_host(app: AppHandle, host: String) -> Result<Strin
         Ok(host)
     })
     .await
-    .map_err(|e| e.to_string())?
+}
+
+/// 连接: the window for one sign-in opens; its seconds.
+#[tauri::command]
+pub async fn youzi_mcp_pair(app: AppHandle) -> Result<u64, String> {
+    blocking(move || {
+        let auth = app.state::<Remote>().auth().ok_or("Muse 没开")?;
+        let secs = lock(&auth).open();
+        Ok(secs)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn youzi_mcp_asks(remote: tauri::State<Remote>) -> Vec<Ask> {
-    remote.http().map(|h| lock(&h).auth.asks()).unwrap_or_default()
+pub async fn youzi_mcp_asks(app: AppHandle) -> Result<Vec<Ask>, String> {
+    blocking(move || Ok(app.state::<Remote>().auth().map(|a| lock(&a).asks()).unwrap_or_default())).await
 }
 
 /// 允许 / 拒绝 a sign-in.
 #[tauri::command]
-pub fn youzi_mcp_answer(remote: tauri::State<Remote>, id: String, allow: bool) -> Result<(), String> {
-    let h = remote.http().ok_or("Muse 没开")?;
-    let answered = lock(&h).auth.answer(&id, allow);
-    if answered {
-        Ok(())
-    } else {
-        Err("过期了".into())
-    }
+pub async fn youzi_mcp_answer(app: AppHandle, id: String, allow: bool) -> Result<(), String> {
+    blocking(move || {
+        let auth = app.state::<Remote>().auth().ok_or("Muse 没开")?;
+        let answered = lock(&auth).answer(&id, allow);
+        answered.then_some(()).ok_or_else(|| "过期了".into())
+    })
+    .await
 }
 
 /// 断开 one sign-in (a setting: no undo).
 #[tauri::command]
-pub fn youzi_mcp_revoke(app: AppHandle, id: String) -> Result<(), String> {
-    let saved = match app.state::<Remote>().http() {
-        Some(h) => {
-            let mut h = lock(&h);
-            h.auth.revoke(&id);
-            h.auth.take_dirty()
+pub async fn youzi_mcp_revoke(app: AppHandle, id: String) -> Result<(), String> {
+    blocking(move || {
+        let remote = app.state::<Remote>();
+        match remote.auth() {
+            Some(a) => {
+                let snapshot = {
+                    let mut a = lock(&a);
+                    a.revoke(&id);
+                    a.take_dirty()
+                };
+                match snapshot {
+                    Some((ticket, saved)) => remote.save(&app, ticket, &saved),
+                    None => Ok(()),
+                }
+            }
+            None => remote.save_with(&app, |saved| saved.grants.retain(|g| g.id != id)),
         }
-        None => {
-            let mut saved = app.state::<AppState>().youzi.with_db(|c| store::pref_get::<Saved>(c, SAVED))?.unwrap_or_default();
-            saved.grants.retain(|g| g.id != id);
-            Some(saved)
-        }
-    };
-    match saved {
-        Some(s) => app.state::<AppState>().youzi.with_db(|c| store::pref_set(c, SAVED, &s)),
-        None => Ok(()),
-    }
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -443,8 +554,32 @@ mod tests {
     fn hosts() {
         assert_eq!(clean_host(" https://MCP.Example.com/ ").as_deref(), Some("mcp.example.com"));
         assert_eq!(clean_host("mcp.example.com").as_deref(), Some("mcp.example.com"));
-        for bad in ["", "localhost", "a..b", "-a.com", "a b.com", "a/b.com", "例子.com"] {
+        assert_eq!(clean_host("a.b.example.co").as_deref(), Some("a.b.example.co"));
+        // the website's own records: the apex, www
+        for bad in ["", "localhost", "example.com", "www.example.com", "WWW.example.com", "a..b.com", "-a.b.com", "a b.c.com", "a/b.c.com", "例子.c.com", "mcp.example.c0m", "mcp.example.c"] {
             assert!(clean_host(bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_named_tunnel_only_in_the_installed_app_on_its_own_data() {
+        assert!(named_tunnel(Mode::Real, false, false));
+        // POMELO_REAL_MODELS=1 makes the dev build or a scratch folder Real: still no tunnel
+        assert!(!named_tunnel(Mode::Real, true, false));
+        assert!(!named_tunnel(Mode::Real, false, true));
+        assert!(!named_tunnel(Mode::Mock, false, false));
+        // and never in tests
+        assert!(!Remote::new(PathBuf::from("/nowhere"), Mode::Real, false).real);
+    }
+
+    #[test]
+    fn asks_before_giving_more_than_was_seen() {
+        let g = |m: &str| CloudSetting { module: m.into(), label: m.into(), allowed: true };
+        assert!(needs_confirm(&[], None), "the first time, even nothing given");
+        assert!(needs_confirm(&[g("todo")], None));
+        let seen = vec!["todo".to_string(), "books".to_string()];
+        assert!(!needs_confirm(&[g("todo")], Some(&seen)), "fewer: no");
+        assert!(!needs_confirm(&[g("todo"), g("books")], Some(&seen)));
+        assert!(needs_confirm(&[g("todo"), g("notes")], Some(&seen)), "a new one: again");
     }
 }

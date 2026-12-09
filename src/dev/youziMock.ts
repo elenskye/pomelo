@@ -639,8 +639,8 @@ const pRules = (saved: Map<string, boolean>, help: boolean) => [
 const pMcp = {
   enabled: false,
   allowed: new Map<string, boolean>(),
-  // Muse (mcp/remote.rs): turning it on brings one sign-in to 允许
-  remote: { on: false, host: "mcp.example.com", asks: [] as { id: string; name: string; host: string }[], grants: [{ id: "g1", name: "Muse", at: 1796700000, used: 1796780000 }] },
+  // Muse (mcp/remote.rs): the first time on lists the modules to confirm; 连接 opens 2 minutes, a sign-in comes 3 s later
+  remote: { on: false, host: "mcp.example.com", confirmed: null as string[] | null, pairUntil: 0, asks: [] as { id: string; name: string; host: string; pair: string }[], grants: [{ id: "g1", name: "Muse", at: 1796700000, used: 1796780000 }] },
 };
 const pMcpInfo = () => {
   const d = ipc.mockToday();
@@ -659,7 +659,7 @@ const pMcpInfo = () => {
       { at: `${d} 11:04:17`, tool: "pomelo_search", label: "搜索 · 年终总结", state: "failed" },
       { at: `${d} 09:12:40`, tool: "pomelo_read", label: "来日方长 · 本月", state: "off" },
     ],
-    remote: { on: pMcp.remote.on, host: pMcp.remote.host, tunnel: true, url: pMcp.remote.on ? `https://${pMcp.remote.host}/mcp` : "", state: pMcp.remote.on ? "on" : "off", error: null, grants: pMcp.remote.grants, asks: pMcp.remote.asks },
+    remote: { on: pMcp.remote.on, host: pMcp.remote.host, tunnel: true, url: pMcp.remote.on ? `https://${pMcp.remote.host}/mcp` : "", state: pMcp.remote.on ? "on" : "off", error: null, grants: pMcp.remote.grants, asks: pMcp.remote.asks, pair: Math.max(0, Math.ceil((pMcp.remote.pairUntil - Date.now()) / 1000)) },
   };
 };
 const pPart = (module: string, kind = "") => (module !== "finance" ? module : ["account", "assets"].includes(kind) ? "finance/assets" : "finance/flow");
@@ -3992,11 +3992,34 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
   youzi_mcp: () => pMcpInfo(),
   youzi_mcp_set: (a) => ((pMcp.enabled = !!a.on), null),
   youzi_mcp_remote_set: (a) => {
+    if (a.on) {
+      const given = pRules(pMcp.allowed, false).filter((m) => m.allowed);
+      const seen = pMcp.remote.confirmed;
+      if (!a.confirmed && (!seen || given.some((g) => !seen.includes(g.module)))) return given;
+      if (a.confirmed) pMcp.remote.confirmed = [...new Set([...(seen ?? []), ...given.map((g) => g.module)])];
+    }
     pMcp.remote.on = !!a.on;
-    pMcp.remote.asks = a.on ? [{ id: "ask1", name: "Muse", host: "muse.example" }] : [];
+    pMcp.remote.asks = [];
+    pMcp.remote.pairUntil = 0;
     return null;
   },
-  youzi_mcp_remote_host: (a) => (pMcp.remote.host = String(a.host).trim().replace(/^https?:\/\//, "").replace(/\/$/, "").toLowerCase()),
+  youzi_mcp_pair: () => {
+    if (!pMcp.remote.on) throw "Muse 没开";
+    pMcp.remote.pairUntil = Date.now() + 120_000;
+    pMcp.remote.asks = [];
+    setTimeout(() => {
+      if (!pMcp.remote.on || pMcp.remote.pairUntil < Date.now()) return;
+      pMcp.remote.pairUntil = 0;
+      pMcp.remote.asks = [{ id: `ask${Date.now()}`, name: "Muse", host: "agent.meta.ai", pair: String(1000 + Math.floor(Math.random() * 9000)) }];
+    }, 3000);
+    return 120;
+  },
+  youzi_mcp_remote_host: (a) => {
+    const h = String(a.host).trim().replace(/^https?:\/\//, "").replace(/\/$/, "").toLowerCase();
+    // remote.rs clean_host: a subdomain, not www (never the website's own record)
+    if (h && (h.split(".").length < 3 || h.startsWith("www."))) throw "要子域名";
+    return (pMcp.remote.host = h);
+  },
   youzi_mcp_asks: () => pMcp.remote.asks,
   youzi_mcp_answer: (a) => {
     if (!pMcp.remote.asks.some((x) => x.id === a.id)) throw "过期了";

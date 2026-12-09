@@ -186,7 +186,7 @@ pub fn run() {
             app.manage(youzi::assistants::janitor::Janitor::new(youzi::assistants::janitor::mode(scratch), &home, &root));
             // 一网打尽's site icons: fetched only by the real app (dev, tests and scratch data dirs stay offline)
             app.manage(icons::Icons::new(root.join("icons"), !cfg!(debug_assertions) && !scratch));
-            app.manage(mcp::remote::Remote::new(root.clone(), mode));
+            app.manage(mcp::remote::Remote::new(root.clone(), mode, scratch));
             app.manage(AppState::init(DataPaths::new(root), &home, mode));
             let handle = app.handle().clone();
             app.state::<AppState>().youzi.set_app(handle.clone());
@@ -714,6 +714,7 @@ pub fn run() {
             mcp::youzi_mcp_rule_set,
             mcp::remote::youzi_mcp_remote_set,
             mcp::remote::youzi_mcp_remote_host,
+            mcp::remote::youzi_mcp_pair,
             mcp::remote::youzi_mcp_asks,
             mcp::remote::youzi_mcp_answer,
             mcp::remote::youzi_mcp_revoke,

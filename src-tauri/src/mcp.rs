@@ -384,19 +384,30 @@ pub fn muse_line(command: &str, overridden: Option<&Path>) -> String {
     format!("muse mcp add pomelo -- {env}\"{command}\"")
 }
 
-#[tauri::command]
-pub fn youzi_mcp(app: tauri::AppHandle, state: tauri::State<AppState>) -> Result<McpState, String> {
-    let enabled = state.youzi.with_db(|c| Ok(enabled(c)))?;
+/// 「发给 MCP」 as the 手册 lists them (hidden modules left out: never given).
+pub fn shown_rules(state: &AppState) -> Result<Vec<data::CloudSetting>, String> {
     let (hidden, made) = state.with_db(|c| Ok((data::hidden(c), data::made(c))))?;
     let rules = state.youzi.with_db(|c| data::mcp_settings(c, &made))?;
-    let rules = rules.into_iter().filter(|r| !hidden.iter().any(|h| *h == r.module || (h == "finance" && data::part_label(&r.module).is_some()))).collect();
+    Ok(rules.into_iter().filter(|r| !hidden.iter().any(|h| *h == r.module || (h == "finance" && data::part_label(&r.module).is_some()))).collect())
+}
+
+#[tauri::command]
+pub async fn youzi_mcp(app: tauri::AppHandle) -> Result<McpState, String> {
+    tauri::async_runtime::spawn_blocking(move || mcp_state(&app)).await.map_err(|e| e.to_string())?
+}
+
+fn mcp_state(app: &tauri::AppHandle) -> Result<McpState, String> {
+    use tauri::Manager;
+    let state = app.state::<AppState>();
+    let enabled = state.youzi.with_db(|c| Ok(enabled(c)))?;
+    let rules = shown_rules(&state)?;
     let command = std::env::current_exe().map(|p| p.with_file_name(COMMAND).display().to_string()).unwrap_or_default();
     let overridden = std::env::var_os(crate::paths::DATA_DIR_ENV).map(PathBuf::from);
     let lines = vec![
         AgentLine { agent: "Claude Code".into(), line: line(&command, overridden.as_deref()) },
         AgentLine { agent: "Muse Code".into(), line: muse_line(&command, overridden.as_deref()) },
     ];
-    Ok(McpState { enabled, lines, command, rules, log: recent(&state.paths.root, 50), remote: remote::view(&app)? })
+    Ok(McpState { enabled, lines, command, rules, log: recent(&state.paths.root, 50), remote: remote::view(app)? })
 }
 
 /// 「发给 MCP」 for one module (a setting: no undo).

@@ -43,16 +43,24 @@ fn an_agent_starts_it_and_reads() {
 
 /// One HTTP/1.1 request on its own connection: (status, Mcp-Session-Id, body).
 fn http(addr: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> (u16, Option<String>, String) {
+    let (status, sid, _, body) = http_full(addr, method, path, headers, body);
+    (status, sid, body)
+}
+
+/// As `http`, with the `Set-Cookie` it got.
+fn http_full(addr: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> (u16, Option<String>, Option<String>, String) {
     use std::io::Read;
     let mut s = std::net::TcpStream::connect(addr).unwrap();
     let extra: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
-    write!(s, "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    let host = if headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("Host")) { String::new() } else { format!("Host: {addr}\r\n") };
+    write!(s, "{method} {path} HTTP/1.1\r\n{host}Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     let mut out = String::new();
     s.read_to_string(&mut out).unwrap();
     let (head, rest) = out.split_once("\r\n\r\n").unwrap();
     let status = head.split(' ').nth(1).unwrap().parse().unwrap();
     let sid = head.lines().find_map(|l| l.split_once(": ").filter(|(k, _)| k.eq_ignore_ascii_case("mcp-session-id")).map(|(_, v)| v.to_string()));
-    (status, sid, rest.to_string())
+    let cookie = head.lines().find_map(|l| l.split_once(": ").filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie")).map(|(_, v)| v.split(';').next().unwrap_or("").to_string()));
+    (status, sid, cookie, rest.to_string())
 }
 
 #[test]
@@ -73,13 +81,18 @@ fn over_http_on_scratch_data() {
     // no token: 401; the sign-in (approved at once on scratch data)
     let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }).to_string();
     assert_eq!(http(&addr, "POST", "/mcp", &[], &init).0, 401);
+    // another Host (DNS rebinding): refused
+    assert_eq!(http(&addr, "POST", "/mcp", &[("Host", "evil.example")], &init).0, 403);
     let (_, _, body) = http(&addr, "POST", "/register", &[], r#"{"client_name":"t","redirect_uris":["https://t.example/cb"]}"#);
     let client = serde_json::from_str::<Value>(&body).unwrap()["client_id"].as_str().unwrap().to_string();
     let verifier = "verifier-0123456789-0123456789-0123456789-xyz";
-    let (status, _, page) = http(&addr, "GET", &format!("/authorize?response_type=code&client_id={client}&code_challenge={}&code_challenge_method=S256", oauth::s256(verifier)), &[], "");
+    let (status, _, cookie, page) = http_full(&addr, "GET", &format!("/authorize?response_type=code&client_id={client}&code_challenge={}&code_challenge_method=S256", oauth::s256(verifier)), &[], "");
     assert_eq!(status, 200, "{page}");
     let id = page.split("const id=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    let cookie = cookie.expect("the waiting browser's cookie");
     let (_, _, body) = http(&addr, "GET", &format!("/authorize/status?id={id}"), &[], "");
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["state"], "gone", "not without the cookie");
+    let (_, _, body) = http(&addr, "GET", &format!("/authorize/status?id={id}"), &[("Cookie", cookie.as_str())], "");
     let to = serde_json::from_str::<Value>(&body).unwrap()["to"].as_str().unwrap().to_string();
     let code = oauth::form(to.split_once('?').unwrap().1)["code"].clone();
     let (_, _, body) = http(&addr, "POST", "/token", &[], &format!("grant_type=authorization_code&code={code}&client_id={client}&code_verifier={verifier}"));

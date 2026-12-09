@@ -250,10 +250,10 @@ export type CloudData = { module: string; label: string; allowed: boolean };
 /** 柚子 → 手册 → MCP: the read-only pomelo-mcp (switch, the lines to register it with each Agent, 「发给 MCP」 per module, recent reads newest first). */
 export type McpRead = { at: string; tool: string; label: string; state: "ok" | "blocked" | "failed" | "off"; via?: "muse" };
 /** Muse over HTTP (2.1 P5, Rust mcp/remote.rs): a sign-in waiting for 允许, a client signed in (unix seconds). */
-export type McpAsk = { id: string; name: string; host: string };
+export type McpAsk = { id: string; name: string; host: string; pair: string };
 export type McpGrant = { id: string; name: string; at: number; used: number };
 /** tunnel: this build runs the named tunnel (the real app; else local only). url: the address to give Muse. */
-export type McpRemote = { on: boolean; host: string; tunnel: boolean; url: string; state: "off" | "starting" | "on" | "failed"; error: string | null; grants: McpGrant[]; asks: McpAsk[] };
+export type McpRemote = { on: boolean; host: string; tunnel: boolean; url: string; state: "off" | "starting" | "on" | "failed"; error: string | null; grants: McpGrant[]; asks: McpAsk[]; pair: number };
 export type McpInfo = { enabled: boolean; command: string; lines: { agent: string; line: string }[]; rules: CloudData[]; log: McpRead[]; remote: McpRemote };
 type FileFormat = "PDF" | "Markdown" | "文本" | "Word" | "PowerPoint" | "Excel" | "CSV" | "图片" | "网页";
 /** pageCount: PDF pages / PowerPoint slides; rowCount: a table's rows; url: a saved web page's address. */
@@ -678,7 +678,10 @@ export const youziApi = {
   mcp: () => invoke<McpInfo>("youzi_mcp"),
   mcpSet: (on: boolean) => invoke<void>("youzi_mcp_set", { on }),
   mcpRuleSet: (module: string, allowed: boolean) => invoke<void>("youzi_mcp_rule_set", { module, allowed }),
-  mcpRemoteSet: (on: boolean) => invoke<void>("youzi_mcp_remote_set", { on }),
+  /** Turning on the first time (or giving more than then): the modules to confirm, nothing started; `confirmed` starts it. */
+  mcpRemoteSet: (on: boolean, confirmed?: boolean) => invoke<CloudData[] | null>("youzi_mcp_remote_set", { on, confirmed: confirmed ?? null }),
+  /** 连接: the window for one sign-in, its seconds. */
+  mcpPair: () => invoke<number>("youzi_mcp_pair"),
   mcpRemoteHost: (host: string) => invoke<string>("youzi_mcp_remote_host", { host }),
   mcpAsks: () => invoke<McpAsk[]>("youzi_mcp_asks"),
   mcpAnswer: (id: string, allow: boolean) => invoke<void>("youzi_mcp_answer", { id, allow }),

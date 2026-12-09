@@ -1,15 +1,23 @@
 //! 只读 MCP over HTTP (2.1 P4–P5): the same `Server` as stdio, as MCP's Streamable HTTP, behind the sign-in of
 //! `oauth.rs`. Served by Pomelo for Muse (`remote.rs`, through the tunnel), or by `pomelo-mcp --http [addr]` on a
 //! scratch folder (made-up data, sign-ins approved at once; `scratch_only`) for trying a client.
+//! - First, every request: `Host` must be one this server answers as (`Guard`: the 域名, 127.0.0.1 / localhost on its
+//!   port, a quick tunnel's trycloudflare.com when allowed); an `Origin`, if sent, must be that same host — else 403
+//!   (DNS rebinding: a web page on this Mac can't reach the sign-in). The addresses in the metadata are built from that
+//!   checked host (https but for this Mac), never from `X-Forwarded-*`.
 //! - `/mcp` (`/` too) needs `Authorization: Bearer <access token>`; without one → 401 and `WWW-Authenticate` pointing at
 //!   the resource metadata, which is how a client finds the sign-in. POST a JSON-RPC message (or an array) →
 //!   `application/json` (no SSE: nothing is ever pushed); notifications / responses only → 202. GET → 405; DELETE ends
 //!   the session.
-//! - Sessions: `initialize` makes one (`Mcp-Session-Id`, random), its own `Server` (pomelo_read's numbers); an unknown id
-//!   → 404 (the client initializes again); no id → one shared session (lenient clients). At most `SESSIONS`, oldest out.
+//! - Sessions: `initialize` makes one (`Mcp-Session-Id`, random) for that grant, its own `Server` (pomelo_read's
+//!   numbers); an unknown id or another grant's → 404 (the client initializes again); no id → one shared session
+//!   (lenient clients). At most `SESSIONS`, oldest out.
+//! - Locks: `route` takes `&self`; the sign-in (`auth`) is locked only for its own step, a tool call only locks its
+//!   session, so a slow read holds up neither the sign-in nor Pomelo's window (`remote.rs` serves each request on its
+//!   own short thread).
 //! - The sign-in's paths: `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server` (and
-//!   `openid-configuration`), `/register`, `/authorize` (+ `/authorize/status`), `/token`. Its addresses are built from
-//!   the request (`X-Forwarded-Proto` + `Host`: the tunnel's name for it).
+//!   `openid-configuration`), `/register`, `/authorize` (+ `/authorize/status`, with the cookie `/authorize` set),
+//!   `/token`.
 //! - The scratch server tells each request on stderr (method, path, headers' names, user agent, RPC methods / tools,
 //!   status; no data, no header values but those).
 
@@ -19,11 +27,17 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-pub const DEFAULT_ADDR: &str = "127.0.0.1:8765";
+/// The scratch server's address (not the real app's port: a cloudflared left running never reaches it).
+pub const DEFAULT_ADDR: &str = "127.0.0.1:8767";
 const SESSIONS: usize = 32;
-const BODY_MAX: u64 = 1 << 20;
+pub const BODY_MAX: u64 = 1 << 20;
 const SESSION_HEADER: &str = "Mcp-Session-Id";
+
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// A request, apart from the socket.
 #[derive(Debug, Default)]
@@ -38,12 +52,42 @@ impl Req {
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }
+}
 
-    /// `https://mcp.example.com` as the client reached it.
-    fn base(&self) -> String {
-        let proto = self.header("X-Forwarded-Proto").unwrap_or("http");
-        format!("{proto}://{}", self.header("Host").unwrap_or("127.0.0.1"))
+/// The hosts a server answers as.
+#[derive(Debug, Clone, Default)]
+pub struct Guard {
+    /// `mcp.example.com`, `127.0.0.1:8765`… (lowercase, port when not the default).
+    pub hosts: Vec<String>,
+    /// Any `*.trycloudflare.com` (a quick tunnel's address isn't known before it starts).
+    pub quick: bool,
+}
+
+impl Guard {
+    /// The 域名 (if any) and this Mac on `port`.
+    pub fn new(domain: Option<&str>, port: u16, quick: bool) -> Guard {
+        let mut hosts: Vec<String> = domain.into_iter().map(str::to_string).collect();
+        hosts.extend([format!("127.0.0.1:{port}"), format!("localhost:{port}")]);
+        Guard { hosts, quick }
     }
+
+    /// The request's checked host (None: refused).
+    fn host(&self, req: &Req) -> Option<String> {
+        let host = req.header("Host")?.trim().to_ascii_lowercase();
+        let ok = self.hosts.iter().any(|h| *h == host) || self.quick && host.ends_with(".trycloudflare.com") && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+        if !ok {
+            return None;
+        }
+        match req.header("Origin") {
+            None => Some(host),
+            Some(o) => [format!("https://{host}"), format!("http://{host}")].contains(&o.trim().to_ascii_lowercase()).then_some(host),
+        }
+    }
+}
+
+fn local(host: &str) -> bool {
+    let bare = host.rsplit_once(':').map_or(host, |(h, _)| h);
+    ["127.0.0.1", "localhost", "[::1]"].contains(&bare)
 }
 
 /// What a request gets back.
@@ -58,7 +102,7 @@ pub struct Reply {
 }
 
 impl Reply {
-    fn plain(status: u16) -> Reply {
+    pub fn plain(status: u16) -> Reply {
         Reply { status, body: None, content_type: "application/json", headers: vec![], asked: String::new() }
     }
     fn json(status: u16, v: &Value) -> Reply {
@@ -76,13 +120,20 @@ impl Reply {
     }
 }
 
+#[derive(Default)]
+struct Sessions {
+    /// id → (the grant it was made by, its server)
+    map: HashMap<String, (String, Arc<Mutex<Server>>)>,
+    order: VecDeque<String>,
+}
+
 /// The sessions and the sign-in of one HTTP server.
 pub struct Http {
     root: PathBuf,
-    sessions: HashMap<String, Server>,
-    order: VecDeque<String>,
-    shared: Server,
-    pub auth: Auth,
+    sessions: Mutex<Sessions>,
+    shared: Arc<Mutex<Server>>,
+    pub auth: Arc<Mutex<Auth>>,
+    guard: Guard,
 }
 
 /// "initialize(Muse 1.2, 2025-06-18)" · "tools/call(pomelo_todo)" · "notifications/initialized"
@@ -97,61 +148,77 @@ fn asked(msg: &Value) -> String {
 }
 
 impl Http {
-    pub fn new(root: PathBuf, auth: Auth) -> Http {
-        Http { shared: Server::remote(root.clone()), root, sessions: HashMap::new(), order: VecDeque::new(), auth }
+    pub fn new(root: PathBuf, auth: Auth, guard: Guard) -> Http {
+        Http { shared: Arc::new(Mutex::new(Server::remote(root.clone()))), root, sessions: Mutex::default(), auth: Arc::new(Mutex::new(auth)), guard }
     }
 
-    pub fn route(&mut self, req: &Req) -> Reply {
+    pub fn route(&self, req: &Req) -> Reply {
+        let Some(host) = self.guard.host(req) else { return Reply::plain(403) };
+        let base = format!("{}://{host}", if local(&host) { "http" } else { "https" });
         let (path, query) = req.url.split_once('?').unwrap_or((&req.url, ""));
-        let base = req.base();
         let get = req.method == "GET";
+        let no_store = |r: Reply| r.header("Cache-Control", "no-store".into());
         match path {
             p if get && p.starts_with("/.well-known/oauth-protected-resource") => Reply::json(200, &Auth::resource_metadata(&base)),
             p if get && (p.starts_with("/.well-known/oauth-authorization-server") || p.starts_with("/.well-known/openid-configuration")) => Reply::json(200, &Auth::server_metadata(&base)),
             "/register" if req.method == "POST" => {
-                let (s, v) = self.auth.register(&req.body);
+                let (s, v) = lock(&self.auth).register(&req.body);
                 Reply::json(s, &v)
             }
-            "/authorize" if get => match self.auth.authorize(query) {
-                Ok(id) => Reply::html(200, oauth::wait_page(&id)).header("Cache-Control", "no-store".into()),
-                Err(e) => Reply::html(400, oauth::message_page(&e)),
-            },
+            "/authorize" if get => {
+                let started = lock(&self.auth).authorize(query);
+                match started {
+                    Ok(w) => {
+                        let secure = if local(&host) { "" } else { "; Secure" };
+                        no_store(Reply::html(200, oauth::wait_page(&w.id, &w.pair)))
+                            .header("Set-Cookie", format!("{}={}; Path=/authorize; Max-Age=600; HttpOnly; SameSite=Lax{secure}", oauth::COOKIE, w.cookie))
+                            .header("X-Frame-Options", "DENY".into())
+                    }
+                    Err((status, e)) => Reply::html(status, oauth::message_page(&e)),
+                }
+            }
             "/authorize/status" if get => {
                 let id = oauth::form(query).remove("id").unwrap_or_default();
-                Reply::json(200, &self.auth.status(&id)).header("Cache-Control", "no-store".into())
+                let cookie = req.header("Cookie").and_then(|c| oauth::cookie(c, oauth::COOKIE));
+                no_store(Reply::json(200, &lock(&self.auth).status(&id, cookie.as_deref())))
             }
             "/token" if req.method == "POST" => {
-                let (s, v) = self.auth.token(&req.body);
-                Reply::json(s, &v).header("Cache-Control", "no-store".into())
+                let (s, v) = lock(&self.auth).token(&req.body);
+                no_store(Reply::json(s, &v))
             }
             "/mcp" | "/" => {
                 let token = req.header("Authorization").and_then(|a| a.strip_prefix("Bearer ").or_else(|| a.strip_prefix("bearer "))).map(str::trim);
-                if !token.is_some_and(|t| self.auth.check(t)) {
+                let grant = token.and_then(|t| lock(&self.auth).check(t));
+                let Some(grant) = grant else {
                     let error = if token.is_some() { ", error=\"invalid_token\"" } else { "" };
                     return Reply::json(401, &json!({ "error": "unauthorized" })).header("WWW-Authenticate", format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\"{error}"));
-                }
-                self.mcp(req)
+                };
+                self.mcp(req, &grant)
             }
             _ => Reply::plain(404),
         }
     }
 
-    fn mcp(&mut self, req: &Req) -> Reply {
+    fn mcp(&self, req: &Req, grant: &str) -> Reply {
         let session = req.header(SESSION_HEADER);
         match req.method.as_str() {
-            "POST" => self.post(session, &req.body),
-            "DELETE" => match session {
-                Some(id) if self.sessions.remove(id).is_some() => {
-                    self.order.retain(|s| s != id);
-                    Reply::plain(200)
+            "POST" => self.post(session, grant, &req.body),
+            "DELETE" => {
+                let mut s = lock(&self.sessions);
+                match session {
+                    Some(id) if s.map.get(id).is_some_and(|(g, _)| g == grant) => {
+                        s.map.remove(id);
+                        s.order.retain(|x| x != id);
+                        Reply::plain(200)
+                    }
+                    _ => Reply::plain(404),
                 }
-                _ => Reply::plain(404),
-            },
+            }
             _ => Reply::plain(405).header("Allow", "POST, DELETE".into()),
         }
     }
 
-    fn post(&mut self, session: Option<&str>, body: &[u8]) -> Reply {
+    fn post(&self, session: Option<&str>, grant: &str, body: &[u8]) -> Reply {
         let parsed: Value = match serde_json::from_slice(body) {
             Ok(v) => v,
             Err(e) => return Reply { asked: "?".into(), ..Reply::json(400, &rpc_error(&Value::Null, -32700, &format!("读不懂：{e}"))) },
@@ -160,25 +227,31 @@ impl Http {
         let msgs: Vec<Value> = if batch { parsed.as_array().cloned().unwrap_or_default() } else { vec![parsed] };
         let asked = msgs.iter().map(asked).collect::<Vec<_>>().join(" ");
         let mut made = None;
-        if msgs.iter().any(|m| m["method"] == "initialize") {
-            let id = oauth::random()[..32].to_string();
-            if self.order.len() >= SESSIONS {
-                if let Some(old) = self.order.pop_front() {
-                    self.sessions.remove(&old);
+        let server = {
+            let mut s = lock(&self.sessions);
+            if msgs.iter().any(|m| m["method"] == "initialize") {
+                let id = oauth::random()[..32].to_string();
+                if s.order.len() >= SESSIONS {
+                    if let Some(old) = s.order.pop_front() {
+                        s.map.remove(&old);
+                    }
                 }
+                s.map.insert(id.clone(), (grant.to_string(), Arc::new(Mutex::new(Server::remote(self.root.clone())))));
+                s.order.push_back(id.clone());
+                made = Some(id);
             }
-            self.sessions.insert(id.clone(), Server::remote(self.root.clone()));
-            self.order.push_back(id.clone());
-            made = Some(id);
-        }
-        let server = match made.as_deref().or(session) {
-            Some(id) => match self.sessions.get_mut(id) {
-                Some(s) => s,
-                None => return Reply { asked, ..Reply::json(404, &rpc_error(&Value::Null, -32001, "会话不在了：重新 initialize。")) },
-            },
-            None => &mut self.shared,
+            match made.as_deref().or(session) {
+                Some(id) => match s.map.get(id).filter(|(g, _)| g == grant) {
+                    Some((_, server)) => server.clone(),
+                    None => return Reply { asked, ..Reply::json(404, &rpc_error(&Value::Null, -32001, "会话不在了：重新 initialize。")) },
+                },
+                None => self.shared.clone(),
+            }
         };
-        let replies: Vec<Value> = msgs.iter().filter_map(|m| server.handle(m)).collect();
+        let replies: Vec<Value> = {
+            let mut server = lock(&server);
+            msgs.iter().filter_map(|m| server.handle(m)).collect()
+        };
         let mut reply = match (batch, replies.len()) {
             (_, 0) => Reply::plain(202),
             (false, _) => Reply::json(200, &replies[0]),
@@ -201,8 +274,11 @@ pub fn scratch_only(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A request read off the socket (None: too big, answered 413).
+/// A request read off the socket (None: too big, answered 413). A body said to be too big isn't read.
 pub fn read(req: &mut tiny_http::Request) -> Option<Req> {
+    if req.body_length().is_some_and(|n| n as u64 > BODY_MAX) {
+        return None;
+    }
     let mut body = Vec::new();
     let too_big = req.as_reader().take(BODY_MAX + 1).read_to_end(&mut body).map_or(true, |n| n as u64 > BODY_MAX);
     if too_big {
@@ -232,7 +308,8 @@ pub fn serve(root: PathBuf, addr: &str) -> Result<(), String> {
     let server = tiny_http::Server::http(addr).map_err(|e| format!("{addr} 开不了：{e}"))?;
     let at = server.server_addr().to_ip().map(|a| a.to_string()).unwrap_or_else(|| addr.to_string());
     eprintln!("pomelo-mcp http://{at}/mcp · {}", root.display());
-    let mut http = Http::new(root, Auth::new(oauth::Saved::default(), true));
+    let port = server.server_addr().to_ip().map_or(0, |a| a.port());
+    let http = Http::new(root, Auth::new(oauth::Saved::default(), true), Guard::new(None, port, true));
     for mut raw in server.incoming_requests() {
         let Some(req) = read(&mut raw) else {
             respond(raw, Reply::plain(413));
@@ -264,95 +341,34 @@ fn clock() -> String {
     format!("{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
 }
 
-/// A client's whole way in, as a test drives it: register, authorize (approved at once), token → the access token.
+/// A client's whole way in, as a test drives it (Host `mcp.test`; the window opened first): register, authorize,
+/// 允许 (unless approved at once), the status with its cookie, token → the access token.
 #[doc(hidden)]
-pub fn sign_in_for_tests(h: &mut Http) -> String {
-    let req = |method: &str, url: &str, body: &str| Req { method: method.into(), url: url.into(), headers: vec![("Host".into(), "mcp.test".into()), ("X-Forwarded-Proto".into(), "https".into())], body: body.as_bytes().to_vec() };
-    let r = h.route(&req("POST", "/register", r#"{"client_name":"Muse","redirect_uris":["https://muse.example/cb"]}"#));
+pub fn sign_in_for_tests(h: &Http) -> String {
+    let req = |method: &str, url: &str, cookie: Option<&str>, body: &str| {
+        let mut headers = vec![("Host".to_string(), "mcp.test".to_string())];
+        if let Some(c) = cookie {
+            headers.push(("Cookie".into(), c.into()));
+        }
+        Req { method: method.into(), url: url.into(), headers, body: body.as_bytes().to_vec() }
+    };
+    lock(&h.auth).open();
+    let r = h.route(&req("POST", "/register", None, r#"{"client_name":"Muse","redirect_uris":["https://agent.meta.ai/api/hatch/oauth/callback"]}"#));
     let client = serde_json::from_str::<Value>(r.body.as_deref().unwrap()).unwrap()["client_id"].as_str().unwrap().to_string();
     let verifier = "verifier-0123456789-0123456789-0123456789-abc";
-    let r = h.route(&req("GET", &format!("/authorize?response_type=code&client_id={client}&code_challenge={}&code_challenge_method=S256&state=s", oauth::s256(verifier)), ""));
+    let r = h.route(&req("GET", &format!("/authorize?response_type=code&client_id={client}&code_challenge={}&code_challenge_method=S256&state=s", oauth::s256(verifier)), None, ""));
+    let cookie = r.headers.iter().find(|(k, _)| *k == "Set-Cookie").unwrap().1.split(';').next().unwrap().to_string();
     let page = r.body.unwrap();
     let id = page.split("const id=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
-    let r = h.route(&req("GET", &format!("/authorize/status?id={id}"), ""));
+    for ask in lock(&h.auth).asks() {
+        lock(&h.auth).answer(&ask.id, true);
+    }
+    let r = h.route(&req("GET", &format!("/authorize/status?id={id}"), Some(&cookie), ""));
     let to = serde_json::from_str::<Value>(r.body.as_deref().unwrap()).unwrap()["to"].as_str().unwrap().to_string();
     let code = oauth::form(to.split_once('?').unwrap().1)["code"].clone();
-    let r = h.route(&req("POST", "/token", &format!("grant_type=authorization_code&code={code}&client_id={client}&code_verifier={verifier}")));
+    let r = h.route(&req("POST", "/token", None, &format!("grant_type=authorization_code&code={code}&client_id={client}&code_verifier={verifier}")));
     serde_json::from_str::<Value>(r.body.as_deref().unwrap()).unwrap()["access_token"].as_str().unwrap().to_string()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn req(method: &str, url: &str, headers: &[(&str, &str)], body: &str) -> Req {
-        let mut h: Vec<(String, String)> = vec![("Host".into(), "mcp.test".into()), ("X-Forwarded-Proto".into(), "https".into())];
-        h.extend(headers.iter().map(|(k, v)| (k.to_string(), v.to_string())));
-        Req { method: method.into(), url: url.into(), headers: h, body: body.as_bytes().to_vec() }
-    }
-
-    #[test]
-    fn signs_in_then_reads_in_sessions() {
-        let dir = std::env::temp_dir().join(format!("pomelo-test-{}-mcp-http", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        crate::mcp::sample(&dir, true).unwrap();
-        let mut h = Http::new(dir.clone(), Auth::new(oauth::Saved::default(), true));
-
-        // no token: 401 pointing at the metadata, which points at the sign-in
-        let r = h.route(&req("POST", "/mcp", &[], r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#));
-        assert_eq!(r.status, 401);
-        assert_eq!(r.headers[0].1, "Bearer resource_metadata=\"https://mcp.test/.well-known/oauth-protected-resource\"");
-        let r = h.route(&req("GET", "/.well-known/oauth-protected-resource/mcp", &[], ""));
-        assert_eq!(serde_json::from_str::<Value>(r.body.as_deref().unwrap()).unwrap()["authorization_servers"][0], "https://mcp.test");
-        let r = h.route(&req("GET", "/.well-known/oauth-authorization-server", &[], ""));
-        assert_eq!(serde_json::from_str::<Value>(r.body.as_deref().unwrap()).unwrap()["token_endpoint"], "https://mcp.test/token");
-        assert_eq!(h.route(&req("POST", "/mcp", &[("Authorization", "Bearer nope")], "{}")).status, 401);
-
-        let token = sign_in_for_tests(&mut h);
-        let auth = format!("Bearer {token}");
-        let call = |h: &mut Http, session: Option<&str>, msg: Value| {
-            let mut hs = vec![("Authorization", auth.as_str())];
-            if let Some(s) = session {
-                hs.push((SESSION_HEADER, s));
-            }
-            h.route(&req("POST", "/mcp", &hs, &msg.to_string()))
-        };
-        let r = call(&mut h, None, json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "clientInfo": { "name": "Muse", "version": "1" } } }));
-        assert_eq!((r.status, r.asked.as_str()), (200, "initialize(Muse 1, 2025-06-18)"));
-        let id = r.session().unwrap().to_string();
-        assert_eq!(id.len(), 32);
-        let r = call(&mut h, Some(&id), json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
-        assert_eq!((r.status, r.body.is_none()), (202, true));
-
-        // search, then read [1] in the same session; another session hasn't searched
-        let r = call(&mut h, Some(&id), json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "pomelo_search", "arguments": { "query": "开题报告" } } }));
-        assert!(r.body.as_deref().unwrap().contains("交开题报告"), "{r:?}");
-        let read = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "pomelo_read", "arguments": { "n": 1 } } });
-        let v: Value = serde_json::from_str(call(&mut h, Some(&id), read.clone()).body.as_deref().unwrap()).unwrap();
-        assert_eq!(v["result"]["isError"], false, "{v}");
-        let other = call(&mut h, None, json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })).session().unwrap().to_string();
-        let v: Value = serde_json::from_str(call(&mut h, Some(&other), read).body.as_deref().unwrap()).unwrap();
-        assert_eq!(v["result"]["isError"], true, "{v}");
-        // logged as Muse's
-        let log = crate::mcp::recent(&dir, 5);
-        assert!(log.iter().all(|e| e.via.as_deref() == Some("muse")), "{log:?}");
-
-        // a batch; an unknown session; GET; another path; bad JSON; DELETE ends it
-        let r = call(&mut h, Some(&id), json!([{ "jsonrpc": "2.0", "id": 4, "method": "ping" }, { "jsonrpc": "2.0", "method": "notifications/cancelled" }]));
-        assert_eq!(serde_json::from_str::<Value>(r.body.as_deref().unwrap()).unwrap().as_array().unwrap().len(), 1);
-        assert_eq!(call(&mut h, Some("nope"), json!({ "jsonrpc": "2.0", "id": 5, "method": "ping" })).status, 404);
-        assert_eq!(h.route(&req("GET", "/mcp", &[("Authorization", &auth)], "")).status, 405);
-        assert_eq!(h.route(&req("GET", "/elsewhere", &[], "")).status, 404);
-        assert_eq!(h.route(&req("POST", "/mcp", &[("Authorization", &auth)], "{")).status, 400);
-        assert_eq!(h.route(&req("DELETE", "/mcp", &[("Authorization", &auth), (SESSION_HEADER, &id)], "")).status, 200);
-        assert_eq!(call(&mut h, Some(&id), json!({ "jsonrpc": "2.0", "id": 6, "method": "ping" })).status, 404);
-
-        // Muse's switch off: it says so (the Agents' switch is another)
-        let youzi = crate::youzi::store::open(&dir.join("youzi.db"), &dir.join("backups")).unwrap();
-        crate::youzi::store::pref_set(&youzi, crate::mcp::REMOTE, &false).unwrap();
-        let r = call(&mut h, None, json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": "pomelo_days", "arguments": { "view": "list" } } }));
-        assert!(r.body.as_deref().unwrap().contains("没给 Muse 开"), "{r:?}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+mod tests;
