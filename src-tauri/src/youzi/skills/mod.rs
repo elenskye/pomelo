@@ -242,22 +242,24 @@ pub const SKILLS: &[Skill] = &[
             check("要改或新建？", "否", &["回答标出处"], "", "是"),
             check("装着的 engine 能改？", "否", &["只读，插件库里说要新的 engine"], "", "能"),
             s("柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建"),
-            check("有一处没做成？", "是", &["整批不进卡片，原因交给柚子"], "柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建", "没有"),
-            s("放进确认卡片（第几步、每一段改前改后）"),
-            again("接着改就照卡片改完的样子（一条回答只改一个文件）", "柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建"),
-            s("你勾选（只能取消最后一步的）、点「写入文件」"),
-            check("文件这之间被改过？", "是", &["不写，要重新改"], "", "没有"),
-            s("从原文件照勾的重做一遍"),
-            check("有一步没成？", "是", &["不写，卡片上写原因"], "", "都成了"),
-            s("写入文件（不留备份；新建的你选文件夹、点「保存」才存）"),
+            check("有一处没做成？", "是", &["整批不做，原因交给柚子"], "柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建", "没有"),
+            check("新建、写了文件夹？", "是", &["没允许过的问你（允许了记住；不允许或没人能问 → 桌面）"], "改好这一步，接着改就照改完的样子", "否"),
+            s("改好这一步，接着改就照改完的样子"),
+            again("还要改（一条回答只改一个文件）", "柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建"),
+            check("Word 里开着、受保护、开发版不能直接改？", "是", &["放进确认卡片（第几步、每一段改前改后），标上为什么", "你勾选（只能取消最后一步的）、点「写入文件」", "还开着 → 先关；文件被改过 → 不写", "从原文件照勾的重做、留一份原来的、写入"], "卡片上「已写入」和「撤销」（30 天内）", "否"),
+            check("回答结束时文件被改过？", "是", &["不写，卡片上写原因"], "", "没有"),
+            s("留一份原来的，写入文件（新建的存进桌面或那个文件夹，同名加序号）"),
+            s("卡片上「已写入」和「撤销」（30 天内）"),
+            check("点「撤销」时文件又被改过？", "是", &["问你「改过 · 照样撤销」：照样撤就先留一份现在的"], "回到这条回答之前（新建的移到废纸篓）", "没有"),
+            s("回到这条回答之前（新建的移到废纸篓）"),
         ],
         features: &[
             "读 .docx、.doc、.rtf、.odt：看结构、按段落编号读、按字找、读公式",
             "改字（格式原样，要留痕就写成修订）、表格、批注、接受或拒绝修订、照模板填、图片；修订和批注署名「柚子」",
-            "新建一个 .docx，你点「保存」才存",
-            "改动先进确认卡片，你勾了才写；只改附件和知识库里的 .docx，不留备份，文件被改过就不写",
+            "新建一个 .docx：存到桌面，你说了文件夹就问一次、记住",
+            "直接改、回答结束时写进去，卡片上一键撤销（30 天）；Word 里开着的、受保护的地方的先进确认卡片，你勾了才写；只改附件和知识库里的 .docx，文件被改过就不写",
             "开发版不借这台 Mac 的 Word；页图只给云端模型",
-            "定时任务也能用：卡片留在那次的对话里，你点了才写",
+            "定时任务也能用：一样直接改，撤销在那次的对话里",
         ],
         keys: &[],
         auto: true,
@@ -268,13 +270,15 @@ pub const SKILLS: &[Skill] = &[
         tool: toolbox::TEXT_TOOL,
         flow: &[
             s("附件或知识库里的 Markdown / 文本，读成编号的段落"),
-            s("柚子提出修改"),
-            s("放进确认卡片（同一段再改就换掉）"),
-            s("你勾选、点「写入文件」"),
-            check("文件这之间被改过？", "是", &["不写，要重新读"], "", "没有"),
-            s("写入文件（保留原来的换行和编码，不留备份）"),
+            s("柚子改段（同一段再改就换掉）"),
+            check("在受保护的地方、开发版不能直接改？", "是", &["放进确认卡片，标上为什么", "你勾选、点「写入文件」", "文件被改过 → 不写", "留一份原来的、写入"], "卡片上「已写入」和「撤销」（30 天内）", "否"),
+            check("回答结束时文件被改过？", "是", &["不写，卡片上写原因"], "", "没有"),
+            s("留一份原来的，写入文件（保留原来的换行和编码）"),
+            s("卡片上「已写入」和「撤销」（30 天内）"),
+            check("点「撤销」时文件又被改过？", "是", &["问你「改过 · 照样撤销」：照样撤就先留一份现在的"], "回到这条回答之前", "没有"),
+            s("回到这条回答之前"),
         ],
-        features: &["改段、删段", "保留原来的换行和编码", "只改附件和知识库里的这类文件；不留备份，文件被改过就不写", "定时任务也能用：卡片留在那次的对话里，你点了才写"],
+        features: &["改段、删段", "保留原来的换行和编码", "直接改、回答结束时写进去，卡片上一键撤销（30 天）；受保护的地方的先进确认卡片", "只改附件和知识库里的这类文件；文件被改过就不写", "定时任务也能用：一样直接改，撤销在那次的对话里"],
         keys: &[],
         auto: true,
     },
@@ -288,22 +292,24 @@ pub const SKILLS: &[Skill] = &[
             check("要改或新建？", "否", &["回答标出处"], "", "是"),
             check("装着的 engine 能改？", "否", &["只读，插件库里说要新的 engine"], "", "能"),
             s("柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象"),
-            check("有一处被拒绝？", "是", &["整批不进卡片，原因交给柚子"], "柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象", "没有"),
-            s("放进确认卡片（第几步、每一处改动）"),
-            again("接着改就照卡片改完的样子（一条回答只改一个文件）", "柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象"),
-            s("你勾选（只能取消最后一步的）、点「写入文件」"),
-            check("文件这之间被改过？", "是", &["不写，要重新改"], "", "没有"),
-            s("从原文件照勾的重做一遍"),
-            check("有一步没成？", "是", &["不写，卡片上写原因"], "", "都成了"),
-            s("写入文件（不留备份；新建的你选文件夹、点「保存」才存）"),
+            check("有一处被拒绝？", "是", &["整批不做，原因交给柚子"], "柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象", "没有"),
+            check("新建、写了文件夹？", "是", &["没允许过的问你（允许了记住；不允许或没人能问 → 桌面）"], "改好这一步，接着改就照改完的样子", "否"),
+            s("改好这一步，接着改就照改完的样子"),
+            again("还要改（一条回答只改一个文件）", "柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象"),
+            check("Excel 里开着、受保护、开发版不能直接改？", "是", &["放进确认卡片（第几步、每一处改动），标上为什么", "你勾选（只能取消最后一步的）、点「写入文件」", "还开着 → 先关；文件被改过 → 不写", "从原文件照勾的重做、留一份原来的、写入"], "卡片上「已写入」和「撤销」（30 天内）", "否"),
+            check("回答结束时文件被改过？", "是", &["不写，卡片上写原因"], "", "没有"),
+            s("留一份原来的，写入文件（新建的存进桌面或那个文件夹，同名加序号）"),
+            s("卡片上「已写入」和「撤销」（30 天内）"),
+            check("点「撤销」时文件又被改过？", "是", &["问你「改过 · 照样撤销」：照样撤就先留一份现在的"], "回到这条回答之前（新建的移到废纸篓）", "没有"),
+            s("回到这条回答之前（新建的移到废纸篓）"),
         ],
         features: &[
             "读 .xlsx、.xlsm、.xls、.xlsb、.ods、CSV、TSV：按行号读、按条件查、按字找",
             "改格子和公式、增删行列（下面的公式跟着挪）、排序、填充、格式、表、图表、图片、表格对象",
-            "新建一个 .xlsx，你点「保存」才存",
-            "改动先进确认卡片，你勾了才写；只改附件和知识库里的，不留备份，文件被改过就不写",
+            "新建一个 .xlsx：存到桌面，你说了文件夹就问一次、记住",
+            "直接改、回答结束时写进去，卡片上一键撤销（30 天）；Excel 里开着的、受保护的地方的先进确认卡片，你勾了才写；只改附件和知识库里的，文件被改过就不写",
             "开发版不借这台 Mac 的 Excel；页图只给云端模型",
-            "定时任务也能用：卡片留在那次的对话里，你点了才写",
+            "定时任务也能用：一样直接改，撤销在那次的对话里",
         ],
         keys: &[],
         auto: true,
@@ -569,12 +575,12 @@ fn excel_line(has: &dyn Fn(&str) -> bool) -> String {
     let writes = ["excel_edit", "excel_create", "excel_format", "excel_sheet", "excel_chart", "excel_image", "excel_table"].into_iter().filter(|n| has(n)).collect::<Vec<_>>();
     if !has("excel_read") {
         // no table this time: only a new workbook
-        return if has("excel_create") { "\n  这次没有表格可读，只能用 excel_create 新建：只是提议，放进确认卡片，用户确认后才存。".into() } else { String::new() };
+        return if has("excel_create") { "\n  这次没有表格可读，只能用 excel_create 新建：存到桌面，用户在对话里明确说了文件夹才写 folder。".into() } else { String::new() };
     }
     let write = if writes.is_empty() {
         "这次只能读，改不了。".to_string()
     } else {
-        format!("改用 {}：只是提议，放进确认卡片，用户确认后才写；check_only 只预览。", writes.join("、"))
+        format!("改用 {}：直接改，这条回答结束时写进文件，用户能一键撤销（文件开着或在受保护的地方时放进确认卡片，工具结果会说）；check_only 只预览。", writes.join("、"))
     };
     let calc = if has("excel_calc") { "要公式的新结果用 excel_calc。" } else { "" };
     let pages = if has("excel_pages") { "看打印的样子用 excel_pages（页图）。" } else { "" };
@@ -586,12 +592,12 @@ fn word_line(has: &dyn Fn(&str) -> bool) -> String {
     let writes = enginekit::WORD_WRITES.into_iter().filter(|n| has(n)).collect::<Vec<_>>();
     if !has("word_read") {
         // no document this time: only a new one
-        return if has("word_create") { "\n  这次没有 Word 可读，只能用 word_create 新建：只是提议，放进确认卡片，用户确认后才存。".into() } else { String::new() };
+        return if has("word_create") { "\n  这次没有 Word 可读，只能用 word_create 新建：存到桌面，用户在对话里明确说了文件夹才写 folder。".into() } else { String::new() };
     }
     let write = if writes.is_empty() {
         "这次只能读，改不了。".to_string()
     } else {
-        format!("改用 {}：只是提议，放进确认卡片，用户确认后才写；check_only 只预览。修订、批注署名「{}」。", writes.join("、"), enginekit::AUTHOR)
+        format!("改用 {}：直接改，这条回答结束时写进文件，用户能一键撤销（文件开着或在受保护的地方时放进确认卡片，工具结果会说）；check_only 只预览。修订、批注署名「{}」。", writes.join("、"), enginekit::AUTHOR)
     };
     let pages = if has("word_pages") { "看排出来的样子用 word_pages（页图）。" } else { "" };
     format!("\n  先 word_outline 看结构，再按段落编号 word_read、按字 word_find。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。段落编号一律是文件里的物理位置。{write}{pages}")
@@ -959,6 +965,11 @@ pub fn youzi_skill_key_remove(state: State<AppState>, account: String) -> Result
 
 /// The mock model's skill calls: what the question asks for (「/联网搜索」 → the instructions say so),
 /// or 「查一下《X》」 / 「X 的导演是谁」.
+/// 「存到「/某个/文件夹」」: the folder a new file goes into (the mock's).
+fn mock_folder(q: &str) -> Option<String> {
+    q.split_once("存到「").and_then(|(_, r)| r.split_once('」')).map(|(f, _)| f.to_string()).filter(|f| !f.is_empty())
+}
+
 pub fn mock_calls(question: &str, system: &str) -> Vec<(&'static str, Value)> {
     let title = question.split_once('《').and_then(|(_, r)| r.split_once('》')).map(|(t, _)| t.to_string());
     let q = question.trim().to_string();
@@ -987,7 +998,11 @@ pub fn mock_calls(question: &str, system: &str) -> Vec<(&'static str, Value)> {
     // Excel 工具箱 (the engine's, offered only when the list has them): 「存成 Excel」 proposes a new workbook; a table
     // named in the question is read (「把 预算.xlsx 的 B3 改成 3200」: changed)
     if ["存成", "写成", "做成", "新建"].iter().any(|w| q.contains(&format!("{w} Excel")) || q.contains(&format!("{w}Excel"))) {
-        out.push(("excel_create", json!({ "name": "柚子的表格", "sheets": [{ "name": "十月", "rows": [["项目", "金额", "日期"], ["房租", "3000", "2026-10-01"]] }] })));
+        let mut args = json!({ "name": "柚子的表格", "sheets": [{ "name": "十月", "rows": [["项目", "金额", "日期"], ["房租", "3000", "2026-10-01"]] }] });
+        if let Some(f) = mock_folder(&q) {
+            args["folder"] = json!(f);
+        }
+        out.push(("excel_create", args));
     }
     if let Some(file) = q.split(|c: char| c.is_whitespace() || "，。？！、「」《》".contains(c)).find(|w| crate::youzi::drafts::fits_excel(w) && w.contains('.')) {
         let cell = q.split_once(file).and_then(|(_, r)| r.split_whitespace().find(|w| w.len() >= 2 && w.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && w[1..].chars().all(|c| c.is_ascii_digit())));
@@ -1000,7 +1015,11 @@ pub fn mock_calls(question: &str, system: &str) -> Vec<(&'static str, Value)> {
     // Word 工具箱 (the engine's, offered only when the list has them): 「存成 Word」 proposes a new document; a document
     // named in the question is read (「把 简历.docx 第 2 段改成 …」: changed)
     if ["存成", "写成", "做成", "新建"].iter().any(|w| q.contains(&format!("{w} Word")) || q.contains(&format!("{w}Word"))) {
-        out.push(("word_create", json!({ "name": "柚子的文档", "markdown": "# 柚子的文档\n\n这是开发版的**模拟文档**。\n\n- 第一点\n- 第二点" })));
+        let mut args = json!({ "name": "柚子的文档", "markdown": "# 柚子的文档\n\n这是开发版的**模拟文档**。\n\n- 第一点\n- 第二点" });
+        if let Some(f) = mock_folder(&q) {
+            args["folder"] = json!(f);
+        }
+        out.push(("word_create", args));
     }
     if let Some(file) = q.split(|c: char| c.is_whitespace() || "，。？！、「」《》".contains(c)).find(|w| crate::youzi::drafts::fits_word(w) && w.len() > 5) {
         let para: Option<u64> = q.split_once(file).and_then(|(_, r)| r.split_once('段')).map(|(b, _)| b.chars().filter(char::is_ascii_digit).collect::<String>()).and_then(|d| d.parse().ok());
@@ -1145,7 +1164,7 @@ mod tests {
         // Excel 工具箱: what this reply has of it, the mock's calls (kept only when offered: data.rs)
         assert!(text.contains("general-excel-toolkit（excel_*）") && text.contains("excel_outline 看结构") && text.contains("这次只能读"), "{text}");
         let writing = instructions_with(&all, &[], &|n| ["excel_read", "excel_edit", "excel_create"].contains(&n), &|k| md::default(k).to_string());
-        assert!(writing.contains("改用 excel_edit、excel_create：只是提议，放进确认卡片") && !writing.contains("excel_calc"), "{writing}");
+        assert!(writing.contains("改用 excel_edit、excel_create：直接改") && !writing.contains("excel_calc"), "{writing}");
         assert!(!none.contains("excel_"), "{none}");
         assert_eq!(mock_calls("把 预算.xlsx 的 B3 改成 3200", "")[0], ("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "cell": "B3", "value": "3200" }] })));
         assert_eq!(mock_calls("预算.xlsx 里最贵的是哪项", "")[0], ("excel_read", json!({ "file": "预算.xlsx" })));
@@ -1154,10 +1173,11 @@ mod tests {
         assert!(!text.contains("general-word-toolkit") && !none.contains("word_"), "{text}");
         // …and as a reply with them has it
         let word = instructions_with(&all, &[], &|n| ["word_read", "word_edit", "word_create"].contains(&n), &|k| md::default(k).to_string());
-        assert!(word.contains("general-word-toolkit（word_*）") && word.contains("word_outline 看结构") && word.contains("改用 word_edit、word_create：只是提议") && word.contains("署名「柚子」") && !word.contains("word_pages"), "{word}");
+        assert!(word.contains("general-word-toolkit（word_*）") && word.contains("word_outline 看结构") && word.contains("改用 word_edit、word_create：直接改") && word.contains("署名「柚子」") && !word.contains("word_pages"), "{word}");
         let new_only = instructions_with(&all, &[], &|n| n == "word_create", &|k| md::default(k).to_string());
         assert!(new_only.contains("这次没有 Word 可读，只能用 word_create 新建"), "{new_only}");
         assert_eq!(mock_calls("把这些存成 Word", "")[0].0, "word_create");
+        assert_eq!(mock_calls("把这些存成 Word，存到「/tmp/报告」", "")[0].1["folder"], "/tmp/报告");
         assert_eq!(mock_calls("把 简历.docx 第 2 段改成 三年产品经验。", "")[0], ("word_edit", json!({ "file": "简历.docx", "edits": [{ "para": 2, "starts_with": "", "text": "三年产品经验" }] })));
         assert_eq!(mock_calls("简历.docx 写得怎么样", "")[0], ("word_read", json!({ "file": "简历.docx" })));
     }

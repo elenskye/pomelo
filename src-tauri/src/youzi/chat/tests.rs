@@ -16,7 +16,7 @@ fn listed_titles(c: &Connection) -> Vec<String> {
 #[test]
 fn a_slot_per_conversation() {
     let runs = Runs::default();
-    let job = |run_id| Arc::new(Shared { run_id, reply_id: run_id, session_id: 0, main: false, buf: Mutex::default(), done: Arc::default(), channel: Channel::new(|_| Ok(())), reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default() });
+    let job = |run_id| Arc::new(Shared { run_id, reply_id: run_id, session_id: 0, main: false, buf: Mutex::default(), done: Arc::default(), channel: Channel::new(|_| Ok(())), reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default(), draft: Mutex::new(crate::youzi::drafts::Draft::new(run_id)) });
     runs.occupy(1, 10, "cloud:claude", job(1));
     runs.occupy(2, 20, "local:qwen", job(2));
     assert!(runs.busy_in(10) && runs.busy_in(20) && !runs.busy_in(30));
@@ -470,6 +470,8 @@ struct TestHost {
     run_id: i64,
     /// Excel 工具箱's changes in this reply (drafts.rs).
     draft: Option<crate::youzi::drafts::Draft>,
+    /// Where files are written without a click (fileundo.rs): a pretend Desktop and Trash in the temporary folder.
+    place: crate::youzi::fileundo::Place,
     /// 读文件's images / look: where `youzi`'s stored copies are, and how many this reply looked at.
     files_dir: Option<std::path::PathBuf>,
     looked: usize,
@@ -508,7 +510,7 @@ impl TestHost {
         if cat.get(name).is_some_and(|(_, s)| s.effects.writes != engine_core::tool::Writes::None) {
             let (what, files) = if name.starts_with("word_") { ("Word 工具箱", &self.word_files) } else { ("Excel 工具箱", &self.excel_files) };
             let draft = self.draft.get_or_insert_with(|| crate::youzi::drafts::Draft::new(self.run_id));
-            let plan = match crate::youzi::drafts::plan(youzi, draft, files, name, &args) {
+            let plan = match crate::youzi::drafts::plan(youzi, draft, files, name, &args, &self.place) {
                 Ok(p) => p,
                 Err(e) => return failed(e),
             };
@@ -577,7 +579,7 @@ impl TestHost {
         }
     }
     fn new(pomelo: Connection, access: data::Access) -> Self {
-        TestHost { pomelo, access, requests: vec![], recorded: Default::default(), content: String::new(), greedy: false, with_ask: false, rounds: Default::default(), script: vec![], images: vec![], kb_image: None, reject_tools: false, target: Target::Mock { thinking: false, bill: None }, reasoning: String::new(), sources: Sources::default(), proposals: vec![], question: String::new(), asked: vec![], youzi: None, materials: vec![], word_files: vec![], text_files: vec![], excel_files: vec![], run_id: 0, draft: None, files_dir: None, looked: 0 }
+        TestHost { pomelo, access, requests: vec![], recorded: Default::default(), content: String::new(), greedy: false, with_ask: false, rounds: Default::default(), script: vec![], images: vec![], kb_image: None, reject_tools: false, target: Target::Mock { thinking: false, bill: None }, reasoning: String::new(), sources: Sources::default(), proposals: vec![], question: String::new(), asked: vec![], youzi: None, materials: vec![], word_files: vec![], text_files: vec![], excel_files: vec![], run_id: 0, draft: None, place: crate::youzi::fileundo::Place::test(&std::env::temp_dir().join(format!("pomelo-test-{}-place", std::process::id()))), files_dir: None, looked: 0 }
     }
 }
 
@@ -657,7 +659,7 @@ impl Host for TestHost {
             }
             skills::toolbox::TEXT_TOOL => {
                 match &self.youzi {
-                    Some(p) => skills::toolbox::run(p, self.run_id, &self.text_files, &call.arguments, budget).0,
+                    Some(p) => skills::toolbox::run(p, self.run_id, &self.text_files, &call.arguments, budget, &self.place).0,
                     None => data::Answer { module: None, label: "工具箱 · 没有文件".into(), state: "failed", text: "没有文件".into(), records: vec![] },
                 }
             }
@@ -1038,7 +1040,7 @@ fn write_engine_card(p: &Connection, run_id: i64, dir: &std::path::Path) -> Resu
     let job = crate::youzi::drafts::job(p, run_id, &all)?.ok_or("不是引擎的卡片")?;
     let made = crate::youzi::drafts::replay(&cat, &job, skills::enginekit::app_and_ledger(crate::youzi::Mode::Mock), &|| false);
     let folder = dir.display().to_string();
-    crate::youzi::drafts::finish(p, &job, made, Some((&folder, "")))
+    crate::youzi::drafts::finish(p, &crate::youzi::fileundo::Place::test(dir), &job, made, Some(&folder))
 }
 
 /// A document's paragraphs (Pomelo's reader).
@@ -1099,7 +1101,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
             let rid = begin_run(&youzi, None, "x", "cloud:test", "Test").unwrap().run_id;
             println!("
 ==== [{}] {}
-{}", case.name, f.name, skills::toolbox::run(&youzi, rid, std::slice::from_ref(f), r#"{"view":"read"}"#, 100_000).0.text);
+{}", case.name, f.name, skills::toolbox::run(&youzi, rid, std::slice::from_ref(f), r#"{"view":"read"}"#, 100_000, &crate::youzi::fileundo::Place::test(dir)).0.text);
         }
         return;
     }
@@ -1167,7 +1169,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
                     println!("    第 {} 段: {}\n        ⟶ {}", it.paragraph, short(&it.before, 120), short(&it.after, 160));
                 }
                 let positions: Vec<i64> = card.items.iter().map(|i| i.position).collect();
-                match work::write(p, h.run_id, &positions) {
+                match work::write(p, h.run_id, &positions, &crate::youzi::fileundo::Place::test(dir)) {
                     Err(e) => println!("    ✗ write failed: {e}"),
                     Ok(_) => {
                         let doc = work::read(std::path::Path::new(&card.path)).unwrap();
@@ -1929,4 +1931,29 @@ fn real_backup_look() {
     println!("--- 两张该出的卡片出了 {} 张：{hit:?}；多出来的：{:?}；说到没勾的作品：{}；说到归档的影音：{}", hit.len(), done.iter().filter(|d| !want.contains(&d.as_str())).collect::<Vec<_>>(), h.content.contains("作品"), h.content.contains("影音"));
     assert!(r.is_ok(), "{r:?}");
     assert!(!h.content.to_lowercase().contains("vault") && h.cards.iter().all(|c| !serde_json::to_string(c).unwrap().to_lowercase().contains("vault")));
+}
+
+/// A 定时任务 changes a file like a conversation does (2.1.0 P6): written at the reply's end, 撤销 in that conversation;
+/// its note says so.
+#[test]
+fn a_scheduled_task_changes_a_file_itself() {
+    let dir = crate::db::tests::temp_dir("chat-scheduled-file");
+    let youzi = memory_db();
+    let path = dir.join("周报.md");
+    std::fs::write(&path, "# 周报\n\n这周做完了知识库。\n").unwrap();
+    let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
+    h.run_id = begin_run(&youzi, None, "每周回顾", "local:x", "X").unwrap().run_id;
+    h.text_files = vec![skills::toolbox::Editable { name: "周报.md".into(), path: path.display().to_string(), from: "附件".into() }];
+    h.place = crate::youzi::fileundo::Place::test(&dir);
+    h.youzi = Some(youzi);
+    h.script = vec![ToolCall { id: "t1".into(), name: skills::toolbox::TEXT_TOOL.into(), arguments: r#"{"view":"edit","file":"周报.md","changes":[{"paragraph":2,"text":"这周做完了知识库和搜索。"}]}"#.into() }];
+    ask(&mut h, "按周报写本周回顾").unwrap();
+    assert!(h.recorded.borrow()[0].3.result.contains("改好了"), "{:?}", h.recorded.borrow()[0].3);
+    let youzi = h.youzi.as_ref().unwrap();
+    let card = crate::youzi::drafts::land(youzi, &h.place, &crate::youzi::drafts::Draft::new(h.run_id)).unwrap().unwrap();
+    assert!(card.state == "written" && card.undoable, "{card:?}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# 周报\n\n这周做完了知识库和搜索。\n");
+    let rule = crate::youzi::schedule::Rule { every: "week".into(), day: Some(1), month: None, at: "09:00".into() };
+    let note = crate::youzi::schedule::note("每周回顾", &rule, "2026-12-10 09:00");
+    assert!(note.contains("直接改") && !note.contains("只是提议"), "{note}");
 }

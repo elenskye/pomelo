@@ -142,7 +142,7 @@ pub const PROMPTS: &[Prompt] = &[
     // card says (both toolboxes')
     entry("skill.excel.files", "Excel 工具箱 · 能改的文件", "技能", false, |_| format!("{}\n{}", skills::toolbox::EXCEL_NOTE, skills::toolbox::EXCEL_NONE)),
     entry("skill.word.files", "Word 工具箱 · 能改的文件", "技能", false, |_| format!("{}\n{}", skills::toolbox::WORD_NOTE, skills::toolbox::WORD_NONE)),
-    entry("skill.excel.card", "Excel、Word 工具箱 · 放进卡片", "技能", false, |_| format!("{}\n{}\n{}", super::drafts::CARDED, super::drafts::CARDED_NEW, super::drafts::NOT_CARDED)),
+    entry("skill.excel.card", "Excel、Word 工具箱 · 改好了", "技能", false, |_| format!("{}\n{}\n{}\n{}", super::drafts::CARDED, super::drafts::CARDED_NEW, super::drafts::CARDED_HELD, super::drafts::NOT_CARDED)),
     // 对话: reading long attachments in parts (on the conversation's own model)
     edit(reading::EXTRACT_KEY, "分段阅读 · 要点", "对话", || reading::EXTRACTION.to_string(), &[], |s| s.part(reading::EXTRACT_KEY)),
     edit(reading::COMPRESS_KEY, "分段阅读 · 合并", "对话", || reading::COMPRESSION.to_string(), &[], |s| s.part(reading::COMPRESS_KEY)),

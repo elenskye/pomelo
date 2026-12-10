@@ -451,7 +451,7 @@ pub const NOTE_MARK: &str = "【定时任务】";
 
 /// What the model is told besides the question (end of the system message).
 pub(crate) fn note(name: &str, rule: &Rule, now: &str) -> String {
-    format!("{NOTE_MARK}这是用户设的定时任务「{name}」（{}），{now} 自动运行，用户现在不在：不要反问，直接查数据写好。柚儿园的数据只能读，不能记录或修改。任务要用到网上的新信息时可以联网搜索（有这个工具的话）；任务要改文件、存成 Word 或 Excel 时用工具箱：只是提议，确认卡片留在这个对话里，用户之后点了才写，回答里写明等用户确认。", rule.text())
+    format!("{NOTE_MARK}这是用户设的定时任务「{name}」（{}），{now} 自动运行，用户现在不在：不要反问，直接查数据写好。柚儿园的数据只能读，不能记录或修改。任务要用到网上的新信息时可以联网搜索（有这个工具的话）；任务要改文件、存成 Word 或 Excel 时用工具箱：直接改，这次运行结束时写进文件（新建的存到桌面），用户能在这个对话里一键撤销；文件正开着或在受保护的地方时改动放进确认卡片，回答里写明等用户确认。", rule.text())
 }
 
 /// Runs `id` for `slot` (None = 立即运行, now): writes the conversation (in its own slot, beside

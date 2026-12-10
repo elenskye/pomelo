@@ -2516,6 +2516,14 @@ pub fn mock_answer(messages: &[Msg]) -> String {
     if let Some(m) = results.iter().find_map(|r| r.strip_prefix(super::tools::MISSING)) {
         return format!("{out}这是开发版的**模拟回答**：还差{}，你说一下？", m.split('。').next().unwrap_or(""));
     }
+    // the file toolboxes (2.1.0 P6): written at the reply's end, or held for a click
+    if let Some(r) = results.iter().find(|r| r.contains("改好了：") || r.contains("新建好了：")) {
+        let what = if r.contains("新建好了：") { "新建好了" } else { "改好了" };
+        return format!("{out}这是开发版的**模拟回答**：{what}，不对就点下面卡片上的撤销。");
+    }
+    if results.iter().any(|r| r.contains("这次不直接改")) {
+        return format!("{out}这是开发版的**模拟回答**：这个文件现在不能直接改，改动放进下面的卡片了，你确认后才写。");
+    }
     let carded = results.iter().filter(|r| r.starts_with("已放进确认卡片")).count();
     let failed: Vec<&str> = results.iter().filter_map(|r| r.strip_prefix("没放进卡片：")).collect();
     if carded + failed.len() > 0 {

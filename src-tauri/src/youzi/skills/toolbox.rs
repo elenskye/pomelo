@@ -3,13 +3,16 @@
 //! (`artifacts.source_path`), the file an older question picked to change — and the 知识库's files (in place); never
 //! any other path.
 //! - view=files: what may be changed (also in the system message: `note`). read: the numbered paragraphs, ending with a
-//!   reminder that nothing is proposed yet (models said 「放进卡片了」 after only reading). edit: changes into the reply's
-//!   card (work.rs `file_edits`, one file per reply), written only when the user ticks them and confirms.
+//!   reminder that nothing is changed yet (models said 「改好了」 after only reading). edit: changes into the reply's
+//!   card (work.rs `file_edits`, one file per reply); since 2.1.0 P6 (站主 2026-12-10, fileundo.rs) written by 柚子 at
+//!   the reply's end, with 撤销 on the card — a held file (protected; mock mode outside its folders) only when the user
+//!   ticks and confirms.
 //! - Excel 工具箱 and Word 工具箱 (v2.1.0) are the engine's excel_* and word_* tools: the files here (`editable_excel`:
-//!   .xlsx, .xlsm, .csv, .tsv; `editable_word`: .docx, .docm), their write tools proposing into the card (drafts.rs).
-//!   Pomelo's own Word 工具箱 (`pomelo_word`) is gone.
-//! - Nothing here writes a file. 定时任务 get the toolboxes too (v0.8): their cards wait in the conversation they
-//!   wrote, for the user to tick (chat.rs).
+//!   .xlsx, .xlsm, .csv, .tsv; `editable_word`: .docx, .docm), their write tools changing the file the same way
+//!   (drafts.rs). Pomelo's own Word 工具箱 (`pomelo_word`) is gone.
+//! - VAULT (janitor/rules.rs `sealed`) is never listed, even from a 知识库.
+//! - Nothing here writes a file (drafts.rs `land` does, at the reply's end). 定时任务 get the toolboxes too (v0.8):
+//!   their changes land the same way, a held card waits in the conversation they wrote (chat.rs).
 
 use crate::youzi::data::Answer;
 use crate::youzi::knowledge::{self, Scope};
@@ -71,12 +74,12 @@ pub fn editable_word(youzi: &Connection, search: Option<&Connection>, sources: &
 }
 
 /// What Excel 工具箱 may change, for the system message (〔文件〕: the list), when its write tools are offered.
-pub const EXCEL_NOTE: &str = "- 能改的 Excel（file 写这里的名字）：〔文件〕。excel_edit 这些改文件的工具只是提议：改动放进确认卡片，用户勾选、确认后才写进文件；回答里不要说文件已经改好了。";
+pub const EXCEL_NOTE: &str = "- 能改的 Excel（file 写这里的名字）：〔文件〕。excel_edit 这些改文件的工具直接改，这条回答结束时写进文件，用户能一键撤销；文件正在 Excel 里开着或在受保护的地方时，改动放进确认卡片等用户确认（工具结果会说）。";
 /// No file to change.
-pub const EXCEL_NONE: &str = "- 这个问题没有能改的 Excel 文件（只能用 excel_create 新建，同样放进确认卡片）。";
+pub const EXCEL_NONE: &str = "- 这个问题没有能改的 Excel 文件（只能用 excel_create 新建：存到桌面，用户在对话里明确说了存到哪个文件夹才填 folder）。";
 /// Word 工具箱's.
-pub const WORD_NOTE: &str = "- 能改的 Word（file 写这里的名字）：〔文件〕。word_edit 这些改文件的工具只是提议：改动放进确认卡片，用户勾选、确认后才写进文件；回答里不要说文件已经改好了。";
-pub const WORD_NONE: &str = "- 这个问题没有能改的 Word 文件（只能用 word_create 新建，同样放进确认卡片）。";
+pub const WORD_NOTE: &str = "- 能改的 Word（file 写这里的名字）：〔文件〕。word_edit 这些改文件的工具直接改，这条回答结束时写进文件，用户能一键撤销；文件正在 Word 里开着或在受保护的地方时，改动放进确认卡片等用户确认（工具结果会说）。";
+pub const WORD_NONE: &str = "- 这个问题没有能改的 Word 文件（只能用 word_create 新建：存到桌面，用户在对话里明确说了存到哪个文件夹才填 folder）。";
 
 /// What Excel 工具箱 (`engine` "excel") or Word 工具箱 ("word") may change, when its write tools are offered.
 pub fn engine_note(tools: &[Value], engine: &str, files: &[Editable]) -> String {
@@ -94,7 +97,7 @@ pub fn engine_note(tools: &[Value], engine: &str, files: &[Editable]) -> String 
 fn files_that(youzi: &Connection, search: Option<&Connection>, sources: &[Source], legacy: Option<&work::Target>, kb: Option<&Scope>, fits: &dyn Fn(&str) -> bool) -> Vec<Editable> {
     let mut out: Vec<Editable> = vec![];
     let mut add = |name: String, path: String, from: String| {
-        if fits(&path) && Path::new(&path).is_file() && !out.iter().any(|e| e.path == path) {
+        if fits(&path) && Path::new(&path).is_file() && !crate::youzi::assistants::janitor::rules::sealed(&path) && !out.iter().any(|e| e.path == path) {
             out.push(Editable { name, path, from });
         }
     };
@@ -152,8 +155,9 @@ fn shown(doc: &work::Doc, i: usize) -> String {
     format!("【{}】\n{}", i + 1, doc.items[i])
 }
 
-/// Runs a 文本工具箱 call; true when the reply's card changed (to send it to the page).
-pub fn run(conn: &Connection, run_id: i64, files: &[Editable], arguments: &str, budget: i64) -> (Answer, bool) {
+/// Runs a 文本工具箱 call (`place`: whether a file is written without a click); true when the reply's card changed (to
+/// send it to the page).
+pub fn run(conn: &Connection, run_id: i64, files: &[Editable], arguments: &str, budget: i64, place: &crate::youzi::fileundo::Place) -> (Answer, bool) {
     let what = "文本工具箱";
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
     let est = context::estimate;
@@ -193,6 +197,12 @@ pub fn run(conn: &Connection, run_id: i64, files: &[Editable], arguments: &str, 
                 return (failed(what, "没提议", "changes 写每段的段号和改好的整段文字"), false);
             }
             let target = work::Target { path: f.path.clone(), name: f.name.clone() };
+            let card = work::edit_of(conn, run_id).ok().flatten();
+            if let Some(e) = card.as_ref().filter(|e| e.state != "pending") {
+                return (failed(what, &format!("《{}》", f.name), &format!("这条回答对《{}》的改动已经处理过了", e.name)), false);
+            }
+            // (only the card's first change decides)
+            let gate = if card.is_some() { crate::youzi::fileundo::Gate::Direct } else { place.gate(Path::new(&f.path)) };
             let (mut kept, mut refused, mut same) = (vec![], vec![], 0);
             for (n, after) in changes {
                 let Some(i) = n.checked_sub(1).filter(|i| *i < total) else {
@@ -205,7 +215,7 @@ pub fn run(conn: &Connection, run_id: i64, files: &[Editable], arguments: &str, 
                     same += 1;
                     continue;
                 }
-                match work::check(&doc, i).and_then(|_| work::propose_change(conn, run_id, &target, &doc, i, before, &after)) {
+                match work::check(&doc, i).and_then(|_| work::propose_change(conn, run_id, &target, &doc, i, before, &after, gate)) {
                     Ok(()) => kept.push(if after.trim().is_empty() {
                         format!("{n}（整段删掉，不留空段）")
                     } else {
@@ -218,17 +228,21 @@ pub fn run(conn: &Connection, run_id: i64, files: &[Editable], arguments: &str, 
                 }
             }
             let mut lines = vec![];
+            let held = work::edit_of(conn, run_id).ok().flatten().filter(|e| !e.direct).map(|e| e.held.unwrap_or_default());
             if !kept.is_empty() {
-                lines.push(format!("已放进确认卡片：《{}》第 {} 段。还没写进文件：用户勾选后点「写入文件」才写，回答里不要说已经改好了。", f.name, kept.join("、")));
+                lines.push(match &held {
+                    None => format!("改好了：《{}》第 {} 段，这条回答结束时写进文件，用户能一键撤销。这条回答里再 read 读到的还是原文，段号照原文。", f.name, kept.join("、")),
+                    Some(h) => format!("《{}》{}，这次不直接改：第 {} 段放进确认卡片，用户勾选后点「写入文件」才写；回答里不要说已经改好了，说明为什么要用户确认。", f.name, crate::youzi::drafts::held_why(h), kept.join("、")),
+                });
             }
             if same > 0 {
-                lines.push(format!("{same} 段和原文一样，没放进去。"));
+                lines.push(format!("{same} 段和原文一样，没改。"));
             }
             if !refused.is_empty() {
-                lines.push(format!("没放进去的：\n{}", refused.join("\n")));
+                lines.push(format!("没改成的：\n{}", refused.join("\n")));
             }
             let state = if kept.is_empty() { "failed" } else { "ok" };
-            (Answer { module: None, label: format!("{what} · 提议改《{}》{} 段", f.name, kept.len()), state, text: lines.join("\n"), records: vec![] }, !kept.is_empty())
+            (Answer { module: None, label: format!("{what} · 改《{}》{} 段", f.name, kept.len()), state, text: lines.join("\n"), records: vec![] }, !kept.is_empty())
         }
         _ => {
             let num = |k: &str| args[k].as_u64().or_else(|| args[k].as_str().and_then(|s| s.trim().parse().ok())).map(|n| n as usize);
@@ -251,14 +265,14 @@ pub fn run(conn: &Connection, run_id: i64, files: &[Editable], arguments: &str, 
                 last = i + 1;
             }
             let head = format!("《{}》共 {total} 段，这是第 {from}–{last} 段：", f.name);
-            let tail = "（这是原文，还没有改动，卡片里也还没有东西：要改就调用 view=edit，把改好的整段文字写进 changes；edit 返回「已放进确认卡片」才算提议了。）";
+            let tail = "（这是原文，还没有改动：要改就调用 view=edit，把改好的整段文字写进 changes；edit 返回「改好了」才算改了。）";
             (Answer { module: None, label: format!("{what} · 读《{}》第 {from}–{last} 段（共 {total} 段）", f.name), state: "ok", text: format!("{head}\n\n{}\n\n{tail}", lines.join("\n\n")), records: vec![] }, false)
         }
     }
 }
 
 pub fn tool() -> Value {
-    let description = "改用户的 Markdown 和纯文本文件。只能改这个问题的附件（它们的原文件）和知识库里的这类文件。view=files：看能改哪些；view=read：按段号读（from、to），段落是空行隔开的块，每段前面是【段号】。view=edit：提议改动（changes：每段的段号和改好的整段文字，保持原来的格式标记；要删掉一段就写空文字），放进确认卡片，用户勾选后才写进文件；一条回答只改一个文件，改之前先 read 要改的部分。只在回答里写改法不会进卡片。段号不是出处编号：回答里写「第 n 段」，不要写成 [n]。";
+    let description = "改用户的 Markdown 和纯文本文件。只能改这个问题的附件（它们的原文件）和知识库里的这类文件。view=files：看能改哪些；view=read：按段号读（from、to），段落是空行隔开的块，每段前面是【段号】。view=edit：改（changes：每段的段号和改好的整段文字，保持原来的格式标记；要删掉一段就写空文字），这条回答结束时写进文件，用户能一键撤销（受保护的地方的文件放进确认卡片，用户确认后才写）；一条回答只改一个文件，改之前先 read 要改的部分。只在回答里写改法不算改。段号不是出处编号：回答里写「第 n 段」，不要写成 [n]。";
     let props = json!({
         "view": { "type": "string", "enum": ["files", "read", "edit"] },
         "file": { "type": "string", "description": "read / edit：文件名（files 列出的；只有一个文件时可以不写）" },
@@ -280,12 +294,14 @@ mod tests {
         Source { kind: Kind::Attachment, artifact: a, ordinal: 0, label: "x".into(), content: String::new(), kb: None, earlier: false }
     }
 
-    /// 改文件 by tools: only files with an original; read, propose (one file per reply); Word and Excel go to the
-    /// engine's toolboxes.
+    /// 改文件 by tools: only files with an original; read, change (one file per reply), written at the reply's end; Word
+    /// and Excel go to the engine's toolboxes.
     #[test]
-    fn toolboxes_read_and_propose_into_the_card() {
+    fn toolboxes_read_and_change_the_file() {
+        use crate::youzi::drafts::{land, Draft};
         let c = memory_db();
         let dir = crate::db::tests::temp_dir("toolbox");
+        let place = crate::youzi::fileundo::Place::test(&dir);
         let doc_path = dir.join("求职信.docx");
         std::fs::write(&doc_path, b"docx").unwrap();
         let md_path = dir.join("周报.md");
@@ -307,39 +323,42 @@ mod tests {
         let text = editable(&c, None, &sources, None, None);
         assert_eq!(text.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["周报.md", "另一份.md"]);
         let rid = crate::youzi::chat::begin_run(&c, None, "改一下", "local:x", "X").unwrap().run_id;
-        let (a1, _) = run(&c, rid, &text, r#"{"view":"files"}"#, 4000);
+        let (a1, _) = run(&c, rid, &text, r#"{"view":"files"}"#, 4000, &place);
         assert!(a1.text.contains("- 周报.md（附件）"), "{a1:?}");
-        let (r, changed) = run(&c, rid, &text, r#"{"view":"read","file":"周报.md","from":1,"to":2}"#, 4000);
+        let (r, changed) = run(&c, rid, &text, r#"{"view":"read","file":"周报.md","from":1,"to":2}"#, 4000, &place);
         assert!(!changed && r.text.contains("【1】\n# 周报") && r.text.contains("【2】\n这周做完了知识库。") && r.label.contains("第 1–2 段（共 3 段）"), "{r:?}");
-        // edit: into the card (not the file); a missing paragraph refused
-        let (e, changed) = run(&c, rid, &text, r#"{"view":"edit","file":"周报.md","changes":[{"paragraph":2,"text":"这周做完了**知识库**。"},{"paragraph":9,"text":"y"}]}"#, 4000);
-        assert!(changed && e.text.contains("已放进确认卡片：《周报.md》第 2 段") && e.text.contains("第 9 段：没有这一段"), "{e:?}");
+        // edit: into the card, the file untouched until the reply ends; a missing paragraph refused
+        let (e, changed) = run(&c, rid, &text, r#"{"view":"edit","file":"周报.md","changes":[{"paragraph":2,"text":"这周做完了**知识库**。"},{"paragraph":9,"text":"y"}]}"#, 4000, &place);
+        assert!(changed && e.text.contains("改好了：《周报.md》第 2 段") && e.text.contains("第 9 段：没有这一段"), "{e:?}");
         let card = work::edit_of(&c, rid).unwrap().unwrap();
-        assert_eq!((card.kind.as_str(), card.items.len(), card.items[0].paragraph), ("markdown", 1, 2));
+        assert_eq!((card.kind.as_str(), card.items.len(), card.items[0].paragraph, card.direct, card.state.as_str()), ("markdown", 1, 2, true, "pending"));
+        assert_eq!(std::fs::read_to_string(&md_path).unwrap(), "# 周报\n\n这周做完了知识库。\n\n下周做 Work。\n");
         // the same paragraph again replaces it; another file in the same reply is refused
-        run(&c, rid, &text, r#"{"view":"edit","file":"周报.md","changes":[{"paragraph":2,"text":"这周做完了*知识库*。"}]}"#, 4000);
+        run(&c, rid, &text, r#"{"view":"edit","file":"周报.md","changes":[{"paragraph":2,"text":"这周做完了*知识库*。"}]}"#, 4000, &place);
         let card = work::edit_of(&c, rid).unwrap().unwrap();
         assert_eq!(card.items.len(), 1);
         assert!(card.items[0].after.contains("*知识库*"));
-        let (x, _) = run(&c, rid, &text, r#"{"view":"edit","file":"另一份.md","changes":[{"paragraph":2,"text":"改了"}]}"#, 4000);
+        let (x, _) = run(&c, rid, &text, r#"{"view":"edit","file":"另一份.md","changes":[{"paragraph":2,"text":"改了"}]}"#, 4000, &place);
         assert!(x.state == "failed" && x.text.contains("只改一个文件"), "{x:?}");
-        // confirming writes it
-        let written = work::write(&c, rid, &[card.items[0].position]).unwrap();
-        assert_eq!(written.state, "written");
+        // the reply's end writes it, with 撤销
+        let written = land(&c, &place, &Draft::new(rid)).unwrap().unwrap();
+        assert!(written.state == "written" && written.undoable, "{written:?}");
         assert_eq!(std::fs::read_to_string(&md_path).unwrap(), "# 周报\n\n这周做完了*知识库*。\n\n下周做 Work。\n");
+        // after it, the reply changes nothing more
+        let (late, _) = run(&c, rid, &text, r#"{"view":"edit","file":"周报.md","changes":[{"paragraph":3,"text":"x"}]}"#, 4000, &place);
+        assert_eq!(late.state, "failed", "{late:?}");
         // a 知识库 file goes by 「文件夹/路径」: written in place all the same
         std::fs::create_dir_all(dir.join("资料")).unwrap();
         let kb_path = dir.join("资料").join("笔记.md");
         std::fs::write(&kb_path, "# 笔记\n\n旧的一段。\n").unwrap();
         let kb = [Editable { name: "资料/笔记.md".into(), path: kb_path.display().to_string(), from: "知识库 · 测试".into() }];
         let rid3 = crate::youzi::chat::begin_run(&c, None, "改知识库", "local:x", "X").unwrap().run_id;
-        let (k, _) = run(&c, rid3, &kb, r#"{"view":"edit","file":"笔记.md","changes":[{"paragraph":2,"text":"新的一段。"}]}"#, 4000);
+        let (k, _) = run(&c, rid3, &kb, r#"{"view":"edit","file":"笔记.md","changes":[{"paragraph":2,"text":"新的一段。"}]}"#, 4000, &place);
         assert_eq!(k.state, "ok", "{k:?}");
-        let pos = work::edit_of(&c, rid3).unwrap().unwrap().items[0].position;
-        assert_eq!(work::write(&c, rid3, &[pos]).unwrap().state, "written");
+        assert_eq!(land(&c, &place, &Draft::new(rid3)).unwrap().unwrap().state, "written");
         assert_eq!(std::fs::read_to_string(&kb_path).unwrap(), "# 笔记\n\n新的一段。\n");
         // no files: says how to give one
-        let (none, _) = run(&c, rid3, &[], r#"{"view":"read"}"#, 4000);
+        let (none, _) = run(&c, rid3, &[], r#"{"view":"read"}"#, 4000, &place);
         assert!(none.state == "failed" && none.text.contains("从访达拖进来"));
         // the system message's lines: the engine's toolboxes only when their write tools are offered (none in tests)
         let tools = vec![tool()];

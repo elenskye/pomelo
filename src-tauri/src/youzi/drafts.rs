@@ -1,7 +1,7 @@
 //! Excel 工具箱's and Word 工具箱's changes (v2.1.0): the installed engine's write tools (excel_edit, excel_create,
 //! excel_format, excel_sheet, excel_chart, excel_image, excel_table; word_edit, word_create, word_table, word_comment,
 //! word_revise, word_fill, word_image, word_update: enginekit.rs `WORD_WRITES`; agent-engine 1.2.0, each result's
-//! `items` is what the card shows) only propose. A reply changes one file (work.rs `file_edits`, one per reply):
+//! `items` is what the card shows). A reply changes one file (work.rs `file_edits`, one per reply):
 //! - The file: one the question may change (skills/toolbox.rs `editable_excel`: .xlsx/.xlsm/.csv/.tsv; `editable_word`:
 //!   .docx/.docm; an attachment's original, a 知识库 file), named as there; or the workbook / document this reply's
 //!   excel_create / word_create made (its `<name>.xlsx` / `<name>.docx`). A Word tool never takes a workbook, nor the
@@ -10,26 +10,32 @@
 //!   card as one row showing the request's Markdown (`preview`). word_fill changes the template it fills, like any
 //!   other file.
 //! - Each call really runs, on the reply's latest version of it (`Draft`: the original first, then each step's output
-//!   in a temporary folder that goes when the reply ends). A batch with something rejected, or no file, makes no card:
-//!   the model gets the engine's words as they are; so does `check_only` (a preview). Otherwise the step goes into
-//!   the card (`file_edit_steps`: the tool and its arguments without `file`; `file_edit_items`: the engine's items, one
-//!   row each, `step` set, the item as `payload`), and later calls in the reply (reading too) see the file as the card
-//!   leaves it. `delete_rows` / `delete_cols` listing several are split first (one item, one tick, each).
-//! - Writing (`job`, `replay`, `finish`): refused when the original changed since step 1. Only the last step's items
-//!   can be unticked (a unit: `op` + `index`, its `follow` items go with it; entries Word says share an item, `shared`,
-//!   are one unit: `link_units`. Excel's `op` names the request's list, Word's
-//!   is the entry's own and `index` its place in `edits` / `ops` / `accept` / `reject`: `drop_entry`); the earlier ones
-//!   and a new file's create are locked, here too. Replayed from the original: each step without its unticked items (a step left
-//!   with none is skipped), `check_only` and `recalc` taken out; any step failing writes nothing and the card says
-//!   why. Written as work.rs writes (a temporary file in the same folder, renamed over it, its permissions kept); a
-//!   new workbook is saved where the user picks, never over a file. Not undoable (outside Pomelo's data).
-//! - Once at a time (`Writing`): a second 写入 / 保存 of a card being written is refused; 取消 during the replay wins
+//!   in a temporary folder that goes with the reply — chat.rs keeps it with the reply's `Shared`, so 停止 still lands
+//!   it). A batch with something rejected, or no file, makes no card: the model gets the engine's words as they are; so
+//!   does `check_only` (a preview). Otherwise the step goes into the card (`file_edit_steps`: the tool and its
+//!   arguments without `file`; `file_edit_items`: the engine's items, one row each, `step` set, the item as
+//!   `payload`), and later calls in the reply (reading too) see the file as the card leaves it. `delete_rows` /
+//!   `delete_cols` listing several are split first (one item, one tick, each).
+//! - Writing without a click (2.1.0 P6, 站主 2026-12-10, fileundo.rs): the first step decides (`fileundo::Gate`): a file
+//!   that isn't open, protected, too big or (mock mode) outside its folders is `direct`, and at the reply's end — done,
+//!   failed or 停止 — `land` writes the draft's last version over it (one write a reply; the file copied first for
+//!   撤销); a new workbook / document is saved into its folder (the Desktop, or one the user allowed), never over a
+//!   file. Changed since step 1, or open by then: not written, the card waits (`direct` off, why on it).
+//! - A held card (`held`) is written on 写入文件 (`job`, `replay`, `finish`): refused when the original changed since step
+//!   1 or is still open. Only the last step's items can be unticked (a unit: `op` + `index`, its `follow` items go with
+//!   it; entries Word says share an item, `shared`, are one unit: `link_units`. Excel's `op` names the request's list,
+//!   Word's is the entry's own and `index` its place in `edits` / `ops` / `accept` / `reject`: `drop_entry`); the earlier
+//!   ones and a new file's create are locked, here too. Replayed from the original: each step without its unticked
+//!   items (a step left with none is skipped), `check_only` and `recalc` taken out; any step failing writes nothing and
+//!   the card says why. Written as fileundo.rs writes, with 撤销 too.
+//! - Once at a time (`Writing`): a second 写入 / 保存 / 撤销 of a card being written is refused; 取消 during the replay wins
 //!   (`commit` finds it no longer pending and writes nothing); from `commit` until written, 取消 is refused. The file is
 //!   read and written off the youzi.db lock (`put`), only the card's state in it (`commit`, `done`).
 //! - An Excel or Word card from before (items without `step`) still shows; writing it is refused (work.rs).
 
 use super::skills::enginekit::{self, Allowed, Catalog, Keys, Who};
 use super::skills::toolbox::{self, Editable};
+use super::fileundo::{self, Gate, Place};
 use super::work::{self, FileEdit};
 use crate::modules::common::{err, Tx};
 use engine_core::runtime::{Called, Done};
@@ -44,12 +50,30 @@ pub const WORD_CREATE: &str = "word_create";
 const EXCEL_KINDS: [&str; 4] = ["xlsx", "xlsm", "csv", "tsv"];
 const WORD_KINDS: [&str; 2] = ["docx", "docm"];
 
-/// What the model is told after a step went into the card (〔名字〕 the file's).
-pub const CARDED: &str = "已放进确认卡片，还没写进文件：用户勾选、点「写入文件」才写，回答里不要说已经改好了。这条回答之后读、改「〔名字〕」都照卡片改完的样子（行号、段落编号、图表编号这些都照改完的算）。";
-/// After excel_create / word_create.
-pub const CARDED_NEW: &str = "已放进确认卡片：新建「〔名字〕」，还没存：用户点「保存」才存（可以换文件夹），回答里不要说已经存好了。这条回答之后接着改它，file 写「〔名字〕」。";
-/// A batch with something not done (Word's tools do the rest and say what wasn't): nothing into the card.
-pub const NOT_CARDED: &str = "有没做成的，这一批整批没放进确认卡片（文件没动）：照上面的原因改好或去掉那几处，再整批交一次。";
+/// What the model is told after a step (〔名字〕 the file's): written at the reply's end.
+pub const CARDED: &str = "改好了：这条回答结束时写进「〔名字〕」，用户能一键撤销。这条回答之后读、改「〔名字〕」都照改完的样子（行号、段落编号、图表编号这些都照改完的算）。";
+/// A file held for a click (〔为什么〕: open, protected…).
+pub const CARDED_HELD: &str = "「〔名字〕」〔为什么〕，这次不直接改：改动放进确认卡片，用户确认后才写进文件；回答里不要说已经改好了，说明为什么要用户确认。这条回答之后读、改「〔名字〕」都照卡片改完的样子（行号、段落编号、图表编号这些都照改完的算）。";
+/// After excel_create / word_create (〔文件夹〕 where it goes).
+pub const CARDED_NEW: &str = "新建好了：这条回答结束时存进〔文件夹〕，名字「〔名字〕」（有同名的就加序号），用户能一键撤销。这条回答之后接着改它，file 写「〔名字〕」。";
+/// A batch with something not done (Word's tools do the rest and say what wasn't): nothing kept.
+pub const NOT_CARDED: &str = "有没做成的，这一批整批没做（文件没动）：照上面的原因改好或去掉那几处，再整批交一次。";
+
+/// Why a card is held, for the model (〔为什么〕).
+pub fn held_why(held: &str) -> &'static str {
+    match held {
+        fileundo::OPEN => "正在 Word 或 Excel 里开着",
+        fileundo::PROTECTED => "在受保护的地方",
+        fileundo::BIG => "太大了",
+        _ => "在开发版能直接改的文件夹外面",
+    }
+}
+
+/// A folder as the model is told it (~ for home).
+pub fn shown_folder(folder: &str) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    if !home.is_empty() && folder.starts_with(&home) { format!("~{}", &folder[home.len()..]) } else { folder.to_string() }
+}
 
 fn ext(p: &str) -> String {
     Path::new(p).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
@@ -136,10 +160,12 @@ impl Drop for Draft {
 /// The card a first step opens.
 #[derive(Debug, Clone)]
 struct Open {
+    /// The file (a new one: its folder).
     path: String,
     name: String,
     kind: &'static str,
     sha256: String,
+    gate: Gate,
 }
 
 /// One write call, ready to run.
@@ -176,10 +202,15 @@ fn split_deletes(args: &mut Value) {
     }
 }
 
-/// Which file a write call changes, checked against the reply's card (one file per reply). `files`: what this tool's
-/// toolbox may change (Excel's or Word's).
-pub fn plan(conn: &Connection, draft: &Draft, files: &[Editable], tool: &str, args: &Value) -> Result<Plan, String> {
+/// Which file a write call changes, checked against the reply's card (one file per reply), and (its first step) whether
+/// 柚子 writes it itself (`place`). `files`: what this tool's toolbox may change (Excel's or Word's). A new file goes into
+/// `args.folder` (Pomelo's own: chat.rs resolves it, allowed or asked; taken out here), else the Desktop.
+pub fn plan(conn: &Connection, draft: &Draft, files: &[Editable], tool: &str, args: &Value, place: &Place) -> Result<Plan, String> {
     let mut args = if args.is_object() { args.clone() } else { json!({}) };
+    let folder = args.as_object_mut().and_then(|o| o.remove("folder")).and_then(|f| f.as_str().map(str::to_string)).filter(|f| !f.trim().is_empty());
+    if let Some(e) = work::edit_of(conn, draft.run_id)?.filter(|e| e.state != "pending") {
+        return Err(format!("这条回答对《{}》的改动已经处理过了", e.name));
+    }
     if !is_word(tool) {
         split_deletes(&mut args);
     }
@@ -198,7 +229,7 @@ pub fn plan(conn: &Connection, draft: &Draft, files: &[Editable], tool: &str, ar
         let given = [&args["name"], &args["title"]].into_iter().filter_map(Value::as_str).map(str::trim).find(|n| !n.is_empty()).unwrap_or("");
         let name = work::clean_name(given.trim_end_matches(&format!(".{ext}")));
         args["name"] = json!(name);
-        let open = Open { path: work::default_folder(conn), name: format!("{name}.{ext}"), kind, sha256: String::new() };
+        let open = Open { path: folder.unwrap_or_else(|| place.desktop.display().to_string()), name: format!("{name}.{ext}"), kind, sha256: String::new(), gate: Gate::Direct };
         return Ok(Plan { tool: tool.into(), args, target: None, check_only, open: Some(open) });
     }
     let want = args["file"].as_str().unwrap_or("").trim().to_string();
@@ -214,7 +245,7 @@ pub fn plan(conn: &Connection, draft: &Draft, files: &[Editable], tool: &str, ar
             }
             let open = if card.is_none() && !check_only {
                 let bytes = std::fs::read(&f.path).map_err(|_| "读不了这个文件，可能已经移走或删除了".to_string())?;
-                Some(Open { path: f.path.clone(), name: f.name.clone(), kind: if is_word(tool) { work::WORD } else { work::EXCEL }, sha256: super::pdf::sha256_hex(&bytes) })
+                Some(Open { path: f.path.clone(), name: f.name.clone(), kind: if is_word(tool) { work::WORD } else { work::EXCEL }, sha256: super::pdf::sha256_hex(&bytes), gate: place.gate(Path::new(&f.path)) })
             } else {
                 None
             };
@@ -301,7 +332,8 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
     let path = draft.stage(&file, &bytes)?;
     let tx = Tx::begin(conn)?;
     if let Some(o) = &plan.open {
-        tx.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, ?2, ?3, ?4, ?5, 0)", params![draft.run_id, o.path, o.name, o.kind, o.sha256]).map_err(err)?;
+        let (direct, held) = work::gate_columns(o.gate);
+        tx.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total, direct, held) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)", params![draft.run_id, o.path, o.name, o.kind, o.sha256, direct, held]).map_err(err)?;
     }
     let step: i64 = tx.query_row("SELECT coalesce(max(step), 0) + 1 FROM file_edit_steps WHERE run_id = ?1", [draft.run_id], |r| r.get(0)).map_err(err)?;
     tx.execute("INSERT INTO file_edit_steps (run_id, step, tool, args) VALUES (?1, ?2, ?3, ?4)", params![draft.run_id, step, plan.tool, stored.to_string()]).map_err(err)?;
@@ -335,9 +367,14 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
         .map_err(err)?;
     }
     tx.execute("UPDATE file_edits SET total = ?2 WHERE run_id = ?1", params![draft.run_id, step]).map_err(err)?;
+    let (folder, held): (String, Option<String>) = tx.query_row("SELECT path, held FROM file_edits WHERE run_id = ?1", [draft.run_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
     tx.commit()?;
     draft.staged = Some(Staged { id: id.clone(), path, new });
-    let note = if new && step == 1 { CARDED_NEW } else { CARDED };
+    let note = match held {
+        Some(h) => CARDED_HELD.replace("〔为什么〕", held_why(&h)),
+        None if new && step == 1 => CARDED_NEW.replace("〔文件夹〕", &shown_folder(&folder)),
+        None => CARDED.to_string(),
+    };
     Ok((format!("{text}\n\n{}", note.replace("〔名字〕", &id)), true))
 }
 
@@ -385,9 +422,7 @@ pub struct Job {
     pub kept: Vec<i64>,
 }
 
-fn changed(name: &str) -> String {
-    format!("「{name}」在这之间被改过了，没写进去：让柚子重新改一次")
-}
+use fileundo::changed;
 
 /// What writing a card means; None: not an engine card (work.rs writes it). `positions`: the ticked items.
 pub fn job(conn: &Connection, run_id: i64, positions: &[i64]) -> Result<Option<Job>, String> {
@@ -629,27 +664,23 @@ pub fn failed(conn: &Connection, job: &Job, e: &str) -> Result<(), String> {
 /// What `put` wrote.
 #[derive(Debug)]
 pub enum Put {
-    Replaced,
-    /// A new workbook / document: (its folder, its path).
+    /// The original replaced: its sha256 after, the copy from before (fileundo.rs).
+    Replaced(String, String),
+    /// A new workbook / document: its path, its sha256.
     New(String, String),
 }
 
-/// The file written, off the lock: the original replaced (unless changed since it was read), or a new workbook /
-/// document saved in `folder` as `name` (never over a file).
-pub fn put(job: &Job, bytes: &[u8], save_as: Option<(&str, &str)>) -> Result<Put, String> {
-    match (&job.original, save_as) {
+/// The file written, off the lock: the original replaced (unless changed since it was read; copied first for 撤销), or a
+/// new workbook / document saved in `folder` (never over a file).
+pub fn put(place: &Place, job: &Job, bytes: &[u8], folder: Option<&str>) -> Result<Put, String> {
+    match (&job.original, folder) {
         (Some(p), _) => {
-            let now = std::fs::read(p).map_err(|_| "读不了这个文件，可能已经移走或删除了".to_string())?;
-            if super::pdf::sha256_hex(&now) != job.sha256 {
-                return Err(changed(&job.name));
-            }
-            work::replace_file(p, &job.name, bytes)?;
-            Ok(Put::Replaced)
+            let (after, snap) = place.replace(job.run_id, p, &job.name, &job.sha256, bytes, None)?;
+            Ok(Put::Replaced(after, snap))
         }
-        (None, Some((folder, name))) => {
-            let dot = format!(".{}", job.ext);
-            let name = if name.trim().is_empty() { job.name.trim_end_matches(&dot).to_string() } else { name.trim().trim_end_matches(&dot).to_string() };
-            Ok(Put::New(folder.to_string(), work::create_new(folder, &name, &job.ext, bytes)?))
+        (None, Some(folder)) => {
+            let name = job.name.trim_end_matches(&format!(".{}", job.ext)).to_string();
+            Ok(Put::New(work::create_new(folder, &name, &job.ext, bytes)?, super::pdf::sha256_hex(bytes)))
         }
         (None, None) => Err("找不到这份文档".into()),
     }
@@ -658,15 +689,15 @@ pub fn put(job: &Job, bytes: &[u8], save_as: Option<(&str, &str)>) -> Result<Put
 /// The card after `put` (in the lock).
 pub fn done(conn: &Connection, job: &Job, put: Put) -> Result<FileEdit, String> {
     match put {
-        Put::Replaced => work::written(conn, job.run_id, &job.kept),
-        Put::New(folder, path) => work::saved_new(conn, job.run_id, &folder, &path, &job.kept),
+        Put::Replaced(after, snap) => work::written(conn, job.run_id, &job.kept, Some((&after, Some(&snap)))),
+        Put::New(path, after) => work::saved_new(conn, job.run_id, &path, &job.kept, &after),
     }
 }
 
-/// After the replay, all in one (tests): the file written (or saved, a new workbook: in `folder` as `name`), or the
-/// reason on the card. The app does these steps apart (work.rs `replayed`: the file off the lock).
+/// After the replay, all in one (tests): the file written (or saved, a new workbook: in `folder`), or the reason on the
+/// card. The app does these steps apart (work.rs `replayed`: the file off the lock).
 #[cfg(test)]
-pub fn finish(conn: &Connection, job: &Job, made: Result<Vec<u8>, String>, save_as: Option<(&str, &str)>) -> Result<FileEdit, String> {
+pub fn finish(conn: &Connection, place: &Place, job: &Job, made: Result<Vec<u8>, String>, folder: Option<&str>) -> Result<FileEdit, String> {
     let bytes = match made {
         Ok(b) => b,
         Err(e) => {
@@ -674,10 +705,102 @@ pub fn finish(conn: &Connection, job: &Job, made: Result<Vec<u8>, String>, save_
             return Err(e);
         }
     };
+    if let Some(app) = job.original.as_deref().and_then(|p| place.open(p)) {
+        return Err(format!("先关 {app}"));
+    }
     let w = Writing::begin(job.run_id)?;
     commit(conn, &w)?;
-    let put = put(job, &bytes, save_as)?;
+    let put = put(place, job, &bytes, folder)?;
     done(conn, job, put)
+}
+
+// ---------- the reply's end: writing without a click ----------
+
+/// A `direct` card to write at the reply's end (read in the lock).
+#[derive(Debug, Clone)]
+pub struct Landing {
+    pub run_id: i64,
+    pub edit: FileEdit,
+    sha256: String,
+    /// An engine card's last version (the draft's); None: a text card (its items made on the file).
+    staged: Option<PathBuf>,
+}
+
+/// Why landing didn't write.
+#[derive(Debug, Clone)]
+pub enum Missed {
+    /// Held after all (open by now…): `fileundo` HELD.
+    Held(&'static str),
+    Failed(String),
+}
+
+/// The reply's card if 柚子 writes it now (pending, `direct`); None: nothing to write.
+pub fn landing(conn: &Connection, draft: &Draft) -> Result<Option<Landing>, String> {
+    let Some(edit) = work::edit_of(conn, draft.run_id)?.filter(|e| e.state == "pending" && e.direct && !e.items.is_empty()) else { return Ok(None) };
+    let sha256: String = conn.query_row("SELECT sha256 FROM file_edits WHERE run_id = ?1", [draft.run_id], |r| r.get(0)).map_err(err)?;
+    let staged = if edit.items.iter().any(|i| i.step.is_some()) {
+        match &draft.staged {
+            Some(s) => Some(s.path.clone()),
+            None => return Ok(None),
+        }
+    } else {
+        None
+    };
+    Ok(Some(Landing { run_id: draft.run_id, edit, sha256, staged }))
+}
+
+/// Writes a landing (off the lock): the original (unless changed or held by now), or a new file into its folder.
+pub fn write_landing(place: &Place, l: &Landing) -> Result<Put, Missed> {
+    let e = &l.edit;
+    let failed = Missed::Failed;
+    let bytes = |p: &Path| std::fs::read(p).map_err(|e| failed(format!("没找到改好的那份：{e}")));
+    if work::is_new(&e.kind) {
+        let b = bytes(l.staged.as_deref().ok_or_else(|| failed("没找到改好的那份".into()))?)?;
+        let ext = ext(&e.name);
+        let name = e.name.trim_end_matches(&format!(".{ext}")).to_string();
+        let folder = if Path::new(&e.path).is_dir() { e.path.clone() } else { place.desktop.display().to_string() };
+        if !Path::new(&folder).is_dir() {
+            std::fs::create_dir_all(&folder).map_err(|x| failed(format!("没能保存：{x}")))?;
+        }
+        return Ok(Put::New(work::create_new(&folder, &name, &ext, &b).map_err(failed)?, super::pdf::sha256_hex(&b)));
+    }
+    let path = Path::new(&e.path);
+    if let Gate::Held(why) = place.gate(path) {
+        return Err(Missed::Held(why));
+    }
+    let b = match &l.staged {
+        Some(p) => bytes(p)?,
+        None => work::text_bytes(path, e, &l.sha256, &e.items.iter().map(|i| i.position).collect::<Vec<_>>()).map_err(failed)?,
+    };
+    let (after, snap) = place.replace(l.run_id, path, &e.name, &l.sha256, &b, None).map_err(failed)?;
+    Ok(Put::Replaced(after, snap))
+}
+
+/// The card after landing (in the lock): written, or waiting for a click with why.
+pub fn landed(conn: &Connection, l: &Landing, r: Result<Put, Missed>) -> Result<FileEdit, String> {
+    let all: Vec<i64> = l.edit.items.iter().map(|i| i.position).collect();
+    match r {
+        Ok(Put::Replaced(after, snap)) => work::written(conn, l.run_id, &all, Some((&after, Some(&snap)))),
+        Ok(Put::New(path, after)) => work::saved_new(conn, l.run_id, &path, &all, &after),
+        Err(m) => {
+            let (held, error) = match m {
+                Missed::Held(h) => (Some(h), None),
+                Missed::Failed(e) => (None, Some(e)),
+            };
+            conn.execute("UPDATE file_edits SET direct = 0, held = coalesce(?2, held), error = ?3 WHERE run_id = ?1", params![l.run_id, held, error]).map_err(err)?;
+            work::edit_of(conn, l.run_id)?.ok_or_else(|| "找不到这些改动".into())
+        }
+    }
+}
+
+/// All in one (tests, and chat.rs's test host): the reply's card written if it is `direct`.
+#[cfg(test)]
+pub fn land(conn: &Connection, place: &Place, draft: &Draft) -> Result<Option<FileEdit>, String> {
+    let Some(l) = landing(conn, draft)? else { return Ok(None) };
+    let w = Writing::begin(l.run_id)?;
+    let r = write_landing(place, &l);
+    drop(w);
+    landed(conn, &l, r).map(Some)
 }
 
 #[cfg(test)]

@@ -166,13 +166,16 @@ fn entries_hold_together() {
     assert_eq!(names.len(), SPECS.len());
     assert!(skills::SKILLS.iter().all(|sk| !skill_scenes(sk.key).is_empty()));
     assert!(skills::SKILLS.iter().filter(|sk| ![skills::PDF, skills::EXCEL, skills::WORD].contains(&sk.key)).all(|sk| spec_of(sk.tool).is_some_and(|s| s.skill == Some(sk.key))));
-    // the skills that propose: the file toolboxes and the 题库 SKILLs (Excel 工具箱's are the engine's: below)
+    // the skills that propose: the 题库 SKILLs; the file toolboxes change files themselves (Excel's and Word's are the
+    // engine's: below)
     let proposing: Vec<&str> = SPECS.iter().filter(|s| s.effect == Effect::Propose).filter_map(|s| s.skill).collect();
-    assert_eq!(proposing, [skills::TEXT, skills::QBANK_RESUME, skills::QBANK_GENERAL, skills::QBANK_JOB]);
-    // the engine's: reads, and (once they give items) Excel's and Word's write tools that propose into the card
+    assert_eq!(proposing, [skills::QBANK_RESUME, skills::QBANK_GENERAL, skills::QBANK_JOB]);
+    let direct: Vec<&str> = SPECS.iter().filter(|s| s.effect == Effect::Direct).map(|s| s.name).collect();
+    assert_eq!(direct, [toolbox::TEXT_TOOL]);
+    // the engine's: reads, and Excel's and Word's write tools that change the file at the reply's end
     assert_eq!(effect("excel_read"), Some(Effect::Read));
-    assert_eq!(effect("excel_edit"), enginekit::known().has("excel_edit").then_some(Effect::Propose));
-    assert_eq!(effect("word_edit"), enginekit::known().has("word_edit").then_some(Effect::Propose));
+    assert_eq!(effect("excel_edit"), enginekit::known().has("excel_edit").then_some(Effect::Direct));
+    assert_eq!(effect("word_edit"), enginekit::known().has("word_edit").then_some(Effect::Direct));
     // a 定时任务 writes no Pomelo data: only reads, and the file toolboxes (their cards wait in the conversation)
     assert!(SPECS.iter().filter(|s| s.scenes.contains(&Scene::Scheduled)).all(|s| s.effect == Effect::Read || matches!(s.handler, Handler::Text)));
     // dispatch: by entry, the engine's by its list, nothing else

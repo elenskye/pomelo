@@ -332,6 +332,7 @@ pub fn run() {
             youzi::work::youzi_file_create_confirm,
             youzi::work::youzi_file_edit_confirm,
             youzi::work::youzi_file_edit_cancel,
+            youzi::work::youzi_file_undo,
             youzi::work::youzi_word_defaults,
             youzi::work::youzi_save_word,
             youzi::assistants::translate::youzi_translate,

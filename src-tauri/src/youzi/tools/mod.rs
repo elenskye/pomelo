@@ -1,5 +1,5 @@
 //! 柚子's tools (2.0 P1): every tool a model may be given is one entry here (`SPECS`, plus the
-//! installed engine's, `all`). An entry says what it is called, its group, its effect (只读 · 自己做 · 提议; what is never
+//! installed engine's, `all`). An entry says what it is called, its group, its effect (只读 · 自己做 · 提议 · 直接改文件; what is never
 //! a tool has no entry: CLAUDE.md「柚子（AI）」), whether it costs money, which switch governs it, who may get it
 //! (`Scene`), its skill, how chat.rs runs it (`Handler`) and how its definition is made for this reply (`define`, which
 //! also says whether it is offered: hidden modules, the 问我 rules, the question's files…).
@@ -148,6 +148,9 @@ pub enum Effect {
     Own,
     /// A card; nothing happens until I click.
     Propose,
+    /// Changes a file itself at the reply's end, with 撤销 on its card (an open or protected one waits for a click:
+    /// fileundo.rs; 2.1.0 P6).
+    Direct,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -427,7 +430,7 @@ pub const SPECS: &[Spec] = &[
     spec(own::SCHEDULE_EDIT, "改定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULE_EDIT)).fields(F_SCHEDULE_EDIT),
     spec(own::SCHEDULE_DELETE, "删定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULE_DELETE)).fields(F_SCHEDULE_DELETE),
     spec(own::OPEN, "打开页面", Group::Open, Effect::Own, MAIN, Handler::Open, |o| Some(own::open_definition(o.access))).fields(F_OPEN).gate("隐藏的模块；芝麻开门不开"),
-    spec(toolbox::TEXT_TOOL, "文本工具箱", Group::Files, Effect::Propose, READS, Handler::Text, |o| skill_of(o, skills::TEXT)).skill(skills::TEXT).fields(F_TOOLBOX),
+    spec(toolbox::TEXT_TOOL, "文本工具箱", Group::Files, Effect::Direct, READS, Handler::Text, |o| skill_of(o, skills::TEXT)).skill(skills::TEXT).fields(F_TOOLBOX),
     spec(skills::SEEKER_TOOL, "Seeker 资料", Group::Data, Effect::Read, READS, Handler::Seeker, |o| skill_of(o, skills::SEEKER)).skill(skills::SEEKER).gate("Seeker"),
     spec(qbank::RESUME_TOOL, "出简历题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_RESUME)).skill(skills::QBANK_RESUME).gate("Seeker · Rater").fields(F_QBANK),
     spec(qbank::GENERAL_TOOL, "出通用题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_GENERAL)).skill(skills::QBANK_GENERAL).gate("Seeker · Rater").fields(F_QBANK),
@@ -448,7 +451,7 @@ pub fn handler(name: &str) -> Option<Handler> {
 
 /// What a call does (an engine tool only reads); None = no such tool.
 pub fn effect(name: &str) -> Option<Effect> {
-    spec_of(name).map(|s| s.effect).or_else(|| enginekit::is_tool(name).then_some(if enginekit::writes(name) { Effect::Propose } else { Effect::Read }))
+    spec_of(name).map(|s| s.effect).or_else(|| enginekit::is_tool(name).then_some(if enginekit::writes(name) { Effect::Direct } else { Effect::Read }))
 }
 
 /// A call's arguments say it (an empty text or list doesn't).
@@ -780,7 +783,7 @@ pub fn handbook(cat: &enginekit::Catalog) -> Vec<Listed> {
             (true, false) => TAVILY,
             _ => Cost::Free,
         };
-        let effect = if enginekit::writes(&spec.name) { Effect::Propose } else { Effect::Read };
+        let effect = if enginekit::writes(&spec.name) { Effect::Direct } else { Effect::Read };
         out.push(listed(&spec.name, &spec.name, group, effect, cost, None, skill_scenes(skill), Some(skill), &[], &def));
     }
     out

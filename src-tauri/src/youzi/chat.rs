@@ -834,6 +834,9 @@ pub struct Shared {
     queued: AtomicBool,
     /// ASK: waiting for my answer (also in the status).
     ask: ask::Gate,
+    /// Excel 工具箱's and Word 工具箱's changes so far in this reply (drafts.rs): kept here, not with the task, so the
+    /// reply's end lands them even after 停止 (`finalize`). Locked inside youzi.db's `with_db`, never around it.
+    draft: Mutex<super::drafts::Draft>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -952,12 +955,28 @@ pub(crate) fn interrupt(app: &AppHandle, session: i64) {
     }
 }
 
+/// The reply's end (done, failed or 停止): its file written if 柚子 writes it itself (drafts.rs `land`), the card to the
+/// page.
+fn land(app: &AppHandle, shared: &Shared) {
+    use super::drafts;
+    let st = app.state::<AppState>();
+    let place = super::fileundo::Place::of(app);
+    let Ok(Some(l)) = st.youzi.with_db(|c| drafts::landing(c, &shared.draft.lock().unwrap_or_else(|e| e.into_inner()))) else { return };
+    let Ok(w) = drafts::Writing::begin(l.run_id) else { return };
+    let r = drafts::write_landing(&place, &l);
+    if let Ok(edit) = st.youzi.with_db(|c| drafts::landed(c, &l, r)) {
+        let _ = shared.channel.send(StreamEvent::Edit { edit });
+    }
+    drop(w);
+}
+
 /// Saves the outcome once, tells the page, frees the slot. The main conversation's reply loses its mood line, then
 /// the queue may go (talk.rs).
 fn finalize(app: &AppHandle, shared: &Shared, state: &'static str, error: Option<String>) {
     if shared.done.swap(true, Ordering::SeqCst) {
         return;
     }
+    land(app, shared);
     let st = app.state::<AppState>();
     let mut mood = None;
     let outcome = {
@@ -1373,8 +1392,10 @@ struct AppHost<'a> {
     word_files: Vec<skills::toolbox::Editable>,
     text_files: Vec<skills::toolbox::Editable>,
     excel_files: Vec<skills::toolbox::Editable>,
-    /// Excel 工具箱's changes so far in this reply (drafts.rs): the file as the card leaves it.
-    draft: super::drafts::Draft,
+    /// Where files are written without a click, and what holds them (fileundo.rs).
+    place: super::fileundo::Place,
+    /// Someone may answer a 问我 card (a new file's folder): not a 定时任务, a 委派, 备份's look.
+    can_ask: bool,
     /// 查知识库's look: images waiting to be sent, and how many this reply looked at.
     images: Vec<Image>,
     looked: usize,
@@ -1467,8 +1488,29 @@ impl AppHost<'_> {
                 Some(skills::enginekit::Allowed { id: l.shown.clone(), path, artifact: None, kb: Some(knowledge::KbRef { source: l.source.id, path: l.path.clone(), library: l.library.clone() }) })
             }));
         }
-        self.draft.over(&mut out);
+        self.shared.draft.lock().unwrap_or_else(|e| e.into_inner()).over(&mut out);
         out
+    }
+
+    /// A new file's folder (word_create, excel_create's `folder`): one allowed before (or the Desktop) as it is; one not
+    /// allowed yet is asked about with a 问我 card (yes: remembered); otherwise the Desktop and why. (the folder, a word
+    /// for the model)
+    async fn new_folder(&self, asked: Option<&str>) -> (Option<String>, Option<String>) {
+        use super::fileundo::{self, Folder};
+        let st = self.app.state::<AppState>();
+        let to_desktop = |why: &str| (None, Some(format!("没存到「{}」（{why}），存到桌面。", asked.unwrap_or_default())));
+        match st.youzi.with_db(|c| Ok(self.place.folder_for(c, asked))).unwrap_or(Folder::Desktop("读不了设置")) {
+            Folder::Use(p) => (Some(p.display().to_string()), None),
+            Folder::Desktop(why) => to_desktop(why),
+            Folder::Ask(_) if !self.can_ask => to_desktop("没人能答应存到别的文件夹"),
+            Folder::Ask(p) => match self.ask_questions(&[fileundo::ask_folder(&p)]).await {
+                Ok(answer) if skills::enginekit::said_yes(&answer) => {
+                    let _ = st.youzi.with_db(|c| fileundo::allow_folder(c, &p));
+                    (Some(p.display().to_string()), None)
+                }
+                _ => to_desktop("用户没同意"),
+            },
+        }
     }
 
     /// 引擎工具 (skills/enginekit.rs): one `engine call` on the question's files, off the main thread. A paid call the
@@ -1538,8 +1580,22 @@ impl AppHost<'_> {
         if self.reads_only {
             return failed("你只能读文件，不能改或新建。".into());
         }
+        // a new file's folder: Pomelo's own argument, decided (asked) here
+        let mut args = args.clone();
+        let mut folder_note = None;
+        if name == super::drafts::CREATE || name == super::drafts::WORD_CREATE {
+            let asked = args.as_object_mut().and_then(|o| o.remove("folder")).and_then(|f| f.as_str().map(str::to_string));
+            let (folder, note) = self.new_folder(asked.as_deref()).await;
+            if let Some(f) = folder {
+                args["folder"] = serde_json::json!(f);
+            }
+            folder_note = note;
+        }
+        let args = &args;
         let st = self.app.state::<AppState>();
-        let plan = match st.youzi.with_db(|c| super::drafts::plan(c, &self.draft, files, name, args)) {
+        let place = &self.place;
+        let shared = self.shared;
+        let plan = match st.youzi.with_db(|c| super::drafts::plan(c, &shared.draft.lock().unwrap_or_else(|e| e.into_inner()), files, name, args, place)) {
             Ok(p) => p,
             Err(e) => return failed(e),
         };
@@ -1553,17 +1609,20 @@ impl AppHost<'_> {
             Ok(Err(e)) => return failed(e),
             Err(e) => return failed(e.to_string()),
         };
-        let draft = &mut self.draft;
-        match st.youzi.with_db(|c| super::drafts::settle(c, draft, &plan, allowed, &out)) {
+        match st.youzi.with_db(|c| super::drafts::settle(c, &mut shared.draft.lock().unwrap_or_else(|e| e.into_inner()), &plan, allowed, &out)) {
             Ok((text, carded)) => {
+                let text = match &folder_note {
+                    Some(n) if carded => format!("{n}\n{text}"),
+                    _ => text,
+                };
                 if carded {
                     if let Ok(Some(edit)) = st.youzi.with_db(|c| work::edit_of(c, self.shared.run_id)) {
                         let _ = self.shared.channel.send(StreamEvent::Edit { edit });
                     }
                 }
                 let file = plan.target.as_ref().map_or_else(|| args["name"].as_str().unwrap_or("").to_string(), |t| t.id.clone());
-                let what = if carded { "放进卡片" } else if super::drafts::previewed(&plan) { "预览" } else { "没放进卡片" };
-                data::Answer { module: None, label: format!("Excel 工具箱 · {name} · {file} · {what}"), state: if carded || super::drafts::previewed(&plan) { "ok" } else { "failed" }, text, records: vec![] }
+                let did = if carded { "改了" } else if super::drafts::previewed(&plan) { "预览" } else { "没改" };
+                data::Answer { module: None, label: format!("{what} · {name} · {file} · {did}"), state: if carded || super::drafts::previewed(&plan) { "ok" } else { "failed" }, text, records: vec![] }
             }
             Err(e) => failed(e),
         }
@@ -1819,9 +1878,10 @@ impl Host for AppHost<'_> {
             Some(H::Text) => {
                 let files = &self.text_files;
                 let st = self.app.state::<AppState>();
+                let place = &self.place;
                 let (a, changed) = st
                     .youzi
-                    .with_db(|c| Ok(skills::toolbox::run(c, self.shared.run_id, files, &call.arguments, budget)))
+                    .with_db(|c| Ok(skills::toolbox::run(c, self.shared.run_id, files, &call.arguments, budget, place)))
                     .unwrap_or_else(|e| (data::Answer { module: None, label: "工具箱 · 没成".into(), state: "failed", text: format!("没成：{e}"), records: vec![] }, false));
                 if changed {
                     if let Ok(Some(edit)) = st.youzi.with_db(|c| work::edit_of(c, self.shared.run_id)) {
@@ -2202,7 +2262,9 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     publish(&app, &shared, &sources, 0);
     let result = match lookup {
         Some(l) if !read => {
-            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, kb, word_files, text_files, excel_files, draft: super::drafts::Draft::new(shared.run_id), images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
+            let place = super::fileundo::Place::of(&app);
+            let can_ask = matches!(scene, tools::Scene::Chat | tools::Scene::Record) && !situation.unattended;
+            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, kb, word_files, text_files, excel_files, place, can_ask, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
             answer_with_lookups(&mut host, &l.tools, &l.forced, &question, l.cost, &counter, &request, messages, window, window - kept - max_tokens).await
         }
         _ => {
@@ -2325,7 +2387,7 @@ fn session_of_message(app: &AppHandle, message_id: i64) -> Result<i64, String> {
 pub(crate) fn start(app: &AppHandle, b: Begun, route: Route, on_event: Channel<StreamEvent>) -> Sent {
     let st = app.state::<AppState>();
     let main = st.youzi.with_db(|c| super::talk::kind(c, b.session_id)).is_ok_and(|k| k == super::talk::MAIN);
-    let shared = Arc::new(Shared { run_id: b.run_id, reply_id: b.reply_id, session_id: b.session_id, main, buf: Mutex::default(), done: Arc::default(), channel: on_event, reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default() });
+    let shared = Arc::new(Shared { run_id: b.run_id, reply_id: b.reply_id, session_id: b.session_id, main, buf: Mutex::default(), done: Arc::default(), channel: on_event, reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default(), draft: Mutex::new(super::drafts::Draft::new(b.run_id)) });
     st.youzi.runs.occupy(b.run_id, b.session_id, &route.model, shared.clone());
     let task = tauri::async_runtime::spawn(generate(app.clone(), shared, route, b.request));
     st.youzi.runs.attach(b.run_id, task);

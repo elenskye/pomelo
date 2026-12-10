@@ -339,8 +339,19 @@ pub fn offered(skill_keys: &[&str], o: Offer) -> Vec<Value> {
             }
         }
     }
+    // a new file goes onto the Desktop; Pomelo's own `folder` (drafts.rs takes it off before the engine sees the call)
+    for d in defs.iter_mut().filter(|d| CREATES.contains(&d["function"]["name"].as_str().unwrap_or(""))) {
+        if let Some(p) = d["function"]["parameters"]["properties"].as_object_mut() {
+            p.insert("folder".into(), serde_json::json!({ "type": "string", "description": FOLDER }));
+        }
+    }
     defs
 }
+
+/// The tools that make a new file (Pomelo adds `folder` to them).
+pub const CREATES: [&str; 2] = ["excel_create", "word_create"];
+/// `folder`'s description (2.1.0 P6).
+pub const FOLDER: &str = "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。";
 
 /// The ledger and the name Pomelo calls the engine with (`Who`): the real app into the shared ledger as 「Pomelo」;
 /// mock mode records nothing (its paid tools aren't offered anyway).

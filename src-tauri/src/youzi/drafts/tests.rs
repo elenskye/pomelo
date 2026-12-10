@@ -1,6 +1,7 @@
 //! drafts.rs with the installed `engine` (`enginekit::carding_for_tests`: skipped, saying so, before agent-engine 1.2.0;
 //! `ENGINE_BIN` points at a build to run them). Files in a temporary folder only; nothing opens Excel or Word (mock
-//! mode, no recalc, no excel_calc / excel_pages / word_pages / word_update).
+//! mode, no recalc, no excel_calc / excel_pages / word_pages / word_update). A bench's file is held for a click (mock
+//! mode's rule, outside its folders) unless `direct`: the card's own tests; the direct ones (2.1.0 P6) at the end.
 
 use super::*;
 use crate::youzi::chat::begin_run;
@@ -53,6 +54,7 @@ struct Bench {
     run: i64,
     files: Vec<Editable>,
     draft: Draft,
+    place: Place,
 }
 
 /// A reply (its run), the question's workbook 「预算.xlsx」 (`bytes`, as `name`) it may change.
@@ -64,13 +66,21 @@ fn bench(tag: &str, name: &str, bytes: &[u8]) -> Option<Bench> {
     std::fs::write(&path, bytes).unwrap();
     let b = begin_run(&c, None, "改一下表", "local:x", "X").unwrap();
     let files = vec![Editable { name: name.into(), path: path.display().to_string(), from: "附件".into() }];
-    Some(Bench { c, cat, dir, run: b.run_id, files, draft: Draft::new(b.run_id) })
+    let place = Place::test(&dir).only_in(&[&dir.join("elsewhere")]);
+    Some(Bench { c, cat, dir, run: b.run_id, files, draft: Draft::new(b.run_id), place })
+}
+
+/// A bench whose file 柚子 writes itself.
+fn direct(tag: &str, name: &str, bytes: &[u8]) -> Option<Bench> {
+    let mut b = bench(tag, name, bytes)?;
+    b.place = Place::test(&b.dir);
+    Some(b)
 }
 
 impl Bench {
     /// One write call as chat.rs runs it: the text for the model, whether the card changed.
     fn propose(&mut self, tool: &str, args: Value) -> Result<(String, bool), String> {
-        let plan = plan(&self.c, &self.draft, &self.files, tool, &args)?;
+        let plan = plan(&self.c, &self.draft, &self.files, tool, &args, &self.place)?;
         let mut allowed = vec![];
         self.draft.over(&mut allowed);
         match call(&self.cat, &plan, &allowed, who(), &|| false)? {
@@ -89,7 +99,21 @@ impl Bench {
         let job = job(&self.c, self.run, positions)?.expect("an engine card");
         let made = replay(&self.cat, &job, who(), &|| false);
         let folder = self.dir.display().to_string();
-        finish(&self.c, &job, made, Some((&folder, "")))
+        finish(&self.c, &self.place, &job, made, Some(&folder))
+    }
+
+    /// The reply's end.
+    fn land(&self) -> Option<FileEdit> {
+        land(&self.c, &self.place, &self.draft).unwrap()
+    }
+
+    fn undo(&self, force: bool) -> Result<fileundo::Undone, String> {
+        let u = fileundo::undoable(&self.c, self.run)?;
+        let done = self.place.undo(&u, force)?;
+        if done == fileundo::Undone::Done {
+            fileundo::undone(&self.c, self.run)?;
+        }
+        Ok(done)
     }
 
     fn all(&self) -> Vec<i64> {
@@ -119,7 +143,7 @@ fn a_cell_and_a_row_into_the_card_then_written() {
     let Some(mut b) = bench("one", "预算.xlsx", &sample_xlsx()) else { return };
     let before = b.original();
     let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "预算 表", "cell": "B3", "value": "3200" }], "add_rows": [{ "sheet": "预算 表", "after": 5, "rows": [["电话", "50"]] }] })).unwrap();
-    assert!(carded && text.contains("已放进确认卡片") && text.contains("「预算.xlsx」") && !text.contains(&b.files[0].path), "{text}");
+    assert!(carded && text.contains("放进确认卡片") && text.contains("「预算.xlsx」") && !text.contains(&b.files[0].path), "{text}");
     // nothing written yet
     assert_eq!(b.original(), before);
     let card = b.card();
@@ -192,7 +216,7 @@ fn unzip(bytes: &[u8], part: &str) -> Vec<u8> {
 fn a_rejected_batch_never_reaches_the_card() {
     let Some(mut b) = bench("rejected", "预算.xlsx", &sample_xlsx()) else { return };
     let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "没有这张表", "cell": "B3", "value": "1" }, { "sheet": "预算 表", "cell": "B4", "value": "2" }] })).unwrap();
-    assert!(!carded && !text.contains("已放进确认卡片"), "{text}");
+    assert!(!carded && !text.contains("放进确认卡片"), "{text}");
     assert!(work::edit_of(&b.c, b.run).unwrap().is_none());
     // a preview neither
     let (_, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "check_only": true, "changes": [{ "sheet": "预算 表", "cell": "B4", "value": "2" }] })).unwrap();
@@ -298,7 +322,8 @@ fn a_card_from_before_says_it_cant_be_written() {
     let card = work::edit_of(&c, run).unwrap().unwrap();
     assert_eq!(card.items[0].step, None);
     assert_eq!(job(&c, run, &[0]).unwrap().map(|j| j.run_id), None);
-    assert!(work::write(&c, run, &[0]).unwrap_err().contains("旧的卡片"));
+    let place = Place::test(&crate::db::tests::temp_dir("drafts-old"));
+    assert!(work::write(&c, run, &[0], &place).unwrap_err().contains("旧的卡片"));
     let new = begin_run(&c, None, "新表", "local:x", "X").unwrap().run_id;
     c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, '/tmp', '新.xlsx', 'new-excel', '', 0)", [new]).unwrap();
     c.execute("INSERT INTO file_edit_items (run_id, position, paragraph, before, after, payload) VALUES (?1, 0, 0, '', '预览', '[]')", [new]).unwrap();
@@ -308,7 +333,7 @@ fn a_card_from_before_says_it_cant_be_written() {
     c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, '/nowhere/简历.docx', '简历.docx', 'word', 'x', 1)", [doc]).unwrap();
     c.execute("INSERT INTO file_edit_items (run_id, position, paragraph, before, after) VALUES (?1, 0, 2, '旧的', '新的')", [doc]).unwrap();
     assert_eq!(job(&c, doc, &[0]).unwrap().map(|j| j.run_id), None);
-    assert!(work::write(&c, doc, &[0]).unwrap_err().contains("旧的卡片"));
+    assert!(work::write(&c, doc, &[0], &place).unwrap_err().contains("旧的卡片"));
     let new_doc = begin_run(&c, None, "新 Word", "local:x", "X").unwrap().run_id;
     c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, '/tmp', '新.docx', 'new-word', '', 0)", [new_doc]).unwrap();
     c.execute("INSERT INTO file_edit_items (run_id, position, paragraph, before, after) VALUES (?1, 0, 0, '', '# 新')", [new_doc]).unwrap();
@@ -362,6 +387,7 @@ fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
         Job { run_id: run, name: "表.xlsx".into(), ext: "xlsx".into(), original: Some(path.clone()), sha256: crate::youzi::pdf::sha256_hex(b"before"), steps: vec![], kept: vec![] }
     };
     let state = |run: i64| work::edit_of(&c, run).unwrap().unwrap().state;
+    let place = Place::test(&dir);
 
     // a second 写入 while the first replays: refused
     let job = card("一");
@@ -379,11 +405,11 @@ fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
     let w = Writing::begin(job.run_id).unwrap();
     commit(&c, &w).unwrap();
     assert_eq!(cancel(&c, job.run_id).unwrap_err(), "正在写");
-    let p = put(&job, b"after", None).unwrap();
+    let p = put(&place, &job, b"after", None).unwrap();
     assert_eq!(done(&c, &job, p).unwrap().state, "written");
     drop(w);
     assert_eq!(std::fs::read(&path).unwrap(), b"after");
-    assert!(finish(&c, &job, Ok(b"again".to_vec()), None).is_err());
+    assert!(finish(&c, &place, &job, Ok(b"again".to_vec()), None).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"after");
     assert!(cancel(&c, job.run_id).is_err());
     assert_eq!(state(job.run_id), "written");
@@ -392,9 +418,10 @@ fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
     let mut job = card("三");
     job.original = None;
     let folder = dir.display().to_string();
-    let saved = finish(&c, &job, Ok(b"new".to_vec()), Some((&folder, "新表"))).unwrap();
+    job.name = "新表.xlsx".into();
+    let saved = finish(&c, &place, &job, Ok(b"new".to_vec()), Some(&folder)).unwrap();
     assert_eq!(saved.state, "written");
-    assert!(finish(&c, &job, Ok(b"new".to_vec()), Some((&folder, "新表"))).is_err());
+    assert!(finish(&c, &place, &job, Ok(b"new".to_vec()), Some(&folder)).is_err());
     assert!(dir.join("新表.xlsx").exists() && !dir.join("新表 (2).xlsx").exists());
 }
 
@@ -419,7 +446,7 @@ fn a_word_paragraph_into_the_card_then_written_signed_by_youzi() {
     let before = b.original();
     // the model's own author is never used
     let (text, carded) = b.propose("word_edit", json!({ "file": "周报.docx", "track": true, "author": "Agent", "edits": [{ "para": 2, "starts_with": "这周", "text": "这周做完了知识库和搜索。" }] })).unwrap();
-    assert!(carded && text.contains("已放进确认卡片") && text.contains("「周报.docx」") && !text.contains(&b.files[0].path), "{text}");
+    assert!(carded && text.contains("放进确认卡片") && text.contains("「周报.docx」") && !text.contains(&b.files[0].path), "{text}");
     assert_eq!(b.original(), before);
     let card = b.card();
     assert_eq!((card.kind.as_str(), card.state.as_str(), card.total), ("word", "pending", 1));
@@ -463,7 +490,7 @@ fn a_word_comment_is_signed_and_a_rejected_one_never_reaches_the_card() {
     let Some(mut b) = bench("word-comment", "周报.docx", &sample_docx()) else { return };
     // one place not found: the whole batch stays out of the card
     let (text, carded) = b.propose("word_comment", json!({ "file": "周报.docx", "ops": [{ "op": "add", "para": 2, "starts_with": "这周", "text": "好" }, { "op": "add", "para": 7, "starts_with": "没有这句", "text": "x" }] })).unwrap();
-    assert!(!carded && text.contains("整批没放进确认卡片"), "{text}");
+    assert!(!carded && text.contains("整批没做"), "{text}");
     assert!(work::edit_of(&b.c, b.run).unwrap().is_none());
     let (text, carded) = b.propose("word_comment", json!({ "file": "周报.docx", "author": "别人", "ops": [{ "op": "add", "para": 2, "starts_with": "这周", "text": "好" }] })).unwrap();
     assert!(carded, "{text}");
@@ -564,4 +591,125 @@ fn word_revise_unticks_by_its_own_list() {
     let mut args = json!({ "ops": [{ "op": "add" }, { "op": "reply" }] });
     drop_entry("word_comment", &mut args, "reply", 1).unwrap();
     assert_eq!(args, json!({ "ops": [{ "op": "add" }] }));
+}
+
+// Writing without a click (2.1.0 P6, fileundo.rs)
+
+#[test]
+fn a_direct_workbook_lands_once_at_the_end_and_undoes_byte_for_byte() {
+    let Some(mut b) = direct("direct", "预算.xlsx", &sample_xlsx()) else { return };
+    let before = b.original();
+    let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
+    assert!(carded && text.contains("改好了") && text.contains("一键撤销") && !text.contains("确认卡片"), "{text}");
+    let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "add_rows": [{ "sheet": "预算 表", "after": 5, "rows": [["电话", "50"]] }] })).unwrap();
+    assert!(carded, "{text}");
+    // nothing written until the reply ends
+    assert_eq!(b.original(), before);
+    let card = b.card();
+    assert!(card.direct && card.held.is_none() && card.state == "pending" && !card.undoable, "{card:?}");
+    let landed = b.land().unwrap();
+    assert!(landed.state == "written" && landed.undoable && landed.items.iter().all(|i| i.checked), "{landed:?}");
+    let (v, _) = sheet(&b.original(), "预算 表");
+    assert_eq!((value(&v, 3, 2), value(&v, 6, 1)), (Data::Float(3200.0), Data::String("电话".into())));
+    // two steps, one copy: the file before the reply
+    let copies: Vec<_> = std::fs::read_dir(b.place.undo.join(b.run.to_string())).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    assert_eq!(copies, ["before.xlsx"]);
+    assert_eq!(std::fs::read(b.place.undo.join(b.run.to_string()).join("before.xlsx")).unwrap(), before);
+    // landing twice writes nothing more
+    assert!(b.land().is_none());
+    assert_eq!(b.undo(false).unwrap(), fileundo::Undone::Done);
+    assert_eq!(b.original(), before);
+    assert_eq!(b.card().state, "undone");
+    assert!(!b.card().undoable && b.undo(false).is_err());
+}
+
+#[test]
+fn a_direct_file_changed_meanwhile_is_not_written_and_waits() {
+    let Some(mut b) = direct("direct-changed", "预算.xlsx", &sample_xlsx()) else { return };
+    b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
+    let mut changed = sample_xlsx();
+    changed.push(0);
+    std::fs::write(&b.files[0].path, &changed).unwrap();
+    let card = b.land().unwrap();
+    assert!(card.state == "pending" && !card.direct && card.error.as_deref().is_some_and(|e| e.contains("被改过")), "{card:?}");
+    assert_eq!(b.original(), changed);
+    assert!(!b.place.undo.join(b.run.to_string()).exists(), "no copy for what wasn't written");
+}
+
+#[test]
+fn an_open_workbook_waits_for_a_click_and_is_refused_while_still_open() {
+    let Some(mut b) = direct("open", "预算.xlsx", &sample_xlsx()) else { return };
+    let lock = b.dir.join("~$预算.xlsx");
+    std::fs::write(&lock, b"lock").unwrap();
+    b.place = b.place.clone().running(&["com.microsoft.Excel"]);
+    let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "预算 表", "cell": "B3", "value": "3200" }], "add_rows": [{ "sheet": "预算 表", "after": 5, "rows": [["电话", "50"]] }] })).unwrap();
+    assert!(carded && text.contains("开着") && text.contains("放进确认卡片"), "{text}");
+    let card = b.card();
+    assert!(!card.direct && card.held.as_deref() == Some(fileundo::OPEN), "{card:?}");
+    // the reply's end doesn't write it
+    assert!(b.land().is_none());
+    // a tick off still works; while open, 写入文件 is refused
+    let off: Vec<i64> = card.items.iter().filter(|i| i.op.as_deref() == Some("add_rows")).map(|i| i.position).collect();
+    let keep: Vec<i64> = b.all().into_iter().filter(|p| !off.contains(p)).collect();
+    let before = b.original();
+    assert_eq!(b.write(&keep).unwrap_err(), "先关 Excel");
+    assert_eq!(b.original(), before);
+    // closed: written, with 撤销
+    std::fs::remove_file(&lock).unwrap();
+    let written = b.write(&keep).unwrap();
+    assert!(written.undoable, "{written:?}");
+    let (v, _) = sheet(&b.original(), "预算 表");
+    assert_eq!((value(&v, 3, 2), value(&v, 6, 1)), (Data::Float(3200.0), Data::String("合计".into())));
+    assert_eq!(b.undo(false).unwrap(), fileundo::Undone::Done);
+    assert_eq!(b.original(), before);
+}
+
+#[test]
+fn a_new_workbook_lands_on_the_desktop_and_undo_puts_it_in_the_trash() {
+    let Some(mut b) = direct("new-desktop", "预算.xlsx", &sample_xlsx()) else { return };
+    std::fs::create_dir_all(&b.place.desktop).unwrap();
+    std::fs::write(b.place.desktop.join("十一月.xlsx"), b"someone else's").unwrap();
+    let (text, carded) = b.propose(CREATE, json!({ "name": "十一月", "sheets": [{ "name": "支出", "rows": [["项目", "金额"], ["房租", "3000"]] }] })).unwrap();
+    assert!(carded && text.contains("新建好了") && text.contains("「十一月.xlsx」"), "{text}");
+    let saved = b.land().unwrap();
+    assert!(saved.state == "written" && saved.undoable, "{saved:?}");
+    assert_eq!(Path::new(&saved.path), b.place.desktop.join("十一月 (2).xlsx"));
+    assert_eq!(std::fs::read(b.place.desktop.join("十一月.xlsx")).unwrap(), b"someone else's");
+    assert_eq!(b.undo(false).unwrap(), fileundo::Undone::Done);
+    assert!(!Path::new(&saved.path).exists());
+    assert!(b.dir.join("Trash").join("十一月 (2).xlsx").exists(), "into the (pretend) Trash");
+}
+
+#[test]
+fn a_new_document_goes_into_the_folder_it_was_given() {
+    let Some(mut b) = direct("new-folder", "周报.docx", &sample_docx()) else { return };
+    let folder = b.dir.join("报告");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (text, carded) = b.propose(WORD_CREATE, json!({ "name": "东京", "folder": folder.display().to_string(), "markdown": "# 东京三天\n\n第一天：浅草。" })).unwrap();
+    assert!(carded && text.contains("报告"), "{text}");
+    let saved = b.land().unwrap();
+    assert_eq!(Path::new(&saved.path), folder.join("东京.docx"));
+    assert_eq!(paragraphs(&std::fs::read(&saved.path).unwrap()), ["# 东京三天", "第一天：浅草。"]);
+}
+
+#[test]
+fn a_protected_or_outside_file_only_gets_a_card() {
+    // Seeker's folder (in the bench's pretend home)
+    let Some(b) = direct("protected", "预算.xlsx", &sample_xlsx()) else { return };
+    let seeker = b.dir.join("home/Documents/Seeker");
+    std::fs::create_dir_all(&seeker).unwrap();
+    let path = seeker.join("预算.xlsx");
+    std::fs::write(&path, sample_xlsx()).unwrap();
+    let mut b = Bench { files: vec![Editable { name: "预算.xlsx".into(), path: path.display().to_string(), from: "知识库 · 测试".into() }], ..b };
+    let (text, _) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
+    assert!(text.contains("受保护") && text.contains("放进确认卡片"), "{text}");
+    assert_eq!(b.card().held.as_deref(), Some(fileundo::PROTECTED));
+    assert!(b.land().is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), sample_xlsx());
+    // mock mode, outside its folders (the bench's default)
+    let Some(mut b) = bench("outside", "预算.xlsx", &sample_xlsx()) else { return };
+    b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
+    assert_eq!(b.card().held.as_deref(), Some(fileundo::DEV));
+    assert!(b.land().is_none());
+    assert_eq!(b.original(), sample_xlsx());
 }
