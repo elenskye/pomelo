@@ -804,7 +804,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "image_counts": {
@@ -828,7 +828,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "format": {
@@ -841,7 +841,7 @@
           },
           "images": {
             "default": true,
-            "description": "附页图。空白页、读失败的页不附。",
+            "description": "附页图。",
             "type": "boolean"
           },
           "languages": {
@@ -859,7 +859,7 @@
           },
           "max_images": {
             "default": 20,
-            "description": "这次最多附几张页图，按页的顺序先到先得；超出的页会注明，单独读那一页就能拿到图。",
+            "description": "这次最多附几张页图，按页的顺序先到先得。",
             "maximum": 20,
             "minimum": 0,
             "type": "integer"
@@ -910,7 +910,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "format": {
@@ -951,7 +951,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "languages": {
@@ -995,7 +995,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "limit": {
@@ -1027,7 +1027,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "limit": {
@@ -1066,7 +1066,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "limit": {
@@ -1093,12 +1093,12 @@
   },
   {
     "function": {
-      "description": "列出指定物理页上的文字、图片、路径等对象，返回编辑会用到的对象编号。修改后的 PDF 要重新列编号。需要启用 PDFium。",
+      "description": "列出指定物理页上的文字、图片、路径等对象，返回编辑会用到的对象编号。",
       "name": "pdf_objects",
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "limit": {
@@ -1132,7 +1132,7 @@
   },
   {
     "function": {
-      "description": "找一个词或一句话，支持简繁、全角半角、连字和换行断词。整句在搜索范围内没有命中时，按同一页内共现的词查找。扫描页每次都要在本机现做识别（每页约半秒），长扫描件请用 pages 缩小范围，或先用 pdf_searchable 生成可搜索副本再找。找不到可缩短词句，或换个说法。",
+      "description": "找一个词或一句话，支持简繁、全角半角、连字和换行断词。整句在搜索范围内没有命中时，按同一页内共现的词查找。",
       "name": "pdf_find",
       "parameters": {
         "properties": {
@@ -1144,7 +1144,7 @@
             "type": "integer"
           },
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "languages": {
@@ -1169,7 +1169,7 @@
           },
           "ocr": {
             "default": true,
-            "description": "缺少可定位文字时用本机 Vision 补做 OCR。关闭后仍可查已有 OCR 层。",
+            "description": "缺少可定位文字时用本机 Vision 补做 OCR。",
             "type": "boolean"
           },
           "pages": {
@@ -1192,16 +1192,16 @@
   },
   {
     "function": {
-      "description": "本地计算选中 PDF 页的 Mathpix 价格，并说明这一次调用 pdf_mathpix 时要不要先问用户（一次超过 $0.5，或所有 App 最近 24 小时合计加上这一次超过 $5 要问）。",
+      "description": "本地计算选中 PDF 页的 Mathpix 价格，并说明这一次调用 pdf_mathpix 时要不要先问用户。",
       "name": "pdf_mathpix_quote",
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "pages": {
-            "description": "原文件的物理页码。报价和上传均按升序去重。",
+            "description": "原文件的物理页码。",
             "items": {
               "description": "原文件的物理页码，从 1 起。",
               "maximum": 4294967295,
@@ -1223,16 +1223,21 @@
   },
   {
     "function": {
-      "description": "看一份表格（.xlsx、.xlsm、CSV、.xls、.xlsb、.ods、Excel 2003 XML、Numbers）里有什么：每张表的名字、用到第几行哪一列、有内容的行数、猜的表头行和列名、隐藏的表行列、设了保护的、合并的格子、数组公式、有批注、透视表、扩展条件格式这类只能改格子、不能增删行列的地方（透视表数据源所在的表也算；图表、图片和表格对象不挡增删行）、图表页；表格对象（名字、范围、列名、有没有表头行和汇总行、计算列）和透视表（名字、放在哪、数据源），要读它们用 excel_read 的 table。读表、找字之前先用它看表名和表头。行号、列字母都是文件里的物理位置，excel_read、excel_find 用同一套。.xls、.xlsb 只读得到公式的结果；CSV 的值都是文字。",
+      "description": "看一份表格里有什么：每张表的名字、大小、表头和列名、不能增删行列的地方、表格对象、透视表、图表、图片；写 sheet 再列条件格式、数据验证、备注（批注）、超链接、筛选和名称。读、找、改之前先用它。",
       "name": "excel_outline",
       "parameters": {
         "properties": {
           "encoding": {
-            "description": "只对 CSV：强制按这个编码读，如 gbk、big5、utf-16le；不填就自己认。乱码时再用",
+            "description": "只对 CSV：强制的编码，如 gbk；不填自己认",
             "type": "string"
           },
           "file": {
-            "description": "表格文件的路径（.xlsx、.xlsm、.csv、.tsv、.xls、.xlsb、.ods、.numbers）",
+            "description": "表格文件的路径",
+            "type": "string"
+          },
+          "sheet": {
+            "default": "",
+            "description": "只看这张表（或图表页）；不写看全部",
             "type": "string"
           }
         },
@@ -1246,24 +1251,24 @@
   },
   {
     "function": {
-      "description": "按行读一张表，或按条件查大表。行号是文件里的物理行号（表头也占号，隐藏的行照样占号），读、找、以后改格子都用这一套。view=cells（默认）每行写成「3：A=房租 | B=3000 | D==B3*2（结果 6000）」，公式和上次算的结果都写出来，要引用、要改格子时用；view=table 是 Markdown 表格、只写值，读大表时用。rows 给行号范围（\"3-200\"、\"5\"、\"300-\"），columns 只取几列（\"A-E\"、\"A,C\"、\"金额,日期\"），where 是几个条件、都要满足（要「或」就分两次查）：数字按数比，日期写 2026-10-01，百分比写 12.5%，文字不分大小写、简繁、全角半角。结果最多 limit 行、max_chars 字；没读完时结果最后写着接着读的 rows，照它再调一次。写着「结果待 Excel 重算」的公式，结果不可信。只有一张表时 sheet 可以不写；表名、表头先用 excel_outline 看。给了 table（表格对象或透视表的名字，excel_outline 里列着）就只读它占的那块，sheet 可以不写，rows、columns、where 在它的范围里起作用，columns、where 可以用表格对象的列名；带 where 时只在数据行里找（表头行、汇总行不算命中、不计数），不带 where 时表头行、汇总行照常列出（开头写着它们在第几行）；透视表读到的是它上次刷新时存在格子里的值，引擎不重算。",
+      "description": "按物理行号读一张表，或按条件（where）查大表；table 只读一个表格对象或透视表。表名、表头先用 excel_outline 看，找字用 excel_find。",
       "name": "excel_read",
       "parameters": {
         "properties": {
           "columns": {
-            "description": "只取这几列：列字母 \"A-E\"、\"A,C,F\"，或表头里的列名 \"金额,日期\"，可以混着写",
+            "description": "只取这几列：\"A-E\"、\"A,C\" 或列名 \"金额,日期\"",
             "type": "string"
           },
           "encoding": {
-            "description": "只对 CSV：强制按这个编码读，如 gbk、big5、utf-16le；不填就自己认。乱码时再用",
+            "description": "只对 CSV：强制的编码，如 gbk；不填自己认",
             "type": "string"
           },
           "file": {
-            "description": "表格文件的路径（.xlsx、.xlsm、.csv、.tsv、.xls、.xlsb、.ods、.numbers）",
+            "description": "表格文件的路径",
             "type": "string"
           },
           "header_row": {
-            "description": "表头是第几行；不写就猜（excel_outline 里写着猜的是第几行）",
+            "description": "表头是第几行；不写就猜",
             "maximum": 1048576,
             "minimum": 1,
             "type": "integer"
@@ -1283,20 +1288,20 @@
             "type": "integer"
           },
           "rows": {
-            "description": "物理行号的范围，如 \"3-200\"、\"5\"、\"300-\"（读到最后）；不写就从第 1 行起",
+            "description": "物理行号的范围，如 \"3-200\"、\"5\"、\"300-\"",
             "type": "string"
           },
           "sheet": {
-            "description": "表名（不分大小写）；只有一张表时可以不写",
+            "description": "表名（不分大小写）；只有一张表时可不写",
             "type": "string"
           },
           "table": {
-            "description": "表格对象或透视表的名字（不分大小写）：只读它占的那块；给了它就不用写 sheet（几张表上有同名的透视表时用 sheet 分）",
+            "description": "表格对象或透视表的名字：只读它占的那块",
             "type": "string"
           },
           "view": {
             "default": "cells",
-            "description": "cells：带地址、写出公式；table：Markdown 表格，只写值",
+            "description": "cells 带地址、写出公式；table 是只写值的 Markdown 表格",
             "enum": [
               "cells",
               "table"
@@ -1308,7 +1313,7 @@
             "items": {
               "properties": {
                 "column": {
-                  "description": "列名（表头里的字）或列字母；不写就是这一行的任何一格（只能配 contains、=）",
+                  "description": "列名或列字母；不写是这一行的任何一格",
                   "type": "string"
                 },
                 "op": {
@@ -1350,7 +1355,7 @@
   },
   {
     "function": {
-      "description": "在一份表格里找一个词或一句话，交回每处的格子：表名、单元格地址（如 B3）、这一列的表头和这一行的行名，以及同一行里前后的格子（用 | 隔开）。按格子显示的样子找：日期写 2026-10-01，百分比写 12.5%，公式格找它的结果；within=formulas 找公式的文字（如 SUM、B3），both 两样都找。简繁、全角半角、大小写、弯直引号都能找到。整句只在一格里找；整句找不到时按词找，几个词在同一行就算（如「房租 3000」），并标出来。隐藏的表、行、列也找，标出来。可以用 sheets、range 只在一部分里找。没找到就换个说法、少几个词，或去掉范围；要按条件筛行用 excel_read 的 where。",
+      "description": "在表格里找一个词或一句话，交回每处的表名、格子地址、表头和行名；简繁、全角半角、大小写都认。按条件筛行用 excel_read 的 where。",
       "name": "excel_find",
       "parameters": {
         "properties": {
@@ -1362,15 +1367,15 @@
             "type": "integer"
           },
           "encoding": {
-            "description": "只对 CSV：强制按这个编码读，如 gbk、big5、utf-16le；不填就自己认。乱码时再用",
+            "description": "只对 CSV：强制的编码，如 gbk；不填自己认",
             "type": "string"
           },
           "file": {
-            "description": "表格文件的路径（.xlsx、.xlsm、.csv、.tsv、.xls、.xlsb、.ods、.numbers）",
+            "description": "表格文件的路径",
             "type": "string"
           },
           "header_row": {
-            "description": "表头是第几行；不写就猜（excel_outline 里写着猜的是第几行）",
+            "description": "表头是第几行；不写就猜",
             "maximum": 1048576,
             "minimum": 1,
             "type": "integer"
@@ -1390,8 +1395,12 @@
             "description": "只在这个区域里找，如 \"A1:F200\"",
             "type": "string"
           },
+          "sheet": {
+            "description": "只在这一张表里找，等于只写一张表的 sheets",
+            "type": "string"
+          },
           "sheets": {
-            "description": "只在这几张表里找；不写就找所有表",
+            "description": "只在这几张表里找；不写找所有表",
             "items": {
               "type": "string"
             },
@@ -1400,7 +1409,7 @@
           },
           "within": {
             "default": "values",
-            "description": "values：格子显示的值；formulas：公式的文字；both：两样都找",
+            "description": "values 显示的值；formulas 公式的文字；both 两样都找",
             "enum": [
               "values",
               "formulas",

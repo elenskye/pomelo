@@ -20,9 +20,9 @@ use std::sync::Mutex;
 /// Chat-template tokens per message and for the whole prompt.
 pub const PER_MESSAGE: i64 = 8;
 pub const PROMPT_OVERHEAD: i64 = 32;
-/// The mock model's window (a cloud one; a mock local one keeps its catalog's): the largest local chat models get, and
-/// room for the whole chat tool set (`tools::tests::the_chat_tool_set_fits_the_mock_window`).
-pub const MOCK_WINDOW: i64 = 32768;
+/// The mock model's window (a cloud one; a mock local one keeps its catalog's, 32K at most): room for the whole chat
+/// tool set with the Excel 工具箱 of agent-engine 1.2.0 (`tools::tests::the_chat_tool_set_fits_the_mock_window`).
+pub const MOCK_WINDOW: i64 = 49152;
 
 pub fn reserve(window: i64) -> i64 {
     (window / 4).clamp(1024, 8192)
@@ -272,7 +272,7 @@ fn told(conn: &Connection, session_id: i64) -> Result<(String, String, String, b
 /// Besides the recent text, what a window must hold that the request doesn't show yet: the tools' definitions with the
 /// lookup, writing and skill rules (the main conversation's whole set: `tools::tests`), and what follows the question
 /// (recalled passages, archive memos).
-pub const TOOLS_ROOM: i64 = 24_000;
+pub const TOOLS_ROOM: i64 = 32_000;
 pub const ASIDE_ROOM: i64 = 4000;
 /// The recent text's least budget.
 pub const MIN_RAW: i64 = 1000;

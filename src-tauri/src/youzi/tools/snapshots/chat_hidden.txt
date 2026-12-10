@@ -1452,6 +1452,59 @@
       }
     },
     "type": "function"
+  },
+  {
+    "function": {
+      "description": "新建一个 .xlsx 工作簿：给表名和各行的值（字符串，= 开头是公式），第一行当表头加粗。建好后设格式用 excel_format。",
+      "name": "excel_create",
+      "parameters": {
+        "properties": {
+          "folder": {
+            "description": "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。",
+            "type": "string"
+          },
+          "name": {
+            "description": "附件文件名，不带目录；没写 .xlsx 会补上",
+            "type": "string"
+          },
+          "sheets": {
+            "description": "按顺序列出工作表，至少一张",
+            "items": {
+              "properties": {
+                "name": {
+                  "description": "工作表名",
+                  "type": "string"
+                },
+                "rows": {
+                  "description": "每行按 A、B、C 顺序的字符串；空格子写空字符串",
+                  "items": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 16384,
+                    "type": "array"
+                  },
+                  "maxItems": 1048576,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "rows"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "sheets"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
   }
 ]
 == 查数据
@@ -1494,4 +1547,11 @@
   - 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。
   - 一次可以查几部；知道导演就带上。
   - 查不到的就说查不到，不要编。
+- general-excel-toolkit（excel_*）：问到这个问题带的表格、知识库里的表格（Excel、CSV、TSV），要改表格或把表格存成 Excel 时用
+  - 先看结构，再按行号读或按字找；回答写清是哪张表、哪一格。
+  - 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。
+  - 工具结果说放进了确认卡片（文件开着、在受保护的地方）时，不要说已经改好，说明为什么要用户确认。
+  - 一次把要改的一起交；有一处被拒绝整批都不做，照原因改好再交。
+  - 新建的存到桌面；用户在对话里明确说了文件夹才写 folder。
+  这次没有表格可读，只能用 excel_create 新建：存到桌面，用户在对话里明确说了文件夹才写 folder。
 == forced [] · reads_files false · verify true · own false

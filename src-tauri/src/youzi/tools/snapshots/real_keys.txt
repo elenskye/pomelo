@@ -2004,7 +2004,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "image_counts": {
@@ -2028,7 +2028,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "format": {
@@ -2041,7 +2041,7 @@
           },
           "images": {
             "default": true,
-            "description": "附页图。空白页、读失败的页不附。",
+            "description": "附页图。",
             "type": "boolean"
           },
           "languages": {
@@ -2059,7 +2059,7 @@
           },
           "max_images": {
             "default": 20,
-            "description": "这次最多附几张页图，按页的顺序先到先得；超出的页会注明，单独读那一页就能拿到图。",
+            "description": "这次最多附几张页图，按页的顺序先到先得。",
             "maximum": 20,
             "minimum": 0,
             "type": "integer"
@@ -2110,7 +2110,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "format": {
@@ -2151,7 +2151,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "languages": {
@@ -2195,7 +2195,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "limit": {
@@ -2227,7 +2227,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "limit": {
@@ -2266,7 +2266,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "limit": {
@@ -2293,12 +2293,12 @@
   },
   {
     "function": {
-      "description": "列出指定物理页上的文字、图片、路径等对象，返回编辑会用到的对象编号。修改后的 PDF 要重新列编号。需要启用 PDFium。",
+      "description": "列出指定物理页上的文字、图片、路径等对象，返回编辑会用到的对象编号。",
       "name": "pdf_objects",
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "limit": {
@@ -2332,7 +2332,7 @@
   },
   {
     "function": {
-      "description": "找一个词或一句话，支持简繁、全角半角、连字和换行断词。整句在搜索范围内没有命中时，按同一页内共现的词查找。扫描页每次都要在本机现做识别（每页约半秒），长扫描件请用 pages 缩小范围，或先用 pdf_searchable 生成可搜索副本再找。找不到可缩短词句，或换个说法。",
+      "description": "找一个词或一句话，支持简繁、全角半角、连字和换行断词。整句在搜索范围内没有命中时，按同一页内共现的词查找。",
       "name": "pdf_find",
       "parameters": {
         "properties": {
@@ -2344,7 +2344,7 @@
             "type": "integer"
           },
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "languages": {
@@ -2369,7 +2369,7 @@
           },
           "ocr": {
             "default": true,
-            "description": "缺少可定位文字时用本机 Vision 补做 OCR。关闭后仍可查已有 OCR 层。",
+            "description": "缺少可定位文字时用本机 Vision 补做 OCR。",
             "type": "boolean"
           },
           "pages": {
@@ -2392,16 +2392,16 @@
   },
   {
     "function": {
-      "description": "本地计算选中 PDF 页的 Mathpix 价格，并说明这一次调用 pdf_mathpix 时要不要先问用户（一次超过 $0.5，或所有 App 最近 24 小时合计加上这一次超过 $5 要问）。",
+      "description": "本地计算选中 PDF 页的 Mathpix 价格，并说明这一次调用 pdf_mathpix 时要不要先问用户。",
       "name": "pdf_mathpix_quote",
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "pages": {
-            "description": "原文件的物理页码。报价和上传均按升序去重。",
+            "description": "原文件的物理页码。",
             "items": {
               "description": "原文件的物理页码，从 1 起。",
               "maximum": 4294967295,
@@ -2423,12 +2423,12 @@
   },
   {
     "function": {
-      "description": "用 Mathpix 识别选中的 PDF 页，适合公式和复杂排版。执行前按实际选页报价，只上传这些页。一次超过 $0.5，或所有 App 最近 24 小时合计加上这一次超过 $5 时，引擎会先问用户（不同意就不上传）；否则直接上传。加密 PDF 请先由用户授权导出无密码副本。",
+      "description": "用 Mathpix 识别选中的 PDF 页，适合公式和复杂排版。执行前按实际选页报价，只上传这些页。",
       "name": "pdf_mathpix",
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "lines": {
@@ -2442,7 +2442,7 @@
             "type": "boolean"
           },
           "pages": {
-            "description": "原文件的物理页码。报价和上传均按升序去重。",
+            "description": "原文件的物理页码。",
             "items": {
               "description": "原文件的物理页码，从 1 起。",
               "maximum": 4294967295,
@@ -2464,16 +2464,21 @@
   },
   {
     "function": {
-      "description": "看一份表格（.xlsx、.xlsm、CSV、.xls、.xlsb、.ods、Excel 2003 XML、Numbers）里有什么：每张表的名字、用到第几行哪一列、有内容的行数、猜的表头行和列名、隐藏的表行列、设了保护的、合并的格子、数组公式、有批注、透视表、扩展条件格式这类只能改格子、不能增删行列的地方（透视表数据源所在的表也算；图表、图片和表格对象不挡增删行）、图表页；表格对象（名字、范围、列名、有没有表头行和汇总行、计算列）和透视表（名字、放在哪、数据源），要读它们用 excel_read 的 table。读表、找字之前先用它看表名和表头。行号、列字母都是文件里的物理位置，excel_read、excel_find 用同一套。.xls、.xlsb 只读得到公式的结果；CSV 的值都是文字。",
+      "description": "看一份表格里有什么：每张表的名字、大小、表头和列名、不能增删行列的地方、表格对象、透视表、图表、图片；写 sheet 再列条件格式、数据验证、备注（批注）、超链接、筛选和名称。读、找、改之前先用它。",
       "name": "excel_outline",
       "parameters": {
         "properties": {
           "encoding": {
-            "description": "只对 CSV：强制按这个编码读，如 gbk、big5、utf-16le；不填就自己认。乱码时再用",
+            "description": "只对 CSV：强制的编码，如 gbk；不填自己认",
             "type": "string"
           },
           "file": {
-            "description": "表格文件的路径（.xlsx、.xlsm、.csv、.tsv、.xls、.xlsb、.ods、.numbers）",
+            "description": "表格文件的路径",
+            "type": "string"
+          },
+          "sheet": {
+            "default": "",
+            "description": "只看这张表（或图表页）；不写看全部",
             "type": "string"
           }
         },
@@ -2487,24 +2492,24 @@
   },
   {
     "function": {
-      "description": "按行读一张表，或按条件查大表。行号是文件里的物理行号（表头也占号，隐藏的行照样占号），读、找、以后改格子都用这一套。view=cells（默认）每行写成「3：A=房租 | B=3000 | D==B3*2（结果 6000）」，公式和上次算的结果都写出来，要引用、要改格子时用；view=table 是 Markdown 表格、只写值，读大表时用。rows 给行号范围（\"3-200\"、\"5\"、\"300-\"），columns 只取几列（\"A-E\"、\"A,C\"、\"金额,日期\"），where 是几个条件、都要满足（要「或」就分两次查）：数字按数比，日期写 2026-10-01，百分比写 12.5%，文字不分大小写、简繁、全角半角。结果最多 limit 行、max_chars 字；没读完时结果最后写着接着读的 rows，照它再调一次。写着「结果待 Excel 重算」的公式，结果不可信。只有一张表时 sheet 可以不写；表名、表头先用 excel_outline 看。给了 table（表格对象或透视表的名字，excel_outline 里列着）就只读它占的那块，sheet 可以不写，rows、columns、where 在它的范围里起作用，columns、where 可以用表格对象的列名；带 where 时只在数据行里找（表头行、汇总行不算命中、不计数），不带 where 时表头行、汇总行照常列出（开头写着它们在第几行）；透视表读到的是它上次刷新时存在格子里的值，引擎不重算。",
+      "description": "按物理行号读一张表，或按条件（where）查大表；table 只读一个表格对象或透视表。表名、表头先用 excel_outline 看，找字用 excel_find。",
       "name": "excel_read",
       "parameters": {
         "properties": {
           "columns": {
-            "description": "只取这几列：列字母 \"A-E\"、\"A,C,F\"，或表头里的列名 \"金额,日期\"，可以混着写",
+            "description": "只取这几列：\"A-E\"、\"A,C\" 或列名 \"金额,日期\"",
             "type": "string"
           },
           "encoding": {
-            "description": "只对 CSV：强制按这个编码读，如 gbk、big5、utf-16le；不填就自己认。乱码时再用",
+            "description": "只对 CSV：强制的编码，如 gbk；不填自己认",
             "type": "string"
           },
           "file": {
-            "description": "表格文件的路径（.xlsx、.xlsm、.csv、.tsv、.xls、.xlsb、.ods、.numbers）",
+            "description": "表格文件的路径",
             "type": "string"
           },
           "header_row": {
-            "description": "表头是第几行；不写就猜（excel_outline 里写着猜的是第几行）",
+            "description": "表头是第几行；不写就猜",
             "maximum": 1048576,
             "minimum": 1,
             "type": "integer"
@@ -2523,21 +2528,26 @@
             "minimum": 200,
             "type": "integer"
           },
+          "recalc": {
+            "default": false,
+            "description": "先借本机 Excel 重算，读算好的值",
+            "type": "boolean"
+          },
           "rows": {
-            "description": "物理行号的范围，如 \"3-200\"、\"5\"、\"300-\"（读到最后）；不写就从第 1 行起",
+            "description": "物理行号的范围，如 \"3-200\"、\"5\"、\"300-\"",
             "type": "string"
           },
           "sheet": {
-            "description": "表名（不分大小写）；只有一张表时可以不写",
+            "description": "表名（不分大小写）；只有一张表时可不写",
             "type": "string"
           },
           "table": {
-            "description": "表格对象或透视表的名字（不分大小写）：只读它占的那块；给了它就不用写 sheet（几张表上有同名的透视表时用 sheet 分）",
+            "description": "表格对象或透视表的名字：只读它占的那块",
             "type": "string"
           },
           "view": {
             "default": "cells",
-            "description": "cells：带地址、写出公式；table：Markdown 表格，只写值",
+            "description": "cells 带地址、写出公式；table 是只写值的 Markdown 表格",
             "enum": [
               "cells",
               "table"
@@ -2549,7 +2559,7 @@
             "items": {
               "properties": {
                 "column": {
-                  "description": "列名（表头里的字）或列字母；不写就是这一行的任何一格（只能配 contains、=）",
+                  "description": "列名或列字母；不写是这一行的任何一格",
                   "type": "string"
                 },
                 "op": {
@@ -2591,7 +2601,7 @@
   },
   {
     "function": {
-      "description": "在一份表格里找一个词或一句话，交回每处的格子：表名、单元格地址（如 B3）、这一列的表头和这一行的行名，以及同一行里前后的格子（用 | 隔开）。按格子显示的样子找：日期写 2026-10-01，百分比写 12.5%，公式格找它的结果；within=formulas 找公式的文字（如 SUM、B3），both 两样都找。简繁、全角半角、大小写、弯直引号都能找到。整句只在一格里找；整句找不到时按词找，几个词在同一行就算（如「房租 3000」），并标出来。隐藏的表、行、列也找，标出来。可以用 sheets、range 只在一部分里找。没找到就换个说法、少几个词，或去掉范围；要按条件筛行用 excel_read 的 where。",
+      "description": "在表格里找一个词或一句话，交回每处的表名、格子地址、表头和行名；简繁、全角半角、大小写都认。按条件筛行用 excel_read 的 where。",
       "name": "excel_find",
       "parameters": {
         "properties": {
@@ -2603,15 +2613,15 @@
             "type": "integer"
           },
           "encoding": {
-            "description": "只对 CSV：强制按这个编码读，如 gbk、big5、utf-16le；不填就自己认。乱码时再用",
+            "description": "只对 CSV：强制的编码，如 gbk；不填自己认",
             "type": "string"
           },
           "file": {
-            "description": "表格文件的路径（.xlsx、.xlsm、.csv、.tsv、.xls、.xlsb、.ods、.numbers）",
+            "description": "表格文件的路径",
             "type": "string"
           },
           "header_row": {
-            "description": "表头是第几行；不写就猜（excel_outline 里写着猜的是第几行）",
+            "description": "表头是第几行；不写就猜",
             "maximum": 1048576,
             "minimum": 1,
             "type": "integer"
@@ -2631,8 +2641,17 @@
             "description": "只在这个区域里找，如 \"A1:F200\"",
             "type": "string"
           },
+          "recalc": {
+            "default": false,
+            "description": "先借本机 Excel 重算，在算好的值里找",
+            "type": "boolean"
+          },
+          "sheet": {
+            "description": "只在这一张表里找，等于只写一张表的 sheets",
+            "type": "string"
+          },
           "sheets": {
-            "description": "只在这几张表里找；不写就找所有表",
+            "description": "只在这几张表里找；不写找所有表",
             "items": {
               "type": "string"
             },
@@ -2641,7 +2660,7 @@
           },
           "within": {
             "default": "values",
-            "description": "values：格子显示的值；formulas：公式的文字；both：两样都找",
+            "description": "values 显示的值；formulas 公式的文字；both 两样都找",
             "enum": [
               "values",
               "formulas",
@@ -2653,6 +2672,2326 @@
         "required": [
           "file",
           "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "改 .xlsx、.xlsm、CSV、TSV：改格子（改表格对象的表头就是改列名）、查找替换、填充、排序、备注（批注）、超链接、增删行列，交回新文件；位置用改之前读到的物理地址。设格式用 excel_format，管工作表和名称用 excel_sheet。",
+      "name": "excel_edit",
+      "parameters": {
+        "properties": {
+          "add_cols": {
+            "default": [],
+            "description": "要插入的列",
+            "items": {
+              "properties": {
+                "after": {
+                  "description": "修改前的列字母，在它右边插入；空字符串插在 A 列前",
+                  "type": "string"
+                },
+                "cols": {
+                  "description": "要插入的几列，从左到右；每列是从 from_row 往下的值",
+                  "items": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 1048576,
+                    "type": "array"
+                  },
+                  "maxItems": 16384,
+                  "type": "array"
+                },
+                "from_row": {
+                  "default": 1,
+                  "description": "每列的第一个值写在第几行（修改前的行号）",
+                  "maximum": 1048576,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "after",
+                "cols"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "add_rows": {
+            "default": [],
+            "description": "要插入的行",
+            "items": {
+              "properties": {
+                "after": {
+                  "description": "修改前的行号，在它后面插入；0 插在第一行前",
+                  "maximum": 1048576,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "rows": {
+                  "description": "每行按 A、B、C 顺序的字符串；空格子写空字符串",
+                  "items": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 16384,
+                    "type": "array"
+                  },
+                  "maxItems": 1048576,
+                  "type": "array"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "after",
+                "rows"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "changes": {
+            "default": [],
+            "description": "要改的格子",
+            "items": {
+              "properties": {
+                "cell": {
+                  "description": "修改前的格子地址，如 B3",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "新值，写成字符串；= 开头是公式，空字符串清空",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "cell",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "check_only": {
+            "default": false,
+            "description": "只预览：照样生成并核对，不交文件",
+            "type": "boolean"
+          },
+          "delete_cols": {
+            "default": [],
+            "description": "要删除的列",
+            "items": {
+              "properties": {
+                "cols": {
+                  "items": {
+                    "description": "修改前的列字母，如 D",
+                    "type": "string"
+                  },
+                  "maxItems": 16384,
+                  "type": "array"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "cols"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "delete_rows": {
+            "default": [],
+            "description": "要删除的行",
+            "items": {
+              "properties": {
+                "rows": {
+                  "items": {
+                    "description": "修改前的行号",
+                    "maximum": 1048576,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "maxItems": 1048576,
+                  "type": "array"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rows"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "encoding": {
+            "description": "只对 CSV、TSV：指定编码，如 gbk；省略自己认",
+            "type": "string"
+          },
+          "file": {
+            "description": "要改的 .xlsx、.xlsm、.csv 或 .tsv 文件路径",
+            "type": "string"
+          },
+          "fill": {
+            "default": [],
+            "description": "填充：把第一行（列）抄满整块",
+            "items": {
+              "properties": {
+                "direction": {
+                  "default": "down",
+                  "description": "down 第一行抄到下面；right 第一列抄到右边",
+                  "enum": [
+                    "down",
+                    "right"
+                  ],
+                  "type": "string"
+                },
+                "range": {
+                  "description": "要填的一块，含抄的那一行（列），如 D3:D20",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "range"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "links": {
+            "default": [],
+            "description": "超链接：加、改、删",
+            "items": {
+              "properties": {
+                "cell": {
+                  "description": "修改前的格子地址，如 B3",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "顺便写进格子的显示字；不写不改格子",
+                  "type": "string"
+                },
+                "tip": {
+                  "description": "鼠标停上去时的提示",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "文件里的位置：表!A1 或定义的名称",
+                  "type": "string"
+                },
+                "url": {
+                  "description": "网址或邮件：http://、https://、mailto:；空字符串删掉超链接",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "cell"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "notes": {
+            "default": [],
+            "description": "备注（旧式批注）：加、改、删",
+            "items": {
+              "properties": {
+                "author": {
+                  "description": "作者；不写不记作者",
+                  "type": "string"
+                },
+                "cell": {
+                  "description": "修改前的格子地址，如 B3",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "备注的内容；空字符串删掉这格的备注",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "cell",
+                "text"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "recalc": {
+            "default": false,
+            "description": "写完借本机 Excel 重算一遍，把公式的新值写进结果",
+            "type": "boolean"
+          },
+          "replace": {
+            "default": [],
+            "description": "查找替换",
+            "items": {
+              "properties": {
+                "find": {
+                  "description": "要找的字，按原样比",
+                  "type": "string"
+                },
+                "match_case": {
+                  "default": false,
+                  "description": "分大小写",
+                  "type": "boolean"
+                },
+                "range": {
+                  "description": "只在这块里换，如 A2:F200；不写是整张表",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；这一项和顶层都没写是全部表",
+                  "type": "string"
+                },
+                "whole_cell": {
+                  "default": false,
+                  "description": "整格等于 find 才换",
+                  "type": "boolean"
+                },
+                "with": {
+                  "description": "换成的字；空字符串是删掉找到的字",
+                  "type": "string"
+                },
+                "within": {
+                  "default": "values",
+                  "description": "values 只改常量格；formulas 只改公式的字",
+                  "enum": [
+                    "values",
+                    "formulas"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "find",
+                "with"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "sheet": {
+            "description": "这一批默认的表名；每一项自己写的 sheet 优先",
+            "type": "string"
+          },
+          "sort": {
+            "default": [],
+            "description": "排序：range 里的行按 by 排",
+            "items": {
+              "properties": {
+                "by": {
+                  "description": "按哪几列排，先按第一列",
+                  "items": {
+                    "properties": {
+                      "column": {
+                        "description": "列名（表头里的字）或列字母",
+                        "type": "string"
+                      },
+                      "descending": {
+                        "default": false,
+                        "description": "从大到小",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "column"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 3,
+                  "type": "array"
+                },
+                "header": {
+                  "default": true,
+                  "description": "第一行是表头，不动",
+                  "type": "boolean"
+                },
+                "range": {
+                  "description": "要排的一块，如 A1:F200",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "range",
+                "by"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "新建一个 .xlsx 工作簿：给表名和各行的值（字符串，= 开头是公式），第一行当表头加粗。建好后设格式用 excel_format。",
+      "name": "excel_create",
+      "parameters": {
+        "properties": {
+          "folder": {
+            "description": "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。",
+            "type": "string"
+          },
+          "name": {
+            "description": "附件文件名，不带目录；没写 .xlsx 会补上",
+            "type": "string"
+          },
+          "recalc": {
+            "default": false,
+            "description": "写完借本机 Excel 重算一遍，把公式的新值写进结果",
+            "type": "boolean"
+          },
+          "sheets": {
+            "description": "按顺序列出工作表，至少一张",
+            "items": {
+              "properties": {
+                "name": {
+                  "description": "工作表名",
+                  "type": "string"
+                },
+                "rows": {
+                  "description": "每行按 A、B、C 顺序的字符串；空格子写空字符串",
+                  "items": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 16384,
+                    "type": "array"
+                  },
+                  "maxItems": 1048576,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "rows"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "sheets"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "给 .xlsx、.xlsm 设格式：数字格式、字体、颜色、底色、对齐、边框、列宽、行高、冻结窗格，合并格子、条件格式、数据验证、筛选；值和公式不动。改值用 excel_edit。",
+      "name": "excel_format",
+      "parameters": {
+        "properties": {
+          "cells": {
+            "default": [],
+            "description": "要设格式的范围和样子，按顺序叠加",
+            "items": {
+              "properties": {
+                "align": {
+                  "description": "水平对齐",
+                  "enum": [
+                    "left",
+                    "center",
+                    "right"
+                  ],
+                  "type": "string"
+                },
+                "bold": {
+                  "description": "加粗；false 取消加粗",
+                  "type": "boolean"
+                },
+                "border": {
+                  "description": "all 每格框；outline 外框；bottom 下边线；none 去掉",
+                  "enum": [
+                    "all",
+                    "outline",
+                    "bottom",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "fill": {
+                  "description": "底色 #RRGGBB；空字符串去掉底色",
+                  "type": "string"
+                },
+                "font_color": {
+                  "description": "字色 #RRGGBB；空字符串恢复自动颜色",
+                  "type": "string"
+                },
+                "font_size": {
+                  "description": "字号（磅）",
+                  "maximum": 409,
+                  "minimum": 1,
+                  "type": "number"
+                },
+                "italic": {
+                  "description": "斜体；false 取消",
+                  "type": "boolean"
+                },
+                "number_format": {
+                  "description": "Excel 的数字格式码，如 0.0%、yyyy-mm-dd；General 恢复常规",
+                  "type": "string"
+                },
+                "range": {
+                  "description": "B3、B2:D20、整列 B 或 B:D、整行 3 或 3:5",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                },
+                "underline": {
+                  "description": "下划线；false 取消",
+                  "type": "boolean"
+                },
+                "valign": {
+                  "description": "垂直对齐",
+                  "enum": [
+                    "top",
+                    "center",
+                    "bottom"
+                  ],
+                  "type": "string"
+                },
+                "wrap": {
+                  "description": "自动换行；false 取消",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "range"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "check_only": {
+            "default": false,
+            "description": "只预览：照样生成并核对，不交文件",
+            "type": "boolean"
+          },
+          "columns": {
+            "default": [],
+            "description": "要改的列宽",
+            "items": {
+              "properties": {
+                "cols": {
+                  "description": "列字母，B 或 B:D（B-D 也行）",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                },
+                "width": {
+                  "description": "列宽（Excel 的字符宽度）",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "cols",
+                "width"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "conditional": {
+            "default": [],
+            "description": "条件格式：新加写 range 和 type；改、删写 rule",
+            "items": {
+              "properties": {
+                "bold": {
+                  "description": "满足时加粗",
+                  "type": "boolean"
+                },
+                "color": {
+                  "description": "data_bar：条的颜色 #RRGGBB",
+                  "type": "string"
+                },
+                "colors": {
+                  "description": "color_scale：2 或 3 个 #RRGGBB，最小、[中间]、最大",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 3,
+                  "type": "array"
+                },
+                "count": {
+                  "description": "top、bottom：前几个（percent 时是前百分之几）；不写是 10",
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "delete": {
+                  "default": false,
+                  "description": "和 rule 一起写 true：删掉这条规则",
+                  "type": "boolean"
+                },
+                "fill": {
+                  "description": "满足时的底色 #RRGGBB",
+                  "type": "string"
+                },
+                "font_color": {
+                  "description": "满足时的字色 #RRGGBB",
+                  "type": "string"
+                },
+                "formula": {
+                  "description": "type=formula：= 开头，按 range 左上角那格写",
+                  "type": "string"
+                },
+                "operator": {
+                  "description": "type=cell：怎么比",
+                  "enum": [
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "=",
+                    "!=",
+                    "between",
+                    "not_between"
+                  ],
+                  "type": "string"
+                },
+                "percent": {
+                  "description": "top、bottom：count 按百分比算",
+                  "type": "boolean"
+                },
+                "range": {
+                  "description": "套用的范围：B2:B20、整列 B:B，几块用逗号 B2:B9,D2:D9",
+                  "type": "string"
+                },
+                "rule": {
+                  "description": "改、删时：excel_outline 列的规则编号；一批里按改之前的编号",
+                  "maximum": 100000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                },
+                "stop": {
+                  "description": "满足后不再看优先级更低的规则",
+                  "type": "boolean"
+                },
+                "text": {
+                  "description": "type=text：格子里包含的这段字",
+                  "type": "string"
+                },
+                "type": {
+                  "description": "规则的种类；改时给了 type 就整条换成新的",
+                  "enum": [
+                    "cell",
+                    "text",
+                    "formula",
+                    "duplicate",
+                    "unique",
+                    "top",
+                    "bottom",
+                    "color_scale",
+                    "data_bar"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "description": "type=cell：比的值，数、日期（2026-01-31）、文字或 = 开头的公式",
+                  "type": "string"
+                },
+                "value2": {
+                  "description": "between、not_between 的另一头",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "file": {
+            "description": "要设格式的 .xlsx 或 .xlsm 文件路径",
+            "type": "string"
+          },
+          "filter": {
+            "default": [],
+            "description": "筛选：按条件把不符合的行藏起来，每张表一处",
+            "items": {
+              "properties": {
+                "range": {
+                  "description": "带表头行的一块，如 A1:F200 或 A1:F；空字符串去掉筛选",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                },
+                "where": {
+                  "description": "筛选条件，都要满足；不写只放下拉箭头",
+                  "items": {
+                    "properties": {
+                      "column": {
+                        "description": "列名（表头里的字）或列字母",
+                        "type": "string"
+                      },
+                      "op": {
+                        "description": "怎么比",
+                        "enum": [
+                          "=",
+                          "!=",
+                          ">",
+                          ">=",
+                          "<",
+                          "<=",
+                          "contains",
+                          "empty",
+                          "not_empty"
+                        ],
+                        "type": "string"
+                      },
+                      "value": {
+                        "description": "和什么比；empty、not_empty 不用写",
+                        "type": "string"
+                      },
+                      "values": {
+                        "description": "op 为 = 时可写几个值：等于其中任一个",
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 1000,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "column",
+                      "op"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "range"
+              ],
+              "type": "object"
+            },
+            "maxItems": 255,
+            "type": "array"
+          },
+          "freeze": {
+            "default": [],
+            "description": "冻结或取消冻结窗格，每张表一项",
+            "items": {
+              "properties": {
+                "cell": {
+                  "description": "冻结线右下的第一格，如 B2；空字符串取消冻结",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "cell"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "merge": {
+            "default": [],
+            "description": "要合并的范围",
+            "items": {
+              "properties": {
+                "range": {
+                  "description": "有界范围，至少两格，如 A1:D1",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "range"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "rows": {
+            "default": [],
+            "description": "要改的行高",
+            "items": {
+              "properties": {
+                "height": {
+                  "description": "行高（磅）",
+                  "maximum": 409,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "rows": {
+                  "description": "行号，1 或 1:3（1-3 也行）",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rows",
+                "height"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "sheet": {
+            "description": "这一批默认的表名；每一项自己写的 sheet 优先",
+            "type": "string"
+          },
+          "unmerge": {
+            "default": [],
+            "description": "要拆开的合并格",
+            "items": {
+              "properties": {
+                "range": {
+                  "description": "拆开完全落在这块里的合并格，如 A1:D10",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "range"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "validation": {
+            "default": [],
+            "description": "数据验证：按范围设下拉选项或输入限制",
+            "items": {
+              "properties": {
+                "allow_blank": {
+                  "default": true,
+                  "description": "允许留空",
+                  "type": "boolean"
+                },
+                "delete": {
+                  "default": false,
+                  "description": "true：去掉这块上的数据验证",
+                  "type": "boolean"
+                },
+                "error": {
+                  "description": "输错时的提示",
+                  "type": "string"
+                },
+                "formula": {
+                  "description": "type=custom：= 开头，按 range 左上角那格写",
+                  "type": "string"
+                },
+                "list": {
+                  "description": "type=list：下拉的选项，如 [\"是\",\"否\"]",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 255,
+                  "type": "array"
+                },
+                "operator": {
+                  "description": "whole、decimal、date、text_length 怎么比；不写是 between",
+                  "enum": [
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "=",
+                    "!=",
+                    "between",
+                    "not_between"
+                  ],
+                  "type": "string"
+                },
+                "prompt": {
+                  "description": "选中格子时显示的提示",
+                  "type": "string"
+                },
+                "range": {
+                  "description": "设在哪块，如 D2:D200、整列 D:D",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                },
+                "source": {
+                  "description": "type=list：选项来自哪块，如 =$H$2:$H$9",
+                  "type": "string"
+                },
+                "strict": {
+                  "default": true,
+                  "description": "true 拒绝输错的值；false 只警告",
+                  "type": "boolean"
+                },
+                "type": {
+                  "description": "允许输入什么",
+                  "enum": [
+                    "list",
+                    "whole",
+                    "decimal",
+                    "date",
+                    "text_length",
+                    "custom"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "description": "比的值：数、日期（2026-01-31）或 = 开头的公式",
+                  "type": "string"
+                },
+                "value2": {
+                  "description": "between、not_between 的另一头",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "range"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "管 .xlsx、.xlsm 的工作表和定义的名称：新建、删除、改名、挪位置、隐藏或取消隐藏、复制表，加、改、改名、删名称；表名都写改之前的。改格子用 excel_edit。",
+      "name": "excel_sheet",
+      "parameters": {
+        "properties": {
+          "add": {
+            "default": [],
+            "description": "要新建的表",
+            "items": {
+              "properties": {
+                "after": {
+                  "description": "放在哪张表后面（改之前的表名）；省略放在最后",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "新表的名字",
+                  "type": "string"
+                },
+                "rows": {
+                  "default": [],
+                  "description": "初始内容：每行按 A、B、C 的顺序；省略是空表",
+                  "items": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 16384,
+                    "type": "array"
+                  },
+                  "maxItems": 1048576,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "maxItems": 255,
+            "type": "array"
+          },
+          "check_only": {
+            "default": false,
+            "description": "只预览：照样生成并核对，不交文件",
+            "type": "boolean"
+          },
+          "copy": {
+            "default": [],
+            "description": "要复制的表",
+            "items": {
+              "properties": {
+                "after": {
+                  "description": "放在哪张表后面（改之前的表名）；省略放在原表后面",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "复制出来的表的名字",
+                  "type": "string"
+                },
+                "sheet": {
+                  "description": "要复制的表（改之前的表名）",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sheet",
+                "name"
+              ],
+              "type": "object"
+            },
+            "maxItems": 255,
+            "type": "array"
+          },
+          "delete": {
+            "default": [],
+            "description": "要删的表名",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 255,
+            "type": "array"
+          },
+          "file": {
+            "description": "要改的 .xlsx 或 .xlsm 文件路径",
+            "type": "string"
+          },
+          "hide": {
+            "default": [],
+            "description": "要隐藏的表名",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 255,
+            "type": "array"
+          },
+          "move": {
+            "default": [],
+            "description": "要挪的表",
+            "items": {
+              "properties": {
+                "sheet": {
+                  "description": "改之前的表名，或这一批复制、新建的表的名字",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "改完以后在第几个，从 1 数",
+                  "maximum": 4096,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "sheet",
+                "to"
+              ],
+              "type": "object"
+            },
+            "maxItems": 255,
+            "type": "array"
+          },
+          "names": {
+            "default": [],
+            "description": "定义的名称：新加、改指向、改名、删除",
+            "items": {
+              "properties": {
+                "comment": {
+                  "description": "名称的备注",
+                  "type": "string"
+                },
+                "delete": {
+                  "default": false,
+                  "description": "true：删掉这个名称",
+                  "type": "boolean"
+                },
+                "name": {
+                  "description": "名称；改、删时写现在的名字",
+                  "type": "string"
+                },
+                "refers_to": {
+                  "description": "指向：= 开头，如 =预算!$B$2:$B$9、=0.13",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "局部名称所在的表；不写是整份都能用的",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "改成的新名字",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "rename": {
+            "default": [],
+            "description": "要改名的表",
+            "items": {
+              "properties": {
+                "sheet": {
+                  "description": "改之前的表名",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "新名字",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sheet",
+                "to"
+              ],
+              "type": "object"
+            },
+            "maxItems": 255,
+            "type": "array"
+          },
+          "show": {
+            "default": [],
+            "description": "要取消隐藏的表名",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 255,
+            "type": "array"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "在 .xlsx、.xlsm 里新建、改、删柱形图、条形图、折线图、饼图、面积图、散点图和组合图（次坐标轴），设轴标题、图例、数据标签、颜色、数字格式，交回新文件。图的编号看 excel_outline。",
+      "name": "excel_chart",
+      "parameters": {
+        "properties": {
+          "add": {
+            "default": [],
+            "description": "要新建的图",
+            "items": {
+              "properties": {
+                "at": {
+                  "description": "图左上角的格子，如 E2；不写放在数据右边",
+                  "type": "string"
+                },
+                "axes": {
+                  "description": "坐标轴的标题和数字格式；饼图没有坐标轴",
+                  "properties": {
+                    "category": {
+                      "description": "分类轴（散点图是 x 轴）",
+                      "properties": {
+                        "number_format": {
+                          "description": "刻度的数字格式，如 #,##0、0%；空字符串跟着格子",
+                          "type": "string"
+                        },
+                        "title": {
+                          "description": "轴标题；改图时空字符串去掉",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "secondary": {
+                      "description": "次数值轴（有走次坐标轴的系列才有）",
+                      "properties": {
+                        "number_format": {
+                          "description": "刻度的数字格式，如 #,##0、0%；空字符串跟着格子",
+                          "type": "string"
+                        },
+                        "title": {
+                          "description": "轴标题；改图时空字符串去掉",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "value": {
+                      "description": "数值轴（主坐标轴）",
+                      "properties": {
+                        "number_format": {
+                          "description": "刻度的数字格式，如 #,##0、0%；空字符串跟着格子",
+                          "type": "string"
+                        },
+                        "title": {
+                          "description": "轴标题；改图时空字符串去掉",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                },
+                "data": {
+                  "description": "数据区域，如 A1:C13；别的表上写 '表名'!A1:C13",
+                  "type": "string"
+                },
+                "data_labels": {
+                  "description": "整张图每个系列的数据标签",
+                  "properties": {
+                    "number_format": {
+                      "description": "标签的数字格式，如 0.0%、#,##0；空字符串跟着格子",
+                      "type": "string"
+                    },
+                    "position": {
+                      "description": "标签放哪；不写照 Excel 的默认",
+                      "enum": [
+                        "center",
+                        "inside_end",
+                        "inside_base",
+                        "outside_end",
+                        "left",
+                        "right",
+                        "above",
+                        "below",
+                        "best_fit"
+                      ],
+                      "type": "string"
+                    },
+                    "show": {
+                      "description": "显示什么；空数组关掉数据标签",
+                      "items": {
+                        "enum": [
+                          "value",
+                          "category",
+                          "series_name",
+                          "percent"
+                        ],
+                        "type": "string"
+                      },
+                      "maxItems": 4,
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "legend": {
+                  "description": "图例位置；none 关掉",
+                  "enum": [
+                    "right",
+                    "left",
+                    "top",
+                    "bottom",
+                    "top_right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "series": {
+                  "description": "每个系列的类型、次坐标轴、颜色、数据标签",
+                  "items": {
+                    "properties": {
+                      "color": {
+                        "description": "系列颜色，如 #4472C4",
+                        "type": "string"
+                      },
+                      "data_labels": {
+                        "description": "这个系列的数据标签，盖过整张图的",
+                        "properties": {
+                          "number_format": {
+                            "description": "标签的数字格式，如 0.0%、#,##0；空字符串跟着格子",
+                            "type": "string"
+                          },
+                          "position": {
+                            "description": "标签放哪；不写照 Excel 的默认",
+                            "enum": [
+                              "center",
+                              "inside_end",
+                              "inside_base",
+                              "outside_end",
+                              "left",
+                              "right",
+                              "above",
+                              "below",
+                              "best_fit"
+                            ],
+                            "type": "string"
+                          },
+                          "show": {
+                            "description": "显示什么；空数组关掉数据标签",
+                            "items": {
+                              "enum": [
+                                "value",
+                                "category",
+                                "series_name",
+                                "percent"
+                              ],
+                              "type": "string"
+                            },
+                            "maxItems": 4,
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "index": {
+                        "description": "第几个系列，从 1 数；和 name 二选一",
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "description": "系列名（不分大小写）；和 index 二选一",
+                        "type": "string"
+                      },
+                      "secondary": {
+                        "description": "走右边的次坐标轴",
+                        "type": "boolean"
+                      },
+                      "type": {
+                        "description": "这个系列画成什么，组合图用",
+                        "enum": [
+                          "column",
+                          "bar",
+                          "line",
+                          "area"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "maxItems": 255,
+                  "type": "array"
+                },
+                "series_in": {
+                  "default": "columns",
+                  "description": "columns 每列一个系列；rows 每行一个系列",
+                  "enum": [
+                    "columns",
+                    "rows"
+                  ],
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "图放在哪张表上；只有一张表时可省略",
+                  "type": "string"
+                },
+                "size": {
+                  "description": "图占几列几行",
+                  "properties": {
+                    "cols": {
+                      "default": 8,
+                      "description": "图宽几列",
+                      "maximum": 100,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "rows": {
+                      "default": 15,
+                      "description": "图高几行",
+                      "maximum": 500,
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "title": {
+                  "description": "图的标题；不写就不加标题",
+                  "type": "string"
+                },
+                "type": {
+                  "description": "column 竖柱、bar 横条、line 折线、area 面积、pie 饼、scatter 散点",
+                  "enum": [
+                    "column",
+                    "bar",
+                    "line",
+                    "area",
+                    "pie",
+                    "scatter"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "check_only": {
+            "default": false,
+            "description": "只预览：照样生成并核对，不交文件",
+            "type": "boolean"
+          },
+          "delete": {
+            "default": [],
+            "description": "要删的图（嵌在表上的，组合里的也能删）",
+            "items": {
+              "properties": {
+                "chart": {
+                  "description": "excel_outline 里这张表上图的编号；一批里按改之前的编号",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "图所在的表；只有一张表上有图时可省略",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "chart"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "edit": {
+            "default": [],
+            "description": "要改的图，只改给了的几样",
+            "items": {
+              "properties": {
+                "axes": {
+                  "description": "坐标轴的标题和数字格式；饼图没有坐标轴",
+                  "properties": {
+                    "category": {
+                      "description": "分类轴（散点图是 x 轴）",
+                      "properties": {
+                        "number_format": {
+                          "description": "刻度的数字格式，如 #,##0、0%；空字符串跟着格子",
+                          "type": "string"
+                        },
+                        "title": {
+                          "description": "轴标题；改图时空字符串去掉",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "secondary": {
+                      "description": "次数值轴（有走次坐标轴的系列才有）",
+                      "properties": {
+                        "number_format": {
+                          "description": "刻度的数字格式，如 #,##0、0%；空字符串跟着格子",
+                          "type": "string"
+                        },
+                        "title": {
+                          "description": "轴标题；改图时空字符串去掉",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "value": {
+                      "description": "数值轴（主坐标轴）",
+                      "properties": {
+                        "number_format": {
+                          "description": "刻度的数字格式，如 #,##0、0%；空字符串跟着格子",
+                          "type": "string"
+                        },
+                        "title": {
+                          "description": "轴标题；改图时空字符串去掉",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                },
+                "chart": {
+                  "description": "excel_outline 里这张表上图的编号；一批里按改之前的编号",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "data": {
+                  "description": "新的数据区域，写法同 add 的 data",
+                  "type": "string"
+                },
+                "data_labels": {
+                  "description": "整张图每个系列的数据标签；给了就换掉原来的",
+                  "properties": {
+                    "number_format": {
+                      "description": "标签的数字格式，如 0.0%、#,##0；空字符串跟着格子",
+                      "type": "string"
+                    },
+                    "position": {
+                      "description": "标签放哪；不写照 Excel 的默认",
+                      "enum": [
+                        "center",
+                        "inside_end",
+                        "inside_base",
+                        "outside_end",
+                        "left",
+                        "right",
+                        "above",
+                        "below",
+                        "best_fit"
+                      ],
+                      "type": "string"
+                    },
+                    "show": {
+                      "description": "显示什么；空数组关掉数据标签",
+                      "items": {
+                        "enum": [
+                          "value",
+                          "category",
+                          "series_name",
+                          "percent"
+                        ],
+                        "type": "string"
+                      },
+                      "maxItems": 4,
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "legend": {
+                  "description": "图例位置；none 关掉",
+                  "enum": [
+                    "right",
+                    "left",
+                    "top",
+                    "bottom",
+                    "top_right",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "series": {
+                  "description": "每个系列的类型、次坐标轴、颜色、数据标签",
+                  "items": {
+                    "properties": {
+                      "color": {
+                        "description": "系列颜色，如 #4472C4",
+                        "type": "string"
+                      },
+                      "data_labels": {
+                        "description": "这个系列的数据标签，盖过整张图的",
+                        "properties": {
+                          "number_format": {
+                            "description": "标签的数字格式，如 0.0%、#,##0；空字符串跟着格子",
+                            "type": "string"
+                          },
+                          "position": {
+                            "description": "标签放哪；不写照 Excel 的默认",
+                            "enum": [
+                              "center",
+                              "inside_end",
+                              "inside_base",
+                              "outside_end",
+                              "left",
+                              "right",
+                              "above",
+                              "below",
+                              "best_fit"
+                            ],
+                            "type": "string"
+                          },
+                          "show": {
+                            "description": "显示什么；空数组关掉数据标签",
+                            "items": {
+                              "enum": [
+                                "value",
+                                "category",
+                                "series_name",
+                                "percent"
+                              ],
+                              "type": "string"
+                            },
+                            "maxItems": 4,
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "index": {
+                        "description": "第几个系列，从 1 数；和 name 二选一",
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "description": "系列名（不分大小写）；和 index 二选一",
+                        "type": "string"
+                      },
+                      "secondary": {
+                        "description": "走右边的次坐标轴",
+                        "type": "boolean"
+                      },
+                      "type": {
+                        "description": "这个系列画成什么，组合图用",
+                        "enum": [
+                          "column",
+                          "bar",
+                          "line",
+                          "area"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "maxItems": 255,
+                  "type": "array"
+                },
+                "series_in": {
+                  "description": "按列还是按行分系列；要和 data 一起给",
+                  "enum": [
+                    "columns",
+                    "rows"
+                  ],
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "图所在的表或图表页；只有一张表上有图时可省略",
+                  "type": "string"
+                },
+                "title": {
+                  "description": "新标题；空字符串去掉标题",
+                  "type": "string"
+                },
+                "type": {
+                  "description": "换成哪种图；组合图换成一种",
+                  "enum": [
+                    "column",
+                    "bar",
+                    "line",
+                    "area",
+                    "pie",
+                    "scatter"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "chart"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "file": {
+            "description": ".xlsx 或 .xlsm 文件路径",
+            "type": "string"
+          },
+          "sheet": {
+            "description": "这一批默认的表名；每一项自己写的 sheet 优先",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "在 .xlsx、.xlsm 的表上插入、替换、删图片（本机的 PNG、JPEG、GIF 文件），交回新文件。有哪些图片、图片的编号看 excel_outline。",
+      "name": "excel_image",
+      "parameters": {
+        "properties": {
+          "add": {
+            "default": [],
+            "description": "要插入的图",
+            "items": {
+              "properties": {
+                "alt": {
+                  "description": "替代文字（读屏软件念的说明）",
+                  "type": "string"
+                },
+                "at": {
+                  "description": "图左上角的格子，如 G1",
+                  "type": "string"
+                },
+                "height": {
+                  "description": "显示的高（像素）；只写它时宽按比例算",
+                  "maximum": 5000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "name": {
+                  "description": "图片名；不写取没用过的「图片 N」",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "本机图片文件的路径：PNG、JPEG 或 GIF",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "图放在哪张表上；只有一张表时可省略",
+                  "type": "string"
+                },
+                "size": {
+                  "description": "铺满从 at 起几列几行；不和 width、height 一起写",
+                  "properties": {
+                    "cols": {
+                      "description": "图宽几列",
+                      "maximum": 100,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "rows": {
+                      "description": "图高几行",
+                      "maximum": 500,
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "cols",
+                    "rows"
+                  ],
+                  "type": "object"
+                },
+                "width": {
+                  "description": "显示的宽（像素）；只写它时高按比例算",
+                  "maximum": 5000,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "path",
+                "at"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "check_only": {
+            "default": false,
+            "description": "只预览：照样生成并核对，不交文件",
+            "type": "boolean"
+          },
+          "delete": {
+            "default": [],
+            "description": "要删的图",
+            "items": {
+              "properties": {
+                "image": {
+                  "description": "excel_outline 里这张表上图片的编号；一批里按改之前的编号",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "图所在的表；只有一张表上有图片时可省略",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "image"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "file": {
+            "description": ".xlsx 或 .xlsm 文件路径",
+            "type": "string"
+          },
+          "replace": {
+            "default": [],
+            "description": "要换成新文件的图",
+            "items": {
+              "properties": {
+                "fit": {
+                  "default": "box",
+                  "description": "box 位置和框不变；ratio 宽不变、高按新图比例",
+                  "enum": [
+                    "box",
+                    "ratio"
+                  ],
+                  "type": "string"
+                },
+                "image": {
+                  "description": "excel_outline 里这张表上图片的编号；一批里按改之前的编号",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "path": {
+                  "description": "新图片文件的路径：PNG、JPEG 或 GIF",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "图所在的表；只有一张表上有图片时可省略",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "image",
+                "path"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "sheet": {
+            "description": "这一批默认的表名；每一项自己写的 sheet 优先",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "在 .xlsx、.xlsm 里新建、改、删表格对象（「插入 › 表格」那种，不是工作表），新建、删数据透视表，交回新文件。透视表由 Excel 打开时刷新出数。有哪些看 excel_outline，读用 excel_read 的 table；表里增删列、改列名用 excel_edit。",
+      "name": "excel_table",
+      "parameters": {
+        "properties": {
+          "add_pivots": {
+            "default": [],
+            "description": "要新建的数据透视表",
+            "items": {
+              "properties": {
+                "cell": {
+                  "description": "透视表（含上面的筛选字段）左上角，如 H3",
+                  "type": "string"
+                },
+                "columns": {
+                  "default": [],
+                  "description": "列字段：字段名，从外到里",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "filters": {
+                  "default": [],
+                  "description": "报表筛选字段，放在透视表上面",
+                  "items": {
+                    "properties": {
+                      "field": {
+                        "description": "字段名",
+                        "type": "string"
+                      },
+                      "value": {
+                        "description": "只看这一个值；不写是全部",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "field"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "group": {
+                  "default": [],
+                  "description": "把行、列里的日期字段按年、季度、月分组",
+                  "items": {
+                    "properties": {
+                      "by": {
+                        "description": "分到哪几级：years 年、quarters 季度、months 月",
+                        "items": {
+                          "enum": [
+                            "years",
+                            "quarters",
+                            "months"
+                          ],
+                          "type": "string"
+                        },
+                        "maxItems": 3,
+                        "type": "array"
+                      },
+                      "field": {
+                        "description": "行字段或列字段里的日期字段",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "field",
+                      "by"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 4,
+                  "type": "array"
+                },
+                "name": {
+                  "description": "透视表名；不写取 数据透视表1、2…",
+                  "type": "string"
+                },
+                "new_sheet": {
+                  "description": "新表的名字；不写取透视表的名字",
+                  "type": "string"
+                },
+                "rows": {
+                  "default": [],
+                  "description": "行字段：字段名，从外到里",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "sheet": {
+                  "description": "放到哪张已有的表上，要和 cell 一起写；不写就新建一张表",
+                  "type": "string"
+                },
+                "source": {
+                  "description": "数据源：表!A1:E200、表格对象名或定义的名称；写这一批做完以后的名字",
+                  "type": "string"
+                },
+                "values": {
+                  "default": [],
+                  "description": "值字段",
+                  "items": {
+                    "properties": {
+                      "field": {
+                        "description": "字段名（数据源第一行的字）",
+                        "type": "string"
+                      },
+                      "function": {
+                        "default": "sum",
+                        "description": "sum 求和、count 计数、average 平均、max 最大、min 最小",
+                        "enum": [
+                          "sum",
+                          "count",
+                          "average",
+                          "max",
+                          "min"
+                        ],
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "显示名；不写照 Excel 写「求和项:金额」这类",
+                        "type": "string"
+                      },
+                      "number_format": {
+                        "description": "数字格式码，如 #,##0.00；不写是常规",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "field"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 20,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "source"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "add_tables": {
+            "default": [],
+            "description": "要新建的表格对象",
+            "items": {
+              "properties": {
+                "header": {
+                  "default": true,
+                  "description": "第一行是表头（列名）",
+                  "type": "boolean"
+                },
+                "name": {
+                  "description": "表格名（公式里 表1[金额] 用它）；不写取 表1、表2…",
+                  "type": "string"
+                },
+                "range": {
+                  "description": "表格的范围，含表头行，如 A2:E20",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "表名；只有一张表时可省略",
+                  "type": "string"
+                },
+                "style": {
+                  "default": "TableStyleMedium2",
+                  "description": "表格样式名，如 TableStyleLight9；空字符串不要样式",
+                  "type": "string"
+                },
+                "totals": {
+                  "default": [],
+                  "description": "汇总行每列怎么算；给了就有汇总行",
+                  "items": {
+                    "properties": {
+                      "column": {
+                        "description": "列名或列字母",
+                        "type": "string"
+                      },
+                      "function": {
+                        "default": "sum",
+                        "description": "sum 求和、average 平均、count 计数、max、min 等",
+                        "enum": [
+                          "sum",
+                          "average",
+                          "count",
+                          "count_numbers",
+                          "max",
+                          "min",
+                          "std_dev",
+                          "var",
+                          "none"
+                        ],
+                        "type": "string"
+                      },
+                      "label": {
+                        "description": "这一格写字（如 合计），不算数；写了就不看 function",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "column"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                "totals_row": {
+                  "default": false,
+                  "description": "在范围下面一行加汇总行",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "range"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "check_only": {
+            "default": false,
+            "description": "只预览：照样生成并核对，不交文件",
+            "type": "boolean"
+          },
+          "delete_pivots": {
+            "default": [],
+            "description": "要删的透视表，连同它占的格子",
+            "items": {
+              "properties": {
+                "pivot": {
+                  "description": "透视表的名字",
+                  "type": "string"
+                },
+                "sheet": {
+                  "default": "",
+                  "description": "所在的表；几张表上有同名的透视表时才写",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "pivot"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "delete_tables": {
+            "default": [],
+            "description": "变回普通区域的表格对象名字",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "edit_tables": {
+            "default": [],
+            "description": "要改的表格对象，只改给了的几样",
+            "items": {
+              "properties": {
+                "range": {
+                  "description": "新范围，含表头行和汇总行；表头行不能挪",
+                  "type": "string"
+                },
+                "style": {
+                  "description": "新的样式名；空字符串不要样式",
+                  "type": "string"
+                },
+                "table": {
+                  "description": "表格对象的名字（excel_outline 里列着）",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "改成的新名字",
+                  "type": "string"
+                },
+                "totals": {
+                  "description": "改汇总行这几列的算法；没有汇总行时先加上",
+                  "items": {
+                    "properties": {
+                      "column": {
+                        "description": "列名或列字母",
+                        "type": "string"
+                      },
+                      "function": {
+                        "default": "sum",
+                        "description": "sum 求和、average 平均、count 计数、max、min 等",
+                        "enum": [
+                          "sum",
+                          "average",
+                          "count",
+                          "count_numbers",
+                          "max",
+                          "min",
+                          "std_dev",
+                          "var",
+                          "none"
+                        ],
+                        "type": "string"
+                      },
+                      "label": {
+                        "description": "这一格写字（如 合计），不算数；写了就不看 function",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "column"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                "totals_row": {
+                  "description": "true 加汇总行，false 去掉汇总行",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "table"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "file": {
+            "description": ".xlsx 或 .xlsm 文件路径",
+            "type": "string"
+          },
+          "recalc": {
+            "default": false,
+            "description": "写完借本机 Excel 刷新透视表、重算，把结果读回",
+            "type": "boolean"
+          },
+          "sheet": {
+            "description": "这一批默认的表名；每一项自己写的 sheet 优先",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "借本机 Excel 把整份工作簿重算一遍，列出每个公式格算好的值、出错的格子（#REF!、#DIV/0! …）和与文件里存的不一样的值；原文件不改，只在装了 Excel 的 Mac 上能用。只要几行算好的值用 excel_read 加 recalc=true。",
+      "name": "excel_calc",
+      "parameters": {
+        "properties": {
+          "file": {
+            "description": "表格文件的路径",
+            "type": "string"
+          },
+          "limit": {
+            "default": 100,
+            "description": "最多列几格",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_chars": {
+            "default": 20000,
+            "description": "最多几个字，截在格子边上",
+            "maximum": 100000,
+            "minimum": 200,
+            "type": "integer"
+          },
+          "only_errors": {
+            "default": false,
+            "description": "只列出错的格子",
+            "type": "boolean"
+          },
+          "sheet": {
+            "description": "只列这张表的公式格；不写列全部",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "借本机 Excel 把表格按打印的样子排成页，交回页图（附件），看版式、列宽、图表、分页对不对；原文件不改，只在装了 Excel 的 Mac 上能用。看格子的值、公式用 excel_read。",
+      "name": "excel_pages",
+      "parameters": {
+        "properties": {
+          "file": {
+            "description": "表格文件的路径",
+            "type": "string"
+          },
+          "format": {
+            "default": "jpeg",
+            "description": "页图的格式",
+            "enum": [
+              "jpeg",
+              "png"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "default": 4,
+            "description": "最多交几张页图",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_side": {
+            "default": 1568,
+            "description": "页图最长边几像素",
+            "maximum": 4096,
+            "minimum": 200,
+            "type": "integer"
+          },
+          "pages": {
+            "description": "这张表里的第几页：\"1\"、\"2-4\"、\"3-\"；要和 sheet 一起写",
+            "type": "string"
+          },
+          "sheet": {
+            "description": "只排这张表；不写排所有没隐藏的表",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
         ],
         "type": "object"
       }
@@ -2728,7 +5067,7 @@
   - 工具结果说放进了确认卡片（文件开着、在受保护的地方）时，不要说已经改好，说明为什么要用户确认。
   - 一次把要改的一起交；有一处被拒绝整批都不做，照原因改好再交。
   - 新建的存到桌面；用户在对话里明确说了文件夹才写 folder。
-  先 excel_outline 看结构，再按行号 excel_read、按字 excel_find。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。行号、列字母一律是文件里的物理位置。这次只能读，改不了。
+  先 excel_outline 看结构，再按行号 excel_read、按字 excel_find。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。行号、列字母一律是文件里的物理位置。改用 excel_edit、excel_create、excel_format、excel_sheet、excel_chart、excel_image、excel_table：直接改，这条回答结束时写进文件，用户能一键撤销（文件开着或在受保护的地方时放进确认卡片，工具结果会说）；check_only 只预览。要公式的新结果用 excel_calc。看打印的样子用 excel_pages（页图）。
 - seeker-toolkit（pomelo_seeker）：问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用
   - 只读。
   - 回答里引用原文，不要改写成新的事实。

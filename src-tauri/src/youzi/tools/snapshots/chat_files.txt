@@ -1936,7 +1936,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "image_counts": {
@@ -1960,7 +1960,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "format": {
@@ -1973,7 +1973,7 @@
           },
           "images": {
             "default": true,
-            "description": "附页图。空白页、读失败的页不附。",
+            "description": "附页图。",
             "type": "boolean"
           },
           "languages": {
@@ -1991,7 +1991,7 @@
           },
           "max_images": {
             "default": 20,
-            "description": "这次最多附几张页图，按页的顺序先到先得；超出的页会注明，单独读那一页就能拿到图。",
+            "description": "这次最多附几张页图，按页的顺序先到先得。",
             "maximum": 20,
             "minimum": 0,
             "type": "integer"
@@ -2042,7 +2042,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "format": {
@@ -2083,7 +2083,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "languages": {
@@ -2127,7 +2127,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "limit": {
@@ -2159,7 +2159,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "limit": {
@@ -2198,7 +2198,7 @@
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "limit": {
@@ -2225,12 +2225,12 @@
   },
   {
     "function": {
-      "description": "列出指定物理页上的文字、图片、路径等对象，返回编辑会用到的对象编号。修改后的 PDF 要重新列编号。需要启用 PDFium。",
+      "description": "列出指定物理页上的文字、图片、路径等对象，返回编辑会用到的对象编号。",
       "name": "pdf_objects",
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "limit": {
@@ -2264,7 +2264,7 @@
   },
   {
     "function": {
-      "description": "找一个词或一句话，支持简繁、全角半角、连字和换行断词。整句在搜索范围内没有命中时，按同一页内共现的词查找。扫描页每次都要在本机现做识别（每页约半秒），长扫描件请用 pages 缩小范围，或先用 pdf_searchable 生成可搜索副本再找。找不到可缩短词句，或换个说法。",
+      "description": "找一个词或一句话，支持简繁、全角半角、连字和换行断词。整句在搜索范围内没有命中时，按同一页内共现的词查找。",
       "name": "pdf_find",
       "parameters": {
         "properties": {
@@ -2276,7 +2276,7 @@
             "type": "integer"
           },
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "languages": {
@@ -2301,7 +2301,7 @@
           },
           "ocr": {
             "default": true,
-            "description": "缺少可定位文字时用本机 Vision 补做 OCR。关闭后仍可查已有 OCR 层。",
+            "description": "缺少可定位文字时用本机 Vision 补做 OCR。",
             "type": "boolean"
           },
           "pages": {
@@ -2324,16 +2324,16 @@
   },
   {
     "function": {
-      "description": "本地计算选中 PDF 页的 Mathpix 价格，并说明这一次调用 pdf_mathpix 时要不要先问用户（一次超过 $0.5，或所有 App 最近 24 小时合计加上这一次超过 $5 要问）。",
+      "description": "本地计算选中 PDF 页的 Mathpix 价格，并说明这一次调用 pdf_mathpix 时要不要先问用户。",
       "name": "pdf_mathpix_quote",
       "parameters": {
         "properties": {
           "file": {
-            "description": "宿主授权的 PDF 文件标识。CLI 传本机路径。",
+            "description": "PDF 的标识，命令行里是本机路径。",
             "type": "string"
           },
           "pages": {
-            "description": "原文件的物理页码。报价和上传均按升序去重。",
+            "description": "原文件的物理页码。",
             "items": {
               "description": "原文件的物理页码，从 1 起。",
               "maximum": 4294967295,
@@ -2347,6 +2347,59 @@
         "required": [
           "file",
           "pages"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "新建一个 .xlsx 工作簿：给表名和各行的值（字符串，= 开头是公式），第一行当表头加粗。建好后设格式用 excel_format。",
+      "name": "excel_create",
+      "parameters": {
+        "properties": {
+          "folder": {
+            "description": "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。",
+            "type": "string"
+          },
+          "name": {
+            "description": "附件文件名，不带目录；没写 .xlsx 会补上",
+            "type": "string"
+          },
+          "sheets": {
+            "description": "按顺序列出工作表，至少一张",
+            "items": {
+              "properties": {
+                "name": {
+                  "description": "工作表名",
+                  "type": "string"
+                },
+                "rows": {
+                  "description": "每行按 A、B、C 顺序的字符串；空格子写空字符串",
+                  "items": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 16384,
+                    "type": "array"
+                  },
+                  "maxItems": 1048576,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "rows"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "sheets"
         ],
         "type": "object"
       }
@@ -2409,6 +2462,13 @@
 - general-text-toolkit（pomelo_text）：用户要改 Markdown、纯文本文件时用
   - 先 read，要改就一定调用 edit：这条回答结束时写进文件，用户能一键撤销。
   - edit 说放进了确认卡片（文件在受保护的地方）时，不要说已经改好，说明为什么要用户确认。
+- general-excel-toolkit（excel_*）：问到这个问题带的表格、知识库里的表格（Excel、CSV、TSV），要改表格或把表格存成 Excel 时用
+  - 先看结构，再按行号读或按字找；回答写清是哪张表、哪一格。
+  - 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。
+  - 工具结果说放进了确认卡片（文件开着、在受保护的地方）时，不要说已经改好，说明为什么要用户确认。
+  - 一次把要改的一起交；有一处被拒绝整批都不做，照原因改好再交。
+  - 新建的存到桌面；用户在对话里明确说了文件夹才写 folder。
+  这次没有表格可读，只能用 excel_create 新建：存到桌面，用户在对话里明确说了文件夹才写 folder。
 - seeker-toolkit（pomelo_seeker）：问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用
   - 只读。
   - 回答里引用原文，不要改写成新的事实。

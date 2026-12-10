@@ -1119,11 +1119,11 @@ mod tests {
         let all: Vec<&Skill> = SKILLS.iter().collect();
         let defs = tools(&all);
         // ten skills of one tool each, and the engine's tools (in tests engine-pdf's and engine-excel's own lists: PDF
-        // 工具箱, Excel 工具箱; Excel's write tools without `items` are off)
+        // 工具箱, Excel 工具箱; Excel's write tools give `items` since agent-engine 1.2.0, so they are on)
         let cat = enginekit::catalog();
         let engine = &cat.tools;
         assert!(engine.iter().filter(|(e, _)| e == "pdf").count() >= 7 && engine.iter().all(|(e, _)| e == "pdf" || e == "excel"));
-        assert!(cat.has("excel_read") && !cat.has("excel_edit"));
+        assert!(cat.has("excel_read") && cat.has("excel_edit"));
         assert_eq!(defs.len(), 10 + engine.len());
         assert!(engine.iter().all(|(e, t)| is_tool(&t.name) && by_tool(&t.name).map(|s| s.key) == Some(if e == "pdf" { PDF } else { EXCEL }) && defs.iter().any(|d| d["function"]["name"] == t.name)));
         assert!(defs.iter().any(|t| t["function"]["name"] == files::TOOL) && defs.iter().any(|t| t["function"]["name"] == KB_TOOL));
@@ -1162,7 +1162,9 @@ mod tests {
         assert_eq!(mock_calls("合同.pdf 有几页", "")[0].0, "pdf_info");
         assert!(mock_calls("你好", "").is_empty());
         // Excel 工具箱: what this reply has of it, the mock's calls (kept only when offered: data.rs)
-        assert!(text.contains("general-excel-toolkit（excel_*）") && text.contains("excel_outline 看结构") && text.contains("这次只能读"), "{text}");
+        assert!(text.contains("general-excel-toolkit（excel_*）") && text.contains("excel_outline 看结构") && text.contains("改用 excel_edit、excel_create、excel_format") && !text.contains("这次只能读"), "{text}");
+        let reading = instructions_with(&all, &[], &|n| ["excel_outline", "excel_read", "excel_find"].contains(&n), &|k| md::default(k).to_string());
+        assert!(reading.contains("这次只能读"), "{reading}");
         let writing = instructions_with(&all, &[], &|n| ["excel_read", "excel_edit", "excel_create"].contains(&n), &|k| md::default(k).to_string());
         assert!(writing.contains("改用 excel_edit、excel_create：直接改") && !writing.contains("excel_calc"), "{writing}");
         assert!(!none.contains("excel_"), "{none}");

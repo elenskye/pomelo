@@ -1336,8 +1336,8 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine-core"
-version = "1.1.1"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.1.1#051a4fc3ad836530a0c3ef9c4af91aea6a2925dd"
+version = "1.2.0"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.2.0#3ef938b5177e47b00607cb916e554c6206cdaeb8"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -1351,26 +1351,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "engine-core"
-version = "1.2.0"
-dependencies = [
- "serde",
- "serde_json",
- "tempfile",
- "unicode-general-category",
- "unicode-normalization",
- "unicode-script",
- "zeroize",
-]
-
-[[package]]
 name = "engine-excel"
-version = "1.1.1"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.1.1#051a4fc3ad836530a0c3ef9c4af91aea6a2925dd"
+version = "1.2.0"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.2.0#3ef938b5177e47b00607cb916e554c6206cdaeb8"
 dependencies = [
  "calamine 0.38.0",
  "encoding_rs",
- "engine-core 1.1.1",
+ "engine-core",
+ "engine-pdf",
  "memchr",
  "quick-xml 0.42.0",
  "serde",
@@ -1380,10 +1368,10 @@ dependencies = [
 
 [[package]]
 name = "engine-pdf"
-version = "1.1.1"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.1.1#051a4fc3ad836530a0c3ef9c4af91aea6a2925dd"
+version = "1.2.0"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.2.0#3ef938b5177e47b00607cb916e554c6206cdaeb8"
 dependencies = [
- "engine-core 1.1.1",
+ "engine-core",
  "log",
  "lopdf",
  "objc2",
@@ -1403,31 +1391,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "engine-pdf"
-version = "1.2.0"
-dependencies = [
- "engine-core 1.2.0",
- "log",
- "lopdf",
- "objc2",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation",
- "objc2-pdf-kit",
- "objc2-vision",
- "serde",
- "serde_json",
- "ureq",
- "zeroize",
-]
-
-[[package]]
 name = "engine-word"
 version = "1.2.0"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.2.0#3ef938b5177e47b00607cb916e554c6206cdaeb8"
 dependencies = [
- "engine-core 1.2.0",
- "engine-pdf 1.2.0",
+ "engine-core",
+ "engine-pdf",
  "pulldown-cmark",
  "quick-xml 0.42.0",
  "regex",
@@ -3708,9 +3677,9 @@ dependencies = [
  "calamine 0.36.1",
  "chacha20poly1305",
  "dom_smoothie",
- "engine-core 1.1.1",
+ "engine-core",
  "engine-excel",
- "engine-pdf 1.1.1",
+ "engine-pdf",
  "engine-word",
  "ferrous-opencc",
  "getrandom 0.3.4",

@@ -13,7 +13,7 @@
 | 见字如面 | 自己的 `LiveText` 加 Bear 的 Flavor；Mermaid（真有流程图时才加载）；从 Bear 搬家调只读的 `bearcli`；PDF 用系统的 WebKit 排版、engine-pdf 合成，Word 自己写 XML（zip），不加依赖 |
 | 读写文件 | 共用引擎 agent-engine（见下面「引擎」）、`textutil`（读附件里的 Word）、`sips`（缩图片）；`zip` + `quick-xml`（PowerPoint、Word 里的图、见字如面的 Word），`calamine`（导入账单的表格），`dom_smoothie`（网页正文） |
 
-**引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 的 tag，四个包一起钉最新的：engine-core；engine-pdf（feature `pdfium`：PDFium 补连字，静态链进 App，许可证随 App 带在 `THIRD_PARTY.txt`；`fake`：模拟运行方式的 Mathpix；测试另开 `samples`）；engine-excel（添加表格时读一遍，不开 feature）；engine-word（不开 feature：保存为 Word、Rater 速查卡用 `create`，Seeker 简历用 `fill` 的 `lines`，读简历正文用 `read`，都在 `youzi/word.rs`）。柚子的引擎工具不编进来，走装好的 `engine` 命令（见下面「柚子」）。agent-engine 1.2.0 发版前 engine-word 用 `[patch]` 指本机的仓库（见 `HANDOFF.md`）。
+**引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 的 tag，四个包一起钉最新的：engine-core；engine-pdf（feature `pdfium`：PDFium 补连字，静态链进 App，许可证随 App 带在 `THIRD_PARTY.txt`；`fake`：模拟运行方式的 Mathpix；测试另开 `samples`）；engine-excel（添加表格时读一遍，不开 feature）；engine-word（不开 feature：保存为 Word、Rater 速查卡用 `create`，Seeker 简历用 `fill` 的 `lines`，读简历正文用 `read`，都在 `youzi/word.rs`）。柚子的引擎工具不编进来，走装好的 `engine` 命令（见下面「柚子」）。现在钉 `v1.2.0`；要改引擎、tag 还没推时用 `[patch]` 指本机的仓库，装正式版前拿掉。
 | 系统通知 | UserNotifications（`objc2-user-notifications`） |
 | 辅助脚本 | TypeScript（Node），不用 Python |
 

@@ -1779,7 +1779,7 @@ fn at_most_four_rounds_then_it_must_answer() {
     // turned away), then the answer
     let last_call = &h.requests[data::MAX_ROUNDS].1;
     let names: Vec<&str> = last_call.tools.iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
-    assert!(!last_call.no_calls && names.iter().all(|n| act::is_act(n) || skills::toolbox::is_tool(n) || skills::qbank::category(n).is_some()) && names.contains(&skills::toolbox::TEXT_TOOL), "{names:?}");
+    assert!(!last_call.no_calls && names.iter().all(|n| act::is_act(n) || skills::toolbox::is_tool(n) || skills::enginekit::writes(n) || skills::qbank::category(n).is_some()) && names.contains(&skills::toolbox::TEXT_TOOL), "{names:?}");
     assert!(h.requests[data::MAX_ROUNDS + 1].1.no_calls);
     let rec = h.recorded.borrow();
     assert_eq!(rec.iter().map(|r| r.0).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
