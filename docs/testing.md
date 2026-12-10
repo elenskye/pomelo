@@ -100,7 +100,7 @@
 - **开子对话、Inbox、委派**：`?mock#/youzi` 说「开个雅思口语考官」出「开子对话」卡片；说一句带「委派」「交给」或「后台」的话触发委派卡（模拟里认哪些词读 `youziMock.ts`；Pub2MD 只在 `?mock` 里，Rust 的模拟要附了文件）。Rust：`act::tests`、`library`、`knowledge`、`youzi::delegate`、`tools` 的 `side_bare` / `side_some` / `worker` 快照。
 - **手册能改、我的技能**：`?mock&youzi=ready#/youzi/handbook`；速记小窗 `capture.html?mock&youzi=ready` 的「提示词」。Rust：`prompts`、`skills::mine`、`skills::md`、`tools::tests` 的 `my_skill_brings_its_tools_when_asked_for`、`youzi::transfer`。
 - **问我（ASK）**：`?mock&youzi=ready#/youzi`，先 `window.__TAURI_INTERNALS__.invoke('youzi_cloud_key_save', { service: 'deepSeek', key: 'x' })` 和 `youzi_select` 选云端模型（本地模型不问），问题里写「问我测试」出三题的卡片，「问我中断测试」模拟等待时退出。Rust：`ask`。真模型（先问我）：`POMELO_CLOUD_KEY_FILE=… POMELO_ASK_OUT=<文件>` 跑 `real_ask`，报告放 `~/Downloads/ASK 测试/`。
-- **柚子自己做、往知识库加**（`?mock#/youzi` 或小窗）：`?mock` 里柚子做的不进 ⌘Z。打包版用临时数据目录时模拟的云端模型窗口是 48K（`context::MOCK_WINDOW`），整套工具放得下（`tools::tests` 的 `the_chat_tool_set_fits_the_mock_window`），同样几句能在真实窗口里点。Rust：`youzi::own`、`tools::tests`、`act::tests`、`ask::tests`。
+- **柚子自己做、往知识库加**（`?mock#/youzi` 或小窗）：`?mock` 里柚子做的不进 ⌘Z。打包版用临时数据目录时模拟的云端模型窗口是 64K（`context::MOCK_WINDOW`），整套工具放得下（`tools::tests` 的 `the_chat_tool_set_fits_the_mock_window`），同样几句能在真实窗口里点。Rust：`youzi::own`、`tools::tests`、`act::tests`、`ask::tests`。
 - **预设的思考和强度**：`?mock&youzi=ready#/youzi/handbook` 的「预设」，改一个预设换模型，思考和强度跟着模型变。各处只选预设：定时、今日简报、Translator、`#/rater/settings`、`#/seeker/settings`、Pub2MD、导入账单、手册「子代理」的面板帮手。Rust：`cloud`、`provider`（`level_for`）、`library`、`schedule`、`brief`、`yearly`、`seeker`。
 - **模拟模型认提示词里的字**：整理的摘要、分段阅读、「同一个月」几处按提示词原文认请求类型，手册里把这几段改得面目全非后模拟版回通用的话（真模型不受影响）。
 - **面板帮手**：`?mock&youzi=ready`（模拟模型的认字规则读 `youziMock.ts`）。Rust：`assist`、`tasks_made_from_notes`。

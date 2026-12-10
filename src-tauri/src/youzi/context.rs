@@ -21,8 +21,10 @@ use std::sync::Mutex;
 pub const PER_MESSAGE: i64 = 8;
 pub const PROMPT_OVERHEAD: i64 = 32;
 /// The mock model's window (a cloud one; a mock local one keeps its catalog's, 32K at most): room for the whole chat
-/// tool set with the Excel 工具箱 of agent-engine 1.2.0 (`tools::tests::the_chat_tool_set_fits_the_mock_window`).
-pub const MOCK_WINDOW: i64 = 49152;
+/// tool set with the Excel 工具箱 of agent-engine 1.2.0 (`tools::tests::the_chat_tool_set_fits_the_mock_window`, on the
+/// built-in list) and for what the installed `engine` adds to it in a packaged app on a temporary data folder (PDF 工具箱
+/// beside a table, `word_create`: at 48K a question with a table went without tools, 12-10).
+pub const MOCK_WINDOW: i64 = 65536;
 
 pub fn reserve(window: i64) -> i64 {
     (window / 4).clamp(1024, 8192)
