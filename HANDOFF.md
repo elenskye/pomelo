@@ -28,9 +28,9 @@
 
 ## 要留意
 
-- **改、建 Excel 和 Word 要 1.2.0 的 `engine`**：装着的是 1.1.1（没有带 `items` 的写工具），这时柚子对 Excel、Word 只能读，新建也没有（Pomelo 自己的 Word 工具箱已拿掉，不退回旧写法）；现在的正式版（P1）还是旧写法，不受影响。
-- **`src-tauri/Cargo.toml` 里有 `[patch]`**：engine-word 的 `fill` 是 agent-engine 1.2.0 才有，还没发版，只有 engine-word 指本机的 `../../agent-engine`（带着它自己的本机 engine-core；core、pdf、excel 还钉 v1.1.1，一起指本机会把 1.2.0 的 PDF、Excel 工具清单带进测试，`tools` 快照、`chat_tables` 放不进模拟窗口）。agent-engine 推了 `v1.2.0` 以后：删掉 `[patch]` 那一段、四个包改钉 `v1.2.0`、`cargo update`，那时要跟着改工具快照和窗口预算，再装正式版。
-- **装下一次正式版之前**先等 agent-engine 发 `v1.2.0`、重装 `engine`，同时照上一条改 `Cargo.toml`。Word 卡片逐项去勾靠引擎条目上的 `op`、`index`；引擎分不开的几项（条目带 `shared`）在卡片上是一个勾、一起去（`drafts::link_units`）。
+- **改、建 Excel 和 Word 要 1.2.0 的 `engine`**：12-10 起装着的是 1.2.0（agent-engine 在本机发了 `v1.2.0`、重装了）；装的比这旧时柚子对 Excel、Word 只能读，新建也没有（Pomelo 自己的 Word 工具箱已拿掉，不退回旧写法）。
+- **`src-tauri/Cargo.toml` 里有 `[patch]`**：engine-word 的 `fill` 是 agent-engine 1.2.0 才有，`v1.2.0` 的 tag 还没推上 GitHub，只有 engine-word 指本机的 `../../agent-engine`（带着它自己的本机 engine-core；core、pdf、excel 还钉 v1.1.1，一起指本机会把 1.2.0 的 PDF、Excel 工具清单带进测试，`tools` 快照、`chat_tables` 放不进模拟窗口）。agent-engine 推了 `v1.2.0` 以后：删掉 `[patch]` 那一段、四个包改钉 `v1.2.0`、`cargo update`，那时要跟着改工具快照和窗口预算，再装正式版。
+- **装下一次正式版之前**先等站主推 agent-engine 的 `v1.2.0`，照上一条改 `Cargo.toml`（`engine` 已重装）。Word 卡片逐项去勾靠引擎条目上的 `op`、`index`；引擎分不开的几项（条目带 `shared`）在卡片上是一个勾、一起去（`drafts::link_units`）。
 - **Excel、Word 卡片的测试会自己跳过**：`drafts` 的测试真调装好的 `engine`，装的是旧的就跳过（打一行说明）；`ENGINE_BIN=<新构建的 engine>` 才真跑（见 `docs/testing.md`）。
 
 - **助手的内置提示词升级了**：只在那个助手「手册」里的那一行标点，纸签和柚子手册的左栏都不标（2.1.0 P3 起）。
