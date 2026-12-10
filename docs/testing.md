@@ -105,7 +105,8 @@
 - **模拟模型认提示词里的字**：整理的摘要、分段阅读、「同一个月」几处按提示词原文认请求类型，手册里把这几段改得面目全非后模拟版回通用的话（真模型不受影响）。
 - **面板帮手**：`?mock&youzi=ready`（模拟模型的认字规则读 `youziMock.ts`）。Rust：`assist`、`tasks_made_from_notes`。
 - **Excel 工具箱、Word 工具箱**：`?mock&youzi=ready#/youzi`，问「存成 Excel」「改预算表」「存成 Word」「把简历改正式一点」。Rust：`drafts`（真调装好的 `engine`、写完用 calamine 或 `word::text` 读回来比；装着的 `engine` 没有 1.2.0 的写工具时跳过，`ENGINE_BIN=<agent-engine>/target/release/engine` 指一份新构建的才真跑）。写出来的文件对不对归引擎自己的验收；借本机 Excel、Word 的工具测试里不给。
-- **定时任务能联网、用工具箱**：`?mock&youzi=ready`，建一个提示词写「联网查最新的新闻，存成 Excel」的任务，立即运行，打开它写的对话看卡片。Rust：`skills`。年度总结的「留对话」：`#/youzi/schedules`，开着、关着各立即运行一次（该怎么样见 `requirements.md`「定时任务、今日简报、年度总结」）。
+- **直接改文件和撤销**（2.1.0 P6）：`?mock&youzi=ready#/youzi`，问「改预算表」→ 回答完卡片写「已写入」，点撤销变灰「已撤销」；问「改预算表，改过」→ 撤销出「改过 · 照样撤销」；问「改预算表，它在 Excel 里开着」→ 卡片带小锁和勾，第一次「写入文件」说「先关 Excel」、再点写进去；问「存成 Word，存到「~/Documents/报告」」→ 先出「问我」，答「是」存进那里、再问不再问。Rust：`fileundo`（文本文件写了再撤销逐字节一样、一条回答一份副本、中途被改过不写、照样撤销先留现在的、锁文件和在跑的 App、受保护和开发版只进卡片、VAULT、新建的文件夹、30 天、升级）、`drafts` 的 direct 几条（要 `ENGINE_BIN`）、`chat` 的 `a_scheduled_task_changes_a_file_itself`。测试只用临时目录里的假桌面、假废纸篓和假的在跑的 App（`Place::test`）。
+- **定时任务能联网、用工具箱**：`?mock&youzi=ready`，建一个提示词写「联网查最新的新闻，存成 Excel」的任务，立即运行，打开它写的对话看卡片（已写入、能撤销，存在模拟的桌面）。Rust：`skills`。年度总结的「留对话」：`#/youzi/schedules`，开着、关着各立即运行一次（该怎么样见 `requirements.md`「定时任务、今日简报、年度总结」）。
 - **看文档里的图片**：`?mock` 问「文档里的图」看「查了」。Rust：`office`、`says_which_pages_hold_images`。
 - **流程图**（手册的技能、定时里的年度总结）：`every_flow_joins_its_own_steps`；改了 Rust 里的流程，跑 `skill_flows_json -- --ignored --nocapture` 拿 JSON，替换 `mockIpc.ts` 里 `P_SKILLS` 的 `flow`（年度总结是 `FLOW yearly` 那行，换 `pYearlyFlow`）。
 - **主对话的整理和回想**：`?mock#/youzi` 里主对话往前有五天编好的旧对话；问「雅思目标改过吗」出「想起了」，问「回想测试」出「没回想 · 向量服务没开」。Rust：`youzi::tidy`（`thirty_days_are_summarised_folded_and_recalled`）、`youzi::recall`、`find`、`provider` 的 `anthropic_cache_breakpoints_where_marked`。

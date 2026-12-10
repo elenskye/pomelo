@@ -79,16 +79,16 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 - **模型和测试**：不为本地模型让步，做功能不考虑它的性能和上下文，我说要适配才适配。测试平时只用模拟的；要真模型一律用云端（`docs/testing.md`「真模型和真接口」），用之前先问我；Key 在 `POMELO_CLOUD_KEY_FILE` 指的文件里，测试代码从不读钥匙串。本地模型只在我特别要求时测。
 - **本地模型**：`~/Documents/LLM` 由你维护（部署、整理脚本和清单、保持轻量）。改之前说清楚，下载或删除模型文件先问我；只用它自己的文件夹和 launchd 标签，改完在它的 `INSTALLATION.md` 写现状。聊天模型上下文：14B（及看不出大小的）最多 16K，9B 这样更小的最多 32K（`models.json`、`llmctl.sh`、Pomelo 都拦）。
 - **签名**：打包用钥匙串里的自签名证书 `Pomelo Self-Signed`（`tauri.conf.json`），更新后钥匙串里的 Key 才还能读；不改回临时签名。
-- **永远不做成 AI 工具**：启停模型、芝麻开门、导入导出、备份恢复、写文件（保存为 Word、改文件都由我点；改文件不留备份），也没有删 Pomelo 数据的工具。唯一能动磁盘上文件的是 DevJanitor。云端 Key 和技能的 Key（Tavily、TMDb、Mathpix）只在钥匙串，不进数据库、日志、导出。
+- **永远不做成 AI 工具**：启停模型、芝麻开门、导入导出、备份恢复、保存为 Word（由我点），也没有删 Pomelo 数据的工具。能动磁盘上文件的只有 DevJanitor 和文件工具箱（2026-12-10 我定）：Word、Excel（含 CSV）、文本文件没开着就由柚子直接改、新建，回答结束时一次写进去，卡片上一键撤销（`fileundo.rs`：改之前的副本在 `youzi-undo/`，留 30 天，不进 ⌘Z、备份、导出、搜索）；开着的、受保护的地方（`janitor/rules.rs`）、开发版能直接改的文件夹外的照旧放进确认卡片等我点；VAULT 不碰。新建的存桌面，我在对话里说了别的文件夹才问一次、记住。云端 Key 和技能的 Key（Tavily、TMDb、Mathpix）只在钥匙串，不进数据库、日志、导出。
 - **查数据**：只调各模块的只读函数；能不能读、能不能发给云端都在 Rust 里判断（芝麻开门、隐藏的模块挡掉），界面只传当前页面和记录编号。合计和统计只写一份，查询和页面共用。
-- **写数据**：模型只能提议，Rust 用模块自己的校验在撤回的事务里试写后存成卡片，我确认后才写，整张卡片一步 `with_undo`。没确认的卡片，模型用同一个工具加 `replace`（编号）换掉其中一条（`act/card.rs`）。
+- **写数据**（Pomelo 的数据；磁盘上的文件见上一条）：模型只能提议，Rust 用模块自己的校验在撤回的事务里试写后存成卡片，我确认后才写，整张卡片一步 `with_undo`。没确认的卡片，模型用同一个工具加 `replace`（编号）换掉其中一条（`act/card.rs`）。
 - **模型预设**（`profiles.rs`）：调模型的地方只存预设（`profile:<id>`，没选 = 柚子现在选的），用 `Youzi::route_for` 或 `schedule::route`（会先启动本地模型）拿路线；思考和强度只从 `route.level` 取、每次照它传，不另存、不在别处让我选（界面用 `ModelMenu.tsx` 的 `ProfilePicker`）。模型做不做得到在 `provider.rs` 按 `cloud::Think` 处理，强度只在 `level_for` 定；连续调用很多次的中间步骤不传强度；直连接口的（`pub2md/search.rs`）照 `CloudModel::effort`。开思考时用 `Route::with_thinking` / `context::think_room` 多留回复长度。
 - **账单**：云端调用都经 `provider::stream`，在那里记账、查限额；新加直连接口的调用自己 `bill::allow` 和 `bill::record`。
 - **问我（ASK）**（`ask.rs`）：只给云端模型的对话；不能等人的后台任务不给。
 - **工具和提示词**：新工具先在 `tools/mod.rs` 的 `SPECS` 登记（定义写在自己的模块里），给不给只在 `offer` 定；自己做、提议的工具带字段清单（`.fields`，缺了必填的由 `chat.rs` 拦下叫它问我）。写在代码里的提示词登记进 `prompts.rs`：我能改的只把说明部分登记成 `edit`（输出格式、工具规矩、程序每次填的留在代码里），调用处用 `prompts::part` 读，程序要往里填的写成 `〔…〕` 登记进 slots；内置技能的 SKILL.md 也在这里（`skill.<键>`）。改了给哪些工具或哪段规则，`tools::tests` 的快照会报，有意改的才重写。
 - **技能**（`youzi/skills/`）是 Rust 写的固定功能；流程图（`skills/mod.rs` 的 `Flow`、`yearly::FLOW`）照代码真实的判断和循环写，改流程要一起改。发给 Wikidata / Open Library 的请求带我填的联系邮箱（偏好 `skills.contact`，不写进代码）。
 - **助手**（`assistants/`）：名字由我定，新加的先问我（现在有 Translator、Pub2MD、Seeker、Rater、Importer、DevJanitor、Atlas）。
-- **定时任务、今日简报、年度总结**：Pomelo 的数据只读，不给写数据的工具；定时任务能联网搜索、用文件工具箱（只提议，卡片留在那次的对话里）；简报和年度总结不给查数据的工具（Rust 先用 `data.rs` 读好）。开机自动启动只有正式数据目录的打包版登记，测试不碰真实的登录项。
+- **定时任务、今日简报、年度总结**：Pomelo 的数据只读，不给写数据的工具；定时任务能联网搜索、用文件工具箱（2026-12-10 我定：和对话一样直接改、撤销在那次的对话里，开着的进卡片；新建的只存桌面）；简报和年度总结不给查数据的工具（Rust 先用 `data.rs` 读好）。开机自动启动只有正式数据目录的打包版登记，测试不碰真实的登录项。
 - 模拟模型和 `mockIpc.ts` 都要能模拟查数据、提议写数据、定时任务、简报和年度总结；按意思搜用模拟的向量和重排，联网搜索、书单 / 影单检索用模拟的结果。
 
 ## DevJanitor
@@ -98,7 +98,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 - **存哪**：扫描结果在 `janitor.db`（算出来的，改结构版本加一）；设置、Agent 加的一键清理规则、Agent 的对话在 `youzi.db`。
 - **Agent 只能提议**：移到废纸篓、跑命令、加进一键清理三种卡片（备份另有在硬盘上改名或挪一种），我点了才执行；含 sudo 的只给命令、不出「执行」。唯一例外是 `janitor/readonly.rs` 清单里的只读命令（不接管道、重定向、变量）：Agent 自己跑、直接看输出；加命令要确认它真的只读。清理、移到废纸篓、跑命令不进撤销；加、删一键清理的规则用 `with_youzi_undo`。能自己决定联网搜索。
 - **备份**：要备份的文件任何程序和模型都不打开、不预览、不算校验码（复制和上传本身除外），只读名字和元信息。名字叫 VAULT 的（`~/Downloads/VAULT.sparsebundle`、移动硬盘上的 `VAULT/`）不列、不进、不备份、名字也不发给模型，Agent 查文件夹和只读命令也拦（`rules.rs`）；你自己也绝不读。硬盘上只加不删，改名走卡片；PikPak 只动它那个文件夹，多出来的、被换掉的挪进那里的 ARCHIVE，我点了才传。开发和测试用假 Mac 里编的「下载」和移动硬盘、rclone 拿本机目录当假云端；真硬盘、真云端先问我，真硬盘只读元信息。真实的文件夹名不写进文档、测试和提交，例子用编的。
-- **受保护的地方**只在 `janitor/rules.rs` 写一份，卡片、一键清理、Agent 加的规则都查：Pomelo 的数据目录、钥匙串、`~/Documents/LLM`、Seeker 文件夹、个人网站文件夹里除了依赖和构建产物的东西、系统本身。能看、名字能发给模型；Agent 的卡片碰到它们标「受保护」、执行前再确认一次；一键清理永远不进。
+- **受保护的地方**只在 `janitor/rules.rs` 写一份，卡片、一键清理、Agent 加的规则、柚子的文件工具箱（只进卡片，2026-12-10 我定）都查：Pomelo 的数据目录、钥匙串、`~/Documents/LLM`、Seeker 文件夹、个人网站文件夹里除了依赖和构建产物的东西、系统本身。能看、名字能发给模型；Agent 的卡片碰到它们标「受保护」、执行前再确认一次；一键清理永远不进。
 
 ## 界面规则
 
@@ -127,7 +127,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 只列目录名看不出来的入口；开头有规则摘要的文件先读开头。
 
 - **Rust**（`src-tauri/src/`）：`modules/` 每个模块一个文件（`common.rs` 校验、日期、排序、`Tx`；`links.rs` 柚子链接，能链到新的一类在 `KINDS` 加一行；`tags.rs` 念念不忘和见字如面共用的 #标签；`kinds.rs` 可自定义的类型；`custom.rs` · `lists.rs` · `progress.rs` 五花八门和循序渐进）；`search/query.rs` 唯一的搜索入口，`search/text.rs` 分词（改了把 `RULES` 加一）；`undo.rs` 撤销（SQLite session，两个库）；`secure.rs` 钥匙串、Touch ID、剪贴板；`print.rs` 见字如面导出的隐藏窗口；`canvas.rs` 有板有眼（问 bench，不存数据）；`dock.rs` 贴纸簿的实时小字；`mcp.rs` + `bin/pomelo-mcp.rs` 只读 MCP。
-- **柚子**（`youzi/`）：`mod.rs` 运行方式和后台循环；`provider.rs` 流式连接、本地模型排队、记账；`chat.rs` 生成循环；`talk.rs` 主对话；`library.rs` 子对话；`context.rs` 上下文预算；`tidy.rs` · `recall.rs` 整理和回想；`tools/` 工具清单（`snapshots/` 各场合给的工具）；`act/` 提议和确认卡片；`own.rs` 自己做（定时任务、打开页面）；`delegate.rs` 委派；`skills/enginekit.rs` 引擎工具；`handbook.rs` 手册的数据；`data.rs` 查 Pomelo 数据；`assist.rs` 面板帮手；`work.rs` 改文件、保存为 Word，`word.rs` 经编进来的 engine-word 生成和读 Word（保存为 Word、速查卡、Seeker 简历）；`drafts.rs` Excel、Word 工具箱的卡片（引擎的写工具只提议）；`scans.rs` 扫描件识别。助手在 `assistants/`（`janitor/` 里 `rules.rs` 类别、受保护和 VAULT，`fake.rs` 假 Mac，`readonly.rs` 只读命令，`backup/` 备份；`seeker/` 的内置简历模板在 `src-tauri/templates/`）。
+- **柚子**（`youzi/`）：`mod.rs` 运行方式和后台循环；`provider.rs` 流式连接、本地模型排队、记账；`chat.rs` 生成循环；`talk.rs` 主对话；`library.rs` 子对话；`context.rs` 上下文预算；`tidy.rs` · `recall.rs` 整理和回想；`tools/` 工具清单（`snapshots/` 各场合给的工具）；`act/` 提议和确认卡片；`own.rs` 自己做（定时任务、打开页面）；`delegate.rs` 委派；`skills/enginekit.rs` 引擎工具；`handbook.rs` 手册的数据；`data.rs` 查 Pomelo 数据；`assist.rs` 面板帮手；`work.rs` 改文件的卡片、保存为 Word，`fileundo.rs` 直接改文件的门槛、副本和撤销，`word.rs` 经编进来的 engine-word 生成和读 Word（保存为 Word、速查卡、Seeker 简历）；`drafts.rs` Excel、Word 工具箱的卡片（引擎的写工具先在临时文件夹改，回答结束时 `land` 写进去）；`scans.rs` 扫描件识别。助手在 `assistants/`（`janitor/` 里 `rules.rs` 类别、受保护和 VAULT，`fake.rs` 假 Mac，`readonly.rs` 只读命令，`backup/` 备份；`seeker/` 的内置简历模板在 `src-tauri/templates/`）。
 - **界面**（`src/`）：`app/` 外壳（`App.tsx` 快捷键和例行检查、`tabs.tsx` 开着的页、`dock.ts` 贴纸簿（代码里还叫模块坞）、`modules.ts` 模块和子页的登记）；`print/`、`capture/` 是 Vite 的另两个入口（打印页、速记小窗，都要 `startHand()`）；`modules/articles/`（`bear.ts` Bear 的写法怎么画，`render.ts` 公式代码流程图和打印页共用，`swipe.ts` 双指滑动改了跑 `scripts/swipe-sim.mjs`）；`modules/youzi/`（`handbook/` 手册一章一个文件、`nav.ts` 跳进手册用 `useYouziNav`；`ChatView.tsx` · `conversation.tsx` · `useChat.tsx` 对话；`ModelMenu.tsx` 的 `ProfilePicker`）；书影游共用 `shared/collection/`；`shared/editor/` 写字的框（`LiveText` 底子，新模块要写字用 `LiteEditor`）；`shared/links/` 柚子链接（改了能被链到的东西调 `linksChanged`）。几处共用的：`youzi/SideSetup.tsx`（子对话配置卡、手册模板、卡片上的「改」）、`youzi/templateEditor.ts` 和 `capture/CapturePrompts.tsx`（提示词模板，手册和速记小窗同一份）、`youzi/assistants/translator.tsx`（和速记小窗）；`assistants/seekerJobs.tsx` 让模型调用离开页面也跑完。
 - **测试和脚本**：`src/dev/mockIpc.ts` 浏览器里的模拟后端（新命令要加；各模块的 `*Mock.ts` 分开放，`janitorMock` 由 Rust 扫假 Mac 生成、`atlasMock` 由 `scripts/atlas-mock.mjs` 生成）；`src/dev/` 里还有流畅度、写字框自测和 Safari 遥控（见 `docs/testing.md`）。`scripts/resume-templates.ts` 生成内置简历模板。界面原型在 `prototype/ui-rN/`（不进 Git）。
 

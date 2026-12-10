@@ -224,7 +224,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **message_edit_files**：旧问题用「改文件…」选的文件（不再新加）；改问题、重新生成时照抄。
 
-**file_edits**（一条回复的卡片：改一个文件，或新建 Word、Excel；删对话时一起删，不进撤销）：`kind`：`markdown` / `text` / `word` / `excel` / `new-word` / `new-excel`（新建的内容在唯一一行，`path` 是要存到的文件夹，存好后是文件）；`sha256` 读时的指纹。**file_edit_items**：每段一行，`paragraph` 从 1 起，`after` 空 = 删掉；Word 的是带格式标记的文字，空一行是这段后面加的新段落；Excel 每处一行，`step` 是第几步，`payload` 是引擎结果 `items` 里的那一条（新建的表多一个 `preview`）；没有 `step` 的是换引擎之前的卡片，只显示、不能写。**file_edit_steps**：Excel 卡片的每一步：工具名和参数（不带 `file`），写入时照它从原文件重做。
+**file_edits**（一条回复的卡片：改一个文件，或新建 Word、Excel；删对话时一起删，不进撤销）：`kind`：`markdown` / `text` / `word` / `excel` / `new-word` / `new-excel`（新建的内容在唯一一行，`path` 是要存到的文件夹，存好后是文件）；`sha256` 读时的指纹。`state` 多一个 `undone`（撤销过）。2.1.0 P6 起（`0057`）：`direct` 1 = 柚子回答结束时自己写；`held` 等我点的原因（`open` / `protected` / `dev` / `big`）；`after_sha256` 写后的指纹（撤销前比）；`snapshot` 改之前的副本在 `youzi-undo/` 里的相对路径（新建的没有）；`undone_at`。之前的卡片这几列是空的，没有撤销。改之前的副本在数据目录的 `youzi-undo/<run_id>/`（`before.<扩展名>`，照样撤销时多一份 `now.<扩展名>`），留 30 天，不进备份、导出、搜索。新建的文件允许存的文件夹在偏好 `work.folders`（JSON 数组）。**file_edit_items**：每段一行，`paragraph` 从 1 起，`after` 空 = 删掉；Word 的是带格式标记的文字，空一行是这段后面加的新段落；Excel 每处一行，`step` 是第几步，`payload` 是引擎结果 `items` 里的那一条（新建的表多一个 `preview`）；没有 `step` 的是换引擎之前的卡片，只显示、不能写。**file_edit_steps**：Excel 卡片的每一步：工具名和参数（不带 `file`），写入时照它从原文件重做。
 
 ### 定时、简报、年度总结
 
