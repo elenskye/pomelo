@@ -1160,7 +1160,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1337,7 +1337,10 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 [[package]]
 name = "engine-core"
 version = "1.1.1"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.1.1#051a4fc3ad836530a0c3ef9c4af91aea6a2925dd"
 dependencies = [
+ "chardetng",
+ "encoding_rs",
  "serde",
  "serde_json",
  "tempfile",
@@ -1349,11 +1352,8 @@ dependencies = [
 
 [[package]]
 name = "engine-core"
-version = "1.1.1"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.1.1#051a4fc3ad836530a0c3ef9c4af91aea6a2925dd"
+version = "1.2.0"
 dependencies = [
- "chardetng",
- "encoding_rs",
  "serde",
  "serde_json",
  "tempfile",
@@ -1370,7 +1370,7 @@ source = "git+https://github.com/elenskye/agent-engine?tag=v1.1.1#051a4fc3ad8365
 dependencies = [
  "calamine 0.38.0",
  "encoding_rs",
- "engine-core 1.1.1 (git+https://github.com/elenskye/agent-engine?tag=v1.1.1)",
+ "engine-core 1.1.1",
  "memchr",
  "quick-xml 0.42.0",
  "serde",
@@ -1381,29 +1381,9 @@ dependencies = [
 [[package]]
 name = "engine-pdf"
 version = "1.1.1"
-dependencies = [
- "engine-core 1.1.1",
- "log",
- "lopdf",
- "objc2",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation",
- "objc2-pdf-kit",
- "objc2-vision",
- "serde",
- "serde_json",
- "ureq",
- "zeroize",
-]
-
-[[package]]
-name = "engine-pdf"
-version = "1.1.1"
 source = "git+https://github.com/elenskye/agent-engine?tag=v1.1.1#051a4fc3ad836530a0c3ef9c4af91aea6a2925dd"
 dependencies = [
- "engine-core 1.1.1 (git+https://github.com/elenskye/agent-engine?tag=v1.1.1)",
+ "engine-core 1.1.1",
  "log",
  "lopdf",
  "objc2",
@@ -1423,11 +1403,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "engine-word"
-version = "1.1.1"
+name = "engine-pdf"
+version = "1.2.0"
 dependencies = [
- "engine-core 1.1.1",
- "engine-pdf 1.1.1",
+ "engine-core 1.2.0",
+ "log",
+ "lopdf",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-pdf-kit",
+ "objc2-vision",
+ "serde",
+ "serde_json",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "engine-word"
+version = "1.2.0"
+dependencies = [
+ "engine-core 1.2.0",
+ "engine-pdf 1.2.0",
  "pulldown-cmark",
  "quick-xml 0.42.0",
  "regex",
@@ -1483,7 +1483,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2932,7 +2932,7 @@ dependencies = [
  "png",
  "serde",
  "thiserror 2.0.21",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -3708,9 +3708,9 @@ dependencies = [
  "calamine 0.36.1",
  "chacha20poly1305",
  "dom_smoothie",
- "engine-core 1.1.1 (git+https://github.com/elenskye/agent-engine?tag=v1.1.1)",
+ "engine-core 1.1.1",
  "engine-excel",
- "engine-pdf 1.1.1 (git+https://github.com/elenskye/agent-engine?tag=v1.1.1)",
+ "engine-pdf 1.1.1",
  "engine-word",
  "ferrous-opencc",
  "getrandom 0.3.4",
@@ -4189,7 +4189,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4586,7 +4586,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5193,10 +5193,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5534,7 +5534,7 @@ dependencies = [
  "png",
  "serde",
  "thiserror 2.0.21",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5581,7 +5581,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6019,7 +6019,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6040,7 +6040,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "raw-window-handle",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "windows-version",
 ]
 
@@ -6831,7 +6831,7 @@ dependencies = [
  "memchr",
  "nix",
  "typed-path 0.13.0",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "zeroize",
  "zopfli",
 ]
