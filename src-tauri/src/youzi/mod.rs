@@ -31,6 +31,7 @@ pub mod context;
 pub mod embed;
 pub mod export;
 pub mod files;
+pub mod fileundo;
 pub mod find;
 pub mod index;
 pub mod knowledge;
@@ -392,6 +393,11 @@ pub fn spawn_monitor(app: AppHandle) {
             }
             if tick == 20 && st.youzi.is_open() {
                 scans::wake(&app);
+            }
+            // 改文件's copies for 撤销 past their 30 days (fileundo.rs): two minutes in, then every six hours
+            if tick % 21600 == 120 && st.youzi.is_open() {
+                let undo = fileundo::undo_dir(st.youzi.files_dir());
+                let _ = st.youzi.with_db(|c| fileundo::sweep(c, &undo));
             }
             if tick % knowledge::SCAN_EVERY == knowledge::SCAN_EVERY - 1 && st.youzi.is_open() && !crate::search::indexer::quiet() {
                 let app = app.clone();
