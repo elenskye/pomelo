@@ -2,7 +2,7 @@
 // row opens the tool in a dialog. The groups in two columns when the chapter is wide (Columns.tsx). Tools only the 助手 with
 // their own 手册 get (nav.ts `OWN_BOOKS`) are listed there instead (AssistantBook.tsx, with the same row and dialog).
 import { useState } from "react";
-import { CircleCheck, Eye, Hammer } from "@/shared/icons";
+import { CircleCheck, Eye, FilePen, Hammer } from "@/shared/icons";
 import { Tip } from "@/shared/handParts";
 import { Section } from "@/shared/sections";
 import { useHandbook, type HandbookTool, type ToolEffect } from "../api";
@@ -13,6 +13,7 @@ const EFFECT: Record<ToolEffect, { label: string; color: string; icon: typeof Ey
   read: { label: "只读", color: "var(--muted-foreground)", icon: Eye },
   own: { label: "自己做", color: "var(--status-doing-fg)", icon: Hammer },
   propose: { label: "提议", color: "var(--status-done-fg)", icon: CircleCheck },
+  direct: { label: "直接改文件 · 能撤销", color: "var(--status-doing-fg)", icon: FilePen },
 };
 
 function Effect(props: { effect: ToolEffect }) {

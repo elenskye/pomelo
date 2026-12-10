@@ -1,15 +1,20 @@
-// Work in conversations (rules in Rust work.rs; the plugin library's 文本工具箱 proposes): the reply's card — each changed
-// paragraph as a diff with its tick, 写入文件 writes the ticked ones into the file (refused when it changed meanwhile).
-// Excel 工具箱's and Word 工具箱's (the engine's excel_* / word_*, drafts.rs: items with `step`) — EngineCard: step by
-// step, one tick per `op` + `index` with its follow items under it, `locked` ones stay ticked; a new workbook / document
-// (name, folder) saves its ticked ones. Excel and Word cards from before 2.1.0 (no steps) still show, marked 旧. An older question shows the file it picked (EditFileTag). 保存为 Word — any finished reply
-// into a .docx (the cited sources at the end) in a folder chosen here (remembered), then 打开 / 在访达中显示.
+// Work in conversations (rules in Rust work.rs, fileundo.rs): the reply's card. A `direct` one (2.1.0 P6) 柚子 writes at
+// the reply's end: no ticks, the changes read-only, then 已写入 + 撤销 + open / reveal (DoneBar; 撤销 asks 「改过 · 照样撤销」
+// when the file changed since; 已撤销 greys it). A `held` one (open in Word / Excel, protected…: a marker in its header)
+// is the card as before — each changed paragraph as a diff with its tick, 写入文件 writes the ticked ones (refused when
+// it changed meanwhile, or is still open). Excel 工具箱's and Word 工具箱's (the engine's excel_* / word_*, drafts.rs:
+// items with `step`) — EngineCard: step by step, one tick per `op` + `index` with its follow items under it, `locked`
+// ones stay ticked; a new workbook / document goes onto the Desktop or the folder allowed (no name, no picker). Excel and
+// Word cards from before 2.1.0 (no steps) still show, marked 旧; cards from before 2.1.0 P6 have no 撤销. An older
+// question shows the file it picked (EditFileTag). 保存为 Word — any finished reply into a .docx (the cited sources at
+// the end) in a folder chosen here (remembered), then 打开 / 在访达中显示.
 import { useEffect, useState, type FormEvent } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { FilePen, FilePlus2, TriangleAlert } from "@/shared/icons";
+import { ExternalLink, FilePen, FilePlus2, FolderOpen, Lock, RotateCcw, TriangleAlert } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
+import { Tip } from "@/shared/handParts";
 import { Modal } from "@/shared/Modal";
-import { Button, Field, TextInput } from "@/shared/ui";
+import { Button, Field, IconButton, TextInput } from "@/shared/ui";
 import { MarkdownView } from "./MarkdownView";
 import { DiffView } from "./Assist";
 import { folderOf, openPath } from "@/shared/open";
@@ -34,49 +39,97 @@ export function EditFileTag(props: { target: EditTarget }) {
   );
 }
 
-/** A new file's name (without the extension) and folder, as the card's 保存 bar edits them. */
-function useNewFile(edit: FileEdit) {
-  const [name, setName] = useState(edit.name.replace(/\.(docx|xlsx)$/, ""));
-  const [folder, setFolder] = useState(edit.path);
-  return { name, setName, folder, setFolder };
+const HELD: Record<string, string> = { open: "开着", protected: "受保护", dev: "开发版", big: "太大" };
+
+/** A held card's header marker: why it waits for a click. */
+function Held(props: { edit: FileEdit }) {
+  const why = props.edit.state === "pending" && props.edit.held ? (HELD[props.edit.held] ?? props.edit.held) : null;
+  if (!why) return null;
+  return (
+    <span className="pm-tip-host ml-auto inline-flex shrink-0 items-center text-destructive" aria-label={why}>
+      <Lock size={12} />
+      <Tip>{why}</Tip>
+    </span>
+  );
+}
+
+/** A card's look: 已撤销 greys it. */
+const cardClass = (edit: FileEdit) => `mt-2 max-w-2xl rounded-card border bg-card text-sm ${edit.state === "undone" ? "opacity-60" : ""}`;
+
+/** A written (or undone) card's bottom bar: 已写入 / 已保存, 撤销 (「改过 · 照样撤销」 when the file changed since), open, reveal. */
+function DoneBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => void; saved?: boolean }) {
+  const { edit } = props;
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const undo = async (force: boolean) => {
+    setBusy(true);
+    try {
+      const r = await youziApi.fileUndo(edit.runId, force);
+      if (r.changed) setChanged(true);
+      else props.onChanged();
+    } catch (err) {
+      toast(errorText(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (edit.state === "undone") return <p className="border-t px-3 py-2 text-right text-xs text-muted-foreground">已撤销</p>;
+  return (
+    <div className="flex items-center justify-end gap-1 border-t px-3 py-1.5">
+      <span className="selectable mr-auto min-w-0 truncate text-xs text-muted-foreground" title={edit.path}>
+        {props.saved ? home(edit.path) : "已写入"}
+      </span>
+      <IconButton label={`打开 ${edit.name}`} tip="打开" onClick={() => openPath(edit.path, toast)}>
+        <ExternalLink size={14} />
+      </IconButton>
+      <IconButton label="在访达中显示" onClick={() => openPath(folderOf(edit.path), toast)}>
+        <FolderOpen size={14} />
+      </IconButton>
+      {edit.undoable &&
+        (changed ? (
+          <Button className="py-1 text-destructive" disabled={busy || props.streaming} onClick={() => void undo(true)}>
+            改过 · 照样撤销
+          </Button>
+        ) : (
+          <Button className="py-1" disabled={busy || props.streaming} onClick={() => void undo(false)}>
+            <RotateCcw size={13} /> 撤销
+          </Button>
+        ))}
+    </div>
+  );
 }
 
 /** Under a reply: a new document or workbook from before 2.1.0 (no engine steps) — its name and text, 旧. */
 function NewWordCard(props: { edit: FileEdit; streaming: boolean; onChanged: () => void; old?: boolean }) {
   const { edit } = props;
-  const file = useNewFile(edit);
   const excel = edit.kind === "new-excel";
   const content = edit.items[0]?.after ?? "";
   return (
-    <div data-find-skip className="mt-2 max-w-2xl rounded-card border bg-card text-sm">
+    <div data-find-skip className={cardClass(edit)}>
       <p className="flex items-center gap-1.5 border-b px-3 py-2 text-xs text-muted-foreground">
-        <FilePlus2 size={12} /> 新建 {excel ? "Excel" : "Word"}「{edit.state === "pending" ? `${file.name}.${excel ? "xlsx" : "docx"}` : edit.name}」
+        <FilePlus2 size={12} /> 新建 {excel ? "Excel" : "Word"}「{edit.name}」
       </p>
       <div className="-m-1 max-h-60 overflow-y-auto p-1">
         <div className="px-3 py-2">
           <MarkdownView source={content} />
         </div>
       </div>
-      <SaveBar {...props} file={file} />
+      <SaveBar {...props} />
     </div>
   );
 }
 
-/** A new file's bottom bar: name, folder, 保存 (`positions`: an engine card's ticked items; none ticked — 保存 off). */
-function SaveBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => void; file: ReturnType<typeof useNewFile>; positions?: number[]; old?: boolean }) {
-  const { edit, file } = props;
-  const { name, folder } = file;
+/** A new file's bottom bar: 柚子 saves it at the reply's end (`direct`); one left waiting (it couldn't): 保存 onto the Desktop or its folder (`positions`: an engine card's ticked items; none ticked — 保存 off). */
+function SaveBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => void; positions?: number[]; old?: boolean }) {
+  const { edit } = props;
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const pending = edit.state === "pending";
-  const pick = async () => {
-    const p = await openDialog({ directory: true, multiple: false, title: "保存到", defaultPath: folder || undefined });
-    if (typeof p === "string") file.setFolder(p);
-  };
   const decide = async (save: boolean) => {
     setBusy(true);
     try {
-      await (save ? youziApi.fileCreateConfirm(edit.runId, folder, name, props.positions) : youziApi.fileEditCancel(edit.runId));
+      await (save ? youziApi.fileCreateConfirm(edit.runId, props.positions) : youziApi.fileEditCancel(edit.runId));
       props.onChanged();
     } catch (err) {
       toast(errorText(err), "error");
@@ -84,36 +137,22 @@ function SaveBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => v
       setBusy(false);
     }
   };
+  if (edit.state === "written" || edit.state === "undone") return <DoneBar {...props} saved />;
+  if (pending && edit.direct) return null;
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 border-t px-3 py-2">
       {props.old && pending ? (
         <span className="text-xs text-muted-foreground">旧</span>
       ) : pending ? (
         <>
-          <TextInput aria-label="文件名" value={name} maxLength={80} onChange={(e) => file.setName(e.target.value)} className="w-48 py-1" />
-          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={folder}>
-            {home(folder)}
+          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={edit.path}>
+            {home(edit.path)}
           </p>
-          <Button className="py-1" disabled={busy} onClick={() => void pick()}>
-            选择…
-          </Button>
           <Button disabled={busy || props.streaming} onClick={() => void decide(false)}>
             取消
           </Button>
-          <Button variant="primary" disabled={busy || props.streaming || !name.trim() || props.positions?.length === 0} onClick={() => void decide(true)}>
+          <Button variant="primary" disabled={busy || props.streaming || props.positions?.length === 0} onClick={() => void decide(true)}>
             保存
-          </Button>
-        </>
-      ) : edit.state === "written" ? (
-        <>
-          <span className="selectable min-w-0 flex-1 truncate text-xs text-muted-foreground" title={edit.path}>
-            已保存：{home(edit.path)}
-          </span>
-          <Button className="py-1" onClick={() => openPath(edit.path, toast)}>
-            打开
-          </Button>
-          <Button className="py-1" onClick={() => openPath(folderOf(edit.path), toast)}>
-            在访达中显示
           </Button>
         </>
       ) : (
@@ -155,10 +194,11 @@ function EngineCard(props: { edit: FileEdit; streaming: boolean; onChanged: () =
   const toast = useToast();
   const isNew = edit.kind === "new-excel" || edit.kind === "new-word";
   const excel = edit.kind === "new-excel";
-  const file = useNewFile(edit);
   const [off, setOff] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const pending = edit.state === "pending";
+  // 柚子 writes it itself: no ticks
+  const ticks = !edit.direct;
   const steps = unitsOf(edit.items);
   const units = steps.flatMap((s) => s.units);
   const on = (u: Unit) => (pending ? u.locked || !off.has(u.key) : (u.own.length ? u.own : u.follow).some((i) => i.checked));
@@ -176,17 +216,18 @@ function EngineCard(props: { edit: FileEdit; streaming: boolean; onChanged: () =
   };
   const flip = (k: string) => setOff((s) => (s.has(k) ? new Set([...s].filter((x) => x !== k)) : new Set(s).add(k)));
   return (
-    <div data-find-skip className="mt-2 max-w-2xl rounded-card border bg-card text-sm">
+    <div data-find-skip className={cardClass(edit)}>
       <p className="flex items-center gap-1.5 border-b px-3 py-2 text-xs text-muted-foreground">
         {isNew ? (
           <>
-            <FilePlus2 size={12} /> 新建 {excel ? "Excel" : "Word"}「{pending ? `${file.name}.${excel ? "xlsx" : "docx"}` : edit.name}」
+            <FilePlus2 size={12} /> 新建 {excel ? "Excel" : "Word"}「{edit.name}」
           </>
         ) : (
           <>
             改「{edit.name}」· {units.length} 处
           </>
         )}
+        <Held edit={edit} />
       </p>
       <div className="-m-1 max-h-96 overflow-y-auto p-1">
         <ol className="divide-y">
@@ -196,14 +237,16 @@ function EngineCard(props: { edit: FileEdit; streaming: boolean; onChanged: () =
               <ul className="divide-y divide-dashed">
                 {s.units.map((u) => (
                   <li key={u.key} className={`flex items-start gap-2 px-3 py-2 ${!pending && !on(u) ? "text-muted-foreground" : ""}`}>
-                    <input
-                      type="checkbox"
-                      checked={on(u)}
-                      disabled={!pending || busy || u.locked}
-                      onChange={() => flip(u.key)}
-                      aria-label={(u.own[0] ?? u.follow[0])?.label ?? edit.name}
-                      className="mt-1 size-3.5 shrink-0 accent-[var(--primary)]"
-                    />
+                    {ticks && (
+                      <input
+                        type="checkbox"
+                        checked={on(u)}
+                        disabled={!pending || busy || u.locked}
+                        onChange={() => flip(u.key)}
+                        aria-label={(u.own[0] ?? u.follow[0])?.label ?? edit.name}
+                        className="mt-1 size-3.5 shrink-0 accent-[var(--primary)]"
+                      />
+                    )}
                     <div className="min-w-0 flex-1 space-y-1.5">
                       {(u.own.length ? u.own : u.follow).map((it) => <EngineItem key={it.position} item={it} />)}
                       {u.own.length > 0 && u.follow.length > 0 && (
@@ -221,8 +264,10 @@ function EngineCard(props: { edit: FileEdit; streaming: boolean; onChanged: () =
       </div>
       {pending && edit.error && <p className="selectable border-t px-3 py-2 text-xs text-destructive">{edit.error}</p>}
       {isNew ? (
-        <SaveBar {...props} file={file} positions={positions} />
-      ) : (
+        <SaveBar {...props} positions={positions} />
+      ) : edit.state === "written" || edit.state === "undone" ? (
+        <DoneBar {...props} />
+      ) : pending && edit.direct ? null : (
         <div className="flex items-center justify-end gap-2 border-t px-3 py-2">
           {pending ? (
             <>
@@ -231,13 +276,6 @@ function EngineCard(props: { edit: FileEdit; streaming: boolean; onChanged: () =
               </Button>
               <Button variant="primary" disabled={busy || props.streaming || !positions.length} onClick={() => void decide(true)}>
                 写入文件
-              </Button>
-            </>
-          ) : edit.state === "written" ? (
-            <>
-              <span className="text-xs text-muted-foreground">已写入</span>
-              <Button className="py-1" onClick={() => openPath(edit.path, toast)}>
-                打开文件
               </Button>
             </>
           ) : (
@@ -291,21 +329,24 @@ function ChangesCard(props: { edit: FileEdit; streaming: boolean; onChanged: () 
   };
   if (!edit.items.length) return null;
   return (
-    <div data-find-skip className="mt-2 max-w-2xl rounded-card border bg-card text-sm">
-      <p className="border-b px-3 py-2 text-xs text-muted-foreground">
+    <div data-find-skip className={cardClass(edit)}>
+      <p className="flex items-center gap-1.5 border-b px-3 py-2 text-xs text-muted-foreground">
         改「{edit.name}」· {edit.items.length} {edit.kind === "excel" ? "处" : "段"}
+        <Held edit={edit} />
       </p>
       <ul className="divide-y">
         {edit.items.map((it) => (
           <li key={it.position} className={`flex items-start gap-2 px-3 py-2 ${!pending && !it.checked ? "text-muted-foreground" : ""}`}>
-            <input
-              type="checkbox"
-              checked={pending ? !off.has(it.position) : it.checked}
-              disabled={!pending || busy || props.old}
-              onChange={() => setOff((s) => (s.has(it.position) ? new Set([...s].filter((x) => x !== it.position)) : new Set(s).add(it.position)))}
-              aria-label={it.label ?? `第 ${it.paragraph} 段`}
-              className="mt-1 size-3.5 shrink-0 accent-[var(--primary)]"
-            />
+            {!edit.direct && (
+              <input
+                type="checkbox"
+                checked={pending ? !off.has(it.position) : it.checked}
+                disabled={!pending || busy || props.old}
+                onChange={() => setOff((s) => (s.has(it.position) ? new Set([...s].filter((x) => x !== it.position)) : new Set(s).add(it.position)))}
+                aria-label={it.label ?? `第 ${it.paragraph} 段`}
+                className="mt-1 size-3.5 shrink-0 accent-[var(--primary)]"
+              />
+            )}
             <div className="min-w-0 flex-1">
               <p className="mb-1 text-xs text-muted-foreground">{it.label ?? `第 ${it.paragraph} 段`}</p>
               {it.after ? <DiffView from={it.before} to={it.after} /> : <p className="rounded-control bg-background px-2.5 py-2 leading-relaxed text-muted-foreground line-through">{it.before}</p>}
@@ -313,29 +354,27 @@ function ChangesCard(props: { edit: FileEdit; streaming: boolean; onChanged: () 
           </li>
         ))}
       </ul>
-      <div className="flex items-center justify-end gap-2 border-t px-3 py-2">
-        {props.old && pending ? (
-          <span className="text-xs text-muted-foreground">旧</span>
-        ) : pending ? (
-          <>
-            <Button disabled={busy || props.streaming} onClick={() => void decide(false)}>
-              取消
-            </Button>
-            <Button variant="primary" disabled={busy || props.streaming || !ticked.length} onClick={() => void decide(true)}>
-              写入文件
-            </Button>
-          </>
-        ) : edit.state === "written" ? (
-          <>
-            <span className="text-xs text-muted-foreground">已写入</span>
-            <Button className="py-1" onClick={() => openPath(edit.path, toast)}>
-              打开文件
-            </Button>
-          </>
-        ) : (
-          <span className="text-xs text-muted-foreground">已取消</span>
-        )}
-      </div>
+      {pending && edit.error && <p className="selectable border-t px-3 py-2 text-xs text-destructive">{edit.error}</p>}
+      {edit.state === "written" || edit.state === "undone" ? (
+        <DoneBar {...props} />
+      ) : pending && edit.direct ? null : (
+        <div className="flex items-center justify-end gap-2 border-t px-3 py-2">
+          {props.old && pending ? (
+            <span className="text-xs text-muted-foreground">旧</span>
+          ) : pending ? (
+            <>
+              <Button disabled={busy || props.streaming} onClick={() => void decide(false)}>
+                取消
+              </Button>
+              <Button variant="primary" disabled={busy || props.streaming || !ticked.length} onClick={() => void decide(true)}>
+                写入文件
+              </Button>
+            </>
+          ) : (
+            <span className="text-xs text-muted-foreground">已取消</span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

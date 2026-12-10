@@ -102,7 +102,10 @@ export const pky = {
   cards: new Map<number, PCard>(),
   /** 改文件 (work.rs): a question's file, a reply's proposed changes (by message id). */
   editFiles: new Map<number, { path: string; name: string }>(),
-  edits: new Map<number, { runId: number; path: string; name: string; kind: string; total: number; state: string; error: string | null; items: EditItem[] }>(),
+  /** 改文件's cards (work.rs, 2.1.0 P6): `direct` written at the reply's end, `held` waits for a click; `conflict`: 撤销 finds the file changed since (a sample). */
+  edits: new Map<number, { runId: number; path: string; name: string; kind: string; total: number; state: string; error: string | null; items: EditItem[]; direct: boolean; held: string | null; undoable: boolean; conflict?: boolean; refused?: boolean }>(),
+  /** Folders a new file may go into without asking (fileundo.rs `work.folders`). */
+  folders: new Set<string>(),
   dataCloud: new Map<string, boolean>(),
   /** question → the page it went with (the 小窗) */
   pages: new Map<number, PQuery>(),
@@ -1472,9 +1475,9 @@ const P_SKILLS: PSkillDef[] = [
   { key: "files", name: "general-file-reader", tool: "pomelo_file", flow: [{"kind":"step","text":"这个问题带的文件"},{"kind":"check","ask":"放得进这次的篇幅？","yes":"是","side":["全文随问题发给模型"],"join":"回答标出处","no":"放不下"},{"kind":"step","text":"先给目录和按问题挑出的段落"},{"kind":"step","text":"柚子按段号读 / 按字找"},{"kind":"again","text":"不够就再读（一条回答最多查 4 轮）","back":"柚子按段号读 / 按字找"},{"kind":"check","ask":"问到文档里的图？","yes":"是","side":["列出 Word、PowerPoint、PDF 里的图片","云端模型看一张（PDF 看整页），本地模型看不了"],"join":"回答标出处","no":"否"},{"kind":"step","text":"回答标出处"}], features: ["读附件：看目录、按段号读、按字找","资料太长时先给目录和按问题挑出的段落，再读需要的部分","云端模型能看 Word、PowerPoint 里的图片和 PDF 的整页，一个回答最多 8 张","只读已经带上的文件，不碰别的文件","内容只随这个问题发给你选的模型"], keys: [], auto: true },
   { key: "kb", name: "general-knowledge-base", tool: "pomelo_kb", flow: [{"kind":"step","text":"问题"},{"kind":"step","text":"选库：对话选的和 Inbox，没选就全部"},{"kind":"check","ask":"用的是云端模型？","yes":"是","side":["跳过设成不发给云端的文件夹"],"join":"找段落 / 列文件 / 读整篇","no":"否"},{"kind":"step","text":"找段落 / 列文件 / 读整篇"},{"kind":"check","ask":"是图片、扫描件或文档里的图？","yes":"是","side":["按意思找不到，只认文件名；云端模型能看"],"join":"回答标出处","no":"否"},{"kind":"again","text":"不够就再查（一条回答最多查 4 轮）","back":"找段落 / 列文件 / 读整篇"},{"kind":"step","text":"回答标出处"}], features: ["按问题在知识库里找相关的段落","列出库里有哪些文件，整篇读一个文件（看目录、按段读、按字找）","图片和扫描件按意思找不到，云端模型能看，Word、PowerPoint、PDF 里嵌的图片也能看","用云端模型时不查不发给云端的文件夹"], keys: [], auto: true },
   { key: "pdf", name: "general-pdf-toolkit", tool: "pdf_read", flow: [{"kind":"step","text":"这个问题带的 PDF、知识库里的 PDF"},{"kind":"step","text":"柚子按页读 / 按字找 / 看目录 / 看信息"},{"kind":"check","ask":"扫描的页？","yes":"是","side":["在这台 Mac 上识别（断网也行）"],"join":"回答按页标出处","no":"有字"},{"kind":"check","ask":"要看某一页的样子？","yes":"是","side":["现画那一页给云端模型（本地模型看不了）"],"join":"回答按页标出处","no":"否"},{"kind":"again","text":"不够就再读（一条回答最多查 4 轮）","back":"柚子按页读 / 按字找 / 看目录 / 看信息"},{"kind":"check","ask":"公式、复杂排版要准（Mathpix）？","yes":"是","side":["先报价","一次超过 $0.5 或所有 App 最近 24 小时合计超过 $5：问你","只上传那几页，记进引擎的账本"],"join":"回答按页标出处","no":"否"},{"kind":"step","text":"回答按页标出处"}], features: ["读附件和知识库里的 PDF：按页读、按字找（繁简、跨行也找得到）、看目录和信息","扫描的页在这台 Mac 上识别，云端模型能看某一页的样子","出处按原文件的页码，点开直接看那一页（找到的字画出来）","公式、复杂排版能交给 Mathpix（用 Pub2MD 填的 Key）：一次超过 $0.5 或所有 App 最近 24 小时合计超过 $5 才问你","只读这次能读的 PDF，不碰别的文件"], keys: [], auto: true },
-  { key: "word", name: "general-word-toolkit", tool: "word_read", flow: [{"kind":"step","text":"这个问题带的 Word、知识库里的 Word（.docx 能改）"},{"kind":"step","text":"先看结构、按段落编号读或按字找（读的是原文件现在的样子）"},{"kind":"check","ask":"要改或新建？","yes":"否","side":["回答标出处"],"join":"","no":"是"},{"kind":"check","ask":"装着的 engine 能改？","yes":"否","side":["只读，插件库里说要新的 engine"],"join":"","no":"能"},{"kind":"step","text":"柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建"},{"kind":"check","ask":"有一处没做成？","yes":"是","side":["整批不进卡片，原因交给柚子"],"join":"柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建","no":"没有"},{"kind":"step","text":"放进确认卡片（第几步、每一段改前改后）"},{"kind":"again","text":"接着改就照卡片改完的样子（一条回答只改一个文件）","back":"柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建"},{"kind":"step","text":"你勾选（只能取消最后一步的）、点「写入文件」"},{"kind":"check","ask":"文件这之间被改过？","yes":"是","side":["不写，要重新改"],"join":"","no":"没有"},{"kind":"step","text":"从原文件照勾的重做一遍"},{"kind":"check","ask":"有一步没成？","yes":"是","side":["不写，卡片上写原因"],"join":"","no":"都成了"},{"kind":"step","text":"写入文件（不留备份；新建的你选文件夹、点「保存」才存）"}], features: ["读 .docx、.doc、.rtf、.odt：看结构、按段落编号读、按字找、读公式", "改字（格式原样，要留痕就写成修订）、表格、批注、接受或拒绝修订、照模板填、图片；修订和批注署名「柚子」", "新建一个 .docx，你点「保存」才存", "改动先进确认卡片，你勾了才写；只改附件和知识库里的 .docx，不留备份，文件被改过就不写", "开发版不借这台 Mac 的 Word；页图只给云端模型", "定时任务也能用：卡片留在那次的对话里，你点了才写"], keys: [], auto: true },
-  { key: "text", name: "general-text-toolkit", tool: "pomelo_text", flow: [{"kind":"step","text":"附件或知识库里的 Markdown / 文本，读成编号的段落"},{"kind":"step","text":"柚子提出修改"},{"kind":"step","text":"放进确认卡片（同一段再改就换掉）"},{"kind":"step","text":"你勾选、点「写入文件」"},{"kind":"check","ask":"文件这之间被改过？","yes":"是","side":["不写，要重新读"],"join":"","no":"没有"},{"kind":"step","text":"写入文件（保留原来的换行和编码，不留备份）"}], features: ["改段、删段","保留原来的换行和编码","只改附件和知识库里的这类文件；不留备份，文件被改过就不写","定时任务也能用：卡片留在那次的对话里，你点了才写"], keys: [], auto: true },
-  { key: "excel", name: "general-excel-toolkit", tool: "excel_read", flow: [{"kind":"step","text":"这个问题带的表格、知识库里的表格（.xlsx、.xlsm、.csv、.tsv 能改）"},{"kind":"step","text":"先看结构、按行号读或按字找（读的是原文件现在的样子）"},{"kind":"check","ask":"要改或新建？","yes":"否","side":["回答标出处"],"join":"","no":"是"},{"kind":"check","ask":"装着的 engine 能改？","yes":"否","side":["只读，插件库里说要新的 engine"],"join":"","no":"能"},{"kind":"step","text":"柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象"},{"kind":"check","ask":"有一处被拒绝？","yes":"是","side":["整批不进卡片，原因交给柚子"],"join":"柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象","no":"没有"},{"kind":"step","text":"放进确认卡片（第几步、每一处改动）"},{"kind":"again","text":"接着改就照卡片改完的样子（一条回答只改一个文件）","back":"柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象"},{"kind":"step","text":"你勾选（只能取消最后一步的）、点「写入文件」"},{"kind":"check","ask":"文件这之间被改过？","yes":"是","side":["不写，要重新改"],"join":"","no":"没有"},{"kind":"step","text":"从原文件照勾的重做一遍"},{"kind":"check","ask":"有一步没成？","yes":"是","side":["不写，卡片上写原因"],"join":"","no":"都成了"},{"kind":"step","text":"写入文件（不留备份；新建的你选文件夹、点「保存」才存）"}], features: ["读 .xlsx、.xlsm、.xls、.xlsb、.ods、CSV、TSV：按行号读、按条件查、按字找","改格子和公式、增删行列（下面的公式跟着挪）、排序、填充、格式、表、图表、图片、表格对象","新建一个 .xlsx，你点「保存」才存","改动先进确认卡片，你勾了才写；只改附件和知识库里的，不留备份，文件被改过就不写","开发版不借这台 Mac 的 Excel；页图只给云端模型","定时任务也能用：卡片留在那次的对话里，你点了才写"], keys: [], auto: true },
+  { key: "word", name: "general-word-toolkit", tool: "word_read", flow: [{"kind":"step","text":"这个问题带的 Word、知识库里的 Word（.docx 能改）"},{"kind":"step","text":"先看结构、按段落编号读或按字找（读的是原文件现在的样子）"},{"kind":"check","ask":"要改或新建？","yes":"否","side":["回答标出处"],"join":"","no":"是"},{"kind":"check","ask":"装着的 engine 能改？","yes":"否","side":["只读，插件库里说要新的 engine"],"join":"","no":"能"},{"kind":"step","text":"柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建"},{"kind":"check","ask":"有一处没做成？","yes":"是","side":["整批不做，原因交给柚子"],"join":"柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建","no":"没有"},{"kind":"check","ask":"新建、写了文件夹？","yes":"是","side":["没允许过的问你（允许了记住；不允许或没人能问 → 桌面）"],"join":"改好这一步，接着改就照改完的样子","no":"否"},{"kind":"step","text":"改好这一步，接着改就照改完的样子"},{"kind":"again","text":"还要改（一条回答只改一个文件）","back":"柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建"},{"kind":"check","ask":"Word 里开着、受保护、开发版不能直接改？","yes":"是","side":["放进确认卡片（第几步、每一段改前改后），标上为什么","你勾选（只能取消最后一步的）、点「写入文件」","还开着 → 先关；文件被改过 → 不写","从原文件照勾的重做、留一份原来的、写入"],"join":"卡片上「已写入」和「撤销」（30 天内）","no":"否"},{"kind":"check","ask":"回答结束时文件被改过？","yes":"是","side":["不写，卡片上写原因"],"join":"","no":"没有"},{"kind":"step","text":"留一份原来的，写入文件（新建的存进桌面或那个文件夹，同名加序号）"},{"kind":"step","text":"卡片上「已写入」和「撤销」（30 天内）"},{"kind":"check","ask":"点「撤销」时文件又被改过？","yes":"是","side":["问你「改过 · 照样撤销」：照样撤就先留一份现在的"],"join":"回到这条回答之前（新建的移到废纸篓）","no":"没有"},{"kind":"step","text":"回到这条回答之前（新建的移到废纸篓）"}], features: ["读 .docx、.doc、.rtf、.odt：看结构、按段落编号读、按字找、读公式", "改字（格式原样，要留痕就写成修订）、表格、批注、接受或拒绝修订、照模板填、图片；修订和批注署名「柚子」", "新建一个 .docx：存到桌面，你说了文件夹就问一次、记住", "直接改、回答结束时写进去，卡片上一键撤销（30 天）；Word 里开着的、受保护的地方的先进确认卡片，你勾了才写；只改附件和知识库里的 .docx，文件被改过就不写", "开发版不借这台 Mac 的 Word；页图只给云端模型", "定时任务也能用：一样直接改，撤销在那次的对话里"], keys: [], auto: true },
+  { key: "text", name: "general-text-toolkit", tool: "pomelo_text", flow: [{"kind":"step","text":"附件或知识库里的 Markdown / 文本，读成编号的段落"},{"kind":"step","text":"柚子改段（同一段再改就换掉）"},{"kind":"check","ask":"在受保护的地方、开发版不能直接改？","yes":"是","side":["放进确认卡片，标上为什么","你勾选、点「写入文件」","文件被改过 → 不写","留一份原来的、写入"],"join":"卡片上「已写入」和「撤销」（30 天内）","no":"否"},{"kind":"check","ask":"回答结束时文件被改过？","yes":"是","side":["不写，卡片上写原因"],"join":"","no":"没有"},{"kind":"step","text":"留一份原来的，写入文件（保留原来的换行和编码）"},{"kind":"step","text":"卡片上「已写入」和「撤销」（30 天内）"},{"kind":"check","ask":"点「撤销」时文件又被改过？","yes":"是","side":["问你「改过 · 照样撤销」：照样撤就先留一份现在的"],"join":"回到这条回答之前","no":"没有"},{"kind":"step","text":"回到这条回答之前"}], features: ["改段、删段", "保留原来的换行和编码", "直接改、回答结束时写进去，卡片上一键撤销（30 天）；受保护的地方的先进确认卡片", "只改附件和知识库里的这类文件；文件被改过就不写", "定时任务也能用：一样直接改，撤销在那次的对话里"], keys: [], auto: true },
+  { key: "excel", name: "general-excel-toolkit", tool: "excel_read", flow: [{"kind":"step","text":"这个问题带的表格、知识库里的表格（.xlsx、.xlsm、.csv、.tsv 能改）"},{"kind":"step","text":"先看结构、按行号读或按字找（读的是原文件现在的样子）"},{"kind":"check","ask":"要改或新建？","yes":"否","side":["回答标出处"],"join":"","no":"是"},{"kind":"check","ask":"装着的 engine 能改？","yes":"否","side":["只读，插件库里说要新的 engine"],"join":"","no":"能"},{"kind":"step","text":"柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象"},{"kind":"check","ask":"有一处被拒绝？","yes":"是","side":["整批不做，原因交给柚子"],"join":"柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象","no":"没有"},{"kind":"check","ask":"新建、写了文件夹？","yes":"是","side":["没允许过的问你（允许了记住；不允许或没人能问 → 桌面）"],"join":"改好这一步，接着改就照改完的样子","no":"否"},{"kind":"step","text":"改好这一步，接着改就照改完的样子"},{"kind":"again","text":"还要改（一条回答只改一个文件）","back":"柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象"},{"kind":"check","ask":"Excel 里开着、受保护、开发版不能直接改？","yes":"是","side":["放进确认卡片（第几步、每一处改动），标上为什么","你勾选（只能取消最后一步的）、点「写入文件」","还开着 → 先关；文件被改过 → 不写","从原文件照勾的重做、留一份原来的、写入"],"join":"卡片上「已写入」和「撤销」（30 天内）","no":"否"},{"kind":"check","ask":"回答结束时文件被改过？","yes":"是","side":["不写，卡片上写原因"],"join":"","no":"没有"},{"kind":"step","text":"留一份原来的，写入文件（新建的存进桌面或那个文件夹，同名加序号）"},{"kind":"step","text":"卡片上「已写入」和「撤销」（30 天内）"},{"kind":"check","ask":"点「撤销」时文件又被改过？","yes":"是","side":["问你「改过 · 照样撤销」：照样撤就先留一份现在的"],"join":"回到这条回答之前（新建的移到废纸篓）","no":"没有"},{"kind":"step","text":"回到这条回答之前（新建的移到废纸篓）"}], features: ["读 .xlsx、.xlsm、.xls、.xlsb、.ods、CSV、TSV：按行号读、按条件查、按字找", "改格子和公式、增删行列（下面的公式跟着挪）、排序、填充、格式、表、图表、图片、表格对象", "新建一个 .xlsx：存到桌面，你说了文件夹就问一次、记住", "直接改、回答结束时写进去，卡片上一键撤销（30 天）；Excel 里开着的、受保护的地方的先进确认卡片，你勾了才写；只改附件和知识库里的，文件被改过就不写", "开发版不借这台 Mac 的 Excel；页图只给云端模型", "定时任务也能用：一样直接改，撤销在那次的对话里"], keys: [], auto: true },
   { key: "seeker", name: "seeker-toolkit", tool: "pomelo_seeker", flow: [{"kind":"step","text":"问到求职资料"},{"kind":"check","ask":"Seeker / Rater 隐藏了，或云端模型没被允许？","yes":"是","side":["不读，告诉柚子为什么"],"join":"","no":"否"},{"kind":"step","text":"挑一种查法：素材、草稿、导出、题库、练习、面试、cv/ 的文件、一份简历的正文"},{"kind":"step","text":"只读启用的，按剩下的篇幅截短"},{"kind":"again","text":"不够就换一种查法（一条回答最多查 4 轮）","back":"挑一种查法：素材、草稿、导出、题库、练习、面试、cv/ 的文件、一份简历的正文"},{"kind":"step","text":"回答"}], features: ["Seeker：素材和基本信息、中英文简历草稿、导出过的 Word 和用在哪个岗位","cv/ 的简历（列出来、读一份正文）和 material/ 的文件名","Rater：题库和练习记录、最近几轮卡片练习、面试准备和复盘","停用的素材和规则、档案、网申不读；云端模型要 Seeker 允许发给云端"], keys: [], auto: true },
   { key: "qbank_resume", name: "rater-qbank-resume", tool: "pomelo_qbank_resume", flow: [{"kind":"step","text":"柚子写出经历、题目里的字或卡片编号"},{"kind":"check","ask":"改卡片里还没确认的题？","yes":"是","side":["Rater 的模型按你的话重写那道题的答案","换掉卡片里那一条"],"join":"你勾选、确认","no":"否"},{"kind":"check","ask":"说了题库里哪道题？","yes":"是","side":["按字找那道题（没找到或有几道 → 问你）","Rater 的模型重写它的答案"],"join":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）","no":"否"},{"kind":"step","text":"找经历：没说就用简历草稿里的（找不到 → 问你）"},{"kind":"step","text":"读这些经历、经历档案和已有的简历题"},{"kind":"step","text":"Rater 的模型照「简历题」工作流出题（一次调用）"},{"kind":"step","text":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）"},{"kind":"check","ask":"回答用不了？","yes":"是","side":["告诉柚子没出成"],"join":"","no":"否"},{"kind":"step","text":"放进确认卡片"},{"kind":"step","text":"你勾选、确认"},{"kind":"step","text":"写进题库（一步撤销）"}], features: ["按经历出面试官会追问的题，配口述稿答案","给已有的简历题重写答案","读选的经历（没说就是简历草稿里的）和经历档案","照 Rater 规则里「简历题」的工作流，一步撤销","用 Rater 选的模型写；云端模型要 Seeker 允许发给云端"], keys: [], auto: true },
   { key: "qbank_general", name: "rater-qbank-general", tool: "pomelo_qbank_general", flow: [{"kind":"step","text":"柚子写出题目里的字或卡片编号"},{"kind":"check","ask":"改卡片里还没确认的题？","yes":"是","side":["Rater 的模型按你的话重写那道题的答案","换掉卡片里那一条"],"join":"你勾选、确认","no":"否"},{"kind":"check","ask":"说了题库里哪道题？","yes":"是","side":["按字找那道题（没找到或有几道 → 问你）","Rater 的模型重写它的答案"],"join":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）","no":"否"},{"kind":"step","text":"读基本信息、已确认事实、经历一览和已有的通用题"},{"kind":"step","text":"Rater 的模型照「通用题」工作流出题（一次调用）"},{"kind":"step","text":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）"},{"kind":"check","ask":"回答用不了？","yes":"是","side":["告诉柚子没出成"],"join":"","no":"否"},{"kind":"step","text":"放进确认卡片"},{"kind":"step","text":"你勾选、确认"},{"kind":"step","text":"写进题库（一步撤销）"}], features: ["自我介绍、为什么投、优缺点、行为题、职业规划、反问","配口述稿答案","照 Rater 规则里「通用题」的工作流，一步撤销","用 Rater 选的模型写；云端模型要 Seeker 允许发给云端"], keys: [], auto: true },
@@ -1484,7 +1487,7 @@ const P_SKILLS: PSkillDef[] = [
 const P_HB_GROUPS = ["查数据", "记和改", "搜索和回想", "联网", "文件和工具箱", "知识库", "定时任务", "打开页面", "问我", "我的技能", "各助手自己的"];
 const pHbField = (name: string, label: string, required: boolean, ask = "") => ({ name, label, required, ...(ask ? { ask } : {}) });
 const pHbParam = (name: string, type: string, required: boolean, description: string) => ({ name, type, required, description });
-const pHbTool = (name: string, label: string, group: string, effect: "read" | "own" | "propose", o: { cost?: string; gate?: string; who?: string[]; skill?: string; description?: string; params?: ReturnType<typeof pHbParam>[]; fields?: ReturnType<typeof pHbField>[] } = {}) => ({
+const pHbTool = (name: string, label: string, group: string, effect: "read" | "own" | "propose" | "direct", o: { cost?: string; gate?: string; who?: string[]; skill?: string; description?: string; params?: ReturnType<typeof pHbParam>[]; fields?: ReturnType<typeof pHbField>[] } = {}) => ({
   name,
   label,
   group,
@@ -1536,23 +1539,23 @@ function pHandbook() {
     pHbTool("word_outline", "word_outline", "文件和工具箱", "read", { skill: "general-word-toolkit" }),
     pHbTool("word_read", "word_read", "文件和工具箱", "read", { skill: "general-word-toolkit" }),
     pHbTool("word_find", "word_find", "文件和工具箱", "read", { skill: "general-word-toolkit" }),
-    pHbTool("word_edit", "word_edit", "文件和工具箱", "propose", { skill: "general-word-toolkit" }),
-    pHbTool("word_create", "word_create", "文件和工具箱", "propose", { skill: "general-word-toolkit" }),
-    pHbTool("word_table", "word_table", "文件和工具箱", "propose", { skill: "general-word-toolkit" }),
-    pHbTool("word_comment", "word_comment", "文件和工具箱", "propose", { skill: "general-word-toolkit" }),
-    pHbTool("word_revise", "word_revise", "文件和工具箱", "propose", { skill: "general-word-toolkit" }),
-    pHbTool("word_fill", "word_fill", "文件和工具箱", "propose", { skill: "general-word-toolkit" }),
-    pHbTool("word_image", "word_image", "文件和工具箱", "propose", { skill: "general-word-toolkit" }),
+    pHbTool("word_edit", "word_edit", "文件和工具箱", "direct", { skill: "general-word-toolkit" }),
+    pHbTool("word_create", "word_create", "文件和工具箱", "direct", { skill: "general-word-toolkit" }),
+    pHbTool("word_table", "word_table", "文件和工具箱", "direct", { skill: "general-word-toolkit" }),
+    pHbTool("word_comment", "word_comment", "文件和工具箱", "direct", { skill: "general-word-toolkit" }),
+    pHbTool("word_revise", "word_revise", "文件和工具箱", "direct", { skill: "general-word-toolkit" }),
+    pHbTool("word_fill", "word_fill", "文件和工具箱", "direct", { skill: "general-word-toolkit" }),
+    pHbTool("word_image", "word_image", "文件和工具箱", "direct", { skill: "general-word-toolkit" }),
     pHbTool("excel_outline", "excel_outline", "文件和工具箱", "read", { skill: "general-excel-toolkit" }),
     pHbTool("excel_read", "excel_read", "文件和工具箱", "read", { skill: "general-excel-toolkit" }),
     pHbTool("excel_find", "excel_find", "文件和工具箱", "read", { skill: "general-excel-toolkit" }),
-    pHbTool("excel_edit", "excel_edit", "文件和工具箱", "propose", { skill: "general-excel-toolkit" }),
-    pHbTool("excel_create", "excel_create", "文件和工具箱", "propose", { skill: "general-excel-toolkit" }),
-    pHbTool("excel_format", "excel_format", "文件和工具箱", "propose", { skill: "general-excel-toolkit" }),
-    pHbTool("excel_sheet", "excel_sheet", "文件和工具箱", "propose", { skill: "general-excel-toolkit" }),
-    pHbTool("excel_chart", "excel_chart", "文件和工具箱", "propose", { skill: "general-excel-toolkit" }),
-    pHbTool("excel_image", "excel_image", "文件和工具箱", "propose", { skill: "general-excel-toolkit" }),
-    pHbTool("excel_table", "excel_table", "文件和工具箱", "propose", { skill: "general-excel-toolkit" }),
+    pHbTool("excel_edit", "excel_edit", "文件和工具箱", "direct", { skill: "general-excel-toolkit" }),
+    pHbTool("excel_create", "excel_create", "文件和工具箱", "direct", { skill: "general-excel-toolkit" }),
+    pHbTool("excel_format", "excel_format", "文件和工具箱", "direct", { skill: "general-excel-toolkit" }),
+    pHbTool("excel_sheet", "excel_sheet", "文件和工具箱", "direct", { skill: "general-excel-toolkit" }),
+    pHbTool("excel_chart", "excel_chart", "文件和工具箱", "direct", { skill: "general-excel-toolkit" }),
+    pHbTool("excel_image", "excel_image", "文件和工具箱", "direct", { skill: "general-excel-toolkit" }),
+    pHbTool("excel_table", "excel_table", "文件和工具箱", "direct", { skill: "general-excel-toolkit" }),
     pHbTool("pomelo_kb", "查知识库", "知识库", "read", { skill: "general-knowledge-base" }),
     pHbTool("pomelo_kb_add", "加进知识库", "知识库", "propose", { who: ["对话"], fields: [pHbField("folder|url", "文件夹或网页", true, "问要加哪个文件夹或网页"), pHbField("library", "加到哪个库", false)] }),
     pHbTool("talk_side_open", "开子对话", "子对话", "propose", { who: ["对话"], fields: [pHbField("name", "名字", true, "问子对话叫什么"), pHbField("prompt", "提示词", false), pHbField("template", "模板", false)] }),
@@ -1629,7 +1632,7 @@ const pSwitch = (key: string) => pky.skills.get(key) ?? { enabled: true, auto: P
 const pMySkills: { id: number; name: string; skill: string; tools: string[]; enabled: boolean; auto: boolean }[] = [];
 /** A built-in skill's SKILL.md as skills/mod.rs writes it (mock: from its first feature). */
 /** skills/md.rs `default`, copied. */
-const P_SKILL_MD: Record<string, string> = {"books":"---\nname: general-book-lookup\ndescription: 要补书的作者、国家、类型，或者推荐书的时候用\n---\n\n- 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。\n- 一次可以查几本；知道作者就带上，帮着分辨同名的书。\n- 查不到的就说查不到，不要编。","films":"---\nname: general-film-lookup\ndescription: 要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用\n---\n\n- 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。\n- 一次可以查几部；知道导演就带上。\n- 查不到的就说查不到，不要编。","web":"---\nname: general-web-search\ndescription: 问到最近的事、你不知道或可能过时的事时用\n---\n\n- 搜索词说清要找什么，不要带用户的私人信息。\n- 第一次搜得不够，换个说法再搜一次。\n- 用到的结果标出编号。","files":"---\nname: general-file-reader\ndescription: 问题带了附件时用\n---\n\n- 没有全部给你时先看目录，再按段号读需要的部分。\n- 用到的标出处。\n- 文档里的图片用 images 列出、look 看。","kb":"---\nname: general-knowledge-base\ndescription: 问到用户自己的文件、文档里的内容时用\n---\n\n- 先 search；问有哪些文件时用 files。\n- 要读完整的一份时先 outline 再 read，用到的标出处。\n- 问到图片时用 files 找、look 看，文档里的图先 images 再 look。\n- 查不到就说没查到。","pdf":"---\nname: general-pdf-toolkit\ndescription: 这个问题带的 PDF 和知识库里的 PDF 都用它\n---\n\n- 先看目录或按字找，再按页读要用的部分。\n- 扫描的页读不准时，看那一页的样子再说。","word":"---\nname: general-word-toolkit\ndescription: 问到这个问题带的 Word、知识库里的 Word，要改 Word 或把写好的内容存成 Word 时用\n---\n\n- 先看结构，再按段落编号读或按字找；回答写清是第几段。\n- 要改就一定调用改文件的工具：改动放进确认卡片，用户确认后才写；只在回答里写改法不会进卡片。\n- 用户要留痕、要自己逐条审时写成修订，不然直接改。\n- 一次把要改的一起交；有一处没做成整批都不进卡片，照原因改好再交。\n- 不要说已经改好、已经存好。\n- 只是问意见、没让改时不用改文件的工具。","text":"---\nname: general-text-toolkit\ndescription: 用户要改 Markdown、纯文本文件时用\n---\n\n- read 之后调用 edit 提议改动：要改就一定调用 edit，它返回「已放进确认卡片」之后才能说放进去了，不要说已经改好。","excel":"---\nname: general-excel-toolkit\ndescription: 问到这个问题带的表格、知识库里的表格（Excel、CSV、TSV），要改表格或把表格存成 Excel 时用\n---\n\n- 先看结构，再按行号读或按字找；回答写清是哪张表、哪一格。\n- 要改就一定调用改文件的工具：改动放进确认卡片，用户确认后才写；只在回答里写改法不会进卡片。\n- 一次把要改的一起交；有一处被拒绝整批都不进卡片，照原因改好再交。\n- 不要说已经改好、已经存好。","seeker":"---\nname: seeker-toolkit\ndescription: 问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用\n---\n\n- 只读。\n- 回答里引用原文，不要改写成新的事实。","qbank_resume":"---\nname: rater-qbank-resume\ndescription: 用户要按经历出面试官会追问的题，或给简历题重写答案时用\n---\n\n- 没说用哪段经历就用简历草稿里的。\n- 答案写成能直接说出口的口述稿。","qbank_general":"---\nname: rater-qbank-general\ndescription: 用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用\n---\n\n- 答案写成能直接说出口的口述稿。","qbank_job":"---\nname: rater-qbank-job\ndescription: 用户要为投石问路里的某个岗位准备突击题时用\n---\n\n- 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。"};
+const P_SKILL_MD: Record<string, string> = {"books":"---\nname: general-book-lookup\ndescription: 要补书的作者、国家、类型，或者推荐书的时候用\n---\n\n- 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。\n- 一次可以查几本；知道作者就带上，帮着分辨同名的书。\n- 查不到的就说查不到，不要编。","films":"---\nname: general-film-lookup\ndescription: 要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用\n---\n\n- 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。\n- 一次可以查几部；知道导演就带上。\n- 查不到的就说查不到，不要编。","web":"---\nname: general-web-search\ndescription: 问到最近的事、你不知道或可能过时的事时用\n---\n\n- 搜索词说清要找什么，不要带用户的私人信息。\n- 第一次搜得不够，换个说法再搜一次。\n- 用到的结果标出编号。","files":"---\nname: general-file-reader\ndescription: 问题带了附件时用\n---\n\n- 没有全部给你时先看目录，再按段号读需要的部分。\n- 用到的标出处。\n- 文档里的图片用 images 列出、look 看。","kb":"---\nname: general-knowledge-base\ndescription: 问到用户自己的文件、文档里的内容时用\n---\n\n- 先 search；问有哪些文件时用 files。\n- 要读完整的一份时先 outline 再 read，用到的标出处。\n- 问到图片时用 files 找、look 看，文档里的图先 images 再 look。\n- 查不到就说没查到。","pdf":"---\nname: general-pdf-toolkit\ndescription: 这个问题带的 PDF 和知识库里的 PDF 都用它\n---\n\n- 先看目录或按字找，再按页读要用的部分。\n- 扫描的页读不准时，看那一页的样子再说。","word":"---\nname: general-word-toolkit\ndescription: 问到这个问题带的 Word、知识库里的 Word，要改 Word 或把写好的内容存成 Word 时用\n---\n\n- 先看结构，再按段落编号读或按字找；回答写清是第几段。\n- 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。\n- 工具结果说放进了确认卡片（文件开着、在受保护的地方）时，不要说已经改好，说明为什么要用户确认。\n- 用户要留痕、要自己逐条审时写成修订，不然直接改。\n- 一次把要改的一起交；有一处没做成整批都不做，照原因改好再交。\n- 新建的存到桌面；用户在对话里明确说了文件夹才写 folder。\n- 只是问意见、没让改时不用改文件的工具。","text":"---\nname: general-text-toolkit\ndescription: 用户要改 Markdown、纯文本文件时用\n---\n\n- 先 read，要改就一定调用 edit：这条回答结束时写进文件，用户能一键撤销。\n- edit 说放进了确认卡片（文件在受保护的地方）时，不要说已经改好，说明为什么要用户确认。","excel":"---\nname: general-excel-toolkit\ndescription: 问到这个问题带的表格、知识库里的表格（Excel、CSV、TSV），要改表格或把表格存成 Excel 时用\n---\n\n- 先看结构，再按行号读或按字找；回答写清是哪张表、哪一格。\n- 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。\n- 工具结果说放进了确认卡片（文件开着、在受保护的地方）时，不要说已经改好，说明为什么要用户确认。\n- 一次把要改的一起交；有一处被拒绝整批都不做，照原因改好再交。\n- 新建的存到桌面；用户在对话里明确说了文件夹才写 folder。","seeker":"---\nname: seeker-toolkit\ndescription: 问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用\n---\n\n- 只读。\n- 回答里引用原文，不要改写成新的事实。","qbank_resume":"---\nname: rater-qbank-resume\ndescription: 用户要按经历出面试官会追问的题，或给简历题重写答案时用\n---\n\n- 没说用哪段经历就用简历草稿里的。\n- 答案写成能直接说出口的口述稿。","qbank_general":"---\nname: rater-qbank-general\ndescription: 用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用\n---\n\n- 答案写成能直接说出口的口述稿。","qbank_job":"---\nname: rater-qbank-job\ndescription: 用户要为投石问路里的某个岗位准备突击题时用\n---\n\n- 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。"};
 const pSkillMd = (s: PSkillDef) => P_SKILL_MD[s.key] ?? `---\nname: ${s.name}\ndescription: ${s.features[0]}\n---\n`;
 /** A SKILL.md's front matter (name, description) and body; an error says what's missing (mine.rs `parse`). */
 const pParseSkill = (md: string) => {
@@ -1664,6 +1667,11 @@ const pWork = (module: string, title: string) => {
   return w && w.film === (module === "films") ? w : null;
 };
 /** skills mock_calls: what the question asks for, or 「查一下《X》」. */
+/** 「存到「~/某个/文件夹」」: the folder a new file goes into (skills/mod.rs `mock_folder`). */
+const pFolderOf = (q: string) => {
+  const f = /存到「([^」]+)」/.exec(q)?.[1];
+  return f ? { folder: f.replace(/^~/, "/Users/me") } : {};
+};
 const pSkillCalls = (q: string, asked: string[], scheduled = false): [string, Record<string, unknown>][] => {
   const offered = (k: string) => pSwitch(k).enabled && (pSwitch(k).auto || asked.includes(k));
   const out: [string, Record<string, unknown>][] = [];
@@ -1677,7 +1685,7 @@ const pSkillCalls = (q: string, asked: string[], scheduled = false): [string, Re
   }
   // Word 工具箱 (the engine's word_*, drafts.rs): 「存成 Word」 creates then edits (two steps); 「把简历改正式一点」 reads, edits, then comments
   if (offered("word") && /(存成|写成|保存成|做成|新建) ?Word/i.test(q)) {
-    out.push(["word_create", { name: "柚子的报告", markdown: "# 柚子的报告\n\n这是开发版的**模拟文档**。\n\n- 第一点\n- 第二点" }]);
+    out.push(["word_create", { name: "柚子的报告", markdown: "# 柚子的报告\n\n这是开发版的**模拟文档**。\n\n- 第一点\n- 第二点", ...pFolderOf(q) }]);
     out.push(["word_edit", { file: "柚子的报告.docx", edits: [{ para: 2, starts_with: "这是", text: "这是开发版的**模拟文档**，改过一次。" }] }]);
   } else if (offered("word") && /改|润色|加粗|标题|批注/.test(q) && /Word|docx|简历|文档/.test(q)) {
     out.push(["word_read", { file: "简历.docx" }]);
@@ -1686,7 +1694,7 @@ const pSkillCalls = (q: string, asked: string[], scheduled = false): [string, Re
   }
   // Excel 工具箱 (the engine's excel_*, drafts.rs): 「存成 Excel」 creates then formats (two steps); 「改预算表」 reads, then edits in two steps
   if (offered("excel") && /(存成|写成|保存成|做成|新建) ?Excel/i.test(q)) {
-    out.push(["excel_create", { name: "柚子的表格", sheets: [{ name: "十月", rows: [["项目", "金额"], ["房租", "3000"], ["水电", "120.5"]] }] }]);
+    out.push(["excel_create", { name: "柚子的表格", sheets: [{ name: "十月", rows: [["项目", "金额"], ["房租", "3000"], ["水电", "120.5"]] }], ...pFolderOf(q) }]);
     out.push(["excel_format", { file: "柚子的表格.xlsx", cells: [{ sheet: "十月", range: "A1:B1", bold: true }] }]);
   } else if (offered("excel") && /改|调整|加一行|删/.test(q) && /Excel|xlsx|表格|预算表/i.test(q)) {
     out.push(["excel_read", { file: "预算.xlsx", sheet: "十月" }]);
@@ -1732,13 +1740,13 @@ const pExcelRun = (tool: string, args: Record<string, unknown>, msgId: number): 
     ];
   }
   const kind = tool === "excel_create" ? "new-excel" : card?.kind ?? "excel";
-  const e = card ?? { runId: msgId, path: kind === "new-excel" ? "/Users/me/Documents" : "/Users/me/Documents/预算.xlsx", name, kind, total: 0, state: "pending", error: null, items: [] };
+  const e = card ?? { runId: msgId, path: kind === "new-excel" ? String(args.folder ?? P_DESKTOP) : "/Users/me/Documents/预算.xlsx", name, kind, total: 0, state: "pending", error: null, items: [], direct: true, held: null, undoable: false };
   const at = e.items.length;
   e.items.push(...items.map((it, i) => ({ ...it, position: at + i, paragraph: step, step })));
   e.total = step;
   e.items.forEach((it) => (it.locked = (it.step ?? 0) < step || (e.kind === "new-excel" && it.step === 1) || undefined));
   pky.edits.set(msgId, e);
-  const note = tool === "excel_create" ? `已放进确认卡片：新建「${name}」，还没存：用户点「保存」才存（可以换文件夹），回答里不要说已经存好了。` : `已放进确认卡片，还没写进文件：用户勾选、点「写入文件」才写，回答里不要说已经改好了。`;
+  const note = pEditNote(e, tool === "excel_create");
   return { module: null, label: `${name} · ${tool}`, state: "ok", result: `${items.map((i) => i.label).join("\n")}\n\n${note}`, records: [] };
 };
 /** Word 工具箱, mocked (drafts.rs): word_read reads; a write tool adds its step to the reply's card (items in document
@@ -1767,15 +1775,22 @@ const pWordRun = (tool: string, args: Record<string, unknown>, msgId: number): P
     ];
   }
   const kind = tool === "word_create" ? "new-word" : card?.kind ?? "word";
-  const e = card ?? { runId: msgId, path: kind === "new-word" ? "/Users/me/Documents" : "/Users/me/Documents/简历.docx", name, kind, total: 0, state: "pending", error: null, items: [] };
+  const e = card ?? { runId: msgId, path: kind === "new-word" ? String(args.folder ?? P_DESKTOP) : "/Users/me/Documents/简历.docx", name, kind, total: 0, state: "pending", error: null, items: [], direct: true, held: null, undoable: false };
   const at = e.items.length;
   e.items.push(...items.map((it, i) => ({ ...it, position: at + i, paragraph: step, step })));
   e.total = step;
   e.items.forEach((it) => (it.locked = (it.step ?? 0) < step || (e.kind === "new-word" && it.step === 1) || undefined));
   pky.edits.set(msgId, e);
-  const note = tool === "word_create" ? `已放进确认卡片：新建「${name}」，还没存：用户点「保存」才存（可以换文件夹），回答里不要说已经存好了。` : `已放进确认卡片，还没写进文件：用户勾选、点「写入文件」才写，回答里不要说已经改好了。`;
+  const note = pEditNote(e, tool === "word_create");
   return { module: null, label: `${name} · ${tool}`, state: "ok", result: `${items.map((i) => i.label).join("\n")}\n\n${note}`, records: [] };
 };
+/** Where a new file goes (the mock's Desktop). */
+const P_DESKTOP = "/Users/me/Desktop";
+/** What the model is told after a step (drafts.rs CARDED · CARDED_NEW · CARDED_HELD). */
+const pEditNote = (e: { name: string; path: string; held: string | null }, isNew: boolean) =>
+  e.held ? `「${e.name}」正在 Word 或 Excel 里开着，这次不直接改：改动放进确认卡片，用户确认后才写进文件；回答里不要说已经改好了，说明为什么要用户确认。`
+  : isNew ? `新建好了：这条回答结束时存进${e.path.replace(/^\/Users\/me/, "~")}，名字「${e.name}」（有同名的就加序号），用户能一键撤销。`
+  : `改好了：这条回答结束时写进「${e.name}」，用户能一键撤销。`;
 /** drafts.rs `job`'s refusals: a locked unit unticked, nothing ticked. */
 const pEngineCheck = (items: EditItem[], picked: number[]) => {
   if (!items.some((i) => i.step != null)) return;
@@ -1803,10 +1818,10 @@ const pSkillRun = (tool: string, args: Record<string, unknown>, sources: PSource
     const P_NOTES = ["# 周末计划", "周六上午去超市。", "周日看一部电影。"];
     if (args.view === "edit") {
       pky.edits.set(msgId, {
-        runId: msgId, path: "/Users/me/Documents/周末计划.md", name: "周末计划.md", kind: "markdown", total: 3, state: "pending", error: null,
+        runId: msgId, path: "/Users/me/Documents/周末计划.md", name: "周末计划.md", kind: "markdown", total: 3, state: "pending", error: null, direct: true, held: null, undoable: false,
         items: [{ position: 0, paragraph: 2, before: P_NOTES[1], after: "周六上午去超市，买牛奶和面包。", checked: true }],
       });
-      return { module: null, label: `${what} · 提议改《周末计划.md》1 段`, state: "ok", result: "已放进确认卡片：《周末计划.md》第 2 段。还没写进文件：用户勾选后点「写入文件」才写。", records: [] };
+      return { module: null, label: `${what} · 改《周末计划.md》1 段`, state: "ok", result: "改好了：《周末计划.md》第 2 段，这条回答结束时写进文件，用户能一键撤销。", records: [] };
     }
     const lines = P_NOTES.map((t, i) => `【${i + 1}】\n${t}`);
     return { module: null, label: `${what} · 读《周末计划.md》第 1–3 段（共 3 段）`, state: "ok", result: ["《周末计划.md》共 3 段，这是第 1–3 段：", ...lines].join("\n\n"), records: [] };
@@ -2674,14 +2689,44 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
         if (!call) {
           const ns = sources.filter((x) => x.kind === "web" || x.kbSource != null || x.pdfPage != null).slice(0, 2).map((x) => `[${x.n}]`).join("");
           const card = pky.edits.get(msg.id);
-          const said = card ? (card.kind === "new-word" || card.kind === "new-excel" ? `这是开发版的**模拟回答**：写好了，放在下面的卡片里，点「保存」才会存成 ${card.kind === "new-word" ? "Word" : "Excel"}。` : card.kind === "excel" ? "这是开发版的**模拟回答**：分两步改了 4 处，放在下面的卡片里，勾选后点「写入文件」才会写进去。" : card.kind === "word" ? "这是开发版的**模拟回答**：分两步改了 3 处，放在下面的卡片里，勾选后点「写入文件」才会写进去。" : "这是开发版的**模拟回答**：改了 2 段，放在下面的卡片里，勾选后点「写入文件」才会写进去。") : ns ? `这是开发版的**模拟回答**：查到的里，最相关的是这几条${ns}。` : "这是开发版的**模拟回答**：没查到。";
+          // the reply's end (drafts.rs `land`): a direct card written, with 撤销
+          if (card?.direct && card.state === "pending") {
+            if (card.kind === "new-word" || card.kind === "new-excel") card.path = `${card.path}/${card.name}`;
+            Object.assign(card, { state: "written", undoable: true });
+            emit({ kind: "edit", edit: card });
+          }
+          const said = card ? (card.held ? `这是开发版的**模拟回答**：「${card.name}」正开着，改动放进下面的卡片了，关掉它再点「写入文件」。` : card.kind === "new-word" || card.kind === "new-excel" ? `这是开发版的**模拟回答**：新建好了，存在${card.path.replace(/^\/Users\/me/, "~")}，不对就点卡片上的撤销。` : "这是开发版的**模拟回答**：改好了，不对就点下面卡片上的撤销。") : ns ? `这是开发版的**模拟回答**：查到的里，最相关的是这几条${ns}。` : "这是开发版的**模拟回答**：没查到。";
           return void (run.timer = pStream(msg, thinking, prompt, emit, done, said));
+        }
+        // a new file's folder the user named (chat.rs `new_folder`): asked once, then remembered
+        const folder = typeof call[1].folder === "string" ? call[1].folder : null;
+        if (folder && folder !== P_DESKTOP && !pky.folders.has(folder) && !call[1].asked) {
+          const ask: PAsk = { id: ipc.id(), runId, answers: null, state: "waiting", questions: [{ question: `柚子新建的文件存到「${folder.replace(/^\/Users\/me/, "~")}」？以后存这里不再问。`, kind: "judge", options: ["是", "否"] }] };
+          pky.asks.set(msg.id, [...(pky.asks.get(msg.id) ?? []), ask]);
+          run.asking = true;
+          emit({ kind: "ask", ask });
+          pky.askWait.set(ask.id, { run: runId, resume: (text) => {
+            run.asking = false;
+            emit({ kind: "ask", ask });
+            if (text.includes("→ 是")) pky.folders.add(folder);
+            else delete call[1].folder;
+            call[1].asked = true;
+            next();
+          } });
+          return;
         }
         const q = pSkillRun(call[0], call[1], sources, msg.id);
         qs.push(q);
+        // 「…开着」: the file is open in Word / Excel — held for a click (fileundo.rs `open`)
+        const e = pky.edits.get(msg.id);
+        if (e && e.state === "pending" && /开着/.test(prompt) && (e.kind === "excel" || e.kind === "word")) {
+          Object.assign(e, { direct: false, held: "open" });
+          q.result = pEditNote(e, false);
+        }
+        if (e && /改过/.test(prompt)) e.conflict = true;
         emit({ kind: "query", ...q });
         emit({ kind: "sources", list: [...sources] });
-        if (pky.edits.has(msg.id)) emit({ kind: "edit", edit: pky.edits.get(msg.id) });
+        if (e) emit({ kind: "edit", edit: e });
         run.timer = window.setTimeout(next, 450);
       };
       run.timer = window.setTimeout(next, 450);
@@ -3482,9 +3527,21 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
     const picked = a.positions as number[];
     pEngineCheck(e.items, picked);
     if (!picked.length) throw "至少勾上一段";
-    e.state = "written";
+    // still open (the first click; the mock pretends it was closed after)
+    if (e.held === "open" && !e.refused) {
+      e.refused = true;
+      throw `先关 ${e.kind === "word" ? "Word" : "Excel"}`;
+    }
+    Object.assign(e, { state: "written", held: null, undoable: true });
     e.items.forEach((i) => (i.checked = picked.includes(i.position)));
     return e;
+  },
+  youzi_file_undo: (a) => {
+    const e = [...pky.edits.values()].find((x) => x.runId === a.runId)!;
+    if (e.state !== "written" || !e.undoable) throw "这张卡片撤销不了";
+    if (e.conflict && !a.force) return { edit: e, changed: true };
+    Object.assign(e, { state: "undone", undoable: false });
+    return { edit: e, changed: false };
   },
   youzi_file_create_confirm: (a) => {
     const e = [...pky.edits.values()].find((x) => x.runId === a.runId)!;
@@ -3494,9 +3551,7 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
       pEngineCheck(e.items, picked);
       e.items.forEach((i) => (i.checked = picked.includes(i.position)));
     }
-    const ext = e.kind === "new-excel" ? "xlsx" : "docx";
-    const name = String(a.name).trim() || e.name.replace(/\.(docx|xlsx)$/, "");
-    Object.assign(e, { state: "written", name: `${name}.${ext}`, path: `${a.folder}/${name}.${ext}` });
+    Object.assign(e, { state: "written", path: `${e.path}/${e.name}`, undoable: true });
     return e;
   },
   youzi_file_edit_cancel: (a) => {

@@ -281,7 +281,8 @@ export type EditTarget = { path: string; name: string };
 /** An engine card's item (drafts.rs, `step` set): `op` + `index` the unit ticked together (its `follow` items go with it; `unit` instead when entries share an item); `locked` can't be unticked. Older cards: no `step`. */
 export type EditItem = { position: number; paragraph: number; label?: string | null; before: string; after: string; checked: boolean; step?: number; op?: string; index?: number; follow?: boolean; unit?: string; kind?: string; sheet?: string; at?: string; status?: "ok" | "warning"; notes?: string[]; locked?: boolean; preview?: string; note?: string };
 /** excel / new-excel / word / new-word: the engine's steps (items with `step`; a new sheet's first rows or a new document's Markdown in `preview`; Word's `note` says what else changed); path = a new file's folder (then the file). Older ones (no `step`): new-word's Markdown in items[0].after, excel's label says where. */
-export type FileEdit = { runId: number; path: string; name: string; kind: "markdown" | "text" | "word" | "excel" | "new-word" | "new-excel"; total: number; state: "pending" | "written" | "cancelled"; error: string | null; items: EditItem[] };
+/** `direct` (2.1.0 P6): 柚子 writes it at the reply's end (no ticks); `held`: why it waits for a click instead (open · protected · dev · big); `undoable`: 撤销 shows (written, a copy kept, within 30 days). */
+export type FileEdit = { runId: number; path: string; name: string; kind: "markdown" | "text" | "word" | "excel" | "new-word" | "new-excel"; total: number; state: "pending" | "written" | "cancelled" | "undone"; error: string | null; items: EditItem[]; direct: boolean; held: string | null; undoable: boolean };
 /** 翻译 (assistants/translate.rs): its settings (`model` a 预设, null = 柚子现在选的; `keywords`: group → choice). */
 export type TranslateSettings = { source: string; target: string; model: string | null; prompt: string; keywords: Record<string, string> };
 export type Pub2mdPart = "front" | "abstract" | "body" | "conclusion" | "acknowledgments" | "references" | "appendix";
@@ -413,7 +414,7 @@ export const YUAN: Service[] = ["aliyun", "deepSeek"];
 
 /** 柚子手册 (2.0 P1, read only; Rust youzi/tools/ and prompts.rs): every tool, prompt and 子代理 as the program has them. */
 type HandbookParam = { name: string; type: string; required: boolean; description: string };
-export type ToolEffect = "read" | "own" | "propose";
+export type ToolEffect = "read" | "own" | "propose" | "direct";
 export type HandbookTool = {
   name: string;
   label: string;
@@ -613,7 +614,9 @@ export const youziApi = {
   fileEditConfirm: (runId: number, positions: number[]) => invoke<FileEdit>("youzi_file_edit_confirm", { runId, positions }),
   fileEditCancel: (runId: number) => invoke<FileEdit>("youzi_file_edit_cancel", { runId }),
   /** Saves a new Word document a reply proposed (never over an existing file). */
-  fileCreateConfirm: (runId: number, folder: string, name: string, positions?: number[]) => invoke<FileEdit>("youzi_file_create_confirm", { runId, folder, name, positions: positions ?? null }),
+  fileCreateConfirm: (runId: number, positions?: number[]) => invoke<FileEdit>("youzi_file_create_confirm", { runId, positions: positions ?? null }),
+  /** 撤销 a written card; `changed`: the file changed since (nothing done unless `force`). */
+  fileUndo: (runId: number, force: boolean) => invoke<{ edit: FileEdit; changed: boolean }>("youzi_file_undo", { runId, force }),
   wordDefaults: (messageId: number) => invoke<{ folder: string; name: string }>("youzi_word_defaults", { messageId }),
   /** The path written (never over an existing file). */
   saveWord: (messageId: number, folder: string, name: string) => invoke<string>("youzi_save_word", { messageId, folder, name }),
