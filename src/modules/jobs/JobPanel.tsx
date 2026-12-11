@@ -3,8 +3,7 @@
 // current status (last checked; none = 想投) and 投递日期 (first checked day).
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Check, ExternalLink, Settings2 } from "@/shared/icons";
-import { AssistAction, Polish, QuickFill, assistApi, assistBusyText, useAssistOn, useFilled, type JobFill, type QuickFillResult } from "@/modules/youzi/Assist";
-import { useYouziStatus } from "@/modules/youzi/api";
+import { AssistAction, Polish, QuickFill, assistApi, useAssistOn, useFilled, type JobFill, type QuickFillResult } from "@/modules/youzi/Assist";
 import { DateInput } from "@/shared/DateInput";
 import { localToday } from "@/shared/dates";
 import { Dropdown } from "@/shared/Dropdown";
@@ -112,7 +111,6 @@ function Steps(props: { statuses: Status[]; value: DraftStep[]; onChange: (v: Dr
 /** 「贴 JD」 (opened from the 公司 label row): 柚子 finds 公司、岗位、地点 in it; the panel fills the empty
  * ones and keeps the JD in 备注. */
 function JdFill(props: { onFill: (f: JobFill, jd: string) => void; onClose: () => void }) {
-  const status = useYouziStatus().data;
   const toast = useToast();
   const [jd, setJd] = useState("");
   const [busy, setBusy] = useState(false);
@@ -132,7 +130,7 @@ function JdFill(props: { onFill: (f: JobFill, jd: string) => void; onClose: () =
       <TextArea aria-label="JD" rows={6} autoFocus value={jd} onChange={(e) => setJd(e.target.value)} maxLength={20000} />
       <div className="flex gap-2">
         <Button variant="primary" disabled={!jd.trim() || busy} onClick={() => void run()}>
-          {busy ? assistBusyText(status, "正在读 JD…") : "补全"}
+          {busy ? "正在读 JD…" : "补全"}
         </Button>
         <Button variant="ghost" onClick={props.onClose}>
           取消

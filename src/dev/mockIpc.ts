@@ -15,7 +15,7 @@ import { ar, articleHandlers, initArticles } from "./articlesMock";
 import { linkHandlers } from "./linksMock";
 import { youziArticlesHandlers, youziArticlesMock } from "./youziArticlesMock";
 import { seekerMock } from "./seekerMock";
-import { P_NO_PROFILE, initYouzi, pChatSearch, pDataCloud, pky, pMemo, pOnCloud, pProfileOf, pRoute, pSeed, pTemp, youziHandlers } from "./youziMock";
+import { P_NO_PROFILE, initYouzi, pChatSearch, pDataCloud, pky, pMemo, pProfileOf, pRoute, pSeed, pTemp, youziHandlers } from "./youziMock";
 
 type Args = Record<string, unknown>;
 export type Row = Record<string, unknown> & { id: number; title: string; status: string };
@@ -928,11 +928,10 @@ const finEntry = (id: unknown) => {
   return e;
 };
 const finScreenshotPreview = "data:image/svg+xml;charset=utf-8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="700"><rect width="600" height="700" fill="#f5f2eb"/><g font-family="sans-serif" font-size="24" fill="#242424"><text x="30" y="60">Screenshot preview (test)</text><text x="30" y="180">Cafe</text><text x="410" y="180">-12.50</text><text x="30" y="400">Shop</text><text x="410" y="400">-8.00</text></g></svg>');
-/** importer.rs `route`: a cloud 预设 (another code: 柚子现在选的), while 钱来钱往 · 收支 may go to the cloud; its name. */
+/** importer.rs `route`: a 预设 (another code: 柚子现在选的), while 钱来钱往 · 收支 may go to the cloud; its name. */
 const finModel = (model: unknown) => {
   const prof = pProfileOf(typeof model === "string" ? model : null);
   if (!prof) throw P_NO_PROFILE;
-  if (!prof.model.startsWith("cloud:")) throw "Importer 要用云端模型（本地模型看不了图片），换一个预设";
   if (!pDataCloud().find((x) => x.module === "finance/flow")?.allowed) throw "钱来钱往 · 收支设成了不发给云端（柚子 → 手册 → 隐私），用不了 Importer";
   return pRoute(`profile:${prof.id}`).modelName;
 };
@@ -2877,11 +2876,11 @@ const workHandlers: Record<string, (a: Args) => unknown> = {
 };
 
 // ---- 呦呦漫游 · 柚子 (assist.rs youzi_site_english, assistants/site.rs): the mock model
-type MDraft = { slug: string | null; running: boolean; title: string; summary: string; body: string; status: string | null; error: string | null; modelName: string | null; note: string | null; token: number };
-const sDraft: MDraft = { slug: null, running: false, title: "", summary: "", body: "", status: null, error: null, modelName: null, note: null, token: 0 };
+type MDraft = { slug: string | null; running: boolean; title: string; summary: string; body: string; status: string | null; error: string | null; modelName: string | null; token: number };
+const sDraft: MDraft = { slug: null, running: false, title: "", summary: "", body: "", status: null, error: null, modelName: null, token: 0 };
 const sDraftView = () => ({ ...sDraft, token: undefined });
 const siteCloudCheck = () => {
-  if (pOnCloud() && !pDataCloud().find((m) => m.module === "site")!.allowed) throw "选了云端模型：呦呦漫游不发给云端。换成本地模型再用。";
+  if (!pDataCloud().find((m) => m.module === "site")!.allowed) throw "呦呦漫游不发给云端。";
 };
 const siteAssistHandlers: Record<string, (a: Args) => unknown> = {
   youzi_site_english: async (a) => {
@@ -2895,7 +2894,7 @@ const siteAssistHandlers: Record<string, (a: Args) => unknown> = {
     if (sDraft.running) throw "正在起草另一个英文版，等它写完或先停止。";
     siteCloudCheck();
     const token = ++sDraft.token;
-    Object.assign(sDraft, { slug: a.slug, running: true, title: "", summary: "", body: "", status: "正在准备…", error: null, modelName: "Mock", note: null });
+    Object.assign(sDraft, { slug: a.slug, running: true, title: "", summary: "", body: "", status: "正在准备…", error: null, modelName: "Mock" });
     const parts: [keyof MDraft & ("title" | "summary" | "body"), string, string][] = [
       ["title", "标题", String(a.title)],
       ["summary", "摘要", String(a.summary)],
@@ -2922,7 +2921,7 @@ const siteAssistHandlers: Record<string, (a: Args) => unknown> = {
     return sDraftView();
   },
   youzi_site_draft_clear: () => {
-    if (!sDraft.running) Object.assign(sDraft, { slug: null, title: "", summary: "", body: "", error: null, note: null });
+    if (!sDraft.running) Object.assign(sDraft, { slug: null, title: "", summary: "", body: "", error: null });
     return sDraftView();
   },
 };

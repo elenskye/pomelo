@@ -215,7 +215,7 @@ const onScreen = (id: unknown, card: unknown) => {
 };
 /** qbank.rs `chosen_model`: the function's profile (none: 柚子现在选的); a cloud one needs Seeker's 允许发给云端. */
 const modelCheck = (feature: string) => {
-  if (seekerMock.profileIsCloud(choice(feature).model) && !catalog().settings.cloudAllowed) throw new Error("Seeker 资料（Rater 也照它）还没允许发给云端，请在 Seeker 的设置里打开，或选本地模型的预设");
+  if (seekerMock.profileIsCloud(choice(feature).model) && !catalog().settings.cloudAllowed) throw new Error("Seeker 资料（Rater 也照它）还没允许发给云端，请在 Seeker 的设置里打开");
 };
 const canFollow = (r: RaterRound, card: number) => {
   const k = r.cards[card];
@@ -836,7 +836,7 @@ export const seekerHandlers: Record<string, (a: Args) => unknown> = {
     const lang: SeekerLang = record ? (record.lang === "en" ? "en" : "cn") : langOf(a);
     // model.rs `ask`: the function's profile (none: 柚子现在选的); a cloud one needs 允许发给云端
     const model = (c.settings.features[a.kind as string]?.model ?? c.settings.model) ?? null;
-    if (seekerMock.profileIsCloud(model) && !c.settings.cloudAllowed) throw new Error("Seeker 资料尚未允许发给云端，请在 Seeker 设置里打开，或选本地模型的预设");
+    if (seekerMock.profileIsCloud(model) && !c.settings.cloudAllowed) throw new Error("Seeker 资料尚未允许发给云端，请在 Seeker 设置里打开");
     if (!["select", "material"].includes(a.kind as string)) throw new Error("未知的建议类型");
     await wait(1500);
     if (String(a.request ?? "").includes("失败测试")) throw new Error("模拟的失败：模型回复被截断，请缩小处理范围后重试");
@@ -862,7 +862,7 @@ export const seekerHandlers: Record<string, (a: Args) => unknown> = {
     const points = (a.points as string[] | undefined) ?? [];
     // model.rs `ask`: the function's profile (none: 柚子现在选的); a cloud one needs 允许发给云端
     const model = (c.settings.features[kind]?.model ?? c.settings.model) ?? null;
-    if (seekerMock.profileIsCloud(model) && !c.settings.cloudAllowed) throw new Error("Seeker 资料尚未允许发给云端，请在 Seeker 设置里打开，或选本地模型的预设");
+    if (seekerMock.profileIsCloud(model) && !c.settings.cloudAllowed) throw new Error("Seeker 资料尚未允许发给云端，请在 Seeker 设置里打开");
     if (kind === "polish" && !points.length) throw new Error("请先在简历里选中要润色的要点");
     const draft = desk(lang).draft;
     if (!draft) throw new Error("还没有简历草稿");

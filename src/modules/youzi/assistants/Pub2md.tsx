@@ -197,9 +197,9 @@ export function Pub2mdPage() {
   );
 }
 
-/** The backup: a cloud profile (a local one can't see the pages and would have to be started), or 不用. */
+/** The backup: a profile, or 不用. */
 function BackupRow(props: { value: string; onChange: (v: string) => void }) {
-  return <ProfilePicker label="备用模型" cloudOnly follow="不用" value={props.value || null} onChange={(v) => props.onChange(v ?? "")} />;
+  return <ProfilePicker label="备用模型" follow="不用" value={props.value || null} onChange={(v) => props.onChange(v ?? "")} />;
 }
 
 function Options(props: { settings: Pub2mdSettings; onChange: (s: Pub2mdSettings) => void; data: Pub2mdView }) {

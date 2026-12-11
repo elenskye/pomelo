@@ -8,8 +8,7 @@ import { SidePanel } from "@/shared/panel";
 import { StarRating } from "@/shared/StarRating";
 import { STATUS_ORDER, type StatusCode } from "@/shared/status";
 import { Field, IconButton, Segmented, TextArea, TextInput } from "@/shared/ui";
-import { Polish, QuickFill, assistApi, assistBusyText, useAssistOn, useFilled, type QuickFillResult } from "@/modules/youzi/Assist";
-import { useYouziStatus } from "@/modules/youzi/api";
+import { Polish, QuickFill, assistApi, useAssistOn, useFilled, type QuickFillResult } from "@/modules/youzi/Assist";
 import { BacklinkList } from "@/shared/links/LinkParts";
 import { useItemMutations } from "./api";
 import { runName, type CollectionApi, type CollectionConfig, type Item, type ItemPatch, type Reread } from "./types";
@@ -99,7 +98,6 @@ export function CollectionPanel(props: {
   };
   // 柚子 补全: 作者 / 导演、国家、类型 from the name (its own knowledge) into the empty fields
   const assistOn = useAssistOn();
-  const status = useYouziStatus().data;
   const [filling, setFilling] = useState(false);
   const fillIn = async () => {
     setFilling(true);
@@ -209,7 +207,7 @@ export function CollectionPanel(props: {
         <div className="flex items-center gap-1.5">
           <TextInput autoFocus={!quick || !isNew} value={d.title} onChange={(e) => set("title", e.target.value)} placeholder="必填" className={`min-w-0 flex-1 ${filled.cls("title")}`} />
           {assistOn && d.title.trim() && (
-            <IconButton label={filling ? assistBusyText(status, "正在补全…") : "补全"} disabled={filling} onClick={() => void fillIn()}>
+            <IconButton label={filling ? "正在补全…" : "补全"} disabled={filling} onClick={() => void fillIn()}>
               <Sparkles size={15} className={filling ? "animate-pulse" : ""} />
             </IconButton>
           )}

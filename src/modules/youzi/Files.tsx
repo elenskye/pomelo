@@ -26,14 +26,14 @@ export function FileBadge(props: { format: FileInfo["format"] }) {
   );
 }
 
-/** A file in the input (an attachment of the draft). `note`: said after it (an image the local model can't see). */
-export function FileChip(props: { file: FileInfo; note?: string | null; onOpen: () => void; onRemove: () => void }) {
+/** A file in the input (an attachment of the draft). */
+export function FileChip(props: { file: FileInfo; onOpen: () => void; onRemove: () => void }) {
   return (
     <span className="inline-flex max-w-80 items-center gap-1.5 rounded-control bg-muted py-1 pr-1 pl-1.5 text-xs">
       <button type="button" onClick={props.onOpen} className="flex min-w-0 items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <FileBadge format={props.file.format} />
         <span className="truncate">{props.file.name}</span>
-        <span className="shrink-0 text-muted-foreground">{props.note ?? fileDetail(props.file)}</span>
+        <span className="shrink-0 text-muted-foreground">{fileDetail(props.file)}</span>
       </button>
       <button type="button" aria-label={`移除 ${props.file.name}`} onClick={props.onRemove} className="rounded p-0.5 text-muted-foreground hover:bg-background/60 hover:text-foreground">
         <X size={12} />

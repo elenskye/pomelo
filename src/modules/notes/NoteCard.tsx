@@ -6,8 +6,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Ellipsis, Footprints, Pencil, Pin, Quote, Sparkles, Trash2, X } from "@/shared/icons";
-import { IdeaList, assistApi, assistBusyText, useAssistOn, type QuickFillResult } from "@/modules/youzi/Assist";
-import { useYouziStatus } from "@/modules/youzi/api";
+import { IdeaList, assistApi, useAssistOn, type QuickFillResult } from "@/modules/youzi/Assist";
 import { useGoals, useGroups, useTodoMutations, type TaskPatch } from "@/modules/todo/api";
 import type { FileInfo } from "@/shared/attachments/api";
 import { slashDate, stampTime } from "@/shared/dates";
@@ -204,7 +203,6 @@ export function NoteCard(props: {
   const [confirm, confirmDialog] = useConfirm();
   const [draft, setDraft] = useState<{ content: string; refs: Brief[]; files: FileInfo[] } | null>(null);
   const assist = useAssistOn();
-  const status = useYouziStatus().data;
   const [ideas, setIdeas] = useState<QuickFillResult[] | null>(null);
   const [splitting, setSplitting] = useState(false);
   const split = async () => {
@@ -351,7 +349,7 @@ export function NoteCard(props: {
 
       {!editing && <AttachmentStrip files={n.attachments} className="mt-2" />}
       {!editing && n.tasks.length > 0 && <MadeTasks tasks={n.tasks} />}
-      {splitting && <p className="mt-2 animate-pulse text-xs text-muted-foreground">{assistBusyText(status, "正在转为待办…")}</p>}
+      {splitting && <p className="mt-2 animate-pulse text-xs text-muted-foreground">{"正在转为待办…"}</p>}
       {ideas && <TaskCards note={n} cards={ideas} onDone={() => setIdeas(null)} />}
       {!editing && n.refs.length > 0 && (
         <div className="mt-2 space-y-0.5 border-l-2 pl-2.5">

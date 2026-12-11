@@ -1,7 +1,7 @@
 // What the 柚子 page and the 小窗 share about conversations:
 // - useLiveReply: replies being written are laid over their saved paths as they stream (a new question
-//   shows at once). Each conversation has its own (several write side by side; a reply waiting for the
-//   local model shows 排队中); at most ~25 repaints a second; when the stream is lost (reload) the
+//   shows at once). Each conversation has its own (several write side by side; a reply waiting to retry a busy
+//   cloud service shows 云端忙); at most ~25 repaints a second; when the stream is lost (reload) the
 //   reading progress and the queue come from the status and the saved checkpoints are polled.
 // - usePrepare: 知识库 passages chosen before a question is saved (through 8081 when there are any); if
 //   8081 can't be used a card asks: send without, retry or cancel (PrepNotices).
@@ -30,7 +30,7 @@ type Live = {
   reasoningStart: number | null;
   reasoningMs: number | null;
   done: boolean;
-  /** Waiting for the local model. */
+  /** Waiting to retry a busy cloud service. */
   queued: boolean;
   /** A new question's files and page (shown at once with it). */
   files: FileInfo[];

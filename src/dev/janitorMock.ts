@@ -64,8 +64,8 @@ export function janitorReply(prompt: string, msgId: number) {
     cards.push(blank("trash", { title: "用不上的东西", items: [
       item("/Users/me/.mystery-tool", "（模拟）认不出来，90 天没动", 310e6, "文件夹"),
       item("/Users/me/Downloads/旧版微信.dmg", "（模拟）装过了的安装包", 300e6, "文件"),
-      item("/Users/me/Documents/LLM/models/embedding.gguf", "（模拟）受保护的例子", 600e6, "文件", { protected: "本地模型" }),
-    ], protected: "本地模型" }));
+      item("/Users/me/Documents/Studio/LLM/models/embedding/qwen3-embedding-0.6b/model.safetensors", "（模拟）受保护的例子", 600e6, "文件", { protected: "本机模型" }),
+    ], protected: "本机模型" }));
   if (prompt.includes("命令") || prompt.includes("conda")) cards.push(blank("command", { title: "清 Conda", command: "conda clean --all --yes", what: "（模拟）清掉 Conda 没在用的包和下载的压缩包", deletes: "pkgs 里没被任何环境用到的包", recoverable: "以后装包时会重新下载", frees: "约 3 GB" }));
   if (prompt.includes("sudo") || prompt.includes("JDK")) cards.push(blank("command", { title: "删 JDK 8", command: "sudo rm -rf /Library/Java/JavaVirtualMachines/jdk-1.8.jdk", what: "（模拟）删掉 JDK 8", deletes: "JDK 8 整个文件夹", recoverable: "要用时重新装", frees: "约 210 MB", sudo: true }));
   if (prompt.includes("规则") || prompt.includes("一键清理")) cards.push(blank("rule", { title: "Whisper 的模型缓存", rule: { id: 0, name: "Whisper 的模型缓存", pattern: "/Users/me/.cache/whisper", recognize: "（模拟）Whisper 下载的模型", rebuild: "用到时重新下载", checked: false, createdAt: "" }, matches: 1, matchSize: 1.5e9 }));

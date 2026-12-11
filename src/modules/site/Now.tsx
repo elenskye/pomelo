@@ -146,7 +146,6 @@ function MonthEditor(props: { month: string; view: View; setView: (v: View) => v
                 addImages={addTo("now")}
                 onError={props.onError}
                 locked={locked}
-                note={locked ? english.mine?.note : null}
                 draft={l === "en" && d.zh?.trim() ? <DraftAction job={english.job} mine={english.mine} onStart={() => void startDraft()} onStop={english.stop} /> : undefined}
               />
             );

@@ -737,7 +737,7 @@ function Item(p: ItemProps) {
       {p.extra?.(m, streaming)}
       <DoneLines queries={m.queries ?? []} onOpen={p.onOpenRecord} />
       {!streaming && <SourceList sources={citedIn(m.content, m.sources ?? [])} onOpen={p.onOpenSource} />}
-      {writingNow && !m.content && !m.reasoning && !m.reading && (m.queued ? <p className="animate-pulse font-reading text-sm text-muted-foreground">{m.model?.startsWith("cloud:") ? "云端忙，稍等…" : "排队中…"}</p> : <ThinkLine>柚子在想…</ThinkLine>)}
+      {writingNow && !m.content && !m.reasoning && !m.reading && (m.queued ? <p className="animate-pulse font-reading text-sm text-muted-foreground">云端忙，稍等…</p> : <ThinkLine>柚子在想…</ThinkLine>)}
       {!streaming && <UsedMemories memories={m.memories ?? []} />}
       <Notice m={m} retry={p.last && p.regenerable && !p.busy && RETRYABLE.has(m.state) && m.state !== "interrupted" ? p.onRegenerate : undefined} />
       {!streaming && (

@@ -135,7 +135,6 @@ export function TranslateOutput(props: { data: TranslateView; className: string 
             {data.error && <span className={stopped ? "" : "text-destructive"}>{data.error}</span>}
           </>
         )}
-        {data.note && <span className="truncate">{data.note}</span>}
         <div className="flex-1" />
         <button
           type="button"

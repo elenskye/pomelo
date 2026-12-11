@@ -7,7 +7,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
 import { Row, Section } from "@/shared/sections";
-import { BRIEF_KEY, HANDBOOK_KEY, selectedLabel, useBrief, useHandbook, useRefreshStatus, useYouziStatus, youziApi } from "../api";
+import { BRIEF_KEY, HANDBOOK_KEY, useBrief, useHandbook, useRefreshStatus, useYouziStatus, youziApi } from "../api";
 import { ProfilePicker, profileOptions } from "../ModelMenu";
 import { useTranslator } from "../assistants/translator";
 import { AGENT_KEY, janitorApi } from "../assistants/janitorApi";
@@ -112,13 +112,12 @@ export function AgentPresets(props: { id: string }) {
   return null;
 }
 
-/** 柚子现在选的: the top bar's ModelMenu (locked while the local model is starting or stopping, as there). */
+/** 柚子现在选的: the top bar's ModelMenu. */
 function MainPicker() {
   const s = useYouziStatus().data;
   const refresh = useRefreshStatus();
   const toast = useToast();
   if (!s) return null;
-  if (s.local.working) return <span className="text-muted-foreground">{selectedLabel(s).title}</span>;
   return <ProfilePicker block label="主对话 · 预设" value={s.selection} onChange={(choice) => choice && void youziApi.select(choice).then(refresh, (e) => toast(errorText(e), "error"))} />;
 }
 
@@ -157,19 +156,19 @@ function JanitorPicker(props: { block?: boolean }) {
   return <ProfilePicker block={props.block} label="DevJanitor · 预设" follow="柚子现在选的" value={agent.choice.model} onChange={(model) => void janitorApi.agentSet({ model }).then((v) => qc.setQueryData(AGENT_KEY, v), (e) => toast(errorText(e), "error"))} />;
 }
 
-/** Importer (收支 → 导入): cloud presets only; none saved shows the first, as its panel does. */
+/** Importer (收支 → 导入): none saved shows the first, as its panel does. */
 function ImporterPicker(props: { block?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const status = useYouziStatus().data;
   const settings = useQuery({ queryKey: IMPORTER_KEY, queryFn: importerApi.settings }).data;
   if (!settings) return null;
-  const models = profileOptions(status, true);
+  const models = profileOptions(status);
   const value = [settings.model].find((m) => m && models.some((x) => x.value === m)) ?? models[0]?.value ?? null;
   const save = (model: string) => {
     const next: ImporterSettings = { ...settings, model };
     qc.setQueryData(IMPORTER_KEY, next);
     importerApi.save(next).then((saved) => qc.setQueryData(IMPORTER_KEY, saved), (e) => toast(errorText(e), "error"));
   };
-  return <ProfilePicker block={props.block} cloudOnly label="Importer · 预设" value={value} onChange={(m) => m && save(m)} />;
+  return <ProfilePicker block={props.block} label="Importer · 预设" value={value} onChange={(m) => m && save(m)} />;
 }

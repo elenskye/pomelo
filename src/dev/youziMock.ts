@@ -19,9 +19,8 @@ export function initYouzi(d: YouziDeps) {
   pSchedules.push(...pBuiltinSchedules());
 }
 
-// ---- 柚子 (youzi): simulated models (start 0.7 s → loading → ready 1.2 s), cloud list + keys, sessions with
-// a linear path, replies streamed over the Channel. `&youzi=ready` starts with a local model running.
-type PModel = { key: string; name: string; title: string; note: string | null; quant: string; alias: string; context: number; thinking: boolean; listed: boolean };
+// ---- 柚子 (youzi): simulated models, cloud list + keys, sessions with a linear path, replies streamed over the
+// Channel; the embedding / rerank services start and stop (0.6 s). `&youzi=ready` starts with a main conversation.
 type PIssue = { kind: string; title: string; message: string; details: string | null; actions: { kind: string; key?: string }[] };
 type PMsg = { id: number; role: "user" | "assistant"; content: string; reasoning: string; reasoningMs: number | null; state: string; createdAt: string; model: string | null; error: string | null };
 // ---- stored copies (files.rs) ----
@@ -29,15 +28,7 @@ type PFormat = "PDF" | "Markdown" | "文本" | "Word" | "PowerPoint" | "Excel" |
 type PArtifact = { id: number; name: string; format: PFormat; pageCount: number | null; byteCount: number; deleted: boolean; path: string; segments: string[]; rowCount?: number | null; url?: string | null };
 type PUsed = { attachments: number[] };
 const pToday = () => toYmd(new Date());
-const pModels: PModel[] = (
-  [
-    ["qwen14b", "Qwen3 14B", "Qwen3 14B Abliterated", "Q4_K_M", "qwen3-14b-abliterated", 16384, true],
-    ["qwen359b", "Qwen3.5 9B", "Qwen3.5 9B", "Q8_0", "qwen3.5-9b", 32768, true],
-    ["qwen35heretic9b", "Qwen3.5 9B Heretic", "Qwen3.5 9B Heretic ARA Refusals5", "Q8_0", "qwen3.5-9b-heretic-ara-refusals5", 32768, true],
-    ["ministral14b", "Ministral 3 14B", "Ministral 3 14B Abliterated", "Q4_K_M", "ministral-3-14b-abliterated", 16384, false],
-  ] as const
-).map(([key, name, title, quant, alias, context, thinking]) => ({ key, name, title, note: "模拟清单", quant, alias, context, thinking, listed: true }));
-/** A reply being written; model "local:<key>" | "cloud:<id>"; queued = waiting for the local model. */
+/** A reply being written; model "cloud:<id>"; queued = waiting to retry a busy cloud service. */
 type PAsk = { id: number; runId: number; questions: { question: string; kind: string; options: string[] }[]; answers: { picked: string[]; other: string }[] | null; state: string };
 type PRunState = { asking?: boolean; id: number; session: number; kind: "reply"; model: string; msg: PMsg | null; timer: number; done: (state: string, error: string | null) => void; reading?: { current: number; total: number; label: string } | null; queued?: boolean };
 type PCloud = { id: string; name: string; apiModel: string; service: string; contextWindow: number; maxOutputTokens: number; thinking: string; efforts: string[]; defaultEffort: string | null; price: { input: number; output: number; cacheRead: number } | null };
@@ -46,13 +37,11 @@ type PProfile = { id: string; name: string; model: string; thinking: boolean; ef
 const P_SERVICES = [["anthropic", "Anthropic"], ["openAI", "OpenAI"], ["google", "Gemini"], ["meta", "Meta"], ["aliyun", "Aliyun"], ["deepSeek", "DeepSeek"]] as const;
 const P_YUAN = ["aliyun", "deepSeek"];
 export const pky = {
-  active: (new URLSearchParams(location.search).get("youzi") === "ready" ? pModels[1] : null) as PModel | null,
-  readiness: (new URLSearchParams(location.search).get("youzi") === "ready" ? "ready" : "idle") as "idle" | "loading" | "ready",
-  op: null as null | { kind: "starting" | "switching" | "stopping"; model: PModel | null },
-  issue: null as PIssue | null,
+  /** The manifest can't be read (runtime.rs `Issue::catalog`); none in the mock. */
+  catalogIssue: null as PIssue | null,
   svc: {
-    embedding: { state: "stopped" as "stopped" | "starting" | "running", working: false, ours: false },
-    rerank: { state: "stopped" as "stopped" | "starting" | "running", working: false, ours: false },
+    embedding: { state: "stopped" as "stopped" | "starting" | "running", working: false, ours: false, model: "qwen3-embedding-0.6b" },
+    rerank: { state: "stopped" as "stopped" | "starting" | "running", working: false, ours: false, model: "jina-reranker-v3.5" },
   },
   /** 柚子现在选的 (profiles.rs): "profile:<id>". */
   selection: "profile:flash-max",
@@ -135,23 +124,18 @@ const pMaterial = (_s: PSession, chain: PNode[], used: PUsed) => {
   const arts = ids.map((id) => pky.artifacts.find((a) => a.id === id)!).filter((a) => a && !a.deleted);
   return arts.flatMap((a) => a.segments.map((seg, i) => ({ label: `${a.name} · ${a.format === "PDF" ? `第 ${i + 1} 页` : `第 ${i + 1} 段`}`, content: seg })));
 };
-const pPresent = () => {
-  const p = (dot: string, title: string, menuTitle = title, detail = "") => ({ dot, title, menuTitle, detail });
-  if (pky.op?.kind === "switching") return p("loading", `正在切换到 ${pky.op.model!.name}…`);
-  if (pky.op?.kind === "stopping") return p("loading", `正在停止 ${pky.op.model?.name ?? "聊天模型"}…`);
-  if (pky.op?.kind === "starting") return p("loading", `正在加载 ${pky.op.model!.name}…`);
-  if (pky.issue && (!pky.active || pky.issue.kind === "operation")) return p("error", "需要处理", "需要处理", pky.issue.title);
-  if (pky.active && pky.readiness === "ready") return p("ready", pky.active.name, `${pky.active.name} · 已就绪`, "已就绪");
-  if (pky.active) return p("loading", `正在加载 ${pky.active.name}…`);
-  return p("off", "未运行聊天模型", "未运行聊天模型", "未运行");
-};
+/** catalog.rs `preview`: the manifest's services. */
 const pSvcModels = {
-  embedding: { key: "mock-embedding", name: "Qwen3-Embedding-0.6B", title: "Qwen3-Embedding-0.6B", note: "模拟清单", quant: "Q8_0", context: 2048 },
-  rerank: { key: "mock-reranker", name: "Qwen3-Reranker-0.6B", title: "Qwen3-Reranker-0.6B", note: "模拟清单", quant: "Q8_0", context: 2048 },
+  embedding: [
+    { key: "qwen3-embedding-0.6b", id: "Qwen/Qwen3-Embedding-0.6B", name: "Qwen3-Embedding-0.6B", title: "Qwen3-Embedding-0.6B", note: "模拟清单", quant: "BF16", context: 8192, dimension: 1024 },
+    { key: "harrier-oss-v1-0.6b", id: "microsoft/harrier-oss-v1-0.6b", name: "Harrier OSS v1 0.6B", title: "harrier-oss-v1-0.6b", note: "模拟清单", quant: "BF16", context: 8192, dimension: 1024 },
+  ],
+  rerank: [{ key: "jina-reranker-v3.5", id: "jinaai/jina-reranker-v3.5", name: "jina-reranker-v3.5", title: "jina-reranker-v3.5", note: "模拟清单", quant: "BF16", context: 12288, candidates: 50 }],
 };
 const pSvcStatus = (svc: "embedding" | "rerank") => {
-  const s = pky.svc[svc];
-  return { ...s, text: s.working ? "正在处理…" : { stopped: "未运行", starting: "正在启动…", running: "已就绪" }[s.state], issue: null, model: pSvcModels[svc], models: [pSvcModels[svc]] };
+  const { model, ...s } = pky.svc[svc];
+  const models = pSvcModels[svc];
+  return { ...s, text: s.working ? "正在处理…" : { stopped: "未运行", starting: "正在启动…", running: "已就绪" }[s.state], issue: null, model: models.find((m) => m.key === model) ?? models[0], models };
 };
 // ---- 预设 (profiles.rs) and the monthly bill (bill.rs) ----
 /** 柚子现在选的 (a deleted one: the first). */
@@ -173,8 +157,7 @@ export const pRoute = (code?: string | null) => {
     if (!pky.keys.has(m.service)) throw `还没有保存 ${P_SERVICES.find(([c]) => c === m.service)?.[1] ?? m.service} 的 API Key（设置 → API）。`;
     return { modelName: prof.name, ability: m.thinking, on: prof.thinking, model: `cloud:${m.id}`, profile: prof };
   }
-  if (!pky.active || pky.readiness !== "ready" || pky.op) throw pky.op || pky.readiness === "loading" ? "模型还在加载，等它就绪再发送。" : "本地模型还没有运行。";
-  return { modelName: prof.name, ability: pky.active.thinking ? "switch" : "never", on: prof.thinking, model: `local:${pky.active.key}`, profile: prof };
+  throw "这个预设用的模型已经被删除了，请在「柚子 → 手册 → 预设」里改一下。";
 };
 /** profiles.rs `fitted`: a profile fitted to its model, or what's wrong. */
 const pFitProfile = (input: PProfile): PProfile => {
@@ -182,8 +165,7 @@ const pFitProfile = (input: PProfile): PProfile => {
   if (!x.name || [...x.name].length > 40 || [...x.name].some((c) => c < " ")) throw "预设名要写，最多 40 个字。";
   if ([...x.note].length > 500) throw "预设说明最多 500 个字。";
   const cloud = x.model?.startsWith("cloud:") ? pky.cloud.find((m) => `cloud:${m.id}` === x.model) : undefined;
-  const local = x.model?.startsWith("local:") ? pModels.find((m) => `local:${m.key}` === x.model) : undefined;
-  const fits = cloud ? { think: cloud.thinking, efforts: cloud.efforts, window: cloud.contextWindow, maxOutput: cloud.maxOutputTokens } : local ? { think: local.thinking ? "switch" : "never", efforts: [] as string[], window: local.context, maxOutput: Math.floor(local.context / 2) } : null;
+  const fits = cloud ? { think: cloud.thinking, efforts: cloud.efforts, window: cloud.contextWindow, maxOutput: cloud.maxOutputTokens } : null;
   if (!fits) throw "选一个模型。";
   x.thinking = fits.think === "never" ? false : fits.think === "always" ? true : !!x.thinking;
   const e = x.effort?.trim().toLowerCase() ?? null;
@@ -260,7 +242,7 @@ const pBillSummary = (month: string) => {
 const pStatus = () => ({
   mode: "mock",
   error: null,
-  local: { models: pModels, catalogError: null, active: pky.active, readiness: pky.readiness, served: pky.readiness === "ready" ? pky.active?.alias ?? null : null, working: !!pky.op, issue: pky.issue, presentation: pPresent() },
+  catalogIssue: pky.catalogIssue,
   embedding: pSvcStatus("embedding"),
   rerank: pSvcStatus("rerank"),
   selection: pSelected() ? `profile:${pSelected()!.id}` : "",
@@ -272,18 +254,8 @@ const pStatus = () => ({
   active: [...pky.runs.values()].map((r) => ({ run: r.id, session: r.session, kind: r.kind, model: r.model, reading: r.reading ?? null, queued: !!r.queued, asking: !!r.asking })),
   unseen: pTalk.unseen.size,
 });
-const pActivate = (key: string) => {
-  const m = pModels.find((x) => x.key === key);
-  if (!m) return void (pky.issue = { kind: "operation", title: `无法启动 ${key}`, message: "这个模型已不在模型清单中，所以没有启动。", details: null, actions: [{ kind: "openCatalog" }] });
-  pky.op = { kind: pky.active ? "switching" : "starting", model: m };
-  pky.issue = null;
-  pky.active = null;
-  pky.readiness = "idle";
-  setTimeout(() => ((pky.active = m), (pky.readiness = "loading")), 700);
-  setTimeout(() => ((pky.readiness = "ready"), (pky.op = null)), 1900);
-};
 const MOCK_REASONING = "用户想检查排版。先列出要覆盖的格式：标题、列表、引用、表格、代码，\n再放几处不该生效的输入，比如原始 HTML。";
-const MOCK_REPLY = "## 排版自检\n\n这是开发版的**模拟回复**，用来检查消息的显示；正式版才会连接真正的模型。\n这一行紧跟在上一行后面。\n\n### 列表\n\n1. 第一项：包含 `行内代码`\n2. 第二项，下面还有子项：\n   - 子项 A\n   - 子项 B，带一个[链接](https://example.com)\n3. 第三项\n\n> 引用段落：阅读旧消息时，界面不会被拉到底部。\n\n| 模型 | 量化 | 上下文 | 适合的任务 | 备注 |\n| --- | --- | --- | --- | --- |\n| Qwen3 14B | Q4_K_M | 16K | 中文写作、日常问答 | 会先思考再回答 |\n| Qwen3.5 9B | Q8_0 | 32K | 代码解释与长资料阅读 | 源自官方权重的转换版 |\n\n```rust\nfn greet(name: &str) -> String {\n    format!(\"你好，{name}\") // 这一行故意写得很长，用来检查长代码能否横向滚动而不撑破窗口\n}\n```\n\n行内公式 $E = mc^2$，金额 $5 和 $10 不是公式。独立公式：\n\n$$\\int_0^1 x^2\\,dx = \\frac{1}{3}$$\n\n这些应该原样显示：<b>不是粗体</b>。\n\n最后一段。";
+const MOCK_REPLY = "## 排版自检\n\n这是开发版的**模拟回复**，用来检查消息的显示；正式版才会连接真正的模型。\n这一行紧跟在上一行后面。\n\n### 列表\n\n1. 第一项：包含 `行内代码`\n2. 第二项，下面还有子项：\n   - 子项 A\n   - 子项 B，带一个[链接](https://example.com)\n3. 第三项\n\n> 引用段落：阅读旧消息时，界面不会被拉到底部。\n\n| 预设 | 接口 | 上下文 | 适合的任务 | 备注 |\n| --- | --- | --- | --- | --- |\n| Flash Max | DeepSeek | 1M | 中文写作、日常问答 | 会先思考再回答 |\n| Sonnet 写作 | Anthropic | 1M | 代码解释与长资料阅读 | 写作要求高的地方 |\n\n```rust\nfn greet(name: &str) -> String {\n    format!(\"你好，{name}\") // 这一行故意写得很长，用来检查长代码能否横向滚动而不撑破窗口\n}\n```\n\n行内公式 $E = mc^2$，金额 $5 和 $10 不是公式。独立公式：\n\n$$\\int_0^1 x^2\\,dx = \\frac{1}{3}$$\n\n这些应该原样显示：<b>不是粗体</b>。\n\n最后一段。";
 type Emit = (e: Record<string, unknown>) => void;
 // ---- v0.4 citations (youzi/cite.rs): passages, then search results, numbered ----
 type PSource = { n: number; kind: "record" | "passage" | "web"; module: string | null; recordKind: string | null; id: number | null; parent: number | null; day: string | null; artifactId: number | null; segment: number | null; title: string; detail: string | null; content: string; url?: string; kbSource?: number | null; kbPath?: string | null; pdfPage?: number; pdfLabel?: string; pdfRects?: [number, number, number, number][] };
@@ -383,7 +355,7 @@ const P_GROUPS = [
 ].map((g) => ({ ...g, choices: g.choices.map(([key, label, says]) => ({ key, label, says })) }));
 type PTrSettings = { source: string; target: string; model: string | null; prompt: string; keywords: Record<string, string> };
 const pTr = {
-  saved: { settings: { source: "auto", target: "zh-en", model: null, prompt: "", keywords: {} } as PTrSettings, input: "", output: "", error: null as string | null, note: null as string | null, modelName: null as string | null },
+  saved: { settings: { source: "auto", target: "zh-en", model: null, prompt: "", keywords: {} } as PTrSettings, input: "", output: "", error: null as string | null, modelName: null as string | null },
   running: false,
   status: null as string | null,
   timer: 0,
@@ -666,7 +638,7 @@ const pMcpInfo = () => {
   };
 };
 const pPart = (module: string, kind = "") => (module !== "finance" ? module : ["account", "assets"].includes(kind) ? "finance/assets" : "finance/flow");
-/** May go to the selected model (a local one: everything). */
+/** May go to the selected model. */
 const pSends = (module: string, kind = "") => !pOnCloud() || pDataCloud().find((x) => x.module === pPart(module, kind))?.allowed !== false;
 const pPartLabel = (module: string, kind = "") => pDataCloud().find((x) => x.module === pPart(module, kind))?.label ?? P_MODULES.find((m) => m[0] === module)?.[1] ?? module;
 const pMoney = (cents: number, cur: Cur = "CNY") => {
@@ -717,7 +689,7 @@ const pLookup = (module: string, args: Record<string, string>): PQuery => {
   const today = ipc.mockToday();
   if (!pSends(module, args.view)) {
     const part = pPartLabel(module, args.view);
-    return { module: pPart(module, args.view), label: `${part} · 不发给云端，没看`, state: "blocked", result: `没有查：${part}的数据不发给云端模型。请在回答开头写明「${part}不发给云端，这部分没看」，并提醒可以换本地模型再问。`, records: [] };
+    return { module: pPart(module, args.view), label: `${part} · 不发给云端，没看`, state: "blocked", result: `没有查：${part}的数据不发给云端模型。请在回答开头写明「${part}不发给云端，这部分没看」。`, records: [] };
   }
   const q = (l: string, lines: string[], records: PQuery["records"] = []): PQuery => ({ module, label: `${label} · ${l}`, state: "ok", result: lines.join("\n"), records });
   if (module === "jobs" && args.view === "follow_up") {
@@ -1472,9 +1444,9 @@ const P_SKILLS: PSkillDef[] = [
   { key: "books", name: "general-book-lookup", tool: "pomelo_find_book", flow: [{"kind":"step","text":"书名（和作者）"},{"kind":"step","text":"Wikidata 按书名找，作者对得上的优先"},{"kind":"check","ask":"Wikidata 没找到？","yes":"是","side":["Open Library 按书名找","也没有就说查不到，不编"],"join":"作者 · 国家 · 类型","no":"找到了"},{"kind":"step","text":"Open Library 核对作者"},{"kind":"check","ask":"作者对不上？","yes":"是","side":["以 Wikidata 为准，注明不一样"],"join":"作者 · 国家 · 类型","no":"对得上"},{"kind":"step","text":"作者 · 国家 · 类型"}], features: ["查书的作者、国家、类型，回答标出处","书影面板的「补全」「一句话填好」","柚子提议新书时补上作者、国家、类型","发出去的只有书名（和作者）"], keys: [], auto: true },
   { key: "films", name: "general-film-lookup", tool: "pomelo_find_film", flow: [{"kind":"step","text":"名称（和导演）"},{"kind":"step","text":"Wikidata 按名称找，导演对得上的优先"},{"kind":"check","ask":"Wikidata 没找到？","yes":"是","side":["TMDb（填了 Token）或 Jikan 按名称找","也没有就说查不到，不编"],"join":"导演 · 国家 · 类型","no":"找到了"},{"kind":"check","ask":"电影、剧集，填了 TMDb Token？","yes":"是","side":["TMDb 核对导演"],"join":"导演 · 国家 · 类型","no":"否"},{"kind":"check","ask":"是动漫？","yes":"是","side":["Jikan 核对"],"join":"导演 · 国家 · 类型","no":"否"},{"kind":"step","text":"不核对，只用 Wikidata"},{"kind":"step","text":"导演 · 国家 · 类型"}], features: ["查电影、剧集、动漫的导演、国家、类型，回答标出处","书影面板的「补全」「一句话填好」，柚子提议新影视时补上","没填 TMDb Token 时电影、剧集只用 Wikidata","发出去的只有名称（和导演）"], keys: [{ account: "tmdb", label: "TMDb Read Access Token", required: false }], auto: true },
   { key: "web", name: "general-web-search", tool: "pomelo_web_search", flow: [{"kind":"step","text":"问题"},{"kind":"check","ask":"用了斜杠命令或「联网」？","yes":"是","side":["先拿问题直接搜一次，结果和问题一起给柚子"],"join":"柚子写搜索词","no":"否"},{"kind":"step","text":"柚子写搜索词"},{"kind":"step","text":"Tavily 搜索，读搜到的网页摘要"},{"kind":"again","text":"不够就换个词再搜（一条回答最多查 4 轮）","back":"柚子写搜索词"},{"kind":"step","text":"回答带来源"}], features: ["上网查新的信息，回答带来源，点了用浏览器打开","用斜杠命令时直接拿问题去搜（可能带上私人内容）","搜到的存进对话，追问还用得上","定时任务不用按「联网」，打开了、填了 Key 就能自己搜","要填 Tavily API Key"], keys: [{ account: "tavily", label: "Tavily API Key", required: true }], auto: false },
-  { key: "files", name: "general-file-reader", tool: "pomelo_file", flow: [{"kind":"step","text":"这个问题带的文件"},{"kind":"check","ask":"放得进这次的篇幅？","yes":"是","side":["全文随问题发给模型"],"join":"回答标出处","no":"放不下"},{"kind":"step","text":"先给目录和按问题挑出的段落"},{"kind":"step","text":"柚子按段号读 / 按字找"},{"kind":"again","text":"不够就再读（一条回答最多查 4 轮）","back":"柚子按段号读 / 按字找"},{"kind":"check","ask":"问到文档里的图？","yes":"是","side":["列出 Word、PowerPoint、PDF 里的图片","云端模型看一张（PDF 看整页），本地模型看不了"],"join":"回答标出处","no":"否"},{"kind":"step","text":"回答标出处"}], features: ["读附件：看目录、按段号读、按字找","资料太长时先给目录和按问题挑出的段落，再读需要的部分","云端模型能看 Word、PowerPoint 里的图片和 PDF 的整页，一个回答最多 8 张","只读已经带上的文件，不碰别的文件","内容只随这个问题发给你选的模型"], keys: [], auto: true },
+  { key: "files", name: "general-file-reader", tool: "pomelo_file", flow: [{"kind":"step","text":"这个问题带的文件"},{"kind":"check","ask":"放得进这次的篇幅？","yes":"是","side":["全文随问题发给模型"],"join":"回答标出处","no":"放不下"},{"kind":"step","text":"先给目录和按问题挑出的段落"},{"kind":"step","text":"柚子按段号读 / 按字找"},{"kind":"again","text":"不够就再读（一条回答最多查 4 轮）","back":"柚子按段号读 / 按字找"},{"kind":"check","ask":"问到文档里的图？","yes":"是","side":["列出 Word、PowerPoint、PDF 里的图片","云端模型看一张（PDF 看整页）"],"join":"回答标出处","no":"否"},{"kind":"step","text":"回答标出处"}], features: ["读附件：看目录、按段号读、按字找","资料太长时先给目录和按问题挑出的段落，再读需要的部分","云端模型能看 Word、PowerPoint 里的图片和 PDF 的整页，一个回答最多 8 张","只读已经带上的文件，不碰别的文件","内容只随这个问题发给你选的模型"], keys: [], auto: true },
   { key: "kb", name: "general-knowledge-base", tool: "pomelo_kb", flow: [{"kind":"step","text":"问题"},{"kind":"step","text":"选库：对话选的和 Inbox，没选就全部"},{"kind":"check","ask":"用的是云端模型？","yes":"是","side":["跳过设成不发给云端的文件夹"],"join":"找段落 / 列文件 / 读整篇","no":"否"},{"kind":"step","text":"找段落 / 列文件 / 读整篇"},{"kind":"check","ask":"是图片、扫描件或文档里的图？","yes":"是","side":["按意思找不到，只认文件名；云端模型能看"],"join":"回答标出处","no":"否"},{"kind":"again","text":"不够就再查（一条回答最多查 4 轮）","back":"找段落 / 列文件 / 读整篇"},{"kind":"step","text":"回答标出处"}], features: ["按问题在知识库里找相关的段落","列出库里有哪些文件，整篇读一个文件（看目录、按段读、按字找）","图片和扫描件按意思找不到，云端模型能看，Word、PowerPoint、PDF 里嵌的图片也能看","用云端模型时不查不发给云端的文件夹"], keys: [], auto: true },
-  { key: "pdf", name: "general-pdf-toolkit", tool: "pdf_read", flow: [{"kind":"step","text":"这个问题带的 PDF、知识库里的 PDF"},{"kind":"step","text":"柚子按页读 / 按字找 / 看目录 / 看信息"},{"kind":"check","ask":"扫描的页？","yes":"是","side":["在这台 Mac 上识别（断网也行）"],"join":"回答按页标出处","no":"有字"},{"kind":"check","ask":"要看某一页的样子？","yes":"是","side":["现画那一页给云端模型（本地模型看不了）"],"join":"回答按页标出处","no":"否"},{"kind":"again","text":"不够就再读（一条回答最多查 4 轮）","back":"柚子按页读 / 按字找 / 看目录 / 看信息"},{"kind":"check","ask":"公式、复杂排版要准（Mathpix）？","yes":"是","side":["先报价","一次超过 $0.5 或所有 App 最近 24 小时合计超过 $5：问你","只上传那几页，记进引擎的账本"],"join":"回答按页标出处","no":"否"},{"kind":"step","text":"回答按页标出处"}], features: ["读附件和知识库里的 PDF：按页读、按字找（繁简、跨行也找得到）、看目录和信息","扫描的页在这台 Mac 上识别，云端模型能看某一页的样子","出处按原文件的页码，点开直接看那一页（找到的字画出来）","公式、复杂排版能交给 Mathpix（用 Pub2MD 填的 Key）：一次超过 $0.5 或所有 App 最近 24 小时合计超过 $5 才问你","只读这次能读的 PDF，不碰别的文件"], keys: [], auto: true },
+  { key: "pdf", name: "general-pdf-toolkit", tool: "pdf_read", flow: [{"kind":"step","text":"这个问题带的 PDF、知识库里的 PDF"},{"kind":"step","text":"柚子按页读 / 按字找 / 看目录 / 看信息"},{"kind":"check","ask":"扫描的页？","yes":"是","side":["在这台 Mac 上识别（断网也行）"],"join":"回答按页标出处","no":"有字"},{"kind":"check","ask":"要看某一页的样子？","yes":"是","side":["现画那一页给云端模型"],"join":"回答按页标出处","no":"否"},{"kind":"again","text":"不够就再读（一条回答最多查 4 轮）","back":"柚子按页读 / 按字找 / 看目录 / 看信息"},{"kind":"check","ask":"公式、复杂排版要准（Mathpix）？","yes":"是","side":["先报价","一次超过 $0.5 或所有 App 最近 24 小时合计超过 $5：问你","只上传那几页，记进引擎的账本"],"join":"回答按页标出处","no":"否"},{"kind":"step","text":"回答按页标出处"}], features: ["读附件和知识库里的 PDF：按页读、按字找（繁简、跨行也找得到）、看目录和信息","扫描的页在这台 Mac 上识别，云端模型能看某一页的样子","出处按原文件的页码，点开直接看那一页（找到的字画出来）","公式、复杂排版能交给 Mathpix（用 Pub2MD 填的 Key）：一次超过 $0.5 或所有 App 最近 24 小时合计超过 $5 才问你","只读这次能读的 PDF，不碰别的文件"], keys: [], auto: true },
   { key: "word", name: "general-word-toolkit", tool: "word_read", flow: [{"kind":"step","text":"这个问题带的 Word、知识库里的 Word（.docx 能改）"},{"kind":"step","text":"先看结构、按段落编号读或按字找（读的是原文件现在的样子）"},{"kind":"check","ask":"要改或新建？","yes":"否","side":["回答标出处"],"join":"","no":"是"},{"kind":"check","ask":"装着的 engine 能改？","yes":"否","side":["只读，插件库里说要新的 engine"],"join":"","no":"能"},{"kind":"step","text":"柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建"},{"kind":"check","ask":"有一处没做成？","yes":"是","side":["整批不做，原因交给柚子"],"join":"柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建","no":"没有"},{"kind":"check","ask":"新建、写了文件夹？","yes":"是","side":["没允许过的问你（允许了记住；不允许或没人能问 → 桌面）"],"join":"改好这一步，接着改就照改完的样子","no":"否"},{"kind":"step","text":"改好这一步，接着改就照改完的样子"},{"kind":"again","text":"还要改（一条回答只改一个文件）","back":"柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建"},{"kind":"check","ask":"Word 里开着、受保护、开发版不能直接改？","yes":"是","side":["放进确认卡片（第几步、每一段改前改后），标上为什么","你勾选（只能取消最后一步的）、点「写入文件」","还开着 → 先关；文件被改过 → 不写","从原文件照勾的重做、留一份原来的、写入"],"join":"卡片上「已写入」和「撤销」（30 天内）","no":"否"},{"kind":"check","ask":"回答结束时文件被改过？","yes":"是","side":["不写，卡片上写原因"],"join":"","no":"没有"},{"kind":"step","text":"留一份原来的，写入文件（新建的存进桌面或那个文件夹，同名加序号）"},{"kind":"step","text":"卡片上「已写入」和「撤销」（30 天内）"},{"kind":"check","ask":"点「撤销」时文件又被改过？","yes":"是","side":["问你「改过 · 照样撤销」：照样撤就先留一份现在的"],"join":"回到这条回答之前（新建的移到废纸篓）","no":"没有"},{"kind":"step","text":"回到这条回答之前（新建的移到废纸篓）"}], features: ["读 .docx、.doc、.rtf、.odt：看结构、按段落编号读、按字找、读公式", "改字（格式原样，要留痕就写成修订）、表格、批注、接受或拒绝修订、照模板填、图片；修订和批注署名「柚子」", "新建一个 .docx：存到桌面，你说了文件夹就问一次、记住", "直接改、回答结束时写进去，卡片上一键撤销（30 天）；Word 里开着的、受保护的地方的先进确认卡片，你勾了才写；只改附件和知识库里的 .docx，文件被改过就不写", "开发版不借这台 Mac 的 Word；页图只给云端模型", "定时任务也能用：一样直接改，撤销在那次的对话里"], keys: [], auto: true },
   { key: "text", name: "general-text-toolkit", tool: "pomelo_text", flow: [{"kind":"step","text":"附件或知识库里的 Markdown / 文本，读成编号的段落"},{"kind":"step","text":"柚子改段（同一段再改就换掉）"},{"kind":"check","ask":"在受保护的地方、开发版不能直接改？","yes":"是","side":["放进确认卡片，标上为什么","你勾选、点「写入文件」","文件被改过 → 不写","留一份原来的、写入"],"join":"卡片上「已写入」和「撤销」（30 天内）","no":"否"},{"kind":"check","ask":"回答结束时文件被改过？","yes":"是","side":["不写，卡片上写原因"],"join":"","no":"没有"},{"kind":"step","text":"留一份原来的，写入文件（保留原来的换行和编码）"},{"kind":"step","text":"卡片上「已写入」和「撤销」（30 天内）"},{"kind":"check","ask":"点「撤销」时文件又被改过？","yes":"是","side":["问你「改过 · 照样撤销」：照样撤就先留一份现在的"],"join":"回到这条回答之前","no":"没有"},{"kind":"step","text":"回到这条回答之前"}], features: ["改段、删段", "保留原来的换行和编码", "直接改、回答结束时写进去，卡片上一键撤销（30 天）；受保护的地方的先进确认卡片", "只改附件和知识库里的这类文件；文件被改过就不写", "定时任务也能用：一样直接改，撤销在那次的对话里"], keys: [], auto: true },
   { key: "excel", name: "general-excel-toolkit", tool: "excel_read", flow: [{"kind":"step","text":"这个问题带的表格、知识库里的表格（.xlsx、.xlsm、.csv、.tsv 能改）"},{"kind":"step","text":"先看结构、按行号读或按字找（读的是原文件现在的样子）"},{"kind":"check","ask":"要改或新建？","yes":"否","side":["回答标出处"],"join":"","no":"是"},{"kind":"check","ask":"装着的 engine 能改？","yes":"否","side":["只读，插件库里说要新的 engine"],"join":"","no":"能"},{"kind":"step","text":"柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象"},{"kind":"check","ask":"有一处被拒绝？","yes":"是","side":["整批不做，原因交给柚子"],"join":"柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象","no":"没有"},{"kind":"check","ask":"新建、写了文件夹？","yes":"是","side":["没允许过的问你（允许了记住；不允许或没人能问 → 桌面）"],"join":"改好这一步，接着改就照改完的样子","no":"否"},{"kind":"step","text":"改好这一步，接着改就照改完的样子"},{"kind":"again","text":"还要改（一条回答只改一个文件）","back":"柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象"},{"kind":"check","ask":"Excel 里开着、受保护、开发版不能直接改？","yes":"是","side":["放进确认卡片（第几步、每一处改动），标上为什么","你勾选（只能取消最后一步的）、点「写入文件」","还开着 → 先关；文件被改过 → 不写","从原文件照勾的重做、留一份原来的、写入"],"join":"卡片上「已写入」和「撤销」（30 天内）","no":"否"},{"kind":"check","ask":"回答结束时文件被改过？","yes":"是","side":["不写，卡片上写原因"],"join":"","no":"没有"},{"kind":"step","text":"留一份原来的，写入文件（新建的存进桌面或那个文件夹，同名加序号）"},{"kind":"step","text":"卡片上「已写入」和「撤销」（30 天内）"},{"kind":"check","ask":"点「撤销」时文件又被改过？","yes":"是","side":["问你「改过 · 照样撤销」：照样撤就先留一份现在的"],"join":"回到这条回答之前（新建的移到废纸篓）","no":"没有"},{"kind":"step","text":"回到这条回答之前（新建的移到废纸篓）"}], features: ["读 .xlsx、.xlsm、.xls、.xlsb、.ods、CSV、TSV：按行号读、按条件查、按字找", "改格子和公式、增删行列（下面的公式跟着挪）、排序、填充、格式、表、图表、图片、表格对象", "新建一个 .xlsx：存到桌面，你说了文件夹就问一次、记住", "直接改、回答结束时写进去，卡片上一键撤销（30 天）；Excel 里开着的、受保护的地方的先进确认卡片，你勾了才写；只改附件和知识库里的，文件被改过就不写", "开发版不借这台 Mac 的 Excel；页图只给云端模型", "定时任务也能用：一样直接改，撤销在那次的对话里"], keys: [], auto: true },
@@ -1503,16 +1475,16 @@ const pHbTool = (name: string, label: string, group: string, effect: "read" | "o
 const P_HB_VIEW = pHbParam("view", "string", true, "查哪一种：agenda / goals / done …");
 // 柚子手册's 子代理 flows (handbook.rs `FLOWS`; `cargo test handbook_flows_json -- --ignored --nocapture`); Atlas's is pYearlyFlow
 const P_AGENT_FLOWS: Record<string, unknown[]> = {
-  "translate": [{"kind":"step","text":"原文：页面上写的，或柚子委派的"},{"kind":"step","text":"定方向（中英互译：中文多译英，否则译中）"},{"kind":"check","ask":"选的本地模型没在运行？","yes":"是","side":["有别的在运行就用它，没有就启动"],"join":"按换行、句末切成放得下的几段","no":"否"},{"kind":"step","text":"按换行、句末切成放得下的几段"},{"kind":"step","text":"下一段交给模型（带上一段的结尾）"},{"kind":"check","ask":"译文被截断？","yes":"是","side":["停下：写好的留着"],"join":"","no":"否"},{"kind":"again","text":"还有没翻的段","back":"下一段交给模型（带上一段的结尾）"},{"kind":"step","text":"译文边写边存，停止时写好的留着"}],
+  "translate": [{"kind":"step","text":"原文：页面上写的，或柚子委派的"},{"kind":"step","text":"定方向（中英互译：中文多译英，否则译中）"},{"kind":"step","text":"按换行、句末切成放得下的几段"},{"kind":"step","text":"下一段交给模型（带上一段的结尾）"},{"kind":"check","ask":"译文被截断？","yes":"是","side":["停下：写好的留着"],"join":"","no":"否"},{"kind":"again","text":"还有没翻的段","back":"下一段交给模型（带上一段的结尾）"},{"kind":"step","text":"译文边写边存，停止时写好的留着"}],
   "pub2md": [{"kind":"step","text":"一份文档：PDF、Word、图片或文本"},{"kind":"check","ask":"文本，或同样的文件提取过？","yes":"是","side":["直接用，不上传"],"join":"原文.mmd 和图片","no":"否"},{"kind":"check","ask":"超过花钱规则？","yes":"是","side":["停下，等你点「上传」"],"join":"交给 Mathpix 提取","no":"否"},{"kind":"step","text":"交给 Mathpix 提取"},{"kind":"step","text":"原文.mmd 和图片"},{"kind":"check","ask":"只提取？","yes":"是","side":["另存为选的格式"],"join":"","no":"否"},{"kind":"step","text":"切成块（英译中时同时定术语表）"},{"kind":"step","text":"工作模型整理或翻译一块"},{"kind":"check","ask":"请求失败？","yes":"是","side":["过一会再问，再不行换备用模型"],"join":"工作模型整理或翻译一块","no":"否"},{"kind":"check","ask":"程序检查没过？","yes":"是","side":["把关模型选：重做、拆开、自己做、接受或停下"],"join":"工作模型整理或翻译一块","no":"过了"},{"kind":"check","ask":"精修开着？","yes":"是","side":["把关模型挑错改字"],"join":"存下进度（停了能「继续」）","no":"否"},{"kind":"step","text":"存下进度（停了能「继续」）"},{"kind":"again","text":"还有没做完的块（几块同时做）","back":"工作模型整理或翻译一块"},{"kind":"check","ask":"要翻译？","yes":"是","side":["把关模型通读全文，改跨块的问题"],"join":"写出译文、整理稿、术语表和日志","no":"否"},{"kind":"step","text":"写出译文、整理稿、术语表和日志"},{"kind":"check","ask":"选了另存为？","yes":"是","side":["Mathpix 转成 Word、PDF 等（不收费）"],"join":"结果在输出文件夹","no":"否"},{"kind":"step","text":"结果在输出文件夹"}],
-  "seeker": [{"kind":"step","text":"你点一个功能：选材、审查、润色……"},{"kind":"check","ask":"云端模型，Seeker 没允许发云端？","yes":"是","side":["不发：请你打开，或换本地模型"],"join":"","no":"否"},{"kind":"check","ask":"选材、审查、Summary，简历挂了岗位？","yes":"是","side":["按 JD 找这家公司资料里最像的段落"],"join":"读这项功能的规则、事实和经历档案","no":"否"},{"kind":"step","text":"读这项功能的规则、事实和经历档案"},{"kind":"check","ask":"超出模型的上下文？","yes":"是","side":["停下：请你少用些规则、素材，或换模型"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次（不用工具，最多等 5 分钟）"},{"kind":"check","ask":"回答被截断？","yes":"是","side":["停下：请你缩小范围再试"],"join":"","no":"否"},{"kind":"check","ask":"选材、润色一条素材？","yes":"是","side":["编号对不上就整个不用","建议回到页面，你看了再采用"],"join":"","no":"否"},{"kind":"step","text":"按短名写成批注，认不出的那条丢掉"},{"kind":"step","text":"批注留在草稿上（一步撤销），你采用或不要"}],
+  "seeker": [{"kind":"step","text":"你点一个功能：选材、审查、润色……"},{"kind":"check","ask":"云端模型，Seeker 没允许发云端？","yes":"是","side":["不发：请你打开"],"join":"","no":"否"},{"kind":"check","ask":"选材、审查、Summary，简历挂了岗位？","yes":"是","side":["按 JD 找这家公司资料里最像的段落"],"join":"读这项功能的规则、事实和经历档案","no":"否"},{"kind":"step","text":"读这项功能的规则、事实和经历档案"},{"kind":"check","ask":"超出模型的上下文？","yes":"是","side":["停下：请你少用些规则、素材，或换模型"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次（不用工具，最多等 5 分钟）"},{"kind":"check","ask":"回答被截断？","yes":"是","side":["停下：请你缩小范围再试"],"join":"","no":"否"},{"kind":"check","ask":"选材、润色一条素材？","yes":"是","side":["编号对不上就整个不用","建议回到页面，你看了再采用"],"join":"","no":"否"},{"kind":"step","text":"按短名写成批注，认不出的那条丢掉"},{"kind":"step","text":"批注留在草稿上（一步撤销），你采用或不要"}],
   "rater": [{"kind":"step","text":"你点一个功能：补题、练习、面试、复盘……"},{"kind":"check","ask":"云端模型，Seeker 没允许发云端？","yes":"是","side":["不发（Rater 照 Seeker 的设置）"],"join":"","no":"否"},{"kind":"check","ask":"复盘 · 记录？","yes":"是","side":["开一个只给这次复盘的对话","模型边问边填复盘表","你确认：存成复盘、删掉对话"],"join":"","no":"否"},{"kind":"step","text":"读规则、答案骨架和要用的资料"},{"kind":"check","ask":"超出模型的上下文？","yes":"是","side":["停下：请你少选些，或换模型"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次，给 JSON（最多等 5 分钟）"},{"kind":"check","ask":"被截断，或编号、条数对不上？","yes":"是","side":["停下：请你重试或换模型"],"join":"","no":"否"},{"kind":"check","ask":"补题、润色答案、挑卡？","yes":"是","side":["列在页面上，你勾选、采用才写"],"join":"","no":"否"},{"kind":"step","text":"追问、点评、速查卡、总结直接存下（一步撤销）"},{"kind":"step","text":"要进题库或规则的，你点了才写"}],
-  "importer": [{"kind":"step","text":"你选几份账单：Excel、PDF、截图"},{"kind":"check","ask":"本地模型，或收支不发云端、隐藏着？","yes":"是","side":["用不了：换预设或改设置"],"join":"","no":"否"},{"kind":"step","text":"Excel 变成编号的行，PDF、截图变成图片"},{"kind":"step","text":"分几份同时让模型读出每一笔"},{"kind":"check","ask":"回答太长被截断？","yes":"是","side":["这份拆成两半再读"],"join":"分几份同时让模型读出每一笔","no":"否"},{"kind":"check","ask":"有 Excel 行漏了？","yes":"是","side":["再问一次，还漏就单列一行待核对"],"join":"逐个值检查，不对的留空、标疑点","no":"否"},{"kind":"step","text":"逐个值检查，不对的留空、标疑点"},{"kind":"step","text":"存成一批待核对的行（一步撤销）"},{"kind":"step","text":"模型查重：合并、算新的，或问你"},{"kind":"check","ask":"要合并，但金额、日期、渠道对不上？","yes":"是","side":["不合并，改成问你"],"join":"你核对后入账（一步撤销）","no":"否"},{"kind":"step","text":"你核对后入账（一步撤销）"}],
+  "importer": [{"kind":"step","text":"你选几份账单：Excel、PDF、截图"},{"kind":"check","ask":"收支不发云端、隐藏着？","yes":"是","side":["用不了：请你改设置"],"join":"","no":"否"},{"kind":"step","text":"Excel 变成编号的行，PDF、截图变成图片"},{"kind":"step","text":"分几份同时让模型读出每一笔"},{"kind":"check","ask":"回答太长被截断？","yes":"是","side":["这份拆成两半再读"],"join":"分几份同时让模型读出每一笔","no":"否"},{"kind":"check","ask":"有 Excel 行漏了？","yes":"是","side":["再问一次，还漏就单列一行待核对"],"join":"逐个值检查，不对的留空、标疑点","no":"否"},{"kind":"step","text":"逐个值检查，不对的留空、标疑点"},{"kind":"step","text":"存成一批待核对的行（一步撤销）"},{"kind":"step","text":"模型查重：合并、算新的，或问你"},{"kind":"check","ask":"要合并，但金额、日期、渠道对不上？","yes":"是","side":["不合并，改成问你"],"join":"你核对后入账（一步撤销）","no":"否"},{"kind":"step","text":"你核对后入账（一步撤销）"}],
   "janitor": [{"kind":"step","text":"你说一句、柚子委派，或插上硬盘自动看"},{"kind":"step","text":"带上 SKILL 和这次扫描、备份的情况"},{"kind":"step","text":"模型看名字和大小，跑只读命令"},{"kind":"again","text":"不够就再看、再搜（一条回答最多 12 轮）","back":"模型看名字和大小，跑只读命令"},{"kind":"step","text":"提议卡片：废纸篓、命令、一键清理、硬盘上改名"},{"kind":"check","ask":"路径不在，或碰到不能动的地方？","yes":"是","side":["不出卡片，告诉模型"],"join":"","no":"否"},{"kind":"check","ask":"命令含 sudo？","yes":"是","side":["只给命令，你去终端跑"],"join":"","no":"否"},{"kind":"check","ask":"碰到受保护的地方？","yes":"是","side":["标「受保护」，执行前再确认一次"],"join":"你点了才执行","no":"否"},{"kind":"step","text":"你点了才执行"},{"kind":"step","text":"规则能撤销并重扫；别的都不能撤销"}],
   "worker": [{"kind":"step","text":"柚子委派一件事，只带它和点名的材料"},{"kind":"check","ask":"已经有 3 个在做？","yes":"是","side":["排队，空出一个就开始"],"join":"开一个后台对话，用 Worker 的预设","no":"否"},{"kind":"step","text":"开一个后台对话，用 Worker 的预设"},{"kind":"step","text":"读文件、联网搜索、查柚儿园的数据（只读）"},{"kind":"again","text":"不够就再查（一条回答最多 4 轮）","back":"读文件、联网搜索、查柚儿园的数据（只读）"},{"kind":"step","text":"写结论：先说结果，再写要点和出处"},{"kind":"check","ask":"你按了停止？","yes":"是","side":["已经写的就是结论"],"join":"等主对话空下来，接回结论，柚子说一句","no":"否"},{"kind":"step","text":"等主对话空下来，接回结论，柚子说一句"}],
   "tidy": [{"kind":"step","text":"每分钟看一遍各个对话（在写的子对话跳过）"},{"kind":"step","text":"停了 30 分钟或一段太长，就分出一段"},{"kind":"step","text":"整理的模型给每段写话题和摘要（3 次不成就算了）"},{"kind":"check","ask":"段过了 7 天，或周过了 12 周？","yes":"是","side":["合成这一周、这个月的摘要"],"join":"记忆本要整理（你叫了或常驻太多）就整理","no":"否"},{"kind":"step","text":"记忆本要整理（你叫了或常驻太多）就整理"},{"kind":"step","text":"主对话的段存进向量，以后按意思找回"},{"kind":"step","text":"下次提问：最近的原文照发，更早的换成摘要"}],
-  "helper-write": [{"kind":"step","text":"你点润色、续写，或英文标题和摘要"},{"kind":"check","ask":"笔记，或加密、在废纸篓里的文章？","yes":"是","side":["不帮，直接说"],"join":"","no":"否"},{"kind":"check","ask":"本地还是云端？","yes":"本地","side":["有在运行的就用它，没有就启动"],"join":"模型回答一次（只给这段文字和要求）","no":"云端"},{"kind":"check","ask":"这个模块不许发云端？","yes":"是","side":["不发：请你换本地模型"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次（只给这段文字和要求）"},{"kind":"check","ask":"什么都没写出？","yes":"是","side":["说没写出，请你再试"],"join":"","no":"否"},{"kind":"step","text":"只留改好的文字，你决定用不用"}],
-  "helper-fill": [{"kind":"step","text":"你点补全、拆子任务、一句话填好……"},{"kind":"check","ask":"补全书、影视，检索全查到了？","yes":"是","side":["直接填，不叫模型"],"join":"","no":"否"},{"kind":"check","ask":"本地还是云端？","yes":"本地","side":["有在运行的就用它，没有就启动"],"join":"模型回答一次，给 JSON（带上字段和类型）","no":"云端"},{"kind":"check","ask":"这个模块不许发云端？","yes":"是","side":["不发：请你换本地模型"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次，给 JSON（带上字段和类型）"},{"kind":"step","text":"逐个字段核对，对不上的丢掉"},{"kind":"check","ask":"补全或一句话填好书、影视？","yes":"是","side":["检索查到的优先"],"join":"填进面板或列出来让你挑，你保存才写","no":"否"},{"kind":"step","text":"填进面板或列出来让你挑，你保存才写"}],
+  "helper-write": [{"kind":"step","text":"你点润色、续写，或英文标题和摘要"},{"kind":"check","ask":"笔记，或加密、在废纸篓里的文章？","yes":"是","side":["不帮，直接说"],"join":"","no":"否"},{"kind":"check","ask":"这个模块不许发云端？","yes":"是","side":["不发：直接说"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次（只给这段文字和要求）"},{"kind":"check","ask":"什么都没写出？","yes":"是","side":["说没写出，请你再试"],"join":"","no":"否"},{"kind":"step","text":"只留改好的文字，你决定用不用"}],
+  "helper-fill": [{"kind":"step","text":"你点补全、拆子任务、一句话填好……"},{"kind":"check","ask":"补全书、影视，检索全查到了？","yes":"是","side":["直接填，不叫模型"],"join":"","no":"否"},{"kind":"check","ask":"这个模块不许发云端？","yes":"是","side":["不发：直接说"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次，给 JSON（带上字段和类型）"},{"kind":"step","text":"逐个字段核对，对不上的丢掉"},{"kind":"check","ask":"补全或一句话填好书、影视？","yes":"是","side":["检索查到的优先"],"join":"填进面板或列出来让你挑，你保存才写","no":"否"},{"kind":"step","text":"填进面板或列出来让你挑，你保存才写"}],
 };
 /** Worker's preset (delegate.rs `WORKER_PREF`; null = 柚子现在选的). */
 let pWorkerModel: string | null = null;
@@ -2408,12 +2380,8 @@ const pAdd = (s: PSession, role: "user" | "assistant", content: string, parent: 
   return n;
 };
 /** The model a new reply goes to now (柚子现在选的's). */
-const pModelNow = () => {
-  const x = pSelected();
-  return x?.model.startsWith("cloud:") ? x.model : `local:${pky.active?.key ?? ""}`;
-};
+const pModelNow = () => pSelected()?.model ?? "";
 const pBusyIn = (session: number | null | undefined) => session != null && [...pky.runs.values()].some((r) => r.session === session);
-const pLocalBusy = () => [...pky.runs.values()].some((r) => r.model.startsWith("local:"));
 /** `session`: the conversation the reply goes in (its slot must be free; null = a new one). The profile decides 思考 (`on`). */
 const pTarget = (session: number | null = null) => {
   if (pBusyIn(session)) throw "这个对话正在生成回复，等它写完或先停止。";
@@ -2594,7 +2562,7 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
       }, 300);
     } else if (!a.readOnly && ownCall(prompt, ipc.mockToday().slice(0, 4)) && (s.kind !== "side" || ownCall(prompt, ipc.mockToday().slice(0, 4))!.tool !== "side")) {
       // 自己做 / 往知识库加 (own.rs, act/kb.rs `mock_call`): a 定时任务 made, a page opened, a card item; what's missing is asked
-      // first (a cloud model: a fill-in card; a local one: in the reply)
+      // first (a fill-in card)
       const qs: PQuery[] = [];
       pky.queries.set(msg.id, qs);
       const say = (text: string) => void (run.timer = pStream(msg, thinking, prompt, emit, done, `这是开发版的**模拟回答**：${text}`));
@@ -2604,7 +2572,6 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
         emit({ kind: "query", ...q });
       };
       const ask = (what: string, then: (said: string) => void) => {
-        if (!model.startsWith("cloud:")) return say(`还差${what}，你说一下？`);
         const card: PAsk = { id: ipc.id(), runId, answers: null, state: "waiting", questions: [{ question: `模拟：${what}？`, kind: "fill", options: [] }] };
         pky.asks.set(msg.id, [card]);
         run.asking = true;
@@ -2805,20 +2772,7 @@ const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, prompt: s
       run.timer = pStream(msg, thinking, prompt, emit, done, seen ?? scheduled ?? (batch > 1 ? `这是开发版的**模拟回答**：排着的 ${batch} 句一起回你。` : undefined) ?? (sources.length ? `${MOCK_REPLY}（参考了检索到的资料 [1]）` : undefined));
     }
   };
-  // the local server answers one at a time (provider.rs local_turn): wait for the earlier ones
-  const before = () => [...pky.runs.values()].some((x) => x.id < runId && x.model.startsWith("local:"));
-  if (model.startsWith("local:") && before()) {
-    run.queued = true;
-    emit({ kind: "queued", on: true });
-    const wait = () => {
-      if (!pky.runs.has(runId)) return;
-      if (before()) return void (run.timer = window.setTimeout(wait, 300));
-      run.queued = false;
-      emit({ kind: "queued", on: false });
-      begin();
-    };
-    run.timer = window.setTimeout(wait, 300);
-  } else begin();
+  begin();
   return { sessionId: s.id, runId, userMessageId: user.id, messageId: msg.id };
 };
 
@@ -2911,7 +2865,7 @@ const pLetter = (year: number, how: string) =>
 ## 写给明年
 
 ${year + 1} 年，想先把哪件事做完？`;
-/** 年度总结 (yearly.rs): a cloud model reads the year at once; a local one month by month first (notes folded under the reply). */
+/** 年度总结 (yearly.rs): `whole` reads the year at once, else month by month first (notes folded under the reply). */
 const pYearly = (s: PSession, msg: PNode, year: number, whole: boolean) => {
   const runId = ipc.id();
   const today = pLocalNow();
@@ -2956,41 +2910,31 @@ const pYearly = (s: PSession, msg: PNode, year: number, whole: boolean) => {
 };
 const pScheduleRun = (s: PSchedule, slot?: string) => {
   pScheduleRunning = s.id;
-  // schedule.rs `route`: its profile (none or a deleted one: 柚子现在选的); a local one starts its model
+  // schedule.rs `route`: its profile (none or a deleted one: 柚子现在选的)
   const prof = pProfileOf(s.model);
-  const want = prof?.model.startsWith("local:") ? prof.model.slice(6) : null;
   const cloud = pCloudOf(prof);
-  let started: string | null = null;
   let mine: number | null = null;
   let reply: PNode | null = null;
   const finish = () => {
     if (pBusyIn(mine)) return void setTimeout(finish, 500);
-    if (started && pky.active?.key === started) (pky.active = null), (pky.readiness = "idle");
     if (reply) pJoin(`定时 · ${s.name}`, reply.state === "failed" ? `这次没写成：${reply.error ?? ""}` : s.builtin === "yearly" && reply.state === "complete" ? `${new Date().getFullYear()} 年的年度总结写好了，在 Atlas 里。` : reply.content.trim() ? reply.content : "这次停下了，什么都没写。", s.target ?? null);
     // schedule.rs drop_chat: 年度总结 without 留对话 drops its conversation once the letter is written (a failed one stays)
     if (s.builtin === "yearly" && !s.keepChat && reply?.state === "complete") pky.sessions = pky.sessions.filter((x) => x.id !== mine);
     pScheduleRunning = null;
   };
   const go = () => {
-    if (pky.op || (!cloud && pky.readiness !== "ready" && started)) return void setTimeout(go, 500);
-    if (!cloud && !pky.active) {
-      started = want ?? pModels[0].key;
-      pActivate(started);
-      return void setTimeout(go, 500);
-    }
     const d = new Date();
     const sess = pNewSession(`${s.name} · ${d.getMonth() + 1}/${d.getDate()}`, "work");
     Object.assign(sess, { titleSource: "user", scheduled: true, scheduleId: s.id });
     pky.sessions.push(sess);
     mine = sess.id;
     const user = pAdd(sess, "user", s.prompt, null, null);
-    const modelName = prof?.name ?? pky.active!.name;
-    const msg = pAdd(sess, "assistant", "", user.id, modelName);
+    const msg = pAdd(sess, "assistant", "", user.id, prof?.name ?? null);
     reply = msg;
-    if (want && pky.active && pky.active.key !== want) msg.content = `（「${prof!.name}」用的是 ${pModels.find((m) => m.key === want)?.name ?? want}，到点时正在运行的是 ${pky.active.name}，用了它。）\n\n`;
     pShow(sess, msg);
-    if (s.builtin === "yearly") pYearly(sess, msg, Number((slot ?? pLocalNow()).slice(0, 4)) - ((slot ?? pLocalNow()).slice(5, 7) === "01" ? 1 : 0), !!cloud);
-    else pRun(sess, user, msg, pThinks(cloud ? cloud.thinking : pky.active?.thinking ? "switch" : "never", !!prof?.thinking), s.prompt, { onEvent: { onmessage: () => {} }, readOnly: true, model: cloud ? `cloud:${cloud.id}` : `local:${pky.active!.key}`, profileName: prof?.name });
+    if (!cloud) (msg.state = "failed"), (msg.error = prof ? "这个预设用的模型已经被删除了，请在「柚子 → 手册 → 预设」里改一下。" : P_NO_PROFILE);
+    else if (s.builtin === "yearly") pYearly(sess, msg, Number((slot ?? pLocalNow()).slice(0, 4)) - ((slot ?? pLocalNow()).slice(5, 7) === "01" ? 1 : 0), !!cloud);
+    else pRun(sess, user, msg, pThinks(cloud.thinking, !!prof?.thinking), s.prompt, { onEvent: { onmessage: () => {} }, readOnly: true, model: `cloud:${cloud.id}`, profileName: prof?.name });
     finish();
   };
   go();
@@ -3007,7 +2951,7 @@ const pBriefDefault = `你是柚子，用户自己的生活记录 App「柚儿�
 - 没读到的就一个字都不要提（比如没读到笔记，就不要说笔记）。
 - 提到具体的事照抄它的名称；不要编，也不要建议用户去记录什么。
 - 最后单独一行写今天的心情，只能是这五个之一：心情：轻松 / 心情：很忙 / 心情：有好消息 / 心情：有烦心事 / 心情：一般（看今天的事多不多、有没有好消息或烦心的事；烦心事只看今天和最近一两天的；没什么特别的就写「一般」）。`;
-const pBrief = { enabled: new URLSearchParams(location.search).get("brief") !== "off", model: null as string | null, assist: { write: "profile:sonnet-write" as string | null, fill: null as string | null }, prompt: null as string | null, writing: false, phase: null as null | "starting" | "writing", days: new Map<string, PBriefDay>() };
+const pBrief = { enabled: new URLSearchParams(location.search).get("brief") !== "off", model: null as string | null, assist: { write: "profile:sonnet-write" as string | null, fill: null as string | null }, prompt: null as string | null, writing: false, phase: null as null | "writing", days: new Map<string, PBriefDay>() };
 const pBriefOut = () => {
   const day = toYmd(new Date());
   const r = pBrief.days.get(day);
@@ -3084,26 +3028,17 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
     if (!pBrief.enabled || pBrief.writing || (!a.force && row && !(row.state === "failed" && row.error === "上次没写完。"))) return pBriefOut();
     pBrief.writing = true;
     const prof = pProfileOf(pBrief.model);
-    const model = prof?.model ?? "";
-    const cloud = pCloudOf(prof);
-    pBrief.phase = !cloud && pky.readiness !== "ready" ? "starting" : "writing";
+    pBrief.phase = "writing";
     pBrief.days.set(today, { content: row?.content ?? "", state: "writing", error: null, modelName: null, leftOut: [] });
-    const started = !cloud && !pky.active ? (pActivate(model.startsWith("local:") ? model.slice(6) : pModels[0].key), true) : false;
-    const finish = () => {
-      if (!cloud && pky.readiness !== "ready") return void setTimeout(finish, 400);
-      pBrief.phase = "writing";
-      setTimeout(() => {
-        const leftOut = cloud ? pDataCloud().filter((m) => ["todo", "days", "jobs", "notes", "articles"].includes(m.module) && !m.allowed).map((m) => m.label) : [];
-        const fail = new URLSearchParams(location.search).get("brief") === "fail";
-        pBrief.days.set(today, fail
-          ? { content: row?.content ?? "", state: "failed", error: "模拟：模型没能写完。", modelName: null, leftOut: [] }
-          : { content: "这是开发版的**模拟简报**：今天要做的有几件，过期的先看一眼。\n\n有一份投递等了两周，可以跟进了；最近的笔记里常提到读书和换城市，那篇写换城市的文章也改了好几回。", state: "done", error: null, modelName: prof?.name ?? pky.active?.name ?? null, leftOut, doneAt: new Date().toISOString() });
-        pBrief.writing = false;
-        pBrief.phase = null;
-        if (started && !pLocalBusy() && pScheduleRunning == null) (pky.active = null), (pky.readiness = "idle");
-      }, 1500);
-    };
-    finish();
+    setTimeout(() => {
+      const leftOut = pDataCloud().filter((m) => ["todo", "days", "jobs", "notes", "articles"].includes(m.module) && !m.allowed).map((m) => m.label);
+      const fail = new URLSearchParams(location.search).get("brief") === "fail";
+      pBrief.days.set(today, fail
+        ? { content: row?.content ?? "", state: "failed", error: "模拟：模型没能写完。", modelName: null, leftOut: [] }
+        : { content: "这是开发版的**模拟简报**：今天要做的有几件，过期的先看一眼。\n\n有一份投递等了两周，可以跟进了；最近的笔记里常提到读书和换城市，那篇写换城市的文章也改了好几回。", state: "done", error: null, modelName: prof?.name ?? null, leftOut, doneAt: new Date().toISOString() });
+      pBrief.writing = false;
+      pBrief.phase = null;
+    }, 1500);
     return pBriefOut();
   },
   youzi_brief_set: (a) => {
@@ -3171,42 +3106,30 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
     return n;
   },
   youzi_status: () => pStatus(),
-  // mod.rs `select`: profile:<id> becomes 柚子现在选的 (a local one starts its model); local:<key> starts that model
+  // mod.rs `select`: profile:<id> becomes 柚子现在选的
   youzi_select: (a) => {
     const c = String(a.choice);
-    const activate = (key: string) => {
-      if (pky.active?.key !== key && pLocalBusy()) throw "本地模型正在回答，等它答完再换。";
-      if (pky.active?.key !== key) pActivate(key);
-    };
-    if (c.startsWith("profile:")) {
-      const prof = pky.profiles.find((x) => `profile:${x.id}` === c);
-      if (!prof) throw "这个预设已经被删除了";
-      if (prof.model.startsWith("local:")) activate(prof.model.slice(6));
-      pky.selection = c;
-    } else if (c.startsWith("local:")) activate(c.slice(6));
-    else throw `不认识的预设：${c}`;
+    if (!c.startsWith("profile:")) throw `不认识的预设：${c}`;
+    if (!pky.profiles.some((x) => `profile:${x.id}` === c)) throw "这个预设已经被删除了";
+    pky.selection = c;
     return null;
   },
-  youzi_model_stop: () => {
-    if (pLocalBusy()) throw "本地模型正在回答，等它答完再停止。";
-    pky.op = { kind: "stopping", model: pky.active };
-    setTimeout(() => ((pky.active = null), (pky.readiness = "idle"), (pky.op = null)), 500);
+  youzi_service_model: (a) => {
+    const svc = a.service as "embedding" | "rerank";
+    if (!pSvcModels[svc].some((m) => m.key === a.key)) throw `模型清单里没有 ${a.key}`;
+    pky.svc[svc].model = String(a.key);
     return null;
   },
-  youzi_service_model: () => null,
   youzi_service: (a) => {
     const s = pky.svc[a.service as "embedding" | "rerank"];
     s.working = true;
     setTimeout(() => ((s.working = false), (s.state = a.action === "start" ? "running" : "stopped"), (s.ours = a.action === "start")), 600);
     return null;
   },
-  youzi_issue_action: (a) => {
-    const act = a.action as { kind: string; key?: string };
-    if (act.kind === "retryStart") pActivate(act.key!);
-    else if (act.kind.startsWith("open")) throw "模拟模式下没有这个文件";
-    return null;
+  youzi_issue_action: () => {
+    throw "模拟模式下没有这个文件";
   },
-  youzi_issue_dismiss: () => ((pky.issue = null), null),
+  youzi_issue_dismiss: (a) => (a.kind === "catalog" && (pky.catalogIssue = null), null),
   youzi_cloud_model_save: (a) => {
     const m = { thinking: "switch", efforts: [], defaultEffort: null, price: null, ...(a.model as Record<string, unknown>) } as unknown as PCloud;
     m.name = m.name.trim();
@@ -3855,13 +3778,13 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
     // its profile (none: 柚子现在选的) says the name and whether it thinks
     const prof = pProfileOf(st.model);
     const thinks = !!prof && (pCloudOf(prof)?.thinking === "always" || prof.thinking);
-    let modelName = prof?.name ?? "Qwen3.5 9B"; // the real one starts a stopped local model first
+    let modelName = prof?.name ?? "";
     try {
       modelName = pRoute(st.model).modelName;
     } catch {
       /* keep */
     }
-    pTr.saved = { settings: st, input, output: "", error: null, note: null, modelName };
+    pTr.saved = { settings: st, input, output: "", error: null, modelName };
     pTr.running = true;
     pTr.status = thinks ? "正在思考…" : "正在翻译…";
     const text = to === "英语" ? `[Mock English] ${input}` : `（模拟译文 · ${to}）${input}`;
@@ -4142,7 +4065,7 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
   youzi_polish: async (a) => {
     await new Promise((r) => setTimeout(r, 700));
     const label = P_MODULES.find((m) => m[0] === a.module)?.[1];
-    if (label && !pSends(String(a.module))) throw `选了云端模型：${pPartLabel(String(a.module))}不发给云端。换成本地模型再用。`;
+    if (label && !pSends(String(a.module))) throw `${pPartLabel(String(a.module))}不发给云端。`;
     if (!String(a.text).trim()) throw "没有可以润色的文字";
     return `${String(a.text).trim().replace(/很/g, "非常")}（模拟润色）`;
   },
@@ -4196,7 +4119,7 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
     if (!t) throw "先写一句话";
     const module = String(a.module);
     const label = P_MODULES.find((m) => m[0] === module)?.[1];
-    if (label && !pSends(module)) throw `选了云端模型：${pPartLabel(module)}不发给云端。换成本地模型再用。`;
+    if (label && !pSends(module)) throw `${pPartLabel(module)}不发给云端。`;
     const today = ipc.mockToday();
     const monday = addDays(today, 1 - ipc.isoWeekday(today));
     const wd = "一二三四五六日".split("").findIndex((d) => t.includes(`下周${d}`));

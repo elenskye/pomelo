@@ -1,4 +1,4 @@
-// 柚子 → 手册 (2.0 P1; was 设置 → 柚子): 本机服务 (local model, embedding / rerank services, the search index), 隐私 (发给云端:
+// 柚子 → 手册 (2.0 P1; was 设置 → 柚子): 本机服务 (embedding / rerank services, the search index), 隐私 (发给云端:
 // which modules' data a cloud model may get), 数据 (youzi.db and its space, Storage.tsx); also the 预设 pickers of 面板帮手
 // (写, 填) and 整理 that 每处的预设 (Places.tsx) shows. Keys are 设置 → API (Api.tsx), models and presets 手册 → 预设
 // (Presets.tsx). Rules live in Rust.
@@ -6,14 +6,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button } from "@/shared/ui";
-import { youziApi, useYouziStatus, useRefreshStatus, type CloudData, type Helpers, type ServiceKind, type ServiceStatus, type YouziStatus } from "@/modules/youzi/api";
-import { IssueNotice, ProfilePicker, StatusDot } from "@/modules/youzi/ModelMenu";
+import { youziApi, useYouziStatus, useRefreshStatus, type CloudData, type Helpers, type ServiceKind, type ServiceStatus } from "@/modules/youzi/api";
+import { IssueNotice, ProfilePicker } from "@/modules/youzi/ModelMenu";
 import { Pick } from "@/modules/youzi/SideSetup";
 import { searchApi } from "@/shared/searchApi";
 import { Path, Row, Section } from "@/shared/sections";
 import { StorageRow } from "./Storage";
 
-const HELP = "清单在 ~/Documents/LLM；退出柚儿园时停掉";
+const HELP = "清单在 ~/Documents/Studio/LLM；退出柚儿园时停掉";
 const CLOUD_HELP = "消息会发给那家服务";
 const SERVICE: Record<ServiceKind, { label: string; port: number }> = {
   embedding: { label: "向量服务", port: 8081 },
@@ -31,7 +31,7 @@ function ServiceRow(props: { kind: ServiceKind; status: ServiceStatus }) {
     <>
       <Row
         label={meta.label}
-        help={`闲置 30 分钟自动停${kind === "embedding" ? "；换模型会重算向量" : ""}`}
+        help={kind === "embedding" ? "换模型会重算向量" : undefined}
         actions={
           s.model && (
             <>
@@ -59,30 +59,10 @@ function ServiceRow(props: { kind: ServiceKind; status: ServiceStatus }) {
     </>
   );
 }
-/** Starts (or switches to, or stops) a local model; which 预设 uses it is 手册 → 预设's. */
-function LocalMenu(props: { status: YouziStatus }) {
-  const toast = useToast();
-  const refresh = useRefreshStatus();
-  const s = props.status;
-  const busy = s.local.working || s.active.some((a) => a.model.startsWith("local:"));
-  const fail = (e: unknown) => toast(errorText(e), "error");
-  if (!s.local.models.length) return null;
-  return (
-    <Dropdown<string>
-      ariaLabel="本地模型"
-      align="end"
-      value={s.local.active?.key ?? ""}
-      placeholder="启动一个"
-      options={s.local.models.map((m) => ({ value: m.key, label: m.name }))}
-      actions={s.local.active && !busy ? [{ label: "停止", onSelect: () => void youziApi.stopModel().then(refresh, fail) }] : []}
-      onChange={(key) => void youziApi.select(`local:${key}`).then(refresh, fail)}
-    />
-  );
-}
 
 const CLOUD_DATA_KEY = ["youzi", "data-cloud"];
 
-/** Which modules' data may go to cloud models (the rest only to the local model). */
+/** Which modules' data may go to cloud models (柚子 doesn't read the rest). */
 function CloudDataRow() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -94,7 +74,7 @@ function CloudDataRow() {
       (e) => toast(errorText(e), "error"),
     );
   return (
-    <Row label="发给云端" help="没选中的只给本地模型">
+    <Row label="发给云端" help="没选中的柚子不读">
       <div className="flex flex-wrap gap-1.5">
         {list.map((m) => (
           <Pick key={m.module} on={m.allowed} label={m.label} onClick={() => toggle(m)} />
@@ -155,28 +135,20 @@ export function TidyPicker(props: { block?: boolean }) {
 }
 const TIDY_KEY = ["youzi", "tidy-profile"];
 
-/** 本机服务: the local model, the embedding and rerank services, the search index. */
+/** 本机服务: the embedding and rerank services, the search index. */
 export function ServicesChapter() {
   const status = useYouziStatus().data;
   if (!status) return null;
-  const local = status.local;
   return (
-    <Section title="本地模型" help={HELP}>
+    <Section title="本机服务" help={HELP}>
       {status.mode === "mock" && (
         <Row label="模型" help="不碰真模型、接口和钥匙串">
           <span className="text-muted-foreground">模拟</span>
         </Row>
       )}
-      <Row label="本地模型" actions={status.error ? undefined : <LocalMenu status={status} />}>
-        <span className="flex items-center gap-2">
-          <StatusDot dot={local.presentation.dot} />
-          {local.presentation.title}
-          {local.active && <span className="text-xs text-muted-foreground">{local.active.quant} · 上下文 {Math.round(local.active.context / 1024)}K</span>}
-        </span>
-      </Row>
-      {local.issue && (
+      {status.catalogIssue && (
         <div className="border-b px-4 py-3">
-          <IssueNotice issue={local.issue} />
+          <IssueNotice issue={status.catalogIssue} />
         </div>
       )}
       <ServiceRow kind="embedding" status={status.embedding} />

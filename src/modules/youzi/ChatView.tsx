@@ -5,11 +5,10 @@ import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Plus } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { useToast } from "@/shared/feedback";
-import { onCloud, onLocal, useTemplates, type FileInfo } from "./api";
+import { useTemplates } from "./api";
 import { Composer, toolClass } from "./Composer";
 import { ChatTools, transcriptActions, type useConversation } from "./conversation";
 import { FileChip, WebDialog, openFile, useImport } from "./Files";
-import { IssueNotice } from "./ModelMenu";
 import { SkillChips } from "./skills";
 import { Transcript, type TranscriptHandle } from "./Transcript";
 import { useYouziNav } from "./handbook/nav";
@@ -37,10 +36,6 @@ export function ChatView(props: {
   const [webOpen, setWebOpen] = useState(false);
   const [dropping, setDropping] = useState(false);
   const main = props.kind === "main";
-  const status = c.status;
-  const issue = onLocal(status) ? status!.local.issue : null;
-  /** An image the local model can't see says so on its chip. */
-  const unseen = (f: FileInfo) => (f.format === "图片" && !onCloud(status) ? "本地模型看不了" : null);
 
   // files dropped on the window join the draft
   const add = useRef(c.addFiles);
@@ -87,7 +82,6 @@ export function ChatView(props: {
       />
       <div className={main ? "pt-2 pr-8 pl-4" : "px-8 pt-2"}>
         <div className={`mx-auto space-y-2 ${main ? "max-w-[50rem]" : "max-w-3xl"}`}>
-          {issue && <IssueNotice issue={issue} />}
           <PrepNotices prep={c.prep} />
           <Composer
             ref={c.composer}
@@ -110,7 +104,7 @@ export function ChatView(props: {
                 <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
                   <SkillChips skills={c.ask.skills} asked={c.ask.asked} onRemove={c.ask.toggle} />
                   {c.atts.map((f) => (
-                    <FileChip key={f.id} file={f} note={unseen(f)} onOpen={() => openFile(f.id, toast)} onRemove={() => c.removeFile(f.id)} />
+                    <FileChip key={f.id} file={f} onOpen={() => openFile(f.id, toast)} onRemove={() => c.removeFile(f.id)} />
                   ))}
                 </div>
               )

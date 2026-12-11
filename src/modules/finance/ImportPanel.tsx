@@ -379,13 +379,13 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
   const youzi = useYouziStatus().data;
   const settings = useQuery({ queryKey: SETTINGS, queryFn: importerApi.settings });
   const points = settings.data?.points ?? [];
-  // cloud profiles only: the one used last, else the first
-  const models = profileOptions(youzi, true);
+  // the one used last, else the first
+  const models = profileOptions(youzi);
   const model = [settings.data?.model].find((m) => m && models.some((x) => x.value === m)) ?? models[0]?.value ?? null;
-  // 收支 local only (柚子 → 手册 → 隐私): nothing to read with
+  // 收支 not sent to the cloud (柚子 → 手册 → 隐私): nothing to read with
   const flowOut = useQuery({ queryKey: ["youzi", "data-cloud"], queryFn: youziApi.dataCloud }).data?.find((m) => m.module === "finance/flow")?.allowed !== false;
   const aiOk = !!model && flowOut;
-  const noAi = !flowOut ? "收支不发给云端" : !model ? "没有云端的预设" : null;
+  const noAi = !flowOut ? "收支不发给云端" : !model ? "没有预设" : null;
   const job = useImportJob();
   const previews = job.previews;
   const busy = job.doing;

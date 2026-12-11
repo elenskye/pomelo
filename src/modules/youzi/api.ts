@@ -5,24 +5,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { JanitorCard } from "./assistants/janitorApi";
 
 type Mode = "real" | "mock";
-type Readiness = "idle" | "loading" | "ready";
 export type Dot = "off" | "loading" | "ready" | "error";
 /** 设置 → API (Rust cloud.rs `Service`; `google` is Gemini). */
 export type Service = "anthropic" | "openAI" | "google" | "meta" | "aliyun" | "deepSeek";
 
-type LocalModel = { key: string; name: string; title: string; note: string | null; quant: string; alias: string; context: number; thinking: boolean; listed: boolean };
+export type IssueAction = { kind: "openCatalog" } | { kind: "openServiceLog"; service: ServiceKind };
 
-export type IssueAction =
-  | { kind: "retryStart"; key: string }
-  | { kind: "retryStop" }
-  | { kind: "refresh" }
-  | { kind: "openServerLog" }
-  | { kind: "openCatalog" }
-  | { kind: "openServiceLog"; service: ServiceKind };
+export type Issue = { kind: "catalog" | ServiceKind; title: string; message: string; details: string | null; actions: IssueAction[] };
 
-export type Issue = { kind: "operation" | "statusCheck" | "catalog" | ServiceKind; title: string; message: string; details: string | null; actions: IssueAction[] };
-
-/** The embedding (8081) and rerank (8082) services beside the chat model. */
+/** The embedding (8081) and rerank (8082) services (~/Documents/Studio/LLM, llmctl.sh). */
 export type ServiceKind = "embedding" | "rerank";
 type ServiceModel = { key: string; name: string; title: string; note: string | null; quant: string; context: number };
 export type ServiceStatus = {
@@ -34,7 +25,7 @@ export type ServiceStatus = {
   model: ServiceModel | null;
   /** The manifest's models of this kind. */
   models: ServiceModel[];
-  /** Started by Pomelo: stopped after 30 idle minutes and when Pomelo quits. */
+  /** Started by Pomelo: stopped when Pomelo quits. */
   ours: boolean;
 };
 
@@ -43,7 +34,7 @@ export type Think = "never" | "switch" | "always";
 /** Per million tokens, in the service's currency (DeepSeek, Aliyun: CNY; `YUAN`). */
 type Price = { input: number; output: number; cacheRead: number };
 export type CloudModel = { id: string; name: string; apiModel: string; service: Service; contextWindow: number; maxOutputTokens: number; thinking: Think; efforts: string[]; defaultEffort?: string | null; price: Price | null };
-/** 预设 (Rust profiles.rs): `model` cloud:<id> | local:<key>; null limits: the model's. */
+/** 预设 (Rust profiles.rs): `model` cloud:<id>; null limits: the model's. */
 export type Profile = { id: string; name: string; model: string; thinking: boolean; effort: string | null; maxInput: number | null; maxOutput: number | null; note: string };
 /** This month's bill as the top bar knows it (Rust bill.rs `Gauge`). */
 type BillGauge = { month: string; usd: number; limit: number | null; level: "ok" | "near" | "over" };
@@ -55,16 +46,8 @@ export type YouziStatus = {
   mode: Mode;
   /** youzi.db could not be opened. */
   error: string | null;
-  local: {
-    models: LocalModel[];
-    catalogError: string | null;
-    active: LocalModel | null;
-    readiness: Readiness;
-    served: string | null;
-    working: boolean;
-    issue: Issue | null;
-    presentation: { dot: Dot; title: string; menuTitle: string; detail: string };
-  };
+  /** The manifest can't be read or doesn't validate. */
+  catalogIssue: Issue | null;
   embedding: ServiceStatus;
   rerank: ServiceStatus;
   /** 柚子现在选的: "profile:<id>" ("" when there are none). */
@@ -81,7 +64,7 @@ export type YouziStatus = {
   unseen: number;
 };
 
-/** A reply or summary being written: model "local:<key>" | "cloud:<id>"; queued = waiting for the local model. */
+/** A reply or summary being written: model "cloud:<id>" (old runs may say "local:<key>"); queued = waiting to retry a busy cloud service. */
 export type ActiveRun = { run: number; session: number; kind: "reply"; model: string; reading: ReadingProgress | null; queued: boolean; asking?: boolean };
 /** ASK (Rust youzi/ask.rs): a reply's questions to me, as a card. */
 type AskQuestion = { question: string; kind: "single" | "multi" | "judge" | "fill"; options: string[] };
@@ -202,7 +185,7 @@ export type ChatMessage = {
   recallNote?: string | null;
   /** Page only: a reply reading material right now. */
   reading?: ReadingProgress | null;
-  /** Being written, waiting for the local model. */
+  /** Being written, waiting to retry a busy cloud service. */
   queued?: boolean;
 };
 
@@ -340,7 +323,6 @@ export type TranslateView = {
   input: string;
   output: string;
   error: string | null;
-  note: string | null;
   modelName: string | null;
   running: boolean;
   status: string | null;
@@ -468,9 +450,8 @@ export const youziApi = {
   info: () => invoke<YouziInfo>("youzi_info"),
   handbook: () => invoke<Handbook>("youzi_handbook"),
   status: () => invoke<YouziStatus>("youzi_status"),
-  /** "local:<key>" (starts / switches if needed) or "cloud:<id>". */
+  /** "profile:<id>". */
   select: (choice: string) => invoke<void>("youzi_select", { choice }),
-  stopModel: () => invoke<void>("youzi_model_stop"),
   service: (service: ServiceKind, action: "start" | "stop") => invoke<void>("youzi_service", { service, action }),
   serviceModel: (service: ServiceKind, key: string) => invoke<void>("youzi_service_model", { service, key }),
   issueAction: (action: IssueAction) => invoke<void>("youzi_issue_action", { action }),
@@ -724,7 +705,7 @@ export function useYouziStatus() {
     refetchIntervalInBackground: true,
     refetchInterval: (q) => {
       const s = q.state.data;
-      const busy = !!s && (s.local.working || s.local.readiness === "loading" || [s.embedding, s.rerank].some((x) => x.working || x.state === "starting"));
+      const busy = !!s && [s.embedding, s.rerank].some((x) => x.working || x.state === "starting");
       return busy ? 700 : s?.generating ? 1000 : 2500;
     },
   });
@@ -750,19 +731,15 @@ export function useBill(month: string | null = null) {
 /** "$3.21" ($<0.01 for less than a cent). */
 export const usd = (v: number) => "$" + (v < 0.01 && v > 0 ? "<0.01" : v.toFixed(2));
 
-/** 柚子现在选的 is a local profile / a cloud one. */
-export const onLocal = (s: YouziStatus | undefined) => !!profileOf(s, s?.selection)?.model.startsWith("local:");
-export const onCloud = (s: YouziStatus | undefined) => !!profileOf(s, s?.selection)?.model.startsWith("cloud:");
-
-/** A profile's cloud model (none: a local one). */
+/** A profile's cloud model (none: deleted). */
 export const cloudOf = (s: YouziStatus | undefined, p: Profile | undefined) => (p?.model.startsWith("cloud:") ? s?.cloud.find((m) => `cloud:${m.id}` === p.model) : undefined);
 
-/** What the model button says for 柚子现在选的: a cloud profile's name, or the local model's state. */
+/** What the model button says for 柚子现在选的: the profile's name (an off dot when its model is gone). */
 export function selectedLabel(s: YouziStatus): { title: string; dot: Dot | "cloud"; missingKey: boolean } {
   const p = profileOf(s, s.selection);
   const cloud = cloudOf(s, p);
   if (p && cloud) return { title: p.name, dot: "cloud", missingKey: !s.keys.find((k) => k.service === cloud.service)?.saved };
-  if (p) return { title: p.name, dot: s.local.presentation.dot, missingKey: false };
+  if (p) return { title: p.name, dot: "off", missingKey: false };
   return { title: "还没有预设", dot: "off", missingKey: false };
 }
 
@@ -819,7 +796,7 @@ export type Brief = {
   error: string | null;
   modelName: string | null;
   leftOut: string[];
-  phase: "starting" | "writing" | null;
+  phase: "writing" | null;
   /** calm | busy | good | worry | plain: the pomelo's face for an hour after `moodAt` (the brief done, UTC). */
   mood: string | null;
   moodAt: string | null;

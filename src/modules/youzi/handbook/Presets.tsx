@@ -1,5 +1,5 @@
 // 柚子 → 手册 → 预设 (2.0 P1; rules in Rust cloud.rs, profiles.rs, bill.rs): 模型 (the models typed in: interface, API model name,
-// limits, what it can do about thinking, price; drag to reorder, edit, delete, add; the local ones come from the catalog),
+// limits, what it can do about thinking, price; drag to reorder, edit, delete, add),
 // 预设 (each a model with 思考, 思考强度, 最大输入 / 输出 and a note: the only thing the rest of Pomelo picks), and
 // 月度账单 (this month's spending by profile and model, the limit, the rate, the months before). 模型 and 预设 side by side when
 // the chapter is wide (Columns.tsx).
@@ -108,7 +108,6 @@ function ModelsSection(props: { status: YouziStatus }) {
     if (!(await confirm({ title: `删除模型「${m.name}」？`, confirmLabel: "删除", danger: true }))) return;
     youziApi.cloudModelDelete(m.id).then(refresh, (e) => toast(errorText(e), "error"));
   };
-  const local = props.status.local.models;
   return (
     <Section
       title="模型"
@@ -142,9 +141,6 @@ function ModelsSection(props: { status: YouziStatus }) {
           </div>
         ))}
       </div>
-      <Row label="本地模型" help="来自 ~/Documents/LLM，不计价">
-        <span className="block truncate text-muted-foreground">{local.length ? local.map((m) => m.name).join("、") : "模型清单里没有"}</span>
-      </Row>
       {editing && <ModelDialog model={editing} onClose={() => setEditing(null)} />}
       {confirmDialog}
     </Section>
@@ -156,19 +152,12 @@ function ModelsSection(props: { status: YouziStatus }) {
 type Fits = { think: Think; efforts: string[]; window: number; maxOutput: number; name: string };
 
 function fitsOf(s: YouziStatus, model: string): Fits | null {
-  if (model.startsWith("cloud:")) {
-    const m = s.cloud.find((x) => `cloud:${x.id}` === model);
-    return m ? { think: m.thinking, efforts: m.efforts, window: m.contextWindow, maxOutput: m.maxOutputTokens, name: m.name } : null;
-  }
-  const m = s.local.models.find((x) => `local:${x.key}` === model);
-  return m ? { think: m.thinking ? "switch" : "never", efforts: [], window: m.context, maxOutput: Math.floor(m.context / 2), name: m.name } : null;
+  const m = s.cloud.find((x) => `cloud:${x.id}` === model);
+  return m ? { think: m.thinking, efforts: m.efforts, window: m.contextWindow, maxOutput: m.maxOutputTokens, name: m.name } : null;
 }
 
 function modelOptions(s: YouziStatus): DropdownOption<string>[] {
-  return [
-    ...s.cloud.map((m) => ({ value: `cloud:${m.id}`, label: m.name, group: SERVICE_NAMES[m.service] })),
-    ...s.local.models.map((m) => ({ value: `local:${m.key}`, label: m.name, group: "本地" })),
-  ];
+  return s.cloud.map((m) => ({ value: `cloud:${m.id}`, label: m.name, group: SERVICE_NAMES[m.service] }));
 }
 
 const EMPTY_PROFILE: Profile = { id: "", name: "", model: "", thinking: true, effort: null, maxInput: null, maxOutput: null, note: "" };

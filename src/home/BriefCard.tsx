@@ -41,7 +41,7 @@ export function BriefCard(props: { today: string; onTitle: () => void }) {
         )}
       </div>
       {writing && (
-        <p className="mt-2 animate-pulse text-sm text-muted-foreground">{b.phase === "starting" ? "启动模型…" : b.content ? "正在重写…" : "正在写…"}</p>
+        <p className="mt-2 animate-pulse text-sm text-muted-foreground">{b.content ? "正在重写…" : "正在写…"}</p>
       )}
       {b.state === "failed" && b.error && <p className="mt-2 text-sm text-destructive">{b.error}</p>}
       {paragraphs.length > 0 && (

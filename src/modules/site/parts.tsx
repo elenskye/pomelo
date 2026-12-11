@@ -215,7 +215,7 @@ function BodyPolish(props: { editor: MdEditorHandle | null; body: string; setBod
 }
 
 /** A Markdown body (stored form in and out) with 润色 (and `draft`: 按中文起草) above it. */
-export function BodyField(props: { lang: Lang; label: string; body: string; setBody: (b: string) => void; editor?: (el: MdEditorHandle | null) => void; addImages: (take: { paths?: string[]; files?: File[] }) => Promise<string[]>; onError: (e: unknown) => void; draft?: ReactNode; locked?: boolean; note?: string | null }) {
+export function BodyField(props: { lang: Lang; label: string; body: string; setBody: (b: string) => void; editor?: (el: MdEditorHandle | null) => void; addImages: (take: { paths?: string[]; files?: File[] }) => Promise<string[]>; onError: (e: unknown) => void; draft?: ReactNode; locked?: boolean }) {
   const assistOn = useAssistOn();
   const [polishing, setPolishing] = useState(false);
   const handle = useRef<MdEditorHandle | null>(null);
@@ -223,7 +223,6 @@ export function BodyField(props: { lang: Lang; label: string; body: string; setB
     <div>
       {assistOn && (
         <div className="flex min-h-6 items-center justify-end gap-1">
-          {props.note && <span className="mr-auto truncate text-xs text-muted-foreground">{props.note}</span>}
           {props.draft}
           {!props.locked && shown(props.body).trim() && (
             <AssistAction disabled={polishing} onClick={() => setPolishing(true)}>

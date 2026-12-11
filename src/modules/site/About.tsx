@@ -91,7 +91,6 @@ export function AboutPage(props: { setDirty: (d: boolean) => void; onError: (e: 
                       addImages={addTo("about")}
                       onError={props.onError}
                       locked={locked}
-                      note={locked ? english.mine?.note : null}
                       draft={l === "en" && d.zh?.story.trim() ? <DraftAction job={english.job} mine={english.mine} onStart={() => void startDraft()} onStop={english.stop} /> : undefined}
                     />
                   </Field>

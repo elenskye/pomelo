@@ -55,8 +55,7 @@ import {
 } from "@/shared/icons";
 import { Tip } from "@/shared/handParts";
 import { Button } from "@/shared/ui";
-import { DiffView, assistBusyText, useAssistOn } from "@/modules/youzi/Assist";
-import { useYouziStatus } from "@/modules/youzi/api";
+import { DiffView, useAssistOn } from "@/modules/youzi/Assist";
 import { ARTICLES_KEY, articlesApi, type Article, type Link } from "./api";
 import { foundIn, linksChanged, useBacklinks, useLookup } from "@/shared/links/links";
 import { BacklinkChips, linkInsert, typingLink, useLinkSource, useOpenThing, useStickerHtml } from "@/shared/links/LinkParts";
@@ -214,7 +213,6 @@ function PopMenu(props: { at: { left: number; top: number; up: boolean }; items:
 type AssistState = { mode: "polish" | "continue"; from: [number, number]; text: string; after: string; result?: string; error?: string };
 
 function AssistCard(props: { state: AssistState; at: Anchor; onRun: () => void; onUse: (text: string) => void; onClose: () => void }) {
-  const status = useYouziStatus().data;
   const s = props.state;
   const working = s.result === undefined && !s.error;
   const box = useRef<HTMLDivElement>(null);
@@ -230,7 +228,7 @@ function AssistCard(props: { state: AssistState; at: Anchor; onRun: () => void; 
       </p>
       {(working || s.error || s.result !== undefined) && (
         <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
-          {working && <p className="animate-pulse text-sm text-muted-foreground">{assistBusyText(status, s.mode === "polish" ? "正在润色…" : "正在续写…")}</p>}
+          {working && <p className="animate-pulse text-sm text-muted-foreground">{s.mode === "polish" ? "正在润色…" : "正在续写…"}</p>}
           {s.error && <p className="text-sm text-destructive">{s.error}</p>}
           {s.result !== undefined && (s.mode === "polish" ? <DiffView from={s.text} to={s.result} /> : <p className="selectable leading-relaxed whitespace-pre-wrap">{s.result}</p>)}
         </div>

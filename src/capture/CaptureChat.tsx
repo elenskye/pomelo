@@ -9,9 +9,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderPlus, Send, Square, SquarePen } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button, IconButton, TextArea } from "@/shared/ui";
-import { onLocal } from "@/modules/youzi/api";
 import { transcriptActions, useConversation } from "@/modules/youzi/conversation";
-import { IssueNotice, ModelMenu } from "@/modules/youzi/ModelMenu";
+import { ModelMenu } from "@/modules/youzi/ModelMenu";
 import { Transcript, type TranscriptHandle } from "@/modules/youzi/Transcript";
 import { PrepNotices } from "@/modules/youzi/useChat";
 import { captureApi } from "./api";
@@ -57,7 +56,6 @@ function Chat(props: Props) {
   const c = useConversation({ sessionId: chat.data?.id ?? null, kind: "temp", onStart: () => transcript.current?.toBottom() });
   const { status, busy } = c;
   const talking = c.shown.length > 0;
-  const issue = onLocal(status) ? status!.local.issue : null;
 
   // the window is taller while there's a conversation (and back when the tab goes)
   useEffect(() => void captureApi.fit(talking).catch(() => {}), [talking]);
@@ -91,7 +89,6 @@ function Chat(props: Props) {
             <Transcript ref={transcript} compact sessionKey={`capture-${c.current}`} messages={c.shown} busy={busy} {...transcriptActions(c, toast)} />
           )
         )}
-        {issue && <IssueNotice issue={issue} />}
         <PrepNotices prep={c.prep} />
         <TextArea
           ref={props.inputRef}

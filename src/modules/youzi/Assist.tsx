@@ -6,7 +6,6 @@
 // - <QuickFill>: the top line of a record panel: 一句话填好 (new: a sentence → every field of the panel) or 一句话改好
 //   (`record`: only what the sentence changes, `clear` empties fields), checked by Rust (dates from today, names
 //   matched); filled fields show 浅柚红 (useFilled) until edited.
-// - assistBusyText: what the wait says (a stopped local model is started first).
 // Light on purpose: module pages import this (no Markdown / formula libraries).
 import { useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -15,7 +14,6 @@ import { useHiddenModules } from "@/app/hidden";
 import { diff } from "@/shared/diff";
 import { errorText } from "@/shared/feedback";
 import { Button, IconButton, TextInput } from "@/shared/ui";
-import { onLocal, useYouziStatus, type YouziStatus } from "./api";
 
 type WorkFill = { creator: string | null; country: string | null; kindId: number | null };
 export type JobFill = { company: string | null; position: string | null; location: string | null };
@@ -106,7 +104,6 @@ export function useFilled<K extends string>() {
 
 /** 一句话填好 / 改好 (`record`: the record the panel edits): the panel's top line. Enter asks; `onFill` puts the values in. */
 export function QuickFill(props: { module: QuickModule; record?: number | null; onFill: (f: QuickFillResult) => void; autoFocus?: boolean }) {
-  const status = useYouziStatus().data;
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -147,15 +144,11 @@ export function QuickFill(props: { module: QuickModule; record?: number | null; 
           className="pl-8"
         />
       </div>
-      {busy && <p className="animate-pulse text-xs text-muted-foreground">{assistBusyText(status, props.record != null ? "正在改…" : "正在填…")}</p>}
+      {busy && <p className="animate-pulse text-xs text-muted-foreground">{props.record != null ? "正在改…" : "正在填…"}</p>}
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   );
 }
-
-/** What a help says while it waits. */
-export const assistBusyText = (s: YouziStatus | undefined, doing: string) =>
-  s && onLocal(s) && !s.local.active ? "正在启动本地模型…" : doing;
 
 /** Wraps a note field: the corner button and, when open, the 润色 box under it. */
 export function Polish(props: { module: string; value: string; onChange: (text: string) => void; children: ReactNode }) {
@@ -194,7 +187,6 @@ type PolishState = { kind: "idle" } | { kind: "working" } | { kind: "done"; from
 
 /** The 润色 box itself (呦呦漫游's body uses it on a selection). */
 export function PolishBox(props: { module: string; value: string; onReplace: (text: string) => void; onClose: () => void }) {
-  const status = useYouziStatus().data;
   const [request, setRequest] = useState("");
   const [state, setState] = useState<PolishState>({ kind: "idle" });
   const run = async () => {
@@ -237,7 +229,7 @@ export function PolishBox(props: { module: string; value: string; onReplace: (te
           <X size={14} />
         </IconButton>
       </div>
-      {state.kind === "working" && <p className="animate-pulse text-xs text-muted-foreground">{assistBusyText(status, "正在润色…")}</p>}
+      {state.kind === "working" && <p className="animate-pulse text-xs text-muted-foreground">{"正在润色…"}</p>}
       {state.kind === "error" && <p className="text-xs text-destructive">{state.message}</p>}
       {state.kind === "done" && (
         <>

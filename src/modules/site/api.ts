@@ -153,7 +153,7 @@ export const pagePath = (slug: string, lang: Lang) => (lang === "en" ? `/en/wand
 
 type SiteEnglish = { title: string | null; summary: string | null };
 /** 按中文起草英文版 (in memory; the page takes it into the English version and clears it). */
-export type Draft = { slug: string | null; running: boolean; title: string; summary: string; body: string; status: string | null; error: string | null; modelName: string | null; note: string | null };
+export type Draft = { slug: string | null; running: boolean; title: string; summary: string; body: string; status: string | null; error: string | null; modelName: string | null };
 
 export const siteAssist = {
   /** The English stub's title and summary from the Chinese. */

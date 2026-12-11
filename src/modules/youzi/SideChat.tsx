@@ -10,11 +10,10 @@ import { moduleLabel } from "@/app/modules";
 import { payload, pillText, type PageContext } from "@/app/pageContext";
 import { errorText, useToast } from "@/shared/feedback";
 import { IconButton } from "@/shared/ui";
-import { SIDES_KEY, onLocal, youziApi, useTemplates, type Query } from "./api";
+import { SIDES_KEY, youziApi, useTemplates, type Query } from "./api";
 import { Composer } from "./Composer";
 import { ChatTools, transcriptActions, useConversation } from "./conversation";
 import { SkillChips } from "./skills";
-import { IssueNotice } from "./ModelMenu";
 import { useYouziNav } from "./handbook/nav";
 import { Transcript, type TranscriptHandle } from "./Transcript";
 import { PrepNotices, messagesKey } from "./useChat";
@@ -64,7 +63,6 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
       go.side(id);
     }, fail);
   const empty = c.saved.length === 0 && !c.live;
-  const issue = onLocal(status) ? status!.local.issue : null;
 
   return (
     <aside
@@ -95,7 +93,6 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
         <>
           <Transcript ref={transcript} compact sessionKey={`temp-${c.current}`} messages={c.shown} busy={c.busy} {...transcriptActions(c, toast)} />
           <div className="space-y-2 px-4 pt-2 pb-4">
-            {issue && <IssueNotice issue={issue} />}
             <PrepNotices prep={c.prep} />
             <Composer
               ref={c.composer}

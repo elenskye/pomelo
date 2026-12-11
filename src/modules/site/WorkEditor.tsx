@@ -245,7 +245,7 @@ function SharedFields(props: { work: Work; tax: Taxonomy; set: (patch: Partial<W
 
 // ---------- the middle ----------
 
-function VersionPane(props: { lang: Lang; v: Version; set: (patch: Partial<Version>) => void; editor: (el: MdEditorHandle | null) => void; onFocus: () => void; addImages: (take: { paths?: string[]; files?: File[] }) => Promise<string[]>; onError: (e: unknown) => void; draft?: ReactNode; locked?: boolean; note?: string | null }) {
+function VersionPane(props: { lang: Lang; v: Version; set: (patch: Partial<Version>) => void; editor: (el: MdEditorHandle | null) => void; onFocus: () => void; addImages: (take: { paths?: string[]; files?: File[] }) => Promise<string[]>; onError: (e: unknown) => void; draft?: ReactNode; locked?: boolean }) {
   const { v, lang } = props;
   return (
     <div className="space-y-3" onFocusCapture={props.onFocus}>
@@ -263,7 +263,7 @@ function VersionPane(props: { lang: Lang; v: Version; set: (patch: Partial<Versi
         </Polish>
       </Field>
       <div className="border-t pt-2">
-        <BodyField lang={lang} label="正文" body={v.body} setBody={(body) => props.set({ body })} editor={props.editor} addImages={props.addImages} onError={props.onError} draft={props.draft} locked={props.locked} note={props.note} />
+        <BodyField lang={lang} label="正文" body={v.body} setBody={(body) => props.set({ body })} editor={props.editor} addImages={props.addImages} onError={props.onError} draft={props.draft} locked={props.locked} />
       </div>
     </div>
   );
@@ -535,7 +535,6 @@ export function WorkEditor(props: { slug: string; taxonomy: Taxonomy; view: View
                   addImages={addImages}
                   onError={props.onError}
                   locked={l === "en" && drafting}
-                  note={l === "en" && drafting ? english.mine?.note : null}
                   draft={l === "en" && w.zh ? <DraftAction job={english.job} mine={english.mine} onStart={() => void startDraft()} onStop={english.stop} /> : undefined}
                 />
               ) : (
