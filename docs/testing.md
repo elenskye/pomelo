@@ -19,7 +19,7 @@
 
 - 用 Bash 后台跑 `pnpm dev`（预览面板没有「文稿」权限，起不来），再用 `.claude/launch.json` 的 `ui-mock` 开 `http://localhost:1420/?mock`（内存里的模拟数据，不走 Rust），某页用 `/?mock#/finance`。改仓库里任何文件（文档也算）页面都会刷新、模拟数据清空，等结果时别动文件。
 - 截图常慢一拍，关键结果用 JS 读页面（下拉的选项是 `[popover] [data-index]`）；拖拽用 `left_click_drag`，勾选用带 modifiers 的点击。
-- **地址参数**（各参数的取值读 `src/dev/mockIpc.ts` 和各 `*Mock.ts`）：`vault`（默认锁着，测试主密码 `mock-master-1`）、`touch`、`youzi`（`ready` 一打开就有模拟的本地模型；`first` 主对话和记忆本都是空的）、`bill`（账单到限额）、`kb`、`brief`、`mood`、`atlas`、`site`、`pub2md`、`finance`、`health`、`canvas`、`backup`、`pikpak`。
+- **地址参数**（各参数的取值读 `src/dev/mockIpc.ts` 和各 `*Mock.ts`）：`vault`（默认锁着，测试主密码 `mock-master-1`）、`touch`、`youzi`（`ready` 一打开就选好了模型；`first` 主对话和记忆本都是空的）、`bill`（账单到限额）、`kb`、`brief`、`mood`、`atlas`、`site`、`pub2md`、`finance`、`health`、`canvas`、`backup`、`pikpak`。
 - **模拟的柚子**：问题里写「滚动测试」「失败测试」得到长回复 / 失败；各助手的模拟也认「失败测试」。选文件的对话框在 mock 里依次给编的文件。
 - **出错兜底**（只在开发版）：`window.__pomeloCrash("念念不忘")`（页的名字，或「首页」「贴纸簿」「柚子瓣」「找东西」「问柚子」）让那一块画的时候抛一次错，看兜底的卡（`design.md`「外框 › 出错兜底」），顶栏和别的页照常。
 
@@ -83,7 +83,7 @@
   - 内置简历模板：`the_built_in_templates_come_out_as_before_the_engine` 逐段比文字和格式（期望值 `seeker/resume_layout.txt` 是换引擎前 Pomelo 自己写出来的；改了模板或写法、确认新的样子对了再重写它）；`POMELO_RESUME_PREVIEW=<文件夹>` 写出两份样例，用 Word 打开看（`qlmanage` 的预览不准）；改中文样式改 `scripts/resume-templates.ts` 重新生成（只读两份模板），生成后查一遍没有个人文字。
   - 看真实规则发给模型的样子：复制一份 youzi.db，`POMELO_PROMPTS_DB=<副本> POMELO_PROMPTS_OUT=<文件.md>` 跑 `prompts_of_a_copy -- --ignored`。
   - 真模型（先问我）：`real_seeker`（`POMELO_SEEKER_OUT=<文件>`）。
-- **Rater**：`?mock`，先在「手册」选一个本地模型。Rust：`rater`。
+- **Rater**：`?mock`，先在「手册」选模型。Rust：`rater`。
   - 真模型（先问我）：`real_qbank`（`POMELO_QBANK_CASE=简历题|通用题|突击题|润色`、`POMELO_QBANK_OUT=<文件>`，报告放「下载/Rater 测试/第 N 轮/」）、`real_interview`（`POMELO_INTERVIEW_OUT`）、`real_practice`（`POMELO_PRACTICE_CASE=挑卡|追问|反馈`、`POMELO_PRACTICE_OUT`）。复盘 · 记录走柚子的对话，真模型要在打包版里点（临时数据目录，先问我）。
 - **DevJanitor**：Rust：`janitor`（含 `clones_count_once`：用 `cp -c` 做真的 APFS 克隆，不在 APFS 上就跳过）。界面：`?mock#/janitor/clean`、`/env`、`/disk`、`/backup`、`?mock&youzi=ready#/janitor/agent`；`disk` 的数据是 Rust 扫假 Mac 的结果（`src/dev/janitorMock.json`；改了扫描或假 Mac 用 `POMELO_JANITOR_MOCK=<文件> cargo test janitor_mock_json -- --ignored` 重新生成）。
   - 看真磁盘上的速度和准确性先问我：`cargo test --release --manifest-path src-tauri/Cargo.toml real_janitor_scan -- --ignored --nocapture`（只读，跳过 Pomelo 的数据目录、Seeker 文件夹和没权限的地方；`POMELO_JANITOR_SHOW=1` 列出开发目录、App 残留和开发环境，不列个人文件名）。真删、真跑命令、完全磁盘访问权限只在正式版里由我验收。
@@ -99,7 +99,7 @@
 - **主对话、子对话、小窗**：`?mock#/youzi`（加 `&youzi=ready` 跳过选模型）。Rust：`youzi::talk`、`youzi::library`、`youzi::schedule`、`youzi::store`（升级脚本用编的旧库测）。
 - **开子对话、Inbox、委派**：`?mock#/youzi` 说「开个雅思口语考官」出「开子对话」卡片；说一句带「委派」「交给」或「后台」的话触发委派卡（模拟里认哪些词读 `youziMock.ts`；Pub2MD 只在 `?mock` 里，Rust 的模拟要附了文件）。Rust：`act::tests`、`library`、`knowledge`、`youzi::delegate`、`tools` 的 `side_bare` / `side_some` / `worker` 快照。
 - **手册能改、我的技能**：`?mock&youzi=ready#/youzi/handbook`；速记小窗 `capture.html?mock&youzi=ready` 的「提示词」。Rust：`prompts`、`skills::mine`、`skills::md`、`tools::tests` 的 `my_skill_brings_its_tools_when_asked_for`、`youzi::transfer`。
-- **问我（ASK）**：`?mock&youzi=ready#/youzi`，先 `window.__TAURI_INTERNALS__.invoke('youzi_cloud_key_save', { service: 'deepSeek', key: 'x' })` 和 `youzi_select` 选云端模型（本地模型不问），问题里写「问我测试」出三题的卡片，「问我中断测试」模拟等待时退出。Rust：`ask`。真模型（先问我）：`POMELO_CLOUD_KEY_FILE=… POMELO_ASK_OUT=<文件>` 跑 `real_ask`，报告放 `~/Downloads/ASK 测试/`。
+- **问我（ASK）**：`?mock&youzi=ready#/youzi`，先 `window.__TAURI_INTERNALS__.invoke('youzi_cloud_key_save', { service: 'deepSeek', key: 'x' })` 和 `youzi_select` 选云端模型，问题里写「问我测试」出三题的卡片，「问我中断测试」模拟等待时退出。Rust：`ask`。真模型（先问我）：`POMELO_CLOUD_KEY_FILE=… POMELO_ASK_OUT=<文件>` 跑 `real_ask`，报告放 `~/Downloads/ASK 测试/`。
 - **柚子自己做、往知识库加**（`?mock#/youzi` 或小窗）：`?mock` 里柚子做的不进 ⌘Z。打包版用临时数据目录时模拟的云端模型窗口是 64K（`context::MOCK_WINDOW`），整套工具放得下（`tools::tests` 的 `the_chat_tool_set_fits_the_mock_window`），同样几句能在真实窗口里点。Rust：`youzi::own`、`tools::tests`、`act::tests`、`ask::tests`。
 - **预设的思考和强度**：`?mock&youzi=ready#/youzi/handbook` 的「预设」，改一个预设换模型，思考和强度跟着模型变。各处只选预设：定时、今日简报、Translator、`#/rater/settings`、`#/seeker/settings`、Pub2MD、导入账单、手册「子代理」的面板帮手。Rust：`cloud`、`provider`（`level_for`）、`library`、`schedule`、`brief`、`yearly`、`seeker`。
 - **模拟模型认提示词里的字**：整理的摘要、分段阅读、「同一个月」几处按提示词原文认请求类型，手册里把这几段改得面目全非后模拟版回通用的话（真模型不受影响）。
@@ -119,17 +119,16 @@
 
 各测试的开关写在它开头的注释里，下面只写常用的。要读站主数据拷贝的真模型测试会被自动模式的安全检查拦下，只能跑不碰真数据的那种。
 
-- **云端**（一律用它）：`POMELO_CLOUD_KEY_FILE=<放 Key 的文件>`（`~/Documents/Sandbox/personal-api-key/` 里每家一个，Mathpix 那份两行：App ID、App Key），下面写 `POMELO_REAL_LLM=1` 的都换成它；默认 DeepSeek Flash；`POMELO_CLOUD_SERVICE`（deepseek、openrouter、openai、anthropic、google、aliyun）和 `POMELO_CLOUD_MODEL=<模型>` 换服务和模型。思考关不掉的模型加 `POMELO_CLOUD_THINK=always`，强度用 `POMELO_CLOUD_EFFORTS=low,high,max`。测试打出云端的原始报错（`[cloud]` 开头），App 里不显示。只用编的数据。
-- **本地模型**（只在我特别要求时）：`~/Documents/LLM/scripts/llmctl.sh start qwen359b`，等 `curl -sf 127.0.0.1:8080/health` 通了再跑，用完马上 `llmctl.sh stop`，测试里写 `POMELO_REAL_LLM=1`。一次跑一个问题、给个时限：Qwen3.5 9B 偶尔会想很久停不下来。
-- **柚子**：`POMELO_REAL_LLM=1 POMELO_ASK='问题1|问题2>>追问' cargo test --manifest-path src-tauri/Cargo.toml real_local_model -- --ignored --nocapture`（导入文件加编的数据，在内存里；`POMELO_SHOW=1` 显示查到的原文，`POMELO_AS_CLOUD=1` 按云端的规则，`POMELO_SCHEDULED=1` 按定时任务只读）。
+- **云端**（一律用它）：`POMELO_CLOUD_KEY_FILE=<放 Key 的文件>`（`~/Documents/Sandbox/personal-api-key/` 里每家一个，Mathpix 那份两行：App ID、App Key），柚子的真模型测试都用它；默认 DeepSeek Flash；`POMELO_CLOUD_SERVICE`（deepseek、openrouter、openai、anthropic、google、aliyun）和 `POMELO_CLOUD_MODEL=<模型>` 换服务和模型。思考关不掉的模型加 `POMELO_CLOUD_THINK=always`，强度用 `POMELO_CLOUD_EFFORTS=low,high,max`。测试打出云端的原始报错（`[cloud]` 开头），App 里不显示。只用编的数据。
+- **柚子**：`POMELO_CLOUD_KEY_FILE=… POMELO_ASK='问题1|问题2' cargo test --manifest-path src-tauri/Cargo.toml real_lookups -- --ignored --nocapture`（编的数据，在内存里；`POMELO_SHOW=1` 显示查到的原文，`POMELO_AS_CLOUD=1` 按云端的规则）。
   - 润色补全、一句话填好：`real_assist`、`real_quick`。今日简报：`real_brief`（`POMELO_TODAY` 换日期）。
-  - Translator：`real_translate`（`POMELO_TR_CASE=zh|keywords|long`，一次一个；`POMELO_THINK=0` 不思考，开思考时 9B 两句话也会想几分钟）。
+  - Translator：`real_translate`（`POMELO_TR_CASE=zh|keywords|long`，一次一个；`POMELO_THINK=0` 不思考）。
   - 长资料补读：`real_read_file`；Word / 文本 / Excel 工具箱：`real_toolbox`（`POMELO_TB_CASE` 挑几个，`POMELO_TB_DUMP=1` 只看读出来的段落）；定时任务：`real_schedule`（搜索结果是模拟的）。
   - PDF 工具箱：`real_pdf_toolkit`（走装好的 `engine`，没装或比编进来的旧就不过，`POMELO_SKIP_ENGINE_TESTS=1` 才跳过；`POMELO_PDF_CASE=scan,trad,lines,look,mathpix` 挑；加 `POMELO_MATHPIX_KEY_FILE=…` 时 `mathpix` 那题真的识别 1 页，记进引擎的共用账本「Pomelo（测试）」）。
   - 看图：`real_file_images`（`POMELO_IMG_CASE=docx,pptx,pdf` 挑，`POMELO_IMG_OUT=<文件夹>` 只写出这几份文件和编的预算表，拿去 App 里试）、`real_kb_image`；只能用云端。
   - 呦呦漫游的补全、按中文起草：`real_site_draft`（编的作品）。
 - **主对话一个月**（整理和记忆本的验收，站主同意直接跑，每次最多 $8）：`POMELO_CLOUD_KEY_FILE=~/Documents/Sandbox/personal-api-key/anthropic` 跑 `real_longtalk`（`youzi/tidy/longtalk.rs` 开头；到 $8 就停），报告放「下载」里的短路径文件夹。同一个文件里的 `real_memo` 测记忆本。`the_script_holds_together` 查稿子本身。
-- **向量和重排**：`llmctl.sh start embedding`（或 `rerank`）后跑 `real_embedding`、`real_rerank`，用完停；`real_services_start_and_stop`、`real_meaning_search`、`real_knowledge`（临时目录里编的文件夹）自己启停（先确认都没在跑）。
+- **向量和重排**（本机，只在我特别要求时）：`~/Documents/Studio/LLM/scripts/llmctl.sh start embedding`（或 `rerank`）后加 `POMELO_REAL_LLM=1` 跑 `real_embedding`、`real_rerank`，用完停；`real_services_start_and_stop`、`real_meaning_search`、`real_knowledge`（临时目录里编的文件夹）自己启停（先确认都没在跑）。
 - **导入账单**：样本 `~/Downloads/ELEN/Pomelo/pomelo-finance-data`（只读），答案在 `phase5-r2-evaluation/gold.json`：`POMELO_CLOUD_KEY_FILE=… POMELO_CLOUD_SERVICE=… POMELO_CLOUD_MODEL=… POMELO_IMPORTER_DIR=<样本> POMELO_IMPORTER_OUT=<结果.json>` 跑 `real_importer`（强度 `POMELO_IMPORTER_LEVEL=max`）。只在内存里，只写结果文件；报告放 `~/Downloads/Importer 测试/第 N 轮/`。
 - **Pub2MD**（先说用量，我同意再测；Mathpix 按页收费）：Key 文件我给；结果放 `~/Downloads/Pub2MD 测试/第 N 轮/`（过程放 `运行记录/`，写进 `测试记录.md`）。`cargo test --manifest-path src-tauri/Cargo.toml real_pub2md -- --ignored --exact youzi::assistants::pub2md::job::tests::real_pub2md --nocapture`：真的 Mathpix 和云端模型走完整个流程。跑的时候用 Monitor 边算费用边盯输出（到我给的上限就停）；真花的钱记在引擎的共用账本（`~/Library/Application Support/engine-pdf/mathpix-ledger.jsonl`，「Pomelo（测试）」）。`POMELO_MATHPIX_LOG=1` 打出每个请求和回应的开头（不带 Key 和账号）。别用 `grep` 过滤这份输出（有压缩包的字节，grep 会当二进制吞掉后面的行），用 `grep -a`。`real_pub2md_probe` 单问 Supervisor 一步（`POMELO_PROBE=terms|fix|plan|read|search`，不用 Mathpix）。改了切块或检查，`POMELO_REPLAY=<以前的结果文件夹>` 跑 `replay_` 拿真结果回放。
 - **书单 / 影单检索**：`POMELO_REAL_WEB=1` 跑 `real_works`（示例书名，可以直接跑）；柚子的真模型测试加 `POMELO_REAL_WEB=1` 就用真检索。Tavily 要我的 Key，真的联网搜索只在正式版里试。

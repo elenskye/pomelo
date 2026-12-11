@@ -159,9 +159,9 @@
 
 | 键 | 内容 |
 |---|---|
-| `model.selection` · `model.last_local` | 柚子现在选的（`profile:<id>`）、上次的本地模型 |
+| `model.selection` | 柚子现在选的（`profile:<id>`；指着删掉的预设就算第一个） |
 | `cloud.models` | 模型预设的「模型」（顺序即手册「预设」里的顺序）：`contextWindow` 最大输入；思考 `never` / `switch` / `always`（没写算 `switch`）；`efforts` 接口用的强度词（空 = 不支持）；`price`（每百万 token，币种跟接口；空 = 不计价）；`defaultEffort` 不再填；第一次打开放推荐的五个，删了不再加回 |
-| `ai.profiles` | 模型预设（顺序即菜单顺序）：`model`（`cloud:<id>` / `local:<key>`）、`thinking`、`effort`、`maxInput` · `maxOutput`（空 = 模型的）；第一次打开放推荐的六个 |
+| `ai.profiles` | 模型预设（顺序即菜单顺序）：`model`（`cloud:<id>`；youzi 第 58 版删了 `local:<key>` 的，删空了下次读放回推荐的）、`thinking`、`effort`、`maxInput` · `maxOutput`（空 = 模型的）；第一次打开放推荐的六个 |
 | `bill.limit` · `bill.fx` | 月度限额（美元，空 = 不限）、1 美元换多少人民币（默认 6.7） |
 | `data.cloud` | 各模块能否发给云端（只存改过的）；钱来钱往分 `finance/flow` 收支、`finance/assets` 资产，旧键 `finance` 算资产 |
 | `temp.side` · `temp.capture` | 右侧小窗、速记小窗的临时对话 |
@@ -194,7 +194,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **messages**：`parent_id` 上一条、`active_child_id` 显示的下一条；`reasoning` 思考过程不发回模型；`state`：`complete` / `streaming` / `cancelled` / `failed` / `interrupted`；`tag` 从别处并进主对话的（「定时 · 名称」「委派 · 名字」）；`mood` 主对话的回复最后一行给的心情（从正文里拿掉）。同一条的几个版本 = 同一个上一条下、角色相同的几条（主对话没有版本：改问题、重新生成只动最后一问，旧的删掉）。
 
-**runs**（每次调用模型）：`kind`（`reply` / `reading` 分段阅读；`summary` 只剩旧数据）；`model` 是 `local:<key>` / `cloud:<id>`；`skills` 这一问要先用的技能（重新生成、改问题时照抄）；`recall_note` 主对话这一问没能回想的原因。
+**runs**（每次调用模型）：`kind`（`reply` / `reading` 分段阅读；`summary` 只剩旧数据）；`model` 是 `cloud:<id>`（2.1.1 以前的还有 `local:<key>`，照旧显示）；`skills` 这一问要先用的技能（重新生成、改问题时照抄）；`recall_note` 主对话这一问没能回想的原因。
 
 **主对话的整理**（`tidy.rs`、`recall.rs` 开头）：**talk_segments** 一段（`state` `open` 还在长 / `closed` 等摘要 / `done`；`tries` 写失败的次数，三次就当做完、没有摘要；`digest_id` 合进了哪一周）；**talk_digests**（`level` `week` 的 `period` 是那周的周一 / `month` 是 `YYYY-MM`；`month_id` 周合进了哪个月）；**run_recalls** 一次回复想起的旧片段（照当时的样子抄下，`segment_id`、`message_id` 用来跳过去）。偏好 `tidy.model` 整理用的预设、`talk.raw_from`「最近的原文」从哪条开始。都不进撤销和导出，删了会重新整理。
 
@@ -241,9 +241,10 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 从数据算出来的（`search/store.rs` 开头），不进备份、导出和撤销，版本不对就重建；芝麻开门不进来。
 
-- **docs** · **docs_fts**：每条能搜的记录一行和按字找的全文索引。**vectors**：记录分段的向量（按向量模型分开，8 位整数）。**memory_vectors**、**talk_chunks**（主对话做完的段切成的块和向量）同理。
-- **kb_docs** · **kb_chunks**：知识库文件夹里每个能读的文件（网页算一个）和它的分段、向量。**待更新** = 文件变了，或不是当前向量模型算的；读不了的记下原因，文件再变才重试。扫描件（PDF 的页都在等本机识别、或什么都没认出）也记在 `error`（`scans.rs` 的 `WAITING`、`NOTHING`），按扫描件算、不算读不了；`sha256` 是分段从什么来的：PDF 用了识别出的页时是「文件的 sha256+ocr页数」。本机识别的页，分段的 `label` 是「第 3 页 · 本机识别」。
-- **meta**：`rules` 文字规则的版本、`model` 当前向量模型、`rebuild` 正在重建。
+- **docs** · **docs_fts**：每条能搜的记录一行和按字找的全文索引。**vectors**：记录分段的向量（8 位整数）。**memory_vectors**、**talk_chunks**（主对话做完的段切成的块和向量）同理。
+- **向量的空间**：每条向量都记 `model`（模型清单的 `id`，即 Hugging Face 的名字）、`dimension`（向量服务回报的维度，和清单对不上就报错不存）、`chunk_version`（那一类切块规则的版本：记录 `search/text.rs` `CHUNKS`、知识库 `youzi/index.rs` `CHUNKS`、主对话 `tidy.rs` `CHUNKS`、记忆 `memory.rs` `CHUNKS`，都从 1 起，改了切法加一）。只读三样都和现在对得上的，别的当没算过。知识库的记在 `kb_docs` 上（一个文件的分段一起算）。
+- **kb_docs** · **kb_chunks**：知识库文件夹里每个能读的文件（网页算一个）和它的分段、向量。**待更新** = 文件变了，或不是现在的空间（模型、维度、切块版本）算的；读不了的记下原因，文件再变才重试。扫描件（PDF 的页都在等本机识别、或什么都没认出）也记在 `error`（`scans.rs` 的 `WAITING`、`NOTHING`），按扫描件算、不算读不了；`sha256` 是分段从什么来的：PDF 用了识别出的页时是「文件的 sha256+ocr页数」。本机识别的页，分段的 `label` 是「第 3 页 · 本机识别」。
+- **meta**：`rules` 文字规则的版本、`model` 现在的空间（`模型|维度|切块版本`，变了就重建）、`rebuild` 正在重建。
 
 ## 知识库扫描件的识别结果（ocr.db）
 
