@@ -4,7 +4,8 @@
 
 ## 现在
 
-- **正式版是 2.1.0 全部**（12-10 装：P1–P6、钉 agent-engine `v1.2.0`；装着的 `engine` 也是 1.2.0）。装之前做了升级测试：临时目录里 `youzi.db` 从 55 升到 57，留了 `before-v56` 备份，旧卡片照旧、没有撤销。装完正式版没再打开，自动启动的那个被安装脚本退掉了，要站主自己开一次。
+- **正式版是 2.1.1**（12-11 装，钉 agent-engine `v1.2.0`）：没有本地语言模型了，本机只留向量、重排两个服务（`~/Documents/Studio/LLM`，MLX：Qwen3-Embedding-0.6B、jina-reranker-v3.5，备用 Harrier），Pomelo 打开时自动启动、退出时停掉，手册「本机服务」里留着启停。装之前做了升级测试：临时目录里 `youzi.db` 从 57 升到 58，留了 `before-v58` 备份，选本地模型的预设删了、别的预设照旧；同一个包带 `POMELO_REAL_MODELS=1` 打开，两个服务 1 秒内起来（`By: pomelo`）。装完正式版没再打开，要站主自己开一次。
+- **第一次打开 2.1.1 会重算全部向量**：`search.db` 换了结构（每条向量记模型、维度、切块版本）、向量模型也换了，整个库删了重建，后台跑，跑完之前按意思搜、回想、知识库只有关键词的结果。
 - **视觉方案** Pomelo `1.0.4`（atelier tag `pomelo-v1.0.4`；Atlas 的设计 Tabloid 1.1.1）。Design System「Pomelo 柚儿园」云端那份停在 1.0.1，之后的只在本地，站主说了再发。
 
 ## 没做完的
@@ -17,12 +18,12 @@
 2. **保存为 Word、Rater 速查卡、Seeker 简历换成编进来的 engine-word 了，还没在打包版里点过**（12-09，agent-engine 的会话做的，`youzi/word.rs`）：Rust 测试比过结构和样式、简历逐段比过换引擎前的输出，`qlmanage` 看过。装了正式版后在 Word 里打开看一遍：保存为 Word 的表格（网格线）、公式、链接、列表缩进（比以前略窄）；速查卡；中英文简历（英文的空行）。
 3. **Excel、Word 卡片的确认防重入只有测试**：点两次只写一次、重放期间取消就不写，Rust 测试过，打包版里没点过（和第 1 条一起点）。
 4. **P6 没做的**：撤销副本（`youzi-undo/`）没进手册「数据」的空间统计；30 天自动清。
-5. **Muse 的加固做完了，没和真 Muse 走过**（12-09 审核收尾，见 `docs/roadmap.md`「2.1.0」）：只有 Rust 测试和 `?mock`。要在装了正式版后接真数据时确认三件：Muse 打开的登录页（等待页）显示配对码、点允许后能回到 Muse（授权码靠 `/authorize` 设的 cookie 交回，Muse 若把登录页放进别的网站的框里 cookie 会被挡）；Muse 换 token 时没被限流挡住；回调主机还是 `agent.meta.ai`（P5 那次注册的；Muse 换了地址，注册会被拒，改 `mcp/oauth.rs` 的 `MUSE_HOSTS`）。
-6. **Atlas**：12 月 31 日真模型第一次写完全年，照写出来的样子调各幕的提示词。
+5. **Atlas**：12 月 31 日真模型第一次写完全年，照写出来的样子调各幕的提示词。
 
 ## 等站主做的
 
-- **装了 2.1.0 之后接 Muse 的真数据**：柚子手册「MCP」→ Muse 填域名 `mcp.elenskye.com`、打开开关，弹出会给 Muse 的模块，看一遍点「打开」（不想给的先在「发给 MCP」里关掉；这套和本机 Agent 共用），等它显示通了；点「已连」右边的「连接」（2 分钟内有效，只收一次）；Muse App 里删掉现在的 pomelo 连接器（它的授权是 P5 试用时临时数据那份），重新加 `https://mcp.elenskye.com/mcp`；Muse 打开的页面和柚儿园弹窗各有一个 4 位数，一样才点允许（不一样就点拒绝）；再问几句、看手册「最近」标着 Muse。超时了就再点一次「连接」。装之前 Muse 连不上（没有程序接这条隧道）。
+- **打开一次正式版**（见「现在」）。
+- **告诉 Pith 的会话**：LLM 文件夹搬到了 `~/Documents/Studio/LLM`，清单是第 3 版（没有语言模型、接口也变了，见它的 `INSTALLATION.md`）；Pith 还指着旧地方，按意思搜现在只有关键词。这一轮没动 Pith。
 
 ## 要留意
 
@@ -35,5 +36,6 @@
 - **助手的内置提示词升级了**：只在那个助手「手册」里的那一行标点，纸签和柚子手册的左栏都不标（2.1.0 P3 起）。
 - **Muse 的隧道**：elenskye.com 的 DNS 从 12-09 起在 Cloudflare（网站 A / www CNAME 是灰云，MX、SPF 照抄 Porkbun 的）；`mcp.elenskye.com` 指隧道 `pomelo`，用 Homebrew 的 `cloudflared` 和 `~/.cloudflared` 里的登录。`pomelo-mcp --http` 仍只给临时数据（登录自动允许）。
 
-- **本地模型可能拿不到工具**：整套工具定义平时约 1.3 万 token、带表格的一问约 2.7 万（引擎 1.2.0 的 Excel 工具箱），加上留给结果的放不下时，这一问不给工具直接答：16K 的（14B）平时就可能，32K 的带表格时也会。没在真的本地模型上试过。
+- **重排一次排 50 条，长的慢**：候选每条 40 token 左右 0.7 秒，120 token 3 秒，240 token（知识库的一块）7.5 秒，600 token 17 秒。现在按意思搜、回想、知识库都排 50 条；嫌慢改 `rerank::CANDIDATES` 或清单里的 `candidates`。门槛照新模型的分数重定了（它给的是余弦，不相关的在 −0.2～0.08、相关的 0.19 以上）：`rerank::FLOOR` 0.05、`search/query.rs` 的 `SURE` 0.15、`memory.rs` 的 `USE_MIN` 0.2，只用编的 64 段、18 问量过，用下来不准再调。
+- **本机服务的测试**：`POMELO_REAL_LLM=1` 跑 `real_embedding`、`real_rerank`、`real_meaning_search`、`real_knowledge`、`real_services_start_and_stop`（真的启停，跑之前正式版别开着）；LLM 那边自己的整套检查是 `tests/e2e.py`。它的 Python 环境里是绝对路径，文件夹再搬要照 `INSTALLATION.md` 重装环境。
 - **整理的预设别选 max**：Haiku max 一段要想三四分钟、8 次里 2 次没写出摘要；xhigh 二十秒、全写出，花费是 max 的 1/16。
