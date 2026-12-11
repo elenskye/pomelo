@@ -362,7 +362,7 @@ pub struct Progress {
     pub supervisor_requests: u32,
     /// Seconds, earlier runs included.
     pub elapsed: u64,
-    /// Which models (and a running local model used instead of the chosen one).
+    /// Which models.
     pub models: Option<String>,
     #[serde(skip)]
     pub before: u64,

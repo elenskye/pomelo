@@ -1,100 +1,50 @@
-//! The local model manifest (`~/Documents/LLM/config/models.json`, version 2), shared with
-//! `llmctl.sh`: chat models (8080, one at a time), embedding models (8081) and rerank models
-//! (8082); the first of a kind is the one Pomelo uses. Same validation as the script: a manifest
-//! accepted here is one the script can start. Pomelo only reads the LLM folder.
+//! The model manifest (`~/Documents/Studio/LLM/config/models.json`, version 3), shared with
+//! `llmctl.sh`: embedding models (8081) and rerank models (8082), small MLX services; no language
+//! (chat) models. The chosen one of a kind (else its first) is the one Pomelo uses. Same
+//! validation as the script's "Model manifest" section: a manifest accepted here is one the
+//! script can start. Pomelo only reads the LLM folder.
 
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
-pub const SUPPORTED_VERSION: i64 = 2;
-const CACHE_TYPES: &[&str] = &["f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"];
-const POOLING: &[&str] = &["none", "mean", "cls", "last"];
-const KINDS: [&str; 3] = ["chat", "embedding", "rerank"];
+pub const SUPPORTED_VERSION: i64 = 3;
+const KINDS: [&str; 2] = ["embedding", "rerank"];
 const CONTEXT: std::ops::RangeInclusive<i64> = 512..=1_048_576;
-/// The user's rule (llmctl.sh refuses more too): a chat model of 14B or more — or one whose name
-/// doesn't say — gets at most 16K, a smaller one (9B) 32K. Embedding and rerank models aren't limited.
-pub fn chat_context_max(name: &str) -> i64 {
-    let size = name
-        .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == 'B'))
-        .filter_map(|w| w.strip_suffix('B').and_then(|n| n.parse::<f64>().ok()))
-        .next_back();
-    match size {
-        Some(b) if b < 14.0 => 32_768,
-        _ => 16_384,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalModel {
-    /// Control key for llmctl.sh (e.g. qwen14b).
-    pub key: String,
-    /// Short name for menus.
-    pub name: String,
-    pub title: String,
-    pub note: Option<String>,
-    pub quant: String,
-    #[serde(skip)]
-    pub file: String,
-    /// Model name the API serves (`--alias`), sent with chat requests.
-    pub alias: String,
-    pub context: i64,
-    #[serde(skip)]
-    pub cache_type: String,
-    pub thinking: bool,
-    /// False for a running model no longer in the manifest (can still be shown and stopped).
-    pub listed: bool,
-}
-
-impl LocalModel {
-    pub fn unlisted(key: &str, alias: Option<&str>) -> Self {
-        LocalModel {
-            key: key.into(),
-            name: key.into(),
-            title: format!("{key}（不在模型清单中）"),
-            note: None,
-            quant: "—".into(),
-            file: String::new(),
-            alias: alias.unwrap_or(key).into(),
-            context: 0,
-            cache_type: String::new(),
-            thinking: false,
-            listed: false,
-        }
-    }
-}
+const DIMENSION: std::ops::RangeInclusive<i64> = 1..=65_536;
+const RERANK_LIMIT: std::ops::RangeInclusive<i64> = 1..=1_048_576;
+/// Candidates a rerank request carries when the manifest doesn't say (rerank::CANDIDATES).
+pub const CANDIDATES: usize = 50;
 
 /// An embedding or rerank model; its API model name is its key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceModel {
     pub key: String,
+    /// The Hugging Face model id: what stored vectors record as their model.
+    pub id: String,
     pub name: String,
     pub title: String,
     pub note: Option<String>,
     pub quant: String,
     #[serde(skip)]
-    pub file: String,
+    pub path: String,
     pub context: i64,
-    /// Embedding only: how a search question is phrased (`{task}`, `{text}`); None = as is.
-    #[serde(skip)]
-    pub query: Option<String>,
+    /// Embedding only: the vectors' length.
+    pub dimension: Option<i64>,
+    /// Rerank only: how many candidates a request carries.
+    pub candidates: Option<i64>,
 }
 
 impl ServiceModel {
-    /// The text to embed for a search question.
-    pub fn question(&self, task: &str, text: &str) -> String {
-        match &self.query {
-            Some(q) => q.replace("{task}", task).replace("{text}", text),
-            None => text.into(),
-        }
+    /// Rerank: candidates per request (the manifest's, else CANDIDATES).
+    pub fn candidates(&self) -> usize {
+        self.candidates.map_or(CANDIDATES, |c| c as usize)
     }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Catalog {
-    pub chat: Vec<LocalModel>,
     pub embedding: Vec<ServiceModel>,
     pub rerank: Vec<ServiceModel>,
 }
@@ -110,92 +60,65 @@ fn parse_inner(text: &str) -> Result<Catalog, String> {
     if version != SUPPORTED_VERSION {
         return Err(format!("不支持版本 {version}，应为 {SUPPORTED_VERSION}"));
     }
-    let runtime = obj.get("runtime").ok_or("清单缺少“runtime”")?.as_str().ok_or("清单的 runtime 的类型不对")?;
-    if !relative_path(runtime) {
-        return Err("runtime 必须是 LLM 目录内的相对路径".into());
+    let python = obj.get("python").ok_or("清单缺少“python”")?.as_str().ok_or("清单的 python 的类型不对")?;
+    if !relative_path(python) {
+        return Err("python 必须是 LLM 目录内的相对路径".into());
     }
     let list = |kind: &str| -> Result<&Vec<Value>, String> { obj.get(kind).ok_or(format!("清单缺少“{kind}”"))?.as_array().ok_or(format!("清单的 {kind} 的类型不对")) };
     let mut cat = Catalog::default();
     let mut names = HashSet::new();
     for kind in KINDS {
-        let label = match kind {
-            "chat" => "聊天模型",
-            "embedding" => "向量模型",
-            _ => "重排模型",
-        };
+        let label = if kind == "embedding" { "向量模型" } else { "重排模型" };
         for (i, v) in list(kind)?.iter().enumerate() {
             let place = format!("第 {} 个{label}", i + 1);
             let m = v.as_object().ok_or_else(|| format!("{place}的类型不对"))?;
             let e = Entry { m, place: &place };
-            let (key, name, title, quant, file) = (e.s("key")?, e.s("name")?, e.s("title")?, e.s("quant")?, e.s("file")?);
+            let (key, id, name, title, quant, path) = (e.s("key")?, e.s("id")?, e.s("name")?, e.s("title")?, e.s("quant")?, e.s("path")?);
+            let context = e.int("context")?;
             let note = e.opt("note")?;
-            // as_i64 is None for fractions (8192.5) and strings
-            let context = e.req("context")?.as_i64().ok_or_else(|| format!("{place}的 context 的类型不对"))?;
-            let alias = if kind == "chat" { e.s("alias")? } else { key.clone() };
-            for (field, value) in [("key", &key), ("alias", &alias)] {
-                if !valid_name(value) {
-                    return Err(format!("{place}的 {field}“{value}”只能用字母、数字和 . _ -，且不能以 - 或 . 开头"));
+            if !valid_name(&key) {
+                return Err(format!("{place}的 key“{key}”只能用字母、数字和 . _ -，且不能以 - 或 . 开头"));
+            }
+            if KINDS.contains(&key.as_str()) {
+                return Err(format!("{place}的 key“{key}”是类名，不能用"));
+            }
+            if id.is_empty() || name.is_empty() || title.is_empty() {
+                return Err(format!("{place}需要 id、name 和 title"));
+            }
+            if !relative_path(&path) {
+                return Err(format!("{place}的 path 必须是 LLM 目录内的相对路径"));
+            }
+            e.range("context", context, &CONTEXT)?;
+            let (mut dimension, mut candidates) = (None, None);
+            if kind == "embedding" {
+                let d = e.int("dimension")?;
+                e.range("dimension", d, &DIMENSION)?;
+                dimension = Some(d);
+                if !e.s("query")?.contains("{text}") {
+                    return Err(format!("{place}的 query 里要有 {{text}}"));
                 }
-                if KINDS.contains(&value.as_str()) {
-                    return Err(format!("{place}的 {field}“{value}”是类名，不能用"));
+                if e.s("task")?.is_empty() {
+                    return Err(format!("{place}的 task 不能为空"));
                 }
-            }
-            if name.is_empty() || title.is_empty() {
-                return Err(format!("{place}需要 name 和 title"));
-            }
-            if !relative_path(&file) {
-                return Err(format!("{place}的 file 必须是 LLM 目录内的相对路径"));
-            }
-            if !CONTEXT.contains(&context) {
-                return Err(format!("{place}的 context 应在 {}～{} 之间", CONTEXT.start(), CONTEXT.end()));
-            }
-            if kind == "chat" && context > chat_context_max(&name) {
-                return Err(format!("{place}的 context 最多 {}（14B 的聊天模型最多 16K，9B 的最多 32K）", chat_context_max(&name)));
-            }
-            let own: HashSet<&String> = [&key, &alias].into_iter().collect();
-            for n in own {
-                if !names.insert(n.clone()) {
-                    return Err(format!("“{n}”被多个模型使用"));
-                }
-            }
-            match kind {
-                "chat" => {
-                    let cache_type = e.s("cacheType")?;
-                    let thinking = e.req("thinking")?.as_bool().ok_or_else(|| format!("{place}的 thinking 的类型不对"))?;
-                    if let Some(p) = e.opt("mmproj")?.filter(|p| !p.is_empty()) {
-                        if !relative_path(&p) {
-                            return Err(format!("{place}的 mmproj 必须是 LLM 目录内的相对路径"));
-                        }
-                    }
-                    if !CACHE_TYPES.contains(&cache_type.as_str()) {
-                        return Err(format!("{place}的 cacheType“{cache_type}”不是 llama.cpp 支持的缓存类型"));
-                    }
-                    cat.chat.push(LocalModel { key, name, title, note, quant, file, alias, context, cache_type, thinking, listed: true });
-                }
-                _ => {
-                    let mut query = None;
-                    if kind == "embedding" {
-                        let pooling = e.s("pooling")?;
-                        if !POOLING.contains(&pooling.as_str()) {
-                            return Err(format!("{place}的 pooling“{pooling}”应为 none、mean、cls 或 last"));
-                        }
-                        query = e.opt("query")?;
-                        if query.as_ref().is_some_and(|q| !q.contains("{text}")) {
-                            return Err(format!("{place}的 query 里要有 {{text}}"));
-                        }
-                    }
-                    let model = ServiceModel { key, name, title, note, quant, file, context, query };
-                    if kind == "embedding" {
-                        cat.embedding.push(model);
-                    } else {
-                        cat.rerank.push(model);
+            } else {
+                for f in ["documentTokens", "queryTokens", "blockSize", "candidates"] {
+                    let v = e.int(f)?;
+                    e.range(f, v, &RERANK_LIMIT)?;
+                    if f == "candidates" {
+                        candidates = Some(v);
                     }
                 }
+            }
+            if !names.insert(key.clone()) {
+                return Err(format!("“{key}”被多个模型使用"));
+            }
+            let model = ServiceModel { key, id, name, title, note, quant, path, context, dimension, candidates };
+            if kind == "embedding" {
+                cat.embedding.push(model);
+            } else {
+                cat.rerank.push(model);
             }
         }
-    }
-    if cat.chat.is_empty() {
-        return Err("没有列出任何聊天模型".into());
     }
     Ok(cat)
 }
@@ -215,6 +138,17 @@ impl Entry<'_> {
     }
     fn s(&self, k: &str) -> Result<String, String> {
         self.req(k)?.as_str().map(String::from).ok_or_else(|| format!("{}的 {k} 的类型不对", self.place))
+    }
+    /// as_i64 is None for fractions (8192.5) and strings.
+    fn int(&self, k: &str) -> Result<i64, String> {
+        self.req(k)?.as_i64().ok_or_else(|| format!("{}的 {k} 的类型不对", self.place))
+    }
+    fn range(&self, k: &str, v: i64, r: &std::ops::RangeInclusive<i64>) -> Result<(), String> {
+        if r.contains(&v) {
+            Ok(())
+        } else {
+            Err(format!("{}的 {k} 应在 {}～{} 之间", self.place, r.start(), r.end()))
+        }
     }
     fn opt(&self, k: &str) -> Result<Option<String>, String> {
         match self.m.get(k) {
@@ -236,41 +170,24 @@ fn relative_path(v: &str) -> bool {
     !v.is_empty() && !v.starts_with('/') && !v.split('/').any(|p| p == ".." || p == ".")
 }
 
-/// Mock mode's manifest: the real models' shape, never read from the LLM folder. The mock
-/// embedding key differs from the real one because mock vectors are a different model.
+/// Mock mode's manifest: the real models' shape, never read from the LLM folder. The mock ids
+/// differ from the real ones because mock vectors are a different model.
 pub fn preview() -> Catalog {
-    let m = |key: &str, name: &str, title: &str, quant: &str, alias: &str, context: i64, thinking: bool| LocalModel {
+    let s = |key: &str, name: &str, dimension: Option<i64>, candidates: Option<i64>| ServiceModel {
         key: key.into(),
-        name: name.into(),
-        title: title.into(),
-        note: Some("模拟清单".into()),
-        quant: quant.into(),
-        file: format!("models/preview/{key}.gguf"),
-        alias: alias.into(),
-        context,
-        cache_type: "f16".into(),
-        thinking,
-        listed: true,
-    };
-    let s = |key: &str, name: &str, query: Option<&str>| ServiceModel {
-        key: key.into(),
+        id: format!("mock/{name}"),
         name: name.into(),
         title: name.into(),
         note: Some("模拟清单".into()),
-        quant: "Q8_0".into(),
-        file: format!("models/preview/{key}.gguf"),
-        context: 2048,
-        query: query.map(String::from),
+        quant: "BF16".into(),
+        path: format!("models/preview/{key}"),
+        context: 8192,
+        dimension,
+        candidates,
     };
     Catalog {
-        chat: vec![
-            m("qwen14b", "Qwen3 14B", "Qwen3 14B Abliterated", "Q4_K_M", "qwen3-14b-abliterated", 16_384, true),
-            m("qwen359b", "Qwen3.5 9B", "Qwen3.5 9B", "Q8_0", "qwen3.5-9b", 32_768, true),
-            m("qwen35heretic9b", "Qwen3.5 9B Heretic", "Qwen3.5 9B Heretic ARA Refusals5", "Q8_0", "qwen3.5-9b-heretic-ara-refusals5", 32_768, true),
-            m("ministral14b", "Ministral 3 14B", "Ministral 3 14B Abliterated", "Q4_K_M", "ministral-3-14b-abliterated", 16_384, false),
-        ],
-        embedding: vec![s("mock-embedding", "Qwen3-Embedding-0.6B", Some("Instruct: {task}\nQuery:{text}"))],
-        rerank: vec![s("mock-reranker", "Qwen3-Reranker-0.6B", None)],
+        embedding: vec![s("mock-embedding", "Qwen3-Embedding-0.6B", Some(256), None), s("mock-harrier", "Harrier OSS v1 0.6B", Some(256), None)],
+        rerank: vec![s("mock-reranker", "jina-reranker-v3.5", None, Some(CANDIDATES as i64))],
     }
 }
 
@@ -278,87 +195,77 @@ pub fn preview() -> Catalog {
 mod tests {
     use super::*;
 
-    const VALID: &str = r#"{"version":2,"runtime":"runtimes/llama-b1",
-      "chat":[
-       {"key":"qwen14b","name":"Qwen3 14B","title":"Qwen3 14B Abliterated","note":"x","quant":"Q4_K_M",
-        "file":"models/a/a.gguf","alias":"qwen3-14b","context":16384,"cacheType":"q8_0","thinking":true},
-       {"key":"mini","name":"Mini","title":"Mini","quant":"Q8_0","file":"models/b.gguf","mmproj":"",
-        "alias":"mini-alias","context":8192,"cacheType":"f16","thinking":false}],
-      "embedding":[{"key":"emb","name":"Emb","title":"Emb","quant":"Q8_0","file":"models/e.gguf","context":2048,
-        "pooling":"last","query":"Instruct: {task}\nQuery:{text}"}],
-      "rerank":[{"key":"rr","name":"Rr","title":"Rr","quant":"Q8_0","file":"models/r.gguf","context":2048}]}"#;
+    const VALID: &str = r#"{"version":3,"python":"runtimes/venv/bin/python",
+      "embedding":[{"key":"emb","id":"Org/Emb-0.6B","name":"Emb","title":"Emb","note":"x","quant":"BF16","path":"models/embedding/emb",
+        "dimension":1024,"context":8192,"query":"Instruct: {task}\nQuery:{text}","task":"Find notes"},
+       {"key":"emb2","id":"Org/Emb2","name":"Emb2","title":"Emb2","quant":"BF16","path":"models/embedding/emb2",
+        "dimension":768,"context":2048,"query":"{text}","task":"Find"}],
+      "rerank":[{"key":"rr","id":"Org/Rr","name":"Rr","title":"Rr","quant":"BF16","path":"models/rerank/rr","context":12288,
+        "documentTokens":2048,"queryTokens":2048,"blockSize":125,"candidates":50}]}"#;
 
     #[test]
     fn valid_manifest() {
         let c = parse(VALID).unwrap();
-        assert_eq!(c.chat.len(), 2);
-        assert_eq!((c.chat[0].key.as_str(), c.chat[0].alias.as_str(), c.chat[0].context, c.chat[0].thinking), ("qwen14b", "qwen3-14b", 16384, true));
-        assert_eq!(c.chat[1].note, None);
-        assert_eq!((c.embedding[0].key.as_str(), c.rerank[0].key.as_str()), ("emb", "rr"));
-        assert_eq!(c.embedding[0].question("Find notes", "找房子"), "Instruct: Find notes\nQuery:找房子");
-        assert_eq!(c.rerank[0].question("x", "找房子"), "找房子");
-        // empty service lists are allowed: those services just aren't available
+        assert_eq!(c.embedding.len(), 2);
+        let e = &c.embedding[0];
+        assert_eq!((e.key.as_str(), e.id.as_str(), e.dimension, e.note.as_deref()), ("emb", "Org/Emb-0.6B", Some(1024), Some("x")));
+        assert_eq!(c.embedding[1].note, None);
+        assert_eq!((c.rerank[0].key.as_str(), c.rerank[0].candidates(), c.rerank[0].dimension), ("rr", 50, None));
+        // empty lists are allowed: those services just aren't available
         let c = parse(&VALID.replace(r#""rerank":[{"#, r#""rerank":[],"x":[{"#)).unwrap();
         assert!(c.rerank.is_empty());
+        // an old chat list is ignored
+        assert!(parse(&VALID.replace(r#""embedding":["#, r#""chat":[{"key":"c"}],"embedding":["#)).is_ok());
     }
 
     #[test]
     fn invalid_manifests_explain_why() {
         let cases = [
             ("nope", "不是有效的 JSON"),
-            (&VALID.replace(r#""version":2"#, r#""version":1"#), "不支持版本 1"),
-            (&VALID.replace(r#""runtime":"runtimes/llama-b1","#, ""), "清单缺少“runtime”"),
-            (&VALID.replace("runtimes/llama-b1", "/abs"), "runtime 必须是"),
+            (&VALID.replace(r#""version":3"#, r#""version":2"#), "不支持版本 2"),
+            (&VALID.replace(r#""python":"runtimes/venv/bin/python","#, ""), "清单缺少“python”"),
+            (&VALID.replace("runtimes/venv/bin/python", "/abs"), "python 必须是"),
             (&VALID.replace(r#""rerank":"#, r#""rr":"#), "清单缺少“rerank”"),
-            (&VALID.replace(r#""key":"mini","#, ""), "第 2 个聊天模型缺少“key”"),
-            (&VALID.replace(r#""context":8192"#, r#""context":"8192""#), "第 2 个聊天模型的 context 的类型不对"),
-            (&VALID.replace(r#""context":8192"#, r#""context":8192.5"#), "第 2 个聊天模型的 context 的类型不对"),
-            (&VALID.replace(r#""context":8192"#, r#""context":100"#), "context 应在"),
-            (&VALID.replace(r#""context":8192"#, r#""context":65536"#), "context 最多"),
-            (&VALID.replace("q8_0", "q9"), "cacheType“q9”"),
-            (&VALID.replace("models/b.gguf", "/abs/b.gguf"), "file 必须是"),
-            (&VALID.replace("models/r.gguf", "../r.gguf"), "第 1 个重排模型的 file 必须是"),
-            (&VALID.replace(r#""mmproj":"""#, r#""mmproj":"../x""#), "mmproj 必须是"),
-            (&VALID.replace("mini-alias", "qwen14b"), "“qwen14b”被多个模型使用"),
+            (&VALID.replace(r#""key":"emb2","#, ""), "第 2 个向量模型缺少“key”"),
+            (&VALID.replace(r#""id":"Org/Rr","#, ""), "第 1 个重排模型缺少“id”"),
+            (&VALID.replace(r#""id":"Org/Rr""#, r#""id":"""#), "需要 id、name 和 title"),
+            (&VALID.replace(r#""context":2048"#, r#""context":"2048""#), "第 2 个向量模型的 context 的类型不对"),
+            (&VALID.replace(r#""context":2048"#, r#""context":2048.5"#), "第 2 个向量模型的 context 的类型不对"),
+            (&VALID.replace(r#""context":2048"#, r#""context":100"#), "context 应在"),
+            (&VALID.replace(r#""dimension":768"#, r#""dimension":0"#), "dimension 应在"),
+            (&VALID.replace(r#""dimension":768,"#, ""), "第 2 个向量模型缺少“dimension”"),
+            (&VALID.replace("models/embedding/emb2", "/abs/emb2"), "path 必须是"),
+            (&VALID.replace("models/rerank/rr", "../rr"), "第 1 个重排模型的 path 必须是"),
             (&VALID.replace(r#""key":"rr""#, r#""key":"emb""#), "“emb”被多个模型使用"),
             (&VALID.replace(r#""key":"rr""#, r#""key":"rerank""#), "“rerank”是类名"),
-            (&VALID.replace(r#""key":"mini""#, r#""key":"-mini""#), "只能用字母"),
-            (&VALID.replace(r#""thinking":false"#, r#""thinking":"no""#), "thinking 的类型不对"),
-            (&VALID.replace(r#""pooling":"last""#, r#""pooling":"max""#), "pooling“max”"),
-            (&VALID.replace(r#""pooling":"last","#, ""), "第 1 个向量模型缺少“pooling”"),
+            (&VALID.replace(r#""key":"emb2""#, r#""key":"-emb""#), "只能用字母"),
             (&VALID.replace("Query:{text}", "Query:"), "query 里要有 {text}"),
-            (&VALID.replace(r#""context":2048}]}"#, r#""context":2048,"note":3}]}"#), "第 1 个重排模型的 note 的类型不对"),
+            (&VALID.replace(r#""task":"Find""#, r#""task":"""#), "第 2 个向量模型的 task 不能为空"),
+            (&VALID.replace(r#","task":"Find""#, ""), "第 2 个向量模型缺少“task”"),
+            (&VALID.replace(r#""candidates":50"#, r#""candidates":0"#), "candidates 应在"),
+            (&VALID.replace(r#""blockSize":125,"#, ""), "第 1 个重排模型缺少“blockSize”"),
+            (&VALID.replace(r#""context":12288"#, r#""context":12288,"note":3"#), "第 1 个重排模型的 note 的类型不对"),
         ];
         for (text, want) in cases {
             let e = parse(text).unwrap_err();
             assert!(e.starts_with("模型清单有误：") && e.contains(want), "{want}: {e}");
         }
-        let no_chat = VALID.split(r#""chat":["#).next().unwrap().to_string() + r#""chat":[],"embedding":[],"rerank":[]}"#;
-        assert!(parse(&no_chat).unwrap_err().contains("没有列出任何聊天模型"));
     }
 
     /// The real manifest in the LLM folder (read-only; skipped when absent) parses.
     #[test]
     fn the_llm_folder_manifest_parses() {
         let Some(home) = std::env::var_os("HOME") else { return };
-        let Ok(text) = std::fs::read_to_string(std::path::Path::new(&home).join("Documents/LLM/config/models.json")) else { return };
+        let Ok(text) = std::fs::read_to_string(std::path::Path::new(&home).join("Documents/Studio/LLM/config/models.json")) else { return };
         let c = parse(&text).unwrap();
-        assert!(!c.chat.is_empty() && !c.embedding.is_empty() && !c.rerank.is_empty());
+        assert!(!c.embedding.is_empty() && !c.rerank.is_empty());
+        assert!(c.embedding.iter().all(|m| m.id.contains('/') && m.dimension.is_some()));
     }
 
     #[test]
     fn preview_is_valid_shape() {
         let p = preview();
-        assert_eq!((p.chat.len(), p.embedding.len(), p.rerank.len()), (4, 1, 1));
-        assert!(p.chat.iter().all(|m| valid_name(&m.key) && valid_name(&m.alias)));
-    }
-
-    #[test]
-    fn chat_context_follows_model_size() {
-        assert_eq!(chat_context_max("Qwen3.5 9B"), 32_768);
-        assert_eq!(chat_context_max("Qwen3.5 9B Heretic"), 32_768);
-        assert_eq!(chat_context_max("Qwen3 14B"), 16_384);
-        assert_eq!(chat_context_max("Ministral 3 14B"), 16_384);
-        assert_eq!(chat_context_max("Mini"), 16_384); // size unknown
+        assert_eq!((p.embedding.len(), p.rerank.len()), (2, 1));
+        assert!(p.embedding.iter().chain(&p.rerank).all(|m| valid_name(&m.key) && m.id.starts_with("mock/")));
     }
 }

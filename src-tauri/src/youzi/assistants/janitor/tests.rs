@@ -83,16 +83,16 @@ fn the_fake_mac_is_scanned() {
     assert_eq!(litter_class, [rules::DS_STORE, rules::OFFICE_TEMP, rules::LOGS]);
     assert!(ov.groups.iter().all(|g| !g.class.is_empty()));
     // nothing in 一键清理 is protected
-    assert!(ov.categories.iter().flat_map(|g| &g.items).all(|i| i.protected.is_none() && !i.paths.iter().any(|p| p.contains("/Documents/LLM"))));
+    assert!(ov.categories.iter().flat_map(|g| &g.items).all(|i| i.protected.is_none() && !i.paths.iter().any(|p| p.contains("/Documents/Studio/LLM"))));
 
     // listed groups
     let big: Vec<&str> = group(&ov, rules::BIG).iter().map(|i| i.title.as_str()).collect();
-    for t in ["照片备份.zip", "电影.mp4", "截图合集.mov", "旧版微信.dmg", "qwen3.5-9b-q4.gguf"] {
+    for t in ["照片备份.zip", "电影.mp4", "截图合集.mov", "旧版微信.dmg", "jina-reranker.safetensors"] {
         assert!(big.contains(&t), "{t} not in {big:?}");
     }
-    assert!(!big.contains(&"Docker.dmg") && !big.contains(&"embedding.gguf") && !big.contains(&"旧项目.zip"));
-    let model = group(&ov, rules::BIG).into_iter().find(|i| i.title == "qwen3.5-9b-q4.gguf").unwrap();
-    assert_eq!(model.protected.as_deref(), Some("本地模型"));
+    assert!(!big.contains(&"Docker.dmg") && !big.contains(&"qwen3-embedding.safetensors") && !big.contains(&"旧项目.zip"));
+    let model = group(&ov, rules::BIG).into_iter().find(|i| i.title == "jina-reranker.safetensors").unwrap();
+    assert_eq!(model.protected.as_deref(), Some("本机模型"));
     assert!(group(&ov, rules::BIG).iter().find(|i| i.title == "电影.mp4").unwrap().tag.as_deref().unwrap().starts_with("很久没打开"));
     let mut installers: Vec<&str> = group(&ov, rules::INSTALLERS).iter().map(|i| i.title.as_str()).collect();
     installers.sort();
@@ -187,8 +187,8 @@ fn the_fake_macs_environments() {
         assert!(env(id).items.iter().any(|i| i.title == t), "{t}");
     }
     assert_eq!((env("ollama").class.as_str(), env("mysql").class.as_str(), env("godot").class.as_str()), ("ai", "db", "app"));
-    let llm = row("local-llm", "本地模型（llmctl）");
-    assert_eq!(llm.protected.as_deref(), Some("本地模型"));
+    let llm = row("local-llm", "本机模型（llmctl）");
+    assert_eq!(llm.protected.as_deref(), Some("本机模型"));
     assert!(env("mysql").items.iter().all(|i| i.title != "MySQL"), "the symlink isn't a second install");
     assert!(envs.iter().all(|e| e.id != "gh"), "a tool under 10 MB is claimed, not shown");
     let mut unknown: Vec<&str> = env("unknown").items.iter().map(|i| i.title.as_str()).collect();
@@ -223,12 +223,12 @@ fn cleaning_trashing_and_emptying() {
     assert!(after.categories.iter().flat_map(|g| &g.items).all(|i| i.title != "old-blog · node_modules"));
     assert!(after.cleanable < ov.cleanable);
     // listed → the (fake) Trash; a protected one only when confirmed twice
-    let model = ids(&["qwen3.5-9b-q4.gguf"]);
+    let model = ids(&["jina-reranker.safetensors"]);
     let out = trash(&j, &[ids(&["照片备份.zip"]), model.clone()].concat(), false).unwrap();
     assert_eq!((out.done, out.failed.len()), (1, 1));
     assert!(j.real_of("/Users/me/.Trash/照片备份.zip").exists() && !j.real_of("/Users/me/Downloads/照片备份.zip").exists());
     assert_eq!(trash(&j, &model, true).unwrap().done, 1);
-    assert!(j.real_of("/Users/me/.Trash/qwen3.5-9b-q4.gguf").exists());
+    assert!(j.real_of("/Users/me/.Trash/jina-reranker.safetensors").exists());
     // a one-click id isn't trashed, a listed one isn't cleaned
     assert_eq!(trash(&j, &ids(&["Codex 的运行时"]), true).unwrap().done, 0);
     assert_eq!(clean(&j, &ids(&["电影.mp4"]), &s, SITE).unwrap().done, 0);
@@ -258,7 +258,7 @@ fn settings_change_the_list() {
 #[test]
 fn protected_places_stay_out_of_one_click() {
     let (_d, j) = sandbox("protected");
-    for p in ["/Users/me/Documents/LLM/tool/package.json", "/Users/me/Documents/Seeker/web/package.json"] {
+    for p in ["/Users/me/Documents/Studio/LLM/tool/package.json", "/Users/me/Documents/Seeker/web/package.json"] {
         let real = j.real_of(p);
         std::fs::create_dir_all(real.parent().unwrap()).unwrap();
         std::fs::write(&real, "{}").unwrap();
@@ -269,10 +269,10 @@ fn protected_places_stay_out_of_one_click() {
     let ov = scanned(&j);
     assert!(ov.categories.iter().flat_map(|g| &g.items).all(|i| !i.title.starts_with("tool") && !i.title.starts_with("web")));
     // a forged one in janitor.db is refused when cleaning
-    let p = "/Users/me/Documents/LLM/tool/node_modules";
+    let p = "/Users/me/Documents/Studio/LLM/tool/node_modules";
     j.with_db(|c| c.execute("INSERT INTO items (id, listed, kind, title, paths, size, newest, extra) VALUES (999, 0, 'node_modules', 'forged', ?1, 1, 0, '{}')", [serde_json::json!([p]).to_string()]).map_err(crate::modules::common::err)).unwrap();
     let out = clean(&j, &[999], &Settings::default(), SITE).unwrap();
-    assert_eq!(out.failed, [("forged".to_string(), "受保护（本地模型）".to_string())]);
+    assert_eq!(out.failed, [("forged".to_string(), "受保护（本机模型）".to_string())]);
     assert!(j.real_of(p).exists());
 }
 
@@ -382,12 +382,12 @@ mod agent_tests {
         assert!(!agent::matches("/Users/me/Library/Caches/com.foo.*", "/Users/me/Library/Caches/com.foo.helper/inner"));
         // a rule: under home, two levels at least, outside personal folders and protected places
         assert_eq!(agent::check_pattern(home, &p, "~/.cache/whisper").unwrap(), "/Users/me/.cache/whisper");
-        for bad in ["~/.cache", "~/Downloads/*.dmg", "~/Documents/LLM/models", "/opt/homebrew/x/y", "~/*/*"] {
+        for bad in ["~/.cache", "~/Downloads/*.dmg", "~/Documents/Studio/LLM/models", "/opt/homebrew/x/y", "~/*/*"] {
             assert!(agent::check_pattern(home, &p, bad).is_err(), "{bad}");
         }
         // commands: sudo, and the protected places their paths touch
         assert!(agent::needs_admin("sudo rm -rf /Library/Java/x") && agent::needs_admin("cd /tmp && sudo du") && !agent::needs_admin("brew cleanup --prune=all"));
-        assert_eq!(agent::command_protected(home, &p, "rm -rf ~/Documents/LLM/models/a.gguf").as_deref(), Some("本地模型"));
+        assert_eq!(agent::command_protected(home, &p, "rm -rf ~/Documents/Studio/LLM/models/a.gguf").as_deref(), Some("本机模型"));
         assert_eq!(agent::command_protected(home, &p, "security delete-generic-password -s x").as_deref(), Some("钥匙串"));
         assert_eq!(agent::command_protected(home, &p, "rm -rf \"$HOME/Library/Application Support/Pomelo OS\"").as_deref(), None);
         assert_eq!(agent::command_protected(home, &p, "rm -rf ~/Library/Application\\ Support/Pomelo\\ OS"), None, "a path with escaped spaces is cut at the space");
@@ -429,12 +429,12 @@ mod agent_tests {
         assert_eq!(agent::look_with(&j, &Settings::default(), &[], SITE, r#"{"view":"folder","path":"~/nope"}"#, 4000).state, "failed");
 
         // trash: sizes, the protected one marked; picking without the second confirm leaves it
-        let t = card(&j, &c, r, agent::TRASH, json!({ "items": [{ "path": "~/.mystery-tool", "why": "认不出来" }, { "path": "~/Documents/LLM/models/embedding.gguf", "why": "试试" }] }));
-        assert_eq!((t.items[0].size, t.items[1].protected.as_deref(), t.protected.is_some()), (310 * MB, Some("本地模型"), true));
+        let t = card(&j, &c, r, agent::TRASH, json!({ "items": [{ "path": "~/.mystery-tool", "why": "认不出来" }, { "path": "~/Documents/Studio/LLM/models/qwen3-embedding.safetensors", "why": "试试" }] }));
+        assert_eq!((t.items[0].size, t.items[1].protected.as_deref(), t.protected.is_some()), (310 * MB, Some("本机模型"), true));
         let (state, result) = agent::trash_card(&j, &t, &[0, 1], false).unwrap();
         assert_eq!(state, "done");
         assert_eq!((result["items"][0]["done"].as_bool(), result["items"][1]["error"].as_str()), (Some(true), Some("受保护，要再确认一次")));
-        assert!(j.real_of("/Users/me/.Trash/.mystery-tool").exists() && j.real_of("/Users/me/Documents/LLM/models/embedding.gguf").exists());
+        assert!(j.real_of("/Users/me/.Trash/.mystery-tool").exists() && j.real_of("/Users/me/Documents/Studio/LLM/models/qwen3-embedding.safetensors").exists());
         agent::set_state(&c, t.id, state, Some(&result)).unwrap();
         assert!(agent::trash_card(&j, &agent::card(&c, t.id).unwrap(), &[1], true).is_err(), "a card is done once");
         // what it came to goes back with the reply (pending cards don't)
@@ -447,7 +447,7 @@ mod agent_tests {
         // commands: sudo only shown; protected asks twice; one line each
         let sudo = card(&j, &c, r, agent::COMMAND, json!({ "command": "sudo rm -rf /Library/Java/JavaVirtualMachines/jdk-1.8.jdk", "what": "删 JDK 8", "deletes": "JDK 8", "recoverable": "重装" }));
         assert!(sudo.sudo && agent::may_run(&sudo, true).is_err());
-        let risky = card(&j, &c, r, agent::COMMAND, json!({ "command": "rm -rf ~/Documents/LLM/models", "what": "x", "deletes": "x", "recoverable": "不能" }));
+        let risky = card(&j, &c, r, agent::COMMAND, json!({ "command": "rm -rf ~/Documents/Studio/LLM/models", "what": "x", "deletes": "x", "recoverable": "不能" }));
         assert!(risky.protected.is_some() && agent::may_run(&risky, false).is_err() && agent::may_run(&risky, true).is_ok());
         let fine = card(&j, &c, r, agent::COMMAND, json!({ "command": "conda clean --all --yes", "what": "清 Conda", "deletes": "没在用的包", "recoverable": "重新下载", "frees": "约 3 GB" }));
         assert!(!fine.sudo && fine.protected.is_none() && agent::may_run(&fine, false).is_ok());

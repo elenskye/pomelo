@@ -10,20 +10,18 @@
 //! - A run: a background conversation (kind work, 2.0 P3; titled 「名称 · MM/DD」; what it wrote joins the main
 //!   conversation tagged 「定时 · 名称」, unseen until looked at, `join`; 年度总结 only a line, Atlas keeps the letter) asking
 //!   `prompt` under the model's rules (cloud rules for a cloud model), Pomelo's data read-only (no write tools), the
-//!   记忆本's pinned layer with it (context.rs `reads_memory`); it runs beside replies being written (a local model takes turns). It may search the web (联网搜索 on
+//!   记忆本's pinned layer with it (context.rs `reads_memory`); it runs beside replies being written. It may search the web (联网搜索 on
 //!   and with its Key, chat.rs) and use the file toolboxes, whose cards wait in that conversation until the user
 //!   ticks them (v0.8). Can't get a model → the conversation holds a failed reply saying why.
 //! - Its 模型预设 (`model`: `profile:<id>`; None or a deleted one = 柚子现在选的, taken at run time) says the model and
-//!   whether and how hard it thinks (`route`). A local one that isn't running is started and stopped after if this run
-//!   started it and nothing else is writing; another local model running → that one is used and the result says so at
-//!   the top.
+//!   whether and how hard it thinks (`route`).
 //! - 立即运行 runs it now without touching its times. One schedule runs at a time.
 //! - Edits are undoable (`with_youzi_undo`); the bookkeeping (`schedule_state`, the joined message) is
 //!   not, and undoable edits never touch it.
 
 use super::chat::{self, Extras, Outcome};
 use super::store::NOW;
-use super::{assist, profiles, Youzi, Route};
+use super::{profiles, Youzi, Route};
 use crate::modules::common::{self, err, require, Tx};
 use crate::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -397,11 +395,6 @@ pub(crate) fn current() -> Option<i64> {
     *CURRENT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A schedule is running (or waiting for its model): a model it started mustn't be stopped by others.
-pub fn running() -> bool {
-    current().is_some()
-}
-
 /// The year a 年度总结 writes about: its time's year (one in January = the year just ended).
 pub fn year_of(slot: &str) -> String {
     let y: i64 = slot[..4].parse().unwrap_or(1970);
@@ -428,22 +421,10 @@ impl Drop for Claim {
     }
 }
 
-/// What a run sends to: its profile (`model`: a profile's code; None or a deleted one = 柚子现在选的). A local profile's
-/// model gets started if none is running (returns its key, to stop after); another running local model is used
-/// instead, said in the notice.
-pub(crate) async fn route(p: &Youzi, model: Option<&str>) -> Result<(Route, String, Option<String>), String> {
+/// What work sends to: its profile (`model`: a profile's code; None or a deleted one = 柚子现在选的), with the key.
+pub(crate) fn route(p: &Youzi, model: Option<&str>) -> Result<Route, String> {
     let prof = p.profile(model)?;
-    let Some(want) = prof.local_key().map(String::from) else { return Ok((p.route_of(&prof, true)?, String::new(), None)) };
-    let started = assist::ready_local(p, Some(&want)).await?;
-    let route = p.route_of(&prof, true)?;
-    let used = route.model.strip_prefix("local:").unwrap_or_default();
-    let notice = if want != used {
-        let name = |k: &str| p.runtime.local_status().models.into_iter().find(|m| m.key == k).map_or(k.to_string(), |m| m.name);
-        format!("（「{}」用的是 {}，到点时正在运行的是 {}，用了它。）", prof.name, name(&want), name(used))
-    } else {
-        String::new()
-    };
-    Ok((route, notice, started))
+    p.route_of(&prof, true)
 }
 
 /// Starts the note (the mock model answers by it).
@@ -455,22 +436,19 @@ pub(crate) fn note(name: &str, rule: &Rule, now: &str) -> String {
 }
 
 /// Runs `id` for `slot` (None = 立即运行, now): writes the conversation (in its own slot, beside
-/// whatever else is written; a local model takes turns), then stops a local model it started and posts 系统通知 (notify.rs).
+/// whatever else is written), then posts 系统通知 (notify.rs).
 /// 年度总结 (builtin yearly) reads the year month by month (yearly.rs).
 async fn run(app: &AppHandle, id: i64, slot: Option<String>) -> Result<(), String> {
     let st = app.state::<AppState>();
     let p = &st.youzi;
     let s = p.with_db(|c| get(c, id))?;
-    let routed = route(p, s.model.as_deref()).await;
+    let routed = route(p, s.model.as_deref());
     let at = p.with_db(|c| now(c))?;
-    let mut started = None;
     let yearly = s.builtin.as_deref() == Some(super::yearly::BUILTIN);
     let outcome = match routed {
-        Ok((route, notice, by_us)) => {
-            started = by_us;
+        Ok(route) => {
             let mut b = p.with_db(|c| begin(c, &s, &at, &route.model, &route.name))?;
             b.request.read_only = true;
-            b.request.notice = notice;
             if yearly {
                 let year = year_of(slot.as_deref().unwrap_or(&at));
                 super::atlas::set_writing(Some(year.clone()));
@@ -499,11 +477,6 @@ async fn run(app: &AppHandle, id: i64, slot: Option<String>) -> Result<(), Strin
             (session, Some(Err(e)))
         }
     };
-    if let Some(key) = started {
-        if !p.runs.using("local") && !super::brief::writing() && p.runtime.local_status().active.is_some_and(|m| m.key == key) {
-            p.runtime.stop().await;
-        }
-    }
     p.changed();
     // its notification opens the main conversation, where the result joined
     let main = p.with_db(|c| super::talk::main_id(c)).unwrap_or(outcome.0);
@@ -515,8 +488,9 @@ pub(crate) fn model_name(p: &Youzi, code: &str) -> String {
     match code.split_once(':') {
         Some(("profile", id)) => p.with_db(|c| profiles::get(c, id)).ok().flatten().map_or(id.to_string(), |x| x.name),
         Some(("cloud", id)) => p.with_db(|c| super::cloud::model(c, id)).ok().flatten().map_or(id.to_string(), |m| m.name),
-        Some((_, key)) => p.runtime.local_status().models.into_iter().find(|m| m.key == key).map_or(key.to_string(), |m| m.name),
-        None => "本地模型".into(),
+        // an old `local:<key>` (history only)
+        Some((_, key)) => key.to_string(),
+        None => code.to_string(),
     }
 }
 
@@ -800,10 +774,10 @@ mod tests {
         super::super::talk::seen(&c).unwrap();
         assert_eq!(super::super::talk::unseen(&c), 0);
         // a failed one says why
-        let (_, run) = failed(&c, &s, "2026-10-15 08:00", "local:x", "X", "本地模型没能启动：x").unwrap();
+        let (_, run) = failed(&c, &s, "2026-10-15 08:00", "local:x", "X", "云端模型没回应：x").unwrap();
         join(&c, &s, run, None, &|_| false).unwrap();
         let shown = chat::path(&c, main).unwrap();
-        assert_eq!(shown[1].content, "这次没写成：本地模型没能启动：x");
+        assert_eq!(shown[1].content, "这次没写成：云端模型没回应：x");
         // 年度总结 leaves one line
         join(&c, &s, b.run_id, Some("2026"), &|_| false).unwrap();
         assert_eq!(chat::path(&c, main).unwrap()[2].content, "2026 年的年度总结写好了，在 Atlas 里。");

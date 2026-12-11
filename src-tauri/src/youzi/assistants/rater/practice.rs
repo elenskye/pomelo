@@ -622,7 +622,6 @@ pub struct Pick {
     pub questions: Vec<String>,
     pub advice: String,
     pub model: String,
-    pub note: String,
 }
 
 #[tauri::command]
@@ -693,7 +692,7 @@ pub async fn youzi_rater_pick(app: AppHandle, job: i64) -> Result<Pick, String> 
     let (system, user) = pick_prompt_with(&crate::youzi::prompts::part_of(&state.youzi, "rater.pick"), &w, &bank, &job)?;
     let reply = qbank::call(&state, &model, &system, &user, 1024, &level).await?;
     let (questions, advice) = parse_pick(&reply.json.unwrap_or_else(|| mock_pick(&bank, &job)), &bank)?;
-    Ok(Pick { questions, advice, model: reply.model, note: reply.note })
+    Ok(Pick { questions, advice, model: reply.model })
 }
 
 /// 追问 on the current card: Rater's model, then the dashed card (one undo step).

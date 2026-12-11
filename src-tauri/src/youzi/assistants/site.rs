@@ -30,7 +30,6 @@ struct Inner {
     status: Option<String>,
     error: Option<String>,
     model_name: Option<String>,
-    note: Option<String>,
     task: Option<tauri::async_runtime::JoinHandle<()>>,
 }
 
@@ -54,17 +53,16 @@ pub struct View {
     pub title: String,
     pub summary: String,
     pub body: String,
-    /// 正在启动本地模型… / 正文 · 正在翻译 2/5
+    /// 正文 · 正在翻译 2/5
     pub status: Option<String>,
     pub error: Option<String>,
     pub model_name: Option<String>,
-    pub note: Option<String>,
 }
 
 fn view(app: &AppHandle) -> View {
     let st = app.state::<AppState>();
     let g = st.youzi.assistants.site.lock();
-    View { slug: g.slug.clone(), running: g.running, title: g.title.clone(), summary: g.summary.clone(), body: g.body.clone(), status: g.status.clone(), error: g.error.clone(), model_name: g.model_name.clone(), note: g.note.clone() }
+    View { slug: g.slug.clone(), running: g.running, title: g.title.clone(), summary: g.summary.clone(), body: g.body.clone(), status: g.status.clone(), error: g.error.clone(), model_name: g.model_name.clone() }
 }
 
 /// A translated title: one line, no heading marks or quotes.
@@ -88,14 +86,9 @@ async fn run(app: AppHandle, token: u64, title: String, summary: String, body: S
     let mut settings = saved.clone();
     (settings.source, settings.target) = ("zh".into(), "en".into());
     settings.prompt = [saved.prompt.trim(), note.trim()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n");
-    let local = p.profile(settings.model.as_deref()).is_ok_and(|x| x.local_key().is_some());
-    if local && p.runtime.ready_model().is_none() {
-        set(&app, token, |g| g.status = Some("正在启动本地模型…".into()));
-    }
-    let route = match schedule::route(p, settings.model.as_deref()).await {
-        Ok((route, notice, _)) => {
-            let note = (!notice.is_empty()).then(|| notice.replace("这个任务选的是", "翻译选的是").replace("到点时正在运行的是", "正在运行的是"));
-            set(&app, token, |g| (g.note, g.model_name) = (note, Some(route.name.clone())));
+    let route = match schedule::route(p, settings.model.as_deref()) {
+        Ok(route) => {
+            set(&app, token, |g| g.model_name = Some(route.name.clone()));
             route
         }
         Err(e) => return finish(&app, token, Some(e)),
@@ -228,19 +221,14 @@ mod tests {
         assert!(out.starts_with("[Mock English]") && out.contains("/images/wander/a/b.jpg") && out.contains("https://example.com"));
     }
 
-    /// The real local model (8080, started by hand) on a made-up work: 补全 (title + summary) and the
-    /// English draft of a body with a heading, image, link, list and a Markdoc tag.
-    ///   POMELO_REAL_LLM=1 [POMELO_THINK=1] cargo test real_site_draft -- --ignored --nocapture
+    /// A real cloud model on a made-up work: 补全 (title + summary) and the English draft of a body with
+    /// a heading, image, link, list and a Markdoc tag.
+    ///   POMELO_CLOUD_KEY_FILE=… [POMELO_THINK=1] cargo test real_site_draft -- --ignored --nocapture
     #[test]
     #[ignore]
     fn real_site_draft() {
-        if std::env::var("POMELO_REAL_LLM").as_deref() != Ok("1") {
-            return;
-        }
-        use super::super::super::cloud::Think;
-        use super::super::super::provider::Target;
-        let model = std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into());
-        let route = super::super::super::Route { target: Target::Local { model }, model: "local:qwen359b".into(), name: "Qwen3.5 9B".into(), window: 32_768, think: Think::Switch, level: crate::youzi::cloud::Level::of(std::env::var("POMELO_THINK").as_deref() == Ok("1"), None) };
+        let level = crate::youzi::cloud::Level::of(std::env::var("POMELO_THINK").as_deref() == Ok("1"), None);
+        let Some(route) = crate::youzi::chat::tests::cloud_route(level) else { return eprintln!("needs POMELO_CLOUD_KEY_FILE") };
         let title = "春天的散步";
         let body = "## 河边\n\n沿着河边走了一圈，樱花开了一半，风里还有一点凉。**最好看**的是桥下那一段，水很清。\n\n![桥下的河水和樱花](/images/wander/spring-walk/river.jpg)\n\n- 早上七点出门\n- 带了相机和一本书\n\n{% sharedImage image=\"wander-spring-card\" /%}\n\n更多照片见[相册](https://example.com/album)。\n";
         let t = std::time::Instant::now();

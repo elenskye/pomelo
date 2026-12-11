@@ -135,8 +135,8 @@ pub fn build(root: &Path, now: SystemTime) -> Result<(), String> {
     f("Library/Application Support/com.docker.install/Docker.dmg", 50 * MB, 30)?;
     f("Library/Caches/com.apple.Music/SubscriptionPlayCache/a", 20 * MB, 3)?;
     // protected places
-    f("Documents/LLM/models/qwen3.5-9b-q4.gguf", 5_500 * MB, 30)?;
-    f("Documents/LLM/models/embedding.gguf", 600 * MB, 30)?;
+    f("Documents/Studio/LLM/models/qwen3-embedding.safetensors", 600 * MB, 30)?;
+    f("Documents/Studio/LLM/models/jina-reranker.safetensors", 1_200 * MB, 30)?;
     f("Documents/Seeker/material/证书扫描.pdf", 30 * MB, 80)?;
     f("Documents/Seeker/cv/cn/简历-v3.docx", 80_000, 10)?;
     f("Library/Application Support/Pomelo OS/pomelo.db", 2 * MB, 0)?;

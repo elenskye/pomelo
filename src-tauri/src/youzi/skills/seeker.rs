@@ -35,7 +35,7 @@ pub(crate) fn blocked(module: &str, label: &str, access: &Access) -> Answer {
     let (head, text) = if access.hidden.iter().any(|h| h == module) {
         ("已隐藏，没看", format!("没有查：{label}在模块坞里隐藏了，柚子不读它的数据。"))
     } else {
-        ("不发给云端，没看", format!("没有查：Seeker 资料没允许发给云端模型（Seeker 的设置里能开）。请在回答开头写明「{label}不发给云端，这部分没看」，并提醒可以换本地模型再问。"))
+        ("不发给云端，没看", format!("没有查：Seeker 资料没允许发给云端模型（Seeker 的设置里能开）。请在回答开头写明「{label}不发给云端，这部分没看」。"))
     };
     Answer { module: Some(module.into()), label: format!("{label} · {head}"), state: "blocked", text, records: vec![] }
 }

@@ -126,7 +126,7 @@ fn protected_places_and_mock_modes_outside_are_held_and_vault_is_never_listed() 
     let dir = crate::db::tests::temp_dir("undo-held");
     let place = Place::test(&dir);
     let home = dir.join("home");
-    for (sub, why) in [("Documents/Seeker/cv", PROTECTED), ("Documents/Forge/personal-website/src", PROTECTED), ("Documents/LLM", PROTECTED), ("Library/Application Support/Pomelo OS", PROTECTED), ("Documents/平常", "")] {
+    for (sub, why) in [("Documents/Seeker/cv", PROTECTED), ("Documents/Forge/personal-website/src", PROTECTED), ("Documents/Studio/LLM", PROTECTED), ("Library/Application Support/Pomelo OS", PROTECTED), ("Documents/平常", "")] {
         std::fs::create_dir_all(home.join(sub)).unwrap();
         let p = home.join(sub).join("a.md");
         std::fs::write(&p, "# a\n\nb\n").unwrap();

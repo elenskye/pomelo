@@ -316,7 +316,7 @@ fn seeded_rich(c: &Connection) -> JobSnapshot {
     JobSnapshot { note: Some("岗位职责：1. 负责信贷业务的数据分析和报表；2. 用 SQL、Python 做数据清洗和建模；3. 和业务部门沟通需求。任职要求：统计、计算机相关专业；熟悉 SQL；有机器学习项目经历优先。".into()), ..job() }
 }
 
-/// Opt-in, a real model: POMELO_REAL_LLM=1 [POMELO_MODEL=qwen3.5-9b] (the running local server), or
+/// Opt-in, a real cloud model:
 /// POMELO_CLOUD_KEY_FILE=… [POMELO_CLOUD_SERVICE=…] [POMELO_CLOUD_MODEL=…] [POMELO_CLOUD_THINK=always]
 /// (chat.rs `cloud_target`). [POMELO_THINK=1] [POMELO_PRACTICE_CASE=挑卡|追问|反馈] [POMELO_PRACTICE_OUT=<report.md>]
 ///   cargo test --manifest-path src-tauri/Cargo.toml real_practice -- --ignored --nocapture
@@ -326,10 +326,9 @@ fn real_practice() {
     use crate::youzi::provider::{self, Event, Msg, Target};
     let target = match crate::youzi::chat::tests::cloud_target() {
         Some((t, _)) => t,
-        None if std::env::var("POMELO_REAL_LLM").as_deref() == Ok("1") => Target::Local { model: std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into()) },
-        None => return eprintln!("needs POMELO_REAL_LLM=1 or POMELO_CLOUD_KEY_FILE"),
+        None => return eprintln!("needs POMELO_CLOUD_KEY_FILE"),
     };
-    let name = match &target { Target::Cloud { model, .. } => model.api_model.clone(), Target::Local { model } => model.clone(), _ => "mock".into() };
+    let name = match &target { Target::Cloud { model, .. } => model.api_model.clone(), _ => "mock".into() };
     let think = std::env::var("POMELO_THINK").as_deref() == Ok("1");
     let only = std::env::var("POMELO_PRACTICE_CASE").ok();
     let wanted = |label: &str| only.as_deref().is_none_or(|o| label.starts_with(o));

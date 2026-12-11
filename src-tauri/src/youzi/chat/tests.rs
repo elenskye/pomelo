@@ -12,18 +12,18 @@ fn listed_titles(c: &Connection) -> Vec<String> {
     st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
 }
 
-/// One slot per conversation: others write beside it; the local model in use is known.
+/// One slot per conversation: others write beside it; the models in use are known.
 #[test]
 fn a_slot_per_conversation() {
     let runs = Runs::default();
     let job = |run_id| Arc::new(Shared { run_id, reply_id: run_id, session_id: 0, main: false, buf: Mutex::default(), done: Arc::default(), channel: Channel::new(|_| Ok(())), reading: Mutex::default(), queued: AtomicBool::new(false), ask: Default::default(), draft: Mutex::new(crate::youzi::drafts::Draft::new(run_id)) });
     runs.occupy(1, 10, "cloud:claude", job(1));
-    runs.occupy(2, 20, "local:qwen", job(2));
+    runs.occupy(2, 20, "cloud:deepseek-flash", job(2));
     assert!(runs.busy_in(10) && runs.busy_in(20) && !runs.busy_in(30));
-    assert!(runs.using("local") && runs.using("cloud:claude") && !runs.using("cloud:deepseek"));
+    assert!(runs.using("cloud:deepseek-flash") && runs.using("cloud:claude") && !runs.using("cloud:deepseek"));
     assert_eq!(runs.list().iter().map(|a| (a.run, a.session, a.kind, a.queued)).collect::<Vec<_>>(), [(1, 10, "reply", false), (2, 20, "reply", false)]);
     runs.release(2);
-    assert!(!runs.using("local") && runs.holds(1) && !runs.holds(2));
+    assert!(!runs.using("cloud:deepseek-flash") && runs.holds(1) && !runs.holds(2));
     assert!(runs.take(1).is_some() && !runs.busy());
 }
 
@@ -95,9 +95,9 @@ fn a_follow_up_changes_the_earlier_replys_pending_card() {
 fn failed_or_empty_replies_stay_out_of_history_and_errors_show() {
     let c = memory_db();
     let b1 = begin_run(&c, None, "a", "local:x", "X").unwrap();
-    finish(&c, b1.run_id, b1.reply_id, &Outcome { state: "failed", error: Some("连不上本地模型".into()), ..Default::default() }).unwrap();
+    finish(&c, b1.run_id, b1.reply_id, &Outcome { state: "failed", error: Some("连不上云端模型".into()), ..Default::default() }).unwrap();
     let p = path(&c, b1.session_id).unwrap();
-    assert_eq!((p[1].state.as_str(), p[1].error.as_deref()), ("failed", Some("连不上本地模型")));
+    assert_eq!((p[1].state.as_str(), p[1].error.as_deref()), ("failed", Some("连不上云端模型")));
     let b2 = begin_run(&c, Some(b1.session_id), "b", "local:x", "X").unwrap();
     assert_eq!(uncached(b2.request.messages()), [Msg::new("user", "a"), Msg::new("user", "b")]);
     // a cancelled reply with text is kept as context
@@ -450,7 +450,7 @@ struct TestHost {
     rounds: std::collections::VecDeque<ToolCall>,
     /// Refuse requests with tools (like a model without tool support).
     reject_tools: bool,
-    /// Mock by default; the real-model harness points it at 8080.
+    /// Mock by default; the real-model harness points it at a cloud model.
     target: Target,
     reasoning: String,
     /// The reply's numbered sources (pomelo_search here finds by words in a search.db made from `pomelo`).
@@ -778,28 +778,8 @@ fn ask_after(host: &mut TestHost, before: Request, question: &str, window: i64) 
     tauri::async_runtime::block_on(answer_with_lookups(host, &tools, &forced, question, cost, &Counter::for_target(&host.target), &request, messages, window, used))
 }
 
-pub(crate) fn real_pomelo() -> Connection {
-    real_db()
-}
-
-/// The real import files (local only) with made-up finance and jobs around 2026-10-12.
-fn real_db() -> Connection {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../prototype");
-    let mut c = crate::db::tests::memory_db();
-    let scratch = crate::db::tests::temp_dir("real-llm");
-    for f in ["pomelo-import.json", "todo-import.json", "jobs-import.json", "notes-import.json"] {
-        if let Ok(text) = std::fs::read_to_string(dir.join(f)) {
-            crate::transfer::apply(&mut c, &text, true, &scratch).unwrap();
-        }
-    }
-    data::tests::seed_jobs(&c);
-    data::tests::seed_finance(&c);
-    seed_more(&c);
-    c
-}
-
 /// Made-up data only (what a cloud model may be sent in a test).
-fn made_up_db() -> Connection {
+pub(crate) fn made_up_db() -> Connection {
     let c = crate::db::tests::memory_db();
     data::tests::seed_jobs(&c);
     data::tests::seed_finance(&c);
@@ -842,21 +822,13 @@ fn seed_more(c: &Connection) {
     }
 }
 
-/// The real local model (8080) through the lookup loop: what it looked up and what it said.
-/// Opt-in: POMELO_REAL_LLM=1 [POMELO_MODEL=qwen3.5-9b] [POMELO_AS_CLOUD=1] [POMELO_ASK='问题1|问题2']
-///   cargo test real_local_model -- --ignored --nocapture
+/// A real cloud model through the lookup loop (made-up data): what it looked up and what it said.
+/// Opt-in: POMELO_CLOUD_KEY_FILE=… [POMELO_CLOUD_MODEL=…] [POMELO_AS_CLOUD=1] [POMELO_ASK='问题1|问题2']
+///   cargo test real_lookups -- --ignored --nocapture
 #[test]
 #[ignore]
-fn real_local_model() {
-    let cloud = cloud_target();
-    if std::env::var("POMELO_REAL_LLM").as_deref() != Ok("1") && cloud.is_none() {
-        return;
-    }
-    let model = std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into());
-    let window = match &cloud {
-        Some((_, w)) => *w,
-        None => tauri::async_runtime::block_on(provider::local_window()).unwrap_or(16384),
-    };
+fn real_lookups() {
+    let Some((target, window)) = cloud_target() else { return eprintln!("needs POMELO_CLOUD_KEY_FILE") };
     // '|' separates conversations, '>>' follow-ups in one conversation
     let asks = std::env::var("POMELO_ASK").unwrap_or_else(|_| "这周该跟进哪些投递|总资产这半年怎么变的".into());
     for conversation in asks.split('|') {
@@ -865,10 +837,10 @@ fn real_local_model() {
             access = data::Access { cloud: true, cloud_allowed: data::MODULES.iter().filter(|m| m.key != "finance").map(|m| m.key.to_string()).collect(), ..access };
         }
         // a cloud model gets made-up data only (the import files are real)
-        let mut h = TestHost::new(if cloud.is_some() { made_up_db() } else { real_db() }, access);
+        let mut h = TestHost::new(made_up_db(), access);
         // a made-up note to change (the real ones aren't read here)
         h.pomelo.execute("INSERT INTO notes (content, created_at) VALUES ('周末去看了两套房，押一付三，月租 4500。#租房', '2026-10-11T03:00:00.000Z')", []).unwrap();
-        h.target = cloud.as_ref().map_or_else(|| Target::Local { model: model.clone() }, |c| c.0.clone());
+        h.target = target.clone();
         h.asked = std::env::var("POMELO_SKILLS").map(|s| s.split(',').map(String::from).collect()).unwrap_or_default();
         let mut before = Request::default();
         for q in conversation.split(">>") {
@@ -902,17 +874,13 @@ fn real_local_model() {
     }
 }
 
-/// 读文件 with the real local model: a long made-up manual goes as its outline and the passages that
+/// 读文件 with a real cloud model: a long made-up manual goes as its outline and the passages that
 /// share words with the question; the answer is in a chapter only the outline points to.
-///   POMELO_REAL_LLM=1 [POMELO_THINK=1] [POMELO_ASK='问题1|问题2'] cargo test real_read_file -- --ignored --nocapture
+///   POMELO_CLOUD_KEY_FILE=… [POMELO_CLOUD_WINDOW=16384] [POMELO_THINK=1] [POMELO_ASK='问题1|问题2'] cargo test real_read_file -- --ignored --nocapture
 #[test]
 #[ignore]
 fn real_read_file() {
-    if std::env::var("POMELO_REAL_LLM").as_deref() != Ok("1") {
-        return;
-    }
-    let model = std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into());
-    let window = tauri::async_runtime::block_on(provider::local_window()).unwrap_or(16384);
+    let Some((target, window)) = cloud_target() else { return eprintln!("needs POMELO_CLOUD_KEY_FILE") };
     let topics = ["垃圾分类", "快递代收", "停车位", "电梯维保", "水电缴费", "宠物管理", "装修报备", "访客登记", "消防通道", "绿化养护", "噪音投诉", "公共维修"];
     let mut manual = String::from("# 物业手册\n\n这是小区物业整理的住户手册，按章节列出常见事项。\n\n");
     for i in 1..=60 {
@@ -934,7 +902,7 @@ fn real_read_file() {
         println!("\n==================== {q}\nmanual ≈ {total} tokens, window {window}; picked: {:?}", picked.iter().map(|p| p.label.clone()).collect::<Vec<_>>());
         let prompt = reading::prompt(&skills::files::long_prompt(q, &directory), &picked);
         let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
-        h.target = Target::Local { model: model.clone() };
+        h.target = target.clone();
         h.materials = skills::files::materials(&sources);
         h.youzi = Some(youzi);
         h.sources = Sources::of_material(&picked);
@@ -1242,6 +1210,13 @@ pub(crate) fn cloud_target() -> Option<(Target, i64)> {
     Some((Target::Cloud { model: m, key }, w))
 }
 
+/// `cloud_target` as a route (named "X"), asked with `level`.
+pub(crate) fn cloud_route(level: crate::youzi::cloud::Level) -> Option<crate::youzi::Route> {
+    let (target, window) = cloud_target()?;
+    let think = target.billed().map(|m| m.thinking).unwrap_or_default();
+    Some(crate::youzi::Route { target, model: "cloud:test".into(), name: "X".into(), window, think, level })
+}
+
 /// 查知识库's look with a real cloud model: a made-up page as a PNG in the 知识库; it should list,
 /// look, and say what the image shows (see cloud_target for the switches).
 ///   POMELO_CLOUD_KEY_FILE=… cargo test real_kb_image -- --ignored --nocapture
@@ -1533,16 +1508,13 @@ fn real_schedule() {
 /// Word 工具箱 (the engine's) / Excel 工具箱 / 文本工具箱 with a real model on made-up files in a temp folder (each case a
 /// conversation): what it called, the card, and the file after writing all of the card.
 ///   POMELO_CLOUD_KEY_FILE=<a file holding the key> [POMELO_CLOUD_MODEL=<api model>]  (DeepSeek)
-///   or POMELO_REAL_LLM=1 [POMELO_MODEL=…]  (local);  [POMELO_TB_CASE=translate,kb,…] [POMELO_THINK=1] [POMELO_SHOW=1]
+///   [POMELO_TB_CASE=translate,kb,…] [POMELO_THINK=1] [POMELO_SHOW=1]
 ///   cargo test real_toolbox -- --ignored --nocapture
 #[test]
 #[ignore]
 fn real_toolbox() {
     let (target, window) = if let Some(t) = cloud_target() {
         t
-    } else if std::env::var("POMELO_REAL_LLM").as_deref() == Ok("1") {
-        let model = std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into());
-        (Target::Local { model }, tauri::async_runtime::block_on(provider::local_window()).unwrap_or(16384))
     } else if std::env::var("POMELO_TB_MOCK").as_deref() == Ok("1") {
         (Target::Mock { thinking: false, bill: None }, context::MOCK_WINDOW)
     } else {
@@ -1692,7 +1664,7 @@ fn a_cloud_model_is_told_what_it_cannot_see() {
     assert!(h.content.starts_with("钱来钱往不发给云端，这部分没看。"), "{}", h.content);
 }
 
-/// PDF 工具箱: an attached PDF found by pdf_find, cited by its physical page with the boxes; a local model reads it
+/// PDF 工具箱: an attached PDF found by pdf_find, cited by its physical page with the boxes; a model that can't see images reads it
 /// without page images.
 #[test]
 fn an_attached_pdf_is_read_with_the_pdf_tools_and_cited_by_page() {
@@ -1713,7 +1685,7 @@ fn an_attached_pdf_is_read_with_the_pdf_tools_and_cited_by_page() {
     assert!(hit.pdf_rects.as_ref().is_some_and(|r| !r.is_empty()));
     let tool = h.requests[1].0.iter().rev().find(|m| m.role == "tool").unwrap();
     assert!(tool.content.contains(&format!("第 1 处（第 2 页）[{}]", hit.n)), "{}", tool.content);
-    // the mock is a local model: pdf_read goes without images, pdf_render is refused
+    // the mock can't see images: pdf_read goes without images, pdf_render is refused
     h.script = vec![ToolCall { id: "p2".into(), name: "pdf_read".into(), arguments: r#"{"file":"合同.pdf","pages":[2]}"#.into() }, ToolCall { id: "p3".into(), name: "pdf_render".into(), arguments: r#"{"file":"合同.pdf","page":2}"#.into() }];
     let before = h.recorded.borrow().len();
     ask(&mut h, "第二页写了什么").unwrap();
@@ -1816,20 +1788,13 @@ fn renamed_titles_are_kept() {
 /// DevJanitor's Agent on 备份 with a real model, against the fake Mac and drive in a temp folder (nothing real
 /// is read): the automatic look's question, what it looked at, its cards (each checked the way the App does), and
 /// which of the clues it acted on. Opt-in:
-///   POMELO_CLOUD_KEY_FILE=… [POMELO_CLOUD_MODEL=…] (cloud) or POMELO_REAL_LLM=1 [POMELO_MODEL=…] (local)  [POMELO_THINK=1]
+///   POMELO_CLOUD_KEY_FILE=… [POMELO_CLOUD_MODEL=…] [POMELO_THINK=1]
 ///   cargo test real_backup_look -- --ignored --nocapture
 #[test]
 #[ignore]
 fn real_backup_look() {
     use crate::youzi::assistants::janitor::{self as jn, agent as ja, backup};
-    let (target, window) = if let Some(t) = cloud_target() {
-        t
-    } else if std::env::var("POMELO_REAL_LLM").as_deref() == Ok("1") {
-        let model = std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into());
-        (Target::Local { model }, tauri::async_runtime::block_on(provider::local_window()).unwrap_or(16384))
-    } else {
-        return eprintln!("needs POMELO_REAL_LLM=1 or POMELO_CLOUD_KEY_FILE");
-    };
+    let Some((target, window)) = cloud_target() else { return eprintln!("needs POMELO_CLOUD_KEY_FILE") };
     struct JanitorHost {
         target: Target,
         j: jn::Janitor,

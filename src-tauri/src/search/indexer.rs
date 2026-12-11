@@ -5,19 +5,20 @@
 //!   docs whose vector text changed lose their vectors; deleted records are removed.
 //! - Vectors (the user's choice): computed only while the embedding service runs anyway, or when
 //!   a meaning search / 柚子 needs them (`fill` before searching), except a rebuild — fresh
-//!   search.db, other embedding model, other text rules — which starts the service and fills
-//!   everything (`meta.rebuild`), newest records first. Once complete, other models' vectors
-//!   and memory vectors are dropped; memory vectors refill when memories are next picked.
+//!   search.db, other embedding model or dimension, other text or chunk rules — which starts the service and
+//!   fills everything (`meta.rebuild`), newest records first. Vectors are read and written in the current space
+//!   (embed.rs `Space`: model id, dimension, `text::CHUNKS`). Once complete, other spaces' vectors and other
+//!   models' memory vectors are dropped; memory vectors refill when memories are next picked.
 //! - search.db deleted while running: opened again empty (= rebuild).
 
 use super::sources::{self, Db, Row, SOURCES};
 use super::store;
-use super::text::{self, RULES};
+use super::text::{self, CHUNKS, RULES};
 use super::vectors::{self, Entry, Flat};
 use crate::modules::common::{err, Tx};
 use crate::paths::DataPaths;
 use crate::youzi::catalog::ServiceModel;
-use crate::youzi::embed::{self, EmbedError, Input};
+use crate::youzi::embed::{self, EmbedError, Input, Space};
 use crate::youzi::runtime::{ServiceState, Svc};
 use crate::AppState;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
@@ -193,8 +194,10 @@ impl Search {
 
     // ----- vectors -----
 
-    /// Embedding model change or new text rules: start a rebuild. Returns whether one started.
-    fn check_model(&self, model: &str) -> Result<bool, String> {
+    /// Another embedding space (model, dimension, chunk rules) or new text rules: start a rebuild. Returns whether
+    /// one started.
+    fn check_model(&self, space: &Space) -> Result<bool, String> {
+        let tag = space.tag();
         let started = self.with_db(|c| {
             let mut started = false;
             if store::meta(c, "rules")?.as_deref() != Some(RULES.to_string().as_str()) {
@@ -205,8 +208,8 @@ impl Search {
                 tx.commit()?;
                 started = true;
             }
-            if store::meta(c, "model")?.as_deref() != Some(model) {
-                store::set_meta(c, "model", model)?;
+            if store::meta(c, "model")?.as_deref() != Some(tag.as_str()) {
+                store::set_meta(c, "model", &tag)?;
                 store::set_meta(c, "rebuild", "1")?;
                 started = true;
             }
@@ -223,13 +226,12 @@ impl Search {
         self.with_db(|c| store::meta(c, "rebuild")).ok().flatten().as_deref() == Some("1")
     }
 
-    /// A rebuild is complete: keep only this model's vectors.
-    fn finish_rebuild(&self, model: &str) -> Result<(), String> {
+    /// A rebuild is complete: keep only this space's vectors (and memory vectors of this model).
+    fn finish_rebuild(&self, space: &Space) -> Result<(), String> {
         self.with_db(|c| {
             let tx = Tx::begin(c)?;
-            for table in ["vectors", "memory_vectors"] {
-                tx.execute(&format!("DELETE FROM {table} WHERE model <> ?1"), [model]).map_err(err)?;
-            }
+            tx.execute("DELETE FROM vectors WHERE NOT (model = ?1 AND dimension = ?2 AND chunk_version = ?3)", params![space.model, space.dimension, space.chunks]).map_err(err)?;
+            tx.execute("DELETE FROM memory_vectors WHERE NOT (model = ?1 AND dimension = ?2)", params![space.model, space.dimension]).map_err(err)?;
             store::set_meta(&tx, "rebuild", "0")?;
             tx.commit()
         })
@@ -239,7 +241,7 @@ impl Search {
     /// many docs got them.
     pub async fn fill(&self, app: &AppHandle, model: &ServiceModel) -> Result<usize, String> {
         let _one = self.fill_lock.lock().await;
-        let docs = self.with_db(|c| pending(c, &model.key, FILL_TEXTS))?;
+        let docs = self.with_db(|c| pending(c, &Space::of(model, CHUNKS), FILL_TEXTS))?;
         if docs.is_empty() {
             return Ok(0);
         }
@@ -251,6 +253,7 @@ impl Search {
 
     async fn embed_and_save(&self, app: &AppHandle, model: &ServiceModel, docs: &[Pending]) -> Result<usize, String> {
         let rt = &app.state::<AppState>().youzi.runtime;
+        let space = Space::of(model, CHUNKS);
         let mut texts = vec![];
         let mut owners = vec![];
         for (i, d) in docs.iter().enumerate() {
@@ -288,14 +291,14 @@ impl Search {
             let mut saved = vec![];
             for (i, vs) in per_doc.into_iter().enumerate() {
                 let qs: Vec<_> = vs.iter().map(|v| vectors::quantize(v)).collect();
-                if save_vectors(&tx, &model.key, &docs[i], &qs)? {
+                if save_vectors(&tx, &space, &docs[i], &qs)? {
                     saved.push((i, qs));
                 }
             }
             tx.commit()?;
             Ok(saved)
         })?;
-        if let Some(f) = self.flat.write().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|f| f.model() == model.key) {
+        if let Some(f) = self.flat.write().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|f| f.model() == space.tag()) {
             f.remove(&saved.iter().map(|(i, _)| docs[*i].id).collect());
             for (i, qs) in &saved {
                 for (o, q) in qs.iter().enumerate() {
@@ -306,16 +309,17 @@ impl Search {
         Ok(saved.len())
     }
 
-    /// Loads `model`'s vectors into memory once (later fills and syncs keep it current).
-    pub async fn ensure_loaded(app: &AppHandle, model: &str) -> Result<(), String> {
+    /// Loads the vectors of `model`'s space into memory once (later fills and syncs keep it current).
+    pub async fn ensure_loaded(app: &AppHandle, model: &ServiceModel) -> Result<(), String> {
         let st = app.state::<AppState>();
-        if st.search.flat.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|f| f.model() == model) {
+        let space = Space::of(model, CHUNKS);
+        if st.search.flat.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|f| f.model() == space.tag()) {
             return Ok(());
         }
-        let (app2, model) = (app.clone(), model.to_string());
+        let app2 = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let s = &app2.state::<AppState>().search;
-            let flat = s.with_db(|c| load(c, &model))?;
+            let flat = s.with_db(|c| load(c, &space))?;
             *s.flat.write().unwrap_or_else(|e| e.into_inner()) = Some(flat);
             Ok(())
         })
@@ -328,11 +332,15 @@ impl Search {
         f(guard.as_ref())
     }
 
-    fn count(&self, model: &str) -> Result<(i64, i64), String> {
+    fn count(&self, space: &Space) -> Result<(i64, i64), String> {
         self.with_db(|c| {
             let records = c.query_row("SELECT count(*) FROM docs", [], |r| r.get(0)).map_err(err)?;
             let done = c
-                .query_row("SELECT count(*) FROM vectors v JOIN docs d ON d.id = v.doc_id WHERE v.model = ?1 AND v.ordinal = 0 AND v.hash = d.vhash", [model], |r| r.get(0))
+                .query_row(
+                    "SELECT count(*) FROM vectors v JOIN docs d ON d.id = v.doc_id WHERE v.model = ?1 AND v.dimension = ?2 AND v.chunk_version = ?3 AND v.ordinal = 0 AND v.hash = d.vhash",
+                    params![space.model, space.dimension, space.chunks],
+                    |r| r.get(0),
+                )
                 .map_err(err)?;
             Ok((records, done))
         })
@@ -396,17 +404,17 @@ pub fn apply(c: &Connection, source: usize, rows: Vec<Row>) -> Result<Vec<i64>, 
     Ok(stale)
 }
 
-/// Docs without current vectors for `model`, newest first.
-pub fn pending(c: &Connection, model: &str, limit: usize) -> Result<Vec<Pending>, String> {
+/// Docs without current vectors in `space`, newest first.
+pub fn pending(c: &Connection, space: &Space, limit: usize) -> Result<Vec<Pending>, String> {
     let mut st = c
         .prepare(
             "SELECT d.id, d.module, d.kind, d.title, d.body, d.vhash FROM docs d
-             WHERE NOT EXISTS (SELECT 1 FROM vectors v WHERE v.model = ?1 AND v.doc_id = d.id AND v.ordinal = 0 AND v.hash = d.vhash)
-             ORDER BY d.at DESC, d.id DESC LIMIT ?2",
+             WHERE NOT EXISTS (SELECT 1 FROM vectors v WHERE v.model = ?1 AND v.dimension = ?2 AND v.chunk_version = ?3 AND v.doc_id = d.id AND v.ordinal = 0 AND v.hash = d.vhash)
+             ORDER BY d.at DESC, d.id DESC LIMIT ?4",
         )
         .map_err(err)?;
     let rows = st
-        .query_map(params![model, limit as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+        .query_map(params![space.model, space.dimension, space.chunks, limit as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
         .map_err(err)?;
     let mut out = vec![];
     for row in rows {
@@ -419,25 +427,29 @@ pub fn pending(c: &Connection, model: &str, limit: usize) -> Result<Vec<Pending>
 }
 
 /// Replaces a doc's vectors unless it changed meanwhile (then it stays pending). Returns whether saved.
-pub fn save_vectors(c: &Connection, model: &str, d: &Pending, qs: &[vectors::Quantized]) -> Result<bool, String> {
+pub fn save_vectors(c: &Connection, space: &Space, d: &Pending, qs: &[vectors::Quantized]) -> Result<bool, String> {
     let current: Option<i64> = c.query_row("SELECT vhash FROM docs WHERE id = ?1", [d.id], |r| r.get(0)).optional().map_err(err)?;
     if current != Some(d.vhash) {
         return Ok(false);
     }
-    c.execute("DELETE FROM vectors WHERE model = ?1 AND doc_id = ?2", params![model, d.id]).map_err(err)?;
+    c.execute("DELETE FROM vectors WHERE model = ?1 AND doc_id = ?2", params![space.model, d.id]).map_err(err)?;
     for (o, q) in qs.iter().enumerate() {
-        c.execute("INSERT INTO vectors (doc_id, model, ordinal, hash, vector) VALUES (?1, ?2, ?3, ?4, ?5)", params![d.id, model, o as i64, d.vhash, vectors::to_blob(q)]).map_err(err)?;
+        c.execute(
+            "INSERT INTO vectors (doc_id, model, dimension, chunk_version, ordinal, hash, vector) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![d.id, space.model, space.dimension, space.chunks, o as i64, d.vhash, vectors::to_blob(q)],
+        )
+        .map_err(err)?;
     }
     Ok(true)
 }
 
-/// All current vectors of `model`.
-pub fn load(c: &Connection, model: &str) -> Result<Flat, String> {
-    let mut flat = Flat::new(model);
+/// All current vectors of `space`.
+pub fn load(c: &Connection, space: &Space) -> Result<Flat, String> {
+    let mut flat = Flat::new(&space.tag());
     let mut st = c
-        .prepare("SELECT v.doc_id, v.ordinal, d.module, d.kind, v.vector FROM vectors v JOIN docs d ON d.id = v.doc_id WHERE v.model = ?1 AND v.hash = d.vhash")
+        .prepare("SELECT v.doc_id, v.ordinal, d.module, d.kind, v.vector FROM vectors v JOIN docs d ON d.id = v.doc_id WHERE v.model = ?1 AND v.dimension = ?2 AND v.chunk_version = ?3 AND v.hash = d.vhash")
         .map_err(err)?;
-    let mut rows = st.query([model]).map_err(err)?;
+    let mut rows = st.query(params![space.model, space.dimension, space.chunks]).map_err(err)?;
     while let Some(r) = rows.next().map_err(err)? {
         let (module, kind): (String, String) = (r.get(2).map_err(err)?, r.get(3).map_err(err)?);
         let Some(source) = source_index(&module, &kind) else { continue };
@@ -458,7 +470,8 @@ async fn tick(app: &AppHandle, first: bool) -> bool {
         s.set_status(|x| x.model = None);
         return false;
     };
-    let started = match s.check_model(&model.key) {
+    let space = Space::of(&model, CHUNKS);
+    let started = match s.check_model(&space) {
         Ok(started) => started,
         Err(e) => {
             s.set_status(|x| x.error = Some(e));
@@ -473,7 +486,7 @@ async fn tick(app: &AppHandle, first: bool) -> bool {
         Ok(_) => {}
     }
     if first || started || synced == Ok(true) {
-        let (records, done) = s.count(&model.key).unwrap_or_default();
+        let (records, done) = s.count(&space).unwrap_or_default();
         s.set_status(|x| (x.records, x.done) = (records, done));
     }
     let rebuilding = s.rebuilding();
@@ -503,7 +516,7 @@ async fn tick(app: &AppHandle, first: bool) -> bool {
             }
         }
     } else if rebuilding && status.done >= status.records && synced.is_ok() {
-        let _ = s.finish_rebuild(&model.key);
+        let _ = s.finish_rebuild(&space);
         s.set_status(|x| x.rebuilding = false);
     }
     more
@@ -550,6 +563,8 @@ mod tests {
     fn sync_adds_changes_and_removes_and_only_stale_vectors_go() {
         let s = memory_db();
         let p = crate::db::tests::memory_db();
+        let m = Space { model: "org/m".into(), dimension: 2, chunks: CHUNKS };
+        let other = Space { model: "org/other".into(), ..m.clone() };
         p.execute_batch("INSERT INTO books (title, author) VALUES ('小王子', '圣埃克苏佩里'), ('百年孤独', '马尔克斯');").unwrap();
         let (bi, book) = sources::source("books", "book").unwrap();
         assert!(apply(&s, bi, sources::read(&p, book).unwrap()).unwrap().is_empty());
@@ -557,30 +572,36 @@ mod tests {
         assert_eq!(fts(&s, "孤独"), [2]);
 
         // vectors for both, then one book changes its author (vector text) and the other is gone
-        for d in pending(&s, "m", 10).unwrap() {
-            assert!(save_vectors(&s, "m", &d, &[vectors::quantize(&[1.0, 0.0])]).unwrap());
+        for d in pending(&s, &m, 10).unwrap() {
+            assert!(save_vectors(&s, &m, &d, &[vectors::quantize(&[1.0, 0.0])]).unwrap());
         }
-        assert!(pending(&s, "m", 10).unwrap().is_empty());
-        assert_eq!(pending(&s, "other", 10).unwrap().len(), 2); // per model
+        assert!(pending(&s, &m, 10).unwrap().is_empty());
+        assert_eq!(pending(&s, &other, 10).unwrap().len(), 2); // per model
+        // another dimension or other chunk rules: not made yet either
+        assert_eq!(pending(&s, &Space { dimension: 3, ..m.clone() }, 10).unwrap().len(), 2);
+        assert_eq!(pending(&s, &Space { chunks: CHUNKS + 1, ..m.clone() }, 10).unwrap().len(), 2);
+        assert_eq!(load(&s, &Space { chunks: CHUNKS + 1, ..m.clone() }).unwrap().len(), 0);
+        let row: (String, i64, i64) = s.query_row("SELECT model, dimension, chunk_version FROM vectors LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(row, ("org/m".into(), 2, CHUNKS));
         p.execute_batch("UPDATE books SET author = '加西亚·马尔克斯' WHERE id = 2; DELETE FROM books WHERE id = 1;").unwrap();
         let stale = apply(&s, bi, sources::read(&p, book).unwrap()).unwrap();
         assert_eq!(stale.len(), 2);
         assert_eq!(rows(&s, "book"), [(2, "百年孤独".into())]);
         assert_eq!(fts(&s, "加西亚"), [2]);
-        assert_eq!(pending(&s, "m", 10).unwrap().len(), 1);
+        assert_eq!(pending(&s, &m, 10).unwrap().len(), 1);
         assert_eq!(s.query_row("SELECT count(*) FROM vectors", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
 
         // a doc that changed while its vectors were made stays pending
-        let d = pending(&s, "m", 10).unwrap().remove(0);
+        let d = pending(&s, &m, 10).unwrap().remove(0);
         p.execute("UPDATE books SET author = '某人' WHERE id = 2", []).unwrap();
         apply(&s, bi, sources::read(&p, book).unwrap()).unwrap();
-        assert!(!save_vectors(&s, "m", &d, &[vectors::quantize(&[1.0, 0.0])]).unwrap());
+        assert!(!save_vectors(&s, &m, &d, &[vectors::quantize(&[1.0, 0.0])]).unwrap());
 
         // nothing changed: nothing written
         assert!(apply(&s, bi, sources::read(&p, book).unwrap()).unwrap().is_empty());
-        let d = pending(&s, "m", 10).unwrap().remove(0);
-        save_vectors(&s, "m", &d, &[vectors::quantize(&[1.0, 0.0]), vectors::quantize(&[0.0, 1.0])]).unwrap();
-        let flat = load(&s, "m").unwrap();
+        let d = pending(&s, &m, 10).unwrap().remove(0);
+        save_vectors(&s, &m, &d, &[vectors::quantize(&[1.0, 0.0]), vectors::quantize(&[0.0, 1.0])]).unwrap();
+        let flat = load(&s, &m).unwrap();
         assert_eq!(flat.len(), 2);
     }
 }

@@ -1,5 +1,4 @@
-//! One "send messages, stream the reply" interface over three backends:
-//! - local llama-server (127.0.0.1:8080, OpenAI-compatible; never through a proxy),
+//! One "send messages, stream the reply" interface over two backends (this Mac runs no language model):
 //! - cloud: Anthropic / OpenAI / Gemini / Meta / Aliyun / DeepSeek at their fixed official HTTPS endpoints (bearer key,
 //!   redirects refused so a key is never forwarded; system proxy allowed),
 //! - mock: canned replies (dev builds / tests), no network.
@@ -11,11 +10,10 @@
 //! Thinking (`Options::thinking`, what the work wants): a cloud model set as 能开关 gets the switch
 //! (DeepSeek `thinking`, OpenAI `reasoning_effort: none` when off; Meta's models only think);
 //! 不能 / 只能思考 ones get none. One that turns the switch down anyway (400) is asked again without it,
-//! remembered for the run of the app. Local: the template's `enable_thinking`; Aliyun: `enable_thinking`.
+//! remembered for the run of the app. Aliyun: `enable_thinking`.
 //! Effort (`Options::effort`; `level_for` settles it: what the request asked if the model has it, else the model's default
 //! from its list, see cloud.rs), only for a model that thinks this time and in the words the list has: OpenAI / Google /
-//! Meta / DeepSeek / Aliyun `reasoning_effort`, Anthropic `output_config.effort`; local models have
-//! only the switch. A strong level gets room for the thinking on a short reply cap (`room_fixed`: the caller counted). A level a
+//! Meta / DeepSeek / Aliyun `reasoning_effort`, Anthropic `output_config.effort`. A strong level gets room for the thinking on a short reply cap (`room_fixed`: the caller counted). A level a
 //! model turns down (400) is dropped the same way (its own level), before the switch.
 //! Aliyun's content check turns a request down with a 400 of its own: said as such, never retried.
 //! Usage (`Event::Usage`): what was sent (cache reads and writes included) and written, and the cache's share; every
@@ -132,15 +130,13 @@ pub enum Event {
     Finished(String),
     /// Tokens: `prompt` all that was sent (cache reads `cached` and writes `written` included), `completion` written.
     Usage { prompt: i64, completion: i64, cached: i64, written: i64 },
-    /// true = waiting: for the local server (it is answering another request), or before asking a
-    /// cloud service again (a rate limit, a moment's outage); false = going on now.
+    /// true = waiting before asking a cloud service again (a rate limit, a moment's outage); false =
+    /// going on now.
     Queued(bool),
 }
 
 #[derive(Clone)]
 pub enum Target {
-    /// `model`: the name the running server serves.
-    Local { model: String },
     Cloud { model: CloudModel, key: String },
     /// `bill`: the cloud model a mock route stands for (its calls billed with the mock's usage).
     Mock { thinking: bool, bill: Option<Box<CloudModel>> },
@@ -152,7 +148,6 @@ impl Target {
         match self {
             Target::Cloud { model, .. } => Some(model),
             Target::Mock { bill, .. } => bill.as_deref(),
-            Target::Local { .. } => None,
         }
     }
 }
@@ -179,13 +174,9 @@ pub struct Options {
     pub one_off: bool,
 }
 
-const LOCAL_URL: &str = "http://127.0.0.1:8080/v1/chat/completions";
-const LOCAL_ROOT: &str = "http://127.0.0.1:8080";
 const FRAME_LIMIT: usize = 4_000_000;
 
 pub mod failure {
-    pub const LOCAL_CONNECT: &str = "连不上本地模型，请确认它已经启动。";
-    pub const LOCAL_CUT: &str = "模型回复意外中断。";
     pub const TOO_LARGE: &str = "模型响应的一段数据过大。";
     pub const UNAUTHORIZED: &str = "云端接口认证失败，请检查 API Key。";
     pub const CREDITS: &str = "云端接口余额不足或无权使用此模型。";
@@ -199,9 +190,9 @@ pub mod failure {
     pub const INSPECTED: &str = "阿里云的内容审核拦下了这次请求，可以换个模型再试。";
 }
 
-/// The service turned the request itself down (e.g. a model or server that takes no tools).
+/// The service turned the request itself down (e.g. a model that takes no tools).
 pub fn rejected(e: &str) -> bool {
-    e == failure::REQUEST || e.starts_with("本地模型接口返回 HTTP 4") || e.starts_with("本地模型接口返回 HTTP 5")
+    e == failure::REQUEST
 }
 
 /// A failure worth asking again (rate limits, a service down for a moment, a dropped connection).
@@ -412,16 +403,6 @@ pub fn body(target: &Target, messages: &[Msg], opts: &Options) -> Value {
     let w = Wire { reasoning: !opts.tools.is_empty() && service(Service::DeepSeek), extras: service(Service::Google) };
     let messages: Vec<Value> = messages.iter().map(|m| m.wire(w)).collect();
     let mut b = match target {
-        Target::Local { model } => {
-            let mut b = json!({ "model": model, "messages": messages, "stream": true, "stream_options": { "include_usage": true } });
-            if let Some(n) = opts.max_tokens {
-                b["max_tokens"] = json!(n);
-            }
-            if let Some(t) = opts.thinking {
-                b["chat_template_kwargs"] = json!({ "enable_thinking": t });
-            }
-            b
-        }
         Target::Cloud { model, .. } => {
             let max = opts.max_tokens.unwrap_or(model.max_output_tokens).clamp(1, model.max_output_tokens);
             // only a model that can switch gets the switch (one that can't may turn the request down)
@@ -491,23 +472,6 @@ pub fn body(target: &Target, messages: &[Msg], opts: &Options) -> Value {
     b
 }
 
-/// The local server answers one request at a time (llmctl `--parallel 1`: each keeps the whole
-/// context), so requests to it take turns here, whoever sends them (conversations, 定时任务,
-/// 简报, 助手, 润色补全…). Cloud models answer side by side.
-static LOCAL_TURN: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
-
-/// Waits for the local server's turn, telling `on` when it has to wait.
-async fn local_turn(on: &mut impl FnMut(Event)) -> tokio::sync::SemaphorePermit<'static> {
-    let turn = LOCAL_TURN.get_or_init(|| tokio::sync::Semaphore::new(1));
-    if let Ok(p) = turn.try_acquire() {
-        return p;
-    }
-    on(Event::Queued(true));
-    let p = turn.acquire().await.expect("the turn is never closed");
-    on(Event::Queued(false));
-    p
-}
-
 /// Streams one reply, calling `on` for every event in arrival order. Ok(()) = the stream ended
 /// properly ([DONE]; cloud also needs a finish reason). Cancel by dropping / aborting the task.
 pub async fn stream(target: Target, messages: Vec<Msg>, opts: Options, mut on: impl FnMut(Event) + Send) -> Result<(), String> {
@@ -519,31 +483,8 @@ pub async fn stream(target: Target, messages: Vec<Msg>, opts: Options, mut on: i
         tally.see(&e);
         on(e)
     };
-    let _turn = match &target {
-        Target::Local { .. } => Some(local_turn(&mut on).await),
-        _ => None,
-    };
     match &target {
         Target::Mock { thinking, .. } => mock_stream(*thinking && opts.thinking != Some(false), &messages, &opts, &mut on).await,
-        Target::Local { .. } => {
-            let client = reqwest::Client::builder()
-                .no_proxy()
-                .connect_timeout(Duration::from_secs(5))
-                .read_timeout(Duration::from_secs(600))
-                .build()
-                .map_err(|e| e.to_string())?;
-            let resp = client
-                .post(LOCAL_URL)
-                .header("Accept", "text/event-stream")
-                .json(&body(&target, &messages, &opts))
-                .send()
-                .await
-                .map_err(|_| failure::LOCAL_CONNECT.to_string())?;
-            if resp.status() != 200 {
-                return Err(format!("本地模型接口返回 HTTP {}", resp.status().as_u16()));
-            }
-            read_sse(resp, Parser::new(Flavor::Local), &mut on).await
-        }
         Target::Cloud { model, key } => {
             let client = reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
@@ -687,23 +628,6 @@ fn fixed_effort(api_model: &str, level: &str) -> bool {
     listed(&FIXED_EFFORT, &format!("{api_model}#{level}"))
 }
 
-fn local_client(timeout: u64) -> Option<reqwest::Client> {
-    reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(timeout)).build().ok()
-}
-
-/// The running local server's context window (per slot), if it says.
-pub async fn local_window() -> Option<i64> {
-    let v: Value = local_client(3)?.get(format!("{LOCAL_ROOT}/props")).send().await.ok().filter(|r| r.status() == 200)?.json().await.ok()?;
-    v["default_generation_settings"]["n_ctx"].as_i64().or_else(|| v["n_ctx"].as_i64()).filter(|n| *n > 0)
-}
-
-/// The exact size of `text` for the loaded local model, if the server can count.
-pub async fn local_tokens(text: &str) -> Option<i64> {
-    let body = json!({ "content": text, "add_special": false });
-    let v: Value = local_client(10)?.post(format!("{LOCAL_ROOT}/tokenize")).json(&body).send().await.ok().filter(|r| r.status() == 200)?.json().await.ok()?;
-    v["tokens"].as_array().map(|t| t.len() as i64)
-}
-
 async fn read_sse(mut resp: reqwest::Response, mut p: Parser, on: &mut (impl FnMut(Event) + Send)) -> Result<(), String> {
     loop {
         let chunk = match resp.chunk().await {
@@ -734,7 +658,6 @@ async fn read_sse(mut resp: reqwest::Response, mut p: Parser, on: &mut (impl FnM
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flavor {
-    Local,
     /// OpenAI-style chat completion chunks.
     Cloud,
     /// Messages API events (message_start … message_stop).
@@ -744,7 +667,6 @@ pub enum Flavor {
 impl Flavor {
     fn cut(self) -> &'static str {
         match self {
-            Flavor::Local => failure::LOCAL_CUT,
             Flavor::Cloud | Flavor::Anthropic => failure::INTERRUPTED,
         }
     }
@@ -987,7 +909,6 @@ impl Parser {
 
     pub fn verdict(&self) -> Result<(), String> {
         match self.flavor {
-            Flavor::Local if self.done => Ok(()),
             Flavor::Cloud | Flavor::Anthropic if (self.done || self.google) && self.saw_finish => Ok(()),
             f => Err(f.cut().into()),
         }
@@ -1015,34 +936,33 @@ impl Parser {
             self.done = true;
             return Ok(self.take_calls());
         }
-        let cloud = self.flavor != Flavor::Local;
-        let v: Value = serde_json::from_str(&text).map_err(|_| if cloud { failure::RESPONSE.to_string() } else { "本地模型返回了无法处理的数据。".to_string() })?;
+        let v: Value = serde_json::from_str(&text).map_err(|_| failure::RESPONSE.to_string())?;
         if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
-            if cfg!(test) && cloud {
+            if cfg!(test) {
                 eprintln!("[cloud] error in the stream: {}", text.chars().take(2000).collect::<String>());
             }
             // a status in the stream (429: a burst limit), and Alibaba's content check (on the output
             // too: it can come after the reasoning has begun)
-            if cloud && inspected(&text) {
+            if inspected(&text) {
                 return Err(failure::INSPECTED.into());
             }
             let code = e["code"].as_u64().or_else(|| e["code"].as_str().and_then(|c| c.parse().ok())).map_or(500, |c| c as u16);
-            return Err(if cloud { http_failure(code).into() } else { format!("本地模型报错：{}", e["message"].as_str().unwrap_or("未知错误")) });
+            return Err(http_failure(code).into());
         }
         if self.flavor == Flavor::Anthropic {
             return self.anthropic(&v);
         }
         let mut out = vec![];
         for c in v["choices"].as_array().into_iter().flatten() {
-            if cloud && c.get("index").and_then(Value::as_i64).is_some_and(|i| i != 0) {
+            if c.get("index").and_then(Value::as_i64).is_some_and(|i| i != 0) {
                 continue;
             }
             let reason = c["finish_reason"].as_str();
-            if cloud && reason.is_some_and(|r| ["error", "aborted", "insufficient_system_resource"].contains(&r)) {
+            if reason.is_some_and(|r| ["error", "aborted", "insufficient_system_resource"].contains(&r)) {
                 return Err(failure::INTERRUPTED.into());
             }
             let d = &c["delta"];
-            let reasoning = d["reasoning_content"].as_str().or(if cloud { d["reasoning"].as_str() } else { None });
+            let reasoning = d["reasoning_content"].as_str().or(d["reasoning"].as_str());
             if let Some(r) = reasoning.filter(|s| !s.is_empty()) {
                 out.push(Event::Reasoning(r.into()));
             }
@@ -1052,34 +972,24 @@ impl Parser {
             for call in d["tool_calls"].as_array().into_iter().flatten() {
                 self.add_call_delta(call)?;
             }
-            if cloud {
-                for detail in d["reasoning_details"].as_array().into_iter().flatten() {
-                    self.add_detail(detail)?;
-                }
+            for detail in d["reasoning_details"].as_array().into_iter().flatten() {
+                self.add_detail(detail)?;
             }
             if let Some(r) = reason {
-                if cloud {
-                    if self.saw_finish {
-                        continue;
-                    }
-                    // fixed reasons only: arbitrary server text never reaches stored data
-                    if !["stop", "length", "content_filter", "tool_calls"].contains(&r) {
-                        return Err(failure::RESPONSE.into());
-                    }
-                    self.saw_finish = true;
+                if self.saw_finish {
+                    continue;
                 }
+                // fixed reasons only: arbitrary server text never reaches stored data
+                if !["stop", "length", "content_filter", "tool_calls"].contains(&r) {
+                    return Err(failure::RESPONSE.into());
+                }
+                self.saw_finish = true;
                 out.extend(self.take_calls());
                 out.push(Event::Finished(if self.recovered && r == "stop" { "tool_calls" } else { r }.into()));
             }
         }
-        let usage = (v["usage"]["prompt_tokens"].as_i64(), v["usage"]["completion_tokens"].as_i64());
-        let timings = (v["timings"]["prompt_n"].as_i64(), v["timings"]["predicted_n"].as_i64());
-        let pair = match (usage, cloud) {
-            ((Some(p), Some(c)), _) => Some((p, c)),
-            (_, false) => match timings {
-                (Some(p), Some(c)) => Some((p, c)),
-                _ => None,
-            },
+        let pair = match (v["usage"]["prompt_tokens"].as_i64(), v["usage"]["completion_tokens"].as_i64()) {
+            (Some(p), Some(c)) => Some((p, c)),
             _ => None,
         };
         if let Some((p, c)) = pair.filter(|(p, c)| *p >= 0 && *c >= 0) {
@@ -1454,25 +1364,6 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
-    /// Local requests take turns: the second waits (Queued true, then false) until the first is done.
-    #[test]
-    fn local_requests_take_turns() {
-        tauri::async_runtime::block_on(async {
-            let first = local_turn(&mut |_| {}).await;
-            let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
-            let log = seen.clone();
-            let second = tauri::async_runtime::spawn(async move {
-                let _p = local_turn(&mut |e| if let Event::Queued(q) = e { log.lock().unwrap().push(q) }).await;
-            });
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            assert_eq!(*seen.lock().unwrap(), [true]); // still waiting
-            drop(first);
-            second.await.unwrap();
-            assert_eq!(*seen.lock().unwrap(), [true, false]);
-            let _again = local_turn(&mut |_| panic!("free again: no waiting")).await;
-        });
-    }
-
     fn parse_all(flavor: Flavor, chunks: &[&[u8]]) -> (Vec<Event>, Result<(), String>) {
         let mut p = Parser::new(flavor);
         let mut out = vec![];
@@ -1490,12 +1381,12 @@ mod tests {
     }
 
     #[test]
-    fn local_stream_with_reasoning_usage_and_split_utf8() {
-        let body = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"想\"}}]}\r\n\r\n: comment\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"timings\":{\"prompt_n\":5,\"predicted_n\":2}}\n\ndata: [DONE]\n\n";
+    fn stream_with_reasoning_usage_and_split_utf8() {
+        let body = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"想\"}}]}\r\n\r\n: comment\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n";
         let bytes = body.as_bytes();
         // split inside the 3-byte "你"
         let cut = body.find("你").unwrap() + 1;
-        let (events, ok) = parse_all(Flavor::Local, &[&bytes[..cut], &bytes[cut..]]);
+        let (events, ok) = parse_all(Flavor::Cloud, &[&bytes[..cut], &bytes[cut..]]);
         ok.unwrap();
         assert_eq!(
             events,
@@ -1505,18 +1396,16 @@ mod tests {
 
     #[test]
     fn multiline_data_and_missing_trailing_blank_line() {
-        let (e, ok) = parse_all(Flavor::Local, &[b"data: {\"choices\":\ndata: [{\"delta\":{\"content\":\"a\"}}]}\n\ndata: [DONE]"]);
+        let (e, ok) = parse_all(Flavor::Cloud, &[b"data: {\"choices\":\ndata: [{\"delta\":{\"content\":\"a\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]"]);
         ok.unwrap();
-        assert_eq!(e, [Event::Content("a".into())]);
+        assert_eq!(e, [Event::Content("a".into()), Event::Finished("stop".into())]);
     }
 
     #[test]
     fn cut_streams_and_errors() {
-        let (_, ok) = parse_all(Flavor::Local, &[b"data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"]);
-        assert_eq!(ok.unwrap_err(), failure::LOCAL_CUT);
-        let (_, ok) = parse_all(Flavor::Local, &[b"data: {\"error\":{\"message\":\"boom\"}}\n\n"]);
-        assert_eq!(ok.unwrap_err(), "本地模型报错：boom");
-        // cloud: server error text is never shown
+        let (_, ok) = parse_all(Flavor::Cloud, &[b"data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"]);
+        assert_eq!(ok.unwrap_err(), failure::INTERRUPTED);
+        // server error text is never shown
         let (_, ok) = parse_all(Flavor::Cloud, &[b"data: {\"error\":{\"message\":\"secret detail\"}}\n\n"]);
         assert_eq!(ok.unwrap_err(), failure::UNAVAILABLE);
         // OpenRouter passes the upstream status on: a burst limit reads as one, and is asked again
@@ -1551,11 +1440,6 @@ mod tests {
     #[test]
     fn request_bodies_per_service() {
         let msgs = [Msg::new("user", "hi")];
-        let local = body(&Target::Local { model: "qwen3.5-9b".into() }, &msgs, &Options { max_tokens: Some(100), thinking: Some(false), ..Default::default() });
-        assert_eq!(local["model"], "qwen3.5-9b");
-        assert_eq!(local["max_tokens"], 100);
-        assert_eq!(local["chat_template_kwargs"]["enable_thinking"], false);
-        assert_eq!(local["stream_options"]["include_usage"], true);
         let model = |service| CloudModel { id: "x".into(), name: "X".into(), api_model: "api-x".into(), service, context_window: 131_072, max_output_tokens: 8192, thinking: Think::Switch, efforts: vec![], default_effort: None, price: None, profile: String::new() };
         let oa = body(&Target::Cloud { model: model(Service::OpenAi), key: "k".into() }, &msgs, &Options { max_tokens: Some(99_999), thinking: None, ..Default::default() });
         assert_eq!((oa["max_completion_tokens"].as_i64(), oa["store"].as_bool(), oa.get("max_tokens")), (Some(8192), Some(false), None));
@@ -1622,11 +1506,6 @@ mod tests {
             ToolCall { id: "call_2".into(), name: "pomelo_finance".into(), arguments: "{}".into() },
         ];
         assert_eq!(e, [Event::Reasoning("查一下".into()), Event::ToolCalls(calls.clone()), Event::Finished("tool_calls".into()), Event::Usage { prompt: 9, completion: 3, cached: 0, written: 0 }]);
-        // llama-server may end without a finish reason for the calls: they still come at [DONE]
-        let local = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"\",\"function\":{\"name\":\"pomelo_jobs\",\"arguments\":\"{}\"}}]}}]}\n\ndata: [DONE]\n\n";
-        let (e, ok) = parse_all(Flavor::Local, &[local.as_bytes()]);
-        ok.unwrap();
-        assert_eq!(e, [Event::ToolCalls(vec![ToolCall { id: String::new(), name: "pomelo_jobs".into(), arguments: "{}".into() }])]);
     }
 
     #[test]
@@ -1655,14 +1534,11 @@ mod tests {
         let oa = body(&Target::Cloud { model: model(Service::OpenAi), key: "k".into() }, &msgs, &Options { no_calls: true, ..opts.clone() });
         assert!(oa["messages"][3].get("reasoning_content").is_none());
         assert_eq!(oa["tool_choice"], "none");
-        let local = body(&Target::Local { model: "m".into() }, &msgs, &opts);
-        assert_eq!(local["tools"], json!(tools));
-        assert!(local["messages"][3].get("reasoning_content").is_none());
         // no tools: plain messages as before
         let plain = body(&Target::Cloud { model: model(Service::DeepSeek), key: "k".into() }, &msgs[..3], &Options::default());
         assert_eq!(plain["messages"], json!([{ "role": "user", "content": "旧问题" }, { "role": "assistant", "content": "旧回答" }, { "role": "user", "content": "q" }]));
         assert!(plain.get("tools").is_none());
-        assert!(rejected(failure::REQUEST) && rejected("本地模型接口返回 HTTP 500") && !rejected(failure::NETWORK));
+        assert!(rejected(failure::REQUEST) && !rejected(failure::NETWORK));
     }
 
     #[test]
@@ -1696,10 +1572,6 @@ mod tests {
             let b = body(&Target::Cloud { model: model(service), key: "k".into() }, &msgs, &opts);
             assert!(b["messages"][1].get("reasoning_details").is_none() && b["messages"][1]["content"] == "");
         }
-        assert!(body(&Target::Local { model: "m".into() }, &msgs, &opts)["messages"][1].get("reasoning_details").is_none());
-        // the local server's reasoning_details (if any) are not kept
-        let (e, _) = parse_all(Flavor::Local, &[b"data: {\"choices\":[{\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"x\"}]}}]}\n\ndata: [DONE]\n\n"]);
-        assert!(e.is_empty());
     }
 
     #[test]
@@ -1751,9 +1623,6 @@ mod tests {
         let c = body(&Target::Cloud { model: claude("claude-sonnet-5", Think::Switch), key: "k".into() }, &[Msg::new("user", "hi")], &off);
         assert_eq!((c["thinking"]["type"].as_str(), c.get("output_config")), (Some("disabled"), None));
         assert!(effort_sent(&model(Service::OpenAi, Think::Switch), &high) && !effort_sent(&model(Service::OpenAi, Think::Switch), &off) && !effort_sent(&model(Service::OpenAi, Think::Never), &high));
-        // local models: the switch only
-        let local = body(&Target::Local { model: "m".into() }, &[Msg::new("user", "hi")], &high);
-        assert_eq!((local["chat_template_kwargs"]["enable_thinking"].as_bool(), local.get("reasoning_effort")), (Some(true), None));
     }
 
     #[test]
@@ -1814,7 +1683,7 @@ mod tests {
         let opts = Options::default();
         let a = body(&Target::Cloud { model: claude("claude-opus-5-5", Think::Always), key: "k".into() }, &msgs, &opts);
         assert_eq!(a["messages"][0]["content"], json!([{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "iVBOR" } }, { "type": "text", "text": "这是什么" }]));
-        let o = body(&Target::Local { model: "x".into() }, &msgs, &opts);
+        let o = body(&Target::Cloud { model: CloudModel { service: Service::Meta, ..claude("x", Think::Switch) }, key: "k".into() }, &msgs, &opts);
         assert_eq!(o["messages"][1]["content"], json!([{ "type": "text", "text": "这是什么" }, { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBOR" } }]));
         assert_eq!(o["messages"][0]["content"], "说中文");
         // an image looked at in a tool exchange: its own user message (OpenAI style), with the results (Anthropic)
@@ -2026,7 +1895,7 @@ mod tests {
 
     /// The real HTTP path against a fake SSE server on a random local port.
     #[test]
-    fn local_http_stream_end_to_end() {
+    fn http_stream_end_to_end() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
@@ -2045,9 +1914,9 @@ mod tests {
         });
         let got = tauri::async_runtime::block_on(async move {
             let client = reqwest::Client::builder().no_proxy().build().unwrap();
-            let resp = client.post(format!("http://127.0.0.1:{port}/v1/chat/completions")).json(&body(&Target::Local { model: "m".into() }, &[Msg::new("user", "hi")], &Options::default())).send().await.unwrap();
+            let resp = client.post(format!("http://127.0.0.1:{port}/v1/chat/completions")).json(&body(&Target::Cloud { model: CloudModel { service: Service::Meta, ..claude("m", Think::Switch) }, key: "k".into() }, &[Msg::new("user", "hi")], &Options::default())).send().await.unwrap();
             let mut events = vec![];
-            read_sse(resp, Parser::new(Flavor::Local), &mut |e| events.push(e)).await.map(|_| events)
+            read_sse(resp, Parser::new(Flavor::Cloud), &mut |e| events.push(e)).await.map(|_| events)
         })
         .unwrap();
         assert_eq!(got, [Event::Content("你".into()), Event::Content("好".into()), Event::Finished("stop".into())]);

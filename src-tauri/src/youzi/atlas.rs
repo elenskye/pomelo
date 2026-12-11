@@ -897,7 +897,7 @@ async fn ask(sink: &impl Sink, target: &Target, window: i64, thinking: bool, sna
     let counter = Counter::for_target(target);
     // the topics name every conversation they hold
     let talks = snap.records.iter().filter(|r| r.kind == "talk").count() as i64;
-    // (a small window — a local model — gives a third of itself at most: the year has to fit too)
+    // (a small window gives a third of itself at most: the year has to fit too)
     let answer = (SCENE_TOKENS + (talks * TALK_TOKENS).min(TALKS_MOST)).min((window / 3).max(2048));
     // Thinking is counted in the reply's cap. A cloud model that can't switch it off (GLM, GPT) thinks as long as it
     // likes: with a small cap the whole reply went on thinking and nothing was written. So: room for it on every try

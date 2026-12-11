@@ -16,7 +16,7 @@
 //!   original, as it is now) and the 知识库's files (read in place); the model names one by its file name or the path
 //!   查知识库 view=files lists (`resolve`), Pomelo hands the engine the real path and lets it read only those (`read`).
 //!   A file this reply already proposed changes to is read as the card leaves it (drafts.rs `Draft::over`).
-//! - Page images go to a cloud model, counted with the reply's others (chat.rs `MAX_IMAGES`); a local model gets
+//! - Page images go to a cloud model, counted with the reply's others (chat.rs `MAX_IMAGES`); the mock model gets
 //!   pdf_read without images and no pdf_render. pdf_read recognizes scanned pages (`ocr` on by default).
 //! - What a pdf_* tool reads is numbered as sources with the PDF place (cite.rs `pdf`: physical page, label, pdf_find's
 //!   boxes). Long text the engine put in a text attachment comes inline as far as the budget goes.
@@ -322,8 +322,8 @@ pub struct Offer {
     pub docs: bool,
 }
 
-/// `definitions` for this reply: mock mode without what borrows Excel or Word (`BORROWS`, `recalc`), a local model
-/// without page images, a scene that may not propose without the write tools, no table without Excel's but
+/// `definitions` for this reply: mock mode without what borrows Excel or Word (`BORROWS`, `recalc`), a model that can't
+/// see images without page images, a scene that may not propose without the write tools, no table without Excel's but
 /// excel_create, no document without Word's but word_create.
 pub fn offered(skill_keys: &[&str], o: Offer) -> Vec<Value> {
     let mut defs = definitions(skill_keys);
@@ -434,7 +434,7 @@ pub struct Keys {
     pub tavily: Option<Zeroizing<String>>,
 }
 
-/// The model's arguments as this target may run them: a local model reads without images and can't render a page; a
+/// The model's arguments as this target may run them: a model that can't see images (the mock) reads without images and can't render a page; a
 /// cloud model's images are capped at `room`; mock mode (`real` false) never borrows Excel. Err: what to tell the model
 /// instead.
 pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize, real: bool) -> Result<Value, String> {
@@ -452,7 +452,7 @@ pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize, real: bool)
         }
     }
     match name {
-        "excel_pages" if !cloud => Err("现在用的是本地模型，看不了页图：用 excel_read 读格子（告诉用户要看排版得换云端模型）。".into()),
+        "excel_pages" if !cloud => Err("现在的模型看不了页图：用 excel_read 读格子。".into()),
         "excel_pages" if room == 0 => Err("这条回答已经看了够多的图片，不能再看了：用 excel_read 读格子。".into()),
         "excel_pages" => {
             let asked = args["limit"].as_u64().unwrap_or(4);
@@ -460,9 +460,9 @@ pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize, real: bool)
             Ok(args)
         }
         // (word_pages hands back at most 5 pages; `answer` takes only as many as there's room for)
-        "word_pages" if !cloud => Err("现在用的是本地模型，看不了页图：用 word_read 读文字（告诉用户要看排版得换云端模型）。".into()),
+        "word_pages" if !cloud => Err("现在的模型看不了页图：用 word_read 读文字。".into()),
         "word_pages" if room == 0 => Err("这条回答已经看了够多的图片，不能再看了：用 word_read 读文字。".into()),
-        "pdf_render" if !cloud => Err(format!("现在用的是本地模型，看不了页图：{read}这一页的文字（告诉用户要看图得换云端模型）。")),
+        "pdf_render" if !cloud => Err(format!("现在的模型看不了页图：{read}这一页的文字。")),
         "pdf_render" if room == 0 => Err(format!("这条回答已经看了够多的图片，不能再看了：{read}文字。")),
         "pdf_read" => {
             if !cloud || room == 0 {
@@ -729,7 +729,7 @@ mod tests {
     }
 
     #[test]
-    fn a_local_model_reads_without_images_and_a_cloud_one_within_the_room_left() {
+    fn a_model_without_eyes_reads_without_images_and_a_cloud_one_within_the_room_left() {
         assert!(adjust("pdf_render", json!({}), false, 8, false).is_err());
         assert!(adjust("pdf_render", json!({}), true, 0, false).is_err());
         assert_eq!(adjust("pdf_read", json!({ "file": "a" }), false, 8, false).unwrap()["images"], false);
@@ -825,7 +825,7 @@ mod tests {
         let hit = &sources.0[2];
         assert_eq!((hit.artifact_id, hit.pdf_page), (Some(7), Some(2)));
         assert!(hit.pdf_rects.as_ref().is_some_and(|r| !r.is_empty() && r[0][2] > 0.0));
-        // a local model: no image is sent
+        // a model that can't see images: none is sent
         let out = done(run(&cat, "pdf_read", &adjust("pdf_read", json!({ "file": "合同.pdf", "pages": [1] }), false, 8, false).unwrap(), &all, &keys));
         let (_, images) = answer("pdf_read", resolve(&all, "合同.pdf").ok(), &all, &out, &mut sources, false, 8, 0, 4000);
         assert!(images.is_empty());

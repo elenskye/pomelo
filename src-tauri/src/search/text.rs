@@ -11,6 +11,9 @@
 pub const RULES: i64 = 1;
 pub const MAX_WORDS: usize = 8;
 pub const MAX_PASSAGES: usize = 64;
+/// Version of the rules that cut a doc into the passages its vectors are made from (`passages`, youzi/index.rs
+/// `split`): bumped when they change (search.db `vectors.chunk_version`).
+pub const CHUNKS: i64 = 1;
 
 /// Chinese, Japanese, Korean letters: searched by character pairs, not by words.
 pub fn is_cjk(c: char) -> bool {

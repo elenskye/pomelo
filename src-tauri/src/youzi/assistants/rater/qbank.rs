@@ -363,8 +363,7 @@ fn how_many(ask: &Ask, category: &str, bank: &Bank, job: Option<&JobSnapshot>) -
     if first { 8 } else { 5 }
 }
 
-/// The JSON in a reply, its end mended when the model left off a closing bracket or two (a small
-/// local model does).
+/// The JSON in a reply, its end mended when the model left off a closing bracket or two.
 pub fn answer_json(text: &str) -> Option<Value> {
     if let Some(start) = text.find('{') {
         let body = text[start..].trim_end().trim_end_matches("```").trim_end();
@@ -483,7 +482,7 @@ pub(super) async fn job_context(app: &AppHandle, job: Option<i64>, cloud: bool) 
 pub(crate) fn chosen_model(p: &crate::youzi::Youzi, w: &Workspace, opts: &Options, feature: &str) -> Result<(String, Level), String> {
     let prof = p.profile(opts.of(feature).model.as_deref())?;
     if prof.cloud_id().is_some() && !w.catalog.settings.cloud_allowed {
-        return Err("Seeker 资料（Rater 也照它）还没允许发给云端，请在 Seeker 的设置里打开，或选本地模型的预设".into());
+        return Err("Seeker 资料（Rater 也照它）还没允许发给云端，请在 Seeker 的设置里打开".into());
     }
     Ok((prof.code(), prof.level()))
 }
@@ -494,24 +493,23 @@ pub(crate) fn is_cloud(p: &crate::youzi::Youzi, code: &str) -> bool {
 }
 
 /// What one call to Rater's model gave: its JSON (None: the mock model; the caller makes the answer
-/// up), the model's name and a notice (another local model was running…).
+/// up) and the model's name.
 pub(crate) struct Reply {
     pub json: Option<Value>,
     pub model: String,
-    pub note: String,
 }
 
 /// One call to Rater's model (`chosen_model`), no tools, no loops. `max`: the reply's length before
 /// room to think.
 pub(crate) async fn call(state: &AppState, model: &str, system: &str, user: &str, max: i64, level: &Level) -> Result<Reply, String> {
     use crate::youzi::{context, provider::{self, Event, Msg, Target}, schedule};
-    let (route, note, _) = schedule::route(&state.youzi, Some(model)).await?;
+    let route = schedule::route(&state.youzi, Some(model))?;
     let output = route.with_thinking(max, level.thinking());
     if context::estimate(system) + context::estimate(user) + output + 512 > route.window {
         return Err("资料超出所选模型的上下文，请少选几段素材，或换更大上下文的模型".into());
     }
     if matches!(&route.target, Target::Mock { .. }) {
-        return Ok(Reply { json: None, model: route.name, note });
+        return Ok(Reply { json: None, model: route.name });
     }
     let mut answer = String::new();
     let mut finish = String::new();
@@ -525,7 +523,7 @@ pub(crate) async fn call(state: &AppState, model: &str, system: &str, user: &str
         return Err("模型回复被截断，请少要一些或换模型".into());
     }
     let json = answer_json(&answer).ok_or("模型没有返回可用的结果，请重试")?;
-    Ok(Reply { json: Some(json), model: route.name, note })
+    Ok(Reply { json: Some(json), model: route.name })
 }
 
 /// One SKILL run: reads, asks Rater's model once, checks the answer. Nothing is written.
@@ -557,7 +555,7 @@ pub async fn generate(app: &AppHandle, ask: Ask) -> Result<Proposal, String> {
     let json = reply.json.unwrap_or_else(|| mock(&w, &bank, &ask));
     let mut proposal = parse(&json, &w, &bank, &ask, job.as_ref())?;
     proposal.model = reply.model;
-    proposal.note = [reply.note, found].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    proposal.note = found;
     Ok(proposal)
 }
 
@@ -794,7 +792,7 @@ mod tests {
         catalog::put(c, &record("f2", "fact", "个人事实", "语言成绩", "CET-4 580，没考 CET-6")).unwrap();
     }
 
-    /// Opt-in, a real model: POMELO_REAL_LLM=1 [POMELO_MODEL=qwen3.5-9b] (the running local server), or
+    /// Opt-in, a real cloud model:
     /// POMELO_CLOUD_KEY_FILE=… [POMELO_CLOUD_SERVICE=…] [POMELO_CLOUD_MODEL=…] (chat.rs `cloud_target`).
     /// [POMELO_THINK=1] [POMELO_QBANK_CASE=简历题|通用题|突击题|润色] [POMELO_QBANK_OUT=<report.md>]
     ///   cargo test --manifest-path src-tauri/Cargo.toml real_qbank -- --ignored --nocapture
@@ -804,10 +802,9 @@ mod tests {
         use crate::youzi::provider::{self, Event, Msg, Target};
         let target = match crate::youzi::chat::tests::cloud_target() {
             Some((t, _)) => t,
-            None if std::env::var("POMELO_REAL_LLM").as_deref() == Ok("1") => Target::Local { model: std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into()) },
-            None => return eprintln!("needs POMELO_REAL_LLM=1 or POMELO_CLOUD_KEY_FILE"),
+            None => return eprintln!("needs POMELO_CLOUD_KEY_FILE"),
         };
-        let name = match &target { Target::Cloud { model, .. } => model.api_model.clone(), Target::Local { model } => model.clone(), _ => "mock".into() };
+        let name = match &target { Target::Cloud { model, .. } => model.api_model.clone(), _ => "mock".into() };
         let think = std::env::var("POMELO_THINK").as_deref() == Ok("1");
         let c = memory_db();
         seeded_rich(&c);

@@ -417,12 +417,12 @@ async fn run_talk(app: &AppHandle, d: &Delegation) {
     let st = app.state::<AppState>();
     let id = d.id;
     let route = if d.agent == "janitor" {
-        janitor::route(app, 0).await.map(|r| (r, String::new()))
+        janitor::route(app, 0).await
     } else {
         let model = st.youzi.with_db(|c| Ok(worker_model(c))).ok().flatten();
-        schedule::route(&st.youzi, model.as_deref()).await.map(|(r, notice, _)| (r, notice))
+        schedule::route(&st.youzi, model.as_deref())
     };
-    let (route, notice) = match route {
+    let route = match route {
         Ok(r) => r,
         Err(e) => return finish(app, id, "failed", String::new(), Some(e)),
     };
@@ -443,7 +443,6 @@ async fn run_talk(app: &AppHandle, d: &Delegation) {
     };
     // Worker reads, and nobody is there to ask; DevJanitor proposes its cards
     b.request.read_only = d.agent == "worker";
-    b.request.notice = notice;
     let run_id = b.run_id;
     if let Some(h) = st.youzi.delegations.lock().get_mut(&id) {
         h.run = Some(run_id);
@@ -484,14 +483,11 @@ async fn run_translate(app: &AppHandle, d: &Delegation) {
     if let Some(t) = &d.target {
         settings.target = t.clone();
     }
-    let (route, notice, _) = match schedule::route(&st.youzi, settings.model.as_deref()).await {
+    let route = match schedule::route(&st.youzi, settings.model.as_deref()) {
         Ok(r) => r,
         Err(e) => return finish(app, id, "failed", String::new(), Some(e)),
     };
     let out = st.youzi.delegations.lock().get(&id).map(|h| h.out.clone()).unwrap_or_default();
-    if !notice.is_empty() {
-        out.lock().unwrap_or_else(|e| e.into_inner()).push_str(&format!("{notice}\n\n"));
-    }
     let _ = st.youzi.with_db(|c| log(c, id, &format!("用 {}", route.name)));
     let mut last = Instant::now();
     let result = translate::translate_with(&route, &head, &settings, &d.text, |u| match u {

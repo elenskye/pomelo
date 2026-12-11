@@ -15,12 +15,11 @@
 //!   模型预设, which says how it thinks) are in youzi.db `assistant.importer`: never undone, never exported, like the
 //!   other 助手.
 //! - The prompts' plain part (before their JSON) is mine to change in the 手册 (`PARTS`, prompts.rs).
-//! - Models: cloud profiles only (a local model can't see images), while 钱来钱往 · 收支 may go to the cloud and
-//!   钱来钱往 isn't hidden; the mock model in dev and tests. Results wait for 入账 and go in by one ⌘Z step each.
+//! - Models: while 钱来钱往 · 收支 may go to the cloud and 钱来钱往 isn't hidden; the mock model in dev and tests. Results wait for 入账 and go in by one ⌘Z step each.
 use super::super::provider::{self, Event, Image, Msg, Options, Target};
 use super::super::store::{pref_get, pref_set};
 use super::super::cloud::Level;
-use super::super::{assist, data, office, pdf, schedule};
+use super::super::{assist, data, office, pdf};
 use crate::modules::common::{self, err};
 use crate::modules::finance::import::{self, read_record, write_record, Batch, Draft, ImportRow, Parsed, SourceRow};
 use crate::modules::finance::{self, check_amount, check_day, Currency, Flow};
@@ -183,10 +182,9 @@ pub struct Model { pub target: Target, pub name: String, level: Level, max_token
 async fn route(state: &AppState, model: &str) -> Result<Model, String> {
     let p = &state.youzi;
     let prof = p.profile(Some(model))?;
-    if prof.cloud_id().is_none() { return Err("Importer 要用云端模型（本地模型看不了图片），换一个预设".into()); }
     if !p.with_db(|c| Ok(data::cloud_allowed(c, &[])))?.iter().any(|k| k == data::FIN_FLOW) { return Err("钱来钱往 · 收支设成了不发给云端（柚子 → 手册 → 隐私），用不了 Importer".into()); }
     if state.with_db(|c| Ok(data::hidden(c)))?.iter().any(|h| h == finance::KEY) { return Err("钱来钱往隐藏着，用不了 Importer".into()); }
-    let (route, ..) = schedule::route(p, Some(&prof.code())).await?;
+    let route = p.route_of(&prof, true)?;
     let level = route.level.clone();
     Ok(Model { max_tokens: route.with_thinking(OUTPUT, level.thinking()), name: route.name, target: route.target, level })
 }

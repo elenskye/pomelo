@@ -31,7 +31,7 @@
 //! - Folders: hidden files and folders, Office lock files (~$), symlinks, packages (.app…) and
 //!   node_modules are skipped; at most 2000 files, 200 MB each. A folder that can't be found keeps
 //!   its passages (shown as missing); a web page whose copy was deleted loses them.
-//! - Retrieval (index.rs's numbers): a pool of 20 passages ≥ 0.30 by similarity, reordered
+//! - Retrieval (index.rs's numbers): a pool of 50 passages ≥ 0.30 by similarity, reordered
 //!   by the rerank model, at most 6 (without it: ≥ 0.35, the best 6). Each passage carries its
 //!   source (`KbRef`) for its citation, which opens the file (or the page) it came from.
 //! - 查知识库 (`kb_tool`) also lists the files of the libraries searched (`files_view`: as last
@@ -39,7 +39,7 @@
 //!   read / find, shared with 读文件), what it reads numbered as 知识库 passages.
 
 use super::catalog::ServiceModel;
-use super::embed::{self, EmbedError, Input};
+use super::embed::{self, EmbedError, Input, Space};
 use super::files::{self, Segment};
 use super::index::{self, Passage, Piece};
 use super::runtime::{Runtime, ServiceState, Svc};
@@ -520,22 +520,37 @@ pub struct Doc {
     pub mtime: i64,
     /// What its passages were made from.
     pub sha256: Option<String>,
+    /// The space its passages were embedded in (embed.rs `Space`: model id, dimension, index::CHUNKS).
     pub model: Option<String>,
+    pub dimension: Option<i64>,
+    pub chunk_version: Option<i64>,
     /// Its passages match the size and mtime last seen.
     pub fresh: bool,
     /// The file as last seen couldn't be read.
     pub error: Option<String>,
 }
 
-const DOC_COLS: &str = "id, source_id, path, size, mtime, sha256, model, fresh, error";
+const DOC_COLS: &str = "id, source_id, path, size, mtime, sha256, model, dimension, chunk_version, fresh, error";
 
 fn doc_row(r: &rusqlite::Row) -> rusqlite::Result<Doc> {
-    Ok(Doc { id: r.get(0)?, source_id: r.get(1)?, path: r.get(2)?, size: r.get(3)?, mtime: r.get(4)?, sha256: r.get(5)?, model: r.get(6)?, fresh: r.get(7)?, error: r.get(8)? })
+    Ok(Doc { id: r.get(0)?, source_id: r.get(1)?, path: r.get(2)?, size: r.get(3)?, mtime: r.get(4)?, sha256: r.get(5)?, model: r.get(6)?, dimension: r.get(7)?, chunk_version: r.get(8)?, fresh: r.get(9)?, error: r.get(10)? })
 }
 
-/// Needs (re)building for `?1` (the embedding model): changed since, or never made with it.
+impl Doc {
+    /// Its passages were embedded in `space`.
+    pub fn made_in(&self, space: &Space) -> bool {
+        self.model.as_deref() == Some(space.model.as_str()) && self.dimension == Some(space.dimension) && self.chunk_version == Some(space.chunks)
+    }
+}
+
+/// The current space's columns as ?1 (model), ?2 (dimension), ?3 (chunk_version).
+fn space_params(space: &Space) -> (String, i64, i64) {
+    (space.model.clone(), space.dimension, space.chunks)
+}
+
+/// Needs (re)building in the space ?1…?3: changed since, or never made in it.
 /// What still needs building (images never do).
-const PENDING: &str = "(NOT (lower(path) GLOB '*.png' OR lower(path) GLOB '*.jpg' OR lower(path) GLOB '*.jpeg' OR lower(path) GLOB '*.gif' OR lower(path) GLOB '*.webp' OR lower(path) GLOB '*.heic' OR lower(path) GLOB '*.heif') AND (fresh = 0 OR (error IS NULL AND (model IS NULL OR model <> ?1))))";
+const PENDING: &str = "(NOT (lower(path) GLOB '*.png' OR lower(path) GLOB '*.jpg' OR lower(path) GLOB '*.jpeg' OR lower(path) GLOB '*.gif' OR lower(path) GLOB '*.webp' OR lower(path) GLOB '*.heic' OR lower(path) GLOB '*.heif') AND (fresh = 0 OR (error IS NULL AND (model IS NULL OR model <> ?1 OR dimension IS NOT ?2 OR chunk_version IS NOT ?3))))";
 
 fn id_list(ids: &[i64]) -> String {
     ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
@@ -547,12 +562,12 @@ pub fn docs(search: &Connection, source: i64) -> Result<Vec<Doc>, String> {
     rows.collect::<Result<_, _>>().map_err(err)
 }
 
-pub fn next_pending(search: &Connection, sources: &[i64], model: &str) -> Result<Option<Doc>, String> {
+pub fn next_pending(search: &Connection, sources: &[i64], space: &Space) -> Result<Option<Doc>, String> {
     if sources.is_empty() {
         return Ok(None);
     }
     search
-        .query_row(&format!("SELECT {DOC_COLS} FROM kb_docs WHERE source_id IN ({}) AND {PENDING} ORDER BY source_id, path LIMIT 1", id_list(sources)), [model], doc_row)
+        .query_row(&format!("SELECT {DOC_COLS} FROM kb_docs WHERE source_id IN ({}) AND {PENDING} ORDER BY source_id, path LIMIT 1", id_list(sources)), space_params(space), doc_row)
         .optional()
         .map_err(err)
 }
@@ -663,7 +678,7 @@ pub fn keep_sources(search: &Connection, keep: &HashSet<i64>) -> Result<(), Stri
 pub fn force(search: &Connection, source: i64) -> Result<(), String> {
     let tx = Tx::begin(search)?;
     tx.execute("DELETE FROM kb_chunks WHERE doc_id IN (SELECT id FROM kb_docs WHERE source_id = ?1)", [source]).map_err(err)?;
-    tx.execute("UPDATE kb_docs SET fresh = 0, sha256 = NULL, model = NULL, error = NULL WHERE source_id = ?1", [source]).map_err(err)?;
+    tx.execute("UPDATE kb_docs SET fresh = 0, sha256 = NULL, model = NULL, dimension = NULL, chunk_version = NULL, error = NULL WHERE source_id = ?1", [source]).map_err(err)?;
     tx.commit()
 }
 
@@ -677,7 +692,7 @@ pub fn rebuild_old_tables(search: &Connection, copies: &[i64]) -> Result<(), Str
     let docs = format!("(lower(path) GLOB '*.xlsx' OR lower(path) GLOB '*.xlsm' OR lower(path) GLOB '*.xls' OR lower(path) GLOB '*.ods' OR lower(path) GLOB '*.csv' OR source_id IN ({}))", id_list(copies));
     let tx = Tx::begin(search)?;
     tx.execute(&format!("DELETE FROM kb_chunks WHERE doc_id IN (SELECT id FROM kb_docs WHERE {docs})"), []).map_err(err)?;
-    tx.execute(&format!("UPDATE kb_docs SET fresh = 0, sha256 = NULL, model = NULL, error = NULL WHERE {docs}"), []).map_err(err)?;
+    tx.execute(&format!("UPDATE kb_docs SET fresh = 0, sha256 = NULL, model = NULL, dimension = NULL, chunk_version = NULL, error = NULL WHERE {docs}"), []).map_err(err)?;
     crate::search::store::set_meta(&tx, "tables", "2")?;
     tx.commit()
 }
@@ -692,7 +707,7 @@ pub struct Made {
     pub vector: Vec<u8>,
 }
 
-/// Passage vectors a doc has for `model`, by (label, text).
+/// Passage vectors a doc has (in the space it was made in), by (label, text).
 pub fn old_vectors(search: &Connection, doc: i64) -> Result<HashMap<(String, String), Vec<u8>>, String> {
     let mut st = search.prepare("SELECT label, content, vector FROM kb_chunks WHERE doc_id = ?1").map_err(err)?;
     let rows = st.query_map([doc], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?))).map_err(err)?;
@@ -701,7 +716,7 @@ pub fn old_vectors(search: &Connection, doc: i64) -> Result<HashMap<(String, Str
 
 /// Its new passages; current only if the file is still as it was when read (a scan may have seen it
 /// change meanwhile).
-pub fn save(search: &Connection, doc: &Doc, sha: &str, model: &str, made: &[Made]) -> Result<(), String> {
+pub fn save(search: &Connection, doc: &Doc, sha: &str, space: &Space, made: &[Made]) -> Result<(), String> {
     let tx = Tx::begin(search)?;
     tx.execute("DELETE FROM kb_chunks WHERE doc_id = ?1", [doc.id]).map_err(err)?;
     {
@@ -710,7 +725,11 @@ pub fn save(search: &Connection, doc: &Doc, sha: &str, model: &str, made: &[Made
             st.execute(params![doc.id, i as i64, m.segment, m.label, m.content, m.vector]).map_err(err)?;
         }
     }
-    tx.execute("UPDATE kb_docs SET sha256 = ?1, model = ?2, error = NULL, fresh = (size = ?3 AND mtime = ?4) WHERE id = ?5", params![sha, model, doc.size, doc.mtime, doc.id]).map_err(err)?;
+    tx.execute(
+        "UPDATE kb_docs SET sha256 = ?1, model = ?2, dimension = ?3, chunk_version = ?4, error = NULL, fresh = (size = ?5 AND mtime = ?6) WHERE id = ?7",
+        params![sha, space.model, space.dimension, space.chunks, doc.size, doc.mtime, doc.id],
+    )
+    .map_err(err)?;
     tx.commit()
 }
 
@@ -718,7 +737,7 @@ pub fn save(search: &Connection, doc: &Doc, sha: &str, model: &str, made: &[Made
 pub fn fail(search: &Connection, doc: &Doc, error: &str) -> Result<(), String> {
     let tx = Tx::begin(search)?;
     tx.execute("DELETE FROM kb_chunks WHERE doc_id = ?1", [doc.id]).map_err(err)?;
-    tx.execute("UPDATE kb_docs SET sha256 = NULL, model = NULL, error = ?1, fresh = (size = ?2 AND mtime = ?3) WHERE id = ?4", params![error, doc.size, doc.mtime, doc.id]).map_err(err)?;
+    tx.execute("UPDATE kb_docs SET sha256 = NULL, model = NULL, dimension = NULL, chunk_version = NULL, error = ?1, fresh = (size = ?2 AND mtime = ?3) WHERE id = ?4", params![error, doc.size, doc.mtime, doc.id]).map_err(err)?;
     tx.commit()
 }
 
@@ -862,14 +881,15 @@ async fn build_doc(app: &AppHandle, model: &ServiceModel, doc: &Doc, src: &Sourc
         scans::wake(app);
     }
     let (name, sha, segs) = read;
+    let space = Space::of(model, index::CHUNKS);
     let r = if let Some(e) = scan {
         st.search.with_db(|c| fail(c, doc, e))
-    } else if doc.error.is_none() && doc.sha256.as_deref() == Some(sha.as_str()) && doc.model.as_deref() == Some(model.key.as_str()) {
+    } else if doc.error.is_none() && doc.sha256.as_deref() == Some(sha.as_str()) && doc.made_in(&space) {
         st.search.with_db(|c| unchanged(c, doc))
     } else {
-        let old = if doc.model.as_deref() == Some(model.key.as_str()) { st.search.with_db(|c| old_vectors(c, doc.id))? } else { HashMap::new() };
+        let old = if doc.made_in(&space) { st.search.with_db(|c| old_vectors(c, doc.id))? } else { HashMap::new() };
         match embed_doc(&st.youzi.runtime, model, &name, &segs, &old).await? {
-            Ok(made) => st.search.with_db(|c| save(c, doc, &sha, &model.key, &made)),
+            Ok(made) => st.search.with_db(|c| save(c, doc, &sha, &space, &made)),
             Err(e) => st.search.with_db(|c| fail(c, doc, &e)),
         }
     };
@@ -886,13 +906,13 @@ async fn drain(app: &AppHandle, sources: &HashSet<i64>, start: bool) -> Result<(
     loop {
         let srcs: Vec<Source> = st.youzi.with_db(|c| sources_of(c, sources))?;
         let ids: Vec<i64> = srcs.iter().map(|s| s.id).collect();
-        let key = embed::model(&st.youzi);
-        if key.is_empty() {
+        let space = embed::space(&st.youzi, index::CHUNKS);
+        if space.is_empty() {
             return Err("模型清单里没有向量模型".into());
         }
-        let Some(doc) = st.search.with_db(|c| next_pending(c, &ids, &key))? else { return Ok(()) };
+        let Some(doc) = st.search.with_db(|c| next_pending(c, &ids, &space))? else { return Ok(()) };
         let m = match &model {
-            Some(m) if m.key == key => m.clone(),
+            Some(m) if Space::of(m, index::CHUNKS) == space => m.clone(),
             _ if start => embed::prepare(app).await?,
             _ if st.youzi.runtime.service_status(Svc::Embedding).state == ServiceState::Running => st.youzi.runtime.service_model(Svc::Embedding).ok_or("模型清单里没有向量模型")?,
             _ => return Ok(()), // waits until a question needs it
@@ -1068,22 +1088,22 @@ pub struct Hit {
     pub score: f32,
 }
 
-/// The `keep` passages of `sources` (made with `model`) most like `question`, scoring ≥ `min`.
+/// The `keep` passages of `sources` (made in `space`) most like `question`, scoring ≥ `min`.
 #[cfg(test)]
-pub fn similar(search: &Connection, sources: &[i64], model: &str, question: &[f32], keep: usize, min: f32) -> Result<Vec<Hit>, String> {
-    similar_under(search, sources, model, question, keep, min, "")
+pub fn similar(search: &Connection, sources: &[i64], space: &Space, question: &[f32], keep: usize, min: f32) -> Result<Vec<Hit>, String> {
+    similar_under(search, sources, space, question, keep, min, "")
 }
 
 /// `similar` among the files whose path (relative to their folder) starts with `prefix` ("": all).
-pub fn similar_under(search: &Connection, sources: &[i64], model: &str, question: &[f32], keep: usize, min: f32, prefix: &str) -> Result<Vec<Hit>, String> {
+pub fn similar_under(search: &Connection, sources: &[i64], space: &Space, question: &[f32], keep: usize, min: f32, prefix: &str) -> Result<Vec<Hit>, String> {
     if sources.is_empty() || keep == 0 {
         return Ok(vec![]);
     }
     let q = vectors::quantize(question);
     let mut st = search
-        .prepare(&format!("SELECT d.source_id, d.path, k.segment, k.label, k.content, k.vector FROM kb_chunks k JOIN kb_docs d ON d.id = k.doc_id WHERE d.model = ?1 AND substr(d.path, 1, length(?2)) = ?2 AND d.source_id IN ({}) ORDER BY d.id, k.ordinal", id_list(sources)))
+        .prepare(&format!("SELECT d.source_id, d.path, k.segment, k.label, k.content, k.vector FROM kb_chunks k JOIN kb_docs d ON d.id = k.doc_id WHERE d.model = ?1 AND d.dimension = ?3 AND d.chunk_version = ?4 AND substr(d.path, 1, length(?2)) = ?2 AND d.source_id IN ({}) ORDER BY d.id, k.ordinal", id_list(sources)))
         .map_err(err)?;
-    let mut rows = st.query([model, prefix]).map_err(err)?;
+    let mut rows = st.query(params![space.model, prefix, space.dimension, space.chunks]).map_err(err)?;
     let mut hits: Vec<Hit> = vec![];
     while let Some(r) = rows.next().map_err(err)? {
         let blob: Vec<u8> = r.get(5).map_err(err)?;
@@ -1128,11 +1148,12 @@ pub async fn retrieve_under(app: &AppHandle, question: &str, scope: &Scope, pref
     let model = embed::prepare(app).await?;
     let q = embed::embed(&st.youzi.runtime, &model, &[question.to_string()], Input::PassageQuery).await.map_err(String::from)?.pop().ok_or("向量服务没有返回问题的向量。")?;
     let ids: Vec<i64> = scope.ids().into_iter().collect();
-    let pool: Vec<Passage> = st.search.with_db(|c| similar_under(c, &ids, &model.key, &q, index::POOL, index::POOL_MIN, prefix))?.iter().map(|h| passage(h, scope)).collect();
-    // v0.4: the rerank model picks from a wider pool; without it, similarity alone
+    let space = Space::of(&model, index::CHUNKS);
+    let pool: Vec<Passage> = st.search.with_db(|c| similar_under(c, &ids, &space, &q, index::POOL, index::POOL_MIN, prefix))?.iter().map(|h| passage(h, scope)).collect();
+    // the rerank model picks from a wider pool (one request); without it, similarity alone
     match super::rerank::pick(app, question, &pool, |p| format!("{}\n{}", p.label, p.content), index::LIMIT).await {
         Some(picked) => Ok(picked),
-        None => Ok(st.search.with_db(|c| similar_under(c, &ids, &model.key, &q, index::LIMIT, index::MIN_SCORE, prefix))?.iter().map(|h| passage(h, scope)).collect()),
+        None => Ok(st.search.with_db(|c| similar_under(c, &ids, &space, &q, index::LIMIT, index::MIN_SCORE, prefix))?.iter().map(|h| passage(h, scope)).collect()),
     }
 }
 
@@ -1172,7 +1193,7 @@ pub async fn kb_tool(app: &AppHandle, scope: &Scope, sources: &mut super::cite::
         "files" => app.state::<AppState>().search.with_db(|c| files_view(c, scope, &args, budget)).unwrap_or_else(|e| browse_failed("文件", &e)),
         "outline" | "read" | "find" => browse(app, scope, sources, &args, budget).await,
         "images" => images(app, scope, &args).await,
-        "look" => browse_failed("看图", "只有云端模型能看图片（现在用的是本地模型，告诉用户换云端模型再问）"),
+        "look" => browse_failed("看图", "现在的模型看不了图片"),
         _ => search_tool(app, scope, sources, arguments, budget).await,
     }
 }
@@ -1446,15 +1467,15 @@ pub struct KbPlan {
     pub skipped: Vec<String>,
 }
 
-pub fn plan(search: &Connection, scope: &Scope, model: &str) -> Result<KbPlan, String> {
+pub fn plan(search: &Connection, scope: &Scope, space: &Space) -> Result<KbPlan, String> {
     let ids: Vec<i64> = scope.ids().into_iter().collect();
     let (ready, pending) = if ids.is_empty() {
         (0, 0)
     } else {
         search
             .query_row(
-                &format!("SELECT coalesce(sum(model = ?1 AND error IS NULL), 0), coalesce(sum({PENDING}), 0) FROM kb_docs WHERE source_id IN ({})", id_list(&ids)),
-                [model],
+                &format!("SELECT coalesce(sum(model = ?1 AND dimension = ?2 AND chunk_version = ?3 AND error IS NULL), 0), coalesce(sum({PENDING}), 0) FROM kb_docs WHERE source_id IN ({})", id_list(&ids)),
+                space_params(space),
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(err)?
@@ -1609,18 +1630,18 @@ pub struct Overview {
     pub error: Option<String>,
 }
 
-pub fn source_view(search: &Connection, s: Source, model: &str) -> Result<SourceView, String> {
+pub fn source_view(search: &Connection, s: Source, space: &Space) -> Result<SourceView, String> {
     let (images, list): (Vec<Doc>, Vec<Doc>) = docs(search, s.id)?.into_iter().partition(|d| is_image(&d.path));
     let (scanned, list): (Vec<Doc>, Vec<Doc>) = list.into_iter().partition(|d| d.fresh && is_scan(d.error.as_deref()));
-    let ready = list.iter().filter(|d| d.error.is_none() && d.model.as_deref() == Some(model)).count() as i64;
-    let pending = list.iter().filter(|d| !d.fresh || (d.error.is_none() && d.model.as_deref() != Some(model))).count() as i64;
+    let ready = list.iter().filter(|d| d.error.is_none() && d.made_in(space)).count() as i64;
+    let pending = list.iter().filter(|d| !d.fresh || (d.error.is_none() && !d.made_in(space))).count() as i64;
     let failed = list.iter().filter_map(|d| d.error.clone().map(|error| Failed { path: d.path.clone(), error })).collect();
     Ok(SourceView { files: list.len() as i64, images: images.len() as i64, scans: scanned.len() as i64, ready, pending, failed, building: false, missing: false, truncated: false, waiting: 0, recognizing: None, preparing: false, paused: false, source: s })
 }
 
 fn overview(app: &AppHandle) -> Result<Overview, String> {
     let st = app.state::<AppState>();
-    let model = embed::model(&st.youzi);
+    let space = embed::space(&st.youzi, index::CHUNKS);
     let (libs, srcs) = st.youzi.with_db(|c| Ok((libraries(c)?, sources(c, None)?)))?;
     let g = st.youzi.kb.lock();
     let (current, missing, truncated, error) = (g.current, g.missing.clone(), g.truncated.clone(), g.error.clone());
@@ -1630,7 +1651,7 @@ fn overview(app: &AppHandle) -> Result<Overview, String> {
     for l in libs {
         let mut views = vec![];
         for s in srcs.iter().filter(|s| s.library_id == l.id) {
-            let mut v = st.search.with_db(|c| source_view(c, s.clone(), &model))?;
+            let mut v = st.search.with_db(|c| source_view(c, s.clone(), &space))?;
             v.building = current == Some(s.id);
             v.missing = missing.contains(&s.id) || s.deleted;
             v.truncated = truncated.contains(&s.id);
@@ -1819,9 +1840,9 @@ fn question_scope(st: &AppState, session: Option<i64>, knowledge: Option<&Draft>
 
 #[tauri::command]
 pub fn youzi_retrieval_plan(state: State<AppState>, session_id: Option<i64>, knowledge: Option<Draft>) -> Result<RetrievalPlan, String> {
-    let model = embed::model(&state.youzi);
+    let space = embed::space(&state.youzi, index::CHUNKS);
     let knowledge = match question_scope(&state, session_id, knowledge.as_ref())? {
-        Some(scope) => Some(state.search.with_db(|c| plan(c, &scope, &model))?),
+        Some(scope) => Some(state.search.with_db(|c| plan(c, &scope, &space))?),
         None => None,
     };
     Ok(RetrievalPlan { knowledge })

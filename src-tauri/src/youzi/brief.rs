@@ -13,12 +13,10 @@
 //!   calm / busy / good / worry / plain; plain is the pomelo's usual face),
 //!   kept in `briefs.mood` (not in the text) for the pomelo's face in the top bar, for an hour after the
 //!   brief is done (`mood_at`); then, and without one, a random face that isn't sad.
-//! - Model as 定时任务 (schedule.rs `route`): a stopped local model is started and stopped after (only
-//!   when it started it and nothing else is using it); another running local model is used; cloud
-//!   rules (modules not sent to cloud are left out and named under the card; hidden ones quietly).
+//! - Model as 定时任务 (schedule.rs `route`); modules not sent to cloud are left out and named under the
+//!   card, hidden ones quietly.
 //! - One per local day in youzi.db `briefs`; a rewrite keeps the old text until the new one is done,
-//!   a failure keeps it too and says why. Not undoable, not exported. Doesn't take the reply slot
-//!   (a local server queues requests).
+//!   a failure keeps it too and says why. Not undoable, not exported. Doesn't take the reply slot.
 
 use super::data::{self, Part};
 use super::provider::{self, Event, Msg, Options};
@@ -60,7 +58,7 @@ pub struct Brief {
     pub model_name: Option<String>,
     /// Modules not read (not sent to this cloud model).
     pub left_out: Vec<String>,
-    /// While writing: starting (the local model) | writing.
+    /// While writing: writing.
     pub phase: Option<&'static str>,
     /// calm | busy | good | worry | plain (the last good brief's).
     pub mood: Option<String>,
@@ -88,8 +86,8 @@ pub fn split_mood(text: &str) -> (String, Option<&'static str>) {
 static WRITING: AtomicBool = AtomicBool::new(false);
 static PHASE: Mutex<Option<&'static str>> = Mutex::new(None);
 
-/// A brief is being written (a local model it started mustn't be stopped by others).
-pub fn writing() -> bool {
+/// A brief is being written.
+fn writing() -> bool {
     WRITING.load(Ordering::SeqCst)
 }
 
@@ -238,11 +236,7 @@ async fn write(app: &AppHandle, day: &str) -> Result<(), String> {
     let st = app.state::<AppState>();
     let p: &Youzi = &st.youzi;
     let ((_, model), (written, _)) = p.with_db(|c| Ok((settings(c), prompt_of(c))))?;
-    let local = p.profile(model.as_deref()).is_ok_and(|x| x.local_key().is_some());
-    if local && p.runtime.ready_model().is_none() {
-        set_phase(Some("starting"));
-    }
-    let (route, _, started) = schedule::route(p, model.as_deref()).await?;
+    let route = schedule::route(p, model.as_deref())?;
     set_phase(Some("writing"));
     let result = async {
         let (access, today) = super::chat::access_for(app, &route).ok_or("读不到柚儿园的数据。")?;
@@ -257,11 +251,6 @@ async fn write(app: &AppHandle, day: &str) -> Result<(), String> {
         p.with_db(|c| save_done(c, day, &text, &route.model, &route.name, &left_out))
     }
     .await;
-    if let Some(key) = started {
-        if !p.runs.using("local") && !schedule::running() && p.runtime.local_status().active.is_some_and(|m| m.key == key) {
-            p.runtime.stop().await;
-        }
-    }
     result
 }
 
@@ -344,9 +333,9 @@ mod tests {
         assert!(!needs(&b, false) && needs(&b, true));
         // a rewrite that fails keeps the text
         mark_writing(&c, "2026-10-15").unwrap();
-        save_failed(&c, "2026-10-15", "本地模型没能启动").unwrap();
+        save_failed(&c, "2026-10-15", "云端模型没回应").unwrap();
         let b = get(&c, "2026-10-15").unwrap();
-        assert_eq!((b.state.as_str(), b.content.as_str(), b.error.as_deref()), ("failed", "今天有两件事。", Some("本地模型没能启动")));
+        assert_eq!((b.state.as_str(), b.content.as_str(), b.error.as_deref()), ("failed", "今天有两件事。", Some("云端模型没回应")));
         assert!(!needs(&b, false));
         // another day starts empty; off = never written
         assert_eq!(get(&c, "2026-10-16").unwrap().state, "none");
@@ -415,17 +404,14 @@ mod tests {
         assert_eq!(split_mood("心情：很忙"), ("".into(), Some("busy")));
     }
 
-    /// The real brief on the local model (ask first), on the import files, today = 2026-10-12 or
-    /// POMELO_TODAY: POMELO_REAL_LLM=1 [POMELO_MODEL=qwen3.5-9b]. POMELO_SHOW=1 prints what it read.
-    /// Cloud models are the user's to test (in the installed app).
+    /// The real brief on a real cloud model (ask first), on made-up data, today = 2026-10-12 or
+    /// POMELO_TODAY: POMELO_CLOUD_KEY_FILE=… [POMELO_CLOUD_MODEL=…]. POMELO_SHOW=1 prints what it read.
     #[test]
     #[ignore]
     fn real_brief() {
-        if std::env::var("POMELO_REAL_LLM").as_deref() != Ok("1") {
-            return;
-        }
-        let (target, access) = (provider::Target::Local { model: std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into()) }, data::Access::default());
-        let pomelo = crate::youzi::chat::tests::real_pomelo();
+        let Some((target, _)) = crate::youzi::chat::tests::cloud_target() else { return eprintln!("needs POMELO_CLOUD_KEY_FILE") };
+        let access = data::Access::default();
+        let pomelo = crate::youzi::chat::tests::made_up_db();
         let today = std::env::var("POMELO_TODAY").unwrap_or_else(|_| data::tests::TODAY.into());
         let (parts, left) = data::brief_parts(&pomelo, &access, &today, PART_BUDGET).unwrap();
         if std::env::var("POMELO_SHOW").is_ok() {

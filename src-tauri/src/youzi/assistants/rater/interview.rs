@@ -601,7 +601,7 @@ pub async fn youzi_rater_prep(app: AppHandle, ask: PrepAsk) -> Result<Interviews
     let (questions, follows, sheet, advice) = parse_prep(&reply.json.unwrap_or_else(|| mock_prep(&bank, &job)), &bank)?;
     let resume = used.map(|u| u.name).unwrap_or_else(|| "（没有简历）".into());
     state.with_youzi_undo("准备面试", |c| {
-        let p = Prep { id: seeker::workflow::id()?, job: qbank::job_link(&job), resume, lang: ask.lang.clone(), form: ask.form.trim().into(), request: ask.request.trim().into(), questions, follows, sheet, advice, model: reply.model, note: [reply.note, found].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "), created_at: now(c)? };
+        let p = Prep { id: seeker::workflow::id()?, job: qbank::job_link(&job), resume, lang: ask.lang.clone(), form: ask.form.trim().into(), request: ask.request.trim().into(), questions, follows, sheet, advice, model: reply.model, note: found, created_at: now(c)? };
         put_prep(c, &p)?;
         read_all(c)
     })

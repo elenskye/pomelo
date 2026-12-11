@@ -870,7 +870,7 @@ const TOOLS: &[(&str, &str, &str, &[(&str, &str, &str)])] = &[
     ("grok", "Grok CLI", "ai", &[("~/.grok", "Grok CLI 的数据", "Grok CLI"), ("~/.grokbot", "Grok Bot 的数据", "Grok Bot")]),
     ("copilot", "GitHub Copilot", "ai", &[("~/.copilot", "Copilot CLI 的数据", "Copilot"), ("~/.config/github-copilot", "Copilot 的设置", "Copilot")]),
     ("cagent", "Docker cagent", "ai", &[("~/.config/cagent", "cagent 的设置", "Docker")]),
-    ("local-llm", "本地模型", "ai", &[("~/Documents/LLM", "本地模型（llmctl）", "自己部署")]),
+    ("local-llm", "本机模型", "ai", &[("~/Documents/Studio/LLM", "本机模型（llmctl）", "自己部署")]),
     ("ollama", "Ollama", "ai", &[("/Applications/Ollama.app", "Ollama", "App"), ("~/.ollama", "Ollama 的模型", "Ollama")]),
     ("lmstudio", "LM Studio", "ai", &[("/Applications/LM Studio.app", "LM Studio", "App"), ("~/.lmstudio", "LM Studio 的模型", "LM Studio"), ("~/.cache/lm-studio", "LM Studio 的模型", "LM Studio")]),
     ("ml-cache", "模型下载", "ai", &[("~/.cache/huggingface", "Hugging Face 的缓存", "Hugging Face"), ("~/.cache/torch", "PyTorch 的缓存", "PyTorch"), ("~/.cache/whisper", "Whisper 的模型", "Whisper")]),

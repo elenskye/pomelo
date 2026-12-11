@@ -10,7 +10,7 @@
 //! (Haiku xhigh); the book checked (length, relative time, duplicates, one-offs, the changed minds edited in place).
 //! Report: ~/Downloads/v2.0 验收/P5/. Run like real_longtalk with `real_memo`.
 
-use super::tests::say;
+use super::tests::{mock_space, say};
 use super::*;
 use crate::youzi::bill::{self, Usage};
 use crate::youzi::cloud::{CloudModel, Price};
@@ -324,10 +324,10 @@ async fn tidy_month(effort: &'static str, days: u32, haiku: &CloudModel, key: &s
             break;
         }
     }
-    for seg in unchunked(&c, &search, s, "mock").unwrap() {
+    for seg in unchunked(&c, &search, s, &mock_space()).unwrap() {
         let ps = pieces(&lines(&c, s, seg.first_id - 1, seg.last_id).unwrap());
         let vs: Vec<Vec<f32>> = ps.iter().map(|p| mock_vector(&p.1)).collect();
-        save_chunks(&search, seg.id, "mock", &ps, &vs).unwrap();
+        save_chunks(&search, seg.id, &mock_space(), &ps, &vs).unwrap();
     }
     out.segments = segments(&c, s).unwrap();
     out.weeks = {
@@ -353,7 +353,7 @@ async fn ask_all(c: &Connection, search: &Connection, s: i64, effort: &'static s
             out.raw_tokens = req.history.iter().map(|m| context::estimate(&m.content)).sum();
         }
         let qt = recall::query_text(q.q, &req.history);
-        let chunks = recall::chunks(search, "mock", from).unwrap();
+        let chunks = recall::chunks(search, &mock_space(), from).unwrap();
         let qv = mock_vector(&qt);
         let pool = recall::pool(&qv, &chunks);
         let scores: Vec<f32> = pool.iter().map(|i| cosine(&qv, &mock_vector(&chunks[*i].text)).max(0.0)).collect();

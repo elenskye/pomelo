@@ -9,8 +9,8 @@
 //!   first `PREVIEW_ROWS` rows, saying to read the rest with excel_read / excel_find (when the engine's list has them).
 //! - Web pages: the article's text as Markdown (dom_smoothie, a Readability port); the copy is that
 //!   text, with the address kept.
-//! - Images (PNG / JPEG / GIF / WebP / HEIC): no text; sent to cloud models only (local ones are told
-//!   they can't see it). Shrunk to `MAX_SIDE` px on the long side first (macOS `sips`); HEIC → JPEG.
+//! - Images (PNG / JPEG / GIF / WebP / HEIC): no text; sent to cloud models only (the mock is told
+//!   it can't see it). Shrunk to `MAX_SIDE` px on the long side first (macOS `sips`); HEIC → JPEG.
 //! - Images inside documents (v0.8): a Word / PowerPoint file's own images (from its zip, placed by the text near
 //!   them or their slide; vector ones can't be sent); a PDF is looked at page by page, drawn whole (`image_pages` says
 //!   which hold images). Listed by `images_text`, sent by `look_at`; skills/files.rs and knowledge.rs offer them.

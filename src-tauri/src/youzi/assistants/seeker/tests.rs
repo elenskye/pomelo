@@ -818,7 +818,7 @@ fn cv_resumes_are_told_apart_by_series_and_version_and_material_is_names_only() 
 
 /// Opt-in, a real model on the made-up Seeker (林小柚, Chinese and English): 选材, 审查, 润色要点, 素材润色,
 /// and in English 选材, Summary, 润色. POMELO_CLOUD_KEY_FILE=… [POMELO_CLOUD_SERVICE=…]
-/// [POMELO_CLOUD_MODEL=…] [POMELO_CLOUD_THINK=always] (chat.rs `cloud_target`), or POMELO_REAL_LLM=1.
+/// [POMELO_CLOUD_MODEL=…] [POMELO_CLOUD_THINK=always] (chat.rs `cloud_target`).
 /// [POMELO_SEEKER_CASE=<label start>] [POMELO_SEEKER_OUT=<report.md>]
 ///   cargo test --manifest-path src-tauri/Cargo.toml real_seeker -- --ignored --nocapture
 #[test]
@@ -827,10 +827,9 @@ fn real_seeker() {
     use crate::youzi::provider::{self, Event, Msg, Options, Target};
     let target = match crate::youzi::chat::tests::cloud_target() {
         Some((t, _)) => t,
-        None if std::env::var("POMELO_REAL_LLM").as_deref() == Ok("1") => Target::Local { model: std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into()) },
-        None => return eprintln!("needs POMELO_REAL_LLM=1 or POMELO_CLOUD_KEY_FILE"),
+        None => return eprintln!("needs POMELO_CLOUD_KEY_FILE"),
     };
-    let name = match &target { Target::Cloud { model, .. } => model.api_model.clone(), Target::Local { model } => model.clone(), _ => "mock".into() };
+    let name = match &target { Target::Cloud { model, .. } => model.api_model.clone(), _ => "mock".into() };
     let c = memory_db();
     let dir = english_folder("seeker-real");
     let w = imported(&c, &dir);

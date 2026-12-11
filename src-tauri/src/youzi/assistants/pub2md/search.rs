@@ -6,7 +6,7 @@
 //! - Anthropic: the Messages API with the `web_search` / `web_fetch` server tools (newest set it takes,
 //!   dynamic filtering; a paused turn is sent on; `fallbacks` as in provider.rs);
 //! - Google: generateContent with `google_search`;
-//! - anything else (Meta, local models): Tavily when its key is saved, else no lookup.
+//! - anything else (Meta, the mock): Tavily when its key is saved, else no lookup.
 //! The OpenAI / Anthropic / Google calls aren't streamed (one answer: the JSON term list); they don't go through
 //! provider.rs, so they check the month's limit and are billed here (bill.rs; the search tools' own fees aren't priced).
 
@@ -19,7 +19,7 @@ use crate::youzi::{skills, Youzi, Route};
 use serde_json::{json, Value};
 use std::time::Duration;
 
-/// The service of the profile a choice names (None = 柚子现在选的); None for a local one.
+/// The service of the profile a choice names (None = 柚子现在选的); None when its model is gone.
 /// Takes 柚子's database lock itself (twice: the profile, then the model), so never call it holding it.
 pub fn service_of(p: &Youzi, choice: Option<&str>) -> Option<Service> {
     let id = p.profile(choice).ok()?.cloud_id()?.to_string();

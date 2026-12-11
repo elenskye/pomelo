@@ -11,27 +11,23 @@
 //!   in the trash is refused before any model.
 //! - Model (v1.2.5): two 模型预设 (设置 → 柚子 → 面板帮手), `Helper::Write` for writing (润色, 见字如面's 润色 and 续写,
 //!   呦呦漫游's English title and summary; `assist.write`, unset = Sonnet 写作) and `Helper::Fill` for the rest
-//!   (`assist.fill`, unset = 柚子现在选的); "" = 柚子现在选的. A stopped local model is started first (schedule.rs
-//!   `route`). A module a cloud model may not get (钱来钱往 by default) is refused.
+//!   (`assist.fill`, unset = 柚子现在选的); "" = 柚子现在选的. A module not sent to the cloud (钱来钱往 by default) is
+//!   refused.
 //! - Each help's plain-language part is mine to change in the 手册 (prompts.rs, `*_KEY`); the JSON each answers in stays here.
 
 use super::cloud::Level;
 use super::data::{self, Access};
 use super::provider::{self, Event, Msg, Options};
 use super::store::{pref_get, pref_set};
-use super::{Mode, Youzi, Route};
+use super::{Youzi, Route};
 use crate::modules::{common, kinds, packing, todo};
 use crate::AppState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
-/// The local model picked last (started when a help is asked with none running).
-pub const LAST_LOCAL: &str = "model.last_local";
 /// Every assist system prompt starts with this (the mock model answers by it).
 pub const MARK: &str = "【柚子帮忙】";
-const START_WAIT: Duration = Duration::from_secs(180);
 
 // ---------- the model ----------
 
@@ -52,48 +48,15 @@ impl Helper {
     }
 }
 
-/// Where a help goes: its profile (a deleted one: 柚子现在选的); a stopped local model is started.
+/// Where a help goes: its profile (a deleted one: 柚子现在选的).
 async fn route(p: &Youzi, helper: Helper) -> Result<Route, String> {
     let code = p.with_db(|c| Ok(model_choice(c, helper))).unwrap_or(None);
-    Ok(super::schedule::route(p, code.as_deref()).await?.0)
+    super::schedule::route(p, code.as_deref())
 }
 
-/// A local model ready for work: the running one (or the one starting), else `want` (if listed),
-/// the last used or the first listed, started. Returns the key it started (None: one was there).
-pub async fn ready_local(p: &Youzi, want: Option<&str>) -> Result<Option<String>, String> {
-    if p.runtime.ready_model().is_some() {
-        return Ok(None);
-    }
-    let status = p.runtime.local_status();
-    let mut started = None;
-    if !status.working {
-        let listed = |k: &String| status.models.iter().any(|m| &m.key == k);
-        let last: Option<String> = p.with_db(|c| pref_get(c, LAST_LOCAL)).ok().flatten();
-        let key = want.map(String::from).filter(listed).or(last.filter(listed)).or_else(|| status.models.first().map(|m| m.key.clone())).ok_or("没有可用的本地模型")?;
-        p.runtime.activate(&key).await;
-        p.changed();
-        started = Some(key);
-    }
-    let since = std::time::Instant::now();
-    while p.runtime.ready_model().is_none() {
-        if since.elapsed() > START_WAIT {
-            return Err("本地模型还没准备好，等它就绪再试。".into());
-        }
-        if let Some(issue) = p.runtime.local_status().issue {
-            return Err(format!("本地模型没能启动：{}", issue.title));
-        }
-        tokio::time::sleep(Duration::from_millis(if p.mode == Mode::Mock { 50 } else { 1000 })).await;
-        p.runtime.refresh(false).await;
-    }
-    Ok(started)
-}
-
-/// A module's data may go to this model (a cloud model only gets the allowed ones).
-pub(crate) fn check(p: &Youzi, route: &Route, module: &str) -> Result<(), String> {
+/// A module's data may go to the model (only the ones allowed to go to the cloud).
+pub(crate) fn check(p: &Youzi, _route: &Route, module: &str) -> Result<(), String> {
     let m = data::module(module).ok_or_else(|| format!("没有这个模块：{module}"))?;
-    if !route.model.starts_with("cloud:") {
-        return Ok(());
-    }
     let allowed = p.with_db(|c| Ok(data::cloud_allowed(c, &[])))?;
     let access = Access { cloud: true, cloud_allowed: allowed, ..Default::default() };
     // 钱来钱往's panels are 收支's
@@ -101,7 +64,7 @@ pub(crate) fn check(p: &Youzi, route: &Route, module: &str) -> Result<(), String
     if access.may_send(&data::Query { module: Some(key.into()), label: String::new(), state: "ok".into(), result: String::new(), records: vec![] }) {
         Ok(())
     } else {
-        Err(format!("选了云端模型：{}不发给云端。换成本地模型再用。", data::part_label(key).unwrap_or(m.label)))
+        Err(format!("{}不发给云端。", data::part_label(key).unwrap_or(m.label)))
     }
 }
 
@@ -1337,11 +1300,6 @@ pub async fn article_assist(app: AppHandle, id: i64, mode: String, text: String,
     article_assist_on(&app.state::<AppState>(), id, &mode, &text, after.as_deref(), request.as_deref()).await
 }
 
-/// Remembers the local model picked (select() calls it), for starting it when a help needs one.
-pub fn remember_local(conn: &rusqlite::Connection, key: &str) {
-    let _ = pref_set(conn, LAST_LOCAL, key);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1404,16 +1362,12 @@ mod tests {
         assert_eq!((items.len(), items[0].kind_id), (3, Some(9)));
     }
 
-    /// Every help on the real local model (8080), thinking off. Opt-in:
-    ///   POMELO_REAL_LLM=1 [POMELO_MODEL=qwen3.5-9b] cargo test real_assist -- --ignored --nocapture
+    /// Every help on a real cloud model. Opt-in:
+    ///   POMELO_CLOUD_KEY_FILE=… [POMELO_CLOUD_SERVICE=…] [POMELO_CLOUD_MODEL=…] cargo test real_assist -- --ignored --nocapture
     #[test]
     #[ignore]
     fn real_assist() {
-        if std::env::var("POMELO_REAL_LLM").as_deref() != Ok("1") {
-            return;
-        }
-        let model = std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into());
-        let route = Route { target: crate::youzi::provider::Target::Local { model }, model: "local:x".into(), name: "X".into(), window: 32768, think: crate::youzi::cloud::Think::Switch, level: crate::youzi::cloud::Level::on() };
+        let Some(route) = crate::youzi::chat::tests::cloud_route(Level::on()) else { return eprintln!("needs POMELO_CLOUD_KEY_FILE") };
         let run = |label: &str, system: &str, user: &str| {
             let t = std::time::Instant::now();
             let out = tauri::async_runtime::block_on(ask(&route, &Level::on(), system, user, 1024)).unwrap();
@@ -1444,32 +1398,24 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_local_model_starts_and_cloud_rules_hold() {
+    fn helpers_follow_their_profile_and_cloud_rules_hold() {
         use crate::paths::DataPaths;
         let dir = crate::db::tests::temp_dir("youzi-assist");
-        let p = Youzi::init(&DataPaths::new(dir.to_path_buf()), &dir, Mode::Mock);
-        p.with_db(|c| Ok(remember_local(c, "ministral14b"))).unwrap();
-        assert!(p.runtime.ready_model().is_none());
+        let p = Youzi::init(&DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
         // 填 follows 柚子现在选的 (Flash Max), 写 is Sonnet 写作 until changed
         p.keys.save(super::super::cloud::Service::DeepSeek.code(), "x").unwrap();
         p.keys.save(super::super::cloud::Service::Anthropic.code(), "x").unwrap();
         assert_eq!(tauri::async_runtime::block_on(route(&p, Helper::Fill)).unwrap().model, "cloud:deepseek-flash");
         assert_eq!(tauri::async_runtime::block_on(route(&p, Helper::Write)).unwrap().name, "Sonnet 写作");
-        // a local profile: its model is started (the one picked last)
-        let local = p.with_db(|c| super::super::profiles::save(c, super::super::profiles::Profile { id: String::new(), name: "本地".into(), model: "local:ministral14b".into(), thinking: false, effort: None, max_input: None, max_output: None, note: String::new() }, Some(&super::super::profiles::Fits::local(false, 32_768)))).unwrap();
-        p.with_db(|c| pref_set(c, Helper::Fill.key(), &local.code())).unwrap();
-        let r = tauri::async_runtime::block_on(route(&p, Helper::Fill)).unwrap();
-        assert_eq!(r.model, "local:ministral14b");
         // one deleted since goes back to 柚子现在选的; "" is 柚子现在选的
         p.with_db(|c| pref_set(c, Helper::Write.key(), &"profile:gone".to_string())).unwrap();
         assert_eq!(tauri::async_runtime::block_on(route(&p, Helper::Write)).unwrap().name, "Flash Max");
         p.with_db(|c| pref_set(c, Helper::Write.key(), &String::new())).unwrap();
         assert_eq!(p.with_db(|c| Ok(model_choice(c, Helper::Write))).unwrap(), None);
-        assert!(check(&p, &r, "finance").is_ok()); // local: everything
-        let cloud = Route { model: "cloud:deepseek-flash".into(), ..r };
+        let cloud = tauri::async_runtime::block_on(route(&p, Helper::Fill)).unwrap();
         assert!(check(&p, &cloud, "finance").is_ok()); // 收支 goes by default
         p.with_db(|c| data::set_cloud(c, data::FIN_FLOW, false, &[])).unwrap();
-        assert_eq!(check(&p, &cloud, "finance").unwrap_err(), "选了云端模型：钱来钱往 · 收支不发给云端。换成本地模型再用。");
+        assert_eq!(check(&p, &cloud, "finance").unwrap_err(), "钱来钱往 · 收支不发给云端。");
         assert!(check(&p, &cloud, "jobs").is_ok());
         assert!(check(&p, &cloud, "vault").is_err());
     }
@@ -1479,7 +1425,7 @@ mod tests {
     fn articles_are_polished_and_continued_but_never_locked_ones() {
         use crate::modules::articles;
         let dir = crate::db::tests::temp_dir("youzi-article-assist");
-        let st = AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, Mode::Mock);
+        let st = AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
         st.youzi.keys.save(super::super::cloud::Service::Anthropic.code(), "x").unwrap(); // 写: Sonnet 写作
         let make = |content: &str| st.with_db(|c| Ok(articles::create(c, serde_json::from_value(serde_json::json!({ "content": content })).unwrap())?.id)).unwrap();
         let id = make("# 东京的第三天\n早上很早就醒了。");
@@ -1635,16 +1581,12 @@ mod tests {
         assert_eq!(pick(Some("其".into()), &[(1, "其他".into()), (2, "其它".into())]), None); // ambiguous
     }
 
-    /// 一句话填好 on the real local model (8080). Opt-in like real_assist:
-    ///   POMELO_REAL_LLM=1 cargo test real_quick -- --ignored --nocapture
+    /// 一句话填好 on a real cloud model. Opt-in like real_assist:
+    ///   POMELO_CLOUD_KEY_FILE=… cargo test real_quick -- --ignored --nocapture
     #[test]
     #[ignore]
     fn real_quick() {
-        if std::env::var("POMELO_REAL_LLM").as_deref() != Ok("1") {
-            return;
-        }
-        let model = std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into());
-        let route = Route { target: crate::youzi::provider::Target::Local { model }, model: "local:x".into(), name: "X".into(), window: 32768, think: crate::youzi::cloud::Think::Switch, level: crate::youzi::cloud::Level::on() };
+        let Some(route) = crate::youzi::chat::tests::cloud_route(Level::on()) else { return eprintln!("needs POMELO_CLOUD_KEY_FILE") };
         let c = memory_db();
         let g = todo::create_group(&c, "学业").unwrap().id;
         todo::create_group(&c, "个人项目").unwrap();

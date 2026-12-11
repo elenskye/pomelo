@@ -4,7 +4,7 @@
 //! - Held for a click (the card as before: ticks, 写入文件), `gate`: a Word / Excel file open now (`open`: its lock file
 //!   beside it, `~$…` or LibreOffice's `.~lock.…#`, and the app that makes it running — a lock file left by a crash
 //!   isn't open; text files can't tell, never open); a file in a protected place (janitor/rules.rs `Protected`: Pomelo's
-//!   data, the keychain, ~/Documents/LLM, Seeker, the website…; VAULT is never even listed: toolbox.rs); mock mode (the
+//!   data, the keychain, ~/Documents/Studio/LLM, Seeker, the website…; VAULT is never even listed: toolbox.rs); mock mode (the
 //!   dev app, tests, a `POMELO_DATA_DIR` build) outside the temporary folder and its own data folder (`roots`); a file
 //!   over `MAX_DIRECT`. 写入文件 on a card whose file is still open is refused (「先关 Word」).
 //! - Writing (`replace`): refused when the file isn't what 柚子 read (its sha256); the file as it was before this reply

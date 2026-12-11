@@ -15,7 +15,7 @@
 //!   gets the service's thinking switch; the others are sent without it (provider.rs).
 //! - The levels a thinking model takes (思考强度), in its API's own words (`efforts`, none = it has none); a profile picks
 //!   one. provider.rs `level_for` is the one place a request gets it: what it asked if this model has it, else
-//!   `default_effort` (none since profiles: the API's own). Intermediate steps ask none. A local model has only the switch.
+//!   `default_effort` (none since profiles: the API's own). Intermediate steps ask none.
 //! - Price (`Price`, per million tokens: in, out, cache read; DeepSeek and Aliyun in CNY at their China sites' prices,
 //!   the rest USD) prices the monthly bill (bill.rs).
 
@@ -112,10 +112,6 @@ pub enum Think {
 }
 
 impl Think {
-    /// A local model from the catalog (`thinking`: its template has the switch).
-    pub fn local(thinking: bool) -> Think {
-        if thinking { Think::Switch } else { Think::Never }
-    }
     /// Thinking actually happens when `on` is asked for.
     pub fn thinks(self, on: bool) -> bool {
         self == Think::Always || (self == Think::Switch && on)

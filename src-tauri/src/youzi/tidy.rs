@@ -23,6 +23,7 @@
 //! - What a segment, week and month are told is mine to change (prompts.rs `SEGMENT_KEY`…; the 话题 line stays the program's).
 
 use super::context::estimate;
+use super::embed::Space;
 use super::provider::{self, Event, Msg, Options, Target};
 use super::store::{pref_get, pref_set};
 use crate::modules::common::{err, Tx};
@@ -45,6 +46,8 @@ const RAW_FROM: &str = "talk.raw_from";
 const TRIES: i64 = 3;
 /// A chunk's longest text (chars).
 pub const PIECE: usize = 240;
+/// Version of how a segment is cut into pieces for its vectors (`pieces`): search.db `talk_chunks.chunk_version`.
+pub const CHUNKS: i64 = 1;
 
 pub const MARK: &str = "【整理】";
 /// Their keys in the prompts' list (prompts.rs) and the parts I may change; the program adds `MARK` and the 话题 line.
@@ -541,23 +544,31 @@ pub fn pieces(lines: &[Line]) -> Vec<(i64, String)> {
     out
 }
 
-/// Closed or done segments with no chunks under `model` in search.db.
-pub fn unchunked(conn: &Connection, search: &Connection, session: i64, model: &str) -> Result<Vec<Segment>, String> {
-    let mut st = search.prepare("SELECT DISTINCT segment_id FROM talk_chunks WHERE model = ?1").map_err(err)?;
-    let have: std::collections::HashSet<i64> = st.query_map([model], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+/// Closed or done segments with no chunks in `space` in search.db.
+pub fn unchunked(conn: &Connection, search: &Connection, session: i64, space: &Space) -> Result<Vec<Segment>, String> {
+    let mut st = search.prepare("SELECT DISTINCT segment_id FROM talk_chunks WHERE model = ?1 AND dimension = ?2 AND chunk_version = ?3").map_err(err)?;
+    let have: std::collections::HashSet<i64> = st.query_map(params![space.model, space.dimension, space.chunks], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
     Ok(segments(conn, session)?.into_iter().filter(|s| s.state != "open" && !have.contains(&s.id)).collect())
 }
 
-pub fn save_chunks(search: &Connection, segment: i64, model: &str, pieces: &[(i64, String)], vectors: &[Vec<f32>]) -> Result<(), String> {
+pub fn save_chunks(search: &Connection, segment: i64, space: &Space, pieces: &[(i64, String)], vectors: &[Vec<f32>]) -> Result<(), String> {
     let tx = Tx::begin(search)?;
     tx.execute("DELETE FROM talk_chunks WHERE segment_id = ?1", [segment]).map_err(err)?;
     for (i, ((msg, text), v)) in pieces.iter().zip(vectors).enumerate() {
         let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
-        tx.execute("INSERT INTO talk_chunks (segment_id, ordinal, message_id, model, text, vector) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![segment, i as i64, msg, model, text, bytes]).map_err(err)?;
+        tx.execute(
+            "INSERT INTO talk_chunks (segment_id, ordinal, message_id, model, dimension, chunk_version, text, vector) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![segment, i as i64, msg, space.model, space.dimension, space.chunks, text, bytes],
+        )
+        .map_err(err)?;
     }
     // a segment with nothing to embed still counts as done
     if pieces.is_empty() {
-        tx.execute("INSERT INTO talk_chunks (segment_id, ordinal, message_id, model, text, vector) VALUES (?1, 0, 0, ?2, '', x'')", params![segment, model]).map_err(err)?;
+        tx.execute(
+            "INSERT INTO talk_chunks (segment_id, ordinal, message_id, model, dimension, chunk_version, text, vector) VALUES (?1, 0, 0, ?2, ?3, ?4, '', x'')",
+            params![segment, space.model, space.dimension, space.chunks],
+        )
+        .map_err(err)?;
     }
     tx.commit()
 }
@@ -613,7 +624,7 @@ async fn pass(app: &AppHandle) -> Result<(), String> {
     let memo = st.youzi.with_db(|c| super::memory::tidy_needed(c))?;
     if !jobs.is_empty() || memo.is_some() {
         let (code, parts) = st.youzi.with_db(|c| Ok((profile(c)?, Parts::read(c))))?;
-        let (route, _, started) = super::schedule::route(&st.youzi, Some(&code)).await?;
+        let route = super::schedule::route(&st.youzi, Some(&code))?;
         // thinking and 强度 as the 整理 preset says (each job a call of its own)
         let opts = Options { thinking: Some(route.level.thinking()), effort: route.level.effort(), max_tokens: Some(2000 + if route.level.thinking() { room(route.window) } else { 0 }), ..Default::default() };
         for (s, job) in &jobs {
@@ -628,27 +639,22 @@ async fn pass(app: &AppHandle) -> Result<(), String> {
                 eprintln!("[tidy] 记忆本：{e}");
             }
         }
-        let p = &st.youzi;
-        if let Some(key) = started {
-            if !p.runs.using("local") && !super::brief::writing() && p.runtime.local_status().active.is_some_and(|m| m.key == key) {
-                p.runtime.stop().await;
-            }
-        }
         st.youzi.changed();
     }
-    // chunks: the embedding service is started for them when some are missing (it stops again when idle)
+    // chunks: the embedding service is started for them when some are missing
     if crate::search::indexer::quiet() {
         return Ok(());
     }
-    let key = super::embed::model(&st.youzi);
-    if key.is_empty() || st.youzi.with_db(|c| st.search.with_db(|s| unchunked(c, s, session, &key)))?.is_empty() {
+    let space = super::embed::space(&st.youzi, CHUNKS);
+    if space.is_empty() || st.youzi.with_db(|c| st.search.with_db(|s| unchunked(c, s, session, &space)))?.is_empty() {
         return Ok(());
     }
     let model = match super::embed::prepare(app).await {
         Ok(m) => m,
         Err(_) => return Ok(()),
     };
-    let todo = st.youzi.with_db(|c| st.search.with_db(|s| unchunked(c, s, session, &model.key)))?;
+    let space = Space::of(&model, CHUNKS);
+    let todo = st.youzi.with_db(|c| st.search.with_db(|s| unchunked(c, s, session, &space)))?;
     for seg in todo {
         let ps = st.youzi.with_db(|c| Ok(pieces(&lines(c, session, seg.first_id - 1, seg.last_id)?)))?;
         let texts: Vec<String> = ps.iter().map(|p| p.1.clone()).collect();
@@ -656,7 +662,7 @@ async fn pass(app: &AppHandle) -> Result<(), String> {
         if vectors.len() != texts.len() {
             return Err("向量服务返回的数量不对。".into());
         }
-        st.search.with_db(|s| save_chunks(s, seg.id, &model.key, &ps, &vectors))?;
+        st.search.with_db(|s| save_chunks(s, seg.id, &space, &ps, &vectors))?;
     }
     Ok(())
 }

@@ -14,7 +14,7 @@
 
 use super::cite::{self, Sources};
 use super::data::{Access, Answer};
-use super::embed::{self, cosine, Input};
+use super::embed::{self, cosine, Input, Space};
 use super::tidy;
 use crate::modules::common::err;
 use crate::search::query::{self, Way};
@@ -24,7 +24,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 
-pub const POOL: usize = 30;
+pub const POOL: usize = super::rerank::CANDIDATES;
 pub const POOL_MIN: f32 = 0.30;
 pub const KEEP: usize = 6;
 pub const TOOL: &str = "talk_recall";
@@ -52,11 +52,13 @@ pub struct Chunk {
     pub vector: Vec<f32>,
 }
 
-/// The chunks under `model` of messages before `before`.
-pub fn chunks(search: &Connection, model: &str, before: i64) -> Result<Vec<Chunk>, String> {
-    let mut st = search.prepare("SELECT segment_id, ordinal, message_id, text, vector FROM talk_chunks WHERE model = ?1 AND message_id > 0 AND message_id < ?2 ORDER BY segment_id, ordinal").map_err(err)?;
+/// The chunks in `space` of messages before `before`.
+pub fn chunks(search: &Connection, space: &Space, before: i64) -> Result<Vec<Chunk>, String> {
+    let mut st = search
+        .prepare("SELECT segment_id, ordinal, message_id, text, vector FROM talk_chunks WHERE model = ?1 AND dimension = ?2 AND chunk_version = ?3 AND message_id > 0 AND message_id < ?4 ORDER BY segment_id, ordinal")
+        .map_err(err)?;
     let rows = st
-        .query_map(params![model, before], |r| {
+        .query_map(params![space.model, space.dimension, space.chunks, before], |r| {
             let b: Vec<u8> = r.get(4)?;
             Ok(Chunk { segment: r.get(0)?, ordinal: r.get(1)?, message: r.get(2)?, text: r.get(3)?, vector: b.chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect() })
         })
@@ -125,8 +127,8 @@ pub fn query_text(question: &str, history: &[super::provider::Msg]) -> String {
 pub async fn find(app: &AppHandle, query: &str, before: i64) -> Result<Vec<Recalled>, String> {
     let st = app.state::<AppState>();
     // nothing to look through: no service is started for it
-    let key = embed::model(&st.youzi);
-    let all = st.search.with_db(|s| chunks(s, &key, before))?;
+    let space = embed::space(&st.youzi, tidy::CHUNKS);
+    let all = st.search.with_db(|s| chunks(s, &space, before))?;
     if all.is_empty() {
         return Ok(vec![]);
     }

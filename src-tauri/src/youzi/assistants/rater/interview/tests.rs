@@ -211,7 +211,7 @@ fn v_reviews(rec: &crate::youzi::transfer::YouziRecord) -> Value {
 
 /// Opt-in, a real model: 准备面试 (made-up data: two projects, a draft, a bank of six, a JD) and 对照 a
 /// made-up review against it. POMELO_CLOUD_KEY_FILE=… [POMELO_CLOUD_SERVICE=…] [POMELO_CLOUD_MODEL=…]
-/// [POMELO_CLOUD_THINK=always] (chat.rs `cloud_target`), or POMELO_REAL_LLM=1. [POMELO_INTERVIEW_OUT=<report.md>]
+/// [POMELO_CLOUD_THINK=always] (chat.rs `cloud_target`). [POMELO_INTERVIEW_OUT=<report.md>]
 ///   cargo test --manifest-path src-tauri/Cargo.toml real_interview -- --ignored --nocapture
 #[test]
 #[ignore]
@@ -219,10 +219,9 @@ fn real_interview() {
     use crate::youzi::provider::{self, Event, Msg, Options, Target};
     let target = match crate::youzi::chat::tests::cloud_target() {
         Some((t, _)) => t,
-        None if std::env::var("POMELO_REAL_LLM").as_deref() == Ok("1") => Target::Local { model: std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into()) },
-        None => return eprintln!("needs POMELO_REAL_LLM=1 or POMELO_CLOUD_KEY_FILE"),
+        None => return eprintln!("needs POMELO_CLOUD_KEY_FILE"),
     };
-    let name = match &target { Target::Cloud { model, .. } => model.api_model.clone(), Target::Local { model } => model.clone(), _ => "mock".into() };
+    let name = match &target { Target::Cloud { model, .. } => model.api_model.clone(), _ => "mock".into() };
     let c = memory_db();
     seeded(&c);
     let mut notes = catalog::load(&c).unwrap().records.into_iter().find(|r| r.id == "m-notes").unwrap();

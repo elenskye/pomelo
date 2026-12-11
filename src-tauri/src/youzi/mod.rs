@@ -1,10 +1,10 @@
 //! 柚子 (v0.3): Pomelo's LLM service.
 //! Rules (requirements.md「柚子」):
 //! - Data: youzi.db (store.rs), never pomelo.db. Only Rust reads/writes it.
-//! - Models: local models via ~/Documents/LLM/scripts/llmctl.sh and config/models.json
-//!   (runtime.rs, catalog.rs): chat one at a time on 8080, the embedding (8081) and rerank (8082)
-//!   services Pomelo starts on demand and stops when idle; and six cloud services (cloud.rs,
-//!   provider.rs). Pomelo never modifies the LLM folder.
+//! - Models: six cloud services answer (cloud.rs, provider.rs); this Mac runs no language model. The embedding
+//!   (8081) and rerank (8082) services come from ~/Documents/Studio/LLM/scripts/llmctl.sh and config/models.json
+//!   (runtime.rs, catalog.rs): started when Pomelo launches and again on demand, stopped when it quits. Pomelo never
+//!   modifies the LLM folder.
 //! - Mode: `Real` only for the installed app on the real data dir (or POMELO_REAL_MODELS=1);
 //!   dev builds, tests and scratch data dirs are `Mock`: built-in catalog, simulated operations,
 //!   canned replies, keys in memory — no script, no network, no keychain.
@@ -70,7 +70,7 @@ use cloud::{CloudModel, KeyStore, Service};
 use profiles::Profile;
 use provider::Target;
 use rusqlite::Connection;
-use runtime::{Action, IssueKind, LocalStatus, Runtime, ServiceStatus, Svc};
+use runtime::{Action, Issue, IssueKind, Runtime, ServiceStatus, Svc};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -235,7 +235,7 @@ impl Youzi {
         Status {
             mode: self.mode,
             error: self.error.clone(),
-            local: self.runtime.local_status(),
+            catalog_issue: self.runtime.catalog_issue(),
             embedding: self.runtime.service_status(Svc::Embedding),
             rerank: self.runtime.service_status(Svc::Rerank),
             selection: self.selection().map(|p| p.code()).unwrap_or_default(),
@@ -260,8 +260,7 @@ impl Youzi {
         self.route_for(None, false)
     }
 
-    /// Where work for a choice goes (`profile:<id>`; see `profile`). A local profile uses the local model running now
-    /// (callers that may start one: schedule.rs `route`).
+    /// Where work for a choice goes (`profile:<id>`; see `profile`).
     pub fn route_for(&self, code: Option<&str>, with_key: bool) -> Result<Route, String> {
         let p = self.profile(code)?;
         self.route_of(&p, with_key)
@@ -269,16 +268,6 @@ impl Youzi {
 
     pub fn route_of(&self, p: &Profile, with_key: bool) -> Result<Route, String> {
         let level = p.level();
-        if p.local_key().is_some() {
-            let Some((m, served)) = self.runtime.ready_model() else {
-                let s = self.runtime.local_status();
-                return Err(if s.working || s.readiness == runtime::Readiness::Loading { "模型还在加载，等它就绪再发送。".into() } else { "本地模型还没有运行。".into() });
-            };
-            let window = p.max_input.map_or(m.context, |n| n.min(m.context));
-            let (target, window) = if self.mode == Mode::Mock { (Target::Mock { thinking: m.thinking, bill: None }, context::MOCK_WINDOW.min(window)) } else { (Target::Local { model: served }, window) };
-            let level = if m.thinking { level } else { cloud::Level::off() };
-            return Ok(Route { target, model: format!("local:{}", m.key), name: p.name.clone(), window, think: cloud::Think::local(m.thinking), level });
-        }
         let id = p.cloud_id().unwrap_or_default();
         let mut m = self.with_db(|c| cloud::model(c, id))?.ok_or("这个预设用的模型已经被删除了，请在「柚子 → 手册 → 预设」里改一下。")?;
         m.context_window = p.max_input.map_or(m.context_window, |n| n.min(m.context_window));
@@ -297,7 +286,7 @@ impl Youzi {
 pub const NO_PROFILE: &str = "还没有模型预设，请在「柚子 → 手册 → 预设」里建一个。";
 
 /// Where model work goes: the backend, the run's model id, the name shown in history, and the
-/// window from the catalog / cloud settings (a local server's own value wins, context.rs).
+/// window from the cloud settings (a profile's 最大输入 within it).
 #[derive(Clone)]
 pub struct Route {
     pub target: Target,
@@ -332,7 +321,8 @@ pub struct Status {
     pub mode: Mode,
     /// youzi.db could not be opened.
     pub error: Option<String>,
-    pub local: LocalStatus,
+    /// The model manifest can't be read or doesn't validate (shown in 手册 → 本机服务).
+    pub catalog_issue: Option<Issue>,
     pub embedding: ServiceStatus,
     pub rerank: ServiceStatus,
     /// 柚子现在选的: "profile:<id>" ("" when there are none).
@@ -351,9 +341,8 @@ pub struct Status {
     pub unseen: i64,
 }
 
-/// Polls model status (local API every 3 s, every second during an operation; the embedding and
-/// rerank services every 5 s), stops the services Pomelo started once idle (checked every 30 s)
-/// and keeps the menu bar current. Mock mode only refreshes the menu bar and the idle stops.
+/// Starts the embedding and rerank services once Pomelo launched (real mode, `Runtime::autostarts`), polls their
+/// status every 5 s and keeps the menu bar current. Mock mode only refreshes the menu bar.
 /// Every 5 minutes it also takes the day's backups if missing: Pomelo may stay hidden in the menu
 /// bar for days, so launch / window focus alone can no longer be relied on. Every 30 s (first 5 s
 /// after launch) it runs the 定时任务 that are due (schedule.rs), every minute it tidies the main conversation (tidy.rs), every 30 s (10 s after launch) it sends
@@ -365,17 +354,16 @@ pub fn spawn_monitor(app: AppHandle) {
         let mut tick: u64 = 0;
         loop {
             let st = app.state::<AppState>();
-            if tick.is_multiple_of(3) || st.youzi.runtime.local_status().working {
-                st.youzi.runtime.refresh(false).await;
+            if tick == 1 && st.youzi.runtime.autostarts() {
+                for svc in Svc::ALL {
+                    spawn_op(&app, move |app| async move {
+                        let _ = app.state::<AppState>().youzi.runtime.ensure(svc).await;
+                    });
+                }
             }
             if tick.is_multiple_of(5) {
                 for svc in Svc::ALL {
                     st.youzi.runtime.service_refresh(svc, false).await;
-                }
-            }
-            if tick % 30 == 29 {
-                for svc in st.youzi.runtime.idle_services(std::time::Instant::now()) {
-                    spawn_op(&app, move |app| async move { app.state::<AppState>().youzi.runtime.service_control(svc, "stop").await });
                 }
             }
             if tick % 30 == 5 {
@@ -429,49 +417,13 @@ where
     });
 }
 
-const LOCAL_BUSY: &str = "本地模型正在回答，等它答完再换。";
-
-/// "profile:<id>" makes it 柚子现在选的 (a local one starts its model when another or none is running); "local:<key>"
-/// (the menu bar, 重试) starts that local model. Any time (replies being written keep theirs), except changing the
-/// local model while it answers.
+/// "profile:<id>" makes it 柚子现在选的 (the top bar, the menu bar). Any time: replies being written keep theirs.
 pub fn select(app: &AppHandle, choice: &str) -> Result<(), String> {
-    let st = app.state::<AppState>();
-    let p = &st.youzi;
-    if let Some(id) = profiles::id_of(choice) {
-        let prof = p.with_db(|c| profiles::get(c, id))?.ok_or("这个预设已经被删除了")?;
-        if let Some(key) = prof.local_key() {
-            activate_local(app, key)?;
-        }
-        p.set_selection(&prof.code())?;
-    } else if let Some(key) = choice.strip_prefix("local:") {
-        activate_local(app, key)?;
-    } else {
-        return Err(format!("不认识的预设：{choice}"));
-    }
-    p.changed();
-    Ok(())
-}
-
-/// Starts (or switches to) local model `key`, unless it's running.
-fn activate_local(app: &AppHandle, key: &str) -> Result<(), String> {
     let p = &app.state::<AppState>().youzi;
-    let running = p.runtime.local_status().active.is_some_and(|m| m.key == key);
-    if !running && p.runs.using("local") {
-        return Err(LOCAL_BUSY.into());
-    }
-    let _ = p.with_db(|c| Ok(assist::remember_local(c, key)));
-    if !running {
-        let key = key.to_string();
-        spawn_op(app, move |app| async move { app.state::<AppState>().youzi.runtime.activate(&key).await });
-    }
-    Ok(())
-}
-
-pub fn stop_model(app: &AppHandle) -> Result<(), String> {
-    if app.state::<AppState>().youzi.runs.using("local") {
-        return Err("本地模型正在回答，等它答完再停止。".into());
-    }
-    spawn_op(app, |app| async move { app.state::<AppState>().youzi.runtime.stop().await });
+    let id = profiles::id_of(choice).ok_or_else(|| format!("不认识的预设：{choice}"))?;
+    let prof = p.with_db(|c| profiles::get(c, id))?.ok_or("这个预设已经被删除了")?;
+    p.set_selection(&prof.code())?;
+    p.changed();
     Ok(())
 }
 
@@ -536,22 +488,6 @@ pub fn youzi_select(app: AppHandle, choice: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn youzi_model_stop(app: AppHandle) -> Result<(), String> {
-    stop_model(&app)
-}
-
-/// `Action::Refresh` (an issue's 重试): re-reads the local model's and the services' state.
-pub fn youzi_refresh(app: AppHandle) {
-    spawn_op(&app, |app| async move {
-        let st = app.state::<AppState>();
-        st.youzi.runtime.refresh(true).await;
-        for svc in Svc::ALL {
-            st.youzi.runtime.service_refresh(svc, true).await;
-        }
-    });
-}
-
-#[tauri::command]
 pub fn youzi_service(app: AppHandle, service: Svc, action: String) -> Result<(), String> {
     self::service(&app, service, &action)
 }
@@ -587,13 +523,6 @@ pub fn youzi_issue_action(app: AppHandle, action: Action) -> Result<(), String> 
         app.opener().open_path(path.display().to_string(), None::<&str>).map_err(|e| format!("打不开：{e}"))
     };
     match action {
-        Action::RetryStart { key } => select(&app, &format!("local:{key}")),
-        Action::RetryStop => stop_model(&app),
-        Action::Refresh => {
-            youzi_refresh(app.clone());
-            Ok(())
-        }
-        Action::OpenServerLog => open(&p.runtime.llm.server_log),
         Action::OpenCatalog => open(&p.runtime.llm.manifest),
         Action::OpenServiceLog { service } => match p.runtime.service_log(service) {
             Some(path) => open(&path),
@@ -643,10 +572,9 @@ pub fn youzi_cloud_model_delete(state: State<AppState>, id: String) -> Result<()
 #[tauri::command]
 pub fn youzi_profile_save(state: State<AppState>, profile: Profile) -> Result<Profile, String> {
     let p = &state.youzi;
-    let fits = match (profile.cloud_id(), profile.local_key()) {
-        (Some(id), _) => p.with_db(|c| cloud::model(c, id))?.map(|m| profiles::Fits::cloud(&m)),
-        (_, Some(key)) => p.runtime.local_status().models.into_iter().find(|m| m.key == key).map(|m| profiles::Fits::local(m.thinking, m.context)),
-        _ => None,
+    let fits = match profile.cloud_id() {
+        Some(id) => p.with_db(|c| cloud::model(c, id))?.map(|m| profiles::Fits::cloud(&m)),
+        None => None,
     };
     let saved = p.with_db(|c| profiles::save(c, profile, fits.as_ref()))?;
     p.changed();
@@ -708,22 +636,24 @@ mod tests {
         for code in [None, Some("cloud:deepseek-flash"), Some("profile:gone")] {
             assert_eq!(p.route_for(code, false).unwrap().name, "Flash Max");
         }
-        // a local profile uses the model running now
-        let local = p.with_db(|c| profiles::save(c, Profile { id: String::new(), name: "本地".into(), model: "local:ministral14b".into(), thinking: true, effort: None, max_input: None, max_output: None, note: String::new() }, Some(&profiles::Fits::local(false, 32_768)))).unwrap();
-        assert!(!local.thinking);
-        p.set_selection(&local.code()).unwrap();
-        assert_eq!(p.target().err().as_deref(), Some("本地模型还没有运行。"));
-        tauri::async_runtime::block_on(p.runtime.activate("ministral14b"));
+        // another profile chosen
+        let quick = p
+            .with_db(|c| {
+                let flash = cloud::models(c)?.into_iter().find(|m| m.id == "deepseek-flash").unwrap();
+                profiles::save(c, Profile { id: String::new(), name: "快".into(), model: "cloud:deepseek-flash".into(), thinking: false, effort: None, max_input: Some(20_000), max_output: None, note: String::new() }, Some(&profiles::Fits::cloud(&flash)))
+            })
+            .unwrap();
+        p.set_selection(&quick.code()).unwrap();
         let r = p.target().unwrap();
-        assert!(matches!(r.target, Target::Mock { thinking: false, bill: None }));
-        assert_eq!((r.model.as_str(), r.name.as_str()), ("local:ministral14b", "本地"));
+        assert_eq!((r.model.as_str(), r.name.as_str(), r.window, r.level.thinking()), ("cloud:deepseek-flash", "快", 20_000, false));
 
         let s = p.status();
-        assert_eq!((s.mode, s.selection.as_str(), s.cloud.len(), s.profiles.len(), s.generating), (Mode::Mock, local.code().as_str(), 5, 7, false));
+        assert_eq!((s.mode, s.selection.as_str(), s.cloud.len(), s.profiles.len(), s.generating), (Mode::Mock, quick.code().as_str(), 5, 7, false));
+        assert!(s.catalog_issue.is_none());
         assert!(s.keys.iter().any(|k| k.service == Service::DeepSeek && k.saved));
         assert_eq!(s.keys.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["Anthropic", "OpenAI", "Gemini", "Meta", "Aliyun", "DeepSeek"]);
         // a deleted profile falls back to the first
-        p.with_db(|c| profiles::delete(c, &local.id)).unwrap();
+        p.with_db(|c| profiles::delete(c, &quick.id)).unwrap();
         assert_eq!(p.status().selection, "profile:flash-max");
     }
 

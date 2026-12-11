@@ -8,7 +8,7 @@
 //!   anyway is refused). For a cloud model, modules not allowed to go to the cloud (设置 → 柚子,
 //!   `data.cloud`) are refused with the sentence the answer starts with. 钱来钱往 goes in two parts, each
 //!   with its own switch (v0.8): 收支 (entries, 固定支出, 预算, monthly totals; allowed by default, 导入账单
-//!   is 收支's) and 资产 (accounts, balances, holdings; local only by default, it keeps the old 钱来钱往
+//!   is 收支's) and 资产 (accounts, balances, holdings; not sent by default, it keeps the old 钱来钱往
 //!   switch). A view, page, record or card goes by its part (`cloud_key`).
 //! - 五花八门 / 循序渐进: one tool each (`pomelo_lists`, `pomelo_progress`) for every module made from
 //!   it; each made module is hidden / allowed for the cloud on its own (key "list/3"), like a module.
@@ -312,7 +312,7 @@ pub fn instructions(today: &str, access: &Access, verify: bool) -> String {
     let refused = access.refused();
     if !refused.is_empty() {
         let sentence = cloud_sentence(&refused.iter().map(String::as_str).collect::<Vec<_>>());
-        s.push_str(&format!("\n- 这些模块的数据不能发给现在用的云端模型：{}。问题涉及它们时不要查，在回答开头写明「{sentence}」，并提醒可以换本地模型再问。", refused.join("、")));
+        s.push_str(&format!("\n- 这些模块的数据不能发给现在用的云端模型：{}。问题涉及它们时不要查，在回答开头写明「{sentence}」。", refused.join("、")));
     }
     s
 }
@@ -572,7 +572,7 @@ pub fn run(conn: &Connection, access: &Access, name: &str, arguments: &str, toda
                 module: Some(m.key.into()),
                 label: format!("{} · 不发给云端，没看", m.label),
                 state: "blocked",
-                text: format!("没有查：{}的数据不发给云端模型。请在回答开头写明「{sentence}」，并提醒可以换本地模型再问。", m.label),
+                text: format!("没有查：{}的数据不发给云端模型。请在回答开头写明「{sentence}」。", m.label),
                 records: vec![],
             };
         }
@@ -590,7 +590,7 @@ pub fn run(conn: &Connection, access: &Access, name: &str, arguments: &str, toda
             module: Some(key.into()),
             label: format!("{label} · 不发给云端，没看"),
             state: "blocked",
-            text: format!("没有查：{label}的数据不发给云端模型。请在回答开头写明「{sentence}」，并提醒可以换本地模型再问。"),
+            text: format!("没有查：{label}的数据不发给云端模型。请在回答开头写明「{sentence}」。"),
             records: vec![],
         };
     }
@@ -2240,7 +2240,7 @@ fn made_run(conn: &Connection, access: &Access, t: Template, arguments: &str, to
     }
     let sentence = cloud_sentence(&refused);
     if readable.is_empty() {
-        return answer("blocked", format!("{label} · 不发给云端，没看"), format!("没有查：这些数据不发给云端模型。请在回答开头写明「{sentence}」，并提醒可以换本地模型再问。"));
+        return answer("blocked", format!("{label} · 不发给云端，没看"), format!("没有查：这些数据不发给云端模型。请在回答开头写明「{sentence}」。"));
     }
     let found = Args::parse(arguments).and_then(|a| match t {
         Template::List => lists_view(conn, &a, &readable),

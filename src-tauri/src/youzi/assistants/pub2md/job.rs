@@ -387,13 +387,13 @@ async fn steps(app: &AppHandle, report: &Report, folder: &Path, job: &mut Job, s
         return Ok(outputs);
     }
     report.step("准备模型…");
-    let (worker, wn, _) = schedule::route(&st.youzi, settings.worker.as_deref()).await?;
-    let (sup, sn, _) = schedule::route(&st.youzi, settings.supervisor.as_deref()).await?;
+    let worker = schedule::route(&st.youzi, settings.worker.as_deref())?;
+    let sup = schedule::route(&st.youzi, settings.supervisor.as_deref())?;
     // the backup: a cloud profile with its key (none when it's gone or has no key)
     let p = &st.youzi;
     let backup = crate::youzi::profiles::id_of(&settings.backup).and_then(|id| p.with_db(|c| crate::youzi::profiles::get(c, id)).ok().flatten()).filter(|x| x.cloud_id().is_some()).and_then(|x| p.route_of(&x, true).ok());
     let spare = backup.as_ref().map_or(String::new(), |b| format!("　备用：{}", b.name));
-    job.models = format!("Worker：{}（{}）　Supervisor：{}（{}）{spare}{wn}{sn}", worker.name, worker.level.name(), sup.name, sup.level.name());
+    job.models = format!("Worker：{}（{}）　Supervisor：{}（{}）{spare}", worker.name, worker.level.name(), sup.name, sup.level.name());
     (report.0)(Change::Models(job.models.clone()));
     if job.rendered == 0 && !matches!(job.kind, Some(Kind::Word) | Some(Kind::Text)) {
         report.step("画原页图…");
@@ -1296,7 +1296,7 @@ fn handle(folder: &Path, job: &mut Job, blocks: &[Block], o: Outcome, failure: &
     Ok(())
 }
 
-/// The pages' images for a cloud model (local models don't get them).
+/// The pages' images for a cloud model (the mock doesn't get them).
 fn page_images(ctx: &Ctx, route: &Route, pages: (usize, usize)) -> Vec<Image> {
     if ctx.rendered == 0 || pages.0 == 0 || !matches!(route.target, Target::Cloud { .. }) {
         return vec![];

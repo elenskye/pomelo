@@ -29,6 +29,56 @@
   },
   {
     "function": {
+      "description": "把选择题、判断题或填空题发给我，显示成卡片，等我回答后再继续。只在缺了我的决定或信息就做不下去、而且查不到时才用（比如几种做法要我选一个，要我确认一个判断，工具缺了我没说的几点、哪个库）；能自己定的、查得到的不要问，闲聊时也不要问。一次最多 4 题。调用后你就暂停，我回答了你再接着做。",
+      "name": "pomelo_ask_user",
+      "parameters": {
+        "properties": {
+          "questions": {
+            "items": {
+              "properties": {
+                "kind": {
+                  "description": "single 单选，multi 多选，judge 判断题（是 / 否，不用写 options），fill 填空（我写一行字，不用写 options）",
+                  "enum": [
+                    "single",
+                    "multi",
+                    "judge",
+                    "fill"
+                  ],
+                  "type": "string"
+                },
+                "options": {
+                  "description": "选项，2 到 6 个，每个不超过 60 字。不用写「其他」，卡片自带",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "question": {
+                  "description": "要问的话，一句说清，不超过 200 字",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "question",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "questions"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
       "description": "按书名查作者、国家、类型、出版年（Wikidata、Open Library）。补书的信息、核对推荐的书时用，一次可以查几本。",
       "name": "pomelo_find_book",
       "parameters": {

@@ -284,7 +284,6 @@ pub fn run() {
             youzi::youzi_ui_get,
             youzi::youzi_ui_set,
             youzi::youzi_select,
-            youzi::youzi_model_stop,
             youzi::youzi_service,
             youzi::youzi_service_model,
             youzi::youzi_issue_action,

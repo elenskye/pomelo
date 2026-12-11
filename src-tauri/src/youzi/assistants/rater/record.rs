@@ -214,7 +214,7 @@ pub async fn route(app: &AppHandle, _session: i64) -> Result<crate::youzi::Route
     let state = app.state::<AppState>();
     let (w, opts) = state.youzi.with_db(|c| Ok((seeker::read(c)?, qbank::options(c)?)))?;
     let (model, _) = qbank::chosen_model(&state.youzi, &w, &opts, "record")?;
-    Ok(crate::youzi::schedule::route(&state.youzi, Some(&model)).await?.0)
+    crate::youzi::schedule::route(&state.youzi, Some(&model))
 }
 
 /// The mock model's fill: the table in the system message, the user's words as one more question; 「就这些」

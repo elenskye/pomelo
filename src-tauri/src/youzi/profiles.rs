@@ -1,5 +1,5 @@
-//! 模型预设 (v1.2.5, 设置 → 模型预设): every call of 柚子 goes through one. A profile is a model (cloud.rs's list or a local
-//! one from ~/Documents/LLM's catalog) with how it's called: 思考 and 思考强度, 最大输入 (the window the context is
+//! 模型预设 (v1.2.5, 设置 → 模型预设): every call of 柚子 goes through one. A profile is a cloud model (cloud.rs's list)
+//! with how it's called: 思考 and 思考强度, 最大输入 (the window the context is
 //! fitted to: the conversation is summarized past it), 最大输出 (the reply cap), and a note. Nowhere else picks a model
 //! or a level: the top bar, 定时任务, 今日简报, the helpers and each assistant keep a profile code (`profile:<id>`; none,
 //! another code or a deleted one = 柚子现在选的, `Youzi::profile`).
@@ -25,7 +25,7 @@ pub const FIRST: &str = "flash-max";
 pub struct Profile {
     pub id: String,
     pub name: String,
-    /// `cloud:<model id>` | `local:<catalog key>`
+    /// `cloud:<model id>` (youzi.db 0058 dropped the old `local:<key>` ones)
     pub model: String,
     pub thinking: bool,
     /// 思考强度, one of the model's (None: the API's own).
@@ -47,9 +47,6 @@ impl Profile {
     }
     pub fn level(&self) -> Level {
         Level::of(self.thinking, self.effort.as_deref())
-    }
-    pub fn local_key(&self) -> Option<&str> {
-        self.model.strip_prefix("local:")
     }
     pub fn cloud_id(&self) -> Option<&str> {
         self.model.strip_prefix("cloud:")
@@ -73,10 +70,6 @@ pub struct Fits {
 impl Fits {
     pub fn cloud(m: &cloud::CloudModel) -> Fits {
         Fits { think: m.thinking, efforts: m.efforts.clone(), window: m.context_window, max_output: m.max_output_tokens }
-    }
-    /// A local model: only the switch; replies share its window.
-    pub fn local(thinking: bool, context: i64) -> Fits {
-        Fits { think: Think::local(thinking), efforts: vec![], window: context, max_output: context / 2 }
     }
 }
 
@@ -281,6 +274,46 @@ mod tests {
         let saved = crate::youzi::assistants::pub2md::load(&c).settings;
         assert_eq!((saved.worker, saved.supervisor.as_deref(), saved.backup.as_str()), (None, Some("profile:terra"), ""));
         assert_eq!(crate::youzi::assistants::translate::load(&c).settings.model, None);
+    }
+
+    /// 2.1.1: profiles on a local model go (an emptied list too), `model.last_local` goes, a choice of one falls back.
+    #[test]
+    fn v58_drops_local_profiles() {
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::configure(&c).unwrap();
+        crate::db::migrate_with(&mut c, &crate::youzi::store::MIGRATIONS[..57], None).unwrap();
+        let mut kept = defaults();
+        kept.truncate(2);
+        let local = Profile { id: "local1".into(), name: "本地".into(), model: "local:qwen".into(), thinking: false, effort: None, max_input: None, max_output: None, note: String::new() };
+        let mixed = vec![kept[0].clone(), local.clone(), kept[1].clone()];
+        c.execute("INSERT INTO preferences (key, value) VALUES ('ai.profiles', ?1)", [serde_json::to_string(&mixed).unwrap()]).unwrap();
+        for (k, v) in [("model.selection", r#""profile:local1""#), ("model.last_local", r#""qwen""#), ("brief.model", r#""profile:local1""#)] {
+            c.execute("INSERT OR REPLACE INTO preferences (key, value) VALUES (?1, ?2)", [k, v]).unwrap();
+        }
+        let run = |c: &mut rusqlite::Connection| crate::db::migrate_with(c, crate::youzi::store::MIGRATIONS, None).unwrap();
+        run(&mut c);
+        let pref = |c: &Connection, k: &str| c.query_row("SELECT value FROM preferences WHERE key = ?1", [k], |r| r.get::<_, String>(0)).ok();
+        assert_eq!(list(&c).unwrap(), kept); // the others, in their order, unchanged
+        assert_eq!(pref(&c, "model.last_local"), None);
+        assert_eq!(pref(&c, "model.selection").as_deref(), Some(r#""profile:local1""#)); // left as it was …
+        // … and read as 柚子现在选的 (the first), as a deleted profile's code always is
+        let dir = crate::db::tests::temp_dir("youzi-v58");
+        let p = crate::youzi::Youzi::init(&crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
+        p.with_db(|c| {
+            pref_set(c, KEY, &kept)?;
+            pref_set(c, "model.selection", &"profile:local1")
+        })
+        .unwrap();
+        assert_eq!(p.selection().unwrap().id, kept[0].id);
+        assert_eq!(p.profile(Some("profile:local1")).unwrap().id, kept[0].id);
+        // only local ones: the key goes and the recommended ones come back
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::configure(&c).unwrap();
+        crate::db::migrate_with(&mut c, &crate::youzi::store::MIGRATIONS[..57], None).unwrap();
+        c.execute("INSERT INTO preferences (key, value) VALUES ('ai.profiles', ?1)", [serde_json::to_string(&vec![local]).unwrap()]).unwrap();
+        run(&mut c);
+        assert_eq!(pref(&c, KEY), None);
+        assert_eq!(list(&c).unwrap(), defaults());
     }
 
     #[test]

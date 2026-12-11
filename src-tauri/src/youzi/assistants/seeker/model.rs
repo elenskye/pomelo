@@ -421,7 +421,7 @@ async fn ask(app: &tauri::AppHandle, state: &AppState, view: &Workspace, kind: &
     let settings = view.catalog.settings.clone();
     let prof = state.youzi.profile(settings.of(kind).model.as_deref())?;
     let cloud = prof.cloud_id().is_some();
-    if cloud && !settings.cloud_allowed { return Err("Seeker 资料尚未允许发给云端，请在 Seeker 设置里打开，或选本地模型的预设".into()); }
+    if cloud && !settings.cloud_allowed { return Err("Seeker 资料尚未允许发给云端，请在 Seeker 设置里打开".into()); }
     let draft = view.draft(lang);
     let job = draft.and_then(|d| d.job.clone());
     let query: String = draft.map_or("", |d| d.jd.trim()).chars().take(600).collect();
@@ -440,10 +440,10 @@ async fn ask(app: &tauri::AppHandle, state: &AppState, view: &Workspace, kind: &
     }
     let principles = crate::youzi::prompts::part_of(&state.youzi, &key_of(kind));
     let (system, user, mut result) = prompt(view, kind, record_id, points, request, lang, &employer, &|_| principles.clone())?;
-    let (route, note, _) = schedule::route(&state.youzi, Some(&prof.code())).await?;
+    let route = schedule::route(&state.youzi, Some(&prof.code()))?;
     let level = route.level.clone();
     result.model = route.name.clone();
-    result.note = [note, found].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    result.note = found;
     let output = route.with_thinking(4096, level.thinking());
     if context::estimate(&system) + context::estimate(&user) + output + 512 > route.window { return Err("资料超出所选模型的上下文，请减少启用的规则或素材，或选择更大上下文的模型".into()); }
     if matches!(&route.target, Target::Mock { .. }) {

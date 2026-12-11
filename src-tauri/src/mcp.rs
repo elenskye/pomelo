@@ -300,7 +300,7 @@ fn search_mask(modules: &[String], access: &data::Access) -> u32 {
     query::allowed(modules, &[], &access.hidden, Some(&access.cloud_allowed)) & !youzi
 }
 
-/// A refused module, said for an Agent (the reply's wording asks to switch to a local model).
+/// A refused module, said for an Agent (not the wording a reply starts with).
 fn blocked_text(a: &data::Answer) -> String {
     let what = a.label.split(" · ").next().unwrap_or("这个模块");
     if a.label.contains("隐藏") {

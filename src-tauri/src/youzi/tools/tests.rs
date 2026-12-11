@@ -44,11 +44,10 @@ fn cases() -> Vec<Case> {
     let plain = |name, cloud, scene| Case { name, cloud, hidden: &[], scene, situation: Situation::default(), mode: Mode::Mock, keys: &[] };
     vec![
         plain("chat_cloud", true, Scene::Chat),
-        plain("chat_local", false, Scene::Chat),
         Case { hidden: &["finance", "books", "rater", "seeker", "janitor", "list/1"], ..plain("chat_hidden", true, Scene::Chat) },
-        Case { hidden: &["todo", "books", "films", "games", "drawing", "packing", "finance", "jobs", "notes", "articles", "days", "bookmarks", "list/1", "progress/2", "janitor", "rater", "seeker"], ..plain("chat_all_hidden", false, Scene::Chat) },
+        Case { hidden: &["todo", "books", "films", "games", "drawing", "packing", "finance", "jobs", "notes", "articles", "days", "bookmarks", "list/1", "progress/2", "janitor", "rater", "seeker"], ..plain("chat_all_hidden", true, Scene::Chat) },
         Case { situation: Situation { ctx: skills::Ctx { scheduled: true, ..ctx(false, false, false, false) }, ..Default::default() }, ..plain("scheduled", true, Scene::Scheduled) },
-        Case { situation: Situation { ctx: ctx(true, false, true, true), ..Default::default() }, ..plain("chat_files", false, Scene::Chat) },
+        Case { situation: Situation { ctx: ctx(true, false, true, true), ..Default::default() }, ..plain("chat_files", true, Scene::Chat) },
         // a table attached: Excel 工具箱's reads (mock mode: nothing that borrows Excel)
         Case { situation: Situation { ctx: skills::Ctx { tables: true, ..ctx(true, false, false, false) }, ..Default::default() }, ..plain("chat_tables", true, Scene::Chat) },
         Case { situation: Situation { ctx: ctx(false, true, true, true), asked: vec![skills::WEB.into(), skills::BOOKS.into()], ..Default::default() }, ..plain("chat_kb_asked", true, Scene::Chat) },
@@ -64,7 +63,6 @@ fn cases() -> Vec<Case> {
         Case { situation: Situation { ctx: skills::Ctx { scheduled: true, tables: true, ..ctx(true, false, true, true) }, ..Default::default() }, ..plain("worker", true, Scene::Worker) },
         plain("janitor_cloud", true, Scene::Janitor),
         Case { situation: Situation { unattended: true, ..Default::default() }, ..plain("janitor_unattended", true, Scene::Janitor) },
-        plain("janitor_local", false, Scene::Janitor),
         Case { situation: Situation { ctx: ctx(true, true, false, true), ..Default::default() }, mode: Mode::Real, ..plain("real_no_keys", true, Scene::Chat) },
         Case {
             situation: Situation { ctx: skills::Ctx { tables: true, ..ctx(true, true, false, true) }, asked: vec![skills::WEB.into()], ..Default::default() },
@@ -135,7 +133,7 @@ fn snapshots_are_the_cases() {
     assert_eq!(files, want);
 }
 
-/// In the mock's window (and a 32K local model's) a chat keeps its tools: the definitions and the room kept for results
+/// In the mock's window a chat keeps its tools: the definitions and the room kept for results
 /// (chat.rs `Lookup::kept`), then the instructions, a question and room for the reply (`context::select`).
 #[test]
 fn the_chat_tool_set_fits_the_mock_window() {
@@ -219,7 +217,7 @@ fn a_call_missing_what_it_needs_is_told_to_ask() {
     let no_time = r#"{"name":"下周计划","every":"week","day":7,"at":" ","prompt":"提醒我做下周计划"}"#;
     let told = missing(own::SCHEDULE_ADD, no_time, true).unwrap();
     assert!(told.starts_with("缺：几点。") && told.contains(ask::TOOL) && told.contains("不要自己编"), "{told}");
-    // a local model (no 问我): in the reply
+    // no 问我 (a model or a task that can't ask): in the reply
     let told = missing(own::SCHEDULE_ADD, r#"{"every":"day"}"#, false).unwrap();
     assert!(told.starts_with("缺：名称、几点、到点做什么。") && told.contains("在回复里直接问我") && !told.contains(ask::TOOL), "{told}");
     // any of a|b will do; reads, unknown tools and bad JSON aren't this check's

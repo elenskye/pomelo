@@ -7,10 +7,10 @@
 //! - Meaning: the question's vector against every allowed passage (vectors.rs), each record's
 //!   best passage, cosine ≥ MIN_MEANING. Records changed since their vectors were made are filled
 //!   first (one round); the rest are left out and `note` says so.
-//! - Both: the two lists merged by rank (reciprocal rank fusion); of the first RERANK, those the
-//!   rerank model is sure about (score ≥ SURE) go first by its score, the rest keep the merged
-//!   order — for a short, indirect query (「找房子」) it scores everything near 0 and sorting by that
-//!   noise would bury what meaning found (tried on the real model). Without it, the merged order.
+//! - Both: each way's best POOL (= rerank::CANDIDATES, 50) merged by rank (reciprocal rank fusion); the first
+//!   RERANK (50) go to the rerank model in one request, those it is sure about (score ≥ SURE) go first by its
+//!   score, the rest keep the merged order — a short, indirect query (「找房子」) can score low everywhere and
+//!   sorting by that noise would bury what meaning found. Without it, the merged order.
 //! Service problems never fail a search that can still answer by words: `note` explains.
 
 use super::indexer::Search;
@@ -27,10 +27,10 @@ use std::collections::HashMap;
 use tauri::{AppHandle, Manager};
 
 pub const MIN_MEANING: f32 = 0.35;
-const POOL: usize = 40;
-const RERANK: usize = 30;
-/// A rerank score it means (related records score ~0.9, unrelated ~0.001; indirect ones ~0.01).
-const SURE: f32 = 0.1;
+const POOL: usize = rerank::CANDIDATES;
+const RERANK: usize = rerank::CANDIDATES;
+/// A rerank score it means (jina-reranker-v3.5's cosine: related ≥ 0.19, unrelated 99th percentile −0.02).
+const SURE: f32 = 0.15;
 const RRF_K: f32 = 60.0;
 const DEFAULT_LIMIT: usize = 20;
 const SNIPPET: usize = 30;
@@ -207,7 +207,7 @@ async fn by_meaning(app: &AppHandle, q: &str, mask: u32, exclude: &[String], lim
     let before = s.status();
     // the indexer keeps the counts; with nothing missing the (full-scan) pending query is skipped
     let filled = if before.done < before.records { s.fill(app, &model).await } else { Ok(0) };
-    Search::ensure_loaded(app, &model.key).await?;
+    Search::ensure_loaded(app, &model).await?;
     let qv = embed::embed(&st.youzi.runtime, &model, &[q.to_string()], Input::RecordQuery).await.map_err(String::from)?.pop().ok_or("向量服务没有返回问题的向量。")?;
     let hits = s.with_vectors(|v| v.map(|v| v.search(&qv, mask, limit, MIN_MEANING)).unwrap_or_default());
     let docs = s.with_db(|c| docs_by_id(c, &hits.iter().map(|h| h.doc).collect::<Vec<_>>()))?;
@@ -399,6 +399,10 @@ mod tests {
         v.iter().map(|(d, _)| d.ref_id).collect()
     }
 
+    fn mock_space() -> embed::Space {
+        embed::Space::of(&crate::youzi::catalog::preview().embedding.remove(0), text::CHUNKS)
+    }
+
     /// Notes in a fresh index, with mock vectors.
     fn notes(texts: &[&str]) -> Connection {
         let s = memory_db();
@@ -408,9 +412,9 @@ mod tests {
         }
         let (i, src) = sources::source("notes", "note").unwrap();
         apply(&s, i, sources::read(&p, src).unwrap()).unwrap();
-        for d in pending(&s, "mock", 100).unwrap() {
+        for d in pending(&s, &mock_space(), 100).unwrap() {
             let qs: Vec<_> = text::passages(&d.title, &d.body).iter().map(|x| quantize(&embed::mock_vector(&format!("笔记：{x}")))).collect();
-            save_vectors(&s, "mock", &d, &qs).unwrap();
+            save_vectors(&s, &mock_space(), &d, &qs).unwrap();
         }
         s
     }
@@ -448,7 +452,7 @@ mod tests {
         assert!(by_words(&s, "租房", 0, &[], 10).unwrap().is_empty()); // nothing allowed
         assert!(by_words(&s, "。，", all, &[], 10).unwrap().is_empty());
 
-        let flat = load(&s, "mock").unwrap();
+        let flat = load(&s, &mock_space()).unwrap();
         let hits = flat.search(&embed::mock_vector("租房押金合同"), all, 10, 0.2);
         assert_eq!(hits[0].doc, s.query_row("SELECT id FROM docs WHERE ref_id = 2", [], |r| r.get::<_, i64>(0)).unwrap());
         let d = docs_by_id(&s, &[hits[0].doc]).unwrap().remove(&hits[0].doc).unwrap();
@@ -464,11 +468,11 @@ mod tests {
         assert_eq!(m[0].ordinal, Some(0));
         assert_eq!(merge(vec![(d(1), 1.0)], vec![(d(3), 0, 0.5)], 1).len(), 1);
         // what the reranker is sure about by its scores, the rest after it as merged
-        let o = order(&m, Some(vec![0.1, 0.9]));
+        let o = order(&m, Some(vec![0.2, 0.6]));
         assert_eq!(o.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 0, 2]);
-        let o = order(&m, Some(vec![0.003, 0.9, 0.012]));
+        let o = order(&m, Some(vec![-0.13, 0.6, 0.08]));
         assert_eq!(o.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 0, 2]); // noise doesn't reorder
-        assert_eq!(order(&m, Some(vec![0.003, 0.012])).iter().map(|x| x.0).collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!(order(&m, Some(vec![0.12, -0.02])).iter().map(|x| x.0).collect::<Vec<_>>(), [0, 1, 2]); // below SURE
         assert_eq!(order(&m, None).iter().map(|x| x.0).collect::<Vec<_>>(), [0, 1, 2]); // no reranker: merged order
     }
 
@@ -575,10 +579,11 @@ mod tests {
         }
         tauri::async_runtime::block_on(async {
             let model = rt.ensure(Svc::Embedding).await.unwrap();
+            let space = embed::Space::of(&model, text::CHUNKS);
             let t = std::time::Instant::now();
             let mut n = 0;
             loop {
-                let docs = pending(&s, &model.key, 64).unwrap();
+                let docs = pending(&s, &space, 64).unwrap();
                 if docs.is_empty() {
                     break;
                 }
@@ -605,12 +610,12 @@ mod tests {
                     per[i].push(quantize(&v));
                 }
                 for (d, qs) in docs.iter().zip(per) {
-                    save_vectors(&s, &model.key, d, &qs).unwrap();
+                    save_vectors(&s, &space, d, &qs).unwrap();
                 }
                 n += docs.len();
             }
             println!("vectors for {n} records in {:.1} s", t.elapsed().as_secs_f32());
-            let flat = load(&s, &model.key).unwrap();
+            let flat = load(&s, &space).unwrap();
             let rerank_model = rt.ensure(Svc::Rerank).await.unwrap();
             let asks = std::env::var("POMELO_ASK").unwrap_or_else(|_| "找房子|最近在读什么书|想换工作".into());
             for q in asks.split('|') {

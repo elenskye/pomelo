@@ -425,7 +425,7 @@ pub fn refused(access: &Access, tool: &str, arguments: &str) -> Option<Answer> {
             module: Some(key.into()),
             label: format!("提议{label} · 不发给云端"),
             state: "blocked",
-            text: format!("没有提议：{0}的数据不发给云端模型，所以用云端模型时不能记、不能改。请在回答开头写明「{0}不发给云端，这次不能记」，并提醒可以换本地模型再说。", what),
+            text: format!("没有提议：{0}的数据不发给云端模型，所以用云端模型时不能记、不能改。请在回答开头写明「{0}不发给云端，这次不能记」。", what),
             records: vec![],
         });
     }

@@ -7,10 +7,8 @@
 //! - 提示词: the user's own paragraph (≤ 2000 chars) and one keyword per group at most (长度、专业度、语气、
 //!   意译或直译; GROUPS), turned into lines of the system message (`instructions`, also the preview). The fixed lines before
 //!   them are mine to change in the 手册 (prompts.rs `SYSTEM_KEY`; 〔翻译方向〕 stays in them).
-//! - Model: as a 定时任务 (schedule.rs `route`): its own choice, None = 柚子现在选的; a stopped local model is
-//!   started (and left running: the user is at work), another running local model is used and said so.
-//!   思考 as set: off by default here (the user's choice: Qwen3.5 9B thinks minutes even for two
-//!   sentences), on when the user turns it on; the page offers only models that fit.
+//! - Model: as a 定时任务 (schedule.rs `route`): its own choice, None = 柚子现在选的. 思考 and its level as the profile
+//!   says.
 //! - Long text is cut at line breaks (then sentence ends, then length) into pieces that fit the model
 //!   with room for twice their length out (and for thinking), at most 1500 estimated tokens each, and
 //!   translated one after another; what was between them (blank lines…) is kept. A later piece also gets
@@ -177,8 +175,6 @@ pub struct Saved {
     pub output: String,
     /// How it ended: why it failed / 已停止.
     pub error: Option<String>,
-    /// Another local model was running and got used.
-    pub note: Option<String>,
     pub model_name: Option<String>,
 }
 
@@ -422,7 +418,7 @@ pub async fn translate_with(route: &Route, part: &str, settings: &Settings, inpu
                 on(Update::Content(t));
             }
             Event::Finished(r) => cut = r == "length",
-            Event::Queued(true) => on(Update::Status("排队中（本地模型正在回答别的）".into())),
+            Event::Queued(true) => on(Update::Status("云端忙，稍等…".into())),
             _ => {}
         })
         .await?;
@@ -454,7 +450,6 @@ struct Inner {
     token: u64,
     output: String,
     status: Option<String>,
-    note: Option<String>,
     model_name: Option<String>,
     task: Option<tauri::async_runtime::JoinHandle<()>>,
     saved_at: Option<Instant>,
@@ -485,7 +480,7 @@ pub struct View {
     #[serde(flatten)]
     pub saved: Saved,
     pub running: bool,
-    /// 正在启动本地模型… / 正在思考… / 正在翻译 2/5
+    /// 正在思考… / 正在翻译 2/5
     pub status: Option<String>,
     pub lists: Lists,
 }
@@ -496,7 +491,6 @@ fn view(st: &AppState) -> Result<View, String> {
     if g.running {
         saved.output = g.output.clone();
         saved.error = None;
-        saved.note = g.note.clone();
         saved.model_name = g.model_name.clone();
     }
     Ok(View { saved, running: g.running, status: if g.running { g.status.clone() } else { None }, lists: Lists { languages: LANGS, groups: GROUPS } })
@@ -505,17 +499,17 @@ fn view(st: &AppState) -> Result<View, String> {
 /// Saves the output so far (at most about once a second unless `now`).
 fn checkpoint(app: &AppHandle, token: u64, now: bool) {
     let st = app.state::<AppState>();
-    let (output, note, model_name) = {
+    let (output, model_name) = {
         let mut g = st.youzi.assistants.translate.lock();
         if g.token != token || (!now && g.saved_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1))) {
             return;
         }
         g.saved_at = Some(Instant::now());
-        (g.output.clone(), g.note.clone(), g.model_name.clone())
+        (g.output.clone(), g.model_name.clone())
     };
     let _ = st.youzi.with_db(|c| {
         let mut s = load(c);
-        (s.output, s.note, s.model_name) = (output, note, model_name);
+        (s.output, s.model_name) = (output, model_name);
         store(c, &s)
     });
 }
@@ -549,15 +543,9 @@ async fn run(app: AppHandle, token: u64, settings: Settings, input: String) {
             f(&mut g);
         }
     };
-    let local = p.profile(settings.model.as_deref()).is_ok_and(|x| x.local_key().is_some());
-    if local && p.runtime.ready_model().is_none() {
-        set(&|g| g.status = Some("正在启动本地模型…".into()));
-    }
-    let routed = schedule::route(p, settings.model.as_deref()).await;
-    let route = match routed {
-        Ok((route, notice, _)) => {
-            let note = (!notice.is_empty()).then(|| notice.replace("这个任务选的是", "翻译选的是").replace("到点时正在运行的是", "正在运行的是"));
-            set(&|g| (g.note, g.model_name) = (note.clone(), Some(route.name.clone())));
+    let route = match schedule::route(p, settings.model.as_deref()) {
+        Ok(route) => {
+            set(&|g| g.model_name = Some(route.name.clone()));
             route
         }
         Err(e) => return finish(&app, token, Some(e)),
@@ -640,7 +628,7 @@ pub fn youzi_translate_run(app: AppHandle, input: String, settings: Settings) ->
             return Err("正在翻译，等它写完或先停止。".into());
         }
         g.token += 1;
-        (g.running, g.output, g.status, g.note, g.model_name, g.saved_at) = (true, String::new(), Some("正在准备…".into()), None, None, None);
+        (g.running, g.output, g.status, g.model_name, g.saved_at) = (true, String::new(), Some("正在准备…".into()), None, None);
         g.token
     };
     st.youzi.with_db(|c| store(c, &Saved { settings: settings.clone(), input: input.clone(), ..Default::default() }))?;
@@ -769,18 +757,13 @@ mod tests {
         assert!(tauri::async_runtime::block_on(translate_with(&route(16_384), SYSTEM, &s, "失败测试", |_| {})).is_err());
     }
 
-    /// Against the real local model (start it first: `llmctl.sh start qwen359b`), one case at a time:
-    ///   POMELO_REAL_LLM=1 POMELO_TR_CASE=zh|keywords|long [POMELO_THINK=0] cargo test real_translate -- --ignored --nocapture
+    /// Against a real cloud model, one case at a time:
+    ///   POMELO_CLOUD_KEY_FILE=… POMELO_TR_CASE=zh|keywords|long [POMELO_THINK=0] cargo test real_translate -- --ignored --nocapture
     #[test]
     #[ignore]
     fn real_translate() {
-        if std::env::var("POMELO_REAL_LLM").as_deref() != Ok("1") {
-            return;
-        }
-        let model = std::env::var("POMELO_MODEL").unwrap_or_else(|_| "qwen3.5-9b".into());
-        // POMELO_THINK=0: without thinking (Qwen3.5 9B thinks thousands of tokens even for two sentences)
         let think = std::env::var("POMELO_THINK").as_deref() != Ok("0");
-        let route = Route { target: Target::Local { model }, model: "local:qwen359b".into(), name: "Qwen3.5 9B".into(), window: 32_768, think: Think::Switch, level: crate::youzi::cloud::Level::of(think, None) };
+        let Some(route) = crate::youzi::chat::tests::cloud_route(crate::youzi::cloud::Level::of(think, None)) else { return eprintln!("needs POMELO_CLOUD_KEY_FILE") };
         let go = |label: &str, s: &Settings, text: &str| -> (String, Vec<String>) {
             let t = std::time::Instant::now();
             let (mut out, mut statuses) = (String::new(), vec![]);

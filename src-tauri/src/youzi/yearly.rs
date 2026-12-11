@@ -12,8 +12,7 @@
 //!   (`out_room`; a cloud model nearly always). Otherwise month readers first: each month with
 //!   something gets notes that keep dates, names and the user's own words (youzi.db
 //!   `month_summaries`, with a fingerprint of what it read: an unchanged month is reused, a changed
-//!   one written again; a month too big for the window is read in pieces), 4 at a time on a cloud
-//!   model, one by one on a local one; then the letter from the notes. The notes are kept with the
+//!   one written again; a month too big for the window is read in pieces), 4 at a time; then the letter from the notes. The notes are kept with the
 //!   run (`run_month_notes`) and shown folded under it.
 //! - Thinking as the schedule says (default on: month readers and the letter, each with room for it).
 //! - The letter: to 「你」 from 柚子; 关键词 line, 总述, 数字 (copied), themes with
@@ -128,7 +127,7 @@ const MONTH_TOKENS: i64 = 1600;
 const PIECE_TOKENS: i64 = 900;
 /// Bumped when what a month reads or how it's summarised changes (old summaries are written again).
 const RULES: u32 = 2;
-/// Months read at once by a cloud model (a local server answers one at a time).
+/// Months read at once.
 const LANES: usize = 4;
 /// Last year's letter goes along up to this many characters.
 const LAST_LETTER_CHARS: usize = 6000;
@@ -404,7 +403,7 @@ async fn summarise(target: Target, window: i64, thinking: bool, parts: Parts, ye
     Ok((notes, usage))
 }
 
-/// Room the letter needs (thinking on): a cloud model up to its own cap, a local one a third of
+/// Room the letter needs (thinking on): a cloud model up to its own cap, the mock one a third of
 /// its window.
 fn out_room(target: &Target, window: i64) -> i64 {
     match target {
@@ -495,7 +494,7 @@ async fn read_months(sink: &impl Sink, target: &Target, model: (&str, &str), win
             None => waiting.push_back((i, fp)),
         }
     }
-    let lanes = if matches!(target, Target::Local { .. }) { 1 } else { LANES };
+    let lanes = LANES;
     let mut running = Readers(VecDeque::new());
     loop {
         while running.0.len() < lanes {

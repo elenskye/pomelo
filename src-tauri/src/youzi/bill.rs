@@ -8,7 +8,7 @@
 //!   (default 6.7, as Peck). DeepSeek costs twice in its peak hours (Beijing, weekdays 9–12 and 14–18, as Peck);
 //!   Anthropic writes its cache at 1.25× the input price. Above-a-size tiers aren't priced (the profiles keep under them).
 //! - 月度限额 (`bill.limit`, USD; none = none): at 80% the bill says so (the home note, 设置, the pomelo); at the limit
-//!   no cloud request goes out (`allow`) until it's raised or the month turns. Local models aren't billed.
+//!   no cloud request goes out (`allow`) until it's raised or the month turns. The mock model isn't billed.
 //! - The month's total is kept in memory (`METER`: provider.rs has no database), loaded at launch; rows are written
 //!   by a thread of their own (`sink`), never under a caller's lock.
 
@@ -429,7 +429,7 @@ mod tests {
         let before = gauge().usd;
         drop(t);
         assert!(gauge().usd > before);
-        // a request turned down before anything came costs nothing; a local one isn't billed
+        // a request turned down before anything came costs nothing
         let before = gauge().usd;
         drop(Tally::new(Some(&ember), true, &[Msg::new("user", "x")]));
         drop(Tally::new(None, false, &[Msg::new("user", "x")]));

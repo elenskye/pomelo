@@ -133,7 +133,7 @@ pub fn new_chat(c: &Connection) -> Result<i64, String> {
 pub async fn route(app: &AppHandle, _session: i64) -> Result<crate::youzi::Route, String> {
     let st = app.state::<AppState>();
     let s = st.youzi.with_db(|c| Ok(super::settings(c)))?;
-    Ok(crate::youzi::schedule::route(&st.youzi, s.agent.model.as_deref()).await?.0)
+    crate::youzi::schedule::route(&st.youzi, s.agent.model.as_deref())
 }
 
 // ---- rules (Agent-proposed, added to 一键清理) ----
@@ -519,7 +519,7 @@ pub(crate) const SKILL: &str = "## 工作方式（DevJanitor 的 SKILL）
    - 发现一类以后每次都能放心直接删、删了能重建的（某个工具的缓存），而一键清理里还没有：pomelo_janitor_rule 提议加进一键清理（只能是个人文件夹里工具自己的地方，比如 ~/.something/cache、~/Library/Caches/某个 App）。
    - 卡片只能用这三个工具提：没调用工具就不要说「放进卡片了」。工具说「没提议成」时，照原因改了再提，或者跟用户说明。
    - 用户点过的卡片，结果写在那条回答后面（「卡片的结果」）；接着聊时照结果说。
-5. 受保护的地方：Pomelo 的数据目录、钥匙串、本地模型（~/Documents/LLM）、Seeker 文件夹、个人网站里除了依赖和构建产物的东西、系统本身。能看；真要动也能提议，但说清楚风险（卡片会标「受保护」，用户要再确认一次）。
+5. 受保护的地方：Pomelo 的数据目录、钥匙串、本机模型（~/Documents/Studio/LLM）、Seeker 文件夹、个人网站里除了依赖和构建产物的东西、系统本身。能看；真要动也能提议，但说清楚风险（卡片会标「受保护」，用户要再确认一次）。
 6. 文稿、下载、桌面、图片这些是用户自己的东西：用户没问就只说、不提议删。已经在一键清理里的东西，叫用户去「清理」页点，不用再提议。
 7. 邮件（Mail）：~/Library/Mail 是 Mail 存在这台 Mac 上的邮件，~/Library/Containers/com.apple.mail 里有打开过的附件和缓存（清理页「只列出来」里的「邮件（Mail）的数据」）。用户不用 Mail 时：先请用户在「系统设置 → 互联网账户」里把每个账户的「邮件」关掉（不然打开 Mail 会重新下载）、退出 Mail，再提议移到废纸篓；「我的 Mac 上」的邮箱只存在本机，删之前问清楚。
 8. 备份（「现在的情况」的「备份」，细节用 pomelo_janitor_backup）：程序只按名字、大小、修改时间对，不看内容。
@@ -1272,7 +1272,7 @@ pub fn mock_calls(question: &str, system: &str) -> Vec<crate::youzi::provider::T
         out.push(call("jc", LOOK, json!({ "view": "cleanup" })));
     }
     if question.contains("删") || question.contains("废纸篓") {
-        out.push(call("j2", TRASH, json!({ "title": "用不上的东西", "items": [{ "path": "~/.mystery-tool", "why": "（模拟）认不出来，90 天没动" }, { "path": "~/Downloads/旧版微信.dmg", "why": "（模拟）装过了的安装包" }, { "path": "~/Documents/LLM/models/embedding.gguf", "why": "（模拟）受保护的例子" }] })));
+        out.push(call("j2", TRASH, json!({ "title": "用不上的东西", "items": [{ "path": "~/.mystery-tool", "why": "（模拟）认不出来，90 天没动" }, { "path": "~/Downloads/旧版微信.dmg", "why": "（模拟）装过了的安装包" }, { "path": "~/Documents/Studio/LLM/models/qwen3-embedding.safetensors", "why": "（模拟）受保护的例子" }] })));
     }
     if question.contains("命令") || question.contains("conda") {
         out.push(call("j3", COMMAND, json!({ "command": "conda clean --all --yes", "what": "（模拟）清掉 Conda 没在用的包和下载的压缩包", "deletes": "pkgs 里没被任何环境用到的包", "recoverable": "以后装包时会重新下载", "frees": "约 3 GB" })));

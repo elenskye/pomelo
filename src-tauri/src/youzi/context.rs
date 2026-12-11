@@ -6,21 +6,18 @@
 //!   (tidy.rs; the main conversation and 子对话) + the recent text + the new question. The question, instructions and
 //!   summaries always go; history is added from the newest message back while it fits, leaving `reserve` tokens for
 //!   the reply (the reply's cap is what is left). If even the question doesn't fit, the reply fails with a clear reason.
-//! - Sizes come from the local server's tokenizer when it can count (cached), otherwise from a
-//!   conservative estimate (1 per CJK character, 1 per 3 others). The window is the local server's
-//!   (its catalog value as a fallback) or the cloud model's; mock mode uses `MOCK_WINDOW`.
+//! - Sizes are a conservative estimate (1 per CJK character, 1 per 3 others). The window is the
+//!   cloud model's (a profile's 最大输入 within it); mock mode uses `MOCK_WINDOW`.
 
 use super::chat;
-use super::provider::{self, Msg, Target};
+use super::provider::{Msg, Target};
 use super::Route;
 use rusqlite::Connection;
-use std::collections::HashMap;
-use std::sync::Mutex;
 
 /// Chat-template tokens per message and for the whole prompt.
 pub const PER_MESSAGE: i64 = 8;
 pub const PROMPT_OVERHEAD: i64 = 32;
-/// The mock model's window (a cloud one; a mock local one keeps its catalog's, 32K at most): room for the whole chat
+/// The mock model's window: room for the whole chat
 /// tool set with the Excel 工具箱 of agent-engine 1.2.0 (`tools::tests::the_chat_tool_set_fits_the_mock_window`, on the
 /// built-in list) and for what the installed `engine` adds to it in a packaged app on a temporary data folder (PDF 工具箱
 /// beside a table, `word_create`: at 48K a question with a table went without tools, 12-10).
@@ -41,7 +38,7 @@ pub fn is_wide(c: char) -> bool {
     matches!(c as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
 }
 
-/// Conservative size when the server can't count.
+/// Conservative size of a text.
 pub fn estimate(text: &str) -> i64 {
     let (mut wide, mut other) = (0i64, 0i64);
     for c in text.chars() {
@@ -56,37 +53,16 @@ pub fn estimate(text: &str) -> i64 {
 
 // ---------- sizes ----------
 
-/// Counts with the loaded local model's tokenizer when possible.
-pub struct Counter {
-    local: Option<String>,
-}
-
-static COUNTS: Mutex<Option<HashMap<(String, String), i64>>> = Mutex::new(None);
+/// Sizes the texts of a request (the estimate: no service here counts tokens).
+pub struct Counter;
 
 impl Counter {
-    pub fn for_target(t: &Target) -> Counter {
-        Counter { local: if let Target::Local { model } = t { Some(model.clone()) } else { None } }
+    pub fn for_target(_: &Target) -> Counter {
+        Counter
     }
 
     pub async fn count(&self, text: &str) -> i64 {
-        let Some(model) = &self.local else { return estimate(text) };
-        let key = (model.clone(), text.to_string());
-        if let Some(n) = COUNTS.lock().ok().and_then(|g| g.as_ref().and_then(|m| m.get(&key).copied())) {
-            return n;
-        }
-        match provider::local_tokens(text).await {
-            Some(n) => {
-                if let Ok(mut g) = COUNTS.lock() {
-                    let m = g.get_or_insert_with(HashMap::new);
-                    if m.len() > 2048 {
-                        m.clear();
-                    }
-                    m.insert(key, n);
-                }
-                n
-            }
-            None => estimate(text),
-        }
+        estimate(text)
     }
 }
 
@@ -101,11 +77,7 @@ pub async fn size(counter: &Counter, messages: &[Msg]) -> i64 {
 
 /// The window a reply works in.
 pub async fn window(route: &Route) -> i64 {
-    match route.target {
-        // a server started by hand with more still gets no more than its listed context (14B 16K, 9B 32K)
-        Target::Local { .. } => provider::local_window().await.unwrap_or(route.window).min(route.window),
-        _ => route.window,
-    }
+    route.window
 }
 
 // ---------- requests ----------
@@ -159,9 +131,8 @@ pub struct Request {
     pub skills: Vec<String>,
     /// The page the question was asked on (the 小窗), added to it by `with_page`.
     pub page: Option<super::data::Query>,
-    /// A 定时任务's run (schedule.rs): no write tools, and `notice` (if any) starts the reply as is.
+    /// A 定时任务's run (schedule.rs): no write tools.
     pub read_only: bool,
-    pub notice: String,
     /// 年度总结 (yearly.rs): the year it reads month by month instead of answering with lookups.
     pub yearly: Option<String>,
     /// The profile's 思考 (`route.level`, set by chat.rs `generate`): the model is asked to think (when it can switch).

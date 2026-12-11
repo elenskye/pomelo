@@ -2,6 +2,8 @@
 //! - `split` packs sentences and lines into passages of about 240 estimated tokens (a short last sentence is repeated
 //!   at the start of the next); `halve` cuts one the embedding service refuses as too long. The 知识库 (knowledge.rs:
 //!   `pieces`, at most `MAX_CHUNKS` a file) and search.db's records (search/text.rs) cut this way.
+//!   `CHUNKS` is the version of these rules for the 知识库's vectors (search.db `kb_docs.chunk_version`): bump it when
+//!   they change and every file is built again.
 //! - Retrieval keeps at most `LIMIT` passages: a pool of `POOL` ≥ `POOL_MIN` by similarity reordered by the rerank model,
 //!   or without it the best ≥ `MIN_SCORE` (knowledge.rs `retrieve`). A `Passage` carries its 知识库 source for its
 //!   citation (cite.rs) and is kept with the run (`run_passages`, reading.rs).
@@ -12,10 +14,11 @@ use serde::{Deserialize, Serialize};
 const TARGET: i64 = 240;
 const MAXIMUM: i64 = 320;
 pub const MAX_CHUNKS: usize = 5000;
+pub const CHUNKS: i64 = 1;
 pub const LIMIT: usize = 6;
 pub const MIN_SCORE: f32 = 0.35;
-/// v0.4: the pool the rerank model reorders (wider than what is sent).
-pub const POOL: usize = 20;
+/// The pool the rerank model reorders, in one request.
+pub const POOL: usize = super::rerank::CANDIDATES;
 pub const POOL_MIN: f32 = 0.30;
 
 // ---------- chunking ----------

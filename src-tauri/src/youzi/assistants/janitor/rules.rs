@@ -382,7 +382,7 @@ impl Protected {
     pub fn new(home: &str, site: &str) -> Self {
         let mut places: Vec<(String, &'static str)> = POMELO_DATA.iter().map(|p| (format!("{home}/{p}"), "Pomelo 的数据")).collect();
         places.push((format!("{home}/Library/Keychains"), "钥匙串"));
-        places.push((format!("{home}/Documents/LLM"), "本地模型"));
+        places.push((format!("{home}/Documents/Studio/LLM"), "本机模型"));
         places.push((format!("{home}/Documents/Seeker"), "Seeker 资料"));
         places.extend(SYSTEM.iter().map(|p| (p.to_string(), "系统")));
         Self { places, site: site.trim_end_matches('/').to_string() }
@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn protected_places() {
         let p = Protected::new("/Users/me", "/Users/me/Documents/Forge/personal-website");
-        assert_eq!(p.of("/Users/me/Documents/LLM/models/a.gguf"), Some("本地模型"));
+        assert_eq!(p.of("/Users/me/Documents/Studio/LLM/models/a.gguf"), Some("本机模型"));
         assert_eq!(p.of("/Users/me/Documents/Seeker"), Some("Seeker 资料"));
         assert_eq!(p.of("/Users/me/Library/Application Support/Pomelo OS/backups"), Some("Pomelo 的数据"));
         assert_eq!(p.of("/Users/me/Library/Keychains/login.keychain-db"), Some("钥匙串"));
@@ -444,8 +444,8 @@ mod tests {
         assert_eq!(p.of("/Users/me/Documents/Forge/personal-website/node_modules"), None);
         assert_eq!(p.of("/Users/me/Documents/Forge/personal-website/.astro"), None);
         // a folder holding a protected place is protected too (deleting it would take that along)
-        assert_eq!(p.of("/Users/me/Documents"), Some("本地模型"));
-        assert_eq!(p.of("/Users/me/Documents/LLMx"), None);
+        assert_eq!(p.of("/Users/me/Documents"), Some("本机模型"));
+        assert_eq!(p.of("/Users/me/Documents/Studio/LLMx"), None);
         assert_eq!(p.of("/Users/me/Downloads/a.dmg"), None);
     }
 

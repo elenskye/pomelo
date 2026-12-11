@@ -15,12 +15,16 @@
 //! - talk_chunks (v4, 2.0 P4): the main conversation's closed segments (youzi/tidy.rs) cut into pieces of a message (`text`
 //!   carries who said it), with their f32 vectors per model; recall.rs finds them.
 //! - v5: without 1.3's project file indexes (file_indexes, file_chunks).
+//! - v6 (2.1.1): every vector row says its space (youzi/embed.rs `Space`): `model` (the manifest's Hugging Face id, no
+//!   longer its key), `dimension` and `chunk_version` (the version of the rules that cut its kind's text: search/text.rs
+//!   `CHUNKS`, youzi/index.rs `CHUNKS`, tidy.rs `CHUNKS`, memory.rs `CHUNKS`). Only rows of the current space are read;
+//!   the rest count as not made yet. kb_docs keeps them per file (its chunks were made together).
 
 use crate::db;
 use rusqlite::Connection;
 use std::path::Path;
 
-pub const VERSION: i64 = 5;
+pub const VERSION: i64 = 6;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (
@@ -44,18 +48,22 @@ CREATE TABLE docs (
 ) STRICT;
 CREATE VIRTUAL TABLE docs_fts USING fts5(tokens, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
 CREATE TABLE vectors (
-  doc_id  INTEGER NOT NULL REFERENCES docs(id) ON DELETE CASCADE,
-  model   TEXT NOT NULL,
-  ordinal INTEGER NOT NULL,
+  doc_id        INTEGER NOT NULL REFERENCES docs(id) ON DELETE CASCADE,
+  model         TEXT NOT NULL,
+  dimension     INTEGER NOT NULL,
+  chunk_version INTEGER NOT NULL,
+  ordinal       INTEGER NOT NULL,
   hash    INTEGER NOT NULL,
   vector  BLOB NOT NULL,
   PRIMARY KEY (model, doc_id, ordinal)
 ) STRICT;
 CREATE INDEX vectors_by_doc ON vectors(doc_id);
 CREATE TABLE memory_vectors (
-  memory_id    INTEGER PRIMARY KEY,
-  model        TEXT NOT NULL,
-  content_hash TEXT NOT NULL,
+  memory_id     INTEGER PRIMARY KEY,
+  model         TEXT NOT NULL,
+  dimension     INTEGER NOT NULL,
+  chunk_version INTEGER NOT NULL,
+  content_hash  TEXT NOT NULL,
   vector       BLOB NOT NULL
 ) STRICT;
 CREATE TABLE kb_docs (
@@ -66,6 +74,8 @@ CREATE TABLE kb_docs (
   mtime     INTEGER NOT NULL,
   sha256    TEXT,
   model     TEXT,
+  dimension INTEGER,
+  chunk_version INTEGER,
   fresh     INTEGER NOT NULL DEFAULT 0,
   error     TEXT,
   UNIQUE (source_id, path)
@@ -84,6 +94,8 @@ CREATE TABLE talk_chunks (
   ordinal    INTEGER NOT NULL,
   message_id INTEGER NOT NULL,
   model      TEXT NOT NULL,
+  dimension  INTEGER NOT NULL,
+  chunk_version INTEGER NOT NULL,
   text       TEXT NOT NULL,
   vector     BLOB NOT NULL,
   PRIMARY KEY (segment_id, ordinal)

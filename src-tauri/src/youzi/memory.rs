@@ -2,7 +2,7 @@
 //! - Groups are mine (the 手册 adds, renames, orders, deletes an empty one); 柚子 files only into existing ones. A memo is
 //!   one thing, 1–80 characters, pinned (常驻: the whole layer goes with every sentence of the main conversation, temp
 //!   sessions and schedules' runs, `section`) or archive (档案: per sentence of the main conversation the vector service
-//!   picks 12 (cosine ≥ 0.30), the rerank model keeps 6 (`find_archive`); they go after the sentence and are kept with
+//!   picks 50 (cosine ≥ 0.30), the rerank model keeps 6 (`find_archive`); they go after the sentence and are kept with
 //!   the run in `run_memories`).
 //! - 柚子 writes through its tools (自己做, main conversation only: `TOOLS`), one undoable step each, a 「记下了」 line
 //!   under the reply. Rust turns down: over 80; relative time (今天、下周、最近… `RELATIVE`); what looks like a
@@ -19,10 +19,11 @@
 //!   in the main conversation lists what changed (after the reply being written; none for a full book's 整理 that changed
 //!   nothing). The history pointing at a reply regenerated away leads to its new one (`replaced`). What it is
 //!   told is mine to change (prompts.rs `TIDY_KEY`; the JSON stays the program's).
-//! - Vectors are a cache in search.db (`memory_vectors`, keyed by memo id with the text's hash).
+//! - Vectors are a cache in search.db (`memory_vectors`, keyed by memo id with the text's hash and the space: embed.rs
+//!   `Space`, `CHUNKS`).
 
 use super::data::{Answer, Rec};
-use super::embed::{self, Input};
+use super::embed::{self, Input, Space};
 use super::store::{self, NOW};
 use crate::modules::common::{err, Tx};
 use crate::modules::todo::today;
@@ -38,15 +39,17 @@ pub const MAX_CHARS: usize = 80;
 pub const PINNED_MAX: usize = 80;
 pub const STALE_DAYS: i64 = 60;
 /// Archive memos per sentence: the pool and what is kept.
-const POOL: usize = 12;
+const POOL: usize = super::rerank::CANDIDATES;
 const POOL_MIN: f32 = 0.30;
 pub const LIMIT: usize = 6;
 /// Without the rerank model.
 const MIN_SCORE: f32 = 0.35;
 /// A new memo this like another isn't added.
 const SAME: f32 = 0.9;
-/// A rerank score that counts as 用到.
-const USE_MIN: f32 = 0.3;
+/// A rerank score that counts as 用到 (jina-reranker-v3.5's cosine: related ≥ 0.19, unrelated 99th percentile −0.02).
+const USE_MIN: f32 = 0.2;
+/// Version of what a memo's vector is made from (its whole text): search.db `memory_vectors.chunk_version`.
+pub const CHUNKS: i64 = 1;
 /// I asked for a 整理 (a preference: not undone).
 pub const TIDY_PREF: &str = "memo.tidy";
 
@@ -538,10 +541,10 @@ fn hash(content: &str) -> String {
     super::pdf::sha256_hex(content.as_bytes())
 }
 
-fn cached(search: &Connection, model: &str) -> Result<Vec<(i64, String, Vec<f32>)>, String> {
-    let mut st = search.prepare("SELECT memory_id, content_hash, vector FROM memory_vectors WHERE model = ?1").map_err(err)?;
+fn cached(search: &Connection, space: &Space) -> Result<Vec<(i64, String, Vec<f32>)>, String> {
+    let mut st = search.prepare("SELECT memory_id, content_hash, vector FROM memory_vectors WHERE model = ?1 AND dimension = ?2 AND chunk_version = ?3").map_err(err)?;
     let rows = st
-        .query_map([model], |r| {
+        .query_map(params![space.model, space.dimension, space.chunks], |r| {
             let b: Vec<u8> = r.get(2)?;
             Ok((r.get(0)?, r.get(1)?, b.chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect()))
         })
@@ -549,13 +552,13 @@ fn cached(search: &Connection, model: &str) -> Result<Vec<(i64, String, Vec<f32>
     rows.collect::<Result<_, _>>().map_err(err)
 }
 
-fn save_vector(search: &Connection, id: i64, model: &str, content_hash: &str, v: &[f32]) -> Result<(), String> {
+fn save_vector(search: &Connection, id: i64, space: &Space, content_hash: &str, v: &[f32]) -> Result<(), String> {
     let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
     search
         .execute(
-            "INSERT INTO memory_vectors (memory_id, model, content_hash, vector) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(memory_id) DO UPDATE SET model = excluded.model, content_hash = excluded.content_hash, vector = excluded.vector",
-            params![id, model, content_hash, bytes],
+            "INSERT INTO memory_vectors (memory_id, model, dimension, chunk_version, content_hash, vector) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(memory_id) DO UPDATE SET model = excluded.model, dimension = excluded.dimension, chunk_version = excluded.chunk_version, content_hash = excluded.content_hash, vector = excluded.vector",
+            params![id, space.model, space.dimension, space.chunks, content_hash, bytes],
         )
         .map(|_| ())
         .map_err(err)
@@ -565,7 +568,8 @@ fn save_vector(search: &Connection, id: i64, model: &str, content_hash: &str, v:
 async fn vectors(app: &AppHandle, memos: &[Memo], query: &str, input: Input) -> Result<(Vec<Vec<f32>>, Vec<f32>), String> {
     let st = app.state::<AppState>();
     let model = embed::prepare(app).await?;
-    let have = st.search.with_db(|c| cached(c, &model.key))?;
+    let space = Space::of(&model, CHUNKS);
+    let have = st.search.with_db(|c| cached(c, &space))?;
     let mut out: Vec<Option<Vec<f32>>> = memos.iter().map(|m| have.iter().find(|h| h.0 == m.id && h.1 == hash(&m.content)).map(|h| h.2.clone())).collect();
     let missing: Vec<usize> = (0..memos.len()).filter(|i| out[*i].is_none()).collect();
     if !missing.is_empty() {
@@ -574,7 +578,7 @@ async fn vectors(app: &AppHandle, memos: &[Memo], query: &str, input: Input) -> 
         if made.len() != missing.len() {
             return Err("向量服务返回的数量不对。".into());
         }
-        st.search.with_db(|c| missing.iter().zip(&made).try_for_each(|(i, v)| save_vector(c, memos[*i].id, &model.key, &hash(&memos[*i].content), v)))?;
+        st.search.with_db(|c| missing.iter().zip(&made).try_for_each(|(i, v)| save_vector(c, memos[*i].id, &space, &hash(&memos[*i].content), v)))?;
         for (i, v) in missing.into_iter().zip(made) {
             out[i] = Some(v);
         }

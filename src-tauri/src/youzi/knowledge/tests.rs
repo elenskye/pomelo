@@ -10,6 +10,11 @@ fn mock_rt() -> (Runtime, ServiceModel) {
     (rt, m)
 }
 
+/// The mock embedding model's space for the 知识库.
+fn mock_space() -> Space {
+    Space::of(&mock_rt().1, index::CHUNKS)
+}
+
 /// Builds every pending doc of `source` the way `drain` does; (passages embedded, passages whose
 /// vector was kept).
 pub async fn build_source(youzi: &Connection, search: &Connection, source: i64, rt: &Runtime, model: &ServiceModel) -> (usize, usize) {
@@ -18,8 +23,9 @@ pub async fn build_source(youzi: &Connection, search: &Connection, source: i64, 
 
 pub async fn build_with(youzi: &Connection, search: &Connection, scans: &Scans, source: i64, rt: &Runtime, model: &ServiceModel) -> (usize, usize) {
     let src = super::source(youzi, source).unwrap();
+    let space = Space::of(model, index::CHUNKS);
     let (mut embedded, mut kept) = (0, 0);
-    while let Some(doc) = next_pending(search, &[source], &model.key).unwrap() {
+    while let Some(doc) = next_pending(search, &[source], &space).unwrap() {
         match read_doc(youzi, scans, &src, &doc) {
             Err(e) => fail(search, &doc, &e).unwrap(),
             Ok((read, waiting)) => {
@@ -27,15 +33,15 @@ pub async fn build_with(youzi: &Connection, search: &Connection, scans: &Scans, 
                 let (name, sha, segs) = read;
                 if let Some(e) = scan {
                     fail(search, &doc, e).unwrap();
-                } else if doc.error.is_none() && doc.sha256.as_deref() == Some(sha.as_str()) && doc.model.as_deref() == Some(model.key.as_str()) {
+                } else if doc.error.is_none() && doc.sha256.as_deref() == Some(sha.as_str()) && doc.made_in(&space) {
                     unchanged(search, &doc).unwrap();
                 } else {
-                    let old = if doc.model.as_deref() == Some(model.key.as_str()) { old_vectors(search, doc.id).unwrap() } else { HashMap::new() };
+                    let old = if doc.made_in(&space) { old_vectors(search, doc.id).unwrap() } else { HashMap::new() };
                     match embed_doc(rt, model, &name, &segs, &old).await.unwrap() {
                         Ok(made) => {
                             let reused = made.iter().filter(|m| old.contains_key(&(m.label.clone(), m.content.clone()))).count();
                             (embedded, kept) = (embedded + made.len() - reused, kept + reused);
-                            save(search, &doc, &sha, &model.key, &made).unwrap()
+                            save(search, &doc, &sha, &space, &made).unwrap()
                         }
                         Err(e) => fail(search, &doc, &e).unwrap(),
                     }
@@ -137,13 +143,13 @@ fn scans_find_new_changed_and_gone_files() {
     let s = crate::search::store::tests::memory_db();
     assert!(apply_scan(&s, 1, &seen).unwrap());
     assert!(!apply_scan(&s, 1, &seen).unwrap());
-    assert_eq!(next_pending(&s, &[1], "m").unwrap().unwrap().path, "a.md");
+    assert_eq!(next_pending(&s, &[1], &mock_space()).unwrap().unwrap().path, "a.md");
     // an image is listed, never built
     assert!(is_image("图.png") && is_image("x/Y.JPG") && !is_image("a.md"));
     apply_scan(&s, 2, &seen[1..2]).unwrap();
-    assert!(next_pending(&s, &[2], "m").unwrap().is_none());
+    assert!(next_pending(&s, &[2], &mock_space()).unwrap().is_none());
     let src2 = Source { id: 2, library_id: 1, kind: "folder".into(), name: "图库".into(), path: Some(root.display().to_string()), url: None, artifact_id: None, deleted: false, cloud: true };
-    let v = source_view(&s, src2, "m").unwrap();
+    let v = source_view(&s, src2, &mock_space()).unwrap();
     assert_eq!((v.files, v.images, v.pending), (0, 1, 0));
     let mut later = seen.clone();
     later[0].mtime += 1;
@@ -270,7 +276,7 @@ fn scans_are_recognized_in_the_background_then_built_again() {
     sc.unqueue(f, "旧扫描.pdf").unwrap();
     assert_eq!(scans::adopt(&s, &sc).unwrap(), 1);
     assert!(sc.is_queued(f, "旧扫描.pdf").unwrap());
-    let v = source_view(&s, source(&c, f).unwrap(), &model.key).unwrap();
+    let v = source_view(&s, source(&c, f).unwrap(), &Space::of(&model, index::CHUNKS)).unwrap();
     assert_eq!((v.files, v.scans, v.ready), (1, 2, 1));
     // the worker, a file at a time (the old scan reads nothing), each built again
     let fake = |_: &engine_pdf::Document, page: u32, _: &engine_pdf::Cancel| Ok::<_, String>(format!("Recognized words of page {page}"));
@@ -285,10 +291,10 @@ fn scans_are_recognized_in_the_background_then_built_again() {
     assert_eq!(labels("论文.pdf"), ["第 1 页", "第 2 页", "第 3 页", "第 4 页 · 本机识别"]);
     let list = docs(&s, f).unwrap();
     assert_eq!(list.iter().find(|d| d.path == "旧扫描.pdf").unwrap().error.as_deref(), Some(scans::NOTHING));
-    assert!(next_pending(&s, &[f], &model.key).unwrap().is_none());
-    let v = source_view(&s, source(&c, f).unwrap(), &model.key).unwrap();
+    assert!(next_pending(&s, &[f], &Space::of(&model, index::CHUNKS)).unwrap().is_none());
+    let v = source_view(&s, source(&c, f).unwrap(), &Space::of(&model, index::CHUNKS)).unwrap();
     assert_eq!((v.files, v.scans, v.ready), (2, 1, 2));
-    let hits = similar(&s, &[f], &model.key, &embed::mock_vector("Recognized words of page 2"), 20, -1.0).unwrap();
+    let hits = similar(&s, &[f], &Space::of(&model, index::CHUNKS), &embed::mock_vector("Recognized words of page 2"), 20, -1.0).unwrap();
     assert!(hits.iter().any(|h| h.path == "扫描.pdf" && h.label == "第 2 页 · 本机识别" && h.content.contains("page 2")));
     // reading it whole uses what was recognized
     let l = listed(&s, &Scope { libraries: vec!["生活".into()], sources: vec![(source(&c, f).unwrap(), "生活".into())], skipped: vec![] }).unwrap().into_iter().find(|l| l.path == "扫描.pdf").unwrap();
@@ -312,12 +318,12 @@ fn building_keeps_unchanged_passages_and_retrieval_ranks() {
     scan_one(&c, &s, f);
     build_all(&c, &s, f);
     let list = docs(&s, f).unwrap();
-    let model = mock_rt().1.key;
+    let model = mock_space();
     assert_eq!(list.len(), 3);
     assert!(list.iter().any(|d| d.path == "坏.pdf" && d.error.is_some() && d.fresh));
     assert!(list.iter().any(|d| d.path == "证书扫描.pdf" && is_scan(d.error.as_deref())));
     let good = list.iter().find(|d| d.path == "租房.md").unwrap().clone();
-    assert!(good.fresh && good.model.as_deref() == Some(model.as_str()));
+    assert!(good.fresh && good.made_in(&model));
     assert!(next_pending(&s, &[f], &model).unwrap().is_none());
     let v = source_view(&s, source(&c, f).unwrap(), &model).unwrap();
     // a scanned PDF is counted apart, like an image (by name only), not as unreadable
@@ -329,7 +335,13 @@ fn building_keeps_unchanged_passages_and_retrieval_ranks() {
     assert_eq!(hits[0].label, "押金");
     let p = passage(&hits[0], &sc);
     assert_eq!((p.label.as_str(), p.kb.as_ref().unwrap().path.as_str(), p.kb.as_ref().unwrap().library.as_str()), ("租房.md · 押金", "租房.md", "生活"));
-    assert!(similar(&s, &[f], "another-model", &embed::mock_vector("押金"), 6, 0.1).unwrap().is_empty());
+    assert!(similar(&s, &[f], &Space { model: "another-model".into(), ..model.clone() }, &embed::mock_vector("押金"), 6, 0.1).unwrap().is_empty());
+    // other chunk rules or another dimension: the file is built again, its old passages aren't searched
+    let newer = Space { chunks: model.chunks + 1, ..model.clone() };
+    assert!(similar(&s, &[f], &newer, &embed::mock_vector("押金"), 6, 0.1).unwrap().is_empty());
+    assert_eq!(next_pending(&s, &[f], &newer).unwrap().unwrap().path, "租房.md");
+    assert_eq!(next_pending(&s, &[f], &Space { dimension: 1024, ..model.clone() }).unwrap().unwrap().path, "租房.md");
+    assert_eq!(source_view(&s, source(&c, f).unwrap(), &newer).unwrap().ready, 0);
     // only under a sub-folder (Seeker's 公司资料)
     assert!(similar_under(&s, &[f], &model, &embed::mock_vector("押金怎么退"), 6, 0.1, "别的公司/").unwrap().is_empty());
     assert_eq!(similar_under(&s, &[f], &model, &embed::mock_vector("押金怎么退"), 6, 0.1, "租房").unwrap()[0].label, "押金");
@@ -426,7 +438,7 @@ fn real_knowledge() {
         let t = std::time::Instant::now();
         let (embedded, _) = build_source(&c, &s, src, &rt, &model).await;
         println!("build: {embedded} passages in {:.1} s ({})", t.elapsed().as_secs_f32(), model.key);
-        let v = source_view(&s, super::source(&c, src).unwrap(), &model.key).unwrap();
+        let v = source_view(&s, super::source(&c, src).unwrap(), &Space::of(&model, index::CHUNKS)).unwrap();
         println!("files {} · ready {} · pending {} · failed {:?}", v.files, v.ready, v.pending, v.failed.iter().map(|f| format!("{}：{}", f.path, f.error)).collect::<Vec<_>>());
         if (v.files, v.ready, v.failed.len()) != (9, 8, 1) {
             problems.push(format!("expected 9 files, 8 ready, 1 failed; got {} / {} / {}", v.files, v.ready, v.failed.len()));
@@ -438,7 +450,7 @@ fn real_knowledge() {
                 let t = std::time::Instant::now();
                 let qv = embed::embed(rt, model, std::slice::from_ref(&q), Input::PassageQuery).await.map_err(String::from).unwrap().remove(0);
                 let ids: Vec<i64> = scope.ids().into_iter().collect();
-                let pool: Vec<Passage> = similar(s, &ids, &model.key, &qv, index::POOL, index::POOL_MIN).unwrap().iter().map(|h| passage(h, scope)).collect();
+                let pool: Vec<Passage> = similar(s, &ids, &Space::of(model, index::CHUNKS), &qv, index::POOL, index::POOL_MIN).unwrap().iter().map(|h| passage(h, scope)).collect();
                 let texts: Vec<String> = pool.iter().map(|p| format!("{}\n{}", p.label, p.content)).collect();
                 let scores = rerank::scores(rt, rerank_model, &q, &texts).await.unwrap();
                 let picked = rerank::order(&pool, &scores, index::LIMIT);
@@ -477,7 +489,7 @@ fn real_knowledge() {
         write("租房/看房记录.md", "# 看房记录\n\n## 10 月 5 日 · 朝阳区两居\n\n朝南，采光很好，离地铁 600 米，通勤 35 分钟。月租 6800，押一付三。中介说可以谈到 6500。\n\n## 10 月 12 日 · 海淀一居\n\n朝北，有点暗，但小区安静，楼下有菜市场。月租 5200，押二付一。房东自己住在隔壁楼。\n\n## 结论\n\n10 月 19 日签了朝阳那套，月租谈到 6500，11 月 1 日搬家。");
         let (seen, _) = walk(&root).unwrap();
         apply_scan(&s, src, &seen).unwrap();
-        let pending = next_pending(&s, &[src], &model.key).unwrap().map(|d| d.path);
+        let pending = next_pending(&s, &[src], &Space::of(&model, index::CHUNKS)).unwrap().map(|d| d.path);
         let (embedded, kept) = build_source(&c, &s, src, &rt, &model).await;
         println!("\nafter an edit: pending {pending:?}, embedded {embedded}, kept {kept}");
         if pending.as_deref() != Some("租房/看房记录.md") || embedded == 0 {

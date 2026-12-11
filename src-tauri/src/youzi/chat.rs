@@ -790,7 +790,7 @@ pub enum StreamEvent {
     Janitor { cards: Vec<janitor::Card> },
     /// 委派 (2.0 P7): the reply's 委派卡 so far, after each one.
     Delegations { list: Vec<super::delegate::Delegation> },
-    /// Waiting for the local model (it is answering something else) / its turn now.
+    /// Waiting before asking a cloud service again (busy, a burst limit) / asking now.
     Queued { on: bool },
     /// The main conversation: what the question recalled from long ago (recall.rs), or why nothing was.
     Recalled { list: Vec<super::recall::Recalled>, note: Option<String>, memories: Vec<UsedMemory> },
@@ -830,7 +830,7 @@ pub struct Shared {
     channel: Channel<StreamEvent>,
     /// Reading in segments now (also in the status: a page that lost the stream still shows it).
     reading: Mutex<Option<Reading>>,
-    /// Waiting for the local model's turn (also in the status).
+    /// Waiting before asking a cloud service again (also in the status).
     queued: AtomicBool,
     /// ASK: waiting for my answer (also in the status).
     ask: ask::Gate,
@@ -849,7 +849,7 @@ pub struct Reading {
 struct Active {
     run_id: i64,
     session_id: i64,
-    /// "local:<key>" | "cloud:<id>"
+    /// "cloud:<id>"
     model: String,
     shared: Arc<Shared>,
     task: Option<tauri::async_runtime::JoinHandle<()>>,
@@ -866,7 +866,7 @@ pub struct ActiveRun {
     pub model: String,
     /// Reading material in segments: where it is.
     pub reading: Option<Reading>,
-    /// Waiting for the local model.
+    /// Waiting before asking a cloud service again.
     pub queued: bool,
     /// ASK: waiting for my answer.
     pub asking: bool,
@@ -890,9 +890,9 @@ impl Runs {
     pub fn busy_in(&self, session_id: i64) -> bool {
         self.lock().iter().any(|a| a.session_id == session_id)
     }
-    /// Some run uses `model` ("cloud:<id>"), or with "local", any local model.
+    /// Some run uses `model` ("cloud:<id>").
     pub fn using(&self, model: &str) -> bool {
-        self.lock().iter().any(|a| if model == "local" { a.model.starts_with("local:") } else { a.model == model })
+        self.lock().iter().any(|a| a.model == model)
     }
     pub fn holds(&self, run_id: i64) -> bool {
         self.lock().iter().any(|a| a.run_id == run_id)
@@ -1033,7 +1033,7 @@ async fn compose(app: &AppHandle, shared: &Shared, route: &Route, request: &Requ
     if request.sources.is_empty() {
         return Ok((plain.0, plain.1, false, None));
     }
-    // images go to cloud models only; the text says which (a local model tells the user it can't see them)
+    // images go to cloud models only; the text says which (the mock model says it can't see them)
     let vision = route.model.starts_with("cloud:");
     let sources: Vec<reading::Source> = request
         .sources
@@ -1151,7 +1151,7 @@ fn page_note(n: usize) -> String {
 }
 
 const IMAGE_SENT: &str = "（图片随这条消息附上）";
-const IMAGE_NOT_SEEN: &str = "（现在用的是本地模型，看不了图片：只知道附了这张图，看不到内容。请在回答开头说明这一点，并提醒换成云端模型再问。）";
+const IMAGE_NOT_SEEN: &str = "（现在的模型看不了图片：只知道附了这张图，看不到内容。请在回答开头说明这一点。）";
 /// What an image takes in the window (a 1568-px image is about this many tokens).
 const IMAGE_TOKENS: i64 = 1600;
 /// Images sent with one question at most (the latest).
@@ -1634,7 +1634,7 @@ impl AppHost<'_> {
         let failed = |label: String, why: String| data::Answer { module: None, label: format!("读文件 · {label}"), state: "failed", text: format!("没成：{why}"), records: vec![] };
         let look = args["view"] == "look";
         if look && !matches!(self.target, Target::Cloud { .. }) {
-            return failed("看图".into(), "只有云端模型能看图片（现在用的是本地模型，告诉用户换云端模型再问）".into());
+            return failed("看图".into(), "现在的模型看不了图片".into());
         }
         if look && self.looked >= MAX_IMAGES {
             return failed("看图 · 太多了".into(), format!("这条回答已经看了 {MAX_IMAGES} 张图片，不能再看了。"));
@@ -2053,7 +2053,7 @@ async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_json::Value], 
             } else {
                 host.lookup(call, budget).await
             };
-            // saved before anything else awaits (a local model's count does): a reply stopped by 插话 right after a call
+            // saved before anything else awaits: a reply stopped by 插话 right after a call
             // (a memo written) still shows what it did
             host.record(position, round, call, Query::of(&answer));
             position += 1;
@@ -2089,10 +2089,6 @@ async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, mut request
     {
         let mut b = shared.buf.lock().unwrap_or_else(|e| e.into_inner());
         b.window = Some(window);
-        if !request.notice.is_empty() {
-            b.content = request.notice.clone();
-            let _ = shared.channel.send(StreamEvent::Content { text: request.notice.clone() });
-        }
     }
     // 年度总结: the year read whole (or month by month) instead of answering with lookups
     if let Some(year) = request.yearly.clone() {
@@ -2373,8 +2369,7 @@ async fn prepare(app: &AppHandle, session_id: i64) -> Result<Route, String> {
     // a 子对话's own 模型预设 (2.0 P6; a deleted one: 柚子现在选的)
     let own = st.youzi.with_db(|c| Ok(if super::talk::kind(c, session_id)? == super::talk::SIDE { super::library::setup(c, session_id)?.profile } else { None })).ok().flatten();
     match own {
-        // a local one is started when it isn't running (as picking it in the header does)
-        Some(code) => super::schedule::route(&st.youzi, Some(&code)).await.map(|r| r.0),
+        Some(code) => super::schedule::route(&st.youzi, Some(&code)),
         None => st.youzi.target(),
     }
 }

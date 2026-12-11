@@ -352,7 +352,7 @@ fn mock_mode_never_borrows_excel() {
     assert!(enginekit::adjust("excel_calc", json!({}), true, 4, false).is_err());
     assert!(enginekit::adjust("excel_pages", json!({}), true, 4, false).is_err());
     assert!(enginekit::adjust("excel_read", json!({ "recalc": true }), true, 4, false).unwrap().get("recalc").is_none());
-    // a local model: no page images
+    // a model that can't see images: no page images
     assert!(enginekit::adjust("excel_pages", json!({}), false, 4, true).is_err());
     assert_eq!(enginekit::adjust("excel_pages", json!({ "limit": 9 }), true, 2, true).unwrap()["limit"], 2);
     // Word's: never in mock mode; page images a cloud model's only

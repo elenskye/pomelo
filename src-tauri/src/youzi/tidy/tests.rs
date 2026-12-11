@@ -3,6 +3,11 @@ use crate::youzi::embed::mock_vector;
 use crate::youzi::recall;
 use crate::youzi::store::tests::memory_db;
 
+/// The mock embedding model's space for the main conversation's chunks.
+pub(crate) fn mock_space() -> Space {
+    Space::of(&crate::youzi::catalog::preview().embedding.remove(0), CHUNKS)
+}
+
 /// A message at `at` (UTC ISO).
 pub(crate) fn say(c: &Connection, session: i64, role: &str, text: &str, at: &str) -> i64 {
     c.execute("INSERT INTO messages (session_id, role, content, state, created_at) VALUES (?1, ?2, ?3, 'complete', ?4)", params![session, role, text, at]).unwrap();
@@ -203,14 +208,17 @@ fn thirty_days_are_summarised_folded_and_recalled() {
     let e = earlier(&c, s, from).unwrap();
     assert!(e.items[0].0.contains("10 月") && e.items[0].1.starts_with("模拟月摘要"), "{:?}", e.items);
     // chunks, then a late question recalls the early sentence
-    for seg in unchunked(&c, &search, s, "mock").unwrap() {
+    for seg in unchunked(&c, &search, s, &mock_space()).unwrap() {
         let ps = pieces(&lines(&c, s, seg.first_id - 1, seg.last_id).unwrap());
         let vs: Vec<Vec<f32>> = ps.iter().map(|p| mock_vector(&p.1)).collect();
-        save_chunks(&search, seg.id, "mock", &ps, &vs).unwrap();
+        save_chunks(&search, seg.id, &mock_space(), &ps, &vs).unwrap();
     }
-    assert!(unchunked(&c, &search, s, "mock").unwrap().is_empty());
-    let chunks = recall::chunks(&search, "mock", from).unwrap();
+    assert!(unchunked(&c, &search, s, &mock_space()).unwrap().is_empty());
+    let chunks = recall::chunks(&search, &mock_space(), from).unwrap();
     assert!(chunks.iter().all(|x| x.message < from));
+    // another dimension or other chunk rules: not made yet
+    assert!(recall::chunks(&search, &Space { chunks: CHUNKS + 1, ..mock_space() }, from).unwrap().is_empty());
+    assert_eq!(unchunked(&c, &search, s, &Space { dimension: 1024, ..mock_space() }).unwrap().len(), unchunked(&c, &search, s, &Space::default()).unwrap().len());
     let question = "我当初定的雅思目标总分是多少来着？";
     let q = mock_vector(question);
     let pool = recall::pool(&q, &chunks);
