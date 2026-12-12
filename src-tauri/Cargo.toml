@@ -51,20 +51,20 @@ tauri-plugin-global-shortcut = "2"
 # Engines (1.3.0: all in agent-engine, one repo, one tag; Pith decisions/0053). 柚子's engine tools are not built in: they
 # come from the installed `engine` command (engine-core's runtime, youzi/skills/enginekit.rs). What Pomelo calls itself
 # (Pub2MD, the 知识库's PDFs, scans, citations' pages) still uses the crates.
-engine-core = { git = "https://github.com/elenskye/agent-engine", tag = "v1.2.0" }
+engine-core = { git = "https://github.com/elenskye/agent-engine", tag = "v1.2.1" }
 # PDF (v1.2): `pdfium` puts lost ligatures back (PDFium linked statically, scripts/pdfium.sh); `fake` is the simulated
 # Mathpix of mock mode (Pub2MD)
-engine-pdf = { git = "https://github.com/elenskye/agent-engine", tag = "v1.2.0", features = ["pdfium", "fake"] }
+engine-pdf = { git = "https://github.com/elenskye/agent-engine", tag = "v1.2.1", features = ["pdfium", "fake"] }
 # Excel / CSV attachments into segments (youzi/office.rs); 柚子's Excel tools are the installed `engine`'s
-engine-excel = { git = "https://github.com/elenskye/agent-engine", tag = "v1.2.0" }
+engine-excel = { git = "https://github.com/elenskye/agent-engine", tag = "v1.2.1" }
 # Word (2.1.0): 保存为 Word, Rater's 速查卡 (`create`), Seeker's resume from the built-in template (`fill` lines),
 # a resume's text (`read`); youzi/word.rs. 柚子's Word tools are the installed `engine`'s
-engine-word = { git = "https://github.com/elenskye/agent-engine", tag = "v1.2.0" }
+engine-word = { git = "https://github.com/elenskye/agent-engine", tag = "v1.2.1" }
 # 只读 MCP over HTTP (2.1 P4): Muse reaches pomelo-mcp through a tunnel; a small sync server, no tokio
 tiny_http = "0.12"
 
 [dev-dependencies]
-engine-pdf = { git = "https://github.com/elenskye/agent-engine", tag = "v1.2.0", features = ["pdfium", "samples"] }
+engine-pdf = { git = "https://github.com/elenskye/agent-engine", tag = "v1.2.1", features = ["pdfium", "samples"] }
 
 [profile.release]
 codegen-units = 1
