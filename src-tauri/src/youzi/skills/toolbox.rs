@@ -7,16 +7,17 @@
 //!   card (work.rs `file_edits`, one file per reply); since 2.1.0 P6 (站主 2026-12-10, fileundo.rs) written by 柚子 at
 //!   the reply's end, with 撤销 on the card — a held file (protected; mock mode outside its folders) only when the user
 //!   ticks and confirms.
-//! - Excel 工具箱 and Word 工具箱 (v2.1.0) are the engine's excel_* and word_* tools: the files here (`editable_excel`:
+//! - Excel 工具箱 and Word 工具箱 are the engine's excel_* and word_* tools: the files here (`editable_excel`:
 //!   .xlsx, .xlsm, .csv, .tsv; `editable_word`: .docx, .docm), their write tools changing the file the same way
 //!   (drafts.rs). Pomelo's own Word 工具箱 (`pomelo_word`) is gone.
 //! - VAULT (janitor/rules.rs `sealed`) is never listed, even from a 知识库.
-//! - Nothing here writes a file (drafts.rs `land` does, at the reply's end). 定时任务 get the toolboxes too (v0.8):
+//! - Nothing here writes a file (drafts.rs `land` does, at the reply's end). 定时任务 get the toolboxes too:
 //!   their changes land the same way, a held card waits in the conversation they wrote (chat.rs).
 
 use crate::youzi::data::Answer;
 use crate::youzi::knowledge::{self, Scope};
 use crate::youzi::reading::{Kind, Source};
+use crate::youzi::drafts::ext;
 use crate::youzi::{context, files, work};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -47,10 +48,6 @@ pub struct Editable {
     pub name: String,
     pub path: String,
     pub from: String,
-}
-
-fn ext(p: &str) -> String {
-    Path::new(p).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
 fn fits_text(p: &str) -> bool {
@@ -126,7 +123,7 @@ fn files_that(youzi: &Connection, search: Option<&Connection>, sources: &[Source
 }
 
 fn failed(what: &str, label: &str, why: &str) -> Answer {
-    Answer { module: None, label: format!("{what} · {label}"), state: "failed", text: format!("没成：{why}"), records: vec![] }
+    Answer::failed(format!("{what} · {label}"), format!("没成：{why}"))
 }
 
 /// The file `want` names: its name, its path, or a part of its name (one).

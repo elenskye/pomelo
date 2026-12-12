@@ -1,6 +1,6 @@
 //! Files the user adds (attachments; the 知识库's Inbox keeps them too, knowledge.rs):
 //! - Formats: .txt / .text (UTF-8, or UTF-16 with a BOM), .md / .markdown, .pdf (engine-pdf; pages with
-//!   text — a scanned PDF is refused); since v0.4.5 Word, PowerPoint, Excel / CSV, images and saved web
+//!   text — a scanned PDF is refused); Word, PowerPoint, Excel / CSV, images and saved web
 //!   pages (office.rs). Only a regular file the user chose (no folders, no symlinks), at most 200 MB,
 //!   with some text (images have none).
 //! - Adding copies the bytes into youzi-files/ (random name, never overwriting) and extracts the text

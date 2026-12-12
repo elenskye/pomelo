@@ -1,4 +1,4 @@
-//! 速记小窗 (v0.8): ⌥Space anywhere (a global shortcut) shows a small window of Pomelo's own (label
+//! 速记小窗: ⌥Space anywhere (a global shortcut) shows a small window of Pomelo's own (label
 //! `capture`, page capture.html) to jot a 念念不忘 note, a 一步一步 task, or ask 柚子. Rules:
 //! - Same pomelo.db, undo history and menu bar as the main window: a saved note / task is one ⌘Z step
 //!   (the main window's ⌘Z, or 撤销 right after saving); the main window is told (`capture-saved`), also
@@ -17,7 +17,7 @@
 //!   not undoable, the draft stays.
 //! - A tab whose module is hidden (念念不忘, 一步一步, 柚子; 翻译 also with Translator; 提示词 with 柚子) is not offered.
 //! - 翻译 is 柚子's Translator (assistants/translate.rs, its own commands and 上一次): nothing of it in the draft.
-//! - 提示词 (2.0 P8) is 柚子's 提示词模板 (youzi/templates.rs, its own commands, undoable): copied to paste elsewhere,
+//! - 提示词 is 柚子's 提示词模板 (youzi/templates.rs, its own commands, undoable): copied to paste elsewhere,
 //!   made and edited here too; the page tells the main window (`capture-saved`).
 
 use crate::modules::common::{err, Tx};

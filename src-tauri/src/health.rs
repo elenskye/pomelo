@@ -1,4 +1,4 @@
-//! 体检 (设置 → 体检, v0.8): records worth a look, listed by what's wrong, each opening its record the way
+//! 体检 (设置 → 体检): records worth a look, listed by what's wrong, each opening its record the way
 //! ⌘K does (`Hit`). Read only, worked out each time; modules hidden in the 模块坞 are left out (made
 //! lists one by one). Never 芝麻开门.
 //! - 没分类的收支: no `kind_id`; a refund of a known expense follows that expense, so it isn't listed.

@@ -1,4 +1,4 @@
-//! 循序渐进 (v0.4.5): like 随意画画 — courses → lessons, called what the module says (custom.rs
+//! 循序渐进: like 随意画画 — courses → lessons, called what the module says (custom.rs
 //! `course_word` / `lesson_word`, default 课程 / 课节). Rules (all here):
 //! - 类型: each module its own kinds list (kinds.rs, module "progress/<id>", none to start); a lesson
 //!   has one or none (未分类; deleting a kind leaves its lessons 未分类).

@@ -1,4 +1,4 @@
-//! 2.0 P3: the main conversation and what goes with it (requirements「柚子（AI）· 主对话」).
+//! the main conversation and what goes with it (requirements「柚子（AI）· 主对话」).
 //! - Kinds (`sessions.kind`): main (one; migration 48 makes it, `main_id` again if it's missing; no title, never deleted,
 //!   no versions: chat.rs `begin_version`) · side (子对话, library.rs) · temp (the 小窗's and 速记's 问柚子: one each, in
 //!   no list, preference `temp.<slot>`; 新对话 drops it, 存成子对话 makes it a side one) · agent (Rater 复盘记录,
@@ -172,7 +172,7 @@ pub fn append(conn: &Connection, tag: &str, content: &str, run: Option<i64>) -> 
     append_to(conn, main_id(conn)?, tag, content, run)
 }
 
-/// The same at the end of a session's shown path (a 子对话 a 定时任务 writes into, 2.0 P6).
+/// The same at the end of a session's shown path (a 子对话 a 定时任务 writes into).
 pub fn append_to(conn: &Connection, main: i64, tag: &str, content: &str, run: Option<i64>) -> Result<i64, String> {
     let leaf = chat::leaf(conn, main)?;
     let tx = Tx::begin(conn)?;
@@ -285,19 +285,19 @@ pub async fn resume(app: AppHandle) {
 // ---------- what each kind is told ----------
 
 /// The system message's own part by kind: the floor, the persona (and the mood line) for the main conversation; the floor
-/// and the persona for temp sessions and schedules' runs; for a 子对话 (2.0 P6) the floor when it ticked any tools, the
+/// and the persona for temp sessions and schedules' runs; for a 子对话 the floor when it ticked any tools, the
 /// persona when 柚子的人格 is on, how to write the 记忆本 when 写记忆 is, then its own prompt; nothing for an agent's (they
 /// add theirs).
 pub fn system(conn: &Connection, session: i64) -> Result<String, String> {
     let (kind, own): (String, String) = conn.query_row("SELECT kind, instructions FROM sessions WHERE id = ?1", [session], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?.ok_or("找不到这个对话，可能已经被删除了")?;
     let persona = || super::prompts::persona(conn);
     Ok(match kind.as_str() {
-        // 2.0 P5: how it writes the 记忆本 (and, while the book is empty, that we've just met)
+        // how it writes the 记忆本 (and, while the book is empty, that we've just met)
         MAIN => {
             let first = if super::memory::list(conn)?.is_empty() { format!("\n\n{}", super::memory::FIRST_MEETING) } else { String::new() };
             format!("{}\n\n{}\n\n{}{first}\n\n{MOOD_RULE}", super::prompts::FLOOR, persona()?, super::memory::RULES)
         }
-        // a 委派's own conversation (2.0 P7): Worker the floor and its own prompt, DevJanitor nothing (its own is added)
+        // a 委派's own conversation: Worker the floor and its own prompt, DevJanitor nothing (its own is added)
         WORK => match super::delegate::agent_of(conn, session).as_deref() {
             Some("worker") => format!("{}\n\n{}", super::prompts::FLOOR, super::delegate::worker_prompt(&super::prompts::part(conn, super::delegate::WORKER_KEY))),
             Some(_) => String::new(),
@@ -473,7 +473,7 @@ pub async fn youzi_send_queued(app: AppHandle, session_id: i64, on_event: Channe
     send_queued(&app, session_id, on_event).await
 }
 
-/// 第一次见面 (2.0 P5): the main conversation is empty (and the 记忆本 too) — 柚子 opens it, the model writing its own
+/// 第一次见面: the main conversation is empty (and the 记忆本 too) — 柚子 opens it, the model writing its own
 /// greeting (no message of mine before it). None: there is something already.
 #[tauri::command]
 pub async fn youzi_greet(app: AppHandle, on_event: Channel<StreamEvent>) -> Result<Option<Sent>, String> {

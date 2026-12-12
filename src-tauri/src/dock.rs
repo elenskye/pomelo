@@ -1,4 +1,4 @@
-//! 模块坞 (v0.7 phase 1; requirements「界面外框」): the one line of live text under each module in the
+//! 模块坞 (requirements「界面外框」): the one line of live text under each module in the
 //! 模块坞 and its rows (「今天 3 件」). Read-only; a module with nothing worth saying is left out.
 //! Where the dock's categories, pins and hidden modules live: pomelo.db settings `ui.dock` and
 //! `ui.module_hidden` (the UI keeps them; not undoable).
@@ -129,7 +129,7 @@ pub fn live(conn: &Connection, today: &str) -> Result<Live, String> {
 /// youzi.db's part: conversations and the 助手 (`generating` / `pub2md_busy` come from memory).
 pub fn youzi_live(conn: &Connection, generating: bool, pub2md_busy: usize) -> Result<Live, String> {
     let mut out = Live::new();
-    // 2.0 P3: one main conversation; what joined it unseen (定时任务's results) is what's new
+    // one main conversation; what joined it unseen (定时任务's results) is what's new
     let unseen = crate::youzi::talk::unseen(conn);
     if generating {
         out.insert("youzi".into(), "正在写…".into());

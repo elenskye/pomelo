@@ -1,6 +1,6 @@
 //! Material sent with a question, and reading it in segments:
 //! - Sources, in order: attachments of earlier questions on the path and of this question, then the 知识库's retrieved
-//!   passages (grouped by page / section; v0.4.5). Each is labelled "文件名 · 第 3 页". Attachments (and images) only
+//!   passages (grouped by page / section). Each is labelled "文件名 · 第 3 页". Attachments (and images) only
 //!   earlier questions carried are `earlier`: the prompt puts them under their own heading as already given, so the
 //!   model doesn't take them for new ones (improve-9).
 //! - When the question with all of it fits the window, it goes in one request (attachments ask for
@@ -23,7 +23,7 @@ pub enum Kind {
     Attachment,
     /// A passage from the conversation's 知识库 (retrieved for the question).
     Knowledge,
-    /// A segment picked from long material (v0.4.5 阶段 9, skills/files.rs: the rest is read with 读文件).
+    /// A segment picked from long material (skills/files.rs: the rest is read with 读文件).
     Excerpt,
     /// An attached image (or one chosen as 资料): no text; chat.rs says whether this model sees it.
     Image,

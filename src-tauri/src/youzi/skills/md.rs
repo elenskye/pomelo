@@ -1,4 +1,4 @@
-//! The built-in skills' SKILL.md (2.0 P8): name, when to use it (`description`), how (the body). What a reply's 【技能】 part
+//! The built-in skills' SKILL.md: name, when to use it (`description`), how (the body). What a reply's 【技能】 part
 //! says about each comes from it (mod.rs `instructions_with`); I can change it in the 手册 (prompts.rs `skill.<key>`, one
 //! ⌘Z step, 恢复默认). The rest of that part stays the program's: the header, the PDF 工具箱's list of the tools this reply
 //! has, the 题库's shared rule, the 「要求用」 lines. A changed SKILL.md that no longer parses falls back to the default.

@@ -1,4 +1,4 @@
-//! 年度总结 (v0.4 phase 8; how it reads and writes: 第六轮问卷, requirements「柚子 · 定时任务、今日简报、年度总结」):
+//! 年度总结 (how it reads and writes: 第六轮问卷, requirements「柚子 · 定时任务、今日简报、年度总结」):
 //! the ready-made 定时任务 (builtin `yearly`, 12 月 31 日 21:00, youzi migration 13; editable, can be
 //! switched off / deleted) writes its year in a conversation, without looking things up.
 //! - Reads everything, January up to its month (立即运行 mid-year: so far): data.rs `month_part` per
@@ -219,7 +219,7 @@ pub fn letter_of(conn: &Connection, year: &str, whole: bool, with_private: bool)
     .map_err(err)
 }
 
-/// What counts as a talk with 柚子 (2.0 P3): each 子对话 not private (by the day it was made), and each day of the main
+/// What counts as a talk with 柚子: each 子对话 not private (by the day it was made), and each day of the main
 /// conversation I wrote on (its first question). Columns: day (MM-DD), when, title, first question.
 const TALKS: &str = "SELECT strftime('%m-%d', s.created_at, 'localtime'), s.created_at, s.title, (SELECT m.content FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1)
      FROM sessions s WHERE s.kind = 'side' AND NOT s.private AND date(s.created_at, 'localtime') BETWEEN ?1 AND ?2
@@ -233,7 +233,7 @@ pub fn talk_count(conn: &Connection, from: &str, to: &str) -> Result<i64, String
     conn.query_row(&format!("SELECT count(*) FROM ({TALKS})"), [from, to], |r| r.get(0)).map_err(err)
 }
 
-/// 【和柚子的对话】 of a month: what the main conversation's summary says (2.0 P4, tidy.rs) and the 子对话 started then
+/// 【和柚子的对话】 of a month: what the main conversation's summary says (tidy.rs) and the 子对话 started then
 /// (not 私密), each with its day and name. Empty: none.
 pub fn talks(conn: &Connection, month: &str) -> Result<String, String> {
     let (from, to) = (format!("{month}-01"), format!("{month}-31"));

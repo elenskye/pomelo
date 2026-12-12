@@ -7,7 +7,7 @@
 //!   asks again on demand. Not when nothing's to say, a backup is running or the conversation is busy.
 //! - The mock model proposes what the clues' `可以：` lines say (`mock_calls`).
 
-use super::super::agent::{self, Card};
+use super::super::agent::{self, answer, Card};
 use super::super::{rules, Janitor};
 use super::diff::{self, Diff, Skip};
 use super::hints::{tilde, Suggest};
@@ -140,10 +140,6 @@ pub fn situation(j: &Janitor, s: &Settings) -> String {
     }
     out.push_str(&super::pikpak::situation(j, s));
     out
-}
-
-fn answer(label: impl Into<String>, ok: bool, text: impl Into<String>) -> Answer {
-    Answer { module: None, label: label.into(), state: if ok { "ok" } else { "failed" }, text: text.into(), records: vec![] }
 }
 
 fn rows_text(rows: &[(String, u64, i64)], total: usize) -> String {

@@ -1,4 +1,4 @@
-//! 柚子 (v0.3): Pomelo's LLM service.
+//! 柚子: Pomelo's LLM service.
 //! Rules (requirements.md「柚子」):
 //! - Data: youzi.db (store.rs), never pomelo.db. Only Rust reads/writes it.
 //! - Models: six cloud services answer (cloud.rs, provider.rs); this Mac runs no language model. The embedding

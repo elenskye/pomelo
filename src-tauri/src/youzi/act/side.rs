@@ -1,4 +1,4 @@
-//! 开子对话 (2.0 P6): the main conversation proposes a 子对话 as an item of the reply's card (card.rs): its name, icon,
+//! 开子对话: the main conversation proposes a 子对话 as an item of the reply's card (card.rs): its name, icon,
 //! prompt and setup (library.rs `Setup`), maybe started from a template (named, or one called what the 子对话 is
 //! called). Before confirming I can change all of it on the card (`edit`). Proposing and editing check it by making it
 //! in a transaction rolled back; confirming makes it in one `with_youzi_undo` step (after the other items). 已撤销 = the
@@ -192,7 +192,7 @@ pub fn answer(result: Result<(usize, String, Vec<Field>), String>, run_id: i64, 
             records: vec![],
         },
         Err(e) if e.starts_with("缺：") => Answer { module: None, label: format!("{LABEL} · 缺信息"), state: "missing", text: e, records: vec![] },
-        Err(e) => Answer { module: None, label: format!("{LABEL} · 没提议"), state: "failed", text: format!("没有提议：{e}"), records: vec![] },
+        Err(e) => Answer::failed(format!("{LABEL} · 没提议"), format!("没有提议：{e}")),
     }
 }
 

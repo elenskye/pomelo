@@ -1,4 +1,4 @@
-//! 附件 (v0.4.5): files hung on records — 念念不忘 notes, 一步一步 tasks and goals, 见字如面 articles (v1.0: written
+//! 附件: files hung on records — 念念不忘 notes, 一步一步 tasks and goals, 见字如面 articles (written
 //! into the text by name, articles.rs). Rules:
 //! - Adding copies the file into <data>/attachments/ (random name, 0600, never overwriting), at most
 //!   200 MB, any kind; images (by extension) show as pictures, the rest open in their default app.

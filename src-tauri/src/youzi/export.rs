@@ -5,12 +5,12 @@
 //!   tree and runs). Questions list their attachments; replies fold their reading notes. The package also holds
 //!   附件/ with a copy of every file the conversation used (deleted ones are noted), linked from the Markdown; the
 //!   JSON keeps passages and memories per run (memories stay out of the Markdown).
-//! - Lookups in Pomelo (v0.3.5): replies show 「查了：…」 and fold what each lookup returned, in every
+//! - Lookups in Pomelo: replies show 「查了：…」 and fold what each lookup returned, in every
 //!   Markdown form; the JSON keeps them per message (with their records). A question
 //!   asked in the 小窗 shows 「带着：…」 (the page it went with) the same way.
-//! - Citations (v0.4): a reply is followed by 「来源」, the sources its text cites ([n] …), in every
+//! - Citations: a reply is followed by 「来源」, the sources its text cites ([n] …), in every
 //!   Markdown form; the JSON keeps every numbered source per run.
-//! - Cards (v0.4): a reply that proposed writes shows its card (state, each item, what got written)
+//! - Cards: a reply that proposed writes shows its card (state, each item, what got written)
 //!   in every Markdown form; the JSON keeps the card with its fields.
 
 use super::chat;

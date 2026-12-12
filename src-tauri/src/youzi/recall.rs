@@ -1,4 +1,4 @@
-//! 2.0 P4 回想: what a question in the main conversation brings back from long ago, the 翻旧对话 tool, and the days the
+//! 回想: what a question in the main conversation brings back from long ago, the 翻旧对话 tool, and the days the
 //! calendar marks (requirements「柚子（AI）· 主对话」).
 //! - Every question (no model): the question and the two turns before it are embedded and matched against the chunks
 //!   of closed segments (tidy.rs, search.db `talk_chunks`) that end before the recent text; the POOL best at POOL_MIN

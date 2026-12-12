@@ -1,4 +1,4 @@
-//! 「自己做」 tools (2.0 P2): 柚子 changes only its own things or the window, without a card. Each one
+//! 「自己做」 tools: 柚子 changes only its own things or the window, without a card. Each one
 //! done shows as a 「做了」 line under the reply (a `run_queries` row with state `done`: icon, a few words, the place to
 //! open); data changes are one `with_youzi_undo` step each, so ⌘Z takes them back.
 //! - 定时任务: list (只读), add, edit (on / off too), delete: schedule.rs's own checks; a preset by its name (none =
@@ -25,10 +25,6 @@ pub const OPEN: &str = "pomelo_open";
 pub const EVENT: &str = "youzi-open";
 /// A done tool's answer state (the 「做了」 line).
 pub const DONE: &str = "done";
-
-fn failed(label: &str, text: String) -> Answer {
-    Answer { module: None, label: label.into(), state: "failed", text, records: vec![] }
-}
 
 fn done(label: String, text: String, rec: Rec) -> Answer {
     Answer { module: Some(rec.module.clone()), label, state: DONE, text, records: vec![rec] }
@@ -169,7 +165,7 @@ fn with_when(mut i: ScheduleInput, a: &Value) -> ScheduleInput {
 pub fn run_schedule(st: &AppState, tool: &str, arguments: &str) -> Answer {
     let a: Value = serde_json::from_str(arguments).unwrap_or_default();
     match tool {
-        SCHEDULES => st.youzi.with_db(|c| listed(c)).map_or_else(|e| failed("定时任务 · 没列出来", e), |text| Answer { module: Some("youzi".into()), label: "定时任务".into(), state: "ok", text, records: vec![] }),
+        SCHEDULES => st.youzi.with_db(|c| listed(c)).map_or_else(|e| Answer::failed("定时任务 · 没列出来", e), |text| Answer { module: Some("youzi".into()), label: "定时任务".into(), state: "ok", text, records: vec![] }),
         SCHEDULE_ADD => {
             let base = ScheduleInput { name: text(&a, "name").unwrap_or_default(), prompt: text(&a, "prompt").unwrap_or_default(), ..Default::default() };
             let input = with_when(base, &a);
@@ -186,14 +182,14 @@ pub fn run_schedule(st: &AppState, tool: &str, arguments: &str) -> Answer {
                     format!("已新建定时任务（编号 {}）：{} · {} · 预设 {p} · 提示词：{}。回复下面有一行，用户点了能看到它，⌘Z 能撤销。", s.id, s.name, s.rule.text(), s.prompt),
                     rec(s.id, &s.name),
                 ),
-                Err(e) => failed("定时任务 · 没建成", format!("没建成：{e}")),
+                Err(e) => Answer::failed("定时任务 · 没建成", format!("没建成：{e}")),
             }
         }
         SCHEDULE_EDIT | SCHEDULE_DELETE => {
-            let Some(id) = int(&a, "id") else { return failed("定时任务 · 没改成", "要写 id（定时任务的编号，用 pomelo_schedules 查）".into()) };
+            let Some(id) = int(&a, "id") else { return Answer::failed("定时任务 · 没改成", "要写 id（定时任务的编号，用 pomelo_schedules 查）") };
             if tool == SCHEDULE_DELETE {
                 if schedule::current() == Some(id) {
-                    return failed("定时任务 · 没删", "这个定时任务正在运行，等它写完再删。".into());
+                    return Answer::failed("定时任务 · 没删", "这个定时任务正在运行，等它写完再删。");
                 }
                 return match st.with_youzi_undo("柚子：删除定时任务", |c| {
                     let s = schedule::get(c, id)?;
@@ -201,7 +197,7 @@ pub fn run_schedule(st: &AppState, tool: &str, arguments: &str) -> Answer {
                     Ok(s)
                 }) {
                     Ok(s) => done(format!("删除定时任务「{}」", s.name), format!("已删除定时任务「{}」（它跑出来的对话还在）。⌘Z 能撤销。", s.name), rec(s.id, &s.name)),
-                    Err(e) => failed("定时任务 · 没删", format!("没删：{e}")),
+                    Err(e) => Answer::failed("定时任务 · 没删", format!("没删：{e}")),
                 };
             }
             let changed = st.with_youzi_undo("柚子：修改定时任务", |c| {
@@ -239,10 +235,10 @@ pub fn run_schedule(st: &AppState, tool: &str, arguments: &str) -> Answer {
                         rec(s.id, &s.name),
                     )
                 }
-                Err(e) => failed("定时任务 · 没改成", format!("没改成：{e}")),
+                Err(e) => Answer::failed("定时任务 · 没改成", format!("没改成：{e}")),
             }
         }
-        _ => failed("没有这个工具", format!("没有 {tool} 这个工具")),
+        _ => Answer::failed("没有这个工具", format!("没有 {tool} 这个工具")),
     }
 }
 
@@ -330,7 +326,7 @@ fn emit(app: &AppHandle, path: &str, hit: Option<&crate::search::Hit>) {
 
 /// What to open: the path and the record (None: refused or not found, the answer says why).
 fn plan_open(access: &Access, arguments: &str, search: impl FnOnce(&str) -> Vec<crate::search::Hit>) -> (Option<(String, Option<crate::search::Hit>)>, Answer) {
-    let no = |label: &str, text: String| (None, failed(label, text));
+    let no = |label: &str, text: String| (None, Answer::failed(label, text));
     let a: Value = serde_json::from_str(arguments).unwrap_or_default();
     let Some(path) = text(&a, "page").map(|p| p.trim_matches('/').to_string()) else { return no("打开 · 没写哪里", "要写 page（打开哪里）。".into()) };
     if module_of(&path) == "vault" {

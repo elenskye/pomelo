@@ -1,5 +1,5 @@
 //! Fitting a conversation into the model's context window:
-//! - Earlier lookups in Pomelo (v0.3.5): the results of the last `LOOKED_TURNS` replies that looked
+//! - Earlier lookups in Pomelo: the results of the last `LOOKED_TURNS` replies that looked
 //!   things up go with the question that led to them (clipped), once chat.rs has checked each one may
 //!   still be read and sent to this model (`with_lookups`).
 //! - A request = system (the composed instructions, the 记忆本) + the summaries of what came before the recent text
@@ -141,10 +141,10 @@ pub struct Request {
     pub effort: Option<String>,
     /// 改文件 (work.rs): the file the question asked to change; its reply proposes changes instead.
     pub edit: Option<super::work::Target>,
-    /// The main conversation (2.0 P4): where its recent text starts (the summaries of what came before are `summary`;
+    /// The main conversation: where its recent text starts (the summaries of what came before are `summary`;
     /// recall.rs looks before it). Its messages carry Anthropic cache breakpoints after the summaries and the history.
     pub main_from: Option<i64>,
-    /// A 子对话 (2.0 P6): where its recent text starts (no recall; the same cache breakpoints).
+    /// A 子对话: where its recent text starts (no recall; the same cache breakpoints).
     pub side_from: Option<i64>,
     /// Archive memos are found for the question (the main conversation always; a 子对话 with 读记忆).
     pub archive: bool,
@@ -234,8 +234,8 @@ pub fn reads_memory(conn: &Connection, session_id: i64, kind: &str) -> Result<bo
 /// whether a 子对话 reads the 记忆本.
 fn told(conn: &Connection, session_id: i64) -> Result<(String, String, String, bool), String> {
     let system = super::talk::system(conn, session_id)?;
-    // the 记忆本's pinned layer (2.0 P5): the main conversation, temp sessions and schedules' runs read it
-    // a 子对话 (2.0 P6) when its 读记忆 is on
+    // the 记忆本's pinned layer: the main conversation, temp sessions and schedules' runs read it
+    // a 子对话 when its 读记忆 is on
     let kind = super::talk::kind(conn, session_id)?;
     let side_reads = kind == super::talk::SIDE && super::library::setup(conn, session_id)?.memo_read;
     let memory = if reads_memory(conn, session_id, &kind)? || side_reads { super::memory::section(conn)? } else { String::new() };
@@ -287,8 +287,8 @@ pub fn request(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &str)
 
 /// `request` with the recent text starting at `from` (`recent_from`; None: for tidy.rs's RAW).
 pub fn request_at(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &str, from: Option<i64>) -> Result<Request, String> {
-    // the main conversation (2.0 P4): what came before the recent text as summaries (tidy.rs)
-    // a 子对话 (2.0 P6) is tidied like the main conversation
+    // the main conversation: what came before the recent text as summaries (tidy.rs)
+    // a 子对话 is tidied like the main conversation
     let (system, memory, kind, side_reads) = told(conn, session_id)?;
     if super::tidy::tidied(&kind) {
         let from = match from {

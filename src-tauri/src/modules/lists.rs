@@ -1,4 +1,4 @@
-//! 五花八门 (v0.4.5): one list = its own fields + items. Rules (all here):
+//! 五花八门: one list = its own fields + items. Rules (all here):
 //! - Every item has 名称 (1–200 chars); a list adds up to `MAX_FIELDS` fields of 9 types: text 文字
 //!   (200), longtext 长文字 (5000), number 数字, year 年份 ('2026', 1900–2100; files before v18 and
 //!   0030 had 日期: a date keeps its year), select 单选 / multi 多选 (from the field's options),

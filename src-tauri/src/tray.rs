@@ -1,4 +1,4 @@
-//! Menu bar (v0.3): Pomelo keeps running when its window closes (⌘Q quits).
+//! Menu bar: Pomelo keeps running when its window closes (⌘Q quits).
 //! The 柚子 icon (a template image synced from visual-atelier, src/vendor/pomelo/marks/) is always the solid one.
 //! The menu shows 柚子现在选的 and the two local services and holds the everyday controls; it is rebuilt only when
 //! what it shows changes.

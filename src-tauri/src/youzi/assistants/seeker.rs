@@ -1,4 +1,4 @@
-//! Seeker (助手, v0.7): the user's resume workflow, a Chinese and (阶段 ③) an English resume. youzi.db
+//! Seeker (助手): the user's resume workflow, a Chinese and (阶段 ③) an English resume. youzi.db
 //! tables (migrations 0020, 0022, 0023):
 //! - `seeker_settings` (one row): the remembered Seeker folder (only a path; nothing is read until
 //!   the user previews an import), workflow options (models, thinking, cloud, the language
@@ -23,7 +23,7 @@
 //!   Work's files). Editing the draft never writes back to materials.
 //! - Models only propose (model.rs); the user sees a diff and accepts. Block ids (header fields,
 //!   sections, entries, points) are unique and non-empty; they key selection, sorting and deletion.
-//! - 批注 (v0.7 R7, `Draft.notes`): what 审查整份简历, 润色要点 and 改写 Summary leave on the draft, each on
+//! - 批注 (`Draft.notes`): what 审查整份简历, 润色要点 and 改写 Summary leave on the draft, each on
 //!   one block (a point, an entry, a section; "" the whole résumé), some with the text to put in
 //!   (`edit`: points and the Summary only). Only those commands and `settle` (采用 / ✓) change them: a
 //!   draft the page saves keeps the stored ones; a note whose block is gone goes when the draft is

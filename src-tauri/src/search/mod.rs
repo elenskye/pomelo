@@ -1,4 +1,4 @@
-//! Search (v0.4): search.db and its indexer keep a word index and vectors of every record
+//! Search: search.db and its indexer keep a word index and vectors of every record
 //! (store.rs, sources.rs, text.rs, vectors.rs, indexer.rs); query.rs is the one entry for
 //! searching by words, by meaning or both (柚子, 意思相近). ⌘K itself is the substring search below.
 //!

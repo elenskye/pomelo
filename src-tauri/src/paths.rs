@@ -60,7 +60,7 @@ pub struct DataPaths {
     /// 柚子 (AI): its own database + attachment folder, so pomelo.db never changes for it.
     pub youzi_db: PathBuf,
     pub youzi_files: PathBuf,
-    /// v0.4: everything search computes from the data (rebuilt when missing; never backed up).
+    /// everything search computes from the data (rebuilt when missing; never backed up).
     pub search_db: PathBuf,
     pub backups: PathBuf,
 }

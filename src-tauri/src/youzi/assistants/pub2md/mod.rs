@@ -1,4 +1,4 @@
-//! Pub2MD (v0.6, the second 助手): PDF, Word and images → Mathpix Markdown (Mathpix), cleaned chunk by
+//! Pub2MD (the second 助手): PDF, Word and images → Mathpix Markdown (Mathpix), cleaned chunk by
 //! chunk (整理), translated (翻译: 英文 → 简体中文, or 简繁互转); MD / MMD / TXT files are only translated.
 //! Rules in requirements.md「Pub2MD」; the steps in job.rs.
 //! - Two models: the Worker cleans and translates each chunk; the Supervisor reviews the cut, makes the term

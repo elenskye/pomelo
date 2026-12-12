@@ -1,4 +1,4 @@
-//! 柚子链接 (v1.0 Phase 5): links between 见字如面, 念念不忘 and the works (摸鱼读读, 好奇看看, 玩物有志). All the rules
+//! 柚子链接: links between 见字如面, 念念不忘 and the works (摸鱼读读, 好奇看看, 玩物有志). All the rules
 //! are here; src/shared/links/links.ts mirrors the parsing. A new kind of thing to link to is one row in `KINDS`
 //! plus its arm in `Names` (load, resolve, suggest).
 //! - Written in a note's or an article's text (an article's code doesn't count):

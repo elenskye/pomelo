@@ -1,4 +1,4 @@
-//! 只读 MCP (2.0 P9; requirements「柚子（AI）· 只读 MCP」). `pomelo-mcp` (src/bin) is started by an Agent on
+//! 只读 MCP (requirements「柚子（AI）· 只读 MCP」). `pomelo-mcp` (src/bin) is started by an Agent on
 //! this Mac (Claude Code…) and speaks MCP over stdin / stdout: JSON-RPC, one message a line; only initialize, ping,
 //! tools/list and tools/call (notifications are taken and dropped). Nothing else is printed to stdout.
 //! - The databases are opened read only (`SQLITE_OPEN_READ_ONLY`), each call anew, so it works with Pomelo closed and sees
@@ -9,7 +9,7 @@
 //!   「发给 MCP」 ones (youzi.db `data::MCP_KEY`, 2.1; the 手册 sets them) refuse. Never: 芝麻开门, the 记忆本, conversations, the 知识库, Seeker (no entry lists Mcp).
 //! - The switch is youzi.db pref `mcp.enabled`, off by default: initialize, tools/list and every call say it is off.
 //!   Set from the 手册 (`youzi_mcp_set`; a setting: no undo).
-//! - Over HTTP too (2.1 P4, `http.rs`: `pomelo-mcp --http`), for Muse through a tunnel; scratch data only until P5.
+//! - Over HTTP too: `pomelo-mcp --http` (`http.rs`, scratch data only) and the app's own 云端 MCP (`remote.rs`: the real data, a tunnel, OAuth).
 //! - Every call is logged in `<data dir>/mcp.log` (JSON lines appended, cut to the last `LOG_KEEP`; tool, label, state — no data), not
 //!   in a database; the 手册 shows it (`youzi_mcp`).
 
@@ -30,7 +30,7 @@ pub mod remote;
 
 /// youzi.db pref: the switch (Agents on this Mac).
 pub const ENABLED: &str = "mcp.enabled";
-/// youzi.db pref: Muse's own switch (over HTTP through the tunnel, `remote.rs`; 2.1 P5).
+/// youzi.db pref: Muse's own switch (over HTTP through the tunnel, `remote.rs`).
 pub const REMOTE: &str = "mcp.remote";
 /// The log, in the data folder.
 pub const LOG: &str = "mcp.log";
@@ -124,7 +124,7 @@ pub struct LogEntry {
     pub label: String,
     /// ok · blocked · failed · off
     pub state: String,
-    /// Who read: none = an Agent on this Mac, `muse` = over HTTP (2.1 P5).
+    /// Who read: none = an Agent on this Mac, `muse` = over HTTP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
 }
@@ -253,7 +253,7 @@ impl Server {
         let access = access(&dbs.pomelo, &dbs.youzi);
         let offered = tools::for_mcp(&access).into_iter().any(|(s, _)| s.name == name);
         let answer = if !offered {
-            data::Answer { module: None, label: format!("没有这个工具：{}", data::clip(name, 40)), state: "failed", text: format!("没有叫 {name} 的工具（隐藏了的模块没有工具），只能用 tools/list 列出的这些。"), records: vec![] }
+            data::Answer::failed(format!("没有这个工具：{}", data::clip(name, 40)), format!("没有叫 {name} 的工具（隐藏了的模块没有工具），只能用 tools/list 列出的这些。"))
         } else {
             let today = crate::modules::todo::today(&dbs.pomelo).unwrap_or_default();
             match tools::handler(name) {
@@ -278,7 +278,7 @@ impl Server {
             Ok(r) => r,
             Err(a) => return a,
         };
-        let failed = |e: String| data::Answer { module: None, label: format!("搜索「{}」· 没搜成", data::clip(&req.text, 20)), state: "failed", text: format!("没搜成：{e}"), records: vec![] };
+        let failed = |e: String| data::Answer::failed(format!("搜索「{}」· 没搜成", data::clip(&req.text, 20)), format!("没搜成：{e}"));
         let search = match open_ro(&self.paths.search_db, "搜索索引").and_then(|c| same_version(&c, crate::search::store::VERSION, "搜索索引").map(|_| c)) {
             Ok(c) => c,
             Err(e) => return failed(e),
@@ -362,7 +362,7 @@ pub struct McpState {
     /// 「发给 MCP」 per module (hidden ones left out: never given).
     pub rules: Vec<data::CloudSetting>,
     pub log: Vec<LogEntry>,
-    /// Muse over HTTP (2.1 P5).
+    /// Muse over HTTP.
     pub remote: remote::RemoteView,
 }
 

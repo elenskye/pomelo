@@ -1,4 +1,4 @@
-//! Rater (助手, v0.7 阶段 ④): the user's interview question bank (Chinese only). youzi.db (migration
+//! Rater (助手): the user's interview question bank (Chinese only). youzi.db (migration
 //! 0024): `rater_questions` (one row per question: JSON `Question`, revision) and
 //! `rater_question_history` (every replaced or deleted version).
 //! - A question: category 简历题 / 通用题 / 突击题, the question, the answer (the user's spoken draft),

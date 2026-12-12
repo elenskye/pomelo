@@ -1,4 +1,4 @@
-//! 开机自动启动 (v0.4): a LaunchAgent (~/Library/LaunchAgents/Pomelo OS.plist, written by
+//! 开机自动启动: a LaunchAgent (~/Library/LaunchAgents/Pomelo OS.plist, written by
 //! tauri-plugin-autostart; no System Events) opening Pomelo with `--hidden`: menu bar only, no
 //! window. The switch is pomelo.db setting `app.autostart` (default on). Only the installed app on the
 //! real data dir registers (at launch, following the switch); dev builds and scratch data dirs

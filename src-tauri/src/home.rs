@@ -17,7 +17,7 @@
 //! - 那年今日: earlier years' records on today's month-day (local): notes written, goals done (their
 //!   end date), tasks checked off, trips leaving; per year notes first, newest year first. The page shows
 //!   one per year (换一条 = the next); no year with any → no card. 02-29 only matches 02-29.
-//! The desk (v0.9):
+//! The desk:
 //! - 本月: this month's 月历 (calendar.rs, same rules and hidden modules).
 //! - 今年按月: lessons, tasks done, notes and 投递 per month of this year (12 numbers each, the same
 //!   counting as 今年的数字). Books and films keep only the year they were finished, so they have none.

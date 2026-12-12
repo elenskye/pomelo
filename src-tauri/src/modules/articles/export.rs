@@ -1,4 +1,4 @@
-//! 见字如面's export (v1.0 Phase 4). Rules:
+//! 见字如面's export. Rules:
 //! - What: one article, the selected ones, a tag (the tag's list: sub-tags too, not archived), or all (archived
 //!   too, never the trash). A locked one goes only while 芝麻开门 is open (its text then); else it's listed as left.
 //! - Where: one article goes straight into the chosen folder; more go into folders by tag — an article with several

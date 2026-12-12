@@ -1,4 +1,4 @@
-//! PDFs through engine-pdf (the shared engine, v1.2: PDFKit, PDFium putting back lost ligatures, Vision). Pomelo
+//! PDFs through engine-pdf (the shared engine: PDFKit, PDFium putting back lost ligatures, Vision). Pomelo
 //! keeps what it does with them; this only adapts: page texts as attachments and the knowledge base take them,
 //! Pomelo's own wording for files that can't be opened, the page images' file names. Works on the bytes given;
 //! never follows links or companion files. Also SHA-256 through CommonCrypto (libSystem), for storing each

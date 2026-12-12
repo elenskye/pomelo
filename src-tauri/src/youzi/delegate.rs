@@ -1,4 +1,4 @@
-//! 委派 (2.0 P7; requirements「柚子（AI）· 子代理和委派」): the main conversation hands a task to a 子代理 in the background
+//! 委派 (requirements「柚子（AI）· 子代理和委派」): the main conversation hands a task to a 子代理 in the background
 //! and keeps talking. One row of `delegations` a task; its 委派卡 hangs under the reply that delegated (chat.rs `fill`).
 //! - Who: Translator (text → `translate::translate_with`, its own settings and preset; `to` overrides the target),
 //!   Pub2MD (the question's files → its own queue, one document at a time, its spend rule as on its page: a document
@@ -287,7 +287,7 @@ fn from_main(c: &Connection, run: i64) -> Result<(), String> {
 
 /// The tool: saved (waiting), then started when there's room.
 pub fn start(app: &AppHandle, run: i64, arguments: &str, materials: &[skills::files::Material]) -> Answer {
-    let failed = |text: String| Answer { module: None, label: "委派 · 没交出去".into(), state: "failed", text: format!("没交出去：{text}"), records: vec![] };
+    let failed = |text: String| Answer::failed("委派 · 没交出去", format!("没交出去：{text}"));
     let asked = match parse(arguments, materials) {
         Ok(a) => a,
         Err(e) => return failed(e),

@@ -1,4 +1,4 @@
-//! 月度账单 (v1.2.5): what the cloud models cost, from what each call's API says it used × the model's price
+//! 月度账单: what the cloud models cost, from what each call's API says it used × the model's price
 //! (cloud.rs `Price`). Kept in youzi.db `bill`, one row per call (the cost as priced then: a later price change never
 //! rewrites the past); never undone, not in the data file export (a log, like 柚子's storage figures).
 //! - Every model call goes through provider.rs `stream`; a cloud target (or a mock one standing for a cloud profile)

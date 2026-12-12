@@ -1,14 +1,14 @@
 //! 柚子's part of the Pomelo data file (「设置 → 导出 / 导入」, module `youzi`, from format version 11): templates,
 //! memories and, from 12, 定时任务 (from 44 their model is a 模型预设), from 19 the Seeker workspace (seeker.rs; replaced
 //! whole; older drafts: `seeker::from_before_english`), from 23 Rater's question bank (rater.rs; replaced whole), and from 45
-//! (2.0 P3) the persona as I changed it and the 子对话 templates, and from 46 (2.0 P5) the 记忆本 (groups in order, their
+//! the persona as I changed it and the 子对话 templates, and from 46 the 记忆本 (groups in order, their
 //! memos with layer and dates; history and uses stay out). Memories in a file before 46 are ignored (the old memories were
-//! cleared by 48) and the 记忆本 stays. From 47 (2.0 P6) a 子对话 template also has its icon and setup (its 知识库 by name:
+//! cleared by 48) and the 记忆本 stays. From 47 a 子对话 template also has its icon and setup (its 知识库 by name:
 //! ones not here are skipped; a profile not set up here → 柚子现在选的); an older template gets nothing ticked. Which
 //! 子对话 a 定时任务 writes into stays out (子对话 do): a schedule matched by name keeps its own.
 //! Files before 45 had 全局指令, 用途预设 and 项目 instead: the 全局指令 go to the end of the default persona (as migration
 //! 48 did), each 用途预设 becomes a template, projects are dropped (memories keep their text).
-//! From 48 (2.0 P8) the prompt parts I changed (besides the persona; with the built-in text each replaced, so a newer one
+//! From 48 the prompt parts I changed (besides the persona; with the built-in text each replaced, so a newer one
 //! shows its dot) and my own skills: both replaced whole when the file has them. A part whose prompt is gone or can't be
 //! changed, or that lacks a slot this version needs, is skipped (the built-in one stays); a skill's tools that aren't here are dropped.
 //! Conversations (also the ones schedules wrote), files and indexes stay out (they live in youzi.db and its backups).

@@ -1,4 +1,4 @@
-//! ASK: a cloud model sends me multiple-choice, yes/no or fill-in (填空, one line: 2.0 P2) questions as a card and waits (`pomelo_ask_user`, offered in
+//! ASK: a cloud model sends me multiple-choice, yes/no or fill-in (填空, one line) questions as a card and waits (`pomelo_ask_user`, offered in
 //! conversations only: no one answers a 定时任务). The reply's task simply stays
 //! suspended on `Gate`: nothing runs and no request is open while it waits. My answer comes back as the tool's result and
 //! the loop goes on (chat.rs `answer_with_lookups`, where an answered round doesn't count as a lookup round).

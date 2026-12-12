@@ -1,4 +1,4 @@
-//! 出处 (v0.4 phase 3): what a reply is given gets a number — the question's retrieved 知识库 passages first
+//! 出处: what a reply is given gets a number — the question's retrieved 知识库 passages first
 //! (reading::prompt shows them as 【[1] 文件 · 第 3 页】; they keep their source and file to open), then the records
 //! 柚子's search finds — and the reply marks what it used with [n]. The list is kept per run (`run_sources`) as it
 //! grows; the page shows the cited ones under the reply and opens them (records like a 全局搜索 hit,
@@ -12,7 +12,7 @@
 //!   locked or put in the trash since it was found is not read).
 //! - Earlier results re-sent with a later question lose their numbers (`unnumbered`): numbers
 //!   belong to their own reply.
-//! - Web pages (v0.4 phase 6, skills/: 联网搜索, 书单 / 影单检索) are numbered too (kind web, with
+//! - Web pages (skills/: 联网搜索, 书单 / 影单检索) are numbered too (kind web, with
 //!   their url; the same url keeps its number) and open in the browser.
 //! - PDF pages (1.2.0, skills/enginekit.rs): what the pdf_* tools read or found keeps its place — the physical page, its
 //!   label, pdf_find's boxes (`pdf_*` columns) — and opens as that page drawn with the boxes on it (`youzi_pdf_page`).
@@ -460,7 +460,7 @@ fn conversation_text(c: &Connection, kind: &str, id: i64) -> Result<String, Stri
     let (session, title, kind): (i64, String, String) = c
         .query_row("SELECT s.id, s.title, s.kind FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .map_err(|_| "这条消息已经删了".to_string())?;
-    // with the two messages before and after it (2.0 P4)
+    // with the two messages before and after it
     let mut st = c
         .prepare(
             "SELECT id, role, content, date(created_at, 'localtime') FROM (

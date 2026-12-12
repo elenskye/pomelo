@@ -1,4 +1,4 @@
-//! Excel 工具箱's and Word 工具箱's changes (v2.1.0): the installed engine's write tools (excel_edit, excel_create,
+//! Excel 工具箱's and Word 工具箱's changes: the installed engine's write tools (excel_edit, excel_create,
 //! excel_format, excel_sheet, excel_chart, excel_image, excel_table; word_edit, word_create, word_table, word_comment,
 //! word_revise, word_fill, word_image, word_update: enginekit.rs `WORD_WRITES`; agent-engine 1.2.0, each result's
 //! `items` is what the card shows). A reply changes one file (work.rs `file_edits`, one per reply):
@@ -16,7 +16,7 @@
 //!   arguments without `file`; `file_edit_items`: the engine's items, one row each, `step` set, the item as
 //!   `payload`), and later calls in the reply (reading too) see the file as the card leaves it. `delete_rows` /
 //!   `delete_cols` listing several are split first (one item, one tick, each).
-//! - Writing without a click (2.1.0 P6, 站主 2026-12-10, fileundo.rs): the first step decides (`fileundo::Gate`): a file
+//! - Writing without a click (站主 2026-12-10, fileundo.rs): the first step decides (`fileundo::Gate`): a file
 //!   that isn't open, protected, too big or (mock mode) outside its folders is `direct`, and at the reply's end — done,
 //!   failed or 停止 — `land` writes the draft's last version over it (one write a reply; the file copied first for
 //!   撤销); a new workbook / document is saved into its folder (the Desktop, or one the user allowed), never over a
@@ -75,7 +75,7 @@ pub fn shown_folder(folder: &str) -> String {
     if !home.is_empty() && folder.starts_with(&home) { format!("~{}", &folder[home.len()..]) } else { folder.to_string() }
 }
 
-fn ext(p: &str) -> String {
+pub(crate) fn ext(p: &str) -> String {
     Path::new(p).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 

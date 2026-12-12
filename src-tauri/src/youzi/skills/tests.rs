@@ -1,0 +1,133 @@
+use super::*;
+use crate::youzi::store::tests::memory_db;
+
+/// Each flow (the skills', 年度总结's, the 子代理's in 柚子手册) starts and ends with a step, and a branch goes on at / a loop
+/// goes back to one of its own steps.
+#[test]
+fn every_flow_joins_its_own_steps() {
+    for (name, flow) in SKILLS.iter().map(|s| (s.name, s.flow)).chain([("年度总结", crate::youzi::yearly::FLOW)]).chain(crate::youzi::handbook::FLOWS) {
+        let steps: Vec<&str> = flow.iter().filter_map(|f| if let Flow::Step { text } = f { Some(*text) } else { None }).collect();
+        assert!(matches!(flow.first(), Some(Flow::Step { .. })) && matches!(flow.last(), Some(Flow::Step { .. })), "{name}");
+        for f in flow {
+            match f {
+                Flow::Check { join, side, .. } => assert!((join.is_empty() || steps.contains(join)) && !side.is_empty(), "{name}: {join}"),
+                Flow::Again { back, .. } => assert!(steps.contains(back), "{name}: {back}"),
+                Flow::Step { .. } => {}
+            }
+        }
+    }
+}
+
+/// The flows as JSON for mockIpc.ts (`cargo test skill_flows_json -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn skill_flows_json() {
+    for skill in SKILLS {
+        println!("FLOW {} {}", skill.key, serde_json::to_string(skill.flow).unwrap());
+    }
+    println!("FLOW yearly {}", serde_json::to_string(crate::youzi::yearly::FLOW).unwrap());
+}
+
+#[test]
+fn switches_default_and_change() {
+    let c = memory_db();
+    assert_eq!(switch(&c, BOOKS), Switch { enabled: true, auto: true });
+    assert_eq!(switch(&c, WEB), Switch { enabled: true, auto: false });
+    set_switch(&c, WEB, None, Some(true)).unwrap();
+    set_switch(&c, BOOKS, Some(false), None).unwrap();
+    assert_eq!((switch(&c, WEB), switch(&c, BOOKS).enabled), (Switch { enabled: true, auto: true }, false));
+    assert!(set_switch(&c, "vault", Some(true), None).is_err());
+    assert_eq!(contact(&c), None);
+    set_contact(&c, " me@example.com ").unwrap();
+    assert_eq!(contact(&c).as_deref(), Some("me@example.com"));
+    assert!(set_contact(&c, "not a contact").is_err());
+    set_contact(&c, "").unwrap();
+    assert_eq!(contact(&c), None);
+}
+
+#[test]
+fn results_are_numbered_web_sources() {
+    let mut s = Sources::default();
+    let pages = vec![web::Page { title: "台风「海燕」登陆".into(), url: "https://news.example.com/a".into(), content: "今天下午……".into() }];
+    let a = web_results("台风", &pages, &mut s, 4000);
+    assert!(a.text.contains("[1] 台风「海燕」登陆（news.example.com）：今天下午") && a.module.as_deref() == Some(data::WEB), "{}", a.text);
+    let again = web_results("台风", &pages, &mut s, 4000);
+    assert!(again.text.contains("[1] ")); // the same page keeps its number
+    assert_eq!(s.0.len(), 1);
+    let w = tauri::async_runtime::block_on(works::find(Which::Books, "三体", None, works::Reach::default(), true)).unwrap();
+    let found = vec![("三体".to_string(), Ok(w)), ("没有这本".to_string(), Ok(None))];
+    let a = works_results(Which::Books, &found, &mut s, 4000);
+    assert!(a.text.contains("[2] 《三体》：原名 The Three-Body Problem；作者 刘慈欣；国家 中国；类型 虚构；2006 年") && a.text.contains("「没有这本」：没查到"), "{}", a.text);
+    assert_eq!(a.label, "书单检索「三体」等 2 本 · 查到 1 个");
+    assert_eq!(s.0[1].url.as_deref(), Some("https://openlibrary.org/works/OL17267881W"));
+}
+
+#[test]
+fn tools_instructions_and_the_mock() {
+    let all: Vec<&Skill> = SKILLS.iter().collect();
+    let defs = tools(&all);
+    // ten skills of one tool each, and the engine's tools (in tests engine-pdf's and engine-excel's own lists: PDF
+    // 工具箱, Excel 工具箱; Excel's write tools give `items` since agent-engine 1.2.0, so they are on)
+    let cat = enginekit::catalog();
+    let engine = &cat.tools;
+    assert!(engine.iter().filter(|(e, _)| e == "pdf").count() >= 7 && engine.iter().all(|(e, _)| e == "pdf" || e == "excel"));
+    assert!(cat.has("excel_read") && cat.has("excel_edit"));
+    assert_eq!(defs.len(), 10 + engine.len());
+    assert!(engine.iter().all(|(e, t)| is_tool(&t.name) && by_tool(&t.name).map(|s| s.key) == Some(if e == "pdf" { PDF } else { EXCEL }) && defs.iter().any(|d| d["function"]["name"] == t.name)));
+    assert!(defs.iter().any(|t| t["function"]["name"] == files::TOOL) && defs.iter().any(|t| t["function"]["name"] == KB_TOOL));
+    // 读文件 / 查知识库 / 文本工具箱 only where the question has something for them; Word 和 Excel 工具箱 always
+    // (it can also make a new document)
+    let c = crate::youzi::store::tests::memory_db();
+    let dir = crate::db::tests::temp_dir("skills-ctx");
+    let p = crate::youzi::Youzi::init(&crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
+    let keys = |ctx| offered(&c, p.env(), &[], ctx).iter().map(|s| s.key).collect::<Vec<_>>();
+    assert_eq!(keys(Ctx::default()), [BOOKS, FILMS, WORD, EXCEL, SEEKER, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]);
+    assert_eq!(keys(Ctx { files: true, kb: true, text: true, scheduled: false, pdf: true, tables: true, docs: true }), [BOOKS, FILMS, FILES, KB, PDF, WORD, TEXT, EXCEL, SEEKER, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]);
+    // 定时任务: 联网搜索 without pressing anything, once it has its Key
+    assert!(keys(Ctx { scheduled: true, ..Ctx::default() }).contains(&WEB) && !keys(Ctx::default()).contains(&WEB));
+    set_switch(&c, WEB, Some(false), None).unwrap();
+    assert!(!keys(Ctx { scheduled: true, ..Ctx::default() }).contains(&WEB));
+    set_switch(&c, WEB, Some(true), None).unwrap();
+    let text = instructions(&all, &[WEB.into(), BOOKS.into()]);
+    assert!(text.contains("已经用问题先搜了一次") && text.contains("先调用 pomelo_find_book"));
+    assert!(instructions(&[], &[]).is_empty());
+    // the engine's tools are named only when the reply has them: all of them here (the built-in list)…
+    assert!(text.contains("PDF 不用它，用 pdf_*。") && text.contains("知识库里的 PDF 要读整篇") && text.contains("pdf_read 按页读") && text.contains("pdf_mathpix（先用 pdf_mathpix_quote"), "{text}");
+    // …no Mathpix (no keys, or the dev app), no page images…
+    let some = instructions_with(&all, &[], &|n| ["pdf_read", "pdf_find", "pdf_info"].contains(&n), &|k| md::default(k).to_string());
+    assert!(some.contains("pdf_read 按页读（扫描页会在本机识别），pdf_find 按字找（繁简、跨行都找得到），pdf_info 看页数和信息。file 写") && !some.contains("pdf_render") && !some.contains("pdf_outline") && !some.contains("mathpix"), "{some}");
+    // …and no `engine` at all: nothing points at pdf_*, 读文件 / 查知识库 read the PDFs
+    let none = instructions_with(&all, &[], &|_| false, &|k| md::default(k).to_string());
+    assert!(!none.contains("pdf_") && !none.contains("general-pdf-toolkit") && none.contains("general-file-reader（pomelo_file）") && none.contains("general-knowledge-base（pomelo_kb）"), "{none}");
+    // a SKILL.md I changed is what goes; one that no longer parses: the default
+    let mine = instructions_with(&all, &[], &|_| false, &|k| if k == WEB { "---\nname: general-web-search\ndescription: 只在我说时用\n---\n\n只搜英文网站。".into() } else { "坏的".into() });
+    assert!(mine.contains("general-web-search（pomelo_web_search）：只在我说时用\n  只搜英文网站。") && mine.contains("先 search；问有哪些文件时用 files。"), "{mine}");
+    assert!(mock_calls("今天有什么新闻", &text).iter().all(|c| c.0 != "pomelo_web_search")); // searched up front instead
+    assert_eq!(mock_calls("查一下《三体》的作者", "")[0], ("pomelo_find_book", json!({ "titles": ["三体"] })));
+    assert_eq!(mock_calls("《霸王别姬》的导演是谁", "")[0].0, "pomelo_find_film");
+    assert_eq!(mock_calls("在 合同.pdf 里找「押金」", "")[0], ("pdf_find", json!({ "file": "合同.pdf", "query": "押金" })));
+    assert_eq!(mock_calls("读一下 合同.pdf 第 2 页", "")[0], ("pdf_read", json!({ "file": "合同.pdf", "pages": [2] })));
+    assert_eq!(mock_calls("合同.pdf 有几页", "")[0].0, "pdf_info");
+    assert!(mock_calls("你好", "").is_empty());
+    // Excel 工具箱: what this reply has of it, the mock's calls (kept only when offered: data.rs)
+    assert!(text.contains("general-excel-toolkit（excel_*）") && text.contains("excel_outline 看结构") && text.contains("改用 excel_edit、excel_create、excel_format") && !text.contains("这次只能读"), "{text}");
+    let reading = instructions_with(&all, &[], &|n| ["excel_outline", "excel_read", "excel_find"].contains(&n), &|k| md::default(k).to_string());
+    assert!(reading.contains("这次只能读"), "{reading}");
+    let writing = instructions_with(&all, &[], &|n| ["excel_read", "excel_edit", "excel_create"].contains(&n), &|k| md::default(k).to_string());
+    assert!(writing.contains("改用 excel_edit、excel_create：直接改") && !writing.contains("excel_calc"), "{writing}");
+    assert!(!none.contains("excel_"), "{none}");
+    assert_eq!(mock_calls("把 预算.xlsx 的 B3 改成 3200", "")[0], ("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "cell": "B3", "value": "3200" }] })));
+    assert_eq!(mock_calls("预算.xlsx 里最贵的是哪项", "")[0], ("excel_read", json!({ "file": "预算.xlsx" })));
+    assert_eq!(mock_calls("把这些存成 Excel", "")[0].0, "excel_create");
+    // Word 工具箱: no list has its tools here (engine-word isn't built in), so no line at all…
+    assert!(!text.contains("general-word-toolkit") && !none.contains("word_"), "{text}");
+    // …and as a reply with them has it
+    let word = instructions_with(&all, &[], &|n| ["word_read", "word_edit", "word_create"].contains(&n), &|k| md::default(k).to_string());
+    assert!(word.contains("general-word-toolkit（word_*）") && word.contains("word_outline 看结构") && word.contains("改用 word_edit、word_create：直接改") && word.contains("署名「柚子」") && !word.contains("word_pages"), "{word}");
+    let new_only = instructions_with(&all, &[], &|n| n == "word_create", &|k| md::default(k).to_string());
+    assert!(new_only.contains("这次没有 Word 可读，只能用 word_create 新建"), "{new_only}");
+    assert_eq!(mock_calls("把这些存成 Word", "")[0].0, "word_create");
+    assert_eq!(mock_calls("把这些存成 Word，存到「/tmp/报告」", "")[0].1["folder"], "/tmp/报告");
+    assert_eq!(mock_calls("把 简历.docx 第 2 段改成 三年产品经验。", "")[0], ("word_edit", json!({ "file": "简历.docx", "edits": [{ "para": 2, "starts_with": "", "text": "三年产品经验" }] })));
+    assert_eq!(mock_calls("简历.docx 写得怎么样", "")[0], ("word_read", json!({ "file": "简历.docx" })));
+}

@@ -1,4 +1,4 @@
-//! The macOS menu bar (v0.8): 柚儿园 · 编辑 · 页签 · 窗口. 页签 holds the main window's keys: 新页签 ⌘T,
+//! The macOS menu bar: 柚儿园 · 编辑 · 页签 · 窗口. 页签 holds the main window's keys: 新页签 ⌘T,
 //! 关闭页签 ⌘W (the last one goes back to 首页), 下一个 / 上一个页签 ⌃Tab ⌃⇧Tab (the page also takes
 //! ⌘⇧] ⌘⇧[), then ⌘1–⌘9 for the 索引签 from the top (首页, 模块坞, the pinned modules; the page sends
 //! their names, `app_menu_index`). 设置… ⌘, sits in 柚儿园; 关闭窗口 is ⇧⌘W.

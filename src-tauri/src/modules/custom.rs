@@ -1,4 +1,4 @@
-//! 五花八门 / 循序渐进 (v0.4.5): templates, not modules. Each module made from one (`custom_modules`)
+//! 五花八门 / 循序渐进: templates, not modules. Each module made from one (`custom_modules`)
 //! is its own sidebar module with the key "list/<id>" / "progress/<id>" (also its route); sidebar
 //! order, 隐藏, 发给云端, search hits and 柚子 all go by that key. Rules (all here):
 //! - Name: 1–20 chars, unique among them and not a built-in module's. Icon: one of `ICONS`; the color

@@ -1,8 +1,8 @@
-//! 子对话 (2.0 P3, P6; requirements「柚子（AI）· 子对话」): conversations for a special purpose, `sessions.kind = 'side'`.
+//! 子对话 (requirements「柚子（AI）· 子对话」): conversations for a special purpose, `sessions.kind = 'side'`.
 //! - Each has a name (`title`, 40 chars), an icon (`i:<key>`, None = the default), its own prompt (`instructions`) and
 //!   私密 (`private`: 年度总结 and 柚子's search leave it out, its attachments stay out of the Inbox). Versions switch as
 //!   before (chat.rs).
-//! - Its setup (`Setup`, 2.0 P6): 柚子的人格 (the persona before its prompt), 读记忆 (the pinned memos, and archive ones
+//! - Its setup (`Setup`): 柚子的人格 (the persona before its prompt), 读记忆 (the pinned memos, and archive ones
 //!   for each question), 写记忆 (the memory tools), the tool groups it ticked (tools::SIDE_GROUPS; 查知识库 needs none),
 //!   its 知识库 (libraries chosen: each question searches them, `sessions.knowledge` on while there are some; the Inbox
 //!   always) and its 模型预设 (None = 柚子现在选的; the page header picks it while it is open). A new one has none of it.
@@ -482,7 +482,7 @@ mod tests {
     use crate::youzi::store::tests::memory_db;
     use crate::youzi::talk;
 
-    /// 2.0 P6: a new one has nothing; what it is told and gets follows its setup.
+    /// a new one has nothing; what it is told and gets follows its setup.
     #[test]
     fn a_side_gets_what_it_is_set_up_with() {
         use crate::youzi::{context, memory};
@@ -522,7 +522,7 @@ mod tests {
         assert_eq!(template_named(&c, " 陪练").unwrap().map(|t| t.id), Some(t));
     }
 
-    /// 2.0 P6: attachments go into the Inbox (not a 私密 one's), and every conversation's 查知识库 can search it.
+    /// attachments go into the Inbox (not a 私密 one's), and every conversation's 查知识库 can search it.
     #[test]
     fn attachments_go_into_the_inbox_unless_private() {
         let c = memory_db();

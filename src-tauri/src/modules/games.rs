@@ -1,4 +1,4 @@
-//! 玩物有志 (games, v1.0 Phase 5): a sibling of books.rs / films.rs (same table and panel), keep them in step.
+//! 玩物有志 (games): a sibling of books.rs / films.rs (same table and panel), keep them in step.
 //! - 类型 = kinds.rs module "games", 平台 = kinds.rs module "game_platform" (games.platform_id); both user-editable.
 //! - 状态: 想玩 todo · 在玩 doing · 通关 done (no 待标记; new ones are 想玩). Becoming 通关 with no 完成时间 fills this year.
 //! - 周目: the first time through is the game's own 完成时间 (finished_year) and 尝尝咸淡; 二周目 on are `replays`

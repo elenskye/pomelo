@@ -6,7 +6,7 @@
 //! 整理 Haiku 5.5 max + 回答 Sonnet 5.5 high. Stops at BUDGET USD (both together). Report: ~/Downloads/v2.0 验收/P4/.
 //! Recall ranks with the mock vectors (tests don't start the local embedding service); talk_recall isn't offered.
 //! Run: POMELO_CLOUD_KEY_FILE=<anthropic key file> cargo test --lib real_longtalk -- --ignored --nocapture
-//! real_memo (2.0 P5): the same month with 柚子 writing the 记忆本 through its tools (Sonnet), a 整理 at the end
+//! real_memo: the same month with 柚子 writing the 记忆本 through its tools (Sonnet), a 整理 at the end
 //! (Haiku xhigh); the book checked (length, relative time, duplicates, one-offs, the changed minds edited in place).
 //! Report: ~/Downloads/v2.0 验收/P5/. Run like real_longtalk with `real_memo`.
 

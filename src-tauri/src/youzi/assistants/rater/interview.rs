@@ -1,4 +1,4 @@
-//! 面试 (Rater, v0.7 阶段 ⑦). youzi.db `rater_interviews` (migration 0026): one row per 准备 (`Prep`)
+//! 面试 (Rater). youzi.db `rater_interviews` (migration 0026): one row per 准备 (`Prep`)
 //! or 复盘 (`Review`), a JSON body under a 投石问路 job (id + created_at, as Seeker keeps jobs).
 //! - 准备 (`prep_prompt`): the resume the job uses (its 「本次使用」 under cv/: the file's text, and for a
 //!   Pomelo export the materials it was made from; else the draft of the interview's language), the JD, its company's knowledge/, the bank (通用题, 简历题 of the resume's
@@ -10,7 +10,7 @@
 //!   the JSON shape stays here.
 //! - 复盘: the user's record (date, round, form, result; each question asked with their answer and
 //!   the interviewer's word; the overall feedback; their own judgement kept apart), filled by Rater's
-//!   model in a conversation (record.rs, v0.7 R8) or edited by hand.
+//!   model in a conversation (record.rs) or edited by hand.
 //! - 总结 (`Summary`, R8; kind `summary`): one or more reviews of a job (oldest first, their questions
 //!   numbered on through them all) against a prep (or none: the bank only) → hits, misses, questions
 //!   worth keeping, at most two long-term rule points (`summary_prompt`, framework 规则 · 复盘 「复盘卡」).

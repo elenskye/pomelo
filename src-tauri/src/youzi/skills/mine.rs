@@ -1,4 +1,4 @@
-//! My own skills (2.0 P8, 手册 → 技能 → 我的; youzi.db `my_skills`). Rules:
+//! My own skills (手册 → 技能 → 我的; youzi.db `my_skills`). Rules:
 //! - A skill is a SKILL.md (front matter `name`, `description`, then the body: how to do it) and the tools it ticks.
 //!   `name` is what 「/名字」 calls: letters, digits, - and _ (any script), at most 40, unique among mine and the
 //!   built-ins' names. Keys are `my:<id>` (what a question asks for, the switches).

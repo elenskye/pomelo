@@ -1,4 +1,4 @@
-//! The sign-in in front of MCP over HTTP (2.1 P5, 站主 12-09: OAuth, 允许 clicked in Pomelo). A minimal OAuth 2.1
+//! The sign-in in front of MCP over HTTP (站主 12-09: OAuth, 允许 clicked in Pomelo). A minimal OAuth 2.1
 //! authorization server for one resource, as MCP's authorization spec asks: discovery (RFC 9728 protected resource,
 //! RFC 8414 server metadata), dynamic client registration (RFC 7591, public clients only), the code flow with PKCE
 //! S256, refresh tokens. No passwords: `/authorize` shows a page that waits while Pomelo asks (`asks`), and the

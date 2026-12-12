@@ -1,9 +1,9 @@
-//! 读文件 (v0.4.5 阶段 9, `pomelo_file`): the question's own files — attachments (this and earlier
+//! 读文件 (`pomelo_file`): the question's own files — attachments (this and earlier
 //! questions on the path) — read from their stored text, never any other
 //! file. Three views: `outline` (each file's segments: 第 3 页 / a heading, how it starts), `read`
 //! (segments by number, 1-based as the outline shows them) and `find` (segments containing every word).
 //! What it reads is numbered as a source (cite.rs) for the reply to cite. `read_view` / `find_view` /
-//! `outline` are shared with 查知识库's whole-file reading (knowledge.rs `browse`). Two more views (v0.8), run in chat.rs
+//! `outline` are shared with 查知识库's whole-file reading (knowledge.rs `browse`). Two more views, run in chat.rs
 //! off the database's lock: `images` lists what a Word / PowerPoint / PDF holds, `look` sends one to a cloud model
 //! (office.rs; numbered as a source, at most `MAX_IMAGES` a reply with the rest).
 //! - Long material (`excerpts`): when the question's files don't fit and this skill is offered, the
@@ -187,7 +187,7 @@ pub fn excerpts(conn: &Connection, question: &str, sources: &[Source], budget: i
 }
 
 fn failed(label: &str, why: &str) -> Answer {
-    Answer { module: None, label: format!("读文件 · {label}"), state: "failed", text: format!("没读成：{why}"), records: vec![] }
+    Answer::failed(format!("读文件 · {label}"), format!("没读成：{why}"))
 }
 
 /// Runs `pomelo_file`.
@@ -267,7 +267,7 @@ pub(crate) fn read_view(what: &str, name: &str, segs: &[Segment], args: &Value, 
     let from = num("from").unwrap_or(1).max(1);
     let to = num("to").unwrap_or(from).max(from).min(segs.len());
     if from > segs.len() {
-        return Answer { module: None, label: format!("{what} · {name}"), state: "failed", text: format!("没读成：只有 {} 段", segs.len()), records: vec![] };
+        return Answer::failed(format!("{what} · {name}"), format!("没读成：只有 {} 段", segs.len()));
     }
     let mut lines = vec![];
     let mut used = 0;

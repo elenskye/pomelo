@@ -1,4 +1,4 @@
-//! 来日方长 (v0.4.5, after Days Matter): days counted toward or since. Rules (all here):
+//! 来日方长 (after Days Matter): days counted toward or since. Rules (all here):
 //! - Kinds: `day` 纪念日和倒数日 (repeat none / year / month / week); `birthday` 亲友的生日和纪念日
 //!   (every year; the year is optional → age; 礼物点子 text + 送过的, one line per gift); `document`
 //!   证件 (a name and the expiry date only — never numbers or photos; no repeat).

@@ -1,4 +1,4 @@
-//! 三个题库 SKILL (v0.7 阶段 ⑤): 简历题 / 通用题 / 突击题. Each has an editable workflow (Seeker
+//! 三个题库 SKILL: 简历题 / 通用题 / 突击题. Each has an editable workflow (Seeker
 //! rules of that 用途; none yet: the built-in `default_workflow`), reads what it
 //! needs, and only proposes: new questions (a list to tick on Rater's page, or the reply's card in a
 //! 柚子 conversation) or one new answer (a diff). Writing is the user's click (rater.rs `put`, one undo

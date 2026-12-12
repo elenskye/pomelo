@@ -1,4 +1,4 @@
-//! 月历 (v0.9): 一步一步、来日方长、出门走走、投石问路 on one calendar, read-only. The page (and the
+//! 月历: 一步一步、来日方长、出门走走、投石问路 on one calendar, read-only. The page (and the
 //! 首页 desk's small month) asks for a span of local dates; modules hidden in the 模块坞 are left out.
 //! What lands on a day (站主 2026-11-07):
 //! - 待办 (todo::month): undone normal / progress tasks on their due date (a range task only there, with

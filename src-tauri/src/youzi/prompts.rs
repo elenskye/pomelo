@@ -1,8 +1,8 @@
-//! 柚子's prompts (2.0 P1): every prompt written in the code for a model, listed once (key, name, whose, its text as
-//! the program writes it, whether the 手册 will let me change it, the placeholders it must keep). P1 only lists and
-//! shows them; from P3 the persona is read from here (as I changed it, `prompt_overrides`). Parts the program fills in each time show as 〔…〕 or
+//! 柚子's prompts: every prompt written in the code for a model, listed once (key, name, whose, its text as
+//! the program writes it, whether the 手册 will let me change it, the placeholders it must keep). The persona
+//! is read from here (as I changed it, `prompt_overrides`). Parts the program fills in each time show as 〔…〕 or
 //! as today's; the user's own text (指令、要点、规则) as none.
-//! P8: a prompt with a `part` is mine to change in the 手册: that part (the plain-language one) is stored as I changed it
+//! A prompt with a `part` is mine to change in the 手册: that part (the plain-language one) is stored as I changed it
 //! (`prompt_overrides`, with the built-in text it replaced: `base`); the program adds the rest (output formats, tool rules,
 //! what it fills in each time), so the whole text as sent is `text` with my parts. The 底线 and the tools' rules stay the
 //! program's. A part's `slots` must stay in it. When the built-in part changes later, the 手册 marks mine (`upgraded`).
@@ -109,7 +109,7 @@ const fn edit(key: &'static str, name: &'static str, owner: &'static str, part: 
 }
 
 pub const PROMPTS: &[Prompt] = &[
-    // 对话: the floor and the persona (2.0 P3; the persona as I changed it is in `prompt_overrides`)
+    // 对话: the floor and the persona (the persona as I changed it is in `prompt_overrides`)
     entry("chat.floor", "底线", "对话", false, |_| FLOOR.to_string()),
     edit(PERSONA_KEY, "人格", "对话", || PERSONA.to_string(), &[], |s| s.part(PERSONA_KEY)),
     entry("chat.mood", "心情", "对话", false, |_| talk::MOOD_RULE.to_string()),
@@ -124,7 +124,7 @@ pub const PROMPTS: &[Prompt] = &[
     entry("chat.first", "第一次见面", "对话", false, |_| memory::FIRST_MEETING.to_string()),
     entry("chat.greeting", "先开口", "对话", false, |_| memory::GREETING.to_string()),
     entry("chat.searched", "先搜了", "对话", false, |_| skills::SEARCHED_FIRST.to_string()),
-    // 技能 (2.0 P8): each built-in skill's SKILL.md (skills/md.rs), what the 【技能】 part says about it
+    // 技能: each built-in skill's SKILL.md (skills/md.rs), what the 【技能】 part says about it
     edit("skill.books", "general-book-lookup", "技能", || skills::md::default(skills::BOOKS).to_string(), &[], |s| s.part("skill.books")),
     edit("skill.films", "general-film-lookup", "技能", || skills::md::default(skills::FILMS).to_string(), &[], |s| s.part("skill.films")),
     edit("skill.web", "general-web-search", "技能", || skills::md::default(skills::WEB).to_string(), &[], |s| s.part("skill.web")),
@@ -146,7 +146,7 @@ pub const PROMPTS: &[Prompt] = &[
     // 对话: reading long attachments in parts (on the conversation's own model)
     edit(reading::EXTRACT_KEY, "分段阅读 · 要点", "对话", || reading::EXTRACTION.to_string(), &[], |s| s.part(reading::EXTRACT_KEY)),
     edit(reading::COMPRESS_KEY, "分段阅读 · 合并", "对话", || reading::COMPRESSION.to_string(), &[], |s| s.part(reading::COMPRESS_KEY)),
-    // 整理: the main conversation's (and from P6 each 子对话's) segments, weeks and months (2.0 P4, tidy.rs); what goes before the recent text and after the question
+    // 整理: the main conversation's (and from P6 each 子对话's) segments, weeks and months (tidy.rs); what goes before the recent text and after the question
     edit(tidy::SEGMENT_KEY, "对话 · 一段的摘要", "整理", || tidy::SEGMENT_PART.to_string(), &[], |s| tidy::segment_prompt(&s.part(tidy::SEGMENT_KEY))),
     edit(tidy::WEEK_KEY, "对话 · 合成一周", "整理", || tidy::WEEK_PART.to_string(), &[], |s| format!("{}{}", tidy::MARK, s.part(tidy::WEEK_KEY))),
     edit(tidy::MONTH_KEY, "对话 · 合成一个月", "整理", || tidy::MONTH_PART.to_string(), &[], |s| format!("{}{}", tidy::MARK, s.part(tidy::MONTH_KEY))),
@@ -207,7 +207,7 @@ pub const PROMPTS: &[Prompt] = &[
     edit("importer.match", "查重", "Importer", || importer::part("importer.match"), &[], |s| importer::built("importer.match", &s.part("importer.match"))),
     entry("janitor.head", "开头", "DevJanitor", false, |_| janitor::agent::head("〔个人文件夹〕")),
     edit(janitor::agent::SKILL_KEY, "SKILL", "DevJanitor", || janitor::agent::SKILL.to_string(), &[], |s| s.part(janitor::agent::SKILL_KEY)),
-    // Worker (2.0 P7, a 委派) and what 柚子 is told when a 委派 comes back
+    // Worker (a 委派) and what 柚子 is told when a 委派 comes back
     edit(super::delegate::WORKER_KEY, "Worker", "Worker", || super::delegate::WORKER_PART.to_string(), &[super::delegate::CAN], |s| super::delegate::worker_prompt(&s.part(super::delegate::WORKER_KEY))),
     entry("chat.delegate_back", "委派带回来了", "对话", false, |_| format!("【委派 · 〔子代理〕】\n委派的事：〔任务〕\n\n〔结论〕\n\n{}", super::delegate::BACK_RULE)),
     edit(yearly::LETTER_KEY, "年度总结 · 信", "Atlas", || yearly::LETTER_PART.to_string(), &[yearly::COMPARE], |s| first(yearly::year_messages(&s.part(yearly::LETTER_KEY), YEAR, "", yearly::Read::Whole(&[]), &yearly::Facts::default(), ""))),
@@ -251,11 +251,11 @@ pub fn of_owner(owner: &str) -> Vec<&'static str> {
     PROMPTS.iter().filter(|p| p.owner == owner).map(|p| p.key).collect()
 }
 
-// ---------- the persona and the floor (2.0 P3) ----------
+// ---------- the persona and the floor ----------
 
 pub const PERSONA_KEY: &str = "chat.persona";
 
-/// The persona's default (requirements「柚子 2.0 · 人格」). Migration 48 writes the same text, with the old 全局指令
+/// The persona's default (requirements「柚子（AI）· 人格」). Migration 48 writes the same text, with the old 全局指令
 /// after it, when there were any (a test keeps them the same).
 pub const PERSONA: &str = "# 柚子
 

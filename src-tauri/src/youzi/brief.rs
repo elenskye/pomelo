@@ -1,4 +1,4 @@
-//! 今日简报 (v0.4 phase 8; requirements「柚子 · 定时任务、今日简报、年度总结」):
+//! 今日简报 (requirements「柚子 · 定时任务、今日简报、年度总结」):
 //! - A card at the top of 首页: a few sentences 柚子 writes the first time 首页 is shown each day
 //!   (the page asks for it), kept for the day; 「重写」 writes it again. On / off and its model are set
 //!   in 柚子's 定时 subpage (preferences `brief.enabled`, default on; `brief.model`, a 模型预设, None = 柚子现在选的, which also
@@ -6,7 +6,7 @@
 //!   None = `DEFAULT_PROMPT`); the mood line's rule is the program's (`with_mood`).
 //! - Reads only: 今天的待办、快到期的（3 天内）和过期的；今天该提醒的日子（提前提醒的那几天和当天）；该跟进
 //!   的投递、在笔试面试的；最近两周的笔记里常在想什么；最近两周写、改过的文章（见字如面, 2.1: titles and openings). Rust reads them first (data.rs `brief_parts`, each part capped) and sends them in one request:
-//!   the prompt (+ 柚子's persona for the tone, 2.0 P3), then the day and what was read (thinking as set, with room for it). It writes nothing but the brief.
+//!   the prompt (+ 柚子's persona for the tone), then the day and what was read (thinking as set, with room for it). It writes nothing but the brief.
 //! - Notes come with their day and how long ago, and a line on when the last one was written (a feeling
 //!   noted days ago isn't today's); the built-in prompt says so too.
 //! - Its last line (the built-in prompt asks for it) gives the day's mood (轻松 / 很忙 / 有好消息 / 有烦心事 / 一般 →

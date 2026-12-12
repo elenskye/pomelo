@@ -40,10 +40,6 @@ pub(crate) fn blocked(module: &str, label: &str, access: &Access) -> Answer {
     Answer { module: Some(module.into()), label: format!("{label} · {head}"), state: "blocked", text, records: vec![] }
 }
 
-fn failed(label: &str, text: String) -> Answer {
-    Answer { module: None, label: label.into(), state: "failed", text, records: vec![] }
-}
-
 fn lang_name(lang: &str) -> &'static str {
     if lang == "en" { "英文" } else { "中文" }
 }
@@ -99,7 +95,7 @@ pub fn run(c: &Connection, mode: Mode, access: &Access, arguments: &str, budget:
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
     let view = args["view"].as_str().unwrap_or("");
     if !VIEWS.contains(&view) {
-        return failed("Seeker 资料 · 没有这种查法", format!("view 只能是 {}。", VIEWS.join("、")));
+        return Answer::failed("Seeker 资料 · 没有这种查法", format!("view 只能是 {}。", VIEWS.join("、")));
     }
     let rater_view = ["questions", "practice", "interviews"].contains(&view);
     let (module, label) = if rater_view { (data::RATER, "Rater 题库") } else { (data::SEEKER, "Seeker 资料") };
@@ -115,7 +111,7 @@ pub fn run(c: &Connection, mode: Mode, access: &Access, arguments: &str, budget:
     if view == "questions" {
         let bank = match rater::read(c) {
             Ok(b) => b,
-            Err(e) => return failed("Rater 题库 · 没读成", format!("没读成：{e}")),
+            Err(e) => return Answer::failed("Rater 题库 · 没读成", format!("没读成：{e}")),
         };
         let category = args["category"].as_str().filter(|x| rater::CATEGORIES.contains(x));
         let rows: Vec<String> = bank
@@ -141,7 +137,7 @@ pub fn run(c: &Connection, mode: Mode, access: &Access, arguments: &str, budget:
     if view == "practice" {
         let rounds = match practice::rounds(c) {
             Ok(r) => r,
-            Err(e) => return failed("Rater 练习 · 没读成", format!("没读成：{e}")),
+            Err(e) => return Answer::failed("Rater 练习 · 没读成", format!("没读成：{e}")),
         };
         let rows: Vec<String> = rounds.iter().rev().take(ROUNDS).map(round_text).collect();
         let head = vec![format!("Rater 卡片练习一共 {} 轮，最近的 {} 轮（新的在前）：", rounds.len(), rows.len())];
@@ -150,7 +146,7 @@ pub fn run(c: &Connection, mode: Mode, access: &Access, arguments: &str, budget:
     if view == "interviews" {
         let all = match interview::read_all(c) {
             Ok(a) => a,
-            Err(e) => return failed("Rater 面试 · 没读成", format!("没读成：{e}")),
+            Err(e) => return Answer::failed("Rater 面试 · 没读成", format!("没读成：{e}")),
         };
         let mut rows: Vec<String> = all.preps.iter().filter(|p| has(&p.job.label, keyword)).map(prep_text).collect();
         rows.extend(all.reviews.iter().filter(|r| has(&r.job.label, keyword)).map(review_text));
@@ -161,20 +157,20 @@ pub fn run(c: &Connection, mode: Mode, access: &Access, arguments: &str, budget:
     if view == "files" || view == "cv" {
         let root = match seeker::files::root(c, mode) {
             Ok(Some(r)) => r,
-            Ok(None) => return failed("Seeker 资料 · 没选文件夹", "Seeker 还没选文件夹，cv/ 和 material/ 没法看。".into()),
-            Err(e) => return failed("Seeker 资料 · 没读成", format!("没读成：{e}")),
+            Ok(None) => return Answer::failed("Seeker 资料 · 没选文件夹", "Seeker 还没选文件夹，cv/ 和 material/ 没法看。"),
+            Err(e) => return Answer::failed("Seeker 资料 · 没读成", format!("没读成：{e}")),
         };
         let files = seeker::files::scan(&root, &[], &[]);
         if view == "cv" {
             let hits: Vec<&seeker::files::CvFile> = files.cv.iter().filter(|f| !keyword.is_empty() && has(&f.name, keyword)).collect();
             let file = match hits.as_slice() {
                 [one] => *one,
-                [] => return failed("Seeker 资料 · 没有这份简历", format!("cv/ 里没有名字里有「{keyword}」的简历，先用 view=files 看文件名。")),
-                many => return failed("Seeker 资料 · 对上了几份", format!("对上了 {} 份：{}。请写完整的文件名。", many.len(), many.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join("、"))),
+                [] => return Answer::failed("Seeker 资料 · 没有这份简历", format!("cv/ 里没有名字里有「{keyword}」的简历，先用 view=files 看文件名。")),
+                many => return Answer::failed("Seeker 资料 · 对上了几份", format!("对上了 {} 份：{}。请写完整的文件名。", many.len(), many.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join("、"))),
             };
             return match seeker::files::text(&root, std::path::Path::new(&file.path)) {
                 Ok(text) => Answer { module: Some(data::SEEKER.into()), label: format!("Seeker 资料 · {}", file.name), state: "ok", text: Found::new(String::new(), vec![format!("cv/{} 的正文：", file.name)]).rows(vec![data::row(text)]).render(budget).0, records: vec![] },
-                Err(e) => failed("Seeker 资料 · 没读成", format!("没读成：{e}")),
+                Err(e) => Answer::failed("Seeker 资料 · 没读成", format!("没读成：{e}")),
             };
         }
         let mut rows: Vec<String> = files.cv.iter().map(|f| format!("- cv/{}（{}{}{}，{}）", f.name, lang_name(&f.lang), f.version.map(|v| format!("，第 {v} 版")).unwrap_or_default(), if f.template { "，模板" } else { "" }, common::from_day_number(f.modified.div_euclid(86_400)))).collect(); // UTC
@@ -186,7 +182,7 @@ pub fn run(c: &Connection, mode: Mode, access: &Access, arguments: &str, budget:
     }
     let w = match seeker::read(c) {
         Ok(w) => w,
-        Err(e) => return failed("Seeker 资料 · 没读成", format!("没读成：{e}")),
+        Err(e) => return Answer::failed("Seeker 资料 · 没读成", format!("没读成：{e}")),
     };
     let langs: Vec<&str> = lang.map_or(seeker::LANGS.to_vec(), |l| vec![l]);
     match view {

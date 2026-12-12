@@ -1,0 +1,88 @@
+//! Skills' mock model (dev builds, tests).
+
+use super::*;
+
+/// The mock model's skill calls: what the question asks for (「/联网搜索」 → the instructions say so),
+/// or 「查一下《X》」 / 「X 的导演是谁」.
+/// 「存到「/某个/文件夹」」: the folder a new file goes into (the mock's).
+pub(super) fn mock_folder(q: &str) -> Option<String> {
+    q.split_once("存到「").and_then(|(_, r)| r.split_once('」')).map(|(f, _)| f.to_string()).filter(|f| !f.is_empty())
+}
+
+pub fn mock_calls(question: &str, system: &str) -> Vec<(&'static str, Value)> {
+    let title = question.split_once('《').and_then(|(_, r)| r.split_once('》')).map(|(t, _)| t.to_string());
+    let q = question.trim().to_string();
+    let mut out = vec![];
+    let film = ["电影", "导演", "片", "剧", "动漫", "看"].iter().any(|w| q.contains(w));
+    let forced_book = system.contains("先调用 pomelo_find_book");
+    let forced_film = system.contains("先调用 pomelo_find_film");
+    let asked = title.is_some() && ["查一下", "作者", "导演", "是谁", "哪国"].iter().any(|w| q.contains(w));
+    if forced_book || forced_film || asked {
+        let titles = json!([title.unwrap_or_else(|| q.clone())]);
+        if forced_film || (!forced_book && film) {
+            out.push(("pomelo_find_film", json!({ "titles": titles })));
+        } else {
+            out.push(("pomelo_find_book", json!({ "titles": titles })));
+        }
+    }
+    // PDF 工具箱 (enginekit.rs): a PDF named in the question — 「在 合同.pdf 里找「押金」」 finds, 「合同.pdf 第 2 页」 reads, else its info
+    if let Some(file) = q.split(|c: char| c.is_whitespace() || "，。？！、「」《》".contains(c)).find(|w| w.to_lowercase().ends_with(".pdf") && w.len() > 4) {
+        let page: Option<u64> = q.split_once(file).and_then(|(_, r)| r.split_once('页')).map(|(b, _)| b.chars().filter(char::is_ascii_digit).collect::<String>()).and_then(|d| d.parse().ok());
+        match (q.split_once('「').and_then(|(_, r)| r.split_once('」')).map(|(t, _)| t.to_string()), page) {
+            (Some(query), _) => out.push(("pdf_find", json!({ "file": file, "query": query }))),
+            (None, Some(p)) => out.push(("pdf_read", json!({ "file": file, "pages": [p] }))),
+            _ => out.push(("pdf_info", json!({ "file": file }))),
+        }
+    }
+    // Excel 工具箱 (the engine's, offered only when the list has them): 「存成 Excel」 proposes a new workbook; a table
+    // named in the question is read (「把 预算.xlsx 的 B3 改成 3200」: changed)
+    if ["存成", "写成", "做成", "新建"].iter().any(|w| q.contains(&format!("{w} Excel")) || q.contains(&format!("{w}Excel"))) {
+        let mut args = json!({ "name": "柚子的表格", "sheets": [{ "name": "十月", "rows": [["项目", "金额", "日期"], ["房租", "3000", "2026-10-01"]] }] });
+        if let Some(f) = mock_folder(&q) {
+            args["folder"] = json!(f);
+        }
+        out.push(("excel_create", args));
+    }
+    if let Some(file) = q.split(|c: char| c.is_whitespace() || "，。？！、「」《》".contains(c)).find(|w| crate::youzi::drafts::fits_excel(w) && w.contains('.')) {
+        let cell = q.split_once(file).and_then(|(_, r)| r.split_whitespace().find(|w| w.len() >= 2 && w.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && w[1..].chars().all(|c| c.is_ascii_digit())));
+        let to = q.split_once("改成").map(|(_, r)| r.trim().trim_end_matches(['。', '！']).to_string());
+        match (cell, to) {
+            (Some(cell), Some(value)) => out.push(("excel_edit", json!({ "file": file, "changes": [{ "cell": cell, "value": value }] }))),
+            _ => out.push(("excel_read", json!({ "file": file }))),
+        }
+    }
+    // Word 工具箱 (the engine's, offered only when the list has them): 「存成 Word」 proposes a new document; a document
+    // named in the question is read (「把 简历.docx 第 2 段改成 …」: changed)
+    if ["存成", "写成", "做成", "新建"].iter().any(|w| q.contains(&format!("{w} Word")) || q.contains(&format!("{w}Word"))) {
+        let mut args = json!({ "name": "柚子的文档", "markdown": "# 柚子的文档\n\n这是开发版的**模拟文档**。\n\n- 第一点\n- 第二点" });
+        if let Some(f) = mock_folder(&q) {
+            args["folder"] = json!(f);
+        }
+        out.push(("word_create", args));
+    }
+    if let Some(file) = q.split(|c: char| c.is_whitespace() || "，。？！、「」《》".contains(c)).find(|w| crate::youzi::drafts::fits_word(w) && w.len() > 5) {
+        let para: Option<u64> = q.split_once(file).and_then(|(_, r)| r.split_once('段')).map(|(b, _)| b.chars().filter(char::is_ascii_digit).collect::<String>()).and_then(|d| d.parse().ok());
+        let to = q.split_once("改成").map(|(_, r)| r.trim().trim_end_matches(['。', '！']).to_string());
+        match (para, to) {
+            (Some(para), Some(text)) => out.push(("word_edit", json!({ "file": file, "edits": [{ "para": para, "starts_with": "", "text": text }] }))),
+            _ => out.push(("word_read", json!({ "file": file }))),
+        }
+    }
+    // 「按柚子银行的 JD 出 5 道突击题」「补 3 道通用题」: the 题库 SKILLs (job: the words between 按 and 的)
+    if (q.contains('出') || q.contains('补')) && q.contains("道") && q.contains('题') {
+        let count: Option<u64> = q.split('道').next().map(|s| s.chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect::<String>()).and_then(|n| n.parse().ok());
+        let job = q.split_once('按').and_then(|(_, r)| r.split_once('的')).map(|(j, _)| j.trim().to_string()).filter(|j| !j.is_empty());
+        let (tool, mut args) = if q.contains("突击题") || q.contains("JD") {
+            (qbank::JOB_TOOL, json!({ "job": job.unwrap_or_default() }))
+        } else if q.contains("通用题") || q.contains("自我介绍") {
+            (qbank::GENERAL_TOOL, json!({}))
+        } else {
+            (qbank::RESUME_TOOL, json!({}))
+        };
+        if let Some(n) = count {
+            args["count"] = json!(n);
+        }
+        out.push((tool, args));
+    }
+    out
+}

@@ -1,4 +1,4 @@
-//! 翻译 (v0.4.5 阶段 8, the first 助手): text in, translation out, with its own model, 思考 and prompt.
+//! 翻译 (the first 助手): text in, translation out, with its own model, 思考 and prompt.
 //! - Remembers only the last time (youzi.db preference `assistant.translate`): the settings, the input
 //!   and the output (with how it ended). No history, never undone, never exported.
 //! - Languages: 源语言 自动检测 or one of LANGS; 目标语言 「中英互译」 (default: mostly Chinese → 英语, anything

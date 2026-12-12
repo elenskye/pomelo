@@ -1,4 +1,4 @@
-//! Work (v0.4.5 阶段 9), inside conversations (the user's choice: no page of its own).
+//! Work, inside conversations (the user's choice: no page of its own).
 //! - 保存为 Word: any finished reply can be saved as a .docx (word.rs, engine-word off the main thread) — its Markdown as Word headings,
 //!   lists and tables, and the sources it cites listed under 「出处」 at the end. Into a folder the user
 //!   picks (remembered: preference `work.folder`, default ~/Documents), named after the reply's first
@@ -6,11 +6,11 @@
 //! - 改文件 (improve-10: the plugin library's 文本工具箱, skills/toolbox.rs, used when 柚子 decides): a file (Markdown,
 //!   plain text) read in place as numbered paragraphs; each change the model makes goes into the reply's card
 //!   (`file_edits`, one file per reply, the file's sha256 when first changed), each paragraph before and after.
-//!   Since 2.1.0 P6 (站主 2026-12-10, fileundo.rs): a file that isn't held (`fileundo::Gate`) is written by 柚子 at the
+//!   (站主 2026-12-10, fileundo.rs) A file that isn't held (`fileundo::Gate`) is written by 柚子 at the
 //!   reply's end (`direct`; drafts.rs `land`), with 撤销 on the card; a held one waits with its ticks for 写入文件, which
 //!   writes the ticked ones — refused when the file changed since, or is open — and nothing else in the file moves.
 //!   Markdown / text keep their line endings and encoding (UTF-8 with or without BOM, UTF-16).
-//! - Excel 工具箱 and Word 工具箱 (v2.1.0: the engine's write tools, drafts.rs): a card of steps (`file_edit_steps`) whose
+//! - Excel 工具箱 and Word 工具箱 (the engine's write tools, drafts.rs): a card of steps (`file_edit_steps`) whose
 //!   items are the engine's (`step` set, the item in `payload`), for a workbook (`excel`), a document (`word`) or a new
 //!   one (`new-excel`, `new-word`); written the same way (drafts.rs). An older Excel or Word card (items without `step`:
 //!   Pomelo's own Word 工具箱 before the engine's) still shows; writing or saving it is refused (`OLD`).
@@ -278,7 +278,7 @@ pub struct FileEdit {
     pub state: String,
     pub error: Option<String>,
     pub items: Vec<EditItem>,
-    /// 柚子 writes it without a click (2.1.0 P6): at the reply's end; false: a card that waits for 写入文件.
+    /// 柚子 writes it without a click: at the reply's end; false: a card that waits for 写入文件.
     pub direct: bool,
     /// Why it waits (fileundo.rs): open | protected | dev | big.
     pub held: Option<String>,
@@ -528,13 +528,6 @@ pub fn word_defaults(conn: &Connection, message_id: i64, today: &str) -> Result<
     Ok(WordDefaults { folder: default_folder(conn), name: clean_name(&format!("{} {today}", heading.unwrap_or(title))) })
 }
 
-/// The reply as a .docx in `folder` (never over an existing file); the path written.
-pub fn save_word(conn: &Connection, message_id: i64, folder: &str, name: &str) -> Result<String, String> {
-    let (content, sources) = word_source(conn, message_id)?;
-    let bytes = word::markdown_to_docx(&content, &sources)?;
-    write_new(conn, folder, name.trim().trim_end_matches(".docx"), "docx", &bytes)
-}
-
 /// What 保存为 Word writes for a reply: its Markdown, and the sources of its run it cites (the lines under 「出处」).
 fn word_source(conn: &Connection, message_id: i64) -> Result<(String, Vec<String>), String> {
     let (run, content, _) = reply(conn, message_id)?;
@@ -714,6 +707,13 @@ mod tests {
     use super::*;
     use crate::youzi::chat::{begin_run, finish, Outcome};
     use crate::youzi::store::tests::memory_db;
+
+    /// youzi_save_word without the async runtime.
+    fn save_word(conn: &Connection, message_id: i64, folder: &str, name: &str) -> Result<String, String> {
+        let (content, sources) = word_source(conn, message_id)?;
+        let bytes = word::markdown_to_docx(&content, &sources)?;
+        write_new(conn, folder, name.trim().trim_end_matches(".docx"), "docx", &bytes)
+    }
 
     #[test]
     fn text_files_keep_their_line_ends_and_encoding() {

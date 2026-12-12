@@ -1,4 +1,4 @@
-//! 柚子手册 (2.0 P1, read only): every tool (tools/), the prompts (prompts.rs) and each 子代理 with the profiles it uses,
+//! 柚子手册 (read only): every tool (tools/), the prompts (prompts.rs) and each 子代理 with the profiles it uses,
 //! its prompts, its tools and its flow (drawn like a skill's: the steps, checks and loops its code really has), as the
 //! program has them. Nothing here is stored.
 

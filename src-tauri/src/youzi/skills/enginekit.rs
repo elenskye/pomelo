@@ -350,7 +350,7 @@ pub fn offered(skill_keys: &[&str], o: Offer) -> Vec<Value> {
 
 /// The tools that make a new file (Pomelo adds `folder` to them).
 pub const CREATES: [&str; 2] = ["excel_create", "word_create"];
-/// `folder`'s description (2.1.0 P6).
+/// `folder`'s description.
 pub const FOLDER: &str = "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。";
 
 /// The ledger and the name Pomelo calls the engine with (`Who`): the real app into the shared ledger as 「Pomelo」;
@@ -567,7 +567,7 @@ pub fn failed(name: &str, e: &ToolError) -> Answer {
     // a call that had to be ended after 停止 says nothing itself
     let why = if e.message.is_empty() && e.kind == "cancelled" { "停了，没跑完" } else { e.message.as_str() };
     let next = if e.hint.is_empty() { String::new() } else { format!("\n下一步：{}", e.hint) };
-    Answer { module: None, label: format!("{what} · {name} · 没成{spent}"), state: "failed", text: format!("没成：{why}{spent}{next}"), records: vec![] }
+    Answer::failed(format!("{what} · {name} · 没成{spent}"), format!("没成：{why}{spent}{next}"))
 }
 
 fn base64(bytes: &[u8]) -> String {

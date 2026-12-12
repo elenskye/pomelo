@@ -1,4 +1,4 @@
-//! 柚子's tools (2.0 P1): every tool a model may be given is one entry here (`SPECS`, plus the
+//! 柚子's tools: every tool a model may be given is one entry here (`SPECS`, plus the
 //! installed engine's, `all`). An entry says what it is called, its group, its effect (只读 · 自己做 · 提议 · 直接改文件; what is never
 //! a tool has no entry: CLAUDE.md「柚子（AI）」), whether it costs money, which switch governs it, who may get it
 //! (`Scene`), its skill, how chat.rs runs it (`Handler`) and how its definition is made for this reply (`define`, which
@@ -11,7 +11,7 @@
 //! - Order is the definitions' order in the request (first set as 1.3 sent them). DevJanitor's 问我 goes last, after its
 //!   联网搜索. tests.rs keeps what each of a dozen-odd scenes is offered in snapshots/ (one file a scene, none left over);
 //!   they are rewritten only when what is offered is meant to change (docs/testing.md「柚子」).
-//! - Every 自己做 / 提议 tool has a field list (2.0 P2, `fields`): what it needs from me. A call that leaves out a
+//! - Every 自己做 / 提议 tool has a field list (`fields`): what it needs from me. A call that leaves out a
 //!   required one isn't run: the model is told 「缺：…」 and to ask (问我 when offered, else in its reply), never to
 //!   make it up (`missing`); that round doesn't count as a lookup round (chat.rs).
 
@@ -46,9 +46,9 @@ pub enum Scene {
     Janitor,
     /// Pub2MD looking terms up (its own loop, search.rs).
     Pub2md,
-    /// Worker (2.0 P7, a 委派): reads what it was given, the web and Pomelo's data; no writes, no one to ask.
+    /// Worker (a 委派): reads what it was given, the web and Pomelo's data; no writes, no one to ask.
     Worker,
-    /// 只读 MCP (2.0 P9, mcp.rs): an Agent on this Mac; the modules' views, 搜索 (by words) and 读整条 only.
+    /// 只读 MCP (mcp.rs): an Agent on this Mac; the modules' views, 搜索 (by words) and 读整条 only.
     Mcp,
 }
 
@@ -77,12 +77,12 @@ pub enum Group {
     Memory,
     Schedule,
     Open,
-    /// 开子对话 (2.0 P6).
+    /// 开子对话.
     Side,
-    /// 委派 (2.0 P7).
+    /// 委派.
     Delegate,
     Ask,
-    /// 我的技能 (2.0 P8): reading their bodies.
+    /// 我的技能: reading their bodies.
     Mine,
     Agent,
 }
@@ -90,7 +90,7 @@ pub enum Group {
 /// The 手册's order.
 pub const GROUPS: [Group; 14] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Kb, Group::Memory, Group::Schedule, Group::Open, Group::Side, Group::Delegate, Group::Ask, Group::Mine, Group::Agent];
 
-/// What a 子对话 can tick (2.0 P6), in this order. 查知识库 needs no tick (the Inbox and its libraries); the 记忆 tools go
+/// What a 子对话 can tick, in this order. 查知识库 needs no tick (the Inbox and its libraries); the 记忆 tools go
 /// with its 写记忆 switch; 问我 also comes with any other group ticked; 开子对话, 委派 and 各助手自己的 are never a 子对话's.
 pub const SIDE_GROUPS: [Group; 8] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Schedule, Group::Open, Group::Ask];
 
@@ -149,7 +149,7 @@ pub enum Effect {
     /// A card; nothing happens until I click.
     Propose,
     /// Changes a file itself at the reply's end, with 撤销 on its card (an open or protected one waits for a click:
-    /// fileundo.rs; 2.1.0 P6).
+    /// fileundo.rs).
     Direct,
 }
 
@@ -266,7 +266,7 @@ const JANITOR: &[Scene] = &[Scene::Janitor];
 const MAIN: &[Scene] = &[Scene::Chat];
 /// The PDF 工具箱 (all the engine's): not for a 定时任务 (it has no files of its own); Worker's free ones.
 const PDF_SCENES: &[Scene] = &[Scene::Chat, Scene::Record, Scene::Worker];
-/// Excel 工具箱 and Word 工具箱 (the engine's excel_* and word_*, v2.1.0): as 文本工具箱, a 定时任务 too (its cards wait in
+/// Excel 工具箱 and Word 工具箱 (the engine's excel_* and word_*): as 文本工具箱, a 定时任务 too (its cards wait in
 /// its conversation); Worker reads only (`offer`).
 const EXCEL_SCENES: &[Scene] = READS;
 
@@ -520,7 +520,7 @@ pub struct Situation {
     pub unattended: bool,
     /// It writes the 记忆本 (the main conversation, a 子对话 with 写记忆): its groups' names, for the memory tools.
     pub memo_groups: Option<Vec<String>>,
-    /// A 子对话 (2.0 P6): the groups it ticked — only their tools, plus 查知识库 and (with `memo_groups`) the memory
+    /// A 子对话: the groups it ticked — only their tools, plus 查知识库 and (with `memo_groups`) the memory
     /// tools. None: whatever the scene gets.
     pub groups: Option<Vec<Group>>,
     /// A 临时会话 (the 小窗, 速记's 问柚子): no 委派 (only the main conversation delegates).

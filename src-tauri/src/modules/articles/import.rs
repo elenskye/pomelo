@@ -1,4 +1,4 @@
-//! 见字如面's imports (v1.0 Phase 3). Rules:
+//! 见字如面's imports. Rules:
 //! - From Bear, once: Bear's own `bearcli` (inside Bear.app) is only read (list, tags, attachments save); nothing in
 //!   Bear changes. Every note comes over (notes, archive, trash) with its text as written (Bear's marks, `[[links]]`,
 //!   fold marks), created / modified times, pinned (any pin), archived, trashed (at its modified time); its pictures

@@ -47,7 +47,7 @@ pub struct AppState {
     startup_error: Option<String>,
     /// 柚子 (AI): its own youzi.db, model services, cloud keys (see youzi/mod.rs).
     pub(crate) youzi: youzi::Youzi,
-    /// v0.4: search.db and its indexer (see search/mod.rs).
+    /// search.db and its indexer (see search/mod.rs).
     pub(crate) search: search::Search,
 }
 
@@ -190,7 +190,7 @@ pub fn run() {
             app.manage(AppState::init(DataPaths::new(root), &home, mode));
             let handle = app.handle().clone();
             app.state::<AppState>().youzi.set_app(handle.clone());
-            // Muse (2.1 P5): served while Pomelo is open, if its switch is on
+            // Muse: served while Pomelo is open, if its switch is on
             mcp::remote::start_if_on(&handle);
             // DevJanitor 备份: compares when the drive is plugged in
             youzi::assistants::janitor::backup::watch(handle.clone());
@@ -457,12 +457,12 @@ pub fn run() {
             youzi::assist::youzi_assist_model_set,
             youzi::assist::youzi_polish,
             youzi::assist::article_assist,
-            youzi::assist::youzi_site_english,
-            youzi::assist::youzi_fill_work,
-            youzi::assist::youzi_fill_job,
-            youzi::assist::youzi_split_task,
-            youzi::assist::youzi_trip_missing,
-            youzi::assist::youzi_quick_fill,
+            youzi::assist::complete::youzi_site_english,
+            youzi::assist::complete::youzi_fill_work,
+            youzi::assist::complete::youzi_fill_job,
+            youzi::assist::complete::youzi_split_task,
+            youzi::assist::complete::youzi_trip_missing,
+            youzi::assist::quick::youzi_quick_fill,
             youzi::data::youzi_data_cloud_set,
             youzi::templates::youzi_template_used,
             youzi::library::youzi_sides,
@@ -507,9 +507,9 @@ pub fn run() {
             youzi::prompts::youzi_prompt_save,
             youzi::prompts::youzi_prompt_keep,
             youzi::chat::youzi_ask_answer,
-            youzi::atlas::atlas_overview,
-            youzi::atlas::atlas_get,
-            youzi::atlas::atlas_delete,
+            youzi::atlas::history::atlas_overview,
+            youzi::atlas::history::atlas_get,
+            youzi::atlas::history::atlas_delete,
             youzi::schedule::atlas_run,
             youzi::export::youzi_export_markdown,
             youzi::export::youzi_export_package,
@@ -578,7 +578,7 @@ pub fn run() {
             modules::finance::fin_balances_save,
             modules::finance::fin_holdings,
             modules::finance::fin_holdings_save,
-            modules::finance::fin_range,
+            modules::finance::flows::fin_range,
             youzi::assistants::importer::youzi_importer,
             youzi::assistants::importer::youzi_importer_save,
             youzi::assistants::importer::youzi_importer_extract,
@@ -668,7 +668,7 @@ pub fn run() {
             modules::days::day_update,
             modules::days::day_delete,
             modules::todo::todo_tasks_from_note,
-            youzi::assist::youzi_note_tasks,
+            youzi::assist::complete::youzi_note_tasks,
             youzi::files::youzi_import_image,
             youzi::files::youzi_import_web,
             modules::custom::custom_list,
@@ -707,7 +707,7 @@ pub fn run() {
             search::query::search_similar,
             search::query::search_notes_similar,
             search::query::search_articles_similar,
-            youzi::skills::youzi_skills,
+            youzi::skills::library::youzi_skills,
             youzi::handbook::youzi_handbook,
             mcp::youzi_mcp,
             mcp::youzi_mcp_set,
@@ -718,12 +718,12 @@ pub fn run() {
             mcp::remote::youzi_mcp_asks,
             mcp::remote::youzi_mcp_answer,
             mcp::remote::youzi_mcp_revoke,
-            youzi::skills::youzi_skill_set,
-            youzi::skills::youzi_my_skill_save,
-            youzi::skills::youzi_my_skill_delete,
-            youzi::skills::youzi_skill_key_save,
-            youzi::skills::youzi_skill_key_remove,
-            youzi::skills::youzi_skill_contact_set,
+            youzi::skills::library::youzi_skill_set,
+            youzi::skills::library::youzi_my_skill_save,
+            youzi::skills::library::youzi_my_skill_delete,
+            youzi::skills::library::youzi_skill_key_save,
+            youzi::skills::library::youzi_skill_key_remove,
+            youzi::skills::library::youzi_skill_contact_set,
             youzi::schedule::youzi_schedules,
             youzi::schedule::youzi_schedule_save,
             youzi::schedule::youzi_schedule_enable,

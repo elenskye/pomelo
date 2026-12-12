@@ -1,4 +1,4 @@
-//! 定时任务 (v0.4 phase 7; requirements「柚子 · 定时任务、今日简报、年度总结」):
+//! 定时任务 (requirements「柚子 · 定时任务、今日简报、年度总结」):
 //! - A schedule: 名称, when (every day / a weekday / a day of the month / a day of a month, at HH:MM local time; a month
 //!   without that day uses its last), the 模型预设, 提示词 (the question it asks; a workflow — 年度总结 — shows its
 //!   `flow` instead), where the result goes (`target`: a 子对话, None = the main conversation), on / off. Ready-made
@@ -7,12 +7,12 @@
 //!   (`schedule_state`) and `since` (made / time changed / switched on: never runs for the past).
 //!   The monitor checks every 30 s, so Pomelo closed at the time runs it when next open — once, for
 //!   the latest time missed. Several due run one after another.
-//! - A run: a background conversation (kind work, 2.0 P3; titled 「名称 · MM/DD」; what it wrote joins the main
+//! - A run: a background conversation (kind work; titled 「名称 · MM/DD」; what it wrote joins the main
 //!   conversation tagged 「定时 · 名称」, unseen until looked at, `join`; 年度总结 only a line, Atlas keeps the letter) asking
 //!   `prompt` under the model's rules (cloud rules for a cloud model), Pomelo's data read-only (no write tools), the
 //!   记忆本's pinned layer with it (context.rs `reads_memory`); it runs beside replies being written. It may search the web (联网搜索 on
 //!   and with its Key, chat.rs) and use the file toolboxes, whose cards wait in that conversation until the user
-//!   ticks them (v0.8). Can't get a model → the conversation holds a failed reply saying why.
+//!   ticks them. Can't get a model → the conversation holds a failed reply saying why.
 //! - Its 模型预设 (`model`: `profile:<id>`; None or a deleted one = 柚子现在选的, taken at run time) says the model and
 //!   whether and how hard it thinks (`route`).
 //! - 立即运行 runs it now without touching its times. One schedule runs at a time.
@@ -117,7 +117,7 @@ pub struct Schedule {
     pub builtin: Option<String>,
     /// 年度总结: a run keeps its conversation under 定时 (off: it goes once the letter is written, `drop_chat`).
     pub keep_chat: bool,
-    /// The 子对话 its result goes into (2.0 P6), and its name; None: the main conversation.
+    /// The 子对话 its result goes into, and its name; None: the main conversation.
     pub target: Option<i64>,
     pub target_name: Option<String>,
     /// A workflow (年度总结): how it goes, drawn in 定时 instead of its prompt.
@@ -334,7 +334,7 @@ pub fn drop_chat(conn: &Connection, s: &Schedule, session: i64, outcome: &Option
     Ok(true)
 }
 
-/// Saves the question and an empty reply in a new background conversation (kind work, 2.0 P3: in no list; what it
+/// Saves the question and an empty reply in a new background conversation (kind work: in no list; what it
 /// writes joins the main conversation, `join`).
 pub fn begin(conn: &Connection, s: &Schedule, now: &str, model: &str, model_name: &str) -> Result<chat::Begun, String> {
     let tx = Tx::begin(conn)?;
@@ -352,7 +352,7 @@ fn failed(conn: &Connection, s: &Schedule, now: &str, model: &str, model_name: &
     Ok((b.session_id, b.run_id))
 }
 
-/// What a run wrote joins the main conversation — or the 子对话 it writes into (2.0 P6; one deleted since: the main
+/// What a run wrote joins the main conversation — or the 子对话 it writes into (one deleted since: the main
 /// conversation) — tagged 「定时 · 名称」 (with its run: sources, cards); 年度总结 only says where the letter is (Atlas
 /// keeps it). A failed or stopped run says so. Not under a reply still being written there (`busy`): it waits for it to
 /// end (talk.rs `post`).
@@ -788,7 +788,7 @@ mod tests {
         assert_eq!(chat::path(&c, main).unwrap()[3].content, "今天晴");
     }
 
-    /// 2.0 P6: one set to a 子对话 writes there, run after run; deleting that 子对话 sends it back to the main conversation.
+    /// one set to a 子对话 writes there, run after run; deleting that 子对话 sends it back to the main conversation.
     #[test]
     fn runs_go_on_in_the_side_conversation_they_write_into() {
         use super::super::{library, talk};

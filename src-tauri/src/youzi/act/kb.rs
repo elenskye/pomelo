@@ -1,4 +1,4 @@
-//! 往知识库加 (2.0 P2): a folder or a web page proposed into a library, as an item of the reply's card (card.rs). The
+//! 往知识库加: a folder or a web page proposed into a library, as an item of the reply's card (card.rs). The
 //! item says which library. Proposing checks it the way the 知识库 page does (knowledge::add_folder / add_web: not
 //! Pomelo's own data folder, folders of a library don't overlap, a page not twice) in a transaction rolled back; a web
 //! page is fetched then and kept in the item (its copy is saved only when confirmed). Confirming adds them in one
@@ -130,7 +130,7 @@ pub fn answer(result: Result<(usize, String, Vec<Field>), String>, run_id: i64) 
             records: vec![],
         },
         Err(e) if e.starts_with("缺：") => Answer { module: None, label: format!("{LABEL} · 缺信息"), state: "missing", text: e, records: vec![] },
-        Err(e) => Answer { module: None, label: format!("{LABEL} · 没提议"), state: "failed", text: format!("没有提议：{e}"), records: vec![] },
+        Err(e) => Answer::failed(format!("{LABEL} · 没提议"), format!("没有提议：{e}")),
     }
 }
 

@@ -1,4 +1,4 @@
-//! 呦呦漫游 · 按中文起草英文版 (v0.5 阶段 3): a work's Chinese title, summary and body translated into
+//! 呦呦漫游 · 按中文起草英文版: a work's Chinese title, summary and body translated into
 //! English by the 翻译 assistant's pipeline (translate.rs `translate_with`) with its model, 思考 and prompt
 //! (own paragraph + keywords), Chinese → English, plus a note on the site's Markdown (image / link
 //! addresses and Markdoc tags kept). The cloud rule is 呦呦漫游's (设置 → 柚子 → 发给云端).

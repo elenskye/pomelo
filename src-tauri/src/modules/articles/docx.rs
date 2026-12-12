@@ -1,4 +1,4 @@
-//! 见字如面 as Word (.docx, v1.0 Phase 4), its look following the PDF's two styles: 柚儿园 (paper colour, the hand
+//! 见字如面 as Word (.docx), its look following the PDF's two styles: 柚儿园 (paper colour, the hand
 //! font for titles, 苹方 body, the palette's colours) and 印刷 (white, 宋体 body, 黑体 headings, fixed greys). Rules:
 //! - The print page sends the article as blocks (headings, paragraphs, list items with their marks as written,
 //!   quotes / callouts, code lines, tables, rules, pictures, footnote lines) and runs (bold, italic, underline,

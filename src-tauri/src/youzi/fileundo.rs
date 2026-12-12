@@ -1,4 +1,4 @@
-//! 改文件 without a click, and 一键撤销 (v2.1.0 P6, 站主 2026-12-10, Pith's way): every file the toolboxes change (Word,
+//! 改文件 without a click, and 一键撤销 (站主 2026-12-10, Pith's way): every file the toolboxes change (Word,
 //! Excel / CSV, Markdown / text) that isn't open, 柚子 writes itself at the reply's end; the card under the reply then
 //! says 已写入 and has 撤销. The rest of the rules are here (`Place`):
 //! - Held for a click (the card as before: ticks, 写入文件), `gate`: a Word / Excel file open now (`open`: its lock file

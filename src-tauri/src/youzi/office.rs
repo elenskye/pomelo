@@ -1,8 +1,8 @@
-//! More kinds of files for 柚子 (v0.4.5), turned into what files.rs stores:
+//! More kinds of files for 柚子, turned into what files.rs stores:
 //! - Word (.docx / .doc): macOS `textutil` → plain text.
 //! - PowerPoint (.pptx): each slide's text (the zip's `ppt/slides/slideN.xml`, `<a:t>` runs, one line
 //!   per paragraph), one segment per slide.
-//! - Tables (v2.1.0: engine-excel, built in): .xlsx / .xlsm / .xls / .xlsb / .ods, CSV and TSV (the engine finds the
+//! - Tables (engine-excel, built in): .xlsx / .xlsm / .xls / .xlsb / .ods, CSV and TSV (the engine finds the
 //!   encoding and the separator; cells as they show, a formula's last result). Each worksheet's rows with content,
 //!   numbered by their row in the file (as Excel shows them); the header row the engine guesses goes on top (none:
 //!   the column letters). Up to `BIG_ROWS` data rows the whole table is sent; a bigger one stores only its header and
@@ -11,7 +11,7 @@
 //!   text, with the address kept.
 //! - Images (PNG / JPEG / GIF / WebP / HEIC): no text; sent to cloud models only (the mock is told
 //!   it can't see it). Shrunk to `MAX_SIDE` px on the long side first (macOS `sips`); HEIC → JPEG.
-//! - Images inside documents (v0.8): a Word / PowerPoint file's own images (from its zip, placed by the text near
+//! - Images inside documents: a Word / PowerPoint file's own images (from its zip, placed by the text near
 //!   them or their slide; vector ones can't be sent); a PDF is looked at page by page, drawn whole (`image_pages` says
 //!   which hold images). Listed by `images_text`, sent by `look_at`; skills/files.rs and knowledge.rs offer them.
 

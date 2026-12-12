@@ -1,4 +1,4 @@
-//! 模型预设 (v1.2.5, 设置 → 模型预设): every call of 柚子 goes through one. A profile is a cloud model (cloud.rs's list)
+//! 模型预设 (设置 → 模型预设): every call of 柚子 goes through one. A profile is a cloud model (cloud.rs's list)
 //! with how it's called: 思考 and 思考强度, 最大输入 (the window the context is
 //! fitted to: the conversation is summarized past it), 最大输出 (the reply cap), and a note. Nowhere else picks a model
 //! or a level: the top bar, 定时任务, 今日简报, the helpers and each assistant keep a profile code (`profile:<id>`; none,
@@ -73,7 +73,7 @@ impl Fits {
     }
 }
 
-/// The recommended profiles (v1.2.5, the user's choice of 2026-12-01): Flash Max where it can (the everyday one; a
+/// The recommended profiles (the user's choice of 2026-12-01): Flash Max where it can (the everyday one; a
 /// feature good on it is good), Sonnet High where the writing matters, Opus High for the best writing, Terra, Ember
 /// (compressed past 180K) and Flash without thinking for quick work.
 pub fn defaults() -> Vec<Profile> {

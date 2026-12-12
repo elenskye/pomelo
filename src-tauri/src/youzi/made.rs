@@ -1,4 +1,4 @@
-//! Atlas's 自建模块的一幕 (v1.0 Phase 7, Tabloid 1.1.0): a made module (五花八门 / 循序渐进) with something in the year
+//! Atlas's 自建模块的一幕 (Tabloid 1.1.0): a made module (五花八门 / 循序渐进) with something in the year
 //! gets a page of its own. The program doesn't fix what it looks like (站主 11-14 问卷, the canvas approved 11-16):
 //! 1. Rust reads the year (data.rs `year_made`, the same reading 年度总结 gets).
 //! 2. 柚子 lays each one out by `SKILL` (one call after the scenes, `MARK`): skip it, or a layout and a part in each

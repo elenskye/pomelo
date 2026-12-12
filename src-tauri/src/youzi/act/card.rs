@@ -10,8 +10,8 @@
 //!   proposal and puts the result in the item's place (`replace`, `replace_rater`) — this reply's
 //!   card or an earlier reply's on the conversation's shown path, while the user hasn't confirmed or
 //!   cancelled it. The earlier ones are listed for the model with their 编号 (`pending_text`).
-//! - 往知识库加 (2.0 P2, kb.rs) is an item too: confirming adds it to youzi.db in its own undo step, after Rater's.
-//! - So is 开子对话 (2.0 P6, side.rs): changeable on the card before confirming; made in its own undo step, last.
+//! - 往知识库加 (kb.rs) is an item too: confirming adds it to youzi.db in its own undo step, after Rater's.
+//! - So is 开子对话 (side.rs): changeable on the card before confirming; made in its own undo step, last.
 
 use super::{kb, side};
 use super::ops::{self, Op, Written};

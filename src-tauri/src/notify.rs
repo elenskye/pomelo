@@ -1,4 +1,4 @@
-//! 系统通知 (v1.0 Phase 6; requirements「总体」「系统通知」): macOS notifications (UserNotifications), four kinds, each
+//! 系统通知 (requirements「总体」「系统通知」): macOS notifications (UserNotifications), four kinds, each
 //! its own switch in 设置 → 通知 (pomelo.db setting `notify.kinds`; a kind missing = on). Settings, not undoable.
 //! - `todo` 一步一步: undone tasks due today or overdue — the 今天 page's 已过期, and those of 今天 whose 截止 is today
 //!   (check-ins and the days inside a 时间段 aren't due).

@@ -1,4 +1,4 @@
-//! 开发环境 (v0.8 阶段 7; requirements「DevJanitor · 环境页」): what's installed for development, found after
+//! 开发环境 (requirements「DevJanitor · 环境页」): what's installed for development, found after
 //! the walk from the tree (sizes) and the environments' own small files (a JDK's `release`, Conda's
 //! `conda-meta/`, a venv's `pyvenv.cfg`, nvm's `alias/default`, rustup's `settings.toml`). Read only; only
 //! looking (uninstalling is the Agent's, 阶段 8).

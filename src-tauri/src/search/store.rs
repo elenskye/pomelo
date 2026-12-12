@@ -1,4 +1,4 @@
-//! search.db (v0.4): everything search computes from the data, next to pomelo.db and youzi.db.
+//! search.db: everything search computes from the data, next to pomelo.db and youzi.db.
 //! Never backed up, exported or undone: a missing, broken or older-version file is deleted and
 //! created again, and the indexer refills it in the background (`meta.rebuild` = 1).
 //! - docs + docs_fts: one row per searchable record (indexer.rs, sources.rs) and its word index
@@ -12,7 +12,7 @@
 //!   what its passages were made from (sha256, model); its passages (label, text, int8 vector).
 //!   youzi/knowledge.rs keeps them in line with the folders.
 //! - v3: 柚子's docs are module `youzi` (were `picky`); nothing else changed.
-//! - talk_chunks (v4, 2.0 P4): the main conversation's closed segments (youzi/tidy.rs) cut into pieces of a message (`text`
+//! - talk_chunks (v4): the main conversation's closed segments (youzi/tidy.rs) cut into pieces of a message (`text`
 //!   carries who said it), with their f32 vectors per model; recall.rs finds them.
 //! - v5: without 1.3's project file indexes (file_indexes, file_chunks).
 //! - v6 (2.1.1): every vector row says its space (youzi/embed.rs `Space`): `model` (the manifest's Hugging Face id, no

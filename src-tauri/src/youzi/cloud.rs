@@ -1,4 +1,4 @@
-//! Cloud models (API 接口: Anthropic, OpenAI, Gemini, Meta, Aliyun, DeepSeek; v1.2.5 dropped OpenRouter):
+//! Cloud models (API 接口: Anthropic, OpenAI, Gemini, Meta, Aliyun, DeepSeek):
 //! - Requests go only to each service's fixed official HTTPS endpoint (provider.rs). Anthropic
 //!   speaks its own Messages API; Google (Gemini), Meta and Aliyun their OpenAI-compatible endpoints; the rest chat
 //!   completions. The Chinese services use their China sites: Aliyun Beijing (the user's account), DeepSeek's only one.
@@ -234,7 +234,7 @@ impl CloudModel {
     }
 }
 
-/// The recommended models (v1.2.5; limits, levels and prices as Peck's and Pith's lists of 2026-12-01 and Meta's docs):
+/// The recommended models (limits, levels and prices as Peck's and Pith's lists of 2026-12-01 and Meta's docs):
 /// DeepSeek V4.1 Flash (the everyday one), GPT-6.1 Terra, Muse Ember, Claude Sonnet 5.5 and Opus 5.5 (writing).
 pub fn defaults() -> Vec<CloudModel> {
     let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();

@@ -1,5 +1,5 @@
-//! 2.0 P4 整理: the main conversation in segments, their summaries, and those folded by week and month (requirements
-//! 「柚子（AI）· 主对话」). 2.0 P6: every 子对话 the same way (its own segments, digests and recent text; no chunks, so
+//! 整理: the main conversation in segments, their summaries, and those folded by week and month (requirements
+//! 「柚子（AI）· 主对话」). Every 子对话 the same way (its own segments, digests and recent text; no chunks, so
 //! nothing is recalled from it: the main conversation finds it with talk_recall).
 //! - Segments (`talk_segments`) cover message ids first_id..=last_id (ids run in order along a path; a 子对话 with versions
 //!   counts only the messages on its shown path, `lines`; segments made before a version switch stay as they were). `sync` keeps them in step: a gap of GAP_MIN minutes starts a new one; one whose text passes
@@ -620,7 +620,7 @@ async fn pass(app: &AppHandle) -> Result<(), String> {
         todo.extend(mine.into_iter().map(|j| (s, j)));
     }
     let jobs = todo;
-    // the 记忆本 too (2.0 P5): when I asked, or 常驻 is over its size
+    // the 记忆本 too: when I asked, or 常驻 is over its size
     let memo = st.youzi.with_db(|c| super::memory::tidy_needed(c))?;
     if !jobs.is_empty() || memo.is_some() {
         let (code, parts) = st.youzi.with_db(|c| Ok((profile(c)?, Parts::read(c))))?;

@@ -1,4 +1,4 @@
-//! 呦呦漫游 (v0.5): the personal website (its own project, its own git history) edited and published from
+//! 呦呦漫游: the personal website (its own project, its own git history) edited and published from
 //! Pomelo. The content stays in the site folder (setting `site.folder`, default
 //! ~/Documents/Forge/personal-website); nothing goes into pomelo.db, backups, export, undo or search.
 //! - Mode (like 柚子): `Real` only for the installed app on the real data dir (or POMELO_REAL_SITE=1): the
