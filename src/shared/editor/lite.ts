@@ -108,7 +108,7 @@ const MARK = "text-muted-foreground/45";
 /** A format mark (** == ++, a link's brackets): shown only in the group holding the caret (index.css .md-mark, .fx). */
 const FMT = `md-mark ${MARK}`;
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const span = (cls: string, text: string) => (cls ? `<span class="${cls}">${esc(text)}</span>` : `<span>${esc(text)}</span>`);
 
 /** The list head's HTML: a `- ` / `* ` marker as a dot (见字如面's .bul), a number dimmed. */

@@ -1,11 +1,11 @@
-// 柚子手册 (2.0 P1, read only except the settings that moved here): a 列表型 page — the chapters on the left (ChapterList.tsx:
+// 柚子手册 (read only except the settings that moved here): a 列表型 page — the chapters on the left (ChapterList.tsx:
 // icons, order, names, folding), the chosen one on the right; this file is only which chapter shows, each chapter has its own file. 工具, 提示词 and
 // 子代理 (Tools.tsx, Prompts.tsx, Agents.tsx) read Rust's lists (`youzi_handbook`: youzi/tools/, prompts.rs), so they are
-// what the program really has; 技能 (Skills.tsx); 预设 (Presets.tsx), 本机服务, 隐私, 数据 (Local.tsx) are what was 设置 → 柚子;
-// 人格 (2.0 P3, Persona.tsx) edits the persona; 记忆本 (2.0 P5, Memo.tsx); 子对话模板 and 提示词模板 (2.0 P6:
-// SideTemplates.tsx, PromptTemplates.tsx); 每处的预设 (2.0 P8, Places.tsx); MCP (Mcp.tsx); 看全文 (2.0 P4, Whole.tsx) shows
+// what the program really has; 技能 (Skills.tsx); 预设 (Presets.tsx), 本机服务, 隐私, 数据 (Local.tsx);
+// 人格 (Persona.tsx) edits the persona; 记忆本 (Memo.tsx); 子对话模板 and 提示词模板 (
+// SideTemplates.tsx, PromptTemplates.tsx); 每处的预设 (Places.tsx); MCP (Mcp.tsx); 看全文 (Whole.tsx) shows
 // what a conversation's next message sends, block by block. The chapter open last is remembered; other pages open one with
-// the location's state (nav.ts). The 助手 with a 手册 of their own (2.1.0 P3, nav.ts `OWN_BOOKS`, AssistantBook.tsx) are left
+// the location's state (nav.ts). The 助手 with a 手册 of their own (nav.ts `OWN_BOOKS`, AssistantBook.tsx) are left
 // out of 工具, 提示词, 子代理, 每处的预设 and 看全文.
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router";

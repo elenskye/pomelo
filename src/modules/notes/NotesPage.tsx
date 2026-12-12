@@ -1,7 +1,7 @@
 // 念念不忘 (after Flomo): left column = counts · heatmap · 全部笔记 · pinned tags · tag tree; right = the box for a
 // new note, then the stream (newest first; pinned on top when unfiltered). Filters (tag incl. sub-tags,
 // day, words, one note) combine; clicking a #tag in a note or a day in the heatmap sets them. While
-// searching, 意思相近 follows the word results (v0.4: by meaning, within the tag / day filters).
+// searching, 意思相近 follows the word results (by meaning, within the tag / day filters).
 // 转成待办 opens 一步一步's new-task panel right here (title = the first line, 内容 = the whole note).
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";

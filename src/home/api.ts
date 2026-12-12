@@ -1,4 +1,4 @@
-// 首页 summary (src-tauri/src/home.rs → home_overview); month / months / note feed the full version's desk (Dawn Plan · Phase 6). Rules live in Rust; hidden modules come back as
+// 首页 summary (src-tauri/src/home.rs → home_overview); month / months / note feed the full version's desk. Rules live in Rust; hidden modules come back as
 // null / are left out. 今天的待办 comes from todo_agenda instead.
 import { invoke } from "@tauri-apps/api/core";
 import { useQuery } from "@tanstack/react-query";

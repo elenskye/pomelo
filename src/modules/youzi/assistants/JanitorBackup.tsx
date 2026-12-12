@@ -1,14 +1,14 @@
-// DevJanitor 备份 (1.1.0 Phase 1; Rust janitor/backup/): ~/Downloads' folders → the external drive, only what
+// DevJanitor 备份 (Rust janitor/backup/): ~/Downloads' folders → the external drive, only what
 // changed; the drive's folders → PikPak. The bar switches 备份 / 清单 and says which drive and whether it's in.
-// 清单 (1.1.2): the drive's top folders and ~/Downloads', ticked ones backed up (a folder ~/Downloads has goes to the
-// drive folder of its name). 备份 (1.1.3): two lists side by side, each card titled inside its frame. Downloads: the
+// 清单: the drive's top folders and ~/Downloads', ticked ones backed up (a folder ~/Downloads has goes to the
+// drive folder of its name). 备份: two lists side by side, each card titled inside its frame. Downloads: the
 // ticked folders against the drive (those with something to copy are ticked to copy; each folds open to what the
 // comparison found — new, changed (the drive's copy goes to ARCHIVE), renamed or moved, held, only on the drive);
 // renames are done on the drive only when picked here. PikPak (backup/pikpak.rs): the ticked drive folders against
 // PikPak (to upload, moved up there, into ARCHIVE), synced only when I press 开始同步; logging in sits at its top
 // right. How a run or a sync ended pops up as a note, once. The page asks every few seconds, so plugging the drive
 // in shows up.
-// 柚子 (Phase 2; backup/look.rs): after a drive is plugged in, DevJanitor's Agent looks at what the comparison
+// 柚子 (backup/look.rs): after a drive is plugged in, DevJanitor's Agent looks at what the comparison
 // and the clues say; its reply and cards (JanitorCards.tsx) show here and in Agent. 柚子看一眼 asks again.
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -27,7 +27,7 @@ import { BACKUP_KEY, backupApi, bytes, type BackupDiff, type BackupListRow, type
 /** 备份 (copying, 柚子, records) or 清单 (what's backed up). */
 export type BackupView = "run" | "list";
 
-export function useBackup() {
+function useBackup() {
   return useQuery({
     queryKey: BACKUP_KEY,
     queryFn: backupApi.overview,

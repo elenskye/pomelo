@@ -1,4 +1,4 @@
-// 手册 → 记忆本 (2.0 P5; the rules are Rust's, memory.rs): both layers by group (write, edit in place, move between groups
+// 手册 → 记忆本 (the rules are Rust's, memory.rs): both layers by group (write, edit in place, move between groups
 // and layers, delete; each memo's history in a dialog, with a jump to the sentence that changed it), the groups (add, rename, drag to
 // order, delete an empty one), 整理 and 导出 Markdown. Every change is one undoable step in Rust.
 import { useEffect, useState } from "react";

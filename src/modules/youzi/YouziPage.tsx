@@ -1,9 +1,9 @@
-// 柚子 (2.0 P3, docs/design.md「柚子」): its pages are 柚子 (the main conversation), 子对话 (Sides.tsx), 定时, 知识库 and 手册.
+// 柚子 (docs/design.md「柚子」): its pages are 柚子 (the main conversation), 子对话 (Sides.tsx), 定时, 知识库 and 手册.
 // The main conversation is one, with no title: one page of days (a date line each), the big pomelo left of the
 // input whose face follows what 柚子 is doing and the mood of its last reply. Enter while it writes queues the line,
 // ⌘Enter cuts in (conversation.tsx). What a 定时任务 wrote joins it, tagged, with a dot until looked at. A search hit in
 // a 子对话 (from ⌘K) opens on 子对话; one in the main conversation scrolls there (loading earlier pages).
-// 2.0 P4: the date at the top opens a month calendar (a dot on days talked; a click jumps to the day); ⌘F finds in the
+// The date at the top opens a month calendar (a dot on days talked; a click jumps to the day); ⌘F finds in the
 // whole main conversation; 「想起了」 and Atlas's months jump there too.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -13,6 +13,7 @@ import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Search } from "@/
 import { useSubNav, useSubPage } from "@/app/subpage";
 import { usePageContext } from "@/app/pageContext";
 import type { Face } from "@/app/Pomelo";
+import { pad } from "@/shared/dates";
 import { useFit, type Anchor } from "@/shared/fit";
 import { useOpenRequest } from "@/shared/open";
 import { usePageKeys } from "@/shared/panel";
@@ -56,7 +57,7 @@ export default function YouziPage() {
 const FACES: Face[] = ["success", "wink", "surprised", "worried", "sleepy", "idle"];
 /** How long the last reply's mood shows. */
 const MOOD_MS = 10 * 60_000;
-/** After a reply that wrote the 记忆本 (2.0 P5): 柚子 is seen noting it down for a while. */
+/** After a reply that wrote the 记忆本: 柚子 is seen noting it down for a while. */
 const NOTE_MS = 2 * 60_000;
 /** 委派出去了 (pomelo-send, 1.3 s): right after a reply delegated. */
 const SEND_MS = 1600;
@@ -192,8 +193,6 @@ function ChatPage() {
     </div>
   );
 }
-
-const pad = (n: number) => String(n).padStart(2, "0");
 
 /** The month calendar under the date (a floating card, fit.ts keeps it in the window): Monday first, a dot on the days
  *  talked; a click jumps to that day. */

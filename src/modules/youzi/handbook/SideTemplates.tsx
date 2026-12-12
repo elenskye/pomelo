@@ -1,4 +1,4 @@
-// 手册 → 子对话模板 (2.0 P6, Rust library.rs): what a new 子对话 can start from — its name, icon, prompt and setup
+// 手册 → 子对话模板 (Rust library.rs): what a new 子对话 can start from — its name, icon, prompt and setup
 // (SideSetup.tsx); the ones P3 made from 用途预设 are here too. The list (drag to reorder) and the chosen one; edits save as
 // they change (typing: when the field is left, or on switching / closing), each one undoable step in Rust.
 import { useState } from "react";

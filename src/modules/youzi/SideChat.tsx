@@ -1,4 +1,4 @@
-// 问柚子 小窗 (2.0 P3): a column on the right of any page (⌘J / the 柚子瓣; not on the 柚子 page) holding a temp session
+// 问柚子 小窗: a column on the right of any page (⌘J / the 柚子瓣; not on the 柚子 page) holding a temp session
 // (Rust talk.rs, slot "side"): 柚子 with its persona, data and cards, apart from the main conversation. 新对话 clears it,
 // 存成子对话 keeps it as a 子对话 (opened there). Above the input a pill names the page (or the open / picked records);
 // it goes with the next question unless × — ids only, Rust fetches the content under its rules (芝麻开门 sends nothing).

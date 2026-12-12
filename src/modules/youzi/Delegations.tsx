@@ -1,4 +1,4 @@
-// 委派卡 (2.0 P7, delegate.rs): under the main conversation's reply that delegated, one card a task — who, what, how far
+// 委派卡 (delegate.rs): under the main conversation's reply that delegated, one card a task — who, what, how far
 // (polled while it waits or runs), 停止; unfolded: the materials, the process and the conclusion in full. DevJanitor's cards
 // hang under it (the page's own cards, the fake Mac in dev). Pub2MD stopped before its upload shows 「上传」.
 import { useState } from "react";

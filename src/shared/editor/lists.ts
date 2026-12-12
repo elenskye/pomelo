@@ -53,7 +53,7 @@ function changed(a: string, b: string): [number, number] {
   return [p, b.length - q];
 }
 
-export type Renumbered = { text: string; map: (pos: number) => number };
+type Renumbered = { text: string; map: (pos: number) => number };
 
 /** `after` (the text an edit made from `before`) with the lists the edit touched renumbered; null when nothing changes. */
 export function renumberEdit(before: string, after: string, kind: Kind): Renumbered | null {

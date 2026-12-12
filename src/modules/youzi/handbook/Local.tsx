@@ -1,4 +1,4 @@
-// 柚子 → 手册 (2.0 P1; was 设置 → 柚子): 本机服务 (embedding / rerank services, the search index), 隐私 (发给云端:
+// 柚子 → 手册: 本机服务 (embedding / rerank services, the search index), 隐私 (发给云端:
 // which modules' data a cloud model may get), 数据 (youzi.db and its space, Storage.tsx); also the 预设 pickers of 面板帮手
 // (写, 填) and 整理 that 每处的预设 (Places.tsx) shows. Keys are 设置 → API (Api.tsx), models and presets 手册 → 预设
 // (Presets.tsx). Rules live in Rust.

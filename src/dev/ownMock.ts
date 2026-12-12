@@ -37,7 +37,7 @@ export const mockTime = (q: string): string | null => {
   return `${String(h).padStart(2, "0")}:${q.slice(i + 1).startsWith("半") ? "30" : "00"}`;
 };
 
-export const mockSchedule = (q: string): Extract<OwnCall, { tool: "schedule" }> | null => {
+const mockSchedule = (q: string): Extract<OwnCall, { tool: "schedule" }> | null => {
   const at = q.includes("提醒我") ? q.indexOf("提醒我") : q.indexOf("定时");
   if (at < 0) return null;
   const head = q.slice(0, at);

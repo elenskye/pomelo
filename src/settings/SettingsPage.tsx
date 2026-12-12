@@ -1,5 +1,5 @@
 // 设置: five pages on the paper's folder tabs (纸签) — 通用 (外观、启动、通知、关于), 数据 (数据、导出与导入、备份), API (Api.tsx: the
-// keys), 模块 (呦呦漫游、芝麻开门) and 体检 (Health.tsx). 柚子's own settings are in its 手册 (2.0 P1). A bare /settings shows the one
+// keys), 模块 (呦呦漫游、芝麻开门) and 体检 (Health.tsx). 柚子's own settings are in its 手册. A bare /settings shows the one
 // open last.
 import { useQuery } from "@tanstack/react-query";
 import { FolderOpen } from "@/shared/icons";

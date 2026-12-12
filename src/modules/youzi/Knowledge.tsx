@@ -1,7 +1,7 @@
-// 知识库 (v0.4.5 阶段 7; rules in Rust knowledge.rs): the manager (柚子's 知识库 subpage since 2.0 P1: libraries on the left — new, rename, delete, drag to reorder — and the chosen one's folders and saved
+// 知识库 (rules in Rust knowledge.rs): the manager (柚子's 知识库 subpage: libraries on the left — new, rename, delete, drag to reorder — and the chosen one's folders and saved
 // web pages on the right, with how their index stands and 「发给云端」), the composer's 知识库 button (kept per
-// conversation like 思考; its menu picks the libraries: the conversation's own, else all). 2.0 P3: every conversation exists
-// before its first question (no drafts, no projects); its switch and libraries are read from Rust. 2.0 P6: the Inbox, first
+// conversation like 思考; its menu picks the libraries: the conversation's own, else all). Every conversation exists
+// before its first question (no drafts, no projects); its switch and libraries are read from Rust. The Inbox, first
 // and fixed (no rename, delete or drag): what was attached, plus files and pages added here; a copy there can be renamed or
 // taken out (the attachment stays in its conversation).
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -12,6 +12,7 @@ import { Archive, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, FileText, F
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { useFit, type Anchor } from "@/shared/fit";
+import { tilde } from "@/shared/open";
 import { Tip } from "@/shared/handParts";
 import { InlineName } from "@/shared/InlineName";
 import { useSortable } from "@/shared/sortable";
@@ -26,8 +27,6 @@ const KB_KEY = ["youzi", "kb"];
 function useKnowledgeBase(poll = false) {
   return useQuery({ queryKey: KB_KEY, queryFn: youziApi.kbOverview, refetchInterval: poll ? 1500 : false });
 }
-
-const home = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
 
 const convKey = (id: number | null) => ["youzi", "kb-conversation", id];
 
@@ -145,7 +144,7 @@ function KbMenu(props: { at: Anchor; onClose: () => void; children: ReactNode })
 
 // ---------- the manager ----------
 
-/** 知识库 (柚子's subpage, 2.0 P1): the libraries on the left, the chosen one's folders and web pages on the right. */
+/** 知识库 (柚子's subpage): the libraries on the left, the chosen one's folders and web pages on the right. */
 export function KnowledgePage() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -368,7 +367,7 @@ function SourceRow(props: { source: KbSource; act: (p: Promise<unknown>) => void
               {s.name}
             </button>
           )}
-          <p className="truncate text-xs text-muted-foreground">{s.kind === "folder" ? home(s.path ?? "") : (s.url ?? "")}</p>
+          <p className="truncate text-xs text-muted-foreground">{s.kind === "folder" ? tilde(s.path ?? "") : (s.url ?? "")}</p>
           <p className={`text-xs ${st.bad ? "text-destructive" : "text-muted-foreground"}`}>
             {st.text}
             {(s.recognizing || s.waiting > 0) && (

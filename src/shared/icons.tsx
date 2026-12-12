@@ -1,5 +1,4 @@
-// The UI icons: drawn by hand in visual-atelier (schemes/pomelo/marks/icons.mjs → src/vendor/pomelo/marks/icons/, Dawn Plan ·
-// Phase 7), one stroke on a 24 grid, following the text colour. They keep the names the code has always called them by
+// The UI icons: drawn by hand in visual-atelier (schemes/pomelo/marks/icons.mjs → src/vendor/pomelo/marks/icons/), one stroke on a 24 grid, following the text colour. They keep the names the code has always called them by
 // (the Lucide names they replaced), so a page imports them the same way: `import { Plus, Trash2 } from "@/shared/icons"`.
 // Props: `size` (px, 24 when not given), `className`, `style` and the usual SVG attributes; `strokeWidth` is accepted and
 // ignored (the line is the scheme's: 2 on the 24 grid). `fill-current` on the class fills a closed shape (a pinned pin,
@@ -7,12 +6,12 @@
 import type { SVGProps } from "react";
 import { markSvg } from "./marks";
 
-type IconProps = Omit<SVGProps<SVGSVGElement>, "ref" | "children"> & { size?: number | string; strokeWidth?: number | string; absoluteStrokeWidth?: boolean };
+type IconProps = Omit<SVGProps<SVGSVGElement>, "ref" | "children"> & { size?: number | string; strokeWidth?: number | string };
 export type IconType = (props: IconProps) => React.JSX.Element;
 
 function make(file: string): IconType {
   const body = (markSvg(`icons/${file}`) ?? "").replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
-  const Icon = ({ size = 24, strokeWidth: _line, absoluteStrokeWidth: _abs, ...rest }: IconProps) => (
+  const Icon = ({ size = 24, strokeWidth: _line, ...rest }: IconProps) => (
     <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden={rest["aria-label"] ? undefined : true} {...rest} dangerouslySetInnerHTML={{ __html: body }} />
   );
   Icon.displayName = file;
@@ -151,7 +150,7 @@ export const Dumbbell = make("dumbbell");
 export const GraduationCap = make("graduation-cap");
 export const Code = make("code");
 export const Wrench = make("wrench");
-// DevJanitor 清理 / 环境 class stickers (1.1.5)
+// DevJanitor 清理 / 环境 class stickers
 export const Package = make("package");
 export const Hammer = make("hammer");
 export const Download = make("download");

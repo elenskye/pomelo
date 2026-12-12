@@ -1,7 +1,7 @@
-// One conversation on a page (2.0 P3): the main one (YouziPage), a 子对话 (Sides.tsx) or a temp one (SideChat, 速记's
+// One conversation on a page: the main one (YouziPage), a 子对话 (Sides.tsx) or a temp one (SideChat, 速记's
 // 问柚子). It keeps what they share: the saved path (the main one in pages of 40, more as it is scrolled up), the reply
 // being written laid over it, 知识库 passages chosen before a question (not in a 子对话), skills, the draft's
-// attachments, edits and regenerations. 第一次见面 (2.0 P5): an empty main conversation (and 记忆本) — 柚子 speaks first. The main conversation also queues: Enter while it writes adds the line
+// attachments, edits and regenerations. 第一次见面: an empty main conversation (and 记忆本) — 柚子 speaks first. The main conversation also queues: Enter while it writes adds the line
 // to its queue (kept in youzi.db), ⌘Enter cuts in (插话); when a reply ends the queue goes as one question (Rust sends
 // it after a moment too, if no page does). What the pages show of it the same way: the input's 联网 and 知识库
 // (ChatTools) and what the transcript does with its messages (transcriptActions). An assistant's own conversation
@@ -20,7 +20,7 @@ import { activeIn, messagesKey, useLiveReply, usePrepare } from "./useChat";
 
 const EMPTY_QUESTION = "请总结这些附件。";
 
-export type Kind = "main" | "side" | "temp" | "assistant";
+type Kind = "main" | "side" | "temp" | "assistant";
 
 /** `draftKey`: the composer's (default s<id>); `knowledge`: fixed on / off (no per-conversation switch); `reload`: refetched on mount. */
 export function useConversation(o: { sessionId: number | null; kind: Kind; onStart?: () => void; draftKey?: string; knowledge?: boolean; reload?: boolean }) {

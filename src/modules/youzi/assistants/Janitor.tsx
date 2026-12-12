@@ -1,9 +1,9 @@
-// DevJanitor (助手, v0.8 阶段 6; Rust youzi/assistants/janitor/): 柚子's 电脑管家. 磁盘: memory as one bar,
+// DevJanitor (助手; Rust youzi/assistants/janitor/): 柚子's 电脑管家. 磁盘: memory as one bar,
 // the disk as a sunburst (click a ring to go in, the crumbs to go back) beside the same folders as a list.
-// 清理 and 环境 (sorted into classes, 1.1.5): JanitorLists.tsx. 备份 (1.1.0): JanitorBackup.tsx.
-// Agent (阶段 8): DevJanitor's own conversation (not in 柚子's list) with its model and 思考 above it; its
+// 清理 and 环境 (sorted into classes): JanitorLists.tsx. 备份: JanitorBackup.tsx.
+// Agent: DevJanitor's own conversation (not in 柚子's list) with its model and 思考 above it; its
 // cards (JanitorCards.tsx) under the replies; 新对话 drops the old one.
-// 手册 (was 设置, path `settings`): which categories 一键清理 holds (with their class's sticker) and their names (click to
+// 手册 (path `settings`): which categories 一键清理 holds (with their class's sticker) and their names (click to
 // rename), how many days make a project 很久没动 (not undone); the Agent's rules (rename, 删: one undo step each); then the
 // Agent's 预设, prompts (its SKILL mine to rewrite; 开头和现状 is what the program writes each time), tools and flow
 // (handbook/AssistantBook.tsx).

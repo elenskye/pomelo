@@ -140,7 +140,7 @@ function useWriting(): { face: Face | null; line: string | null } {
   return { face: null, line: null };
 }
 
-/** 小彩蛋 (Phase 2): 20 seconds without moving the mouse or typing, 柚子 dozes off; the next move wakes it with a start. */
+/** 小彩蛋: 20 seconds without moving the mouse or typing, 柚子 dozes off; the next move wakes it with a start. */
 function useDoze(): Face | null {
   const [face, setFace] = useState<Face | null>(null);
   const now = useRef(face);

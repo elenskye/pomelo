@@ -1,4 +1,4 @@
-// 速记小窗 · 问柚子 (Rust capture.rs, 2.0 P3): chats right in the window, in a temp session of its own (slot "capture":
+// 速记小窗 · 问柚子 (Rust capture.rs): chats right in the window, in a temp session of its own (slot "capture":
 // 柚子's persona, data and cards, apart from the main conversation); 新对话 throws it away, 存成子对话 keeps it as a
 // 子对话 and opens it in the main window. Records a reply links open in the main window. Loaded only when the tab is
 // (it brings 柚子's Markdown).

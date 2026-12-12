@@ -1,6 +1,6 @@
 // 月历 (src-tauri/src/calendar.rs → calendar_span): 一步一步、来日方长、出门走走、投石问路 on one calendar,
-// read-only. Rules live in Rust (see calendar.rs); hidden modules are left out. The page comes in v0.9's
-// Dawn Plan · Phase 6; the 首页 desk gets this month's entries inside home_overview.
+// read-only. Rules live in Rust (see calendar.rs); hidden modules are left out. The
+// 首页 desk gets this month's entries inside home_overview.
 import { invoke } from "@tauri-apps/api/core";
 import { useQuery } from "@tanstack/react-query";
 import type { Hit } from "@/shared/open";

@@ -1,4 +1,4 @@
-// What the main conversation and an open 子对话 look like (2.0 P3, docs/design.md「柚子」): the transcript, then the input
+// What the main conversation and an open 子对话 look like (docs/design.md「柚子」): the transcript, then the input
 // with its chips (skills, attachments) and tools (+ attachments, 模板, 联网, 知识库 — a 子对话's 知识库 is in its 配置). The main one
 // queues and cuts in, and has the big pomelo left of the input (`aside`). Files dropped on the window join the draft.
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";

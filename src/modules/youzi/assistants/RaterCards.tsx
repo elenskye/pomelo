@@ -1,4 +1,4 @@
-// Rater 卡片 (v0.7 阶段 ⑥; Rust youzi/assistants/rater/practice.rs): start a round (自己挑 / 按 JD /
+// Rater 卡片 (Rust youzi/assistants/rater/practice.rs): start a round (自己挑 / 按 JD /
 // 随机), practice one big card at a time (click to flip; 不熟 / 会; typing is optional; 追问 puts a
 // dashed follow-up card next), then the round's feedback (the program lists 不熟 / 会 / 追问; 柚子
 // comments when something was typed or followed up). Every write is one undo step in Rust; after ⌘Z

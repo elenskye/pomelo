@@ -14,10 +14,10 @@ export function profileOptions(s: YouziStatus | undefined): DropdownOption<strin
 
 /** A setting's 预设: `follow` names the empty choice (柚子现在选的, 跟默认…; none: one must be picked). A deleted one reads as
  * the follow choice (Rust falls back the same way), or as deleted where it doesn't (`markGone`: 跟默认 ≠ 柚子现在选的). */
-export function ProfilePicker(props: { label: string; value: string | null; onChange: (v: string | null) => void; follow?: string; markGone?: boolean; block?: boolean; extra?: DropdownOption<string>[] }) {
+export function ProfilePicker(props: { label: string; value: string | null; onChange: (v: string | null) => void; follow?: string; markGone?: boolean; block?: boolean }) {
   const status = useYouziStatus().data;
   const own = profileOptions(status);
-  const options: DropdownOption<string>[] = [...(props.follow ? [{ value: "", label: props.follow }] : []), ...own, ...(props.extra ?? [])];
+  const options: DropdownOption<string>[] = [...(props.follow ? [{ value: "", label: props.follow }] : []), ...own];
   let value = props.value ?? "";
   const gone = !!value && !options.some((o) => o.value === value);
   if (gone && props.follow && !props.markGone && status) value = "";
@@ -32,7 +32,7 @@ const DOT_COLOR: Record<Dot, string> = {
   off: "var(--muted-foreground)",
 };
 
-export function StatusDot(props: { dot: Dot | "cloud" }) {
+function StatusDot(props: { dot: Dot | "cloud" }) {
   if (props.dot === "cloud") return <Cloud size={14} className="shrink-0 text-muted-foreground" />;
   const hollow = props.dot === "off";
   return (
@@ -74,7 +74,7 @@ export function ModelMenu(props: { status: YouziStatus }) {
   );
 }
 
-/** A 子对话's header (2.0 P6): its own 预设 (empty = 柚子现在选的, shown as what that is now). */
+/** A 子对话's header: its own 预设 (empty = 柚子现在选的, shown as what that is now). */
 export function SideModelMenu(props: { status: YouziStatus; profile: string | null; onChange: (profile: string | null) => void }) {
   const s = props.status;
   const own = profileOptions(s);

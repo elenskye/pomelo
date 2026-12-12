@@ -54,7 +54,7 @@
 .pm-page.is-stacked { cursor: pointer; will-change: transform; }
 .paper { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 0 0 0 16px; }
 .paper.pm-sheet { padding: 0 0 0 16px; }
-/* 上下各收 7：纸的手画边（抖动 + 斜 0.3° + 线宽）最多伸进纸里约 6，滚上去的卡片不能盖住它（2.1.0 P1） */
+/* 上下各收 7：纸的手画边（抖动 + 斜 0.3° + 线宽）最多伸进纸里约 6，滚上去的卡片不能盖住它 */
 .paper-scroll { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 7px 0; overflow-y: auto; }
 .peek { position: absolute; left: calc(100% - 26px); top: 80px; z-index: 2; }
 .peek > .pm-tip { top: 50px; }

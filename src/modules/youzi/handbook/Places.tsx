@@ -1,4 +1,4 @@
-// 柚子 → 手册 → 每处的预设 (2.0 P8): every place that calls a model, each with its 预设. Each picker reads and writes what
+// 柚子 → 手册 → 每处的预设: every place that calls a model, each with its 预设. Each picker reads and writes what
 // that place's own page does (same command, same query key), so a change here shows there and back. Left out: 子对话 (per
 // conversation), the 定时任务 (年度总结 included: their only setter saves the whole task) and the 助手 with their own 手册
 // (nav.ts `OWN_BOOKS`: Translator's and DevJanitor's pickers are there, AssistantBook.tsx; the others' are on their 手册 page

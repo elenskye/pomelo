@@ -1,0 +1,121 @@
+// 柚子手册 (Rust handbook.rs, tools/, prompts.rs), 技能 (skills/), 隐私 (which modules may go to cloud models) and MCP.
+import { invoke } from "@tauri-apps/api/core";
+import { useQuery } from "@tanstack/react-query";
+
+/** 柚子 → 手册 → 隐私: which modules may go to cloud models. */
+export type CloudData = { module: string; label: string; allowed: boolean };
+/** 柚子 → 手册 → MCP: the read-only pomelo-mcp (switch, the lines to register it with each Agent, 「发给 MCP」 per module, recent reads newest first). */
+export type McpRead = { at: string; tool: string; label: string; state: "ok" | "blocked" | "failed" | "off"; via?: "muse" };
+/** Muse over HTTP (Rust mcp/remote.rs): a sign-in waiting for 允许, a client signed in (unix seconds). */
+export type McpAsk = { id: string; name: string; host: string; pair: string };
+export type McpGrant = { id: string; name: string; at: number; used: number };
+/** tunnel: this build runs the named tunnel (the real app; else local only). url: the address to give Muse. */
+export type McpRemote = { on: boolean; host: string; tunnel: boolean; url: string; state: "off" | "starting" | "on" | "failed"; error: string | null; grants: McpGrant[]; asks: McpAsk[]; pair: number };
+export type McpInfo = { enabled: boolean; command: string; lines: { agent: string; line: string }[]; rules: CloudData[]; log: McpRead[]; remote: McpRemote };
+/** 柚子手册 (read only; Rust youzi/tools/ and prompts.rs): every tool, prompt and 子代理 as the program has them. */
+type HandbookParam = { name: string; type: string; required: boolean; description: string };
+export type ToolEffect = "read" | "own" | "propose" | "direct";
+export type HandbookTool = {
+  name: string;
+  label: string;
+  /** Its group's name, one of `Handbook.groups` (in their order). */
+  group: string;
+  effect: ToolEffect;
+  /** What it costs (a key, a spending rule); null = free. */
+  cost: string | null;
+  /** The switch it goes by (a module's 发给云端 / hidden); null = none. */
+  gate: string | null;
+  /** Who may get it: 对话, 定时任务, 复盘记录, DevJanitor… */
+  who: string[];
+  /** The skill (its name) it comes with. */
+  skill: string | null;
+  description: string;
+  params: HandbookParam[];
+  /** 自己做 / 提议: what it needs from me (name "a|b": either); a call missing a required one is told to ask (缺：…). */
+  fields: HandbookField[];
+};
+type HandbookField = { name: string; label: string; required: boolean; ask?: string };
+export type HandbookPrompt = {
+  key: string;
+  name: string;
+  owner: string;
+  /** The whole text as sent (with my parts). */
+  text: string;
+  editable: boolean;
+  slots: string[];
+  /** Editable: the part now (mine or the built-in), the built-in part, whether it's mine. */
+  part: string | null;
+  default: string | null;
+  changed: boolean;
+  /** Mine, and the built-in part changed since: the built-in text I had changed (compare with `default`). */
+  base: string | null;
+};
+export type HandbookAgent = {
+  /** A module id (translate…) or helper-write / helper-fill. */
+  id: string;
+  name: string;
+  /** Where each 预设 is used; profile: its name, code: as stored (profile:<id>); null = 柚子现在选的. */
+  profiles: { label: string; profile: string | null; code: string | null }[];
+  prompts: string[];
+  tools: string[];
+  /** What its code does, drawn like a skill's flow. */
+  flow: SkillFlowNode[];
+};
+type Handbook = { groups: string[]; owners: string[]; tools: HandbookTool[]; prompts: HandbookPrompt[]; agents: HandbookAgent[] };
+export const HANDBOOK_KEY = ["youzi", "handbook"];
+
+export const handbookApi = {
+  handbook: () => invoke<Handbook>("youzi_handbook"),
+  // ---- 技能 (手册 → 技能; skills/) ----
+  skills: () => invoke<Skill[]>("youzi_skills"),
+  skillSet: (key: string, enabled: boolean | null, auto: boolean | null) => invoke<Skill[]>("youzi_skill_set", { key, enabled, auto }),
+  /** One of my skills (id null: new): its SKILL.md (its name from the front matter) and the tools it ticks; one ⌘Z step. The key. */
+  mySkillSave: (id: number | null, skill: string, tools: string[]) => invoke<string>("youzi_my_skill_save", { id, skill, tools }),
+  mySkillDelete: (id: number) => invoke<void>("youzi_my_skill_delete", { id }),
+  skillKeySave: (account: string, key: string) => invoke<Skill[]>("youzi_skill_key_save", { account, key }),
+  skillKeyRemove: (account: string) => invoke<Skill[]>("youzi_skill_key_remove", { account }),
+  skillContactSet: (contact: string) => invoke<Skill[]>("youzi_skill_contact_set", { contact }),
+  dataCloud: () => invoke<CloudData[]>("youzi_data_cloud"),
+  dataCloudSet: (module: string, allowed: boolean) => invoke<void>("youzi_data_cloud_set", { module, allowed }),
+  mcp: () => invoke<McpInfo>("youzi_mcp"),
+  mcpSet: (on: boolean) => invoke<void>("youzi_mcp_set", { on }),
+  mcpRuleSet: (module: string, allowed: boolean) => invoke<void>("youzi_mcp_rule_set", { module, allowed }),
+  /** Turning on the first time (or giving more than then): the modules to confirm, nothing started; `confirmed` starts it. */
+  mcpRemoteSet: (on: boolean, confirmed?: boolean) => invoke<CloudData[] | null>("youzi_mcp_remote_set", { on, confirmed: confirmed ?? null }),
+  /** 连接: the window for one sign-in, its seconds. */
+  mcpPair: () => invoke<number>("youzi_mcp_pair"),
+  mcpRemoteHost: (host: string) => invoke<string>("youzi_mcp_remote_host", { host }),
+  mcpAsks: () => invoke<McpAsk[]>("youzi_mcp_asks"),
+  mcpAnswer: (id: string, allow: boolean) => invoke<void>("youzi_mcp_answer", { id, allow }),
+  mcpRevoke: (id: string) => invoke<void>("youzi_mcp_revoke", { id }),
+};
+
+/** A skill (手册 → 技能) (rules in Rust skills/). */
+export type SkillKey = { account: string; label: string; required: boolean; saved: boolean };
+/** `contact`: what 书单 / 影单检索 send to Wikidata / Open Library (one setting for both). */
+/** One node of a skill's flow (Rust skills/mod.rs `Flow`): a step; a check with its branch (`join`: the step it goes on at, "" = it ends there; `no`: the label of the way on down); a loop back to `back`. */
+export type SkillFlowNode = { kind: "step"; text: string } | { kind: "check"; ask: string; yes: string; side: string[]; join: string; no: string } | { kind: "again"; text: string; back: string };
+/** A skill (手册 → 技能): `flow` drawn as a chart, `features` what it can do (Rust skills/mod.rs). `problem`: PDF 工具箱 has nothing to read with (`engine` missing, too old, stuck), in a few words. */
+export type Skill = {
+  /** A built-in's key (books…), or `my:<id>` for one of mine. */
+  key: string;
+  name: string;
+  command: string;
+  flow: SkillFlowNode[];
+  features: string[];
+  enabled: boolean;
+  auto: boolean;
+  ready: boolean;
+  keys: SkillKey[];
+  usesContact: boolean;
+  contact: string | null;
+  problem: string | null;
+  /** Mine: its id, SKILL.md and the tools it ticks (names); a built-in's SKILL.md is the 手册 prompt `skill.<key>`. */
+  mine: { id: number; skill: string; tools: string[] } | null;
+};
+export const SKILLS_KEY = ["youzi", "skills"];
+export const useSkills = () => useQuery({ queryKey: SKILLS_KEY, queryFn: handbookApi.skills });
+/** 柚子手册's lists (tools, prompts, 子代理…; Rust handbook.rs). */
+export const useHandbook = () => useQuery({ queryKey: HANDBOOK_KEY, queryFn: handbookApi.handbook });
+/** The skill the 联网 button asks for. */
+export const WEB_SKILL = "web";

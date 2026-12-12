@@ -1,5 +1,5 @@
 // ASK (Rust youzi/ask.rs): a reply's questions to me. While it waits: a card under the text, one or a few questions, each
-// with its options (单选, 多选, 判断) and 其他, or one line to fill in (填空, 2.0 P2), answered together. Once answered, a quiet line above the reply says what was
+// with its options (单选, 多选, 判断) and 其他, or one line to fill in (填空), answered together. Once answered, a quiet line above the reply says what was
 // asked and what I said. The composer can't send meanwhile (the conversation is busy): only this card answers, or 停止.
 // A reply that ended while waiting (the app quit): the card stays, and the answer goes on as a new message.
 import { useState } from "react";

@@ -1,4 +1,4 @@
-// 翻译 (the first 助手; rules in Rust assistants/translate.rs): three tabs (手册, 2.1.0 P3: handbook/AssistantBook.tsx). 翻译: 源语言 ⇄ 目标语言, 模型 and 思考 in
+// 翻译 (the first 助手; rules in Rust assistants/translate.rs): three tabs (手册: handbook/AssistantBook.tsx). 翻译: 源语言 ⇄ 目标语言, 模型 and 思考 in
 // one row, 原文 above and 译文 below (copy; while it runs the status, after it the model it used and how it
 // ended). 提示词: the user's own paragraph, one keyword per group (click again to drop it) and what the
 // model is told. Settings are saved as they change, the 原文 as typed; only the last time is kept. A run

@@ -1,4 +1,4 @@
-// 记忆本 in a conversation (2.0 P5; the rules are Rust's, memory.rs; the 手册's chapter is handbook/Memo.tsx): the box a
+// 记忆本 in a conversation (the rules are Rust's, memory.rs; the 手册's chapter is handbook/Memo.tsx): the box a
 // 「记下了」 line under a reply opens (edit / delete that memo); the archive memos a reply was given. Every change is one
 // undoable step in Rust.
 import { useRef, useState } from "react";
@@ -36,7 +36,7 @@ export function useMemoActions() {
 // ---------- under a reply ----------
 
 /** A 「记下了」 line's box: that memo, to change or delete where it stands. */
-export function MemoBox(props: { id: number; at: Anchor; onClose: () => void }) {
+function MemoBox(props: { id: number; at: Anchor; onClose: () => void }) {
   const book = useMemoBook().data;
   const m = book?.memos.find((x) => x.id === props.id);
   const { act } = useMemoActions();

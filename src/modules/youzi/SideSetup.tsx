@@ -1,4 +1,4 @@
-// What a 子对话 is set up with (2.0 P6, Rust library.rs `Setup`): icon and name, prompt, the three switches (柚子的人格,
+// What a 子对话 is set up with (Rust library.rs `Setup`): icon and name, prompt, the three switches (柚子的人格,
 // 读记忆, 写记忆), the tool groups ticked, the 知识库 chosen and its 预设. One form for an open 子对话's 配置, a template in
 // the 手册 and a 开子对话 item on a card; each decides when to save (`onBlur` after typing, `onChange` for the rest).
 import { useState } from "react";

@@ -1,5 +1,5 @@
-// 定时 (柚子's subpage, 2.0 P1; rules in Rust schedule.rs): the list on the left (今日简报 first, then the tasks:
-// name, when, off / running; 新增 at its top), the chosen one on the right: 名称, 什么时候, 预设 (which says how it thinks), 写到 (2.0 P6:
+// 定时 (柚子's subpage; rules in Rust schedule.rs): the list on the left (今日简报 first, then the tasks:
+// name, when, off / running; 新增 at its top), the chosen one on the right: 名称, 什么时候, 预设 (which says how it thinks), 写到 (
 // the main conversation or one 子对话, each run going on there; not 年度总结, which writes into Atlas), 提示词 (a
 // workflow — 年度总结 — draws its flow instead, as the 手册's 技能 does), saved with 保存 (one undoable step); 打开 switch, 立即运行, 删除,
 // and 下次 / 上次 (opens the conversation it wrote last). 今日简报 (brief.rs) has 打开, 预设, its 提示词 (read only here; 改

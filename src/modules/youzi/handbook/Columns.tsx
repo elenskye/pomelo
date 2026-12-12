@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { Modal } from "@/shared/Modal";
 import "./handbook.css";
 
-export type ColumnItem = { key: string; weight: number; node: ReactNode };
+type ColumnItem = { key: string; weight: number; node: ReactNode };
 
 /** The split index: items[0..k] left, the rest right, the taller of the two as short as it gets. */
 function split(weights: number[]): number {
@@ -47,9 +47,9 @@ export function Columns(props: { items: ColumnItem[]; roomy?: boolean }) {
 export const ROW = "flex w-full items-center gap-3 px-4 py-2.5 text-left outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring";
 
 /** A row's dialog: what it shows scrolls inside, 关闭 (and Esc) closes. */
-export function ViewDialog(props: { title: string; onClose: () => void; children: ReactNode; footerLeft?: ReactNode; narrow?: boolean }) {
+export function ViewDialog(props: { title: string; onClose: () => void; children: ReactNode; narrow?: boolean }) {
   return (
-    <Modal title={props.title} size={props.narrow ? undefined : "xl"} wide={props.narrow} error={null} onClose={props.onClose} cancelLabel="关闭" footerLeft={props.footerLeft}>
+    <Modal title={props.title} size={props.narrow ? undefined : "xl"} wide={props.narrow} error={null} onClose={props.onClose} cancelLabel="关闭">
       <div className="-m-1 max-h-[62vh] overflow-y-auto p-1">{props.children}</div>
     </Modal>
   );

@@ -1,4 +1,4 @@
-// 小彩蛋 (Phase 2): the pomelo sticker on the 今日简报 card's corner can be peeled. Click it and it flips up, showing its
+// 小彩蛋: the pomelo sticker on the 今日简报 card's corner can be peeled. Click it and it flips up, showing its
 // white back and, underneath, the mark it left (marks/pomelo-ghost.svg) with a whisper written in it; after a moment it
 // falls back like a dropped sticker and pats flat, and 柚子 winks. Drag it and it peels the way you pull; let go and it
 // falls back. Motion: ds.css (sticker-whisper).

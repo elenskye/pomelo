@@ -93,8 +93,8 @@ export const MODULES: ModuleDef[] = [
   },
 ];
 
-/** 柚子's 助手 as modules (names are the user's to choose). 手册 (2.1.0 P3, handbook/AssistantBook.tsx) was 设置 on four of
- *  them and keeps its path there (`settings`: open pages are saved by path). */
+/** 柚子's 助手 as modules (names are the user's to choose). On four of them the 手册
+ *  (handbook/AssistantBook.tsx) has the path `settings` (open pages are saved by path). */
 export const ASSISTANT_MODULES: ModuleDef[] = [
   {
     id: "translate",

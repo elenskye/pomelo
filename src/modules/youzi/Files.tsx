@@ -1,5 +1,5 @@
-// Attachments on the page: chips in the input, cards on questions (2.0 P6: sent ones go into the Inbox, Knowledge.tsx). Rules live in Rust
-// (files.rs); copies are opened in their default app. (2.0 P3: projects and their files are gone.)
+// Attachments on the page: chips in the input, cards on questions (sent ones go into the Inbox, Knowledge.tsx). Rules live in Rust
+// (files.rs); copies are opened in their default app.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { X } from "@/shared/icons";
@@ -132,7 +132,7 @@ export function openFile(id: number, toast: ReturnType<typeof useToast>) {
 }
 
 /** A modal panel with a title row and a close button (not a form). */
-export function Panel(props: { title: ReactNode; right?: ReactNode; onClose: () => void; children: ReactNode; width?: string }) {
+export function Panel(props: { title: ReactNode; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     showDialog(ref.current);
@@ -144,12 +144,11 @@ export function Panel(props: { title: ReactNode; right?: ReactNode; onClose: () 
         e.preventDefault();
         props.onClose();
       }}
-      className={`m-auto flex max-h-[78vh] ${props.width ?? "w-[620px]"} max-w-[92vw] flex-col rounded-card border bg-popover p-0 text-foreground shadow-xl backdrop:bg-black/30`}
+      className={`m-auto flex max-h-[78vh] w-[620px] max-w-[92vw] flex-col rounded-card border bg-popover p-0 text-foreground shadow-xl backdrop:bg-black/30`}
     >
       <div className="flex items-center gap-3 border-b px-5 py-3">
         <p className="min-w-0 truncate text-base font-bold">{props.title}</p>
         <div className="flex-1" />
-        {props.right}
         <IconButton label="关闭" onClick={props.onClose}>
           <X size={16} />
         </IconButton>

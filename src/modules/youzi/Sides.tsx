@@ -1,5 +1,5 @@
-// 柚子 → 子对话 (2.0 P3, docs/requirements.md「柚子（AI）」): conversations of their own beside the main one, each with its own
-// prompt and (2.0 P6) what it is set up with — nothing unless ticked (rules in Rust talk.rs, library.rs). The list (drag to
+// 柚子 → 子对话 (docs/requirements.md「柚子（AI）」): conversations of their own beside the main one, each with its own
+// prompt and what it is set up with — nothing unless ticked (rules in Rust talk.rs, library.rs). The list (drag to
 // reorder, newest first; a curl: writing now, a dot: written there and not seen yet), 新增 (blank or from a 模板), and one
 // open: its name renamed in place, 配置 (SideSetup.tsx, 私密, 导出, delete), its own 预设 in the header, versions.
 import { useEffect, useRef, useState, type MouseEvent } from "react";

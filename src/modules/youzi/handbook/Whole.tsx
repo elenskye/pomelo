@@ -1,4 +1,4 @@
-// 柚子 → 手册 → 看全文 (2.0 P4, P8): what the next message sends before its own words, block by block with its size
+// 柚子 → 手册 → 看全文: what the next message sends before its own words, block by block with its size
 // (tidy.rs `whole`): for the main conversation or a 子对话 the system part, the earlier summaries, the recent text as is
 // and what the last question recalled; for a 子代理 each of its prompts as sent. The picker in the title switches. A block
 // opens in a dialog: the system part and prompts as Markdown, the rest as written. The 助手 with their own 手册 (nav.ts) aren't offered.

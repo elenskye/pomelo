@@ -1,4 +1,4 @@
-// 柚子链接 (v1.0 Phase 5): links between 见字如面, 念念不忘 and 摸鱼读读 / 好奇看看 / 玩物有志. The rules are Rust's
+// 柚子链接: links between 见字如面, 念念不忘 and 摸鱼读读 / 好奇看看 / 玩物有志. The rules are Rust's
 // (src-tauri/src/modules/links.rs: what a target names, 柚子链接, `[[` suggestions, renames); this mirrors only
 // the parsing, to draw the text: `[[目标]]` a chip (the module's sticker + the name), `[[目标|字]]` the words as a
 // Pomelo link, `![[目标]]` (articles) a note set in as a card. 目标 = `<模块名>/<名字>`, or a bare article title.

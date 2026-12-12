@@ -1,7 +1,7 @@
-// Several cards at once and the user's own order, for Seeker's and Rater's lists (v0.7 refine):
+// Several cards at once and the user's own order, for Seeker's and Rater's lists:
 // 「选择」 turns a click on a card into picking it (its background shows it; shift-click picks a range,
 // ⌘A all shown, Esc leaves) and shows a bar of actions; outside it whole cards drag within their group
-// (SortGroup). Writes are Rust's (one undo step each). No tick boxes in v0.7's pages: a choice is a
+// (SortGroup). Writes are Rust's (one undo step each). No tick boxes in these pages: a choice is a
 // button whose background shows it's on (`Chip`, `picked`), a setting a Switch (like Pub2MD).
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { CheckSquare } from "@/shared/icons";

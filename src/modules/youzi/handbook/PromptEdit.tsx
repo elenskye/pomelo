@@ -1,4 +1,4 @@
-// 手册: one prompt (2.0 P8, Rust prompts.rs). Locked ones show their text as Markdown. Mine to change: the part in an MdField
+// 手册: one prompt (Rust prompts.rs). Locked ones show their text as Markdown. Mine to change: the part in an MdField
 // (saves when it loses focus or the dialog closes, one ⌘Z step; 恢复默认 back to the built-in one; slots it must keep as
 // chips), the whole text as sent behind the eye. A built-in part that changed since I changed mine: a dot, the built-in old →
 // new as a line diff, 换成新的 (mine goes) or 保留我的 (the dot goes). PromptDialog: a row's dialog (提示词, 子代理);
@@ -14,7 +14,7 @@ import { HANDBOOK_KEY, PERSONA_KEY, youziApi, type HandbookPrompt } from "../api
 import { MarkdownView } from "../MarkdownView";
 import { ViewDialog } from "./Columns";
 
-export const promptChip = (text: string) => (
+const promptChip = (text: string) => (
   <span key={text} className="pm-chip pm-cat-yuzu whitespace-nowrap">
     {text}
   </span>
@@ -200,7 +200,7 @@ function Upgrade(props: { base: string; next: string; onTake: () => void; onKeep
 type DiffRow = { kind: "same" | "add" | "del"; text: string };
 
 /** Lines of `a` → `b` (LCS); unchanged runs longer than 4 lines fold to their ends. */
-export function diffLines(a: string, b: string): DiffRow[] {
+function diffLines(a: string, b: string): DiffRow[] {
   const x = a.split("\n");
   const y = b.split("\n");
   const n = x.length;

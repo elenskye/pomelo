@@ -5,9 +5,9 @@
 // put back. Nothing is redrawn while an IME composes. The box keeps its own ⌘Z / ⌘⇧Z.
 import { useEffect, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent } from "react";
 import { select, selectionIn, serialize } from "@/shared/editor/editable";
+import { esc } from "@/shared/editor/lite";
 
 const MARK = "text-muted-foreground/45";
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 function lineHtml(line: string): string {
   if (!line) return "<br>";

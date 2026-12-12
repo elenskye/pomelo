@@ -1,4 +1,4 @@
-// An assistant's own 手册 (2.1.0 P3; which ones: nav.ts `OWN_BOOKS`): what 柚子's 手册 had for it, the same on each of
+// An assistant's own 手册 (which ones: nav.ts `OWN_BOOKS`): what 柚子's 手册 had for it, the same on each of
 // them, under what its 手册 page already had. Its 预设 (`presets`: the pickers of Places.tsx, or by name when it can't pick
 // here — Atlas's 年度总结 is a 定时任务, saved whole), its prompts (a row opens PromptEdit.tsx's dialog), its tools (Tools.tsx's
 // row and dialog) and its flow. Another page asks for a prompt with nav.ts `bookState`: its dialog opens, the state cleared.

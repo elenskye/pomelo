@@ -1,4 +1,4 @@
-// Rater (助手, v0.7 阶段 ④–⑦; Rust youzi/assistants/rater.rs, rater/qbank.rs, practice.rs, interview.rs):
+// Rater (助手; Rust youzi/assistants/rater.rs, rater/qbank.rs, practice.rs, interview.rs):
 // 题库 (questions by category: 简历题 by the material they're about, 突击题 by job; each with its practice
 // record), 卡片 (RaterCards.tsx), 面试 (RaterInterview.tsx) and 规则 (Seeker records of Rater's 用途,
 // the same editor as Seeker's; a SKILL without its own workflow shows the built-in one). The three
@@ -80,7 +80,7 @@ export function RaterPage() {
 type BankProps = { bank: RaterBank; seeker: SeekerWorkspace; materials: SeekerRecord[]; can: RaterCan; busy: boolean; write: (action: () => Promise<RaterBank>) => Promise<boolean>; toCards?: () => void };
 
 /** Rater's models and 思考 (not undone, like the other assistants' settings). */
-export function useRaterOptions() {
+function useRaterOptions() {
   const qc = useQueryClient();
   const toast = useToast();
   const options = useQuery({ queryKey: RATER_OPTIONS_KEY, queryFn: raterApi.options });
@@ -91,7 +91,7 @@ export function useRaterOptions() {
 /** The 手册 page's sections: the default, then each function by where it is. */
 const SETTING_GROUPS: [string, RaterFeature[]][] = [["题库", ["suggest", "polish"]], ["卡片练习", ["pick", "follow", "comment"]], ["面试", ["prep"]], ["复盘", ["record", "summary"]]];
 
-/** 手册 (was 设置, path `settings`): the default 预设; each function follows it (跟默认) or has its own. Then its prompts,
+/** 手册 (path `settings`): the default 预设; each function follows it (跟默认) or has its own. Then its prompts,
  *  tools and flow (handbook/AssistantBook.tsx). */
 function RaterSettings(props: { options: RaterOptions; set: (o: RaterOptions) => void }) {
   const o = props.options;

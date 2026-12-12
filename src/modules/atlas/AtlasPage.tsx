@@ -1,4 +1,4 @@
-// Atlas: 柚子's 年度总结 as a 年度小报 (requirements「以后 · Atlas」; the designs come frozen from visual-atelier, designs.ts).
+// Atlas: 柚子's 年度总结 as a 年度小报 (requirements「Atlas（年度总结）」; the designs come frozen from visual-atelier, designs.ts).
 // Three views on one page (the header's 「全部年份」 goes back):
 // - the years: one cover a year, in a row that scrolls sideways; a cover is its newest run and a click opens that one.
 //   The design the run is drawn with draws the cover too (`design.cover`, Tabloid 1.0.2 on: the year, the design's name
@@ -9,7 +9,7 @@
 //   newest run there is) with that design, to look at it. A run is drawn with the newest release of the line it was made
 //   for (designs.ts `resolve`: a patch replaces the earlier ones, so 1.0.0 and 1.0.1 runs show as 1.0.2).
 // 立即运行 writes this year up to today; 补做 writes a past year. The 小报 opens over the desk (Journey.tsx).
-// Its second page (2.1.0 P3) is its 手册: 年度总结's 预设, prompts and flow (handbook/AssistantBook.tsx).
+// Its second page is its 手册: 年度总结's 预设, prompts and flow (handbook/AssistantBook.tsx).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { moduleById } from "@/app/modules";

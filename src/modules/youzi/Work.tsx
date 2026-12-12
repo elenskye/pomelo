@@ -1,4 +1,4 @@
-// Work in conversations (rules in Rust work.rs, fileundo.rs): the reply's card. A `direct` one (2.1.0 P6) 柚子 writes at
+// Work in conversations (rules in Rust work.rs, fileundo.rs): the reply's card. A `direct` one 柚子 writes at
 // the reply's end: no ticks, the changes read-only, then 已写入 + 撤销 + open / reveal (DoneBar; 撤销 asks 「改过 · 照样撤销」
 // when the file changed since; 已撤销 greys it). A `held` one (open in Word / Excel, protected…: a marker in its header)
 // is the card as before — each changed paragraph as a diff with its tick, 写入文件 writes the ticked ones (refused when
@@ -17,10 +17,8 @@ import { Modal } from "@/shared/Modal";
 import { Button, Field, IconButton, TextInput } from "@/shared/ui";
 import { MarkdownView } from "./MarkdownView";
 import { DiffView } from "./Assist";
-import { folderOf, openPath } from "@/shared/open";
+import { folderOf, openPath, tilde } from "@/shared/open";
 import { youziApi, type EditItem, type EditTarget, type FileEdit } from "./api";
-
-const home = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
 
 /** Above a question: the file it asked to change. */
 export function EditFileTag(props: { target: EditTarget }) {
@@ -78,7 +76,7 @@ function DoneBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => v
   return (
     <div className="flex items-center justify-end gap-1 border-t px-3 py-1.5">
       <span className="selectable mr-auto min-w-0 truncate text-xs text-muted-foreground" title={edit.path}>
-        {props.saved ? home(edit.path) : "已写入"}
+        {props.saved ? tilde(edit.path) : "已写入"}
       </span>
       <IconButton label={`打开 ${edit.name}`} tip="打开" onClick={() => openPath(edit.path, toast)}>
         <ExternalLink size={14} />
@@ -146,7 +144,7 @@ function SaveBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => v
       ) : pending ? (
         <>
           <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={edit.path}>
-            {home(edit.path)}
+            {tilde(edit.path)}
           </p>
           <Button disabled={busy || props.streaming} onClick={() => void decide(false)}>
             取消

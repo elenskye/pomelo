@@ -1,4 +1,4 @@
-// 柚子, left of the input (2.0 P3, placement B; only on the 柚子 page): its face follows what it is doing
+// 柚子, left of the input (placement B; only on the 柚子 page): its face follows what it is doing
 // in the main conversation (thinking, looking things up, writing, waiting for a card or an answer, a failed reply), the
 // mood of its last reply for a while after, and is sleepy late at night — the page works the face out (YouziPage
 // `pomeloFace`). Poked, it changes its face — and 5 pokes in 2.5 s make it dizzy (小彩蛋, with a note stuck beside it).

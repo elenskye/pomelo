@@ -1,6 +1,6 @@
 // 收支: a month's entries, or any days (filter by 币种, 支出 / 收入 and 分类; change a row's 分类 in place;
 // 多选 for batch 分类 / 币种 / 删除) and the 固定支出 list. 导入账单 opens its page over this one (FinancePage). Periods
-// from 记小额 (before v0.8) show in every month they cover; a refund counts against its 分类.
+// from 记小额 (old records) show in every month they cover; a refund counts against its 分类.
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, FileDown, ListChecks, Plus, Repeat, Trash2 } from "@/shared/icons";
 import { localToday, monthDay, shiftMonth, slashDate, weekday } from "@/shared/dates";

@@ -30,9 +30,9 @@ type Tab = "resume" | "library" | "dossiers" | "rules" | "apply" | "history" | "
 const BY_LANG: Tab[] = ["resume", "library", "rules", "history", "settings"];
 const entryText = (e: SeekerEntry) => [e.time, e.name, e.role, e.location, e.note, ...e.points.map((p) => p.text)].filter(Boolean).join("\n");
 const EMPTY: SeekerCatalog = { records: [], revisions: [], groups: [], settings: { model: null, features: {}, cloudAllowed: false } };
-/** 手册 (was 设置, path `settings`): each AI function by where it is (Rust model.rs `FUNCTIONS`); each follows the default or
+/** 手册 (path `settings`): each AI function by where it is (Rust model.rs `FUNCTIONS`); each follows the default or
  *  has its own. Under them its prompts, tools and flow (handbook/AssistantBook.tsx). */
-export const SEEKER_FEATURES: [string, [string, string][]][] = [["简历", [["select", "按 JD 推荐素材"], ["review", "审查整份简历"], ["polish", "润色要点"], ["summary", "按 JD 改写 Summary"]]], ["素材", [["material", "润色一条素材"]]]];
+const SEEKER_FEATURES: [string, [string, string][]][] = [["简历", [["select", "按 JD 推荐素材"], ["review", "审查整份简历"], ["polish", "润色要点"], ["summary", "按 JD 改写 Summary"]]], ["素材", [["material", "润色一条素材"]]]];
 /** What a 审查 / 润色要点 / Summary left, for its line. */
 function reviewed(kind: string, r: SeekerReviewed): string {
   const skipped = r.skipped ? `（略过 ${r.skipped} 条）` : "";

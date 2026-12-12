@@ -5,7 +5,7 @@
 //   reading progress and the queue come from the status and the saved checkpoints are polled.
 // - usePrepare: 知识库 passages chosen before a question is saved (through 8081 when there are any); if
 //   8081 can't be used a card asks: send without, retry or cancel (PrepNotices).
-// 2.0 P3: every conversation exists before its first question (the main one, a 子对话, a temp one), so a reply always
+// Every conversation exists before its first question (the main one, a 子对话, a temp one), so a reply always
 // knows its session; lines queued in the main conversation go as one question (several bubbles), and 插话 starts its
 // reply while the cut one is still ending.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -243,7 +243,7 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
     }
     // the stream was lost (the page reloaded meanwhile): the reading progress and the queue come from the status
     const a = activeIn(status, current);
-    if (!live && a && a.kind === "reply") shown = shown.map((m) => (m.role === "assistant" && m.state === "streaming" ? { ...m, reading: a.reading, queued: a.queued } : m));
+    if (!live && a) shown = shown.map((m) => (m.role === "assistant" && m.state === "streaming" ? { ...m, reading: a.reading, queued: a.queued } : m));
     return shown;
   };
 
@@ -256,7 +256,7 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
 }
 
 type PrepFail = { title: string; message: string; without: () => void; retry: () => void };
-/** `retrieval`: 知识库 when it was searched. (The 记忆本 is Rust's since 2.0 P5: nothing to pick here.) */
+/** `retrieval`: 知识库 when it was searched. (The 记忆本 is Rust's: nothing to pick here.) */
 type Prepared = { passages: Passage[] } | { error: string; retrieval: string | null };
 
 /** `knowledgeOn`: the conversation's 知识库 switch (Rust reads its libraries). */

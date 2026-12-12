@@ -1,6 +1,6 @@
 // 找东西 (全局搜索): ⌘K (or the top bar's magnifier) searches every module that isn't hidden (芝麻开门 is
 // never searched — Rust doesn't look there). Words all have to match (search/mod.rs). Results are grouped
-// by module; below them 意思相近 (v0.4: by meaning, a moment later, without what words found). ↑↓ move,
+// by module; below them 意思相近 (by meaning, a moment later, without what words found). ↑↓ move,
 // ↩ opens (navigate with the hit; the page opens the record), Esc closes.
 // Looks like a receipt printer (visual-atelier's frame prototype, board Search): the slot drops in, a receipt
 // prints out of it, the results print line by line as you type; picking one tears the receipt off and takes you

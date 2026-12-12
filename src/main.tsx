@@ -23,7 +23,7 @@ import VaultPage from "@/modules/vault/VaultPage";
 import BookmarksPage from "@/modules/bookmarks/BookmarksPage";
 // 柚子 brings Markdown / highlighting / formulas: loaded when first opened
 const YouziPage = lazy(() => import("@/modules/youzi/YouziPage"));
-// 柚子's 助手 as modules (v0.7)
+// 柚子's 助手 as modules
 const AssistantModule = lazy(() => import("@/modules/youzi/assistants"));
 // Atlas: 年度小报 (its designs load when one is opened)
 const AtlasPage = lazy(() => import("@/modules/atlas/AtlasPage"));

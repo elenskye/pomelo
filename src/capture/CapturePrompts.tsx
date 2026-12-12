@@ -1,4 +1,4 @@
-// 速记小窗 · 提示词 (2.0 P8): 柚子's 提示词模板 (the same list as 手册 → 提示词模板 and the input's「/」) to paste into
+// 速记小窗 · 提示词: 柚子's 提示词模板 (the same list as 手册 → 提示词模板 and the input's「/」) to paste into
 // other AI apps. A click copies the body (the window stays; 已复制 in the footer) and counts as a use (the「/」menu's order).
 // The pen opens it here: name, category, pin, body (saved when a field loses focus or on going back, one ⌘Z step each);
 // 新增 (the + by the search box) makes one and opens it. The main window is told after each change; the list is read again whenever the window shows.

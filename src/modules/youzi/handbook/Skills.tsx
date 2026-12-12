@@ -1,6 +1,6 @@
-// 手册 → 技能 (v0.4 phase 6, the 手册's chapter since 2.0 P1): the skills (rules in Rust skills/). Left the list, right the
+// 手册 → 技能: the skills (rules in Rust skills/). Left the list, right the
 // chosen one: what it does and sends (its flow, FlowChart.tsx), 启用 / 自动用, its keys (keychain only: shown as 已保存, never
-// read back). 2.0 P8: each built-in has a SKILL.md (the 手册 prompt `skill.<key>`: what the model is told of it, mine to
+// read back). Each built-in has a SKILL.md (the 手册 prompt `skill.<key>`: what the model is told of it, mine to
 // change); 我的 are my own skills — a SKILL.md and the tools it ticks, 启用 / 自动用 like the others, 「/名字」 to ask for one.
 import { useEffect, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";

@@ -1,4 +1,4 @@
-// DevJanitor's 清理 and 环境 (1.1.5): both sorted into classes, each class a little sticker with its icon (janitor.css).
+// DevJanitor's 清理 and 环境: both sorted into classes, each class a little sticker with its icon (janitor.css).
 // 清理: a side list of the classes (一键清理's, then the listed ones; what's picked in each shows beside it) and the
 // class picked on the right: each category a card with a tick for all of it; rows tick by their box, the path is
 // shortened (~, the middle folded) and opens in Finder when clicked. .DS_Store and Office's lock files have a
@@ -61,7 +61,7 @@ function Badge(props: { look: Look; small?: boolean; tilt?: number; count?: numb
 }
 
 /** "/Users/me/Documents/GitHub/a/b/c/d/target" → "~/Documents/GitHub/…/c/d/target". */
-export function shortPath(p: string, home: string): string {
+function shortPath(p: string, home: string): string {
   const s = p === home ? "~" : p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p;
   const parts = s.split("/");
   return parts.length > 7 ? [...parts.slice(0, 3), "…", ...parts.slice(-3)].join("/") : s;

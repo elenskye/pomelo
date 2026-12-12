@@ -1,6 +1,6 @@
-// Ways into 柚子's pages from elsewhere (2.0 P1): its 手册 at a chapter, and a conversation on the
-// 柚子 page (2.0 P3: the main one, or a 子对话 there, which moves on to 子对话). Both go by the location's state, like a 全局搜索 hit (shared/open.ts): the page picks it up and clears it.
-// Also the one list of the 助手 that have their own 手册 (2.1.0 P3, `OWN_BOOKS`).
+// Ways into 柚子's pages from elsewhere: its 手册 at a chapter, and a conversation on the
+// 柚子 page (the main one, or a 子对话 there, which moves on to 子对话). Both go by the location's state, like a 全局搜索 hit (shared/open.ts): the page picks it up and clears it.
+// Also the one list of the 助手 that have their own 手册 (`OWN_BOOKS`).
 import { useTabs } from "@/app/tabs";
 
 export type Chapter = "tools" | "skills" | "prompts" | "persona" | "memo" | "sides" | "templates" | "agents" | "whole" | "presets" | "places" | "services" | "privacy" | "mcp" | "data";
@@ -26,10 +26,10 @@ export const CHAPTERS: readonly { value: Chapter; label: string; icon: string }[
 
 export const isChapter = (v: unknown): v is Chapter => CHAPTERS.some((c) => c.value === v);
 
-/** The 助手 whose 预设, 提示词, 工具 and flow are in their own page's 手册 (2.1.0 P3, AssistantBook.tsx), not in 柚子's:
+/** The 助手 whose 预设, 提示词, 工具 and flow are in their own page's 手册 (AssistantBook.tsx), not in 柚子's:
  *  the 子代理 id (handbook.rs; their prompt keys start with `<id>.`), the prompt owner (prompts.rs `OWNERS`), the page,
  *  and the tool scene only they get (tools/mod.rs `Scene::label`; a tool only these get leaves 柚子's 工具). */
-export const OWN_BOOKS = [
+const OWN_BOOKS = [
   { id: "translate", owner: "Translator", path: "/translate/handbook", scene: null },
   { id: "pub2md", owner: "Pub2MD", path: "/pub2md/settings", scene: "Pub2MD" },
   { id: "seeker", owner: "Seeker", path: "/seeker/settings", scene: null },
@@ -50,7 +50,7 @@ export const inYouziBook = {
 };
 
 /** The state that opens an assistant's 手册 with a prompt's dialog open (AssistantBook.tsx). */
-export const bookState = (prompt: string) => ({ bookPrompt: prompt });
+const bookState = (prompt: string) => ({ bookPrompt: prompt });
 
 /** `prompt`: a prompt's key to open and scroll to (提示词). */
 export type HandbookRequest = { chapter: Chapter; prompt?: string };

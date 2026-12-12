@@ -6,7 +6,7 @@ import type { Hit } from "@/shared/open";
 import { Button, Field } from "@/shared/ui";
 import type { Job } from "./api";
 
-/** The job's 面试 (Rater, v0.7 阶段 ⑦): 「准备面试」「复盘」 (two wide buttons) open Rater's 面试 page on
+/** The job's 面试 (Rater): 「准备面试」「复盘」 (two wide buttons) open Rater's 面试 page on
  * this job with that dialog (复盘: the start of a record's conversation); its 准备, 复盘 and 总结 below, each
  * opening the page. */
 export function JobInterviews(props: { job: Job; disabled: boolean }) {

@@ -32,7 +32,7 @@ type Overview = { total: number; days: { day: string; count: number }[]; tags: T
 
 const api = {
   list: (filter: NoteFilter) => invoke<Note[]>("notes_list", { filter }),
-  /** 意思相近 for the search box (v0.4, search/query.rs): by meaning, within the other filters. */
+  /** 意思相近 for the search box (search/query.rs): by meaning, within the other filters. */
   similar: (filter: NoteFilter) => invoke<Note[]>("search_notes_similar", { filter }),
   overview: () => invoke<Overview>("notes_overview"),
   create: (patch: NotePatch) => invoke<Note>("note_create", { patch }),

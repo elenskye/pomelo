@@ -1,4 +1,4 @@
-// Rater 面试 (v0.7 阶段 ⑦, R8; Rust youzi/assistants/rater/interview.rs, record.rs): one 投石问路 job at a
+// Rater 面试 (R8; Rust youzi/assistants/rater/interview.rs, record.rs): one 投石问路 job at a
 // time — its 准备 (柚子 picks the bank's questions, adds likely follow-ups, writes a one-page 速查卡 the user
 // edits and saves as Word; 用这些题练一轮 starts a card round), its 复盘 (记录: a conversation with Rater's
 // model fills the table — what was asked and answered, the feedback, the user's own judgement — then

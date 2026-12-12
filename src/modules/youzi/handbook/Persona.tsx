@@ -1,4 +1,4 @@
-// 手册 → 人格 (2.0 P3): 柚子's persona, which the main conversation, the temp ones, 定时任务, 今日简报 and 年度总结 are told
+// 手册 → 人格: 柚子's persona, which the main conversation, the temp ones, 定时任务, 今日简报 and 年度总结 are told
 // (Rust prompts.rs; only a changed one is stored). It saves when the field loses focus, one ⌘Z step; 恢复默认 goes back
 // to the program's. Below it the 底线, read only: it comes before the persona.
 import { useEffect, useState } from "react";

@@ -9,7 +9,7 @@ import { Check, ChevronDown, ChevronRight } from "@/shared/icons";
 
 /** `group`: options sharing one get a small heading above them in the menu (consecutive options only). */
 export type DropdownOption<T> = { value: T; label: ReactNode; group?: string };
-export type DropdownAction = { label: ReactNode; onSelect: () => void };
+type DropdownAction = { label: ReactNode; onSelect: () => void };
 
 /** foldKey → the groups opened by hand (this session). */
 const opened = new Map<string, Set<string>>();

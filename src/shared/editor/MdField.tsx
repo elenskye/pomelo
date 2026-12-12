@@ -9,7 +9,7 @@ import { markdownFlavor } from "./markdown";
 
 const FLAVOR = markdownFlavor();
 
-export function MdField(props: { value: string; onChange: (v: string) => void; label: string; rows?: number; autoFocus?: boolean; onBlur?: () => void; className?: string }) {
+export function MdField(props: { value: string; onChange: (v: string) => void; label: string; rows?: number; onBlur?: () => void; className?: string }) {
   const live = useRef<LiveTextHandle>(null);
   return (
     // the hand-drawn field (like TextArea) is the outer box; the text scrolls inside it, so the edge stays put
@@ -30,7 +30,7 @@ export function MdField(props: { value: string; onChange: (v: string) => void; l
           live.current?.focus();
         }}
       >
-        <LiveText ref={live} value={props.value} onChange={props.onChange} flavor={FLAVOR} label={props.label} autoFocus={props.autoFocus} focusAt="end" />
+        <LiveText ref={live} value={props.value} onChange={props.onChange} flavor={FLAVOR} label={props.label} focusAt="end" />
       </div>
     </div>
   );

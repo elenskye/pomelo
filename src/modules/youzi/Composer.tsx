@@ -5,7 +5,7 @@
 // or after other text (↑↓ Enter, Esc closes it for that text; mid-text only while something matches);
 // choosing replaces that word, the 模板 menu inserts at the cursor. `{{名称}}` places are tinted (a mirror behind the transparent textarea) and Tab / Shift-Tab
 // step through them. Inserting goes through the editor's own insert so ⌘Z in the field still works.
-// Skills (v0.4 phase 6): the "/" menu lists them first (技能); choosing one clears the "/" draft and
+// Skills: the "/" menu lists them first (技能); choosing one clears the "/" draft and
 // asks the page to add its chip (the next question asks for it). 「/记住」 only where 柚子 can write the 记忆本 (`remember`).
 // The page holds a handle to send the draft again (after a failed preparation) and to focus the box.
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -55,7 +55,7 @@ export const Composer = forwardRef<
     /** Resolves false when the question was not sent (the text comes back). */
     onSend: (text: string) => Promise<boolean>;
     onStop: () => void;
-    /** The main conversation (2.0 P3): while a reply is being written Enter queues the line (answered together after it)
+    /** The main conversation: while a reply is being written Enter queues the line (answered together after it)
      *  and ⌘Enter cuts in (插话: the reply stops and it rethinks with this line). Without them, nothing goes while busy. */
     onQueue?: (text: string) => Promise<boolean>;
     onCut?: (text: string) => Promise<boolean>;

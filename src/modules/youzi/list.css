@@ -1,4 +1,4 @@
-/* 柚子 (2.0 P3, docs/design.md「柚子」): the main conversation and its big pomelo, 子对话, the queue. Colours
+/* 柚子 (docs/design.md「柚子」): the main conversation and its big pomelo, 子对话, the queue. Colours
    are the Design System's --color-*; cards are painted by shared/hand.ts. */
 
 /* 页头：今天的日期 · 子对话的名字 */

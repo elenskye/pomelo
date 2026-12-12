@@ -1,4 +1,4 @@
-// 手册 → 提示词模板 (2.0 P6): templates the input's 模板 button fills in. Edits save when a field loses focus (or on
+// 手册 → 提示词模板: templates the input's 模板 button fills in. Edits save when a field loses focus (or on
 // switching / closing; templateEditor.ts, shared with the 速记小窗); every save is one undoable step in Rust.
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";

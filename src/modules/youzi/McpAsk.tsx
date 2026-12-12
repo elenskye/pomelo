@@ -1,4 +1,4 @@
-// Muse's sign-in (2.1 P5, Rust mcp/oauth.rs · remote.rs): a client waiting at /authorize (only in the window 连接 opened)
+// Muse's sign-in (Rust mcp/oauth.rs · remote.rs): a client waiting at /authorize (only in the window 连接 opened)
 // is asked here, over any page, with the 4-digit code its waiting page shows too — 允许 gives it a code, 拒绝 (or
 // closing) sends it back refused. Rust brings the window forward and says `mcp-ask`.
 import { useEffect } from "react";

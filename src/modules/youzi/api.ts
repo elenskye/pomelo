@@ -3,6 +3,18 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { JanitorCard } from "./assistants/janitorApi";
+import { knowledgeApi } from "./knowledgeApi";
+import { scheduleApi } from "./scheduleApi";
+import { translateApi } from "./assistants/translateApi";
+import { pub2mdApi } from "./assistants/pub2mdApi";
+import { memoApi } from "./memoApi";
+import { handbookApi } from "./handbookApi";
+export * from "./knowledgeApi";
+export * from "./scheduleApi";
+export * from "./assistants/translateApi";
+export * from "./assistants/pub2mdApi";
+export * from "./memoApi";
+export * from "./handbookApi";
 
 type Mode = "real" | "mock";
 export type Dot = "off" | "loading" | "ready" | "error";
@@ -65,7 +77,7 @@ export type YouziStatus = {
 };
 
 /** A reply or summary being written: model "cloud:<id>" (old runs may say "local:<key>"); queued = waiting to retry a busy cloud service. */
-export type ActiveRun = { run: number; session: number; kind: "reply"; model: string; reading: ReadingProgress | null; queued: boolean; asking?: boolean };
+export type ActiveRun = { run: number; session: number; model: string; reading: ReadingProgress | null; queued: boolean; asking?: boolean };
 /** ASK (Rust youzi/ask.rs): a reply's questions to me, as a card. */
 type AskQuestion = { question: string; kind: "single" | "multi" | "judge" | "fill"; options: string[] };
 export type AskAnswer = { picked: string[]; other: string };
@@ -73,7 +85,7 @@ export type Ask = { id: number; runId: number; questions: AskQuestion[]; answers
 
 type YouziInfo = { mode: Mode; dbPath: string; filesDir: string; schemaVersion: number | null; error: string | null };
 
-/** 2.0 P6: what a 子对话 (or its template) is set up with (Rust library.rs `Setup`): the three switches, the tool groups
+/** What a 子对话 (or its template) is set up with (Rust library.rs `Setup`): the three switches, the tool groups
  * ticked (`SIDE_GROUPS` keys), the 知识库 chosen (the Inbox is searched anyway), its 预设 (null = 柚子现在选的). */
 export type SideSetup = { persona: boolean; memoRead: boolean; memoWrite: boolean; tools: string[]; libraries: number[]; profile: string | null };
 export const NO_SETUP: SideSetup = { persona: false, memoRead: false, memoWrite: false, tools: [], libraries: [], profile: null };
@@ -88,7 +100,7 @@ export const SIDE_GROUPS: readonly { key: string; label: string }[] = [
   { key: "open", label: "打开页面" },
   { key: "ask", label: "问我" },
 ];
-/** 2.0 P3: a 子对话 (Rust library.rs): its own prompt and setup; `used`: talked in; `unseen`: what a 定时任务 wrote, not seen yet. */
+/** A 子对话 (Rust library.rs): its own prompt and setup; `used`: talked in; `unseen`: what a 定时任务 wrote, not seen yet. */
 export type SideRow = { id: number; title: string; icon: string | null; prompt: string; private: boolean; updatedAt: string; used: boolean; setup: SideSetup; unseen: number };
 /** What a new 子对话 can start from (手册 → 子对话模板). */
 export type SideTemplate = { id: number; name: string; prompt: string; icon: string | null; setup: SideSetup };
@@ -228,29 +240,12 @@ type CardPick = { position: number; option: number | null };
 export type Card = { runId: number; state: "pending" | "confirmed" | "cancelled"; items: CardItem[] };
 /** What a page tells the 小窗 (ids only; Rust fetches the content under its rules). */
 export type PageContextPayload = { module: string; page: string | null; filter: string | null; record: { kind: string; id: number } | null; selected: { kind: string; id: number }[] };
-/** 柚子 → 手册 → 隐私: which modules may go to cloud models. */
-export type CloudData = { module: string; label: string; allowed: boolean };
-/** 柚子 → 手册 → MCP: the read-only pomelo-mcp (switch, the lines to register it with each Agent, 「发给 MCP」 per module, recent reads newest first). */
-export type McpRead = { at: string; tool: string; label: string; state: "ok" | "blocked" | "failed" | "off"; via?: "muse" };
-/** Muse over HTTP (2.1 P5, Rust mcp/remote.rs): a sign-in waiting for 允许, a client signed in (unix seconds). */
-export type McpAsk = { id: string; name: string; host: string; pair: string };
-export type McpGrant = { id: string; name: string; at: number; used: number };
-/** tunnel: this build runs the named tunnel (the real app; else local only). url: the address to give Muse. */
-export type McpRemote = { on: boolean; host: string; tunnel: boolean; url: string; state: "off" | "starting" | "on" | "failed"; error: string | null; grants: McpGrant[]; asks: McpAsk[]; pair: number };
-export type McpInfo = { enabled: boolean; command: string; lines: { agent: string; line: string }[]; rules: CloudData[]; log: McpRead[]; remote: McpRemote };
 type FileFormat = "PDF" | "Markdown" | "文本" | "Word" | "PowerPoint" | "Excel" | "CSV" | "图片" | "网页";
 /** pageCount: PDF pages / PowerPoint slides; rowCount: a table's rows; url: a saved web page's address. */
 export type FileInfo = { id: number; name: string; format: FileFormat; pageCount: number | null; byteCount: number; deleted: boolean; rowCount: number | null; url: string | null };
 export type Note = { label: string; content: string };
 export type ReadingProgress = { current: number; total: number; label: string };
 export type UsedMemory = { memoryId: number | null; content: string; notedOn: string };
-/** 记忆本 (2.0 P5, Rust memory.rs): groups are mine; a memo is one thing, pinned (常驻) or archive (档案). */
-export type MemoGroup = { id: number; name: string; position: number };
-export type MemoLayer = "pinned" | "archive";
-export type Memo = { id: number; groupId: number; group: string; content: string; layer: MemoLayer; createdAt: string; updatedAt: string; lastUsed: string | null };
-export type MemoHistory = { id: number; memoId: number; action: "add" | "edit" | "merge" | "archive" | "pin" | "group" | "delete"; before: string | null; after: string | null; by: "youzi" | "me" | "tidy"; messageId: number | null; tidyId: number | null; createdAt: string };
-type MemoBook = { groups: MemoGroup[]; memos: Memo[]; pinnedMax: number; tidyAsked: boolean };
-export const MEMO_MAX = 80;
 /** `kb`: from a 知识库 (its source, file and library). */
 export type Passage = { artifactId: number; segmentOrdinal: number; label: string; content: string; kb?: { source: number; path: string; library: string } | null };
 /** `knowledge`: the conversation's 知识库 when its switch is on — files ready / still to update, sources not sent to a cloud model. */
@@ -258,106 +253,13 @@ type RetrievalPlan = { knowledge: KbPlan | null };
 export type KbPlan = { libraries: string[]; ready: number; pending: number; skipped: string[] };
 /** A new conversation's 知识库 switch and libraries (saved with its first question). */
 export type KbDraft = { on: boolean; libraries: number[] };
-type KbFailed = { path: string; error: string };
 /** 改文件 (work.rs): the file a question asked to change, and the reply's proposed changes to it. */
 export type EditTarget = { path: string; name: string };
 /** An engine card's item (drafts.rs, `step` set): `op` + `index` the unit ticked together (its `follow` items go with it; `unit` instead when entries share an item); `locked` can't be unticked. Older cards: no `step`. */
 export type EditItem = { position: number; paragraph: number; label?: string | null; before: string; after: string; checked: boolean; step?: number; op?: string; index?: number; follow?: boolean; unit?: string; kind?: string; sheet?: string; at?: string; status?: "ok" | "warning"; notes?: string[]; locked?: boolean; preview?: string; note?: string };
 /** excel / new-excel / word / new-word: the engine's steps (items with `step`; a new sheet's first rows or a new document's Markdown in `preview`; Word's `note` says what else changed); path = a new file's folder (then the file). Older ones (no `step`): new-word's Markdown in items[0].after, excel's label says where. */
-/** `direct` (2.1.0 P6): 柚子 writes it at the reply's end (no ticks); `held`: why it waits for a click instead (open · protected · dev · big); `undoable`: 撤销 shows (written, a copy kept, within 30 days). */
+/** `direct`: 柚子 writes it at the reply's end (no ticks); `held`: why it waits for a click instead (open · protected · dev · big); `undoable`: 撤销 shows (written, a copy kept, within 30 days). */
 export type FileEdit = { runId: number; path: string; name: string; kind: "markdown" | "text" | "word" | "excel" | "new-word" | "new-excel"; total: number; state: "pending" | "written" | "cancelled" | "undone"; error: string | null; items: EditItem[]; direct: boolean; held: string | null; undoable: boolean };
-/** 翻译 (assistants/translate.rs): its settings (`model` a 预设, null = 柚子现在选的; `keywords`: group → choice). */
-export type TranslateSettings = { source: string; target: string; model: string | null; prompt: string; keywords: Record<string, string> };
-export type Pub2mdPart = "front" | "abstract" | "body" | "conclusion" | "acknowledgments" | "references" | "appendix";
-export type Pub2mdFormat = "docx" | "pdf" | "latex" | "html";
-/** A document picked but not sent yet (images together are one). */
-export type Pub2mdStaged = { name: string; files: string[] };
-export type Pub2mdSettings = {
-  steps: "extract" | "clean" | "translate";
-  md: boolean;
-  englishOnly: boolean;
-  /** 预设 (profile:<id>); null = 柚子现在选的. */
-  worker: string | null;
-  supervisor: string | null;
-  /** A cloud profile asked when a content check turns a request down; "" = 不用. */
-  backup: string;
-  parallel: number;
-  folder: string | null;
-  /** 英文 → 简体中文 / 简体 → 繁体 / 繁体 → 简体 */
-  lang: "enZh" | "zhHant" | "hantZh";
-  style: string;
-  /** 领域: several for an interdisciplinary text; none = 通用. */
-  domains: string[];
-  prompt: string;
-  /** 联网查术语; null = the Supervisor's service decides (`webDefault`). */
-  web: boolean | null;
-  refine: boolean;
-  /** Parts not translated (front: only the title is). */
-  skip: Pub2mdPart[];
-  /** 另存为 (Mathpix converts at the end). */
-  formats: Pub2mdFormat[];
-  /** 使用说明 under the page (Markdown); null = the page's own (Pub2md.tsx ABOUT). */
-  about?: string | null;
-};
-export type Pub2mdRecent = { name: string; folder: string; at: string; state: "running" | "done" | "stopped" | "failed" | "confirm"; message: string | null; outputs: string[] };
-type Pub2mdProgress = { name: string; folder: string; step: string; chunks: number; done: number; workerRequests: number; supervisorRequests: number; elapsed: number; models: string | null };
-export type Pub2mdView = {
-  settings: Pub2mdSettings;
-  recent: Pub2mdRecent[];
-  queue: string[];
-  current: Pub2mdProgress | null;
-  mathpix: boolean;
-  mock: boolean;
-  folder: string;
-  /** The folder picked isn't there: `folder` is 下载 meanwhile. */
-  folderMissing: boolean;
-  styles: [string, string][];
-  domains: [string, string][];
-  webDefault: boolean;
-  tavily: boolean;
-};
-type TranslateGroup = { key: string; name: string; choices: { key: string; label: string; says: string }[] };
-/** The last time (input, output, how it ended) and, while it runs, its status. */
-export type TranslateView = {
-  settings: TranslateSettings;
-  input: string;
-  output: string;
-  error: string | null;
-  modelName: string | null;
-  running: boolean;
-  status: string | null;
-  lists: { languages: { code: string; name: string }[]; groups: TranslateGroup[] };
-};
-/** A folder or saved web page of a library, and how its index stands. */
-export type KbSource = {
-  id: number;
-  libraryId: number;
-  /** file: a stored copy in the Inbox. */
-  kind: "folder" | "web" | "file";
-  name: string;
-  path: string | null;
-  url: string | null;
-  artifactId: number | null;
-  deleted: boolean;
-  cloud: boolean;
-  files: number;
-  images: number;
-  /** PDFs without text of their own yet (scans): by name only, like images, until recognized. */
-  scans: number;
-  /** Files queued for 本机识别; the one being recognized now (`page` of `total` done), Vision loading, 停下. */
-  waiting: number;
-  recognizing: { path: string; page: number; total: number } | null;
-  preparing: boolean;
-  paused: boolean;
-  ready: number;
-  pending: number;
-  failed: KbFailed[];
-  building: boolean;
-  missing: boolean;
-  truncated: boolean;
-};
-export type KbLibrary = { id: number; name: string; inbox: boolean; sources: KbSource[] };
-type KbOverview = { libraries: KbLibrary[]; error: string | null };
 
 export type StreamEvent =
   | { kind: "reasoning"; text: string }
@@ -394,61 +296,8 @@ export const SERVICE_NAMES: Record<Service, string> = { anthropic: "Anthropic", 
 /** Priced in CNY (the China sites). */
 export const YUAN: Service[] = ["aliyun", "deepSeek"];
 
-/** 柚子手册 (2.0 P1, read only; Rust youzi/tools/ and prompts.rs): every tool, prompt and 子代理 as the program has them. */
-type HandbookParam = { name: string; type: string; required: boolean; description: string };
-export type ToolEffect = "read" | "own" | "propose" | "direct";
-export type HandbookTool = {
-  name: string;
-  label: string;
-  /** Its group's name, one of `Handbook.groups` (in their order). */
-  group: string;
-  effect: ToolEffect;
-  /** What it costs (a key, a spending rule); null = free. */
-  cost: string | null;
-  /** The switch it goes by (a module's 发给云端 / hidden); null = none. */
-  gate: string | null;
-  /** Who may get it: 对话, 定时任务, 复盘记录, DevJanitor… */
-  who: string[];
-  /** The skill (its name) it comes with. */
-  skill: string | null;
-  description: string;
-  params: HandbookParam[];
-  /** 自己做 / 提议: what it needs from me (name "a|b": either); a call missing a required one is told to ask (缺：…). */
-  fields: HandbookField[];
-};
-type HandbookField = { name: string; label: string; required: boolean; ask?: string };
-export type HandbookPrompt = {
-  key: string;
-  name: string;
-  owner: string;
-  /** The whole text as sent (with my parts). */
-  text: string;
-  editable: boolean;
-  slots: string[];
-  /** Editable: the part now (mine or the built-in), the built-in part, whether it's mine. */
-  part: string | null;
-  default: string | null;
-  changed: boolean;
-  /** Mine, and the built-in part changed since: the built-in text I had changed (compare with `default`). */
-  base: string | null;
-};
-export type HandbookAgent = {
-  /** A module id (translate…) or helper-write / helper-fill. */
-  id: string;
-  name: string;
-  /** Where each 预设 is used; profile: its name, code: as stored (profile:<id>); null = 柚子现在选的. */
-  profiles: { label: string; profile: string | null; code: string | null }[];
-  prompts: string[];
-  tools: string[];
-  /** What its code does, drawn like a skill's flow. */
-  flow: SkillFlowNode[];
-};
-type Handbook = { groups: string[]; owners: string[]; tools: HandbookTool[]; prompts: HandbookPrompt[]; agents: HandbookAgent[] };
-export const HANDBOOK_KEY = ["youzi", "handbook"];
-
 export const youziApi = {
   info: () => invoke<YouziInfo>("youzi_info"),
-  handbook: () => invoke<Handbook>("youzi_handbook"),
   status: () => invoke<YouziStatus>("youzi_status"),
   /** "profile:<id>". */
   select: (choice: string) => invoke<void>("youzi_select", { choice }),
@@ -467,21 +316,13 @@ export const youziApi = {
   billSet: (limit: number | null, fx: number) => invoke<Bill>("youzi_bill_set", { limit, fx }),
   keySave: (service: Service, key: string) => invoke<void>("youzi_cloud_key_save", { service, key }),
   keyRemove: (service: Service) => invoke<void>("youzi_cloud_key_remove", { service }),
-  // ---- v0.4 phase 6: 技能 (手册 → 技能; skills/) ----
-  skills: () => invoke<Skill[]>("youzi_skills"),
-  skillSet: (key: string, enabled: boolean | null, auto: boolean | null) => invoke<Skill[]>("youzi_skill_set", { key, enabled, auto }),
-  /** One of my skills (id null: new): its SKILL.md (its name from the front matter) and the tools it ticks; one ⌘Z step. The key. */
-  mySkillSave: (id: number | null, skill: string, tools: string[]) => invoke<string>("youzi_my_skill_save", { id, skill, tools }),
-  mySkillDelete: (id: number) => invoke<void>("youzi_my_skill_delete", { id }),
-  skillKeySave: (account: string, key: string) => invoke<Skill[]>("youzi_skill_key_save", { account, key }),
-  skillKeyRemove: (account: string) => invoke<Skill[]>("youzi_skill_key_remove", { account }),
-  skillContactSet: (contact: string) => invoke<Skill[]>("youzi_skill_contact_set", { contact }),
+  ...handbookApi,
   messages: (sessionId: number) => invoke<ChatMessage[]>("youzi_messages", { sessionId }),
   /** Returns at once; the reply arrives on `onEvent` (deltas, then one `done`). `page`: the page it is asked on (the 小窗);
    *  `skills`: what the question asks for (「/书单检索」, 联网; keys). */
   send: (sessionId: number, text: string, extras: Extras, page: PageContextPayload | null, skills: string[], onEvent: (e: StreamEvent) => void) =>
     invoke<Sent>("youzi_send", { sessionId, text, ...extras, page, skills, onEvent: channel(onEvent) }),
-  // ---- 2.0 P3: the main conversation, the queue, 子对话, temp sessions, the persona ----
+  // ---- The main conversation, the queue, 子对话, temp sessions, the persona ----
   main: () => invoke<MainInfo>("youzi_main"),
   /** A page of messages ending before `before` (null: the end). */
   page: (sessionId: number, before: number | null) => invoke<{ messages: ChatMessage[]; more: boolean }>("youzi_page", { sessionId, before }),
@@ -550,17 +391,7 @@ export const youziApi = {
   uiGet: <T>(key: string) => invoke<T | null>("youzi_ui_get", { key }),
   uiSet: (key: string, value: unknown) => invoke<void>("youzi_ui_set", { key, value }),
   copy: (text: string) => invoke<void>("copy_text", { text }),
-  schedules: () => invoke<Schedule[]>("youzi_schedules"),
-  /** id null = a new one; returns its id. */
-  scheduleSave: (id: number | null, input: ScheduleInput) => invoke<number>("youzi_schedule_save", { id, input }),
-  scheduleEnable: (id: number, enabled: boolean) => invoke<void>("youzi_schedule_enable", { id, enabled }),
-  scheduleDelete: (id: number) => invoke<void>("youzi_schedule_delete", { id }),
-  /** 立即运行: starts in the background; the conversation appears under 定时. */
-  scheduleRun: (id: number) => invoke<void>("youzi_schedule_run", { id }),
-  brief: () => invoke<Brief>("youzi_brief"),
-  /** force false: only when there's none today (首页 on showing); true: 重写 / 重试. Returns at once. */
-  briefWrite: (force: boolean) => invoke<Brief>("youzi_brief_write", { force }),
-  briefSet: (enabled: boolean, model: string | null) => invoke<Brief>("youzi_brief_set", { enabled, model }),
+  ...scheduleApi,
   assistModels: () => invoke<Helpers>("youzi_assist_models"),
   assistModelSet: (helper: keyof Helpers, model: string | null) => invoke<Helpers>("youzi_assist_model_set", { helper, model }),
   confirmCard: (runId: number, picks: CardPick[]) => invoke<Card>("youzi_card_confirm", { runId, picks }),
@@ -591,7 +422,7 @@ export const youziApi = {
   retrievalPlan: (sessionId: number | null, knowledge: KbDraft | null) => invoke<RetrievalPlan>("youzi_retrieval_plan", { sessionId, knowledge }),
   /** Passages for a question from the 知识库; an error means 8081 couldn't be used. */
   retrieve: (sessionId: number | null, question: string, knowledge: KbDraft | null) => invoke<Passage[]>("youzi_retrieve", { sessionId, question, knowledge }),
-  // ---- v0.4.5 阶段 9: Work in conversations (work.rs) ----
+  // ---- Work in conversations (work.rs) ----
   fileEditConfirm: (runId: number, positions: number[]) => invoke<FileEdit>("youzi_file_edit_confirm", { runId, positions }),
   fileEditCancel: (runId: number) => invoke<FileEdit>("youzi_file_edit_cancel", { runId }),
   /** Saves a new Word document a reply proposed (never over an existing file). */
@@ -601,89 +432,10 @@ export const youziApi = {
   wordDefaults: (messageId: number) => invoke<{ folder: string; name: string }>("youzi_word_defaults", { messageId }),
   /** The path written (never over an existing file). */
   saveWord: (messageId: number, folder: string, name: string) => invoke<string>("youzi_save_word", { messageId, folder, name }),
-  // ---- v0.4.5 阶段 8: 助手 · 翻译 (assistants/translate.rs) ----
-  translate: () => invoke<TranslateView>("youzi_translate"),
-  translateSettings: (settings: TranslateSettings) => invoke<TranslateView>("youzi_translate_settings", { settings }),
-  translateInput: (input: string) => invoke<void>("youzi_translate_input", { input }),
-  translatePreview: (settings: TranslateSettings) => invoke<string>("youzi_translate_preview", { settings }),
-  /** Returns at once; poll `translate` while it runs. */
-  translateRun: (input: string, settings: TranslateSettings) => invoke<TranslateView>("youzi_translate_run", { input, settings }),
-  translateStop: () => invoke<TranslateView>("youzi_translate_stop"),
-  // ---- v0.6: 助手 · Pub2MD (assistants/pub2md/) ----
-  pub2md: () => invoke<Pub2mdView>("youzi_pub2md"),
-  pub2mdSettings: (settings: Pub2mdSettings) => invoke<Pub2mdView>("youzi_pub2md_settings", { settings }),
-  /** Picked or dropped files as the documents they will be; nothing starts. */
-  pub2mdGroup: (paths: string[]) => invoke<Pub2mdStaged[]>("youzi_pub2md_group", { paths }),
-  /** 发送 (images together are one document); returns at once, poll `pub2md`. */
-  pub2mdAdd: (paths: string[]) => invoke<Pub2mdView>("youzi_pub2md_add", { paths }),
-  pub2mdResume: (folder: string, upload?: boolean) => invoke<Pub2mdView>("youzi_pub2md_resume", { folder, upload: upload ?? null }),
-  pub2mdUnqueue: (index: number) => invoke<Pub2mdView>("youzi_pub2md_unqueue", { index }),
-  pub2mdStop: () => invoke<Pub2mdView>("youzi_pub2md_stop"),
-  /** A document's folder, or one of its files. */
-  /** A stopped or failed document out of the list, its folder to the Trash. */
-  pub2mdDelete: (folder: string) => invoke<Pub2mdView>("youzi_pub2md_delete", { folder }),
-  pub2mdOpen: (folder: string, file?: string) => invoke<void>("youzi_pub2md_open", { folder, file: file ?? null }),
-  pub2mdKeysSave: (id: string, key: string) => invoke<Pub2mdView>("youzi_pub2md_keys_save", { id, key }),
-  pub2mdKeysRemove: () => invoke<Pub2mdView>("youzi_pub2md_keys_remove"),
-  /** An .mmd / .md output with its images inlined, for the preview. */
-  pub2mdPreview: (folder: string, file: string) => invoke<string>("youzi_pub2md_preview", { folder, file }),
-  /** What the two models are told with these settings: [who · what, the rules]. */
-  pub2mdPrompts: (settings: Pub2mdSettings) => invoke<[string, string][]>("youzi_pub2md_prompts", { settings }),
-  // ---- v0.4.5 阶段 7: 知识库 (knowledge.rs) ----
-  kbOverview: () => invoke<KbOverview>("youzi_kb_overview"),
-  kbLibraryCreate: (name: string) => invoke<number>("youzi_kb_library_create", { name }),
-  kbLibraryRename: (id: number, name: string) => invoke<void>("youzi_kb_library_rename", { id, name }),
-  kbLibraryDelete: (id: number) => invoke<void>("youzi_kb_library_delete", { id }),
-  kbLibrariesReorder: (ids: number[]) => invoke<void>("youzi_kb_libraries_reorder", { ids }),
-  kbFolderAdd: (libraryId: number, path: string) => invoke<number>("youzi_kb_folder_add", { libraryId, path }),
-  /** After importWeb saved the page. */
-  kbWebAdd: (libraryId: number, artifactId: number) => invoke<number>("youzi_kb_web_add", { libraryId, artifactId }),
-  /** An attachment (stored copy) into the Inbox. */
-  kbFileAdd: (artifactId: number) => invoke<number>("youzi_kb_file_add", { artifactId }),
-  /** A copy in the Inbox: its own name ("" = its file's). */
-  kbSourceRename: (id: number, name: string) => invoke<void>("youzi_kb_source_rename", { id, name }),
-  kbSourceRemove: (id: number) => invoke<void>("youzi_kb_source_remove", { id }),
-  kbSourceCloud: (id: number, on: boolean) => invoke<void>("youzi_kb_source_cloud", { id, on }),
-  kbSourceRebuild: (id: number) => invoke<void>("youzi_kb_source_rebuild", { id }),
-  kbScansPause: (id: number) => invoke<void>("youzi_kb_scans_pause", { id }),
-  kbScansResume: (id: number) => invoke<void>("youzi_kb_scans_resume", { id }),
-  kbScan: () => invoke<void>("youzi_kb_scan"),
-  /** A folder's file (path "" = the folder), or a web page in the browser. */
-  kbOpen: (sourceId: number, path: string) => invoke<void>("youzi_kb_open", { sourceId, path }),
-  /** A cited PDF page drawn, its boxes as fractions of the image (left, top, width, height). */
-  pdfPage: (s: { artifactId: number | null; kbSource?: number | null; kbPath?: string | null; pdfPage: number; pdfRects?: [number, number, number, number][] | null }) =>
-    invoke<{ image: string; boxes: [number, number, number, number][]; label: string | null }>("youzi_pdf_page", { artifactId: s.artifactId, kbSource: s.kbSource ?? null, kbPath: s.kbPath ?? null, page: s.pdfPage, rects: s.pdfRects ?? null }),
-  conversationKb: (sessionId: number) => invoke<{ on: boolean; libraries: number[] }>("youzi_conversation_kb", { sessionId }),
-  conversationKnowledge: (sessionId: number, on: boolean) => invoke<void>("youzi_conversation_knowledge", { sessionId, on }),
-  /** [] = follow the project (or all); choosing also turns the switch on. */
-  conversationLibraries: (sessionId: number, libraryIds: number[]) => invoke<void>("youzi_conversation_libraries", { sessionId, libraryIds }),
-  dataCloud: () => invoke<CloudData[]>("youzi_data_cloud"),
-  dataCloudSet: (module: string, allowed: boolean) => invoke<void>("youzi_data_cloud_set", { module, allowed }),
-  mcp: () => invoke<McpInfo>("youzi_mcp"),
-  mcpSet: (on: boolean) => invoke<void>("youzi_mcp_set", { on }),
-  mcpRuleSet: (module: string, allowed: boolean) => invoke<void>("youzi_mcp_rule_set", { module, allowed }),
-  /** Turning on the first time (or giving more than then): the modules to confirm, nothing started; `confirmed` starts it. */
-  mcpRemoteSet: (on: boolean, confirmed?: boolean) => invoke<CloudData[] | null>("youzi_mcp_remote_set", { on, confirmed: confirmed ?? null }),
-  /** 连接: the window for one sign-in, its seconds. */
-  mcpPair: () => invoke<number>("youzi_mcp_pair"),
-  mcpRemoteHost: (host: string) => invoke<string>("youzi_mcp_remote_host", { host }),
-  mcpAsks: () => invoke<McpAsk[]>("youzi_mcp_asks"),
-  mcpAnswer: (id: string, allow: boolean) => invoke<void>("youzi_mcp_answer", { id, allow }),
-  mcpRevoke: (id: string) => invoke<void>("youzi_mcp_revoke", { id }),
-  memoBook: () => invoke<MemoBook>("youzi_memo_book"),
-  /** id null: a new pinned memo in the group; returns its id. */
-  memoSave: (id: number | null, groupId: number, content: string) => invoke<number>("youzi_memo_save", { id, groupId, content }),
-  memoLayer: (id: number, layer: MemoLayer) => invoke<void>("youzi_memo_layer", { id, layer }),
-  memoDelete: (id: number) => invoke<void>("youzi_memo_delete", { id }),
-  /** Newest first. */
-  memoHistory: (id: number) => invoke<MemoHistory[]>("youzi_memo_history", { id }),
-  memoGroupAdd: (name: string) => invoke<number>("youzi_memo_group_add", { name }),
-  memoGroupRename: (id: number, name: string) => invoke<void>("youzi_memo_group_rename", { id, name }),
-  memoGroupDelete: (id: number) => invoke<void>("youzi_memo_group_delete", { id }),
-  memoGroupOrder: (ids: number[]) => invoke<void>("youzi_memo_group_order", { ids }),
-  /** 整理 now, in the background (a line in the main conversation when done). */
-  memoTidy: () => invoke<void>("youzi_memo_tidy"),
-  memoExport: (path: string) => invoke<void>("youzi_memo_export", { path }),
+  ...translateApi,
+  ...pub2mdApi,
+  ...knowledgeApi,
+  ...memoApi,
   /** `followUp`: the reply it belonged to ended (the app quit): send this as a new message. */
   askAnswer: (askId: number, answers: AskAnswer[]) => invoke<{ followUp: string | null }>("youzi_ask_answer", { askId, answers }),
 };
@@ -763,49 +515,7 @@ export function useYouziUi<T>(key: string, fallback: T, valid: (v: unknown) => v
   return [value, set] as const;
 }
 
-/** 定时任务 (rules in Rust schedule.rs). every: day | week | month; day: 周几 1–7 / 几号 1–31; at: "HH:MM";
- * model: a 预设 (profile:<id>) | null (= 柚子现在选的). next: "YYYY-MM-DD HH:MM" (null when off). */
-type ScheduleRule = { every: "day" | "week" | "month" | "year"; day: number | null; month?: number | null; at: string };
-/** target: the 子对话 its result goes into (null = the main conversation). */
-export type ScheduleInput = ScheduleRule & { name: string; prompt: string; model: string | null; keepChat: boolean; target: number | null };
-/** `flow`: a workflow (年度总结), drawn instead of its prompt. `keepChat`: 年度总结 keeps its conversation under 定时 (Rust schedule.rs `drop_chat`). */
-export type Schedule = ScheduleInput & { targetName: string | null; id: number; enabled: boolean; builtin: string | null; flow: SkillFlowNode[] | null; next: string | null; lastSession: number | null; lastAt: string | null; running: boolean };
-export const SCHEDULES_KEY = ["youzi", "schedules"];
-export const useSchedules = () => useQuery({ queryKey: SCHEDULES_KEY, queryFn: youziApi.schedules, refetchInterval: (q) => (q.state.data?.some((s) => s.running) ? 1500 : 30_000) });
-
-const WEEKDAY_NAMES = ["一", "二", "三", "四", "五", "六", "日"];
-/** 「每周一 09:00」 */
-export function ruleText(r: ScheduleRule): string {
-  if (r.every === "week") return `每周${WEEKDAY_NAMES[(r.day ?? 1) - 1]} ${r.at}`;
-  if (r.every === "month") return `每月 ${r.day ?? 1} 号 ${r.at}`;
-  if (r.every === "year") return `每年 ${r.month ?? 1} 月 ${r.day ?? 1} 日 ${r.at}`;
-  return `每天 ${r.at}`;
-}
-
-/** 今日简报 (rules in Rust brief.rs). state: none | writing | done | failed; content stays while rewriting / after a failure. */
-export type Brief = {
-  enabled: boolean;
-  /** A 预设 (profile:<id>); null = 柚子现在选的. */
-  model: string | null;
-  /** The prompt in use; `custom`: rewritten (else the built-in one). */
-  prompt: string;
-  custom: boolean;
-  day: string;
-  content: string;
-  state: "none" | "writing" | "done" | "failed";
-  error: string | null;
-  modelName: string | null;
-  leftOut: string[];
-  phase: "writing" | null;
-  /** calm | busy | good | worry | plain: the pomelo's face for an hour after `moodAt` (the brief done, UTC). */
-  mood: string | null;
-  moodAt: string | null;
-};
-export const BRIEF_KEY = ["youzi", "brief"];
-export const useBrief = (enabled = true) =>
-  useQuery({ queryKey: BRIEF_KEY, queryFn: youziApi.brief, enabled, refetchInterval: (q) => (q.state.data?.state === "writing" ? 1500 : false) });
-
-/** 2.0 P3: the main conversation's id, unseen joined messages and the last mood. */
+/** The main conversation's id, unseen joined messages and the last mood. */
 export const MAIN_KEY = ["youzi", "main"];
 export const useMain = () => useQuery({ queryKey: MAIN_KEY, queryFn: youziApi.main });
 export const SIDES_KEY = ["youzi", "sides"];
@@ -814,36 +524,6 @@ export const SIDE_TEMPLATES_KEY = ["youzi", "side-templates"];
 export const useSideTemplates = () => useQuery({ queryKey: SIDE_TEMPLATES_KEY, queryFn: youziApi.sideTemplates });
 export const queueKey = (sessionId: number | null) => ["youzi", "queue", sessionId];
 export const PERSONA_KEY = ["youzi", "persona"];
-
-/** A skill (手册 → 技能) (rules in Rust skills/). */
-export type SkillKey = { account: string; label: string; required: boolean; saved: boolean };
-/** `contact`: what 书单 / 影单检索 send to Wikidata / Open Library (one setting for both). */
-/** One node of a skill's flow (Rust skills/mod.rs `Flow`): a step; a check with its branch (`join`: the step it goes on at, "" = it ends there; `no`: the label of the way on down); a loop back to `back`. */
-export type SkillFlowNode = { kind: "step"; text: string } | { kind: "check"; ask: string; yes: string; side: string[]; join: string; no: string } | { kind: "again"; text: string; back: string };
-/** A skill (手册 → 技能): `flow` drawn as a chart, `features` what it can do (Rust skills/mod.rs). `problem`: PDF 工具箱 has nothing to read with (`engine` missing, too old, stuck), in a few words. */
-export type Skill = {
-  /** A built-in's key (books…), or `my:<id>` for one of mine (2.0 P8). */
-  key: string;
-  name: string;
-  command: string;
-  flow: SkillFlowNode[];
-  features: string[];
-  enabled: boolean;
-  auto: boolean;
-  ready: boolean;
-  keys: SkillKey[];
-  usesContact: boolean;
-  contact: string | null;
-  problem: string | null;
-  /** Mine: its id, SKILL.md and the tools it ticks (names); a built-in's SKILL.md is the 手册 prompt `skill.<key>`. */
-  mine: { id: number; skill: string; tools: string[] } | null;
-};
-export const SKILLS_KEY = ["youzi", "skills"];
-export const useSkills = () => useQuery({ queryKey: SKILLS_KEY, queryFn: youziApi.skills });
-/** 柚子手册's lists (tools, prompts, 子代理…; Rust handbook.rs). */
-export const useHandbook = () => useQuery({ queryKey: HANDBOOK_KEY, queryFn: youziApi.handbook });
-/** The skill the 联网 button asks for. */
-export const WEB_SKILL = "web";
 
 export const TEMPLATES_KEY = ["youzi", "templates"];
 export const useTemplates = () => useQuery({ queryKey: TEMPLATES_KEY, queryFn: youziApi.templates });
@@ -872,5 +552,3 @@ export const fileDetail = (f: FileInfo) =>
           ? `${f.pageCount} 页`
           : byteText(f.byteCount);
 export const FILE_EXTENSIONS = ["txt", "text", "md", "markdown", "pdf", "docx", "doc", "pptx", "xlsx", "xlsm", "xls", "ods", "csv", "png", "jpg", "jpeg", "gif", "webp", "heic", "heif"];
-export const MEMO_KEY = ["youzi", "memo"];
-export const useMemoBook = () => useQuery({ queryKey: MEMO_KEY, queryFn: youziApi.memoBook });

@@ -3,8 +3,8 @@
 // or dropped anywhere on the page (shown as the documents they will be, sent with 发送), the document at work (step, chunks, requests, time; 停止), what waits,
 // and the last 10 documents (an .mmd / .md result opens in the preview, other files and the folder with
 // their app; 继续 or 删除 a stopped one: its folder to the Trash), and at the bottom the 使用说明 (Markdown; ABOUT
-// until edited). 提示词: the user's own paragraph, 文体 and 领域, and what each model is told. 手册 (was 设置; its path is
-// still `settings`): the Worker's and the Supervisor's model and thinking level, the backup model, 存到哪, the Mathpix keys
+// until edited). 提示词: the user's own paragraph, 文体 and 领域, and what each model is told. 手册 (its path is
+// `settings`): the Worker's and the Supervisor's model and thinking level, the backup model, 存到哪, the Mathpix keys
 // (not in the mock), the 使用说明, then its prompts, tools and flow (handbook/AssistantBook.tsx).
 // The work goes on in Rust when the page is left: the page polls while something is at work.
 import { useEffect, useRef, useState } from "react";
@@ -29,7 +29,7 @@ import { chipLook } from "./select";
 import { showDialog } from "@/shared/dialog";
 import { AssistantBook } from "../handbook/AssistantBook";
 
-export const PUB2MD_KEY = ["youzi", "pub2md"];
+const PUB2MD_KEY = ["youzi", "pub2md"];
 type Tab = "work" | "prompt" | "settings";
 const EXTENSIONS = ["pdf", "docx", "doc", "png", "jpg", "jpeg", "heic", "heif", "webp", "tif", "tiff", "bmp", "gif", "md", "mmd", "txt", "markdown"];
 const LANGS: { value: Pub2mdSettings["lang"]; label: string }[] = [

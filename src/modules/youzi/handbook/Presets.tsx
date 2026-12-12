@@ -1,4 +1,4 @@
-// 柚子 → 手册 → 预设 (2.0 P1; rules in Rust cloud.rs, profiles.rs, bill.rs): 模型 (the models typed in: interface, API model name,
+// 柚子 → 手册 → 预设 (rules in Rust cloud.rs, profiles.rs, bill.rs): 模型 (the models typed in: interface, API model name,
 // limits, what it can do about thinking, price; drag to reorder, edit, delete, add),
 // 预设 (each a model with 思考, 思考强度, 最大输入 / 输出 and a note: the only thing the rest of Pomelo picks), and
 // 月度账单 (this month's spending by profile and model, the limit, the rate, the months before). 模型 and 预设 side by side when
