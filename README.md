@@ -40,7 +40,7 @@
 | [开发路线](docs/roadmap.md) | 以后做什么、做完的版本 |
 | [需求](docs/requirements.md) | 每个功能做什么、你做的决定（含不做什么） |
 | [技术架构](docs/architecture.md) | 怎么做的、为什么：选型、数据存放、备份升级、撤销、安全、柚子 |
-| [数据结构](docs/schema.md) | 表和字段、数据文件格式 |
+| [数据结构](docs/schema.md) | 表和字段里代码看不出的约定、数据文件格式 |
 | [视觉规范](docs/design.md) | 颜色、字、手画、外框、动效、文案，共用的控件 |
 | [验证方法](docs/testing.md) | 怎么测：模拟界面、真实窗口、升级测试、真模型和真接口 |
 | [CLAUDE.md](CLAUDE.md) | 给 AI 编程助手的规则和代码地图（Codex 读 [AGENTS.md](AGENTS.md)，它指向 CLAUDE.md） |
