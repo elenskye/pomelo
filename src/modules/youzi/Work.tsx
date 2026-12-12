@@ -8,7 +8,7 @@
 // Word cards from before 2.1.0 (no steps) still show, marked 旧; cards from before 2.1.0 P6 have no 撤销. An older
 // question shows the file it picked (EditFileTag). 保存为 Word — any finished reply into a .docx (the cited sources at
 // the end) in a folder chosen here (remembered), then 打开 / 在访达中显示.
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ExternalLink, FilePen, FilePlus2, FolderOpen, Lock, RotateCcw, TriangleAlert } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
@@ -60,7 +60,13 @@ function DoneBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => v
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [changed, setChanged] = useState(false);
+  // 撤销 sits where 写入文件 was, 「改过 · 照样撤销」 where 撤销 was: a double click's second half must not land on it
+  const shown = useRef(performance.now());
+  useEffect(() => {
+    shown.current = performance.now();
+  }, [changed]);
   const undo = async (force: boolean) => {
+    if (performance.now() - shown.current < 600) return;
     setBusy(true);
     try {
       const r = await youziApi.fileUndo(edit.runId, force);

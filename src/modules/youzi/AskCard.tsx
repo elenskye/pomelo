@@ -37,8 +37,8 @@ export function AskCard(props: { ask: Ask; onFollowUp?: (text: string) => void }
   return (
     <div data-find-skip data-ask={props.ask.id} className="mt-2 max-w-md space-y-3 rounded-card border bg-card p-3 text-sm">
       {questions.map((q, i) => (
-        <fieldset key={i} disabled={busy} className="space-y-1">
-          <legend className="pb-1 font-bold break-words">{q.question}</legend>
+        <fieldset key={i} disabled={busy} className="min-w-0 space-y-1">
+          <legend className="max-w-full pb-1 font-bold [overflow-wrap:anywhere]">{q.question}</legend>
           {q.options.map((o) => (
             <label key={o} className="flex cursor-default items-start gap-2 rounded-control px-1 py-0.5 hover:bg-muted/60">
               <input type={q.kind === "multi" ? "checkbox" : "radio"} name={`ask-${props.ask.id}-${i}`} checked={answers[i].picked.includes(o)} onChange={() => pick(i, o, q.kind === "multi")} className="mt-1 size-4 shrink-0 accent-[var(--primary)]" />
