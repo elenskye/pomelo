@@ -160,8 +160,8 @@
 | 键 | 内容 |
 |---|---|
 | `model.selection` | 柚子现在选的（`profile:<id>`；指着删掉的预设就算第一个） |
-| `cloud.models` | 模型预设的「模型」（顺序即手册「预设」里的顺序）：`contextWindow` 最大输入；思考 `never` / `switch` / `always`（没写算 `switch`）；`efforts` 接口用的强度词（空 = 不支持）；`price`（每百万 token，币种跟接口；空 = 不计价）；`defaultEffort` 不再填；第一次打开放推荐的五个，删了不再加回 |
-| `ai.profiles` | 模型预设（顺序即菜单顺序）：`model`（`cloud:<id>`；youzi 第 58 版删了 `local:<key>` 的，删空了下次读放回推荐的）、`thinking`、`effort`、`maxInput` · `maxOutput`（空 = 模型的）；第一次打开放推荐的六个 |
+| `cloud.models` | 模型预设的「模型」（顺序即手册「预设」里的顺序）：`contextWindow` 最大输入；思考 `never` / `switch` / `always`（没写算 `switch`）；`efforts` 接口用的强度词（空 = 不支持）；`price`（每百万 token，币种跟接口；空 = 不计价）；第一次打开放推荐的五个，删了不再加回 |
+| `ai.profiles` | 模型预设（顺序即菜单顺序）：`model`（`cloud:<id>`；删空了下次读放回推荐的）、`thinking`、`effort`、`maxInput` · `maxOutput`（空 = 模型的）；第一次打开放推荐的六个 |
 | `bill.limit` · `bill.fx` | 月度限额（美元，空 = 不限）、1 美元换多少人民币（默认 6.7） |
 | `data.cloud` | 各模块能否发给云端（只存改过的）；钱来钱往分 `finance/flow` 收支、`finance/assets` 资产，旧键 `finance` 算资产 |
 | `temp.side` · `temp.capture` | 右侧小窗、速记小窗的临时对话 |
@@ -169,12 +169,12 @@
 | `skills` · `skills.contact` | 各技能的「启用」「自动用」（只存改过的）；书单 / 影单检索的联系邮箱 |
 | `assistant.worker` · `assist.write` · `assist.fill` · `brief.*` · `rater.options` · `assistant.importer` · `assistant.pub2md` · `assistant.translate` | 各处选的预设（`profile:<id>`，空 = 柚子现在选的；`assist.*` 没存过：写是 Sonnet 写作、填是柚子现在选的）和各助手上一次的设置；今日简报提示词改过的在 `prompt_overrides`（`brief.prompt`）；Pub2MD 的细则在 `pub2md/mod.rs` |
 | `rater.word_folder` · `work.folder` | 「另存 Word」「保存为 Word」上次的文件夹（后者不在了用「文稿」） |
-| `mcp.enabled` | 只读 MCP 的总开关（默认关）；读了什么记在数据目录的 `mcp.log`（留最近 200 行），不在库里 |
-| `mcp.remote` · `mcp.remote.host` | Muse 的开关（默认关）和隧道用的域名；隧道进程号记在数据目录的 `mcp-tunnel.pid`（退出时删，上次没删的开时先停掉） |
-| `mcp.remote.auth` | Muse 登录的 `{clients, grants}`：注册过的客户端（最多 20 个，没授权的先挤掉）、允许过的授权（刷新令牌只存 SHA-256，用一次换一次；`prev` 是上一枚的，再被用就作废整个授权；`used` 30 天前或 `at` 90 天前的过期）；时间是 unix 秒 |
-| `mcp.remote.confirmed` | 打开 Muse 时我确认过会给的模块（键的数组）；之后多给了没确认过的，再打开时再问 |
-| `mcp.allowed` | 各模块能否发给 MCP，和 `data.cloud` 同一种写法和默认值、没有呦呦漫游和 DevJanitor；2.1 升级时照抄了当时的 `data.cloud` |
-| `ui.handbook` · `ui.handbook.chapters` · `ui.handbook.rail` | 手册上次看的章；左栏改过的章 `{order, names, icons}`（只存改过的，新版本加的章排在最后）；左栏收成图标条没有 |
+| `mcp.enabled` | 本地 MCP 的开关（默认关）；读了什么记在数据目录的 `mcp.log`（留最近 200 行），不在库里 |
+| `mcp.remote` · `mcp.remote.host` | 云端 MCP 的开关（默认关）和隧道用的域名；隧道进程号记在数据目录的 `mcp-tunnel.pid`（退出时删，上次没删的开时先停掉） |
+| `mcp.remote.auth` | 云端 MCP 登录的 `{clients, grants}`：注册过的客户端（有上限，没授权的先挤掉）、允许过的授权（刷新令牌只存 SHA-256，用一次换一次；`prev` 是上一枚的，再被用就作废整个授权；`used` 30 天前或 `at` 90 天前的过期）；时间是 unix 秒 |
+| `mcp.remote.confirmed` | 打开云端 MCP 时我确认过会给的模块（键的数组）；之后多给了没确认过的，再打开时再问 |
+| `mcp.allowed` | 各模块能否发给 MCP，和 `data.cloud` 同一种写法和默认值、没有呦呦漫游和 DevJanitor |
+| `ui.handbook` · `ui.handbook.chapters` · `ui.handbook.rail` | 手册上次看的章；左栏改过的章 `{order, names, icons}`（只存改过的，新版本加的章排在最后）；左栏折没折 |
 
 DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
@@ -194,7 +194,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **messages**：`parent_id` 上一条、`active_child_id` 显示的下一条；`reasoning` 思考过程不发回模型；`state`：`complete` / `streaming` / `cancelled` / `failed` / `interrupted`；`tag` 从别处并进主对话的（「定时 · 名称」「委派 · 名字」）；`mood` 主对话的回复最后一行给的心情（从正文里拿掉）。同一条的几个版本 = 同一个上一条下、角色相同的几条（主对话没有版本：改问题、重新生成只动最后一问，旧的删掉）。
 
-**runs**（每次调用模型）：`kind`（`reply` / `reading` 分段阅读；`summary` 只剩旧数据）；`model` 是 `cloud:<id>`（2.1.1 以前的还有 `local:<key>`，照旧显示）；`skills` 这一问要先用的技能（重新生成、改问题时照抄）；`recall_note` 主对话这一问没能回想的原因。
+**runs**（每次调用模型）：`kind`（`reply` / `reading` 分段阅读；`summary` 只剩旧数据）；`model` 是 `cloud:<id>`（旧行的 `local:<key>` 照旧显示）；`skills` 这一问要先用的技能（重新生成、改问题时照抄）；`recall_note` 主对话这一问没能回想的原因。
 
 **主对话的整理**（`tidy.rs`、`recall.rs` 开头）：**talk_segments** 一段（`state` `open` 还在长 / `closed` 等摘要 / `done`；`tries` 写失败的次数，三次就当做完、没有摘要；`digest_id` 合进了哪一周）；**talk_digests**（`level` `week` 的 `period` 是那周的周一 / `month` 是 `YYYY-MM`；`month_id` 周合进了哪个月）；**run_recalls** 一次回复想起的旧片段（照当时的样子抄下，`segment_id`、`message_id` 用来跳过去）。偏好 `tidy.model` 整理用的预设、`talk.raw_from`「最近的原文」从哪条开始。都不进撤销和导出，删了会重新整理。
 
@@ -224,7 +224,7 @@ DevJanitor 的偏好见「DevJanitor 的扫描结果」。
 
 **message_edit_files**：旧问题用「改文件…」选的文件（不再新加）；改问题、重新生成时照抄。
 
-**file_edits**（一条回复的卡片：改一个文件，或新建 Word、Excel；删对话时一起删，不进撤销）：`kind`：`markdown` / `text` / `word` / `excel` / `new-word` / `new-excel`（新建的内容在唯一一行，`path` 是要存到的文件夹，存好后是文件）；`sha256` 读时的指纹。`state` 多一个 `undone`（撤销过）。2.1.0 P6 起（`0057`）：`direct` 1 = 柚子回答结束时自己写；`held` 等我点的原因（`open` / `protected` / `dev` / `big`）；`after_sha256` 写后的指纹（撤销前比）；`snapshot` 改之前的副本在 `youzi-undo/` 里的相对路径（新建的没有）；`undone_at`。之前的卡片这几列是空的，没有撤销。改之前的副本在数据目录的 `youzi-undo/<run_id>/`（`before.<扩展名>`，照样撤销时多一份 `now.<扩展名>`），留 30 天，不进备份、导出、搜索。新建的文件允许存的文件夹在偏好 `work.folders`（JSON 数组）。**file_edit_items**：每段一行，`paragraph` 从 1 起，`after` 空 = 删掉；Word 的是带格式标记的文字，空一行是这段后面加的新段落；Excel 每处一行，`step` 是第几步，`payload` 是引擎结果 `items` 里的那一条（新建的表多一个 `preview`）；没有 `step` 的是换引擎之前的卡片，只显示、不能写。**file_edit_steps**：Excel 卡片的每一步：工具名和参数（不带 `file`），写入时照它从原文件重做。
+**file_edits**（一条回复的卡片：改一个文件，或新建 Word、Excel；删对话时一起删，不进撤销）：`kind`：`markdown` / `text` / `word` / `excel` / `new-word` / `new-excel`（新建的内容在唯一一行，`path` 是要存到的文件夹，存好后是文件）；`sha256` 读时的指纹。`state` 多一个 `undone`（撤销过）。`direct` 1 = 柚子回答结束时自己写；`held` 等我点的原因（`open` / `protected` / `dev` / `big`）；`after_sha256` 写后的指纹（撤销前比）；`snapshot` 改之前的副本在 `youzi-undo/` 里的相对路径（新建的没有）；`undone_at`。之前的卡片这几列是空的，没有撤销。改之前的副本在数据目录的 `youzi-undo/<run_id>/`（`before.<扩展名>`，照样撤销时多一份 `now.<扩展名>`）。新建的文件允许存的文件夹在偏好 `work.folders`（JSON 数组）。**file_edit_items**：每段一行，`paragraph` 从 1 起，`after` 空 = 删掉；Word 的是带格式标记的文字，空一行是这段后面加的新段落；Excel 每处一行，`step` 是第几步，`payload` 是引擎结果 `items` 里的那一条（新建的表多一个 `preview`）；没有 `step` 的是换引擎之前的卡片，只显示、不能写。**file_edit_steps**：Excel 卡片的每一步：工具名和参数（不带 `file`），写入时照它从原文件重做。
 
 ### 定时、简报、年度总结
 

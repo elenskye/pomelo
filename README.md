@@ -21,7 +21,7 @@
 | 芝麻开门 | 密码：主密码或 Touch ID 才能打开，加密保存 |
 | 一网打尽 | 网址收藏夹：文件夹树、拖动排序、网站图标、放首页 |
 | 有板有眼 | 在 Pomelo 里看 visual-atelier 的 Design System、动效零件、探索画布、问卷页和检查结果（左栏分五类、能收起），画板标着批准状态 |
-| 柚子 | AI：一条到底的主对话（有人格、记忆本，聊长了自动整理），专门场景的子对话，委派给子代理在后台做；本地和云端模型（月度账单和限额）；知识库；查 Pomelo 的数据、一句话记好改好（先给我确认）；技能、定时任务、今日简报、年度总结；编辑面板里的润色和补全；柚子手册（工具、技能、提示词、预设和隐私都在这里）；只读 MCP 给本机的 Agent 读 |
+| 柚子 | AI：一条到底的主对话（有人格、记忆本，聊长了自动整理），专门场景的子对话，委派给子代理在后台做；云端模型（月度账单和限额），本机只跑向量和重排；知识库；查 Pomelo 的数据、一句话记好改好（先给我确认）；直接改 Word、Excel、文本文件（卡片上撤销）；技能、定时任务、今日简报、年度总结；编辑面板里的润色和补全；柚子手册（工具、技能、提示词、预设和隐私都在这里）；只读 MCP 给本机的 Agent 和云端的 Muse 读 |
 | 柚子的助手 | Translator；Pub2MD（PDF、Word、图片转 Markdown 并翻译）；Seeker（简历：素材、按 JD 选材、按模板导出 Word）；Rater（面试题库和复盘）；Importer（导入账单）；DevJanitor（电脑管家：磁盘图、一键清理、备份到移动硬盘、开发环境）；Atlas（年度总结，做成一本能翻的年度小报） |
 
 全局：打开先到首页（今日简报、今天的待办、总资产等一览）；⌘K 搜索所有模块（也按意思找）、⌘Z 撤销；「设置 → 体检」列出要看看的记录。界面是摊在桌上的手账，所有模块在贴纸簿里分类、置顶、隐藏。每天定时的系统通知；⌘J 呼出柚子小窗；⌥Space 在任何 App 里呼出速记小窗。关掉窗口不退出，菜单栏留一个小柚子，⌘Q 才退出；登录 Mac 时自动在菜单栏启动（设置里能关）。做到哪了见[交接](HANDOFF.md)，以后做什么见[开发路线](docs/roadmap.md)。
@@ -42,12 +42,12 @@
 | [技术架构](docs/architecture.md) | 怎么做的、为什么：选型、数据存放、备份升级、撤销、安全、柚子 |
 | [数据结构](docs/schema.md) | 表和字段、数据文件格式 |
 | [视觉规范](docs/design.md) | 颜色、字、手画、外框、动效、文案，共用的控件 |
-| [验证方法](docs/testing.md) | 怎么测：模拟数据的参数、真实窗口、升级测试、真模型和真接口的命令 |
-| [CLAUDE.md](CLAUDE.md) | 给 AI 编程助手的规则（版本号、Git、数据规则、做界面的规矩，只写在这一处）和代码地图（Codex 读 [AGENTS.md](AGENTS.md)，它指向 CLAUDE.md） |
+| [验证方法](docs/testing.md) | 怎么测：模拟界面、真实窗口、升级测试、真模型和真接口 |
+| [CLAUDE.md](CLAUDE.md) | 给 AI 编程助手的规则和代码地图（Codex 读 [AGENTS.md](AGENTS.md)，它指向 CLAUDE.md） |
 
 ## 数据在哪里
 
-- 真实数据：`~/Library/Application Support/Pomelo OS/`（`pomelo.db` 生活数据，`youzi.db` 柚子，`attachments/` 笔记、文章、任务、目标的附件，`youzi-files/` 柚子的附件，`backups/` 每日备份；`search.db` 搜索索引、`ocr.db` 知识库扫描件识别出的字、`janitor.db` DevJanitor 的扫描结果、`icons/` 网站图标，都是算出来的，删了自动重建）
+- 真实数据：`~/Library/Application Support/Pomelo OS/`（`pomelo.db` 生活数据，`youzi.db` 柚子，`attachments/` 笔记、文章、任务、目标的附件，`youzi-files/` 柚子的附件，`youzi-undo/` 柚子改文件前的副本（留 30 天），`backups/` 每日备份；`search.db` 搜索索引、`ocr.db` 知识库扫描件识别出的字、`janitor.db` DevJanitor 的扫描结果、`icons/` 网站图标，都是算出来的，删了自动重建）
 - 本机模型（只有向量和重排）：`~/Documents/Studio/LLM`（模型、清单 `config/models.json`、脚本 `scripts/llmctl.sh`）
 - 开发用的测试数据：`~/Library/Application Support/Pomelo OS Dev/`
 
