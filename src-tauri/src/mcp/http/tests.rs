@@ -83,7 +83,7 @@ fn signs_in_then_reads_in_sessions() {
     let youzi = crate::youzi::store::open(&dir.join("youzi.db"), &dir.join("backups")).unwrap();
     crate::youzi::store::pref_set(&youzi, crate::mcp::REMOTE, &false).unwrap();
     let r = call(&h, None, json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": "pomelo_days", "arguments": { "view": "list" } } }));
-    assert!(r.body.as_deref().unwrap().contains("没给 Muse 开"), "{r:?}");
+    assert!(r.body.as_deref().unwrap().contains("没开云端 MCP"), "{r:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

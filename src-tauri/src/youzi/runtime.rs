@@ -8,8 +8,9 @@
 //!   the two disagree) and after operations. Only models the script manages count as running.
 //! - Real mode starts both services when Pomelo launches (`autostart`, in the background) and
 //!   `ensure` starts one again on demand (after the user stopped it). Pomelo starts them with
-//!   `--by pomelo` and only ever stops those on its own (status line "By: pomelo"), when Pomelo
-//!   quits. Anything started another way is left alone. No idle stops.
+//!   `--by pomelo` (status line "By: pomelo") and never stops one on its own: not when idle, not
+//!   when Pomelo quits (other apps use the same services). A model started another way is never
+//!   switched away from.
 //! - Mock mode (dev builds, tests, scratch data dirs): the built-in catalog and simulated
 //!   operations — never a script, never a request, nothing started at launch.
 //! These controls serve the UI and the menu bar only; they are never AI tools.
@@ -23,7 +24,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(45);
-/// `llmctl.sh start … --by OWNER`: marks what Pomelo may stop on its own.
+/// `llmctl.sh start … --by OWNER`: marks what Pomelo started (`ensure` switches only those to another model).
 const OWNER: &str = "pomelo";
 const SCRIPT_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
@@ -311,7 +312,7 @@ pub struct ServiceStatus {
     pub model: Option<ServiceModel>,
     /// The manifest's models of this kind (the settings menu).
     pub models: Vec<ServiceModel>,
-    /// Started by Pomelo: stopped when Pomelo quits.
+    /// Started by Pomelo.
     pub ours: bool,
 }
 
@@ -560,26 +561,13 @@ impl Runtime {
         self.service_refresh(svc, false).await;
     }
 
-    /// What Pomelo started and still runs (llmctl.sh kinds): stopped when Pomelo quits.
-    fn ours(&self) -> Vec<&'static str> {
-        Svc::ALL.into_iter().filter(|s| self.svc(*s).ours()).map(Svc::arg).collect()
-    }
-
-    /// Pomelo is quitting: stops the services it started without waiting for them.
-    pub fn stop_ours_on_exit(&self) {
-        if self.mode == Mode::Mock {
-            return;
-        }
-        for kind in self.ours() {
-            let _ = std::process::Command::new("/bin/sh")
-                .arg(&self.llm.llmctl)
-                .args(["stop", kind])
-                .current_dir(&self.llm.root)
-                .env("PATH", SCRIPT_PATH)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
+    /// The real-service tests' cleanup: stops what this run (or Pomelo) started.
+    #[cfg(test)]
+    pub async fn stop_started(&self) {
+        for svc in Svc::ALL {
+            if self.svc(svc).ours() {
+                self.service_control(svc, "stop").await;
+            }
         }
     }
 
@@ -731,19 +719,14 @@ mod tests {
             assert_eq!(rt.service_status(Svc::Embedding).text, "已就绪");
             assert_eq!(rt.ensure(Svc::Rerank).await.unwrap().key, "mock-reranker"); // started on demand
             assert!(rt.service_status(Svc::Rerank).ours);
-            assert_eq!(rt.ours(), vec!["embedding", "rerank"]); // both stopped when Pomelo quits
             rt.service_control(Svc::Rerank, "stop").await;
             assert_eq!(rt.service_status(Svc::Rerank).state, ServiceState::Stopped);
-            assert_eq!(rt.ours(), vec!["embedding"]);
             // a manual stop: the next use starts it again
             assert!(rt.ensure(Svc::Rerank).await.is_ok());
             assert_eq!(rt.service_status(Svc::Rerank).state, ServiceState::Running);
             // another choice: ensure switches to it
             rt.choose(Svc::Embedding, Some("mock-harrier".into()));
             assert_eq!(rt.ensure(Svc::Embedding).await.unwrap().key, "mock-harrier");
-            // one Pomelo didn't start is never stopped on quit
-            rt.svc(Svc::Embedding).script = Some(ServiceScript { running: Some("mock-harrier".into()), ours: false });
-            assert_eq!(rt.ours(), vec!["rerank"]);
         });
     }
 
@@ -781,14 +764,6 @@ mod tests {
                 rt.service_control(svc, "stop").await;
                 assert_eq!(rt.service_status(svc).state, ServiceState::Stopped);
             }
-            rt.ensure(Svc::Embedding).await.unwrap();
-            rt.service_refresh(Svc::Embedding, true).await;
-            rt.stop_ours_on_exit();
-            let t = Instant::now();
-            while rt.probe(&Svc::Embedding.root(), false).await != Probe::Offline && t.elapsed() < Duration::from_secs(20) {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-            }
-            assert_eq!(rt.probe(&Svc::Embedding.root(), false).await, Probe::Offline);
         });
     }
 }

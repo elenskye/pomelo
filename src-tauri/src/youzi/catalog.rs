@@ -14,7 +14,7 @@ const CONTEXT: std::ops::RangeInclusive<i64> = 512..=1_048_576;
 const DIMENSION: std::ops::RangeInclusive<i64> = 1..=65_536;
 const RERANK_LIMIT: std::ops::RangeInclusive<i64> = 1..=1_048_576;
 /// Candidates a rerank request carries when the manifest doesn't say (rerank::CANDIDATES).
-pub const CANDIDATES: usize = 50;
+pub const CANDIDATES: usize = 25;
 
 /// An embedding or rerank model; its API model name is its key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -201,7 +201,7 @@ mod tests {
        {"key":"emb2","id":"Org/Emb2","name":"Emb2","title":"Emb2","quant":"BF16","path":"models/embedding/emb2",
         "dimension":768,"context":2048,"query":"{text}","task":"Find"}],
       "rerank":[{"key":"rr","id":"Org/Rr","name":"Rr","title":"Rr","quant":"BF16","path":"models/rerank/rr","context":12288,
-        "documentTokens":2048,"queryTokens":2048,"blockSize":125,"candidates":50}]}"#;
+        "documentTokens":2048,"queryTokens":2048,"blockSize":125,"candidates":25}]}"#;
 
     #[test]
     fn valid_manifest() {
@@ -210,7 +210,7 @@ mod tests {
         let e = &c.embedding[0];
         assert_eq!((e.key.as_str(), e.id.as_str(), e.dimension, e.note.as_deref()), ("emb", "Org/Emb-0.6B", Some(1024), Some("x")));
         assert_eq!(c.embedding[1].note, None);
-        assert_eq!((c.rerank[0].key.as_str(), c.rerank[0].candidates(), c.rerank[0].dimension), ("rr", 50, None));
+        assert_eq!((c.rerank[0].key.as_str(), c.rerank[0].candidates(), c.rerank[0].dimension), ("rr", 25, None));
         // empty lists are allowed: those services just aren't available
         let c = parse(&VALID.replace(r#""rerank":[{"#, r#""rerank":[],"x":[{"#)).unwrap();
         assert!(c.rerank.is_empty());
@@ -242,7 +242,7 @@ mod tests {
             (&VALID.replace("Query:{text}", "Query:"), "query 里要有 {text}"),
             (&VALID.replace(r#""task":"Find""#, r#""task":"""#), "第 2 个向量模型的 task 不能为空"),
             (&VALID.replace(r#","task":"Find""#, ""), "第 2 个向量模型缺少“task”"),
-            (&VALID.replace(r#""candidates":50"#, r#""candidates":0"#), "candidates 应在"),
+            (&VALID.replace(r#""candidates":25"#, r#""candidates":0"#), "candidates 应在"),
             (&VALID.replace(r#""blockSize":125,"#, ""), "第 1 个重排模型缺少“blockSize”"),
             (&VALID.replace(r#""context":12288"#, r#""context":12288,"note":3"#), "第 1 个重排模型的 note 的类型不对"),
         ];

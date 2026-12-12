@@ -44,7 +44,7 @@ const BUDGET: i64 = data::MAX_RESULT;
 const SEARCH_RESULTS: usize = 12;
 
 pub const OFF: &str = "柚儿园的 MCP 没开：在柚子手册「MCP」里打开。";
-const REMOTE_OFF: &str = "柚儿园没给 Muse 开：在柚子手册「MCP」里打开。";
+const REMOTE_OFF: &str = "柚儿园没开云端 MCP：在柚子手册「MCP」里打开。";
 
 /// The two databases, read only.
 pub struct Dbs {

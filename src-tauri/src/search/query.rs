@@ -7,8 +7,8 @@
 //! - Meaning: the question's vector against every allowed passage (vectors.rs), each record's
 //!   best passage, cosine ≥ MIN_MEANING. Records changed since their vectors were made are filled
 //!   first (one round); the rest are left out and `note` says so.
-//! - Both: each way's best POOL (= rerank::CANDIDATES, 50) merged by rank (reciprocal rank fusion); the first
-//!   RERANK (50) go to the rerank model in one request, those it is sure about (score ≥ SURE) go first by its
+//! - Both: each way's best POOL (= rerank::CANDIDATES) merged by rank (reciprocal rank fusion); the first
+//!   RERANK go to the rerank model in one request, those it is sure about (score ≥ SURE) go first by its
 //!   score, the rest keep the merged order — a short, indirect query (「找房子」) can score low everywhere and
 //!   sorting by that noise would bury what meaning found. Without it, the merged order.
 //! Service problems never fail a search that can still answer by words: `note` explains.
@@ -648,7 +648,7 @@ mod tests {
                     println!("  {score:.3} {:?} {}", merged[i].by, flat_snippet(&passages[i]).chars().take(70).collect::<String>());
                 }
             }
-            rt.stop_ours_on_exit();
+            rt.stop_started().await;
         });
     }
 }

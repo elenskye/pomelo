@@ -510,7 +510,7 @@ fn real_knowledge() {
         if embedded != 0 {
             problems.push("an unchanged file was embedded again".into());
         }
-        rt.stop_ours_on_exit();
+        rt.stop_started().await;
         let t = std::time::Instant::now();
         for svc in [Svc::Embedding, Svc::Rerank] {
             loop {

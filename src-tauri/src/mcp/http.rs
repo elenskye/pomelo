@@ -269,7 +269,7 @@ impl Http {
 pub fn scratch_only(root: &Path) -> Result<(), String> {
     let real = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/Pomelo OS"));
     if std::env::var_os(crate::paths::DATA_DIR_ENV).is_none() || real.is_some_and(|r| r == root) {
-        return Err(format!("pomelo-mcp --http 只给临时数据：设 {} 指一个临时文件夹（柚儿园自己的在手册「MCP」里给 Muse 开）。", crate::paths::DATA_DIR_ENV));
+        return Err(format!("pomelo-mcp --http 只给临时数据：设 {} 指一个临时文件夹（柚儿园自己的在手册「MCP」里开云端 MCP）。", crate::paths::DATA_DIR_ENV));
     }
     Ok(())
 }

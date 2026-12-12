@@ -905,7 +905,6 @@ pub fn run() {
                 capture::unregister(app);
                 youzi::chat::shutdown(app);
                 youzi::assistants::janitor::backup::pikpak::on_exit(app);
-                app.state::<AppState>().youzi.runtime.stop_ours_on_exit();
                 app.state::<site::Site>().on_exit();
                 app.state::<canvas::Canvas>().on_exit();
                 app.state::<mcp::remote::Remote>().stop();

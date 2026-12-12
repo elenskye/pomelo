@@ -407,7 +407,7 @@ function Shell() {
       <DragChip />
       <CheerLayer />
       {ok && (
-        <Oops where="Muse 登录" look="layer" onClose={() => {}}>
+        <Oops where="云端 MCP 登录" look="layer" onClose={() => {}}>
           <McpAsk />
         </Oops>
       )}

@@ -183,5 +183,3 @@ export const ListOrdered = make("list-ordered");
 export const Brackets = make("wikilink");
 export const TagOff = make("tag-off");
 export const Minimize2 = make("minimize-2");
-export const PanelLeftClose = make("panel-left-close");
-export const PanelLeftOpen = make("panel-left-open");

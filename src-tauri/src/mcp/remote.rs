@@ -9,6 +9,10 @@
 //!   is there: no `--overwrite-dns`; the 域名 must be a subdomain, not www), then
 //!   `cloudflared tunnel run --url http://127.0.0.1:<port> pomelo`. "on" once cloudflared says a connection is registered.
 //!   A cloudflared left by a Pomelo that died is stopped at launch (its pid in `<data dir>/mcp-tunnel.pid`).
+//! - The tunnel keeps itself up (`keep_tunnel`, one thread per start): a setup that fails (Pomelo opened at login
+//!   before the network was there; Cloudflare's API unreachable) or a cloudflared that ends is tried again, after
+//!   `RETRY_FIRST` seconds doubling to `RETRY_MAX`, until the switch goes off. The tunnel is only made when cloudflared
+//!   says it has none of that name, never because a check failed.
 //! - First time on (and when more modules are given than the 站主 saw then): the modules 「发给 MCP」 gives are listed
 //!   for one confirm (`CONFIRMED`, the ones seen); the rules are the local Agents' too.
 //! - Sign-ins: only in the window 连接 opens (`youzi_mcp_pair`, oauth.rs); `允许` is asked in Pomelo's window (event
@@ -47,6 +51,9 @@ const CLOUDFLARED: [&str; 2] = ["/opt/homebrew/bin/cloudflared", "/usr/local/bin
 const QUICK_ENV: &str = "POMELO_MCP_TUNNEL";
 /// Requests served at once.
 const WORKERS: usize = 8;
+/// Seconds before a failed tunnel is tried again: the first wait, doubling up to the longest.
+const RETRY_FIRST: u64 = 5;
+const RETRY_MAX: u64 = 300;
 
 #[derive(Default)]
 struct Tunnel {
@@ -140,7 +147,7 @@ fn cloudflared() -> Option<&'static str> {
 
 fn last_lines(out: &[u8], n: usize) -> String {
     let text = String::from_utf8_lossy(out);
-    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty() && !l.contains("is outdated")).collect();
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
@@ -198,16 +205,9 @@ impl Remote {
             let (tunnel, root, port, real) = (self.tunnel.clone(), self.root.clone(), self.port, self.real);
             let app = app.clone();
             std::thread::spawn(move || {
-                let started = run_tunnel(&tunnel, &root, port, if real { Some(host.as_str()) } else { None });
-                // stopped meanwhile: this tunnel belongs to no one
-                let stale = app.state::<Remote>().inner.lock().map_or(true, |g| g.run != run || g.server.is_none());
-                if let Err(e) = started {
-                    let mut t = lock(&tunnel);
-                    t.starting = false;
-                    t.error = Some(e);
-                } else if stale {
-                    stop_tunnel(&tunnel, &root);
-                }
+                // stopped (or started again) meanwhile: this tunnel belongs to no one
+                let alive = || app.state::<Remote>().inner.lock().is_ok_and(|g| g.run == run && g.server.is_some());
+                keep_tunnel(&tunnel, &root, port, if real { Some(host.as_str()) } else { None }, &alive);
             });
         }
         Ok(())
@@ -365,9 +365,77 @@ fn stop_tunnel(tunnel: &Mutex<Tunnel>, root: &std::path::Path) {
     let _ = std::fs::remove_file(root.join(PID_FILE));
 }
 
-/// Makes (if missing) and routes the named tunnel to `host` (never over an existing record), then runs it; `host`
-/// None: a quick tunnel.
-fn run_tunnel(tunnel: &Arc<Mutex<Tunnel>>, root: &std::path::Path, port: u16, host: Option<&str>) -> Result<(), String> {
+/// What a failed cloudflared command means, from its stderr: no network (tried again soon), no login, or its own words.
+fn explain(what: &str, stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let lines = last_lines(stderr, 3);
+    if offline(&text) {
+        format!("连不上 Cloudflare\n{lines}")
+    } else if text.contains("cert.pem") || text.contains("origin cert") {
+        format!("{what}（先在终端里 cloudflared tunnel login）\n{lines}")
+    } else {
+        format!("{what}\n{lines}")
+    }
+}
+
+/// cloudflared couldn't reach the network (DNS, the connection), as opposed to being told no.
+fn offline(stderr: &str) -> bool {
+    ["no such host", "dial tcp", "i/o timeout", "network is unreachable", "connection refused", "connection reset", "TLS handshake", "deadline exceeded"].iter().any(|m| stderr.contains(m))
+}
+
+/// The wait after `last` seconds (0: the first failure).
+fn retry_after(last: u64) -> u64 {
+    if last == 0 { RETRY_FIRST } else { (last * 2).min(RETRY_MAX) }
+}
+
+/// Keeps the tunnel up while `alive`: sets it up and runs it, and after a failure or cloudflared ending waits and tries
+/// again (the error shows meanwhile). A tunnel that connected starts the waits over.
+fn keep_tunnel(tunnel: &Arc<Mutex<Tunnel>>, root: &std::path::Path, port: u16, host: Option<&str>, alive: &dyn Fn() -> bool) {
+    let mut wait = 0;
+    loop {
+        match run_tunnel(tunnel, root, port, host, alive) {
+            Ok(()) => {
+                // until cloudflared ends (or the switch goes off)
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    if !alive() {
+                        return;
+                    }
+                    let mut t = lock(tunnel);
+                    if t.connected {
+                        wait = 0;
+                    }
+                    reap(&mut t);
+                    if t.child.is_none() {
+                        break;
+                    }
+                }
+            }
+            Err(e) => {
+                if !alive() {
+                    return;
+                }
+                let mut t = lock(tunnel);
+                t.starting = false;
+                t.error = Some(e);
+            }
+        }
+        wait = retry_after(wait);
+        for _ in 0..wait {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            if !alive() {
+                return;
+            }
+        }
+        let mut t = lock(tunnel);
+        t.starting = true;
+        t.connected = false;
+    }
+}
+
+/// Makes (if cloudflared says there is none) and routes the named tunnel to `host` (never over an existing record),
+/// then runs it; `host` None: a quick tunnel. Not `alive` any more once cloudflared is up: it is stopped, not kept.
+fn run_tunnel(tunnel: &Arc<Mutex<Tunnel>>, root: &std::path::Path, port: u16, host: Option<&str>, alive: &dyn Fn() -> bool) -> Result<(), String> {
     let bin = cloudflared().ok_or("没装 cloudflared")?;
     stop_leftover(root);
     let quiet = |args: &[&str]| Command::new(bin).args(args).stdin(Stdio::null()).output().map_err(|e| e.to_string());
@@ -375,15 +443,19 @@ fn run_tunnel(tunnel: &Arc<Mutex<Tunnel>>, root: &std::path::Path, port: u16, ho
     let mut cmd = Command::new(bin);
     match host {
         Some(host) => {
-            if !quiet(&["tunnel", "info", TUNNEL])?.status.success() {
+            let o = quiet(&["tunnel", "info", TUNNEL])?;
+            if !o.status.success() {
+                if !String::from_utf8_lossy(&o.stderr).contains("neither the ID nor the name") {
+                    return Err(explain("隧道查不了", &o.stderr));
+                }
                 let o = quiet(&["tunnel", "create", TUNNEL])?;
                 if !o.status.success() {
-                    return Err(format!("隧道建不了（先在终端里 cloudflared tunnel login）\n{}", last_lines(&o.stderr, 3)));
+                    return Err(explain("隧道建不了", &o.stderr));
                 }
             }
             let o = quiet(&["tunnel", "route", "dns", TUNNEL, host])?;
             if !o.status.success() {
-                return Err(format!("域名接不上\n{}", last_lines(&o.stderr, 3)));
+                return Err(explain("域名接不上", &o.stderr));
             }
             cmd.args(["tunnel", "--no-autoupdate", "run", "--url", &url, TUNNEL]);
         }
@@ -392,6 +464,11 @@ fn run_tunnel(tunnel: &Arc<Mutex<Tunnel>>, root: &std::path::Path, port: u16, ho
         }
     }
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| format!("cloudflared 起不来：{e}"))?;
+    if !alive() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(());
+    }
     let _ = std::fs::write(root.join(PID_FILE), child.id().to_string());
     let err = child.stderr.take();
     lock(tunnel).child = Some(child);
@@ -439,7 +516,7 @@ pub fn start_if_on(app: &AppHandle) {
     let on = app.state::<AppState>().youzi.with_db(|c| Ok(super::switch(c, super::REMOTE))).unwrap_or(false);
     if on {
         if let Err(e) = remote.start(app) {
-            eprintln!("[mcp] Muse 没开起来：{e}");
+            eprintln!("[mcp] 云端 MCP 没开起来：{e}");
         }
     }
 }
@@ -500,7 +577,7 @@ pub async fn youzi_mcp_remote_host(app: AppHandle, host: String) -> Result<Strin
 #[tauri::command]
 pub async fn youzi_mcp_pair(app: AppHandle) -> Result<u64, String> {
     blocking(move || {
-        let auth = app.state::<Remote>().auth().ok_or("Muse 没开")?;
+        let auth = app.state::<Remote>().auth().ok_or("云端 MCP 没开")?;
         let secs = lock(&auth).open();
         Ok(secs)
     })
@@ -516,7 +593,7 @@ pub async fn youzi_mcp_asks(app: AppHandle) -> Result<Vec<Ask>, String> {
 #[tauri::command]
 pub async fn youzi_mcp_answer(app: AppHandle, id: String, allow: bool) -> Result<(), String> {
     blocking(move || {
-        let auth = app.state::<Remote>().auth().ok_or("Muse 没开")?;
+        let auth = app.state::<Remote>().auth().ok_or("云端 MCP 没开")?;
         let answered = lock(&auth).answer(&id, allow);
         answered.then_some(()).ok_or_else(|| "过期了".into())
     })
@@ -570,6 +647,24 @@ mod tests {
         assert!(!named_tunnel(Mode::Mock, false, false));
         // and never in tests
         assert!(!Remote::new(PathBuf::from("/nowhere"), Mode::Real, false).real);
+    }
+
+    #[test]
+    fn a_failed_tunnel_says_why_and_waits_longer_each_time() {
+        // Pomelo opened at login before the network was there (12-12)
+        let dns = b"failed to create tunnel: Create Tunnel API call failed: REST request failed: Post \"https://api.cloudflare.com/client/v4/accounts/x/cfd_tunnel\": dial tcp: lookup api.cloudflare.com: no such host";
+        assert!(explain("隧道查不了", dns).starts_with("连不上 Cloudflare\n"));
+        assert!(explain("隧道查不了", b"Cannot determine default origin certificate path. No file cert.pem in [~/.cloudflared]").starts_with("隧道查不了（先在终端里 cloudflared tunnel login）"));
+        // cloudflared's version nag is not the reason
+        assert_eq!(explain("域名接不上", b"An A, AAAA, or CNAME record with that host already exists.\n2026-12-12T04:51:43Z WRN Your version 2026.10.7 is outdated. We recommend upgrading it to 2026.12.0"), "域名接不上\nAn A, AAAA, or CNAME record with that host already exists.");
+        assert!(!offline("error parsing tunnel ID: pomelo is neither the ID nor the name of any of your tunnels"));
+        let mut waits = vec![];
+        let mut w = 0;
+        for _ in 0..8 {
+            w = retry_after(w);
+            waits.push(w);
+        }
+        assert_eq!(waits, [5, 10, 20, 40, 80, 160, 300, 300]);
     }
 
     #[test]

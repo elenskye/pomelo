@@ -2,7 +2,7 @@
 //! - Groups are mine (the 手册 adds, renames, orders, deletes an empty one); 柚子 files only into existing ones. A memo is
 //!   one thing, 1–80 characters, pinned (常驻: the whole layer goes with every sentence of the main conversation, temp
 //!   sessions and schedules' runs, `section`) or archive (档案: per sentence of the main conversation the vector service
-//!   picks 50 (cosine ≥ 0.30), the rerank model keeps 6 (`find_archive`); they go after the sentence and are kept with
+//!   picks `POOL` (cosine ≥ 0.30), the rerank model keeps 6 (`find_archive`); they go after the sentence and are kept with
 //!   the run in `run_memories`).
 //! - 柚子 writes through its tools (自己做, main conversation only: `TOOLS`), one undoable step each, a 「记下了」 line
 //!   under the reply. Rust turns down: over 80; relative time (今天、下周、最近… `RELATIVE`); what looks like a

@@ -2,9 +2,9 @@
 //! - Real: the chosen rerank model (jina-reranker-v3.5, listwise) behind llmctl.sh on 127.0.0.1:8082
 //!   (`/v1/rerank`, never through a proxy): the question and the passages only, all candidates in one request (the
 //!   model compares them with each other). `prepare` starts the service when needed (runtime::ensure).
-//! - Candidates: every caller takes the vectors' best `CANDIDATES` (50) and sends them at once, then keeps its own
-//!   few. Speed (M3 Pro): 50 of ~60 tokens about 1.4 s, of ~120 tokens 2.9 s, of ~240 tokens 7.5 s, so callers send
-//!   short snippets, not whole records.
+//! - Candidates: every caller takes the vectors' best `CANDIDATES` and sends them at once, then keeps its own few.
+//!   The time follows the candidates' total tokens (LLM/INSTALLATION.md has the measurements), so callers send short
+//!   snippets, not whole records.
 //! - Scores are cosines (about −0.2…0.8), not chances: jina-reranker-v3.5 measured related ≥ 0.19, unrelated
 //!   median −0.13 and 99th percentile −0.02 (highest 0.08). Below `FLOOR` a passage counts as unrelated.
 //! - `pick` (知识库 passages, memories): reordered here, the unrelated dropped; None when the service can't be
@@ -50,7 +50,7 @@ pub async fn prepare(app: &AppHandle) -> Result<ServiceModel, String> {
 }
 
 /// One score per passage (higher is better; may be negative), in the passages' order. Up to the model's `candidates`
-/// (50) go in one request, the way callers send them; more (the pinned memories `track_uses` scores) go in batches.
+/// go in one request, the way callers send them; more (the pinned memories `track_uses` scores) go in batches.
 pub async fn scores(rt: &Runtime, model: &ServiceModel, question: &str, passages: &[String]) -> Result<Vec<f32>, String> {
     if passages.is_empty() {
         return Ok(vec![]);

@@ -1,15 +1,15 @@
 // 手册's left column (2.1.0 P2): the chapters, each with its icon (nav.ts gives the first one, the library changes it), dragged
 // to reorder, renamed in place and given another icon from the right-click menu, which also puts all three back. The whole
-// column folds into a strip of icons. Both are youzi.db `ui.` preferences, outside undo: `ui.handbook.chapters` (what was
+// column folds into a strip of icons by dragging its dividing line (left of `FOLD_AT` folds it; ← → on the line too). Both are youzi.db `ui.` preferences, outside undo: `ui.handbook.chapters` (what was
 // changed; a chapter a later version adds goes at the end) and `ui.handbook.rail`.
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { Menu, type MenuAt } from "@/app/Menu";
-import { PanelLeftClose, PanelLeftOpen, Pencil, RotateCcw, Shapes } from "@/shared/icons";
+import { Pencil, RotateCcw, Shapes } from "@/shared/icons";
 import { IconDialog, StoredIcon } from "@/shared/iconLibrary";
 import { InlineName } from "@/shared/InlineName";
 import { Tip } from "@/shared/handParts";
 import { useSortable } from "@/shared/sortable";
-import { IconButton, Picked } from "@/shared/ui";
+import { Picked } from "@/shared/ui";
 import { useYouziUi } from "../api";
 import { CHAPTERS, isChapter, type Chapter } from "./nav";
 
@@ -19,6 +19,8 @@ const isOwn = (v: unknown): v is Own => typeof v === "object" && v !== null && !
 const isBool = (v: unknown): v is boolean => typeof v === "boolean";
 
 const INDEX = new Map(CHAPTERS.map((c, i) => [c.value, i]));
+/** Dragging the dividing line left of this (px from the column's left edge: halfway between the two widths) folds it. */
+const FOLD_AT = 104;
 
 /** The chapters as I set them: order, name, icon (`i:<key>`). */
 export function useChapters() {
@@ -57,13 +59,31 @@ export function ChapterList(props: { chapters: Chapters; shown: Chapter; onPick:
   const [iconFor, setIconFor] = useState<Chapter | null>(null);
   const sort = useSortable(ch.reorder);
   const picking = ch.list.find((c) => c.value === iconFor);
+  const navRef = useRef<HTMLElement>(null);
+  const drag = (e: ReactMouseEvent) => {
+    if (e.button !== 0 || !navRef.current) return;
+    e.preventDefault();
+    const left = navRef.current.getBoundingClientRect().left;
+    let now = rail;
+    const move = (m: MouseEvent) => {
+      const fold = m.clientX - left < FOLD_AT;
+      if (fold !== now) setRail((now = fold));
+    };
+    const cursor = document.body.style.cursor;
+    document.body.style.cursor = "col-resize";
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", () => (window.removeEventListener("mousemove", move), (document.body.style.cursor = cursor)), { once: true });
+  };
+  const nudge = (e: KeyboardEvent) => {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") setRail(e.key === "ArrowLeft");
+  };
   const rows = (c: (typeof ch.list)[number]): MenuAt["rows"] => [
     ...(rail ? [] : [{ label: "改名", icon: <Pencil size={14} />, onSelect: () => setRenaming(c.value) }]),
     { label: "换图标…", icon: <Shapes size={14} />, onSelect: () => setIconFor(c.value) },
     ...(ch.changed ? ["-" as const, { label: "恢复默认", icon: <RotateCcw size={14} />, onSelect: ch.reset }] : []),
   ];
   return (
-    <nav aria-label="章" className={`side-list flex shrink-0 flex-col ${rail ? "w-12 pr-2" : "w-40 pr-4"}`}>
+    <nav ref={navRef} aria-label="章" className={`side-list relative flex shrink-0 flex-col ${rail ? "w-12 pr-2" : "w-40 pr-4"}`}>
       <div ref={sort.listRef} className="-m-1 min-h-0 flex-1 space-y-1 overflow-y-auto p-1">
         {ch.list.map((c) => {
           const on = c.value === props.shown;
@@ -102,11 +122,7 @@ export function ChapterList(props: { chapters: Chapters; shown: Chapter; onPick:
           );
         })}
       </div>
-      <div className={`flex pt-2 ${rail ? "justify-center" : "justify-end"}`}>
-        <IconButton label={rail ? "展开" : "收起"} onClick={() => setRail(!rail)}>
-          {rail ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
-        </IconButton>
-      </div>
+      <div role="separator" aria-orientation="vertical" aria-label="章栏" aria-valuenow={rail ? 0 : 1} aria-valuemin={0} aria-valuemax={1} tabIndex={0} onMouseDown={drag} onKeyDown={nudge} className="absolute inset-y-0 -right-2 w-3.5 cursor-col-resize rounded-control outline-none focus-visible:ring-2 focus-visible:ring-ring" />
       {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
       {picking && <IconDialog title={picking.label} icon={picking.ownIcon} color="var(--color-pen)" onPick={(icon) => ch.setIcon(picking.value, icon)} onClose={() => setIconFor(null)} />}
     </nav>

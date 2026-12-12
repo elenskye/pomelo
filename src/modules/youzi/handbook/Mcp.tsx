@@ -1,9 +1,9 @@
-// 柚子 → 手册 → MCP (2.0 P9): the read-only pomelo-mcp that local agents (Claude Code, Muse Code) start over stdio. The
-// switch, the lines to register it (one per Agent, 2.1 P4), 「发给 MCP」 per module (2.1: its own set, not 隐私's 发给云端; hidden modules aren't listed),
-// recent reads (2.1 P5: marked 本机 or Muse). Muse (2.1 P5, Rust mcp/remote.rs): its own switch, the 域名 (the real app
-// runs the tunnel), the address to give Muse, who has signed in (断开), 连接 (opens the 2-minute window for one sign-in;
-// McpAsk asks with the pairing code). The first time on, the modules given are listed to confirm. Settings (not
-// undoable); the rules live in Rust.
+// 柚子 → 手册 → MCP. 本地 MCP: the read-only pomelo-mcp that local agents (Claude Code, Muse Code) start over stdio — the
+// switch, the lines to register it (one per Agent), 「发给 MCP」 per module (its own set, not 隐私's 发给云端; hidden modules
+// aren't listed; both kinds share it). 云端 MCP (Rust mcp/remote.rs; only Muse may sign in): its own switch, the 域名 (the
+// real app runs the tunnel), the address to give the client, who has signed in (断开), 连接 (opens the window for one
+// sign-in; McpAsk asks with the pairing code). The first time on, the modules given are listed to confirm. 最近: the
+// reads, marked 本地 or 云端. Settings (not undoable); the rules live in Rust.
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
@@ -55,12 +55,13 @@ function RemoteState(props: { state: McpRemote["state"] }) {
   );
 }
 
-function Via(props: { muse: boolean }) {
-  const Icon = props.muse ? Globe : Bot;
+function Via(props: { remote: boolean }) {
+  const Icon = props.remote ? Globe : Bot;
+  const label = props.remote ? "云端" : "本地";
   return (
-    <span className="pm-tip-host inline-flex shrink-0 text-muted-foreground" aria-label={props.muse ? "Muse" : "本机"}>
+    <span className="pm-tip-host inline-flex shrink-0 text-muted-foreground" aria-label={label}>
       <Icon size={14} />
-      <Tip>{props.muse ? "Muse" : "本机"}</Tip>
+      <Tip>{label}</Tip>
     </span>
   );
 }
@@ -111,10 +112,10 @@ function PairButton(props: { left: number; onPair: () => void }) {
   }, [end]);
   if (left > 0)
     return (
-      <span className="pm-tip-host inline-flex h-8 items-center gap-1.5 px-3 font-mono text-xs text-muted-foreground tabular-nums" aria-label="等 Muse">
+      <span className="pm-tip-host inline-flex h-8 items-center gap-1.5 px-3 font-mono text-xs text-muted-foreground tabular-nums" aria-label="等登录">
         <Hourglass size={14} />
         {left}
-        <Tip>等 Muse</Tip>
+        <Tip>等登录</Tip>
       </span>
     );
   return (
@@ -125,7 +126,7 @@ function PairButton(props: { left: number; onPair: () => void }) {
   );
 }
 
-function MuseSection(props: { remote: McpRemote }) {
+function RemoteSection(props: { remote: McpRemote }) {
   const qc = useQueryClient();
   const toast = useToast();
   const r = props.remote;
@@ -144,9 +145,9 @@ function MuseSection(props: { remote: McpRemote }) {
   const revoke = (id: string) => void youziApi.mcpRevoke(id).then(done, fail);
   const copy = () => void youziApi.copy(r.url).then(() => toast("已复制"), fail);
   return (
-    <Section title="Muse" actions={<span className="flex items-center gap-3"><RemoteState state={r.state} /><Switch label="打开" checked={r.on} disabled={r.tunnel && !r.host} onChange={(on) => set(on)} /></span>}>
+    <Section title="云端 MCP" actions={<span className="flex items-center gap-3"><RemoteState state={r.state} /><Switch label="打开" checked={r.on} disabled={r.tunnel && !r.host} onChange={(on) => set(on)} /></span>}>
       {confirm && (
-        <Modal title="给 Muse 读" error={null} cancelLabel="取消" submitLabel="打开" onClose={() => setConfirm(null)} onSubmit={(e) => (e.preventDefault(), set(true, true))}>
+        <Modal title="给云端读" error={null} cancelLabel="取消" submitLabel="打开" onClose={() => setConfirm(null)} onSubmit={(e) => (e.preventDefault(), set(true, true))}>
           {confirm.length ? (
             <ul className="flex flex-wrap gap-1.5">
               {confirm.map((m) => (
@@ -211,7 +212,7 @@ export function McpChapter() {
   const copy = (line: string) => void youziApi.copy(line).then(() => toast("已复制"), fail);
   return (
     <>
-      <Section title="pomelo-mcp" actions={<Switch label="打开" checked={info.enabled} onChange={set} />}>
+      <Section title="本地 MCP" actions={<Switch label="打开" checked={info.enabled} onChange={set} />}>
         {info.lines.map((l) => (
           <Row key={l.agent} label={l.agent} actions={<IconButton label="复制" onClick={() => copy(l.line)}><Copy size={14} /></IconButton>}>
             <code className="selectable block rounded-control bg-muted px-3 py-2 font-mono text-xs break-words">{l.line}</code>
@@ -225,13 +226,13 @@ export function McpChapter() {
           </div>
         </Row>
       </Section>
-      <MuseSection remote={info.remote} />
+      <RemoteSection remote={info.remote} />
       {info.log.length > 0 && (
         <Section title="最近">
           <ul className="text-sm">
             {info.log.map((r, i) => (
               <li key={`${r.at}:${i}`} className="flex min-h-10 items-center gap-4 border-b px-4 py-2 last:border-b-0">
-                <Via muse={r.via === "muse"} />
+                <Via remote={r.via === "muse"} />
                 <span className="w-24 shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{r.at.slice(5, 16)}</span>
                 <span className={`min-w-0 flex-1 truncate ${r.state === "ok" ? "" : "text-muted-foreground"}`}>{r.label}</span>
                 <span className="shrink-0 font-mono text-xs text-muted-foreground">{r.tool}</span>
