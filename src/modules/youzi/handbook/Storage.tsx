@@ -11,6 +11,9 @@ import { Row } from "@/shared/sections";
 
 const STORAGE_KEY = ["youzi", "storage"];
 
+/** What the space is made of; the 撤销 copies only when there are any. */
+const parts = (u: { dbBytes: number; filesBytes: number; undoBytes: number }) => [`数据库 ${byteText(u.dbBytes)}`, `附件和资料 ${byteText(u.filesBytes)}`, u.undoBytes > 0 && `撤销副本 ${byteText(u.undoBytes)}`].filter(Boolean).join(" · ");
+
 function StorageDialog(props: { onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -49,9 +52,7 @@ function StorageDialog(props: { onClose: () => void }) {
       {u && (
         <div className="-m-1 min-h-40 overflow-y-auto p-1">
           <div className="px-3 pb-3">
-            <p className={head}>
-              数据库 {byteText(u.dbBytes)} · 附件和资料 {byteText(u.filesBytes)}
-            </p>
+            <p className={head}>{parts(u)}</p>
             <div className="flex items-center gap-3 rounded-control px-2 py-2">
               <p className="min-w-0 flex-1 text-sm">30 天没动过的空子对话 {u.emptySessions} 个</p>
               <Button className="py-1" disabled={!u.emptySessions} onClick={() => act(youziApi.storageCleanEmpty(), `已清理 ${u.emptySessions} 个空子对话`)}>
@@ -115,10 +116,8 @@ export function StorageRow() {
         </Button>
       }
     >
-      {byteText(u.dbBytes + u.filesBytes)}
-      <span className="ml-2 text-xs text-muted-foreground">
-        数据库 {byteText(u.dbBytes)} · 附件和资料 {byteText(u.filesBytes)}
-      </span>
+      {byteText(u.dbBytes + u.filesBytes + u.undoBytes)}
+      <span className="ml-2 text-xs text-muted-foreground">{parts(u)}</span>
       {open && <StorageDialog onClose={() => setOpen(false)} />}
     </Row>
   );

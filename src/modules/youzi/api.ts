@@ -388,7 +388,7 @@ export type Sent = { sessionId: number; runId: number; userMessageId: number; me
 export type Template = { id: number; title: string; category: string; body: string; pinned: boolean; lastUsedAt: string | null };
 type TemplateInput = { title: string; category: string; body: string };
 export type StoredFile = FileInfo & { bytes: number; messages: number; knowledge: number };
-type StorageUsage = { dbBytes: number; filesBytes: number; files: StoredFile[]; strays: { name: string; bytes: number }[]; emptySessions: number };
+type StorageUsage = { dbBytes: number; filesBytes: number; undoBytes: number; files: StoredFile[]; strays: { name: string; bytes: number }[]; emptySessions: number };
 
 export const SERVICE_NAMES: Record<Service, string> = { anthropic: "Anthropic", openAI: "OpenAI", google: "Gemini", meta: "Meta", aliyun: "Aliyun", deepSeek: "DeepSeek" };
 /** Priced in CNY (the China sites). */

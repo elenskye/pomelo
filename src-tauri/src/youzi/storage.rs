@@ -1,6 +1,6 @@
 //! 柚子's space (设置 → 柚子 → 空间管理):
-//! - What it takes: youzi.db (with its -wal) and the copies in youzi-files/ (backups are in the
-//!   backup list).
+//! - What it takes: youzi.db (with its -wal), the copies in youzi-files/ and the 撤销 copies of files 柚子 changed
+//!   (youzi-undo/, fileundo.rs: gone by themselves after 30 days). Backups are in the backup list.
 //! - Every stored copy with its size and what uses it (questions, 知识库 web pages and Inbox files).
 //!   Deleting one (confirmed on the page) removes the file and marks it 「文件已删除」: messages keep
 //!   its name, a 知识库 source using it loses its passages. Files in youzi-files/ that no
@@ -39,6 +39,8 @@ pub struct Stray {
 pub struct Usage {
     pub db_bytes: u64,
     pub files_bytes: u64,
+    /// youzi-undo/ (fileundo.rs), everything under it.
+    pub undo_bytes: u64,
     /// Biggest first; deleted ones left out.
     pub files: Vec<FileRow>,
     pub strays: Vec<Stray>,
@@ -47,6 +49,11 @@ pub struct Usage {
 
 fn size(p: &Path) -> u64 {
     std::fs::symlink_metadata(p).ok().filter(|m| m.file_type().is_file()).map_or(0, |m| m.len())
+}
+
+/// Every file under `dir`, folders within folders too.
+fn tree_size(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).map_or(0, |rd| rd.flatten().map(|e| if e.file_type().is_ok_and(|t| t.is_dir()) { tree_size(&e.path()) } else { size(&e.path()) }).sum())
 }
 
 const EMPTY: &str = "kind = 'side' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id) AND updated_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')";
@@ -86,7 +93,8 @@ pub fn usage(conn: &Connection, db: &Path, dir: &Path) -> Result<Usage, String> 
     strays.sort_by(|a, b| a.name.cmp(&b.name));
     let db_bytes = size(db) + size(&db.with_extension("db-wal"));
     let empty_sessions = conn.query_row(&format!("SELECT count(*) FROM sessions WHERE {EMPTY}"), [], |r| r.get(0)).map_err(err)?;
-    Ok(Usage { db_bytes, files_bytes, files, strays, empty_sessions })
+    let undo_bytes = tree_size(&super::fileundo::undo_dir(dir));
+    Ok(Usage { db_bytes, files_bytes, undo_bytes, files, strays, empty_sessions })
 }
 
 /// Removes a stored copy; the record stays, marked deleted (the search indexer drops its index).
@@ -201,7 +209,13 @@ mod tests {
         let s = begin_run(&c, None, "x", "local:x", "X").unwrap().session_id;
         begin_run_in(&c, s, &["q".to_string()], "local:x", "X", &extras).unwrap();
         std::fs::write(files_dir.join("stray.pdf"), b"left over").unwrap();
+        // the 撤销 copies of two cards (youzi-undo/<run>/…)
+        for (run, bytes) in [("7", &b"before"[..]), ("9", &b"old"[..])] {
+            std::fs::create_dir_all(dir.join("youzi-undo").join(run)).unwrap();
+            std::fs::write(dir.join("youzi-undo").join(run).join("预算.xlsx"), bytes).unwrap();
+        }
         let u = usage(&c, &dir.join("youzi.db"), &files_dir).unwrap();
+        assert_eq!(u.undo_bytes, 6 + 3);
         assert_eq!(u.files.iter().map(|f| (f.file.id, f.messages)).collect::<Vec<_>>(), [(a, 1), (b, 0)]);
         assert_eq!(u.files_bytes, 11 + 2 + 9);
         assert_eq!(u.strays, [Stray { name: "stray.pdf".into(), bytes: 9 }]);

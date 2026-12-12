@@ -3090,7 +3090,7 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
       }))
       .sort((p, q) => q.bytes - p.bytes || p.id - q.id);
     const filesBytes = pky.artifacts.filter((x) => !x.deleted).reduce((n, x) => n + x.byteCount, 0) + pky.strays.reduce((n, x) => n + x.bytes, 0);
-    return { dbBytes: 1200000 + pky.sessions.length * 4000, filesBytes, files, strays: pky.strays, emptySessions: pky.sessions.filter(pOldEmpty).length };
+    return { dbBytes: 1200000 + pky.sessions.length * 4000, filesBytes, undoBytes: 86000, files, strays: pky.strays, emptySessions: pky.sessions.filter(pOldEmpty).length };
   },
   youzi_storage_delete_file: (a) => {
     if (pky.runs.size) throw "正在生成回复，等它写完再删。";
