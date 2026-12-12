@@ -1,6 +1,6 @@
 // 手册's left column (2.1.0 P2): the chapters, each with its icon (nav.ts gives the first one, the library changes it), dragged
 // to reorder, renamed in place and given another icon from the right-click menu, which also puts all three back. The whole
-// column folds into a strip of icons by dragging its dividing line (left of `FOLD_AT` folds it; ← → on the line too). Both are youzi.db `ui.` preferences, outside undo: `ui.handbook.chapters` (what was
+// column folds into a strip of icons by dragging its dividing line (the grip covers the list's scrollbar too; left of `FOLD_AT` folds it; ← → on the line too). Both are youzi.db `ui.` preferences, outside undo: `ui.handbook.chapters` (what was
 // changed; a chapter a later version adds goes at the end) and `ui.handbook.rail`.
 import { useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { Menu, type MenuAt } from "@/app/Menu";
@@ -122,7 +122,9 @@ export function ChapterList(props: { chapters: Chapters; shown: Chapter; onPick:
           );
         })}
       </div>
-      <div role="separator" aria-orientation="vertical" aria-label="章栏" aria-valuenow={rail ? 0 : 1} aria-valuemin={0} aria-valuemax={1} tabIndex={0} onMouseDown={drag} onKeyDown={nudge} className="absolute inset-y-0 -right-2 w-3.5 cursor-col-resize rounded-control outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+      <div role="separator" aria-orientation="vertical" aria-label="章栏" aria-valuenow={rail ? 0 : 1} aria-valuemin={0} aria-valuemax={1} tabIndex={0} onMouseDown={drag} onKeyDown={nudge} className={`group absolute inset-y-0 -right-2 ${rail ? "w-6" : "w-8"} cursor-col-resize rounded-control outline-none focus-visible:ring-2 focus-visible:ring-ring`}>
+        <span aria-hidden className="pointer-events-none absolute inset-y-3 right-2 w-0.5 rounded-full bg-border opacity-0 transition-opacity group-hover:opacity-100 group-active:opacity-100" />
+      </div>
       {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
       {picking && <IconDialog title={picking.label} icon={picking.ownIcon} color="var(--color-pen)" onPick={(icon) => ch.setIcon(picking.value, icon)} onClose={() => setIconFor(null)} />}
     </nav>
