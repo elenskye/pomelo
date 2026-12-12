@@ -97,7 +97,7 @@
 - **模拟模型认提示词里的字**：整理的摘要、分段阅读、「同一个月」几处按提示词原文认请求类型，手册里把这几段改得面目全非后模拟版回通用的话（真模型不受影响）。
 - **Excel、Word 工具箱和直接改**：Rust：`drafts`（真调装好的 `engine`、写完读回来比；装着的 `engine` 太旧时跳过，`ENGINE_BIN=<agent-engine>/target/release/engine` 指一份新构建的才真跑）、`fileundo`、`chat` 的 `a_scheduled_task_changes_a_file_itself`。写出来的文件对不对归引擎自己的验收；借本机 Excel、Word 的工具测试里不给。测试只用临时目录里的假桌面、假废纸篓和假的在跑的 App（`Place::test`）。
 - **定时任务**：`#/youzi/schedules`，建一个「联网查最新的新闻，存成 Excel」的任务立即运行，看它写的对话里的卡片；年度总结的「留对话」开着、关着各立即运行一次。
-- **流程图**：`every_flow_joins_its_own_steps`；改了 Rust 里的流程，跑 `skill_flows_json -- --ignored --nocapture` 拿 JSON，替换 `src/dev/youziMock.ts` 里 `P_SKILLS` 的 `flow`（年度总结换 `pYearlyFlow`）。
+- **流程图**：`every_flow_joins_its_own_steps`；改了 Rust 里的流程，跑 `skill_flows_json -- --ignored --nocapture` 拿 JSON，替换 `src/dev/youziBookMock.ts` 里 `P_SKILLS` 的 `flow`（年度总结换 `youziScheduleMock.ts` 的 `pYearlyFlow`）。
 - **本地 MCP**：Rust `mcp` 和 `cargo test --test mcp`（真的起 `pomelo-mcp`，编的数据）。打包版接 Claude Code 用临时的配置文件、不改它的设置：`claude -p "…" --mcp-config <临时 json> --strict-mcp-config`，json 里 `command` 是包里的 `pomelo-mcp`、`env` 的 `POMELO_DATA_DIR` 指编的数据，不碰真实数据目录。不经柚儿园、直接拿编的数据试 Muse：`POMELO_MCP_SAMPLE=<空文件夹> cargo test --lib mcp::tests::sample_folder -- --ignored` 编数据，`POMELO_DATA_DIR=<那个文件夹> pomelo-mcp --http`，再 `cloudflared tunnel --url http://127.0.0.1:8767`（临时地址，不要登录），站主在 Muse App 加 `<地址>/mcp`。
 - **云端 MCP**：Rust `mcp::oauth`（每条拒绝都有测试）、`mcp::http`、`mcp::remote`。界面：`?mock#/youzi/handbook` →「MCP」的「云端 MCP」。整套连 Muse：打包版用临时数据（`sample_folder` 编的，Muse 开关已开）`POMELO_DATA_DIR=<文件夹> POMELO_MCP_TUNNEL=quick` 起，临时隧道的地址在手册「MCP」，站主在临时数据那个窗口里点「连接」，再在 Muse 加连接器，对上配对码点允许。
 - **搜索速度**：`cargo test --release --manifest-path src-tauri/Cargo.toml search_speed -- --ignored --nocapture`（编的大数据量）。
