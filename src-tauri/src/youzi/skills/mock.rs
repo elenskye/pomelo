@@ -2,13 +2,18 @@
 
 use super::*;
 
-/// The mock model's skill calls: what the question asks for (「/联网搜索」 → the instructions say so),
-/// or 「查一下《X》」 / 「X 的导演是谁」.
 /// 「存到「/某个/文件夹」」: the folder a new file goes into (the mock's).
 pub(super) fn mock_folder(q: &str) -> Option<String> {
     q.split_once("存到「").and_then(|(_, r)| r.split_once('」')).map(|(f, _)| f.to_string()).filter(|f| !f.is_empty())
 }
 
+/// What follows 「改成」 on the question's own line (the attachments' text comes after it).
+fn mock_to(q: &str) -> Option<String> {
+    q.split_once("改成").map(|(_, r)| r.lines().next().unwrap_or("").trim().trim_end_matches(['。', '！']).to_string())
+}
+
+/// The mock model's skill calls: what the question asks for (「/联网搜索」 → the instructions say so),
+/// or 「查一下《X》」 / 「X 的导演是谁」.
 pub fn mock_calls(question: &str, system: &str) -> Vec<(&'static str, Value)> {
     let title = question.split_once('《').and_then(|(_, r)| r.split_once('》')).map(|(t, _)| t.to_string());
     let q = question.trim().to_string();
@@ -45,14 +50,15 @@ pub fn mock_calls(question: &str, system: &str) -> Vec<(&'static str, Value)> {
     }
     if let Some(file) = q.split(|c: char| c.is_whitespace() || "，。？！、「」《》".contains(c)).find(|w| crate::youzi::drafts::fits_excel(w) && w.contains('.')) {
         let cell = q.split_once(file).and_then(|(_, r)| r.split_whitespace().find(|w| w.len() >= 2 && w.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && w[1..].chars().all(|c| c.is_ascii_digit())));
-        let to = q.split_once("改成").map(|(_, r)| r.trim().trim_end_matches(['。', '！']).to_string());
+        let to = mock_to(&q);
         match (cell, to) {
             (Some(cell), Some(value)) => out.push(("excel_edit", json!({ "file": file, "changes": [{ "cell": cell, "value": value }] }))),
             _ => out.push(("excel_read", json!({ "file": file }))),
         }
     }
     // Word 工具箱 (the engine's, offered only when the list has them): 「存成 Word」 proposes a new document; a document
-    // named in the question is read (「把 简历.docx 第 2 段改成 …」: changed)
+    // named in the question is read (「把 简历.docx 第 2 段「开头几个字」改成 …」: changed; the engine refuses an edit
+    // without the paragraph's opening words)
     if ["存成", "写成", "做成", "新建"].iter().any(|w| q.contains(&format!("{w} Word")) || q.contains(&format!("{w}Word"))) {
         let mut args = json!({ "name": "柚子的文档", "markdown": "# 柚子的文档\n\n这是开发版的**模拟文档**。\n\n- 第一点\n- 第二点" });
         if let Some(f) = mock_folder(&q) {
@@ -62,9 +68,12 @@ pub fn mock_calls(question: &str, system: &str) -> Vec<(&'static str, Value)> {
     }
     if let Some(file) = q.split(|c: char| c.is_whitespace() || "，。？！、「」《》".contains(c)).find(|w| crate::youzi::drafts::fits_word(w) && w.len() > 5) {
         let para: Option<u64> = q.split_once(file).and_then(|(_, r)| r.split_once('段')).map(|(b, _)| b.chars().filter(char::is_ascii_digit).collect::<String>()).and_then(|d| d.parse().ok());
-        let to = q.split_once("改成").map(|(_, r)| r.trim().trim_end_matches(['。', '！']).to_string());
+        let to = mock_to(&q);
         match (para, to) {
-            (Some(para), Some(text)) => out.push(("word_edit", json!({ "file": file, "edits": [{ "para": para, "starts_with": "", "text": text }] }))),
+            (Some(para), Some(text)) => {
+                let head = q.split_once(file).and_then(|(_, r)| r.split_once('段')).and_then(|(_, r)| r.split_once("改成")).and_then(|(b, _)| b.trim().strip_prefix('「')).and_then(|b| b.strip_suffix('」')).unwrap_or("");
+                out.push(("word_edit", json!({ "file": file, "edits": [{ "para": para, "starts_with": head, "text": text }] })))
+            }
             _ => out.push(("word_read", json!({ "file": file }))),
         }
     }

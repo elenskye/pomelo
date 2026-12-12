@@ -100,8 +100,9 @@ const lint = () => {
       const ex = { l: cl.l - hr.left, t: cl.t - hr.top, r: hr.right - cl.r, b: hr.bottom - cl.b };
       const more = { t: a.scrollTop > 0, b: a.scrollTop + a.clientHeight < a.scrollHeight - 1, l: a.scrollLeft > 0, r: a.scrollLeft + a.clientWidth < a.scrollWidth - 1 };
       const cut = Object.entries(ex).filter(([k, v]) => v > -1.5 && v <= 10 && !more[k]).map(([k, v]) => `${k}${v.toFixed(1)}`);
-      // partly scrolled out of a page that scrolls is fine; a frame that touches / pokes the clip edge isn't
-      if (cut.length && !Object.values(ex).some((v) => v > 10)) out.push({ kind: 'frame-cut', el: name(host), by: name(a), cut: cut.join(' ') });
+      // partly scrolled out of a page that scrolls is fine, so is one sliding away (a toast caught leaving); a frame that
+      // touches / pokes the clip edge isn't
+      if (cut.length && !Object.values(ex).some((v) => v > 10) && !host.classList.contains('is-leaving')) out.push({ kind: 'frame-cut', el: name(host), by: name(a), cut: cut.join(' ') });
       break;
     }
   }

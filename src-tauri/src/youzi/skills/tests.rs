@@ -129,5 +129,6 @@ fn tools_instructions_and_the_mock() {
     assert_eq!(mock_calls("把这些存成 Word", "")[0].0, "word_create");
     assert_eq!(mock_calls("把这些存成 Word，存到「/tmp/报告」", "")[0].1["folder"], "/tmp/报告");
     assert_eq!(mock_calls("把 简历.docx 第 2 段改成 三年产品经验。", "")[0], ("word_edit", json!({ "file": "简历.docx", "edits": [{ "para": 2, "starts_with": "", "text": "三年产品经验" }] })));
+    assert_eq!(mock_calls("把 简历.docx 第 2 段「第一段」改成 编的\n\n附件的字", "")[0], ("word_edit", json!({ "file": "简历.docx", "edits": [{ "para": 2, "starts_with": "第一段", "text": "编的" }] })));
     assert_eq!(mock_calls("简历.docx 写得怎么样", "")[0], ("word_read", json!({ "file": "简历.docx" })));
 }
