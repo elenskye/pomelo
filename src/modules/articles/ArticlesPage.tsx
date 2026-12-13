@@ -25,7 +25,7 @@ import { Button, IconButton, PageHeader, Picked, SearchInput, Segmented } from "
 import { TagTree, type TagScope } from "@/modules/notes/TagTree";
 import { Unlock } from "@/modules/vault/Gate";
 import { VAULT_STATUS_KEY, useVaultStatus, vaultApi } from "@/modules/vault/api";
-import { ARTICLES_KEY, listDate, useArticle, useArticleMutations, useArticles, useArticlesOverview, useSimilarArticles, useTitles, type Article, type Filter, type Summary, type View } from "./api";
+import { listDate, oneKey, useArticle, useArticleMutations, useArticles, useArticlesOverview, useSimilarArticles, useTitles, type Article, type Filter, type Summary, type View } from "./api";
 import { ArticleEditor, type BarMode, type EditorHandle, type Look2 } from "./Editor";
 import { drawDoc, type Look } from "./bear";
 import { BearDialog, ExportDialog, useImportFiles } from "./Transfer";
@@ -301,7 +301,11 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     [overview],
   );
   const articleQ = useArticle(sel);
-  const article = articleQ.data ?? null;
+  /** The article the editor just created (and what its saves made of it since), shown until its own read is back: the
+   * editor stays where it is meanwhile. Nothing is put into the query cache for it (an entry made by hand outlives the
+   * page by minutes, and coming back would start the editor from it). */
+  const [made, setMade] = useState<Article | null>(null);
+  const article = articleQ.data ?? (made && made.id === sel ? made : null);
   const vault = useVaultStatus().data;
 
   // the first article of a list opens by itself
@@ -315,13 +319,14 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     return () => window.clearInterval(t);
   }, [article?.locked]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (article?.locked && vault && (vault.state === "open") !== article.open) void qc.invalidateQueries({ queryKey: [...ARTICLES_KEY, "one", article.id] });
+    if (article?.locked && vault && (vault.state === "open") !== article.open) void qc.invalidateQueries({ queryKey: oneKey(article.id) });
   }, [vault?.state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const open = async (id: number | null) => {
     await editor.current?.flush();
     setPicked([]);
     setFresh(null);
+    setMade((x) => (x && x.id === id ? x : null));
     setSel(id);
     setEditorKey((k) => k + 1);
   };
@@ -329,6 +334,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     await editor.current?.flush();
     setPicked([]);
     setSel(null);
+    setMade(null);
     setFresh({ n: Date.now(), seed: tag ? `# \n#${tag}` : "# " });
     setEditorKey((k) => k + 1);
   };
@@ -339,6 +345,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     setTag(t);
     setFresh(null);
     setSel(null);
+    setMade(null);
     setEditorKey((k) => k + 1);
   };
 
@@ -690,8 +697,9 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
               onCreated={(a) => {
                 setSel(a.id);
                 setFresh(null);
-                qc.setQueryData([...ARTICLES_KEY, "one", a.id], a);
+                setMade(a);
               }}
+              onSaved={(a) => setMade((x) => (x?.id === a.id ? a : x))}
               onOpenTitle={(t) => {
                 // the whole target, else before #小标题 or /小标题 (articles.rs `names`)
                 const tries = [t, t.split("#")[0], t.replace(/\/[^/]*$/, "")].map((x) => x.trim().toLowerCase()).filter(Boolean);

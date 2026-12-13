@@ -94,7 +94,37 @@ export const useSimilarArticles = (filter: Filter, enabled: boolean) =>
   useQuery({ queryKey: [...ARTICLES_KEY, "similar", filter], queryFn: () => articlesApi.similar(filter), enabled, retry: false, staleTime: 30_000 });
 export const useArticlesOverview = (enabled = true) => useQuery({ queryKey: [...ARTICLES_KEY, "overview"], queryFn: articlesApi.overview, enabled });
 export const useTitles = () => useQuery({ queryKey: [...ARTICLES_KEY, "titles"], queryFn: articlesApi.titles });
-export const useArticle = (id: number | null) => useQuery({ queryKey: [...ARTICLES_KEY, "one", id], queryFn: () => articlesApi.get(id!), enabled: id !== null, gcTime: 0 });
+export const oneKey = (id: number | null) => [...ARTICLES_KEY, "one", id];
+
+// The editor's saves and the reads of one article take turns. The commands run off the main thread (articles.rs), so a
+// read sent while a save is on its way can come back with the text from before it; an editor starting from that (or
+// taking it as "changed elsewhere") would write the old text over the new one with its next save. Every save of the
+// editor is announced with `whileSaving` the moment it is asked for; a read waits for those and reads again when one
+// was asked for meanwhile.
+let saves = 0;
+let settled: Promise<void> = Promise.resolve();
+export function whileSaving<T>(job: Promise<T>): Promise<T> {
+  saves++;
+  const quiet = job.then(
+    () => {},
+    () => {},
+  );
+  settled = Promise.all([settled, quiet]).then(() => {});
+  return job;
+}
+async function readArticle(id: number): Promise<Article> {
+  for (;;) {
+    let waited: Promise<void>;
+    do await (waited = settled);
+    while (waited !== settled);
+    const at = saves;
+    const a = await articlesApi.get(id);
+    if (at === saves) return a;
+  }
+}
+/** One article for the editor: not kept once nobody shows it (gcTime 0: the editor starts from a fresh read, never from
+ * what an earlier visit left) and kept in step with the editor's own saves (Editor.tsx writes each saved article here). */
+export const useArticle = (id: number | null) => useQuery({ queryKey: oneKey(id), queryFn: () => readArticle(id!), enabled: id !== null, gcTime: 0, staleTime: 0 });
 
 export function useArticleMutations() {
   const qc = useQueryClient();

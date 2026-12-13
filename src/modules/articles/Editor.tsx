@@ -45,7 +45,7 @@ import {
   Underline,
 } from "@/shared/icons";
 import { useAssistOn } from "@/modules/youzi/Assist";
-import { ARTICLES_KEY, articlesApi, type Article, type Link } from "./api";
+import { ARTICLES_KEY, articlesApi, oneKey, whileSaving, type Article, type Link } from "./api";
 import { foundIn, linksChanged, useBacklinks, useLookup } from "@/shared/links/links";
 import { BacklinkChips, linkInsert, typingLink, useLinkSource, useOpenThing, useStickerHtml } from "@/shared/links/LinkParts";
 import { escapeName } from "@/shared/links/links";
@@ -86,6 +86,8 @@ export const ArticleEditor = forwardRef<
     onBar: (mode: BarMode) => void;
     /** The article now has an id (a new one got saved). */
     onCreated: (a: Article) => void;
+    /** A save landed: the article as it is now. */
+    onSaved: (a: Article) => void;
     onOpenTitle: (title: string) => void;
     onOpenTag: (tag: string) => void;
     onOpenId: (id: number) => void;
@@ -133,7 +135,13 @@ export const ArticleEditor = forwardRef<
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
     live.current?.flush();
-    return (saving.current = saving.current.then(saveNow, saveNow));
+    return (saving.current = whileSaving(saving.current.then(saveNow, saveNow)));
+  };
+  // what the page knows of this article follows every save (api.ts `useArticle`): an editor mounted again (the open
+  // row clicked once more, a link to this article) starts from the text as saved, not as it was when first opened
+  const took = (a: Article) => {
+    qc.setQueryData<Article>(oneKey(a.id), (old) => old && a);
+    props.onSaved(a);
   };
   const saveNow = async () => {
     const content = textRef.current;
@@ -153,8 +161,9 @@ export const ArticleEditor = forwardRef<
         await job;
         creating.current = null;
       } else {
-        await articlesApi.update({ id: id.current, patch: { content, attachments } });
+        const a = await articlesApi.update({ id: id.current, patch: { content, attachments } });
         saved.current = content;
+        took(a);
       }
       void qc.invalidateQueries({ queryKey: ARTICLES_KEY, predicate: (q) => q.queryKey[1] !== "one" });
       linksChanged(qc);
@@ -229,16 +238,23 @@ export const ArticleEditor = forwardRef<
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void saveRef.current(), 600);
   };
-  // changed elsewhere (柚子's card, a tag renamed) while nothing here is unsaved: take it
+  // changed elsewhere (柚子's card, a tag renamed) while nothing here is unsaved: take it. The files: the article's, and
+  // those added here that the text names but no save has linked yet (dropping them would unlink them with the next save)
   useEffect(() => {
     const a = props.article;
     if (!a || a.id !== id.current) return;
-    setFiles(new Map(a.attachments.map((f) => [f.name, f])));
     if (a.content !== saved.current && textRef.current === saved.current) {
       saved.current = a.content;
       textRef.current = a.content;
       setText(a.content);
     }
+    const used = namesIn(textRef.current);
+    const next = new Map(a.attachments.map((f) => [f.name, f]));
+    for (const [name, f] of filesRef.current) if (!next.has(name) && used.has(name)) next.set(name, f);
+    const now = filesRef.current;
+    if (next.size === now.size && [...next].every(([name, f]) => now.get(name)?.id === f.id && now.get(name)?.missing === f.missing)) return;
+    filesRef.current = next;
+    setFiles(next);
   }, [props.article?.updatedAt, props.article?.content]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- 柚子链接: what the text's links name, their stickers ----------
@@ -408,6 +424,12 @@ export const ArticleEditor = forwardRef<
       const map = new Map(filesRef.current);
       const lines: string[] = [];
       for (const f of got) {
+        // the text names files by name: another file of a name this article has would take its place in every link
+        const had = map.get(f.name);
+        if (had && had.id !== f.id) {
+          toast(`已有同名的「${f.name}」`, "error");
+          continue;
+        }
         map.set(f.name, f);
         lines.push(f.kind === "image" ? `![](${encodeName(f.name)})` : `[${f.name}](${encodeName(f.name)})`);
       }
