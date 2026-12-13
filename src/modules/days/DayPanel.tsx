@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Plus, X } from "@/shared/icons";
 import { DateInput } from "@/shared/DateInput";
 import { pad, stampDay } from "@/shared/dates";
+import { useFollowingDraft } from "@/shared/draft";
 import { Dropdown } from "@/shared/Dropdown";
 import { currentYear, YearInput } from "@/shared/MonthInput";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
@@ -45,7 +46,7 @@ type Props = { day: Day | null; newKind: Kind; onClose: () => void; onDone: () =
 export function DayPanel(props: Props) {
   const e = props.day;
   const start = useMemo(() => initial(e, props.newKind), [e]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [d, setD] = useState(start);
+  const [d, setD] = useFollowingDraft(start);
   const [error, setError] = useState<string | null>(null);
   const m = useDayMutations();
   const toast = useToast();

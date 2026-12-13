@@ -10,6 +10,7 @@ import { Field, IconButton, Segmented, TextArea, TextInput } from "@/shared/ui";
 import { ACCOUNT_KINDS, useAccounts, useAssets, useFinMutations, useHoldings, type Account, type AccountKind } from "./api";
 import { AmountInput, CurrencyPicker } from "./fields";
 import { localToday } from "@/shared/dates";
+import { useFollowingDraft } from "@/shared/draft";
 import { CURRENCY_NAME, dayTitle, money, moneyInput, parseMoney, type Currency } from "./money";
 
 /** Latest row on or before `day` (that day's first, else the closest earlier one). */
@@ -113,7 +114,7 @@ export function AccountPanel(props: { account: Account | null; onClose: () => vo
     () => ({ name: a?.name ?? "", kind: a?.kind ?? ("bank" as AccountKind), currency: a?.currency ?? ("CNY" as Currency), closed: a?.closed ?? false, note: a?.note ?? "" }),
     [a],
   );
-  const [d, setD] = useState(initial);
+  const [d, setD] = useFollowingDraft(initial);
   const dirty = JSON.stringify(d) !== JSON.stringify(initial);
   useEffect(() => {
     props.onDirtyChange(dirty);

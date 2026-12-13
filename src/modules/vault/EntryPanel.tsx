@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Archive, ArchiveRestore, Eye, EyeOff, ExternalLink, WandSparkles } from "@/shared/icons";
 import { stampDay } from "@/shared/dates";
+import { useFollowingDraft } from "@/shared/draft";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { api as ipc } from "@/shared/ipc";
@@ -41,7 +42,7 @@ function Form(props: Props & { entry: Entry | null }) {
         : { ...EMPTY, category: props.defaultCategory },
     [e], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const [d, setD] = useState(initial);
+  const [d, setD] = useFollowingDraft(initial);
   const [show, setShow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const m = useVaultMutations();

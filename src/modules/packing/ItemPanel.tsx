@@ -1,6 +1,7 @@
 // Side panel for a template item or trip item. Create mode stays open after each save
 // (clears the name, keeps the 类别) so a list can be typed in quickly.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useFollowingDraft } from "@/shared/draft";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useToast } from "@/shared/feedback";
 import { useKinds, UNCATEGORIZED } from "@/shared/kinds/api";
@@ -27,7 +28,7 @@ export function ItemPanel(props: {
     () => ({ name: item?.name ?? "", kindId: item ? item.kindId : defaultKindId, note: item?.note ?? "", packed: item?.packed ?? false }),
     [item, defaultKindId],
   );
-  const [d, setD] = useState(initial);
+  const [d, setD] = useFollowingDraft(initial);
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState(0);
   const nameRef = useRef<HTMLInputElement>(null);

@@ -15,6 +15,7 @@ import { AssistAction, IdeaList, Polish, QuickFill, assistApi, useAssistOn, useF
 import { useAttachmentsOf, type FileInfo } from "@/shared/attachments/api";
 import { AttachmentField } from "@/shared/attachments/Attachments";
 import { DateInput } from "@/shared/DateInput";
+import { useFollowingDraft } from "@/shared/draft";
 import { Dropdown } from "@/shared/Dropdown";
 import { addDays, formatDay, localToday, mondayOf, pad, parseYmd, slashDate, toYmd, WEEK } from "@/shared/dates";
 import { errorText, useToast } from "@/shared/feedback";
@@ -412,7 +413,7 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
       files: props.files,
     };
   }, [task, props.create, props.files]);
-  const [d, setD] = useState(initial);
+  const [d, setD] = useFollowingDraft(initial);
   const cur = useRef(d); // the draft as it is when a model call returns, not as it was when it started
   cur.current = d;
   const [error, setError] = useState<string | null>(null);
@@ -420,19 +421,6 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
   const toast = useToast();
   const isSub = task ? task.parentId !== null : props.create?.parentId !== undefined;
   const splitTask = useSplitTask(task && task.taskType === "normal" && d.taskType === "normal" ? task.id : null);
-
-  // Counts can move underneath the panel (an occurrence finished from the list): follow them unless
-  // the user already edited that field.
-  const prevInitial = useRef(initial);
-  useEffect(() => {
-    const p = prevInitial.current;
-    prevInitial.current = initial;
-    setD((x) => {
-      const next = { ...x };
-      for (const k of ["doneCount", "startDate", "dueDate", "planDate"] as const) if (x[k] === p[k]) next[k] = initial[k];
-      return next;
-    });
-  }, [initial]);
 
   const dirty = JSON.stringify(d) !== JSON.stringify(initial);
   useEffect(() => {

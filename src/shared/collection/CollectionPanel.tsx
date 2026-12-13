@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Plus, Sparkles, X } from "@/shared/icons";
+import { useFollowingDraft } from "@/shared/draft";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { useKinds, UNCATEGORIZED } from "@/shared/kinds/api";
@@ -74,7 +75,7 @@ export function CollectionPanel(props: {
   const order = config.statuses ?? STATUS_ORDER;
   const defaultKindId = kinds[0]?.id ?? null;
   const initial = useMemo(() => toDraft(item, defaultKindId, order[0]), [item, defaultKindId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [d, setD] = useState(initial);
+  const [d, setD] = useFollowingDraft(initial);
   const cur = useRef(d); // the draft as it is when a model call returns, not as it was when it started
   cur.current = d;
   const [error, setError] = useState<string | null>(null);
@@ -82,11 +83,6 @@ export function CollectionPanel(props: {
   const toast = useToast();
   const [confirm, confirmDialog] = useConfirm();
   const listId = (f: string) => `${config.moduleId}-${f}`;
-
-  // kinds may load after the panel opens: pick the default for a still-untouched new item
-  useEffect(() => {
-    if (isNew) setD((x) => (x.kindId === null ? { ...x, kindId: defaultKindId } : x));
-  }, [isNew, defaultKindId]);
 
   const dirty = JSON.stringify(d) !== JSON.stringify(initial);
   useEffect(() => {

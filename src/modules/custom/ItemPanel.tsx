@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ExternalLink } from "@/shared/icons";
 import { stampDay } from "@/shared/dates";
+import { useFollowingDraft } from "@/shared/draft";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { api as ipc } from "@/shared/ipc";
@@ -93,7 +94,7 @@ type Props = { moduleId: number; fields: Field[]; item: Item | null; onClose: ()
 export function ItemPanel(props: Props) {
   const it = props.item;
   const start = useMemo(() => initial(props.fields, it), [it, props.fields]);
-  const [d, setD] = useState(start);
+  const [d, setD] = useFollowingDraft(start, true);
   const [error, setError] = useState<string | null>(null);
   const m = useCustomMutations();
   const toast = useToast();

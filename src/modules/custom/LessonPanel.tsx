@@ -1,5 +1,6 @@
 // Side panel for one 循序渐进 lesson (called what the module says): 名称 · 编号 · 类型 · 状态 · 完成时间 · 备注.
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useFollowingDraft } from "@/shared/draft";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { UNCATEGORIZED, type Kind } from "@/shared/kinds/api";
@@ -23,7 +24,7 @@ const toPatch = (d: Draft): LessonPatch => ({ title: d.title, code: d.code.trim(
 export function LessonPanel(props: { courseId: number; word: string; lesson: Lesson | null; kinds: Kind[]; onManageKinds: () => void; onClose: () => void; onDone: () => void; onDirtyChange: (dirty: boolean) => void }) {
   const { lesson, word } = props;
   const initial = useMemo(() => toDraft(lesson), [lesson]);
-  const [d, setD] = useState(initial);
+  const [d, setD] = useFollowingDraft(initial);
   const [error, setError] = useState<string | null>(null);
   const m = useCustomMutations();
   const toast = useToast();

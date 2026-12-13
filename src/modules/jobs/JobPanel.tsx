@@ -6,6 +6,7 @@ import { Check, ExternalLink, Settings2 } from "@/shared/icons";
 import { AssistAction, Polish, QuickFill, assistApi, useAssistOn, useFilled, type JobFill, type QuickFillResult } from "@/modules/youzi/Assist";
 import { DateInput } from "@/shared/DateInput";
 import { localToday } from "@/shared/dates";
+import { useFollowingDraft } from "@/shared/draft";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { api as ipc } from "@/shared/ipc";
@@ -169,17 +170,9 @@ export function JobPanel(props: {
     }),
     [j, defaults],
   );
-  const [d, setD] = useState(initial);
+  const [d, setD] = useFollowingDraft(initial);
   const cur = useRef(d); // the draft as it is when a model call returns, not as it was when it started
   cur.current = d;
-  // statuses may load after the panel opens: give a still-untouched new application its default steps
-  const seeded = useRef(j !== null || defaults.length > 0);
-  useEffect(() => {
-    if (!seeded.current && defaults.length) {
-      seeded.current = true;
-      setD((x) => ({ ...x, steps: defaults }));
-    }
-  }, [defaults]);
   const dirty = JSON.stringify(d) !== JSON.stringify(initial);
   useEffect(() => {
     props.onDirtyChange(dirty);

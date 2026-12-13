@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { localToday } from "@/shared/dates";
+import { useFollowingDraft } from "@/shared/draft";
 import { SidePanel } from "@/shared/panel";
 import { DateInput } from "@/shared/DateInput";
 import { Field, Segmented, TextInput } from "@/shared/ui";
@@ -52,8 +53,8 @@ function MoneyFields<D extends Money>(props: { d: D; set: <K extends keyof D>(k:
   );
 }
 
-function useDraft<D>(initial: D, onDirtyChange: (dirty: boolean) => void) {
-  const [d, setD] = useState(initial);
+function useDraft<D extends object>(initial: D, onDirtyChange: (dirty: boolean) => void) {
+  const [d, setD] = useFollowingDraft(initial);
   const dirty = JSON.stringify(d) !== JSON.stringify(initial);
   useEffect(() => {
     onDirtyChange(dirty);

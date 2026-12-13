@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useFollowingDraft } from "@/shared/draft";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { useKinds, UNCATEGORIZED } from "@/shared/kinds/api";
@@ -51,7 +52,7 @@ export function LessonPanel(props: {
   const { data: kinds = [] } = useKinds("drawing");
   const defaultKindId = kinds[0]?.id ?? null;
   const initial = useMemo(() => toDraft(lesson, defaultKindId), [lesson, defaultKindId]);
-  const [d, setD] = useState(initial);
+  const [d, setD] = useFollowingDraft(initial);
   const [error, setError] = useState<string | null>(null);
   const m = useDrawingMutations();
   const toast = useToast();
