@@ -24,6 +24,7 @@ export function PersonaChapter() {
       await qc.invalidateQueries({ queryKey: PERSONA_KEY });
     } catch (e) {
       toast(errorText(e), "error");
+      return; // the typed text stays in the field
     }
     setText(null);
   };

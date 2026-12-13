@@ -1,5 +1,5 @@
 // Side panels: one 收支 entry (a period from 记小额 edits its two days), one 固定支出.
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { localToday } from "@/shared/dates";
 import { SidePanel } from "@/shared/panel";
@@ -87,6 +87,8 @@ export function EntryPanel(props: {
     [e, props.defaultDay, props.defaultCurrency],
   );
   const [d, setRaw, dirty, setD] = useDraft(initial, props.onDirtyChange);
+  const cur = useRef(d); // the draft as it is when a model call returns, not as it was when it started
+  cur.current = d;
   // 一句话填好 (new) / 改好 (editing): filled fields show until edited by hand
   const assistOn = useAssistOn();
   const quick = assistOn;
@@ -97,18 +99,19 @@ export function EntryPanel(props: {
     if (k === "flow" && v === "in") { setRaw("isRefund", false); setRaw("refundOf", null); }
   };
   const fill = (f: QuickFillResult) => {
-    const next = { ...d };
+    const c = cur.current;
+    const patch: Partial<typeof d> = {};
     const keys: string[] = [];
-    if (f.flow && f.flow !== d.flow) (next.flow = f.flow), (next.kindId = null), keys.push("flow");
-    if (f.amount != null) (next.amount = moneyInput(f.amount)), keys.push("amount");
-    if (f.currency) (next.currency = f.currency), keys.push("currency");
-    if (f.day) (next.day = f.day), keys.push("day");
-    if (f.kindId != null) (next.kindId = f.kindId), keys.push("kindId");
-    if (f.note) (next.note = f.note), keys.push("note");
-    if (f.refund && next.flow === "out" && !e?.fixedId && !next.endDay) (next.isRefund = true), keys.push("isRefund");
-    if (f.clear.includes("note")) (next.note = ""), keys.push("note");
-    if (f.clear.includes("kind")) (next.kindId = null), keys.push("kindId");
-    setD(next);
+    if (f.flow && f.flow !== c.flow) (patch.flow = f.flow), (patch.kindId = null), keys.push("flow");
+    if (f.amount != null) (patch.amount = moneyInput(f.amount)), keys.push("amount");
+    if (f.currency) (patch.currency = f.currency), keys.push("currency");
+    if (f.day) (patch.day = f.day), keys.push("day");
+    if (f.kindId != null) (patch.kindId = f.kindId), keys.push("kindId");
+    if (f.note) (patch.note = f.note), keys.push("note");
+    if (f.refund && (patch.flow ?? c.flow) === "out" && !e?.fixedId && !c.endDay) (patch.isRefund = true), keys.push("isRefund");
+    if (f.clear.includes("note")) (patch.note = ""), keys.push("note");
+    if (f.clear.includes("kind")) (patch.kindId = null), keys.push("kindId");
+    setD((x) => ({ ...x, ...patch }));
     filled.mark(keys);
   };
   const [error, setError] = useState<string | null>(null);

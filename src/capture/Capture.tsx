@@ -46,6 +46,13 @@ export function Capture() {
   const [meta, setMeta] = useState<Omit<Snapshot, "draft" | "files" | "pinned"> | null>(null);
   const [d, setD] = useState<Draft>(EMPTY);
   const [files, setFiles] = useState<FileInfo[]>([]);
+  // the files as Rust last confirmed them: a drop / pick / × works on this when it is its turn, not on the list it started from
+  const filesRef = useRef<FileInfo[]>([]);
+  const filesQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const putFiles = (v: FileInfo[]) => {
+    filesRef.current = v;
+    setFiles(v);
+  };
   const [pinned, setPinned] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ text: string; undo?: boolean; error?: boolean } | null>(null);
@@ -133,7 +140,7 @@ export function Capture() {
       if (first) {
         latest.current = draft;
         setD(draft);
-        setFiles(fs);
+        putFiles(fs);
       }
       const shown = offered(rest.hidden);
       focus(shown.find((t) => t.value === (first ? draft.tab : latest.current.tab))?.value ?? shown[0]?.value ?? null);
@@ -154,17 +161,15 @@ export function Capture() {
     return () => off.forEach((p) => void p.then((f) => f()));
   }, [load, hide]);
 
-  const setDraftFiles = (next: FileInfo[]) =>
-    captureApi
-      .files(next.map((f) => f.id))
-      .then(setFiles)
-      .catch(fail);
-  const dropping = useAttachTarget(box, (fs) => void setDraftFiles(withFiles(files, fs)), fail, tab === "note" && !busy);
+  /** One change after another, each from the list the one before left. */
+  const editFiles = (change: (have: FileInfo[]) => FileInfo[]) =>
+    (filesQueue.current = filesQueue.current.then(() => captureApi.files(change(filesRef.current).map((f) => f.id)).then(putFiles)).catch(fail));
+  const dropping = useAttachTarget(box, (fs) => void editFiles((have) => withFiles(have, fs)), fail, tab === "note" && !busy);
   const pick = async () => {
     picking.current = true;
     try {
       const fs = await pickAttachments();
-      if (fs.length) await setDraftFiles(withFiles(files, fs));
+      if (fs.length) await editFiles((have) => withFiles(have, fs));
     } catch (e) {
       fail(e);
     } finally {
@@ -186,7 +191,7 @@ export function Capture() {
       if (tab === "note") {
         await captureApi.note(latest.current.note);
         latest.current = { ...latest.current, note: "" };
-        setFiles([]);
+        putFiles([]);
         say("已记下", { undo: true });
       } else {
         await captureApi.todo(latest.current.todo, latest.current.due, group!);
@@ -305,7 +310,7 @@ export function Capture() {
               >
                 <LiteEditor ref={editor} value={d.note} onChange={(note) => change({ note })} onSubmit={() => void submit()} tags={meta.tags} links={NO_EXCEPT} placeholder="现在的想法是……" minRows={2} grow autoFocus />
               </div>
-              <AttachmentStrip row files={files} onRemove={(id) => void setDraftFiles(files.filter((f) => f.id !== id))} className="shrink-0 border-t px-3 pb-2" />
+              <AttachmentStrip row files={files} onRemove={(id) => void editFiles((have) => have.filter((f) => f.id !== id))} className="shrink-0 border-t px-3 pb-2" />
             </div>
           )}
           {tab === "todo" && meta && (

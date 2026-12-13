@@ -7,7 +7,7 @@
 // summary, and 按中文起草 the English version with the 翻译 assistant's settings (Rust keeps the draft in
 // memory; this page takes it in while it is written, read-only meanwhile, then clears it).
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AssistAction, Polish, useAssistOn, useFilled } from "@/modules/youzi/Assist";
 import { ArrowDown, ArrowUp, FileText, ImagePlus, MoreHorizontal, X } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
@@ -339,15 +339,23 @@ function MissingVersion(props: { lang: Lang; zh: Version | null; setZh: (patch: 
 
 export function WorkEditor(props: { slug: string; taxonomy: Taxonomy; view: View; setView: (v: View) => void; setDirty: (d: boolean) => void; onChanged: (slug?: string | null) => void; onError: (e: unknown) => void }) {
   const [confirm, confirmDialog] = useConfirm();
-  const { data: loaded, refetch } = useQuery({ queryKey: [...SITE_KEY, "work", props.slug], queryFn: () => workApi.load(props.slug), gcTime: 0, staleTime: 0 });
+  const qc = useQueryClient();
+  const workKey = [...SITE_KEY, "work", props.slug];
+  const { data: loaded, refetch } = useQuery({ queryKey: workKey, queryFn: () => workApi.load(props.slug), gcTime: 0, staleTime: 0 });
   const [saved, setSaved] = useState<Work | null>(null);
   const [draft, setDraft] = useState<Work | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"gallery" | "rename" | "asset-cover" | "asset-body" | null>(null);
   const editors = useRef<Record<Lang, MdEditorHandle | null>>({ zh: null, en: null });
   const lastLang = useRef<Lang>("zh");
+  const latest = useRef(draft);
+  latest.current = draft;
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
   useEffect(() => {
-    if (loaded) {
+    // A refetch (any global invalidate) must not replace text typed since the last save; the draft's own
+    // prints then make a later save fail if the files really changed on disk.
+    if (loaded && !(latest.current && savedRef.current && JSON.stringify(latest.current) !== JSON.stringify(savedRef.current))) {
       setSaved(loaded);
       setDraft(loaded);
     }
@@ -362,8 +370,6 @@ export function WorkEditor(props: { slug: string; taxonomy: Taxonomy; view: View
     props.onError,
     !!draft,
   );
-  const latest = useRef(draft);
-  latest.current = draft;
 
   const set = (patch: Partial<Work>) => setDraft((d) => (d ? { ...d, ...patch } : d));
   const setVersion = (lang: Lang) => (patch: Partial<Version>) => setDraft((d) => (d && d[lang] ? { ...d, [lang]: { ...d[lang]!, ...patch } } : d));
@@ -377,6 +383,8 @@ export function WorkEditor(props: { slug: string; taxonomy: Taxonomy; view: View
     setBusy("save");
     try {
       const w = await workApi.save(sent);
+      await qc.cancelQueries({ queryKey: workKey });
+      qc.setQueryData(workKey, w); // so a later refetch matches what is saved
       setSaved(w);
       setDraft((d) => (d === sent ? w : d ? { ...d, prints: w.prints } : w));
       props.onChanged();

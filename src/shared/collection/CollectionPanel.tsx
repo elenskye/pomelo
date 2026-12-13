@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Plus, Sparkles, X } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
@@ -75,6 +75,8 @@ export function CollectionPanel(props: {
   const defaultKindId = kinds[0]?.id ?? null;
   const initial = useMemo(() => toDraft(item, defaultKindId, order[0]), [item, defaultKindId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [d, setD] = useState(initial);
+  const cur = useRef(d); // the draft as it is when a model call returns, not as it was when it started
+  cur.current = d;
   const [error, setError] = useState<string | null>(null);
   const { create, update, remove } = useItemMutations(props.api);
   const toast = useToast();
@@ -103,13 +105,14 @@ export function CollectionPanel(props: {
     setFilling(true);
     try {
       const f = await assistApi.fillWork(config.moduleId as "books" | "films" | "games", d.title);
-      const next = { ...d };
-      const keys: (keyof Draft)[] = [];
-      if (f.creator && !d.creator.trim()) (next.creator = f.creator), keys.push("creator");
-      if (f.country && !d.country.trim()) (next.country = f.country), keys.push("country");
+      const c = cur.current;
+      const patch: Partial<Draft> = {};
+      if (f.creator && !c.creator.trim()) patch.creator = f.creator;
+      if (f.country && !c.country.trim()) patch.country = f.country;
       // a new item's kind is still the default until picked
-      if (f.kindId != null && (d.kindId === null || (isNew && d.kindId === defaultKindId))) (next.kindId = f.kindId), keys.push("kindId");
-      setD(next);
+      if (f.kindId != null && (c.kindId === null || (isNew && c.kindId === defaultKindId))) patch.kindId = f.kindId;
+      const keys = Object.keys(patch) as (keyof Draft)[];
+      setD((x) => ({ ...x, ...patch }));
       filled.mark(keys);
       if (!keys.length) toast("没有能补的");
     } catch (err) {
@@ -121,24 +124,23 @@ export function CollectionPanel(props: {
   // 一句话填好 (new) / 改好 (editing): 名称、作者 / 导演、国家、类型、状态、星级、完成时间、备注 (书影 only)
   const quick = assistOn && (config.moduleId === "books" || config.moduleId === "films");
   const quickFill = (f: QuickFillResult) => {
-    const next = { ...d };
-    const keys: (keyof Draft)[] = [];
-    if (f.title) (next.title = f.title), keys.push("title");
-    if (f.creator) (next.creator = f.creator), keys.push("creator");
-    if (f.country) (next.country = f.country), keys.push("country");
-    if (f.kindId != null) (next.kindId = f.kindId), keys.push("kindId");
-    if (f.status) (next.status = f.status), keys.push("status");
-    if (f.rating != null) (next.rating = f.rating), keys.push("rating");
-    if (f.finishedYear) (next.finishedYear = f.finishedYear), keys.push("finishedYear");
-    if (f.note) (next.note = f.note), keys.push("note");
+    const patch: Partial<Draft> = {};
+    if (f.title) patch.title = f.title;
+    if (f.creator) patch.creator = f.creator;
+    if (f.country) patch.country = f.country;
+    if (f.kindId != null) patch.kindId = f.kindId;
+    if (f.status) patch.status = f.status;
+    if (f.rating != null) patch.rating = f.rating;
+    if (f.finishedYear) patch.finishedYear = f.finishedYear;
+    if (f.note) patch.note = f.note;
     for (const k of f.clear) {
-      if (k === "creator" || k === "country" || k === "note") (next[k] = ""), keys.push(k);
-      else if (k === "kind") (next.kindId = null), keys.push("kindId");
-      else if (k === "rating") (next.rating = null), keys.push("rating");
-      else if (k === "year") (next.finishedYear = null), keys.push("finishedYear");
+      if (k === "creator" || k === "country" || k === "note") patch[k] = "";
+      else if (k === "kind") patch.kindId = null;
+      else if (k === "rating") patch.rating = null;
+      else if (k === "year") patch.finishedYear = null;
     }
-    setD(next);
-    filled.mark(keys);
+    setD((x) => ({ ...x, ...patch }));
+    filled.mark(Object.keys(patch) as (keyof Draft)[]);
   };
   const setStatus = (status: StatusCode) =>
     setD((x) => ({

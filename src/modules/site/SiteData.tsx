@@ -1,7 +1,7 @@
 // 站点: 话题与类别 (the stable ID fixed once saved; 中文名、英文名; how many works use each; removing one that
 // is used asks first — the site drops it from those works) and 外部链接 (图标、名称、链接), each saved with
 // its own 保存.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "@/shared/feedback";
 import { Button, QuietFields, TextInput } from "@/shared/ui";
@@ -80,11 +80,14 @@ export function SiteDataPage(props: { setDirty: (d: boolean) => void; onError: (
   const [terms, setTerms] = useState<SiteData["terms"] | null>(null);
   const [links, setLinks] = useState<Link[] | null>(null);
   const [saving, setSaving] = useState<"terms" | "links" | null>(null);
+  const prev = useRef<SiteData | null>(null);
   useEffect(() => {
-    if (data) {
-      setTerms(data.terms);
-      setLinks(data.links);
-    }
+    if (!data) return;
+    // Each card takes the new data only while it has no unsaved edits of its own (against the previous data).
+    const was = prev.current;
+    prev.current = data;
+    setTerms((t) => (!t || !was || JSON.stringify(t) === JSON.stringify(was.terms) ? data.terms : t));
+    setLinks((l) => (!l || !was || JSON.stringify(l) === JSON.stringify(was.links) ? data.links : l));
   }, [data]);
   const termsDirty = !!data && !!terms && JSON.stringify(terms) !== JSON.stringify(data.terms);
   const linksDirty = !!data && !!links && JSON.stringify(links) !== JSON.stringify(data.links);
@@ -94,8 +97,11 @@ export function SiteDataPage(props: { setDirty: (d: boolean) => void; onError: (
   const save = async (what: "terms" | "links") => {
     setSaving(what);
     try {
+      const sent = what === "terms" ? terms : links;
       const next = what === "terms" ? await pageApi.termsSave(terms, data.termsPrint) : await pageApi.linksSave(links, data.linksPrint);
       qc.setQueryData(DATA_KEY, next);
+      if (what === "terms") setTerms((t) => (t === sent ? next.terms : t));
+      else setLinks((l) => (l === sent ? next.links : l));
       void qc.invalidateQueries({ queryKey: [...SITE_KEY, "works"] });
       props.onChanged();
     } catch (e) {

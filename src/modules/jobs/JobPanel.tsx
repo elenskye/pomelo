@@ -170,6 +170,8 @@ export function JobPanel(props: {
     [j, defaults],
   );
   const [d, setD] = useState(initial);
+  const cur = useRef(d); // the draft as it is when a model call returns, not as it was when it started
+  cur.current = d;
   // statuses may load after the panel opens: give a still-untouched new application its default steps
   const seeded = useRef(j !== null || defaults.length > 0);
   useEffect(() => {
@@ -189,46 +191,42 @@ export function JobPanel(props: {
   };
   /** 柚子 read a JD: empty fields get what it found, the JD itself goes into 备注. */
   const fromJd = (f: JobFill, jd: string) => {
-    const next = { ...d };
-    const keys: (keyof Draft)[] = ["note"];
+    const c = cur.current;
+    const patch: Partial<Draft> = {};
     for (const k of ["company", "position", "location"] as const) {
       const v = f[k];
-      if (v && !d[k].trim()) {
-        next[k] = v;
-        keys.push(k);
-      }
+      if (v && !c[k].trim()) patch[k] = v;
     }
-    next.note = d.note.trim() ? `${d.note.trimEnd()}\n\n${jd.trim()}` : jd.trim();
-    setD(next);
-    filled.mark(keys);
+    patch.note = c.note.trim() ? `${c.note.trimEnd()}\n\n${jd.trim()}` : jd.trim();
+    setD((x) => ({ ...x, ...patch }));
+    filled.mark(Object.keys(patch) as (keyof Draft)[]);
   };
   // 一句话填好 (new) / 改好 (editing): 公司、岗位、地点、渠道、JD 链接、备注, and the step it reached (checked on its day)
   const assistOn = useAssistOn();
   const quick = assistOn;
   const [jdOpen, setJdOpen] = useState(false);
   const fill = (f: QuickFillResult) => {
-    const next = { ...d };
-    const keys: (keyof Draft)[] = [];
+    const patch: Partial<Draft> = {};
     for (const k of ["company", "position", "location"] as const) {
       const v = f[k];
-      if (v) (next[k] = v), keys.push(k);
+      if (v) patch[k] = v;
     }
-    if (f.kindId != null) (next.kindId = f.kindId), keys.push("kindId");
-    if (f.link) (next.link = f.link), keys.push("link");
-    if (f.note) (next.note = f.note), keys.push("note");
+    if (f.kindId != null) patch.kindId = f.kindId;
+    if (f.link) patch.link = f.link;
+    if (f.note) patch.note = f.note;
     for (const k of f.clear) {
-      if (k === "position" || k === "location" || k === "link" || k === "note") (next[k] = ""), keys.push(k);
-      else if (k === "channel") (next.kindId = null), keys.push("kindId");
+      if (k === "position" || k === "location" || k === "link" || k === "note") patch[k] = "";
+      else if (k === "channel") patch.kindId = null;
     }
     if (f.statusId != null) {
       const step = { statusId: f.statusId, done: true, doneOn: f.day ?? localToday() };
       const order = (id: number) => statuses.findIndex((x) => x.id === id);
-      const steps = d.steps.some((x) => x.statusId === f.statusId) ? d.steps.map((x) => (x.statusId === f.statusId ? step : x)) : [...d.steps, step];
-      next.steps = steps.sort((a, b) => order(a.statusId) - order(b.statusId));
-      keys.push("steps");
+      const cs = cur.current.steps;
+      const steps = cs.some((x) => x.statusId === f.statusId) ? cs.map((x) => (x.statusId === f.statusId ? step : x)) : [...cs, step];
+      patch.steps = steps.sort((a, b) => order(a.statusId) - order(b.statusId));
     }
-    setD(next);
-    filled.mark(keys);
+    setD((x) => ({ ...x, ...patch }));
+    filled.mark(Object.keys(patch) as (keyof Draft)[]);
   };
   const [error, setError] = useState<string | null>(null);
   const m = useJobMutations();

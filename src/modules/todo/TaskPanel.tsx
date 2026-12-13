@@ -413,6 +413,8 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
     };
   }, [task, props.create, props.files]);
   const [d, setD] = useState(initial);
+  const cur = useRef(d); // the draft as it is when a model call returns, not as it was when it started
+  cur.current = d;
   const [error, setError] = useState<string | null>(null);
   const m = useTodoMutations();
   const toast = useToast();
@@ -447,10 +449,16 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
   const assistOn = useAssistOn();
   const quick = assistOn;
   const fill = (f: QuickFillResult) => {
-    const next = { ...d };
+    // rules read the current draft through `next`; only the fields written go onto the draft
+    const next = { ...cur.current };
     const keys: (keyof Draft)[] = [];
-    const put = <K extends keyof Draft>(k: K, v: Draft[K]) => {
+    const written = new Set<keyof Draft>();
+    const poke = <K extends keyof Draft>(k: K, v: Draft[K]) => {
       next[k] = v;
+      written.add(k);
+    };
+    const put = <K extends keyof Draft>(k: K, v: Draft[K]) => {
+      poke(k, v);
       keys.push(k);
     };
     const daily = (r: string) => /^(daily|weekly)/.test(r);
@@ -459,13 +467,13 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
     if (f.link) put("link", f.link);
     if (f.taskType && f.taskType !== next.taskType && !props.hasChildren) {
       put("taskType", f.taskType);
-      if (f.taskType === "checkin" && !daily(next.rule)) next.rule = "daily";
+      if (f.taskType === "checkin" && !daily(next.rule)) poke("rule", "daily");
     }
     if (f.rule && (next.taskType === "repeat" || (next.taskType === "checkin" && daily(f.rule)))) put("rule", f.rule);
     if (f.repeatTotal != null) put("repeatTotal", String(f.repeatTotal));
     if (f.target != null) put("target", String(f.target));
     if (f.unit) put("unit", f.unit);
-    if (f.dueDate) (next.ranged = true), (next.startDate = f.startDate ?? ""), put("dueDate", f.dueDate);
+    if (f.dueDate) poke("ranged", true), poke("startDate", f.startDate ?? ""), put("dueDate", f.dueDate);
     if (!isSub && (f.goalId != null || f.groupId != null)) {
       const where = f.goalId != null ? `o:${f.goalId}` : `g:${f.groupId}`;
       if (whereOptions.some((o) => o.value === where)) put("where", where);
@@ -473,9 +481,11 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
     for (const k of f.clear) {
       if (k === "note" || k === "link" || k === "unit") put(k, "");
       else if (k === "times") put("repeatTotal", "");
-      else if (k === "due_date") (next.ranged = false), (next.startDate = ""), put("dueDate", "");
+      else if (k === "due_date") poke("ranged", false), poke("startDate", ""), put("dueDate", "");
     }
-    setD(withStart(next));
+    const patch: Partial<Draft> = {};
+    written.forEach((k) => Object.assign(patch, { [k]: next[k] }));
+    setD((x) => withStart({ ...x, ...patch }));
     filled.mark(keys);
   };
   /** 完成后 starts from a date: today unless one is set. */

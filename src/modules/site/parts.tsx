@@ -2,7 +2,7 @@
 // bar above it (中文 · English · 并排, 预览, 保存, ⋯), a Markdown body with 柚子's 润色 and 按中文起草
 // (BodyField, useEnglishDraft), row controls (上移、下移、移出) and a list of pictures (ImageList).
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, ImagePlus, MoreHorizontal, X } from "@/shared/icons";
 import { AssistAction, PolishBox, useAssistOn } from "@/modules/youzi/Assist";
@@ -39,20 +39,25 @@ export const addTo = (target: string) => (take: { paths?: string[]; files?: File
 
 /** A document loaded from Rust and edited here: saved with 保存 / ⌘S; `dirty` goes up to the page guard. */
 export function useDoc<T>(key: unknown[], load: () => Promise<T>, saveFn: (t: T) => Promise<T>, setDirty: (d: boolean) => void, onError: (e: unknown) => void, onSaved?: () => void) {
+  const qc = useQueryClient();
   const { data: loaded, refetch } = useQuery({ queryKey: key, queryFn: load, gcTime: 0, staleTime: 0 });
   const [saved, setSaved] = useState<T | null>(null);
   const [draft, setDraft] = useState<T | null>(null);
   const [saving, setSaving] = useState(false);
+  const latest = useRef(draft);
+  latest.current = draft;
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
   useEffect(() => {
-    if (loaded) {
+    // A refetch (any global invalidate) must not replace text typed since the last save; the draft's own
+    // prints then make a later save fail if the file really changed on disk.
+    if (loaded && !(latest.current && savedRef.current && JSON.stringify(latest.current) !== JSON.stringify(savedRef.current))) {
       setSaved(loaded);
       setDraft(loaded);
     }
   }, [loaded]);
   const dirty = !!draft && !!saved && JSON.stringify(draft) !== JSON.stringify(saved);
   useEffect(() => setDirty(dirty), [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
-  const latest = useRef(draft);
-  latest.current = draft;
   /** The document as now on disk (also when nothing changed); null when saving failed. */
   const save = async (): Promise<T | null> => {
     const sent = latest.current;
@@ -61,6 +66,8 @@ export function useDoc<T>(key: unknown[], load: () => Promise<T>, saveFn: (t: T)
     setSaving(true);
     try {
       const t = await saveFn(sent);
+      await qc.cancelQueries({ queryKey: key });
+      qc.setQueryData(key, t); // so a later refetch matches what is saved
       setSaved(t);
       setDraft((d) => (d === sent ? t : d));
       onSaved?.();

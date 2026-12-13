@@ -29,6 +29,9 @@ export function useTranslator() {
 
   const inputTimer = useRef(0);
   const settingsTimer = useRef(0);
+  // what each pending timer would write, built from the values of the call that set it (run on unmount, not dropped)
+  const inputSend = useRef<(() => void) | null>(null);
+  const settingsSend = useRef<(() => void) | null>(null);
   const sync = useCallback(() => {
     if (inputTimer.current || settingsTimer.current) return;
     void youziApi.translate().then(
@@ -46,18 +49,24 @@ export function useTranslator() {
     window.addEventListener("focus", sync);
     return () => {
       window.removeEventListener("focus", sync);
+      const sends = [inputTimer.current ? inputSend.current : null, settingsTimer.current ? settingsSend.current : null];
       clearTimeout(inputTimer.current);
       clearTimeout(settingsTimer.current);
       inputTimer.current = settingsTimer.current = 0;
+      inputSend.current = settingsSend.current = null;
+      sends.forEach((f) => f && f());
     };
   }, [sync]);
 
   const typed = (v: string) => {
     setInput(v);
     clearTimeout(inputTimer.current);
+    const send = () => void youziApi.translateInput(v).catch((e) => toast(errorText(e), "error"));
+    inputSend.current = send;
     inputTimer.current = window.setTimeout(() => {
       inputTimer.current = 0;
-      void youziApi.translateInput(v).catch((e) => toast(errorText(e), "error"));
+      inputSend.current = null;
+      send();
     }, 500);
   };
   /** `later`: typing the paragraph (saved after a pause). */
@@ -65,10 +74,13 @@ export function useTranslator() {
     setSettings(next);
     clearTimeout(settingsTimer.current);
     settingsTimer.current = 0;
+    settingsSend.current = null;
     const save = () => void youziApi.translateSettings(next).then((v) => qc.setQueryData(TRANSLATE_KEY, { ...v, input: input ?? v.input }), (e) => toast(errorText(e), "error"));
     if (later) {
+      settingsSend.current = save;
       settingsTimer.current = window.setTimeout(() => {
         settingsTimer.current = 0;
+        settingsSend.current = null;
         save();
       }, 500);
     } else save();
@@ -77,6 +89,7 @@ export function useTranslator() {
     if (!settings || data?.running || !input?.trim()) return;
     clearTimeout(inputTimer.current);
     inputTimer.current = 0;
+    inputSend.current = null;
     void youziApi.translateRun(input, settings).then(
       (v) => qc.setQueryData(TRANSLATE_KEY, v),
       (e) => toast(errorText(e), "error"),

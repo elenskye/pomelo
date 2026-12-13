@@ -114,18 +114,22 @@ function usePromptDraft(p: HandbookPrompt) {
     setText(null);
   }, [p.part]);
   const done = () => Promise.all([qc.invalidateQueries({ queryKey: HANDBOOK_KEY }), qc.invalidateQueries({ queryKey: PERSONA_KEY })]);
+  /** False when it failed: the typed text stays in the field. */
   const run = async (f: () => Promise<void>) => {
     try {
       await f();
       await done();
     } catch (e) {
       toast(errorText(e), "error");
+      return false;
     }
     setText(null);
+    return true;
   };
-  const save = (value: string | null) => {
+  const save = async (value: string | null) => {
     pending.current = null;
-    return run(() => youziApi.promptSave(p.key, value));
+    const ok = await run(() => youziApi.promptSave(p.key, value));
+    if (!ok && value != null && pending.current == null) pending.current = value; // the next flush tries again
   };
   return {
     shown: text ?? p.part ?? "",
