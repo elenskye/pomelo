@@ -2314,6 +2314,964 @@
   },
   {
     "function": {
+      "description": "用改动单批量调整页面、标注、目录、表单和元数据，或移动、删除对象。需要永久涂黑时调用 pdf_redact。",
+      "name": "pdf_edit",
+      "parameters": {
+        "properties": {
+          "file": {
+            "description": "PDF 的标识，命令行里是本机路径。",
+            "type": "string"
+          },
+          "flatten": {
+            "default": false,
+            "type": "boolean"
+          },
+          "password_action": {
+            "default": "none",
+            "description": "输出的密码：不加、重新设、明确去掉已有的。",
+            "enum": [
+              "none",
+              "set",
+              "remove"
+            ],
+            "type": "string"
+          },
+          "permissions": {
+            "properties": {
+              "annotate": {
+                "type": "boolean"
+              },
+              "copy": {
+                "type": "boolean"
+              },
+              "modify": {
+                "type": "boolean"
+              },
+              "print": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "plan": {
+            "description": "改动单：页序、标注、填表、对象、目录、元数据，各项可省。",
+            "properties": {
+              "add": {
+                "description": "新加的标注，坐标用原 PDF 坐标（pt，左下原点）。",
+                "items": {
+                  "properties": {
+                    "author": {
+                      "type": "string"
+                    },
+                    "border": {
+                      "description": "textBox 的边框，省略没有边框。",
+                      "properties": {
+                        "color": {
+                          "description": "线色。",
+                          "properties": {
+                            "alpha": {
+                              "maximum": 1,
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "blue": {
+                              "maximum": 1,
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "green": {
+                              "maximum": 1,
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "red": {
+                              "maximum": 1,
+                              "minimum": 0,
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "red",
+                            "green",
+                            "blue",
+                            "alpha"
+                          ],
+                          "type": "object"
+                        },
+                        "width": {
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "width",
+                        "color"
+                      ],
+                      "type": "object"
+                    },
+                    "bytes": {
+                      "description": "image 的图片字节，通常由 App 交进来。",
+                      "items": {
+                        "maximum": 255,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    },
+                    "color": {
+                      "description": "标注颜色；高亮类、note、textBox 要。",
+                      "properties": {
+                        "alpha": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "blue": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "green": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "red": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "red",
+                        "green",
+                        "blue",
+                        "alpha"
+                      ],
+                      "type": "object"
+                    },
+                    "contents": {
+                      "description": "批注正文，note 的文字写在这里。",
+                      "type": "string"
+                    },
+                    "fill": {
+                      "description": "shape 的填充色，省略不填。",
+                      "properties": {
+                        "alpha": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "blue": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "green": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "red": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "red",
+                        "green",
+                        "blue",
+                        "alpha"
+                      ],
+                      "type": "object"
+                    },
+                    "fontSize": {
+                      "description": "textBox 的字号（pt）。",
+                      "maximum": 200,
+                      "minimum": 1,
+                      "type": "number"
+                    },
+                    "format": {
+                      "description": "image 的图片格式。",
+                      "enum": [
+                        "png",
+                        "jpeg"
+                      ],
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "标注种类；各字段的说明写了哪种要它。",
+                      "enum": [
+                        "highlight",
+                        "underline",
+                        "strikeout",
+                        "note",
+                        "textBox",
+                        "ink",
+                        "shape",
+                        "image",
+                        "link"
+                      ],
+                      "type": "string"
+                    },
+                    "page": {
+                      "description": "来源文件的物理页码，从 1 起。",
+                      "maximum": 4294967295,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "quads": {
+                      "description": "highlight、underline、strikeout 要：每行文字一个四边形。",
+                      "items": {
+                        "properties": {
+                          "bottomLeft": {
+                            "properties": {
+                              "x": {
+                                "type": "number"
+                              },
+                              "y": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y"
+                            ],
+                            "type": "object"
+                          },
+                          "bottomRight": {
+                            "properties": {
+                              "x": {
+                                "type": "number"
+                              },
+                              "y": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y"
+                            ],
+                            "type": "object"
+                          },
+                          "topLeft": {
+                            "properties": {
+                              "x": {
+                                "type": "number"
+                              },
+                              "y": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y"
+                            ],
+                            "type": "object"
+                          },
+                          "topRight": {
+                            "properties": {
+                              "x": {
+                                "type": "number"
+                              },
+                              "y": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "topLeft",
+                          "topRight",
+                          "bottomLeft",
+                          "bottomRight"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 200,
+                      "type": "array"
+                    },
+                    "rect": {
+                      "description": "标注的外框。",
+                      "properties": {
+                        "height": {
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "width": {
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "x": {
+                          "type": "number"
+                        },
+                        "y": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "x",
+                        "y",
+                        "width",
+                        "height"
+                      ],
+                      "type": "object"
+                    },
+                    "shape": {
+                      "description": "shape 的形状：矩形、椭圆画满 rect；直线、箭头另给 start、end。",
+                      "properties": {
+                        "end": {
+                          "properties": {
+                            "x": {
+                              "type": "number"
+                            },
+                            "y": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "type": "object"
+                        },
+                        "kind": {
+                          "enum": [
+                            "rectangle",
+                            "ellipse",
+                            "line",
+                            "arrow"
+                          ],
+                          "type": "string"
+                        },
+                        "start": {
+                          "properties": {
+                            "x": {
+                              "type": "number"
+                            },
+                            "y": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "type": "object"
+                    },
+                    "source": {
+                      "maximum": 20,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "stroke": {
+                      "description": "ink、shape 的线宽（pt）和线色。",
+                      "properties": {
+                        "color": {
+                          "description": "线色。",
+                          "properties": {
+                            "alpha": {
+                              "maximum": 1,
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "blue": {
+                              "maximum": 1,
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "green": {
+                              "maximum": 1,
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "red": {
+                              "maximum": 1,
+                              "minimum": 0,
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "red",
+                            "green",
+                            "blue",
+                            "alpha"
+                          ],
+                          "type": "object"
+                        },
+                        "width": {
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "width",
+                        "color"
+                      ],
+                      "type": "object"
+                    },
+                    "strokes": {
+                      "description": "ink 的每一笔，点用 PDF 坐标。",
+                      "items": {
+                        "items": {
+                          "properties": {
+                            "x": {
+                              "type": "number"
+                            },
+                            "y": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 2000,
+                        "type": "array"
+                      },
+                      "maxItems": 100,
+                      "type": "array"
+                    },
+                    "target": {
+                      "description": "link 的目标：page 跳到输出文件的某页，url 打开网址。",
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "page",
+                            "url",
+                            "none"
+                          ],
+                          "type": "string"
+                        },
+                        "page": {
+                          "description": "输出文件的物理页码，从 1 起。",
+                          "maximum": 4294967295,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "url": {
+                          "type": "string"
+                        },
+                        "y": {
+                          "description": "目标页上停在哪个高度（PDF 坐标）。",
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "type": "object"
+                    },
+                    "text": {
+                      "description": "textBox 里的字，不自动换行。",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "page",
+                    "rect",
+                    "kind"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "fill": {
+                "description": "填写表单字段。只写字段的值，不跑表单脚本。",
+                "items": {
+                  "description": "另给 value：复选框填 true 或 false，别的填字符串。",
+                  "properties": {
+                    "name": {
+                      "description": "pdf_fields 列出的字段名。",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "info": {
+                "description": "改元数据，只写要改的项。",
+                "properties": {
+                  "author": {
+                    "type": "string"
+                  },
+                  "creator": {
+                    "type": "string"
+                  },
+                  "keywords": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 50,
+                    "type": "array"
+                  },
+                  "subject": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "objects": {
+                "description": "移动或删除主文件页面上的文字、图片。",
+                "items": {
+                  "properties": {
+                    "dx": {
+                      "description": "move 时向右移多少 pt。",
+                      "type": "number"
+                    },
+                    "dy": {
+                      "description": "move 时向上移多少 pt。",
+                      "type": "number"
+                    },
+                    "id": {
+                      "description": "pdf_objects 列出的对象编号。",
+                      "maximum": 4294967295,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "enum": [
+                        "move",
+                        "delete"
+                      ],
+                      "type": "string"
+                    },
+                    "page": {
+                      "description": "主文件的物理页码，从 1 起。",
+                      "maximum": 4294967295,
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "page",
+                    "id"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "outline": {
+                "description": "替换整棵目录，空数组删掉目录。页码指输出文件。",
+                "items": {
+                  "properties": {
+                    "children": {
+                      "description": "下一级目录，结构同上。",
+                      "items": {
+                        "type": "object"
+                      },
+                      "maxItems": 100,
+                      "type": "array"
+                    },
+                    "target": {
+                      "description": "目录项的目标。",
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "page",
+                            "url",
+                            "none"
+                          ],
+                          "type": "string"
+                        },
+                        "page": {
+                          "description": "输出文件的物理页码，从 1 起。",
+                          "maximum": 4294967295,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "url": {
+                          "type": "string"
+                        },
+                        "y": {
+                          "description": "目标页上停在哪个高度（PDF 坐标）。",
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "type": "object"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "pages": {
+                "description": "输出的页序：删页、调序、重复、旋转或插入附加来源的页。",
+                "items": {
+                  "properties": {
+                    "page": {
+                      "description": "来源文件的物理页码，从 1 起。",
+                      "maximum": 4294967295,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "rotate": {
+                      "default": 0,
+                      "description": "在原旋转上追加的顺时针角度，90 的倍数。",
+                      "type": "integer"
+                    },
+                    "source": {
+                      "description": "0 是主文件，附加来源从 1 起。",
+                      "maximum": 20,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "page"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              "remove": {
+                "description": "要删的已有标注，标识来自同一份文件的 pdf_annotations。",
+                "items": {
+                  "properties": {
+                    "index": {
+                      "description": "pdf_annotations 列出的 id.index。",
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "page": {
+                      "description": "来源文件的物理页码，从 1 起。",
+                      "maximum": 4294967295,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "source": {
+                      "maximum": 20,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "page",
+                    "index"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 100,
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "sources": {
+            "default": [],
+            "description": "附加 PDF，source 从 1 起；主文件是 0。",
+            "items": {
+              "description": "PDF 的标识，命令行里是本机路径。",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          }
+        },
+        "required": [
+          "file",
+          "plan"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "把框内的内容从输出 PDF 中永久移除，并覆盖为黑色。调用前向用户说明物理页和区域。只要外观盖住时，用 pdf_edit 添加标注。",
+      "name": "pdf_redact",
+      "parameters": {
+        "properties": {
+          "areas": {
+            "description": "原文件物理页和各页的涂黑框。",
+            "items": {
+              "properties": {
+                "page": {
+                  "description": "原文件的物理页码，从 1 起。",
+                  "maximum": 4294967295,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "rects": {
+                  "items": {
+                    "description": "原 PDF 坐标。单位 pt，左下原点，保留 CropBox 偏移。",
+                    "properties": {
+                      "height": {
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "width": {
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "page",
+                "rects"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "file": {
+            "description": "PDF 的标识，命令行里是本机路径。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "areas"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "用本机 OCR 为选中的扫描页加不可见文字层，交回可搜索的副本。",
+      "name": "pdf_searchable",
+      "parameters": {
+        "properties": {
+          "file": {
+            "description": "PDF 的标识，命令行里是本机路径。",
+            "type": "string"
+          },
+          "languages": {
+            "default": [
+              "zh-Hans",
+              "zh-Hant",
+              "en-US"
+            ],
+            "description": "按优先顺序列出 Vision 的 BCP 47 语言标记。",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "pages": {
+            "description": "",
+            "items": {
+              "description": "原文件的物理页码，从 1 起。",
+              "maximum": 4294967295,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxItems": 200,
+            "type": "array"
+          }
+        },
+        "required": [
+          "file",
+          "pages"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "按输入顺序把照片、扫描图组装成 PDF，每张一页。扫描图需要搜索时，可再用 pdf_searchable。",
+      "name": "pdf_compose_images",
+      "parameters": {
+        "properties": {
+          "files": {
+            "description": "按顺序排列的已授权图片文件标识。",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "按给定顺序拼接各份未加密 PDF 的全部页面，可同时指定输出链接、目录和部分元数据。只挑来源中的部分页或改旋转时用 pdf_edit。",
+      "name": "pdf_assemble",
+      "parameters": {
+        "properties": {
+          "files": {
+            "items": {
+              "description": "PDF 的标识，命令行里是本机路径。",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "info": {
+            "type": "object"
+          },
+          "links": {
+            "description": "链接位置和页内目标使用输出物理页码。",
+            "items": {
+              "properties": {
+                "page": {
+                  "description": "原文件的物理页码，从 1 起。",
+                  "maximum": 4294967295,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "rect": {
+                  "description": "原 PDF 坐标。单位 pt，左下原点，保留 CropBox 偏移。",
+                  "properties": {
+                    "height": {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "width": {
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "width",
+                    "height"
+                  ],
+                  "type": "object"
+                },
+                "target": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "page",
+                "rect",
+                "target"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "outline": {
+            "description": "新目录，页内目标使用输出物理页码。",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "按给定顺序复制物理页到新 PDF，允许重复。",
+      "name": "pdf_split",
+      "parameters": {
+        "properties": {
+          "file": {
+            "description": "PDF 的标识，命令行里是本机路径。",
+            "type": "string"
+          },
+          "pages": {
+            "description": "依次复制这些物理页。",
+            "items": {
+              "description": "原文件的物理页码，从 1 起。",
+              "maximum": 4294967295,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxItems": 500,
+            "type": "array"
+          }
+        },
+        "required": [
+          "file",
+          "pages"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
       "description": "找一个词或一句话，支持简繁、全角半角、连字和换行断词。整句在搜索范围内没有命中时，按同一页内共现的词查找。",
       "name": "pdf_find",
       "parameters": {
@@ -2630,6 +3588,78 @@
         "required": [
           "file",
           "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "改文字文件（txt、Markdown、字幕、.log、代码）里的几处字：把原文 old 换成 new，照原编码、BOM、换行写回，交回新文件。先用 txt_read 看原文。",
+      "name": "txt_edit",
+      "parameters": {
+        "properties": {
+          "check_only": {
+            "default": false,
+            "description": "只预览：照样生成并核对，不交文件",
+            "type": "boolean"
+          },
+          "edits": {
+            "description": "要改的几处；位置都按改之前的文件算",
+            "items": {
+              "properties": {
+                "all": {
+                  "default": false,
+                  "description": "old 出现几处就全换",
+                  "type": "boolean"
+                },
+                "cues": {
+                  "description": "只在这几条字幕里找，如 \"12\"、\"10-20\"",
+                  "type": "string"
+                },
+                "lines": {
+                  "description": "只在这几行里找 old，如 \"10-20\"、\"35\"",
+                  "type": "string"
+                },
+                "new": {
+                  "description": "换成的字；空字符串是删掉",
+                  "type": "string"
+                },
+                "old": {
+                  "description": "原文里原样的一段字，照 txt_read 读出的抄",
+                  "type": "string"
+                },
+                "section": {
+                  "description": "只在这一节或一回里找，写法同 txt_read",
+                  "type": "string"
+                },
+                "time": {
+                  "description": "只在这段时间的字幕里找，如 \"00:10:00-00:11:00\"",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "old",
+                "new"
+              ],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "encoding": {
+            "description": "强制按这个编码读写，如 gbk；不填就自己认",
+            "type": "string"
+          },
+          "file": {
+            "description": "要改的文件的路径",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "edits"
         ],
         "type": "object"
       }

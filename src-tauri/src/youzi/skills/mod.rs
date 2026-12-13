@@ -574,10 +574,16 @@ fn pdf_line(has: &dyn Fn(&str) -> bool) -> String {
     format!("{instead}\n  能用的：{}。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。{mathpix}", tools.join("，"))
 }
 
-/// Excel 工具箱's line: what this reply has of it (`has`); no excel_read, no line.
-fn excel_line(has: &dyn Fn(&str) -> bool) -> String {
-    let writes = ["excel_edit", "excel_create", "excel_format", "excel_sheet", "excel_chart", "excel_image", "excel_table"].into_iter().filter(|n| has(n)).collect::<Vec<_>>();
-    if !has("excel_read") {
+fn carded_names<'a>(cat: &'a enginekit::Catalog, engine: &str, has: &dyn Fn(&str) -> bool) -> Vec<&'a str> {
+    cat.tools.iter().filter(|(group, spec)| group == engine && enginekit::can_draft(group, spec) && has(&spec.name))
+        .map(|(_, spec)| spec.name.as_str()).collect()
+}
+
+/// Excel 工具箱's line: what this reply has of it (`has`).
+fn excel_line(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> String {
+    let writes = carded_names(cat, "excel", has);
+    let reads = has("excel_read");
+    if !reads && writes.iter().all(|n| *n == "excel_create") {
         // no table this time: only a new workbook
         return if has("excel_create") { "\n  这次没有表格可读，只能用 excel_create 新建：存到桌面，用户在对话里明确说了文件夹才写 folder。".into() } else { String::new() };
     }
@@ -588,13 +594,15 @@ fn excel_line(has: &dyn Fn(&str) -> bool) -> String {
     };
     let calc = if has("excel_calc") { "要公式的新结果用 excel_calc。" } else { "" };
     let pages = if has("excel_pages") { "看打印的样子用 excel_pages（页图）。" } else { "" };
-    format!("\n  先 excel_outline 看结构，再按行号 excel_read、按字 excel_find。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。行号、列字母一律是文件里的物理位置。{write}{calc}{pages}")
+    let read = if reads { "先 excel_outline 看结构，再按行号 excel_read、按字 excel_find。" } else { "" };
+    format!("\n  {read}file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。行号、列字母一律是文件里的物理位置。{write}{calc}{pages}")
 }
 
-/// Word 工具箱's line: what this reply has of it (`has`); no word_read and no word_create, no line.
-fn word_line(has: &dyn Fn(&str) -> bool) -> String {
-    let writes = enginekit::WORD_WRITES.into_iter().filter(|n| has(n)).collect::<Vec<_>>();
-    if !has("word_read") {
+/// Word 工具箱's line: what this reply has of it (`has`).
+fn word_line(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> String {
+    let writes = carded_names(cat, "word", has);
+    let reads = has("word_read");
+    if !reads && writes.iter().all(|n| *n == "word_create") {
         // no document this time: only a new one
         return if has("word_create") { "\n  这次没有 Word 可读，只能用 word_create 新建：存到桌面，用户在对话里明确说了文件夹才写 folder。".into() } else { String::new() };
     }
@@ -604,7 +612,8 @@ fn word_line(has: &dyn Fn(&str) -> bool) -> String {
         format!("改用 {}：直接改，这条回答结束时写进文件，用户能一键撤销（文件开着或在受保护的地方时放进确认卡片，工具结果会说）；check_only 只预览。修订、批注署名「{}」。", writes.join("、"), enginekit::AUTHOR)
     };
     let pages = if has("word_pages") { "看排出来的样子用 word_pages（页图）。" } else { "" };
-    format!("\n  先 word_outline 看结构，再按段落编号 word_read、按字 word_find。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。段落编号一律是文件里的物理位置。{write}{pages}")
+    let read = if reads { "先 word_outline 看结构，再按段落编号 word_read、按字 word_find。" } else { "" };
+    format!("\n  {read}file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。段落编号一律是文件里的物理位置。{write}{pages}")
 }
 
 /// `instructions` with the engine tools this reply has (`has`: by name) and the SKILL.md of each (`skill_md`: by key).
@@ -616,11 +625,12 @@ pub fn instructions_with(skills: &[&Skill], forced: &[String], has: &dyn Fn(&str
     let mut s = String::from("【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。");
     // PDFs are the PDF 工具箱's only while it can read one (files.rs `run`, knowledge.rs)
     let pdf = has("pdf_read");
+    let cat = enginekit::known();
     for sk in skills {
         let tools = match sk.key {
             PDF => pdf_line(has),
-            EXCEL => excel_line(has),
-            WORD => word_line(has),
+            EXCEL => excel_line(&cat, has),
+            WORD => word_line(&cat, has),
             _ => String::new(),
         };
         if [PDF, EXCEL, WORD].contains(&sk.key) && tools.is_empty() {

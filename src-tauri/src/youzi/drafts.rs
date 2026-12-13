@@ -1,12 +1,10 @@
-//! Excel 工具箱's and Word 工具箱's changes: the installed engine's write tools (excel_edit, excel_create,
-//! excel_format, excel_sheet, excel_chart, excel_image, excel_table; word_edit, word_create, word_table, word_comment,
-//! word_revise, word_fill, word_image, word_update: enginekit.rs `WORD_WRITES`; agent-engine 1.2.0, each result's
-//! `items` is what the card shows). A reply changes one file (work.rs `file_edits`, one per reply):
+//! Excel and Word write tools whose results give `items`: the card shows those items.
+//! A reply changes one file (work.rs `file_edits`, one per reply):
 //! - The file: one the question may change (skills/toolbox.rs `editable_excel`: .xlsx/.xlsm/.csv/.tsv; `editable_word`:
 //!   .docx/.docm; an attachment's original, a 知识库 file), named as there; or the workbook / document this reply's
 //!   excel_create / word_create made (its `<name>.xlsx` / `<name>.docx`). A Word tool never takes a workbook, nor the
 //!   other way round.
-//! - Word: word_edit's and word_comment's `author` is always 「柚子」; word_create's items (one per paragraph) go into the
+//! - Word: tools that sign changes use 「柚子」 as their `author`; word_create's items (one per paragraph) go into the
 //!   card as one row showing the request's Markdown (`preview`). word_fill changes the template it fills, like any
 //!   other file.
 //! - Each call really runs, on the reply's latest version of it (`Draft`: the original first, then each step's output
@@ -205,7 +203,10 @@ fn split_deletes(args: &mut Value) {
 /// Which file a write call changes, checked against the reply's card (one file per reply), and (its first step) whether
 /// 柚子 writes it itself (`place`). `files`: what this tool's toolbox may change (Excel's or Word's). A new file goes into
 /// `args.folder` (Pomelo's own: chat.rs resolves it, allowed or asked; taken out here), else the Desktop.
-pub fn plan(conn: &Connection, draft: &Draft, files: &[Editable], tool: &str, args: &Value, place: &Place) -> Result<Plan, String> {
+pub fn plan(conn: &Connection, draft: &Draft, files: &[Editable], tool: &str, args: &Value, place: &Place, cat: &Catalog) -> Result<Plan, String> {
+    if !cat.get(tool).is_some_and(|(engine, spec)| enginekit::can_draft(engine, spec)) {
+        return Err("柚子还接不了这个工具改出来的文件（以后的版本接上）。换别的办法，或告诉用户。".into());
+    }
     let mut args = if args.is_object() { args.clone() } else { json!({}) };
     let folder = args.as_object_mut().and_then(|o| o.remove("folder")).and_then(|f| f.as_str().map(str::to_string)).filter(|f| !f.trim().is_empty());
     if let Some(e) = work::edit_of(conn, draft.run_id)?.filter(|e| e.state != "pending") {
@@ -214,8 +215,8 @@ pub fn plan(conn: &Connection, draft: &Draft, files: &[Editable], tool: &str, ar
     if !is_word(tool) {
         split_deletes(&mut args);
     }
-    if enginekit::AUTHORED.contains(&tool) {
-        args["author"] = json!(enginekit::AUTHOR);
+    if let Some(author) = cat.overrides.get(tool).and_then(|change| change.defaults.as_ref()).and_then(|values| values.get("author")) {
+        args["author"] = author.clone();
     }
     let check_only = args["check_only"].as_bool().unwrap_or(false);
     let card = work::edit_of(conn, draft.run_id)?;

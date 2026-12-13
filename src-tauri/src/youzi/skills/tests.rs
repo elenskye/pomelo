@@ -123,7 +123,9 @@ fn tools_instructions_and_the_mock() {
     assert!(text.contains("general-word-toolkit") && !none.contains("word_"), "{text}");
     // …and a reply with only some of its tools has just those
     let word = instructions_with(&all, &[], &|n| ["word_read", "word_edit", "word_create"].contains(&n), &|k| md::default(k).to_string());
-    assert!(word.contains("general-word-toolkit（word_*）") && word.contains("word_outline 看结构") && word.contains("改用 word_edit、word_create：直接改") && word.contains("署名「柚子」") && !word.contains("word_pages"), "{word}");
+    assert!(word.contains("general-word-toolkit（word_*）") && word.contains("word_outline 看结构") && word.contains("改用 word_create、word_edit：直接改") && word.contains("署名「柚子」") && !word.contains("word_pages"), "{word}");
+    let word = instructions_with(&all, &[], &|n| ["word_format", "word_style", "word_math_edit", "word_clean", "word_compare", "word_note", "word_ref"].contains(&n), &|k| md::default(k).to_string());
+    assert!(word.contains("改用 word_math_edit、word_note、word_ref：直接改"), "{word}");
     let new_only = instructions_with(&all, &[], &|n| n == "word_create", &|k| md::default(k).to_string());
     assert!(new_only.contains("这次没有 Word 可读，只能用 word_create 新建"), "{new_only}");
     assert_eq!(mock_calls("把这些存成 Word", "")[0].0, "word_create");

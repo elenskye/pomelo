@@ -90,12 +90,12 @@
 
 ## 柚子
 
-- **工具和提示词清单**：`tools::tests` 的 `offers_as_before` 拿各场景给出的工具和规则，和 `src-tauri/src/youzi/tools/snapshots/` 一字一字对。引擎工具在测试里用的清单是 `enginekit::built_in_manifest`：引擎各 crate 自己的（pdf、web、word、txt、excel，顺序和装好的同版本 `engine` 一样；所以 dev-dependencies 有 engine-txt、engine-web），快照和 `the_chat_tool_set_fits_the_mock_window` 量的都是它；升引擎的 tag 后快照会跟着大变。只有有意改了给哪些工具、哪段规则时才重写快照：`POMELO_SNAPSHOT_WRITE=1 cargo test --manifest-path src-tauri/Cargo.toml offers_as_before`，再用 `git diff` 看改的是不是只有想改的。提示词：`youzi::prompts`。
+- **工具和提示词清单**：`tools::tests` 的 `offers_as_before` 把各场景的工具和规则跟 `src-tauri/src/youzi/tools/snapshots/` 逐字比。快照和 `the_chat_tool_set_fits_the_mock_window` 都用 `enginekit::built_in_manifest`，相当于引擎开关全开，覆盖了默认关闭但可以打开的工具。确认是有意变化才用 `POMELO_SNAPSHOT_WRITE=1 cargo test --manifest-path src-tauri/Cargo.toml offers_as_before` 重写，再看 `git diff`。提示词见 `youzi::prompts`。
 - **入口**：`?mock#/youzi`（加 `&youzi=ready` 跳过选模型，`&youzi=first` 主对话和记忆本都是空的），手册 `#/youzi/handbook`，速记小窗的「提示词」在 `capture.html?mock&youzi=ready`。模拟模型认问题里的哪些话（开子对话、委派、问我、改文件、想起了、面板帮手……）读 `youziMock.ts`。Rust 测试名和模块名一致（`talk`、`library`、`schedule`、`delegate`、`own`、`act`、`ask`、`memory`、`tidy`、`recall`、`skills::mine`、`assist`……）；`youzi::store` 的升级脚本用编的旧库测。
 - **问我（ASK）**：先 `window.__TAURI_INTERNALS__.invoke('youzi_cloud_key_save', { service: 'deepSeek', key: 'x' })` 和 `youzi_select` 选云端模型，再问「问我测试」。真模型（先问我）：`POMELO_CLOUD_KEY_FILE=… POMELO_ASK_OUT=<文件>` 跑 `real_ask`，报告放 `~/Downloads/ASK 测试/`。
 - **在真实窗口里点柚子**：`?mock` 里柚子做的不进 ⌘Z；打包版用临时数据目录时模拟的云端模型窗口是 64K，整套工具放得下，同样几句能在真实窗口里点。
 - **模拟模型认提示词里的字**：整理的摘要、分段阅读、「同一个月」几处按提示词原文认请求类型，手册里把这几段改得面目全非后模拟版回通用的话（真模型不受影响）。
-- **Excel、Word 工具箱和直接改**：Rust：`drafts`（真调装好的 `engine`、写完读回来比；装着的 `engine` 太旧时跳过，`ENGINE_BIN=<agent-engine>/target/release/engine` 指一份新构建的才真跑）、`fileundo`、`chat` 的 `a_scheduled_task_changes_a_file_itself`。写出来的文件对不对归引擎自己的验收；借本机 Excel、Word 的工具测试里不给。测试只用临时目录里的假桌面、假废纸篓和假的在跑的 App（`Place::test`）。
+- **Excel、Word 工具箱和直接改**：Rust 跑 `drafts`、`fileundo` 和 `a_scheduled_task_changes_a_file_itself`。`drafts` 在模拟模式下真调 1.3.0 以上的 `engine`、写完读回来比，可以用 `ENGINE_BIN=<agent-engine>/target/release/engine` 指定构建。文件内容由引擎验收。卡片测试只用临时目录里的假桌面、假废纸篓和假的在跑的 App（`Place::test`）。
 - **定时任务**：`#/youzi/schedules`，建一个「联网查最新的新闻，存成 Excel」的任务立即运行，看它写的对话里的卡片；年度总结的「留对话」开着、关着各立即运行一次。
 - **流程图**：`every_flow_joins_its_own_steps`；改了 Rust 里的流程，跑 `skill_flows_json -- --ignored --nocapture` 拿 JSON，替换 `src/dev/youziBookMock.ts` 里 `P_SKILLS` 的 `flow`（年度总结换 `youziScheduleMock.ts` 的 `pYearlyFlow`）。
 - **本地 MCP**：Rust `mcp` 和 `cargo test --test mcp`（真的起 `pomelo-mcp`，编的数据）。打包版接 Claude Code 用临时的配置文件、不改它的设置：`claude -p "…" --mcp-config <临时 json> --strict-mcp-config`，json 里 `command` 是包里的 `pomelo-mcp`、`env` 的 `POMELO_DATA_DIR` 指编的数据，不碰真实数据目录。不经柚儿园、直接拿编的数据试 Muse：`POMELO_MCP_SAMPLE=<空文件夹> cargo test --lib mcp::tests::sample_folder -- --ignored` 编数据，`POMELO_DATA_DIR=<那个文件夹> pomelo-mcp --http`，再 `cloudflared tunnel --url http://127.0.0.1:8767`（临时地址，不要登录），站主在 Muse App 加 `<地址>/mcp`。

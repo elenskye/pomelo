@@ -510,7 +510,7 @@ impl TestHost {
         if cat.get(name).is_some_and(|(_, s)| s.effects.writes != engine_core::tool::Writes::None) {
             let (what, files) = if name.starts_with("word_") { ("Word 工具箱", &self.word_files) } else { ("Excel 工具箱", &self.excel_files) };
             let draft = self.draft.get_or_insert_with(|| crate::youzi::drafts::Draft::new(self.run_id));
-            let plan = match crate::youzi::drafts::plan(youzi, draft, files, name, &args, &self.place) {
+            let plan = match crate::youzi::drafts::plan(youzi, draft, files, name, &args, &self.place, &cat) {
                 Ok(p) => p,
                 Err(e) => return failed(e),
             };

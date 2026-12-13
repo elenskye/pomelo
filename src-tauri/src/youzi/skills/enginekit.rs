@@ -4,10 +4,10 @@
 //! tools show after a restart); one that wasn't is read again after `RETRY`. Each engine's tools go with the 插件库 skill for that kind of file
 //! (`skill_of`): pdf → PDF 工具箱 (general-pdf-toolkit, 1.2.0), word → Word 工具箱, txt → 文本工具箱, excel → Excel 工具箱,
 //! web → 联网搜索; a new engine → 读文件. They are offered when their skill is (its switches, its keys).
-//! - The tools that change no file (`effects.writes = none`), and Excel's and Word's write tools once they give `items`
-//!   (agent-engine 1.2.0's mark, `CARDED`; Word's only `WORD_WRITES`): those only propose, into the reply's card
-//!   (drafts.rs). The other write tools stay off. Word's revisions and comments are signed 「柚子」 (`AUTHOR`: the
-//!   default here, and drafts.rs sets it on every call). The paid ones (Mathpix, Tavily) only in the real app (mock mode
+//! - The engine's switches decide what's in the catalog (`caller: "pomelo"` on lists and calls).
+//!   Compatible Excel and Word write tools use the reply's card (drafts.rs). Other write tools tell the model
+//!   Pomelo can't handle their changes yet. Word's author defaults to 「柚子」 where it signs changes,
+//!   and drafts.rs uses that name when writing. The paid ones (Mathpix, Tavily) only in the real app (mock mode
 //!   has no simulated service here), Mathpix only with its keys (Pub2MD's), Tavily's with 联网搜索's key.
 //! - Borrowing this Mac's Excel or Word (`BORROWS`, and `recalc` on any tool) only in the real app: mock mode (the dev
 //!   app, tests, a `POMELO_DATA_DIR` build) never opens them. excel_pages' and word_pages' page images are like
@@ -48,19 +48,13 @@ pub const MATHPIX: [&str; 2] = ["pdf_mathpix_quote", "pdf_mathpix"];
 pub const BORROWS: [&str; 4] = ["excel_calc", "excel_pages", "word_pages", "word_update"];
 /// The tools that hand back page images (a cloud model's only).
 const PAGES: [&str; 2] = ["excel_pages", "word_pages"];
-/// The engines whose write tools propose into the reply's card (when they give `items`).
-const CARDED: &[&str] = &["excel", "word"];
-/// Word's write tools 柚子 gets (the others — style, format, notes, references, formulas, clean, compare — stay off).
-pub const WORD_WRITES: [&str; 8] = ["word_edit", "word_create", "word_table", "word_comment", "word_revise", "word_fill", "word_image", "word_update"];
 /// Who Word's revisions and comments are by.
 pub const AUTHOR: &str = "柚子";
-/// The tools that sign what they write (`author`).
-pub const AUTHORED: [&str; 2] = ["word_edit", "word_comment"];
 /// The account names of the Mathpix keys in the keychain (filled in on Pub2MD's page, used by both).
 pub const ID_ACCOUNT: &str = "mathpix-id";
 pub const KEY_ACCOUNT: &str = "mathpix-key";
 /// The lowest `engine` this Pomelo works with.
-pub const MIN_VERSION: &str = "1.0.0";
+pub const MIN_VERSION: &str = "1.3.0";
 /// A page's text attachment inlined at most (characters).
 const INLINE_CHARS: usize = 6000;
 /// A list that couldn't be read is read again after this long.
@@ -94,24 +88,19 @@ impl Catalog {
     pub fn from_manifest(engine: Option<Engine>, manifest: &Manifest) -> Result<Catalog, String> {
         let raw: Vec<ToolSpec> = manifest.tools.iter().map(|t| t.spec.clone()).collect();
         let mut o = Overrides::new();
-        for t in &manifest.tools {
-            if t.spec.effects.writes != Writes::None && !carded(t) {
-                o.insert(t.spec.name.clone(), Override { disabled: true, ..Override::default() });
-            }
-        }
         // pdf_read's default, when the list has the tool (an override for a tool that isn't there spoils the whole list)
         if manifest.get("pdf_read").is_some_and(|t| t.spec.effects.writes == Writes::None) {
             o.insert("pdf_read".into(), Override { defaults: json!({ "ocr": true }).as_object().cloned(), ..Override::default() });
         }
         // Word's revisions and comments: 柚子's
-        for name in AUTHORED {
-            if manifest.get(name).is_some_and(|t| carded(t) && t.spec.params["properties"].get("author").is_some()) {
-                o.insert(name.into(), Override { defaults: json!({ "author": AUTHOR }).as_object().cloned(), ..Override::default() });
+        for t in &manifest.tools {
+            if t.engine == "word" && carded(&t.engine, &t.spec) && t.spec.name != "word_revise" && t.spec.params["properties"].get("author").is_some() {
+                o.insert(t.spec.name.clone(), Override { defaults: json!({ "author": AUTHOR }).as_object().cloned(), ..Override::default() });
             }
         }
         // the engine changed a tool so that Pomelo's override no longer fits it: only that override goes, the tools stay
         if overrides::apply(&raw, &o).is_err() {
-            o.retain(|name, change| change.disabled || overrides::apply(&raw, &Overrides::from([(name.clone(), change.clone())])).is_ok());
+            o.retain(|name, change| overrides::apply(&raw, &Overrides::from([(name.clone(), change.clone())])).is_ok());
         }
         let specs = overrides::apply(&raw, &o).map_err(|e| format!("Pomelo 对引擎工具的覆盖和清单对不上：{e:?}"))?;
         let tools = specs.into_iter().filter_map(|s| Some((manifest.get(&s.name)?.engine.clone(), s))).collect();
@@ -127,14 +116,19 @@ impl Catalog {
     }
 }
 
-/// A write tool whose changes go into the reply's card: one of `CARDED`'s that gives `items` (Word's: `WORD_WRITES`).
-fn carded(t: &engine_core::runtime::RemoteSpec) -> bool {
-    CARDED.contains(&t.engine.as_str()) && t.spec.result_schema["properties"].get("items").is_some() && (t.engine != "word" || WORD_WRITES.contains(&t.spec.name.as_str()))
+/// Excel and Word write tools with changes the card can display.
+fn carded(engine: &str, spec: &ToolSpec) -> bool {
+    matches!(engine, "excel" | "word") && spec.effects.writes == Writes::NewBytes && spec.result_schema["properties"].get("items").is_some()
+}
+
+/// The card changes one target file and must be able to replay it with unticked changes removed.
+pub fn can_draft(engine: &str, spec: &ToolSpec) -> bool {
+    carded(engine, spec) && !matches!(spec.name.as_str(), "word_format" | "word_style" | "word_clean" | "word_compare")
 }
 
 /// Finds `engine`, checks its version, reads its list.
-pub fn load() -> Catalog {
-    let Some(engine) = Engine::find() else {
+fn load(engine: Option<Engine>, mode: Mode) -> Catalog {
+    let Some(engine) = engine else {
         return Catalog::unavailable("没装 engine");
     };
     let read = || -> Result<Catalog, String> {
@@ -143,7 +137,8 @@ pub fn load() -> Catalog {
         if !engine_core::runtime::at_least(&version, MIN_VERSION) {
             return Err(format!("engine {version} 太旧"));
         }
-        Catalog::from_manifest(Some(engine.clone()), &engine.manifest(&Context::default())?)
+        let context = Context { caller: Some("pomelo".into()), ledger: app_and_ledger(mode).1, ..Default::default() };
+        Catalog::from_manifest(Some(engine.clone()), &engine.manifest(&context)?)
     };
     read().unwrap_or_else(Catalog::unavailable)
 }
@@ -169,7 +164,7 @@ pub fn catalog() -> Arc<Catalog> {
     #[cfg(test)]
     let c = Arc::new(built_in());
     #[cfg(not(test))]
-    let c = Arc::new(load());
+    let c = Arc::new(load(Engine::find(), super::super::mode(std::env::var_os(crate::paths::DATA_DIR_ENV).is_some())));
     *CATALOG.lock().unwrap_or_else(|e| e.into_inner()) = Some((c.clone(), Instant::now()));
     c
 }
@@ -203,14 +198,12 @@ pub fn built_in_manifest() -> Manifest {
     Manifest { version: engine_core::VERSION.into(), features: Default::default(), tools, skipped: vec![] }
 }
 
-/// The installed `engine`'s list when its Excel and Word write tools give `items` (1.2.0), for the tests that propose
-/// into a card; None (the test says so and passes) when it is older: `pnpm check` stays green before 1.2.0 is
-/// installed, and `ENGINE_BIN=<a 1.2.0 build>` runs them.
+/// The installed engine's list for the tests that propose into a card.
 #[cfg(test)]
 pub fn carding_for_tests() -> Option<Catalog> {
     let c = installed_for_tests()?;
-    if !c.has("excel_edit") || !c.has("word_edit") {
-        eprintln!("skipped: 装着的 engine 的 excel_edit、word_edit 没有 items（要 agent-engine 1.2.0；ENGINE_BIN 指一个新的构建来跑）");
+    if !["excel_edit", "word_edit"].iter().all(|name| c.get(name).is_some_and(|(engine, spec)| can_draft(engine, spec))) {
+        eprintln!("skipped: engine 清单没有能出卡片的 excel_edit 和 word_edit");
         return None;
     }
     Some(c)
@@ -232,7 +225,7 @@ pub fn installed_for_tests() -> Option<Catalog> {
         return None;
     }
     const HOW: &str = "装：agent-engine 的 scripts/install.sh；不跑要它的测试：POMELO_SKIP_ENGINE_TESTS=1";
-    let c = load();
+    let c = load(Engine::find(), Mode::Mock);
     if let Some(why) = &c.problem {
         panic!("这个测试要装好的 engine：{why}。{HOW}");
     }
@@ -297,7 +290,7 @@ pub fn skill_of(name: &str) -> &'static str {
     }
 }
 
-/// A tool that changes a file: only Excel's and Word's that propose into the card are in the list (`carded`).
+/// A tool that changes a file, whether or not Pomelo can handle its output.
 pub fn writes(name: &str) -> bool {
     known().get(name).is_some_and(|(_, s)| s.effects.writes != Writes::None)
 }
@@ -522,7 +515,7 @@ pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], k
         read.push(a.path.clone());
     }
     let (app, ledger) = who;
-    let mut context = Context { app: Some(app), read, ledger, overrides: cat.overrides.clone(), ..Context::default() };
+    let mut context = Context { app: Some(app), caller: Some("pomelo".into()), read, ledger, overrides: cat.overrides.clone(), ..Default::default() };
     if let Some((id, key)) = &keys.mathpix {
         context.keys.insert("mathpix_app_id".into(), id.clone());
         context.keys.insert("mathpix_app_key".into(), key.clone());
@@ -744,12 +737,12 @@ mod tests {
     }
 
     #[test]
-    fn the_engines_tools_go_with_their_skills_and_change_no_file() {
+    fn the_engines_tools_go_with_their_skills_even_if_they_write() {
         use crate::youzi::skills::{FILES, PDF};
         let defs = definitions(&[PDF]);
         let names: Vec<&str> = defs.iter().filter_map(|d| d["function"]["name"].as_str()).collect();
         assert!(names.contains(&"pdf_read") && names.contains(&"pdf_find") && names.contains(&"pdf_mathpix"), "{names:?}");
-        assert!(!names.contains(&"pdf_edit") && !names.contains(&"pdf_split"), "no tool that writes: {names:?}");
+        assert!(names.contains(&"pdf_edit") && names.contains(&"pdf_split"), "{names:?}");
         assert!(definitions(&[FILES]).is_empty());
         assert_eq!(skill_of("pdf_read"), PDF);
         assert!(metered("pdf_mathpix") && !metered("pdf_mathpix_quote"));
@@ -788,7 +781,35 @@ mod tests {
         read.spec.examples.clear();
         let cat = Catalog::from_manifest(None, &m).unwrap();
         assert!(cat.has("pdf_read") && cat.has("pdf_find") && !cat.overrides.contains_key("pdf_read"));
-        assert!(!cat.has("pdf_edit") && cat.overrides["pdf_edit"].disabled, "the tools that write stay off");
+        assert!(cat.has("pdf_edit") && !cat.overrides.contains_key("pdf_edit"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lists_and_calls_send_pomelo_and_the_runs_ledger() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::db::tests::temp_dir("enginekit-context");
+        let bin = dir.join("engine");
+        std::fs::write(&bin, r#"#!/bin/sh
+case "$1" in
+    version) printf '%s\n' '{"version":"1.3.0"}' ;;
+    tools) cat > "$0.tools.json"; printf '%s\n' '{"version":"1.3.0","tools":[]}' ;;
+    call) cat > "$0.call.json"; printf '%s\n' '{"text":"ok"}' ;;
+    *) exit 1 ;;
+esac
+"#).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        for (mode, ledger) in [(Mode::Mock, Some("off")), (Mode::Real, None)] {
+            let cat = load(Some(Engine::at(&bin)), mode);
+            assert!(cat.problem.is_none(), "{:?}", cat.problem);
+            let out = call_with(&cat, "pdf_info", &json!({}), &[], &Keys::default(), app_and_ledger(mode), false, &|| false).unwrap();
+            assert!(matches!(out, Called::Done(_)), "{out:?}");
+            for file in ["engine.tools.json", "engine.call.json"] {
+                let context: Value = serde_json::from_slice(&std::fs::read(dir.join(file)).unwrap()).unwrap();
+                assert_eq!(context["caller"], "pomelo", "{file}");
+                assert_eq!(context.get("ledger").and_then(Value::as_str), ledger, "{file}");
+            }
+        }
     }
 
     #[test]
@@ -807,6 +828,7 @@ mod tests {
     fn reads_and_finds_become_page_citations_with_boxes_and_images() {
         let Some(cat) = installed_for_tests() else { return };
         assert!(cat.get("pdf_read").is_some() && cat.get("word_read").is_some());
+        assert!(!cat.has("pdf_edit"), "the engine's default switch is off");
         let dir = crate::db::tests::temp_dir("enginekit-run");
         let all = allowed(&dir);
         let done = |c: Result<Called, String>| match c.unwrap() {

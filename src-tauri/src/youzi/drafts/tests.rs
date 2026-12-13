@@ -1,5 +1,5 @@
-//! drafts.rs with the installed `engine` (`enginekit::carding_for_tests`: skipped, saying so, before agent-engine 1.2.0;
-//! `ENGINE_BIN` points at a build to run them). Files in a temporary folder only; nothing opens Excel or Word (mock
+//! drafts.rs with the installed `engine` (`ENGINE_BIN` can point at a 1.3.0 build).
+//! Files in a temporary folder only; nothing opens Excel or Word (mock
 //! mode, no recalc, no excel_calc / excel_pages / word_pages / word_update). A bench's file is held for a click (mock
 //! mode's rule, outside its folders) unless `direct`: the card's own tests; the direct ones (2.1.0 P6) at the end.
 
@@ -10,6 +10,25 @@ use crate::youzi::store::tests::memory_db;
 use crate::youzi::work::EditItem;
 use calamine::{Data, Reader as _};
 use std::io::Write as _;
+
+#[test]
+fn an_enabled_pdf_edit_leaves_the_file_and_draft_alone() {
+    let cat = Catalog::from_manifest(None, &enginekit::built_in_manifest()).unwrap();
+    assert!(cat.has("pdf_edit"));
+    let dir = crate::db::tests::temp_dir("drafts-pdf-edit");
+    let path = dir.join("合同.pdf");
+    let bytes = crate::youzi::pdf::tests::sample_pdf(&["Original text"]);
+    std::fs::write(&path, &bytes).unwrap();
+    let conn = memory_db();
+    let run = begin_run(&conn, None, "改 PDF", "local:x", "X").unwrap();
+    let draft = Draft::new(run.run_id);
+    let files = [Editable { name: "合同.pdf".into(), path: path.display().to_string(), from: "附件".into() }];
+    let err = plan(&conn, &draft, &files, "pdf_edit", &json!({ "file": "合同.pdf" }), &Place::test(&dir), &cat).unwrap_err();
+    assert_eq!(err, "柚子还接不了这个工具改出来的文件（以后的版本接上）。换别的办法，或告诉用户。");
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 1);
+    assert!(!draft.dir.exists() && work::edit_of(&conn, run.run_id).unwrap().is_none());
+}
 
 pub fn zipped(parts: &[(&str, &str)]) -> Vec<u8> {
     let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -80,7 +99,7 @@ fn direct(tag: &str, name: &str, bytes: &[u8]) -> Option<Bench> {
 impl Bench {
     /// One write call as chat.rs runs it: the text for the model, whether the card changed.
     fn propose(&mut self, tool: &str, args: Value) -> Result<(String, bool), String> {
-        let plan = plan(&self.c, &self.draft, &self.files, tool, &args, &self.place)?;
+        let plan = plan(&self.c, &self.draft, &self.files, tool, &args, &self.place, &self.cat)?;
         let mut allowed = vec![];
         self.draft.over(&mut allowed);
         match call(&self.cat, &plan, &allowed, who(), &|| false)? {

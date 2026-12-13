@@ -11,7 +11,7 @@
 | 数据和柚子 | Rust + SQLite；柚子由 Rust 直接连云端模型、收流式回复 |
 | 读写文件 | 共用引擎 agent-engine（见下）；系统自带的 `textutil`、`sips`；见字如面的 PDF 用系统的 WebKit 排版，Word 自己写（`modules/articles/docx.rs`），不为它加依赖 |
 
-**引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 最新的 tag（规则见 `CLAUDE.md`「引擎」），编进来 engine-core、engine-pdf（`pdfium`：补连字，静态链进 App，许可证随 App 带在 `THIRD_PARTY.txt`；`fake`：模拟运行方式的 Mathpix）、engine-excel、engine-word；dev-dependencies 另有 engine-pdf 的 `samples`、engine-txt、engine-web（只为测试里的工具清单，见 `testing.md`「柚子」）。柚子的引擎工具不编进来，走装好的 `engine` 命令（见「柚子（AI）」的「引擎工具」）。
+**引擎**：开发中 `src-tauri/Cargo.toml` 用 `[patch]` 指向本机的 agent-engine 1.3.0，发版时改钉已推的 tag（见 `CLAUDE.md`「引擎」）。编进来 engine-core、engine-pdf（`pdfium` 补连字，静态链进 App，许可证随 App 带在 `THIRD_PARTY.txt`，`fake` 用于模拟 Mathpix）、engine-excel、engine-word。测试另用 engine-pdf 的 `samples`、engine-txt、engine-web（见 `testing.md`「柚子」）。
 
 ## 分层
 
@@ -162,7 +162,7 @@
 - **问我**（`ask.rs`）：等回答期间生成位置一直占着；退出后的回答当新消息发，所以不存模型的中间状态。
 - **提示词清单**（`prompts.rs`）：改过的连当时内置的那份一起存（`base`），程序升级后内置的变了，手册里出点让我选「换成新的」或「保留我的」。
 - **技能**（`skills/`）：点名的在系统消息里写明必须先用（不用 `tool_choice: required`，有的服务不认）。我的技能只能勾对话能用的工具，定时任务只认开了「自动」的。
-- **引擎工具**（`skills/enginekit.rs`，细则在它开头）：柚子的 `pdf_*`、`word_*`、`txt_*`、`excel_*`、`web_*` 来自装好的 `engine` 命令，不编进 Pomelo：读一次 `engine tools` 留到退出，重装 `engine` 后重开 Pomelo 就有新工具。每个引擎的工具跟那类文件的技能走；只给不改文件的，Excel、Word 的写工具除外（见「Work」）。花钱照引擎的规矩：引擎说要问时先出「问我」卡片，同意了再调；账本在引擎里，所有 App 共用。没装、太旧就不给，手册「技能」上写原因。
+- **引擎工具**（`skills/enginekit.rs`）来自装好的 `engine`（最低 1.3.0）。读清单和调用都交 `caller: "pomelo"` 和同一账本设置，正式版用共用账本，模拟用 `off`。引擎开关决定清单内容，插件和运行场景决定在哪里给。读到的清单留到退出。还接不了的写工具在调用时只回模型一句话，原文件不动。花钱照引擎的规矩，该问时先出「问我」卡片。引擎没装或太旧，手册「技能」上写原因。
 - **查数据**（`data.rs`）：Rust 先查能不能读、能不能发云端，再查、截短交回。钱来钱往的云端按收支、资产两块算，查询、页面、卡片、搜索结果各按自己那块挡。
 - **面板帮手**（`assist.rs`）：界面只传编号，回答读成字段再查一遍（日期真实、名字对上、链接是句子里写了的）。呦呦漫游「只帮忙、不读」（`HELP_ONLY`）。
 - **定时**（`schedule.rs`）：和发消息走同一条路，只是只读、系统消息说我不在。简报不占对话的生成位置；年度总结放不下就先按月整理要点再写全年。

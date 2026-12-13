@@ -211,11 +211,14 @@ impl AppHost<'_> {
         }
     }
 
-    /// Excel 工具箱's and Word 工具箱's write tools (drafts.rs): the call runs off the lock on the reply's latest version;
-    /// what it made goes into the card (or, rejected or a preview, only to the model).
+    /// Write tools go through drafts.rs, which checks whether Pomelo can put the result into a card.
     async fn engine_write(&mut self, name: &str, args: &serde_json::Value, allowed: &[skills::enginekit::Allowed]) -> data::Answer {
         use skills::enginekit;
-        let (what, files) = if name.starts_with("word_") { ("Word 工具箱", &self.word_files) } else { ("Excel 工具箱", &self.excel_files) };
+        let (what, files) = match name.split_once('_').map(|(engine, _)| engine) {
+            Some("word") => ("Word 工具箱", self.word_files.as_slice()),
+            Some("excel") => ("Excel 工具箱", self.excel_files.as_slice()),
+            _ => ("引擎", &[][..]),
+        };
         let failed = |text: String| data::Answer::failed(format!("{what} · {name} · 没成"), format!("没成：{text}"));
         if self.reads_only {
             return failed("你只能读文件，不能改或新建。".into());
@@ -235,13 +238,14 @@ impl AppHost<'_> {
         let st = self.app.state::<AppState>();
         let place = &self.place;
         let shared = self.shared;
-        let plan = match st.youzi.with_db(|c| super::super::drafts::plan(c, &shared.draft.lock().unwrap_or_else(|e| e.into_inner()), files, name, args, place)) {
+        let cat = enginekit::known();
+        let plan = match st.youzi.with_db(|c| super::super::drafts::plan(c, &shared.draft.lock().unwrap_or_else(|e| e.into_inner()), files, name, args, place, &cat)) {
             Ok(p) => p,
-            Err(e) => return failed(e),
+            Err(e) => return data::Answer::failed(format!("{what} · {name} · 没成"), e),
         };
         let who = enginekit::app_and_ledger(st.youzi.mode);
         let (p, a, done) = (plan.clone(), allowed.to_vec(), self.shared.done.clone());
-        let called = tauri::async_runtime::spawn_blocking(move || super::super::drafts::call(&enginekit::known(), &p, &a, who, &|| done.load(std::sync::atomic::Ordering::SeqCst))).await;
+        let called = tauri::async_runtime::spawn_blocking(move || super::super::drafts::call(&cat, &p, &a, who, &|| done.load(std::sync::atomic::Ordering::SeqCst))).await;
         let out = match called {
             Ok(Ok(engine_core::runtime::Called::Done(out))) => out,
             Ok(Ok(engine_core::runtime::Called::Failed(e))) => return enginekit::failed(name, &e),
