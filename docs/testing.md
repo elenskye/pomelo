@@ -64,7 +64,7 @@
 每块列入口和 Rust 测试名，具体点什么、看什么读对应的 `*Mock.ts` 和测试。
 
 - **见字如面**：`?mock#/articles`（一篇加密的，`&vault=open` 时能看）。Rust：`modules::articles`、`modules::tags`。改了存盘或那一篇的读取，照这样走一遍：新写一篇（先写正文、后补标题、加图片）→ 换到别的页再回来 → 再点一次列表里开着的那行，每一步正文都要是最新的，`attachments_usage` 的 `unused` 是 0。双指滑动用 `WheelEvent`（`deltaX` 先变大再慢慢变小）模拟，鼠标拖用 `PointerEvent`（`pointerType: 'mouse'`）。搬家：`real_bear_import` 只读地核对真的 Bear（不设 `POMELO_BEAR_INTO` 时搬进内存里的库和临时文件夹；设了就搬进那个数据目录，先留「导入前」备份，App 要关着）。导出：PDF 的样子在浏览器里看 `/print.html?mock&id=4&style=pomelo|print&toc&header&meta&repeat=3`（`window.__laid` 是页数、链接和书签；加 `&word` 看拆给 Word 的块）。真的 PDF / Word 只能在打包版里出：临时数据目录打开时带 `POMELO_TRY_EXPORT='{"target":{"all":true},"options":{"format":"pdf","style":"pomelo","toc":true,"header":true,"meta":true,"dest":"<临时文件夹>"}}'`，打开 5 秒后导出一次，结果写在数据目录的 `export-try.json`（只认临时数据目录）。
-- **附件**：Rust：`modules::attachments`。清理在开发版、测试和临时数据目录的打包版里不碰系统废纸篓，移进数据目录的 `attachments-trash/`。
+- **附件**：Rust：`modules::attachments`。清理在开发版、测试和临时数据目录的打包版里不碰系统废纸篓，移进数据目录的 `attachments-trash/`。系统废纸篓那条路只有 `real_trash_takes_a_copy_under_its_own_name`（`--ignored`，往废纸篓放一个编的 `pomelo-trash-check.png`）试得到。
 - **柚子链接**：`?mock#/notes`、`#/articles`（`linksMock.ts`）；书影游面板的「记一条」、五花八门「游戏」清单的「搬到玩物有志」也查一遍。Rust：`modules::links`、`modules::games`。
 - **写字的框**（该怎么样见 `requirements.md`「图标库、写字的框」）：`?mock#/notes` 输入框里右键；Markdown 的在 `#/site` 的作品正文或写提示词的框里。Rust：`notes`。图标库：`#/todo` 的分组、目标，`#/notes` 的标签。
 - **导入账单**（Importer）：`?mock#/finance/import`，`&finance=images|dbs`（DBS 带一笔同额的已有记录，测候选）。Rust：`finance`、`importer`。

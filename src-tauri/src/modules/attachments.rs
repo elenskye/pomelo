@@ -637,4 +637,15 @@ pub(crate) mod tests {
         assert!(!info(&c, ids[0]).unwrap().missing);
         assert!(check_records(&[AttachmentRecord { name: "x".into(), sha256: "zz".into() }]).is_err());
     }
+
+    /// Really moves one made-up file to the Mac's Trash (it stays there as `pomelo-trash-check.png`).
+    #[test]
+    #[ignore]
+    fn real_trash_takes_a_copy_under_its_own_name() {
+        let dir = temp_dir("att-trash");
+        let p = dir.join("0a1b2c.png");
+        std::fs::write(&p, b"made up").unwrap();
+        bin_copy(&p, "pomelo-trash-check.png", &Bin::System).unwrap();
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+    }
 }
