@@ -16,7 +16,7 @@
 ## 附件
 
 - `attachment_files.stored` 空 = 不在这台 Mac 上（比如从数据文件导入的）。
-- `attachments` 不设外键：清理掉的文件被撤销带回来时显示「不在这台 Mac 上」。见字如面只挂正文里用到的。
+- `attachments` 不设外键。清理只移走副本，`attachment_files` 的行留着（`stored` 置空），所以编号不重用，撤销带回来的显示「不在这台 Mac 上」。见字如面只挂正文里用到的。
 
 ## 书影游 · 画画 · 出门
 
