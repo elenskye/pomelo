@@ -65,6 +65,9 @@ tiny_http = "0.12"
 
 [dev-dependencies]
 engine-pdf = { git = "https://github.com/elenskye/agent-engine", tag = "v1.2.1", features = ["pdfium", "samples"] }
+# Tests only: the tool lists of txt and web, so the built-in list is the installed `engine`'s (youzi/skills/enginekit.rs)
+engine-txt = { git = "https://github.com/elenskye/agent-engine", tag = "v1.2.1" }
+engine-web = { git = "https://github.com/elenskye/agent-engine", tag = "v1.2.1" }
 
 [profile.release]
 codegen-units = 1

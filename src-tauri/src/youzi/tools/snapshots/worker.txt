@@ -1223,6 +1223,312 @@
   },
   {
     "function": {
+      "description": "读本机存好的网页原件（HTML、Markdown、纯文本、JSON、XML），交回标题、作者日期和 Markdown 正文；不联网。读网址用 web_fetch，找一句话用 web_find。",
+      "name": "web_extract",
+      "parameters": {
+        "properties": {
+          "content_type": {
+            "description": "抓取时 HTTP 头里的 Content-Type，有就传，用来认编码",
+            "type": "string"
+          },
+          "file": {
+            "description": "存好的网页原件的路径",
+            "type": "string"
+          },
+          "focus": {
+            "description": "只要和这句话最相关的几段",
+            "type": "string"
+          },
+          "max_chars": {
+            "default": 20000,
+            "description": "这一次最多交回多少字",
+            "maximum": 200000,
+            "minimum": 500,
+            "type": "integer"
+          },
+          "mode": {
+            "default": "article",
+            "description": "article 抽正文；full 全部文字",
+            "enum": [
+              "article",
+              "full"
+            ],
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "description": "从正文的第几个字接着取（上一次结果里给的）",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "url": {
+            "description": "这份网页原来的网址，用来把相对链接补成绝对网址",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "在一个网页里找一个词或一句话（给存好的 file，或给 url 现抓），交回每处的位置和前后文。整篇读用 web_fetch 或 web_extract。",
+      "name": "web_find",
+      "parameters": {
+        "properties": {
+          "content_type": {
+            "description": "抓取时 HTTP 头里的 Content-Type，有就传，用来认编码",
+            "type": "string"
+          },
+          "context": {
+            "default": 40,
+            "description": "前后各留多少字",
+            "maximum": 200,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "description": "存好的网页原件的路径；不给就按 url 现抓",
+            "type": "string"
+          },
+          "fresh": {
+            "default": false,
+            "description": "不用缓存、重新抓",
+            "type": "boolean"
+          },
+          "max_hits": {
+            "default": 20,
+            "description": "最多交回几处；0 只计数",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_pages": {
+            "default": 10,
+            "description": "只给 url、文章分了几页时最多接着抓几页一起找；1 只读这一页",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mode": {
+            "default": "article",
+            "description": "article 在抽出的正文里找；full 在全部文字里找",
+            "enum": [
+              "article",
+              "full"
+            ],
+            "type": "string"
+          },
+          "query": {
+            "description": "要找的词或句子",
+            "type": "string"
+          },
+          "under": {
+            "description": "只在这个小标题下面找：从上往下的几级，可以只写最后几级",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "type": "array"
+          },
+          "url": {
+            "description": "网页的网址：没给 file 就现抓它；给了 file 时用来补全相对链接",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "看文字文件的概况：格式、编码、换行、大小、行数、字数，以及书名作者、Markdown 的标签和链接、EPUB 的纸书页码、字幕条数。读之前先用它看范围。",
+      "name": "txt_info",
+      "parameters": {
+        "properties": {
+          "encoding": {
+            "description": "强制按这个编码读，如 gbk、big5；不填就自己认",
+            "type": "string"
+          },
+          "file": {
+            "description": "文件的路径",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "列出 Markdown 的标题、EPUB 的目录或纯文本小说认出来的章回，带目录序号和行号（EPUB 是页码）；之后用 txt_read 的 section 按节读。",
+      "name": "txt_outline",
+      "parameters": {
+        "properties": {
+          "depth": {
+            "default": 6,
+            "description": "列到第几级标题",
+            "maximum": 6,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "encoding": {
+            "description": "强制按这个编码读，如 gbk、big5；不填就自己认",
+            "type": "string"
+          },
+          "file": {
+            "description": "文件的路径",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "读文字文件（txt、Markdown、EPUB、字幕、RTF、.log、代码）的一段，带位置标记；按行号、章节、纸书页码或字幕条读，没读完照 next 接着读。",
+      "name": "txt_read",
+      "parameters": {
+        "properties": {
+          "column": {
+            "description": "从第几个字读起，照 next 原样传",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "cues": {
+            "description": "字幕第几条到第几条，如 \"1-50\"",
+            "type": "string"
+          },
+          "encoding": {
+            "description": "强制按这个编码读，如 gbk、big5；不填就自己认",
+            "type": "string"
+          },
+          "file": {
+            "description": "文件的路径",
+            "type": "string"
+          },
+          "from": {
+            "description": "EPUB 接着读的位置，照 next 原样传",
+            "type": "string"
+          },
+          "lines": {
+            "description": "行号范围，如 \"10-200\"、\"35\"、\"100-\"",
+            "type": "string"
+          },
+          "max_chars": {
+            "default": 20000,
+            "description": "这次最多读多少字",
+            "maximum": 100000,
+            "minimum": 200,
+            "type": "integer"
+          },
+          "pages": {
+            "description": "EPUB 纸书页码，如 \"110-115\"、\"iv-x\"、\"110\"、\"110-\"",
+            "type": "string"
+          },
+          "section": {
+            "description": "一节或一回：标题路径、目录序号或章回号",
+            "type": "string"
+          },
+          "time": {
+            "description": "字幕时间段，如 \"00:10:00-00:20:00\"",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "在文字文件（txt、Markdown、EPUB、字幕、RTF）里找一个词、一句话或正则，交回每处的位置和前后文；简繁、全半角、断行都对得上。",
+      "name": "txt_find",
+      "parameters": {
+        "properties": {
+          "context": {
+            "default": 40,
+            "description": "前后各留多少字",
+            "maximum": 200,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cues": {
+            "description": "字幕第几条到第几条，如 \"1-50\"",
+            "type": "string"
+          },
+          "encoding": {
+            "description": "强制按这个编码读，如 gbk、big5；不填就自己认",
+            "type": "string"
+          },
+          "file": {
+            "description": "文件的路径",
+            "type": "string"
+          },
+          "lines": {
+            "description": "行号范围，如 \"10-200\"、\"35\"、\"100-\"",
+            "type": "string"
+          },
+          "max_hits": {
+            "default": 20,
+            "description": "最多交回几处；0 只计数",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pages": {
+            "description": "EPUB 纸书页码范围，如 \"110-115\"、\"110\"",
+            "type": "string"
+          },
+          "query": {
+            "description": "要找的词或句子；regex 为真时是一条正则",
+            "type": "string"
+          },
+          "regex": {
+            "default": false,
+            "description": "query 是不是正则（Rust regex 的写法）",
+            "type": "boolean"
+          },
+          "section": {
+            "description": "一节或一回：标题路径、目录序号或章回号",
+            "type": "string"
+          },
+          "time": {
+            "description": "字幕时间段，如 \"00:10:00-00:20:00\"",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
       "description": "看一份表格里有什么：每张表的名字、大小、表头和列名、不能增删行列的地方、表格对象、透视表、图表、图片；写 sheet 再列条件格式、数据验证、备注（批注）、超链接、筛选和名称。读、找、改之前先用它。",
       "name": "excel_outline",
       "parameters": {

@@ -66,14 +66,14 @@ fn results_are_numbered_web_sources() {
 fn tools_instructions_and_the_mock() {
     let all: Vec<&Skill> = SKILLS.iter().collect();
     let defs = tools(&all);
-    // ten skills of one tool each, and the engine's tools (in tests engine-pdf's and engine-excel's own lists: PDF
-    // 工具箱, Excel 工具箱; Excel's write tools give `items` since agent-engine 1.2.0, so they are on)
+    // ten skills of one tool each, and the engine's tools (in tests the engine crates' own lists: PDF, web,
+    // Word, txt and Excel 工具箱; Excel's and Word's write tools give `items` since agent-engine 1.2.0, so they are on)
     let cat = enginekit::catalog();
     let engine = &cat.tools;
-    assert!(engine.iter().filter(|(e, _)| e == "pdf").count() >= 7 && engine.iter().all(|(e, _)| e == "pdf" || e == "excel"));
+    assert!(engine.iter().filter(|(e, _)| e == "pdf").count() >= 7 && ["pdf", "web", "word", "txt", "excel"].iter().all(|k| engine.iter().any(|(e, _)| e == k)) && engine.iter().all(|(e, _)| ["pdf", "web", "word", "txt", "excel"].contains(&e.as_str())));
     assert!(cat.has("excel_read") && cat.has("excel_edit"));
     assert_eq!(defs.len(), 10 + engine.len());
-    assert!(engine.iter().all(|(e, t)| is_tool(&t.name) && by_tool(&t.name).map(|s| s.key) == Some(if e == "pdf" { PDF } else { EXCEL }) && defs.iter().any(|d| d["function"]["name"] == t.name)));
+    assert!(engine.iter().all(|(e, t)| is_tool(&t.name) && by_tool(&t.name).map(|s| s.key) == Some(match e.as_str() { "pdf" => PDF, "web" => WEB, "word" => WORD, "txt" => TEXT, _ => EXCEL }) && defs.iter().any(|d| d["function"]["name"] == t.name)));
     assert!(defs.iter().any(|t| t["function"]["name"] == files::TOOL) && defs.iter().any(|t| t["function"]["name"] == KB_TOOL));
     // 读文件 / 查知识库 / 文本工具箱 only where the question has something for them; Word 和 Excel 工具箱 always
     // (it can also make a new document)
@@ -119,9 +119,9 @@ fn tools_instructions_and_the_mock() {
     assert_eq!(mock_calls("把 预算.xlsx 的 B3 改成 3200", "")[0], ("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "cell": "B3", "value": "3200" }] })));
     assert_eq!(mock_calls("预算.xlsx 里最贵的是哪项", "")[0], ("excel_read", json!({ "file": "预算.xlsx" })));
     assert_eq!(mock_calls("把这些存成 Excel", "")[0].0, "excel_create");
-    // Word 工具箱: no list has its tools here (engine-word isn't built in), so no line at all…
-    assert!(!text.contains("general-word-toolkit") && !none.contains("word_"), "{text}");
-    // …and as a reply with them has it
+    // Word 工具箱: the built-in list has it; no `engine` at all, no line…
+    assert!(text.contains("general-word-toolkit") && !none.contains("word_"), "{text}");
+    // …and a reply with only some of its tools has just those
     let word = instructions_with(&all, &[], &|n| ["word_read", "word_edit", "word_create"].contains(&n), &|k| md::default(k).to_string());
     assert!(word.contains("general-word-toolkit（word_*）") && word.contains("word_outline 看结构") && word.contains("改用 word_edit、word_create：直接改") && word.contains("署名「柚子」") && !word.contains("word_pages"), "{word}");
     let new_only = instructions_with(&all, &[], &|n| n == "word_create", &|k| md::default(k).to_string());

@@ -183,18 +183,24 @@ pub fn known() -> Arc<Catalog> {
     CATALOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(c, _)| c.clone()).unwrap_or_default()
 }
 
-/// Tests: engine-pdf's and engine-excel's own lists (as pinned: Excel's write tools without `items`, so off; no Word).
+/// Tests: the engine crates' own lists as pinned (`built_in_manifest`), the same tools as the installed `engine` of that version.
 #[cfg(test)]
 fn built_in() -> Catalog {
-    Catalog::from_manifest(None, &built_in_manifest()).expect("engine-pdf's and engine-excel's own lists")
+    Catalog::from_manifest(None, &built_in_manifest()).expect("the engine crates' own lists")
 }
 
 #[cfg(test)]
 pub fn built_in_manifest() -> Manifest {
+    use engine_core::runtime::RemoteSpec;
+    let remote = |engine: &str, specs: Vec<ToolSpec>| specs.into_iter().map(|spec| RemoteSpec { spec, engine: engine.into() }).collect::<Vec<_>>();
     let kit = engine_pdf::tools::toolkit_with_mathpix(engine_pdf::mathpix::Options::default());
-    let pdf = kit.manifest().iter().map(|spec| engine_core::runtime::RemoteSpec { spec: spec.clone(), engine: "pdf".into() });
-    let excel = engine_excel::tools::manifest().into_iter().map(|spec| engine_core::runtime::RemoteSpec { spec, engine: "excel".into() });
-    Manifest { version: engine_core::VERSION.into(), features: Default::default(), tools: pdf.chain(excel).collect(), skipped: vec![] }
+    // The installed `engine`'s order: pdf, web, word, txt, excel.
+    let mut tools = remote("pdf", kit.manifest().to_vec());
+    tools.extend(remote("web", engine_web::tools::manifest()));
+    tools.extend(remote("word", engine_word::tools::manifest()));
+    tools.extend(remote("txt", engine_txt::tools::manifest()));
+    tools.extend(remote("excel", engine_excel::tools::manifest()));
+    Manifest { version: engine_core::VERSION.into(), features: Default::default(), tools, skipped: vec![] }
 }
 
 /// The installed `engine`'s list when its Excel and Word write tools give `items` (1.2.0), for the tests that propose

@@ -1455,6 +1455,60 @@
   },
   {
     "function": {
+      "description": "把 Markdown 或中性文档 JSON 写成一份新的 Word 文档（.docx），交回文件：真样式、真编号、真目录。有 {{占位}} 的模板用 word_fill；改已有的文档用 word_edit、word_style。",
+      "name": "word_create",
+      "parameters": {
+        "properties": {
+          "check_only": {
+            "default": false,
+            "description": "只预览：照样生成并核对，不交文件",
+            "type": "boolean"
+          },
+          "doc": {
+            "description": "中性文档 JSON（和 markdown 二选一），能写图、书签、跳转、目录",
+            "type": "object"
+          },
+          "folder": {
+            "description": "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。",
+            "type": "string"
+          },
+          "look": {
+            "description": "样子：字体、颜色、字号、行距、页面、页眉、页码、目录，都可不写",
+            "type": "object"
+          },
+          "markdown": {
+            "description": "Markdown 写的正文（和 doc 二选一），$…$、$$…$$ 是公式",
+            "type": "string"
+          },
+          "name": {
+            "description": "交回的文件名（默认用标题；没有标题叫「文档.docx」）",
+            "type": "string"
+          },
+          "sources": {
+            "default": [],
+            "description": "文末「出处」一节的几条，一条一段（只和 markdown 一起用）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "template": {
+            "description": "模板 .docx 的路径：用它的样式、编号、页面和页眉页脚",
+            "type": "string"
+          },
+          "title": {
+            "description": "文档标题，写在最前面（「标题」样式）；用 doc 时写在 doc.title 里",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
       "description": "新建一个 .xlsx 工作簿：给表名和各行的值（字符串，= 开头是公式），第一行当表头加粗。建好后设格式用 excel_format。",
       "name": "excel_create",
       "parameters": {
@@ -1547,6 +1601,15 @@
   - 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。
   - 一次可以查几部；知道导演就带上。
   - 查不到的就说查不到，不要编。
+- general-word-toolkit（word_*）：问到这个问题带的 Word、知识库里的 Word，要改 Word 或把写好的内容存成 Word 时用
+  - 先看结构，再按段落编号读或按字找；回答写清是第几段。
+  - 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。
+  - 工具结果说放进了确认卡片（文件开着、在受保护的地方）时，不要说已经改好，说明为什么要用户确认。
+  - 用户要留痕、要自己逐条审时写成修订，不然直接改。
+  - 一次把要改的一起交；有一处没做成整批都不做，照原因改好再交。
+  - 新建的存到桌面；用户在对话里明确说了文件夹才写 folder。
+  - 只是问意见、没让改时不用改文件的工具。
+  这次没有 Word 可读，只能用 word_create 新建：存到桌面，用户在对话里明确说了文件夹才写 folder。
 - general-excel-toolkit（excel_*）：问到这个问题带的表格、知识库里的表格（Excel、CSV、TSV），要改表格或把表格存成 Excel 时用
   - 先看结构，再按行号读或按字找；回答写清是哪张表、哪一格。
   - 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。

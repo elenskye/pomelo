@@ -2464,6 +2464,450 @@
   },
   {
     "function": {
+      "description": "读本机存好的网页原件（HTML、Markdown、纯文本、JSON、XML），交回标题、作者日期和 Markdown 正文；不联网。读网址用 web_fetch，找一句话用 web_find。",
+      "name": "web_extract",
+      "parameters": {
+        "properties": {
+          "content_type": {
+            "description": "抓取时 HTTP 头里的 Content-Type，有就传，用来认编码",
+            "type": "string"
+          },
+          "file": {
+            "description": "存好的网页原件的路径",
+            "type": "string"
+          },
+          "focus": {
+            "description": "只要和这句话最相关的几段",
+            "type": "string"
+          },
+          "max_chars": {
+            "default": 20000,
+            "description": "这一次最多交回多少字",
+            "maximum": 200000,
+            "minimum": 500,
+            "type": "integer"
+          },
+          "mode": {
+            "default": "article",
+            "description": "article 抽正文；full 全部文字",
+            "enum": [
+              "article",
+              "full"
+            ],
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "description": "从正文的第几个字接着取（上一次结果里给的）",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "url": {
+            "description": "这份网页原来的网址，用来把相对链接补成绝对网址",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "在一个网页里找一个词或一句话（给存好的 file，或给 url 现抓），交回每处的位置和前后文。整篇读用 web_fetch 或 web_extract。",
+      "name": "web_find",
+      "parameters": {
+        "properties": {
+          "content_type": {
+            "description": "抓取时 HTTP 头里的 Content-Type，有就传，用来认编码",
+            "type": "string"
+          },
+          "context": {
+            "default": 40,
+            "description": "前后各留多少字",
+            "maximum": 200,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "description": "存好的网页原件的路径；不给就按 url 现抓",
+            "type": "string"
+          },
+          "fresh": {
+            "default": false,
+            "description": "不用缓存、重新抓",
+            "type": "boolean"
+          },
+          "max_hits": {
+            "default": 20,
+            "description": "最多交回几处；0 只计数",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_pages": {
+            "default": 10,
+            "description": "只给 url、文章分了几页时最多接着抓几页一起找；1 只读这一页",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mode": {
+            "default": "article",
+            "description": "article 在抽出的正文里找；full 在全部文字里找",
+            "enum": [
+              "article",
+              "full"
+            ],
+            "type": "string"
+          },
+          "query": {
+            "description": "要找的词或句子",
+            "type": "string"
+          },
+          "under": {
+            "description": "只在这个小标题下面找：从上往下的几级，可以只写最后几级",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "type": "array"
+          },
+          "url": {
+            "description": "网页的网址：没给 file 就现抓它；给了 file 时用来补全相对链接",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "读一个或几个网址，交回标题、作者日期和 Markdown 正文（表格、链接都留着）；默认本机抓、不花钱。找一句话用 web_find，不知道网址先用 web_search。",
+      "name": "web_fetch",
+      "parameters": {
+        "properties": {
+          "depth": {
+            "default": "basic",
+            "description": "Tavily 代取的深度：advanced 取得更全，点数翻倍",
+            "enum": [
+              "basic",
+              "advanced"
+            ],
+            "type": "string"
+          },
+          "focus": {
+            "description": "只要和这句话最相关的几段",
+            "type": "string"
+          },
+          "fresh": {
+            "default": false,
+            "description": "不用缓存、重新抓",
+            "type": "boolean"
+          },
+          "max_chars": {
+            "default": 20000,
+            "description": "这一次最多交回多少字",
+            "maximum": 200000,
+            "minimum": 500,
+            "type": "integer"
+          },
+          "max_pages": {
+            "default": 10,
+            "description": "文章分了几页时最多接着抓几页合成一篇；1 只读这一页",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mode": {
+            "default": "article",
+            "description": "article 抽正文；full 全部文字（连导航、页脚，核对原文用）",
+            "enum": [
+              "article",
+              "full"
+            ],
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "description": "从正文的第几个字接着取（上一次结果里给的）",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "render": {
+            "default": false,
+            "description": "先在本机用 WebKit 离屏渲染再取正文（只在 Mac 上有）",
+            "type": "boolean"
+          },
+          "url": {
+            "description": "要读的完整 http(s) 网址；和 urls 二选一",
+            "type": "string"
+          },
+          "urls": {
+            "description": "一次读几个网址，和 url 二选一",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "via": {
+            "default": "local",
+            "description": "local 本机抓（免费）；tavily 让 Tavily 代取（花点数）；auto 先本机再 Tavily",
+            "enum": [
+              "local",
+              "tavily",
+              "auto"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "用 Tavily 搜一个问题或几个关键词，交回每条的标题、网址、日期和摘录；花 Tavily 点数。要读全文、引原话再用 web_fetch 读那一页。",
+      "name": "web_search",
+      "parameters": {
+        "properties": {
+          "depth": {
+            "default": "basic",
+            "description": "basic 1 点；advanced 2 点，更准、摘录更长",
+            "enum": [
+              "basic",
+              "advanced"
+            ],
+            "type": "string"
+          },
+          "domains": {
+            "description": "只搜这些网站，如 [\"stats.gov.cn\"]",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "exclude_domains": {
+            "description": "不搜这些网站",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "max_results": {
+            "default": 5,
+            "description": "最多几条",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "要搜的问题或关键词（最多 400 字）",
+            "type": "string"
+          },
+          "recency": {
+            "description": "只要最近这么久的",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "type": "string"
+          },
+          "topic": {
+            "default": "general",
+            "description": "general 什么都搜；news 只搜新闻",
+            "enum": [
+              "general",
+              "news"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "用 Tavily 从一个网址起爬同一个网站，交回每页的网址和正文；适合读一整套文档、一个栏目。只读一两页用 web_fetch 更省。花 Tavily 点数。",
+      "name": "web_crawl",
+      "parameters": {
+        "properties": {
+          "extract_depth": {
+            "default": "basic",
+            "description": "取正文的深度：advanced 更全，取正文那部分点数翻倍",
+            "enum": [
+              "basic",
+              "advanced"
+            ],
+            "type": "string"
+          },
+          "instructions": {
+            "description": "用一句话说要哪些页，如「只要 API 参考」（点数里地图那部分翻倍）",
+            "type": "string"
+          },
+          "limit": {
+            "default": 10,
+            "description": "最多几页（点数按它报价）",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_chars": {
+            "default": 20000,
+            "description": "这一次一共最多交回多少字（平分给每页）",
+            "maximum": 100000,
+            "minimum": 2000,
+            "type": "integer"
+          },
+          "max_depth": {
+            "default": 1,
+            "description": "从起点往下爬几层",
+            "maximum": 3,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "select_paths": {
+            "description": "只要这些路径（正则），如 [\"/docs/.*\"]",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "url": {
+            "description": "起点网址（完整的 http(s) 网址）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "用 Tavily 列出一个网站里的网址（不读正文），先看有哪些页、再挑几页用 web_fetch 读。花 Tavily 点数。",
+      "name": "web_map",
+      "parameters": {
+        "properties": {
+          "instructions": {
+            "description": "用一句话说要哪些页（点数翻倍）",
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "description": "最多几个网址（点数按它报价）",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_depth": {
+            "default": 1,
+            "description": "从起点往下找几层",
+            "maximum": 3,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "select_paths": {
+            "description": "只要这些路径（正则），如 [\"/blog/.*\"]",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "url": {
+            "description": "起点网址（完整的 http(s) 网址）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "把 Markdown 或中性文档 JSON 写成一份新的 Word 文档（.docx），交回文件：真样式、真编号、真目录。有 {{占位}} 的模板用 word_fill；改已有的文档用 word_edit、word_style。",
+      "name": "word_create",
+      "parameters": {
+        "properties": {
+          "check_only": {
+            "default": false,
+            "description": "只预览：照样生成并核对，不交文件",
+            "type": "boolean"
+          },
+          "doc": {
+            "description": "中性文档 JSON（和 markdown 二选一），能写图、书签、跳转、目录",
+            "type": "object"
+          },
+          "folder": {
+            "description": "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。",
+            "type": "string"
+          },
+          "look": {
+            "description": "样子：字体、颜色、字号、行距、页面、页眉、页码、目录，都可不写",
+            "type": "object"
+          },
+          "markdown": {
+            "description": "Markdown 写的正文（和 doc 二选一），$…$、$$…$$ 是公式",
+            "type": "string"
+          },
+          "name": {
+            "description": "交回的文件名（默认用标题；没有标题叫「文档.docx」）",
+            "type": "string"
+          },
+          "sources": {
+            "default": [],
+            "description": "文末「出处」一节的几条，一条一段（只和 markdown 一起用）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "template": {
+            "description": "模板 .docx 的路径：用它的样式、编号、页面和页眉页脚",
+            "type": "string"
+          },
+          "title": {
+            "description": "文档标题，写在最前面（「标题」样式）；用 doc 时写在 doc.title 里",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
       "description": "看一份表格里有什么：每张表的名字、大小、表头和列名、不能增删行列的地方、表格对象、透视表、图表、图片；写 sheet 再列条件格式、数据验证、备注（批注）、超链接、筛选和名称。读、找、改之前先用它。",
       "name": "excel_outline",
       "parameters": {
@@ -5061,6 +5505,15 @@
   - 先看目录或按字找，再按页读要用的部分。
   - 扫描的页读不准时，看那一页的样子再说。
   能用的：pdf_read 按页读（扫描页会在本机识别），pdf_find 按字找（繁简、跨行都找得到），pdf_outline 看目录，pdf_info 看页数和信息，pdf_render 看某一页的样子（只有云端模型能看）。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。公式、复杂排版要逐字准时可用 pdf_mathpix（先用 pdf_mathpix_quote 看价钱和要不要先问用户；没同意就不上传）。
+- general-word-toolkit（word_*）：问到这个问题带的 Word、知识库里的 Word，要改 Word 或把写好的内容存成 Word 时用
+  - 先看结构，再按段落编号读或按字找；回答写清是第几段。
+  - 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。
+  - 工具结果说放进了确认卡片（文件开着、在受保护的地方）时，不要说已经改好，说明为什么要用户确认。
+  - 用户要留痕、要自己逐条审时写成修订，不然直接改。
+  - 一次把要改的一起交；有一处没做成整批都不做，照原因改好再交。
+  - 新建的存到桌面；用户在对话里明确说了文件夹才写 folder。
+  - 只是问意见、没让改时不用改文件的工具。
+  这次没有 Word 可读，只能用 word_create 新建：存到桌面，用户在对话里明确说了文件夹才写 folder。
 - general-excel-toolkit（excel_*）：问到这个问题带的表格、知识库里的表格（Excel、CSV、TSV），要改表格或把表格存成 Excel 时用
   - 先看结构，再按行号读或按字找；回答写清是哪张表、哪一格。
   - 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。
