@@ -93,8 +93,10 @@ function TemplateEditor(props: { template: SideTemplate; onDelete: () => void })
         await youziApi.sideTemplateSave(t.id, d);
       } catch (e) {
         toast(errorText(e), "error");
+        throw e; // not saved: the next flush tries again
+      } finally {
+        void qc.invalidateQueries({ queryKey: SIDE_TEMPLATES_KEY });
       }
-      void qc.invalidateQueries({ queryKey: SIDE_TEMPLATES_KEY });
     },
     (d) => !d.name.trim(),
   );

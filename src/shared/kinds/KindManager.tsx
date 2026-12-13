@@ -18,11 +18,20 @@ type KindOps = {
 function KindName(props: { kind: EditableKind; noun: string; onSave: (name: string) => Promise<boolean> }) {
   const [v, setV] = useState(props.kind.name);
   useEffect(() => setV(props.kind.name), [props.kind.name]);
+  const sent = useRef<string | null>(null);
   const commit = async () => {
     const name = v.trim();
     if (!name || name === props.kind.name) return setV(props.kind.name);
-    if (!(await props.onSave(name))) setV(props.kind.name);
+    if (name === sent.current) return;
+    sent.current = name;
+    const ok = await props.onSave(name);
+    sent.current = null;
+    if (!ok) setV(props.kind.name);
   };
+  // the field going away while focused fires no blur
+  const last = useRef(commit);
+  last.current = commit;
+  useEffect(() => () => void last.current(), []);
   return (
     <input
       value={v}

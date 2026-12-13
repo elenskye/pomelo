@@ -102,20 +102,25 @@ function EditDialog(props: { prompt: HandbookPrompt; onClose: () => void }) {
 
 type Draft = ReturnType<typeof usePromptDraft>;
 
-/** The part being edited: `flush` saves it if it changed (on blur, on closing the dialog), once. */
+/** The part being edited: `flush` saves it if it changed (on blur, on closing the dialog, on going away), once. */
 function usePromptDraft(p: HandbookPrompt) {
   const qc = useQueryClient();
   const toast = useToast();
   const [text, setText] = useState<string | null>(null);
+  const shownText = useRef<string | null>(null);
+  const put = (v: string | null) => {
+    shownText.current = v;
+    setText(v);
+  };
   const pending = useRef<string | null>(null);
-  // a save, ⌘Z or 恢复默认 elsewhere: the field follows
+  // a save, ⌘Z or 恢复默认 elsewhere: the field follows (not over text typed since)
   useEffect(() => {
-    pending.current = null;
-    setText(null);
-  }, [p.part]);
+    if (pending.current != null) return;
+    put(null);
+  }, [p.part]); // eslint-disable-line react-hooks/exhaustive-deps
   const done = () => Promise.all([qc.invalidateQueries({ queryKey: HANDBOOK_KEY }), qc.invalidateQueries({ queryKey: PERSONA_KEY })]);
-  /** False when it failed: the typed text stays in the field. */
-  const run = async (f: () => Promise<void>) => {
+  /** False when it failed: the typed text stays in the field. The field is cleared only if it still shows what went out. */
+  const run = async (f: () => Promise<void>, sent: string | null) => {
     try {
       await f();
       await done();
@@ -123,29 +128,34 @@ function usePromptDraft(p: HandbookPrompt) {
       toast(errorText(e), "error");
       return false;
     }
-    setText(null);
+    if (shownText.current === sent) put(null);
     return true;
   };
   const save = async (value: string | null) => {
     pending.current = null;
-    const ok = await run(() => youziApi.promptSave(p.key, value));
+    const ok = await run(() => youziApi.promptSave(p.key, value), value ?? shownText.current);
     if (!ok && value != null && pending.current == null) pending.current = value; // the next flush tries again
   };
+  const flush = () => {
+    const v = pending.current;
+    pending.current = null;
+    if (v == null || v === p.part) return put(null);
+    void save(v);
+  };
+  // the field going away while focused fires no blur
+  const last = useRef(flush);
+  last.current = flush;
+  useEffect(() => () => last.current(), []);
   return {
     shown: text ?? p.part ?? "",
     dirty: text != null,
     change: (v: string) => {
       pending.current = v;
-      setText(v);
+      put(v);
     },
-    flush: () => {
-      const v = pending.current;
-      pending.current = null;
-      if (v == null || v === p.part) return setText(null);
-      void save(v);
-    },
+    flush,
     save,
-    keep: () => void run(() => youziApi.promptKeep(p.key)),
+    keep: () => void run(() => youziApi.promptKeep(p.key), shownText.current),
   };
 }
 

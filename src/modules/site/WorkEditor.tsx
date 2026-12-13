@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AssistAction, Polish, useAssistOn, useFilled } from "@/modules/youzi/Assist";
 import { ArrowDown, ArrowUp, FileText, ImagePlus, MoreHorizontal, X } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
-import { errorText, useConfirm } from "@/shared/feedback";
+import { DISCARD, errorText, useConfirm } from "@/shared/feedback";
 import { Modal } from "@/shared/Modal";
 import { MonthInput } from "@/shared/MonthInput";
 import { useDropTarget } from "@/shared/attachments/target";
@@ -401,7 +401,7 @@ export function WorkEditor(props: { slug: string; taxonomy: Taxonomy; view: View
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey && !e.shiftKey && e.key.toLowerCase() === "s" && !document.querySelector("dialog[open]")) {
         e.preventDefault();
-        void save();
+        if (!busy) void save();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -441,7 +441,7 @@ export function WorkEditor(props: { slug: string; taxonomy: Taxonomy; view: View
     }
   };
   const reload = async () => {
-    if (dirty && !(await confirm({ title: "放弃没有保存的修改？", confirmLabel: "放弃修改", danger: true }))) return;
+    if (dirty && !(await confirm(DISCARD))) return;
     const r = await refetch();
     if (r.data) {
       setSaved(r.data);

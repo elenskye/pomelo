@@ -189,9 +189,18 @@ export function Capture() {
     try {
       await flush();
       if (tab === "note") {
-        await captureApi.note(latest.current.note);
-        latest.current = { ...latest.current, note: "" };
-        putFiles([]);
+        const sent = latest.current.note;
+        // in the files queue: an attach / × started during the save works on the emptied list, never re-adds the saved files
+        const run = filesQueue.current.then(async () => {
+          await captureApi.note(sent);
+          putFiles([]);
+        });
+        filesQueue.current = run.catch(() => {});
+        await run;
+        // clear only what was sent: text typed during the round trip stays
+        const now = latest.current.note;
+        latest.current = { ...latest.current, note: now === sent ? "" : now.startsWith(sent) ? now.slice(sent.length) : now };
+        if (now !== sent) void flush().catch(fail); // Rust emptied the stored draft
         say("已记下", { undo: true });
       } else {
         await captureApi.todo(latest.current.todo, latest.current.due, group!);

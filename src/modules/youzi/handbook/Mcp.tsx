@@ -4,7 +4,7 @@
 // real app runs the tunnel), the address to give the client, who has signed in (断开), 连接 (opens the window for one
 // sign-in; McpAsk asks with the pairing code). The first time on, the modules given are listed to confirm. 最近: the
 // reads, marked 本地 or 云端. Settings (not undoable); the rules live in Rust.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
 import { Tip } from "@/shared/handParts";
@@ -77,11 +77,21 @@ const when = (t: number) => {
 function HostField(props: { value: string; onSave: (v: string) => void }) {
   const [text, setText] = useState(props.value);
   const [was, setWas] = useState(props.value);
+  const sent = useRef<string | null>(null);
   if (props.value !== was) {
     setWas(props.value);
     setText(props.value);
+    sent.current = null;
   }
-  const save = () => text.trim() !== props.value && props.onSave(text);
+  const save = () => {
+    if (text.trim() === props.value) return;
+    sent.current = text;
+    props.onSave(text);
+  };
+  // the field going away while focused fires no blur
+  const last = useRef({ save, text, sent });
+  last.current = { save, text, sent };
+  useEffect(() => () => (last.current.text !== last.current.sent.current ? last.current.save() : undefined), []);
   return (
     <TextInput
       aria-label="域名"

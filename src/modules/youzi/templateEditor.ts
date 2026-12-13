@@ -10,10 +10,11 @@ export function useTemplateEditor(t: Template, on: On) {
   const { value, setValue, flush } = useAutosave({ title: t.title, category: t.category, body: t.body }, async (v) => {
     try {
       await youziApi.templateSave(t.id, v);
-      on.changed();
     } catch (e) {
       on.error(e);
+      throw e; // not saved: the next flush tries again
     }
+    on.changed();
   });
   return {
     ...value,

@@ -89,17 +89,22 @@ export function Pub2mdPage() {
   useSubNav("pub2md", (p) => setTab(p as Tab));
   const [preview, setPreview] = useState<{ folder: string; file: string } | null>(null);
   const typing = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const writes = useRef<Promise<unknown>>(Promise.resolve());
   const set = (v: Pub2mdView) => qc.setQueryData(PUB2MD_KEY, v);
   const fail = (e: unknown) => toast(errorText(e), "error");
   /** Saved at once, or (`later`: while typing) a moment after the last change. */
   const change = (next: Pub2mdSettings, later?: boolean) => {
     setSettings(next);
     clearTimeout(typing.current);
-    const save = () =>
-      void youziApi.pub2mdSettings(next).then(set, (e) => {
-        fail(e);
-        setSettings(data?.settings ?? null);
-      });
+    // the command is async in Rust: one write after another, the latest last
+    const save = () => {
+      writes.current = writes.current
+        .then(() => youziApi.pub2mdSettings(next))
+        .then(set, (e) => {
+          fail(e);
+          setSettings(data?.settings ?? null);
+        });
+    };
     if (later) typing.current = setTimeout(save, 600);
     else save();
   };

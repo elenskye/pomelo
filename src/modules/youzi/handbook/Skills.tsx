@@ -2,7 +2,7 @@
 // chosen one: what it does and sends (its flow, FlowChart.tsx), 启用 / 自动用, its keys (keychain only: shown as 已保存, never
 // read back). Each built-in has a SKILL.md (the 手册 prompt `skill.<key>`: what the model is told of it, mine to
 // change); 我的 are my own skills — a SKILL.md and the tools it ticks, 启用 / 自动用 like the others, 「/名字」 to ask for one.
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "@/shared/icons";
 import { MdField } from "@/shared/editor/MdField";
@@ -130,18 +130,34 @@ function MySkillPane(props: { skill: Skill; onDeleted: () => void }) {
   useEffect(() => setText(null), [mine.skill]);
   const tools = (useHandbook().data?.tools ?? []).filter((t) => t.who.includes("对话") && t.name !== "pomelo_skill" && t.name !== "pomelo_ask_user");
   const groups = [...new Set(tools.map((t) => t.group))];
-  const save = (skill: string, picked: string[]) =>
+  const sent = useRef<string | null>(null);
+  const gone = useRef(false);
+  const save = (skill: string, picked: string[]) => {
+    sent.current = skill;
     void youziApi.mySkillSave(mine.id, skill, picked).then(
-      () => (void qc.invalidateQueries({ queryKey: SKILLS_KEY }), setText(null)),
-      (e) => toast(errorText(e), "error"),
+      () => ((sent.current = null), void qc.invalidateQueries({ queryKey: SKILLS_KEY }), setText(null)),
+      (e) => ((sent.current = null), toast(errorText(e), "error")),
     );
+  };
+  // the field going away while focused fires no blur
+  const live = useRef({ text, skill: mine.skill, tools: mine.tools, save });
+  live.current = { text, skill: mine.skill, tools: mine.tools, save };
+  useEffect(
+    () => () => {
+      const l = live.current;
+      if (l.text != null && l.text !== l.skill && l.text !== sent.current && !gone.current) l.save(l.text, l.tools);
+    },
+    [],
+  );
   const remove = async () => {
     if (!(await confirm({ title: `删除技能「${s.name}」？`, confirmLabel: "删除", danger: true }))) return;
+    gone.current = true;
     try {
       await youziApi.mySkillDelete(mine.id);
       await qc.invalidateQueries({ queryKey: SKILLS_KEY });
       props.onDeleted();
     } catch (e) {
+      gone.current = false;
       toast(errorText(e), "error");
     }
   };

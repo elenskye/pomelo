@@ -217,10 +217,23 @@ function SideConfig(props: { side: SideRow; at: Anchor; onDelete: () => void }) 
     if (JSON.stringify(d.setup) !== JSON.stringify(draft.setup)) youziApi.sideSetup(s.id, d.setup).then(refresh, fail);
     setDraft(d);
   };
+  // what is on its way, so a blur and the card going away right after send nothing twice
+  const sent = useRef({ name: null as string | null, prompt: null as string | null });
   const blur = () => {
-    if (draft.name.trim() && draft.name.trim() !== s.title) youziApi.sideRename(s.id, draft.name).then(refresh, fail);
-    if (draft.prompt !== s.prompt) youziApi.sidePrompt(s.id, draft.prompt).then(refresh, fail);
+    const name = draft.name.trim();
+    if (name && name !== s.title && name !== sent.current.name) {
+      sent.current.name = name;
+      youziApi.sideRename(s.id, draft.name).then(refresh, fail).finally(() => (sent.current.name = null));
+    }
+    if (draft.prompt !== s.prompt && draft.prompt !== sent.current.prompt) {
+      sent.current.prompt = draft.prompt;
+      youziApi.sidePrompt(s.id, draft.prompt).then(refresh, fail).finally(() => (sent.current.prompt = null));
+    }
   };
+  // the card going away while a field is focused fires no blur
+  const last = useRef(blur);
+  last.current = blur;
+  useEffect(() => () => last.current(), []);
   // 导出: Markdown (the shown path) or 完整包 (a new folder: every version, the record, the files), as Rust export.rs
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const fileName = s.title.replace(/[/\\:*?"<>|\n]/g, " ").trim().slice(0, 60) || "子对话";

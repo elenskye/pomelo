@@ -1,6 +1,6 @@
 // 系统通知 (rules in Rust notify.rs): one row per kind — its switch and, for the three daily ones, its own time of day
 // (定时任务 follows each task's own time). Only the installed app posts; other copies keep the settings.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
 import { api, type NotifyKinds, type NotifySettings } from "@/shared/ipc";
@@ -16,14 +16,31 @@ const KINDS: { key: keyof NotifyKinds; label: string; help: string; daily: boole
   { key: "schedule", label: "定时任务", help: "写好或没写成时弹", daily: false },
 ];
 
-/** HH:MM, saved on blur / Enter; Esc puts the saved one back. */
+/** HH:MM, saved on blur / Enter (and when removed while focused: WebKit fires no blur then); Esc puts the saved one back. */
 function TimeField(props: { label: string; value: string; disabled: boolean; onSave: (v: string) => Promise<unknown> }) {
   const [at, setAt] = useState(props.value);
-  useEffect(() => setAt(props.value), [props.value]);
+  // the text and saved value as of now, for the unmount flush and for Esc → blur in the same event
+  const live = useRef({ at: props.value, value: props.value, save: props.onSave });
+  live.current.value = props.value;
+  live.current.save = props.onSave;
+  useEffect(() => {
+    live.current.at = props.value;
+    setAt(props.value);
+  }, [props.value]);
   const commit = () => {
-    const v = at.trim();
-    if (v !== props.value) void props.onSave(v).catch(() => setAt(props.value));
+    const v = live.current.at.trim();
+    if (v !== props.value) void props.onSave(v).catch(() => {
+      live.current.at = props.value;
+      setAt(props.value);
+    });
   };
+  useEffect(
+    () => () => {
+      const { at, value, save } = live.current;
+      if (at.trim() !== value) void save(at.trim()).catch(() => {});
+    },
+    [],
+  );
   return (
     <TextInput
       aria-label={`${props.label} 每天几点`}
@@ -31,11 +48,15 @@ function TimeField(props: { label: string; value: string; disabled: boolean; onS
       maxLength={5}
       inputMode="numeric"
       disabled={props.disabled}
-      onChange={(e) => setAt(e.target.value)}
+      onChange={(e) => {
+        live.current.at = e.target.value;
+        setAt(e.target.value);
+      }}
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === "Enter") e.currentTarget.blur();
         if (e.key === "Escape") {
+          live.current.at = props.value;
           setAt(props.value);
           e.currentTarget.blur();
         }
@@ -49,18 +70,31 @@ export function NotifySection() {
   const qc = useQueryClient();
   const toast = useToast();
   const { data } = useQuery({ queryKey: KEY, queryFn: api.notifySettings });
+  // writes go one after another, each built from the latest state (`cur`: ours until the queue is empty), shown at once
+  const cur = useRef<NotifySettings | undefined>(undefined);
+  const pending = useRef(0);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  if (!pending.current) cur.current = data;
   if (!data) return null;
-  const save = (change: { kinds?: NotifyKinds; kind?: string; at?: string }, next: NotifySettings) =>
-    api.notifySet(change).then(
-      () => qc.setQueryData(KEY, next),
+  const save = (change: (next: NotifySettings) => { kinds?: NotifyKinds; kind?: string; at?: string }, update: (s: NotifySettings) => NotifySettings) => {
+    const next = update(cur.current ?? data);
+    cur.current = next;
+    qc.setQueryData(KEY, next);
+    pending.current++;
+    const run = queue.current.then(() => api.notifySet(change(next)));
+    queue.current = run.catch(() => {});
+    return run.then(
+      () => void pending.current--,
       (e) => {
+        pending.current--;
         toast(errorText(e), "error");
+        void qc.invalidateQueries({ queryKey: KEY }); // back to what is really saved
         throw e;
       },
     );
+  };
   const flip = (k: keyof NotifyKinds, on: boolean) => {
-    const kinds = { ...data.kinds, [k]: on };
-    void save({ kinds }, { ...data, kinds }).catch(() => {});
+    void save((n) => ({ kinds: n.kinds }), (s) => ({ ...s, kinds: { ...s.kinds, [k]: on } })).catch(() => {});
   };
   return (
     <Section title="通知" help={data.posts ? undefined : "正式版才弹通知"}>
@@ -78,7 +112,7 @@ export function NotifySection() {
                 label={k.label}
                 value={data.times[k.key] ?? "09:00"}
                 disabled={!data.kinds[k.key]}
-                onSave={(at) => save({ kind: k.key, at }, { ...data, times: { ...data.times, [k.key]: at } })}
+                onSave={(at) => save(() => ({ kind: k.key, at }), (s) => ({ ...s, times: { ...s.times, [k.key]: at } }))}
               />
             )}
           </div>

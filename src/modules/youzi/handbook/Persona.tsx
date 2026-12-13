@@ -1,7 +1,7 @@
 // 手册 → 人格: 柚子's persona, which the main conversation, the temp ones, 定时任务, 今日简报 and 年度总结 are told
 // (Rust prompts.rs; only a changed one is stored). It saves when the field loses focus, one ⌘Z step; 恢复默认 goes back
 // to the program's. Below it the 底线, read only: it comes before the persona.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, RotateCcw } from "@/shared/icons";
 import { MdField } from "@/shared/editor/MdField";
@@ -18,16 +18,29 @@ export function PersonaChapter() {
   // a save, ⌘Z or 恢复默认 elsewhere: the field follows unless it is being edited
   useEffect(() => setText(null), [persona?.text]);
   const shown = text ?? persona?.text ?? "";
+  const sent = useRef<string | null>(null);
   const save = async (value: string | null) => {
+    sent.current = value;
     try {
       await youziApi.personaSave(value);
       await qc.invalidateQueries({ queryKey: PERSONA_KEY });
     } catch (e) {
+      sent.current = null;
       toast(errorText(e), "error");
       return; // the typed text stays in the field
     }
     setText(null);
   };
+  // the field going away while focused fires no blur
+  const live = useRef({ text, saved: persona?.text, save });
+  live.current = { text, saved: persona?.text, save };
+  useEffect(
+    () => () => {
+      const { text: t, saved, save: go } = live.current;
+      if (t != null && t !== saved && t !== sent.current && t.trim()) void go(t);
+    },
+    [],
+  );
   if (!persona) return null;
   return (
     <div className="space-y-6 pb-4">
