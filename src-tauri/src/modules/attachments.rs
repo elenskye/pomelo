@@ -155,8 +155,39 @@ pub fn info(conn: &Connection, id: i64) -> Result<FileInfo, String> {
     conn.query_row(&format!("SELECT {INFO} FROM attachment_files f WHERE f.id = ?1"), [id], info_row).optional().map_err(err)?.ok_or_else(|| "找不到这个附件".into())
 }
 
-/// Keeps `data` as an attachment file named `name` (an intact copy of the same bytes is reused).
+/// Keeps `data` as an attachment file named `name` (an intact copy of the same bytes is reused, whatever its name).
 pub fn store(conn: &Connection, dir: &Path, name: &str, data: &[u8]) -> Result<FileInfo, String> {
+    store_as(conn, dir, name, data, false)
+}
+
+/// Like `store`, but the row has exactly this name: only an intact copy of the same bytes under the same name is
+/// reused, else another row (and copy) is made. For a text that names its files (见字如面: two files, two names).
+pub fn store_exact(conn: &Connection, dir: &Path, name: &str, data: &[u8]) -> Result<FileInfo, String> {
+    store_as(conn, dir, name, data, true)
+}
+
+/// `name` with ` n` before its extension (`图.png` → `图 2.png`), cut to what a name may be.
+fn numbered(name: &str, n: usize) -> String {
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    clean_name(&format!("{stem} {n}{ext}"))
+}
+
+/// `name` (as a stored name), or `名字 2.ext`, `名字 3.ext`… until `taken` says no.
+pub fn free_among(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let name = clean_name(name);
+    let mut out = name.clone();
+    let mut n = 2;
+    while taken(&out) {
+        out = numbered(&name, n);
+        n += 1;
+    }
+    out
+}
+
+fn store_as(conn: &Connection, dir: &Path, name: &str, data: &[u8], exact: bool) -> Result<FileInfo, String> {
     if data.is_empty() {
         return Err("文件是空的".into());
     }
@@ -170,6 +201,8 @@ pub fn store(conn: &Connection, dir: &Path, name: &str, data: &[u8]) -> Result<F
         let rows = st.query_map([&sha], |r| r.get(0)).map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
     };
+    // (exact: only rows of this name count, intact or missing)
+    let same: Vec<i64> = same.into_iter().filter(|id| !exact || info(conn, *id).is_ok_and(|f| f.name == name)).collect();
     for id in &same {
         if let Ok(p) = path_of(conn, dir, *id) {
             if std::fs::read(&p).is_ok_and(|b| crate::youzi::pdf::sha256_hex(&b) == sha) {
@@ -579,6 +612,32 @@ pub(crate) mod tests {
         let (bytes, mime) = image_bytes(&c, &dir, a.id).unwrap();
         assert_eq!((bytes.as_slice(), mime), (&b"png-bytes"[..], "image/png"));
         assert!(image_bytes(&c, &dir, f.id).is_err());
+    }
+
+    #[test]
+    fn exact_names_do_not_share_rows_and_numbering_skips_taken_ones() {
+        let c = memory_db();
+        let dir = temp_dir("att-exact");
+        let a = store(&c, &dir, "img.png", b"same").unwrap();
+        // the same bytes under another name: `store` reuses the row, `store_exact` makes its own (and its own copy)
+        assert_eq!(store(&c, &dir, "img 2.png", b"same").unwrap().id, a.id);
+        let b = store_exact(&c, &dir, "img 2.png", b"same").unwrap();
+        assert!(b.id != a.id && b.name == "img 2.png" && !b.missing);
+        assert!(path_of(&c, &dir, a.id).unwrap() != path_of(&c, &dir, b.id).unwrap());
+        // the same name and bytes again: that row
+        assert_eq!(store_exact(&c, &dir, "img 2.png", b"same").unwrap().id, b.id);
+        assert_eq!(store_exact(&c, &dir, "img.png", b"same").unwrap().id, a.id);
+        // a missing row of that name is filled, one of another name is not
+        c.execute("INSERT INTO attachment_files (name, stored, kind, bytes, sha256) VALUES ('x.png', NULL, 'image', 0, ?1)", [crate::youzi::pdf::sha256_hex(b"other")]).unwrap();
+        let gone = c.last_insert_rowid();
+        assert!(store_exact(&c, &dir, "y.png", b"other").unwrap().id != gone);
+        assert_eq!(store_exact(&c, &dir, "x.png", b"other").unwrap().id, gone);
+        assert!(!info(&c, gone).unwrap().missing);
+        let taken = ["图.png", "图 2.png"];
+        assert_eq!(free_among("图.png", |n| taken.contains(&n)), "图 3.png");
+        assert_eq!(free_among("noext", |n| n == "noext"), "noext 2");
+        assert_eq!(free_among(".hidden", |n| n == ".hidden"), ".hidden 2");
+        assert_eq!(free_among("新.png", |n| taken.contains(&n)), "新.png");
     }
 
     #[test]

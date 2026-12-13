@@ -52,7 +52,7 @@ import { escapeName } from "@/shared/links/links";
 import { ClipBox } from "@/shared/links/ClipBox";
 import { LinkPicker, linkText } from "@/shared/links/LinkPicker";
 import { selectionAnchor, type Anchor } from "@/shared/fit";
-import { CALLOUTS, HEADING, HIGHLIGHTS, LIST, bearFlavor, blocks, cells, fencedLines, encodeName, foldKey, foldRange, markedFolds, type Look } from "./bear";
+import { CALLOUTS, HEADING, HIGHLIGHTS, LIST, bearFlavor, blocks, cells, fencedLines, encodeName, fileLabel, foldKey, foldRange, markedFolds, type Look } from "./bear";
 import { renderCode, renderDiagram, renderMath } from "./render";
 import { AssistCard, BarButton, CalloutIcon, PopMenu, lineAt, lineStarts, named, namesIn, type AssistState, type MenuItem } from "./EditorParts";
 import "./articles.css";
@@ -431,7 +431,7 @@ export const ArticleEditor = forwardRef<
           continue;
         }
         map.set(f.name, f);
-        lines.push(f.kind === "image" ? `![](${encodeName(f.name)})` : `[${f.name}](${encodeName(f.name)})`);
+        lines.push(f.kind === "image" ? `![](${encodeName(f.name)})` : `[${fileLabel(f.name)}](${encodeName(f.name)})`);
       }
       setFiles(map);
       filesRef.current = map;

@@ -13,8 +13,9 @@
 //!   unlocking need the vault open (Touch ID or the master password); renaming / deleting a tag a locked
 //!   article uses too. Locked ones are not searched and 柚子 never sees them.
 //! - Attachments (attachments.rs, owner 'article'): written into the text by name — `![](名字)` a picture,
-//!   `[名字](名字)` a file, the name URL-encoded (any white space, parentheses, %, #, ?, < >: `encode_name`, the
-//!   same as the page's). The page sends the ids the text uses with each save, but the text decides: a file the
+//!   `[名字](名字)` a file (the label's `[` `]` full-width: `file_label`), the name URL-encoded (any white space,
+//!   parentheses, %, #, ?, < >: `encode_name`, the same as the page's). Two files of one article never share a name (the
+//!   page refuses, the importers number the later one: `图 2.png`). The page sends the ids the text uses with each save, but the text decides: a file the
 //!   article has and the new text still names stays linked whatever the page sent (a page behind on its files must not
 //!   unlink a picture the text shows — unlinked copies are what 清理 takes away), and an id that no longer exists is
 //!   left out instead of failing the save. A data file carries { name, sha256 }; importing next to a same-bytes file
@@ -324,6 +325,12 @@ pub fn encode_name(name: &str) -> String {
         }
     }
     out
+}
+
+/// A file link's label as the page writes it (bear.ts `fileLabel`): the name, its `[` `]` as the full-width ones (a `]`
+/// would end the label early; the target carries the real name).
+pub fn file_label(name: &str) -> String {
+    name.replace('[', "［").replace(']', "］")
 }
 
 /// The names the text's pictures and file links are written with, decoded (the page's `namesIn`, but a target ends

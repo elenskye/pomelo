@@ -14,7 +14,7 @@
 //!   from the file; a text without a title gets the file's name as its heading. Other files are listed, not brought.
 //! - One ⌘Z for the whole import (the attachment copies stay, as attachments.rs says).
 
-use super::{encode_name, insert, links_in, names, title_of};
+use super::{encode_name, file_label, insert, links_in, names, title_of};
 use crate::modules::attachments::{self, MAX_BYTES, MAX_PER_RECORD};
 use crate::modules::common::{self, err, Tx};
 use crate::modules::tags;
@@ -305,7 +305,7 @@ fn tail_links(text: &str, names: &[(String, bool)]) -> String {
     for (name, image) in names {
         let e = encode_name(name);
         out.push('\n');
-        out.push_str(&if *image { format!("![]({e})") } else { format!("[{name}]({e})") });
+        out.push_str(&if *image { format!("![]({e})") } else { format!("[{}]({e})", file_label(name)) });
     }
     out
 }
@@ -315,13 +315,15 @@ struct Files<'a> {
     conn: &'a Connection,
     dir: &'a Path,
     ids: Vec<i64>,
+    /// file id → its name (the record's files: no two share one)
+    stored: HashMap<i64, String>,
     /// source name → stored name
     names: HashMap<String, (String, bool)>,
 }
 
 impl<'a> Files<'a> {
     fn new(conn: &'a Connection, dir: &'a Path) -> Self {
-        Self { conn, dir, ids: vec![], names: HashMap::new() }
+        Self { conn, dir, ids: vec![], stored: HashMap::new(), names: HashMap::new() }
     }
     fn keep(&mut self, source: &str, name: &str, data: &[u8]) -> Result<String, String> {
         if let Some((n, _)) = self.names.get(source) {
@@ -330,9 +332,16 @@ impl<'a> Files<'a> {
         if self.ids.len() >= MAX_PER_RECORD {
             return Err(format!("一篇最多 {MAX_PER_RECORD} 个附件"));
         }
-        let f = attachments::store(self.conn, self.dir, name, data)?;
+        let mut f = attachments::store(self.conn, self.dir, name, data)?;
+        // the text names files by name: a different file under a name this record already uses gets a free one (case ignored)
+        let used = |n: &str, but: i64| self.stored.iter().any(|(id, u)| *id != but && u.to_lowercase() == n.to_lowercase());
+        if used(&f.name, f.id) {
+            let name = attachments::free_among(name, |n| used(n, f.id));
+            f = attachments::store_exact(self.conn, self.dir, &name, data)?;
+        }
         if !self.ids.contains(&f.id) {
             self.ids.push(f.id);
+            self.stored.insert(f.id, f.name.clone());
         }
         self.names.insert(source.to_string(), (f.name.clone(), f.kind == "image"));
         Ok(f.name)
@@ -900,6 +909,54 @@ mod tests {
         assert!(all.iter().any(|s| s.title == "打包的" && s.thumb.is_some()));
         assert!(r.left.iter().any(|l| l.what.contains("图.jpg")), "{:?}", r.left);
         assert!(import_files(&c, &dir, &[src.join("没有这个")]).is_err());
+    }
+
+    #[test]
+    fn two_files_of_one_name_in_one_article_get_two_names() {
+        let c = memory_db();
+        let dir = tmp();
+        let src = tmp();
+        for (d, bytes) in [("a", &b"\x89PNG one"[..]), ("b", b"\x89PNG two")] {
+            std::fs::create_dir_all(src.join(d)).unwrap();
+            std::fs::write(src.join(d).join("img.png"), bytes).unwrap();
+        }
+        std::fs::write(src.join("甲.md"), "# 甲\n![](a/img.png) ![](b/img.png) [表](a/img.png) ![](b/img.png)").unwrap();
+        // the bytes of b/img.png are here already under that name: a/img.png gets a row of that name, b's gets a copy as img 2
+        let old = attachments::store(&c, &dir, "img.png", b"\x89PNG two").unwrap();
+        let r = import_files(&c, &dir, &[src.join("甲.md")]).unwrap();
+        assert_eq!((r.imported, r.files), (1, 2), "{r:?}");
+        let a = get(&c, 1, None).unwrap();
+        let names: Vec<&str> = a.attachments.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["img.png", "img 2.png"]);
+        assert_eq!(a.content, "# 甲\n![](img.png) ![](img%202.png) [表](img.png) ![](img%202.png)");
+        assert!(a.attachments.iter().all(|f| !f.missing) && a.attachments[0].id != a.attachments[1].id);
+        assert!(a.attachments[1].id != old.id);
+        assert_eq!(std::fs::read(attachments::path_of(&c, &dir, a.attachments[1].id).unwrap()).unwrap(), b"\x89PNG two");
+        assert_eq!(std::fs::read(attachments::path_of(&c, &dir, a.attachments[0].id).unwrap()).unwrap(), b"\x89PNG one");
+        // the text names both (what the page and a save see), so a save with those ids keeps both
+        let named = super::super::names_in(&a.content);
+        assert!(names.iter().all(|n| named.contains(*n)));
+        let ids: Vec<i64> = a.attachments.iter().map(|f| f.id).collect();
+        let saved = super::super::update(&c, 1, super::super::Patch { content: Some(a.content.clone()), attachments: Some(ids.clone()), ..Default::default() }, None).unwrap();
+        assert_eq!(saved.attachments.iter().map(|f| f.id).collect::<Vec<_>>(), ids);
+        // a third one, and a name differing in case only
+        std::fs::create_dir_all(src.join("c")).unwrap();
+        std::fs::create_dir_all(src.join("d")).unwrap();
+        std::fs::write(src.join("d/IMG.png"), b"\x89PNG three").unwrap();
+        std::fs::write(src.join("c/img.png"), b"\x89PNG four").unwrap();
+        std::fs::write(src.join("乙.md"), "# 乙\n![](c/img.png) ![](d/IMG.png) ![](a/img.png)").unwrap();
+        import_files(&c, &dir, &[src.join("乙.md")]).unwrap();
+        let b = get(&c, 2, None).unwrap();
+        assert_eq!(b.attachments.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["img.png", "IMG 2.png", "img 3.png"]);
+        assert_eq!(b.content, "# 乙\n![](img.png) ![](IMG%202.png) ![](img%203.png)");
+    }
+
+    #[test]
+    fn a_files_label_is_safe_to_read_back() {
+        // a name with brackets: the label has the full-width ones, the target the real name
+        let t = tail_links("正文", &[("a]b [c].pdf".into(), false), ("图.png".into(), true)]);
+        assert_eq!(t, "正文\n\n[a］b ［c］.pdf](a]b%20[c].pdf)\n![](图.png)");
+        assert!(super::super::names_in(&t).contains("a]b [c].pdf"));
     }
 
     #[test]

@@ -24,6 +24,33 @@ fn titles_previews_and_marks() {
     assert_eq!(encode_name("Shot 6.30\u{202f}PM\u{a0}a\u{3000}b<c>.png"), "Shot%206.30%E2%80%AFPM%C2%A0a%E3%80%80b%3Cc%3E.png");
     let named = names_in("![](%E5%9B%BE%201.png) [说明](<说明%20%281%29.pdf>) [站](https://a.b/x.png \"t\") ![](raw\u{a0}name.png)");
     assert_eq!(named, ["图 1.png", "说明 (1).pdf", "https://a.b/x.png", "raw\u{a0}name.png"].into_iter().map(String::from).collect::<HashSet<_>>());
+    // a name with brackets: the page writes a full-width label and the real name in the target; the same names come back
+    // (the page's namesIn reads the target alone too), and an older text with a raw ] in the label names the same file
+    assert_eq!(file_label("a]b [c].pdf"), "a］b ［c］.pdf");
+    for name in ["a]b.pdf", "[a].pdf", "x](y).pdf", "#1 [v2].pdf", "a］b.pdf"] {
+        let text = format!("见 [{}]({}) 和 ![]({})", file_label(name), encode_name(name), encode_name(name));
+        assert_eq!(names_in(&text), [name.to_string()].into_iter().collect::<HashSet<_>>(), "{text}");
+    }
+    assert_eq!(names_in("[a]b.pdf](a]b.pdf)"), ["a]b.pdf".to_string()].into_iter().collect::<HashSet<_>>());
+}
+
+#[test]
+fn a_data_file_that_swaps_two_names_keeps_each_link() {
+    let c = memory_db();
+    let dir = tempfile_dir();
+    // two files here, each under the other's name in the data file
+    let one = attachments::store(&c, &dir, "b.png", b"one").unwrap();
+    let two = attachments::store(&c, &dir, "a.png", b"two").unwrap();
+    let sha = |b: &[u8]| crate::youzi::pdf::sha256_hex(b);
+    let rec: ArticlesRecord = serde_json::from_value(json!({"articles": [{
+        "content": "![](a.png) ![](b.png) [x](a.png) [y](c%20d.png)", "createdAt": "2026-01-02T03:04:05.000Z",
+        "attachments": [{"name": "a.png", "sha256": sha(b"one")}, {"name": "b.png", "sha256": sha(b"two")}]
+    }]}))
+    .unwrap();
+    replace_all(&c, &rec).unwrap();
+    let a = get(&c, 1, None).unwrap();
+    assert_eq!(a.content, "![](b.png) ![](a.png) [x](b.png) [y](c%20d.png)");
+    assert_eq!(a.attachments.iter().map(|f| f.id).collect::<Vec<_>>(), [one.id, two.id]);
 }
 
 #[test]

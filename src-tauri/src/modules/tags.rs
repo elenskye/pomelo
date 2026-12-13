@@ -2,7 +2,8 @@
 //! (`Tables`) and its own way to read / rewrite / remove an item (`Items`); the rules are one.
 //! - A tag starts with `#` at the start of the text or after whitespace and runs to the next whitespace
 //!   or `#`; trailing `/` is dropped; valid when non-empty, ≤ 50 chars, no leading `/`, no `//` (the
-//!   UI mirrors this). In Markdown (见字如面) code spans and fenced blocks don't count.
+//!   UI mirrors this). In Markdown (见字如面) code spans, fenced blocks and links (`[label](target)`: a file's name may
+//!   hold ` #`) don't count.
 //! - `<tags>` (item, tag) is re-derived from the text on every write; filtering by a tag includes sub-tags.
 //!   Renaming rewrites the items' text (into an existing tag = merge); dragging under another tag is a
 //!   rename too. Deleting takes `#tag` (and sub-tags) out of the text — an item that would be left
@@ -98,6 +99,46 @@ pub fn mask_code(text: &str) -> String {
     out
 }
 
+/// Where `[label](target)` links are (byte ranges, per line; `![…](…)` pictures too), read the way the page draws them
+/// (bear.ts: a label has no `]`, a target no white space or `)`, then an optional "title"). No tag starts inside one:
+/// `[Report #1.pdf](…)` is a file's name, not a tag.
+fn link_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    if !text.contains("](") {
+        return out;
+    }
+    let mut base = 0;
+    for line in text.split('\n') {
+        let mut from = 0;
+        while let Some(i) = line[from..].find("](").map(|i| from + i) {
+            let after = line[..i].rfind(']').map_or(0, |p| p + 1);
+            let end = line[after..i].find('[').and_then(|o| link_end(line, i + 2).map(|e| (after + o, e)));
+            match end {
+                Some((a, e)) => {
+                    out.push((base + a, base + e));
+                    from = e;
+                }
+                None => from = i + 2,
+            }
+        }
+        base += line.len() + 1;
+    }
+    out
+}
+
+/// Where a link ends (after its `)`), `from` being just after `](`.
+fn link_end(line: &str, from: usize) -> Option<usize> {
+    let rest = &line[from..];
+    let stop = rest.find(|c: char| c == ')' || c.is_whitespace()).unwrap_or(rest.len());
+    let tail = &rest[stop..];
+    if tail.starts_with(')') {
+        return Some(from + stop + 1);
+    }
+    let t = tail.trim_start().strip_prefix('"')?;
+    let after = t.split_once('"')?.1;
+    after.starts_with(')').then(|| line.len() - after.len() + 1)
+}
+
 pub fn tokens(text: &str, markdown: bool) -> Vec<Token> {
     let masked;
     let text = if markdown {
@@ -106,11 +147,21 @@ pub fn tokens(text: &str, markdown: bool) -> Vec<Token> {
     } else {
         text
     };
+    scan(text, markdown)
+}
+
+/// The tags of `text` (code already blanked when it matters); in Markdown, links hide theirs.
+fn scan(text: &str, links: bool) -> Vec<Token> {
+    let spans = if links { link_spans(text) } else { vec![] };
+    let mut span = 0;
     let mut out = Vec::new();
     let mut prev: Option<char> = None;
     let mut it = text.char_indices().peekable();
     while let Some((i, c)) = it.next() {
-        if c == '#' && prev.is_none_or(char::is_whitespace) {
+        while span < spans.len() && spans[span].1 <= i {
+            span += 1;
+        }
+        if c == '#' && prev.is_none_or(char::is_whitespace) && !spans.get(span).is_some_and(|s| s.0 <= i) {
             let start = i + 1;
             let mut end = start;
             while let Some(&(j, d)) = it.peek() {
@@ -153,7 +204,7 @@ pub fn strip_tag(text: &str, root: &str, markdown: bool) -> String {
     for line in text.split('\n') {
         let shadow = &masked[at..at + line.len()];
         at += line.len() + 1;
-        let toks: Vec<Token> = tokens(shadow, false).into_iter().filter(|t| under(&t.tag, root)).collect();
+        let toks: Vec<Token> = scan(shadow, markdown).into_iter().filter(|t| under(&t.tag, root)).collect();
         if toks.is_empty() {
             lines.push(line.to_string());
             continue;
@@ -579,6 +630,26 @@ mod tests {
         assert_eq!(mask_code(t).len(), t.len());
         // a heading is not a tag, nor a link's anchor
         assert!(tags_in("# 标题\n## 小标题\n[x](#a) http://a.b/#c", true).is_empty());
+    }
+
+    #[test]
+    fn links_hide_tags_in_markdown_only() {
+        // a file link's label "Report #1.pdf" (its name has " #"): words, not the tag `1.pdf](Report%20%231.pdf)`
+        let file = "[Report #1.pdf](Report%20%231.pdf)";
+        assert_eq!(tags_in(file, false), ["1.pdf](Report%20%231.pdf)"]);
+        assert!(tags_in(file, true).is_empty());
+        // pictures, a title after the target, labels with `[`, a link in a list or after a tag
+        assert!(tags_in("![a #b](c.png) [x [y #z](u \"t #w\") - [p #q](r)", true).is_empty());
+        assert_eq!(tags_in("#前 [文件 #1.pdf](a%231.pdf) 后 #后", true), ["前", "后"]);
+        // ordinary tags next to links are as before: a tag after a link, in a link's target, with a broken link
+        assert_eq!(tags_in("[a](u) #一 [b](#c) [d #二](v) #三", true), ["一", "三"]);
+        assert_eq!(tags_in("[开着 #甲 ](没有收尾 #乙", true), ["甲", "乙"]);
+        assert_eq!(tags_in("`[x #a](b)` #c", true), ["c"]);
+        // rename and strip leave a file's label alone
+        let t = format!("#a 正文 {file} #a/b");
+        assert_eq!(replace_tag(&t, "a", "z", true), format!("#z 正文 {file} #z/b"));
+        assert_eq!(strip_tag(&t, "a", true), format!("正文 {file}"));
+        assert_eq!(strip_tag(&format!("{file} #1.pdf](x"), "1.pdf](x", true), file);
     }
 
     #[test]

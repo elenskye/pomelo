@@ -92,6 +92,8 @@ export const decodeName = (u: string) => {
     return u;
   }
 };
+/** A file link's label (articles.rs `file_label`): the name, its [ ] as the full-width ones — a ] would end the label early (the target has the real name). */
+export const fileLabel = (n: string) => n.replace(/\[/g, "［").replace(/\]/g, "］");
 /** An attachment's name as written in a link (articles.rs `encode_name`). */
 export const encodeName = (n: string) => n.replace(/[%\s()#?<>]/g, (c) => ({ "%": "%25", " ": "%20", "(": "%28", ")": "%29", "#": "%23", "?": "%3F", "<": "%3C", ">": "%3E" })[c] ?? encodeURIComponent(c));
 
@@ -166,7 +168,8 @@ function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_E
     else if (m[19] !== undefined) out += iconHtml(m[19]) ?? txt(st, all);
     else if (m[20] !== undefined) {
       const tag = m[20].replace(/\/+$/, "");
-      out += tag && !tag.startsWith("/") && !tag.includes("//") && [...tag].length <= 50 ? `<span class="pm-hashtag" data-tags="articles" data-tag="${esc(tag)}"><span class="pm-hash">#</span>${esc(m[20])}</span>` : txt(st, all);
+      // not inside a link's label: `[Report #1.pdf](…)` is words (tags.rs link_spans)
+      out += !st.link && tag && !tag.startsWith("/") && !tag.includes("//") && [...tag].length <= 50 ? `<span class="pm-hashtag" data-tags="articles" data-tag="${esc(tag)}"><span class="pm-hash">#</span>${esc(m[20])}</span>` : txt(st, all);
     } else if (m[21] !== undefined && URL_RE.test(m[21])) {
       const url = m[21].replace(/[.,;:!?)\]]+$/, "");
       out += `<span class="${cls({ ...st, link: true })}" data-href="${esc(url)}">${esc(url)}</span>` + txt(st, m[21].slice(url.length));
