@@ -7,8 +7,10 @@
 //! - Links (`attachments`): owner + record id + file, ordered, at most 50 per record. They are
 //!   written with the record by its module (one ⌘Z step) and removed in the same step as the
 //!   record (`prune` after every delete: cascades included, no triggers so undo replays cleanly).
-//! - Cleaning (设置 → 附件): copies no record uses are deleted (file and row); not undoable. The 速记小窗's
-//!   draft (settings `capture.files`, capture.rs) counts as a use.
+//! - Cleaning (设置 → 附件): copies no record uses go to the Trash under their own names (`Bin`: the system's only
+//!   for the real app; dev, tests and scratch data dirs use <data>/attachments-trash); not undoable. The row stays as
+//!   a file not on this Mac (name and checksum): ids are never reused (an undone step may link one again) and the
+//!   same bytes added again fill it back in. The 速记小窗's draft (settings `capture.files`, capture.rs) counts as a use.
 //! - Data files carry each record's attachments as { name, sha256 } only; importing relinks to a
 //!   file with the same bytes, else keeps the name as a missing file. Not in backups.
 //! - The page shows a stored image through `pomelo-file://localhost/<id>` (lib.rs); nothing else
@@ -360,23 +362,69 @@ pub fn usage(conn: &Connection, dir: &Path) -> Result<Usage, String> {
     Ok(Usage { files, bytes, unused, unused_bytes, dir: dir.display().to_string() })
 }
 
-/// Deletes the copies no record uses (and names of files no longer anywhere); returns how many copies.
-pub fn clean(conn: &Connection, dir: &Path) -> Result<i64, String> {
-    let unused: Vec<(i64, Option<String>)> = {
-        let mut st = conn.prepare(&format!("SELECT id, stored FROM attachment_files f WHERE NOT {USED}")).map_err(err)?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+/// Where cleaned copies go.
+pub enum Bin {
+    /// The Mac's Trash (the real app).
+    System,
+    /// A folder standing in for it (dev, tests, scratch data dirs).
+    Folder(PathBuf),
+}
+
+/// `name`, or `名字 2.ext`, `名字 3.ext`… when taken in `dir`.
+fn free_name(dir: &Path, name: &str) -> PathBuf {
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    let mut to = dir.join(name);
+    let mut n = 2;
+    while std::fs::symlink_metadata(&to).is_ok() {
+        to = dir.join(format!("{stem} {n}{ext}"));
+        n += 1;
+    }
+    to
+}
+
+/// Moves one copy to the bin under the name it was added with (the Trash keeps a file's name, so it is renamed inside a
+/// folder of its own first; a name the disk won't take goes as it is stored).
+fn bin_copy(p: &Path, name: &str, bin: &Bin) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("没能把附件移到废纸篓：{e}");
+    match bin {
+        Bin::Folder(to) => {
+            std::fs::create_dir_all(to).map_err(failed)?;
+            std::fs::rename(p, free_name(to, name)).or_else(|_| std::fs::rename(p, free_name(to, &p.file_name().unwrap_or_default().to_string_lossy()))).map_err(failed)
+        }
+        Bin::System => {
+            let out = p.with_file_name(format!(".out-{}", random_name("")));
+            let named = out.join(name);
+            let moved = std::fs::create_dir(&out).and_then(|_| std::fs::rename(p, &named)).is_ok();
+            let done = crate::youzi::assistants::pub2md::move_to_trash(if moved { &named } else { p });
+            if moved && done.is_err() {
+                let _ = std::fs::rename(&named, p);
+            }
+            let _ = std::fs::remove_dir(&out);
+            done
+        }
+    }
+}
+
+/// Moves the copies no record uses to the bin; their rows stay as files not on this Mac. Returns how many copies.
+pub fn clean(conn: &Connection, dir: &Path, bin: &Bin) -> Result<i64, String> {
+    let unused: Vec<(i64, String, String)> = {
+        let mut st = conn.prepare(&format!("SELECT id, name, stored FROM attachment_files f WHERE stored IS NOT NULL AND NOT {USED}")).map_err(err)?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
     };
     let mut removed = 0;
-    for (id, stored) in unused {
-        if let Some(s) = stored.filter(|s| !s.contains('/') && !s.contains("..")) {
-            let p = dir.join(&s);
+    for (id, name, stored) in unused {
+        if !stored.contains('/') && !stored.contains("..") {
+            let p = dir.join(&stored);
             if std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_file()) {
-                std::fs::remove_file(&p).map_err(|e| format!("没能删除附件文件：{e}"))?;
+                bin_copy(&p, &clean_name(&name), bin)?;
             }
-            removed += 1;
         }
-        conn.execute("DELETE FROM attachment_files WHERE id = ?1", [id]).map_err(err)?;
+        conn.execute("UPDATE attachment_files SET stored = NULL, bytes = 0 WHERE id = ?1", [id]).map_err(err)?;
+        removed += 1;
     }
     Ok(removed)
 }
@@ -411,6 +459,13 @@ pub fn image_bytes(conn: &Connection, dir: &Path, id: i64) -> Result<(Vec<u8>, &
 impl AppState {
     fn attachments_dir(&self) -> PathBuf {
         folder_of(&self.paths.root)
+    }
+    /// The system Trash only for the real app (as 柚子 runs: youzi::mode).
+    fn attachments_bin(&self) -> Bin {
+        match self.youzi.mode {
+            crate::youzi::Mode::Real => Bin::System,
+            crate::youzi::Mode::Mock => Bin::Folder(self.paths.root.join("attachments-trash")),
+        }
     }
 }
 
@@ -487,7 +542,8 @@ pub fn attachments_usage(state: State<AppState>) -> Result<Usage, String> {
 #[tauri::command]
 pub fn attachments_clean(state: State<AppState>) -> Result<i64, String> {
     let dir = state.attachments_dir();
-    state.with_db(|c| clean(c, &dir))
+    let bin = state.attachments_bin();
+    state.with_db(|c| clean(c, &dir, &bin))
 }
 
 #[cfg(test)]
@@ -544,9 +600,24 @@ pub(crate) mod tests {
         let keep = store(&c, &dir, "c.png", b"ccc").unwrap().id;
         let n2 = note(&c, "另一条");
         set(&c, Owner::Note, n2, &[keep]).unwrap();
-        assert_eq!(clean(&c, &dir).unwrap(), 2);
+        // cleaning: the unused copies go to the bin under their names, the rows stay as files not here
+        let bin = temp_dir("att-bin");
+        std::fs::write(bin.join("a.png"), "an older a.png").unwrap();
+        assert_eq!(clean(&c, &dir, &Bin::Folder(bin.to_path_buf())).unwrap(), 2);
         assert!(path_of(&c, &dir, a).is_err() && path_of(&c, &dir, keep).is_ok());
         assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 1);
+        assert_eq!((std::fs::read(bin.join("a 2.png")).unwrap(), std::fs::read(bin.join("b.pdf")).unwrap()), (b"aaa".to_vec(), b"bbb".to_vec()));
+        assert!(info(&c, a).unwrap().missing && info(&c, b).unwrap().missing);
+        let u = usage(&c, &dir).unwrap();
+        assert_eq!((u.files, u.unused), (1, 0));
+        assert_eq!(clean(&c, &dir, &Bin::Folder(bin.to_path_buf())).unwrap(), 0);
+        // a step undone later may link a cleaned file again: it shows as missing, and no new file takes its id
+        set(&c, Owner::Note, n2, &[keep, a]).unwrap();
+        assert!(of(&c, Owner::Note, n2).unwrap()[1].missing);
+        assert!(store(&c, &dir, "new.png", b"nnn").unwrap().id > keep);
+        // the same bytes dragged back from the Trash fill it in again
+        assert_eq!(store(&c, &dir, "a 2.png", b"aaa").unwrap().id, a);
+        assert!(!of(&c, Owner::Note, n2).unwrap()[1].missing);
     }
 
     #[test]

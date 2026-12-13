@@ -148,6 +148,21 @@ function put(r: ARow, content: string) {
   r.updatedAt = now();
 }
 
+/** articles.rs `update`: a file the article has and the new text still names stays linked whatever the page sent. */
+function keptFiles(r: ARow, ids: number[], content: string | undefined): number[] {
+  if (content === undefined) return ids;
+  const named = new Set([...content.matchAll(/\]\(<?([^)\s>]+)/g)].map((m) => {
+    try {
+      return decodeURIComponent(m[1]);
+    } catch {
+      return m[1];
+    }
+  }));
+  const had = deps.aOf("article", r.id);
+  const sent = new Set(had.filter((f) => ids.includes(f.id)).map((f) => f.name));
+  return [...ids, ...had.filter((f) => !ids.includes(f.id) && !sent.has(f.name) && named.has(f.name)).map((f) => f.id)];
+}
+
 // ---------- tags ----------
 function tree() {
   const by = new Map<string, Set<number>>();
@@ -351,7 +366,7 @@ export const articleHandlers: Record<string, (a: Args) => unknown> = {
     const r = get(Number(a.id));
     const p = a.patch as { content?: string; pinned?: boolean; archived?: boolean; attachments?: number[] };
     if (p.content !== undefined && p.content !== r.content) put(r, p.content);
-    if (p.attachments) deps.aSet("article", r.id, p.attachments);
+    if (p.attachments) deps.aSet("article", r.id, keptFiles(r, p.attachments, p.content));
     if (p.pinned !== undefined) r.pinned = p.pinned;
     if (p.archived !== undefined) r.archived = p.archived;
     return full(r);

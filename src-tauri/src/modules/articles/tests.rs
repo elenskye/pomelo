@@ -20,6 +20,37 @@ fn titles_previews_and_marks() {
     assert_eq!(links_in("见 [[东京的第三天]] 和 [[Rust 笔记|这篇]]，`[[不算]]` [[A\\&B]] [[x \\| y|别名]]"), ["东京的第三天", "Rust 笔记", "A&B", "x | y"]);
     assert!(names("东京的第三天#早上", "东京的第三天") && names("rust 笔记", "Rust 笔记") && !names("东京", "东京的第三天"));
     assert_eq!(encode_name("截图 (1)#.png"), "截图%20%281%29%23.png");
+    // every white space the page's \s matches, as the page encodes it (encodeURIComponent)
+    assert_eq!(encode_name("Shot 6.30\u{202f}PM\u{a0}a\u{3000}b<c>.png"), "Shot%206.30%E2%80%AFPM%C2%A0a%E3%80%80b%3Cc%3E.png");
+    let named = names_in("![](%E5%9B%BE%201.png) [说明](<说明%20%281%29.pdf>) [站](https://a.b/x.png \"t\") ![](raw\u{a0}name.png)");
+    assert_eq!(named, ["图 1.png", "说明 (1).pdf", "https://a.b/x.png", "raw\u{a0}name.png"].into_iter().map(String::from).collect::<HashSet<_>>());
+}
+
+#[test]
+fn a_save_keeps_the_files_its_text_names() {
+    let c = memory_db();
+    let dir = tempfile_dir();
+    let pic = attachments::store(&c, &dir, "图 1.png", b"one").unwrap();
+    let doc = attachments::store(&c, &dir, "说明.pdf", b"two").unwrap();
+    let link = |f: &FileInfo| format!("![]({})", encode_name(&f.name));
+    let ids = |a: &Article| a.attachments.iter().map(|f| f.id).collect::<Vec<_>>();
+    let text = format!("# 有图\n{}\n{}", link(&pic), link(&doc));
+    let id = create(&c, Patch { content: Some(text.clone()), attachments: Some(vec![pic.id, doc.id]), ..Default::default() }).unwrap().id;
+    // a page behind on its files (an empty list, an id that is gone): the text still names both, both stay, the text is saved
+    let a = update(&c, id, Patch { content: Some(format!("{text}\n又写了一句")), attachments: Some(vec![]), ..Default::default() }, None).unwrap();
+    assert_eq!((ids(&a), a.content.ends_with("又写了一句")), (vec![pic.id, doc.id], true));
+    let a = update(&c, id, Patch { content: Some(format!("{text}\n再一句")), attachments: Some(vec![doc.id, 9999]), ..Default::default() }, None).unwrap();
+    assert_eq!((ids(&a), a.content.ends_with("再一句")), (vec![doc.id, pic.id], true));
+    // a line taken out of the text: its file goes; another file sent under a kept name takes that name's place
+    let a = update(&c, id, Patch { content: Some(format!("# 有图\n{}", link(&pic))), attachments: Some(vec![pic.id]), ..Default::default() }, None).unwrap();
+    assert_eq!(ids(&a), [pic.id]);
+    c.execute("INSERT INTO attachment_files (name, stored, kind, bytes, sha256) VALUES ('图 1.png', NULL, 'image', 0, 'x')", []).unwrap();
+    let twin = c.last_insert_rowid();
+    let a = update(&c, id, Patch { content: Some(format!("# 有图\n{}\n换了一张", link(&pic))), attachments: Some(vec![twin]), ..Default::default() }, None).unwrap();
+    assert_eq!(ids(&a), [twin]);
+    // files alone (no text): the list is taken as sent
+    let a = update(&c, id, Patch { attachments: Some(vec![]), ..Default::default() }, None).unwrap();
+    assert!(a.attachments.is_empty());
 }
 
 #[test]

@@ -46,8 +46,9 @@ export const attachmentHandlers: Record<string, (a: Args) => unknown> = {
   },
   attachments_clean: () => {
     const used = aUsed();
-    const gone = [...aFiles.keys()].filter((id) => !used.has(id));
-    gone.forEach((id) => aFiles.delete(id));
+    // to the Trash: the row stays as a file not on this Mac (attachments.rs)
+    const gone = [...aFiles.values()].filter((x) => !x.info.missing && !used.has(x.info.id));
+    gone.forEach((x) => ((x.info.missing = true), (x.info.bytes = 0)));
     return gone.length;
   },
 };

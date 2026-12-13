@@ -13,9 +13,12 @@
 //!   unlocking need the vault open (Touch ID or the master password); renaming / deleting a tag a locked
 //!   article uses too. Locked ones are not searched and 柚子 never sees them.
 //! - Attachments (attachments.rs, owner 'article'): written into the text by name — `![](名字)` a picture,
-//!   `[名字](名字)` a file, the name URL-encoded (space, parentheses, %, #, ?). The page sends the ids the
-//!   text uses with each save. A data file carries { name, sha256 }; importing next to a same-bytes file of
-//!   another name rewrites the text to that name.
+//!   `[名字](名字)` a file, the name URL-encoded (any white space, parentheses, %, #, ?, < >: `encode_name`, the
+//!   same as the page's). The page sends the ids the text uses with each save, but the text decides: a file the
+//!   article has and the new text still names stays linked whatever the page sent (a page behind on its files must not
+//!   unlink a picture the text shows — unlinked copies are what 清理 takes away), and an id that no longer exists is
+//!   left out instead of failing the save. A data file carries { name, sha256 }; importing next to a same-bytes file
+//!   of another name rewrites the text to that name.
 //! - Links: `[[标题]]` (also `[[标题|别名]]`, `[[标题#小标题]]` / `[[标题/小标题]]`) by title, case-insensitive; links to
 //!   notes and works and `![[…]]` are links.rs's. 柚子链接 (`backlinks`) = the readable articles not in the trash and the
 //!   notes linking here (links.rs).
@@ -305,20 +308,36 @@ pub(crate) fn names(target: &str, title: &str) -> bool {
     t == title || t.rsplit_once('#').is_some_and(|(a, _)| a.trim() == title) || t.rsplit_once('/').is_some_and(|(a, _)| a.trim() == title)
 }
 
-/// An attachment's name as written in a link (what the page writes too).
+/// An attachment's name as written in a link, exactly as the page writes it (bear.ts `encodeName`): % ( ) # ? < > and
+/// every character JS's \s matches (a no-break or narrow space in a screenshot's name, a full-width one) as its UTF-8
+/// bytes in %XX — the page reads a link's target up to the first white space.
 pub fn encode_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for c in name.chars() {
-        match c {
-            ' ' => out.push_str("%20"),
-            '(' => out.push_str("%28"),
-            ')' => out.push_str("%29"),
-            '%' => out.push_str("%25"),
-            '#' => out.push_str("%23"),
-            '?' => out.push_str("%3F"),
-            '<' => out.push_str("%3C"),
-            '>' => out.push_str("%3E"),
-            _ => out.push(c),
+        if matches!(c, '%' | '(' | ')' | '#' | '?' | '<' | '>' | '\u{feff}') || c.is_whitespace() {
+            let mut b = [0u8; 4];
+            for x in c.encode_utf8(&mut b).bytes() {
+                out.push_str(&format!("%{x:02X}"));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The names the text's pictures and file links are written with, decoded (the page's `namesIn`, but a target ends
+/// only at `)` or plain white space: a name an older import wrote with a raw no-break space is still found).
+pub(crate) fn names_in(text: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("](") {
+        rest = &rest[i + 2..];
+        let end = rest.find([')', ' ', '\t', '\n']).unwrap_or(rest.len());
+        let target = rest[..end].strip_prefix('<').unwrap_or(&rest[..end]);
+        let target = target.strip_suffix('>').unwrap_or(target);
+        if !target.is_empty() {
+            out.insert(attachments::percent_decode(target));
         }
     }
     out
@@ -706,8 +725,21 @@ pub fn update(conn: &Connection, id: i64, p: Patch, key: Option<&Key>) -> Result
         }
     }
     if let Some(files) = &p.attachments {
-        let files = attachments::clean_ids(&tx, files)?;
-        if attachments::of(&tx, Owner::Article, id)?.iter().map(|f| f.id).collect::<Vec<_>>() != files {
+        let had = attachments::of(&tx, Owner::Article, id)?;
+        // ids that are gone are left out (the text is saved all the same)
+        let mut files: Vec<i64> = files.iter().copied().filter(|i| attachments::info(&tx, *i).is_ok()).collect();
+        // with a text: a file the article has and the text still names stays, unless a sent file has its name
+        if let Some(c) = &p.content {
+            let named = names_in(c);
+            let sent: HashSet<String> = files.iter().filter_map(|i| attachments::info(&tx, *i).ok()).map(|f| f.name).collect();
+            for f in &had {
+                if files.len() < attachments::MAX_PER_RECORD && !files.contains(&f.id) && !sent.contains(&f.name) && named.contains(&f.name) {
+                    files.push(f.id);
+                }
+            }
+        }
+        let files = attachments::clean_ids(&tx, &files)?;
+        if had.iter().map(|f| f.id).collect::<Vec<_>>() != files {
             attachments::set(&tx, Owner::Article, id, &files)?;
             tx.execute(&format!("UPDATE articles SET updated_at = {NOW} WHERE id = ?1"), [id]).map_err(err)?;
         }
