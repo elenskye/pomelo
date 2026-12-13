@@ -65,7 +65,8 @@ export function useNoteMutations() {
   const onError = (e: unknown) => toast(errorText(e), "error");
   return {
     create: useMutation({ mutationFn: api.create, onSuccess }),
-    update: useMutation({ mutationFn: api.update, onSuccess }),
+    // the edited card closes its editor once the list has the saved text (a re-edit right after never starts from the old one)
+    update: useMutation({ mutationFn: api.update, onSuccess: () => (onSuccess(), qc.invalidateQueries({ queryKey: [...NOTES_KEY, "list"] })) }),
     remove: useMutation({ mutationFn: api.remove, onSuccess, onError }),
     renameTag: useMutation({ mutationFn: api.renameTag, onSuccess }),
     setTag: useMutation({ mutationFn: api.setTag, onSuccess, onError }),

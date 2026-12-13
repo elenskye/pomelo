@@ -1,15 +1,16 @@
 // 呦呦漫游: the personal website. Header: 正式网站 · love-shuyu (the hidden page, online) · 本地预览 (starts the
 // site's dev server first) · GitHub · Vercel. Pages: 发布 · 作品 · Now · 关于我 · 职业 · 资源库 · 站点; leaving unsaved edits (another work, another
-// page) asks first. A folder that can't be used shows why (开发版 without its copy: 建副本). The ↻ after the
+// page, leaving 呦呦漫游: app/leave.tsx) asks first. A folder that can't be used shows why (开发版 without its copy: 建副本). The ↻ after the
 // header's links reads the folder again (after changes made outside Pomelo; unsaved edits are asked about first).
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "@/shared/icons";
 import { moduleById } from "@/app/modules";
 import { useSubNav, useSubPage } from "@/app/subpage";
 import { usePageContext } from "@/app/pageContext";
-import { errorText, useConfirm, useToast } from "@/shared/feedback";
+import { unsaved, useLeaveGuard } from "@/app/leave";
+import { DISCARD, errorText, useConfirm, useToast } from "@/shared/feedback";
 import { api } from "@/shared/ipc";
 import { Button, EmptyState, PageHeader, RefreshButton } from "@/shared/ui";
 import { OVERVIEW_KEY, SITE_KEY, rereadSite, siteApi, useHistory, useOverview, type Overview } from "./api";
@@ -148,22 +149,23 @@ export default function SitePage() {
     get dirty() {
       return dirty.current;
     },
-    confirmLeave: async () => !dirty.current || (await confirm({ title: "放弃没有保存的修改？", confirmLabel: "放弃修改", danger: true })),
+    confirmLeave: async () => !dirty.current || (await confirm(DISCARD)),
     setDirty: (d: boolean) => void (dirty.current = d),
   };
-  const switchTab = async (t: Tab) => {
-    if (t === tab || !(await guard.confirmLeave())) return;
+  useLeaveGuard(() => dirty.current);
+  // another page of it: nothing of the one left is unsaved any more (before the new one's editors report)
+  useLayoutEffect(() => {
     dirty.current = false;
-    setTab(t);
-  };
-  // its pages are the folder tabs on the paper's top edge (asking first when there are unsaved changes)
-  useSubNav("site", (t) => void switchTab(t as Tab));
+  }, [tab]);
+  // its pages are the folder tabs on the paper's top edge (the way there asks first: app/leave.tsx)
+  useSubNav("site", (t) => setTab(t as Tab));
   const toast = useToast();
   const qc = useQueryClient();
   const onError = (e: unknown) => toast(errorText(e), "error");
   const changed = () => void qc.invalidateQueries({ queryKey: ["site", "changes"] });
   const reread = async () => {
-    if (!(await guard.confirmLeave())) return;
+    // `unsaved`: also what says so itself (Now's 当下状态)
+    if (unsaved() && !(await confirm(DISCARD))) return;
     dirty.current = false;
     rereadSite();
     await qc.invalidateQueries({ queryKey: SITE_KEY });

@@ -12,6 +12,7 @@ import { formatDay, pad, toYmd, weekday } from "@/shared/dates";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button, Field, IconButton, PageHeader, Picked, Segmented, Switch, TextInput } from "@/shared/ui";
 import { usePageContext } from "@/app/pageContext";
+import { askDiscard, unsaved, useLeaveGuard } from "@/app/leave";
 import { BRIEF_KEY, MAIN_KEY, SCHEDULES_KEY, youziApi, ruleText, useBrief, useSchedules, useSides, type Schedule, type ScheduleInput } from "./api";
 import { ProfilePicker } from "./ModelMenu";
 import { FlowChart } from "./FlowChart";
@@ -45,8 +46,14 @@ export function SchedulesPage() {
   const list = useSchedules().data ?? [];
   const brief = useBrief().data;
   const [selected, setSelected] = useState<number | "new" | "brief">("brief");
+  /** Another one on the right: the editor's unsaved changes are asked about first (as leaving the page does, app/leave.tsx). */
+  const pick = (to: number | "new" | "brief") => {
+    if (to === selected) return;
+    if (!unsaved()) return setSelected(to);
+    void askDiscard().then((ok) => ok && setSelected(to));
+  };
   // the 「做了」 line under a reply (own.rs): the 定时任务 it made or changed
-  useOpenRequest((h) => setSelected(h.id));
+  useOpenRequest((h) => pick(h.id));
   const current = typeof selected === "number" ? list.find((s) => s.id === selected) : undefined;
   usePageContext({ module: "youzi", page: `定时 · ${selected === "brief" ? "今日简报" : (current?.name ?? "新增")}` });
   const row = (key: string, on: boolean, seed: number, onClick: () => void, name: string, off: boolean, sub: string) => (
@@ -65,13 +72,13 @@ export function SchedulesPage() {
         <div className="flex min-h-0 flex-1 rounded-card border bg-card">
           <nav aria-label="定时" className="side-list flex w-56 shrink-0 flex-col p-3">
             <div className="flex justify-end pb-1">
-              <IconButton label="新增" on={selected === "new"} onClick={() => setSelected("new")}>
+              <IconButton label="新增" on={selected === "new"} onClick={() => pick("new")}>
                 <Plus size={14} />
               </IconButton>
             </div>
             <div className="-m-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1">
-              {row("brief", selected === "brief", 1470, () => setSelected("brief"), "今日简报", brief?.enabled === false, brief?.enabled === false ? "已关闭" : "每天")}
-              {list.map((s, i) => row(String(s.id), current?.id === s.id, 1471 + (i % 9), () => setSelected(s.id), s.name, !s.enabled, s.running ? "正在运行…" : s.enabled ? ruleText(s) : "已关闭"))}
+              {row("brief", selected === "brief", 1470, () => pick("brief"), "今日简报", brief?.enabled === false, brief?.enabled === false ? "已关闭" : "每天")}
+              {list.map((s, i) => row(String(s.id), current?.id === s.id, 1471 + (i % 9), () => pick(s.id), s.name, !s.enabled, s.running ? "正在运行…" : s.enabled ? ruleText(s) : "已关闭"))}
             </div>
           </nav>
           <div className="min-w-0 flex-1">
@@ -157,6 +164,7 @@ function ScheduleEditor(props: { schedule: Schedule | null; confirm: Confirm; on
   const [form, setForm] = useState<ScheduleInput>(initial);
   const set = (p: Partial<ScheduleInput>) => setForm((f) => ({ ...f, ...p }));
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
+  useLeaveGuard(() => dirty);
   const refresh = () => qc.invalidateQueries({ queryKey: SCHEDULES_KEY });
   const fail = (e: unknown) => toast(errorText(e), "error");
 

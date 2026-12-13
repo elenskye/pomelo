@@ -6,6 +6,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Plus } from "@/shared/icons";
 import { Polish } from "@/modules/youzi/Assist";
+import { askDiscard, unsaved, useLeaveGuard } from "@/app/leave";
 import { useDropTarget } from "@/shared/attachments/target";
 import { errorText } from "@/shared/feedback";
 import { Modal } from "@/shared/Modal";
@@ -60,6 +61,8 @@ function DeleteDialog(props: { entry: RegEntry; onClose: () => void; onDeleted: 
 
 function EntryPanel(props: { entry: RegEntry; onClose: () => void; onSaved: (e: RegEntry) => void; onDelete: () => void }) {
   const [e, setE] = useState(props.entry);
+  // leaving it (another entry, the panel closed, another page) asks first (app/leave.tsx)
+  useLeaveGuard(() => JSON.stringify(e) !== JSON.stringify(props.entry));
   const [error, setError] = useState<string | null>(null);
   const submit = async (ev: FormEvent) => {
     ev.preventDefault();
@@ -97,6 +100,12 @@ export function AssetsPage(props: { onError: (e: unknown) => void; onChanged: ()
   const [kind, setKind] = useState<AssetKind>("image");
   const { data: loose = [] } = useQuery({ queryKey: [...REG_KEY, "loose", kind], queryFn: () => pageApi.unregistered(kind), refetchOnWindowFocus: true, refetchOnMount: "always" });
   const [open, setOpen] = useState<RegEntry | null>(null);
+  /** Another entry in the panel, or none: its unsaved changes are asked about first. */
+  const pick = (next: RegEntry | null) => {
+    if (next && open && next.slug === open.slug && next.kind === open.kind) return;
+    if (!unsaved()) return setOpen(next);
+    void askDiscard().then((ok) => ok && setOpen(next));
+  };
   const [deleting, setDeleting] = useState<RegEntry | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const list = (all ?? []).filter((e) => e.kind === kind);
@@ -143,7 +152,7 @@ export function AssetsPage(props: { onError: (e: unknown) => void; onChanged: ()
         ) : kind === "image" ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 px-6 pb-6">
             {list.map((e) => (
-              <button key={e.slug} type="button" onClick={() => setOpen(e)} className={`space-y-1 rounded-control p-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${open?.slug === e.slug ? "bg-accent" : ""}`}>
+              <button key={e.slug} type="button" onClick={() => pick(e)} className={`space-y-1 rounded-control p-1 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${open?.slug === e.slug ? "bg-accent" : ""}`}>
                 <img src={siteSrc(e.file)} alt={e.note} className="aspect-[4/3] w-full rounded-control border bg-muted object-cover" />
                 <span className="flex items-center gap-1.5">
                   <span className="min-w-0 flex-1 truncate font-mono text-xs">{e.slug}</span>
@@ -159,7 +168,7 @@ export function AssetsPage(props: { onError: (e: unknown) => void; onChanged: ()
         ) : (
           <div className="mx-6 mb-6 overflow-hidden rounded-card border bg-card">
             {list.map((e) => (
-              <button key={e.slug} type="button" onClick={() => setOpen(e)} className={`flex w-full items-center gap-3 border-b px-4 py-2.5 text-left text-sm last:border-b-0 hover:bg-muted/70 ${open?.slug === e.slug ? "bg-accent" : ""}`}>
+              <button key={e.slug} type="button" onClick={() => pick(e)} className={`flex w-full items-center gap-3 border-b px-4 py-2.5 text-left text-sm last:border-b-0 hover:bg-muted/70 ${open?.slug === e.slug ? "bg-accent" : ""}`}>
                 <FileText size={14} className="shrink-0 text-muted-foreground" />
                 <span className="font-mono text-xs">{e.slug}</span>
                 {!e.used && <span className={UNUSED}>没在用</span>}
@@ -174,7 +183,7 @@ export function AssetsPage(props: { onError: (e: unknown) => void; onChanged: ()
         <EntryPanel
           key={open.slug + open.kind}
           entry={open}
-          onClose={() => setOpen(null)}
+          onClose={() => pick(null)}
           onSaved={() => {
             setOpen(null);
             changed();

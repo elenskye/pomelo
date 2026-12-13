@@ -6,6 +6,7 @@
 // some reviews → hits, misses, questions to keep, rule points to adopt; it runs on when the page closes).
 // The job panel's 「面试」 opens this page with the job (and the prep / 复盘 dialog) via useOpenRequest.
 import { PickField } from "@/shared/PickField";
+import { useLeaveGuard } from "@/app/leave";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -173,6 +174,8 @@ function PrepCard(p: Props & { prep: RaterPrep; first: boolean; write: Write }) 
   const toast = useToast();
   const x = p.prep;
   const [sheet, setSheet] = useState<string | null>(null);
+  // leaving the page with the 速查卡 half-edited asks first (app/leave.tsx)
+  useLeaveGuard(() => sheet != null && sheet !== x.sheet);
   const [saving, setSaving] = useState(false);
   const [confirm, dialog] = useConfirm();
   const picks = x.questions.map((id) => p.bank.questions.find((q) => q.id === id)).filter((q) => q != null);

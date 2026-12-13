@@ -28,6 +28,7 @@ const NEW_NOTE = { except: null };
 import { BriefRow, NoteCard } from "./NoteCard";
 import { TagTree } from "./TagTree";
 import { usePageContext } from "@/app/pageContext";
+import { askDiscard, useLeaveGuard } from "@/app/leave";
 
 /** A task title from a note: its first line, without list marks, bold / highlight marks and #tags. */
 function todoTitle(content: string): string {
@@ -71,14 +72,18 @@ function Composer(props: { tags: string[]; activeTag: string | null; quoting: Br
     prefill.current = next;
   }, [props.activeTag]);
   const empty = !draft.trim() || draft === prefill.current;
+  // leaving the page with a note not yet 记下 asks first (app/leave.tsx)
+  useLeaveGuard(() => !empty || files.length > 0);
   const submit = () => {
     if (empty || m.create.isPending) return;
+    const sent = { content: draft, files: files.map((f) => f.id) };
     m.create.mutate(
-      { content: draft, refs: props.quoting.map((b) => b.id), attachments: files.map((f) => f.id) },
+      { content: sent.content, refs: props.quoting.map((b) => b.id), attachments: sent.files },
       {
         onSuccess: () => {
-          setDraft(prefill.current);
-          setFiles([]);
+          // what was typed or attached while it was being saved starts the next note
+          setDraft((d) => (d === sent.content ? prefill.current : d.startsWith(sent.content) ? d.slice(sent.content.length).trimStart() : d));
+          setFiles((fs) => fs.filter((f) => !sent.files.includes(f.id)));
           props.setQuoting([]);
         },
         onError: (e) => toast(errorText(e), "error"),
@@ -141,6 +146,28 @@ export default function NotesPage() {
   const { data: goals = [] } = useGoals();
   const toTodo = usePanelSelection<number>();
   const converting = toTodo.selection !== null ? (notes.find((x) => x.id === toTodo.selection) ?? null) : null;
+  // the note the panel was made from is gone from the list (deleted elsewhere): the panel went with it
+  const lost = toTodo.selection !== null && !converting && notesQ.data !== undefined && !notesQ.isFetching;
+  useEffect(() => {
+    if (lost) toTodo.done();
+  }, [lost]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Notes whose editor holds unsaved changes (NoteCard). */
+  const editing = useRef(new Set<number>());
+  const onDirty = (id: number, dirty: boolean) => void (dirty ? editing.current.add(id) : editing.current.delete(id));
+  /** Remounts the cards: the edits the user agreed to drop go, also on a card the new filter keeps. */
+  const [round, setRound] = useState(0);
+  /** A change of what the stream shows (a tag, a day, a search, one note): it takes cards away, so unsaved edits in
+   *  them (and a 转成待办 panel's) are asked about first. The box for a new note stays: it isn't asked about here. */
+  const change = (apply: () => void) => {
+    if (!editing.current.size && !toTodo.isDirty()) return apply();
+    void askDiscard().then((ok) => {
+      if (!ok) return;
+      editing.current.clear();
+      setRound((r) => r + 1);
+      toTodo.done();
+      apply();
+    });
+  };
   const tagNames = useMemo(() => (overview?.tags ?? []).map((t) => t.tag), [overview]);
   const dayCounts = useMemo(() => new Map((overview?.days ?? []).map((d) => [d.day, d.count])), [overview]);
   const filtered = f.tag !== null || f.day !== null || f.id !== null || q !== "";
@@ -164,12 +191,15 @@ export default function NotesPage() {
     return () => io.disconnect();
   }, [notes.length, shown]);
 
-  const go = (next: Partial<Filters>) => setF({ ...f, id: null, ...next });
-  const openNote = (id: number) => {
-    setSearch("");
-    setQ("");
-    setF({ ...NONE, id });
-  };
+  const go = (next: Partial<Filters>) => change(() => setF({ ...f, id: null, ...next }));
+  const all = () => change(() => setF(NONE));
+  const find = (text: string) => change(() => setSearch(text));
+  const openNote = (id: number) =>
+    change(() => {
+      setSearch("");
+      setQ("");
+      setF({ ...NONE, id });
+    });
   const quote = (n: Note) => {
     const b: Brief = { id: n.id, createdAt: n.createdAt, excerpt: excerpt(n.content) };
     if (!quoting.some((x) => x.id === n.id)) setQuoting([...quoting, b]);
@@ -181,7 +211,7 @@ export default function NotesPage() {
   usePageKeys({
     onNew: () => editor.current?.focus(),
     onFind: () => searchRef.current?.focus(),
-    onEscape: toTodo.selection !== null ? () => void toTodo.request(null) : f.id !== null ? () => setF(NONE) : undefined,
+    onEscape: toTodo.selection !== null ? () => void toTodo.request(null) : f.id !== null ? all : undefined,
   });
 
   const stat = (n: number | undefined, label: string) => (
@@ -226,7 +256,7 @@ export default function NotesPage() {
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
       <PageHeader
         title={mod.label}
-        right={<SearchInput ref={searchRef} aria-label="搜索笔记" placeholder="搜索" value={search} onChange={(e) => setSearch(e.target.value)} className="w-56" />}
+        right={<SearchInput ref={searchRef} aria-label="搜索笔记" placeholder="搜索" value={search} onChange={(e) => find(e.target.value)} className="w-56" />}
       />
       <div className="flex min-h-0 flex-1 gap-6 px-8 pb-6">
         {nav}
@@ -236,16 +266,16 @@ export default function NotesPage() {
             <Composer tags={tagNames} activeTag={f.tag} quoting={quoting} setQuoting={setQuoting} editor={editor} onOpen={openNote} />
             {filtered && (
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                {f.id !== null && <Chip onClear={() => setF(NONE)}>这条笔记</Chip>}
+                {f.id !== null && <Chip onClear={all}>这条笔记</Chip>}
                 {f.tag && <Chip onClear={() => go({ tag: null })}>#{f.tag}</Chip>}
                 {f.day && <Chip onClear={() => go({ day: null })}>{slashDate(f.day)}</Chip>}
-                {q && <Chip onClear={() => setSearch("")}>「{q}」</Chip>}
+                {q && <Chip onClear={() => find("")}>「{q}」</Chip>}
                 {notesQ.data && <span className="text-sm text-muted-foreground">{notes.length} 条</span>}
               </div>
             )}
             {notes.slice(0, shown).map((n) => (
               <NoteCard
-                key={`${n.id}${f.id === n.id ? "f" : ""}`}
+                key={`${n.id}${f.id === n.id ? "f" : ""}-${round}`}
                 note={n}
                 tags={tagNames}
                 focused={f.id === n.id}
@@ -253,6 +283,7 @@ export default function NotesPage() {
                 onOpen={openNote}
                 onQuote={quote}
                 onToTodo={(x) => void toTodo.request(x.id)}
+                onDirty={onDirty}
               />
             ))}
             {shown < notes.length && <div ref={sentinel} className="h-8" />}
@@ -268,7 +299,7 @@ export default function NotesPage() {
                   {similar.isError && <span className="truncate">· {errorText(similar.error)}</span>}
                 </p>
                 {near.map((n) => (
-                  <NoteCard key={`near-${n.id}`} note={n} tags={tagNames} focused={false} onTag={(tag) => go({ tag })} onOpen={openNote} onQuote={quote} onToTodo={(x) => void toTodo.request(x.id)} />
+                  <NoteCard key={`near-${n.id}-${round}`} note={n} tags={tagNames} focused={false} onTag={(tag) => go({ tag })} onOpen={openNote} onQuote={quote} onToTodo={(x) => void toTodo.request(x.id)} onDirty={onDirty} />
                 ))}
               </>
             )}

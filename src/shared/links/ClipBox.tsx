@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { LiteEditor, type LiveTextHandle } from "@/shared/editor/LiteEditor";
 import { errorText, useToast } from "@/shared/feedback";
 import { useDragFit, type Anchor } from "@/shared/fit";
+import { useLeaveGuard } from "@/app/leave";
 import { Button } from "@/shared/ui";
 import { useNoteMutations, useOverview } from "@/modules/notes/api";
 import { LinkMark } from "./LinkParts";
@@ -14,6 +15,8 @@ import "./links.css";
 
 export function ClipBox(props: { at: Anchor; text: string; label?: string; onClose: () => void }) {
   const [draft, setDraft] = useState(props.text);
+  // what was written here goes with the page: leaving asks first (app/leave.tsx)
+  useLeaveGuard(() => draft !== props.text && draft.trim() !== "");
   const m = useNoteMutations();
   const toast = useToast();
   const tags = (useOverview().data?.tags ?? []).map((t) => t.tag);

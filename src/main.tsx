@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { HashRouter, Navigate, Route, Routes } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App } from "@/app/App";
+import { LeaveGate } from "@/app/leave";
 import BooksPage from "@/modules/books/BooksPage";
 import GamesPage from "@/modules/games/GamesPage";
 import FilmsPage from "@/modules/films/FilmsPage";
@@ -106,6 +107,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <ToastProvider>
       <Oops where="窗口" look="window">
       <HashRouter>
+        <LeaveGate>
         <Routes>
           <Route element={<App />}>
             <Route index element={<HomePage />} />
@@ -139,6 +141,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
+        </LeaveGate>
       </HashRouter>
       </Oops>
       </ToastProvider>

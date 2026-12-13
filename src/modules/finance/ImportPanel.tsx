@@ -10,6 +10,7 @@
 // - A row opens on the right (× closes): its fields, the screenshot (held only while the app is open), possible
 //   duplicates, 忽略.
 import { useEffect, useRef, useState } from "react";
+import { useLeaveGuard } from "@/app/leave";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Bird, ChevronDown, ChevronRight, Ellipsis, FileDown, Maximize2, Plus, Sparkles, X } from "@/shared/icons";
@@ -430,6 +431,8 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
     if (taken.show != null) show(taken.show);
   }, [job.notice, job.show]); // eslint-disable-line react-hooks/exhaustive-deps
   const leave = async () => !dirty || (await confirm({ title: "不保存这一行的修改？", confirmLabel: "不保存", danger: true }));
+  // leaving the page asks too (app/leave.tsx)
+  useLeaveGuard(() => editing !== null && dirty);
   const show = (batchId: number, first: number | null = null) => {
     setId(batchId);
     setEditing(first);

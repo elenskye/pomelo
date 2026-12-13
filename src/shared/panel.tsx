@@ -2,7 +2,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Trash2 } from "@/shared/icons";
 import { HandIcon } from "./handParts";
-import { useConfirm } from "./feedback";
+import { useLeaveGuard } from "@/app/leave";
+import { DISCARD, useConfirm } from "./feedback";
 import { Button } from "./ui";
 
 /** Overlay editor on the right edge of the page (page root must be `relative`). */
@@ -62,11 +63,13 @@ export function usePanelSelection<S extends string | number>() {
   const [selection, setSelection] = useState<S | null>(null);
   const dirty = useRef(false);
   const [confirm, confirmDialog] = useConfirm();
+  // leaving the page asks too (app/leave.tsx)
+  useLeaveGuard(() => selection !== null && dirty.current);
   /** Resolves false if the user chose to keep their unsaved edits. */
   const request = async (next: S | null): Promise<boolean> => {
     if (next === selection) return true;
     if (dirty.current) {
-      const ok = await confirm({ title: "放弃没有保存的修改？", confirmLabel: "放弃修改", danger: true });
+      const ok = await confirm(DISCARD);
       if (!ok) return false;
     }
     dirty.current = false;
@@ -80,7 +83,7 @@ export function usePanelSelection<S extends string | number>() {
   const setDirty = (d: boolean) => {
     dirty.current = d;
   };
-  return { selection, request, done, setDirty, confirmDialog };
+  return { selection, request, done, setDirty, isDirty: () => selection !== null && dirty.current, confirmDialog };
 }
 
 /** ⌘N / ⌘F / Esc for a page. Ignored while a modal dialog is open (it handles its own keys). */

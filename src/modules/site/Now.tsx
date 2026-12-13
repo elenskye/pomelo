@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "@/shared/icons";
+import { useLeaveGuard } from "@/app/leave";
 import { errorText, useConfirm } from "@/shared/feedback";
 import { Modal } from "@/shared/Modal";
 import { MonthInput } from "@/shared/MonthInput";
@@ -22,6 +23,7 @@ function StatusCard(props: { status: Status; onSaved: (s: Status) => void; onErr
     setEn(props.status.en);
   }, [props.status]);
   const changed = zh.trim() !== props.status.zh || en.trim() !== props.status.en;
+  useLeaveGuard(() => changed);
   const save = async () => {
     setSaving(true);
     try {

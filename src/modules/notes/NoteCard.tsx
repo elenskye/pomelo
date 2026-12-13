@@ -2,7 +2,7 @@
 // (long ones fold), its attachments, the tasks made from it, the notes it quotes and the notes quoting it.
 // Double-click edits in place. 柚子转为待办: 柚子 decides how many tasks the note holds and writes each card (内容,
 // 类型和规则, 时间, 链接, 位置…); they are listed to pick from, each with where it goes, 「加上」 adds them in one step.
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Ellipsis, Footprints, Pencil, Pin, Quote, Sparkles, Trash2, X } from "@/shared/icons";
@@ -13,13 +13,14 @@ import { slashDate, stampTime } from "@/shared/dates";
 import { AttachButton, AttachmentStrip, withFiles } from "@/shared/attachments/Attachments";
 import { useAttachTarget } from "@/shared/attachments/target";
 import { Dropdown } from "@/shared/Dropdown";
-import { errorText, useConfirm, useToast } from "@/shared/feedback";
+import { DISCARD, errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button } from "@/shared/ui";
 import { NOTES_KEY, useNoteMutations, type Brief, type Note, type NoteTask } from "./api";
 import { LiteEditor } from "@/shared/editor/LiteEditor";
 import { NoteBody } from "./NoteBody";
 import { BacklinkFold } from "@/shared/links/LinkParts";
 import { Menu, type MenuAt, type MenuRow } from "@/app/Menu";
+import { useLeaveGuard } from "@/app/leave";
 
 const FOLD_PX = 320;
 
@@ -195,6 +196,8 @@ export function NoteCard(props: {
   onQuote: (n: Note) => void;
   /** 转成待办: the page opens a new-task panel from this note. */
   onToTodo?: (n: Note) => void;
+  /** Its editor holds unsaved changes (or no longer): the page asks before a filter takes the card away. */
+  onDirty?: (id: number, dirty: boolean) => void;
   focused?: boolean;
 }) {
   const n = props.note;
@@ -222,16 +225,26 @@ export function NoteCard(props: {
   const startEdit = () => setDraft({ content: n.content, refs: n.refs, files: n.attachments });
   const ids = (bs: { id: number }[]) => bs.map((b) => b.id).join();
   const dirty = draft !== null && (draft.content !== n.content || ids(draft.refs) !== ids(n.refs) || ids(draft.files) !== ids(n.attachments));
+  // leaving the page asks (app/leave.tsx); a filter, a search or another note opened asks in the page
+  useLeaveGuard(() => dirty);
+  const report = useRef(props.onDirty);
+  report.current = props.onDirty;
+  useEffect(() => {
+    report.current?.(n.id, dirty);
+    return () => report.current?.(n.id, false);
+  }, [n.id, dirty]);
   const cancel = async () => {
-    if (dirty && !(await confirm({ title: "放弃没有保存的修改？", confirmLabel: "放弃修改", danger: true }))) return;
+    if (dirty && !(await confirm(DISCARD))) return;
     setDraft(null);
   };
   const save = () => {
-    if (!draft) return;
+    if (!draft || m.update.isPending) return;
     if (!dirty) return setDraft(null);
+    const sent = draft;
     m.update.mutate(
-      { id: n.id, patch: { content: draft.content, refs: draft.refs.map((r) => r.id), attachments: draft.files.map((f) => f.id) } },
-      { onSuccess: () => setDraft(null), onError: (e) => toast(errorText(e), "error") },
+      { id: n.id, patch: { content: sent.content, refs: sent.refs.map((r) => r.id), attachments: sent.files.map((f) => f.id) } },
+      // what was typed or attached while it was being saved stays in the editor
+      { onSuccess: () => setDraft((d) => (d === sent ? null : d)), onError: (e) => toast(errorText(e), "error") },
     );
   };
   const remove = async () => {

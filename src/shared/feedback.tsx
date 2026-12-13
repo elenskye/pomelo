@@ -47,6 +47,8 @@ export const useToast = () => useContext(ToastCtx);
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 type ConfirmOptions = { title: string; message?: ReactNode; confirmLabel?: string; danger?: boolean };
+/** The question before unsaved edits are dropped (a panel closed, another record picked, the page left: app/leave.tsx). */
+export const DISCARD: ConfirmOptions = { title: "放弃没有保存的修改？", confirmLabel: "放弃修改", danger: true };
 
 /** `const [confirm, confirmDialog] = useConfirm();` render `{confirmDialog}`, then `if (await confirm({...}))`. */
 export function useConfirm() {
