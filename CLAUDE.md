@@ -109,6 +109,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 - 颜色只用变量（图表只用 `--chart-*`；新模块的颜色 `--module-<键>` 在那边的 `schemes/pomelo/tokens/targets.json` 定、同步过来，这边在 `app/modules.ts` 写 `color: "var(--module-<键>)"`）。字体只用 `font-sans`（不直接写 `Hannotate SC`）；柚子消息正文和见字如面正文用苹方 `font-reading`，是仅有的例外。便签（`.pm-note`）上用便签的墨色。
 - 白卡照写 `rounded-card border bg-card`，在纸上自己变成手画卡。手画的边画在字下面一层：会滚、会裁的盒子外面一层画边、里面一层滚，能滚的区域用 `-m-1 … p-1`。拖动排序用鼠标事件（`shared/sortable`），不用浏览器自带的拖放。
 - 动效只加减类名：先在 `ds.css` 里找零件，没有的回 visual-atelier 加，这边不写关键帧。
+- 要点「保存」才存的草稿用 `useLeaveGuard`（`app/leave.tsx`）登记，离开那页会先问；侧边面板用 `usePanelSelection` 就已登记，面板的草稿用 `shared/draft.ts` 的 `useFollowingDraft`。
 - 每一页、桌面和每个浮层都包 `shared/Oops.tsx`（浮层用 `look="layer"` 加 `onClose`，照 `App.tsx` 里贴纸簿的写法）；hook 不写在提前返回的后面；页面用 `usePageContext` 告诉柚子小窗现在在哪。
 - 有焦点的输入框不能在窗口外面（WebKit 会把整个窗口的内容挪上去）：从窗口外滑进来的东西进了窗口再给焦点，滑走前先放开。
 - 窗口是 WebKit：不放实时的 SVG 滤镜，整页大小的层不改 `z-index`、不反复新建；改了外框、纸、手画零件或动效，在 Safari 里量一遍流畅度。
