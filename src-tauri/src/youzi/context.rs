@@ -17,10 +17,9 @@ use rusqlite::Connection;
 /// Chat-template tokens per message and for the whole prompt.
 pub const PER_MESSAGE: i64 = 8;
 pub const PROMPT_OVERHEAD: i64 = 32;
-/// The mock model's window: room for the whole chat
-/// tool set with the Excel 工具箱 of agent-engine 1.2.0 (`tools::tests::the_chat_tool_set_fits_the_mock_window`, on the
-/// built-in list) and for what the installed `engine` adds to it in a packaged app on a temporary data folder (PDF 工具箱
-/// beside a table, `word_create`: at 48K a question with a table went without tools, 12-10).
+/// The mock model's window: room for the whole chat tool set with all the engine tools (`tools::tests::the_chat_tool_set_fits_the_mock_window`,
+/// on the built-in list: pdf, web, word, txt, excel = the installed `engine`'s, agent-engine 1.2.1) and for a packaged app on a
+/// temporary data folder (at 48K a question with a table went without tools, 12-10).
 pub const MOCK_WINDOW: i64 = 65536;
 
 pub fn reserve(window: i64) -> i64 {
@@ -92,7 +91,7 @@ pub struct Turn {
     pub queries: Vec<super::data::Query>,
     /// Replies: what they asked me (ASK).
     pub asks: Vec<super::ask::Ask>,
-    /// Replies in DevJanitor's conversation: what the cards I clicked came to (agent.rs `in_history`).
+    /// Replies: what the cards I clicked came to (DevJanitor's: agent.rs `in_history`; the file card's: work.rs `in_history`).
     pub cards: String,
 }
 
@@ -406,7 +405,7 @@ pub fn turns_from(c: &Connection, session_id: i64, from: i64) -> Result<(Vec<cha
     let mut turns = vec![];
     for m in &shown {
         let queries = if m.role == "assistant" { super::data::queries_of_message(c, m.id)? } else { vec![] };
-        turns.push(Turn { id: m.id, role: m.role.clone(), content: m.content.clone(), state: m.state.clone(), queries, asks: m.asks.clone(), cards: super::assistants::janitor::agent::in_history(&m.janitor) });
+        turns.push(Turn { id: m.id, role: m.role.clone(), content: m.content.clone(), state: m.state.clone(), queries, asks: m.asks.clone(), cards: format!("{}{}", super::assistants::janitor::agent::in_history(&m.janitor), super::work::in_history(m.edit.as_ref())) });
     }
     Ok((shown, turns))
 }

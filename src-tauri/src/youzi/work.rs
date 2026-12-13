@@ -371,6 +371,36 @@ fn mark(conn: &Connection, run_id: i64, kept: &[i64]) -> Result<(), String> {
     Ok(())
 }
 
+/// The file card of reply `message_id`, if it has one.
+pub fn of_message(conn: &Connection, message_id: i64) -> Result<Option<FileEdit>, String> {
+    let run: Option<i64> = conn.query_row("SELECT run_id FROM messages WHERE id = ?1", [message_id], |r| r.get(0)).optional().map_err(err)?.flatten();
+    match run {
+        Some(run) => edit_of(conn, run),
+        None => Ok(None),
+    }
+}
+
+/// What a reply's file card came to, for the model's later turns (the clicks 撤销 / 取消 and a write that waited or failed
+/// aren't in the reply's text; only a reply with a card gets a line).
+pub fn in_history(edit: Option<&FileEdit>) -> String {
+    let Some(e) = edit else { return String::new() };
+    let new = is_new(&e.kind);
+    let how = match e.state.as_str() {
+        "written" => (if new { "已存好" } else { "已写入" }).to_string(),
+        "undone" => (if new { "用户点了撤销，已移进废纸篓" } else { "用户点了撤销，文件已还原" }).to_string(),
+        "cancelled" => "用户点了取消，没写".to_string(),
+        _ => match (&e.error, e.held.as_deref()) {
+            (Some(x), _) => format!("没写成：{}", x.trim().chars().take(80).collect::<String>()),
+            (None, Some(super::fileundo::OPEN)) => "等用户确认（文件开着）".to_string(),
+            (None, Some(super::fileundo::PROTECTED)) => "等用户确认（受保护的地方）".to_string(),
+            (None, Some(super::fileundo::DEV)) => "等用户确认（开发版）".to_string(),
+            (None, Some(super::fileundo::BIG)) => "等用户确认（文件太大）".to_string(),
+            _ => "等用户确认".to_string(),
+        },
+    };
+    format!("\n\n〔{}「{}」：{how}〕", if new { "新建" } else { "改" }, e.name)
+}
+
 pub fn edit_of(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, String> {
     let Some(mut e) = conn
         .query_row(
@@ -713,6 +743,22 @@ mod tests {
         let (content, sources) = word_source(conn, message_id)?;
         let bytes = word::markdown_to_docx(&content, &sources)?;
         write_new(conn, folder, name.trim().trim_end_matches(".docx"), "docx", &bytes)
+    }
+
+    /// What the model reads under a reply for each state of its file card (`in_history`).
+    #[test]
+    fn a_file_card_goes_back_to_the_model_with_what_became_of_it() {
+        let card = |kind: &str, state: &str, error: Option<&str>, held: Option<&str>| FileEdit { run_id: 1, path: "/x/笔记.md".into(), name: "笔记.md".into(), kind: kind.into(), total: 1, state: state.into(), error: error.map(String::from), items: vec![], direct: true, held: held.map(String::from), undoable: false };
+        let h = |e: FileEdit| in_history(Some(&e));
+        assert_eq!(in_history(None), "");
+        assert_eq!(h(card("markdown", "written", None, None)), "\n\n〔改「笔记.md」：已写入〕");
+        assert_eq!(h(card("markdown", "undone", None, None)), "\n\n〔改「笔记.md」：用户点了撤销，文件已还原〕");
+        assert_eq!(h(card("markdown", "cancelled", None, None)), "\n\n〔改「笔记.md」：用户点了取消，没写〕");
+        assert_eq!(h(card("word", "pending", None, Some("open"))), "\n\n〔改「笔记.md」：等用户确认（文件开着）〕");
+        assert_eq!(h(card("word", "pending", None, None)), "\n\n〔改「笔记.md」：等用户确认〕");
+        assert_eq!(h(card("markdown", "pending", Some("《笔记.md》在这之间被改过了"), None)), "\n\n〔改「笔记.md」：没写成：《笔记.md》在这之间被改过了〕");
+        assert_eq!(h(card("new-word", "written", None, None)), "\n\n〔新建「笔记.md」：已存好〕");
+        assert_eq!(h(card("new-excel", "undone", None, None)), "\n\n〔新建「笔记.md」：用户点了撤销，已移进废纸篓〕");
     }
 
     #[test]

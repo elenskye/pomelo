@@ -463,7 +463,7 @@ fn turn_of(conn: &Connection, m: &Message) -> Result<Turn, String> {
         Some(tag) => format!("【{tag}】\n{}", m.content),
         None => m.content.clone(),
     };
-    Ok(Turn { id: m.id, role: m.role.clone(), content, state: m.state.clone(), queries, asks: m.asks.clone(), cards: janitor::in_history(&m.janitor) })
+    Ok(Turn { id: m.id, role: m.role.clone(), content, state: m.state.clone(), queries, asks: m.asks.clone(), cards: format!("{}{}", janitor::in_history(&m.janitor), work::in_history(m.edit.as_ref())) })
 }
 
 /// Saves `prompts` (one question, or a batch from the queue: several in a row, talk.rs) and an empty reply at the end
@@ -673,7 +673,7 @@ pub fn begin_version_in(conn: &Connection, source: i64, edited: Option<&str>, mo
     for m in chain {
         let queries = if m.role == "assistant" { data::queries_of_message(&tx, m.id)? } else { vec![] };
         let asks = if m.role == "assistant" { ask::of_message(&tx, m.id)? } else { vec![] };
-        let cards = if m.role == "assistant" { janitor::in_history(&janitor::of_message(&tx, m.id)?) } else { String::new() };
+        let cards = if m.role == "assistant" { format!("{}{}", janitor::in_history(&janitor::of_message(&tx, m.id)?), work::in_history(work::of_message(&tx, m.id)?.as_ref())) } else { String::new() };
         turns.push(Turn { id: m.id, role: m.role, content: m.content, state: m.state, queries, asks, cards });
     }
     ask::cancel_in_session(&tx, src.session_id)?;

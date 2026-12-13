@@ -54,6 +54,40 @@ fn a_text_file_is_written_at_the_end_once_and_undone_byte_for_byte() {
     assert!(!crate::youzi::store::MIGRATIONS.is_empty());
 }
 
+/// The next question's history says what became of the card (written, then undone, or turned down), not just the reply's text.
+#[test]
+fn the_next_question_knows_the_card_was_written_then_undone() {
+    use crate::youzi::chat::{finish, Outcome};
+    let c = memory_db();
+    let dir = crate::db::tests::temp_dir("undo-history");
+    let place = Place::test(&dir);
+    let (p, files) = md(&dir, "验收-笔记.md", "# 笔记\n\n旧的。\n");
+    let b = begin_run(&c, None, "改第 2 段", "local:x", "X").unwrap();
+    edit(&c, b.run_id, &files, &place, 2, "新的。");
+    land(&c, &place, &Draft::new(b.run_id)).unwrap().unwrap();
+    finish(&c, b.run_id, b.reply_id, &Outcome { content: "已把第 2 段改成「新的」。".into(), state: "completed", ..Default::default() }).unwrap();
+    let last = |c: &Connection| {
+        let b = begin_run(c, Some(b.session_id), "改好了吗", "local:x", "X").unwrap();
+        b.request.history.iter().find(|m| m.role == "assistant" && m.content.starts_with("已把第 2 段")).map(|m| m.content.clone()).unwrap()
+    };
+    assert_eq!(last(&c), "已把第 2 段改成「新的」。\n\n〔改「验收-笔记.md」：已写入〕");
+    assert_eq!(undo(&c, &place, b.run_id, false).unwrap(), Undone::Done);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "# 笔记\n\n旧的。\n");
+    assert_eq!(last(&c), "已把第 2 段改成「新的」。\n\n〔改「验收-笔记.md」：用户点了撤销，文件已还原〕");
+    // a card turned down, and a reply without one
+    let (_, files2) = md(&dir, "别的.md", "# 别的\n\n旧的。\n");
+    let b2 = begin_run(&c, Some(b.session_id), "再改一个", "local:x", "X").unwrap();
+    edit(&c, b2.run_id, &files2, &place, 2, "新的。");
+    work::cancel(&c, b2.run_id).unwrap();
+    finish(&c, b2.run_id, b2.reply_id, &Outcome { content: "要改别的，先放着。".into(), state: "completed", ..Default::default() }).unwrap();
+    let b3 = begin_run(&c, Some(b.session_id), "谢谢", "local:x", "X").unwrap();
+    let said: Vec<&str> = b3.request.history.iter().filter(|m| m.role == "assistant").map(|m| m.content.as_str()).collect();
+    assert!(said.contains(&"要改别的，先放着。\n\n〔改「别的.md」：用户点了取消，没写〕"), "{said:?}");
+    finish(&c, b3.run_id, b3.reply_id, &Outcome { content: "不客气。".into(), state: "completed", ..Default::default() }).unwrap();
+    let b4 = begin_run(&c, Some(b.session_id), "好", "local:x", "X").unwrap();
+    assert!(b4.request.history.iter().any(|m| m.content == "不客气。"));
+}
+
 #[test]
 fn undo_after_the_file_changed_asks_first_then_keeps_a_copy_of_now() {
     let c = memory_db();

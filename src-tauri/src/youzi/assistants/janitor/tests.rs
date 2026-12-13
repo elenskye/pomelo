@@ -127,6 +127,17 @@ fn the_fake_mac_is_scanned() {
     assert_eq!(live_text(420 * MB).as_deref(), Some("可清 420 MB"));
 }
 
+/// What a trash card came to goes back to the model: all done says no 没移, failures are named.
+#[test]
+fn a_trash_card_goes_back_with_what_was_and_wasnt_moved() {
+    let item = |path: &str, done: bool, error: Option<&str>| agent::TrashItem { path: path.into(), done, error: error.map(String::from), ..Default::default() };
+    let card = |items: Vec<agent::TrashItem>| agent::Card { kind: "trash".into(), state: "done".into(), title: "缓存".into(), items, ..Default::default() };
+    let all = agent::in_history(&[card(vec![item("~/a", true, None), item("~/b", true, None)])]);
+    assert!(all.contains("移到废纸篓「缓存」：移了 2 项") && !all.contains("没移"), "{all}");
+    let part = agent::in_history(&[card(vec![item("~/a", true, None), item("~/b", false, Some("受保护"))])]);
+    assert!(part.contains("移了 1 项；没移：~/b（受保护）"), "{part}");
+}
+
 fn one_click_total(ov: &Overview) -> u64 {
     ov.categories.iter().map(|g| g.size).sum()
 }
