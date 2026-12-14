@@ -203,8 +203,15 @@ export function Capture() {
         if (now !== sent) void flush().catch(fail); // Rust emptied the stored draft
         say("已记下", { undo: true });
       } else {
-        await captureApi.todo(latest.current.todo, latest.current.due, group!);
-        latest.current = { ...latest.current, todo: "", due: null, group };
+        const sent = latest.current.todo;
+        const sentDue = latest.current.due;
+        await captureApi.todo(sent, sentDue, group!);
+        // as the note: what was typed (or a date picked) during the round trip stays
+        const now = latest.current;
+        const todo = now.todo === sent ? "" : now.todo.startsWith(sent) ? now.todo.slice(sent.length).trimStart() : now.todo;
+        const due = now.due === sentDue ? null : now.due;
+        latest.current = { ...now, todo, due, group };
+        if (todo || due) void flush().catch(fail); // Rust emptied the stored draft
         say("已记下", { undo: true });
       }
       setD(latest.current);

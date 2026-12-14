@@ -15,12 +15,13 @@ export function PersonaChapter() {
   const toast = useToast();
   const persona = useQuery({ queryKey: PERSONA_KEY, queryFn: youziApi.persona }).data;
   const [text, setText] = useState<string | null>(null);
-  // a save, ⌘Z or 恢复默认 elsewhere: the field follows unless it is being edited
-  useEffect(() => setText(null), [persona?.text]);
+  // a save, ⌘Z or 恢复默认 elsewhere: the field follows unless it holds other text (typed during a save, a failed one)
+  useEffect(() => setText((t) => (t === persona?.text ? null : t)), [persona?.text]);
   const shown = text ?? persona?.text ?? "";
   const sent = useRef<string | null>(null);
   const save = async (value: string | null) => {
     sent.current = value;
+    if (value === null) setText(null); // 恢复默认: the field's text goes too
     try {
       await youziApi.personaSave(value);
       await qc.invalidateQueries({ queryKey: PERSONA_KEY });
@@ -29,7 +30,7 @@ export function PersonaChapter() {
       toast(errorText(e), "error");
       return; // the typed text stays in the field
     }
-    setText(null);
+    setText((t) => (t === value ? null : t)); // typed during the round trip: stays, saved on the next blur
   };
   // the field going away while focused fires no blur
   const live = useRef({ text, saved: persona?.text, save });

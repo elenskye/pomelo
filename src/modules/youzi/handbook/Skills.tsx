@@ -127,17 +127,21 @@ function MySkillPane(props: { skill: Skill; onDeleted: () => void }) {
   const toast = useToast();
   const [confirm, confirmDialog] = useConfirm();
   const [text, setText] = useState<string | null>(null);
-  useEffect(() => setText(null), [mine.skill]);
+  useEffect(() => setText((t) => (t === mine.skill ? null : t)), [mine.skill]);
   const tools = (useHandbook().data?.tools ?? []).filter((t) => t.who.includes("对话") && t.name !== "pomelo_skill" && t.name !== "pomelo_ask_user");
   const groups = [...new Set(tools.map((t) => t.group))];
   const sent = useRef<string | null>(null);
   const gone = useRef(false);
   const save = (skill: string, picked: string[]) => {
     sent.current = skill;
-    void youziApi.mySkillSave(mine.id, skill, picked).then(
-      () => ((sent.current = null), void qc.invalidateQueries({ queryKey: SKILLS_KEY }), setText(null)),
-      (e) => ((sent.current = null), toast(errorText(e), "error")),
-    );
+    void youziApi
+      .mySkillSave(mine.id, skill, picked)
+      .then(async () => {
+        await qc.invalidateQueries({ queryKey: SKILLS_KEY });
+        sent.current = null;
+        setText((t) => (t === skill ? null : t)); // typed during the round trip: stays, saved on the next blur
+      })
+      .catch((e) => ((sent.current = null), toast(errorText(e), "error")));
   };
   // the field going away while focused fires no blur
   const live = useRef({ text, skill: mine.skill, tools: mine.tools, save });
