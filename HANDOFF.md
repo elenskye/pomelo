@@ -5,7 +5,7 @@
 ## 现在
 
 - **正式版是 2.1.3 里只带修复的那份**（12-13 装）：从 2.1.2（`65504e9`）加见字如面、附件、草稿的修复和「离开前问一句」打的包（临时副本，打完删了），钉 agent-engine `v1.2.1`，装着的 `engine` 也是 1.2.1，不含下一条引擎那一半。没有新 migration，旧数据不变。
-- **2.1.3 引擎那一半做完、没装**（12-13，agent-engine 1.3.0 第 3 期的会话做的；12-15 起 `[patch]` 指的本机 agent-engine 已是 1.5.0 开发中：Tavily 的搜索改名 `web_tavily`，新 `web_search`（Parallel、DeepSeek、千帆）对 Pomelo 默认关，柚子照旧用 `web_tavily`）：`src-tauri/Cargo.toml` 用 `[patch]` 指本机的 agent-engine；读清单、调用都交 `caller: "pomelo"`，`MIN_VERSION` 1.3.0；柚子代码里不再挡改文件的工具，给不给看引擎的开关（默认值就是原来给的那些，看不出差别）；还接不了的（PDF 的几个、`txt_edit`、`word_format`、`word_style`、`word_clean`、`word_compare`）开了也只回模型一句「还接不了」、文件不动。**等 agent-engine `v1.3.0` 推上去**（Pith 3.1.0 收尾时打）：改回钉 tag、装 `engine` 1.3.0，再做升级测试、从 main 装完整的 2.1.3。在那之前别装新 `engine`：正式版读清单不交 `caller`，会被当成「其他」，Mathpix、Tavily 会从清单里消失。
+- **2.1.3 引擎那一半做完、没装**（12-13，agent-engine 1.3.0 第 3 期的会话做的；12-15 起 `[patch]` 指的本机 agent-engine 已是 1.5.0 开发中：Tavily 的搜索改名 `web_tavily`，新 `web_search`（Parallel、DeepSeek、千帆）和 OpenAlex 四个 `web_paper*`、`web_citations` 对 Pomelo 默认关，柚子照旧用 `web_tavily`；工具参数里多写了清单外的键，引擎直接报 `bad_args`）：`src-tauri/Cargo.toml` 用 `[patch]` 指本机的 agent-engine；读清单、调用都交 `caller: "pomelo"`，`MIN_VERSION` 1.3.0；柚子代码里不再挡改文件的工具，给不给看引擎的开关（默认值就是原来给的那些，看不出差别）；还接不了的（PDF 的几个、`txt_edit`、`word_format`、`word_style`、`word_clean`、`word_compare`）开了也只回模型一句「还接不了」、文件不动。**等 agent-engine `v1.3.0` 推上去**（Pith 3.1.0 收尾时打）：改回钉 tag、装 `engine` 1.3.0，再做升级测试、从 main 装完整的 2.1.3。在那之前别装新 `engine`：正式版读清单不交 `caller`，会被当成「其他」，Mathpix、Tavily 会从清单里消失。
 - **本机服务**（`~/Documents/Studio/LLM`，MLX 的向量、重排）：Pomelo 打开时没起就启动，退出时不停（Pith 也要用）；手册「本机服务」里留着启停。
 - **视觉方案** Pomelo `1.0.4`（atelier tag `pomelo-v1.0.4`；Atlas 的设计 Tabloid 1.1.1）。Design System「Pomelo 柚儿园」云端那份停在 1.0.1，之后的只在本地，站主说了再发。
 

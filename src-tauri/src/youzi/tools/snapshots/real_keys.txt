@@ -3619,10 +3619,12 @@
           },
           "via": {
             "default": "local",
-            "description": "local 本机抓（免费）；tavily 让 Tavily 代取（花点数）；auto 先本机再 Tavily",
+            "description": "local 本机免费；auto 自动选后备；也可指定付费服务",
             "enum": [
               "local",
               "tavily",
+              "parallel",
+              "deepseek",
               "auto"
             ],
             "type": "string"
@@ -3804,6 +3806,171 @@
         },
         "required": [
           "url"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "按 DOI、OpenAlex 编号或 PMID 取一篇或几篇论文的信息：标题、作者机构、年、刊卷期页、摘要、被引数、开放获取链接；取一篇免费（OpenAlex）。",
+      "name": "web_paper",
+      "parameters": {
+        "properties": {
+          "ids": {
+            "description": "1–50 个 DOI、OpenAlex 编号（W…）或 pmid:…",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "在 OpenAlex（约 3 亿篇）里按关键词搜论文，可限年份、开放获取、类型，按相关度、被引数或时间排；一页约 $0.001。",
+      "name": "web_papers",
+      "parameters": {
+        "properties": {
+          "max_results": {
+            "default": 10,
+            "description": "每页几条",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "open_access": {
+            "default": false,
+            "description": "只要能免费读的",
+            "type": "boolean"
+          },
+          "page": {
+            "default": 1,
+            "description": "第几页",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "关键词（最多 500 字）",
+            "type": "string"
+          },
+          "sort": {
+            "default": "relevance",
+            "description": "怎么排",
+            "enum": [
+              "relevance",
+              "cited",
+              "newest"
+            ],
+            "type": "string"
+          },
+          "type": {
+            "description": "只要这一类",
+            "enum": [
+              "article",
+              "review",
+              "book",
+              "book-chapter",
+              "dissertation",
+              "preprint"
+            ],
+            "type": "string"
+          },
+          "year_from": {
+            "description": "从哪年起",
+            "maximum": 2100,
+            "minimum": 1000,
+            "type": "integer"
+          },
+          "year_to": {
+            "description": "到哪年",
+            "maximum": 2100,
+            "minimum": 1000,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "查一篇论文引了哪些（references）或被哪些引了（cited_by），交回每篇的标题、年、刊、被引数和 DOI；一页约 $0.0001（OpenAlex）。",
+      "name": "web_citations",
+      "parameters": {
+        "properties": {
+          "direction": {
+            "default": "cited_by",
+            "description": "cited_by 谁引了它；references 它引了谁",
+            "enum": [
+              "cited_by",
+              "references"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "description": "DOI、OpenAlex 编号（W…）或 pmid:…",
+            "type": "string"
+          },
+          "max_results": {
+            "default": 25,
+            "description": "每页几条",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "page": {
+            "default": 1,
+            "description": "第几页",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "sort": {
+            "default": "cited",
+            "description": "怎么排",
+            "enum": [
+              "cited",
+              "newest"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "取 OpenAlex 存好的开放获取论文 PDF，作附件交回，再用 pdf_* 工具读；一篇约 $0.01。",
+      "name": "web_paper_pdf",
+      "parameters": {
+        "properties": {
+          "id": {
+            "description": "DOI、OpenAlex 编号（W…）或 pmid:…",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       }
