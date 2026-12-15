@@ -3637,7 +3637,7 @@
   {
     "function": {
       "description": "用 Tavily 搜一个问题或几个关键词，交回每条的标题、网址、日期和摘录；花 Tavily 点数。要读全文、引原话再用 web_fetch 读那一页。",
-      "name": "web_search",
+      "name": "web_tavily",
       "parameters": {
         "properties": {
           "depth": {
@@ -3804,6 +3804,83 @@
         },
         "required": [
           "url"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "搜一个问题或几个关键词，交回每条的标题、网址、日期和摘录；花钱（中文走 DeepSeek，别的走 Parallel）。要读全文、引原话再用 web_fetch 读那一页。",
+      "name": "web_search",
+      "parameters": {
+        "properties": {
+          "depth": {
+            "default": "fast",
+            "description": "只对 Parallel：fast 快；basic 摘录干净；advanced 最准",
+            "enum": [
+              "fast",
+              "basic",
+              "advanced"
+            ],
+            "type": "string"
+          },
+          "domains": {
+            "description": "只搜这些网站，如 [\"stats.gov.cn\"]",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "exclude_domains": {
+            "description": "不搜这些网站",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "max_results": {
+            "default": 10,
+            "description": "最多几条",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "objective": {
+            "description": "一句话说要找什么（可选，最多 500 字）",
+            "type": "string"
+          },
+          "query": {
+            "description": "要搜的关键词（最多 200 字）",
+            "type": "string"
+          },
+          "recency": {
+            "description": "只要最近这么久的",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "type": "string"
+          },
+          "source": {
+            "default": "auto",
+            "description": "auto 按语言选；也能指定一家",
+            "enum": [
+              "auto",
+              "parallel",
+              "deepseek",
+              "qianfan"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
         ],
         "type": "object"
       }

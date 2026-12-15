@@ -93,13 +93,13 @@ fn past_the_spend_rule_it_waits_for_upload_and_a_quit_never_uploads_twice() {
     let fake = Arc::new(mathpix::FakeTransport::echo());
     let m = Mathpix::with(mathpix::Keys::new("mock-id", "mock-key"), mathpix::Options { transport: fake.clone(), ledger: mathpix::spend::Ledger::At(dir.join("ledgers")), app: "Pomelo（测试）".into(), ..mathpix::Options::default() });
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    m.options.book().record(&mathpix::spend::Entry { at: now, app: "Peck".into(), service: "Mathpix".into(), unit: "page".into(), units: 999.0, usd: 4.995, estimated: false }).unwrap();
+    m.options.book().record(&mathpix::spend::Entry { at: now, app: "Peck".into(), service: "Mathpix".into(), unit: "page".into(), units: 3999.0, usd: 19.995, estimated: false }).unwrap();
     let folder = dir.join("out");
     std::fs::create_dir_all(work_dir(&folder)).unwrap();
     let mut job = Job { name: "paper".into(), sources: vec![paper.display().to_string()], kind: Some(Kind::Pdf), steps: Steps::Extract, ..Default::default() };
     save(&folder, &job).unwrap();
     let go = |job: &mut Job, report: &Report, cancel: Cancel| tauri::async_runtime::block_on(extract(report, &folder, job, Extraction { mathpix: m.clone(), earlier: None, cancel }));
-    // the last day's $4.995 + 3 pages ($0.015) is past $5: it stops before the upload, nothing sent
+    // the last day's $19.995 + 3 pages ($0.015) is past the engine's $20 a day: it stops before the upload, nothing sent
     let e = go(&mut job, &Report::none(), Cancel::new()).unwrap_err();
     assert!(e.contains("3 页") && e.contains("$0.015") && e.contains("最近 24 小时已花"), "{e}");
     assert!(load_job(&folder).unwrap().confirm.is_some() && fake.requests().is_empty());
