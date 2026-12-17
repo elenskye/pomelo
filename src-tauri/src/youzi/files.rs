@@ -1,5 +1,5 @@
 //! Files the user adds (attachments; the 知识库's Inbox keeps them too, knowledge.rs):
-//! - Formats: .txt / .text (UTF-8, or UTF-16 with a BOM), .md / .markdown, .pdf (engine-pdf; pages with
+//! - Formats: .txt / .text (any encoding the engine's decoding knows: UTF-8, UTF-16, GBK, Big5…), .md / .markdown, .pdf (engine-pdf; pages with
 //!   text — a scanned PDF is refused); Word, PowerPoint, Excel / CSV, images and saved web
 //!   pages (office.rs). Only a regular file the user chose (no folders, no symlinks), at most 200 MB,
 //!   with some text (images have none).
@@ -189,11 +189,11 @@ pub fn read(path: &Path, whole_tables: bool) -> Result<Prepared, String> {
     let (page_count, segments) = if is_image(media_type) {
         (None, vec![])
     } else if media_type == DOCX || media_type == "application/msword" {
-        let text = super::office::word_text(path)?;
+        let (text, marked) = super::word::body(&data)?;
         if text.trim().is_empty() {
             return Err(NO_WORD_TEXT.into());
         }
-        (None, split_text(text.trim(), false))
+        (None, split_text(text.trim(), marked))
     } else if media_type == PPTX {
         let slides = super::office::pptx_slides(&data)?;
         let segments: Vec<Segment> = slides
@@ -253,19 +253,10 @@ pub fn prepare_web(url: &str, title: &str, text: &str) -> Prepared {
     Prepared { name, ext: "md".into(), media_type: "text/markdown", sha256: super::pdf::sha256_hex(&data), data, page_count: None, segments: split_text(text, true), row_count: None, source_url: Some(url.to_string()) }
 }
 
+/// A text file's words, whatever it was saved as: the engine's decoding (a BOM, UTF-8, UTF-16, else guessed: GBK, Big5,
+/// Shift_JIS…; refused when it isn't text), newlines made `\n`, the BOM gone.
 pub fn decode(data: &[u8]) -> Result<String, String> {
-    let bad = || "无法识别文件文字，请将文本另存为 UTF-8 后再添加".to_string();
-    let text = if data.starts_with(&[0xFF, 0xFE]) || data.starts_with(&[0xFE, 0xFF]) {
-        let le = data[0] == 0xFF;
-        let units: Vec<u16> = data[2..].chunks_exact(2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) }).collect();
-        String::from_utf16(&units).map_err(|_| bad())?
-    } else {
-        String::from_utf8(data.to_vec()).map_err(|_| bad())?
-    };
-    if text.contains('\0') {
-        return Err(bad());
-    }
-    Ok(text.replace("\r\n", "\n").replace('\r', "\n").trim_start_matches('\u{feff}').to_string())
+    engine_core::encoding::decode(data, None).map(|d| d.text).map_err(|_| "无法识别文件文字，请将文本另存为 UTF-8 后再添加".to_string())
 }
 
 /// Markdown headings (outside code fences) start sections; each section is cut every 6000
@@ -540,7 +531,8 @@ pub fn clean_url(url: &str) -> Result<String, String> {
 
 const MAX_PAGE: usize = 5 * 1024 * 1024;
 
-async fn fetch_page(url: &str) -> Result<String, String> {
+/// (the page's bytes, its Content-Type).
+async fn fetch_page(url: &str) -> Result<(Vec<u8>, String), String> {
     let c = reqwest::Client::builder().user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Pomelo").timeout(std::time::Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
     let r = c.get(url).send().await.map_err(|e| if e.is_timeout() { "网页 20 秒都没打开，稍后再试".to_string() } else { "打不开这个网页，检查一下网址和网络".to_string() })?;
     if !r.status().is_success() {
@@ -554,7 +546,7 @@ async fn fetch_page(url: &str) -> Result<String, String> {
     if bytes.len() > MAX_PAGE {
         return Err("网页太大了".into());
     }
-    Ok(String::from_utf8_lossy(&bytes).to_string())
+    Ok((bytes.to_vec(), kind))
 }
 
 /// A made-up page (dev builds and tests: no network).
@@ -577,9 +569,9 @@ pub async fn web_page(app: &tauri::AppHandle, url: &str) -> Result<(String, Stri
     let (title, text) = if app.state::<crate::AppState>().youzi.mode == super::Mode::Mock {
         mock_page(&url)
     } else {
-        let html = fetch_page(&url).await?;
+        let (html, kind) = fetch_page(&url).await?;
         let u = url.clone();
-        tauri::async_runtime::spawn_blocking(move || super::office::web_article(&html, &u)).await.map_err(|e| e.to_string())??
+        tauri::async_runtime::spawn_blocking(move || super::office::web_article(&html, &u, &kind)).await.map_err(|e| e.to_string())??
     };
     Ok((url, title, text))
 }
@@ -633,8 +625,9 @@ pub mod tests {
             return;
         }
         let url = clean_url("https://en.wikipedia.org/wiki/Pomelo").unwrap();
-        let html = tauri::async_runtime::block_on(fetch_page(&url)).unwrap();
-        let (title, text) = super::super::office::web_article(&html, &url).unwrap();
+        let (html, kind) = tauri::async_runtime::block_on(fetch_page(&url)).unwrap();
+        let cat = crate::youzi::skills::enginekit::installed_for_tests().unwrap();
+        let (title, text) = super::super::office::web_article_with(&cat, &html, &url, &kind, crate::youzi::skills::enginekit::app_and_ledger(crate::youzi::Mode::Mock)).unwrap();
         println!("{title}\n{}…", text.chars().take(400).collect::<String>());
         assert!(title.contains("Pomelo") && text.contains("citrus"));
         let p = prepare_web(&url, &title, &text);
@@ -644,13 +637,16 @@ pub mod tests {
     #[test]
     fn word_powerpoint_excel_csv_and_images() {
         let dir = crate::db::tests::temp_dir("youzi-office");
-        // Word: made by textutil from text
+        // Word (engine-word): one made by textutil from text, and an old .doc (the engine reads its text)
         let txt = temp_file(&dir, "src.txt", "租房笔记\n押一付三，合同看清楚。".as_bytes());
-        let docx = dir.join("笔记.docx");
-        assert!(std::process::Command::new("/usr/bin/textutil").args(["-convert", "docx", "-output"]).arg(&docx).arg(&txt).status().unwrap().success());
-        let p = prepare(&docx).unwrap();
-        assert_eq!(format_of(p.media_type, false), "Word");
-        assert!(p.segments[0].content.contains("押一付三"));
+        for (name, kind) in [("笔记.docx", "docx"), ("笔记.doc", "doc")] {
+            let out = dir.join(name);
+            assert!(std::process::Command::new("/usr/bin/textutil").args(["-convert", kind, "-output"]).arg(&out).arg(&txt).status().unwrap().success());
+            let p = prepare(&out).unwrap();
+            assert_eq!(format_of(p.media_type, false), "Word");
+            assert!(p.segments[0].content.contains("租房笔记\n押一付三，合同看清楚。"), "{name}: {}", p.segments[0].content);
+        }
+        assert!(prepare(&temp_file(&dir, "坏.docx", b"PK not a zip")).unwrap_err().contains("读不了这个 Word 文件"));
         // PowerPoint: one segment per slide with text, labelled by slide
         let slide = |t: &str| format!(r#"<p:sld xmlns:a="a" xmlns:p="p"><a:p><a:r><a:t>{t}</a:t></a:r></a:p></p:sld>"#);
         let pptx = temp_file(&dir, "汇报.pptx", &zipped(&[("ppt/slides/slide2.xml", &slide("第二页")), ("ppt/slides/slide1.xml", &slide("开场")), ("ppt/slides/slide10.xml", &slide(""))]));
@@ -733,6 +729,9 @@ pub mod tests {
         assert!(prepare(&temp_file(&dir, "c.txt", &[0xff, 0x00, 0x80])).is_err());
         let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("你好\r\n世界".encode_utf16().flat_map(|u| u.to_le_bytes())).collect();
         assert_eq!(prepare(&temp_file(&dir, "d.txt", &utf16)).unwrap().segments[0].content, "你好\n世界");
+        // saved as GBK (no BOM): the engine guesses it
+        let gbk: &[u8] = &[0xd5, 0xf2, 0xc9, 0xcf, 0xb5, 0xc4, 0xc8, 0xcb, 0xcb, 0xb5, 0xa3, 0xac, 0xbd, 0xf1, 0xc4, 0xea, 0xb5, 0xc4, 0xd3, 0xea, 0xc0, 0xb4, 0xb5, 0xc3, 0xd4, 0xe7, 0xa1, 0xa3, 0x0d, 0x0a, 0xb5, 0xda, 0xb6, 0xfe, 0xd0, 0xd0, 0xd2, 0xb2, 0xca, 0xc7, 0xd6, 0xd0, 0xce, 0xc4, 0xa1, 0xa3];
+        assert_eq!(prepare(&temp_file(&dir, "g.txt", gbk)).unwrap().segments[0].content, "镇上的人说，今年的雨来得早。\n第二行也是中文。");
         std::os::unix::fs::symlink(dir.join("d.txt"), dir.join("e.txt")).unwrap();
         assert!(prepare(&dir.join("e.txt")).unwrap_err().contains("符号链接"));
         let pdf = prepare(&temp_file(&dir, "f.pdf", &crate::youzi::pdf::tests::sample_pdf(&["Page one", "Page two"]))).unwrap();

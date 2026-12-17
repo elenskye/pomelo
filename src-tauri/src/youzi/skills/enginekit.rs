@@ -1,14 +1,16 @@
-//! 引擎工具 (1.3.0, Pith `decisions/0053`): 柚子's tools from the installed `engine` command (agent-engine, engine-core's
+//! 引擎工具 (agent-engine ≥ 1.5.1, Pith `decisions/0053`): 柚子's tools from the installed `engine` command (agent-engine, engine-core's
 //! runtime), not built into Pomelo: the first reply that offers them (or the 插件库) reads `engine tools`, so a
 //! reinstalled `engine` brings new tools without changing Pomelo. A list that was read is kept until Pomelo quits (new
 //! tools show after a restart); one that wasn't is read again after `RETRY`. Each engine's tools go with the 插件库 skill for that kind of file
 //! (`skill_of`): pdf → PDF 工具箱 (general-pdf-toolkit, 1.2.0), word → Word 工具箱, txt → 文本工具箱, excel → Excel 工具箱,
 //! web → 联网搜索; a new engine → 读文件. They are offered when their skill is (its switches, its keys).
-//! - The engine's switches decide what's in the catalog (`caller: "pomelo"` on lists and calls).
-//!   Compatible Excel and Word write tools use the reply's card (drafts.rs). Other write tools tell the model
-//!   Pomelo can't handle their changes yet. Word's author defaults to 「柚子」 where it signs changes,
-//!   and drafts.rs uses that name when writing. The paid ones (Mathpix, Tavily) only in the real app (mock mode
-//!   has no simulated service here), Mathpix only with its keys (Pub2MD's), Tavily's with 联网搜索's key.
+//! - The engine's switches decide what's in the catalog (`caller: "pomelo"` on lists and calls; the engine turns
+//!   Pomelo's PDF, txt_edit and some Word write tools off until the user turns them on in Pith 设置 › 引擎工具).
+//!   Every write tool (`effects.writes == new_bytes`) lands through the reply's card (drafts.rs), decided by the
+//!   list's own facts: `revises` (changes that file; none: a new file), `result_schema.items`, `confirm`. Word's
+//!   author defaults to 「柚子」 where it signs changes, and drafts.rs uses that name when writing. The paid ones
+//!   (Mathpix, Tavily) only in the real app (mock mode has no simulated service here; web_tavily it makes up: web.rs),
+//!   Mathpix only with its keys (Pub2MD's), Tavily's with 联网搜索's key, and only while the month's bill allows.
 //! - Borrowing this Mac's Excel or Word (`BORROWS`, and `recalc` on any tool) only in the real app: mock mode (the dev
 //!   app, tests, a `POMELO_DATA_DIR` build) never opens them. excel_pages' and word_pages' page images are like
 //!   pdf_render's: a cloud model's only, counted with the reply's others.
@@ -36,7 +38,7 @@ use crate::youzi::Mode;
 use engine_core::call::{Quote, ToolError, Zeroizing};
 use engine_core::overrides::{self, Override, Overrides};
 use engine_core::runtime::{Called, Context, Done, Engine, Manifest, Options};
-use engine_core::tool::{Cost, ToolSpec, Writes};
+use engine_core::tool::{Confirm, Cost, ToolSpec, Writes};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,13 +50,15 @@ pub const MATHPIX: [&str; 2] = ["pdf_mathpix_quote", "pdf_mathpix"];
 pub const BORROWS: [&str; 4] = ["excel_calc", "excel_pages", "word_pages", "word_update"];
 /// The tools that hand back page images (a cloud model's only).
 const PAGES: [&str; 2] = ["excel_pages", "word_pages"];
+/// The write tools that read no file (they make one from the request alone): offered without a table / document.
+const FROM_NOTHING: [&str; 2] = ["excel_create", "word_create"];
 /// Who Word's revisions and comments are by.
 pub const AUTHOR: &str = "柚子";
 /// The account names of the Mathpix keys in the keychain (filled in on Pub2MD's page, used by both).
 pub const ID_ACCOUNT: &str = "mathpix-id";
 pub const KEY_ACCOUNT: &str = "mathpix-key";
 /// The lowest `engine` this Pomelo works with.
-pub const MIN_VERSION: &str = "1.3.0";
+pub const MIN_VERSION: &str = "1.5.1";
 /// A page's text attachment inlined at most (characters).
 const INLINE_CHARS: usize = 6000;
 /// A list that couldn't be read is read again after this long.
@@ -94,7 +98,7 @@ impl Catalog {
         }
         // Word's revisions and comments: 柚子's
         for t in &manifest.tools {
-            if t.engine == "word" && carded(&t.engine, &t.spec) && t.spec.name != "word_revise" && t.spec.params["properties"].get("author").is_some() {
+            if t.engine == "word" && lands(&t.spec) && t.spec.params["properties"].get("author").is_some() {
                 o.insert(t.spec.name.clone(), Override { defaults: json!({ "author": AUTHOR }).as_object().cloned(), ..Override::default() });
             }
         }
@@ -114,16 +118,41 @@ impl Catalog {
     pub fn has(&self, name: &str) -> bool {
         self.get(name).is_some()
     }
+
+    /// A write tool whose new file drafts.rs lands (into the reply's card).
+    pub fn lands(&self, name: &str) -> bool {
+        self.get(name).is_some_and(|(_, s)| lands(s))
+    }
+
+    /// The parameter naming the file a write tool changes (`revises`); None: it makes a new file (or doesn't write).
+    pub fn revises(&self, name: &str) -> Option<&str> {
+        self.get(name).filter(|(_, s)| lands(s)).and_then(|(_, s)| s.revises.as_deref())
+    }
+
+    /// A write tool that makes a new file (no `revises`): saved onto the Desktop or a folder allowed.
+    pub fn makes_new(&self, name: &str) -> bool {
+        self.lands(name) && self.revises(name).is_none()
+    }
+
+    /// The list says to ask the user every time (`confirm: always`): its change never lands without a click.
+    pub fn always_asks(&self, name: &str) -> bool {
+        self.get(name).is_some_and(|(_, s)| matches!(s.confirm, Confirm::Always))
+    }
+
+    /// Its result lists the changes (`result_schema.items`): the card shows those; else drafts.rs makes them.
+    pub fn itemized(&self, name: &str) -> bool {
+        self.get(name).is_some_and(|(_, s)| s.result_schema["properties"].get("items").is_some())
+    }
+
+    /// The engine a tool is in (pdf, word, txt, excel, web).
+    pub fn engine_of(&self, name: &str) -> Option<&str> {
+        self.get(name).map(|(e, _)| e.as_str())
+    }
 }
 
-/// Excel and Word write tools with changes the card can display.
-fn carded(engine: &str, spec: &ToolSpec) -> bool {
-    matches!(engine, "excel" | "word") && spec.effects.writes == Writes::NewBytes && spec.result_schema["properties"].get("items").is_some()
-}
-
-/// The card changes one target file and must be able to replay it with unticked changes removed.
-pub fn can_draft(engine: &str, spec: &ToolSpec) -> bool {
-    carded(engine, spec) && !matches!(spec.name.as_str(), "word_format" | "word_style" | "word_clean" | "word_compare")
+/// A write tool hands back the new file's bytes (`new_bytes`), which Pomelo puts into the reply's card (drafts.rs).
+fn lands(spec: &ToolSpec) -> bool {
+    spec.effects.writes == Writes::NewBytes
 }
 
 /// Finds `engine`, checks its version, reads its list.
@@ -202,11 +231,29 @@ pub fn built_in_manifest() -> Manifest {
 #[cfg(test)]
 pub fn carding_for_tests() -> Option<Catalog> {
     let c = installed_for_tests()?;
-    if !["excel_edit", "word_edit"].iter().all(|name| c.get(name).is_some_and(|(engine, spec)| can_draft(engine, spec))) {
-        eprintln!("skipped: engine 清单没有能出卡片的 excel_edit 和 word_edit");
-        return None;
-    }
+    let missing: Vec<&str> = TEST_ON.iter().chain(&["excel_edit", "word_edit"]).copied().filter(|name| !c.lands(name)).collect();
+    assert!(missing.is_empty(), "装着的 engine 清单里没有这些写工具（开关文件没生效？）：{missing:?}");
     Some(c)
+}
+
+/// The write tools the engine turns off for Pomelo by default (core design §14.2) that the tests turn on: in the
+/// tests' own ledger folder (`test_ledger`), never the user's.
+#[cfg(test)]
+const TEST_ON: [&str; 13] = ["pdf_edit", "pdf_redact", "pdf_searchable", "pdf_compose_images", "pdf_assemble", "pdf_split", "txt_edit", "word_format", "word_style", "word_math_edit", "word_clean", "word_compare", "word_note"];
+
+/// The tests' ledger folder (the engine's switches, ledger and call log under it, §14.5): `TEST_ON` switched on for
+/// Pomelo, as `engine callers set` would write it.
+#[cfg(test)]
+fn test_ledger() -> String {
+    static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("pomelo-test-{}-engine", std::process::id()));
+        std::fs::create_dir_all(dir.join("engine")).expect("the tests' ledger folder");
+        let on: serde_json::Map<String, Value> = TEST_ON.iter().map(|n| (n.to_string(), json!(true))).collect();
+        std::fs::write(dir.join("engine/callers.json"), json!({ "version": 1, "callers": { "pomelo": on } }).to_string()).expect("the tests' switches");
+        dir.display().to_string()
+    })
+    .clone()
 }
 
 /// `POMELO_SKIP_ENGINE_TESTS` is set: the tests that need the installed `engine` pass without running.
@@ -329,7 +376,7 @@ pub fn offered(skill_keys: &[&str], o: Offer) -> Vec<Value> {
     defs.retain(|d| {
         let n = d["function"]["name"].as_str().unwrap_or("");
         let engine = known().get(n).map(|(e, _)| e.clone()).unwrap_or_default();
-        (o.real || !BORROWS.contains(&n)) && (o.cloud || !PAGES.contains(&n)) && (o.writes || !writes(n)) && (o.tables || engine != "excel" || n == "excel_create") && (o.docs || engine != "word" || n == "word_create")
+        (o.real || !BORROWS.contains(&n)) && (o.cloud || !PAGES.contains(&n)) && (o.writes || !writes(n)) && (o.tables || engine != "excel" || FROM_NOTHING.contains(&n)) && (o.docs || engine != "word" || FROM_NOTHING.contains(&n))
     });
     if !o.real {
         for d in &mut defs {
@@ -338,8 +385,9 @@ pub fn offered(skill_keys: &[&str], o: Offer) -> Vec<Value> {
             }
         }
     }
-    // a new file goes onto the Desktop; Pomelo's own `folder` (drafts.rs takes it off before the engine sees the call)
-    for d in defs.iter_mut().filter(|d| CREATES.contains(&d["function"]["name"].as_str().unwrap_or(""))) {
+    // a new file goes onto the Desktop; Pomelo's own `folder` (chat.rs takes it off before the engine sees the call)
+    let cat = known();
+    for d in defs.iter_mut().filter(|d| cat.makes_new(d["function"]["name"].as_str().unwrap_or(""))) {
         if let Some(p) = d["function"]["parameters"]["properties"].as_object_mut() {
             p.insert("folder".into(), serde_json::json!({ "type": "string", "description": FOLDER }));
         }
@@ -347,17 +395,23 @@ pub fn offered(skill_keys: &[&str], o: Offer) -> Vec<Value> {
     defs
 }
 
-/// The tools that make a new file (Pomelo adds `folder` to them).
-pub const CREATES: [&str; 2] = ["excel_create", "word_create"];
+/// A write tool that makes a new file (Pomelo adds `folder` to it).
+pub fn makes_new(name: &str) -> bool {
+    known().makes_new(name)
+}
 /// `folder`'s description.
 pub const FOLDER: &str = "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。";
 
 /// The ledger and the name Pomelo calls the engine with (`Who`): the real app into the shared ledger as 「Pomelo」;
-/// mock mode records nothing (its paid tools aren't offered anyway).
+/// mock mode records nothing (its paid tools aren't offered anyway) and has the engine's default switches. Tests: their
+/// own ledger folder, with the write tools switched on (`test_ledger`).
 pub fn app_and_ledger(mode: Mode) -> Who {
     match mode {
         Mode::Real => ("Pomelo".into(), None),
+        #[cfg(not(test))]
         Mode::Mock => ("Pomelo（开发版）".into(), Some("off".into())),
+        #[cfg(test)]
+        Mode::Mock => ("Pomelo（开发版）".into(), Some(test_ledger())),
     }
 }
 
@@ -408,21 +462,16 @@ impl Allowed {
     }
 }
 
-/// The file the model named: its id, else its file name, else the one id containing it.
+/// The file the model named: its id, else its file name, else the one id containing it (skills/mod.rs `pick_file`).
 pub fn resolve<'a>(all: &'a [Allowed], want: &str) -> Result<&'a Allowed, String> {
     let want = want.trim().trim_start_matches('/');
     if want.is_empty() {
         return Err("file 写文件名（附件），或查知识库 view=files 列出的路径".into());
     }
-    if let Some(a) = all.iter().find(|a| a.id == want) {
-        return Ok(a);
-    }
-    let by_name: Vec<&Allowed> = all.iter().filter(|a| a.name() == want).collect();
-    let found = if by_name.is_empty() { all.iter().filter(|a| a.id.contains(want)).collect() } else { by_name };
-    match found.as_slice() {
-        [one] => Ok(one),
-        [] => Err(format!("这次能读的文件里没有「{}」（附件写文件名；知识库里的用查知识库 view=files 找路径）", clip(want, 60))),
-        many => Err(format!("有 {} 份文件对得上，file 写完整的路径：{}", many.len(), many.iter().take(8).map(|a| a.id.as_str()).collect::<Vec<_>>().join("、"))),
+    match super::pick_file(all, want, |a, w| a.id == w, |a| a.id.as_str()) {
+        super::Picked::One(a) => Ok(a),
+        super::Picked::Many(many) => Err(format!("有 {} 份文件对得上，file 写完整的路径：{}", many.len(), many.iter().take(8).map(|a| a.id.as_str()).collect::<Vec<_>>().join("、"))),
+        _ => Err(format!("这次能读的文件里没有「{}」（附件写文件名；知识库里的用查知识库 view=files 找路径）", clip(want, 60))),
     }
 }
 
@@ -434,7 +483,7 @@ pub struct Keys {
 }
 
 /// The model's arguments as this target may run them: a model that can't see images (the mock) reads without images and can't render a page; a
-/// cloud model's images are capped at `room`; mock mode (`real` false) never borrows Excel. Err: what to tell the model
+/// cloud model's images are capped at `room`; mock mode (`real` false) never borrows Excel nor fetches a page. Err: what to tell the model
 /// instead.
 pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize, real: bool) -> Result<Value, String> {
     // (pdf_read named only when the list has it)
@@ -448,6 +497,10 @@ pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize, real: bool)
         }
         if let Some(o) = args.as_object_mut() {
             o.remove("recalc");
+        }
+        // mock mode never goes online: web_find only in a saved page
+        if name == "web_find" && args["file"].as_str().is_none_or(|f| f.trim().is_empty()) {
+            return Err("开发版不联网：web_find 只能在存好的网页（file）里找。".into());
         }
     }
     match name {
@@ -530,24 +583,38 @@ pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], k
     }
 }
 
-/// The places a call names a file besides `file`: excel_image's pictures (`add`, `replace`: `path`), word_image's
-/// (`ops`: `src`), word_create's template.
+/// The places a call names a file besides `file` / `files` (the list's parameters don't say which strings are files, so
+/// they are named here, the only place): excel_image's pictures (`add`, `replace`: `path`), word_image's (`ops`:
+/// `src`), word_create's template, word_compare's two drafts (`old`, `new`), pdf_edit's other PDFs (`sources`).
 pub fn paths_mut<'a>(name: &str, args: &'a mut Value) -> Vec<&'a mut Value> {
-    let mut out = vec![];
-    let Some(o) = args.as_object_mut() else { return out };
-    for (key, v) in o.iter_mut() {
-        let field = match (name, key.as_str()) {
-            ("excel_image", "add" | "replace") => "path",
-            ("word_image", "ops") => "src",
-            ("word_create", "template") => {
-                out.push(v);
-                continue;
-            }
-            _ => continue,
-        };
-        out.extend(v.as_array_mut().into_iter().flatten().filter_map(|item| item.get_mut(field)));
+    let Some(o) = args.as_object_mut() else { return vec![] };
+    o.iter_mut().flat_map(|(key, v)| paths_in(name, key, v)).collect()
+}
+
+/// `paths_mut` for one parameter.
+fn paths_in<'a>(name: &str, key: &str, v: &'a mut Value) -> Vec<&'a mut Value> {
+    let each = |v: &'a mut Value, field: &str| -> Vec<&'a mut Value> { v.as_array_mut().into_iter().flatten().filter_map(|i| i.get_mut(field)).collect() };
+    match (name, key) {
+        ("excel_image", "add" | "replace") => each(v, "path"),
+        ("word_image", "ops") => each(v, "src"),
+        ("word_create", "template") | ("word_compare", "old" | "new") => vec![v],
+        ("pdf_edit", "sources") => v.as_array_mut().into_iter().flatten().collect(),
+        _ => vec![],
     }
-    out
+}
+
+/// Every file a call reads besides the one it changes (`revises`): `file` (a new file's source: pdf_split, word_fill),
+/// `files` (pdf_assemble, pdf_compose_images) and `paths_mut`'s.
+pub fn inputs_mut<'a>(name: &str, revises: Option<&str>, args: &'a mut Value) -> Vec<&'a mut Value> {
+    let Some(o) = args.as_object_mut() else { return vec![] };
+    o.iter_mut()
+        .flat_map(|(key, v)| match key.as_str() {
+            k if revises == Some(k) => vec![],
+            "file" => vec![v],
+            "files" => v.as_array_mut().into_iter().flatten().collect(),
+            k => paths_in(name, k, v),
+        })
+        .collect()
 }
 
 /// The real paths in what the engine said, back to the names the model knows.
@@ -559,10 +626,20 @@ pub fn back_to_names(text: &str, allowed: &[Allowed]) -> String {
     t
 }
 
+/// What a call spent: its `usage` and the other services' (`extra_usage`, 1.5.0: web_fetch's paid fallbacks…).
+pub fn spent(usage: Option<&engine_core::call::Usage>, extra: &[engine_core::call::Usage]) -> f64 {
+    usage.into_iter().chain(extra).map(|u| u.usd).sum()
+}
+
 /// What a failed call tells the model (and the 「查了」 entry).
 pub fn failed(name: &str, e: &ToolError) -> Answer {
-    let spent = e.usage.as_ref().filter(|u| u.usd > 0.0).map(|u| format!("（已花 ${:.3}）", u.usd)).unwrap_or_default();
-    let what = if name.starts_with("pdf_") { "PDF" } else { "引擎" };
+    let usd = spent(e.usage.as_deref(), &e.extra_usage);
+    let spent = if usd > 0.0 { format!("（已花 ${usd:.3}）") } else { String::new() };
+    let what = match name {
+        n if n.starts_with("pdf_") => "PDF",
+        super::web::TOOL => "联网搜索",
+        _ => "引擎",
+    };
     // a call that had to be ended after 停止 says nothing itself
     let why = if e.message.is_empty() && e.kind == "cancelled" { "停了，没跑完" } else { e.message.as_str() };
     let next = if e.hint.is_empty() { String::new() } else { format!("\n下一步：{}", e.hint) };
@@ -582,6 +659,10 @@ fn rects_of(v: &Value) -> Option<Vec<[f64; 4]>> {
 /// (with the PDF place), and its page images (at most `room`, for a cloud model; `before`: images already queued for
 /// the next message, so the numbers say which ones are these).
 pub fn answer(name: &str, file: Option<&Allowed>, allowed: &[Allowed], out: &Done, sources: &mut Sources, cloud: bool, room: usize, before: usize, budget: i64) -> (Answer, Vec<Image>) {
+    // 联网搜索: its pages numbered as web sources, like Pomelo's own search before
+    if name == super::web::TOOL {
+        return (super::tavily_results(&out.data, spent(out.usage.as_ref(), &out.extra_usage), sources, budget), vec![]);
+    }
     let mut text = back_to_names(out.text.trim_end(), allowed);
     let data = &out.data;
     let cite = |sources: &mut Sources, page: i64, label: Option<&str>, rects: Option<Vec<[f64; 4]>>, content: &str| -> Option<i64> {
@@ -639,10 +720,12 @@ pub fn answer(name: &str, file: Option<&Allowed>, allowed: &[Allowed], out: &Don
                     }
                 }
             }
-            let usd = out.usage.as_ref().map_or(0.0, |u| u.usd);
+            let usd = spent(out.usage.as_ref(), &out.extra_usage);
             label = format!("PDF · Mathpix 识别《{}》{} 页 · ${usd:.3}", file.map(Allowed::name).unwrap_or(""), data["pages"].as_array().map_or(0, Vec::len));
         }
         "pdf_mathpix_quote" => label = format!("PDF · Mathpix 报价 · ${:.3}", data["usd"].as_f64().unwrap_or(0.0)),
+        // what any other paid call spent (its own service and the others it fell back to)
+        _ if spent(out.usage.as_ref(), &out.extra_usage) > 0.0 => label = format!("{label} · ${:.3}", spent(out.usage.as_ref(), &out.extra_usage)),
         "pdf_outline" => label = format!("PDF · 《{}》的目录", file.map(Allowed::name).unwrap_or("")),
         "pdf_info" => label = format!("PDF · 《{}》的信息", file.map(Allowed::name).unwrap_or("")),
         _ => {}
@@ -734,6 +817,9 @@ mod tests {
         assert_eq!(adjust("pdf_read", json!({ "file": "a" }), false, 8, false).unwrap()["images"], false);
         assert_eq!(adjust("pdf_read", json!({ "max_images": 9 }), true, 3, false).unwrap()["max_images"], 3);
         assert_eq!(adjust("pdf_find", json!({ "query": "x" }), false, 0, false).unwrap()["query"], "x");
+        // mock mode: web_find only in a saved page (the real app may fetch the url)
+        assert!(adjust("web_find", json!({ "url": "https://example.com", "query": "x" }), true, 8, false).is_err());
+        assert!(adjust("web_find", json!({ "file": "a.html", "query": "x" }), true, 8, false).is_ok() && adjust("web_find", json!({ "url": "https://example.com", "query": "x" }), true, 8, true).is_ok());
     }
 
     #[test]
@@ -792,14 +878,14 @@ mod tests {
         let bin = dir.join("engine");
         std::fs::write(&bin, r#"#!/bin/sh
 case "$1" in
-    version) printf '%s\n' '{"version":"1.3.0"}' ;;
-    tools) cat > "$0.tools.json"; printf '%s\n' '{"version":"1.3.0","tools":[]}' ;;
+    version) printf '%s\n' '{"version":"1.5.1"}' ;;
+    tools) cat > "$0.tools.json"; printf '%s\n' '{"version":"1.5.1","tools":[]}' ;;
     call) cat > "$0.call.json"; printf '%s\n' '{"text":"ok"}' ;;
     *) exit 1 ;;
 esac
 "#).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        for (mode, ledger) in [(Mode::Mock, Some("off")), (Mode::Real, None)] {
+        for (mode, ledger) in [(Mode::Mock, app_and_ledger(Mode::Mock).1), (Mode::Real, None)] {
             let cat = load(Some(Engine::at(&bin)), mode);
             assert!(cat.problem.is_none(), "{:?}", cat.problem);
             let out = call_with(&cat, "pdf_info", &json!({}), &[], &Keys::default(), app_and_ledger(mode), false, &|| false).unwrap();
@@ -807,7 +893,7 @@ esac
             for file in ["engine.tools.json", "engine.call.json"] {
                 let context: Value = serde_json::from_slice(&std::fs::read(dir.join(file)).unwrap()).unwrap();
                 assert_eq!(context["caller"], "pomelo", "{file}");
-                assert_eq!(context.get("ledger").and_then(Value::as_str), ledger, "{file}");
+                assert_eq!(context.get("ledger").and_then(Value::as_str), ledger.as_deref(), "{file}");
             }
         }
     }
@@ -828,7 +914,7 @@ esac
     fn reads_and_finds_become_page_citations_with_boxes_and_images() {
         let Some(cat) = installed_for_tests() else { return };
         assert!(cat.get("pdf_read").is_some() && cat.get("word_read").is_some());
-        assert!(!cat.has("pdf_edit"), "the engine's default switch is off");
+        assert!(cat.has("pdf_edit"), "the tests' own switches turn it on (test_ledger)");
         let dir = crate::db::tests::temp_dir("enginekit-run");
         let all = allowed(&dir);
         let done = |c: Result<Called, String>| match c.unwrap() {

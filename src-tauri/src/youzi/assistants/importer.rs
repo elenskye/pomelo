@@ -25,12 +25,11 @@ use crate::modules::finance::import::{self, read_record, write_record, Batch, Dr
 use crate::modules::finance::{self, check_amount, check_day, Currency, Flow};
 use crate::modules::kinds;
 use crate::AppState;
-use calamine::{open_workbook_auto_from_rs, Data, Reader};
+use engine_excel::Value as CellValue;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::Cursor;
 use std::path::Path;
 use std::sync::LazyLock;
 use tauri::State;
@@ -250,24 +249,34 @@ struct Part {
 #[derive(Debug, Default)]
 struct Source { parts: Vec<Part>, lines: Vec<Line>, sheet: String, preview: Option<String> }
 
-fn cell_text(cell: &Data) -> String {
-    let text = match cell {
-        Data::DateTime(d) => {
-            let (y, m, d, h, min, s, _) = d.to_ymd_hms_milli();
-            format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}:{s:02}")
+/// A cell as the model reads it: dates and times in full (「2026-10-10 12:00:00」), numbers as stored (a percentage
+/// too), text without a leading `'`.
+fn cell_text(v: &CellValue) -> String {
+    let text = match v {
+        CellValue::Date { serial, .. } => {
+            let secs = ((serial - serial.floor()) * 86_400.0).round() as i64;
+            let (day, secs) = if secs >= 86_400 { (serial.floor() + 1.0, secs - 86_400) } else { (serial.floor(), secs) };
+            let date = engine_excel::date_text(day, false).unwrap_or_else(|| engine_excel::number_text(*serial));
+            format!("{date} {:02}:{:02}:{:02}", secs / 3600, secs % 3600 / 60, secs % 60)
         }
-        _ => cell.to_string(),
+        CellValue::Percent(x) => engine_excel::number_text(*x),
+        CellValue::Bool(b) => b.to_string(),
+        other => other.display(),
     };
     text.trim().trim_start_matches('\'').trim().to_string()
 }
 
+/// Every worksheet's rows with content, by engine-excel (cells as stored; a formula's last result), each with its row in
+/// the file, from the sheet's first column with content.
 fn read_excel(bytes: Vec<u8>) -> Result<Source, String> {
-    let mut book = open_workbook_auto_from_rs(Cursor::new(bytes)).map_err(|_| "读不了这个 Excel，请选择没加密的文件".to_string())?;
+    use engine_excel::{Book, Open, SheetKind};
+    let book = Book::open(&bytes, &Open::new("账单.xlsx")).map_err(|_| "读不了这个 Excel，请选择没加密的文件".to_string())?;
     let mut source = Source { sheet: "Excel".into(), ..Default::default() };
-    for sheet in book.sheet_names() {
-        let range = book.worksheet_range(&sheet).map_err(|e| format!("读不了工作表「{sheet}」：{e}"))?;
-        let start = range.start().map_or(0, |p| p.0 as usize);
-        let rows: Vec<(usize, Vec<String>)> = range.rows().enumerate().map(|(i, r)| (start + i + 1, r.iter().map(cell_text).collect::<Vec<_>>())).filter(|(_, r)| r.iter().any(|c| !c.is_empty())).collect();
+    for (idx, info) in book.sheets.iter().enumerate().filter(|(_, i)| i.kind == SheetKind::Worksheet) {
+        let sheet = info.name.clone();
+        let read = book.sheet_at(idx).map_err(|e| format!("读不了工作表「{sheet}」：{e}"))?;
+        let (first, last) = (read.rows.iter().filter_map(|r| r.cells.first().map(|c| c.col)).min().unwrap_or(1), read.last_col());
+        let rows: Vec<(usize, Vec<String>)> = read.rows.iter().map(|r| (r.row as usize, (first..=last).map(|col| r.cell(col).map_or(String::new(), |c| cell_text(&c.value))).collect::<Vec<_>>())).filter(|(_, r)| r.iter().any(|c| !c.is_empty())).collect();
         let filled = |r: &[String]| r.iter().filter(|c| !c.is_empty()).count();
         // The header: the first wide row near the top with a wide row below it (a table's Column1… may sit above
         // the statement's own lines).

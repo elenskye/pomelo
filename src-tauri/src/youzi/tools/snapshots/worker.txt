@@ -544,7 +544,7 @@
   },
   {
     "function": {
-      "description": "按字和按意思一起，跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题；以前聊过的话用 talk_recall。结果带编号 [n]：回答里用到时在那句话后面标出编号；要看某条的全部内容用 pomelo_read。",
+      "description": "按字和按意思一起，跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题；以前聊过的话用 pomelo_recall。结果带编号 [n]：回答里用到时在那句话后面标出编号；要看某条的全部内容用 pomelo_read。",
       "name": "pomelo_search",
       "parameters": {
         "properties": {
@@ -628,26 +628,7 @@
   },
   {
     "function": {
-      "description": "在网上搜（Tavily）。",
-      "name": "pomelo_web_search",
-      "parameters": {
-        "properties": {
-          "query": {
-            "description": "搜索词：说清要找什么，不要带用户的私人信息",
-            "type": "string"
-          }
-        },
-        "required": [
-          "query"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "读这个问题带的文件（附件）：view=outline 看目录（每段的编号和开头），view=read 按段号读全文（from、to），view=find 按字找段落（keyword，空格隔开的几个字都要有）。资料太长没有全部给你时用它补读。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号；PDF 用 page 看那一页；一次一张，只有云端模型能看）。",
+      "description": "读这个问题带的文件（附件），资料太长没有全部给你时用它补读：view=outline 看目录（每段的段号和开头），view=read 按段号读（from、to），view=find 按字找段落（keyword）。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号，PDF 用 page 写第几页；一次一张，只有云端模型能看）。",
       "name": "pomelo_file",
       "parameters": {
         "properties": {
@@ -656,15 +637,15 @@
             "type": "string"
           },
           "from": {
-            "description": "read：从第几段（1 开始）",
+            "description": "read：从第几段（段号，1 开始）",
             "type": "integer"
           },
           "image": {
-            "description": "look：图号",
+            "description": "look：图号（images 列出的）",
             "type": "integer"
           },
           "keyword": {
-            "description": "find：要找的字",
+            "description": "find：要找的字（空格隔开的几个字都要有）",
             "type": "string"
           },
           "page": {
@@ -672,7 +653,7 @@
             "type": "integer"
           },
           "to": {
-            "description": "read：到第几段（默认同 from）",
+            "description": "read：到第几段（段号，默认同 from）",
             "type": "integer"
           },
           "view": {
@@ -682,61 +663,6 @@
               "find",
               "images",
               "look"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "view"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "改用户的 Markdown 和纯文本文件。只能改这个问题的附件（它们的原文件）和知识库里的这类文件。view=files：看能改哪些；view=read：按段号读（from、to），段落是空行隔开的块，每段前面是【段号】。view=edit：改（changes：每段的段号和改好的整段文字，保持原来的格式标记；要删掉一段就写空文字），这条回答结束时写进文件，用户能一键撤销（受保护的地方的文件放进确认卡片，用户确认后才写）；一条回答只改一个文件，改之前先 read 要改的部分。只在回答里写改法不算改。段号不是出处编号：回答里写「第 n 段」，不要写成 [n]。",
-      "name": "pomelo_text",
-      "parameters": {
-        "properties": {
-          "changes": {
-            "description": "edit：要改的段落",
-            "items": {
-              "properties": {
-                "paragraph": {
-                  "description": "段号",
-                  "type": "integer"
-                },
-                "text": {
-                  "description": "改好的整段文字",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "paragraph",
-                "text"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "file": {
-            "description": "read / edit：文件名（files 列出的；只有一个文件时可以不写）",
-            "type": "string"
-          },
-          "from": {
-            "description": "read：从第几段（1 开始）",
-            "type": "integer"
-          },
-          "to": {
-            "description": "read：到第几段",
-            "type": "integer"
-          },
-          "view": {
-            "enum": [
-              "files",
-              "read"
             ],
             "type": "string"
           }
@@ -1350,6 +1276,76 @@
   },
   {
     "function": {
+      "description": "用 Tavily 搜一个问题或几个关键词，交回每条的标题、网址、日期和摘录；花 Tavily 点数。要读全文、引原话再用 web_fetch 读那一页。",
+      "name": "web_tavily",
+      "parameters": {
+        "properties": {
+          "depth": {
+            "default": "basic",
+            "description": "basic 1 点；advanced 2 点，更准、摘录更长",
+            "enum": [
+              "basic",
+              "advanced"
+            ],
+            "type": "string"
+          },
+          "domains": {
+            "description": "只搜这些网站，如 [\"stats.gov.cn\"]",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "exclude_domains": {
+            "description": "不搜这些网站",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "max_results": {
+            "default": 5,
+            "description": "最多几条",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "要搜的问题或关键词（最多 400 字）",
+            "type": "string"
+          },
+          "recency": {
+            "description": "只要最近这么久的",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "type": "string"
+          },
+          "topic": {
+            "default": "general",
+            "description": "general 什么都搜；news 只搜新闻",
+            "enum": [
+              "general",
+              "news"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
       "description": "看文字文件的概况：格式、编码、换行、大小、行数、字数，以及书名作者、Markdown 的标签和链接、EPUB 的纸书页码、字幕条数。读之前先用它看范围。",
       "name": "txt_info",
       "parameters": {
@@ -1751,7 +1747,7 @@
 
 == 技能
 【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
-- general-web-search（pomelo_web_search）：问到最近的事、你不知道或可能过时的事时用
+- general-web-search（web_tavily）：问到最近的事、你不知道或可能过时的事时用
   - 搜索词说清要找什么，不要带用户的私人信息。
   - 第一次搜得不够，换个说法再搜一次。
   - 用到的结果标出编号。
@@ -1763,10 +1759,16 @@
 - general-pdf-toolkit（pdf_*）：这个问题带的 PDF 和知识库里的 PDF 都用它（读文件、查知识库不读 PDF）
   - 先看目录或按字找，再按页读要用的部分。
   - 扫描的页读不准时，看那一页的样子再说。
+  - 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。
+  - 工具结果说放进了确认卡片（永久涂黑、在受保护的地方）时，不要说已经改好，说明为什么要用户确认。
+  - 新做的 PDF 存到桌面；用户在对话里明确说了文件夹才写 folder。
   能用的：pdf_read 按页读（扫描页会在本机识别），pdf_find 按字找（繁简、跨行都找得到），pdf_outline 看目录，pdf_info 看页数和信息，pdf_render 看某一页的样子（只有云端模型能看）。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。公式、复杂排版要逐字准时可用 pdf_mathpix（先用 pdf_mathpix_quote 看价钱和要不要先问用户；没同意就不上传）。
-- general-text-toolkit（pomelo_text）：用户要改 Markdown、纯文本文件时用
-  - 先 read，要改就一定调用 edit：这条回答结束时写进文件，用户能一键撤销。
-  - edit 说放进了确认卡片（文件在受保护的地方）时，不要说已经改好，说明为什么要用户确认。
+- general-text-toolkit（txt_*）：问到这个问题带的、知识库里的 Markdown、纯文本文件，要改它们时用
+  - 先看目录或按字找，再按行号读要用的部分；回答写清是第几行。
+  - 要改就一定调用改文件的工具：每处的原文照读出的原样抄；直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。
+  - 工具结果说放进了确认卡片（文件在受保护的地方）时，不要说已经改好，说明为什么要用户确认。
+  - 一次把要改的一起交；有一处不行整批都不做，照原因改好再交。
+  txt_info 看编码和信息，txt_outline 看目录，txt_read 按行号或章节读，txt_find 按字找。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。行号一律是文件里的物理行号。这次只能读，改不了。
 - general-excel-toolkit（excel_*）：问到这个问题带的表格、知识库里的表格（Excel、CSV、TSV），要改表格或把表格存成 Excel 时用
   - 先看结构，再按行号读或按字找；回答写清是哪张表、哪一格。
   - 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。

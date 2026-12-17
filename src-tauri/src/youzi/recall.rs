@@ -6,7 +6,7 @@
 //!   They go after the question only (never into the history), and the reply's run keeps them (`run_recalls`) for its
 //!   「想起了」 line. With the embedding or rerank service down nothing is recalled and the run says why
 //!   (`runs.recall_note`).
-//! - 翻旧对话 (`talk_recall`, read-only): 柚子 searching what was said before, by words and meaning (search.db's
+//! - 翻旧对话 (`pomelo_recall`, read-only): 柚子 searching what was said before, by words and meaning (search.db's
 //!   messages), in the main conversation and the 子对话 that aren't 私密, optionally within dates; numbered like
 //!   pomelo_search's results (pomelo_read reads one with the messages around it). pomelo_search no longer covers
 //!   conversations.
@@ -27,7 +27,7 @@ use tauri::{AppHandle, Manager, State};
 pub const POOL: usize = super::rerank::CANDIDATES;
 pub const POOL_MIN: f32 = 0.30;
 pub const KEEP: usize = 6;
-pub const TOOL: &str = "talk_recall";
+pub const TOOL: &str = "pomelo_recall";
 const RESULTS: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

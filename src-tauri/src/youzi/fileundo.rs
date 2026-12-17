@@ -1,9 +1,10 @@
 //! 改文件 without a click, and 一键撤销 (站主 2026-12-10, Pith's way): every file the toolboxes change (Word,
-//! Excel / CSV, Markdown / text) that isn't open, 柚子 writes itself at the reply's end; the card under the reply then
+//! Excel / CSV, PDF, Markdown / text) that isn't open, 柚子 writes itself at the reply's end; the card under the reply then
 //! says 已写入 and has 撤销. The rest of the rules are here (`Place`):
 //! - Held for a click (the card as before: ticks, 写入文件), `gate`: a Word / Excel file open now (`open`: its lock file
 //!   beside it, `~$…` or LibreOffice's `.~lock.…#`, and the app that makes it running — a lock file left by a crash
-//!   isn't open; text files can't tell, never open); a file in a protected place (janitor/rules.rs `Protected`: Pomelo's
+//!   isn't open; PDF and text files can't tell, never open); a change the engine's list says to ask about every time
+//!   (`confirm: always`: pdf_redact, drafts.rs, `CONFIRM`); a file in a protected place (janitor/rules.rs `Protected`: Pomelo's
 //!   data, the keychain, ~/Documents/Studio/LLM, Seeker, the website…; VAULT is never even listed: toolbox.rs); mock mode (the
 //!   dev app, tests, a `POMELO_DATA_DIR` build) outside the temporary folder and its own data folder (`roots`); a file
 //!   over `MAX_DIRECT`. 写入文件 on a card whose file is still open is refused (「先关 Word」).
@@ -11,7 +12,7 @@
 //!   is copied once into `youzi-undo/<run_id>/` (several steps in a reply: one copy, the one before the first); then
 //!   written as work.rs writes (a temporary file beside it, renamed over it, its permissions kept). The sha256 after
 //!   is kept for 撤销.
-//! - New files (word_create, excel_create) go to the Desktop (mock mode: a pretend one in the data folder), never over a
+//! - New files (the write tools without `revises`: word_create, excel_create, pdf_split…) go to the Desktop (mock mode: a pretend one in the data folder), never over a
 //!   file (「 (2)」…); into a folder the user named in the conversation only once it was allowed (asked once with a 问我
 //!   card, remembered: preference `work.folders`; never a protected one; nobody there to ask — a 定时任务 — the Desktop).
 //! - 撤销 (`undo`): puts the copy back (a new file: into the Trash); when the file changed since Pomelo wrote it, it
@@ -44,6 +45,8 @@ pub const OPEN: &str = "open";
 pub const PROTECTED: &str = "protected";
 pub const DEV: &str = "dev";
 pub const BIG: &str = "big";
+/// The tool asks every time (drafts.rs), whatever the file.
+pub const CONFIRM: &str = "confirm";
 
 /// The apps running (bundle ids).
 pub type Apps = Arc<dyn Fn() -> HashSet<String> + Send + Sync>;

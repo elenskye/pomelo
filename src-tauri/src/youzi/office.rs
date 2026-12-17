@@ -1,5 +1,5 @@
 //! More kinds of files for 柚子, turned into what files.rs stores:
-//! - Word (.docx / .doc): macOS `textutil` → plain text.
+//! - Word (.docx / .doc / .rtf / .odt): engine-word (word.rs `body`).
 //! - PowerPoint (.pptx): each slide's text (the zip's `ppt/slides/slideN.xml`, `<a:t>` runs, one line
 //!   per paragraph), one segment per slide.
 //! - Tables (engine-excel, built in): .xlsx / .xlsm / .xls / .xlsb / .ods, CSV and TSV (the engine finds the
@@ -7,8 +7,8 @@
 //!   numbered by their row in the file (as Excel shows them); the header row the engine guesses goes on top (none:
 //!   the column letters). Up to `BIG_ROWS` data rows the whole table is sent; a bigger one stores only its header and
 //!   first `PREVIEW_ROWS` rows, saying to read the rest with excel_read / excel_find (when the engine's list has them).
-//! - Web pages: the article's text as Markdown (dom_smoothie, a Readability port); the copy is that
-//!   text, with the address kept.
+//! - Web pages: the article's text as Markdown (the installed engine's web_extract, on a temporary copy of the
+//!   fetched page; its encoding from the header); the copy is that text, with the address kept.
 //! - Images (PNG / JPEG / GIF / WebP / HEIC): no text; sent to cloud models only (the mock is told
 //!   it can't see it). Shrunk to `MAX_SIDE` px on the long side first (macOS `sips`); HEIC → JPEG.
 //! - Images inside documents: a Word / PowerPoint file's own images (from its zip, placed by the text near
@@ -26,16 +26,6 @@ pub const PREVIEW_ROWS: usize = 50;
 pub const MAX_SIDE: u32 = 1568;
 const SEGMENT_CHARS: usize = 6000;
 const MAX_CELL: usize = 200;
-
-// ---------- Word ----------
-
-pub fn word_text(path: &Path) -> Result<String, String> {
-    let out = Command::new("/usr/bin/textutil").args(["-convert", "txt", "-stdout", "--"]).arg(path).output().map_err(|e| format!("读不了这个 Word 文件：{e}"))?;
-    if !out.status.success() {
-        return Err("读不了这个 Word 文件，可能已损坏或加了密码".into());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{000c}'], "\n"))
-}
 
 // ---------- PowerPoint ----------
 
@@ -241,16 +231,65 @@ pub fn table_segments(sheets: &[Sheet], file: &str, whole: bool) -> (Vec<Segment
 
 // ---------- web pages ----------
 
-/// (title, the article as Markdown) of a page.
-pub fn web_article(html: &str, url: &str) -> Result<(String, String), String> {
-    let cfg = dom_smoothie::Config { text_mode: dom_smoothie::TextMode::Markdown, ..Default::default() };
-    let mut r = dom_smoothie::Readability::new(html, Some(url), Some(cfg)).map_err(|_| "网址不对".to_string())?;
-    let a = r.parse().map_err(|_| "这个网页找不到正文（可能要登录，或者内容是脚本生成的）".to_string())?;
-    let text = a.text_content.trim().to_string();
-    if text.chars().count() < 20 {
-        return Err("这个网页找不到正文（可能要登录，或者内容是脚本生成的）".into());
+/// (title, the article as Markdown) of a fetched page (`html`: its bytes as they came, `content_type`: the header, for the
+/// encoding): the engine's web_extract on a temporary copy (the installed `engine`, enginekit.rs; local, nothing sent).
+pub fn web_article(html: &[u8], url: &str, content_type: &str) -> Result<(String, String), String> {
+    use super::skills::enginekit;
+    web_article_with(&enginekit::catalog(), html, url, content_type, enginekit::app_and_ledger(super::Mode::Real))
+}
+
+/// `web_article` with a given list and ledger (tests: the installed engine's, their own ledger).
+pub fn web_article_with(cat: &super::skills::enginekit::Catalog, html: &[u8], url: &str, content_type: &str, who: super::skills::enginekit::Who) -> Result<(String, String), String> {
+    use super::skills::enginekit::{self, Allowed, Keys};
+    use engine_core::runtime::Called;
+    const NO_ARTICLE: &str = "这个网页找不到正文（可能要登录，或者内容是脚本生成的）";
+    if !cat.has("web_extract") {
+        return Err(format!("读网页要装好的 engine（{}）", cat.problem.clone().unwrap_or_else(|| "清单里没有 web_extract".into())));
     }
-    Ok((a.title.trim().to_string(), text))
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!("pomelo-web-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("没能准备网页：{e}"))?;
+    let path = dir.join("page.html");
+    let read = (|| {
+        std::fs::write(&path, html).map_err(|e| format!("没能准备网页：{e}"))?;
+        let allowed = [Allowed { id: "page.html".into(), path: path.clone(), artifact: None, kb: None }];
+        let mut args = serde_json::json!({ "file": "page.html", "url": url, "max_chars": 200_000 });
+        if !content_type.is_empty() {
+            args["content_type"] = serde_json::json!(content_type);
+        }
+        let (mut title, mut text) = (String::new(), String::new());
+        // a long article comes in parts (`next`: where to go on), at most a million characters
+        for _ in 0..5 {
+            match enginekit::call_with(cat, "web_extract", &args, &allowed, &Keys::default(), who.clone(), false, &|| false)? {
+                Called::Done(out) => {
+                    if title.is_empty() {
+                        title = out.data["title"].as_str().unwrap_or("").trim().to_string();
+                    }
+                    text.push_str(out.data["markdown"].as_str().unwrap_or(""));
+                    match out.next.as_ref().and_then(|n| n.as_object()) {
+                        Some(next) if out.data["truncated"] == true => next.iter().for_each(|(k, v)| args[k] = v.clone()),
+                        _ => break,
+                    }
+                }
+                Called::Failed(e) => {
+                    return Err(match e.kind.as_str() {
+                        "not_web" => "这个网址不是网页（可以下载下来当文件添加）".into(),
+                        "bot_check" => "这个网站挡了程序，要在浏览器里打开".into(),
+                        "no_article" => NO_ARTICLE.into(),
+                        _ => format!("没读成这个网页：{}", e.message),
+                    })
+                }
+                Called::Quote { .. } => return Err("没读成这个网页".into()),
+            }
+        }
+        Ok((title, text.trim().to_string()))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (title, text) = read?;
+    if text.chars().count() < 20 {
+        return Err(NO_ARTICLE.into());
+    }
+    Ok((title, text))
 }
 
 // ---------- images ----------
@@ -590,13 +629,20 @@ mod tests {
         assert_eq!(slide_text(xml), "标题 & 副题\n第二段");
     }
 
+    /// A page's article through the installed engine's web_extract (local: the page is a file here).
     #[test]
     fn web_article_markdown() {
+        let Some(cat) = super::super::skills::enginekit::installed_for_tests() else { return };
+        let who = super::super::skills::enginekit::app_and_ledger(super::super::Mode::Mock);
         let html = format!("<html><head><title>租房笔记</title></head><body><nav>菜单 首页</nav><article><h1>租房笔记</h1><p>{}</p><p>押一付三，合同看清楚。</p></article></body></html>", "看房要注意采光、噪音和通勤时间。".repeat(20));
-        let (title, text) = web_article(&html, "https://example.com/a").unwrap();
+        let (title, text) = web_article_with(&cat, html.as_bytes(), "https://example.com/a", "text/html", who.clone()).unwrap();
         assert_eq!(title, "租房笔记");
         assert!(text.contains("押一付三") && !text.contains("菜单"), "{text}");
-        assert!(web_article("<html><body></body></html>", "https://example.com").is_err());
+        assert!(web_article_with(&cat, b"<html><body></body></html>", "https://example.com", "", who.clone()).unwrap_err().contains("找不到正文"));
+        // the header's charset: a GBK page reads right
+        let gbk: Vec<u8> = b"<html><head><title>t</title></head><body><article><p>".iter().copied().chain(std::iter::repeat_n([0xc4u8, 0xe3, 0xba, 0xc3], 30).flatten()).chain(b"</p></article></body></html>".iter().copied()).collect();
+        let (_, text) = web_article_with(&cat, &gbk, "https://example.com/g", "text/html; charset=gbk", who).unwrap();
+        assert!(text.contains("你好你好"), "{text}");
     }
 
     fn zipped(parts: &[(&str, &[u8])]) -> Vec<u8> {

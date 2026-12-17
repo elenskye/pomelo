@@ -32,12 +32,12 @@ fn shakes_hands_lists_and_reads_what_may_go() {
     for t in ["pomelo_todo", "pomelo_days", "pomelo_books", "pomelo_search", "pomelo_read"] {
         assert!(tools.contains(&t.to_string()), "{t}: {tools:?}");
     }
-    for t in ["pomelo_notes", "talk_recall", "memory_add", "pomelo_kb", "pomelo_lists", "ask_me"] {
+    for t in ["pomelo_notes", "talk_recall", "memory_add", "pomelo_recall", "pomelo_memory", "pomelo_schedule", "pomelo_kb", "pomelo_lists", "ask_me"] {
         assert!(!tools.iter().any(|x| x == t), "{t}: {tools:?}");
     }
     assert!(r["result"]["tools"].as_array().unwrap().iter().all(|t| t["annotations"]["readOnlyHint"] == true && t["inputSchema"]["type"] == "object"));
     let search = r["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "pomelo_search").unwrap();
-    assert!(search["description"].as_str().unwrap().contains("按字") && !search["description"].as_str().unwrap().contains("talk_recall"));
+    assert!(search["description"].as_str().unwrap().contains("按字") && !search["description"].as_str().unwrap().contains("recall"));
 
     let (text, err) = call(&mut s, "pomelo_todo", json!({ "view": "today" }));
     assert!(!err && text.contains("交开题报告"), "{text}");

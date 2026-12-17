@@ -544,23 +544,6 @@ dependencies = [
 
 [[package]]
 name = "calamine"
-version = "0.36.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fa68281b1a76b54a62156474adb06bb380a67e07dd60656e3217152b42183f3"
-dependencies = [
- "atoi_simd",
- "byteorder",
- "codepage",
- "encoding_rs",
- "fast-float2",
- "log",
- "quick-xml 0.41.0",
- "serde",
- "zip 8.6.0",
-]
-
-[[package]]
-name = "calamine"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f431b67cba6122a1f7d26b7adafc71bbdf07026095fe811f5efc025d8748e1d8"
@@ -571,9 +554,9 @@ dependencies = [
  "encoding_rs",
  "fast-float2",
  "log",
- "quick-xml 0.42.0",
+ "quick-xml",
  "serde",
- "zip 9.9.0",
+ "zip",
 ]
 
 [[package]]
@@ -1341,7 +1324,8 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine-core"
-version = "1.5.0"
+version = "1.5.1"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.1#4145e97095c4ad2fb37e98adec30786542a41db3"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -1357,22 +1341,24 @@ dependencies = [
 
 [[package]]
 name = "engine-excel"
-version = "1.5.0"
+version = "1.5.1"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.1#4145e97095c4ad2fb37e98adec30786542a41db3"
 dependencies = [
- "calamine 0.38.0",
+ "calamine",
  "encoding_rs",
  "engine-core",
  "engine-pdf",
  "memchr",
- "quick-xml 0.42.0",
+ "quick-xml",
  "serde",
  "serde_json",
- "zip 9.9.0",
+ "zip",
 ]
 
 [[package]]
 name = "engine-pdf"
-version = "1.5.0"
+version = "1.5.1"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.1#4145e97095c4ad2fb37e98adec30786542a41db3"
 dependencies = [
  "engine-core",
  "log",
@@ -1390,24 +1376,26 @@ dependencies = [
  "serde_json",
  "ureq",
  "zeroize",
- "zip 9.9.0",
+ "zip",
 ]
 
 [[package]]
 name = "engine-txt"
-version = "1.5.0"
+version = "1.5.1"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.1#4145e97095c4ad2fb37e98adec30786542a41db3"
 dependencies = [
  "encoding_rs",
  "engine-core",
  "pulldown-cmark",
  "serde",
  "serde_json",
- "zip 9.9.0",
+ "zip",
 ]
 
 [[package]]
 name = "engine-web"
-version = "1.5.0"
+version = "1.5.1"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.1#4145e97095c4ad2fb37e98adec30786542a41db3"
 dependencies = [
  "chardetng",
  "dom_query",
@@ -1425,18 +1413,19 @@ dependencies = [
 
 [[package]]
 name = "engine-word"
-version = "1.5.0"
+version = "1.5.1"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.1#4145e97095c4ad2fb37e98adec30786542a41db3"
 dependencies = [
  "engine-core",
  "engine-pdf",
  "pulldown-cmark",
- "quick-xml 0.42.0",
+ "quick-xml",
  "regex",
  "roxmltree",
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "zip 9.9.0",
+ "zip",
 ]
 
 [[package]]
@@ -3657,7 +3646,7 @@ checksum = "2896bade328c13f7042a297ea5ac5b0951f6cf989dea5f32c2fd98da398195cb"
 dependencies = [
  "base64 0.23.1",
  "indexmap 2.14.2",
- "quick-xml 0.42.0",
+ "quick-xml",
  "serde",
  "time",
 ]
@@ -3702,13 +3691,11 @@ dependencies = [
 
 [[package]]
 name = "pomelo"
-version = "2.1.3"
+version = "2.1.4"
 dependencies = [
  "argon2",
  "block2",
- "calamine 0.36.1",
  "chacha20poly1305",
- "dom_smoothie",
  "engine-core",
  "engine-excel",
  "engine-pdf",
@@ -3722,7 +3709,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-local-authentication",
  "objc2-user-notifications",
- "quick-xml 0.42.0",
+ "quick-xml",
  "reqwest",
  "rusqlite",
  "security-framework",
@@ -3738,7 +3725,7 @@ dependencies = [
  "tokio",
  "yaml-rust2",
  "zeroize",
- "zip 9.9.0",
+ "zip",
 ]
 
 [[package]]
@@ -3890,16 +3877,6 @@ name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
-
-[[package]]
-name = "quick-xml"
-version = "0.41.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
-dependencies = [
- "encoding_rs",
- "memchr",
-]
 
 [[package]]
 name = "quick-xml"
@@ -5609,12 +5586,6 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "typed-path"
-version = "0.12.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e28f89b80c87b8fb0cf04ab448d5dd0dd0ade2f8891bae878de66a75a28600e"
-
-[[package]]
-name = "typed-path"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
@@ -6878,20 +6849,6 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "8.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d04a6b5381502aa6087c94c669499eb1602eb9c5e8198e534de571f7154809b"
-dependencies = [
- "crc32fast",
- "flate2",
- "indexmap 2.14.2",
- "memchr",
- "typed-path 0.12.3",
- "zopfli",
-]
-
-[[package]]
-name = "zip"
 version = "9.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
@@ -6904,7 +6861,7 @@ dependencies = [
  "libc",
  "memchr",
  "nix",
- "typed-path 0.13.0",
+ "typed-path",
  "windows-sys 0.61.2",
  "zeroize",
  "zopfli",

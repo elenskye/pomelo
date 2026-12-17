@@ -1,35 +1,42 @@
-//! Excel and Word write tools whose results give `items`: the card shows those items.
-//! A reply changes one file (work.rs `file_edits`, one per reply):
-//! - The file: one the question may change (skills/toolbox.rs `editable_excel`: .xlsx/.xlsm/.csv/.tsv; `editable_word`:
-//!   .docx/.docm; an attachment's original, a 知识库 file), named as there; or the workbook / document this reply's
-//!   excel_create / word_create made (its `<name>.xlsx` / `<name>.docx`). A Word tool never takes a workbook, nor the
-//!   other way round.
-//! - Word: tools that sign changes use 「柚子」 as their `author`; word_create's items (one per paragraph) go into the
-//!   card as one row showing the request's Markdown (`preview`). word_fill changes the template it fills, like any
-//!   other file.
+//! Every engine write tool (`effects.writes == new_bytes`, enginekit.rs) lands through the reply's card, decided by the
+//! list's facts, not the tools' names (the few names that matter are in enginekit.rs `paths_mut` / `FROM_NOTHING`):
+//! - `revises` (the parameter naming the file it changes, `file`): it changes that file — one the question may change
+//!   (skills/toolbox.rs `editable`: an attachment's original, a 知识库 file, of the kinds its engine changes: Excel
+//!   .xlsx/.xlsm/.csv/.tsv, Word .docx/.docm, PDF, Markdown / plain text), named as there; or the new file this reply
+//!   made. No `revises`: it makes a new file (excel_create, word_create, word_compare, word_fill, pdf_split,
+//!   pdf_assemble, pdf_compose_images), saved onto the Desktop or a folder allowed (`folder`, chat.rs), never over a
+//!   file; the files it reads (`file`, `files`, enginekit.rs `paths_mut`) are the question's.
+//! - The card's items: the result's `items` (Excel, Word; word_create's as one row showing the request's Markdown,
+//!   excel_create's sheets with their first rows); else its `changes` (txt_edit: one row each, the text before and
+//!   after); else one row saying what was done (the PDF tools: the tool's title and the page count).
+//! - `confirm: always` (pdf_redact): never written without a click (the card is held, `fileundo::CONFIRM`); the
+//!   engine's own question is that click, so its calls here go with yes.
 //! - Each call really runs, on the reply's latest version of it (`Draft`: the original first, then each step's output
 //!   in a temporary folder that goes with the reply — chat.rs keeps it with the reply's `Shared`, so 停止 still lands
 //!   it). A batch with something rejected, or no file, makes no card: the model gets the engine's words as they are; so
 //!   does `check_only` (a preview). Otherwise the step goes into the card (`file_edit_steps`: the tool and its
-//!   arguments without `file`; `file_edit_items`: the engine's items, one row each, `step` set, the item as
-//!   `payload`), and later calls in the reply (reading too) see the file as the card leaves it. `delete_rows` /
-//!   `delete_cols` listing several are split first (one item, one tick, each).
+//!   arguments without the file it changes, the files it reads as their real paths; `file_edit_items`: one row each,
+//!   `step` set, the item as `payload`), and later calls in the reply (reading too) see the file as the card leaves it.
+//!   `delete_rows` / `delete_cols` listing several are split first (one item, one tick, each).
 //! - Writing without a click (站主 2026-12-10, fileundo.rs): the first step decides (`fileundo::Gate`): a file
 //!   that isn't open, protected, too big or (mock mode) outside its folders is `direct`, and at the reply's end — done,
 //!   failed or 停止 — `land` writes the draft's last version over it (one write a reply; the file copied first for
-//!   撤销); a new workbook / document is saved into its folder (the Desktop, or one the user allowed), never over a
-//!   file. Changed since step 1, or open by then: not written, the card waits (`direct` off, why on it).
+//!   撤销); a new file is saved into its folder. Changed since step 1, or open by then: not written, the card waits
+//!   (`direct` off, why on it). Only Word and Excel files have a lock file to say they're open (PDF, text: never).
 //! - A held card (`held`) is written on 写入文件 (`job`, `replay`, `finish`): refused when the original changed since step
-//!   1 or is still open. Only the last step's items can be unticked (a unit: `op` + `index`, its `follow` items go with
-//!   it; entries Word says share an item, `shared`, are one unit: `link_units`. Excel's `op` names the request's list,
-//!   Word's is the entry's own and `index` its place in `edits` / `ops` / `accept` / `reject`: `drop_entry`); the earlier
-//!   ones and a new file's create are locked, here too. Replayed from the original: each step without its unticked
-//!   items (a step left with none is skipped), `check_only` and `recalc` taken out; any step failing writes nothing and
-//!   the card says why. Written as fileundo.rs writes, with 撤销 too.
+//!   1 or is still open. Only the last step's items can be unticked, and only where the request has the entry to take
+//!   out (`removable`; a unit: `op` + `index`, its `follow` items go with it; entries Word says share an item,
+//!   `shared`, are one unit: `link_units`. Excel's `op` names the request's list, txt_edit's is `edits`, Word's is the
+//!   entry's own and `index` its place in `edits` / `ops` / `accept` / `reject`: `list_key`); the rest are locked (an
+//!   earlier step's, a new file's first step, a whole-call item: word_format, word_style, word_clean, the PDF tools).
+//!   Replayed from the original: each step without its unticked items (a step left with none is skipped), `check_only`
+//!   and `recalc` taken out; any step failing writes nothing and the card says why. Written as fileundo.rs writes, with
+//!   撤销 too.
 //! - Once at a time (`Writing`): a second 写入 / 保存 / 撤销 of a card being written is refused; 取消 during the replay wins
 //!   (`commit` finds it no longer pending and writes nothing); from `commit` until written, 取消 is refused. The file is
 //!   read and written off the youzi.db lock (`put`), only the card's state in it (`commit`, `done`).
-//! - An Excel or Word card from before (items without `step`) still shows; writing it is refused (work.rs).
+//! - A card from before (items without `step`: Pomelo's own 文本工具箱 `pomelo_text` and Word 工具箱, gone) still shows
+//!   and its 撤销 works; writing one still waiting is refused (work.rs `OLD`).
 
 use super::skills::enginekit::{self, Allowed, Catalog, Keys, Who};
 use super::skills::toolbox::{self, Editable};
@@ -43,17 +50,21 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
+/// Shown on the card in their own way: excel_create's sheets with their first rows, word_create's Markdown.
 pub const CREATE: &str = "excel_create";
 pub const WORD_CREATE: &str = "word_create";
 const EXCEL_KINDS: [&str; 4] = ["xlsx", "xlsm", "csv", "tsv"];
 const WORD_KINDS: [&str; 2] = ["docx", "docm"];
+const TEXT_KINDS: [&str; 4] = ["md", "markdown", "txt", "text"];
 
 /// What the model is told after a step (〔名字〕 the file's): written at the reply's end.
-pub const CARDED: &str = "改好了：这条回答结束时写进「〔名字〕」，用户能一键撤销。这条回答之后读、改「〔名字〕」都照改完的样子（行号、段落编号、图表编号这些都照改完的算）。";
+pub const CARDED: &str = "改好了：这条回答结束时写进「〔名字〕」，用户能一键撤销。这条回答之后读、改「〔名字〕」都照改完的样子（行号、段落编号、页码、图表编号这些都照改完的算）。";
 /// A file held for a click (〔为什么〕: open, protected…).
-pub const CARDED_HELD: &str = "「〔名字〕」〔为什么〕，这次不直接改：改动放进确认卡片，用户确认后才写进文件；回答里不要说已经改好了，说明为什么要用户确认。这条回答之后读、改「〔名字〕」都照卡片改完的样子（行号、段落编号、图表编号这些都照改完的算）。";
-/// After excel_create / word_create (〔文件夹〕 where it goes).
+pub const CARDED_HELD: &str = "「〔名字〕」〔为什么〕，这次不直接改：改动放进确认卡片，用户确认后才写进文件；回答里不要说已经改好了，说明为什么要用户确认。这条回答之后读、改「〔名字〕」都照卡片改完的样子（行号、段落编号、页码、图表编号这些都照改完的算）。";
+/// After a tool that makes a new file (〔文件夹〕 where it goes).
 pub const CARDED_NEW: &str = "新建好了：这条回答结束时存进〔文件夹〕，名字「〔名字〕」（有同名的就加序号），用户能一键撤销。这条回答之后接着改它，file 写「〔名字〕」。";
+/// A new file held for a click.
+pub const CARDED_NEW_HELD: &str = "新建的「〔名字〕」〔为什么〕，这次不直接存：放进确认卡片，用户确认后才存进〔文件夹〕；回答里不要说已经存好了。";
 /// A batch with something not done (Word's tools do the rest and say what wasn't): nothing kept.
 pub const NOT_CARDED: &str = "有没做成的，这一批整批没做（文件没动）：照上面的原因改好或去掉那几处，再整批交一次。";
 
@@ -63,6 +74,7 @@ pub fn held_why(held: &str) -> &'static str {
         fileundo::OPEN => "正在 Word 或 Excel 里开着",
         fileundo::PROTECTED => "在受保护的地方",
         fileundo::BIG => "太大了",
+        fileundo::CONFIRM => "是每次都要用户先确认的改动",
         _ => "在开发版能直接改的文件夹外面",
     }
 }
@@ -87,18 +99,36 @@ pub fn fits_word(p: &str) -> bool {
     WORD_KINDS.contains(&ext(p).as_str())
 }
 
-/// A file either may change (what a write tool hands back).
+/// A file 文本工具箱 may change: Markdown, plain text.
+pub fn fits_text(p: &str) -> bool {
+    TEXT_KINDS.contains(&ext(p).as_str())
+}
+
+/// A file PDF 工具箱 may change.
+pub fn fits_pdf(p: &str) -> bool {
+    ext(p) == "pdf"
+}
+
+/// A file an engine's write tools may change.
+pub fn fits_engine(engine: &str, p: &str) -> bool {
+    match engine {
+        "excel" => fits_excel(p),
+        "word" => fits_word(p),
+        "txt" => fits_text(p),
+        "pdf" => fits_pdf(p),
+        _ => false,
+    }
+}
+
+/// A file some engine's write tools hand back.
 fn fits(p: &str) -> bool {
-    fits_excel(p) || fits_word(p)
+    fits_excel(p) || fits_word(p) || fits_text(p) || fits_pdf(p)
 }
 
-fn is_word(tool: &str) -> bool {
-    tool.starts_with("word_")
-}
-
-/// A file this tool may change.
-fn fits_tool(tool: &str, p: &str) -> bool {
-    if is_word(tool) { fits_word(p) } else { fits_excel(p) }
+/// The card's kind for a file: word | excel | pdf | text (a new one: new-…).
+pub fn kind_of(p: &str, new: bool) -> String {
+    let k = if fits_word(p) { work::WORD } else if fits_excel(p) { work::EXCEL } else if fits_pdf(p) { work::PDF } else { work::TEXT };
+    if new { format!("new-{k}") } else { k.to_string() }
 }
 
 // ---------- the reply's latest version ----------
@@ -160,8 +190,8 @@ impl Drop for Draft {
 struct Open {
     /// The file (a new one: its folder).
     path: String,
+    /// The file's name (a new one: given when its bytes come back, `settle`).
     name: String,
-    kind: &'static str,
     sha256: String,
     gate: Gate,
 }
@@ -170,10 +200,17 @@ struct Open {
 #[derive(Debug, Clone)]
 pub struct Plan {
     pub tool: String,
-    /// For the engine (`file` the target's id).
+    /// For the engine (the changed file's parameter its target's id).
     pub args: Value,
-    /// The file it runs on (None: excel_create, word_create).
+    /// The file it changes (None: a tool that makes a new file).
     pub target: Option<Allowed>,
+    /// The list's facts: the parameter naming the changed file, its engine, its title, whether it asks every time.
+    revises: Option<String>,
+    engine: String,
+    title: String,
+    asks: bool,
+    /// Its result lists `items` (result_schema): the card's rows are the engine's.
+    itemized: bool,
     check_only: bool,
     open: Option<Open>,
 }
@@ -201,18 +238,20 @@ fn split_deletes(args: &mut Value) {
 }
 
 /// Which file a write call changes, checked against the reply's card (one file per reply), and (its first step) whether
-/// 柚子 writes it itself (`place`). `files`: what this tool's toolbox may change (Excel's or Word's). A new file goes into
-/// `args.folder` (Pomelo's own: chat.rs resolves it, allowed or asked; taken out here), else the Desktop.
+/// 柚子 writes it itself (`place`; never a tool that asks every time). `files`: what the question may change (only its
+/// engine's kinds count). A new file goes into `args.folder` (Pomelo's own: chat.rs resolves it, allowed or asked; taken
+/// out here), else the Desktop.
 pub fn plan(conn: &Connection, draft: &Draft, files: &[Editable], tool: &str, args: &Value, place: &Place, cat: &Catalog) -> Result<Plan, String> {
-    if !cat.get(tool).is_some_and(|(engine, spec)| enginekit::can_draft(engine, spec)) {
-        return Err("柚子还接不了这个工具改出来的文件（以后的版本接上）。换别的办法，或告诉用户。".into());
-    }
+    let (engine, spec) = cat.get(tool).filter(|_| cat.lands(tool)).map(|(e, s)| (e.clone(), s)).ok_or("这个工具不改文件")?;
+    let files: Vec<Editable> = files.iter().filter(|f| fits_engine(&engine, &f.path)).cloned().collect();
+    let revises = cat.revises(tool).map(String::from);
+    let asks = cat.always_asks(tool);
     let mut args = if args.is_object() { args.clone() } else { json!({}) };
     let folder = args.as_object_mut().and_then(|o| o.remove("folder")).and_then(|f| f.as_str().map(str::to_string)).filter(|f| !f.trim().is_empty());
     if let Some(e) = work::edit_of(conn, draft.run_id)?.filter(|e| e.state != "pending") {
         return Err(format!("这条回答对《{}》的改动已经处理过了", e.name));
     }
-    if !is_word(tool) {
+    if engine == "excel" {
         split_deletes(&mut args);
     }
     if let Some(author) = cat.overrides.get(tool).and_then(|change| change.defaults.as_ref()).and_then(|values| values.get("author")) {
@@ -221,40 +260,45 @@ pub fn plan(conn: &Connection, draft: &Draft, files: &[Editable], tool: &str, ar
     let check_only = args["check_only"].as_bool().unwrap_or(false);
     let card = work::edit_of(conn, draft.run_id)?;
     let busy = |e: &FileEdit| if work::is_new(&e.kind) { format!("这条回答已经在新建《{}》了：一条回答只做一件", e.name) } else { format!("这条回答已经在改《{}》了：一条回答只做一件", e.name) };
-    if tool == CREATE || tool == WORD_CREATE {
+    let gate = |path: Option<&Path>| if asks { Gate::Held(fileundo::CONFIRM) } else { path.map_or(Gate::Direct, |p| place.gate(p)) };
+    let base = Plan { tool: tool.into(), args: Value::Null, target: None, revises: revises.clone(), engine: engine.clone(), title: spec.title.clone(), asks, itemized: cat.itemized(tool), check_only, open: None };
+    let Some(key) = revises else {
+        // a new file: one a reply; its name the model's (a tool with `name`), else what the engine calls it
         if let Some(e) = &card {
             return Err(busy(e));
         }
-        let (ext, kind) = if is_word(tool) { ("docx", work::NEW_WORD) } else { ("xlsx", work::NEW_EXCEL) };
-        // a document without a name: its title's
-        let given = [&args["name"], &args["title"]].into_iter().filter_map(Value::as_str).map(str::trim).find(|n| !n.is_empty()).unwrap_or("");
-        let name = work::clean_name(given.trim_end_matches(&format!(".{ext}")));
-        args["name"] = json!(name);
-        let open = Open { path: folder.unwrap_or_else(|| place.desktop.display().to_string()), name: format!("{name}.{ext}"), kind, sha256: String::new(), gate: Gate::Direct };
-        return Ok(Plan { tool: tool.into(), args, target: None, check_only, open: Some(open) });
-    }
-    let want = args["file"].as_str().unwrap_or("").trim().to_string();
+        if spec.params["properties"].get("name").is_some() {
+            let given = [&args["name"], &args["title"]].into_iter().filter_map(Value::as_str).map(str::trim).find(|n| !n.is_empty());
+            if let Some(n) = given {
+                let n = n.rsplit_once('.').filter(|(_, e)| fits(&format!("x.{e}"))).map_or(n, |(stem, _)| stem);
+                args["name"] = json!(work::clean_name(n));
+            }
+        }
+        let open = Open { path: folder.unwrap_or_else(|| place.desktop.display().to_string()), name: String::new(), sha256: String::new(), gate: gate(None) };
+        return Ok(Plan { args, open: Some(open), ..base });
+    };
+    let want = args[&key].as_str().unwrap_or("").trim().to_string();
     let new_ext = |s: &Staged| format!("{want}.{}", ext(&s.id));
-    let staged = draft.staged.as_ref().filter(|s| fits_tool(tool, &s.id)).filter(|s| (s.new && (want == s.id || new_ext(s) == s.id || want.is_empty())) || (!s.new && toolbox::pick(files, &want).is_ok_and(|f| f.name == s.id)));
+    let staged = draft.staged.as_ref().filter(|s| fits_engine(&engine, &s.id)).filter(|s| (s.new && (want == s.id || new_ext(s) == s.id || want.is_empty())) || (!s.new && toolbox::pick(&files, &want).is_ok_and(|f| f.name == s.id)));
     let (target, open) = match staged {
         Some(s) => (Allowed { id: s.id.clone(), path: s.path.clone(), artifact: None, kb: None }, None),
         None => {
-            let f = toolbox::pick(files, &want)?;
+            let f = toolbox::pick(&files, &want)?;
             match &card {
                 Some(e) if work::is_new(&e.kind) || e.path != f.path => return Err(if work::is_new(&e.kind) { busy(e) } else { format!("一条回答只改一个文件（已经在改《{}》）", e.name) }),
                 _ => {}
             }
             let open = if card.is_none() && !check_only {
                 let bytes = std::fs::read(&f.path).map_err(|_| "读不了这个文件，可能已经移走或删除了".to_string())?;
-                Some(Open { path: f.path.clone(), name: f.name.clone(), kind: if is_word(tool) { work::WORD } else { work::EXCEL }, sha256: super::pdf::sha256_hex(&bytes), gate: place.gate(Path::new(&f.path)) })
+                Some(Open { path: f.path.clone(), name: f.name.clone(), sha256: super::pdf::sha256_hex(&bytes), gate: gate(Some(Path::new(&f.path))) })
             } else {
                 None
             };
             (Allowed { id: f.name.clone(), path: PathBuf::from(&f.path), artifact: None, kb: None }, open)
         }
     };
-    args["file"] = json!(target.id);
-    Ok(Plan { tool: tool.into(), args, target: Some(target), check_only, open })
+    args[&key] = json!(target.id);
+    Ok(Plan { args, target: Some(target), open, ..base })
 }
 
 /// A preview (`check_only`): never into the card.
@@ -262,20 +306,22 @@ pub fn previewed(plan: &Plan) -> bool {
     plan.check_only
 }
 
-/// The files the call may read: the target first, then the question's (excel_image's and word_image's pictures,
-/// word_create's template).
+/// The files the call may read: the target first, then the question's (what a new file is made from, pictures,
+/// templates).
 fn reads(plan: &Plan, allowed: &[Allowed]) -> Vec<Allowed> {
     plan.target.iter().cloned().chain(allowed.iter().filter(|a| plan.target.as_ref().is_none_or(|t| t.id != a.id)).cloned()).collect()
 }
 
-/// Runs the call (slow: off youzi.db's lock and the main thread).
+/// Runs the call (slow: off youzi.db's lock and the main thread). A tool that asks every time goes with yes: nothing
+/// it makes is written before the card is clicked.
 pub fn call(cat: &Catalog, plan: &Plan, allowed: &[Allowed], who: Who, stopped: &(dyn Fn() -> bool + Sync)) -> Result<Called, String> {
-    enginekit::call_with(cat, &plan.tool, &plan.args, &reads(plan, allowed), &Keys::default(), who, false, stopped)
+    enginekit::call_with(cat, &plan.tool, &plan.args, &reads(plan, allowed), &Keys::default(), who, plan.asks && !enginekit::metered(&plan.tool), stopped)
 }
 
-/// The new file a call handed back: its name and bytes.
+/// The new file a call handed back: its name and bytes (the one the result names, else the first that fits).
 fn output(out: &Done) -> Option<(String, Vec<u8>)> {
-    let a = out.attachments.iter().find(|a| fits(a.filename()))?;
+    let named = [&out.data["name"], &out.data["attachment"]].into_iter().filter_map(Value::as_str).find(|n| !n.is_empty());
+    let a = out.attachments.iter().find(|a| named.is_some_and(|n| a.filename() == n) && fits(a.filename())).or_else(|| out.attachments.iter().find(|a| fits(a.filename())))?;
     Some((a.filename().to_string(), std::fs::read(&a.path).ok()?))
 }
 
@@ -300,6 +346,28 @@ fn clip(s: &str, n: usize) -> String {
     if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>()) } else { s.to_string() }
 }
 
+/// The card's rows for a step: the result's `items`; else its `changes` (txt_edit: each the text before and after, in
+/// the request's `edits`, `edit` counted from 1); else one row saying what was done.
+fn items_of(plan: &Plan, out: &Done) -> Vec<Value> {
+    let data = &out.data;
+    // a whole-call change that lists nothing (word_style…): one row saying what was done
+    if let Some(items) = data["items"].as_array().filter(|i| plan.itemized && !i.is_empty()) {
+        if plan.tool == WORD_CREATE {
+            let n = data["paragraphs"].as_u64().unwrap_or(items.len() as u64);
+            return vec![json!({ "op": "create", "index": 0, "kind": "added", "label": format!("{n} 段"), "preview": doc_preview(&plan.args, items) })];
+        }
+        return items.clone();
+    }
+    if let Some(changes) = data["changes"].as_array() {
+        return changes
+            .iter()
+            .map(|c| json!({ "op": "edits", "index": c["edit"].as_u64().unwrap_or(1).saturating_sub(1), "kind": "text", "label": c["label"], "before": c["old"], "after": c["new"], "notes": data["warnings"] }))
+            .collect();
+    }
+    let pages = data["page_count"].as_u64().map(|n| format!(" · {n} 页")).unwrap_or_default();
+    vec![json!({ "op": plan.tool, "index": 0, "kind": plan.engine, "label": format!("{}{pages}", plan.title) })]
+}
+
 /// What came back: into the card (a step) or only told to the model. The text for the model; true when the card
 /// changed.
 pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allowed], out: &Done) -> Result<(String, bool), String> {
@@ -314,18 +382,24 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
     }
     let (file, bytes) = file.unwrap_or_default();
     let new = plan.target.is_none();
-    let id = match (&plan.target, &plan.open) {
-        (Some(t), _) => t.id.clone(),
-        (None, Some(o)) => o.name.clone(),
-        (None, None) => file.clone(),
+    // a new file: the model's name (cleaned) with the extension of what came back, else the engine's name
+    let new_name = || {
+        let stem = plan.args["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(String::from).unwrap_or_else(|| Path::new(&file).file_stem().map_or_else(|| file.clone(), |n| n.to_string_lossy().to_string()));
+        format!("{}.{}", work::clean_name(&stem), ext(&file))
     };
-    // kept: the arguments without the file; pictures and templates as their real paths
+    let id = match &plan.target {
+        Some(t) => t.id.clone(),
+        None => new_name(),
+    };
+    // kept: the arguments without the file it changes; the files it reads as their real paths
     let mut stored = plan.args.clone();
     if let Some(o) = stored.as_object_mut() {
-        o.remove("file");
+        if let Some(k) = &plan.revises {
+            o.remove(k);
+        }
         o.remove("check_only");
     }
-    for at in enginekit::paths_mut(&plan.tool, &mut stored) {
+    for at in enginekit::inputs_mut(&plan.tool, plan.revises.as_deref(), &mut stored) {
         if let Some(a) = at.as_str().and_then(|w| enginekit::resolve(&list, w).ok()) {
             *at = json!(a.path.to_string_lossy());
         }
@@ -334,7 +408,12 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
     let tx = Tx::begin(conn)?;
     if let Some(o) = &plan.open {
         let (direct, held) = work::gate_columns(o.gate);
-        tx.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total, direct, held) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)", params![draft.run_id, o.path, o.name, o.kind, o.sha256, direct, held]).map_err(err)?;
+        let name = if new { id.clone() } else { o.name.clone() };
+        tx.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total, direct, held) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)", params![draft.run_id, o.path, name, kind_of(&name, new), o.sha256, direct, held]).map_err(err)?;
+    }
+    // a later step that asks every time: the card waits for a click after all
+    if plan.asks {
+        tx.execute("UPDATE file_edits SET direct = 0, held = coalesce(held, ?2) WHERE run_id = ?1", params![draft.run_id, fileundo::CONFIRM]).map_err(err)?;
     }
     let step: i64 = tx.query_row("SELECT coalesce(max(step), 0) + 1 FROM file_edit_steps WHERE run_id = ?1", [draft.run_id], |r| r.get(0)).map_err(err)?;
     tx.execute("INSERT INTO file_edit_steps (run_id, step, tool, args) VALUES (?1, ?2, ?3, ?4)", params![draft.run_id, step, plan.tool, stored.to_string()]).map_err(err)?;
@@ -343,17 +422,9 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
         Value::String(s) => s.clone(),
         other => other.to_string(),
     };
-    let items = out.data["items"].as_array().cloned().unwrap_or_default();
-    // a new document: one row, its Markdown
-    let items = if plan.tool == WORD_CREATE {
-        let n = out.data["paragraphs"].as_u64().unwrap_or(items.len() as u64);
-        vec![json!({ "op": "create", "index": 0, "kind": "added", "label": format!("{n} 段"), "preview": doc_preview(&plan.args, &items) })]
-    } else {
-        items
-    };
-    for item in &items {
+    for item in items_of(plan, out) {
         // a new workbook's sheet: its first rows too, for the card
-        let mut item = item.clone();
+        let mut item = item;
         if plan.tool == CREATE && item["op"] == "sheets" {
             let rows = &plan.args["sheets"][item["index"].as_u64().unwrap_or(0) as usize]["rows"];
             if let Some(md) = sheet_preview(rows) {
@@ -370,10 +441,12 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
     tx.execute("UPDATE file_edits SET total = ?2 WHERE run_id = ?1", params![draft.run_id, step]).map_err(err)?;
     let (folder, held): (String, Option<String>) = tx.query_row("SELECT path, held FROM file_edits WHERE run_id = ?1", [draft.run_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
     tx.commit()?;
-    draft.staged = Some(Staged { id: id.clone(), path, new });
+    draft.staged = Some(Staged { id: id.clone(), path, new: draft.staged.as_ref().map_or(new, |s| s.new || new) });
+    let first_new = new && step == 1;
     let note = match held {
+        Some(h) if first_new => CARDED_NEW_HELD.replace("〔为什么〕", held_why(&h)).replace("〔文件夹〕", &shown_folder(&folder)),
         Some(h) => CARDED_HELD.replace("〔为什么〕", held_why(&h)),
-        None if new && step == 1 => CARDED_NEW.replace("〔文件夹〕", &shown_folder(&folder)),
+        None if first_new => CARDED_NEW.replace("〔文件夹〕", &shown_folder(&folder)),
         None => CARDED.to_string(),
     };
     Ok((format!("{text}\n\n{}", note.replace("〔名字〕", &id)), true))
@@ -409,12 +482,12 @@ fn sheet_preview(rows: &Value) -> Option<String> {
 
 // ---------- writing ----------
 
-/// A card to write: its steps without what was unticked, from the original (None: a new workbook / document).
+/// A card to write: its steps without what was unticked, from the original (None: a new file).
 #[derive(Debug, Clone)]
 pub struct Job {
     pub run_id: i64,
     pub name: String,
-    /// A new file's extension (xlsx, docx).
+    /// A new file's extension (xlsx, docx, pdf).
     pub ext: String,
     pub original: Option<PathBuf>,
     pub sha256: String,
@@ -437,10 +510,9 @@ pub fn job(conn: &Connection, run_id: i64, positions: &[i64]) -> Result<Option<J
         return Err("这些改动已经处理过了".into());
     }
     let new = work::is_new(&e.kind);
-    let last = steps.last().map_or(0, |s| s.0);
-    // the units: (step, unit) → (its own positions, its follow items' positions, the request's entries in it)
+    // the units: (step, unit) → (its own positions, its follow items' positions, the request's entries in it, locked)
     type Entry = (String, i64);
-    let mut units: Vec<((i64, String), Vec<i64>, Vec<i64>, Vec<Entry>)> = vec![];
+    let mut units: Vec<((i64, String), Vec<i64>, Vec<i64>, Vec<Entry>, bool)> = vec![];
     for it in &e.items {
         let (Some(step), Some(op)) = (it.step, it.op.clone()) else { continue };
         let own = (op, it.index.unwrap_or(0));
@@ -448,10 +520,11 @@ pub fn job(conn: &Connection, run_id: i64, positions: &[i64]) -> Result<Option<J
         let i = match units.iter().position(|u| u.0 == key) {
             Some(i) => i,
             None => {
-                units.push((key, vec![], vec![], vec![]));
+                units.push((key, vec![], vec![], vec![], false));
                 units.len() - 1
             }
         };
+        units[i].4 |= it.locked;
         if it.follow { units[i].2.push(it.position) } else { units[i].1.push(it.position) }
         for entry in std::iter::once(&own).chain(&it.shared) {
             if !units[i].3.contains(entry) {
@@ -462,11 +535,10 @@ pub fn job(conn: &Connection, run_id: i64, positions: &[i64]) -> Result<Option<J
     let ticked = |own: &[i64], follow: &[i64]| if own.is_empty() { follow.iter().any(|p| positions.contains(p)) } else { own.iter().any(|p| positions.contains(p)) };
     let mut kept = vec![];
     let mut off: Vec<(i64, String, i64)> = vec![];
-    for (key, own, follow, entries) in &units {
-        let locked = key.0 < last || (new && key.0 == 1);
+    for (key, own, follow, entries, locked) in &units {
         if ticked(own, follow) {
             kept.extend(own.iter().chain(follow));
-        } else if locked {
+        } else if *locked {
             return Err("只能取消最后一步的改动".into());
         } else {
             off.extend(entries.iter().map(|(op, index)| (key.0, op.clone(), *index)));
@@ -535,20 +607,34 @@ pub fn link_units(items: &mut [work::EditItem]) {
     }
 }
 
-/// An unticked unit out of its step's request: Excel's `op` names the list (`changes`, `add_rows`…); Word's is the
-/// entry's own, in `edits` (word_edit), `accept` / `reject` / `all` (word_revise) or `ops` (the others).
-fn drop_entry(tool: &str, args: &mut Value, op: &str, index: usize) -> Result<(), String> {
-    let key = match tool {
+/// The request's list a unit's entry is in: Excel's and txt_edit's `op` names it (`changes`, `add_rows`…, `edits`);
+/// Word's `op` is the entry's own, in `edits` (word_edit), `accept` / `reject` / `all` (word_revise) or `ops` (the
+/// others). The engine's items say only `op` + `index`, so this is the one place that knows Word's lists.
+fn list_key<'a>(tool: &str, op: &'a str) -> &'a str {
+    match tool {
         "word_edit" => "edits",
-        "word_revise" if op == "all" => {
-            args.as_object_mut().map(|o| o.remove("all"));
-            return Ok(());
-        }
         "word_revise" => op,
-        t if is_word(t) => "ops",
+        t if t.starts_with("word_") => "ops",
         _ => op,
-    };
-    let list = args.get_mut(key).and_then(Value::as_array_mut).ok_or("这一处取消不了：全勾上再写，或者让柚子重新改")?;
+    }
+}
+
+/// A unit the request can do without: its entry is there to take out (word_revise's `all`, an entry of a list). A
+/// whole-call item (word_format, the PDF tools…) isn't.
+pub fn removable(tool: &str, args: &Value, op: &str, index: i64) -> bool {
+    if tool == "word_revise" && op == "all" {
+        return args.get("all").is_some();
+    }
+    args.get(list_key(tool, op)).and_then(Value::as_array).is_some_and(|l| index >= 0 && (index as usize) < l.len())
+}
+
+/// An unticked unit out of its step's request (`removable`).
+fn drop_entry(tool: &str, args: &mut Value, op: &str, index: usize) -> Result<(), String> {
+    if tool == "word_revise" && op == "all" {
+        args.as_object_mut().map(|o| o.remove("all"));
+        return Ok(());
+    }
+    let list = args.get_mut(list_key(tool, op)).and_then(Value::as_array_mut).ok_or("这一处取消不了：全勾上再写，或者让柚子重新改")?;
     if index < list.len() {
         list.remove(index);
     }
@@ -577,14 +663,16 @@ pub fn replay(cat: &Catalog, job: &Job, who: Who, stopped: &(dyn Fn() -> bool + 
             o.remove("recalc");
         }
         let mut list = vec![];
-        if let Some(p) = &current {
-            args["file"] = json!("file");
+        let revises = cat.revises(tool).map(String::from);
+        if let (Some(p), Some(key)) = (&current, &revises) {
+            args[key] = json!("file");
             list.push(Allowed { id: "file".into(), path: p.clone(), artifact: None, kb: None });
         }
-        let named: Vec<String> = enginekit::paths_mut(tool, &mut args.clone()).into_iter().filter_map(|v| v.as_str().map(String::from)).collect();
+        let named: Vec<String> = enginekit::inputs_mut(tool, revises.as_deref(), &mut args.clone()).into_iter().filter_map(|v| v.as_str().map(String::from)).collect();
         list.extend(named.into_iter().map(|p| Allowed { id: p.clone(), path: PathBuf::from(p), artifact: None, kb: None }));
         let fail = |why: &str| format!("第 {k} 步没成，没写：{why}");
-        match enginekit::call_with(cat, tool, &args, &list, &Keys::default(), who.clone(), false, stopped)? {
+        let yes = cat.always_asks(tool) && !enginekit::metered(tool);
+        match enginekit::call_with(cat, tool, &args, &list, &Keys::default(), who.clone(), yes, stopped)? {
             Called::Done(out) => {
                 let Some((file, bytes)) = output(&out).filter(|_| !rejected(&out)) else {
                     let why = first_rejected(&out).unwrap_or_else(|| out.text.lines().next().unwrap_or("").to_string());
@@ -604,11 +692,22 @@ pub fn replay(cat: &Catalog, job: &Job, who: Who, stopped: &(dyn Fn() -> bool + 
     last.ok_or_else(|| "没有要写的改动".into())
 }
 
-/// The cards being written now: run id → past `commit` (the file is being written).
-static WRITING: Mutex<Option<HashMap<i64, bool>>> = Mutex::new(None);
+/// The cards being written now: run id → past `commit` (the file is being written). Tests: each its own in-memory
+/// youzi.db with run ids from 1, run in parallel, so the key is the run id on that test's thread (`key`).
+static WRITING: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
 
-fn writing() -> std::sync::MutexGuard<'static, Option<HashMap<i64, bool>>> {
+fn writing() -> std::sync::MutexGuard<'static, Option<HashMap<String, bool>>> {
     WRITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(not(test))]
+fn key(run_id: i64) -> String {
+    run_id.to_string()
+}
+
+#[cfg(test)]
+fn key(run_id: i64) -> String {
+    format!("{:?}/{run_id}", std::thread::current().id())
 }
 
 /// One card being written (a second 写入 / 保存 of it meanwhile is refused); gone when dropped.
@@ -619,10 +718,10 @@ impl Writing {
     pub fn begin(run_id: i64) -> Result<Writing, String> {
         let mut w = writing();
         let map = w.get_or_insert_with(HashMap::new);
-        if map.contains_key(&run_id) {
+        if map.contains_key(&key(run_id)) {
             return Err("正在写".into());
         }
-        map.insert(run_id, false);
+        map.insert(key(run_id), false);
         Ok(Writing(run_id))
     }
 }
@@ -630,7 +729,7 @@ impl Writing {
 impl Drop for Writing {
     fn drop(&mut self) {
         if let Some(map) = writing().as_mut() {
-            map.remove(&self.0);
+            map.remove(&key(self.0));
         }
     }
 }
@@ -643,14 +742,14 @@ pub fn commit(conn: &Connection, w: &Writing) -> Result<(), String> {
         return Err("这些改动已经处理过了".into());
     }
     if let Some(map) = writing().as_mut() {
-        map.insert(w.0, true);
+        map.insert(key(w.0), true);
     }
     Ok(())
 }
 
 /// 取消 (in the lock): refused while the file is being written, else as `work::cancel`.
 pub fn cancel(conn: &Connection, run_id: i64) -> Result<FileEdit, String> {
-    if writing().as_ref().is_some_and(|m| m.get(&run_id) == Some(&true)) {
+    if writing().as_ref().is_some_and(|m| m.get(&key(run_id)) == Some(&true)) {
         return Err("正在写".into());
     }
     work::cancel(conn, run_id)
@@ -667,12 +766,12 @@ pub fn failed(conn: &Connection, job: &Job, e: &str) -> Result<(), String> {
 pub enum Put {
     /// The original replaced: its sha256 after, the copy from before (fileundo.rs).
     Replaced(String, String),
-    /// A new workbook / document: its path, its sha256.
+    /// A new file: its path, its sha256.
     New(String, String),
 }
 
 /// The file written, off the lock: the original replaced (unless changed since it was read; copied first for 撤销), or a
-/// new workbook / document saved in `folder` (never over a file).
+/// new file saved in `folder` (never over a file).
 pub fn put(place: &Place, job: &Job, bytes: &[u8], folder: Option<&str>) -> Result<Put, String> {
     match (&job.original, folder) {
         (Some(p), _) => {
@@ -723,8 +822,8 @@ pub struct Landing {
     pub run_id: i64,
     pub edit: FileEdit,
     sha256: String,
-    /// An engine card's last version (the draft's); None: a text card (its items made on the file).
-    staged: Option<PathBuf>,
+    /// The draft's last version.
+    staged: PathBuf,
 }
 
 /// Why landing didn't write.
@@ -735,18 +834,11 @@ pub enum Missed {
     Failed(String),
 }
 
-/// The reply's card if 柚子 writes it now (pending, `direct`); None: nothing to write.
+/// The reply's card if 柚子 writes it now (pending, `direct`, this reply's draft); None: nothing to write.
 pub fn landing(conn: &Connection, draft: &Draft) -> Result<Option<Landing>, String> {
-    let Some(edit) = work::edit_of(conn, draft.run_id)?.filter(|e| e.state == "pending" && e.direct && !e.items.is_empty()) else { return Ok(None) };
+    let Some(edit) = work::edit_of(conn, draft.run_id)?.filter(|e| e.state == "pending" && e.direct && e.items.iter().any(|i| i.step.is_some())) else { return Ok(None) };
+    let Some(staged) = draft.staged.as_ref().map(|s| s.path.clone()) else { return Ok(None) };
     let sha256: String = conn.query_row("SELECT sha256 FROM file_edits WHERE run_id = ?1", [draft.run_id], |r| r.get(0)).map_err(err)?;
-    let staged = if edit.items.iter().any(|i| i.step.is_some()) {
-        match &draft.staged {
-            Some(s) => Some(s.path.clone()),
-            None => return Ok(None),
-        }
-    } else {
-        None
-    };
     Ok(Some(Landing { run_id: draft.run_id, edit, sha256, staged }))
 }
 
@@ -756,7 +848,7 @@ pub fn write_landing(place: &Place, l: &Landing) -> Result<Put, Missed> {
     let failed = Missed::Failed;
     let bytes = |p: &Path| std::fs::read(p).map_err(|e| failed(format!("没找到改好的那份：{e}")));
     if work::is_new(&e.kind) {
-        let b = bytes(l.staged.as_deref().ok_or_else(|| failed("没找到改好的那份".into()))?)?;
+        let b = bytes(&l.staged)?;
         let ext = ext(&e.name);
         let name = e.name.trim_end_matches(&format!(".{ext}")).to_string();
         let folder = if Path::new(&e.path).is_dir() { e.path.clone() } else { place.desktop.display().to_string() };
@@ -769,10 +861,7 @@ pub fn write_landing(place: &Place, l: &Landing) -> Result<Put, Missed> {
     if let Gate::Held(why) = place.gate(path) {
         return Err(Missed::Held(why));
     }
-    let b = match &l.staged {
-        Some(p) => bytes(p)?,
-        None => work::text_bytes(path, e, &l.sha256, &e.items.iter().map(|i| i.position).collect::<Vec<_>>()).map_err(failed)?,
-    };
+    let b = bytes(&l.staged)?;
     let (after, snap) = place.replace(l.run_id, path, &e.name, &l.sha256, &b, None).map_err(failed)?;
     Ok(Put::Replaced(after, snap))
 }

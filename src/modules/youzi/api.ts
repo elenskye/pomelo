@@ -259,7 +259,7 @@ export type EditTarget = { path: string; name: string };
 export type EditItem = { position: number; paragraph: number; label?: string | null; before: string; after: string; checked: boolean; step?: number; op?: string; index?: number; follow?: boolean; unit?: string; kind?: string; sheet?: string; at?: string; status?: "ok" | "warning"; notes?: string[]; locked?: boolean; preview?: string; note?: string };
 /** excel / new-excel / word / new-word: the engine's steps (items with `step`; a new sheet's first rows or a new document's Markdown in `preview`; Word's `note` says what else changed); path = a new file's folder (then the file). Older ones (no `step`): new-word's Markdown in items[0].after, excel's label says where. */
 /** `direct`: 柚子 writes it at the reply's end (no ticks); `held`: why it waits for a click instead (open · protected · dev · big); `undoable`: 撤销 shows (written, a copy kept, within 30 days). */
-export type FileEdit = { runId: number; path: string; name: string; kind: "markdown" | "text" | "word" | "excel" | "new-word" | "new-excel"; total: number; state: "pending" | "written" | "cancelled" | "undone"; error: string | null; items: EditItem[]; direct: boolean; held: string | null; undoable: boolean };
+export type FileEdit = { runId: number; path: string; name: string; kind: "markdown" | "text" | "word" | "excel" | "pdf" | "new-word" | "new-excel" | "new-pdf"; total: number; state: "pending" | "written" | "cancelled" | "undone"; error: string | null; items: EditItem[]; direct: boolean; held: string | null; undoable: boolean };
 
 export type StreamEvent =
   | { kind: "reasoning"; text: string }

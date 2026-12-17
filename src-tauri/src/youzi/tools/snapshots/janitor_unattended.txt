@@ -279,25 +279,6 @@
   },
   {
     "function": {
-      "description": "在网上搜（Tavily）。",
-      "name": "pomelo_web_search",
-      "parameters": {
-        "properties": {
-          "query": {
-            "description": "搜索词：说清要找什么，不要带用户的私人信息",
-            "type": "string"
-          }
-        },
-        "required": [
-          "query"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
       "description": "读本机存好的网页原件（HTML、Markdown、纯文本、JSON、XML），交回标题、作者日期和 Markdown 正文；不联网。读网址用 web_fetch，找一句话用 web_find。",
       "name": "web_extract",
       "parameters": {
@@ -422,6 +403,76 @@
       }
     },
     "type": "function"
+  },
+  {
+    "function": {
+      "description": "用 Tavily 搜一个问题或几个关键词，交回每条的标题、网址、日期和摘录；花 Tavily 点数。要读全文、引原话再用 web_fetch 读那一页。",
+      "name": "web_tavily",
+      "parameters": {
+        "properties": {
+          "depth": {
+            "default": "basic",
+            "description": "basic 1 点；advanced 2 点，更准、摘录更长",
+            "enum": [
+              "basic",
+              "advanced"
+            ],
+            "type": "string"
+          },
+          "domains": {
+            "description": "只搜这些网站，如 [\"stats.gov.cn\"]",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "exclude_domains": {
+            "description": "不搜这些网站",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "max_results": {
+            "default": 5,
+            "description": "最多几条",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "要搜的问题或关键词（最多 400 字）",
+            "type": "string"
+          },
+          "recency": {
+            "description": "只要最近这么久的",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "type": "string"
+          },
+          "topic": {
+            "default": "general",
+            "description": "general 什么都搜；news 只搜新闻",
+            "enum": [
+              "general",
+              "news"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
   }
 ]
 == 查数据
@@ -430,7 +481,7 @@
 
 == 技能
 【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
-- general-web-search（pomelo_web_search）：问到最近的事、你不知道或可能过时的事时用
+- general-web-search（web_tavily）：问到最近的事、你不知道或可能过时的事时用
   - 搜索词说清要找什么，不要带用户的私人信息。
   - 第一次搜得不够，换个说法再搜一次。
   - 用到的结果标出编号。

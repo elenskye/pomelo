@@ -415,7 +415,7 @@ mod tests {
         let rec = export(&a).unwrap();
         assert_eq!(rec.len(), 1 + 2 + (7 + 2) + 3 + 1 + 1);
         assert_eq!(rec.prompts.as_ref().unwrap()[0].content, "只说三件事。");
-        assert_eq!(rec.my_skills.as_ref().unwrap()[0].tools, ["pomelo_web_search"]);
+        assert_eq!(rec.my_skills.as_ref().unwrap()[0].tools, ["web_tavily"]); // ticked as the old search
         assert_eq!(rec.memo_book.as_ref().unwrap()[0].name, "雅思");
         assert_eq!(rec.persona.as_deref(), Some("# 柚子\n\n说话短。"));
         let t = &rec.side_templates[0];

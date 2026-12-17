@@ -6,7 +6,7 @@
 //! - Anthropic: the Messages API with the `web_search` / `web_fetch` server tools (newest set it takes,
 //!   dynamic filtering; a paused turn is sent on; `fallbacks` as in provider.rs);
 //! - Google: generateContent with `google_search`;
-//! - anything else (Meta, the mock): Tavily when its key is saved, else no lookup.
+//! - anything else (Meta, the mock): Tavily (the engine's web_tavily) when its key is saved, else no lookup.
 //! The OpenAI / Anthropic / Google calls aren't streamed (one answer: the JSON term list); they don't go through
 //! provider.rs, so they check the month's limit and are billed here (bill.rs; the search tools' own fees aren't priced).
 
@@ -105,20 +105,20 @@ enum Runner {
 }
 
 /// Its two tools: looking a term up (every service), reading a page (DeepSeek's Fetch).
-pub const SEARCH_TERMS: &str = "search_terms";
-pub const FETCH_PAGE: &str = "fetch_page";
+pub const SEARCH_TERMS: &str = "pomelo_terms_search";
+pub const FETCH_PAGE: &str = "pomelo_page_fetch";
 
 pub fn definition(name: &str) -> Option<Value> {
     match name {
         SEARCH_TERMS => Some(json!({ "type": "function", "function": {
-            "name": "search_terms",
+            "name": SEARCH_TERMS,
             "description": "联网查一个具体的术语或专有名词怎么译、是什么意思（一次查一件事，写清楚要分辨什么）。结果只是材料。",
-            "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": ["query"] }
+            "parameters": { "type": "object", "properties": { "query": { "type": "string", "description": "要查的术语或专有名词，和要分辨的意思" } }, "required": ["query"] }
         }})),
         FETCH_PAGE => Some(json!({ "type": "function", "function": {
-            "name": "fetch_page",
+            "name": FETCH_PAGE,
             "description": "读搜索结果里某个网页的正文，核对定义或上下文。",
-            "parameters": { "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] }
+            "parameters": { "type": "object", "properties": { "url": { "type": "string", "description": "网页的地址（搜索结果里的）" } }, "required": ["url"] }
         }})),
         _ => None,
     }
@@ -137,9 +137,9 @@ impl Runner {
         let args: Value = serde_json::from_str(&call.arguments).unwrap_or_default();
         let arg = |k: &str| args[k].as_str().unwrap_or("").trim().to_string();
         let out = match (self, call.name.as_str()) {
-            (Runner::Tavily(key), "search_terms") => skills::web::search(Some(key.clone()), &arg("query"), false).await.map(|pages| pages.iter().map(|p| format!("- {}（{}）：{}", p.title, p.url, p.content.chars().take(600).collect::<String>())).collect::<Vec<_>>().join("\n")),
-            (Runner::DeepSeek(key), "search_terms") => deepseek_search(key, &arg("query")).await,
-            (Runner::DeepSeek(key), "fetch_page") => deepseek_fetch(key, &arg("url")).await,
+            (Runner::Tavily(key), SEARCH_TERMS) => tavily(key, &arg("query")).await.map(|pages| pages.iter().map(|p| format!("- {}（{}）：{}", p.title, p.url, p.content.chars().take(600).collect::<String>())).collect::<Vec<_>>().join("\n")),
+            (Runner::DeepSeek(key), SEARCH_TERMS) => deepseek_search(key, &arg("query")).await,
+            (Runner::DeepSeek(key), FETCH_PAGE) => deepseek_fetch(key, &arg("url")).await,
             _ => Err("没有这个工具".into()),
         };
         match out {
@@ -147,6 +147,21 @@ impl Runner {
             Ok(_) => "没查到".into(),
             Err(e) => format!("没查成：{e}"),
         }
+    }
+}
+
+/// The engine's web_tavily (as 柚子's 联网搜索; only the real app gets here: a mock target has no lookup), while the month's
+/// bill allows; what it spends goes into the engine's ledger.
+async fn tavily(key: &str, query: &str) -> Result<Vec<skills::web::Page>, String> {
+    use engine_core::runtime::Called;
+    crate::youzi::bill::allow()?;
+    let keys = skills::enginekit::Keys { mathpix: None, tavily: Some(key.to_string().into()) };
+    let args = json!({ "query": query });
+    let called = tokio::task::spawn_blocking(move || skills::enginekit::call(skills::web::TOOL, &args, &[], &keys, crate::youzi::Mode::Real, false, &std::sync::atomic::AtomicBool::new(false))).await.map_err(|e| e.to_string())??;
+    match called {
+        Called::Done(out) => Ok(skills::web::pages(&out.data)),
+        Called::Failed(e) => Err(e.message),
+        Called::Quote { why, .. } => Err(why.unwrap_or_else(|| "要先问花钱".into())),
     }
 }
 

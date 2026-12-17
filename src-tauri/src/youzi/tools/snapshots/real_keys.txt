@@ -544,7 +544,7 @@
   },
   {
     "function": {
-      "description": "按字和按意思一起，跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题；以前聊过的话用 talk_recall。结果带编号 [n]：回答里用到时在那句话后面标出编号；要看某条的全部内容用 pomelo_read。",
+      "description": "按字和按意思一起，跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题；以前聊过的话用 pomelo_recall。结果带编号 [n]：回答里用到时在那句话后面标出编号；要看某条的全部内容用 pomelo_read。",
       "name": "pomelo_search",
       "parameters": {
         "properties": {
@@ -587,7 +587,7 @@
   {
     "function": {
       "description": "翻以前和 Elen 聊过的话（主对话和不私密的子对话），按字和按意思一起找。系统消息里的摘要不够细、或想确认当时的原话时用；可以限定日期。结果带编号 [n]：回答里用到时标出编号；要看某条前后的原话用 pomelo_read。",
-      "name": "talk_recall",
+      "name": "pomelo_recall",
       "parameters": {
         "properties": {
           "query": {
@@ -1315,38 +1315,23 @@
   },
   {
     "function": {
-      "description": "按书名查作者、国家、类型、出版年（Wikidata、Open Library）。补书的信息、核对推荐的书时用，一次可以查几本。",
-      "name": "pomelo_find_book",
+      "description": "按名称查书或影视的信息。补信息、核对推荐的书和片子时用，一次可以查几个。\n- book：书的作者、国家、类型、出版年（Wikidata、Open Library）\n- film：电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）",
+      "name": "pomelo_find_work",
       "parameters": {
         "properties": {
           "author": {
-            "description": "作者（知道的话，帮着分辨同名的书）",
+            "description": "book：作者（知道的话，帮着分辨同名的）",
             "type": "string"
           },
-          "titles": {
-            "description": "书名（中文名或原名），最多 5 个",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "titles"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "按名称查电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）。补影视的信息、核对推荐的片子时用，一次可以查几部。",
-      "name": "pomelo_find_film",
-      "parameters": {
-        "properties": {
           "director": {
-            "description": "导演（知道的话）",
+            "description": "film：导演（知道的话）",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "book",
+              "film"
+            ],
             "type": "string"
           },
           "titles": {
@@ -1358,6 +1343,7 @@
           }
         },
         "required": [
+          "kind",
           "titles"
         ],
         "type": "object"
@@ -1367,26 +1353,7 @@
   },
   {
     "function": {
-      "description": "在网上搜（Tavily）。",
-      "name": "pomelo_web_search",
-      "parameters": {
-        "properties": {
-          "query": {
-            "description": "搜索词：说清要找什么，不要带用户的私人信息",
-            "type": "string"
-          }
-        },
-        "required": [
-          "query"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "读这个问题带的文件（附件）：view=outline 看目录（每段的编号和开头），view=read 按段号读全文（from、to），view=find 按字找段落（keyword，空格隔开的几个字都要有）。资料太长没有全部给你时用它补读。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号；PDF 用 page 看那一页；一次一张，只有云端模型能看）。",
+      "description": "读这个问题带的文件（附件），资料太长没有全部给你时用它补读：view=outline 看目录（每段的段号和开头），view=read 按段号读（from、to），view=find 按字找段落（keyword）。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号，PDF 用 page 写第几页；一次一张，只有云端模型能看）。",
       "name": "pomelo_file",
       "parameters": {
         "properties": {
@@ -1395,15 +1362,15 @@
             "type": "string"
           },
           "from": {
-            "description": "read：从第几段（1 开始）",
+            "description": "read：从第几段（段号，1 开始）",
             "type": "integer"
           },
           "image": {
-            "description": "look：图号",
+            "description": "look：图号（images 列出的）",
             "type": "integer"
           },
           "keyword": {
-            "description": "find：要找的字",
+            "description": "find：要找的字（空格隔开的几个字都要有）",
             "type": "string"
           },
           "page": {
@@ -1411,7 +1378,7 @@
             "type": "integer"
           },
           "to": {
-            "description": "read：到第几段（默认同 from）",
+            "description": "read：到第几段（段号，默认同 from）",
             "type": "integer"
           },
           "view": {
@@ -1435,7 +1402,7 @@
   },
   {
     "function": {
-      "description": "查用户的知识库（自己的文件夹和保存的网页）。view=search（默认）：按意思找和问题有关的段落，重排后最多 6 段；问到用户自己的资料、文档里的内容时先用它，可以换个说法再查。view=files：列出库里有哪些文件（keyword 按路径里的字筛）。view=outline：看某个文件的目录（每段的编号和开头）；view=read：按段号读这个文件的全文（from、to）；view=find：在这个文件里按字找（keyword）。要知道有哪些文件、要读完整的一份文档时用 files 再 outline / read。图片没有文字，按意思找不到：files 里标着「图片」，view=look 看一张（file 写它的路径；一次一张，要看几张就调用几次）。Word、PowerPoint、PDF 里嵌的图片：view=images 列出，view=look 看（image 写图号，PDF 用 page 看那一页）。",
+      "description": "查用户的知识库（自己的文件夹和保存的网页）。view=search（默认）：按意思找和问题有关的段落，重排后最多 6 段；问到用户自己的资料、文档里的内容时先用它，可以换个说法再查。view=files：列出库里有哪些文件（keyword 按路径里的字筛）。要读完整的一份（file 写 files 列出的路径）：view=outline 看目录（每段的段号和开头），view=read 按段号读（from、to），view=find 按字找段落（keyword）。图片文件没有文字，按意思找不到：files 里标着「图片」，view=look 看一张（要看几张就调用几次）。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号，PDF 用 page 写第几页；一次一张，只有云端模型能看）。",
       "name": "pomelo_kb",
       "parameters": {
         "properties": {
@@ -1444,7 +1411,7 @@
             "type": "string"
           },
           "from": {
-            "description": "read：从第几段（1 开始）",
+            "description": "read：从第几段（段号，1 开始）",
             "type": "integer"
           },
           "image": {
@@ -1460,11 +1427,11 @@
             "type": "integer"
           },
           "query": {
-            "description": "search：要找什么，一句话说清",
+            "description": "search：要找的事，用自然的说法（一句话说清）",
             "type": "string"
           },
           "to": {
-            "description": "read：到第几段（默认同 from）",
+            "description": "read：到第几段（段号，默认同 from）",
             "type": "integer"
           },
           "view": {
@@ -1515,7 +1482,7 @@
   {
     "function": {
       "description": "提议开一个子对话（放进确认卡片，我可以改了再开）：一个专门做一件事的对话，比如练口语、改简历。新开的什么都不带：要它像柚子一样说话、读写记忆本、用工具、查知识库，就写出来。可以从一个子对话模板开（template 写模板名），写了的参数盖过模板。",
-      "name": "talk_side_open",
+      "name": "pomelo_side_open",
       "parameters": {
         "properties": {
           "libraries": {
@@ -1640,78 +1607,19 @@
   },
   {
     "function": {
-      "description": "列出定时任务：编号、名称、什么时候、开着没有、预设、提示词。改、开关、删之前先列出来认编号。",
-      "name": "pomelo_schedules",
-      "parameters": {
-        "properties": {},
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "新建一个定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。名称、什么时候（多久一次和几点）、提示词都要有：我没说的不要编，先问我。建好会在回复下面冒一行，我能撤销。",
-      "name": "pomelo_schedule_add",
+      "description": "定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。做了回复下面冒一行，我能撤销。\n- list：列出来（编号、名称、什么时候、开着没有、预设、提示词）；改、开关、删之前先列出来认编号。\n- add：新建，名称、什么时候（多久一次和几点）、提示词都要有，我没说的不要编，先问我。\n- edit：改一个，只写要改的（名称、什么时候、提示词、预设、写进哪），或者打开、关掉。\n- delete：删掉一个（它跑出来的对话留着），我明确要删时才用。",
+      "name": "pomelo_schedule",
       "parameters": {
         "properties": {
-          "at": {
-            "description": "几点，24 小时制 HH:MM，如 20:00",
-            "type": "string"
-          },
-          "day": {
-            "description": "week：星期几，1 是周一，7 是周日；month / year：几号",
-            "type": "integer"
-          },
-          "every": {
-            "description": "多久一次：day 每天，week 每周，month 每月，year 每年",
+          "action": {
             "enum": [
-              "day",
-              "week",
-              "month",
-              "year"
+              "list",
+              "add",
+              "edit",
+              "delete"
             ],
             "type": "string"
           },
-          "into": {
-            "description": "结果写进哪个子对话（它的名字）；我没说不写，接在主对话后面",
-            "type": "string"
-          },
-          "month": {
-            "description": "year：几月",
-            "type": "integer"
-          },
-          "name": {
-            "description": "名称，30 字以内，如「下周计划」",
-            "type": "string"
-          },
-          "profile": {
-            "description": "用哪个模型预设（手册「预设」里的名字）；我没说不写，跟柚子现在选的",
-            "type": "string"
-          },
-          "prompt": {
-            "description": "到点时要做的事，写成对柚子说的话，如「提醒我做下周计划：列出下周的待办和日子」",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "every",
-          "at",
-          "prompt"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "改一个定时任务（只写要改的）：名称、什么时候、提示词、预设、结果写进哪，或者打开、关掉。编号用 pomelo_schedules 查。",
-      "name": "pomelo_schedule_edit",
-      "parameters": {
-        "properties": {
           "at": {
             "description": "几点，24 小时制 HH:MM，如 20:00",
             "type": "string"
@@ -1721,7 +1629,7 @@
             "type": "integer"
           },
           "enabled": {
-            "description": "true 打开，false 关掉",
+            "description": "edit：true 打开，false 关掉",
             "type": "boolean"
           },
           "every": {
@@ -1735,11 +1643,11 @@
             "type": "string"
           },
           "id": {
-            "description": "定时任务的编号",
+            "description": "edit / delete：定时任务的编号（list 列出的）",
             "type": "integer"
           },
           "into": {
-            "description": "结果改写进哪个子对话（它的名字）；写「主对话」就接回主对话后面",
+            "description": "add / edit：结果写进哪个子对话（它的名字）；我没说不写，接在主对话后面；edit 写「主对话」就接回去",
             "type": "string"
           },
           "month": {
@@ -1747,39 +1655,20 @@
             "type": "integer"
           },
           "name": {
-            "description": "新名称",
+            "description": "add / edit：名称，30 字以内，如「下周计划」",
             "type": "string"
           },
           "profile": {
-            "description": "新预设的名字；写「柚子现在选的」就不再指定",
+            "description": "add / edit：用哪个模型预设（手册「预设」里的名字）；我没说不写，跟柚子现在选的；edit 写「柚子现在选的」就不再指定",
             "type": "string"
           },
           "prompt": {
-            "description": "新提示词",
+            "description": "add / edit：到点时要做的事，写成对柚子说的话，如「提醒我做下周计划：列出下周的待办和日子」",
             "type": "string"
           }
         },
         "required": [
-          "id"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "删掉一个定时任务（它跑出来的对话留着）。我明确要删时才用。",
-      "name": "pomelo_schedule_delete",
-      "parameters": {
-        "properties": {
-          "id": {
-            "description": "定时任务的编号",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id"
+          "action"
         ],
         "type": "object"
       }
@@ -1904,26 +1793,39 @@
   },
   {
     "function": {
-      "description": "按简历上的经历出面试题（或给已有简历题重写答案），进确认卡片",
-      "name": "pomelo_qbank_resume",
+      "description": "出面试题（或给已有的题重写答案），进确认卡片。\n- resume：按简历上的经历出（materials 写经历名称，不写是简历草稿里的）\n- general：自我介绍、行为题这类通用题\n- job：按投递岗位的 JD 出突击题（job 写岗位的公司或岗位名）",
+      "name": "pomelo_qbank",
       "parameters": {
         "properties": {
+          "category": {
+            "enum": [
+              "resume",
+              "general",
+              "job"
+            ],
+            "type": "string"
+          },
           "count": {
+            "description": "几道",
             "type": "integer"
           },
+          "job": {
+            "description": "job：岗位的公司或岗位名",
+            "type": "string"
+          },
           "materials": {
-            "description": "经历名称，不写是简历草稿里的",
+            "description": "resume：经历名称",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "question": {
-            "description": "改答案：那道题里的字",
+            "description": "给已有的题重写答案：那道题里的字",
             "type": "string"
           },
           "replace": {
-            "description": "重写卡片里还没确认的那道题的答案时写它的编号（如 12-1），按 request 改；出新题不写",
+            "description": "换掉卡片里的哪一条（编号）：按 request 重写那道题的答案；出新题不写",
             "type": "string"
           },
           "request": {
@@ -1931,67 +1833,9 @@
             "type": "string"
           }
         },
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "出自我介绍、行为题这类通用面试题（或给已有通用题重写答案），进确认卡片",
-      "name": "pomelo_qbank_general",
-      "parameters": {
-        "properties": {
-          "count": {
-            "type": "integer"
-          },
-          "question": {
-            "description": "改答案：那道题里的字",
-            "type": "string"
-          },
-          "replace": {
-            "description": "重写卡片里还没确认的那道题的答案时写它的编号（如 12-1），按 request 改；出新题不写",
-            "type": "string"
-          },
-          "request": {
-            "description": "用户原话，不加别的",
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "按投递岗位的 JD 出突击题（或给已有突击题重写答案），进确认卡片",
-      "name": "pomelo_qbank_job",
-      "parameters": {
-        "properties": {
-          "count": {
-            "type": "integer"
-          },
-          "job": {
-            "description": "岗位的公司或岗位名",
-            "type": "string"
-          },
-          "question": {
-            "description": "改答案：那道题里的字",
-            "type": "string"
-          },
-          "replace": {
-            "description": "重写卡片里还没确认的那道题的答案时写它的编号（如 12-1），按 request 改；出新题不写",
-            "type": "string"
-          },
-          "request": {
-            "description": "用户原话，不加别的",
-            "type": "string"
-          }
-        },
-        "required": [],
+        "required": [
+          "category"
+        ],
         "type": "object"
       }
     },
@@ -2372,7 +2216,7 @@
             "type": "object"
           },
           "plan": {
-            "description": "改动单：页序、标注、填表、对象、目录、元数据，各项可省。",
+            "description": "改动单：页序、标注、填表、对象、目录、元数据，各项可省；永久涂黑请单独用 pdf_redact。",
             "properties": {
               "add": {
                 "description": "新加的标注，坐标用原 PDF 坐标（pt，左下原点）。",
@@ -2813,6 +2657,7 @@
               "fill": {
                 "description": "填写表单字段。只写字段的值，不跑表单脚本。",
                 "items": {
+                  "additionalProperties": true,
                   "description": "另给 value：复选框填 true 或 false，别的填字符串。",
                   "properties": {
                     "name": {
@@ -3163,6 +3008,10 @@
             },
             "maxItems": 100,
             "type": "array"
+          },
+          "folder": {
+            "description": "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。",
+            "type": "string"
           }
         },
         "required": [
@@ -3186,6 +3035,10 @@
             },
             "maxItems": 20,
             "type": "array"
+          },
+          "folder": {
+            "description": "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。",
+            "type": "string"
           },
           "info": {
             "type": "object"
@@ -3265,6 +3118,10 @@
         "properties": {
           "file": {
             "description": "PDF 的标识，命令行里是本机路径。",
+            "type": "string"
+          },
+          "folder": {
+            "description": "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。",
             "type": "string"
           },
           "pages": {
@@ -6680,15 +6537,15 @@
 - 我明确要删时才删定时任务；芝麻开门打不开。
 == 技能
 【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
-- general-book-lookup（pomelo_find_book）：要补书的作者、国家、类型，或者推荐书的时候用
+- general-book-lookup（pomelo_find_work，kind=book）：要补书的作者、国家、类型，或者推荐书的时候用
   - 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。
   - 一次可以查几本；知道作者就带上，帮着分辨同名的书。
   - 查不到的就说查不到，不要编。
-- general-film-lookup（pomelo_find_film）：要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用
+- general-film-lookup（pomelo_find_work，kind=film）：要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用
   - 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。
   - 一次可以查几部；知道导演就带上。
   - 查不到的就说查不到，不要编。
-- general-web-search（pomelo_web_search）：问到最近的事、你不知道或可能过时的事时用
+- general-web-search（web_tavily）：问到最近的事、你不知道或可能过时的事时用
   - 搜索词说清要找什么，不要带用户的私人信息。
   - 第一次搜得不够，换个说法再搜一次。
   - 用到的结果标出编号。
@@ -6706,7 +6563,10 @@
 - general-pdf-toolkit（pdf_*）：这个问题带的 PDF 和知识库里的 PDF 都用它（读文件、查知识库不读 PDF）
   - 先看目录或按字找，再按页读要用的部分。
   - 扫描的页读不准时，看那一页的样子再说。
-  能用的：pdf_read 按页读（扫描页会在本机识别），pdf_find 按字找（繁简、跨行都找得到），pdf_outline 看目录，pdf_info 看页数和信息，pdf_render 看某一页的样子（只有云端模型能看）。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。公式、复杂排版要逐字准时可用 pdf_mathpix（先用 pdf_mathpix_quote 看价钱和要不要先问用户；没同意就不上传）。
+  - 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。
+  - 工具结果说放进了确认卡片（永久涂黑、在受保护的地方）时，不要说已经改好，说明为什么要用户确认。
+  - 新做的 PDF 存到桌面；用户在对话里明确说了文件夹才写 folder。
+  能用的：pdf_read 按页读（扫描页会在本机识别），pdf_find 按字找（繁简、跨行都找得到），pdf_outline 看目录，pdf_info 看页数和信息，pdf_render 看某一页的样子（只有云端模型能看）。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。公式、复杂排版要逐字准时可用 pdf_mathpix（先用 pdf_mathpix_quote 看价钱和要不要先问用户；没同意就不上传）。改 PDF、做新的 PDF 用 pdf_edit、pdf_redact、pdf_searchable、pdf_compose_images、pdf_assemble、pdf_split：改的直接改，这条回答结束时写进文件，用户能一键撤销（在受保护的地方、或工具要先确认时放进确认卡片，工具结果会说）；新做的存到桌面，用户在对话里明确说了文件夹才写 folder。
 - general-word-toolkit（word_*）：问到这个问题带的 Word、知识库里的 Word，要改 Word 或把写好的内容存成 Word 时用
   - 先看结构，再按段落编号读或按字找；回答写清是第几段。
   - 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。
@@ -6726,13 +6586,13 @@
 - seeker-toolkit（pomelo_seeker）：问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用
   - 只读。
   - 回答里引用原文，不要改写成新的事实。
-- rater-qbank-resume（pomelo_qbank_resume）：用户要按经历出面试官会追问的题，或给简历题重写答案时用
+- rater-qbank-resume（pomelo_qbank，category=resume）：用户要按经历出面试官会追问的题，或给简历题重写答案时用
   - 没说用哪段经历就用简历草稿里的。
   - 答案写成能直接说出口的口述稿。
-- rater-qbank-general（pomelo_qbank_general）：用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用
+- rater-qbank-general（pomelo_qbank，category=general）：用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用
   - 答案写成能直接说出口的口述稿。
-- rater-qbank-job（pomelo_qbank_job）：用户要为投石问路里的某个岗位准备突击题时用
+- rater-qbank-job（pomelo_qbank，category=job）：用户要为投石问路里的某个岗位准备突击题时用
   - 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。
-- 题库（pomelo_qbank_resume 简历题、pomelo_qbank_general 通用题、pomelo_qbank_job 突击题）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
-- 这一条用户要求联网：已经用问题先搜了一次（结果在问题后面）；不够的话换个说法再用 pomelo_web_search 搜。
-== forced ["pomelo_web_search"] · reads_files true · verify true · own false
+- 题库（pomelo_qbank：category=resume 简历题、category=general 通用题、category=job 突击题）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
+- 这一条用户要求联网：已经用问题先搜了一次（结果在问题后面）；不够的话换个说法再用 web_tavily 搜。
+== forced ["web_tavily"] · reads_files true · verify true · own false

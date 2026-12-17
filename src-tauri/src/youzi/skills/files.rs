@@ -201,15 +201,13 @@ pub fn run_with(conn: &Connection, mats: &[Material], sources: &mut Sources, arg
     if mats.is_empty() {
         return failed("没有文件", "这个问题没有带文件");
     }
-    let want = args["file"].as_str().unwrap_or("").trim().to_string();
-    let mut chosen: Vec<&Material> = if want.is_empty() {
-        mats.iter().collect()
-    } else {
-        mats.iter().filter(|m| m.name == want || m.name.contains(&want) || want.contains(m.name.as_str())).collect()
+    // no file said: all of them (outline, find); else the one it names (skills/mod.rs `pick_file`)
+    let mut chosen: Vec<&Material> = match super::pick_file(mats, args["file"].as_str().unwrap_or(""), |m, w| m.name == w, |m| m.name.as_str()) {
+        super::Picked::One(m) => vec![m],
+        super::Picked::Unsaid => mats.iter().collect(),
+        super::Picked::Many(many) => many,
+        super::Picked::Nothing => return failed("没有这个文件", &format!("file 写文件名（有：{}）", mats.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("、"))),
     };
-    if chosen.is_empty() {
-        return failed("没有这个文件", &format!("file 写文件名（有：{}）", mats.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("、")));
-    }
     // PDFs are the PDF 工具箱's (pdf_*) while it can read them
     let pdfs: Vec<String> = chosen.iter().filter(|m| pdf_hint.is_some() && is_pdf(m)).map(|m| format!("《{}》", m.name)).collect();
     let hint = pdf_hint.unwrap_or_default();
@@ -326,12 +324,10 @@ pub(crate) fn find_view(what: &str, files: &[(&str, &[Segment])], args: &Value, 
     Answer { module: None, label: format!("{what} · {within}找「{}」· {total} 段", words.join(" ")), state: "ok", text: lines.join("\n"), records: vec![] }
 }
 
-/// The file `args.file` names (only one: it may go unsaid).
+/// The file `args.file` names (only one: it may go unsaid; skills/mod.rs `pick_file`).
 pub fn pick_one<'a>(mats: &'a [Material], args: &Value) -> Result<&'a Material, String> {
-    let want = args["file"].as_str().unwrap_or("").trim();
-    let found: Vec<&Material> = if want.is_empty() { mats.iter().collect() } else { mats.iter().filter(|m| m.name == want || m.name.contains(want) || want.contains(m.name.as_str())).collect() };
-    match found.as_slice() {
-        [one] => Ok(one),
+    match super::pick_file(mats, args["file"].as_str().unwrap_or(""), |m, w| m.name == w, |m| m.name.as_str()) {
+        super::Picked::One(m) => Ok(m),
         _ => Err(format!("file 写文件名（有：{}）", mats.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("、"))),
     }
 }
@@ -361,24 +357,32 @@ pub fn images_note(conn: &Connection, dir: &std::path::Path, mats: &[Material]) 
 /// A citation's segment for an image (apart from the file's text segments).
 pub const IMAGE_SEGMENT: i64 = 1_000_000;
 
+/// What 读文件 and 查知识库 say of the views they share (one file's segments, its images).
+pub const VIEWS: &str = "view=outline 看目录（每段的段号和开头），view=read 按段号读（from、to），view=find 按字找段落（keyword）";
+pub const IMAGES: &str = "Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号，PDF 用 page 写第几页；一次一张，只有云端模型能看）";
+
+/// The parameters of those views (`file`: what names a file there).
+pub fn view_params(file: &str) -> serde_json::Map<String, Value> {
+    let int = |d: &str| serde_json::json!({ "type": "integer", "description": d });
+    let mut p = serde_json::Map::new();
+    p.insert("file".into(), serde_json::json!({ "type": "string", "description": file }));
+    p.insert("from".into(), int("read：从第几段（段号，1 开始）"));
+    p.insert("to".into(), int("read：到第几段（段号，默认同 from）"));
+    p.insert("keyword".into(), serde_json::json!({ "type": "string", "description": "find：要找的字（空格隔开的几个字都要有）" }));
+    p.insert("image".into(), int("look：图号（images 列出的）"));
+    p.insert("page".into(), int("look：PDF 的第几页"));
+    p
+}
+
 /// The tool definition.
 pub fn tool() -> Value {
-    serde_json::json!({
-        "type": "function",
-        "function": {
-            "name": TOOL,
-            "description": "读这个问题带的文件（附件）：view=outline 看目录（每段的编号和开头），view=read 按段号读全文（from、to），view=find 按字找段落（keyword，空格隔开的几个字都要有）。资料太长没有全部给你时用它补读。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号；PDF 用 page 看那一页；一次一张，只有云端模型能看）。",
-            "parameters": { "type": "object", "properties": {
-                "view": { "type": "string", "enum": ["outline", "read", "find", "images", "look"] },
-                "file": { "type": "string", "description": "文件名（只有一个文件时可以不写）" },
-                "from": { "type": "integer", "description": "read：从第几段（1 开始）" },
-                "to": { "type": "integer", "description": "read：到第几段（默认同 from）" },
-                "keyword": { "type": "string", "description": "find：要找的字" },
-                "image": { "type": "integer", "description": "look：图号" },
-                "page": { "type": "integer", "description": "look：PDF 的第几页" }
-            }, "required": ["view"] }
-        }
-    })
+    let mut props = view_params("文件名（只有一个文件时可以不写）");
+    props.insert("view".into(), serde_json::json!({ "type": "string", "enum": ["outline", "read", "find", "images", "look"] }));
+    serde_json::json!({ "type": "function", "function": {
+        "name": TOOL,
+        "description": format!("读这个问题带的文件（附件），资料太长没有全部给你时用它补读：{VIEWS}。{IMAGES}。"),
+        "parameters": { "type": "object", "properties": props, "required": ["view"] }
+    } })
 }
 
 #[cfg(test)]
@@ -415,6 +419,28 @@ mod tests {
         // words in every segment don't pull them all in
         let (_, picked) = excerpts(&c, "这一节讲的押金什么时候退还", &src, 4000).unwrap();
         assert_eq!(picked.iter().map(|p| p.ordinal).collect::<Vec<_>>(), [8]);
+    }
+
+    /// A Word file (read by engine-word): its headings cut the segments, its tables are rows; 读文件's outline, find and
+    /// read work on them as on Markdown.
+    #[test]
+    fn a_word_file_is_cut_by_its_headings() {
+        let c = memory_db();
+        let dir = crate::db::tests::temp_dir("skill-files-word");
+        let docx = crate::youzi::word::markdown_to_docx("# 租房笔记\n\n先看采光和通勤。\n\n## 比较\n\n| 房子 | 月租 |\n|---|---|\n| 朝阳 | 6500 |\n| 海淀 | 5200 |\n\n## 合同\n\n押一付三，押金退房后七天内退还。", &[]).unwrap();
+        let a = add(&c, &dir, "租房.docx", &docx);
+        let segs = files::segments(&c, a).unwrap();
+        assert_eq!(segs.iter().map(|s| s.heading.as_deref()).collect::<Vec<_>>(), [Some("租房笔记"), Some("比较"), Some("合同")]);
+        assert!(segs[1].content.contains("| 朝阳 | 6500 |"), "{}", segs[1].content);
+        let src: Vec<Source> = segs.iter().map(|s| Source { kind: Kind::Attachment, artifact: a, ordinal: s.ordinal, label: format!("租房.docx · {}", s.label()), content: s.content.clone(), kb: None, earlier: false }).collect();
+        let mats = materials(&src);
+        let mut sources = Sources::default();
+        let o = run(&c, &mats, &mut sources, r#"{"view":"outline"}"#, 4000);
+        assert!(o.text.contains("《租房.docx》共 3 段") && o.text.contains("第 2 段 · 比较："), "{}", o.text);
+        let f = run(&c, &mats, &mut sources, r#"{"view":"find","keyword":"押金 退还"}"#, 4000);
+        assert!(f.text.contains("找到 1 段") && f.text.contains("（第 3 段）"), "{}", f.text);
+        let r = run(&c, &mats, &mut sources, r#"{"view":"read","from":2}"#, 4000);
+        assert!(r.text.contains("租房.docx · 比较") && r.text.contains("海淀 | 5200"), "{}", r.text);
     }
 
     #[test]

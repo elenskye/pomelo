@@ -4,7 +4,7 @@
 //! block after the question, the cache breakpoints), graded by keywords; the never-discussed ones must say so.
 //! Two set-ups side by side (their own threads and databases): 整理 Haiku 5.5 xhigh + 回答 Sonnet 5.5 medium, and
 //! 整理 Haiku 5.5 max + 回答 Sonnet 5.5 high. Stops at BUDGET USD (both together). Report: ~/Downloads/v2.0 验收/P4/.
-//! Recall ranks with the mock vectors (tests don't start the local embedding service); talk_recall isn't offered.
+//! Recall ranks with the mock vectors (tests don't start the local embedding service); pomelo_recall isn't offered.
 //! Run: POMELO_CLOUD_KEY_FILE=<anthropic key file> cargo test --lib real_longtalk -- --ignored --nocapture
 //! real_memo: the same month with 柚子 writing the 记忆本 through its tools (Sonnet), a 整理 at the end
 //! (Haiku xhigh); the book checked (length, relative time, duplicates, one-offs, the changed minds edited in place).
@@ -406,7 +406,7 @@ fn report(tidied: &Tidied, sample: &Tidied, passes: &[Pass], sonnet: &CloudModel
     let _ = writeln!(r, "# 柚子 2.0 P4 验收：真模型长对话（real_longtalk）\n");
     let _ = writeln!(r, "- 编的一个月：2026-10-01～10-30，每天早晚两段（每段 7～9 来回），{} 条要记住的事（4 条后来改过），夹着日常闲聊；10-31 晚上连着问 {} 个问题（其中 4 个从没聊过）。", FACTS.len(), QUESTIONS.len());
     let _ = writeln!(r, "- 整理：{} {}（$ {}/{} 每百万）；同一份整理结果让 {} 分别用 {} 回答一遍（$ {}/{}，读缓存 {}）。思考都开。另拿前 {} 天用 Haiku {} 整理一遍，比快慢、花费和写出来的摘要。", haiku.name, tidied.effort, haiku.price.unwrap().input, haiku.price.unwrap().output, sonnet.name, passes.iter().map(|p| p.effort).collect::<Vec<_>>().join(" 和 "), sonnet.price.unwrap().input, sonnet.price.unwrap().output, sonnet.price.unwrap().cache_read, sample.nights.len(), sample.effort);
-    let _ = writeln!(r, "- 请求照 chat.rs 拼：人设 + 今天的日期、更早的摘要（缓存断点）、最近的原文（缓存断点）、问题 + 想起的旧片段。想起用模拟向量排（测试里不起本机向量服务），没给 talk_recall 工具。");
+    let _ = writeln!(r, "- 请求照 chat.rs 拼：人设 + 今天的日期、更早的摘要（缓存断点）、最近的原文（缓存断点）、问题 + 想起的旧片段。想起用模拟向量排（测试里不起本机向量服务），没给 pomelo_recall 工具。");
     let _ = writeln!(r, "- 预算上限 ${BUDGET}，这一次花了 ${:.3}。\n", spent());
     let _ = writeln!(r, "## 结果\n\n| 回答 | 答对 | 没聊过的答「不知道」 | 读缓存比例 | 回答花费 |\n|---|---|---|---|---|");
     for p in passes {
@@ -558,14 +558,15 @@ async fn call_tools(model: &CloudModel, key: &str, msgs: Vec<Msg>, opts: Options
     Ok(out)
 }
 
-/// A memory tool call applied the way memory::run_tool does (without its vector check for a too-like new one).
-fn apply(c: &Connection, tool: &str, args: &str) -> Result<String, String> {
+/// A pomelo_memory call applied the way memory::run_tool does (without its vector check for a too-like new one).
+fn apply(c: &Connection, args: &str) -> Result<String, String> {
     let a: serde_json::Value = serde_json::from_str(args).unwrap_or_default();
+    let tool = a["action"].as_str().unwrap_or("").to_string();
     let by = By::youzi(None);
     let s = |k: &str| a[k].as_str().map(str::trim).filter(|x| !x.is_empty()).map(String::from);
     let n = |k: &str| a[k].as_i64().or_else(|| a[k].as_str().and_then(|x| x.trim().trim_matches(['[', ']']).parse().ok()));
     let group = || s("group").map(|g| memory::group_named(c, &g)).transpose();
-    match tool {
+    match tool.as_str() {
         memory::ADD => {
             let g = group()?.ok_or("要写 group（放进哪个组）")?;
             let id = memory::add(c, g, &s("content").unwrap_or_default(), "pinned", by)?;
@@ -607,7 +608,7 @@ fn apply(c: &Connection, tool: &str, args: &str) -> Result<String, String> {
             pref_set(c, memory::TIDY_PREF, &true)?;
             Ok("已经开始在后台整理，做完主对话里会冒一行。".into())
         }
-        _ => Err(format!("不认识的工具：{tool}")),
+        _ => Err(format!("action 写 {}", memory::ACTIONS.join(" / "))),
     }
 }
 
@@ -684,7 +685,7 @@ async fn memo_month(sonnet: &CloudModel, haiku: &CloudModel, key: &str, effort: 
     let c = crate::youzi::store::tests::memory_db();
     let s = crate::youzi::talk::main_id(&c).unwrap();
     let names: Vec<String> = memory::groups(&c).unwrap().into_iter().map(|g| g.name).collect();
-    let tools: Vec<serde_json::Value> = [memory::ADD, memory::EDIT, memory::MERGE, memory::MOVE, memory::DELETE, memory::FIND, memory::TIDY].iter().map(|t| memory::definition(t, &names).unwrap()).collect();
+    let tools: Vec<serde_json::Value> = vec![memory::definition(&names)];
     let mut out = Month::default();
     'month: for day in 1..=30 {
         let mut today: Vec<Msg> = vec![];
@@ -722,13 +723,14 @@ async fn memo_month(sonnet: &CloudModel, haiku: &CloudModel, key: &str, effort: 
                     msgs.push(Msg { role: "assistant".into(), content: r.text, tool_calls: r.calls.clone(), reasoning_details: r.details, ..Default::default() });
                     let mut settled = true;
                     for call in &r.calls {
-                        let res = apply(&c, &call.name, &call.arguments);
-                        settled &= res.is_ok() && call.name != memory::FIND;
+                        let res = apply(&c, &call.arguments);
+                        let action = serde_json::from_str::<serde_json::Value>(&call.arguments).ok().and_then(|a| a["action"].as_str().map(String::from)).unwrap_or_default();
+                        settled &= res.is_ok() && action != memory::FIND;
                         msgs.push(Msg::tool(&call.id, &match &res {
                             Ok(t) => t.clone(),
                             Err(e) => format!("没做成：{e}"),
                         }));
-                        step.calls.push((call.name.clone(), call.arguments.clone(), res));
+                        step.calls.push((action, call.arguments.clone(), res));
                     }
                     // all done: the reply's own text isn't needed (the script's goes in)
                     if settled {

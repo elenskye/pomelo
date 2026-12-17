@@ -113,7 +113,8 @@ pub fn find_ref(conn: &Connection, runs: &[i64], this: i64, r: &str) -> Result<(
         Some(_) => return Err(format!("编号 {r} 那张卡片用户已经确认或取消了，不能再改：要改就不写 replace，新提议一条")),
     }
     let tool: String = conn.query_row("SELECT tool FROM card_items WHERE run_id = ?1 AND position = ?2", params![run, n - 1], |x| x.get(0)).optional().map_err(err)?.ok_or_else(|| format!("卡片里没有编号 {r} 这一条"))?;
-    Ok((run, n - 1, tool))
+    // an item kept under a tool's old name is that tool's (tools/mod.rs `LEGACY`)
+    Ok((run, n - 1, crate::youzi::tools::current(&tool).to_string()))
 }
 
 /// Puts a checked proposal in place of a pending card's item (nothing is written: the user confirms).
@@ -136,7 +137,7 @@ pub fn rater_item(conn: &Connection, run_id: i64, position: i64) -> Result<Quest
 
 /// Puts one of Rater's questions in place of a pending card's 题库 item.
 pub fn replace_rater(conn: &Connection, run_id: i64, position: i64, tool: &str, title: &str, fields: &[Field], question: &Question) -> Result<(), String> {
-    qbank::category(tool).ok_or("没有这个工具")?;
+    qbank::is_tool(tool).then_some(()).ok_or("没有这个工具")?;
     let n = conn
         .execute(
             "UPDATE card_items SET tool = ?3, module = ?4, title = ?5, fields = ?6, input = ?7, options = NULL, chosen = NULL WHERE run_id = ?1 AND position = ?2 AND (SELECT state FROM cards WHERE run_id = ?1) = 'pending'",
@@ -193,7 +194,7 @@ pub fn add(conn: &Connection, run_id: i64, p: &Proposal) -> Result<usize, String
 
 /// Adds one of Rater's questions (new, or with its new answer) to the reply's card; its 1-based number.
 pub fn add_rater(conn: &Connection, run_id: i64, tool: &str, title: &str, fields: &[Field], question: &Question) -> Result<usize, String> {
-    qbank::category(tool).ok_or("没有这个工具")?;
+    qbank::is_tool(tool).then_some(()).ok_or("没有这个工具")?;
     let tx = Tx::begin(conn)?;
     tx.execute("INSERT OR IGNORE INTO cards (run_id) VALUES (?1)", [run_id]).map_err(err)?;
     let n: i64 = tx.query_row("SELECT count(*) FROM card_items WHERE run_id = ?1", [run_id], |r| r.get(0)).map_err(err)?;
@@ -233,6 +234,7 @@ pub fn card_of(conn: &Connection, run_id: i64) -> Result<Option<Card>, String> {
     let items = rows
         .into_iter()
         .map(|(position, tool, module, title, fields, checked, kind, id, parent, day, input, options, chosen, before)| {
+            let tool = crate::youzi::tools::current(&tool).to_string();
             let written = match (kind, id) {
                 // a question of Rater's: gone when it isn't in the bank any more (youzi.db, this conn)
                 (Some(kind), Some(id)) if kind == RATER_KIND => Some(Written { module: module.clone(), gone: !conn.query_row("SELECT 1 FROM rater_questions WHERE rowid = ?1", [id], |_| Ok(())).is_ok(), kind, id, parent, day, before }),
@@ -243,7 +245,7 @@ pub fn card_of(conn: &Connection, run_id: i64) -> Result<Option<Card>, String> {
                 (Some(kind), Some(id)) => Some(Written { module: module.clone(), kind, id, parent, day, gone: false, before }),
                 _ => None,
             };
-            let label = if qbank::category(&tool).is_some() {
+            let label = if qbank::is_tool(&tool) {
                 rater_label(&input)
             } else if tool == kb::TOOL {
                 kb::LABEL.to_string()
@@ -294,10 +296,11 @@ pub fn confirm(st: &AppState, run_id: i64, picks: &[Pick]) -> Result<Card, Strin
     let mut sides: Vec<(i64, side::Item)> = vec![];
     for pick in picks {
         let (_, tool, module, input, options) = stored.iter().find(|x| x.0 == pick.position).ok_or("卡片里没有这一条")?;
+        let tool = crate::youzi::tools::current(tool);
         if hidden.contains(module) {
             return Err(format!("{}已在模块坞里隐藏，不能记", data::MODULES.iter().find(|m| m.key == module).map_or(if module == data::RATER { "Rater" } else { "这个模块" }, |m| m.label)));
         }
-        if qbank::category(tool).is_some() {
+        if qbank::is_tool(tool) {
             questions.push((pick.position, serde_json::from_str(input).map_err(err)?));
             continue;
         }

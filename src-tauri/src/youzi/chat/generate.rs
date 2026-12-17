@@ -11,10 +11,11 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
     let writes: Vec<serde_json::Value> = tools.iter().filter(|t| t["function"]["name"].as_str().and_then(tools::effect).is_some_and(|e| e != tools::Effect::Read)).cloned().collect();
     let max_rounds = request.rounds.unwrap_or(data::MAX_ROUNDS);
     let can_ask = tools.iter().any(|t| t["function"]["name"] == ask::TOOL);
-    // 联网 asked for: the question searched first, the results after it
-    if forced.iter().any(|f| f == skills::WEB_TOOL) {
+    // 联网 asked for: the question searched first (the engine's web_tavily, when this reply has it), the results after it
+    let search = skills::web::TOOL;
+    if forced.iter().any(|f| f == search) && tools.iter().any(|t| t["function"]["name"] == search) {
         let q: String = question.trim().chars().take(300).collect();
-        let call = ToolCall { id: "web0".into(), name: skills::WEB_TOOL.into(), arguments: serde_json::json!({ "query": q }).to_string() };
+        let call = ToolCall { id: "web0".into(), name: search.into(), arguments: serde_json::json!({ "query": q }).to_string() };
         let a = host.lookup(&call, (window - used - cost - context::reserve(window)).max(0)).await;
         host.record(position, 0, &call, Query::of(&a));
         position += 1;
@@ -48,7 +49,16 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
         }
         host.fold_usage();
         round += 1;
-        let calls: Vec<ToolCall> = r.calls.into_iter().map(|c| if c.id.is_empty() { ToolCall { id: call_id(), ..c } } else { c }).collect();
+        // a call under an old name (a model that still writes one, tools/mod.rs `LEGACY`) runs as the tool it is now
+        let calls: Vec<ToolCall> = r
+            .calls
+            .into_iter()
+            .map(|c| if c.id.is_empty() { ToolCall { id: call_id(), ..c } } else { c })
+            .map(|c| match tools::current_call(&c.name, &c.arguments).filter(|(n, _)| !names.contains(&c.name.as_str()) && names.contains(&n.as_str())) {
+                Some((name, arguments)) => ToolCall { name, arguments, ..c },
+                None => c,
+            })
+            .collect();
         let args: String = calls.iter().map(|c| format!("{}{}", c.name, c.arguments)).collect();
         used += counter.count(&r.content).await + counter.count(&args).await + context::PER_MESSAGE;
         messages.push(Msg { role: "assistant".into(), content: r.content, tool_calls: calls.clone(), reasoning: Some(r.reasoning), reasoning_details: r.details, ..Default::default() });
@@ -61,6 +71,9 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
                 data::Answer::failed("放不下更多查到的内容了", "上下文放不下更多查到的内容了，请根据已经查到的回答。")
             } else if !names.contains(&call.name.as_str()) {
                 data::Answer::failed("不能再查了", "已经查了好几轮，不能再查了，请根据已经查到的回答。")
+            } else if let Some(text) = tools::outside(&call.name, &call.arguments, &offered) {
+                // a merged tool asked for what this reply doesn't have (a skill that is off)
+                data::Answer::failed("这次没有", text)
             } else if let Some(text) = tools::missing(&call.name, &call.arguments, can_ask) {
                 // a 自己做 / 提议 call without what it needs: not run; the model asks
                 data::Answer { module: None, label: "缺信息".into(), state: MISSING, text, records: vec![] }
@@ -192,19 +205,14 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         })
         .ok()
         .flatten() };
-    // Word 工具箱 / 文本工具箱: the files with an original (attachments from disk, an older question's
+    // the toolboxes (Excel, Word, PDF, text): the files with an original (attachments from disk, an older question's
     // file) and the 知识库's
-    let (word_files, text_files) = {
+    let editable = {
         let st = app.state::<AppState>();
-        let word = st.youzi.with_db(|c| Ok(st.search.with_db(|s| Ok(skills::toolbox::editable_word(c, Some(s), &request.sources, request.edit.as_ref(), kb.as_ref()))).unwrap_or_else(|_| skills::toolbox::editable_word(c, None, &request.sources, request.edit.as_ref(), None)))).unwrap_or_default();
-        let text = st.youzi.with_db(|c| Ok(st.search.with_db(|s| Ok(skills::toolbox::editable(c, Some(s), &request.sources, request.edit.as_ref(), kb.as_ref()))).unwrap_or_else(|_| skills::toolbox::editable(c, None, &request.sources, request.edit.as_ref(), None)))).unwrap_or_default();
-        (word, text)
+        st.youzi.with_db(|c| Ok(st.search.with_db(|s| Ok(skills::toolbox::editable(c, Some(s), &request.sources, request.edit.as_ref(), kb.as_ref()))).unwrap_or_else(|_| skills::toolbox::editable(c, None, &request.sources, request.edit.as_ref(), None)))).unwrap_or_default()
     };
-    let excel_files = {
-        let st = app.state::<AppState>();
-        st.youzi.with_db(|c| Ok(st.search.with_db(|s| Ok(skills::toolbox::editable_excel(c, Some(s), &request.sources, kb.as_ref()))).unwrap_or_else(|_| skills::toolbox::editable_excel(c, None, &request.sources, None)))).unwrap_or_default()
-    };
-    let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: !text_files.is_empty(), scheduled: request.read_only, pdf: offers_pdf(request.read_only, worker, kb.is_some(), &materials), tables: kb.is_some() || materials.iter().any(|m| super::super::office::is_table(&skills::files::ext_of(&m.name))), docs: kb.is_some() || !word_files.is_empty() || materials.iter().any(|m| super::super::office::is_doc(&skills::files::ext_of(&m.name))) };
+    let has = |engine: &str| skills::toolbox::of_engine(&editable, engine).next().is_some();
+    let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: has("txt"), scheduled: request.read_only, pdf: offers_pdf(request.read_only, worker, kb.is_some(), &materials), tables: kb.is_some() || materials.iter().any(|m| super::super::office::is_table(&skills::files::ext_of(&m.name))), docs: kb.is_some() || has("word") || materials.iter().any(|m| super::super::office::is_doc(&skills::files::ext_of(&m.name))) };
     // earlier lookups go with their questions only where this model may still see them
     let scene = if jan { tools::Scene::Janitor } else if worker { tools::Scene::Worker } else if rec.is_some() { tools::Scene::Record } else if request.read_only { tools::Scene::Scheduled } else { tools::Scene::Chat };
     // 问我 not in 备份's automatic look (nobody may be there to answer)
@@ -249,7 +257,8 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         let st = app.state::<AppState>();
         let dir = st.youzi.files_dir().to_path_buf();
         let images = if route.model.starts_with("cloud:") && l.reads_files { st.youzi.with_db(|c| Ok(skills::files::images_note(c, &dir, &materials))).unwrap_or_default() } else { String::new() };
-        for files in [skills::toolbox::note(&l.tools, &text_files), skills::toolbox::engine_note(&l.tools, "word", &word_files), skills::toolbox::engine_note(&l.tools, "excel", &excel_files), images] {
+        let notes = ["txt", "word", "excel", "pdf"].map(|e| skills::toolbox::engine_note(&l.tools, e, &editable));
+        for files in notes.into_iter().chain([images]) {
             if !files.is_empty() {
                 l.skilled = format!("{}\n{files}", l.skilled);
             }
@@ -274,7 +283,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         Some(l) if !read => {
             let place = super::super::fileundo::Place::of(&app);
             let can_ask = matches!(scene, tools::Scene::Chat | tools::Scene::Record) && !situation.unattended;
-            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, kb, word_files, text_files, excel_files, place, can_ask, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
+            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, kb, editable, place, can_ask, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
             answer_with_lookups(&mut host, &l.tools, &l.forced, &question, l.cost, &counter, &request, messages, window, window - kept - max_tokens).await
         }
         _ => {

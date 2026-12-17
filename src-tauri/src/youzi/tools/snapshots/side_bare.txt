@@ -2,7 +2,7 @@
 [
   {
     "function": {
-      "description": "查用户的知识库（自己的文件夹和保存的网页）。view=search（默认）：按意思找和问题有关的段落，重排后最多 6 段；问到用户自己的资料、文档里的内容时先用它，可以换个说法再查。view=files：列出库里有哪些文件（keyword 按路径里的字筛）。view=outline：看某个文件的目录（每段的编号和开头）；view=read：按段号读这个文件的全文（from、to）；view=find：在这个文件里按字找（keyword）。要知道有哪些文件、要读完整的一份文档时用 files 再 outline / read。图片没有文字，按意思找不到：files 里标着「图片」，view=look 看一张（file 写它的路径；一次一张，要看几张就调用几次）。Word、PowerPoint、PDF 里嵌的图片：view=images 列出，view=look 看（image 写图号，PDF 用 page 看那一页）。",
+      "description": "查用户的知识库（自己的文件夹和保存的网页）。view=search（默认）：按意思找和问题有关的段落，重排后最多 6 段；问到用户自己的资料、文档里的内容时先用它，可以换个说法再查。view=files：列出库里有哪些文件（keyword 按路径里的字筛）。要读完整的一份（file 写 files 列出的路径）：view=outline 看目录（每段的段号和开头），view=read 按段号读（from、to），view=find 按字找段落（keyword）。图片文件没有文字，按意思找不到：files 里标着「图片」，view=look 看一张（要看几张就调用几次）。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号，PDF 用 page 写第几页；一次一张，只有云端模型能看）。",
       "name": "pomelo_kb",
       "parameters": {
         "properties": {
@@ -11,7 +11,7 @@
             "type": "string"
           },
           "from": {
-            "description": "read：从第几段（1 开始）",
+            "description": "read：从第几段（段号，1 开始）",
             "type": "integer"
           },
           "image": {
@@ -27,11 +27,11 @@
             "type": "integer"
           },
           "query": {
-            "description": "search：要找什么，一句话说清",
+            "description": "search：要找的事，用自然的说法（一句话说清）",
             "type": "string"
           },
           "to": {
-            "description": "read：到第几段（默认同 from）",
+            "description": "read：到第几段（段号，默认同 from）",
             "type": "integer"
           },
           "view": {

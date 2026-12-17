@@ -748,17 +748,21 @@ mod tests {
             seeded(c);
             c.execute_batch("INSERT INTO sessions (title) VALUES ('t'); INSERT INTO runs (session_id, model, model_name, state) VALUES (1, 'local:x', 'X', 'completed');").map_err(crate::modules::common::err)
         }).unwrap();
-        let tool = crate::youzi::skills::qbank::GENERAL_TOOL;
+        let tool = crate::youzi::skills::qbank::TOOL;
         let field = |label: &str, after: &str| crate::youzi::act::Field { label: label.into(), before: None, after: after.into(), long: false };
         st.youzi.with_db(|c| {
-            for q in &p.questions {
-                crate::youzi::act::card::add_rater(c, 1, tool, &q.question, &[field("类别", "通用题")], q)?;
+            for (i, q) in p.questions.iter().enumerate() {
+                // the first as a card kept from before 2.1.4 (its tool's old name): read, confirmed and undone the same
+                crate::youzi::act::card::add_rater(c, 1, if i == 0 { "pomelo_qbank_general" } else { tool }, &q.question, &[field("类别", "通用题")], q)?;
             }
             let after = Question { answer: "改过的".into(), ..read(c)?.questions[1].clone() };
             crate::youzi::act::card::add_rater(c, 1, tool, &after.question, &[], &after)
         }).unwrap();
         let card = st.youzi.with_db(|c| crate::youzi::act::card_of(c, 1)).unwrap().unwrap();
         assert_eq!(card.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["新通用题", "新通用题", "新通用题", "改答案"]);
+        // the old one is found for `replace` as today's tool, and its answer rewritten in place keeps it a 题库 item
+        assert_eq!(st.youzi.with_db(|c| crate::youzi::act::card::find_ref(c, &[], 1, "1")).unwrap(), (1, 0, tool.to_string()));
+        st.youzi.with_db(|c| crate::youzi::act::card::replace_rater(c, 1, 0, "pomelo_qbank_general", &p.questions[0].question, &[field("类别", "通用题")], &p.questions[0])).unwrap();
         let picks: Vec<_> = [0, 2, 3].map(|position| crate::youzi::act::card::Pick { position, option: None }).into();
         let card = crate::youzi::act::card::confirm(&st, 1, &picks).unwrap();
         assert_eq!(card.items.iter().map(|i| (i.checked, i.written.as_ref().map(|w| (w.kind.as_str(), w.gone)))).collect::<Vec<_>>(), [(true, Some(("rater", false))), (false, None), (true, Some(("rater", false))), (true, Some(("rater", false)))]);

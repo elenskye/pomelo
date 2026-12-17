@@ -72,7 +72,7 @@ fn add_edit_merge_move_delete_keep_their_history() {
     // edit: text and group, the old text kept in its history
     let m = edit(&c, b, Some("不吃香菜和芹菜"), None, By::youzi(Some(9))).unwrap();
     assert_eq!((m.content.as_str(), m.group.as_str()), ("不吃香菜和芹菜", "偏好和口味"));
-    assert!(edit(&c, b, Some("叫我小柚"), None, By::me()).unwrap_err().contains("memory_merge"));
+    assert!(edit(&c, b, Some("叫我小柚"), None, By::me()).unwrap_err().contains("pomelo_memory（action=merge）"));
     assert!(edit(&c, b, Some("下周不吃香菜"), None, By::youzi(None)).is_err());
     // merge: into the first, the others gone (their history stays)
     let merged = merge(&c, &[b, d, b], "不吃香菜、芹菜和葱", None, By::youzi(Some(11))).unwrap();
@@ -244,11 +244,11 @@ fn the_mock_tidy_merges_two_of_a_group() {
 
 #[test]
 fn the_mock_model_remembers_and_forgets() {
-    let offered = [ADD, EDIT, DELETE, TIDY];
-    assert_eq!(mock_calls("/记住 不吃香菜", "", &offered), [(ADD, json!({ "group": "偏好和口味", "content": "不吃香菜" }))]);
-    assert_eq!(mock_calls("叫我小柚。", "", &offered), [(ADD, json!({ "group": "关于我", "content": "叫我小柚" }))]);
-    assert_eq!(mock_calls("忘掉香菜", "### 偏好和口味\n- [12] 不吃香菜", &offered), [(DELETE, json!({ "id": 12 }))]);
-    assert_eq!(mock_calls("整理一下记忆", "", &offered), [(TIDY, json!({}))]);
+    let offered = [TOOL];
+    assert_eq!(mock_calls("/记住 不吃香菜", "", &offered), [(TOOL, json!({ "action": ADD, "group": "偏好和口味", "content": "不吃香菜" }))]);
+    assert_eq!(mock_calls("叫我小柚。", "", &offered), [(TOOL, json!({ "action": ADD, "group": "关于我", "content": "叫我小柚" }))]);
+    assert_eq!(mock_calls("忘掉香菜", "### 偏好和口味\n- [12] 不吃香菜", &offered), [(TOOL, json!({ "action": DELETE, "id": 12 }))]);
+    assert_eq!(mock_calls("整理一下记忆", "", &offered), [(TOOL, json!({ "action": TIDY }))]);
     // not offered (a 子对话, a schedule): nothing
     assert!(mock_calls("/记住 不吃香菜", "", &[]).is_empty());
     assert!(mock_calls("今天吃什么", "", &offered).is_empty());
@@ -257,12 +257,40 @@ fn the_mock_model_remembers_and_forgets() {
 #[test]
 fn the_tools_are_defined_with_the_groups() {
     let names = vec!["关于我".to_string(), "雅思".into()];
-    for t in [ADD, EDIT, MERGE, MOVE, DELETE, FIND, TIDY] {
-        let d = definition(t, &names).unwrap();
-        assert_eq!(d["function"]["name"], t);
-    }
-    assert_eq!(definition(ADD, &names).unwrap()["function"]["parameters"]["properties"]["group"]["enum"], json!(["关于我", "雅思"]));
-    assert!(definition("memory_burn", &names).is_none());
+    let d = definition(&names);
+    assert_eq!(d["function"]["name"], TOOL);
+    assert_eq!(d["function"]["parameters"]["properties"]["action"]["enum"], json!(ACTIONS));
+    assert_eq!(d["function"]["parameters"]["properties"]["group"]["enum"], json!(["关于我", "雅思"]));
+    assert_eq!(d["function"]["parameters"]["required"], json!(["action"]));
+}
+
+/// pomelo_memory's actions that change the book, each one undoable step (what run_tool does without the vector service
+/// and the window); find by words; an action it doesn't have.
+#[test]
+fn every_action_of_the_tool_does_its_part() {
+    let dir = crate::db::tests::temp_dir("memory-actions");
+    let st = crate::AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
+    let run = |a: Value| apply(&st, &a, 7);
+    let made = run(json!({ "action": ADD, "group": "偏好和口味", "content": "不吃香菜" }));
+    assert_eq!(made.state, crate::youzi::own::DONE, "{}", made.text);
+    let a = made.records[0].id;
+    let b = run(json!({ "action": ADD, "group": "偏好和口味", "content": "不吃葱" })).records[0].id;
+    assert_eq!(run(json!({ "action": EDIT, "id": a, "content": "不吃香菜和芹菜" })).label, "改了：不吃香菜和芹菜");
+    assert_eq!(run(json!({ "action": MERGE, "ids": [a, b], "content": "不吃香菜、芹菜和葱" })).records[0].id, a);
+    assert_eq!(run(json!({ "action": MOVE, "id": a, "layer": "archive" })).label, "挪到档案：不吃香菜、芹菜和葱");
+    let found = found_answer(&by_words(&st, "香菜"));
+    assert!(found.text.contains("不吃香菜、芹菜和葱"), "{}", found.text);
+    assert_eq!(run(json!({ "action": DELETE, "id": a })).label, "忘掉了：不吃香菜、芹菜和葱");
+    assert!(st.youzi.with_db(|c| list(c)).unwrap().is_empty());
+    // each change one step: undone, the memo is back
+    assert_eq!(crate::undo::step_back(&st, false).unwrap().label.as_deref(), Some("柚子：删掉记忆"));
+    assert_eq!(st.youzi.with_db(|c| list(c)).unwrap().len(), 1);
+    let wrong = run(json!({ "action": "burn" }));
+    assert!(wrong.state == "failed" && wrong.text.contains("add / edit"), "{}", wrong.text);
+    // a call under an old name runs as its action (tools::current_call)
+    let (name, args) = crate::youzi::tools::current_call("memory_add", r#"{"group":"关于我","content":"叫我小柚"}"#).unwrap();
+    assert_eq!(name, TOOL);
+    assert_eq!(run(serde_json::from_str(&args).unwrap()).label, "记下了：叫我小柚");
 }
 
 #[test]

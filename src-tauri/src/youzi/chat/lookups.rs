@@ -108,7 +108,7 @@ pub(crate) fn draft_situation(app: &AppHandle, session_id: i64, cloud: bool) -> 
             Ok((scene, knowledge::tool_scope(c, session_id, cloud).ok().flatten(), session_tools(c, session_id).unwrap_or((None, None)), is_temp(c, session_id)))
         })
         .unwrap_or((tools::Scene::Chat, None, (None, None), false));
-    let text = kb.is_some() && st.youzi.with_db(|c| st.search.with_db(|s| Ok(!skills::toolbox::editable(c, Some(s), &[], None, kb.as_ref()).is_empty()))).unwrap_or(false);
+    let text = kb.is_some() && st.youzi.with_db(|c| st.search.with_db(|s| Ok(skills::toolbox::of_engine(&skills::toolbox::editable(c, Some(s), &[], None, kb.as_ref()), "txt").next().is_some()))).unwrap_or(false);
     let ctx = skills::Ctx { files: false, kb: kb.is_some(), text, scheduled: false, pdf: kb.is_some(), tables: kb.is_some(), docs: kb.is_some() };
     (scene, tools::Situation { ctx, groups, memo_groups, temp, ..Default::default() })
 }

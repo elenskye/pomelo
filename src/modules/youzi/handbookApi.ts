@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 /** 柚子 → 手册 → 隐私: which modules may go to cloud models. */
 export type CloudData = { module: string; label: string; allowed: boolean };
-/** 柚子 → 手册 → MCP: the read-only pomelo-mcp (switch, the lines to register it with each Agent, 「发给 MCP」 per module, recent reads newest first). */
+/** 柚子 → 手册 → 服务, its MCP part: the read-only pomelo-mcp (switch, the lines to register it with each Agent, 「发给 MCP」 per module, recent reads newest first). */
 export type McpRead = { at: string; tool: string; label: string; state: "ok" | "blocked" | "failed" | "off"; via?: "muse" };
 /** Muse over HTTP (Rust mcp/remote.rs): a sign-in waiting for 允许, a client signed in (unix seconds). */
 export type McpAsk = { id: string; name: string; host: string; pair: string };
@@ -27,14 +27,14 @@ export type HandbookTool = {
   gate: string | null;
   /** Who may get it: 对话, 定时任务, 复盘记录, DevJanitor… */
   who: string[];
-  /** The skill (its name) it comes with. */
+  /** The skills (their names, 「 · 」 between) it comes with. */
   skill: string | null;
   description: string;
   params: HandbookParam[];
-  /** 自己做 / 提议: what it needs from me (name "a|b": either); a call missing a required one is told to ask (缺：…). */
+  /** 自己做 / 提议: what it needs from me (name "a|b": either; `when`: only for these actions, "a|b"); a call missing a required one is told to ask (缺：…). */
   fields: HandbookField[];
 };
-type HandbookField = { name: string; label: string; required: boolean; ask?: string };
+type HandbookField = { name: string; label: string; required: boolean; ask?: string; when?: string };
 export type HandbookPrompt = {
   key: string;
   name: string;

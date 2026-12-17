@@ -3,7 +3,7 @@ use crate::db::tests::memory_db;
 use crate::modules::finance::import::tests::row;
 use crate::modules::finance::{create_entry, EntryPatch};
 use crate::modules::finance::import::{batch, commit, ingest, resolve_row, save_row, set_category, Record};
-use std::io::Write;
+use std::io::{Cursor, Write};
 
 fn workbook(rows: &[Vec<&str>]) -> Vec<u8> {
     let mut sheet = String::from("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");

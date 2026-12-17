@@ -7,11 +7,15 @@
 //!   message) or read with `pomelo_skill`. Its ticked tools are offered while it's in use, as far as the scene has them
 //!   (a 子对话 needn't tick their groups); a tool of a built-in skill comes as that skill does (on, its keys).
 //! - Saving, switching and deleting are one ⌘Z step each; in the data file from format 48.
+//! - A tool ticked before it was renamed or merged (tools/mod.rs `LEGACY`: pomelo_web_search → the engine's web_tavily,
+//!   memory_add → pomelo_memory…) is read, saved and imported under its new name; old names in what I wrote are shown
+//!   to the model as today's (`tools::modern`), what I wrote stays as it is.
 
 use crate::modules::common::err;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
+use super::super::tools::modern;
 
 pub const PREFIX: &str = "my:";
 /// Reads a skill's body.
@@ -68,7 +72,14 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Mine> {
     let skill: String = r.get(2)?;
     let (name, description, body) = parse(&skill).unwrap_or_else(|_| (r.get::<_, String>(1).unwrap_or_default(), String::new(), String::new()));
     let tools: String = r.get(3)?;
-    Ok(Mine { id: r.get(0)?, name, description, body, skill, tools: serde_json::from_str(&tools).unwrap_or_default(), enabled: r.get(4)?, auto: r.get(5)? })
+    let tools: Vec<String> = serde_json::from_str(&tools).unwrap_or_default();
+    let mut now: Vec<String> = vec![];
+    for t in tools.iter().map(|t| super::super::tools::current(t).to_string()) {
+        if !now.contains(&t) {
+            now.push(t);
+        }
+    }
+    Ok(Mine { id: r.get(0)?, name, description, body, skill, tools: now, enabled: r.get(4)?, auto: r.get(5)? })
 }
 
 pub fn list(conn: &Connection) -> Result<Vec<Mine>, String> {
@@ -97,7 +108,8 @@ pub fn save(conn: &Connection, id: Option<i64>, md: &str, tools: &[String]) -> R
         return Err(format!("已经有叫「{name}」的技能了"));
     }
     let mut picked: Vec<String> = vec![];
-    for t in tools {
+    for t in tools.iter().map(|t| super::super::tools::current(t).to_string()) {
+        let t = &t;
         if !tickable(t) {
             return Err(format!("没有「{t}」这个工具"));
         }
@@ -140,7 +152,7 @@ pub fn delete(conn: &Connection, id: i64) -> Result<(), String> {
 pub fn replace(conn: &Connection, all: &[(String, Vec<String>, bool, bool)]) -> Result<(), String> {
     conn.execute("DELETE FROM my_skills", []).map_err(err)?;
     for (md, tools, enabled, auto) in all {
-        let tools: Vec<String> = tools.iter().filter(|t| tickable(t)).cloned().collect();
+        let tools: Vec<String> = tools.iter().map(|t| super::super::tools::current(t).to_string()).filter(|t| tickable(t)).collect();
         let id = save(conn, None, md, &tools)?;
         set(conn, id, Some(*enabled), Some(*auto))?;
     }
@@ -159,10 +171,10 @@ pub fn instructions(used: &[Mine], asked: &[String]) -> String {
     }
     let mut s = format!("【我的技能】Elen 自己写的做法。用得上时照着做；只有说明的，先用 {TOOL} 读它的做法。");
     for m in used {
-        s.push_str(&format!("\n- /{}：{}", m.name, m.description));
+        s.push_str(&format!("\n- /{}：{}", m.name, modern(&m.description)));
     }
     for m in used.iter().filter(|m| asked.iter().any(|a| *a == m.key())) {
-        s.push_str(&format!("\n\n这一条 Elen 要求用「/{}」，照下面做：\n{}", m.name, if m.body.is_empty() { "（没写做法，照说明做）" } else { &m.body }));
+        s.push_str(&format!("\n\n这一条 Elen 要求用「/{}」，照下面做：\n{}", m.name, if m.body.is_empty() { "（没写做法，照说明做）".into() } else { modern(&m.body) }));
     }
     s
 }
@@ -175,8 +187,8 @@ pub fn tool() -> Value {
 pub fn read(used: &[Mine], arguments: &str) -> String {
     let name = serde_json::from_str::<Value>(arguments).ok().and_then(|v| v["name"].as_str().map(|n| n.trim().trim_start_matches('/').to_string())).unwrap_or_default();
     match used.iter().find(|m| m.name == name) {
-        Some(m) if m.body.is_empty() => format!("「/{}」没写做法，照说明做：{}", m.name, m.description),
-        Some(m) => format!("# /{}\n{}\n\n{}", m.name, m.description, m.body),
+        Some(m) if m.body.is_empty() => format!("「/{}」没写做法，照说明做：{}", m.name, modern(&m.description)),
+        Some(m) => format!("# /{}\n{}\n\n{}", m.name, modern(&m.description), modern(&m.body)),
         None => format!("没有「{name}」这个技能（能用的：{}）", used.iter().map(|m| format!("/{}", m.name)).collect::<Vec<_>>().join("、")),
     }
 }
@@ -195,7 +207,10 @@ mod tests {
         let id = save(&c, None, md, &["pomelo_web_search".into(), "pomelo_todo".into()]).unwrap();
         let m = get(&c, id).unwrap().unwrap();
         assert_eq!((m.name.as_str(), m.description.as_str(), m.body.as_str()), ("ielts-tutor", "练雅思口语时用", "一题一题问我，最后打分。"));
-        assert_eq!(m.tools, vec!["pomelo_web_search", "pomelo_todo"]);
+        assert_eq!(m.tools, vec!["web_tavily", "pomelo_todo"]); // the old search: the engine's
+        // one saved before the rename reads as the engine's too
+        c.execute("UPDATE my_skills SET tools = '[\"pomelo_web_search\"]' WHERE id = ?1", [id]).unwrap();
+        assert_eq!(get(&c, id).unwrap().unwrap().tools, vec!["web_tavily"]);
         // names are unique, the built-ins' too; unknown tools are refused
         assert!(save(&c, None, md, &[]).unwrap_err().contains("已经有"));
         assert!(save(&c, None, "---\nname: general-web-search\ndescription: d\n---", &[]).unwrap_err().contains("已经有"));

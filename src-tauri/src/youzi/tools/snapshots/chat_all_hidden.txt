@@ -3,7 +3,7 @@
   {
     "function": {
       "description": "翻以前和 Elen 聊过的话（主对话和不私密的子对话），按字和按意思一起找。系统消息里的摘要不够细、或想确认当时的原话时用；可以限定日期。结果带编号 [n]：回答里用到时标出编号；要看某条前后的原话用 pomelo_read。",
-      "name": "talk_recall",
+      "name": "pomelo_recall",
       "parameters": {
         "properties": {
           "query": {
@@ -79,38 +79,23 @@
   },
   {
     "function": {
-      "description": "按书名查作者、国家、类型、出版年（Wikidata、Open Library）。补书的信息、核对推荐的书时用，一次可以查几本。",
-      "name": "pomelo_find_book",
+      "description": "按名称查书或影视的信息。补信息、核对推荐的书和片子时用，一次可以查几个。\n- book：书的作者、国家、类型、出版年（Wikidata、Open Library）\n- film：电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）",
+      "name": "pomelo_find_work",
       "parameters": {
         "properties": {
           "author": {
-            "description": "作者（知道的话，帮着分辨同名的书）",
+            "description": "book：作者（知道的话，帮着分辨同名的）",
             "type": "string"
           },
-          "titles": {
-            "description": "书名（中文名或原名），最多 5 个",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "titles"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "按名称查电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）。补影视的信息、核对推荐的片子时用，一次可以查几部。",
-      "name": "pomelo_find_film",
-      "parameters": {
-        "properties": {
           "director": {
-            "description": "导演（知道的话）",
+            "description": "film：导演（知道的话）",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "book",
+              "film"
+            ],
             "type": "string"
           },
           "titles": {
@@ -122,6 +107,7 @@
           }
         },
         "required": [
+          "kind",
           "titles"
         ],
         "type": "object"
@@ -156,7 +142,7 @@
   {
     "function": {
       "description": "提议开一个子对话（放进确认卡片，我可以改了再开）：一个专门做一件事的对话，比如练口语、改简历。新开的什么都不带：要它像柚子一样说话、读写记忆本、用工具、查知识库，就写出来。可以从一个子对话模板开（template 写模板名），写了的参数盖过模板。",
-      "name": "talk_side_open",
+      "name": "pomelo_side_open",
       "parameters": {
         "properties": {
           "libraries": {
@@ -281,78 +267,19 @@
   },
   {
     "function": {
-      "description": "列出定时任务：编号、名称、什么时候、开着没有、预设、提示词。改、开关、删之前先列出来认编号。",
-      "name": "pomelo_schedules",
-      "parameters": {
-        "properties": {},
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "新建一个定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。名称、什么时候（多久一次和几点）、提示词都要有：我没说的不要编，先问我。建好会在回复下面冒一行，我能撤销。",
-      "name": "pomelo_schedule_add",
+      "description": "定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。做了回复下面冒一行，我能撤销。\n- list：列出来（编号、名称、什么时候、开着没有、预设、提示词）；改、开关、删之前先列出来认编号。\n- add：新建，名称、什么时候（多久一次和几点）、提示词都要有，我没说的不要编，先问我。\n- edit：改一个，只写要改的（名称、什么时候、提示词、预设、写进哪），或者打开、关掉。\n- delete：删掉一个（它跑出来的对话留着），我明确要删时才用。",
+      "name": "pomelo_schedule",
       "parameters": {
         "properties": {
-          "at": {
-            "description": "几点，24 小时制 HH:MM，如 20:00",
-            "type": "string"
-          },
-          "day": {
-            "description": "week：星期几，1 是周一，7 是周日；month / year：几号",
-            "type": "integer"
-          },
-          "every": {
-            "description": "多久一次：day 每天，week 每周，month 每月，year 每年",
+          "action": {
             "enum": [
-              "day",
-              "week",
-              "month",
-              "year"
+              "list",
+              "add",
+              "edit",
+              "delete"
             ],
             "type": "string"
           },
-          "into": {
-            "description": "结果写进哪个子对话（它的名字）；我没说不写，接在主对话后面",
-            "type": "string"
-          },
-          "month": {
-            "description": "year：几月",
-            "type": "integer"
-          },
-          "name": {
-            "description": "名称，30 字以内，如「下周计划」",
-            "type": "string"
-          },
-          "profile": {
-            "description": "用哪个模型预设（手册「预设」里的名字）；我没说不写，跟柚子现在选的",
-            "type": "string"
-          },
-          "prompt": {
-            "description": "到点时要做的事，写成对柚子说的话，如「提醒我做下周计划：列出下周的待办和日子」",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "every",
-          "at",
-          "prompt"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "改一个定时任务（只写要改的）：名称、什么时候、提示词、预设、结果写进哪，或者打开、关掉。编号用 pomelo_schedules 查。",
-      "name": "pomelo_schedule_edit",
-      "parameters": {
-        "properties": {
           "at": {
             "description": "几点，24 小时制 HH:MM，如 20:00",
             "type": "string"
@@ -362,7 +289,7 @@
             "type": "integer"
           },
           "enabled": {
-            "description": "true 打开，false 关掉",
+            "description": "edit：true 打开，false 关掉",
             "type": "boolean"
           },
           "every": {
@@ -376,11 +303,11 @@
             "type": "string"
           },
           "id": {
-            "description": "定时任务的编号",
+            "description": "edit / delete：定时任务的编号（list 列出的）",
             "type": "integer"
           },
           "into": {
-            "description": "结果改写进哪个子对话（它的名字）；写「主对话」就接回主对话后面",
+            "description": "add / edit：结果写进哪个子对话（它的名字）；我没说不写，接在主对话后面；edit 写「主对话」就接回去",
             "type": "string"
           },
           "month": {
@@ -388,39 +315,20 @@
             "type": "integer"
           },
           "name": {
-            "description": "新名称",
+            "description": "add / edit：名称，30 字以内，如「下周计划」",
             "type": "string"
           },
           "profile": {
-            "description": "新预设的名字；写「柚子现在选的」就不再指定",
+            "description": "add / edit：用哪个模型预设（手册「预设」里的名字）；我没说不写，跟柚子现在选的；edit 写「柚子现在选的」就不再指定",
             "type": "string"
           },
           "prompt": {
-            "description": "新提示词",
+            "description": "add / edit：到点时要做的事，写成对柚子说的话，如「提醒我做下周计划：列出下周的待办和日子」",
             "type": "string"
           }
         },
         "required": [
-          "id"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "删掉一个定时任务（它跑出来的对话留着）。我明确要删时才用。",
-      "name": "pomelo_schedule_delete",
-      "parameters": {
-        "properties": {
-          "id": {
-            "description": "定时任务的编号",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id"
+          "action"
         ],
         "type": "object"
       }
@@ -598,11 +506,11 @@
 - 我明确要删时才删定时任务；芝麻开门打不开。
 == 技能
 【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
-- general-book-lookup（pomelo_find_book）：要补书的作者、国家、类型，或者推荐书的时候用
+- general-book-lookup（pomelo_find_work，kind=book）：要补书的作者、国家、类型，或者推荐书的时候用
   - 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。
   - 一次可以查几本；知道作者就带上，帮着分辨同名的书。
   - 查不到的就说查不到，不要编。
-- general-film-lookup（pomelo_find_film）：要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用
+- general-film-lookup（pomelo_find_work，kind=film）：要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用
   - 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。
   - 一次可以查几部；知道导演就带上。
   - 查不到的就说查不到，不要编。

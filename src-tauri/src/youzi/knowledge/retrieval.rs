@@ -199,22 +199,17 @@ pub fn files_view(search: &Connection, scope: &Scope, args: &serde_json::Value, 
     Ok(super::super::data::Answer { module: None, label, state: "ok", text: lines.join("\n"), records: vec![] })
 }
 
-/// The listed file `file` names: its listed path, its path in the folder, or its file name.
+/// The listed file `file` names: its listed path, its path in the folder, or its file name (skills/mod.rs `pick_file`).
 pub fn pick<'a>(all: &'a [Listed], file: &str) -> Result<&'a Listed, String> {
+    use super::super::skills::{pick_file, Picked};
     let want = file.trim().trim_start_matches('/');
     if want.is_empty() {
         return Err("file 写文件的路径（view=files 列出的）".into());
     }
-    if let Some(l) = all.iter().find(|l| l.shown == want || l.path == want) {
-        return Ok(l);
-    }
-    let name = |l: &Listed| l.shown.rsplit('/').next().unwrap_or(&l.shown).to_string();
-    let found: Vec<&Listed> = all.iter().filter(|l| name(l) == want).collect();
-    let found = if found.is_empty() { all.iter().filter(|l| l.shown.contains(want)).collect() } else { found };
-    match found.as_slice() {
-        [one] => Ok(one),
-        [] => Err(format!("知识库里没有「{want}」（用 view=files 看有哪些）")),
-        many => Err(format!("有 {} 个文件对得上，file 写完整的路径：{}", many.len(), many.iter().take(8).map(|l| l.shown.as_str()).collect::<Vec<_>>().join("、"))),
+    match pick_file(all, want, |l, w| l.shown == w || l.path == w, |l| l.shown.as_str()) {
+        Picked::One(l) => Ok(l),
+        Picked::Many(many) => Err(format!("有 {} 个文件对得上，file 写完整的路径：{}", many.len(), many.iter().take(8).map(|l| l.shown.as_str()).collect::<Vec<_>>().join("、"))),
+        _ => Err(format!("知识库里没有「{want}」（用 view=files 看有哪些）")),
     }
 }
 

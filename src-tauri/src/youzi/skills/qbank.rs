@@ -1,4 +1,5 @@
-//! The three 题库 SKILLs in a 柚子 conversation (v0.7 阶段 ⑤): 「按柚子银行的 JD 出 5 道突击题」. The
+//! The three 题库 SKILLs in a 柚子 conversation (v0.7 阶段 ⑤): 「按柚子银行的 JD 出 5 道突击题」. One tool for the
+//! three (`TOOL`, by `category`: those switched on); the
 //! conversation's model calls the tool with words (经历、岗位、题目里的字); Rust finds the records, runs
 //! the same SKILL as Rater's page (assistants/rater/qbank.rs `generate`, with Rater's model) and puts
 //! the questions — or the new answer — into the reply's card (act/card.rs `add_rater`). Confirming
@@ -13,32 +14,55 @@ use crate::AppState;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
-pub const RESUME_TOOL: &str = "pomelo_qbank_resume";
-pub const GENERAL_TOOL: &str = "pomelo_qbank_general";
-pub const JOB_TOOL: &str = "pomelo_qbank_job";
+/// 柚子's tool for the three; `category` picks which (before 2.1.4: one tool each, tools/mod.rs `LEGACY`).
+pub const TOOL: &str = "pomelo_qbank";
+pub const SELECTOR: &str = "category";
+/// The skills (skills/mod.rs keys), each with its `category` value and the bank's category.
+pub const SKILLS: [&str; 3] = [super::QBANK_RESUME, super::QBANK_GENERAL, super::QBANK_JOB];
+const CATEGORIES: [(&str, &str, &str); 3] = [(super::QBANK_RESUME, "resume", "简历题"), (super::QBANK_GENERAL, "general", "通用题"), (super::QBANK_JOB, "job", "突击题")];
 
-/// The question category a tool makes.
-pub fn category(tool: &str) -> Option<&'static str> {
-    match tool {
-        RESUME_TOOL => Some("简历题"),
-        GENERAL_TOOL => Some("通用题"),
-        JOB_TOOL => Some("突击题"),
-        _ => None,
-    }
+/// A skill's `category` value (None: not a 题库 SKILL).
+pub fn value_of(key: &str) -> Option<&'static str> {
+    CATEGORIES.iter().find(|c| c.0 == key).map(|c| c.1)
 }
 
-pub fn tool(name: &str) -> Value {
+/// The bank's category a `category` value makes.
+pub fn category(value: &str) -> Option<&'static str> {
+    CATEGORIES.iter().find(|c| c.1 == value.trim()).map(|c| c.2)
+}
+
+/// A card item's tool that is the 题库's: the tool, or one of its names before 2.1.4 (a card still pending).
+pub fn is_tool(tool: &str) -> bool {
+    super::super::tools::current(tool) == TOOL
+}
+
+/// The tool with the categories of these skills (`keys`; one at least).
+pub fn tool(keys: &[&str]) -> Value {
     let s = |d: &str| json!({ "type": "string", "description": d });
-    let count = json!({ "type": "integer" });
-    let question = s("改答案：那道题里的字");
-    let request = s("用户原话，不加别的");
-    let replace = s("重写卡片里还没确认的那道题的答案时写它的编号（如 12-1），按 request 改；出新题不写");
-    let (description, props) = match name {
-        RESUME_TOOL => ("按简历上的经历出面试题（或给已有简历题重写答案），进确认卡片", json!({ "materials": { "type": "array", "items": { "type": "string" }, "description": "经历名称，不写是简历草稿里的" }, "count": count, "question": question, "request": request, "replace": replace })),
-        GENERAL_TOOL => ("出自我介绍、行为题这类通用面试题（或给已有通用题重写答案），进确认卡片", json!({ "count": count, "question": question, "request": request, "replace": replace })),
-        _ => ("按投递岗位的 JD 出突击题（或给已有突击题重写答案），进确认卡片", json!({ "job": s("岗位的公司或岗位名"), "count": count, "question": question, "request": request, "replace": replace })),
-    };
-    json!({ "type": "function", "function": { "name": name, "description": description, "parameters": { "type": "object", "properties": props, "required": [] } } })
+    let have: Vec<&(&str, &str, &str)> = CATEGORIES.iter().filter(|c| keys.contains(&c.0)).collect();
+    let has = |k: &str| keys.contains(&k);
+    let lines: Vec<String> = have
+        .iter()
+        .map(|c| match c.1 {
+            "resume" => "- resume：按简历上的经历出（materials 写经历名称，不写是简历草稿里的）",
+            "general" => "- general：自我介绍、行为题这类通用题",
+            _ => "- job：按投递岗位的 JD 出突击题（job 写岗位的公司或岗位名）",
+        }.to_string())
+        .collect();
+    let mut props = json!({
+        "category": { "type": "string", "enum": have.iter().map(|c| c.1).collect::<Vec<_>>() },
+        "count": { "type": "integer", "description": "几道" },
+        "question": s("给已有的题重写答案：那道题里的字"),
+        "request": s("用户原话，不加别的"),
+        "replace": s(&format!("{}：按 request 重写那道题的答案；出新题不写", act::REPLACE))
+    });
+    if has(super::QBANK_RESUME) {
+        props["materials"] = json!({ "type": "array", "items": { "type": "string" }, "description": "resume：经历名称" });
+    }
+    if has(super::QBANK_JOB) {
+        props["job"] = s("job：岗位的公司或岗位名");
+    }
+    json!({ "type": "function", "function": { "name": TOOL, "description": format!("出面试题（或给已有的题重写答案），进确认卡片。\n{}", lines.join("\n")), "parameters": { "type": "object", "properties": props, "required": [SELECTOR] } } })
 }
 
 fn failed(label: &str, text: String) -> Answer {
@@ -74,14 +98,19 @@ fn new_fields(q: &Question, w: &seeker::Workspace, bank: &rater::Bank) -> Vec<Fi
 /// Runs a call: finds what it names, runs the SKILL, puts the result into run `run_id`'s card — or
 /// with `replace`, rewrites that pending question's answer in its place (`cards`: the earlier
 /// replies on the shown path). Also returns the run whose card changed.
-pub async fn run(app: &AppHandle, access: &Access, run_id: i64, cards: &[i64], tool: &str, arguments: &str) -> (Answer, i64) {
-    let Some(category) = category(tool) else { return (failed("题库 · 没有这个技能", "没有这个技能。".into()), run_id) };
-    let label = format!("题库 · {category}");
+pub async fn run(app: &AppHandle, access: &Access, run_id: i64, cards: &[i64], arguments: &str) -> (Answer, i64) {
     if !access.allows(data::RATER) {
         return (super::seeker::blocked(data::RATER, "Rater", access), run_id);
     }
     let (replace, arguments) = act::replacing(arguments);
     let args: Value = serde_json::from_str(&arguments).unwrap_or(Value::Null);
+    // replace: the pending item says what it is; else the category
+    let category = match (category(args[SELECTOR].as_str().unwrap_or("")), &replace) {
+        (Some(c), _) => c,
+        (None, Some(_)) => "题",
+        (None, None) => return (failed("题库 · 没说哪类题", "category 写 resume / general / job。".into()), run_id),
+    };
+    let label = format!("题库 · {category}");
     let text = |k: &str| args[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
     let st = app.state::<AppState>();
     let (w, bank) = match st.youzi.with_db(|c| Ok((seeker::read(c)?, rater::read(c)?))) {
@@ -91,7 +120,7 @@ pub async fn run(app: &AppHandle, access: &Access, run_id: i64, cards: &[i64], t
     if let Some(r) = replace {
         return (rewrite(app, cards, run_id, &r, text("request").unwrap_or_default(), &w, &bank).await, run_id_of(&r, run_id));
     }
-    (new_or_polish(app, run_id, tool, category, &label, &args, &w, &bank).await, run_id)
+    (new_or_polish(app, run_id, category, &label, &args, &w, &bank).await, run_id)
 }
 
 /// The run a 编号 names (a bare number: this reply).
@@ -106,7 +135,7 @@ async fn rewrite(app: &AppHandle, cards: &[i64], run_id: i64, r: &str, request: 
     let label = "题库 · 改卡片里的题";
     let found = st.youzi.with_db(|c| {
         let (run, pos, item_tool) = act::card::find_ref(c, cards, run_id, r)?;
-        if category(&item_tool).is_none() {
+        if !is_tool(&item_tool) {
             return Err(format!("编号 {r} 不是题库的题：用原来的工具加 replace 改"));
         }
         Ok((run, pos, item_tool, act::card::rater_item(c, run, pos)?))
@@ -140,7 +169,7 @@ async fn rewrite(app: &AppHandle, cards: &[i64], run_id: i64, r: &str, request: 
 
 /// New questions, or a bank question's new answer (`question`), into this reply's card.
 #[allow(clippy::too_many_arguments)]
-async fn new_or_polish(app: &AppHandle, run_id: i64, tool: &str, category: &str, label: &str, args: &Value, w: &seeker::Workspace, bank: &rater::Bank) -> Answer {
+async fn new_or_polish(app: &AppHandle, run_id: i64, category: &str, label: &str, args: &Value, w: &seeker::Workspace, bank: &rater::Bank) -> Answer {
     let label = label.to_string();
     let text = |k: &str| args[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
     let st = app.state::<AppState>();
@@ -190,12 +219,12 @@ async fn new_or_polish(app: &AppHandle, run_id: i64, tool: &str, category: &str,
     let added: Result<Vec<String>, String> = st.youzi.with_db(|c| {
         let mut lines = vec![];
         if let (Some(before), Some(after)) = (&proposal.before, &proposal.after) {
-            let n = act::card::add_rater(c, run_id, tool, &before.question, &[Field { label: "答案".into(), before: Some(before.answer.clone()), after: after.answer.clone(), long: true }], after)?;
+            let n = act::card::add_rater(c, run_id, TOOL, &before.question, &[Field { label: "答案".into(), before: Some(before.answer.clone()), after: after.answer.clone(), long: true }], after)?;
             first.get_or_insert(n);
             lines.push(format!("编号 {} · 改答案「{}」：{}", act::card::reference(run_id, n as i64 - 1), before.question, after.answer.chars().take(120).collect::<String>()));
         }
         for q in &proposal.questions {
-            let n = act::card::add_rater(c, run_id, tool, &q.question, &new_fields(q, w, bank), q)?;
+            let n = act::card::add_rater(c, run_id, TOOL, &q.question, &new_fields(q, w, bank), q)?;
             first.get_or_insert(n);
             lines.push(format!("编号 {} · {}（约 {} 秒）", act::card::reference(run_id, n as i64 - 1), q.question, rater::seconds(&q.answer)));
         }

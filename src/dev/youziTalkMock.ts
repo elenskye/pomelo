@@ -635,7 +635,7 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
           const t = pTalk.templates.find((x) => x.name === c.name);
           const side = t ? { name: t.name, prompt: t.prompt, icon: t.icon, setup: pCleanSetup(t.setup) } : { name: c.name, prompt: `你是${c.name}。照这个身份和我对话，一次只说一段。`, icon: null, setup: P_NO_SETUP };
           const card: PCard = pky.cards.get(msg.id) ?? { runId: msg.id, state: "pending", items: [] };
-          card.items.push({ position: card.items.length, tool: "talk_side_open", module: "side", label: "开子对话", title: side.name, fields: pSideFields(side), options: null, chosen: null, checked: true, written: null, op: { op: "side_open" }, side });
+          card.items.push({ position: card.items.length, tool: "pomelo_side_open", module: "side", label: "开子对话", title: side.name, fields: pSideFields(side), options: null, chosen: null, checked: true, written: null, op: { op: "side_open" }, side });
           pky.cards.set(msg.id, card);
           emit({ kind: "card", card: pCardOut(card) });
           return say("放进下面的卡片了，可以先点「改」调一调，再点「确认」。");
@@ -670,11 +670,11 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
           const card = pky.edits.get(msg.id);
           // the reply's end (drafts.rs `land`): a direct card written, with 撤销
           if (card?.direct && card.state === "pending") {
-            if (card.kind === "new-word" || card.kind === "new-excel") card.path = `${card.path}/${card.name}`;
+            if (card.kind.startsWith("new-")) card.path = `${card.path}/${card.name}`;
             Object.assign(card, { state: "written", undoable: true });
             emit({ kind: "edit", edit: card });
           }
-          const said = card ? (card.held ? `这是开发版的**模拟回答**：「${card.name}」正开着，改动放进下面的卡片了，关掉它再点「写入文件」。` : card.kind === "new-word" || card.kind === "new-excel" ? `这是开发版的**模拟回答**：新建好了，存在${card.path.replace(/^\/Users\/me/, "~")}，不对就点卡片上的撤销。` : "这是开发版的**模拟回答**：改好了，不对就点下面卡片上的撤销。") : ns ? `这是开发版的**模拟回答**：查到的里，最相关的是这几条${ns}。` : "这是开发版的**模拟回答**：没查到。";
+          const said = card ? (card.held === "confirm" ? `这是开发版的**模拟回答**：「${card.name}」的永久涂黑每次都先问你，改动放进下面的卡片了，确认再点「写入文件」。` : card.held ? `这是开发版的**模拟回答**：「${card.name}」正开着，改动放进下面的卡片了，关掉它再点「写入文件」。` : card.kind.startsWith("new-") ? `这是开发版的**模拟回答**：新建好了，存在${card.path.replace(/^\/Users\/me/, "~")}，不对就点卡片上的撤销。` : "这是开发版的**模拟回答**：改好了，不对就点下面卡片上的撤销。") : ns ? `这是开发版的**模拟回答**：查到的里，最相关的是这几条${ns}。` : "这是开发版的**模拟回答**：没查到。";
           return void (run.timer = pStream(msg, thinking, prompt, emit, done, said));
         }
         // a new file's folder the user named (chat.rs `new_folder`): asked once, then remembered
@@ -817,7 +817,7 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     const path = pPath(side ?? pMain());
     const raw = path.slice(-40);
     const rawText = raw.map((n) => `${n.role === "user" ? "Elen" : "柚子"}：${n.content}`).join("\n\n");
-    const earlier = path.length > 40 ? "【更早聊过的，整理成了摘要（原文还在，要细节用 talk_recall 找）】\n\n### 模拟摘要\n聊了雅思目标和周末骑车。" : "";
+    const earlier = path.length > 40 ? "【更早聊过的，整理成了摘要（原文还在，要细节用 pomelo_recall 找）】\n\n### 模拟摘要\n聊了雅思目标和周末骑车。" : "";
     const last = [...path].reverse().find((n) => n.role === "assistant");
     const rec = (last && pTalk.recalls.get(last.id)?.list) ?? [];
     const recText = rec.length ? `【想起的旧片段】\n\n${rec.map((r) => `### ${r.day} · ${r.topic}\n${r.text}`).join("\n\n")}` : "";
@@ -827,7 +827,7 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     // as Rust tidy.rs `whole`: 记忆本 (what 柚子 reads; none when not read) and 规矩和工具 (the instructions and the tools offered) after the system
     const memoOn = !setup || setup.memoRead;
     const memoText = memoOn ? pMemo.memos.filter((m) => m.layer === "pinned").map((m) => `- [${pMemoGroup(m.groupId).name}] ${m.content}`).join("\n") : "";
-    const tools = !setup ? ["pomelo_todo", "pomelo_finance", "pomelo_notes", "talk_recall", "web_search", "memo_write"] : setup.tools.length ? ["pomelo_todo", "talk_recall"] : [];
+    const tools = !setup ? ["pomelo_todo", "pomelo_finance", "pomelo_notes", "pomelo_recall", "web_search", "memo_write"] : setup.tools.length ? ["pomelo_todo", "pomelo_recall"] : [];
     const rulesText = tools.length ? `# 查数据\n先调用只读工具查 Pomelo 的数据，再回答。\n\n工具 ${tools.length} 个（定义约 ${tools.length * 180} tokens）：${tools.join("、")}` : "";
     const rules = { ...block("prompt", rulesText, tools.length, "规矩和工具"), tokens: pEstimate(rulesText) + tools.length * 180 };
     return { blocks: [block("system", system, 0), block("prompt", memoText, 0, "记忆本"), rules, block("earlier", earlier, earlier ? 1 : 0), block("raw", rawText, raw.length), block("recalled", recText, rec.length)], dropped: 0, rawDay: raw[0] ? pLocalDay(raw[0].createdAt) : null };

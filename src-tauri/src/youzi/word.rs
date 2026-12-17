@@ -6,6 +6,9 @@
 //!   italic, 代码 Menlo on #F2F0EC, grid tables in #BFBFBF, A4 with 2.54 cm margins. `$…$` is a real formula.
 //! - `text`: a document's body for the model: a paragraph a line with the engine's marks (# heading, - / 1.
 //!   list, **bold**, *italic*, <u>underline</u>), a table a line per row 「| 格 | 格 |」, empty lines left out.
+//! - `body`: an attachment's text (files.rs): .docx as `text` (so its headings cut the segments); .doc, .rtf, .odt
+//!   the engine reads as plain text (it borrows macOS `textutil` for those). Pages is refused here: the engine would
+//!   borrow Pages through AppleScript.
 //! - `paragraphs`, `fill_lines`: Seeker's resume from a template — its body paragraphs by the engine's numbers
 //!   (from 1), and the body replaced by lines each written like paragraph N (the engine's `fill` with `lines`).
 
@@ -89,13 +92,34 @@ pub fn markdown_to_docx(md: &str, sources: &[String]) -> Result<Vec<u8>, String>
 // ---------- reading ----------
 
 fn read(bytes: &[u8], view: View) -> Result<engine_word::Reading, String> {
-    let doc = Document::open(bytes).map_err(err)?;
+    read_doc(&Document::open(bytes).map_err(err)?, view)
+}
+
+fn read_doc(doc: &Document, view: View) -> Result<engine_word::Reading, String> {
     doc.read(&ReadOptions { from: 1, limit: usize::MAX, max_chars: usize::MAX, parts: Parts::BODY, view }).map_err(err)
+}
+
+/// An attached Word file's text (see the top): (text, whether it is `text`'s Markdown-like marks).
+pub fn body(bytes: &[u8]) -> Result<(String, bool), String> {
+    use engine_word::Format;
+    let bad = || "读不了这个 Word 文件，可能已损坏或加了密码".to_string();
+    match engine_word::sniff(bytes) {
+        Format::Docx => Ok((marked(&read_doc(&Document::open(bytes).map_err(|_| bad())?, View::Marked)?), true)),
+        Format::Doc | Format::Rtf | Format::Odt => {
+            let t = engine_word::legacy::text(bytes, &Cancel::new()).map_err(|_| bad())?;
+            Ok((t.text.replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{000c}'], "\n"), false))
+        }
+        Format::Encrypted => Err("这个 Word 文件加了密码，读不了".into()),
+        _ => Err(bad()),
+    }
 }
 
 /// The body for the model (see the top): a paragraph a line, a table a line per row.
 pub fn text(bytes: &[u8]) -> Result<String, String> {
-    let reading = read(bytes, View::Marked)?;
+    Ok(marked(&read(bytes, View::Marked)?))
+}
+
+fn marked(reading: &engine_word::Reading) -> String {
     let mut lines: Vec<String> = vec![];
     // the table row being read: (table, row), its cells (col, text)
     let mut row: Option<((usize, usize), Vec<(usize, String)>)> = None;
@@ -130,7 +154,7 @@ pub fn text(bytes: &[u8]) -> Result<String, String> {
         }
     }
     flush(&mut lines, &mut row);
-    Ok(lines.join("\n"))
+    lines.join("\n")
 }
 
 // ---------- Seeker: a resume from the template ----------

@@ -544,7 +544,7 @@
   },
   {
     "function": {
-      "description": "按字和按意思一起，跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题；以前聊过的话用 talk_recall。结果带编号 [n]：回答里用到时在那句话后面标出编号；要看某条的全部内容用 pomelo_read。",
+      "description": "按字和按意思一起，跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题；以前聊过的话用 pomelo_recall。结果带编号 [n]：回答里用到时在那句话后面标出编号；要看某条的全部内容用 pomelo_read。",
       "name": "pomelo_search",
       "parameters": {
         "properties": {
@@ -587,7 +587,7 @@
   {
     "function": {
       "description": "翻以前和 Elen 聊过的话（主对话和不私密的子对话），按字和按意思一起找。系统消息里的摘要不够细、或想确认当时的原话时用；可以限定日期。结果带编号 [n]：回答里用到时标出编号；要看某条前后的原话用 pomelo_read。",
-      "name": "talk_recall",
+      "name": "pomelo_recall",
       "parameters": {
         "properties": {
           "query": {
@@ -1315,38 +1315,23 @@
   },
   {
     "function": {
-      "description": "按书名查作者、国家、类型、出版年（Wikidata、Open Library）。补书的信息、核对推荐的书时用，一次可以查几本。",
-      "name": "pomelo_find_book",
+      "description": "按名称查书或影视的信息。补信息、核对推荐的书和片子时用，一次可以查几个。\n- book：书的作者、国家、类型、出版年（Wikidata、Open Library）\n- film：电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）",
+      "name": "pomelo_find_work",
       "parameters": {
         "properties": {
           "author": {
-            "description": "作者（知道的话，帮着分辨同名的书）",
+            "description": "book：作者（知道的话，帮着分辨同名的）",
             "type": "string"
           },
-          "titles": {
-            "description": "书名（中文名或原名），最多 5 个",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "titles"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "按名称查电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）。补影视的信息、核对推荐的片子时用，一次可以查几部。",
-      "name": "pomelo_find_film",
-      "parameters": {
-        "properties": {
           "director": {
-            "description": "导演（知道的话）",
+            "description": "film：导演（知道的话）",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "book",
+              "film"
+            ],
             "type": "string"
           },
           "titles": {
@@ -1358,6 +1343,7 @@
           }
         },
         "required": [
+          "kind",
           "titles"
         ],
         "type": "object"
@@ -1392,7 +1378,7 @@
   {
     "function": {
       "description": "提议开一个子对话（放进确认卡片，我可以改了再开）：一个专门做一件事的对话，比如练口语、改简历。新开的什么都不带：要它像柚子一样说话、读写记忆本、用工具、查知识库，就写出来。可以从一个子对话模板开（template 写模板名），写了的参数盖过模板。",
-      "name": "talk_side_open",
+      "name": "pomelo_side_open",
       "parameters": {
         "properties": {
           "libraries": {
@@ -1517,48 +1503,28 @@
   },
   {
     "function": {
-      "description": "记一条新的记忆（常驻）。一条一件事，80 字以内，不写主语，写具体的数和日期。和已有的某条说的是同一件事时别新记，改写那条。",
-      "name": "memory_add",
+      "description": "记忆本：自己记、改、合并、挪、删、找、整理，做了回复下面冒一行，我能改、能撤。\n- add：记一条新的（常驻），要 group、content。和已有的某条说的是同一件事时别新记，改写那条。\n- edit：改写一条（改口、有进展）或换个组，要 id，content、group 写要改的。写成现在的样子，不写原来是什么（旧说法自动留在它的历史里）。\n- merge：说的是同一件事的几条合并成一条（留第一个编号），要 ids、content。\n- move：挪到档案（事情结束了、以后用不上了；说到相关的事时还能找回来）或挪回常驻，要 id、layer。\n- delete：删掉一条，要 id。只在我说忘掉、或它是记错了的时候用；过时的挪到档案。\n- find：在档案里按意思找（常驻的都在系统消息里，不用找），要 query。\n- tidy：现在在后台整理（合并重复的、改写啰嗦的、把过时的挪到档案），做完主对话里冒一行。我说「整理一下记忆」时用。",
+      "name": "pomelo_memory",
       "parameters": {
         "properties": {
-          "content": {
-            "description": "这一条，如「叫我小柚」「对芒果过敏」「2026-11-07 下午三点飞成都」",
-            "type": "string"
-          },
-          "group": {
-            "description": "放进哪个组（只能用已有的）",
+          "action": {
             "enum": [
-              "关于我",
-              "正在进行",
-              "偏好和口味",
-              "相处方式",
-              "人和关系",
-              "定下的事"
+              "add",
+              "edit",
+              "merge",
+              "move",
+              "delete",
+              "find",
+              "tidy"
             ],
             "type": "string"
-          }
-        },
-        "required": [
-          "group",
-          "content"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "改写一条记忆（改口、有进展），或换个组。写成现在的样子，不写原来是什么（旧说法会自动留在它的历史里）。",
-      "name": "memory_edit",
-      "parameters": {
-        "properties": {
+          },
           "content": {
-            "description": "改成什么",
+            "description": "add：这一条，一条一件事，80 字以内，不写主语，写具体的数和日期，如「叫我小柚」「2026-11-07 下午三点飞成都」；edit：改成什么；merge：合并后的这一条",
             "type": "string"
           },
           "group": {
-            "description": "放进哪个组（只能用已有的）",
+            "description": "add / edit / merge：放进哪个组（只能用已有的）",
             "enum": [
               "关于我",
               "正在进行",
@@ -1570,117 +1536,31 @@
             "type": "string"
           },
           "id": {
-            "description": "记忆的编号",
+            "description": "edit / move / delete：记忆的编号",
             "type": "integer"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "把说的是同一件事的几条合并成一条（留第一个编号）。",
-      "name": "memory_merge",
-      "parameters": {
-        "properties": {
-          "content": {
-            "description": "合并后的这一条",
-            "type": "string"
-          },
-          "group": {
-            "description": "放进哪个组（只能用已有的）",
-            "enum": [
-              "关于我",
-              "正在进行",
-              "偏好和口味",
-              "相处方式",
-              "人和关系",
-              "定下的事"
-            ],
-            "type": "string"
           },
           "ids": {
-            "description": "要合并的编号，两个以上",
+            "description": "merge：要合并的编号，两个以上",
             "items": {
               "type": "integer"
             },
             "type": "array"
-          }
-        },
-        "required": [
-          "ids",
-          "content"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "把一条挪到档案（事情结束了、以后用不上了；说到相关的事时还能找回来），或从档案挪回常驻。",
-      "name": "memory_move",
-      "parameters": {
-        "properties": {
-          "id": {
-            "description": "记忆的编号",
-            "type": "integer"
           },
           "layer": {
-            "description": "archive 档案，pinned 常驻",
+            "description": "move：archive 档案，pinned 常驻",
             "enum": [
               "archive",
               "pinned"
             ],
             "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "layer"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "删掉一条记忆。只在我说忘掉、或它是记错了的时候用；过时的挪到档案。",
-      "name": "memory_delete",
-      "parameters": {
-        "properties": {
-          "id": {
-            "description": "记忆的编号",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "在档案里按意思找记忆（常驻的都在上面，不用找）。",
-      "name": "memory_find",
-      "parameters": {
-        "properties": {
+          },
           "query": {
-            "description": "找什么",
+            "description": "find：要找的事，用自然的说法",
             "type": "string"
           }
         },
         "required": [
-          "query"
+          "action"
         ],
         "type": "object"
       }
@@ -1689,90 +1569,19 @@
   },
   {
     "function": {
-      "description": "现在整理记忆本：合并重复的、改写啰嗦的、把过时的挪到档案。在后台做，做完主对话里冒一行。我说「整理一下记忆」时用。",
-      "name": "memory_tidy",
-      "parameters": {
-        "properties": {},
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "列出定时任务：编号、名称、什么时候、开着没有、预设、提示词。改、开关、删之前先列出来认编号。",
-      "name": "pomelo_schedules",
-      "parameters": {
-        "properties": {},
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "新建一个定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。名称、什么时候（多久一次和几点）、提示词都要有：我没说的不要编，先问我。建好会在回复下面冒一行，我能撤销。",
-      "name": "pomelo_schedule_add",
+      "description": "定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。做了回复下面冒一行，我能撤销。\n- list：列出来（编号、名称、什么时候、开着没有、预设、提示词）；改、开关、删之前先列出来认编号。\n- add：新建，名称、什么时候（多久一次和几点）、提示词都要有，我没说的不要编，先问我。\n- edit：改一个，只写要改的（名称、什么时候、提示词、预设、写进哪），或者打开、关掉。\n- delete：删掉一个（它跑出来的对话留着），我明确要删时才用。",
+      "name": "pomelo_schedule",
       "parameters": {
         "properties": {
-          "at": {
-            "description": "几点，24 小时制 HH:MM，如 20:00",
-            "type": "string"
-          },
-          "day": {
-            "description": "week：星期几，1 是周一，7 是周日；month / year：几号",
-            "type": "integer"
-          },
-          "every": {
-            "description": "多久一次：day 每天，week 每周，month 每月，year 每年",
+          "action": {
             "enum": [
-              "day",
-              "week",
-              "month",
-              "year"
+              "list",
+              "add",
+              "edit",
+              "delete"
             ],
             "type": "string"
           },
-          "into": {
-            "description": "结果写进哪个子对话（它的名字）；我没说不写，接在主对话后面",
-            "type": "string"
-          },
-          "month": {
-            "description": "year：几月",
-            "type": "integer"
-          },
-          "name": {
-            "description": "名称，30 字以内，如「下周计划」",
-            "type": "string"
-          },
-          "profile": {
-            "description": "用哪个模型预设（手册「预设」里的名字）；我没说不写，跟柚子现在选的",
-            "type": "string"
-          },
-          "prompt": {
-            "description": "到点时要做的事，写成对柚子说的话，如「提醒我做下周计划：列出下周的待办和日子」",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "every",
-          "at",
-          "prompt"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "改一个定时任务（只写要改的）：名称、什么时候、提示词、预设、结果写进哪，或者打开、关掉。编号用 pomelo_schedules 查。",
-      "name": "pomelo_schedule_edit",
-      "parameters": {
-        "properties": {
           "at": {
             "description": "几点，24 小时制 HH:MM，如 20:00",
             "type": "string"
@@ -1782,7 +1591,7 @@
             "type": "integer"
           },
           "enabled": {
-            "description": "true 打开，false 关掉",
+            "description": "edit：true 打开，false 关掉",
             "type": "boolean"
           },
           "every": {
@@ -1796,11 +1605,11 @@
             "type": "string"
           },
           "id": {
-            "description": "定时任务的编号",
+            "description": "edit / delete：定时任务的编号（list 列出的）",
             "type": "integer"
           },
           "into": {
-            "description": "结果改写进哪个子对话（它的名字）；写「主对话」就接回主对话后面",
+            "description": "add / edit：结果写进哪个子对话（它的名字）；我没说不写，接在主对话后面；edit 写「主对话」就接回去",
             "type": "string"
           },
           "month": {
@@ -1808,39 +1617,20 @@
             "type": "integer"
           },
           "name": {
-            "description": "新名称",
+            "description": "add / edit：名称，30 字以内，如「下周计划」",
             "type": "string"
           },
           "profile": {
-            "description": "新预设的名字；写「柚子现在选的」就不再指定",
+            "description": "add / edit：用哪个模型预设（手册「预设」里的名字）；我没说不写，跟柚子现在选的；edit 写「柚子现在选的」就不再指定",
             "type": "string"
           },
           "prompt": {
-            "description": "新提示词",
+            "description": "add / edit：到点时要做的事，写成对柚子说的话，如「提醒我做下周计划：列出下周的待办和日子」",
             "type": "string"
           }
         },
         "required": [
-          "id"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "删掉一个定时任务（它跑出来的对话留着）。我明确要删时才用。",
-      "name": "pomelo_schedule_delete",
-      "parameters": {
-        "properties": {
-          "id": {
-            "description": "定时任务的编号",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id"
+          "action"
         ],
         "type": "object"
       }
@@ -1965,26 +1755,39 @@
   },
   {
     "function": {
-      "description": "按简历上的经历出面试题（或给已有简历题重写答案），进确认卡片",
-      "name": "pomelo_qbank_resume",
+      "description": "出面试题（或给已有的题重写答案），进确认卡片。\n- resume：按简历上的经历出（materials 写经历名称，不写是简历草稿里的）\n- general：自我介绍、行为题这类通用题\n- job：按投递岗位的 JD 出突击题（job 写岗位的公司或岗位名）",
+      "name": "pomelo_qbank",
       "parameters": {
         "properties": {
+          "category": {
+            "enum": [
+              "resume",
+              "general",
+              "job"
+            ],
+            "type": "string"
+          },
           "count": {
+            "description": "几道",
             "type": "integer"
           },
+          "job": {
+            "description": "job：岗位的公司或岗位名",
+            "type": "string"
+          },
           "materials": {
-            "description": "经历名称，不写是简历草稿里的",
+            "description": "resume：经历名称",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "question": {
-            "description": "改答案：那道题里的字",
+            "description": "给已有的题重写答案：那道题里的字",
             "type": "string"
           },
           "replace": {
-            "description": "重写卡片里还没确认的那道题的答案时写它的编号（如 12-1），按 request 改；出新题不写",
+            "description": "换掉卡片里的哪一条（编号）：按 request 重写那道题的答案；出新题不写",
             "type": "string"
           },
           "request": {
@@ -1992,67 +1795,9 @@
             "type": "string"
           }
         },
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "出自我介绍、行为题这类通用面试题（或给已有通用题重写答案），进确认卡片",
-      "name": "pomelo_qbank_general",
-      "parameters": {
-        "properties": {
-          "count": {
-            "type": "integer"
-          },
-          "question": {
-            "description": "改答案：那道题里的字",
-            "type": "string"
-          },
-          "replace": {
-            "description": "重写卡片里还没确认的那道题的答案时写它的编号（如 12-1），按 request 改；出新题不写",
-            "type": "string"
-          },
-          "request": {
-            "description": "用户原话，不加别的",
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "按投递岗位的 JD 出突击题（或给已有突击题重写答案），进确认卡片",
-      "name": "pomelo_qbank_job",
-      "parameters": {
-        "properties": {
-          "count": {
-            "type": "integer"
-          },
-          "job": {
-            "description": "岗位的公司或岗位名",
-            "type": "string"
-          },
-          "question": {
-            "description": "改答案：那道题里的字",
-            "type": "string"
-          },
-          "replace": {
-            "description": "重写卡片里还没确认的那道题的答案时写它的编号（如 12-1），按 request 改；出新题不写",
-            "type": "string"
-          },
-          "request": {
-            "description": "用户原话，不加别的",
-            "type": "string"
-          }
-        },
-        "required": [],
+        "required": [
+          "category"
+        ],
         "type": "object"
       }
     },
@@ -2201,11 +1946,11 @@
 - 我明确要删时才删定时任务；芝麻开门打不开。
 == 技能
 【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
-- general-book-lookup（pomelo_find_book）：要补书的作者、国家、类型，或者推荐书的时候用
+- general-book-lookup（pomelo_find_work，kind=book）：要补书的作者、国家、类型，或者推荐书的时候用
   - 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。
   - 一次可以查几本；知道作者就带上，帮着分辨同名的书。
   - 查不到的就说查不到，不要编。
-- general-film-lookup（pomelo_find_film）：要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用
+- general-film-lookup（pomelo_find_work，kind=film）：要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用
   - 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。
   - 一次可以查几部；知道导演就带上。
   - 查不到的就说查不到，不要编。
@@ -2228,12 +1973,12 @@
 - seeker-toolkit（pomelo_seeker）：问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用
   - 只读。
   - 回答里引用原文，不要改写成新的事实。
-- rater-qbank-resume（pomelo_qbank_resume）：用户要按经历出面试官会追问的题，或给简历题重写答案时用
+- rater-qbank-resume（pomelo_qbank，category=resume）：用户要按经历出面试官会追问的题，或给简历题重写答案时用
   - 没说用哪段经历就用简历草稿里的。
   - 答案写成能直接说出口的口述稿。
-- rater-qbank-general（pomelo_qbank_general）：用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用
+- rater-qbank-general（pomelo_qbank，category=general）：用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用
   - 答案写成能直接说出口的口述稿。
-- rater-qbank-job（pomelo_qbank_job）：用户要为投石问路里的某个岗位准备突击题时用
+- rater-qbank-job（pomelo_qbank，category=job）：用户要为投石问路里的某个岗位准备突击题时用
   - 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。
-- 题库（pomelo_qbank_resume 简历题、pomelo_qbank_general 通用题、pomelo_qbank_job 突击题）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
+- 题库（pomelo_qbank：category=resume 简历题、category=general 通用题、category=job 突击题）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
 == forced [] · reads_files false · verify true · own false

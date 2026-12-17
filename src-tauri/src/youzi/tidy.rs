@@ -1,6 +1,6 @@
 //! 整理: the main conversation in segments, their summaries, and those folded by week and month (requirements
 //! 「柚子（AI）· 主对话」). Every 子对话 the same way (its own segments, digests and recent text; no chunks, so
-//! nothing is recalled from it: the main conversation finds it with talk_recall).
+//! nothing is recalled from it: the main conversation finds it with pomelo_recall).
 //! - Segments (`talk_segments`) cover message ids first_id..=last_id (ids run in order along a path; a 子对话 with versions
 //!   counts only the messages on its shown path, `lines`; segments made before a version switch stay as they were). `sync` keeps them in step: a gap of GAP_MIN minutes starts a new one; one whose text passes
 //!   SEGMENT_TOKENS closes at its next reply; the open one closes once GAP_MIN minutes pass with nothing said.
@@ -238,8 +238,8 @@ pub struct Earlier {
     pub dropped: usize,
 }
 
-pub const EARLIER_HEAD: &str = "【更早聊过的，整理成了摘要（原文还在，要细节用 talk_recall 找）】";
-/// A 子对话's (it may have no talk_recall).
+pub const EARLIER_HEAD: &str = "【更早聊过的，整理成了摘要（原文还在，要细节用 pomelo_recall 找）】";
+/// A 子对话's (it may have no pomelo_recall).
 pub const EARLIER_SIDE_HEAD: &str = "【这个对话更早聊过的，整理成了摘要】";
 
 impl Earlier {

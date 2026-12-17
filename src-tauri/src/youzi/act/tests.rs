@@ -493,6 +493,11 @@ fn a_side_conversation_is_made_only_when_confirmed() {
     let sides = || st.youzi.with_db(|c| library::list(c)).unwrap();
     st.youzi.with_db(|c| side::add(c, run, &item, &title, &fields)).unwrap();
     assert!(sides().is_empty());
+    // a card kept from before 2.1.4 (its tool's old name): read, found by its 编号 for `replace`, changed and confirmed alike
+    st.youzi.with_db(|c| c.execute("UPDATE card_items SET tool = 'talk_side_open' WHERE run_id = ?1", [run]).map_err(err)).unwrap();
+    assert_eq!(st.youzi.with_db(|c| card::find_ref(c, &[], run, "1")).unwrap(), (run, 0, side::TOOL.to_string()));
+    st.youzi.with_db(|c| side::replace(c, run, 0, &item, &title, &fields)).unwrap();
+    st.youzi.with_db(|c| c.execute("UPDATE card_items SET tool = 'talk_side_open' WHERE run_id = ?1", [run]).map_err(err)).unwrap();
     let card = st.youzi.with_db(|c| card_of(c, run)).unwrap().unwrap();
     assert_eq!((card.items[0].label.as_str(), card.items[0].side.as_ref().map(|s| s.name.as_str())), (side::LABEL, Some("雅思 口语考官")));
     // changed on the card (checked: a prompt too long is refused)

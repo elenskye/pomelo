@@ -617,38 +617,23 @@
   },
   {
     "function": {
-      "description": "按书名查作者、国家、类型、出版年（Wikidata、Open Library）。补书的信息、核对推荐的书时用，一次可以查几本。",
-      "name": "pomelo_find_book",
+      "description": "按名称查书或影视的信息。补信息、核对推荐的书和片子时用，一次可以查几个。\n- book：书的作者、国家、类型、出版年（Wikidata、Open Library）\n- film：电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）",
+      "name": "pomelo_find_work",
       "parameters": {
         "properties": {
           "author": {
-            "description": "作者（知道的话，帮着分辨同名的书）",
+            "description": "book：作者（知道的话，帮着分辨同名的）",
             "type": "string"
           },
-          "titles": {
-            "description": "书名（中文名或原名），最多 5 个",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "titles"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "按名称查电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）。补影视的信息、核对推荐的片子时用，一次可以查几部。",
-      "name": "pomelo_find_film",
-      "parameters": {
-        "properties": {
           "director": {
-            "description": "导演（知道的话）",
+            "description": "film：导演（知道的话）",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "book",
+              "film"
+            ],
             "type": "string"
           },
           "titles": {
@@ -660,6 +645,7 @@
           }
         },
         "required": [
+          "kind",
           "titles"
         ],
         "type": "object"
@@ -669,48 +655,28 @@
   },
   {
     "function": {
-      "description": "记一条新的记忆（常驻）。一条一件事，80 字以内，不写主语，写具体的数和日期。和已有的某条说的是同一件事时别新记，改写那条。",
-      "name": "memory_add",
+      "description": "记忆本：自己记、改、合并、挪、删、找、整理，做了回复下面冒一行，我能改、能撤。\n- add：记一条新的（常驻），要 group、content。和已有的某条说的是同一件事时别新记，改写那条。\n- edit：改写一条（改口、有进展）或换个组，要 id，content、group 写要改的。写成现在的样子，不写原来是什么（旧说法自动留在它的历史里）。\n- merge：说的是同一件事的几条合并成一条（留第一个编号），要 ids、content。\n- move：挪到档案（事情结束了、以后用不上了；说到相关的事时还能找回来）或挪回常驻，要 id、layer。\n- delete：删掉一条，要 id。只在我说忘掉、或它是记错了的时候用；过时的挪到档案。\n- find：在档案里按意思找（常驻的都在系统消息里，不用找），要 query。\n- tidy：现在在后台整理（合并重复的、改写啰嗦的、把过时的挪到档案），做完主对话里冒一行。我说「整理一下记忆」时用。",
+      "name": "pomelo_memory",
       "parameters": {
         "properties": {
-          "content": {
-            "description": "这一条，如「叫我小柚」「对芒果过敏」「2026-11-07 下午三点飞成都」",
-            "type": "string"
-          },
-          "group": {
-            "description": "放进哪个组（只能用已有的）",
+          "action": {
             "enum": [
-              "关于我",
-              "正在进行",
-              "偏好和口味",
-              "相处方式",
-              "人和关系",
-              "定下的事"
+              "add",
+              "edit",
+              "merge",
+              "move",
+              "delete",
+              "find",
+              "tidy"
             ],
             "type": "string"
-          }
-        },
-        "required": [
-          "group",
-          "content"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "改写一条记忆（改口、有进展），或换个组。写成现在的样子，不写原来是什么（旧说法会自动留在它的历史里）。",
-      "name": "memory_edit",
-      "parameters": {
-        "properties": {
+          },
           "content": {
-            "description": "改成什么",
+            "description": "add：这一条，一条一件事，80 字以内，不写主语，写具体的数和日期，如「叫我小柚」「2026-11-07 下午三点飞成都」；edit：改成什么；merge：合并后的这一条",
             "type": "string"
           },
           "group": {
-            "description": "放进哪个组（只能用已有的）",
+            "description": "add / edit / merge：放进哪个组（只能用已有的）",
             "enum": [
               "关于我",
               "正在进行",
@@ -722,130 +688,32 @@
             "type": "string"
           },
           "id": {
-            "description": "记忆的编号",
+            "description": "edit / move / delete：记忆的编号",
             "type": "integer"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "把说的是同一件事的几条合并成一条（留第一个编号）。",
-      "name": "memory_merge",
-      "parameters": {
-        "properties": {
-          "content": {
-            "description": "合并后的这一条",
-            "type": "string"
-          },
-          "group": {
-            "description": "放进哪个组（只能用已有的）",
-            "enum": [
-              "关于我",
-              "正在进行",
-              "偏好和口味",
-              "相处方式",
-              "人和关系",
-              "定下的事"
-            ],
-            "type": "string"
           },
           "ids": {
-            "description": "要合并的编号，两个以上",
+            "description": "merge：要合并的编号，两个以上",
             "items": {
               "type": "integer"
             },
             "type": "array"
-          }
-        },
-        "required": [
-          "ids",
-          "content"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "把一条挪到档案（事情结束了、以后用不上了；说到相关的事时还能找回来），或从档案挪回常驻。",
-      "name": "memory_move",
-      "parameters": {
-        "properties": {
-          "id": {
-            "description": "记忆的编号",
-            "type": "integer"
           },
           "layer": {
-            "description": "archive 档案，pinned 常驻",
+            "description": "move：archive 档案，pinned 常驻",
             "enum": [
               "archive",
               "pinned"
             ],
             "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "layer"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "删掉一条记忆。只在我说忘掉、或它是记错了的时候用；过时的挪到档案。",
-      "name": "memory_delete",
-      "parameters": {
-        "properties": {
-          "id": {
-            "description": "记忆的编号",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "在档案里按意思找记忆（常驻的都在上面，不用找）。",
-      "name": "memory_find",
-      "parameters": {
-        "properties": {
+          },
           "query": {
-            "description": "找什么",
+            "description": "find：要找的事，用自然的说法",
             "type": "string"
           }
         },
         "required": [
-          "query"
+          "action"
         ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "现在整理记忆本：合并重复的、改写啰嗦的、把过时的挪到档案。在后台做，做完主对话里冒一行。我说「整理一下记忆」时用。",
-      "name": "memory_tidy",
-      "parameters": {
-        "properties": {},
-        "required": [],
         "type": "object"
       }
     },
@@ -917,11 +785,11 @@
 
 == 技能
 【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
-- general-book-lookup（pomelo_find_book）：要补书的作者、国家、类型，或者推荐书的时候用
+- general-book-lookup（pomelo_find_work，kind=book）：要补书的作者、国家、类型，或者推荐书的时候用
   - 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。
   - 一次可以查几本；知道作者就带上，帮着分辨同名的书。
   - 查不到的就说查不到，不要编。
-- general-film-lookup（pomelo_find_film）：要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用
+- general-film-lookup（pomelo_find_work，kind=film）：要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用
   - 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。
   - 一次可以查几部；知道导演就带上。
   - 查不到的就说查不到，不要编。

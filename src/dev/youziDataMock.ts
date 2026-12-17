@@ -35,7 +35,7 @@ export const pRules = (saved: Map<string, boolean>, help: boolean) => [
   ...ipc.cm.mods.map((m) => ({ module: ipc.cKey(m), label: m.name, allowed: saved.get(ipc.cKey(m)) ?? true })),
 ];
 /** data.rs `cloud_key`: 钱来钱往 by part (account / assets → 资产). */
-/** 柚子 → 手册 → MCP (mcp.rs): the switch, 「发给 MCP」 (its own, youzi 55 copied 发给云端 into it), a few past reads. */
+/** 柚子 → 手册 → 服务, its MCP part (mcp.rs): the switch, 「发给 MCP」 (its own, youzi 55 copied 发给云端 into it), a few past reads. */
 export const pMcp = {
   enabled: false,
   allowed: new Map<string, boolean>(),
@@ -217,7 +217,7 @@ const ACTS: Record<string, [string, string]> = {
   pomelo_add_entry: ["finance", "记一笔收支"], pomelo_edit_entry: ["finance", "改一笔收支"], pomelo_set_balance: ["finance", "更新余额"],
   pomelo_add_task: ["todo", "新任务"], pomelo_edit_task: ["todo", "改任务"], pomelo_add_job: ["jobs", "新投递"], pomelo_edit_job: ["jobs", "改投递"],
   pomelo_add_work: ["books", "新书影"], pomelo_edit_work: ["books", "改书影"], pomelo_finish_lesson: ["drawing", "画完一节"],
-  pomelo_add_trip: ["packing", "新出行"], pomelo_edit_trip: ["packing", "改出行清单"], pomelo_add_note: ["notes", "记一条笔记"], pomelo_edit_note: ["notes", "改笔记"], pomelo_kb_add: ["kb", "加进知识库"], talk_side_open: ["side", "开子对话"],
+  pomelo_add_trip: ["packing", "新出行"], pomelo_edit_trip: ["packing", "改出行清单"], pomelo_add_note: ["notes", "记一条笔记"], pomelo_edit_note: ["notes", "改笔记"], pomelo_kb_add: ["kb", "加进知识库"], pomelo_side_open: ["side", "开子对话"], talk_side_open: ["side", "开子对话"],
 };
 const P_MAX = 5;
 const isWork = (tool: string) => tool === "pomelo_add_work" || tool === "pomelo_edit_work";

@@ -3,17 +3,14 @@
 //!   lists and tables, and the sources it cites listed under 「出处」 at the end. Into a folder the user
 //!   picks (remembered: preference `work.folder`, default ~/Documents), named after the reply's first
 //!   heading (else the conversation) and the date; an existing file is never overwritten (「 (2)」…).
-//! - 改文件 (improve-10: the plugin library's 文本工具箱, skills/toolbox.rs, used when 柚子 decides): a file (Markdown,
-//!   plain text) read in place as numbered paragraphs; each change the model makes goes into the reply's card
-//!   (`file_edits`, one file per reply, the file's sha256 when first changed), each paragraph before and after.
-//!   (站主 2026-12-10, fileundo.rs) A file that isn't held (`fileundo::Gate`) is written by 柚子 at the
-//!   reply's end (`direct`; drafts.rs `land`), with 撤销 on the card; a held one waits with its ticks for 写入文件, which
-//!   writes the ticked ones — refused when the file changed since, or is open — and nothing else in the file moves.
-//!   Markdown / text keep their line endings and encoding (UTF-8 with or without BOM, UTF-16).
-//! - Excel 工具箱 and Word 工具箱 (the engine's write tools, drafts.rs): a card of steps (`file_edit_steps`) whose
-//!   items are the engine's (`step` set, the item in `payload`), for a workbook (`excel`), a document (`word`) or a new
-//!   one (`new-excel`, `new-word`); written the same way (drafts.rs). An older Excel or Word card (items without `step`:
-//!   Pomelo's own Word 工具箱 before the engine's) still shows; writing or saving it is refused (`OLD`).
+//! - 改文件 (the engine's write tools, drafts.rs): a card (`file_edits`, one file per reply, the file's sha256 when first
+//!   changed) of steps (`file_edit_steps`) whose items have `step` set (the item in `payload`), for a workbook
+//!   (`excel`), a document (`word`), a PDF (`pdf`), a text file (`text`) or a new one (`new-…`). (站主 2026-12-10,
+//!   fileundo.rs) A file that isn't held (`fileundo::Gate`) is written by 柚子 at the reply's end (`direct`; drafts.rs
+//!   `land`), with 撤销 on the card; a held one waits with its ticks for 写入文件 (drafts.rs).
+//! - A card from before (items without `step`): Pomelo's own 文本工具箱 (`pomelo_text`, kinds `markdown` / `text`, a
+//!   row per paragraph) and Word 工具箱, both gone. It still shows, and 撤销 of a written one works as before; one still
+//!   waiting can't be written any more (`OLD`: its items say what it was, the model can do it again).
 //! - Older questions picked their file (message_edit_files); a new version of one still has it.
 //! - Writing a file isn't in ⌘Z (it is outside Pomelo's data): 撤销 on the card puts it back (fileundo.rs); writing,
 //!   cancelling and 撤销 aren't in ⌘Z either (like sending).
@@ -25,15 +22,11 @@ use crate::modules::common::err;
 use crate::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tauri::{AppHandle, Manager, State};
 
-pub const EXTS: &[&str] = &["md", "markdown", "txt", "text", "docx"];
-const MAX_TEXT: u64 = 5 * 1024 * 1024;
-const MAX_WORD: u64 = 50 * 1024 * 1024;
-/// A card from before the engine's (an Excel or Word one without steps).
+/// A card from before the engine's (one without steps).
 const OLD: &str = "这张是旧的卡片，写不了了：让柚子重新改一次";
-const MAX_ITEMS: usize = 5000;
 const FOLDER: &str = "work.folder";
 
 // ---------- the file to change ----------
@@ -43,165 +36,6 @@ const FOLDER: &str = "work.folder";
 pub struct Target {
     pub path: String,
     pub name: String,
-}
-
-/// A file a question may change: a regular file of a kind 改文件 handles.
-pub fn target(path: &str) -> Result<Target, String> {
-    let p = Path::new(path);
-    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    if !EXTS.contains(&ext.as_str()) {
-        return Err("只能改 Markdown、纯文本和 Word（.docx）文件".into());
-    }
-    let meta = std::fs::metadata(p).map_err(|_| "找不到这个文件".to_string())?;
-    if !meta.is_file() {
-        return Err("请选择一个文件".into());
-    }
-    let max = if ext == "docx" { MAX_WORD } else { MAX_TEXT };
-    if meta.len() > max {
-        return Err("文件太大了".into());
-    }
-    Ok(Target { path: path.to_string(), name: p.file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().to_string()) })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Enc {
-    Utf8 { bom: bool },
-    Utf16 { le: bool },
-}
-
-/// The text with \n line ends, whether it had \r\n, how it was encoded, and its paragraphs (byte ranges of the
-/// blocks between blank lines).
-#[derive(Debug, Clone)]
-struct Raw {
-    body: String,
-    crlf: bool,
-    enc: Enc,
-    blocks: Vec<(usize, usize)>,
-}
-
-/// A text file read for changing: its paragraphs and what it was.
-#[derive(Debug, Clone)]
-pub struct Doc {
-    /// markdown | text
-    pub kind: &'static str,
-    pub items: Vec<String>,
-    pub sha256: String,
-    raw: Raw,
-}
-
-fn decode(bytes: &[u8]) -> Result<(String, Enc), String> {
-    let bad = || "这个文件不是 UTF-8 或 UTF-16 文本，改不了".to_string();
-    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
-        let le = bytes[0] == 0xFF;
-        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) }).collect();
-        return Ok((String::from_utf16(&units).map_err(|_| bad())?, Enc::Utf16 { le }));
-    }
-    let bom = bytes.starts_with(&[0xEF, 0xBB, 0xBF]);
-    let text = std::str::from_utf8(if bom { &bytes[3..] } else { bytes }).map_err(|_| bad())?;
-    if text.contains('\0') {
-        return Err(bad());
-    }
-    Ok((text.to_string(), Enc::Utf8 { bom }))
-}
-
-fn encode(body: &str, crlf: bool, enc: Enc) -> Vec<u8> {
-    let text = if crlf { body.replace('\n', "\r\n") } else { body.to_string() };
-    match enc {
-        Enc::Utf8 { bom } => {
-            let mut out = if bom { vec![0xEF, 0xBB, 0xBF] } else { vec![] };
-            out.extend_from_slice(text.as_bytes());
-            out
-        }
-        Enc::Utf16 { le } => {
-            let mut out = if le { vec![0xFF, 0xFE] } else { vec![0xFE, 0xFF] };
-            for u in text.encode_utf16() {
-                out.extend_from_slice(&if le { u.to_le_bytes() } else { u.to_be_bytes() });
-            }
-            out
-        }
-    }
-}
-
-/// Paragraphs of a text: blocks of lines between blank lines (a fenced code block is one block).
-fn blocks(body: &str) -> Vec<(usize, usize)> {
-    let mut out = vec![];
-    let (mut start, mut end): (Option<usize>, usize) = (None, 0);
-    let mut fence: Option<&str> = None;
-    let mut pos = 0;
-    for line in body.split_inclusive('\n') {
-        let content = line.trim_end_matches('\n');
-        let t = content.trim();
-        let at = pos;
-        pos += line.len();
-        if fence.is_none() && t.is_empty() {
-            if let Some(s) = start.take() {
-                out.push((s, end));
-            }
-            continue;
-        }
-        for f in ["```", "~~~"] {
-            if t.starts_with(f) {
-                fence = if fence == Some(f) { None } else if fence.is_none() { Some(f) } else { fence };
-            }
-        }
-        start.get_or_insert(at);
-        end = at + content.len();
-    }
-    if let Some(s) = start {
-        out.push((s, end));
-    }
-    out
-}
-
-pub fn read(path: &Path) -> Result<Doc, String> {
-    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let bytes = std::fs::read(path).map_err(|_| "读不了这个文件，可能已经移走或删除了".to_string())?;
-    let sha256 = super::pdf::sha256_hex(&bytes);
-    if ext == "docx" {
-        return Err("Word 用 Word 工具箱改".into());
-    }
-    let (text, enc) = decode(&bytes)?;
-    let crlf = text.contains("\r\n");
-    let body = text.replace("\r\n", "\n");
-    let blocks = blocks(&body);
-    let items = blocks.iter().map(|(a, b)| body[*a..*b].to_string()).collect();
-    let doc = Doc { kind: if ext.starts_with("md") || ext == "markdown" { "markdown" } else { "text" }, items, sha256, raw: Raw { body, crlf, enc, blocks } };
-    if doc.items.is_empty() {
-        return Err("文件里没有文字".into());
-    }
-    if doc.items.len() > MAX_ITEMS {
-        return Err(format!("文件太长了（超过 {MAX_ITEMS} 段）"));
-    }
-    Ok(doc)
-}
-
-/// The file's bytes with `changes` ((paragraph index, new text)) made.
-pub fn apply(doc: &Doc, changes: &[(usize, String)]) -> Result<Vec<u8>, String> {
-    let Raw { body, crlf, enc, blocks } = &doc.raw;
-    let mut sorted: Vec<&(usize, String)> = changes.iter().collect();
-    sorted.sort_by(|a, b| b.0.cmp(&a.0));
-    let mut out = body.clone();
-    for (i, new) in sorted {
-        let (a, b) = *blocks.get(*i).ok_or("没有这一段")?;
-        let new = new.trim_end_matches('\n');
-        if new.trim().is_empty() {
-            // a removed paragraph takes the blank lines after it (before it, when last)
-            let (a, b) = match (blocks.get(i + 1), i.checked_sub(1).map(|p| blocks[p])) {
-                (Some(next), _) => (a, next.0),
-                (None, Some(prev)) => (prev.1, b),
-                (None, None) => (a, b),
-            };
-            out.replace_range(a..b, "");
-        } else {
-            out.replace_range(a..b, new);
-        }
-    }
-    Ok(encode(&out, *crlf, *enc))
-}
-
-/// Whether paragraph `i` is there.
-pub fn check(doc: &Doc, i: usize) -> Result<(), String> {
-    doc.items.get(i).map(|_| ()).ok_or_else(|| "没有这一段".into())
 }
 
 // ---------- youzi.db ----------
@@ -271,7 +105,8 @@ pub struct FileEdit {
     pub run_id: i64,
     pub path: String,
     pub name: String,
-    /// markdown | text | word | excel | new-word | new-excel (word / new-word before 2.1.0: Pomelo's own)
+    /// word | excel | pdf | text | new-word | new-excel | new-pdf (markdown, and text / word / new-word without steps:
+    /// Pomelo's own toolboxes from before)
     pub kind: String,
     pub total: i64,
     /// pending | written | cancelled | undone
@@ -286,34 +121,16 @@ pub struct FileEdit {
     pub undoable: bool,
 }
 
-/// A card's kind for changes to a document and a new one, to a workbook and a new one.
+/// A card's kind: changes to a document, a workbook, a PDF, a text file (a new one: `new-` and the kind).
 pub const WORD: &str = "word";
 pub const NEW_WORD: &str = "new-word";
 pub const EXCEL: &str = "excel";
 pub const NEW_EXCEL: &str = "new-excel";
+pub const PDF: &str = "pdf";
+pub const TEXT: &str = "text";
 
 pub fn is_new(kind: &str) -> bool {
-    kind == NEW_WORD || kind == NEW_EXCEL
-}
-
-/// The reply's card for changes to `t`, made when first proposed with the file's state (and whether 柚子 writes it
-/// itself: `gate`); a reply changes one file.
-fn card_for(conn: &Connection, run_id: i64, t: &Target, kind: &str, sha256: &str, total: i64, gate: Gate) -> Result<(), String> {
-    match edit_of(conn, run_id)? {
-        Some(e) if is_new(&e.kind) => return Err(format!("这条回答已经提议新建一个 {} 了：一条回答只做一件", if e.kind == NEW_WORD { "Word" } else { "Excel" })),
-        Some(e) if e.path != t.path => return Err(format!("一条回答只改一个文件（已经在改《{}》）", e.name)),
-        Some(_) => {
-            let sha: String = conn.query_row("SELECT sha256 FROM file_edits WHERE run_id = ?1", [run_id], |r| r.get(0)).map_err(err)?;
-            if sha != sha256 {
-                return Err(format!("《{}》在这之间被改过了：重新读一遍再改", t.name));
-            }
-        }
-        None => {
-            let (direct, held) = gate_columns(gate);
-            conn.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total, direct, held) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![run_id, t.path, t.name, kind, sha256, total, direct, held]).map_err(err)?;
-        }
-    }
-    Ok(())
+    kind.starts_with("new-")
 }
 
 /// file_edits.direct and .held for a gate.
@@ -322,21 +139,6 @@ pub fn gate_columns(gate: Gate) -> (bool, Option<&'static str>) {
         Gate::Direct => (true, None),
         Gate::Held(why) => (false, Some(why)),
     }
-}
-
-/// One change to `t` (paragraph `i`, 0-based) into the reply's card: the card gets the file's state (and `gate`) when
-/// first changed; a reply changes one file; the same paragraph again replaces its change.
-pub fn propose_change(conn: &Connection, run_id: i64, t: &Target, doc: &Doc, i: usize, before: &str, after: &str, gate: Gate) -> Result<(), String> {
-    card_for(conn, run_id, t, doc.kind, &doc.sha256, doc.items.len() as i64, gate)?;
-    let n = i as i64 + 1;
-    if conn.execute("UPDATE file_edit_items SET before = ?3, after = ?4 WHERE run_id = ?1 AND paragraph = ?2", params![run_id, n, before, after]).map_err(err)? == 0 {
-        conn.execute(
-            "INSERT INTO file_edit_items (run_id, position, paragraph, before, after) VALUES (?1, (SELECT coalesce(max(position) + 1, 0) FROM file_edit_items WHERE run_id = ?1), ?2, ?3, ?4)",
-            params![run_id, n, before, after],
-        )
-        .map_err(err)?;
-    }
-    Ok(())
 }
 
 /// Saving a new file whose card isn't the engine's (drafts.rs writes those): one from before, refused.
@@ -395,6 +197,7 @@ pub fn in_history(edit: Option<&FileEdit>) -> String {
             (None, Some(super::fileundo::PROTECTED)) => "等用户确认（受保护的地方）".to_string(),
             (None, Some(super::fileundo::DEV)) => "等用户确认（开发版）".to_string(),
             (None, Some(super::fileundo::BIG)) => "等用户确认（文件太大）".to_string(),
+            (None, Some(super::fileundo::CONFIRM)) => "等用户确认（这种改动每次都先问）".to_string(),
             _ => "等用户确认".to_string(),
         },
     };
@@ -404,7 +207,7 @@ pub fn in_history(edit: Option<&FileEdit>) -> String {
 pub fn edit_of(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, String> {
     let Some(mut e) = conn
         .query_row(
-            &format!("SELECT path, name, kind, total, state, error, direct, held, state = 'written' AND after_sha256 IS NOT NULL AND (snapshot IS NOT NULL OR kind IN ('{NEW_WORD}', '{NEW_EXCEL}')) AND decided_at >= {} FROM file_edits WHERE run_id = ?1", super::fileundo::since()),
+            &format!("SELECT path, name, kind, total, state, error, direct, held, state = 'written' AND after_sha256 IS NOT NULL AND (snapshot IS NOT NULL OR kind LIKE 'new-%') AND decided_at >= {} FROM file_edits WHERE run_id = ?1", super::fileundo::since()),
             [run_id],
             |r| Ok(FileEdit { run_id, path: r.get(0)?, name: r.get(1)?, kind: r.get(2)?, total: r.get(3)?, state: r.get(4)?, error: r.get(5)?, items: vec![], direct: r.get(6)?, held: r.get(7)?, undoable: r.get::<_, Option<bool>>(8)?.unwrap_or(false) }),
         )
@@ -422,6 +225,9 @@ pub fn edit_of(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, Strin
         .map_err(err)?;
     let rows: Vec<(EditItem, Option<String>)> = rows.collect::<Result<_, _>>().map_err(err)?;
     let last = rows.iter().filter_map(|(i, _)| i.step).max().unwrap_or(0);
+    // each step's request: whether an item's entry can be taken out of it (drafts.rs `removable`)
+    let mut st = conn.prepare("SELECT step, tool, args FROM file_edit_steps WHERE run_id = ?1").map_err(err)?;
+    let steps: Vec<(i64, String, serde_json::Value)> = st.query_map([run_id], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?))).map_err(err)?.filter_map(Result::ok).map(|(k, t, a)| (k, t, serde_json::from_str(&a).unwrap_or_default())).collect();
     let new = is_new(&e.kind);
     e.items = rows.into_iter().map(|(mut i, payload)| {
         if let (Some(step), Some(v)) = (i.step, payload.and_then(|p| serde_json::from_str::<serde_json::Value>(&p).ok())) {
@@ -439,7 +245,8 @@ pub fn edit_of(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, Strin
                 serde_json::Value::String(n) if !n.is_empty() => vec![n.clone()],
                 _ => vec![],
             };
-            i.locked = step < last || (new && step == 1);
+            let removable = steps.iter().find(|s| s.0 == step).is_some_and(|(_, tool, args)| i.op.as_deref().is_some_and(|op| super::drafts::removable(tool, args, op, i.index.unwrap_or(0))));
+            i.locked = step < last || (new && step == 1) || !removable;
             i.preview = s("preview");
             i.note = s("note").filter(|n| !n.is_empty());
         }
@@ -449,38 +256,13 @@ pub fn edit_of(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, Strin
     Ok(Some(e))
 }
 
-/// Writes the ticked changes into the file (atomically: a new file in the same folder, then renamed over it, with the
-/// old one's permissions; the file as it was copied first for 撤销). Refused when the file changed since it was read.
-pub fn write(conn: &Connection, run_id: i64, positions: &[i64], place: &Place) -> Result<FileEdit, String> {
+/// 写入文件 of a card that isn't the engine's (drafts.rs writes those): one from before, refused (its items stay on it).
+pub fn write(conn: &Connection, run_id: i64) -> Result<FileEdit, String> {
     let e = edit_of(conn, run_id)?.filter(|e| !is_new(&e.kind)).ok_or("找不到这些改动")?;
     if e.state != "pending" {
         return Err("这些改动已经处理过了".into());
     }
-    if positions.is_empty() {
-        return Err("至少勾上一段".into());
-    }
-    let path = PathBuf::from(&e.path);
-    let sha: String = conn.query_row("SELECT sha256 FROM file_edits WHERE run_id = ?1", [run_id], |r| r.get(0)).map_err(err)?;
-    if e.kind == EXCEL || e.kind == WORD {
-        // the engine's are written by drafts.rs; this is one from before
-        return Err(OLD.into());
-    }
-    if let Some(app) = place.open(&path) {
-        return Err(format!("先关 {app}"));
-    }
-    let bytes = text_bytes(&path, &e, &sha, positions)?;
-    let (after, snap) = place.replace(run_id, &path, &e.name, &sha, &bytes, None)?;
-    written(conn, run_id, positions, Some((&after, Some(&snap))))
-}
-
-/// A text card's file with the changes at `positions` made, from the file as it is (refused unless it is `sha`).
-pub fn text_bytes(path: &Path, e: &FileEdit, sha: &str, positions: &[i64]) -> Result<Vec<u8>, String> {
-    let doc = read(path)?;
-    if doc.sha256 != sha {
-        return Err(super::fileundo::changed(&e.name));
-    }
-    let picked: Vec<(usize, String)> = e.items.iter().filter(|i| positions.contains(&i.position)).map(|i| (i.paragraph as usize - 1, i.after.clone())).collect();
-    apply(&doc, &picked)
+    Err(OLD.into())
 }
 
 /// The file's new bytes, atomically: a new file in the same folder, then renamed over it, with the old one's
@@ -656,7 +438,7 @@ pub async fn youzi_file_edit_confirm(app: AppHandle, run_id: i64, positions: Vec
     if let Some(done) = replayed(&app, &place, run_id, &positions, None).await {
         return done;
     }
-    app.state::<AppState>().youzi.with_db(|c| write(c, run_id, &positions, &place))
+    app.state::<AppState>().youzi.with_db(|c| write(c, run_id))
 }
 
 /// Saves the new workbook / document a reply made whose saving failed (into its folder, else the Desktop; `positions`
@@ -762,35 +544,13 @@ mod tests {
     }
 
     #[test]
-    fn text_files_keep_their_line_ends_and_encoding() {
-        let dir = crate::db::tests::temp_dir("work-text");
-        let p = dir.join("notes.md");
-        std::fs::write(&p, "# 标题\r\n\r\n第一段，\r\n还是第一段。\r\n\r\n```\r\ncode\r\n\r\nmore\r\n```\r\n\r\n最后一段。\r\n").unwrap();
-        let doc = read(&p).unwrap();
-        assert_eq!(doc.kind, "markdown");
-        assert_eq!(doc.items.iter().map(String::as_str).collect::<Vec<_>>(), ["# 标题", "第一段，\n还是第一段。", "```\ncode\n\nmore\n```", "最后一段。"]);
-        let out = apply(&doc, &[(1, "改好的第一段。".into()), (3, String::new())]).unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), "# 标题\r\n\r\n改好的第一段。\r\n\r\n```\r\ncode\r\n\r\nmore\r\n```\r\n");
-        // UTF-16 stays UTF-16
-        let q = dir.join("u16.txt");
-        let mut bytes = vec![0xFF, 0xFE];
-        bytes.extend("甲\n\n乙".encode_utf16().flat_map(|u| u.to_le_bytes()));
-        std::fs::write(&q, &bytes).unwrap();
-        let doc = read(&q).unwrap();
-        let out = apply(&doc, &[(1, "丙".into())]).unwrap();
-        assert_eq!(decode(&out).unwrap(), ("甲\n\n丙".to_string(), Enc::Utf16 { le: true }));
-        assert!(target(dir.join("x.pdf").to_str().unwrap()).is_err());
-        assert_eq!(target(p.to_str().unwrap()).unwrap().name, "notes.md");
-    }
-
-    #[test]
     fn a_question_keeps_its_file_for_new_versions() {
         use crate::youzi::chat;
         let c = memory_db();
         let dir = crate::db::tests::temp_dir("work-target");
         let p = dir.join("简历.md");
         std::fs::write(&p, "# 简历\n\n三年经验。").unwrap();
-        let t = target(p.to_str().unwrap()).unwrap();
+        let t = Target { path: p.display().to_string(), name: "简历.md".into() };
         // an older question that picked its file
         let b = chat::begin_run(&c, None, "改正式一点", "local:x", "X").unwrap();
         record_target(&c, b.user_id, &t).unwrap();

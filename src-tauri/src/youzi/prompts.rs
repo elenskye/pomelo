@@ -51,7 +51,7 @@ pub struct Sources {
 impl Sources {
     /// A part as I changed it, else the program's.
     pub fn part(&self, key: &str) -> String {
-        self.mine.get(key).cloned().unwrap_or_else(|| default_part(key).unwrap_or_default())
+        self.mine.get(key).map(|m| super::tools::modern(m).into_owned()).unwrap_or_else(|| default_part(key).unwrap_or_default())
     }
 
     /// From pomelo.db: today and the 记数据 part.
@@ -138,11 +138,13 @@ pub const PROMPTS: &[Prompt] = &[
     edit("skill.qbank_resume", "rater-qbank-resume", "技能", || skills::md::default(skills::QBANK_RESUME).to_string(), &[], |s| s.part("skill.qbank_resume")),
     edit("skill.qbank_general", "rater-qbank-general", "技能", || skills::md::default(skills::QBANK_GENERAL).to_string(), &[], |s| s.part("skill.qbank_general")),
     edit("skill.qbank_job", "rater-qbank-job", "技能", || skills::md::default(skills::QBANK_JOB).to_string(), &[], |s| s.part("skill.qbank_job")),
-    // Excel 工具箱 and Word 工具箱 (the engine's write tools, drafts.rs): the system message's line, what a step into the
-    // card says (both toolboxes')
+    // the toolboxes (the engine's write tools, drafts.rs): the system message's line, what a step into the card says
+    // (all the toolboxes')
     entry("skill.excel.files", "Excel 工具箱 · 能改的文件", "技能", false, |_| format!("{}\n{}", skills::toolbox::EXCEL_NOTE, skills::toolbox::EXCEL_NONE)),
     entry("skill.word.files", "Word 工具箱 · 能改的文件", "技能", false, |_| format!("{}\n{}", skills::toolbox::WORD_NOTE, skills::toolbox::WORD_NONE)),
-    entry("skill.excel.card", "Excel、Word 工具箱 · 改好了", "技能", false, |_| format!("{}\n{}\n{}\n{}", super::drafts::CARDED, super::drafts::CARDED_NEW, super::drafts::CARDED_HELD, super::drafts::NOT_CARDED)),
+    entry("skill.pdf.files", "PDF 工具箱 · 能改的文件", "技能", false, |_| format!("{}\n{}\n{}", skills::toolbox::PDF_NOTE, skills::toolbox::PDF_NONE, skills::toolbox::ASKS_NOTE)),
+    entry("skill.text.files", "文本工具箱 · 能改的文件", "技能", false, |_| skills::toolbox::TEXT_NOTE.to_string()),
+    entry("skill.excel.card", "工具箱 · 改好了", "技能", false, |_| format!("{}\n{}\n{}\n{}\n{}", super::drafts::CARDED, super::drafts::CARDED_NEW, super::drafts::CARDED_HELD, super::drafts::CARDED_NEW_HELD, super::drafts::NOT_CARDED)),
     // 对话: reading long attachments in parts (on the conversation's own model)
     edit(reading::EXTRACT_KEY, "分段阅读 · 要点", "对话", || reading::EXTRACTION.to_string(), &[], |s| s.part(reading::EXTRACT_KEY)),
     edit(reading::COMPRESS_KEY, "分段阅读 · 合并", "对话", || reading::COMPRESSION.to_string(), &[], |s| s.part(reading::COMPRESS_KEY)),
@@ -302,8 +304,9 @@ pub fn changed(conn: &Connection, key: &str) -> Result<Option<String>, String> {
 }
 
 /// The part in use: mine, else the program's. What every caller of a changeable part reads.
+/// What I changed is sent with today's tool names (written before 2.1.4: tools/mod.rs `modern`); it stays as I wrote it.
 pub fn part(conn: &Connection, key: &str) -> String {
-    changed(conn, key).ok().flatten().or_else(|| default_part(key)).unwrap_or_default()
+    changed(conn, key).ok().flatten().map(|m| super::tools::modern(&m).into_owned()).or_else(|| default_part(key)).unwrap_or_default()
 }
 
 /// The part in use, read under youzi.db's lock (never call it inside `with_db`).

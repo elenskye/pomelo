@@ -16,10 +16,12 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
-pub const SCHEDULES: &str = "pomelo_schedules";
-pub const SCHEDULE_ADD: &str = "pomelo_schedule_add";
-pub const SCHEDULE_EDIT: &str = "pomelo_schedule_edit";
-pub const SCHEDULE_DELETE: &str = "pomelo_schedule_delete";
+/// 定时任务's one tool; what it does is its `action` (before 2.1.4: four tools, tools/mod.rs `LEGACY`).
+pub const SCHEDULE: &str = "pomelo_schedule";
+pub const LIST: &str = "list";
+pub const ADD: &str = "add";
+pub const EDIT: &str = "edit";
+pub const DELETE: &str = "delete";
 pub const OPEN: &str = "pomelo_open";
 /// The window's event: `{ path, hit }`.
 pub const EVENT: &str = "youzi-open";
@@ -41,40 +43,20 @@ fn when_props() -> Value {
     })
 }
 
-pub fn definition(tool: &str) -> Option<Value> {
-    let (description, mut props, required): (&str, Value, Vec<&str>) = match tool {
-        SCHEDULES => ("列出定时任务：编号、名称、什么时候、开着没有、预设、提示词。改、开关、删之前先列出来认编号。", json!({}), vec![]),
-        SCHEDULE_ADD => (
-            "新建一个定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。名称、什么时候（多久一次和几点）、提示词都要有：我没说的不要编，先问我。建好会在回复下面冒一行，我能撤销。",
-            json!({
-                "name": { "type": "string", "description": "名称，30 字以内，如「下周计划」" },
-                "prompt": { "type": "string", "description": "到点时要做的事，写成对柚子说的话，如「提醒我做下周计划：列出下周的待办和日子」" },
-                "profile": { "type": "string", "description": "用哪个模型预设（手册「预设」里的名字）；我没说不写，跟柚子现在选的" },
-                "into": { "type": "string", "description": "结果写进哪个子对话（它的名字）；我没说不写，接在主对话后面" },
-            }),
-            vec!["name", "every", "at", "prompt"],
-        ),
-        SCHEDULE_EDIT => (
-            "改一个定时任务（只写要改的）：名称、什么时候、提示词、预设、结果写进哪，或者打开、关掉。编号用 pomelo_schedules 查。",
-            json!({
-                "id": { "type": "integer", "description": "定时任务的编号" },
-                "name": { "type": "string", "description": "新名称" },
-                "prompt": { "type": "string", "description": "新提示词" },
-                "profile": { "type": "string", "description": "新预设的名字；写「柚子现在选的」就不再指定" },
-                "into": { "type": "string", "description": "结果改写进哪个子对话（它的名字）；写「主对话」就接回主对话后面" },
-                "enabled": { "type": "boolean", "description": "true 打开，false 关掉" },
-            }),
-            vec!["id"],
-        ),
-        SCHEDULE_DELETE => ("删掉一个定时任务（它跑出来的对话留着）。我明确要删时才用。", json!({ "id": { "type": "integer", "description": "定时任务的编号" } }), vec!["id"]),
-        _ => return None,
-    };
-    if tool == SCHEDULE_ADD || tool == SCHEDULE_EDIT {
-        if let (Some(p), Value::Object(w)) = (props.as_object_mut(), when_props()) {
-            p.extend(w);
-        }
+pub fn definition() -> Value {
+    let mut props = json!({
+        "action": { "type": "string", "enum": [LIST, ADD, EDIT, DELETE] },
+        "id": { "type": "integer", "description": "edit / delete：定时任务的编号（list 列出的）" },
+        "name": { "type": "string", "description": "add / edit：名称，30 字以内，如「下周计划」" },
+        "prompt": { "type": "string", "description": "add / edit：到点时要做的事，写成对柚子说的话，如「提醒我做下周计划：列出下周的待办和日子」" },
+        "profile": { "type": "string", "description": "add / edit：用哪个模型预设（手册「预设」里的名字）；我没说不写，跟柚子现在选的；edit 写「柚子现在选的」就不再指定" },
+        "into": { "type": "string", "description": "add / edit：结果写进哪个子对话（它的名字）；我没说不写，接在主对话后面；edit 写「主对话」就接回去" },
+        "enabled": { "type": "boolean", "description": "edit：true 打开，false 关掉" },
+    });
+    if let (Some(p), Value::Object(w)) = (props.as_object_mut(), when_props()) {
+        p.extend(w);
     }
-    Some(json!({ "type": "function", "function": { "name": tool, "description": description, "parameters": { "type": "object", "properties": props, "required": required } } }))
+    json!({ "type": "function", "function": { "name": SCHEDULE, "description": "定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。做了回复下面冒一行，我能撤销。\n- list：列出来（编号、名称、什么时候、开着没有、预设、提示词）；改、开关、删之前先列出来认编号。\n- add：新建，名称、什么时候（多久一次和几点）、提示词都要有，我没说的不要编，先问我。\n- edit：改一个，只写要改的（名称、什么时候、提示词、预设、写进哪），或者打开、关掉。\n- delete：删掉一个（它跑出来的对话留着），我明确要删时才用。", "parameters": { "type": "object", "properties": props, "required": ["action"] } } })
 }
 
 fn profile_text(c: &Connection, model: &Option<String>) -> String {
@@ -161,12 +143,13 @@ fn with_when(mut i: ScheduleInput, a: &Value) -> ScheduleInput {
     i
 }
 
-/// Runs a 定时任务 tool (list reads; the others are one undoable step each).
-pub fn run_schedule(st: &AppState, tool: &str, arguments: &str) -> Answer {
+/// Runs pomelo_schedule by its `action` (list reads; the others are one undoable step each).
+pub fn run_schedule(st: &AppState, arguments: &str) -> Answer {
     let a: Value = serde_json::from_str(arguments).unwrap_or_default();
-    match tool {
-        SCHEDULES => st.youzi.with_db(|c| listed(c)).map_or_else(|e| Answer::failed("定时任务 · 没列出来", e), |text| Answer { module: Some("youzi".into()), label: "定时任务".into(), state: "ok", text, records: vec![] }),
-        SCHEDULE_ADD => {
+    let action = a["action"].as_str().map(str::trim).unwrap_or("").to_string();
+    match action.as_str() {
+        LIST => st.youzi.with_db(|c| listed(c)).map_or_else(|e| Answer::failed("定时任务 · 没列出来", e), |text| Answer { module: Some("youzi".into()), label: "定时任务".into(), state: "ok", text, records: vec![] }),
+        ADD => {
             let base = ScheduleInput { name: text(&a, "name").unwrap_or_default(), prompt: text(&a, "prompt").unwrap_or_default(), ..Default::default() };
             let input = with_when(base, &a);
             let made = st.with_youzi_undo("柚子：新建定时任务", |c| {
@@ -185,9 +168,9 @@ pub fn run_schedule(st: &AppState, tool: &str, arguments: &str) -> Answer {
                 Err(e) => Answer::failed("定时任务 · 没建成", format!("没建成：{e}")),
             }
         }
-        SCHEDULE_EDIT | SCHEDULE_DELETE => {
-            let Some(id) = int(&a, "id") else { return Answer::failed("定时任务 · 没改成", "要写 id（定时任务的编号，用 pomelo_schedules 查）") };
-            if tool == SCHEDULE_DELETE {
+        EDIT | DELETE => {
+            let Some(id) = int(&a, "id") else { return Answer::failed("定时任务 · 没改成", "要写 id（定时任务的编号，用 action=list 查）") };
+            if action == DELETE {
                 if schedule::current() == Some(id) {
                     return Answer::failed("定时任务 · 没删", "这个定时任务正在运行，等它写完再删。");
                 }
@@ -238,7 +221,7 @@ pub fn run_schedule(st: &AppState, tool: &str, arguments: &str) -> Answer {
                 Err(e) => Answer::failed("定时任务 · 没改成", format!("没改成：{e}")),
             }
         }
-        _ => Answer::failed("没有这个工具", format!("没有 {tool} 这个工具")),
+        other => Answer::failed("定时任务 · 没做", format!("action 写 list / add / edit / delete（「{other}」不是）")),
     }
 }
 
@@ -422,17 +405,17 @@ pub fn mock_time(q: &str) -> Option<String> {
 
 /// The mock model's 自己做 calls for what was said (only among `offered`).
 pub fn mock_calls(q: &str, offered: &[&str], today: &str) -> Vec<(&'static str, Value)> {
-    if offered.contains(&SCHEDULE_ADD) {
+    if offered.contains(&SCHEDULE) {
         if let Some((every, day, at, what)) = mock_schedule(q) {
             let name: String = what.chars().take(12).collect();
-            let mut v = json!({ "name": name, "every": every, "prompt": format!("提醒我{what}") });
+            let mut v = json!({ "action": ADD, "name": name, "every": every, "prompt": format!("提醒我{what}") });
             if let Some(d) = day {
                 v["day"] = json!(d);
             }
             if let Some(t) = at {
                 v["at"] = json!(t);
             }
-            return vec![(SCHEDULE_ADD, v)];
+            return vec![(SCHEDULE, v)];
         }
     }
     if offered.contains(&OPEN) {
@@ -461,7 +444,7 @@ pub fn mock_after_answer(asked: &str, answer: &str, offered: &[&str]) -> Vec<(&'
     let said: String = answer.lines().filter_map(|l| l.strip_prefix("→ ")).collect::<Vec<_>>().join(" ");
     let mut calls = mock_calls(asked, offered, "");
     match calls.first_mut() {
-        Some((SCHEDULE_ADD, v)) if v.get("at").is_none() => match mock_time(&said) {
+        Some((SCHEDULE, v)) if v.get("at").is_none() => match mock_time(&said) {
             Some(t) => {
                 v["at"] = json!(t);
                 calls
@@ -517,24 +500,27 @@ mod tests {
     fn schedules_are_made_changed_and_deleted_one_undo_step_each() {
         let dir = crate::db::tests::temp_dir("own-schedules");
         let st = crate::AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
-        let run = |tool: &str, args: Value| run_schedule(&st, tool, &args.to_string());
+        let run = |action: &str, mut args: Value| {
+            args["action"] = json!(action);
+            run_schedule(&st, &args.to_string())
+        };
         let before = st.youzi.with_db(|c| schedule::list(c, &schedule::now(c)?)).unwrap().len();
         // the week needs its day; a preset that isn't there is refused (nothing made)
-        assert_eq!(run(SCHEDULE_ADD, json!({ "name": "下周计划", "every": "week", "at": "20:00", "prompt": "提醒我做下周计划" })).state, "failed");
-        assert!(run(SCHEDULE_ADD, json!({ "name": "下周计划", "every": "week", "day": 7, "at": "20:00", "prompt": "提醒我做下周计划", "profile": "没有这个" })).text.contains("没有叫「没有这个」的预设"));
-        let a = run(SCHEDULE_ADD, json!({ "name": "下周计划", "every": "week", "day": 7, "at": "20:00", "prompt": "提醒我做下周计划" }));
+        assert_eq!(run(ADD, json!({ "name": "下周计划", "every": "week", "at": "20:00", "prompt": "提醒我做下周计划" })).state, "failed");
+        assert!(run(ADD, json!({ "name": "下周计划", "every": "week", "day": 7, "at": "20:00", "prompt": "提醒我做下周计划", "profile": "没有这个" })).text.contains("没有叫「没有这个」的预设"));
+        let a = run(ADD, json!({ "name": "下周计划", "every": "week", "day": 7, "at": "20:00", "prompt": "提醒我做下周计划" }));
         assert_eq!((a.state, a.label.as_str()), (DONE, "新建定时任务「下周计划」· 每周日 20:00"));
         let id = a.records[0].id;
         let s = st.youzi.with_db(|c| schedule::get(c, id)).unwrap();
         assert_eq!((s.enabled, s.model.clone(), s.prompt.as_str()), (true, None, "提醒我做下周计划"));
-        assert!(run(SCHEDULES, json!({})).text.contains(&format!("编号 {id} · 下周计划 · 每周日 20:00 · 开着 · 预设 柚子现在选的")));
+        assert!(run(LIST, json!({})).text.contains(&format!("编号 {id} · 下周计划 · 每周日 20:00 · 开着 · 预设 柚子现在选的")));
         // switched off and moved to 21:30 in one step; ⌘Z puts both back
-        let a = run(SCHEDULE_EDIT, json!({ "id": id, "enabled": false, "at": "21:30" }));
+        let a = run(EDIT, json!({ "id": id, "enabled": false, "at": "21:30" }));
         assert_eq!(a.label, "关掉定时任务「下周计划」");
         assert_eq!(crate::undo::step_back(&st, false).unwrap().label.as_deref(), Some("柚子：修改定时任务"));
         let s = st.youzi.with_db(|c| schedule::get(c, id)).unwrap();
         assert_eq!((s.enabled, s.rule.at.as_str()), (true, "20:00"));
-        assert_eq!(run(SCHEDULE_DELETE, json!({ "id": id })).state, DONE);
+        assert_eq!(run(DELETE, json!({ "id": id })).state, DONE);
         assert!(st.youzi.with_db(|c| schedule::get(c, id)).is_err());
         crate::undo::step_back(&st, false).unwrap();
         assert!(st.youzi.with_db(|c| schedule::get(c, id)).is_ok());
@@ -548,7 +534,10 @@ mod tests {
     fn private_sides_are_not_named() {
         let dir = crate::db::tests::temp_dir("own-private");
         let st = crate::AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
-        let run = |tool: &str, args: Value| run_schedule(&st, tool, &args.to_string());
+        let run = |action: &str, mut args: Value| {
+            args["action"] = json!(action);
+            run_schedule(&st, &args.to_string())
+        };
         let (_, secret) = st
             .youzi
             .with_db(|c| {
@@ -556,14 +545,14 @@ mod tests {
                 Ok((super::super::library::create_with(c, "晨读", "", None, &setup)?, super::super::library::create_with(c, "心事本", "", None, &setup)?))
             })
             .unwrap();
-        let a = run(SCHEDULE_ADD, json!({ "name": "晨读", "every": "day", "at": "07:00", "prompt": "读一段", "into": "晨读" }));
+        let a = run(ADD, json!({ "name": "晨读", "every": "day", "at": "07:00", "prompt": "读一段", "into": "晨读" }));
         assert_eq!(a.state, DONE);
-        let b = run(SCHEDULE_ADD, json!({ "name": "记一笔", "every": "day", "at": "22:00", "prompt": "问我今天怎样", "into": "心事本" }));
+        let b = run(ADD, json!({ "name": "记一笔", "every": "day", "at": "22:00", "prompt": "问我今天怎样", "into": "心事本" }));
         assert_eq!(b.state, DONE);
         st.youzi.with_db(|c| super::super::library::set_private(c, secret, true)).unwrap();
-        let list = run(SCHEDULES, json!({})).text;
+        let list = run(LIST, json!({})).text;
         assert!(list.contains("写进子对话「晨读」") && list.contains("写进一个私密的子对话") && !list.contains("心事本"), "{list}");
-        let wrong = run(SCHEDULE_ADD, json!({ "name": "x", "every": "day", "at": "07:00", "prompt": "x", "into": "没有这个" })).text;
+        let wrong = run(ADD, json!({ "name": "x", "every": "day", "at": "07:00", "prompt": "x", "into": "没有这个" })).text;
         assert!(wrong.contains("现有：晨读") && !wrong.contains("心事本"), "{wrong}");
     }
 

@@ -544,7 +544,7 @@
   },
   {
     "function": {
-      "description": "按字和按意思一起，跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题；以前聊过的话用 talk_recall。结果带编号 [n]：回答里用到时在那句话后面标出编号；要看某条的全部内容用 pomelo_read。",
+      "description": "按字和按意思一起，跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题；以前聊过的话用 pomelo_recall。结果带编号 [n]：回答里用到时在那句话后面标出编号；要看某条的全部内容用 pomelo_read。",
       "name": "pomelo_search",
       "parameters": {
         "properties": {
@@ -1302,38 +1302,23 @@
   },
   {
     "function": {
-      "description": "按书名查作者、国家、类型、出版年（Wikidata、Open Library）。补书的信息、核对推荐的书时用，一次可以查几本。",
-      "name": "pomelo_find_book",
+      "description": "按名称查书或影视的信息。补信息、核对推荐的书和片子时用，一次可以查几个。\n- book：书的作者、国家、类型、出版年（Wikidata、Open Library）\n- film：电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）",
+      "name": "pomelo_find_work",
       "parameters": {
         "properties": {
           "author": {
-            "description": "作者（知道的话，帮着分辨同名的书）",
+            "description": "book：作者（知道的话，帮着分辨同名的）",
             "type": "string"
           },
-          "titles": {
-            "description": "书名（中文名或原名），最多 5 个",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "titles"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "按名称查电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）。补影视的信息、核对推荐的片子时用，一次可以查几部。",
-      "name": "pomelo_find_film",
-      "parameters": {
-        "properties": {
           "director": {
-            "description": "导演（知道的话）",
+            "description": "film：导演（知道的话）",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "book",
+              "film"
+            ],
             "type": "string"
           },
           "titles": {
@@ -1345,6 +1330,7 @@
           }
         },
         "required": [
+          "kind",
           "titles"
         ],
         "type": "object"
@@ -1402,26 +1388,39 @@
   },
   {
     "function": {
-      "description": "按简历上的经历出面试题（或给已有简历题重写答案），进确认卡片",
-      "name": "pomelo_qbank_resume",
+      "description": "出面试题（或给已有的题重写答案），进确认卡片。\n- resume：按简历上的经历出（materials 写经历名称，不写是简历草稿里的）\n- general：自我介绍、行为题这类通用题\n- job：按投递岗位的 JD 出突击题（job 写岗位的公司或岗位名）",
+      "name": "pomelo_qbank",
       "parameters": {
         "properties": {
+          "category": {
+            "enum": [
+              "resume",
+              "general",
+              "job"
+            ],
+            "type": "string"
+          },
           "count": {
+            "description": "几道",
             "type": "integer"
           },
+          "job": {
+            "description": "job：岗位的公司或岗位名",
+            "type": "string"
+          },
           "materials": {
-            "description": "经历名称，不写是简历草稿里的",
+            "description": "resume：经历名称",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "question": {
-            "description": "改答案：那道题里的字",
+            "description": "给已有的题重写答案：那道题里的字",
             "type": "string"
           },
           "replace": {
-            "description": "重写卡片里还没确认的那道题的答案时写它的编号（如 12-1），按 request 改；出新题不写",
+            "description": "换掉卡片里的哪一条（编号）：按 request 重写那道题的答案；出新题不写",
             "type": "string"
           },
           "request": {
@@ -1429,67 +1428,9 @@
             "type": "string"
           }
         },
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "出自我介绍、行为题这类通用面试题（或给已有通用题重写答案），进确认卡片",
-      "name": "pomelo_qbank_general",
-      "parameters": {
-        "properties": {
-          "count": {
-            "type": "integer"
-          },
-          "question": {
-            "description": "改答案：那道题里的字",
-            "type": "string"
-          },
-          "replace": {
-            "description": "重写卡片里还没确认的那道题的答案时写它的编号（如 12-1），按 request 改；出新题不写",
-            "type": "string"
-          },
-          "request": {
-            "description": "用户原话，不加别的",
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "按投递岗位的 JD 出突击题（或给已有突击题重写答案），进确认卡片",
-      "name": "pomelo_qbank_job",
-      "parameters": {
-        "properties": {
-          "count": {
-            "type": "integer"
-          },
-          "job": {
-            "description": "岗位的公司或岗位名",
-            "type": "string"
-          },
-          "question": {
-            "description": "改答案：那道题里的字",
-            "type": "string"
-          },
-          "replace": {
-            "description": "重写卡片里还没确认的那道题的答案时写它的编号（如 12-1），按 request 改；出新题不写",
-            "type": "string"
-          },
-          "request": {
-            "description": "用户原话，不加别的",
-            "type": "string"
-          }
-        },
-        "required": [],
+        "required": [
+          "category"
+        ],
         "type": "object"
       }
     },
@@ -1633,11 +1574,11 @@
 - 好奇看看：类型 电影、剧集、动漫
 == 技能
 【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
-- general-book-lookup（pomelo_find_book）：要补书的作者、国家、类型，或者推荐书的时候用
+- general-book-lookup（pomelo_find_work，kind=book）：要补书的作者、国家、类型，或者推荐书的时候用
   - 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。
   - 一次可以查几本；知道作者就带上，帮着分辨同名的书。
   - 查不到的就说查不到，不要编。
-- general-film-lookup（pomelo_find_film）：要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用
+- general-film-lookup（pomelo_find_work，kind=film）：要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用
   - 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。
   - 一次可以查几部；知道导演就带上。
   - 查不到的就说查不到，不要编。
@@ -1660,12 +1601,12 @@
 - seeker-toolkit（pomelo_seeker）：问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用
   - 只读。
   - 回答里引用原文，不要改写成新的事实。
-- rater-qbank-resume（pomelo_qbank_resume）：用户要按经历出面试官会追问的题，或给简历题重写答案时用
+- rater-qbank-resume（pomelo_qbank，category=resume）：用户要按经历出面试官会追问的题，或给简历题重写答案时用
   - 没说用哪段经历就用简历草稿里的。
   - 答案写成能直接说出口的口述稿。
-- rater-qbank-general（pomelo_qbank_general）：用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用
+- rater-qbank-general（pomelo_qbank，category=general）：用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用
   - 答案写成能直接说出口的口述稿。
-- rater-qbank-job（pomelo_qbank_job）：用户要为投石问路里的某个岗位准备突击题时用
+- rater-qbank-job（pomelo_qbank，category=job）：用户要为投石问路里的某个岗位准备突击题时用
   - 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。
-- 题库（pomelo_qbank_resume 简历题、pomelo_qbank_general 通用题、pomelo_qbank_job 突击题）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
+- 题库（pomelo_qbank：category=resume 简历题、category=general 通用题、category=job 突击题）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
 == forced [] · reads_files false · verify true · own false

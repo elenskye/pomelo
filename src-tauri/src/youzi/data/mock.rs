@@ -129,7 +129,7 @@ pub fn mock_answer(messages: &[Msg]) -> String {
         let what = if r.contains("新建好了：") { "新建好了" } else { "改好了" };
         return format!("{out}这是开发版的**模拟回答**：{what}，不对就点下面卡片上的撤销。");
     }
-    if results.iter().any(|r| r.contains("这次不直接改")) {
+    if results.iter().any(|r| r.contains("这次不直接改") || r.contains("这次不直接存")) {
         return format!("{out}这是开发版的**模拟回答**：这个文件现在不能直接改，改动放进下面的卡片了，你确认后才写。");
     }
     let carded = results.iter().filter(|r| r.starts_with("已放进确认卡片")).count();

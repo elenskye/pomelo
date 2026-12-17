@@ -28,10 +28,8 @@ pub(super) struct AppHost<'a> {
     /// Its files (读文件) and the 知识库 it may search (查知识库).
     pub(super) materials: Vec<skills::files::Material>,
     pub(super) kb: Option<knowledge::Scope>,
-    /// What Word 工具箱 / 文本工具箱 may change.
-    pub(super) word_files: Vec<skills::toolbox::Editable>,
-    pub(super) text_files: Vec<skills::toolbox::Editable>,
-    pub(super) excel_files: Vec<skills::toolbox::Editable>,
+    /// What the toolboxes may change (Excel, Word, PDF, text: skills/toolbox.rs `editable`).
+    pub(super) editable: Vec<skills::toolbox::Editable>,
     /// Where files are written without a click, and what holds them (fileundo.rs).
     pub(super) place: super::super::fileundo::Place,
     /// Someone may answer a 问我 card (a new file's folder): not a 定时任务, a 委派, 备份's look.
@@ -100,8 +98,8 @@ impl AppHost<'_> {
         Ok(text)
     }
 
-    /// The files this question may hand the engine: its own files (stored copies; a table or document Excel 工具箱 /
-    /// Word 工具箱 may change: the original) and its 知识库's; the file this reply proposed changes to as the card leaves
+    /// The files this question may hand the engine: its own files (stored copies; one a toolbox may change: the
+    /// original) and its 知识库's; the file this reply proposed changes to as the card leaves
     /// it.
     fn engine_files(&self) -> Vec<skills::enginekit::Allowed> {
         let st = self.app.state::<AppState>();
@@ -113,8 +111,8 @@ impl AppHost<'_> {
                     .materials
                     .iter()
                     .filter_map(|m| {
-                        // a file Excel 工具箱 / Word 工具箱 may change: its original as it is now (else the stored copy, read only)
-                        let original = self.excel_files.iter().chain(&self.word_files).any(|f| f.name == m.name).then(|| files::source_of(c, m.artifact).ok().flatten()).flatten().map(std::path::PathBuf::from);
+                        // a file a toolbox may change: its original as it is now (else the stored copy, read only)
+                        let original = self.editable.iter().any(|f| f.name == m.name).then(|| files::source_of(c, m.artifact).ok().flatten()).flatten().map(std::path::PathBuf::from);
                         let path = original.or_else(|| files::path_of(c, &dir, m.artifact).ok())?;
                         Some(skills::enginekit::Allowed { id: m.name.clone(), path, artifact: Some(m.artifact), kb: None })
                     })
@@ -132,7 +130,7 @@ impl AppHost<'_> {
         out
     }
 
-    /// A new file's folder (word_create, excel_create's `folder`): one allowed before (or the Desktop) as it is; one not
+    /// A new file's folder (the `folder` of a write tool that makes a new file): one allowed before (or the Desktop) as it is; one not
     /// allowed yet is asked about with a 问我 card (yes: remembered); otherwise the Desktop and why. (the folder, a word
     /// for the model)
     async fn new_folder(&self, asked: Option<&str>) -> (Option<String>, Option<String>) {
@@ -166,6 +164,19 @@ impl AppHost<'_> {
             Ok(a) => a,
             Err(e) => return failed(e),
         };
+        // a paid call goes out only while the month's bill allows (like a model request)
+        if enginekit::metered(&name) {
+            if let Err(e) = super::super::bill::allow() {
+                return failed(e);
+            }
+        }
+        // 联网搜索 in mock mode: made up here, never Tavily (web.rs)
+        if name == skills::web::TOOL && !real {
+            let before = self.sources.0.len();
+            let a = skills::mock_web(&args, &mut self.sources, budget);
+            publish(self.app, self.shared, &self.sources, before);
+            return a;
+        }
         let allowed = self.engine_files();
         if enginekit::writes(&name) {
             return self.engine_write(&name, &args, &allowed).await;
@@ -214,11 +225,14 @@ impl AppHost<'_> {
     /// Write tools go through drafts.rs, which checks whether Pomelo can put the result into a card.
     async fn engine_write(&mut self, name: &str, args: &serde_json::Value, allowed: &[skills::enginekit::Allowed]) -> data::Answer {
         use skills::enginekit;
-        let (what, files) = match name.split_once('_').map(|(engine, _)| engine) {
-            Some("word") => ("Word 工具箱", self.word_files.as_slice()),
-            Some("excel") => ("Excel 工具箱", self.excel_files.as_slice()),
-            _ => ("引擎", &[][..]),
+        let what = match enginekit::known().engine_of(name) {
+            Some("word") => "Word 工具箱",
+            Some("excel") => "Excel 工具箱",
+            Some("pdf") => "PDF 工具箱",
+            Some("txt") => "文本工具箱",
+            _ => "引擎",
         };
+        let files = self.editable.as_slice();
         let failed = |text: String| data::Answer::failed(format!("{what} · {name} · 没成"), format!("没成：{text}"));
         if self.reads_only {
             return failed("你只能读文件，不能改或新建。".into());
@@ -226,7 +240,7 @@ impl AppHost<'_> {
         // a new file's folder: Pomelo's own argument, decided (asked) here
         let mut args = args.clone();
         let mut folder_note = None;
-        if name == super::super::drafts::CREATE || name == super::super::drafts::WORD_CREATE {
+        if enginekit::makes_new(name) {
             let asked = args.as_object_mut().and_then(|o| o.remove("folder")).and_then(|f| f.as_str().map(str::to_string));
             let (folder, note) = self.new_folder(asked.as_deref()).await;
             if let Some(f) = folder {
@@ -455,7 +469,7 @@ impl Host for AppHost<'_> {
                 publish(self.app, self.shared, &self.sources, before);
                 a
             }
-            Some(H::Memory) => memory::run_tool(self.app, &call.name, &call.arguments, self.shared.reply_id).await,
+            Some(H::Memory) => memory::run_tool(self.app, &call.arguments, self.shared.reply_id).await,
             Some(H::Mine) => {
                 let on = self.app.state::<AppState>().youzi.with_db(|c| skills::mine::list(c)).unwrap_or_default().into_iter().filter(|m| m.enabled).collect::<Vec<_>>();
                 let text = skills::mine::read(&on, &call.arguments);
@@ -516,24 +530,6 @@ impl Host for AppHost<'_> {
                 publish(self.app, self.shared, &self.sources, before);
                 a
             }
-            Some(H::Text) if self.reads_only && !matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("files" | "read")) => {
-                data::Answer::failed("工具箱 · 只能读", "你只能列出和读文件（view 用 files 或 read），不能改或新建。")
-            }
-            Some(H::Text) => {
-                let files = &self.text_files;
-                let st = self.app.state::<AppState>();
-                let place = &self.place;
-                let (a, changed) = st
-                    .youzi
-                    .with_db(|c| Ok(skills::toolbox::run(c, self.shared.run_id, files, &call.arguments, budget, place)))
-                    .unwrap_or_else(|e| (data::Answer::failed("工具箱 · 没成", format!("没成：{e}")), false));
-                if changed {
-                    if let Ok(Some(edit)) = st.youzi.with_db(|c| work::edit_of(c, self.shared.run_id)) {
-                        let _ = self.shared.channel.send(StreamEvent::Edit { edit });
-                    }
-                }
-                a
-            }
             Some(H::JanitorLook) => {
                 let (app, args) = (self.app.clone(), call.arguments.clone());
                 tauri::async_runtime::spawn_blocking(move || janitor::look(&app, &args, budget)).await.unwrap_or_else(|e| data::Answer::failed("DevJanitor · 没看成", e.to_string()))
@@ -571,7 +567,7 @@ impl Host for AppHost<'_> {
                 a
             }
             Some(H::Schedule) => {
-                let a = super::super::own::run_schedule(&self.app.state::<AppState>(), &call.name, &call.arguments);
+                let a = super::super::own::run_schedule(&self.app.state::<AppState>(), &call.arguments);
                 if a.state == super::super::own::DONE {
                     let _ = self.app.emit("youzi-schedules", ());
                 }
@@ -580,7 +576,7 @@ impl Host for AppHost<'_> {
             Some(H::Open) => super::super::own::open(self.app, &self.access, &call.arguments),
             Some(H::Ask) => self.ask_me(call).await,
             Some(H::Qbank) => {
-                let (a, run) = skills::qbank::run(self.app, &self.access, self.shared.run_id, &self.cards, &call.name, &call.arguments).await;
+                let (a, run) = skills::qbank::run(self.app, &self.access, self.shared.run_id, &self.cards, &call.arguments).await;
                 self.send_card(run);
                 a
             }

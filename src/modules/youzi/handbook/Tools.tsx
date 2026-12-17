@@ -106,7 +106,8 @@ export function ToolDialog(props: { tool: HandbookTool; onClose: () => void }) {
         {t.fields.length > 0 && (
           <p className="flex flex-wrap items-center gap-1.5 text-xs">
             {t.fields.map((f) => (
-              <span key={f.name} className="pm-chip pm-cat-sky pm-tip-host">
+              <span key={`${f.when ?? ""}:${f.name}`} className="pm-chip pm-cat-sky pm-tip-host">
+                {f.when && <span className="mr-1 font-mono text-muted-foreground">{f.when}</span>}
                 {f.label}
                 {f.required && <span className="text-destructive">*</span>}
                 {f.ask && <Tip>{f.ask}</Tip>}

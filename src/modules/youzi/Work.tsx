@@ -2,10 +2,10 @@
 // the reply's end: no ticks, the changes read-only, then 已写入 + 撤销 + open / reveal (DoneBar; 撤销 asks 「改过 · 照样撤销」
 // when the file changed since; 已撤销 greys it). A `held` one (open in Word / Excel, protected…: a marker in its header)
 // is the card as before — each changed paragraph as a diff with its tick, 写入文件 writes the ticked ones (refused when
-// it changed meanwhile, or is still open). Excel 工具箱's and Word 工具箱's (the engine's excel_* / word_*, drafts.rs:
+// it changed meanwhile, or is still open). The toolboxes' (the engine's excel_* / word_* / pdf_* / txt_*, drafts.rs:
 // items with `step`) — EngineCard: step by step, one tick per `op` + `index` with its follow items under it, `locked`
-// ones stay ticked; a new workbook / document goes onto the Desktop or the folder allowed (no name, no picker). Excel and
-// Word cards from before 2.1.0 (no steps) still show, marked 旧; cards from before 2.1.0 P6 have no 撤销. An older
+// ones stay ticked; a new file goes onto the Desktop or the folder allowed (no name, no picker). Cards without steps
+// (Pomelo's own Excel / Word / 文本工具箱 from before) still show, marked 旧; cards from before 2.1.0 P6 have no 撤销. An older
 // question shows the file it picked (EditFileTag). 保存为 Word — any finished reply into a .docx (the cited sources at
 // the end) in a folder chosen here (remembered), then 打开 / 在访达中显示.
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -37,7 +37,11 @@ export function EditFileTag(props: { target: EditTarget }) {
   );
 }
 
-const HELD: Record<string, string> = { open: "开着", protected: "受保护", dev: "开发版", big: "太大" };
+const HELD: Record<string, string> = { open: "开着", protected: "受保护", dev: "开发版", big: "太大", confirm: "先确认" };
+
+/** A new file's kind, as its header says it. */
+const NEW_KIND: Record<string, string> = { "new-excel": "Excel", "new-word": "Word", "new-pdf": "PDF" };
+const isNewKind = (kind: string) => kind.startsWith("new-");
 
 /** A held card's header marker: why it waits for a click. */
 function Held(props: { edit: FileEdit }) {
@@ -107,12 +111,11 @@ function DoneBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => v
 /** Under a reply: a new document or workbook from before 2.1.0 (no engine steps) — its name and text, 旧. */
 function NewWordCard(props: { edit: FileEdit; streaming: boolean; onChanged: () => void; old?: boolean }) {
   const { edit } = props;
-  const excel = edit.kind === "new-excel";
   const content = edit.items[0]?.after ?? "";
   return (
     <div data-find-skip className={cardClass(edit)}>
       <p className="flex items-center gap-1.5 border-b px-3 py-2 text-xs text-muted-foreground">
-        <FilePlus2 size={12} /> 新建 {excel ? "Excel" : "Word"}「{edit.name}」
+        <FilePlus2 size={12} /> 新建 {NEW_KIND[edit.kind] ?? ""}「{edit.name}」
       </p>
       <div className="-m-1 max-h-60 overflow-y-auto p-1">
         <div className="px-3 py-2">
@@ -169,10 +172,9 @@ function SaveBar(props: { edit: FileEdit; streaming: boolean; onChanged: () => v
 /** Under a reply: the changes it proposes to a file (or a new Word document). */
 export function EditCard(props: { edit: FileEdit; streaming: boolean; onChanged: () => void }) {
   if (props.edit.items.some((i) => i.step != null)) return <EngineCard {...props} />;
-  // an Excel or Word card from before 2.1.0 (no engine steps): it can't be written any more, so no button that only refuses
-  const old = props.edit.kind === "excel" || props.edit.kind === "new-excel" || props.edit.kind === "word" || props.edit.kind === "new-word";
-  if (props.edit.kind === "new-word" || props.edit.kind === "new-excel") return <NewWordCard {...props} old={old} />;
-  return <ChangesCard {...props} old={old} />;
+  // a card from before (no engine steps: Pomelo's own toolboxes): it can't be written any more, so no button that only refuses
+  if (isNewKind(props.edit.kind)) return <NewWordCard {...props} old />;
+  return <ChangesCard {...props} old />;
 }
 
 /** An engine card's tick: a step's `op` + `index` (its own items, then the ones that follow it), or the `unit` drafts.rs gives entries that share an item; an item without `op` stands alone. */
@@ -196,8 +198,7 @@ function unitsOf(items: EditItem[]): { step: number; units: Unit[] }[] {
 function EngineCard(props: { edit: FileEdit; streaming: boolean; onChanged: () => void }) {
   const { edit } = props;
   const toast = useToast();
-  const isNew = edit.kind === "new-excel" || edit.kind === "new-word";
-  const excel = edit.kind === "new-excel";
+  const isNew = isNewKind(edit.kind);
   const [off, setOff] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const pending = edit.state === "pending";
@@ -224,7 +225,7 @@ function EngineCard(props: { edit: FileEdit; streaming: boolean; onChanged: () =
       <p className="flex items-center gap-1.5 border-b px-3 py-2 text-xs text-muted-foreground">
         {isNew ? (
           <>
-            <FilePlus2 size={12} /> 新建 {excel ? "Excel" : "Word"}「{edit.name}」
+            <FilePlus2 size={12} /> 新建 {NEW_KIND[edit.kind] ?? ""}「{edit.name}」
           </>
         ) : (
           <>

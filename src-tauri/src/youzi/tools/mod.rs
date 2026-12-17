@@ -14,6 +14,13 @@
 //! - Every 自己做 / 提议 tool has a field list (`fields`): what it needs from me. A call that leaves out a
 //!   required one isn't run: the model is told 「缺：…」 and to ask (问我 when offered, else in its reply), never to
 //!   make it up (`missing`); that round doesn't count as a lookup round (chat.rs).
+//! - One tool for one family (2.1.4): 记忆本 (`pomelo_memory`), 定时任务 (`pomelo_schedule`) by `action`; the 题库 SKILLs
+//!   (`pomelo_qbank`) by `category`; 书单 / 影单检索 (`pomelo_find_work`) by `kind`. That parameter is the entry's
+//!   `selector`: its enum holds only what this reply has (a skill that is off, a read-only place), a call outside it
+//!   isn't run (`outside`); a field that belongs to one action says so (`Field::when`).
+//! - Every tool's name starts with pomelo_ (the engine's are its own). Old names (before 2.1.4) are in `LEGACY`, the only
+//!   table of them: 我的技能's ticks, cards, the prompts I changed and a model that still writes one go through it
+//!   (`current`, `current_call`, `modern`); what was saved with an old name (「查了」, cards) shows as it was.
 
 #[cfg(test)]
 mod tests;
@@ -27,7 +34,7 @@ use super::assistants::rater::record;
 use super::cite;
 use super::data;
 use super::own;
-use super::skills::{self, enginekit, mine, qbank, toolbox, Env, Skill};
+use super::skills::{self, enginekit, mine, qbank, Env, Skill};
 use crate::modules::custom::Template;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -176,10 +183,9 @@ pub enum Handler {
     Ask,
     File,
     Kb,
-    Text,
     Seeker,
     Qbank,
-    /// 书单 / 影单检索, 联网搜索 (skills::run).
+    /// 书单 / 影单检索 (skills::run).
     Lookup,
     Engine,
     JanitorLook,
@@ -207,7 +213,7 @@ pub enum Handler {
 }
 
 /// One thing a 自己做 / 提议 tool needs from me: its parameter (`a|b`: any of them will do), what it is called, whether
-/// the call must have it, how to ask for it.
+/// the call must have it, how to ask for it, and the actions it is for (`a|b`; empty: all of them).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Field {
     pub name: &'static str,
@@ -215,14 +221,27 @@ pub struct Field {
     pub required: bool,
     #[serde(skip_serializing_if = "str::is_empty")]
     pub ask: &'static str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub when: &'static str,
 }
 
 const fn need(name: &'static str, label: &'static str, ask: &'static str) -> Field {
-    Field { name, label, required: true, ask }
+    Field { name, label, required: true, ask, when: "" }
 }
 const fn may(name: &'static str, label: &'static str) -> Field {
-    Field { name, label, required: false, ask: "" }
+    Field { name, label, required: false, ask: "", when: "" }
 }
+
+impl Field {
+    /// Only for these actions (`a|b`).
+    const fn on(mut self, when: &'static str) -> Field {
+        self.when = when;
+        self
+    }
+}
+
+/// The parameter that picks what a merged tool does.
+pub const ACTION: &str = "action";
 
 /// What `define` gets: this reply's access, scene, situation and the skills it has.
 pub struct Offering<'a> {
@@ -245,8 +264,10 @@ pub struct Spec {
     /// The switch that governs it (发给云端, hidden), as the 手册 names it.
     pub gate: Option<&'static str>,
     pub scenes: &'static [Scene],
-    /// The skill it belongs to (a key of skills::SKILLS).
-    pub skill: Option<&'static str>,
+    /// The skills it belongs to (keys of skills::SKILLS; 书单 and 影单检索 share one tool, so do the three 题库 SKILLs).
+    pub skills: &'static [&'static str],
+    /// A merged tool's parameter that picks what it does (`action`, `category`, `kind`): its enum is what this reply has.
+    pub selector: Option<&'static str>,
     pub handler: Handler,
     /// What it needs from me (自己做 / 提议; tests.rs checks every one has a list).
     pub fields: &'static [Field],
@@ -265,13 +286,15 @@ const JANITOR: &[Scene] = &[Scene::Janitor];
 /// A conversation only (no 定时任务, no 复盘记录).
 const MAIN: &[Scene] = &[Scene::Chat];
 /// The PDF 工具箱 (all the engine's): not for a 定时任务 (it has no files of its own); Worker's free ones.
+/// 联网搜索 (the engine's web_* tools; web_tavily stands for the old pomelo_web_search): wherever it was.
+const WEB_SCENES: &[Scene] = ANYWHERE;
 const PDF_SCENES: &[Scene] = &[Scene::Chat, Scene::Record, Scene::Worker];
-/// Excel 工具箱 and Word 工具箱 (the engine's excel_* and word_*): as 文本工具箱, a 定时任务 too (its cards wait in
-/// its conversation); Worker reads only (`offer`).
+/// Excel 工具箱, Word 工具箱 and 文本工具箱 (the engine's excel_*, word_*, txt_*): a 定时任务 too (its cards wait in
+/// its conversation); Worker reads only (`enginekit::Offer::writes`).
 const EXCEL_SCENES: &[Scene] = READS;
 
 const fn spec(name: &'static str, label: &'static str, group: Group, effect: Effect, scenes: &'static [Scene], handler: Handler, define: fn(&Offering) -> Option<Value>) -> Spec {
-    Spec { name, label, group, effect, cost: Cost::Free, gate: None, scenes, skill: None, handler, fields: &[], define }
+    Spec { name, label, group, effect, cost: Cost::Free, gate: None, scenes, skills: &[], selector: None, handler, fields: &[], define }
 }
 
 impl Spec {
@@ -279,12 +302,12 @@ impl Spec {
         self.gate = Some(g);
         self
     }
-    const fn cost(mut self, c: Cost) -> Spec {
-        self.cost = c;
+    const fn skills(mut self, k: &'static [&'static str]) -> Spec {
+        self.skills = k;
         self
     }
-    const fn skill(mut self, k: &'static str) -> Spec {
-        self.skill = Some(k);
+    const fn selector(mut self, p: &'static str) -> Spec {
+        self.selector = Some(p);
         self
     }
     const fn fields(mut self, f: &'static [Field]) -> Spec {
@@ -315,18 +338,34 @@ const F_TRASH: &[Field] = &[need("items", "移哪些", "")];
 const F_COMMAND: &[Field] = &[need("command", "命令", ""), need("what", "做什么", ""), need("deletes", "会删掉什么", ""), need("recoverable", "能不能恢复", "")];
 const F_RULE: &[Field] = &[need("name", "叫什么", ""), need("path", "在哪", ""), need("recognize", "怎么认出来", ""), need("rebuild", "删了怎么重建", "")];
 const F_MOVE: &[Field] = &[need("items", "改名或挪哪些", "")];
-const F_TOOLBOX: &[Field] = &[need("view", "做什么", "")];
-const F_QBANK: &[Field] = &[may("request", "要什么题"), may("count", "几道")];
-const F_SCHEDULE_ADD: &[Field] = &[need("name", "名称", ""), need("every", "多久一次", "问每天、每周几还是每月几号"), need("at", "几点", "问几点（给 08:00、20:00 这样的选项，或用填空题）"), need("prompt", "到点做什么", ""), may("profile", "预设"), may("into", "写进哪个子对话")];
-const F_SCHEDULE_EDIT: &[Field] = &[need("id", "哪个定时任务", "先用 pomelo_schedules 认编号"), may("name", "名称"), may("every|day|month|at", "什么时候"), may("prompt", "到点做什么"), may("profile", "预设"), may("into", "写进哪个子对话"), may("enabled", "开关")];
-const F_SCHEDULE_DELETE: &[Field] = &[need("id", "哪个定时任务", "先用 pomelo_schedules 认编号")];
+const F_QBANK: &[Field] = &[need("category", "哪类题", ""), may("request", "要什么题"), may("count", "几道"), may("materials", "哪些经历").on("resume"), may("job", "哪个岗位").on("job")];
+const F_SCHEDULE: &[Field] = &[
+    need(ACTION, "做什么", ""),
+    need("name", "名称", "").on("add"),
+    need("every", "多久一次", "问每天、每周几还是每月几号").on("add"),
+    need("at", "几点", "问几点（给 08:00、20:00 这样的选项，或用填空题）").on("add"),
+    need("prompt", "到点做什么", "").on("add"),
+    need("id", "哪个定时任务", "先用 action=list 认编号").on("edit|delete"),
+    may("name", "名称").on("edit"),
+    may("every|day|month|at", "什么时候").on("edit"),
+    may("prompt", "到点做什么").on("edit"),
+    may("profile", "预设").on("add|edit"),
+    may("into", "写进哪个子对话").on("add|edit"),
+    may("enabled", "开关").on("edit"),
+];
 const F_OPEN: &[Field] = &[need("page", "打开哪里", ""), may("find", "哪一条"), may("month", "哪个月")];
-const F_MEMO_ADD: &[Field] = &[need("group", "哪个组", ""), need("content", "记什么", "")];
-const F_MEMO_EDIT: &[Field] = &[need("id", "哪一条", ""), may("content", "改成什么"), may("group", "换到哪个组")];
-const F_MEMO_MERGE: &[Field] = &[need("ids", "哪几条", ""), need("content", "合并成什么", ""), may("group", "哪个组")];
-const F_MEMO_MOVE: &[Field] = &[need("id", "哪一条", ""), need("layer", "常驻还是档案", "")];
-const F_MEMO_DELETE: &[Field] = &[need("id", "哪一条", "")];
-const F_MEMO_TIDY: &[Field] = &[];
+const F_MEMORY: &[Field] = &[
+    need(ACTION, "做什么", ""),
+    need("group", "哪个组", "").on("add"),
+    need("content", "记什么", "").on("add"),
+    need("content", "合并成什么", "").on("merge"),
+    need("id", "哪一条", "").on("edit|move|delete"),
+    need("ids", "哪几条", "").on("merge"),
+    need("layer", "常驻还是档案", "").on("move"),
+    may("content", "改成什么").on("edit"),
+    may("group", "换到哪个组").on("edit"),
+    may("group", "哪个组").on("merge"),
+];
 const F_SIDE_OPEN: &[Field] = &[need("name|template", "名字", "问这个子对话叫什么"), may("prompt", "提示词"), may("template", "从哪个模板开")];
 const F_DELEGATE: &[Field] = &[need("agent", "交给谁", ""), need("task", "做什么", ""), may("text", "材料"), may("files", "文件"), may("to", "译成什么语言")];
 const F_KB_ADD: &[Field] = &[need("folder|url", "文件夹或网页", "问要加哪个文件夹或网页"), may("library", "加到哪个库")];
@@ -340,19 +379,21 @@ fn made(o: &Offering, t: Template) -> Option<Value> {
 fn act_of(o: &Offering, tool: &str) -> Option<Value> {
     o.any.then(|| act::definition(tool, o.access)).flatten()
 }
-fn skill_of(o: &Offering, key: &str) -> Option<Value> {
-    o.skills.iter().find(|s| s.key == key).and_then(|s| skills::definition(s))
+/// The tool of these skills, as far as this reply has them (a merged tool's selector lists only those).
+fn skill_of(o: &Offering, keys: &[&str]) -> Option<Value> {
+    let have: Vec<&Skill> = o.skills.iter().filter(|s| keys.contains(&s.key)).copied().collect();
+    skills::definition(&have)
 }
-/// A memory tool: only where the 记忆本 is written (its groups are known then).
-fn memo(o: &Offering, tool: &str) -> Option<Value> {
-    o.situation.memo_groups.as_ref().and_then(|g| super::memory::definition(tool, g))
+/// 记忆本: only where it is written (its groups are known then).
+fn memo(o: &Offering) -> Option<Value> {
+    o.situation.memo_groups.as_ref().map(|g| super::memory::definition(g))
 }
 fn janitor_tool(name: &str) -> Option<Value> {
     janitor::tools().into_iter().find(|t| t["function"]["name"] == name)
 }
 
 const TAVILY: Cost = Cost::Key("Tavily API Key");
-const MATHPIX: Cost = Cost::Asks("Mathpix：一次超过 $0.5 或 24 小时合计超过 $5 先问");
+const MATHPIX: Cost = Cost::Asks("Mathpix：一次超过 $3 或 24 小时合计超过 $20 先问");
 
 pub const SPECS: &[Spec] = &[
     // the modules' views (data.rs MODULES' order)
@@ -408,33 +449,19 @@ pub const SPECS: &[Spec] = &[
     spec(backup::look::BACKUP, "看备份", Group::Agent, Effect::Read, JANITOR, Handler::BackupLook, |_| janitor_tool(backup::look::BACKUP)),
     spec(backup::cards::MOVE, "在硬盘上改名或挪", Group::Agent, Effect::Propose, JANITOR, Handler::JanitorPropose, |_| janitor_tool(backup::cards::MOVE)).fields(F_MOVE),
     // skills (SKILLS' order; the PDF 工具箱's are the engine's)
-    spec("pomelo_find_book", "书单检索", Group::Web, Effect::Read, CHAT, Handler::Lookup, |o| skill_of(o, skills::BOOKS)).skill(skills::BOOKS),
-    spec("pomelo_find_film", "影单检索", Group::Web, Effect::Read, CHAT, Handler::Lookup, |o| skill_of(o, skills::FILMS)).skill(skills::FILMS),
-    spec(skills::WEB_TOOL, "联网搜索", Group::Web, Effect::Read, ANYWHERE, Handler::Lookup, |o| skill_of(o, skills::WEB)).skill(skills::WEB).cost(TAVILY),
-    spec(skills::files::TOOL, "读文件", Group::Files, Effect::Read, READS, Handler::File, |o| skill_of(o, skills::FILES)).skill(skills::FILES),
-    spec(skills::KB_TOOL, "查知识库", Group::Kb, Effect::Read, CHAT, Handler::Kb, |o| skill_of(o, skills::KB)).skill(skills::KB).gate("知识库的文件夹"),
+    spec(skills::WORKS_TOOL, "书单 · 影单检索", Group::Web, Effect::Read, CHAT, Handler::Lookup, |o| skill_of(o, &[skills::BOOKS, skills::FILMS])).skills(&[skills::BOOKS, skills::FILMS]).selector("kind"),
+    spec(skills::files::TOOL, "读文件", Group::Files, Effect::Read, READS, Handler::File, |o| skill_of(o, &[skills::FILES])).skills(&[skills::FILES]),
+    spec(skills::KB_TOOL, "查知识库", Group::Kb, Effect::Read, CHAT, Handler::Kb, |o| skill_of(o, &[skills::KB])).skills(&[skills::KB]).gate("知识库的文件夹"),
     spec(act::kb::TOOL, "往知识库加", Group::Kb, Effect::Propose, MAIN, Handler::KbAdd, |_| Some(act::kb::definition())).fields(F_KB_ADD),
     spec(act::side::TOOL, "开子对话", Group::Side, Effect::Propose, MAIN, Handler::SideOpen, |_| Some(act::side::definition())).fields(F_SIDE_OPEN),
     spec(super::delegate::TOOL, "委派", Group::Delegate, Effect::Own, MAIN, Handler::Delegate, |_| Some(super::delegate::definition())).fields(F_DELEGATE),
-    // 记忆本 (memory.rs): where the 记忆本 is written (the main conversation)
-    spec(super::memory::ADD, "记一条", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::ADD)).fields(F_MEMO_ADD),
-    spec(super::memory::EDIT, "改写", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::EDIT)).fields(F_MEMO_EDIT),
-    spec(super::memory::MERGE, "合并", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::MERGE)).fields(F_MEMO_MERGE),
-    spec(super::memory::MOVE, "挪到档案或常驻", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::MOVE)).fields(F_MEMO_MOVE),
-    spec(super::memory::DELETE, "删掉", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::DELETE)).fields(F_MEMO_DELETE),
-    spec(super::memory::FIND, "找档案", Group::Memory, Effect::Read, MAIN, Handler::Memory, |o| memo(o, super::memory::FIND)),
-    spec(super::memory::TIDY, "现在整理", Group::Memory, Effect::Own, MAIN, Handler::Memory, |o| memo(o, super::memory::TIDY)).fields(F_MEMO_TIDY),
+    // 记忆本 (memory.rs): where it is written (the main conversation, a 子对话 with 写记忆)
+    spec(super::memory::TOOL, "记忆本", Group::Memory, Effect::Own, MAIN, Handler::Memory, memo).fields(F_MEMORY).selector(ACTION),
     // 自己做 (own.rs): a conversation only
-    spec(own::SCHEDULES, "列出定时任务", Group::Schedule, Effect::Read, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULES)),
-    spec(own::SCHEDULE_ADD, "新建定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULE_ADD)).fields(F_SCHEDULE_ADD),
-    spec(own::SCHEDULE_EDIT, "改定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULE_EDIT)).fields(F_SCHEDULE_EDIT),
-    spec(own::SCHEDULE_DELETE, "删定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| own::definition(own::SCHEDULE_DELETE)).fields(F_SCHEDULE_DELETE),
+    spec(own::SCHEDULE, "定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| Some(own::definition())).fields(F_SCHEDULE).selector(ACTION),
     spec(own::OPEN, "打开页面", Group::Open, Effect::Own, MAIN, Handler::Open, |o| Some(own::open_definition(o.access))).fields(F_OPEN).gate("隐藏的模块；芝麻开门不开"),
-    spec(toolbox::TEXT_TOOL, "文本工具箱", Group::Files, Effect::Direct, READS, Handler::Text, |o| skill_of(o, skills::TEXT)).skill(skills::TEXT).fields(F_TOOLBOX),
-    spec(skills::SEEKER_TOOL, "Seeker 资料", Group::Data, Effect::Read, READS, Handler::Seeker, |o| skill_of(o, skills::SEEKER)).skill(skills::SEEKER).gate("Seeker"),
-    spec(qbank::RESUME_TOOL, "出简历题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_RESUME)).skill(skills::QBANK_RESUME).gate("Seeker · Rater").fields(F_QBANK),
-    spec(qbank::GENERAL_TOOL, "出通用题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_GENERAL)).skill(skills::QBANK_GENERAL).gate("Seeker · Rater").fields(F_QBANK),
-    spec(qbank::JOB_TOOL, "出突击题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, skills::QBANK_JOB)).skill(skills::QBANK_JOB).gate("Seeker · Rater").fields(F_QBANK),
+    spec(skills::SEEKER_TOOL, "Seeker 资料", Group::Data, Effect::Read, READS, Handler::Seeker, |o| skill_of(o, &[skills::SEEKER])).skills(&[skills::SEEKER]).gate("Seeker"),
+    spec(qbank::TOOL, "出面试题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, &qbank::SKILLS)).skills(&qbank::SKILLS).gate("Seeker · Rater").fields(F_QBANK).selector(qbank::SELECTOR),
     // Pub2MD's term lookup (its own loop)
     spec(pub2md::SEARCH_TERMS, "查术语", Group::Agent, Effect::Read, &[Scene::Pub2md], Handler::Pub2md, |_| pub2md::definition(pub2md::SEARCH_TERMS)),
     spec(pub2md::FETCH_PAGE, "读网页", Group::Agent, Effect::Read, &[Scene::Pub2md], Handler::Pub2md, |_| pub2md::definition(pub2md::FETCH_PAGE)),
@@ -473,7 +500,10 @@ pub const MISSING: &str = "缺：";
 pub fn missing(name: &str, arguments: &str, can_ask: bool) -> Option<String> {
     let s = spec_of(name)?;
     let args: Value = serde_json::from_str(arguments).ok().filter(Value::is_object)?;
-    let mut left: Vec<(&str, &str)> = s.fields.iter().filter(|f| f.required && !f.name.split('|').any(|k| present(&args[k]))).map(|f| (f.label, f.ask)).collect();
+    // a field of one action counts only for that action
+    let picked = args[s.selector.unwrap_or(ACTION)].as_str().map(str::trim).unwrap_or("");
+    let applies = |f: &&Field| f.when.is_empty() || f.when.split('|').any(|w| w == picked);
+    let mut left: Vec<(&str, &str)> = s.fields.iter().filter(applies).filter(|f| f.required && !f.name.split('|').any(|k| present(&args[k]))).map(|f| (f.label, f.ask)).collect();
     left.extend(also_needed(name, &args));
     if left.is_empty() {
         return None;
@@ -492,21 +522,119 @@ pub fn missing(name: &str, arguments: &str, can_ask: bool) -> Option<String> {
 /// year needs its day.
 fn also_needed(name: &str, args: &Value) -> Vec<(&'static str, &'static str)> {
     let every = args["every"].as_str().map(str::trim);
-    if name == own::SCHEDULE_ADD && matches!(every, Some("week" | "month" | "year")) && !present(&args["day"]) {
+    if name == own::SCHEDULE && args[ACTION] == "add" && matches!(every, Some("week" | "month" | "year")) && !present(&args["day"]) {
         return vec![("哪天", "问每周几还是每月几号")];
     }
     vec![]
 }
 
+/// A merged tool called with what this reply doesn't have (a skill that is off): its selector's value isn't in the
+/// enum it was offered with (`offered`: this round's definitions). None: fine, or not a merged tool.
+pub fn outside(name: &str, arguments: &str, offered: &[Value]) -> Option<String> {
+    let key = spec_of(name)?.selector?;
+    let args: Value = serde_json::from_str(arguments).ok()?;
+    let given = args[key].as_str()?.trim();
+    let def = offered.iter().find(|t| t["function"]["name"] == name)?;
+    let allowed: Vec<&str> = def["function"]["parameters"]["properties"][key]["enum"].as_array()?.iter().filter_map(Value::as_str).collect();
+    (!allowed.contains(&given)).then(|| format!("没有调用：{key} 这次只能是 {}（「{given}」这次没有）。", allowed.join(" / ")))
+}
+
+// ---------- old names ----------
+
+/// A tool's name before 2.1.4 and what it is now: the tool, and for a merged one the selector's value it stands for.
+pub struct Renamed {
+    pub old: &'static str,
+    pub new: &'static str,
+    /// (selector, value); ("", "") for a plain rename.
+    pub with: (&'static str, &'static str),
+}
+
+const fn was(old: &'static str, new: &'static str, key: &'static str, value: &'static str) -> Renamed {
+    Renamed { old, new, with: (key, value) }
+}
+
+/// Every old name, the only table of them: 我的技能's ticks, the cards that kept an old name, the prompts I changed, the mock
+/// model and a model that still writes one go through it. MCP's tool names are other Agents' and never change.
+pub const LEGACY: &[Renamed] = &[
+    was("memory_add", super::memory::TOOL, ACTION, "add"),
+    was("memory_edit", super::memory::TOOL, ACTION, "edit"),
+    was("memory_merge", super::memory::TOOL, ACTION, "merge"),
+    was("memory_move", super::memory::TOOL, ACTION, "move"),
+    was("memory_delete", super::memory::TOOL, ACTION, "delete"),
+    was("memory_find", super::memory::TOOL, ACTION, "find"),
+    was("memory_tidy", super::memory::TOOL, ACTION, "tidy"),
+    was("pomelo_schedules", own::SCHEDULE, ACTION, "list"),
+    was("pomelo_schedule_add", own::SCHEDULE, ACTION, "add"),
+    was("pomelo_schedule_edit", own::SCHEDULE, ACTION, "edit"),
+    was("pomelo_schedule_delete", own::SCHEDULE, ACTION, "delete"),
+    was("pomelo_qbank_resume", qbank::TOOL, qbank::SELECTOR, "resume"),
+    was("pomelo_qbank_general", qbank::TOOL, qbank::SELECTOR, "general"),
+    was("pomelo_qbank_job", qbank::TOOL, qbank::SELECTOR, "job"),
+    was("pomelo_find_book", skills::WORKS_TOOL, "kind", "book"),
+    was("pomelo_find_film", skills::WORKS_TOOL, "kind", "film"),
+    was("talk_recall", super::recall::TOOL, "", ""),
+    was("talk_side_open", act::side::TOOL, "", ""),
+    was("search_terms", pub2md::SEARCH_TERMS, "", ""),
+    was("fetch_page", pub2md::FETCH_PAGE, "", ""),
+    was(skills::web::OLD_TOOL, skills::web::TOOL, "", ""),
+];
+
+pub fn renamed(name: &str) -> Option<&'static Renamed> {
+    LEGACY.iter().find(|r| r.old == name)
+}
+
+/// A tool's name as it is now.
+pub fn current(name: &str) -> &str {
+    renamed(name).map_or(name, |r| r.new)
+}
+
+/// A call under an old name as the tool it is now (a merged one gets its selector, unless the call gave one); None: not
+/// an old name.
+pub fn current_call(name: &str, arguments: &str) -> Option<(String, String)> {
+    let r = renamed(name)?;
+    let mut args: Value = serde_json::from_str(arguments).ok().filter(Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+    if !r.with.0.is_empty() && !present(&args[r.with.0]) {
+        args[r.with.0] = Value::String(r.with.1.into());
+    }
+    Some((r.new.to_string(), args.to_string()))
+}
+
+/// A text written with old tool names (a prompt or skill I changed before 2.1.4) with today's: 「用 memory_edit 改写」 →
+/// 「用 pomelo_memory（action=edit）改写」. Only whole names (letters, digits and _ around them don't belong to one).
+pub fn modern(text: &str) -> std::borrow::Cow<'_, str> {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    if !LEGACY.iter().any(|r| text.contains(r.old)) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 32);
+    let mut rest = text;
+    while let Some(start) = rest.find(word) {
+        let len = rest[start..].find(|c: char| !word(c)).unwrap_or(rest.len() - start);
+        let w = &rest[start..start + len];
+        out.push_str(&rest[..start]);
+        match renamed(w) {
+            Some(r) if r.with.0.is_empty() => out.push_str(r.new),
+            Some(r) => out.push_str(&format!("{}（{}={}）", r.new, r.with.0, r.with.1)),
+            None => out.push_str(w),
+        }
+        rest = &rest[start + len..];
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
+}
+
 /// Who may get a skill's tools: its tool's entry's scenes (the PDF 工具箱's, which has no entry of its own: `PDF_SCENES`).
 fn skill_scenes(key: &str) -> &'static [Scene] {
+    if key == skills::WEB {
+        return WEB_SCENES;
+    }
     if key == skills::PDF {
         return PDF_SCENES;
     }
-    if key == skills::EXCEL || key == skills::WORD {
+    if key == skills::EXCEL || key == skills::WORD || key == skills::TEXT {
         return EXCEL_SCENES;
     }
-    SPECS.iter().find(|s| s.skill == Some(key)).map_or(&[], |s| s.scenes)
+    SPECS.iter().find(|s| s.skills.contains(&key)).map_or(&[], |s| s.scenes)
 }
 
 /// What a reply has around it besides the scene.
@@ -545,7 +673,10 @@ impl Situation {
 
 /// A skill's group in the 手册 (its tool's; the PDF 工具箱's is 文件和工具箱).
 fn skill_group(key: &str) -> Group {
-    SPECS.iter().find(|s| s.skill == Some(key)).map_or(Group::Files, |s| s.group)
+    if key == skills::WEB {
+        return Group::Web;
+    }
+    SPECS.iter().find(|s| s.skills.contains(&key)).map_or(Group::Files, |s| s.group)
 }
 
 /// Some module or made module has a tool (`Offering::any`).
@@ -591,7 +722,7 @@ fn chosen(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, s: 
     offered.retain(|sk| sk.key == skills::KB || s.has(skill_group(sk.key)) || also.iter().any(|a| a == sk.key));
     // 「Seeker 资料」: not when both Seeker and Rater are hidden; the 题库 SKILLs not when Rater is
     offered.retain(|sk| sk.key != skills::SEEKER || [data::SEEKER, data::RATER].iter().any(|m| !access.hidden.iter().any(|h| h == m)));
-    offered.retain(|sk| qbank::category(sk.tool).is_none() || !access.hidden.iter().any(|h| h == data::RATER));
+    offered.retain(|sk| !qbank::SKILLS.contains(&sk.key) || !access.hidden.iter().any(|h| h == data::RATER));
     offered
 }
 
@@ -601,7 +732,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let used = mine_in_use(youzi, scene, s);
     let ticked: Vec<&str> = used.iter().flat_map(|m| m.tools.iter().map(String::as_str)).collect();
     // a built-in skill's tool (the engine's too) comes with its skill
-    let also: Vec<String> = SPECS.iter().filter(|sp| ticked.contains(&sp.name)).filter_map(|sp| sp.skill).chain(ticked.iter().filter(|n| enginekit::is_tool(n)).map(|n| enginekit::skill_of(n))).map(String::from).collect();
+    let also: Vec<String> = SPECS.iter().filter(|sp| ticked.contains(&sp.name)).flat_map(|sp| sp.skills.iter().copied()).chain(ticked.iter().filter(|n| enginekit::is_tool(n)).map(|n| enginekit::skill_of(n))).map(String::from).collect();
     let skills_now = chosen(youzi, env, access, scene, s, &also);
     let any = any_data(access);
     let o = Offering { access, situation: s, skills: &skills_now, mine: &used, any };
@@ -612,13 +743,9 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables, docs: s.ctx.docs }));
     keep_payable(env, &mut tools);
     if scene == Scene::Worker {
-        // Worker: the toolboxes list and read only; nothing that costs money by the call (nobody to ask)
-        tools.retain(|t| t["function"]["name"].as_str().is_none_or(|n| !enginekit::metered(n)));
-        for t in tools.iter_mut().filter(|t| t["function"]["name"].as_str() == Some(toolbox::TEXT_TOOL)) {
-            if let Some(view) = t["function"]["parameters"]["properties"].get_mut("view") {
-                view["enum"] = serde_json::json!(["files", "read"]);
-            }
-        }
+        // Worker: the toolboxes list and read only; nothing that costs money by the call (nobody to ask) but 联网搜索's
+        // search, which it always had (a search the engine would ask about first fails: nobody can say yes)
+        tools.retain(|t| t["function"]["name"].as_str().is_none_or(|n| !enginekit::metered(n) || n == skills::web::TOOL));
     }
     if scene == Scene::Janitor {
         // 1.3's order: DevJanitor's 问我 after its 联网搜索
@@ -631,7 +758,8 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
         return None;
     }
     let asked: &[String] = if scene == Scene::Janitor { &[] } else { &s.asked };
-    let forced: Vec<String> = skills_now.iter().filter(|sk| asked.iter().any(|a| a == sk.key)).map(|sk| sk.tool.to_string()).collect();
+    let mut forced: Vec<String> = skills_now.iter().filter(|sk| asked.iter().any(|a| a == sk.key)).map(|sk| sk.tool.to_string()).collect();
+    forced.dedup();
     let names: Vec<&str> = tools.iter().filter_map(|t| t["function"]["name"].as_str()).collect();
     let skilled = [skills::instructions_in(youzi, &skills_now, asked, &names), mine::instructions(&used, asked)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
     let verify = scene != Scene::Janitor && skills::verifies(&skills_now);
@@ -675,7 +803,7 @@ pub fn with_writing(plan: &mut Plan, pomelo: &Connection, access: &data::Access,
 }
 
 /// The engine tools that cost money stay only in the real app (mock mode has no simulated service through the engine):
-/// Mathpix with its keys, Tavily's with 联网搜索's.
+/// Mathpix with its keys, Tavily's with 联网搜索's. Mock mode keeps web_tavily: Pomelo makes its results up (web.rs).
 fn keep_payable(env: Env, tools: &mut Vec<Value>) {
     let keys = env.keys;
     let real = env.mode == super::Mode::Real;
@@ -683,7 +811,7 @@ fn keep_payable(env: Env, tools: &mut Vec<Value>) {
     let tavily = real && keys.has(skills::web::ACCOUNT);
     tools.retain(|t| {
         let Some(n) = t["function"]["name"].as_str() else { return true };
-        !enginekit::metered(n) || if enginekit::MATHPIX.contains(&n) { mathpix } else { tavily }
+        !enginekit::metered(n) || if enginekit::MATHPIX.contains(&n) { mathpix } else { tavily || (!real && n == skills::web::TOOL) }
     });
 }
 
@@ -708,8 +836,8 @@ pub struct Listed {
     pub cost: Option<String>,
     pub gate: Option<&'static str>,
     pub who: Vec<&'static str>,
-    /// The skill's name (general-pdf-toolkit…).
-    pub skill: Option<&'static str>,
+    /// The skills' names (general-pdf-toolkit…; a merged tool's joined by 「 · 」).
+    pub skill: Option<String>,
     pub description: String,
     pub params: Vec<Param>,
     /// 自己做 / 提议: what it needs from me.
@@ -742,7 +870,7 @@ fn skill_name(key: &str) -> Option<&'static str> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn listed(name: &str, label: &str, group: Group, effect: Effect, cost: Cost, gate: Option<&'static str>, scenes: &[Scene], skill: Option<&str>, fields: &[Field], def: &Value) -> Listed {
+fn listed(name: &str, label: &str, group: Group, effect: Effect, cost: Cost, gate: Option<&'static str>, scenes: &[Scene], skills: &[&str], fields: &[Field], def: &Value) -> Listed {
     Listed {
         name: name.to_string(),
         label: label.to_string(),
@@ -754,7 +882,7 @@ fn listed(name: &str, label: &str, group: Group, effect: Effect, cost: Cost, gat
         },
         gate,
         who: scenes.iter().map(|s| s.label()).collect(),
-        skill: skill.and_then(skill_name),
+        skill: Some(skills.iter().filter_map(|k| skill_name(k)).collect::<Vec<_>>().join(" · ")).filter(|s| !s.is_empty()),
         description: def["function"]["description"].as_str().unwrap_or("").to_string(),
         params: params_of(def),
         fields: fields.to_vec(),
@@ -773,7 +901,7 @@ pub fn handbook(cat: &enginekit::Catalog) -> Vec<Listed> {
     let all: Vec<&'static Skill> = skills::SKILLS.iter().collect();
     let one = [mine::Mine { id: 0, name: String::new(), description: String::new(), body: String::new(), skill: String::new(), tools: vec![], enabled: true, auto: true }];
     let o = Offering { access: &access, situation: &situation, skills: &all, mine: &one, any: true };
-    let mut out: Vec<Listed> = SPECS.iter().filter_map(|s| (s.define)(&o).map(|def| listed(s.name, s.label, s.group, s.effect, s.cost, s.gate, s.scenes, s.skill, s.fields, &def))).collect();
+    let mut out: Vec<Listed> = SPECS.iter().filter_map(|s| (s.define)(&o).map(|def| listed(s.name, s.label, s.group, s.effect, s.cost, s.gate, s.scenes, s.skills, s.fields, &def))).collect();
     for (_, spec) in &cat.tools {
         let skill = enginekit::skill_of(&spec.name);
         let def = engine_core::overrides::to_openai(std::slice::from_ref(spec)).into_iter().next().unwrap_or_default();
@@ -784,7 +912,8 @@ pub fn handbook(cat: &enginekit::Catalog) -> Vec<Listed> {
             _ => Cost::Free,
         };
         let effect = if enginekit::writes(&spec.name) { Effect::Direct } else { Effect::Read };
-        out.push(listed(&spec.name, &spec.name, group, effect, cost, None, skill_scenes(skill), Some(skill), &[], &def));
+        // its name in Chinese is the engine's own short name (`engine callers` shows the same)
+        out.push(listed(&spec.name, &spec.title, group, effect, cost, None, skill_scenes(skill), &[skill], &[], &def));
     }
     out
 }

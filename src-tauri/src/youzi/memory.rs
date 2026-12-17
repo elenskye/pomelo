@@ -4,7 +4,7 @@
 //!   sessions and schedules' runs, `section`) or archive (档案: per sentence of the main conversation the vector service
 //!   picks `POOL` (cosine ≥ 0.30), the rerank model keeps 6 (`find_archive`); they go after the sentence and are kept with
 //!   the run in `run_memories`).
-//! - 柚子 writes through its tools (自己做, main conversation only: `TOOLS`), one undoable step each, a 「记下了」 line
+//! - 柚子 writes through its tool (自己做, main conversation only: `TOOL`, by `action`), one undoable step each, a 「记下了」 line
 //!   under the reply. Rust turns down: over 80; relative time (今天、下周、最近… `RELATIVE`); what looks like a
 //!   password, an ID or card number, a code (`secret`); the same text as another; a new one too like another (cosine ≥
 //!   0.9: the answer names that one to rewrite). I edit anything in the 手册 (length and secrets checked).
@@ -13,7 +13,7 @@
 //! - 「用到」: each sentence of the main conversation is scored against the pinned layer by the rerank model; those at
 //!   USE_MIN or more get `memo_uses` (bookkeeping, never undone; nothing when the rerank model can't be used).
 //! - 整理 (tidy.rs's pass, the 整理 preset): when the pinned layer is over PINNED_MAX or I asked (pref `memo.tidy`,
-//!   the 手册 or memory_tidy). The model proposes merges, rewrites and moves as JSON; Rust checks each like a tool
+//!   the 手册 or pomelo_memory's tidy). The model proposes merges, rewrites and moves as JSON; Rust checks each like a tool
 //!   call and applies the good ones as one undoable step; pinned memos 60 days old and unused for 60 days (while 用到
 //!   is being recorded at all) go to the archive too, then — still over PINNED_MAX — the longest unused, down to it. A line
 //!   in the main conversation lists what changed (after the reply being written; none for a full book's 整理 that changed
@@ -58,13 +58,16 @@ pub const CHUNKS: i64 = 1;
 /// I asked for a 整理 (a preference: not undone).
 pub const TIDY_PREF: &str = "memo.tidy";
 
-pub const ADD: &str = "memory_add";
-pub const EDIT: &str = "memory_edit";
-pub const MERGE: &str = "memory_merge";
-pub const MOVE: &str = "memory_move";
-pub const DELETE: &str = "memory_delete";
-pub const FIND: &str = "memory_find";
-pub const TIDY: &str = "memory_tidy";
+/// 柚子's one tool for it; what it does is its `action` (before 2.1.4: seven tools, tools/mod.rs `LEGACY`).
+pub const TOOL: &str = "pomelo_memory";
+pub const ADD: &str = "add";
+pub const EDIT: &str = "edit";
+pub const MERGE: &str = "merge";
+pub const MOVE: &str = "move";
+pub const DELETE: &str = "delete";
+pub const FIND: &str = "find";
+pub const TIDY: &str = "tidy";
+pub const ACTIONS: [&str; 7] = [ADD, EDIT, MERGE, MOVE, DELETE, FIND, TIDY];
 
 /// What a memo must not say: time that goes stale.
 /// (「下下周」「这周末」「今年年底」 are caught by what they contain; 「周末」「月底」「年底」「上次」「下次」 alone aren't here: 「每个
@@ -403,7 +406,7 @@ pub fn edit(conn: &Connection, id: i64, text: Option<&str>, group: Option<i64>, 
     if let Some(t) = text {
         let content = check(t, by.who != "me")?;
         if let Some(m) = same_text(&tx, &content, &[id])? {
-            return Err(format!("和编号 {} 那条一样：「{}」：要合并就用 {MERGE}。", m.id, m.content));
+            return Err(format!("和编号 {} 那条一样：「{}」：要合并就用 {TOOL}（action={MERGE}）。", m.id, m.content));
         }
         if content != old.content {
             tx.execute(&format!("UPDATE memos SET content = ?1, updated_at = {NOW} WHERE id = ?2"), params![content, id]).map_err(err)?;

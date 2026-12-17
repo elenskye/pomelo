@@ -255,7 +255,7 @@ fn agents(c: &Connection, env: Env) -> Vec<Agent> {
     let seeker = std::iter::once(one("默认", seeker_at(c, "$.model"))).chain(seeker_model::FUNCTIONS.iter().filter_map(|(k, label)| seeker_at(c, &format!("$.features.{k}.model")).map(|m| one(label, Some(m))))).collect();
     let rater = std::iter::once(one("默认", pref_at(c, "rater.options", "$.model"))).chain(qbank::FEATURES.iter().filter_map(|(k, label)| pref_at(c, "rater.options", &format!("$.features.{k}.model")).map(|m| one(label, Some(m))))).collect();
     let mut janitor_tools = tools_of(Scene::Janitor);
-    janitor_tools.extend([super::skills::WEB_TOOL.to_string(), super::ask::TOOL.to_string()]);
+    janitor_tools.extend([super::skills::web::TOOL.to_string(), super::ask::TOOL.to_string()]);
     vec![
         Agent { id: "translate", name: "Translator", profiles: vec![one("翻译", pref_at(c, "assistant.translate", "$.settings.model"))], prompts: prompts::of_owner("Translator"), tools: vec![], flow: flow_of("translate") },
         Agent {
@@ -319,8 +319,8 @@ mod tests {
         assert!(FLOWS.iter().all(|(id, _)| list.iter().any(|a| a.id == *id)));
     }
 
-    /// Worker's tools are what `tools::offer` gives it: the toolboxes (list and read only), the engine's PDF reads; no
-    /// writing, no 问我, nothing paid by the call.
+    /// Worker's tools are what `tools::offer` gives it: the toolboxes' reads (the engine's PDF, text…); no writing, no
+    /// 问我, nothing paid by the call but 联网搜索.
     #[test]
     fn worker_lists_what_it_is_offered() {
         let c = memory_db();
@@ -328,16 +328,15 @@ mod tests {
         let env = Env { mode: crate::youzi::Mode::Mock, keys: &keys };
         let list = agents(&c, env);
         let worker = &list.iter().find(|a| a.id == "worker").unwrap().tools;
-        assert!(worker.iter().any(|t| t == "pdf_read") && worker.iter().any(|t| t == "pomelo_todo") && worker.iter().any(|t| t == skills::toolbox::TEXT_TOOL), "{worker:?}");
-        let toolboxes = [skills::toolbox::TEXT_TOOL];
+        assert!(worker.iter().any(|t| t == "pdf_read") && worker.iter().any(|t| t == "pomelo_todo") && worker.iter().any(|t| t == "txt_read"), "{worker:?}");
         for t in worker {
-            assert!(!enginekit::metered(t) && t != super::super::ask::TOOL, "{t}");
-            assert!(tools::effect(t) == Some(tools::Effect::Read) || toolboxes.contains(&t.as_str()), "{t}");
+            // (联网搜索's web_tavily is paid by the call but a Worker always searched)
+            assert!((!enginekit::metered(t) || t == skills::web::TOOL) && !enginekit::writes(t) && t != super::super::ask::TOOL, "{t}");
+            assert!(tools::effect(t) == Some(tools::Effect::Read), "{t}");
         }
-        // the toolboxes it gets only list and read
+        // the toolboxes it gets only read
         let plan = tools::offer(&c, env, &super::super::data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![], made: vec![] }, Scene::Worker, &tools::Situation { ctx: skills::Ctx { files: true, kb: false, text: true, scheduled: true, pdf: true, tables: true, docs: true }, ..Default::default() }).unwrap();
-        let text = plan.tools.iter().find(|t| t["function"]["name"] == skills::toolbox::TEXT_TOOL).unwrap();
-        assert_eq!(text["function"]["parameters"]["properties"]["view"]["enum"], serde_json::json!(["files", "read"]));
+        assert!(plan.tools.iter().any(|t| t["function"]["name"] == "txt_find"));
         assert!(!plan.tools.iter().any(|t| t["function"]["name"].as_str().is_some_and(enginekit::writes)));
     }
 

@@ -15,7 +15,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const TOOL: &str = "talk_side_open";
+pub const TOOL: &str = "pomelo_side_open";
 pub const MODULE: &str = "side";
 pub const KIND: &str = "side";
 pub const LABEL: &str = "开子对话";
@@ -169,7 +169,8 @@ pub fn replace(conn: &Connection, run_id: i64, position: i64, item: &Item, title
 /// My change on the card before confirming: checked as proposing is.
 pub fn edit(conn: &Connection, run_id: i64, position: i64, mut item: Item) -> Result<(), String> {
     let tool: Option<String> = conn.query_row("SELECT tool FROM card_items WHERE run_id = ?1 AND position = ?2", params![run_id, position], |r| r.get(0)).optional().map_err(err)?;
-    if tool.as_deref() != Some(TOOL) {
+    // a pending item kept under its old name too (tools/mod.rs `LEGACY`)
+    if tool.as_deref().map(crate::youzi::tools::current) != Some(TOOL) {
         return Err("卡片里没有这一条".into());
     }
     let (title, fields) = checked(conn, &mut item)?;

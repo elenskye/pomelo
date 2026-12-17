@@ -1,9 +1,11 @@
-//! fileundo.rs without the engine: 文本工具箱's cards (toolbox.rs) written at the reply's end, 撤销, what holds a file,
-//! new files' folders, the 30 days, the upgrade. Everything in temporary folders (a pretend Desktop, Trash and home).
+//! fileundo.rs: 文本工具箱's cards (the installed engine's txt_edit, drafts.rs; skipped without one) written at the
+//! reply's end, 撤销, what holds a file, new files' folders, the 30 days, the upgrade, a card from before (Pomelo's own
+//! 文本工具箱). Everything in temporary folders (a pretend Desktop, Trash and home).
 
 use super::*;
 use crate::youzi::chat::begin_run;
-use crate::youzi::drafts::{land, Draft};
+use crate::youzi::drafts::{self, land, Draft};
+use crate::youzi::skills::enginekit::{self, Catalog};
 use crate::youzi::skills::toolbox::{self, Editable};
 use crate::youzi::store::tests::memory_db;
 
@@ -14,9 +16,16 @@ fn md(dir: &Path, name: &str, text: &str) -> (PathBuf, Vec<Editable>) {
     (p, files)
 }
 
-fn edit(c: &Connection, run: i64, files: &[Editable], place: &Place, para: u32, text: &str) -> crate::youzi::data::Answer {
-    let args = serde_json::json!({ "view": "edit", "file": files[0].name, "changes": [{ "paragraph": para, "text": text }] }).to_string();
-    toolbox::run(c, run, files, &args, 4000, place).0
+/// txt_edit as a reply calls it: the text for the model, whether the card changed.
+fn edit(c: &Connection, cat: &Catalog, draft: &mut Draft, files: &[Editable], place: &Place, old: &str, new: &str) -> (String, bool) {
+    let args = serde_json::json!({ "file": files[0].name, "edits": [{ "old": old, "new": new }] });
+    let plan = drafts::plan(c, draft, files, "txt_edit", &args, place, cat).unwrap();
+    let mut allowed = vec![];
+    draft.over(&mut allowed);
+    match drafts::call(cat, &plan, &allowed, enginekit::app_and_ledger(crate::youzi::Mode::Mock), &|| false).unwrap() {
+        engine_core::runtime::Called::Done(out) => drafts::settle(c, draft, &plan, &allowed, &out).unwrap(),
+        other => panic!("{other:?}"),
+    }
 }
 
 fn undo(c: &Connection, place: &Place, run: i64, force: bool) -> Result<Undone, String> {
@@ -30,6 +39,7 @@ fn undo(c: &Connection, place: &Place, run: i64, force: bool) -> Result<Undone, 
 
 #[test]
 fn a_text_file_is_written_at_the_end_once_and_undone_byte_for_byte() {
+    let Some(cat) = enginekit::carding_for_tests() else { return };
     let c = memory_db();
     let dir = crate::db::tests::temp_dir("undo-text");
     let place = Place::test(&dir);
@@ -37,11 +47,12 @@ fn a_text_file_is_written_at_the_end_once_and_undone_byte_for_byte() {
     let original = "\u{feff}# 周报\r\n\r\n这周做完了知识库。\r\n\r\n下周做 Work。\r\n";
     let (p, files) = md(&dir, "周报.md", original);
     let run = begin_run(&c, None, "改一下", "local:x", "X").unwrap().run_id;
+    let mut draft = Draft::new(run);
     // several changes in one reply: one copy, of the file before them
-    assert_eq!(edit(&c, run, &files, &place, 2, "这周做完了**知识库**。").state, "ok");
-    assert_eq!(edit(&c, run, &files, &place, 3, "下周做 Excel。").state, "ok");
+    assert!(edit(&c, &cat, &mut draft, &files, &place, "知识库", "**知识库**").1);
+    assert!(edit(&c, &cat, &mut draft, &files, &place, "Work", "Excel").1);
     assert_eq!(std::fs::read_to_string(&p).unwrap(), original, "nothing until the reply ends");
-    let card = land(&c, &place, &Draft::new(run)).unwrap().unwrap();
+    let card = land(&c, &place, &draft).unwrap().unwrap();
     assert!(card.state == "written" && card.direct && card.undoable, "{card:?}");
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "\u{feff}# 周报\r\n\r\n这周做完了**知识库**。\r\n\r\n下周做 Excel。\r\n");
     let copies: Vec<String> = std::fs::read_dir(place.undo.join(run.to_string())).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
@@ -58,13 +69,15 @@ fn a_text_file_is_written_at_the_end_once_and_undone_byte_for_byte() {
 #[test]
 fn the_next_question_knows_the_card_was_written_then_undone() {
     use crate::youzi::chat::{finish, Outcome};
+    let Some(cat) = enginekit::carding_for_tests() else { return };
     let c = memory_db();
     let dir = crate::db::tests::temp_dir("undo-history");
     let place = Place::test(&dir);
     let (p, files) = md(&dir, "验收-笔记.md", "# 笔记\n\n旧的。\n");
     let b = begin_run(&c, None, "改第 2 段", "local:x", "X").unwrap();
-    edit(&c, b.run_id, &files, &place, 2, "新的。");
-    land(&c, &place, &Draft::new(b.run_id)).unwrap().unwrap();
+    let mut draft = Draft::new(b.run_id);
+    edit(&c, &cat, &mut draft, &files, &place, "旧的。", "新的。");
+    land(&c, &place, &draft).unwrap().unwrap();
     finish(&c, b.run_id, b.reply_id, &Outcome { content: "已把第 2 段改成「新的」。".into(), state: "completed", ..Default::default() }).unwrap();
     let last = |c: &Connection| {
         let b = begin_run(c, Some(b.session_id), "改好了吗", "local:x", "X").unwrap();
@@ -77,7 +90,7 @@ fn the_next_question_knows_the_card_was_written_then_undone() {
     // a card turned down, and a reply without one
     let (_, files2) = md(&dir, "别的.md", "# 别的\n\n旧的。\n");
     let b2 = begin_run(&c, Some(b.session_id), "再改一个", "local:x", "X").unwrap();
-    edit(&c, b2.run_id, &files2, &place, 2, "新的。");
+    edit(&c, &cat, &mut Draft::new(b2.run_id), &files2, &place, "旧的。", "新的。");
     work::cancel(&c, b2.run_id).unwrap();
     finish(&c, b2.run_id, b2.reply_id, &Outcome { content: "要改别的，先放着。".into(), state: "completed", ..Default::default() }).unwrap();
     let b3 = begin_run(&c, Some(b.session_id), "谢谢", "local:x", "X").unwrap();
@@ -90,13 +103,15 @@ fn the_next_question_knows_the_card_was_written_then_undone() {
 
 #[test]
 fn undo_after_the_file_changed_asks_first_then_keeps_a_copy_of_now() {
+    let Some(cat) = enginekit::carding_for_tests() else { return };
     let c = memory_db();
     let dir = crate::db::tests::temp_dir("undo-changed");
     let place = Place::test(&dir);
     let (p, files) = md(&dir, "笔记.md", "# 笔记\n\n旧的。\n");
     let run = begin_run(&c, None, "改", "local:x", "X").unwrap().run_id;
-    edit(&c, run, &files, &place, 2, "柚子改的。");
-    land(&c, &place, &Draft::new(run)).unwrap().unwrap();
+    let mut draft = Draft::new(run);
+    edit(&c, &cat, &mut draft, &files, &place, "旧的。", "柚子改的。");
+    land(&c, &place, &draft).unwrap().unwrap();
     std::fs::write(&p, "# 笔记\n\n柚子改的。\n\n我后来加的。\n").unwrap();
     // changed since: nothing done, asked
     assert_eq!(undo(&c, &place, run, false).unwrap(), Undone::Changed);
@@ -110,14 +125,16 @@ fn undo_after_the_file_changed_asks_first_then_keeps_a_copy_of_now() {
 
 #[test]
 fn a_file_changed_before_the_end_is_not_written() {
+    let Some(cat) = enginekit::carding_for_tests() else { return };
     let c = memory_db();
     let dir = crate::db::tests::temp_dir("undo-midway");
     let place = Place::test(&dir);
     let (p, files) = md(&dir, "计划.md", "# 计划\n\n周六去超市。\n");
     let run = begin_run(&c, None, "改", "local:x", "X").unwrap().run_id;
-    edit(&c, run, &files, &place, 2, "周六去公园。");
+    let mut draft = Draft::new(run);
+    edit(&c, &cat, &mut draft, &files, &place, "超市", "公园");
     std::fs::write(&p, "# 计划\n\n周日去超市。\n").unwrap();
-    let card = land(&c, &place, &Draft::new(run)).unwrap().unwrap();
+    let card = land(&c, &place, &draft).unwrap().unwrap();
     assert!(card.state == "pending" && !card.direct && card.error.as_deref().is_some_and(|e| e.contains("被改过")), "{card:?}");
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "# 计划\n\n周日去超市。\n");
 }
@@ -156,6 +173,7 @@ fn a_lock_file_means_open_only_while_its_app_runs() {
 
 #[test]
 fn protected_places_and_mock_modes_outside_are_held_and_vault_is_never_listed() {
+    let Some(cat) = enginekit::carding_for_tests() else { return };
     let c = memory_db();
     let dir = crate::db::tests::temp_dir("undo-held");
     let place = Place::test(&dir);
@@ -169,12 +187,15 @@ fn protected_places_and_mock_modes_outside_are_held_and_vault_is_never_listed() 
     // a protected text file: the card waits; 写入文件 writes it, with 撤销
     let (p, files) = md(&home.join("Documents/Seeker/cv"), "简历.md", "# 简历\n\n三年经验。\n");
     let run = begin_run(&c, None, "改", "local:x", "X").unwrap().run_id;
-    let a = edit(&c, run, &files, &place, 2, "四年经验。");
-    assert!(a.text.contains("受保护") && a.text.contains("写入文件"), "{a:?}");
-    assert!(land(&c, &place, &Draft::new(run)).unwrap().is_none());
+    let mut draft = Draft::new(run);
+    let (text, carded) = edit(&c, &cat, &mut draft, &files, &place, "三年", "四年");
+    assert!(carded && text.contains("受保护") && text.contains("确认卡片"), "{text}");
+    assert!(land(&c, &place, &draft).unwrap().is_none());
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "# 简历\n\n三年经验。\n");
     let pos: Vec<i64> = work::edit_of(&c, run).unwrap().unwrap().items.iter().map(|i| i.position).collect();
-    let written = work::write(&c, run, &pos, &place).unwrap();
+    let job = drafts::job(&c, run, &pos).unwrap().unwrap();
+    let made = drafts::replay(&cat, &job, enginekit::app_and_ledger(crate::youzi::Mode::Mock), &|| false);
+    let written = drafts::finish(&c, &place, &job, made, None).unwrap();
     assert!(written.undoable && std::fs::read_to_string(&p).unwrap().contains("四年"), "{written:?}");
     // mock mode: only its own folders
     let elsewhere = place.clone().only_in(&[&dir.join("data")]);
@@ -218,15 +239,19 @@ fn a_new_files_folder_is_the_desktop_unless_one_was_allowed() {
 
 #[test]
 fn copies_go_after_thirty_days_and_their_cards_lose_undo() {
+    let Some(cat) = enginekit::carding_for_tests() else { return };
     let c = memory_db();
     let dir = crate::db::tests::temp_dir("undo-sweep");
     let place = Place::test(&dir);
-    let (_, files) = md(&dir, "a.md", "# a\n\nb\n");
+    let (p, files) = md(&dir, "a.md", "# a\n\nb\n");
     let mut runs = vec![];
     for _ in 0..2 {
         let run = begin_run(&c, None, "改", "local:x", "X").unwrap().run_id;
-        edit(&c, run, &files, &place, 2, &format!("c{run}"));
-        land(&c, &place, &Draft::new(run)).unwrap().unwrap();
+        let mut draft = Draft::new(run);
+        let now = std::fs::read_to_string(&p).unwrap();
+        let old = now.lines().last().unwrap().to_string();
+        edit(&c, &cat, &mut draft, &files, &place, &old, &format!("c{run}"));
+        land(&c, &place, &draft).unwrap().unwrap();
         runs.push(run);
     }
     // the first one is 31 days old; a folder of a card that's gone
@@ -255,4 +280,37 @@ fn upgrade_57_keeps_the_old_cards() {
     let card = work::edit_of(&c, run).unwrap().unwrap();
     assert!(card.state == "written" && !card.direct && card.held.is_none() && !card.undoable && card.items[0].after == "新", "{card:?}");
     assert!(undoable(&c, run).is_err());
+}
+
+/// A card from before (Pomelo's own 文本工具箱: kind markdown, a row per paragraph, no steps): a written one still
+/// shows and its 撤销 still works; one still waiting shows and can't be written (nothing lost: its rows stay on it).
+#[test]
+fn an_old_text_card_still_shows_and_undoes_and_a_waiting_one_is_refused() {
+    let c = memory_db();
+    let dir = crate::db::tests::temp_dir("undo-old-text");
+    let place = Place::test(&dir);
+    let (p, _) = md(&dir, "周报.md", "# 周报\n\n旧的。\n");
+    let before = std::fs::read(&p).unwrap();
+    // written by the old toolbox: the copy, the sha256 after, as it left them
+    let run = begin_run(&c, None, "改", "local:x", "X").unwrap().run_id;
+    c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total, direct) VALUES (?1, ?2, '周报.md', 'markdown', ?3, 3, 1)", rusqlite::params![run, p.display().to_string(), crate::youzi::pdf::sha256_hex(&before)]).unwrap();
+    c.execute("INSERT INTO file_edit_items (run_id, position, paragraph, before, after) VALUES (?1, 0, 2, '旧的。', '新的。')", [run]).unwrap();
+    let (after, snap) = place.replace(run, &p, "周报.md", &crate::youzi::pdf::sha256_hex(&before), "# 周报\n\n新的。\n".as_bytes(), None).unwrap();
+    let card = work::written(&c, run, &[0], Some((&after, Some(&snap)))).unwrap();
+    assert!(card.undoable && card.items[0].step.is_none() && card.items[0].after == "新的。", "{card:?}");
+    assert!(land(&c, &place, &Draft::new(run)).unwrap().is_none());
+    let u = undoable(&c, run).unwrap();
+    assert_eq!(place.undo(&u, false).unwrap(), Undone::Done);
+    assert_eq!(std::fs::read(&p).unwrap(), before);
+    // still waiting: shown with its rows, 写入文件 refused, 取消 works
+    let waiting = begin_run(&c, None, "改", "local:x", "X").unwrap().run_id;
+    c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total, held) VALUES (?1, ?2, '周报.md', 'text', 's', 3, 'protected')", rusqlite::params![waiting, p.display().to_string()]).unwrap();
+    c.execute("INSERT INTO file_edit_items (run_id, position, paragraph, before, after) VALUES (?1, 0, 2, '旧的。', '新的。')", [waiting]).unwrap();
+    let card = work::edit_of(&c, waiting).unwrap().unwrap();
+    assert!(card.state == "pending" && card.items.len() == 1 && card.items[0].before == "旧的。", "{card:?}");
+    assert!(drafts::job(&c, waiting, &[0]).unwrap().is_none());
+    assert!(work::write(&c, waiting).unwrap_err().contains("旧的卡片"));
+    assert!(land(&c, &place, &Draft::new(waiting)).unwrap().is_none());
+    assert_eq!(work::cancel(&c, waiting).unwrap().state, "cancelled");
+    assert_eq!(std::fs::read(&p).unwrap(), before);
 }

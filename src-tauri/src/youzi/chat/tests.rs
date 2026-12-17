@@ -463,10 +463,8 @@ struct TestHost {
     /// 读文件: youzi.db with the question's files.
     youzi: Option<Connection>,
     materials: Vec<skills::files::Material>,
-    /// Word 工具箱 / 文本工具箱: what they may change, the reply whose card they fill (in `youzi`).
-    word_files: Vec<skills::toolbox::Editable>,
-    text_files: Vec<skills::toolbox::Editable>,
-    excel_files: Vec<skills::toolbox::Editable>,
+    /// The toolboxes: what they may change, the reply whose card they fill (in `youzi`).
+    editable: Vec<skills::toolbox::Editable>,
     run_id: i64,
     /// Excel 工具箱's changes in this reply (drafts.rs).
     draft: Option<crate::youzi::drafts::Draft>,
@@ -475,6 +473,8 @@ struct TestHost {
     /// 读文件's images / look: where `youzi`'s stored copies are, and how many this reply looked at.
     files_dir: Option<std::path::PathBuf>,
     looked: usize,
+    /// 记忆本 and 定时任务 (youzi.db through AppState, as AppHost runs them: memory::apply, own::run_schedule).
+    state: Option<crate::AppState>,
 }
 
 impl TestHost {
@@ -484,11 +484,15 @@ impl TestHost {
     fn engine(&mut self, name: &str, arguments: &str, budget: i64) -> data::Answer {
         use skills::enginekit;
         let failed = |text: String| data::Answer { module: None, label: format!("引擎 · {name} · 没成"), state: "failed", text, records: vec![] };
+        // 联网搜索: made up as AppHost does in mock mode
+        if name == skills::web::TOOL {
+            return skills::mock_web(&serde_json::from_str(arguments).unwrap_or_default(), &mut self.sources, budget);
+        }
         let (Some(youzi), Some(dir)) = (&self.youzi, &self.files_dir) else { return failed("没有文件".into()) };
         let Some(cat) = enginekit::installed_for_tests() else { return failed("没装 engine".into()) };
         let mut allowed: Vec<enginekit::Allowed> = self.materials.iter().filter_map(|m| files::path_of(youzi, dir, m.artifact).ok().map(|path| enginekit::Allowed { id: m.name.clone(), path, artifact: Some(m.artifact), kb: None })).collect();
-        // the question's tables and documents Excel 工具箱 / Word 工具箱 may change: their originals; this reply's draft over them
-        let editable: Vec<skills::toolbox::Editable> = self.excel_files.iter().chain(&self.word_files).cloned().collect();
+        // the question's files a toolbox may change: their originals; this reply's draft over them
+        let editable = self.editable.clone();
         for a in &mut allowed {
             if let Some(f) = editable.iter().find(|f| f.name == a.id) {
                 a.path = std::path::PathBuf::from(&f.path);
@@ -506,9 +510,9 @@ impl TestHost {
             Ok(a) => a,
             Err(e) => return failed(e),
         };
-        // Excel 工具箱's and Word 工具箱's write tools: into the card as AppHost does (drafts.rs)
+        // the write tools: into the card as AppHost does (drafts.rs)
         if cat.get(name).is_some_and(|(_, s)| s.effects.writes != engine_core::tool::Writes::None) {
-            let (what, files) = if name.starts_with("word_") { ("Word 工具箱", &self.word_files) } else { ("Excel 工具箱", &self.excel_files) };
+            let (what, files) = (format!("{} 工具箱", cat.engine_of(name).unwrap_or("")), &self.editable);
             let draft = self.draft.get_or_insert_with(|| crate::youzi::drafts::Draft::new(self.run_id));
             let plan = match crate::youzi::drafts::plan(youzi, draft, files, name, &args, &self.place, &cat) {
                 Ok(p) => p,
@@ -579,7 +583,7 @@ impl TestHost {
         }
     }
     fn new(pomelo: Connection, access: data::Access) -> Self {
-        TestHost { pomelo, access, requests: vec![], recorded: Default::default(), content: String::new(), greedy: false, with_ask: false, rounds: Default::default(), script: vec![], images: vec![], kb_image: None, reject_tools: false, target: Target::Mock { thinking: false, bill: None }, reasoning: String::new(), sources: Sources::default(), proposals: vec![], question: String::new(), asked: vec![], youzi: None, materials: vec![], word_files: vec![], text_files: vec![], excel_files: vec![], run_id: 0, draft: None, place: crate::youzi::fileundo::Place::test(&std::env::temp_dir().join(format!("pomelo-test-{}-place", std::process::id()))), files_dir: None, looked: 0 }
+        TestHost { pomelo, access, requests: vec![], recorded: Default::default(), content: String::new(), greedy: false, with_ask: false, rounds: Default::default(), script: vec![], images: vec![], kb_image: None, reject_tools: false, target: Target::Mock { thinking: false, bill: None }, reasoning: String::new(), sources: Sources::default(), proposals: vec![], question: String::new(), asked: vec![], youzi: None, materials: vec![], editable: vec![], run_id: 0, draft: None, place: crate::youzi::fileundo::Place::test(&std::env::temp_dir().join(format!("pomelo-test-{}-place", std::process::id()))), files_dir: None, looked: 0, state: None }
     }
 }
 
@@ -657,17 +661,26 @@ impl Host for TestHost {
                 self.images.push(image);
                 data::Answer { module: None, label: "知识库 · 看图《白板.png》".into(), state: "ok", text: "[1] 图片《白板.png》附在下面那条消息里".into(), records: vec![] }
             }
-            skills::toolbox::TEXT_TOOL => {
-                match &self.youzi {
-                    Some(p) => skills::toolbox::run(p, self.run_id, &self.text_files, &call.arguments, budget, &self.place).0,
-                    None => data::Answer { module: None, label: "工具箱 · 没有文件".into(), state: "failed", text: "没有文件".into(), records: vec![] },
-                }
-            }
             cite::READ => cite::read_with(&self.access, &self.sources, &call.arguments, budget, |_, kind, id| {
                 data::record_text(&self.pomelo, data::tests::TODAY, &data::PageRef { kind: kind.into(), id }).map(|(_, t, _)| t)
             }),
+            // 记忆本 as AppHost runs it (memory::run_tool: add's likeness check needs the vector service, off in tests)
+            name if name == crate::youzi::memory::TOOL => {
+                use crate::youzi::memory;
+                let Some(st) = &self.state else { return data::Answer::failed("记忆 · 没有", "没有记忆本") };
+                let args: serde_json::Value = serde_json::from_str(&call.arguments).unwrap_or_default();
+                match args["action"].as_str() {
+                    Some(memory::FIND) => memory::found_answer(&memory::by_words(st, args["query"].as_str().unwrap_or(""))),
+                    Some(memory::TIDY) => memory::tidy_asked(st),
+                    _ => memory::apply(st, &args, self.run_id),
+                }
+            }
+            name if name == crate::youzi::own::SCHEDULE => match &self.state {
+                Some(st) => crate::youzi::own::run_schedule(st, &call.arguments),
+                None => data::Answer::failed("定时任务 · 没有", "没有"),
+            },
             // the SKILL itself is tested in rater/qbank.rs: here what the conversation asked for, as if carded
-            name if skills::qbank::category(name).is_some() => data::Answer { module: Some(data::RATER.into()), label: format!("题库 · {}（测试）", skills::qbank::category(name).unwrap_or_default()), state: "ok", text: format!("已放进确认卡片（测试，没真的出题）：{}。回答里简单说出了哪些、请用户在卡片里确认。", call.arguments), records: vec![] },
+            skills::qbank::TOOL => data::Answer { module: Some(data::RATER.into()), label: format!("题库 · {}（测试）", skills::qbank::category(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["category"].as_str().unwrap_or("")).unwrap_or_default()), state: "ok", text: format!("已放进确认卡片（测试，没真的出题）：{}。回答里简单说出了哪些、请用户在卡片里确认。", call.arguments), records: vec![] },
             skills::SEEKER_TOOL => match &self.youzi {
                 Some(p) => skills::seeker::run(p, crate::youzi::Mode::Mock, &self.access, &call.arguments, budget),
                 None => data::Answer { module: None, label: "Seeker 资料 · 没有".into(), state: "failed", text: "没有资料".into(), records: vec![] },
@@ -675,7 +688,7 @@ impl Host for TestHost {
             // POMELO_REAL_WEB=1: real book / film lookups (web search stays mocked)
             name if skills::is_tool(name) => {
                 let reach = skills::works::Reach { tmdb: std::env::var("POMELO_TMDB_TOKEN").ok(), contact: std::env::var("POMELO_CONTACT").ok() };
-                skills::run_with(!real_web(), None, reach, &mut self.sources, name, &call.arguments, budget).await
+                skills::run_with(!real_web(), reach, &mut self.sources, name, &call.arguments, budget).await
             }
             name if act::is_act(name) => {
                 if let Some(r) = act::refused(&self.access, name, &call.arguments) {
@@ -994,10 +1007,10 @@ fn toolbox_cases(dir: &std::path::Path) -> Vec<TbCase> {
     ]
 }
 
-/// The installed engine's Excel and Word tools 柚子 gets (1.2.0, real-model harnesses: the built-in list has none).
+/// The installed engine's Excel write tools, Word's and 文本工具箱's 柚子 gets (real-model harnesses).
 fn engine_writes() -> Vec<serde_json::Value> {
     let Some(cat) = skills::enginekit::carding_for_tests() else { return vec![] };
-    let specs: Vec<engine_core::tool::ToolSpec> = cat.tools.iter().filter(|(e, s)| (e == "excel" && s.effects.writes != engine_core::tool::Writes::None) || (e == "word" && !skills::enginekit::BORROWS.contains(&s.name.as_str()))).map(|(_, s)| s.clone()).collect();
+    let specs: Vec<engine_core::tool::ToolSpec> = cat.tools.iter().filter(|(e, s)| (e == "excel" && s.effects.writes != engine_core::tool::Writes::None) || ((e == "word" || e == "txt") && !skills::enginekit::BORROWS.contains(&s.name.as_str()))).map(|(_, s)| s.clone()).collect();
     engine_core::overrides::to_openai(&specs)
 }
 
@@ -1037,19 +1050,12 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
     let here = dir.join(case.name);
     std::fs::create_dir_all(here.join("资料")).unwrap();
     let youzi = memory_db();
-    let (mut ids, mut kb_word, mut kb_text, mut kb_excel) = (vec![], vec![], vec![], vec![]);
+    let (mut ids, mut in_kb) = (vec![], vec![]);
     for (name, bytes, kb) in &case.files {
         let path = if *kb { here.join("资料").join(name) } else { here.join(name) };
         std::fs::write(&path, bytes).unwrap();
         if *kb {
-            let e = skills::toolbox::Editable { name: format!("资料/{name}"), path: path.display().to_string(), from: "知识库 · 测试".into() };
-            if crate::youzi::drafts::fits_word(name) {
-                kb_word.push(e)
-            } else if crate::youzi::drafts::fits_excel(name) {
-                kb_excel.push(e)
-            } else {
-                kb_text.push(e)
-            }
+            in_kb.push(skills::toolbox::Editable { name: format!("资料/{name}"), path: path.display().to_string(), from: "知识库 · 测试".into() });
         } else {
             let a = files::tests::add(&youzi, &here.join("store"), name, bytes);
             files::remember_source(&youzi, a, &path).unwrap();
@@ -1057,30 +1063,15 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
         }
     }
     let sources = reading::sources(&youzi, &[], &ids, &[]).unwrap();
-    let mut word = skills::toolbox::editable_word(&youzi, None, &sources, None, None);
-    word.extend(kb_word);
-    let mut text = skills::toolbox::editable(&youzi, None, &sources, None, None);
-    text.extend(kb_text);
-    let mut excel = skills::toolbox::editable_excel(&youzi, None, &sources, None);
-    excel.extend(kb_excel);
-    // POMELO_TB_DUMP=1: how the files read (paragraphs as the model gets them), nothing asked
-    if std::env::var("POMELO_TB_DUMP").as_deref() == Ok("1") {
-        for f in &text {
-            let rid = begin_run(&youzi, None, "x", "cloud:test", "Test").unwrap().run_id;
-            println!("
-==== [{}] {}
-{}", case.name, f.name, skills::toolbox::run(&youzi, rid, std::slice::from_ref(f), r#"{"view":"read"}"#, 100_000, &crate::youzi::fileundo::Place::test(dir)).0.text);
-        }
-        return;
-    }
+    let mut editable = skills::toolbox::editable(&youzi, None, &sources, None, None);
+    editable.extend(in_kb);
+    let text = skills::toolbox::of_engine(&editable, "txt").next().is_some();
     let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
     h.target = target.clone();
     h.materials = skills::files::materials(&sources);
-    h.word_files = word;
-    h.text_files = text.clone();
-    h.excel_files = excel;
+    h.editable = editable;
     let mut keys = vec![skills::BOOKS, skills::FILMS, skills::WORD, skills::EXCEL];
-    if !text.is_empty() {
+    if text {
         keys.push(skills::TEXT);
     }
     if !h.materials.is_empty() {
@@ -1091,7 +1082,8 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
     tools.extend(skills::tools(&all));
     tools.extend(engine_writes());
     let thinking = std::env::var("POMELO_THINK").as_deref() == Ok("1");
-    let skilled = format!("{}\n{}\n{}\n{}", skills::instructions(&all, &[]), skills::toolbox::note(&tools, &h.text_files), skills::toolbox::engine_note(&tools, "word", &h.word_files), skills::toolbox::engine_note(&tools, "excel", &h.excel_files));
+    let notes = ["txt", "word", "excel"].map(|e| skills::toolbox::engine_note(&tools, e, &h.editable));
+    let skilled = format!("{}\n{}", skills::instructions(&all, &[]), notes.join("\n"));
     let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&all)), act::instructions(&h.pomelo, &h.access, data::tests::TODAY).unwrap(), skilled].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     h.youzi = Some(youzi);
     let mut before = Request::default();
@@ -1120,7 +1112,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
         let p = h.youzi.as_ref().unwrap();
         match work::edit_of(p, h.run_id).unwrap() {
             None => println!("--- no card"),
-            Some(card) if card.items.iter().any(|i| i.step.is_some()) => {
+            Some(card) => {
                 println!("--- card: {} {} ({} items)", card.kind, card.name, card.items.len());
                 for it in &card.items {
                     println!("    第 {} 步 {}: {} ⟶ {}", it.step.unwrap_or(0), it.label.as_deref().unwrap_or(""), short(&it.before, 100), short(&it.after, 140));
@@ -1128,32 +1120,8 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
                 match write_engine_card(p, h.run_id, &here) {
                     Err(e) => println!("    ✗ write failed: {e}"),
                     Ok(saved) if crate::youzi::drafts::fits_word(&saved.path) => println!("    written {}:\n{}", saved.path, docx_text(&saved.path)),
+                    Ok(saved) if crate::youzi::drafts::fits_text(&saved.path) => println!("    written {}:\n{}", saved.path, std::fs::read_to_string(&saved.path).unwrap_or_default()),
                     Ok(saved) => println!("    written {}:\n{}", saved.path, table_text(&saved.path)),
-                }
-            }
-            Some(card) => {
-                println!("--- card: {} ({}, {} items)", card.name, card.kind, card.items.len());
-                for it in &card.items {
-                    println!("    第 {} 段: {}\n        ⟶ {}", it.paragraph, short(&it.before, 120), short(&it.after, 160));
-                }
-                let positions: Vec<i64> = card.items.iter().map(|i| i.position).collect();
-                match work::write(p, h.run_id, &positions, &crate::youzi::fileundo::Place::test(dir)) {
-                    Err(e) => println!("    ✗ write failed: {e}"),
-                    Ok(_) => {
-                        let doc = work::read(std::path::Path::new(&card.path)).unwrap();
-                        let now: Vec<&str> = doc.items.iter().map(|t| t.trim_end()).collect();
-                        let mut bad = 0;
-                        for it in &card.items {
-                            for piece in it.after.split("\n\n").map(|x| x.trim_matches('\n')).filter(|x| !x.trim().is_empty()) {
-                                if !now.contains(&piece) {
-                                    bad += 1;
-                                    println!("    ✗ not in the file as written: {}", short(piece, 120));
-                                }
-                            }
-                        }
-                        let opens = std::process::Command::new("textutil").args(["-convert", "txt", "-stdout"]).arg(&card.path).output().map(|o| o.status.success()).unwrap_or(false);
-                        println!("    written: {} paragraphs now, {} mismatches, opens in textutil: {opens} ({})", doc.items.len(), bad, card.path);
-                    }
                 }
             }
         }
@@ -1605,10 +1573,12 @@ fn skills_asked_for_and_on_their_own() {
     ask(&mut h, "今天有什么新闻").unwrap();
     // searched before the model was asked: the results go after the question; the tool stays
     let (first, opts) = &h.requests[0];
-    assert!(first.last().unwrap().content.contains(skills::SEARCHED_FIRST) && first.last().unwrap().content.contains("[1] 模拟网页 1"));
-    assert!(opts.tools.iter().any(|t| t["function"]["name"] == "pomelo_web_search"));
+    assert!(first.last().unwrap().content.contains(skills::SEARCHED_FIRST) && first.last().unwrap().content.contains("[1] 模拟网页 1"), "{}", first.last().unwrap().content);
+    assert!(opts.tools.iter().any(|t| t["function"]["name"] == "web_tavily"));
     let rec = h.recorded.borrow();
-    assert_eq!((rec[0].2.name.as_str(), rec[0].2.arguments.as_str(), rec[0].3.module.as_deref()), ("pomelo_web_search", r#"{"query":"今天有什么新闻"}"#, Some(data::WEB)));
+    assert_eq!((rec[0].2.name.as_str(), rec[0].2.arguments.as_str(), rec[0].3.module.as_deref()), ("web_tavily", r#"{"query":"今天有什么新闻"}"#, Some(data::WEB)));
+    // mock mode's search says what one basic Tavily search costs
+    assert_eq!(rec[0].3.label, "联网搜索「今天有什么新闻」· 3 条 · $0.008");
     assert!(h.sources.0.iter().all(|s| s.kind == "web" && s.url.is_some()) && h.sources.0.len() == 3);
     assert!(h.content.contains("[1]"), "{}", h.content);
     drop(rec);
@@ -1616,7 +1586,7 @@ fn skills_asked_for_and_on_their_own() {
     // not asked: web search isn't offered (not automatic), 书单检索 is and gets used
     let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
     ask(&mut h, "查一下《三体》的作者").unwrap();
-    assert!(!h.requests[0].1.tools.iter().any(|t| t["function"]["name"] == "pomelo_web_search"));
+    assert!(!h.requests[0].1.tools.iter().any(|t| t["function"]["name"] == "web_tavily"));
     assert!(h.requests[0].0[0].content.contains("推荐的每一部先用书单检索"));
     assert_eq!(h.recorded.borrow()[0].3.label, "书单检索「三体」 · 查到 1 个");
     assert_eq!(h.sources.0[0].url.as_deref(), Some("https://openlibrary.org/works/OL17267881W"));
@@ -1751,7 +1721,7 @@ fn at_most_four_rounds_then_it_must_answer() {
     // turned away), then the answer
     let last_call = &h.requests[data::MAX_ROUNDS].1;
     let names: Vec<&str> = last_call.tools.iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
-    assert!(!last_call.no_calls && names.iter().all(|n| act::is_act(n) || skills::toolbox::is_tool(n) || skills::enginekit::writes(n) || skills::qbank::category(n).is_some()) && names.contains(&skills::toolbox::TEXT_TOOL), "{names:?}");
+    assert!(!last_call.no_calls && names.iter().all(|n| act::is_act(n) || skills::enginekit::writes(n) || skills::qbank::is_tool(n)) && !names.is_empty(), "{names:?}");
     assert!(h.requests[data::MAX_ROUNDS + 1].1.no_calls);
     let rec = h.recorded.borrow();
     assert_eq!(rec.iter().map(|r| r.0).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
@@ -1902,23 +1872,129 @@ fn real_backup_look() {
 /// its note says so.
 #[test]
 fn a_scheduled_task_changes_a_file_itself() {
+    if skills::enginekit::carding_for_tests().is_none() {
+        return;
+    }
     let dir = crate::db::tests::temp_dir("chat-scheduled-file");
     let youzi = memory_db();
     let path = dir.join("周报.md");
     std::fs::write(&path, "# 周报\n\n这周做完了知识库。\n").unwrap();
     let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
     h.run_id = begin_run(&youzi, None, "每周回顾", "local:x", "X").unwrap().run_id;
-    h.text_files = vec![skills::toolbox::Editable { name: "周报.md".into(), path: path.display().to_string(), from: "附件".into() }];
+    h.editable = vec![skills::toolbox::Editable { name: "周报.md".into(), path: path.display().to_string(), from: "附件".into() }];
     h.place = crate::youzi::fileundo::Place::test(&dir);
     h.youzi = Some(youzi);
-    h.script = vec![ToolCall { id: "t1".into(), name: skills::toolbox::TEXT_TOOL.into(), arguments: r#"{"view":"edit","file":"周报.md","changes":[{"paragraph":2,"text":"这周做完了知识库和搜索。"}]}"#.into() }];
+    h.files_dir = Some(dir.join("files"));
+    h.script = vec![ToolCall { id: "t1".into(), name: "txt_edit".into(), arguments: r#"{"file":"周报.md","edits":[{"old":"知识库。","new":"知识库和搜索。"}]}"#.into() }];
     ask(&mut h, "按周报写本周回顾").unwrap();
     assert!(h.recorded.borrow()[0].3.result.contains("改好了"), "{:?}", h.recorded.borrow()[0].3);
     let youzi = h.youzi.as_ref().unwrap();
-    let card = crate::youzi::drafts::land(youzi, &h.place, &crate::youzi::drafts::Draft::new(h.run_id)).unwrap().unwrap();
+    let draft = h.draft.take().unwrap();
+    let card = crate::youzi::drafts::land(youzi, &h.place, &draft).unwrap().unwrap();
     assert!(card.state == "written" && card.undoable, "{card:?}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "# 周报\n\n这周做完了知识库和搜索。\n");
     let rule = crate::youzi::schedule::Rule { every: "week".into(), day: Some(1), month: None, at: "09:00".into() };
     let note = crate::youzi::schedule::note("每周回顾", &rule, "2026-12-10 09:00");
     assert!(note.contains("直接改") && !note.contains("只是提议"), "{note}");
+}
+
+/// The merged tools through the generation loop (generate.rs: old names turned into today's, an action this reply
+/// doesn't have refused, what an action needs asked for) and run as AppHost runs them: every action of 记忆本 and
+/// 定时任务, 书单检索 by kind, 影单检索 when only 书单 is on.
+#[test]
+fn merged_tools_run_each_action_and_take_old_names() {
+    use crate::youzi::{memory, own};
+    use serde_json::json;
+    let dir = crate::db::tests::temp_dir("chat-merged");
+    let st = crate::AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
+    let next: i64 = st.youzi.with_db(|c| c.query_row("SELECT coalesce(max(id), 0) + 1 FROM schedules", [], |r| r.get(0)).map_err(crate::modules::common::err)).unwrap();
+    let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
+    h.state = Some(st);
+    let groups: Vec<String> = memory::START_GROUPS.map(String::from).to_vec();
+    let tools = vec![memory::definition(&groups), own::definition(), skills::definition(&[skills::skill(skills::BOOKS).unwrap()]).unwrap()];
+    let call = |name: &str, args: serde_json::Value| ToolCall { id: String::new(), name: name.into(), arguments: args.to_string() };
+    h.script = vec![
+        call("memory_add", json!({ "group": "偏好和口味", "content": "不吃香菜" })),
+        call(memory::TOOL, json!({ "action": "add", "group": "偏好和口味", "content": "不吃葱" })),
+        call(memory::TOOL, json!({ "action": "edit", "id": 1, "content": "不吃香菜和芹菜" })),
+        call(memory::TOOL, json!({ "action": "merge", "ids": [1, 2], "content": "不吃香菜、芹菜和葱" })),
+        call(memory::TOOL, json!({ "action": "move", "id": 1, "layer": "archive" })),
+        call("memory_find", json!({ "query": "香菜" })),
+        call(memory::TOOL, json!({ "action": "delete", "id": 1 })),
+        call(memory::TOOL, json!({ "action": "tidy" })),
+        call(memory::TOOL, json!({ "action": "move", "id": 1 })),
+        call("pomelo_schedule_add", json!({ "name": "喝水", "every": "day", "at": "08:00", "prompt": "提醒我喝水" })),
+        call(own::SCHEDULE, json!({ "action": "list" })),
+        call(own::SCHEDULE, json!({ "action": "edit", "id": next, "enabled": false })),
+        call("pomelo_schedule_delete", json!({ "id": next })),
+        call(own::SCHEDULE, json!({ "action": "add", "name": "周报", "every": "week", "at": "20:00", "prompt": "提醒我" })),
+        call("pomelo_find_book", json!({ "titles": ["三体"] })),
+        call(skills::WORKS_TOOL, json!({ "kind": "film", "titles": ["霸王别姬"] })),
+    ];
+    let request = Request { prompt: "好".into(), ..Request::default() };
+    let messages = request.messages_with(0, "好");
+    let cost = context::estimate(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
+    let used: i64 = messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum();
+    let counter = Counter::for_target(&h.target);
+    let window = 400_000;
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], "好", cost, &counter, &request, messages, window, used)).unwrap();
+    let got: Vec<(String, String, String)> = h.recorded.borrow().iter().map(|(_, _, c, q)| (c.name.clone(), q.label.clone(), q.state.clone())).collect();
+    let want = [
+        (memory::TOOL, "记下了：不吃香菜", "done"),
+        (memory::TOOL, "记下了：不吃葱", "done"),
+        (memory::TOOL, "改了：不吃香菜和芹菜", "done"),
+        (memory::TOOL, "合并成：不吃香菜、芹菜和葱", "done"),
+        (memory::TOOL, "挪到档案：不吃香菜、芹菜和葱", "done"),
+        (memory::TOOL, "找档案（1 条）", "ok"),
+        (memory::TOOL, "忘掉了：不吃香菜、芹菜和葱", "done"),
+        (memory::TOOL, "开始整理记忆本", "ok"),
+        (memory::TOOL, "缺信息", "missing"),
+        (own::SCHEDULE, "新建定时任务「喝水」· 每天 08:00", "done"),
+        (own::SCHEDULE, "定时任务", "ok"),
+        (own::SCHEDULE, "关掉定时任务「喝水」", "done"),
+        (own::SCHEDULE, "删除定时任务「喝水」", "done"),
+        (own::SCHEDULE, "缺信息", "missing"),
+        (skills::WORKS_TOOL, "书单检索「三体」 · 查到 1 个", "ok"),
+        (skills::WORKS_TOOL, "这次没有", "failed"),
+    ];
+    assert_eq!(got.len(), want.len(), "{got:?}");
+    for ((name, label, state), (wn, wl, ws)) in got.iter().zip(want) {
+        assert_eq!((name.as_str(), label.as_str(), state.as_str()), (wn, wl, ws), "{got:?}");
+    }
+    // what the model was told: an old name's call ran as today's; the missing day of a week asked for; film is off
+    let told: Vec<String> = h.requests[1].0.iter().filter(|m| m.role == "tool").map(|m| m.content.clone()).collect();
+    assert!(told[8].starts_with("缺：常驻还是档案。") && told[13].starts_with("缺：哪天。") && told[15].contains("kind 这次只能是 book"), "{told:?}");
+    // the assistant message carries today's names (the next round's tools match them)
+    assert!(h.requests[1].0.iter().flat_map(|m| &m.tool_calls).all(|c| [memory::TOOL, own::SCHEDULE, skills::WORKS_TOOL].contains(&c.name.as_str())));
+}
+
+/// A conversation whose earlier replies used the tools' old names goes on: the history carries no tool calls (only what
+/// was found, by its label), the next question is answered with today's tools, the export shows the old lines as saved.
+#[test]
+fn a_history_with_old_tool_names_goes_on() {
+    let p = crate::youzi::store::tests::memory_db();
+    let b = begin_run(&p, None, "记住我不吃香菜", "local:x", "X").unwrap();
+    for (i, (name, label, state)) in [("memory_add", "记下了：不吃香菜", "done"), ("talk_recall", "翻旧对话「香菜」· 1 段", "ok"), ("pomelo_find_book", "书单检索「三体」· 查到 1 个", "ok")].into_iter().enumerate() {
+        let call = ToolCall { id: format!("c{i}"), name: name.into(), arguments: "{}".into() };
+        data::save_query(&p, b.run_id, i, 1, &call, &Query { module: None, label: label.into(), state: state.into(), result: format!("{label} 的结果"), records: vec![] }).unwrap();
+    }
+    finish(&p, b.run_id, b.reply_id, &Outcome { content: "记下了。".into(), state: "completed", ..Default::default() }).unwrap();
+    let mut request = begin_run(&p, Some(b.session_id), "我不吃什么", "local:x", "X").unwrap().request;
+    request.with_lookups(|_| true);
+    assert!(request.history.iter().all(|m| m.tool_calls.is_empty()));
+    let md = crate::youzi::export::markdown(&p, b.session_id).unwrap();
+    assert!(md.contains("记下了：不吃香菜") && md.contains("翻旧对话「香菜」· 1 段"), "{md}");
+    let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
+    let groups: Vec<String> = crate::youzi::memory::START_GROUPS.map(String::from).to_vec();
+    let tools = vec![crate::youzi::memory::definition(&groups), crate::youzi::recall::tool()];
+    h.script = vec![ToolCall { id: String::new(), name: "talk_recall".into(), arguments: r#"{"query":"香菜"}"#.into() }];
+    let messages = request.messages_with(0, &request.prompt);
+    let cost = context::estimate(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
+    let used: i64 = messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum();
+    let counter = Counter::for_target(&h.target);
+    let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], "我不吃什么", cost, &counter, &request, messages, 200_000, used));
+    assert!(r.is_ok(), "{r:?}");
+    // the old name the model wrote ran as pomelo_recall (here: the test host has no recall, so it says so as itself)
+    assert_eq!(h.recorded.borrow()[0].2.name, crate::youzi::recall::TOOL);
+    assert!(!h.content.is_empty());
 }
