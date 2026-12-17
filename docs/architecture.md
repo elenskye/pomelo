@@ -9,9 +9,16 @@
 | 桌面应用 | Tauri 2 |
 | 界面 | React + TypeScript + Vite + Tailwind；少量自己写的组件，不用组件库；图表自己用 SVG 画（`shared/charts.tsx`），不引入图表库 |
 | 数据和柚子 | Rust + SQLite；柚子由 Rust 直接连云端模型、收流式回复 |
-| 读写文件 | 共用引擎 agent-engine（见下）；系统自带的 `textutil`、`sips`；见字如面的 PDF 用系统的 WebKit 排版，Word 自己写（`modules/articles/docx.rs`），不为它加依赖 |
+| 读写文件 | 共用引擎 agent-engine（见下）；系统自带的 `sips`；见字如面的 PDF 用系统的 WebKit 排版，Word 自己写（`modules/articles/docx.rs`），不为它加依赖 |
 
-**引擎**：开发中 `src-tauri/Cargo.toml` 用 `[patch]` 指向本机的 agent-engine 1.3.0，发版时改钉已推的 tag（见 `CLAUDE.md`「引擎」）。编进来 engine-core、engine-pdf（`pdfium` 补连字，静态链进 App，许可证随 App 带在 `THIRD_PARTY.txt`，`fake` 用于模拟 Mathpix）、engine-excel、engine-word。测试另用 engine-pdf 的 `samples`、engine-txt、engine-web（见 `testing.md`「柚子」）。
+**引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 的 tag `v1.5.1`（开发中要用本机改动时临时加 `[patch]`，见 `CLAUDE.md`「引擎」）。编进来 engine-core（`encoding` 认文字编码）、engine-pdf（`pdfium` 补连字，静态链进 App，许可证随 App 带在 `THIRD_PARTY.txt`，`fake` 用于模拟 Mathpix）、engine-excel、engine-word。测试另用 engine-pdf 的 `samples`、engine-txt、engine-web（见 `testing.md`「柚子」）。
+
+**文件怎么读**：附件、知识库、Importer 读文件都经引擎，Pomelo 只把结果切成自己的段。
+- PDF：engine-pdf（`pdf.rs`）。Excel、CSV：engine-excel（附件 `office.rs`，Importer 的账单 `importer.rs`）。Word：engine-word（`word.rs` 的 `body`），.docx 照标题分段、表格留成表格；.doc（和其实是 RTF、ODT 的）引擎借系统的 `textutil` 读成纯文字；Pages 不读（引擎要借 Pages.app）。文字文件（.txt、.md）：engine-core 认编码（UTF-8、UTF-16、GBK、Big5 这些），认不出的拒收。
+- 网页：Pomelo 抓下来存成临时文件，交给装好的 `engine` 的 `web_extract` 抽正文（编码看抓取时的头）；开发版不抓、编一页。
+- 自己读的只剩引擎没有的：PowerPoint 的文字和图、Word 里嵌的图（按旁边的字说位置；引擎只按段号列）、图片缩小（`sips`）、见字如面导出 Word、TextPack 导入、Pub2MD 的 Mathpix 结果和报价前读 Word 存的页数。
+
+**联网**：柚子的联网搜索就是引擎的 `web_tavily`（插件库里的「联网搜索」开着就给，同一插件还给 `web_extract`、`web_find`；正式版另有 `web_fetch`、`web_crawl`、`web_map`），Key 只在钥匙串、每次调用放进上下文交给引擎。引擎自己的 `web_search` 和 OpenAlex 的论文工具不给 Pomelo（引擎开关关着）。开发版和测试不连 Tavily：`web_tavily` 由 Pomelo 编三条结果、按一次基础搜索的价钱记在「查了」上；`web_find` 只能在存好的网页里找。Pub2MD 的 Meta 等没有自带搜索的服务查术语也走 `web_tavily`。
 
 ## 分层
 
@@ -159,14 +166,17 @@
   - **回想**（`recall.rs`）只给主对话，私密的子对话不给。
   - **记忆本**（`memory.rs`）：常驻整本放在系统消息里（子代理、委派出去的 work 会话不带）；档案每句话照向量取。记忆工具只给主对话，Rust 统一把关。重新生成后旧回复记过的历史跟到新回复上，记在偏好里而不改历史表，免得挡住撤销。
   - **人格**：默认稿在 `prompts.rs`，改过的存 `prompt_overrides`，底线只读；今日简报、年度总结也拼上人格。
-- **委派**（`delegate.rs`）：只有主对话能委派；只交任务说明、文字和这一问带的附件（Rust 查过是这一问的）。退出 App 时没做完的标停了、不接回来。Worker 只读，不给花钱的引擎工具；委派出去的会话没人能答，不给「问我」。
+- **委派**（`delegate.rs`）：只有主对话能委派；只交任务说明、文字和这一问带的附件（Rust 查过是这一问的）。退出 App 时没做完的标停了、不接回来。Worker 只读，花钱的引擎工具只给联网搜索的 `web_tavily`（它一直能联网搜）；委派出去的会话没人能答，不给「问我」。
 - **工具清单**（`tools/`）：发消息和「上下文」算用量用同一份 `offer`；各场景给出的工具存成快照一字不差地对（见 `testing.md`「柚子」）。
+  - **一类事一个工具**：记忆本（`pomelo_memory`）、定时任务（`pomelo_schedule`）用 `action` 分开做什么，出面试题（`pomelo_qbank`）用 `category`，书单 · 影单检索（`pomelo_find_work`）用 `kind`；选项只列这次给的（技能关了的不列），要的字段按 `action` 分开查。
+  - **旧名字**：改过名、并掉的工具在 `tools/mod.rs` 的 `LEGACY` 记一份；旧消息、旧卡片照存着的名字显示，模型照旧名调用、确认和换掉旧卡片、我改过的提示词和我的技能里写的旧名，都经它换成今天的。
 - **自己做**（`own.rs`，只给对话）：定时任务的改动校验和「定时」页同一套；打开页面时芝麻开门、隐藏的模块拦在 `PAGES` 这里。
 - **改数据**（`act/`）：告诉模型的话照抄卡片；往知识库加、开子对话同样先试后存，网页确认时才存成副本。
 - **问我**（`ask.rs`）：等回答期间生成位置一直占着；退出后的回答当新消息发，所以不存模型的中间状态。
 - **提示词清单**（`prompts.rs`）：改过的连当时内置的那份一起存（`base`），程序升级后内置的变了，手册里出点让我选「换成新的」或「保留我的」。
 - **技能**（`skills/`）：点名的在系统消息里写明必须先用（不用 `tool_choice: required`，有的服务不认）。我的技能只能勾对话能用的工具，定时任务只认开了「自动」的。
-- **引擎工具**（`skills/enginekit.rs`）来自装好的 `engine`（最低 1.3.0）。读清单和调用都交 `caller: "pomelo"` 和同一账本设置，正式版用共用账本，模拟用 `off`。引擎开关决定清单内容，插件和运行场景决定在哪里给。读到的清单留到退出。还接不了的写工具在调用时只回模型一句话，原文件不动。花钱照引擎的规矩，该问时先出「问我」卡片。引擎没装或太旧，手册「技能」上写原因。
+- **引擎工具**（`skills/enginekit.rs`）来自装好的 `engine`（最低 1.5.1）。读清单和调用都交 `caller: "pomelo"` 和同一账本设置，正式版用共用账本，模拟用 `off`（引擎的默认开关：改 PDF、改文字、Word 的排版这些默认关着的写工具开发版里没有；测试用自己临时文件夹里的开关文件全打开）。引擎开关决定清单内容，插件和运行场景决定在哪里给。读到的清单留到退出。花钱照引擎的规矩，该问时先出「问我」卡片；花的钱连别的服务的（`extra_usage`）一起记，「查了」上写出花了多少；本月云端花费到了限额，花钱的引擎工具也不发。引擎没装或太旧，手册「技能」上写原因。
+  - 文件名和路径的对照 Pomelo 自己做（`resolve` / `back_to_names`），不用引擎上下文的 `names`：要对照的还有知识库的显示名、这条回答改到一半的版本，自己做一处就够。
 - **查数据**（`data.rs`）：Rust 先查能不能读、能不能发云端，再查、截短交回。钱来钱往的云端按收支、资产两块算，查询、页面、卡片、搜索结果各按自己那块挡。
 - **面板帮手**（`assist.rs`）：界面只传编号，回答读成字段再查一遍（日期真实、名字对上、链接是句子里写了的）。呦呦漫游「只帮忙、不读」（`HELP_ONLY`）。
 - **定时**（`schedule.rs`）：和发消息走同一条路，只是只读、系统消息说我不在。简报不占对话的生成位置；年度总结放不下就先按月整理要点再写全年。
@@ -179,7 +189,10 @@
   - **Pub2MD**：存下引擎的续跑记录，「继续」不会再传一次；远端的识别结果不删（另存为要用它的图片链接）；预览放进不能跑脚本的 iframe。
   - **Seeker**：模型每次只调一次、没有工具；草稿带短编号，回答按编号查过才给差异或变成批注，对不上的略过。先读 `pomelo.db` 再锁 `youzi.db`，不嵌套。
   - **Rater**：题库 SKILL 只调一次模型、没有工具，回 JSON，Rust 按编号查过再交给页面或卡片。复盘 · 记录借一个私密、不进列表的对话填表：聊天和填表不进撤销，存成复盘一步撤销。
-- **Work**（细则在 `work.rs`、`drafts.rs`、`fileundo.rs` 开头）：「保存为 Word」和 Excel、Word 的写工具都用引擎，Pomelo 不自己写表、不自己改 Word；`word.rs` 把柚儿园的样式做成一份小模板交给引擎。
+- **Work**（细则在 `work.rs`、`drafts.rs`、`fileundo.rs` 开头）：「保存为 Word」和所有改文件的工具（Excel、Word、PDF、文字文件）都用引擎，Pomelo 自己不写任何文件格式；`word.rs` 把柚儿园的样式做成一份小模板交给引擎。
+  - **按清单接**：引擎清单里会写文件的工具（`effects.writes`）都接：有 `revises` 的改那个文件，没有的做新文件；卡片的行用结果里的 `items`，没有就用 `changes`（改文字，一处一行），再没有就一行写做了什么（PDF，带页数）；`confirm: always` 的（永久涂黑）永远先进卡片。要写死工具名的几处集中在 `enginekit.rs`（`paths_mut`、`FROM_NOTHING`）和 `drafts.rs`（Word 各工具的请求清单 `list_key`），各写了为什么。
+  - 能单独去勾的只有请求里找得到那一项的（Excel 的、改文字的、Word 按条的）；Word 的排版、样式、清理和 PDF 的整个一步只能整张卡片写或取消。
+  - 以前 Pomelo 自己的文本工具箱（`pomelo_text`）、Word 工具箱留下的卡片（没有步骤）照旧显示、写过的照旧能撤销；还没写的写不了（卡片标「旧」，内容都在，让柚子重新改）。
   - **直接改**：在回答结束时（完成、出错、停止、中断都走 `chat/runs.rs` 的 `finalize`）一次写：先比读时的指纹，变了就不写、转成等我点；一条回答不管几步只一份副本。
   - 等我点的卡片确认时从原文件照各步重做，有一步不成就什么都不写。只有最后一步能去勾：前面的步被后面的步用着行号。
 - **DevJanitor**（规则见 `CLAUDE.md`「DevJanitor」，细则在 `janitor/` 各文件开头）：

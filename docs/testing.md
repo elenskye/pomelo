@@ -7,7 +7,7 @@
 | 什么时候 | 做什么 |
 |---|---|
 | 改完任何代码 | `pnpm check` |
-| 改了写字的框（`shared/editor/`、`bear.ts`）或它们的样式 | `node scripts/editor-lab.mjs --safari` |
+| 改了写字的框（`shared/editor/`、`bear.ts`、`table.ts`）或它们的样式 | `node scripts/editor-lab.mjs --safari` |
 | 改了见字如面的双指滑动（`swipe.ts`） | `node scripts/swipe-sim.mjs` 要 0 种不对（`… 7 all` 换一组随机数并列出每一种） |
 | 改了组件 | `node scripts/hooks-lint.mjs`，要 0 处 |
 | 改了界面、手画零件、外框 | `node scripts/ui-lint.mjs`（「界面检查」） |
@@ -35,7 +35,7 @@
 
 - **流畅度**：`pnpm dev` 开着时 `node scripts/perf-listen.mjs 1499 <结果.json>` 等结果，再 `open -a Safari "http://localhost:1420/?mock&perf=1499"`（`src/dev/perf.ts`）：页面自己开页、换页、滚动，打出帧间隔的表。Safari 要在最前面、屏幕没锁，否则不出帧。`&perfcss=<样式>` 先塞一段样式再量。一帧超过 100 毫秒就要查（`design.md`「动效 › 流畅度」）。
 - **在 Safari 里遥控**：`open -g -a Safari "http://localhost:1420/?mock&drive=1498"`（`-g` 不抢前台），再 `node scripts/drive.mjs 1498 <脚本.js>`：页面（`src/dev/drive.ts`）把脚本当 async 函数体跑，打出 `return` 的东西；脚本里有 `sleep`、`$`、`$$`、`type(输入框, 字)`、`key(键)`。后台标签页不跑动画和 `requestAnimationFrame`，只能量排版和状态，过几秒还会被挂起（只跑得动一段，等的时间压短）。开发版的真窗口：`VITE_DRIVE=1498 pnpm app:dev`。靠真鼠标、键盘焦点才出现的毛病（比如有焦点的输入框滑出窗口）要在打包版里用电脑操作、全屏控制。预览面板和后台标签页没有键盘焦点，`[[`、`#` 的提示出不来：先对着输入框发 `new FocusEvent('focusin', { bubbles: true })`。
-- **写字的框的测试台**（`node scripts/editor-lab.mjs [--safari]`，自己起一个 Vite，不占 1420）：查什么见 `src/dev/edlab.ts` 开头。新的写法、新的记号先加进样本。
+- **写字的框的测试台**（`node scripts/editor-lab.mjs [--safari [--front]]`，自己起一个 Vite，不占 1420）：查什么见 `src/dev/edlab.ts` 开头。Safari 在后台时标签页会被挂起、两分钟交不出结果，加 `--front` 把它放到前面。新的写法、新的记号先加进样本。
 - **光标和退格碰到字里的图标**各家浏览器不一样：随手起一个收 POST 的（`node -e` 写文件就行）听一个端口，再 `open -g -a Safari "http://localhost:1420/?mock&edtest=<端口>"`（`src/dev/edtest.ts`），页面标题变成 `edtest ok` 才算过。
 - **输入法只能在打包版里看**（脚本发的 composition 事件和真的不是一条路）：用电脑操作的全屏控制（要我同意）在临时数据目录的打包版里打拼音选字：见字如面新写一篇的空标题、段落末尾回车后、列表里；停在候选框上一秒多（会保存和刷新）再选字，字不丢、光标不跳、不多空行。Safari 里能用脚本模拟 WebKit 把字放错地方，结果应是原文在开始的位置插进那几个字。触控板的手感、新写一篇时光标的位置同样只能在打包版里看。
 - **样式不串**：`node scripts/css-lint.mjs`（在 `pnpm check` 里）。
@@ -96,11 +96,12 @@
 - **问我（ASK）**：先 `window.__TAURI_INTERNALS__.invoke('youzi_cloud_key_save', { service: 'deepSeek', key: 'x' })` 和 `youzi_select` 选云端模型，再问「问我测试」。真模型（先问我）：`POMELO_CLOUD_KEY_FILE=… POMELO_ASK_OUT=<文件>` 跑 `real_ask`，报告放 `~/Downloads/ASK 测试/`。
 - **在真实窗口里点柚子**：`?mock` 里柚子做的不进 ⌘Z；打包版用临时数据目录时模拟的云端模型窗口是 64K，整套工具放得下，同样几句能在真实窗口里点。
 - **模拟模型认提示词里的字**：整理的摘要、分段阅读、「同一个月」几处按提示词原文认请求类型，手册里把这几段改得面目全非后模拟版回通用的话（真模型不受影响）。
-- **Excel、Word 工具箱和直接改**：Rust 跑 `drafts`、`fileundo` 和 `a_scheduled_task_changes_a_file_itself`。`drafts` 在模拟模式下真调 1.3.0 以上的 `engine`、写完读回来比，可以用 `ENGINE_BIN=<agent-engine>/target/release/engine` 指定构建。文件内容由引擎验收。卡片测试只用临时目录里的假桌面、假废纸篓和假的在跑的 App（`Place::test`）。
+- **改文件的工具箱（Excel、Word、PDF、文本）和直接改**：Rust 跑 `drafts`、`fileundo` 和 `a_scheduled_task_changes_a_file_itself`。它们在模拟模式下真调装好的 1.5.1 以上的 `engine`、写完读回来比（GBK 的文字文件、Word 排版、对比两份 Word、改 PDF 再撤销、永久涂黑先进卡片、拆和拼 PDF 都有），可以用 `ENGINE_BIN=<agent-engine>/target/release/engine` 指定构建。引擎默认关着的写工具由测试自己临时文件夹里的开关文件打开（`enginekit::test_ledger`），不碰 Pith 的设置。文件内容由引擎验收。卡片测试只用临时目录里的假桌面、假废纸篓和假的在跑的 App（`Place::test`）。
+  - `?mock` 里模拟模型认的：「把 合同.pdf 的标题改成 …」「把 合同.pdf 第 2 页拆出来」（Rust 的模拟）、「把合同 PDF 第 3 页删掉」「把合同 PDF 涂黑」（浏览器里的模拟），「把 周报.md 里「…」改成 …」「把周末计划改一下」，「对比 旧稿.docx 和 新稿.docx」。开发版本身用引擎的默认开关，这几个写工具要在 Pith 设置里给 Pomelo 打开才出现。
 - **定时任务**：`#/youzi/schedules`，建一个「联网查最新的新闻，存成 Excel」的任务立即运行，看它写的对话里的卡片；年度总结的「留对话」开着、关着各立即运行一次。
 - **流程图**：`every_flow_joins_its_own_steps`；改了 Rust 里的流程，跑 `skill_flows_json -- --ignored --nocapture` 拿 JSON，替换 `src/dev/youziBookMock.ts` 里 `P_SKILLS` 的 `flow`（年度总结换 `youziScheduleMock.ts` 的 `pYearlyFlow`）。
 - **本地 MCP**：Rust `mcp` 和 `cargo test --test mcp`（真的起 `pomelo-mcp`，编的数据）。打包版接 Claude Code 用临时的配置文件、不改它的设置：`claude -p "…" --mcp-config <临时 json> --strict-mcp-config`，json 里 `command` 是包里的 `pomelo-mcp`、`env` 的 `POMELO_DATA_DIR` 指编的数据，不碰真实数据目录。不经柚儿园、直接拿编的数据试 Muse：`POMELO_MCP_SAMPLE=<空文件夹> cargo test --lib mcp::tests::sample_folder -- --ignored` 编数据，`POMELO_DATA_DIR=<那个文件夹> pomelo-mcp --http`，再 `cloudflared tunnel --url http://127.0.0.1:8767`（临时地址，不要登录），站主在 Muse App 加 `<地址>/mcp`。
-- **云端 MCP**：Rust `mcp::oauth`（每条拒绝都有测试）、`mcp::http`、`mcp::remote`。界面：`?mock#/youzi/handbook` →「MCP」的「云端 MCP」。整套连 Muse：打包版用临时数据（`sample_folder` 编的，Muse 开关已开）`POMELO_DATA_DIR=<文件夹> POMELO_MCP_TUNNEL=quick` 起，临时隧道的地址在手册「MCP」，站主在临时数据那个窗口里点「连接」，再在 Muse 加连接器，对上配对码点允许。
+- **云端 MCP**：Rust `mcp::oauth`（每条拒绝都有测试）、`mcp::http`、`mcp::remote`。界面：`?mock#/youzi/handbook` →「服务」的「云端 MCP」。整套连 Muse：打包版用临时数据（`sample_folder` 编的，Muse 开关已开）`POMELO_DATA_DIR=<文件夹> POMELO_MCP_TUNNEL=quick` 起，临时隧道的地址在手册「服务」，站主在临时数据那个窗口里点「连接」，再在 Muse 加连接器，对上配对码点允许。
 - **搜索速度**：`cargo test --release --manifest-path src-tauri/Cargo.toml search_speed -- --ignored --nocapture`（编的大数据量）。
 
 ## 真模型和真接口（都先问我）
