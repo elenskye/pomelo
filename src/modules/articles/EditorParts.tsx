@@ -23,7 +23,7 @@ export const lineAt = (text: string, pos: number) => text.slice(0, pos).split("\
 /** Names written into the text (pictures and file links), decoded. */
 export function namesIn(text: string): Set<string> {
   const out = new Set<string>();
-  for (const m of text.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) out.add(decodeName(m[1]));
+  for (const m of text.matchAll(/\]\(([^) \t\n]+)(?:\s+"[^"]*")?\)/g)) out.add(decodeName(m[1]));
   return out;
 }
 

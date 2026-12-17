@@ -105,14 +105,14 @@ async function drawLines(item: Item, flow: HTMLElement) {
     if (kind.contains("hid")) kind.remove("hid");
     gap = false;
   }
-  // tables: the columns shared out over the width (the box's widths, scaled)
+  // tables: as wide as the page, the columns shared out as the writing box has them (each row's --w<n>, bear.ts)
   let row: HTMLElement[] = [];
   const flush = () => {
     if (!row.length) return;
-    const head = row[0].querySelectorAll<HTMLElement>(".td");
-    const ws = [...head].map((td) => parseFloat(td.style.minWidth) || 3);
+    const style = row[0].getAttribute("style") ?? "";
+    const ws = [...row[0].querySelectorAll(":scope > .td")].map((_, c) => parseFloat(new RegExp(`--w${c}:([\\d.]+)em`).exec(style)?.[1] ?? "3") || 3);
     const sum = ws.reduce((a, b) => a + b, 0) || 1;
-    for (const r of row) r.querySelectorAll<HTMLElement>(".td").forEach((td, c) => ((td.style.minWidth = "0"), (td.style.width = `${((ws[c] ?? 3) / sum) * 100}%`)));
+    for (const r of row) r.querySelectorAll<HTMLElement>(":scope > .td").forEach((td, c) => (td.style.width = `${((ws[c] ?? 3) / sum) * 100}%`));
     row = [];
   };
   for (const ln of flow.children) {
@@ -286,7 +286,7 @@ type Block =
 /** Draws a box as a picture (print_picture): its number. */
 export type Snap = (e: HTMLElement) => Promise<{ pic: number; w: number; h: number } | null>;
 
-const SKIP = ".mk, .hg, .fold, .folded, .msrc, .srchid, .ind, .bul, .bul-hide, .num, .task, .co-head, .pv-err, .pv-wait";
+const SKIP = ".mk, .tp, .hg, .fold, .folded, .msrc, .srchid, .ind, .bul, .bul-hide, .num, .task, .co-head, .pv-err, .pv-wait";
 
 async function runsOf(root: Element, item: Item, snap: Snap): Promise<Run[]> {
   const out: Run[] = [];

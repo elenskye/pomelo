@@ -5,11 +5,15 @@
 //   hit     能点的（折叠箭头、「…」、待办的框、链接、标签）点得到：它在最上面
 //   list    有序列表的序号（lists.ts）：编的编辑前后各算一遍；再把 LiveText 装上三种写法，真按 ↩ / Tab / ⇧Tab / ⌘Z、
 //           浏览器式的退格并行、右键「编号列表」，看字、光标和撤销是一步
+//   table   见字如面的表格：同一列各行的左右边逐像素对齐、记号和分隔行不露、不伸出正文；在表格里写（table.ts）的每条规则
+//           先当函数算一遍，再装进 LiveText 真按 Tab / ↩ / ⌘Z、真发 beforeinput / 粘贴 / 剪切；右键菜单的每一项；列宽的读写
+//   光标走过每一个字时，不画出来的行（分隔行）跳过：光标本来就进不去
 // `?mock&edlab=1`：无头 Chrome（scripts/editor-lab.mjs 读 window.__edlab）；`&edlab=<端口>`：Safari（WebKit），结果 POST 回来。
 import { createElement, createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { bearFlavor, drawDoc, type Look } from "@/modules/articles/bear";
+import { bearFlavor, drawDoc, tableWidths, withTableWidths, type Look } from "@/modules/articles/bear";
+import { runChange, tableInput, tableKey, tableOps, type Change, type Input } from "@/modules/articles/table";
 import { renderCode, renderMath } from "@/modules/articles/render";
 import { offsetOf, paint, select, selectionIn, serialize, lineStartsOf } from "@/shared/editor/editable";
 import { liteFlavor } from "@/shared/editor/lite";
@@ -147,8 +151,58 @@ const bearBox = (size: number, leading: number, para: number) => (w: number) =>
   shell(`<div class="ar-editor" style="--ar-size:${size}px;--ar-leading:${leading};--ar-para:${para}em;--ar-width:none"><div class="ar-scroll pm-scroll"><div class="ar-page"><div class="relative"><div ${ROOT} class="block w-full leading-relaxed break-words whitespace-pre-wrap outline-none ar-text"></div></div></div></div></div>`, w);
 const BEAR_FLAVOR: Flavor = { caretAware: true, draw: (t, p, a, s) => drawDoc(t, p, a, LOOK, s), onCaret: showGroups };
 const ARTICLES_CSS = /\/src\/modules\/articles\/articles\.css$/;
+// tables: auto and hand-set widths, the three alignments, \| , empty cells, short and long rows, a wide one, a head-only one,
+// tables right by a list / a quote / code, cells with bold, a link, a formula, a picture, one ending the text
+const TABLES = [
+  "# 表格",
+  "| 城市 | 天数 | 花费 |",
+  "| :--- | :---: | ---: |",
+  "| 东京 | 5 | ¥8,200 |",
+  "| 京都 |  | ¥4,600 |",
+  "",
+  "| 写法 | 意思 |",
+  "| -------- | ------------ |",
+  "| `a \\| b` | 管道符要转义：a \\| b |",
+  "| **加粗** 和 [链接](https://example.com) | 公式 $E = mc^2$ 和 ![](pic.png) |",
+  "| 只有一格 |",
+  "| 多 | 出 | 来 |",
+  "||",
+  "",
+  "| 编号 | 名称 | 说明 | 状态 | 负责人 | 开始 | 结束 | 备注 |",
+  "| --- | --- | --- | --- | --- | --- | --- | --- |",
+  "| 1 | 整理东京的照片 | 按天分好文件夹，挑出每天最好的三张 Supercalifragilisticexpialidocious | 进行中 | 我自己 | 2026-11-01 | 2026-11-20 | 顺便把重复的删掉 |",
+  "",
+  "| 只有表头 | 第二列 |",
+  "| --- | --- |",
+  "- 列表紧挨着表格",
+  "| 甲 | 乙 |",
+  "| --- | --- |",
+  "| 1 | 2 |",
+  "> 引用紧挨着表格",
+  "```",
+  "代码块",
+  "```",
+  "| 代码块 | 后面 |",
+  "|---|---|",
+  "|紧挨着|没有空格|",
+  "",
+  "| 最后 | 一张 |",
+  "| --- | --- |",
+  "| 文末 | 的表 |",
+].join("\n");
+
+/** The body font measured as Editor.tsx does it. */
+const canvas = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
+const LOOK_MEASURED: Look = {
+  ...LOOK,
+  measure: (t, bold) => {
+    canvas!.font = `${bold ? 700 : 400} 100px ${getComputedStyle(document.documentElement).getPropertyValue("--font-reading") || "sans-serif"}`;
+    return (canvas!.measureText(t).width / 100) * 1.04;
+  },
+};
 const CASES: Case[] = [
   { name: "见字如面", flavor: BEAR_FLAVOR, text: BEAR, box: bearBox(17, 1.75, 0.5), css: ARTICLES_CSS, widths: [360, 720] },
+  { name: "见字如面（表格）", flavor: { caretAware: true, draw: (t, p, a, s) => drawDoc(t, p, a, LOOK_MEASURED, s), onCaret: showGroups }, text: TABLES, box: bearBox(17, 1.75, 0.5), css: ARTICLES_CSS, widths: [360, 720] },
   { name: "见字如面（大字、宽行距）", flavor: BEAR_FLAVOR, text: BEAR, box: bearBox(21, 2.1, 1), css: ARTICLES_CSS, widths: [560] },
   {
     name: "念念不忘",
@@ -295,6 +349,255 @@ function unreachable(root: HTMLElement, host: HTMLElement): string[] {
     if (!top || (top !== e && !e.contains(top))) bad.push(`点 .${[...e.classList].join(".") || e.tagName} ${said(e)} 落在 .${top ? [...top.classList].join(".") || top.tagName : "（无）"} 上`);
   }
   return bad;
+}
+
+// ---------- tables ----------
+
+/** Each table as drawn: a column's left and right edges the same in every row (to the pixel), its marks and rule line
+ * not showing, no row wider than the text. */
+function tableShape(root: HTMLElement): string[] {
+  const bad: string[] = [];
+  const groups = new Map<string, HTMLElement[]>();
+  for (const r of root.querySelectorAll<HTMLElement>(":scope > .ln.tr")) {
+    if (getComputedStyle(r).display === "none") continue;
+    const k = /--tsx-(\d+)/.exec(r.getAttribute("style") ?? "")?.[1] ?? "?";
+    (groups.get(k) ?? groups.set(k, []).get(k)!).push(r);
+  }
+  const box = root.getBoundingClientRect();
+  for (const [k, rows] of groups) {
+    const edges = (r: HTMLElement) => [...r.children].filter((x) => x.classList.contains("td")).map((td) => td.getBoundingClientRect());
+    const head = edges(rows[0]);
+    rows.forEach((r, i) => {
+      const e = edges(r);
+      const at = `第 ${Number(k) + 1} 张表第 ${i + 1} 行`;
+      if (e.length !== head.length) bad.push(`${at}有 ${e.length} 格，第一行 ${head.length} 格`);
+      e.forEach((b, c) => {
+        if (head[c] && (Math.abs(b.left - head[c].left) > 0.5 || Math.abs(b.right - head[c].right) > 0.5)) bad.push(`${at}第 ${c + 1} 列没对齐（${b.left.toFixed(1)}–${b.right.toFixed(1)}，第一行 ${head[c].left.toFixed(1)}–${head[c].right.toFixed(1)}）`);
+        if (Math.abs(b.height - e[0].height) > 0.5) bad.push(`${at}第 ${c + 1} 格和第 1 格不一样高`);
+      });
+      const rb = r.getBoundingClientRect();
+      if (rb.right > box.right + 0.5) bad.push(`${at}伸出了正文 ${Math.round(rb.right - box.right)}`);
+      for (const tp of r.querySelectorAll(".tp")) if (tp.getBoundingClientRect().width > 0.5) bad.push(`${at}的记号露出来了 ${said(tp)}`);
+    });
+  }
+  for (const s of root.querySelectorAll(":scope > .ln.tsep")) if (getComputedStyle(s).display !== "none") bad.push("分隔行画出来了");
+  return bad;
+}
+
+/** A text with the caret as ‸ or the selection as «…»: the text and the selection. */
+function marked(t: string): [string, [number, number]] {
+  const a = t.indexOf("«");
+  if (a >= 0) {
+    const b = t.indexOf("»") - 1;
+    return [t.replace("«", "").replace("»", ""), [a, b]];
+  }
+  const c = t.indexOf("‸");
+  return [t.replace("‸", ""), [c, c]];
+}
+/** A text and selection written back the same way. */
+const marking = (t: string, [a, b]: [number, number]) => (a === b ? t.slice(0, a) + "‸" + t.slice(a) : t.slice(0, a) + "«" + t.slice(a, b) + "»" + t.slice(b));
+const changed = (t: string, c: Change | null) => (c === null ? "（照常）" : c === "skip" ? "（不动）" : marking(c.text ?? t, c.sel));
+
+const T = "前\n| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n后";
+const TE = "| a | b |\n| --- | --- |\n| 1 | 2 |\n|  |  |";
+// [what, the text with the caret / selection, the key or input, what comes out (marked; 照常: the browser's own way, 不动: nothing)]
+const TABLE_EDITS: [string, string, { key: string; shiftKey?: boolean } | Input, string][] = [
+  ["Tab 到下一格，选中它的字", T.replace("a |", "a‸ |"), { key: "Tab" }, T.replace("b", "«b»")],
+  ["⇧Tab 回上一格", T.replace("1 |", "1‸ |"), { key: "Tab", shiftKey: true }, T.replace("b", "«b»")],
+  ["最后一格 Tab 加一行", T.replace("4 |", "4‸ |"), { key: "Tab" }, T.replace("| 3 | 4 |", "| 3 | 4 |\n| ‸ |  |")],
+  ["第一格 ⇧Tab 不动", T.replace("a |", "a‸ |"), { key: "Tab", shiftKey: true }, "（不动）"],
+  ["↩ 到正下方那一格", T.replace("2 |", "2‸ |"), { key: "Enter" }, T.replace("4", "«4»")],
+  ["表头 ↩ 跳过分隔行", T.replace("a |", "a‸ |"), { key: "Enter" }, T.replace("1", "«1»")],
+  ["最后一行 ↩ 加一行", T.replace("3 |", "3‸ |"), { key: "Enter" }, T.replace("| 3 | 4 |", "| 3 | 4 |\n| ‸ |  |")],
+  ["空的最后一行 ↩ 出表格", TE.replace(/\|  \|  \|$/, "| ‸ |  |"), { key: "Enter" }, "| a | b |\n| --- | --- |\n| 1 | 2 |\n‸"],
+  ["只有表头的表 ↩ 加一行", "| a | b |\n| --- | --- |".replace("a |", "a‸ |"), { key: "Enter" }, "| a | b |\n| --- | --- |\n| ‸ |  |"],
+  ["⇧↩ 不动", T.replace("1 |", "1‸ |"), { key: "Enter", shiftKey: true }, "（不动）"],
+  ["格子开头退格不动", T.replace("| 1", "| ‸1"), { kind: "delete", range: [T.indexOf("| 1") + 1, T.indexOf("| 1") + 2] }, "（不动）"],
+  ["格子结尾 Delete 不动", T.replace("2 |", "2‸ |"), { kind: "delete", range: [T.indexOf("2 |") + 1, T.indexOf("2 |") + 2] }, "（不动）"],
+  ["格子里退格照常", T.replace("2 |", "2‸ |"), { kind: "delete", range: [T.indexOf("2 |"), T.indexOf("2 |") + 1] }, "（照常）"],
+  ["一个字删到格子外：只删格子里的", "| ab | c |\n| --- | --- |".replace("ab", "‸ab"), { kind: "delete", range: [0, 3] }, "| ‸b | c |\n| --- | --- |"],
+  ["空格子里退格不动", TE.replace(/\|  \|  \|$/, "| ‸ |  |"), { kind: "delete", range: [TE.length - 6, TE.length - 5] }, "（不动）"],
+  ["打 | 写成 \\|", T.replace("a |", "a‸ |"), { kind: "insert", data: "|" }, T.replace("a |", "a\\|‸ |")],
+  ["格子里打字照常", T.replace("a |", "a‸ |"), { kind: "insert", data: "x" }, "（照常）"],
+  ["行首打字进第一格", T.replace("| 1", "‸| 1"), { kind: "insert", data: "x" }, T.replace("| 1", "| x‸1")],
+  ["空格子边上打字进中间", TE.replace(/\|  \|  \|$/, "|‸  |  |"), { kind: "insert", data: "x" }, TE.replace(/\|  \|  \|$/, "| x‸ |  |")],
+  ["粘贴：换行变空格、| 转义", T.replace("b |", "b‸ |"), { kind: "insert", data: "x\ny|z" }, T.replace("b |", "bx y\\|z‸ |")],
+  ["粘贴已转义的不再转", T.replace("b |", "b‸ |"), { kind: "insert", data: "y\\|z" }, "（照常）"],
+  ["跨格删除只清字", T.replace("a | b", "«a | b»"), { kind: "delete" }, T.replace("| a | b |", "| ‸ |  |")],
+  ["跨行跨格删除", T.replace("2 |\n| 3", "«2 |\n| 3»"), { kind: "delete" }, T.replace("| 1 | 2 |\n| 3 | 4 |", "| 1 | ‸ |\n|  | 4 |")],
+  ["跨格打字进第一格", T.replace("1 | 2", "«1 | 2»"), { kind: "insert", data: "x" }, T.replace("| 1 | 2 |", "| x‸ |  |")],
+  ["跨格粘贴进第一格", T.replace("1 | 2", "«1 | 2»"), { kind: "insert", data: "p|q\nr" }, T.replace("| 1 | 2 |", "| p\\|q r‸ |  |")],
+  ["半个格子跨到下一格", "| abc | def |\n| --- | --- |".replace("bc | de", "«bc | de»"), { kind: "delete" }, "| a‸ | f |\n| --- | --- |"],
+  ["表外选到表里：连表头就删整张表", T.replace("前\n| a | b |\n| --- | --- |\n| 1", "«前\n| a | b |\n| --- | --- |\n| 1»"), { kind: "delete" }, "‸\n后"],
+  ["表里选到表外：从那一行起整行", T.replace("3 | 4 |\n后", "«3 | 4 |\n后»"), { kind: "delete" }, "前\n| a | b |\n| --- | --- |\n| 1 | 2 |\n‸"],
+  ["表头选到表外：整张表", T.replace("b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n后", "«b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n后»"), { kind: "delete" }, "前\n‸"],
+  ["表里选到表外打字：那几行换成字", T.replace("3 | 4 |\n后", "«3 | 4 |\n后»"), { kind: "insert", data: "x" }, "前\n| a | b |\n| --- | --- |\n| 1 | 2 |\nx‸"],
+  ["全选删除照常", "«" + T + "»", { kind: "delete" }, "（照常）"],
+  ["整张表选中照常", T.replace("| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |", "«| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |»"), { kind: "delete" }, "（照常）"],
+  ["表下一行开头退格：光标回到表里", T.replace("\n后", "\n‸后"), { kind: "delete", range: [T.length - 2, T.length - 1] }, T.replace("4 |", "4‸ |")],
+  ["表下的空行退格照常", T.replace("\n后", "\n‸"), { kind: "delete", range: [T.length - 2, T.length - 1] }, "（照常）"],
+  ["表上一行末尾 Delete 不动", T.replace("前", "前‸"), { kind: "delete", range: [1, 2] }, "（不动）"],
+  ["表外照常", "一段字‸", { kind: "insert", data: "|" }, "（照常）"],
+];
+// the right-click list at the caret: [what, row ‸ is in, the row's label, the text after]
+const TABLE_OPS: [string, string, string, string][] = [
+  ["上面加一行", T.replace("1 |", "1‸ |"), "上面加一行", T.replace("| 1 | 2 |", "| ‸ |  |\n| 1 | 2 |")],
+  ["表头上面加一行：新的表头", T.replace("a |", "a‸ |"), "上面加一行", T.replace("| a | b |\n| --- | --- |", "| ‸ |  |\n| --- | --- |\n| a | b |")],
+  ["下面加一行", T.replace("1 |", "1‸ |"), "下面加一行", T.replace("| 1 | 2 |", "| 1 | 2 |\n| ‸ |  |")],
+  ["表头下面加一行", T.replace("a |", "a‸ |"), "下面加一行", T.replace("| --- | --- |", "| --- | --- |\n| ‸ |  |")],
+  ["左边加一列", T.replace("2 |", "2‸ |"), "左边加一列", "前\n| a |  | b |\n| --- | --- | --- |\n| 1 | ‸ | 2 |\n| 3 |  | 4 |\n后"],
+  ["右边加一列", T.replace("1 |", "1‸ |"), "右边加一列", "前\n| a |  | b |\n| --- | --- | --- |\n| 1 | ‸ | 2 |\n| 3 |  | 4 |\n后"],
+  ["居中", T.replace("2 |", "2‸ |"), "居中", T.replace("| --- | --- |", "| --- | :---: |").replace("2 |", "2‸ |")],
+  ["右对齐", T.replace("1 |", "1‸ |"), "右对齐", T.replace("| --- | --- |", "| ---: | --- |").replace("1 |", "1‸ |")],
+  ["左对齐", T.replace("1 |", "1‸ |"), "左对齐", T.replace("| --- | --- |", "| :--- | --- |").replace("1 |", "1‸ |")],
+  ["删掉这一行", T.replace("1 |", "1‸ |"), "删掉这一行", T.replace("| 1 | 2 |\n| 3", "| «3»")],
+  ["删掉这一列", T.replace("1 |", "1‸ |"), "删掉这一列", "前\n| b |\n| --- |\n| «2» |\n| 4 |\n后"],
+  ["删掉表格", T.replace("1 |", "1‸ |"), "删掉表格", "前\n‸后"],
+  ["自动列宽", T.replace("| --- | --- |", "| :--------: | ------ |").replace("1 |", "1‸ |"), "自动列宽", T.replace("| --- | --- |", "| :---: | --- |").replace("1 |", "1‸ |")],
+];
+
+function tableUnits(check: Check) {
+  for (const [what, start, act, want] of TABLE_EDITS) {
+    const [t, sel] = marked(start);
+    const c = "key" in act ? tableKey(t, sel, act) : tableInput(t, sel, act);
+    check(`表格 · ${what}`, changed(t, c), want);
+  }
+  for (const [what, start, label, want] of TABLE_OPS) {
+    const [t, sel] = marked(start);
+    const op = tableOps(t, sel[0])?.find((o) => o !== "-" && o.label === label);
+    check(`表格右键 · ${what}`, op && op !== "-" ? changed(t, op.run()) : "（没有这一项）", want);
+  }
+  const menu = (t: string) => (tableOps(...(([x, s]) => [x, s[0]] as const)(marked(t))) ?? []).map((o) => (o === "-" ? "-" : o.label)).join(" ");
+  check("表格右键 · 表头那一行", menu(T.replace("a |", "a‸ |")), "上面加一行 下面加一行 左边加一列 右边加一列 - 左对齐 居中 右对齐 - 删掉这一列 删掉表格");
+  check("表格右键 · 只有一列、有手动宽度", menu("| a |\n| ------ |\n| ‸1 |"), "上面加一行 下面加一行 左边加一列 右边加一列 - 左对齐 居中 右对齐 - 自动列宽 - 删掉这一行 删掉表格");
+  check("表格右键 · 表外没有", tableOps("一段‸字", 2), null);
+  check("列宽 · 读", tableWidths("| :------: | --- | ----------: | -- |"), [3, null, 5, null]);
+  check("列宽 · 写（半个 em 一个 -，至少 5 个，冒号留着）", withTableWidths("  | :------: | --- | ----------: |", [null, 4.2, 5, 1]), "  | :---: | -------- | ----------: | ----- |");
+}
+
+/** LiveText with 见字如面's flavor wired as Editor.tsx wires it: real keys, beforeinput, paste and cut; each one ⌘Z step. */
+async function tableLive(check: Check) {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:0;top:0;width:520px;z-index:99999;background:var(--background)";
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const ref = createRef<LiveTextHandle>();
+  const frame = () => new Promise((r) => setTimeout(r, 10));
+  const flavor = bearFlavor(() => LOOK, () => []);
+  const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const c = tableKey(ref.current!.text(), ref.current!.selection(), e);
+    if (!c) return false;
+    e.preventDefault();
+    runChange(ref.current, c);
+    return true;
+  };
+  let n = 0;
+  try {
+    const mount = async (t: string) => {
+      const [text, sel] = marked(t);
+      flushSync(() => root.render(createElement("div", { className: "ar-text" }, createElement(LiveText, { key: n++, ref, value: text, onChange: () => {}, flavor, label: "edlab", onKey, intercept: tableInput }))));
+      ref.current!.select(sel[0], sel[1]);
+      await frame();
+    };
+    const box = () => host.querySelector<HTMLElement>("[contenteditable]")!;
+    const key = (k: string, mods: { shiftKey?: boolean; metaKey?: boolean } = {}) => box().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...mods }));
+    const input = (inputType: string, data: string | null = null, dt?: DataTransfer) => box().dispatchEvent(new InputEvent("beforeinput", { inputType, data, dataTransfer: dt ?? null, bubbles: true, cancelable: true }));
+    const state = () => marking(ref.current!.text(), ref.current!.selection());
+    const run = async (what: string, start: string, act: () => void, want: string) => {
+      await mount(start);
+      act();
+      await frame();
+      check(`表格（LiveText）· ${what}`, state(), want);
+      key("z", { metaKey: true });
+      await frame();
+      check(`表格（LiveText）· ${what} · ⌘Z 一步`, ref.current!.text(), marked(start)[0]);
+    };
+    // ← → step over the pipes and the rule line (Selection.modify moves as the arrow keys do)
+    await mount(T.replace("前", "前‸"));
+    const t = ref.current!.text();
+    const steps: [string, string, number][] = [["a", "b", 0], ["b", "1", 0], ["1", "2", 0], ["2", "3", 0], ["4", "后", -1]];
+    for (const [x, y, back] of steps) {
+      const from = t.indexOf(x, 1) + 1;
+      const to = t.indexOf(y, 1) + back;
+      select(box(), from, from);
+      window.getSelection()!.modify("move", "forward", "character");
+      check(`表格（LiveText）· → 从「${x}」的末尾到「${y}」前面`, selectionIn(box())?.[0], back ? to + 1 : to);
+      select(box(), back ? to + 1 : to, back ? to + 1 : to);
+      window.getSelection()!.modify("move", "backward", "character");
+      check(`表格（LiveText）· ← 从「${y}」前面回到「${x}」的末尾`, selectionIn(box())?.[0], from);
+    }
+    // the browser types into a cell and the column gets wider: every row only takes its new style, its nodes (the caret, an
+    // input method's marked words) stay
+    {
+      const look = { ...LOOK, measure: (w: string) => w.length };
+      const before = T.split("\n");
+      const after = T.replace("| 1 |", "| 1xxxxxxx |").split("\n");
+      const el = document.createElement("div");
+      el.innerHTML = drawDoc(T, null, null, look).join("");
+      const rows = [...el.children];
+      const style0 = rows[1].getAttribute("style");
+      const typed = rows[3].querySelector(".td span:not(.tp)")!.firstChild as Text;
+      typed.appendData("xxxxxxx");
+      paint(el, drawDoc(before.join("\n"), null, null, look), drawDoc(after.join("\n"), null, null, look));
+      check("表格 · 格子里打字变宽：各行只换样式、节点不换", [...el.children].map((r, i) => r === rows[i]), after.map(() => true));
+      check("表格 · 格子里打字变宽：打字的那个字还在", el.children[3].contains(typed), true);
+      check("表格 · 格子里打字变宽：表头那一行的宽度也跟着变", el.children[1].getAttribute("style") !== style0, true);
+    }
+    await run("Tab", T.replace("a |", "a‸ |"), () => key("Tab"), T.replace("b", "«b»"));
+    await run("最后一格 Tab 加一行", T.replace("4 |", "4‸ |"), () => key("Tab"), T.replace("| 3 | 4 |", "| 3 | 4 |\n| ‸ |  |"));
+    await run("↩ 到下一行", T.replace("1 |", "1‸ |"), () => key("Enter"), T.replace("3", "«3»"));
+    await run("空的最后一行 ↩ 出表格", TE.replace(/\|  \|  \|$/, "| ‸ |  |"), () => key("Enter"), "| a | b |\n| --- | --- |\n| 1 | 2 |\n‸");
+    await run("打 |", T.replace("a |", "a‸ |"), () => input("insertText", "|"), T.replace("a |", "a\\|‸ |"));
+    await run("格子开头退格", T.replace("| 1", "| ‸1"), () => input("deleteContentBackward"), T.replace("| 1", "| ‸1"));
+    await run("格子结尾 Delete", T.replace("2 |", "2‸ |"), () => input("deleteContentForward"), T.replace("2 |", "2‸ |"));
+    await run("跨格删除", T.replace("a | b", "«a | b»"), () => input("deleteContentBackward"), T.replace("| a | b |", "| ‸ |  |"));
+    await run("表外选到表里删除", T.replace("前\n| a | b |\n| --- | --- |\n| 1", "«前\n| a | b |\n| --- | --- |\n| 1»"), () => input("deleteContentBackward"), "‸\n后");
+    await run(
+      "粘贴进格子",
+      T.replace("b |", "b‸ |"),
+      () => {
+        const dt = new DataTransfer();
+        dt.setData("text/plain", "x\ny|z");
+        // (Safari's made-up events drop dataTransfer: the words also as data, as LiveText reads either)
+        input("insertFromPaste", "x\ny|z", dt);
+      },
+      T.replace("b |", "bx y\\|z‸ |"),
+    );
+    await run(
+      "剪切跨格",
+      T.replace("1 | 2", "«1 | 2»"),
+      () => {
+        const dt = new DataTransfer();
+        box().dispatchEvent(new ClipboardEvent("cut", { clipboardData: dt, bubbles: true, cancelable: true }));
+      },
+      T.replace("| 1 | 2 |", "| ‸ |  |"),
+    );
+    await run(
+      "右键删掉这一列",
+      T.replace("1 |", "1‸ |"),
+      () => {
+        const op = tableOps(ref.current!.text(), ref.current!.selection()[0])!.find((o) => o !== "-" && o.label === "删掉这一列");
+        if (op && op !== "-") runChange(ref.current, op.run());
+      },
+      "前\n| b |\n| --- |\n| «2» |\n| 4 |\n后",
+    );
+    await run(
+      "拖动列宽写进分隔行",
+      T.replace("1 |", "1‸ |"),
+      () => {
+        const t = ref.current!.text();
+        const sep = "| --- | --- |";
+        const at = t.indexOf(sep);
+        const [s] = ref.current!.selection();
+        const next = withTableWidths(sep, [6, null]);
+        ref.current!.edit(at, at + sep.length, next, [s + next.length - sep.length, s + next.length - sep.length]);
+      },
+      T.replace("| --- | --- |", "| ------------ | --- |").replace("1 |", "1‸ |"),
+    );
+  } finally {
+    root.unmount();
+    host.remove();
+  }
 }
 
 // ---------- ordered lists (lists.ts, LiveText) ----------
@@ -462,6 +765,10 @@ export async function runEdLab(port: string): Promise<LabResult> {
         }
         count("layout");
         for (const d of [...overlaps(el), ...outOfBox(el)]) fail("layout", label, d);
+        if (c.name.startsWith("见字如面")) {
+          count("table");
+          for (const d of tableShape(el)) fail("table", label, d);
+        }
       };
       const where = (l: number | null) => `${c.name} · 宽 ${w} · ${l === null ? "没在写" : `光标在第 ${l + 1} 行「${lines[l].slice(0, 16)}」`}`;
       show(null, null, where(null));
@@ -484,7 +791,8 @@ export async function runEdLab(port: string): Promise<LabResult> {
           const a = offsetOf(el, u, 0, starts);
           return [a, a + serialize(u).length];
         });
-        for (let p = starts[l]; p <= end; p++) {
+        const shown = el.children[l] && getComputedStyle(el.children[l]).display !== "none";
+        for (let p = starts[l]; shown && p <= end; p++) {
           c.flavor.onCaret?.(el, [p, p], starts);
           select(el, p, p, starts);
           const got = selectionIn(el, starts);
@@ -502,6 +810,12 @@ export async function runEdLab(port: string): Promise<LabResult> {
   };
   listUnits(check);
   await listLive(check);
+  const tcheck: Check = (what, got, want) => {
+    count("table");
+    if (JSON.stringify(got) !== JSON.stringify(want)) fail("table", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);
+  };
+  tableUnits(tcheck);
+  await tableLive(tcheck);
   res.ms = Math.round(performance.now() - t0);
   res.done = true;
   (window as unknown as { __edlab?: LabResult }).__edlab = res;

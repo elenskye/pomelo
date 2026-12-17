@@ -15,6 +15,7 @@ fn titles_previews_and_marks() {
     assert_eq!(title_of("```\ncode\n```\n> - [ ] 买[柚子](https://a.b)"), "买柚子");
     assert_eq!(title_of(""), "");
     assert_eq!(preview_of("# 标题\n\n第一段 ==高亮== 和 [[别的笔记|那篇]]。\n\n---\n\n- 一条\n![](图%201.png)"), "第一段 高亮 和 那篇。 一条");
+    assert_eq!(preview_of("# 标题\n\n| 城市 | **天数** |\n| :--- | ---: |\n| 东京 | a \\| b |\n|  | 3 |\n\n后面"), "城市 天数 东京 a | b 3 后面");
     assert_eq!(preview_of("# 标题\n\n> [!WARNING]\n> 注意\n\n> [!tip]- 带标题的\n> 内容\n\n[!NOTE] 不在引用里的照旧"), "注意 带标题的 内容 [!NOTE] 不在引用里的照旧");
     assert_eq!(strip_marks("a * b ~c~ snake_case `x`"), "a * b c snake_case x");
     assert_eq!(links_in("见 [[东京的第三天]] 和 [[Rust 笔记|这篇]]，`[[不算]]` [[A\\&B]] [[x \\| y|别名]]"), ["东京的第三天", "Rust 笔记", "A&B", "x | y"]);

@@ -43,8 +43,12 @@ html:has(.pv-preview), body.pv-preview { overflow: auto !important; height: auto
 .pv-text .h { margin-top: 0.6em; line-height: 1.4; }
 .pv-text .hr { height: 1.2em; }
 .pv-text .hr::after { left: 0; }
-.pv-text .tr { white-space: normal; }
-.pv-text .td { box-sizing: border-box; }
+/* a table as wide as the page, its columns in proportion (layout.ts); nothing to scroll or drag */
+.pv-text .ln.tr { width: 100%; max-width: none; }
+.pv-text .td { left: 0; }
+.pv-print .pv-text .ln.tr { --tline: #bdbdb6; }
+.pv-print .pv-text .ln.tr.th { background: #efefea; }
+.pv-print .pv-text .ln.tr.tz { background: #f7f7f3; }
 .pv-text .img img, .pv-text .img-inline img { max-height: 560px; border-radius: 8px; }
 .pv-text .diagram svg { max-width: 100%; max-height: 560px; }
 .pv-text .formula, .pv-text .diagram { overflow: hidden; }

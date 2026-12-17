@@ -1,6 +1,6 @@
 // 写字的框的测试台（src/dev/edlab.ts；docs/testing.md「写字的框」）。自己起一个 Vite（不占 1420），打开 `?mock&edlab`：
 //   node scripts/editor-lab.mjs            无头 Chrome（pnpm check 跑这个）
-//   node scripts/editor-lab.mjs --safari   Safari，也就是 WebKit（窗口是 WebKit，改了写字的框、它的样式就跑一次）
+//   node scripts/editor-lab.mjs --safari   Safari，也就是 WebKit（窗口是 WebKit，改了写字的框、它的样式就跑一次）；后台标签页被挂起时加 --front（拿到前面开）
 // 有一项不过就列出来、退出码 1。Chrome 用 visual-atelier 那边的 playwright-core（和 ui-lint 一样）。
 import { createRequire } from "node:module";
 import { createServer as httpServer } from "node:http";
@@ -48,7 +48,7 @@ try {
           srv.close();
           resolve(JSON.parse(body));
         });
-      }).listen(0, "127.0.0.1", () => execFileSync("open", ["-g", "-a", "Safari", url(srv.address().port)]));
+      }).listen(0, "127.0.0.1", () => execFileSync("open", [...(process.argv.includes("--front") ? [] : ["-g"]), "-a", "Safari", url(srv.address().port)]));
     });
     const r = await Promise.race([got, new Promise((_, no) => setTimeout(() => no(new Error("Safari 两分钟没交结果（后台标签页被挂起了？把 Safari 拿到前面再跑一次）")), 120_000))]);
     console.log(`（${r.agent}）`);

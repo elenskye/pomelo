@@ -233,7 +233,15 @@ export function paint(el: HTMLElement, prev: string[], next: string[]): boolean 
         else k.setAttribute("style", b.style);
         continue;
       }
-      if (k.outerHTML === next[i]) continue; // the browser typed it just so
+      // the browser typed it just so (its own class / style may still be new: a table row's widths follow the words)
+      if (b && k.innerHTML + "</div>" === b.inner) {
+        if (b.cls === null) k.removeAttribute("class");
+        else if (k.className !== b.cls) k.className = b.cls;
+        if (b.style === null) k.removeAttribute("style");
+        else if (k.getAttribute("style") !== b.style) k.setAttribute("style", b.style);
+        continue;
+      }
+      if (!b && k.outerHTML === next[i]) continue;
       k.replaceWith(nodes(next[i]));
       replaced = true;
     }

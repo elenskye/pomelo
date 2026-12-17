@@ -233,7 +233,29 @@ fn title_line(content: &str) -> (Option<usize>, String) {
     (None, String::new())
 }
 
-/// Two lines' worth of plain text after the title (code kept as text, fences and rules dropped).
+/// A table row as its cells' words (None: not a table's line; an empty one: the line under its head).
+fn table_words(line: &str) -> Option<String> {
+    let t = line.trim();
+    if !t.starts_with('|') {
+        return None;
+    }
+    if t.chars().all(|c| matches!(c, '|' | ':' | '-' | ' ')) {
+        return Some(String::new());
+    }
+    let mut cells = vec![String::new()];
+    let mut it = t.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\\' if it.peek() == Some(&'|') => cells.last_mut().unwrap().push(it.next().unwrap_or(c)),
+            '|' => cells.push(String::new()),
+            _ => cells.last_mut().unwrap().push(c),
+        }
+    }
+    Some(cells.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).collect::<Vec<_>>().join(" "))
+}
+
+/// Two lines' worth of plain text after the title (code kept as text, fences and rules dropped, a table as its cells'
+/// words).
 pub fn preview_of(content: &str) -> String {
     let (at, _) = title_line(content);
     let mut words = Vec::new();
@@ -242,7 +264,7 @@ pub fn preview_of(content: &str) -> String {
         if Some(i) == at || is_fence(line) || line.trim().trim_matches(['-', '*', '_', ' ']).is_empty() {
             continue;
         }
-        let t = line_text(line);
+        let t = line_text(&table_words(line).unwrap_or_else(|| line.to_string()));
         if t.is_empty() {
             continue;
         }

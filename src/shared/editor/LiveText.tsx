@@ -19,7 +19,8 @@
 //   page or the dialog around the box, so no scrolling box clips it; in a small window (速记小窗) it takes the roomier
 //   side and scrolls inside it, never over the line being written.
 // - A right-click opens MdMenu at the pointer: the flavor's formats (applied to the selection, or its lines) and
-//   the two icon libraries (an icon goes in at the caret). `:pm-<key>:` is drawn as its icon (inlineIcon.ts).
+//   the two icon libraries (an icon goes in at the caret); a flavor may give a spot its own list instead (`menu`).
+// - `intercept`: the caller sees typing, pasting, deleting and cutting first and may do it its own way (见字如面's tables). `:pm-<key>:` is drawn as its icon (inlineIcon.ts).
 // - A caret-aware flavor (见字如面) is told the caret's line and selection and drawn again whenever that line changes (not
 //   while the mouse is down or an IME composes); moves within the line go to its `onCaret` (classes only), so only the
 //   marks of what the caret is in show.
@@ -40,7 +41,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { lineStart, lineStartsOf, paint, select, selectionIn, serialize, pointAt } from "./editable";
+import { lineStart, lineStartsOf, offsetOf, paint, select, selectionIn, serialize, pointAt } from "./editable";
 import { asItems, renumberEdit } from "./lists";
 import { MdMenu } from "./MdMenu";
 
@@ -71,7 +72,14 @@ export type Flavor = {
   formats?: Format[];
   /** What starts a line as a heading, list item or quote: a `line` format takes its place. */
   linePrefix?: RegExp;
+  /** A right-click on `target` that gets a list of its own (见字如面's tables): its formats only, the icon libraries
+   * given (none: no libraries), and the selection its rows act on (`sel`: where it was clicked). Null: the usual list. */
+  menu?: (target: Element, sel: [number, number]) => { formats: Format[]; libraries?: ("pomelo" | "site")[]; sel?: [number, number] } | null;
 };
+
+/** Typing, pasting or deleting about to happen (`range`: what a deletion with nothing selected takes), offered to the
+ * caller first: null leaves it to the box, "skip" swallows it, a text (and selection) is put in its place. */
+export type Intercept = (text: string, sel: [number, number], input: { kind: "insert"; data: string } | { kind: "delete"; range?: [number, number] }) => { text?: string; sel: [number, number] } | "skip" | null;
 
 export type Suggest = {
   label: string;
@@ -136,6 +144,8 @@ export const LiveText = forwardRef<
     onKey?: (e: KeyboardEvent<HTMLDivElement>) => boolean;
     /** Pasted files (a screenshot): the caller stores them and writes them in. */
     onFiles?: (files: File[]) => void;
+    /** Typing, pasting, deleting and cutting, offered to the caller first (见字如面's tables). */
+    intercept?: Intercept;
   }
 >(function LiveText(props, handle) {
   const own = useRef<HTMLDivElement>(null);
@@ -160,7 +170,7 @@ export const LiveText = forwardRef<
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<number | null>(null); // caret where Esc closed the list
-  const [menu, setMenu] = useState<{ x: number; y: number; sel: [number, number] } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; sel: [number, number]; formats?: Format[]; libraries?: ("pomelo" | "site")[] } | null>(null);
   const drawnLine = useRef<number | null>(null);
   /** The line of `pos` in the text the box shows (else counted). */
   const lineOf = (text: string, pos: number) => {
@@ -559,6 +569,8 @@ export const LiveText = forwardRef<
     if (composing.current) return;
     const el = ref.current!;
     const at = (): [number, number] => (flush(), selectionIn(el, known()) ?? doc.current.sel);
+    // (not over an IME's text not read back yet: that is read in its own time)
+    if (props.intercept && !dirty.current && !settling.current && offer(e, selectionIn(el, known()) ?? doc.current.sel)) return;
     switch (e.inputType) {
       case "insertParagraph":
       case "insertLineBreak": {
@@ -596,13 +608,41 @@ export const LiveText = forwardRef<
     return () => el.removeEventListener("beforeinput", onBeforeInput);
   });
 
+  /** An input offered to `intercept`: true when it took it (the browser's own way stopped). */
+  const offer = (e: InputEvent, sel: [number, number]) => {
+    const t = e.inputType;
+    let input: Parameters<Intercept>[2] | null = null;
+    if (t === "insertText" || t === "insertReplacementText") input = { kind: "insert", data: e.data ?? e.dataTransfer?.getData("text/plain") ?? "" };
+    else if (t === "insertFromPaste" || t === "insertFromDrop" || t === "insertFromYank") input = { kind: "insert", data: (e.dataTransfer?.getData("text/plain") ?? e.data ?? "").replace(/\r\n?/g, "\n") };
+    else if (t === "insertParagraph" || t === "insertLineBreak") input = { kind: "insert", data: "\n" };
+    else if (t.startsWith("delete") && t !== "deleteByDrag" && t !== "deleteByCut") {
+      const r = e.getTargetRanges?.()[0];
+      const el = ref.current!;
+      let range: [number, number] | undefined;
+      if (r && el.contains(r.startContainer) && el.contains(r.endContainer)) range = [offsetOf(el, r.startContainer, r.startOffset, known()), offsetOf(el, r.endContainer, r.endOffset, known())];
+      else if (sel[0] === sel[1]) range = /Forward$/.test(t) ? [sel[0], sel[0] + 1] : [Math.max(0, sel[0] - 1), sel[0]];
+      input = { kind: "delete", range };
+    }
+    if (!input) return false;
+    const r = props.intercept!(doc.current.text, sel, input);
+    if (r === null) return false;
+    e.preventDefault();
+    if (r === "skip") return true;
+    if (r.text === undefined) select(ref.current!, r.sel[0], r.sel[1], known());
+    else commit(r.text, r.sel, input.kind === "insert" && sel[0] === sel[1] && !/\n/.test(input.kind === "insert" ? input.data : ""));
+    return true;
+  };
+
   const copy = (e: ClipboardEvent<HTMLDivElement>, cut: boolean) => {
     flush();
     const [s, end] = selectionIn(e.currentTarget, known()) ?? [0, 0];
     if (s === end) return;
     e.preventDefault();
     e.clipboardData.setData("text/plain", doc.current.text.slice(s, end));
-    if (cut) replace(s, end, "");
+    if (!cut) return;
+    const r = props.intercept?.(doc.current.text, [s, end], { kind: "delete" }) ?? null;
+    if (r === null) replace(s, end, "");
+    else if (r !== "skip") (r.text === undefined ? select(e.currentTarget, r.sel[0], r.sel[1], known()) : commit(r.text, r.sel));
   };
 
   const host = listed ? (ref.current?.closest("dialog") ?? document.body) : null;
@@ -645,7 +685,9 @@ export const LiveText = forwardRef<
           e.preventDefault();
           pressing.current = false;
           flush();
-          setMenu({ x: e.clientX, y: e.clientY, sel: selectionIn(e.currentTarget, known()) ?? doc.current.sel });
+          const sel = selectionIn(e.currentTarget, known()) ?? doc.current.sel;
+          const own = props.flavor.menu?.(e.target as Element, sel) ?? null;
+          setMenu({ x: e.clientX, y: e.clientY, sel: own?.sel ?? sel, formats: own?.formats, libraries: own ? (own.libraries ?? []) : undefined });
         }}
         style={props.style}
         className={`block w-full leading-relaxed break-words whitespace-pre-wrap outline-none ${props.className ?? ""}`}
@@ -655,7 +697,8 @@ export const LiveText = forwardRef<
         <MdMenu
           x={menu.x}
           y={menu.y}
-          formats={props.flavor.formats ?? []}
+          formats={menu.formats ?? props.flavor.formats ?? []}
+          libraries={menu.libraries}
           host={ref.current?.closest("dialog") ?? document.body}
           onFormat={(f) => format(f, menu.sel)}
           onInsert={(text) => {

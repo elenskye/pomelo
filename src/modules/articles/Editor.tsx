@@ -6,7 +6,8 @@
 //   Narrow: 引用 / 代码 / 柚子链接 move into 「更多格式」 (its 提示框 opens a second strip, as the right-click list does). Right-click (in layers, bear.ts `formats`): 记到念念不忘 and
 //   柚子链接… (LinkPicker), 文字 / 段落 / 插入 / 提示框 (and 表格 in a table), 柚子's 润色 / 续写, then the two icon libraries.
 // - Keys (Bear's; 念念不忘's where they differ; ⌘1–9 are the 页签): ⌘B ⌘I ⌘U ⌘⇧E ⌘⇧H ⌘⇧C, ⌘⇧K link, ⌘⇧L task,
-//   ⌥⌘1–6 heading, ⌥⌘0 plain; in a table Tab / ⇧Tab move between cells and ↩ adds a row.
+//   ⌥⌘1–6 heading, ⌥⌘0 plain. Tables: writing in them (keys, typing, the right-click list: its own, only the table's)
+//   is table.ts, sizing and sideways scrolling TableTools.tsx; a line format, a block or a picture never goes into a row.
 // - Pictures and files: pasted or dropped, stored as attachments (attachments.rs) and written in by name; the save
 //   sends the ids the text uses. `[[` lists what to link to (柚子链接: articles, notes, books, films, games), `#` tags.
 // - Clicks: a checkbox ticks; a fold arrow folds; a picture / formula / diagram puts the caret into its source (marks
@@ -52,7 +53,9 @@ import { escapeName } from "@/shared/links/links";
 import { ClipBox } from "@/shared/links/ClipBox";
 import { LinkPicker, linkText } from "@/shared/links/LinkPicker";
 import { selectionAnchor, type Anchor } from "@/shared/fit";
-import { CALLOUTS, HEADING, HIGHLIGHTS, LIST, bearFlavor, blocks, cells, fencedLines, encodeName, fileLabel, foldKey, foldRange, markedFolds, type Look } from "./bear";
+import { CALLOUTS, HEADING, HIGHLIGHTS, LIST, bearFlavor, blocks, fencedLines, encodeName, fileLabel, foldKey, foldRange, markedFolds, type Look } from "./bear";
+import { inTable, runChange, tableEnd, tableInput, tableKey, tableOps, type Change } from "./table";
+import { useTableTools } from "./TableTools";
 import { renderCode, renderDiagram, renderMath } from "./render";
 import { AssistCard, BarButton, CalloutIcon, PopMenu, lineAt, lineStarts, named, namesIn, type AssistState, type MenuItem } from "./EditorParts";
 import "./articles.css";
@@ -268,6 +271,21 @@ export const ArticleEditor = forwardRef<
   const openThing = useOpenThing();
 
   // ---------- look ----------
+  // a table's auto columns: how wide its words read in the body font (em), measured once each
+  const widths = useRef<{ ctx: CanvasRenderingContext2D | null; seen: Map<string, number> }>({ ctx: null, seen: new Map() });
+  const measure = (text: string, bold: boolean) => {
+    const w = widths.current;
+    const key = `${bold ? 1 : 0}${text}`;
+    const had = w.seen.get(key);
+    if (had !== undefined) return had;
+    w.ctx ??= document.createElement("canvas").getContext("2d");
+    if (!w.ctx) return text.length;
+    w.ctx.font = `${bold ? 700 : 400} 100px ${box.current ? getComputedStyle(box.current).fontFamily : "sans-serif"}`;
+    const got = (w.ctx.measureText(text).width / 100) * 1.04;
+    if (w.seen.size > 4000) w.seen.clear();
+    w.seen.set(key, got);
+    return got;
+  };
   const look = useRef<() => Look>(() => ({} as Look));
   look.current = () => ({
     image: (name) => {
@@ -281,11 +299,19 @@ export const ArticleEditor = forwardRef<
     mermaid: (src) => renderDiagram(src, isDark(), () => live.current?.redraw()),
     code: renderCode,
     folds: foldsRef.current,
+    measure,
   });
   // table rows / columns and 柚子 in the right-click list, by where the caret is
   const extra = useRef<() => Format[]>(() => []);
-  const flavor = useMemo(() => bearFlavor(() => look.current(), () => extra.current()), []);
+  const tableMenu = useRef<(target: Element, sel: [number, number]) => { formats: Format[]; sel?: [number, number] } | null>(() => null);
+  const flavor = useMemo(() => bearFlavor(() => look.current(), () => extra.current(), (t, sel) => tableMenu.current(t, sel)), []);
   useEffect(() => live.current?.redraw(), [files, folds, props.titles, thingsKey, sticker]);
+  // a new size or font: the tables' columns measured again
+  useEffect(() => {
+    widths.current.seen.clear();
+    live.current?.redraw();
+  }, [props.look.size]);
+  const tables = useTableTools({ box, scroller, live, readOnly: props.readOnly, text, look: props.look });
 
   // ---------- edits on the text ----------
   const edit = (from: number, to: number, insert: string, sel?: [number, number]) => {
@@ -298,35 +324,28 @@ export const ArticleEditor = forwardRef<
     const [s] = live.current?.selection() ?? [0, 0];
     return { t, s, line: lineAt(t, s), starts: lineStarts(t) };
   };
-  const tableAt = () => {
-    const { t, s, line, starts } = caretLine();
-    const lines = t.split("\n");
-    const b = blocks(lines).find((x) => x.kind === "table" && line >= x.from && line <= x.to);
-    return b ? { t, s, line, starts, lines, b } : null;
+  /** A change table.ts worked out, made: the text (one ⌘Z step) or only the selection. */
+  const run = (c: Change | null) => runChange(live.current, c);
+  const caretInTable = () => {
+    const [s] = live.current?.selection() ?? [0, 0];
+    return inTable(current(), s);
   };
-  const tableOps = (): Format[] => {
-    const tb = tableAt();
-    if (!tb) return [];
-    const { lines, b, line, starts, s } = tb;
-    const col = Math.max(0, cells(lines[line]).findIndex(([a, e]) => s - starts[line] >= a && s - starts[line] <= e));
-    const rewrite = (next: string[], caretRow: number) => {
-      const from = starts[b.from];
-      const to = starts[b.to] + lines[b.to].length;
-      const body = next.join("\n");
-      const ls = lineStarts(body);
-      const at = from + (ls[Math.min(caretRow, ls.length - 1)] ?? 0) + 2;
-      edit(from, to, body, [at, at]);
-    };
-    const rows = lines.slice(b.from, b.to + 1);
-    const n = Math.max(...rows.map((r) => cells(r).length));
-    const blank = `|${"  |".repeat(n)}`;
-    const ops: Format[] = [
-      { label: "下面加一行", act: () => rewrite([...rows.slice(0, Math.max(2, line - b.from + 1)), blank, ...rows.slice(Math.max(2, line - b.from + 1))], Math.max(2, line - b.from + 1)) },
-      { label: "右边加一列", act: () => rewrite(rows.map((r, k) => { const c = cells(r); const at = c[col] ? c[col][1] : r.length; return r.slice(0, at) + (k === 1 ? "| --- " : "|  ") + r.slice(at); }), line - b.from) },
-    ];
-    if (line - b.from >= 2 && rows.length > 3) ops.push({ label: "删掉这一行", act: () => rewrite(rows.filter((_, k) => k !== line - b.from), Math.min(line - b.from, rows.length - 2)) });
-    if (n > 1) ops.push({ label: "删掉这一列", act: () => rewrite(rows.map((r) => { const c = cells(r); return c[col] ? r.slice(0, c[col][0] - 1) + r.slice(c[col][1]) : r; }), line - b.from) });
-    return ops.map((f) => (f === "-" ? f : { ...f, group: "表格" }));
+  // a right-click in a table: only the table's list, for the cell clicked (else the caret's)
+  tableMenu.current = (target, sel) => {
+    const root = box.current;
+    if (props.readOnly || !root) return null;
+    const ln = target.closest(".ln");
+    if (ln && root.contains(ln) && !ln.classList.contains("tr")) return null;
+    let pos = sel[0];
+    const td = ln ? target.closest<HTMLElement>(".td:not(.tdx)") ?? ln.querySelector<HTMLElement>(".td:not(.tdx)") : null;
+    if (td) {
+      const end = offsetOf(root, td, td.childNodes.length);
+      const start = offsetOf(root, td, 0);
+      if (!(sel[0] >= start && sel[0] <= end)) pos = end;
+    }
+    const ops = tableOps(current(), pos);
+    if (!ops) return null;
+    return { formats: ops.map((o): Format => (o === "-" ? o : { label: o.label, act: () => run(o.run()) })), sel: pos === sel[0] ? sel : [pos, pos] };
   };
   const askYouzi = (mode: "polish" | "continue", sel: [number, number]) => {
     const t = current();
@@ -374,7 +393,6 @@ export const ArticleEditor = forwardRef<
       { label: "流程图", group: "插入", act: () => insertBlock("```mermaid\nflowchart LR\n  开始 --> 结束\n```", 11) },
       { label: "脚注", group: "插入", act: footnote },
       ...Object.entries(CALLOUTS).map(([k, c]): Format => ({ label: c.label, group: "提示框", icon: <CalloutIcon name={c.icon} />, act: () => insertBlock(`> [!${k.toUpperCase()}]\n> `, `> [!${k.toUpperCase()}]\n> `.length) })),
-      ...tableOps(),
     ];
     if (!props.readOnly) {
       out.push({ label: "记到念念不忘", lead: true, icon: <Feather size={16} />, act: (sel) => void clipNote(sel) });
@@ -387,6 +405,7 @@ export const ArticleEditor = forwardRef<
   };
 
   const setHeading = (level: number) => {
+    if (caretInTable()) return;
     const { t, line, starts } = caretLine();
     const l = t.split("\n")[line];
     const rest = l.replace(/^#{1,6}[ \t]+/, "");
@@ -398,6 +417,9 @@ export const ArticleEditor = forwardRef<
   const insertBlock = (block: string, caretIn = 0) => {
     const t = current();
     const [, e] = live.current?.selection() ?? [t.length, t.length];
+    // in a table: under it, a blank line between
+    const end = tableEnd(t, e);
+    if (end !== null) return edit(end, end, `\n\n${block}`, [end + 2 + caretIn, end + 2 + caretIn]);
     const ls = t.lastIndexOf("\n", e - 1) + 1;
     const le = t.indexOf("\n", e) < 0 ? t.length : t.indexOf("\n", e);
     if (!t.slice(ls, le).trim()) return edit(ls, le, block, [ls + caretIn, ls + caretIn]);
@@ -435,7 +457,10 @@ export const ArticleEditor = forwardRef<
       }
       setFiles(map);
       filesRef.current = map;
-      live.current?.insertLines(lines);
+      // in a table's cell: in the words, side by side
+      const [s, e] = live.current?.selection() ?? [0, 0];
+      if (lines.length && caretInTable()) edit(s, e, lines.join(" "));
+      else live.current?.insertLines(lines);
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -455,7 +480,8 @@ export const ArticleEditor = forwardRef<
     task: { label: "待办", keys: "⌘⇧L", line: "- [ ] " },
     quote: { label: "引用", line: "> " },
   } satisfies Record<string, Exclude<Format, "-">>;
-  const apply = (f: Exclude<Format, "-">) => live.current?.applyFormat(f);
+  // a line's or a block's format never goes into a table's row
+  const apply = (f: Exclude<Format, "-">) => (("line" in f || ("around" in f && f.block)) && caretInTable() ? undefined : live.current?.applyFormat(f));
 
   const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const k = e.key.toLowerCase();
@@ -487,29 +513,22 @@ export const ArticleEditor = forwardRef<
         return true;
       }
     }
-    const tb = (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.metaKey)) && tableAt();
-    if (tb) {
-      const { lines, line, starts, s, b } = tb;
-      if (e.key === "Tab") {
+    // tables (table.ts): Tab, ↩ and ⇧↩ in one
+    if (!props.readOnly && (e.key === "Tab" || e.key === "Enter")) {
+      const c = tableKey(current(), live.current?.selection() ?? [0, 0], e);
+      if (c) {
         e.preventDefault();
-        const all = Array.from({ length: b.to - b.from + 1 }, (_, k) => b.from + k)
-          .filter((r) => r !== b.from + 1)
-          .flatMap((r) => cells(lines[r]).map(([a, z]) => [starts[r] + a, starts[r] + z] as [number, number]));
-        const i = all.findIndex(([a, z]) => s >= a && s <= z);
-        const next = all[i + (e.shiftKey ? -1 : 1)];
-        if (next) {
-          const t = current().slice(next[0], next[1]);
-          const lead = t.length - t.trimStart().length;
-          live.current?.select(next[0] + Math.min(lead, 1), next[1] - (t.endsWith(" ") ? 1 : 0));
-        }
+        run(c);
         return true;
       }
-      if (line !== b.from + 1) {
+    }
+    // ↑ ↓ into, through and out of a table (TableTools.tsx); ↓ on the last line of a table ending the text: out under it
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.shiftKey && !e.metaKey && !e.altKey && !e.ctrlKey && !props.readOnly) {
+      const r = tables.arrow(e.key === "ArrowDown");
+      if (r) {
         e.preventDefault();
-        const n = cells(lines[line]).length;
-        const row = `|${"  |".repeat(n)}`;
-        const end = starts[line] + lines[line].length;
-        edit(end, end, `\n${row}`, [end + 3, end + 3]);
+        const t = current();
+        if (r === "end" && tableEnd(t, t.length) === t.length) edit(t.length, t.length, "\n");
         return true;
       }
     }
@@ -518,6 +537,7 @@ export const ArticleEditor = forwardRef<
 
   // ---------- clicks on what's drawn ----------
   const onMouseDown = (e: ReactMouseEvent) => {
+    if (tables.onMouseDown(e)) return;
     const el = e.target as HTMLElement;
     const root = box.current;
     if (!root || e.button !== 0) return;
@@ -525,7 +545,9 @@ export const ArticleEditor = forwardRef<
       // the bare page below a short text: the caret goes to its end
       if ((el === scroller.current || el.classList.contains("ar-page")) && !props.readOnly) {
         e.preventDefault();
-        live.current?.select(current().length);
+        const t = current();
+        if (tableEnd(t, t.length) === t.length) edit(t.length, t.length, "\n");
+        else live.current?.select(t.length);
       }
       return;
     }
@@ -755,7 +777,7 @@ export const ArticleEditor = forwardRef<
   return (
     <div ref={wrap} className={`ar-editor ${dropping ? "dropping" : ""}`} style={style}>
       {props.head}
-      <div ref={scroller} className="ar-scroll pm-scroll" onMouseDown={onMouseDown}>
+      <div ref={scroller} className="ar-scroll pm-scroll" onMouseDown={onMouseDown} onMouseMove={tables.onMouseMove} onDoubleClick={tables.onDoubleClick}>
         <div className={`ar-page ${backlinks.length ? "linked" : ""}`}>
           <LiveText
             ref={live}
@@ -768,11 +790,13 @@ export const ArticleEditor = forwardRef<
             placeholder="写点什么…"
             readOnly={props.readOnly}
             onKey={onKey}
+            intercept={props.readOnly ? undefined : tableInput}
             onFiles={(fs) => void addFiles(Promise.all(fs.map((f, i) => attachmentsApi.addFile(named(f, i, filesRef.current)))))}
             focusAt="end"
             className="ar-text"
           />
           <BacklinkChips items={backlinks} />
+          {tables.bars}
           {dropAt && <div className="ar-drop" style={{ top: dropAt.top, left: dropAt.left, width: dropAt.width }} aria-hidden />}
           {props.look.bar === "always" && !props.readOnly && <div className="h-20" aria-hidden />}
         </div>

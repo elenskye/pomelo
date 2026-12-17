@@ -61,7 +61,9 @@
 .ar-text .cur > .mk.imgsrc { font-size: 0.8em; }
 
 /* headings: the hand font; --hs is the size against the body's */
-.ar-text .h { --hs: 1; font-family: var(--font-sans); font-weight: 700; line-height: max(1.35, calc(var(--ar-leading, 1.75) * 0.74)); margin-top: 0.35em; font-size: calc(var(--hs) * 1em); }
+.ar-text .h { --hs: 1; font-family: var(--font-sans); font-weight: 700; line-height: max(1.35, calc(var(--ar-leading, 1.75) * 0.74)); margin-top: 0.85em; margin-bottom: 0.25em; font-size: calc(var(--hs) * 1em); }
+/* the text's first line and a heading inside a quote (its bar mustn't break) keep the small gap */
+.ar-text .h:first-child, .ar-text .q.h { margin-top: 0.35em; margin-bottom: 0; }
 .ar-text .h1 { --hs: 1.62; }
 .ar-text .h2 { --hs: 1.36; }
 .ar-text .h3 { --hs: 1.18; }
@@ -162,13 +164,29 @@
 .ar-text .hljs-meta, .ar-text .hljs-tag, .ar-text .hljs-attr, .ar-text .hljs-property { color: var(--chart-2); }
 .ar-text .hljs-deletion { color: var(--destructive); }
 
-/* tables */
-.ar-text .tr { white-space: nowrap; border-bottom: 1px solid var(--border); }
-.ar-text .tr.th { font-weight: 700; border-bottom: 1.5px solid color-mix(in srgb, var(--pm-pen) 40%, var(--border)); }
-.ar-text .td { display: inline-block; vertical-align: top; white-space: pre-wrap; padding: 0.18em 0.35em; }
-.ar-text .ln.tr:not(.cur) > .mk, .ar-text .ln.tsep:not(.cur) > .mk { display: inline; opacity: 0; }
-.ar-text .tr.cur > .mk { opacity: 0.45; }
-.ar-text .tsep { font-size: 0.55em; line-height: 0.9; height: 0.5em; overflow: hidden; }
+/* tables (bear.ts, after Bear): a rounded frame drawn row by row, the head shaded and bold, every other row tinted,
+   lines between the cells. A row is a line of cells side by side, as wide as its columns (--w<n> in its style; the
+   column's alignment --a<n>), never wider than the text: past that the cells slide in it by --tx (Editor.tsx scrolls it).
+   The pipes (.tp) and the rule line aren't drawn. WebKit takes a row's cells for lines one under another (↑ ↓ went
+   sideways): Editor.tsx moves the caret up and down itself. */
+.ar-text .ln.tr { --tline: color-mix(in srgb, var(--pm-pen) 24%, var(--border)); display: flex; width: fit-content; max-width: 100%; box-sizing: border-box; overflow-x: clip; border: solid var(--tline); border-width: 0 1px 1px; line-height: 1.6; }
+.ar-text .ln.tr.th { border-top-width: 1px; border-radius: 8px 8px 0 0; margin-top: 0.45em; background: color-mix(in srgb, var(--pm-pen) 9%, transparent); font-weight: 700; }
+.ar-text .ln.tr.tlast { border-radius: 0 0 8px 8px; margin-bottom: 0.6em; }
+.ar-text .ln.tr.th.tlast { border-radius: 8px; }
+.ar-text .ln.tr.tz { background: color-mix(in srgb, var(--pm-pen) 3.5%, transparent); }
+.ar-text .td { position: relative; left: calc(-1 * var(--tx, 0px)); flex: none; box-sizing: border-box; min-width: 0; min-height: 2.5em; padding: 0.45em 0.8em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ar-text .td + .td { border-left: 1px solid var(--tline); }
+.ar-text .td .img-inline img { max-height: 12em; }
+/* KaTeX's words for screen readers (a 1px box): clip, as a hidden box in WebKit takes the wheel */
+.ar-text .katex-mathml { overflow: clip; }
+/* not drawn at all: WebKit's caret steps over a unit of no size only when it isn't (→ stopped at a cell's end) */
+.ar-text .tp { display: none; }
+.ar-text .ln.tsep { display: none; }
+/* a line between columns that a drag can move (Editor.tsx), the bar a wide table scrolls by */
+.ar-scroll.ar-colhit, .ar-scroll.ar-colhit .ar-text { cursor: col-resize; }
+.ar-tbar { position: absolute; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--pm-pen) 10%, transparent); cursor: default; }
+.ar-tbar-thumb { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: color-mix(in srgb, var(--pm-pen) 38%, transparent); transition: background-color 150ms; }
+.ar-tbar:hover .ar-tbar-thumb, .ar-tbar.on .ar-tbar-thumb { background: color-mix(in srgb, var(--pm-pen) 60%, transparent); }
 
 /* rules, pictures, formulas, diagrams */
 .ar-text .hr { position: relative; }

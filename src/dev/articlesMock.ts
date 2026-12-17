@@ -78,7 +78,8 @@ function previewOf(c: string) {
   let n = 0;
   for (let i = 0; i < lines.length && n <= 140; i++) {
     if (i === at || /^\s*(```|~~~)/.test(lines[i]) || !lines[i].replace(/[-*_ ]/g, "")) continue;
-    const t = lineText(lines[i]);
+    const row = /^\s*\|/.test(lines[i]) ? (/^[\s|:-]*$/.test(lines[i]) ? "" : lines[i].split(/(?<!\\)\|/).map((x) => x.trim().replace(/\\\|/g, "|")).filter(Boolean).join(" ")) : lines[i];
+    const t = lineText(row);
     if (!t) continue;
     words.push(t);
     n += t.length + 1;
@@ -308,6 +309,45 @@ function seed() {
   add("# 周会记录 10/30\n#工作\n\n- 下个月的目标\n- 谁负责哪一块", { archived: true, ago: 20 });
   add("随手记一句：今天的云很好看。", { ago: 3 });
   add("# 不要了的草稿\n#随笔\n\n一些没写完的话。", { trashedAt: daysAgo(1), ago: 30 });
+  // tables (bear.ts): auto and hand-set widths, the three alignments, an escaped pipe, empty and missing cells, a wide one, a head-only one, one ending the text
+  add(
+    [
+      "# 表格的样子",
+      "#学习和编程",
+      "",
+      "| 城市 | 天数 | 花费 |",
+      "| :--- | :---: | ---: |",
+      "| 东京 | 5 | ¥8,200 |",
+      "| 京都 | 3 | ¥4,600 |",
+      "| 大阪 |  | ¥3,100 |",
+      "",
+      "| 写法 | 意思 |",
+      "| -------- | ------------ |",
+      "| `a \\| b` | 管道符要转义：a \\| b |",
+      "| **加粗** 和 [链接](https://example.com) | 公式 $E = mc^2$ |",
+      "| 只有一格 |",
+      "| 多 | 出 | 来 |",
+      "",
+      "| 编号 | 名称 | 说明 | 状态 | 负责人 | 开始 | 结束 | 备注 |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- |",
+      "| 1 | 整理东京的照片 | 按天分好文件夹，挑出每天最好的三张 | 进行中 | 我自己 | 2026-11-01 | 2026-11-20 | 顺便把重复的删掉 |",
+      "| 2 | 写游记 | 每天一篇，配上照片和地图 | 没开始 | 我自己 | 2026-11-21 | 2026-12-15 | 参考去年的京都游记 |",
+      "",
+      "| 只有表头 | 第二列 |",
+      "| --- | --- |",
+      "",
+      "- 列表紧挨着表格",
+      "| 甲 | 乙 |",
+      "| --- | --- |",
+      "| 1 | 2 |",
+      "> 引用紧挨着表格",
+      "",
+      "| 最后 | 一张 |",
+      "| --- | --- |",
+      "| 文末 | 的表 |",
+    ].join("\n"),
+    { ago: 2 },
+  );
   ar.meta.set("旅行", { pin: 1, icon: "i:plane", order: null });
   ar.meta.set("读书", { pin: null, icon: "i:book-open", order: null });
 }

@@ -71,8 +71,9 @@ const lint = () => {
   // 2. plain CSS boxes: drawn by the browser (straight lines), not by hand. Atlas's covers are drawn by a frozen design
   //    (its 「截至」 stamp is a rubber stamp on purpose) and checked in visual-atelier, like the 小报 in its frame.
   //    Dialogs and popovers keep their lines (design.md: what's in 菜单、弹窗 isn't hand-drawn).
+  //    A table in 见字如面's text is the text's own, framed as Bear frames it (站主 2026-12-17).
   for (const el of root.querySelectorAll('*')) {
-    if (el.closest('[data-hand-painted],[data-nolint],.atlas-cover-art,dialog,[popover]') || el.dataset.hand || el.hasAttribute('data-auto-card') || !vis(el)) continue;
+    if (el.closest('[data-hand-painted],[data-nolint],.atlas-cover-art,dialog,[popover],.ar-text .tr') || el.dataset.hand || el.hasAttribute('data-auto-card') || !vis(el)) continue;
     // small chips (附件、文件名的小签) keep a fine line on purpose
     if (el.tagName === 'BUTTON' && el.getBoundingClientRect().height <= 34 && el.getBoundingClientRect().width <= 240) continue;
     if (/^(INPUT|IMG|IFRAME|VIDEO|CANVAS|TEXTAREA|SELECT|svg|path)$/i.test(el.tagName)) continue;

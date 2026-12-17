@@ -183,7 +183,7 @@ export function MdMenu(props: { x: number; y: number; formats: Format[]; librari
               </button>
             ),
           )}
-          {tops.length > 0 && <div className="md-menu-rule" />}
+          {tops.length > 0 && libs.length > 0 && <div className="md-menu-rule" />}
           {libs.includes("pomelo") && (
             <button type="button" role="menuitem" aria-haspopup="true" className="pm-menu-item md-menu-item" onMouseEnter={() => rest(null)} onClick={() => setView("pomelo")}>
               <span>柚儿园图标</span>
