@@ -355,8 +355,8 @@ pub fn file_label(name: &str) -> String {
     name.replace('[', "［").replace(']', "］")
 }
 
-/// The names the text's pictures and file links are written with, decoded (the page's `namesIn`, but a target ends
-/// only at `)` or plain white space: a name an older import wrote with a raw no-break space is still found).
+/// The names the text's pictures and file links are written with, decoded (the page's `namesIn`, the same rule: a target
+/// ends only at `)` or plain white space, so a name an older import wrote with a raw no-break space is still found).
 pub(crate) fn names_in(text: &str) -> HashSet<String> {
     let mut out = HashSet::new();
     let mut rest = text;

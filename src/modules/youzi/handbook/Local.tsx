@@ -1,5 +1,5 @@
-// 柚子 → 手册: 本机服务 (embedding / rerank services, the search index), 隐私 (发给云端:
-// which modules' data a cloud model may get), 数据 (youzi.db and its space, Storage.tsx); also the 预设 pickers of 面板帮手
+// 柚子 → 手册: 服务's 本机服务 (embedding / rerank services, the search index) and 柚子的数据 (youzi.db and its space,
+// Storage.tsx), 隐私 (发给云端: which modules' data a cloud model may get); also the 预设 pickers of 面板帮手
 // (写, 填) and 整理 that 每处的预设 (Places.tsx) shows. Keys are 设置 → API (Api.tsx), models and presets 手册 → 预设
 // (Presets.tsx). Rules live in Rust.
 import { useQuery, useQueryClient } from "@tanstack/react-query";

@@ -1,9 +1,9 @@
 // 柚子手册 (read only except the settings that moved here): a 列表型 page — the chapters on the left (ChapterList.tsx:
 // icons, order, names, folding), the chosen one on the right; this file is only which chapter shows, each chapter has its own file. 工具, 提示词 and
 // 子代理 (Tools.tsx, Prompts.tsx, Agents.tsx) read Rust's lists (`youzi_handbook`: youzi/tools/, prompts.rs), so they are
-// what the program really has; 技能 (Skills.tsx); 预设 (Presets.tsx), 本机服务, 隐私, 数据 (Local.tsx);
+// what the program really has; 技能 (Skills.tsx); 预设 (Presets.tsx), 隐私 (Local.tsx);
 // 人格 (Persona.tsx) edits the persona; 记忆本 (Memo.tsx); 子对话模板 and 提示词模板 (
-// SideTemplates.tsx, PromptTemplates.tsx); 每处的预设 (Places.tsx); MCP (Mcp.tsx); 看全文 (Whole.tsx) shows
+// SideTemplates.tsx, PromptTemplates.tsx); 每处的预设 (Places.tsx); 服务 (one page: 本机服务 and 柚子的数据 from Local.tsx, then MCP and its log from Mcp.tsx); 看全文 (Whole.tsx) shows
 // what a conversation's next message sends, block by block. The chapter open last is remembered; other pages open one with
 // the location's state (nav.ts). The 助手 with a 手册 of their own (nav.ts `OWN_BOOKS`, AssistantBook.tsx) are left
 // out of 工具, 提示词, 子代理, 每处的预设 and 看全文.
@@ -67,10 +67,14 @@ export function HandbookPage() {
             {shown === "whole" && <WholeChapter />}
             {shown === "presets" && <PresetsChapter />}
             {shown === "places" && <PlacesChapter />}
-            {shown === "services" && <ServicesChapter />}
+            {shown === "services" && (
+              <>
+                <ServicesChapter />
+                <DataChapter />
+                <McpChapter />
+              </>
+            )}
             {shown === "privacy" && <PrivacyChapter />}
-            {shown === "mcp" && <McpChapter />}
-            {shown === "data" && <DataChapter />}
           </section>
         )}
       </div>

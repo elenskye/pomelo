@@ -1,8 +1,8 @@
-// 柚子 → 手册 → MCP. 本地 MCP: the read-only pomelo-mcp that local agents (Claude Code, Muse Code) start over stdio — the
+// 柚子 → 手册 → 服务, its MCP part (HandbookPage.tsx puts it under 本机服务 and 柚子的数据). 本地 MCP: the read-only pomelo-mcp that local agents (Claude Code, Muse Code) start over stdio — the
 // switch, the lines to register it (one per Agent), 「发给 MCP」 per module (its own set, not 隐私's 发给云端; hidden modules
 // aren't listed; both kinds share it). 云端 MCP (Rust mcp/remote.rs; only Muse may sign in): its own switch, the 域名 (the
 // real app runs the tunnel), the address to give the client, who has signed in (断开), 连接 (opens the window for one
-// sign-in; McpAsk asks with the pairing code). The first time on, the modules given are listed to confirm. 最近: the
+// sign-in; McpAsk asks with the pairing code). The first time on, the modules given are listed to confirm. 最近 (a box six rows high that scrolls): the
 // reads, marked 本地 or 云端. Settings (not undoable); the rules live in Rust.
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -239,7 +239,7 @@ export function McpChapter() {
       <RemoteSection remote={info.remote} />
       {info.log.length > 0 && (
         <Section title="最近">
-          <ul className="text-sm">
+          <ul className="max-h-60 overflow-y-auto text-sm">
             {info.log.map((r, i) => (
               <li key={`${r.at}:${i}`} className="flex min-h-10 items-center gap-4 border-b px-4 py-2 last:border-b-0">
                 <Via remote={r.via === "muse"} />

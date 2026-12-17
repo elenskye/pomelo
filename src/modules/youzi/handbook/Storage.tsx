@@ -1,4 +1,4 @@
-// 柚子 → 手册 → 数据 → 空间: sizes, deleting stored copies / unknown files, cleaning old empty 子对话
+// 柚子 → 手册 → 服务 → 柚子的数据 → 空间: sizes, deleting stored copies / unknown files, cleaning old empty 子对话
 // (rules in Rust youzi/storage.rs).
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
