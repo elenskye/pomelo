@@ -20,7 +20,8 @@
 //   side and scrolls inside it, never over the line being written.
 // - A right-click opens MdMenu at the pointer: the flavor's formats (applied to the selection, or its lines) and
 //   the two icon libraries (an icon goes in at the caret); a flavor may give a spot its own list instead (`menu`).
-// - `intercept`: the caller sees typing, pasting, deleting and cutting first and may do it its own way (见字如面's tables). `:pm-<key>:` is drawn as its icon (inlineIcon.ts).
+// - `intercept`: the caller sees typing, pasting, deleting and cutting first and may do it its own way (见字如面's tables);
+//   `reach`: it may widen the selection those and copying work on. `:pm-<key>:` is drawn as its icon (inlineIcon.ts).
 // - A caret-aware flavor (见字如面) is told the caret's line and selection and drawn again whenever that line changes (not
 //   while the mouse is down or an IME composes); moves within the line go to its `onCaret` (classes only), so only the
 //   marks of what the caret is in show.
@@ -41,7 +42,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { lineStart, lineStartsOf, offsetOf, paint, select, selectionIn, serialize, pointAt } from "./editable";
+import { lineStart, lineStartsOf, offsetOf, paint, picksAll, select, selectionIn, serialize, pointAt } from "./editable";
 import { asItems, renumberEdit } from "./lists";
 import { MdMenu } from "./MdMenu";
 
@@ -146,6 +147,9 @@ export const LiveText = forwardRef<
     onFiles?: (files: File[]) => void;
     /** Typing, pasting, deleting and cutting, offered to the caller first (见字如面's tables). */
     intercept?: Intercept;
+    /** The selection an edit or a copy works on, when it is more than the box can show picked (见字如面: a table row's
+     * unseen pipes at an end of a selection that leaves the table). */
+    reach?: (text: string, sel: [number, number]) => [number, number];
   }
 >(function LiveText(props, handle) {
   const own = useRef<HTMLDivElement>(null);
@@ -568,7 +572,7 @@ export const LiveText = forwardRef<
   const onBeforeInput = (e: InputEvent) => {
     if (composing.current) return;
     const el = ref.current!;
-    const at = (): [number, number] => (flush(), selectionIn(el, known()) ?? doc.current.sel);
+    const at = (): [number, number] => (flush(), reached(selectionIn(el, known()) ?? doc.current.sel));
     // (not over an IME's text not read back yet: that is read in its own time)
     if (props.intercept && !dirty.current && !settling.current && offer(e, selectionIn(el, known()) ?? doc.current.sel)) return;
     switch (e.inputType) {
@@ -608,8 +612,18 @@ export const LiveText = forwardRef<
     return () => el.removeEventListener("beforeinput", onBeforeInput);
   });
 
+  /** The selection an edit or a copy works on (the text read back first): the whole text when every place of the caret's
+   * is picked (⌘A; its ends leave out what can't be picked: a table's pipes, a picture's line, folded lines at the end),
+   * else as the caller's `reach` widens it. */
+  const reached = (sel: [number, number]): [number, number] => {
+    if (sel[0] === sel[1]) return sel;
+    if (ref.current && picksAll(ref.current)) return [0, doc.current.text.length];
+    return props.reach?.(doc.current.text, sel) ?? sel;
+  };
+
   /** An input offered to `intercept`: true when it took it (the browser's own way stopped). */
-  const offer = (e: InputEvent, sel: [number, number]) => {
+  const offer = (e: InputEvent, picked: [number, number]) => {
+    const sel = reached(picked);
     const t = e.inputType;
     let input: Parameters<Intercept>[2] | null = null;
     if (t === "insertText" || t === "insertReplacementText") input = { kind: "insert", data: e.data ?? e.dataTransfer?.getData("text/plain") ?? "" };
@@ -625,7 +639,13 @@ export const LiveText = forwardRef<
     }
     if (!input) return false;
     const r = props.intercept!(doc.current.text, sel, input);
-    if (r === null) return false;
+    if (r === null) {
+      // a widened selection: done on the text (the browser's own way only takes what the box shows picked)
+      if (sel[0] === picked[0] && sel[1] === picked[1]) return false;
+      e.preventDefault();
+      replace(sel[0], sel[1], input.kind === "insert" ? input.data : "");
+      return true;
+    }
     e.preventDefault();
     if (r === "skip") return true;
     if (r.text === undefined) select(ref.current!, r.sel[0], r.sel[1], known());
@@ -635,7 +655,7 @@ export const LiveText = forwardRef<
 
   const copy = (e: ClipboardEvent<HTMLDivElement>, cut: boolean) => {
     flush();
-    const [s, end] = selectionIn(e.currentTarget, known()) ?? [0, 0];
+    const [s, end] = reached(selectionIn(e.currentTarget, known()) ?? [0, 0]);
     if (s === end) return;
     e.preventDefault();
     e.clipboardData.setData("text/plain", doc.current.text.slice(s, end));

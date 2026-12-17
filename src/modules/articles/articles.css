@@ -40,6 +40,8 @@
 /* with 柚子链接 after the text, a short article doesn't push them out of sight (a click below still writes: Editor.tsx) */
 .ar-page.linked .ar-text { min-height: 9em; }
 .ar-text .ln { position: relative; }
+/* drawn bits are never picked: with one that can be at the box's very start or end (a heading's fold arrow, a folded line's 「…」) WebKit's select-all (⌘A) ends as a caret at the end */
+.ar-text [data-pv] { -webkit-user-select: none; user-select: none; }
 .ar-text .ln.gap { height: 0.7em; line-height: 0.7em; }
 /* the writing box spaces lines as Bear does (设置): a blank line is a whole line, every line has --ar-para after it
    (blocks drawn as one piece — code, formulas, tables, callouts — set their own padding and keep theirs) */

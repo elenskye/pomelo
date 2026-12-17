@@ -208,7 +208,8 @@ fn is_fence(line: &str) -> bool {
     t.starts_with("```") || t.starts_with("~~~")
 }
 
-/// The title: the first line with words of its own (not only tags), without the marks; at most 200 chars.
+/// The title: the first line with words of its own (not only tags), without the marks (a table's row as its cells'
+/// words); at most 200 chars.
 pub fn title_of(content: &str) -> String {
     let (_, title) = title_line(content);
     title
@@ -225,7 +226,10 @@ fn title_line(content: &str) -> (Option<usize>, String) {
         if fence || line.trim().is_empty() {
             continue;
         }
-        let t = line_text(line);
+        let t = match table_words(line) {
+            Some(words) => line_text(&words),
+            None => line_text(line),
+        };
         if !t.is_empty() {
             return (Some(i), t.chars().take(TITLE_MAX).collect());
         }

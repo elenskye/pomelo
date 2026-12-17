@@ -54,7 +54,7 @@ import { ClipBox } from "@/shared/links/ClipBox";
 import { LinkPicker, linkText } from "@/shared/links/LinkPicker";
 import { selectionAnchor, type Anchor } from "@/shared/fit";
 import { CALLOUTS, HEADING, HIGHLIGHTS, LIST, bearFlavor, blocks, fencedLines, encodeName, fileLabel, foldKey, foldRange, markedFolds, type Look } from "./bear";
-import { inTable, runChange, tableEnd, tableInput, tableKey, tableOps, type Change } from "./table";
+import { inTable, runChange, tableEnd, tableInput, tableKey, tableOps, tableReach, type Change } from "./table";
 import { useTableTools } from "./TableTools";
 import { renderCode, renderDiagram, renderMath } from "./render";
 import { AssistCard, BarButton, CalloutIcon, PopMenu, lineAt, lineStarts, named, namesIn, type AssistState, type MenuItem } from "./EditorParts";
@@ -791,6 +791,7 @@ export const ArticleEditor = forwardRef<
             readOnly={props.readOnly}
             onKey={onKey}
             intercept={props.readOnly ? undefined : tableInput}
+            reach={tableReach}
             onFiles={(fs) => void addFiles(Promise.all(fs.map((f, i) => attachmentsApi.addFile(named(f, i, filesRef.current)))))}
             focusAt="end"
             className="ar-text"

@@ -13,9 +13,9 @@ import { createElement, createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { bearFlavor, drawDoc, tableWidths, withTableWidths, type Look } from "@/modules/articles/bear";
-import { runChange, tableInput, tableKey, tableOps, type Change, type Input } from "@/modules/articles/table";
+import { runChange, tableInput, tableKey, tableOps, tableReach, type Change, type Input } from "@/modules/articles/table";
 import { renderCode, renderMath } from "@/modules/articles/render";
-import { offsetOf, paint, select, selectionIn, serialize, lineStartsOf } from "@/shared/editor/editable";
+import { offsetOf, paint, picksAll, select, selectionIn, serialize, lineStartsOf } from "@/shared/editor/editable";
 import { liteFlavor } from "@/shared/editor/lite";
 import { markdownFlavor } from "@/shared/editor/markdown";
 import { asItems, renumberEdit } from "@/shared/editor/lists";
@@ -414,7 +414,7 @@ const TABLE_EDITS: [string, string, { key: string; shiftKey?: boolean } | Input,
   ["⇧↩ 不动", T.replace("1 |", "1‸ |"), { key: "Enter", shiftKey: true }, "（不动）"],
   ["格子开头退格不动", T.replace("| 1", "| ‸1"), { kind: "delete", range: [T.indexOf("| 1") + 1, T.indexOf("| 1") + 2] }, "（不动）"],
   ["格子结尾 Delete 不动", T.replace("2 |", "2‸ |"), { kind: "delete", range: [T.indexOf("2 |") + 1, T.indexOf("2 |") + 2] }, "（不动）"],
-  ["格子里退格照常", T.replace("2 |", "2‸ |"), { kind: "delete", range: [T.indexOf("2 |"), T.indexOf("2 |") + 1] }, "（照常）"],
+  ["格子里退格删掉最后的字：留两个空格", T.replace("2 |", "2‸ |"), { kind: "delete", range: [T.indexOf("2 |"), T.indexOf("2 |") + 1] }, T.replace("| 1 | 2 |", "| 1 | ‸ |")],
   ["一个字删到格子外：只删格子里的", "| ab | c |\n| --- | --- |".replace("ab", "‸ab"), { kind: "delete", range: [0, 3] }, "| ‸b | c |\n| --- | --- |"],
   ["空格子里退格不动", TE.replace(/\|  \|  \|$/, "| ‸ |  |"), { kind: "delete", range: [TE.length - 6, TE.length - 5] }, "（不动）"],
   ["打 | 写成 \\|", T.replace("a |", "a‸ |"), { kind: "insert", data: "|" }, T.replace("a |", "a\\|‸ |")],
@@ -423,6 +423,11 @@ const TABLE_EDITS: [string, string, { key: string; shiftKey?: boolean } | Input,
   ["空格子边上打字进中间", TE.replace(/\|  \|  \|$/, "|‸  |  |"), { kind: "insert", data: "x" }, TE.replace(/\|  \|  \|$/, "| x‸ |  |")],
   ["粘贴：换行变空格、| 转义", T.replace("b |", "b‸ |"), { kind: "insert", data: "x\ny|z" }, T.replace("b |", "bx y\\|z‸ |")],
   ["粘贴已转义的不再转", T.replace("b |", "b‸ |"), { kind: "insert", data: "y\\|z" }, "（照常）"],
+  ["退格删掉格子里最后的字：留两个空格", T.replace("b |", "b‸ |"), { kind: "delete", range: [T.indexOf("b"), T.indexOf("b") + 1] }, T.replace("| a | b |", "| a | ‸ |")],
+  ["Delete 删掉格子里最后的字：留两个空格", T.replace("| a", "| ‸a"), { kind: "delete", range: [T.indexOf("a"), T.indexOf("a") + 1] }, T.replace("| a | b |", "| ‸ | b |")],
+  ["整个词删光（⌥⌫）也留空格", "| ab | cd |\n| --- | --- |".replace("cd |", "cd‸ |"), { kind: "delete", range: [7, 9] }, "| ab | ‸ |\n| --- | --- |"],
+  ["两边没空格的格子删空：补两个空格", "|a|b|\n| --- | --- |".replace("b|", "b‸|"), { kind: "delete", range: [3, 4] }, "|a| ‸ |\n| --- | --- |"],
+  ["格子里还剩字的删除照常", "| ab | cd |\n| --- | --- |".replace("cd |", "cd‸ |"), { kind: "delete", range: [8, 9] }, "（照常）"],
   ["跨格删除只清字", T.replace("a | b", "«a | b»"), { kind: "delete" }, T.replace("| a | b |", "| ‸ |  |")],
   ["跨行跨格删除", T.replace("2 |\n| 3", "«2 |\n| 3»"), { kind: "delete" }, T.replace("| 1 | 2 |\n| 3 | 4 |", "| 1 | ‸ |\n|  | 4 |")],
   ["跨格打字进第一格", T.replace("1 | 2", "«1 | 2»"), { kind: "insert", data: "x" }, T.replace("| 1 | 2 |", "| x‸ |  |")],
@@ -471,6 +476,16 @@ function tableUnits(check: Check) {
   check("表格右键 · 表头那一行", menu(T.replace("a |", "a‸ |")), "上面加一行 下面加一行 左边加一列 右边加一列 - 左对齐 居中 右对齐 - 删掉这一列 删掉表格");
   check("表格右键 · 只有一列、有手动宽度", menu("| a |\n| ------ |\n| ‸1 |"), "上面加一行 下面加一行 左边加一列 右边加一列 - 左对齐 居中 右对齐 - 自动列宽 - 删掉这一行 删掉表格");
   check("表格右键 · 表外没有", tableOps("一段‸字", 2), null);
+  // a selection's ends at a row's first / last place take its unseen pipes in
+  const reach = (t: string) => marking(marked(t)[0], tableReach(...marked(t)));
+  const ONLY = "| a | b |\n| --- | --- |\n| 1 | 2 |";
+  check("选区 · 一张表里的不变（整篇全选由 LiveText 认）", reach(ONLY.replace("a", "«a").replace("2", "2»")), ONLY.replace("a", "«a").replace("2", "2»"));
+  check("选区 · 只有表头的表：连分隔行", reach("«前\n| a | b» |\n| --- | --- |"), "«前\n| a | b |\n| --- | --- |»");
+  check("选区 · 表里选到表外：收进最后的竖线", reach(T.replace("前", "«前").replace("4 |", "4» |")), T.replace("前", "«前").replace("4 |", "4 |»"));
+  check("选区 · 表开头选到表外：收进开头的竖线", reach(T.replace("| a", "| «a").replace("后", "后»")), T.replace("| a", "«| a").replace("后", "后»"));
+  check("选区 · 表里的几格不变", reach(T.replace("| a", "| «a").replace("4 |", "4» |")), T.replace("| a", "| «a").replace("4 |", "4» |"));
+  check("选区 · 一行里的不变", reach(T.replace("| a", "| «a").replace("b |", "b» |")), T.replace("| a", "| «a").replace("b |", "b» |"));
+  check("选区 · 从格子中间开始的不变", reach(T.replace("前", "«前").replace("3 |", "3» |")), T.replace("前", "«前").replace("3 |", "3» |"));
   check("列宽 · 读", tableWidths("| :------: | --- | ----------: | -- |"), [3, null, 5, null]);
   check("列宽 · 写（半个 em 一个 -，至少 5 个，冒号留着）", withTableWidths("  | :------: | --- | ----------: |", [null, 4.2, 5, 1]), "  | :---: | -------- | ----------: | ----- |");
 }
@@ -495,7 +510,7 @@ async function tableLive(check: Check) {
   try {
     const mount = async (t: string) => {
       const [text, sel] = marked(t);
-      flushSync(() => root.render(createElement("div", { className: "ar-text" }, createElement(LiveText, { key: n++, ref, value: text, onChange: () => {}, flavor, label: "edlab", onKey, intercept: tableInput }))));
+      flushSync(() => root.render(createElement("div", { className: "ar-text" }, createElement(LiveText, { key: n++, ref, value: text, onChange: () => {}, flavor, label: "edlab", onKey, intercept: tableInput, reach: tableReach }))));
       ref.current!.select(sel[0], sel[1]);
       await frame();
     };
@@ -551,6 +566,58 @@ async function tableLive(check: Check) {
     await run("格子开头退格", T.replace("| 1", "| ‸1"), () => input("deleteContentBackward"), T.replace("| 1", "| ‸1"));
     await run("格子结尾 Delete", T.replace("2 |", "2‸ |"), () => input("deleteContentForward"), T.replace("2 |", "2‸ |"));
     await run("跨格删除", T.replace("a | b", "«a | b»"), () => input("deleteContentBackward"), T.replace("| a | b |", "| ‸ |  |"));
+    await run("退格删掉表头最后一格的字", T.replace("b |", "b‸ |"), () => input("deleteContentBackward"), T.replace("| a | b |", "| a | ‸ |"));
+    await run("退格删掉最后一行最后一格的字", T.replace("4 |", "4‸ |"), () => input("deleteContentBackward"), T.replace("| 3 | 4 |", "| 3 | ‸ |"));
+    // the browser's own delete (an input method's words not read back yet, so not offered to the table's rules): as WebKit
+    // leaves it, a <br> where the cell's words were, before the row's closing pipe; the row stays one line
+    for (const [what, word] of [["表头", "b"], ["中间一行", "2"], ["最后一行", "4"]]) {
+      await run(
+        `浏览器自己删空${what}的最后一格：还是一行`,
+        T.replace(`${word} |`, `${word}‸ |`),
+        () => {
+          const words = [...box().querySelectorAll<HTMLElement>(".td > span:not(.tp)")].find((x) => x.textContent === word)!;
+          const td = words.parentElement!;
+          words.replaceWith(document.createElement("br"));
+          const at = [...td.childNodes].findIndex((x) => x.nodeName === "BR");
+          window.getSelection()!.collapse(td, at);
+          box().dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }));
+        },
+        T.replace(` ${word} |`, " ‸ |"),
+      );
+    }
+    // ⌘A as the system's menu does it (WebKit gave up, a caret at the end, with a drawn bit at the box's very start or end:
+    // a heading's fold arrow, a folded line's 「…」)
+    for (const [what, text, folds, ours] of [
+      ["标题开头、表格结尾", "# 标题\n正文\n\n| a | b |\n| --- | --- |\n| 1 | 2 |", [], true],
+      ["折着的标题结尾", "正文\n\n## 折着的\n里面", ["0:## 折着的"], true],
+      ["表格开头和结尾", "| a | b |\n| --- | --- |\n| 1 | 2 |", [], true],
+      ["任务开头、图片结尾", "- [ ] 一件事\n\n![](pic.png)", [], true],
+      ["图片开头、公式结尾", "![](pic.png)\n\n正文\n\n$$\nx^2\n$$", [], true],
+      ["只有字", "第一行\n第二行", [], false],
+    ] as [string, string, string[], boolean][]) {
+      LOOK.folds = new Set(folds);
+      await mount(`‸${text}`);
+      box().focus();
+      select(box(), 1, 1);
+      document.execCommand("selectAll");
+      await frame();
+      const got = selectionIn(box());
+      check(`全选（⌘A）· ${what} · 选上了`, !!got && got[0] < got[1] && picksAll(box()), true);
+      const dt = new DataTransfer();
+      box().dispatchEvent(new ClipboardEvent("copy", { clipboardData: dt, bubbles: true, cancelable: true }));
+      // (Safari's made-up clipboard events carry no clipboardData of ours: only checked where they do)
+      if (dt.getData("text/plain")) check(`全选（⌘A）· ${what} · 复制的是全文`, dt.getData("text/plain"), text);
+      const taken = !input("deleteContentBackward");
+      await frame();
+      check(`全选（⌘A）· ${what} · 删除由这边做`, taken, ours);
+      if (taken) {
+        check(`全选（⌘A）· ${what} · 删除后是空的`, ref.current!.text(), "");
+        key("z", { metaKey: true });
+        await frame();
+        check(`全选（⌘A）· ${what} · ⌘Z 回来`, ref.current!.text(), text);
+      }
+      LOOK.folds = new Set();
+    }
     await run("表外选到表里删除", T.replace("前\n| a | b |\n| --- | --- |\n| 1", "«前\n| a | b |\n| --- | --- |\n| 1»"), () => input("deleteContentBackward"), "‸\n后");
     await run(
       "粘贴进格子",

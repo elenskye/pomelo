@@ -8,10 +8,20 @@
 
 const isPv = (n: Node) => n.nodeType === Node.ELEMENT_NODE && (n as Element).hasAttribute("data-pv");
 
+/** A `<br>` is a line break only with something to write in after it. Ending its block, or with nothing but fixed bits
+ * (contenteditable=false) after it, it is the browser's placeholder for a place just emptied: WebKit leaves one where the
+ * last words of a table row's last cell were, before the row's closing pipe (read as a break, the row split in two). */
+function breaks(br: Node): boolean {
+  for (let s = br.nextSibling; s; s = s.nextSibling) {
+    if (s.nodeType === Node.TEXT_NODE ? s.textContent : s.nodeType !== Node.ELEMENT_NODE || (s as Element).getAttribute("contenteditable") !== "false") return true;
+  }
+  return false;
+}
+
 /** The text inside one block (or any node), `<br>` ending it being only its placeholder. */
 function inline(n: Node): string {
   if (n.nodeType === Node.TEXT_NODE) return n.textContent ?? "";
-  if (n.nodeName === "BR") return n.nextSibling ? "\n" : "";
+  if (n.nodeName === "BR") return breaks(n) ? "\n" : "";
   if (isPv(n)) return "";
   let s = "";
   for (let c = n.firstChild; c; c = c.nextSibling) s += inline(c);
@@ -35,6 +45,28 @@ export function serialize(root: Node): string {
   }
   if (cur !== null) lines.push(cur);
   return lines.join("\n");
+}
+
+/** The selection takes in every place the caret can be in the box (⌘A): before its start and after its end there is only
+ * what can't be picked (source not shown, drawn bits, fixed units), so it means the whole text, more than its ends say. */
+export function picksAll(root: HTMLElement): boolean {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || sel.isCollapsed) return false;
+  const r = sel.getRangeAt(0);
+  if (!root.contains(r.startContainer) || !root.contains(r.endContainer)) return false;
+  // where a place of the caret's is (shown text to write in, an empty line's <br>) against the selection: -1 before, 1 after
+  const side = (n: Node, end: boolean): number => {
+    const p = n.parentElement;
+    if (!p || (n.nodeType === Node.TEXT_NODE ? !n.textContent : n.nodeName !== "BR")) return 0;
+    if (p.closest('[contenteditable="false"]') || !p.getClientRects().length) return 0;
+    return n.nodeType === Node.TEXT_NODE ? r.comparePoint(n, end ? (n.textContent ?? "").length : 0) : r.comparePoint(p, Array.prototype.indexOf.call(p.childNodes, n));
+  };
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let n = w.nextNode(); n && r.comparePoint(n, 0) < 0; n = w.nextNode()) if (side(n, false) < 0) return false;
+  w.currentNode = root;
+  while (w.lastChild());
+  for (let n: Node | null = w.currentNode; n && n !== root && r.comparePoint(n, n.nodeType === Node.TEXT_NODE ? (n.textContent ?? "").length : n.childNodes.length) > 0; n = w.previousNode()) if (side(n, true) > 0) return false;
+  return true;
 }
 
 /** Every top-level node is a line (a div) or a rendered bit: lines and text lines match one to one. */

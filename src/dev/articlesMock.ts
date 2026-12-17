@@ -60,12 +60,14 @@ const lineText = (l: string) =>
       .replace(/^\[![A-Z]+\]/i, "")
       .replace(/(?<=^|\s)#[^\s#]+/gu, ""),
   ).replace(/\s+/g, " ");
+/** A table row as its cells' words (the rule line: nothing), any other line as it is (articles.rs table_words). */
+const rowWords = (l: string) => (/^\s*\|/.test(l) ? (/^[\s|:-]*$/.test(l) ? "" : l.split(/(?<!\\)\|/).map((x) => x.trim().replace(/\\\|/g, "|")).filter(Boolean).join(" ")) : l);
 function titleLine(content: string): [number, string] {
   const lines = content.split("\n");
   const fenced = fencedLines(lines);
   for (let i = 0; i < lines.length; i++) {
     if (fenced.has(i) || !lines[i].trim()) continue;
-    const t = lineText(lines[i]);
+    const t = lineText(rowWords(lines[i]));
     if (t) return [i, [...t].slice(0, 200).join("")];
   }
   return [-1, ""];
@@ -78,7 +80,7 @@ function previewOf(c: string) {
   let n = 0;
   for (let i = 0; i < lines.length && n <= 140; i++) {
     if (i === at || /^\s*(```|~~~)/.test(lines[i]) || !lines[i].replace(/[-*_ ]/g, "")) continue;
-    const row = /^\s*\|/.test(lines[i]) ? (/^[\s|:-]*$/.test(lines[i]) ? "" : lines[i].split(/(?<!\\)\|/).map((x) => x.trim().replace(/\\\|/g, "|")).filter(Boolean).join(" ")) : lines[i];
+    const row = rowWords(lines[i]);
     const t = lineText(row);
     if (!t) continue;
     words.push(t);

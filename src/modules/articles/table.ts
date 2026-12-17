@@ -5,10 +5,14 @@
 // - Tab / ⇧Tab: the next / previous cell (its words selected); Tab after the last adds a row. ↩: the cell below; on the
 //   last row a new row; on an empty last row the row goes and the caret is out under the table (as an empty list item
 //   ends a list). ⇧↩ does nothing.
-// - ⌫ at a cell's start, ⌦ at its end: nothing; a cell of spaces only keeps them (the caret's place). A typed `|` is `\|`;
+// - ⌫ at a cell's start, ⌦ at its end: nothing; a cell of spaces only keeps them (the caret's place), and a cell whose
+//   last words are deleted is left as spaces. A typed `|` is `\|`;
 //   pasted into a cell, line breaks are spaces and pipes escaped.
 // - A selection over several cells of one table: deleting / typing clears what's picked in each, the table stays. One end
 //   in a table, the other out of it: the table's end widens to whole rows, to the whole table when that takes in its head.
+// - A selection's ends are where the caret can be, inside a row's pipes: one that leaves its table from a row's first or
+//   last place takes the row's unseen pipes in (tableReach), for copying and for every edit (the whole text picked, ⌘A,
+//   is LiveText's to find).
 // Every change is one ⌘Z step (LiveText).
 import { blocks, cellSpans, cells, tableCols, tableRule } from "./bear";
 
@@ -50,6 +54,8 @@ function rowish(text: string, pos: number): boolean {
 const columns = (d: Doc, t: Tbl) => Math.max(1, ...d.lines.slice(t.from, t.to + 1).map((l) => cells(l).length));
 const blankRow = (n: number) => `|${"  |".repeat(n)}`;
 const isEmptyRow = (l: string) => cellSpans(l).every((c) => !l.slice(c.s, c.e).trim());
+/** A cell of spaces only (or of nothing). */
+const blank = (l: string, c: { s: number; e: number }) => !l.slice(c.s, c.e).trim();
 /** The cell of `p` (an offset in the line): the one whose pipes it is between (before the first: the first). */
 function cellIndex(line: string, p: number): number {
   const sp = cellSpans(line);
@@ -62,7 +68,7 @@ function cellCaret(d: Doc, i: number, c: number): Sel {
   const sp = cellSpans(d.lines[i]);
   const x = sp[Math.min(c, sp.length - 1)];
   if (!x) return [endOf(d, i), endOf(d, i)];
-  if (x.from === x.s && x.to === x.e) {
+  if (blank(d.lines[i], x)) {
     const at = d.starts[i] + x.s + Math.min(1, x.e - x.s);
     return [at, at];
   }
@@ -113,6 +119,33 @@ export function tableKey(text: string, sel: Sel, k: KeyLike): Change | null {
 
 // ---------- typing, deleting, pasting ----------
 
+/** A selection as its ends mean it. The caret's first place in a row is after its opening pipe, its last before the
+ * closing one (the pipes are not shown), so a selection into a table up to a row's last place, or out of one from a
+ * row's first, leaves them out: copied, the row is no row. Such an end takes the pipe in (the rule line too, under a
+ * head with no rows) when the other end is out of that table. */
+export function tableReach(text: string, sel: Sel): Sel {
+  const [a0, b0] = sel;
+  if (a0 >= b0 || (!rowish(text, a0) && !rowish(text, b0))) return sel;
+  const d = docOf(text);
+  const la = lineOf(d, a0);
+  const lb = lineOf(d, b0);
+  if (la === lb) return sel;
+  const ta = tableAt(d, la);
+  const tb = tableAt(d, lb);
+  let a = a0;
+  let b = b0;
+  if (ta) {
+    const sp = cellSpans(d.lines[la]);
+    if (!sp.length || a0 - d.starts[la] <= sp[0].from) a = d.starts[la];
+  }
+  if (tb) {
+    const sp = cellSpans(d.lines[lb]);
+    if (!sp.length || b0 - d.starts[lb] >= sp[sp.length - 1].to) b = lb === tb.from && tb.to === tb.from + 1 ? endOf(d, tb.to) : endOf(d, lb);
+  }
+  if (ta && tb && ta.from === tb.from) return sel;
+  return a === a0 && b === b0 ? sel : [a, b];
+}
+
 export type Input = { kind: "insert"; data: string } | { kind: "delete"; range?: Sel };
 
 /** Typing / pasting (`insert`) or deleting (`range`: what the browser would delete when nothing is selected) where a
@@ -149,13 +182,18 @@ export function tableInput(text: string, sel: Sel, input: Input): Change | null 
     const ls = d.starts[lc];
     const sp = cellSpans(row)[cellIndex(row, a0 - ls)];
     if (!sp) return input.kind === "insert" ? { text: splice(text, a0, a0, cellData(data)), sel: [a0 + cellData(data).length, a0 + cellData(data).length] } : "skip";
-    const spaces = sp.from === sp.s && sp.to === sp.e;
+    const spaces = blank(row, sp);
     const [f, t] = [ls + sp.from, ls + sp.to];
     if (input.kind === "delete") {
       if (spaces) return "skip";
       const x = Math.max(r[0], f);
       const y = Math.min(r[1], t);
       if (x >= y) return "skip";
+      // all its words: done here, the cell left as spaces (the browser's own way leaves a <br> for them, see editable.ts)
+      if (x === f && y === t) {
+        const [s, e] = [ls + sp.s, ls + sp.e];
+        return { text: splice(text, s, e, " ".repeat(Math.max(2, e - s - (t - f)))), sel: [s + 1, s + 1] };
+      }
       if (x === r[0] && y === r[1]) return null;
       return { text: splice(text, x, y, ""), sel: [x, x] };
     }
