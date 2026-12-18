@@ -40,6 +40,7 @@ str_enum!(Currency, default = Cny, {
     Sgd => "SGD",
     Hkd => "HKD",
     Usd => "USD",
+    Jpy => "JPY",
 });
 
 str_enum!(AccountKind, default = Bank, {

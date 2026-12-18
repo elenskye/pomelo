@@ -585,6 +585,8 @@ mod tests {
         // finance: a renamed 分类, an account with a balance, a 固定支出 that already posted once
         let fin_food = crate::modules::kinds::tests::kind_id(&a, finance::OUT_KINDS, "餐饮");
         crate::modules::kinds::rename(&a, fin_food, "吃饭").unwrap();
+        finance::create_account(&a, serde_json::from_value(json!({"name": "日本账户", "currency": "JPY"})).unwrap()).unwrap();
+        finance::create_entry(&a, serde_json::from_value(json!({"amount": 120000, "currency": "JPY", "day": "2026-09-28"})).unwrap()).unwrap();
         let acc = finance::create_account(&a, serde_json::from_value(json!({"name": "DBS", "currency": "SGD"})).unwrap()).unwrap().id;
         finance::save_balances(&a, "2026-09-30", &[finance::BalanceInput { account_id: acc, amount: Some(123456) }], &[]).unwrap();
         finance::create_fixed(
@@ -630,7 +632,7 @@ mod tests {
         bookmarks::place(&a, &[marks["读书"]], None, Some(marks["工作"])).unwrap();
 
         let (text, counts) = export(&mut a).unwrap();
-        assert_eq!(counts.iter().map(|m| (m.key.as_str(), m.incoming)).collect::<Vec<_>>(), [("books", 2), ("films", 1), ("games", 1), ("drawing", 2), ("packing", 4), ("todo", 7), ("finance", 4), ("jobs", 1), ("notes", 2), ("days", 1), ("custom", 2), ("bookmarks", 6), ("articles", 2)]);
+        assert_eq!(counts.iter().map(|m| (m.key.as_str(), m.incoming)).collect::<Vec<_>>(), [("books", 2), ("films", 1), ("games", 1), ("drawing", 2), ("packing", 4), ("todo", 7), ("finance", 6), ("jobs", 1), ("notes", 2), ("days", 1), ("custom", 2), ("bookmarks", 6), ("articles", 2)]);
 
         let dir = temp_dir("roundtrip");
         let mut b = memory_db();

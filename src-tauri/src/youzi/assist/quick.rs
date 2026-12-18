@@ -279,6 +279,7 @@ pub(super) fn currency_code(s: &str) -> Option<&'static str> {
         "SGD" | "新币" | "新加坡元" | "S$" | "新元" => "SGD",
         "HKD" | "港币" | "港元" | "HK$" => "HKD",
         "USD" | "美元" | "美金" | "刀" | "US$" | "$" => "USD",
+        "JPY" | "日元" | "日币" | "円" | "YEN" | "JP¥" => "JPY",
         _ => return None,
     })
 }
@@ -316,7 +317,7 @@ pub(crate) fn quick_fields(c: &rusqlite::Connection, module: &str, today: &str, 
                 .query_row("SELECT currency FROM fin_entries WHERE day >= date(?1, '-60 days') GROUP BY currency ORDER BY count(*) DESC LIMIT 1", [today], |r| r.get(0))
                 .ok();
             let fields = format!(
-                "字段：{{\"flow\": \"out（支出）或 in（收入）\", \"amount\": 金额数字（单位元）, \"currency\": \"CNY / SGD / HKD / USD（人民币、新币、港币、美元；没说就不写）\", \"day\": \"日期{}\", \"kind\": \"支出分类之一：{}；或收入分类之一：{}\", \"refund\": true（是退款、退回来的钱才写，冲减支出）, \"note\": \"备注（吃了什么、买了什么、在哪，简短）\"}}{}",
+                "字段：{{\"flow\": \"out（支出）或 in（收入）\", \"amount\": 金额数字（单位元）, \"currency\": \"CNY / SGD / HKD / USD / JPY（人民币、新币、港币、美元、日元；没说就不写）\", \"day\": \"日期{}\", \"kind\": \"支出分类之一：{}；或收入分类之一：{}\", \"refund\": true（是退款、退回来的钱才写，冲减支出）, \"note\": \"备注（吃了什么、买了什么、在哪，简短）\"}}{}",
                 if editing { "" } else { "（没说就是今天）" },
                 joined(&outs),
                 joined(&ins),

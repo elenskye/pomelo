@@ -71,7 +71,7 @@ pub(super) fn mock_quick(system: &str, sentence: &str) -> String {
         if sentence.contains("退款") {
             put("refund", true.into());
         }
-        for (word, code) in [("新币", "SGD"), ("港币", "HKD"), ("美元", "USD"), ("人民币", "CNY")] {
+        for (word, code) in [("日元", "JPY"), ("日币", "JPY"), ("円", "JPY"), ("JPY", "JPY"), ("yen", "JPY"), ("新币", "SGD"), ("港币", "HKD"), ("美元", "USD"), ("人民币", "CNY")] {
             if sentence.contains(word) {
                 put("currency", code.into());
             }

@@ -33,6 +33,8 @@ fn fixed_rules() {
 
 #[test]
 fn accounts_and_currency_rules() {
+    assert_eq!(serde_json::from_str::<Currency>("\"JPY\"").unwrap(), Currency::Jpy);
+    assert_eq!(serde_json::to_string(&Currency::Jpy).unwrap(), "\"JPY\"");
     let c = memory_db();
     let sg = create_account(&c, ap(json!({"name": "DBS", "currency": "SGD"}))).unwrap();
     assert!(create_account(&c, ap(json!({"name": " DBS ", "currency": "CNY"}))).is_err());
@@ -196,13 +198,15 @@ fn records_roundtrip() {
     let c = memory_db();
     let rec: FinanceRecord = serde_json::from_value(json!({
         "accounts": [
+            {"name": "日本账户", "currency": "JPY", "balances": [{"day": "2026-09-30", "amount": 120000}]},
             {"name": "招行", "currency": "CNY", "balances": [{"day": "2026-09-30", "amount": 100000}]},
             {"name": "嘉信", "kind": "broker", "currency": "USD", "balances": [{"day": "2026-09-30", "amount": 500000}],
              "holdings": [{"day": "2026-09-30", "name": "VOO", "quantity": 1.5, "price": 2666.67}]}
         ],
-        "rates": [{"day": "2026-09-30", "currency": "USD", "rate": 7.1}],
+        "rates": [{"day": "2026-09-30", "currency": "USD", "rate": 7.1}, {"day": "2026-09-30", "currency": "JPY", "rate": 0.047}],
         "fixed": [{"name": "话费", "amount": 3000, "currency": "CNY", "category": "通讯", "rule": "monthly:20", "nextDay": "2026-10-20"}],
         "entries": [
+            {"amount": 120000, "currency": "JPY", "day": "2026-09-21"},
             {"amount": 3000, "currency": "CNY", "day": "2026-09-20", "category": "通讯", "fixed": "话费", "note": "话费"},
             {"flow": "in", "amount": 200000, "currency": "CNY", "day": "2026-09-01", "category": "家里"},
             {"amount": 999, "currency": "SGD", "day": "2026-09-02", "endDay": "2026-09-08", "category": "新分类"}
@@ -210,7 +214,7 @@ fn records_roundtrip() {
         "budgets": [{"category": "餐饮", "currency": "CNY", "amount": 100000}]
     }))
     .unwrap();
-    assert_eq!(replace_all(&c, &rec).unwrap(), 2 + 1 + 3 + 1);
+    assert_eq!(replace_all(&c, &rec).unwrap(), 3 + 1 + 4 + 1);
     let out = export(&c).unwrap();
     let a = serde_json::to_value(&out).unwrap();
     let c2 = memory_db();
@@ -220,7 +224,8 @@ fn records_roundtrip() {
     assert_eq!(a["entries"][1]["endDay"], "2026-09-08");
     assert!(a["entries"][0].get("account").is_none());
     assert!(kinds::list(&c, OUT_KINDS).unwrap().iter().any(|k| k.name == "新分类")); // created on import
-    assert_eq!(assets(&c).unwrap().totals[0].total_cny, Some(100000 + 3550000));
+    assert_eq!(assets(&c).unwrap().totals[0].total_cny, Some(100000 + 3550000 + 5640));
+    assert!(totals(&c).unwrap().iter().any(|t| t.currency == Currency::Jpy && t.amount == 120000));
 
     let bad = |v: serde_json::Value| validate_records(&serde_json::from_value(v).unwrap()).is_err();
     assert!(bad(json!({"accounts": [{"name": "a", "currency": "SGD", "holdings": [{"day": "2026-09-01", "name": "x", "quantity": 1, "price": 1}]}]})));

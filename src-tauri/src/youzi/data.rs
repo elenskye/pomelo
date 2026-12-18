@@ -359,7 +359,7 @@ pub(crate) fn definition(m: &Module) -> Value {
         ),
         "finance" => tool(
             m.tool,
-            "钱来钱往（记账）。金额按币种分开（人民币、新加坡元、港币、美元），只有总资产折成人民币。view：assets 总资产在一段时间里的变化（每次更新余额那天的总数、各账户余额、持仓市值，默认最近半年）；entries 收支明细和按分类的合计（默认本月）；months 每月按币种、分类的收支合计（默认最近 6 个月）；budgets 某月的预算和已用（默认本月）；fixed 固定支出和订阅。",
+            "钱来钱往（记账）。金额按币种分开（人民币、新加坡元、港币、美元、日元），只有总资产折成人民币。view：assets 总资产在一段时间里的变化（每次更新余额那天的总数、各账户余额、持仓市值，默认最近半年）；entries 收支明细和按分类的合计（默认本月）；months 每月按币种、分类的收支合计（默认最近 6 个月）；budgets 某月的预算和已用（默认本月）；fixed 固定支出和订阅。",
             &["assets", "entries", "months", "budgets", "fixed"],
             json!({
                 "from": date_param("开始日期"),
@@ -758,6 +758,7 @@ fn symbol(c: Currency) -> &'static str {
         Currency::Sgd => "S$",
         Currency::Hkd => "HK$",
         Currency::Usd => "US$",
+        Currency::Jpy => "JP¥",
     }
 }
 
@@ -767,6 +768,7 @@ fn currency_name(c: Currency) -> &'static str {
         Currency::Sgd => "新加坡元",
         Currency::Hkd => "港币",
         Currency::Usd => "美元",
+        Currency::Jpy => "日元",
     }
 }
 

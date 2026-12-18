@@ -143,7 +143,7 @@ pub fn definition(tool: &str, access: &Access) -> Option<Value> {
             let (description, props, required): (&str, Value, Vec<&str>) = match a.tool {
                 ADD_ENTRY => (
                     "记一笔收支（几笔就调几次）",
-                    json!({ "flow": { "type": "string", "enum": ["out", "in"] }, "amount": n("元"), "currency": s("CNY/SGD/HKD/USD，没说不写"), "day": s("没说不写"), "kind": s("分类"), "note": s("备注") }),
+                    json!({ "flow": { "type": "string", "enum": ["out", "in"] }, "amount": n("元"), "currency": s("CNY/SGD/HKD/USD/JPY，没说不写"), "day": s("没说不写"), "kind": s("分类"), "note": s("备注") }),
                     vec!["amount"],
                 ),
                 EDIT_ENTRY => (
@@ -613,7 +613,7 @@ pub fn mock_calls(question: &str, system: &str, today: &str) -> Vec<(&'static st
     for part in q.split(['，', ',', '；', ';', '、', '\n']) {
         let mut rest = part.trim();
         let mut currency = None;
-        for (word, code) in [("新币", "SGD"), ("港币", "HKD"), ("美元", "USD"), ("人民币", "CNY"), ("块钱", ""), ("块", ""), ("元", "")] {
+        for (word, code) in [("日元", "JPY"), ("日币", "JPY"), ("円", "JPY"), ("JPY", "JPY"), ("yen", "JPY"), ("新币", "SGD"), ("港币", "HKD"), ("美元", "USD"), ("人民币", "CNY"), ("块钱", ""), ("块", ""), ("元", "")] {
             if let Some(r) = rest.strip_suffix(word) {
                 rest = r.trim_end();
                 if !code.is_empty() {

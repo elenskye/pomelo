@@ -254,6 +254,9 @@ fn filled_values_are_checked() {
     let (_, read) = quick_fields(&c, "finance", TODAY, false).unwrap();
     let f = read(&serde_json::json!({ "amount": "12.5", "currency": "港币", "day": "2026-02-30", "kind": "不存在", "flow": "支出" }), "");
     assert_eq!((f.amount, f.currency.as_deref(), f.day.as_deref(), f.kind_id), (Some(1250), Some("HKD"), Some(TODAY), None));
+    for alias in ["日元", "日币", "円", "JPY", "yen"] {
+        assert_eq!(read(&serde_json::json!({ "currency": alias }), "").currency.as_deref(), Some("JPY"));
+    }
     assert_eq!(read(&serde_json::json!({ "amount": -3 }), "").amount, None);
     assert_eq!(read(&serde_json::json!({ "kind": "津贴" }), "").flow.as_deref(), Some("in")); // an income 分类 means income
     let (_, read) = quick_fields(&c, "books", TODAY, false).unwrap();

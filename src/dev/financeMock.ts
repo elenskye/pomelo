@@ -6,7 +6,7 @@ import { addDays, parseYmd, toYmd } from "@/shared/dates";
 import { pProfileOf, P_NO_PROFILE, pRoute } from "./youziMock";
 import { tTasks, allChecked, markDone } from "./todoMock";
 import { pDataCloud } from "./youziDataMock";
-export type Cur = "CNY" | "SGD" | "HKD" | "USD";
+export type Cur = "CNY" | "SGD" | "HKD" | "USD" | "JPY";
 type FAccount = { id: number; name: string; kind: string; currency: Cur; closed: boolean; note: string | null; sortOrder: number; createdAt: string; updatedAt: string };
 export type FEntry = { isRefund: boolean; refundOf: number | null; id: number; flow: "out" | "in"; amount: number; currency: Cur; day: string; endDay: string | null; kindId: number | null; fixedId: number | null; note: string | null; createdAt: string; updatedAt: string };
 type FFixed = { id: number; name: string; flow: "out" | "in"; amount: number; currency: Cur; kindId: number | null; rule: string; nextDay: string; stopped: boolean; note: string | null; sortOrder: number; createdAt: string; updatedAt: string };
@@ -115,6 +115,7 @@ const spread = (amount: number, day: string, end: string) => {
   const dbs = mk("DBS", "bank", "SGD");
   const ali = mk("支付宝", "wallet", "CNY");
   const ib = mk("嘉信", "broker", "USD");
+  const jpy = mk("日本账户", "bank", "JPY");
   const today = mockToday();
   // irregular update days: a week apart, a few days in a row, a couple of months apart
   [-170, -120, -113, -70, -69, -68, -40, -12, -5].forEach((back, i) => {
@@ -124,8 +125,9 @@ const spread = (amount: number, day: string, end: string) => {
       { accountId: dbs.id, day, amount: 1_240_000 - i * 45_000 + (i % 2) * 90_000 },
       { accountId: ali.id, day, amount: 180_000 + i * 15_000 },
       { accountId: ib.id, day, amount: 420_000 + i * 18_000 },
+      { accountId: jpy.id, day, amount: 1_200_000 },
     );
-    fin.rates.push({ day, currency: "SGD", rate: 5.31 + i * 0.02 }, { day, currency: "USD", rate: 7.18 - i * 0.01 });
+    fin.rates.push({ day, currency: "SGD", rate: 5.31 + i * 0.02 }, { day, currency: "USD", rate: 7.18 - i * 0.01 }, { day, currency: "JPY", rate: 0.047 });
   });
   fin.balances.push({ accountId: dbs.id, day: addDays(today, -90), amount: 1_100_000 }); // only DBS that day
   [-170, -113, -68, -40, -5].forEach((back, i) => {
@@ -142,6 +144,7 @@ const spread = (amount: number, day: string, end: string) => {
   fx("话费", 3_000, "CNY", fk("通讯"), "monthly:20");
   fx("iCloud", 299, "USD", fk("订阅"), "monthly:5");
   postDue(today);
+  fin.entries.push(newEntry({ day: today, amount: 120_000, currency: "JPY", kindId: fk("餐饮") }));
   // 小额 as weekly periods (Monday … Sunday) for the last ~3 months
   const mon = addDays(today, -((parseYmd(today).getDay() + 6) % 7) - 91);
   for (let w = 0; w < 13; w++) {

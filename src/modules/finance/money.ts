@@ -1,10 +1,10 @@
 // Money and month helpers for 钱来钱往. Amounts are integer cents (Rust stores the same).
 import { localToday } from "@/shared/dates";
 
-export type Currency = "CNY" | "SGD" | "HKD" | "USD";
-export const CURRENCIES: Currency[] = ["CNY", "SGD", "HKD", "USD"];
-export const CURRENCY_NAME: Record<Currency, string> = { CNY: "人民币", SGD: "新币", HKD: "港币", USD: "美元" };
-const SYMBOL: Record<Currency, string> = { CNY: "¥", SGD: "S$", HKD: "HK$", USD: "US$" };
+export type Currency = "CNY" | "SGD" | "HKD" | "USD" | "JPY";
+export const CURRENCIES: Currency[] = ["CNY", "SGD", "HKD", "USD", "JPY"];
+export const CURRENCY_NAME: Record<Currency, string> = { CNY: "人民币", SGD: "新币", HKD: "港币", USD: "美元", JPY: "日元" };
+const SYMBOL: Record<Currency, string> = { CNY: "¥", SGD: "S$", HKD: "HK$", USD: "US$", JPY: "JP¥" };
 
 const grouped = (n: number, decimals: number) =>
   n.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
@@ -25,7 +25,7 @@ export function moneyShort(cents: number, currency: Currency): string {
 
 /** "1,234.5" / "¥12" → cents; blank or invalid → null. */
 export function parseMoney(text: string): number | null {
-  const t = text.replace(/[,\s¥$]|S\$|HK\$|US\$/g, "");
+  const t = text.replace(/JP¥|S\$|HK\$|US\$|[,\s¥$]/g, "");
   if (!/^-?\d+(\.\d{0,2})?$/.test(t)) return null;
   return Math.round(Number(t) * 100);
 }

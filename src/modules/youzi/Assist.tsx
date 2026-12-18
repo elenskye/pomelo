@@ -22,7 +22,7 @@ export type ItemIdea = { name: string; kindId: number | null };
 export type QuickFillResult = {
   flow: "out" | "in" | null;
   amount: number | null;
-  currency: "CNY" | "SGD" | "HKD" | "USD" | null;
+  currency: "CNY" | "SGD" | "HKD" | "USD" | "JPY" | null;
   day: string | null;
   kindId: number | null;
   note: string | null;

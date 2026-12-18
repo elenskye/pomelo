@@ -67,7 +67,7 @@ const pPart = (module: string, kind = "") => (module !== "finance" ? module : ["
 export const pSends = (module: string, kind = "") => !pOnCloud() || pDataCloud().find((x) => x.module === pPart(module, kind))?.allowed !== false;
 export const pPartLabel = (module: string, kind = "") => pDataCloud().find((x) => x.module === pPart(module, kind))?.label ?? P_MODULES.find((m) => m[0] === module)?.[1] ?? module;
 const pMoney = (cents: number, cur: Cur = "CNY") => {
-  const sym = { CNY: "¥", SGD: "S$", HKD: "HK$", USD: "US$" }[cur];
+  const sym = { CNY: "¥", SGD: "S$", HKD: "HK$", USD: "US$", JPY: "JP¥" }[cur];
   const a = Math.abs(cents);
   const units = Math.floor(a / 100).toLocaleString("en-US");
   return `${cents < 0 ? "-" : ""}${sym}${units}${a % 100 ? "." + String(a % 100).padStart(2, "0") : ""}`;
@@ -318,12 +318,12 @@ export const pActCalls = (q0: string): [string, Record<string, unknown>][] => {
   if (m) return keep([["pomelo_edit_entry", withDay({ find: pNoDates(m[1]), amount: Number(m[2]) }, "on")]]);
   const out: [string, Record<string, unknown>][] = [];
   for (const part of q.split(/[，,；;、\n]/)) {
-    const e = part.trim().match(/^(.*?)(\d+(?:\.\d+)?)\s*(新币|港币|美元|人民币|块钱|块|元)?$/);
+    const e = part.trim().match(/^(.*?)(\d+(?:\.\d+)?)\s*(日元|日币|円|JPY|yen|新币|港币|美元|人民币|块钱|块|元)?$/);
     const note = e && pNoDates(e[1]);
     if (!e || !note || /[？?]$/.test(note)) continue;
     const income = /工资|收入|报销|退款|红包|奖学金/.test(note);
     const kind = income ? null : /饭|餐|咖啡|奶茶|菜|水果/.test(note) ? "餐饮" : /车|地铁|公交|机票/.test(note) ? "交通" : null;
-    const currency = ({ 新币: "SGD", 港币: "HKD", 美元: "USD", 人民币: "CNY" } as Record<string, string>)[e[3] ?? ""];
+    const currency = ({ 日元: "JPY", 日币: "JPY", 円: "JPY", JPY: "JPY", yen: "JPY", 新币: "SGD", 港币: "HKD", 美元: "USD", 人民币: "CNY" } as Record<string, string>)[e[3] ?? ""];
     const day = pDateIn(part, today);
     out.push(["pomelo_add_entry", { flow: income ? "in" : "out", amount: Number(e[2]), note, ...(kind ? { kind } : {}), ...(currency ? { currency } : {}), ...(day ? { day } : {}) }]);
   }
@@ -390,7 +390,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       if (!amount || amount <= 0) throw "没说金额";
       const recent = ipc.fin.entries.filter((e) => e.day >= addDays(today, -60));
       const usual = [...new Set(recent.map((e) => e.currency))].sort((x, y) => recent.filter((e) => e.currency === y).length - recent.filter((e) => e.currency === x).length)[0];
-      const currency = ({ CNY: 1, SGD: 1, HKD: 1, USD: 1 } as Record<string, number>)[String(a.currency)] ? a.currency : (usual ?? [...ipc.fin.accounts].sort((x, y) => x.sortOrder - y.sortOrder).find((x) => !x.closed)?.currency ?? "CNY");
+      const currency = ({ CNY: 1, SGD: 1, HKD: 1, USD: 1, JPY: 1 } as Record<string, number>)[String(a.currency)] ? a.currency : (usual ?? [...ipc.fin.accounts].sort((x, y) => x.sortOrder - y.sortOrder).find((x) => !x.closed)?.currency ?? "CNY");
       const day = pDates(a, ["day"], q)[0] ?? today;
       return pOne({ op: "add_entry", patch: { flow, amount, currency, day, kindId: flow === "in" ? kindIn : kindOut, note: pStr(a, "note") } });
     }
@@ -943,7 +943,7 @@ export const dataHandlers: Record<string, (a: Args) => unknown> = {
         ...empty,
         flow: "out",
         amount: num ? Math.round(Number(num) * 100) : null,
-        currency: t.includes("新币") ? "SGD" : t.includes("港币") ? "HKD" : t.includes("美元") ? "USD" : t.includes("人民币") || t.includes("块") ? "CNY" : null,
+        currency: /日元|日币|円|JPY|yen/i.test(t) ? "JPY" : t.includes("新币") ? "SGD" : t.includes("港币") ? "HKD" : t.includes("美元") ? "USD" : t.includes("人民币") || t.includes("块") ? "CNY" : null,
         day: t.includes("昨天") ? addDays(today, -1) : today,
         kindId: ipc.kinds.find((k) => k.module === "fin_out")?.id ?? null,
         note: t.split(/[\d\s]/)[0] || null,

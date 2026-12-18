@@ -246,6 +246,7 @@ fn wording_helpers() {
     assert_eq!(money(123_456, Currency::Cny), "¥1,234.56");
     assert_eq!(money(100_000, Currency::Sgd), "S$1,000");
     assert_eq!(money(-350, Currency::Usd), "-US$3.50");
+    assert_eq!(money(1_200_000, Currency::Jpy), "JP¥12,000");
     assert_eq!(money(0, Currency::Hkd), "HK$0");
     assert_eq!(day_of("2026-02", true).unwrap(), "2026-02-28");
     assert_eq!(day_of("2026", false).unwrap(), "2026-01-01");
