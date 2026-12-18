@@ -63,10 +63,19 @@ pub fn mock_calls(question: &str, system: &str, offered: &[&str]) -> Vec<ToolCal
     }
     let works = if has(&["推荐"]) { json!({ "view": "taste" }) } else { json!({ "view": "list", "status": "done" }) };
     if has(&["书"]) {
-        want.push(("pomelo_books", works.clone()));
+        let mut args = works.clone();
+        args["kind"] = json!("books");
+        want.push((MEDIA_TOOL, args));
     }
     if has(&["电影", "剧", "片"]) {
-        want.push(("pomelo_films", works));
+        let mut args = works.clone();
+        args["kind"] = json!("films");
+        want.push((MEDIA_TOOL, args));
+    }
+    if has(&["游戏"]) {
+        let mut args = works;
+        args["kind"] = json!("games");
+        want.push((MEDIA_TOOL, args));
     }
     if has(&["画"]) {
         want.push(("pomelo_drawing", json!({ "view": "courses" })));

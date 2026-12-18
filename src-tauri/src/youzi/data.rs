@@ -64,6 +64,9 @@ pub struct Module {
     cloud: bool,
 }
 
+pub const MEDIA_TOOL: &str = "pomelo_media";
+const MEDIA_KINDS: &[&str] = &["books", "films", "games"];
+
 pub const MODULES: &[Module] = &[
     Module { key: "todo", label: "一步一步", tool: "pomelo_todo", cloud: true },
     Module { key: "books", label: "摸鱼读读", tool: "pomelo_books", cloud: true },
@@ -320,10 +323,10 @@ pub fn instructions(today: &str, access: &Access, verify: bool) -> String {
          - 合计、平均、占比、变化、天数、预计完成这类数字以查到的为准，直接引用，不要自己重新加总或推算。\n\
          - 用户没说时间时，自己选合适的时间段，并在回答里写明看的是哪段时间。\n\
          - 查到的内容里没有的，就说没有记录，不要编造。提到具体的记录时写出它的完整名称。\n\
-         - 要推荐书、电影或剧时，先用 view taste 看用户的口味，再推荐用户单子里还没有的新作品（{}）；不要只把用户读过看过的列一遍。\n\
+         - 要推荐书、电影、剧或游戏时，可查则先用 pomelo_media 的 view taste 看用户的口味，再推荐用户单子里还没有的新作品（{}）；不要只把用户读过看过的列一遍。\n\
          - 出行清单可能漏了什么，除了查到的，也可以按目的地和天数用常识补充。\n\
          - 问题后面附了【我正在看的页面】时，「这条」「这个」「这些」指那里打开或选中的记录：先用它回答，不够再查。\n{}",
-        if verify { "推荐的每一部先用书单检索 / 影单检索核对，再写进回答" } else { "用你自己的知识，不联网，说明可能不准" },
+        if verify { "推荐的每部书影先用书单检索 / 影单检索核对，再写进回答" } else { "用你自己的知识，不联网，说明可能不准" },
         super::cite::INSTRUCTIONS
     );
     let refused = access.refused();
@@ -345,7 +348,24 @@ fn tool(name: &str, description: &str, views: &[&str], extra: Value) -> Value {
 }
 
 fn date_param(what: &str) -> Value {
-    json!({ "type": "string", "description": format!("{what}，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）") })
+    json!({ "type": "string", "description": format!("{what}，YYYY-MM-DD / YYYY-MM / YYYY") })
+}
+
+pub fn media_definition(access: &Access) -> Option<Value> {
+    let text = |d: &str| json!({ "type": "string", "description": d });
+    let kinds: Vec<&str> = MEDIA_KINDS.iter().copied().filter(|m| access.allows(m)).collect();
+    if kinds.is_empty() {
+        return None;
+    }
+    let mut def = tool(MEDIA_TOOL, "书影游。view：taste 高分（4 星以上）、偏好类型和国家、单中全部名称；list 列出作品（作者 / 导演 / 平台、国家、类型、状态、星级、完成年份、重读 / 重看 / 周目、备注）；stats 按状态、年份、星级统计。", &["taste", "list", "stats"], json!({
+        "kind": { "type": "string", "enum": kinds },
+        "status": { "type": "string", "enum": ["todo", "doing", "done", "unmarked"], "description": "todo 想，doing 在，done 完，unmarked 待标记（书影）" },
+        "min_rating": { "type": "integer", "description": "最低星级 1～5" },
+        "year": text("完成年份（含重读、重看、周目），YYYY"),
+        "keyword": text("名称、作者 / 导演 / 平台、国家、类型或备注里的字")
+    }));
+    def["function"]["parameters"]["required"] = json!(["kind", "view"]);
+    Some(def)
 }
 
 pub(crate) fn definition(m: &Module) -> Value {
@@ -374,31 +394,6 @@ pub(crate) fn definition(m: &Module) -> Value {
             &["follow_up", "moves", "list", "stats"],
             json!({ "status": text("list：状态名称，比如 面试"), "keyword": text("list：公司、岗位、地点或备注里的字"), "from": date_param("moves / list：从（list 按投递日期）"), "to": date_param("moves / list：到") }),
         ),
-        "games" => tool(
-            m.tool,
-            "玩物有志（游戏）。view：taste 用户想要推荐时用它：打了高分的（4 星以上）、偏好的类型和国家，和已经在单子里的全部名称（推荐新的、避开这些）；list 列出游戏（平台、国家、类型、状态、星级 1～5、通关的年份、二周目以后每一周目、备注；可筛选）；stats 按状态、年份、星级的数量。",
-            &["taste", "list", "stats"],
-            json!({
-                "status": { "type": "string", "enum": ["todo", "doing", "done"], "description": "todo 想玩，doing 在玩，done 通关" },
-                "min_rating": { "type": "integer", "description": "最低星级 1～5" },
-                "year": text("通关的年份（含二周目以后），YYYY"),
-                "keyword": text("名称、平台、国家、类型或备注里的字"),
-            }),
-        ),
-        "books" | "films" => {
-            let (thing, verb) = if m.key == "books" { ("书", "读") } else { ("电影和剧", "看") };
-            tool(
-                m.tool,
-                &format!("{}（{thing}）。view：taste 用户想要推荐时用它：打了高分的（4 星以上）、偏好的类型和国家，和已经在单子里的全部名称（推荐新的、避开这些）；list 列出{thing}（作者 / 导演、国家、类型、状态、星级 1～5、{verb}完的年份、重{verb}、备注；可筛选）；stats 按状态、年份、星级的数量。", m.label),
-                &["taste", "list", "stats"],
-                json!({
-                    "status": { "type": "string", "enum": ["todo", "doing", "done", "unmarked"], "description": format!("todo 想{verb}，doing 在{verb}，done 已{verb}，unmarked 待标记") },
-                    "min_rating": { "type": "integer", "description": "最低星级 1～5" },
-                    "year": text(&format!("{verb}完的年份（含重{verb}），YYYY")),
-                    "keyword": text("名称、作者 / 导演、国家、类型或备注里的字"),
-                }),
-            )
-        }
         "drawing" => tool(
             m.tool,
             "随意画画（绘画课）：课程 → 课节。view：courses 各门课和全部的进度（完成几节、还剩几节、下一节、最近 6 个月的速度、照这个速度预计哪个月画完）；lessons 某门课的课节（course 填课程名里的字；可按状态筛选）。",
@@ -419,7 +414,7 @@ pub(crate) fn definition(m: &Module) -> Value {
         ),
         "articles" => tool(
             m.tool,
-            "见字如面（写成篇的文章和长笔记，Markdown，正文里写 #标签；每篇有编号）。view：search 找和某件事有关的文章（keyword 必填，几个相关的词空格隔开，标题或正文含任意一个就算，含的多的在前）；recent 一段时间里改过的文章（默认最近 30 天）；list 列出文章（可按 list、tag 筛选，置顶的在前）；tags 全部标签和各有几篇；read 读一篇的全文 Markdown（id 必填，是结果里的编号；长文一次读不完时用 start 接着读）。除了 read 只给标题、标签、日期和开头几句。",
+            "见字如面（Markdown 文章和长笔记，#标签）。view：search 按词找标题或正文，命中多的在前；recent 最近改过的（默认 30 天）；list 按 list、tag 筛选，置顶在前；tags 标签及篇数；read 按 id 读全文，长文用 start 接读。其余只给标题、标签、日期、开头。",
             &["search", "recent", "list", "tags", "read"],
             json!({
                 "keyword": text("search：几个相关的词，空格隔开"),
@@ -583,7 +578,13 @@ pub fn run(conn: &Connection, access: &Access, name: &str, arguments: &str, toda
     if name == LISTS_TOOL || name == PROGRESS_TOOL {
         return made_run(conn, access, if name == LISTS_TOOL { Template::List } else { Template::Progress }, arguments, today, budget);
     }
-    let Some(m) = MODULES.iter().find(|m| m.tool == name) else {
+    let media_kind = if name == MEDIA_TOOL {
+        match Args::parse(arguments).ok().and_then(|a| a.str("kind")).filter(|k| MEDIA_KINDS.contains(&k.as_str())) {
+            Some(kind) => Some(kind),
+            None => return Answer::failed("没有这个查询", "没有查：kind 只能是 books / films / games。"),
+        }
+    } else { None };
+    let Some(m) = MODULES.iter().find(|m| media_kind.as_ref().map_or(m.tool == name, |k| m.key == k)) else {
         return Answer::failed(format!("没有这个查询：{}", clip(name, 40)), format!("没有叫 {name} 的工具，只能用给出的这些。"));
     };
     match access.check(m) {

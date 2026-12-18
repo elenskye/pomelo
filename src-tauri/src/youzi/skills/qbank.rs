@@ -54,7 +54,7 @@ pub fn tool(keys: &[&str]) -> Value {
         "count": { "type": "integer", "description": "几道" },
         "question": s("给已有的题重写答案：那道题里的字"),
         "request": s("用户原话，不加别的"),
-        "replace": s(&format!("{}：按 request 重写那道题的答案；出新题不写", act::REPLACE))
+        "replace": s(act::REPLACE)
     });
     if has(super::QBANK_RESUME) {
         props["materials"] = json!({ "type": "array", "items": { "type": "string" }, "description": "resume：经历名称" });

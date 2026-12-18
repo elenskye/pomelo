@@ -14,13 +14,13 @@
 //! - Every 自己做 / 提议 tool has a field list (`fields`): what it needs from me. A call that leaves out a
 //!   required one isn't run: the model is told 「缺：…」 and to ask (问我 when offered, else in its reply), never to
 //!   make it up (`missing`); that round doesn't count as a lookup round (chat.rs).
-//! - One tool for one family (2.1.4): 记忆本 (`pomelo_memory`), 定时任务 (`pomelo_schedule`) by `action`; the 题库 SKILLs
+//! - One tool for one family: 记忆本 (`pomelo_memory`), 定时任务 (`pomelo_schedule`) by `action`; the 题库 SKILLs
 //!   (`pomelo_qbank`) by `category`; 书单 / 影单检索 (`pomelo_find_work`) by `kind`. That parameter is the entry's
 //!   `selector`: its enum holds only what this reply has (a skill that is off, a read-only place), a call outside it
-//!   isn't run (`outside`); a field that belongs to one action says so (`Field::when`).
-//! - Every tool's name starts with pomelo_ (the engine's are its own). Old names (before 2.1.4) are in `LEGACY`, the only
+//!   isn't run (`outside`); media checks its real module in data::run. A field that belongs to one action says so (`Field::when`).
+//! - Every tool's name starts with pomelo_ (the engine's are its own). Old model names are in `LEGACY`, the only
 //!   table of them: 我的技能's ticks, cards, the prompts I changed and a model that still writes one go through it
-//!   (`current`, `current_call`, `modern`); what was saved with an old name (「查了」, cards) shows as it was.
+//!   (`current`, `current_call`, `modern`); cards use `card_name` to preserve stored write operations.
 
 #[cfg(test)]
 mod tests;
@@ -317,22 +317,15 @@ impl Spec {
 }
 
 // the field lists (the parameters' names as their definitions have them)
-const F_ADD_ENTRY: &[Field] = &[need("amount", "金额", "问多少钱"), may("flow", "收入还是支出"), may("kind", "分类"), may("day", "日期"), may("currency", "币种"), may("note", "备注")];
-const F_EDIT_ENTRY: &[Field] = &[need("find|on|was", "哪一笔", "问是哪天、多少钱的那笔"), may("amount", "新金额"), may("day", "新日期"), may("kind", "新分类")];
+const F_WRITE_ENTRY: &[Field] = &[need(ACTION, "做什么", ""), need("amount", "金额", "问多少钱").on("add"), may("flow", "收入还是支出").on("add"), may("kind", "分类").on("add"), may("day", "日期").on("add"), may("currency", "币种").on("add"), may("note", "备注").on("add"), need("find|on|was", "哪一笔", "问是哪天、多少钱的那笔").on("edit"), may("amount", "新金额").on("edit"), may("day", "新日期").on("edit"), may("kind", "新分类").on("edit")];
 const F_SET_BALANCE: &[Field] = &[need("account", "账户", ""), need("amount", "余额", "问现在余额多少"), may("day", "日期")];
-const F_ADD_TASK: &[Field] = &[need("title", "要做什么", ""), may("due_date", "哪天"), may("start_date", "开始"), may("group", "分组"), may("goal", "目标"), may("parent", "上一层任务"), may("note", "说明")];
-const F_EDIT_TASK: &[Field] = &[need("task", "哪个任务", ""), may("done", "完成 / 打卡"), may("due_date", "新日期"), may("group", "新分组"), may("goal", "新目标")];
-const F_ADD_JOB: &[Field] = &[need("company", "公司", ""), may("position", "岗位"), may("status", "走到哪一步"), may("day", "日期"), may("channel", "渠道"), may("location", "城市"), may("note", "备注")];
-const F_EDIT_JOB: &[Field] = &[need("job", "哪一条投递", ""), may("status", "走到哪一步"), may("day", "日期"), may("note", "备注")];
-const F_ADD_WORK: &[Field] = &[need("kind", "书还是影视", ""), need("title", "名称", ""), may("status", "想 / 在 / 完"), may("rating", "星"), may("year", "年份"), may("creator", "作者 / 导演")];
-const F_EDIT_WORK: &[Field] = &[need("kind", "书还是影视", ""), need("title", "名称", ""), may("status", "想 / 在 / 完"), may("rating", "星"), may("year", "年份")];
+const F_WRITE_TASK: &[Field] = &[need(ACTION, "做什么", ""), need("title", "要做什么", "").on("add"), may("due_date", "哪天").on("add"), may("start_date", "开始").on("add"), may("group", "分组").on("add"), may("goal", "目标").on("add"), may("parent", "上一层任务").on("add"), may("note", "说明").on("add"), need("task", "哪个任务", "").on("edit"), may("done", "完成 / 打卡").on("edit"), may("due_date", "新日期").on("edit"), may("group", "新分组").on("edit"), may("goal", "新目标").on("edit")];
+const F_WRITE_JOB: &[Field] = &[need(ACTION, "做什么", ""), need("company", "公司", "").on("add"), may("position", "岗位").on("add"), may("status", "走到哪一步").on("add|edit"), may("day", "日期").on("add|edit"), may("channel", "渠道").on("add"), may("location", "城市").on("add"), may("note", "备注").on("add|edit"), need("job", "哪一条投递", "").on("edit")];
+const F_WRITE_WORK: &[Field] = &[need(ACTION, "做什么", ""), need("kind", "书还是影视", "").on("add|edit"), need("title", "名称", "").on("add|edit"), may("status", "想 / 在 / 完").on("add|edit"), may("rating", "星").on("add|edit"), may("year", "年份").on("add|edit"), may("creator", "作者 / 导演").on("add")];
 const F_FINISH_LESSON: &[Field] = &[may("course", "课程"), may("lesson", "哪一节")];
-const F_ADD_TRIP: &[Field] = &[need("name", "去哪、几天", ""), may("depart_on", "出发日期"), may("template", "模板")];
-const F_EDIT_TRIP: &[Field] = &[need("add|pack", "加什么或装好了什么", ""), may("trip", "哪次出行")];
-const F_ADD_NOTE: &[Field] = &[need("content", "内容", "")];
-const F_EDIT_NOTE: &[Field] = &[need("find", "哪条笔记", ""), need("content|new", "改成什么", "")];
-const F_ADD_ARTICLE: &[Field] = &[need("content", "全文", "")];
-const F_EDIT_ARTICLE: &[Field] = &[need("id|find", "哪篇", ""), need("content|new|append", "改什么", "")];
+const F_WRITE_TRIP: &[Field] = &[need(ACTION, "做什么", ""), need("name", "去哪、几天", "").on("add"), may("depart_on", "出发日期").on("add"), may("template", "模板").on("add"), need("add|pack", "加什么或装好了什么", "").on("edit"), may("trip", "哪次出行").on("edit")];
+const F_WRITE_NOTE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "内容", "").on("add"), need("find", "哪条笔记", "").on("edit"), need("content|new", "改成什么", "").on("edit")];
+const F_WRITE_ARTICLE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "全文", "").on("add"), need("id|find", "哪篇", "").on("edit"), need("content|new|append", "改什么", "").on("edit")];
 const F_REVIEW: &[Field] = &[need("items", "问了什么", ""), may("form", "形式"), may("result", "结果"), may("feedback", "反馈"), may("thoughts", "自己的判断")];
 const F_TRASH: &[Field] = &[need("items", "移哪些", "")];
 const F_COMMAND: &[Field] = &[need("command", "命令", ""), need("what", "做什么", ""), need("deletes", "会删掉什么", ""), need("recoverable", "能不能恢复", "")];
@@ -398,9 +391,7 @@ const MATHPIX: Cost = Cost::Asks("Mathpix：一次超过 $3 或 24 小时合计�
 pub const SPECS: &[Spec] = &[
     // the modules' views (data.rs MODULES' order)
     spec("pomelo_todo", "一步一步", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "todo")).gate("一步一步"),
-    spec("pomelo_books", "摸鱼读读", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "books")).gate("摸鱼读读"),
-    spec("pomelo_films", "好奇看看", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "films")).gate("好奇看看"),
-    spec("pomelo_games", "玩物有志", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "games")).gate("玩物有志"),
+    spec(data::MEDIA_TOOL, "书影游", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| data::media_definition(o.access)).gate("摸鱼读读 · 好奇看看 · 玩物有志").selector("kind"),
     spec("pomelo_drawing", "随意画画", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "drawing")).gate("随意画画"),
     spec("pomelo_packing", "出门走走", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "packing")).gate("出门走走"),
     spec("pomelo_finance", "钱来钱往", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "finance")).gate("钱来钱往"),
@@ -415,22 +406,15 @@ pub const SPECS: &[Spec] = &[
     spec(super::recall::TOOL, "翻旧对话", Group::Search, Effect::Read, MAIN, Handler::Recall, |_| Some(super::recall::tool())),
     spec(cite::READ, "读整条", Group::Search, Effect::Read, MODULE_READS, Handler::Read, |o| o.any.then(cite::read_tool)).gate("各模块"),
     // act/ (ACTS' order)
-    spec(act::ADD_ENTRY, "记一笔收支", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_ENTRY)).gate("钱来钱往 · 收支").fields(F_ADD_ENTRY),
-    spec(act::EDIT_ENTRY, "改一笔收支", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_ENTRY)).gate("钱来钱往 · 收支").fields(F_EDIT_ENTRY),
+    spec("pomelo_write_entry", "记 / 改收支", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_entry")).gate("钱来钱往 · 收支").fields(F_WRITE_ENTRY).selector(ACTION),
     spec(act::SET_BALANCE, "更新余额", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::SET_BALANCE)).gate("钱来钱往 · 资产").fields(F_SET_BALANCE),
-    spec(act::ADD_TASK, "新任务", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_TASK)).gate("一步一步").fields(F_ADD_TASK),
-    spec(act::EDIT_TASK, "改任务", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_TASK)).gate("一步一步").fields(F_EDIT_TASK),
-    spec(act::ADD_JOB, "新投递", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_JOB)).gate("投石问路").fields(F_ADD_JOB),
-    spec(act::EDIT_JOB, "改投递", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_JOB)).gate("投石问路").fields(F_EDIT_JOB),
-    spec(act::ADD_WORK, "新书影", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_WORK)).gate("摸鱼读读 · 好奇看看").fields(F_ADD_WORK),
-    spec(act::EDIT_WORK, "改书影", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_WORK)).gate("摸鱼读读 · 好奇看看").fields(F_EDIT_WORK),
+    spec("pomelo_write_task", "新 / 改任务", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_task")).gate("一步一步").fields(F_WRITE_TASK).selector(ACTION),
+    spec("pomelo_write_job", "新 / 改投递", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_job")).gate("投石问路").fields(F_WRITE_JOB).selector(ACTION),
+    spec("pomelo_write_work", "新 / 改书影", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_work")).gate("摸鱼读读 · 好奇看看").fields(F_WRITE_WORK).selector(ACTION),
     spec(act::FINISH_LESSON, "画完一节", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::FINISH_LESSON)).gate("随意画画").fields(F_FINISH_LESSON),
-    spec(act::ADD_TRIP, "新出行", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_TRIP)).gate("出门走走").fields(F_ADD_TRIP),
-    spec(act::EDIT_TRIP, "改出行清单", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_TRIP)).gate("出门走走").fields(F_EDIT_TRIP),
-    spec(act::ADD_NOTE, "记一条笔记", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_NOTE)).gate("念念不忘").fields(F_ADD_NOTE),
-    spec(act::EDIT_NOTE, "改笔记", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_NOTE)).gate("念念不忘").fields(F_EDIT_NOTE),
-    spec(act::ADD_ARTICLE, "写一篇文章", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::ADD_ARTICLE)).gate("见字如面").fields(F_ADD_ARTICLE),
-    spec(act::EDIT_ARTICLE, "改文章", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::EDIT_ARTICLE)).gate("见字如面").fields(F_EDIT_ARTICLE),
+    spec("pomelo_write_trip", "新 / 改出行", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_trip")).gate("出门走走").fields(F_WRITE_TRIP).selector(ACTION),
+    spec("pomelo_write_note", "记 / 改笔记", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_note")).gate("念念不忘").fields(F_WRITE_NOTE).selector(ACTION),
+    spec("pomelo_write_article", "写 / 改文章", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_article")).gate("见字如面").fields(F_WRITE_ARTICLE).selector(ACTION),
     // DevJanitor's results: not when hidden, to the cloud only when allowed
     spec(janitor::INFO, "DevJanitor 的扫描结果", Group::Data, Effect::Read, READS, Handler::JanitorInfo, |o| {
         let a = o.access;
@@ -554,8 +538,25 @@ const fn was(old: &'static str, new: &'static str, key: &'static str, value: &'s
 }
 
 /// Every old name, the only table of them: 我的技能's ticks, the cards that kept an old name, the prompts I changed, the mock
-/// model and a model that still writes one go through it. MCP's tool names are other Agents' and never change.
+/// model and a model that still writes one go through it. MCP accepts the old media names too; card_name preserves stored write operations.
 pub const LEGACY: &[Renamed] = &[
+    was(act::ADD_ENTRY, "pomelo_write_entry", ACTION, "add"),
+    was(act::EDIT_ENTRY, "pomelo_write_entry", ACTION, "edit"),
+    was(act::ADD_TASK, "pomelo_write_task", ACTION, "add"),
+    was(act::EDIT_TASK, "pomelo_write_task", ACTION, "edit"),
+    was(act::ADD_JOB, "pomelo_write_job", ACTION, "add"),
+    was(act::EDIT_JOB, "pomelo_write_job", ACTION, "edit"),
+    was(act::ADD_WORK, "pomelo_write_work", ACTION, "add"),
+    was(act::EDIT_WORK, "pomelo_write_work", ACTION, "edit"),
+    was(act::ADD_TRIP, "pomelo_write_trip", ACTION, "add"),
+    was(act::EDIT_TRIP, "pomelo_write_trip", ACTION, "edit"),
+    was(act::ADD_NOTE, "pomelo_write_note", ACTION, "add"),
+    was(act::EDIT_NOTE, "pomelo_write_note", ACTION, "edit"),
+    was(act::ADD_ARTICLE, "pomelo_write_article", ACTION, "add"),
+    was(act::EDIT_ARTICLE, "pomelo_write_article", ACTION, "edit"),
+    was("pomelo_books", data::MEDIA_TOOL, "kind", "books"),
+    was("pomelo_films", data::MEDIA_TOOL, "kind", "films"),
+    was("pomelo_games", data::MEDIA_TOOL, "kind", "games"),
     was("memory_add", super::memory::TOOL, ACTION, "add"),
     was("memory_edit", super::memory::TOOL, ACTION, "edit"),
     was("memory_merge", super::memory::TOOL, ACTION, "merge"),
@@ -583,17 +584,31 @@ pub fn renamed(name: &str) -> Option<&'static Renamed> {
     LEGACY.iter().find(|r| r.old == name)
 }
 
+/// A card stores its internal operation; only other legacy names are normalized when reading it.
+pub fn card_name(name: &str) -> &str {
+    if act::is_act(name) { name } else { current(name) }
+}
+
+/// Resolve the model-facing write selector back to the stored operation.
+pub fn write_operation<'a>(name: &'a str, arguments: &str) -> Option<&'a str> {
+    if act::is_act(name) {
+        return Some(name);
+    }
+    let args: Value = serde_json::from_str(arguments).ok()?;
+    LEGACY.iter().find(|r| r.new == name && act::is_act(r.old) && args[ACTION].as_str().is_some_and(|a| a.trim() == r.with.1)).map(|r| r.old)
+}
+
 /// A tool's name as it is now.
 pub fn current(name: &str) -> &str {
     renamed(name).map_or(name, |r| r.new)
 }
 
-/// A call under an old name as the tool it is now (a merged one gets its selector, unless the call gave one); None: not
-/// an old name.
+/// A call under an old name as the tool it is now (media aliases always select their original module; other merged
+/// tools get their selector unless the call gave one). None: not an old name.
 pub fn current_call(name: &str, arguments: &str) -> Option<(String, String)> {
     let r = renamed(name)?;
     let mut args: Value = serde_json::from_str(arguments).ok().filter(Value::is_object).unwrap_or_else(|| serde_json::json!({}));
-    if !r.with.0.is_empty() && !present(&args[r.with.0]) {
+    if !r.with.0.is_empty() && (r.new == data::MEDIA_TOOL || !present(&args[r.with.0])) {
         args[r.with.0] = Value::String(r.with.1.into());
     }
     Some((r.new.to_string(), args.to_string()))
@@ -896,7 +911,7 @@ pub fn handbook(cat: &enginekit::Catalog) -> Vec<Listed> {
         data::Made { key: "list/0".into(), name: String::new(), template: Template::List },
         data::Made { key: "progress/0".into(), name: String::new(), template: Template::Progress },
     ];
-    let access = data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![janitor::MODULE.into()], made };
+    let access = data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![janitor::MODULE.into(), "books".into(), "films".into(), "games".into()], made };
     let situation = Situation { memo_groups: Some(super::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() };
     let all: Vec<&'static Skill> = skills::SKILLS.iter().collect();
     let one = [mine::Mine { id: 0, name: String::new(), description: String::new(), body: String::new(), skill: String::new(), tools: vec![], enabled: true, auto: true }];

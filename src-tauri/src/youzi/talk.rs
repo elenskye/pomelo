@@ -295,7 +295,7 @@ pub fn system(conn: &Connection, session: i64) -> Result<String, String> {
         // how it writes the 记忆本 (and, while the book is empty, that we've just met)
         MAIN => {
             let first = if super::memory::list(conn)?.is_empty() { format!("\n\n{}", super::memory::FIRST_MEETING) } else { String::new() };
-            format!("{}\n\n{}\n\n{}{first}\n\n{MOOD_RULE}", super::prompts::FLOOR, persona()?, super::memory::RULES)
+            format!("{}\n\n{}\n\n{}{first}\n\n{}\n\n{MOOD_RULE}", super::prompts::FLOOR, persona()?, super::memory::RULES, super::delegate::RULES)
         }
         // a 委派's own conversation: Worker the floor and its own prompt, DevJanitor nothing (its own is added)
         WORK => match super::delegate::agent_of(conn, session).as_deref() {

@@ -77,7 +77,7 @@ fn a_follow_up_changes_the_earlier_replys_pending_card() {
     assert_eq!(runs, [b1.run_id]);
     let listed = act::card::pending_text(&c, &runs, |_| true).unwrap();
     let system = format!("今天是 2026-10-14\n{listed}");
-    let calls = data::mock_calls("《巴比伦塔》是特德·姜写的", &system, &[act::ADD_WORK]);
+    let calls = data::mock_calls("《巴比伦塔》是特德·姜写的", &system, &["pomelo_write_work"]);
     let (r, args) = act::replacing(&calls[0].arguments);
     assert_eq!(r, Some(format!("{}-1", b1.run_id)));
     let (run, pos, tool) = act::card::find_ref(&c, &runs, b2.run_id, r.as_deref().unwrap()).unwrap();
@@ -690,7 +690,8 @@ impl Host for TestHost {
                 let reach = skills::works::Reach { tmdb: std::env::var("POMELO_TMDB_TOKEN").ok(), contact: std::env::var("POMELO_CONTACT").ok() };
                 skills::run_with(!real_web(), reach, &mut self.sources, name, &call.arguments, budget).await
             }
-            name if act::is_act(name) => {
+            name if tools::handler(name) == Some(tools::Handler::Act) => {
+                let Some(name) = tools::write_operation(name, &call.arguments) else { return data::Answer::failed("没提议成", "action 只能是 add / edit") };
                 if let Some(r) = act::refused(&self.access, name, &call.arguments) {
                     return r;
                 }
@@ -758,7 +759,7 @@ fn ask_after(host: &mut TestHost, before: Request, question: &str, window: i64) 
     let scheduled = std::env::var("POMELO_SCHEDULED").as_deref() == Ok("1");
     let mut tools = data::tools(&host.access);
     if scheduled {
-        tools.retain(|t| !t["function"]["name"].as_str().is_some_and(act::is_act));
+        tools.retain(|t| !t["function"]["name"].as_str().is_some_and(|n| tools::handler(n) == Some(tools::Handler::Act)));
     }
     tools.extend(skills::tools(&all));
     let forced: Vec<String> = all.iter().filter(|s| host.asked.iter().any(|a| a == s.key)).map(|s| s.tool.to_string()).collect();
@@ -1435,7 +1436,7 @@ fn real_schedule() {
     h.youzi = Some(youzi);
     let all: Vec<&skills::Skill> = [skills::BOOKS, skills::FILMS, skills::WEB, skills::WORD, skills::EXCEL].iter().filter_map(|k| skills::skill(k)).collect();
     let mut tools = data::tools(&h.access);
-    tools.retain(|t| !t["function"]["name"].as_str().is_some_and(act::is_act));
+    tools.retain(|t| !t["function"]["name"].as_str().is_some_and(|n| tools::handler(n) == Some(tools::Handler::Act)));
     tools.extend(skills::tools(&all));
     tools.extend(engine_writes());
     let skilled = [skills::instructions(&all, &[]), skills::toolbox::engine_note(&tools, "word", &[]), skills::toolbox::engine_note(&tools, "excel", &[])].join("\n");
@@ -1530,6 +1531,28 @@ fn a_search_numbers_what_it_found_and_the_answer_cites_it() {
     assert_eq!(cite::read_with(&hidden, &h.sources, &format!(r#"{{"n":{note}}}"#), 2000, |_, _, _| Ok("x".into())).state, "blocked");
 }
 
+#[test]
+fn merged_tools_route_old_calls_and_refuse_media_by_kind() {
+    let pomelo = crate::db::tests::memory_db();
+    let mut h = TestHost::new(pomelo, data::Access { cloud: true, cloud_allowed: vec!["books".into(), "films".into(), data::FIN_FLOW.into()], hidden: vec!["films".into()], ..Default::default() });
+    h.script = vec![
+        ToolCall { id: "b".into(), name: "pomelo_books".into(), arguments: r#"{"view":"list"}"#.into() },
+        ToolCall { id: "f".into(), name: data::MEDIA_TOOL.into(), arguments: r#"{"kind":"films","view":"list"}"#.into() },
+        ToolCall { id: "g".into(), name: data::MEDIA_TOOL.into(), arguments: r#"{"kind":"games","view":"list"}"#.into() },
+        ToolCall { id: "x".into(), name: data::MEDIA_TOOL.into(), arguments: r#"{"kind":"finance","view":"list"}"#.into() },
+        ToolCall { id: "w".into(), name: act::ADD_ENTRY.into(), arguments: r#"{"amount":35,"note":"午饭"}"#.into() },
+    ];
+    ask(&mut h, "查书影游，记午饭 35").unwrap();
+    let rec = h.recorded.borrow();
+    assert_eq!(rec[0].2.name, data::MEDIA_TOOL);
+    assert_eq!(rec[0].3.module.as_deref(), Some("books"));
+    assert_eq!(rec[0].3.state, "ok");
+    assert!(rec[1].3.result.contains("隐藏了") && rec[2].3.result.contains("不发给云端模型"));
+    assert_eq!(rec[3].3.state, "failed");
+    assert_eq!(rec[4].2.name, "pomelo_write_entry");
+    assert_eq!(h.proposals[0].tool, act::ADD_ENTRY);
+}
+
 /// 「午饭 35」: 柚子 proposes (a card, nothing written, not a 「查了」); a cloud model is refused.
 #[test]
 fn writing_is_proposed_into_a_card_and_refused_for_the_cloud() {
@@ -1587,7 +1610,7 @@ fn skills_asked_for_and_on_their_own() {
     let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
     ask(&mut h, "查一下《三体》的作者").unwrap();
     assert!(!h.requests[0].1.tools.iter().any(|t| t["function"]["name"] == "web_tavily"));
-    assert!(h.requests[0].0[0].content.contains("推荐的每一部先用书单检索"));
+    assert!(h.requests[0].0[0].content.contains("推荐的每部书影先用书单检索"));
     assert_eq!(h.recorded.borrow()[0].3.label, "书单检索「三体」 · 查到 1 个");
     assert_eq!(h.sources.0[0].url.as_deref(), Some("https://openlibrary.org/works/OL17267881W"));
 
@@ -1721,7 +1744,7 @@ fn at_most_four_rounds_then_it_must_answer() {
     // turned away), then the answer
     let last_call = &h.requests[data::MAX_ROUNDS].1;
     let names: Vec<&str> = last_call.tools.iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
-    assert!(!last_call.no_calls && names.iter().all(|n| act::is_act(n) || skills::enginekit::writes(n) || skills::qbank::is_tool(n)) && !names.is_empty(), "{names:?}");
+    assert!(!last_call.no_calls && names.iter().all(|n| tools::handler(n) == Some(tools::Handler::Act) || skills::enginekit::writes(n) || skills::qbank::is_tool(n)) && !names.is_empty(), "{names:?}");
     assert!(h.requests[data::MAX_ROUNDS + 1].1.no_calls);
     let rec = h.recorded.borrow();
     assert_eq!(rec.iter().map(|r| r.0).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);

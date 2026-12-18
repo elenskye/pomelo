@@ -7,7 +7,7 @@
       "parameters": {
         "properties": {
           "from": {
-            "description": "开始日期（done 用），YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "开始日期（done 用），YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "keyword": {
@@ -15,7 +15,7 @@
             "type": "string"
           },
           "to": {
-            "description": "结束日期（done 用），YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "结束日期（done 用），YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "view": {
@@ -39,12 +39,20 @@
   },
   {
     "function": {
-      "description": "摸鱼读读（书）。view：taste 用户想要推荐时用它：打了高分的（4 星以上）、偏好的类型和国家，和已经在单子里的全部名称（推荐新的、避开这些）；list 列出书（作者 / 导演、国家、类型、状态、星级 1～5、读完的年份、重读、备注；可筛选）；stats 按状态、年份、星级的数量。",
-      "name": "pomelo_books",
+      "description": "书影游。view：taste 高分（4 星以上）、偏好类型和国家、单中全部名称；list 列出作品（作者 / 导演 / 平台、国家、类型、状态、星级、完成年份、重读 / 重看 / 周目、备注）；stats 按状态、年份、星级统计。",
+      "name": "pomelo_media",
       "parameters": {
         "properties": {
           "keyword": {
-            "description": "名称、作者 / 导演、国家、类型或备注里的字",
+            "description": "名称、作者 / 导演 / 平台、国家、类型或备注里的字",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "books",
+              "films",
+              "games"
+            ],
             "type": "string"
           },
           "min_rating": {
@@ -52,7 +60,7 @@
             "type": "integer"
           },
           "status": {
-            "description": "todo 想读，doing 在读，done 已读，unmarked 待标记",
+            "description": "todo 想，doing 在，done 完，unmarked 待标记（书影）",
             "enum": [
               "todo",
               "doing",
@@ -70,100 +78,12 @@
             "type": "string"
           },
           "year": {
-            "description": "读完的年份（含重读），YYYY",
+            "description": "完成年份（含重读、重看、周目），YYYY",
             "type": "string"
           }
         },
         "required": [
-          "view"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "好奇看看（电影和剧）。view：taste 用户想要推荐时用它：打了高分的（4 星以上）、偏好的类型和国家，和已经在单子里的全部名称（推荐新的、避开这些）；list 列出电影和剧（作者 / 导演、国家、类型、状态、星级 1～5、看完的年份、重看、备注；可筛选）；stats 按状态、年份、星级的数量。",
-      "name": "pomelo_films",
-      "parameters": {
-        "properties": {
-          "keyword": {
-            "description": "名称、作者 / 导演、国家、类型或备注里的字",
-            "type": "string"
-          },
-          "min_rating": {
-            "description": "最低星级 1～5",
-            "type": "integer"
-          },
-          "status": {
-            "description": "todo 想看，doing 在看，done 已看，unmarked 待标记",
-            "enum": [
-              "todo",
-              "doing",
-              "done",
-              "unmarked"
-            ],
-            "type": "string"
-          },
-          "view": {
-            "enum": [
-              "taste",
-              "list",
-              "stats"
-            ],
-            "type": "string"
-          },
-          "year": {
-            "description": "看完的年份（含重看），YYYY",
-            "type": "string"
-          }
-        },
-        "required": [
-          "view"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "玩物有志（游戏）。view：taste 用户想要推荐时用它：打了高分的（4 星以上）、偏好的类型和国家，和已经在单子里的全部名称（推荐新的、避开这些）；list 列出游戏（平台、国家、类型、状态、星级 1～5、通关的年份、二周目以后每一周目、备注；可筛选）；stats 按状态、年份、星级的数量。",
-      "name": "pomelo_games",
-      "parameters": {
-        "properties": {
-          "keyword": {
-            "description": "名称、平台、国家、类型或备注里的字",
-            "type": "string"
-          },
-          "min_rating": {
-            "description": "最低星级 1～5",
-            "type": "integer"
-          },
-          "status": {
-            "description": "todo 想玩，doing 在玩，done 通关",
-            "enum": [
-              "todo",
-              "doing",
-              "done"
-            ],
-            "type": "string"
-          },
-          "view": {
-            "enum": [
-              "taste",
-              "list",
-              "stats"
-            ],
-            "type": "string"
-          },
-          "year": {
-            "description": "通关的年份（含二周目以后），YYYY",
-            "type": "string"
-          }
-        },
-        "required": [
+          "kind",
           "view"
         ],
         "type": "object"
@@ -248,7 +168,7 @@
             "type": "string"
           },
           "from": {
-            "description": "开始日期，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "开始日期，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "keyword": {
@@ -256,7 +176,7 @@
             "type": "string"
           },
           "to": {
-            "description": "结束日期，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "结束日期，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "view": {
@@ -285,7 +205,7 @@
       "parameters": {
         "properties": {
           "from": {
-            "description": "moves / list：从（list 按投递日期），YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "moves / list：从（list 按投递日期），YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "keyword": {
@@ -297,7 +217,7 @@
             "type": "string"
           },
           "to": {
-            "description": "moves / list：到，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "moves / list：到，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "view": {
@@ -325,7 +245,7 @@
       "parameters": {
         "properties": {
           "from": {
-            "description": "开始日期，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "开始日期，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "keyword": {
@@ -337,7 +257,7 @@
             "type": "string"
           },
           "to": {
-            "description": "结束日期，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "结束日期，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "view": {
@@ -359,12 +279,12 @@
   },
   {
     "function": {
-      "description": "见字如面（写成篇的文章和长笔记，Markdown，正文里写 #标签；每篇有编号）。view：search 找和某件事有关的文章（keyword 必填，几个相关的词空格隔开，标题或正文含任意一个就算，含的多的在前）；recent 一段时间里改过的文章（默认最近 30 天）；list 列出文章（可按 list、tag 筛选，置顶的在前）；tags 全部标签和各有几篇；read 读一篇的全文 Markdown（id 必填，是结果里的编号；长文一次读不完时用 start 接着读）。除了 read 只给标题、标签、日期和开头几句。",
+      "description": "见字如面（Markdown 文章和长笔记，#标签）。view：search 按词找标题或正文，命中多的在前；recent 最近改过的（默认 30 天）；list 按 list、tag 筛选，置顶在前；tags 标签及篇数；read 按 id 读全文，长文用 start 接读。其余只给标题、标签、日期、开头。",
       "name": "pomelo_articles",
       "parameters": {
         "properties": {
           "from": {
-            "description": "最后修改的日期从，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "最后修改的日期从，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "id": {
@@ -394,7 +314,7 @@
             "type": "string"
           },
           "to": {
-            "description": "最后修改的日期到，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "最后修改的日期到，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "view": {
@@ -655,7 +575,7 @@
   },
   {
     "function": {
-      "description": "记忆本：自己记、改、合并、挪、删、找、整理，做了回复下面冒一行，我能改、能撤。\n- add：记一条新的（常驻），要 group、content。和已有的某条说的是同一件事时别新记，改写那条。\n- edit：改写一条（改口、有进展）或换个组，要 id，content、group 写要改的。写成现在的样子，不写原来是什么（旧说法自动留在它的历史里）。\n- merge：说的是同一件事的几条合并成一条（留第一个编号），要 ids、content。\n- move：挪到档案（事情结束了、以后用不上了；说到相关的事时还能找回来）或挪回常驻，要 id、layer。\n- delete：删掉一条，要 id。只在我说忘掉、或它是记错了的时候用；过时的挪到档案。\n- find：在档案里按意思找（常驻的都在系统消息里，不用找），要 query。\n- tidy：现在在后台整理（合并重复的、改写啰嗦的、把过时的挪到档案），做完主对话里冒一行。我说「整理一下记忆」时用。",
+      "description": "记忆本。add 新记，edit 改写，merge 合并，move 挪层，delete 删，find 搜档案，tidy 后台整理",
       "name": "pomelo_memory",
       "parameters": {
         "properties": {
@@ -672,11 +592,11 @@
             "type": "string"
           },
           "content": {
-            "description": "add：这一条，一条一件事，80 字以内，不写主语，写具体的数和日期，如「叫我小柚」「2026-11-07 下午三点飞成都」；edit：改成什么；merge：合并后的这一条",
+            "description": "add / edit / merge：记忆正文",
             "type": "string"
           },
           "group": {
-            "description": "add / edit / merge：放进哪个组（只能用已有的）",
+            "description": "add / edit / merge：记忆组",
             "enum": [
               "关于我",
               "正在进行",
@@ -707,7 +627,7 @@
             "type": "string"
           },
           "query": {
-            "description": "find：要找的事，用自然的说法",
+            "description": "find：自然语言查询",
             "type": "string"
           }
         },
@@ -775,7 +695,7 @@
 - 合计、平均、占比、变化、天数、预计完成这类数字以查到的为准，直接引用，不要自己重新加总或推算。
 - 用户没说时间时，自己选合适的时间段，并在回答里写明看的是哪段时间。
 - 查到的内容里没有的，就说没有记录，不要编造。提到具体的记录时写出它的完整名称。
-- 要推荐书、电影或剧时，先用 view taste 看用户的口味，再推荐用户单子里还没有的新作品（推荐的每一部先用书单检索 / 影单检索核对，再写进回答）；不要只把用户读过看过的列一遍。
+- 要推荐书、电影、剧或游戏时，可查则先用 pomelo_media 的 view taste 看用户的口味，再推荐用户单子里还没有的新作品（推荐的每部书影先用书单检索 / 影单检索核对，再写进回答）；不要只把用户读过看过的列一遍。
 - 出行清单可能漏了什么，除了查到的，也可以按目的地和天数用常识补充。
 - 问题后面附了【我正在看的页面】时，「这条」「这个」「这些」指那里打开或选中的记录：先用它回答，不够再查。
 - 要找「关于某件事记过什么」「有没有提到过」这类分散在各处的内容，用 pomelo_search（按意思也能找到）；要看某条结果的全部内容，用 pomelo_read。

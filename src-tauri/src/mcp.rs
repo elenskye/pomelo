@@ -251,7 +251,9 @@ impl Server {
             return text_result(&off, true);
         }
         let access = access(&dbs.pomelo, &dbs.youzi);
-        let offered = tools::for_mcp(&access).into_iter().any(|(s, _)| s.name == name);
+        let alias = tools::current_call(name, arguments).filter(|(n, _)| n == data::MEDIA_TOOL);
+        let (name, arguments) = alias.as_ref().map_or((name, arguments), |(n, a)| (n.as_str(), a.as_str()));
+        let offered = name == data::MEDIA_TOOL || tools::for_mcp(&access).into_iter().any(|(s, _)| s.name == name);
         let answer = if !offered {
             data::Answer::failed(format!("没有这个工具：{}", data::clip(name, 40)), format!("没有叫 {name} 的工具（隐藏了的模块没有工具），只能用 tools/list 列出的这些。"))
         } else {

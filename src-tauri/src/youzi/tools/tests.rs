@@ -168,6 +168,27 @@ fn the_chat_tool_set_fits_the_mock_window() {
 }
 
 #[test]
+fn main_tool_budget() {
+    use crate::youzi::context::estimate;
+    let pomelo = pomelo();
+    let youzi = crate::youzi::store::tests::memory_db();
+    let keys = KeyStore::memory();
+    let case = cases().into_iter().find(|c| c.name == "chat_main").unwrap();
+    let plan = offer(&youzi, Env { mode: case.mode, keys: &keys }, &access(&pomelo, case.cloud, case.hidden), case.scene, &case.situation).unwrap();
+    let tokens = estimate(&serde_json::to_string(&plan.tools).unwrap());
+    eprintln!("chat_main: {} tools, {tokens} tokens", plan.tools.len());
+    assert!(tokens <= 11000 && plan.tools.len() <= 37);
+    for t in &plan.tools {
+        let name = t["function"]["name"].as_str().unwrap();
+        if ["pomelo_open", "pomelo_memory", "pomelo_delegate", "pomelo_articles"].contains(&name) {
+            let cost = estimate(&t.to_string());
+            eprintln!("{name}: {cost} tokens");
+            assert!(cost <= 500, "{name}: {cost}");
+        }
+    }
+}
+
+#[test]
 fn entries_hold_together() {
     use std::collections::HashSet;
     // one entry per name; every skill reaches some scene
@@ -240,8 +261,8 @@ fn a_call_missing_what_it_needs_is_told_to_ask() {
     let told = missing(sched, r#"{"action":"add","every":"day"}"#, false).unwrap();
     assert!(told.starts_with("缺：名称、几点、到点做什么。") && told.contains("在回复里直接问我") && !told.contains(ask::TOOL), "{told}");
     // any of a|b will do; reads, unknown tools and bad JSON aren't this check's
-    assert_eq!(missing(act::EDIT_ENTRY, r#"{"on":"2026-11-02","amount":30}"#, true), None);
-    assert!(missing(act::EDIT_ENTRY, r#"{"amount":30}"#, true).unwrap().starts_with("缺：哪一笔"));
+    assert_eq!(missing("pomelo_write_entry", r#"{"action":"edit","on":"2026-11-02","amount":30}"#, true), None);
+    assert!(missing("pomelo_write_entry", r#"{"action":"edit","amount":30}"#, true).unwrap().starts_with("缺：哪一笔"));
     assert!(missing(act::kb::TOOL, r#"{"library":"工作"}"#, true).is_some());
     assert_eq!(missing("pomelo_todo", "{}", true), None);
     assert_eq!(missing(sched, "不是 JSON", true), None);
@@ -331,7 +352,7 @@ fn my_skill_brings_its_tools_when_asked_for() {
 }
 
 /// 2.1.4: the old names in one table. A call, a tick of 我的技能, a card and what I wrote under an old name are today's;
-/// MCP keeps its names.
+/// The media aliases are also accepted by MCP.
 #[test]
 fn old_names_are_today_s() {
     // every old name: a tool that is offered somewhere (or the engine's), no old name is a tool of today
@@ -342,6 +363,13 @@ fn old_names_are_today_s() {
             assert_eq!(spec_of(r.new).and_then(|s| s.selector), Some(r.with.0), "{}", r.old);
         }
     }
+    for r in LEGACY.iter().filter(|r| act::is_act(r.old)) {
+        let (name, arguments) = current_call(r.old, "{}").unwrap();
+        assert_eq!(current(r.old), r.new);
+        assert_eq!(card_name(r.old), r.old);
+        assert_eq!(write_operation(&name, &arguments), Some(r.old));
+    }
+    assert_eq!(modern("pomelo_books 和 pomelo_add_entry"), "pomelo_media（kind=books） 和 pomelo_write_entry（action=add）");
     assert_eq!(current("talk_recall"), super::super::recall::TOOL);
     assert_eq!(current("pomelo_todo"), "pomelo_todo");
     // a call: the action it stood for, unless it gave one
@@ -349,6 +377,14 @@ fn old_names_are_today_s() {
     assert_eq!(current_call("pomelo_schedules", "").unwrap(), (super::super::own::SCHEDULE.to_string(), r#"{"action":"list"}"#.to_string()));
     assert_eq!(current_call("fetch_page", r#"{"url":"u"}"#).unwrap().0, pub2md::FETCH_PAGE);
     assert!(current_call("pomelo_todo", "{}").is_none());
+    let a = data::Access::default();
+    for spec in SPECS.iter().filter(|s| s.handler == Handler::Act && s.selector == Some(ACTION)) {
+        let def = act::definition(spec.name, &a).unwrap();
+        assert!(missing(spec.name, "{}", true).unwrap().starts_with("缺：做什么"));
+        assert!(outside(spec.name, r#"{"action":"delete"}"#, &[def]).is_some());
+        assert!(write_operation(spec.name, r#"{"action":"delete"}"#).is_none());
+    }
+    assert_eq!(current_call("pomelo_books", r#"{"kind":"films","view":"list"}"#).unwrap().1, r#"{"kind":"books","view":"list"}"#);
     // text: whole names only
     assert_eq!(modern("先 talk_recall，再用 memory_edit 改；my_memory_edit 不动").as_ref(), "先 pomelo_recall，再用 pomelo_memory（action=edit） 改；my_memory_edit 不动");
     assert!(matches!(modern("没有旧名字"), std::borrow::Cow::Borrowed(_)));
@@ -360,6 +396,9 @@ fn old_names_are_today_s() {
     assert_eq!(crate::youzi::prompts::part(&c, &key), "---\nname: general-book-lookup\ndescription: 查书时用\n---\n\n先调用 pomelo_find_work（kind=book）。");
     assert_eq!(crate::youzi::prompts::changed(&c, &key).unwrap().as_deref(), Some(mine));
     // 我的技能: an old tick is today's tool (once), what I wrote reaches the model with today's names
+    let one = mine::save(&c, None, "---\nname: write\ndescription: 记账\n---\n\n用 pomelo_add_entry。", &[act::ADD_ENTRY.into()]).unwrap();
+    c.execute("UPDATE my_skills SET tools = ?1 WHERE id = ?2", rusqlite::params![r#"["pomelo_add_entry"]"#, one]).unwrap();
+    assert_eq!(mine::get(&c, one).unwrap().unwrap().tools, ["pomelo_write_entry"]);
     let id = mine::save(&c, None, "---\nname: memo\ndescription: 用 memory_add 记\n---\n\n先 memory_find，再 memory_add。", &["memory_find".into(), "memory_add".into()]).unwrap();
     let m = mine::get(&c, id).unwrap().unwrap();
     assert_eq!(m.tools, [super::super::memory::TOOL]);

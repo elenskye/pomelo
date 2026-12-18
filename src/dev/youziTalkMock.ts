@@ -6,7 +6,7 @@ import type { RaterRecord, RaterReview } from "@/modules/youzi/assistants/raterA
 import { janitorCards, janitorReply, janitorChat } from "./janitorMock";
 import { pKbAttach, pKbLibs, pkb, pKbOwn, pKbScope, pKbView, pKbBuilt } from "./youziKbMock";
 import { seekerMock, seekerHandlers } from "./seekerMock";
-import { type PQuery, type PCard, pSideFields, pCardOut, type PField, pActCalls, pActModule, pSends, pPartLabel, pPropose, pMockCalls, pLookup, pPage, type PPage, P_MODULES, type PChoice, pActLabel, actTarget, pPrint, pApply, type PWritten, type PSideItem, pDataCloud, pMcpInfo, pMcp, pRules } from "./youziDataMock";
+import { type PQuery, type PCard, pSideFields, pCardOut, type PField, pActCalls, pWriteOperation, pActModule, pSends, pPartLabel, pPropose, pMockCalls, pLookup, pPage, type PPage, P_MODULES, type PChoice, pActLabel, actTarget, pPrint, pApply, type PWritten, type PSideItem, pDataCloud, pMcpInfo, pMcp, pRules } from "./youziDataMock";
 import { ownCall, type OwnCall, mockTime, ruleText, OPEN_PAGES } from "./ownMock";
 import { pSearch } from "./youziAssistantsMock";
 import { pSchedules } from "./youziScheduleMock";
@@ -725,14 +725,15 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
           const text = card.items.length ? `这是开发版的**模拟回答**：${card.items.length} 条已放进下面的确认卡片，看一下没问题就点「确认」。` : replaced.length ? `这是开发版的**模拟回答**：已把上面卡片里的「${replaced.join("、")}」改好了，看一下没问题就点「确认」。` : "这是开发版的**模拟回答**。";
           return void (run.timer = pStream(msg, thinking, prompt, emit, done, head + text + failed.map((f) => `\n\n有一条没放进去：${f}`).join("")));
         }
-        const module = pActModule(call[0], call[1]);
+        const operation = pWriteOperation(call[0], call[1]);
+        const module = pActModule(operation, call[1]);
         // `replace` (card.rs): the earlier replies' pending item of that book, on the shown path
         const { replaceTitle, ...args } = call[1] as Record<string, unknown> & { replaceTitle?: string };
         const earlier = replaceTitle ? pPath(s).filter((n) => n.role === "assistant" && n.id !== msg.id).map((n) => pky.cards.get(n.id)).find((c) => c?.state === "pending" && c.items.some((it) => it.tool === "pomelo_add_work" && [replaceTitle, `《${replaceTitle}》`].includes(it.title))) : undefined;
         const kind = call[0] === "pomelo_set_balance" ? "account" : "entry";
         if (!pSends(module, kind)) refused.add(pPartLabel(module, kind));
         else if (earlier) {
-          const p = pPropose(call[0], args, prompt);
+          const p = pPropose(operation, args, prompt);
           if (typeof p === "string") failed.push(p);
           else {
             const at = earlier.items.findIndex((it) => it.tool === "pomelo_add_work" && [replaceTitle, `《${replaceTitle}》`].includes(it.title));
@@ -742,7 +743,7 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
             emit({ kind: "earlierCard", card: pCardOut(earlier) });
           }
         } else {
-          const p = pPropose(call[0], args, prompt);
+          const p = pPropose(operation, args, prompt);
           if (typeof p === "string") failed.push(p);
           else {
             const [one] = p.choices;

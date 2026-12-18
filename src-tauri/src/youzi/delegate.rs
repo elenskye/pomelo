@@ -200,20 +200,17 @@ pub fn log_of(c: &Connection, id: i64) -> Result<Vec<String>, String> {
 
 // ---------- the tool ----------
 
+pub const RULES: &str = "【委派】不用先问就可委派，同时最多 3 个，多的排队。只交所需材料，task 写清任务和结论要求（子代理只见这句和材料）；text 放文字，files 放本问附件名。Translator 默认中英互译；Pub2MD 的结果存在文件夹里，花钱照它的规矩，超了等我点上传；DevJanitor 只提议，用户确认才做。委派后简单告知，结论接回主对话时用一两句话告知用户。";
+
 pub fn definition() -> Value {
     json!({ "type": "function", "function": {
         "name": TOOL,
-        "description": "把一件事委派给子代理，在后台做，你和我照常聊；做完它的结论会接回这个对话，你再用一两句话告诉我。不用先问我要不要委派；同时最多 3 个，多的排队。\n\
-- translate（Translator）：翻译一段文字。原文放 text；to 可指定译成什么语言（默认中英互译）。\n\
-- pub2md（Pub2MD）：把这个问题附的 PDF、Word、图片或 MD / TXT 转成 Markdown 并翻译，结果存在文件夹里。files 写文件名。花钱照 Pub2MD 自己的规矩（超了会停下等我点上传）。\n\
-- janitor（DevJanitor）：看这台 Mac 的磁盘、开发环境和备份，找出能清的。它只提议（卡片），我点了才做。\n\
-- worker（Worker）：通用的只读帮手：读交给它的文件、联网搜索、查柚儿园的数据，写成一份结论。不能记录或修改。\n\
-只交给它要的：task 写清要做什么、结论要什么样；材料放 text（文字）或 files（这个问题附的文件名）。调用后在回复里简单说一句交出去了。",
+        "description": "后台委派：translate 翻译；pub2md 把 PDF、Word、图片或 MD / TXT 转 Markdown 并翻译；janitor 查磁盘、开发环境、备份；worker 只读文件、联网、查柚儿园数据并写结论。",
         "parameters": { "type": "object", "properties": {
             "agent": { "type": "string", "enum": AGENTS.iter().map(|(a, _)| *a).collect::<Vec<_>>(), "description": "交给谁" },
-            "task": { "type": "string", "description": "要它做什么、结论要什么样（它只看得到这句和材料）" },
-            "text": { "type": "string", "description": "要交给它的文字（Translator 的原文写在这里）" },
-            "files": { "type": "array", "items": { "type": "string" }, "description": "这个问题附的文件，写文件名" },
+            "task": { "type": "string", "description": "任务与交付要求" },
+            "text": { "type": "string", "description": "文字材料（含翻译原文）" },
+            "files": { "type": "array", "items": { "type": "string" }, "description": "本问附件名" },
             "to": { "type": "string", "enum": translate::LANGS.iter().map(|l| l.code).collect::<Vec<_>>(), "description": "Translator：译成什么语言；不写照它自己的设置" }
         }, "required": ["agent", "task"] }
     }})

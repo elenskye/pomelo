@@ -7,8 +7,8 @@ pub const RULES: &str = "【记忆本】常驻的记忆见「记忆本 · 常驻
 - 记：以后还用得上的关于我的事：身体和健康、感情和家人、朋友同事是谁、工作上具体的公司和项目、偏好和口味、我们怎么相处、定下的事。
 - 不记：收入、存款这类具体的数；一时的情绪和牢骚；柚儿园里查得到的（待办、账目、日子、书影……去查）；聊完就没用的小事。永远不记密码、证件号、卡号、验证码。
 - 写法：一条只说一件事，80 字以内，不写主语（不写「用户」「我」「他」）；写具体的数和日期（今天是哪天见「今天是」），不写「最近」「下周」「今年」这类会过时的说法。
-- 记过的有了变化（改口、有进展）：改写原来那条（edit），写成现在的样子，不写「由 X 改成 Y」（旧说法自动留在这条的历史里），不另记一条；几条说的是同一件事就合并（merge）；事情结束了、以后用不上了，挪到档案（move）。
-- 我说「记住…」或「/记住 …」：照这个写法记；我说「忘掉…」：删掉那条（delete）；我说「整理一下记忆」：tidy。
+- 记过的有了变化（改口、有进展）：改写原来那条（edit），写成现在的样子，不写「由 X 改成 Y」（旧说法自动留在这条的历史里），不另记一条；几条说的是同一件事就合并（merge，留首个编号）；事情结束了、以后用不上了，挪到档案（move）。
+- 我说「记住…」或「/记住 …」：照这个写法记；我说「忘掉…」或记错了：删掉那条（delete）；过时的挪到档案；我说「整理一下记忆」：tidy 在后台合并重复、改写啰嗦的、把过时的挪到档案，做完主对话里冒一行。
 - 组只能用已有的。";
 
 /// While we're just getting to know each other (the book has nothing in it yet).
@@ -20,14 +20,14 @@ pub const GREETING: &str = "（这是我们第一次见面：主对话还是空�
 /// The tool, with the groups that may be filed into.
 pub fn definition(groups: &[String]) -> Value {
     let id = json!({ "type": "integer", "description": "edit / move / delete：记忆的编号" });
-    json!({ "type": "function", "function": { "name": TOOL, "description": "记忆本：自己记、改、合并、挪、删、找、整理，做了回复下面冒一行，我能改、能撤。\n- add：记一条新的（常驻），要 group、content。和已有的某条说的是同一件事时别新记，改写那条。\n- edit：改写一条（改口、有进展）或换个组，要 id，content、group 写要改的。写成现在的样子，不写原来是什么（旧说法自动留在它的历史里）。\n- merge：说的是同一件事的几条合并成一条（留第一个编号），要 ids、content。\n- move：挪到档案（事情结束了、以后用不上了；说到相关的事时还能找回来）或挪回常驻，要 id、layer。\n- delete：删掉一条，要 id。只在我说忘掉、或它是记错了的时候用；过时的挪到档案。\n- find：在档案里按意思找（常驻的都在系统消息里，不用找），要 query。\n- tidy：现在在后台整理（合并重复的、改写啰嗦的、把过时的挪到档案），做完主对话里冒一行。我说「整理一下记忆」时用。", "parameters": { "type": "object", "properties": {
+    json!({ "type": "function", "function": { "name": TOOL, "description": "记忆本。add 新记，edit 改写，merge 合并，move 挪层，delete 删，find 搜档案，tidy 后台整理", "parameters": { "type": "object", "properties": {
         "action": { "type": "string", "enum": ACTIONS },
-        "group": { "type": "string", "enum": groups, "description": "add / edit / merge：放进哪个组（只能用已有的）" },
-        "content": { "type": "string", "description": "add：这一条，一条一件事，80 字以内，不写主语，写具体的数和日期，如「叫我小柚」「2026-11-07 下午三点飞成都」；edit：改成什么；merge：合并后的这一条" },
+        "group": { "type": "string", "enum": groups, "description": "add / edit / merge：记忆组" },
+        "content": { "type": "string", "description": "add / edit / merge：记忆正文" },
         "id": id,
         "ids": { "type": "array", "items": { "type": "integer" }, "description": "merge：要合并的编号，两个以上" },
         "layer": { "type": "string", "enum": ["archive", "pinned"], "description": "move：archive 档案，pinned 常驻" },
-        "query": { "type": "string", "description": "find：要找的事，用自然的说法" }
+        "query": { "type": "string", "description": "find：自然语言查询" }
     }, "required": ["action"] } } })
 }
 

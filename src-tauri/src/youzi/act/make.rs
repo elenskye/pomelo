@@ -416,7 +416,7 @@ fn add_work(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Pl
     let f = quick(c, module, &read, question, today)?;
     let title = f.title.clone().ok_or("没说名称")?;
     if works(c, module)?.iter().any(|(_, t)| norm(t) == norm(&title)) {
-        return Err(format!("「{title}」已经在{}里了：要改状态、星级就用 {EDIT_WORK}", if module == "books" { "摸鱼读读" } else { "好奇看看" }));
+        return Err(format!("「{title}」已经在{}里了：要改状态、星级就用 pomelo_write_work（action=edit）", if module == "books" { "摸鱼读读" } else { "好奇看看" }));
     }
     let mut patch = json!({ "title": title });
     let creator = if module == "books" { "author" } else { "director" };
@@ -458,7 +458,7 @@ fn edit_work(c: &Connection, a: &Value) -> Result<Plan, String> {
     }
     let found = fit(works(c, module)?, |w| w.1.clone(), title.trim_matches(|c| c == '《' || c == '》'));
     if found.is_empty() {
-        return Err(format!("{}里没有「{title}」：要新加就用 {ADD_WORK}，不确定就问用户", if module == "books" { "摸鱼读读" } else { "好奇看看" }));
+        return Err(format!("{}里没有「{title}」：要新加就用 pomelo_write_work（action=add），不确定就问用户", if module == "books" { "摸鱼读读" } else { "好奇看看" }));
     }
     Ok(some(found.into_iter().map(|(id, _)| Op::EditWork { module: module.into(), id, patch: patch.clone() }).collect()))
 }

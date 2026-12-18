@@ -211,6 +211,7 @@ pub const PROMPTS: &[Prompt] = &[
     edit(janitor::agent::SKILL_KEY, "SKILL", "DevJanitor", || janitor::agent::SKILL.to_string(), &[], |s| s.part(janitor::agent::SKILL_KEY)),
     // Worker (a 委派) and what 柚子 is told when a 委派 comes back
     edit(super::delegate::WORKER_KEY, "Worker", "Worker", || super::delegate::WORKER_PART.to_string(), &[super::delegate::CAN], |s| super::delegate::worker_prompt(&s.part(super::delegate::WORKER_KEY))),
+    entry("chat.delegate", "委派", "对话", false, |_| super::delegate::RULES.to_string()),
     entry("chat.delegate_back", "委派带回来了", "对话", false, |_| format!("【委派 · 〔子代理〕】\n委派的事：〔任务〕\n\n〔结论〕\n\n{}", super::delegate::BACK_RULE)),
     edit(yearly::LETTER_KEY, "年度总结 · 信", "Atlas", || yearly::LETTER_PART.to_string(), &[yearly::COMPARE], |s| first(yearly::year_messages(&s.part(yearly::LETTER_KEY), YEAR, "", yearly::Read::Whole(&[]), &yearly::Facts::default(), ""))),
     edit(yearly::MONTH_KEY, "年度总结 · 每月要点", "Atlas", || yearly::MONTH_PART.to_string(), &[yearly::MONTH_SLOT, yearly::WHAT_READ], |s| first(yearly::month_messages(&s.part(yearly::MONTH_KEY), YEAR, "2026-01", "", false)).replace("1 月", "〔月份〕")),

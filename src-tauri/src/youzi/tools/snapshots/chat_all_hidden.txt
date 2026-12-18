@@ -173,7 +173,7 @@
             "type": "string"
           },
           "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
+            "description": "待确认项编号",
             "type": "string"
           },
           "template": {
@@ -208,7 +208,7 @@
   },
   {
     "function": {
-      "description": "把一件事委派给子代理，在后台做，你和我照常聊；做完它的结论会接回这个对话，你再用一两句话告诉我。不用先问我要不要委派；同时最多 3 个，多的排队。\n- translate（Translator）：翻译一段文字。原文放 text；to 可指定译成什么语言（默认中英互译）。\n- pub2md（Pub2MD）：把这个问题附的 PDF、Word、图片或 MD / TXT 转成 Markdown 并翻译，结果存在文件夹里。files 写文件名。花钱照 Pub2MD 自己的规矩（超了会停下等我点上传）。\n- janitor（DevJanitor）：看这台 Mac 的磁盘、开发环境和备份，找出能清的。它只提议（卡片），我点了才做。\n- worker（Worker）：通用的只读帮手：读交给它的文件、联网搜索、查柚儿园的数据，写成一份结论。不能记录或修改。\n只交给它要的：task 写清要做什么、结论要什么样；材料放 text（文字）或 files（这个问题附的文件名）。调用后在回复里简单说一句交出去了。",
+      "description": "后台委派：translate 翻译；pub2md 把 PDF、Word、图片或 MD / TXT 转 Markdown 并翻译；janitor 查磁盘、开发环境、备份；worker 只读文件、联网、查柚儿园数据并写结论。",
       "name": "pomelo_delegate",
       "parameters": {
         "properties": {
@@ -223,18 +223,18 @@
             "type": "string"
           },
           "files": {
-            "description": "这个问题附的文件，写文件名",
+            "description": "本问附件名",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "task": {
-            "description": "要它做什么、结论要什么样（它只看得到这句和材料）",
+            "description": "任务与交付要求",
             "type": "string"
           },
           "text": {
-            "description": "要交给它的文字（Translator 的原文写在这里）",
+            "description": "文字材料（含翻译原文）",
             "type": "string"
           },
           "to": {
@@ -267,7 +267,7 @@
   },
   {
     "function": {
-      "description": "定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。做了回复下面冒一行，我能撤销。\n- list：列出来（编号、名称、什么时候、开着没有、预设、提示词）；改、开关、删之前先列出来认编号。\n- add：新建，名称、什么时候（多久一次和几点）、提示词都要有，我没说的不要编，先问我。\n- edit：改一个，只写要改的（名称、什么时候、提示词、预设、写进哪），或者打开、关掉。\n- delete：删掉一个（它跑出来的对话留着），我明确要删时才用。",
+      "description": "定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。做了回复下面冒一行，我能撤销。\n- list：列出来（编号、名称、什么时候、开着没有、预设、提示词）；改、开关、删之前先列出来认编号。\n- add：新建，名称、什么时候（多久一次和几点）、提示词都要有。\n- edit：改一个，只写要改的（名称、什么时候、提示词、预设、写进哪），或者打开、关掉。\n- delete：删掉一个（它跑出来的对话留着），我明确要删时才用。",
       "name": "pomelo_schedule",
       "parameters": {
         "properties": {
@@ -307,7 +307,7 @@
             "type": "integer"
           },
           "into": {
-            "description": "add / edit：结果写进哪个子对话（它的名字）；我没说不写，接在主对话后面；edit 写「主对话」就接回去",
+            "description": "add / edit：子对话名，默认主对话；edit 可写「主对话」",
             "type": "string"
           },
           "month": {
@@ -319,11 +319,11 @@
             "type": "string"
           },
           "profile": {
-            "description": "add / edit：用哪个模型预设（手册「预设」里的名字）；我没说不写，跟柚子现在选的；edit 写「柚子现在选的」就不再指定",
+            "description": "add / edit：预设名；默认柚子现在选的，edit 可用「柚子现在选的」取消指定",
             "type": "string"
           },
           "prompt": {
-            "description": "add / edit：到点时要做的事，写成对柚子说的话，如「提醒我做下周计划：列出下周的待办和日子」",
+            "description": "add / edit：到点时要做的事，写成对柚子说的话",
             "type": "string"
           }
         },
@@ -337,37 +337,20 @@
   },
   {
     "function": {
-      "description": "在柚儿园里打开一页给我看（我说「打开…」「带我去…」时用）：某个模块、它的某一页，或者其中一条记录（写 find，按标题里的字找，打开找到的第一条），钱来钱往还能打开某个月的收支（写 month）。芝麻开门打不开。能打开的：home=首页，calendar=日历，site=呦呦漫游，site/publish=呦呦漫游 · 发布，site/works=呦呦漫游 · 作品，canvas=有板有眼，youzi=柚子，youzi/sides=柚子 · 子对话，youzi/schedules=柚子 · 定时，youzi/kb=柚子 · 知识库，youzi/handbook=柚子 · 手册，translate=Translator，pub2md=Pub2MD，atlas=Atlas，settings=设置",
+      "description": "打开柚儿园页面或记录（find 取首条）；芝麻开门不可打开。",
       "name": "pomelo_open",
       "parameters": {
         "properties": {
           "find": {
-            "description": "打开其中一条：记录标题里的字（书名、任务名、公司、笔记里的字…）",
+            "description": "记录标题里的字",
             "type": "string"
           },
           "month": {
-            "description": "钱来钱往：哪个月的收支，YYYY-MM",
+            "description": "收支月份 YYYY-MM",
             "type": "string"
           },
           "page": {
-            "description": "打开哪里",
-            "enum": [
-              "home",
-              "calendar",
-              "site",
-              "site/publish",
-              "site/works",
-              "canvas",
-              "youzi",
-              "youzi/sides",
-              "youzi/schedules",
-              "youzi/kb",
-              "youzi/handbook",
-              "translate",
-              "pub2md",
-              "atlas",
-              "settings"
-            ],
+            "description": "home=首页，calendar=日历，site=呦呦漫游，site/publish=呦呦漫游 · 发布，site/works=呦呦漫游 · 作品，canvas=有板有眼，youzi=柚子，youzi/sides=柚子 · 子对话，youzi/schedules=柚子 · 定时，youzi/kb=柚子 · 知识库，youzi/handbook=柚子 · 手册，translate=Translator，pub2md=Pub2MD，atlas=Atlas，settings=设置",
             "type": "string"
           }
         },
@@ -395,7 +378,7 @@
             "type": "object"
           },
           "folder": {
-            "description": "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。",
+            "description": "用户指定的完整文件夹路径，默认桌面",
             "type": "string"
           },
           "look": {
@@ -440,7 +423,7 @@
       "parameters": {
         "properties": {
           "folder": {
-            "description": "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。",
+            "description": "用户指定的完整文件夹路径，默认桌面",
             "type": "string"
           },
           "name": {
@@ -494,7 +477,7 @@
 - 合计、平均、占比、变化、天数、预计完成这类数字以查到的为准，直接引用，不要自己重新加总或推算。
 - 用户没说时间时，自己选合适的时间段，并在回答里写明看的是哪段时间。
 - 查到的内容里没有的，就说没有记录，不要编造。提到具体的记录时写出它的完整名称。
-- 要推荐书、电影或剧时，先用 view taste 看用户的口味，再推荐用户单子里还没有的新作品（推荐的每一部先用书单检索 / 影单检索核对，再写进回答）；不要只把用户读过看过的列一遍。
+- 要推荐书、电影、剧或游戏时，可查则先用 pomelo_media 的 view taste 看用户的口味，再推荐用户单子里还没有的新作品（推荐的每部书影先用书单检索 / 影单检索核对，再写进回答）；不要只把用户读过看过的列一遍。
 - 出行清单可能漏了什么，除了查到的，也可以按目的地和天数用常识补充。
 - 问题后面附了【我正在看的页面】时，「这条」「这个」「这些」指那里打开或选中的记录：先用它回答，不够再查。
 - 要找「关于某件事记过什么」「有没有提到过」这类分散在各处的内容，用 pomelo_search（按意思也能找到）；要看某条结果的全部内容，用 pomelo_read。

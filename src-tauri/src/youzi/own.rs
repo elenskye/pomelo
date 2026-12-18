@@ -48,15 +48,15 @@ pub fn definition() -> Value {
         "action": { "type": "string", "enum": [LIST, ADD, EDIT, DELETE] },
         "id": { "type": "integer", "description": "edit / delete：定时任务的编号（list 列出的）" },
         "name": { "type": "string", "description": "add / edit：名称，30 字以内，如「下周计划」" },
-        "prompt": { "type": "string", "description": "add / edit：到点时要做的事，写成对柚子说的话，如「提醒我做下周计划：列出下周的待办和日子」" },
-        "profile": { "type": "string", "description": "add / edit：用哪个模型预设（手册「预设」里的名字）；我没说不写，跟柚子现在选的；edit 写「柚子现在选的」就不再指定" },
-        "into": { "type": "string", "description": "add / edit：结果写进哪个子对话（它的名字）；我没说不写，接在主对话后面；edit 写「主对话」就接回去" },
+        "prompt": { "type": "string", "description": "add / edit：到点时要做的事，写成对柚子说的话" },
+        "profile": { "type": "string", "description": "add / edit：预设名；默认柚子现在选的，edit 可用「柚子现在选的」取消指定" },
+        "into": { "type": "string", "description": "add / edit：子对话名，默认主对话；edit 可写「主对话」" },
         "enabled": { "type": "boolean", "description": "edit：true 打开，false 关掉" },
     });
     if let (Some(p), Value::Object(w)) = (props.as_object_mut(), when_props()) {
         p.extend(w);
     }
-    json!({ "type": "function", "function": { "name": SCHEDULE, "description": "定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。做了回复下面冒一行，我能撤销。\n- list：列出来（编号、名称、什么时候、开着没有、预设、提示词）；改、开关、删之前先列出来认编号。\n- add：新建，名称、什么时候（多久一次和几点）、提示词都要有，我没说的不要编，先问我。\n- edit：改一个，只写要改的（名称、什么时候、提示词、预设、写进哪），或者打开、关掉。\n- delete：删掉一个（它跑出来的对话留着），我明确要删时才用。", "parameters": { "type": "object", "properties": props, "required": ["action"] } } })
+    json!({ "type": "function", "function": { "name": SCHEDULE, "description": "定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。做了回复下面冒一行，我能撤销。\n- list：列出来（编号、名称、什么时候、开着没有、预设、提示词）；改、开关、删之前先列出来认编号。\n- add：新建，名称、什么时候（多久一次和几点）、提示词都要有。\n- edit：改一个，只写要改的（名称、什么时候、提示词、预设、写进哪），或者打开、关掉。\n- delete：删掉一个（它跑出来的对话留着），我明确要删时才用。", "parameters": { "type": "object", "properties": props, "required": ["action"] } } })
 }
 
 fn profile_text(c: &Connection, model: &Option<String>) -> String {
@@ -293,11 +293,11 @@ pub fn open_definition(access: &Access) -> Value {
     let named: Vec<String> = list.iter().map(|(p, n)| format!("{p}={n}")).collect();
     json!({ "type": "function", "function": {
         "name": OPEN,
-        "description": format!("在柚儿园里打开一页给我看（我说「打开…」「带我去…」时用）：某个模块、它的某一页，或者其中一条记录（写 find，按标题里的字找，打开找到的第一条），钱来钱往还能打开某个月的收支（写 month）。芝麻开门打不开。能打开的：{}", named.join("，")),
+        "description": "打开柚儿园页面或记录（find 取首条）；芝麻开门不可打开。",
         "parameters": { "type": "object", "properties": {
-            "page": { "type": "string", "enum": list.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(), "description": "打开哪里" },
-            "find": { "type": "string", "description": "打开其中一条：记录标题里的字（书名、任务名、公司、笔记里的字…）" },
-            "month": { "type": "string", "description": "钱来钱往：哪个月的收支，YYYY-MM" },
+            "page": { "type": "string", "description": named.join("，") },
+            "find": { "type": "string", "description": "记录标题里的字" },
+            "month": { "type": "string", "description": "收支月份 YYYY-MM" },
         }, "required": ["page"] },
     } })
 }
@@ -483,7 +483,7 @@ mod tests {
             assert!(target.is_none() && a.state == "failed", "{args}");
         }
         assert!(open(json!({ "page": "vault" })).1.text.contains("芝麻开门"));
-        assert!(!open_definition(&access).to_string().contains("vault") && !open_definition(&access).to_string().contains("\"films\""));
+        assert!(!open_definition(&access).to_string().contains("vault") && !open_definition(&access).to_string().contains("films="));
         // a page; a month of 收支; a record by ⌘K (a cloud model that may not read 摸鱼读读 isn't told its title)
         let (t, a) = open(json!({ "page": "youzi/schedules" }));
         assert_eq!((t.unwrap().0, a.state, a.records[0].kind.as_str()), ("youzi/schedules".to_string(), DONE, "page"));

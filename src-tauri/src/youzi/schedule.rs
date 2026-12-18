@@ -340,7 +340,7 @@ pub fn begin(conn: &Connection, s: &Schedule, now: &str, model: &str, model_name
     let tx = Tx::begin(conn)?;
     tx.execute("INSERT INTO sessions (title, title_source, kind, scheduled, schedule_id) VALUES (?1, 'user', 'work', 1, ?2)", params![title(&s.name, now), s.id]).map_err(err)?;
     let session = tx.last_insert_rowid();
-    let b = chat::begin_run_in(&tx, session, &[s.prompt.clone()], model, model_name, &Extras::default())?;
+    let b = chat::begin_run_in(&tx, session, &[super::tools::modern(&s.prompt).into_owned()], model, model_name, &Extras::default())?;
     tx.commit()?;
     Ok(b)
 }
@@ -723,6 +723,16 @@ mod tests {
         assert!(old.model.is_none() && !old.keep_chat);
         let b = begin(&c, &get(&c, id).unwrap(), "2026-10-14 10:00", "cloud:gpt-6.1-terra", "Terra").unwrap();
         assert_eq!(super::super::talk::kind(&c, b.session_id).unwrap(), super::super::talk::WORK);
+    }
+
+    #[test]
+    fn old_tool_names_in_scheduled_prompts_are_resolved_at_run_time() {
+        let c = memory_db();
+        let prompt = "先用 pomelo_books 查书，再用 pomelo_films 查电影";
+        let id = create(&c, &ScheduleInput { prompt: prompt.into(), ..input("书影", "day", None, "08:00") }).unwrap();
+        let b = begin(&c, &get(&c, id).unwrap(), "2026-10-14 10:00", "local:x", "X").unwrap();
+        assert_eq!(b.request.prompt, "先用 pomelo_media（kind=books） 查书，再用 pomelo_media（kind=films） 查电影");
+        assert_eq!(get(&c, id).unwrap().prompt, prompt);
     }
 
     #[test]

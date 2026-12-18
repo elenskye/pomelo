@@ -101,10 +101,10 @@ fn cards_keep_their_items_and_the_rules_refuse() {
     assert!(refused(&cloud, ADD_WORK, r#"{"kind": "film"}"#).is_some()); // not allowed in this setting
     assert!(refused(&Access { hidden: vec!["todo".into()], ..Access::default() }, EDIT_TASK, "{}").is_some());
     let names = |a: &Access| tools(a).iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-    assert_eq!(names(&Access::default()).len(), ACTS.len());
-    assert_eq!(names(&Access { hidden: vec!["finance".into()], ..Access::default() }).len(), ACTS.len() - 3);
+    assert_eq!(names(&Access::default()).len(), ACTS.len() - 7);
+    assert_eq!(names(&Access { hidden: vec!["finance".into()], ..Access::default() }).len(), ACTS.len() - 7 - 2);
     let no_books = tools(&Access { hidden: vec!["books".into()], ..Access::default() });
-    let work = no_books.iter().find(|t| t["function"]["name"] == ADD_WORK).unwrap();
+    let work = no_books.iter().find(|t| t["function"]["name"] == "pomelo_write_work").unwrap();
     assert_eq!(work["function"]["parameters"]["properties"]["kind"]["enum"], json!(["film"]));
     let pomelo = seeded();
     let text = instructions(&pomelo, &cloud, "2026-10-14").unwrap();
@@ -188,6 +188,18 @@ fn confirming_writes_the_ticked_items_in_one_undo_step() {
         let p = st.with_db(|c| propose(c, tool, args, q, &today)).unwrap();
         st.youzi.with_db(|c| add(c, 1, &p)).unwrap();
     }
+    let pending = st.youzi.with_db(|c| card_of(c, 1)).unwrap().unwrap();
+    assert_eq!((pending.items[0].tool.as_str(), pending.items[0].label.as_str()), (ADD_ENTRY, "记一笔收支"));
+    let call = r#"{"action":"add","amount":40,"note":"午饭","replace":"1-1"}"#;
+    let tool = crate::youzi::tools::write_operation("pomelo_write_entry", call).unwrap();
+    let (reference, args) = replacing(call);
+    let (run, pos, old) = st.youzi.with_db(|c| card::find_ref(c, &[1], 1, reference.as_deref().unwrap())).unwrap();
+    assert_eq!(old, ADD_ENTRY);
+    let proposal = st.with_db(|c| propose(c, tool, &args, "午饭 40", &today)).unwrap();
+    st.youzi.with_db(|c| card::replace(c, run, pos, &proposal)).unwrap();
+    let pending = st.youzi.with_db(|c| card_of(c, 1)).unwrap().unwrap();
+    assert_eq!(pending.items[0].tool, ADD_ENTRY);
+    assert!(pending.items[0].title.contains("40"));
     let n = |t: &str| st.with_db(|c| c.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).map_err(crate::modules::common::err)).unwrap();
     let done = || st.with_db(|c| Ok(todo::task(c, 1)?.done)).unwrap();
     assert!(confirm(&st, 1, &[]).is_err());
@@ -386,21 +398,21 @@ fn the_mock_model_proposes_by_plain_patterns() {
     let today = "2026-10-14";
     let calls = |q: &str| mock_calls(q, "支出分类 餐饮、交通；收入分类 工资", today).into_iter().map(|(t, a)| format!("{t} {a}")).collect::<Vec<_>>();
     assert_eq!(calls("午饭 35，昨天打车 20").len(), 2);
-    assert_eq!(calls("给写论文加个子任务列提纲"), [r#"pomelo_add_task {"parent":"写论文","title":"列提纲"}"#]);
-    assert_eq!(calls("交房租做完了"), [r#"pomelo_edit_task {"done":true,"task":"交房租"}"#]);
-    assert_eq!(calls("甲公司进面试了"), [r#"pomelo_edit_job {"job":"甲公司","status":"面试"}"#]);
-    assert_eq!(calls("读完了《三体》五星"), [r#"pomelo_edit_work {"kind":"book","rating":5,"status":"done","title":"三体"}"#]);
-    assert_eq!(calls("想看《沙丘》"), [r#"pomelo_add_work {"kind":"film","status":"todo","title":"沙丘"}"#]);
-    assert_eq!(calls("把昨天的午饭改成 40"), [r#"pomelo_edit_entry {"amount":40.0,"find":"午饭","on":"2026-10-13"}"#]);
+    assert_eq!(calls("给写论文加个子任务列提纲"), [r#"pomelo_write_task {"action":"add","parent":"写论文","title":"列提纲"}"#]);
+    assert_eq!(calls("交房租做完了"), [r#"pomelo_write_task {"action":"edit","done":true,"task":"交房租"}"#]);
+    assert_eq!(calls("甲公司进面试了"), [r#"pomelo_write_job {"action":"edit","job":"甲公司","status":"面试"}"#]);
+    assert_eq!(calls("读完了《三体》五星"), [r#"pomelo_write_work {"action":"edit","kind":"book","rating":5,"status":"done","title":"三体"}"#]);
+    assert_eq!(calls("想看《沙丘》"), [r#"pomelo_write_work {"action":"add","kind":"film","status":"todo","title":"沙丘"}"#]);
+    assert_eq!(calls("把昨天的午饭改成 40"), [r#"pomelo_write_entry {"action":"edit","amount":40.0,"find":"午饭","on":"2026-10-13"}"#]);
     assert_eq!(calls("招行余额 5000"), [r#"pomelo_set_balance {"account":"招行","amount":5000.0}"#]);
-    assert_eq!(calls("装好了雨伞、护照"), [r#"pomelo_edit_trip {"pack":["雨伞","护照"]}"#]);
-    assert_eq!(calls("笔记里的两套改成三套"), [r#"pomelo_edit_note {"find":"两套","new":"三套","old":"两套"}"#]);
-    assert_eq!(calls("续写《东京的第三天》：下午去了浅草寺"), [r#"pomelo_edit_article {"append":"下午去了浅草寺","find":"东京的第三天"}"#]);
-    assert_eq!(calls("把文章《东京的第三天》里的早上改成清晨"), [r#"pomelo_edit_article {"find":"东京的第三天","new":"清晨","old":"早上"}"#]);
-    assert_eq!(calls("写一篇文章：# 京都"), [r##"pomelo_add_article {"content":"# 京都"}"##]);
+    assert_eq!(calls("装好了雨伞、护照"), [r#"pomelo_write_trip {"action":"edit","pack":["雨伞","护照"]}"#]);
+    assert_eq!(calls("笔记里的两套改成三套"), [r#"pomelo_write_note {"action":"edit","find":"两套","new":"三套","old":"两套"}"#]);
+    assert_eq!(calls("续写《东京的第三天》：下午去了浅草寺"), [r#"pomelo_write_article {"action":"edit","append":"下午去了浅草寺","find":"东京的第三天"}"#]);
+    assert_eq!(calls("把文章《东京的第三天》里的早上改成清晨"), [r#"pomelo_write_article {"action":"edit","find":"东京的第三天","new":"清晨","old":"早上"}"#]);
+    assert_eq!(calls("写一篇文章：# 京都"), [r##"pomelo_write_article {"action":"add","content":"# 京都"}"##]);
     assert!(calls("推荐几本像《三体》的书").is_empty());
     // 改卡片: the pending item of that book (the listing in the system message), else a new one
-    assert_eq!(calls("《巴比伦塔》是特德·姜写的"), [r#"pomelo_add_work {"creator":"特德·姜","kind":"book","title":"巴比伦塔"}"#]);
+    assert_eq!(calls("《巴比伦塔》是特德·姜写的"), [r#"pomelo_write_work {"action":"add","creator":"特德·姜","kind":"book","title":"巴比伦塔"}"#]);
     let listed = mock_calls("《巴比伦塔》是特德·姜写的", "【还没确认的卡片】…\n- 编号 12-1 · 新书 · 《巴比伦塔》：作者 Moses Maimonides\n", today);
     assert_eq!(listed[0].1["replace"], "12-1");
     assert!(calls("这周做完了什么").is_empty());
@@ -515,4 +527,35 @@ fn a_side_conversation_is_made_only_when_confirmed() {
     assert_eq!(crate::undo::step_back(&st, false).unwrap().label.as_deref(), Some("柚子：开子对话"));
     assert!(sides().is_empty());
     assert!(st.youzi.with_db(|c| card_of(c, run)).unwrap().unwrap().items[0].written.as_ref().unwrap().gone);
+}
+
+#[test]
+fn model_write_actions_keep_internal_card_names() {
+    let c = seeded();
+    let y = crate::youzi::store::tests::memory_db();
+    y.execute_batch("INSERT INTO sessions (title) VALUES ('t'); INSERT INTO runs (session_id, model, model_name, state) VALUES (1, 'local:x', 'X', 'completed');").unwrap();
+    let today = todo::today(&c).unwrap();
+    for (name, add_question, edit_question, add_kind, edit_kind) in [
+        ("pomelo_write_entry", "午饭 35", "把午饭改成 40", ADD_ENTRY, EDIT_ENTRY),
+        ("pomelo_write_task", "新任务交房租", "交房租做完了", ADD_TASK, EDIT_TASK),
+        ("pomelo_write_job", "投了甲公司的产品经理", "给甲公司加个备注已跟进", ADD_JOB, EDIT_JOB),
+        ("pomelo_write_work", "想读《三体》", "读完了《三体》五星", ADD_WORK, EDIT_WORK),
+        ("pomelo_write_trip", "新出行京都三天", "带上雨伞", ADD_TRIP, EDIT_TRIP),
+        ("pomelo_write_note", "记个笔记买两套", "笔记里的买两套改成买三套", ADD_NOTE, EDIT_NOTE),
+        ("pomelo_write_article", "写一篇文章：# 京都", "续写《京都》：下午看展", ADD_ARTICLE, EDIT_ARTICLE),
+    ] {
+        for (action, question, expected) in [("add", add_question, add_kind), ("edit", edit_question, edit_kind)] {
+            let calls = mock_calls(question, "", &today);
+            assert_eq!(calls.len(), 1, "{question}");
+            assert_eq!((calls[0].0, calls[0].1["action"].as_str()), (name, Some(action)));
+            let arguments = calls[0].1.to_string();
+            assert!(crate::youzi::tools::missing(name, &arguments, true).is_none());
+            let internal = crate::youzi::tools::write_operation(name, &arguments).unwrap();
+            assert_eq!(internal, expected);
+            let p = propose(&c, internal, &arguments, question, &today).unwrap_or_else(|e| panic!("{name} {action}: {e}"));
+            let n = add(&y, 1, &p).unwrap();
+            assert_eq!(card_of(&y, 1).unwrap().unwrap().items[n - 1].tool, expected);
+            if action == "add" { ops::apply(&c, &p.choices[0].op, &today).unwrap(); }
+        }
+    }
 }

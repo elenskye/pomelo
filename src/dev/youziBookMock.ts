@@ -58,15 +58,20 @@ const P_AGENT_FLOWS: Record<string, unknown[]> = {
 export let pWorkerModel: string | null = null;
 export const setWorkerModel = (m: string | null) => (pWorkerModel = m);
 export function pHandbook() {
-  const modules: [string, string, string][] = [["pomelo_todo", "一步一步", "一步一步"], ["pomelo_books", "摸鱼读读", "摸鱼读读"], ["pomelo_films", "好奇看看", "好奇看看"], ["pomelo_finance", "钱来钱往", "钱来钱往 · 收支"], ["pomelo_jobs", "投石问路", "投石问路"], ["pomelo_notes", "念念不忘", "念念不忘"], ["pomelo_days", "来日方长", "来日方长"]];
+  const modules: [string, string, string][] = [["pomelo_todo", "一步一步", "一步一步"], ["pomelo_finance", "钱来钱往", "钱来钱往 · 收支"], ["pomelo_jobs", "投石问路", "投石问路"], ["pomelo_notes", "念念不忘", "念念不忘"], ["pomelo_days", "来日方长", "来日方长"]];
   const chatOnly = ["对话", "复盘记录"];
   const tools = [
     ...modules.map(([n, l, g]) => pHbTool(n, l, "查数据", "read", { gate: g, description: `${l}：按 view 查（只读）。`, params: [P_HB_VIEW, pHbParam("from", "string", false, "开始日期 YYYY-MM-DD"), pHbParam("to", "string", false, "结束日期")] })),
+    pHbTool("pomelo_media", "书影游", "查数据", "read", { gate: "摸鱼读读 · 好奇看看 · 玩物有志", params: [pHbParam("kind", "string：books / films / games", true, ""), pHbParam("view", "string：taste / list / stats", true, "")] }),
     pHbTool("pomelo_janitor_info", "DevJanitor 的扫描结果", "查数据", "read", { gate: "DevJanitor", params: [pHbParam("view", "string", true, "overview 磁盘和能清多少；envs 开发环境")] }),
     pHbTool("pomelo_seeker", "Seeker 资料", "查数据", "read", { gate: "Seeker", skill: "seeker-toolkit" }),
-    pHbTool("pomelo_add_entry", "记一笔收支", "记和改", "propose", { gate: "钱来钱往 · 收支", who: chatOnly, fields: [pHbField("amount", "金额", true, "问多少钱"), pHbField("flow", "收入还是支出", false), pHbField("kind", "分类", false), pHbField("day", "日期", false)], params: [pHbParam("amount", "number", true, "元"), pHbParam("kind", "string", false, "分类"), pHbParam("replace", "string", false, "换掉卡片里的哪一条（编号）")] }),
-    pHbTool("pomelo_add_task", "新任务", "记和改", "propose", { gate: "一步一步", who: chatOnly, fields: [pHbField("title", "要做什么", true), pHbField("due_date", "哪天", false), pHbField("group", "分组", false)], params: [pHbParam("title", "string", true, "去掉时间词"), pHbParam("due_date", "string", false, "截止或要做的那天")] }),
-    pHbTool("pomelo_add_note", "记一条笔记", "记和改", "propose", { gate: "念念不忘", who: chatOnly }),
+    pHbTool("pomelo_write_entry", "记 / 改收支", "记和改", "propose", { gate: "钱来钱往 · 收支", who: chatOnly, fields: [pHbField("action", "做什么", true), pHbField("amount", "金额", true, "问多少钱", "add"), pHbField("find|on|was", "哪一笔", true, "", "edit")], params: [pHbParam("action", "string：add / edit", true, ""), pHbParam("amount", "number", false, "元"), pHbParam("replace", "string", false, "待确认项编号")] }),
+    pHbTool("pomelo_write_task", "新 / 改任务", "记和改", "propose", { gate: "一步一步", who: chatOnly, fields: [pHbField("action", "做什么", true), pHbField("title", "要做什么", true, "", "add"), pHbField("task", "哪个任务", true, "", "edit")], params: [pHbParam("action", "string：add / edit", true, ""), pHbParam("title", "string", false, "新加时标题"), pHbParam("task", "string", false, "改时任务名")] }),
+    pHbTool("pomelo_write_job", "新 / 改投递", "记和改", "propose", { gate: "投石问路", who: chatOnly, fields: [pHbField("action", "做什么", true), pHbField("company", "公司", true, "", "add"), pHbField("job", "哪一条投递", true, "", "edit")], params: [pHbParam("action", "string：add / edit", true, ""), pHbParam("replace", "string", false, "待确认项编号")] }),
+    pHbTool("pomelo_write_work", "新 / 改书影", "记和改", "propose", { gate: "摸鱼读读 · 好奇看看", who: chatOnly, fields: [pHbField("action", "做什么", true), pHbField("kind", "书还是影视", true, "", "add|edit"), pHbField("title", "名称", true, "", "add|edit")], params: [pHbParam("action", "string：add / edit", true, ""), pHbParam("replace", "string", false, "待确认项编号")] }),
+    pHbTool("pomelo_write_trip", "新 / 改出行", "记和改", "propose", { gate: "出门走走", who: chatOnly, fields: [pHbField("action", "做什么", true), pHbField("name", "去哪、几天", true, "", "add"), pHbField("add|pack", "加或装好什么", true, "", "edit")], params: [pHbParam("action", "string：add / edit", true, ""), pHbParam("replace", "string", false, "待确认项编号")] }),
+    pHbTool("pomelo_write_note", "记 / 改笔记", "记和改", "propose", { gate: "念念不忘", who: chatOnly, fields: [pHbField("action", "做什么", true), pHbField("content", "内容", true, "", "add"), pHbField("find", "哪条笔记", true, "", "edit"), pHbField("content|new", "改成什么", true, "", "edit")], params: [pHbParam("action", "string：add / edit", true, ""), pHbParam("replace", "string", false, "待确认项编号")] }),
+    pHbTool("pomelo_write_article", "写 / 改文章", "记和改", "propose", { gate: "见字如面", who: chatOnly, fields: [pHbField("action", "做什么", true), pHbField("content", "全文", true, "", "add"), pHbField("id|find", "哪篇", true, "", "edit"), pHbField("content|new|append", "改什么", true, "", "edit")], params: [pHbParam("action", "string：add / edit", true, ""), pHbParam("replace", "string", false, "待确认项编号")] }),
     pHbTool("pomelo_qbank", "出面试题", "记和改", "propose", { gate: "Seeker · Rater", who: chatOnly, skill: "rater-qbank-resume · rater-qbank-general · rater-qbank-job", fields: [pHbField("category", "哪类题", true), pHbField("request", "要什么题", false), pHbField("count", "几道", false), pHbField("materials", "哪些经历", false, "", "resume"), pHbField("job", "哪个岗位", false, "", "job")], params: [pHbParam("category", "string：resume / general / job", true, ""), pHbParam("count", "integer", false, "几道"), pHbParam("job", "string", false, "job：岗位的公司或岗位名"), pHbParam("materials", "array", false, "resume：经历名称")] }),
     pHbTool("pomelo_search", "搜索", "搜索和回想", "read", { params: [pHbParam("query", "string", true, "要找的事"), pHbParam("modules", "array", false, "只在这些模块里找")] }),
     pHbTool("pomelo_recall", "翻旧对话", "搜索和回想", "read", { who: ["对话"], params: [pHbParam("query", "string", true, "要找的事"), pHbParam("since", "string", false, "从哪天起"), pHbParam("until", "string", false, "到哪天为止")] }),
@@ -136,6 +141,7 @@ export function pHandbook() {
     prompt("chat.floor", "底线", "对话", P_FLOOR.map((f) => `- ${f}`).join("\n")),
     edit("chat.persona", "人格", "对话", P_PERSONA),
     prompt("chat.data", "查数据", "对话", "【查数据】今天是 〔今天〕。用户问到自己的数据时，用下面的工具查……\n- 合计、平均由程序算，你只解释。"),
+    prompt("chat.delegate", "委派", "对话", "【委派】写清任务和结论要求，只交所需文字或附件。"),
     prompt("chat.act", "记数据", "对话", "【记数据】要记、要改的只提议，用户确认后才写……"),
     prompt("chat.skills", "技能", "对话", "【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。"),
     edit("tidy.segment", "对话 · 一段的摘要", "整理", "下面是 Elen 和柚子（你）的一段对话。写这段的摘要：聊了什么、结论、定下的事、没做完的。", "【整理】只输出 JSON：{\"topic\": 8 字以内, \"summary\": 300 字以内}"),

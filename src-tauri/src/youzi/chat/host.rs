@@ -554,7 +554,10 @@ impl Host for AppHost<'_> {
                 a
             }
             Some(H::JanitorInfo) => janitor::info(self.app, &call.arguments, budget),
-            Some(H::Act) => self.propose(call).await,
+            Some(H::Act) => match tools::write_operation(&call.name, &call.arguments) {
+                Some(name) => self.propose(&ToolCall { name: name.into(), ..call.clone() }).await,
+                None => data::Answer::failed("没提议成", "action 只能是 add / edit"),
+            },
             Some(H::KbAdd) => self.kb_add(call).await,
             Some(H::SideOpen) => self.side_open(call),
             Some(H::Delegate) => {

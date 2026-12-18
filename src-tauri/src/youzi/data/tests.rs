@@ -83,7 +83,7 @@ fn finance_goes_to_the_cloud_by_part() {
 fn tools_follow_hidden_modules_and_cloud_rules() {
     let c = memory_db();
     let names = |a: &Access| tools(a).iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-    assert_eq!(names(&all()).len(), 30); // 12 modules + search + read (cite.rs) + 16 writes (act.rs)
+    assert_eq!(names(&all()).len(), 21); // 10 module tools + search + read + 9 writes
     assert!(names(&all()).contains(&super::super::cite::SEARCH.to_string()));
     assert!(!names(&all()).iter().any(|n| n.contains("vault")));
     assert!(names(&Access { hidden: MODULES.iter().map(|m| m.key.to_string()).collect(), ..all() }).is_empty()); // nothing to read: no search either
@@ -94,7 +94,7 @@ fn tools_follow_hidden_modules_and_cloud_rules() {
 
     // a cloud model: 钱来钱往 is offered (to say so) but refused, with the sentence to start with
     let cloud = Access { cloud: true, cloud_allowed: MODULES.iter().filter(|m| m.key != "finance").map(|m| m.key.to_string()).collect(), ..all() };
-    assert_eq!(names(&cloud).len(), 30); // refused writes are offered too, to say so
+    assert_eq!(names(&cloud).len(), 21); // refused writes are offered too, to say so
     assert!(cloud.allows("notes") && cloud.allows("youzi") && !cloud.allows("finance") && !hidden.allows("jobs"));
     let a = ask(&c, &cloud, "pomelo_finance", json!({ "view": "assets" }));
     assert_eq!((a.state, a.label.as_str()), ("blocked", "钱来钱往 · 不发给云端，没看"));
@@ -270,9 +270,13 @@ fn every_view_runs() {
         for t in tools(&all()).into_iter().filter(|t| t["function"]["parameters"]["properties"]["view"].is_object()) {
             let name = t["function"]["name"].as_str().unwrap();
             for view in t["function"]["parameters"]["properties"]["view"]["enum"].as_array().unwrap() {
-                let a = ask(&c, &all(), name, json!({ "view": view, "keyword": "读" }));
-                assert!(a.state == "ok" || (a.state == "failed" && a.text.starts_with("没查成：")), "{name} {view}: {a:?}");
-                assert!(!a.label.is_empty() && !a.text.is_empty());
+                for kind in if name == MEDIA_TOOL { MEDIA_KINDS } else { &[""] } {
+                    let mut args = json!({ "view": view, "keyword": "读" });
+                    if name == MEDIA_TOOL { args["kind"] = json!(kind); }
+                    let a = ask(&c, &all(), name, args);
+                    assert!(a.state == "ok" || (a.state == "failed" && a.text.starts_with("没查成：")), "{name} {view}: {a:?}");
+                    assert!(!a.label.is_empty() && !a.text.is_empty());
+                }
             }
         }
     }
@@ -295,10 +299,14 @@ fn real_views() {
     for t in tools(&all()).into_iter().filter(|t| t["function"]["parameters"]["properties"]["view"].is_object()) {
         let name = t["function"]["name"].as_str().unwrap();
         for view in t["function"]["parameters"]["properties"]["view"]["enum"].as_array().unwrap() {
-            let a = run(&c, &all(), name, &json!({ "view": view, "keyword": "的" }).to_string(), &today, MAX_RESULT);
-            assert!(a.state == "ok" || a.text.starts_with("没查成："), "{name} {view}: {a:?}");
-            println!("{name} {view}: {} · {} lines · ~{} tokens · {} records", a.label, a.text.lines().count(), super::super::context::estimate(&a.text), a.records.len());
-            assert!(super::super::context::estimate(&a.text) <= MAX_RESULT + 200);
+            for kind in if name == MEDIA_TOOL { MEDIA_KINDS } else { &[""] } {
+                let mut args = json!({ "view": view, "keyword": "的" });
+                if name == MEDIA_TOOL { args["kind"] = json!(kind); }
+                let a = run(&c, &all(), name, &args.to_string(), &today, MAX_RESULT);
+                assert!(a.state == "ok" || a.text.starts_with("没查成："), "{name} {view}: {a:?}");
+                println!("{name} {view}: {} · {} lines · ~{} tokens · {} records", a.label, a.text.lines().count(), super::super::context::estimate(&a.text), a.records.len());
+                assert!(super::super::context::estimate(&a.text) <= MAX_RESULT + 200);
+            }
         }
     }
 }
@@ -339,7 +347,7 @@ fn taste_for_recommendations() {
     for (t, by, country, rating, status) in [("沙丘", "赫伯特", "美国", Some(5), "done"), ("三体", "刘慈欣", "中国", Some(4), "done"), ("平庸之作", "某人", "美国", Some(2), "done"), ("想读的", "某人", "日本", None, "todo")] {
         books::create(&c, from(json!({ "title": t, "author": by, "country": country, "rating": rating, "status": status, "finishedYear": if status == "done" { Some("2025") } else { None } }))).unwrap();
     }
-    let r = ask(&c, &all(), "pomelo_books", json!({ "view": "taste" }));
+    let r = ask(&c, &all(), MEDIA_TOOL, json!({ "kind": "books", "view": "taste" }));
     assert_eq!(r.label, "摸鱼读读 · 口味（4 星以上 2 本）");
     assert!(r.text.contains("读完的 3 本里，打了 4 星以上的 2 本（含重读的星级）"), "{}", r.text);
     assert!(r.text.contains("国家：中国 1、美国 1"), "{}", r.text);
@@ -722,4 +730,27 @@ fn queries_stay_with_the_run_and_go_with_the_conversation() {
     assert_eq!(crate::youzi::chat::path(&p, b.session_id).unwrap()[1].queries.len(), 2);
     p.execute("DELETE FROM sessions", []).unwrap();
     assert_eq!(p.query_row("SELECT count(*) FROM run_queries", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+}
+
+#[test]
+fn media_resolves_each_kind_before_access_checks() {
+    let c = memory_db();
+    c.execute_batch("INSERT INTO books (title, status) VALUES ('书甲', 'done'); INSERT INTO films (title, status) VALUES ('影乙', 'done'); INSERT INTO games (title, status) VALUES ('游丙', 'done');").unwrap();
+    for (allowed, hidden, denied) in [("books", "films", "games"), ("films", "games", "books"), ("games", "books", "films")] {
+        let access = Access { cloud: true, cloud_allowed: vec![allowed.into(), hidden.into()], hidden: vec![hidden.into()], ..all() };
+        let def = media_definition(&access).unwrap();
+        assert_eq!(def["function"]["parameters"]["properties"]["kind"]["enum"], json!([allowed]));
+        for (kind, state) in [(allowed, "ok"), (hidden, "blocked"), (denied, "blocked")] {
+            let r = ask(&c, &access, MEDIA_TOOL, json!({"kind":kind,"view":"list"}));
+            assert_eq!((r.state, r.module.as_deref()), (state, Some(kind)), "{}", r.text);
+            assert_eq!(r.records.len(), usize::from(kind == allowed));
+            assert!(r.records.iter().all(|r| r.module == kind));
+            if kind == hidden { assert!(r.text.contains("隐藏了")); }
+            if kind == denied { assert!(r.text.contains("不发给云端模型")); }
+        }
+        assert!(media_definition(&Access { cloud_allowed: vec![], ..access }).is_none());
+    }
+    for args in [json!({"kind":"finance","view":"list"}), json!({"view":"list"})] {
+        assert_eq!(ask(&c, &all(), MEDIA_TOOL, args).state, "failed");
+    }
 }

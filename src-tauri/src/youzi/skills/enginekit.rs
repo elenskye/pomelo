@@ -400,7 +400,7 @@ pub fn makes_new(name: &str) -> bool {
     known().makes_new(name)
 }
 /// `folder`'s description.
-pub const FOLDER: &str = "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。";
+pub const FOLDER: &str = "用户指定的完整文件夹路径，默认桌面";
 
 /// The ledger and the name Pomelo calls the engine with (`Who`): the real app into the shared ledger as 「Pomelo」;
 /// mock mode records nothing (its paid tools aren't offered anyway) and has the engine's default switches. Tests: their

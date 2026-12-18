@@ -114,7 +114,7 @@ pub fn find_ref(conn: &Connection, runs: &[i64], this: i64, r: &str) -> Result<(
     }
     let tool: String = conn.query_row("SELECT tool FROM card_items WHERE run_id = ?1 AND position = ?2", params![run, n - 1], |x| x.get(0)).optional().map_err(err)?.ok_or_else(|| format!("卡片里没有编号 {r} 这一条"))?;
     // an item kept under a tool's old name is that tool's (tools/mod.rs `LEGACY`)
-    Ok((run, n - 1, crate::youzi::tools::current(&tool).to_string()))
+    Ok((run, n - 1, crate::youzi::tools::card_name(&tool).to_string()))
 }
 
 /// Puts a checked proposal in place of a pending card's item (nothing is written: the user confirms).
@@ -174,7 +174,7 @@ pub fn pending_text(conn: &Connection, runs: &[i64], allows: impl Fn(&str) -> bo
     if lines.is_empty() {
         return Ok(String::new());
     }
-    Ok(format!("【还没确认的卡片】前面的回答放进卡片、用户还没点确认的：\n{}\n用户要改其中一条时，用原来的工具重新调用、加上 replace 写那一条的编号（参数写全，没变的照抄），柚儿园检查后把卡片里那一条换掉，不多出一条；题库的题写 replace 和 request，会按 request 重写那道题的答案。编号只用来改卡片，回答里不用提。", lines.join("\n")))
+    Ok(format!("【还没确认的卡片】前面的回答放进卡片、用户还没点确认的：\n{}\n用户要改其中一条时，用原来的工具（有 action 的也照旧）重新调用、加上 replace 写那一条的编号（参数写全，没变的照抄），柚儿园检查后把卡片里那一条换掉，不多出一条；题库的题写 replace 和 request，会按 request 重写那道题的答案。编号只用来改卡片，回答里不用提。", lines.join("\n")))
 }
 
 /// Adds a proposal to the reply's card; its 1-based number.
@@ -234,7 +234,7 @@ pub fn card_of(conn: &Connection, run_id: i64) -> Result<Option<Card>, String> {
     let items = rows
         .into_iter()
         .map(|(position, tool, module, title, fields, checked, kind, id, parent, day, input, options, chosen, before)| {
-            let tool = crate::youzi::tools::current(&tool).to_string();
+            let tool = crate::youzi::tools::card_name(&tool).to_string();
             let written = match (kind, id) {
                 // a question of Rater's: gone when it isn't in the bank any more (youzi.db, this conn)
                 (Some(kind), Some(id)) if kind == RATER_KIND => Some(Written { module: module.clone(), gone: !conn.query_row("SELECT 1 FROM rater_questions WHERE rowid = ?1", [id], |_| Ok(())).is_ok(), kind, id, parent, day, before }),
@@ -296,7 +296,7 @@ pub fn confirm(st: &AppState, run_id: i64, picks: &[Pick]) -> Result<Card, Strin
     let mut sides: Vec<(i64, side::Item)> = vec![];
     for pick in picks {
         let (_, tool, module, input, options) = stored.iter().find(|x| x.0 == pick.position).ok_or("卡片里没有这一条")?;
-        let tool = crate::youzi::tools::current(tool);
+        let tool = crate::youzi::tools::card_name(tool);
         if hidden.contains(module) {
             return Err(format!("{}已在模块坞里隐藏，不能记", data::MODULES.iter().find(|m| m.key == module).map_or(if module == data::RATER { "Rater" } else { "这个模块" }, |m| m.label)));
         }

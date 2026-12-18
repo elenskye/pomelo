@@ -71,7 +71,8 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
                 data::Answer::failed("放不下更多查到的内容了", "上下文放不下更多查到的内容了，请根据已经查到的回答。")
             } else if !names.contains(&call.name.as_str()) {
                 data::Answer::failed("不能再查了", "已经查了好几轮，不能再查了，请根据已经查到的回答。")
-            } else if let Some(text) = tools::outside(&call.name, &call.arguments, &offered) {
+            // Media selectors go through data::run for the original module-specific refusal.
+            } else if let Some(text) = tools::outside(&call.name, &call.arguments, &offered).filter(|_| call.name != data::MEDIA_TOOL) {
                 // a merged tool asked for what this reply doesn't have (a skill that is off)
                 data::Answer::failed("这次没有", text)
             } else if let Some(text) = tools::missing(&call.name, &call.arguments, can_ask) {

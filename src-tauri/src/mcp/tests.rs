@@ -29,7 +29,7 @@ fn shakes_hands_lists_and_reads_what_may_go() {
     let r = rpc(&mut s, 3, "tools/list", json!({}));
     let tools = names(&r);
     // the modules' views (not the hidden 念念不忘), the made ones none, search and read; nothing of 柚子's own
-    for t in ["pomelo_todo", "pomelo_days", "pomelo_books", "pomelo_search", "pomelo_read"] {
+    for t in ["pomelo_todo", "pomelo_days", "pomelo_media", "pomelo_search", "pomelo_read"] {
         assert!(tools.contains(&t.to_string()), "{t}: {tools:?}");
     }
     for t in ["pomelo_notes", "talk_recall", "memory_add", "pomelo_recall", "pomelo_memory", "pomelo_schedule", "pomelo_kb", "pomelo_lists", "ask_me"] {
@@ -202,4 +202,29 @@ fn the_line_for_claude_code() {
 fn sample_folder() {
     let dir = std::env::var("POMELO_MCP_SAMPLE").expect("POMELO_MCP_SAMPLE");
     sample(Path::new(&dir), true).unwrap();
+}
+
+#[test]
+fn media_uses_mcp_permissions_for_new_and_old_names() {
+    let dir = temp_dir("mcp-media");
+    sample(&dir, true).unwrap();
+    let p = Connection::open(dir.join("pomelo.db")).unwrap();
+    let y = Connection::open(dir.join("youzi.db")).unwrap();
+    let mut s = Server::new(dir.to_path_buf());
+    for (allowed, hidden, denied) in [("books", "films", "games"), ("films", "games", "books"), ("games", "books", "films")] {
+        crate::settings::set(&p, data::HIDDEN_KEY, &json!([hidden])).unwrap();
+        for k in ["books", "films", "games"] { data::set_mcp(&y, k, k != denied, &[]).unwrap(); }
+        let r = rpc(&mut s, 3, "tools/list", json!({}));
+        let media = r["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == data::MEDIA_TOOL).unwrap();
+        assert_eq!(media["inputSchema"]["properties"]["kind"]["enum"], json!([allowed]));
+        for k in ["books", "films", "games"] {
+            let modern = call(&mut s, data::MEDIA_TOOL, json!({"kind":k,"view":"list"}));
+            let legacy = call(&mut s, &format!("pomelo_{k}"), json!({"view":"list"}));
+            assert_eq!(modern, legacy);
+            if k == hidden { assert!(modern.0.contains("隐藏")); }
+            if k == denied { assert!(modern.0.contains("不发给 MCP")); }
+            if k == allowed { assert!(!modern.1 && !modern.0.contains("不发给 MCP") && !modern.0.contains("隐藏")); }
+        }
+    }
+    assert!(call(&mut s, data::MEDIA_TOOL, json!({"kind":"finance","view":"list"})).1);
 }

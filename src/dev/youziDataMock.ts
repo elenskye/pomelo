@@ -11,7 +11,7 @@ import { pQuickEmpty } from "./youziScheduleMock";
 import { type PSetup, pWork } from "./youziBookMock";
 export type PQuery = { module: string | null; label: string; state: string; result: string; records: { module: string; kind: string; id: number; title: string; day?: string }[] };
 export const P_MODULES: [string, string, boolean][] = [
-  ["todo", "一步一步", true], ["books", "摸鱼读读", true], ["films", "好奇看看", true], ["drawing", "随意画画", true],
+  ["todo", "一步一步", true], ["books", "摸鱼读读", true], ["films", "好奇看看", true], ["games", "玩物有志", true], ["drawing", "随意画画", true],
   ["packing", "出门走走", true], ["finance", "钱来钱往", false], ["jobs", "投石问路", true], ["notes", "念念不忘", true], ["articles", "见字如面", true],
   ["days", "来日方长", true], ["bookmarks", "一网打尽", true], ["site", "呦呦漫游", true], ["janitor", "DevJanitor", true],
 ];
@@ -54,6 +54,8 @@ export const pMcpInfo = () => {
     rules: pRules(pMcp.allowed, false),
     log: [
       { at: `${d} 15:02:48`, tool: "pomelo_todo", label: "一步一步 · 今天（1 件要做，过期 0 件）", state: "ok", via: "muse" },
+      { at: `${d} 14:46:12`, tool: "pomelo_media", label: "玩物有志 · 统计（3 个）", state: "ok" },
+      { at: `${d} 14:40:11`, tool: "pomelo_books", label: "摸鱼读读 · 全部（3 本）", state: "ok" },
       { at: `${d} 14:32:08`, tool: "pomelo_read", label: "一步一步 · 今天", state: "ok" },
       { at: `${d} 14:31:55`, tool: "pomelo_read", label: "钱来钱往 · 资产", state: "blocked" },
       { at: `${d} 11:04:17`, tool: "pomelo_search", label: "搜索 · 年终总结", state: "failed" },
@@ -84,8 +86,9 @@ export const pMockCalls = (q: string): [string, Record<string, string>][] => {
   else if (has("花", "支出", "钱")) out.push(["finance", { view: "entries" }]);
   if (has("拖", "没动")) out.push(["todo", { view: "stuck" }]);
   else if (has("待办", "做完", "任务")) out.push(["todo", { view: q.includes("今天") ? "today" : "done" }]);
-  if (has("书")) out.push(["books", { view: has("推荐") ? "taste" : "list" }]);
-  if (has("电影", "剧", "片")) out.push(["films", { view: has("推荐") ? "taste" : "list" }]);
+  if (has("书")) out.push(["pomelo_media", { kind: "books", view: has("推荐") ? "taste" : "list" }]);
+  if (has("电影", "剧", "片")) out.push(["pomelo_media", { kind: "films", view: has("推荐") ? "taste" : "list" }]);
+  if (has("游戏")) out.push(["pomelo_media", { kind: "games", view: has("推荐") ? "taste" : "list" }]);
   if (has("画")) out.push(["drawing", { view: "courses" }]);
   if (has("生日", "礼物")) out.push(["days", { view: "list", kind: "birthday" }]);
   else if (has("纪念日", "证件", "到期", "日子")) out.push(["days", { view: "soon" }]);
@@ -95,7 +98,7 @@ export const pMockCalls = (q: string): [string, Record<string, string>][] => {
   if (has("记过", "关于", "提到过")) out.push(["search", { query: q.split("关于")[1]?.split(/[记的？?]/)[0]?.trim() || q.trim() }]);
   else if (has("笔记")) out.push(["notes", { view: "recent" }]);
   const hidden = (ipc.settings.get("ui.module_hidden") as string[] | undefined) ?? [];
-  return out.filter(([m]) => m === "search" || !hidden.includes(m));
+  return out.filter(([m, args]) => m === "search" || !hidden.includes(m === "pomelo_media" ? args.kind : m));
 };
 /** pomelo_lists / pomelo_progress (data.rs made_run), roughly: every made module of the template, none hidden. */
 const pMadeLookup = (template: "list" | "progress"): PQuery => {
@@ -109,6 +112,10 @@ const pMadeLookup = (template: "list" | "progress"): PQuery => {
   return { module: template, label: `${label} · ${template === "list" ? "清单" : "进度"}（${mods.length} 个）`, state: "ok", result: lines.join("\n"), records: [] };
 };
 export const pLookup = (module: string, args: Record<string, string>): PQuery => {
+  if (module === "pomelo_media") {
+    if (!["books", "films", "games"].includes(args.kind)) return { module: null, label: "没有这个查询", state: "failed", result: "没有查：kind 只能是 books / films / games。", records: [] };
+    module = args.kind;
+  }
   if (module === "lists" || module === "progress") return pMadeLookup(module === "lists" ? "list" : "progress");
   const label = P_MODULES.find((m) => m[0] === module)![1];
   const today = ipc.mockToday();
@@ -219,6 +226,9 @@ const ACTS: Record<string, [string, string]> = {
   pomelo_add_work: ["books", "新书影"], pomelo_edit_work: ["books", "改书影"], pomelo_finish_lesson: ["drawing", "画完一节"],
   pomelo_add_trip: ["packing", "新出行"], pomelo_edit_trip: ["packing", "改出行清单"], pomelo_add_note: ["notes", "记一条笔记"], pomelo_edit_note: ["notes", "改笔记"], pomelo_kb_add: ["kb", "加进知识库"], pomelo_side_open: ["side", "开子对话"], talk_side_open: ["side", "开子对话"],
 };
+// The mock's model uses write_*; the card and operation use their stored names.
+export const pWriteOperation = (tool: string, args: Record<string, unknown>) =>
+  tool.startsWith("pomelo_write_") ? tool.replace("pomelo_write_", `pomelo_${args.action}_`) : tool;
 const P_MAX = 5;
 const isWork = (tool: string) => tool === "pomelo_add_work" || tool === "pomelo_edit_work";
 export const pActModule = (tool: string, a: Record<string, unknown>) => (isWork(tool) ? (a.kind === "film" ? "films" : "books") : ACTS[tool][0]);
@@ -264,38 +274,38 @@ export const pActCalls = (q0: string): [string, Record<string, unknown>][] => {
     const i = q.indexOf(w);
     return i >= 0 ? q.slice(i + w.length).trim() || null : null;
   };
-  const keep = (calls: [string, Record<string, unknown>][]) => calls.filter(([t, a]) => !hidden.includes(pActModule(t, a)));
+  const keep = (calls: [string, Record<string, unknown>][]) => calls.filter(([t, a]) => !hidden.includes(pActModule(pWriteOperation(t, a), a)));
   let m = q.match(/^给(.+?)加个子任务[：:]?(.+)$/);
-  if (m) return keep([["pomelo_add_task", { parent: m[1].trim(), title: m[2].trim() }]]);
+  if (m) return keep([["pomelo_write_task", { action: "add", parent: m[1].trim(), title: m[2].trim() }]]);
   const trigger = ["提醒我", "新任务", "加个任务", "加一个任务", "添加任务", "加个待办", "记个待办"].find((w) => q.includes(w));
   if (trigger) {
     const title = pNoDates(after(trigger) ?? "");
-    return title ? keep([["pomelo_add_task", withDay({ title }, "due_date")]]) : [];
+    return title ? keep([["pomelo_write_task", withDay({ action: "add", title }, "due_date")]]) : [];
   }
   m = q.match(/^完成了(.+)$/) ?? q.match(/^(.+?)(?:做完了|打卡了|打卡)$/);
-  if (m) return keep([["pomelo_edit_task", { task: pNoDates(m[1]), done: true }]]);
+  if (m) return keep([["pomelo_write_task", { action: "edit", task: pNoDates(m[1]), done: true }]]);
   m = q.match(/^把?(.+?)推到/);
-  if (m) return keep([["pomelo_edit_task", withDay({ task: m[1].trim() }, "due_date")]]);
+  if (m) return keep([["pomelo_write_task", withDay({ action: "edit", task: m[1].trim() }, "due_date")]]);
   const applied = after("投了");
   if (applied) {
     const [company, position = ""] = applied.split("的");
-    return keep([["pomelo_add_job", { company, position, status: "已投递" }]]);
+    return keep([["pomelo_write_job", { action: "add", company, position, status: "已投递" }]]);
   }
   m = q.match(/^给(.+?)加个备注[：:]?(.+)$/);
-  if (m) return keep([["pomelo_edit_job", { job: m[1].replace(/的投递$/, "").trim(), note: m[2].trim() }]]);
+  if (m) return keep([["pomelo_write_job", { action: "edit", job: m[1].replace(/的投递$/, "").trim(), note: m[2].trim() }]]);
   m = q.match(/^(.*)进([^进]+)了$/);
-  if (m && m[1] && !/[把给]/.test(m[1])) return keep([["pomelo_edit_job", { job: m[1].replace(/^这个/, ""), status: m[2] }]]);
+  if (m && m[1] && !/[把给]/.test(m[1])) return keep([["pomelo_write_job", { action: "edit", job: m[1].replace(/^这个/, ""), status: m[2] }]]);
   // 改卡片: 「《X》是Y写的」 — the pending item of that book again (`replace` found by the run), with that author
   m = q.match(/《(.+?)》是(.+)写的$/);
-  if (m) return keep([["pomelo_add_work", { kind: "book", title: m[1], creator: m[2].trim(), replaceTitle: m[1] }]]);
+  if (m) return keep([["pomelo_write_work", { action: "add", kind: "book", title: m[1], creator: m[2].trim(), replaceTitle: m[1] }]]);
   const title = /想读|想看|在读|在看|完了|星/.test(q) ? q.match(/《(.+?)》/)?.[1] : undefined;
   if (title) {
     const v: Record<string, unknown> = { kind: q.includes("看") ? "film" : "book", title };
     const star = q.match(/([1-5一二三四五两])星/)?.[1];
     if (star) v.rating = { 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5 }[star as "一"] ?? Number(star);
-    if (/想读|想看/.test(q)) return keep([["pomelo_add_work", { ...v, status: "todo" }]]);
+    if (/想读|想看/.test(q)) return keep([["pomelo_write_work", { action: "add", ...v, status: "todo" }]]);
     if (q.includes("完了")) v.status = "done";
-    return keep([["pomelo_edit_work", v]]);
+    return keep([["pomelo_write_work", { ...v, action: "edit" }]]);
   }
   const drawn = after("画完了");
   if (drawn) {
@@ -303,19 +313,19 @@ export const pActCalls = (q0: string): [string, Record<string, unknown>][] => {
     return keep([["pomelo_finish_lesson", lesson ? { course, lesson } : { course }]]);
   }
   const trip = after("新出行");
-  if (trip) return keep([["pomelo_add_trip", withDay({ name: pNoDates(trip) }, "depart_on")]]);
+  if (trip) return keep([["pomelo_write_trip", withDay({ action: "add", name: pNoDates(trip) }, "depart_on")]]);
   const packed = after("装好了");
-  if (packed) return keep([["pomelo_edit_trip", { pack: pItemsIn(packed) }]]);
+  if (packed) return keep([["pomelo_write_trip", { action: "edit", pack: pItemsIn(packed) }]]);
   const adding = after("加上") ?? after("带上");
-  if (adding) return keep([["pomelo_edit_trip", { add: pItemsIn(adding) }]]);
+  if (adding) return keep([["pomelo_write_trip", { action: "edit", add: pItemsIn(adding) }]]);
   const noteWord = ["记一下", "记个笔记", "记笔记"].find((w) => q.includes(w));
-  if (noteWord) return keep([["pomelo_add_note", { content: (after(noteWord) ?? "").replace(/^[：:]/, "") }]]);
+  if (noteWord) return keep([["pomelo_write_note", { action: "add", content: (after(noteWord) ?? "").replace(/^[：:]/, "") }]]);
   m = q.match(/笔记里的(.+?)改成(.+)$/);
-  if (m) return keep([["pomelo_edit_note", { find: m[1], old: m[1], new: m[2] }]]);
+  if (m) return keep([["pomelo_write_note", { action: "edit", find: m[1], old: m[1], new: m[2] }]]);
   m = q.match(/^(.+?)余额[是：:\s]*([\d.]+)[元块]?$/);
   if (m) return keep([["pomelo_set_balance", { account: m[1].trim(), amount: Number(m[2]) }]]);
   m = q.match(/^把?(.+?)改成\s*([\d.]+)[元块]?$/);
-  if (m) return keep([["pomelo_edit_entry", withDay({ find: pNoDates(m[1]), amount: Number(m[2]) }, "on")]]);
+  if (m) return keep([["pomelo_write_entry", withDay({ action: "edit", find: pNoDates(m[1]), amount: Number(m[2]) }, "on")]]);
   const out: [string, Record<string, unknown>][] = [];
   for (const part of q.split(/[，,；;、\n]/)) {
     const e = part.trim().match(/^(.*?)(\d+(?:\.\d+)?)\s*(日元|日币|円|JPY|yen|新币|港币|美元|人民币|块钱|块|元)?$/);
@@ -325,7 +335,7 @@ export const pActCalls = (q0: string): [string, Record<string, unknown>][] => {
     const kind = income ? null : /饭|餐|咖啡|奶茶|菜|水果/.test(note) ? "餐饮" : /车|地铁|公交|机票/.test(note) ? "交通" : null;
     const currency = ({ 日元: "JPY", 日币: "JPY", 円: "JPY", JPY: "JPY", yen: "JPY", 新币: "SGD", 港币: "HKD", 美元: "USD", 人民币: "CNY" } as Record<string, string>)[e[3] ?? ""];
     const day = pDateIn(part, today);
-    out.push(["pomelo_add_entry", { flow: income ? "in" : "out", amount: Number(e[2]), note, ...(kind ? { kind } : {}), ...(currency ? { currency } : {}), ...(day ? { day } : {}) }]);
+    out.push(["pomelo_write_entry", { action: "add", flow: income ? "in" : "out", amount: Number(e[2]), note, ...(kind ? { kind } : {}), ...(currency ? { currency } : {}), ...(day ? { day } : {}) }]);
   }
   return keep(out);
 };
@@ -506,7 +516,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       const module = pActModule(tool, a);
       const title = pStr(a, "title")?.replace(/[《》]/g, "");
       if (!title) throw "没说名称";
-      if (pWorks(module).some((w) => pNorm(w.title) === pNorm(title))) throw `「${title}」已经在${module === "books" ? "摸鱼读读" : "好奇看看"}里了：要改状态、星级就用 pomelo_edit_work`;
+      if (pWorks(module).some((w) => pNorm(w.title) === pNorm(title))) throw `「${title}」已经在${module === "books" ? "摸鱼读读" : "好奇看看"}里了：要改状态、星级就用 pomelo_write_work（action=edit）`;
       const status = ({ todo: "todo", doing: "doing", done: "done" } as Record<string, string>)[String(a.status)];
       const year = /^\d{4}$/.test(String(a.year ?? "")) ? a.year : null;
       const w = pWork(module, title); // 书单 / 影单检索 wins over the model's guesses
@@ -521,7 +531,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       const patch = { ...(status ? { status } : {}), ...(typeof a.rating === "number" && a.rating >= 1 && a.rating <= 5 ? { rating: a.rating } : {}), ...(/^\d{4}$/.test(String(a.year ?? "")) ? { finishedYear: a.year } : {}) };
       if (!Object.keys(patch).length) throw "没说要改什么（状态、星级、读完看完的年份）";
       const found = pFit(pWorks(module), (w) => w.title, title);
-      if (!found.length) throw `${module === "books" ? "摸鱼读读" : "好奇看看"}里没有「${title}」：要新加就用 pomelo_add_work，不确定就问用户`;
+      if (!found.length) throw `${module === "books" ? "摸鱼读读" : "好奇看看"}里没有「${title}」：要新加就用 pomelo_write_work（action=add），不确定就问用户`;
       return pSome(found.map((w) => ({ op: "edit_work", module, id: w.id, patch })));
     }
     case "pomelo_finish_lesson": {

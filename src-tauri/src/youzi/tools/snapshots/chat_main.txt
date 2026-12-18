@@ -7,7 +7,7 @@
       "parameters": {
         "properties": {
           "from": {
-            "description": "开始日期（done 用），YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "开始日期（done 用），YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "keyword": {
@@ -15,7 +15,7 @@
             "type": "string"
           },
           "to": {
-            "description": "结束日期（done 用），YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "结束日期（done 用），YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "view": {
@@ -39,12 +39,20 @@
   },
   {
     "function": {
-      "description": "摸鱼读读（书）。view：taste 用户想要推荐时用它：打了高分的（4 星以上）、偏好的类型和国家，和已经在单子里的全部名称（推荐新的、避开这些）；list 列出书（作者 / 导演、国家、类型、状态、星级 1～5、读完的年份、重读、备注；可筛选）；stats 按状态、年份、星级的数量。",
-      "name": "pomelo_books",
+      "description": "书影游。view：taste 高分（4 星以上）、偏好类型和国家、单中全部名称；list 列出作品（作者 / 导演 / 平台、国家、类型、状态、星级、完成年份、重读 / 重看 / 周目、备注）；stats 按状态、年份、星级统计。",
+      "name": "pomelo_media",
       "parameters": {
         "properties": {
           "keyword": {
-            "description": "名称、作者 / 导演、国家、类型或备注里的字",
+            "description": "名称、作者 / 导演 / 平台、国家、类型或备注里的字",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "books",
+              "films",
+              "games"
+            ],
             "type": "string"
           },
           "min_rating": {
@@ -52,7 +60,7 @@
             "type": "integer"
           },
           "status": {
-            "description": "todo 想读，doing 在读，done 已读，unmarked 待标记",
+            "description": "todo 想，doing 在，done 完，unmarked 待标记（书影）",
             "enum": [
               "todo",
               "doing",
@@ -70,100 +78,12 @@
             "type": "string"
           },
           "year": {
-            "description": "读完的年份（含重读），YYYY",
+            "description": "完成年份（含重读、重看、周目），YYYY",
             "type": "string"
           }
         },
         "required": [
-          "view"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "好奇看看（电影和剧）。view：taste 用户想要推荐时用它：打了高分的（4 星以上）、偏好的类型和国家，和已经在单子里的全部名称（推荐新的、避开这些）；list 列出电影和剧（作者 / 导演、国家、类型、状态、星级 1～5、看完的年份、重看、备注；可筛选）；stats 按状态、年份、星级的数量。",
-      "name": "pomelo_films",
-      "parameters": {
-        "properties": {
-          "keyword": {
-            "description": "名称、作者 / 导演、国家、类型或备注里的字",
-            "type": "string"
-          },
-          "min_rating": {
-            "description": "最低星级 1～5",
-            "type": "integer"
-          },
-          "status": {
-            "description": "todo 想看，doing 在看，done 已看，unmarked 待标记",
-            "enum": [
-              "todo",
-              "doing",
-              "done",
-              "unmarked"
-            ],
-            "type": "string"
-          },
-          "view": {
-            "enum": [
-              "taste",
-              "list",
-              "stats"
-            ],
-            "type": "string"
-          },
-          "year": {
-            "description": "看完的年份（含重看），YYYY",
-            "type": "string"
-          }
-        },
-        "required": [
-          "view"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "玩物有志（游戏）。view：taste 用户想要推荐时用它：打了高分的（4 星以上）、偏好的类型和国家，和已经在单子里的全部名称（推荐新的、避开这些）；list 列出游戏（平台、国家、类型、状态、星级 1～5、通关的年份、二周目以后每一周目、备注；可筛选）；stats 按状态、年份、星级的数量。",
-      "name": "pomelo_games",
-      "parameters": {
-        "properties": {
-          "keyword": {
-            "description": "名称、平台、国家、类型或备注里的字",
-            "type": "string"
-          },
-          "min_rating": {
-            "description": "最低星级 1～5",
-            "type": "integer"
-          },
-          "status": {
-            "description": "todo 想玩，doing 在玩，done 通关",
-            "enum": [
-              "todo",
-              "doing",
-              "done"
-            ],
-            "type": "string"
-          },
-          "view": {
-            "enum": [
-              "taste",
-              "list",
-              "stats"
-            ],
-            "type": "string"
-          },
-          "year": {
-            "description": "通关的年份（含二周目以后），YYYY",
-            "type": "string"
-          }
-        },
-        "required": [
+          "kind",
           "view"
         ],
         "type": "object"
@@ -248,7 +168,7 @@
             "type": "string"
           },
           "from": {
-            "description": "开始日期，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "开始日期，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "keyword": {
@@ -256,7 +176,7 @@
             "type": "string"
           },
           "to": {
-            "description": "结束日期，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "结束日期，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "view": {
@@ -285,7 +205,7 @@
       "parameters": {
         "properties": {
           "from": {
-            "description": "moves / list：从（list 按投递日期），YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "moves / list：从（list 按投递日期），YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "keyword": {
@@ -297,7 +217,7 @@
             "type": "string"
           },
           "to": {
-            "description": "moves / list：到，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "moves / list：到，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "view": {
@@ -325,7 +245,7 @@
       "parameters": {
         "properties": {
           "from": {
-            "description": "开始日期，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "开始日期，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "keyword": {
@@ -337,7 +257,7 @@
             "type": "string"
           },
           "to": {
-            "description": "结束日期，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "结束日期，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "view": {
@@ -359,12 +279,12 @@
   },
   {
     "function": {
-      "description": "见字如面（写成篇的文章和长笔记，Markdown，正文里写 #标签；每篇有编号）。view：search 找和某件事有关的文章（keyword 必填，几个相关的词空格隔开，标题或正文含任意一个就算，含的多的在前）；recent 一段时间里改过的文章（默认最近 30 天）；list 列出文章（可按 list、tag 筛选，置顶的在前）；tags 全部标签和各有几篇；read 读一篇的全文 Markdown（id 必填，是结果里的编号；长文一次读不完时用 start 接着读）。除了 read 只给标题、标签、日期和开头几句。",
+      "description": "见字如面（Markdown 文章和长笔记，#标签）。view：search 按词找标题或正文，命中多的在前；recent 最近改过的（默认 30 天）；list 按 list、tag 筛选，置顶在前；tags 标签及篇数；read 按 id 读全文，长文用 start 接读。其余只给标题、标签、日期、开头。",
       "name": "pomelo_articles",
       "parameters": {
         "properties": {
           "from": {
-            "description": "最后修改的日期从，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "最后修改的日期从，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "id": {
@@ -394,7 +314,7 @@
             "type": "string"
           },
           "to": {
-            "description": "最后修改的日期到，YYYY-MM-DD（也可以写 YYYY-MM 或 YYYY）",
+            "description": "最后修改的日期到，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "view": {
@@ -632,23 +552,35 @@
   },
   {
     "function": {
-      "description": "记一笔收支（几笔就调几次）",
-      "name": "pomelo_add_entry",
+      "description": "记 / 改收支",
+      "name": "pomelo_write_entry",
       "parameters": {
         "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "edit"
+            ],
+            "type": "string"
+          },
           "amount": {
-            "description": "元",
+            "description": "金额（元）",
             "type": "number"
           },
           "currency": {
-            "description": "CNY/SGD/HKD/USD/JPY，没说不写",
+            "description": "新加时 CNY/SGD/HKD/USD/JPY，没说不写",
             "type": "string"
           },
           "day": {
-            "description": "没说不写",
+            "description": "日期",
+            "type": "string"
+          },
+          "find": {
+            "description": "改时原备注或分类",
             "type": "string"
           },
           "flow": {
+            "description": "新加时",
             "enum": [
               "out",
               "in"
@@ -660,58 +592,25 @@
             "type": "string"
           },
           "note": {
-            "description": "备注",
-            "type": "string"
-          },
-          "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
-            "type": "string"
-          }
-        },
-        "required": [
-          "amount"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "改记过的一笔收支",
-      "name": "pomelo_edit_entry",
-      "parameters": {
-        "properties": {
-          "amount": {
-            "description": "新金额",
-            "type": "number"
-          },
-          "day": {
-            "description": "新日期",
-            "type": "string"
-          },
-          "find": {
-            "description": "那笔的备注或分类，如 午饭",
-            "type": "string"
-          },
-          "kind": {
-            "description": "新分类",
+            "description": "新加时备注",
             "type": "string"
           },
           "on": {
-            "description": "那笔的日期",
+            "description": "改时原日期",
             "type": "string"
           },
           "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
+            "description": "待确认项编号",
             "type": "string"
           },
           "was": {
-            "description": "那笔的金额",
+            "description": "改时原金额",
             "type": "number"
           }
         },
-        "required": [],
+        "required": [
+          "action"
+        ],
         "type": "object"
       }
     },
@@ -732,11 +631,11 @@
             "type": "number"
           },
           "day": {
-            "description": "没说不写",
+            "description": "日期",
             "type": "string"
           },
           "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
+            "description": "待确认项编号",
             "type": "string"
           }
         },
@@ -751,10 +650,25 @@
   },
   {
     "function": {
-      "description": "新任务，有 parent 就是子任务（几件就调几次）",
-      "name": "pomelo_add_task",
+      "description": "新建任务、子任务；改任务、完成、打卡或记进度",
+      "name": "pomelo_write_task",
       "parameters": {
         "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "edit"
+            ],
+            "type": "string"
+          },
+          "amount": {
+            "description": "改时进度记几",
+            "type": "number"
+          },
+          "done": {
+            "description": "改时完成 / 今天打卡 / 进度 +1",
+            "type": "boolean"
+          },
           "due_date": {
             "description": "截止或要做的那天",
             "type": "string"
@@ -768,75 +682,32 @@
             "type": "string"
           },
           "note": {
-            "description": "说明",
+            "description": "新加时说明",
             "type": "string"
           },
           "parent": {
-            "description": "上一层任务名",
+            "description": "新加时上一层任务名",
             "type": "string"
           },
           "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
+            "description": "待确认项编号",
             "type": "string"
           },
           "start_date": {
-            "description": "说了起止才写",
-            "type": "string"
-          },
-          "title": {
-            "description": "去掉时间词",
-            "type": "string"
-          }
-        },
-        "required": [
-          "title"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "已有任务：完成、打卡、记进度，或改日期、分组、目标",
-      "name": "pomelo_edit_task",
-      "parameters": {
-        "properties": {
-          "amount": {
-            "description": "进度记几",
-            "type": "number"
-          },
-          "done": {
-            "description": "完成 / 今天打卡 / 进度 +1",
-            "type": "boolean"
-          },
-          "due_date": {
-            "description": "新截止日",
-            "type": "string"
-          },
-          "goal": {
-            "description": "新目标",
-            "type": "string"
-          },
-          "group": {
-            "description": "新分组",
-            "type": "string"
-          },
-          "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
-            "type": "string"
-          },
-          "start_date": {
-            "description": "新开始日",
+            "description": "开始日",
             "type": "string"
           },
           "task": {
-            "description": "任务名里的字",
+            "description": "改时任务名",
+            "type": "string"
+          },
+          "title": {
+            "description": "新加时去掉时间词",
             "type": "string"
           }
         },
         "required": [
-          "task"
+          "action"
         ],
         "type": "object"
       }
@@ -845,24 +716,35 @@
   },
   {
     "function": {
-      "description": "新投递",
-      "name": "pomelo_add_job",
+      "description": "新建 / 改投递（状态或加备注）",
+      "name": "pomelo_write_job",
       "parameters": {
         "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "edit"
+            ],
+            "type": "string"
+          },
           "channel": {
-            "description": "渠道",
+            "description": "新加时渠道",
             "type": "string"
           },
           "company": {
-            "description": "公司",
+            "description": "新加时公司",
             "type": "string"
           },
           "day": {
             "description": "那一步的日期",
             "type": "string"
           },
+          "job": {
+            "description": "改时公司或岗位",
+            "type": "string"
+          },
           "location": {
-            "description": "城市",
+            "description": "新加时城市",
             "type": "string"
           },
           "note": {
@@ -870,20 +752,20 @@
             "type": "string"
           },
           "position": {
-            "description": "岗位",
+            "description": "新加时岗位",
             "type": "string"
           },
           "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
+            "description": "待确认项编号",
             "type": "string"
           },
           "status": {
-            "description": "走到哪一步：投了是第一步，只是想投不写",
+            "description": "走到哪一步：投了是第一步，想投不写",
             "type": "string"
           }
         },
         "required": [
-          "company"
+          "action"
         ],
         "type": "object"
       }
@@ -892,51 +774,23 @@
   },
   {
     "function": {
-      "description": "已有投递：勾上走到的那一步，或加备注",
-      "name": "pomelo_edit_job",
+      "description": "新加书影；改状态、星级、年份",
+      "name": "pomelo_write_work",
       "parameters": {
         "properties": {
-          "day": {
-            "description": "那一步的日期",
+          "action": {
+            "enum": [
+              "add",
+              "edit"
+            ],
             "type": "string"
           },
-          "job": {
-            "description": "公司或岗位",
-            "type": "string"
-          },
-          "note": {
-            "description": "要加的备注",
-            "type": "string"
-          },
-          "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
-            "type": "string"
-          },
-          "status": {
-            "description": "走到哪一步",
-            "type": "string"
-          }
-        },
-        "required": [
-          "job"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "书单 / 影视单里新加一部",
-      "name": "pomelo_add_work",
-      "parameters": {
-        "properties": {
           "country": {
-            "description": "国家，确定才写",
+            "description": "新加时国家",
             "type": "string"
           },
           "creator": {
-            "description": "作者 / 导演，确定才写",
+            "description": "新加时作者 / 导演",
             "type": "string"
           },
           "kind": {
@@ -951,7 +805,7 @@
             "type": "number"
           },
           "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
+            "description": "待确认项编号",
             "type": "string"
           },
           "status": {
@@ -963,7 +817,7 @@
             "type": "string"
           },
           "type": {
-            "description": "类型",
+            "description": "新加时类型",
             "type": "string"
           },
           "year": {
@@ -972,49 +826,7 @@
           }
         },
         "required": [
-          "kind",
-          "title"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "书单 / 影视单里已有的：改状态、星级、年份",
-      "name": "pomelo_edit_work",
-      "parameters": {
-        "properties": {
-          "kind": {
-            "enum": [
-              "book",
-              "film"
-            ],
-            "type": "string"
-          },
-          "rating": {
-            "description": "1～5 星",
-            "type": "number"
-          },
-          "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
-            "type": "string"
-          },
-          "status": {
-            "description": "todo / doing / done",
-            "type": "string"
-          },
-          "title": {
-            "description": "名称",
-            "type": "string"
-          },
-          "year": {
-            "description": "读完看完的年份",
-            "type": "string"
-          }
-        },
-        "required": [
+          "action",
           "kind",
           "title"
         ],
@@ -1034,11 +846,11 @@
             "type": "string"
           },
           "lesson": {
-            "description": "课节编号或名称，不写是下一节",
+            "description": "课节编号或名称，默认下一节",
             "type": "string"
           },
           "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
+            "description": "待确认项编号",
             "type": "string"
           }
         },
@@ -1050,87 +862,54 @@
   },
   {
     "function": {
-      "description": "新出行",
-      "name": "pomelo_add_trip",
+      "description": "新出行；清单加物品或勾上装好的",
+      "name": "pomelo_write_trip",
       "parameters": {
         "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "edit"
+            ],
+            "type": "string"
+          },
+          "add": {
+            "description": "改时要加的",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "depart_on": {
-            "description": "出发日期",
+            "description": "新加时出发日期",
             "type": "string"
           },
           "name": {
-            "description": "目的地加天数",
+            "description": "新加时目的地加天数",
             "type": "string"
           },
+          "pack": {
+            "description": "改时装好的",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
+            "description": "待确认项编号",
             "type": "string"
           },
           "template": {
-            "description": "模板",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "出行清单：加上物品，或勾上装好的",
-      "name": "pomelo_edit_trip",
-      "parameters": {
-        "properties": {
-          "add": {
-            "description": "要加的",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "pack": {
-            "description": "装好的",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
+            "description": "新加时模板",
             "type": "string"
           },
           "trip": {
-            "description": "出行，不写是还没出发的",
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "记一条笔记",
-      "name": "pomelo_add_note",
-      "parameters": {
-        "properties": {
-          "content": {
-            "description": "全文，用户原话",
-            "type": "string"
-          },
-          "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
+            "description": "改时出行，默认还没出发的",
             "type": "string"
           }
         },
         "required": [
-          "content"
+          "action"
         ],
         "type": "object"
       }
@@ -1139,33 +918,40 @@
   },
   {
     "function": {
-      "description": "改已有的笔记：给改好的全文，或把一段换掉",
-      "name": "pomelo_edit_note",
+      "description": "新记 / 改笔记",
+      "name": "pomelo_write_note",
       "parameters": {
         "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "edit"
+            ],
+            "type": "string"
+          },
           "content": {
-            "description": "改好后的全文",
+            "description": "全文，新加时用户原话",
             "type": "string"
           },
           "find": {
-            "description": "笔记里的字",
+            "description": "改时笔记里的字",
             "type": "string"
           },
           "new": {
-            "description": "换成",
+            "description": "改时换成",
             "type": "string"
           },
           "old": {
-            "description": "要换掉的原文",
+            "description": "改时要换掉的原文",
             "type": "string"
           },
           "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
+            "description": "待确认项编号",
             "type": "string"
           }
         },
         "required": [
-          "find"
+          "action"
         ],
         "type": "object"
       }
@@ -1174,67 +960,53 @@
   },
   {
     "function": {
-      "description": "在见字如面新建一篇文章（随手记的一句话用 pomelo_add_note）",
-      "name": "pomelo_add_article",
+      "description": "新建 / 修改 / 润色 / 续写文章（随手记用 pomelo_write_note）。改前用 pomelo_articles 的 read 读原文，old、after 照抄",
+      "name": "pomelo_write_article",
       "parameters": {
         "properties": {
-          "content": {
-            "description": "全文 Markdown，第一行是标题",
+          "action": {
+            "enum": [
+              "add",
+              "edit"
+            ],
             "type": "string"
           },
-          "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
-            "type": "string"
-          }
-        },
-        "required": [
-          "content"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "改见字如面里已有的一篇：润色一段（old 换成 new），续写（append：接在 after 那段原文后面，不写 after 是接在文末），或给改好后的全文 content。先用 pomelo_articles 的 read 读原文，old、after 照原文抄",
-      "name": "pomelo_edit_article",
-      "parameters": {
-        "properties": {
           "after": {
-            "description": "接在哪段原文后面",
+            "description": "改时接在哪段原文后，默认文末",
             "type": "string"
           },
           "append": {
-            "description": "续写的新文字，Markdown",
+            "description": "改时续写 Markdown",
             "type": "string"
           },
           "content": {
-            "description": "改好后的全文",
+            "description": "全文 Markdown，新加时首行为标题",
             "type": "string"
           },
           "find": {
-            "description": "不知道编号时：标题里的字",
+            "description": "改时标题里的字",
             "type": "string"
           },
           "id": {
-            "description": "文章的编号",
+            "description": "改时文章编号",
             "type": "number"
           },
           "new": {
-            "description": "换成",
+            "description": "改时换成",
             "type": "string"
           },
           "old": {
-            "description": "要换掉的原文",
+            "description": "改时要换掉的原文",
             "type": "string"
           },
           "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
+            "description": "待确认项编号",
             "type": "string"
           }
         },
-        "required": [],
+        "required": [
+          "action"
+        ],
         "type": "object"
       }
     },
@@ -1409,7 +1181,7 @@
             "type": "string"
           },
           "replace": {
-            "description": "换掉卡片里的哪一条（编号）",
+            "description": "待确认项编号",
             "type": "string"
           },
           "template": {
@@ -1444,7 +1216,7 @@
   },
   {
     "function": {
-      "description": "把一件事委派给子代理，在后台做，你和我照常聊；做完它的结论会接回这个对话，你再用一两句话告诉我。不用先问我要不要委派；同时最多 3 个，多的排队。\n- translate（Translator）：翻译一段文字。原文放 text；to 可指定译成什么语言（默认中英互译）。\n- pub2md（Pub2MD）：把这个问题附的 PDF、Word、图片或 MD / TXT 转成 Markdown 并翻译，结果存在文件夹里。files 写文件名。花钱照 Pub2MD 自己的规矩（超了会停下等我点上传）。\n- janitor（DevJanitor）：看这台 Mac 的磁盘、开发环境和备份，找出能清的。它只提议（卡片），我点了才做。\n- worker（Worker）：通用的只读帮手：读交给它的文件、联网搜索、查柚儿园的数据，写成一份结论。不能记录或修改。\n只交给它要的：task 写清要做什么、结论要什么样；材料放 text（文字）或 files（这个问题附的文件名）。调用后在回复里简单说一句交出去了。",
+      "description": "后台委派：translate 翻译；pub2md 把 PDF、Word、图片或 MD / TXT 转 Markdown 并翻译；janitor 查磁盘、开发环境、备份；worker 只读文件、联网、查柚儿园数据并写结论。",
       "name": "pomelo_delegate",
       "parameters": {
         "properties": {
@@ -1459,18 +1231,18 @@
             "type": "string"
           },
           "files": {
-            "description": "这个问题附的文件，写文件名",
+            "description": "本问附件名",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "task": {
-            "description": "要它做什么、结论要什么样（它只看得到这句和材料）",
+            "description": "任务与交付要求",
             "type": "string"
           },
           "text": {
-            "description": "要交给它的文字（Translator 的原文写在这里）",
+            "description": "文字材料（含翻译原文）",
             "type": "string"
           },
           "to": {
@@ -1503,7 +1275,7 @@
   },
   {
     "function": {
-      "description": "记忆本：自己记、改、合并、挪、删、找、整理，做了回复下面冒一行，我能改、能撤。\n- add：记一条新的（常驻），要 group、content。和已有的某条说的是同一件事时别新记，改写那条。\n- edit：改写一条（改口、有进展）或换个组，要 id，content、group 写要改的。写成现在的样子，不写原来是什么（旧说法自动留在它的历史里）。\n- merge：说的是同一件事的几条合并成一条（留第一个编号），要 ids、content。\n- move：挪到档案（事情结束了、以后用不上了；说到相关的事时还能找回来）或挪回常驻，要 id、layer。\n- delete：删掉一条，要 id。只在我说忘掉、或它是记错了的时候用；过时的挪到档案。\n- find：在档案里按意思找（常驻的都在系统消息里，不用找），要 query。\n- tidy：现在在后台整理（合并重复的、改写啰嗦的、把过时的挪到档案），做完主对话里冒一行。我说「整理一下记忆」时用。",
+      "description": "记忆本。add 新记，edit 改写，merge 合并，move 挪层，delete 删，find 搜档案，tidy 后台整理",
       "name": "pomelo_memory",
       "parameters": {
         "properties": {
@@ -1520,11 +1292,11 @@
             "type": "string"
           },
           "content": {
-            "description": "add：这一条，一条一件事，80 字以内，不写主语，写具体的数和日期，如「叫我小柚」「2026-11-07 下午三点飞成都」；edit：改成什么；merge：合并后的这一条",
+            "description": "add / edit / merge：记忆正文",
             "type": "string"
           },
           "group": {
-            "description": "add / edit / merge：放进哪个组（只能用已有的）",
+            "description": "add / edit / merge：记忆组",
             "enum": [
               "关于我",
               "正在进行",
@@ -1555,7 +1327,7 @@
             "type": "string"
           },
           "query": {
-            "description": "find：要找的事，用自然的说法",
+            "description": "find：自然语言查询",
             "type": "string"
           }
         },
@@ -1569,7 +1341,7 @@
   },
   {
     "function": {
-      "description": "定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。做了回复下面冒一行，我能撤销。\n- list：列出来（编号、名称、什么时候、开着没有、预设、提示词）；改、开关、删之前先列出来认编号。\n- add：新建，名称、什么时候（多久一次和几点）、提示词都要有，我没说的不要编，先问我。\n- edit：改一个，只写要改的（名称、什么时候、提示词、预设、写进哪），或者打开、关掉。\n- delete：删掉一个（它跑出来的对话留着），我明确要删时才用。",
+      "description": "定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。做了回复下面冒一行，我能撤销。\n- list：列出来（编号、名称、什么时候、开着没有、预设、提示词）；改、开关、删之前先列出来认编号。\n- add：新建，名称、什么时候（多久一次和几点）、提示词都要有。\n- edit：改一个，只写要改的（名称、什么时候、提示词、预设、写进哪），或者打开、关掉。\n- delete：删掉一个（它跑出来的对话留着），我明确要删时才用。",
       "name": "pomelo_schedule",
       "parameters": {
         "properties": {
@@ -1609,7 +1381,7 @@
             "type": "integer"
           },
           "into": {
-            "description": "add / edit：结果写进哪个子对话（它的名字）；我没说不写，接在主对话后面；edit 写「主对话」就接回去",
+            "description": "add / edit：子对话名，默认主对话；edit 可写「主对话」",
             "type": "string"
           },
           "month": {
@@ -1621,11 +1393,11 @@
             "type": "string"
           },
           "profile": {
-            "description": "add / edit：用哪个模型预设（手册「预设」里的名字）；我没说不写，跟柚子现在选的；edit 写「柚子现在选的」就不再指定",
+            "description": "add / edit：预设名；默认柚子现在选的，edit 可用「柚子现在选的」取消指定",
             "type": "string"
           },
           "prompt": {
-            "description": "add / edit：到点时要做的事，写成对柚子说的话，如「提醒我做下周计划：列出下周的待办和日子」",
+            "description": "add / edit：到点时要做的事，写成对柚子说的话",
             "type": "string"
           }
         },
@@ -1639,61 +1411,20 @@
   },
   {
     "function": {
-      "description": "在柚儿园里打开一页给我看（我说「打开…」「带我去…」时用）：某个模块、它的某一页，或者其中一条记录（写 find，按标题里的字找，打开找到的第一条），钱来钱往还能打开某个月的收支（写 month）。芝麻开门打不开。能打开的：home=首页，calendar=日历，todo=一步一步，books=摸鱼读读，films=好奇看看，games=玩物有志，drawing=随意画画，packing=出门走走，finance=钱来钱往，finance/entries=钱来钱往 · 收支，finance/assets=钱来钱往 · 资产，finance/reports=钱来钱往 · 报表，finance/import=钱来钱往 · 导入账单，jobs=投石问路，jobs/table=投石问路 · 投递，jobs/stats=投石问路 · 统计，notes=念念不忘，articles=见字如面，days=来日方长，site=呦呦漫游，site/publish=呦呦漫游 · 发布，site/works=呦呦漫游 · 作品，canvas=有板有眼，bookmarks=一网打尽，youzi=柚子，youzi/sides=柚子 · 子对话，youzi/schedules=柚子 · 定时，youzi/kb=柚子 · 知识库，youzi/handbook=柚子 · 手册，translate=Translator，pub2md=Pub2MD，seeker=Seeker，rater=Rater，janitor=DevJanitor，janitor/backup=DevJanitor · 备份，atlas=Atlas，settings=设置，list/1=想去的地方，progress/2=钢琴课",
+      "description": "打开柚儿园页面或记录（find 取首条）；芝麻开门不可打开。",
       "name": "pomelo_open",
       "parameters": {
         "properties": {
           "find": {
-            "description": "打开其中一条：记录标题里的字（书名、任务名、公司、笔记里的字…）",
+            "description": "记录标题里的字",
             "type": "string"
           },
           "month": {
-            "description": "钱来钱往：哪个月的收支，YYYY-MM",
+            "description": "收支月份 YYYY-MM",
             "type": "string"
           },
           "page": {
-            "description": "打开哪里",
-            "enum": [
-              "home",
-              "calendar",
-              "todo",
-              "books",
-              "films",
-              "games",
-              "drawing",
-              "packing",
-              "finance",
-              "finance/entries",
-              "finance/assets",
-              "finance/reports",
-              "finance/import",
-              "jobs",
-              "jobs/table",
-              "jobs/stats",
-              "notes",
-              "articles",
-              "days",
-              "site",
-              "site/publish",
-              "site/works",
-              "canvas",
-              "bookmarks",
-              "youzi",
-              "youzi/sides",
-              "youzi/schedules",
-              "youzi/kb",
-              "youzi/handbook",
-              "translate",
-              "pub2md",
-              "seeker",
-              "rater",
-              "janitor",
-              "janitor/backup",
-              "atlas",
-              "settings",
-              "list/1",
-              "progress/2"
-            ],
+            "description": "home=首页，calendar=日历，todo=一步一步，books=摸鱼读读，films=好奇看看，games=玩物有志，drawing=随意画画，packing=出门走走，finance=钱来钱往，finance/entries=钱来钱往 · 收支，finance/assets=钱来钱往 · 资产，finance/reports=钱来钱往 · 报表，finance/import=钱来钱往 · 导入账单，jobs=投石问路，jobs/table=投石问路 · 投递，jobs/stats=投石问路 · 统计，notes=念念不忘，articles=见字如面，days=来日方长，site=呦呦漫游，site/publish=呦呦漫游 · 发布，site/works=呦呦漫游 · 作品，canvas=有板有眼，bookmarks=一网打尽，youzi=柚子，youzi/sides=柚子 · 子对话，youzi/schedules=柚子 · 定时，youzi/kb=柚子 · 知识库，youzi/handbook=柚子 · 手册，translate=Translator，pub2md=Pub2MD，seeker=Seeker，rater=Rater，janitor=DevJanitor，janitor/backup=DevJanitor · 备份，atlas=Atlas，settings=设置，list/1=想去的地方，progress/2=钢琴课",
             "type": "string"
           }
         },
@@ -1787,7 +1518,7 @@
             "type": "string"
           },
           "replace": {
-            "description": "换掉卡片里的哪一条（编号）：按 request 重写那道题的答案；出新题不写",
+            "description": "待确认项编号",
             "type": "string"
           },
           "request": {
@@ -1819,7 +1550,7 @@
             "type": "object"
           },
           "folder": {
-            "description": "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。",
+            "description": "用户指定的完整文件夹路径，默认桌面",
             "type": "string"
           },
           "look": {
@@ -1864,7 +1595,7 @@
       "parameters": {
         "properties": {
           "folder": {
-            "description": "存到哪个文件夹（完整路径）。只在用户在对话里明确说了文件夹时才写；不写就存到桌面。没存过的文件夹会先问用户。",
+            "description": "用户指定的完整文件夹路径，默认桌面",
             "type": "string"
           },
           "name": {
@@ -1918,7 +1649,7 @@
 - 合计、平均、占比、变化、天数、预计完成这类数字以查到的为准，直接引用，不要自己重新加总或推算。
 - 用户没说时间时，自己选合适的时间段，并在回答里写明看的是哪段时间。
 - 查到的内容里没有的，就说没有记录，不要编造。提到具体的记录时写出它的完整名称。
-- 要推荐书、电影或剧时，先用 view taste 看用户的口味，再推荐用户单子里还没有的新作品（推荐的每一部先用书单检索 / 影单检索核对，再写进回答）；不要只把用户读过看过的列一遍。
+- 要推荐书、电影、剧或游戏时，可查则先用 pomelo_media 的 view taste 看用户的口味，再推荐用户单子里还没有的新作品（推荐的每部书影先用书单检索 / 影单检索核对，再写进回答）；不要只把用户读过看过的列一遍。
 - 出行清单可能漏了什么，除了查到的，也可以按目的地和天数用常识补充。
 - 问题后面附了【我正在看的页面】时，「这条」「这个」「这些」指那里打开或选中的记录：先用它回答，不够再查。
 - 要找「关于某件事记过什么」「有没有提到过」这类分散在各处的内容，用 pomelo_search（按意思也能找到）；要看某条结果的全部内容，用 pomelo_read。
@@ -1930,7 +1661,7 @@
 - 改、完成、勾上已有的记录时，用名称里的字说是哪一条（任务名、公司、书名、笔记里的字、文章的编号或标题、收支的备注），柚儿园来找：找到几条会列在卡片里让用户选；一条都没找到会告诉你，那就问用户。
 - 分类、分组、目标、状态、渠道、类型、课程、模板、账户的名称从下面列出的里选；日期写 YYYY-MM-DD，没说的不写。
 - 提议之后告诉用户已经放进卡片、请确认，不要说已经记好、改好了。不能删除任何东西。
-- 卡片里还没确认的一条要改（用户纠正了、检索填错了），用同一个工具重新调用、加上 replace 写它的编号（工具结果和【还没确认的卡片】里有），参数写全、没变的照抄：那一条会被换掉。不要说卡片改不了；编号只用来改卡片，回答里不用提。
+- 卡片里还没确认的一条要改（用户纠正了、检索填错了），用同一个工具（有 action 的也照旧）重新调用、加上 replace 写它的编号（工具结果和【还没确认的卡片】里有），参数写全、没变的照抄：那一条会被换掉。不要说卡片改不了；编号只用来改卡片，回答里不用提。
 今天是 2026-10-12（周一），昨天 2026-10-11，明天 2026-10-13，后天 2026-10-14。这周一 2026-10-12、这周二 2026-10-13、这周三 2026-10-14、这周四 2026-10-15、这周五 2026-10-16、这周六 2026-10-17、这周日 2026-10-18。下周一 2026-10-19、下周二 2026-10-20、下周三 2026-10-21、下周四 2026-10-22、下周五 2026-10-23、下周六 2026-10-24、下周日 2026-10-25。上周一 2026-10-05、上周二 2026-10-06、上周三 2026-10-07、上周四 2026-10-08、上周五 2026-10-09、上周六 2026-10-10、上周日 2026-10-11。
 - 钱来钱往：支出分类 餐饮、交通、购物、住房、通讯、订阅、学习、娱乐、医疗、旅行、其他；收入分类 津贴、奖学金、家里、投资收益、其他、工资
 - 一步一步：分组 （没有）；进行中的目标 （没有）
