@@ -773,7 +773,7 @@ pub(super) async fn read_through(report: &Report, folder: &Path, job: &mut Job, 
     }
     let terms = terms_lines(job.terms.as_deref().unwrap_or(&[]), None);
     let kept = kept_parts(job);
-    let (mut applied, mut skipped, mut read_n) = (vec![], vec![], 0);
+    let (mut applied, mut skipped, mut read_n, mut failed_n) = (vec![], vec![], 0, 0);
     for w in &windows {
         let text: String = w.iter().map(|k| format!("⟦第 {} 块⟧\n{}\n\n", k + 1, read(job.chunks[*k].chunk.start))).collect();
         let left = check::leftovers(&text);
@@ -781,7 +781,7 @@ pub(super) async fn read_through(report: &Report, folder: &Path, job: &mut Job, 
         if !w.windows(2).any(|p| job.chunks[p[0]].chunk.article == job.chunks[p[1]].chunk.article) && left.is_empty() {
             continue;
         }
-        read_n += 1;
+        let blocks = w.iter().map(|k| (k + 1).to_string()).collect::<Vec<_>>().join("、");
         job.supervisor_requests += 1;
         report.counts(job);
         let asked = ask_sup(m, &m.sl, prompts::read_system(&m.parts.read), prompts::read_message(&terms, &text, &left, &kept), vec![], 4000).await;
@@ -790,18 +790,21 @@ pub(super) async fn read_through(report: &Report, folder: &Path, job: &mut Job, 
             job.read_notes.push(by_backup("通读", m));
         }
         let fixes = match asked.map(|(reply, cut, _)| (reply, cut)) {
-            Ok((reply, cut)) => match prompts::fixes_in(&reply) {
+            Ok((reply, cut)) => match prompts::fixes_in(&reply).filter(|_| !cut) {
                 Some(f) => f,
                 None => {
-                    job.read_notes.push(format!("有一段通读的回答读不懂（{}），没改", if cut { "到了长度上限" } else { "没有 JSON" }));
+                    failed_n += 1;
+                    job.read_notes.push(format!("第 {blocks} 块通读失败（{}）", if cut { "回复被截断" } else { "没有有效 JSON" }));
                     continue;
                 }
             },
             Err(e) => {
-                job.read_notes.push(format!("有一段通读没成功（{e}），没改"));
+                failed_n += 1;
+                job.read_notes.push(format!("第 {blocks} 块通读失败（{e}）"));
                 continue;
             }
         };
+        read_n += 1;
         for f in fixes {
             let hits: Vec<usize> = w.iter().copied().filter(|k| !f.find.is_empty() && read(job.chunks[*k].chunk.start).contains(&f.find)).collect();
             let why_not = match hits.as_slice() {
@@ -823,10 +826,11 @@ pub(super) async fn read_through(report: &Report, folder: &Path, job: &mut Job, 
         }
     }
     let not = if skipped.is_empty() { String::new() } else { format!("，{} 处没改", skipped.len()) };
-    job.read_notes.insert(0, if read_n > 0 { format!("读了 {read_n} 段，改了 {} 处{not}", applied.len()) } else if job.chunks.len() > 1 { "每篇文章只有一块，也没有漏译的英文词，不用通读".into() } else { "只有一块，也没有漏译的英文词，不用通读".into() });
+    job.read_notes.insert(0, if failed_n > 0 { format!("读了 {read_n} 段，失败 {failed_n} 段，改了 {} 处{not}", applied.len()) } else if read_n > 0 { format!("读了 {read_n} 段，改了 {} 处{not}", applied.len()) } else if job.chunks.len() > 1 { "每篇文章只有一块，也没有漏译的英文词，不用通读".into() } else { "只有一块，也没有漏译的英文词，不用通读".into() });
     job.read_notes.extend(applied);
     job.read_notes.extend(skipped);
+    // the translation is whole without it: a part that couldn't be read is said, and the files still come out
     job.read_through = true;
-    event(job, "通读完了");
+    event(job, &if failed_n > 0 { format!("通读完了，失败 {failed_n} 段") } else { "通读完了".to_string() });
     save(folder, job)
 }

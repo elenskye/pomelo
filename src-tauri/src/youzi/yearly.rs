@@ -374,7 +374,7 @@ async fn split(text: &str, max: i64, counter: &Counter) -> Vec<String> {
 /// One request of a month reader (`max` has room for thinking), at the model's default 思考强度 (many
 /// of them: only the letter takes the level chosen); its usage joins `usage`.
 async fn ask_month(target: &Target, messages: Vec<Msg>, max: i64, thinking: bool, month: &str, usage: &mut Vec<Option<(i64, i64)>>) -> Result<String, String> {
-    let (out, u) = super::brief::ask(target, messages, max, thinking, None).await?;
+    let (out, u) = super::brief::ask(target, messages, max, thinking, None).await.map_err(|e| format!("{}：{e}", month_label(month)))?;
     usage.push(u);
     if out.is_empty() {
         return Err(format!("模型没有写出{}的要点。", month_label(month)));
@@ -395,10 +395,10 @@ async fn summarise(target: Target, window: i64, thinking: bool, parts: Parts, ye
         let pieces = split(&text, room, &counter).await;
         let mut got = vec![];
         for (i, piece) in pieces.iter().enumerate() {
-            let n = ask_month(&target, piece_messages(&parts.piece, &year, &month, i + 1, pieces.len(), piece), PIECE_TOKENS + extra, thinking, &month, &mut usage).await?;
+            let n = ask_month(&target, piece_messages(&parts.piece, &year, &month, i + 1, pieces.len(), piece), PIECE_TOKENS + extra, thinking, &month, &mut usage).await.map_err(|e| format!("{e}（第 {} 段）", i + 1))?;
             got.push(format!("（第 {} 段）{n}", i + 1));
         }
-        ask_month(&target, month_messages(&parts.month, &year, &month, &got.join("\n\n"), true), MONTH_TOKENS + extra, thinking, &month, &mut usage).await?
+        ask_month(&target, month_messages(&parts.month, &year, &month, &got.join("\n\n"), true), MONTH_TOKENS + extra, thinking, &month, &mut usage).await.map_err(|e| format!("{e}（合并要点）"))?
     };
     Ok((notes, usage))
 }
@@ -784,6 +784,15 @@ pub(crate) mod tests {
         s.pomelo.execute("INSERT INTO notes (content, created_at) VALUES ('三月最后一条', '2026-03-30T02:00:00.000Z')", []).unwrap();
         run(&mut s, 6144, "2026-03-31");
         assert_eq!(*s.calls.borrow(), first + 3);
+    }
+
+    #[test]
+    fn t3_month_reader_reports_month_and_piece() {
+        let target = Target::Mock { thinking: false, bill: None };
+        let text = format!("T3截断测试\n{}", "很长的记录。\n".repeat(3000));
+        let r = tauri::async_runtime::block_on(summarise(target, 8192, false, Parts::default(), "2026".into(), "2026-05".into(), text));
+        let error = r.unwrap_err();
+        assert!(error.contains("5 月") && error.contains("第 1 段") && error.contains("截断"), "{error}");
     }
 
     #[test]

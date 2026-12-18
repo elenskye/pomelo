@@ -376,6 +376,10 @@ pub enum Update {
 
 /// Translates `input` piece by piece; stops at the first failure (what was written stays).
 pub async fn translate_with(route: &Route, part: &str, settings: &Settings, input: &str, mut on: impl FnMut(Update) + Send) -> Result<(), String> {
+    if input.trim().is_empty() {
+        on(Update::Content(input.into()));
+        return Ok(());
+    }
     let (from, to) = direction(settings, input)?;
     let system = instructions(part, settings, from, to);
     let thinks = route.think.thinks(route.level.thinking());
@@ -403,7 +407,7 @@ pub async fn translate_with(route: &Route, part: &str, settings: &Settings, inpu
         }
         previous.clear();
         let max = route.with_thinking(context::estimate(&p.text) * 2 + 256, route.level.thinking());
-        let (mut cut, mut wrote, mut said) = (false, false, false);
+        let (mut finish, mut wrote, mut said) = (String::new(), false, false);
         provider::stream(route.target.clone(), vec![Msg::new("system", &sys), Msg::new("user", &p.text)], Options { max_tokens: Some(max), thinking: Some(route.level.thinking()), effort: route.level.effort(), ..Default::default() }, |e| match e {
             Event::Reasoning(_) if !wrote && !said => {
                 said = true;
@@ -417,13 +421,14 @@ pub async fn translate_with(route: &Route, part: &str, settings: &Settings, inpu
                 previous.push_str(&t);
                 on(Update::Content(t));
             }
-            Event::Finished(r) => cut = r == "length",
+            Event::Finished(r) => finish = r,
             Event::Queued(true) => on(Update::Status("云端忙，稍等…".into())),
             _ => {}
         })
-        .await?;
-        if cut {
-            return Err("这一段译文太长被截断了：把原文分短一点再翻。".into());
+        .await.map_err(|e| format!("第 {} 段：{e}", i + 1))?;
+        provider::check_finish(&finish).map_err(|e| format!("第 {} 段：{e}", i + 1))?;
+        if previous.trim().is_empty() {
+            return Err(format!("第 {} 段没有译文", i + 1));
         }
         if !p.tail.is_empty() {
             on(Update::Content(p.tail.clone()));
@@ -727,6 +732,26 @@ mod tests {
         assert!(list.len() > 3);
         assert_eq!(list.iter().map(|p| format!("{}{}{}", p.lead, p.text, p.tail)).collect::<String>(), md);
         assert!(list.iter().all(|p| p.text.starts_with("## Day") && !p.text.lines().last().unwrap().starts_with('#')), "{list:?}");
+    }
+
+    #[test]
+    fn t3_translation_stops_at_incomplete_piece() {
+        for (marker, why) in [("T3空回复测试", "没有译文"), ("T3截断测试", "截断"), ("T3内容过滤测试", "审核")] {
+            let input = format!("{}\n\n{marker}", "先译的内容。".repeat(40));
+            let route = route(2048);
+            let mut out = String::new();
+            let r = tauri::async_runtime::block_on(translate_with(&route, SYSTEM, &Settings::default(), &input, |u| {
+                if let Update::Content(t) = u { out.push_str(&t); }
+            }));
+            let error = r.unwrap_err();
+            assert!(error.contains("段") && !error.contains("第 1 段") && error.contains(why), "{error}");
+            assert!(out.contains("[Mock English]") && out.contains("先译的内容"), "{out}");
+        }
+        let mut out = String::new();
+        tauri::async_runtime::block_on(translate_with(&route(2048), SYSTEM, &Settings::default(), " \n", |u| {
+            if let Update::Content(t) = u { out.push_str(&t); }
+        })).unwrap();
+        assert_eq!(out, " \n");
     }
 
     #[test]

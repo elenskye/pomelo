@@ -519,9 +519,7 @@ pub(crate) async fn call(state: &AppState, model: &str, system: &str, user: &str
         _ => (),
     });
     tokio::time::timeout(std::time::Duration::from_secs(300), stream).await.map_err(|_| "模型等待超时，请重试或换模型".to_string())??;
-    if finish == "length" {
-        return Err("模型回复被截断，请少要一些或换模型".into());
-    }
+    crate::youzi::provider::check_finish(&finish)?;
     let json = answer_json(&answer).ok_or("模型没有返回可用的结果，请重试")?;
     Ok(Reply { json: Some(json), model: route.name })
 }

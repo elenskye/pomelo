@@ -113,7 +113,7 @@ async fn run(app: AppHandle, token: u64, title: String, summary: String, body: S
         })
         .await;
         if let Err(e) = result {
-            return finish(&app, token, Some(e));
+            return finish(&app, token, Some(format!("{part} · {e}")));
         }
         if part == "标题" {
             set(&app, token, |g| g.title = clean_title(&g.title));
@@ -219,6 +219,10 @@ mod tests {
         }))
         .unwrap();
         assert!(out.starts_with("[Mock English]") && out.contains("/images/wander/a/b.jpg") && out.contains("https://example.com"));
+        for marker in ["T3空回复测试", "T3截断测试", "T3内容过滤测试"] {
+            let r = tauri::async_runtime::block_on(translate_with(&route, translate::SYSTEM, &s, marker, |_| {}));
+            assert!(r.unwrap_err().contains("第 1 段"));
+        }
     }
 
     /// A real cloud model on a made-up work: 补全 (title + summary) and the English draft of a body with

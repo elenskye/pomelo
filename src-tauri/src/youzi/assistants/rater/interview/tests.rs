@@ -87,6 +87,12 @@ fn the_model_answers_are_checked() {
     assert_eq!((picked, sheet.as_str(), advice.as_str()), (vec!["g1".to_string(), "n1".to_string()], "# 速查卡", "背熟"));
     assert_eq!(follows.iter().map(|f| (f.question.as_str(), f.category.as_str())).collect::<Vec<_>>(), [("窗口函数是什么？", "突击题"), ("怎么算的？", "简历题")]);
     assert!(parse_prep(&json!({ "questions": ["g1"] }), &bank).is_err());
+    for key in ["questions", "follows"] {
+        let mut v = json!({"questions":[], "follows":[], "sheet":"速查卡"});
+        assert!(parse_prep(&v, &bank).is_ok());
+        v[key] = json!({});
+        assert!(parse_prep(&v, &bank).is_err());
+    }
     // a summary of two reviews: the questions numbered on through both, known questions and odd uses
     // dropped, two rules at most
     let r1 = Review { id: "r1".into(), items: vec![Asked { question: "自我介绍".into(), ..Default::default() }, Asked { question: "数据从哪来？".into(), ..Default::default() }], ..Default::default() };
@@ -95,6 +101,14 @@ fn the_model_answers_are_checked() {
     let a = parse_summary(&json!({ "summary": "还行", "hits": [{ "asked": 1, "text": "g1" }, { "asked": 1, "text": "重复" }, { "asked": 5 }], "misses": [{ "asked": "问 3", "text": "讲不清" }], "questions": [{ "category": "突击题", "question": "数据从哪来？", "answer": "（待补）" }, { "question": "自我介绍（1 分钟）" }], "rules": [{ "use": "复盘", "title": "先说口径", "text": "数字先说口径", "why": "被追问" }, { "use": "素材润色", "title": "x", "text": "y" }, { "use": "面试", "title": "", "text": "y" }] }), &both, &bank).unwrap();
     assert_eq!((a.hits.len(), a.hits[0].review.as_str(), (a.misses[0].review.as_str(), a.misses[0].asked), a.questions.len(), a.rules.len()), (1, "r1", ("r2", 0), 1, 1));
     assert!(parse_summary(&json!({}), &both, &bank).is_err());
+    for key in ["hits", "misses", "questions", "rules"] {
+        let mut v = json!({"summary":"总结", "hits":[], "misses":[], "questions":[], "rules":[]});
+        assert!(parse_summary(&v, &both, &bank).is_ok());
+        v.as_object_mut().unwrap().remove(key);
+        assert!(parse_summary(&v, &both, &bank).is_err());
+        v[key] = json!("错误类型");
+        assert!(parse_summary(&v, &both, &bank).is_err());
+    }
     // the mock model's answers pass the same checks
     assert!(parse_prep(&mock_prep(&bank, &job()), &bank).unwrap().0.contains(&"j1".to_string()));
     assert!(parse_summary(&mock_summary(&both), &both, &bank).is_ok());

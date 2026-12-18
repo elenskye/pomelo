@@ -351,14 +351,17 @@ pub fn notes_from(kind: &str, answer: &str, draft: &Draft, points: &[String]) ->
                 let edit = changed(&target, item["edit"].as_str());
                 if item["comment"].as_str().is_some_and(|c| !c.trim().is_empty()) || edit.is_some() {
                     notes.push(note(target, item["comment"].as_str(), edit)?);
+                } else {
+                    skipped += 1;
                 }
             }
         }
         "polish" => {
             for item in json["edits"].as_array().ok_or("模型的润色结果无法读取")? {
-                match real(item["id"].as_str().unwrap_or("")).filter(|id| points.contains(id)) {
+                let text = item["text"].as_str().filter(|s| !s.trim().is_empty());
+                match real(item["id"].as_str().unwrap_or("")).filter(|id| points.contains(id) && text.is_some()) {
                     Some(id) => {
-                        if let Some(edit) = changed(&id, item["text"].as_str()) {
+                        if let Some(edit) = changed(&id, text) {
                             notes.push(note(id, item["why"].as_str(), Some(edit))?);
                         }
                     }
@@ -374,6 +377,7 @@ pub fn notes_from(kind: &str, answer: &str, draft: &Draft, points: &[String]) ->
             }
         }
     }
+    if notes.is_empty() && skipped > 0 { return Err("模型给的批注都不能用，请重试".into()); }
     Ok((notes, skipped))
 }
 
@@ -382,10 +386,12 @@ pub fn notes_from(kind: &str, answer: &str, draft: &Draft, points: &[String]) ->
 /// deleted meanwhile are left out. How many went in.
 pub fn add_notes(c: &Connection, lang: &str, kind: &str, points: &[String], notes: Vec<Note>) -> Result<usize, String> {
     let mut draft = stored(c, lang)?.ok_or("简历草稿已经不在了")?;
-    draft.notes.retain(|n| n.kind != kind || (kind == "polish" && !points.contains(&n.target)));
     let ids: HashSet<String> = draft.block_ids().cloned().collect();
+    let had = notes.len();
     let fresh: Vec<Note> = notes.into_iter().filter(|n| n.target.is_empty() || ids.contains(&n.target)).collect();
     let added = fresh.len();
+    if had > 0 && added == 0 { return Err("批注对应的内容已不存在".into()); }
+    draft.notes.retain(|n| n.kind != kind || (kind == "polish" && !points.contains(&n.target)));
     draft.notes.extend(fresh);
     save(c, &draft)?;
     Ok(added)
@@ -457,7 +463,7 @@ async fn ask(app: &tauri::AppHandle, state: &AppState, view: &Workspace, kind: &
         _ => (),
     });
     tokio::time::timeout(std::time::Duration::from_secs(300), call).await.map_err(|_| "模型等待超时，请重试或换模型".to_string())??;
-    if finish == "length" { return Err("模型回复被截断，请缩小处理范围后重试".into()); }
+    crate::youzi::provider::check_finish(&finish)?;
     Ok((Some(answer), result))
 }
 

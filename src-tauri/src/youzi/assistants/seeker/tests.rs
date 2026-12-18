@@ -1357,6 +1357,14 @@ fn review_notes_sit_on_their_blocks_and_go_when_taken_or_done() {
     assert_eq!(skipped, 1);
     assert_eq!(found.iter().map(|n| (n.target.as_str(), n.edit.as_deref())).collect::<Vec<_>>(), [("", None), (pa.as_str(), Some("整理了 300 篇笔记")), (pb.as_str(), None), (project.id.as_str(), None)]);
     assert_eq!(model::add_notes(&c, "cn", "review", &[], found).unwrap(), 4);
+    for bad in [r#"{"notes":[{}]}"#, r#"{"notes":[{"id":"P99","comment":"找不到"}]}"#] {
+        assert!(model::notes_from("review", bad, &d, &[]).is_err());
+        assert_eq!(stored(&c, "cn").unwrap().unwrap().notes.len(), 4);
+    }
+    assert!(model::notes_from("review", r#"{"notes":[]}"#, &d, &[]).unwrap().0.is_empty());
+    assert!(model::add_notes(&c, "cn", "review", &[], vec![Note { id: "bad".into(), kind: "review".into(), target: "不存在的要点".into(), comment: "建议".into(), edit: None }]).is_err());
+    assert_eq!(stored(&c, "cn").unwrap().unwrap().notes.len(), 4);
+    assert!(model::notes_from("polish", &serde_json::json!({"edits":[{"id":short(&pa)}]}).to_string(), &d, std::slice::from_ref(&pa)).is_err());
     // 润色要点: only the chosen points
     let answer = serde_json::json!({"edits": [{"id": short(&pa), "text": "新的", "why": "更具体"}, {"id": short(&pb), "text": "没选的"}]}).to_string();
     let (found, skipped) = model::notes_from("polish", &answer, &d, std::slice::from_ref(&pa)).unwrap();

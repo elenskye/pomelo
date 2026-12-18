@@ -44,18 +44,22 @@ pub(super) fn reply_room(route: &Route, need: i64, level: &Level) -> i64 {
 pub(super) async fn ask(route: &Route, level: &Level, system: String, user: String, images: Vec<Image>, max: i64) -> Result<(String, bool), String> {
     let mut msg = Msg::new("user", &user);
     msg.images = images;
-    let (mut out, mut cut) = (String::new(), false);
+    let (mut out, mut finish) = (String::new(), String::new());
     // each chunk's request is its own: no cache to write
     let opts = Options { max_tokens: Some(max), thinking: Some(level.thinking()), effort: level.effort(), one_off: true, room_fixed: true, ..Default::default() };
     provider::stream(route.target.clone(), vec![Msg::new("system", &system), msg], opts, |e| match e {
         Event::Content(t) => out.push_str(&t),
-        Event::Finished(r) => cut = r == "length",
+        Event::Finished(r) => finish = r,
         #[cfg(test)]
         Event::Usage { prompt, completion, .. } => tests::used(&route.name, prompt, completion),
         _ => {}
     })
     .await?;
-    Ok((out, cut))
+    if finish == "length" {
+        return Ok((out, true));
+    }
+    crate::youzi::provider::check_finish(&finish)?;
+    Ok((out, false))
 }
 
 /// A Supervisor request. When Alibaba's content check turns it down (Qwen through OpenRouter or Aliyun, on

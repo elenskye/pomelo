@@ -474,9 +474,11 @@ pub fn summary_prompt(w: &Workspace, bank: &Bank, reviews: &[&Review], prep: Opt
 }
 
 pub fn parse_prep(v: &Value, bank: &Bank) -> Result<(Vec<String>, Vec<Follow>, String, String), String> {
+    let questions = v["questions"].as_array().ok_or("速查卡缺少有效的挑题数组")?;
+    let follows = v["follows"].as_array().ok_or("速查卡缺少有效的追问数组")?;
     let ids: Vec<&str> = bank.questions.iter().map(|q| q.id.as_str()).collect();
     let mut picked: Vec<String> = vec![];
-    for raw in v["questions"].as_array().into_iter().flatten() {
+    for raw in questions {
         let raw = raw.as_str().map(str::trim).unwrap_or("");
         let found = if ids.contains(&raw) { Some(raw) } else { ids.iter().filter(|id| raw.contains(**id)).max_by_key(|id| id.len()).copied() };
         if let Some(id) = found.filter(|id| !picked.iter().any(|x| x == id)) {
@@ -485,7 +487,7 @@ pub fn parse_prep(v: &Value, bank: &Bank) -> Result<(Vec<String>, Vec<Follow>, S
     }
     picked.truncate(PICK_MAX);
     let text = |x: &Value, k: &str| x[k].as_str().map(str::trim).unwrap_or("").to_string();
-    let follows: Vec<Follow> = v["follows"].as_array().into_iter().flatten().map(|f| Follow { about: text(f, "about"), category: Some(text(f, "category")).filter(|c| CATEGORIES.contains(&c.as_str())).unwrap_or_else(|| "简历题".into()), question: text(f, "question"), answer: text(f, "answer"), saved: None }).filter(|f| !f.question.is_empty()).take(FOLLOW_MAX).collect();
+    let follows: Vec<Follow> = follows.iter().map(|f| Follow { about: text(f, "about"), category: Some(text(f, "category")).filter(|c| CATEGORIES.contains(&c.as_str())).unwrap_or_else(|| "简历题".into()), question: text(f, "question"), answer: text(f, "answer"), saved: None }).filter(|f| !f.question.is_empty()).take(FOLLOW_MAX).collect();
     let sheet = text(v, "sheet");
     if sheet.is_empty() {
         return Err("模型没有写出速查卡，请重试".into());
@@ -536,6 +538,9 @@ pub fn summary_prompt_with(part: &str, w: &Workspace, bank: &Bank, reviews: &[&R
 }
 
 pub fn parse_summary(v: &Value, reviews: &[&Review], bank: &Bank) -> Result<Analysis, String> {
+    for (key, title) in [("hits", "命中"), ("misses", "遗漏"), ("questions", "题目"), ("rules", "规则")] {
+        if !v[key].is_array() { return Err(format!("复盘缺少有效的{title}数组")); }
+    }
     let asked: Vec<(String, usize)> = reviews.iter().flat_map(|r| (0..r.items.len()).map(|i| (r.id.clone(), i))).collect();
     let text = |x: &Value, k: &str| x[k].as_str().map(str::trim).unwrap_or("").to_string();
     let index = |x: &Value| x["asked"].as_u64().or_else(|| x["asked"].as_str().and_then(|s| s.trim_start_matches('问').trim().parse().ok())).map(|n| n as usize).filter(|n| *n >= 1 && *n <= asked.len()).map(|n| n - 1);

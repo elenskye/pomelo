@@ -284,8 +284,35 @@ fn translate_with_terms_and_read_through() {
     }
     tauri::async_runtime::block_on(read_through(&Report::none(), &dir, &mut each, &models(3))).unwrap();
     assert_eq!((each.supervisor_requests, each.read_notes[0].as_str()), (asked, "每篇文章只有一块，也没有漏译的英文词，不用通读"));
+    for marker in ["失败测试", "T3空回复测试", "T3截断测试"] {
+        let mut broken = Job { read_through: false, read_notes: vec![], ..job.clone() };
+        let first = broken.chunks.iter().find(|c| c.tr != State::Skipped).unwrap().chunk.start;
+        let path = chunk_file(&dir, first, "tr");
+        let original = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("{original}\n{marker}")).unwrap();
+        tauri::async_runtime::block_on(read_through(&Report::none(), &dir, &mut broken, &models(3))).unwrap();
+        assert!(broken.read_notes[0].contains("读了 0 段，失败 1 段"), "{:?}", broken.read_notes);
+        assert!(broken.read_notes.iter().any(|n| n.contains("第 1") && n.contains("块通读失败")), "{:?}", broken.read_notes);
+        std::fs::write(path, original).unwrap();
+    }
     let l = log(&job, "完成");
     assert!(l.contains("| 翻译 |") && l.contains("不翻") && l.contains("## 通读") && l.contains("术语表：1 条"), "{l}");
+}
+
+#[test]
+fn t3_read_through_counts_the_successes_and_names_the_failed_blocks() {
+    let dir = crate::db::tests::temp_dir("pub2md-read-failure");
+    let (mut job, _) = job_for(&dir, "One paragraph.\n\nAnother paragraph.", Steps::Translate);
+    job.chunks = (0..2).map(|i| ChunkJob { chunk: Chunk { start: i, end: i + 1, part: Part::Body, article: 1, note: String::new() }, tr: State::Done, state: State::Done, ..Default::default() }).collect();
+    let text = format!("{} 还有 untranslated 词。", "已经译好。".repeat(700));
+    std::fs::create_dir_all(chunk_file(&dir, 0, "tr").parent().unwrap()).unwrap();
+    std::fs::write(chunk_file(&dir, 0, "tr"), &text).unwrap();
+    std::fs::write(chunk_file(&dir, 1, "tr"), format!("{text} T3截断测试")).unwrap();
+    let mut m = models(2);
+    m.sup.window = 8192;
+    tauri::async_runtime::block_on(read_through(&Report::none(), &dir, &mut job, &m)).unwrap();
+    assert!(job.read_notes[0].contains("读了 1 段，失败 1 段"), "{:?}", job.read_notes);
+    assert!(job.read_notes.iter().any(|n| n.contains("第 2 块通读失败")), "{:?}", job.read_notes);
 }
 
 #[test]

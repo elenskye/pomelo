@@ -218,9 +218,10 @@ const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// One answer, whole, within `ANSWER_LIMIT` (`max_tokens` already has room for thinking).
 pub(crate) async fn ask(target: &provider::Target, messages: Vec<Msg>, max_tokens: i64, thinking: bool, effort: Option<String>) -> Result<(String, Option<(i64, i64)>), String> {
-    let (mut out, mut usage) = (String::new(), None);
+    let (mut out, mut usage, mut finish) = (String::new(), None, String::new());
     let streamed = provider::stream(target.clone(), messages, Options { max_tokens: Some(max_tokens), thinking: Some(thinking), effort, ..Default::default() }, |e| match e {
         Event::Content(t) => out.push_str(&t),
+        Event::Finished(r) => finish = r,
         Event::Usage { prompt, completion, .. } => usage = Some((prompt, completion)),
         _ => {}
     });
@@ -228,6 +229,7 @@ pub(crate) async fn ask(target: &provider::Target, messages: Vec<Msg>, max_token
         Ok(r) => r?,
         Err(_) => return Err("模型 5 分钟都没写完（云端可能正忙），请稍后再试。".into()),
     }
+    provider::check_finish(&finish)?;
     Ok((out.trim().to_string(), usage))
 }
 
@@ -313,6 +315,18 @@ pub fn youzi_brief_set(state: State<AppState>, enabled: bool, model: Option<Stri
 mod tests {
     use super::*;
     use crate::youzi::store::tests::memory_db;
+
+    #[test]
+    fn t3_brief_rejects_incomplete_reply() {
+        let target = provider::Target::Mock { thinking: false, bill: None };
+        for (text, error) in [("T3截断测试", "截断"), ("T3内容过滤测试", "审核")] {
+            let r = tauri::async_runtime::block_on(ask(&target, vec![Msg::new("system", MARK), Msg::new("user", text)], 100, false, None));
+            assert!(r.unwrap_err().contains(error));
+        }
+        for reason in ["", "stop", "end_turn"] {
+            assert!(provider::check_finish(reason).is_ok());
+        }
+    }
 
     #[test]
     fn one_a_day_rewrites_keep_the_old_text_and_settings_default_on() {

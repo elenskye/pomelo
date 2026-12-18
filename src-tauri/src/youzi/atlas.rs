@@ -840,6 +840,11 @@ pub fn parse(reply: &str, snap: &Snapshot) -> Result<Vec<Scene>, String> {
             out.push(Scene { key: key.to_string(), lines, refs, topics, plan: None, quotes });
         }
     }
+    for (key, title) in [("prologue", "序章"), ("finale", "终章")] {
+        if snap.offered.iter().any(|k| k == key) && !out.iter().any(|s| s.key == key && !s.lines.is_empty()) {
+            return Err(format!("模型没有写出{title}。"));
+        }
+    }
     if out.iter().all(|s| s.key == "writing") {
         return Err("模型没写出任何一幕。".into());
     }
@@ -852,15 +857,14 @@ fn read(reply: &str, finish: &str, snap: &Snapshot) -> Result<Vec<Scene>, (Strin
         let cut = if finish == "length" { "，回复的长度都用在思考上了" } else { "" };
         return Err((format!("模型没有写出各幕（回复是空的{cut}）。"), "上一次你什么都没输出。这次直接输出 JSON。".into()));
     }
+    if let Err(e) = super::provider::check_finish(finish) {
+        return Err((e, "上一次回复没有写完。这次写短一些，每幕一句话，直接输出完整 JSON。".into()));
+    }
     parse(reply, snap).map_err(|e| {
-        if finish == "length" {
-            ("模型写各幕时到了回复长度的上限，没写完。".into(), "上一次写到一半就到了回复长度的上限。这次写短一些：每一幕一句话，不要解释，直接输出 JSON。".into())
-        } else {
-            let hint = format!("上一次的输出读不出来：{}。这次只输出一个合法的 JSON 对象，从 {{ 开始、到 }} 结束，不要代码块和别的文字；话里要引用原话时用「」，不要用英文双引号。", e.trim_end_matches('。'));
-            // what it did write, so the reason can be told from Atlas's page
-            let shown = if e == NOT_JSON { format!("{NOT_JSON}，它回的开头是：{}", clip(reply, 60)) } else { e };
-            (shown, hint)
-        }
+        let hint = format!("上一次的输出读不出来：{}。这次只输出一个合法的 JSON 对象，从 {{ 开始、到 }} 结束，不要代码块和别的文字；话里要引用原话时用「」，不要用英文双引号。", e.trim_end_matches('。'));
+        // what it did write, so the reason can be told from Atlas's page
+        let shown = if e == NOT_JSON { format!("{NOT_JSON}，它回的开头是：{}", clip(reply, 60)) } else { e };
+        (shown, hint)
     })
 }
 

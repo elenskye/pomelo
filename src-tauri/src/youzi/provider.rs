@@ -323,6 +323,15 @@ pub fn body(target: &Target, messages: &[Msg], opts: &Options) -> Value {
     b
 }
 
+/// Explicitly incomplete replies from a model. Some services omit the finish reason.
+pub(crate) fn check_finish(reason: &str) -> Result<(), String> {
+    match reason {
+        "length" => Err("模型回复被截断".into()),
+        "content_filter" => Err("模型回复被内容审核拦下".into()),
+        _ => Ok(()),
+    }
+}
+
 /// Streams one reply, calling `on` for every event in arrival order. Ok(()) = the stream ended
 /// properly ([DONE]; cloud also needs a finish reason). Cancel by dropping / aborting the task.
 pub async fn stream(target: Target, messages: Vec<Msg>, opts: Options, mut on: impl FnMut(Event) + Send) -> Result<(), String> {

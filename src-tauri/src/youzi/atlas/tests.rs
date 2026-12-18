@@ -129,7 +129,7 @@ fn moments_keep_a_copied_line_only_when_it_is_really_there() {
     assert_eq!(m.quotes, [Quote { key: "article:1".into(), text: "旅行的意义，是把日常换一个地方过。".into() }]);
     assert_eq!(m.lines, ["一年写下来，你比自己想的更会看见平常的日子。"]);
     // a made-up line falls back to the first sentence
-    let reply = r#"{"scenes":[{"key":"writing-moments","lines":[],"refs":["article:2"],"quotes":[{"key":"article:2","text":"浪很小。"}]}]}"#;
+    let reply = r#"{"scenes":[{"key":"writing-moments","lines":[],"refs":["article:2"],"quotes":[{"key":"article:2","text":"浪很小。"}]},{"key":"finale","lines":["见字如面。"]}]}"#;
     assert_eq!(parse(reply, &snap).unwrap()[1].quotes[0].text, "风很大。");
     // nothing told but the numbers: not a reply
     assert!(parse(r#"{"scenes":[{"key":"writing","lines":["……"]}]}"#, &snap).is_err());
@@ -164,12 +164,12 @@ fn parse_keeps_only_what_the_snapshot_has() {
         ..Default::default()
     };
     let reply = r#"好的：```json
-{"scenes":[{"key":"finale","lines":["信"]},{"key":"moments","lines":["几件事"],"refs":["trip:3","note:1","goal:4","goal:4","x:9"]},{"key":"works","lines":["没给这一幕"]},{"key":"echo","lines":["回声"],"refs":["note:2","note:1"]},{"key":"prologue","lines":["  ",""]}]}
+{"scenes":[{"key":"finale","lines":["信"]},{"key":"moments","lines":["几件事"],"refs":["trip:3","note:1","goal:4","goal:4","x:9"]},{"key":"works","lines":["没给这一幕"]},{"key":"echo","lines":["回声"],"refs":["note:2","note:1"]},{"key":"prologue","lines":["开场"]}]}
 ```"#;
     let out = parse(reply, &snap).unwrap();
-    assert_eq!(out.iter().map(|x| x.key.as_str()).collect::<Vec<_>>(), ["moments", "echo", "finale"]); // the journey's order; empty ones go
-    assert_eq!(out[0].refs, ["goal:4", "trip:3"]); // only moments' kinds, by date
-    assert_eq!(out[1].refs, ["note:1", "note:2"]);
+    assert_eq!(out.iter().map(|x| x.key.as_str()).collect::<Vec<_>>(), ["prologue", "moments", "echo", "finale"]); // the journey's order
+    assert_eq!(out[1].refs, ["goal:4", "trip:3"]); // only moments' kinds, by date
+    assert_eq!(out[2].refs, ["note:1", "note:2"]);
     assert!(parse("不是 JSON", &snap).is_err());
     assert!(parse(r#"{"scenes":[{"key":"works","lines":["x"]}]}"#, &snap).is_err());
 }
@@ -191,7 +191,7 @@ fn prologue_keeps_this_years_dated_records_by_date() {
         ],
         ..Default::default()
     };
-    let reply = r#"{"scenes":[{"key":"prologue","lines":["开场"],"refs":["note:1","note:2","book:3","day:4","note:1","trip:5","goal:6","talk:7","offer:8"]}]}"#;
+    let reply = r#"{"scenes":[{"key":"prologue","lines":["开场"],"refs":["note:1","note:2","book:3","day:4","note:1","trip:5","goal:6","talk:7","offer:8"]},{"key":"finale","lines":["再见"]}]}"#;
     let out = parse(reply, &snap).unwrap();
     // last year's note and the undated book go; at most five, then by date
     assert_eq!(out[0].refs, ["day:4", "trip:5", "goal:6", "talk:7", "note:1"]);
@@ -211,17 +211,17 @@ fn topics_get_a_known_kind_and_are_counted_here() {
     };
     // an unknown kind → other; a note isn't a conversation; a conversation counts once; an empty topic goes;
     // the model's own count is ignored; the name is cut
-    let reply = r#"{"scenes":[{"key":"talks","lines":["聊了不少"],"topics":[
+    let reply = r#"{"scenes":[{"key":"prologue","lines":["开场"]},{"key":"talks","lines":["聊了不少"],"topics":[
             {"name":"塔罗","kind":"tarot","refs":["talk:4"],"n":99},
             {"name":"做饭","kind":"cook","refs":["talk:1","talk:2","note:9","talk:1"]},
             {"name":"求职和面试的那些事","kind":" work ","refs":["talk:3","talk:2"]},
             {"name":"空的","kind":"pet","refs":["talk:77"]}]},{"key":"finale","lines":["一","二","三","四","五"]}]}"#;
     let out = parse(reply, &snap).unwrap();
-    let t = &out[0].topics;
+    let t = &out[1].topics;
     assert_eq!(t.iter().map(|x| (x.name.as_str(), x.kind.as_str(), x.n)).collect::<Vec<_>>(), [("做饭", "cook", 2), ("塔罗", "other", 1), ("求职和面试的", "work", 1)]);
     assert_eq!(t[0].refs, ["talk:1", "talk:2"]);
-    assert_eq!(out[1].lines.len(), 4); // 终章 may say a little more
-    assert!(out[1].topics.is_empty());
+    assert_eq!(out[2].lines.len(), 4); // 终章 may say a little more
+    assert!(out[2].topics.is_empty());
     // the mock model's topics come through the same check
     let user = "【可以写的幕】\n- prologue 序章：x\n- talks 和柚子聊的事：x\n- finale 终章：x\n\n【可以引用的记录】\n- talk:1（2026 年 4 月 1 日） 番茄炒蛋\n- talk:2（2026 年 4 月 1 日） 便当\n- talk:3（2026 年 4 月 1 日） 面试\n\n【刚写的信】\n信";
     let mock = parse(&mock_reply(user), &snap).unwrap();
@@ -245,13 +245,17 @@ fn replies_in_other_shapes_are_still_read() {
     assert_eq!(out.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(), ["prologue", "talks", "finale"]);
     assert_eq!(out[1].topics, [Topic { name: "吃的".into(), kind: "cook".into(), n: 2, refs: vec!["talk:1".into(), "talk:2".into()] }]);
     // the list alone; 「“ ”」 around the strings
-    assert_eq!(parse(r#"[{"key":"prologue","lines":["开场"]}]"#, &snap).unwrap().len(), 1);
-    assert_eq!(parse("{“scenes”:[{“key”:“finale”,“lines”:[“再见”]}]}", &snap).unwrap()[0].lines, ["再见"]);
+    assert_eq!(parse(r#"[{"key":"prologue","lines":["开场"]},{"key":"finale","lines":["再见"]}]"#, &snap).unwrap().len(), 2);
+    assert_eq!(parse("{“scenes”:[{“key”:“prologue”,“lines”:[“开场”]},{“key”:“finale”,“lines”:[“再见”]}]}", &snap).unwrap()[1].lines, ["再见"]);
+    for (reply, missing) in [(r#"[{"key":"prologue","lines":["开场"]}]"#, "终章"), (r#"[{"key":"finale","lines":["再见"]}]"#, "序章"), (r#"[{"key":"prologue","lines":[" "]},{"key":"finale","lines":["再见"]}]"#, "序章")] {
+        assert!(read(reply, "stop", &snap).unwrap_err().0.contains(missing));
+    }
+    assert!(read(keyed, "length", &snap).is_err());
     // one scene alone, or a list of topics, isn't the scenes
     assert_eq!(parse(r#"{"key":"prologue","lines":["开场"]}"#, &snap).unwrap_err(), NOT_JSON);
     // why a reply gave nothing, as the user is told
     assert!(read("", "length", &snap).unwrap_err().0.contains("回复是空的，回复的长度都用在思考上了"));
-    assert!(read(r#"{"scenes":[{"key":"prologue","lines":["开"#, "length", &snap).unwrap_err().0.contains("上限"));
+    assert!(read(r#"{"scenes":[{"key":"prologue","lines":["开"#, "length", &snap).unwrap_err().0.contains("截断"));
     let (shown, hint) = read("我写不出来", "stop", &snap).unwrap_err();
     assert!(shown == format!("{NOT_JSON}，它回的开头是：我写不出来") && hint.contains("英文双引号"));
     assert!(read(keyed, "stop", &snap).is_ok());

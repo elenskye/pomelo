@@ -32,7 +32,31 @@ pub fn tidy_needed(conn: &Connection) -> Result<Option<&'static str>, String> {
     if last.is_some_and(|l| days_between(&l, &today) < 1) {
         return Ok(None);
     }
+    if store::pref_get::<Failed>(conn, FAILED_PREF)?.is_some_and(|f| f.day == today && f.times >= TRIES) {
+        return Ok(None);
+    }
     Ok((pinned(conn)?.len() > PINNED_MAX).then_some("full"))
+}
+
+/// Failed 整理 in a row on one day: the pass runs every minute and each try is a paid call.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct Failed { day: String, times: u32 }
+const FAILED_PREF: &str = "memo.tidyFailed";
+const TRIES: u32 = 3;
+
+/// After a try: the error to show once it has given up (until I ask again, or tomorrow).
+pub fn tidy_tried(conn: &Connection, result: &Result<(), String>) -> Result<Option<String>, String> {
+    let day = today(conn)?;
+    let before = store::pref_get::<Failed>(conn, FAILED_PREF)?.filter(|f| f.day == day && f.times < TRIES).map_or(0, |f| f.times);
+    let times = if result.is_ok() { 0 } else { before + 1 };
+    if times > 0 || before > 0 {
+        store::pref_set(conn, FAILED_PREF, &Failed { day, times })?;
+    }
+    if times < TRIES {
+        return Ok(None);
+    }
+    store::pref_set(conn, TIDY_PREF, &false)?;
+    Ok(result.as_ref().err().cloned())
 }
 
 pub(super) fn days_between(from: &str, to: &str) -> i64 {
@@ -73,22 +97,23 @@ pub struct Tidied {
 
 /// The model's ops applied one by one (a bad one is skipped), then the stale ones archived: one undoable step by the caller.
 pub fn apply_tidy(conn: &Connection, reason: &str, reply: &str, day: &str) -> Result<Tidied, String> {
-    let json = reply.find('{').and_then(|a| reply.rfind('}').map(|b| &reply[a..=b])).unwrap_or("{}");
+    let json = reply.find('{').and_then(|a| reply.rfind('}').map(|b| &reply[a..=b])).ok_or("整理结果没有 JSON")?;
     let v: Value = serde_json::from_str(json).map_err(|e| format!("整理的结果读不懂：{e}"))?;
+    let ops = v["ops"].as_array().ok_or("整理结果缺少 ops 数组")?;
     let stale_now = stale(conn, day)?;
     let tx = Tx::begin(conn)?;
     tx.execute("INSERT INTO memo_tidies (reason) VALUES (?1)", [reason]).map_err(err)?;
     let by = By { who: "tidy", message: None, tidy: Some(tx.last_insert_rowid()) };
     let mut out = Tidied::default();
-    for op in v["ops"].as_array().cloned().unwrap_or_default() {
+    for op in ops {
         let kind = op["op"].as_str().unwrap_or("");
         let r = match kind {
-            "merge" => merge(&tx, &ids_of(&op), op["content"].as_str().unwrap_or(""), op["group"].as_str().and_then(|g| group_named(&tx, g).ok()), by).map(|m| format!("合并成：{}", m.content)),
-            "edit" => match int(&op, "id") {
+            "merge" => merge(&tx, &ids_of(op), op["content"].as_str().unwrap_or(""), op["group"].as_str().and_then(|g| group_named(&tx, g).ok()), by).map(|m| format!("合并成：{}", m.content)),
+            "edit" => match int(op, "id") {
                 Some(id) => get(&tx, id).and_then(|b| edit(&tx, id, op["content"].as_str(), None, by).map(|m| format!("改写：{} → {}", b.content, m.content))),
                 None => Err("没有编号".into()),
             },
-            "archive" | "pin" => match int(&op, "id") {
+            "archive" | "pin" => match int(op, "id") {
                 Some(id) => set_layer(&tx, id, if kind == "pin" { "pinned" } else { "archive" }, by).map(|m| format!("{}：{}", if m.pinned() { "挪回常驻" } else { "挪到档案" }, m.content)),
                 None => Err("没有编号".into()),
             },
@@ -98,6 +123,9 @@ pub fn apply_tidy(conn: &Connection, reason: &str, reply: &str, day: &str) -> Re
             Ok(c) => out.changes.push(c),
             Err(e) => out.skipped.push(format!("{op}：{e}")),
         }
+    }
+    if !ops.is_empty() && out.changes.is_empty() {
+        return Err("整理结果没有可执行的操作".into());
     }
     for id in stale_now {
         match get(&tx, id) {
@@ -164,13 +192,16 @@ pub async fn tidy_pass(app: &AppHandle, target: &super::super::provider::Target,
     let Some(reason) = st.youzi.with_db(|c| tidy_needed(c))? else { return Ok(()) };
     let day = st.youzi.with_db(|c| today(c))?;
     let (material, part) = st.youzi.with_db(|c| Ok((tidy_material(c, &day)?, super::super::prompts::part(c, TIDY_KEY))))?;
-    let mut reply = String::new();
+    let (mut reply, mut finish) = (String::new(), String::new());
     super::super::provider::stream(target.clone(), vec![super::super::provider::Msg::new("system", &tidy_prompt(&part)), super::super::provider::Msg::new("user", &material)], opts, |e| {
-        if let super::super::provider::Event::Content(t) = e {
-            reply.push_str(&t);
+        match e {
+            super::super::provider::Event::Content(t) => reply.push_str(&t),
+            super::super::provider::Event::Finished(r) => finish = r,
+            _ => {}
         }
     })
     .await?;
+    super::super::provider::check_finish(&finish)?;
     let t = st.with_youzi_undo("柚子：整理记忆本", |c| apply_tidy(c, reason, &reply, &day))?;
     st.youzi.with_db(|c| {
         store::pref_set(c, TIDY_PREF, &false)?;

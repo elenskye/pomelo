@@ -20,6 +20,23 @@ pub(super) async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options
         return Err(failure::INSPECTED.into());
     }
     let system = messages.first().filter(|m| m.role == "system").map_or("", |m| m.content.as_str());
+    #[cfg(test)]
+    if [super::super::tidy::MARK, super::super::brief::MARK, super::super::yearly::MONTH_MARK, super::super::yearly::PIECE_MARK, super::super::assistants::translate::MARK, super::super::assistants::pub2md::prompts::READ].iter().any(|m| system.starts_with(*m)) {
+        if last.contains("T3截断测试") {
+            on(Event::Content(if system.starts_with(super::super::assistants::pub2md::prompts::READ) { r#"{"fixes":[]}"#.into() } else { "残缺正文".into() }));
+            on(Event::Finished("length".into()));
+            return Ok(());
+        }
+        if last.contains("T3内容过滤测试") {
+            on(Event::Finished("content_filter".into()));
+            return Ok(());
+        }
+        if last.contains("T3空回复测试") {
+            on(Event::Content("  ".into()));
+            on(Event::Finished("stop".into()));
+            return Ok(());
+        }
+    }
     let flat: String = last.chars().filter(|c| !c.is_whitespace()).collect();
     let tools = !opts.tools.is_empty();
     // a tool said something is missing: ask (a fill-in); answered: the call again with it; loaded: call what was wanted

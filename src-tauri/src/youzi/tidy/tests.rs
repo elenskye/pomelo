@@ -118,12 +118,45 @@ fn summaries_parse_and_give_up_after_three_failures() {
     sync(&c, s, &at(1, 3, 0)).unwrap();
     let id = segments(&c, s).unwrap()[0].id;
     for _ in 0..2 {
-        failed(&c, id).unwrap();
+        assert!(save_summary(&c, id, "话题：空摘要").is_err());
     }
     assert_eq!(states(&c, s), ["closed"]);
-    failed(&c, id).unwrap();
+    assert!(save_summary(&c, id, " ").is_err());
     assert_eq!(states(&c, s), ["done"]);
     assert!(jobs(&c, s, &at(1, 3, 0)).unwrap().is_empty());
+    say(&c, s, "user", &"新消息".repeat(20), &at(2, 1, 0));
+    assert_eq!(raw_from(&c, s, 1).unwrap(), 2);
+    assert!(earlier(&c, s, 2).unwrap().text().unwrap().contains("Elen：你好"));
+    assert!(jobs(&c, s, &at(30, 3, 0)).unwrap().is_empty());
+    let old = Job::Week { period: "2026-09-28".into(), had: None, ids: vec![id], text: String::new() };
+    save_fold(&c, s, &old, "旧版本合并的摘要").unwrap();
+    assert!(earlier(&c, s, 2).unwrap().text().unwrap().contains("Elen：你好"));
+}
+
+#[test]
+fn t3_cut_folds_leave_old_digests_and_sources() {
+    let c = memory_db();
+    let s = crate::youzi::talk::main_id(&c).unwrap();
+    say(&c, s, "user", "原文", &at(1, 1, 0));
+    sync(&c, s, &at(1, 3, 0)).unwrap();
+    let seg = segments(&c, s).unwrap()[0].id;
+    save_summary(&c, seg, "话题：原文\n旧摘要").unwrap();
+    let job = Job::Week { period: "2026-09-28".into(), had: None, ids: vec![], text: "先前摘要".into() };
+    save_fold(&c, s, &job, "先前的周摘要").unwrap();
+    let week = digest(&c, s, "week", "2026-09-28").unwrap().unwrap();
+    let target = Target::Mock { thinking: false, bill: None };
+    let cut = Job::Week { period: "2026-09-28".into(), had: Some(week.1.clone()), ids: vec![seg], text: "T3截断测试".into() };
+    let r = tauri::async_runtime::block_on(write(&target, Options::default(), &cut, &Parts::default()));
+    assert!(save(&c, s, &cut, r).is_err());
+    assert_eq!(digest(&c, s, "week", "2026-09-28").unwrap(), Some(week.clone()));
+    assert_eq!(c.query_row("SELECT digest_id FROM talk_segments WHERE id = ?1", [seg], |r| r.get::<_, Option<i64>>(0)).unwrap(), None);
+    let previous = Job::Month { period: "2026-10".into(), had: None, ids: vec![], text: "旧的月摘要".into() };
+    save_fold(&c, s, &previous, "先前的月摘要").unwrap();
+    let cut = Job::Month { period: "2026-10".into(), had: Some("先前的月摘要".into()), ids: vec![week.0], text: "T3截断测试".into() };
+    let r = tauri::async_runtime::block_on(write(&target, Options::default(), &cut, &Parts::default()));
+    assert!(save(&c, s, &cut, r).is_err());
+    assert_eq!(digest(&c, s, "month", "2026-10").unwrap().unwrap().1, "先前的月摘要");
+    assert_eq!(c.query_row("SELECT month_id FROM talk_digests WHERE id = ?1", [week.0], |r| r.get::<_, Option<i64>>(0)).unwrap(), None);
 }
 
 #[test]

@@ -172,7 +172,7 @@ fn a_tidy_applies_what_it_may_and_archives_the_stale() {
     assert_eq!((h[0].by.as_str(), h[0].tidy_id.is_some()), ("tidy", true));
     assert!(tidy_line(&t).starts_with("整理了一遍记忆本，改了 2 处：\n\n- 合并成：叫我小柚"));
     assert_eq!(tidy_line(&Tidied::default()), "整理了一遍记忆本，没有要改的。");
-    assert!(apply_tidy(&c, "asked", "没什么要改的", "2026-12-01").unwrap().changes.is_empty());
+    assert!(apply_tidy(&c, "asked", r#"{"ops":[]}"#, "2026-12-01").unwrap().changes.is_empty());
 }
 
 #[test]
@@ -187,8 +187,16 @@ fn when_a_tidy_is_needed() {
         add(&c, g, &format!("第 {i} 条"), "pinned", By::me()).unwrap();
     }
     assert_eq!(tidy_needed(&c).unwrap(), Some("full"));
+    store::pref_set(&c, TIDY_PREF, &true).unwrap();
+    for bad in ["普通文字", "{}", r#"{"ops":null}"#, r#"{"ops":{}}"#, r#"{"ops":[{}]}"#] {
+        assert!(apply_tidy(&c, "asked", bad, &today(&c).unwrap()).is_err(), "{bad}");
+        assert_eq!(tidy_needed(&c).unwrap(), Some("asked"));
+        assert_eq!(pinned(&c).unwrap().len(), PINNED_MAX + 1);
+        assert_eq!(c.query_row("SELECT count(*) FROM memo_tidies", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+    store::pref_set(&c, TIDY_PREF, &false).unwrap();
     // a 整理 brings 常驻 down to PINNED_MAX even when the model moved nothing (2.0 review)
-    let t = apply_tidy(&c, "full", "{}", &today(&c).unwrap()).unwrap();
+    let t = apply_tidy(&c, "full", r#"{"ops":[]}"#, &today(&c).unwrap()).unwrap();
     assert_eq!(pinned(&c).unwrap().len(), PINNED_MAX);
     assert_eq!(t.changes, ["挪到档案（常驻满了，最久没用到）：第 0 条"]);
     // over again the same day: not until tomorrow
@@ -200,6 +208,24 @@ fn when_a_tidy_is_needed() {
 
 /// 2.0 review: over PINNED_MAX after the model's ops, the longest unused (用到, else last changed) go to the archive, in
 /// the same step and the same changes; a full book's 整理 that changed nothing says nothing in the main conversation.
+#[test]
+fn a_tidy_that_keeps_failing_gives_up_for_the_day() {
+    let c = memory_db();
+    let g = gid(&c, "关于我");
+    for i in 0..=PINNED_MAX { add(&c, g, &format!("第 {i} 条"), "pinned", By::me()).unwrap(); }
+    store::pref_set(&c, TIDY_PREF, &true).unwrap();
+    let bad = Err("整理结果没有 JSON".to_string());
+    assert_eq!((tidy_tried(&c, &bad).unwrap(), tidy_tried(&c, &bad).unwrap(), tidy_needed(&c).unwrap()), (None, None, Some("asked")));
+    assert_eq!(tidy_tried(&c, &bad).unwrap().as_deref(), Some("整理结果没有 JSON"));
+    assert_eq!(tidy_needed(&c).unwrap(), None);
+    // asked again: three more tries; a good one clears the count
+    store::pref_set(&c, TIDY_PREF, &true).unwrap();
+    assert_eq!((tidy_needed(&c).unwrap(), tidy_tried(&c, &bad).unwrap()), (Some("asked"), None));
+    assert_eq!(tidy_tried(&c, &Ok(())).unwrap(), None);
+    store::pref_set(&c, TIDY_PREF, &false).unwrap();
+    assert_eq!(tidy_needed(&c).unwrap(), Some("full"));
+}
+
 #[test]
 fn a_tidy_keeps_the_pinned_layer_within_its_size() {
     let c = memory_db();
@@ -218,7 +244,7 @@ fn a_tidy_keeps_the_pinned_layer_within_its_size() {
     for i in 0..3 {
         add(&c, g, &format!("新的 {i}"), "pinned", By::me()).unwrap();
     }
-    let t = apply_tidy(&c, "full", "{}", "2026-12-02").unwrap();
+    let t = apply_tidy(&c, "full", r#"{"ops":[]}"#, "2026-12-02").unwrap();
     assert_eq!(t.changes, ["挪到档案（常驻满了，最久没用到）：第 3 条", "挪到档案（常驻满了，最久没用到）：第 4 条", "挪到档案（常驻满了，最久没用到）：第 5 条"]);
     // undone in one step with the rest of the 整理 (the caller's with_youzi_undo): one tidy, its history rows
     let tidy: i64 = c.query_row("SELECT max(id) FROM memo_tidies", [], |r| r.get(0)).unwrap();

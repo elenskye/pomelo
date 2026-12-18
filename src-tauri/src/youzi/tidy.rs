@@ -6,7 +6,7 @@
 //!   SEGMENT_TOKENS closes at its next reply; the open one closes once GAP_MIN minutes pass with nothing said.
 //! - A closed segment gets a topic (≤ 8 字) and a summary (≤ 300 字) from the 整理 preset (preference `tidy.model`, default
 //!   Flash 快答) in the background (`run`: every minute from youzi/mod.rs, one at a time); after 3 failures it counts as
-//!   done without one. Calls are billed like any other (provider.rs).
+//!   done with no summary; its original text goes into earlier context and is never folded. Calls are billed like any other (provider.rs).
 //! - Folding: done segments more than 14 days old and before the recent text merge into their week (`talk_digests`
 //!   week, by the local Monday); weeks more than 12 weeks old into their month (the month of their Thursday). A digest
 //!   that exists merges with what is new. The segments and weeks keep pointing at what they went into.
@@ -30,7 +30,7 @@ use crate::modules::common::{err, Tx};
 use crate::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const GAP_MIN: f64 = 30.0;
 pub const SEGMENT_TOKENS: i64 = 8000;
@@ -272,13 +272,23 @@ pub fn earlier(conn: &Connection, session: i64, from: i64) -> Result<Earlier, St
         items.push((format!("{} 那一周", md(&p)), c));
     }
     let mut st = conn
-        .prepare("SELECT date(started_at, 'localtime'), strftime('%w', started_at, 'localtime'), strftime('%H:%M', started_at, 'localtime'), topic, summary FROM talk_segments WHERE session_id = ?1 AND state = 'done' AND digest_id IS NULL AND summary <> '' AND last_id < ?2 ORDER BY first_id")
+        .prepare("SELECT date(started_at, 'localtime'), strftime('%w', started_at, 'localtime'), strftime('%H:%M', started_at, 'localtime'), topic, summary, first_id, last_id FROM talk_segments WHERE session_id = ?1 AND state = 'done' AND (digest_id IS NULL OR summary = '') AND last_id < ?2 ORDER BY first_id")
         .map_err(err)?;
-    for r in st.query_map(params![session, from], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))).map_err(err)? {
-        let (day, w, hm, topic, summary) = r.map_err(err)?;
+    for r in st.query_map(params![session, from], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?, r.get::<_, i64>(6)?))).map_err(err)? {
+        let (day, w, hm, topic, summary, first, last) = r.map_err(err)?;
         let w = WEEK[w.parse::<usize>().unwrap_or(0) % 7];
-        let topic = if topic.is_empty() { String::new() } else { format!(" · {topic}") };
-        items.push((format!("{} 周{w} {hm}{topic}", md(&day)), summary));
+        let (topic, text) = if summary.is_empty() {
+            let raw = lines(conn, session, first - 1, last)?.iter().map(|l| format!("{}：{}", who(&l.role), l.text)).collect::<Vec<_>>().join("\n\n");
+            // its end only: one long segment mustn't push the other summaries out
+            let raw = if estimate(&raw) > EARLIER_TOKENS / 4 {
+                let tail: String = raw.chars().rev().take((EARLIER_TOKENS / 4) as usize).collect::<Vec<_>>().into_iter().rev().collect();
+                format!("……{tail}")
+            } else { raw };
+            (" · 原文".into(), raw)
+        } else {
+            (if topic.is_empty() { String::new() } else { format!(" · {topic}") }, summary)
+        };
+        items.push((format!("{} 周{w} {hm}{topic}", md(&day)), text));
     }
     let mut dropped = 0;
     while items.iter().map(|(h, t)| estimate(h) + estimate(t)).sum::<i64>() > EARLIER_TOKENS && !items.is_empty() {
@@ -354,7 +364,7 @@ pub fn jobs(conn: &Connection, session: i64, now: &str) -> Result<Vec<Job>, Stri
     let mut st = conn
         .prepare(
             "SELECT id, date(ended_at, 'localtime', '-6 days', 'weekday 1'), date(started_at, 'localtime'), topic, summary FROM talk_segments
-             WHERE session_id = ?1 AND state = 'done' AND digest_id IS NULL AND last_id < ?2 AND julianday(?3) - julianday(ended_at) > ?4 ORDER BY first_id",
+             WHERE session_id = ?1 AND state = 'done' AND summary <> '' AND digest_id IS NULL AND last_id < ?2 AND julianday(?3) - julianday(ended_at) > ?4 ORDER BY first_id",
         )
         .map_err(err)?;
     let rows: Vec<(i64, String, String, String, String)> = st.query_map(params![session, from, now, WEEK_AFTER_DAYS], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
@@ -400,7 +410,8 @@ fn clip(s: &str, n: usize) -> String {
 pub fn save_summary(conn: &Connection, id: i64, reply: &str) -> Result<(), String> {
     let (topic, summary) = parse_summary(reply);
     if summary.is_empty() {
-        return failed(conn, id);
+        failed(conn, id)?;
+        return Err("模型没有写出摘要".into());
     }
     conn.execute("UPDATE talk_segments SET state = 'done', topic = ?1, summary = ?2 WHERE id = ?3 AND state = 'closed'", params![topic, summary, id]).map(|_| ()).map_err(err)
 }
@@ -481,13 +492,16 @@ pub fn request(job: &Job, parts: &Parts) -> (String, String) {
 /// One model call for a job: its text.
 pub async fn write(target: &Target, opts: Options, job: &Job, parts: &Parts) -> Result<String, String> {
     let (system, user) = request(job, parts);
-    let mut out = String::new();
+    let (mut out, mut finish) = (String::new(), String::new());
     provider::stream(target.clone(), vec![Msg::new("system", &system), Msg::new("user", &user)], opts, |e| {
-        if let Event::Content(t) = e {
-            out.push_str(&t);
+        match e {
+            Event::Content(t) => out.push_str(&t),
+            Event::Finished(r) => finish = r,
+            _ => {}
         }
     })
     .await?;
+    provider::check_finish(&finish)?;
     Ok(out)
 }
 
@@ -597,6 +611,15 @@ pub async fn run(app: AppHandle) {
     RUNNING.store(false, Ordering::SeqCst);
 }
 
+/// The 记忆本 page reads the book again after every try, and says why once it has given up.
+fn memo_tried(app: &AppHandle, result: &Result<(), String>) {
+    if let Err(e) = result {
+        eprintln!("[tidy] 记忆本：{e}");
+    }
+    let gave_up = app.state::<AppState>().youzi.with_db(|c| super::memory::tidy_tried(c, result)).unwrap_or_else(Some);
+    let _ = app.emit("youzi-memo", gave_up);
+}
+
 async fn pass(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
     if !st.youzi.is_open() {
@@ -624,7 +647,13 @@ async fn pass(app: &AppHandle) -> Result<(), String> {
     let memo = st.youzi.with_db(|c| super::memory::tidy_needed(c))?;
     if !jobs.is_empty() || memo.is_some() {
         let (code, parts) = st.youzi.with_db(|c| Ok((profile(c)?, Parts::read(c))))?;
-        let route = super::schedule::route(&st.youzi, Some(&code))?;
+        let route = match super::schedule::route(&st.youzi, Some(&code)) {
+            Ok(r) => r,
+            Err(e) => {
+                if memo.is_some() { memo_tried(app, &Err(e.clone())); }
+                return Err(e);
+            }
+        };
         // thinking and 强度 as the 整理 preset says (each job a call of its own)
         let opts = Options { thinking: Some(route.level.thinking()), effort: route.level.effort(), max_tokens: Some(2000 + if route.level.thinking() { room(route.window) } else { 0 }), ..Default::default() };
         for (s, job) in &jobs {
@@ -635,9 +664,8 @@ async fn pass(app: &AppHandle) -> Result<(), String> {
         }
         if memo.is_some() {
             let opts = Options { max_tokens: Some(4000 + if route.level.thinking() { room(route.window) } else { 0 }), ..opts.clone() };
-            if let Err(e) = super::memory::tidy_pass(app, &route.target, opts).await {
-                eprintln!("[tidy] 记忆本：{e}");
-            }
+            let result = super::memory::tidy_pass(app, &route.target, opts).await;
+            memo_tried(app, &result);
         }
         st.youzi.changed();
     }
