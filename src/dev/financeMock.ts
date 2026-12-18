@@ -187,11 +187,30 @@ const finTop = () => Math.min(1, ...fin.imports.map((b) => b.summary.sortOrder))
 /** The model takes a moment. */
 const finLater = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 400));
 let finImporter: { model: string | null; points: { text: string; on: boolean }[] } = { model: null, points: [] };
+const finImportErrors = new URLSearchParams(location.search).get("finance") === "import-errors";
+function finMatch(ids: number[], model: string, only: number[] | null, fail = false) {
+  let review = 0, failed = 0;
+  const errors: string[] = [];
+  for (const b of fin.imports.filter((b) => ids.includes(b.summary.id))) {
+    finHandlers.fin_import_batch({ id: b.summary.id });
+    for (const r of b.rows.filter((r) => ["pending", "ready"].includes(r.state) && r.draft.treatment !== "neutral" && r.draft.amount && r.draft.day && (!only || only.includes(r.id)) && (r.resolution !== "new" || r.ai?.duplicate === "distinct"))) {
+      const same = r.candidates.length > 0;
+      const duplicate = fail ? "error" : same ? "review" : "distinct";
+      const reason = fail ? "模型漏了这一笔" : same ? "同额日期接近，请核对商户" : "";
+      r.ai = { ...r.ai, model, duplicate, reason, target: null };
+      r.resolution = duplicate === "distinct" ? "new" : null;
+      if (duplicate !== "distinct") review++;
+      if (fail) { failed++; errors.push(`查重 · ${b.summary.name} · ${r.source.sheet} 第 ${r.source.rowNumber} 行：${reason}`); }
+    }
+  }
+  return { tidied: 0, linked: 0, review, failed, errors };
+}
 export const finHandlers: Record<string, (a: Args) => unknown> = {
   fin_range: (a) => {
     const from = String(a.from), to = String(a.to);
     if (!from || !to || from > to) throw "请检查开始和结束日期";
-    const entries = fin.entries.filter((e) => e.day <= to && (e.endDay ?? e.day) >= from && (!a.flow || e.flow === a.flow) && (!a.currency || e.currency === a.currency) && (!a.kind || a.kind === "all" || (a.kind === "none" ? e.kindId === null : e.kindId === Number(a.kind)))).sort((x, y) => y.day.localeCompare(x.day) || y.id - x.id);
+    const words = String(a.q ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    const entries = fin.entries.filter((e) => words.every((w) => (e.note ?? "").toLowerCase().includes(w)) && e.day <= to && (e.endDay ?? e.day) >= from && (!a.flow || e.flow === a.flow) && (!a.currency || e.currency === a.currency) && (!a.kind || a.kind === "all" || (a.kind === "none" ? e.kindId === null : e.kindId === Number(a.kind)))).sort((x, y) => y.day.localeCompare(x.day) || y.id - x.id);
     const totals = entries.map((e) => {
       const day = (d: string) => Date.parse(d + "T00:00:00Z") / 86400000;
       const first = day(e.day), last = day(e.endDay ?? e.day), days = last - first + 1;
@@ -204,7 +223,10 @@ export const finHandlers: Record<string, (a: Args) => unknown> = {
   youzi_importer: () => finImporter,
   youzi_importer_save: (a) => {
     const v = a.settings as typeof finImporter;
-    finImporter = { model: v.model, points: v.points.map((p) => ({ ...p, text: p.text.trim() })).filter((p) => p.text) };
+    const next = { model: v.model, points: v.points.map((p) => ({ ...p, text: p.text.trim().replace(/\s+/g, " ") })).filter((p) => p.text) };
+    if (next.points.length > 200) throw "提示词清单最多 200 条";
+    if (next.points.some((p) => [...p.text].length > 500)) throw "每条要点不超过 500 字";
+    finImporter = next;
     return finImporter;
   },
   // importer.rs: a file → a batch, read by the model. A screenshot has a preview; &finance=dbs is a PDF with a same-amount entry.
@@ -221,22 +243,12 @@ export const finHandlers: Record<string, (a: Args) => unknown> = {
     });
     const b: ImportBatch = { summary: { id: newId(), name, title: null, sortOrder: finTop(), source: dbs ? "dbs" : shot ? "wise" : "alipay", createdAt: now(), count: rows.length, pending: rows.length }, rows };
     fin.imports.push(b);
-    return finLater({ batch: b, preview: shot ? finScreenshotPreview : null, errors: [] });
+    return finLater({ batch: b, preview: shot ? finScreenshotPreview : null, errors: finImportErrors ? ["账单 第 1～2 行：漏读 1 行", "账单 第 3～4 行：漏读 1 行"] : [] });
   }),
   // candidates → 要你看; the rest 不是重复
   youzi_importer_match: undoable("Importer 查重", (a) => {
     const model = finModel(a.model);
-    let review = 0;
-    for (const b of fin.imports.filter((b) => (a.ids as number[]).includes(b.summary.id))) {
-      finHandlers.fin_import_batch({ id: b.summary.id });
-      for (const r of b.rows.filter((r) => ["pending", "ready"].includes(r.state) && r.draft.treatment !== "neutral" && r.draft.amount && r.draft.day)) {
-        const same = r.candidates.length > 0;
-        r.ai = { ...r.ai, model, duplicate: same ? "review" : "distinct", reason: same ? "同额日期接近，请核对商户" : "" };
-        if (same) review++;
-        else r.resolution = "new";
-      }
-    }
-    return finLater({ tidied: 0, linked: 0, review, errors: [] });
+    return finLater(finMatch(a.ids as number[], model, null, finImportErrors));
   }),
   // 再整理 under the 清单: the points in force go into the 备注, so it shows
   youzi_importer_tidy: undoable("Importer 再整理", (a) => {
@@ -248,12 +260,14 @@ export const finHandlers: Record<string, (a: Args) => unknown> = {
       for (const r of b.rows.filter((r) => r.state === "pending" && (!only || only.includes(r.id)))) {
         const doubt = r.source.issues.length > 0;
         if (said) r.draft.note = said;
-        r.ai = { ...r.ai, model, duplicate: r.ai?.duplicate ?? "", reason: r.ai?.reason ?? "", settled: !doubt, why: doubt ? "模拟整理：要你看一下" : null };
+        r.ai = { ...r.ai, model, duplicate: r.draft.treatment === "neutral" ? "" : r.ai?.duplicate ?? "", reason: r.draft.treatment === "neutral" ? "" : r.ai?.reason ?? "", noteError: null, settled: !doubt, why: doubt ? "模拟整理：要你看一下" : null };
+        if (r.draft.treatment === "neutral") { r.resolution = null; r.ai.target = null; }
         tidied++;
         if (doubt) review++;
       }
     }
-    return finLater({ tidied, linked: 0, review, errors: [] });
+    const matched = finMatch(a.ids as number[], model, only);
+    return finLater({ ...matched, tidied, review: review + matched.review });
   }),
   fin_import_set_category: undoable("批量改分类", (a) => {
     let n = 0;
@@ -316,7 +330,10 @@ export const finHandlers: Record<string, (a: Args) => unknown> = {
     if (a.target != null) {
       if (!r.candidates.some((c) => c.entry.id === a.target)) throw "候选记录已变化";
       r.state = "duplicate"; r.entryId = Number(a.target); r.resolution = "linked";
-    } else r.resolution = "new";
+    } else {
+      r.resolution = "new";
+      if (r.ai) r.ai = { ...r.ai, duplicate: "", reason: "", target: null, duplicateRow: null };
+    }
     return null;
   }),
   fin_import_unlink: undoable("解除账单关联", (a) => {
@@ -329,7 +346,7 @@ export const finHandlers: Record<string, (a: Args) => unknown> = {
     if (!b) throw "导入记录不存在";
     const rows = b.rows.filter((r) => (a.ids as number[]).includes(r.id) && ["pending", "ready"].includes(r.state));
     if (rows.some((r) => !r.draft.amount || r.draft.amount <= 0)) throw "请核对金额";
-    if (rows.some((r) => r.draft.treatment !== "neutral" && r.candidates.length && r.resolution !== "new")) throw "可能已记过，请先核对";
+    if (rows.some((r) => r.draft.treatment !== "neutral" && (r.candidates.length || ["review", "error"].includes(r.ai?.duplicate ?? "")) && r.resolution !== "new")) throw "可能已记过，请先核对";
     let posted = 0, neutral = 0;
     for (const r of rows) {
       if (r.draft.treatment === "neutral") { r.state = "neutral"; neutral++; continue; }

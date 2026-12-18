@@ -8,7 +8,7 @@ import { importerApi, type ImporterSummary } from "./importApi";
 
 type ImportJob = {
   doing: string | null;
-  error: string | null;
+  errors: string[];
   /** What came of it, once. */
   notice: string | null;
   /** The batch to show. */
@@ -17,7 +17,7 @@ type ImportJob = {
   previews: Record<number, string>;
 };
 
-let job: ImportJob = { doing: null, error: null, notice: null, show: null, previews: {} };
+let job: ImportJob = { doing: null, errors: [], notice: null, show: null, previews: {} };
 const listeners = new Set<() => void>();
 const set = (change: Partial<ImportJob>) => {
   job = { ...job, ...change };
@@ -34,14 +34,15 @@ export const importJobTake = () => {
   if (notice != null || show != null) set({ notice: null, show: null });
   return { notice, show };
 };
+export const importJobClearErrors = () => set({ errors: [] });
 export const importJobPreview = (id: number, preview: string) => set({ previews: { ...job.previews, [id]: preview } });
 
 export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
-const said = (s: ImporterSummary, first: string) => [first, s.linked && `合并 ${s.linked}`, s.review && `待看 ${s.review}`].filter(Boolean).join(" · ");
+const said = (s: ImporterSummary, first: string) => [first, s.linked && `合并 ${s.linked}`, s.review && `待看 ${s.review}`, s.failed && `失败 ${s.failed}`].filter(Boolean).join(" · ");
 
 async function run(qc: QueryClient, doing: string, work: (errors: string[]) => Promise<string | null>) {
   if (job.doing) return;
-  set({ doing, error: null, notice: null });
+  set({ doing, errors: [], notice: null });
   const errors: string[] = [];
   let notice: string | null = null;
   try {
@@ -49,7 +50,7 @@ async function run(qc: QueryClient, doing: string, work: (errors: string[]) => P
   } catch (e) {
     errors.push(errorText(e));
   }
-  set({ doing: null, notice, error: errors.length ? errors.join("；") : null });
+  set({ doing: null, notice, errors });
   await qc.invalidateQueries({ queryKey: FIN_KEY });
 }
 
@@ -68,7 +69,7 @@ export const runImport = (qc: QueryClient, paths: string[], model: string) =>
             set({ show: r.batch.summary.id, ...(r.preview ? { previews: { ...job.previews, [r.batch.summary.id]: r.preview } } : {}) });
             return qc.invalidateQueries({ queryKey: FIN_KEY });
           },
-          (e) => void errors.push(`${fileName(path)}：${errorText(e)}`),
+          (e) => void errors.push(...errorText(e).split("\n").map((line) => `${fileName(path)}：${line}`)),
         ),
       ),
     );

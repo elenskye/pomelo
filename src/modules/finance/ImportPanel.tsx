@@ -25,7 +25,7 @@ import { profileOptions } from "@/modules/youzi/ModelMenu";
 import { FIN_KEY, IN_KINDS, OUT_KINDS } from "./api";
 import { AmountInput, CurrencyPicker } from "./fields";
 import { IMPORTER_KEY, importApi, importerApi, TREATMENTS, useRefundCandidates, type BatchSummary, type ImportDraft, type ImporterPoint, type ImporterSettings, type ImportRow } from "./importApi";
-import { fileName, importJobPreview, importJobTake, runImport, runTidy, useImportJob } from "./importJob";
+import { fileName, importJobClearErrors, importJobPreview, importJobTake, runImport, runTidy, useImportJob } from "./importJob";
 import { CURRENCIES, CURRENCY_NAME, money, moneyInput, parseMoney } from "./money";
 import { showDialog } from "@/shared/dialog";
 
@@ -33,9 +33,9 @@ const SETTINGS = IMPORTER_KEY;
 const NO_FILTERS = { from: "", to: "", currency: "", treatment: "", category: "", text: "" };
 const open_ = (s: string) => s === "pending" || s === "ready";
 /** Duplicates still to decide. */
-const undecided = (r: ImportRow) => r.resolution !== "new" && ((r.pendingCandidates?.length ?? 0) > 0 || r.candidates.length > 0 || ["review", "error"].includes(r.ai?.duplicate ?? ""));
+const undecided = (r: ImportRow) => r.draft.treatment !== "neutral" && r.resolution !== "new" && ((r.pendingCandidates?.length ?? 0) > 0 || r.candidates.length > 0 || ["review", "error"].includes(r.ai?.duplicate ?? ""));
 /** 疑点 the model hasn't settled (its own question counts too). */
-const doubtful = (r: ImportRow) => !r.ai?.settled && (r.source.issues.length > 0 || !!r.ai?.why);
+const doubtful = (r: ImportRow) => !!r.ai?.noteError || (!r.ai?.settled && (r.source.issues.length > 0 || !!r.ai?.why));
 const tickable = (r: ImportRow) => open_(r.state);
 const menuTrigger =
   "rounded-control p-0.5 text-muted-foreground opacity-0 outline-none group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100";
@@ -240,7 +240,7 @@ function ReviewRow(props: { row: ImportRow; preview?: string; dirty: boolean; on
           </p>
           {ai.why && <p className={ai.settled ? "" : "text-foreground"}>{ai.why}</p>}
           {ai.noteError && <p className="text-destructive">{ai.noteError}</p>}
-          {ai.reason && <p>{ai.reason}</p>}
+          {row.draft.treatment !== "neutral" && ai.reason && <p>{ai.reason}</p>}
         </div>
       )}
       {editable ? (
@@ -353,9 +353,10 @@ function ReviewRow(props: { row: ImportRow; preview?: string; dirty: boolean; on
         </div>
       )}
       {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
+        <div role="alert" className="flex items-start gap-2 text-sm text-destructive">
+          <p className="min-w-0 flex-1">{error}</p>
+          <IconButton label="关闭" onClick={() => setError(null)}><X size={14} /></IconButton>
+        </div>
       )}
       <details>
         <summary className="cursor-pointer text-sm text-muted-foreground">原文</summary>
@@ -393,7 +394,7 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
   const saveSettings = (change: Partial<ImporterSettings>) => {
     const next = { model: settings.data?.model ?? null, points, ...change };
     qc.setQueryData(SETTINGS, next);
-    importerApi.save(next).then((saved) => qc.setQueryData(SETTINGS, saved), (e) => setError(errorText(e)));
+    importerApi.save(next).then((saved) => { qc.setQueryData(SETTINGS, saved); setSettingsError(null); }, (e) => setSettingsError(errorText(e)));
   };
   const [id, setId] = useState<number | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
@@ -403,9 +404,19 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
   const [filters, setFilters] = useState(NO_FILTERS);
   useEffect(() => setSelected(new Set()), [status, filters]);
   const [error, setError] = useState<string | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [dismissedQueryErrors, setDismissedQueryErrors] = useState<unknown[]>([]);
   const summaries = useQuery({ queryKey: [...FIN_KEY, "imports"], queryFn: importApi.batches });
   const activeId = id ?? summaries.data?.[0]?.id;
   const query = useQuery({ queryKey: [...FIN_KEY, "import", activeId], queryFn: () => importApi.batch(activeId!), enabled: activeId != null });
+  const queryErrors = [query.error, summaries.error].filter((e) => e != null && !dismissedQueryErrors.includes(e));
+  const errors = [error, settingsError, ...job.errors, ...queryErrors.map(errorText)].filter((e): e is string => !!e).flatMap((e) => e.split("\n"));
+  const clearErrors = () => {
+    setError(null);
+    setSettingsError(null);
+    importJobClearErrors();
+    setDismissedQueryErrors([query.error, summaries.error]);
+  };
   const batch = query.data;
   const rows = batch?.rows ?? [];
   const text = filters.text.trim().toLocaleLowerCase();
@@ -460,13 +471,14 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
       if (old && !(await confirm({ title: `「${old.title ?? name}」导入过了，再导入一次？`, confirmLabel: "再导入" }))) continue;
       paths.push(path);
     }
-    if (paths.length) await runImport(qc, paths, model);
+    if (paths.length) { setError(null); await runImport(qc, paths, model); }
   };
   const reTidy = async () => {
     if (!activeId || !model || !(await leave())) return;
     setEditing(null);
     setDirty(false);
     const only = rows.filter((r) => selected.has(r.id) && open_(r.state)).map((r) => r.id);
+    setError(null);
     await runTidy(qc, activeId, only.length ? only : null, model);
   };
   const add = async () => {
@@ -512,6 +524,7 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
       const left = (summaries.data ?? []).filter((x) => x.id !== b.id);
       qc.setQueryData([...FIN_KEY, "imports"], left);
       if (b.id === activeId) {
+        clearErrors();
         if (left.length) show(left[0].id);
         else setId(null);
       }
@@ -595,10 +608,11 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
         </IconButton>
       </header>
       <Checklist points={points} disabled={locked || !settings.data} onChange={(next) => saveSettings({ points: next })} />
-      {(error || job.error || query.error || summaries.error) && (
-        <p role="alert" className="shrink-0 text-sm text-destructive">
-          {error ?? job.error ?? errorText(query.error ?? summaries.error)}
-        </p>
+      {errors.length > 0 && (
+        <div role="alert" className="flex shrink-0 items-start gap-2 text-sm text-destructive">
+          <div className="max-h-32 min-w-0 flex-1 overflow-y-auto">{errors.map((line, i) => <p key={i}>{line}</p>)}</div>
+          <IconButton label="关闭" onClick={clearErrors}><X size={14} /></IconButton>
+        </div>
       )}
       <div className="flex min-h-0 flex-1 gap-4">
         <nav aria-label="账单" ref={sort.listRef} className="-m-1 flex w-48 shrink-0 flex-col gap-1 overflow-y-auto p-1">
@@ -613,7 +627,7 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
                   type="button"
                   disabled={locked}
                   {...(summaries.data.length > 1 && !locked ? sort.handle(b.id) : {})}
-                  onClick={() => void leave().then((ok) => ok && show(b.id))}
+                  onClick={() => void leave().then((ok) => { if (ok) { if (b.id !== activeId) clearErrors(); show(b.id); } })}
                   className="min-w-0 flex-1 rounded-control py-2 pl-2.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <span className="block truncate" title={b.title ? `${b.title}（${b.name}）` : b.name}>

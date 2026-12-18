@@ -136,7 +136,7 @@ pub fn year_money(conn: &Connection, access: &Access, from: &str, to: &str) -> R
     let mut out = YearMoney::default();
     if flow {
         let names = kinds::name_map(conn, finance::OUT_KINDS)?;
-        for t in finance::range(conn, from, to, None, None, None)?.totals {
+        for t in finance::range(conn, from, to, None, None, None, None)?.totals {
             match t.flow {
                 Flow::Out => {
                     let kind = t.kind_id.and_then(|k| names.get(&k).cloned()).unwrap_or_else(|| "未分类".into());

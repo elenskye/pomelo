@@ -40,7 +40,7 @@ fn refund_changes_arrival_month_and_follows_original_category() {
     let c = memory_db();
     let original = create_entry(&c, serde_json::from_value(json!({"amount":1000,"currency":"CNY","day":"2026-09-30","kindId":kinds::tests::kind_id(&c, OUT_KINDS, "餐饮")})).unwrap()).unwrap();
     let refund = create_entry(&c, serde_json::from_value(json!({"amount":400,"currency":"CNY","day":"2026-10-02","isRefund":true,"refundOf":original.id})).unwrap()).unwrap();
-    let r = range(&c, "2026-10-01", "2026-10-31", None, None, None).unwrap();
+    let r = range(&c, "2026-10-01", "2026-10-31", None, None, None, None).unwrap();
     assert_eq!(r.totals.iter().map(|t| t.amount).sum::<i64>(), -400);
     assert_eq!(totals(&c).unwrap().iter().find(|t| t.month == "2026-09").unwrap().amount, 1000);
     assert!(create_entry(&c, serde_json::from_value(json!({"amount":700,"currency":"CNY","day":"2026-10-02","isRefund":true,"refundOf":original.id})).unwrap()).is_err());

@@ -177,6 +177,20 @@ fn batch_edit_and_delete() {
 }
 
 #[test]
+fn a_range_by_note_counts_only_what_it_shows() {
+    let c = memory_db();
+    for (amount, note) in [(100, "给妈妈 Netto 买菜"), (200, "妈妈话费"), (400, "午饭")] {
+        create_entry(&c, ep(json!({"amount": amount, "currency": "CNY", "day": "2026-10-01", "note": note}))).unwrap();
+    }
+    create_entry(&c, ep(json!({"amount": 800, "currency": "CNY", "day": "2026-10-02"}))).unwrap();
+    let by = |q: &str| range(&c, "2026-10-01", "2026-10-31", None, None, None, Some(q)).map(|r| (r.entries.len(), r.totals.iter().map(|t| t.amount).sum::<i64>())).unwrap();
+    assert_eq!(by("妈妈"), (2, 300));
+    assert_eq!(by("  netto 妈妈 "), (1, 100)); // every word, case ignored
+    assert_eq!(by("晚饭"), (0, 0));
+    assert_eq!(by(" "), (4, 1500));
+}
+
+#[test]
 fn holdings_only_for_brokers() {
     let c = memory_db();
     let bank = create_account(&c, ap(json!({"name": "DBS", "currency": "SGD"}))).unwrap().id;

@@ -87,15 +87,15 @@ fn rows_nobody_read_are_asked_again() {
     let source = read_excel(workbook(&statement_rows(70))).unwrap();
     let (a, b) = (source.parts[0].clone(), source.parts[1].clone());
     let named = json!({"rows": a.lines[1..].iter().map(|k| json!({"line": k})).collect::<Vec<_>>()});
-    let again = unread(&[(a.clone(), Ok(named)), (b.clone(), Err("断了".to_string()))], &source);
+    let again = unread(&mut vec![(a.clone(), Ok(named)), (b.clone(), Err("断了".to_string()))], &source);
     assert_eq!(again.len(), 2);
     assert_eq!(again[0].lines, [a.lines[0]]);
-    assert_eq!(again[1].lines, b.lines[..b.lines.len() - 1]); // not the footer
+    assert_eq!(again[1].lines, b.lines); // the failed request is retried in full
     assert!(again[0].head.contains("交易时间") && again[0].label.contains("没读到"));
     let prompt: Value = serde_json::from_str(&part_prompt("a.xlsx", "2026-11-02", &kinds(), &again[0], &source.lines)).unwrap();
     assert!(prompt["source"].as_str().unwrap().contains(&source.lines[a.lines[0] - 1].text));
     // nothing to ask of a screenshot
-    assert!(unread(&[(Part::default(), Ok(json!({"rows": []})))], &Source::default()).is_empty());
+    assert!(unread(&mut vec![(Part::default(), Ok(json!({"rows": []})))], &Source::default()).is_empty());
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn the_mock_model_reads_a_file_end_to_end() {
     std::fs::write(&path, workbook(&statement_rows(3))).unwrap();
     let source = read_source(path.to_str().unwrap()).unwrap();
     assert!(source.preview.is_none());
-    let m = Model { target: Target::Mock { thinking: false, bill: None }, name: "模拟".into(), level: Level::off(), max_tokens: OUTPUT };
+    let m = Model { target: Target::Mock { thinking: false, bill: None }, name: "模拟".into(), level: Level::off(), max_tokens: OUTPUT, mock_reply: None };
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let (parsed, errors) = rt.block_on(read_statement(&m, "账单.xlsx", &source, &[], &kinds, TODAY, READ)).unwrap();
     assert!(errors.is_empty());
@@ -220,10 +220,9 @@ fn the_models_rows_are_kept_and_only_bad_values_dropped() {
     let v = json!({"source": "alipay", "rows": [
         {"line": keys[0], "day": "2026-10-10", "amount": 1230, "currency": "SGD", "treatment": "out", "category": "餐饮", "note": "店：午饭", "tradeId": "'2026A", "doubt": ""},
         {"line": keys[1], "day": "2026-13-01", "amount": -1, "currency": "EUR", "treatment": "gift", "category": "发明的", "note": "Shop", "tradeId": "/", "doubt": "看不清是不是退款"},
-        {"line": keys[1], "day": "2026-10-10", "amount": 999, "currency": "CNY", "treatment": "out", "note": "同一行又来一次"},
     ]});
     let (p, errors) = statement(vec![(source.parts[0].clone(), Ok(v))], &kinds(), &source, TODAY).unwrap();
-    assert!(errors.is_empty());
+    assert_eq!(errors, ["账单 第 5～8 行：漏读 1 行"]);
     assert_eq!(p.source, "alipay");
     assert_eq!(p.rows.len(), 3); // two read, one this model skipped
     let (a, b, gap) = (&p.rows[0], &p.rows[1], &p.rows[2]);
@@ -235,8 +234,9 @@ fn the_models_rows_are_kept_and_only_bad_values_dropped() {
     assert_eq!((gap.draft.amount, gap.row_number, gap.issues[0].as_str()), (None, 7, "模型漏了这一行，请核对"));
     assert_eq!(gap.raw[1].1, "店");
     // nothing read at all: no statement
-    assert!(statement(vec![(source.parts[0].clone(), Ok(json!({"rows": []})))], &kinds(), &read_excel(workbook(&statement_rows(0))).unwrap_or_default(), TODAY).is_err());
-    assert!(statement(vec![(source.parts[0].clone(), Err("网络断了".to_string()))], &kinds(), &source, TODAY).is_err());
+    let empty = read_excel(workbook(&statement_rows(0))).unwrap();
+    assert!(statement(vec![(empty.parts[0].clone(), Ok(json!({"rows": []})))], &kinds(), &empty, TODAY).is_err());
+    assert_eq!(statement(vec![(source.parts[0].clone(), Err("网络断了".to_string()))], &kinds(), &source, TODAY).unwrap().0.rows.len(), 3);
 }
 
 #[test]
@@ -245,7 +245,7 @@ fn a_part_that_failed_keeps_its_rows_to_check_and_images_have_their_own_text() {
     let (a, b) = (source.parts[0].clone(), source.parts[1].clone());
     let answer = json!({"source": "wechat", "rows": a.lines.iter().map(|k| json!({"line": k, "day": "2026-10-10", "amount": 100, "currency": "CNY", "treatment": "out", "note": "x"})).collect::<Vec<_>>()});
     let (p, errors) = statement(vec![(a, Ok(answer)), (b.clone(), Err("模型没有正常答完".into()))], &kinds(), &source, TODAY).unwrap();
-    assert_eq!(errors, ["模型没有正常答完"]);
+    assert_eq!(errors, ["账单 第 65～75 行：模型没有正常答完"]);
     assert_eq!(p.rows.len(), 70);
     assert!(p.rows.iter().skip(60).all(|r| r.draft.amount.is_none() && r.issues[0].contains("模型没有正常答完")));
     // rows stay in the file's order
@@ -389,7 +389,7 @@ fn tidy_follows_the_model_but_keeps_my_rows_and_my_category() {
         json!({"id": id(2), "treatment": "out", "category": "餐饮", "note": "x".repeat(1200), "settled": true, "why": ""}),
     ];
     let r = apply_tidy(&c, &rows, "模型", &kinds, vec![(job, Ok(answers))]).unwrap();
-    assert_eq!((r.tidied, r.review), (3, 1));
+    assert_eq!((r.tidied, r.review, r.failed), (2, 0, 2));
     let got = batch(&c, new.summary.id).unwrap().rows;
     assert_eq!((got[0].draft.day.as_str(), got[0].draft.note.as_str(), got[0].draft.category.as_deref()), ("2026-09-23", "Steam 充值", Some("餐饮")));
     assert_eq!(got[0].source.draft.day, ""); // what was read stays
@@ -455,7 +455,7 @@ fn real_importer() {
         }
     }
     let level = Level(std::env::var("POMELO_IMPORTER_LEVEL").unwrap_or_else(|_| "off".into()));
-    let m = Model { max_tokens: OUTPUT, name: std::env::var("POMELO_CLOUD_MODEL").unwrap_or_default(), level, target };
+    let m = Model { max_tokens: OUTPUT, name: std::env::var("POMELO_CLOUD_MODEL").unwrap_or_default(), level, target, mock_reply: None };
     let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| Some(e.ok()?.path())).filter(|p| p.is_file() && p.extension().is_some_and(|e| ["xlsx", "pdf", "jpg", "png"].contains(&e.to_string_lossy().to_lowercase().as_str()))).collect();
     files.sort();
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
@@ -525,4 +525,193 @@ fn real_importer() {
     report["rows"] = Value::Object(all);
     report["total"] = json!({"prompt": after.0, "completion": after.1, "requests": after.2});
     std::fs::write(out, serde_json::to_string_pretty(&report).unwrap()).unwrap();
+}
+
+fn scripted_model(reply: impl Fn(&str) -> Result<String, String> + Send + Sync + 'static) -> Model {
+    Model { target: Target::Mock { thinking: false, bill: None }, name: "模拟".into(), level: Level::off(), max_tokens: OUTPUT, mock_reply: Some(std::sync::Arc::new(reply)) }
+}
+
+fn scripted_read(source: &Source, reply: impl Fn(&str) -> Result<String, String> + Send + Sync + 'static) -> (Parsed, Vec<String>) {
+    let m = scripted_model(reply);
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(read_statement(&m, "测试.xlsx", source, &[], &kinds(), TODAY, READ)).unwrap()
+}
+
+fn reply_lines(lines: &[usize]) -> String {
+    json!({"source": "alipay", "rows": lines.iter().map(|k| json!({"line": k, "day": TODAY, "amount": 100, "currency": "CNY", "treatment": "out", "category": "餐饮", "note": "模拟"})).collect::<Vec<_>>()}).to_string()
+}
+
+#[test]
+fn read_retries_bad_format_and_accepts_an_empty_footer() {
+    let source = read_excel(workbook(&statement_rows(120))).unwrap();
+    let first = source.parts[0].lines.clone();
+    let second = source.parts[1].lines.clone();
+    let footer = source.parts[2].lines.clone();
+    let calls = std::sync::Mutex::new(HashMap::<usize, usize>::new());
+    let (parsed, errors) = scripted_read(&source, move |user| {
+        let v: Value = serde_json::from_str(user).unwrap();
+        let lines: Vec<usize> = serde_json::from_value(v["lines"].clone()).unwrap();
+        let mut calls = calls.lock().unwrap();
+        let n = calls.entry(lines[0]).or_default();
+        *n += 1;
+        if lines == footer { return Ok("{}".into()); }
+        if *n == 1 && lines == first { return Ok("{}".into()); }
+        if *n == 1 && lines == second { return Ok("普通文字".into()); }
+        Ok(reply_lines(&lines))
+    });
+    assert_eq!(parsed.rows.len(), 120);
+    assert!(parsed.rows.iter().all(|r| r.draft.amount == Some(100)));
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn read_retries_failed_footer_independently_of_missing_detail_and_keeps_final_locations() {
+    let mut rows = statement_rows(60);
+    rows.extend((0..59).map(|_| vec!["说明"]));
+    rows.push(vec!["2026-10-10", "", "", "1.00"]);
+    let source = read_excel(workbook(&rows)).unwrap();
+    let footer = source.parts[1].lines.clone();
+    let sparse = source.parts[2].lines.clone();
+    assert!(footer.iter().all(|k| !source.lines[k - 1].full));
+    assert!(source.lines[sparse[0] - 1].full);
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(HashMap::<usize, usize>::new()));
+    let observed = calls.clone();
+    let (parsed, errors) = scripted_read(&source, move |user| {
+        let v: Value = serde_json::from_str(user).unwrap();
+        let lines: Vec<usize> = serde_json::from_value(v["lines"].clone()).unwrap();
+        *calls.lock().unwrap().entry(lines[0]).or_default() += 1;
+        if lines == footer { return Err("断了".into()); }
+        if lines == sparse { return Ok("{\"rows\":[]}".into()); }
+        Ok(reply_lines(&lines))
+    });
+    assert_eq!(observed.lock().unwrap().values().filter(|n| **n == 2).count(), 2);
+    assert_eq!(parsed.rows.len(), 61);
+    assert_eq!(parsed.rows.last().unwrap().draft.amount, None);
+    assert_eq!(errors, ["账单 第 65～124 行：断了", "账单 第 125～125 行：漏读 1 行"]);
+}
+
+#[test]
+fn all_missing_transactions_are_kept_but_non_transactions_are_not() {
+    let rows = vec![HEADER.to_vec(), vec!["2026-10-10", "", "", "12.30"], HEADER.to_vec(), vec!["合计", "", "", "12.30"], vec!["其他说明", "仅供参考"], vec!["结束"]];
+    let source = read_excel(workbook(&rows)).unwrap();
+    let non_transaction = source.parts[0].lines[3];
+    let (parsed, errors) = scripted_read(&source, move |_| Ok(json!({"rows": [], "nonTransactions": [non_transaction]}).to_string()));
+    assert_eq!(parsed.rows.len(), 1);
+    assert_eq!(parsed.rows[0].row_number, 2);
+    assert_eq!(parsed.rows[0].draft.amount, None);
+    assert_eq!(errors, ["账单 第 2～2 行：漏读 1 行"]);
+}
+
+#[test]
+fn cross_part_and_repeated_line_numbers_cannot_hide_missing_rows() {
+    let source = read_excel(workbook(&statement_rows(62))).unwrap();
+    let a = source.parts[0].lines.clone();
+    let b = source.parts[1].lines.clone();
+    let (parsed, errors) = scripted_read(&source, move |user| {
+        let v: Value = serde_json::from_str(user).unwrap();
+        let lines: Vec<usize> = serde_json::from_value(v["lines"].clone()).unwrap();
+        if lines == a {
+            let mut wrong = a[2..].to_vec();
+            wrong.extend([b[0], a[1], a[1], 99999, 3]);
+            Ok(reply_lines(&wrong))
+        } else { Ok(reply_lines(&b[..2])) }
+    });
+    assert_eq!(parsed.rows.len(), 62);
+    assert!(parsed.rows[..2].iter().all(|r| r.draft.amount.is_none()));
+    assert!(parsed.rows[2..].iter().all(|r| r.draft.amount == Some(100)));
+    assert!(errors.iter().any(|e| e.contains("行号有误")));
+    assert!(errors.iter().any(|e| e.contains("漏读 2 行")));
+}
+
+#[test]
+fn failed_pdf_pages_split_on_length_then_retry_and_keep_the_failed_page() {
+    let image = Image { media_type: "image/jpeg".into(), data: "模拟".into() };
+    let source = Source { sheet: "PDF".into(), parts: vec![Part { seq: 1, pages: vec![1, 2], images: vec![image.clone(), image], label: "第 1～2 页".into(), ..Default::default() }], ..Default::default() };
+    let (parsed, errors) = scripted_read(&source, |user| {
+        let v: Value = serde_json::from_str(user).unwrap();
+        match v["part"].as_str().unwrap() {
+            "第 1～2 页" => Err(TOO_LONG.into()),
+            "第 1～1 页" => Ok(json!({"rows": [{"day": TODAY, "amount": 100, "currency": "CNY", "treatment": "out"}]}).to_string()),
+            _ => Err("断了".into()),
+        }
+    });
+    assert_eq!(errors, ["PDF 第 2～2 页：断了"]);
+    assert_eq!(parsed.rows.len(), 2);
+    assert_eq!(parsed.rows[1].sheet, "PDF 第 2～2 页");
+    assert_eq!(parsed.rows[1].draft.amount, None);
+    let c = memory_db();
+    let b = ingest(&c, "测试.pdf", parsed, Some("模拟")).unwrap();
+    assert!(b.rows[1].source.issues[0].contains("断了"));
+    assert!(commit(&c, b.summary.id, &[b.rows[1].id]).is_err());
+}
+
+#[test]
+fn tidy_missing_category_preserves_it_and_neutral_clears_duplicate_error() {
+    let c = memory_db();
+    let kinds = categories(&c).unwrap();
+    let new = ingest(&c, "测试.xlsx", Parsed { source: "alipay".into(), rows: vec![row("a", TODAY, 100, "out"), row("b", TODAY, 100, "out")] }, Some("模拟")).unwrap();
+    for r in &new.rows { write_record(&c, r.id, &Record { duplicate: "error".into(), reason: "查重失败".into(), target: Some("e:42".into()), ..Default::default() }).unwrap(); }
+    let before = rows_of(&c, &[new.summary.id]);
+    let job = Job { batch: new.summary.id, rows: new.rows.iter().map(|r| r.id).collect(), prompt: Value::Null };
+    let m = scripted_model(move |_| Ok(json!({"rows": [{"id": job.rows[0], "note": "新备注", "settled": true}, {"id": job.rows[1], "treatment": "neutral", "category": null, "note": "充值", "settled": true}]}).to_string()));
+    let job = Job { batch: new.summary.id, rows: new.rows.iter().map(|r| r.id).collect(), prompt: Value::Null };
+    let results = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(run_jobs(&m, TIDY, vec![job], |_, _| unreachable!(), |_| unreachable!()));
+    let summary = apply_tidy(&c, &before, "模拟", &kinds, results).unwrap();
+    let got = batch(&c, new.summary.id).unwrap();
+    assert_eq!((summary.tidied, summary.failed), (1, 1));
+    assert_eq!(got.rows[0].draft.category, new.rows[0].draft.category);
+    assert!(summary.errors[0].contains("再整理 · 测试.xlsx"));
+    let neutral = &got.rows[1];
+    assert_eq!(neutral.draft.treatment, "neutral");
+    let record = neutral.ai.as_ref().unwrap();
+    assert!(record.duplicate.is_empty() && record.reason.is_empty() && record.target.is_none());
+    assert!(!to_match(neutral));
+}
+
+#[test]
+fn failed_match_clears_model_new_but_manual_new_survives() {
+    let c = memory_db();
+    let new = ingest(&c, "测试.xlsx", Parsed { source: "alipay".into(), rows: (0..4).map(|_| row("", TODAY, 100, "out")).collect() }, Some("模拟")).unwrap();
+    for r in &new.rows {
+        write_record(&c, r.id, &Record { duplicate: "distinct".into(), ..Default::default() }).unwrap();
+        c.execute("UPDATE fin_import_rows SET resolution = 'new' WHERE id = ?1", [r.id]).unwrap();
+    }
+    resolve_row(&c, new.rows[3].id, None).unwrap();
+    let before = rows_of(&c, &[new.summary.id]);
+    let ids: Vec<_> = match_jobs(&c, &before).unwrap()[0].rows.clone();
+    assert_eq!(ids.len(), 3);
+    let invalid = ids[1];
+    let results = vec![
+        (Job { batch: new.summary.id, rows: vec![ids[0]], prompt: Value::Null }, Err("断了".into())),
+        (Job { batch: new.summary.id, rows: ids[1..].to_vec(), prompt: Value::Null }, Ok(vec![json!({"id": invalid, "decision": "bad"})])),
+    ];
+    let summary = apply_match(&c, &before, "模拟", results).unwrap();
+    assert_eq!(summary.failed, 3);
+    assert!(summary.errors.iter().all(|e| e.contains("查重 · 测试.xlsx")));
+    let got = batch(&c, new.summary.id).unwrap();
+    for r in &got.rows[..3] {
+        assert_eq!(r.resolution, None);
+        assert_eq!(r.ai.as_ref().unwrap().duplicate, "error");
+        assert!(commit(&c, new.summary.id, &[r.id]).is_err());
+    }
+    assert_eq!(got.rows[3].resolution.as_deref(), Some("new"));
+    assert!(!to_match(&got.rows[3]));
+}
+
+#[test]
+fn ledger_over_limit_is_split_without_losing_candidates_or_approving_partial_results() {
+    let c = memory_db();
+    let older = ingest(&c, "以前.xlsx", Parsed { source: "alipay".into(), rows: (0..1001).map(|_| row("", TODAY, 100, "out")).collect() }, None).unwrap();
+    let new = ingest(&c, "测试.xlsx", Parsed { source: "alipay".into(), rows: vec![row("", TODAY, 100, "out")] }, Some("模拟")).unwrap();
+    let before = rows_of(&c, &[new.summary.id]);
+    let jobs = match_jobs(&c, &before).unwrap();
+    assert_eq!(jobs.len(), 2);
+    let keys: HashSet<_> = jobs.iter().flat_map(|j| j.prompt["ledger"].as_array().unwrap().iter()).map(|v| v["key"].as_str().unwrap()).collect();
+    assert_eq!(keys.len(), older.rows.len());
+    let result = vec![job_answers(&jobs[0], vec![json!({"id": new.rows[0].id, "decision": "distinct"})]), (jobs[1].clone(), Err("断了".into()))];
+    assert_eq!(apply_match(&c, &before, "模拟", result).unwrap().failed, 1);
+    assert!(commit(&c, new.summary.id, &[new.rows[0].id]).is_err());
+    let before = rows_of(&c, &[new.summary.id]);
+    let result = vec![job_answers(&jobs[0], vec![json!({"id": new.rows[0].id, "decision": "distinct"})]), job_answers(&jobs[1], vec![json!({"id": new.rows[0].id, "decision": "distinct"})])];
+    assert_eq!(apply_match(&c, &before, "模拟", result).unwrap().failed, 0);
+    assert_eq!(batch(&c, new.summary.id).unwrap().rows[0].resolution.as_deref(), Some("new"));
 }

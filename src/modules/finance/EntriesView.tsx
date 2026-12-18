@@ -1,7 +1,7 @@
 // 收支: a month's entries, or any days (filter by 币种, 支出 / 收入 and 分类; change a row's 分类 in place;
 // 多选 for batch 分类 / 币种 / 删除) and the 固定支出 list. 导入账单 opens its page over this one (FinancePage). Periods
 // from 记小额 (old records) show in every month they cover; a refund counts against its 分类.
-import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, FileDown, ListChecks, Plus, Repeat, Trash2 } from "@/shared/icons";
 import { localToday, monthDay, shiftMonth, slashDate, weekday } from "@/shared/dates";
 import { Dropdown } from "@/shared/Dropdown";
@@ -10,7 +10,7 @@ import { KindManager } from "@/shared/kinds/KindManager";
 import { useKinds, UNCATEGORIZED } from "@/shared/kinds/api";
 import { usePageKeys, usePanelSelection } from "@/shared/panel";
 import { useSortable } from "@/shared/sortable";
-import { Button, IconButton, Segmented } from "@/shared/ui";
+import { Button, IconButton, SearchInput, Segmented } from "@/shared/ui";
 import { FIN_KEY, IN_KINDS, OUT_KINDS, useAccounts, useFinRange, useFinMutations, useFixed, type Entry, type Flow, type Total } from "./api";
 import { EntryPanel, FixedPanel } from "./EntryPanel";
 import { CURRENCIES, CURRENCY_NAME, money, monthTitle, ruleText, thisMonth, type Currency } from "./money";
@@ -50,6 +50,13 @@ export function EntriesView(props: { focus?: Hit | null; showMonth?: string | nu
   const [kindFilter, setKindFilter] = useState<number | "all" | null>("all");
   const [dateRange, setDateRange] = useState<{ from: string; to: string } | null>(null);
   const [currencyFilter, setCurrencyFilter] = useState<Currency | "all">("all");
+  const [text, setText] = useState("");
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setQ(text.trim()), text ? 120 : 0);
+    return () => clearTimeout(t);
+  }, [text]);
+  const search = useRef<HTMLInputElement>(null);
   const [managing, setManaging] = useState<Flow | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<Set<number>>(new Set());
@@ -58,7 +65,7 @@ export function EntriesView(props: { focus?: Hit | null; showMonth?: string | nu
   const nextMonth = shiftMonth(month, 1);
   const lastDay = new Date(Number(nextMonth.slice(0, 4)), Number(nextMonth.slice(5)) - 1, 0).getDate();
   const toDay = dateRange?.to ?? `${month}-${lastDay}`;
-  const rangeQuery = useFinRange(fromDay, toDay, flow, currencyFilter, kindFilter);
+  const rangeQuery = useFinRange(fromDay, toDay, flow, currencyFilter, kindFilter, q);
   const entries = rangeQuery.data?.entries ?? [];
   const totals = rangeQuery.data?.totals ?? [];
   const { data: fixed = [] } = useFixed();
@@ -81,10 +88,17 @@ export function EntriesView(props: { focus?: Hit | null; showMonth?: string | nu
     return top?.[0] ?? accounts.find((a) => !a.closed)?.currency ?? "CNY";
   }, [entries, accounts]);
 
-  const shown = entries.filter((e) => (flow === "all" || e.flow === flow) && (kindFilter === "all" || e.kindId === kindFilter));
+  const shown = entries;
+  const filtered = flow !== "all" || kindFilter !== "all" || currencyFilter !== "all" || q !== "";
   const chosen = shown.filter((e) => picked.has(e.id));
   const chosenFlows = new Set(chosen.map((e) => e.flow));
-  const editing = panel.selection?.startsWith("e") ? entries.find((e) => `e${e.id}` === panel.selection) : undefined;
+  // an open entry stays open when a filter hides its row (what I typed in the panel isn't lost); gone under the same
+  // filter = deleted, and the panel closes
+  const filterKey = JSON.stringify([fromDay, toDay, flow, currencyFilter, kindFilter, q]);
+  const opened = useRef<{ entry: Entry; under: string } | null>(null);
+  const inList = panel.selection?.startsWith("e") ? entries.find((e) => `e${e.id}` === panel.selection) : undefined;
+  if (inList) opened.current = { entry: inList, under: filterKey };
+  const editing = inList ?? (opened.current && `e${opened.current.entry.id}` === panel.selection && opened.current.under !== filterKey ? opened.current.entry : undefined);
   const editingFixed = panel.selection?.startsWith("f") ? fixed.find((f) => `f${f.id}` === panel.selection) : undefined;
   const isCurrent = month === thisMonth();
   const defaultDay = isCurrent ? localToday() : `${month}-01`;
@@ -93,7 +107,7 @@ export function EntriesView(props: { focus?: Hit | null; showMonth?: string | nu
     page: tab === "list" ? "收支" : "固定支出",
     filter:
       tab === "list"
-        ? [dateRange ? `${fromDay} 至 ${toDay}` : `${month.slice(0, 4)} 年 ${Number(month.slice(5))} 月`, currencyFilter === "all" ? null : currencyFilter, flow === "all" ? null : flow === "out" ? "支出" : "收入", kindFilter === "all" ? null : kindFilter === null ? "未分类" : (kindName.get(kindFilter) ?? null)].filter(Boolean).join(" · ")
+        ? [dateRange ? `${fromDay} 至 ${toDay}` : `${month.slice(0, 4)} 年 ${Number(month.slice(5))} 月`, currencyFilter === "all" ? null : currencyFilter, flow === "all" ? null : flow === "out" ? "支出" : "收入", kindFilter === "all" ? null : kindFilter === null ? "未分类" : (kindName.get(kindFilter) ?? null), q ? `备注含「${q}」` : null].filter(Boolean).join(" · ")
         : null,
     record: editing
       ? { kind: "entry", id: editing.id, label: `收支：${editing.day.slice(5).replace("-", "/")} ${kindName.get(editing.kindId ?? -1) ?? "未分类"}${editing.note ? ` · ${editing.note}` : ""}` }
@@ -116,7 +130,9 @@ export function EntriesView(props: { focus?: Hit | null; showMonth?: string | nu
 
   // rows just gone in from 导入账单
   useEffect(() => {
-    if (props.showMonth) goMonth(props.showMonth);
+    if (!props.showMonth) return;
+    setText("");
+    goMonth(props.showMonth);
   }, [props.showMonth]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 全局搜索: an entry (its month, 明细) or a 固定支出; 柚子's 打开 (own.rs): a month
@@ -124,6 +140,7 @@ export function EntriesView(props: { focus?: Hit | null; showMonth?: string | nu
     const h = props.focus;
     if (h?.kind === "month" && h.day) {
       setTab("list");
+      setText("");
       goMonth(h.day.slice(0, 7));
       return;
     }
@@ -134,6 +151,7 @@ export function EntriesView(props: { focus?: Hit | null; showMonth?: string | nu
       setFlow("all");
       setKindFilter("all");
       setDateRange(null); setCurrencyFilter("all");
+      setText("");
       if (h.day) setMonth(h.day.slice(0, 7));
       void panel.request(`e${h.id}`);
     } else {
@@ -144,6 +162,7 @@ export function EntriesView(props: { focus?: Hit | null; showMonth?: string | nu
 
   usePageKeys({
     onNew: () => void panel.request(tab === "list" ? "new" : "fnew"),
+    onFind: tab === "list" ? () => search.current?.focus() : undefined,
     onEscape: selecting ? stopSelecting : panel.selection !== null ? () => void panel.request(null) : undefined,
   });
 
@@ -274,6 +293,7 @@ export function EntriesView(props: { focus?: Hit | null; showMonth?: string | nu
               ]}
             />
             <Dropdown ariaLabel="分类" value={kindFilter} onChange={setKindFilter} options={kindOptions} actions={manageActions} menuMaxHeight={320} />
+            <SearchInput ref={search} aria-label="搜备注" placeholder="备注" value={text} onChange={(e) => setText(e.target.value)} className="min-w-28 max-w-52 flex-1" />
             <Button variant={selecting ? "primary" : "ghost"} className="ml-auto" onClick={() => (selecting ? stopSelecting() : setSelecting(true))} aria-pressed={selecting}>
               <ListChecks size={14} /> {selecting ? "完成" : "多选"}
             </Button>
@@ -285,7 +305,7 @@ export function EntriesView(props: { focus?: Hit | null; showMonth?: string | nu
       <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1 pb-4">
         {tab === "list" ? (
           shown.length === 0 ? (
-            <p className="py-10 text-center text-muted-foreground">{entries.length === 0 ? "这段时间还没有记录" : "没有符合的记录"}</p>
+            <p className="py-10 text-center text-muted-foreground">{filtered ? "没有符合的记录" : "这段时间还没有记录"}</p>
           ) : (
             <table className="w-full overflow-hidden rounded-card border bg-card text-sm">
               <thead className="border-b text-xs text-muted-foreground">

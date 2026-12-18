@@ -271,12 +271,15 @@ pub fn entries_between(conn: &Connection, from: &str, to: &str) -> Result<Vec<En
 pub struct RangeResult { pub entries: Vec<Entry>, pub totals: Vec<Total> }
 
 #[tauri::command]
-pub fn fin_range(state: State<AppState>, from: String, to: String, flow: Option<Flow>, currency: Option<Currency>, kind: Option<String>) -> Result<RangeResult, String> {
-    state.with_db(|c| range(c, &from, &to, flow, currency, kind.as_deref()))
+pub fn fin_range(state: State<AppState>, from: String, to: String, flow: Option<Flow>, currency: Option<Currency>, kind: Option<String>, q: Option<String>) -> Result<RangeResult, String> {
+    state.with_db(|c| range(c, &from, &to, flow, currency, kind.as_deref(), q.as_deref()))
 }
 
-pub fn range(conn: &Connection, from: &str, to: &str, flow: Option<Flow>, currency: Option<Currency>, kind: Option<&str>) -> Result<RangeResult, String> {
-    let entries: Vec<_> = entries_between(conn, from, to)?.into_iter().filter(|e| flow.is_none_or(|f| e.flow == f) && currency.is_none_or(|c| e.currency == c) && match kind { None | Some("all") => true, Some("none") => e.kind_id.is_none(), Some(k) => k.parse::<i64>().ok().is_some_and(|id| e.kind_id == Some(id)) }).collect();
+/// `q`: words that all have to be in the 备注 (case ignored); the totals are of what is left.
+pub fn range(conn: &Connection, from: &str, to: &str, flow: Option<Flow>, currency: Option<Currency>, kind: Option<&str>, q: Option<&str>) -> Result<RangeResult, String> {
+    let words: Vec<String> = q.unwrap_or("").split_whitespace().map(str::to_lowercase).collect();
+    let noted = |e: &Entry| words.is_empty() || { let note = e.note.as_deref().unwrap_or("").to_lowercase(); words.iter().all(|w| note.contains(w.as_str())) };
+    let entries: Vec<_> = entries_between(conn, from, to)?.into_iter().filter(|e| flow.is_none_or(|f| e.flow == f) && currency.is_none_or(|c| e.currency == c) && match kind { None | Some("all") => true, Some("none") => e.kind_id.is_none(), Some(k) => k.parse::<i64>().ok().is_some_and(|id| e.kind_id == Some(id)) } && noted(e)).collect();
     let mut groups: BTreeMap<(&str, &str, Option<i64>), Total> = BTreeMap::new();
     for e in &entries {
         let total = groups.entry((e.currency.as_str(), e.flow.as_str(), e.kind_id)).or_insert(Total { month: from[..7].into(), currency: e.currency, flow: e.flow, kind_id: e.kind_id, amount: 0, count: 0 });

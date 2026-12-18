@@ -273,7 +273,16 @@ pub fn resolve_row(conn: &Connection, id: i64, target: Option<i64>) -> Result<()
         if !row.candidates.iter().any(|c| c.entry.id == target) { return Err("候选记录已变化，请重新核对".into()); }
         link(conn, id, &format!("e:{target}"), &mut Record::default())?;
     } else {
+        let tx = common::Tx::begin(conn)?;
         conn.execute("UPDATE fin_import_rows SET resolution = 'new' WHERE id = ?1", [id]).map_err(err)?;
+        if let Some(mut record) = row.ai.clone() {
+            record.duplicate.clear();
+            record.reason.clear();
+            record.target = None;
+            record.duplicate_row = None;
+            write_record(conn, id, &record)?;
+        }
+        tx.commit().map_err(err)?;
     }
     Ok(())
 }

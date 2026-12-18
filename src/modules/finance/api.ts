@@ -141,4 +141,4 @@ export function useFinMutations() {
   };
 }
 
-export const useFinRange = (from: string, to: string, flow: "all" | Flow, currency: "all" | Currency, kind: number | "all" | null) => useQuery({ queryKey: [...FIN_KEY, "range", from, to, flow, currency, kind], queryFn: () => invoke<{ entries: Entry[]; totals: Total[] }>("fin_range", { from, to, flow: flow === "all" ? null : flow, currency: currency === "all" ? null : currency, kind: kind === null ? "none" : String(kind) }) });
+export const useFinRange = (from: string, to: string, flow: "all" | Flow, currency: "all" | Currency, kind: number | "all" | null, q: string) => useQuery({ queryKey: [...FIN_KEY, "range", from, to, flow, currency, kind, q], placeholderData: (old, was) => (was?.queryKey[2] === from && was.queryKey[3] === to ? old : undefined), queryFn: () => invoke<{ entries: Entry[]; totals: Total[] }>("fin_range", { from, to, flow: flow === "all" ? null : flow, currency: currency === "all" ? null : currency, kind: kind === null ? "none" : String(kind), q }) });
