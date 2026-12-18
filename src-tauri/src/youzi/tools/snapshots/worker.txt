@@ -548,55 +548,6 @@
   },
   {
     "function": {
-      "description": "读这个问题带的文件（附件），资料太长没有全部给你时用它补读：view=outline 看目录（每段的段号和开头），view=read 按段号读（from、to），view=find 按字找段落（keyword）。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号，PDF 用 page 写第几页；一次一张，只有云端模型能看）。",
-      "name": "pomelo_file",
-      "parameters": {
-        "properties": {
-          "file": {
-            "description": "文件名（只有一个文件时可以不写）",
-            "type": "string"
-          },
-          "from": {
-            "description": "read：从第几段（段号，1 开始）",
-            "type": "integer"
-          },
-          "image": {
-            "description": "look：图号（images 列出的）",
-            "type": "integer"
-          },
-          "keyword": {
-            "description": "find：要找的字（空格隔开的几个字都要有）",
-            "type": "string"
-          },
-          "page": {
-            "description": "look：PDF 的第几页",
-            "type": "integer"
-          },
-          "to": {
-            "description": "read：到第几段（段号，默认同 from）",
-            "type": "integer"
-          },
-          "view": {
-            "enum": [
-              "outline",
-              "read",
-              "find",
-              "images",
-              "look"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "view"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
       "description": "读用户的求职资料（Seeker 写简历、Rater 面试题库），只读。view=materials：简历素材和基本信息（lang 选中文 cn / 英文 en，不填两种都看；keyword 按字筛）；view=resume：现在的简历草稿；view=exports：导出过的 Word 和它们用在哪个岗位（正文用 view=cv 读）；view=questions：面试题库和练习记录（category 选类别，keyword 按字筛）；view=practice：最近几轮卡片练习；view=interviews：面试准备和复盘；view=files：cv/ 的简历和 material/ 的文件名；view=cv：读 cv/ 一份简历（keyword 写文件名）。",
       "name": "pomelo_seeker",
       "parameters": {
@@ -637,557 +588,6 @@
         },
         "required": [
           "view"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "先核对 PDF 的页数、标题、作者、日期和权限。查印刷页码用 pdf_read，读目录用 pdf_outline。",
-      "name": "pdf_info",
-      "parameters": {
-        "properties": {
-          "file": {
-            "description": "PDF 的标识，命令行里是本机路径。",
-            "type": "string"
-          },
-          "image_counts": {
-            "default": false,
-            "description": "另统计宽高均至少 32 像素的图片 XObject 页。",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "file"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "按原文件物理页读取文字和页图。图、公式、扫描页可看图片，或打开本机 OCR。要精确找一句话用 pdf_find。",
-      "name": "pdf_read",
-      "parameters": {
-        "properties": {
-          "file": {
-            "description": "PDF 的标识，命令行里是本机路径。",
-            "type": "string"
-          },
-          "format": {
-            "default": "jpeg",
-            "enum": [
-              "jpeg",
-              "png"
-            ],
-            "type": "string"
-          },
-          "images": {
-            "default": true,
-            "description": "附页图。",
-            "type": "boolean"
-          },
-          "languages": {
-            "default": [
-              "zh-Hans",
-              "zh-Hant",
-              "en-US"
-            ],
-            "description": "按优先顺序列出 Vision 的 BCP 47 语言标记。",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 8,
-            "type": "array"
-          },
-          "max_images": {
-            "default": 20,
-            "description": "这次最多附几张页图，按页的顺序先到先得。",
-            "maximum": 20,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "max_side": {
-            "default": 1568,
-            "description": "页图最长边像素数。",
-            "maximum": 4096,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "ocr": {
-            "default": true,
-            "description": "文字层不足、乱码或被切碎时补做本机 OCR。",
-            "type": "boolean"
-          },
-          "pages": {
-            "description": "按给定顺序读取，可重复。",
-            "items": {
-              "description": "原文件的物理页码，从 1 起。",
-              "maximum": 4294967295,
-              "minimum": 1,
-              "type": "integer"
-            },
-            "maxItems": 20,
-            "type": "array"
-          },
-          "start_page": {
-            "default": 1,
-            "description": "省略 pages 时，从这页起读最多 5 页。",
-            "maximum": 4294967295,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "file"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "把指定物理页按原方向画成白底 PNG 或 JPEG。图取阅读器显示的 CropBox，含页面旋转。",
-      "name": "pdf_render",
-      "parameters": {
-        "properties": {
-          "file": {
-            "description": "PDF 的标识，命令行里是本机路径。",
-            "type": "string"
-          },
-          "format": {
-            "default": "jpeg",
-            "enum": [
-              "jpeg",
-              "png"
-            ],
-            "type": "string"
-          },
-          "max_side": {
-            "default": 1568,
-            "description": "页图最长边像素数。",
-            "maximum": 4096,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "page": {
-            "description": "原文件的物理页码，从 1 起。",
-            "maximum": 4294967295,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "file",
-          "page"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "指定物理页用 Vision 识别印刷文字，适合扫描图。公式、表格结构需要 Mathpix 时，先取得用户同意。",
-      "name": "pdf_ocr",
-      "parameters": {
-        "properties": {
-          "file": {
-            "description": "PDF 的标识，命令行里是本机路径。",
-            "type": "string"
-          },
-          "languages": {
-            "default": [
-              "zh-Hans",
-              "zh-Hant",
-              "en-US"
-            ],
-            "description": "按优先顺序列出 Vision 的 BCP 47 语言标记。",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 8,
-            "type": "array"
-          },
-          "pages": {
-            "description": "按给定顺序识别，可重复。",
-            "items": {
-              "description": "原文件的物理页码，从 1 起。",
-              "maximum": 4294967295,
-              "minimum": 1,
-              "type": "integer"
-            },
-            "maxItems": 20,
-            "type": "array"
-          }
-        },
-        "required": [
-          "file",
-          "pages"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "读 PDF 内嵌书签。按原目录顺序返回，帮助判断章节落在哪一页。无内嵌目录时，可用 pdf_find 找章节标题。",
-      "name": "pdf_outline",
-      "parameters": {
-        "properties": {
-          "file": {
-            "description": "PDF 的标识，命令行里是本机路径。",
-            "type": "string"
-          },
-          "limit": {
-            "default": 20,
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "offset": {
-            "default": 0,
-            "description": "从第几个条目接着取，第一条为 0。",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "file"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "列出物理页上的高亮、便签、绘图等标注，供定位或编辑。表单控件用 pdf_fields 查看。",
-      "name": "pdf_annotations",
-      "parameters": {
-        "properties": {
-          "file": {
-            "description": "PDF 的标识，命令行里是本机路径。",
-            "type": "string"
-          },
-          "limit": {
-            "default": 20,
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "offset": {
-            "default": 0,
-            "description": "从第几个条目接着取，第一条为 0。",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "page": {
-            "description": "原文件的物理页码，从 1 起。",
-            "maximum": 4294967295,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "file",
-          "page"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "读取 AcroForm 的逻辑字段、当前值、选项、只读状态和控件位置。填写请用 pdf_edit。",
-      "name": "pdf_fields",
-      "parameters": {
-        "properties": {
-          "file": {
-            "description": "PDF 的标识，命令行里是本机路径。",
-            "type": "string"
-          },
-          "limit": {
-            "default": 20,
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "offset": {
-            "default": 0,
-            "description": "从第几个条目接着取，第一条为 0。",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "file"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "列出指定物理页上的文字、图片、路径等对象，返回编辑会用到的对象编号。",
-      "name": "pdf_objects",
-      "parameters": {
-        "properties": {
-          "file": {
-            "description": "PDF 的标识，命令行里是本机路径。",
-            "type": "string"
-          },
-          "limit": {
-            "default": 20,
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "offset": {
-            "default": 0,
-            "description": "从第几个条目接着取，第一条为 0。",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "page": {
-            "description": "原文件的物理页码，从 1 起。",
-            "maximum": 4294967295,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "file",
-          "page"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "找一个词或一句话，支持简繁、全角半角、连字和换行断词。整句在搜索范围内没有命中时，按同一页内共现的词查找。",
-      "name": "pdf_find",
-      "parameters": {
-        "properties": {
-          "context": {
-            "default": 40,
-            "description": "命中前后各保留多少字。",
-            "maximum": 200,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "file": {
-            "description": "PDF 的标识，命令行里是本机路径。",
-            "type": "string"
-          },
-          "languages": {
-            "default": [
-              "zh-Hans",
-              "zh-Hant",
-              "en-US"
-            ],
-            "description": "按优先顺序列出 Vision 的 BCP 47 语言标记。",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 8,
-            "type": "array"
-          },
-          "max_hits": {
-            "default": 20,
-            "description": "最多交回几处。0 只计数。",
-            "maximum": 100,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "ocr": {
-            "default": true,
-            "description": "缺少可定位文字时用本机 Vision 补做 OCR。",
-            "type": "boolean"
-          },
-          "pages": {
-            "description": "物理页范围，例如 1,3-5 或 8-。省略搜索全书。",
-            "type": "string"
-          },
-          "query": {
-            "description": "要找的词或句子。",
-            "type": "string"
-          }
-        },
-        "required": [
-          "file",
-          "query"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "本地计算选中 PDF 页的 Mathpix 价格，并说明这一次调用 pdf_mathpix 时要不要先问用户。",
-      "name": "pdf_mathpix_quote",
-      "parameters": {
-        "properties": {
-          "file": {
-            "description": "PDF 的标识，命令行里是本机路径。",
-            "type": "string"
-          },
-          "pages": {
-            "description": "原文件的物理页码。",
-            "items": {
-              "description": "原文件的物理页码，从 1 起。",
-              "maximum": 4294967295,
-              "minimum": 1,
-              "type": "integer"
-            },
-            "maxItems": 200,
-            "type": "array"
-          }
-        },
-        "required": [
-          "file",
-          "pages"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "读本机存好的网页原件（HTML、Markdown、纯文本、JSON、XML），交回标题、作者日期和 Markdown 正文；不联网。读网址用 web_fetch，找一句话用 web_find。",
-      "name": "web_extract",
-      "parameters": {
-        "properties": {
-          "content_type": {
-            "description": "抓取时 HTTP 头里的 Content-Type，有就传，用来认编码",
-            "type": "string"
-          },
-          "file": {
-            "description": "存好的网页原件的路径",
-            "type": "string"
-          },
-          "focus": {
-            "description": "只要和这句话最相关的几段",
-            "type": "string"
-          },
-          "max_chars": {
-            "default": 20000,
-            "description": "这一次最多交回多少字",
-            "maximum": 200000,
-            "minimum": 500,
-            "type": "integer"
-          },
-          "mode": {
-            "default": "article",
-            "description": "article 抽正文；full 全部文字",
-            "enum": [
-              "article",
-              "full"
-            ],
-            "type": "string"
-          },
-          "offset": {
-            "default": 0,
-            "description": "从正文的第几个字接着取（上一次结果里给的）",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "url": {
-            "description": "这份网页原来的网址，用来把相对链接补成绝对网址",
-            "type": "string"
-          }
-        },
-        "required": [
-          "file"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "在一个网页里找一个词或一句话（给存好的 file，或给 url 现抓），交回每处的位置和前后文。整篇读用 web_fetch 或 web_extract。",
-      "name": "web_find",
-      "parameters": {
-        "properties": {
-          "content_type": {
-            "description": "抓取时 HTTP 头里的 Content-Type，有就传，用来认编码",
-            "type": "string"
-          },
-          "context": {
-            "default": 40,
-            "description": "前后各留多少字",
-            "maximum": 200,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "file": {
-            "description": "存好的网页原件的路径；不给就按 url 现抓",
-            "type": "string"
-          },
-          "fresh": {
-            "default": false,
-            "description": "不用缓存、重新抓",
-            "type": "boolean"
-          },
-          "max_hits": {
-            "default": 20,
-            "description": "最多交回几处；0 只计数",
-            "maximum": 100,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "max_pages": {
-            "default": 10,
-            "description": "只给 url、文章分了几页时最多接着抓几页一起找；1 只读这一页",
-            "maximum": 20,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "mode": {
-            "default": "article",
-            "description": "article 在抽出的正文里找；full 在全部文字里找",
-            "enum": [
-              "article",
-              "full"
-            ],
-            "type": "string"
-          },
-          "query": {
-            "description": "要找的词或句子",
-            "type": "string"
-          },
-          "under": {
-            "description": "只在这个小标题下面找：从上往下的几级，可以只写最后几级",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 6,
-            "type": "array"
-          },
-          "url": {
-            "description": "网页的网址：没给 file 就现抓它；给了 file 时用来补全相对链接",
-            "type": "string"
-          }
-        },
-        "required": [
-          "query"
         ],
         "type": "object"
       }
@@ -1266,21 +666,241 @@
   },
   {
     "function": {
-      "description": "看文字文件的概况：格式、编码、换行、大小、行数、字数，以及书名作者、Markdown 的标签和链接、EPUB 的纸书页码、字幕条数。读之前先用它看范围。",
-      "name": "txt_info",
+      "description": "按名加载下列工具，下次请求起可用。\npdf_info：核对页数、标题、作者、日期、加密权限\npdf_read：按物理页取文字、页图，可开启本机识别\npdf_render：按原方向将指定页面画成 PNG 或 JPEG\npdf_ocr：借本机 Vision 识别扫描页印刷文字\npdf_outline：读内嵌书签，确定章节对应物理页\npdf_annotations：列出高亮、便签、绘图等标注及位置\npdf_fields：检查表单字段、当前值、选项和控件位置\npdf_objects：列出页面文字、图片、路径对象及编辑编号\npdf_find：找词句所在物理页、原文及命中区域\npdf_mathpix_quote：本地预估选页识别价格和是否需要确认\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\ntxt_info：查看格式、编码、行字数、书籍和字幕概况\ntxt_outline：列标题、书籍目录或小说章回及所在位置\ntxt_read：按行、章节、纸书页码或字幕条取原文\ntxt_find：按词句或正则定位文字、章节和字幕上下文\nexcel_outline：看工作表、表头、范围、图表和其他对象\nexcel_read：按行或条件筛取格子、公式、表格和透视表数据\nexcel_find：按词句找单元格，定位表名、地址和表头",
+      "name": "pomelo_tools",
       "parameters": {
         "properties": {
-          "encoding": {
-            "description": "强制按这个编码读，如 gbk、big5；不填就自己认",
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "names"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "读这个问题带的文件（附件），资料太长没有全部给你时用它补读：view=outline 看目录（每段的段号和开头），view=read 按段号读（from、to），view=find 按字找段落（keyword）。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号，PDF 用 page 写第几页；一次一张，只有云端模型能看）。",
+      "name": "pomelo_file",
+      "parameters": {
+        "properties": {
+          "file": {
+            "description": "文件名（只有一个文件时可以不写）",
             "type": "string"
           },
-          "file": {
-            "description": "文件的路径",
+          "from": {
+            "description": "read：从第几段（段号，1 开始）",
+            "type": "integer"
+          },
+          "image": {
+            "description": "look：图号（images 列出的）",
+            "type": "integer"
+          },
+          "keyword": {
+            "description": "find：要找的字（空格隔开的几个字都要有）",
+            "type": "string"
+          },
+          "page": {
+            "description": "look：PDF 的第几页",
+            "type": "integer"
+          },
+          "to": {
+            "description": "read：到第几段（段号，默认同 from）",
+            "type": "integer"
+          },
+          "view": {
+            "enum": [
+              "outline",
+              "read",
+              "find",
+              "images",
+              "look"
+            ],
             "type": "string"
           }
         },
         "required": [
+          "view"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "按原文件物理页读取文字和页图。图、公式、扫描页可看图片，或打开本机 OCR。要精确找一句话用 pdf_find。",
+      "name": "pdf_read",
+      "parameters": {
+        "properties": {
+          "file": {
+            "description": "PDF 的标识，命令行里是本机路径。",
+            "type": "string"
+          },
+          "format": {
+            "default": "jpeg",
+            "enum": [
+              "jpeg",
+              "png"
+            ],
+            "type": "string"
+          },
+          "images": {
+            "default": true,
+            "description": "附页图。",
+            "type": "boolean"
+          },
+          "languages": {
+            "default": [
+              "zh-Hans",
+              "zh-Hant",
+              "en-US"
+            ],
+            "description": "按优先顺序列出 Vision 的 BCP 47 语言标记。",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "max_images": {
+            "default": 20,
+            "description": "这次最多附几张页图，按页的顺序先到先得。",
+            "maximum": 20,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_side": {
+            "default": 1568,
+            "description": "页图最长边像素数。",
+            "maximum": 4096,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "ocr": {
+            "default": true,
+            "description": "文字层不足、乱码或被切碎时补做本机 OCR。",
+            "type": "boolean"
+          },
+          "pages": {
+            "description": "按给定顺序读取，可重复。",
+            "items": {
+              "description": "原文件的物理页码，从 1 起。",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "start_page": {
+            "default": 1,
+            "description": "省略 pages 时，从这页起读最多 5 页。",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
           "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "读 PDF 内嵌书签。按原目录顺序返回，帮助判断章节落在哪一页。无内嵌目录时，可用 pdf_find 找章节标题。",
+      "name": "pdf_outline",
+      "parameters": {
+        "properties": {
+          "file": {
+            "description": "PDF 的标识，命令行里是本机路径。",
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "description": "从第几个条目接着取，第一条为 0。",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "找一个词或一句话，支持简繁、全角半角、连字和换行断词。整句在搜索范围内没有命中时，按同一页内共现的词查找。",
+      "name": "pdf_find",
+      "parameters": {
+        "properties": {
+          "context": {
+            "default": 40,
+            "description": "命中前后各保留多少字。",
+            "maximum": 200,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "description": "PDF 的标识，命令行里是本机路径。",
+            "type": "string"
+          },
+          "languages": {
+            "default": [
+              "zh-Hans",
+              "zh-Hant",
+              "en-US"
+            ],
+            "description": "按优先顺序列出 Vision 的 BCP 47 语言标记。",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "max_hits": {
+            "default": 20,
+            "description": "最多交回几处。0 只计数。",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ocr": {
+            "default": true,
+            "description": "缺少可定位文字时用本机 Vision 补做 OCR。",
+            "type": "boolean"
+          },
+          "pages": {
+            "description": "物理页范围，例如 1,3-5 或 8-。省略搜索全书。",
+            "type": "string"
+          },
+          "query": {
+            "description": "要找的词或句子。",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "query"
         ],
         "type": "object"
       }
@@ -1351,7 +971,6 @@
           "max_chars": {
             "default": 20000,
             "description": "这次最多读多少字",
-            "maximum": 100000,
             "minimum": 200,
             "type": "integer"
           },
@@ -1458,7 +1077,6 @@
             "type": "string"
           },
           "sheet": {
-            "default": "",
             "description": "只看这张表（或图表页）；不写看全部",
             "type": "string"
           }
@@ -1491,7 +1109,6 @@
           },
           "header_row": {
             "description": "表头是第几行；不写就猜",
-            "maximum": 1048576,
             "minimum": 1,
             "type": "integer"
           },
@@ -1505,7 +1122,6 @@
           "max_chars": {
             "default": 20000,
             "description": "最多几个字，截在行边上",
-            "maximum": 100000,
             "minimum": 200,
             "type": "integer"
           },
@@ -1598,7 +1214,6 @@
           },
           "header_row": {
             "description": "表头是第几行；不写就猜",
-            "maximum": 1048576,
             "minimum": 1,
             "type": "integer"
           },
@@ -1650,6 +1265,26 @@
     "type": "function"
   }
 ]
+== 目录
+pdf_info：核对页数、标题、作者、日期、加密权限
+pdf_read：按物理页取文字、页图，可开启本机识别
+pdf_render：按原方向将指定页面画成 PNG 或 JPEG
+pdf_ocr：借本机 Vision 识别扫描页印刷文字
+pdf_outline：读内嵌书签，确定章节对应物理页
+pdf_annotations：列出高亮、便签、绘图等标注及位置
+pdf_fields：检查表单字段、当前值、选项和控件位置
+pdf_objects：列出页面文字、图片、路径对象及编辑编号
+pdf_find：找词句所在物理页、原文及命中区域
+pdf_mathpix_quote：本地预估选页识别价格和是否需要确认
+web_extract：从本地保存的网页原件提取正文、标题和日期
+web_find：在本地或在线网页定位词句及上下文
+txt_info：查看格式、编码、行字数、书籍和字幕概况
+txt_outline：列标题、书籍目录或小说章回及所在位置
+txt_read：按行、章节、纸书页码或字幕条取原文
+txt_find：按词句或正则定位文字、章节和字幕上下文
+excel_outline：看工作表、表头、范围、图表和其他对象
+excel_read：按行或条件筛取格子、公式、表格和透视表数据
+excel_find：按词句找单元格，定位表名、地址和表头
 == 查数据
 【查数据】你可以调用工具查用户在「柚儿园」（Pomelo，用户自己的生活记录 App）里的数据，只能读。今天是 2026-10-12（周一）；本周是 2026-10-12 至 2026-10-18，上周是 2026-10-05 至 2026-10-11，本月从 2026-10-01 开始。
 - 问题和这些数据有关时先查再答，可以连查几次；和这些数据无关就直接回答，不要查。

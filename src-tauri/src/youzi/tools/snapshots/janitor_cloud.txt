@@ -298,7 +298,6 @@
           "max_chars": {
             "default": 20000,
             "description": "这一次最多交回多少字",
-            "maximum": 200000,
             "minimum": 500,
             "type": "integer"
           },

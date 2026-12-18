@@ -789,7 +789,7 @@ fn ask_after(host: &mut TestHost, before: Request, question: &str, window: i64) 
     let est = |s: &str| context::estimate(s);
     let cost = est(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
     let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| est(&m.content) + context::PER_MESSAGE).sum::<i64>();
-    tauri::async_runtime::block_on(answer_with_lookups(host, &tools, &forced, question, cost, &Counter::for_target(&host.target), &request, messages, window, used))
+    tauri::async_runtime::block_on(answer_with_lookups(host, &tools, &[], &Default::default(), &forced, question, cost, &Counter::for_target(&host.target), &request, messages, window, used))
 }
 
 /// Made-up data only (what a cloud model may be sent in a test).
@@ -888,6 +888,36 @@ fn real_lookups() {
     }
 }
 
+/// A real cloud model with the main conversation's own tool list (`tools::offer`, made-up data):
+/// what it loads from the `pomelo_tools` directory before calling.
+///   POMELO_CLOUD_KEY_FILE=… [POMELO_ASK='问题1|问题2'] cargo test real_loading -- --ignored --nocapture
+#[test]
+#[ignore]
+fn real_loading() {
+    let Some((target, window)) = cloud_target() else { return eprintln!("needs POMELO_CLOUD_KEY_FILE") };
+    let asks = std::env::var("POMELO_ASK").unwrap_or_else(|_| "每周一早上九点提醒我看一下投递进展，帮我建成定时任务|午饭 35".into());
+    let plan = sample_plan(tools::Scene::Chat, &tools::Situation::default(), &[]);
+    let allowed: Vec<String> = data::MODULES.iter().map(|m| m.key.to_string()).chain([data::FIN_FLOW.to_string(), data::SEEKER.to_string()]).collect();
+    for q in asks.split('|') {
+        let mut h = TestHost::new(made_up_db(), data::Access { cloud: true, cloud_allowed: allowed.clone(), ..Default::default() });
+        h.target = target.clone();
+        h.question = q.into();
+        let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&[])), act::instructions(&h.pomelo, &h.access, data::tests::TODAY).unwrap()].join("\n\n");
+        let request = Request { system: crate::youzi::prompts::FLOOR.into(), data: data_text, prompt: q.into(), ..Default::default() };
+        let messages = request.messages_with(0, q);
+        let cost = context::estimate(&serde_json::to_string(&plan.tools).unwrap()) + TOOLS_OVERHEAD;
+        let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
+        let t = std::time::Instant::now();
+        let counter = Counter::for_target(&h.target);
+        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &[], q, cost, &counter, &request, messages, window, used));
+        println!("\n==================== {q}  ({:.1}s, {} requests, {r:?})", t.elapsed().as_secs_f64(), h.requests.len());
+        for (_, round, call, q) in h.recorded.borrow().iter() {
+            println!("  [{round}] {} {} → {} ({})", call.name, call.arguments, q.label, q.state);
+        }
+        println!("{}", h.content);
+    }
+}
+
 /// 读文件 with a real cloud model: a long made-up manual goes as its outline and the passages that
 /// share words with the question; the answer is in a chapter only the outline points to.
 ///   POMELO_CLOUD_KEY_FILE=… [POMELO_CLOUD_WINDOW=16384] [POMELO_THINK=1] [POMELO_ASK='问题1|问题2'] cargo test real_read_file -- --ignored --nocapture
@@ -928,7 +958,7 @@ fn real_read_file() {
         let used: i64 = messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum();
         let counter = Counter::for_target(&h.target);
         let t = std::time::Instant::now();
-        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], q, cost, &counter, &request, messages, window, used));
+        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], q, cost, &counter, &request, messages, window, used));
         println!("({:.1}s, {} requests, {r:?})", t.elapsed().as_secs_f64(), h.requests.len());
         for (_, round, call, a) in h.recorded.borrow().iter() {
             println!("  [{round}] {} {} → {} ({})", call.name, call.arguments, a.label, a.state);
@@ -1101,7 +1131,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
         h.recorded.borrow_mut().clear();
         let t = std::time::Instant::now();
         let counter = Counter::for_target(&h.target);
-        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], q, cost, &counter, &request, messages, window, used));
+        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], q, cost, &counter, &request, messages, window, used));
         println!("\n==================== [{}] {q}  ({:.1}s, {} requests, {r:?})", case.name, t.elapsed().as_secs_f64(), h.requests.len());
         for (_, round, call, a) in h.recorded.borrow().iter() {
             println!("  [{round}] {} {} → {} ({})", call.name, short(&call.arguments, 160), a.label, a.state);
@@ -1362,7 +1392,7 @@ fn real_file_images() {
         let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
         let counter = Counter::for_target(&h.target);
         let t = std::time::Instant::now();
-        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], q, cost, &counter, &request, messages, window, used));
+        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], q, cost, &counter, &request, messages, window, used));
         println!("\n==================== [{case}] {q}  ({:.1}s, {} requests, {r:?})\nnote: {note}", t.elapsed().as_secs_f64(), h.requests.len());
         for (_, round, call, a) in h.recorded.borrow().iter() {
             println!("  [{round}] {} {} → {} ({})", call.name, call.arguments, a.label, a.state);
@@ -1409,7 +1439,7 @@ fn real_pdf_toolkit() {
         let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
         let counter = Counter::for_target(&h.target);
         let t = std::time::Instant::now();
-        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], q, cost, &counter, &request, messages, window, used));
+        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], q, cost, &counter, &request, messages, window, used));
         println!("\n==================== [{case}] {q}  ({:.1}s, {} requests, {} images, {r:?})", t.elapsed().as_secs_f64(), h.requests.len(), h.images.len());
         for (_, round, call, a) in h.recorded.borrow().iter() {
             println!("  [{round}] {} {} → {} ({})", call.name, call.arguments, a.label, a.state);
@@ -1450,7 +1480,7 @@ fn real_schedule() {
     let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
     let counter = Counter::for_target(&h.target);
     let t = std::time::Instant::now();
-    let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &q, cost, &counter, &request, messages, window, used));
+    let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], &q, cost, &counter, &request, messages, window, used));
     println!("\n==================== {q}  ({:.1}s, {} requests, {r:?})", t.elapsed().as_secs_f64(), h.requests.len());
     for (_, round, call, a) in h.recorded.borrow().iter() {
         println!("  [{round}] {} {} → {} ({})", call.name, short(&call.arguments, 200), a.label, a.state);
@@ -1863,7 +1893,7 @@ fn real_backup_look() {
     let mut h = JanitorHost { target, j: j.clone(), bs: bs.clone(), cards: vec![], calls: Default::default(), content: String::new(), reasoning: String::new() };
     let counter = Counter::for_target(&h.target);
     let t = std::time::Instant::now();
-    let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &q, cost, &counter, &request, messages, window, used));
+    let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], &q, cost, &counter, &request, messages, window, used));
     println!("\n==================== 自动看一眼（{:.1}s, {r:?}）", t.elapsed().as_secs_f64());
     for (round, name, args, a) in h.calls.borrow().iter() {
         println!("  [{round}] {name} {} → {a}", args.chars().take(160).collect::<String>());
@@ -1960,7 +1990,7 @@ fn merged_tools_run_each_action_and_take_old_names() {
     let used: i64 = messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum();
     let counter = Counter::for_target(&h.target);
     let window = 400_000;
-    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], "好", cost, &counter, &request, messages, window, used)).unwrap();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], "好", cost, &counter, &request, messages, window, used)).unwrap();
     let got: Vec<(String, String, String)> = h.recorded.borrow().iter().map(|(_, _, c, q)| (c.name.clone(), q.label.clone(), q.state.clone())).collect();
     let want = [
         (memory::TOOL, "记下了：不吃香菜", "done"),
@@ -2015,9 +2045,282 @@ fn a_history_with_old_tool_names_goes_on() {
     let cost = context::estimate(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
     let used: i64 = messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum();
     let counter = Counter::for_target(&h.target);
-    let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], "我不吃什么", cost, &counter, &request, messages, 200_000, used));
+    let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], "我不吃什么", cost, &counter, &request, messages, 200_000, used));
     assert!(r.is_ok(), "{r:?}");
     // the old name the model wrote ran as pomelo_recall (here: the test host has no recall, so it says so as itself)
     assert_eq!(h.recorded.borrow()[0].2.name, crate::youzi::recall::TOOL);
     assert!(!h.content.is_empty());
+}
+
+/// Scripted multi-round host for testing `answer_with_lookups`'s on-demand loading loop.
+struct LoadScriptHost {
+    rounds: std::collections::VecDeque<Vec<ToolCall>>,
+    offered_names: Vec<Vec<String>>,
+    offered_dirs: Vec<String>,
+    no_calls: Vec<bool>,
+    seen_messages: Vec<Vec<Msg>>,
+    executed: Vec<(String, String)>,
+    recorded: std::cell::RefCell<Vec<(usize, usize, ToolCall, Query)>>,
+    can_ask_history: Vec<bool>,
+}
+
+impl LoadScriptHost {
+    fn new(rounds: Vec<Vec<ToolCall>>) -> Self {
+        Self { rounds: rounds.into(), offered_names: vec![], offered_dirs: vec![], no_calls: vec![], seen_messages: vec![], executed: vec![], recorded: Default::default(), can_ask_history: vec![] }
+    }
+}
+
+impl Host for LoadScriptHost {
+    fn set_can_ask(&mut self, can_ask: bool) {
+        self.can_ask_history.push(can_ask);
+    }
+    async fn stream(&mut self, messages: Vec<Msg>, opts: Options) -> (Result<(), String>, Round) {
+        self.offered_names.push(opts.tools.iter().map(tools::load::name).map(String::from).collect());
+        self.offered_dirs.push(opts.tools.iter().find(|t| tools::load::name(t) == tools::load::TOOL).and_then(|t| t["function"]["description"].as_str()).unwrap_or("").to_string());
+        self.no_calls.push(opts.no_calls);
+        self.seen_messages.push(messages);
+        if opts.no_calls {
+            return (Ok(()), Round { content: "直接回答".into(), ..Default::default() });
+        }
+        match self.rounds.pop_front() {
+            Some(calls) => (Ok(()), Round { calls, ..Default::default() }),
+            None => (Ok(()), Round { content: "完成".into(), ..Default::default() }),
+        }
+    }
+    async fn lookup(&mut self, call: &ToolCall, _budget: i64) -> data::Answer {
+        self.executed.push((call.name.clone(), call.arguments.clone()));
+        data::Answer { module: None, label: format!("执行 {}", call.name), state: "ok", text: format!("结果：{}", call.name), records: vec![] }
+    }
+    fn record(&self, position: usize, round: usize, call: &ToolCall, q: Query) {
+        self.recorded.borrow_mut().push((position, round, call.clone(), q));
+    }
+    fn fold_usage(&self) {}
+    fn take_images(&mut self) -> Vec<Image> {
+        vec![]
+    }
+}
+
+fn call(name: &str, args: serde_json::Value) -> ToolCall {
+    ToolCall { id: String::new(), name: name.into(), arguments: args.to_string() }
+}
+
+fn sample_plan(scene: tools::Scene, s: &tools::Situation, hidden: &[&str]) -> tools::Plan {
+    let p = crate::db::tests::memory_db();
+    data::tests::seed_finance(&p);
+    let y = crate::youzi::store::tests::memory_db();
+    let keys = crate::youzi::cloud::KeyStore::memory();
+    let env = skills::Env { mode: crate::youzi::Mode::Mock, keys: &keys };
+    let allowed: Vec<String> = data::MODULES.iter().map(|m| m.key.to_string()).chain([data::FIN_FLOW.to_string(), data::SEEKER.to_string()]).collect();
+    let acc = data::Access { hidden: hidden.iter().map(|x| x.to_string()).collect(), cloud: true, cloud_allowed: allowed, made: vec![] };
+    tools::offer(&y, env, &acc, scene, s).unwrap()
+}
+
+/// On-demand loading: load, idempotence, append order, invalid/partial names, implicit read/write (no card),
+/// same-batch parallel isolation, next-round definitions, window rejection, and consecutive empty-load cap.
+#[test]
+fn on_demand_loading_semantics() {
+    use serde_json::json;
+    use tools::load;
+    let counter = Counter;
+    let req = Request { prompt: "测试".into(), ..Default::default() };
+
+    // 1. Partial success, invalid name suggestion, append order, idempotence, stable directory
+    let plan = sample_plan(tools::Scene::Chat, &tools::Situation::default(), &[]);
+    let base_len = plan.tools.len();
+    let mut h = LoadScriptHost::new(vec![
+        vec![call(load::TOOL, json!({ "names": ["pomelo_qbank", "pomelo_schedul", "pomelo_schedule", "pomelo_qbank"] }))],
+        vec![call(load::TOOL, json!({ "names": ["pomelo_qbank"] }))],
+        vec![call("pomelo_schedule", json!({ "action": "list" }))],
+    ]);
+    let msgs = req.messages_with(0, "测试");
+    let cost = context::estimate(&serde_json::to_string(&plan.tools).unwrap()) + TOOLS_OVERHEAD;
+    let used = context::PROMPT_OVERHEAD + msgs.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &[], "测试", cost, &counter, &req, msgs, 200_000, used)).unwrap();
+    // Round 1 sees qbank then schedule appended; Round 2 idempotent (no duplicate); directory never shrinks
+    assert_eq!(&h.offered_names[1][base_len..], ["pomelo_qbank", "pomelo_schedule"]);
+    assert_eq!(h.offered_names[2], h.offered_names[1]);
+    assert_eq!(h.offered_dirs[0], h.offered_dirs[1]);
+    assert_eq!(h.offered_dirs[1], h.offered_dirs[2]);
+    let first_tool_reply = &h.seen_messages[1].iter().find(|m| m.role == "tool").unwrap().content;
+    assert!(first_tool_reply.contains("已加载：pomelo_qbank、pomelo_schedule") && first_tool_reply.contains("没有 pomelo_schedul") && first_tool_reply.contains("相近："), "{first_tool_reply}");
+    assert_eq!(h.executed.len(), 1);
+    assert_eq!(h.executed[0].0, "pomelo_schedule");
+
+    // 2. Same-batch parallel: loading in batch doesn't allow calling that tool in the same batch; batch appends in model order
+    let mut h = LoadScriptHost::new(vec![
+        vec![call(load::TOOL, json!({ "names": ["pomelo_schedule"] })), call("pomelo_schedule", json!({ "action": "list" }))],
+        vec![call("pomelo_schedule", json!({ "action": "list" }))],
+    ]);
+    let msgs = req.messages_with(0, "测试");
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &[], "测试", cost, &counter, &req, msgs, 200_000, used)).unwrap();
+    // Executed only once (round 1, NOT round 0)
+    assert_eq!(h.executed.len(), 1);
+    let r0_tools: Vec<&str> = h.seen_messages[1].iter().filter(|m| m.role == "tool").map(|m| m.content.as_str()).collect();
+    assert_eq!(r0_tools, ["已加载：pomelo_schedule", "这个工具刚加载，照它的参数重新调用。"]);
+    assert_eq!(&h.offered_names[1][base_len..], ["pomelo_schedule"]);
+
+    // 3. Direct call to unloaded read & write tools (TEMP): neither executes (write produces NO card), both loaded for next round
+    let temp = sample_plan(tools::Scene::Chat, &tools::Situation { temp: true, page: Some("todo".into()), ..Default::default() }, &[]);
+    let temp_base = temp.tools.len();
+    let mut h = LoadScriptHost::new(vec![
+        vec![call("pomelo_finance", json!({ "view": "entries" })), call("pomelo_write_entry", json!({ "action": "add", "amount": 35, "note": "午饭" }))],
+        vec![call("pomelo_write_entry", json!({ "action": "add", "amount": 35, "note": "午饭" }))],
+    ]);
+    let msgs = req.messages_with(0, "测试");
+    let tcost = context::estimate(&serde_json::to_string(&temp.tools).unwrap()) + TOOLS_OVERHEAD;
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &temp.tools, &temp.deferred, &temp.preloaded, &[], "测试", tcost, &counter, &req, msgs, 200_000, used)).unwrap();
+    assert_eq!(h.executed.len(), 1); // only round 1 executed; round 0 neither read nor write ran
+    assert_eq!(&h.offered_names[1][temp_base..], ["pomelo_finance", "pomelo_write_entry"]);
+    let r0_replies: Vec<&str> = h.seen_messages[1].iter().filter(|m| m.role == "tool").map(|m| m.content.as_str()).collect();
+    assert_eq!(r0_replies, ["这个工具刚加载，照它的参数重新调用。", "这个工具刚加载，照它的参数重新调用。"]);
+
+    // 4. Rejects load when tool does not fit the remaining window
+    let pdf_plan = sample_plan(tools::Scene::Chat, &tools::Situation { ctx: skills::Ctx { files: true, pdf: true, ..Default::default() }, attachment_engines: vec!["pdf".into()], ..Default::default() }, &[]);
+    let pcost = context::estimate(&serde_json::to_string(&pdf_plan.tools).unwrap()) + TOOLS_OVERHEAD;
+    let tight_window = ((used + pcost + MIN_ROOM + 200) * 4) / 3; // fits current tools, NOT pdf_edit (~1700 tokens)
+    let mut h = LoadScriptHost::new(vec![vec![call(load::TOOL, json!({ "names": ["pdf_edit"] }))]]);
+    let msgs = req.messages_with(0, "测试");
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &pdf_plan.tools, &pdf_plan.deferred, &pdf_plan.preloaded, &[], "测试", pcost, &counter, &req, msgs, tight_window, used)).unwrap();
+    assert!(!h.offered_names.last().unwrap().iter().any(|n| n == "pdf_edit"));
+    let reply = &h.seen_messages[1].iter().find(|m| m.role == "tool").unwrap().content;
+    assert!(reply.contains("放不下"), "{reply}");
+    assert!(h.recorded.borrow().iter().any(|(_, _, _, q)| q.state == "failed" && q.result.contains("放不下")));
+
+    // 5. Consecutive empty-load cap (3 consecutive loading-only rounds stops and forces an answer)
+    let mut h = LoadScriptHost::new(vec![
+        vec![call(load::TOOL, json!({ "names": ["pomelo_schedule"] }))],
+        vec![call(load::TOOL, json!({ "names": ["pomelo_qbank"] }))],
+        vec![call(load::TOOL, json!({ "names": ["pomelo_side_open"] }))],
+        vec![call("pomelo_schedule", json!({ "action": "list" }))], // should never be reached
+    ]);
+    let msgs = req.messages_with(0, "测试");
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &[], "测试", cost, &counter, &req, msgs, 200_000, used)).unwrap();
+    assert_eq!(h.executed.len(), 0);
+    assert_eq!(h.no_calls.last(), Some(&true));
+    assert!(h.seen_messages.last().unwrap().iter().any(|m| m.role == "user" && m.content.contains("不再加载工具")));
+
+    // 6. Loading round doesn't consume lookup rounds (with rounds = 1, load + call both succeed)
+    let one_round = Request { prompt: "测试".into(), rounds: Some(1), ..Default::default() };
+    let mut h = LoadScriptHost::new(vec![
+        vec![call(load::TOOL, json!({ "names": ["pomelo_schedule"] }))],
+        vec![call("pomelo_schedule", json!({ "action": "list" }))],
+    ]);
+    let msgs = one_round.messages_with(0, "测试");
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &[], "测试", cost, &counter, &one_round, msgs, 200_000, used)).unwrap();
+    assert_eq!(h.executed.len(), 1);
+    assert_eq!(h.executed[0].0, "pomelo_schedule");
+}
+
+/// Restoring loaded tools: preserves set & order on reopen, respects branches on regenerate/switch,
+/// unloads records dropped out of the retention window by tidy, and keeps silent preloads hidden from lookups_of.
+#[test]
+fn on_demand_restore_branch_and_tidy() {
+    use tools::load;
+    let c = crate::youzi::store::tests::memory_db();
+    let b1 = begin_run(&c, None, "第一问", "cloud:x", "X").unwrap();
+    // Save a silent preload + two explicit loads in order: qbank, then schedule
+    let preload = load::Loaded { names: vec!["pomelo_todo".into()], skills: vec!["web".into()], attachments: vec![], files: false };
+    data::save_query(&c, b1.run_id, 0, 0, &ToolCall { id: load::PRELOAD_CALL.into(), name: load::TOOL.into(), arguments: serde_json::to_string(&preload).unwrap() }, &Query { module: None, label: "加载工具 · 1 件".into(), state: load::STATE.into(), result: String::new(), records: vec![] }).unwrap();
+    let l1 = load::Loaded { names: vec!["pomelo_qbank".into()], ..Default::default() };
+    data::save_query(&c, b1.run_id, 1, 1, &ToolCall { id: "c1".into(), name: load::TOOL.into(), arguments: serde_json::to_string(&l1).unwrap() }, &Query { module: None, label: "加载工具 · 1 件".into(), state: load::STATE.into(), result: "已加载：pomelo_qbank".into(), records: vec![] }).unwrap();
+    let l2 = load::Loaded { names: vec!["pomelo_schedule".into()], ..Default::default() };
+    data::save_query(&c, b1.run_id, 2, 2, &ToolCall { id: "c2".into(), name: load::TOOL.into(), arguments: serde_json::to_string(&l2).unwrap() }, &Query { module: None, label: "加载工具 · 1 件".into(), state: load::STATE.into(), result: "已加载：pomelo_schedule".into(), records: vec![] }).unwrap();
+    finish(&c, b1.run_id, b1.reply_id, &Outcome { content: "分支一回复".into(), state: "completed", ..Default::default() }).unwrap();
+
+    // Silent preload is hidden from UI lookups_of, while model loads are shown
+    let shown_q = data::lookups_of(&c, b1.run_id).unwrap();
+    assert_eq!(shown_q.len(), 2);
+    assert!(shown_q.iter().all(|q| q.label == "加载工具 · 1 件"));
+
+    // Reopen / next turn restores exact order (preload + explicit)
+    let b2 = begin_run(&c, Some(b1.session_id), "第二问", "cloud:x", "X").unwrap();
+    let restored = load::restored(b2.request.loads.iter().map(|(_, r)| r.clone()));
+    assert_eq!(restored.names, ["pomelo_todo", "pomelo_qbank", "pomelo_schedule"]);
+    assert_eq!(restored.skills, ["web"]);
+    finish(&c, b2.run_id, b2.reply_id, &Outcome { content: "第二问回复".into(), state: "completed", ..Default::default() }).unwrap();
+
+    // Regenerate reply 1 into Branch B loading only pomelo_side_open
+    let b1_v2 = begin_version(&c, b1.reply_id, None, "cloud:x", "X", &[]).unwrap();
+    let lb = load::Loaded { names: vec!["pomelo_side_open".into()], ..Default::default() };
+    data::save_query(&c, b1_v2.run_id, 0, 1, &ToolCall { id: "cb".into(), name: load::TOOL.into(), arguments: serde_json::to_string(&lb).unwrap() }, &Query { module: None, label: "加载工具 · 1 件".into(), state: load::STATE.into(), result: "已加载：pomelo_side_open".into(), records: vec![] }).unwrap();
+    finish(&c, b1_v2.run_id, b1_v2.reply_id, &Outcome { content: "分支二回复".into(), state: "completed", ..Default::default() }).unwrap();
+
+    // On Branch B: only pomelo_side_open is restored
+    let on_b = begin_run(&c, Some(b1.session_id), "分支二追问", "cloud:x", "X").unwrap();
+    assert_eq!(load::restored(on_b.request.loads.iter().map(|(_, r)| r.clone())).names, ["pomelo_side_open"]);
+    finish(&c, on_b.run_id, on_b.reply_id, &Outcome { content: "好".into(), state: "completed", ..Default::default() }).unwrap();
+
+    // Switch back to Branch A: only Branch A's loads are restored
+    switch_version(&c, b1_v2.reply_id, -1).unwrap();
+    let back_a = begin_run(&c, Some(b1.session_id), "回到分支一", "cloud:x", "X").unwrap();
+    assert_eq!(load::restored(back_a.request.loads.iter().map(|(_, r)| r.clone())).names, ["pomelo_todo", "pomelo_qbank", "pomelo_schedule"]);
+
+    // Tidied window: loads before `from` drop out and unload
+    let (_, turns) = context::turns_from(&c, b1.session_id, b1.user_id).unwrap();
+    let after_tidy = context::request_at(&c, b1.session_id, &turns, "整理后", Some(b2.user_id)).unwrap();
+    assert!(load::restored(after_tidy.loads.iter().map(|(_, r)| r.clone())).names.is_empty());
+}
+
+/// Permissions, TEMP page switching, KB vs attachment preloading, asked skill persistence, and mock load-then-call.
+#[test]
+fn on_demand_permissions_temp_and_pdf_flow() {
+    use serde_json::json;
+    use tools::load;
+    let counter = Counter;
+    let req = Request { prompt: "测试".into(), ..Default::default() };
+
+    // 1. Hidden module tools absent from directory and cannot be loaded
+    let temp_hidden = sample_plan(tools::Scene::Chat, &tools::Situation { temp: true, page: Some("todo".into()), ..Default::default() }, &["finance"]);
+    assert!(!temp_hidden.deferred.iter().any(|d| matches!(load::name(d), "pomelo_finance" | "pomelo_write_entry")));
+    let mut h = LoadScriptHost::new(vec![vec![call(load::TOOL, json!({ "names": ["pomelo_finance"] }))]]);
+    let msgs = req.messages_with(0, "测试");
+    let cost = context::estimate(&serde_json::to_string(&temp_hidden.tools).unwrap()) + TOOLS_OVERHEAD;
+    let used = context::PROMPT_OVERHEAD + msgs.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &temp_hidden.tools, &temp_hidden.deferred, &temp_hidden.preloaded, &[], "测试", cost, &counter, &req, msgs, 200_000, used)).unwrap();
+    assert!(!h.offered_names.last().unwrap().iter().any(|n| n == "pomelo_finance"));
+    assert!(h.seen_messages[1].iter().any(|m| m.role == "tool" && m.content.contains("没有 pomelo_finance")));
+
+    // 2. Worker cannot load write tools
+    let worker = sample_plan(tools::Scene::Worker, &tools::Situation { ctx: skills::Ctx { files: true, pdf: true, scheduled: true, ..Default::default() }, attachment_engines: vec!["pdf".into()], unattended: true, ..Default::default() }, &[]);
+    assert!(!worker.deferred.iter().any(|d| load::name(d) == "pdf_edit" || load::name(d) == "pomelo_write_task"));
+    let mut h = LoadScriptHost::new(vec![vec![call(load::TOOL, json!({ "names": ["pdf_edit"] }))]]);
+    let msgs = req.messages_with(0, "测试");
+    let wcost = context::estimate(&serde_json::to_string(&worker.tools).unwrap()) + TOOLS_OVERHEAD;
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &worker.tools, &worker.deferred, &worker.preloaded, &[], "测试", wcost, &counter, &req, msgs, 200_000, used)).unwrap();
+    assert!(!h.offered_names.last().unwrap().iter().any(|n| n == "pdf_edit"));
+
+    // 3. TEMP switching page keeps previous preloaded module tools and appends new ones
+    let t1 = sample_plan(tools::Scene::Chat, &tools::Situation { temp: true, page: Some("todo".into()), ..Default::default() }, &[]);
+    assert!(t1.tools.iter().any(|d| load::name(d) == "pomelo_todo") && t1.tools.iter().any(|d| load::name(d) == "pomelo_write_task"));
+    let t2 = sample_plan(tools::Scene::Chat, &tools::Situation { temp: true, page: Some("finance".into()), loaded: t1.preloaded.clone(), ..Default::default() }, &[]);
+    let t2_names: Vec<&str> = t2.tools.iter().map(load::name).collect();
+    assert!(["pomelo_todo", "pomelo_write_task", "pomelo_finance", "pomelo_write_entry", "pomelo_set_balance"].iter().all(|n| t2_names.contains(n)), "{t2_names:?}");
+    assert_eq!(t2.preloaded.names, ["pomelo_finance", "pomelo_write_entry", "pomelo_set_balance"]);
+
+    // 4. KB alone does NOT preload engine toolboxes; asked web skill persists next turn without repeating 「要求用」
+    let kb_only = sample_plan(tools::Scene::Chat, &tools::Situation { ctx: skills::Ctx { kb: true, pdf: true, tables: true, docs: true, text: true, ..Default::default() }, ..Default::default() }, &[]);
+    assert!(!kb_only.tools.iter().any(|d| load::name(d) == "pdf_read" || load::name(d) == "word_read" || load::name(d) == "excel_read"));
+    assert!(kb_only.deferred.iter().any(|d| load::name(d) == "pdf_read"));
+    let web1 = sample_plan(tools::Scene::Chat, &tools::Situation { asked: vec![skills::WEB.into()], ..Default::default() }, &[]);
+    assert!(web1.tools.iter().any(|d| load::name(d) == skills::web::TOOL) && web1.forced.contains(&skills::web::TOOL.to_string()));
+    assert!(web1.skilled.contains("这一条用户要求联网"), "{}", web1.skilled);
+    let web2 = sample_plan(tools::Scene::Chat, &tools::Situation { loaded: web1.preloaded.clone(), ..Default::default() }, &[]);
+    assert!(web2.tools.iter().any(|d| load::name(d) == skills::web::TOOL));
+    assert!(web2.forced.is_empty() && !web2.skilled.contains("这一条用户要求"), "{}", web2.skilled);
+
+    // 5. PDF attachment: 3 reads preloaded, pdf_edit deferred; mock model loads pdf_edit first then calls it; fileundo gates unchanged
+    let pdf_plan = sample_plan(tools::Scene::Chat, &tools::Situation { ctx: skills::Ctx { files: true, pdf: true, ..Default::default() }, attachment_engines: vec!["pdf".into()], ..Default::default() }, &[]);
+    let pnames: Vec<&str> = pdf_plan.tools.iter().map(load::name).collect();
+    assert!(["pdf_read", "pdf_find", "pdf_outline"].iter().all(|n| pnames.contains(n)));
+    assert!(!pnames.contains(&"pdf_edit") && pdf_plan.deferred.iter().any(|d| load::name(d) == "pdf_edit"));
+    assert!(skills::enginekit::known().always_asks("pdf_redact"));
+    let mut mock_host = TestHost::new(made_up_db(), data::Access::default());
+    let q = "把 合同.pdf 的标题改成 新合同";
+    let mreq = Request { data: format!("今天是 {}", data::tests::TODAY), prompt: q.into(), ..Default::default() };
+    let mmsgs = mreq.messages_with(0, q);
+    let mcost = context::estimate(&serde_json::to_string(&pdf_plan.tools).unwrap()) + TOOLS_OVERHEAD;
+    let mused = context::PROMPT_OVERHEAD + mmsgs.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut mock_host, &pdf_plan.tools, &pdf_plan.deferred, &pdf_plan.preloaded, &[], q, mcost, &counter, &mreq, mmsgs, 200_000, mused)).unwrap();
+    let rec: Vec<String> = mock_host.recorded.borrow().iter().filter(|(_, _, c, _)| c.id != load::PRELOAD_CALL).map(|(_, _, c, _)| c.name.clone()).collect();
+    assert_eq!(rec, [load::TOOL, "pdf_edit"]);
 }

@@ -239,9 +239,15 @@ fn worker_tools(c: &Connection, env: Env) -> Vec<String> {
     ];
     let access = super::data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![super::assistants::janitor::agent::MODULE.into()], made };
     let ctx = skills::Ctx { files: true, kb: false, text: true, scheduled: true, pdf: true, tables: true, docs: true };
-    let situation = tools::Situation { ctx, unattended: true, ..Default::default() };
+    let situation = tools::Situation { ctx, unattended: true, attachment_engines: vec!["pdf".into(), "txt".into(), "excel".into(), "word".into()], ..Default::default() };
     let plan = tools::offer(c, env, &access, Scene::Worker, &situation).unwrap_or_default();
-    plan.tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect()
+    let mut names: Vec<String> = plan.tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
+    for t in &plan.deferred {
+        if let Some(n) = t["function"]["name"].as_str().filter(|n| !names.iter().any(|x| x == n)) {
+            names.push(n.to_string());
+        }
+    }
+    names
 }
 
 /// The 子代理, as they are set now.
@@ -335,7 +341,7 @@ mod tests {
             assert!(tools::effect(t) == Some(tools::Effect::Read), "{t}");
         }
         // the toolboxes it gets only read
-        let plan = tools::offer(&c, env, &super::super::data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![], made: vec![] }, Scene::Worker, &tools::Situation { ctx: skills::Ctx { files: true, kb: false, text: true, scheduled: true, pdf: true, tables: true, docs: true }, ..Default::default() }).unwrap();
+        let plan = tools::offer(&c, env, &super::super::data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![], made: vec![] }, Scene::Worker, &tools::Situation { ctx: skills::Ctx { files: true, kb: false, text: true, scheduled: true, pdf: true, tables: true, docs: true }, attachment_engines: vec!["pdf".into(), "txt".into(), "excel".into(), "word".into()], ..Default::default() }).unwrap();
         assert!(plan.tools.iter().any(|t| t["function"]["name"] == "txt_find"));
         assert!(!plan.tools.iter().any(|t| t["function"]["name"].as_str().is_some_and(enginekit::writes)));
     }

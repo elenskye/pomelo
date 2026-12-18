@@ -33,6 +33,8 @@ export const chip = (tint: string, text: string) => (
   </span>
 );
 
+const LOAD_ORDER: Record<string, number> = { 常驻: 0, 预带: 1, 按需: 2 };
+
 export function ToolsChapter() {
   const book = useHandbook().data;
   const [open, setOpen] = useState<string | null>(null);
@@ -42,7 +44,9 @@ export function ToolsChapter() {
     <>
       <Columns
         items={book.groups.map((g) => {
-          const tools = book.tools.filter((t) => t.group === g && inYouziBook.tool(t.who));
+          const tools = book.tools
+            .filter((t) => t.group === g && inYouziBook.tool(t.who))
+            .sort((a, b) => (LOAD_ORDER[a.loading ?? ""] ?? 3) - (LOAD_ORDER[b.loading ?? ""] ?? 3));
           return {
             key: g,
             weight: 2 + tools.length,
@@ -65,6 +69,7 @@ const Chips = (props: { tool: HandbookTool }) => {
   const t = props.tool;
   return (
     <>
+      {t.loading && chip(t.loading === "按需" ? "pink" : "yuzu", t.loading)}
       {t.cost && chip("orange", t.cost)}
       {t.gate && chip("sky", t.gate)}
       {t.skill && chip("grape", t.skill)}

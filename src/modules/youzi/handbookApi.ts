@@ -33,6 +33,8 @@ export type HandbookTool = {
   params: HandbookParam[];
   /** 自己做 / 提议: what it needs from me (name "a|b": either; `when`: only for these actions, "a|b"); a call missing a required one is told to ask (缺：…). */
   fields: HandbookField[];
+  /** 常驻 / 预带 / 按需 in conversations; null for assistant-only tools. */
+  loading: "常驻" | "预带" | "按需" | null;
 };
 type HandbookField = { name: string; label: string; required: boolean; ask?: string; when?: string };
 export type HandbookPrompt = {

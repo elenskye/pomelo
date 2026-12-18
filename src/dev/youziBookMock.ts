@@ -27,19 +27,27 @@ export const P_SKILLS: PSkillDef[] = [
 const P_HB_GROUPS = ["查数据", "记和改", "搜索和回想", "联网", "文件和工具箱", "知识库", "记忆", "定时任务", "打开页面", "子对话", "委派", "问我", "我的技能", "各助手自己的"];
 const pHbField = (name: string, label: string, required: boolean, ask = "", when = "") => ({ name, label, required, ...(ask ? { ask } : {}), ...(when ? { when } : {}) });
 const pHbParam = (name: string, type: string, required: boolean, description: string) => ({ name, type, required, description });
-const pHbTool = (name: string, label: string, group: string, effect: "read" | "own" | "propose" | "direct", o: { cost?: string; gate?: string; who?: string[]; skill?: string; description?: string; params?: ReturnType<typeof pHbParam>[]; fields?: ReturnType<typeof pHbField>[] } = {}) => ({
-  name,
-  label,
-  group,
-  effect,
-  cost: o.cost ?? null,
-  gate: o.gate ?? null,
-  who: o.who ?? ["对话", "定时任务", "复盘记录"],
-  skill: o.skill ?? null,
-  description: o.description ?? `${label}（模拟的说明）。`,
-  params: o.params ?? [],
-  fields: o.fields ?? [],
-});
+const P_HB_RESIDENT = new Set(["pomelo_todo", "pomelo_media", "pomelo_drawing", "pomelo_packing", "pomelo_finance", "pomelo_jobs", "pomelo_notes", "pomelo_articles", "pomelo_days", "pomelo_bookmarks", "pomelo_lists", "pomelo_progress", "pomelo_search", "pomelo_recall", "pomelo_read", "pomelo_write_entry", "pomelo_set_balance", "pomelo_write_task", "pomelo_write_job", "pomelo_write_work", "pomelo_finish_lesson", "pomelo_write_trip", "pomelo_write_note", "pomelo_write_article", "pomelo_janitor_info", "pomelo_seeker", "pomelo_ask_user", "pomelo_find_work", "pomelo_memory", "pomelo_delegate", "pomelo_open", "pomelo_tools"]);
+const P_HB_PRELOAD = new Set(["pomelo_kb", "pomelo_file", "pomelo_skill"]);
+const pHbTool = (name: string, label: string, group: string, effect: "read" | "own" | "propose" | "direct", o: { cost?: string; gate?: string; who?: string[]; skill?: string; description?: string; params?: ReturnType<typeof pHbParam>[]; fields?: ReturnType<typeof pHbField>[] } = {}) => {
+  const who = o.who ?? ["对话", "定时任务", "复盘记录"];
+  const inChat = who.some((w) => w === "对话" || w === "定时任务" || w === "Worker");
+  const loading: "常驻" | "预带" | "按需" | null = !inChat ? null : P_HB_RESIDENT.has(name) ? "常驻" : P_HB_PRELOAD.has(name) ? "预带" : "按需";
+  return {
+    name,
+    label,
+    group,
+    effect,
+    cost: o.cost ?? null,
+    gate: o.gate ?? null,
+    who,
+    skill: o.skill ?? null,
+    description: o.description ?? `${label}（模拟的说明）。`,
+    params: o.params ?? [],
+    fields: o.fields ?? [],
+    loading,
+  };
+};
 const P_HB_VIEW = pHbParam("view", "string", true, "查哪一种：agenda / goals / done …");
 // 柚子手册's 子代理 flows (handbook.rs `FLOWS`; `cargo test handbook_flows_json -- --ignored --nocapture`); Atlas's is pYearlyFlow
 const P_AGENT_FLOWS: Record<string, unknown[]> = {
@@ -117,6 +125,7 @@ export function pHandbook() {
     pHbTool("pomelo_memory", "记忆本", "记忆", "own", { who: ["对话"], fields: [pHbField("action", "做什么", true), pHbField("group", "哪个组", true, "", "add"), pHbField("content", "记什么", true, "", "add"), pHbField("id", "哪一条", true, "", "edit|move|delete"), pHbField("ids", "哪几条", true, "", "merge"), pHbField("layer", "常驻还是档案", true, "", "move")], params: [pHbParam("action", "string：add / edit / merge / move / delete / find / tidy", true, "")] }),
     pHbTool("pomelo_open", "打开页面", "打开页面", "own", { who: ["对话"], gate: "隐藏的模块；芝麻开门不开", fields: [pHbField("page", "打开哪里", true), pHbField("find", "哪一条", false), pHbField("month", "哪个月", false)] }),
     pHbTool("pomelo_ask_user", "问我", "问我", "read", { who: ["对话", "DevJanitor"] }),
+    pHbTool("pomelo_tools", "加载工具", "我的技能", "read", { who: ["对话", "定时任务", "Worker"], description: "按名加载按需工具，下次请求起可用。", params: [pHbParam("names", "array", true, "要加载的工具名（1–8 个）")] }),
     pHbTool("pomelo_skill", "读我的技能", "我的技能", "read", { who: ["对话", "定时任务"], description: "读我的技能的做法（SKILL.md 的正文）。要用某个我的技能、只看到它的说明时先读。", params: [pHbParam("name", "string", true, "技能名（/ 后面的部分）")] }),
     pHbTool("pomelo_review_fill", "填复盘表", "各助手自己的", "own", { who: ["复盘记录"] }),
     pHbTool("pomelo_janitor_look", "看磁盘", "各助手自己的", "read", { who: ["DevJanitor"] }),

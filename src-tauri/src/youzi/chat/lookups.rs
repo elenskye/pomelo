@@ -14,6 +14,8 @@ pub(crate) struct Lookup {
     /// The tools of the skills the question asked for.
     pub(super) forced: Vec<String>,
     pub(super) tools: Vec<serde_json::Value>,
+    pub(super) deferred: Vec<serde_json::Value>,
+    pub(super) preloaded: tools::load::Loaded,
     /// Tokens the definitions take.
     pub(super) cost: i64,
     /// 读文件 is offered: long material goes as an outline and excerpts (skills/files.rs).
@@ -62,8 +64,8 @@ pub(crate) async fn lookup_plan(app: &AppHandle, access: data::Access, today: St
     let mut plan = st.youzi.with_db(|y| Ok(tools::offer(y, st.youzi.env(), &access, scene, situation))).ok().flatten()?;
     let _ = st.with_db(|p| Ok(tools::with_writing(&mut plan, p, &access, &today, scene, situation)));
     let cost = counter.count(&serde_json::to_string(&plan.tools).unwrap_or_default()).await + TOOLS_OVERHEAD;
-    let tools::Plan { tools, writing, skilled, verify, forced, reads_files, own } = plan;
-    Some(Lookup { access, today, writing, skilled, verify, forced, tools, cost, reads_files, own })
+    let tools::Plan { tools, deferred, preloaded, writing, skilled, verify, forced, reads_files, own } = plan;
+    Some(Lookup { access, today, writing, skilled, verify, forced, tools, deferred, preloaded, cost, reads_files, own })
 }
 
 /// A session's tool groups (a 子对话's ticks; None: whatever its scene gets) and the 记忆本's groups when it writes it
@@ -101,16 +103,26 @@ pub(crate) fn offers_pdf(read_only: bool, worker: bool, kb: bool, materials: &[s
 /// conversation's scene, 知识库 and groups; the draft's own files aren't known yet.
 pub(crate) fn draft_situation(app: &AppHandle, session_id: i64, cloud: bool) -> (tools::Scene, tools::Situation) {
     let st = app.state::<AppState>();
-    let (scene, kb, (groups, memo_groups), temp) = st
+    let (scene, kb, (groups, memo_groups), temp, loaded) = st
         .youzi
         .with_db(|c| {
             let scene = if janitor::is_chat(c, session_id)? { tools::Scene::Janitor } else if record::is_record(c, session_id)? { tools::Scene::Record } else { tools::Scene::Chat };
-            Ok((scene, knowledge::tool_scope(c, session_id, cloud).ok().flatten(), session_tools(c, session_id).unwrap_or((None, None)), is_temp(c, session_id)))
+            let from = context::recent_from(c, session_id, "", None).unwrap_or(0);
+            let loaded = super::bare_tail(c, session_id, from)
+                .map(|(shown, _)| {
+                    let mut recs = vec![];
+                    for m in shown.into_iter().filter(|m| m.role == "assistant" && m.state != "streaming" && !m.content.trim().is_empty()) {
+                        recs.extend(tools::load::records(c, m.id).unwrap_or_default());
+                    }
+                    tools::load::restored(recs)
+                })
+                .unwrap_or_default();
+            Ok((scene, knowledge::tool_scope(c, session_id, cloud).ok().flatten(), session_tools(c, session_id).unwrap_or((None, None)), is_temp(c, session_id), loaded))
         })
-        .unwrap_or((tools::Scene::Chat, None, (None, None), false));
+        .unwrap_or((tools::Scene::Chat, None, (None, None), false, Default::default()));
     let text = kb.is_some() && st.youzi.with_db(|c| st.search.with_db(|s| Ok(skills::toolbox::of_engine(&skills::toolbox::editable(c, Some(s), &[], None, kb.as_ref()), "txt").next().is_some()))).unwrap_or(false);
     let ctx = skills::Ctx { files: false, kb: kb.is_some(), text, scheduled: false, pdf: kb.is_some(), tables: kb.is_some(), docs: kb.is_some() };
-    (scene, tools::Situation { ctx, groups, memo_groups, temp, ..Default::default() })
+    (scene, tools::Situation { ctx, groups, memo_groups, temp, loaded, ..Default::default() })
 }
 
 /// What one request streamed besides the shared buffer.

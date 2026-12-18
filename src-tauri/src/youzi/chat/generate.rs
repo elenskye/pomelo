@@ -6,11 +6,17 @@ use super::*;
 /// `used`: what `messages` take; `cost`: the definitions. Ok = completed.
 /// `forced`: the tools of the skills the question asked for; `question`: as asked (联网 searches it).
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_json::Value], forced: &[String], question: &str, cost: i64, counter: &Counter, request: &Request, mut messages: Vec<Msg>, window: i64, mut used: i64) -> Result<(), String> {
-    let (mut round, mut position) = (0usize, 0usize);
-    let writes: Vec<serde_json::Value> = tools.iter().filter(|t| t["function"]["name"].as_str().and_then(tools::effect).is_some_and(|e| e != tools::Effect::Read)).cloned().collect();
+pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_json::Value], deferred: &[serde_json::Value], preloaded: &tools::load::Loaded, forced: &[String], question: &str, cost: i64, counter: &Counter, request: &Request, mut messages: Vec<Msg>, window: i64, mut used: i64) -> Result<(), String> {
+    use tools::load;
+    let mut active = tools.to_vec();
+    let (mut round, mut position, mut loading_rounds) = (0usize, 0usize, 0usize);
+    if preloaded != &load::Loaded::default() {
+        let call = ToolCall { id: load::PRELOAD_CALL.into(), name: load::TOOL.into(), arguments: serde_json::to_string(preloaded).unwrap() };
+        host.record(position, 0, &call, Query { module: None, label: format!("加载工具 · {} 件", preloaded.names.len()), state: load::STATE.into(), result: String::new(), records: vec![] });
+        position += 1;
+    }
     let max_rounds = request.rounds.unwrap_or(data::MAX_ROUNDS);
-    let can_ask = tools.iter().any(|t| t["function"]["name"] == ask::TOOL);
+
     // 联网 asked for: the question searched first (the engine's web_tavily, when this reply has it), the results after it
     let search = skills::web::TOOL;
     if forced.iter().any(|f| f == search) && tools.iter().any(|t| t["function"]["name"] == search) {
@@ -26,13 +32,17 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
         }
     }
     loop {
-        // lookups and writes, then writes only, then the answer
+        // The request, its execution gates and its budget use the same snapshot.
+        let writes: Vec<_> = active.iter().filter(|t| tools::effect(load::name(t)).is_some_and(|e| e != tools::Effect::Read)).cloned().collect();
         let (answer_now, offered) = match round {
-            r if r < max_rounds => (false, tools.to_vec()),
-            r if r == max_rounds && !writes.is_empty() => (false, writes.clone()),
-            _ => (true, tools.to_vec()),
+            r if r < max_rounds => (false, active.clone()),
+            r if r == max_rounds && !writes.is_empty() => (false, writes),
+            _ => (true, active.clone()),
         };
-        let names: Vec<&str> = offered.iter().filter_map(|t| t["function"]["name"].as_str()).collect();
+        let names: Vec<&str> = offered.iter().map(load::name).collect();
+        let can_ask = names.contains(&ask::TOOL);
+        host.set_can_ask(can_ask);
+        let cost = counter.count(&serde_json::to_string(&active).unwrap()).await + TOOLS_OVERHEAD;
         let opts = Options { max_tokens: Some(window - used - cost), thinking: Some(request.thinking), effort: request.effort.clone(), room_fixed: true, search: false, tools: offered.clone(), no_calls: answer_now, one_off: false, single_attempt: false };
         let (result, r) = host.stream(messages.clone(), opts).await;
         if let Err(e) = result {
@@ -54,7 +64,7 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
             .calls
             .into_iter()
             .map(|c| if c.id.is_empty() { ToolCall { id: call_id(), ..c } } else { c })
-            .map(|c| match tools::current_call(&c.name, &c.arguments).filter(|(n, _)| !names.contains(&c.name.as_str()) && names.contains(&n.as_str())) {
+            .map(|c| match tools::current_call(&c.name, &c.arguments).filter(|(n, _)| !names.contains(&c.name.as_str()) && (names.contains(&n.as_str()) || deferred.iter().any(|d| load::name(d) == n))) {
                 Some((name, arguments)) => ToolCall { name, arguments, ..c },
                 None => c,
             })
@@ -65,8 +75,58 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
         let room = window - used - cost - context::reserve(window);
         let mut spent = 0;
         let mut only_asked = true;
+        let mut only_loading = true;
+        let mut next_cost = cost;
+        // Collect newly loaded definitions for this batch without mutating `active` mid-batch.
+        let mut pending_add: Vec<serde_json::Value> = vec![];
         for (i, call) in calls.iter().enumerate() {
-            let budget = (room - spent) / (calls.len() - i) as i64 - context::PER_MESSAGE;
+            let budget = (room - spent - (next_cost - cost)) / (calls.len() - i) as i64 - context::PER_MESSAGE;
+            let implicit = !names.contains(&call.name.as_str()) && names.contains(&load::TOOL) && deferred.iter().any(|d| load::name(d) == call.name);
+            if (call.name == load::TOOL && names.contains(&load::TOOL)) || implicit {
+                let asked = if implicit { Ok(vec![call.name.clone()]) } else { load::requested(&call.arguments) };
+                let mut loaded = load::Loaded::default();
+                let mut errors = vec![];
+                match asked {
+                    Ok(req_names) => for n in req_names {
+                        if !deferred.iter().any(|d| load::name(d) == n) && !active.iter().any(|d| load::name(d) == n) {
+                            errors.push(format!("没有 {n}，相近：{}", load::near(&n, deferred)));
+                            continue;
+                        }
+                        if let Some(d) = deferred.iter().find(|d| load::name(d) == n).filter(|_| !active.iter().any(|d| load::name(d) == n) && !pending_add.iter().any(|d| load::name(d) == n)) {
+                            pending_add.push(d.clone());
+                            let combined: Vec<&serde_json::Value> = active.iter().chain(&pending_add).collect();
+                            let candidate = counter.count(&serde_json::to_string(&combined).unwrap()).await + TOOLS_OVERHEAD;
+                            if window - used - candidate - context::reserve(window) < MIN_ROOM + 128 {
+                                pending_add.pop();
+                                errors.push(format!("{n} 放不下，请少加载几件。"));
+                                continue;
+                            }
+                            next_cost = candidate;
+                        }
+                        if !loaded.names.contains(&n) {
+                            loaded.names.push(n);
+                        }
+                    },
+                    Err(e) => errors.push(e),
+                }
+                let mut text = if loaded.names.is_empty() { String::new() } else if implicit { "这个工具刚加载，照它的参数重新调用。".into() } else { format!("已加载：{}", loaded.names.join("、")) };
+                if !errors.is_empty() {
+                    text = [text, errors.join("\n")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+                }
+                if !loaded.names.is_empty() {
+                    let saved = ToolCall { name: load::TOOL.into(), arguments: serde_json::to_string(&loaded).unwrap(), ..call.clone() };
+                    host.record(position, round, &saved, Query { module: None, label: format!("加载工具 · {} 件", loaded.names.len()), state: load::STATE.into(), result: text.clone(), records: vec![] });
+                } else {
+                    host.record(position, round, call, Query { module: None, label: "加载工具 · 没成".into(), state: "failed".into(), result: text.clone(), records: vec![] });
+                }
+                position += 1;
+                let c = counter.count(&text).await + context::PER_MESSAGE;
+                used += c;
+                spent += c;
+                messages.push(Msg::tool(&call.id, &text));
+                continue;
+            }
+            only_loading = false;
             let answer = if budget < 64 {
                 data::Answer::failed("放不下更多查到的内容了", "上下文放不下更多查到的内容了，请根据已经查到的回答。")
             } else if !names.contains(&call.name.as_str()) {
@@ -91,9 +151,20 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
             only_asked &= (call.name == ask::TOOL && answer.state == "ok") || answer.state == MISSING;
             messages.push(Msg::tool(&call.id, &answer.text));
         }
+        active.extend(pending_add);
         // a round spent asking me (or told to ask) takes nothing from its lookups
-        if only_asked {
+        if only_asked || only_loading {
             round -= 1;
+        }
+        if only_loading {
+            loading_rounds += 1;
+            if loading_rounds >= 3 {
+                messages.push(Msg::new("user", "请根据已有信息直接回答，不再加载工具。"));
+                used += context::estimate("请根据已有信息直接回答，不再加载工具。") + context::PER_MESSAGE;
+                round = max_rounds + 1;
+            }
+        } else {
+            loading_rounds = 0;
         }
         // images looked at: a user message after the results (tool results carry text only)
         let images = host.take_images();
@@ -103,7 +174,7 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
             used += n * IMAGE_TOKENS + context::PER_MESSAGE;
             spent += n * IMAGE_TOKENS;
         }
-        if room - spent < MIN_ROOM {
+        if room - spent - (next_cost - cost) < MIN_ROOM {
             round = max_rounds + 1;
         }
     }
@@ -220,7 +291,20 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
     // the 记忆本 is written in the main conversation and a 子对话 with 写记忆; a 子对话 has the groups it ticked
     // a 委派's own conversation has nobody to answer 问我 either; a 临时会话 doesn't delegate
     let ((groups, memo_groups), temp) = app.state::<AppState>().youzi.with_db(|c| Ok((session_tools(c, shared.session_id)?, is_temp(c, shared.session_id)))).unwrap_or(((None, None), false));
-    let situation = tools::Situation { asked: request.skills.clone(), ctx, unattended: unattended(&request.prompt, delegated.is_some()), memo_groups, groups, temp };
+    let attachment_engines: Vec<String> = ["pdf", "word", "excel", "txt"]
+        .into_iter()
+        .filter(|e| match *e {
+            "pdf" => materials.iter().any(|m| skills::files::ext_of(&m.name) == "pdf"),
+            "word" => materials.iter().any(|m| super::super::office::is_doc(&skills::files::ext_of(&m.name))),
+            "excel" => materials.iter().any(|m| super::super::office::is_table(&skills::files::ext_of(&m.name))),
+            "txt" => has("txt") && materials.iter().any(|m| super::super::drafts::fits_text(&m.name)),
+            _ => false,
+        })
+        .map(String::from)
+        .collect();
+    let page = request.page.as_ref().and_then(|p| p.module.clone());
+    let loaded = tools::load::restored(request.loads.iter().map(|(_, r)| r.clone()));
+    let situation = tools::Situation { asked: request.skills.clone(), ctx, unattended: unattended(&request.prompt, delegated.is_some()), memo_groups, groups, temp, page, attachment_engines, loaded };
     // 第一次见面's greeting: no tools nor how to look things up (12-06 正式版: 26K of them, and Flash Max wrote a reply to a
     // conversation it made up)
     let mut lookup = match access_for(&app, &route).filter(|_| question != memory::GREETING) {
@@ -241,6 +325,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
     };
     // the earlier replies' cards still pending: listed with their 编号 (their items can be replaced)
     let mut cards = vec![];
+    let mut pending_cards_text = String::new();
     if let (Some(l), false) = (&mut lookup, request.read_only) {
         let listed = app.state::<AppState>().youzi.with_db(|c| {
             let runs = earlier_runs(c, shared.run_id)?;
@@ -250,6 +335,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         if let Ok((runs, text)) = listed {
             if !text.is_empty() {
                 l.writing = [l.writing.as_str(), text.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+                pending_cards_text = text;
             }
             cards = runs;
         }
@@ -258,17 +344,37 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         let st = app.state::<AppState>();
         let dir = st.youzi.files_dir().to_path_buf();
         let images = if route.model.starts_with("cloud:") && l.reads_files { st.youzi.with_db(|c| Ok(skills::files::images_note(c, &dir, &materials))).unwrap_or_default() } else { String::new() };
-        let notes = ["txt", "word", "excel", "pdf"].map(|e| skills::toolbox::engine_note(&l.tools, e, &editable));
-        for files in notes.into_iter().chain([images]) {
-            if !files.is_empty() {
-                l.skilled = format!("{}\n{files}", l.skilled);
+        let attach_notes = |l: &mut Lookup, images: &str| {
+            let all = [l.tools.clone(), l.deferred.clone()].concat();
+            let notes = ["txt", "word", "excel", "pdf"].map(|e| skills::toolbox::engine_note(&all, e, &editable));
+            for files in notes.into_iter().chain([images.to_string()]) {
+                if !files.is_empty() {
+                    l.skilled = format!("{}\n{files}", l.skilled);
+                }
             }
-        }
+        };
+        attach_notes(l, &images);
         request.data = l.instructions();
         // the definitions and room for results come first; a question that only fits without them goes without
-        if context::select(&Sizes::of(&request, &counter).await, window - l.kept(window)).is_none() {
-            request.data.clear();
-            lookup = None;
+        match context::select(&Sizes::of(&request, &counter).await, window - l.kept(window)) {
+            Some(sel) if sel.dropped > 0 && request.loads.iter().any(|(i, _)| *i < sel.dropped) => {
+                // History dropped older load records: rebuild the plan without them.
+                let mut s2 = situation.clone();
+                s2.loaded = tools::load::restored(request.loads.iter().filter(|(i, _)| *i >= sel.dropped).map(|(_, r)| r.clone()));
+                if let Some(mut l2) = lookup_plan(&app, l.access.clone(), l.today.clone(), &counter, scene, &s2).await {
+                    if !pending_cards_text.is_empty() {
+                        l2.writing = [l2.writing.as_str(), pending_cards_text.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+                    }
+                    attach_notes(&mut l2, &images);
+                    request.data = l2.instructions();
+                    *l = l2;
+                }
+            }
+            Some(_) => {}
+            None => {
+                request.data.clear();
+                lookup = None;
+            }
         }
     }
     let kept = lookup.as_ref().map_or(0, |l| l.kept(window));
@@ -285,7 +391,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
             let place = super::super::fileundo::Place::of(&app);
             let can_ask = matches!(scene, tools::Scene::Chat | tools::Scene::Record) && !situation.unattended;
             let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, kb, editable, place, can_ask, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
-            answer_with_lookups(&mut host, &l.tools, &l.forced, &question, l.cost, &counter, &request, messages, window, window - kept - max_tokens).await
+            answer_with_lookups(&mut host, &l.tools, &l.deferred, &l.preloaded, &l.forced, &question, l.cost, &counter, &request, messages, window, window - kept - max_tokens).await
         }
         _ => {
             without_lookups(&mut messages, &request);

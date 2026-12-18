@@ -172,6 +172,7 @@ pub enum Cost {
 /// How chat.rs runs a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Handler {
+    Load,
     /// data.rs: a module's views, a made module's.
     Data,
     Search,
@@ -388,7 +389,10 @@ fn janitor_tool(name: &str) -> Option<Value> {
 const TAVILY: Cost = Cost::Key("Tavily API Key");
 const MATHPIX: Cost = Cost::Asks("Mathpix：一次超过 $3 或 24 小时合计超过 $20 先问");
 
+pub mod load;
+
 pub const SPECS: &[Spec] = &[
+    spec(load::TOOL, "加载工具", Group::Mine, Effect::Read, &[Scene::Chat, Scene::Scheduled, Scene::Worker], Handler::Load, |_| Some(load::definition(""))),
     // the modules' views (data.rs MODULES' order)
     spec("pomelo_todo", "一步一步", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| module(o, "todo")).gate("一步一步"),
     spec(data::MEDIA_TOOL, "书影游", Group::Data, Effect::Read, MODULE_READS, Handler::Data, |o| data::media_definition(o.access)).gate("摸鱼读读 · 好奇看看 · 玩物有志").selector("kind"),
@@ -668,6 +672,9 @@ pub struct Situation {
     pub groups: Option<Vec<Group>>,
     /// A 临时会话 (the 小窗, 速记's 问柚子): no 委派 (only the main conversation delegates).
     pub temp: bool,
+    pub page: Option<String>,
+    pub attachment_engines: Vec<String>,
+    pub loaded: load::Loaded,
 }
 
 impl Situation {
@@ -712,6 +719,8 @@ pub fn defined(access: &data::Access, skills: &[&'static Skill], keep: impl Fn(&
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Plan {
     pub tools: Vec<Value>,
+    pub deferred: Vec<Value>,
+    pub preloaded: load::Loaded,
     /// The writing part of the system message (act/; empty: nothing may be written).
     pub writing: String,
     /// The skills part (skills/), and whether recommendations get checked.
@@ -730,7 +739,10 @@ pub struct Plan {
 /// `also`: built-in skills a skill of mine ticked a tool of (they come as if asked for, without the 「要求用」 line).
 fn chosen(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, s: &Situation, also: &[String]) -> Vec<&'static Skill> {
     let janitor = skills::Ctx { files: false, kb: false, text: false, scheduled: true, pdf: false, tables: false, docs: false };
-    let (asked, ctx) = if scene == Scene::Janitor { (vec![], janitor) } else { (s.asked.iter().chain(also).cloned().collect(), s.ctx) };
+    let (asked, mut ctx) = if scene == Scene::Janitor { (vec![], janitor) } else { (s.asked.iter().chain(&s.loaded.skills).chain(also).cloned().collect(), s.ctx) };
+    ctx.files |= s.loaded.files;
+    ctx.pdf |= s.loaded.attachments.iter().any(|e| e == "pdf");
+    ctx.text |= s.loaded.attachments.iter().any(|e| e == "txt");
     let mut offered = skills::offered(youzi, env, &asked, ctx);
     offered.retain(|sk| skill_scenes(sk.key).contains(&scene));
     // a 子对话: the skills of the groups it ticked (查知识库 always)
@@ -752,10 +764,10 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let any = any_data(access);
     let o = Offering { access, situation: s, skills: &skills_now, mine: &used, any };
     // a skill of mine brings the tools it ticked (as far as the scene has them; a 子对话 needn't tick their groups)
-    let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.scenes.contains(&scene) && (s.allows(sp) || ticked.contains(&sp.name))).filter_map(|sp| (sp.define)(&o)).collect();
+    let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.name != load::TOOL).filter(|sp| sp.scenes.contains(&scene) && (s.allows(sp) || ticked.contains(&sp.name))).filter_map(|sp| (sp.define)(&o)).collect();
     // the installed engine's tools that go with these skills (this is where a reply reads its list)
     let keys: Vec<&str> = skills_now.iter().map(|sk| sk.key).collect();
-    tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables, docs: s.ctx.docs }));
+    tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables || s.loaded.attachments.iter().any(|e| e == "excel"), docs: s.ctx.docs || s.loaded.attachments.iter().any(|e| e == "word") }));
     keep_payable(env, &mut tools);
     if scene == Scene::Worker {
         // Worker: the toolboxes list and read only; nothing that costs money by the call (nobody to ask) but 联网搜索's
@@ -779,7 +791,45 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let skilled = [skills::instructions_in(youzi, &skills_now, asked, &names), mine::instructions(&used, asked)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
     let verify = scene != Scene::Janitor && skills::verifies(&skills_now);
     let reads_files = skills_now.iter().any(|sk| sk.key == skills::FILES);
-    Some(Plan { tools, writing: String::new(), skilled, verify, forced, reads_files, own: scene == Scene::Janitor || !s.has(Group::Data) })
+    let mut deferred = vec![];
+    let mut preloaded = load::Loaded::default();
+    if matches!(scene, Scene::Chat | Scene::Scheduled | Scene::Worker) {
+        let (mut resident, rest): (Vec<_>, Vec<_>) = tools.into_iter().partition(|d| {
+            let n = load::name(d);
+            load::resident(n, s.temp) || (scene != Scene::Chat && n == skills::web::TOOL)
+        });
+        deferred = rest;
+        let always_preloaded = |n: &str| matches!(n, skills::KB_TOOL | skills::files::TOOL | mine::TOOL);
+        let directory: Vec<_> = deferred.iter().filter(|d| !always_preloaded(load::name(d))).cloned().collect();
+        if !directory.is_empty() {
+            resident.push(load::definition(&load::directory(&directory)));
+        }
+        for n in &s.loaded.names {
+            if let Some(d) = deferred.iter().find(|d| load::name(d) == n) {
+                if !resident.iter().any(|d| load::name(d) == n) {
+                    resident.push(d.clone());
+                }
+            }
+        }
+        let cat = enginekit::known();
+        for d in &deferred {
+            let n = load::name(d);
+            let attached = cat.engine_of(n).is_some_and(|e| s.attachment_engines.iter().any(|a| a == e) && ["read", "find", "outline"].iter().any(|suffix| n == format!("{e}_{suffix}")));
+            let page = s.temp && s.page.as_deref().is_some_and(|m| load::page_tools(m).contains(&n));
+            let asked = spec_of(n).is_some_and(|sp| sp.skills.iter().any(|k| s.asked.iter().any(|a| a == k))) || (cat.has(n) && s.asked.iter().any(|a| a == enginekit::skill_of(n))) || ticked.contains(&n);
+            if (attached || page || asked || always_preloaded(n)) && !resident.iter().any(|d| load::name(d) == n) {
+                resident.push(d.clone());
+                if !always_preloaded(n) || n == skills::files::TOOL {
+                    preloaded.names.push(n.to_string());
+                }
+            }
+        }
+        preloaded.attachments = s.attachment_engines.iter().filter(|e| !s.loaded.attachments.contains(e) && deferred.iter().any(|d| cat.engine_of(load::name(d)) == Some(e.as_str()))).cloned().collect();
+        preloaded.files = s.ctx.files && !s.loaded.files && skills_now.iter().any(|sk| sk.key == skills::FILES);
+        preloaded.skills = s.asked.iter().filter(|k| !s.loaded.skills.contains(k) && (skills_now.iter().any(|sk| sk.key == k.as_str()) || used.iter().any(|m| m.key() == k.as_str()))).cloned().collect();
+        tools = resident;
+    }
+    Some(Plan { tools, deferred, preloaded, writing: String::new(), skilled, verify, forced, reads_files, own: scene == Scene::Janitor || !s.has(Group::Data) })
 }
 
 /// The 只读 MCP's tools (mcp.rs): every entry listing `Scene::Mcp`, defined as for a reply with this access (hidden
@@ -794,7 +844,7 @@ pub fn for_mcp(access: &data::Access) -> Vec<(&'static Spec, Value)> {
 /// My skills in a reply: conversations (asked for or automatic) and 定时任务 (automatic only).
 pub fn mine_in_use(youzi: &Connection, scene: Scene, s: &Situation) -> Vec<mine::Mine> {
     match scene {
-        Scene::Chat => mine::in_use(youzi, &s.asked, false),
+        Scene::Chat => mine::in_use(youzi, &s.asked.iter().chain(&s.loaded.skills).cloned().collect::<Vec<_>>(), false),
         Scene::Scheduled => mine::in_use(youzi, &[], true),
         _ => vec![],
     }
@@ -857,6 +907,8 @@ pub struct Listed {
     pub params: Vec<Param>,
     /// 自己做 / 提议: what it needs from me.
     pub fields: Vec<Field>,
+    /// Loading mode in conversations (常驻 / 预带 / 按需); None for assistant-only tools.
+    pub loading: Option<&'static str>,
 }
 
 fn params_of(def: &Value) -> Vec<Param> {
@@ -901,6 +953,7 @@ fn listed(name: &str, label: &str, group: Group, effect: Effect, cost: Cost, gat
         description: def["function"]["description"].as_str().unwrap_or("").to_string(),
         params: params_of(def),
         fields: fields.to_vec(),
+        loading: load::handbook_loading(name, scenes),
     }
 }
 

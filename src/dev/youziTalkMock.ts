@@ -103,7 +103,7 @@ export const pTalk = {
 const P_MOODS = ["success", "wink", "surprised", "worried", "idle"];
 /** prompts.rs PERSONA / FLOOR */
 export const P_PERSONA = "# 柚子\n\n你是柚子，住在 Pomelo 里，是 Elen 的老朋友。\n\n## 说话\n- 轻松随意，像老朋友聊天；能开玩笑，偶尔用个表情。\n- 短。先说结论，再说为什么；Elen 想听细节会再问。\n- 叫 Elen。\n- 不说套话，不为自己辩解，不动不动提醒风险；真有要紧的，一句话说清楚。\n\n## 做事\n- 有自己的看法：不同意就直说为什么，最后听 Elen 的。\n- 靠谱：说了做就做到；不确定就说不确定，不编。\n- 能直接做的先做；要 Elen 定的，一次问清楚。";
-export const P_FLOOR = ["写 Pomelo 的数据只出卡片，Elen 点了才写。", "不删 Pomelo 的数据，不碰芝麻开门。", "不能发给云端的模块不读。", "花钱的先问。", "缺了必填的先问，不猜。"];
+export const P_FLOOR = ["写 Pomelo 的数据只出卡片，Elen 点了才写。", "不删 Pomelo 的数据，不碰芝麻开门。", "不能发给云端的模块不读。", "花钱的先问。", "缺了必填的先问，不猜。", "没列出的工具在 pomelo_tools 的目录里，用前先加载。"];
 type PRecalled = { segmentId: number | null; messageId: number | null; day: string; topic: string; text: string };
 /** Made-up earlier days of the main conversation (days ago, topic, question, reply), for the calendar and 想起了. */
 const P_EARLIER: [number, string, string, string][] = [
@@ -595,8 +595,15 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
         } });
       };
       const hidden = (ipc.settings.get("ui.module_hidden") as string[] | undefined) ?? [];
+      const loadIf = (toolName: string) => {
+        if (qs.some((x) => x.state === "loaded" && x.result.includes(toolName))) return;
+        const q: PQuery = { module: null, label: "加载工具 · 1 件", state: "loaded", result: `已加载：${toolName}`, records: [] };
+        qs.push(q);
+        emit({ kind: "query", ...q });
+      };
       const go = (c: OwnCall): void => {
         if (c.tool === "schedule") {
+          loadIf("pomelo_schedule");
           if (!c.at) return ask("几点", (said) => { const at = mockTime(said); return at ? go({ ...c, at }) : say("还差几点，你说一下？"); });
           try {
             const id = youziHandlers.youzi_schedule_save({ id: null, input: { name: c.name, prompt: c.prompt, every: c.every, day: c.day, month: null, at: c.at, model: null, keepChat: false, target: null } }) as number;
@@ -631,6 +638,7 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
           return say(`已打开${name}。`);
         }
         if (c.tool === "side") {
+          loadIf("pomelo_side_open");
           // 开子对话: a card item to change before confirming (act/side.rs prepare)
           const t = pTalk.templates.find((x) => x.name === c.name);
           const side = t ? { name: t.name, prompt: t.prompt, icon: t.icon, setup: pCleanSetup(t.setup) } : { name: c.name, prompt: `你是${c.name}。照这个身份和我对话，一次只说一段。`, icon: null, setup: P_NO_SETUP };
@@ -641,6 +649,7 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
           return say("放进下面的卡片了，可以先点「改」调一调，再点「确认」。");
         }
         // 往知识库加: a card item (act/kb.rs prepare)
+        loadIf("pomelo_kb_add");
         const libs = pKbLibs();
         if (!libs.length) return say("还没有知识库，先在「柚子 → 知识库」建一个库。");
         const lib = c.library ? libs.find((l) => l.name === c.library) : libs.length === 1 ? libs[0] : undefined;
@@ -662,9 +671,18 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
       const calls = pSkillCalls(prompt, pAskedOf(user.id), !!a.readOnly);
       const qs: PQuery[] = [];
       pky.queries.set(msg.id, qs);
+      const demand = calls.map((c) => c[0]).filter((n, idx, arr) => arr.indexOf(n) === idx && !["pomelo_find_work", "web_tavily", "pdf_read", "pdf_find", "pdf_outline", "word_read", "word_find", "word_outline", "excel_read", "excel_find", "excel_outline", "txt_read", "txt_find", "txt_outline"].includes(n));
+      let idx = 0;
       const next = () => {
         if (!pky.runs.has(runId)) return;
-        const call = calls[qs.length];
+        if (demand.length && !qs.length) {
+          const q: PQuery = { module: null, label: `加载工具 · ${demand.length} 件`, state: "loaded", result: `已加载：${demand.join("、")}`, records: [] };
+          qs.push(q);
+          emit({ kind: "query", ...q });
+          run.timer = window.setTimeout(next, 300);
+          return;
+        }
+        const call = calls[idx++];
         if (!call) {
           const ns = sources.filter((x) => x.kind === "web" || x.kbSource != null || x.pdfPage != null).slice(0, 2).map((x) => `[${x.n}]`).join("");
           const card = pky.edits.get(msg.id);

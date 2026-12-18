@@ -49,17 +49,19 @@ fn cases() -> Vec<Case> {
         Case { hidden: &["finance", "books", "rater", "seeker", "janitor", "list/1"], ..plain("chat_hidden", true, Scene::Chat) },
         Case { hidden: &["todo", "books", "films", "games", "drawing", "packing", "finance", "jobs", "notes", "articles", "days", "bookmarks", "list/1", "progress/2", "janitor", "rater", "seeker"], ..plain("chat_all_hidden", true, Scene::Chat) },
         Case { situation: Situation { ctx: skills::Ctx { scheduled: true, ..ctx(false, false, false, false) }, ..Default::default() }, ..plain("scheduled", true, Scene::Scheduled) },
-        Case { situation: Situation { ctx: ctx(true, false, true, true), ..Default::default() }, ..plain("chat_files", true, Scene::Chat) },
-        // a Word document attached: Word 工具箱's reads and writes
-        Case { situation: Situation { ctx: skills::Ctx { docs: true, ..ctx(true, false, false, false) }, ..Default::default() }, ..plain("chat_docs", true, Scene::Chat) },
+        Case { situation: Situation { ctx: ctx(true, false, true, true), attachment_engines: vec!["txt".into(), "pdf".into()], ..Default::default() }, ..plain("chat_files", true, Scene::Chat) },
+        // a Word document attached: Word 工具箱's reads preloaded, rest deferred
+        Case { situation: Situation { ctx: skills::Ctx { docs: true, ..ctx(true, false, false, false) }, attachment_engines: vec!["word".into()], ..Default::default() }, ..plain("chat_docs", true, Scene::Chat) },
         // a skill of mine ticking 翻旧对话 and 书单检索 by their old names: today's tools (书单检索 brings 影单检索 along)
         Case { mine: true, ..plain("chat_mine", true, Scene::Chat) },
         // Pub2MD's own (its search loop: pub2md/search.rs; the 手册 lists them)
         plain("pub2md", true, Scene::Pub2md),
-        // a table attached: Excel 工具箱's reads (mock mode: nothing that borrows Excel)
-        Case { situation: Situation { ctx: skills::Ctx { tables: true, ..ctx(true, false, false, false) }, ..Default::default() }, ..plain("chat_tables", true, Scene::Chat) },
+        // a table attached: Excel 工具箱's reads preloaded (mock mode: nothing that borrows Excel)
+        Case { situation: Situation { ctx: skills::Ctx { tables: true, ..ctx(true, false, false, false) }, attachment_engines: vec!["excel".into()], ..Default::default() }, ..plain("chat_tables", true, Scene::Chat) },
         Case { situation: Situation { ctx: ctx(false, true, true, true), asked: vec![skills::WEB.into(), skills::BOOKS.into()], ..Default::default() }, ..plain("chat_kb_asked", true, Scene::Chat) },
         Case { situation: Situation { memo_groups: Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() }, ..plain("chat_main", true, Scene::Chat) },
+        // 右侧小窗 TEMP on a module page: core resident + page's read/write preloaded + rest in directory
+        Case { situation: Situation { temp: true, page: Some("todo".into()), ..Default::default() }, ..plain("chat_temp", true, Scene::Chat) },
         // 子对话 (2.0 P6): nothing ticked (查知识库 only, with a 知识库); some groups and 写记忆
         Case { situation: Situation { ctx: ctx(false, true, false, false), groups: Some(vec![]), ..Default::default() }, ..plain("side_bare", true, Scene::Chat) },
         Case {
@@ -68,12 +70,12 @@ fn cases() -> Vec<Case> {
         },
         plain("record", true, Scene::Record),
         // Worker (2.0 P7): its files, reading like a 定时任务 (no one to ask)
-        Case { situation: Situation { ctx: skills::Ctx { scheduled: true, tables: true, ..ctx(true, false, true, true) }, ..Default::default() }, ..plain("worker", true, Scene::Worker) },
+        Case { situation: Situation { ctx: skills::Ctx { scheduled: true, tables: true, ..ctx(true, false, true, true) }, attachment_engines: vec!["txt".into(), "pdf".into(), "excel".into()], ..Default::default() }, ..plain("worker", true, Scene::Worker) },
         plain("janitor_cloud", true, Scene::Janitor),
         Case { situation: Situation { unattended: true, ..Default::default() }, ..plain("janitor_unattended", true, Scene::Janitor) },
-        Case { situation: Situation { ctx: ctx(true, true, false, true), ..Default::default() }, mode: Mode::Real, ..plain("real_no_keys", true, Scene::Chat) },
+        Case { situation: Situation { ctx: ctx(true, true, false, true), attachment_engines: vec!["pdf".into()], ..Default::default() }, mode: Mode::Real, ..plain("real_no_keys", true, Scene::Chat) },
         Case {
-            situation: Situation { ctx: skills::Ctx { tables: true, ..ctx(true, true, false, true) }, asked: vec![skills::WEB.into()], ..Default::default() },
+            situation: Situation { ctx: skills::Ctx { tables: true, ..ctx(true, true, false, true) }, asked: vec![skills::WEB.into()], attachment_engines: vec!["pdf".into(), "excel".into()], ..Default::default() },
             mode: Mode::Real,
             keys: &[skills::web::ACCOUNT, skills::enginekit::ID_ACCOUNT, skills::enginekit::KEY_ACCOUNT],
             ..plain("real_keys", true, Scene::Chat)
@@ -91,8 +93,10 @@ fn render(case: &Case, pomelo: &Connection, youzi: &Connection) -> String {
     let Some(mut plan) = offer(youzi, env, &access, case.scene, &case.situation) else { return "(nothing offered)\n".into() };
     with_writing(&mut plan, pomelo, &access, TODAY, case.scene, &case.situation);
     let data_part = if plan.own { String::new() } else { data::instructions(TODAY, &access, plan.verify) };
+    let dir_defs: Vec<Value> = plan.deferred.iter().filter(|d| !matches!(load::name(d), skills::KB_TOOL | skills::files::TOOL | mine::TOOL)).cloned().collect();
+    let dir_part = if dir_defs.is_empty() { String::new() } else { format!("== 目录\n{}\n", load::directory(&dir_defs)) };
     format!(
-        "== tools\n{}\n== 查数据\n{}\n== 记数据\n{}\n== 技能\n{}\n== forced {:?} · reads_files {} · verify {} · own {}\n",
+        "== tools\n{}\n{dir_part}== 查数据\n{}\n== 记数据\n{}\n== 技能\n{}\n== forced {:?} · reads_files {} · verify {} · own {}\n",
         serde_json::to_string_pretty(&plan.tools).unwrap(),
         data_part,
         plan.writing,
@@ -173,17 +177,109 @@ fn main_tool_budget() {
     let pomelo = pomelo();
     let youzi = crate::youzi::store::tests::memory_db();
     let keys = KeyStore::memory();
-    let case = cases().into_iter().find(|c| c.name == "chat_main").unwrap();
-    let plan = offer(&youzi, Env { mode: case.mode, keys: &keys }, &access(&pomelo, case.cloud, case.hidden), case.scene, &case.situation).unwrap();
-    let tokens = estimate(&serde_json::to_string(&plan.tools).unwrap());
-    eprintln!("chat_main: {} tools, {tokens} tokens", plan.tools.len());
-    assert!(tokens <= 11000 && plan.tools.len() <= 37);
-    for t in &plan.tools {
-        let name = t["function"]["name"].as_str().unwrap();
-        if ["pomelo_open", "pomelo_memory", "pomelo_delegate", "pomelo_articles"].contains(&name) {
-            let cost = estimate(&t.to_string());
-            eprintln!("{name}: {cost} tokens");
-            assert!(cost <= 500, "{name}: {cost}");
+    let env = Env { mode: Mode::Mock, keys: &keys };
+    let acc = access(&pomelo, true, &[]);
+    let memo = Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec());
+
+    // 1. Main conversation base (no attachments, no KB, includes pomelo_tools + its directory)
+    let base_plan = offer(&youzi, env, &acc, Scene::Chat, &Situation { memo_groups: memo.clone(), ..Default::default() }).unwrap();
+    let base_count = base_plan.tools.len();
+    let base_tokens = estimate(&serde_json::to_string(&base_plan.tools).unwrap());
+    eprintln!("main_base: {base_count} tools, {base_tokens} tokens");
+    assert!(base_count <= 33, "main_base count {base_count} > 33");
+    assert!(base_tokens <= 9000, "main_base tokens {base_tokens} > 9000");
+
+    // 2. Main conversation + all 4 attachment kinds (3 reads preloaded each + pomelo_file = base + 13)
+    let att_sit = Situation {
+        memo_groups: memo.clone(),
+        ctx: skills::Ctx { files: true, kb: false, text: true, scheduled: false, pdf: true, tables: true, docs: true },
+        attachment_engines: vec!["pdf".into(), "word".into(), "excel".into(), "txt".into()],
+        ..Default::default()
+    };
+    let att_plan = offer(&youzi, env, &acc, Scene::Chat, &att_sit).unwrap();
+    let att_count = att_plan.tools.len();
+    let att_tokens = estimate(&serde_json::to_string(&att_plan.tools).unwrap());
+    let base_loader = estimate(&base_plan.tools.iter().find(|t| load::name(t) == load::TOOL).unwrap().to_string());
+    let att_loader = estimate(&att_plan.tools.iter().find(|t| load::name(t) == load::TOOL).unwrap().to_string());
+    eprintln!("main_4_attachments: {att_count} tools (+{}), {att_tokens} tokens (+{}), loader {base_loader} -> {att_loader} (+{})", att_count - base_count, att_tokens - base_tokens, att_loader - base_loader);
+    for t in &att_plan.tools {
+        let n = load::name(t);
+        if !base_plan.tools.iter().any(|b| load::name(b) == n) {
+            eprintln!("  added {n}: {} tokens", estimate(&t.to_string()));
+        }
+    }
+    assert!(att_count <= base_count + 13, "main_4_attachments count {att_count} > base({base_count}) + 13");
+    // 13 preloaded tools = 4636 tokens (12 engine reads 4261 + pomelo_file 375); pomelo_tools directory grows +1128 for all 4 engine toolboxes (+5753 total vs +4600 target).
+    let att_added_tools: i64 = att_plan.tools.iter().filter(|t| !base_plan.tools.iter().any(|b| load::name(b) == load::name(t))).map(|t| estimate(&t.to_string())).sum();
+    eprintln!("  sum of 13 added tools alone: {att_added_tools} tokens (directory growth: +{})", att_loader - base_loader);
+    assert!(att_added_tools <= 4700, "13 added tools {att_added_tools} > 4700");
+    assert!(att_tokens <= base_tokens + 5900, "main_4_attachments tokens {att_tokens} > base({base_tokens}) + 5900");
+
+    // 3. TEMP window on a module page (resident + page's read/write preloaded)
+    for page in ["todo", "finance", "articles", "books"] {
+        let temp_plan = offer(&youzi, env, &acc, Scene::Chat, &Situation { temp: true, page: Some(page.into()), ..Default::default() }).unwrap();
+        let tc = temp_plan.tools.len();
+        let tt = estimate(&serde_json::to_string(&temp_plan.tools).unwrap());
+        eprintln!("temp({page}): {tc} tools, {tt} tokens");
+        assert!(tc <= 15, "temp({page}) count {tc} > 15");
+        assert!(tt <= 5000, "temp({page}) tokens {tt} > 5000");
+    }
+
+    // 4. Full main conversation after loading every deferred tool (baseline)
+    let real_keys = KeyStore::memory();
+    for k in [skills::web::ACCOUNT, skills::enginekit::ID_ACCOUNT, skills::enginekit::KEY_ACCOUNT] {
+        real_keys.save(k, "test").unwrap();
+    }
+    let full_ctx = skills::Ctx { files: true, kb: true, text: true, scheduled: false, pdf: true, tables: true, docs: true };
+    let full_sit = Situation {
+        memo_groups: memo.clone(),
+        ctx: full_ctx,
+        asked: vec![skills::WEB.into()],
+        attachment_engines: vec!["pdf".into(), "word".into(), "excel".into(), "txt".into()],
+        ..Default::default()
+    };
+    let real_env = Env { mode: Mode::Real, keys: &real_keys };
+    let before_full = offer(&youzi, real_env, &acc, Scene::Chat, &full_sit).unwrap();
+    let all_names: Vec<String> = before_full.deferred.iter().map(|d| load::name(d).to_string()).collect();
+    let loaded_sit = Situation { loaded: load::Loaded { names: all_names, ..Default::default() }, ..full_sit };
+    let full_plan = offer(&youzi, real_env, &acc, Scene::Chat, &loaded_sit).unwrap();
+    let full_count = full_plan.tools.len();
+    let full_tokens = estimate(&serde_json::to_string(&full_plan.tools).unwrap());
+    eprintln!("main_full_loaded(real): {full_count} tools, {full_tokens} tokens");
+
+    // Also report side_some and scheduled for visibility
+    let side_plan = offer(&youzi, env, &acc, Scene::Chat, &Situation { groups: Some(vec![Group::Data, Group::Web, Group::Ask]), memo_groups: memo.clone(), ..Default::default() }).unwrap();
+    eprintln!("side_some: {} tools, {} tokens", side_plan.tools.len(), estimate(&serde_json::to_string(&side_plan.tools).unwrap()));
+    let sched_plan = offer(&youzi, env, &acc, Scene::Scheduled, &Situation { ctx: skills::Ctx { scheduled: true, ..ctx(false, false, false, false) }, ..Default::default() }).unwrap();
+    eprintln!("scheduled: {} tools, {} tokens", sched_plan.tools.len(), estimate(&serde_json::to_string(&sched_plan.tools).unwrap()));
+
+    // Per-tool single-item budgets and exemption lists (may only shrink, never grow)
+    const RESIDENT_EXEMPT: &[&str] = &["excel_read"];
+    const DEFERRED_EXEMPT: &[&str] = &["pdf_edit", "excel_format", "excel_chart", "excel_table", "excel_edit", "word_ref", "word_table"];
+    for t in &att_plan.tools {
+        let name = load::name(t);
+        if name == load::TOOL {
+            continue;
+        }
+        let cost = estimate(&t.to_string());
+        if cost > 500 {
+            assert!(RESIDENT_EXEMPT.contains(&name), "resident/preloaded {name}: {cost} > 500");
+        }
+    }
+    let mut over_deferred: Vec<&str> = vec![];
+    for t in &full_plan.deferred {
+        let name = load::name(t);
+        let cost = estimate(&t.to_string());
+        if cost > 1000 {
+            assert!(DEFERRED_EXEMPT.contains(&name), "deferred {name}: {cost} > 1000");
+            over_deferred.push(name);
+        }
+    }
+    eprintln!("deferred_over_1000: {over_deferred:?}");
+    // Every Pomelo on-demand summary <= 30 chars
+    for sp in SPECS {
+        if let Some(s) = load::summary_of(sp.name) {
+            assert!(!s.is_empty() && s.chars().count() <= 30, "{} summary too long: {s}", sp.name);
         }
     }
 }
@@ -318,7 +414,7 @@ fn ask_delegate_and_pdf_go_where_they_can_be_used() {
     // Worker handed a PDF reads it with the PDF 工具箱 (a 定时任务 doesn't get it)
     let pdf = [skills::files::Material { artifact: 7, name: "论文.pdf".into() }];
     assert!(offers_pdf(true, true, false, &pdf) && !offers_pdf(true, false, false, &pdf) && !offers_pdf(true, true, false, &[]));
-    let worker = Situation { ctx: skills::Ctx { scheduled: true, ..ctx(true, false, false, offers_pdf(true, true, false, &pdf)) }, ..Default::default() };
+    let worker = Situation { ctx: skills::Ctx { scheduled: true, ..ctx(true, false, false, offers_pdf(true, true, false, &pdf)) }, attachment_engines: vec!["pdf".into()], ..Default::default() };
     let got = names(&worker, Scene::Worker);
     assert!(got.iter().any(|t| t == "pdf_read") && got.iter().all(|t| !skills::enginekit::metered(t) || t == skills::web::TOOL), "{got:?}");
 }
@@ -424,9 +520,11 @@ fn read_only_places_get_no_writing_action() {
         (Scene::Janitor, Situation::default()),
         (Scene::Chat, Situation { groups: Some(vec![Group::Data, Group::Web]), ..Default::default() }),
     ] {
-        let got: Vec<String> = offer(&youzi, env, &access, scene, &s).map(|p| p.tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect()).unwrap_or_default();
-        assert!(got.iter().all(|t| !writing.contains(&t.as_str())), "{scene:?}: {got:?}");
+        let plan = offer(&youzi, env, &access, scene, &s).unwrap_or_default();
+        let got: Vec<&str> = plan.tools.iter().chain(&plan.deferred).map(load::name).collect();
+        assert!(got.iter().all(|t| !writing.contains(t)), "{scene:?}: {got:?}");
     }
-    let main: Vec<String> = offer(&youzi, env, &access, Scene::Chat, &Situation { memo_groups: groups, ..Default::default() }).unwrap().tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
-    assert!(writing.iter().all(|w| main.iter().any(|t| t == w)), "{main:?}");
+    let main = offer(&youzi, env, &access, Scene::Chat, &Situation { memo_groups: groups, ..Default::default() }).unwrap();
+    let main_all: Vec<&str> = main.tools.iter().chain(&main.deferred).map(load::name).collect();
+    assert!(writing.iter().all(|w| main_all.contains(&w)), "{main_all:?}");
 }

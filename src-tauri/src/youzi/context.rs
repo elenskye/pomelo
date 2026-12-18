@@ -39,15 +39,7 @@ pub fn is_wide(c: char) -> bool {
 
 /// Conservative size of a text.
 pub fn estimate(text: &str) -> i64 {
-    let (mut wide, mut other) = (0i64, 0i64);
-    for c in text.chars() {
-        if is_wide(c) {
-            wide += 1;
-        } else {
-            other += 1;
-        }
-    }
-    wide + (other + 2) / 3 + 1
+    engine_core::tool::estimate(text) as i64 + 1
 }
 
 // ---------- sizes ----------
@@ -121,6 +113,8 @@ pub struct Request {
     pub summary: Option<String>,
     /// Earlier turns after the summary, oldest first.
     pub history: Vec<Msg>,
+    /// Explicit tool loads indexed by their reply in history.
+    pub loads: Vec<(usize, super::tools::load::Loaded)>,
     pub prompt: String,
     /// Material sent with the question (reading.rs); set by chat.rs.
     pub sources: Vec<super::reading::Source>,
@@ -294,29 +288,32 @@ pub fn request_at(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &s
             Some(f) => f,
             None => super::tidy::raw_from(conn, session_id, super::tidy::RAW)?,
         };
-        let (history, looked) = history_of(turns.iter().filter(|t| t.id >= from));
+        let (history, looked, loads) = history_of(conn, turns.iter().filter(|t| t.id >= from))?;
         let earlier = super::tidy::earlier(conn, session_id, from)?;
         if kind == super::talk::MAIN {
-            return Ok(Request { system, memory, summary: earlier.text(), history, prompt: prompt.to_string(), looked, main_from: Some(from), ..Default::default() });
+            return Ok(Request { system, memory, summary: earlier.text(), history, prompt: prompt.to_string(), looked, loads, main_from: Some(from), ..Default::default() });
         }
         let summary = earlier.text_under(super::tidy::EARLIER_SIDE_HEAD);
-        return Ok(Request { system, memory, summary, history, prompt: prompt.to_string(), looked, side_from: Some(from), archive: side_reads, ..Default::default() });
+        return Ok(Request { system, memory, summary, history, prompt: prompt.to_string(), looked, loads, side_from: Some(from), archive: side_reads, ..Default::default() });
     }
-    let (history, looked) = history_of(turns.iter());
-    Ok(Request { system, memory, history, prompt: prompt.to_string(), looked, ..Default::default() })
+    let (history, looked, loads) = history_of(conn, turns.iter())?;
+    Ok(Request { system, memory, history, prompt: prompt.to_string(), looked, loads, ..Default::default() })
 }
 
 /// The history the model gets from `turns`, and the earlier lookups by question.
 #[allow(clippy::type_complexity)]
-fn history_of<'a>(turns: impl Iterator<Item = &'a Turn>) -> (Vec<Msg>, Vec<(usize, Vec<super::data::Query>)>) {
-    let (mut history, mut looked) = (vec![], vec![]);
+fn history_of<'a>(conn: &Connection, turns: impl Iterator<Item = &'a Turn>) -> Result<(Vec<Msg>, Vec<(usize, Vec<super::data::Query>)>, Vec<(usize, super::tools::load::Loaded)>), String> {
+    let (mut history, mut looked, mut loads) = (vec![], vec![], vec![]);
     for t in turns.filter(|t| t.in_history()) {
         if t.role == "assistant" && !t.queries.is_empty() && history.last().is_some_and(|m: &Msg| m.role == "user") {
             looked.push((history.len() - 1, t.queries.clone()));
         }
+        if t.role == "assistant" {
+            loads.extend(super::tools::load::records(conn, t.id)?.into_iter().map(|r| (history.len(), r)));
+        }
         history.push(Msg::new(&t.role, &format!("{}{}", super::ask::in_history(&t.content, &t.asks), t.cards)));
     }
-    (history, looked)
+    Ok((history, looked, loads))
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

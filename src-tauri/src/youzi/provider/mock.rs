@@ -22,7 +22,7 @@ pub(super) async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options
     let system = messages.first().filter(|m| m.role == "system").map_or("", |m| m.content.as_str());
     let flat: String = last.chars().filter(|c| !c.is_whitespace()).collect();
     let tools = !opts.tools.is_empty();
-    // a tool said something is missing: ask (a fill-in); answered: the call again with it
+    // a tool said something is missing: ask (a fill-in); answered: the call again with it; loaded: call what was wanted
     if tools && !opts.no_calls && last_msg.is_some_and(|m| m.role == "tool") {
         let named: Vec<&str> = opts.tools.iter().filter_map(|t| t["function"]["name"].as_str()).collect();
         let asked = messages.iter().rev().find(|m| m.role == "user").map_or("", |m| m.content.as_str());
@@ -30,6 +30,8 @@ pub(super) async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options
             vec![super::super::ask::mock_fill(last)]
         } else if last.starts_with(super::super::ask::ANSWER_HEAD) {
             super::super::own::mock_after_answer(asked, last, &named).into_iter().map(|(name, args)| ToolCall { id: "mock-again".into(), name: name.into(), arguments: args.to_string() }).collect()
+        } else if last.starts_with("已加载：") || last.starts_with("这个工具刚加载") {
+            super::super::data::mock_calls(asked, system, &named)
         } else {
             vec![]
         };
@@ -47,7 +49,28 @@ pub(super) async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options
         } else if named.contains(&super::super::assistants::janitor::agent::LOOK) {
             super::super::assistants::janitor::agent::mock_calls(last, system)
         } else {
-            super::super::data::mock_calls(last, system, &named)
+            // Also look in pomelo_tools' directory so the mock loads on-demand tools first, then calls them.
+            let dir: Vec<&str> = opts
+                .tools
+                .iter()
+                .find(|t| t["function"]["name"] == super::super::tools::load::TOOL)
+                .and_then(|t| t["function"]["description"].as_str())
+                .map(|d| d.lines().skip(1).filter_map(|l| l.split_once('：').map(|(n, _)| n)).collect())
+                .unwrap_or_default();
+            let mut all = named.clone();
+            all.extend(dir.iter().copied().filter(|n| !named.contains(n)));
+            let wanted = super::super::data::mock_calls(last, system, &all);
+            let mut to_load: Vec<String> = vec![];
+            for c in &wanted {
+                if !named.contains(&c.name.as_str()) && !to_load.contains(&c.name) {
+                    to_load.push(c.name.clone());
+                }
+            }
+            if !to_load.is_empty() && named.contains(&super::super::tools::load::TOOL) {
+                vec![ToolCall { id: "mock-load".into(), name: super::super::tools::load::TOOL.into(), arguments: serde_json::json!({ "names": to_load }).to_string() }]
+            } else {
+                wanted.into_iter().filter(|c| named.contains(&c.name.as_str())).collect()
+            }
         };
         if !calls.is_empty() {
             if thinking {

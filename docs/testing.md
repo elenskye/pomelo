@@ -96,7 +96,7 @@
 - **问我（ASK）**：先 `window.__TAURI_INTERNALS__.invoke('youzi_cloud_key_save', { service: 'deepSeek', key: 'x' })` 和 `youzi_select` 选云端模型，再问「问我测试」。真模型（先问我）：`POMELO_CLOUD_KEY_FILE=… POMELO_ASK_OUT=<文件>` 跑 `real_ask`，报告放 `~/Downloads/ASK 测试/`。
 - **在真实窗口里点柚子**：`?mock` 里柚子做的不进 ⌘Z；打包版用临时数据目录时模拟的云端模型窗口是 64K，整套工具放得下，同样几句能在真实窗口里点。
 - **模拟模型认提示词里的字**：整理的摘要、分段阅读、「同一个月」几处按提示词原文认请求类型，手册里把这几段改得面目全非后模拟版回通用的话（真模型不受影响）。
-- **改文件的工具箱（Excel、Word、PDF、文本）和直接改**：Rust 跑 `drafts`、`fileundo` 和 `a_scheduled_task_changes_a_file_itself`。它们在模拟模式下真调装好的 1.5.1 以上的 `engine`、写完读回来比（GBK 的文字文件、Word 排版、对比两份 Word、改 PDF 再撤销、永久涂黑先进卡片、拆和拼 PDF 都有），可以用 `ENGINE_BIN=<agent-engine>/target/release/engine` 指定构建。引擎默认关着的写工具由测试自己临时文件夹里的开关文件打开（`enginekit::test_ledger`），不碰 Pith 的设置。文件内容由引擎验收。卡片测试只用临时目录里的假桌面、假废纸篓和假的在跑的 App（`Place::test`）。
+- **改文件的工具箱（Excel、Word、PDF、文本）和直接改**：Rust 跑 `drafts`、`fileundo` 和 `a_scheduled_task_changes_a_file_itself`。它们在模拟模式下真调装好的 1.5.2 以上的 `engine`、写完读回来比（GBK 的文字文件、Word 排版、对比两份 Word、改 PDF 再撤销、永久涂黑先进卡片、拆和拼 PDF 都有），可以用 `ENGINE_BIN=<agent-engine>/target/release/engine` 指定构建。引擎默认关着的写工具由测试自己临时文件夹里的开关文件打开（`enginekit::test_ledger`），不碰 Pith 的设置。文件内容由引擎验收。卡片测试只用临时目录里的假桌面、假废纸篓和假的在跑的 App（`Place::test`）。
   - `?mock` 里模拟模型认的：「把 合同.pdf 的标题改成 …」「把 合同.pdf 第 2 页拆出来」（Rust 的模拟）、「把合同 PDF 第 3 页删掉」「把合同 PDF 涂黑」（浏览器里的模拟），「把 周报.md 里「…」改成 …」「把周末计划改一下」，「对比 旧稿.docx 和 新稿.docx」。开发版本身用引擎的默认开关，这几个写工具要在 Pith 设置里给 Pomelo 打开才出现。
 - **定时任务**：`#/youzi/schedules`，建一个「联网查最新的新闻，存成 Excel」的任务立即运行，看它写的对话里的卡片；年度总结的「留对话」开着、关着各立即运行一次。
 - **流程图**：`every_flow_joins_its_own_steps`；改了 Rust 里的流程，跑 `skill_flows_json -- --ignored --nocapture` 拿 JSON，替换 `src/dev/youziBookMock.ts` 里 `P_SKILLS` 的 `flow`（年度总结换 `youziScheduleMock.ts` 的 `pYearlyFlow`）。
@@ -110,6 +110,7 @@
 
 - **云端**（一律用它）：`POMELO_CLOUD_KEY_FILE=<放 Key 的文件>`（`~/Documents/Sandbox/personal-api-key/` 里每家一个，Mathpix 那份两行：App ID、App Key），柚子的真模型测试都用它；默认 DeepSeek Flash；`POMELO_CLOUD_SERVICE`（openai、anthropic、google、meta、aliyun；不设是 DeepSeek）和 `POMELO_CLOUD_MODEL=<模型>` 换服务和模型。思考关不掉的模型加 `POMELO_CLOUD_THINK=always`，强度用 `POMELO_CLOUD_EFFORTS=low,high,max`。测试打出云端的原始报错（`[cloud]` 开头），App 里不显示。只用编的数据。
 - **柚子**：`POMELO_CLOUD_KEY_FILE=… POMELO_ASK='问题1|问题2' cargo test --manifest-path src-tauri/Cargo.toml real_lookups -- --ignored --nocapture`（编的数据，在内存里）。
+  - 主对话的真清单（常驻 + `pomelo_tools` 目录，看它会不会先加载再调）：同样的开关跑 `real_loading`。
   - 其余（各测试的开关见它开头）：`real_assist`、`real_quick`、`real_brief`、`real_translate`、`real_read_file`、`real_toolbox`、`real_schedule`（搜索结果是模拟的）、`real_file_images`、`real_kb_image`、`real_site_draft`。
   - PDF 工具箱：`real_pdf_toolkit`（走装好的 `engine`，没装或太旧就不过，`POMELO_SKIP_ENGINE_TESTS=1` 才跳过；加 `POMELO_MATHPIX_KEY_FILE=…` 时真的识别 1 页，记进引擎的共用账本「Pomelo（测试）」）。
 - **主对话一个月**（整理和记忆本的验收，站主同意直接跑，每次最多 $8）：`POMELO_CLOUD_KEY_FILE=~/Documents/Sandbox/personal-api-key/anthropic` 跑 `real_longtalk`（`youzi/tidy/longtalk.rs` 开头），报告放「下载」里的短路径文件夹。同一个文件里的 `real_memo` 测记忆本。

@@ -283,7 +283,8 @@ pub const FLOOR: &str = "# 底线
 - 不删 Pomelo 的数据，不碰芝麻开门。
 - 不能发给云端的模块不读。
 - 花钱的先问。
-- 缺了必填的先问，不猜。";
+- 缺了必填的先问，不猜。
+- 没列出的工具在 pomelo_tools 的目录里，用前先加载。";
 
 /// The floor's lines as the 手册 lists them.
 pub fn floor_lines() -> Vec<&'static str> {

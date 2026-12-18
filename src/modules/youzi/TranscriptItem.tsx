@@ -206,11 +206,15 @@ function Notes(props: { notes: Note[] }) {
 
 /** Above a reply: what it looked up (one line, cut short when long), unfolding to each and what came back. */
 function Queries(props: { queries: Query[] }) {
+  const onlyLoad = props.queries.every((q) => q.state === "loaded");
+  const head = onlyLoad
+    ? props.queries.map((q) => q.label).join("；")
+    : `查了${props.queries.length > 1 ? ` ${props.queries.length} 处` : ""}：${props.queries.map((q) => q.label).join("；")}`;
   return (
     <details className="youzi-think group/query mb-2" data-find-skip>
       <summary className="flex max-w-full cursor-default list-none items-center gap-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
         <ChevronRight size={12} className="shrink-0 transition-transform duration-150 group-open/query:rotate-90" />
-        <span className="min-w-0 truncate">查了{props.queries.length > 1 ? ` ${props.queries.length} 处` : ""}：{props.queries.map((q) => q.label).join("；")}</span>
+        <span className="min-w-0 truncate">{head}</span>
       </summary>
       <div className="mt-1 space-y-2 border-l-2 pl-3">
         {props.queries.map((q, i) => (

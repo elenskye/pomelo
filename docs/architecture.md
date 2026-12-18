@@ -11,7 +11,7 @@
 | 数据和柚子 | Rust + SQLite；柚子由 Rust 直接连云端模型、收流式回复 |
 | 读写文件 | 共用引擎 agent-engine（见下）；系统自带的 `sips`；见字如面的 PDF 用系统的 WebKit 排版，Word 自己写（`modules/articles/docx.rs`），不为它加依赖 |
 
-**引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 的 tag `v1.5.1`（开发中要用本机改动时临时加 `[patch]`，见 `CLAUDE.md`「引擎」）。编进来 engine-core（`encoding` 认文字编码）、engine-pdf（`pdfium` 补连字，静态链进 App，许可证随 App 带在 `THIRD_PARTY.txt`，`fake` 用于模拟 Mathpix）、engine-excel、engine-word。测试另用 engine-pdf 的 `samples`、engine-txt、engine-web（见 `testing.md`「柚子」）。
+**引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 的 tag `v1.5.2`（开发中要用本机改动时临时加 `[patch]`，见 `CLAUDE.md`「引擎」）。编进来 engine-core（`encoding` 认文字编码，共用工具估算和目录格式）、engine-pdf（`pdfium` 补连字，静态链进 App，许可证随 App 带在 `THIRD_PARTY.txt`，`fake` 用于模拟 Mathpix）、engine-excel、engine-word。测试另用 engine-pdf 的 `samples`、engine-txt、engine-web（见 `testing.md`「柚子」）。
 
 **文件怎么读**：附件、知识库、Importer 读文件都经引擎，Pomelo 只把结果切成自己的段。
 - PDF：engine-pdf（`pdf.rs`）。Excel、CSV：engine-excel（附件 `office.rs`，Importer 的账单 `importer.rs`）。Word：engine-word（`word.rs` 的 `body`），.docx 照标题分段、表格留成表格；.doc（和其实是 RTF、ODT 的）引擎借系统的 `textutil` 读成纯文字；Pages 不读（引擎要借 Pages.app）。文字文件（.txt、.md）：engine-core 认编码（UTF-8、UTF-16、GBK、Big5 这些），认不出的拒收。
@@ -167,7 +167,9 @@
   - **记忆本**（`memory.rs`）：常驻整本放在系统消息里（子代理、委派出去的 work 会话不带）；档案每句话照向量取。记忆工具只给主对话，Rust 统一把关。重新生成后旧回复记过的历史跟到新回复上，记在偏好里而不改历史表，免得挡住撤销。
   - **人格**：默认稿在 `prompts.rs`，改过的存 `prompt_overrides`，底线只读；今日简报、年度总结也拼上人格。
 - **委派**（`delegate.rs`）：只有主对话能委派；只交任务说明、文字和这一问带的附件（Rust 查过是这一问的）。退出 App 时没做完的标停了、不接回来。Worker 只读，花钱的引擎工具只给联网搜索的 `web_tavily`（它一直能联网搜）；委派出去的会话没人能答，不给「问我」。
-- **工具清单**（`tools/`）：发消息和「上下文」算用量用同一份 `offer`；各场景给出的工具存成快照一字不差地对（见 `testing.md`「柚子」）。
+- **工具清单**（`tools/`）：发消息和「上下文」算用量用同一份 `offer`；各场景给出的工具（含按需目录）存成快照一字不差地对，预算和单件上限测在 `tools::tests`（估算共用 `engine_core::tool::estimate`）。
+  - **常驻、预带与按需**（`tools/load.rs`）：对话、定时任务和 Worker 按场合分成常驻和按需，按需工具只在 `pomelo_tools` 的目录里占一行（引擎行由 `engine_core::tool::index` 生成，段内不随加载变短，只随权限或场合变）。主对话常驻查数据、搜索/回想/读整条、记和改、书影检索、记忆、委派、打开页面、问我和 `pomelo_tools`，其余和引擎工具箱按需；右侧小窗只常驻核心 5 件（有知识库时预带 `pomelo_kb`）并预带当前页面所在模块的查和写（换页后旧的留着）；带附件时预带 `pomelo_file` 和该类文件的 3 件读工具（`*_read` / `find` / `outline`），知识库不预带引擎工具箱（只进目录）；点过的联网按钮和 `/技能名` 工具本段对话留着（「要求用」只管那一问）。DevJanitor、Pub2MD、复盘记录和只读 MCP 不变。
+  - **加载记录与每轮重算**：模型调 `pomelo_tools`（或直接误调未加载的按需工具：不执行也不出卡片）以及预带，都把结果写进 `run_queries`（`tool = pomelo_tools`、`state = loaded`；预带用 `PRELOAD_CALL` 对界面隐藏），恢复时只读当前分支且仍在保留窗口里的记录，按记录先后追加（整理或窗口截断掉出后自然卸载）。生成循环（`chat/generate.rs`）每轮用同一份「常驻 ∪ 预带 ∪ 已加载」清单重算工具定义、执行资格和上下文预算；同一批并行调用按请求发出时的清单判断、批后再追加；加载前查下一轮放不放得下，纯加载轮不占查找轮数，连续 3 轮只加载就要求直接回答。
   - **一类事一个工具**：记忆本（`pomelo_memory`）、定时任务（`pomelo_schedule`）用 `action` 分开做什么，出面试题（`pomelo_qbank`）用 `category`，书单 · 影单检索（`pomelo_find_work`）用 `kind`；选项只列这次给的（技能关了的不列），收支、任务、投递、书影、出行、笔记、文章分别用 `pomelo_write_*` 的 `add / edit`；书影游查询用 `pomelo_media` 的 `kind`，只列没隐藏且本次允许的模块。要的字段按 `action` 分开查。
   - **旧名字**：改过名、并掉的工具在 `tools/mod.rs` 的 `LEGACY` 记一份；模型照旧名调用、我改过的提示词、定时任务和我的技能经它换成今天的；写工具在分发时解回内部操作名，旧卡片仍用内部操作名显示、替换和确认。MCP 兼容书影游的旧工具名。
 - **自己做**（`own.rs`，只给对话）：定时任务的改动校验和「定时」页同一套；打开页面时芝麻开门、隐藏的模块拦在 `PAGES` 这里。
@@ -175,7 +177,7 @@
 - **问我**（`ask.rs`）：等回答期间生成位置一直占着；退出后的回答当新消息发，所以不存模型的中间状态。
 - **提示词清单**（`prompts.rs`）：改过的连当时内置的那份一起存（`base`），程序升级后内置的变了，手册里出点让我选「换成新的」或「保留我的」。
 - **技能**（`skills/`）：点名的在系统消息里写明必须先用（不用 `tool_choice: required`，有的服务不认）。我的技能只能勾对话能用的工具，定时任务只认开了「自动」的。
-- **引擎工具**（`skills/enginekit.rs`）来自装好的 `engine`（最低 1.5.1）。读清单和调用都交 `caller: "pomelo"` 和同一账本设置，正式版用共用账本，模拟用 `off`（引擎的默认开关：改 PDF、改文字、Word 的排版这些默认关着的写工具开发版里没有；测试用自己临时文件夹里的开关文件全打开）。引擎开关决定清单内容，插件和运行场景决定在哪里给。读到的清单留到退出。花钱照引擎的规矩，该问时先出「问我」卡片；花的钱连别的服务的（`extra_usage`）一起记，「查了」上写出花了多少；本月云端花费到了限额，花钱的引擎工具也不发。引擎没装或太旧，手册「技能」上写原因。
+- **引擎工具**（`skills/enginekit.rs`）来自装好的 `engine`（最低 1.5.2）。读清单和调用都交 `caller: "pomelo"` 和同一账本设置，正式版用共用账本，模拟用 `off`（引擎的默认开关：改 PDF、改文字、Word 的排版这些默认关着的写工具开发版里没有；测试用自己临时文件夹里的开关文件全打开）。引擎开关决定清单内容，插件和运行场景决定在哪里给。读到的清单留到退出。花钱照引擎的规矩，该问时先出「问我」卡片；花的钱连别的服务的（`extra_usage`）一起记，「查了」上写出花了多少；本月云端花费到了限额，花钱的引擎工具也不发。引擎没装或太旧，手册「技能」上写原因。
   - 文件名和路径的对照 Pomelo 自己做（`resolve` / `back_to_names`），不用引擎上下文的 `names`：要对照的还有知识库的显示名、这条回答改到一半的版本，自己做一处就够。
 - **查数据**（`data.rs`）：Rust 先查能不能读、能不能发云端，再查、截短交回。书影游按真实模块键鉴权和保存引用，钱来钱往的云端按收支、资产两块算，查询、页面、卡片、搜索结果各按自己那块挡。
 - **面板帮手**（`assist.rs`）：界面只传编号，回答读成字段再查一遍（日期真实、名字对上、链接是句子里写了的）。呦呦漫游「只帮忙、不读」（`HELP_ONLY`）。

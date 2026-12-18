@@ -4,10 +4,11 @@
 
 ## 现在
 
-- **正式版是 2.1.4**（12-17 装）：钉 agent-engine `v1.5.1`，装着的 `engine` 也是 1.5.1。没有新 migration，旧数据不变。
+- **正式版是 2.1.5**（12-18 装）：钉 agent-engine `v1.5.2`，装着的 `engine` 也是 1.5.2。没有新 migration，旧数据不变。
+- **2.1.5 工具瘦身**（和引擎 1.5.2、Pith 3.4.4 同一轮；规范正本是引擎的 `docs/tool-spec.md`）：记和改按领域并成 7 件 `pomelo_write_*`（带 `action`），书影游的查询并成 `pomelo_media`；主对话常驻 32 件（约 8,600 token，原来 46 件、13,600），低频的（定时任务、开子对话、加知识库、出题）和引擎工具箱进 `pomelo_tools` 的目录、用前按名加载；带附件时预带那类文件的读、找、目录三件，小窗只带核心和当前页那个模块的查和写（7–8 件、约 2,600 token，原来 44 件、12,400）。旧工具名（旧消息、你改过的提示词、你的技能、没确认的卡片）照旧认。钱来钱往多了日元（JP¥）。
 - **引擎的开关**在引擎的共用账本里，不在仓库里（`engine callers` 看）。12-17 在这台 Mac 上给 pomelo 打开了改文件的 14 个：`pdf_edit`、`pdf_redact`、`pdf_searchable`、`pdf_compose_images`、`pdf_assemble`、`pdf_split`、`txt_edit`、`word_format`、`word_style`、`word_clean`、`word_compare`、`word_note`、`word_ref`、`word_math_edit`。`web_search` 和 OpenAlex 的四个关着。换机器、清了账本要重开（`engine callers set pomelo <工具> on`）。
 - **本机服务**（`~/Documents/Studio/LLM`，MLX 的向量、重排）：Pomelo 打开时没起就启动，退出时不停（Pith 也要用）；手册「服务」里留着启停。
-- **视觉方案** Pomelo `1.0.4`（atelier tag `pomelo-v1.0.4`；Atlas 的设计 Tabloid 1.1.1）。Design System「Pomelo 柚儿园」云端那份停在 1.0.1，之后的只在本地，站主说了再发。
+- **视觉方案** Pomelo `1.0.5`（atelier tag `pomelo-v1.0.5`；Atlas 的设计 Tabloid 1.1.2，认日元）。Design System「Pomelo 柚儿园」云端那份停在 1.0.1，之后的只在本地，站主说了再发。
 
 ## 没做完的
 
@@ -15,6 +16,9 @@
 
 ## 要留意
 
+- **按需加载**：加载过哪些记在 `run_queries`（`pomelo_tools` / `loaded`，预带的那条不显示），重开、切分支照它恢复，整理后掉出窗口的自己卸载。真模型验过主对话（`real_loading`，编的数据；DeepSeek Flash、Sonnet 各五句）：建定时任务、开子对话、新建 Excel 都先加载再调，记账、查投递直接调。**没用真模型走过的**：带附件的预带、小窗、定时任务和 Worker 的加载、整理后卸载。正式版里柚子要是说「没有这个功能」，多半是没去翻目录，改 `prompts.rs` 的底线那一句或 `tools/load.rs` 里那件的目录行。
+- **带齐四类附件时**工具定义比基础多约 5,750 token（13 件读工具 4,636，加上目录从 6 行长到 50 多行的 1,128）；预算测试照这个数卡（`tools::tests::main_tool_budget`）。
+- **你的技能里只勾了一个旧的写工具**（如「新任务」）：现在给的是合并后的那件，新建和修改都能提议（原来只能新建）。
 - **2.1.4 没在真东西上试过的**（测试和模拟都过了）：
   - 表格：鼠标、触控板拖列宽和横向滚动的手感；导出 Word、PDF 里表格的样子。
   - ⌘A 之后直接用输入法打字换掉整篇：拼字是 WebKit 自己换的，只换它选得上的那部分，开头或结尾是表格时那一行的竖线会留下（删除、粘贴、打英文、复制没这个问题）。
@@ -22,7 +26,7 @@
   - PDF、文本的改文件工具和 `web_tavily` 经引擎的真路；Pub2MD 查术语改走 `web_tavily` 只编译过。
 - **写字的框里画出来的小东西都不可选**（`.ar-text [data-pv]` 的 `user-select: none`）：可选的不可编辑单元落在框的最开头或最末尾，WebKit 的 ⌘A 就只剩一个光标。新加的预览单元照 `bear.ts` 的 `pv()` 写就带上了。
 - **Safari 的测试台**要 Safari 真在最前面、看得见才交结果；站主在用电脑时会被切到后面，两分钟超时不等于卡死，等空了再跑。
-- **测试真调装着的 `engine`**（要 1.5.1 以上，旧的不认 `caller`）；引擎出了新版先装新的 `engine` 再跑 `pnpm check`。
+- **测试真调装着的 `engine`**（要 1.5.2 以上，旧的没有工具目录）；引擎出了新版先装新的 `engine` 再跑 `pnpm check`。
 - **离开前问一句**包的是 react-router 的 `UNSAFE_NavigationContext`（`app/leave.tsx`）：升 react-router 后在 `?mock` 里改一个面板再换页，看还问不问。新加要点「保存」的编辑记得 `useLeaveGuard`。
 - **清理附件**：正式版移到系统废纸篓（按原来的名字），开发版、测试和临时数据目录的打包版移进数据目录的 `attachments-trash/`；库里那一行留着（「不在这台 Mac 上」），编号不重用，同一个文件再加进来接回原来那一行。
 - **云端 MCP**：elenskye.com 的 DNS 在 Cloudflare，`mcp.elenskye.com` 指隧道 `pomelo`，用 Homebrew 的 `cloudflared` 和 `~/.cloudflared` 里的登录。只认 Muse 的登录回跳（`MUSE_HOSTS`）。

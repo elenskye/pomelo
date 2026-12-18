@@ -1324,8 +1324,8 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine-core"
-version = "1.5.1"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.1#4145e97095c4ad2fb37e98adec30786542a41db3"
+version = "1.5.2"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.2#912d1ba2142c7dffc60fd86a7a7f46d785cef7ab"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -1341,8 +1341,8 @@ dependencies = [
 
 [[package]]
 name = "engine-excel"
-version = "1.5.1"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.1#4145e97095c4ad2fb37e98adec30786542a41db3"
+version = "1.5.2"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.2#912d1ba2142c7dffc60fd86a7a7f46d785cef7ab"
 dependencies = [
  "calamine",
  "encoding_rs",
@@ -1357,8 +1357,8 @@ dependencies = [
 
 [[package]]
 name = "engine-pdf"
-version = "1.5.1"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.1#4145e97095c4ad2fb37e98adec30786542a41db3"
+version = "1.5.2"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.2#912d1ba2142c7dffc60fd86a7a7f46d785cef7ab"
 dependencies = [
  "engine-core",
  "log",
@@ -1381,8 +1381,8 @@ dependencies = [
 
 [[package]]
 name = "engine-txt"
-version = "1.5.1"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.1#4145e97095c4ad2fb37e98adec30786542a41db3"
+version = "1.5.2"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.2#912d1ba2142c7dffc60fd86a7a7f46d785cef7ab"
 dependencies = [
  "encoding_rs",
  "engine-core",
@@ -1394,8 +1394,8 @@ dependencies = [
 
 [[package]]
 name = "engine-web"
-version = "1.5.1"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.1#4145e97095c4ad2fb37e98adec30786542a41db3"
+version = "1.5.2"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.2#912d1ba2142c7dffc60fd86a7a7f46d785cef7ab"
 dependencies = [
  "chardetng",
  "dom_query",
@@ -1413,8 +1413,8 @@ dependencies = [
 
 [[package]]
 name = "engine-word"
-version = "1.5.1"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.1#4145e97095c4ad2fb37e98adec30786542a41db3"
+version = "1.5.2"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.2#912d1ba2142c7dffc60fd86a7a7f46d785cef7ab"
 dependencies = [
  "engine-core",
  "engine-pdf",

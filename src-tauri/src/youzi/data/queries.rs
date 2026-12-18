@@ -65,9 +65,16 @@ pub(super) fn select_queries(conn: &Connection, run_id: i64, which: &str) -> Res
     rows.collect::<Result<_, _>>().map_err(common::err)
 }
 
-/// What a run looked up (shown above the reply), without the page.
+/// What a run looked up (shown above the reply), without the page or silent preloads.
 pub fn lookups_of(conn: &Connection, run_id: i64) -> Result<Vec<Query>, String> {
-    select_queries(conn, run_id, "call_id <> ?2")
+    let mut st = conn.prepare("SELECT module, label, state, result, records FROM run_queries WHERE run_id = ?1 AND call_id NOT IN (?2, ?3) ORDER BY position").map_err(common::err)?;
+    let rows = st
+        .query_map(rusqlite::params![run_id, PAGE_CALL, crate::youzi::tools::load::PRELOAD_CALL], |r| {
+            let records: String = r.get(4)?;
+            Ok(Query { module: r.get(0)?, label: r.get(1)?, state: r.get(2)?, result: r.get(3)?, records: serde_json::from_str(&records).unwrap_or_default() })
+        })
+        .map_err(common::err)?;
+    rows.collect::<Result<_, _>>().map_err(common::err)
 }
 
 pub fn page_of(conn: &Connection, run_id: i64) -> Result<Option<Query>, String> {

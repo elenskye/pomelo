@@ -58,7 +58,7 @@ pub const AUTHOR: &str = "柚子";
 pub const ID_ACCOUNT: &str = "mathpix-id";
 pub const KEY_ACCOUNT: &str = "mathpix-key";
 /// The lowest `engine` this Pomelo works with.
-pub const MIN_VERSION: &str = "1.5.1";
+pub const MIN_VERSION: &str = "1.5.2";
 /// A page's text attachment inlined at most (characters).
 const INLINE_CHARS: usize = 6000;
 /// A list that couldn't be read is read again after this long.
@@ -878,8 +878,8 @@ mod tests {
         let bin = dir.join("engine");
         std::fs::write(&bin, r#"#!/bin/sh
 case "$1" in
-    version) printf '%s\n' '{"version":"1.5.1"}' ;;
-    tools) cat > "$0.tools.json"; printf '%s\n' '{"version":"1.5.1","tools":[]}' ;;
+    version) printf '%s\n' '{"version":"1.5.2"}' ;;
+    tools) cat > "$0.tools.json"; printf '%s\n' '{"version":"1.5.2","tools":[]}' ;;
     call) cat > "$0.call.json"; printf '%s\n' '{"text":"ok"}' ;;
     *) exit 1 ;;
 esac

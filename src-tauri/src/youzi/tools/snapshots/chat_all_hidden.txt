@@ -117,97 +117,6 @@
   },
   {
     "function": {
-      "description": "提议把一个文件夹或一个网页加进知识库（放进确认卡片，我点了才加）。写明加到哪个库；我没说加到哪个库、库又不止一个时，先问我。",
-      "name": "pomelo_kb_add",
-      "parameters": {
-        "properties": {
-          "folder": {
-            "description": "文件夹的完整路径（可以 ~/ 开头）",
-            "type": "string"
-          },
-          "library": {
-            "description": "加到哪个库：库的名字",
-            "type": "string"
-          },
-          "url": {
-            "description": "网页的地址",
-            "type": "string"
-          }
-        },
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "提议开一个子对话（放进确认卡片，我可以改了再开）：一个专门做一件事的对话，比如练口语、改简历。新开的什么都不带：要它像柚子一样说话、读写记忆本、用工具、查知识库，就写出来。可以从一个子对话模板开（template 写模板名），写了的参数盖过模板。",
-      "name": "pomelo_side_open",
-      "parameters": {
-        "properties": {
-          "libraries": {
-            "description": "能查的知识库：库的名字（Inbox 本来就能查）",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "memo_read": {
-            "description": "读记忆本里常驻的",
-            "type": "boolean"
-          },
-          "memo_write": {
-            "description": "能往记忆本里记",
-            "type": "boolean"
-          },
-          "name": {
-            "description": "子对话的名字，几个字",
-            "type": "string"
-          },
-          "persona": {
-            "description": "带柚子的人格",
-            "type": "boolean"
-          },
-          "prompt": {
-            "description": "它的提示词：扮演谁、做什么、怎么回答",
-            "type": "string"
-          },
-          "replace": {
-            "description": "待确认项编号",
-            "type": "string"
-          },
-          "template": {
-            "description": "从哪个子对话模板开：模板名",
-            "type": "string"
-          },
-          "tools": {
-            "description": "能用的工具",
-            "items": {
-              "enum": [
-                "查数据",
-                "记和改",
-                "搜索和回想",
-                "联网",
-                "文件和工具箱",
-                "定时任务",
-                "打开页面",
-                "问我"
-              ],
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
       "description": "后台委派：translate 翻译；pub2md 把 PDF、Word、图片或 MD / TXT 转 Markdown 并翻译；janitor 查磁盘、开发环境、备份；worker 只读文件、联网、查柚儿园数据并写结论。",
       "name": "pomelo_delegate",
       "parameters": {
@@ -267,76 +176,6 @@
   },
   {
     "function": {
-      "description": "定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。做了回复下面冒一行，我能撤销。\n- list：列出来（编号、名称、什么时候、开着没有、预设、提示词）；改、开关、删之前先列出来认编号。\n- add：新建，名称、什么时候（多久一次和几点）、提示词都要有。\n- edit：改一个，只写要改的（名称、什么时候、提示词、预设、写进哪），或者打开、关掉。\n- delete：删掉一个（它跑出来的对话留着），我明确要删时才用。",
-      "name": "pomelo_schedule",
-      "parameters": {
-        "properties": {
-          "action": {
-            "enum": [
-              "list",
-              "add",
-              "edit",
-              "delete"
-            ],
-            "type": "string"
-          },
-          "at": {
-            "description": "几点，24 小时制 HH:MM，如 20:00",
-            "type": "string"
-          },
-          "day": {
-            "description": "week：星期几，1 是周一，7 是周日；month / year：几号",
-            "type": "integer"
-          },
-          "enabled": {
-            "description": "edit：true 打开，false 关掉",
-            "type": "boolean"
-          },
-          "every": {
-            "description": "多久一次：day 每天，week 每周，month 每月，year 每年",
-            "enum": [
-              "day",
-              "week",
-              "month",
-              "year"
-            ],
-            "type": "string"
-          },
-          "id": {
-            "description": "edit / delete：定时任务的编号（list 列出的）",
-            "type": "integer"
-          },
-          "into": {
-            "description": "add / edit：子对话名，默认主对话；edit 可写「主对话」",
-            "type": "string"
-          },
-          "month": {
-            "description": "year：几月",
-            "type": "integer"
-          },
-          "name": {
-            "description": "add / edit：名称，30 字以内，如「下周计划」",
-            "type": "string"
-          },
-          "profile": {
-            "description": "add / edit：预设名；默认柚子现在选的，edit 可用「柚子现在选的」取消指定",
-            "type": "string"
-          },
-          "prompt": {
-            "description": "add / edit：到点时要做的事，写成对柚子说的话",
-            "type": "string"
-          }
-        },
-        "required": [
-          "action"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
       "description": "打开柚儿园页面或记录（find 取首条）；芝麻开门不可打开。",
       "name": "pomelo_open",
       "parameters": {
@@ -364,105 +203,21 @@
   },
   {
     "function": {
-      "description": "把 Markdown 或中性文档 JSON 写成一份新的 Word 文档（.docx），交回文件：真样式、真编号、真目录。有 {{占位}} 的模板用 word_fill；改已有的文档用 word_edit、word_style。",
-      "name": "word_create",
+      "description": "按名加载下列工具，下次请求起可用。\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_create：从表名、行数据和公式新建工作簿",
+      "name": "pomelo_tools",
       "parameters": {
         "properties": {
-          "check_only": {
-            "default": false,
-            "description": "只预览：照样生成并核对，不交文件",
-            "type": "boolean"
-          },
-          "doc": {
-            "description": "中性文档 JSON（和 markdown 二选一），能写图、书签、跳转、目录",
-            "type": "object"
-          },
-          "folder": {
-            "description": "用户指定的完整文件夹路径，默认桌面",
-            "type": "string"
-          },
-          "look": {
-            "description": "样子：字体、颜色、字号、行距、页面、页眉、页码、目录，都可不写",
-            "type": "object"
-          },
-          "markdown": {
-            "description": "Markdown 写的正文（和 doc 二选一），$…$、$$…$$ 是公式",
-            "type": "string"
-          },
-          "name": {
-            "description": "交回的文件名（默认用标题；没有标题叫「文档.docx」）",
-            "type": "string"
-          },
-          "sources": {
-            "default": [],
-            "description": "文末「出处」一节的几条，一条一段（只和 markdown 一起用）",
+          "names": {
             "items": {
               "type": "string"
             },
-            "maxItems": 200,
-            "type": "array"
-          },
-          "template": {
-            "description": "模板 .docx 的路径：用它的样式、编号、页面和页眉页脚",
-            "type": "string"
-          },
-          "title": {
-            "description": "文档标题，写在最前面（「标题」样式）；用 doc 时写在 doc.title 里",
-            "type": "string"
-          }
-        },
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "新建一个 .xlsx 工作簿：给表名和各行的值（字符串，= 开头是公式），第一行当表头加粗。建好后设格式用 excel_format。",
-      "name": "excel_create",
-      "parameters": {
-        "properties": {
-          "folder": {
-            "description": "用户指定的完整文件夹路径，默认桌面",
-            "type": "string"
-          },
-          "name": {
-            "description": "附件文件名，不带目录；没写 .xlsx 会补上",
-            "type": "string"
-          },
-          "sheets": {
-            "description": "按顺序列出工作表，至少一张",
-            "items": {
-              "properties": {
-                "name": {
-                  "description": "工作表名",
-                  "type": "string"
-                },
-                "rows": {
-                  "description": "每行按 A、B、C 顺序的字符串；空格子写空字符串",
-                  "items": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "maxItems": 16384,
-                    "type": "array"
-                  },
-                  "maxItems": 1048576,
-                  "type": "array"
-                }
-              },
-              "required": [
-                "name",
-                "rows"
-              ],
-              "type": "object"
-            },
+            "maxItems": 8,
+            "minItems": 1,
             "type": "array"
           }
         },
         "required": [
-          "name",
-          "sheets"
+          "names"
         ],
         "type": "object"
       }
@@ -470,6 +225,12 @@
     "type": "function"
   }
 ]
+== 目录
+pomelo_kb_add：提议往知识库添加文件夹或网页
+pomelo_side_open：提议新建子对话
+pomelo_schedule：新建、修改或管理定时任务
+word_create：从 Markdown 或文档 JSON 新建带样式文稿
+excel_create：从表名、行数据和公式新建工作簿
 == 查数据
 【查数据】你可以调用工具查用户在「柚儿园」（Pomelo，用户自己的生活记录 App）里的数据，只能读。今天是 2026-10-12（周一）；本周是 2026-10-12 至 2026-10-18，上周是 2026-10-05 至 2026-10-11，本月从 2026-10-01 开始。
 - 问题和这些数据有关时先查再答，可以连查几次；和这些数据无关就直接回答，不要查。

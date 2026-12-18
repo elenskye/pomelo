@@ -4,6 +4,7 @@ use super::*;
 
 /// What the lookup loop needs around it: the app (`AppHost`) or a test.
 pub(super) trait Host {
+    fn set_can_ask(&mut self, _can_ask: bool) {}
     async fn stream(&mut self, messages: Vec<Msg>, opts: Options) -> (Result<(), String>, Round);
     /// Runs one call within `budget` tokens.
     async fn lookup(&mut self, call: &ToolCall, budget: i64) -> data::Answer;
@@ -451,6 +452,9 @@ pub(super) fn publish(app: &AppHandle, shared: &Shared, sources: &Sources, from:
 }
 
 impl Host for AppHost<'_> {
+    fn set_can_ask(&mut self, can_ask: bool) {
+        self.can_ask = can_ask;
+    }
     async fn stream(&mut self, messages: Vec<Msg>, opts: Options) -> (Result<(), String>, Round) {
         stream_round(self.app, self.shared, &self.target, messages, opts, &mut self.last).await
     }
@@ -604,7 +608,7 @@ impl Host for AppHost<'_> {
                 a
             }
             // a module's views; an unknown name gets data.rs's 「没有这个查询」 (Pub2MD's tools are never offered here)
-            Some(H::Data | H::Pub2md) | None => self
+            Some(H::Data | H::Pub2md | H::Load) | None => self
                 .app
                 .state::<AppState>()
                 .with_db(|c| Ok(data::run(c, &self.access, &call.name, &call.arguments, &self.today, budget)))
@@ -618,7 +622,9 @@ impl Host for AppHost<'_> {
             return; // proposals and questions show as their cards, not as 「查了」 (a proposal that didn't make it does); 「缺」 not at all
         }
         let _ = self.app.state::<AppState>().youzi.with_db(|c| data::save_query(c, self.shared.run_id, position, round, call, &q));
-        let _ = self.shared.channel.send(StreamEvent::Query(q));
+        if call.id != tools::load::PRELOAD_CALL {
+            let _ = self.shared.channel.send(StreamEvent::Query(q));
+        }
     }
     fn fold_usage(&self) {
         let mut b = self.shared.buf.lock().unwrap_or_else(|e| e.into_inner());

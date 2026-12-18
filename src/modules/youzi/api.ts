@@ -204,7 +204,7 @@ export type ChatMessage = {
 /** A record in a lookup's result (opened like a 全局搜索 hit). */
 export type QueryRecord = { module: string; kind: string; id: number; title: string; parent?: number | null; day?: string | null };
 /** One lookup in Pomelo (youzi/data.rs): the 「查了」 line and what the model got. */
-export type Query = { module: string | null; label: string; state: "ok" | "blocked" | "failed" | "unsupported" | "done"; result: string; records: QueryRecord[] };
+export type Query = { module: string | null; label: string; state: "ok" | "blocked" | "failed" | "unsupported" | "done" | "loaded"; result: string; records: QueryRecord[] };
 /** A numbered source of a reply: a record (opens like a 全局搜索 hit), a project file or 知识库 passage (shows its text) or a web page. */
 export type Source = {
   n: number;

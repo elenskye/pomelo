@@ -1240,7 +1240,6 @@
             "type": "string"
           },
           "sources": {
-            "default": [],
             "description": "文末「出处」一节的几条，一条一段（只和 markdown 一起用）",
             "items": {
               "type": "string"
@@ -1290,10 +1289,8 @@
                     "items": {
                       "type": "string"
                     },
-                    "maxItems": 16384,
                     "type": "array"
                   },
-                  "maxItems": 1048576,
                   "type": "array"
                 }
               },

@@ -50,23 +50,23 @@ tauri-plugin-global-shortcut = "2"
 # come from the installed `engine` command (engine-core's runtime, youzi/skills/enginekit.rs). What Pomelo calls itself
 # (Pub2MD, the 知识库's PDFs, scans, citations' pages) still uses the crates.
 # `encoding`: a text attachment in any encoding (youzi/files.rs `decode`)
-engine-core = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.1", features = ["encoding"] }
+engine-core = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.2", features = ["encoding"] }
 # PDF (v1.2): `pdfium` puts lost ligatures back (PDFium linked statically, scripts/pdfium.sh); `fake` is the simulated
 # Mathpix of mock mode (Pub2MD)
-engine-pdf = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.1", features = ["pdfium", "fake"] }
+engine-pdf = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.2", features = ["pdfium", "fake"] }
 # Excel / CSV attachments into segments (youzi/office.rs), Importer's statements; 柚子's Excel tools are the installed `engine`'s
-engine-excel = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.1" }
+engine-excel = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.2" }
 # Word (2.1.0): 保存为 Word, Rater's 速查卡 (`create`), Seeker's resume from the built-in template (`fill` lines),
 # a resume's and an attachment's text (`read`); youzi/word.rs. 柚子's Word tools are the installed `engine`'s
-engine-word = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.1" }
+engine-word = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.2" }
 # 只读 MCP over HTTP (2.1 P4): Muse reaches pomelo-mcp through a tunnel; a small sync server, no tokio
 tiny_http = "0.12"
 
 [dev-dependencies]
-engine-pdf = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.1", features = ["pdfium", "samples"] }
+engine-pdf = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.2", features = ["pdfium", "samples"] }
 # Tests only: the tool lists of txt and web, so the built-in list is the installed `engine`'s (youzi/skills/enginekit.rs)
-engine-txt = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.1" }
-engine-web = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.1" }
+engine-txt = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.2" }
+engine-web = { git = "https://github.com/elenskye/agent-engine", tag = "v1.5.2" }
 
 [profile.release]
 codegen-units = 1

@@ -634,133 +634,6 @@
   },
   {
     "function": {
-      "description": "读本机存好的网页原件（HTML、Markdown、纯文本、JSON、XML），交回标题、作者日期和 Markdown 正文；不联网。读网址用 web_fetch，找一句话用 web_find。",
-      "name": "web_extract",
-      "parameters": {
-        "properties": {
-          "content_type": {
-            "description": "抓取时 HTTP 头里的 Content-Type，有就传，用来认编码",
-            "type": "string"
-          },
-          "file": {
-            "description": "存好的网页原件的路径",
-            "type": "string"
-          },
-          "focus": {
-            "description": "只要和这句话最相关的几段",
-            "type": "string"
-          },
-          "max_chars": {
-            "default": 20000,
-            "description": "这一次最多交回多少字",
-            "maximum": 200000,
-            "minimum": 500,
-            "type": "integer"
-          },
-          "mode": {
-            "default": "article",
-            "description": "article 抽正文；full 全部文字",
-            "enum": [
-              "article",
-              "full"
-            ],
-            "type": "string"
-          },
-          "offset": {
-            "default": 0,
-            "description": "从正文的第几个字接着取（上一次结果里给的）",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "url": {
-            "description": "这份网页原来的网址，用来把相对链接补成绝对网址",
-            "type": "string"
-          }
-        },
-        "required": [
-          "file"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "在一个网页里找一个词或一句话（给存好的 file，或给 url 现抓），交回每处的位置和前后文。整篇读用 web_fetch 或 web_extract。",
-      "name": "web_find",
-      "parameters": {
-        "properties": {
-          "content_type": {
-            "description": "抓取时 HTTP 头里的 Content-Type，有就传，用来认编码",
-            "type": "string"
-          },
-          "context": {
-            "default": 40,
-            "description": "前后各留多少字",
-            "maximum": 200,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "file": {
-            "description": "存好的网页原件的路径；不给就按 url 现抓",
-            "type": "string"
-          },
-          "fresh": {
-            "default": false,
-            "description": "不用缓存、重新抓",
-            "type": "boolean"
-          },
-          "max_hits": {
-            "default": 20,
-            "description": "最多交回几处；0 只计数",
-            "maximum": 100,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "max_pages": {
-            "default": 10,
-            "description": "只给 url、文章分了几页时最多接着抓几页一起找；1 只读这一页",
-            "maximum": 20,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "mode": {
-            "default": "article",
-            "description": "article 在抽出的正文里找；full 在全部文字里找",
-            "enum": [
-              "article",
-              "full"
-            ],
-            "type": "string"
-          },
-          "query": {
-            "description": "要找的词或句子",
-            "type": "string"
-          },
-          "under": {
-            "description": "只在这个小标题下面找：从上往下的几级，可以只写最后几级",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 6,
-            "type": "array"
-          },
-          "url": {
-            "description": "网页的网址：没给 file 就现抓它；给了 file 时用来补全相对链接",
-            "type": "string"
-          }
-        },
-        "required": [
-          "query"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
       "description": "用 Tavily 搜一个问题或几个关键词，交回每条的标题、网址、日期和摘录；花 Tavily 点数。要读全文、引原话再用 web_fetch 读那一页。",
       "name": "web_tavily",
       "parameters": {
@@ -831,105 +704,21 @@
   },
   {
     "function": {
-      "description": "把 Markdown 或中性文档 JSON 写成一份新的 Word 文档（.docx），交回文件：真样式、真编号、真目录。有 {{占位}} 的模板用 word_fill；改已有的文档用 word_edit、word_style。",
-      "name": "word_create",
+      "description": "按名加载下列工具，下次请求起可用。\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_create：从表名、行数据和公式新建工作簿",
+      "name": "pomelo_tools",
       "parameters": {
         "properties": {
-          "check_only": {
-            "default": false,
-            "description": "只预览：照样生成并核对，不交文件",
-            "type": "boolean"
-          },
-          "doc": {
-            "description": "中性文档 JSON（和 markdown 二选一），能写图、书签、跳转、目录",
-            "type": "object"
-          },
-          "folder": {
-            "description": "用户指定的完整文件夹路径，默认桌面",
-            "type": "string"
-          },
-          "look": {
-            "description": "样子：字体、颜色、字号、行距、页面、页眉、页码、目录，都可不写",
-            "type": "object"
-          },
-          "markdown": {
-            "description": "Markdown 写的正文（和 doc 二选一），$…$、$$…$$ 是公式",
-            "type": "string"
-          },
-          "name": {
-            "description": "交回的文件名（默认用标题；没有标题叫「文档.docx」）",
-            "type": "string"
-          },
-          "sources": {
-            "default": [],
-            "description": "文末「出处」一节的几条，一条一段（只和 markdown 一起用）",
+          "names": {
             "items": {
               "type": "string"
             },
-            "maxItems": 200,
-            "type": "array"
-          },
-          "template": {
-            "description": "模板 .docx 的路径：用它的样式、编号、页面和页眉页脚",
-            "type": "string"
-          },
-          "title": {
-            "description": "文档标题，写在最前面（「标题」样式）；用 doc 时写在 doc.title 里",
-            "type": "string"
-          }
-        },
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "新建一个 .xlsx 工作簿：给表名和各行的值（字符串，= 开头是公式），第一行当表头加粗。建好后设格式用 excel_format。",
-      "name": "excel_create",
-      "parameters": {
-        "properties": {
-          "folder": {
-            "description": "用户指定的完整文件夹路径，默认桌面",
-            "type": "string"
-          },
-          "name": {
-            "description": "附件文件名，不带目录；没写 .xlsx 会补上",
-            "type": "string"
-          },
-          "sheets": {
-            "description": "按顺序列出工作表，至少一张",
-            "items": {
-              "properties": {
-                "name": {
-                  "description": "工作表名",
-                  "type": "string"
-                },
-                "rows": {
-                  "description": "每行按 A、B、C 顺序的字符串；空格子写空字符串",
-                  "items": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "maxItems": 16384,
-                    "type": "array"
-                  },
-                  "maxItems": 1048576,
-                  "type": "array"
-                }
-              },
-              "required": [
-                "name",
-                "rows"
-              ],
-              "type": "object"
-            },
+            "maxItems": 8,
+            "minItems": 1,
             "type": "array"
           }
         },
         "required": [
-          "name",
-          "sheets"
+          "names"
         ],
         "type": "object"
       }
@@ -937,6 +726,11 @@
     "type": "function"
   }
 ]
+== 目录
+web_extract：从本地保存的网页原件提取正文、标题和日期
+web_find：在本地或在线网页定位词句及上下文
+word_create：从 Markdown 或文档 JSON 新建带样式文稿
+excel_create：从表名、行数据和公式新建工作簿
 == 查数据
 【查数据】你可以调用工具查用户在「柚儿园」（Pomelo，用户自己的生活记录 App）里的数据，只能读。今天是 2026-10-12（周一）；本周是 2026-10-12 至 2026-10-18，上周是 2026-10-05 至 2026-10-11，本月从 2026-10-01 开始。
 - 问题和这些数据有关时先查再答，可以连查几次；和这些数据无关就直接回答，不要查。
