@@ -118,6 +118,6 @@ export type Skill = {
 export const SKILLS_KEY = ["youzi", "skills"];
 export const useSkills = () => useQuery({ queryKey: SKILLS_KEY, queryFn: handbookApi.skills });
 /** 柚子手册's lists (tools, prompts, 子代理…; Rust handbook.rs). */
-export const useHandbook = () => useQuery({ queryKey: HANDBOOK_KEY, queryFn: handbookApi.handbook });
+export const useHandbook = () => useQuery({ queryKey: HANDBOOK_KEY, queryFn: handbookApi.handbook, refetchOnMount: "always" });
 /** The skill the 联网 button asks for. */
 export const WEB_SKILL = "web";

@@ -1,6 +1,7 @@
 // 柚子链接's parts: the chip a `[[目标]]` is drawn as, the Pomelo link a `[[目标|字]]` is, opening what a link names,
 // the 「柚子链接 · N」 lists (panels, a note's card, an article's end) and the `[[` suggestions (links.ts, links.rs).
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ModuleIcon } from "@/app/ModuleIcon";
 import { ownMark, ownTint } from "@/app/looks";
 import { useModuleLooks } from "@/app/moduleLooks";
@@ -15,7 +16,7 @@ import { Menu, type MenuAt } from "@/app/Menu";
 import { ClipBox } from "./ClipBox";
 import { buttonAnchor, type Anchor } from "@/shared/fit";
 import type { Hit } from "@/shared/open";
-import { RECORD, dayText, foundIn, linksApi, shortDay, targetOf, useBacklinks, useLookup, type Backlink, type LinkModule, type Thing } from "./links";
+import { LINKS_KEY, RECORD, dayText, foundIn, linksApi, shortDay, targetOf, useBacklinks, useLookup, type Backlink, type LinkModule, type Thing } from "./links";
 import "./links.css";
 
 /** Opens a thing in its module (the page picks it up with useOpenRequest). */
@@ -216,8 +217,7 @@ const KEY = "\u0002";
  */
 export function useLinkSource(except: [LinkModule, number] | null) {
   const [hidden] = useHiddenModules();
-  const cache = useRef(new Map<string, { at: number; things: Thing[] }>());
-  const asking = useRef(new Set<string>());
+  const qc = useQueryClient();
   const things = useRef(new Map<string, Thing>());
   const query = useRef("");
   const last = useRef<Thing[]>([]);
@@ -225,30 +225,37 @@ export function useLinkSource(except: [LinkModule, number] | null) {
   const exceptKey = except ? except.join("/") : "";
   const hiddenKey = hidden.join(",");
   useEffect(() => {
-    cache.current.clear();
-  }, [exceptKey, hiddenKey]);
+    last.current = [];
+    things.current.clear();
+    setVersion((v) => v + 1);
+    return qc.getQueryCache().subscribe((event) => {
+      const k = event.query.queryKey;
+      if (k[0] !== LINKS_KEY[0] || k[1] !== "suggest" || k[2] !== hiddenKey || k[3] !== exceptKey) return;
+      if (event.type === "updated" && event.action.type === "success" && k[4] === query.current) {
+        setVersion((v) => v + 1);
+      } else if (event.type === "removed" || (event.type === "updated" && event.action.type === "invalidate")) {
+        last.current = [];
+        things.current.clear();
+        if (event.query.state.fetchStatus === "fetching") void qc.cancelQueries({ queryKey: k, exact: true }, { revert: false });
+        setVersion((v) => v + 1);
+      }
+    });
+  }, [qc, exceptKey, hiddenKey]);
   const keyOf = (t: Thing) => `${KEY}${t.module}:${t.id}`;
   const items = useCallback(
     (q: string): string[] => {
       query.current = q;
-      const hit = cache.current.get(q);
-      if ((!hit || Date.now() - hit.at > TTL) && !asking.current.has(q)) {
-        asking.current.add(q);
-        void linksApi
-          .suggest(q, hidden, except)
-          .then((r) => {
-            cache.current.set(q, { at: Date.now(), things: r });
-            r.forEach((t) => things.current.set(keyOf(t), t));
-            setVersion((v) => v + 1);
-          })
-          .catch(() => {})
-          .finally(() => asking.current.delete(q));
+      const queryKey = [...LINKS_KEY, "suggest", hiddenKey, exceptKey, q];
+      const hit = qc.getQueryState<Thing[]>(queryKey);
+      if (hit?.fetchStatus !== "fetching" && (!hit?.data || hit.isInvalidated || Date.now() - hit.dataUpdatedAt > TTL)) {
+        void qc.fetchQuery({ queryKey, queryFn: () => linksApi.suggest(q, hidden, except), staleTime: TTL }).catch(() => {});
       }
-      const shown = hit?.things ?? last.current;
+      const shown = hit?.isInvalidated ? [] : hit?.data ?? last.current;
       last.current = shown;
+      shown.forEach((t) => things.current.set(keyOf(t), t));
       return shown.map(keyOf);
     },
-    [hiddenKey, exceptKey], // eslint-disable-line react-hooks/exhaustive-deps
+    [qc, hiddenKey, exceptKey], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const thing = useCallback((key: string) => things.current.get(key) ?? null, []);
   const isLink = (key: string) => key.startsWith(KEY);

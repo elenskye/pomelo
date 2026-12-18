@@ -80,6 +80,7 @@ export function useJobMutations() {
   const onSuccess = () => {
     void qc.invalidateQueries({ queryKey: JOBS_KEY });
     void qc.invalidateQueries({ queryKey: KINDS_KEY });
+    void qc.invalidateQueries({ queryKey: ["youzi", "seeker", "company"] });
   };
   const onError = (e: unknown) => toast(errorText(e), "error");
   return {

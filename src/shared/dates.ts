@@ -1,8 +1,27 @@
 // Local-date helpers. Dates are "YYYY-MM-DD" strings in the Mac's local time (Rust uses the same).
+import { useEffect, useState } from "react";
+
 export const pad = (n: number) => String(n).padStart(2, "0");
 
 export const toYmd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const localToday = () => toYmd(new Date());
+
+/** Local date, including when the window stays open past midnight. */
+export function useToday() {
+  const [today, setToday] = useState(localToday);
+  useEffect(() => {
+    const check = () => setToday(localToday());
+    const timer = window.setInterval(check, 60_000);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
+  return today;
+}
 /** "2026-10" moved by `k` months. */
 export const shiftMonth = (ym: string, k: number) => toYmd(new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + k, 1)).slice(0, 7);
 /** Today for the frame (顶栏, 柚子瓣): "10 月 3 日 · 周五". */

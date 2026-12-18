@@ -44,7 +44,7 @@ export function MmdPreview(props: { text: string; title: string }) {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    setDoc(null);
+    setError(null);
     renderer().then(
       (r) => live && setDoc(`<!doctype html><html><head><meta charset="utf-8"><style>${r.css}</style><style>${PAGE}</style></head><body><div id="preview" class="preview"><div id="preview-content">${r.html(props.text)}</div></div></body></html>`),
       (e: Error) => live && setError(e.message),

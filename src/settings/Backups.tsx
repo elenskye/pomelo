@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore, DatabaseBackup, FolderOpen } from "@/shared/icons";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { api, type BackupInfo } from "@/shared/ipc";
+import { reloadAppearance } from "@/shared/appearance";
 import { Button } from "@/shared/ui";
 import { Section } from "@/shared/sections";
 
@@ -28,7 +29,7 @@ export function BackupsSection() {
   const [confirm, confirmDialog] = useConfirm();
   const [showAll, setShowAll] = useState(false);
   const [busy, setBusy] = useState(false);
-  const { data: backups = [] } = useQuery({ queryKey: ["backups"], queryFn: api.backupsList });
+  const { data: backups = [] } = useQuery({ queryKey: ["backups"], queryFn: api.backupsList, refetchOnMount: "always" });
 
   const act = async (f: () => Promise<void>) => {
     setBusy(true);
@@ -62,6 +63,7 @@ export function BackupsSection() {
     if (!ok) return;
     await act(async () => {
       await api.backupRestore(b.fileName);
+      await reloadAppearance();
       await qc.invalidateQueries(); // every module's data changed
       toast(`已恢复到 ${minutes(b)} 的备份`);
     });

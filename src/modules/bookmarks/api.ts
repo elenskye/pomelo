@@ -40,7 +40,7 @@ export const useBookmarks = () => useQuery({ queryKey: [...BOOKMARKS_KEY, "list"
  *  only), and Rust says when more arrived. */
 export function useSiteIcons(): Record<string, string> {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ICONS_KEY, queryFn: api.icons });
+  const q = useQuery({ queryKey: ICONS_KEY, queryFn: api.icons, refetchOnMount: "always" });
   useEffect(() => {
     const off = listen("bookmark-icons", () => void qc.invalidateQueries({ queryKey: ICONS_KEY }));
     return () => void off.then((f) => f());

@@ -2,6 +2,8 @@
 // and layers, delete; each memo's history in a dialog, with a jump to the sentence that changed it), the groups (add, rename, drag to
 // order, delete an empty one), 整理 and 导出 Markdown. Every change is one undoable step in Rust.
 import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useQueryClient } from "@tanstack/react-query";
 import { save } from "@tauri-apps/plugin-dialog";
 import { Archive, ArchiveRestore, CornerDownRight, FileDown, FolderPlus, History, Plus, Sparkles, Trash2 } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
@@ -9,7 +11,7 @@ import { useConfirm, useToast } from "@/shared/feedback";
 import { InlineName } from "@/shared/InlineName";
 import { DragHandle, useSortable } from "@/shared/sortable";
 import { IconButton, Segmented } from "@/shared/ui";
-import { MEMO_MAX, youziApi, useMemoBook, type Memo, type MemoGroup, type MemoHistory, type MemoLayer } from "../api";
+import { MEMO_KEY, MEMO_MAX, youziApi, useMemoBook, type Memo, type MemoGroup, type MemoHistory, type MemoLayer } from "../api";
 import { day, useMemoActions } from "../Memo";
 import { ViewDialog } from "./Columns";
 import { useYouziNav } from "./nav";
@@ -18,6 +20,14 @@ export function MemoChapter() {
   const book = useMemoBook().data;
   const { act } = useMemoActions();
   const toast = useToast();
+  const qc = useQueryClient();
+  useEffect(() => {
+    const off = listen<string | null>("youzi-memo", (e) => {
+      void qc.invalidateQueries({ queryKey: MEMO_KEY });
+      if (e.payload) toast(`记忆本整理失败：${e.payload}`, "error");
+    });
+    return () => void off.then((f) => f());
+  }, [qc, toast]);
   const [confirm, confirmDialog] = useConfirm();
   const [layer, setLayer] = useState<MemoLayer>("pinned");
   const [newGroup, setNewGroup] = useState(false);

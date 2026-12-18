@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { open as pickPath } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
+import { linksChanged } from "@/shared/links/links";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Modal } from "@/shared/Modal";
 import { errorText, useToast } from "@/shared/feedback";
@@ -223,6 +224,7 @@ export function BearDialog(props: { onClose: () => void }) {
     try {
       setDone(await articlesApi.bearImport());
       void qc.invalidateQueries({ queryKey: ARTICLES_KEY });
+      linksChanged(qc);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -270,6 +272,7 @@ export function useImportFiles() {
     try {
       const r = await articlesApi.importFiles(paths);
       void qc.invalidateQueries({ queryKey: ARTICLES_KEY });
+      linksChanged(qc);
       if (r.left.length || r.fixes.length) setDone(r);
       else toast(`导入了 ${r.imported} 篇`);
     } catch (e) {

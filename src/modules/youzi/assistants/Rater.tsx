@@ -231,7 +231,7 @@ function SuggestDialog(props: { seeker: SeekerWorkspace; materials: SeekerRecord
   const name = (id: string | null) => props.materials.find((m) => m.id === id)?.title;
   const from = (id: string | null) => props.bank.questions.find((q) => q.id === id)?.question;
   const ticked = result?.questions.filter((q) => !off.has(q.id)) ?? [];
-  if (result) return <Modal size="xl" title="柚子出的题" error={error} onClose={props.close} submitLabel={`写进题库（${ticked.length} 道）`} submitDisabled={props.busy || !ticked.length} footerLeft={<Button disabled={props.busy} onClick={() => setResult(null)}>返回</Button>} onSubmit={(e) => { e.preventDefault(); void props.write(() => raterApi.add(ticked)).then((ok) => (ok ? props.close() : setError("没写进去"))); }}>
+  if (result) return <Modal size="xl" title="柚子出的题" error={error} onClose={props.close} submitLabel={`写进题库（${ticked.length} 道）`} submitDisabled={props.busy || !ticked.length} footerLeft={<Button disabled={props.busy} onClick={() => { setResult(null); setError(null); }}>返回</Button>} onSubmit={(e) => { e.preventDefault(); void props.write(() => raterApi.add(ticked)).then((ok) => (ok ? props.close() : setError("没写进去"))); }}>
     <div className="-m-1 max-h-[62vh] space-y-3 overflow-y-auto p-1">
       <p className="text-xs text-muted-foreground">{[result.model, result.note].filter(Boolean).join(" · ")}</p>
       {result.advice && <p className="whitespace-pre-wrap text-sm">{result.advice}</p>}
@@ -242,9 +242,9 @@ function SuggestDialog(props: { seeker: SeekerWorkspace; materials: SeekerRecord
   </Modal>;
   return <Modal size="xl" title="让柚子补题" error={error} onClose={() => { if (!running) props.close(); }} submitLabel={running ? "正在出题…" : "出题"} submitDisabled={running || (kind === "突击题" && job == null)} onSubmit={(e) => { e.preventDefault(); void run(); }}>
     <fieldset disabled={running} className="-m-1 max-h-[62vh] space-y-3 overflow-y-auto p-1">
-      <Segmented<string> ariaLabel="补哪一类" value={kind} onChange={setKind} options={RATER_CATEGORIES.map((c) => ({ value: c, label: c }))} />
+      <Segmented<string> ariaLabel="补哪一类" value={kind} onChange={(v) => { setKind(v); setError(null); }} options={RATER_CATEGORIES.map((c) => ({ value: c, label: c }))} />
       {kind === "简历题" && <Field label="经历"><div className="flex flex-wrap gap-1.5">{experiences.map((m) => <Chip key={m.id} on={materials.includes(m.id)} onClick={() => setMaterials((s) => (s.includes(m.id) ? s.filter((x) => x !== m.id) : [...s, m.id]))} className="max-w-full truncate">{m.title}{inDraft.has(m.id) && <span className="ml-1.5 text-xs text-muted-foreground">简历上</span>}</Chip>)}{!experiences.length && <p className="text-sm text-muted-foreground">还没有中文素材</p>}</div></Field>}
-      {kind === "突击题" && <Field label="岗位"><PickField<number | null> block ariaLabel="岗位" title="岗位" value={job} placeholder="选择岗位" options={jobPicks(jobs.data ?? [])} onChange={setJob} /></Field>}
+      {kind === "突击题" && <Field label="岗位"><PickField<number | null> block ariaLabel="岗位" title="岗位" value={job} placeholder="选择岗位" options={jobPicks(jobs.data ?? [])} onChange={(v) => { setJob(v); setError(null); }} /></Field>}
       <div className="grid grid-cols-[8rem_1fr] gap-3">
         <Field label="出几道"><TextInput inputMode="numeric" value={count} placeholder="默认" onChange={(e) => setCount(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
         <Field label="本次要求"><TextInput value={request} onChange={(e) => setRequest(e.target.value)} /></Field>

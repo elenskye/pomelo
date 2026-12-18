@@ -158,15 +158,18 @@ function useDailyChores(enabled: boolean) {
       const today = new Date().toDateString();
       if (today === day) return;
       day = today;
+      for (const queryKey of [["days"], ["jobs"], ["todo"], ["home"], ["calendar"], ["dock_live"], ["youzi", "brief"], ["youzi", "handbook"], ["youzi", "schedules"], ["youzi", "bill"], ["youzi", "whole"], ["atlas", "overview"]]) void qc.invalidateQueries({ queryKey });
       void sweep();
       api
         .backupDaily()
         .then((b) => b && qc.invalidateQueries({ queryKey: ["backups"] }))
         .catch((e) => reportProblem(`备份没成功：${errorText(e)}`));
     };
+    const timer = window.setInterval(check, 60_000);
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", check);
     return () => {
+      window.clearInterval(timer);
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange", check);
     };

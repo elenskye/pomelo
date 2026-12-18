@@ -6,9 +6,10 @@
 // 问柚子 chats right here, 翻译 is 柚子's Translator, 提示词 copies 柚子's 提示词模板 (CaptureChat, CaptureTranslate,
 // CapturePrompts; loaded when first opened).
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
-import { FileDown, Paperclip, Pin, Send } from "@/shared/icons";
+import { FileDown, Paperclip, Pin, Send, X } from "@/shared/icons";
 import { LiteEditor, type LiveTextHandle } from "@/shared/editor/LiteEditor";
 import { liteFileName, liteMarkdown } from "@/shared/editor/lite";
 import { AttachmentStrip, pickAttachments, withFiles } from "@/shared/attachments/Attachments";
@@ -17,7 +18,7 @@ import type { FileInfo } from "@/shared/attachments/api";
 import { DateInput } from "@/shared/DateInput";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText } from "@/shared/feedback";
-import { Button, Segmented, TextInput } from "@/shared/ui";
+import { Button, IconButton, Segmented, TextInput } from "@/shared/ui";
 import { EMPTY, captureApi, type CaptureTab, type Draft, type Snapshot } from "./api";
 import { TagIcons } from "@/modules/notes/tagIcons";
 import "./capture.css";
@@ -43,6 +44,7 @@ const WRITE_MS = 400;
 const SAVED_MS = 5000;
 
 export function Capture() {
+  const qc = useQueryClient();
   const [meta, setMeta] = useState<Omit<Snapshot, "draft" | "files" | "pinned"> | null>(null);
   const [d, setD] = useState<Draft>(EMPTY);
   const [files, setFiles] = useState<FileInfo[]>([]);
@@ -55,7 +57,8 @@ export function Capture() {
   };
   const [pinned, setPinned] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<{ text: string; undo?: boolean; error?: boolean } | null>(null);
+  const statusScope = useRef(0);
+  const [status, setStatus] = useState<{ text: string; undo?: boolean; error?: boolean; source?: "draft" | "files" | "pin" } | null>(null);
   const latest = useRef(d);
   const pinnedRef = useRef(pinned);
   pinnedRef.current = pinned;
@@ -76,21 +79,27 @@ export function Capture() {
   const tabs = offered(meta?.hidden);
   const tab: CaptureTab | null = tabs.find((t) => t.value === d.tab)?.value ?? tabs[0]?.value ?? null;
 
-  const say = (text: string, more: { undo?: boolean; error?: boolean } = {}) => {
+  const say = (text: string, more: { undo?: boolean; error?: boolean; source?: "draft" | "files" | "pin" } = {}) => {
     window.clearTimeout(statusTimer.current);
     setStatus({ text, ...more });
     if (!more.error) statusTimer.current = window.setTimeout(() => setStatus(null), SAVED_MS);
   };
-  const fail = (e: unknown) => say(errorText(e), { error: true });
+  const fail = (e: unknown, source?: "draft" | "files" | "pin") => say(errorText(e), { error: true, source });
 
   /** Writes the draft now (after any write already on its way). */
   const flush = useCallback(() => {
     window.clearTimeout(timer.current);
     timer.current = undefined;
     const next = latest.current;
-    writes.current = writes.current.catch(() => {}).then(() => captureApi.draft(next));
+    const scope = statusScope.current;
+    writes.current = writes.current.catch(() => {}).then(() => captureApi.draft(next)).then(() => {
+      setStatus((s) => s?.source === "draft" ? null : s);
+    }, (e) => {
+      if (scope === statusScope.current) fail(e, "draft");
+      throw e;
+    });
     return writes.current;
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const change = (p: Partial<Draft>) => {
     const next = { ...latest.current, ...p };
@@ -98,7 +107,7 @@ export function Capture() {
     setD(next);
     if (status && !status.error) setStatus(null);
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => void flush().catch(fail), WRITE_MS);
+    timer.current = window.setTimeout(() => void flush().catch(() => {}), WRITE_MS);
   };
 
   const focus = useCallback((t: CaptureTab | null) => {
@@ -119,7 +128,7 @@ export function Capture() {
       if (hiding.current) return;
       hiding.current = true;
       try {
-        await flush();
+        if (!await flush().then(() => true, () => false)) return;
         await captureApi.hide(refocus);
       } catch (e) {
         fail(e);
@@ -152,18 +161,28 @@ export function Capture() {
   useEffect(() => {
     void load(true);
     const off = [
-      listen("capture-shown", () => void load(false)),
+      listen("capture-shown", () => {
+        statusScope.current++;
+        setStatus((s) => s?.error ? null : s);
+        for (const queryKey of [["notes", "overview"], ["links"], ["setting", "ui.module_hidden"], ["youzi", "templates"]]) void qc.invalidateQueries({ queryKey });
+        void load(false);
+      }),
       listen("capture-close", () => void hide(true)),
       listen("capture-blur", () => {
         if (!pinnedRef.current && !picking.current) void hide(false);
       }),
     ];
     return () => off.forEach((p) => void p.then((f) => f()));
-  }, [load, hide]);
+  }, [load, hide, qc]);
 
   /** One change after another, each from the list the one before left. */
-  const editFiles = (change: (have: FileInfo[]) => FileInfo[]) =>
-    (filesQueue.current = filesQueue.current.then(() => captureApi.files(change(filesRef.current).map((f) => f.id)).then(putFiles)).catch(fail));
+  const editFiles = (change: (have: FileInfo[]) => FileInfo[]) => {
+    filesQueue.current = filesQueue.current.catch(() => {}).then(() => captureApi.files(change(filesRef.current).map((f) => f.id))).then((fs) => {
+      putFiles(fs);
+      setStatus((s) => s?.source === "files" ? null : s);
+    }).catch((e) => fail(e, "files"));
+    return filesQueue.current;
+  };
   const dropping = useAttachTarget(box, (fs) => void editFiles((have) => withFiles(have, fs)), fail, tab === "note" && !busy);
   const pick = async () => {
     picking.current = true;
@@ -187,7 +206,7 @@ export function Capture() {
     if (!can || (tab !== "note" && tab !== "todo")) return;
     setBusy(true);
     try {
-      await flush();
+      if (!await flush().then(() => true, () => false)) return;
       if (tab === "note") {
         const sent = latest.current.note;
         // in the files queue: an attach / × started during the save works on the emptied list, never re-adds the saved files
@@ -200,7 +219,7 @@ export function Capture() {
         // clear only what was sent: text typed during the round trip stays
         const now = latest.current.note;
         latest.current = { ...latest.current, note: now === sent ? "" : now.startsWith(sent) ? now.slice(sent.length) : now };
-        if (now !== sent) void flush().catch(fail); // Rust emptied the stored draft
+        if (now !== sent) void flush().catch(() => {}); // Rust emptied the stored draft
         say("已记下", { undo: true });
       } else {
         const sent = latest.current.todo;
@@ -211,7 +230,7 @@ export function Capture() {
         const todo = now.todo === sent ? "" : now.todo.startsWith(sent) ? now.todo.slice(sent.length).trimStart() : now.todo;
         const due = now.due === sentDue ? null : now.due;
         latest.current = { ...now, todo, due, group };
-        if (todo || due) void flush().catch(fail); // Rust emptied the stored draft
+        if (todo || due) void flush().catch(() => {}); // Rust emptied the stored draft
         say("已记下", { undo: true });
       }
       setD(latest.current);
@@ -250,8 +269,10 @@ export function Capture() {
   const togglePin = () => {
     const on = !pinned;
     setPinned(on);
-    captureApi.pin(on).catch(fail);
+    captureApi.pin(on).then(() => setStatus((s) => s?.source === "pin" ? null : s), (e) => fail(e, "pin"));
   };
+
+  const statusLine = <><span role="status" className={`min-w-0 truncate text-xs ${status?.error ? "text-destructive" : "text-muted-foreground"}`}>{status?.text}</span>{status?.error && <IconButton label="关闭" onClick={() => setStatus(null)}><X size={14} /></IconButton>}</>;
 
   return (
     <main
@@ -269,6 +290,8 @@ export function Capture() {
             value={tab}
             options={tabs.map((t) => ({ value: t.value, label: t.label }))}
             onChange={(v) => {
+              statusScope.current++;
+              setStatus(null);
               change({ tab: v });
               focus(v);
             }}
@@ -304,11 +327,7 @@ export function Capture() {
           <CapturePrompts
             inputRef={find}
             say={(text, error) => say(text, { error })}
-            status={
-              <span role="status" className={`min-w-0 truncate text-xs ${status?.error ? "text-destructive" : "text-muted-foreground"}`}>
-                {status?.text}
-              </span>
-            }
+            status={statusLine}
           />
         </Suspense>
       ) : (
@@ -316,7 +335,7 @@ export function Capture() {
           {tab === "note" && meta && (
             <div ref={box} data-hand="field" data-r="12" data-seed="1301" className={`cap-note flex min-h-0 flex-1 flex-col ${dropping ? "drop" : ""}`}>
               <div
-                className="min-h-0 flex-1 cursor-text overflow-y-auto px-3 py-2"
+                className="my-1 min-h-0 flex-1 cursor-text overflow-y-auto px-3 py-1"
                 onMouseDown={(e) => {
                   // the empty space below the text puts the caret in it
                   if (e.target !== e.currentTarget) return;
@@ -378,9 +397,7 @@ export function Capture() {
                 <FileDown size={15} />
               </button>
             )}
-            <span role="status" className={`min-w-0 truncate text-xs ${status?.error ? "text-destructive" : "text-muted-foreground"}`}>
-              {status?.text}
-            </span>
+            {statusLine}
             {status?.undo && (
               <button type="button" onClick={() => void undo()} className="shrink-0 rounded-control px-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
                 撤销
@@ -395,6 +412,7 @@ export function Capture() {
           </footer>
         </>
       )}
+      {(tab === "ask" || tab === "translate") && status?.error && <div className="flex shrink-0 items-center gap-2">{statusLine}</div>}
     </main>
   );
 }

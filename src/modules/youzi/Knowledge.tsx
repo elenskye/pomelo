@@ -25,7 +25,7 @@ const KB_KEY = ["youzi", "kb"];
 
 /** Libraries with their sources (polled while the manager is open: builds move on in the background). */
 function useKnowledgeBase(poll = false) {
-  return useQuery({ queryKey: KB_KEY, queryFn: youziApi.kbOverview, refetchInterval: poll ? 1500 : false });
+  return useQuery({ queryKey: KB_KEY, queryFn: youziApi.kbOverview, refetchOnMount: "always", refetchInterval: poll ? 1500 : false });
 }
 
 const convKey = (id: number | null) => ["youzi", "kb-conversation", id];
@@ -158,6 +158,7 @@ export function KnowledgePage() {
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: KB_KEY });
     void qc.invalidateQueries({ queryKey: ["youzi", "kb-conversation"] });
+    void qc.invalidateQueries({ queryKey: ["youzi", "seeker", "knowledge"] });
   };
   const fail = (e: unknown) => toast(errorText(e), "error");
   const sort = useSortable((ids) => void youziApi.kbLibrariesReorder(ids).then(refresh, fail));

@@ -9,7 +9,7 @@ import { useHiddenModules } from "@/app/hidden";
 import { ModuleIcon } from "@/app/ModuleIcon";
 import { moduleById } from "@/app/modules";
 import { CAL_TINT } from "@/home/notes";
-import { toYmd, WEEK } from "@/shared/dates";
+import { toYmd, useToday, WEEK } from "@/shared/dates";
 import { HandIcon } from "@/shared/handParts";
 import { PageHeader } from "@/shared/ui";
 import { useCalendar, type CalendarEntry } from "./api";
@@ -18,11 +18,13 @@ import "./calendar.css";
 const NAMES: Record<CalendarEntry["source"], string> = { todo: "待办", day: "日子", trip: "出行", job: "面试" };
 const STATE: Record<CalendarEntry["state"], string> = { due: "截止", next: "下一次", done: "做完了", day: "纪念日", birthday: "生日", document: "证件到期", depart: "出发", active: "在进行", got: "拿到" };
 
+const entryKey = (e: CalendarEntry) => JSON.stringify([e.module, e.kind, e.id, e.day, e.state, e.source === "job" || e.state === "done" || e.state === "next" ? e.note : null]);
+
 export default function CalendarPage() {
-  const today = toYmd(new Date());
+  const today = useToday();
   const [ym, setYm] = useState(() => ({ y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) - 1 }));
   const [off, setOff] = useState<CalendarEntry["source"][]>([]);
-  const [pop, setPop] = useState<{ e: CalendarEntry; x: number; y: number } | null>(null);
+  const [pop, setPop] = useState<{ key: string; day: string; x: number; y: number } | null>(null);
   const [hidden] = useHiddenModules();
   const navigate = useNavigate();
   const box = useRef<HTMLDivElement>(null);
@@ -47,6 +49,11 @@ export default function CalendarPage() {
   const inMonth = (data ?? []).filter((e) => e.day.slice(0, 7) === `${ym.y}-${String(ym.m + 1).padStart(2, "0")}`).length;
   const todays = (data ?? []).filter((e) => e.day === today).length;
 
+  const entry = pop && byDay.get(pop.day)?.find((e) => entryKey(e) === pop.key);
+  useEffect(() => {
+    if (pop && !entry) setPop(null);
+  }, [pop, entry]);
+
   useEffect(() => {
     if (!pop) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && setPop(null);
@@ -66,7 +73,7 @@ export default function CalendarPage() {
     const b = box.current!.getBoundingClientRect();
     let y = r.bottom - b.top + 6;
     if (y + 170 > b.height) y = r.top - b.top - 170;
-    setPop({ e, x: Math.max(0, Math.min(r.left - b.left, b.width - 290)), y });
+    setPop({ key: entryKey(e), day: e.day, x: Math.max(0, Math.min(r.left - b.left, b.width - 290)), y });
   };
   const sources = (Object.keys(NAMES) as CalendarEntry["source"][]).filter((s) => !hidden.includes({ todo: "todo", day: "days", trip: "packing", job: "jobs" }[s]));
 
@@ -133,19 +140,19 @@ export default function CalendarPage() {
             })}
           </div>
         </div>
-        {pop && (
+        {pop && entry && (
           <div className="calpop pm-card" data-hand="card" data-seed={1407} style={{ left: pop.x, top: pop.y }}>
             <div className="flex items-center gap-2">
-              <ModuleIcon def={moduleById(pop.e.module)} size={24} />
+              <ModuleIcon def={moduleById(entry.module)} size={24} />
               <span className="text-[13px] text-[var(--color-ink-soft)]">
-                {moduleById(pop.e.module).label} · {STATE[pop.e.state]}
+                {moduleById(entry.module).label} · {STATE[entry.state]}
               </span>
             </div>
-            <div className="pt">{pop.e.title}</div>
+            <div className="pt">{entry.title}</div>
             <div className="text-[13px] text-[var(--color-ink-soft)]">
-              {Number(pop.e.day.slice(5, 7))} 月 {Number(pop.e.day.slice(8))} 日{pop.e.note ? ` · ${pop.e.note}` : ""}
+              {Number(entry.day.slice(5, 7))} 月 {Number(entry.day.slice(8))} 日{entry.note ? ` · ${entry.note}` : ""}
             </div>
-            <button type="button" className="pm-link" onClick={() => void navigate(`/${pop.e.module}`, { state: { open: pop.e } })}>
+            <button type="button" className="pm-link" onClick={() => void navigate(`/${entry.module}`, { state: { open: entry } })}>
               打开
             </button>
           </div>

@@ -6,7 +6,7 @@ import { CalendarCheck, CalendarDays, ChevronDown, Folder, FolderPlus, ListPlus,
 import { StoredIcon } from "@/shared/iconLibrary";
 import { moduleById } from "@/app/modules";
 import { Dropdown } from "@/shared/Dropdown";
-import { formatDay, localToday, weekday } from "@/shared/dates";
+import { formatDay, useToday, weekday } from "@/shared/dates";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { InlineMd } from "@/shared/InlineMd";
 import { isNumberArray, useSetting } from "@/shared/settings";
@@ -37,17 +37,6 @@ import { usePageContext } from "@/app/pageContext";
 import { Fold, foldByHand } from "@/shared/Fold";
 
 type View = { kind: "today" } | { kind: "month" } | { kind: "review" } | { kind: "group"; id: number } | { kind: "goal"; id: number };
-
-/** Local date that follows the clock (re-checked when the window regains focus). */
-function useToday() {
-  const [today, setToday] = useState(localToday());
-  useEffect(() => {
-    const check = () => setToday(localToday());
-    window.addEventListener("focus", check);
-    return () => window.removeEventListener("focus", check);
-  }, []);
-  return today;
-}
 
 type DragProps = ReturnType<ReturnType<typeof useSortable>["handle"]>;
 

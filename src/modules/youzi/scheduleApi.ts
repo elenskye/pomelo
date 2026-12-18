@@ -57,4 +57,4 @@ export type Brief = {
 };
 export const BRIEF_KEY = ["youzi", "brief"];
 export const useBrief = (enabled = true) =>
-  useQuery({ queryKey: BRIEF_KEY, queryFn: scheduleApi.brief, enabled, refetchInterval: (q) => (q.state.data?.state === "writing" ? 1500 : false) });
+  useQuery({ queryKey: BRIEF_KEY, queryFn: scheduleApi.brief, enabled, refetchOnMount: "always", refetchInterval: (q) => (q.state.data?.state === "writing" ? 1500 : false) });

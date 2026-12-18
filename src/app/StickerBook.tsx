@@ -8,14 +8,13 @@
 // Typing finds a page (↩ opens the first; nothing matches → ask 柚子). Esc or a click beside the book closes it.
 // Motion: ds.css (book-open, sticker-peel).
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { ListChecks, Pencil, TrendingUp, Trash2 } from "@/shared/icons";
 import { CustomDialog } from "@/modules/custom/CustomDialog";
 import type { Template } from "@/modules/custom/api";
 import { reducedMotion } from "@/shared/hand";
 import { HandIcon, Tape } from "@/shared/handParts";
 import { YouziBadge } from "@/shared/marks";
-import { CatName, liveKey, liveText, ModuleRow, useModuleMenu } from "./DockPage";
+import { CatName, useDockLive, ModuleRow, useModuleMenu } from "./DockPage";
 import { useDock } from "./dock";
 import { Menu, type MenuAt } from "./Menu";
 import { ModuleIcon } from "./ModuleIcon";
@@ -30,7 +29,7 @@ const CLOSE_MS = 320;
 export function StickerBook(props: { onClose: () => void; onAsk: ((text: string) => void) | null }) {
   const dock = useDock();
   const tabs = useTabs();
-  const live = useQuery({ queryKey: liveKey, queryFn: liveText, staleTime: 0 }).data ?? {};
+  const live = useDockLive().data ?? {};
   const menu = useModuleMenu(dock);
   const [q, setQ] = useState("");
   const [closing, setClosing] = useState(false);

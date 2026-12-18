@@ -13,7 +13,7 @@ import type { FileInfo } from "@/shared/attachments/api";
 import { AttachButton, AttachmentStrip, withFiles } from "@/shared/attachments/Attachments";
 import { useAttachTarget } from "@/shared/attachments/target";
 import { Heatmap } from "@/shared/charts";
-import { localToday, slashDate } from "@/shared/dates";
+import { useToday, slashDate } from "@/shared/dates";
 import { errorText, useToast } from "@/shared/feedback";
 import { useOpenRequest } from "@/shared/open";
 import { usePageKeys, usePanelSelection } from "@/shared/panel";
@@ -111,7 +111,7 @@ function Composer(props: { tags: string[]; activeTag: string | null; quoting: Br
 
 export default function NotesPage() {
   const mod = moduleById("notes");
-  const today = localToday();
+  const today = useToday();
   const [f, setF] = useState<Filters>(NONE);
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");

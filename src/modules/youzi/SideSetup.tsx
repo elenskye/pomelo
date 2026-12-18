@@ -46,7 +46,7 @@ function Row(props: { label: string; children: React.ReactNode }) {
 export function SideSetupForm(props: { value: SideDraft; onChange: (v: SideDraft) => void; onBlur?: () => void; promptRows?: number; extra?: React.ReactNode }) {
   const v = props.value;
   const s = v.setup;
-  const libraries = (useQuery({ queryKey: ["youzi", "kb"], queryFn: youziApi.kbOverview }).data?.libraries ?? []).filter((l) => !l.inbox);
+  const libraries = (useQuery({ queryKey: ["youzi", "kb"], queryFn: youziApi.kbOverview, refetchOnMount: "always" }).data?.libraries ?? []).filter((l) => !l.inbox);
   const set = (setup: Partial<SideSetup>) => props.onChange({ ...v, setup: { ...s, ...setup } });
   const flip = (list: string[] | number[], x: string | number) => (list as (string | number)[]).includes(x) ? (list as (string | number)[]).filter((y) => y !== x) : [...list, x];
   return (

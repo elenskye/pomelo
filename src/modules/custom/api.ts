@@ -119,6 +119,11 @@ export function useCustomMutations() {
   const toast = useToast();
   const looks = useLooks();
   const onSuccess = () => void qc.invalidateQueries({ queryKey: CUSTOM_KEY });
+  const moduleChanged = () => {
+    onSuccess();
+    void qc.invalidateQueries({ queryKey: ["youzi", "data-cloud"] });
+    void qc.invalidateQueries({ queryKey: ["youzi", "mcp"] });
+  };
   const onError = (e: unknown) => toast(errorText(e), "error");
   // a lesson's 类型 changes what 管理类型 counts; a deleted module takes its 类型 list
   const withKinds = () => {
@@ -126,12 +131,13 @@ export function useCustomMutations() {
     void qc.invalidateQueries({ queryKey: KINDS_KEY });
   };
   return {
-    create: useMutation({ mutationFn: customApi.create, onSuccess }),
-    update: useMutation({ mutationFn: customApi.update, onSuccess }),
+    create: useMutation({ mutationFn: customApi.create, onSuccess: moduleChanged }),
+    update: useMutation({ mutationFn: customApi.update, onSuccess: moduleChanged }),
     remove: useMutation({
       mutationFn: customApi.remove,
       onSuccess: (_, id) => {
-        withKinds();
+        moduleChanged();
+        void qc.invalidateQueries({ queryKey: KINDS_KEY });
         looks.forget([`list/${id}`, `progress/${id}`]);
       },
       onError,

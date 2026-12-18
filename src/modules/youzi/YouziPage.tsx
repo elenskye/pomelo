@@ -106,6 +106,7 @@ function ChatPage() {
   useEffect(() => {
     if (id != null) void qc.invalidateQueries({ queryKey: messagesKey(id) });
     void qc.invalidateQueries({ queryKey: MAIN_KEY });
+    void qc.invalidateQueries({ queryKey: ["youzi", "main-days"] });
   }, [status?.unseen]); // eslint-disable-line react-hooks/exhaustive-deps
   const unseen = info?.unseen ?? 0;
   useEffect(() => {
@@ -200,7 +201,7 @@ function MonthCalendar(props: { at: Anchor; onPick: (day: string) => void; onClo
   const today = new Date();
   const [at, setAt] = useState({ y: today.getFullYear(), m: today.getMonth() });
   const month = `${at.y}-${pad(at.m + 1)}`;
-  const days = useQuery({ queryKey: ["youzi", "main-days", month], queryFn: () => youziApi.mainDays(month) }).data ?? [];
+  const days = useQuery({ queryKey: ["youzi", "main-days", month], queryFn: () => youziApi.mainDays(month), staleTime: 0, refetchOnMount: "always" }).data ?? [];
   const box = useRef<HTMLDivElement>(null);
   const place = useFit(box, props.at);
   const close = useRef(props.onClose);

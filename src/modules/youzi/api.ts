@@ -519,14 +519,14 @@ export function useYouziUi<T>(key: string, fallback: T, valid: (v: unknown) => v
 export const MAIN_KEY = ["youzi", "main"];
 export const useMain = () => useQuery({ queryKey: MAIN_KEY, queryFn: youziApi.main });
 export const SIDES_KEY = ["youzi", "sides"];
-export const useSides = () => useQuery({ queryKey: SIDES_KEY, queryFn: youziApi.sides });
+export const useSides = () => useQuery({ queryKey: SIDES_KEY, queryFn: youziApi.sides, refetchOnMount: "always" });
 export const SIDE_TEMPLATES_KEY = ["youzi", "side-templates"];
 export const useSideTemplates = () => useQuery({ queryKey: SIDE_TEMPLATES_KEY, queryFn: youziApi.sideTemplates });
 export const queueKey = (sessionId: number | null) => ["youzi", "queue", sessionId];
 export const PERSONA_KEY = ["youzi", "persona"];
 
 export const TEMPLATES_KEY = ["youzi", "templates"];
-export const useTemplates = () => useQuery({ queryKey: TEMPLATES_KEY, queryFn: youziApi.templates });
+export const useTemplates = () => useQuery({ queryKey: TEMPLATES_KEY, queryFn: youziApi.templates, refetchOnMount: "always" });
 export function byteText(n: number) {
   if (n < 1000) return `${n} B`;
   if (n < 1000000) return `${Math.ceil(n / 1000)} KB`;

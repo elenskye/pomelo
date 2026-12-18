@@ -65,6 +65,7 @@ function StartRound(p: Props & { practice: RaterPractice; write: Write; open: (i
   const [job, setJob] = useState<number | null>(null);
   const [pick, setPick] = useState<RaterPick | null>(null);
   const [picking, setPicking] = useState(false);
+  const pickRequest = useRef(0);
   const [count, setCount] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [confirm, confirmDialog] = useConfirm();
@@ -78,9 +79,10 @@ function StartRound(p: Props & { practice: RaterPractice; write: Write; open: (i
   const group = (q: RaterQuestion) => (q.category === "简历题" ? p.materials.find((m) => m.id === q.material)?.title : q.category === "突击题" ? q.job?.label : undefined);
   const runPick = async () => {
     if (job == null) return;
+    const request = ++pickRequest.current;
     setPicking(true); setError(null);
-    try { setPick(await raterApi.pick(job)); }
-    catch (e) { setError(errorText(e)); }
+    try { const result = await raterApi.pick(job); if (request === pickRequest.current) setPick(result); }
+    catch (e) { if (request === pickRequest.current) setError(errorText(e)); }
     finally { setPicking(false); }
   };
   const start = () => {
@@ -106,7 +108,7 @@ function StartRound(p: Props & { practice: RaterPractice; write: Write; open: (i
   return <div className="-m-1 min-h-0 flex-1 space-y-8 overflow-y-auto p-1 pt-5 pb-6">
     <section className="mx-auto max-w-3xl space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Segmented<string> ariaLabel="出卡方式" value={mode} onChange={(m) => { setMode(m); setError(null); }} options={RATER_MODES.map((m) => ({ value: m, label: m }))} />
+        <Segmented<string> ariaLabel="出卡方式" value={mode} onChange={(m) => { pickRequest.current++; setMode(m); setError(null); }} options={RATER_MODES.map((m) => ({ value: m, label: m }))} />
         <span className="flex-1" />
         <Button variant="primary" disabled={p.busy || picking || !size} onClick={start}>开始（{size} 张）</Button>
       </div>
@@ -125,7 +127,7 @@ function StartRound(p: Props & { practice: RaterPractice; write: Write; open: (i
       </div>}
       {mode === "按 JD" && <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <PickField<number | null> ariaLabel="岗位" title="岗位" value={job} placeholder="选择岗位" options={jobPicks(jobs.data ?? [])} onChange={(j) => { setJob(j); setPick(null); }} />
+          <PickField<number | null> ariaLabel="岗位" title="岗位" value={job} placeholder="选择岗位" options={jobPicks(jobs.data ?? [])} onChange={(j) => { pickRequest.current++; setJob(j); setPick(null); setError(null); }} />
           <Button disabled={p.busy || picking || job == null || !p.can("pick")} onClick={() => void runPick()}><Sparkles size={14} />{picking ? "正在挑…" : pick ? "重新挑" : "让柚子挑"}</Button>
         </div>
         {pick && <div className="space-y-2">

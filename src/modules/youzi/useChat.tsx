@@ -103,7 +103,10 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
     const now = status?.active ?? [];
     const ended = lastActive.current.filter((a) => !now.some((x) => x.run === a.run));
     ended.forEach((a) => void qc.invalidateQueries({ queryKey: messagesKey(a.session) }));
-    if (ended.length) void qc.invalidateQueries({ queryKey: MAIN_KEY });
+    if (ended.length) {
+      void qc.invalidateQueries({ queryKey: MAIN_KEY });
+      void qc.invalidateQueries({ queryKey: ["youzi", "main-days"] });
+    }
     lastActive.current = now;
   }, [activeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -112,6 +115,7 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
       await qc.invalidateQueries({ queryKey: messagesKey(l.sessionId) });
       void qc.invalidateQueries({ queryKey: SIDES_KEY });
       void qc.invalidateQueries({ queryKey: MAIN_KEY });
+      void qc.invalidateQueries({ queryKey: ["youzi", "main-days"] });
       void qc.invalidateQueries({ queryKey: STATUS_KEY });
       if (livesRef.current.includes(l)) {
         livesRef.current = livesRef.current.filter((x) => x !== l);
@@ -194,6 +198,7 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
       Object.assign(l, { messageId: sent.messageId, runId: sent.runId });
       repaint(); // the ids now, before the saved path (which has these messages) comes back
       await qc.invalidateQueries({ queryKey: messagesKey(sent.sessionId) });
+      void qc.invalidateQueries({ queryKey: ["youzi", "main-days"] });
       void qc.invalidateQueries({ queryKey: SIDES_KEY });
       void qc.invalidateQueries({ queryKey: STATUS_KEY });
       if (l.done) void finishLive(l);

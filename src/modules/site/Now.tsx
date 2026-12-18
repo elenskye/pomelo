@@ -161,7 +161,7 @@ function MonthEditor(props: { month: string; view: View; setView: (v: View) => v
 
 export function NowPage(props: { guard: { confirmLeave: () => Promise<boolean>; setDirty: (d: boolean) => void }; onError: (e: unknown) => void }) {
   const qc = useQueryClient();
-  const { data } = useQuery({ queryKey: NOW_KEY, queryFn: pageApi.nowList, refetchOnWindowFocus: true });
+  const { data } = useQuery({ queryKey: NOW_KEY, queryFn: pageApi.nowList, refetchOnWindowFocus: true, refetchOnMount: "always" });
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [view, setView] = useSiteView();

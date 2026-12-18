@@ -90,8 +90,9 @@ export function SearchBox(props: { onClose: () => void; onAsk?: ((text: string) 
     const t = setTimeout(() => setQ(text.trim()), 120);
     return () => clearTimeout(t);
   }, [text]);
-  const { data = [], isFetched } = useQuery({ queryKey: ["search", q], queryFn: () => searchAll(q), enabled: q !== "", placeholderData: keepPreviousData });
-  const similar = useQuery({ queryKey: ["search", "similar", q], queryFn: () => searchSimilar(q), enabled: q !== "", retry: false, staleTime: 30_000 });
+  // nothing kept: any module may have changed since the same words were last searched
+  const { data = [], isFetched } = useQuery({ queryKey: ["search", q], queryFn: () => searchAll(q), enabled: q !== "", placeholderData: keepPreviousData, staleTime: 0, gcTime: 0 });
+  const similar = useQuery({ queryKey: ["search", "similar", q], queryFn: () => searchSimilar(q), enabled: q !== "", retry: false, staleTime: 0, gcTime: 0 });
   // grouped in the sidebar's module order (the list below and the arrow keys go the same way)
   const hits = useMemo(() => {
     const rank = (h: Hit) => modules.findIndex((m) => m.id === h.module);

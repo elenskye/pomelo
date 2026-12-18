@@ -89,7 +89,7 @@ function TranslateTab(props: {
 
 function PromptTab(props: { data: TranslateView; settings: TranslateSettings; onSettings: (s: TranslateSettings, later?: boolean) => void }) {
   const s = props.settings;
-  const preview = useQuery({ queryKey: ["youzi", "translate-preview", JSON.stringify({ ...s, model: null })], queryFn: () => youziApi.translatePreview(s) });
+  const preview = useQuery({ queryKey: ["youzi", "translate-preview", JSON.stringify({ ...s, model: null })], queryFn: () => youziApi.translatePreview(s), staleTime: 0, refetchOnMount: "always" });
   const pick = (group: string, choice: string) => {
     const keywords = { ...s.keywords };
     if (keywords[group] === choice) delete keywords[group];

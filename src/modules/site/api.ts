@@ -77,8 +77,8 @@ export function useOverview() {
   });
 }
 
-export const useChanges = (enabled: boolean) => useQuery({ queryKey: [...SITE_KEY, "changes"], queryFn: siteApi.changes, enabled, refetchOnWindowFocus: true });
-export const useHistory = (enabled: boolean) => useQuery({ queryKey: [...SITE_KEY, "history"], queryFn: siteApi.history, enabled });
+export const useChanges = (enabled: boolean) => useQuery({ queryKey: [...SITE_KEY, "changes"], queryFn: siteApi.changes, enabled, refetchOnWindowFocus: true, refetchOnMount: "always" });
+export const useHistory = (enabled: boolean) => useQuery({ queryKey: [...SITE_KEY, "history"], queryFn: siteApi.history, enabled, refetchOnMount: "always" });
 
 export const ACTION_LABEL: Record<Change["action"], string> = { add: "新增", modify: "修改", delete: "删除", rename: "改名" };
 
@@ -130,7 +130,7 @@ export const workApi = {
 };
 
 export const WORKS_KEY = [...SITE_KEY, "works"];
-export const useWorks = (enabled: boolean) => useQuery({ queryKey: WORKS_KEY, queryFn: workApi.list, enabled, refetchOnWindowFocus: true });
+export const useWorks = (enabled: boolean) => useQuery({ queryKey: WORKS_KEY, queryFn: workApi.list, enabled, refetchOnWindowFocus: true, refetchOnMount: "always" });
 /** Read afresh each time a picker opens (the library changes from other pages). */
 export const useAssets = (enabled: boolean, kind: AssetKind = "image") => useQuery({ queryKey: [...SITE_KEY, "assets", kind], queryFn: () => workApi.assets(kind), enabled, staleTime: 0, refetchOnMount: "always" });
 

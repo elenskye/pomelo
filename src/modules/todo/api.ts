@@ -144,7 +144,11 @@ export function useTodoMutations() {
   const qc = useQueryClient();
   const toast = useToast();
   // Any change can move counts, progress and 今天 → refresh every todo query.
-  const onSuccess = () => void qc.invalidateQueries({ queryKey: TODO_KEY });
+  const onSuccess = () => {
+    void qc.invalidateQueries({ queryKey: TODO_KEY });
+    void qc.invalidateQueries({ queryKey: ["notes", "list"] });
+    void qc.invalidateQueries({ queryKey: ["notes", "similar"] });
+  };
   const onError = (e: unknown) => toast(errorText(e), "error");
   return {
     createGroup: useMutation({ mutationFn: api.createGroup, onSuccess }),

@@ -7,12 +7,11 @@
 // Right-click a sticker for 置顶 / 隐藏 / 图标和颜色 / 移到; 「＋ 分类」 and 已隐藏 sit in the corners.
 // Motion: ds.css (wheel-open, wheel-spin, tooltip); geometry and drawing as the prototype (gen.mjs bloom()).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { todayText } from "@/shared/dates";
 import { flash, handNs, reducedMotion, round2 as f } from "@/shared/hand";
 import { HandIcon, Tip } from "@/shared/handParts";
 import { hangAt } from "@/shared/tips";
-import { CatName, liveKey, liveText, ModuleRow, useModuleMenu } from "./DockPage";
+import { CatName, useDockLive, ModuleRow, useModuleMenu } from "./DockPage";
 import { catTint, useDock } from "./dock";
 import { Menu } from "./Menu";
 import { ModuleIcon } from "./ModuleIcon";
@@ -39,7 +38,7 @@ const circlePts = (r: number) => Array.from({ length: 73 }, (_, i) => pt(r, i * 
 export function Bloom(props: { anchor: HTMLElement | null; onClose: () => void; onAsk: ((text: string) => void) | null }) {
   const dock = useDock();
   const tabs = useTabs();
-  const live = useQuery({ queryKey: liveKey, queryFn: liveText, staleTime: 0 }).data ?? {};
+  const live = useDockLive().data ?? {};
   const menu = useModuleMenu(dock);
   const [q, setQ] = useState("");
   const [closing, setClosing] = useState(false);

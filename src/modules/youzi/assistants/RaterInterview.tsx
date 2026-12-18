@@ -126,7 +126,7 @@ function PrepDialog(props: { job: Job; ready: boolean; close: () => void; done: 
   const [error, setError] = useState<string | null>(null);
   // the resume it will read (as Rust picks it): the job's résumé in use still under cv/, else the draft of that language
   const w = seeker.data;
-  const used = useQuery({ queryKey: seekerJobResumesKey(props.job.id), queryFn: () => seekerApi.jobResumes(props.job.id) }).data?.linked;
+  const used = useQuery({ queryKey: seekerJobResumesKey(props.job.id), queryFn: () => seekerApi.jobResumes(props.job.id), refetchOnMount: "always" }).data?.linked;
   const link = used?.find((l) => l.current) ?? used?.[0];
   const resume = link ? `${link.name.split("/").pop()}${link.current ? "（本次使用）" : ""}` : lang === "English" ? (w?.en?.draft ? "英文草稿" : "没有英文简历") : w?.draft ? "中文草稿" : "没有中文简历";
   const submit = async (e: FormEvent) => {
@@ -328,7 +328,7 @@ function RecordStart(props: { jobs: Job[]; job: number | null; next: (j: Job | n
         <Field label="日期"><DateInput ariaLabel="日期" value={date} onChange={setDate} /></Field>
         <Field label="第几轮"><Dropdown block ariaLabel="第几轮" value={round} options={ROUNDS.map((r) => ({ value: r, label: r }))} onChange={setRound} /></Field>
       </div>
-      <Field label="岗位"><PickField<number | null> block ariaLabel="岗位" title="岗位" value={jobId} placeholder="选择岗位" options={jobPicks(props.jobs)} onChange={(id) => { setJobId(id); setRound(props.next(props.jobs.find((j) => j.id === id) ?? null)); }} /></Field>
+      <Field label="岗位"><PickField<number | null> block ariaLabel="岗位" title="岗位" value={jobId} placeholder="选择岗位" options={jobPicks(props.jobs)} onChange={(id) => { setError(null); setJobId(id); setRound(props.next(props.jobs.find((j) => j.id === id) ?? null)); }} /></Field>
     </fieldset>
   </Modal>;
 }

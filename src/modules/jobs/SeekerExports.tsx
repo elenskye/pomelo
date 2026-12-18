@@ -28,10 +28,10 @@ export function JobSeekerExports(props: { job: Job; disabled: boolean }) {
   const tabs = useTabs();
   const [confirm, dialog] = useConfirm();
   const view = useQuery({ queryKey: SEEKER_KEY, queryFn: seekerApi.workspace });
-  const resumes = useQuery({ queryKey: seekerJobResumesKey(props.job.id), queryFn: () => seekerApi.jobResumes(props.job.id) });
+  const resumes = useQuery({ queryKey: seekerJobResumesKey(props.job.id), queryFn: () => seekerApi.jobResumes(props.job.id), refetchOnMount: "always" });
   const knowledge = useSeekerKnowledge();
   const companies = knowledge.data?.companies.length ?? 0;
-  const company = useQuery({ queryKey: seekerJobCompanyKey(props.job.id), queryFn: () => seekerApi.jobCompany(props.job.id), enabled: companies > 0 });
+  const company = useQuery({ queryKey: seekerJobCompanyKey(props.job.id), queryFn: () => seekerApi.jobCompany(props.job.id), enabled: companies > 0, staleTime: 0, refetchOnMount: "always" });
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const run = async (action: () => Promise<void>) => {
@@ -43,6 +43,7 @@ export function JobSeekerExports(props: { job: Job; disabled: boolean }) {
   const use = (path: string) => run(async () => {
     qc.setQueryData(SEEKER_KEY, await seekerApi.jobResume(props.job.id, path));
     await qc.invalidateQueries({ queryKey: SEEKER_JOB_RESUMES_KEY });
+    void qc.invalidateQueries({ queryKey: ["youzi", "seeker", "files"] });
   });
   const open = (path: string) => void ipc.openLink(path).catch((e) => toast(errorText(e), "error"));
   const lang = pageLang(view.data);

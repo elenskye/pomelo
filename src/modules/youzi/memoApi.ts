@@ -28,4 +28,4 @@ export const memoApi = {
 };
 
 export const MEMO_KEY = ["youzi", "memo"];
-export const useMemoBook = () => useQuery({ queryKey: MEMO_KEY, queryFn: memoApi.memoBook });
+export const useMemoBook = () => useQuery({ queryKey: MEMO_KEY, queryFn: memoApi.memoBook, refetchOnMount: "always" });

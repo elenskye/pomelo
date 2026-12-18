@@ -68,8 +68,8 @@ export const OVERVIEW_KEY = [...CANVAS_KEY, "overview"];
 
 /** Asked again every few seconds: a bench started or stopped elsewhere shows up by itself. */
 export const useCanvasOverview = () => useQuery({ queryKey: OVERVIEW_KEY, queryFn: canvasApi.overview, refetchInterval: 4000 });
-export const useCanvasList = (running: boolean) => useQuery({ queryKey: [...CANVAS_KEY, "list"], queryFn: canvasApi.list, enabled: running });
-export const useCanvasBoards = (running: boolean, name: string | null) => useQuery({ queryKey: [...CANVAS_KEY, "boards", name], queryFn: () => canvasApi.boards(name!), enabled: running && !!name });
+export const useCanvasList = (running: boolean) => useQuery({ queryKey: [...CANVAS_KEY, "list"], queryFn: canvasApi.list, enabled: running, refetchOnMount: "always", staleTime: 0 });
+export const useCanvasBoards = (running: boolean, name: string | null) => useQuery({ queryKey: [...CANVAS_KEY, "boards", name], queryFn: () => canvasApi.boards(name!), enabled: running && !!name, refetchOnMount: "always", staleTime: 0 });
 
 /** Where a thing is in the bench's UI (a canvas: a page of it, one board full size; Checks: its route); a 问卷 page is its
  *  own page. */

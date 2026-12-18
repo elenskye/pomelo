@@ -2,6 +2,7 @@
 // (置顶 / 隐藏 / 图标和颜色 / 移到; a made one also 删除…, its open pages close), a category's name that renames in place, a module's row (the 已隐藏 list), and
 // each module's line of live text (Rust dock.rs).
 import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { Bird, Ellipsis, Eye, EyeOff, Palette, Pin, PinOff, Trash2 } from "@/shared/icons";
 import { useCustomMutations } from "@/modules/custom/api";
@@ -17,6 +18,7 @@ import { useTabs } from "./tabs";
 
 export const liveKey = ["dock_live"];
 export const liveText = () => invoke<Record<string, string>>("dock_live");
+export const useDockLive = () => useQuery({ queryKey: liveKey, queryFn: liveText, staleTime: 0, refetchInterval: 3000 });
 
 /** A made module's id (五花八门 list/N, 循序渐进 progress/N) → its number. */
 const madeId = (m: string) => (/^(list|progress)\/(\d+)$/.exec(m) ? Number(m.split("/")[1]) : null);

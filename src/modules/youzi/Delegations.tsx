@@ -36,6 +36,7 @@ function DelegationCard(props: { initial: Delegation }) {
     queryKey: ["youzi", "delegation", props.initial.id],
     queryFn: () => youziApi.delegation(props.initial.id),
     initialData: props.initial,
+    refetchOnMount: "always",
     refetchInterval: (query) => (query.state.data && live(query.state.data) ? 1000 : false),
   });
   const d = q.data ?? props.initial;
@@ -102,7 +103,7 @@ function State(props: { d: Delegation }) {
 /** Unfolded: the materials, the process (its log, a conversation's replies), the conclusion. */
 function Detail(props: { d: Delegation }) {
   const d = props.d;
-  const p = useQuery({ queryKey: ["youzi", "delegation", d.id, "process", d.state, d.progress], queryFn: () => youziApi.delegationProcess(d.id) });
+  const p = useQuery({ queryKey: ["youzi", "delegation", d.id, "process", d.state, d.progress], queryFn: () => youziApi.delegationProcess(d.id), refetchOnMount: "always", refetchInterval: live(d) ? 1000 : false });
   const log = p.data?.log ?? [];
   const replies = (p.data?.messages ?? []).filter((m) => m.role === "assistant" && m.content.trim() && m.content.trim() !== d.output.trim());
   return (

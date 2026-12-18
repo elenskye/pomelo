@@ -10,7 +10,7 @@ import { Button, TextInput } from "@/shared/ui";
 import { Path, Row, Section } from "@/shared/sections";
 import { SEEKER_KNOWLEDGE_KEY, draftLang, jobCompanyFolder, seekerApi, seekerJobCompanyKey, type SeekerCompany, type SeekerDraft, type SeekerLang, type SeekerWorkspace } from "./seekerApi";
 
-export const useSeekerKnowledge = () => useQuery({ queryKey: SEEKER_KNOWLEDGE_KEY, queryFn: seekerApi.knowledge });
+export const useSeekerKnowledge = () => useQuery({ queryKey: SEEKER_KNOWLEDGE_KEY, queryFn: seekerApi.knowledge, refetchOnMount: "always" });
 
 /** Which job the draft is for: its 备注 becomes the JD (asked first when that replaces another). */
 export function SeekerJobPicker(props: { lang: SeekerLang; draft: SeekerDraft | null; busy: boolean; write: (action: () => Promise<SeekerWorkspace>) => Promise<boolean> }) {
@@ -19,7 +19,7 @@ export function SeekerJobPicker(props: { lang: SeekerLang; draft: SeekerDraft | 
   const ref = props.draft?.job;
   const job = jobs.data?.find((j) => ref && j.id === ref.id && j.createdAt === ref.createdAt) ?? null;
   const knowledge = useSeekerKnowledge();
-  const company = useQuery({ queryKey: seekerJobCompanyKey(job?.id ?? 0), queryFn: () => seekerApi.jobCompany(job!.id), enabled: !!job && !!knowledge.data?.companies.length });
+  const company = useQuery({ queryKey: seekerJobCompanyKey(job?.id ?? 0), queryFn: () => seekerApi.jobCompany(job!.id), enabled: !!job && !!knowledge.data?.companies.length, staleTime: 0, refetchOnMount: "always" });
   const folder = jobCompanyFolder(company.data);
   const pick = async (id: number | null) => {
     const next = jobs.data?.find((j) => j.id === id);
@@ -51,6 +51,7 @@ export function SeekerKnowledgeSettings(props: { folder: string; busy: boolean }
   const add = async (part: "knowledge" | "cv" = "knowledge") => {
     try {
       qc.setQueryData(SEEKER_KNOWLEDGE_KEY, await seekerApi.knowledgeAdd(part));
+      void qc.invalidateQueries({ queryKey: ["youzi", "kb"] });
       toast("已加进知识库");
     } catch (e) {
       toast(errorText(e), "error");

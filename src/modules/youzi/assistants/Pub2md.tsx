@@ -79,7 +79,7 @@ const watchPub2md = (start: Pub2mdView) => {
 export function Pub2mdPage() {
   const qc = useQueryClient();
   const toast = useToast();
-  const view = useQuery({ queryKey: PUB2MD_KEY, queryFn: youziApi.pub2md, refetchInterval: (q) => (q.state.data?.current || q.state.data?.queue.length ? 500 : false) });
+  const view = useQuery({ queryKey: PUB2MD_KEY, queryFn: youziApi.pub2md, refetchOnMount: "always", refetchInterval: (q) => (q.state.data?.current || q.state.data?.queue.length ? 500 : false) });
   const data = view.data;
   const [settings, setSettings] = useState<Pub2mdSettings | null>(null);
   useEffect(() => {
@@ -500,7 +500,7 @@ function Recent(props: { data: Pub2mdView; onOpen: (folder: string, file?: strin
 
 function PromptTab(props: { data: Pub2mdView; settings: Pub2mdSettings; onChange: (s: Pub2mdSettings, later?: boolean) => void }) {
   const s = props.settings;
-  const told = useQuery({ queryKey: ["youzi", "pub2md-prompts", JSON.stringify({ ...s, folder: null, about: null })], queryFn: () => youziApi.pub2mdPrompts(s) });
+  const told = useQuery({ queryKey: ["youzi", "pub2md-prompts", JSON.stringify({ ...s, folder: null, about: null })], queryFn: () => youziApi.pub2mdPrompts(s), staleTime: 0, refetchOnMount: "always" });
   // 文体: one; 领域: several (an interdisciplinary text), none = 通用
   const rows: { name: string; many: boolean; choices: [string, string][]; on: (key: string) => boolean; pick: (key: string) => Pub2mdSettings }[] = [
     { name: "文体", many: false, choices: props.data.styles, on: (k) => s.style === k, pick: (k) => ({ ...s, style: k }) },
@@ -562,7 +562,7 @@ function PreviewDialog(props: { recent: Pub2mdRecent; file: string; onFile: (f: 
   const ref = useRef<HTMLDialogElement>(null);
   const toast = useToast();
   const files = props.recent.outputs.filter(previewable);
-  const text = useQuery({ queryKey: ["youzi", "pub2md-preview", props.recent.folder, props.file], queryFn: () => youziApi.pub2mdPreview(props.recent.folder, props.file), staleTime: Infinity, gcTime: 60_000 });
+  const text = useQuery({ queryKey: ["youzi", "pub2md-preview", props.recent.folder, props.file], queryFn: () => youziApi.pub2mdPreview(props.recent.folder, props.file), staleTime: 0, gcTime: 60_000 });
   useEffect(() => {
     showDialog(ref.current);
   }, []);
@@ -590,7 +590,7 @@ function PreviewDialog(props: { recent: Pub2mdRecent; file: string; onFile: (f: 
           <X size={16} />
         </IconButton>
       </div>
-      <div className="min-h-0 flex-1">{text.data != null ? <MmdPreview text={text.data} title={props.file} /> : <p className="p-5 text-sm text-muted-foreground">{text.error ? errorText(text.error) : "正在读取…"}</p>}</div>
+      <div className="min-h-0 flex-1">{text.isError ? <p className="p-5 text-sm text-destructive">{errorText(text.error)}</p> : text.data != null ? <MmdPreview key={JSON.stringify([props.recent.folder, props.file])} text={text.data} title={props.file} /> : <p className="p-5 text-sm text-muted-foreground">正在读取…</p>}</div>
     </dialog>
   );
 }

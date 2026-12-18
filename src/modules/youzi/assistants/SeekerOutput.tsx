@@ -29,6 +29,7 @@ export function SeekerExportDialog(props: { lang: SeekerLang; folder: string; jo
   useEffect(() => {
     if (typed) return;
     let live = true;
+    setError(null);
     seekerApi.exportName(props.lang, jobId).then((name) => { if (live) setFilename(name); }, (e) => { if (live) setError(errorText(e)); });
     return () => { live = false; };
   }, [props.lang, jobId, typed]);
@@ -47,7 +48,7 @@ export function SeekerExportDialog(props: { lang: SeekerLang; folder: string; jo
   return <Modal wide title="导出 Word" error={error} onClose={() => { if (!busy) props.close(); }} submitLabel={busy ? "正在导出…" : "另存 Word"} submitDisabled={busy || !directory.trim() || !filename.trim()} onSubmit={(e) => { e.preventDefault(); void save(); }}>
     <fieldset disabled={busy} className="space-y-4">
       <Field label="导出到"><div className="flex items-center gap-2"><p className="selectable min-w-0 flex-1 truncate text-sm" title={directory}>{directory.replace(/^\/Users\/[^/]+/, "~") || "还没选文件夹"}</p><Button onClick={() => void open({ directory: true, multiple: false, defaultPath: directory || undefined }).then((p) => { if (typeof p === "string") setDirectory(p); }).catch((e) => setError(errorText(e)))}>选择…</Button></div></Field>
-      <Field label="文件名"><TextInput aria-label="文件名" value={filename} onChange={(e) => { setTyped(true); setFilename(e.target.value); }} /></Field>
+      <Field label="文件名"><TextInput aria-label="文件名" value={filename} onChange={(e) => { setTyped(true); setFilename(e.target.value); setError(null); }} /></Field>
       <Field label="岗位"><PickField<number | null> block ariaLabel="岗位" title="岗位" value={jobId} options={[{ value: null, label: "不关联" }, ...jobPicks(jobs.data ?? [])]} onChange={setPicked} /></Field>
       {jobs.isError && <p className="text-xs text-destructive">{errorText(jobs.error)}</p>}
     </fieldset>

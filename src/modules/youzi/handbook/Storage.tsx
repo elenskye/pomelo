@@ -18,7 +18,7 @@ function StorageDialog(props: { onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [confirm, confirmDialog] = useConfirm();
-  const u = useQuery({ queryKey: STORAGE_KEY, queryFn: youziApi.storage }).data;
+  const u = useQuery({ queryKey: STORAGE_KEY, queryFn: youziApi.storage, refetchOnMount: "always" }).data;
   const act = (p: Promise<unknown>, done?: string) =>
     void p.then(
       () => {
@@ -104,7 +104,7 @@ function StorageDialog(props: { onClose: () => void }) {
 
 export function StorageRow() {
   const [open, setOpen] = useState(false);
-  const u = useQuery({ queryKey: STORAGE_KEY, queryFn: youziApi.storage }).data;
+  const u = useQuery({ queryKey: STORAGE_KEY, queryFn: youziApi.storage, refetchOnMount: "always" }).data;
   if (!u) return null;
   return (
     <Row

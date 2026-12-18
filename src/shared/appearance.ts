@@ -51,6 +51,15 @@ function apply(a: Appearance, { save = false } = {}) {
   for (const l of listeners) l(a);
 }
 
+export const reloadAppearance = () =>
+  api
+    .settingsGet<unknown>(KEY)
+    .then((v) => {
+      const a = isAppearance(v) ? v : DEFAULT_APPEARANCE;
+      if (a.palette !== current.palette || a.theme !== current.theme) apply(a);
+    })
+    .catch(() => {});
+
 /** Once per window, before the first render: the cached choice now, the stored one when it loads. */
 export function startAppearance() {
   try {
@@ -61,17 +70,9 @@ export function startAppearance() {
   }
   paint();
   dark().addEventListener("change", () => current.theme === "system" && paint());
-  const load = () =>
-    api
-      .settingsGet<unknown>(KEY)
-      .then((v) => {
-        const a = isAppearance(v) ? v : DEFAULT_APPEARANCE;
-        if (a.palette !== current.palette || a.theme !== current.theme) apply(a);
-      })
-      .catch(() => {});
-  void load();
+  void reloadAppearance();
   // another window (设置 in the main window, 速记小窗) may have changed it meanwhile
-  window.addEventListener("focus", () => void load());
+  window.addEventListener("focus", () => void reloadAppearance());
 }
 
 /** [appearance, change] for the 设置 page; a change merges onto the latest choice, paints at once and is stored. */

@@ -25,7 +25,7 @@ export function WholeChapter() {
   const options = [{ value: "main", label: "主对话" }, ...sides.map((s) => ({ value: `side:${s.id}`, label: s.title || "子对话", group: "子对话" })), ...agents.filter((a) => a.prompts.length && inYouziBook.agent(a.id)).map((a) => ({ value: `agent:${a.id}`, label: a.name, group: "子代理" }))];
   // a 子对话 deleted meanwhile: back to the main conversation
   const now = options.some((o) => o.value === target) ? target : "main";
-  const whole = useQuery({ queryKey: ["youzi", "whole", now], queryFn: () => youziApi.whole(now), refetchOnMount: "always" }).data;
+  const whole = useQuery({ queryKey: ["youzi", "whole", now], queryFn: () => youziApi.whole(now), staleTime: 0, refetchOnMount: "always" }).data;
   const [open, setOpen] = useState<number | null>(null);
   if (!whole) return null;
   const total = whole.blocks.reduce((n, b) => n + (b.text ? b.tokens : 0), 0);

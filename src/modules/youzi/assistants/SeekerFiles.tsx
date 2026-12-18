@@ -3,7 +3,7 @@
 // material/'s files by name (打开, 在访达中显示) — Pomelo doesn't read them.
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FileText, FolderOpen } from "@/shared/icons";
+import { FileText, FolderOpen, X } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button, EmptyState, IconButton } from "@/shared/ui";
 import { SeekerDiff } from "./SeekerParts";
@@ -13,7 +13,7 @@ import { SEEKER_FILES_KEY, seekerApi, type SeekerCvFile, type SeekerLang } from 
 
 const size = (n: number) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 export const cvDate = (secs: number) => slashDate(toYmd(new Date(secs * 1000)));
-export const useSeekerFiles = () => useQuery({ queryKey: SEEKER_FILES_KEY, queryFn: seekerApi.files });
+export const useSeekerFiles = () => useQuery({ queryKey: SEEKER_FILES_KEY, queryFn: seekerApi.files, refetchOnMount: "always" });
 
 function useOpen() {
   const toast = useToast();
@@ -40,7 +40,7 @@ export function SeekerCvHistory(props: { lang: SeekerLang }) {
     } catch (e) { setError(errorText(e)); }
   };
   return <div className="space-y-4">
-    {error && <p className="text-sm text-destructive">{error}</p>}
+    {error && <div className="flex items-center gap-2 text-sm text-destructive"><p className="flex-1">{error}</p><IconButton label="关闭" onClick={() => setError(null)}><X size={14} /></IconButton></div>}
     {series.map((s) => {
       const versions = list.filter((f) => f.series === s);
       const jobs = [...new Set(versions.flatMap((f) => f.jobs))];

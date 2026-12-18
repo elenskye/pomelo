@@ -70,8 +70,8 @@ export function useGroupMove(write: Write, kind: Exclude<SeekerGroupKind, "mater
 
 /** Both assistants' functions with the groups they read (the 规则 page's 「发给」 lines and the dialog). */
 export function usePrompts(lang: SeekerLang) {
-  const seeker = useQuery({ queryKey: ["youzi", "seeker", "prompts", lang], queryFn: () => seekerApi.prompts(lang) });
-  const rater = useQuery({ queryKey: ["youzi", "rater", "prompts"], queryFn: raterApi.prompts });
+  const seeker = useQuery({ queryKey: ["youzi", "seeker", "prompts", lang], queryFn: () => seekerApi.prompts(lang), refetchOnMount: "always", staleTime: 0 });
+  const rater = useQuery({ queryKey: ["youzi", "rater", "prompts"], queryFn: raterApi.prompts, refetchOnMount: "always" });
   return { seeker: seeker.data ?? [], rater: rater.data ?? [], refetch: () => void Promise.all([seeker.refetch(), rater.refetch()]) };
 }
 
