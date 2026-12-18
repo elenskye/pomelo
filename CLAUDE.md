@@ -107,7 +107,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 - 少写字照「最高原则」；列表行只放最必要的信息；只有一种东西的列表不写小标题。
 - 先用现成的组件（`design.md`「控件」），不用细边框的原生输入框，不自己拼 `pm-*` 类名。我能挑图标的地方用图标库（`IconDialog` / `IconField` / `StoredIcon`，存成 `i:<键>`）。小按钮的名字用 `pm-tip-host` + `<Tip>`，纸签只写动作（记录名放 `IconButton` 的 `label`、纸签写 `tip`）。浮在字或按钮旁的卡用 `.pm-float` + `shared/fit.ts`（量了再摆，不出窗口；带标题的能拖，`useDragFit`）。弹窗用 `Modal`，自己写 `<dialog>` 的用 `shared/dialog.ts` 的 `showDialog`。改名都用 `InlineName`，不弹窗。
 - 颜色只用变量（图表只用 `--chart-*`；新模块的颜色 `--module-<键>` 在那边的 `schemes/pomelo/tokens/targets.json` 定、同步过来，这边在 `app/modules.ts` 写 `color: "var(--module-<键>)"`）。字体只用 `font-sans`（不直接写 `Hannotate SC`）；柚子消息正文和见字如面正文用苹方 `font-reading`，是仅有的例外。便签（`.pm-note`）上用便签的墨色。
-- 白卡照写 `rounded-card border bg-card`，在纸上自己变成手画卡。手画的边画在字下面一层：会滚、会裁的盒子外面一层画边、里面一层滚，能滚的区域用 `-m-1 … p-1`。拖动排序用鼠标事件（`shared/sortable`），不用浏览器自带的拖放。
+- 白卡照写 `rounded-card border bg-card`，在纸上自己变成手画卡。手画的边画在字下面一层：会滚、会裁的盒子外面一层画边、里面一层滚，能滚的区域用 `-m-1 … p-1`（套在手画的框里的滚动区不用负边距，上下留几像素，字才不会从框底穿出去）。拖动排序用鼠标事件（`shared/sortable`），不用浏览器自带的拖放。
 - 动效只加减类名：先在 `ds.css` 里找零件，没有的回 visual-atelier 加，这边不写关键帧。
 - 要点「保存」才存的草稿用 `useLeaveGuard`（`app/leave.tsx`）登记，离开那页会先问；侧边面板用 `usePanelSelection` 就已登记，面板的草稿用 `shared/draft.ts` 的 `useFollowingDraft`。
 - 每一页、桌面和每个浮层都包 `shared/Oops.tsx`（浮层用 `look="layer"` 加 `onClose`，照 `App.tsx` 里贴纸簿的写法）；hook 不写在提前返回的后面；页面用 `usePageContext` 告诉柚子小窗现在在哪。
