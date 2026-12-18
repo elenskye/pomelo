@@ -39,7 +39,7 @@ pub enum Op {
     EditLesson { id: i64, patch: Value },
     AddTrip { patch: Value, template: Option<i64> },
     /// New items by name; trip item ids to mark packed.
-    EditTrip { id: i64, add: Vec<String>, pack: Vec<i64> },
+    EditTrip { id: i64, #[serde(default, skip_serializing_if = "Option::is_none")] patch: Option<Value>, add: Vec<String>, pack: Vec<i64> },
     AddNote { patch: Value },
     EditNote { id: i64, patch: Value },
     /// 见字如面: the patch is the whole new text.
@@ -250,9 +250,12 @@ pub fn apply(c: &Connection, op: &Op, today: &str) -> Result<Written, String> {
             rec("drawing", "lesson", l.id, Some(l.course_id), None)
         }
         Op::AddTrip { patch: p, template } => rec("packing", "trip", packing::create_trip(c, patch(p)?, *template)?.id, None, None),
-        Op::EditTrip { id, add, pack } => {
+        Op::EditTrip { id, patch: p, add, pack } => {
             packing::trip(c, *id)?;
             let tx = Tx::begin(c)?;
+            if let Some(p) = p {
+                packing::update_trip(&tx, *id, patch(p)?)?;
+            }
             for name in add {
                 packing::create_item(&tx, packing::List::Trip, *id, packing::ItemPatch { name: Some(name.clone()), ..Default::default() })?;
             }

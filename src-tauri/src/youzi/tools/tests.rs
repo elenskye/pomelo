@@ -340,6 +340,11 @@ fn every_tool_that_does_something_lists_what_it_needs() {
                 assert!(t.params.iter().any(|p| p.name == k), "{}: no parameter {k}", s.name);
             }
         }
+        if s.handler == Handler::Act {
+            for p in &t.params {
+                assert!(p.name == "replace" || s.fields.iter().any(|f| f.name.split('|').any(|k| k == p.name)), "{}: unlisted parameter {}", s.name, p.name);
+            }
+        }
         assert_eq!(t.fields.len(), s.fields.len());
     }
     assert!(SPECS.iter().filter(|s| s.effect == Effect::Read).all(|s| s.fields.is_empty()));

@@ -308,6 +308,7 @@ fn every_module_adds_and_edits_with_its_own_rules() {
     }
     let (p, _) = write(&c, FINISH_LESSON, r#"{"course": "素描"}"#, "画完了素描");
     assert_eq!(field(&p, "课节").after, "1 线条");
+    assert!(propose(&c, FINISH_LESSON, r#"{"course":"素描入门","lesson":"第1课"}"#, "x", &today).unwrap_err().contains("只找未完成课节"));
     let (p, _) = write(&c, FINISH_LESSON, r#"{"course": "素描入门", "lesson": "第3课"}"#, "x");
     assert_eq!((field(&p, "课节").after.as_str(), field(&p, "状态").after.as_str()), ("3 构图", "画完了"));
 
@@ -398,6 +399,11 @@ fn the_mock_model_proposes_by_plain_patterns() {
     let today = "2026-10-14";
     let calls = |q: &str| mock_calls(q, "支出分类 餐饮、交通；收入分类 工资", today).into_iter().map(|(t, a)| format!("{t} {a}")).collect::<Vec<_>>();
     assert_eq!(calls("午饭 35，昨天打车 20").len(), 2);
+    assert_eq!(calls("把水果、点心的备注改成妈妈"), [r#"pomelo_write_entry {"action":"edit","find":"水果","note":"妈妈"}"#, r#"pomelo_write_entry {"action":"edit","find":"点心","note":"妈妈"}"#]);
+    assert_eq!(calls("把任务写论文的说明改成核对"), [r#"pomelo_write_task {"action":"edit","note":"核对","task":"写论文"}"#]);
+    assert_eq!(calls("把投递甲公司的备注改成核对"), [r#"pomelo_write_job {"action":"edit","job":"甲公司","new_note":"核对"}"#]);
+    assert_eq!(calls("把书《旧书》的名称改成新书"), [r#"pomelo_write_work {"action":"edit","kind":"book","new_title":"新书","title":"旧书"}"#]);
+    assert_eq!(calls("把出行甲地的名称改成乙地"), [r#"pomelo_write_trip {"action":"edit","name":"乙地","trip":"甲地"}"#]);
     assert_eq!(calls("给写论文加个子任务列提纲"), [r#"pomelo_write_task {"action":"add","parent":"写论文","title":"列提纲"}"#]);
     assert_eq!(calls("交房租做完了"), [r#"pomelo_write_task {"action":"edit","done":true,"task":"交房租"}"#]);
     assert_eq!(calls("甲公司进面试了"), [r#"pomelo_write_job {"action":"edit","job":"甲公司","status":"面试"}"#]);
@@ -558,4 +564,126 @@ fn model_write_actions_keep_internal_card_names() {
             if action == "add" { ops::apply(&c, &p.choices[0].op, &today).unwrap(); }
         }
     }
+}
+
+#[test]
+fn entry_edits_across_dates_share_one_card_and_undo() {
+    let dir = crate::db::tests::temp_dir("act-entry-notes");
+    let st = crate::AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
+    st.with_db(|c| c.execute_batch("INSERT INTO fin_entries (flow, amount, currency, day, note) VALUES
+        ('out', 3500, 'CNY', '2026-10-01', '水果'),
+        ('out', 2000, 'CNY', '2026-05-01', '点心'),
+        ('out', 2000, 'CNY', '2026-04-01', '点心');").map_err(crate::modules::common::err)).unwrap();
+    st.youzi.with_db(|c| c.execute_batch("INSERT INTO sessions (title) VALUES ('t'); INSERT INTO runs (session_id, model, model_name, state) VALUES (1, 'local:x', 'X', 'completed');").map_err(crate::modules::common::err)).unwrap();
+    let today = "2026-10-15";
+    let p = st.with_db(|c| propose(c, EDIT_ENTRY, r#"{"action":"edit","find":"水果","was":35,"note":"妈妈"}"#, "x", today)).unwrap();
+    let q = st.with_db(|c| propose(c, EDIT_ENTRY, r#"{"find":"点心","was":20,"note":"妈妈"}"#, "x", today)).unwrap();
+    assert_eq!(q.choices.len(), 2);
+    assert_eq!(q.choices[0].op.target(), Some(("entry", 2)));
+    assert_eq!(field(&p, "备注").before.as_deref(), Some("水果"));
+    assert_eq!(field(&q, "备注").after, "妈妈");
+    st.youzi.with_db(|c| add(c, 1, &p).and_then(|_| add(c, 1, &q))).unwrap();
+    let remarks = || st.with_db(|c| Ok((1..=3).map(|id| finance::entry(c, id).unwrap().note.unwrap()).collect::<Vec<_>>())).unwrap();
+    assert_eq!(remarks(), ["水果", "点心", "点心"]);
+    confirm(&st, 1, &[Pick { position: 0, option: None }, Pick { position: 1, option: Some(0) }]).unwrap();
+    assert_eq!(remarks(), ["妈妈", "妈妈", "点心"]);
+    crate::undo::step_back(&st, false).unwrap();
+    assert_eq!(remarks(), ["水果", "点心", "点心"]);
+    assert!(st.with_db(|c| propose(c, EDIT_ENTRY, r#"{"on":"2026-10-01","find":"点心","note":"妈妈"}"#, "x", today)).is_err());
+    st.with_db(|c| c.execute("INSERT INTO fin_entries (flow, amount, currency, day, note) VALUES ('out', 2000, 'CNY', '2026-10-01', '点心')", []).map(|_| ()).map_err(crate::modules::common::err)).unwrap();
+    let recent = st.with_db(|c| propose(c, EDIT_ENTRY, r#"{"find":"点心","was":20,"note":"妈妈"}"#, "x", today)).unwrap();
+    assert_eq!(recent.choices.len(), 1);
+    assert_eq!(recent.choices[0].op.target(), Some(("entry", 4)));
+}
+
+#[test]
+fn entry_note_flow_and_currency_edits() {
+    let c = seeded();
+    let (_, w) = write(&c, ADD_ENTRY, r#"{"amount":35,"kind":"餐饮","note":"水果","currency":"CNY"}"#, "x");
+    let today = todo::today(&c).unwrap();
+    assert!(propose(&c, EDIT_ENTRY, r#"{"find":"水果","flow":"in"}"#, "x", &today).unwrap_err().contains("新分类"));
+    assert!(propose(&c, EDIT_ENTRY, r#"{"find":"水果","flow":"in","kind":"餐饮"}"#, "x", &today).unwrap_err().contains("分类"));
+    let (p, _) = write(&c, EDIT_ENTRY, r#"{"find":"水果","flow":"in","kind":"工资","currency":"JPY","note":null}"#, "x");
+    assert_eq!(field(&p, "收支").after, "收入");
+    assert_eq!(field(&p, "分类").after, "工资");
+    assert_eq!(field(&p, "金额").after, "JP¥35");
+    assert_eq!(finance::entry(&c, w.id).unwrap().note.as_deref(), Some("水果"));
+    let (p, _) = write(&c, EDIT_ENTRY, r#"{"find":"水果","note":""}"#, "x");
+    assert_eq!((field(&p, "备注").before.as_deref(), field(&p, "备注").after.as_str()), (Some("水果"), "（空）"));
+    assert_eq!(finance::entry(&c, w.id).unwrap().note, None);
+}
+
+#[test]
+fn task_job_work_and_trip_metadata_edits() {
+    let c = seeded();
+    let today = todo::today(&c).unwrap();
+    let (_, task) = write(&c, ADD_TASK, r#"{"title":"写提纲","note":"初稿"}"#, "x");
+    write(&c, EDIT_TASK, r#"{"task":"写提纲","done":true}"#, "x");
+    let (_, open) = write(&c, ADD_TASK, r#"{"title":"写提纲"}"#, "x");
+    let (p, _) = write(&c, EDIT_TASK, r#"{"task":"写提纲","title":"写摘要"}"#, "x");
+    assert_eq!(p.choices[0].op.target(), Some(("task", open.id)));
+    let (p, _) = write(&c, EDIT_TASK, r#"{"task":"写提纲","title":"写大纲","note":"已核对"}"#, "x");
+    assert_eq!(field(&p, "任务").after, "写大纲");
+    assert_eq!(field(&p, "内容").before.as_deref(), Some("初稿"));
+    let t = todo::task(&c, task.id).unwrap();
+    assert_eq!((t.done, t.title.as_str(), t.note.as_deref()), (true, "写大纲", Some("已核对")));
+
+    let (_, job) = write(&c, ADD_JOB, r#"{"company":"甲公司","position":"实习","location":"甲城","channel":"官网","note":"初稿"}"#, "x");
+    let (p, _) = write(&c, EDIT_JOB, r#"{"job":"甲公司","company":"乙公司","position":"分析员","location":"乙城","channel":"内推","new_note":"已核对"}"#, "x");
+    for (label, old, new) in [("公司","甲公司","乙公司"), ("岗位","实习","分析员"), ("地点","甲城","乙城"), ("渠道","官网","内推"), ("备注","初稿","已核对")] {
+        assert_eq!((field(&p, label).before.as_deref(), field(&p, label).after.as_str()), (Some(old), new));
+    }
+    assert_eq!(jobs::job(&c, job.id, &today).unwrap().note.as_deref(), Some("已核对"));
+    write(&c, EDIT_JOB, r#"{"job":"乙公司","note":"再跟进"}"#, "x");
+    assert_eq!(jobs::job(&c, job.id, &today).unwrap().note.as_deref(), Some("已核对\n再跟进"));
+    assert!(propose(&c, EDIT_JOB, r#"{"job":"乙公司","note":"追加","new_note":"替换"}"#, "x", &today).is_err());
+    let (p, _) = write(&c, EDIT_JOB, r#"{"job":"乙公司","new_note":""}"#, "x");
+    assert_eq!(field(&p, "备注").after, "（空）");
+    assert_eq!(jobs::job(&c, job.id, &today).unwrap().note, None);
+
+    for (kind, module, creator) in [("book", "books", "作者"), ("film", "films", "导演")] {
+        let category = kinds::create(&c, module, "编的类型").unwrap();
+        let args = json!({"kind":kind,"title":"旧名称","creator":"旧作者","country":"中国"});
+        let (_, w) = write(&c, ADD_WORK, &args.to_string(), "x");
+        let args = json!({"kind":kind,"title":"旧名称","new_title":"新名称","creator":"新作者","country":"美国","type":"编的类型"});
+        let (p, _) = write(&c, EDIT_WORK, &args.to_string(), "x");
+        assert_eq!(field(&p, "名称").after, "新名称");
+        assert_eq!(field(&p, creator).after, "新作者");
+        assert_eq!(field(&p, "国家").after, "美国");
+        assert_eq!(field(&p, "类型").after, "编的类型");
+        assert_eq!(patch_of(&p)["kindId"], category.id);
+        assert_eq!(p.choices[0].op.target().unwrap().1, w.id);
+    }
+
+    let (_, trip) = write(&c, ADD_TRIP, r#"{"name":"甲地","depart_on":"2026-12-01"}"#, "x");
+    let (p, _) = write(&c, EDIT_TRIP, r#"{"trip":"甲地","name":"乙地","depart_on":"2026-12-02","add":["雨伞"]}"#, "x");
+    assert_eq!(field(&p, "出行").after, "乙地");
+    assert_eq!(field(&p, "出发").after, "2026/12/02");
+    assert_eq!(field(&p, "加上").after, "雨伞");
+    let t = packing::trip(&c, trip.id).unwrap();
+    assert_eq!((t.name.as_str(), t.depart_on.as_deref(), t.total), ("乙地", Some("2026-12-02"), 1));
+    assert!(serde_json::from_str::<Op>(r#"{"op":"edit_trip","id":1,"add":[],"pack":[]}"#).is_ok());
+}
+
+#[test]
+fn action_parameters_and_lookup_ranges() {
+    let c = seeded();
+    let today = todo::today(&c).unwrap();
+    let (_, w) = write(&c, ADD_TASK, r#"{"title":"写提纲"}"#, "x");
+    let e = propose(&c, EDIT_TASK, r#"{"action":"edit","task":"写提纲","title":"新提纲","parent":"旧任务","unsupported":true}"#, "x", &today).unwrap_err();
+    assert!(e.contains("parent") && e.contains("unsupported"), "{e}");
+    let (name, args) = crate::youzi::tools::current_call(EDIT_TASK, r#"{"task":"写提纲","title":"新提纲","parent":"","unsupported":null,"replace":"1-1"}"#).unwrap();
+    let operation = crate::youzi::tools::write_operation(&name, &args).unwrap();
+    let p = propose(&c, operation, &args, "x", &today).unwrap();
+    assert_eq!(p.choices[0].op.target(), Some(("task", w.id)));
+    assert_eq!(field(&p, "任务").after, "新提纲");
+    c.execute("INSERT INTO fin_accounts (name, currency, closed, sort_order) VALUES ('甲银行', 'CNY', 1, 1)", []).unwrap();
+    assert!(propose(&c, SET_BALANCE, r#"{"account":"甲银行","amount":1}"#, "x", &today).unwrap_err().contains("未关闭"));
+    for i in 0..301 {
+        c.execute("INSERT INTO notes (content, created_at, updated_at) VALUES (?1, ?2, ?2)", [format!("编的笔记 {i}"), format!("2026-10-01T00:00:00.{i:03}Z")]).unwrap();
+    }
+    let n = notes::create(&c, serde_json::from_value(json!({"content":"这里有旧的独特词语"})).unwrap()).unwrap();
+    c.execute("UPDATE notes SET created_at = '2020-01-01' WHERE id = ?1", [n.id]).unwrap();
+    let p = propose(&c, EDIT_NOTE, r#"{"find":"旧的独特的词语","content":"新内容"}"#, "x", &today).unwrap();
+    assert_eq!(p.choices[0].op.target(), Some(("note", n.id)));
 }

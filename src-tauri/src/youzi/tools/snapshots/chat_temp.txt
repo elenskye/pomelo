@@ -232,7 +232,7 @@
             "type": "string"
           },
           "note": {
-            "description": "新加时说明",
+            "description": "说明",
             "type": "string"
           },
           "parent": {
@@ -252,7 +252,7 @@
             "type": "string"
           },
           "title": {
-            "description": "新加时去掉时间词",
+            "description": "标题，去掉时间词；编辑时新标题",
             "type": "string"
           }
         },

@@ -139,24 +139,24 @@ pub fn definition(tool: &str, access: &Access) -> Option<Value> {
     let kind = json!({ "type": "string", "enum": kinds });
     let (module, description, props, required): (&str, &str, Value, Vec<&str>) = match tool {
         "pomelo_write_entry" => ("finance", "记 / 改收支", json!({
-            "flow": { "type": "string", "enum": ["out", "in"], "description": "新加时" }, "amount": n("金额（元）"), "currency": s("新加时 CNY/SGD/HKD/USD/JPY，没说不写"), "day": s("日期"), "kind": s("分类"), "note": s("新加时备注"),
-            "find": s("改时原备注或分类"), "on": s("改时原日期"), "was": n("改时原金额")
+            "flow": { "type": "string", "enum": ["out", "in"], "description": "收支方向" }, "amount": n("金额（元）"), "currency": s("CNY/SGD/HKD/USD/JPY，没说不写"), "day": s("日期"), "kind": s("分类"), "note": s("新备注，编辑时空串清空"),
+            "find": s("查找用的旧备注或分类"), "on": s("改时原日期"), "was": n("改时原金额")
         }), vec!["action"]),
         SET_BALANCE => ("finance", "更新账户余额", json!({ "account": s("账户"), "amount": n("余额（元）"), "day": s("日期") }), vec!["account", "amount"]),
         "pomelo_write_task" => ("todo", "新建任务、子任务；改任务、完成、打卡或记进度", json!({
-            "title": s("新加时去掉时间词"), "due_date": s("截止或要做的那天"), "start_date": s("开始日"), "group": s("分组"), "goal": s("目标"), "parent": s("新加时上一层任务名"), "note": s("新加时说明"),
+            "title": s("标题，去掉时间词；编辑时新标题"), "due_date": s("截止或要做的那天"), "start_date": s("开始日"), "group": s("分组"), "goal": s("目标"), "parent": s("新加时上一层任务名"), "note": s("说明"),
             "task": s("改时任务名"), "done": { "type": "boolean", "description": "改时完成 / 今天打卡 / 进度 +1" }, "amount": n("改时进度记几")
         }), vec!["action"]),
-        "pomelo_write_job" => ("jobs", "新建 / 改投递（状态或加备注）", json!({
-            "company": s("新加时公司"), "position": s("新加时岗位"), "location": s("新加时城市"), "channel": s("新加时渠道"),
-            "status": s("走到哪一步：投了是第一步，想投不写"), "day": s("那一步的日期"), "note": s("备注"), "job": s("改时公司或岗位")
+        "pomelo_write_job" => ("jobs", "新建 / 改投递", json!({
+            "company": s("公司"), "position": s("岗位"), "location": s("城市"), "channel": s("渠道"),
+            "status": s("走到哪一步：投了是第一步，想投不写"), "day": s("那一步的日期"), "note": s("新加时备注，编辑时追加"), "new_note": s("编辑时整段替换，空串清空"), "job": s("改时原公司或岗位")
         }), vec!["action"]),
-        "pomelo_write_work" => ("books", "新加书影；改状态、星级、年份", json!({
-            "kind": kind, "title": s("名称"), "creator": s("新加时作者 / 导演"), "country": s("新加时国家"), "type": s("新加时类型"), "status": s("todo / doing / done"), "rating": n("1～5 星"), "year": s("读完看完的年份")
+        "pomelo_write_work" => ("books", "新加 / 改书影", json!({
+            "kind": kind, "title": s("名称，编辑时原名称"), "new_title": s("编辑时新名称"), "creator": s("作者 / 导演"), "country": s("国家"), "type": s("类型"), "status": s("todo / doing / done"), "rating": n("1～5 星"), "year": s("读完看完的年份")
         }), vec!["action", "kind", "title"]),
         FINISH_LESSON => ("drawing", "勾上画完的一节课", json!({ "course": s("课程"), "lesson": s("课节编号或名称，默认下一节") }), vec![]),
-        "pomelo_write_trip" => ("packing", "新出行；清单加物品或勾上装好的", json!({
-            "name": s("新加时目的地加天数"), "depart_on": s("新加时出发日期"), "template": s("新加时模板"),
+        "pomelo_write_trip" => ("packing", "新 / 改出行；清单加物品或勾装好", json!({
+            "name": s("目的地加天数；编辑时新名称"), "depart_on": s("出发日期"), "template": s("新加时模板"),
             "trip": s("改时出行，默认还没出发的"), "add": words("改时要加的"), "pack": words("改时装好的")
         }), vec!["action"]),
         "pomelo_write_note" => ("notes", "新记 / 改笔记", json!({
@@ -337,6 +337,7 @@ pub fn propose(conn: &Connection, tool: &str, arguments: &str, question: &str, t
     if !args.is_object() {
         return Err("参数要是一个 JSON 对象".into());
     }
+    super::tools::unsupported_act(tool, &args)?;
     let mut plan = make::plan(conn, tool, &args, question, today)?;
     // a date the model worked out differently: say which one counts (else it argues with the card)
     if let Some(d) = assist::date_in(question, today) {
@@ -495,6 +496,31 @@ pub fn mock_calls(question: &str, system: &str, today: &str) -> Vec<(&'static st
     if let Some(rest) = after(q, "写一篇文章") {
         return vec![("pomelo_write_article", json!({ "action": "add", "content": rest.trim_start_matches(['：', ':']) }))];
     }
+    if let Some((what, to)) = q.trim_start_matches('把').split_once("改成") {
+        if let Some((name, field)) = what.rsplit_once('的') {
+            for (prefix, tool, target, fields) in [
+                ("任务", "pomelo_write_task", "task", &[("标题", "title"), ("说明", "note")][..]),
+                ("投递", "pomelo_write_job", "job", &[("公司", "company"), ("岗位", "position"), ("城市", "location"), ("渠道", "channel"), ("备注", "new_note")][..]),
+                ("出行", "pomelo_write_trip", "trip", &[("名称", "name"), ("出发日期", "depart_on")][..]),
+                ("书《", "pomelo_write_work", "title", &[("名称", "new_title"), ("作者", "creator"), ("国家", "country"), ("类型", "type")][..]),
+                ("影视《", "pomelo_write_work", "title", &[("名称", "new_title"), ("导演", "creator"), ("国家", "country"), ("类型", "type")][..]),
+            ] {
+                if let (Some(name), Some((_, key))) = (name.strip_prefix(prefix), fields.iter().find(|(f, _)| *f == field)) {
+                    let mut v = json!({"action":"edit"});
+                    v[target] = json!(name.trim_end_matches('》').trim());
+                    v[*key] = json!(to.trim());
+                    if *key == "depart_on" {
+                        v = with_day(v, "depart_on");
+                    }
+                    if tool == "pomelo_write_work" {
+                        v["kind"] = json!(if prefix == "书《" { "book" } else { "film" });
+                    }
+                    return vec![(tool, v)];
+                }
+            }
+
+        }
+    }
     // 一步一步
     if let (Some(parent), Some(title)) = (q.split_once("加个子任务").and_then(|(h, _)| h.strip_prefix('给')), after(q, "加个子任务")) {
         return vec![("pomelo_write_task", json!({ "action": "add", "parent": parent.trim(), "title": title.trim_start_matches(['：', ':']) }))];
@@ -588,6 +614,16 @@ pub fn mock_calls(question: &str, system: &str, today: &str) -> Vec<(&'static st
         }
     }
     if let Some((what, to)) = q.trim_start_matches('把').split_once("改成") {
+        if let Some((name, field)) = what.rsplit_once('的') {
+            if field == "备注" {
+                return items_in(name).into_iter().map(|find| ("pomelo_write_entry", with_day(json!({"action":"edit","find":without_date_words(&find),"note":to.trim()}), "on"))).collect();
+            }
+            if let Some(key) = match field { "币种" => Some("currency"), "方向" => Some("flow"), _ => None } {
+                let mut v = json!({"action":"edit","find":without_date_words(name)});
+                v[key] = json!(to.trim());
+                return vec![("pomelo_write_entry", with_day(v, "on"))];
+            }
+        }
         if let Ok(n) = to.trim().trim_end_matches(['元', '块']).parse::<f64>() {
             return vec![("pomelo_write_entry", with_day(json!({ "action": "edit", "find": without_date_words(what), "amount": n }), "on"))];
         }

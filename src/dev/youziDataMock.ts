@@ -275,6 +275,23 @@ export const pActCalls = (q0: string): [string, Record<string, unknown>][] => {
     return i >= 0 ? q.slice(i + w.length).trim() || null : null;
   };
   const keep = (calls: [string, Record<string, unknown>][]) => calls.filter(([t, a]) => !hidden.includes(pActModule(pWriteOperation(t, a), a)));
+  const edit = q.match(/^把?(.+?)的([^的]+)改成(.*)$/);
+  if (edit) {
+    const [, name, field, to] = edit;
+    for (const [prefix, tool, target, fields] of [
+      ["任务", "pomelo_write_task", "task", { 标题: "title", 说明: "note" }],
+      ["投递", "pomelo_write_job", "job", { 公司: "company", 岗位: "position", 城市: "location", 渠道: "channel", 备注: "new_note" }],
+      ["出行", "pomelo_write_trip", "trip", { 名称: "name", 出发日期: "depart_on" }],
+      ["书《", "pomelo_write_work", "title", { 名称: "new_title", 作者: "creator", 国家: "country", 类型: "type" }],
+      ["影视《", "pomelo_write_work", "title", { 名称: "new_title", 导演: "creator", 国家: "country", 类型: "type" }],
+    ] as const) {
+      const key = (fields as Record<string, string>)[field];
+      if (!name.startsWith(prefix) || !key) continue;
+      const v = { action: "edit", [target]: name.slice(prefix.length).replace(/》$/, "").trim(), [key]: to.trim(), ...(tool === "pomelo_write_work" ? { kind: prefix === "书《" ? "book" : "film" } : {}) };
+      return keep([[tool, key === "depart_on" ? withDay(v, key) : v]]);
+    }
+
+  }
   let m = q.match(/^给(.+?)加个子任务[：:]?(.+)$/);
   if (m) return keep([["pomelo_write_task", { action: "add", parent: m[1].trim(), title: m[2].trim() }]]);
   const trigger = ["提醒我", "新任务", "加个任务", "加一个任务", "添加任务", "加个待办", "记个待办"].find((w) => q.includes(w));
@@ -324,6 +341,11 @@ export const pActCalls = (q0: string): [string, Record<string, unknown>][] => {
   if (m) return keep([["pomelo_write_note", { action: "edit", find: m[1], old: m[1], new: m[2] }]]);
   m = q.match(/^(.+?)余额[是：:\s]*([\d.]+)[元块]?$/);
   if (m) return keep([["pomelo_set_balance", { account: m[1].trim(), amount: Number(m[2]) }]]);
+  if (edit) {
+    const [, name, field, to] = edit;
+    if (field === "备注") return keep(pItemsIn(name).map((find) => ["pomelo_write_entry", withDay({ action: "edit", find: pNoDates(find), note: to.trim() }, "on")]));
+    if (field === "币种" || field === "方向") return keep([["pomelo_write_entry", withDay({ action: "edit", find: pNoDates(name), [field === "币种" ? "currency" : "flow"]: to.trim() }, "on")]]);
+  }
   m = q.match(/^把?(.+?)改成\s*([\d.]+)[元块]?$/);
   if (m) return keep([["pomelo_write_entry", withDay({ action: "edit", find: pNoDates(m[1]), amount: Number(m[2]) }, "on")]]);
   const out: [string, Record<string, unknown>][] = [];
@@ -376,7 +398,7 @@ const pCents = (a: Record<string, unknown>, k: string) => {
 };
 const pDates = (a: Record<string, unknown>, keys: string[], q: string) => {
   const v = keys.map((k) => (typeof a[k] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a[k] as string) ? (a[k] as string) : null));
-  const given = keys.map((k, i) => (typeof a[k] === "string" ? i : -1)).filter((i) => i >= 0);
+  const given = keys.map((k, i) => (typeof a[k] === "string" && (a[k] as string).trim() ? i : -1)).filter((i) => i >= 0);
   const d = pDateIn(q, ipc.mockToday());
   if (d && given.length === 1) v[given[0]] = d;
   return v;
@@ -406,16 +428,32 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
     }
     case "pomelo_edit_entry": {
       const [on, day] = pDates(a, ["on", "day"], q);
+      if (pStr(a, "on") && !on) throw "原日期 on 不正确，请用 YYYY-MM-DD";
       const [find, was, amount, kind] = [pStr(a, "find"), pCents(a, "was"), pCents(a, "amount"), pStr(a, "kind")];
-      if (!amount && !kind && !day) throw "没说要改成什么（金额、分类或日期）";
+      const note = typeof a.note === "string" ? a.note.trim() : undefined;
+      const rawFlow = pStr(a, "flow");
+      const flow = rawFlow === "收入" ? "in" : rawFlow === "支出" ? "out" : rawFlow;
+      if (flow && flow !== "in" && flow !== "out") throw "收支方向 flow 要用 in 或 out";
+      const rawCurrency = pStr(a, "currency");
+      const currency = rawCurrency && (({ 人民币: "CNY", RMB: "CNY", 新币: "SGD", 新加坡元: "SGD", 港币: "HKD", 港元: "HKD", 美元: "USD", 美金: "USD", 日元: "JPY", 日币: "JPY", 円: "JPY", YEN: "JPY" } as Record<string, string>)[rawCurrency.toUpperCase()] ?? rawCurrency.toUpperCase());
+      if (currency && !["CNY", "SGD", "HKD", "USD", "JPY"].includes(currency)) throw "币种 currency 不正确，请选 CNY/SGD/HKD/USD/JPY";
+      if (!amount && !kind && !day && note === undefined && !flow && !currency) throw "没说要改成什么（金额、分类、日期、备注、方向或币种）";
       if (!find && was === null && !on) throw "没说是哪一笔：请问用户（哪天的、备注是什么、多少钱）";
-      if (kind && !pPick(kind, pFinKinds("out")) && !pPick(kind, pFinKinds("in"))) throw `没有叫「${kind}」的分类`;
-      const [from, to] = on ? [on, on] : [addDays(today, -30), today];
-      let found = ipc.fin.entries.filter((e) => e.day >= from && e.day <= to).sort((x, y) => y.day.localeCompare(x.day) || y.id - x.id);
-      if (was !== null) found = found.filter((e) => e.amount === was);
-      if (find) found = pFit(found, (e) => `${e.note ?? ""} ${pKindName(e.kindId) ?? ""}`, find);
-      if (!found.length) throw `没找到「${[on, find].filter(Boolean).join("、")}」这笔收支（只看最近 31 天，说了哪天就看那天）：请问用户是哪一笔`;
-      return pSome(found.map((e) => ({ op: "edit_entry", id: e.id, patch: { ...(amount ? { amount } : {}), ...(kind ? { kindId: pPick(kind, pFinKinds(e.flow)) } : {}), ...(day ? { day } : {}) } })));
+      const search = (from: string, to: string) => {
+        let found = ipc.fin.entries.filter((e) => e.day >= from && e.day <= to && (was === null || e.amount === was));
+        if (find) found = pFit(found, (e) => `${e.note ?? ""} ${pKindName(e.kindId) ?? ""}`, find);
+        return found.sort((x, y) => y.day.localeCompare(x.day) || y.id - x.id);
+      };
+      let found = on ? search(on, on) : search(addDays(today, -30), today);
+      if (!found.length && !on) found = search("0001-01-01", addDays(today, -31));
+      if (!found.length) throw `没找到「${[on, find].filter(Boolean).join("、")}」这笔收支：请问用户是哪一笔`;
+      return pSome(found.map((e) => {
+        const next = flow ?? e.flow;
+        const kindId = kind ? pPick(kind, pFinKinds(next)) : e.kindId;
+        if (kind && !kindId) throw `没有适用于该收支方向的「${kind}」分类，请指定正确的分类 kind`;
+        if (!kind && next !== e.flow && e.kindId !== null) throw "原分类不适用于新的收支方向，请同时指定新分类 kind";
+        return { op: "edit_entry", id: e.id, patch: { ...(amount ? { amount } : {}), ...(kind ? { kindId } : {}), ...(day ? { day } : {}), ...(flow ? { flow } : {}), ...(currency ? { currency } : {}), ...(note !== undefined ? { note: note || null } : {}) } };
+      }));
     }
     case "pomelo_set_balance": {
       const name = pStr(a, "account");
@@ -425,7 +463,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       const day = pDates(a, ["day"], q)[0] ?? today;
       const open = ipc.fin.accounts.filter((x) => !x.closed);
       const found = pFit(open, (x) => x.name, name);
-      if (!found.length) throw `没有叫「${name}」的账户（有：${pNames(open.map((x) => x.name))}）：请问用户是哪个`;
+      if (!found.length) throw `没有叫「${name}」的账户（只找未关闭的，有：${pNames(open.map((x) => x.name))}）：请问用户是哪个`;
       return pSome(found.map((x) => ({ op: "set_balance", account: x.id, day, amount })));
     }
     case "pomelo_add_task": {
@@ -451,7 +489,9 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       const done = a.done === true;
       const amount = typeof a.amount === "number" && a.amount >= 1 ? Math.round(a.amount) : null;
       const [start, due] = actSpan(pDates(a, ["start_date", "due_date"], q));
-      const patch: Record<string, unknown> = { ...(start ? { startDate: start } : {}), ...(due ? { dueDate: due } : {}) };
+      const title = pStr(a, "title");
+      const note = pStr(a, "note");
+      const patch: Record<string, unknown> = { ...(start ? { startDate: start } : {}), ...(due ? { dueDate: due } : {}), ...(title ? { title } : {}), ...(note ? { note } : {}) };
       if (pStr(a, "goal")) {
         const goal = pPick(a.goal, ipc.tGoals.filter((g) => g.status === "active"));
         if (!goal) throw `没有叫「${a.goal}」的进行中的目标`;
@@ -462,9 +502,10 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
         Object.assign(patch, { groupId: group, goalId: null });
       }
       const edits = Object.keys(patch).length > 0;
-      if (!done && !amount && !edits) throw "没说要做什么（完成、打卡、记进度、改日期或分组）";
-      const found = pFit(pOpenTasks(), (t) => t.title, name);
-      if (!found.length) throw `没找到叫「${name}」的任务（只找没完成的）：请问用户是哪一个`;
+      if (!done && !amount && !edits) throw "没说要做什么（完成、打卡、记进度、改标题、说明、日期或分组）";
+      let found = pFit(pOpenTasks(), (t) => t.title, name);
+      if (!found.length && !done && !amount) found = pFit(ipc.tTasks.filter((t) => t.done).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id), (t) => t.title, name);
+      if (!found.length) throw `没找到叫「${name}」的任务：请问用户是哪一个`;
       return pSome(found.map((t) => ({ op: "edit_task", id: t.id, patch: edits ? patch : null, done: done && !amount, log: amount })));
     }
     case "pomelo_add_job": {
@@ -490,7 +531,22 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       const name = pStr(a, "job");
       if (!name) throw "没说是哪个投递";
       const [status, note] = [pStr(a, "status"), pStr(a, "note")];
-      if (!status && !note) throw "没说要改什么（走到了哪一步、加一句备注）";
+      const newNote = typeof a.new_note === "string" ? a.new_note.trim() : undefined;
+      if (note && newNote !== undefined) throw "note 是追加备注，new_note 是替换备注，请只传一个";
+      const base: Record<string, unknown> = {};
+      for (const k of ["company", "position", "location"]) {
+        const v = pStr(a, k);
+        if (v) base[k] = v;
+      }
+      const channel = pStr(a, "channel");
+      if (channel) {
+        const id = pPick(channel, ipc.kinds.filter((k) => k.module === "job_channel"));
+        if (!id) throw `没有叫「${channel}」的渠道`;
+        base.kindId = id;
+      }
+      if (newNote !== undefined) base.note = newNote || null;
+      if (!status && pStr(a, "day")) throw "改状态日期时请同时指定状态 status";
+      if (!status && !note && !Object.keys(base).length) throw "没说要改什么（公司、岗位、城市、渠道、状态或备注）";
       const sts = ipc.jSorted().filter((s) => s.stage !== "wish");
       const step = status ? pPick(status, sts) : null;
       if (status && !step) throw `没有「${status}」这个状态（有：${pNames(sts.map((s) => s.name))}）`;
@@ -499,7 +555,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       if (!found.length) throw `没找到「${name}」的投递：请问用户是哪一个`;
       return pSome(
         found.map((j) => {
-          const patch: Record<string, unknown> = {};
+          const patch: Record<string, unknown> = { ...base };
           if (step) {
             const steps = j.steps.map((s) => ({ ...s }));
             const s = steps.find((x) => x.statusId === step);
@@ -528,8 +584,14 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       const title = pStr(a, "title")?.replace(/[《》]/g, "");
       if (!title) throw "没说是哪一本 / 哪一部";
       const status = ({ todo: "todo", doing: "doing", done: "done" } as Record<string, string>)[String(a.status)];
-      const patch = { ...(status ? { status } : {}), ...(typeof a.rating === "number" && a.rating >= 1 && a.rating <= 5 ? { rating: a.rating } : {}), ...(/^\d{4}$/.test(String(a.year ?? "")) ? { finishedYear: a.year } : {}) };
-      if (!Object.keys(patch).length) throw "没说要改什么（状态、星级、读完看完的年份）";
+      const newTitle = pStr(a, "new_title")?.replace(/[《》]/g, "");
+      const creator = pStr(a, "creator");
+      const country = pStr(a, "country");
+      const type = pStr(a, "type");
+      const kindId = pPick(type, ipc.kinds.filter((k) => k.module === module));
+      if (type && !kindId) throw `没有叫「${type}」的类型`;
+      const patch = { ...(newTitle ? { title: newTitle } : {}), ...(creator ? { [module === "books" ? "author" : "director"]: creator } : {}), ...(country ? { country } : {}), ...(kindId ? { kindId } : {}), ...(status ? { status } : {}), ...(typeof a.rating === "number" && a.rating >= 1 && a.rating <= 5 ? { rating: a.rating } : {}), ...(/^\d{4}$/.test(String(a.year ?? "")) ? { finishedYear: a.year } : {}) };
+      if (!Object.keys(patch).length) throw "没说要改什么（名称、作者或导演、国家、类型、状态、星级、年份）";
       const found = pFit(pWorks(module), (w) => w.title, title);
       if (!found.length) throw `${module === "books" ? "摸鱼读读" : "好奇看看"}里没有「${title}」：要新加就用 pomelo_write_work（action=add），不确定就问用户`;
       return pSome(found.map((w) => ({ op: "edit_work", module, id: w.id, patch })));
@@ -550,7 +612,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
         }
         ops.push(...picked.map((l) => ({ op: "edit_lesson", id: l.id, patch: { status: "done" } })));
       }
-      if (!ops.length) throw `没找到没画完的「${[course, lesson].filter(Boolean).join(" ")}」：请问用户是哪一节`;
+      if (!ops.length) throw `只找未完成课节，没找到「${[course, lesson].filter(Boolean).join(" ")}」：请问用户是哪一节`;
       return pSome(ops);
     }
     case "pomelo_add_trip": {
@@ -562,7 +624,11 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
     case "pomelo_edit_trip": {
       const list = (k: string) => (Array.isArray(a[k]) ? (a[k] as unknown[]).map(String) : typeof a[k] === "string" ? pItemsIn(a[k] as string) : []).map((x) => x.trim()).filter(Boolean);
       const [add, pack] = [list("add"), list("pack")];
-      if (!add.length && !pack.length) throw "没说要加上或装好哪些东西";
+      const newName = pStr(a, "name");
+      const departOn = pDates(a, ["depart_on"], q)[0];
+      const patch = { ...(newName ? { name: newName } : {}), ...(departOn ? { departOn } : {}) };
+      const edits = Object.keys(patch).length > 0;
+      if (!add.length && !pack.length && !edits) throw "没说要改名称、出发日期或加上、装好哪些东西";
       const trips = [...ipc.tripRows].sort((x, y) => y.id - x.id);
       const name = pStr(a, "trip");
       const ahead = trips.filter((t) => !t.departOn || t.departOn >= today);
@@ -579,9 +645,9 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
           if (hit) packed.push(hit);
           else if (!missing.includes(n)) missing.push(n);
         }
-        if (!fresh.length && !packed.length) continue;
+        if (!fresh.length && !packed.length && !edits) continue;
         const extra: PField[] = [...(fresh.length ? [{ label: "加上", after: fresh.join("、") }] : []), ...(packed.length ? [{ label: "装好", after: packed.map((p) => p.name).join("、") }] : [])];
-        plan.ops.push([{ op: "edit_trip", id: t.id, add: fresh, pack: packed.map((p) => p.id) }, extra]);
+        plan.ops.push([{ op: "edit_trip", id: t.id, ...(edits ? { patch } : {}), add: fresh, pack: packed.map((p) => p.id) }, extra]);
       }
       if (missing.length) plan.note = `清单里没找到（或已经装好了）：${missing.join("、")}`;
       if (!plan.ops.length) throw plan.note ?? "要加的都已经在清单里了";
@@ -603,7 +669,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       if (!content && !old) throw "没说要改成什么（改好后的全文 content，或者 old 换成 new）";
       const newest = [...ipc.nt.notes].sort((x, y) => y.createdAt.localeCompare(x.createdAt));
       let found = newest.filter((n) => find.split(/\s+/).every((w) => n.content.toLowerCase().includes(w.toLowerCase())));
-      if (!found.length) found = pFit(newest.slice(0, 300), (n) => n.content, find);
+      if (!found.length) found = pFit(newest, (n) => n.content, find);
       if (old) found = found.filter((n) => n.content.includes(old));
       const ops = found.flatMap((n) => {
         const text = content ?? n.content.replace(old!, next);
@@ -662,6 +728,7 @@ export const pApply = (o: POp): PWritten => {
     case "add_trip":
       return pRec("trip", (H("packing_trip_create", { patch: o.patch, templateId: o.template ?? null, fromTripId: null }) as { id: number }).id);
     case "edit_trip":
+      if (o.patch) H("packing_trip_update", { id: o.id, patch: o.patch });
       for (const name of o.add as string[]) H("packing_trip_item_create", { tripId: o.id, patch: { name } });
       for (const id of o.pack as number[]) H("packing_trip_item_update", { id, patch: { packed: true } });
       return pRec("trip", o.id as number);

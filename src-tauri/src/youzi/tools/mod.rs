@@ -318,15 +318,15 @@ impl Spec {
 }
 
 // the field lists (the parameters' names as their definitions have them)
-const F_WRITE_ENTRY: &[Field] = &[need(ACTION, "做什么", ""), need("amount", "金额", "问多少钱").on("add"), may("flow", "收入还是支出").on("add"), may("kind", "分类").on("add"), may("day", "日期").on("add"), may("currency", "币种").on("add"), may("note", "备注").on("add"), need("find|on|was", "哪一笔", "问是哪天、多少钱的那笔").on("edit"), may("amount", "新金额").on("edit"), may("day", "新日期").on("edit"), may("kind", "新分类").on("edit")];
+const F_WRITE_ENTRY: &[Field] = &[need(ACTION, "做什么", ""), need("amount", "金额", "问多少钱").on("add"), may("flow", "收入还是支出").on("add|edit"), may("kind", "分类").on("add|edit"), may("day", "日期").on("add|edit"), may("currency", "币种").on("add|edit"), may("note", "备注").on("add|edit"), need("find|on|was", "哪一笔", "问是哪天、多少钱的那笔").on("edit"), may("amount", "新金额").on("edit")];
 const F_SET_BALANCE: &[Field] = &[need("account", "账户", ""), need("amount", "余额", "问现在余额多少"), may("day", "日期")];
-const F_WRITE_TASK: &[Field] = &[need(ACTION, "做什么", ""), need("title", "要做什么", "").on("add"), may("due_date", "哪天").on("add"), may("start_date", "开始").on("add"), may("group", "分组").on("add"), may("goal", "目标").on("add"), may("parent", "上一层任务").on("add"), may("note", "说明").on("add"), need("task", "哪个任务", "").on("edit"), may("done", "完成 / 打卡").on("edit"), may("due_date", "新日期").on("edit"), may("group", "新分组").on("edit"), may("goal", "新目标").on("edit")];
-const F_WRITE_JOB: &[Field] = &[need(ACTION, "做什么", ""), need("company", "公司", "").on("add"), may("position", "岗位").on("add"), may("status", "走到哪一步").on("add|edit"), may("day", "日期").on("add|edit"), may("channel", "渠道").on("add"), may("location", "城市").on("add"), may("note", "备注").on("add|edit"), need("job", "哪一条投递", "").on("edit")];
-const F_WRITE_WORK: &[Field] = &[need(ACTION, "做什么", ""), need("kind", "书还是影视", "").on("add|edit"), need("title", "名称", "").on("add|edit"), may("status", "想 / 在 / 完").on("add|edit"), may("rating", "星").on("add|edit"), may("year", "年份").on("add|edit"), may("creator", "作者 / 导演").on("add")];
+const F_WRITE_TASK: &[Field] = &[need(ACTION, "做什么", ""), need("title", "要做什么", "").on("add"), may("title", "新标题").on("edit"), may("due_date", "哪天").on("add|edit"), may("start_date", "开始").on("add|edit"), may("group", "分组").on("add|edit"), may("goal", "目标").on("add|edit"), may("parent", "上一层任务").on("add"), may("note", "说明").on("add|edit"), need("task", "哪个任务", "").on("edit"), may("done", "完成 / 打卡").on("edit"), may("amount", "进度").on("edit")];
+const F_WRITE_JOB: &[Field] = &[need(ACTION, "做什么", ""), need("company", "公司", "").on("add"), may("company", "新公司").on("edit"), may("position", "岗位").on("add|edit"), may("status", "走到哪一步").on("add|edit"), may("day", "日期").on("add|edit"), may("channel", "渠道").on("add|edit"), may("location", "城市").on("add|edit"), may("note", "备注").on("add|edit"), may("new_note", "替换备注").on("edit"), need("job", "哪一条投递", "").on("edit")];
+const F_WRITE_WORK: &[Field] = &[need(ACTION, "做什么", ""), need("kind", "书还是影视", "").on("add|edit"), need("title", "名称", "").on("add|edit"), may("new_title", "新名称").on("edit"), may("status", "想 / 在 / 完").on("add|edit"), may("rating", "星").on("add|edit"), may("year", "年份").on("add|edit"), may("creator", "作者 / 导演").on("add|edit"), may("country", "国家").on("add|edit"), may("type", "类型").on("add|edit")];
 const F_FINISH_LESSON: &[Field] = &[may("course", "课程"), may("lesson", "哪一节")];
-const F_WRITE_TRIP: &[Field] = &[need(ACTION, "做什么", ""), need("name", "去哪、几天", "").on("add"), may("depart_on", "出发日期").on("add"), may("template", "模板").on("add"), need("add|pack", "加什么或装好了什么", "").on("edit"), may("trip", "哪次出行").on("edit")];
-const F_WRITE_NOTE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "内容", "").on("add"), need("find", "哪条笔记", "").on("edit"), need("content|new", "改成什么", "").on("edit")];
-const F_WRITE_ARTICLE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "全文", "").on("add"), need("id|find", "哪篇", "").on("edit"), need("content|new|append", "改什么", "").on("edit")];
+const F_WRITE_TRIP: &[Field] = &[need(ACTION, "做什么", ""), need("name", "去哪、几天", "").on("add"), may("name", "新名称").on("edit"), may("depart_on", "出发日期").on("add|edit"), may("template", "模板").on("add"), need("add|pack|name|depart_on", "改什么", "").on("edit"), may("trip", "哪次出行").on("edit")];
+const F_WRITE_NOTE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "内容", "").on("add"), need("find", "哪条笔记", "").on("edit"), need("content|new", "改成什么", "").on("edit"), may("old", "原文").on("edit")];
+const F_WRITE_ARTICLE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "全文", "").on("add"), need("id|find", "哪篇", "").on("edit"), need("content|new|append", "改什么", "").on("edit"), may("old", "原文").on("edit"), may("after", "接在哪段后").on("edit")];
 const F_REVIEW: &[Field] = &[need("items", "问了什么", ""), may("form", "形式"), may("result", "结果"), may("feedback", "反馈"), may("thoughts", "自己的判断")];
 const F_TRASH: &[Field] = &[need("items", "移哪些", "")];
 const F_COMMAND: &[Field] = &[need("command", "命令", ""), need("what", "做什么", ""), need("deletes", "会删掉什么", ""), need("recoverable", "能不能恢复", "")];
@@ -478,6 +478,16 @@ fn present(v: &Value) -> bool {
         Value::Object(o) => !o.is_empty(),
         _ => true,
     }
+}
+
+/// The internal write operation supplies the action, including for calls under a legacy name.
+pub fn unsupported_act(tool: &str, args: &Value) -> Result<(), String> {
+    let Some(s) = spec_of(current(tool)).filter(|s| s.handler == Handler::Act) else { return Ok(()) };
+    let picked = renamed(tool).map_or("", |r| r.with.1);
+    let unsupported: Vec<&str> = args.as_object().into_iter().flatten().filter(|(k, v)| {
+        present(v) && k.as_str() != "replace" && !s.fields.iter().any(|f| (f.when.is_empty() || f.when.split('|').any(|w| w == picked)) && f.name.split('|').any(|name| name == k.as_str()))
+    }).map(|(k, _)| k.as_str()).collect();
+    if unsupported.is_empty() { Ok(()) } else { Err(format!("不支持的参数：{}。请按工具的 action 和字段重新调用。", unsupported.join("、"))) }
 }
 
 /// How a 「缺」 answer starts.

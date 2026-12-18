@@ -541,7 +541,7 @@
             "type": "number"
           },
           "currency": {
-            "description": "新加时 CNY/SGD/HKD/USD/JPY，没说不写",
+            "description": "CNY/SGD/HKD/USD/JPY，没说不写",
             "type": "string"
           },
           "day": {
@@ -549,11 +549,11 @@
             "type": "string"
           },
           "find": {
-            "description": "改时原备注或分类",
+            "description": "查找用的旧备注或分类",
             "type": "string"
           },
           "flow": {
-            "description": "新加时",
+            "description": "收支方向",
             "enum": [
               "out",
               "in"
@@ -565,7 +565,7 @@
             "type": "string"
           },
           "note": {
-            "description": "新加时备注",
+            "description": "新备注，编辑时空串清空",
             "type": "string"
           },
           "on": {
@@ -655,7 +655,7 @@
             "type": "string"
           },
           "note": {
-            "description": "新加时说明",
+            "description": "说明",
             "type": "string"
           },
           "parent": {
@@ -675,7 +675,7 @@
             "type": "string"
           },
           "title": {
-            "description": "新加时去掉时间词",
+            "description": "标题，去掉时间词；编辑时新标题",
             "type": "string"
           }
         },
@@ -689,7 +689,7 @@
   },
   {
     "function": {
-      "description": "新建 / 改投递（状态或加备注）",
+      "description": "新建 / 改投递",
       "name": "pomelo_write_job",
       "parameters": {
         "properties": {
@@ -701,11 +701,11 @@
             "type": "string"
           },
           "channel": {
-            "description": "新加时渠道",
+            "description": "渠道",
             "type": "string"
           },
           "company": {
-            "description": "新加时公司",
+            "description": "公司",
             "type": "string"
           },
           "day": {
@@ -713,19 +713,23 @@
             "type": "string"
           },
           "job": {
-            "description": "改时公司或岗位",
+            "description": "改时原公司或岗位",
             "type": "string"
           },
           "location": {
-            "description": "新加时城市",
+            "description": "城市",
+            "type": "string"
+          },
+          "new_note": {
+            "description": "编辑时整段替换，空串清空",
             "type": "string"
           },
           "note": {
-            "description": "备注",
+            "description": "新加时备注，编辑时追加",
             "type": "string"
           },
           "position": {
-            "description": "新加时岗位",
+            "description": "岗位",
             "type": "string"
           },
           "replace": {
@@ -747,7 +751,7 @@
   },
   {
     "function": {
-      "description": "新加书影；改状态、星级、年份",
+      "description": "新加 / 改书影",
       "name": "pomelo_write_work",
       "parameters": {
         "properties": {
@@ -759,11 +763,11 @@
             "type": "string"
           },
           "country": {
-            "description": "新加时国家",
+            "description": "国家",
             "type": "string"
           },
           "creator": {
-            "description": "新加时作者 / 导演",
+            "description": "作者 / 导演",
             "type": "string"
           },
           "kind": {
@@ -771,6 +775,10 @@
               "book",
               "film"
             ],
+            "type": "string"
+          },
+          "new_title": {
+            "description": "编辑时新名称",
             "type": "string"
           },
           "rating": {
@@ -786,11 +794,11 @@
             "type": "string"
           },
           "title": {
-            "description": "名称",
+            "description": "名称，编辑时原名称",
             "type": "string"
           },
           "type": {
-            "description": "新加时类型",
+            "description": "类型",
             "type": "string"
           },
           "year": {
@@ -835,7 +843,7 @@
   },
   {
     "function": {
-      "description": "新出行；清单加物品或勾上装好的",
+      "description": "新 / 改出行；清单加物品或勾装好",
       "name": "pomelo_write_trip",
       "parameters": {
         "properties": {
@@ -854,11 +862,11 @@
             "type": "array"
           },
           "depart_on": {
-            "description": "新加时出发日期",
+            "description": "出发日期",
             "type": "string"
           },
           "name": {
-            "description": "新加时目的地加天数",
+            "description": "目的地加天数；编辑时新名称",
             "type": "string"
           },
           "pack": {
