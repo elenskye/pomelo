@@ -27,6 +27,7 @@
 //!   (data.rs `year_writing`): kept whenever offered, the model writes nothing for it. 重要的时刻 (`writing-moments`): the
 //!   model picks 3–5 articles, a line copied from each (`quotes`, checked against the article's text here, else its first
 //!   sentence) and a postscript (`lines`). The articles' text is only in memory for this (`Snapshot::texts`), never saved.
+//! - Tabloid 1.1.2 (2.1.5): the same scenes; 钱 knows 日元 (JP¥). Runs made with 1.1.x are drawn with it.
 
 use super::context::{self, size, Counter};
 use super::data::{self, clip, md, rows, Access, YearMoney};
@@ -47,7 +48,7 @@ pub const MARK: &str = "【Atlas · 各幕】";
 /// The design new runs are made for: `<id>@<version>` of a release in src/vendor/pomelo/atlas/ (synced from
 /// visual-atelier schemes/pomelo/atlas/releases/). Changed when a newer design is adopted; old rows keep theirs (and are
 /// drawn with the newest release of their line, src/modules/atlas/designs.ts `resolve`).
-pub const DESIGN: &str = "tabloid@1.1.1";
+pub const DESIGN: &str = "tabloid@1.1.2";
 /// Records 序章 marks at most (pink stars).
 const MOVED: usize = 5;
 
