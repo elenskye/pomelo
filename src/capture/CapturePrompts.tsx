@@ -47,6 +47,8 @@ export default function CapturePrompts(props: { inputRef: Ref<HTMLInputElement>;
       await youziApi.copy(body);
       props.say("已复制");
       await youziApi.templateUsed(t.id);
+      tell();
+      void refresh();
     } catch (e) {
       fail(e);
     }
@@ -77,8 +79,8 @@ export default function CapturePrompts(props: { inputRef: Ref<HTMLInputElement>;
           </div>
           {all.length > 0 && (
             <div data-hand="field" data-r="12" data-seed="1302" className="flex min-h-0 flex-1 flex-col">
-              <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
-                <div className="px-1.5 py-1.5">
+              <div className="my-1.5 min-h-0 flex-1 overflow-y-auto rounded-control">
+                <div className="px-1.5">
                   {templateGroups(shown).map((g) => (
                     <div key={g.title} className="mb-1.5">
                       <p className="px-2 pt-1 pb-0.5 text-xs text-muted-foreground">{g.title}</p>

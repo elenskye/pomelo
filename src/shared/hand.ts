@@ -18,8 +18,10 @@ const WATCHED = ["data-hand", "data-seed", "data-fill", "data-tilt", "data-r", "
  *  each page (and in 问柚子's 小窗, a hand-drawn card itself): marked data-auto-card + data-hand="card" here (frame.css styles them). Menus, dialogs, pills and boxes
  *  smaller than a row are left alone; a box that scrolls keeps its overflow (its edge stays inside). */
 const AUTO = ":is(.pm-sheet, .pm-sidechat) .rounded-card.border.bg-card:not([data-hand]):not([data-no-hand])";
+const AUTO_MARKS = ["data-auto-card", "data-auto-scroll", "data-hand", "data-amp", "data-pad", "data-seed"];
 let autoSeed = 2000;
 function autoCards() {
+  for (const el of document.querySelectorAll("[data-auto-card]:not(.rounded-card.border.bg-card)")) for (const a of AUTO_MARKS) el.removeAttribute(a);
   for (const el of document.querySelectorAll<HTMLElement>(AUTO)) {
     if (el.closest("dialog,[role=menu],[role=listbox],[role=dialog],.pm-menu,[popover],.pm-panel")) continue;
     const r = el.getBoundingClientRect();
@@ -37,6 +39,31 @@ function autoCards() {
   }
 }
 
+/** React reuses an element whose next look has no frame (a Button going from default to ghost): data-hand goes, the
+ *  painted layer stays — and without the host's position it floats to the paper's corner as a black box. */
+function dropOrphans() {
+  for (const layer of document.querySelectorAll<HTMLElement>(":not([data-hand]) > [data-hand-painted]")) {
+    delete layer.parentElement!.dataset.handSig;
+    layer.remove();
+  }
+}
+
+/** WebKit, when a scroller's 12px scrollbar comes or goes: the box gets narrower, what's inside isn't laid out again
+ *  until something in it changes — and then the old painted edges stay on screen next to the new ones (two right edges).
+ *  So when that happens the contents are laid out at once and the layers in it painted anew. */
+const SCROLLERS = ":is([class*=overflow-y-auto], [class*=overflow-auto], .paper-scroll, .deskpage, .bin, .hiddenlist, .sres, .ar-rows, .ar-scroll, .ar-shelf-list, .brief-body, .txt):not(textarea, .cm-scroller)";
+const gutterOf = (el: HTMLElement) => el.offsetWidth - el.clientWidth;
+function relayout(el: HTMLElement) {
+  for (const layer of el.querySelectorAll<HTMLElement>("[data-hand-painted]")) {
+    delete layer.parentElement!.dataset.handSig;
+    layer.remove();
+  }
+  const had = el.style.paddingRight;
+  el.style.paddingRight = `${parseFloat(getComputedStyle(el).paddingRight) + 1}px`;
+  void el.offsetHeight;
+  el.style.paddingRight = had;
+}
+
 let started = false;
 /** Once, before the first render: paints now and whenever the page changes. */
 export function startHand() {
@@ -44,12 +71,32 @@ export function startHand() {
   started = true;
   const seen = new WeakSet<Element>();
   const ro = new ResizeObserver(() => schedule());
+  const gutters = new WeakMap<Element, number>();
+  const moved = new Set<HTMLElement>();
+  const scrollers = new ResizeObserver((all) => {
+    for (const { target } of all) {
+      const el = target as HTMLElement;
+      const now = gutterOf(el);
+      if (gutters.get(el) === now) continue;
+      gutters.set(el, now);
+      moved.add(el);
+      schedule();
+    }
+  });
   let queued = false;
   const run = () => {
     queued = false;
     const ns = window.Pomelo;
     if (!ns) return;
+    for (const el of document.querySelectorAll<HTMLElement>(SCROLLERS)) {
+      if (gutters.has(el)) continue;
+      gutters.set(el, gutterOf(el));
+      scrollers.observe(el);
+    }
+    for (const el of moved) if (el.isConnected) relayout(el);
+    moved.clear();
     autoCards();
+    dropOrphans();
     ns.paint(document.body);
     for (const el of document.querySelectorAll("[data-hand]")) {
       if (seen.has(el)) continue;

@@ -23,7 +23,7 @@ export function MdField(props: { value: string; onChange: (v: string) => void; l
       data-seed="1413"
     >
       <div
-        className="-mx-2.5 -my-1.5 min-h-0 flex-1 overflow-y-auto px-3 py-1.5"
+        className="-mx-2.5 -my-0.5 min-h-0 flex-1 overflow-y-auto px-3 py-0.5"
         onMouseDown={(e) => {
           if (e.target !== e.currentTarget) return;
           e.preventDefault();

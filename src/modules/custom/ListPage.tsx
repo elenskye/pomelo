@@ -148,7 +148,7 @@ function ListTable(props: { fields: Field[]; items: Item[]; selectedId: number |
   };
   return (
     <div className="rounded-card border bg-card">
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto rounded-card">
       <table className="w-full text-sm" style={{ minWidth: 240 + shown.length * 120 }}>
         <thead className="border-b text-xs text-muted-foreground">
           <tr>

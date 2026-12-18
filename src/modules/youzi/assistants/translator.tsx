@@ -160,7 +160,7 @@ export function TranslateOutput(props: { data: TranslateView; className: string 
           {copied ? <span className="text-xs">✓</span> : <Copy size={14} />}
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mb-1.5 min-h-0 flex-1 overflow-y-auto">
         <p className="selectable px-3 pb-3 font-reading text-[15px] leading-relaxed whitespace-pre-wrap">{data.output}</p>
       </div>
     </section>

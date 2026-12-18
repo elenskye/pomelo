@@ -57,7 +57,7 @@ function DiffBody(props: { d: Diff }) {
       </p>
     );
   return (
-    <div className="-m-1 max-h-96 overflow-auto p-1">
+    <div className="max-h-96 overflow-auto rounded-b-card">
       <div className="min-w-fit px-4 py-2 font-mono text-xs leading-relaxed">
         {d.lines.map((l, i) =>
           l.t === "hunk" ? (

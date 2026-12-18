@@ -1,6 +1,7 @@
 // 界面检查（docs/testing.md「界面检查」）：无头 Chrome 把 ?mock 的每一页和几个编辑面板走一遍，找
 //   board        盖在纸上的整块实心底（白板）          plain        浏览器画的直线框（不是手画的）
 //   frame-*      手画的边画在会滚、会裁的盒子里，或被外面裁掉   covers-frame 里面涂了底色的东西压在手画的边上
+//   orphan       元素已经不是手画的了，画过的那层还留着（飘成黑块）   scroll-past-frame 会滚的盒子伸出了套着它的手画框（字从框底穿出去）
 //   text-out / child-out  字、格子伸出框外                BLANK        整页白了
 // 用 visual-atelier 的 playwright-core 和装好的 Chrome（那边 npm ci 过）；`pnpm dev` 开着时：
 //   node scripts/ui-lint.mjs [地址=http://localhost:1420] [结果.json] [窗口=1440x900,1180x780] [配色=yellow] [明暗=light]
@@ -33,6 +34,7 @@ const EXTRA = [
   ['/atlas', 'a year', async (p) => p.getByRole('button', { name: /^时间穿梭：2025/ }).click({ timeout: 2000 })],
   ['/atlas', 'designs', async (p) => { const back = p.locator('.pm-page-head button', { hasText: '全部年份' }); if (await back.count()) await back.click(); await p.locator('.pm-page-head button', { hasText: '样式' }).click({ timeout: 2000 }); }],
   ['/finance', 'entry panel', async (p) => p.locator('.pm-sheet tbody tr').first().click({ timeout: 2000 })],
+  ['/finance', 'picked and done', async (p) => { await p.getByRole('button', { name: '多选', exact: true }).click({ timeout: 2000 }); await p.waitForTimeout(300); await p.getByRole('button', { name: '完成', exact: true }).click({ timeout: 2000 }); }],
   ['/finance', 'new entry', async (p) => p.getByRole('button', { name: '记一笔', exact: true }).click({ timeout: 2000 })],
   ['/finance/assets', 'account panel', async (p) => p.locator('.pm-sheet tbody tr').first().click({ timeout: 2000 })],
   ['/finance/import', 'imported', async (p) => { await p.getByRole('button', { name: '导入', exact: true }).click({ timeout: 2000 }); await p.waitForTimeout(2500); }],
@@ -42,6 +44,9 @@ const EXTRA = [
   ['/games', 'game panel', async (p) => p.locator('.pm-sheet tbody tr').last().click({ timeout: 2000 })],
   ['/jobs/table', 'job panel', async (p) => p.locator('.pm-sheet tbody tr').first().click({ timeout: 2000 })],
   ['/days', 'day panel', async (p) => p.locator('.pm-sheet [data-auto-card] button').first().click({ timeout: 2000 })],
+  // the 速记小窗 is its own page
+  ['/capture.html', 'note', async () => {}],
+  ['/capture.html', 'prompts', async (p) => p.getByText('提示词', { exact: true }).first().click({ timeout: 2000 })],
   // the drawers are only below xl (1280px); wider, both columns lie on the page
   ['/seeker/resume', 'drawer assistant', async (p) => p.viewportSize().width >= 1280 ? 'skip' : p.locator('.pm-page.front').getByRole('button', { name: '助手', exact: true }).click({ timeout: 2000 })],
   ['/seeker/resume', 'drawer materials', async (p) => p.viewportSize().width >= 1280 ? 'skip' : p.locator('.pm-page.front').getByRole('button', { name: '选材', exact: true }).click({ timeout: 2000 })],
@@ -60,7 +65,7 @@ const lint = () => {
   const sr = sheet.getBoundingClientRect();
   // 1. white boards: big opaque fills on the paper that aren't a painted card
   for (const el of sheet.querySelectorAll('*')) {
-    if (el.closest('[data-hand-painted]') || !vis(el)) continue;
+    if (el.closest('[data-hand-painted]') || el.matches('.cap') || !vis(el)) continue;
     if (el.closest('[data-hand]:not(.pm-sheet), [data-auto-card], .pm-panel, [role=dialog], dialog, [popover]') ) continue;
     const cs = getComputedStyle(el);
     if (alpha(cs.backgroundColor) < 0.85) continue;
@@ -106,6 +111,18 @@ const lint = () => {
       if (cut.length && !Object.values(ex).some((v) => v > 10) && !host.classList.contains('is-leaving')) out.push({ kind: 'frame-cut', el: name(host), by: name(a), cut: cut.join(' ') });
       break;
     }
+  }
+  // 8. a painted layer whose host is no longer hand-drawn (React reused the element): it floats as a black box
+  for (const p of root.querySelectorAll(':not([data-hand]) > [data-hand-painted]')) out.push({ kind: 'orphan', el: name(p.parentElement) });
+  // 9. a scroller reaching past the hand frame around it: what scrolls by shows outside the frame
+  for (const el of root.querySelectorAll('[data-hand] *')) {
+    const cs = getComputedStyle(el);
+    if (!/(auto|scroll)/.test(cs.overflowY + cs.overflowX) || !vis(el)) continue;
+    const host = el.closest('[data-hand=card], [data-hand=field], [data-auto-card]');
+    if (!host || host === el || host.matches('.pm-sheet') || el.closest('dialog, [popover]') !== host.closest('dialog, [popover]')) continue;
+    const r = host.getBoundingClientRect(), c = el.getBoundingClientRect();
+    const d = Math.max(c.right - r.right, r.left - c.left, c.bottom - r.bottom, r.top - c.top);
+    if (d > 0.5) out.push({ kind: 'scroll-past-frame', el: name(el), by: name(host), text: el.textContent.trim().slice(0, 20), d: Math.round(d) });
   }
   // 4. text past its frame
   const boxes = [...root.querySelectorAll('[data-hand]:not(.pm-sheet):not([data-hand=strike]):not([data-hand=pick]), .pm-seg, button')].filter(vis);
@@ -207,7 +224,7 @@ for (const [w, h] of sizes) {
     if (only && !only.includes(route)) continue;
     errs.length = 0;
     await page.goto('about:blank');
-    await page.goto(`${base}/?mock#${route}`);
+    await page.goto(route.endsWith('.html') ? `${base}${route}?mock&youzi=ready` : `${base}/?mock#${route}`);
     await page.waitForTimeout(1500);
     await page.evaluate(([pal, th]) => { document.documentElement.dataset.palette = pal; document.documentElement.dataset.theme = th; }, [palette, theme]);
     let ok = true;
