@@ -68,7 +68,7 @@
 - **附件**：Rust：`modules::attachments`。清理在开发版、测试和临时数据目录的打包版里不碰系统废纸篓，移进数据目录的 `attachments-trash/`。系统废纸篓那条路只有 `real_trash_takes_a_copy_under_its_own_name`（`--ignored`，往废纸篓放一个编的 `pomelo-trash-check.png`）试得到。
 - **柚子链接**：`?mock#/notes`、`#/articles`（`linksMock.ts`）；书影游面板的「记一条」、五花八门「游戏」清单的「搬到玩物有志」也查一遍。Rust：`modules::links`、`modules::games`。
 - **写字的框**（该怎么样见 `requirements.md`「图标库、写字的框」）：`?mock#/notes` 输入框里右键；Markdown 的在 `#/site` 的作品正文或写提示词的框里。Rust：`notes`。图标库：`#/todo` 的分组、目标，`#/notes` 的标签。
-- **导入账单**（Importer）：`?mock#/finance/import`，`&finance=images|dbs`（DBS 带一笔同额的已有记录，测候选）。Rust：`finance`、`importer`。
+- **导入账单**（Importer）：`?mock#/finance/import`，`&finance=images|dbs|import-errors`（DBS 带一笔同额的已有记录，测候选；`import-errors` 看报错）。Rust：`finance`、`importer`。
 - **一网打尽**：`?mock#/bookmarks`，拖动照 `requirements.md`「一网打尽」一样样试。Rust：`bookmarks`、`icons`。
 - **呦呦漫游**：`?mock#/site`，开发版先在页面上点「建副本」（副本和假远端见 `architecture.md`「呦呦漫游」）。Rust 在临时副本上跑：`real_site_sandbox`（整套发布，推到假远端）、`real_site_edit`（读了又存一个文件都不能变）、`real_site_server`。只读真文件夹：`real_site_read`、`real_yaml_like_js_yaml`。
 - **系统通知**：`?mock#/settings/general` 的「通知」。Rust：`notify`。真的通知：临时数据目录的打包版带 `POMELO_REAL_NOTIFY=1` 直接跑程序（看得到 `[notify]` 的日志），库里放一件今天到期的待办、`notify.at` 写早一点，开着 15 秒内弹；第一次会弹系统的允许框，要我本人点（和正式版共用），先告诉我。点通知打开那条要看真窗口。

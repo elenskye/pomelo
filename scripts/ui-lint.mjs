@@ -25,7 +25,7 @@ const ROUTES = ['/', '/todo', '/books', '/films', '/games', '/drawing', '/packin
 // (else a bare /finance shows the module's last page, an open panel stays over the next button, the mock keeps the last one's import)
 const EXTRA = [
   // 柚子手册's chapters (the default one is the route itself)
-  ...['技能', '提示词', '人格', '记忆本', '子对话模板', '提示词模板', '子代理', '看全文', '预设', '每处的预设', '本机服务', '隐私', 'MCP', '数据'].map((ch) => ['/youzi/handbook', ch, async (p) => p.getByRole('navigation', { name: '章' }).getByRole('button', { name: new RegExp(`^${ch}\\s*(内置的更新了)?$`) }).click({ timeout: 2000 })]),
+  ...['技能', '提示词', '人格', '记忆本', '子对话模板', '提示词模板', '子代理', '看全文', '预设', '每处的预设', '服务', '隐私'].map((ch) => ['/youzi/handbook', ch, async (p) => p.getByRole('navigation', { name: '章' }).getByRole('button', { name: new RegExp(`^${ch}\\s*(内置的更新了)?$`) }).click({ timeout: 2000 })]),
   ['/youzi/handbook', 'new profile', async (p) => { await p.getByRole('navigation', { name: '章' }).getByRole('button', { name: '预设', exact: true }).click({ timeout: 2000 }); await p.getByRole('button', { name: '新增预设' }).click({ timeout: 2000 }); }],
   ['/youzi/handbook', 'new model', async (p) => { await p.keyboard.press('Escape'); await p.waitForTimeout(300); await p.getByRole('navigation', { name: '章' }).getByRole('button', { name: '预设', exact: true }).click({ timeout: 2000 }); await p.getByRole('button', { name: '新增模型' }).click({ timeout: 2000 }); }],
   ['/youzi/chat', 'delegation', async (p) => { await p.getByPlaceholder('跟柚子说…').fill('委派：把「早上好」翻成日文，看看磁盘空间', { timeout: 2000 }); await p.keyboard.press('Enter'); await p.waitForTimeout(8000); await p.getByRole('button', { name: '展开' }).last().click({ timeout: 2000 }); }],
@@ -247,3 +247,5 @@ for (const [k, v] of Object.entries(by)) {
 }
 const errAll = report.filter((r) => r.errs.length).map((r) => `${r.size} ${r.route} ${r.state}: ${r.errs.slice(0, 3).join(' | ')}`);
 if (errAll.length) console.log('\n## errors\n' + errAll.join('\n'));
+const missed = report.filter((r) => r.state.endsWith('(not reached)')).map((r) => `${r.size} ${r.route} · ${r.state}`);
+if (missed.length) console.log('\n## not reached\n' + missed.join('\n'));
