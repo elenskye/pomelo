@@ -58,6 +58,8 @@ fn cases() -> Vec<Case> {
         plain("pub2md", true, Scene::Pub2md),
         // a table attached: Excel 工具箱's reads preloaded (mock mode: nothing that borrows Excel)
         Case { situation: Situation { ctx: skills::Ctx { tables: true, ..ctx(true, false, false, false) }, attachment_engines: vec!["excel".into()], ..Default::default() }, ..plain("chat_tables", true, Scene::Chat) },
+        // a deck attached: the engine's ppt_read and ppt_find preloaded with the files skill
+        Case { situation: Situation { ctx: ctx(true, false, false, false), attachment_engines: vec!["ppt".into()], ..Default::default() }, ..plain("chat_slides", true, Scene::Chat) },
         Case { situation: Situation { ctx: ctx(false, true, true, true), asked: vec![skills::WEB.into(), skills::BOOKS.into()], ..Default::default() }, ..plain("chat_kb_asked", true, Scene::Chat) },
         Case { situation: Situation { memo_groups: Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() }, ..plain("chat_main", true, Scene::Chat) },
         // 右侧小窗 TEMP on a module page: core resident + page's read/write preloaded + rest in directory

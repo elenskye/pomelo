@@ -11,12 +11,12 @@
 | 数据和柚子 | Rust + SQLite；柚子由 Rust 直接连云端模型、收流式回复 |
 | 读写文件 | 共用引擎 agent-engine（见下）；系统自带的 `sips`；见字如面的 PDF 用系统的 WebKit 排版，Word 自己写（`modules/articles/docx.rs`），不为它加依赖 |
 
-**引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 的 tag `v1.5.2`（开发中要用本机改动时临时加 `[patch]`，见 `CLAUDE.md`「引擎」）。编进来 engine-core（`encoding` 认文字编码，共用工具估算和目录格式）、engine-pdf（`pdfium` 补连字，静态链进 App，许可证随 App 带在 `THIRD_PARTY.txt`，`fake` 用于模拟 Mathpix）、engine-excel、engine-word。测试另用 engine-pdf 的 `samples`、engine-txt、engine-web（见 `testing.md`「柚子」）。
+**引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 的 tag `v1.6.0`（开发中要用本机改动时临时加 `[patch]`，见 `CLAUDE.md`「引擎」）。编进来 engine-core（`encoding` 认文字编码，共用工具估算和目录格式）、engine-pdf（`pdfium` 补连字，静态链进 App，许可证随 App 带在 `THIRD_PARTY.txt`，`fake` 用于模拟 Mathpix）、engine-excel、engine-word。测试另用 engine-pdf 的 `samples`、engine-txt、engine-web、engine-ppt（见 `testing.md`「柚子」）。
 
 **文件怎么读**：附件、知识库、Importer 读文件都经引擎，Pomelo 只把结果切成自己的段。
 - PDF：engine-pdf（`pdf.rs`）。Excel、CSV：engine-excel（附件 `office.rs`，Importer 的账单 `importer.rs`）。Word：engine-word（`word.rs` 的 `body`），.docx 照标题分段、表格留成表格；.doc（和其实是 RTF、ODT 的）引擎借系统的 `textutil` 读成纯文字；Pages 不读（引擎要借 Pages.app）。文字文件（.txt、.md）：engine-core 认编码（UTF-8、UTF-16、GBK、Big5 这些），认不出的拒收。
 - 网页：Pomelo 抓下来存成临时文件，交给装好的 `engine` 的 `web_extract` 抽正文（编码看抓取时的头）；开发版不抓、编一页。
-- 自己读的只剩引擎没有的：PowerPoint 的文字和图、Word 里嵌的图（按旁边的字说位置；引擎只按段号列）、图片缩小（`sips`）、见字如面导出 Word、TextPack 导入、Pub2MD 的 Mathpix 结果和报价前读 Word 存的页数。
+- 自己读的只剩这些：PowerPoint 附件的文字和图（切成段的那份；带着 .pptx 时另预带引擎的 `ppt_read`、`ppt_find`，柚子要位置、表格、备注、批注时自己调）、Word 里嵌的图（按旁边的字说位置；引擎只按段号列）、图片缩小（`sips`）、见字如面导出 Word、TextPack 导入、Pub2MD 的 Mathpix 结果和报价前读 Word 存的页数。
 
 **联网**：柚子的联网搜索就是引擎的 `web_tavily`（插件库里的「联网搜索」开着就给，同一插件还给 `web_extract`、`web_find`；正式版另有 `web_fetch`、`web_crawl`、`web_map`），Key 只在钥匙串、每次调用放进上下文交给引擎。引擎自己的 `web_search` 和 OpenAlex 的论文工具不给 Pomelo（引擎开关关着）。开发版和测试不连 Tavily：`web_tavily` 由 Pomelo 编三条结果、按一次基础搜索的价钱记在「查了」上；`web_find` 只能在存好的网页里找。Pub2MD 的 Meta 等没有自带搜索的服务查术语也走 `web_tavily`。
 
@@ -177,7 +177,7 @@
 - **问我**（`ask.rs`）：等回答期间生成位置一直占着；退出后的回答当新消息发，所以不存模型的中间状态。
 - **提示词清单**（`prompts.rs`）：改过的连当时内置的那份一起存（`base`），程序升级后内置的变了，手册里出点让我选「换成新的」或「保留我的」。
 - **技能**（`skills/`）：点名的在系统消息里写明必须先用（不用 `tool_choice: required`，有的服务不认）。我的技能只能勾对话能用的工具，定时任务只认开了「自动」的。
-- **引擎工具**（`skills/enginekit.rs`）来自装好的 `engine`（最低 1.5.2）。读清单和调用都交 `caller: "pomelo"` 和同一账本设置，正式版用共用账本，模拟用 `off`（引擎的默认开关：改 PDF、改文字、Word 的排版这些默认关着的写工具开发版里没有；测试用自己临时文件夹里的开关文件全打开）。引擎开关决定清单内容，插件和运行场景决定在哪里给。读到的清单留到退出。花钱照引擎的规矩，该问时先出「问我」卡片；花的钱连别的服务的（`extra_usage`）一起记，「查了」上写出花了多少；本月云端花费到了限额，花钱的引擎工具也不发。引擎没装或太旧，手册「技能」上写原因。
+- **引擎工具**（`skills/enginekit.rs`）来自装好的 `engine`（最低 1.6.0）。PPT 的九件里 pomelo 默认只开 `ppt_read`、`ppt_find`，跟着「文件」技能给；读清单和调用都交 `caller: "pomelo"` 和同一账本设置，正式版用共用账本，模拟用 `off`（引擎的默认开关：改 PDF、改文字、Word 的排版这些默认关着的写工具开发版里没有；测试用自己临时文件夹里的开关文件全打开）。引擎开关决定清单内容，插件和运行场景决定在哪里给。读到的清单留到退出。花钱照引擎的规矩，该问时先出「问我」卡片；花的钱连别的服务的（`extra_usage`）一起记，「查了」上写出花了多少；本月云端花费到了限额，花钱的引擎工具也不发。引擎没装或太旧，手册「技能」上写原因。
   - 文件名和路径的对照 Pomelo 自己做（`resolve` / `back_to_names`），不用引擎上下文的 `names`：要对照的还有知识库的显示名、这条回答改到一半的版本，自己做一处就够。
 - **查数据**（`data.rs`）：Rust 先查能不能读、能不能发云端，再查、截短交回。书影游按真实模块键鉴权和保存引用，钱来钱往的云端按收支、资产两块算，查询、页面、卡片、搜索结果各按自己那块挡。
 - **面板帮手**（`assist.rs`）：界面只传编号，回答读成字段再查一遍（日期真实、名字对上、链接是句子里写了的）。呦呦漫游「只帮忙、不读」（`HELP_ONLY`）。

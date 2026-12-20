@@ -67,10 +67,10 @@ fn tools_instructions_and_the_mock() {
     let all: Vec<&Skill> = SKILLS.iter().collect();
     let defs = tools(&all);
     // nine skills of one tool each, and the engine's tools (in tests the engine crates' own lists: PDF, web,
-    // Word, txt and Excel 工具箱; Excel's and Word's write tools give `items` since agent-engine 1.2.0, so they are on)
+    // Word, txt, Excel 工具箱 and the deck tools; Excel's and Word's write tools give `items` since agent-engine 1.2.0, so they are on)
     let cat = enginekit::catalog();
     let engine = &cat.tools;
-    assert!(engine.iter().filter(|(e, _)| e == "pdf").count() >= 7 && ["pdf", "web", "word", "txt", "excel"].iter().all(|k| engine.iter().any(|(e, _)| e == k)) && engine.iter().all(|(e, _)| ["pdf", "web", "word", "txt", "excel"].contains(&e.as_str())));
+    assert!(engine.iter().filter(|(e, _)| e == "pdf").count() >= 7 && ["pdf", "web", "word", "txt", "excel", "ppt"].iter().all(|k| engine.iter().any(|(e, _)| e == k)) && engine.iter().all(|(e, _)| ["pdf", "web", "word", "txt", "excel", "ppt"].contains(&e.as_str())));
     assert!(cat.has("excel_read") && cat.has("excel_edit"));
     // (联网搜索 is the engine's web_tavily since 2.1.4; 书单 and 影单检索 share one tool, so do the 题库 SKILLs: five of
     // their own)
@@ -82,7 +82,7 @@ fn tools_instructions_and_the_mock() {
     assert_eq!(qb["function"]["parameters"]["properties"]["category"]["enum"], json!(["general"]));
     assert!(qb["function"]["parameters"]["properties"].get("job").is_none() && qb["function"]["parameters"]["properties"].get("materials").is_none(), "{qb}");
     assert!(definition(&[]).is_none());
-    assert!(engine.iter().all(|(e, t)| is_tool(&t.name) && by_tool(&t.name).map(|s| s.key) == Some(match e.as_str() { "pdf" => PDF, "web" => WEB, "word" => WORD, "txt" => TEXT, _ => EXCEL }) && defs.iter().any(|d| d["function"]["name"] == t.name)));
+    assert!(engine.iter().all(|(e, t)| is_tool(&t.name) && by_tool(&t.name).map(|s| s.key) == Some(match e.as_str() { "pdf" => PDF, "web" => WEB, "word" => WORD, "txt" => TEXT, "ppt" => FILES, _ => EXCEL }) && defs.iter().any(|d| d["function"]["name"] == t.name)));
     assert!(defs.iter().any(|t| t["function"]["name"] == files::TOOL) && defs.iter().any(|t| t["function"]["name"] == KB_TOOL));
     // 读文件 / 查知识库 / 文本工具箱 only where the question has something for them; Word 和 Excel 工具箱 always
     // (it can also make a new document)

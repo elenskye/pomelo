@@ -1148,7 +1148,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1324,8 +1324,8 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine-core"
-version = "1.5.2"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.2#912d1ba2142c7dffc60fd86a7a7f46d785cef7ab"
+version = "1.6.0"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.6.0#cfbbaf0a2a8ada586f40e586c1127f718126f9b9"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -1341,8 +1341,8 @@ dependencies = [
 
 [[package]]
 name = "engine-excel"
-version = "1.5.2"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.2#912d1ba2142c7dffc60fd86a7a7f46d785cef7ab"
+version = "1.6.0"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.6.0#cfbbaf0a2a8ada586f40e586c1127f718126f9b9"
 dependencies = [
  "calamine",
  "encoding_rs",
@@ -1357,8 +1357,8 @@ dependencies = [
 
 [[package]]
 name = "engine-pdf"
-version = "1.5.2"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.2#912d1ba2142c7dffc60fd86a7a7f46d785cef7ab"
+version = "1.6.0"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.6.0#cfbbaf0a2a8ada586f40e586c1127f718126f9b9"
 dependencies = [
  "engine-core",
  "log",
@@ -1380,9 +1380,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-ppt"
+version = "1.6.0"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.6.0#cfbbaf0a2a8ada586f40e586c1127f718126f9b9"
+dependencies = [
+ "engine-core",
+ "engine-excel",
+ "engine-pdf",
+ "quick-xml",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "zip",
+]
+
+[[package]]
 name = "engine-txt"
-version = "1.5.2"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.2#912d1ba2142c7dffc60fd86a7a7f46d785cef7ab"
+version = "1.6.0"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.6.0#cfbbaf0a2a8ada586f40e586c1127f718126f9b9"
 dependencies = [
  "encoding_rs",
  "engine-core",
@@ -1394,8 +1410,8 @@ dependencies = [
 
 [[package]]
 name = "engine-web"
-version = "1.5.2"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.2#912d1ba2142c7dffc60fd86a7a7f46d785cef7ab"
+version = "1.6.0"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.6.0#cfbbaf0a2a8ada586f40e586c1127f718126f9b9"
 dependencies = [
  "chardetng",
  "dom_query",
@@ -1413,8 +1429,8 @@ dependencies = [
 
 [[package]]
 name = "engine-word"
-version = "1.5.2"
-source = "git+https://github.com/elenskye/agent-engine?tag=v1.5.2#912d1ba2142c7dffc60fd86a7a7f46d785cef7ab"
+version = "1.6.0"
+source = "git+https://github.com/elenskye/agent-engine?tag=v1.6.0#cfbbaf0a2a8ada586f40e586c1127f718126f9b9"
 dependencies = [
  "engine-core",
  "engine-pdf",
@@ -1473,7 +1489,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2273,7 +2289,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.61.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -2922,7 +2938,7 @@ dependencies = [
  "png",
  "serde",
  "thiserror 2.0.21",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -3530,7 +3546,7 @@ dependencies = [
  "console_log",
  "itertools",
  "js-sys",
- "libloading 0.7.4",
+ "libloading 0.8.9",
  "log",
  "maybe-owned",
  "once_cell",
@@ -3691,7 +3707,7 @@ dependencies = [
 
 [[package]]
 name = "pomelo"
-version = "2.1.6"
+version = "2.1.7"
 dependencies = [
  "argon2",
  "block2",
@@ -3699,6 +3715,7 @@ dependencies = [
  "engine-core",
  "engine-excel",
  "engine-pdf",
+ "engine-ppt",
  "engine-txt",
  "engine-web",
  "engine-word",
@@ -4198,7 +4215,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4621,7 +4638,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5228,10 +5245,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5569,7 +5586,7 @@ dependencies = [
  "png",
  "serde",
  "thiserror 2.0.21",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5610,7 +5627,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6067,7 +6084,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6088,7 +6105,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "raw-window-handle",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "windows-version",
 ]
 
@@ -6862,7 +6879,7 @@ dependencies = [
  "memchr",
  "nix",
  "typed-path",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "zeroize",
  "zopfli",
 ]

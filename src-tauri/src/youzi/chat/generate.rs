@@ -291,12 +291,13 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
     // the 记忆本 is written in the main conversation and a 子对话 with 写记忆; a 子对话 has the groups it ticked
     // a 委派's own conversation has nobody to answer 问我 either; a 临时会话 doesn't delegate
     let ((groups, memo_groups), temp) = app.state::<AppState>().youzi.with_db(|c| Ok((session_tools(c, shared.session_id)?, is_temp(c, shared.session_id)))).unwrap_or(((None, None), false));
-    let attachment_engines: Vec<String> = ["pdf", "word", "excel", "txt"]
+    let attachment_engines: Vec<String> = ["pdf", "word", "excel", "ppt", "txt"]
         .into_iter()
         .filter(|e| match *e {
             "pdf" => materials.iter().any(|m| skills::files::ext_of(&m.name) == "pdf"),
             "word" => materials.iter().any(|m| super::super::office::is_doc(&skills::files::ext_of(&m.name))),
             "excel" => materials.iter().any(|m| super::super::office::is_table(&skills::files::ext_of(&m.name))),
+            "ppt" => materials.iter().any(|m| super::super::office::is_slides(&skills::files::ext_of(&m.name))),
             "txt" => has("txt") && materials.iter().any(|m| super::super::drafts::fits_text(&m.name)),
             _ => false,
         })

@@ -777,7 +777,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.name != load::TOOL).filter(|sp| sp.scenes.contains(&scene) && (s.allows(sp) || ticked.contains(&sp.name))).filter_map(|sp| (sp.define)(&o)).collect();
     // the installed engine's tools that go with these skills (this is where a reply reads its list)
     let keys: Vec<&str> = skills_now.iter().map(|sk| sk.key).collect();
-    tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables || s.loaded.attachments.iter().any(|e| e == "excel"), docs: s.ctx.docs || s.loaded.attachments.iter().any(|e| e == "word") }));
+    tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables || s.loaded.attachments.iter().any(|e| e == "excel"), docs: s.ctx.docs || s.loaded.attachments.iter().any(|e| e == "word"), slides: s.attachment_engines.iter().chain(&s.loaded.attachments).any(|e| e == "ppt") }));
     keep_payable(env, &mut tools);
     if scene == Scene::Worker {
         // Worker: the toolboxes list and read only; nothing that costs money by the call (nobody to ask) but 联网搜索's

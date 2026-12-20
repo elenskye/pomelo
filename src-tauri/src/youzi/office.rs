@@ -119,6 +119,11 @@ pub fn is_doc(ext: &str) -> bool {
     matches!(ext, "docx" | "docm" | "dotx" | "dotm" | "doc" | "rtf" | "odt")
 }
 
+/// A deck the engine's ppt_read and ppt_find read (the installed `engine`, 1.6.0 on); .pptx is the one Pomelo takes.
+pub fn is_slides(ext: &str) -> bool {
+    ext == "pptx"
+}
+
 /// Every worksheet with content of a spreadsheet, CSV or TSV file (engine-excel).
 pub fn read_table(path: &Path, _ext: &str) -> Result<Vec<Sheet>, String> {
     use engine_excel::{Book, Open, SheetKind};

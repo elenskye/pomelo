@@ -58,7 +58,7 @@ pub const AUTHOR: &str = "柚子";
 pub const ID_ACCOUNT: &str = "mathpix-id";
 pub const KEY_ACCOUNT: &str = "mathpix-key";
 /// The lowest `engine` this Pomelo works with.
-pub const MIN_VERSION: &str = "1.5.2";
+pub const MIN_VERSION: &str = "1.6.0";
 /// A page's text attachment inlined at most (characters).
 const INLINE_CHARS: usize = 6000;
 /// A list that couldn't be read is read again after this long.
@@ -218,12 +218,13 @@ pub fn built_in_manifest() -> Manifest {
     use engine_core::runtime::RemoteSpec;
     let remote = |engine: &str, specs: Vec<ToolSpec>| specs.into_iter().map(|spec| RemoteSpec { spec, engine: engine.into() }).collect::<Vec<_>>();
     let kit = engine_pdf::tools::toolkit_with_mathpix(engine_pdf::mathpix::Options::default());
-    // The installed `engine`'s order: pdf, web, word, txt, excel.
+    // The installed `engine`'s order: pdf, web, word, txt, excel, ppt.
     let mut tools = remote("pdf", kit.manifest().to_vec());
     tools.extend(remote("web", engine_web::tools::manifest()));
     tools.extend(remote("word", engine_word::tools::manifest()));
     tools.extend(remote("txt", engine_txt::tools::manifest()));
     tools.extend(remote("excel", engine_excel::tools::manifest()));
+    tools.extend(remote("ppt", engine_ppt::tools::manifest()));
     Manifest { version: engine_core::VERSION.into(), features: Default::default(), tools, skipped: vec![] }
 }
 
@@ -333,6 +334,7 @@ pub fn skill_of(name: &str) -> &'static str {
         Some("txt") => TEXT,
         Some("excel") => EXCEL,
         Some("web") => WEB,
+        // (ppt_read and ppt_find go with reading an attachment: `Offer::slides`)
         _ => FILES,
     }
 }
@@ -366,17 +368,19 @@ pub struct Offer {
     pub tables: bool,
     /// Has a Word document to read or change (`skills::Ctx::docs`): else Word 工具箱 only makes a new one (word_create).
     pub docs: bool,
+    /// Has a deck among this question's files: else none of the engine's ppt_* tools.
+    pub slides: bool,
 }
 
 /// `definitions` for this reply: mock mode without what borrows Excel or Word (`BORROWS`, `recalc`), a model that can't
 /// see images without page images, a scene that may not propose without the write tools, no table without Excel's but
-/// excel_create, no document without Word's but word_create.
+/// excel_create, no document without Word's but word_create, no deck without the ppt tools.
 pub fn offered(skill_keys: &[&str], o: Offer) -> Vec<Value> {
     let mut defs = definitions(skill_keys);
     defs.retain(|d| {
         let n = d["function"]["name"].as_str().unwrap_or("");
         let engine = known().get(n).map(|(e, _)| e.clone()).unwrap_or_default();
-        (o.real || !BORROWS.contains(&n)) && (o.cloud || !PAGES.contains(&n)) && (o.writes || !writes(n)) && (o.tables || engine != "excel" || FROM_NOTHING.contains(&n)) && (o.docs || engine != "word" || FROM_NOTHING.contains(&n))
+        (o.real || !BORROWS.contains(&n)) && (o.cloud || !PAGES.contains(&n)) && (o.writes || !writes(n)) && (o.tables || engine != "excel" || FROM_NOTHING.contains(&n)) && (o.docs || engine != "word" || FROM_NOTHING.contains(&n)) && (o.slides || engine != "ppt")
     });
     if !o.real {
         for d in &mut defs {
@@ -829,7 +833,11 @@ mod tests {
         let names: Vec<&str> = defs.iter().filter_map(|d| d["function"]["name"].as_str()).collect();
         assert!(names.contains(&"pdf_read") && names.contains(&"pdf_find") && names.contains(&"pdf_mathpix"), "{names:?}");
         assert!(names.contains(&"pdf_edit") && names.contains(&"pdf_split"), "{names:?}");
-        assert!(definitions(&[FILES]).is_empty());
+        // the files skill has the deck tools, given only with a deck (`Offer::slides`)
+        let with = |slides: bool| -> Vec<String> { offered(&[FILES], Offer { real: false, cloud: true, writes: true, tables: false, docs: false, slides }).iter().filter_map(|d| d["function"]["name"].as_str().map(String::from)).collect() };
+        assert!(with(false).is_empty(), "{:?}", with(false));
+        assert!(with(true).iter().all(|n| n.starts_with("ppt_")) && ["ppt_read", "ppt_find"].iter().all(|n| with(true).iter().any(|w| w == n)), "{:?}", with(true));
+        assert_eq!(skill_of("ppt_read"), FILES);
         assert_eq!(skill_of("pdf_read"), PDF);
         assert!(metered("pdf_mathpix") && !metered("pdf_mathpix_quote"));
     }
@@ -878,8 +886,8 @@ mod tests {
         let bin = dir.join("engine");
         std::fs::write(&bin, r#"#!/bin/sh
 case "$1" in
-    version) printf '%s\n' '{"version":"1.5.2"}' ;;
-    tools) cat > "$0.tools.json"; printf '%s\n' '{"version":"1.5.2","tools":[]}' ;;
+    version) printf '%s\n' '{"version":"1.6.0"}' ;;
+    tools) cat > "$0.tools.json"; printf '%s\n' '{"version":"1.6.0","tools":[]}' ;;
     call) cat > "$0.call.json"; printf '%s\n' '{"text":"ok"}' ;;
     *) exit 1 ;;
 esac
@@ -948,6 +956,20 @@ esac
         // 停止 before it starts: the call ends as cancelled, nothing is read
         let stopped = super::call_with(&cat, "pdf_read", &json!({ "file": "合同.pdf", "pages": [1] }), &all, &keys, app_and_ledger(Mode::Mock), false, &|| true).unwrap();
         assert!(matches!(&stopped, Called::Failed(e) if e.kind == "cancelled"), "{stopped:?}");
+    }
+
+    /// ppt_read and ppt_find on engine-ppt's sample deck, by the name the model was given.
+    #[test]
+    fn reads_and_finds_in_a_deck() {
+        let Some(cat) = installed_for_tests() else { return };
+        let dir = crate::db::tests::temp_dir("enginekit-deck");
+        let (_, deck) = engine_ppt::samples::all().into_iter().find(|(n, _)| *n == "report.pptx").unwrap();
+        std::fs::write(dir.join("a.pptx"), deck).unwrap();
+        let all = vec![Allowed { id: "汇报.pptx".into(), path: dir.join("a.pptx"), artifact: Some(1), kb: None }];
+        let Ok(Called::Done(read)) = run(&cat, "ppt_read", &json!({ "file": "汇报.pptx" }), &all, &Keys::default()) else { panic!("ppt_read") };
+        assert!(read.text.contains("潮间带沉积物调查") && read.text.contains("12 页"), "{}", read.text);
+        let Ok(Called::Done(found)) = run(&cat, "ppt_find", &json!({ "file": "汇报.pptx", "query": "潮位与含水率" }), &all, &Keys::default()) else { panic!("ppt_find") };
+        assert!(found.data["hits"].as_array().is_some_and(|h| h.iter().any(|x| x["location"]["page"] == 5)), "{}", found.text);
     }
 
     /// pdf_find on engine-pdf's sample: 繁體 against 简体, a sentence across a line break, and a scanned page

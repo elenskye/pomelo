@@ -366,7 +366,7 @@ fn a_card_from_before_says_it_cant_be_written() {
 
 #[test]
 fn mock_mode_never_borrows_excel() {
-    let o = enginekit::Offer { real: false, cloud: true, writes: true, tables: true, docs: true };
+    let o = enginekit::Offer { real: false, cloud: true, writes: true, tables: true, docs: true, slides: false };
     for d in enginekit::offered(&[crate::youzi::skills::EXCEL, crate::youzi::skills::WORD], o) {
         let n = d["function"]["name"].as_str().unwrap();
         assert!(!enginekit::BORROWS.contains(&n), "{n}");

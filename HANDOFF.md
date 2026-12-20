@@ -4,7 +4,7 @@
 
 ## 现在
 
-- **正式版是 2.1.6**（12-19 装）：钉 agent-engine `v1.5.2`，装着的 `engine` 也是 1.5.2。没有新 migration，旧数据不变。
+- **正式版是 2.1.7**（12-20 装）：钉 agent-engine `v1.6.0`，装着的 `engine` 也是 1.6.0。没有新 migration，旧数据不变。只多了一样：对话里带着 .pptx 时预带引擎的 `ppt_read`、`ppt_find`（PPT 别的工具 pomelo 默认关着，`engine callers` 看）。
 - **工具**（规范正本是引擎的 `docs/tool-spec.md`）：主对话常驻 32 件、约 8,700 token（上限 9,000），低频的和引擎工具箱进 `pomelo_tools` 的目录、用前按名加载；小窗只带核心和当前页那个模块的查和写。旧工具名（旧消息、你改过的提示词、你的技能、没确认的卡片）照旧认。
 - **引擎的开关**在引擎的共用账本里，不在仓库里（`engine callers` 看）。12-17 在这台 Mac 上给 pomelo 打开了改文件的 14 个：`pdf_edit`、`pdf_redact`、`pdf_searchable`、`pdf_compose_images`、`pdf_assemble`、`pdf_split`、`txt_edit`、`word_format`、`word_style`、`word_clean`、`word_compare`、`word_note`、`word_ref`、`word_math_edit`。`web_search` 和 OpenAlex 的四个关着。换机器、清了账本要重开（`engine callers set pomelo <工具> on`）。
 - **本机服务**（`~/Documents/Studio/LLM`，MLX 的向量、重排）：Pomelo 打开时没起就启动，退出时不停（Pith 也要用）；手册「服务」里留着启停。
@@ -27,7 +27,7 @@
   - PDF、文本的改文件工具和 `web_tavily` 经引擎的真路；Pub2MD 查术语改走 `web_tavily` 只编译过。
 - **写字的框里画出来的小东西都不可选**（`.ar-text [data-pv]` 的 `user-select: none`）：可选的不可编辑单元落在框的最开头或最末尾，WebKit 的 ⌘A 就只剩一个光标。新加的预览单元照 `bear.ts` 的 `pv()` 写就带上了。
 - **Safari 的测试台**要 Safari 真在最前面、看得见才交结果；站主在用电脑时会被切到后面，两分钟超时不等于卡死，等空了再跑。
-- **测试真调装着的 `engine`**（要 1.5.2 以上，旧的没有工具目录）；引擎出了新版先装新的 `engine` 再跑 `pnpm check`。
+- **测试真调装着的 `engine`**（要 1.6.0 以上）；引擎出了新版先装新的 `engine` 再跑 `pnpm check`。
 - **离开前问一句**包的是 react-router 的 `UNSAFE_NavigationContext`（`app/leave.tsx`）：升 react-router 后在 `?mock` 里改一个面板再换页，看还问不问。新加要点「保存」的编辑记得 `useLeaveGuard`。
 - **清理附件**：正式版移到系统废纸篓（按原来的名字），开发版、测试和临时数据目录的打包版移进数据目录的 `attachments-trash/`；库里那一行留着（「不在这台 Mac 上」），编号不重用，同一个文件再加进来接回原来那一行。
 - **云端 MCP**：elenskye.com 的 DNS 在 Cloudflare，`mcp.elenskye.com` 指隧道 `pomelo`，用 Homebrew 的 `cloudflared` 和 `~/.cloudflared` 里的登录。只认 Muse 的登录回跳（`MUSE_HOSTS`）。
