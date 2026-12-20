@@ -16,6 +16,8 @@
 
 ## 要留意
 
+- **PPT（2.1.7）**：`ppt_read`、`ppt_find` 没在真模型上试过（测试经装着的 `engine` 读、找过样本）。它们跟着「文件」技能、只在这一问带着 .pptx 时给；知识库里的 .pptx 照旧只有 Pomelo 自己切的段。PPT 的写工具 pomelo 默认关着：以后在 `engine callers` 打开了，也只在带着 .pptx 时才给，`ppt_create` 没接「不带文件也能新建」（Excel、Word 的 `FROM_NOTHING` 那样），要用先补这一处。
+- **刚装新 `engine` 后第一遍 `pnpm check`** 里两条经引擎找 PDF 的测试没成（`finds_traditional_across_lines_and_on_scans`、`an_attached_pdf_is_read_with_the_pdf_tools_and_cited_by_page`），之后三遍全过、单独跑也过，没抓到引擎交回的错；再出现就单独跑这两条看。
 - **2.1.6 没用真模型走过的**（测试和模拟都过了）：导入账单的回复多了一栏「哪几行不是交易」（`nonTransactions`），没读成的块和漏掉的行会自己再读一次，多花一两次请求；柚子改备注、币种、任务标题这些新能改的项目；各助手的回复写到一半断了、被审核拦下，现在当作没成、说明原因，以前会当成写完了。
 - **按需加载**：加载过哪些记在 `run_queries`（`pomelo_tools` / `loaded`，预带的那条不显示），重开、切分支照它恢复，整理后掉出窗口的自己卸载。真模型验过主对话（`real_loading`，编的数据；DeepSeek Flash、Sonnet 各五句）：建定时任务、开子对话、新建 Excel 都先加载再调，记账、查投递直接调。**没用真模型走过的**：带附件的预带、小窗、定时任务和 Worker 的加载、整理后卸载。正式版里柚子要是说「没有这个功能」，多半是没去翻目录，改 `prompts.rs` 的底线那一句或 `tools/load.rs` 里那件的目录行。
 - **带齐四类附件时**工具定义比基础多约 5,750 token（13 件读工具 4,636，加上目录从 6 行长到 50 多行的 1,128）；预算测试照这个数卡（`tools::tests::main_tool_budget`）。
