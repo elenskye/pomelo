@@ -11,6 +11,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { askDiscard } from "@/app/leave";
 import { moduleById } from "@/app/modules";
 import { usePageContext } from "@/app/pageContext";
 import { useSubNav, useSubPage } from "@/app/subpage";
@@ -322,8 +323,12 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     if (article?.locked && vault && (vault.state === "open") !== article.open) void qc.invalidateQueries({ queryKey: oneKey(article.id) });
   }, [vault?.state]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // what is written is saved before anything takes the editor away or acts on its article; a save that failed keeps
+  // it (the toast said why) unless the user drops the words it couldn't save
+  const kept = async () => (await editor.current?.flush()) !== false;
+  const settled = async () => (await kept()) || askDiscard();
   const open = async (id: number | null) => {
-    await editor.current?.flush();
+    if (!(await settled())) return;
     setPicked([]);
     setFresh(null);
     setMade((x) => (x && x.id === id ? x : null));
@@ -331,7 +336,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     setEditorKey((k) => k + 1);
   };
   const create = async () => {
-    await editor.current?.flush();
+    if (!(await settled())) return;
     setPicked([]);
     setSel(null);
     setMade(null);
@@ -339,7 +344,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     setEditorKey((k) => k + 1);
   };
   const go = async (v: View | null, t: string | null = null) => {
-    await editor.current?.flush();
+    if (!(await settled())) return;
     setPicked([]);
     setView(v ?? "all");
     setTag(t);
@@ -357,7 +362,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   selRef.current = sel;
   const click = (id: number) => async (e: React.MouseEvent) => {
     if (e.metaKey || e.shiftKey) {
-      await editor.current?.flush();
+      if (!(await settled())) return;
       const base = picked.length ? picked : sel !== null ? [sel] : [];
       if (e.shiftKey && sel !== null) {
         const ids = rows.map((r) => r.id);
@@ -438,7 +443,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
           if (id === selRef.current) void open(null);
         };
       }
-      if (id === selRef.current) await editor.current?.flush();
+      if (id === selRef.current && !(await kept())) return null;
       return async () => {
         await m.trash.mutateAsync(id);
         toast("已移到废纸篓");
@@ -452,12 +457,12 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     try {
       if (what === "pin" || what === "unpin") await m.update.mutateAsync({ id: a.id, patch: { pinned: what === "pin" } });
       if (what === "archive" || what === "unarchive") {
-        await editor.current?.flush();
+        if (a.id === selRef.current && !(await kept())) return;
         await m.update.mutateAsync({ id: a.id, patch: { archived: what === "archive" } });
         toast(what === "archive" ? "已归档" : "已放回全部笔记");
       }
       if (what === "lock" || what === "unlock") {
-        await editor.current?.flush();
+        if (a.id === selRef.current && !(await kept())) return;
         const status = await vaultApi.status();
         if (status.state === "new") return toast("先在芝麻开门里设好主密码", "error");
         if (status.state !== "open") {
@@ -469,7 +474,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
         toast(what === "lock" ? "已加密" : "已取消加密");
       }
       if (what === "trash") {
-        await editor.current?.flush();
+        if (a.id === selRef.current && !(await kept())) return;
         await m.trash.mutateAsync(a.id);
         toast("已移到废纸篓");
         if (a.id === selRef.current) void open(null);
@@ -505,7 +510,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
               label: "导出…",
               icon: <FileOutput size={14} />,
               onSelect: async () => {
-                if (a.id === selRef.current) await editor.current?.flush();
+                if (a.id === selRef.current && !(await kept())) return;
                 setExporting({ target: { ids: [a.id] }, label: `「${a.title || "无标题"}」· 1 篇` });
               },
             },
@@ -550,7 +555,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
         <IconButton
           label="导出"
           onClick={async () => {
-            await editor.current?.flush();
+            if (!(await kept())) return;
             setExporting({ target: { ids: [a.id] }, label: `「${a.title || "无标题"}」· 1 篇` });
           }}
         >

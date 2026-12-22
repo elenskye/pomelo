@@ -22,6 +22,7 @@ import { pickAttachments } from "@/shared/attachments/Attachments";
 import { useAttachTarget } from "@/shared/attachments/target";
 import { offsetOf } from "@/shared/editor/editable";
 import { LiveText, type Format, type LiveTextHandle, type Suggest } from "@/shared/editor/LiveText";
+import { useLeaveGuard } from "@/app/leave";
 import { errorText, useToast } from "@/shared/feedback";
 import { api } from "@/shared/ipc";
 import {
@@ -65,7 +66,8 @@ export type BarMode = "always" | "select";
 export type Look2 = { size: number; leading: number; para: number; width: number | null; bar: BarMode };
 
 export type EditorHandle = {
-  flush: () => Promise<void>;
+  /** Saves what is written; false: it couldn't be saved (said in a toast) — whoever is about to take the editor away asks first. */
+  flush: () => Promise<boolean>;
   /** 书架: something dragged over the text at (x, y) — shows where it would go (a line between paragraphs); false: not over the text. */
   dropHint: (x: number, y: number) => boolean;
   /** Puts `line` there as a paragraph of its own (one ⌘Z step); false: not over the text. */
@@ -133,7 +135,11 @@ export const ArticleEditor = forwardRef<
   // ---------- saving ----------
   // one save at a time, in the order asked: the commands run off the main thread (articles.rs), so two sent at once
   // could land the other way round. A save waiting its turn takes the text as it is by then.
-  const saving = useRef<Promise<void>>(Promise.resolve());
+  const saving = useRef<Promise<boolean>>(Promise.resolve(true));
+  // the last save failed and its text is still only here: leaving the page asks (leave.tsx), as ArticlesPage does
+  // before another article takes this editor's place
+  const failed = useRef(false);
+  useLeaveGuard(() => failed.current && textRef.current !== saved.current);
   const save = () => {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
@@ -149,12 +155,12 @@ export const ArticleEditor = forwardRef<
   const saveNow = async () => {
     const content = textRef.current;
     if (creating.current) await creating.current;
-    if (content === saved.current) return;
+    if (content === saved.current) return !(failed.current = false);
     const used = namesIn(content);
     const attachments = [...filesRef.current.values()].filter((f) => used.has(f.name)).map((f) => f.id);
     try {
       if (id.current === null) {
-        if (content === (props.seed ?? "") || !content.replace(/^#{1,6}[ \t]*$/gm, "").trim()) return;
+        if (content === (props.seed ?? "") || !content.replace(/^#{1,6}[ \t]*$/gm, "").trim()) return true;
         const job = articlesApi.create({ content, attachments }).then((a) => {
           id.current = a.id;
           saved.current = content;
@@ -170,9 +176,13 @@ export const ArticleEditor = forwardRef<
       }
       void qc.invalidateQueries({ queryKey: ARTICLES_KEY, predicate: (q) => q.queryKey[1] !== "one" });
       linksChanged(qc);
+      failed.current = false;
+      return true;
     } catch (e) {
       creating.current = null;
+      failed.current = true;
       toast(errorText(e), "error");
+      return false;
     }
   };
   const saveRef = useRef(save);
@@ -228,7 +238,8 @@ export const ArticleEditor = forwardRef<
       return true;
     },
   }));
-  useEffect(() => () => void saveRef.current(), []);
+  // gone with a save that failed: asked and dropped on the way out, not tried (and reported) once more
+  useEffect(() => () => void (failed.current || saveRef.current()), []);
   // a new one: the caret at the end of its first line (the heading)
   useEffect(() => {
     if (props.article || props.readOnly || props.seed === undefined) return;
@@ -389,7 +400,7 @@ export const ArticleEditor = forwardRef<
   // 流程图 / 脚注 into 插入, the five callouts, a table's rows and columns, 柚子
   extra.current = () => {
     const out: Format[] = [
-      { label: "公式", group: "插入", act: () => insertBlock("$\nE = mc^2\n$", 3) },
+      { label: "公式", group: "插入", act: () => insertBlock("$$\nE = mc^2\n$$", 3) },
       { label: "流程图", group: "插入", act: () => insertBlock("```mermaid\nflowchart LR\n  开始 --> 结束\n```", 11) },
       { label: "脚注", group: "插入", act: footnote },
       ...Object.entries(CALLOUTS).map(([k, c]): Format => ({ label: c.label, group: "提示框", icon: <CalloutIcon name={c.icon} />, act: () => insertBlock(`> [!${k.toUpperCase()}]\n> `, `> [!${k.toUpperCase()}]\n> `.length) })),
