@@ -161,7 +161,7 @@ impl Request {
             }
             let done: Vec<_> = queries.iter().filter(|q| q.state == super::own::DONE && allowed(q)).map(|q| q.label.replace(['\r', '\n'], " ")).collect();
             if !done.is_empty() {
-                m.content.push_str(&format!("\n\n【这一轮已经做成的】\n{}", done.join("\n")));
+                m.content.push_str(&format!("\n\n【这一轮调用工具做成的，没调用工具就没做成】\n{}", done.join("\n")));
             }
         }
     }
@@ -447,8 +447,8 @@ mod tests {
         ]);
         req.with_lookups(|q| access.may_send(q));
         assert_eq!(req.history[0].content, "问题");
-        assert_eq!(req.history[1].content, "问题\n\n【回答这个问题时查到的柚儿园数据，之后可能有变化】\n### 搜索\n查到的内容\n\n【这一轮已经做成的】\n关闭定时任务「早报」\n记下了：偏好");
-        assert_eq!(req.history[2].content, "问题\n\n【这一轮已经做成的】\n关闭定时任务「早报」");
+        assert_eq!(req.history[1].content, "问题\n\n【回答这个问题时查到的柚儿园数据，之后可能有变化】\n### 搜索\n查到的内容\n\n【这一轮调用工具做成的，没调用工具就没做成】\n关闭定时任务「早报」\n记下了：偏好");
+        assert_eq!(req.history[2].content, "问题\n\n【这一轮调用工具做成的，没调用工具就没做成】\n关闭定时任务「早报」");
     }
 
     #[test]
