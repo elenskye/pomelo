@@ -51,7 +51,7 @@ export const LIST = /^(\s*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?(.*)$/;
 const QUOTE = /^(\s*(?:>[ \t]?)+)(.*)$/;
 const FENCE = /^(\s*)(`{3,}|~{3,})\s*([^`\s]*)?.*$/;
 const RULE = /^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$/;
-const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const TABLE_SEP = /^(?=.*(?:\||--))\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/; // one - is enough beside a | (alone it is a list item)
 const FOOTDEF = /^(\[\^[^\]\s]+\]:)([ \t]*)(.*)$/;
 // a target ends at `)` or plain white space (not `\s`: a name an older import wrote with a raw no-break space is one name, as articles.rs `names_in` reads it)
 const IMAGE_ONLY = /^\s*!\[([^\]]*)\]\(([^) \t\n]+)(?:\s+"[^"]*")?\)\s*$/;

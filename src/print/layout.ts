@@ -3,7 +3,7 @@
 // top of the first page, then cut into A4 pages (1 CSS px = 1 pt) line by line: a heading never ends a page, a gap
 // never starts one, a picture / formula / diagram stays whole (scaled to fit the page). Two looks (print.css):
 // 柚儿园 and 印刷. Word gets the same lines as blocks and runs (docx.rs); formulas and diagrams as pictures.
-import { CALLOUTS, LIST, blocks, drawDoc, fencedLines, type Look } from "@/modules/articles/bear";
+import { CALLOUTS, LIST, blocks, drawDoc, type Look } from "@/modules/articles/bear";
 import { diagramReady, renderCode, renderMath } from "@/modules/articles/render";
 import { fileSrc, type FileInfo } from "@/shared/attachments/api";
 import { esc } from "@/shared/editor/markdown";
@@ -39,11 +39,19 @@ export function longDate(stamp: string) {
 // ---------- the text ----------
 
 const TAG = /(^|\s)#[^\s#]+/g;
-/** The title's line (articles.rs `title_line`): the first line outside code with words of its own. */
-function titleIndex(lines: string[]): number {
-  const fenced = fencedLines(blocks(lines));
+/** The title's line (articles.rs `title_line`), the one the page leaves out: the first line outside code with words of
+ * its own; none (-1) when those words are a table's, a formula's or beside a picture, which stay on the page. */
+export function titleIndex(lines: string[]): number {
+  const all = blocks(lines);
   for (let i = 0; i < lines.length; i++) {
-    if (fenced.has(i)) continue;
+    const kind = all.find((b) => b.kind !== "quote" && b.from <= i && i <= b.to)?.kind;
+    if (kind === "fence") continue;
+    if (kind) return -1;
+    const words = lines[i].replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
+    if (words !== lines[i]) {
+      if (words.trim()) return -1;
+      continue;
+    }
     const t = lines[i]
       .replace(/<!--.*?-->\s*$/, "")
       .replace(/^\s*(>\s*)*/, "")
