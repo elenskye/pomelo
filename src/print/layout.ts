@@ -279,7 +279,7 @@ type Block =
   | { k: "li"; level: number; mark: string; done: boolean; runs: Run[] }
   | { k: "quote"; tint?: string; label?: string; runs: Run[] }
   | { k: "code"; lines: string[] }
-  | { k: "table"; rows: Run[][][] }
+  | { k: "table"; rows: Run[][][]; widths: number[]; aligns: string[] }
   | { k: "hr" }
   | { k: "pic"; pic?: number; file?: number; w: number; h: number }
   | { k: "note"; runs: Run[] };
@@ -351,12 +351,12 @@ export async function wordBlocks(item: Item, o: Options, host: HTMLElement, snap
   await document.fonts.ready;
   const out: Block[] = [];
   let code: string[] | null = null;
-  let table: Run[][][] | null = null;
+  let table: Extract<Block, { k: "table" }> | null = null;
   /** A callout's name on a line of its own goes with the next line. */
   let label: string | undefined;
   const close = () => {
     if (code) out.push({ k: "code", lines: code });
-    if (table) out.push({ k: "table", rows: table });
+    if (table) out.push(table);
     code = null;
     table = null;
   };
@@ -375,9 +375,15 @@ export async function wordBlocks(item: Item, o: Options, host: HTMLElement, snap
     if (c.contains("tsep")) continue;
     if (c.contains("tr")) {
       if (code) close();
+      const tds = [...ln.querySelectorAll(":scope > .td")];
+      if (!table) {
+        const widths = tds.map((td) => td.getBoundingClientRect().width);
+        const aligns = tds.map((td) => getComputedStyle(td).textAlign);
+        table = { k: "table", rows: [], widths, aligns };
+      }
       const cells: Run[][] = [];
-      for (const td of ln.querySelectorAll(":scope > .td")) cells.push(await runsOf(td, item, snap));
-      (table ??= []).push(cells);
+      for (const td of tds) cells.push(await runsOf(td, item, snap));
+      table.rows.push(cells);
       continue;
     }
     close();

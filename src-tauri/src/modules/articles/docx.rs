@@ -67,7 +67,7 @@ pub enum Block {
     #[serde(rename = "code")]
     Code { lines: Vec<String> },
     #[serde(rename = "table")]
-    Table { rows: Vec<Vec<Vec<Run>>> },
+    Table { rows: Vec<Vec<Vec<Run>>>, #[serde(default)] widths: Vec<f64>, #[serde(default)] aligns: Vec<String> },
     #[serde(rename = "hr")]
     Hr {},
     #[serde(rename = "pic")]
@@ -391,17 +391,49 @@ pub fn write(doc: &Doc, options: &Options, pictures: &[Picture], files: &HashMap
                     body.push_str(&para(&format!(r#"<w:pStyle w:val="Code"/>{gap}"#), &format!("<w:r>{}</w:r>", Out::text(l))));
                 }
             }
-            Block::Table { rows } => {
+            Block::Table { rows, widths, aligns } => {
                 let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
-                let w = look.width() / cols as u32;
-                let grid: String = (0..cols).map(|_| format!(r#"<w:gridCol w:w="{w}"/>"#)).collect();
+                // Round column edges, so the last one lands exactly on the right margin.
+                let measured = widths.len() == cols && widths.iter().all(|w| *w > 0.0);
+                let total = if measured { widths.iter().sum::<f64>() } else { cols as f64 };
+                let mut x = 0.0;
+                let mut left = 0;
+                let mut twips = Vec::with_capacity(cols);
+                for c in 0..cols {
+                    x += if measured { widths[c] } else { 1.0 };
+                    let right = (x / total * look.width() as f64).round() as u32;
+                    twips.push(right - left);
+                    left = right;
+                }
+                let grid: String = twips.iter().map(|w| format!(r#"<w:gridCol w:w="{w}"/>"#)).collect();
+                // print.css fixes the two greys; articles.css layers the pen over the paper for 柚儿园.
+                let (head, stripe) = if look.print {
+                    ("EFEFEA".to_string(), "F7F7F3".to_string())
+                } else {
+                    let paper = hex(theme.paper.as_deref().unwrap_or("FFFFFF"));
+                    let mix = |alpha: f64| -> String {
+                        [0, 2, 4].into_iter().map(|i| {
+                            let fg = u8::from_str_radix(&pen[i..i + 2], 16).unwrap() as f64;
+                            let bg = u8::from_str_radix(&paper[i..i + 2], 16).unwrap() as f64;
+                            format!("{:02X}", (bg + (fg - bg) * alpha).round() as u8)
+                        }).collect()
+                    };
+                    (mix(0.09), mix(0.035))
+                };
                 let rule = if look.print { "single" } else { "dashed" };
-                let mut t = format!(r#"<w:tbl><w:tblPr><w:tblStyle w:val="Table"/><w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:top w:val="single" w:sz="8" w:space="0" w:color="{line}"/><w:bottom w:val="single" w:sz="8" w:space="0" w:color="{line}"/><w:insideH w:val="{rule}" w:sz="4" w:space="0" w:color="{line}"/></w:tblBorders><w:tblCellMar><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>{grid}</w:tblGrid>"#);
+                let mut t = format!(r#"<w:tbl><w:tblPr><w:tblStyle w:val="Table"/><w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:top w:val="single" w:sz="8" w:space="0" w:color="{line}"/><w:bottom w:val="single" w:sz="8" w:space="0" w:color="{line}"/><w:insideH w:val="{rule}" w:sz="4" w:space="0" w:color="{line}"/></w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>{grid}</w:tblGrid>"#);
                 for (r, row) in rows.iter().enumerate() {
                     t.push_str("<w:tr>");
-                    for c in 0..cols {
+                    let fill = if r == 0 { Some(&head) } else if r % 2 == 0 { Some(&stripe) } else { None };
+                    let shade = fill.map(|v| format!(r#"<w:shd w:val="clear" w:fill="{v}"/>"#)).unwrap_or_default();
+                    for (c, w) in twips.iter().enumerate() {
+                        let align = match aligns.get(c).map(String::as_str) {
+                            Some("center") => "center",
+                            Some("right") => "right",
+                            _ => "left",
+                        };
                         let cell = row.get(c).map(|rs| out.runs(rs, if r == 0 { "<w:b/>" } else { "" })).unwrap_or_default();
-                        t.push_str(&format!(r#"<w:tc><w:tcPr><w:tcW w:w="{w}" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="40" w:after="40"/></w:pPr>{cell}</w:p></w:tc>"#));
+                        t.push_str(&format!(r#"<w:tc><w:tcPr><w:tcW w:w="{w}" w:type="dxa"/>{shade}</w:tcPr><w:p><w:pPr><w:spacing w:before="40" w:after="40"/><w:jc w:val="{align}"/></w:pPr>{cell}</w:p></w:tc>"#));
                     }
                     t.push_str("</w:tr>");
                 }
@@ -527,7 +559,12 @@ mod tests {
                 {"k": "li", "level": 1, "mark": "1.", "runs": [{"t": "第二层"}]},
                 {"k": "quote", "tint": "mint", "label": "提示", "runs": [{"t": "周四一半的店休息"}]},
                 {"k": "code", "lines": ["fn main() {", "\tprintln!(\"<hi>\");", "}"]},
-                {"k": "table", "rows": [[[{"t": "什么"}], [{"t": "日元"}]], [[{"t": "地铁"}], [{"t": "¥600"}]]]},
+                {"k": "table", "widths": [95, 190, 95], "aligns": ["start", "center", "right"], "rows": [
+                    [[{"t": "日期"}], [{"t": "什么"}], [{"t": "日元"}]],
+                    [[{"t": "周四"}], [{"t": "地铁"}], [{"t": "¥600"}]],
+                    [[{"t": "周五"}], [{"t": "早餐"}], [{"t": "¥800"}]]
+                ]},
+                {"k": "table", "rows": [[[], []]]},
                 {"k": "hr"},
                 {"k": "pic", "pic": 0, "w": 900, "h": 300},
                 {"k": "p", "runs": [{"t": "公式 "}, {"pic": 0, "w": 30, "h": 12}]},
@@ -543,6 +580,21 @@ mod tests {
         assert!(d.contains("#旅行/2026东京") && d.contains("TOC \\o") && d.contains(r#"w:anchor="_Toc1""#) && d.contains(r#"w:name="_Toc1""#));
         assert!(d.contains("&lt;hi&gt;") && d.contains("<w:tab/>") && d.contains("<w:titlePg/>") && d.contains(r#"<w:background w:color="FBF7EE"/>"#));
         assert!(d.contains(r#"w:fill="D8F0E4""#) && d.contains("<w:strike/>") && d.contains("<w:vertAlign w:val=\"superscript\"/>"));
+        let table = d.split_once("<w:tbl>").unwrap().1.split_once("</w:tbl>").unwrap().0;
+        assert_eq!(table.matches("<w:tc>").count(), 9);
+        assert!(table.contains(r#"<w:tblGrid><w:gridCol w:w="2337"/><w:gridCol w:w="4673"/><w:gridCol w:w="2336"/></w:tblGrid>"#));
+        assert!(d.contains(r#"<w:tblGrid><w:gridCol w:w="4673"/><w:gridCol w:w="4673"/></w:tblGrid>"#));
+        for (r, row) in table.split("<w:tr>").skip(1).enumerate() {
+            for (cell, (w, align)) in row.split("<w:tc>").skip(1).zip([(2337, "left"), (4673, "center"), (2336, "right")]) {
+                assert!(cell.contains(&format!(r#"<w:tcW w:w="{w}" w:type="dxa"/>"#)));
+                assert!(cell.contains(&format!(r#"<w:jc w:val="{align}"/>"#)));
+                match r {
+                    0 => assert!(cell.contains(r#"<w:shd w:val="clear" w:fill="ECE8E0"/>"#)),
+                    1 => assert!(!cell.contains("<w:shd")),
+                    _ => assert!(cell.contains(r#"<w:shd w:val="clear" w:fill="F5F1E9"/>"#)),
+                }
+            }
+        }
         // a picture wider than the text is scaled to it (A4 − margins = 467 pt)
         assert!(d.contains(&format!("cx=\"{}\"", (9346.0 / 20.0 * 12_700.0f64).round() as i64)), "{d}");
         let rels = part(&bytes, "word/_rels/document.xml.rels");
@@ -555,5 +607,6 @@ mod tests {
         let d = part(&bytes, "word/document.xml");
         assert!(!d.contains("w:background") && !d.contains("TOC \\o") && !d.contains("headerReference") && d.contains("[图]"));
         assert!(part(&bytes, "word/styles.xml").contains("Songti SC"));
+        assert!(d.contains(r#"<w:shd w:val="clear" w:fill="EFEFEA"/>"#) && d.contains(r#"<w:shd w:val="clear" w:fill="F7F7F3"/>"#));
     }
 }

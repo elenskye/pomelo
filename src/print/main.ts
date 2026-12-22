@@ -1,4 +1,4 @@
-// 见字如面's print page (print.html in the hidden window `print`, made by print.rs for one export). Asks Rust for the
+// 见字如面's print page (print.html in the hidden window `print-<job>`, made by print.rs for one export). Asks Rust for the
 // job, then for each article: PDF — lays out the pages (layout.ts), shows them one at a time at the top-left while
 // Rust has WebKit draw each, then hands over the links and outline; Word — sends the blocks, formulas and diagrams
 // drawn as pictures first. Light, the palette chosen in 设置. A failed article is reported and the next one goes on.

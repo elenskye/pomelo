@@ -1,4 +1,4 @@
-//! The print page (print.html in a hidden window `print`): 见字如面's PDF and Word are drawn there, one article at a
+//! The print page (print.html in a hidden window `print-<job>`): 见字如面's PDF and Word are drawn there, one article at a
 //! time, as A4 pages (1 CSS px = 1 pt), and come back here. Rules:
 //! - PDF: the page shows one page at a time at its top-left; WebKit draws it (`createPDF` of 595 × 842), and engine-pdf
 //!   puts the pages together with the contents' links (to a page and height), web links, an outline (the headings)
@@ -24,7 +24,6 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::oneshot;
 
-pub const LABEL: &str = "print";
 /// A4 in points.
 pub const PAGE: (f64, f64) = (595.0, 842.0);
 
@@ -72,24 +71,23 @@ pub async fn run(app: &AppHandle, items: Vec<Planned>, options: Options) -> Resu
         }
         *g = Some(Job { id, items, options, pages: vec![], pictures: vec![], written: 0, failed: 0, left: vec![], done: Some(tx) });
     }
-    if let Some(old) = app.get_webview_window(LABEL) {
-        let _ = old.destroy();
-    }
-    let made = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(format!("print.html?job={id}").into()))
+    // destroy() can return before Tauri has released the previous webview's label.
+    let made = WebviewWindowBuilder::new(app, format!("print-{id}"), WebviewUrl::App(format!("print.html?job={id}").into()))
         .title("导出")
         .visible(false)
         .focused(false)
         .inner_size(PAGE.0 + 45.0, 900.0)
         .resizable(false)
         .build();
-    if let Err(e) = made {
-        print.job.lock().map_err(|_| "导出出错了".to_string())?.take();
-        return Err(format!("没能打开排版的窗口：{e}"));
-    }
+    let window = match made {
+        Ok(w) => w,
+        Err(e) => {
+            print.job.lock().map_err(|_| "导出出错了".to_string())?.take();
+            return Err(format!("没能打开排版的窗口：{e}"));
+        }
+    };
     let finished = tokio::time::timeout(Duration::from_secs(30 * 60), rx).await;
-    if let Some(w) = app.get_webview_window(LABEL) {
-        let _ = w.destroy();
-    }
+    let _ = window.destroy();
     let job = print.job.lock().map_err(|_| "导出出错了".to_string())?.take();
     let job = job.ok_or("导出出错了")?;
     if finished.is_err() {
@@ -102,8 +100,8 @@ pub async fn run(app: &AppHandle, items: Vec<Planned>, options: Options) -> Resu
 
 // ---------- WebKit: a PDF of the window's top-left w × h ----------
 
-async fn window_pdf(app: &AppHandle, w: f64, h: f64) -> Result<Vec<u8>, String> {
-    let win = app.get_webview_window(LABEL).ok_or("排版的窗口不见了")?;
+async fn window_pdf(app: &AppHandle, job: u64, w: f64, h: f64) -> Result<Vec<u8>, String> {
+    let win = app.get_webview_window(&format!("print-{job}")).ok_or("排版的窗口不见了")?;
     let (tx, rx) = oneshot::channel::<Result<Vec<u8>, String>>();
     let tx = Arc::new(Mutex::new(Some(tx)));
     win.with_webview(move |wv| unsafe {
@@ -355,7 +353,7 @@ pub fn print_job(print: State<Print>) -> Result<JobView, String> {
 /// The page shown now becomes the next page of the PDF being made.
 #[tauri::command]
 pub async fn print_page(app: AppHandle, job: u64) -> Result<usize, String> {
-    let pdf = window_pdf(&app, PAGE.0, PAGE.1).await?;
+    let pdf = window_pdf(&app, job, PAGE.0, PAGE.1).await?;
     app.state::<Print>().with(job, |j| {
         j.pages.push(pdf);
         Ok(j.pages.len())
@@ -366,7 +364,7 @@ pub async fn print_page(app: AppHandle, job: u64) -> Result<usize, String> {
 #[tauri::command]
 pub async fn print_picture(app: AppHandle, job: u64, w: f64, h: f64) -> Result<usize, String> {
     let (w, h) = (w.clamp(1.0, PAGE.0 + 40.0), h.clamp(1.0, 900.0));
-    let pdf = window_pdf(&app, w, h).await?;
+    let pdf = window_pdf(&app, job, w, h).await?;
     let png = tauri::async_runtime::spawn_blocking(move || png_of_pdf(&pdf, w, h, 3.0)).await.map_err(|e| e.to_string())??;
     app.state::<Print>().with(job, |j| {
         j.pictures.push(docx::Picture { bytes: png, ext: "png".into() });
