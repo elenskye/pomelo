@@ -3707,7 +3707,7 @@ dependencies = [
 
 [[package]]
 name = "pomelo"
-version = "2.1.7"
+version = "2.2.0"
 dependencies = [
  "argon2",
  "block2",
