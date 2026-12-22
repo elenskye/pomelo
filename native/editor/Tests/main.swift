@@ -24,12 +24,16 @@ struct Seeded: RandomNumberGenerator {
   }
 }
 
+setvbuf(stdout, nil, _IOLBF, 0)
 registerAll()
-let only = CommandLine.arguments.dropFirst().first
+let only = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("-") } // (`-v`: each name before it runs)
 var failed = 0
 let began = Date()
-let wanted = checks.filter { only == nil || $0.0.contains(only!) }
+// (`-1/4`: the first of four parts, run side by side)
+let part = CommandLine.arguments.compactMap { a -> (Int, Int)? in let n = a.dropFirst().split(separator: "/").compactMap { Int($0) }; return a.hasPrefix("-") && n.count == 2 ? (n[0] - 1, n[1]) : nil }.first
+let wanted = checks.filter { only == nil || $0.0.contains(only!) }.enumerated().filter { part == nil || (checks.count - $0.offset) % part!.1 == part!.0 }.map(\.element)
 for (name, run) in wanted {
+  if CommandLine.arguments.contains("-v") { print("· \(name)") }
   do { try run() } catch let f as Failure { failed += 1; print("✗ \(name)\n    \(f.what)") } catch { failed += 1; print("✗ \(name): \(error)") }
 }
 print("native editor: \(wanted.count - failed)/\(wanted.count) checks, \(Int(Date().timeIntervalSince(began) * 1000)) ms")

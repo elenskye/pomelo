@@ -45,6 +45,7 @@
       "icons/icon.icns"
     ],
     "macOS": {
+      "minimumSystemVersion": "27.0",
       "signingIdentity": "Pomelo Self-Signed",
       "hardenedRuntime": false
     }

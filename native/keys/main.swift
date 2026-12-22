@@ -35,6 +35,11 @@ func flags(_ s: Substring?) -> CGEventFlags {
 func post(_ e: CGEvent?, _ f: CGEventFlags) {
   guard let e else { return }
   e.flags = f
+  // Esc goes to the target alone: system-wide it is also the user's 「stop」 for whatever is driving the screen (it ended a
+  // Claude session once). The IME still gets it, from the app.
+  if e.type == .keyDown || e.type == .keyUp, e.getIntegerValueField(.keyboardEventKeycode) == 53, let a = NSWorkspace.shared.frontmostApplication, a.bundleIdentifier == target {
+    return e.postToPid(a.processIdentifier)
+  }
   e.post(tap: .cghidEventTap)
 }
 

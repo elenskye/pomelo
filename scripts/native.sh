@@ -47,7 +47,13 @@ case "${1:-}" in
     ;;
   test)
     swiftc "${FLAGS[@]}" -Onone -o "$OUT/editor-test" "${SRC[@]}" $(find native/editor/Tests -name '*.swift' | sort)
-    "$OUT/editor-test" "${@:2}"
+    if [ $# -gt 1 ]; then "$OUT/editor-test" "${@:2}"; exit; fi
+    # four parts side by side
+    pids=()
+    for i in 1 2 3 4; do "$OUT/editor-test" "-$i/4" & pids+=($!); done
+    bad=0
+    for p in "${pids[@]}"; do wait "$p" || bad=1; done
+    exit $bad
     ;;
   lab)
     swiftc "${FLAGS[@]}" -O -wmo -o "$OUT/editor-lab" "${SRC[@]}" $(find native/editor/Lab -name '*.swift' | sort)

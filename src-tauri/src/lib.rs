@@ -15,6 +15,7 @@ mod icons;
 mod menu;
 pub mod mcp;
 mod modules;
+mod native_editor;
 mod notify;
 mod paths;
 mod print;
@@ -215,6 +216,7 @@ pub fn run() {
             if scratch {
                 modules::articles::export::try_on_start(&handle, &app.state::<AppState>().paths.root);
             }
+            native_editor::trial(&handle);
             search::indexer::spawn(handle);
             Ok(())
         })
@@ -895,6 +897,9 @@ pub fn run() {
             canvas::canvas_delete,
             canvas::canvas_restore,
             canvas::canvas_name,
+            native_editor::native_trial_frame,
+            native_editor::native_trial_cover,
+            native_editor::native_trial_load,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

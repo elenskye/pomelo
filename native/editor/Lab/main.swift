@@ -1,0 +1,195 @@
+// Pomelo Editor Lab: the native editor alone in a window, on a Markdown file or the built-in sample (gates 1–4 of
+// docs/editor/roadmap are passed here). A control socket in the user's temp folder lets a script read what the editor holds
+// between real key presses (native/keys posts those): one JSON line in, one out.
+//   {"do":"load","text":…} · state · place {"at":n} (screen point of a source offset) · select {"at":n,"len":n} · source {"id":…}
+//   cell {"row":r,"column":c} (screen rect) · scroll {"y":n} · shot {"path":…} · front · quit
+import AppKit
+import Carbon
+
+let sample = """
+# 小样
+
+甲 **乙丙** 丁 **戊己**，这里再写一些字，好让这一行够长，折到下一行去看看光标怎么走。
+
+第二段有一条[链接](https://example.com/\(String(repeating: "a", count: 100)))，后面还有字。
+
+8. 第八
+9. 第九
+
+- 圆点
+  - 子项
+- [ ] 任务
+
+| 甲 | 乙 | 丙 |
+| --- | --- | --- |
+| A2 | B2 | C2 |
+| A3 | B3 | C3 |
+
+表下一段。
+"""
+
+// (after a crash macOS would ask about the old windows, over ours)
+UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true, "NSQuitAlwaysKeepsWindows": false])
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+let path = NSTemporaryDirectory() + "pomelo-lab.sock"
+var editor = EditorView(EditorDocument(CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("-") }).flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? sample))
+let window = NSWindow(contentRect: NSRect(x: 160, y: 120, width: 860, height: 720), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+window.title = "Pomelo Editor Lab"
+var logged: [String] = []
+
+func show(_ text: String) {
+  editor = EditorView(EditorDocument(text))
+  window.contentView = editor
+  editor.text.log = { logged.append($0); if logged.count > 400 { logged.removeFirst() } }
+  window.makeFirstResponder(editor.text)
+}
+
+let menu = NSMenu()
+func submenu(_ title: String, _ items: [(String, Selector, String, NSEvent.ModifierFlags)]) {
+  let top = NSMenuItem()
+  top.submenu = NSMenu(title: title)
+  for (t, a, k, m) in items {
+    let i = NSMenuItem(title: t, action: a, keyEquivalent: k)
+    i.keyEquivalentModifierMask = m
+    top.submenu!.addItem(i)
+  }
+  menu.addItem(top)
+}
+submenu("Lab", [("Quit", #selector(NSApplication.terminate(_:)), "q", .command)])
+submenu("Edit", [
+  ("Undo", #selector(EditorTextView.undo(_:)), "z", .command), ("Redo", #selector(EditorTextView.redo(_:)), "z", [.command, .shift]),
+  ("Cut", #selector(NSText.cut(_:)), "x", .command), ("Copy", #selector(NSText.copy(_:)), "c", .command), ("Paste", #selector(NSText.paste(_:)), "v", .command),
+  ("Select All", #selector(NSText.selectAll(_:)), "a", .command),
+])
+app.mainMenu = menu
+show(editor.document.string)
+window.makeKeyAndOrderFront(nil)
+app.activate(ignoringOtherApps: true)
+
+/// A view rectangle as global points from the screen's top left (what the key poster clicks at).
+func screen(_ r: NSRect, _ v: NSView) -> [String: Double] {
+  let s = window.convertToScreen(v.convert(r, to: nil))
+  let h = NSScreen.screens[0].frame.height
+  return ["x": s.minX, "y": h - s.maxY, "w": s.width, "h": s.height]
+}
+
+func state() -> [String: Any] {
+  let t = editor.text
+  let p = window.firstResponder === editor.tables.cell ? editor.tables.cell.place : t.place
+  let input = window.firstResponder as? NSTextView
+  let marked = input?.hasMarkedText() ?? false
+  var out: [String: Any] = [
+    "text": editor.document.string, "at": p.selection.location, "len": p.selection.length, "backward": p.backward, "marked": marked, "revision": editor.document.revision,
+    "past": editor.document.history.past.count, "future": editor.document.history.future.count, "shown": t.string, "ends": t.reveal.ends, "scroll": editor.contentView.bounds.minY,
+    "focus": window.firstResponder === t ? "body" : window.firstResponder === editor.tables.cell ? "cell" : "none", "key": window.isKeyWindow,
+    "source": NSTextInputContext.current?.selectedKeyboardInputSource ?? "",
+  ]
+  // what is shown is what the document says (a table is one character there)
+  if !marked {
+    var want = "", at = 0
+    for q in t.map.pieces { want += editor.document.text.substring(with: NSRange(location: at, length: q.source.location - at)) + "\u{FFFC}"; at = NSMaxRange(q.source) }
+    out["agree"] = t.string == want + editor.document.text.substring(from: at)
+  }
+  if let c = p.cell { out["cell"] = [c.row, c.column] }
+  if marked, let i = input {
+    let r = i.markedRange()
+    out["composing"] = (i.string as NSString).substring(with: r)
+    var got = NSRange()
+    let f = i.firstRect(forCharacterRange: NSRange(location: r.location, length: 0), actualRange: &got)
+    out["candidate"] = ["x": f.minX, "y": NSScreen.screens[0].frame.height - f.maxY, "w": f.width, "h": f.height]
+  }
+  return out
+}
+
+func run(_ q: [String: Any]) -> [String: Any] {
+  let t = editor.text
+  let int = { (k: String) in q[k] as? Int ?? 0 }
+  switch q["do"] as? String {
+  case "load":
+    // (the same view takes the next article, as in the app)
+    editor.finish()
+    editor.document.load(q["text"] as? String ?? "")
+    window.makeFirstResponder(t)
+  case "state": break
+  case "log":
+    defer { logged = [] }
+    return ["log": logged]
+  case "select":
+    if window.firstResponder !== t { editor.tables.out(int("at")) }
+    t.go(Place(selection: NSRange(location: int("at"), length: int("len")), backward: q["backward"] as? Bool ?? false))
+    editor.document.history.cut()
+  case "place":
+    // the caret's x at this offset, and its line
+    let d = t.map.display(int("at"))
+    t.scrollRangeToVisible(NSRange(location: d, length: 0))
+    var got = NSRange()
+    let f = t.firstRect(forCharacterRange: NSRange(location: d, length: 0), actualRange: &got)
+    return ["x": f.minX, "y": NSScreen.screens[0].frame.height - f.maxY, "h": f.height]
+  case "glyph":
+    // the box of the characters at an offset, as drawn
+    let r = t.map.display(NSRange(location: int("at"), length: max(1, int("len"))))
+    let g = t.layout.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+    var b = t.layout.boundingRect(forGlyphRange: g, in: t.textContainer!)
+    b = b.offsetBy(dx: t.textContainerOrigin.x, dy: t.textContainerOrigin.y)
+    return screen(b, t)
+  case "cell":
+    guard let q0 = t.map.pieces.dropFirst(int("table")).first, let g = t.subviews.compactMap({ $0 as? TableGrid }).first(where: { $0.frame.minY == t.tableFrame(q0).minY }), let r = g.rect(int("row"), int("column")) else { return ["error": "no such cell"] }
+    g.scrollToVisible(r)
+    return screen(r, g)
+  case "scroll": t.scroll(NSPoint(x: 0, y: int("y")))
+  case "source": NSTextInputContext.current?.selectedKeyboardInputSource = q["id"] as? String
+  case "front":
+    app.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+    if window.firstResponder === window { window.makeFirstResponder(t) }
+  case "shot":
+    guard let v = window.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return ["error": "no picture"] }
+    v.cacheDisplay(in: v.bounds, to: rep)
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: q["path"] as? String ?? "/dev/null"))
+  case "quit": DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { unlink(path); exit(0) }
+  default: return ["error": "unknown"]
+  }
+  return state()
+}
+
+func serve() {
+  unlink(path)
+  let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+  var a = sockaddr_un()
+  a.sun_family = sa_family_t(AF_UNIX)
+  _ = withUnsafeMutablePointer(to: &a.sun_path) { p in path.withCString { strlcpy(UnsafeMutableRawPointer(p).assumingMemoryBound(to: CChar.self), $0, 104) } }
+  let ok = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+  guard ok == 0, chmod(path, 0o600) == 0, listen(fd, 4) == 0 else { return }
+  while true {
+    let c = accept(fd, nil, nil)
+    if c < 0 { continue }
+    Thread.detachNewThread {
+      var buf = Data()
+      var chunk = [UInt8](repeating: 0, count: 65536)
+      while true {
+        let n = read(c, &chunk, chunk.count)
+        if n <= 0 { break }
+        buf.append(contentsOf: chunk[0..<n])
+        while let i = buf.firstIndex(of: 10) {
+          let q = (try? JSONSerialization.jsonObject(with: buf[buf.startIndex..<i])) as? [String: Any] ?? [:]
+          buf.removeSubrange(buf.startIndex...i)
+          var out = DispatchQueue.main.sync { (try? JSONSerialization.data(withJSONObject: run(q))) ?? Data("{}".utf8) }
+          out.append(10)
+          out.withUnsafeBytes { p in
+            var sent = 0
+            while sent < p.count {
+              let k = write(c, p.baseAddress! + sent, p.count - sent)
+              if k <= 0 { break }
+              sent += k
+            }
+          }
+        }
+      }
+      close(c)
+    }
+  }
+}
+signal(SIGPIPE, SIG_IGN)
+Thread.detachNewThread(serve)
+app.run()

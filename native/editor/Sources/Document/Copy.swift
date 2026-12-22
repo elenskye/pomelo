@@ -1,0 +1,36 @@
+// What a copy holds: the Markdown of the selection, with the marks of what it starts or ends in the middle of made whole
+// (「丙 丁」 of `**乙丙** 丁` is `**丙** 丁`); both ends in the same words: the words only. docs/editor/bear.md「结论 · 记号」
+import Foundation
+
+func copied(_ sel: NSRange, _ p: ParsedText) -> String {
+  guard sel.length > 0 else { return "" }
+  let a = p.lineIndex(at: sel.location), b = p.lineIndex(at: NSMaxRange(sel))
+  var from = sel.location, to = NSMaxRange(sel)
+  var head = "", tail = ""
+  func marks(_ xs: [Inline], _ base: Int, start: Bool) {
+    for x in xs where x.marks.count == 2 && x.marks[0].location == x.range.location {
+      let at = start ? sel.location : NSMaxRange(sel)
+      let lo = base + x.range.location, hi = base + NSMaxRange(x.range)
+      guard at > lo, at < hi else { continue }
+      let words = NSRange(location: base + x.content.location, length: x.content.length)
+      let other = start ? NSMaxRange(sel) : sel.location
+      // the other end in the same words: only the words
+      if other >= words.location, other <= NSMaxRange(words), at >= words.location, at <= NSMaxRange(words) { return marks(x.children, base, start: start) }
+      let open = p.string.substring(with: NSRange(location: base + x.marks[0].location, length: x.marks[0].length))
+      let close = p.string.substring(with: NSRange(location: base + x.marks[1].location, length: x.marks[1].length))
+      if start {
+        if at <= words.location { from = min(from, lo); return }       // in its opening mark: from its start
+        if at >= NSMaxRange(words) { from = max(from, hi); return }     // only (part of) its closing mark: none of it
+        head += open
+      } else {
+        if at >= NSMaxRange(words) { to = max(to, hi); return }
+        if at <= words.location { to = min(to, lo); return }
+        tail = close + tail
+      }
+      return marks(x.children, base, start: start)
+    }
+  }
+  marks(p.lines[a].inlines, p.starts[a], start: true)
+  marks(p.lines[b].inlines, p.starts[b], start: false)
+  return head + (to > from ? p.string.substring(with: NSRange(location: from, length: to - from)) : "") + tail
+}
