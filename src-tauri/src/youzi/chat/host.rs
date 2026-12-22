@@ -275,6 +275,7 @@ impl AppHost<'_> {
                     _ => text,
                 };
                 if carded {
+                    self.shared.buf.lock().unwrap_or_else(|e| e.into_inner()).has_output = true;
                     if let Ok(Some(edit)) = st.youzi.with_db(|c| work::edit_of(c, self.shared.run_id)) {
                         let _ = self.shared.channel.send(StreamEvent::Edit { edit });
                     }
@@ -618,6 +619,10 @@ impl Host for AppHost<'_> {
     fn record(&self, position: usize, round: usize, call: &ToolCall, q: Query) {
         use tools::Handler as H;
         let h = tools::handler(&call.name);
+        // A card (including a replacement on an earlier reply), an action or a question can stand alone.
+        if q.state == super::super::own::DONE || (q.state == "ok" && (tools::effect(&call.name) == Some(tools::Effect::Propose) || matches!(h, Some(H::Ask | H::Delegate | H::Record)))) {
+            self.shared.buf.lock().unwrap_or_else(|e| e.into_inner()).has_output = true;
+        }
         if matches!(h, Some(H::Act | H::Ask)) || (matches!(h, Some(H::JanitorPropose | H::KbAdd | H::SideOpen | H::Delegate)) && q.state == "ok") || q.state == MISSING {
             return; // proposals and questions show as their cards, not as 「查了」 (a proposal that didn't make it does); 「缺」 not at all
         }

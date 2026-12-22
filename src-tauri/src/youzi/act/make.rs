@@ -177,7 +177,9 @@ fn edit_entry(c: &Connection, a: &Value, question: &str, today: &str) -> Result<
     let mut st = c.prepare("SELECT id, flow, kind_id, note, day FROM fin_entries WHERE day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR amount = ?3) ORDER BY day DESC, id DESC").map_err(err)?;
     let mut search = |from: &str, to: &str| -> Result<Vec<(i64, finance::Flow, Option<i64>, Option<String>, String)>, String> {
         let mut rows = st.query_map(rusqlite::params![from, to, was], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, finance::Flow>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, String>(4)?))).map_err(err)?.collect::<Result<Vec<_>, _>>().map_err(err)?;
-        if let Some(f) = &find {
+        if find.as_deref() == Some("未分类") {
+            rows.retain(|e| e.2.is_none());
+        } else if let Some(f) = &find {
             rows = fit(rows, |e| {
                 let names = if e.1 == finance::Flow::In { &ins } else { &outs };
                 format!("{} {}", e.3.as_deref().unwrap_or(""), e.2.and_then(|k| names.iter().find(|x| x.0 == k)).map_or("", |x| x.1.as_str()))
@@ -202,7 +204,9 @@ fn edit_entry(c: &Connection, a: &Value, question: &str, today: &str) -> Result<
         }
         let next_flow = flow.unwrap_or(old_flow);
         let names = if next_flow == finance::Flow::In { &ins } else { &outs };
-        if let Some(k) = &kind {
+        if kind.as_deref() == Some("未分类") {
+            patch["kindId"] = Value::Null;
+        } else if let Some(k) = &kind {
             let id = assist::pick(Some(k.clone()), names).ok_or_else(|| format!("没有适用于该收支方向的「{k}」分类，请指定正确的分类 kind"))?;
             patch["kindId"] = json!(id);
         } else if next_flow != old_flow && old_kind.is_some_and(|id| !names.iter().any(|x| x.0 == id)) {

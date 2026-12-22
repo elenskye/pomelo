@@ -94,6 +94,22 @@ fn a_follow_up_changes_the_earlier_replys_pending_card() {
 }
 
 #[test]
+fn reasoning_alone_fails_but_a_card_can_stand_alone() {
+    let c = memory_db();
+    let b = begin_run(&c, None, "查一下", "local:x", "X").unwrap();
+    let mut buf = Buf { content: " \n ".into(), reasoning: "想好了".into(), ..Default::default() };
+    let (o, _) = buf.outcome(false, "completed", None);
+    finish(&c, b.run_id, b.reply_id, &o).unwrap();
+    let p = path(&c, b.session_id).unwrap();
+    assert_eq!((p[1].state.as_str(), p[1].error.as_deref()), ("failed", Some("没写出回答")));
+    buf.content = "心情：开心".into();
+    assert_eq!(buf.outcome(true, "completed", None).0.state, "failed");
+    buf.has_output = true;
+    assert_eq!(buf.outcome(true, "completed", None).0.state, "completed");
+    assert_eq!(buf.outcome(true, "cancelled", None).0.state, "cancelled");
+}
+
+#[test]
 fn failed_or_empty_replies_stay_out_of_history_and_errors_show() {
     let c = memory_db();
     let b1 = begin_run(&c, None, "a", "local:x", "X").unwrap();
@@ -1788,6 +1804,11 @@ fn at_most_four_rounds_then_it_must_answer() {
     let names: Vec<&str> = last_call.tools.iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
     assert!(!last_call.no_calls && names.iter().all(|n| tools::handler(n) == Some(tools::Handler::Act) || skills::enginekit::writes(n) || skills::qbank::is_tool(n)) && !names.is_empty(), "{names:?}");
     assert!(h.requests[data::MAX_ROUNDS + 1].1.no_calls);
+    let reminder = Msg::new("user", "查的次数用完了，现在就回答，不要再调用工具。");
+    let sent = &h.requests.last().unwrap().0;
+    assert_eq!(sent.last(), Some(&reminder));
+    assert_eq!(sent[sent.len() - 2].role, "tool");
+    assert!(h.requests.iter().all(|(msgs, opts)| msgs.contains(&reminder) == opts.no_calls));
     let rec = h.recorded.borrow();
     assert_eq!(rec.iter().map(|r| r.0).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
     assert_eq!(rec[4].3.label, "不能再查了");

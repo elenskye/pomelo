@@ -43,8 +43,15 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
         let can_ask = names.contains(&ask::TOOL);
         host.set_can_ask(can_ask);
         let cost = counter.count(&serde_json::to_string(&active).unwrap()).await + TOOLS_OVERHEAD;
+        let mut sent = messages.clone();
+        if answer_now {
+            // After all tool results, on this request only.
+            let reminder = "查的次数用完了，现在就回答，不要再调用工具。";
+            sent.push(Msg::new("user", reminder));
+            used += counter.count(reminder).await + context::PER_MESSAGE;
+        }
         let opts = Options { max_tokens: Some(window - used - cost), thinking: Some(request.thinking), effort: request.effort.clone(), room_fixed: true, search: false, tools: offered.clone(), no_calls: answer_now, one_off: false, single_attempt: false };
-        let (result, r) = host.stream(messages.clone(), opts).await;
+        let (result, r) = host.stream(sent, opts).await;
         if let Err(e) = result {
             if round == 0 && provider::rejected(&e) && r.content.is_empty() && r.reasoning.is_empty() {
                 // the service doesn't take tools: say so, ask again without them

@@ -38,6 +38,7 @@ pub enum StreamEvent {
 #[derive(Default)]
 pub(super) struct Buf {
     pub(super) content: String,
+    pub(super) has_output: bool,
     pub(super) reasoning: String,
     pub(super) reasoning_started: Option<Instant>,
     pub(super) reasoning_ms: Option<i64>,
@@ -52,6 +53,26 @@ impl Buf {
         if let (Some(t), None) = (self.reasoning_started, self.reasoning_ms) {
             self.reasoning_ms = Some(t.elapsed().as_millis() as i64);
         }
+    }
+
+    pub(super) fn outcome(&mut self, main: bool, state: &'static str, error: Option<String>) -> (Outcome, Option<&'static str>) {
+        self.close_reasoning();
+        let usage = match (self.usage, self.extra) {
+            (u, (0, 0)) => u,
+            (Some((p, k)), (ep, ek)) => Some((p + ep, k + ek)),
+            (None, e) => Some(e),
+        };
+        let (content, mood) = if main {
+            super::super::talk::split_mood(&self.content)
+        } else {
+            (self.content.clone(), None)
+        };
+        let (state, error) = if state == "completed" && content.trim().is_empty() && !self.has_output {
+            ("failed", Some("没写出回答".into()))
+        } else {
+            (state, error)
+        };
+        (Outcome { content, reasoning: self.reasoning.clone(), reasoning_ms: self.reasoning_ms, state, error, usage, window: self.window }, mood)
     }
 }
 
@@ -215,24 +236,8 @@ pub(super) fn finalize(app: &AppHandle, shared: &Shared, state: &'static str, er
     }
     land(app, shared);
     let st = app.state::<AppState>();
-    let mut mood = None;
-    let outcome = {
-        let mut b = shared.buf.lock().unwrap_or_else(|e| e.into_inner());
-        b.close_reasoning();
-        let usage = match (b.usage, b.extra) {
-            (u, (0, 0)) => u,
-            (Some((p, k)), (ep, ek)) => Some((p + ep, k + ek)),
-            (None, e) => Some(e),
-        };
-        let content = if shared.main {
-            let (text, m) = super::super::talk::split_mood(&b.content);
-            mood = m;
-            text
-        } else {
-            b.content.clone()
-        };
-        Outcome { content, reasoning: b.reasoning.clone(), reasoning_ms: b.reasoning_ms, state, error, usage, window: b.window }
-    };
+    let (outcome, mood) = shared.buf.lock().unwrap_or_else(|e| e.into_inner()).outcome(shared.main, state, error);
+    let state = outcome.state;
     let saved = st.youzi.with_db(|c| {
         finish(c, shared.run_id, shared.reply_id, &outcome)?;
         if mood.is_some() {

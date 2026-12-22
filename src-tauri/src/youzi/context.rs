@@ -150,13 +150,18 @@ impl Request {
             self.prompt = format!("{}\n\n{}", self.prompt, super::data::page_block(&q, q.state == "ok" && full(&q)));
         }
     }
-    /// Adds the earlier lookups `allowed` lets through to their questions (the last LOOKED_TURNS).
+    /// Adds allowed lookups and completed actions to their questions (the last LOOKED_TURNS).
     pub fn with_lookups(&mut self, allowed: impl Fn(&super::data::Query) -> bool) {
         let looked = std::mem::take(&mut self.looked);
         for (i, queries) in looked.iter().rev().take(LOOKED_TURNS) {
             let parts: Vec<String> = queries.iter().filter(|q| q.state == "ok" && allowed(q)).map(|q| format!("### {}\n{}", q.label, clip_tokens(&super::cite::unnumbered(&q.result), LOOKED_RESULT))).collect();
-            if let (false, Some(m)) = (parts.is_empty(), self.history.get_mut(*i)) {
+            let Some(m) = self.history.get_mut(*i) else { continue };
+            if !parts.is_empty() {
                 m.content = format!("{}\n\n【回答这个问题时查到的柚儿园数据，之后可能有变化】\n{}", m.content, parts.join("\n\n"));
+            }
+            let done: Vec<_> = queries.iter().filter(|q| q.state == super::own::DONE && allowed(q)).map(|q| q.label.replace(['\r', '\n'], " ")).collect();
+            if !done.is_empty() {
+                m.content.push_str(&format!("\n\n【这一轮已经做成的】\n{}", done.join("\n")));
             }
         }
     }
@@ -304,7 +309,17 @@ pub fn request_at(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &s
 #[allow(clippy::type_complexity)]
 fn history_of<'a>(conn: &Connection, turns: impl Iterator<Item = &'a Turn>) -> Result<(Vec<Msg>, Vec<(usize, Vec<super::data::Query>)>, Vec<(usize, super::tools::load::Loaded)>), String> {
     let (mut history, mut looked, mut loads) = (vec![], vec![], vec![]);
-    for t in turns.filter(|t| t.in_history()) {
+    for t in turns {
+        if !t.in_history() {
+            // An action can be the whole reply. Keep it on the question without sending an empty assistant message.
+            if t.state == "complete" && history.last().is_some_and(|m: &Msg| m.role == "user") {
+                let done: Vec<_> = t.queries.iter().filter(|q| q.state == super::own::DONE).cloned().collect();
+                if !done.is_empty() {
+                    looked.push((history.len() - 1, done));
+                }
+            }
+            continue;
+        }
         if t.role == "assistant" && !t.queries.is_empty() && history.last().is_some_and(|m: &Msg| m.role == "user") {
             looked.push((history.len() - 1, t.queries.clone()));
         }
@@ -414,6 +429,26 @@ mod tests {
 
     fn sizes(prompt: i64, history: &[i64]) -> Sizes {
         Sizes { prompt, history: history.to_vec(), ..Default::default() }
+    }
+
+    #[test]
+    fn completed_actions_follow_their_questions_as_labels_only() {
+        use crate::youzi::data::{Access, Query};
+        let access = Access { cloud: true, hidden: vec!["books".into()], ..Default::default() };
+        let done = Query { module: Some("youzi".into()), label: "关闭定时任务「早报」".into(), state: "done".into(), result: "动作详情".into(), records: vec![] };
+        let mut req = Request { history: vec![Msg::new("user", "问题"); LOOKED_TURNS + 1], ..Default::default() };
+        req.looked = (0..=LOOKED_TURNS).map(|i| (i, vec![done.clone()])).collect();
+        req.looked[1].1.extend([
+            Query { module: Some("web".into()), state: "ok".into(), label: "搜索".into(), result: "查到的内容".into(), records: vec![] },
+            Query { label: "记下了：偏好".into(), ..done.clone() },
+            Query { module: Some("books".into()), label: "打开了书".into(), ..done.clone() },
+            Query { state: "failed".into(), label: "没做成".into(), ..done.clone() },
+            Query { state: "ok".into(), label: "提议".into(), ..done },
+        ]);
+        req.with_lookups(|q| access.may_send(q));
+        assert_eq!(req.history[0].content, "问题");
+        assert_eq!(req.history[1].content, "问题\n\n【回答这个问题时查到的柚儿园数据，之后可能有变化】\n### 搜索\n查到的内容\n\n【这一轮已经做成的】\n关闭定时任务「早报」\n记下了：偏好");
+        assert_eq!(req.history[2].content, "问题\n\n【这一轮已经做成的】\n关闭定时任务「早报」");
     }
 
     #[test]

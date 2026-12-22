@@ -278,7 +278,7 @@ impl Access {
     /// An earlier result may go to this model (its module is readable and allowed here).
     pub fn may_send(&self, q: &Query) -> bool {
         // what a skill found on the web is no one's private data: it always goes along
-        q.module.as_deref() == Some(WEB) || q.module.as_deref().is_some_and(|m| self.check_key(m))
+        q.module.as_deref() == Some(WEB) || q.module.as_deref().is_some_and(|m| if q.state == super::own::DONE { self.allows(m) } else { self.check_key(m) })
     }
     /// Made modules of `t` with a tool this time (hidden ones don't count).
     pub(crate) fn made_offered(&self, t: Template) -> Vec<&Made> {

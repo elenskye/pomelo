@@ -248,6 +248,16 @@ fn an_edit_with_several_fits_waits_for_a_pick() {
 }
 
 #[test]
+fn edit_entry_finds_and_clears_an_uncategorized_kind() {
+    let c = seeded();
+    write(&c, EDIT_ENTRY, r#"{"was":1,"kind":"交通"}"#, "一块钱的改成交通");
+    c.execute("INSERT INTO fin_entries (flow, amount, currency, day) VALUES ('out', 100, 'CNY', date('now', 'localtime'))", []).unwrap();
+    write(&c, EDIT_ENTRY, r#"{"find":"未分类","was":1,"amount":2}"#, "未分类的一块改成两块");
+    let (p, _) = write(&c, EDIT_ENTRY, r#"{"was":1,"kind":"未分类"}"#, "交通那笔取消分类");
+    assert_eq!((field(&p, "分类").before.as_deref(), field(&p, "分类").after.as_str()), (Some("交通"), "未分类"));
+}
+
+#[test]
 fn every_module_adds_and_edits_with_its_own_rules() {
     let c = seeded();
     let today = todo::today(&c).unwrap();
