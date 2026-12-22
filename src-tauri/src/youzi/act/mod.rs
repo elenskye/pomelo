@@ -139,8 +139,8 @@ pub fn definition(tool: &str, access: &Access) -> Option<Value> {
     let kind = json!({ "type": "string", "enum": kinds });
     let (module, description, props, required): (&str, &str, Value, Vec<&str>) = match tool {
         "pomelo_write_entry" => ("finance", "记 / 改收支", json!({
-            "flow": { "type": "string", "enum": ["out", "in"], "description": "收支方向" }, "amount": n("金额（元）"), "currency": s("CNY/SGD/HKD/USD/JPY，没说不写"), "day": s("日期"), "kind": s("分类"), "note": s("新备注，编辑时空串清空"),
-            "find": s("查找用的旧备注或分类"), "on": s("改时原日期"), "was": n("改时原金额")
+            "flow": { "type": "string", "enum": ["out", "in"], "description": "收支方向" }, "amount": n("金额（元）"), "currency": s("CNY/SGD/HKD/USD/JPY，没说不写"), "day": s("日期"), "kind": s("分类，编辑时不改不写"), "note": s("新备注，编辑时空串清空"),
+            "find": s("查找用的旧备注或分类，都没有（未分类）不写"), "on": s("改时原日期"), "was": n("改时原金额")
         }), vec!["action"]),
         SET_BALANCE => ("finance", "更新账户余额", json!({ "account": s("账户"), "amount": n("余额（元）"), "day": s("日期") }), vec!["account", "amount"]),
         "pomelo_write_task" => ("todo", "新建任务、子任务；改任务、完成、打卡或记进度", json!({

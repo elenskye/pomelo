@@ -549,7 +549,7 @@
             "type": "string"
           },
           "find": {
-            "description": "查找用的旧备注或分类",
+            "description": "查找用的旧备注或分类，都没有（未分类）不写",
             "type": "string"
           },
           "flow": {
@@ -561,7 +561,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "分类",
+            "description": "分类，编辑时不改不写",
             "type": "string"
           },
           "note": {

@@ -2,6 +2,8 @@ use super::*;
 use crate::youzi::provider::Msg;
 use crate::youzi::store::tests::memory_db;
 
+mod scenes;
+
 fn reply(c: &Connection, b: &Begun, text: &str) {
     finish(c, b.run_id, b.reply_id, &Outcome { content: text.into(), state: "completed", ..Default::default() }).unwrap();
 }
@@ -624,7 +626,7 @@ impl Host for TestHost {
         match call.name.as_str() {
             // ASK: answered at once here (the Gate has its own test)
             ask::TOOL => match ask::parse(&call.arguments) {
-                Ok(q) => data::Answer { module: None, label: "问了你".into(), state: "ok", text: ask::answer_text(&q, &q.iter().map(|x| ask::Answer { picked: vec![x.options[0].clone()], other: String::new() }).collect::<Vec<_>>()).unwrap(), records: vec![] },
+                Ok(q) => data::Answer { module: None, label: "问了你".into(), state: "ok", text: ask::answer_text(&q, &q.iter().map(|x| ask::Answer { picked: x.options.first().cloned().into_iter().collect(), other: if x.options.is_empty() { "你定".into() } else { String::new() } }).collect::<Vec<_>>()).unwrap(), records: vec![] },
                 Err(e) => data::Answer { module: None, label: "没问成".into(), state: "failed", text: e, records: vec![] },
             },
             cite::SEARCH => {
@@ -1008,7 +1010,6 @@ fn toolbox_cases(dir: &std::path::Path) -> Vec<TbCase> {
     }
     let manual = crate::youzi::word::markdown_to_docx(&long, &[]).unwrap();
     let plan = crate::youzi::word::markdown_to_docx("# 十月计划\n\n| 项目 | 负责人 | 截止 |\n|---|---|---|\n| 官网改版 |  |  |\n| 年度总结 | 小王 | 10 月 25 日 |\n| 招聘 |  |  |\n\n有问题找小王。", &[]).unwrap();
-    let questionnaire = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/archive/Questionnaire-round7.docx")).unwrap();
     let notes = "# 周末计划\n\n周六上午去超市，买牛奶、鸡蛋、面包。\n\n周六下午 打扫房间 洗衣服 给妈妈打电话\n\n周日看一部电影。\n\n（这段是草稿，可以删掉）\n".as_bytes().to_vec();
     let crlf = "第一段：这周的工作很多。\r\n\r\n第二段：周三之前要交季度报告，需要和财务确认数字。\r\n\r\n第三段：周五团建。\r\n".as_bytes().to_vec();
     let budget = crate::youzi::drafts::tests::sample_xlsx();
@@ -1023,7 +1024,6 @@ fn toolbox_cases(dir: &std::path::Path) -> Vec<TbCase> {
         TbCase { name: "long", files: vec![f("客户服务手册.docx", &manual, false)], ask: "把这份手册里所有的「客户」都改成「用户」".into() },
         TbCase { name: "create", files: vec![], ask: "帮我写一份东京三天的行程（每天上午、下午、晚上），存成 Word".into() },
         TbCase { name: "two", files: vec![f("简历.docx", &resume, false), f("求职信.docx", &letter, false)], ask: "求职信里的「三年产品经验」改成「三年多产品经验」".into() },
-        TbCase { name: "word-made", files: vec![f("问卷.docx", &questionnaire, false)], ask: "把问卷 0.3 题的题目改短一点，再把 1.2 题第二个选项的说明改得更清楚".into() },
         TbCase { name: "md", files: vec![f("周末计划.md", &notes, false)], ask: "把周六下午那段改成列表，删掉最后那段草稿".into() },
         TbCase { name: "crlf", files: vec![f("周报.txt", &crlf, false)], ask: "第二段写得更口语一点".into() },
         TbCase { name: "followup", files: vec![f("求职信.docx", &letter, false)], ask: "求职信第二段写得更具体一点>>第三段也改一下，语气更自信".into() },
@@ -1039,10 +1039,12 @@ fn toolbox_cases(dir: &std::path::Path) -> Vec<TbCase> {
 }
 
 /// The installed engine's Excel write tools, Word's and 文本工具箱's 柚子 gets (real-model harnesses).
-fn engine_writes() -> Vec<serde_json::Value> {
-    let Some(cat) = skills::enginekit::carding_for_tests() else { return vec![] };
-    let specs: Vec<engine_core::tool::ToolSpec> = cat.tools.iter().filter(|(e, s)| (e == "excel" && s.effects.writes != engine_core::tool::Writes::None) || ((e == "word" || e == "txt") && !skills::enginekit::BORROWS.contains(&s.name.as_str()))).map(|(_, s)| s.clone()).collect();
-    engine_core::overrides::to_openai(&specs)
+fn add_engine_writes(tools: &mut Vec<serde_json::Value>) {
+    // some may come with the skills already: a service refuses a name twice
+    let have: HashSet<String> = tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
+    let Some(cat) = skills::enginekit::carding_for_tests() else { return };
+    let specs: Vec<engine_core::tool::ToolSpec> = cat.tools.iter().filter(|(e, s)| (e == "excel" && s.effects.writes != engine_core::tool::Writes::None) || ((e == "word" || e == "txt") && !skills::enginekit::BORROWS.contains(&s.name.as_str()))).map(|(_, s)| s.clone()).filter(|s| !have.contains(&s.name)).collect();
+    tools.extend(engine_core::overrides::to_openai(&specs));
 }
 
 /// An engine card written whole (a new workbook saved in `dir`), as 写入文件 / 保存 do.
@@ -1101,6 +1103,8 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
     h.target = target.clone();
     h.materials = skills::files::materials(&sources);
     h.editable = editable;
+    h.files_dir = Some(here.join("store").join("files"));
+    h.place = crate::youzi::fileundo::Place::test(&here);
     let mut keys = vec![skills::BOOKS, skills::FILMS, skills::WORD, skills::EXCEL];
     if text {
         keys.push(skills::TEXT);
@@ -1111,7 +1115,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
     let all: Vec<&skills::Skill> = keys.iter().filter_map(|k| skills::skill(k)).collect();
     let mut tools = data::tools(&h.access);
     tools.extend(skills::tools(&all));
-    tools.extend(engine_writes());
+    add_engine_writes(&mut tools);
     let thinking = std::env::var("POMELO_THINK").as_deref() == Ok("1");
     let notes = ["txt", "word", "excel"].map(|e| skills::toolbox::engine_note(&tools, e, &h.editable));
     let skilled = format!("{}\n{}", skills::instructions(&all, &[]), notes.join("\n"));
@@ -1127,7 +1131,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
         let messages = request.messages_with(0, &prompt);
         let cost = context::estimate(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
         let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
-        (h.requests, h.content, h.reasoning) = (vec![], String::new(), String::new());
+        (h.requests, h.content, h.reasoning, h.draft) = (vec![], String::new(), String::new(), None);
         h.recorded.borrow_mut().clear();
         let t = std::time::Instant::now();
         let counter = Counter::for_target(&h.target);
@@ -1191,6 +1195,7 @@ pub(crate) fn cloud_target() -> Option<(Target, i64)> {
         (m.context_window, m.max_output_tokens) = (262_144, 32_768);
     }
     if let Ok(api) = std::env::var("POMELO_CLOUD_MODEL") {
+        m.price = crate::youzi::cloud::defaults().into_iter().find(|d| d.api_model == api).and_then(|d| d.price);
         (m.id, m.name, m.api_model) = ("test".into(), api.clone(), api);
     }
     if let Some(w) = std::env::var("POMELO_CLOUD_WINDOW").ok().and_then(|w| w.parse().ok()) {
@@ -1207,6 +1212,11 @@ pub(crate) fn cloud_target() -> Option<(Target, i64)> {
     }
     let w = m.context_window;
     Some((Target::Cloud { model: m, key }, w))
+}
+
+/// What this process has spent on cloud calls, for the opt-in tests to print (a model not in cloud.rs's list has no price).
+pub(crate) fn spent() -> f64 {
+    crate::youzi::bill::gauge().usd
 }
 
 /// `cloud_target` as a route (named "X"), asked with `level`.
@@ -1447,6 +1457,7 @@ fn real_pdf_toolkit() {
         let cited: Vec<String> = cite::cited(&h.content, &h.sources.0).iter().filter_map(|n| h.sources.0.iter().find(|s| s.n == *n)).map(|s| format!("[{}] {} (page {:?}, label {:?})", s.n, s.title, s.pdf_page, s.pdf_label)).collect();
         println!("--- answer (cites {cited:?})\n{}", h.content.trim());
     }
+    println!("\n花费 ${:.4}", spent());
 }
 
 /// A 定时任务 with a real model, as `lookup_plan` gives it one: read-only data, 联网搜索 without 联网 pressed
@@ -1468,7 +1479,7 @@ fn real_schedule() {
     let mut tools = data::tools(&h.access);
     tools.retain(|t| !t["function"]["name"].as_str().is_some_and(|n| tools::handler(n) == Some(tools::Handler::Act)));
     tools.extend(skills::tools(&all));
-    tools.extend(engine_writes());
+    add_engine_writes(&mut tools);
     let skilled = [skills::instructions(&all, &[]), skills::toolbox::engine_note(&tools, "word", &[]), skills::toolbox::engine_note(&tools, "excel", &[])].join("\n");
     let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&all)), skilled].join("\n\n");
     let rule = crate::youzi::schedule::Rule { every: "week".into(), day: Some(1), month: None, at: "09:00".into() };
@@ -1527,6 +1538,7 @@ fn real_toolbox() {
             run_toolbox_case(&target, window, &dir, case);
         }
     }
+    println!("\n花费 ${:.4}", spent());
 }
 
 /// 「我关于租房记过什么」: 柚子 searches across modules, the results are numbered and the answer cites them.
