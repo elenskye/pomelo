@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# The native editor (native/editor, docs/editor/plan.md): this Mac has the command line tools only and SwiftPM fails there,
+# so plain swiftc. One module: the lab and the tests compile Sources/ together with their own files (no `public` needed).
+#   native.sh lib <dir>    libpomelo_editor.a into <dir> (src-tauri/build.rs)
+#   native.sh test [name]  build and run Tests/ (non-zero exit = failed); `name`: only the checks holding it
+#   native.sh lab          「Pomelo Editor Lab」.app into ~/Applications, signed
+#   native.sh keys         「Pomelo Keys」.app (native/keys), signed: 「辅助功能」 was granted to this identity and place
+set -euo pipefail
+cd "$(dirname "$0")/.."
+MACOS=27.0 # the same number: tauri.conf.json minimumSystemVersion, .cargo/config.toml MACOSX_DEPLOYMENT_TARGET
+OUT=native/build
+SIGN="Pomelo Self-Signed"
+FLAGS=(-swift-version 5 -target "arm64-apple-macosx$MACOS" -module-name PomeloEditor)
+SRC=()
+while IFS= read -r f; do SRC+=("$f"); done < <(find native/editor/Sources -name '*.swift' | sort)
+mkdir -p "$OUT"
+
+# app <name> <bundle id> <executable> <built file> [extra plist]
+app() {
+  local a="$HOME/Applications/$1.app"
+  mkdir -p "$a/Contents/MacOS"
+  cat > "$a/Contents/Info.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>$2</string>
+<key>CFBundleName</key><string>$1</string>
+<key>CFBundleExecutable</key><string>$3</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>2.2.0</string>
+<key>LSMinimumSystemVersion</key><string>$MACOS</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+${5:-}
+</dict></plist>
+P
+  cp "$4" "$a/Contents/MacOS/$3"
+  codesign -f -s "$SIGN" "$a" 2>/dev/null
+  echo "$a"
+}
+
+case "${1:-}" in
+  lib)
+    dir=${2:?where to}
+    swiftc "${FLAGS[@]}" -O -wmo -parse-as-library -emit-library -static -o "$dir/libpomelo_editor.a" "${SRC[@]}"
+    ;;
+  test)
+    swiftc "${FLAGS[@]}" -Onone -o "$OUT/editor-test" "${SRC[@]}" $(find native/editor/Tests -name '*.swift' | sort)
+    "$OUT/editor-test" "${@:2}"
+    ;;
+  lab)
+    swiftc "${FLAGS[@]}" -O -wmo -o "$OUT/editor-lab" "${SRC[@]}" $(find native/editor/Lab -name '*.swift' | sort)
+    app "Pomelo Editor Lab" com.elenskye.pomelo.editor-lab editor-lab "$OUT/editor-lab"
+    ;;
+  keys)
+    swiftc -swift-version 5 -target "arm64-apple-macosx$MACOS" -O -o "$OUT/keys" native/keys/main.swift
+    app "Pomelo Keys" com.elenskye.pomelo.keys keys "$OUT/keys" "<key>LSUIElement</key><true/>"
+    ;;
+  *) echo "native.sh lib <dir> | test [name] | lab | keys" >&2; exit 2 ;;
+esac

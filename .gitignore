@@ -31,3 +31,6 @@ src-tauri/gen/schemas/
 !.vscode/extensions.json
 .idea/
 *.log
+
+# Native editor build output (scripts/native.sh)
+/native/build/
