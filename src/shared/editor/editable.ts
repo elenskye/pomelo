@@ -204,8 +204,15 @@ export const fxGroup = (a: number, b: number, ends: Ends, html: string) => `${fx
 
 /** The caret moved within its line (a flavor's `onCaret`): the groups (`.fx`) holding an end of the selection show their
  * marks, the others hide them — the classes the draw would give, so the next draw finds the line as it would draw it.
- * One div per line. */
-export function showGroups(box: HTMLElement, sel: [number, number], starts: number[]) {
+ * One div per line; the lines it changed. */
+export function showGroups(box: HTMLElement, sel: [number, number], starts: number[]): number[] {
+  const changed = new Set<Element>();
+  const turn = (g: Element, on: boolean) => {
+    g.classList.toggle("on", on);
+    let line = g;
+    while (line.parentElement !== box) line = line.parentElement!;
+    changed.add(line);
+  };
   const want = new Set<Element>();
   for (const e of sel[0] === sel[1] ? [sel[0]] : sel) {
     let lo = 0;
@@ -219,8 +226,17 @@ export function showGroups(box: HTMLElement, sel: [number, number], starts: numb
       if (e >= offsetOf(box, g, 0, starts) && e <= offsetOf(box, g, g.childNodes.length, starts)) want.add(g);
     });
   }
-  box.querySelectorAll(".fx.on").forEach((g) => !want.has(g) && g.classList.remove("on"));
-  want.forEach((g) => !g.classList.contains("on") && g.classList.add("on"));
+  box.querySelectorAll(".fx.on").forEach((g) => !want.has(g) && turn(g, false));
+  want.forEach((g) => !g.classList.contains("on") && turn(g, true));
+  return changed.size ? [...box.children].flatMap((l, i) => (changed.has(l) ? [i] : [])) : [];
+}
+
+/** A drawn line's HTML with its groups open or shut as they now are in the box: what `paint` compares the next draw with
+ * (else a group `showGroups` opened stays open when the next draw has it shut, as the last one did). */
+export function groupsNow(line: Element, html: string): string {
+  const groups = line.querySelectorAll(".fx");
+  let i = 0;
+  return html.replace(/<span class="fx(?: on)?">/g, () => `<span class="fx${groups[i++]?.classList.contains("on") ? " on" : ""}">`);
 }
 
 // ---------- drawing a box again (LiveText; tested by dev/edlab.ts) ----------

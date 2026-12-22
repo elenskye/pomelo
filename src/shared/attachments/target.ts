@@ -95,8 +95,9 @@ export function useDropTarget(el: RefObject<HTMLElement | null>, take: { paths: 
   return dropping;
 }
 
-/** Makes `el` take dropped and pasted files; returns whether files are being dragged over it. */
-export function useAttachTarget(el: RefObject<HTMLElement | null>, onFiles: (files: FileInfo[]) => void, onError: (e: unknown) => void, enabled = true) {
+/** Makes `el` take dropped and pasted files (`named`: a pasted one under another name); returns whether files are being
+ * dragged over it. */
+export function useAttachTarget(el: RefObject<HTMLElement | null>, onFiles: (files: FileInfo[]) => void, onError: (e: unknown) => void, enabled = true, named = (f: File, _i: number) => f) {
   const add = (p: Promise<FileInfo[]>) => void p.then(onFiles, onError);
-  return useDropTarget(el, { paths: (paths) => add(attachmentsApi.addPaths(paths)), files: (files) => add(Promise.all(files.map((f) => attachmentsApi.addFile(f)))) }, enabled);
+  return useDropTarget(el, { paths: (paths) => add(attachmentsApi.addPaths(paths)), files: (files) => add(Promise.all(files.map((f, i) => attachmentsApi.addFile(named(f, i))))) }, enabled);
 }

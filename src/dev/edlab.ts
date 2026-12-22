@@ -21,6 +21,7 @@ import { markdownFlavor } from "@/shared/editor/markdown";
 import { asItems, renumberEdit } from "@/shared/editor/lists";
 import { LiveText, type Flavor, type LiveTextHandle } from "@/shared/editor/LiveText";
 import { showGroups } from "@/shared/editor/editable";
+import { titleIndex } from "@/print/layout";
 import "@/shared/editor/MdMenu"; // hands the icon drawings to the editors
 
 type Fail = { check: string; where: string; detail: string };
@@ -541,6 +542,61 @@ async function tableLive(check: Check) {
       window.getSelection()!.modify("move", "backward", "character");
       check(`表格（LiveText）· ← 从「${y}」前面回到「${x}」的末尾`, selectionIn(box())?.[0], from);
     }
+    // a group the caret walked into within its line (classes only) shuts when the caret leaves for another line
+    {
+      await mount("甲‸ **乙丙** 丁\n\n下一行");
+      const walk = async (at: number) => {
+        select(box(), at, at);
+        await frame(); // the browser's own selectionchange, once: a second one would tidy up by itself
+        return box().querySelectorAll(".fx.on").length;
+      };
+      check("记号 · 左右键走进去露出、直接到别的行收起", [await walk(1), await walk(5), await walk(13)], [0, 1, 0]);
+    }
+    // ⌘Z while an IME composes: only what is being composed goes, and it is no step of its own
+    {
+      await mount("甲乙‸");
+      ref.current!.insertLines(["丙"]);
+      await frame();
+      const before = ref.current!.text();
+      const at = before.indexOf("丙") + 1;
+      select(box(), at, at);
+      const node = window.getSelection()!.anchorNode as Text;
+      box().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      node.insertData(window.getSelection()!.anchorOffset, "wo");
+      box().dispatchEvent(new InputEvent("input", { inputType: "insertCompositionText", data: "wo", bubbles: true }));
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", metaKey: true, isComposing: true, bubbles: true, cancelable: true }));
+      await frame();
+      check("拼字中 ⌘Z · 光标拿走，让输入法收尾", window.getSelection()!.rangeCount, 0);
+      box().dispatchEvent(new CompositionEvent("compositionend", { data: "wo", bubbles: true }));
+      await new Promise((r) => setTimeout(r, 160));
+      check("拼字中 ⌘Z · 只去掉拼着的字", [ref.current!.text(), serialize(box()), selectionIn(box())?.[0]], [before, before, at]);
+      key("z", { metaKey: true });
+      await frame();
+      check("拼字中 ⌘Z · 再按才撤正文", ref.current!.text(), "甲乙");
+      // over a selection: the selected words come back, selected
+      await mount("‸甲乙丙丁");
+      select(box(), 1, 3);
+      box().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      const over = window.getSelection()!.getRangeAt(0);
+      over.deleteContents();
+      over.insertNode(document.createTextNode("wo"));
+      box().dispatchEvent(new InputEvent("input", { inputType: "insertCompositionText", data: "wo", bubbles: true }));
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", metaKey: true, isComposing: true, bubbles: true, cancelable: true }));
+      await frame();
+      box().dispatchEvent(new CompositionEvent("compositionend", { data: "wo", bubbles: true }));
+      await new Promise((r) => setTimeout(r, 160));
+      check("拼字中 ⌘Z · 选中的字还回来、还选着", [ref.current!.text(), serialize(box()), ...(selectionIn(box()) ?? [])], ["甲乙丙丁", "甲乙丙丁", 1, 3]);
+    }
+    for (const [what, text, want] of [
+      ["标题行", "#标签\n# 标题\n字", 1],
+      ["第一行是表格：留着", "| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n# 标题", -1],
+      ["分隔行只有一根横线的表格：留着", "| 甲 | 乙 |\n| :-: | - |\n| 1 | 2 |\n\n# 标题", -1],
+      ["竖线开头、下一行只有一根横线：不是表格", "| 甲\n-\n字", 0],
+      ["第一行是图片：跳过", "![](pic.png)\n\n# 标题", 2],
+      ["图片旁边有字：留着", "看 ![](pic.png)\n\n# 标题", -1],
+      ["代码跳过", "```\n甲\n```\n字", 3],
+    ] as const)
+      check(`导出的标题 · ${what}`, titleIndex(text.split("\n")), want);
     // the browser types into a cell and the column gets wider: every row only takes its new style, its nodes (the caret, an
     // input method's marked words) stay
     {

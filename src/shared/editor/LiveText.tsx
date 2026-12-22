@@ -42,7 +42,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { lineStart, lineStartsOf, offsetOf, paint, picksAll, select, selectionIn, serialize, pointAt } from "./editable";
+import { groupsNow, lineStart, lineStartsOf, offsetOf, paint, picksAll, select, selectionIn, serialize, pointAt } from "./editable";
 import { asItems, renumberEdit } from "./lists";
 import { MdMenu } from "./MdMenu";
 
@@ -62,8 +62,8 @@ export type Flavor = {
    * focused). */
   caretAware?: boolean;
   /** The caret moved within its line (no redraw): the flavor may restyle what is drawn (classes only, so the next draw
-   * with this selection comes out the same). */
-  onCaret?: (box: HTMLElement, sel: [number, number], starts: number[]) => void;
+   * with this selection comes out the same); returns the lines it changed. */
+  onCaret?: (box: HTMLElement, sel: [number, number], starts: number[]) => number[];
   /** ↩ continues lists / quotes (an empty one ends, a nested empty item goes up a level); Tab / ⇧Tab
    * indent list items by 2 spaces. */
   line?: (line: string) => LineKind | null;
@@ -143,8 +143,6 @@ export const LiveText = forwardRef<
     boxRef?: RefObject<HTMLDivElement | null>;
     /** Keys of the caller's own (before the box's); true = handled. */
     onKey?: (e: KeyboardEvent<HTMLDivElement>) => boolean;
-    /** Pasted files (a screenshot): the caller stores them and writes them in. */
-    onFiles?: (files: File[]) => void;
     /** Typing, pasting, deleting and cutting, offered to the caller first (见字如面's tables). */
     intercept?: Intercept;
     /** The selection an edit or a copy works on, when it is more than the box can show picked (见字如面: a table row's
@@ -165,7 +163,7 @@ export const LiveText = forwardRef<
   /** Waiting for the frame after an IME ended to read its text. */
   const settling = useRef(false);
   /** An IME at work: the text and selection when it began, and what it has committed since (compositionend's data). */
-  const ime = useRef<{ base: Snap; committed: string } | null>(null);
+  const ime = useRef<{ base: Snap; committed: string; dropped?: boolean } | null>(null);
   /** What the box shows: the text, each line's HTML and where each line starts. */
   const drawn = useRef<{ text: string; html: string[]; starts: number[] }>({ text: "", html: [], starts: [0] });
   const pending = useRef<number | null>(null);
@@ -277,6 +275,12 @@ export const LiveText = forwardRef<
     const text = serialize(el);
     const m = ime.current;
     ime.current = null;
+    if (m?.dropped && !m.committed) {
+      // cancelled before anything was committed: as it was, what was selected (and typed over) too
+      drawn.current.html = [];
+      doc.current = m.base;
+      return draw(m.base.sel);
+    }
     if (m) {
       const [s0, s1] = m.base.sel;
       const meant = m.base.text.slice(0, s0) + m.committed + m.base.text.slice(s1);
@@ -307,7 +311,7 @@ export const LiveText = forwardRef<
     dirty.current = true;
   };
   const onCompositionEnd = (e: CompositionEvent<HTMLDivElement>) => {
-    if (ime.current) ime.current.committed += e.data ?? "";
+    if (ime.current && !ime.current.dropped) ime.current.committed += e.data ?? "";
     composing.current = false;
     dirty.current = true;
     if (settling.current) return;
@@ -401,7 +405,7 @@ export const LiveText = forwardRef<
       const p = pending.current;
       if (p !== null && (s[0] !== s[1] || line !== p)) return void redraw.current(s, false);
       const st = known();
-      if (props.flavor.onCaret && st) props.flavor.onCaret(el, s, st);
+      if (props.flavor.onCaret && st) for (const i of props.flavor.onCaret(el, s, st)) drawn.current.html[i] = groupsNow(el.children[i], drawn.current.html[i] ?? "");
     };
     const up = () => {
       if (!pressing.current) return;
@@ -501,7 +505,17 @@ export const LiveText = forwardRef<
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229 || composing.current) return;
+    if (e.nativeEvent.isComposing || e.keyCode === 229 || composing.current) {
+      // ⌘Z while composing: only what is being composed goes (what the IME already committed stays; no step of its own).
+      // The caret taken away ends it; after this key, which 系统拼音 would type as a z.
+      if (e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey && e.code === "KeyZ" && ime.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        ime.current.dropped = true;
+        window.setTimeout(() => composing.current && window.getSelection()?.removeAllRanges());
+      }
+      return;
+    }
     flush();
     if (!listed && props.onKey?.(e)) return;
     const k = e.key.toLowerCase();
@@ -683,12 +697,6 @@ export const LiveText = forwardRef<
         onCompositionEnd={onCompositionEnd}
         onKeyDown={onKeyDown}
         onCopy={(e) => copy(e, false)}
-        onPaste={(e) => {
-          const files = [...e.clipboardData.files];
-          if (!props.onFiles || !files.length || props.readOnly) return;
-          e.preventDefault();
-          props.onFiles(files);
-        }}
         onCut={(e) => copy(e, true)}
         onFocus={() => {
           setFocused(true);

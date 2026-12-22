@@ -476,7 +476,7 @@ export const ArticleEditor = forwardRef<
       toast(errorText(e), "error");
     }
   };
-  const dropping = useAttachTarget(wrap, (fs) => void addFiles(Promise.resolve(fs)), (e) => toast(errorText(e), "error"), !props.readOnly);
+  const dropping = useAttachTarget(wrap, (fs) => void addFiles(Promise.resolve(fs)), (e) => toast(errorText(e), "error"), !props.readOnly, (f, i) => named(f, i, filesRef.current));
 
   const F = {
     bold: { label: "加粗", keys: "⌘B", wrap: "**" },
@@ -803,7 +803,6 @@ export const ArticleEditor = forwardRef<
             onKey={onKey}
             intercept={props.readOnly ? undefined : tableInput}
             reach={tableReach}
-            onFiles={(fs) => void addFiles(Promise.all(fs.map((f, i) => attachmentsApi.addFile(named(f, i, filesRef.current)))))}
             focusAt="end"
             className="ar-text"
           />
