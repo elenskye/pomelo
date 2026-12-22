@@ -10,36 +10,35 @@
 
 ## 这套视觉从哪来
 
-方案在 visual-atelier 的 `schemes/pomelo/`，规则在它的 `DESIGN.md`（下面简称「方案」），单向同步到 `src/vendor/pomelo/`（见 `CLAUDE.md`「visual-atelier」）。这边自己写的只有三样：把变量接到 Tailwind 的 `src/index.css`、外框的摆法 `src/app/frame.css`、各页自己的布局。样子、画法、动效都用同步来的，不另写一版。
+方案在 visual-atelier 的 `schemes/pomelo/`，规则在它的 `DESIGN.md`（下面简称「方案」），怎么改、怎么同步见 `CLAUDE.md`「visual-atelier」。这边自己写的只有三样：把变量接到 Tailwind 的 `src/index.css`、外框的摆法 `src/app/frame.css`、各页自己的布局。样子、画法、动效都用同步来的，不另写一版。
 
 ## 颜色
 
-配色和明暗各有几套，色值、对比度（方案那边都查过，这边不另查）见方案「色彩」。
+配色和明暗各有几套，色值、对比度（方案那边都查过，这边不另查）见方案「色彩」。变量清单看 `pomelo.css`、`ds.css`、`tokens.ts`。
 
-- **不写死色值**，只用变量：角色色 `--color-*` 和接到 Tailwind 的名字（`bg-card`、`text-muted-foreground`…）；清单看 `pomelo.css`、`ds.css`、`tokens.ts`。
 - **分类色**（`--color-cat-*`）只给圆点、图表、贴纸、标签的底，不拿来写字。**模块色** `--module-<键>`：页面里模块的小图标；在贴纸簿换过颜色的由 `src/app/moduleLooks.ts` 写在根元素上盖掉。
 - **选项色** `--tag-1-*`～`--tag-8-*`：按顺序配，不能自己选（`src/shared/tags.tsx`）；状态标签用 `--status-*`（`status.tsx`）。
-- **图表**只用 `--chart-*`，跟着分类走、不跟着排名走；收入 `--chart-1`、支出 `--chart-2`，排不上的合成「其他」。
+- **图表**的 `--chart-*` 跟着分类走、不跟着排名走；收入 `--chart-1`、支出 `--chart-2`，排不上的合成「其他」。
 - **柚子链接**的颜色 `--pm-link-pomelo` 和网址链接分开，五套配色一样。柚黄 `--color-yuzu` 只当底色和点睛，不当文字。
-- **便签、贴纸、印出来的纸不跟明暗走**（便签纸、贴纸的填色、年度小报和信封）：深色模式下也是浅色，所以便签（`.pm-note`）和胶带上的字、强调色用便签的墨色 `--color-on-sticky`。
+- **便签、贴纸、印出来的纸不跟明暗走**（便签纸、贴纸的填色、年度小报和信封）：深色模式下也是浅色，所以便签和胶带上的字、强调色用便签的墨色 `--color-on-sticky`。
 
 ## 字
 
-- 界面是手札体 `font-sans`（不直接写 `Hannotate SC`：粗体会被系统描粗、发糊）。
-- **例外**：柚子里读长文的地方（问题和回答的正文、译文、提示词）和见字如面的正文用苹方 `font-reading`；文件路径和代码用 `font-mono`。
-- 数字等宽。字要清楚（不歪、不缩放、不出框），`ui-lint` 会查。
+- 界面是手札体 `font-sans`（直接写 `Hannotate SC` 粗体会被系统描粗、发糊）。
+- 读长文的地方（柚子里问题和回答的正文、译文、提示词，见字如面的正文）用苹方 `font-reading`；文件路径和代码用 `font-mono`。
+- 数字等宽。
 
 ## 手画的框和线
 
-元素上写 `data-hand="种类"`，`src/shared/hand.ts` 就把它画进去（各入口开头都调 `startHand()`），同一个 `data-seed` 永远画出同一条线。种类看 `hand.ts` 和 `handmade.js`。
+元素上写 `data-hand="种类"`（种类看 `handmade.js`），`src/shared/hand.ts` 就把它画进去；同一个 `data-seed` 永远画出同一条线。
 
-1. **纸上的白卡自动变手画卡**（写法见 `CLAUDE.md`「界面规则」）：在纸上和问柚子的小窗里换。菜单、弹窗、面板里的和比一行还小的不换；不想换加 `data-no-hand`。
-2. **手画的边画在字下面一层**（会滚、会裁的盒子怎么包见 `CLAUDE.md`「界面规则」）：卡片里的行、格子不另涂白底，选中、指着的行涂底色时两边让出一点；盖在纸上的整页不涂底色。
+1. **纸上的白卡自动变手画卡**：问柚子的小窗里也换，菜单、弹窗、面板里的不换；不想换加 `data-no-hand`。
+2. **手画的边画在字下面一层**：卡片里的行、格子不另涂白底，选中、指着的行涂底色时两边让出一点；盖在纸上的整页不涂底色。
 3. **焦点是把线描粗**：输入框有焦点时不另套方框。
 
 ## 图标和贴纸
 
-画法见方案「标志与图标」。取用：界面小图标 `@/shared/icons`（一笔单线，跟着文字颜色）；模块贴纸 `Mark`、`moduleMark`（要跟着我换的「图标和颜色」走用 `src/app/ModuleIcon.tsx`）；柚子的脸 `PomeloFace`、小记号 `YouziBadge`（小图标 `Bird` 画的也是柚子）；我挑的图标 `src/shared/iconLibrary.tsx`（存成 `i:<键>`）。
+画法见方案「标志与图标」。界面小图标（`@/shared/icons`）是一笔单线、跟着文字颜色。模块贴纸要跟着我换的「图标和颜色」走用 `src/app/ModuleIcon.tsx`；柚子的脸 `PomeloFace`、小记号 `YouziBadge`（小图标 `Bird` 画的也是柚子）；我挑的图标在 `src/shared/iconLibrary.tsx`。
 
 ## 外框
 
@@ -53,11 +52,11 @@
 
 ## 首页（桌面）
 
-`src/home/`；放哪些块见 `requirements.md`「首页（桌面）」。每一块是一张便签，都歪一点、贴一两条胶带。
+放哪些块见 `requirements.md`「首页（桌面）」。每一块是一张便签，都歪一点、贴一两条胶带。
 
 ## 日历
 
-`src/calendar/`；纸上一张白卡的月历，四种各一种分类色（`home/notes.tsx` 的 `CAL_TINT`）。
+纸上一张白卡的月历，每种记录一种分类色。
 
 ## 典型页
 
@@ -71,7 +70,7 @@
 | 统计型 | 数字卡加 `charts.tsx` 的图 |
 
 - 页头用 `ui.tsx` 的 `PageHeader`：大标题，不放图标（模块的贴纸拍在纸角上）。
-- **左边一列**：容器 `.side-list`，一行 `.side-row`；选中的那行加 `on`，里面第一个放 `<Picked />`（垫一块手剪的底）、字加粗，不整行涂色；固定的几项和下面的列表之间用 `.side-rule`。
+- **左边一列**用 `.side-list`（写法见 `index.css` 那段注释）：选中的那行垫一块手剪的底、字加粗，不整行涂色。
 - **图表**（`charts.tsx`）：手剪的色块加墨线、手画的线，只有一个坐标轴；数字在旁边的清单里也都看得到。
 
 ## 控件
@@ -87,55 +86,53 @@
 | 分段、开关、进度条 | `ui.tsx` 的 `Segmented`、`Switch`、`ProgressBar` |
 | 待办的勾 | `modules/todo/TaskList.tsx` 的 `ActionCircle` |
 | 评分、日期 | `StarRating.tsx`、`DateInput.tsx`、`MonthInput.tsx` |
-| 标签 | `status.tsx` 的 `StatusTag`、`tags.tsx` 的 `Tag`（`pm-chip`） |
+| 标签 | `tags.tsx` 的 `Tag`（`pm-chip`）；状态用 `status.tsx` 的 `StatusSelect` |
 | 提醒、确认框 | `feedback.tsx` 的 `useToast`、`useConfirm`（写什么见「文案」） |
-| 弹窗 | `Modal.tsx`（三档宽度看它的 `size`）；Esc 取消；打开时光标的规矩见 `dialog.ts` 开头 |
+| 弹窗 | `Modal.tsx`；Esc 取消；打开时光标的规矩见 `dialog.ts` 开头 |
 | 浮在字旁的卡 | `.pm-float` + `src/shared/fit.ts` |
 | 就地改名 | `InlineName.tsx` |
 | 小菜单（右键、「⋯」） | `src/app/Menu.tsx`；写字的框的纸条菜单是 `shared/editor/MdMenu.tsx` |
 | 空状态 | `ui.tsx` 的 `EmptyState`（给 `art` 画那一页的插图） |
 | 拖动排序 | `sortable.tsx` |
-| 面板里柚子的操作 | `ui.tsx` 的 `Field` 的 `action` + `modules/youzi/Assist.tsx` 的 `AssistAction` |
 
-- **钱**：带币种符号（¥ / S$ / HK$ / US$ / JP¥），千分位，整数不写「.00」；收入写「+」，负的写「-」。
+- **钱**：带币种符号，千分位，整数不写「.00」；收入写「+」，负的写「-」。
 - **差异**（润色、改文件、笔记改写）：删掉的淡墨加删除线，新加的垫选中色。
-- **↻ 刷新**：显示文件夹内容的页面（呦呦漫游、Seeker、知识库、有板有眼）都在顶上一行最右边放一个。
+- **↻ 刷新**：显示文件夹内容的页面都在顶上一行最右边放一个。
 
 ## 动效
 
-像纸和贴纸在桌上动，什么东西出现都先画出来再弹一下（见方案「动效」）。动效全是同步来的零件（在 `ds.css` 里），**这边只加减类名**（`hand.ts` 的 `flash` 让只放一次的动画重新放），不另写关键帧。不做声音。
+像纸和贴纸在桌上动，什么东西出现都先画出来再弹一下（见方案「动效」）。零件都是同步来的，只放一次的动画用 `hand.ts` 的 `flash` 重新放。不做声音。
 
 - **侧栏展开**用 `shared/Fold.tsx`（零件 `fold`），只有手点的才动。
 - **减少动态效果**：系统开了就全都不动，直接是最后的样子（`index.css` 统一关掉）。用定时器、用代码挪东西的地方先问 `hand.ts` 的 `reducedMotion()`。
-- **流畅度**（窗口是 WebKit；规矩见 `CLAUDE.md`「界面规则」，量法见 `testing.md`「WebKit 才有的问题」）：纸纹是一小块算好的噪声平铺；叠着的页怎么开层见 `frame.css`。
+- **流畅度**：纸纹是一小块算好的噪声平铺（不用实时滤镜）；叠着的页怎么开层见 `frame.css`。
 
 ## Atlas
 
 有哪些页见 `requirements.md`「Atlas（年度总结）」，封面和各幕怎么画见 visual-atelier 的 `schemes/pomelo/atlas/README.md`。
 
-- **照哪一版画**：快照在 `src/vendor/pomelo/atlas/<名字>-<版本>/`，找哪一份见 `src/modules/atlas/designs.ts` 开头（`resolve`）。
-- **翻开的小报**（`Journey.tsx`）放在一个 frame 里（为什么见 `architecture.md`「Atlas」），看到的就是在画布上验收的样子；配色、明暗、减少动态效果都传进去。
+- **照哪一版画**：快照在 `src/vendor/pomelo/atlas/<名字>-<版本>/`，找哪一份见 `src/modules/atlas/designs.ts` 开头。
+- **翻开的小报**放在一个 frame 里（为什么见 `architecture.md`「Atlas」），看到的就是在画布上验收的样子；配色、明暗、减少动态效果都传进去。
 
 ## 文案
 
 - 全中文，保留俏皮的叫法，像柚子在跟你说话。按钮用简单动词：新增、保存、删除、导出。
-- **少写字**见 `CLAUDE.md`「最高原则」：不提示快捷键、怎么操作、可以撤销。
-- 空白页、空的块一句俏皮话（「书架空空，去摸会儿鱼吧」），不附操作说明。
+- 空白页、空的块一句俏皮话（「书架空空，去摸会儿鱼吧」）。
 - 删除前确认，确认框里只写会一起删掉什么。
 
 ## 共用的约定
 
 - **行和卡片上的操作**平时不显示，悬停才出小图标；删一行是行尾红色 × 或红色垃圾桶。
-- **虚线框**表示还不算数或已经不在：程序自带的规则、追问卡、没记完的复盘、没写过的年份、不在这台 Mac 上的附件、删掉的笔记。
+- **虚线框**表示还不算数或已经不在（如追问卡、不在这台 Mac 上的附件）。
 - **后台在做的事**（建立索引、Pub2MD、扫描、发布）：细进度条、淡墨的步骤和用时、「停止」；失败是红字原因加「重试」。
 - **页面要用的文件夹或服务不在时**：页面中间一句话说原因，加去修的按钮。开发版用的是编的东西时（呦呦漫游的副本、DevJanitor 的假 Mac），页头一个淡墨小胶囊写明。
 - **边写边显示的框**都照见字如面排（见 `requirements.md`「笔记「念念不忘」」的「正文」）。
-- **见字如面导出的 PDF / Word**：两种样式照 visual-atelier 的画布 Notes-PDF-Pomelo / Notes-PDF-Print（`src/print/print.css`）；柚儿园跟着配色（浅色），印刷的颜色固定。
+- **见字如面导出的 PDF / Word**：「柚儿园」样式跟着配色（浅色），「印刷」颜色固定；照哪两块画布见 `src/print/print.css` 开头。
 
 ## 柚子
 
-各处的柚子对话是同一套样子（`modules/youzi/list.css`、`ChatView.tsx`）；这里只记约定。
+各处的柚子对话是同一套样子，这里只记约定。
 
 - 大柚子的表情跟柚子在做的事和最后一条回复的心情走，夜里困了。
 - 回复下面的卡片、委派卡、想起了、做了的一行都是淡墨的小字或窄的手画卡；卡片做完后底部换成淡墨的结果。
-- 柚子的助手每个是一页自己的工作台，页头是名字加一个小柚子；各助手的「手册」页同一份（`handbook/AssistantBook.tsx`）。
+- 柚子的助手每个是一页自己的工作台，页头是名字加一个小柚子。

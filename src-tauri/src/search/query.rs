@@ -1,4 +1,4 @@
-//! The one search entry (⌘K, conversation search, 念念不忘 and 柚子 use it from v0.4 phase 3):
+//! Search by meaning (⌘K by words is mod.rs `search`): 念念不忘 / 见字如面 的「意思相近」, 柚子 的搜索和回想 use it:
 //! a question, a scope and a way.
 //! - Scope: the modules / kinds asked for (all when empty), minus modules hidden in the 模块坞,
 //!   minus — for an answer going to a cloud model — modules not allowed there (youzi/data.rs).

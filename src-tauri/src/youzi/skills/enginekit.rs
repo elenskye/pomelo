@@ -1,4 +1,4 @@
-//! 引擎工具 (agent-engine ≥ 1.5.1, Pith `decisions/0053`): 柚子's tools from the installed `engine` command (agent-engine, engine-core's
+//! 引擎工具 (agent-engine ≥ `MIN_VERSION`, Pith `decisions/0053`): 柚子's tools from the installed `engine` command (agent-engine, engine-core's
 //! runtime), not built into Pomelo: the first reply that offers them (or the 插件库) reads `engine tools`, so a
 //! reinstalled `engine` brings new tools without changing Pomelo. A list that was read is kept until Pomelo quits (new
 //! tools show after a restart); one that wasn't is read again after `RETRY`. Each engine's tools go with the 插件库 skill for that kind of file

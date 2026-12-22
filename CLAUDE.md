@@ -23,8 +23,9 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 ## 工作方式
 
 - **优化清单**：我写在 `docs/pomelo-improve-N.rtf`（`textutil -convert txt -stdout` 读）或直接在对话里给；做完删清单、更新 `roadmap.md`。
-- **交接**：`HANDOFF.md` 每轮收尾更新：只写现状、没做完的、等我做的（推送不算，不写）、要留意的，做完的删掉；不是日志、不是计划。
-- **汇报**：中文、简洁：每条改了什么、我自己选的地方、旧数据会怎么变、怎么验证的；列出这一轮的提交（哈希前 7 位、提交信息、各改了什么）和 `HANDOFF.md` 改了哪几条。
+- **交接**：`HANDOFF.md` 每轮收尾更新：只写现状、没做完的、要留意的，做完的删掉；不是日志、不是计划。等我做的不写进去，在这一轮最后的汇报里说。
+- **验收清单**：要我亲手验的（正式版、真机、我的账号才看得到的）不留在项目文档里，记在云端画布「Pomelo 验收清单」（https://claude.ai/artifact/MtPczSaes7tH1oTd1rNFs6 ，slug `a923a557-41dc-480d-a697-986eb5d3a0a9`）：每条一个勾选框、几个字、几步，复杂的加一行流程。条目是页面里的 `ITEMS`（`read_artifact` 读、`edit_version` 改，`id` 定了不改）；我勾了哪些在页面存储的 `checks/<id>`（`db_list` 读 `checks`）。开工前读一遍；能自己验的当轮验掉、不进清单；我勾过的、功能改了或没了的条目当轮删。
+- **汇报**：中文、简洁：每条改了什么、我自己选的地方、旧数据会怎么变、怎么验证的；列出这一轮的提交（哈希前 7 位、提交信息、各改了什么）、`HANDOFF.md` 改了哪几条、等我做的（推送不用提）。
 - **能直接改的**：这边的文档、代码、`package.json`、版本号。
 - **正式版**（`pnpm app:install`，只在主目录做，装之前先做升级测试，见 `docs/testing.md`）：升最后一位的做完直接装；升中间一位、第一位的只在最后一轮收尾时装，中间的 Phase 我说要装才装。
 - **Git**：在 main 上做，每轮自己提交（不用问，可以分几个），推送由我做。提交信息全英文、一行 `vX.Y.Z: 概括`，越短越好，不署名（不加 Co-Authored-By 之类）。
@@ -84,7 +85,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 - **写数据**（Pomelo 的数据；磁盘上的文件见上一条）：模型只能提议，Rust 用模块自己的校验在撤回的事务里试写后存成卡片，我确认后才写，整张卡片一步 `with_undo`。没确认的卡片，模型用同一个工具加 `replace`（编号）换掉其中一条（`act/card.rs`）。
 - **模型预设**（`profiles.rs`）：调模型的地方只存预设（`profile:<id>`，没选 = 柚子现在选的），用 `Youzi::route_for` 或 `schedule::route`（后台任务用）拿路线；思考和强度只从 `route.level` 取、每次照它传，不另存、不在别处让我选（界面用 `ModelMenu.tsx` 的 `ProfilePicker`）。模型做不做得到在 `provider.rs` 按 `cloud::Think` 处理，强度只在 `level_for` 定；连续调用很多次的中间步骤不传强度；直连接口的（`pub2md/search.rs`）照 `CloudModel::effort`。开思考时用 `Route::with_thinking` / `context::think_room` 多留回复长度。
 - **账单**：云端调用都经 `provider::stream`，在那里记账、查限额；新加直连接口的调用自己 `bill::allow` 和 `bill::record`。
-- **问我（ASK）**（`ask.rs`）：只给云端模型的对话；不能等人的后台任务不给。
+- **问我（ASK）**（`ask.rs`）：只给对话；不能等人的后台任务不给。
 - **工具和提示词**：新工具先在 `tools/mod.rs` 的 `SPECS` 登记（定义写在自己的模块里），给不给只在 `offer` 定；**新工具默认按需**（进 `pomelo_tools` 目录），进常驻必须过 `tools::tests` 的预算测试；名字都以 `pomelo_` 开头，同一类事用一个工具加选项（`action` 这类，`.selector`），不拆成几个；自己做、提议的工具带字段清单（`.fields`，只对某几个选项的用 `.on`，缺了必填的由 `chat.rs` 拦下叫它问我）。改名、合并只在 `LEGACY` 记模型的旧名（旧消息、我改过的提示词和我的技能照旧认）；确认卡片存内部操作名，读取时保留它。写在代码里的提示词登记进 `prompts.rs`：我能改的只把说明部分登记成 `edit`（输出格式、工具规矩、程序每次填的留在代码里），调用处用 `prompts::part` 读，程序要往里填的写成 `〔…〕` 登记进 slots；内置技能的 SKILL.md 也在这里（`skill.<键>`）。改了给哪些工具或哪段规则，`tools::tests` 的快照会报，有意改的才重写。新工具、改工具照引擎的 `docs/tool-spec.md`（`~/Documents/Forge/agent-engine`），各场合的预算在 `tools::tests`。
 - **技能**（`youzi/skills/`）是 Rust 写的固定功能；流程图（`skills/mod.rs` 的 `Flow`、`yearly::FLOW`）照代码真实的判断和循环写，改流程要一起改。发给 Wikidata / Open Library 的请求带我填的联系邮箱（偏好 `skills.contact`，不写进代码）。
 - **助手**（`assistants/`）：名字由我定，新加的先问我（现在有 Translator、Pub2MD、Seeker、Rater、Importer、DevJanitor、Atlas）。
@@ -106,7 +107,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 
 - 少写字照「最高原则」；列表行只放最必要的信息；只有一种东西的列表不写小标题。
 - 先用现成的组件（`design.md`「控件」），不用细边框的原生输入框，不自己拼 `pm-*` 类名。我能挑图标的地方用图标库（`IconDialog` / `IconField` / `StoredIcon`，存成 `i:<键>`）。小按钮的名字用 `pm-tip-host` + `<Tip>`，纸签只写动作（记录名放 `IconButton` 的 `label`、纸签写 `tip`）。浮在字或按钮旁的卡用 `.pm-float` + `shared/fit.ts`（量了再摆，不出窗口；带标题的能拖，`useDragFit`）。弹窗用 `Modal`，自己写 `<dialog>` 的用 `shared/dialog.ts` 的 `showDialog`。改名都用 `InlineName`，不弹窗。
-- 颜色只用变量（图表只用 `--chart-*`；新模块的颜色 `--module-<键>` 在那边的 `schemes/pomelo/tokens/targets.json` 定、同步过来，这边在 `app/modules.ts` 写 `color: "var(--module-<键>)"`）。字体只用 `font-sans`（不直接写 `Hannotate SC`）；柚子消息正文和见字如面正文用苹方 `font-reading`，是仅有的例外。便签（`.pm-note`）上用便签的墨色。
+- 颜色只用变量（图表只用 `--chart-*`；新模块的颜色 `--module-<键>` 在那边的 `schemes/pomelo/tokens/targets.json` 定、同步过来，这边在 `app/modules.ts` 写 `color: "var(--module-<键>)"`）。字体只用 `font-sans`（不直接写 `Hannotate SC`）；柚子里读长文的地方（回答、译文、提示词）和见字如面正文用苹方 `font-reading`，是仅有的例外。便签（`.pm-note`）上用便签的墨色。
 - 白卡照写 `rounded-card border bg-card`，在纸上自己变成手画卡。手画的边画在字下面一层：会滚、会裁的盒子外面一层画边、里面一层滚，能滚的区域用 `-m-1 … p-1`（套在手画的框里的滚动区不用负边距，上下留几像素，字才不会从框底穿出去）。拖动排序用鼠标事件（`shared/sortable`），不用浏览器自带的拖放。
 - 动效只加减类名：先在 `ds.css` 里找零件，没有的回 visual-atelier 加，这边不写关键帧。
 - 要点「保存」才存的草稿用 `useLeaveGuard`（`app/leave.tsx`）登记，离开那页会先问；侧边面板用 `usePanelSelection` 就已登记，面板的草稿用 `shared/draft.ts` 的 `useFollowingDraft`。
@@ -120,16 +121,17 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 ## 文档规则
 
 - **给我看的**：`README.md`、`CLAUDE.md`、`AGENTS.md`、`HANDOFF.md`、`docs/`。越短越好，通俗、全中文；只写现状、规则和决定，以及代码里看不出、删了会让开发变差的东西。不写变更历史、只为旧数据的说明、读代码就知道的做法和数字；各页的具体样子以代码为准。
+- **`docs/editor/`** 是 2.2.0（原生编辑器）的工作文档：`plan.md` 定了的和架构、`bear.md` Bear 实录的工单和结果、`keep.md` 换过去不能丢的行为、`research.md` 调研报告原文（不改）。动见字如面的写字框、`native/` 之前先读 `plan.md`；这一版做完，结论并回上面几份，文件夹删掉。
 - **不给我看的**：代码、注释、脚本、提交信息，按 Agent 效率最高的方式写；单个文件的细则写在它开头。
-- **一件事只写在一处**，别处只写「见 `某文档`「某节」」：`README.md` 是什么、怎么用、数据在哪；`CLAUDE.md` 给 Agent 的规则和代码地图；`HANDOFF.md` 现状、没做完的、等我做的；`roadmap.md` 以后做什么、做完的大线；`requirements.md` 功能做什么、我的决定；`architecture.md` 做法和为什么；`schema.md` 表、字段和数据文件格式里代码看不出的约定；`design.md` 视觉、共用的摆法和控件；`testing.md` 怎么测。哪样变了就改哪份。
+- **一件事只写在一处**，别处只写「见 `某文档`「某节」」：`README.md` 是什么、怎么用、数据在哪；`CLAUDE.md` 给 Agent 的规则和代码地图；`HANDOFF.md` 现状、没做完的、要留意的；`roadmap.md` 正在做的版本的 Phase、以后做什么、做完的大线；`requirements.md` 功能做什么、我的决定；`architecture.md` 做法和为什么；`schema.md` 表、字段和数据文件格式里代码看不出的约定；`design.md` 视觉、共用的摆法和控件；`testing.md` 怎么测。哪样变了就改哪份。
 
 ## 代码地图
 
 只列目录名看不出来的入口；开头有规则摘要的文件先读开头。
 
-- **Rust**（`src-tauri/src/`）：`modules/` 每个模块一个文件（`common.rs` 校验、日期、排序、`Tx`；`links.rs` 柚子链接，能链到新的一类在 `KINDS` 加一行；`tags.rs` 念念不忘和见字如面共用的 #标签；`kinds.rs` 可自定义的类型；`custom.rs` · `lists.rs` · `progress.rs` 五花八门和循序渐进）；`search/query.rs` 唯一的搜索入口，`search/text.rs` 分词（改了把 `RULES` 加一）；`undo.rs` 撤销（SQLite session，两个库）；`secure.rs` 钥匙串、Touch ID、剪贴板；`print.rs` 见字如面导出的隐藏窗口；`canvas.rs` 有板有眼（问 bench，不存数据）；`dock.rs` 贴纸簿的实时小字；`mcp.rs` + `bin/pomelo-mcp.rs` 只读 MCP。
+- **Rust**（`src-tauri/src/`）：`modules/` 每个模块一个文件（`common.rs` 校验、日期、排序、`Tx`；`links.rs` 柚子链接，能链到新的一类在 `KINDS` 加一行；`tags.rs` 念念不忘和见字如面共用的 #标签；`kinds.rs` 可自定义的类型；`custom.rs` · `lists.rs` · `progress.rs` 五花八门和循序渐进）；`search/mod.rs` ⌘K 按字找，`search/query.rs` 意思相近、柚子的搜索和回想，`search/text.rs` 分词（改了把 `RULES` 加一）；`undo.rs` 撤销（SQLite session，两个库）；`secure.rs` 钥匙串、Touch ID、剪贴板；`print.rs` 见字如面导出的隐藏窗口；`canvas.rs` 有板有眼（问 bench，不存数据）；`dock.rs` 贴纸簿的实时小字；`mcp.rs` + `bin/pomelo-mcp.rs` 只读 MCP。
 - **柚子**（`youzi/`）：`mod.rs` 运行方式和后台循环；`provider.rs` 流式连接、记账（`provider/mock.rs` 模拟模型的总入口）；`runtime.rs` · `catalog.rs` 本机的向量、重排服务和模型清单；`embed.rs` · `rerank.rs` 调它们；`chat.rs` 对话的读写和命令（`chat/generate.rs` 生成循环、`host.rs` 工具分发、`runs.rs` 正在跑的回答）；`talk.rs` 主对话；`library.rs` 子对话；`context.rs` 上下文预算；`tidy.rs` · `recall.rs` 整理和回想；`tools/` 工具清单（`snapshots/` 各场合给的工具）；`act/` 提议和确认卡片；`own.rs` 自己做（定时任务、打开页面）；`delegate.rs` 委派；`skills/enginekit.rs` 引擎工具；`handbook.rs` 手册的数据；`data.rs` 查 Pomelo 数据（各模块的查询在 `data/`，简报和年度总结读的在 `data/digest.rs`、`year.rs`）；`assist.rs` 面板帮手；`work.rs` 改文件的卡片、保存为 Word，`fileundo.rs` 直接改文件的门槛、副本和撤销，`word.rs` 经编进来的 engine-word 生成和读 Word（保存为 Word、速查卡、Seeker 简历）；`drafts.rs` Excel、Word、PDF、文本工具箱的卡片（引擎的写工具先在临时文件夹改，回答结束时 `land` 写进去）；`scans.rs` 扫描件识别。助手在 `assistants/`（`janitor/` 里 `rules.rs` 类别、受保护和 VAULT，`fake.rs` 假 Mac，`readonly.rs` 只读命令，`backup/` 备份；`seeker/` 的内置简历模板在 `src-tauri/templates/`）。
-- **界面**（`src/`）：`app/` 外壳（`App.tsx` 快捷键和例行检查、`tabs.tsx` 开着的页、`dock.ts` 贴纸簿（代码里还叫模块坞）、`modules.ts` 模块和子页的登记）；`print/`、`capture/` 是 Vite 的另两个入口（打印页、速记小窗，都要 `startHand()`）；`modules/articles/`（`bear.ts` Bear 的写法怎么画、表格的列宽只在这里读写，`table.ts` 在表格里写字的规则，`TableTools.tsx` 拖列宽和横向滚动，`render.ts` 公式代码流程图和打印页共用，`swipe.ts` 双指滑动改了跑 `scripts/swipe-sim.mjs`）；`modules/youzi/`（`handbook/` 手册一章一个文件、`nav.ts` 跳进手册用 `useYouziNav`；`ChatView.tsx` · `conversation.tsx` · `useChat.tsx` 对话；`ModelMenu.tsx` 的 `ProfilePicker`）；书影游共用 `shared/collection/`；`shared/editor/` 写字的框（`LiveText` 底子，新模块要写字用 `LiteEditor`）；`shared/links/` 柚子链接（改了能被链到的东西调 `linksChanged`）。几处共用的：`youzi/SideSetup.tsx`（子对话配置卡、手册模板、卡片上的「改」）、`youzi/templateEditor.ts` 和 `capture/CapturePrompts.tsx`（提示词模板，手册和速记小窗同一份）、`youzi/assistants/translator.tsx`（和速记小窗）；`assistants/seekerJobs.tsx` 让模型调用离开页面也跑完。
+- **界面**（`src/`）：`app/` 外壳（`App.tsx` 快捷键和例行检查、`tabs.tsx` 开着的页、`dock.ts` 贴纸簿（代码里还叫模块坞）、`modules.ts` 模块和子页的登记）；`print/`、`capture/` 是 Vite 的另两个入口（打印页、速记小窗；小窗要 `startHand()`）；`modules/articles/`（`bear.ts` Bear 的写法怎么画、表格的列宽只在这里读写，`table.ts` 在表格里写字的规则，`TableTools.tsx` 拖列宽和横向滚动，`render.ts` 公式代码流程图和打印页共用，`swipe.ts` 双指滑动改了跑 `scripts/swipe-sim.mjs`）；`modules/youzi/`（`handbook/` 手册一章一个文件、`nav.ts` 跳进手册用 `useYouziNav`；`ChatView.tsx` · `conversation.tsx` · `useChat.tsx` 对话；`ModelMenu.tsx` 的 `ProfilePicker`）；书影游共用 `shared/collection/`；`shared/editor/` 写字的框（`LiveText` 底子，新模块要写字用 `LiteEditor`）；`shared/links/` 柚子链接（改了能被链到的东西调 `linksChanged`）。几处共用的：`youzi/SideSetup.tsx`（子对话配置卡、手册模板、卡片上的「改」）、`youzi/templateEditor.ts` 和 `capture/CapturePrompts.tsx`（提示词模板，手册和速记小窗同一份）、`youzi/assistants/translator.tsx`（和速记小窗）；`assistants/seekerJobs.tsx` 让模型调用离开页面也跑完。
 - **测试和脚本**：`src/dev/mockIpc.ts` 浏览器里的模拟后端的入口（新命令加进那个模块的 `*Mock.ts`，共用的编号、类型、撤销在 `mockCore.ts`，柚子的在 `youzi*Mock.ts`；`janitorMock` 由 Rust 扫假 Mac 生成、`atlasMock` 由 `scripts/atlas-mock.mjs` 生成）；`src/dev/` 里还有流畅度、写字框自测和 Safari 遥控（见 `docs/testing.md`）。`scripts/resume-templates.ts` 生成内置简历模板。界面原型在 `prototype/ui-rN/`（不进 Git）。
 
 ## 新增一个模块

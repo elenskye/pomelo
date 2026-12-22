@@ -3,7 +3,7 @@
 //! - Data: youzi.db (store.rs), never pomelo.db. Only Rust reads/writes it.
 //! - Models: six cloud services answer (cloud.rs, provider.rs); this Mac runs no language model. The embedding
 //!   (8081) and rerank (8082) services come from ~/Documents/Studio/LLM/scripts/llmctl.sh and config/models.json
-//!   (runtime.rs, catalog.rs): started when Pomelo launches and again on demand, stopped when it quits. Pomelo never
+//!   (runtime.rs, catalog.rs): started when Pomelo launches and again on demand, left running when it quits. Pomelo never
 //!   modifies the LLM folder.
 //! - Mode: `Real` only for the installed app on the real data dir (or POMELO_REAL_MODELS=1);
 //!   dev builds, tests and scratch data dirs are `Mock`: built-in catalog, simulated operations,

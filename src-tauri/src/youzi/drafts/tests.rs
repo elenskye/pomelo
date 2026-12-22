@@ -1,4 +1,4 @@
-//! drafts.rs with the installed `engine` (`ENGINE_BIN` can point at a 1.3.0 build).
+//! drafts.rs with the installed `engine` (`ENGINE_BIN` can point at another build).
 //! Files in a temporary folder only; nothing opens Excel or Word (mock
 //! mode, no recalc, no excel_calc / excel_pages / word_pages / word_update). A bench's file is held for a click (mock
 //! mode's rule, outside its folders) unless `direct`: the card's own tests; the direct ones (2.1.0 P6) at the end.
