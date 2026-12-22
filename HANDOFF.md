@@ -4,8 +4,8 @@
 
 ## 现在
 
-- **正式版是 2.1.7**。**正在做 2.2.0**（原生编辑器）：计划定了（`docs/roadmap.md`、`docs/editor/plan.md`），还没写原生的代码。下一步是 Phase 1「Bear 实录」（工单 `docs/editor/bear.md`），等站主说开始。
-- **main 上的 2.2.0 比正式版多几处修复**（见字如面存盘失败不切篇、导出 Word 的表格、柚子查满轮数的空回答和历史里带做成的动作），站主说先不装（12-22）。
+- **正式版是 2.1.7**。**正在做 2.2.0**（原生编辑器）：Phase 1「Bear 实录」做完了，各关照 `docs/editor/bear.md` 的「结论」验收；还没写原生的代码。下一步是 Phase 2（`docs/roadmap.md`），等站主说开始。
+- **main 上的 2.2.0 比正式版多几处修复**（见字如面存盘失败不切篇、导出 Word 的表格、粘贴截图出两张、导出丢掉第一行的表头或图片、分隔行只有一根横线的表格不认、记号收不回去、拼字中 ⌘Z；柚子查满轮数的空回答和历史里带做成的动作），站主说先不装（12-22）。
 - **引擎的开关**在引擎的共用账本里，不在仓库里（`engine callers` 看）。这台 Mac 上给 pomelo 打开了改文件的 14 个：`pdf_edit`、`pdf_redact`、`pdf_searchable`、`pdf_compose_images`、`pdf_assemble`、`pdf_split`、`txt_edit`、`word_format`、`word_style`、`word_clean`、`word_compare`、`word_note`、`word_ref`、`word_math_edit`。`web_search` 和 OpenAlex 的四个关着。换机器、清了账本要重开（`engine callers set pomelo <工具> on`）。
 - **视觉方案** Pomelo `1.0.5`（atelier tag `pomelo-v1.0.5`；Atlas 的设计 Tabloid 1.1.2）。Design System「Pomelo 柚儿园」云端那份停在 1.0.1，之后的只在本地，站主说了再发。
 - **云端 MCP**：elenskye.com 的 DNS 在 Cloudflare，`mcp.elenskye.com` 指隧道 `pomelo`，用 Homebrew 的 `cloudflared` 和 `~/.cloudflared` 里的登录。
@@ -13,12 +13,12 @@
 ## 没做完的
 
 1. **Atlas**：12 月 31 日真模型第一次写完全年，照写出来的样子调各幕的提示词。
-2. **导出 Word 的表格和连着导出两份**（12-22 修）只验了生成的 XML 和网页拆出的列宽、对齐，没在打包版里真导出过：下次打包时用临时数据目录带 `POMELO_TRY_EXPORT` 出两份看一眼。
-3. **⌘Q 不等保存**（写完 0.6 秒内退出会丢最后几个字）：2.2.0 Phase 4 做统一的「先存完再退」。
+2. **⌘Q 不等保存**（写完 0.6 秒内退出会丢最后几个字）：2.2.0 Phase 4 做统一的「先存完再退」。
 
 ## 要留意
 
 - **这台 Mac 上 SwiftPM 用不了**（只有命令行工具）：原生编辑器用 `swiftc` 直接编，见 `docs/editor/plan.md`「这台 Mac 的限制」。
+- **导出的基线**在 `~/Downloads/v2.2.0 验收/导出基线/`（4 篇编的样本，PDF、Word 各两种样式，不进 Git）：2.2.0 Phase 6 拿它比，做完再删。
 - **不开思考的模型偶尔还会「嘴上做了」**：历史里补了前几轮做成的动作（`context.rs` 的 `with_lookups`）后，DeepSeek Flash 不开思考连着改删，定时任务 4 次全对，记忆本的删除 5 次里还有 1 次没调工具就说删了（`real_scenes`，`POMELO_SCENE=memory,schedule`）。再要治本得把真的工具调用和结果放回历史。
 - **柚子说「没有这个功能」**多半是没去翻按需加载的目录：改 `prompts.rs` 的底线那一句，或 `tools/load.rs` 里那件工具的目录行。
 - **PPT 的写工具** pomelo 默认关着；在 `engine callers` 打开了也只在带着 .pptx 时才给，`ppt_create` 没接「不带文件也能新建」（Excel、Word 的 `FROM_NOTHING` 那样），要用先补这一处。
