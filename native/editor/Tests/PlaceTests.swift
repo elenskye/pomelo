@@ -17,6 +17,8 @@ private func near(_ a: Spot, _ b: Spot, _ what: String = "", _ file: StaticStrin
   try equal(a, b, what, file, line)
 }
 private func wait(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+/// (however busy the machine is)
+private func wait(_ most: TimeInterval, _ done: () -> Bool) { let end = Date().addingTimeInterval(most); while !done(), Date() < end { wait(0.02) } }
 
 /// What the bridge called (a C function can't take anything along).
 private var said: [String] = []
@@ -354,7 +356,7 @@ func registerPlaceTests() {
     try equal(r.d.string, "甲乙")
     try expect(r.t.hasMarkedText(), "composing was ended")
     r.input.insertText("中", replacementRange: r.none)
-    wait(0.4)
+    wait(10) { r.editor.arrivals.isEmpty }
     try equal(r.d.string, "甲\n\n![](a)\n\n中乙")
     (r, next) = waiting("甲", 1)
     r.editor.add(.files([]))
@@ -363,7 +365,7 @@ func registerPlaceTests() {
     wait(0.3)
     try equal(r.d.string, "甲")
     r.editor.frozen = false
-    wait(0.4)
+    wait(10) { r.editor.arrivals.isEmpty }
     try equal(r.d.string, "甲\n\n![](a)\n")
     (r, next) = waiting("甲", 1)
     r.editor.add(.files([]))
