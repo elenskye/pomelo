@@ -98,6 +98,10 @@ final class EditorView: NSScrollView {
     if note.object as? NSWindow === window { saveDue() }
   }
   required init?(coder: NSCoder) { fatalError() }
+  deinit {
+    timer?.invalidate()
+    search.later?.invalidate()
+  }
 
   override func setFrameSize(_ s: NSSize) {
     if window != nil, s.width != frame.width { text.layout.close() }

@@ -360,6 +360,20 @@ func registerFindingTests() {
     try expect(a == nil && b == nil, "the box's fields")
     try expect(c == nil && d == nil, "the bar's fields")
   }
+  check("find: a view let go in the middle of it leaves no timer behind") {
+    weak var view: EditorView?
+    var timer: Timer?
+    autoreleasepool {
+      let v = EditorView(EditorDocument("甲"))
+      view = v
+      v.find()
+      v.findChanged("甲")
+      v.document.edit(TextEdit(range: NSRange(), text: "字", selection: NSRange(location: 1, length: 0)), .other, before: v.text.place)
+      timer = v.search.later
+    }
+    try expect(timer != nil && view == nil, "\(String(describing: timer)) \(String(describing: view))")
+    try expect(!timer!.isValid, "it still runs")
+  }
   check("link box: the pencil in a cell stays while its box is open") {
     let r = Rig("| [甲](abc.pdf) 乙 |\n| --- |", at: 0)
     r.go(CellPlace(table: 0, row: 0, column: 0), 3, 0)
