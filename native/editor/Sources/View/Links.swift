@@ -79,10 +79,13 @@ extension EditorView {
     let under = rect.maxY + 6 + size.height <= seen.maxY
     box.frame = NSRect(x: max(seen.minX, min(rect.midX - size.width / 2, seen.maxX - size.width)), y: max(seen.minY, under ? rect.maxY + 6 : rect.minY - 6 - size.height), width: min(size.width, seen.width), height: size.height)
     text.addSubview(box)
+    // (the pencil it belongs to stays)
+    if c == nil { text.look(l.address) }
     box.open(title: was.title, address: was.address) { [weak self, weak box] new in
       guard let self, let box else { return }
       if box.holdsKeys { window.makeFirstResponder(c != nil && self.tables.active != nil ? self.tables.cell : self.text) }
       if self.linkBox === box { self.linkBox = nil }
+      if c == nil, !self.finding { self.text.look(nil) }
       box.removeFromSuperview()
       if let new, self.document.revision == revision { self.write(l.all, words: l.words, c, was, new) }
     }

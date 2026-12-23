@@ -271,6 +271,8 @@ func registerFindingTests() {
       r.editor.editLink!(all)
       try expect(r.editor.linkBox?.superview === r.t && r.editor.linkBox!.holdsKeys, "the box: \(text)")
       try expect(r.t.visibleRect.contains(r.editor.linkBox!.frame), "in the window")
+      r.settle(0.01)
+      if cell == nil { try expect(r.editor.pencilRect(all) != nil, "its pencil still shows") }
       return r
     }
     func answer(_ r: Rig, _ title: String, _ address: String) {
