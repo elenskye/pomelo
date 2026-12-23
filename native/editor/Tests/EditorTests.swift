@@ -511,12 +511,12 @@ func registerEditorTests() {
     let parent = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 500))
     let web = NSView(frame: parent.bounds)
     parent.addSubview(web)
-    guard let pointer = editorAttach(Unmanaged.passUnretained(web).toOpaque(), { _ in }) else { throw Failure(what: "attach") }
+    guard let pointer = editorAttach(Unmanaged.passUnretained(web).toOpaque(), { _ in }, { _ in }, { _, _, _ in }, { _, _, _, _, _ in }) else { throw Failure(what: "attach") }
     let h = Unmanaged<EditorHost>.fromOpaque(pointer).takeRetainedValue()
     defer { h.removeFromSuperview() }
     let a = Array("甲".utf8), b = Array("乙".utf8)
-    try expect(a.withUnsafeBufferPointer { editorLoad(pointer, 1, 0, $0.baseAddress!, $0.count, false, 1) }, "first load")
-    try expect(!b.withUnsafeBufferPointer { editorLoad(pointer, 2, 1, $0.baseAddress!, $0.count, false, 0) }, "unfrozen load")
+    try expect(a.withUnsafeBufferPointer { editorLoad(pointer, 1, 0, $0.baseAddress!, $0.count, false, 1, nil, 0, false, nil, 0) }, "first load")
+    try expect(!b.withUnsafeBufferPointer { editorLoad(pointer, 2, 1, $0.baseAddress!, $0.count, false, -1, nil, 0, false, nil, 0) }, "unfrozen load")
     editorFrame(pointer, 1, 0, 0, 300, 200)
     editorFrame(pointer, 2, 0, 0, 0, 0)
     try expect(!h.away, "stale frame hid current")
@@ -534,7 +534,7 @@ func registerEditorTests() {
     editorPark(pointer, 3)
     editorFrame(pointer, 3, 0, 0, 400, 400)
     try expect(h.away, "parked frame returned")
-    try expect(b.withUnsafeBufferPointer { editorLoad(pointer, 4, 3, $0.baseAddress!, $0.count, true, 0) }, "frozen load")
+    try expect(b.withUnsafeBufferPointer { editorLoad(pointer, 4, 3, $0.baseAddress!, $0.count, true, -1, nil, 0, false, nil, 0) }, "frozen load")
     try equal(h.editor.document.string, "乙")
     try expect(!h.editor.document.history.canUndo && !h.editor.text.isEditable, "load history or read-only")
     editorForget(pointer, 4)

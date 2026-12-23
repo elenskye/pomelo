@@ -12,6 +12,10 @@ struct FakeDocument {
     composing: bool,
     frozen: bool,
     read_only: bool,
+    /// Where it stands now, and how it was opened: `new`, `top`, or the place and whether the text is its own.
+    spot: Spot,
+    start: String,
+    files: BTreeMap<String, PathBuf>,
 }
 impl Fake {
     fn type_text(&self, s: &str) -> bool {
@@ -42,11 +46,24 @@ impl Editor for Fake {
         let mut d = self.0.lock().unwrap();
         if d.open == open { d.frozen = false; }
     }
-    fn load(&self, open: u64, old: u64, text: &str, read_only: bool, _: usize) -> bool {
+    fn load(&self, open: u64, old: u64, page: Page) -> bool {
         let mut d = self.0.lock().unwrap();
         if d.open != old || (old != 0 && !d.frozen) { return false; }
-        *d = FakeDocument { open, rev: d.rev + 1, text: text.into(), read_only, ..Default::default() };
+        let start = match &page.start {
+            Start::New(caret) => format!("new {caret}"),
+            Start::Top => "top".into(),
+            Start::Left { spot, same } => format!("{} {}", spot.at, if *same { "same" } else { "other" }),
+        };
+        *d = FakeDocument { open, rev: d.rev + 1, text: page.text, read_only: page.read_only, start, files: page.files, ..Default::default() };
         true
+    }
+    fn spot(&self, open: u64) -> Option<(u64, Spot)> {
+        let d = self.0.lock().unwrap();
+        (d.open == open).then(|| (d.rev, d.spot.clone()))
+    }
+    fn files(&self, open: u64, files: &BTreeMap<String, PathBuf>) {
+        let mut d = self.0.lock().unwrap();
+        if d.open == open { d.files = files.clone(); }
     }
     fn adopt(&self, open: u64, old: u64) -> bool {
         let mut d = self.0.lock().unwrap();
@@ -75,6 +92,7 @@ impl Events for Seen {
     fn failed(&self, open: u64, message: &str) { self.0.lock().unwrap().push((open, message.into())); }
     fn conflict(&self, open: u64) { self.0.lock().unwrap().push((open, "conflict".into())); }
     fn gone(&self, open: u64) { self.0.lock().unwrap().push((open, "gone".into())); }
+    fn refused(&self, open: u64, message: &str) { self.0.lock().unwrap().push((open, format!("refused {message}"))); }
 }
 
 struct Rig {
@@ -99,13 +117,28 @@ impl Rig {
     }
     fn open(&self, n: u64, id: Option<i64>, adopt: Option<u64>) -> Opened {
         self.backend.asked.fetch_max(n, Ordering::AcqRel);
-        self.backend.open(&self.state, &self.editor, &self.events, n, id, Some("# ".into()), adopt, 0).unwrap()
+        self.backend.open(&self.state, &self.editor, &self.events, n, id, Some("# ".into()), adopt, Some(2)).unwrap()
     }
     fn leave(&self, n: u64) -> Outcome {
         self.backend.with(n, Outcome::Ok, |o| o.leave(&self.state, &self.editor, &self.events, false))
     }
     fn due(&self, n: u64) -> Outcome {
-        self.backend.with(n, Outcome::Ok, |o| self.editor.peek(n).map_or(Outcome::Failed, |s| o.save(&self.state, &self.events, s)))
+        self.backend.with(n, Outcome::Ok, |o| o.due(&self.state, &self.editor, &self.events))
+    }
+    /// It stands there now; `scrolled`: and has for a moment.
+    fn go(&self, at: i64) { self.editor.0.lock().unwrap().spot = Spot { at, ..Default::default() }; }
+    fn scrolled(&self, n: u64, at: i64) {
+        self.go(at);
+        self.backend.with(n, (), |o| o.place(&self.state, &self.editor));
+    }
+    fn start(&self) -> String { self.editor.0.lock().unwrap().start.clone() }
+    fn kept(&self, a: &Article) -> Option<(i64, String)> { self.state.places.read(a.id, &a.created_at).map(|s| (s.at, s.updated_at)) }
+    fn attach(&self, n: u64, what: What) -> Vec<Attached> { self.backend.with(n, vec![], |o| o.attach(&self.state, &self.editor, &self.events, what)) }
+    fn file(&self, folder: &str, name: &str, data: &str) -> PathBuf {
+        let dir = self._dir.join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(name), data).unwrap();
+        dir.join(name)
     }
     fn refresh(&self, n: u64) {
         self.backend.with(n, Ok(()), |o| o.refresh(&self.state, &self.editor, &self.events)).unwrap();
@@ -460,4 +493,177 @@ fn closed_adoption_checks_identity_and_allows_an_empty_seed() {
     assert!(matches!(r.open(3, None, Some(2)), Opened::Gone));
     assert!(matches!(r.open(4, None, Some(99)), Opened::Gone));
     assert_eq!(r.read(1).content, "B");
+}
+
+#[test]
+fn an_article_opens_where_it_was_left() {
+    let r = Rig::new("native-place");
+    let a = r.create("A"); let b = r.create("B");
+    r.open(1, Some(a.id), None);
+    assert_eq!(r.start(), "top");
+    r.go(5);
+    r.editor.type_text("甲");
+    assert_eq!(r.leave(1), Outcome::Ok);
+    assert_eq!(r.kept(&a), Some((5, r.read(a.id).updated_at)));
+    // nothing written: left is left
+    r.open(2, Some(b.id), None);
+    r.go(1);
+    r.open(3, Some(a.id), None);
+    assert_eq!(r.start(), "5 same");
+    assert_eq!(r.kept(&b), Some((1, b.updated_at.clone())));
+    // scrolled, the keyboard gone elsewhere, closed
+    r.scrolled(3, 7);
+    assert_eq!(r.kept(&a).unwrap().0, 7);
+    r.go(8);
+    assert_eq!(r.due(3), Outcome::Ok);
+    assert_eq!(r.kept(&a).unwrap().0, 8);
+    r.go(9);
+    r.close(3);
+    r.open(4, Some(a.id), None);
+    assert_eq!(r.start(), "9 same");
+    // changed elsewhere since
+    r.close(4);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    r.external(a.id, "A外");
+    r.open(5, Some(a.id), None);
+    assert_eq!(r.start(), "0 other");
+    // … and while it is open, the same words: the place is that text's
+    r.go(3);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    r.sql("UPDATE articles SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE content = 'A外'");
+    r.refresh(5);
+    r.scrolled(5, 4);
+    assert_eq!(r.kept(&a), Some((4, r.read(a.id).updated_at)));
+    r.close(5);
+    r.open(6, Some(a.id), None);
+    assert_eq!(r.start(), "4 same");
+}
+
+#[test]
+fn a_place_is_written_only_for_what_is_saved_and_only_by_its_own_open() {
+    let r = Rig::new("native-place-late");
+    let a = r.create("A"); let b = r.create("B");
+    r.open(1, Some(a.id), None);
+    r.scrolled(1, 1);
+    // not in the database yet: the save that follows says it
+    r.editor.type_text("甲");
+    r.scrolled(1, 2);
+    assert_eq!(r.kept(&a).unwrap().0, 1);
+    r.sql("CREATE TRIGGER no_write BEFORE UPDATE ON articles BEGIN SELECT RAISE(ABORT, 'disk failure'); END");
+    assert_eq!(r.due(1), Outcome::Failed);
+    assert_eq!(r.leave(1), Outcome::Failed);
+    assert_eq!(r.kept(&a).unwrap().0, 1);
+    r.sql("DROP TRIGGER no_write");
+    assert_eq!(r.leave(1), Outcome::Ok);
+    assert_eq!(r.kept(&a).unwrap().0, 2);
+    // late, for the one before
+    r.open(2, Some(b.id), None);
+    r.scrolled(1, 9);
+    assert_eq!((r.kept(&a).unwrap().0, r.kept(&b)), (2, None));
+    // adopted: it goes on where it is
+    r.scrolled(2, 3);
+    r.open(3, Some(b.id), Some(2));
+    assert_eq!(r.editor.0.lock().unwrap().spot.at, 3);
+    r.close(3);
+    r.scrolled(3, 8);
+    assert_eq!(r.kept(&b).unwrap().0, 3);
+    // a conflict keeps the place there was
+    r.open(4, Some(a.id), None);
+    r.editor.type_text("乙");
+    r.external(a.id, "C");
+    r.go(6);
+    assert_eq!(r.due(4), Outcome::Conflict);
+    assert_eq!(r.kept(&a).unwrap().0, 2);
+}
+
+#[test]
+fn a_new_article_has_a_place_once_it_has_a_number_and_another_of_its_number_has_none() {
+    let r = Rig::new("native-place-new");
+    r.open(1, None, None);
+    assert_eq!(r.start(), "new 2");
+    r.scrolled(1, 1);
+    r.editor.type_text("甲");
+    r.go(3);
+    assert_eq!(r.due(1), Outcome::Ok);
+    let a = r.read(1);
+    assert_eq!(r.kept(&a), Some((3, a.updated_at.clone())));
+    r.close(1);
+    r.state.with_db(|c| articles::delete(c, a.id)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let b = r.create("# 甲");
+    assert_eq!(a.id, b.id);
+    r.open(2, Some(b.id), None);
+    assert_eq!(r.start(), "top");
+}
+
+#[test]
+fn places_that_cannot_be_read_or_written_change_nothing() {
+    let dir = temp_dir("native-place-broken");
+    let paths = DataPaths::new(dir.to_path_buf());
+    std::fs::create_dir_all(paths.places_db.join("in the way")).unwrap();
+    let state = AppState::init(paths, &dir, Mode::Mock);
+    let r = Rig { _dir: dir, state, backend: Coordinator::new(), editor: Fake::default(), events: Seen::default() };
+    let a = r.create("A");
+    r.open(1, Some(a.id), None);
+    assert_eq!(r.start(), "top");
+    r.editor.type_text("甲");
+    r.scrolled(1, 1);
+    assert_eq!(r.leave(1), Outcome::Ok);
+    r.close(1);
+    assert_eq!(r.read(a.id).content, "A甲");
+    r.open(2, Some(a.id), None);
+    assert_eq!(r.start(), "top");
+    assert!(r.events.0.lock().unwrap().iter().all(|e| e.1 == "A甲"));
+}
+
+#[test]
+fn files_put_in_are_kept_with_the_article_and_named_once() {
+    let r = Rig::new("native-attach");
+    let a = r.create("A");
+    r.open(1, Some(a.id), None);
+    let got = r.attach(1, What::Files(vec![r.file("one", "一 二.png", "1"), r.file("one", "b.pdf", "2"), r._dir.join("none.txt")]));
+    assert_eq!(got, [Attached { name: "一 二.png".into(), image: true }, Attached { name: "b.pdf".into(), image: false }]);
+    let said = |r: &Rig| r.events.0.lock().unwrap().last().unwrap().1.clone();
+    assert!(said(&r).starts_with("refused none.txt："), "{}", said(&r));
+    // the editor knows where they are at once, and what is there is them
+    let files = r.editor.0.lock().unwrap().files.clone();
+    assert_eq!(files.keys().collect::<Vec<_>>(), ["b.pdf", "一 二.png"]);
+    assert_eq!(std::fs::read_to_string(&files["b.pdf"]).unwrap(), "2");
+    // another one of a name there is; the same one again
+    assert_eq!(r.attach(1, What::Files(vec![r.file("two", "b.pdf", "3")])), []);
+    assert_eq!(said(&r), "refused 已有同名的「b.pdf」");
+    assert_eq!(r.attach(1, What::Files(vec![r.file("three", "b.pdf", "2")])).len(), 1);
+    // only what the text names is the article's
+    r.editor.type_text("\n[b.pdf](b.pdf)");
+    assert_eq!(r.due(1), Outcome::Ok);
+    let names = |r: &Rig| r.read(a.id).attachments.into_iter().map(|f| f.name).collect::<Vec<_>>();
+    assert_eq!(names(&r), ["b.pdf"]);
+    r.editor.type_text("\n![](一%20二.png)");
+    assert_eq!(r.leave(1), Outcome::Ok);
+    assert_eq!(names(&r).len(), 2);
+    r.close(1);
+    r.open(2, Some(a.id), None);
+    assert_eq!(r.editor.0.lock().unwrap().files.len(), 2);
+    assert_eq!(r.backend.with(2, None, |o| o.file("b.pdf")), Some(r.read(a.id).attachments.iter().find(|f| f.name == "b.pdf").unwrap().id));
+    // for one that is gone, in the trash, or too late
+    assert_eq!(r.attach(1, What::Files(vec![r.file("one", "c.pdf", "4")])), []);
+    assert!(!r.editor.0.lock().unwrap().files.contains_key("c.pdf"));
+    let b = r.create("B");
+    r.state.with_db(|c| articles::trash(c, b.id)).unwrap();
+    r.open(3, Some(b.id), None);
+    assert_eq!(r.attach(3, What::Files(vec![r.file("one", "c.pdf", "4")])), []);
+}
+
+#[test]
+fn pasted_pictures_are_named_by_the_time() {
+    let r = Rig::new("native-paste");
+    r.open(1, None, None);
+    let names: Vec<_> = (0..3).flat_map(|i| r.attach(1, What::Picture(vec![i, 1, 2]))).map(|f| { assert!(f.image); f.name }).collect();
+    assert_eq!(names.len(), 3, "{:?}", r.events.0.lock().unwrap());
+    for n in &names { assert!(n.starts_with("截图 20") && n.ends_with(".png") && !n.contains(':'), "{n}"); }
+    assert_eq!(names.iter().collect::<std::collections::BTreeSet<_>>().len(), 3);
+    // a new article takes them along when it is written
+    r.editor.type_text(&format!("甲\n![]({})", names[1].replace(' ', "%20")));
+    assert_eq!(r.leave(1), Outcome::Ok);
+    assert_eq!(r.read(1).attachments.iter().map(|f| f.name.clone()).collect::<Vec<_>>(), [names[1].clone()]);
 }

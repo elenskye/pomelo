@@ -126,6 +126,8 @@ final class EditorView: NSScrollView {
     get { text.opened }
     set { text.opened = newValue }
   }
+  /// Keeps what was pasted or dropped and answers with what it is called now (nothing: refused). Asked by `add`.
+  var attach: ((AttachWhat, @escaping ([AttachedFile]) -> Void) -> Void)?
   /// A link's pencil was clicked: the whole `[words](address)`, in the text. Where to ask for the new one: `pencilRect`.
   var editLink: ((NSRange) -> Void)? {
     get { text.editLink }

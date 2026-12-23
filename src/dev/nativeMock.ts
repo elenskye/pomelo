@@ -142,6 +142,7 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
     },
     native_frame: () => null,
     native_theme: () => null,
+    native_forget_notes: () => null,
     native_focus: () => null,
     native_cover: () => null,
     native_mock_read: (a) => { const d = get(a); return d ? { text: d.text, frozen: d.frozen || d.readOnly } : null; },

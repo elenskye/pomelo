@@ -12,4 +12,5 @@ func registerAll() {
   registerPreviewTests()
   registerLookTests()
   registerViewTests()
+  registerPlaceTests()
 }

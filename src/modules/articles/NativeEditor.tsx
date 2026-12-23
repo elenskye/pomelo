@@ -1,13 +1,17 @@
 // One mount owns one native open number. Rust owns the text and saving; the web only follows receipts and
 // asks the user how to resolve a conflict. A stuck open is adopted by a new mount of the original article.
+// What is clicked in the text comes back as `native-opened` (LinkTarget.swift) and opens as Editor.tsx opens it.
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLeaveSave } from "@/app/leave";
 import type { LeaveSaver } from "@/app/leaveProtocol";
 import { errorText, useToast } from "@/shared/feedback";
-import { linksChanged } from "@/shared/links/links";
+import { attachmentsApi } from "@/shared/attachments/api";
+import { useOpenThing } from "@/shared/links/LinkParts";
+import { LINKS_KEY, linksApi, linksChanged } from "@/shared/links/links";
+import { api } from "@/shared/ipc";
 import { showDialog } from "@/shared/dialog";
 import { Button } from "@/shared/ui";
 import { ARTICLES_KEY, nativeSaved, oneKey, type Article } from "./api";
@@ -16,6 +20,7 @@ import { NativeBody } from "./NativeBody";
 
 export type Stuck = { kind: "stuck"; open: number; id: number | null; seed: string };
 type Opened = { kind: "open"; article: Article | null } | Stuck | { kind: "gone" };
+type Target = { open: number } & ({ kind: "web" | "link" | "tag"; to: string } | { kind: "file" | "note"; id: number });
 type SaveResult = "ok" | "failed" | "conflict" | "composing";
 let sequence = Date.now();
 
@@ -44,6 +49,28 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
     const message = errorText(e);
     if (failed.current !== message) toast(message, "error");
     failed.current = message;
+  };
+  // A note set into the text is drawn once and kept: drawn again whenever what links show may have changed, but for the
+  // saves of this very article (unless they renamed it: a note may link to it).
+  const quiet = useRef(false);
+  useQuery({ queryKey: [...LINKS_KEY, "native"], queryFn: async () => {
+    if (!quiet.current && !leaving.current) await invoke("native_forget_notes").catch(console.error);
+    return Date.now();
+  } });
+  const openThing = useOpenThing();
+  const go = useRef<(t: Target) => Promise<void>>(async () => {});
+  go.current = async (t) => {
+    if (t.kind === "web") await api.openLink(/^www\./.test(t.to) ? `https://${t.to}` : t.to);
+    else if (t.kind === "tag") now.current.onOpenTag(t.to);
+    else if (t.kind === "file") await attachmentsApi.open(t.id);
+    else if (t.kind === "note") openThing({ module: "notes", id: t.id, title: "" });
+    else if (t.kind === "link") {
+      const to = t.to.trim();
+      const [hit] = await linksApi.lookup([to]);
+      if (active.current !== t.open) return;
+      if (hit) openThing(hit);
+      else now.current.onOpenTitle(to);
+    }
   };
   const ask = () => {
     if (pending.current) return pending.current.promise;
@@ -89,6 +116,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
     const took = (a: Article) => {
       nativeSaved();
       failed.current = null;
+      const renamed = last.current?.title !== a.title;
       last.current = a;
       if (id.current !== a.id) {
         id.current = a.id;
@@ -98,11 +126,15 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
         now.current.onSaved(a);
       }
       void qc.invalidateQueries({ queryKey: ARTICLES_KEY, predicate: (q) => q.queryKey[1] !== "one" });
+      quiet.current = !renamed;
       linksChanged(qc);
+      window.setTimeout(() => { quiet.current = false; });
     };
     const offs = Promise.all([
       listen<{ open: number; article: Article }>("native-saved", ({ payload: p }) => { if (own(p.open)) took(p.article); }),
       listen<{ open: number; message: string }>("native-failed", ({ payload: p }) => { if (own(p.open)) report(p.message); }),
+      listen<{ open: number; message: string }>("native-refused", ({ payload: p }) => { if (own(p.open)) toast(p.message, "error"); }),
+      listen<Target>("native-opened", ({ payload: p }) => { if (own(p.open)) void go.current(p).catch((e) => toast(errorText(e), "error")); }),
       listen<{ open: number }>("native-conflict", ({ payload: p }) => { if (own(p.open)) void ask(); }),
       listen<{ open: number }>("native-gone", ({ payload: p }) => {
         if (!own(p.open)) return;
@@ -116,7 +148,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
       const p = now.current;
       const seed = p.seed ?? null;
       const end = seed?.indexOf("\n") ?? -1;
-      const result = await invoke<Opened>("native_open", { open, id: p.adopt?.id ?? p.article?.id ?? null, seed, adopt: p.adopt?.open ?? null, caret: seed === null ? 0 : end < 0 ? seed.length : end });
+      const result = await invoke<Opened>("native_open", { open, id: p.adopt?.id ?? p.article?.id ?? null, seed, adopt: p.adopt?.open ?? null, caret: seed === null ? null : end < 0 ? seed.length : end });
       if (!own(open)) return;
       if (result.kind === "stuck") now.current.onStuck?.(result);
       else if (result.kind === "open") {

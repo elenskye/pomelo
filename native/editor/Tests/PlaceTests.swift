@@ -1,0 +1,459 @@
+// View/Places.swift, View/Attach.swift and their side of the bridge: an article left and opened again, what is put into it
+// and comes back later, what Rust is told.
+import AppKit
+
+private let long = "# 题\n" + (1...80).map { "## 第 \($0) 节\n" + String(repeating: "这一段够长，要折成好几行才放得下。", count: 9) + "\n- 一\n  - 二\n" }.joined()
+private let table = "前\n\n| 甲 | 乙 |\n| --- | --- |\n| 一 | 二\\|三 |\n| 四 | 五 |\n\n后"
+/// A view as wide as any, laid out.
+private func scrolled(_ r: Rig, to y: CGFloat) {
+  r.t.layout.ensureLayout(for: r.t.textContainer!)
+  r.t.scroll(NSPoint(x: 0, y: y))
+}
+/// The same place, but for rounding.
+private func near(_ a: Spot, _ b: Spot, _ what: String = "", _ file: StaticString = #fileID, _ line: UInt = #line) throws {
+  try expect(abs(a.part - b.part) < 0.05 && abs(a.x - b.x) < 1, "\(what): \(a) / \(b)", file, line)
+  var a = a
+  (a.part, a.x) = (b.part, b.x)
+  try equal(a, b, what, file, line)
+}
+private func wait(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+
+/// What the bridge called (a C function can't take anything along).
+private var said: [String] = []
+private final class Bridge {
+  let parent = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+  let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
+  let web = Page(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+  let p: UnsafeMutableRawPointer
+  let h: EditorHost
+  final class Page: NSView { override var acceptsFirstResponder: Bool { true } }
+  init() {
+    said = []
+    parent.addSubview(web)
+    window.contentView = parent
+    window.makeFirstResponder(web)
+    p = editorAttach(Unmanaged.passUnretained(web).toOpaque(), { said.append("due \($0)") }, { said.append("moved \($0)") },
+      { said.append("opened \($0) " + String(decoding: UnsafeBufferPointer(start: $1, count: $2), as: UTF8.self)) },
+      { said.append("attach \($0) \($1) \($2) " + String(decoding: UnsafeBufferPointer(start: $3, count: $4), as: UTF8.self)) })!
+    h = Unmanaged<EditorHost>.fromOpaque(p).takeRetainedValue()
+    h.editor.renders = Renders(nil)
+  }
+  func load(_ open: UInt64, _ text: String, caret: Int = -1, spot: Spot? = nil, same: Bool = true, files: [String: String] = [:]) -> Bool {
+    if h.open != 0 { _ = h.editor.freeze() }
+    let t = Array(text.utf8), s = spot.map { Array(try! JSONEncoder().encode($0)) } ?? [], f = Array(try! JSONEncoder().encode(files))
+    return editorLoad(p, open, h.open, t.isEmpty ? [0] : t, t.count, false, caret, s, s.count, same, f, f.count)
+  }
+  var spot: Spot {
+    var rev: UInt64 = 0
+    let s = editorSpot(p, h.open, &rev)!
+    defer { editorFree(s) }
+    return try! JSONDecoder().decode(Spot.self, from: Data(String(cString: s).utf8))
+  }
+  func attached(_ ask: UInt64, _ files: [AttachedFile]) {
+    let d = Array(try! JSONEncoder().encode(files))
+    editorAttached(p, ask, d, d.count)
+  }
+}
+
+func registerPlaceTests() {
+  check("place: the body, folds, half a line scrolled away") {
+    let r = Rig(long)
+    let s = long as NSString, second = s.range(of: "## 第 2 节").location, at = s.range(of: "第 40 节").location
+    r.editor.folds = [second]
+    r.t.go(Place(selection: NSRange(location: at, length: 4), backward: true))
+    scrolled(r, to: 3007)
+    let was = r.editor.spot()
+    try equal(was.folds, [second])
+    try expect(was.at == at && was.len == 4 && was.back && was.cell == nil && was.chars == s.length, "\(was)")
+    try expect(was.top > 0 && was.part > 0 && was.part < 1, "\(was)")
+    let q = Rig(long)
+    q.editor.restore(was)
+    try near(q.editor.spot(), was)
+    try expect(abs(q.editor.contentView.bounds.minY - 3007) < 1, "\(q.editor.contentView.bounds)")
+    // the top is the top, not the first line
+    scrolled(r, to: 0)
+    try equal(r.editor.spot().top, 0); try equal(r.editor.spot().part, 0)
+    q.editor.restore(r.editor.spot())
+    try equal(q.editor.contentView.bounds.minY, 0)
+    // nothing folded any more is a place too
+    let f = Rig("# 甲 <!-- {\"fold\":true} -->\n乙")
+    try equal(f.editor.folds, [0])
+    f.editor.restore(Spot(chars: f.d.text.length))
+    try equal(f.editor.folds, [])
+  }
+  check("place: a narrower view has the same first line") {
+    let r = Rig(long)
+    scrolled(r, to: 5000)
+    let was = r.editor.spot(), q = Rig(long)
+    q.window.setContentSize(NSSize(width: 420, height: 700))
+    q.editor.restore(was)
+    let now = q.editor.spot(), first = q.d.parsed.lineRange(q.d.parsed.lineIndex(at: was.top))
+    try expect(NSLocationInRange(now.top, NSRange(location: first.location, length: first.length + 1)), "\(was) \(now)")
+  }
+  check("place: a cell, without the keyboard") {
+    let r = Rig(table), c = CellPlace(table: 3, row: 1, column: 1)
+    r.editor.tables.go(c)
+    r.cell.setSelectedRange(NSRange(location: 1, length: 2))
+    let was = r.editor.spot()
+    try equal(was.cell, Spot.Cell(table: 3, row: 1, column: 1))
+    try equal(r.d.text.substring(with: NSRange(location: was.at, length: was.len)), "\\|三")
+    let q = Rig(table), other = NSTextField()
+    q.editor.addSubview(other)
+    let w = q.window
+    let box = NSView(frame: q.editor.frame), side = Bridge.Page(frame: .zero)
+    w.contentView = box
+    box.addSubview(q.editor); box.addSubview(side)
+    w.makeFirstResponder(side)
+    q.editor.restore(was)
+    try expect(w.firstResponder === side, "took the keyboard: \(String(describing: w.firstResponder))")
+    try equal(q.editor.tables.active?.place, c)
+    try expect(q.cell.window === w && q.t.window === w && q.editor.documentView === q.t, "the cell isn't in the window")
+    try near(q.editor.spot(), was)
+    // and with it when it is there: the cell can be written in at once
+    w.makeFirstResponder(q.cell)
+    q.type("字")
+    try equal(q.d.string, table.replacingOccurrences(of: "二\\|三", with: "二字"))
+    try q.check("in the cell")
+  }
+  check("place: a wide table scrolled sideways") {
+    let wide = "| " + (1...30).map { "第\($0)列的字很多很多很多" }.joined(separator: " | ") + " |\n|" + String(repeating: " --- |", count: 30) + "\n|" + String(repeating: " 字 |", count: 30)
+    let r = Rig(wide)
+    r.editor.tables.go(CellPlace(table: 0, row: 1, column: 20))
+    r.editor.tables.grids[0].scroll(to: r.editor.tables.grids[0].offset - 30)
+    let was = r.editor.spot()
+    try expect(was.x > 100, "\(was.x)")
+    let q = Rig(wide)
+    q.editor.restore(was)
+    try near(q.editor.spot(), was)
+  }
+  check("place: in a text changed outside only the caret and the line are tried") {
+    let r = Rig("# 甲\n乙👨‍👩‍👧丙\n" + long)
+    let was = Spot(at: 6, len: 40, back: true, cell: .init(table: 3, row: 0, column: 0), top: 7, part: 0.5, folds: [0], chars: r.d.text.length)
+    r.editor.restore(was, same: false)
+    try equal(r.t.place, Place(selection: NSRange(location: 5, length: 0)))
+    try equal(r.editor.folds, [])
+    // as long as before is not enough of a likeness, not as long is none
+    r.editor.restore(Spot(at: 2, len: 1, folds: [0], chars: 3))
+    try equal(r.t.place, Place(selection: NSRange(location: 2, length: 0)))
+    try equal(r.editor.folds, [])
+    for s in [Spot(at: .max, len: .max, top: .max, part: 9, chars: r.d.text.length), Spot(at: -4, len: -4, back: true, cell: .init(table: -1, row: -1, column: 99), x: -1, top: -9, part: -1, folds: [-5, 1, .max], chars: r.d.text.length)] {
+      r.editor.restore(s)
+      let at = r.t.place.selection
+      try expect(at.length == 0 && (at.location == 0 || at.location == r.d.text.length), "\(at)")
+      try equal(r.editor.folds, [])
+    }
+    try r.check("after places out of range")
+  }
+  check("place: asked for while composing, nothing changes") {
+    let r = Rig("甲乙", at: 1)
+    r.compose("zhong")
+    let rev = r.d.revision
+    try equal(r.editor.spot().at, 1)
+    try expect(r.t.hasMarkedText() && r.editor.pending && r.d.revision == rev, "composing was ended")
+    r.input.insertText("中", replacementRange: r.none)
+    try equal(r.d.string, "甲中乙")
+  }
+  check("place: random ones come back") {
+    var g = Seeded(5)
+    let text = long + "\n" + table + "\n" + long
+    let r = Rig(text), n = r.d.text.length
+    for i in 0..<25 {
+      let y = CGFloat.random(in: 0...(r.t.frame.height - 700), using: &g)
+      if i % 5 == 0 { r.editor.tables.go(CellPlace(table: (text as NSString).range(of: "| 甲").location, row: i % 3, column: i % 2), all: false) }
+      else { r.go(r.d.text.rangeOfComposedCharacterSequence(at: Int.random(in: 0..<n, using: &g)).location) }
+      scrolled(r, to: y)
+      let was = r.editor.spot(), q = Rig(text)
+      q.editor.restore(was)
+      try near(q.editor.spot(), was, "round \(i)")
+      try expect(abs(q.editor.contentView.bounds.minY - y) < 2, "round \(i): \(y) → \(q.editor.contentView.bounds.minY)")
+    }
+  }
+
+  check("bridge: opened where it was left, the keyboard stays with the page") {
+    let b = Bridge()
+    try expect(b.load(1, long), "load")
+    editorFrame(b.p, 1, 0, 0, 800, 600)
+    try expect(b.window.firstResponder === b.web, "an article there is took the keyboard")
+    try equal(b.spot.top, 0)
+    b.h.editor.text.scroll(NSPoint(x: 0, y: 4000))
+    let was = b.spot
+    try expect(was.top > 0, "\(was)")
+    // another one, and back; its size comes later, asked meanwhile it is where it will be
+    try expect(b.load(2, "乙"), "second")
+    editorFrame(b.p, 2, 0, 0, 800, 600)
+    try equal(b.spot, Spot(chars: 1))
+    try expect(b.load(3, long, spot: was), "back")
+    try equal(b.spot, was)
+    editorFrame(b.p, 3, 0, 0, 800, 600)
+    try near(b.spot, was)
+    try expect(abs(b.h.editor.contentView.bounds.minY - 4000) < 1, "\(b.h.editor.contentView.bounds)")
+    try expect(b.window.firstResponder === b.web, "the keyboard moved")
+    // a new one is written in at once
+    try expect(b.load(4, "# 新", caret: 3), "new")
+    editorFrame(b.p, 4, 0, 0, 800, 600)
+    try expect(b.window.firstResponder === b.h.editor.text, "a new one has no keyboard")
+    try equal(b.spot.at, 3)
+    // written in: the next one has it too
+    try expect(b.load(5, table, spot: Spot(at: 6, cell: .init(table: 3, row: 0, column: 0), chars: (table as NSString).length)), "next")
+    editorFrame(b.p, 5, 0, 0, 800, 600)
+    try expect(b.window.firstResponder === b.h.editor.tables.cell, "\(String(describing: b.window.firstResponder))")
+    // handed over by the page: to the cell too
+    b.window.makeFirstResponder(b.web)
+    try expect(editorFocus(b.p, 5, true) && b.window.firstResponder === b.h.editor.tables.cell, "focus")
+    editorForget(b.p, 5)
+    var rev: UInt64 = 0
+    try expect(editorSpot(b.p, 5, &rev) == nil, "a place of what is gone")
+  }
+  check("bridge: another text of the same article stays where it was") {
+    let b = Bridge()
+    try expect(b.load(1, long), "load")
+    editorFrame(b.p, 1, 0, 0, 800, 600)
+    b.h.editor.text.scroll(NSPoint(x: 0, y: 4000))
+    let was = b.spot, more = Array((long + "尾").utf8)
+    try expect(editorReplace(b.p, 1, UInt64(b.h.editor.document.revision), more, more.count), "replace")
+    try equal(b.spot.top, was.top)
+  }
+  check("bridge: said once it stands still after scrolling") {
+    let b = Bridge()
+    b.h.editor.places.pause = 0.15
+    try expect(b.load(21, long), "load")
+    editorFrame(b.p, 21, 0, 0, 800, 600)
+    wait(0.3)
+    said = []
+    // (the hosts of the checks before may still say something)
+    var mine: [String] { said.filter { $0.hasSuffix(" 21") } }
+    for y in 1...4 { b.h.editor.text.scroll(NSPoint(x: 0, y: CGFloat(y) * 100)); wait(0.05) }
+    try equal(mine, [])
+    wait(0.4)
+    try equal(mine, ["moved 21"])
+    b.h.editor.text.scroll(NSPoint(x: 0, y: 900))
+    editorForget(b.p, 21)
+    wait(0.3)
+    try equal(mine, ["moved 21"])
+  }
+  check("bridge: what a click opens") {
+    let b = Bridge()
+    try expect(b.load(7, "甲"), "load")
+    for t in [LinkTarget.url("www.a.com/\"x"), .wiki("题/节"), .file("一 二.pdf"), .tag("a/b"), .note(12)] { b.h.editor.opened?(t) }
+    let want: [[String: Any]] = [["kind": "web", "to": "www.a.com/\"x"], ["kind": "link", "to": "题/节"], ["kind": "file", "to": "一 二.pdf"], ["kind": "tag", "to": "a/b"], ["kind": "note", "id": 12]]
+    try equal(said.count, want.count)
+    for (s, w) in zip(said, want) {
+      try expect(s.hasPrefix("opened 7 "), s)
+      let got = try JSONSerialization.jsonObject(with: Data(s.dropFirst(9).utf8)) as! [String: Any]
+      try expect((got as NSDictionary).isEqual(to: w), "\(got) / \(w)")
+    }
+  }
+  check("bridge: files there are, files put in") {
+    let b = Bridge()
+    try expect(b.load(1, "甲", files: ["一 二.png": "/t/1.png"]), "load")
+    editorFrame(b.p, 1, 0, 0, 800, 600)
+    try equal(b.h.editor.files, ["一 二.png": URL(fileURLWithPath: "/t/1.png")])
+    let more = Array("{\"b.pdf\":\"/t/b.pdf\"}".utf8)
+    editorFiles(b.p, 9, more, more.count)
+    try equal(b.h.editor.files.count, 1)
+    editorFiles(b.p, 1, more, more.count)
+    try equal(b.h.editor.files.keys.sorted(), ["b.pdf"])
+    b.h.editor.text.go(Place(selection: NSRange(location: 1, length: 0)))
+    b.h.editor.add(.files([URL(fileURLWithPath: "/t/b c.pdf")]))
+    b.h.editor.add(.image(Data("PNG".utf8)))
+    try equal(said, ["attach 1 1 false [\"\\/t\\/b c.pdf\"]", "attach 1 2 true PNG"])
+    b.attached(2, [AttachedFile(name: "截图.png", image: true)])
+    try equal(b.h.editor.document.string, "甲\n\n![](截图.png)\n")
+    b.attached(2, [AttachedFile(name: "截图.png", image: true)])
+    b.attached(9, [AttachedFile(name: "x.png", image: true)])
+    try equal(b.h.editor.document.string, "甲\n\n![](截图.png)\n")
+    // the other one comes back to another article
+    try expect(b.load(2, "乙"), "second")
+    b.attached(1, [AttachedFile(name: "b c.pdf", image: false)])
+    wait(0.3)
+    try equal(b.h.editor.document.string, "乙")
+  }
+
+  check("attach: how a file is written") {
+    try equal(attachedMarkdown(AttachedFile(name: "截图 2026-12-23 10.00.00.png", image: true)), "![](截图%202026-12-23%2010.00.00.png)")
+    try equal(attachedMarkdown(AttachedFile(name: "a[1] (50%)#?<x>.pdf", image: false)), "[a［1］ (50%)#?<x>.pdf](a[1]%20%2850%25%29%23%3F%3Cx%3E.pdf)")
+    try equal(attachedMarkdown(AttachedFile(name: "a\u{A0}b\u{3000}c.png", image: true)), "![](a%C2%A0b%E3%80%80c.png)")
+    try equal(AttachWhat(.text("甲")), nil)
+    try equal(AttachWhat(.image(Data([1]), .png)), .image(Data([1])))
+    let tiff = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!.tiffRepresentation!
+    guard case .image(let png)? = AttachWhat(.image(tiff, .tiff)) else { throw Failure(what: "tiff") }
+    try equal(Array(png.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+  }
+  /// One view whose files are answered by hand.
+  func waiting(_ text: String, _ at: Int, _ len: Int = 0) -> (Rig, () -> ((String...) -> Void)) {
+    let r = Rig(text)
+    r.go(at, len)
+    var asked: [([AttachedFile]) -> Void] = []
+    r.editor.attach = { asked.append($1) }
+    return (r, { let done = asked.removeFirst(); return { (names: String...) in done(names.map { AttachedFile(name: $0, image: true) }) } })
+  }
+  check("attach: on lines of its own, the caret behind it") {
+    for (text, at, len, want, caret) in [
+      ("", 0, 0, "![](a)\n", 6), ("甲", 1, 0, "甲\n\n![](a)\n", 9), ("甲乙", 1, 0, "甲\n\n![](a)\n\n乙", 9), ("甲\n乙", 2, 0, "甲\n\n![](a)\n\n乙", 9),
+      ("甲\n\n\n\n乙", 3, 0, "甲\n\n![](a)\n\n乙", 9), ("甲乙丙", 1, 1, "甲\n\n![](a)\n\n丙", 9),
+    ] {
+      let (r, next) = waiting(text, at, len)
+      r.editor.add(.files([]))
+      next()("a")
+      try equal(r.d.string, want)
+      try equal(r.t.place, Place(selection: NSRange(location: caret, length: 0)))
+      r.undo()
+      try equal(r.d.string, text)
+      try r.check(text)
+    }
+    let (r, next) = waiting("甲", 1)
+    r.editor.add(.files([])); next()("a", "b")
+    try equal(r.d.string, "甲\n\n![](a)\n\n![](b)\n")
+    r.editor.add(.files([])); next()()
+    try expect(r.editor.arrivals.isEmpty, "a refused one is waited for")
+  }
+  check("attach: written on meanwhile") {
+    var (r, next) = waiting("甲乙", 1)
+    r.editor.add(.files([]))
+    r.type("丙丁")
+    next()("a")
+    try equal(r.d.string, "甲\n\n![](a)\n\n丙丁乙")
+    try equal(r.t.place.selection.location, (r.d.string as NSString).range(of: "乙").location)
+    // in front of it, the same letter as is there
+    (r, next) = waiting("甲甲\n乙", 4)
+    r.editor.add(.files([]))
+    r.go(0); r.type("甲甲"); r.key(#selector(NSResponder.insertNewline(_:)))
+    next()("a")
+    try equal(r.d.string, "甲甲\n甲甲\n乙\n\n![](a)\n")
+    // where the line break went in is not to be seen from the text
+    (r, next) = waiting("a\n", 2)
+    r.editor.add(.files([]))
+    r.go(1); r.key(#selector(NSResponder.insertNewline(_:)))
+    next()("a")
+    try equal(r.d.string, "a\n\n![](a)\n")
+    // the selection it was to replace is written over
+    (r, next) = waiting("甲乙丙", 1, 1)
+    r.editor.add(.files([]))
+    r.type("丁")
+    next()("a")
+    try equal(r.d.string, "甲\n\n![](a)\n\n丁丙")
+    // two, the later one first
+    (r, next) = waiting("甲", 1)
+    r.editor.add(.files([])); r.editor.add(.files([]))
+    let one = next(), two = next()
+    one("a"); two("b")
+    try equal(r.d.string, "甲\n\n![](a)\n\n![](b)\n\n")
+    try r.check("two")
+    (r, next) = waiting("甲", 1)
+    r.editor.add(.files([])); r.editor.add(.files([]))
+    let first = next(), then = next()
+    then("b"); first("a")
+    try expect(r.d.string.range(of: "](a)")!.lowerBound < r.d.string.range(of: "](b)")!.lowerBound, r.d.string)
+  }
+  check("attach: waits for what is composed and for a save, not for another article") {
+    var (r, next) = waiting("甲乙", 1)
+    r.editor.add(.files([]))
+    r.compose("zhong")
+    next()("a")
+    try equal(r.d.string, "甲乙")
+    try expect(r.t.hasMarkedText(), "composing was ended")
+    r.input.insertText("中", replacementRange: r.none)
+    wait(0.4)
+    try equal(r.d.string, "甲\n\n![](a)\n\n中乙")
+    (r, next) = waiting("甲", 1)
+    r.editor.add(.files([]))
+    try expect(r.editor.freeze(), "freeze")
+    next()("a")
+    wait(0.3)
+    try equal(r.d.string, "甲")
+    r.editor.frozen = false
+    wait(0.4)
+    try equal(r.d.string, "甲\n\n![](a)\n")
+    (r, next) = waiting("甲", 1)
+    r.editor.add(.files([]))
+    r.editor.arrivals.clear()
+    r.editor.load("乙丙")
+    next()("a")
+    wait(0.3)
+    try equal(r.d.string, "乙丙")
+  }
+  check("attach: into a cell") {
+    var (r, next) = waiting(table, 0)
+    let c = CellPlace(table: 3, row: 1, column: 1)
+    r.editor.tables.go(c, all: false)
+    r.cell.setSelectedRange(NSRange(location: 2, length: 0))
+    r.editor.add(.files([]))
+    next()("a|b", "c")
+    try equal(r.d.string, table.replacingOccurrences(of: "二\\|三", with: "二\\|![](a\\|b) ![](c)三"))
+    try equal(r.cell.at, c)
+    r.type("字")
+    try equal(r.d.string, table.replacingOccurrences(of: "二\\|三", with: "二\\|![](a\\|b) ![](c)字三"))
+    try r.check("cell")
+    // gone on to another cell and the body
+    (r, next) = waiting(table, 0)
+    r.editor.tables.go(c, all: false)
+    r.editor.add(.files([]))
+    r.editor.tables.go(CellPlace(table: 3, row: 0, column: 0), all: false)
+    r.type("新")
+    next()("a")
+    try equal(r.d.string, table.replacingOccurrences(of: "甲", with: "新甲").replacingOccurrences(of: "二\\|三", with: "![](a)二\\|三"))
+    try equal(r.cell.at, CellPlace(table: 3, row: 0, column: 0))
+    r.editor.tables.go(c, all: false)
+    r.editor.add(.files([]))
+    r.go(0); r.type("头")
+    next()("b")
+    try expect(r.d.string.hasPrefix("头前\n") && r.d.string.contains("| ![](b)![](a)二\\|三 |"), r.d.string)
+    try equal(r.editor.tables.active?.place, nil)
+    try equal(r.t.place.selection.location, 1)
+    // a cell the row hasn't got
+    (r, next) = waiting("|H|I|\n|---|---|\n|a", 0)
+    r.editor.tables.go(CellPlace(table: 0, row: 1, column: 1))
+    r.editor.add(.files([])); next()("a")
+    try equal(cells("|a| ![](a) |" as NSString).count, 2)
+    try expect(r.d.string.hasSuffix("|a| ![](a) |"), r.d.string)
+    try r.check("virtual")
+  }
+  check("attach: whatever is in the cell, the table stays one") {
+    var g = Seeded(3), under = 0
+    for round in 0..<400 {
+      func words() -> String { (0..<Int.random(in: 0...4, using: &g)).map { _ in ["a", "`", "``", "\\", "\\|", "<br>", "[^1", "]", " ", "甲"].randomElement(using: &g)! }.joined() }
+      let text = "|H|I|\n|---|---|\n|\(words())|\(words())" + (Bool.random(using: &g) ? "|" : "") + "\n|c|d|"
+      let (r, next) = waiting(text, 0)
+      guard case .table? = r.d.parsed.blocks.first?.kind, r.editor.tables.size(of: 0).columns == 2 else { continue }
+      r.editor.tables.go(CellPlace(table: 0, row: 1, column: Int.random(in: 0...1, using: &g)), all: false)
+      r.cell.setSelectedRange(NSRange(location: Int.random(in: 0...r.cell.string.utf16.count, using: &g), length: 0))
+      let before = r.cell.string
+      r.editor.add(.files([]))
+      next()("x")
+      let p = r.d.parsed
+      try expect(p.blocks.first?.kind == .table && p.blocks[0].lines == 0..<4 && r.editor.tables.size(of: 0).columns == 2, "\(text) → \(r.d.string)")
+      try expect(r.d.string.contains("![](x)"), r.d.string)
+      if p.lines.count > 4 { under += 1; try expect(r.d.string.hasPrefix(text), "\(text) → \(r.d.string)") } else { try equal(r.cell.string.replacingOccurrences(of: "![](x)", with: ""), before, "round \(round) \(text)") }
+    }
+    print("attach: \(under) of 400 went under the table")
+  }
+  check("attach: random typing meanwhile") {
+    // the place is right when what was on both sides of it still is: marks stand there
+    var g = Seeded(9)
+    for round in 0..<120 {
+      let half = (0..<Int.random(in: 1...12, using: &g)).map { _ in ["甲", "a", "a", "\n", "👨‍👩‍👧", "- "].randomElement(using: &g)! }
+      let left = half.joined() + "«", right = "»" + half.reversed().joined()
+      let (r, next) = waiting(left + right, left.utf16.count)
+      r.editor.add(.files([]))
+      for _ in 0..<Int.random(in: 1...8, using: &g) {
+        let s = r.d.text, mark = s.range(of: "«»").location
+        var at = Int.random(in: 0...s.length, using: &g)
+        if at == mark + 1 { at = mark }
+        r.go(at == s.length ? at : s.rangeOfComposedCharacterSequence(at: at).location)
+        let to = r.t.place.selection.location
+        switch Int.random(in: 0..<4, using: &g) {
+        case 0 where to > 0 && to != mark + 1 && to != mark + 2: r.key(#selector(NSResponder.deleteBackward(_:)))
+        case 1 where to != mark + 1: r.key(#selector(NSResponder.insertNewline(_:)))
+        case 2: r.undo()
+        default: r.type(["甲", "a", "👨‍👩‍👧"].randomElement(using: &g)!)
+        }
+        if r.d.text.range(of: "«»").location == NSNotFound { r.undo() }
+      }
+      guard r.d.text.range(of: "«»").location != NSNotFound else { continue }
+      let want = r.d.string.replacingOccurrences(of: "«»", with: "«\n\n![](x)\n\n»")
+      next()("x")
+      try equal(r.d.string, want, "round \(round)")
+      try r.check("round \(round)")
+    }
+  }
+}

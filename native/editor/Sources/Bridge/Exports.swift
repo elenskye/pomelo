@@ -17,12 +17,31 @@ final class EditorHost: NSView {
   var parked = false
   var focusOnShow = false
   var away = true { didSet { isHidden = covered || away } }
+  /// What was handed to Rust to be kept, by its number.
+  private var asked: [UInt64: ([AttachedFile]) -> Void] = [:]
+  private var asks: UInt64 = 0
   init(_ web: NSView, _ editor: EditorView) {
     (self.web, self.editor) = (web, editor)
     super.init(frame: .zero)
     addSubview(editor)
     isHidden = true
-    editor.due = { [weak self] in if let self, self.open != 0 { dueCallback?(self.open) } }
+    editor.due = { [weak self] in if let self, self.open != 0 { calls?.due(self.open) } }
+    editor.places.moved = { [weak self] in if let self, self.open != 0, !self.parked { calls?.moved(self.open) } }
+    editor.opened = { [weak self] target in
+      guard let self, self.open != 0 else { return }
+      send(target.message) { calls?.opened(self.open, $0, $1) }
+    }
+    editor.attach = { [weak self] what, done in
+      guard let self, self.open != 0 else { return done([]) }
+      self.asks += 1
+      self.asked[self.asks] = done
+      let data: Data, picture: Bool
+      switch what {
+      case .files(let urls): (data, picture) = (json(urls.map(\.path)), false)
+      case .image(let png): (data, picture) = (png, true)
+      }
+      send(data) { calls?.attach(self.open, self.asks, picture, $0, $1) }
+    }
     editor.shortcut = { [weak self] e in
       guard let self else { return }
       // (what the page opens for it takes the keyboard before it says it lies over the article)
@@ -33,6 +52,16 @@ final class EditorHost: NSView {
   }
   required init?(coder: NSCoder) { fatalError() }
   override var isFlipped: Bool { true }
+
+  /// What is being written in: the body, or the cell.
+  var writer: NSView { editor.tables.active == nil ? editor.text : editor.tables.cell }
+  func attached(_ ask: UInt64, _ files: [AttachedFile]) { asked.removeValue(forKey: ask)?(files) }
+  /// Another article is on its way in: nothing meant for the last one gets into it.
+  func fresh() {
+    asked = [:]
+    editor.arrivals.clear()
+    editor.places.waiting = nil
+  }
 
   func lay(_ r: NSRect) {
     // the page has no room for it now (another tab): out of the way, laid out as it was
@@ -49,35 +78,72 @@ final class EditorHost: NSView {
     let y = web.isFlipped ? r.minY : web.bounds.height - r.maxY
     frame = web.convert(NSRect(x: r.minX, y: y, width: r.width, height: r.height), to: superview)
     editor.frame = bounds
+    editor.scrollBack()
     if focusOnShow && !covered {
       focusOnShow = false
-      window?.makeFirstResponder(editor.tables.active == nil ? editor.text : editor.tables.cell)
+      window?.makeFirstResponder(writer)
     }
   }
 }
 
 private func host(_ p: UnsafeMutableRawPointer) -> EditorHost { Unmanaged<EditorHost>.fromOpaque(p).takeUnretainedValue() }
-private var dueCallback: (@convention(c) (UInt64) -> Void)?
+/// Rust's side, each with the number of the article it is about: to be saved; stands still since it was scrolled; something
+/// was clicked (`LinkTarget.message`); files to be kept (paths, JSON; or a picture, PNG), answered by `pomelo_editor_attached`.
+private var calls: (
+  due: @convention(c) (UInt64) -> Void, moved: @convention(c) (UInt64) -> Void,
+  opened: @convention(c) (UInt64, UnsafePointer<UInt8>?, Int) -> Void, attach: @convention(c) (UInt64, UInt64, Bool, UnsafePointer<UInt8>?, Int) -> Void
+)?
+private func send(_ d: Data, _ to: (UnsafePointer<UInt8>?, Int) -> Void) { d.withUnsafeBytes { to($0.bindMemory(to: UInt8.self).baseAddress, $0.count) } }
+private func json(_ v: some Encodable) -> Data { (try? JSONEncoder().encode(v)) ?? Data() }
+private func read<T: Decodable>(_ p: UnsafePointer<UInt8>?, _ n: Int) -> T? { n == 0 ? nil : try? JSONDecoder().decode(T.self, from: Data(UnsafeBufferPointer(start: p, count: n))) }
+private func files(_ p: UnsafePointer<UInt8>?, _ n: Int) -> [String: URL] { (read(p, n) as [String: String]?)?.mapValues { URL(fileURLWithPath: $0) } ?? [:] }
+
+extension LinkTarget {
+  /// `{"kind","to"}`; a note by its number.
+  var message: Data {
+    struct Said: Encodable { var kind: String, to: String?, id: Int?
+      init(_ kind: String, _ to: String? = nil, id: Int? = nil) { (self.kind, self.to, self.id) = (kind, to, id) }
+    }
+    switch self {
+    case .url(let s): return json(Said("web", s))
+    case .wiki(let s): return json(Said("link", s))
+    case .file(let s): return json(Said("file", s))
+    case .tag(let s): return json(Said("tag", s))
+    case .note(let n): return json(Said("note", id: n))
+    }
+  }
+}
 
 @_cdecl("pomelo_editor_attach")
-func editorAttach(_ web: UnsafeMutableRawPointer, _ due: @convention(c) (UInt64) -> Void) -> UnsafeMutableRawPointer? {
+func editorAttach(
+  _ web: UnsafeMutableRawPointer, _ due: @convention(c) (UInt64) -> Void, _ moved: @convention(c) (UInt64) -> Void,
+  _ opened: @convention(c) (UInt64, UnsafePointer<UInt8>?, Int) -> Void, _ attach: @convention(c) (UInt64, UInt64, Bool, UnsafePointer<UInt8>?, Int) -> Void
+) -> UnsafeMutableRawPointer? {
   let web = Unmanaged<NSView>.fromOpaque(web).takeUnretainedValue()
   guard web.superview != nil else { return nil }
-  dueCallback = due
-  return Unmanaged.passRetained(EditorHost(web, EditorView(EditorDocument("")))).toOpaque()
+  calls = (due, moved, opened, attach)
+  let editor = EditorView(EditorDocument(""))
+  editor.renders = Renders(webRenderer)
+  return Unmanaged.passRetained(EditorHost(web, editor)).toOpaque()
 }
 @_cdecl("pomelo_editor_frame")
 func editorFrame(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ x: Double, _ y: Double, _ w: Double, _ h: Double) {
   let hst = host(p)
   if hst.open == open && !hst.parked { hst.lay(NSRect(x: x, y: y, width: w, height: h)) }
 }
+/// `caret`: a new article's, which takes the keyboard; -1: one there is, at `spot` (JSON, none: the start), `same`: in the text
+/// the spot was in. The keyboard stays where it is, unless the article before this one had it.
 @_cdecl("pomelo_editor_load")
-func editorLoad(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ old: UInt64, _ text: UnsafePointer<UInt8>, _ n: Int, _ readOnly: Bool, _ caret: Int) -> Bool {
+func editorLoad(
+  _ p: UnsafeMutableRawPointer, _ open: UInt64, _ old: UInt64, _ text: UnsafePointer<UInt8>, _ n: Int, _ readOnly: Bool, _ caret: Int,
+  _ spot: UnsafePointer<UInt8>?, _ spotN: Int, _ same: Bool, _ given: UnsafePointer<UInt8>?, _ givenN: Int
+) -> Bool {
   let h = host(p)
   guard h.open == old, old == 0 || h.editor.frozen else { return false }
   let hadKeyboard = (h.window?.firstResponder as? NSView)?.isDescendant(of: h) == true
   if hadKeyboard { h.window?.makeFirstResponder(h.web) }
-  h.focusOnShow = hadKeyboard || caret > 0
+  h.focusOnShow = hadKeyboard || caret >= 0
+  h.fresh()
   h.open = open
   h.parked = false
   h.held = nil
@@ -85,10 +151,15 @@ func editorLoad(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ old: UInt64, _ t
   h.covered = false
   h.away = true
   h.editor.frozen = true
+  let files = files(given, givenN)
+  // (all is drawn again for it)
+  if h.editor.files != files { h.editor.files = files }
   h.editor.load(String(decoding: UnsafeBufferPointer(start: text, count: n), as: UTF8.self))
-  h.editor.text.go(Place(selection: NSRange(location: max(0, min(caret, h.editor.document.text.length)), length: 0)))
   h.editor.readOnly = readOnly
   h.editor.frozen = false
+  if caret >= 0 { h.editor.restore(Spot(at: caret), same: false, laid: false) }
+  else if let s: Spot = read(spot, spotN) { h.editor.restore(s, same: same, laid: false) }
+  else { h.editor.restore(Spot(), same: false, laid: false) }
   return true
 }
 @_cdecl("pomelo_editor_adopt")
@@ -126,11 +197,12 @@ func editorThaw(_ p: UnsafeMutableRawPointer, _ open: UInt64) {
 func editorReplace(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ rev: UInt64, _ text: UnsafePointer<UInt8>, _ n: Int) -> Bool {
   let h = host(p), e = h.editor
   guard h.open == open, e.document.revision == Int(rev), !e.pending else { return false }
-  let at = (e.tables.active == nil ? e.text.place : e.tables.cell.place).selection.location
+  // (one that isn't shown now is laid out as it was: it can be asked and scrolled all the same)
+  let spot = e.spot(), waiting = e.places.waiting != nil
   let frozen = e.frozen
   e.frozen = true
   e.load(String(decoding: UnsafeBufferPointer(start: text, count: n), as: UTF8.self))
-  e.text.go(Place(selection: NSRange(location: min(at, e.document.text.length), length: 0)))
+  e.restore(spot, same: false, laid: !waiting)
   e.frozen = frozen
   return true
 }
@@ -138,6 +210,7 @@ func editorReplace(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ rev: UInt64, 
 func editorForget(_ p: UnsafeMutableRawPointer, _ open: UInt64) {
   let h = host(p)
   guard h.open == open else { return }
+  h.fresh()
   h.open = 0
   h.focusOnShow = false
   h.parked = false
@@ -147,6 +220,7 @@ func editorForget(_ p: UnsafeMutableRawPointer, _ open: UInt64) {
   h.away = true
   h.editor.frozen = true
   h.editor.load("")
+  if !h.editor.files.isEmpty { h.editor.files = [:] }
   h.window?.makeFirstResponder(h.web)
 }
 @_cdecl("pomelo_editor_park")
@@ -164,6 +238,30 @@ func editorPark(_ p: UnsafeMutableRawPointer, _ open: UInt64) {
     if let v = h.window?.firstResponder as? NSView, v.isDescendant(of: h) { h.window?.makeFirstResponder(h.web) }
   }
 }
+/// Where it is (JSON, malloc'd) and in which revision; null: gone.
+@_cdecl("pomelo_editor_spot")
+func editorSpot(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ rev: UnsafeMutablePointer<UInt64>) -> UnsafeMutablePointer<CChar>? {
+  let h = host(p)
+  guard h.open == open else { return nil }
+  rev.pointee = UInt64(h.editor.document.revision)
+  return strdup(String(decoding: json(h.editor.spot()), as: UTF8.self))
+}
+/// The article's attachments: `{name: path}`.
+@_cdecl("pomelo_editor_files")
+func editorFiles(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ given: UnsafePointer<UInt8>?, _ n: Int) {
+  let h = host(p)
+  if h.open == open { h.editor.files = files(given, n) }
+}
+/// What was handed over as `ask` is kept (`[{name, image}]`; none: it wasn't).
+@_cdecl("pomelo_editor_attached")
+func editorAttached(_ p: UnsafeMutableRawPointer, _ ask: UInt64, _ got: UnsafePointer<UInt8>?, _ n: Int) { host(p).attached(ask, read(got, n) ?? []) }
+/// A note set into an article reads otherwise now.
+@_cdecl("pomelo_editor_forget_notes")
+func editorForgetNotes(_ p: UnsafeMutableRawPointer) {
+  let e = host(p).editor
+  e.renders.forget { $0.kind == .note }
+  e.text.drawAnew()
+}
 @_cdecl("pomelo_editor_free")
 func editorFree(_ s: UnsafeMutableRawPointer?) { free(s) }
 
@@ -174,7 +272,7 @@ func editorFocus(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ on: Bool) -> Bo
   h.focusOnShow = on && (h.away || h.covered)
   if !on { h.held = nil; h.gave = nil }
   if h.focusOnShow { return false }
-  guard let to: NSView = on ? h.editor.text : h.web else { return false }
+  guard let to: NSView = on ? h.writer : h.web else { return false }
   return w.makeFirstResponder(to) && w.firstResponder === to
 }
 @_cdecl("pomelo_editor_theme")
@@ -208,8 +306,8 @@ func editorCover(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ on: Bool) -> Un
   }
   h.covered = false
   if !h.away {
-    if let v = h.held { h.window?.makeFirstResponder(v.isDescendant(of: h) ? v : h.editor.text) }
-    else if h.focusOnShow { h.window?.makeFirstResponder(h.editor.text) }
+    if let v = h.held { h.window?.makeFirstResponder(v.isDescendant(of: h) ? v : h.writer) }
+    else if h.focusOnShow { h.window?.makeFirstResponder(h.writer) }
     h.focusOnShow = false
   }
   h.held = nil

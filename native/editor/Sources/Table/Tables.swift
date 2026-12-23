@@ -124,6 +124,9 @@ final class Tables {
     else if x > a.grid.bounds.width { a.grid.scroll(to: a.grid.offset + x - a.grid.bounds.width + TableGrid.pad) }
   }
 
+  /// A cell is put back where it was: the keyboard is somebody else's, and stays there.
+  var quiet = false
+
   /// Into a cell (`p.cell`), its words picked as `p.selection` says (in the text; nil: all of them).
   func enter(_ p: Place, all: Bool = false) {
     guard let c = p.cell else { return }
@@ -144,7 +147,7 @@ final class Tables {
       cell.load(c, r)
     }
     lay()
-    if cell.window?.firstResponder !== cell { cell.window?.makeFirstResponder(cell) }
+    if !quiet, cell.window?.firstResponder !== cell { cell.window?.makeFirstResponder(cell) }
     cell.pick(all ? nil : p.selection)
     if body.map.table(c.table).map({ body.roomSize($0) != size(body.document.parsed.lines[$0.lines.lowerBound].block!) }) == true { resize() }
     grids[i].reveal(c)

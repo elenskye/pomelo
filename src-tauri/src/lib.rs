@@ -50,6 +50,8 @@ pub struct AppState {
     pub(crate) youzi: youzi::Youzi,
     /// search.db and its indexer (see search/mod.rs).
     pub(crate) search: search::Search,
+    /// places.db: where each article was left (see native_editor/places.rs).
+    pub(crate) places: native_editor::places::Places,
 }
 
 impl AppState {
@@ -69,11 +71,12 @@ impl AppState {
         // after pomelo.db: ensure() made the folders; a 柚子 failure never blocks the rest
         let youzi = youzi::Youzi::init(&paths, home, mode);
         let search = search::Search::open(&paths);
+        let places = native_editor::places::Places::new(&paths.places_db);
         let (db, startup_error) = match opened {
             Ok(conn) => (Some(conn), None),
             Err(e) => (None, Some(e)),
         };
-        Self { paths, db: Mutex::new(db), history: Mutex::default(), vault: Mutex::default(), startup_error, youzi, search }
+        Self { paths, db: Mutex::new(db), history: Mutex::default(), vault: Mutex::default(), startup_error, youzi, search, places }
     }
 
     pub(crate) fn with_db<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T, String>) -> Result<T, String> {
@@ -912,6 +915,7 @@ pub fn run() {
             native_editor::native_cover,
             native_editor::native_focus,
             native_editor::native_theme,
+            native_editor::native_forget_notes,
             native_editor::quit::quit_listen,
             native_editor::quit::quit_saved,
         ]))

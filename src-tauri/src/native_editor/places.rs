@@ -45,7 +45,8 @@ pub struct Cell {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Spot {
-    /// The article's, of the text the place is in.
+    /// The article's, of the text the place is in (Rust's to say: the editor doesn't know it).
+    #[serde(default)]
     pub updated_at: String,
     /// The selection; `back`: the end that moves is the lower one.
     pub at: i64,

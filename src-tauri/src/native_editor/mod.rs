@@ -1,25 +1,30 @@
 //! One native document in the main window. All persistence operations serialize on a worker-only
 //! gate. The C bridge is touched on the main thread, without any SQLite or history lock held.
-#[allow(dead_code)] mod places;
+pub(crate) mod places;
 mod save;
 pub(crate) mod quit;
 pub(crate) mod render;
-use save::{Events, Open, Opened, Outcome, Who};
+use places::Spot;
+use save::{Attached, Events, Open, Opened, Outcome, What, Who};
 use crate::{AppState, modules::articles::{self, Article}};
-use std::{collections::VecDeque, ffi::{c_char, c_void, CStr}, sync::{Mutex, OnceLock, atomic::{AtomicU64, AtomicUsize, Ordering}}};
+use std::{collections::{BTreeMap, VecDeque}, ffi::{c_char, c_void, CStr}, path::PathBuf, sync::{Mutex, OnceLock, atomic::{AtomicU64, AtomicUsize, Ordering}}};
 use tauri::{AppHandle, Emitter, Manager};
 use serde::Serialize;
 
 extern "C" {
-    fn pomelo_editor_attach(web: *mut c_void, due: extern "C" fn(u64)) -> *mut c_void;
+    fn pomelo_editor_attach(web: *mut c_void, due: extern "C" fn(u64), moved: extern "C" fn(u64), opened: extern "C" fn(u64, *const u8, usize), attach: extern "C" fn(u64, u64, bool, *const u8, usize)) -> *mut c_void;
     fn pomelo_editor_frame(e: *mut c_void, open: u64, x: f64, y: f64, w: f64, h: f64);
-    fn pomelo_editor_load(e: *mut c_void, open: u64, old: u64, text: *const u8, n: usize, read_only: bool, caret: usize) -> bool;
+    fn pomelo_editor_load(e: *mut c_void, open: u64, old: u64, text: *const u8, n: usize, read_only: bool, caret: isize, spot: *const u8, spot_n: usize, same: bool, files: *const u8, files_n: usize) -> bool;
     fn pomelo_editor_adopt(e: *mut c_void, open: u64, old: u64) -> bool;
     fn pomelo_editor_snap(e: *mut c_void, open: u64, freeze: i32, rev: *mut u64, n: *mut usize, out: *mut *mut c_void) -> i32;
     fn pomelo_editor_thaw(e: *mut c_void, open: u64);
     fn pomelo_editor_replace(e: *mut c_void, open: u64, rev: u64, text: *const u8, n: usize) -> bool;
     fn pomelo_editor_forget(e: *mut c_void, open: u64);
     fn pomelo_editor_park(e: *mut c_void, open: u64);
+    fn pomelo_editor_spot(e: *mut c_void, open: u64, rev: *mut u64) -> *mut c_char;
+    fn pomelo_editor_files(e: *mut c_void, open: u64, files: *const u8, n: usize);
+    fn pomelo_editor_attached(e: *mut c_void, ask: u64, files: *const u8, n: usize);
+    fn pomelo_editor_forget_notes(e: *mut c_void);
     fn pomelo_editor_free(s: *mut c_void);
     fn pomelo_editor_focus(e: *mut c_void, open: u64, on: bool) -> bool;
     fn pomelo_editor_cover(e: *mut c_void, open: u64, on: bool) -> *mut c_char;
@@ -33,14 +38,21 @@ static SESSION: Coordinator = Coordinator::new();
 
 pub(super) struct Snap { rev: u64, text: String }
 pub(super) enum Frozen { Snap(Snap), Composing, Gone }
+/// Where an article opens. Only a new one takes the keyboard.
+pub(super) enum Start { New(usize), Top, Left { spot: Spot, same: bool } }
+/// An article for the editor to show; `files`: its attachments, by the name its text has.
+pub(super) struct Page { text: String, read_only: bool, start: Start, files: BTreeMap<String, PathBuf> }
 pub(super) trait Editor {
     fn peek(&self, open: u64) -> Option<Snap>;
     fn freeze(&self, open: u64) -> Frozen;
     fn abandon(&self, open: u64);
     fn thaw(&self, open: u64);
-    fn load(&self, open: u64, old: u64, text: &str, read_only: bool, caret: usize) -> bool;
+    fn load(&self, open: u64, old: u64, page: Page) -> bool;
     fn adopt(&self, open: u64, old: u64) -> bool;
     fn replace(&self, open: u64, rev: u64, text: &str) -> bool;
+    /// Where it is, and in which revision. Changes nothing (what is being composed stays so).
+    fn spot(&self, open: u64) -> Option<(u64, Spot)>;
+    fn files(&self, open: u64, files: &BTreeMap<String, PathBuf>);
     fn forget(&self, open: u64);
     fn hide(&self, open: u64);
 }
@@ -59,6 +71,16 @@ pub(super) fn on_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
     post(move || { let _ = tx.send(f()); });
     rx.recv().expect("main thread went away")
 }
+
+fn json(v: &impl Serialize) -> String { serde_json::to_string(v).unwrap_or_default() }
+/// A string of Swift's (malloc'd), or none.
+unsafe fn taken(s: *mut c_char) -> Option<String> {
+    if s.is_null() { return None; }
+    let out = CStr::from_ptr(s).to_string_lossy().into_owned();
+    pomelo_editor_free(s.cast());
+    Some(out)
+}
+unsafe fn bytes(p: *const u8, n: usize) -> Vec<u8> { if n == 0 { vec![] } else { std::slice::from_raw_parts(p, n).to_vec() } }
 
 fn with<T>(none: T, f: impl FnOnce(*mut c_void) -> T) -> T {
     let p = EDITOR.load(Ordering::Acquire) as *mut c_void;
@@ -85,9 +107,27 @@ impl Editor for Native {
     fn freeze(&self, open: u64) -> Frozen { snapshot(open, 1) }
     fn abandon(&self, open: u64) { snapshot(open, 2); }
     fn thaw(&self, open: u64) { on_main(move || with((), |e| unsafe { pomelo_editor_thaw(e, open) })) }
-    fn load(&self, open: u64, old: u64, text: &str, read_only: bool, caret: usize) -> bool {
-        let text = text.to_string();
-        on_main(move || with(false, |e| unsafe { pomelo_editor_load(e, open, old, text.as_ptr(), text.len(), read_only, caret) }))
+    fn load(&self, open: u64, old: u64, page: Page) -> bool {
+        let (caret, spot, same) = match &page.start {
+            Start::New(caret) => (*caret as isize, String::new(), false),
+            Start::Top => (-1, String::new(), false),
+            Start::Left { spot, same } => (-1, json(spot), *same),
+        };
+        let files = json(&page.files);
+        on_main(move || with(false, |e| unsafe {
+            pomelo_editor_load(e, open, old, page.text.as_ptr(), page.text.len(), page.read_only, caret, spot.as_ptr(), spot.len(), same, files.as_ptr(), files.len())
+        }))
+    }
+    fn spot(&self, open: u64) -> Option<(u64, Spot)> {
+        on_main(move || with(None, |e| unsafe {
+            let mut rev = 0;
+            let spot = taken(pomelo_editor_spot(e, open, &mut rev))?;
+            Some((rev, serde_json::from_str(&spot).ok()?))
+        }))
+    }
+    fn files(&self, open: u64, files: &BTreeMap<String, PathBuf>) {
+        let files = json(files);
+        on_main(move || with((), |e| unsafe { pomelo_editor_files(e, open, files.as_ptr(), files.len()) }))
     }
     fn adopt(&self, open: u64, old: u64) -> bool { on_main(move || with(false, |e| unsafe { pomelo_editor_adopt(e, open, old) })) }
     fn replace(&self, open: u64, rev: u64, text: &str) -> bool {
@@ -106,6 +146,7 @@ impl Events for AppHandle {
     fn failed(&self, open: u64, message: &str) { let _ = self.emit_to("main", "native-failed", serde_json::json!({"open":open,"message":message})); }
     fn conflict(&self, open: u64) { let _ = self.emit_to("main", "native-conflict", serde_json::json!({"open":open})); }
     fn gone(&self, open: u64) { let _ = self.emit_to("main", "native-gone", serde_json::json!({"open":open})); }
+    fn refused(&self, open: u64, message: &str) { let _ = self.emit_to("main", "native-refused", serde_json::json!({"open":open,"message":message})); }
 }
 
 struct Session {
@@ -121,7 +162,7 @@ impl Coordinator {
     /// (a panic while it was held must not keep the app from saving or quitting)
     fn gate(&self) -> std::sync::MutexGuard<'_, Session> { self.gate.lock().unwrap_or_else(|e| e.into_inner()) }
     const fn new() -> Self { Self { gate: Mutex::new(Session { document: None, recent: VecDeque::new() }), asked: AtomicU64::new(0), closed: AtomicU64::new(0) } }
-    fn open(&self, state: &AppState, editor: &impl Editor, events: &impl Events, no: u64, id: Option<i64>, seed: Option<String>, adopt: Option<u64>, caret: usize) -> Result<Opened, String> {
+    fn open(&self, state: &AppState, editor: &impl Editor, events: &impl Events, no: u64, id: Option<i64>, seed: Option<String>, adopt: Option<u64>, caret: Option<usize>) -> Result<Opened, String> {
         let mut guard = self.gate();
         let stale = || no < self.asked.load(Ordering::Acquire) || no <= self.closed.load(Ordering::Acquire);
         if stale() || quit::allowed() { return Ok(Opened::Gone); }
@@ -176,13 +217,23 @@ impl Coordinator {
         };
         let seed = seed.unwrap_or_default();
         let text = article.as_ref().map_or(seed.as_str(), |a| a.content.as_str());
+        let mut next = Open::new(no, article.as_ref(), seed.clone());
+        let page = Page {
+            text: text.into(),
+            read_only: article.as_ref().is_some_and(|a| a.trashed_at.is_some()),
+            start: match &article {
+                Some(a) => state.places.read(a.id, &a.created_at).map_or(Start::Top, |spot| Start::Left { same: spot.updated_at == a.updated_at, spot }),
+                None => caret.map_or(Start::Top, Start::New),
+            },
+            files: next.knows(state),
+        };
         let old = guard.document.as_ref().map_or(0, |o| o.no);
-        if stale() || !editor.load(no, old, text, article.as_ref().is_some_and(|a| a.trashed_at.is_some()), caret) {
+        if stale() || !editor.load(no, old, page) {
             if let Some(old) = guard.document.as_mut() { old.stay(editor); }
             return Ok(Opened::Gone);
         }
-        let rev = editor.peek(no).filter(|s| s.text == text).map_or(0, |s| s.rev);
-        guard.document = Some(Open::new(no, article.as_ref(), seed, rev));
+        next.shown(editor.peek(no).filter(|s| s.text == text).map_or(0, |s| s.rev));
+        guard.document = Some(next);
         Ok(Opened::Open { article })
     }
 
@@ -212,7 +263,7 @@ pub fn init(app: &AppHandle) {
     if std::env::var("POMELO_NATIVE").as_deref() != Ok("1") || std::env::var_os(crate::paths::DATA_DIR_ENV).is_none() { return; }
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.with_webview(|v| {
-            let e = unsafe { pomelo_editor_attach(v.inner().cast(), due) };
+            let e = unsafe { pomelo_editor_attach(v.inner().cast(), due, moved, opened, attach) };
             EDITOR.store(e as usize, Ordering::Release);
         });
     }
@@ -221,9 +272,38 @@ pub fn init(app: &AppHandle) {
 extern "C" fn due(no: u64) {
     if let Some(app) = APP.get() {
         std::thread::spawn(move || {
-            SESSION.with(no, (), |o| { if o.conflicted() { return; } if let Some(s) = Native.peek(no) { o.save(&app.state(), app, s); } });
+            SESSION.with(no, (), |o| if !o.conflicted() { o.due(&app.state(), &Native, app); });
         });
     }
+}
+/// It has stood still a moment since it was scrolled.
+extern "C" fn moved(no: u64) {
+    if let Some(app) = APP.get() {
+        std::thread::spawn(move || SESSION.with(no, (), |o| o.place(&app.state(), &Native)));
+    }
+}
+/// Something in the text was clicked: `{"kind","to"}`, what the page does with it is NativeEditor.tsx's. A file by its id:
+/// one just added is known only here.
+extern "C" fn opened(no: u64, target: *const u8, n: usize) {
+    let (Some(app), Ok(mut target)) = (APP.get(), serde_json::from_slice::<serde_json::Value>(&unsafe { bytes(target, n) })) else { return };
+    std::thread::spawn(move || {
+        target["open"] = no.into();
+        if target["kind"] == "file" {
+            let Some(id) = SESSION.with(no, None, |o| o.file(target["to"].as_str()?)) else { return };
+            target["id"] = id.into();
+        }
+        let _ = app.emit_to("main", "native-opened", target);
+    });
+}
+/// Files (their paths, JSON) or a picture (PNG) were put in; the answer is what to write for them, nothing if nothing.
+extern "C" fn attach(no: u64, ask: u64, picture: bool, data: *const u8, n: usize) {
+    let data = unsafe { bytes(data, n) };
+    std::thread::spawn(move || {
+        let what = if picture { What::Picture(data) } else { What::Files(serde_json::from_slice(&data).unwrap_or_default()) };
+        let got: Vec<Attached> = APP.get().map_or(vec![], |app| SESSION.with(no, vec![], |o| o.attach(&app.state(), &Native, app, what)));
+        let got = json(&got);
+        post(move || with((), |e| unsafe { pomelo_editor_attached(e, ask, got.as_ptr(), got.len()) }));
+    });
 }
 pub fn flush_hidden(app: &AppHandle) {
     let app = app.clone();
@@ -241,7 +321,7 @@ async fn worker<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Re
 #[tauri::command]
 pub async fn native_open(app: AppHandle, open: u64, id: Option<i64>, seed: Option<String>, adopt: Option<u64>, caret: Option<usize>) -> Result<Opened, String> {
     SESSION.asked.fetch_max(open, Ordering::AcqRel);
-    worker(move || SESSION.open(&app.state(), &Native, &app, open, id, seed, adopt, caret.unwrap_or(0))).await?
+    worker(move || SESSION.open(&app.state(), &Native, &app, open, id, seed, adopt, caret)).await?
 }
 #[tauri::command]
 pub async fn native_leave(app: AppHandle, open: u64) -> Result<Outcome, String> {
@@ -276,18 +356,15 @@ pub async fn native_resolve(app: AppHandle, open: u64, mine: bool) -> Result<&'s
 pub fn native_frame(open: u64, x: f64, y: f64, w: f64, h: f64) { with((), |e| unsafe { pomelo_editor_frame(e, open, x, y, w, h) }) }
 #[tauri::command]
 pub fn native_cover(open: u64, on: bool) -> Option<String> {
-    with(None, |e| unsafe {
-        let s = pomelo_editor_cover(e, open, on);
-        if s.is_null() { return None; }
-        let out = CStr::from_ptr(s).to_string_lossy().into_owned();
-        pomelo_editor_free(s.cast());
-        Some(out)
-    })
+    with(None, |e| unsafe { taken(pomelo_editor_cover(e, open, on)) })
 }
 #[tauri::command]
 pub fn native_focus(open: u64, on: bool) -> bool { with(false, |e| unsafe { pomelo_editor_focus(e, open, on) }) }
 #[tauri::command]
 pub fn native_theme(dark: bool) { with((), |e| unsafe { pomelo_editor_theme(e, dark) }) }
+/// The notes set into articles read otherwise now.
+#[tauri::command]
+pub fn native_forget_notes() { with((), |e| unsafe { pomelo_editor_forget_notes(e) }) }
 
 #[cfg(test)]
 mod tests;
