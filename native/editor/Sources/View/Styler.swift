@@ -17,11 +17,15 @@ extension NSAttributedString.Key {
 final class AtomBox: NSObject {
   enum Kind: Equatable {
     case heading(Int), bullet, number(String), task(done: Bool), pencil
+    /// What the web draws (a formula, an icon), one of the article's pictures.
+    case drawn(RenderKey), file(String)
   }
   let kind: Kind
   let width: CGFloat
-  init(_ kind: Kind, _ width: CGFloat) { (self.kind, self.width) = (kind, width) }
-  override func isEqual(_ o: Any?) -> Bool { (o as? AtomBox).map { $0.kind == kind && $0.width == width } ?? false }
+  /// How far it reaches over and under the baseline: its line makes room. 0: no further than the words.
+  let rise: CGFloat, drop: CGFloat
+  init(_ kind: Kind, _ width: CGFloat, rise: CGFloat = 0, drop: CGFloat = 0) { (self.kind, self.width, self.rise, self.drop) = (kind, width, rise, drop) }
+  override func isEqual(_ o: Any?) -> Bool { (o as? AtomBox).map { $0.kind == kind && $0.width == width && $0.rise == rise && $0.drop == drop } ?? false }
   override var hash: Int { Int(width) }
 }
 
@@ -36,17 +40,22 @@ struct Reveal: Equatable {
 
 struct Styler {
   var theme = Theme()
+  var drawings: Drawings?
+  /// How wide a line of words is, and how tall a picture in one may be.
+  var column: CGFloat = 640
+  var tallest: CGFloat = 520
 
   struct Run { var range: NSRange; var attributes: [NSAttributedString.Key: Any] }
 
   /// The runs of line `i` (offsets in the line), one after another, covering it all; and what its line break looks like.
-  func runs(_ p: ParsedText, _ i: Int, _ reveal: Reveal) -> (runs: [Run], base: [NSAttributedString.Key: Any]) {
+  /// `bare`: the marks of the block it is in show.
+  func runs(_ p: ParsedText, _ i: Int, _ reveal: Reveal, bare: Bool = false) -> (runs: [Run], base: [NSAttributedString.Key: Any]) {
     let line = p.lines[i]
     let start = p.starts[i]
     let base = baseAttributes(line, first: i == 0)
     guard line.length > 0 else { return ([], base) }
     var out = [Run(range: NSRange(location: 0, length: line.length), attributes: base)]
-    let own = line.block != nil && line.block == reveal.block
+    let own = bare || line.block != nil && line.block == reveal.block
 
     // cut the runs at `r` and change what is inside
     func paint(_ r: NSRange, _ change: (inout [NSAttributedString.Key: Any]) -> Void) {
@@ -76,21 +85,50 @@ struct Styler {
       paint(NSRange(location: r.location, length: 1)) { $0[.pmAtom] = box }
       paint(NSRange(location: r.location + 1, length: r.length - 1)) { $0[.pmHidden] = true }
     }
+    /// Drawn in place of `r`; false: it can't be, its source stays.
+    func drawn(_ r: NSRange, _ kind: RenderKey.Kind, _ source: String) -> Bool {
+      guard let drawings, r.length > 0 else { return false }
+      let a = out.first { NSLocationInRange(r.location, $0.range) }!.attributes
+      let size = (a[.font] as? NSFont)?.pointSize ?? theme.size
+      let key = RenderKey(kind: kind, source: source, size: size, width: 0, dark: drawings.dark, colour: drawings.css(a[.foregroundColor] as? NSColor ?? theme.text))
+      switch drawings.get(key) {
+      case .picture(let q)?: atom(r, AtomBox(.drawn(key), q.size.width, rise: q.size.height - q.descent, drop: q.descent))
+      case nil: atom(r, AtomBox(.drawn(key), (kind == .math(display: false) ? max(1, CGFloat(source.utf16.count) * 0.45) : 1.2) * size))
+      default: return false
+      }
+      return true
+    }
+    /// A picture among words. One that isn't there is only its source.
+    func picture(_ r: NSRange, _ name: String, shown: Bool) {
+      guard let s = drawings?.size(name) else { return paint(r) { $0[.foregroundColor] = theme.destructive } }
+      if shown { return mark(r, shown: true) }
+      let room = column - ((base[.paragraphStyle] as? NSParagraphStyle)?.headIndent ?? theme.gutter) + theme.gutter
+      let k = min(1, room / s.width, tallest / s.height), pad = theme.size * 0.3
+      atom(r, AtomBox(.file(name), max(1, (s.width * k).rounded()), rise: (s.height * k).rounded() + pad, drop: pad))
+    }
     func style(_ x: Inline) {
+      let shown = reveal.shows(NSRange(location: start + x.range.location, length: x.range.length))
       switch x.kind {
       case .bold: paint(x.content) { $0[.font] = bold($0[.font] as? NSFont) }
       case .italic: paint(x.content) { $0[.obliqueness] = 0.2 }
       case .strike: paint(x.content) { $0[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
       case .underline: paint(x.content) { $0[.underlineStyle] = NSUnderlineStyle.single.rawValue; $0[.underlineColor] = theme.pen }
       case .highlight(let tint): paint(x.content) { $0[.backgroundColor] = tint.flatMap { theme.tints[$0] } ?? theme.marker }
-      case .code, .math: paint(x.content) { $0[.font] = theme.mono(); $0[.backgroundColor] = theme.code }
+      case .math where !shown && drawn(x.range, .math(display: false), p.string.substring(with: NSRange(location: start + x.content.location, length: x.content.length))): return
+      case .math:
+        paint(x.range) { $0[.font] = theme.mono() }
+        if shown { for m in [NSRange(location: x.range.location, length: 1), NSRange(location: NSMaxRange(x.range) - 1, length: 1)] { mark(m, shown: true) } }
+        return
+      case .icon(let name):
+        if !shown { _ = drawn(x.range, .mark("pm-\(name)"), "") }
+        return
+      case .image(let name): return picture(x.range, name, shown: shown)
+      case .code: paint(x.content) { $0[.font] = theme.mono(); $0[.backgroundColor] = theme.code }
       case .link, .autolink, .url, .wiki: paint(x.content) { $0[.foregroundColor] = theme.link; $0[.underlineStyle] = NSUnderlineStyle.single.rawValue; $0[.underlineColor] = theme.link.withAlphaComponent(0.45) }
       case .footnote: paint(x.content) { $0[.foregroundColor] = theme.link; $0[.superscript] = 1 }
       case .tag: paint(x.range) { $0[.foregroundColor] = theme.link }
-      case .image, .icon: break
       }
       x.children.forEach(style)
-      let shown = reveal.shows(NSRange(location: start + x.range.location, length: x.range.length))
       for m in x.marks { mark(m, shown: shown) }
       if shown { for a in x.atoms where a.length > 0 { atom(a, AtomBox(.pencil, theme.size)) } }
     }
@@ -101,12 +139,14 @@ struct Styler {
       if l.done { paint(NSRange(location: l.body, length: line.length - l.body)) { $0[.foregroundColor] = theme.muted; $0[.strikethroughStyle] = NSUnderlineStyle.single.rawValue } }
     }
     line.inlines.forEach(style)
-    if case .heading(let level) = line.kind {
+    if line.quote != nil, case .image(_, let name) = line.kind {
+      for m in line.marks { picture(m, name, shown: reveal.shows(NSRange(location: start + m.location, length: m.length))) }
+    } else if case .heading(let level) = line.kind {
       for m in line.marks { atom(m, AtomBox(.heading(level), line.quote == nil ? theme.gutter : theme.size * 1.5)) }
     } else {
       // a footnote keeps its label, a rule its line
       let kept: Bool
-      switch line.kind { case .footnote, .rule: kept = true; case .image, .embed: kept = line.quote != nil; default: kept = false }
+      switch line.kind { case .footnote, .rule: kept = true; case .embed: kept = line.quote != nil; default: kept = false }
       for m in line.marks { mark(m, shown: kept || own || reveal.shows(NSRange(location: start, length: line.length))) }
     }
     if let q = line.quote { mark(q, shown: own) }

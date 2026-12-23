@@ -21,6 +21,14 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// The lines folded.
   private var folding = Folding()
   var folds: [Int] { folding.at }
+  /// What it is drawn with, and what a click opens.
+  let drawings = Drawings()
+  var opened: ((LinkTarget) -> Void)?
+  /// The room under the open previews' last lines, by line.
+  private(set) var under: [Int: CGFloat] = [:]
+  /// The last picture of a block, by where that starts in the text: it stays until the next one is there.
+  var recent: [Int: RenderKey] = [:]
+  var arrivals = Set<Drawings.Come>()
   /// The line the mouse is on, if it can be folded.
   var hovered: Int? { didSet { if hovered != oldValue { needsDisplay = true } } }
   let layout = EditorLayout()
@@ -50,8 +58,9 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// The end of the selection that moves, in the view; the other one stays.
   private(set) var head = 0
   private(set) var anchor = 0
-  /// The selection ends where the article does, and that is in a fold: what it hides is selected too.
-  private var through = false
+  /// The selection in the text where the view's can't say it: an end is in a preview that closed when the keyboard went
+  /// elsewhere, or it takes all of a fold the article ends with. Gone with the next selection.
+  private var exact: NSRange?
   var goalX: CGFloat?
   weak var tables: Tables?
   /// We are putting text or a selection in ourselves.
@@ -78,6 +87,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     super.init(frame: NSRect(x: 0, y: 0, width: theme.width, height: 400), textContainer: container)
     storage.delegate = self
     layout.view = self
+    styler.drawings = drawings
+    drawings.arrived = { [weak self] in self?.came($0) }
     document.view = self
     isVerticallyResizable = true
     isHorizontallyResizable = false
@@ -120,10 +131,16 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if unsettled != nil, let before { return before }
     return Place(selection: source, backward: selectedRange().length > 0 && head == selectedRange().location)
   }
-  private var source: NSRange {
-    let r = selectedRange(), s = map.source(r)
-    guard through, r.length > 0, NSMaxRange(r) == length, let q = map.pieces.last, q.kind == .fold, NSMaxRange(q.source) == document.text.length else { return s }
-    return NSRange(location: s.location, length: document.text.length - s.location)
+  private var source: NSRange { exact ?? map.source(selectedRange()) }
+  /// `s`, when what the view has for it is something else.
+  private func unsaid(_ s: NSRange) -> NSRange? {
+    // (in a table only a cell has places)
+    func out(_ e: Int, _ after: Bool) -> Int {
+      let d = map.display(e, after: after)
+      return map.piece(at: after ? d - 1 : d)?.kind == .table ? map.source(d) : e
+    }
+    let a = out(s.location, false), b = s.length == 0 ? a : max(a, out(NSMaxRange(s), true)), r = NSRange(location: a, length: b - a)
+    return map.source(map.display(s)) == r ? nil : r
   }
 
   /// Put the caret there (offsets in the text).
@@ -133,14 +150,16 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if p.cell != nil, let enterCell { return enterCell(p) }
     guard leaveCell?() != false else { return }
     if window?.firstResponder !== self, window?.firstResponder is CellTextView { window?.makeFirstResponder(self) }
+    // (a block it goes into has its places only when it is open)
+    if !held, !frozen, wantedReveal(p) != reveal { rebuild(0..<0, p) }
     let r = map.display(p.selection)
-    select(from: p.backward ? NSMaxRange(r) : r.location, to: p.backward ? r.location : NSMaxRange(r), through: r.length > 0 && NSMaxRange(p.selection) == document.text.length)
+    select(from: p.backward ? NSMaxRange(r) : r.location, to: p.backward ? r.location : NSMaxRange(r), exact: unsaid(p.selection))
   }
 
   /// Ours: `anchor` stays, `head` moves.
-  private func select(from a: Int, to h: Int, affinity: NSSelectionAffinity = .downstream, keepGoal: Bool = false, through: Bool = false) {
+  private func select(from a: Int, to h: Int, affinity: NSSelectionAffinity = .downstream, keepGoal: Bool = false, exact: NSRange? = nil) {
     let g = goalX
-    self.through = through
+    self.exact = exact
     ours += 1
     (anchor, head) = (a, h)
     super.setSelectedRanges([NSValue(range: NSRange(location: min(a, h), length: abs(a - h)))], affinity: affinity, stillSelecting: false)
@@ -153,7 +172,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
     guard ours == 0 else { return }
     goalX = nil
-    through = false
+    exact = nil
     let r = selectedRange()
     // the system moved one end (its own keys that extend, a drag): the other is the anchor
     if r.length > 0, r.location == anchor { head = NSMaxRange(r) } else if r.length > 0, NSMaxRange(r) == anchor { head = r.location } else { (anchor, head) = (r.location, NSMaxRange(r)) }
@@ -168,6 +187,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let a = outside(anchor), h = outside(head)
     if a != anchor || h != head {
       ours += 1
+      exact = nil
       (anchor, head) = (a, h)
       super.setSelectedRanges([NSValue(range: NSRange(location: min(a, h), length: abs(a - h)))], affinity: .downstream, stillSelecting: false)
       ours -= 1
@@ -216,10 +236,21 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private func restyle(_ i: Int) {
     let p = document.parsed
     let at = map.display(p.starts[i])
-    let (runs, base) = styler.runs(p, i, reveal)
+    var (runs, base) = styler.runs(p, i, reveal, bare: p.lines[i].block.map { made.broken.contains(p.blocks[$0].lines.lowerBound) } ?? false)
+    if let h = under[i] {
+      let s = roomy(base, h)
+      base[.paragraphStyle] = s
+      for k in runs.indices { runs[k].attributes[.paragraphStyle] = s }
+    }
     for r in runs { put(r.attributes, NSRange(location: at + r.range.location, length: r.range.length)) }
     let end = at + p.lines[i].length
     if end < length { put(base, NSRange(location: end, length: 1)) }
+  }
+  /// The line's paragraph with room under it.
+  private func roomy(_ a: [NSAttributedString.Key: Any], _ h: CGFloat) -> NSParagraphStyle {
+    let s = (a[.paragraphStyle] as! NSParagraphStyle).mutableCopy() as! NSMutableParagraphStyle
+    s.paragraphSpacing += h
+    return s
   }
   private func put(_ a: [NSAttributedString.Key: Any], _ r: NSRange) {
     let s = textStorage!
@@ -242,7 +273,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   // MARK: the document → the view
 
   /// What is shown was made from a text this long, these lines folded, these previews open, the marks of these lines showing.
-  private var made = (length: 0, lines: 0, folds: [Int](), open: Set<Int>(), ends: IndexSet(), block: nil as Range<Int>?)
+  private var made = (length: 0, lines: 0, folds: [Int](), open: Set<Int>(), broken: Set<Int>(), column: CGFloat(0), ends: IndexSet(), block: nil as Range<Int>?)
   private var shownRevision = -1
   /// Nothing here may touch the storage or the selection: the system is writing in it, or the mouse is selecting.
   private var held: Bool { hasMarkedText() || unsettled != nil || tracking || typing > 0 }
@@ -255,6 +286,28 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     guard late, !held, !frozen else { return }
     late = false
     rebuild(0..<0, place, sizes: true)
+    takeArrivals()
+  }
+  /// What has been drawn meanwhile goes in, when nothing is in the way.
+  func takeArrivals() {
+    guard !arrivals.isEmpty else { return }
+    guard !held, !frozen, tables?.cell.hasMarkedText() != true else { late = true; return }
+    let come = arrivals, touched = lines(with: come)
+    arrivals = []
+    rebuild(0..<0, place, touched: touched, sizes: true)
+    for i in touched where map.piece(line: i) == nil { layout.invalidateDisplay(forCharacterRange: map.display(document.parsed.lineRange(i))) }
+    for q in previews() { setNeedsDisplay(q.frame) }
+  }
+  /// The light or the dark, or what is drawn with, changed.
+  func drawAnew() {
+    guard shownRevision >= 0 else { return }
+    rebuild(0..<0, place, touched: IndexSet(integersIn: document.parsed.lines.indices), sizes: true)
+    needsDisplay = true
+  }
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    if dark != drawings.dark { drawings.dark = dark; drawAnew() }
   }
 
   func documentChanged(_ lines: Range<Int>, place: Place?, by step: TextStep) {
@@ -263,7 +316,16 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       tables?.cancelGestures()
     }
     let at = place ?? self.place
-    if case .load = step { folding = Folding(at: marked()) } else { folding.apply(step, document.parsed) }
+    switch step {
+    case .load: (folding, recent) = (Folding(at: marked()), [:])
+    case .edit(let c, _), .back(let c, _), .again(let c, _):
+      folding.apply(step, document.parsed)
+      for c in c where !recent.isEmpty {
+        let end = c.at + c.old.utf16.count, by = c.new.utf16.count - c.old.utf16.count
+        recent = Dictionary(recent.compactMap { at, k in at >= end && (at > c.at || by == 0) ? (at + by, k) : at <= c.at ? (at, k) : nil }, uniquingKeysWith: { a, _ in a })
+      }
+    case .nothing: break
+    }
     unsettled = nil
     before = nil
     if place != nil { _ = unfold(folding.around(at.selection, document.parsed)) }
@@ -278,8 +340,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   /// The only way to what is shown: made from the text, the folds and where the caret is (`at`, in the text), and only what
   /// differs from what stands there is touched. `lines`: those parsed again (none: the text is the same). `sizes`: a block's
-  /// size may have changed. `anchored`: the words at the top of the window stay where they are.
-  private func rebuild(_ lines: Range<Int>, _ at: Place, sizes: Bool = false, anchored: Bool = true) {
+  /// size may have changed. `touched`: lines drawn with something that has. `anchored`: the words at the top of the window stay where they are.
+  private func rebuild(_ lines: Range<Int>, _ at: Place, touched: IndexSet = IndexSet(), sizes: Bool = false, anchored: Bool = true) {
     let p = document.parsed, s = textStorage!, old = map, was = made
     let more = (length: p.string.length - was.length, lines: p.lines.count - was.lines)
     // a line's number and a place in the text, from before the change to after it (in what was parsed again: its edges)
@@ -292,7 +354,12 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     }
     let want = wantedReveal(at)
     let folded = folding.at.map { p.lineIndex(at: $0) }
-    let open = Set(want.ends.compactMap { previewLines(p, p.lineIndex(at: $0))?.lowerBound })
+    let near = want.ends.compactMap { previewLines(p, p.lineIndex(at: $0)) }
+    let bad = broken(p), open = bad.union(near.map(\.lowerBound))
+    let wide = column, before = under
+    styler.column = wide
+    under = [:]
+    for l in near { if let v = preview(l, open: true) { under[l.upperBound - 1] = v.size.height } }
     if !lines.isEmpty || folded != was.folds || open != was.open { map = DisplayMap(p, folds: folded, open: open) }
     let now = map
 
@@ -326,7 +393,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     }
 
     // whose look differs: those, and the lines whose marks showed or show now
-    var ends = IndexSet(), look = IndexSet()
+    var ends = IndexSet(), look = touched
     for e in want.ends { ends.insert(p.lineIndex(at: e)) }
     let block = want.block.map { p.blocks[$0].lines }
     for r in spots { look.insert(integersIn: r) }
@@ -336,12 +403,16 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       let before = was.block.map(moved)
       if before != block { for r in [before, block] { if let r { look.insert(integersIn: r) } } }
     }
+    for (i, h) in before { let i = moved(i..<i + 1).lowerBound; if under[i] != h, i < p.lines.count { look.insert(i) } }
+    for (i, h) in under where before[i] != h { look.insert(i) }
+    for i in bad.symmetricDifference(was.broken.map { moved($0..<$0 + 1).lowerBound }) where i < p.lines.count { if let b = p.lines[i].block { look.insert(integersIn: p.blocks[b].lines) } }
+    if wide != was.column { for i in p.lines.indices where p.lines[i].inlines.contains(where: hasPicture) || p.lines[i].quote != nil { look.insert(i) } }
     reveal = want
-    made = (p.string.length, p.lines.count, folded, open, ends, block)
+    made = (p.string.length, p.lines.count, folded, open, bad, wide, ends, block)
     let rooms = now.pieces.filter { $0.width == 1 && (look.intersects(integersIn: $0.lines) || sizes && room(now.display($0.source.location))?.size != size($0)) }
     if look.isEmpty, rooms.isEmpty { return }
 
-    let shows = !spots.isEmpty || !rooms.isEmpty
+    let shows = !spots.isEmpty || !rooms.isEmpty || !touched.isEmpty || under != before
     if shows { displayVersion += 1 }
     let top = shows && anchored && lines.isEmpty ? topWords(old) : nil
     let affinity = selectionAffinity
@@ -368,7 +439,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if !spots.isEmpty {
       let r = now.display(at.selection)
       (anchor, head) = at.backward ? (NSMaxRange(r), r.location) : (r.location, NSMaxRange(r))
-      through = r.length > 0 && NSMaxRange(at.selection) == p.string.length
+      exact = at.cell == nil ? unsaid(at.selection) : nil
       super.setSelectedRanges([NSValue(range: r)], affinity: affinity, stillSelecting: false)
     }
     ours -= 1
@@ -376,6 +447,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     // (marks that show may take a line more)
     if lines.isEmpty { if shows { tablesChanged?() } else { tables?.follow() } }
   }
+  private func hasPicture(_ x: Inline) -> Bool { if case .image = x.kind { return true }; return x.children.contains(where: hasPicture) }
   private func joined(_ a: [Range<Int>]) -> [Range<Int>] {
     var out: [Range<Int>] = []
     for r in a.sorted(by: { $0.lowerBound < $1.lowerBound }) {
@@ -453,7 +525,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// How tall a table is drawn; Table/ sets it.
   var tableSize: (Int) -> NSSize = { _ in NSSize(width: 100, height: 60) }
   private func size(_ q: DisplayMap.Piece) -> NSSize {
-    q.kind == .table ? tableSize(document.parsed.lines[q.lines.lowerBound].block!) : NSSize(width: styler.theme.width - styler.theme.gutter, height: styler.theme.lineHeight())
+    q.kind == .table ? tableSize(document.parsed.lines[q.lines.lowerBound].block!) : preview(q.lines)?.size ?? NSSize(width: column, height: styler.theme.lineHeight())
   }
   private func putRoom(_ q: DisplayMap.Piece) {
     let s = textStorage!
@@ -472,6 +544,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   func resizeTables() {
     guard !held else { late = true; return }
     rebuild(0..<0, place, sizes: true, anchored: false)
+    flush()
   }
   /// Where the table's character is drawn, in the view.
   func tableFrame(_ q: DisplayMap.Piece) -> NSRect {
@@ -646,6 +719,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let p = document.parsed
     let i = p.lineIndex(at: map.source(selectedRange().location))
     var a = styler.baseAttributes(p.lines[i], first: i == 0)
+    if let h = under[i] { a[.paragraphStyle] = roomy(a, h) }
     // inside bold and the like: as the character before
     let d = selectedRange().location
     if d > 0, d <= length, shown.character(at: d - 1) != 10 {
@@ -845,7 +919,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   /// The selection reaches the article's very end.
   private func selectThrough() {
-    through = true
+    let from = map.source(selectedRange()).location, to = document.text.length
+    exact = selectedRange().length > 0 && head >= anchor ? unsaid(NSRange(location: from, length: to - from)) : nil
     showMarks()
   }
 
@@ -1003,7 +1078,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   override func mouseDown(with e: NSEvent) {
     let down = convert(e.locationInWindow, from: nil)
-    if clickFold(down) { return }
+    if clickFold(down) || e.clickCount == 1 && !e.modifierFlags.contains(.shift) && clickPreview(down) { return }
     let task = isEditable && e.clickCount == 1 && taskHit(down)
     guard let at = settledHit(at: down), let w = window else { return }
     if w.firstResponder !== self, !w.makeFirstResponder(self) { return }
@@ -1040,7 +1115,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     }
     NSEvent.stopPeriodicEvents()
     tracking = false
-    select(from: ends.0, to: ends.1, affinity: ends.0 == ends.1 ? at.1 : .downstream, through: by == .selectByParagraph && max(ends.0, ends.1) == length)
+    select(from: ends.0, to: ends.1, affinity: ends.0 == ends.1 ? at.1 : .downstream)
+    if by == .selectByParagraph, max(ends.0, ends.1) == length { selectThrough() }
   }
 
   /// A task's box: a click ticks it, the caret stays.

@@ -13,7 +13,10 @@ struct Theme {
   var muted = NSColor.secondaryLabelColor
   var pen = NSColor.secondaryLabelColor
   var link = NSColor.linkColor
+  /// Behind code and whatever waits.
   var code = NSColor.quaternaryLabelColor
+  var border = NSColor.separatorColor
+  var destructive = NSColor.systemRed
   var marker = NSColor.systemYellow.withAlphaComponent(0.45)
   var tints: [String: NSColor] = [
     "mint": NSColor.systemGreen.withAlphaComponent(0.3), "pink": NSColor.systemPink.withAlphaComponent(0.3), "sky": NSColor.systemBlue.withAlphaComponent(0.3),

@@ -49,8 +49,17 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
     guard let text = textStorage, text.length > 0 else { return false }
     let chars = characterRange(forGlyphRange: range, actualGlyphRange: nil)
     let i = min(chars.location, text.length - 1)
+    if let room = text.attribute(.attachment, at: i, effectiveRange: nil) as? Room, room.kind == .preview {
+      rect.pointee.size.height = room.size.height
+      used.pointee.size.height = room.size.height
+      baselineOffset.pointee = room.size.height
+      return true
+    }
     guard text.attribute(.attachment, at: i, effectiveRange: nil) == nil, let s = text.attribute(.paragraphStyle, at: i, effectiveRange: nil) as? NSParagraphStyle, s.maximumLineHeight > 0, let f = text.attribute(.pmLine, at: i, effectiveRange: nil) as? NSFont else { return false }
-    let over = (s.maximumLineHeight - (f.ascender - f.descender)) / 2 + f.ascender
+    var over = (s.maximumLineHeight - (f.ascender - f.descender)) / 2 + f.ascender, under = s.maximumLineHeight - over
+    text.enumerateAttribute(.pmAtom, in: chars) { v, _, _ in
+      if let b = v as? AtomBox, b.rise + b.drop > 0 { (over, under) = (max(over, b.rise), max(under, b.drop)) }
+    }
     // (hidden characters at either end, the break after them, those after that, may or may not be in the range)
     var start = i, end = NSMaxRange(chars)
     while start > 0, !paragraphStart(start, text), text.attribute(.pmHidden, at: start - 1, effectiveRange: nil) != nil { start -= 1 }
@@ -58,8 +67,10 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
     let ends = end >= text.length || (text.string as NSString).range(of: "\n", range: NSRange(location: i, length: end + 1 - i)).location != NSNotFound
     let before = start > 0 && paragraphStart(start, text) ? s.paragraphSpacingBefore : 0
     let after = ends ? s.paragraphSpacing : 0
-    used.pointee.size.height = before + s.maximumLineHeight
+    used.pointee.size.height = before + over + under
     rect.pointee.size.height = used.pointee.height + after
+    // (the view ends where what is used does)
+    if end >= text.length { used.pointee.size.height += after }
     baselineOffset.pointee = before + over
     return true
   }
@@ -69,6 +80,7 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
 
   override func drawBackground(forGlyphRange range: NSRange, at origin: NSPoint) {
     super.drawBackground(forGlyphRange: range, at: origin)
+    view?.drawPreviews(characterRange(forGlyphRange: range, actualGlyphRange: nil))
     view?.drawFolds(range)
   }
 
@@ -124,6 +136,15 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
         theme.text.setStroke()
         c.stroke()
       }
+    case .drawn(let key):
+      if case .picture(let p)? = view?.drawings.renders.get(key) {
+        p.image.draw(in: NSRect(x: r.minX, y: r.minY - box.rise, width: r.width, height: box.rise + box.drop), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+      } else if case .math = key.kind {
+        theme.code.setFill()
+        NSBezierPath(roundedRect: NSRect(x: r.minX + 1, y: mid - size * 0.55, width: r.width - 2, height: size * 1.1), xRadius: 4, yRadius: 4).fill()
+      }
+    case .file(let name):
+      view?.drawFile(name, NSRect(x: r.minX, y: r.minY - box.rise + box.drop, width: r.width, height: box.rise - box.drop))
     case .pencil:
       if let i = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size * 0.72, weight: .medium).applying(.init(paletteColors: [theme.link]))) {
         i.draw(in: NSRect(x: r.minX + (r.width - i.size.width) / 2, y: mid - i.size.height / 2, width: i.size.width, height: i.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)

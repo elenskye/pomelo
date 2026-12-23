@@ -73,7 +73,15 @@ final class EditorView: NSScrollView {
     text.lostFocus = { [weak self] in self?.saveDue() }
     tables.cell.lostFocus = { [weak self] in self?.saveDue() }
     NotificationCenter.default.addObserver(self, selector: #selector(windowLostFocus(_:)), name: NSWindow.didResignKeyNotification, object: nil)
+    contentView.postsBoundsChangedNotifications = true
+    NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
   }
+  /// What came into the window is drawn first.
+  @objc private func scrolled() {
+    NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(wantDrawings), object: nil)
+    perform(#selector(wantDrawings), with: nil, afterDelay: 0.05)
+  }
+  @objc private func wantDrawings() { text.wantDrawings() }
   @objc private func windowLostFocus(_ note: Notification) {
     if note.object as? NSWindow === window { saveDue() }
   }
@@ -97,6 +105,26 @@ final class EditorView: NSScrollView {
     tables.leave(discard: true)
     tables.cancelGestures(resetScroll: true)
     document.load(s)
+  }
+
+  /// What draws what the web draws.
+  var renders: Renders {
+    get { text.drawings.renders }
+    set { text.drawings.renders = newValue; text.drawAnew() }
+  }
+  /// The article's attachments: the name written in the text → the file. Given with every article.
+  var files: [String: URL] {
+    get { text.drawings.files }
+    set {
+      text.drawings.files = newValue
+      text.drawings.forgetHeads()
+      text.drawAnew()
+    }
+  }
+  /// A link, a note's 「打开」, an attachment, a tag was clicked.
+  var opened: ((LinkTarget) -> Void)? {
+    get { text.opened }
+    set { text.opened = newValue }
   }
 
   /// The lines folded, by where they start in the text. Setting takes those that can be.

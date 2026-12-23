@@ -12,7 +12,7 @@ extension EditorTextView {
   }
 
   /// The visual line of `d`, in the view.
-  private func row(_ d: Int) -> NSRect? {
+  func row(_ d: Int) -> NSRect? {
     guard length > 0 else { return nil }
     let g = layout.glyphIndexForCharacter(at: min(d, length - 1))
     return layout.lineFragmentRect(forGlyphAt: g, effectiveRange: nil).offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)

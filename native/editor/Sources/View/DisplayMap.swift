@@ -114,7 +114,7 @@ func hiddenLines(_ p: ParsedText, _ i: Int) -> Range<Int>? {
   return r.lowerBound..<max(r.upperBound, end)
 }
 
-/// The lines of what can be drawn in place of its source, line `i` being one of them. (A diagram's fence nobody has closed
+/// The lines of what can be drawn in place of its source, line `i` being one of them. (What nobody has closed
 /// yet reaches to the end of the article: that stays words.)
 func previewLines(_ p: ParsedText, _ i: Int) -> Range<Int>? {
   switch p.lines[i].kind {
@@ -123,7 +123,9 @@ func previewLines(_ p: ParsedText, _ i: Int) -> Range<Int>? {
     guard let b = p.lines[i].block else { return nil }
     let lines = p.blocks[b].lines
     switch p.blocks[b].kind {
-    case .math: return lines
+    case .math:
+      let a = p.string.substring(with: p.lineRange(lines.lowerBound)).trimmingCharacters(in: .whitespaces), b = p.string.substring(with: p.lineRange(lines.upperBound - 1)).trimmingCharacters(in: .whitespaces)
+      return b.hasSuffix("$$") && (lines.count > 1 || a.utf16.count > 4) ? lines : nil
     case .fence(let lang): return lang == "mermaid" && lines.count > 1 && p.lines[lines.upperBound - 1].kind == .fence ? lines : nil
     default: return nil
     }

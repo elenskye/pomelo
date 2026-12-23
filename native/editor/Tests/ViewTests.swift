@@ -5,12 +5,14 @@ import AppKit
 private let sample = "# 一\n甲 **乙** `丙`\n![](a.png)\n- 子 [字](https://e.com)\n  - 孙\n  $$\n  x^2\n  $$\n  - 孙二\n## 二\n| 甲 | 乙 |\n| --- | --- |\n| A | B |\n\n```mermaid\ngraph TD\nA-->B\n```\n# 三\n> [!TIP]\n> 提示\n![[念念不忘/一条]]\n```js\nlet a = 1\n```\n段 $y$ 落 ![](b.png) 尾 :pm-star:\n# 四\n![](没有.png)"
 
 func registerViewTests() {
-  for part in 0..<4 { check("random view \(part + 1)/4: edits, folds, blocks opening and closing, undo") {
+  for part in 0..<4 { check("random view \(part + 1)/4: edits, folds, blocks opening and closing, undo, pictures late") {
     let keys: [Selector] = ["moveLeft:", "moveRight:", "moveUp:", "moveDown:", "moveRightAndModifySelection:", "moveDownAndModifySelection:", "moveWordRight:", "moveToEndOfLine:", "insertNewline:", "deleteBackward:", "deleteForward:", "insertTab:"].map { Selector($0) }
     let bits = ["a", "字", "\n", "# ", "- ", "$$", "```", "![](a.png)", "> ", "**"]
     for seed in stride(from: part, to: 40, by: 4) {
       var g = Seeded(UInt64(seed + 7000))
       let r = Rig(sample, at: 0)
+      let source = r.drawing(["a.png": NSSize(width: 300, height: 120), "b.png": NSSize(width: 60, height: 80)], delay: 0.003)
+      source.instead = { k in k.source.contains("文") ? .failed("不行") : nil }
       var trail: [String] = []
       let start = r.d.string
       for turn in 0..<70 {
@@ -40,16 +42,20 @@ func registerViewTests() {
         for q in r.t.map.pieces where r.window.firstResponder === r.t {
           for e in [s.location, NSMaxRange(s)] where !(q.kind == .fold && e == r.d.text.length && s.length > 0) { try expect(e <= q.source.location || e >= NSMaxRange(q.source) + (q.kind == .fold ? 1 : 0), "\(what): \(s) in \(q)") }
         }
+        if Int.random(in: 0..<3, using: &g) == 0 { RunLoop.main.run(until: Date().addingTimeInterval(0.004)) }
         if turn % 4 != 0 { continue }
+        r.settle()
         do { try r.check("seed \(seed)") } catch let f as Failure { throw Failure(what: f.what + "\n    after \(what)") }
       }
       while r.d.history.canRedo { r.redo() }
       let end = r.d.string
       while r.d.history.canUndo { r.undo() }
       try equal(r.d.string, start, "seed \(seed): all undone")
+      r.settle()
       try r.check("seed \(seed), undone")
       while r.d.history.canRedo { r.redo() }
       try equal(r.d.string, end, "seed \(seed): all redone")
+      r.settle()
       try r.check("seed \(seed), redone")
     }
   } }

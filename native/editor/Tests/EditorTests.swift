@@ -25,7 +25,9 @@ private final class Drop: NSObject, NSDraggingInfo {
 
 final class Rig {
   private static let board = NSPasteboard.withUniqueName()
-  let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
+  /// (marks and blocks only open in the window that has the keyboard)
+  private final class Key: NSWindow { override var isKeyWindow: Bool { true } }
+  let window: NSWindow = Key(contentRect: NSRect(x: 0, y: 0, width: 860, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
   let editor: EditorView
   var now: TimeInterval = 100
   var t: EditorTextView { editor.text }
@@ -44,6 +46,36 @@ final class Rig {
   func go(_ at: Int, _ len: Int = 0) {
     t.go(Place(selection: NSRange(location: at, length: len)))
     d.history.cut()
+  }
+  /// With a source that draws grey boxes, and pictures of these sizes.
+  @discardableResult func drawing(_ files: [String: NSSize] = [:], delay: TimeInterval = 0) -> FakeRenderer {
+    let source = FakeRenderer(delay: delay)
+    editor.renders = Renders(source)
+    editor.files = Dictionary(uniqueKeysWithValues: files.map { ($0, Self.png($1)) })
+    return source
+  }
+  private static let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("pm-editor-\(getpid())")
+  static func png(_ s: NSSize) -> URL {
+    let url = folder.appendingPathComponent("\(Int(s.width))x\(Int(s.height)).png")
+    if FileManager.default.fileExists(atPath: url.path) { return url }
+    try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(s.width), pixelsHigh: Int(s.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGradient(starting: .systemTeal, ending: .systemIndigo)!.draw(in: NSRect(origin: .zero, size: s), angle: 60)
+    NSGraphicsContext.restoreGraphicsState()
+    try! rep.representation(using: .png, properties: [:])!.write(to: url)
+    return url
+  }
+  /// Everything asked for is there and taken in.
+  func settle(_ most: TimeInterval = 5) {
+    let end = Date().addingTimeInterval(most)
+    repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.002)) } while (!t.drawings.asked.isEmpty || !t.arrivals.isEmpty) && Date() < end
+  }
+  /// How far under the window's top the line of this place in the text is.
+  func y(_ at: Int) -> CGFloat {
+    t.layout.ensureLayout(for: t.textContainer!)
+    return t.row(t.map.display(at))!.minY - editor.contentView.bounds.minY
   }
   var none: NSRange { NSRange(location: NSNotFound, length: 0) }
   var input: NSTextView { window.firstResponder === cell ? cell : t }
@@ -73,7 +105,7 @@ final class Rig {
     let p = d.parsed
     try expect(p == ParsedText(d.string), "\(what): the parsed text isn't the text's")
     var want = "", at = 0
-    let open = Set(t.reveal.ends.compactMap { previewLines(p, p.lineIndex(at: $0))?.lowerBound })
+    let open = Set(t.reveal.ends.compactMap { previewLines(p, p.lineIndex(at: $0))?.lowerBound }).union(t.broken(p))
     let map = DisplayMap(p, folds: editor.folds.map { p.lineIndex(at: $0) }, open: open)
     for q in map.pieces { want += d.text.substring(with: NSRange(location: at, length: q.source.location - at)) + (q.kind == .fold ? "" : "\u{FFFC}"); at = NSMaxRange(q.source) }
     want += d.text.substring(from: at)
@@ -81,9 +113,14 @@ final class Rig {
     try equal(t.map, map, "\(what): the map")
     try equal(editor.tables.body.subviews.filter { $0 is TableGrid }.count, map.tables.count, "\(what): the grids")
     let fresh = Rig(d.string)
+    fresh.editor.setFrameSize(editor.frame.size)
+    let told = editor.renders.arrived
+    fresh.editor.files = editor.files
+    fresh.editor.renders = editor.renders
+    editor.renders.arrived = told
     fresh.editor.folds = editor.folds
     try equal(fresh.editor.folds, editor.folds, "\(what): the folds")
-    if window.firstResponder === t { fresh.t.go(t.place) } else { fresh.window.makeFirstResponder(nil); fresh.t.showMarks(); t.showMarks() }
+    if window.firstResponder === t { t.showMarks(); fresh.t.go(t.place) } else { fresh.window.makeFirstResponder(nil); fresh.t.showMarks(); t.showMarks() }
     try equal(t.reveal, fresh.t.reveal, "\(what): which marks show")
     let mine = rows, theirs = fresh.rows
     if let i = zip(mine, theirs).enumerated().first(where: { $0.element.0 != $0.element.1 })?.offset { throw Failure(what: "\(what): the lines\n    got  \(mine[max(0, i - 1)...i])\n    want \(theirs[max(0, i - 1)...i])\n    of   \(t.string.debugDescription)") }

@@ -1,0 +1,123 @@
+// The pictures the words are drawn with: what the web renders (`Renders`: formulas, diagrams, notes, stickers, code's
+// colours) and the article's own files. A file's size is read at once from its head (its place is right before it is
+// seen); the picture itself is decoded behind, no larger than it is shown. Whatever arrives is only told: when the view
+// takes it in is the view's.
+import AppKit
+import ImageIO
+
+/// Something a click opens.
+enum LinkTarget: Equatable {
+  case url(String)
+  /// What `[[…]]` names, as links.rs reads it.
+  case wiki(String)
+  /// An attachment.
+  case file(String)
+  case tag(String)
+  case note(Int)
+}
+
+final class Drawings {
+  enum Come: Hashable { case render(RenderKey), file(String) }
+  /// Main thread, never while something is being asked for here.
+  var arrived: ((Come) -> Void)?
+  var renders = Renders(nil) {
+    didSet {
+      oldValue.arrived = nil
+      asked = []
+      renders.arrived = { [weak self] k in self?.asked.remove(k); self?.arrived?(.render(k)) }
+    }
+  }
+  /// Asked for and not there yet.
+  private(set) var asked = Set<RenderKey>()
+  /// The article's attachments: the name written in the text → the file.
+  var files: [String: URL] = [:]
+  var dark = false
+  /// Which version of a set-in note is asked for (its target → anything that changes with it).
+  var versions: [String: String] = [:]
+
+  func get(_ k: RenderKey) -> Rendered? {
+    let r = renders.get(k)
+    if r == nil { asked.insert(k) }
+    return r
+  }
+  func want(_ keys: [RenderKey]) {
+    renders.want(keys)
+    asked.formIntersection(keys)
+  }
+
+  // MARK: files
+
+  private struct Head { var size: NSSize; var changed: Date? }
+  private var heads: [URL: Head?] = [:]
+  private struct Cut: Hashable { var file: URL; var width: Int }
+  private let cuts = NSCache<NSString, NSImage>()
+  private var cutting = Set<Cut>()
+  private let queue = DispatchQueue(label: "pictures", qos: .userInitiated)
+  /// (the tests hold the decoding back)
+  var delay: TimeInterval = 0
+
+  init() { cuts.totalCostLimit = 192 << 20 }
+
+  /// A file by its name may be another one now.
+  func forgetHeads() { heads = [:] }
+
+  /// As large as it is, in pt; nil: no such picture.
+  func size(_ name: String) -> NSSize? {
+    guard let url = files[name] else { return nil }
+    if let h = heads[url] { return h?.size }
+    let h = head(url)
+    heads[url] = .some(h)
+    return h?.size
+  }
+  private func head(_ url: URL) -> Head? {
+    let changed = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    if let s = CGImageSourceCreateWithURL(url as CFURL, nil), let p = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any], let w = p[kCGImagePropertyPixelWidth] as? CGFloat, let h = p[kCGImagePropertyPixelHeight] as? CGFloat, w > 0, h > 0 {
+      let turned = (p[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
+      return Head(size: turned ? NSSize(width: h, height: w) : NSSize(width: w, height: h), changed: changed)
+    }
+    // (SVG, which ImageIO doesn't read)
+    guard let i = NSImage(contentsOf: url), i.size.width > 0, i.size.height > 0 else { return nil }
+    return Head(size: i.size, changed: changed)
+  }
+
+  /// The picture for a place this wide on the screen (in its pixels); nil: it is coming.
+  func image(_ name: String, width: Int) -> NSImage? {
+    guard let url = files[name], let h = heads[url] ?? nil else { return nil }
+    let key = "\(width) \(h.changed?.timeIntervalSince1970 ?? 0) \(url.path)" as NSString
+    if let i = cuts.object(forKey: key) { return i }
+    let cut = Cut(file: url, width: width)
+    guard cutting.insert(cut).inserted else { return nil }
+    let most = max(CGFloat(width), CGFloat(width) * h.size.height / h.size.width)
+    queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+      var image: NSImage?
+      if let s = CGImageSourceCreateWithURL(url as CFURL, nil), let c = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: most.rounded(.up)] as CFDictionary) {
+        image = NSImage(cgImage: c, size: .zero)
+      } else { image = NSImage(contentsOf: url) }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.cutting.remove(cut)
+        guard let image else { return }
+        self.cuts.setObject(image, forKey: key, cost: width * Int(most) * 4)
+        self.arrived?(.file(name))
+      }
+    }
+    return nil
+  }
+
+  // MARK: colours
+
+  private var css: [NSColor: String] = [:]
+  private var cssDark = false
+  /// As the web writes it, in the light or the dark we are in.
+  func css(_ c: NSColor) -> String {
+    if cssDark != dark { css = [:]; cssDark = dark }
+    if let s = css[c] { return s }
+    var s = ""
+    NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+      guard let x = c.usingColorSpace(.sRGB) else { return }
+      s = "rgba(\(Int((x.redComponent * 255).rounded())), \(Int((x.greenComponent * 255).rounded())), \(Int((x.blueComponent * 255).rounded())), \((x.alphaComponent * 1000).rounded() / 1000))"
+    }
+    css[c] = s
+    return s
+  }
+}

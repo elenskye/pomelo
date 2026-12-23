@@ -49,6 +49,9 @@ final class Tables {
     return NSSize(width: min(available, g.widths.reduce(0, +) + 1), height: g.heights.reduce(0, +) + 1)
   }
 
+  /// What the cells are drawn with.
+  var keys: [RenderKey] { [] }
+
   func resize() { body.resizeTables(); lay() }
 
   /// One grid per table, over its room; the cell's text view stays in the grid it is in.
