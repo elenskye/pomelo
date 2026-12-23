@@ -18,8 +18,9 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
   // MARK: all of it, always
   // Laid out in one go TextKit sets every line under a change anew whenever it moved; allowed holes, it moves them. So holes
   // are allowed once the body's characters change. But what TextKit says of places under a hole is a guess, and nobody may see
-  // one: whoever asks where something is has all of it filled first, and the view is not made as high as a guess. The places
-  // are then those of a layout made from nothing (SpeedTests). A new width takes the leave back, all of it is new then.
+  // one: whoever asks anything about glyphs or places has all of it filled first (every question the class has: AppKit's text
+  // view asks them too), and the view is not made as high as a guess. The answers are then those of a layout made from nothing
+  // (SpeedTests). A new width takes the leave back, all of it is new then.
 
   /// Something changed since all of it was laid out: there may be holes.
   private var open = false
@@ -27,18 +28,23 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
   private var busy = false
   /// The height the view has yet to come down to.
   private var low: CGFloat?
+  private var soon = false
   /// To the text view there never are any holes: it would scroll by other rules.
   override var allowsNonContiguousLayout: Bool { get { false } set { super.allowsNonContiguousLayout = newValue } }
 
   override func processEditing(for s: NSTextStorage, edited: NSTextStorageEditActions, range: NSRange, changeInLength by: Int, invalidatedRange: NSRange) {
     let was = busy
     busy = true
-    if let view, super.allowsNonContiguousLayout || edited.contains(.editedCharacters) { (open, allowsNonContiguousLayout, view.isVerticallyResizable) = (true, true, false) }
+    if let view, super.allowsNonContiguousLayout || edited.contains(.editedCharacters) {
+      (open, allowsNonContiguousLayout, view.isVerticallyResizable) = (true, true, false)
+      later()
+    }
     super.processEditing(for: s, edited: edited, range: range, changeInLength: by, invalidatedRange: invalidatedRange)
     busy = was
   }
   private func fill() {
-    guard open, !busy, let view, let box = textContainers.first else { return }
+    // (in the middle of an edit the glyphs are still those of the words before it)
+    guard open, !busy, let view, let box = textContainers.first, textStorage?.editedMask.isEmpty == true else { return }
     busy = true
     super.ensureLayout(for: box)
     let high = reach + view.textContainerInset.height * 2
@@ -47,8 +53,17 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
     if high >= view.frame.height { return fit(high) }
     // (one step can be several changes, a table closed and open again: lower in between, the window would be moved up. So only
     // when all of it is asked for, or nothing goes on any more)
-    if low == nil { RunLoop.main.perform(inModes: [.common]) { [weak self] in self?.settle() } }
     low = high
+    later()
+  }
+  /// When nothing goes on any more: nobody may ever ask after what the system wrote or a picture that came.
+  private func later() {
+    if soon { return }
+    soon = true
+    RunLoop.main.perform(inModes: [.common]) { [weak self] in
+      self?.soon = false
+      self?.settle()
+    }
   }
   private func settle() {
     fill()
@@ -86,6 +101,13 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
     if !busy { settle() }
     super.ensureLayout(for: box)
   }
+  /// (TextKit's own height is short of `reach` after holes)
+  override func usedRect(for box: NSTextContainer) -> NSRect {
+    fill()
+    var r = super.usedRect(for: box)
+    if !busy, view != nil, super.allowsNonContiguousLayout { r.size.height = reach - r.minY }
+    return r
+  }
   override func ensureLayout(forCharacterRange r: NSRange) { fill(); super.ensureLayout(forCharacterRange: r) }
   override func ensureLayout(forGlyphRange r: NSRange) { fill(); super.ensureLayout(forGlyphRange: r) }
   override func ensureLayout(forBoundingRect r: NSRect, in box: NSTextContainer) { fill(); super.ensureLayout(forBoundingRect: r, in: box) }
@@ -100,6 +122,44 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
     return super.glyphRange(forBoundingRect: r, in: box)
   }
   override func boundingRect(forGlyphRange g: NSRange, in box: NSTextContainer) -> NSRect { fill(); return super.boundingRect(forGlyphRange: g, in: box) }
+  override var hasNonContiguousLayout: Bool { fill(); return super.hasNonContiguousLayout }
+  override var extraLineFragmentRect: NSRect { fill(); return super.extraLineFragmentRect }
+  override var extraLineFragmentUsedRect: NSRect { fill(); return super.extraLineFragmentUsedRect }
+  override var extraLineFragmentTextContainer: NSTextContainer? { fill(); return super.extraLineFragmentTextContainer }
+  override var numberOfGlyphs: Int { fill(); return super.numberOfGlyphs }
+  override func getFirstUnlaidCharacterIndex(_ c: UnsafeMutablePointer<Int>?, glyphIndex g: UnsafeMutablePointer<Int>?) { fill(); super.getFirstUnlaidCharacterIndex(c, glyphIndex: g) }
+  override func firstUnlaidCharacterIndex() -> Int { fill(); return super.firstUnlaidCharacterIndex() }
+  override func firstUnlaidGlyphIndex() -> Int { fill(); return super.firstUnlaidGlyphIndex() }
+  override func lineFragmentRect(forGlyphAt g: Int, effectiveRange r: NSRangePointer?, withoutAdditionalLayout w: Bool) -> NSRect { fill(); return super.lineFragmentRect(forGlyphAt: g, effectiveRange: r, withoutAdditionalLayout: w) }
+  override func lineFragmentUsedRect(forGlyphAt g: Int, effectiveRange r: NSRangePointer?) -> NSRect { fill(); return super.lineFragmentUsedRect(forGlyphAt: g, effectiveRange: r) }
+  override func lineFragmentUsedRect(forGlyphAt g: Int, effectiveRange r: NSRangePointer?, withoutAdditionalLayout w: Bool) -> NSRect { fill(); return super.lineFragmentUsedRect(forGlyphAt: g, effectiveRange: r, withoutAdditionalLayout: w) }
+  override func textContainer(forGlyphAt g: Int, effectiveRange r: NSRangePointer?) -> NSTextContainer? { fill(); return super.textContainer(forGlyphAt: g, effectiveRange: r) }
+  override func textContainer(forGlyphAt g: Int, effectiveRange r: NSRangePointer?, withoutAdditionalLayout w: Bool) -> NSTextContainer? { fill(); return super.textContainer(forGlyphAt: g, effectiveRange: r, withoutAdditionalLayout: w) }
+  override func location(forGlyphAt g: Int) -> NSPoint { fill(); return super.location(forGlyphAt: g) }
+  override func glyphRange(for box: NSTextContainer) -> NSRange { fill(); return super.glyphRange(for: box) }
+  override func glyphRange(forBoundingRectWithoutAdditionalLayout r: NSRect, in box: NSTextContainer) -> NSRange { fill(); return super.glyphRange(forBoundingRectWithoutAdditionalLayout: r, in: box) }
+  override func glyphIndex(for p: NSPoint, in box: NSTextContainer) -> Int { fill(); return super.glyphIndex(for: p, in: box) }
+  override func fractionOfDistanceThroughGlyph(for p: NSPoint, in box: NSTextContainer) -> CGFloat { fill(); return super.fractionOfDistanceThroughGlyph(for: p, in: box) }
+  override func getLineFragmentInsertionPoints(forCharacterAt i: Int, alternatePositions a: Bool, inDisplayOrder d: Bool, positions p: UnsafeMutablePointer<CGFloat>?, characterIndexes c: UnsafeMutablePointer<Int>?) -> Int { fill(); return super.getLineFragmentInsertionPoints(forCharacterAt: i, alternatePositions: a, inDisplayOrder: d, positions: p, characterIndexes: c) }
+  override func rectArray(forCharacterRange r: NSRange, withinSelectedCharacterRange s: NSRange, in box: NSTextContainer, rectCount n: UnsafeMutablePointer<Int>) -> UnsafeMutablePointer<NSRect>? { fill(); return super.rectArray(forCharacterRange: r, withinSelectedCharacterRange: s, in: box, rectCount: n) }
+  override func rectArray(forGlyphRange r: NSRange, withinSelectedGlyphRange s: NSRange, in box: NSTextContainer, rectCount n: UnsafeMutablePointer<Int>) -> UnsafeMutablePointer<NSRect>? { fill(); return super.rectArray(forGlyphRange: r, withinSelectedGlyphRange: s, in: box, rectCount: n) }
+  override func enumerateEnclosingRects(forGlyphRange r: NSRange, withinSelectedGlyphRange s: NSRange, in box: NSTextContainer, using f: @escaping (NSRect, UnsafeMutablePointer<ObjCBool>) -> Void) { fill(); super.enumerateEnclosingRects(forGlyphRange: r, withinSelectedGlyphRange: s, in: box, using: f) }
+  override func glyphRange(forCharacterRange r: NSRange, actualCharacterRange a: NSRangePointer?) -> NSRange { fill(); return super.glyphRange(forCharacterRange: r, actualCharacterRange: a) }
+  override func characterRange(forGlyphRange r: NSRange, actualGlyphRange a: NSRangePointer?) -> NSRange { fill(); return super.characterRange(forGlyphRange: r, actualGlyphRange: a) }
+  override func glyphIndexForCharacter(at i: Int) -> Int { fill(); return super.glyphIndexForCharacter(at: i) }
+  override func characterIndexForGlyph(at g: Int) -> Int { fill(); return super.characterIndexForGlyph(at: g) }
+  override func isValidGlyphIndex(_ g: Int) -> Bool { fill(); return super.isValidGlyphIndex(g) }
+  override func cgGlyph(at g: Int) -> CGGlyph { fill(); return super.cgGlyph(at: g) }
+  override func cgGlyph(at g: Int, isValidIndex v: UnsafeMutablePointer<ObjCBool>?) -> CGGlyph { fill(); return super.cgGlyph(at: g, isValidIndex: v) }
+  override func propertyForGlyph(at g: Int) -> NSLayoutManager.GlyphProperty { fill(); return super.propertyForGlyph(at: g) }
+  override func getGlyphs(in r: NSRange, glyphs g: UnsafeMutablePointer<CGGlyph>?, properties p: UnsafeMutablePointer<NSLayoutManager.GlyphProperty>?, characterIndexes c: UnsafeMutablePointer<Int>?, bidiLevels b: UnsafeMutablePointer<UInt8>?) -> Int { fill(); return super.getGlyphs(in: r, glyphs: g, properties: p, characterIndexes: c, bidiLevels: b) }
+  override func notShownAttribute(forGlyphAt g: Int) -> Bool { fill(); return super.notShownAttribute(forGlyphAt: g) }
+  override func drawsOutsideLineFragment(forGlyphAt g: Int) -> Bool { fill(); return super.drawsOutsideLineFragment(forGlyphAt: g) }
+  override func attachmentSize(forGlyphAt g: Int) -> NSSize { fill(); return super.attachmentSize(forGlyphAt: g) }
+  override func truncatedGlyphRange(inLineFragmentForGlyphAt g: Int) -> NSRange { fill(); return super.truncatedGlyphRange(inLineFragmentForGlyphAt: g) }
+  override func range(ofNominallySpacedGlyphsContaining g: Int) -> NSRange { fill(); return super.range(ofNominallySpacedGlyphsContaining: g) }
+  override func invalidateDisplay(forCharacterRange r: NSRange) { fill(); super.invalidateDisplay(forCharacterRange: r) }
+  override func invalidateDisplay(forGlyphRange r: NSRange) { fill(); super.invalidateDisplay(forGlyphRange: r) }
   override func enumerateLineFragments(forGlyphRange g: NSRange, using f: @escaping (NSRect, NSRect, NSTextContainer, NSRange, UnsafeMutablePointer<ObjCBool>) -> Void) { fill(); super.enumerateLineFragments(forGlyphRange: g, using: f) }
 
   func layoutManager(_ lm: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>, properties props: UnsafePointer<NSLayoutManager.GlyphProperty>, characterIndexes idx: UnsafePointer<Int>, font: NSFont, forGlyphRange range: NSRange) -> Int {

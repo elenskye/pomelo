@@ -52,6 +52,76 @@ extension Rig {
   }
 }
 
+/// Everything NSLayoutManager answers about glyphs and where they are (its header, all of it): asked about the glyph `g`, as numbers.
+private let questions: [(String, (NSLayoutManager, NSTextContainer, Int) -> [CGFloat])] = {
+  func n(_ r: NSRect) -> [CGFloat] { [r.minX, r.minY, r.width, r.height] }
+  func n(_ r: NSRange) -> [CGFloat] { [CGFloat(r.location), CGFloat(r.length)] }
+  func ranged(_ f: (NSRangePointer) -> [CGFloat]) -> [CGFloat] { var r = NSRange(); let a = f(&r); return a + n(r) }
+  let none = NSRange(location: NSNotFound, length: 0)
+  func some(_ g: Int, _ l: NSLayoutManager) -> NSRange { NSRange(location: g, length: min(3, l.textStorage!.length - g)) }
+  // (a place that is the same for both: from the bottom of a layout made for it)
+  func spot(_ l: NSLayoutManager, _ g: Int) -> NSPoint { NSPoint(x: 50, y: CGFloat(g) * 0.8) }
+  func strip(_ l: NSLayoutManager, _ g: Int) -> NSRect { NSRect(x: 0, y: spot(l, g).y, width: 400, height: 90) }
+  return [
+    ("lineFragmentRect", { l, _, g in ranged { n(l.lineFragmentRect(forGlyphAt: g, effectiveRange: $0)) } }),
+    ("lineFragmentRect without layout", { l, _, g in ranged { n(l.lineFragmentRect(forGlyphAt: g, effectiveRange: $0, withoutAdditionalLayout: true)) } }),
+    ("lineFragmentUsedRect", { l, _, g in ranged { n(l.lineFragmentUsedRect(forGlyphAt: g, effectiveRange: $0)) } }),
+    ("lineFragmentUsedRect without layout", { l, _, g in ranged { n(l.lineFragmentUsedRect(forGlyphAt: g, effectiveRange: $0, withoutAdditionalLayout: true)) } }),
+    // (TextKit's, after holes, begins at the edge: nobody asks how wide the body is)
+    ("usedRect", { l, box, _ in let u = l.usedRect(for: box); return [u.minY, u.height] }),
+    // (no height: there is no empty last line, and where it is not is left over from whatever was)
+    ("extraLineFragmentRect", { l, _, _ in let r = l.extraLineFragmentRect; return r.height > 0 ? n(r) : [] }),
+    ("extraLineFragmentUsedRect", { l, _, _ in let r = l.extraLineFragmentUsedRect; return r.height > 0 ? n(r) : [] }),
+    ("extraLineFragmentTextContainer", { l, box, _ in [l.extraLineFragmentTextContainer === box ? 1 : 0] }),
+    ("location", { l, _, g in let p = l.location(forGlyphAt: g); return [p.x, p.y] }),
+    ("textContainer", { l, box, g in ranged { [l.textContainer(forGlyphAt: g, effectiveRange: $0) === box ? 1 : 0] } }),
+    ("textContainer without layout", { l, box, g in ranged { [l.textContainer(forGlyphAt: g, effectiveRange: $0, withoutAdditionalLayout: true) === box ? 1 : 0] } }),
+    ("glyphRange of all", { l, box, _ in n(l.glyphRange(for: box)) }),
+    ("boundingRect", { l, box, g in n(l.boundingRect(forGlyphRange: some(g, l), in: box)) }),
+    ("glyphRange in a strip", { l, box, g in n(l.glyphRange(forBoundingRect: strip(l, g), in: box)) }),
+    ("glyphRange in a strip without layout", { l, box, g in n(l.glyphRange(forBoundingRectWithoutAdditionalLayout: strip(l, g), in: box)) }),
+    ("glyphIndex at a point", { l, box, g in [CGFloat(l.glyphIndex(for: spot(l, g), in: box))] }),
+    ("glyphIndex at a point, fraction", { l, box, g in var f: CGFloat = 0; let i = l.glyphIndex(for: spot(l, g), in: box, fractionOfDistanceThroughGlyph: &f); return [CGFloat(i), f] }),
+    ("fraction at a point", { l, box, g in [l.fractionOfDistanceThroughGlyph(for: spot(l, g), in: box)] }),
+    ("characterIndex at a point", { l, box, g in var f: CGFloat = 0; let i = l.characterIndex(for: spot(l, g), in: box, fractionOfDistanceBetweenInsertionPoints: &f); return [CGFloat(i), f] }),
+    ("insertion points", { l, _, g in
+      let c = l.getLineFragmentInsertionPoints(forCharacterAt: g, alternatePositions: false, inDisplayOrder: true, positions: nil, characterIndexes: nil)
+      var x = [CGFloat](repeating: 0, count: c), i = [Int](repeating: 0, count: c)
+      l.getLineFragmentInsertionPoints(forCharacterAt: g, alternatePositions: false, inDisplayOrder: true, positions: &x, characterIndexes: &i)
+      return x + i.map { CGFloat($0) }
+    }),
+    ("rectArray of characters", { l, box, g in var c = 0; let p = l.rectArray(forCharacterRange: some(g, l), withinSelectedCharacterRange: none, in: box, rectCount: &c); return (0..<c).flatMap { n(p![$0]) } }),
+    ("rectArray of glyphs", { l, box, g in var c = 0; let p = l.rectArray(forGlyphRange: some(g, l), withinSelectedGlyphRange: none, in: box, rectCount: &c); return (0..<c).flatMap { n(p![$0]) } }),
+    ("enumerateEnclosingRects", { l, box, g in var out: [CGFloat] = []; l.enumerateEnclosingRects(forGlyphRange: some(g, l), withinSelectedGlyphRange: none, in: box) { r, _ in out += n(r) }; return out }),
+    ("enumerateLineFragments", { l, _, g in var out: [CGFloat] = []; l.enumerateLineFragments(forGlyphRange: some(g, l)) { r, u, _, q, _ in out += n(r) + n(u) + n(q) }; return out }),
+    ("firstUnlaid", { l, _, _ in var c = 0, g = 0; l.getFirstUnlaidCharacterIndex(&c, glyphIndex: &g); return [CGFloat(c), CGFloat(g)] }),
+    ("firstUnlaidCharacterIndex", { l, _, _ in [CGFloat(l.firstUnlaidCharacterIndex())] }),
+    ("firstUnlaidGlyphIndex", { l, _, _ in [CGFloat(l.firstUnlaidGlyphIndex())] }),
+    ("hasNonContiguousLayout", { l, _, _ in [l.hasNonContiguousLayout ? 1 : 0] }),
+    ("numberOfGlyphs", { l, _, _ in [CGFloat(l.numberOfGlyphs)] }),
+    ("isValidGlyphIndex", { l, _, g in [l.isValidGlyphIndex(g) ? 1 : 0, l.isValidGlyphIndex(l.textStorage!.length) ? 1 : 0] }),
+    ("cgGlyph", { l, _, g in [CGFloat(l.cgGlyph(at: g))] }),
+    ("cgGlyph, valid", { l, _, g in var ok: ObjCBool = false; let c = l.cgGlyph(at: g, isValidIndex: &ok); return [CGFloat(c), ok.boolValue ? 1 : 0] }),
+    ("propertyForGlyph", { l, _, g in [CGFloat(l.propertyForGlyph(at: g).rawValue)] }),
+    ("characterIndexForGlyph", { l, _, g in [CGFloat(l.characterIndexForGlyph(at: g))] }),
+    ("glyphIndexForCharacter", { l, _, g in [CGFloat(l.glyphIndexForCharacter(at: g))] }),
+    ("getGlyphs", { l, _, g in
+      let r = some(g, l)
+      var x = [CGGlyph](repeating: 0, count: r.length + 1), i = [Int](repeating: 0, count: r.length + 1)
+      let c = l.getGlyphs(in: r, glyphs: &x, properties: nil, characterIndexes: &i, bidiLevels: nil)
+      return [CGFloat(c)] + x.prefix(c).map { CGFloat($0) } + i.prefix(c).map { CGFloat($0) }
+    }),
+    ("glyphRange of characters", { l, _, g in ranged { n(l.glyphRange(forCharacterRange: some(g, l), actualCharacterRange: $0)) } }),
+    ("glyphRange of the end", { l, _, _ in ranged { n(l.glyphRange(forCharacterRange: NSRange(location: l.textStorage!.length, length: 0), actualCharacterRange: $0)) } }),
+    ("characterRange of glyphs", { l, _, g in ranged { n(l.characterRange(forGlyphRange: some(g, l), actualGlyphRange: $0)) } }),
+    ("notShownAttribute", { l, _, g in [l.notShownAttribute(forGlyphAt: g) ? 1 : 0] }),
+    ("drawsOutsideLineFragment", { l, _, g in [l.drawsOutsideLineFragment(forGlyphAt: g) ? 1 : 0] }),
+    ("attachmentSize", { l, _, g in let s = l.attachmentSize(forGlyphAt: g); return [s.width, s.height] }),
+    ("truncatedGlyphRange", { l, _, g in let r = l.truncatedGlyphRange(inLineFragmentForGlyphAt: g); return [r.location == NSNotFound ? -1 : CGFloat(r.location)] }),
+    ("rangeOfNominallySpacedGlyphs", { l, _, g in n(l.range(ofNominallySpacedGlyphsContaining: g)) }),
+  ]
+}()
+
 /// A table's sizes with nothing kept and nothing taken for granted: every cell laid out in its column.
 private func sizes(_ p: ParsedText, _ b: Block, _ s: Styler) -> (widths: [CGFloat], heights: [CGFloat]) {
   let theme = s.theme, pad = TableGrid.pad * 2
@@ -195,6 +265,64 @@ func registerSpeedTests() {
       }
     }
     try expect(off * 40 <= widths, "\(off) of \(widths) other widths leave the window elsewhere")
+  }
+  check("kept layout: every question, the first one while lines are still to be laid, has the answer of the layout made from nothing") {
+    let base = String(repeating: "一段abc\n", count: 60) + "一段字，长到会多出一行来：" + String(repeating: "一二三四五六七八九十", count: 12) + "\n![](a.png)\n" + String(repeating: "一段abc\n", count: 60)
+    let long = String(repeating: "中", count: 181)
+    let edits: [(String, NSRange, String)] = [
+      ("typed at the start", NSRange(location: 0, length: 0), long), ("in the middle", NSRange(location: 301, length: 0), long), ("at the end", NSRange(location: base.utf16.count, length: 0), long),
+      ("a line more", NSRange(location: 60, length: 0), "\n"), ("deleted", NSRange(location: 60, length: 120), ""), ("all of it", NSRange(location: 0, length: -1), "字x"), ("all but the end", NSRange(location: 0, length: -3), long + "\n"),
+    ]
+    var bad: [String: [String]] = [:]
+    for (what, at, put) in edits {
+      for (name, ask) in questions {
+        for part in [0, 0.5, 0.97] {
+          let r = Rig(base, at: 0), t = r.t, l = t.layout, box = t.textContainer!, s = t.textStorage!
+          r.drawing(["a.png": NSSize(width: 300, height: 120)])
+          r.settle()
+          l.ensureLayout(for: box)
+          s.replaceCharacters(in: at.length < 0 ? NSRange(location: 0, length: s.length + 1 + at.length) : NSRange(location: min(at.location, s.length), length: at.length), with: put)
+          let g = Int(Double(s.length) * part), got = ask(l, box, g)
+          let fresh = NSTextStorage(attributedString: s), whole = EditorLayout(), room = NSTextContainer(size: box.size)
+          whole.theme = l.theme
+          room.lineFragmentPadding = 0
+          fresh.addLayoutManager(whole)
+          whole.addTextContainer(room)
+          whole.ensureLayout(for: room)
+          let want = ask(whole, room, g)
+          if got.count != want.count || zip(got, want).contains(where: { abs($0 - $1) > 1e-6 }) { bad[name, default: []].append("\(what), \(g): \(got.prefix(6)), anew \(want.prefix(6))") }
+        }
+      }
+    }
+    // asked in the middle of an edit, with lines still to be laid from the one before
+    for (name, ask) in questions {
+      let r = Rig(base, at: 0), s = r.t.textStorage!, l = r.t.layout
+      l.ensureLayout(for: r.t.textContainer!)
+      s.replaceCharacters(in: NSRange(location: 300, length: 0), with: long)
+      s.beginEditing()
+      s.replaceCharacters(in: NSRange(location: 60, length: 120), with: "字\n")
+      _ = ask(l, r.t.textContainer!, 0)
+      s.endEditing()
+      try r.laidOut("\(name) asked in the middle of an edit", composing: true)
+    }
+    try expect(bad.isEmpty, bad.sorted { $0.key < $1.key }.map { "\($0.key) (\($0.value.count)): \($0.value[0])" }.joined(separator: "\n    "))
+  }
+  check("kept layout: written by the system and nothing asked after: the view is as high as it gets by itself") {
+    let base = String(repeating: "一段abc\n", count: 240)
+    for (what, at, put) in [("more", NSRange(location: 0, length: 0), String(repeating: "中", count: 1810)), ("less", NSRange(location: 0, length: 600), "")] {
+      let r = Rig(base, at: 0), t = r.t
+      t.layout.ensureLayout(for: t.textContainer!)
+      // (the caret that blinks asks, too)
+      r.window.makeFirstResponder(nil)
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+      t.layout.ensureLayout(for: t.textContainer!)
+      let was = t.frame.height
+      t.textStorage!.replaceCharacters(in: at, with: put)
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+      let alone = t.frame.height
+      t.layout.ensureLayout(for: t.textContainer!)
+      try expect(alone == t.frame.height && alone != was, "\(what): \(was) → \(alone), asked for \(t.frame.height)")
+    }
   }
   check("kept tables: random cells, rows and columns changing: the sizes of one measured afresh") {
     let words = ["", "a", "字字", "**粗** 字", "`x y`", "👩🏽‍💻 🇨🇳", "e\u{301}", "\u{E9}", "a\tb", "一<br>二", "[链接](https://e.com/很长的地址)", "$x^2$", "$y$ 后", "![](p.png)", "W W W W W W W W W W W W W W W W W W W W W W W W W W", "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十", "**一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十**", "\\|", "==高亮==", "​零宽​", "ﷺ العربية"]
