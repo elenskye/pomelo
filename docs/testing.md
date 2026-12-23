@@ -8,6 +8,7 @@
 |---|---|
 | 改完任何代码 | `pnpm check` |
 | 改了写字的框（`shared/editor/`、`bear.ts`、`table.ts`）或它们的样式 | `node scripts/editor-lab.mjs --safari` |
+| 改了原生编辑器（`native/`） | `bash scripts/native.sh test`（在 `pnpm check` 里）；动了打字、光标、撤销、表格再跑真键盘的（「原生编辑器」） |
 | 改了见字如面的双指滑动（`swipe.ts`） | `node scripts/swipe-sim.mjs` 要 0 种不对（参数见脚本开头） |
 | 改了组件 | `node scripts/hooks-lint.mjs`，要 0 处 |
 | 改了界面、手画零件、外框 | `node scripts/ui-lint.mjs`（「界面检查」） |
@@ -37,6 +38,13 @@
 - **输入法只能在打包版里看**（脚本发的 composition 事件和真的不是一条路）：用电脑操作的全屏控制（要我同意）在临时数据目录的打包版里打拼音选字：见字如面新写一篇的空标题、段落末尾回车后、列表里；停在候选框上一秒多（会保存和刷新）再选字，字不丢、光标不跳、不多空行。Safari 里能用脚本模拟 WebKit 把字放错地方，结果应是原文在开始的位置插进那几个字。触控板的手感、新写一篇时光标的位置同样只能在打包版里看。
 - **滚动条冒出来**：WebKit 里滚动区一冒出滚动条就变窄，里面却不重排，旧的手画边会留在屏幕上（右边成了两道），`shared/hand.ts` 统一处理。新写会滚的区域用 `overflow-y-auto` 这类类名；自己起类名的，加进那里的 `SCROLLERS`。
 - **样式不串**：`node scripts/css-lint.mjs`（在 `pnpm check` 里）。
+
+## 原生编辑器（2.2.0）
+
+- **不用键盘的**：`bash scripts/native.sh test [名字]`，含随机打字和「从头新建的视图」逐项比对。
+- **真键盘**（要我同意，跑的时候键盘和鼠标归它）：`bash scripts/native.sh lab` 编出小样，`node scripts/native-lab.mjs gate1|gate2|cell [次数] [只跑哪项]`，`--wetype` 换成微信输入法。按键由 `~/Applications/Pomelo Keys.app` 发，「辅助功能」授给它的签名和位置，别换。前台不是小样就停手，一个键也不发。
+- **输入法的 Esc 不能往全系统发**：电脑操作开着时，Claude 桌面版把 Esc 当「停止」，会打断整轮、连后台命令一起停。Pomelo Keys 的 Esc 只发给要测的那个 App。
+- **嵌进主窗口的试验**：打包版加 `--env POMELO_NATIVE_TRIAL=1`（必须带临时的 `POMELO_DATA_DIR`），原生正文盖在见字如面上，写的字不存，过程打印在标准错误里（`[native]`）。
 
 ## 真实窗口
 
