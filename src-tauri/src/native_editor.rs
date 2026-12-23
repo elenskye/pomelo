@@ -64,7 +64,7 @@ const TRIAL: &str = r#"
     if (now !== last) { last = now; const [x, y, w, h] = now.split(",").map(Number); call("native_trial_frame", { x, y, w, h }); }
     if (el && el !== seen) {
       // (each article mounts a box of its own)
-      if (seen) call("native_trial_load", { text: el.querySelector(".ar-text")?.innerText ?? "" });
+      if (seen) call("native_trial_load", { text: el.querySelector(".ar-text")?.textContent ?? "" });
       seen = el;
     }
     const want = !!document.querySelector("dialog[open], [popover]:popover-open");

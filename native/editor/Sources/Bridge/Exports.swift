@@ -9,6 +9,8 @@ final class EditorHost: NSView {
   weak var web: NSView?
   /// What had the keyboard when it was covered (the body, or the cell).
   weak var held: NSView?
+  /// Who had it when a shortcut was handed to the page, and when.
+  var gave: (NSView, TimeInterval)?
   /// Hidden while something of the page's lies over it, or while the page shows no article.
   var covered = false { didSet { isHidden = covered || away } }
   var away = false { didSet { isHidden = covered || away } }
@@ -16,7 +18,12 @@ final class EditorHost: NSView {
     (self.web, self.editor) = (web, editor)
     super.init(frame: .zero)
     addSubview(editor)
-    editor.shortcut = { [weak self] e in self?.web?.keyDown(with: e) }
+    editor.shortcut = { [weak self] e in
+      guard let self else { return }
+      // (what the page opens for it takes the keyboard before it says it lies over the article)
+      if let v = self.window?.firstResponder as? NSView { self.gave = (v, ProcessInfo.processInfo.systemUptime) }
+      self.web?.keyDown(with: e)
+    }
     web.superview!.addSubview(self, positioned: .above, relativeTo: web)
   }
   required init?(coder: NSCoder) { fatalError() }
@@ -39,6 +46,8 @@ final class EditorHost: NSView {
 }
 
 private func host(_ p: UnsafeMutableRawPointer) -> EditorHost { Unmanaged<EditorHost>.fromOpaque(p).takeUnretainedValue() }
+/// (the embed trial's log)
+private func trace(_ s: String) { if ProcessInfo.processInfo.environment["POMELO_NATIVE_TRIAL"] != nil { fputs("[native] \(s)\n", stderr) } }
 private func give(_ s: String) -> UnsafeMutablePointer<CChar>? { strdup(s) }
 
 @_cdecl("pomelo_editor_attach")
@@ -89,7 +98,9 @@ public func editorCover(_ p: UnsafeMutableRawPointer, _ on: Bool) -> UnsafeMutab
   if on {
     guard !h.covered else { return nil }
     let had = h.window?.firstResponder as? NSView
-    h.held = had?.isDescendant(of: h) == true ? had : nil
+    h.held = had?.isDescendant(of: h) == true ? had : h.gave.flatMap { ProcessInfo.processInfo.systemUptime - $0.1 < 2 ? $0.0 : nil }
+    h.gave = nil
+    trace("covered: keyboard at \(had.map { "\(type(of: $0))" } ?? "-"), back to \(h.held.map { "\(type(of: $0))" } ?? "-")")
     h.editor.finish()
     if h.away {
       h.covered = true
@@ -109,5 +120,6 @@ public func editorCover(_ p: UnsafeMutableRawPointer, _ on: Bool) -> UnsafeMutab
   h.covered = false
   if let v = h.held { h.window?.makeFirstResponder(v.isDescendant(of: h) ? v : h.editor.text) }
   h.held = nil
+  trace("back: keyboard at \(h.window?.firstResponder.map { "\(type(of: $0))" } ?? "-")")
   return nil
 }
