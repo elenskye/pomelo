@@ -214,6 +214,7 @@ fn reused_id_and_conflict_third_write_are_never_overwritten() {
     r.external(a.id, "B");
     assert_eq!(r.due(1), Outcome::Conflict);
     r.external(a.id, "C");
+    r.refresh(1);
     assert_eq!(r.resolve(1, true), "again");
     assert_eq!(r.read(a.id).content, "C");
     assert_eq!(r.resolve(1, false), "ok");
@@ -421,4 +422,42 @@ fn seeded_interleavings_do_not_cross_articles_or_deadlock() {
             assert!(correct.contains(token) || h.contains_text(token), "{token} was lost");
         }
     }
+}
+
+#[test]
+fn delayed_close_and_adopt_keep_the_same_article() {
+    for close_first in [true, false] {
+        let r = Rig::new("native-adopt-close");
+        r.open(1, None, None);
+        r.editor.type_text("甲");
+        r.sql("CREATE TRIGGER no_write BEFORE INSERT ON articles BEGIN SELECT RAISE(ABORT, 'disk failure'); END");
+        assert!(matches!(r.open(2, None, None), Opened::Stuck { open: 1, id: None, .. }));
+        r.sql("DROP TRIGGER no_write");
+        if close_first { r.close(1); }
+        assert!(matches!(r.open(3, None, Some(1)), Opened::Open { .. }));
+        if !close_first { r.close(1); }
+        assert_eq!(r.editor.peek(3).unwrap().text, "# 甲");
+        r.editor.type_text("乙");
+        assert_eq!(r.leave(3), Outcome::Ok);
+        assert_eq!(r.count(), 1);
+        assert_eq!(r.read(1).content, "# 甲乙");
+    }
+}
+
+#[test]
+fn closed_adoption_checks_identity_and_allows_an_empty_seed() {
+    let r = Rig::new("native-adopt-identity");
+    r.open(1, None, None);
+    r.close(1);
+    assert!(matches!(r.open(2, None, Some(1)), Opened::Open { article: None }));
+    r.editor.type_text("甲");
+    r.close(2);
+    assert_eq!(r.count(), 1);
+    r.state.with_db(|c| articles::delete(c, 1)).unwrap();
+    let b = r.create("B");
+    assert_eq!(b.id, 1);
+    r.sql("UPDATE articles SET created_at='2000-01-01T00:00:00.000Z'");
+    assert!(matches!(r.open(3, None, Some(2)), Opened::Gone));
+    assert!(matches!(r.open(4, None, Some(99)), Opened::Gone));
+    assert_eq!(r.read(1).content, "B");
 }

@@ -21,7 +21,6 @@ let asking = false;
 /** Inside a way out the user already agreed to (the tabs change their state, then navigate: asked once). */
 let passing = false;
 const protocol = new LeaveProtocol();
-let leaveJob: Promise<boolean> | null = null;
 let quitPending = false;
 export const leaveBusy = () => quitPending || (protocol.busy && !protocol.passing);
 
@@ -51,7 +50,7 @@ export function useLeaveGuard(dirty: () => boolean) {
 
 /** 「放弃没有保存的修改？」: false while it is already being asked (and outside the app's frame). */
 export function askDiscard(): Promise<boolean> {
-  if (asking || !asker) return Promise.resolve(false);
+  if (asking || quitPending || !asker) return Promise.resolve(false);
   asking = true;
   return asker().then(
     (ok) => ((asking = false), ok),
@@ -61,7 +60,7 @@ export function askDiscard(): Promise<boolean> {
 
 /** The page drawn anew (a hidden window draws no frames: a moment will do). */
 const twoFrames = () => new Promise<void>((resolve) => {
-  requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  if (!document.hidden) requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
   window.setTimeout(resolve, 200);
 });
 
@@ -70,10 +69,7 @@ export function leave(go: () => void | Promise<void>) {
   if (passing || protocol.passing) return go();
   if (leaveBusy()) return Promise.resolve(false);
   if (protocol.savers.size) {
-    const job = protocol.run(go, unsaved, askDiscard, twoFrames).catch((e) => { console.error(e); return false; });
-    leaveJob = job;
-    void job.then(() => { if (leaveJob === job) leaveJob = null; });
-    return job;
+    return protocol.run(go, unsaved, askDiscard, twoFrames).catch((e) => { console.error(e); return false; });
   }
   if (!asker || !unsaved()) return go();
   void askDiscard().then((ok) => {
@@ -109,12 +105,21 @@ export function LeaveGate(props: { children: ReactNode }) {
         const batch: { savers: LeaveSaver[] } = { savers: [] };
         quitting = batch;
         quitPending = true;
-        await leaveJob;
-        if (quitting !== batch) return;
-        batch.savers = [...protocol.savers].filter((s) => !s.native);
-        const results = await saveAll(batch.savers);
-        if (quitting !== batch) await Promise.allSettled(batch.savers.map(async (s) => s.stay()));
-        await invoke("quit_saved", { n, ok: results.every((r) => r === "ok") }).catch(console.error);
+        const save = async () => {
+          if (asking || (await protocol.saving) === false || quitting !== batch) return false;
+          batch.savers = [...protocol.savers].filter((s) => !s.native);
+          const results = await saveAll(batch.savers);
+          if (quitting !== batch) await Promise.allSettled(batch.savers.map(async (s) => s.stay()));
+          return results.every((r) => r === "ok");
+        };
+        // The native side waits five seconds. A hidden WebKit window may throttle timers to one second.
+        let timer: number | undefined;
+        const ok = await Promise.race([
+          save().catch((e) => { console.error(e); return false; }),
+          new Promise<boolean>((r) => { timer = window.setTimeout(() => r(false), 3000); }),
+        ]);
+        window.clearTimeout(timer);
+        if (quitting === batch) await invoke("quit_saved", { n, ok }).catch(console.error);
       }),
       listen("quit-stay", () => {
         if (!live) return;

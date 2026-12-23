@@ -2,9 +2,9 @@
 //! gate. The C bridge is touched on the main thread, without any SQLite or history lock held.
 mod save;
 pub(crate) mod quit;
-use save::{Events, Open, Opened, Outcome};
+use save::{Events, Open, Opened, Outcome, Who};
 use crate::{AppState, modules::articles::{self, Article}};
-use std::{ffi::{c_char, c_void, CStr}, sync::{Mutex, OnceLock, atomic::{AtomicU64, AtomicUsize, Ordering}}};
+use std::{collections::VecDeque, ffi::{c_char, c_void, CStr}, sync::{Mutex, OnceLock, atomic::{AtomicU64, AtomicUsize, Ordering}}};
 use tauri::{AppHandle, Emitter, Manager};
 use serde::Serialize;
 
@@ -106,20 +106,24 @@ impl Events for AppHandle {
     fn gone(&self, open: u64) { let _ = self.emit_to("main", "native-gone", serde_json::json!({"open":open})); }
 }
 
+struct Session {
+    document: Option<Open>,
+    recent: VecDeque<(u64, Option<Who>)>,
+}
 struct Coordinator {
-    gate: Mutex<Option<Open>>,
+    gate: Mutex<Session>,
     asked: AtomicU64,
     closed: AtomicU64,
 }
 impl Coordinator {
     /// (a panic while it was held must not keep the app from saving or quitting)
-    fn gate(&self) -> std::sync::MutexGuard<'_, Option<Open>> { self.gate.lock().unwrap_or_else(|e| e.into_inner()) }
-    const fn new() -> Self { Self { gate: Mutex::new(None), asked: AtomicU64::new(0), closed: AtomicU64::new(0) } }
+    fn gate(&self) -> std::sync::MutexGuard<'_, Session> { self.gate.lock().unwrap_or_else(|e| e.into_inner()) }
+    const fn new() -> Self { Self { gate: Mutex::new(Session { document: None, recent: VecDeque::new() }), asked: AtomicU64::new(0), closed: AtomicU64::new(0) } }
     fn open(&self, state: &AppState, editor: &impl Editor, events: &impl Events, no: u64, id: Option<i64>, seed: Option<String>, adopt: Option<u64>, caret: usize) -> Result<Opened, String> {
         let mut guard = self.gate();
         let stale = || no < self.asked.load(Ordering::Acquire) || no <= self.closed.load(Ordering::Acquire);
         if stale() || quit::allowed() { return Ok(Opened::Gone); }
-        if let Some(old) = guard.as_mut() {
+        if let Some(old) = guard.document.as_mut() {
             if old.no == no || adopt == Some(old.no) {
                 if old.no != no {
                     if !editor.adopt(no, old.no) { return Ok(old.stuck()); }
@@ -136,43 +140,64 @@ impl Coordinator {
             if old.leave(state, editor, events, false) != Outcome::Ok { return Ok(old.stuck()); }
         }
         if stale() {
-            if let Some(old) = guard.as_mut() { old.stay(editor); }
+            if let Some(old) = guard.document.as_mut() { old.stay(editor); }
             return Ok(Opened::Gone);
         }
-        let article = match id.map(|id| state.with_db(|c| articles::get(c, id, None))).transpose() {
+        let found = if let Some(adopt) = adopt {
+            match guard.recent.iter().find(|(no, _)| *no == adopt) {
+                Some((_, Some(who))) => match state.with_db(|c| save::current(c, who)) {
+                    Ok(None) => {
+                        if let Some(old) = guard.document.as_mut() { old.stay(editor); }
+                        return Ok(Opened::Gone);
+                    }
+                    result => result,
+                },
+                Some((_, None)) => Ok(None),
+                None => {
+                    if let Some(old) = guard.document.as_mut() { old.stay(editor); }
+                    return Ok(Opened::Gone);
+                }
+            }
+        } else {
+            id.map(|id| state.with_db(|c| articles::get(c, id, None))).transpose()
+        };
+        let article = match found {
             Ok(article) if article.as_ref().is_none_or(|a| !a.locked) => article,
             Ok(_) => {
-                if let Some(old) = guard.as_mut() { old.stay(editor); }
+                if let Some(old) = guard.document.as_mut() { old.stay(editor); }
                 return Err("笔记已加密".into());
             }
             Err(e) => {
-                if let Some(old) = guard.as_mut() { old.stay(editor); }
+                if let Some(old) = guard.document.as_mut() { old.stay(editor); }
                 return Err(e);
             }
         };
         let seed = seed.unwrap_or_default();
         let text = article.as_ref().map_or(seed.as_str(), |a| a.content.as_str());
-        let old = guard.as_ref().map_or(0, |o| o.no);
+        let old = guard.document.as_ref().map_or(0, |o| o.no);
         if stale() || !editor.load(no, old, text, article.as_ref().is_some_and(|a| a.trashed_at.is_some()), caret) {
-            if let Some(old) = guard.as_mut() { old.stay(editor); }
+            if let Some(old) = guard.document.as_mut() { old.stay(editor); }
             return Ok(Opened::Gone);
         }
         let rev = editor.peek(no).filter(|s| s.text == text).map_or(0, |s| s.rev);
-        *guard = Some(Open::new(no, article.as_ref(), seed, rev));
+        guard.document = Some(Open::new(no, article.as_ref(), seed, rev));
         Ok(Opened::Open { article })
     }
 
     fn close(&self, state: &AppState, editor: &impl Editor, events: &impl Events, no: u64) {
         let mut guard = self.gate();
-        if let Some(old) = guard.as_mut().filter(|o| o.no == no) {
+        if let Some(old) = guard.document.as_mut().filter(|o| o.no == no) {
             if old.leave(state, editor, events, false) == Outcome::Ok {
                 editor.forget(no);
-                *guard = None;
+                let who = old.who.clone();
+                guard.recent.push_back((no, who));
+                if guard.recent.len() > 8 { guard.recent.pop_front(); }
+                guard.document = None;
             } else { editor.hide(no); }
         }
     }
     fn with<T>(&self, no: u64, default: T, f: impl FnOnce(&mut Open) -> T) -> T {
-        self.gate().as_mut().filter(|o| o.no == no && no > self.closed.load(Ordering::Acquire)).map_or(default, f)
+        self.gate().document.as_mut().filter(|o| o.no == no && no > self.closed.load(Ordering::Acquire)).map_or(default, f)
     }
 }
 
@@ -204,7 +229,7 @@ pub fn flush_hidden(app: &AppHandle) {
     });
 }
 fn flush_current(app: &AppHandle, thaw: bool) -> Outcome {
-    SESSION.gate().as_mut().map_or(Outcome::Ok, |o| o.leave(&app.state(), &Native, app, thaw))
+    SESSION.gate().document.as_mut().map_or(Outcome::Ok, |o| o.leave(&app.state(), &Native, app, thaw))
 }
 
 async fn worker<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {

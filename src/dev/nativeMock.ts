@@ -3,11 +3,12 @@ import { emit } from "@tauri-apps/api/event";
 import type { Article } from "@/modules/articles/api";
 import type { Args } from "./mockCore";
 
-type Open = { open: number; id: number | null; seed: string; base: string; text: string; frozen: boolean; readOnly: boolean; dropped: boolean; conflict: Article | null | undefined };
+type Open = { open: number; id: number | null; createdAt?: string; seed: string; base: string; text: string; frozen: boolean; readOnly: boolean; dropped: boolean; conflict: Article | null | undefined };
 let doc: Open | null = null;
 let timer: number | undefined;
 let closed = 0;
 let asked = 0;
+const recent = new Map<number, { id: number; createdAt?: string } | null>();
 const flags = new URLSearchParams(location.search);
 let forceConflict = flags.has("nativeconflict");
 
@@ -16,18 +17,25 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
   const read = (id: number) => {
     try { return articles().article_get({ id }) as Article; } catch { return null; }
   };
+  const current = (d: { id: number | null; createdAt?: string }) => {
+    const a = d.id === null ? null : read(d.id);
+    return a?.createdAt === d.createdAt ? a : null;
+  };
   const notify = (name: string, d: Open, extra: Args = {}) => void emit(name, { open: d.open, ...extra });
   const write = (d: Open) => {
     const a = (d.id === null
       ? articles().article_create({ patch: { content: d.text } })
       : articles().article_update({ id: d.id, patch: { content: d.text } })) as Article;
     d.id = a.id;
+    d.createdAt = a.createdAt;
     d.base = d.text;
     notify("native-saved", d, { article: a });
     return a;
   };
   const save = (d: Open) => {
-    if (d.dropped || d.text === d.base) return "ok";
+    if (d.dropped || d.readOnly) return "ok";
+    if (d.conflict !== undefined) { notify("native-conflict", d); return "conflict"; }
+    if (d.text === d.base) return "ok";
     if (d.id === null && (d.text === d.seed || !d.text.replace(/^#{1,6}[ \t]*$/gm, "").trim())) return "ok";
     if (flags.has("nativefail")) {
       notify("native-failed", d, { message: "模拟存盘失败" });
@@ -38,8 +46,8 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
         forceConflict = false;
         articles().article_update({ id: d.id, patch: { content: d.base + "\n别处改了" } });
       }
-      const theirs = read(d.id);
-      if (d.conflict !== undefined || theirs?.content !== d.base) {
+      const theirs = current(d);
+      if (theirs?.content !== d.base) {
         d.conflict = theirs;
         notify("native-conflict", d);
         return "conflict";
@@ -66,25 +74,36 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
       if (doc && doc.open === a.adopt) {
         doc.open = open;
         doc.frozen = false;
-        return { kind: "open", article: doc.id === null ? null : read(doc.id) };
+        return { kind: "open", article: current(doc) };
       }
       if (doc && save(doc) !== "ok") {
         doc.frozen = false;
         return { kind: "stuck", open: doc.open, id: doc.id, seed: doc.seed };
       }
       window.clearTimeout(timer);
-      const id = a.id === null ? null : Number(a.id);
-      const article = id === null ? null : read(id);
+      let id = a.id == null ? null : Number(a.id);
+      let article = id === null ? null : read(id);
+      if (a.adopt != null) {
+        const who = recent.get(Number(a.adopt));
+        if (who === undefined) return { kind: "gone" };
+        id = who?.id ?? null;
+        article = who ? current(who) : null;
+      }
       if (id !== null && !article) return { kind: "gone" };
       const seed = String(a.seed ?? "");
       const text = article?.content ?? seed;
-      doc = { open, id, seed, base: text, text, frozen: false, readOnly: !!article?.trashedAt, dropped: false, conflict: undefined };
+      doc = { open, id, createdAt: article?.createdAt, seed, base: text, text, frozen: false, readOnly: !!article?.trashedAt, dropped: false, conflict: undefined };
       return { kind: "open", article };
     },
     native_close: (a) => {
       closed = Math.max(closed, Number(a.open));
       const d = get(a);
-      if (d && save(d) === "ok") { window.clearTimeout(timer); doc = null; }
+      if (d && save(d) === "ok") {
+        window.clearTimeout(timer);
+        recent.set(d.open, d.id === null ? null : { id: d.id, createdAt: d.createdAt });
+        if (recent.size > 8) recent.delete(recent.keys().next().value!);
+        doc = null;
+      }
     },
     native_leave: (a) => leave(a),
     native_flush: (a) => leave(a, true),
@@ -99,8 +118,8 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
     },
     native_refresh: (a) => {
       const d = get(a);
-      if (!d || d.id === null) return;
-      const theirs = read(d.id);
+      if (!d || d.id === null || d.dropped || d.conflict !== undefined) return;
+      const theirs = current(d);
       if (theirs?.content === d.base) return;
       if (d.text !== d.base) { d.conflict = theirs; notify("native-conflict", d); }
       else if (theirs) d.base = d.text = theirs.content;
@@ -109,8 +128,8 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
     native_resolve: (a) => {
       const d = get(a);
       if (!d || d.conflict === undefined) return "ok";
-      const theirs = d.id === null ? null : read(d.id);
-      if (theirs?.content !== d.conflict?.content) { d.conflict = theirs; return "again"; }
+      const theirs = current(d);
+      if (theirs?.content !== d.conflict?.content || theirs?.createdAt !== d.conflict?.createdAt) { d.conflict = theirs; return "again"; }
       if (flags.has("nativefail")) return "failed";
       d.conflict = undefined;
       if (!theirs) d.id = null;

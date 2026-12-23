@@ -10,6 +10,7 @@ export class LeaveProtocol {
   readonly savers = new Set<LeaveSaver>();
   busy = false;
   passing = false;
+  saving: Promise<boolean> | null = null;
 
   async run(go: () => void | Promise<void>, dirty: () => boolean, ask: () => Promise<boolean>, frames: () => Promise<void>) {
     if (this.passing) { await go(); return true; }
@@ -17,7 +18,7 @@ export class LeaveProtocol {
     this.busy = true;
     const savers = [...this.savers];
     let went = false;
-    try {
+    this.saving = (async () => {
       const results = await saveAll(savers);
       if (results.includes("stay")) return false;
       const failed = results.includes("failed");
@@ -27,11 +28,15 @@ export class LeaveProtocol {
       this.passing = true;
       try { action = go(); } finally { this.passing = false; }
       await action;
-      went = true;
-      await frames();
       return true;
+    })();
+    try {
+      went = await this.saving;
+      if (went) await frames();
+      return went;
     } finally {
       await Promise.allSettled(savers.filter((s) => !went || this.savers.has(s)).map(async (s) => s.stay()));
+      this.saving = null;
       this.busy = false;
     }
   }

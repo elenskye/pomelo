@@ -465,7 +465,10 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   const act = (a: { id: number; title: string }, what: string) => {
     const action = async () => {
       try {
-        if (what === "pin" || what === "unpin") await m.update.mutateAsync({ id: a.id, patch: { pinned: what === "pin" } });
+        if (what === "pin" || what === "unpin") {
+          if (a.id === selRef.current && !(await kept())) return;
+          await m.update.mutateAsync({ id: a.id, patch: { pinned: what === "pin" } });
+        }
         if (what === "archive" || what === "unarchive") {
           if (a.id === selRef.current && !(await kept())) return;
           await m.update.mutateAsync({ id: a.id, patch: { archived: what === "archive" } });

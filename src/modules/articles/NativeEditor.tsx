@@ -36,6 +36,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
   const lastError = useRef(0);
   const failed = useRef<string | null>(null);
   const pending = useRef<{ promise: Promise<boolean>; resolve: (ok: boolean) => void } | null>(null);
+  const answered = useRef({ ok: false });
   const [conflict, setConflict] = useState(false);
   const [resolving, setResolving] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -53,6 +54,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
     return promise;
   };
   const done = (ok: boolean) => {
+    if (pending.current) answered.current = { ok };
     pending.current?.resolve(ok);
     pending.current = null;
     setConflict(false);
@@ -66,6 +68,10 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
       if (active.current !== open) return;
       if (result === "ok") done(true);
       else if (result === "failed") done(false);
+      else {
+        dialog.current?.close();
+        showDialog(dialog.current);
+      }
     } catch (e) { report(e); done(false); }
     finally { if (active.current === open) setResolving(false); }
   };
@@ -152,6 +158,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
     try {
       for (let tries = 0; ; ) {
         if (!leaving.current && gone.current) return "ok" as const;
+        const before = answered.current;
         const result = await invoke<SaveResult>(command, { open });
         if (active.current !== open) return "stay" as const;
         if (result === "ok" && leaving.current) {
@@ -164,7 +171,11 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
           // (an IME may need a moment; what can't be finished at all is the user's to give up)
           if (++tries > 3) return "failed" as const;
           await new Promise((r) => window.setTimeout(r, 150));
-        } else if (!(await ask())) return "stay" as const;
+        } else {
+          // The event may have been answered while the command's conflict reply was still in flight.
+          const ok = pending.current ? await pending.current.promise : before !== answered.current ? answered.current.ok : await ask();
+          if (!ok) return "stay" as const;
+        }
       }
     } catch (e) { report(e); return "failed" as const; }
   };

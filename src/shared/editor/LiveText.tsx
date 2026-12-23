@@ -377,7 +377,7 @@ export const LiveText = forwardRef<
     finishComposition: async () => {
       if (composing.current) ref.current?.blur();
       if (composing.current || settling.current) await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        if (!document.hidden) requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
         window.setTimeout(resolve, 120);
       });
       if (composing.current || settling.current) return false;

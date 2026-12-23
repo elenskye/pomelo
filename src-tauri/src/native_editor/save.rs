@@ -12,7 +12,7 @@ pub(super) struct Who { id: i64, created_at: String }
 #[derive(Clone)]
 pub(super) struct Open {
     pub no: u64,
-    who: Option<Who>,
+    pub(super) who: Option<Who>,
     seed: String,
     base: String,
     saved_rev: u64,
@@ -46,7 +46,7 @@ fn files(article: &Article) -> BTreeMap<String, i64> {
     article.attachments.iter().map(|f| (f.name.clone(), f.id)).collect()
 }
 
-fn current(c: &Connection, who: &Who) -> Result<Option<Article>, String> {
+pub(super) fn current(c: &Connection, who: &Who) -> Result<Option<Article>, String> {
     let stamp: Option<String> = c.query_row("SELECT created_at FROM articles WHERE id=?1", [who.id], |r| r.get(0)).optional().map_err(err)?;
     if stamp.as_ref() != Some(&who.created_at) { return Ok(None); }
     articles::get(c, who.id, None).map(Some)
@@ -184,15 +184,15 @@ impl Open {
     }
 
     pub fn refresh(&mut self, state: &AppState, editor: &impl Editor, events: &impl Events) -> Result<(), String> {
-        if self.who.is_none() || self.dropped { return Ok(()); }
+        if self.who.is_none() || self.dropped || self.conflict.is_some() { return Ok(()); }
         let theirs = self.article(state)?;
         if theirs.as_ref().is_some_and(|a| a.locked) { return Err("笔记已加密".into()); }
-        if self.conflict.is_none() && theirs.as_ref().is_some_and(|a| a.content == self.base) {
+        if theirs.as_ref().is_some_and(|a| a.content == self.base) {
             self.files.extend(files(theirs.as_ref().unwrap()));
             return Ok(());
         }
         let Some(snap) = editor.peek(self.no) else { return Ok(()); };
-        if self.conflict.is_none() && (snap.rev == self.saved_rev || snap.text.replace("\r\n", "\n").replace('\r', "\n") == self.base) {
+        if snap.rev == self.saved_rev || snap.text.replace("\r\n", "\n").replace('\r', "\n") == self.base {
             if let Some(article) = &theirs {
                 if editor.replace(self.no, snap.rev, &article.content) {
                     self.accepted(article, snap.rev + 1);

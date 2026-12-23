@@ -90,7 +90,7 @@ let next = 0;
 const article = {
   article_get: ({ id }) => { if (!rows.has(id)) throw new Error("missing"); return rows.get(id); },
   article_create: ({ patch }) => {
-    const a = { id: ++next, content: patch.content, trashedAt: null };
+    const a = { id: ++next, createdAt: String(next), content: patch.content, trashedAt: null };
     rows.set(a.id, a);
     return a;
   },
@@ -149,3 +149,151 @@ assert.equal((await invoke("native_mock_read", { open: 1 })).text, "# newer");
 assert.equal(await invoke("native_leave", { open: 1 }), "ok");
 await invoke("native_close", { open: 1 });
 console.log("ok native mock external conflict, again, resolve, leave");
+
+// Exercise the actual component callbacks with controlled refs, IPC replies, and frames, without mounting a window.
+const { readFileSync } = await import("node:fs");
+const { default: ts } = await import("typescript");
+const source = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+const part = (s, start, end) => s.slice(s.indexOf(start), s.indexOf(end, s.indexOf(start)));
+const evaluate = (code, scope, result) => new Function(...Object.keys(scope), ts.transpile(`${code}\nreturn ${result};`, { target: ts.ScriptTarget.ES2022 }))(...Object.values(scope));
+const ref = (current) => ({ current });
+const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+const extra = [];
+const check = (name, run) => extra.push([name, run]);
+
+check("quit replies while page frames are blocked", async () => {
+  const { protocol, saver } = setup();
+  let release;
+  const job = protocol.run(() => protocol.savers.delete(saver), () => false, async () => true, () => new Promise((r) => { release = r; }));
+  while (!release) await Promise.resolve();
+  const replies = [];
+  const quit = evaluate(`let live = true, quitting = null, quitPending = false;`, {
+    protocol, leaveJob: job, asking: false, saveAll: async () => [], invoke: async (_, a) => replies.push(a), window,
+  }, part(source("src/app/leave.tsx"), "async ({ payload: { n } }) => {", "),\n      listen(\"quit-stay\"") );
+  const reply = quit({ payload: { n: 1 } });
+  await tick();
+  try { assert.deepEqual(replies, [{ n: 1, ok: true }]); }
+  finally { release(); await job; await reply; }
+});
+check("quit replies false while discard is awaiting an answer", async () => {
+  const { protocol } = setup("failed");
+  let answer;
+  const job = protocol.run(() => assert.fail("go"), () => false, () => new Promise((r) => { answer = r; }), async () => {});
+  while (!answer) await Promise.resolve();
+  const replies = [];
+  const quit = evaluate(`let live = true, quitting = null, quitPending = false;`, {
+    protocol, leaveJob: job, asking: true, saveAll: async () => ["failed"], invoke: async (_, a) => replies.push(a), window,
+  }, part(source("src/app/leave.tsx"), "async ({ payload: { n } }) => {", "),\n      listen(\"quit-stay\"") );
+  const reply = quit({ payload: { n: 2 } });
+  await tick();
+  try { assert.deepEqual(replies, [{ n: 2, ok: false }]); }
+  finally { answer(false); await job; await reply; }
+});
+check("hidden composition never requests a frame", async () => {
+  const settling = ref(true);
+  let frames = 0, flushed = 0;
+  const finish = evaluate("", {
+    composing: ref(false), settling, ref: ref(null), document: { hidden: true },
+    flush: () => flushed++, requestAnimationFrame: () => frames++, window: { setTimeout: (f) => { settling.current = false; f(); } },
+  }, part(source("src/shared/editor/LiveText.tsx"), "finishComposition: async () => {", ",\n  }));").replace("finishComposition: ", ""));
+  assert.equal(await finish(), true);
+  assert.equal(frames, 0);
+  assert.equal(flushed, 1);
+});
+check("late conflict reply retries after an event was resolved, again reopens", async () => {
+  const src = source("src/modules/articles/NativeEditor.tsx");
+  const dialogs = [], calls = [];
+  let release, resolution = "again", shown = false;
+  const callbacks = evaluate(`${part(src, "const ask =", "  useEffect(() => {")}\n${part(src, "const save =", "  const saver:")}`, {
+    pending: ref(null), answered: ref({ ok: false }), active: ref(1), readyRef: ref(1), gone: ref(false), leaving: ref(false), openFailed: ref(false), opened: ref(Promise.resolve()), resolving: false,
+    dialog: ref({ open: true, close: () => dialogs.push("close") }), showDialog: () => dialogs.push("open"), setConflict: (v) => { shown = v; }, setResolving: () => {}, report: (e) => { throw e; },
+    invoke: async (cmd) => { calls.push(cmd); if (cmd === "native_resolve") return resolution; return calls.filter((c) => c === cmd).length === 1 ? new Promise((r) => { release = r; }) : "ok"; },
+    qc: { invalidateQueries: () => {} }, ARTICLES_KEY: [], linksChanged: () => {}, window,
+  }, "{ ask, choose, save }");
+  const job = callbacks.save("native_leave");
+  while (!release) await Promise.resolve();
+  void callbacks.ask();
+  await callbacks.choose(true);
+  const again = [...dialogs];
+  assert.equal(shown, true);
+  resolution = "ok";
+  await callbacks.choose(true);
+  release("conflict");
+  await tick();
+  assert.equal(shown, false);
+  assert.equal(await job, "ok");
+  assert.deepEqual(again, ["close", "open"]);
+  assert.deepEqual(calls, ["native_leave", "native_resolve", "native_resolve", "native_leave"]);
+  void callbacks.ask();
+  assert.equal(shown, true);
+  await callbacks.choose(false);
+});
+check("pin and unpin keep the selected article first", async () => {
+  const calls = [];
+  let kept = false;
+  const act = evaluate(part(source("src/modules/articles/ArticlesPage.tsx"), "const act =", "  // right-click on a row"), {
+    selRef: ref(1), kept: async () => { calls.push("save"); return kept; }, m: { update: { mutateAsync: async ({ patch }) => calls.push(patch.pinned) } },
+    leave: () => assert.fail("leave"),
+  }, "act");
+  act({ id: 1, title: "A" }, "pin");
+  await tick();
+  assert.deepEqual(calls, ["save"]);
+  kept = true;
+  act({ id: 1, title: "A" }, "unpin");
+  await tick();
+  assert.deepEqual(calls, ["save", "save", false]);
+});
+check("legacy saves keep the identity received when the draft was created", async () => {
+  const sent = [];
+  const textRef = ref("# A"), props = { seed: "# ", onCreated: () => {} };
+  const saveNow = evaluate(part(source("src/modules/articles/Editor.tsx"), "const saveNow =", "  const saveRef ="), {
+    textRef, props, creating: ref(null), saved: ref(""), id: ref(null), createdAt: ref(undefined), failed: ref(false),
+    filesRef: ref(new Map()), namesIn: () => new Set(),
+    articlesApi: { create: async () => ({ id: 1, createdAt: "old" }), update: async (a) => { sent.push(a); return a; } },
+    took: () => {}, qc: { invalidateQueries: () => {} }, ARTICLES_KEY: [], linksChanged: () => {}, toast: assert.fail, errorText: String,
+  }, "saveNow");
+  assert.equal(await saveNow(), true);
+  props.article = { id: 1, createdAt: "replacement" };
+  textRef.current = "# A甲";
+  assert.equal(await saveNow(), true);
+  assert.deepEqual(sent, [{ id: 1, createdAt: "old", patch: { content: "# A甲", attachments: [] } }]);
+
+  const row = { id: 1, content: "B", createdAt: "replacement" };
+  const update = evaluate("", { get: () => row, put: (r, v) => { r.content = v; }, full: (r) => r }, part(source("src/dev/articlesMock.ts"), "article_update: (a) => {", ",\n  article_trash:").replace("article_update: ", ""));
+  assert.throws(() => update({ id: 1, createdAt: "old", patch: { content: "A甲" } }), /找不到这篇笔记/);
+  assert.equal(row.content, "B");
+  assert.equal(update({ id: 1, patch: { pinned: true } }).pinned, true);
+});
+check("refresh preserves the conflict version originally shown", async () => {
+  globalThis.location = { search: "?mock&native&nativeconflict" };
+  mock = (await import("../src/dev/nativeMock.ts?refresh")).nativeHandlers(() => article);
+  await invoke("native_open", { ...args, id: 1 });
+  await invoke("native_mock_edit", { open: 1, text: "# edited" });
+  assert.equal(await invoke("native_leave", { open: 1 }), "conflict");
+  article.article_update({ id: 1, patch: { content: "# third" } });
+  await invoke("native_refresh", { open: 1 });
+  assert.equal(await invoke("native_resolve", { open: 1, mine: true }), "again");
+  assert.equal(article.article_get({ id: 1 }).content, "# third");
+  assert.equal(await invoke("native_resolve", { open: 1, mine: true }), "ok");
+});
+check("adopt after a successful delayed close reloads the saved draft", async () => {
+  for (const closeFirst of [true, false]) {
+    globalThis.location = { search: "?mock&native" };
+    let fail = true;
+    const delayed = { ...article, article_create: (a) => { if (fail) throw new Error("disk"); return article.article_create(a); } };
+    mock = (await import(`../src/dev/nativeMock.ts?delayed=${closeFirst}`)).nativeHandlers(() => delayed);
+    await invoke("native_open", args);
+    await invoke("native_mock_edit", { open: 1, text: "# delayed" });
+    assert.equal((await invoke("native_open", { ...args, open: 2 })).kind, "stuck");
+    fail = false;
+    if (closeFirst) await invoke("native_close", { open: 1 });
+    assert.equal((await invoke("native_open", { ...args, open: 3, adopt: 1 })).kind, "open");
+    if (!closeFirst) await invoke("native_close", { open: 1 });
+    assert.equal((await invoke("native_mock_read", { open: 3 })).text, "# delayed");
+    await invoke("native_close", { open: 3 });
+  }
+});
+for (const [name, run] of extra) {
+  try { await run(); console.log("ok", name); }
+  catch (e) { console.error("FAILED", name, e); process.exitCode = 1; }
+}
