@@ -92,13 +92,14 @@ fn every_way_a_name_was_written_is_known() {
     assert!(["旧(1.png", "a b.png", "c.png", "e", "e)f.png"].iter().all(|n| named.contains(*n)) && !named.contains("d.png"), "{named:?}");
 }
 
-/// The tags and `[[links]]` of every sample, as the page finds them (scripts/editor-parity.mjs writes the list).
+/// The tags and `[[links]]` of every sample, and the links of a note with that text, as the page finds them (scripts/editor-parity.mjs writes the list).
 #[test]
 fn tags_and_links_are_those_the_page_draws() {
     #[derive(Deserialize)]
     struct Has {
         tags: Vec<String>,
         links: Vec<Vec<Option<String>>>,
+        note: Vec<(String, String, Option<String>, bool)>,
     }
     let all: std::collections::BTreeMap<String, Has> = serde_json::from_str(include_str!("../../../../native/editor/corpus/found.json")).unwrap();
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../native/editor/corpus");
@@ -108,6 +109,8 @@ fn tags_and_links_are_those_the_page_draws() {
         assert_eq!(tags::tag_spans(&text, true).into_iter().map(|t| t.2).collect::<Vec<_>>(), has.tags, "{name}");
         assert_eq!(crate::modules::links::found_in(&text, true).into_iter().zip(&has.links).map(|(f, l)| vec![Some(f.target), f.alias].into_iter().take(l.len()).collect::<Vec<_>>()).collect::<Vec<_>>(), has.links, "{name}");
         assert_eq!(crate::modules::links::found_in(&text, true).len(), has.links.len(), "{name}");
+        let note = crate::modules::links::found_in(&text, false).into_iter().map(|f| (text[f.span.0..f.span.1].to_string(), f.target, f.alias, f.embed));
+        assert_eq!(note.collect::<Vec<_>>(), has.note, "{name}");
     }
 }
 

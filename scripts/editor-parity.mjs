@@ -5,7 +5,8 @@
 //   node scripts/editor-parity.mjs <sample>   bear.ts's list of one sample, an entry a line (to look at)
 //   node scripts/editor-parity.mjs --write    corpus/found.json again (see below)
 // Rust reads tags, links and files' names out of the same texts (articles/scan.rs, articles.rs `names_in`). Its tests hold it to
-//   corpus/found.json: the tags and [[links]] bear.ts finds in every sample; here it is only checked to be up to date;
+//   corpus/found.json: the tags and [[links]] bear.ts finds in every sample, and those a note with that text has (links.ts
+//     `foundIn`); here it is only checked to be up to date;
 //   corpus/names.json: files' names, how each is written now and was before, where (in a cell some differ), what may follow.
 // scan.ts itself is held against the expressions its rules can be written as (SPEC) on 40 000 lines of marks.
 // A list has an entry for each block, line, cell and inline construct, in the order of the text:
@@ -31,6 +32,7 @@ const vite = await createServer({ root, cacheDir: `${dir}/vite`, logLevel: "erro
 const bear = await vite.ssrLoadModule("/src/modules/articles/bear.ts");
 (await vite.ssrLoadModule("/src/shared/editor/inlineIcon.ts")).setIconDrawer(() => "<path/>");
 
+const { foundIn } = await vite.ssrLoadModule("/src/shared/links/links.ts");
 const scanner = await vite.ssrLoadModule("/src/modules/articles/scan.ts");
 
 /** The article's own files, in the samples: the same rule as in Manifest.swift. */
@@ -189,11 +191,12 @@ for (const bit of ["[", "![", "[[", "**a ", "*a ", "~~", "~a ", "==", "==🟢a "
   }
 }
 const texts = { ...samples };
-/** What Rust has to find too: the tags, and [target, the words shown] (a `![[…]]`'s are never shown: only the target). */
+/** What Rust has to find too: the tags, and [target, the words shown] (a `![[…]]`'s are never shown: only the target);
+ *  for a note [target as written, target, the words shown, with a `!`]. */
 const found = Object.fromEntries(Object.entries(samples).map(([name, text]) => {
   const all = fromBear(text);
   const links = all.filter((e) => (e.kind === "wiki" || e.kind === "embed") && e.target).map((e) => (e.kind === "embed" ? [e.target] : [e.target, e.alias?.trim() || null]));
-  return [name, { tags: all.filter((e) => e.kind === "tag").map((e) => e.name), links }];
+  return [name, { tags: all.filter((e) => e.kind === "tag").map((e) => e.name), links, note: foundIn(text).map((f) => [text.slice(f.inner[0], f.inner[1]), f.target, f.alias, f.embed]) }];
 }));
 const foundJson = `{\n${Object.entries(found).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`;
 if (write) writeFileSync(`${corpus}found.json`, foundJson);

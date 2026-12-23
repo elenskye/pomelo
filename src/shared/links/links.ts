@@ -61,17 +61,19 @@ type Found = {
   inner: [number, number, number];
 };
 
-/** The links in a line (or a text; a link never spans lines). */
+/** The links in a line, or in each line of a text: one left open takes nothing of the next. links.rs `found_in` (for a
+ *  note); both are held to native/editor/corpus/found.json. */
 export function foundIn(text: string): Found[] {
   const out: Found[] = [];
-  let at = 0;
-  for (;;) {
-    const i = text.indexOf("[[", at);
-    if (i < 0) break;
-    const j = text.indexOf("]]", i + 2);
-    if (j < 0) break;
-    const inner = text.slice(i + 2, j);
-    if (!inner.includes("\n")) {
+  let from = 0;
+  for (const line of text.split("\n")) {
+    for (let at = 0; ; ) {
+      const a = line.indexOf("[[", at);
+      const b = a < 0 ? -1 : line.indexOf("]]", a + 2);
+      if (b < 0) break;
+      at = b + 2;
+      const [i, j] = [from + a, from + b];
+      const inner = text.slice(i + 2, j);
       let target = "";
       let cut = inner.length;
       for (let k = 0; k < inner.length; ) {
@@ -94,7 +96,7 @@ export function foundIn(text: string): Found[] {
         out.push({ start: embed ? i - 1 : i, end: j + 2, embed, target: target.trim(), alias, inner: [i + 2, i + 2 + cut, j] });
       }
     }
-    at = j + 2;
+    from += line.length + 1;
   }
   return out;
 }
