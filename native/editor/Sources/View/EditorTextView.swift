@@ -382,7 +382,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// (nobody says it changed when it is from the start as the system is)
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    lookAround()
+    if window != nil { lookAround() }
   }
   private func lookAround() {
     let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
