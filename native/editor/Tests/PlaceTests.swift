@@ -375,6 +375,12 @@ func registerPlaceTests() {
     wait(0.3)
     try equal(r.d.string, "乙丙")
   }
+  check("attach: a name is written as everywhere else (corpus/names.json)") {
+    struct Names: Decodable { struct One: Decodable { let name: String, now: String }; let names: [One] }
+    let all = try JSONDecoder().decode(Names.self, from: Data(contentsOf: URL(fileURLWithPath: "native/editor/corpus/names.json"))).names
+    try expect(all.count > 10, "no names")
+    for n in all { try equal(attachedMarkdown(AttachedFile(name: n.name, image: true)), "![](\(n.now))") }
+  }
   check("attach: into a cell") {
     var (r, next) = waiting(table, 0)
     let c = CellPlace(table: 3, row: 1, column: 1)
