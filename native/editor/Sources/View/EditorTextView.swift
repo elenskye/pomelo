@@ -24,6 +24,19 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// (the tests have one of their own)
   lazy var board = NSPasteboard.general
   var log: ((String) -> Void)?
+  var changed: (() -> Void)?
+  var lostFocus: (() -> Void)?
+  var pending: Bool { unsettled != nil || hasMarkedText() }
+  @discardableResult override func shouldChangeText(in r: NSRange, replacementString s: String?) -> Bool {
+    isEditable && super.shouldChangeText(in: r, replacementString: s)
+  }
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return !isEditable && hit != nil ? self : hit
+  }
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    isEditable && super.performDragOperation(sender)
+  }
 
   /// The end of the selection that moves, in the view; the other one stays.
   private(set) var head = 0
@@ -269,6 +282,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if let place { go(place) }
     showMarks()
     tablesChanged?()
+    changed?()
     if let place, place.cell == nil { scrollRangeToVisible(NSRange(location: head, length: 0)) }
   }
 
@@ -411,6 +425,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
 
   override func insertText(_ string: Any, replacementRange: NSRange) {
+    guard isEditable else { return }
     let s = (string as? NSAttributedString)?.string ?? string as? String ?? ""
     guard !s.isEmpty || hasMarkedText() || selectedRange().length > 0 || replacementRange.location != NSNotFound else { return }
     besideTable()
@@ -419,6 +434,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     system { super.insertText(string, replacementRange: replacementRange) }
   }
   override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+    guard isEditable else { return }
     let empty = ((string as? NSAttributedString)?.string ?? string as? String ?? "").isEmpty
     // (`typing`: AppKit's own unmarkText empties it too, then types it)
     if typing == 0, hasMarkedText(), empty, let was = before {
@@ -500,11 +516,13 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
 
   @objc func undo(_ sender: Any?) {
+    guard isEditable else { return }
     if hasMarkedText() { return dropComposition() }
     settle()
     document.undo()
   }
   @objc func redo(_ sender: Any?) {
+    guard isEditable else { return }
     if hasMarkedText() { return }
     settle()
     document.redo()
@@ -529,7 +547,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
 
   private func edit(_ e: TextEdit?, _ kind: EditKind) {
-    guard let e else { return }
+    guard isEditable, let e else { return }
     document.edit(e, kind, before: place)
   }
   private var source: NSRange { map.source(selectedRange()) }
@@ -781,7 +799,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     guard let w = window else { return }
     if w.firstResponder !== self { w.makeFirstResponder(self) }
     let down = convert(e.locationInWindow, from: nil)
-    if e.clickCount == 1, toggleTask(down) { return }
+    if isEditable, e.clickCount == 1, toggleTask(down) { return }
     document.history.cut()
     let by: NSSelectionGranularity = e.clickCount == 1 ? .selectByCharacter : e.clickCount == 2 ? .selectByWord : .selectByParagraph
     let whole = { (d: Int) in by == .selectByCharacter ? NSRange(location: d, length: 0) : self.selectionRange(forProposedRange: NSRange(location: d, length: 0), granularity: by) }
@@ -839,7 +857,10 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   override func resignFirstResponder() -> Bool {
     if typing == 0 { endComposing() }
     let ok = super.resignFirstResponder()
-    if ok { DispatchQueue.main.async { [weak self] in self?.showMarks() } }
+    if ok {
+      DispatchQueue.main.async { [weak self] in self?.showMarks() }
+      lostFocus?()
+    }
     return ok
   }
 
@@ -856,6 +877,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     _ = writeSelection(to: board, types: [.string])
   }
   override func cut(_ sender: Any?) {
+    guard isEditable else { return }
     copy(sender)
     delete(selectedRange(), .other)
   }
@@ -868,6 +890,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     super.selectAll(sender)
   }
   override func paste(_ sender: Any?) {
+    guard isEditable else { return }
     guard let t = board.string(forType: .string) else { return }
     endComposing()
     let r = selectedRange(), s = source

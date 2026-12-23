@@ -150,7 +150,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
     if (open === null || readyRef.current !== open) return openFailed.current ? "failed" as const : "stay" as const;
     leaving.current = command === "native_leave";
     try {
-      for (;;) {
+      for (let tries = 0; ; ) {
         if (!leaving.current && gone.current) return "ok" as const;
         const result = await invoke<SaveResult>(command, { open });
         if (active.current !== open) return "stay" as const;
@@ -160,7 +160,11 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
           linksChanged(qc);
         }
         if (result === "ok" || result === "failed") return result;
-        if (result === "composing" || !(await ask())) return "stay" as const;
+        if (result === "composing") {
+          // (an IME may need a moment; what can't be finished at all is the user's to give up)
+          if (++tries > 3) return "failed" as const;
+          await new Promise((r) => window.setTimeout(r, 150));
+        } else if (!(await ask())) return "stay" as const;
       }
     } catch (e) { report(e); return "failed" as const; }
   };

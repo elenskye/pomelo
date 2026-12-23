@@ -94,6 +94,7 @@ struct AppInfo {
     db_path: String,
     schema_version: Option<i64>,
     startup_error: Option<String>,
+    native_editor: bool,
 }
 
 #[tauri::command]
@@ -105,6 +106,7 @@ fn app_info(app: tauri::AppHandle, state: State<AppState>) -> AppInfo {
         db_path: state.paths.db.display().to_string(),
         schema_version: state.with_db(|c| db::user_version(c)).ok(),
         startup_error: state.startup_error.clone(),
+        native_editor: native_editor::enabled(),
     }
 }
 
@@ -216,7 +218,7 @@ pub fn run() {
             if scratch {
                 modules::articles::export::try_on_start(&handle, &app.state::<AppState>().paths.root);
             }
-            native_editor::trial(&handle);
+            native_editor::init(&handle);
             search::indexer::spawn(handle);
             Ok(())
         })
@@ -252,6 +254,7 @@ pub fn run() {
             WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                 api.prevent_close();
                 let _ = window.hide();
+                native_editor::flush_hidden(window.app_handle());
             }
             WindowEvent::CloseRequested { api, .. } if window.label() == capture::LABEL => {
                 api.prevent_close();
@@ -897,15 +900,30 @@ pub fn run() {
             canvas::canvas_delete,
             canvas::canvas_restore,
             canvas::canvas_name,
-            native_editor::native_trial_frame,
-            native_editor::native_trial_cover,
-            native_editor::native_trial_load,
+            native_editor::native_open,
+            native_editor::native_leave,
+            native_editor::native_stay,
+            native_editor::native_drop,
+            native_editor::native_flush,
+            native_editor::native_close,
+            native_editor::native_refresh,
+            native_editor::native_resolve,
+            native_editor::native_frame,
+            native_editor::native_cover,
+            native_editor::native_focus,
+            native_editor::native_theme,
+            native_editor::quit::quit_listen,
+            native_editor::quit::quit_saved,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| match event {
             // Dock icon clicked while the window is hidden
             RunEvent::Reopen { .. } => tray::show_main(app),
+            RunEvent::ExitRequested { api, .. } if !native_editor::quit::allowed() => {
+                api.prevent_exit();
+                native_editor::quit::request();
+            }
             RunEvent::Exit => {
                 capture::unregister(app);
                 youzi::chat::shutdown(app);

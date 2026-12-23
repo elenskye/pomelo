@@ -9,6 +9,49 @@ final class EditorView: NSScrollView {
   /// A ⌘ shortcut neither the menu nor the text knows: the page's (⌘K). It never reaches the IME, which would take the letter.
   var shortcut: ((NSEvent) -> Void)?
 
+  var frozen = false { didSet { editingChanged() } }
+  var readOnly = false { didSet { editingChanged() } }
+  var due: (() -> Void)?
+  private var timer: Timer?
+  private var revision = 0
+  var pending: Bool { text.pending || tables.cell.pending }
+
+  private func editingChanged() {
+    text.isEditable = !frozen && !readOnly
+    tables.cell.isEditable = text.isEditable
+    document.locked = !text.isEditable
+    if !text.isEditable { timer?.invalidate(); timer = nil }
+  }
+  func changed() {
+    guard revision != document.revision else { return }
+    revision = document.revision
+    timer?.invalidate()
+    guard text.isEditable else { return }
+    timer = Timer(timeInterval: 0.6, repeats: false) { [weak self] _ in self?.saveDue() }
+    RunLoop.main.add(timer!, forMode: .common)
+  }
+  func saveDue() {
+    timer?.invalidate()
+    timer = nil
+    if text.isEditable { due?() }
+  }
+  func freeze() -> Bool {
+    if frozen { return true }
+    let responder = window?.firstResponder
+    finish()
+    if let responder, window?.firstResponder !== responder { window?.makeFirstResponder(responder) }
+    guard !pending else { return false }
+    frozen = true
+    return true
+  }
+  /// Given up with whatever could not be finished.
+  func abandon() {
+    guard !frozen else { return }
+    finish()
+    tables.leave()
+    frozen = true
+  }
+
   init(_ document: EditorDocument, theme: Theme = Theme()) {
     self.document = document
     self.theme = theme
@@ -22,6 +65,13 @@ final class EditorView: NSScrollView {
     contentInsets = NSEdgeInsets()
     documentView = text
     fit()
+    text.changed = { [weak self] in self?.changed() }
+    text.lostFocus = { [weak self] in self?.saveDue() }
+    tables.cell.lostFocus = { [weak self] in self?.saveDue() }
+    NotificationCenter.default.addObserver(self, selector: #selector(windowLostFocus(_:)), name: NSWindow.didResignKeyNotification, object: nil)
+  }
+  @objc private func windowLostFocus(_ note: Notification) {
+    if note.object as? NSWindow === window { saveDue() }
   }
   required init?(coder: NSCoder) { fatalError() }
 
@@ -38,6 +88,7 @@ final class EditorView: NSScrollView {
   /// Another article in the same view.
   func load(_ s: String) {
     finish()
+    tables.leave()
     document.load(s)
   }
 

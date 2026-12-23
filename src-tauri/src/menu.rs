@@ -99,6 +99,7 @@ pub fn on_event(app: &AppHandle, e: &MenuEvent) {
         "close-window" => {
             if let Some(w) = app.get_webview_window("main").filter(|_| focused("main")) {
                 let _ = w.hide();
+                crate::native_editor::flush_hidden(app);
             }
         }
         _ => {

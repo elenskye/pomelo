@@ -42,6 +42,11 @@ impl History {
         (if redo { &self.redo } else { &self.undo }).last().map(|e| e.store)
     }
 
+    #[cfg(test)]
+    pub(crate) fn contains_text(&self, text: &str) -> bool {
+        self.undo.iter().chain(&self.redo).any(|e| e.forward.windows(text.len()).any(|w| w == text.as_bytes()))
+    }
+
     fn push(&mut self, store: Store, label: &str, forward: Vec<u8>) {
         self.undo.push(Entry { store, label: label.into(), forward });
         if self.undo.len() > LIMIT {
@@ -110,6 +115,27 @@ impl AppState {
     /// `with_db` for edits the user can undo; `label` names the step (「删除任务」).
     pub(crate) fn with_undo<T>(&self, label: &str, f: impl FnOnce(&Connection) -> Result<T, String>) -> Result<T, String> {
         self.with_undo_in(Store::Pomelo, label, f)
+    }
+
+    /// Publish undo steps only after the outer savepoint has committed.
+    pub(crate) fn with_undo_tx<T>(&self, label: &str, f: impl FnOnce(&Connection) -> Result<T, String>) -> Result<T, String> {
+        self.with_undo_steps(|c, steps| {
+            let (out, change) = record(c, f)?;
+            if let Some(change) = change { steps.push((label.to_string(), change)); }
+            Ok(out)
+        })
+    }
+
+    pub(crate) fn with_undo_steps<T>(&self, f: impl FnOnce(&Connection, &mut Vec<(String, Vec<u8>)>) -> Result<T, String>) -> Result<T, String> {
+        self.with_db(|c| {
+            let tx = crate::modules::common::Tx::begin(c)?;
+            let mut steps = Vec::new();
+            let out = f(&tx, &mut steps)?;
+            let mut history = self.history.lock().map_err(|_| "撤销记录异常，请重启 App".to_string())?;
+            tx.commit()?;
+            for (label, change) in steps { history.push(Store::Pomelo, &label, change); }
+            Ok(out)
+        })
     }
 
     /// Same for 柚子's youzi.db.
@@ -189,6 +215,17 @@ pub(crate) mod tests {
     }
     fn n(c: &Connection, table: &str) -> i64 {
         c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn transaction_commit_failure_rolls_back() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE child(id INTEGER PRIMARY KEY, parent INTEGER REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED)").unwrap();
+        let tx = crate::modules::common::Tx::begin(&c).unwrap();
+        tx.execute("INSERT INTO child VALUES(1, 42)", []).unwrap();
+        assert!(tx.commit().is_err());
+        assert!(c.is_autocommit());
+        assert_eq!(n(&c, "child"), 0);
     }
 
     #[test]

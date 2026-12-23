@@ -44,7 +44,7 @@
 - **不用键盘的**：`bash scripts/native.sh test [名字]`，含随机打字和「从头新建的视图」逐项比对。
 - **真键盘**（要我同意，跑的时候键盘和鼠标归它）：`bash scripts/native.sh lab` 编出小样，`node scripts/native-lab.mjs gate1|gate2|cell [次数] [只跑哪项]`，`--wetype` 换成微信输入法。按键由 `~/Applications/Pomelo Keys.app` 发，「辅助功能」授给它的签名和位置，别换。前台不是小样就停手，一个键也不发。
 - **输入法的 Esc 不能往全系统发**：电脑操作开着时，Claude 桌面版把 Esc 当「停止」，会打断整轮、连后台命令一起停。Pomelo Keys 的 Esc 只发给要测的那个 App。
-- **嵌进主窗口的试验**：打包版加 `--env POMELO_NATIVE_TRIAL=1`（必须带临时的 `POMELO_DATA_DIR`），原生正文盖在见字如面上，写的字不存，过程打印在标准错误里（`[native]`）。
+- **原生正文**：打包版加 `--env POMELO_NATIVE=1`（必须带临时的 `POMELO_DATA_DIR`），未加密的文章由原生正文直接存盘。
 
 ## 真实窗口
 

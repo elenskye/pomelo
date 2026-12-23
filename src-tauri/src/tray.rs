@@ -157,7 +157,7 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
             Ok(())
         }
         "quit" => {
-            app.exit(0);
+            crate::native_editor::quit::request();
             Ok(())
         }
         "embedding-start" => youzi::service(app, Svc::Embedding, "start"),

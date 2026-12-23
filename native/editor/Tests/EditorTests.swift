@@ -2,6 +2,27 @@
 // the commands of keys) in a window that is never shown. What only a real IME does is gate 2's (scripts/native-lab.mjs).
 import AppKit
 
+// No actual drag session or system pasteboard is needed to exercise the destination's refusal.
+private final class Drop: NSObject, NSDraggingInfo {
+  let draggingPasteboard: NSPasteboard
+  init(_ board: NSPasteboard) { draggingPasteboard = board }
+  var draggingDestinationWindow: NSWindow? { nil }
+  var draggingSourceOperationMask: NSDragOperation { .copy }
+  var draggingLocation: NSPoint { .zero }
+  var draggedImageLocation: NSPoint { .zero }
+  var draggedImage: NSImage? { nil }
+  var draggingSource: Any? { nil }
+  var draggingSequenceNumber: Int { 1 }
+  var draggingFormation: NSDraggingFormation = .none
+  var animatesToDestination = false
+  var numberOfValidItemsForDrop = 1
+  var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+  func slideDraggedImage(to screenPoint: NSPoint) {}
+  override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
+  func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+  func resetSpringLoading() {}
+}
+
 final class Rig {
   private static let board = NSPasteboard.withUniqueName()
   let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
@@ -344,6 +365,120 @@ func registerEditorTests() {
       r.undo()
       try equal(r.d.string, "|甲|乙|丙|\n|---|---|---|\n\(row)\n后")
     }
+  }
+  check("read only rejects custom body edits") {
+    let r = Rig("甲", at: 1)
+    r.t.isEditable = false
+    r.t.insertNewline(nil)
+    r.t.deleteBackward(nil)
+    try equal(r.d.string, "甲")
+  }
+  check("freeze settles confirmed text, rejects edits of body and cell, leaves responder") {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    for cell in [false, true] {
+      let r = Rig(cell ? "|甲|乙|\n|---|---|\n|A|B|" : "甲", at: 0)
+      r.t.board = board
+      r.cell.board = board
+      if cell { r.editor.tables.go(CellPlace(table: 0, row: 1, column: 1)) }
+      r.type("X")
+      r.compose("ni")
+      let responder = r.window.firstResponder
+      try expect(r.editor.freeze(), "freeze")
+      let text = r.d.string, rev = r.d.revision
+      let input = r.input
+      try expect(r.window.firstResponder === responder, "focus moved")
+      try expect(!input.shouldChangeText(in: input.selectedRange(), replacementString: "Z"), "system change accepted")
+      input.insertText("Z", replacementRange: r.none)
+      input.setMarkedText("zhong", selectedRange: NSRange(location: 0, length: 0), replacementRange: r.none)
+      input.deleteBackward(nil)
+      input.insertNewline(nil)
+      input.insertTab(nil)
+      input.insertBacktab(nil)
+      input.paste(nil)
+      input.pasteAsPlainText(nil)
+      input.cut(nil)
+      try expect(!input.performDragOperation(Drop(board)), "drop accepted")
+      if cell { r.cell.undo(nil); r.cell.redo(nil) } else { r.t.undo(nil); r.t.redo(nil) }
+      try equal(r.d.string, text)
+      try equal(r.d.revision, rev)
+      try expect(!input.hasMarkedText(), "marked text appeared")
+      try expect(r.window.firstResponder === responder, "focus moved")
+      r.editor.frozen = false
+      r.type("Z")
+      try expect(r.d.string != text, "thaw did not restore editing")
+    }
+  }
+  check("due follows confirmed revision, blur, freeze and read-only") {
+    let r = Rig("甲", at: 1)
+    var calls = 0
+    r.editor.due = { calls += 1 }
+    r.type("X")
+    r.type("Y")
+    try equal(calls, 0)
+    r.editor.saveDue()
+    try equal(calls, 1)
+    try expect(r.editor.freeze(), "freeze")
+    r.editor.saveDue()
+    try equal(calls, 1)
+    r.editor.frozen = false
+    r.editor.readOnly = true
+    r.type("Z")
+    r.editor.saveDue()
+    try equal(calls, 1)
+    try equal(r.d.string, "甲XY")
+  }
+  check("due restarts at 0.6 seconds and immediately on window blur") {
+    let r = Rig("甲", at: 1)
+    var calls = 0
+    r.editor.due = { calls += 1 }
+    r.type("X")
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    r.type("Y")
+    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    try equal(calls, 0)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    try equal(calls, 1)
+    r.type("Z")
+    NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: r.window)
+    try equal(calls, 2)
+    try expect(r.editor.freeze(), "freeze")
+    NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: r.window)
+    try equal(calls, 2)
+  }
+  check("bridge only changes the current open and adopts without undo reset") {
+    let parent = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 500))
+    let web = NSView(frame: parent.bounds)
+    parent.addSubview(web)
+    guard let pointer = editorAttach(Unmanaged.passUnretained(web).toOpaque(), { _ in }) else { throw Failure(what: "attach") }
+    let h = Unmanaged<EditorHost>.fromOpaque(pointer).takeRetainedValue()
+    defer { h.removeFromSuperview() }
+    let a = Array("甲".utf8), b = Array("乙".utf8)
+    try expect(a.withUnsafeBufferPointer { editorLoad(pointer, 1, 0, $0.baseAddress!, $0.count, false, 1) }, "first load")
+    try expect(!b.withUnsafeBufferPointer { editorLoad(pointer, 2, 1, $0.baseAddress!, $0.count, false, 0) }, "unfrozen load")
+    editorFrame(pointer, 1, 0, 0, 300, 200)
+    editorFrame(pointer, 2, 0, 0, 0, 0)
+    try expect(!h.away, "stale frame hid current")
+    h.editor.text.insertText("X", replacementRange: NSRange(location: NSNotFound, length: 0))
+    try expect(h.editor.document.history.canUndo, "typed undo")
+    h.covered = true
+    _ = editorCover(pointer, 2, false)
+    try expect(h.covered, "stale cover")
+    try expect(!editorFocus(pointer, 2, true), "stale focus")
+    editorForget(pointer, 2)
+    try equal(h.editor.document.string, "甲X")
+    try expect(editorAdopt(pointer, 3, 1), "adopt")
+    try expect(!h.covered && h.held == nil && h.gave == nil, "adopt kept cover")
+    try expect(h.editor.document.history.canUndo, "adopt cleared undo")
+    editorPark(pointer, 3)
+    editorFrame(pointer, 3, 0, 0, 400, 400)
+    try expect(h.away, "parked frame returned")
+    try expect(b.withUnsafeBufferPointer { editorLoad(pointer, 4, 3, $0.baseAddress!, $0.count, true, 0) }, "frozen load")
+    try equal(h.editor.document.string, "乙")
+    try expect(!h.editor.document.history.canUndo && !h.editor.text.isEditable, "load history or read-only")
+    editorForget(pointer, 4)
+    try equal(h.editor.document.string, "")
+    try equal(h.open, 0)
   }
   check("menu commands while composing: what stands is taken first") {
     let board = NSPasteboard.withUniqueName()

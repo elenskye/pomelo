@@ -19,6 +19,11 @@ final class CellTextView: NSTextView {
   private var settling = false
   var log: ((String) -> Void)?
   lazy var board = NSPasteboard.general
+  var lostFocus: (() -> Void)?
+  /// Something of it isn't in the text yet.
+  var pending: Bool { hasMarkedText() || before != nil || (at != nil && !same(string, text.words)) }
+  override func shouldChangeText(in r: NSRange, replacementString s: String?) -> Bool { isEditable && super.shouldChangeText(in: r, replacementString: s) }
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { isEditable && super.performDragOperation(sender) }
 
   init(_ d: EditorDocument, _ theme: Theme) {
     (document, self.theme) = (d, theme)
@@ -121,7 +126,8 @@ final class CellTextView: NSTextView {
       let w = cellWrite(p.string.substring(with: p.lineRange(line)) as NSString, c.column, span: inLine(span), gone: NSRange(location: span.location - start + gone.location, length: gone.length), put: new.substring(with: NSRange(location: a, length: new.length - a - b)), words: string)
     else {
       log?("cell \(c): \(string.debugDescription) can't be written")
-      tables?.leave()
+      // (its words stay where they are to be seen; nothing takes this cell away meanwhile)
+      before = was
       return
     }
     span = NSRange(location: start + w.span.location, length: w.span.length)
@@ -145,11 +151,13 @@ final class CellTextView: NSTextView {
   }
 
   override func insertText(_ s: Any, replacementRange r: NSRange) {
+    guard isEditable else { return }
     let replace = tables?.picked != nil
     if replace { tables?.replacePick() }
     system { super.insertText(s, replacementRange: replace ? NSRange(location: NSNotFound, length: 0) : r) }
   }
   override func setMarkedText(_ s: Any, selectedRange a: NSRange, replacementRange r: NSRange) {
+    guard isEditable else { return }
     if typing == 0, hasMarkedText(), ((s as? NSAttributedString)?.string ?? s as? String ?? "").isEmpty { return emptied { super.setMarkedText(s, selectedRange: a, replacementRange: r) } }
     let replace = tables?.picked != nil
     if replace { tables?.replacePick() }
@@ -178,18 +186,22 @@ final class CellTextView: NSTextView {
     tables?.resize()
   }
   @objc func undo(_ sender: Any?) {
+    guard isEditable else { return }
     if hasMarkedText() { return dropComposition() }
     settle()
     document.undo()
   }
   @objc func redo(_ sender: Any?) {
+    guard isEditable else { return }
     if hasMarkedText() { return }
     settle()
     document.redo()
   }
   override func resignFirstResponder() -> Bool {
     if typing == 0 { endComposing() }
-    return super.resignFirstResponder()
+    let ok = super.resignFirstResponder()
+    if ok { lostFocus?() }
+    return ok
   }
   override func validateUserInterfaceItem(_ i: NSValidatedUserInterfaceItem) -> Bool {
     switch i.action {
@@ -258,10 +270,12 @@ final class CellTextView: NSTextView {
   override func moveBackward(_ sender: Any?) { moveLeft(sender) }
   override func moveForward(_ sender: Any?) { moveRight(sender) }
   override func deleteBackward(_ sender: Any?) {
+    guard isEditable else { return }
     if tables?.picked != nil { return tables?.erasePick() ?? () }
     if selectedRange().length > 0 || selectedRange().location > 0 { super.deleteBackward(sender) }
   }
   override func deleteForward(_ sender: Any?) {
+    guard isEditable else { return }
     if tables?.picked != nil { return tables?.erasePick() ?? () }
     if selectedRange().length > 0 || selectedRange().location < textStorage!.length { super.deleteForward(sender) }
   }
@@ -324,7 +338,7 @@ final class CellTextView: NSTextView {
   override func insertLineBreak(_ s: Any?) { insertText("\n", replacementRange: NSRange(location: NSNotFound, length: 0)) }
   override func insertNewlineIgnoringFieldEditor(_ s: Any?) { insertLineBreak(s) }
   override func paste(_ s: Any?) {
-    guard let t = board.string(forType: .string) else { return }
+    guard isEditable, let t = board.string(forType: .string) else { return }
     endComposing()
     document.history.cut()
     insertText(t.split(whereSeparator: \.isNewline).joined(separator: " "), replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -340,6 +354,7 @@ final class CellTextView: NSTextView {
     }
   }
   override func cut(_ s: Any?) {
+    guard isEditable else { return }
     endComposing()
     document.history.cut()
     if let tables, tables.picked != nil {

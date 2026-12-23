@@ -13,6 +13,8 @@ final class EditorDocument {
   private(set) var revision = 0
   var history = History()
   weak var view: DocumentView?
+  /// Nothing may change it now (it is being saved to be left, or only read); the views refuse input themselves, this is for all else.
+  var locked = false
   /// The tests turn it by hand.
   var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
@@ -25,6 +27,7 @@ final class EditorDocument {
 
   /// One edit of the user's, `before` where the caret was. The ordered lists it touched are renumbered in the same step.
   func edit(_ e: TextEdit, _ kind: EditKind, before: Place, cell: CellPlace? = nil, backward: Bool = false) {
+    guard !locked else { return }
     var changes = [Change(at: e.range.location, old: text.substring(with: e.range), new: e.text)]
     if same(changes[0].old, e.text) {
       history.cut()
@@ -53,8 +56,8 @@ final class EditorDocument {
     view?.documentChanged(lines, place: after)
   }
 
-  func undo() { travel(history.undo(), back: true) }
-  func redo() { travel(history.redo(), back: false) }
+  func undo() { if !locked { travel(history.undo(), back: true) } }
+  func redo() { if !locked { travel(history.redo(), back: false) } }
 
   private func travel(_ step: Step?, back: Bool) {
     guard let step else { return }
@@ -87,6 +90,7 @@ final class EditorDocument {
 
 extension EditorDocument {
   func edit(_ c: TableChange, before: Place) {
+    guard !locked else { return }
     var changes: [Change] = []
     var lines: Range<Int>?
     for q in c.pieces.reversed() {

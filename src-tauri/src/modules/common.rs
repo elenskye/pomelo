@@ -115,8 +115,9 @@ impl<'c> Tx<'c> {
     }
 
     pub fn commit(mut self) -> Result<(), String> {
+        self.conn.execute_batch("RELEASE pomelo_tx").map_err(err)?;
         self.open = false;
-        self.conn.execute_batch("RELEASE pomelo_tx").map_err(err)
+        Ok(())
     }
 }
 

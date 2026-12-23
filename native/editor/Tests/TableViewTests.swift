@@ -245,6 +245,29 @@ func registerTableViewTests() {
     r.editor.setFrameSize(NSSize(width: 860, height: 700))
     try expect(g.bounds.width >= width, "restored body")
   }
+  check("table view: frozen, nothing changes the table; thawed, it does") {
+    let r = Rig(table), t = r.editor.tables, was = r.d.string, rev = r.d.revision
+    let last = CellPlace(table: 0, row: t.size(of: 0).rows - 1, column: t.size(of: 0).columns - 1)
+    t.go(last, all: false)
+    try expect(r.editor.freeze(), "nothing pending")
+    for (_, op) in t.operations(CellPlace(table: 0, row: 1, column: 1)) { t.change(CellPlace(table: 0, row: 1, column: 1), op) }
+    t.pick(from: CellPlace(table: 0, row: 0, column: 0), to: last)
+    t.erasePick()
+    t.clearPick()
+    for k in [#selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertLineBreak(_:)), #selector(NSResponder.deleteBackward(_:))] { r.cell.doCommand(by: k) }
+    t.newline()
+    t.tab(false)
+    t.vertical(true, x: 10)
+    let g = t.grids[0], x = g.rect(0, 0)!.maxX
+    g.begin(NSPoint(x: x, y: 10)); g.stretch(NSPoint(x: x + 60, y: 10)); g.finish()
+    r.undo()
+    try equal(r.d.string, was)
+    try equal(r.d.revision, rev)
+    r.editor.frozen = false
+    t.go(last, all: false)
+    t.change(last, .rowBelow)
+    try expect(r.d.string != was, "thawed")
+  }
   check("table view: scroll gesture ownership") {
     var still = TableWheel()
     _ = still.handles(x: 0, y: 0, phase: .began, momentum: [], offset: 0, limit: 100)
