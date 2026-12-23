@@ -187,7 +187,7 @@ func parseCallout(_ s: NSString, in range: NSRange) -> (kind: String, folded: Bo
 
 private let foldJSON: [unichar] = Array("{\"fold\":true}".utf16)
 
-/// Matches bear.ts `FOLD_MARK = /\s*<!--\s*\{"fold":true\}\s*-->\s*$/`. Returned range is relative to `range.location`.
+/// Matches bear.ts `FOLD_MARK = /\s*(?<!\\)<!--\s*\{"fold":true\}\s*-->\s*$/`. Returned range is relative to `range.location`.
 func parseFoldMark(_ s: NSString, in range: NSRange) -> NSRange? {
   let start = range.location
   var i = range.upperBound
@@ -207,6 +207,7 @@ func parseFoldMark(_ s: NSString, in range: NSRange) -> NSRange? {
   // `<!--`
   guard i - start >= 4, s.character(at: i - 4) == 0x3C, s.character(at: i - 3) == 0x21, s.character(at: i - 2) == 0x2D, s.character(at: i - 1) == 0x2D else { return nil }
   i -= 4
+  if i > start, s.character(at: i - 1) == 0x5C { return nil }
   while i > start && isJSSpace(s.character(at: i - 1)) { i -= 1 }
   return NSRange(location: i - start, length: range.upperBound - i)
 }
@@ -271,7 +272,7 @@ func parseLineBody(_ doc: NSString, lineStart: Int, contentRange: NSRange) -> (k
     return (.embed(target: target), [rel(start, contentRange.length)], [])
   }
 
-  // 5. IMAGE_ONLY: /^\s*!\[([^\]]*)\]\(([^) \t\n]+)(?:\s+"[^"]*")?\)\s*$/
+  // 5. IMAGE_ONLY
   if let img = parseImageOnly(doc, in: contentRange) {
     return (.image(alt: img.alt, name: img.name), [rel(start, contentRange.length)], [])
   }
@@ -328,42 +329,11 @@ private func parseEmbedOnly(_ s: NSString, in range: NSRange) -> String? {
 }
 
 private func parseImageOnly(_ s: NSString, in range: NSRange) -> (alt: String, name: String)? {
-  let end = range.upperBound
-  var i = range.location
-  while i < end && isJSSpace(s.character(at: i)) { i += 1 }
-  guard i + 5 <= end, s.character(at: i) == 0x21, s.character(at: i + 1) == 0x5B else { return nil }
-  let altStart = i + 2
-  i = altStart
-  while i < end && s.character(at: i) != 0x5D { i += 1 }
-  guard i + 1 < end, s.character(at: i) == 0x5D, s.character(at: i + 1) == 0x28 else { return nil }
-  let altEnd = i
-  let srcStart = i + 2
-  i = srcStart
-  while i < end {
-    let c = s.character(at: i)
-    if c == 0x29 || c == 0x20 || c == 0x09 || c == 0x0A { break }
-    i += 1
-  }
-  let srcEnd = i
-  guard srcEnd > srcStart, i < end else { return nil }
-  // Optional title `(?:\s+"[^"]*")?`
-  if isJSSpace(s.character(at: i)) {
-    while i < end && isJSSpace(s.character(at: i)) { i += 1 }
-    guard i < end && s.character(at: i) == 0x22 else { return nil }
-    i += 1
-    while i < end && s.character(at: i) != 0x22 { i += 1 }
-    guard i < end && s.character(at: i) == 0x22 else { return nil }
-    i += 1
-  }
-  guard i < end && s.character(at: i) == 0x29 else { return nil }
-  i += 1
-  while i < end {
-    if !isJSSpace(s.character(at: i)) { return nil }
-    i += 1
-  }
-  let alt = s.substring(with: NSRange(location: altStart, length: altEnd - altStart))
-  let rawName = s.substring(with: NSRange(location: srcStart, length: srcEnd - srcStart))
-  return (alt, decodeName(rawName))
+  let r = trimmedRange(s, in: range)
+  guard r.length >= 5, s.character(at: r.location) == 0x21, s.character(at: r.location + 1) == 0x5B, s.character(at: NSMaxRange(r) - 1) == 0x29 else { return nil }
+  let line = s.substring(with: r)
+  guard let m = imageOnlyRegex.firstMatch(in: line, range: NSRange(location: 0, length: r.length)) else { return nil }
+  return ((line as NSString).substring(with: m.range(at: 1)), decodeName((line as NSString).substring(with: m.range(at: 2))))
 }
 
 func parseListMark(_ s: NSString, lineStart: Int, contentRange: NSRange) -> ListMark? {

@@ -3,7 +3,8 @@
 // break, as CellText reads it), a link's address. Finding looks through it; pasting and replacing check with it that what
 // they wrote reads as meant.
 // - Marks, a list's marker, a quote's `>`, a footnote's label and a fence's lines don't read. Pictures, formulas and cards
-//   are read as they are written; an icon is one U+FFFC; a [[link]] is its alias, else its name (the escapes' `\` left out).
+//   are read as they are written; an icon is one U+FFFC; a [[link]] is its alias, else its name. What a
+//   `\` makes plain is one unit written as two.
 import Foundation
 
 struct Look: OptionSet, Hashable {
@@ -16,6 +17,7 @@ struct Look: OptionSet, Hashable {
 
 extension Inline {
   var look: Look {
+    if isEscape { return [] }
     switch kind {
     case .code: return .code
     case .math: return .math
@@ -132,14 +134,15 @@ struct Seen {
       let whole = (at + x.range.location, at + NSMaxRange(x.range)), words = (at + x.content.location, at + NSMaxRange(x.content))
       while i < whole.0 { add(source[i - base], i, i + 1, l); i += 1 }
       switch x.kind {
+      case _ where x.isEscape: add(source[whole.1 - 1 - base], whole.0, whole.1, l)
       case .math, .image: read(whole.0, whole.1, [], at, l.union(x.look))
       case .icon: add(Self.object, whole.0, whole.1, l.union(.icon))
       case .wiki(_, nil):
         var k = words.0
         while k < words.1 {
-          if source[k - base] == 0x5C, k + 1 < words.1, isASCIIPunct(source[k + 1 - base]) { k += 1 }
-          add(source[k - base], k, k + 1, l.union(.wiki))
-          k += 1
+          let end = source[k - base] == 0x5C && k + 1 < words.1 && isASCIIPunct(source[k + 1 - base]) ? k + 2 : k + 1
+          add(source[end - 1 - base], k, end, l.union(.wiki))
+          k = end
         }
       default: read(words.0, words.1, x.children, at, l.union(x.look))
       }
@@ -154,14 +157,15 @@ struct Seen {
     let cell = CellText(raw), words = Array(cell.words.utf16)
     var here = [Int?](repeating: nil, count: raw.utf16.count)
     for k in start..<units.count { here[from[k] - at] = k - start }
-    let was = (units: Array(units[start...]), to: Array(to[start...]), look: Array(look[start...]))
+    let was = (units: Array(units[start...]), from: Array(from[start...]), to: Array(to[start...]), look: Array(look[start...]))
     units.removeSubrange(start...)
     from.removeSubrange(start...)
     to.removeSubrange(start...)
     look.removeSubrange(start...)
     for (k, c) in words.enumerated() {
       guard let j = (cell.at[k]..<cell.at[k + 1]).lazy.compactMap({ here[$0] }).first else { continue }
-      if was.units[j] == Self.object { add(Self.object, at + cell.at[k], was.to[j], was.look[j]) }
+      // (an icon, an escaped letter: one already)
+      if was.to[j] - was.from[j] > 1 { add(was.units[j], at + cell.at[k], was.to[j], was.look[j]) }
       else { add(c, at + cell.at[k], at + cell.at[k + 1], was.look[j]) }
     }
   }

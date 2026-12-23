@@ -3,7 +3,7 @@
 // begins or ends inside an emoji or an accented letter.
 // Replacing writes the new words where the first piece of the hit is, takes out the others and nothing else: a mark with no
 // letters left between goes too, an address or a [[link]]'s target never does. The new words are words: what would be a
-// mark is written as pasting writes it. The result is parsed and compared with what it should read, line by line and cell by
+// mark gets a `\` as pasting gives it. The result is parsed and compared with what it should read, line by line and cell by
 // cell; anything else changed and nothing is replaced at all (nil). It is a TableChange, so EditorDocument makes it one step
 // and renumbers no list.
 import Foundation
@@ -75,31 +75,32 @@ struct Finder {
     func plain(_ c: unichar) -> Bool {
       c < 0x300 && c != 0x0D && c != 0xAD || (0x3400..<0xA000).contains(c) || (0x3001..<0x302A).contains(c) || (0x3041..<0x3097).contains(c) || (0x30A0..<0x3100).contains(c) || (0xFF01..<0xFF61).contains(c) || c == Seen.gap
     }
-    var known: [String: [unichar]] = [:]
-    var s: NSString?
+    /// The commonest ones' folding.
+    func quick(_ c: unichar) -> unichar? {
+      switch c {
+      case 0x41...0x5A: c + 0x20
+      case 0..<0x80, 0x3400..<0xA000, Seen.gap: c
+      case 0x3000: 0x20
+      case 0xFF21...0xFF3A: c - 0xFEE0 + 0x20
+      case 0xFF01...0xFF5E: c - 0xFEE0
+      default: nil
+      }
+    }
+    var known: [Character: [unichar]] = [:]
     var i = 0
     while i < u.count {
-      let c = u[i]
-      if i + 1 == u.count || plain(u[i + 1]) {
-        let one: unichar?
-        switch c {
-        case 0x41...0x5A: one = c + 0x20
-        case 0..<0x80, 0x3400..<0xA000, Seen.gap: one = c
-        case 0x3000: one = 0x20
-        case 0xFF21...0xFF3A: one = c - 0xFEE0 + 0x20
-        case 0xFF01...0xFF5E: one = c - 0xFEE0
-        default: one = nil
-        }
-        if let one { out.append(one); starts.append(Int32(i)); i += 1; continue }
+      if i + 1 == u.count || plain(u[i + 1]), let one = quick(u[i]) { out.append(one); starts.append(Int32(i)); i += 1; continue }
+      // letter by letter, as far as where one is sure to end (two plain ones; some join what comes after them too)
+      var end = i + 1
+      while end < u.count, !plain(u[end]) || !plain(u[end - 1]) { end += 1 }
+      for letter in String(decoding: u[i..<end], as: UTF16.self) {
+        let n = letter.utf16.count
+        let f = (n == 1 ? quick(u[i]).map { [$0] } : nil) ?? known[letter] ?? Array(String(letter).folding(options: [.caseInsensitive, .widthInsensitive], locale: nil).precomposedStringWithCanonicalMapping.utf16)
+        known[letter] = f
+        out += f
+        starts += [Int32](repeating: Int32(i), count: f.count)
+        i += n
       }
-      if s == nil { s = NSString(characters: u, length: u.count) }
-      let r = s!.rangeOfComposedCharacterSequence(at: i)
-      let letter = s!.substring(with: r)
-      let f = known[letter] ?? Array(letter.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil).precomposedStringWithCanonicalMapping.utf16)
-      known[letter] = f
-      out += f
-      starts += [Int32](repeating: Int32(i), count: f.count)
-      i = max(i + 1, NSMaxRange(r))
     }
     return (out, starts)
   }
@@ -137,8 +138,8 @@ private func replaced(_ hits: [FindHit], _ words: String, _ p: ParsedText) -> Ta
       let each = hits.compactMap { h in tried.first { written([h], [$0]) != nil } }
       return each.count == hits.count ? written(hits, each) : nil
     }
-    let mine = [Spelling.plain, .unmarked, .address, .bold].lazy.compactMap { x in written(hits, hits.map { _ in x }) }.first
-      ?? own(Spelling.allCases) ?? own([.bold, .underlined, .code, .plain]) ?? own([.underlined, .bold, .code, .plain]) ?? own([.code, .underlined, .bold, .plain])
+    let mine = [Spelling.plain, .unmarked, .address].lazy.compactMap { x in written(hits, hits.map { _ in x }) }.first
+      ?? own(Spelling.allCases) ?? own([.escaped, .plain])
     guard let mine else { return nil }
     pieces += mine
   }
@@ -158,28 +159,25 @@ private func replaced(_ hits: [FindHit], _ words: String, _ p: ParsedText) -> Ta
 }
 
 private enum Spelling: CaseIterable {
-  /// As they are; what would be a mark by itself undone; an address told from what
-  /// follows it; all of them bold (where the letters next to them would make one),
-  /// underlined or code (where they are bold already).
-  case plain, unmarked, address, bold, underlined, code
+  /// As they are; with a `\` where they would be a mark by themselves; an address told from what follows it; a `\` before
+  /// every letter a mark can have (where those next to them would make one).
+  case plain, unmarked, address, escaped
 
   func body(_ s: String) -> String {
     switch self {
     case .plain: return s
     case .unmarked: return plainWords(s)
     case .address: return s.range(of: "^https?://[^>\\s]+$", options: .regularExpression) == nil ? s : "<\(s)>"
-    case .bold, .underlined, .code:
-      let t = trimJSSpace(s), mark = self == .underlined ? "~" : self == .code ? "`" : t.hasPrefix("*") || t.hasSuffix("*") ? "__" : "**"
-      return t.isEmpty ? s : s.replacingOccurrences(of: t, with: mark + t + mark)
+    case .escaped: return s.map { "\\`*_~=[]$#<>|!:-+.)".contains($0) ? "\\\($0)" : String($0) }.joined()
     }
   }
   /// In a cell's source.
   func cell(_ s: String) -> String {
     if self == .unmarked { return plainWords(s, cell: true) }
+    if self == .escaped { return body(s) }
     var out: [unichar] = [], run = 0
-    let marked = self == .code && !s.contains("`")
     for c in body(s).utf16 {
-      if c == 0x7C || (c == 0x60 && !marked) { out += [unichar](repeating: 0x5C, count: run + 1) }
+      if c == 0x7C || c == 0x60 { out += [unichar](repeating: 0x5C, count: run + 1) }
       run = c == 0x5C ? run + 1 : 0
       out.append(c)
     }
@@ -223,6 +221,8 @@ private func rewritten(_ p: ParsedText, _ i: Int, _ hits: [FindHit], _ words: St
       out += copy(at, x.range.location)
       at = NSMaxRange(x.range)
       let words = (x.content.location, NSMaxRange(x.content))
+      // (an escaped letter goes with its `\`)
+      if x.isEscape { out += copy(x.range.location, at); continue }
       var bare = true // its marks hold nothing but the letters
       switch x.kind {
       case .math, .image, .icon, .url, .tag:
@@ -359,8 +359,8 @@ private func reads(_ was: ParsedText, _ i: Int, _ now: ParsedText, _ j: Int, _ w
       let got = seen.look[x].subtracting([.url, .tag]), had = w.look[y].look.subtracting([.url, .tag])
       // (an address may end, not swallow what was none of it)
       if !w.look[y].new { return got == had && (!seen.look[x].contains(.url) || w.look[y].look.contains(.url)) }
-      // what keeps them from being a mark can look heavier; a tag of their own they don't make
-      return got.subtracting([.bold, .underline, .italic, .code, .highlight, .autolink]).isSubset(of: had) && (w.units[y] != 0x23 || !seen.look[x].contains(.tag) || w.look[y].look.contains(.tag))
+      // (a tag of their own they don't make)
+      return got.subtracting(.autolink).isSubset(of: had) && (w.units[y] != 0x23 || !seen.look[x].contains(.tag) || w.look[y].look.contains(.tag))
     }
   }
 }

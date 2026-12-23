@@ -7,7 +7,7 @@
 //! - 目标 = `<模块名>/<名字>`: 念念不忘/<记下的时间，本机时间 YYYY-MM-DD HH:MM；同一分钟有两条时加 :SS，还一样再加毫秒>,
 //!   摸鱼读读 / 好奇看看 / 玩物有志/<名称>, 见字如面/<标题>. A bare 标题 is an article (Bear's links; `#小标题` or `/小标题`
 //!   after it allowed). Names match case-insensitively; two with the same name → the first added.
-//! - Bear's escapes: `\x` before punctuation is x; a name written into a link escapes `\`, `|`, `[`, `]`.
+//! - Bear's escapes: `\x` before punctuation is x (in an article `\[[` is no link, `\![[` sets nothing in); a name written into a link escapes `\`, `|`, `[`, `]`.
 //! - 柚子链接 of a thing (backlinks): the articles (readable, not in the trash) and notes whose text links to or sets
 //!   it in, newest first; a note's also has the notes quoting it (`note_refs`). A locked article's links can't be read;
 //!   linked to, it shows only its title.
@@ -78,6 +78,10 @@ pub fn found_in(text: &str, markdown: bool) -> Vec<Found> {
     let mut out = Vec::new();
     let mut at = 0;
     while let Some(i) = masked[at..].find("[[").map(|i| at + i) {
+        if markdown && tags::escaped(text, i) {
+            at = i + 1;
+            continue;
+        }
         let Some(j) = masked[i + 2..].find("]]").map(|j| i + 2 + j) else { break };
         let inner = &text[i + 2..j];
         if !inner.contains('\n') {
@@ -101,7 +105,7 @@ pub fn found_in(text: &str, markdown: bool) -> Vec<Found> {
             }
             let alias = (cut < inner.len()).then(|| inner[cut + 1..].trim().to_string()).filter(|a| !a.is_empty());
             if !target.trim().is_empty() {
-                out.push(Found { embed: text[..i].ends_with('!'), target: target.trim().to_string(), alias, span: (i + 2, i + 2 + cut) });
+                out.push(Found { embed: text[..i].ends_with('!') && !(markdown && tags::escaped(text, i - 1)), target: target.trim().to_string(), alias, span: (i + 2, i + 2 + cut) });
             }
         }
         at = j + 2;
@@ -481,6 +485,9 @@ mod tests {
         let f = found_in("读 [[摸鱼读读/夜航西飞]] 和 ![[念念不忘/2026-11-02 21:14]]，[[A\\|B|那篇]] `[[不算]]` [[ ]]", true);
         assert_eq!(f.iter().map(|x| (x.embed, x.target.as_str(), x.alias.as_deref())).collect::<Vec<_>>(), [(false, "摸鱼读读/夜航西飞", None), (true, "念念不忘/2026-11-02 21:14", None), (false, "A|B", Some("那篇"))]);
         assert_eq!(found_in("`[[算]]`", false).len(), 1); // a note has no code
+        let f = found_in("\\[[不算]] \\\\[[甲\\\\|字]] \\![[乙]] \\[[[丙]] \\`[[丁]]`", true);
+        assert_eq!(f.iter().map(|x| (x.embed, x.target.as_str(), x.alias.as_deref())).collect::<Vec<_>>(), [(false, "甲\\", Some("字")), (false, "乙", None), (false, "丙", None), (false, "丁", None)]);
+        assert_eq!(found_in("\\[[算]]", false).len(), 1);
         assert_eq!(target_of("玩物有志/风之旅人"), ("games", "风之旅人".into()));
         assert_eq!(target_of("关于慢慢来"), ("articles", "关于慢慢来".into()));
         assert_eq!(target_of("见字如面/关于慢慢来"), ("articles", "关于慢慢来".into()));

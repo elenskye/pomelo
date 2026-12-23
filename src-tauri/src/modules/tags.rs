@@ -3,7 +3,7 @@
 //! - A tag starts with `#` at the start of the text or after whitespace and runs to the next whitespace
 //!   or `#`; trailing `/` is dropped; valid when non-empty, ≤ 50 chars, no leading `/`, no `//` (the
 //!   UI mirrors this). In Markdown (见字如面) code spans, fenced blocks and links (`[label](target)`: a file's name may
-//!   hold ` #`) don't count.
+//!   hold ` #`) don't count, nor does `\#`; in a table's cell a tag ends at a `<br>` too.
 //! - `<tags>` (item, tag) is re-derived from the text on every write; filtering by a tag includes sub-tags.
 //!   Renaming rewrites the items' text (into an existing tag = merge); dragging under another tag is a
 //!   rename too. Deleting takes `#tag` (and sub-tags) out of the text — an item that would be left
@@ -56,12 +56,25 @@ pub struct Token {
     pub tag: String,
 }
 
+/// Whether a `\` makes the punctuation at `i` plain (bear.ts `PUNCT`).
+pub(crate) fn escaped(text: &str, i: usize) -> bool {
+    text.as_bytes()[..i].iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 1
+}
+
+/// Which lines are a table's (articles.rs), for text that may have one.
+fn table_rows(text: &str) -> Vec<bool> {
+    if text.contains('|') { super::articles::table_lines(text).map(|(_, t)| t).collect() } else { vec![] }
+}
+
 /// `text` with code (spans and fenced blocks) blanked out, byte for byte, so offsets still match.
 pub fn mask_code(text: &str) -> String {
+    let rows = table_rows(text);
     let mut out = String::with_capacity(text.len());
     let blank = |s: &str, out: &mut String| out.extend(s.chars().map(|c| if c == '\n' { "\n".to_string() } else { " ".repeat(c.len_utf8()) }));
     let mut fence: Option<String> = None;
-    for line in text.split_inclusive('\n') {
+    for (n, line) in text.split_inclusive('\n').enumerate() {
+        // an escaped backtick opens no code, and closes none in a table's cell
+        let cell = rows.get(n).is_some_and(|&t| t);
         let t = line.trim_start();
         let marker: String = t.chars().take_while(|&c| c == '`' || c == '~').collect();
         if let Some(f) = &fence {
@@ -79,10 +92,15 @@ pub fn mask_code(text: &str) -> String {
         // code spans: a run of backticks up to the same run
         let mut rest = line;
         while let Some(i) = rest.find('`') {
+            if escaped(rest, i) {
+                out.push_str(&rest[..=i]);
+                rest = &rest[i + 1..];
+                continue;
+            }
             out.push_str(&rest[..i]);
             let run = rest[i..].bytes().take_while(|&b| b == b'`').count();
             let after = &rest[i + run..];
-            let close = after.match_indices(&"`".repeat(run)).find(|(j, _)| !after[j + run..].starts_with('`') && (*j == 0 || !after[..*j].ends_with('`')));
+            let close = after.match_indices(&"`".repeat(run)).find(|(j, _)| !after[j + run..].starts_with('`') && (*j == 0 || !after[..*j].ends_with('`')) && !(cell && escaped(after, *j)));
             match close {
                 Some((j, _)) => {
                     blank(&rest[i..i + run + j + run], &mut out);
@@ -99,9 +117,28 @@ pub fn mask_code(text: &str) -> String {
     out
 }
 
+/// `mask_code`, and a table's `<br>`s: each as a space (a tag ends there) and letters (none starts after it).
+fn mask(text: &str) -> String {
+    let mut masked = mask_code(text);
+    if !text.contains('<') {
+        return masked;
+    }
+    let mut at = 0;
+    for (line, row) in text.split_inclusive('\n').zip(table_rows(text)) {
+        for i in (at..at + line.len()).filter(|_| row) {
+            let tag = ["<br>", "<br >", "<br/>", "<br />"].iter().find(|t| masked.get(i..i + t.len()).is_some_and(|s| s.eq_ignore_ascii_case(t)));
+            if let Some(tag) = tag {
+                masked.replace_range(i..i + tag.len(), &format!(" {}", "x".repeat(tag.len() - 1)));
+            }
+        }
+        at += line.len();
+    }
+    masked
+}
+
 /// Where `[label](target)` links are (byte ranges, per line; `![…](…)` pictures too), read the way the page draws them
-/// (bear.ts: a label has no `]`, a target no white space or `)`, then an optional "title"). No tag starts inside one:
-/// `[Report #1.pdf](…)` is a file's name, not a tag.
+/// (bear.ts: a label has no `]` but an escaped one). No tag starts inside one: `[Report #1.pdf](…)` is a file's name, not
+/// a tag.
 fn link_spans(text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     if !text.contains("](") {
@@ -109,40 +146,56 @@ fn link_spans(text: &str) -> Vec<(usize, usize)> {
     }
     let mut base = 0;
     for line in text.split('\n') {
-        let mut from = 0;
-        while let Some(i) = line[from..].find("](").map(|i| from + i) {
-            let after = line[..i].rfind(']').map_or(0, |p| p + 1);
-            let end = line[after..i].find('[').and_then(|o| link_end(line, i + 2).map(|e| (after + o, e)));
-            match end {
-                Some((a, e)) => {
-                    out.push((base + a, base + e));
-                    from = e;
+        let b = line.as_bytes();
+        let (mut i, mut open) = (0, None);
+        while i < b.len() {
+            match b[i] {
+                b'\\' if b.get(i + 1).is_some_and(u8::is_ascii_punctuation) => i += 1,
+                b'[' if open.is_none() => open = Some(i),
+                b']' => {
+                    if let (Some(a), Some((_, end))) = (open.take(), line[i + 1..].starts_with('(').then(|| address(line, i + 2)).flatten()) {
+                        out.push((base + a, base + end));
+                        i = end;
+                        continue;
+                    }
                 }
-                None => from = i + 2,
+                _ => {}
             }
+            i += 1;
         }
         base += line.len() + 1;
     }
     out
 }
 
-/// Where a link ends (after its `)`), `from` being just after `](`.
-fn link_end(line: &str, from: usize) -> Option<usize> {
-    let rest = &line[from..];
-    let stop = rest.find(|c: char| c == ')' || c.is_whitespace()).unwrap_or(rest.len());
-    let tail = &rest[stop..];
-    if tail.starts_with(')') {
-        return Some(from + stop + 1);
+/// Where a link's address ends and where the link does (after its `)`), `from` being just after `](`: bear.ts `ADDRESS`
+/// (no white space; brackets in pairs, one deep), then an optional "title".
+pub(crate) fn address(text: &str, from: usize) -> Option<(usize, usize)> {
+    let b = text.as_bytes();
+    let space = |c: u8| matches!(c, b' ' | b'\t' | b'\n');
+    let (mut i, mut pair) = (from, None);
+    while i < b.len() && b[i] != b')' && !space(b[i]) {
+        if b[i] == b'(' {
+            if let Some(n) = (i + 1..b.len()).find(|&n| matches!(b[n], b'(' | b')') || space(b[n])).filter(|&n| b[n] == b')') {
+                pair = Some(n);
+                i = n;
+            }
+        }
+        i += 1;
     }
-    let t = tail.trim_start().strip_prefix('"')?;
-    let after = t.split_once('"')?.1;
-    after.starts_with(')').then(|| line.len() - after.len() + 1)
+    let tail = text[i..].split('\n').next().unwrap_or("");
+    if tail.starts_with(')') {
+        return Some((i, i + 1));
+    }
+    let titled = tail.trim_start().strip_prefix('"').and_then(|t| t.split_once('"')).filter(|(_, after)| after.starts_with(')'));
+    // else the last pair's `)` was the link's own
+    titled.map(|(_, after)| (i, i + tail.len() - after.len() + 1)).or(pair.map(|p| (p, p + 1)))
 }
 
 pub fn tokens(text: &str, markdown: bool) -> Vec<Token> {
     let masked;
     let text = if markdown {
-        masked = mask_code(text);
+        masked = mask(text);
         masked.as_str()
     } else {
         text
@@ -199,7 +252,7 @@ pub fn tags_in(text: &str, markdown: bool) -> Vec<String> {
 pub fn strip_tag(text: &str, root: &str, markdown: bool) -> String {
     let mut lines = Vec::new();
     // code fences span lines: mask the whole text once, then cut it the same way
-    let masked = if markdown { mask_code(text) } else { text.to_string() };
+    let masked = if markdown { mask(text) } else { text.to_string() };
     let mut at = 0;
     for line in text.split('\n') {
         let shadow = &masked[at..at + line.len()];
@@ -650,6 +703,25 @@ mod tests {
         assert_eq!(replace_tag(&t, "a", "z", true), format!("#z 正文 {file} #z/b"));
         assert_eq!(strip_tag(&t, "a", true), format!("正文 {file}"));
         assert_eq!(strip_tag(&format!("{file} #1.pdf](x"), "1.pdf](x", true), file);
+    }
+
+    #[test]
+    fn escapes_and_breaks() {
+        assert_eq!(tags_in("\\#不是 字 \\#也不是 #是 \\\\ #也是", true), ["是", "也是"]);
+        assert_eq!(tags_in("\\#不是 #是", false), ["是"]);
+        // an escaped backtick opens no code; an escaped bracket no link, one in a label doesn't end it
+        assert_eq!(tags_in("\\`a #甲 \\` `b\\` #乙`", true), ["甲", "乙`"]);
+        assert_eq!(tags_in("\\[a #甲](b) [c\\] #丙](d) #丁", true), ["甲](b)", "丁"]);
+        // brackets in pairs are the address's
+        assert_eq!(tags_in("[a](x_(y) #甲 [b](x_(y)) #乙 [c](x_(y) \"t #u\") #丙", true), ["甲", "乙", "丙"]);
+        // in a cell a tag ends at a line break (none starts there), in the text `<` is a tag's
+        let t = "| #甲<br>乙 | #丙<BR />#丁 | `a\\`#x` |\n|---|---|---|\n| #戊<br>己 |\n\n#庚<br>";
+        assert_eq!(tags_in(t, true), ["甲", "丙", "戊", "庚<br>"]);
+        assert_eq!(replace_tag(t, "甲", "子", true), t.replace("#甲", "#子"));
+        assert_eq!(strip_tag("| #甲<br>乙 |\n|---|", "甲", true), "|<br>乙 |\n|---|");
+        assert_eq!(tags_in("#甲<br>乙", false), ["甲<br>乙"]);
+        assert_eq!(mask(t).len(), t.len());
+        assert_eq!([address("a_(b)) c", 0), address("a_(b) c", 0), address("a_(b \"c\")", 0), address("a b)", 0), address("a", 0)], [Some((5, 6)), Some((4, 5)), Some((4, 9)), None, None]);
     }
 
     #[test]

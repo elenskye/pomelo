@@ -1,5 +1,6 @@
 // What a copy holds: the Markdown of the selection, with the marks of what it starts or ends in the middle of made whole
-// (「丙 丁」 of `**乙丙** 丁` is `**丙** 丁`); both ends in the same words: the words only. docs/editor/bear.md「结论 · 记号」
+// (「丙 丁」 of `**乙丙** 丁` is `**丙** 丁`); both ends in the same words: the words only. A letter made plain keeps its `\`.
+// docs/editor/bear.md「结论 · 记号」
 import Foundation
 
 func copied(_ sel: NSRange, _ p: ParsedText) -> String {
@@ -8,6 +9,12 @@ func copied(_ sel: NSRange, _ p: ParsedText) -> String {
   var from = sel.location, to = NSMaxRange(sel)
   var head = "", tail = ""
   func marks(_ xs: [Inline], _ base: Int, start: Bool) {
+    // between a `\` and its letter: with it from the start (unless that letter is all there is), without it at the end
+    if let x = xs.first(where: { $0.isEscape && base + $0.content.location == (start ? sel.location : NSMaxRange(sel)) }) {
+      let lo = base + x.range.location
+      if !start { to = lo } else if NSMaxRange(sel) > lo + 2 { from = lo }
+      return
+    }
     for x in xs where x.marks.count == 2 && x.marks[0].location == x.range.location {
       let at = start ? sel.location : NSMaxRange(sel)
       let lo = base + x.range.location, hi = base + NSMaxRange(x.range)

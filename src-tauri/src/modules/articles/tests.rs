@@ -25,7 +25,18 @@ fn titles_previews_and_marks() {
     assert_eq!(title_of("| 格外 <BR/> |"), "格外 <BR/>");
     assert_eq!(title_of("| <br> |\n| --- |\n| 下一行 |"), "下一行");
     assert_eq!(preview_of("# 标题\n```\n| <br> |\n| --- |\n```"), "<br>");
-    assert_eq!(strip_marks("a * b ~c~ snake_case `x`"), "a * b c snake_case x");
+    assert_eq!(strip_marks("a * b ~c~ snake_case `x`", false), "a * b c snake_case x");
+    // what a `\` makes plain reads, the `\` doesn't; in code, a formula and an address it is itself
+    assert_eq!(title_of("\\# 不是\\*标题\\* \\#号 #标签"), "# 不是*标题* #号");
+    assert_eq!(title_of("# 第 1\\. 章 \\\\ \\[甲](乙) \\<!-- {\"fold\":true} -->"), "第 1. 章 \\ [甲](乙) <!-- {\"fold\":true} -->");
+    assert_eq!([title_of("\\- 甲"), title_of("1\\. 乙"), title_of("> \\> 丙"), title_of("> \\[!NOTE] 丁"), title_of("\\| 戊 |"), title_of("\\```js")], ["- 甲", "1. 乙", "> 丙", "[!NOTE] 丁", "| 戊 |", "`js"]);
+    assert_eq!(strip_marks("`a\\.b` $\\{x\\}$ \\$5 https://a.b/\\-c C:\\用户 [里\\]面](x_(y)) ![图\\]](a(1).png)完", false), "a\\.b $\\{x\\}$ $5 https://a.b/\\-c C:\\用户 里]面 完");
+    assert_eq!(strip_marks("[[A\\|B]] [[甲\\|乙|丙]] \\[[丁]] \\`戊\\`", false), "A|B 丙 [[丁]] `戊`");
+    assert_eq!(title_of("| a\\|b \\*c\\* | \\\\\\| <br\\> \\` |\n| --- | --- |"), "a|b *c* \\| <br> `");
+    assert_eq!(preview_of("# 题\n甲\\_乙\n```\na\\.b\n```\n丙\\.丁"), "甲_乙 a\\.b 丙.丁");
+    assert_eq!(plain_text("\\# 甲\n```\na\\.b\n```\n乙\\~"), "# 甲\n\na\\.b\n\n乙~");
+    assert_eq!(without_fold("一 \\<!-- {\"fold\":true} -->"), "一 \\<!-- {\"fold\":true} -->");
+    assert_eq!(names_in("[x](报告(1).pdf) ![](图(1).png \"题\") [y](a_(b 后)"), ["报告(1).pdf", "图(1).png", "a_(b"].into_iter().map(String::from).collect::<HashSet<_>>());
     assert_eq!(links_in("见 [[东京的第三天]] 和 [[Rust 笔记|这篇]]，`[[不算]]` [[A\\&B]] [[x \\| y|别名]]"), ["东京的第三天", "Rust 笔记", "A&B", "x | y"]);
     assert!(names("东京的第三天#早上", "东京的第三天") && names("rust 笔记", "Rust 笔记") && !names("东京", "东京的第三天"));
     assert_eq!(encode_name("截图 (1)#.png"), "截图%20%281%29%23.png");

@@ -3,7 +3,7 @@
 // top of the first page, then cut into A4 pages (1 CSS px = 1 pt) line by line: a heading never ends a page, a gap
 // never starts one, a picture / formula / diagram stays whole (scaled to fit the page). Two looks (print.css):
 // 柚儿园 and 印刷. Word gets the same lines as blocks and runs (docx.rs); formulas and diagrams as pictures.
-import { CALLOUTS, LIST, blocks, drawDoc, type Look } from "@/modules/articles/bear";
+import { CALLOUTS, LIST, PICTURE, blocks, codeOf, drawDoc, type Look } from "@/modules/articles/bear";
 import { diagramReady, renderCode, renderMath } from "@/modules/articles/render";
 import { fileSrc, type FileInfo } from "@/shared/attachments/api";
 import { esc } from "@/shared/editor/markdown";
@@ -47,13 +47,13 @@ export function titleIndex(lines: string[]): number {
     const kind = all.find((b) => b.kind !== "quote" && b.from <= i && i <= b.to)?.kind;
     if (kind === "fence") continue;
     if (kind) return -1;
-    const words = lines[i].replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
+    const words = lines[i].replace(PICTURE, "$1");
     if (words !== lines[i]) {
       if (words.trim()) return -1;
       continue;
     }
     const t = lines[i]
-      .replace(/<!--.*?-->\s*$/, "")
+      .replace(/(?<!\\)<!--.*?-->\s*$/, "")
       .replace(/^\s*(>\s*)*/, "")
       .replace(/^#{1,6}\s+/, "")
       .replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "")
@@ -70,7 +70,7 @@ async function lookOf(item: Item, text: string): Promise<Look> {
   const lines = text.split("\n");
   const diagrams = new Map<string, { svg: string } | { error: string }>();
   for (const b of blocks(lines).filter((b) => b.kind === "fence" && b.lang === "mermaid")) {
-    const src = lines.slice(b.from + 1, b.to).join("\n");
+    const src = codeOf(lines, b);
     diagrams.set(src, await diagramReady(src, false));
   }
   const byName = new Map(item.files.map((f) => [f.name, f]));

@@ -281,7 +281,7 @@ pub(super) fn relink(text: &str, mut to: impl FnMut(&str) -> Option<String>) -> 
                 }
             }
         } else {
-            let j = masked[start..].find(|c: char| c == ')' || c.is_whitespace()).map(|j| start + j).unwrap_or(masked.len());
+            let j = tags::address(&masked, start).map(|(end, _)| end).or_else(|| masked[start..].find(|c: char| c == ')' || c.is_whitespace()).map(|j| start + j)).unwrap_or(masked.len());
             (start, j, j)
         };
         let target = &text[from..to_end];
@@ -962,6 +962,7 @@ mod tests {
     #[test]
     fn relinking_and_dates() {
         assert_eq!(relink("![](a%20b.png) `![](a%20b.png)` [x](<a b.png>) [y](https://a.b)", |t| (t == "a b.png").then(|| "c (1).png".into())), "![](c%20%281%29.png) `![](a%20b.png)` [x](c%20%281%29.png) [y](https://a.b)");
+        assert_eq!(relink("[x](报告(1).pdf) ![](图(1).png \"题\")", |t| Some(format!("甲/{t}"))), "[x](甲/报告%281%29.pdf) ![](甲/图%281%29.png \"题\")");
         assert_eq!(stamp_of_time(Ok(std::time::UNIX_EPOCH + std::time::Duration::from_millis(20_406 * 86_400_000 + 3_723_004))).as_deref(), Some("2025-11-14T01:02:03.004Z"));
         assert_eq!(tag_level(" 读书 笔记#1 "), "读书-笔记1");
         assert_eq!(with_tag("# 标题\n正文", "读书"), "# 标题\n#读书\n正文");

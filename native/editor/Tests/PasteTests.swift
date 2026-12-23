@@ -32,23 +32,28 @@ func registerPasteTests() {
   }
   check("paste: links and pictures") {
     try html("<p><a href='https://a.com/x'><u>甲</u></a> <a href='#top'>乙</a> <a href='javascript:x()' style='text-decoration:underline'>丙</a></p>", "[甲](https://a.com/x) 乙 丙")
-    try html("<p>见 <a href='https://zh.wikipedia.org/wiki/A_(b)'>条目</a><sup><a href='https://a.com/#n'>[1]</a></sup></p>", "见 [条目](https://zh.wikipedia.org/wiki/A_%28b%29)[[1](https://a.com/#n)]")
+    try html("<p>见 <a href='https://zh.wikipedia.org/wiki/A_(b)'>条目</a><sup><a href='https://a.com/#n'>[1]</a></sup></p>", "见 [条目](https://zh.wikipedia.org/wiki/A_%28b%29)[\\[1\\]](https://a.com/#n)")
     try html("<p><b>见</b> <a href='https://a.com/x'>https://a.com/x</a></p>", "**见** https://a.com/x")
+    // (only a bare host is the same place with its slash)
+    try html("<p><a href='https://a.com/'>https://a.com</a> <a href='https://a.com/x/'>https://a.com/x</a> <b>一</b></p>", "https://a.com [https://a.com/x](https://a.com/x/) **一**")
     try html("<p><b>见</b> <a href='https://a.com/x'>https://a.com/x</a>这里</p>", "**见** <https://a.com/x>这里")
-    try html("<p>图：<img src='https://a.com/一 二.png' alt='一只 [猫]'><img src='data:image/png;base64,AAAA' alt='x'><img src='https://a.com/b.png'></p>", "图：[一只 ［猫］](https://a.com/一%20二.png)[图片](https://a.com/b.png)")
+    try html("<p>图：<img src='https://a.com/一 二.png' alt='一只 [猫]'><img src='data:image/png;base64,AAAA' alt='x'><img src='https://a.com/b.png'></p>", "图：[一只 [猫\\]](https://a.com/一%20二.png)[图片](https://a.com/b.png)")
     try html("<p>好<img class='emoji' alt='😀' src='https://a.com/1f600.png'><b>呀</b></p>", "好😀**呀**")
-    try html("<p>看!<img src='https://a.com/b.png'></p>", "看**!**[图片](https://a.com/b.png)")
+    try html("<p>看!<img src='https://a.com/b.png'></p>", "看\\![图片](https://a.com/b.png)")
   }
   check("paste: blocks") {
     try html("<h1><b>题</b></h1><p>一</p><p>二<br>三</p><hr><h3>小<i>题</i></h3>", "# 题\n\n一\n\n二\n三\n\n---\n\n### 小*题*")
     try html("<ul><li>一<ul><li>二<ol><li>三</li></ol></li></ul></li><li>四</li></ul>", "- 一\n  - 二\n    1. 三\n- 四")
     try html("<ol start=3><li>一</li><li>二<ol start=5><li>甲</li><li>乙</li></ol></li><li>三</li></ol>", "3. 一\n4. 二\n  1. 甲\n  2. 乙\n5. 三")
+    try html("<ol start='3'><li>一</li><li value='9'>二</li><li>三</li></ol>", "3. 一\n9. 二\n10. 三")
     try html("<ul><li><input type=checkbox checked> 一</li><li><input type=checkbox> 二</li></ul>", "- [x] 一\n- [ ] 二")
     try html("<ul><li><p>一</p><p>二</p></li><li>三<pre><code class='language-js'>a\n  b</code></pre></li></ul>", "- 一\n  二\n- 三\n  ```js\na\n  b\n  ```")
     try html("<blockquote><p>一</p><p>二</p><ul><li>三</li></ul></blockquote><p>四</p>", "> 一\n>\n> 二\n>\n> - 三\n\n四")
     try html("<blockquote><p>一</p><blockquote><p>二</p></blockquote></blockquote>", "> 一\n>\n> > 二")
     try html("<blockquote><p>一</p><pre>x</pre><p>二</p></blockquote>", "> 一\n\n```\nx\n```\n\n> 二")
     try html("<p>一</p><pre>a ``` b\n\n&lt;i&gt;</pre>", "一\n\n````\na ``` b\n\n<i>\n````")
+    // (only the line break right after `<pre>` and the last line's end aren't its own)
+    try html("<p>一</p><pre><code>\n\nx\n\n</code></pre><pre>\n\n\ty\tz\n</pre>", "一\n\n```\n\n\nx\n\n```\n\n```\n\n\ty\tz\n```")
     try html("<p>一<p><b>二</b><li>三", "一\n\n**二**\n\n- 三")
   }
   check("paste: white space and characters") {
@@ -68,25 +73,27 @@ func registerPasteTests() {
     try html("<table><tr><td rowspan=2>甲</td><td>1</td></tr><tr><td>2</td></tr></table>", "| 甲 | 1 |\n| --- | --- |\n|  | 2 |")
     try html("<table><tr><td>只有一格<b>的</b></td></tr></table>", "只有一格**的**")
     try html("<table><tr><td><table><tr><td>甲</td><td>乙</td></tr></table></td><td><p>边上</p></td></tr></table>", "| 甲 | 乙 |\n| --- | --- |\n\n边上")
-    try html("<table><tr><td>写 &lt;br&gt; 和 ` 和 \\</td><td><b>一<br>二</b></td></tr><tr><td>&lt;br&gt;</td><td><b>一<br>二</b></td></tr></table>", "| 写 **<**br> 和 \\` 和 \\ | 一<br>二 |\n| --- | --- |\n| **<**br> | **一**<br>**二** |")
+    try html("<table><tr><td>写 &lt;br&gt; 和 ` 和 \\</td><td><b>一<br>二</b></td></tr><tr><td>&lt;br&gt;</td><td><b>一<br>二</b></td></tr></table>", "| 写 <br\\> 和 \\` 和 \\ | 一<br>二 |\n| --- | --- |\n| <br\\> | **一**<br>**二** |")
   }
   check("paste: letters that would be marks") {
     // (with a bold word, so that it is more than plain text)
     let cases: [(String, String)] = [
-      ("**星号**", "__**__星号**"), ("__init__", "**__**init__"), ("2*3*4", "2__*__3*4"), ("_a_", "**_**a_"), ("~~a~~", "**~~**a~~"), ("~a~", "**~**a~"),
-      ("a==b==c", "a**==**b==c"), ("用 `a` 写", "用 **`**a` 写"), ("[a](b)", "**[**a](b)"), ("[[a]]", "**[[**a]]"), ("[^1]", "**[**^1]"), ("![a](b)", "**![**a](b)"),
-      ("$x$", "**$**x$"), ("&lt;https://a.com>", "**<**https://a.com>"), (":pm-cat:", "**:**pm-cat:"), ("说 #标签", "说 **#**标签"),
-      ("# 一", "**#** 一"), ("- 一", "**-** 一"), ("+ 一", "**+** 一"), ("* 一", "__*__ 一"), ("12. 一", "**12.** 一"), ("> 一", "**>** 一"), ("---", "**---**"), ("***", "__***__"),
-      ("- - -", "**-** - -"), ("```js", "**```**js"), ("~~~", "**~~~**"), ("$$", "**$$**"), ("$$x$$", "**$$**x$$"), ("[^1]: 注", "**[**^1]: 注"), ("![[a]]", "!**[[**a]]"),
-      ("一 &lt;!-- {\"fold\":true} -->", "一 **<**!-- {\"fold\":true} -->"),
+      ("**星号**", "\\**星号**"), ("__init__", "\\__init__"), ("2*3*4", "2\\*3*4"), ("_a_", "\\_a_"), ("~~a~~", "\\~~a~~"), ("~a~", "\\~a~"),
+      ("a==b==c", "a\\==b==c"), ("用 `a` 写", "用 \\`a` 写"), ("[a](b)", "\\[a](b)"), ("[[a]]", "\\[[a]]"), ("[^1]", "\\[^1]"), ("![a](b)", "!\\[a](b)"),
+      ("$x$", "\\$x$"), ("&lt;https://a.com>", "\\<https://a.com>"), (":pm-cat:", "\\:pm-cat:"), ("说 #标签", "说 \\#标签"),
+      ("# 一", "\\# 一"), ("- 一", "\\- 一"), ("+ 一", "\\+ 一"), ("* 一", "\\* 一"), ("12. 一", "12\\. 一"), ("3) 一", "3\\) 一"), ("> 一", "\\> 一"), ("---", "\\---"), ("***", "\\***"),
+      ("- - -", "\\- - -"), ("```js", "\\```js"), ("~~~", "\\~~~"), ("$$", "\\$$"), ("$$x$$", "\\$\\$x$$"), ("[^1]: 注", "\\[^1]: 注"), ("![[a]]", "!\\[[a]]"),
+      ("一 &lt;!-- {\"fold\":true} -->", "一 \\<!-- {\"fold\":true} -->"),
+      ("\\*一 \\# \\\\", "\\\\*一 \\\\# \\\\\\"), ("**一\\**", "\\*\\*一\\\\**"),
       // nothing to keep apart
       ("a_b_c 2 * 3 $5 和 $6 C# x < y [注] ~5 1.5 #", "a_b_c 2 * 3 $5 和 $6 C# x < y [注] ~5 1.5 #"), ("| a |", "| a |"), ("https://a.com/a_b_*c*", "https://a.com/a_b_*c*"),
+      ("C:\\Users\\文件 \\d+", "C:\\Users\\文件 \\d+"), ("一\\", "一\\"),
     ]
     for (a, b) in cases { try html("<p>\(a)</p><p><b>粗</b></p>", b + "\n\n**粗**") }
-    try html("<p><b>a *b* c</b></p>", "**a ~*~b* c**")
-    try html("<p><b>粗</b><br>| a |<br>|---|</p>", "**粗**\n| a |\n**|**---|")
-    try html("<ul><li>[ ] 一</li><li># 二</li><li>- 三</li></ul>", "- **[** ] 一\n- # 二\n- - 三")
-    try html("<blockquote><p>[!NOTE]</p><p>&gt; 一</p></blockquote>", "> **[**!NOTE]\n>\n> **>** 一")
+    try html("<p><b>a *b* c</b></p>", "**a \\*b* c**")
+    try html("<p><b>粗</b><br>| a |<br>|---|</p>", "**粗**\n| a |\n\\|---|")
+    try html("<ul><li>[ ] 一</li><li># 二</li><li>- 三</li></ul>", "- \\[ ] 一\n- # 二\n- - 三")
+    try html("<blockquote><p>[!NOTE]</p><p>&gt; 一</p></blockquote>", "> \\[!NOTE]\n>\n> \\> 一")
   }
   check("paste: formulas") {
     let katex = { (tex: String, display: Bool) in "\(display ? "<span class=\"katex-display\">" : "")<span class=\"katex\"><span class=\"katex-mathml\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><semantics><mrow><mi>E</mi><mspace/><mo>=</mo></mrow><annotation encoding=\"application/x-tex\">\(tex)</annotation></semantics></math></span><span class=\"katex-html\" aria-hidden=\"true\"><span class=\"mord\">E</span></span></span>\(display ? "</span>" : "")" }
@@ -193,7 +200,7 @@ private func registerPasteboardTests() {
       add(s + "\n", [.font: r == 0 ? bold : plain, .paragraphStyle: style { $0.textBlocks = [NSTextTableBlock(table: table, startingRow: r, rowSpan: 1, startingColumn: c, columnSpan: 1)] }])
     }
     add("完")
-    let want = "## 大题\n\n看 [这里](https://a.com/x) 和 `f(x)`、~~删~~\n__*__一*\n\n- 甲\n  1. **乙**\n\n| 名 | 数 |\n| --- | --- |\n| a\\|b | 1<br>2 |\n\n完"
+    let want = "## 大题\n\n看 [这里](https://a.com/x) 和 `f(x)`、~~删~~\n\\*一*\n\n- 甲\n  1. **乙**\n\n| 名 | 数 |\n| --- | --- |\n| a\\|b | 1<br>2 |\n\n完"
     try equal(markdown(from: all), want)
     try equal(markdown(from: NSAttributedString(string: "let a = 1\nb()", attributes: [.font: mono])), nil)
     try equal(markdown(from: NSAttributedString(string: "一\n二", attributes: [.font: plain])), nil)
@@ -213,6 +220,16 @@ private func registerPasteboardTests() {
       try equal(linked(u, over: w), nil, "\(u) over \(w)")
     }
   }
+  check("copy: letters made plain") {
+    let s = "\\*一\\* **二\\*三**", p = ParsedText(s)
+    func got(_ a: Int, _ b: Int) -> String { copied(NSRange(location: a, length: b - a), p) }
+    try equal(got(1, 5), "\\*一\\*")
+    try equal(got(1, 2), "*")
+    try equal(got(1, 4), "\\*一")
+    try equal(got(2, 5), "一\\*")
+    try equal(got(5, 11), " **二\\***")
+    try equal(got(10, 14), "**\\*三**")
+  }
   check("paste: a page of anything is read") {
     var g = Seeded(71)
     let bits = ["<", ">", "<b", "</b>", "<p>", "</p>", "<li>", "<ul>", "</ul>", "<table>", "<tr>", "<td>", "</td>", "</table>", "&", "&#", "&#x", "&amp", ";", "\"", "'", "=", " ", "一", "a", "<!--", "-->", "<!", "<pre>", "<code>", "</pre>", "style='", "<h2>", "<a href=", "https://a.com", "<img src=", "*", "`", "|", "\n", "<script>", "</script>", "<blockquote>", "\u{200D}", "😀"]
@@ -231,7 +248,6 @@ private func registerRandomPasteTests() {
   check("paste: random rich text reads the same") {
     var g = Seeded(20261223)
     let words = ["柚子", "甲乙丙", "a", "Bear", "2.5", "，", "。", " ", "  ", "😀", "👨‍👩‍👧", "é", "*", "**", "_", "__", "~", "~~", "==", "`", "``", "[", "]", "[[", "]]", "(", ")", "](", "$", "$$", "#", "# ", "- ", "1. ", "> ", "|", "\\", "<br>", "<", ">", "!", "https://a.com/b", ":pm-cat:", "---", "[x] ", "🟢", "```", "<!-- {\"fold\":true} -->"]
-    let odd = CharacterSet(charactersIn: "*_~=`[]$#-.>|<!:1234567890+")
     let tags: [(Look, String, String)] = [(.bold, "<b>", "</b>"), (.italic, "<em>", "</em>"), (.underline, "<u>", "</u>"), (.strike, "<s>", "</s>"), (.highlight, "<mark>", "</mark>"), (.code, "<code>", "</code>"), (.link, "<a href=\"https://a.com/x\">", "</a>")]
     var exact = (0, 0), all = (0, 0), gone = 0
     for round in 0..<(ProcessInfo.processInfo.environment["MANY_PASTES"] == nil ? 3000 : 60000) {
@@ -259,20 +275,19 @@ private func registerRandomPasteTests() {
       let got = Array(part.units)
       try equal(String(decoding: got.map { seen.units[$0] }, as: UTF16.self), String(decoding: units[a..<b], as: UTF16.self), "\(page)\n\(md)")
       try expect(parts.count == (kind == 3 ? 5 : 2), "more lines or cells: \(md)")
-      // never so: a look nobody gave a letter, but on one that would be a mark
-      // (or the h an address begins with)
+      // never so: a look nobody gave a letter
       var clean = true, lost = false
       for (k, i) in got.enumerated() where !isJSSpace(units[a + k]) {
         var want = look[a + k]
         let c = units[a + k]
         if !want.isDisjoint(with: [.link, .strike]) { want.remove(.underline) }
-        if c == 0x5D { want.remove(.link) }
+        if c == 0x5D, want.contains(.code) { want.remove(.link) }
         let had = seen.look[i].subtracting([.url, .autolink])
         if had == want { continue }
         clean = false
         if !want.isSubset(of: had) { lost = true }
         let more = had.subtracting(want)
-        try expect(more.isEmpty || literal && more.isSubset(of: [.bold, .underline, .italic, .code, .highlight]) && (UnicodeScalar(c).map(odd.contains) == true || c == 0x68), "\(String(UnicodeScalar(c) ?? "?")) is \(had.rawValue), not \(want.rawValue)\n\(page)\n\(md)")
+        try expect(more.isEmpty, "\(String(UnicodeScalar(c) ?? "?")) is \(had.rawValue), not \(want.rawValue)\n\(page)\n\(md)")
       }
       if literal { all.1 += 1 } else { all.0 += 1 }
       if literal { if clean { exact.1 += 1 } } else if clean { exact.0 += 1 }

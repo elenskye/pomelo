@@ -16,6 +16,7 @@ func registerParserTests() {
   check("parse/line-index-and-cow", testLineIndexAndCoW)
   check("parse/incremental-edge-cases", testIncrementalEdgeCases)
   check("parse/fuzz-random-edits", testFuzzRandomEdits)
+  check("parse/fuzz-block-lines", testFuzzBlockLines)
   check("parse/bench-60k", testBench60k)
 }
 
@@ -73,8 +74,8 @@ private func testInlineBasic() throws {
     try equal(r[1].marks.map { sub(s, $0) }, ["[[a\\|b|", "]]"])
     try equal(sub(s, r[1].content), "别名")
     try equal(r[2].kind, .wiki(target: "x*y", alias: nil))
-    // bear.ts `/(?<!\\)\|/` does NOT split at `\\|`; then `\\` unescapes to `\` leaving `k\|m`
-    try equal(r[3].kind, .wiki(target: "k\\|m", alias: nil))
+    // the backslash is the escaped one, not the `|`
+    try equal(r[3].kind, .wiki(target: "k\\", alias: "m"))
   }
 
   // Footnote ref
@@ -455,6 +456,13 @@ private func testFoldRange() throws {
   try equal(foldRange(p, line: 9), 10..<11)  // - 子项1 (col 2) folds \t- 孙项 (col 4)
   try equal(foldRange(p, line: 14), nil)     // - 兄弟项 has no deeper children
   try equal(foldRange(p, line: 15), nil)     // heading inside quote cannot fold
+  // a block that starts among an item's deeper lines goes with it whole, one below them doesn't
+  let table = "- 项\n  | A |\n  | --- |\n| B |\n后面"
+  try equal(foldRange(ParsedText(table), line: 0), 1..<4)
+  try equal(foldRange(ParsedText("- 项\n  $$\nx\n  $$\n后面"), line: 0), 1..<4)
+  try equal(foldRange(ParsedText("- 项\n  ```\nx\n\n  ```\n  后面\n完"), line: 0), 1..<6)
+  try equal(foldRange(ParsedText("- 项\n| A |\n| --- |\n  | B |"), line: 0), nil)
+  try equal(foldRange(ParsedText("- - -\n  下面"), line: 0), nil)
 }
 
 private func testMarkedFolds() throws {
@@ -585,6 +593,17 @@ private func testIncrementalEdgeCases() throws {
   try verify(&t, NSRange(location: 6, length: 7), "hello", "break table sep")
   try equal(t.blocks, [])
 
+  // A block between a head and its separator, gone again: the table is back. A block's first line made the quote's, the row's.
+  var back = ParsedText("| a |\n| --- |\n| b |")
+  try verify(&back, NSRange(location: 6, length: 0), "$$x$$\n", "a formula under a table's head")
+  try equal(back.blocks, [Block(kind: .math, lines: 1..<2)])
+  try verify(&back, NSRange(location: 6, length: 6), "", "and gone")
+  try equal(back.blocks, [Block(kind: .table, lines: 0..<3)])
+  var more = ParsedText("> 一\n$$x$$\n| a |\n| - |\n```\nx\n```")
+  try verify(&more, NSRange(location: more.starts[1], length: 0), "> ", "a formula into the quote above")
+  try verify(&more, NSRange(location: more.starts[4], length: 0), "|", "a fence's first line into the table above")
+  try equal(more.blocks, [Block(kind: .quote(callout: nil, folded: false), lines: 0..<2), Block(kind: .table, lines: 2..<5), Block(kind: .fence(lang: ""), lines: 6..<7)])
+
   // 5. Interior edits in table, quote, fence, math
   var interior = ParsedText("| a |\n| --- |\n| b |\n| c |\n\n> [!TIP]\n> q1\n> q2\n\n```\ncode1\n```\n\n$$\nm1\n$$")
   try verify(&interior, NSRange(location: interior.starts[2] + 2, length: 1), "**B**", "edit table body row")
@@ -710,6 +729,34 @@ private func testFuzzRandomEdits() throws {
         var y = oldLines[i - deltaLines]; y.block = nil
         if x != y { throw Failure(what: "seed=\(seed) step=\(step) line \(i) after touched changed") }
       }
+    }
+  }
+}
+
+/// Whole lines that begin, end or hold blocks, put in, taken out, moved in and joined: where one block ends another's
+/// lines may start, or a table come back.
+private func testFuzzBlockLines() throws {
+  let bits = ["$$", "$$x$$", "$$x", "x$$", "```", "```js", "~~~", "````", "| 甲 | 乙 |", "| 甲", "|", "| --- | --- |", "|---|", "---", "- | -", ":-:", "> 一", "> [!TIP] 二", ">", "> | 甲 |", "> $$", "> ```", "", "  ", "字", "  缩进", "- 项", "  - 项", "# 题", "\\| 甲 |", "\\$$", "\\> 一", "* * *"]
+  let ends = ["", " ", "  ", "$$", "|", ">", "`", "-", "\\"]
+  for seed in 1...600 {
+    var g = Seeded(UInt64(seed * 104729))
+    var p = ParsedText((0..<Int.random(in: 1...10, using: &g)).map { _ in bits.randomElement(using: &g)! }.joined(separator: "\n"))
+    for step in 0..<80 {
+      let n = p.lines.count, i = Int.random(in: 0..<n, using: &g), r = p.lineRange(i), was = p.string.copy() as! String
+      let last = min(n - 1, i + Int.random(in: 0...3, using: &g)), whole = NSRange(location: r.location, length: NSMaxRange(p.lineRange(last)) - r.location)
+      let edit: (NSRange, String) = switch Int.random(in: 0..<(n > 14 ? 9 : 7), using: &g) {
+      case 0, 1: (NSRange(location: r.location, length: 0), bits.randomElement(using: &g)! + "\n")
+      case 2: (NSRange(location: NSMaxRange(r), length: 0), "\n" + bits.randomElement(using: &g)! + "\n" + bits.randomElement(using: &g)!)
+      case 3: (whole, bits.randomElement(using: &g)!)
+      case 4: (NSRange(location: r.location, length: 0), ends.randomElement(using: &g)!)
+      case 5: (NSRange(location: NSMaxRange(r), length: 0), ends.randomElement(using: &g)!)
+      // joined with the next; its first letter gone; the lines gone
+      case 6: i + 1 < n ? (NSRange(location: NSMaxRange(r), length: 1), "") : (NSRange(location: r.location, length: min(1, r.length)), "")
+      default: (NSRange(location: whole.location, length: min(whole.length + 1, p.string.length - whole.location)), "")
+      }
+      p.replace(edit.0, with: edit.1)
+      let now = p.string as String
+      try expect(p == ParsedText(now), "seed \(seed) step \(step): \(edit.0) became \(edit.1.debugDescription) in\n\(was.debugDescription)\nnow\n\(now.debugDescription)")
     }
   }
 }

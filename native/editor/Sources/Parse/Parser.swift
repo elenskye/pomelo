@@ -103,18 +103,17 @@ struct ParsedText: Equatable {
     // Determine the earliest line index that must be reparsed (always a clean block boundary in `blocks`),
     // reading existing `lines`/`blocks` in place before mutating them (no CoW copy).
     var start = firstOld
-    if let bIdx = lines[firstOld].block {
-      start = min(start, blocks[bIdx].lines.lowerBound)
-    } else if firstOld > 0 {
-      if let prevB = lines[firstOld - 1].block {
+    if let bIdx = lines[firstOld].block { start = blocks[bIdx].lines.lowerBound }
+    // Whatever that line was (a block's first too), it may now go on with the table or the quote above it, or be the
+    // separator under a table's head.
+    if start == firstOld, start > 0 {
+      if let prevB = lines[start - 1].block {
         switch blocks[prevB].kind {
-        case .table, .quote:
-          start = min(start, blocks[prevB].lines.lowerBound)
-        case .fence, .math:
-          break
+        case .table, .quote: start = blocks[prevB].lines.lowerBound
+        case .fence, .math: break
         }
-      } else if startsWithPipe(doc, in: NSRange(location: starts[firstOld - 1], length: lines[firstOld - 1].length)) {
-        start = min(start, firstOld - 1)
+      } else if startsWithPipe(doc, in: NSRange(location: starts[start - 1], length: lines[start - 1].length)) {
+        start -= 1
       }
     }
 
@@ -381,7 +380,7 @@ struct ParsedText: Equatable {
     let lineNS = doc.substring(with: NSRange(location: starts[i], length: length)) as NSString
     var inlines: [Inline] = []
     for sp in cellSpans(lineNS) {
-      let cellInlines = parseInline(lineNS, in: sp.words)
+      let cellInlines = parseInline(lineNS, in: sp.words, cell: NSMaxRange(sp.words))
       if !cellInlines.isEmpty { inlines.append(contentsOf: cellInlines) }
     }
     return Line(length: length, kind: .tableRow(head: head), quote: nil, callout: nil, marks: [], fold: nil, inlines: inlines, block: block)

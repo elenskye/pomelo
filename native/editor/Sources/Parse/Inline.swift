@@ -99,17 +99,15 @@ private func hexVal(_ b: UInt8) -> UInt8? {
 }
 
 /// Inside of `[[…]]`: (target with \x escapes undone, alias if an unescaped `|` was present, UTF-16 pipe offset or nil).
-/// Follows bear.ts `wikiParts`: first `|` not immediately preceded by `\`.
+/// Follows bear.ts `wikiParts`: the first `|` that is not escaped.
 func wikiParts(_ s: NSString, in range: NSRange) -> (target: String, alias: String?, pipeOffset: Int?) {
   let start = range.location
   let end = range.upperBound
   var pipe: Int? = nil
   var i = start
   while i < end {
-    if s.character(at: i) == 0x7C && (i == start || s.character(at: i - 1) != 0x5C) {
-      pipe = i - start
-      break
-    }
+    if s.character(at: i) == 0x5C, i + 1 < end, isASCIIPunct(s.character(at: i + 1)) { i += 2; continue }
+    if s.character(at: i) == 0x7C { pipe = i - start; break }
     i += 1
   }
   let rawEnd = pipe.map { start + $0 } ?? end
@@ -130,6 +128,16 @@ func wikiParts(_ s: NSString, in range: NSRange) -> (target: String, alias: Stri
   let target = String(utf16CodeUnits: out, count: out.count)
   let alias: String? = pipe.map { s.substring(with: NSRange(location: start + $0 + 1, length: end - (start + $0 + 1))) }
   return (target, alias, pipe)
+}
+
+/// The backslashes in `r` that only escape what follows them, offsets in `s`: a `[[name]]`'s, a file's label's.
+func escapes(_ s: NSString, in r: NSRange) -> [NSRange] {
+  var out: [NSRange] = [], i = r.location
+  while i + 1 < NSMaxRange(r) {
+    if s.character(at: i) == 0x5C, isASCIIPunct(s.character(at: i + 1)) { out.append(NSRange(location: i, length: 1)); i += 1 }
+    i += 1
+  }
+  return out
 }
 
 /// The modules a link's target can name, 见字如面 (a bare title) left out. shared/links/links.ts `KINDS`.
@@ -156,33 +164,49 @@ private let highlightTints: [String: String] = [
   "🟣": "grape",
 ]
 
-// Compiled INLINE regex matching bear.ts's exact order and capture group numbers (1..21).
-private let inlineRegex: NSRegularExpression = {
+// What the expressions are made of (bear.ts, the same names).
+private let punct = "[!-/:-@\\[-`\\{-~]"
+private let breakTag = "<[bB][rR] ?/?>"
+/// One step through words: an escape, or any one character but `not` and a line's end.
+private func step(_ not: String = "", _ punct: String = punct, end: String = "\\n\\r\\u2028\\u2029") -> String { "(?:\\\\\(punct)|[^\\\\\(end)\(not)]|\\\\(?!\(punct)))" }
+private let label = "\(step("\\]", end: ""))*"
+private let linkAddress = "(?:\\([^() \\t\\n]*\\)|[^) \\t\\n])"
+private let title = "(?:[\(jsSpaceChars)]+\"[^\"]*\")?"
+
+/// bear.ts IMAGE_ONLY: 1 the words, 2 the address.
+let imageOnlyRegex = try! NSRegularExpression(pattern: "^[\(jsSpaceChars)]*!\\[(\(label))\\]\\((\(linkAddress)+)\(title)\\)[\(jsSpaceChars)]*\\z")
+
+// bear.ts `constructs`: the same order and capture groups (1..21; an escape has none).
+private let inlineRegex = constructs(cell: false), cellRegex = constructs(cell: true)
+private func constructs(cell: Bool) -> NSRegularExpression {
   let s = jsSpaceChars
   let ns = "[^\(s)]"
-  let dot = "[^\\n\\r\\u2028\\u2029]"
+  let punct = cell ? "(?!\(breakTag))\(punct)" : punct
+  let any = step("", punct), last = step(s, punct)
+  let opens = "(?<!(?<!\\\\)(?:\\\\\\\\){0,9}`)(`+)(?!`)"
   // 1,2: code  3: math  4,5: image  6: wiki  7: footnote  8,9: link  10,11: bold  12: strike
   // 13,14: highlight  15: italic(*)  16: italic(_)  17: underline(~)  18: autolink  19: icon  20: tag  21: url
   let parts = [
-    "(?<!`)(`+)(?!`)(\(dot)+?)(?<!`)\\1(?!`)",
-    "\\$(?=\(ns))([^$\\n]*?\(ns))\\$(?![0-9])",
-    "!\\[([^\\]]*)\\]\\(([^) \\t\\n]*)(?:[\(s)]+\"[^\"]*\")?\\)",
+    "\\\\\(punct)",
+    cell ? "\(opens)((?:\\\\.|[^\\\\`\\n\\r\\u2028\\u2029]|(?!\\1(?!`))`+(?!`))+?)\\1(?!`)" : "\(opens)([^\\n\\r\\u2028\\u2029]+?)(?<!`)\\1(?!`)",
+    "\\$(?=\(ns))(\(step("$", punct, end: "\\n"))*?\(step("$\(s)", punct, end: "")))\\$(?![0-9])",
+    "!\\[(\(label))\\]\\((\(linkAddress)*)\(title)\\)",
     "\\[\\[([^\\]\\n]+)\\]\\]",
     "\\[\\^([^\\]\(s)]+)\\]",
-    "\\[([^\\]]*)\\]\\(([^) \\t\\n]*)(?:[\(s)]+\"[^\"]*\")?\\)",
-    "(\\*\\*|__)(?=\(ns))(\(dot)*?\(ns))\\10",
-    "~~(?=\(ns))(\(dot)*?\(ns))~~",
-    "==(?=\(ns))(🟢|🔴|🔵|🟡|🟣)?(\(dot)*?\(ns))==",
-    "\\*(?=[^\(s)\\*])(\(dot)*?[^\(s)\\*])\\*(?!\\*)",
-    "(?<![\\p{L}\\p{N}_])_(?=\(ns))(\(dot)*?\(ns))_(?![\\p{L}\\p{N}_])",
-    "(?<!~)~(?=[^\(s)~])([^~]*?[^\(s)~])~(?!~)",
+    "\\[(\(label))\\]\\((\(linkAddress)*)\(title)\\)",
+    "(\\*\\*|__)(?=\(ns))(\(any)*?\(last))\\10",
+    "~~(?=\(ns))(\(any)*?\(last))~~",
+    "==(?=\(ns))(🟢|🔴|🔵|🟡|🟣)?(\(any)*?\(last))==",
+    "\\*(?=[^\(s)\\*])(\(any)*?\(step("\(s)*", punct)))\\*(?!\\*)",
+    "(?<![\\p{L}\\p{N}_])_(?=\(ns))(\(any)*?\(last))_(?![\\p{L}\\p{N}_])",
+    "(?<!~)~(?=[^\(s)~])(\(step("~", punct, end: ""))*?\(step("\(s)~", punct, end: "")))~(?!~)",
     "<(https?://[^>\(s)]+)>",
     ":pm-([a-z0-9-]+):",
-    "(?<=^|[\(s)])#([^\(s)#]+)",
+    "(?<=^|[\(s)])#(\(cell ? "(?:(?!\(breakTag))[^\(s)#])+" : "[^\(s)#]+"))",
     "(?<![A-Za-z0-9_/])((?:https?://|www\\.)[^\(s)<>\"'，。；！？、）】」』]+)",
   ]
   return try! NSRegularExpression(pattern: parts.joined(separator: "|"), options: [])
-}()
+}
 
 /// Cheap scan: true only if `range` contains a character that can trigger at least one INLINE alternative.
 func mayHaveInline(_ line: NSString, in range: NSRange) -> Bool {
@@ -200,6 +224,7 @@ func mayHaveInline(_ line: NSString, in range: NSRange) -> Bool {
          0x3D, // =
          0x3C, // <
          0x3A, // :  (covers :pm-icon:, http://, https://)
+         0x5C, // \
          0x23: // #
       return true
     case 0x77: // 'w' — only trigger for literal "www."
@@ -224,14 +249,15 @@ private func isTrailingURLPunct(_ c: unichar) -> Bool {
   }
 }
 
-/// Parse inline constructs inside `range` of `line`. Returned ranges are relative to `line` (UTF-16).
-func parseInline(_ line: NSString, in range: NSRange, link: Bool = false) -> [Inline] {
+/// Parse inline constructs inside `range` of `line`. Returned ranges are relative to `line` (UTF-16). `cell`: where the
+/// words of the table cell they are in end (a `<br>` ends a tag there; the escapes the cell reads as its own, CellText, are none).
+func parseInline(_ line: NSString, in range: NSRange, link: Bool = false, cell: Int? = nil) -> [Inline] {
   guard range.length > 0, mayHaveInline(line, in: range) else { return [] }
   // Match on the exact slice so ^/$/lookarounds match JS's `text.slice(...).matchAll(INLINE)` and an NSMutableString
   // backing a large document is never bridged in full.
   let subStr = line.substring(with: range)
   let subNS = subStr as NSString
-  let matches = inlineRegex.matches(in: subStr, options: [], range: NSRange(location: 0, length: range.length))
+  let matches = (cell == nil ? inlineRegex : cellRegex).matches(in: subStr, options: [], range: NSRange(location: 0, length: range.length))
   if matches.isEmpty { return [] }
   let base = range.location
   @inline(__always) func shift(_ r: NSRange) -> NSRange { NSRange(location: r.location + base, length: r.length) }
@@ -240,6 +266,13 @@ func parseInline(_ line: NSString, in range: NSRange, link: Bool = false) -> [In
 
   for m in matches {
     let all = shift(m.range(at: 0))
+    if line.character(at: all.location) == 0x5C {
+      let end = cell ?? line.length
+      var next = all.location + 1
+      while next < end, line.character(at: next) == 0x5C { next += 1 }
+      if cell == nil || next == end || ![0x7C, 0x60].contains(line.character(at: next)) { out.append(.escape(all.location)) }
+      continue
+    }
     let r1 = m.range(at: 1)
     if r1.location != NSNotFound {
       // `code`
@@ -279,16 +312,7 @@ func parseInline(_ line: NSString, in range: NSRange, link: Bool = false) -> [In
         let head = linkModule(target).map { startsWith(subNS, r6, "\($0)/") ? $0.utf16.count + 1 : 0 } ?? 0
         let open = NSRange(location: all.location, length: 2 + head)
         let words = NSRange(location: open.upperBound, length: sr6.length - head)
-        var escapes: [NSRange] = []
-        var i = words.location
-        while i + 1 < words.upperBound {
-          if line.character(at: i) == 0x5C, isASCIIPunct(line.character(at: i + 1)) {
-            escapes.append(NSRange(location: i, length: 1))
-            i += 1
-          }
-          i += 1
-        }
-        out.append(Inline(kind: .wiki(target: target, alias: nil), range: all, content: words, marks: [open, close], atoms: [], children: [], escapes: escapes))
+        out.append(Inline(kind: .wiki(target: target, alias: nil), range: all, content: words, marks: [open, close], atoms: [], children: [], escapes: escapes(line, in: words)))
       }
       continue
     }
@@ -311,7 +335,7 @@ func parseInline(_ line: NSString, in range: NSRange, link: Bool = false) -> [In
       let atomLen = all.upperBound - 1 - atomStart // right before `)`
       let atoms = atomLen > 0 ? [NSRange(location: atomStart, length: atomLen)] : []
       let href = subNS.substring(with: r9)
-      let children = parseInline(line, in: sr8, link: true)
+      let children = parseInline(line, in: sr8, link: true, cell: cell)
       out.append(Inline(kind: .link(href: href), range: all, content: sr8, marks: [open, close], atoms: atoms, children: children))
       continue
     }
@@ -321,7 +345,7 @@ func parseInline(_ line: NSString, in range: NSRange, link: Bool = false) -> [In
       let sr10 = shift(r10)
       let sr11 = shift(m.range(at: 11))
       let close = NSRange(location: all.upperBound - sr10.length, length: sr10.length)
-      let children = parseInline(line, in: sr11, link: link)
+      let children = parseInline(line, in: sr11, link: link, cell: cell)
       out.append(Inline(kind: .bold, range: all, content: sr11, marks: [sr10, close], atoms: [], children: children))
       continue
     }
@@ -331,7 +355,7 @@ func parseInline(_ line: NSString, in range: NSRange, link: Bool = false) -> [In
       let sr12 = shift(r12)
       let open = NSRange(location: all.location, length: 2)
       let close = NSRange(location: all.upperBound - 2, length: 2)
-      let children = parseInline(line, in: sr12, link: link)
+      let children = parseInline(line, in: sr12, link: link, cell: cell)
       out.append(Inline(kind: .strike, range: all, content: sr12, marks: [open, close], atoms: [], children: children))
       continue
     }
@@ -344,7 +368,7 @@ func parseInline(_ line: NSString, in range: NSRange, link: Bool = false) -> [In
       let tint = r13.location != NSNotFound ? highlightTints[subNS.substring(with: r13)] : nil
       let open = NSRange(location: all.location, length: 2 + patchLen)
       let close = NSRange(location: all.upperBound - 2, length: 2)
-      let children = parseInline(line, in: sr14, link: link)
+      let children = parseInline(line, in: sr14, link: link, cell: cell)
       out.append(Inline(kind: .highlight(tint: tint), range: all, content: sr14, marks: [open, close], atoms: [], children: children))
       continue
     }
@@ -354,7 +378,7 @@ func parseInline(_ line: NSString, in range: NSRange, link: Bool = false) -> [In
       let sr15 = shift(r15)
       let open = NSRange(location: all.location, length: 1)
       let close = NSRange(location: all.upperBound - 1, length: 1)
-      let children = parseInline(line, in: sr15, link: link)
+      let children = parseInline(line, in: sr15, link: link, cell: cell)
       out.append(Inline(kind: .italic, range: all, content: sr15, marks: [open, close], atoms: [], children: children))
       continue
     }
@@ -364,7 +388,7 @@ func parseInline(_ line: NSString, in range: NSRange, link: Bool = false) -> [In
       let sr16 = shift(r16)
       let open = NSRange(location: all.location, length: 1)
       let close = NSRange(location: all.upperBound - 1, length: 1)
-      let children = parseInline(line, in: sr16, link: link)
+      let children = parseInline(line, in: sr16, link: link, cell: cell)
       out.append(Inline(kind: .italic, range: all, content: sr16, marks: [open, close], atoms: [], children: children))
       continue
     }
@@ -374,7 +398,7 @@ func parseInline(_ line: NSString, in range: NSRange, link: Bool = false) -> [In
       let sr17 = shift(r17)
       let open = NSRange(location: all.location, length: 1)
       let close = NSRange(location: all.upperBound - 1, length: 1)
-      let children = parseInline(line, in: sr17, link: link)
+      let children = parseInline(line, in: sr17, link: link, cell: cell)
       out.append(Inline(kind: .underline, range: all, content: sr17, marks: [open, close], atoms: [], children: children))
       continue
     }

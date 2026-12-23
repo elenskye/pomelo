@@ -38,6 +38,13 @@ struct Inline: Equatable {
   /// The backslashes in a `[[name]]`'s words that only escape what follows them (hidden as the marks are). Not in `marks`:
   /// those are what opens and closes it.
   var escapes: [NSRange] = []
+
+  /// `\*`: a backslash before ASCII punctuation is a mark, what follows it only a letter. Written as an italic with no words
+  /// (which no text can make): it is painted like nothing, its mark hides and shows as any other.
+  static func escape(_ at: Int) -> Inline {
+    Inline(kind: .italic, range: NSRange(location: at, length: 2), content: NSRange(location: at + 1, length: 0), marks: [NSRange(location: at, length: 1)], atoms: [], children: [])
+  }
+  var isEscape: Bool { kind == .italic && content.length == 0 }
 }
 
 struct ListMark: Equatable {

@@ -92,9 +92,11 @@ fn rename_links(text: &str, renames: &[(String, String)]) -> String {
     while let Some(i) = rest.find("](") {
         out.push_str(&rest[..i + 2]);
         rest = &rest[i + 2..];
-        if let Some((old, new)) = renames.iter().find(|(o, _)| rest.strip_prefix(o.as_str()).is_some_and(|r| r.starts_with(')'))) {
-            out.push_str(new);
-            rest = &rest[old.len()..];
+        let Some((end, _)) = tags::address(rest, 0) else { continue };
+        let name = attachments::percent_decode(&rest[..end]);
+        if let Some((_, new)) = renames.iter().find(|(old, _)| *old == name) {
+            out.push_str(&encode_name(new));
+            rest = &rest[end..];
         }
     }
     out.push_str(rest);
@@ -117,7 +119,7 @@ pub fn replace_all(conn: &Connection, rec: &ArticlesRecord) -> Result<usize, Str
         for (r, id) in a.attachments.iter().zip(&files) {
             let name: String = conn.query_row("SELECT name FROM attachment_files WHERE id = ?1", [id], |x| x.get(0)).map_err(err)?;
             if name != r.name {
-                renames.push((encode_name(&r.name), encode_name(&name)));
+                renames.push((r.name.clone(), name));
             }
         }
         let content = rename_links(&a.content, &renames);

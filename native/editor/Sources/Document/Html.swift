@@ -157,6 +157,8 @@ private struct HtmlReader {
     // (`<o:p/>` and MathML's `<mspace/>`; HTML's own tags have no such form)
     let empty = Self.void.contains(tag) || closed && (tag.contains(":") || open.contains { $0.tag == "math" || $0.tag == "svg" } || tag == "svg")
     if !empty, open.count < Self.depth { open.append(node) }
+    // a line break right after `<pre>` isn't part of it
+    if tag == "pre" { if i < s.count, s[i] == 0x0D { i += 1 }; if i < s.count, s[i] == 0x0A { i += 1 } }
   }
 
   /// Closes up to the outermost of `tags` that is open inside the nearest of `within`.

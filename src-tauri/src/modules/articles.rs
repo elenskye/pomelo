@@ -73,15 +73,61 @@ fn clean_content(s: &str) -> Result<String, String> {
     Ok(s)
 }
 
+/// `line` with every letter that is no mark (`\*`; a `\` in code, a formula or an address) as one of a private kind, so
+/// that nothing after it takes it for one; `put_back` undoes it.
+fn set_apart(line: &str, code: bool) -> String {
+    const APART: u32 = 0x10FF00;
+    let apart = |c: char| char::from_u32(APART + c as u32).unwrap_or(c);
+    if code {
+        return line.replace('\\', &apart('\\').to_string());
+    }
+    if !line.contains('\\') {
+        return line.to_string();
+    }
+    let masked = tags::mask_code(line);
+    // `$…$` from `i` (bear.ts): no space at its ends, no digit after it
+    let math = |i: usize| -> Option<usize> {
+        let words = &masked[i + 1..];
+        let end = words.char_indices().find(|&(k, c)| c == '$' && !tags::escaped(words, k))?.0;
+        let ok = end > 0 && !words.starts_with(char::is_whitespace) && !words[..end].ends_with(char::is_whitespace) && !words[end + 1..].starts_with(|c: char| c.is_ascii_digit());
+        ok.then_some(i + end + 2)
+    };
+    let mut out = String::with_capacity(line.len());
+    let mut raw = 0; // up to here a `\` is only itself
+    let mut it = line.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        if i >= raw {
+            if c == '$' {
+                raw = math(i).unwrap_or(raw);
+            } else if c == 'h' && (line[i..].starts_with("https://") || line[i..].starts_with("http://")) {
+                raw = i + line[i..].find(|c: char| c.is_whitespace() || "<>\"'，。；！？、）】」』".contains(c)).unwrap_or(line.len() - i);
+            }
+        }
+        let plain = c != '\\' || i < raw || !masked[i..].starts_with('\\');
+        match it.peek() {
+            Some(&(_, next)) if !plain && next.is_ascii_punctuation() => {
+                it.next();
+                out.push(apart(next));
+            }
+            _ => out.push(if c == '\\' { apart(c) } else { c }),
+        }
+    }
+    out
+}
+fn put_back(s: &str) -> String {
+    s.chars().map(|c| (c as u32).checked_sub(0x10FF00).filter(|&n| n < 0x80).and_then(char::from_u32).unwrap_or(c)).collect()
+}
+
 /// A line without Markdown's marks (for titles, previews, 柚子's lists): `[文字](地址)` → 文字,
-/// `[[标题|别名]]` → 别名, `[[摸鱼读读/名字]]` → 名字, pictures and icons dropped; **, __, ==, ~~, `, *, _, ~ removed.
-pub fn strip_marks(line: &str) -> String {
-    let mut s = super::notes::without_icons(line);
+/// `[[标题|别名]]` → 别名, `[[摸鱼读读/名字]]` → 名字, pictures and icons dropped; **, __, ==, ~~, `, *, _, ~ removed, a `\`
+/// that makes one of them plain too (`code`: a code block's line, it makes nothing plain).
+fn strip_marks(line: &str, code: bool) -> String {
+    let mut s = super::notes::without_icons(&set_apart(line, code));
     // pictures, then links (text kept)
     while let Some(i) = s.find("![") {
         let Some(j) = s[i..].find("](").map(|j| i + j) else { break };
-        let Some(k) = s[j..].find(')').map(|k| j + k) else { break };
-        s.replace_range(i..=k, "");
+        let Some(k) = address_end(&s, j) else { break };
+        s.replace_range(i..k, "");
     }
     let mut out = String::with_capacity(s.len());
     let mut rest = s.as_str();
@@ -106,11 +152,11 @@ pub fn strip_marks(line: &str) -> String {
     let mut rest = out.as_str();
     while let Some(i) = rest.find('[') {
         match (rest[i..].find("](").map(|j| i + j), rest[i..].find(']').map(|j| i + j)) {
-            (Some(j), Some(b)) if b == j => match rest[j..].find(')').map(|k| j + k) {
+            (Some(j), Some(b)) if b == j => match address_end(rest, j) {
                 Some(k) => {
                     s.push_str(&rest[..i]);
                     s.push_str(&rest[i + 1..j]);
-                    rest = &rest[k + 1..];
+                    rest = &rest[k..];
                 }
                 None => break,
             },
@@ -135,16 +181,20 @@ pub fn strip_marks(line: &str) -> String {
         }
         out.push(c);
     }
-    out.trim().to_string()
+    put_back(out.trim())
+}
+/// Where the link whose `](` is at `j` ends (an address no link can have: at its first `)`).
+fn address_end(s: &str, j: usize) -> Option<usize> {
+    tags::address(s, j + 2).map(|(_, end)| end).or_else(|| s[j..].find(')').map(|k| j + k + 1))
 }
 
 /// The line without Bear's mark that it's folded (`<!-- {"fold":true} -->` at a heading's or list item's end). The
-/// mark stays in the text (搬家 brings it as is); the page opens such a line folded; PDF and Word leave it out.
+/// mark stays in the text (搬家 brings it as is); the page opens such a line folded; PDF and Word leave it out. `\<!--` is none.
 pub fn without_fold(line: &str) -> &str {
     let t = line.trim_end();
     if let Some(body) = t.strip_suffix("-->") {
         if let Some(i) = body.rfind("<!--") {
-            if body[i + 4..].trim() == "{\"fold\":true}" {
+            if body[i + 4..].trim() == "{\"fold\":true}" && !body[..i].ends_with('\\') {
                 return t[..i].trim_end();
             }
         }
@@ -163,8 +213,8 @@ fn without_callout(t: &str) -> &str {
 }
 
 /// A line's own text: heading / list / quote / task markers (a callout's `[!NOTE]` too) and the tags taken off, marks
-/// stripped.
-fn line_text(line: &str) -> String {
+/// stripped. `code`: it is a code block's, a `\` only itself.
+fn line_text(line: &str, code: bool) -> String {
     let mut t = without_fold(line).trim_start();
     let whole = t;
     loop {
@@ -200,7 +250,7 @@ fn line_text(line: &str) -> String {
         last = b;
     }
     plain.push_str(&t[last..]);
-    strip_marks(&plain).split_whitespace().collect::<Vec<_>>().join(" ")
+    strip_marks(&plain, code).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn is_fence(line: &str) -> bool {
@@ -227,8 +277,8 @@ fn title_line(content: &str) -> (Option<usize>, String) {
             continue;
         }
         let t = match table_words(line, in_table) {
-            Some(words) => line_text(&words),
-            None => line_text(line),
+            Some(words) => line_text(&words, false),
+            None => line_text(line, false),
         };
         if !t.is_empty() {
             return (Some(i), t.chars().take(TITLE_MAX).collect());
@@ -238,7 +288,7 @@ fn title_line(content: &str) -> (Option<usize>, String) {
 }
 
 /// Which pipe rows belong to a table (a head followed by a rule, then pipe rows).
-fn table_lines(content: &str) -> impl Iterator<Item = (&str, bool)> {
+pub(super) fn table_lines(content: &str) -> impl Iterator<Item = (&str, bool)> {
     let mut lines = content.lines().peekable();
     let mut fence = false;
     let mut math = false;
@@ -322,11 +372,13 @@ pub fn preview_of(content: &str) -> String {
     let (at, _) = title_line(content);
     let mut words = Vec::new();
     let mut n = 0;
+    let mut fence = false;
     for (i, (line, in_table)) in table_lines(content).enumerate() {
+        fence ^= is_fence(line);
         if Some(i) == at || is_fence(line) || line.trim().trim_matches(['-', '*', '_', ' ']).is_empty() {
             continue;
         }
-        let t = line_text(&table_words(line, in_table).unwrap_or_else(|| line.to_string()));
+        let t = line_text(&table_words(line, in_table).unwrap_or_else(|| line.to_string()), fence);
         if t.is_empty() {
             continue;
         }
@@ -346,41 +398,17 @@ pub fn preview_of(content: &str) -> String {
 
 /// The whole text as plain lines (柚子 reads it; marks off, structure kept).
 pub fn plain_text(content: &str) -> String {
-    content.lines().map(|l| if is_fence(l) { String::new() } else { line_text(l) }).collect::<Vec<_>>().join("\n").trim().to_string()
-}
-
-/// A `[[link]]`'s target: up to the first `|` not escaped, Bear's `\x` escapes undone (`[[A\&B]]` → A&B).
-fn wiki_target(inner: &str) -> String {
-    let mut out = String::new();
-    let mut it = inner.chars().peekable();
-    while let Some(c) = it.next() {
-        match c {
-            '\\' if it.peek().is_some_and(char::is_ascii_punctuation) => out.push(it.next().unwrap_or(c)),
-            '|' => break,
-            c => out.push(c),
-        }
-    }
-    out
+    let mut fence = false;
+    let line = |l: &str| {
+        fence ^= is_fence(l);
+        if is_fence(l) { String::new() } else { line_text(l, fence) }
+    };
+    content.lines().map(line).collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
 /// The targets of `[[…]]` links in the text (outside code), alias dropped, escapes undone.
 pub fn links_in(content: &str) -> Vec<String> {
-    let masked = tags::mask_code(content);
-    let mut out = Vec::new();
-    let mut at = 0;
-    while let Some(i) = masked[at..].find("[[").map(|i| at + i) {
-        let Some(j) = masked[i + 2..].find("]]").map(|j| i + 2 + j) else { break };
-        let inner = &content[i + 2..j];
-        if !inner.contains('\n') {
-            let target = wiki_target(inner);
-            let target = target.trim();
-            if !target.is_empty() {
-                out.push(target.to_string());
-            }
-        }
-        at = j + 2;
-    }
-    out
+    super::links::found_in(content, true).into_iter().map(|f| f.target).collect()
 }
 
 /// A link target names this title (case-insensitive; `#小标题` or `/小标题` after it allowed).
@@ -417,21 +445,19 @@ pub fn file_label(name: &str) -> String {
     name.replace('[', "［").replace(']', "］")
 }
 
-/// The names the text's pictures and file links are written with, decoded (the page's `namesIn`, the same rule: a target
-/// ends only at `)` or plain white space, so a name an older import wrote with a raw no-break space is still found).
-pub(crate) fn names_in(text: &str) -> HashSet<String> {
-    let mut out = HashSet::new();
-    let mut rest = text;
-    while let Some(i) = rest.find("](") {
-        rest = &rest[i + 2..];
-        let end = rest.find([')', ' ', '\t', '\n']).unwrap_or(rest.len());
-        let target = rest[..end].strip_prefix('<').unwrap_or(&rest[..end]);
+/// What the text's pictures and links lead to, decoded (the page's `namesIn`, the same rule: a target ends only at `)` or
+/// plain white space, so a name an older import wrote with a raw no-break space is still found).
+fn targets(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.match_indices("](").filter_map(|(i, _)| {
+        let from = i + 2;
+        let end = tags::address(text, from).map_or_else(|| text[from..].find([')', ' ', '\t', '\n']).map_or(text.len(), |n| from + n), |(end, _)| end);
+        let target = text[from..end].strip_prefix('<').unwrap_or(&text[from..end]);
         let target = target.strip_suffix('>').unwrap_or(target);
-        if !target.is_empty() {
-            out.insert(attachments::percent_decode(target));
-        }
-    }
-    out
+        (!target.is_empty()).then(|| attachments::percent_decode(target))
+    })
+}
+pub(crate) fn names_in(text: &str) -> HashSet<String> {
+    targets(text).collect()
 }
 
 fn hex(b: &[u8]) -> String {
@@ -546,15 +572,7 @@ fn ordered_tags(r: &Row, stored: Vec<String>) -> Vec<String> {
 
 /// The first picture the text shows, among the article's files.
 fn thumb_of(content: &str, files: &[FileInfo]) -> Option<i64> {
-    let mut best: Option<(usize, i64)> = None;
-    for f in files.iter().filter(|f| f.kind == "image" && !f.missing) {
-        if let Some(at) = content.find(&format!("]({})", encode_name(&f.name))) {
-            if best.is_none_or(|(b, _)| at < b) {
-                best = Some((at, f.id));
-            }
-        }
-    }
-    best.map(|(_, id)| id)
+    targets(content).find_map(|name| files.iter().find(|f| f.kind == "image" && !f.missing && f.name == name)).map(|f| f.id)
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -74,14 +74,7 @@ function fromBear(text) {
 // ---------- known ----------
 
 /** bear.ts's faults: `mend` gives the entry as it should have been, or null when it isn't this one. `t`: the text. */
-const KNOWN = [
-  { why: "没收尾的围栏：最后一行代码被当成收尾的围栏藏起来", mend: (b, s, t) => b.kind === "fence" && s.kind === "code" && b.range[1] === t.length ? { ...b, kind: "code", marks: [], content: b.range } : null },
-  { why: "带标题的链接：`(地址 \"标题\")` 的标题没画进去，原文少了字", mend: (b, s, t) => (b.kind === "link" || b.kind === "attachment") && b.marks[1][1] < b.range[1] && /^\s+"[^"]*"\)$/.test(t.slice(b.marks[1][1] - 1, b.range[1])) ? { ...b, marks: [b.marks[0], [b.marks[1][0], b.range[1]]] } : null },
-  { why: "`[[名字]]` 里写成两个的反斜杠：两个都藏了，该留一个", mend: (b, s, t) => b.kind === "wiki" && b.escapes && t.slice(...b.content).includes("\\\\") ? { ...b, escapes: b.escapes.filter(([a]) => (/\\*$/.exec(t.slice(b.content[0], a))[0].length) % 2 === 0) } : null },
-  { why: "分隔线 `* * *` 下面有缩进的行：分隔线也能折", mend: (b) => b.kind === "rule" && b.folds ? { ...b, folds: undefined, shut: undefined } : null },
-  { why: "格子里标签后面紧跟 `<br />`：标签吃到空格为止，把 `<br` 当名字，换行没画出来", mend: (b, s, t) => b.kind === "cell" && /#[^\s#]*<br \/?>/i.test(t.slice(...b.content)) && [b, s].map((e) => e.text.replace(/<br ?\/?>/gi, "\n")).every((x, _, all) => x === all[0]) ? { ...b, text: s.text } : null },
-  { why: "格子里的反斜杠转义：`\\`` 的反斜杠照画，`\\\\\\|` 的两个反斜杠没并成一个", mend: (b, s, t) => b.kind === "cell" && /\\`|\\\\+\|/.test(t.slice(...b.content)) && b.text.replace(/[\\`]/g, "") === s.text.replace(/[\\`]/g, "") ? { ...b, text: s.text } : null },
-];
+const KNOWN = [];
 const met = new Map(KNOWN.map((k) => [k, 0]));
 
 // ---------- comparing ----------
@@ -149,7 +142,7 @@ try {
     }
   }
   for (const [k, n] of met) if (!n) bad++, console.error(`✗ 这个例外没碰到，改好了就删掉：${k.why}`);
-  console.log(`editor-parity：${Object.keys(samples).length} 份样本、300 篇随机的，${entries} 条；手写的预期 ${expected.length} 份；${bad ? `${bad} 处不一样` : "都一样"}（bear.ts 已知的 ${KNOWN.length} 处除外，碰到 ${[...met.values()].join("、")} 次）`);
+  console.log(`editor-parity：${Object.keys(samples).length} 份样本、300 篇随机的，${entries} 条；手写的预期 ${expected.length} 份；${bad ? `${bad} 处不一样` : "都一样"}${KNOWN.length ? `（bear.ts 已知的 ${KNOWN.length} 处除外，碰到 ${[...met.values()].join("、")} 次）` : ""}`);
 } finally {
   await vite.close();
   rmSync(dir, { recursive: true });

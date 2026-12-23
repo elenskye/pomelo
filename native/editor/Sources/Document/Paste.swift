@@ -2,12 +2,12 @@
 // and pictures are only told apart here. HTML and RTF are read into the same few blocks, which are then written.
 // - What has no formatting beyond paragraphs is pasted as its plain text, so Markdown copied as words stays Markdown; so is
 //   code out of an editor (one `<pre>`, or nothing but monospaced divs).
-// - bear.ts knows no backslash escapes. A literal character that would open a mark is written bold instead (`**#** 1`,
-//   `__*__a*`; in another mark where it is bold already): every letter reads as it was, only that one looks heavier.
-//   Each line is parsed again after it is written and corrected until it reads as meant.
+// - A letter that would be a mark gets a `\` (`\# 1`, `\*a*`), no other does: each line is parsed again after it is written
+//   and corrected until it reads as meant.
 // - Dropped: bold in a heading or in a table's head, underlines in links and on or next to what is struck through, a background
 //   behind a whole paragraph, white backgrounds, pictures without an address (`data:`, those in RTF).
-// - A list's numbers are what shared/editor/lists.ts would make them: as they were at the top, from 1 further in.
+// - A list's numbers are what shared/editor/lists.ts would make them: as they were at the top, from 1 further in (a
+//   number an item says itself, `<li value>`, counts at the top; pasted, EditorDocument numbers them all on from the first).
 import AppKit
 
 enum Pasted: Equatable {
@@ -104,7 +104,7 @@ func linked(_ url: String, over: String) -> String? {
   if url.lowercased().hasPrefix("www.") { url = "https://" + url }
   guard !url.contains(where: \.isWhitespace), url.range(of: "^(https?://.|mailto:.)", options: [.regularExpression, .caseInsensitive]) != nil, let to = address(url) else { return nil }
   let words = trimJSSpace(over)
-  guard !words.isEmpty, !over.contains(where: \.isNewline), !words.contains("]") else { return nil }
+  guard !words.isEmpty, !over.contains(where: \.isNewline) else { return nil }
   let out = "[\(words)](\(to))"
   let p = ParsedText(out)
   guard p.lines[0].inlines.count == 1, case .link = p.lines[0].inlines[0].kind, p.lines[0].inlines[0].range.length == out.utf16.count,
@@ -233,11 +233,11 @@ struct Ink: Equatable {
     return out
   }
 
-  /// Made what can be written: marks hold no spaces at their ends, a link no `]`; what can't stand together doesn't.
+  /// Made what can be written: marks hold no spaces at their ends, a link no code with a `]`; what can't stand together doesn't.
   fileprivate func settled(_ hrefs: [String]) -> Ink {
     var x = trimmed
     for i in x.look.indices {
-      if x.look[i].contains(.link), x.units[i] == 0x5D { x.look[i].remove(.link) }
+      if x.look[i].isSuperset(of: [.link, .code]), x.units[i] == 0x5D { x.look[i].remove(.link) }
       if !x.look[i].isDisjoint(with: [.link, .strike]) { x.look[i].remove(.underline) }
       if x.look[i].contains(.math) { x.look[i].remove(.code) }
     }
@@ -247,8 +247,8 @@ struct Ink: Equatable {
         for i in r.reversed() { if isJSSpace(x.units[i]) { x.look[i].remove(l) } else { break } }
       }
     }
-    // backticks at its ends, or next to it, would be code's own
-    for r in x.stretches(.code) where [r.lowerBound - 1, r.lowerBound, r.upperBound - 1, r.upperBound].contains(where: { x.units.indices.contains($0) && x.units[$0] == 0x60 }) {
+    // backticks at its ends would be code's own
+    for r in x.stretches(.code) where x.units[r.lowerBound] == 0x60 || x.units[r.upperBound - 1] == 0x60 {
       for i in r { x.look[i].remove(.code) }
     }
     // `~一~~~二~~` is neither
@@ -258,7 +258,9 @@ struct Ink: Equatable {
     // an address shown as itself needs no link; `<…>` where what follows would be taken for more of it
     for r in x.stretches(.link) where x.link[r.lowerBound] >= 0 {
       let words = String(decoding: x.units[r], as: UTF16.self), to = hrefs[x.link[r.lowerBound]]
-      guard to == encodedAddress(words) || to == encodedAddress(words) + "/", words.range(of: "^https?://[^>\\s]+$", options: .regularExpression) != nil else { continue }
+      // (`https://a.com/` shown without its slash is the same place, `https://a.com/b/` isn't)
+      let host = words.range(of: "^https?://[^>\\s/?#]+$", options: .regularExpression) != nil
+      guard to == encodedAddress(words) || host && to == encodedAddress(words) + "/", words.range(of: "^https?://[^>\\s]+$", options: .regularExpression) != nil else { continue }
       let ends = r.upperBound == x.count || isJSSpace(x.units[r.upperBound]) || "，。；！？、）】」』".utf16.contains(x.units[r.upperBound])
       let bare = ends && !".,;:!?)]'\"<，。；！？、）】」』".contains(words.last!) && (r.lowerBound == 0 || !isWordOrSlash(x.units[r.lowerBound - 1])) && x.look[r].allSatisfy { $0 == .link }
       for i in r {
@@ -617,7 +619,7 @@ private final class Rich {
     if n["width"] == "1" || n["height"] == "1" { return }
     guard let to = link(n["src"]) ?? link(n["data-src"]) else { return }
     var x = Ink()
-    x.add(alt.isEmpty ? "图片" : alt.replacingOccurrences(of: "[", with: "［").replacingOccurrences(of: "]", with: "］"), c.look.subtracting([.code, .underline]).union(.link), to)
+    x.add(alt.isEmpty ? "图片" : alt, c.look.subtracting([.code, .underline]).union(.link), to)
     f.add(x)
   }
 
@@ -635,8 +637,8 @@ private final class Rich {
       if apart || trimJSSpace(raw(n, except: true)).isEmpty { s = inside.map { raw($0, except: false) }.joined(separator: inside.count > 1 ? "\n" : "") }
     }
     s = cleaned(s)
-    while s.hasSuffix("\n") { s.removeLast() }
-    while s.hasPrefix("\n") { s.removeFirst() }
+    // (the last line's end is no line of its own)
+    if s.hasSuffix("\n") { s.removeLast() }
     guard !trimJSSpace(s).isEmpty else { return }
     (sawWords, sawMono) = (true, true)
     f.block(.code(lang: lang, s))
@@ -668,6 +670,7 @@ private final class Rich {
       if k.tag == "li" {
         if hidden(k) { continue }
         sawTags = true
+        if number != nil, let n = k["value"].flatMap({ Int(trimJSSpace($0)) }) { number = max(0, min(n, 999_999_999)) }
         let inner = Flow(self)
         var own = c
         style(k, &own)
@@ -966,56 +969,49 @@ private struct LineWriter {
   /// `after`: the line before it (under one with a `|`, dashes would make a table).
   func written(_ ink: Ink, _ p: Prefix, after: String? = nil) -> String {
     var ink = ink
-    let cell = p.kind == .cell
-    if ink.count == 0 { return cell ? "" : p.prefix }
-    /// Marks given up; no letter gets them any more either.
-    var without: Look = []
-    /// What sets letters apart, in the order it is tried; the last resort, the words alone, goes through other orders.
-    var guards = Self.guards[0], tries = 0
-    // (in code too, `<br>` ends a cell's line)
-    func apart() {
-      guard cell else { return }
-      for i in ink.units.indices where breaks(ink.units, i) && ink.look[i] == ink.look[i + 1] && !ink.look[i].contains(.math) { _ = weigh(&ink, i..<(i + 1), guards.filter { !without.contains($0) }) }
-    }
-    apart()
-    for _ in 0..<500 {
-      var fixes: [Fix] = []
+    if ink.count == 0 { return p.kind == .cell ? "" : p.prefix }
+    /// The units with a `\` before them.
+    var plain: Set<Int> = []
+    while true {
+      var fixes: [Fix] = [], line = ""
       for v in 0..<4 {
-        let (md, from) = marks(ink, v)
-        let (line, found) = check(ink, md, from, p, after)
-        guard let found else { return line }
-        if v == 0 { fixes = found }
+        let (md, from) = marks(ink, plain, v, cell: p.kind == .cell)
+        line = p.prefix + String(decoding: md, as: UTF16.self)
+        guard let found = check(ink, line, from, p, after, plain) else { return line }
+        if fixes.isEmpty { fixes = found }
       }
-      var changed = false
-      for f in fixes { if apply(f, &ink, (without.contains(.autolink) ? [] : [.autolink]) + guards.filter { !without.contains($0) }) { changed = true } }
-      if changed { continue }
-      // no letter is to blame: some of the marks can't stand together
-      guard tries == 0, let l = [Look.underline, .highlight, .strike, .autolink, .italic, .code, .bold, .link].first(where: { l in ink.look.contains { $0.contains(l) } }) else {
-        if tries == Self.guards.count { break }
-        guards = Self.guards[tries]
-        tries += 1
-        without.formIntersection(.autolink)
-        ink.take(Look(rawValue: .max).subtracting(.math))
-        apart()
-        continue
-      }
-      without.insert(l)
+      // (each only adds a `\` or takes a look: there is an end to it)
+      if fixes.reduce(false, { apply($1, &ink, &plain) || $0 }) { continue }
+      // no letter is to blame: perhaps one of the marks' own, in one or next to it
+      let near = ink.units.indices.filter { i in "*_~=".utf16.contains(ink.units[i]) && [i - 1, i, i + 1].contains { ink.look.indices.contains($0) && !ink.look[$0].isEmpty } }
+      if near.reduce(false, { apply(.plain($1), &ink, &plain) || $0 }) { continue }
+      // some of the marks can't stand together
+      guard let l = [Look.underline, .highlight, .strike, .autolink, .italic, .code, .bold, .link].first(where: { l in ink.look.contains { $0.contains(l) } }) else { return line }
       ink.take(l)
-      apart()
+      plain = []
     }
-    let s = String(decoding: marks(ink, 0).md, as: UTF16.self)
-    return cell ? CellText.whole(s) : p.prefix + s
   }
-
-  private static let guards: [[Look]] = [[.bold, .underline, .italic, .code], [.italic, .bold, .underline, .code], [.underline, .bold, .italic, .code], [.code, .bold, .underline, .italic],
-    [.bold, .italic, .code, .underline], [.underline, .italic, .bold, .code], [.italic, .underline, .code, .bold], [.highlight, .bold, .underline, .italic], [.bold, .highlight, .underline, .code]]
 
   // ----- marks -----
 
-  /// The Markdown, and which of the ink's units each of its units is (-1: a mark's).
-  private func marks(_ ink: Ink, _ variant: Int) -> (md: [unichar], from: [Int]) {
+  /// The source, and which of the ink's units each of its units is (-1: a mark's, a `\` of ours too).
+  private func marks(_ ink: Ink, _ plain: Set<Int>, _ variant: Int, cell: Bool) -> (md: [unichar], from: [Int]) {
     var md: [unichar] = [], from: [Int] = []
     func mark(_ s: String) { for c in s.utf16 { md.append(c); from.append(-1) } }
+    var plain = plain
+    if cell {
+      for i in ink.units.indices where ink.look[i].isDisjoint(with: [.code, .math]) {
+        if ink.units[i] == 0x60 { plain.insert(i) } else if let end = breaks(ink.units, i), ink.look[i...end].allSatisfy({ $0 == ink.look[i] }) { plain.insert(end) }
+      }
+    }
+    func word(_ i: Int) {
+      let look = ink.look[i]
+      // (a backtick next to code would be one more of its own)
+      let edge = ink.units[i] == 0x60 && (i > 0 && ink.look[i - 1].contains(.code) || i + 1 < ink.count && ink.look[i + 1].contains(.code))
+      if plain.contains(i) || !look.contains(.code) && (edge || ink.units[i] == 0x5D && look.contains(.link)) { mark("\\") }
+      md.append(ink.units[i])
+      from.append(i)
+    }
     func write(_ r: Range<Int>, _ open: Look) {
       var i = r.lowerBound
       while i < r.upperBound {
@@ -1032,14 +1028,13 @@ private struct LineWriter {
           while j < r.upperBound, ink.look[j] == ink.look[i] { j += 1 }
           let s = l == .code ? String(repeating: "`", count: codeMark(ink.units[i..<j])) : "<"
           mark(s)
-          for k in i..<j { md.append(ink.units[k]); from.append(k) }
+          (i..<j).forEach(word)
           mark(l == .code ? s : ">")
           i = j
           continue
         }
         guard let (l, end) = best else {
-          md.append(ink.units[i])
-          from.append(i)
+          word(i)
           i += 1
           continue
         }
@@ -1050,8 +1045,8 @@ private struct LineWriter {
           write(i..<end, open)
           mark("](\(hrefs[ink.link[i]]))")
         case .bold:
-          // `*` at its edge would run into its own
-          let edge = { (k: Int) in ink.units[k] == 0x2A || ink.look[k].subtracting(open).contains(.italic) }
+          // an italic's `*` at its edge would run into its own
+          let edge = { (k: Int) in ink.look[k].subtracting(open).contains(.italic) }
           let s = variant & 1 == 1 || edge(i) || edge(end - 1) || md.last == 0x2A ? "__" : "**"
           mark(s)
           write(i..<end, open)
@@ -1073,68 +1068,76 @@ private struct LineWriter {
       if b < ink.count { md.append(0x0A); from.append(b) }
       a = b + 1
     }
-    return (md, from)
+    return cell ? inCell(md, from) : (md, from)
+  }
+
+  /// As a cell writes it (CellText): `\|`, `<br>`, and the backslashes before a pipe or a backtick two for one.
+  private func inCell(_ md: [unichar], _ from: [Int]) -> (md: [unichar], from: [Int]) {
+    var out: [unichar] = [], ours: [Int] = [], i = 0
+    func put(_ c: unichar, _ k: Int) { out.append(c); ours.append(k) }
+    while i < md.count {
+      var n = i
+      while n < md.count, md[n] == 0x5C { n += 1 }
+      if n < md.count, md[n] == 0x7C || md[n] == 0x60 {
+        for k in i..<n where from[k] >= 0 { put(0x5C, -1); put(0x5C, from[k]) }
+        if md[n] == 0x7C || n > i && from[n - 1] < 0 { put(0x5C, -1) }
+      } else { for k in i..<n { put(0x5C, from[k]) } }
+      if n < md.count { if md[n] == 0x0A { for c in "<br>".utf16 { put(c, from[n]) } } else { put(md[n], from[n]) } }
+      i = n + 1
+    }
+    return (out, ours)
   }
 
   // ----- reading it back -----
 
-  private enum Fix { case weigh(Range<Int>), autolink(Range<Int>) }
+  private enum Fix {
+    /// A letter that would be a mark.
+    case plain(Int)
+    case autolink(Range<Int>)
+    /// One no `\` makes plain (a highlight's own 🟢): it can't look so.
+    case without(Int, Look)
+  }
 
-  /// The line as written, and what is wrong with it (nil: it reads as meant).
-  private func check(_ ink: Ink, _ md: [unichar], _ from: [Int], _ p: Prefix, _ after: String?) -> (String, [Fix]?) {
-    let s = String(decoding: md, as: UTF16.self)
-    let cell = p.kind == .cell
-    let line = cell ? CellText.whole(s) : p.prefix + s
+  /// What is wrong with the line as written; nil: it reads as meant.
+  private func check(_ ink: Ink, _ line: String, _ from: [Int], _ p: Prefix, _ after: String?, _ plain: Set<Int>) -> [Fix]? {
+    let cell = p.kind == .cell, whole = NSRange(location: 0, length: line.utf16.count)
     let start = cell ? 2 : p.prefix.utf16.count
     let text = ParsedText(cell ? "| \(line) |\n| --- |" : line)
     let l = text.lines[0]
-    // which unit of the ink is written at an offset of the line
-    var ours = from
-    if cell {
-      let t = CellText(line)
-      ours = [Int](repeating: -1, count: line.utf16.count)
-      for k in 0..<min(t.at.count - 1, from.count) { for o in t.at[k]..<t.at[k + 1] { ours[o] = from[k] } }
-    }
-    func unit(_ o: Int) -> Int { ours.indices.contains(o - start) ? ours[o - start] : -1 }
+    /// Which of the ink's units is written at an offset of the line.
+    func unit(_ o: Int) -> Int { from.indices.contains(o - start) ? from[o - start] : -1 }
 
-    var fixes: [Fix] = []
     // the line is something else than it should be: its first letters make it that
     let same: Bool = switch (p.kind, l.kind) {
     case (.words, .paragraph), (.heading, .heading), (.cell, .tableRow): true
     case (.item, .list(let m)): m.body == start
     default: false
     }
-    if !cell, !same || (l.quote?.length ?? 0) > start || l.callout != nil || isMathOpener(line as NSString, in: NSRange(location: 0, length: line.utf16.count))
-      || (after.map { startsWithPipe($0 as NSString, in: NSRange(location: 0, length: $0.utf16.count)) } ?? false) && isTableSep(line as NSString, in: NSRange(location: 0, length: line.utf16.count)) {
-      var b = 1
-      while b < ink.count, ink.units[b] == ink.units[0] { b += 1 }
-      let digit = { (c: unichar) in c >= 0x30 && c <= 0x39 }
-      if digit(ink.units[0]) {
-        while b < ink.count, digit(ink.units[b]) { b += 1 }
-        b = min(ink.count, b + 1)
-      }
-      return (line, [.weigh(0..<b)])
+    if !cell, !same || (l.quote?.length ?? 0) > start || l.callout != nil || isMathOpener(line as NSString, in: whole)
+      || (after.map { startsWithPipe($0 as NSString, in: NSRange(location: 0, length: $0.utf16.count)) } ?? false) && isTableSep(line as NSString, in: whole) {
+      // a number's dot, a picture's or a card's bracket, else the first
+      let digits = ink.units.prefix { $0 >= 0x30 && $0 <= 0x39 }.count
+      return [.plain(digits > 0 ? digits : ink.units[0] == 0x21 && ink.count > 1 && ink.units[1] == 0x5B && !plain.contains(1) ? 1 : 0)]
     }
     if l.fold != nil {
       let k = unit(text.string.range(of: "<!--", options: .backwards).location)
-      if k >= 0 { return (line, [.weigh(k..<(k + 1))]) }
+      if k >= 0 { return [.plain(k)] }
     }
+    var fixes: [Fix] = []
     func look(_ xs: [Inline]) {
       for x in xs {
+        let first = unit(x.range.location)
         switch x.kind {
         case .url:
           // marks of ours it took for more of the address
           let units = (x.range.location..<NSMaxRange(x.range)).map(unit)
           if let k = units.firstIndex(of: -1), k > 0 { fixes.append(.autolink(units[0]..<(units[k - 1] + 1))) }
-        case .tag, .icon: if unit(x.range.location) >= 0 { fixes.append(.weigh(unit(x.range.location)..<(unit(x.range.location) + 1))) }
-        case .math where unit(x.range.location) >= 0 && ink.look[unit(x.range.location)].contains(.math): break
+        case .tag, .icon: if first >= 0 { fixes.append(.plain(first)) }
+        case .image: if first >= 0 { fixes.append(.plain(max(unit(x.range.location + 1), first))) }
+        case .math where first >= 0 && ink.look[first].contains(.math): break
         default:
-          let one: Bool = switch x.kind { case .bold, .strike, .highlight, .wiki, .code: false; default: true }
-          if let m = x.marks.first(where: { ($0.location..<NSMaxRange($0)).contains { unit($0) >= 0 } }),
-            let a = (m.location..<NSMaxRange(m)).first(where: { unit($0) >= 0 }) {
-            var b = a + 1
-            while !one, b < NSMaxRange(m), unit(b) == unit(b - 1) + 1, text.string.character(at: b) == text.string.character(at: a) { b += 1 }
-            fixes.append(.weigh(unit(a)..<(unit(b - 1) + 1)))
+          if let k = x.marks.lazy.flatMap({ $0.location..<NSMaxRange($0) }).map(unit).first(where: { $0 >= 0 }) {
+            if case .highlight = x.kind, !isASCIIPunct(ink.units[k]) { fixes.append(.without(k, .highlight)) } else { fixes.append(.plain(k)) }
             continue
           }
           look(x.children)
@@ -1142,37 +1145,33 @@ private struct LineWriter {
       }
     }
     look(l.inlines)
-    if !fixes.isEmpty { return (line, fixes) }
+    if !fixes.isEmpty { return fixes }
 
     let seen = Seen(text, lines: 0..<1)
-    guard let part = seen.parts.first, !cell || seen.parts.filter({ if case .cell = $0.site { return true }; return false }).count == 1 else { return (line, []) }
+    guard let part = seen.parts.first, !cell || seen.parts.filter({ if case .cell = $0.site { return true }; return false }).count == 1 else { return [] }
     let r = part.units.filter { seen.from[$0] >= start }
-    guard r.count == ink.count else { return (line, []) }
-    for (k, i) in r.enumerated() where seen.units[i] != ink.units[k] || seen.look[i].subtracting(.url) != ink.look[k] { return (line, []) }
-    return (line, nil)
+    return r.count == ink.count && zip(r, ink.units.indices).allSatisfy { seen.units[$0] == ink.units[$1] && seen.look[$0].subtracting(.url) == ink.look[$1] } ? nil : []
   }
 
-  private func apply(_ f: Fix, _ ink: inout Ink, _ guards: [Look]) -> Bool {
+  private func apply(_ f: Fix, _ ink: inout Ink, _ plain: inout Set<Int>) -> Bool {
     switch f {
-    case .weigh(let r): return weigh(&ink, r, guards)
+    case .plain(let k):
+      return k >= 0 && k < ink.count && isASCIIPunct(ink.units[k]) && ink.look[k].isDisjoint(with: [.code, .math, .autolink]) && plain.insert(k).inserted
     case .autolink(let r):
-      guard guards.contains(.autolink), String(decoding: ink.units[r], as: UTF16.self).range(of: "^https?://[^>\\s]+$", options: .regularExpression) != nil,
-        !ink.look[r].contains(where: { $0.contains(.autolink) }) else { return weigh(&ink, r.lowerBound..<(r.lowerBound + 1), guards) }
-      for i in r { ink.look[i].insert(.autolink) }
+      if String(decoding: ink.units[r], as: UTF16.self).range(of: "^https?://[^>\\s]+$", options: .regularExpression) != nil, !ink.look[r].contains(where: { $0.contains(.autolink) }) {
+        for i in r { ink.look[i].insert(.autolink) }
+        return true
+      }
+      // no address at all: its `:`, or the dot of its `www.`
+      return ink.units[r].firstIndex { $0 == 0x3A || $0 == 0x2E }.map { apply(.plain($0), &ink, &plain) } ?? false
+    case .without(let k, let l):
+      ink.look[k].remove(l)
       return true
     }
   }
-  /// Literal letters that would be a mark: in marks of their own they are only letters.
-  private func weigh(_ ink: inout Ink, _ r: Range<Int>, _ guards: [Look]) -> Bool {
-    for l in guards where l != .autolink && !ink.look[r].contains(where: { $0.contains(l) }) {
-      if l == .underline, r.contains(where: { ink.units[$0] == 0x7E || !ink.look[$0].isDisjoint(with: [.link, .strike]) }) { continue }
-      if l == .code, r.contains(where: { ink.units[$0] == 0x60 }) { continue }
-      for i in r { ink.look[i].insert(l) }
-      return true
-    }
-    return false
-  }
-  private func breaks(_ u: [unichar], _ i: Int) -> Bool {
-    u[i] == 0x3C && ["<br>", "<br >", "<br/>", "<br />"].contains(String(decoding: u[i..<min(u.count, i + 6)], as: UTF16.self).lowercased().prefix { $0 != ">" } + ">")
+  /// Where the `<br>` that starts there ends.
+  private func breaks(_ u: [unichar], _ i: Int) -> Int? {
+    guard u[i] == 0x3C, let n = u[i..<min(u.count, i + 6)].firstIndex(of: 0x3E), ["<br>", "<br >", "<br/>", "<br />"].contains(String(decoding: u[i...n], as: UTF16.self).lowercased()) else { return nil }
+    return n
   }
 }

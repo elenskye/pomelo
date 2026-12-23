@@ -21,7 +21,8 @@ private func foldHead(_ p: ParsedText, _ i: Int) -> (heading: Int?, list: Bool) 
 }
 
 /// The lines a fold at `line` hides: a heading's up to the next one as big, a list item's deeper ones (blank lines between
-/// them too, not those after the last). nil: nothing to hide.
+/// them too, not those after the last; a table, a fence, a formula or a quote that starts among them whole). nil: nothing to
+/// hide.
 func foldRange(_ p: ParsedText, line: Int) -> Range<Int>? {
   let n = p.lines.count
   guard line >= 0, line < n else { return nil }
@@ -33,12 +34,15 @@ func foldRange(_ p: ParsedText, line: Int) -> Range<Int>? {
   }
   guard head.list else { return nil }
   let base = indentOf(p.string, in: p.lineRange(line))
-  var last = line
-  for j in (line + 1)..<n {
+  var last = line, j = line + 1
+  while j < n {
     let r = p.lineRange(j)
-    if isAllJSSpace(p.string, in: r) { continue }
-    if indentOf(p.string, in: r) <= base { break }
-    last = j
+    if !isAllJSSpace(p.string, in: r) {
+      if indentOf(p.string, in: r) <= base { break }
+      if let b = p.lines[j].block { j = p.blocks[b].lines.upperBound - 1 }
+      last = j
+    }
+    j += 1
   }
   return last > line ? (line + 1)..<(last + 1) : nil
 }

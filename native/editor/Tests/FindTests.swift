@@ -77,6 +77,10 @@ func registerFindTests() {
     try equal(found("e", "e\u{301}"), [])
     try equal(found("👨", "👨‍👩‍👧 👨"), ["👨"])
     try equal(found("👍", "👍🏽"), [])
+    for word in ["👩‍❤️‍💋‍👨", "👩🏽‍💻", "🇸🇬", "🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}", "क्\u{200D}ष", "क्ष", "\u{0600}A", "A\u{034F}B", "각", "1\u{FE0F}\u{20E3}"] where word.count == 1 {
+      try equal(found(word, "一\(word)二"), [word])
+      for j in 1..<word.unicodeScalars.count { try equal(found(String(String.UnicodeScalarView(word.unicodeScalars.prefix(j))), "一\(word)二"), [], word) }
+    }
     try equal(found("柚 子", "柚\u{3000}子"), ["柚\u{3000}子"])
   }
   check("replace: only the letters") {
@@ -103,23 +107,40 @@ func registerFindTests() {
     try all("| [甲](https://a.com/x) |\n|---|", "x", "a|b", "| [甲](https://a.com/a%7Cb) |\n|---|")
   }
   check("replace: the new words are only words") {
-    try all("一二", "二", "**三**", "一__**__三**")
-    try all("一二三", "二", "`x`", "一**`**x`三")
+    try all("一二", "二", "**三**", "一\\**三**")
+    try all("一二三", "二", "`x`", "一\\`x`三")
     try all("一二三", "二", "https://a.com", "一<https://a.com>三")
-    try all("**二** 二", "二", "[x](y)", "**`[x](y)`** **[**x](y)")
-    try all("二一 #二 一", "二", "**x", "__**x__一 #**x 一")
+    try all("**二** 二", "二", "[x](y)", "**\\[x](y)** \\[x](y)")
+    try all("二一 #二 一", "二", "**x", "\\*\\*x一 #**x 一")
     try all("一二 三", "二", "https://a.com", "一https://a.com 三")
+    try all("[甲](https://a.com) 甲", "甲", "x]", "[x\\]](https://a.com) x]")
+    try all("二甲)", "二", "[一](", "\\[一\\](甲)")
+    try all("二一二", "二", "*", "\\*一\\*")
+    try all("一\\甲", "甲", "*", "一\\\\*")
     // what can't be written so that it reads: nothing is replaced
-    try all("[甲](https://a.com) 甲", "甲", "x]", nil)
     try all("甲 ![图](a.png)", ".png", " b.png", nil)
-    try all("甲 乙", "甲", "#", "**#** 乙")
-    try all("甲 乙", "甲", "1.", "**1.** 乙")
+    try all("甲 乙", "甲", "#", "\\# 乙")
+    try all("甲 乙", "甲", "1.", "1\\. 乙")
     try all("| 名 | 数 |\n|---|---|\n| 甲 | 乙 |", "甲", "a|b", "| 名 | 数 |\n|---|---|\n| a\\|b | 乙 |")
-    try all("| 名 | 数 |\n|---|---|\n| 甲 | 乙 |", "甲", "<br>", "| 名 | 数 |\n|---|---|\n| **<**br> | 乙 |")
+    try all("| 名 | 数 |\n|---|---|\n| 甲 | 乙 |", "甲", "<br>", "| 名 | 数 |\n|---|---|\n| <br\\> | 乙 |")
     try all("| 名 | 数 |\n|---|---|\n| 甲 | 乙 |", "甲", "", "| 名 | 数 |\n|---|---|\n|  | 乙 |")
     try all("| 名 | 数\n|---|---\n| 甲 | 乙", "乙", "", "| 名 | 数\n|---|---\n| 甲 | |")
     try all("| 名 | 数 |\n|---|---|\n| 甲| 乙 |", "甲", "\\", "| 名 | 数 |\n|---|---|\n| \\ | 乙 |")
     try all("| 名 |\n|---|\n| `甲` |", "甲", "a|b", "| 名 |\n|---|\n| `a\\|b` |")
+  }
+  check("find, replace: escaped letters") {
+    try equal(found("\\", "\\*一\\* \\\\ C:\\a"), ["\\\\", "\\"])
+    try equal(found("*一*", "\\*一\\*"), ["\\*一\\*"])
+    try equal(found("a|b]", "[[a\\|b]] [a\\|b\\]](https://a.com)"), ["a\\|b\\]"])
+    try equal(found("*|", "| \\*\\| |\n|---|"), ["\\*\\|"])
+    try all("\\*一\\*", "*", "", "一")
+    try all("\\*一", "*", "-", "-一")
+    try all("\\*一", "*", "#", "\\#一")
+    try all("\\*一 \\#二", "一", "三", "\\*三 \\#二")
+    try all("[[a\\|b]]", "|", "X", "[[aXb]]")
+    try all("[[ab]]", "b", "|", "[[a\\|]]")
+    try all("| \\*a\\* | [[a\\|b]] |\n|---|---|", "a", "c", "| \\*c\\* | [[c\\|b]] |\n|---|---|")
+    try all("| \\*a | [[a\\|b]] |\n|---|---|", "|", "-", "| \\*a | [[a-b]] |\n|---|---|")
   }
   check("replace: the caret comes after the last words") {
     try equal(caret("一甲二甲三", "甲", "乙"), "一乙二乙‸三")
@@ -159,7 +180,7 @@ func registerFindTests() {
       let hits = find(q, in: p)
       // each hit is the word, its pieces in order and in one line
       for h in hits {
-        let t = h.pieces.map { (s as NSString).substring(with: $0) }.joined().replacingOccurrences(of: "\\|", with: "|")
+        let t = h.pieces.map { (s as NSString).substring(with: $0) }.joined().replacingOccurrences(of: #"\\([!-/:-@\[-`{-~])"#, with: "$1", options: .regularExpression)
         try expect(t.compare(q, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame, "\(t) for \(q) in \(s.debugDescription)")
         try expect(p.lineIndex(at: h.range.location) == p.lineIndex(at: NSMaxRange(h.range)), "over lines")
       }

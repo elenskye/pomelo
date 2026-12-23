@@ -24,11 +24,17 @@ func manifest(_ p: ParsedText) -> [[String: Any]] {
     if case .link(let href) = x.kind, own(decodeName(href)) { return [] }
     return x.children
   }
+  /// A file's label is words with escapes.
+  func labelEscapes(_ x: Inline, _ base: Int) -> [NSRange] {
+    guard case .link(let href) = x.kind, own(decodeName(href)) else { return [] }
+    return escapes(doc.substring(with: NSRange(location: base, length: NSMaxRange(x.content))) as NSString, in: x.content)
+  }
   func inline(_ x: Inline, _ base: Int, _ up: String) {
     var e: Entry = [:]
     func abs(_ r: NSRange) -> [Int] { span(base + r.location, base + NSMaxRange(r)) }
     let kind: String
     switch x.kind {
+    case _ where x.isEscape: kind = "escape"
     case .code: kind = "code"
     case .math: kind = "math"
     case .image(let name): kind = "image"; e["name"] = name
@@ -39,7 +45,7 @@ func manifest(_ p: ParsedText) -> [[String: Any]] {
     case .footnote(let id): kind = "footnote"; e["id"] = id
     case .link(let href):
       let name = decodeName(href)
-      if own(name) { kind = "attachment"; e["name"] = name } else { kind = "link"; e["href"] = href }
+      if own(name) { kind = "attachment"; e["name"] = name; let l = labelEscapes(x, base); if !l.isEmpty { e["escapes"] = l.map(abs) } } else { kind = "link"; e["href"] = href }
     case .bold: kind = "bold"
     case .italic: kind = "italic"
     case .strike: kind = "strike"
@@ -53,7 +59,7 @@ func manifest(_ p: ParsedText) -> [[String: Any]] {
     e["kind"] = kind
     e["up"] = up
     e["range"] = abs(x.range)
-    e["content"] = abs(x.content)
+    e["content"] = abs(x.isEscape ? NSRange(location: x.content.location, length: 1) : x.content)
     e["marks"] = marks(x).map(abs)
     out.append(e)
     for c in children(x) { inline(c, base, "\(kind)@\(base + x.range.location)") }
@@ -142,7 +148,7 @@ func manifest(_ p: ParsedText) -> [[String: Any]] {
       out.append([
         "kind": "cell", "up": me, "range": span(base + c.outer.location, base + NSMaxRange(c.outer)),
         "content": span(base + c.words.location, base + NSMaxRange(c.words)), "marks": [],
-        "text": reads(row, c.words, mine),
+        "text": reads(row, base, c.words, mine),
       ])
       mine.forEach { inline($0, base, "cell@\(base + c.outer.location)") }
     }
@@ -150,10 +156,10 @@ func manifest(_ p: ParsedText) -> [[String: Any]] {
   return out
 
   /// A cell's words with the marks gone.
-  func reads(_ row: NSString, _ words: NSRange, _ xs: [Inline]) -> String {
+  func reads(_ row: NSString, _ base: Int, _ words: NSRange, _ xs: [Inline]) -> String {
     var hidden = IndexSet()
     func hide(_ x: Inline) {
-      for m in marks(x) + x.escapes { if let r = Range(m) { hidden.insert(integersIn: r) } }
+      for m in marks(x) + x.escapes + labelEscapes(x, base) { if let r = Range(m) { hidden.insert(integersIn: r) } }
       children(x).forEach(hide)
     }
     xs.forEach(hide)

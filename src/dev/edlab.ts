@@ -7,6 +7,8 @@
 //           浏览器式的退格并行、右键「编号列表」，看字、光标和撤销是一步
 //   table   见字如面的表格：同一列各行的左右边逐像素对齐、记号和分隔行不露、不伸出正文；在表格里写（table.ts）的每条规则
 //           先当函数算一遍，再装进 LiveText 真按 Tab / ↩ / ⌘Z、真发 beforeinput / 粘贴 / 剪切；右键菜单的每一项；列宽的读写
+//   source  native/editor/corpus 的每一份样本：没在写、光标在每一行，画出来的每一行读回来等于原文；在带标题的链接、转义、没收尾的
+//           代码块那几行里真打一个字，原文只多那个字
 //   undo    LiveText 的撤销分段（history.ts）：纯逻辑拨时钟（60 字分段、标点、2 秒停顿、拼字时间不算、19+2、删除互换、移动光标、
 //           满 20 删除、撤销后再写、选区覆写、上限 1000）和真的 LiveText（合成输入 / 拼字 / ⌘Z / ⌘⇧Z / ⌘B / 标点 / 移动光标等）
 //   光标走过每一个字时，不画出来的行（分隔行）跳过：光标本来就进不去
@@ -945,6 +947,76 @@ async function listLive(check: Check) {
   }
 }
 
+// ---------- the source kept (bear.ts): every line reads back as it is written ----------
+
+const CORPUS = Object.entries(import.meta.glob<string>("/native/editor/corpus/*.md", { query: "?raw", import: "default", eager: true })).map(([f, t]) => [f.split("/").pop()!, t] as const);
+/** The samples' own files (the same rule as scripts/editor-parity.mjs). */
+const LOOK_CORPUS: Look = { ...LOOK, image: (n) => (!n.includes("://") && /\.(png|jpg)$/.test(n) ? PIC : null), file: (n) => !n.includes("://") && /\.(png|jpg|pdf)$/.test(n) };
+
+function sourceUnits(check: Check) {
+  const box = document.createElement("div");
+  for (const [name, text] of CORPUS) {
+    const lines = text.split("\n");
+    const starts = lineStartsOf(text);
+    for (const look of [LOOK, LOOK_CORPUS]) {
+      for (let l = -1; l < lines.length; l++) {
+        const end = l < 0 ? 0 : starts[l] + lines[l].length;
+        box.innerHTML = (l < 0 ? drawDoc(text, null, null, look) : drawDoc(text, null, l, look, [starts[l], end])).join("");
+        const back = [...box.children].map((c) => {
+          const one = document.createElement("div");
+          one.append(c.cloneNode(true));
+          return serialize(one);
+        });
+        const i = lines.findIndex((x, k) => x !== back[k]);
+        check(`${name} · ${l < 0 ? "没在写" : `光标在第 ${l + 1} 行`} · 第 ${i + 1} 行读回来`, [back.length, back[i]], [lines.length, lines[i]]);
+      }
+    }
+  }
+}
+
+/** One letter typed at `‸` in LiveText: the text is what it was with that letter in it. */
+const TYPED = [
+  '看 [字](https://a.com/x "标题")‸ 后面',
+  '看 [字‸](https://a.com/x "标题")',
+  '‸看 [附件](notes.pdf "标题")',
+  '看‸ ![图](pic.png "标题") 后面',
+  "看 \\*星号\\*‸ 和 \\#号",
+  "\\# 不是标题‸",
+  "[甲](https://a.com/x_(y))‸",
+  "```js\nconst a = 1;\nb‸",
+  "[[a\\\\*b]]‸",
+  "| a\\*b‸ | \\`c |\n| --- | --- |",
+];
+async function sourceLive(check: Check) {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:0;top:0;width:520px;z-index:99999;background:var(--background)";
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const ref = createRef<LiveTextHandle>();
+  const flavor = bearFlavor(() => LOOK, () => []);
+  try {
+    for (const [k, t] of TYPED.entries()) {
+      const [text, at] = marked(t);
+      flushSync(() => root.render(createElement("div", { className: "ar-text" }, createElement(LiveText, { key: k, ref, value: text, onChange: () => {}, flavor, label: "edlab-source", intercept: tableInput, reach: tableReach }))));
+      ref.current!.select(at[0], at[1]);
+      await new Promise((r) => setTimeout(r, 10));
+      const box = host.querySelector<HTMLElement>("[contenteditable]")!;
+      if (box.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "x", bubbles: true, cancelable: true }))) {
+        const sel = window.getSelection()!;
+        const node = document.createTextNode("x");
+        sel.getRangeAt(0).insertNode(node);
+        sel.collapse(node, 1);
+        box.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "x", bubbles: true }));
+      }
+      await new Promise((r) => setTimeout(r, 10));
+      check(`打一个字 · ${t}`, ref.current!.text(), t.replace("‸", "x"));
+    }
+  } finally {
+    root.unmount();
+    host.remove();
+  }
+}
+
 // ---------- undo segmentation (history.ts, LiveText) ----------
 
 function undoUnits(check: Check) {
@@ -1615,6 +1687,12 @@ export async function runEdLab(port: string): Promise<LabResult> {
   };
   tableUnits(tcheck);
   await tableLive(tcheck);
+  const scheck: Check = (what, got, want) => {
+    count("source");
+    if (JSON.stringify(got) !== JSON.stringify(want)) fail("source", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);
+  };
+  sourceUnits(scheck);
+  await sourceLive(scheck);
   const ucheck: Check = (what, got, want) => {
     count("undo");
     if (JSON.stringify(got) !== JSON.stringify(want)) fail("undo", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);
