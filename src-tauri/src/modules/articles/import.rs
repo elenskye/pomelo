@@ -333,8 +333,8 @@ impl<'a> Files<'a> {
             return Err(format!("一篇最多 {MAX_PER_RECORD} 个附件"));
         }
         let mut f = attachments::store(self.conn, self.dir, name, data)?;
-        // the text names files by name: a different file under a name this record already uses gets a free one (case ignored)
-        let used = |n: &str, but: i64| self.stored.iter().any(|(id, u)| *id != but && u.to_lowercase() == n.to_lowercase());
+        // the text names files by name: a different file under a name this record already uses gets a free one (`name_key`)
+        let used = |n: &str, but: i64| self.stored.iter().any(|(id, u)| *id != but && attachments::name_key(u) == attachments::name_key(n));
         if used(&f.name, f.id) {
             let name = attachments::free_among(name, |n| used(n, f.id));
             f = attachments::store_exact(self.conn, self.dir, &name, data)?;

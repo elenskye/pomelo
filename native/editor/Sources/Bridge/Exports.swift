@@ -57,14 +57,15 @@ final class EditorHost: NSView {
   var writer: NSView { editor.tables.active == nil ? editor.text : editor.tables.cell }
   func attached(_ ask: UInt64, _ files: [AttachedFile]) { asked.removeValue(forKey: ask)?(files) }
   func wants(_ ask: UInt64) -> Bool { asked[ask] != nil }
-  /// What is still being kept isn't waited for any more.
+  /// What is still being kept isn't waited for any more; what is kept is written all the same.
   func giveUp() {
     asked = [:]
-    editor.arrivals.clear()
+    editor.arrivals.giveUp()
   }
   /// Another article is on its way in: nothing meant for the last one gets into it.
   func fresh() {
-    giveUp()
+    asked = [:]
+    editor.arrivals.clear()
     editor.places.waiting = nil
   }
   /// The article's attachments: `{name: path}`, null for one that isn't on this Mac.
@@ -190,7 +191,7 @@ func editorAdopt(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ old: UInt64) ->
 func editorSnap(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ freeze: Int32, _ rev: UnsafeMutablePointer<UInt64>, _ n: UnsafeMutablePointer<Int>, _ out: UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Int32 {
   let h = host(p)
   guard h.open == open else { return 0 }
-  if freeze == 2 { h.giveUp(); h.editor.abandon() } else if freeze == 1 && !h.editor.freeze() { return 2 }
+  if freeze == 2 { h.giveUp(); h.editor.arrivals.clear(); h.editor.abandon() } else if freeze == 1 && !h.editor.freeze() { return 2 }
   let bytes = Array(h.editor.document.string.utf8)
   rev.pointee = UInt64(h.editor.document.revision)
   n.pointee = bytes.count

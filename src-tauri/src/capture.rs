@@ -477,9 +477,9 @@ mod tests {
         let other = attachments::store(&c, &attachments::folder_of(&dir), "a.txt", b"draft").unwrap();
         set_files(&c, &[other.id]).unwrap();
         let bin = attachments::Bin::Folder(dir.join("attachments-trash"));
-        assert_eq!(attachments::clean(&c, &attachments::folder_of(&dir), &bin).unwrap(), 0);
+        assert_eq!(attachments::clean(&c, &attachments::folder_of(&dir), &bin, &[]).unwrap(), 0);
         set_files(&c, &[]).unwrap();
-        assert_eq!(attachments::clean(&c, &attachments::folder_of(&dir), &bin).unwrap(), 1);
+        assert_eq!(attachments::clean(&c, &attachments::folder_of(&dir), &bin, &[]).unwrap(), 1);
     }
 
     #[test]

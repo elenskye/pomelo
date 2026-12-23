@@ -301,7 +301,7 @@ fn reused_id_and_conflict_third_write_are_never_overwritten() {
 }
 
 #[test]
-fn same_name_files_prefer_current_article() {
+fn a_name_means_the_file_it_did_when_the_article_was_opened() {
     let r = Rig::new("native-files");
     let a = r.create("A ![](a.png)");
     let (first, second) = r.state.with_db(|c| {
@@ -317,7 +317,7 @@ fn same_name_files_prefer_current_article() {
     }).unwrap();
     r.editor.type_text("甲");
     assert_eq!(r.due(1), Outcome::Ok);
-    assert_eq!(r.read(a.id).attachments[0].id, second);
+    assert_eq!(r.read(a.id).attachments[0].id, first);
 }
 
 #[test]
@@ -660,10 +660,11 @@ fn files_put_in_are_kept_with_the_article_and_named_once() {
     let files = r.editor.0.lock().unwrap().files.clone();
     assert_eq!(files.keys().collect::<Vec<_>>(), ["b.pdf", "一 二.png"]);
     assert_eq!(std::fs::read_to_string(files["b.pdf"].as_ref().unwrap()).unwrap(), "2");
-    // another one of a name there is; the same one again
-    assert_eq!(r.attach(1, What::Files(vec![r.file("two", "b.pdf", "3")])), []);
-    assert_eq!(said(&r), "refused 已有同名的「b.pdf」");
-    assert_eq!(r.attach(1, What::Files(vec![r.file("three", "b.pdf", "2")])).len(), 1);
+    // another one of a name there is, and again; the same one again
+    for (folder, data, name) in [("two", "3", "b 2.pdf"), ("two", "3", "b 2.pdf"), ("three", "2", "b.pdf"), ("four", "5", "b 3.pdf")] {
+        assert_eq!(r.attach(1, What::Files(vec![r.file(folder, "b.pdf", data)]))[0].name, name);
+    }
+    assert_eq!(r.copies(), 4);
     // only what the text names is the article's
     r.editor.type_text("\n[b.pdf](b.pdf)");
     assert_eq!(r.due(1), Outcome::Ok);
@@ -700,10 +701,8 @@ fn pasted_pictures_are_named_by_the_time() {
 }
 
 #[test]
-fn a_name_the_text_gave_up_is_free_again() {
-    use crate::modules::attachments;
+fn a_file_of_a_name_the_text_gave_up_comes_in_beside_it() {
     let r = Rig::new("check3-reattach-orphan");
-    let dir = attachments::folder_of(&r.state.paths.root);
     let a = r.create("A");
     r.open(1, Some(a.id), None);
     // Attach v1 of b.pdf, write it, save
@@ -716,10 +715,8 @@ fn a_name_the_text_gave_up_is_free_again() {
     r.editor.0.lock().unwrap().rev += 1;
     assert_eq!(r.due(1), Outcome::Ok);
     assert_eq!(r.read(a.id).attachments.len(), 0);
-    let before_files = r.state.with_db(|c| attachments::usage(c, &dir)).unwrap().files;
     let v2 = r.attach(1, What::Files(vec![r.file("v2", "b.pdf", "version2")]));
-    let after_files = r.state.with_db(|c| attachments::usage(c, &dir)).unwrap().files;
-    assert_eq!(v2.len(), 1, "re-attaching b.pdf after deleting it from text was refused; orphan files grew from {before_files} to {after_files}");
+    assert_eq!(v2.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["b 2.pdf"]);
 }
 
 #[test]
@@ -744,7 +741,36 @@ fn names_that_differ_only_in_case_are_the_same() {
     r.open(1, Some(a.id), None);
     let c1 = r.attach(1, What::Files(vec![r.file("c1", "Photo.png", "UPPER")]));
     let c2 = r.attach(1, What::Files(vec![r.file("c2", "photo.png", "lower")]));
-    assert!(c1.len() == 1 && c2.is_empty(), "Photo.png and photo.png in one article");
+    assert_eq!((c1[0].name.as_str(), c2[0].name.as_str()), ("Photo.png", "photo 2.png"));
+    // nor how an accent is written
+    let got = r.attach(1, What::Files(vec![r.file("one", "é.png", "1"), r.file("two", "e\u{301}.png", "2"), r.file("three", "E\u{301}.png", "1")]));
+    assert_eq!(got.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["é.png", "e\u{301} 2.png", "é.png"]);
+    // the text has it its own way, and it stays so
+    r.editor.type_text("\n![](e\u{301}.png)");
+    assert_eq!(r.leave(1), Outcome::Ok);
+    let saved = r.read(a.id);
+    assert_eq!(saved.content, "A\n![](e\u{301}.png)");
+    assert_eq!(saved.attachments.iter().map(|f| Some(f.id)).collect::<Vec<_>>(), [r.backend.with(1, None, |o| o.file("e\u{301}.png"))]);
+    assert_eq!(saved.attachments[0].name, "é.png");
+}
+
+/// An older article may have two of them: each is the one its name is written as.
+#[test]
+fn two_names_that_differ_in_case_are_told_apart_when_there_are() {
+    let r = Rig::new("native-two-cases");
+    let a = r.create("![](A.png) ![](a.png)");
+    let dir = attachments::folder_of(&r.state.paths.root);
+    let ids = r.state.with_db(|c| {
+        let ids = vec![attachments::store_exact(c, &dir, "A.png", b"1")?.id, attachments::store_exact(c, &dir, "a.png", b"2")?.id];
+        articles::update(c, a.id, Patch { attachments: Some(ids.clone()), ..Default::default() }, None)?;
+        Ok(ids)
+    }).unwrap();
+    r.open(1, Some(a.id), None);
+    let file = |name: &str| r.backend.with(1, None, |o| o.file(name));
+    assert_eq!([file("A.png"), file("a.png")], [Some(ids[0]), Some(ids[1])]);
+    r.editor.type_text("!");
+    assert_eq!(r.leave(1), Outcome::Ok);
+    assert_eq!(r.read(a.id).attachments.iter().map(|f| f.id).collect::<Vec<_>>(), ids);
 }
 
 #[test]
@@ -776,7 +802,7 @@ fn an_undo_that_brings_a_link_back_brings_its_file() {
     });
     r.open(1, Some(a.id), None);
     r.attach(1, What::Files(vec![r.file("v1", "b.pdf", "1")]));
-    // taken out before it was ever saved: free as well, and known as well
+    // taken out before it was ever saved
     set("A 甲");
     assert_eq!(r.due(1), Outcome::Ok);
     set("A\n[b.pdf](b.pdf)");
@@ -790,41 +816,41 @@ fn an_undo_that_brings_a_link_back_brings_its_file() {
     set("A\n[b.pdf](b.pdf)");
     assert_eq!(r.due(1), Outcome::Ok);
     assert_eq!(names(), first);
-    // one that was put in and isn't written yet keeps its name through a save
-    r.editor.0.lock().unwrap().composing = true;
-    r.attach(1, What::Files(vec![r.file("v1", "c.pdf", "1")]));
-    r.editor.0.lock().unwrap().asks.push(7);
-    r.editor.type_text("乙");
-    assert_eq!(r.due(1), Outcome::Ok);
-    assert_eq!(r.attach(1, What::Files(vec![r.file("v2", "c.pdf", "2")])), []);
 }
 
 #[test]
-fn a_refused_file_leaves_no_copy() {
+fn no_copy_is_left_that_nothing_names() {
     let r = Rig::new("native-attach-orphan");
     let a = r.create("A");
     r.open(1, Some(a.id), None);
     // two of a name at once, and the same one twice
     let got = r.attach(1, What::Files(vec![r.file("1", "b.pdf", "1"), r.file("2", "B.pdf", "2"), r.file("3", "b.pdf", "1")]));
-    assert_eq!(got.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["b.pdf", "b.pdf"]);
-    assert_eq!(r.copies(), 1);
-    assert_eq!(r.attach(1, What::Files(vec![r.file("4", "b.pdf", "4"), r.file("5", "空.pdf", "")])), []);
-    assert_eq!(r.copies(), 1);
+    assert_eq!(got.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["b.pdf", "B 2.pdf", "b.pdf"]);
+    assert_eq!(r.copies(), 2);
+    assert_eq!(r.attach(1, What::Files(vec![r.file("5", "空.pdf", "")])), []);
+    assert_eq!(r.copies(), 2);
     // the article's own copy was changed: what comes in is another file
     let copy = r.editor.0.lock().unwrap().files["b.pdf"].clone().unwrap();
     std::fs::write(&copy, "改过").unwrap();
-    assert_eq!(r.attach(1, What::Files(vec![r.file("1", "b.pdf", "1")])), []);
-    assert_eq!((r.copies(), std::fs::read_to_string(&copy).unwrap()), (1, "改过".to_string()));
+    for _ in 0..2 { assert_eq!(r.attach(1, What::Files(vec![r.file("1", "b.pdf", "1")]))[0].name, "b 3.pdf"); }
+    assert_eq!((r.copies(), std::fs::read_to_string(&copy).unwrap()), (3, "改过".to_string()));
     // gone: the same bytes fill it in, under the same number
     let id = r.backend.with(1, None, |o| o.file("b.pdf"));
     std::fs::remove_file(&copy).unwrap();
     assert_eq!(r.attach(1, What::Files(vec![r.file("1", "b.pdf", "1")])).len(), 1);
-    assert_eq!((r.copies(), r.backend.with(1, None, |o| o.file("b.pdf"))), (1, id));
+    assert_eq!((r.copies(), r.backend.with(1, None, |o| o.file("b.pdf"))), (3, id));
     assert!(r.editor.0.lock().unwrap().files["b.pdf"].as_ref().unwrap().exists());
     // the database fails at the last step
     r.sql("CREATE TRIGGER no_file BEFORE INSERT ON attachment_files BEGIN SELECT RAISE(ABORT, 'disk failure'); END");
     assert_eq!(r.attach(1, What::Files(vec![r.file("1", "d.pdf", "d")])), []);
-    assert_eq!(r.copies(), 1);
+    assert_eq!(r.copies(), 3);
+    r.sql("DROP TRIGGER no_file");
+    // two of a name at once, the second one's bytes another article's under that very name: a copy of its own
+    r.state.with_db(|c| attachments::store_exact(c, &attachments::folder_of(&r.state.paths.root), "E.pdf", b"e2")).unwrap();
+    let got = r.attach(1, What::Files(vec![r.file("1", "e.pdf", "e1"), r.file("2", "E.pdf", "e2")]));
+    assert_eq!(got.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["e.pdf", "E 2.pdf"]);
+    assert_eq!(std::fs::read_to_string(r.editor.0.lock().unwrap().files["E 2.pdf"].as_ref().unwrap()).unwrap(), "e2");
+    assert_eq!(r.copies(), 6);
 }
 
 /// `f` on a thread of its own must still be waiting after a moment; then the file comes.
@@ -923,4 +949,161 @@ fn a_large_file_holds_nobody_up() {
         longest
     });
     assert!(longest < start.elapsed() / 4, "{longest:?} of {:?}", start.elapsed());
+}
+
+#[test]
+fn a_link_undone_back_is_the_old_file_though_a_new_one_came() {
+    let r = Rig::new("native-undo-two");
+    let a = r.create("A");
+    r.open(1, Some(a.id), None);
+    let set = |s: &str| {
+        let mut d = r.editor.0.lock().unwrap();
+        d.rev += 1;
+        d.text = s.into();
+        drop(d);
+        assert_eq!(r.due(1), Outcome::Ok);
+    };
+    for v in ["old", "new"] {
+        assert_eq!(r.attach(1, What::Files(vec![r.file(v, "b.pdf", v)])).len(), 1);
+        set("A\n\n[b.pdf](b.pdf)\n");
+        set("A");
+    }
+    // Undo insertion of new (A), then undo deletion of old.
+    set("A\n\n[b.pdf](b.pdf)\n");
+    let id = r.read(a.id).attachments[0].id;
+    let path = r.state.with_db(|c| attachments::path_of(c, &attachments::folder_of(&r.state.paths.root), id)).unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "old");
+}
+
+#[test]
+fn taking_theirs_takes_their_files() {
+    let r = Rig::new("native-theirs");
+    let a = r.create("A");
+    r.open(1, Some(a.id), None);
+    r.editor.type_text("local");
+    let dir = attachments::folder_of(&r.state.paths.root);
+    // (one of the same name came in here)
+    r.attach(1, What::Files(vec![r.file("mine", "other.png", "mine")]));
+    r.state.with_db(|c| {
+        let file = attachments::store_exact(c, &dir, "other.png", b"other")?;
+        articles::update(c, a.id, Patch {content: Some("remote\n![](other.png)".into()), attachments: Some(vec![file.id]), ..Default::default()}, None)
+    }).unwrap();
+    r.refresh(1);
+    assert_eq!(r.resolve(1, false), "ok");
+    assert_eq!(r.read(a.id).attachments.len(), 1);
+    assert_eq!(r.editor.peek(1).unwrap().text, "remote\n![](other.png)");
+    let shown = r.editor.0.lock().unwrap().files["other.png"].clone().unwrap();
+    assert_eq!(std::fs::read_to_string(shown).unwrap(), "other");
+}
+
+#[test]
+fn keeping_mine_keeps_my_files() {
+    let r = Rig::new("native-mine");
+    let a = r.create("A");
+    r.open(1, Some(a.id), None);
+    r.attach(1, What::Files(vec![r.file("mine", "p.png", "local")]));
+    r.editor.type_text(" local\n![](p.png) ![](q.png)");
+    let local = r.backend.with(1, None, |o| o.file("p.png")).unwrap();
+    let dir = attachments::folder_of(&r.state.paths.root);
+    r.state.with_db(|c| {
+        let file = attachments::store_exact(c, &dir, "p.png", b"remote")?;
+        let more = attachments::store_exact(c, &dir, "q.png", b"more")?;
+        articles::update(c, a.id, Patch {content: Some("remote\n![](p.png) ![](q.png)".into()), attachments: Some(vec![file.id, more.id]), ..Default::default()}, None)
+    }).unwrap();
+    let theirs = r.read(a.id).attachments;
+    r.refresh(1);
+    assert_eq!(r.resolve(1, true), "ok");
+    let saved = r.read(a.id);
+    assert_eq!(saved.content, "A local\n![](p.png) ![](q.png)");
+    // (a name there is none of here is theirs)
+    assert_eq!(saved.attachments.iter().map(|f| f.id).collect::<Vec<_>>(), [local, theirs[1].id]);
+    let (p, q) = { let d = r.editor.0.lock().unwrap(); (d.files["p.png"].clone().unwrap(), d.files["q.png"].clone().unwrap()) };
+    assert_eq!((std::fs::read_to_string(p).unwrap(), std::fs::read_to_string(q).unwrap()), ("local".to_string(), "more".to_string()));
+    // theirs is still an attachment
+    assert!(r.state.with_db(|c| attachments::path_of(c, &dir, theirs[0].id)).unwrap().exists());
+}
+
+#[test]
+fn cleaning_up_leaves_the_open_article_its_files() {
+    let r = Rig::new("native-clean");
+    let a = r.create("A");
+    r.open(1, Some(a.id), None);
+    r.editor.0.lock().unwrap().writes = true;
+    r.attach(1, What::Files(vec![r.file("in", "p.png", "x")]));
+    let clean = || attachments::clean_now(&r.state).unwrap();
+    let unused = || attachments::usage_now(&r.state).unwrap().unused;
+    assert_eq!((unused(), clean()), (0, 0));
+    assert_eq!(r.leave(1), Outcome::Ok);
+    let saved = r.read(a.id);
+    assert_eq!(saved.content, "A\n![](p.png)");
+    assert!(!saved.attachments[0].missing);
+    // taken out and saved: an undo may bring it back, until the article is left for another or closed
+    let take_out = |no: u64, text: &str| {
+        r.backend.with(no, (), |o| o.stay(&r.editor));
+        { let mut d = r.editor.0.lock().unwrap(); d.text = text.into(); d.rev += 1; }
+        assert_eq!(r.due(no), Outcome::Ok);
+    };
+    take_out(1, "A");
+    assert_eq!((r.read(a.id).attachments.len(), unused(), clean()), (0, 0, 0));
+    let b = r.create("B");
+    r.open(2, Some(b.id), None);
+    assert_eq!((unused(), clean()), (1, 1));
+    r.attach(2, What::Files(vec![r.file("in", "q.png", "y")]));
+    take_out(2, "B");
+    assert_eq!((unused(), clean()), (0, 0));
+    r.close(2);
+    assert_eq!((unused(), clean()), (1, 1));
+    // from the moment it is there
+    r.open(3, Some(b.id), None);
+    let file = Coming::read(&r.file("in", "r.png", "z")).unwrap();
+    r.backend.with(3, (), |o| {
+        let mut one = Come { file, name: "r.png".into(), picture: false, not: None };
+        let (had, _) = o.look(&r.state, &mut one).unwrap();
+        one.file.settle(&attachments::folder_of(&r.state.paths.root), &had).unwrap();
+        assert_eq!(o.put(&r.state, vec![one]).0.len(), 1);
+    });
+    assert_eq!((unused(), clean()), (0, 0));
+}
+
+#[test]
+fn files_and_whatever_ends_the_text_in_any_order() {
+    let mut r = Rig::new("native-attach-race");
+    r.backend.patience = Duration::from_millis(250);
+    let a = r.create("A");
+    let b = r.create("B");
+    r.open(1, Some(a.id), None);
+    let mut seed = 54u64;
+    for n in 1..=12 {
+        let id = if n % 2 == 1 { a.id } else { b.id };
+        let next = if id == a.id { b.id } else { a.id };
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let name = format!("p{n}.png");
+        let paths = [r.file("a",&name,"a"), r.file("b",&name,"b")];
+        { let mut d = r.editor.0.lock().unwrap(); d.asks = vec![n*2,n*2+1]; d.writes = true; }
+        std::thread::scope(|s| {
+            let t = s.spawn(|| match n % 4 {
+                0 => r.close(n),
+                1 => { r.open(n+1, Some(next), None); },
+                2 => r.refresh(n),
+                _ => { assert!(r.backend.quiet(&r.editor, &r.events, n)); assert_eq!(r.leave(n), Outcome::Ok); },
+            });
+            for (i, path) in paths.into_iter().enumerate() {
+                let r = &r;
+                s.spawn(move || {
+                    std::thread::sleep(Duration::from_millis(3 + ((seed >> (8*i)) % 18)));
+                    r.backend.attach(&r.state, &r.editor, &r.events, n*2+i as u64, What::Files(vec![path]));
+                });
+            }
+            t.join().unwrap();
+        });
+        if n % 4 != 1 { r.open(n+1, Some(next), None); }
+        assert_eq!(r.read(id).content.matches(&name).count(), 1);
+        assert!(!r.read(next).content.contains(&name));
+        assert_eq!(r.read(id).content.matches(&format!("p{n} 2.png")).count(), 1);
+        assert_eq!((r.read(id).attachments.iter().filter(|f| f.name.starts_with(&format!("p{n}"))).count() >= 2, r.copies()), (true, 2 * n as usize));
+    }
+    r.editor.0.lock().unwrap().asks.push(999);
+    assert!(!r.backend.quiet(&r.editor, &r.events, 13));
+    r.backend.attach(&r.state, &r.editor, &r.events, 999, What::Files(vec![r.file("late","late.png","3")]));
+    assert_eq!(r.copies(), 24);
 }

@@ -8,7 +8,7 @@ mod save;
 pub(crate) mod quit;
 pub(crate) mod render;
 use places::Spot;
-use save::{Attached, Events, Files, Open, Opened, Outcome, What, Who};
+use save::{Attached, Come, Events, Files, Open, Opened, Outcome, What, Who};
 use crate::{AppState, modules::{articles::{self, Article}, attachments::{self, Coming}}};
 use std::{collections::VecDeque, ffi::{c_char, c_void, CStr}, sync::{Mutex, OnceLock, atomic::{AtomicU64, AtomicUsize, Ordering}}, time::{Duration, Instant}};
 use tauri::{AppHandle, Emitter, Manager};
@@ -62,7 +62,7 @@ pub(super) trait Editor {
     /// Where it is, and in which revision. Changes nothing (what is being composed stays so).
     fn spot(&self, open: u64) -> Option<(u64, Spot)>;
     fn files(&self, open: u64, files: &Files);
-    /// Files on their way into the text: `STORING`, and 2 for those only to be written into it.
+    /// Files on their way into the text: `STORING`, and 2 for those only to be written into it (those are never given up).
     fn waiting(&self, open: u64) -> i32;
     /// The answer is still waited for, by the article that is open.
     fn wants(&self, ask: u64) -> bool;
@@ -275,6 +275,7 @@ impl Coordinator {
             return Ok(Opened::Gone);
         }
         next.shown(editor.peek(no).filter(|s| s.text == text).map_or(0, |s| s.rev));
+        next.hold(state);
         guard.document = Some(next);
         Ok(Opened::Open { article })
     }
@@ -289,6 +290,7 @@ impl Coordinator {
                 guard.recent.push_back((no, who));
                 if guard.recent.len() > 8 { guard.recent.pop_front(); }
                 guard.document = None;
+                state.hold_files(vec![]);
             } else { editor.hide(no); }
         }
     }
@@ -322,16 +324,17 @@ impl Coordinator {
         };
         let (mut come, mut refused) = (vec![], vec![]);
         for (name, read) in all {
-            let got = read().and_then(|mut file| {
-                let Some(had) = mine(self, editor, ask, |o| o.look(state, &mut file, picture)) else { return Ok(None) };
-                let (had, has) = had?;
-                file.settle(&dir, &had)?;
+            let got = read().and_then(|file| {
+                let mut come = Come { file, name: if picture { String::new() } else { name.clone() }, picture, not: None };
+                let Some(had) = mine(self, editor, ask, |o| o.look(state, &mut come)) else { return Ok(None) };
+                let (had, id) = had?;
+                come.file.settle(&dir, &had)?;
                 // (its copy was changed since it came in: another file by now)
-                if has && !file.settled() { return Err(save::taken(&file.name)); }
-                Ok(Some(file))
+                if !had.is_empty() && !come.file.settled() { come.not = id; }
+                Ok(Some(come))
             });
             match got {
-                Ok(Some(file)) => come.push((file, picture)),
+                Ok(Some(one)) => come.push(one),
                 Ok(None) => return,
                 Err(e) => refused.push(save::told(&name, e)),
             }

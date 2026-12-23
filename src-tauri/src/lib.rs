@@ -52,6 +52,8 @@ pub struct AppState {
     pub(crate) search: search::Search,
     /// places.db: where each article was left (see native_editor/places.rs).
     pub(crate) places: native_editor::places::Places,
+    /// The attachments of the article in the native editor, saved with it or not yet (native_editor/save.rs `hold`).
+    held_files: Mutex<Vec<i64>>,
 }
 
 impl AppState {
@@ -76,8 +78,11 @@ impl AppState {
             Ok(conn) => (Some(conn), None),
             Err(e) => (None, Some(e)),
         };
-        Self { paths, db: Mutex::new(db), history: Mutex::default(), vault: Mutex::default(), startup_error, youzi, search, places }
+        Self { paths, db: Mutex::new(db), history: Mutex::default(), vault: Mutex::default(), startup_error, youzi, search, places, held_files: Mutex::default() }
     }
+
+    pub(crate) fn hold_files(&self, ids: Vec<i64>) { *self.held_files.lock().unwrap_or_else(|e| e.into_inner()) = ids; }
+    pub(crate) fn held_files(&self) -> Vec<i64> { self.held_files.lock().unwrap_or_else(|e| e.into_inner()).clone() }
 
     pub(crate) fn with_db<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T, String>) -> Result<T, String> {
         let mut guard = self.db.lock().map_err(|_| "数据库连接异常，请重启 App".to_string())?;

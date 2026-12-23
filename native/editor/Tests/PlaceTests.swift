@@ -635,4 +635,54 @@ func registerPlaceTests() {
     try equal(runs(0).compactMap { ($0[.pmLink] as? LinkMark)?.target }.first, .file("report.pdf"), "link")
     try expect(!red(0) && !red(2) && r.t.preview(2..<3) == nil, "a picture that is an attachment")
   }
+  check("attach: several in place of one selection") {
+    for first in [0,1] {
+      let r = Rig("甲乙丙")
+      r.go(1,1)
+      var done: [([AttachedFile]) -> Void] = []
+      r.editor.attach = { done.append($1) }
+      r.editor.add(.files([])); r.editor.add(.files([]))
+      for i in [first,1-first] { done[i]([AttachedFile(name: "\(i).png", image: true)]) }
+      let s = r.d.text
+      try equal(s as String, "甲\n\n![](0.png)\n\n![](1.png)\n\n丙", "first \(first)")
+    }
+  }
+  check("bridge: only what is still being kept is given up") {
+    let r = Rig("甲", at: 1), parent = NSView(), web = NSView()
+    parent.addSubview(web)
+    let h = EditorHost(web, r.editor)
+    h.open = 1
+    let p = Unmanaged.passUnretained(h).toOpaque()
+    r.editor.add(.files([])); r.editor.add(.files([]))
+    r.compose("ni")
+    h.attached(1, [AttachedFile(name: "fast.png", image: true)])
+    try equal(editorWaiting(p,1), 3)
+    editorGiveUp(p,1)
+    h.attached(2, [AttachedFile(name: "late.png", image: true)])
+    try expect(r.editor.freeze(), "freeze after timeout")
+    try expect(r.d.string.contains("fast.png") && !r.d.string.contains("late.png"), r.d.string)
+  }
+  check("files: however an accent is written") {
+    // (Rust never gives two that differ in that alone: attachments.rs `name_key`)
+    let r = Rig("见 [a](e\u{301}.pdf)")
+    r.editor.files = ["é.pdf": URL(fileURLWithPath: "/t/a")]
+    let (runs, _) = r.t.styler.runs(r.d.parsed, 0, Reveal())
+    try equal(runs.compactMap { ($0.attributes[.pmLink] as? LinkMark)?.target }.first, .file("e\u{301}.pdf"))
+  }
+  check("attach: undone past the one that came after") {
+    let r = Rig("A",at:1)
+    r.editor.attach = { _,done in done([AttachedFile(name:"b.pdf",image:false)]) }
+    r.editor.add(.files([]))
+    let old = r.d.string
+    try equal(old,"A\n\n[b.pdf](b.pdf)\n")
+    r.go(1,r.d.text.length-1)
+    r.t.insertText("",replacementRange:r.none)
+    try equal(r.d.string,"A")
+    r.editor.add(.files([]))
+    try equal(r.d.string,old)
+    r.undo()
+    try equal(r.d.string,"A")
+    r.undo()
+    try equal(r.d.string,old)
+  }
 }

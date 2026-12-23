@@ -19,9 +19,10 @@ export const lineStarts = (text: string) => {
 };
 export const lineAt = (text: string, pos: number) => text.slice(0, pos).split("\n").length - 1;
 
-/** The one of `names` that is this one, whatever its case: export writes an article's files side by side. */
+/** The one of `names` that is this one, whatever its case and however its accents are written: export writes an article's files side by side. */
 export function sameName(names: Iterable<string>, name: string): string | undefined {
-  for (const n of names) if (n.toLowerCase() === name.toLowerCase()) return n;
+  const key = (n: string) => n.normalize("NFC").toLowerCase();
+  for (const n of names) if (key(n) === key(name)) return n;
 }
 
 /** A pasted file under a name the article doesn't use yet (a screenshot: 截图 2026-11-13 10.32.05.png). */

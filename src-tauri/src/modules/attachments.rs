@@ -7,7 +7,7 @@
 //! - Links (`attachments`): owner + record id + file, ordered, at most 50 per record. They are
 //!   written with the record by its module (one ⌘Z step) and removed in the same step as the
 //!   record (`prune` after every delete: cascades included, no triggers so undo replays cleanly).
-//! - Cleaning (设置 → 附件): copies no record uses go to the Trash under their own names (`Bin`: the system's only
+//! - Cleaning (设置 → 附件): copies no record uses (nor the article being written: `AppState::held_files`) go to the Trash under their own names (`Bin`: the system's only
 //!   for the real app; dev, tests and scratch data dirs use <data>/attachments-trash); not undoable. The row stays as
 //!   a file not on this Mac (name and checksum): ids are never reused (an undone step may link one again) and the
 //!   same bytes added again fill it back in. The 速记小窗's draft (settings `capture.files`, capture.rs) counts as a use.
@@ -166,13 +166,22 @@ pub fn store_exact(conn: &Connection, dir: &Path, name: &str, data: &[u8]) -> Re
     store_as(conn, dir, name, data, true)
 }
 
-/// `name` with ` n` before its extension (`图.png` → `图 2.png`), cut to what a name may be.
+/// `name` with ` n` before its extension (`图.png` → `图 2.png`); what there is no room for goes from the end of the words
+/// before it, never from the number.
 fn numbered(name: &str, n: usize) -> String {
+    let n = format!(" {n}");
     let (stem, ext) = match name.rfind('.') {
-        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        Some(i) if i > 0 && name[i..].chars().count() + n.len() < NAME_MAX => (&name[..i], &name[i..]),
         _ => (name, ""),
     };
-    clean_name(&format!("{stem} {n}{ext}"))
+    let stem: String = stem.chars().take(NAME_MAX - n.len() - ext.chars().count()).collect();
+    format!("{stem}{n}{ext}")
+}
+
+/// What two names of one article mustn't share: on the disk (an export's folder), as on every Mac's, neither case nor how an
+/// accent is written makes another file. (EditorParts.tsx `sameName`)
+pub fn name_key(name: &str) -> String {
+    crate::youzi::assistants::janitor::backup::diff::nfc(name).to_lowercase()
 }
 
 /// `name` (as a stored name), or `名字 2.ext`, `名字 3.ext`… until `taken` says no.
@@ -270,6 +279,15 @@ impl Coming {
     /// An intact copy there was will do.
     pub fn settled(&self) -> bool {
         self.had.is_some()
+    }
+
+    /// A copy of its own after all: the one there is belongs to another name. (A clone on this disk, it takes no time.)
+    pub fn apart(&mut self, conn: &Connection, dir: &Path) -> Result<(), String> {
+        let Some(id) = self.had.take() else { return Ok(()) };
+        let from = path_of(conn, dir, id)?;
+        let to = dir.join(random_name(&from.extension().unwrap_or_default().to_string_lossy()));
+        self.copy = Some(to.clone());
+        std::fs::copy(from, to).map(|_| ()).map_err(|e| format!("没能保存附件：{e}"))
     }
 
     /// The row for it: the one `settle` found, else `into` (a row of these bytes without a copy) or a new one gets the copy.
@@ -439,13 +457,15 @@ const USED: &str = "(EXISTS (SELECT 1 FROM attachments a WHERE a.file_id = f.id 
     (a.owner = 'task' AND a.record_id IN (SELECT id FROM todo_tasks)) OR
     (a.owner = 'goal' AND a.record_id IN (SELECT id FROM todo_goals)) OR
     (a.owner = 'article' AND a.record_id IN (SELECT id FROM articles))))
-  OR f.id IN (SELECT value FROM json_each((SELECT value FROM settings WHERE key = 'capture.files'))))";
+  OR f.id IN (SELECT value FROM json_each((SELECT value FROM settings WHERE key = 'capture.files')))
+  OR f.id IN (SELECT value FROM json_each(?1)))";
 
-pub fn usage(conn: &Connection, dir: &Path) -> Result<Usage, String> {
+/// `open`: those of the article being written, saved with it or not yet.
+pub fn usage(conn: &Connection, dir: &Path, open: &[i64]) -> Result<Usage, String> {
     let (files, bytes, unused, unused_bytes) = conn
         .query_row(
             &format!("SELECT count(*), coalesce(sum(bytes), 0), coalesce(sum(NOT {USED}), 0), coalesce(sum(CASE WHEN {USED} THEN 0 ELSE bytes END), 0) FROM attachment_files f WHERE stored IS NOT NULL"),
-            [],
+            [serde_json::json!(open).to_string()],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .map_err(err)?;
@@ -499,10 +519,10 @@ fn bin_copy(p: &Path, name: &str, bin: &Bin) -> Result<(), String> {
 }
 
 /// Moves the copies no record uses to the bin; their rows stay as files not on this Mac. Returns how many copies.
-pub fn clean(conn: &Connection, dir: &Path, bin: &Bin) -> Result<i64, String> {
+pub fn clean(conn: &Connection, dir: &Path, bin: &Bin, open: &[i64]) -> Result<i64, String> {
     let unused: Vec<(i64, String, String)> = {
         let mut st = conn.prepare(&format!("SELECT id, name, stored FROM attachment_files f WHERE stored IS NOT NULL AND NOT {USED}")).map_err(err)?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
+        let rows = st.query_map([serde_json::json!(open).to_string()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
     };
     let mut removed = 0;
@@ -624,16 +644,18 @@ pub fn attachment_open(app: tauri::AppHandle, state: State<AppState>, id: i64) -
 }
 
 #[tauri::command]
-pub fn attachments_usage(state: State<AppState>) -> Result<Usage, String> {
-    let dir = state.attachments_dir();
-    state.with_db(|c| usage(c, &dir))
-}
-
+pub fn attachments_usage(state: State<AppState>) -> Result<Usage, String> { usage_now(&state) }
 #[tauri::command]
-pub fn attachments_clean(state: State<AppState>) -> Result<i64, String> {
+pub fn attachments_clean(state: State<AppState>) -> Result<i64, String> { clean_now(&state) }
+
+// (what is held is asked with the database held: what comes in is noted under it too)
+pub(crate) fn usage_now(state: &AppState) -> Result<Usage, String> {
     let dir = state.attachments_dir();
-    let bin = state.attachments_bin();
-    state.with_db(|c| clean(c, &dir, &bin))
+    state.with_db(|c| usage(c, &dir, &state.held_files()))
+}
+pub(crate) fn clean_now(state: &AppState) -> Result<i64, String> {
+    let (dir, bin) = (state.attachments_dir(), state.attachments_bin());
+    state.with_db(|c| clean(c, &dir, &bin, &state.held_files()))
 }
 
 #[cfg(test)]
@@ -695,6 +717,16 @@ pub(crate) mod tests {
         assert_eq!(free_among("noext", |n| n == "noext"), "noext 2");
         assert_eq!(free_among(".hidden", |n| n == ".hidden"), ".hidden 2");
         assert_eq!(free_among("新.png", |n| taken.contains(&n)), "新.png");
+        // a name with no room left: the number stays
+        for long in ["x".repeat(255), format!("{}.png", "长".repeat(251)), format!("a.{}", "b".repeat(253))] {
+            let mut had = vec![long.clone()];
+            for _ in 0..12 {
+                let next = free_among(&long, |n| had.iter().any(|h| h == n));
+                assert!(next.chars().count() <= 255 && next.ends_with(".png") == long.ends_with(".png"), "{next}");
+                had.push(next);
+            }
+        }
+        assert_eq!((name_key("É.PNG"), name_key("E\u{301}.png")), ("é.png".into(), "é.png".into()));
     }
 
     #[test]
@@ -707,11 +739,11 @@ pub(crate) mod tests {
         set(&c, Owner::Note, n, &[b, a, b]).unwrap();
         assert_eq!(of(&c, Owner::Note, n).unwrap().iter().map(|f| f.id).collect::<Vec<_>>(), [b, a]);
         assert!(set(&c, Owner::Note, n, &[999]).is_err());
-        assert_eq!(usage(&c, &dir).unwrap().unused, 0);
+        assert_eq!(usage(&c, &dir, &[]).unwrap().unused, 0);
         // the record goes → its links go (prune), the copies stay until cleaned
         crate::modules::notes::delete(&c, n).unwrap();
         assert!(all_of(&c, Owner::Note).unwrap().is_empty());
-        let u = usage(&c, &dir).unwrap();
+        let u = usage(&c, &dir, &[]).unwrap();
         assert_eq!((u.files, u.unused, u.unused_bytes), (2, 2, 6));
         let keep = store(&c, &dir, "c.png", b"ccc").unwrap().id;
         let n2 = note(&c, "另一条");
@@ -719,14 +751,14 @@ pub(crate) mod tests {
         // cleaning: the unused copies go to the bin under their names, the rows stay as files not here
         let bin = temp_dir("att-bin");
         std::fs::write(bin.join("a.png"), "an older a.png").unwrap();
-        assert_eq!(clean(&c, &dir, &Bin::Folder(bin.to_path_buf())).unwrap(), 2);
+        assert_eq!(clean(&c, &dir, &Bin::Folder(bin.to_path_buf()), &[]).unwrap(), 2);
         assert!(path_of(&c, &dir, a).is_err() && path_of(&c, &dir, keep).is_ok());
         assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 1);
         assert_eq!((std::fs::read(bin.join("a 2.png")).unwrap(), std::fs::read(bin.join("b.pdf")).unwrap()), (b"aaa".to_vec(), b"bbb".to_vec()));
         assert!(info(&c, a).unwrap().missing && info(&c, b).unwrap().missing);
-        let u = usage(&c, &dir).unwrap();
+        let u = usage(&c, &dir, &[]).unwrap();
         assert_eq!((u.files, u.unused), (1, 0));
-        assert_eq!(clean(&c, &dir, &Bin::Folder(bin.to_path_buf())).unwrap(), 0);
+        assert_eq!(clean(&c, &dir, &Bin::Folder(bin.to_path_buf()), &[]).unwrap(), 0);
         // a step undone later may link a cleaned file again: it shows as missing, and no new file takes its id
         set(&c, Owner::Note, n2, &[keep, a]).unwrap();
         assert!(of(&c, Owner::Note, n2).unwrap()[1].missing);

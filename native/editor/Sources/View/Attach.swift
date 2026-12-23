@@ -70,6 +70,7 @@ final class Arrivals {
   /// Something is still being kept; something is, and only has to be written.
   var storing: Bool { items.contains { $0.value.files == nil } }
   var ready: Bool { items.contains { $0.value.files != nil } }
+  func giveUp() { items = items.filter { $0.value.files != nil } }
   func clear() {
     items = [:]
     retry?.invalidate()
@@ -115,8 +116,8 @@ final class Arrivals {
   private func write(_ files: [AttachedFile], _ i: Item, _ k: Int) {
     let d = view.document, before = view.tables.active == nil ? view.text.place : view.tables.cell.place
     let words = files.map(attachedMarkdown)
-    // (what was put in after it at the same place comes behind it)
-    let later = items.keys.filter { $0 > k && items[$0]!.range == NSRange(location: i.range.location, length: 0) }
+    // (what was put in after it at the same place comes behind it; a selection they were all to replace is gone with it)
+    let later = items.keys.filter { $0 > k && [i.range, NSRange(location: i.range.location, length: 0)].contains(items[$0]!.range) }
     /// The caret behind it if it still stood there, else where it is.
     func caret(_ range: NSRange, _ by: Int, _ end: Int) -> Place {
       var p = before
