@@ -117,4 +117,30 @@ func registerSystemTests() {
     system(two, [(NSRange(location: 0, length: 5), s.attributedSubstring(from: NSRange(location: 2, length: 3)))])
     try equal(two.d.string, "\(table)\n\n\(table)\nb")
   }
+  check("system: all of an article that ends folded: nothing is written, it opens") {
+    let text = "# a\nhidden"
+    for run in [{ (r: Rig) in r.t.setAccessibilitySelectedText("Z") }, { r in system(r, [(NSRange(location: 0, length: r.t.length), plain("Z"))], caret: 1) }] {
+      let r = Rig(text, at: 0)
+      r.editor.folds = [0]
+      r.t.selectAll(nil)
+      try equal(r.t.place.selection.length, text.utf16.count)
+      try untouched(r, "all") { run(r) }
+      try equal(r.editor.folds, [])
+    }
+    // only its first word meant, only that changes
+    let r = Rig("前\n" + text, at: 0)
+    r.editor.folds = [2]
+    system(r, [(NSRange(location: 0, length: 1), plain("后"))])
+    try equal(r.d.string, "后\n" + text)
+    try equal(r.editor.folds, [2])
+  }
+  check("previews: one in a fold isn't drawn over it when all is selected") {
+    let r = Rig("# A\n$$x$$", at: 0)
+    r.drawing()
+    r.settle()
+    r.editor.folds = [0]
+    r.t.selectAll(nil)
+    try equal(r.t.string, "# A")
+    try expect(r.t.previews().isEmpty && r.t.under.isEmpty, "\(r.t.under)")
+  }
 }

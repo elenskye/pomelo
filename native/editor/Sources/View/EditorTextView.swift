@@ -85,9 +85,13 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private var dropping = false
   /// Where the caret was when what isn't settled yet began.
   private var before: Place?
+  /// The selection as the view had it then, when that was less than was selected (`exact`).
+  private var short: NSRange?
   /// The system is about to write: it may have moved the selection by the time it says so.
   private func begin() {
-    if unsettled == nil, !hasMarkedText() { before = tables?.active == nil ? place : tables?.cell.place }
+    guard unsettled == nil, !hasMarkedText() else { return }
+    before = tables?.active == nil ? place : tables?.cell.place
+    short = exact == nil ? nil : selectedRange()
   }
 
   init(_ document: EditorDocument, theme: Theme = Theme()) {
@@ -409,9 +413,10 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let wide = column, before = under
     styler.column = wide
     under = [:]
-    for l in near { if let v = preview(l, open: true) { under[l.upperBound - 1] = v.size.height } }
     if !lines.isEmpty || folded != was.folds || open != was.open { map = DisplayMap(p, folds: folded, open: open) }
     let now = map
+    // (all is selected, its end in a fold: that one isn't seen)
+    for l in near where now.piece(line: l.lowerBound) == nil { if let v = preview(l, open: true) { under[l.upperBound - 1] = v.size.height } }
 
     // where the two differ, in lines
     func whole(_ q: DisplayMap.Piece) -> Range<Int> { q.kind == .fold ? q.lines.lowerBound - 1..<q.lines.upperBound : q.lines }
@@ -651,6 +656,11 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     // (folds go with what is written over them only when it is seen)
     if !map.folds(in: old).isEmpty {
       _ = unfold(folding.across(old, document.parsed))
+      return restore(old, was)
+    }
+    // (over a selection of which it saw only a part)
+    if let s = short, u.old.location <= NSMaxRange(s), NSMaxRange(u.old) >= s.location {
+      _ = unfold(folding.across(was.selection, document.parsed))
       return restore(old, was)
     }
     let caret = selectedRange().location
