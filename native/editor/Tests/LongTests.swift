@@ -285,7 +285,12 @@ private final class Long {
   }
   /// The keyboard is the text's (it was clicked).
   func focus() {
-    if r.window.firstResponder !== r.t, r.window.firstResponder !== r.cell { r.window.makeFirstResponder(r.editor.tables.active == nil ? r.t : r.cell) }
+    guard r.window.firstResponder !== r.t, r.window.firstResponder !== r.cell else { return }
+    r.window.makeFirstResponder(r.editor.tables.active == nil ? r.t : r.cell)
+    // (a key is an event of its own: what is put off for a turn is done by then, a formula the caret is in shows as written)
+    var done = false
+    DispatchQueue.main.async { done = true }
+    while !done { RunLoop.main.run(until: Date()) }
   }
   /// What the view put off for a moment is done now or later as the seed has it, not as fast as the machine is.
   private func clock() {

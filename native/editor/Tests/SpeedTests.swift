@@ -492,6 +492,24 @@ func registerSpeedTests() {
     try expect(left.top > 0, "nothing is scrolled away")
     try equal(q.editor.contentView.bounds.minY, clip.bounds.minY, "\(left), \(q.editor.spot())")
   }
+  check("kept layout: opened again near its end, a folded heading the last line: the view reaches as far as the words") {
+    // (made small from an article: TextKit has the height without the room over the heading only for some, laid out in one go)
+    let text = "中国hello中国👩🏽‍💻é\n\t\n粗 **字** b|c*b\n远山刚刚离开风铃，信封轻轻落在雨声。\n- 外](u)中- 1. \n  - [ ] 没文\n  - [ ] 做的 #溪水\n#### 一之一之一\n1. 云影一直通向旧书，月色反复提到小路。\n2. pin#好帆布。灯光一直通向\\**茶**杯，果园反复提到钟楼。小路刚刚离开清晨 [[念念不忘/炉火]] 木桌悄悄绕过木桌。\n![](a.png)\n小路反复提到月色，花架顺手收好窗台，帆布悄悄绕过果园。![小图](b.png)钟楼安静地等着渡口，麦田刚刚离开溪水。\n![](晚到.png)\n![](没有.png)\n![](云端.png)\n\n## 二 表👨‍👩‍👧é`[é\n# 题一段字\n```js句子。文[拼好🇨🇳\nfunction next(x) { return x + 甲 }\n```\n$$"
+    let n = text as NSString, h = n.range(of: "# 题一段字")
+    for size in [14, 17, 20] as [CGFloat] {
+      for top in [0, h.location, n.length] {
+        let r = Rig(text, at: 0, theme: Theme(size: size))
+        r.drawing()
+        r.editor.setFrameSize(NSSize(width: 1200, height: 200))
+        r.settle()
+        r.editor.restore(Spot(at: NSMaxRange(h), top: top, folds: [h.location], chars: n.length))
+        r.settle()
+        r.t.layout.ensureLayout(for: r.t.textContainer!)
+        let high = r.t.layout.reach + r.t.textContainerInset.height * 2
+        try expect(abs(r.t.frame.height - high) < 1, "\(size), from \(top): \(r.t.frame.height) for \(high)")
+      }
+    }
+  }
   check("kept layout: written by the system and nothing asked after: the view is as high as it gets by itself") {
     let base = String(repeating: "一段abc\n", count: 240)
     for (what, at, put) in [("more", NSRange(location: 0, length: 0), String(repeating: "中", count: 1810)), ("less", NSRange(location: 0, length: 600), "")] {

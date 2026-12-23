@@ -142,7 +142,10 @@ extension EditorTextView {
     guard at > 0 || part > 0, length > 0, let box = textContainer else { return 0 }
     layout.ensureLayout(for: box)
     let d = map.display(at), last = layout.extraLineFragmentRect
-    let line = d >= length && last.height > 0 ? last : layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: min(d, length - 1)), effectiveRange: nil)
+    // (a mark that showed then, a hit in its block: hidden now it may be of the line above, what shows after it is where it was)
+    var g = layout.glyphIndexForCharacter(at: min(d, length - 1))
+    while g + 1 < layout.numberOfGlyphs, layout.propertyForGlyph(at: g) == .null { g += 1 }
+    let line = d >= length && last.height > 0 ? last : layout.lineFragmentRect(forGlyphAt: g, effectiveRange: nil)
     return textContainerOrigin.y + line.minY + min(1, max(0, part)) * line.height
   }
 }

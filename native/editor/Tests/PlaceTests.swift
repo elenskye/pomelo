@@ -370,6 +370,25 @@ func registerPlaceTests() {
     try expect(r.input === r.cell && r.cell.place == Place(selection: NSRange(location: 7, length: 0), cell: CellPlace(table: 4, row: 0, column: 0)), "\(r.cell.place)")
     try r.once(s)
   }
+  check("places: the line at the top was a mark a hit held open: hidden now, the window stays") {
+    let text = (0..<30).map { "第 \($0) 段" }.joined(separator: "\n\n") + "\n\n```js\nlet a = 1\nlet b = 2\n```\n\n" + (0..<60).map { "尾 \($0)" }.joined(separator: "\n\n")
+    let r = Rig(text, at: 0), clip = r.editor.contentView, fence = (text as NSString).range(of: "```js").location
+    r.editor.setFrameSize(NSSize(width: 700, height: 500))
+    r.settle()
+    r.drawing()
+    r.window.makeFirstResponder(nil)
+    r.t.look((text as NSString).range(of: "let b"))
+    r.settle()
+    r.t.scroll(NSPoint(x: 0, y: clip.bounds.minY + r.y(fence) + 24))
+    let y = clip.bounds.minY, spot = r.editor.spot()
+    try equal(spot.top, fence, "the mark shows")
+    r.t.look(nil)
+    r.settle()
+    r.editor.load("别的")
+    r.editor.load(text)
+    r.editor.restore(spot)
+    try expect(abs(clip.bounds.minY - y) <= 1, "at \(clip.bounds.minY), was at \(y)")
+  }
   check("places: left at the end, opened before its pictures are drawn: the window goes on down as they come") {
     let text = (0..<40).map { "第 \($0) 段，写几个字。" }.joined(separator: "\n\n") + (0..<4).map { "\n\n```mermaid\ngraph TD\nA-->B\($0)\n```\n\n图 \($0)" }.joined()
     func open(_ delay: TimeInterval) -> Rig {

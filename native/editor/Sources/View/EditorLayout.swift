@@ -136,12 +136,16 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
   override func ensureLayout(for box: NSTextContainer) {
     if !busy { settle() }
     super.ensureLayout(for: box)
+    // (asked for in one go it makes the view short of `reach` too, and the window doesn't get to the end)
+    guard !busy, let view, view.isVerticallyResizable, textStorage?.editedMask.isEmpty == true else { return }
+    let high = reach + view.textContainerInset.height * 2
+    if high > view.frame.height + 0.5 { fit(high) }
   }
-  /// (TextKit's own height is short of `reach` after holes)
+  /// (TextKit's own height is short of `reach` after holes, and stays so when there may be none any more)
   override func usedRect(for box: NSTextContainer) -> NSRect {
     fill()
     var r = super.usedRect(for: box)
-    if !busy, view != nil, super.allowsNonContiguousLayout { r.size.height = reach - r.minY }
+    if !busy, view != nil, super.allowsNonContiguousLayout || super.firstUnlaidCharacterIndex() >= textStorage?.length ?? 0 { r.size.height = reach - r.minY }
     return r
   }
   override func ensureLayout(forCharacterRange r: NSRange) { fill(); super.ensureLayout(forCharacterRange: r) }
