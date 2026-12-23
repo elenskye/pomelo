@@ -6,16 +6,34 @@
 // - the tabs (tabs.tsx: another page, the desk, closing the page, ‹ ›) wrap what they do in `leave`;
 // - every other navigation to another path (links inside pages, the folder tabs, a page's own sub-page switch) goes
 //   through the router's navigator, which `LeaveGate` wraps.
-// One question at a time: a way out taken while it is open is dropped. Quitting the app doesn't ask (站主定).
+// Editors register a saver: navigation waits for the saved text, or asks before dropping it. A second way out
+// during the handshake is ignored. Quit saves the web editors before the native side decides whether to exit.
 import { useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { UNSAFE_NavigationContext as NavigationContext, useLocation, type To } from "react-router";
 import { DISCARD, useConfirm } from "@/shared/feedback";
+import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
+import { LeaveProtocol, saveAll, type LeaveSaver } from "./leaveProtocol";
 
 const guards = new Set<() => boolean>();
 let asker: (() => Promise<boolean>) | null = null;
 let asking = false;
 /** Inside a way out the user already agreed to (the tabs change their state, then navigate: asked once). */
 let passing = false;
+const protocol = new LeaveProtocol();
+let leaveJob: Promise<boolean> | null = null;
+let quitPending = false;
+export const leaveBusy = () => quitPending || (protocol.busy && !protocol.passing);
+
+export function useLeaveSave(saver: LeaveSaver) {
+  const now = useRef(saver);
+  now.current = saver;
+  useEffect(() => {
+    const entry: LeaveSaver = { native: saver.native, leave: () => now.current.leave(), stay: () => now.current.stay(), drop: () => now.current.drop() };
+    protocol.savers.add(entry);
+    return () => void protocol.savers.delete(entry);
+  }, []);
+}
 
 /** Something on the page in front would be lost by leaving it. */
 export const unsaved = () => [...guards].some((g) => g());
@@ -41,9 +59,23 @@ export function askDiscard(): Promise<boolean> {
   );
 }
 
+/** The page drawn anew (a hidden window draws no frames: a moment will do). */
+const twoFrames = () => new Promise<void>((resolve) => {
+  requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  window.setTimeout(resolve, 200);
+});
+
 /** Runs `go` (a way out of the page): at once when nothing is unsaved, else once the user agreed to drop it. */
-export function leave(go: () => void) {
-  if (passing || !asker || !unsaved()) return go();
+export function leave(go: () => void | Promise<void>) {
+  if (passing || protocol.passing) return go();
+  if (leaveBusy()) return Promise.resolve(false);
+  if (protocol.savers.size) {
+    const job = protocol.run(go, unsaved, askDiscard, twoFrames).catch((e) => { console.error(e); return false; });
+    leaveJob = job;
+    void job.then(() => { if (leaveJob === job) leaveJob = null; });
+    return job;
+  }
+  if (!asker || !unsaved()) return go();
   void askDiscard().then((ok) => {
     if (!ok) return;
     passing = true;
@@ -68,6 +100,33 @@ export function LeaveGate(props: { children: ReactNode }) {
       asker = null;
     };
   }, [confirm]);
+  useEffect(() => {
+    let live = true;
+    let quitting: { savers: LeaveSaver[] } | null = null;
+    const offs = Promise.all([
+      listen<{ n: number }>("quit-save", async ({ payload: { n } }) => {
+        if (!live) return;
+        const batch: { savers: LeaveSaver[] } = { savers: [] };
+        quitting = batch;
+        quitPending = true;
+        await leaveJob;
+        if (quitting !== batch) return;
+        batch.savers = [...protocol.savers].filter((s) => !s.native);
+        const results = await saveAll(batch.savers);
+        if (quitting !== batch) await Promise.allSettled(batch.savers.map(async (s) => s.stay()));
+        await invoke("quit_saved", { n, ok: results.every((r) => r === "ok") }).catch(console.error);
+      }),
+      listen("quit-stay", () => {
+        if (!live) return;
+        const batch = quitting;
+        quitting = null;
+        quitPending = false;
+        for (const s of batch?.savers ?? []) void s.stay();
+      }),
+    ]);
+    void offs.then(() => live && invoke("quit_listen")).catch(console.error);
+    return () => { live = false; quitPending = false; quitting = null; void offs.then((fs) => fs.forEach((f) => f())).catch(console.error); };
+  }, []);
   const value = useMemo(() => {
     const n = nav.navigator;
     // `to` comes resolved (useNavigate); the hash part of a string would be a path of its own, not ours

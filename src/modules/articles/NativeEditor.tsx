@@ -1,0 +1,198 @@
+// One mount owns one native open number. Rust owns the text and saving; the web only follows receipts and
+// asks the user how to resolve a conflict. A stuck open is adopted by a new mount of the original article.
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { useQueryClient } from "@tanstack/react-query";
+import { useLeaveSave } from "@/app/leave";
+import type { LeaveSaver } from "@/app/leaveProtocol";
+import { errorText, useToast } from "@/shared/feedback";
+import { linksChanged } from "@/shared/links/links";
+import { showDialog } from "@/shared/dialog";
+import { Button } from "@/shared/ui";
+import { ARTICLES_KEY, nativeSaved, oneKey, type Article } from "./api";
+import type { EditorHandle, EditorProps } from "./Editor";
+import { NativeBody } from "./NativeBody";
+
+export type Stuck = { kind: "stuck"; open: number; id: number | null; seed: string };
+type Opened = { kind: "open"; article: Article | null } | Stuck | { kind: "gone" };
+type SaveResult = "ok" | "failed" | "conflict" | "composing";
+let sequence = Date.now();
+
+export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stuck; onStuck?: (stuck: Stuck) => void; onGone?: () => void; readErrorAt?: number }>(function NativeEditor(props, handle) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const now = useRef(props);
+  now.current = props;
+  const active = useRef<number | null>(null);
+  const [ready, setReady] = useState<number | null>(null);
+  const readyRef = useRef<number | null>(null);
+  const gone = useRef(false);
+  const leaving = useRef(false);
+  const openFailed = useRef(false);
+  const opened = useRef<Promise<void>>(Promise.resolve());
+  const id = useRef<number | null>(props.adopt?.id ?? props.article?.id ?? null);
+  const last = useRef<Article | null>(props.article);
+  const lastError = useRef(0);
+  const failed = useRef<string | null>(null);
+  const pending = useRef<{ promise: Promise<boolean>; resolve: (ok: boolean) => void } | null>(null);
+  const [conflict, setConflict] = useState(false);
+  const [resolving, setResolving] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const report = (e: unknown) => {
+    const message = errorText(e);
+    if (failed.current !== message) toast(message, "error");
+    failed.current = message;
+  };
+  const ask = () => {
+    if (pending.current) return pending.current.promise;
+    let resolve!: (ok: boolean) => void;
+    const promise = new Promise<boolean>((r) => { resolve = r; });
+    pending.current = { promise, resolve };
+    setConflict(true);
+    return promise;
+  };
+  const done = (ok: boolean) => {
+    pending.current?.resolve(ok);
+    pending.current = null;
+    setConflict(false);
+  };
+  const choose = async (mine: boolean) => {
+    const open = active.current;
+    if (open === null || resolving) return;
+    setResolving(true);
+    try {
+      const result = await invoke<"ok" | "again" | "failed">("native_resolve", { open, mine });
+      if (active.current !== open) return;
+      if (result === "ok") done(true);
+      else if (result === "failed") done(false);
+    } catch (e) { report(e); done(false); }
+    finally { if (active.current === open) setResolving(false); }
+  };
+  useEffect(() => {
+    if (conflict) showDialog(dialog.current);
+  }, [conflict]);
+
+  useEffect(() => {
+    const open = ++sequence;
+    active.current = open;
+    readyRef.current = null;
+    gone.current = false;
+    openFailed.current = false;
+    const own = (n: number) => active.current === n && n === open;
+    const took = (a: Article) => {
+      nativeSaved();
+      failed.current = null;
+      last.current = a;
+      if (id.current !== a.id) {
+        id.current = a.id;
+        now.current.onCreated(a);
+      } else {
+        qc.setQueryData<Article>(oneKey(a.id), (old) => old && a);
+        now.current.onSaved(a);
+      }
+      void qc.invalidateQueries({ queryKey: ARTICLES_KEY, predicate: (q) => q.queryKey[1] !== "one" });
+      linksChanged(qc);
+    };
+    const offs = Promise.all([
+      listen<{ open: number; article: Article }>("native-saved", ({ payload: p }) => { if (own(p.open)) took(p.article); }),
+      listen<{ open: number; message: string }>("native-failed", ({ payload: p }) => { if (own(p.open)) report(p.message); }),
+      listen<{ open: number }>("native-conflict", ({ payload: p }) => { if (own(p.open)) void ask(); }),
+      listen<{ open: number }>("native-gone", ({ payload: p }) => {
+        if (!own(p.open)) return;
+        gone.current = true;
+        void qc.invalidateQueries({ queryKey: ARTICLES_KEY });
+        if (!leaving.current) now.current.onGone?.();
+      }),
+    ]);
+    opened.current = offs.then(async () => {
+      if (!own(open)) return;
+      const p = now.current;
+      const seed = p.seed ?? null;
+      const end = seed?.indexOf("\n") ?? -1;
+      const result = await invoke<Opened>("native_open", { open, id: p.adopt?.id ?? p.article?.id ?? null, seed, adopt: p.adopt?.open ?? null, caret: seed === null ? 0 : end < 0 ? seed.length : end });
+      if (!own(open)) return;
+      if (result.kind === "stuck") now.current.onStuck?.(result);
+      else if (result.kind === "open") {
+        if (result.article) {
+          if (id.current === null || result.article.content !== last.current?.content || result.article.updatedAt !== last.current?.updatedAt) took(result.article);
+        }
+        readyRef.current = open;
+        setReady(open);
+      } else { void qc.invalidateQueries({ queryKey: ARTICLES_KEY }); now.current.onGone?.(); }
+    }).catch((e) => {
+      if (own(open)) { openFailed.current = true; report(e); }
+    });
+    return () => {
+      active.current = null;
+      pending.current?.resolve(false);
+      pending.current = null;
+      void offs.then((fs) => fs.forEach((f) => f())).catch(console.error);
+      void invoke("native_close", { open }).catch(console.error);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const a = props.article;
+    if (ready === null || gone.current) return;
+    const errorAt = props.readErrorAt ?? 0;
+    const readFailed = errorAt !== 0 && errorAt !== lastError.current;
+    lastError.current = errorAt;
+    const changed = a && a.id === id.current && (a.updatedAt !== last.current?.updatedAt || a.content !== last.current?.content);
+    if (!readFailed && !changed) return;
+    if (changed) last.current = a;
+    void invoke("native_refresh", { open: ready }).catch(report);
+  }, [ready, props.article?.updatedAt, props.article?.content, props.readErrorAt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const save = async (command: "native_leave" | "native_flush") => {
+    await opened.current;
+    const open = active.current;
+    if (open === null || readyRef.current !== open) return openFailed.current ? "failed" as const : "stay" as const;
+    leaving.current = command === "native_leave";
+    try {
+      for (;;) {
+        if (!leaving.current && gone.current) return "ok" as const;
+        const result = await invoke<SaveResult>(command, { open });
+        if (active.current !== open) return "stay" as const;
+        if (result === "ok" && leaving.current) {
+          // its receipt may come once this is gone: the list must know all the same
+          void qc.invalidateQueries({ queryKey: ARTICLES_KEY, predicate: (q) => q.queryKey[1] !== "one" });
+          linksChanged(qc);
+        }
+        if (result === "ok" || result === "failed") return result;
+        if (result === "composing" || !(await ask())) return "stay" as const;
+      }
+    } catch (e) { report(e); return "failed" as const; }
+  };
+  const saver: LeaveSaver = {
+    native: true,
+    leave: () => save("native_leave"),
+    stay: async () => {
+      leaving.current = false;
+      if (gone.current) now.current.onGone?.();
+      else if (active.current !== null) await invoke("native_stay", { open: active.current });
+    },
+    drop: async () => {
+      try { if (active.current !== null) await invoke("native_drop", { open: active.current }); }
+      catch (e) { report(e); throw e; }
+    },
+  };
+  useLeaveSave(saver);
+  useImperativeHandle(handle, () => ({ ...saver, flush: async () => (await save("native_flush")) === "ok", dropHint: () => false, dropLine: () => false }));
+  return (
+    <div className="ar-editor">
+      {props.head}
+      {ready !== null && <NativeBody key={ready} open={ready} />}
+      {conflict && <dialog ref={dialog} onCancel={(e) => { e.preventDefault(); if (!resolving) done(false); }} onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        if (e.target === e.currentTarget && !resolving && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) done(false);
+      }} className="m-auto h-fit w-[380px] rounded-card border bg-popover p-5 text-foreground shadow-xl backdrop:bg-black/30">
+        <p className="text-base font-bold">这篇在别处改过</p>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button disabled={resolving} onClick={() => void choose(true)}>用我写的</Button>
+          <Button disabled={resolving} onClick={() => void choose(false)}>用那边的</Button>
+        </div>
+      </dialog>}
+    </div>
+  );
+});

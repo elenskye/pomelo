@@ -22,7 +22,8 @@ import { pickAttachments } from "@/shared/attachments/Attachments";
 import { useAttachTarget } from "@/shared/attachments/target";
 import { offsetOf } from "@/shared/editor/editable";
 import { LiveText, type Format, type LiveTextHandle, type Suggest } from "@/shared/editor/LiveText";
-import { useLeaveGuard } from "@/app/leave";
+import { useLeaveSave } from "@/app/leave";
+import type { LeaveSaver } from "@/app/leaveProtocol";
 import { errorText, useToast } from "@/shared/feedback";
 import { api } from "@/shared/ipc";
 import {
@@ -65,7 +66,7 @@ export type BarMode = "always" | "select";
 /** The text's look (设置): font size (px), line height (× the size), the space after each line (em; a blank line is a whole line, as in Bear), the column's width (null: all of it), the bar. */
 export type Look2 = { size: number; leading: number; para: number; width: number | null; bar: BarMode };
 
-export type EditorHandle = {
+export type EditorHandle = LeaveSaver & {
   /** Saves what is written; false: it couldn't be saved (said in a toast) — whoever is about to take the editor away asks first. */
   flush: () => Promise<boolean>;
   /** 书架: something dragged over the text at (x, y) — shows where it would go (a line between paragraphs); false: not over the text. */
@@ -78,29 +79,28 @@ const isDark = () => document.documentElement.dataset.theme === "dark";
 
 // ---------- the editor ----------
 
-export const ArticleEditor = forwardRef<
-  EditorHandle,
-  {
-    /** null: a new one, created by its first save. */
-    article: Article | null;
-    /** A new one's first text (an empty heading; in a tag view the tag on the second line); the caret ends line 1. */
-    seed?: string;
-    titles: Link[];
-    tags: string[];
-    look: Look2;
-    onBar: (mode: BarMode) => void;
-    /** The article now has an id (a new one got saved). */
-    onCreated: (a: Article) => void;
-    /** A save landed: the article as it is now. */
-    onSaved: (a: Article) => void;
-    onOpenTitle: (title: string) => void;
-    onOpenTag: (tag: string) => void;
-    onOpenId: (id: number) => void;
-    readOnly?: boolean;
-    /** Header row over the text (the article's ⋯, 专心写). */
-    head?: ReactNode;
-  }
->(function ArticleEditor(props, handle) {
+export type EditorProps = {
+  /** null: a new one, created by its first save. */
+  article: Article | null;
+  /** A new one's first text (an empty heading; in a tag view the tag on the second line); the caret ends line 1. */
+  seed?: string;
+  titles: Link[];
+  tags: string[];
+  look: Look2;
+  onBar: (mode: BarMode) => void;
+  /** The article now has an id (a new one got saved). */
+  onCreated: (a: Article) => void;
+  /** A save landed: the article as it is now. */
+  onSaved: (a: Article) => void;
+  onOpenTitle: (title: string) => void;
+  onOpenTag: (tag: string) => void;
+  onOpenId: (id: number) => void;
+  readOnly?: boolean;
+  /** Header row over the text (the article's ⋯, 专心写). */
+  head?: ReactNode;
+};
+
+export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function ArticleEditor(props, handle) {
   const qc = useQueryClient();
   const toast = useToast();
   const assistOn = useAssistOn();
@@ -139,7 +139,9 @@ export const ArticleEditor = forwardRef<
   // the last save failed and its text is still only here: leaving the page asks (leave.tsx), as ArticlesPage does
   // before another article takes this editor's place
   const failed = useRef(false);
-  useLeaveGuard(() => failed.current && textRef.current !== saved.current);
+  const dropped = useRef(false);
+  const frozen = useRef(false);
+  const [leaving, setLeaving] = useState(false);
   const save = () => {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
@@ -160,7 +162,7 @@ export const ArticleEditor = forwardRef<
     const attachments = [...filesRef.current.values()].filter((f) => used.has(f.name)).map((f) => f.id);
     try {
       if (id.current === null) {
-        if (content === (props.seed ?? "") || !content.replace(/^#{1,6}[ \t]*$/gm, "").trim()) return true;
+        if (content === (props.seed ?? "") || !content.replace(/^#{1,6}[ \t]*$/gm, "").trim()) { saved.current = content; failed.current = false; return true; }
         const job = articlesApi.create({ content, attachments }).then((a) => {
           id.current = a.id;
           saved.current = content;
@@ -187,6 +189,37 @@ export const ArticleEditor = forwardRef<
   };
   const saveRef = useRef(save);
   saveRef.current = save;
+  const freeze = () => {
+    frozen.current = true;
+    setLeaving(true);
+    if (box.current) box.current.contentEditable = "false";
+  };
+  const saver: LeaveSaver = {
+    leave: async () => {
+      do {
+        if (live.current && !(await live.current.finishComposition())) return "stay";
+        if (!(await saveRef.current())) return "failed";
+        if (live.current && !(await live.current.finishComposition())) return "stay";
+      } while (textRef.current !== saved.current);
+      freeze();
+      return "ok";
+    },
+    stay: () => {
+      dropped.current = false;
+      if (!frozen.current) return;
+      frozen.current = false;
+      setLeaving(false);
+      if (box.current && !props.readOnly) box.current.contentEditable = "plaintext-only";
+    },
+    drop: async () => {
+      dropped.current = true;
+      if (timer.current) window.clearTimeout(timer.current);
+      timer.current = null;
+      freeze();
+      await saving.current;
+    },
+  };
+  useLeaveSave(saver);
   // ---------- 书架: a note dropped between paragraphs ----------
   const [dropAt, setDropAt] = useState<{ top: number; left: number; width: number } | null>(null);
   /** The gap nearest (x, y): after line `after` (-1: before the first), and where to draw it in the scroller. */
@@ -217,6 +250,7 @@ export const ArticleEditor = forwardRef<
     return { after, top, left: rb.left - r.left, width: rb.width };
   };
   useImperativeHandle(handle, () => ({
+    ...saver,
     flush: () => saveRef.current(),
     dropHint: (x, y) => {
       const g = gapAt(x, y);
@@ -226,7 +260,7 @@ export const ArticleEditor = forwardRef<
     dropLine: (x, y, line) => {
       const g = gapAt(x, y);
       setDropAt(null);
-      if (!g || props.readOnly) return false;
+      if (!g || props.readOnly || frozen.current) return false;
       const t = current();
       const lines = t.split("\n");
       const starts = lineStarts(t);
@@ -239,7 +273,7 @@ export const ArticleEditor = forwardRef<
     },
   }));
   // gone with a save that failed: asked and dropped on the way out, not tried (and reported) once more
-  useEffect(() => () => void (failed.current || saveRef.current()), []);
+  useEffect(() => () => void (dropped.current || failed.current || saveRef.current()), []);
   // a new one: the caret at the end of its first line (the heading)
   useEffect(() => {
     if (props.article || props.readOnly || props.seed === undefined) return;
@@ -250,7 +284,7 @@ export const ArticleEditor = forwardRef<
     textRef.current = v;
     setText(v);
     if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => void saveRef.current(), 600);
+    if (!frozen.current) timer.current = window.setTimeout(() => void saveRef.current(), 600);
   };
   // changed elsewhere (柚子's card, a tag renamed) while nothing here is unsaved: take it. The files: the article's, and
   // those added here that the text names but no save has linked yet (dropping them would unlink them with the next save)
@@ -322,10 +356,11 @@ export const ArticleEditor = forwardRef<
     widths.current.seen.clear();
     live.current?.redraw();
   }, [props.look.size]);
-  const tables = useTableTools({ box, scroller, live, readOnly: props.readOnly, text, look: props.look });
+  const tables = useTableTools({ box, scroller, live, readOnly: props.readOnly || leaving, text, look: props.look });
 
   // ---------- edits on the text ----------
   const edit = (from: number, to: number, insert: string, sel?: [number, number]) => {
+    if (frozen.current) return;
     const at = from + insert.length;
     live.current?.edit(from, to, insert, sel ?? [at, at]);
   };
@@ -336,7 +371,7 @@ export const ArticleEditor = forwardRef<
     return { t, s, line: lineAt(t, s), starts: lineStarts(t) };
   };
   /** A change table.ts worked out, made: the text (one ⌘Z step) or only the selection. */
-  const run = (c: Change | null) => runChange(live.current, c);
+  const run = (c: Change | null) => !frozen.current && runChange(live.current, c);
   const caretInTable = () => {
     const [s] = live.current?.selection() ?? [0, 0];
     return inTable(current(), s);
@@ -454,6 +489,7 @@ export const ArticleEditor = forwardRef<
   const addFiles = async (take: Promise<FileInfo[]>) => {
     try {
       const got = await take;
+      if (frozen.current || !live.current) return;
       const map = new Map(filesRef.current);
       const lines: string[] = [];
       for (const f of got) {
@@ -492,7 +528,7 @@ export const ArticleEditor = forwardRef<
     quote: { label: "引用", line: "> " },
   } satisfies Record<string, Exclude<Format, "-">>;
   // a line's or a block's format never goes into a table's row
-  const apply = (f: Exclude<Format, "-">) => (("line" in f || ("around" in f && f.block)) && caretInTable() ? undefined : live.current?.applyFormat(f));
+  const apply = (f: Exclude<Format, "-">) => (frozen.current || ("line" in f || ("around" in f && f.block)) && caretInTable() ? undefined : live.current?.applyFormat(f));
 
   const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const k = e.key.toLowerCase();
@@ -548,6 +584,7 @@ export const ArticleEditor = forwardRef<
 
   // ---------- clicks on what's drawn ----------
   const onMouseDown = (e: ReactMouseEvent) => {
+    if (frozen.current) return;
     if (tables.onMouseDown(e)) return;
     const el = e.target as HTMLElement;
     const root = box.current;
@@ -799,7 +836,7 @@ export const ArticleEditor = forwardRef<
             suggest={suggest}
             label="正文"
             placeholder="写点什么…"
-            readOnly={props.readOnly}
+            readOnly={props.readOnly || leaving}
             onKey={onKey}
             intercept={props.readOnly ? undefined : tableInput}
             reach={tableReach}

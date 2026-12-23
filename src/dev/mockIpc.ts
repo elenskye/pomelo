@@ -31,6 +31,7 @@ import { homeMock, calendarMock, dockLiveMock, similarMock, searchAllMock } from
 import { siteHandlers, workHandlers, siteAssistHandlers, pageHandlers } from "./siteMock";
 import { canvasHandlers } from "./canvasMock";
 import { captureHandlers } from "./captureMock";
+import { nativeHandlers } from "./nativeMock";
 
 // ---- backups (file names mirror backup.rs; restore only records the safety copy) ----
 type Backup = { fileName: string; store: "pomelo" | "youzi"; label: string; createdAt: string; size: number };
@@ -141,6 +142,7 @@ const gameTarget = (f: CField) => (f.type === "rating" ? "尝尝咸淡" : (GAME_
 
 export const handlers: Record<string, (a: Args) => unknown> = {
   ...captureHandlers,
+  ...nativeHandlers(() => handlers),
   ...youziHandlers,
   ...siteHandlers,
   ...canvasHandlers,
@@ -198,6 +200,7 @@ export const handlers: Record<string, (a: Args) => unknown> = {
   notify_open_system: () => null,
   app_info: () => ({
     appVersion: "0.8.0-mock",
+    nativeEditor: new URLSearchParams(location.search).has("native"),
     isDev: true,
     dataDir: "/mock/Pomelo OS Dev",
     dbPath: "/mock/Pomelo OS Dev/pomelo.db",

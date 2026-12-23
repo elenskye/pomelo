@@ -1,0 +1,139 @@
+// The browser stand-in for Rust's one open document. Only this mock accepts text from the web.
+import { emit } from "@tauri-apps/api/event";
+import type { Article } from "@/modules/articles/api";
+import type { Args } from "./mockCore";
+
+type Open = { open: number; id: number | null; seed: string; base: string; text: string; frozen: boolean; readOnly: boolean; dropped: boolean; conflict: Article | null | undefined };
+let doc: Open | null = null;
+let timer: number | undefined;
+let closed = 0;
+let asked = 0;
+const flags = new URLSearchParams(location.search);
+let forceConflict = flags.has("nativeconflict");
+
+export function nativeHandlers(articles: () => Record<string, (a: Args) => unknown>): Record<string, (a: Args) => unknown> {
+  const get = (a: Args) => doc?.open === a.open ? doc : null;
+  const read = (id: number) => {
+    try { return articles().article_get({ id }) as Article; } catch { return null; }
+  };
+  const notify = (name: string, d: Open, extra: Args = {}) => void emit(name, { open: d.open, ...extra });
+  const write = (d: Open) => {
+    const a = (d.id === null
+      ? articles().article_create({ patch: { content: d.text } })
+      : articles().article_update({ id: d.id, patch: { content: d.text } })) as Article;
+    d.id = a.id;
+    d.base = d.text;
+    notify("native-saved", d, { article: a });
+    return a;
+  };
+  const save = (d: Open) => {
+    if (d.dropped || d.text === d.base) return "ok";
+    if (d.id === null && (d.text === d.seed || !d.text.replace(/^#{1,6}[ \t]*$/gm, "").trim())) return "ok";
+    if (flags.has("nativefail")) {
+      notify("native-failed", d, { message: "模拟存盘失败" });
+      return "failed";
+    }
+    if (d.id !== null) {
+      if (forceConflict) {
+        forceConflict = false;
+        articles().article_update({ id: d.id, patch: { content: d.base + "\n别处改了" } });
+      }
+      const theirs = read(d.id);
+      if (d.conflict !== undefined || theirs?.content !== d.base) {
+        d.conflict = theirs;
+        notify("native-conflict", d);
+        return "conflict";
+      }
+    }
+    try { write(d); return "ok"; } catch (e) {
+      notify("native-failed", d, { message: String(e) });
+      return "failed";
+    }
+  };
+  const leave = (a: Args, flush = false) => {
+    const d = get(a);
+    if (!d) return "ok";
+    window.clearTimeout(timer);
+    const result = save(d);
+    d.frozen = result === "ok" && !flush;
+    return result;
+  };
+  return {
+    native_open: (a) => {
+      const open = Number(a.open);
+      asked = Math.max(asked, open);
+      if (open < asked || open <= closed) return { kind: "gone" };
+      if (doc && doc.open === a.adopt) {
+        doc.open = open;
+        doc.frozen = false;
+        return { kind: "open", article: doc.id === null ? null : read(doc.id) };
+      }
+      if (doc && save(doc) !== "ok") {
+        doc.frozen = false;
+        return { kind: "stuck", open: doc.open, id: doc.id, seed: doc.seed };
+      }
+      window.clearTimeout(timer);
+      const id = a.id === null ? null : Number(a.id);
+      const article = id === null ? null : read(id);
+      if (id !== null && !article) return { kind: "gone" };
+      const seed = String(a.seed ?? "");
+      const text = article?.content ?? seed;
+      doc = { open, id, seed, base: text, text, frozen: false, readOnly: !!article?.trashedAt, dropped: false, conflict: undefined };
+      return { kind: "open", article };
+    },
+    native_close: (a) => {
+      closed = Math.max(closed, Number(a.open));
+      const d = get(a);
+      if (d && save(d) === "ok") { window.clearTimeout(timer); doc = null; }
+    },
+    native_leave: (a) => leave(a),
+    native_flush: (a) => leave(a, true),
+    native_stay: (a) => { const d = get(a); if (d) { d.frozen = false; d.dropped = false; } },
+    native_drop: (a) => {
+      const d = get(a);
+      if (d) {
+        if (d.conflict !== undefined) throw "这篇在别处改过";
+        d.frozen = d.dropped = true;
+        window.clearTimeout(timer);
+      }
+    },
+    native_refresh: (a) => {
+      const d = get(a);
+      if (!d || d.id === null) return;
+      const theirs = read(d.id);
+      if (theirs?.content === d.base) return;
+      if (d.text !== d.base) { d.conflict = theirs; notify("native-conflict", d); }
+      else if (theirs) d.base = d.text = theirs.content;
+      else notify("native-gone", d);
+    },
+    native_resolve: (a) => {
+      const d = get(a);
+      if (!d || d.conflict === undefined) return "ok";
+      const theirs = d.id === null ? null : read(d.id);
+      if (theirs?.content !== d.conflict?.content) { d.conflict = theirs; return "again"; }
+      if (flags.has("nativefail")) return "failed";
+      d.conflict = undefined;
+      if (!theirs) d.id = null;
+      const mine = write(d);
+      if (!a.mine) {
+        if (theirs) { d.text = theirs.content; write(d); }
+        else { articles().article_trash({ id: mine.id }); notify("native-gone", d); }
+      }
+      return "ok";
+    },
+    native_frame: () => null,
+    native_theme: () => null,
+    native_focus: () => null,
+    native_cover: () => null,
+    native_mock_read: (a) => { const d = get(a); return d ? { text: d.text, frozen: d.frozen || d.readOnly } : null; },
+    native_mock_edit: (a) => {
+      const d = get(a);
+      if (!d || d.frozen || d.readOnly) return;
+      d.text = String(a.text);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { if (doc === d && d.conflict === undefined) save(d); }, 600);
+    },
+    quit_listen: () => null,
+    quit_saved: () => null,
+  };
+}

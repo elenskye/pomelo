@@ -6,12 +6,12 @@
 // - Navigation surfaces (贴纸簿, 柚子瓣, 全局搜索, the top bar) use `open` (or `goHome`); links inside pages just
 //   navigate and this records them. 「＋」 (⌘T) opens the 贴纸簿 (`book`) to pick a page.
 // - ‹ › buttons, mouse side buttons, ⌘[ ⌘], ⌘← ⌘→ (not while typing).
-// - Taking the front page away (another page, the desk, closing it, ‹ ›) asks first when it holds unsaved edits (leave.tsx).
+// - Taking the front page away (another page, the desk, closing it, ‹ ›) saves editors first, and asks about unsaved edits (leave.tsx).
 // - The open pages are kept in settings `ui.tabs` (their paths); on launch they come back stacked, the desk in front.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router";
 import { api } from "@/shared/ipc";
-import { leave } from "./leave";
+import { leave, leaveBusy } from "./leave";
 import { moduleById, splitPath } from "./modules";
 
 const SAVED = "ui.tabs";
@@ -92,7 +92,7 @@ export function TabsProvider(props: { children: ReactNode }) {
   const pathNow = useRef(path);
   pathNow.current = path;
   /** `go` puts `to` on screen: asked first when that takes away a page with unsaved edits. */
-  const away = (to: string, go: () => void) => (to === pathNow.current ? go() : leave(go));
+  const away = (to: string, go: () => void) => (to === pathNow.current && !leaveBusy() ? go() : leave(go));
   /** The path our own navigation is about to show (not a step to record). */
   const expect = useRef<string | null>(null);
   const [restored, setRestored] = useState(false);
@@ -127,8 +127,10 @@ export function TabsProvider(props: { children: ReactNode }) {
         const seen = new Set<string>();
         const pages = paths.filter((p) => !seen.has(moduleOf(p)) && (seen.add(moduleOf(p)), true)).map((p) => ({ id: seq.current++, path: p, seen: clock.current++ }));
         const base = { pages, front: null, hist: ["/"], i: 0, book: false };
-        setSt(first ? { ...toFront(base, first), hist: ["/", first], i: 1 } : base);
-        show(first ?? "/");
+        away(first ?? "/", () => {
+          setSt(first ? { ...toFront(base, first), hist: ["/", first], i: 1 } : base);
+          show(first ?? "/");
+        });
       })
       .catch(() => {})
       .finally(() => setRestored(true));
@@ -172,6 +174,7 @@ export function TabsProvider(props: { children: ReactNode }) {
   /** Goes to a step of the trail: its page in front when it's still open, else the desk. */
   const jumpTo = useCallback(
     (index: number) => {
+      if (leaveBusy()) return;
       const plan = () => {
         const s = stRef.current;
         if (index < 0 || index >= s.hist.length || index === s.i) return null;
@@ -227,13 +230,19 @@ export function TabsProvider(props: { children: ReactNode }) {
     const tabs = st.pages.map((p) => ({ id: p.id, path: p.path }));
     const front = st.pages.find((p) => p.id === st.front);
     const behind = st.pages.filter((p) => p.id !== st.front).sort((a, b) => b.seen - a.seen);
-    const goTo = (to: string, state?: unknown) =>
-      away(isHome(to) ? "/" : to, () => {
+    const goTo = (target: (s: State) => string | undefined, state?: unknown) => {
+      const first = target(stRef.current);
+      if (first === undefined) return;
+      away(isHome(first) ? "/" : first, () => {
         const s = stRef.current;
-        const next = stepped({ ...toFront(s, to), book: false }, isHome(to) ? "/" : to);
+        const to = target(s);
+        if (to === undefined) return;
+        const path = isHome(to) ? "/" : to;
+        const next = stepped({ ...toFront(s, to), book: false }, path);
         setSt(next);
-        show(isHome(to) ? "/" : to, state);
+        show(path, state);
       });
+    };
     return {
       tabs,
       stack: [...(front ? [front] : []), ...behind].map((p) => ({ id: p.id, path: p.path, seen: p.seen })),
@@ -251,7 +260,7 @@ export function TabsProvider(props: { children: ReactNode }) {
       jump: jumpTo,
       select: (i) => {
         const p = stRef.current.pages[i];
-        if (p && p.id !== stRef.current.front) goTo(p.path);
+        if (p && p.id !== stRef.current.front) goTo((s) => s.pages.find((x) => x.id === p.id)?.path);
       },
       close: (i) => {
         const id = stRef.current.pages[i]?.id;
@@ -271,14 +280,15 @@ export function TabsProvider(props: { children: ReactNode }) {
         else shut();
       },
       newTab: () => setSt((s) => ({ ...s, book: true })),
-      goHome: () => goTo("/"),
+      goHome: () => goTo(() => "/"),
       open: (to, state) => {
         if (moduleOf(to) === "dock") return setSt((s) => ({ ...s, book: true }));
         const target0 = moduleById(moduleOf(to)).to ?? to;
         // the module's own last page when the path names none
-        const had = stRef.current.pages.find((p) => moduleOf(p.path) === moduleOf(target0));
-        const target = had && !splitPath(target0).sub ? had.path : target0;
-        goTo(target, state);
+        goTo((s) => {
+          const had = s.pages.find((p) => moduleOf(p.path) === moduleOf(target0));
+          return had && !splitPath(target0).sub ? had.path : target0;
+        }, state);
       },
       settle: (to) => {
         setSt((s) => {

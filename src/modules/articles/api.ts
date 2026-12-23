@@ -102,6 +102,8 @@ export const oneKey = (id: number | null) => [...ARTICLES_KEY, "one", id];
 // editor is announced with `whileSaving` the moment it is asked for; a read waits for those and reads again when one
 // was asked for meanwhile.
 let saves = 0;
+/** A native save landed: reads sent before it must read the article again. */
+export const nativeSaved = () => { saves++; };
 let settled: Promise<void> = Promise.resolve();
 export function whileSaving<T>(job: Promise<T>): Promise<T> {
   saves++;

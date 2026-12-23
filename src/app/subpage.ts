@@ -59,14 +59,13 @@ export function useSubPage<T extends string>(module: string, remember?: string):
   useEffect(() => {
     if (!ready) return;
     last.set(module, sub);
+    if (remember && valid(param)) api.settingsSet(remember, sub).catch(() => {});
     if (!valid(param)) tabs.settle(`/${module}/${sub}`);
   }, [module, sub, param, ready, location.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = useCallback(
     (page: T) => {
       if (page === sub) return;
       if (!valid(param)) tabs.settle(`/${module}/${sub}`);
-      last.set(module, page);
-      if (remember) api.settingsSet(remember, page).catch(() => {});
       void navigate(`/${module}/${page}`);
     },
     [sub, param, module, remember, navigate, tabs], // eslint-disable-line react-hooks/exhaustive-deps

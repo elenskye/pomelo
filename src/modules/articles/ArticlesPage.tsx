@@ -7,11 +7,13 @@
 // 专心写 fills the window (the top bar too) with the article and 「缩小」: the article is always drawn into one node of
 // its own (a portal), which moves between the card and <body> — the box stays mounted (caret, its ⌘Z). A new article is written straight away and
 // kept from its first word: it starts as an empty first-level heading (the caret there) and, in a tag view, that tag on
-// the second line. 「设置」 is the module's second page (纸签), the only one with a title.
+// the second line. 「设置」 is the module's second page (纸签), the only one with a title. Both editors save before
+// a navigation or a row action can replace them; the development flag selects native for unencrypted articles.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useQueryClient } from "@tanstack/react-query";
-import { askDiscard } from "@/app/leave";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { leave } from "@/app/leave";
+import { api } from "@/shared/ipc";
 import { moduleById } from "@/app/modules";
 import { usePageContext } from "@/app/pageContext";
 import { useSubNav, useSubPage } from "@/app/subpage";
@@ -28,6 +30,7 @@ import { Unlock } from "@/modules/vault/Gate";
 import { VAULT_STATUS_KEY, useVaultStatus, vaultApi } from "@/modules/vault/api";
 import { listDate, oneKey, useArticle, useArticleMutations, useArticles, useArticlesOverview, useSimilarArticles, useTitles, type Article, type Filter, type Summary, type View } from "./api";
 import { ArticleEditor, type BarMode, type EditorHandle, type Look2 } from "./Editor";
+import { NativeEditor, type Stuck } from "./NativeEditor";
 import { drawDoc, type Look } from "./bear";
 import { BearDialog, ExportDialog, useImportFiles } from "./Transfer";
 import type { ExportTarget } from "./api";
@@ -247,6 +250,9 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   const [sel, setSel] = useState<number | null>(null);
   const [fresh, setFresh] = useState<{ n: number; seed: string } | null>(null);
   const [editorKey, setEditorKey] = useState(0);
+  const [adopt, setAdopt] = useState<Stuck | undefined>();
+  const info = useQuery({ queryKey: ["app_info"], queryFn: api.appInfo });
+  const native = info.data?.nativeEditor === true;
   const [fold, setFold] = useState(0);
   /** 书架 (念念不忘 at the right while writing): opening it folds the tags away, closing puts back what was. */
   const [shelf, setShelf] = useState<{ fold: number } | null>(null);
@@ -311,8 +317,8 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
 
   // the first article of a list opens by itself
   useEffect(() => {
-    if (sel === null && !fresh && list.length && listQ.isFetched) setSel(list[0].id);
-  }, [list, sel, fresh, listQ.isFetched]);
+    if (sel === null && !fresh && list.length && listQ.isFetched && !listQ.isFetching && !listQ.isPlaceholderData) setSel(list[0].id);
+  }, [list, sel, fresh, listQ.isFetched, listQ.isFetching, listQ.isPlaceholderData]);
   // a locked article shuts again when 芝麻开门 locks itself (5 minutes idle); opens when it opens
   useEffect(() => {
     if (!article?.locked) return;
@@ -323,35 +329,33 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     if (article?.locked && vault && (vault.state === "open") !== article.open) void qc.invalidateQueries({ queryKey: oneKey(article.id) });
   }, [vault?.state]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // what is written is saved before anything takes the editor away or acts on its article; a save that failed keeps
-  // it (the toast said why) unless the user drops the words it couldn't save
-  const kept = async () => (await editor.current?.flush()) !== false;
-  const settled = async () => (await kept()) || askDiscard();
-  const open = async (id: number | null) => {
-    if (!(await settled())) return;
+  // Save before replacing the editor, including operations which only might remove it. The leave handshake
+  // also thaws an editor which survives the action (canceled, failed or still selected).
+  const selectArticle = (id: number | null) => {
+    selRef.current = id;
     setPicked([]);
     setFresh(null);
     setMade((x) => (x && x.id === id ? x : null));
     setSel(id);
+    setAdopt(undefined);
     setEditorKey((k) => k + 1);
   };
-  const create = async () => {
-    if (!(await settled())) return;
-    setPicked([]);
-    setSel(null);
-    setMade(null);
+  const open = (id: number | null) => leave(() => selectArticle(id));
+  /** For what leaves the editor where it is: saved, the caret stays. */
+  const kept = async () => (await editor.current?.flush()) !== false;
+  const create = () => leave(() => {
+    selectArticle(null);
     setFresh({ n: Date.now(), seed: tag ? `# \n#${tag}` : "# " });
-    setEditorKey((k) => k + 1);
-  };
-  const go = async (v: View | null, t: string | null = null) => {
-    if (!(await settled())) return;
-    setPicked([]);
+  });
+  const go = (v: View | null, t: string | null = null) => leave(() => {
+    selectArticle(null);
     setView(v ?? "all");
     setTag(t);
-    setFresh(null);
-    setSel(null);
-    setMade(null);
-    setEditorKey((k) => k + 1);
+  });
+  const stuck = (s: Stuck) => {
+    selectArticle(s.id);
+    setAdopt(s);
+    if (s.id === null) setFresh({ n: Date.now(), seed: s.seed });
   };
 
   // ⌘-click adds or takes one away, ⇧-click takes the run from the open one; a plain click opens
@@ -362,14 +366,20 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   selRef.current = sel;
   const click = (id: number) => async (e: React.MouseEvent) => {
     if (e.metaKey || e.shiftKey) {
-      if (!(await settled())) return;
-      const base = picked.length ? picked : sel !== null ? [sel] : [];
-      if (e.shiftKey && sel !== null) {
-        const ids = rows.map((r) => r.id);
-        const [a, b] = [ids.indexOf(sel), ids.indexOf(id)];
-        if (a >= 0 && b >= 0) return setPicked(ids.slice(Math.min(a, b), Math.max(a, b) + 1));
-      }
-      return setPicked(base.includes(id) ? base.filter((x) => x !== id) : [...base, id]);
+      void leave(() => {
+        const selected = selRef.current;
+        const ids = rowsRef.current.map((r) => r.id);
+        const shift = e.shiftKey;
+        setPicked((picked) => {
+          const base = picked.length ? picked : selected !== null ? [selected] : [];
+          if (shift && selected !== null) {
+            const [a, b] = [ids.indexOf(selected), ids.indexOf(id)];
+            if (a >= 0 && b >= 0) return ids.slice(Math.min(a, b), Math.max(a, b) + 1);
+          }
+          return base.includes(id) ? base.filter((x) => x !== id) : [...base, id];
+        });
+      });
+      return;
     }
     void open(id);
   };
@@ -436,61 +446,68 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     onDelete: async (id) => {
       const a = rowsRef.current.find((x) => x.id === id);
       if (!a) return null;
-      if (a.trashed) {
-        if (!(await confirm({ title: "彻底删除这篇？", message: `「${a.title || "无标题"}」`, confirmLabel: "彻底删除", danger: true }))) return null;
-        return async () => {
-          await m.remove.mutateAsync(id);
-          if (id === selRef.current) void open(null);
-        };
-      }
-      if (id === selRef.current && !(await kept())) return null;
+      if (a.trashed && !(await confirm({ title: "彻底删除这篇？", message: `「${a.title || "无标题"}」`, confirmLabel: "彻底删除", danger: true }))) return null;
       return async () => {
-        await m.trash.mutateAsync(id);
-        toast("已移到废纸篓");
-        if (id === selRef.current) void open(null);
+        const remove = async () => {
+          if (a.trashed) await m.remove.mutateAsync(id);
+          else {
+            await m.trash.mutateAsync(id);
+            toast("已移到废纸篓");
+          }
+          if (id === selRef.current) selectArticle(null);
+        };
+        if ((await (id === selRef.current ? leave(remove) : remove())) === false) throw new Error("stay");
       };
     },
   });
 
   // ---------- the article's actions ----------
-  const act = async (a: { id: number; title: string }, what: string) => {
-    try {
-      if (what === "pin" || what === "unpin") await m.update.mutateAsync({ id: a.id, patch: { pinned: what === "pin" } });
-      if (what === "archive" || what === "unarchive") {
-        if (a.id === selRef.current && !(await kept())) return;
-        await m.update.mutateAsync({ id: a.id, patch: { archived: what === "archive" } });
-        toast(what === "archive" ? "已归档" : "已放回全部笔记");
-      }
-      if (what === "lock" || what === "unlock") {
-        if (a.id === selRef.current && !(await kept())) return;
-        const status = await vaultApi.status();
-        if (status.state === "new") return toast("先在芝麻开门里设好主密码", "error");
-        if (status.state !== "open") {
-          const s = await vaultApi.unlockTouch().catch((e) => (toast(errorText(e), "error"), null));
-          if (!s || s.state !== "open") return;
-          void qc.invalidateQueries({ queryKey: VAULT_STATUS_KEY });
+  const act = (a: { id: number; title: string }, what: string) => {
+    const action = async () => {
+      try {
+        if (what === "pin" || what === "unpin") await m.update.mutateAsync({ id: a.id, patch: { pinned: what === "pin" } });
+        if (what === "archive" || what === "unarchive") {
+          if (a.id === selRef.current && !(await kept())) return;
+          await m.update.mutateAsync({ id: a.id, patch: { archived: what === "archive" } });
+          toast(what === "archive" ? "已归档" : "已放回全部笔记");
         }
-        await m.lock.mutateAsync({ id: a.id, lock: what === "lock" });
-        toast(what === "lock" ? "已加密" : "已取消加密");
+        if (what === "lock" || what === "unlock") {
+          const status = await vaultApi.status();
+          if (status.state === "new") return toast("先在芝麻开门里设好主密码", "error");
+          if (status.state !== "open") {
+            const s = await vaultApi.unlockTouch().catch((e) => (toast(errorText(e), "error"), null));
+            if (!s || s.state !== "open") return;
+            void qc.invalidateQueries({ queryKey: VAULT_STATUS_KEY });
+          }
+          const changed = await m.lock.mutateAsync({ id: a.id, lock: what === "lock" });
+          if (a.id === selRef.current) {
+            qc.setQueryData(oneKey(a.id), changed);
+            setAdopt(undefined);
+            setEditorKey((k) => k + 1);
+          }
+          toast(what === "lock" ? "已加密" : "已取消加密");
+        }
+        if (what === "trash") {
+          await m.trash.mutateAsync(a.id);
+          toast("已移到废纸篓");
+          if (a.id === selRef.current) selectArticle(null);
+        }
+        if (what === "restore") {
+          await m.restore.mutateAsync(a.id);
+          if (a.id === selRef.current) setEditorKey((k) => k + 1);
+          toast("已捡回来");
+        }
+        if (what === "delete") {
+          if (!(await confirm({ title: "彻底删除这篇？", message: `「${a.title || "无标题"}」`, confirmLabel: "彻底删除", danger: true }))) return;
+          await m.remove.mutateAsync(a.id);
+          if (a.id === selRef.current) selectArticle(null);
+        }
+      } catch {
+        // the mutation's own toast said it
       }
-      if (what === "trash") {
-        if (a.id === selRef.current && !(await kept())) return;
-        await m.trash.mutateAsync(a.id);
-        toast("已移到废纸篓");
-        if (a.id === selRef.current) void open(null);
-      }
-      if (what === "restore") {
-        await m.restore.mutateAsync(a.id);
-        toast("已捡回来");
-      }
-      if (what === "delete") {
-        if (!(await confirm({ title: "彻底删除这篇？", message: `「${a.title || "无标题"}」`, confirmLabel: "彻底删除", danger: true }))) return;
-        await m.remove.mutateAsync(a.id);
-        if (a.id === selRef.current) void open(null);
-      }
-    } catch {
-      // the mutation's own toast said it
-    }
+    };
+    if (a.id === selRef.current && !/^(un)?(pin|archive)$/.test(what)) void leave(action);
+    else void action();
   };
   // right-click on a row: what the article's own buttons and 「⋯」 offer
   const [menu, setMenu] = useState<MenuAt | null>(null);
@@ -525,8 +542,10 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   const rows0 = () => rows.map((r) => r.id);
   const emptyTrash = async () => {
     if (!(await confirm({ title: "清空废纸篓？", message: `${overview?.counts.trash ?? 0} 篇。`, confirmLabel: "清空", danger: true }))) return;
-    await m.emptyTrash.mutateAsync();
-    void open(null);
+    void leave(async () => {
+      await m.emptyTrash.mutateAsync();
+      selectArticle(null);
+    });
   };
 
   const navRow = (v: (typeof VIEWS)[number]) => {
@@ -593,7 +612,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
           triggerClassName="pm-tip-host rounded-control p-1.5 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         />
       )}
-      {a && !a.trashedAt && !focus && (
+      {a && !a.trashedAt && !focus && Editor === ArticleEditor && (
         <IconButton label="念念不忘" onClick={toggleShelf} on={!!shelf}>
           <Feather size={16} />
         </IconButton>
@@ -604,8 +623,9 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     </div>
   );
 
-  const showEditor = fresh !== null || (article !== null && article.id === sel);
-  const lockedShut = article?.locked && !article.open;
+  const showEditor = !info.isPending && (adopt !== undefined || fresh !== null || (article !== null && article.id === sel));
+  const Editor = native && (adopt !== undefined || fresh !== null || !article?.locked) ? NativeEditor : ArticleEditor;
+  const lockedShut = !adopt && article?.locked && !article.open;
   const empty = listQ.isFetched && list.length === 0 && near.length === 0;
   return (
     <div ref={colsBox} className={`ar-cols ${drag ? "dragging cursor-col-resize select-none" : ""}`}>
@@ -651,7 +671,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
             <div className={`ar-grip ${drag === "l" ? "on" : ""}`} role="separator" aria-orientation="vertical" aria-label="调宽列表" onPointerDown={startDrag("l")} />
         </div>
         <div ref={slot as React.RefObject<HTMLDivElement>} className="ar-slot" />
-        {shelf && !focus && showEditor && (
+        {shelf && !focus && showEditor && Editor === ArticleEditor && (
           <Shelf onClose={toggleShelf} onHover={(x, y) => editor.current?.dropHint(x, y) ?? false} onDrop={(x, y, line) => editor.current?.dropLine(x, y, line) ?? false} />
         )}
         {createPortal(
@@ -690,7 +710,11 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
               </div>
             </>
           ) : showEditor ? (
-            <ArticleEditor
+            <Editor
+              adopt={adopt}
+              readErrorAt={articleQ.errorUpdatedAt}
+              onStuck={stuck}
+              onGone={() => selectArticle(null)}
               key={editorKey}
               ref={editor}
               article={fresh ? null : article}
@@ -700,9 +724,11 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
               look={look}
               onBar={(bar) => setLook({ ...look, bar })}
               onCreated={(a) => {
+                selRef.current = a.id;
                 setSel(a.id);
                 setFresh(null);
                 setMade(a);
+                setAdopt(undefined);
               }}
               onSaved={(a) => setMade((x) => (x?.id === a.id ? a : x))}
               onOpenTitle={(t) => {

@@ -110,6 +110,8 @@ export type LiveTextHandle = {
   select: (start: number, end?: number) => void;
   /** Read back text an IME left (before saving). */
   flush: () => void;
+  /** Let the IME finish before leaving; false if it still owns the box. */
+  finishComposition: () => Promise<boolean>;
 };
 
 const NON_EDIT_KEY = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Escape", "Tab", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
@@ -212,6 +214,7 @@ export const LiveText = forwardRef<
 
   /** A new text: its touched ordered lists renumbered (lists.ts, the same ⌘Z step), remembered for ⌘Z, drawn, reported. */
   const commit = (text: string, sel: [number, number], how: EditHow = "break") => {
+    if (ref.current?.contentEditable === "false") return;
     const before = doc.current;
     const raw: Snap = { text, sel };
     const re = props.flavor.line ? renumberEdit(before.text, text, props.flavor.line) : null;
@@ -243,6 +246,7 @@ export const LiveText = forwardRef<
   };
 
   const travel = (back: boolean) => {
+    if (ref.current?.contentEditable === "false") return;
     flush();
     const snap = back ? history.undo(doc.current) : history.redo(doc.current);
     if (!snap) return;
@@ -370,6 +374,16 @@ export const LiveText = forwardRef<
       select(el, from, to ?? from, known());
     },
     flush,
+    finishComposition: async () => {
+      if (composing.current) ref.current?.blur();
+      if (composing.current || settling.current) await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        window.setTimeout(resolve, 120);
+      });
+      if (composing.current || settling.current) return false;
+      flush();
+      return true;
+    },
   }));
 
   useEffect(() => {

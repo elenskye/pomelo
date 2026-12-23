@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type AppInfo = {
   appVersion: string;
+  nativeEditor: boolean;
   isDev: boolean;
   dataDir: string;
   dbPath: string;
