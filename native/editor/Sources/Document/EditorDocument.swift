@@ -46,6 +46,7 @@ final class EditorDocument {
       return
     }
     var lines = parsed.replace(e.range, with: e.text)
+    let dot = e.range.location > 0 && text.character(at: e.range.location - 1) == 0x2E
     var sel = e.selection
     // a cell's text is one line of its table: no list is touched
     let numbers = cell == nil ? renumbering(text, changed: NSRange(location: e.range.location, length: e.text.utf16.count)) { at in
@@ -62,7 +63,7 @@ final class EditorDocument {
       sel = NSRange(location: a, length: b - a)
     }
     let after = Place(selection: sel, backward: backward, cell: cell)
-    history.record(changes, kind, before: before, after: after, dot: e.range.location > 0 && text.character(at: e.range.location - 1) == 0x2E, now: clock())
+    history.record(changes, kind, before: before, after: after, dot: dot, now: clock())
     revision += 1
     view?.documentChanged(lines, place: after, by: .edit(changes, history.past.last?.id ?? 0))
   }

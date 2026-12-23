@@ -58,6 +58,13 @@ private final class Bridge {
 }
 
 func registerPlaceTests() {
+  check("lists: the last item written in, its number shorter then") {
+    let r = Rig("1. 甲\n100. 乙", at: 11)
+    r.key(#selector(NSResponder.deleteBackward(_:)))
+    try equal(r.d.string, "1. 甲\n2. ")
+    r.undo()
+    try equal(r.d.string, "1. 甲\n100. 乙")
+  }
   check("place: the body, folds, half a line scrolled away") {
     let r = Rig(long)
     let s = long as NSString, second = s.range(of: "## 第 2 节").location, at = s.range(of: "第 40 节").location
