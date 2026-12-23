@@ -123,26 +123,37 @@ extension EditorView: FindBarTarget {
     lead()
   }
   func findStep(_ forward: Bool) {
+    guard ready(), !search.hits.isEmpty else { return }
     let n = search.hits.count
-    guard n > 0 else { return }
     search.current = search.current.map { ($0 + (forward ? 1 : n - 1)) % n } ?? 0
     search.from = search.hits[search.current!].range.location
     lead()
   }
   func findReplace(_ with: String) {
-    guard text.isEditable, let i = search.current else { return }
+    guard text.isEditable, ready(), let i = search.current else { return }
     change(PomeloEditor.replace(search.hits[i], with: with, in: document.parsed)) { $0.place.selection.location }
   }
   func findReplaceAll(_ with: String) {
-    guard text.isEditable, !search.hits.isEmpty else { return }
+    guard text.isEditable, ready(), !search.hits.isEmpty else { return }
     let from = search.from
     change(replaceAll(search.query, with: with, in: document.parsed)) { _ in from }
   }
   func findClosed() { closeFind() }
 
+  /// What is being composed goes into the text first, and the hits are that text's. False: it can't, nothing is done.
+  private func ready() -> Bool {
+    guard finish() else {
+      NSSound.beep()
+      bar?.refused()
+      return false
+    }
+    again()
+    return true
+  }
+
   private func change(_ c: TableChange?, _ then: (TableChange) -> Int) {
     let was = text.caret
-    guard let c, finish(), tables.leave() else { bar?.refused(); return }
+    guard let c, tables.leave() else { bar?.refused(); return }
     let revision = document.revision
     search.then = then(c)
     document.history.cut()

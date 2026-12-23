@@ -245,6 +245,31 @@ func registerFindingTests() {
     f.input.insertText("甲", replacementRange: f.none)
     try equal(f.search.hits.count, 3)
   }
+  check("finding: what is being composed is written before anything is replaced or gone to") {
+    for (all, want) in [(false, "pAB新Z甲"), (true, "pAB新Z新")] {
+      let r = Rig("AB甲Z甲", at: 0)
+      r.editor.find(replace: true)
+      r.ask("甲")
+      r.window.makeFirstResponder(r.t)
+      r.go(0)
+      r.compose("p")
+      r.bar.replacement.set("新")
+      (all ? r.bar.all : r.bar.one).performClick(nil)
+      try equal(r.d.string, want)
+      r.undo()
+      try equal(r.d.string, "pAB甲Z甲", "a step of its own")
+    }
+    let r = Rig("AB甲Z甲", at: 0)
+    r.editor.find()
+    r.ask("甲")
+    r.window.makeFirstResponder(r.t)
+    r.go(0)
+    r.compose("p")
+    r.bar.next.performClick(nil)
+    try expect(!r.t.hasMarkedText(), "written")
+    try equal(r.search.hits.map(\.range.location), [3, 5])
+    try equal(r.search.current, 1)
+  }
   check("finding: the system's own actions") {
     let r = Rig("甲乙甲", at: 0)
     r.go(0, 1)
