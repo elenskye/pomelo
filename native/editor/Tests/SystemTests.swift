@@ -96,6 +96,25 @@ func registerSystemTests() {
       }
     }
   }
+  check("system: a letter written with its whole line's looks, right before what is folded") {
+    // (AppKit may name the whole line as changed for one letter: the fold at its end isn't written over)
+    for (at, len, put, want, caret) in [(2, 0, "#", "头\n## 一\n里\n# 尾", 3), (5, 0, "一", "头\n# 一一\n里\n# 尾", 6), (4, 0, "一", "头\n# 一一\n里\n# 尾", 5), (4, 1, "二", "头\n# 二\n里\n# 尾", 5), (4, 1, "", "头\n# \n里\n# 尾", 4)] {
+      let text = "头\n# 一\n里\n# 尾", r = Rig(text, at: 0), s = r.t.textStorage!, over = NSRange(location: at, length: len), what = "\(put.debugDescription) over \(over)"
+      r.editor.folds = [2]
+      r.go(at, len)
+      _ = r.t.shouldChangeText(in: over, replacementString: put)
+      s.beginEditing()
+      s.replaceCharacters(in: over, with: put)
+      s.addAttribute(.foregroundColor, value: NSColor.red, range: NSRange(location: 2, length: 4 + put.utf16.count - len))
+      s.endEditing()
+      r.t.setSelectedRange(NSRange(location: at + put.utf16.count, length: 0))
+      r.t.didChangeText()
+      try equal(r.d.string, want, what)
+      try equal(r.t.place.selection, NSRange(location: caret, length: 0), what)
+      try r.check(what)
+      try r.once(text, what)
+    }
+  }
   check("system: words written straight into the storage, the keyboard gone and back") {
     let text = "甲 **乙**\n\n| 丙 |\n| --- |\n\n$$x$$\n丁"
     // (told of it, or not a word: a service, dictation, an accessibility client that knows no better)

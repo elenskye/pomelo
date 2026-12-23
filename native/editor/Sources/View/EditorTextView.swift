@@ -688,7 +688,12 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// What the system typed goes into the document (not while an IME composes). Composing may also end without a word to us
   /// (the keyboard goes to the page: AppKit just drops the marking), so everything that reads or edits the text asks first.
   func settle() {
-    guard !dropping, !hasMarkedText(), let u = unsettled else { return }
+    guard !dropping, !hasMarkedText(), var u = unsettled else { return }
+    // (the system may name the whole line, its break too, for one letter: a fold there isn't written over)
+    let stood = map.text(document.text, map.source(u.old.location), map.source(NSMaxRange(u.old))) as NSString
+    while !map.folds(in: map.source(u.old)).isEmpty, u.old.length > 0, u.new.length > 0, NSMaxRange(u.new) > selectedRange().location,
+          case let c = shown.character(at: NSMaxRange(u.new) - 1), c != 0xFFFC, c == stood.character(at: u.old.length - 1) { u.old.length -= 1; u.new.length -= 1 }
+    unsettled = u
     let old = map.source(u.old)
     let was = before ?? place
     // (folds go with what is written over them only when it is seen)
