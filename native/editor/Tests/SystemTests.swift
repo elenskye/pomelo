@@ -92,4 +92,29 @@ func registerSystemTests() {
     r.undo()
     try equal(r.t.place.selection, NSRange(location: 1, length: 0))
   }
+  check("system: a block of another article, or an old one, is no block here") {
+    for (was, now) in [("a\n\(table)\nb", "a\n$$y$$\nb"), ("a\n$$y$$\nb", "a\n\(table)\nb"), ("a\n\(table)\nb", "a\n\(table)\nb")] {
+      let r = Rig(was, at: 0), at = NSRange(location: 2, length: 1)
+      let old = r.t.textStorage!.attributedSubstring(from: at)
+      r.editor.load(now)
+      let q = NSMutableAttributedString(string: "Q")
+      q.append(old)
+      try untouched(r, "another article's") { system(r, [(at, q)]) }
+    }
+    // one that was drawn anew since, while another came to stand where it was
+    let r = Rig("a\n\(table)\nb", at: 0), at = NSRange(location: 2, length: 1)
+    let old = r.t.textStorage!.attributedSubstring(from: at)
+    r.t.tableSize = { _ in NSSize(width: 160, height: 180) }
+    r.t.resizeTables()
+    r.go(2)
+    r.d.edit(TextEdit(range: NSRange(location: 2, length: 0), text: "| 1 | 2 |\n| - | - |\n\n", selection: NSRange()), .other, before: r.t.place)
+    let text = r.d.string
+    system(r, [(NSRange(location: 2, length: 1), old)])
+    try equal(r.d.string, text)
+    // two of a size, one written over the other, not taken: they are still two
+    let two = Rig("a\n\(table)\n\n\(table)\nb", at: 0), s = two.t.textStorage!
+    try untouched(two, "twice") { system(two, [(NSRange(location: 4, length: 1), s.attributedSubstring(from: at))]) }
+    system(two, [(NSRange(location: 0, length: 5), s.attributedSubstring(from: NSRange(location: 2, length: 3)))])
+    try equal(two.d.string, "\(table)\n\n\(table)\nb")
+  }
 }

@@ -362,7 +362,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     }
     let at = place ?? self.place
     switch step {
-    case .load: (folding, recent, coloured) = (Folding(at: marked()), [:], [:])
+    case .load: (folding, recent, coloured, standing) = (Folding(at: marked()), [:], [:], [:])
     case .edit(let c, _), .back(let c, _), .again(let c, _):
       folding.apply(step, document.parsed)
       for c in c where !recent.isEmpty || !coloured.isEmpty {
@@ -499,7 +499,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     for i in look where now.piece(line: i) == nil { restyle(i) }
     for q in rooms { putRoom(q) }
     s.endEditing()
-    for q in now.pieces { room(now.display(q.source.location))?.at = q.source.location }
+    standing = [:]
+    for q in now.pieces { if let a = room(now.display(q.source.location)) { a.at = q.source.location; standing[a.at] = a } }
     if !spots.isEmpty {
       let r = now.display(at.selection)
       (anchor, head) = at.backward ? (NSMaxRange(r), r.location) : (r.location, NSMaxRange(r))
@@ -586,6 +587,9 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   // MARK: tables (one attachment each)
 
+  /// The rooms that stand in the storage since it was last shown, by where their blocks start in the text. Only these stand
+  /// for a block when the system writes one back: another article's, or one from before it was drawn anew, says nothing.
+  private var standing: [Int: Room] = [:]
   /// How tall a table is drawn; Table/ sets it.
   var tableSize: (Int) -> NSSize = { _ in NSSize(width: 100, height: 60) }
   private func size(_ q: DisplayMap.Piece) -> NSSize {
@@ -600,7 +604,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let style = NSMutableParagraphStyle()
     style.firstLineHeadIndent = styler.theme.gutter
     if at + 1 < s.length { s.put([.paragraphStyle: style, .font: styler.theme.body(), .foregroundColor: styler.theme.text], NSRange(location: at + 1, length: 1)) }
-    if let a = room(at), a.kind == q.kind, a.size == size {
+    if let a = room(at), standing[a.at] === a, a.kind == q.kind, a.size == size {
       // (the same one stays, its look put right: a line written right beside it lent it its own)
       s.put([.attachment: a, .paragraphStyle: style, .font: styler.theme.body()], NSRange(location: at, length: 1))
       return
@@ -665,6 +669,12 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// What the system wrote over `old` can't be taken: the text as it is shows again.
   private func restore(_ old: NSRange, _ was: Place) {
     log?("not taken: \(old)")
+    // (the rooms in it may be others' by now)
+    if let u = unsettled {
+      ours += 1
+      textStorage!.removeAttribute(.attachment, range: u.new)
+      ours -= 1
+    }
     let line = document.parsed.lineIndex(at: old.location), last = document.parsed.lineIndex(at: NSMaxRange(old))
     documentChanged(line..<last + 1, place: was, by: .nothing)
   }
@@ -689,7 +699,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     for d in r.location..<NSMaxRange(r) where shown.character(at: d) == 0xFFFC {
       // (the character itself, written in the text)
       guard textStorage!.attribute(.attachment, at: d, effectiveRange: nil) != nil else { bare = true; continue }
-      guard let a = room(d), left.remove(a.at) != nil, let q = map.pieces.first(where: { $0.source.location == a.at }) else { return nil }
+      guard let a = room(d), standing[a.at] === a, left.remove(a.at) != nil, let q = map.pieces.first(where: { $0.source.location == a.at }) else { return nil }
       words(d)
       from = d + 1
       guard a.kind == .table else { out += document.text.substring(with: q.source); line = false; continue }
