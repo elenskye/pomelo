@@ -73,10 +73,10 @@ final class Tables {
     return NSSize(width: min(available, g.widths.reduce(0, +) + 1), height: g.heights.reduce(0, +) + 1)
   }
 
-  /// What the cells are drawn with.
-  var keys: [RenderKey] {
+  /// What the cells are drawn with (of the tables in `r`).
+  func keys(_ r: NSRect? = nil) -> [RenderKey] {
     var out = Set<RenderKey>()
-    for g in grids { out.formUnion(measure.keys(g.shape.cells)) }
+    for g in grids where r?.intersects(g.frame) != false { out.formUnion(measure.keys(g.shape.cells)) }
     return Array(out) + cell.keys
   }
   /// The room a cell's words have.

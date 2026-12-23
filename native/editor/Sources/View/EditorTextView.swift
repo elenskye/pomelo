@@ -352,6 +352,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     rebuild(0..<0, place, touched: touched, sizes: true)
     for i in touched where map.piece(line: i) == nil { layout.invalidateDisplay(forCharacterRange: map.display(document.parsed.lineRange(i))) }
     for q in previews() { setNeedsDisplay(q.frame) }
+    if drawings.asked.isEmpty { wantDrawings(scrolled: false) }
   }
   /// The light or the dark, or what is drawn with, changed.
   func drawAnew() {

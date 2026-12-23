@@ -58,7 +58,7 @@ extension EditorTextView {
     guard let key = renderKey(lines) else { return nil }
     let at = document.parsed.starts[lines.lowerBound]
     var shown = drawings.get(key)
-    if case .picture? = shown { recent[at] = key } else if shown == nil, let last = recent[at], last.kind == key.kind, case .picture(let p)? = drawings.renders.get(last) {
+    if case .picture? = shown { recent[at] = key } else if shown == nil, let last = recent[at], last.kind == key.kind, case .picture(let p)? = drawings.renders.kept(last) {
       // (its places to click are of what it was)
       shown = .picture(Picture(image: p.image, size: p.size, descent: p.descent))
     }
@@ -228,12 +228,15 @@ extension EditorTextView {
   }
 
   /// Everything the article is drawn with, what is in the window first: what nobody needs any more isn't drawn.
-  func wantDrawings() {
-    guard !drawings.asked.isEmpty else { return }
-    let r = layout.glyphRange(forBoundingRect: visibleRect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y), in: textContainer!)
-    let seen = layout.characterRange(forGlyphRange: r, actualGlyphRange: nil), p = document.parsed
-    var first: [RenderKey] = [], rest: [RenderKey] = []
-    func add(_ k: RenderKey, _ d: Int) { if NSLocationInRange(d, seen) { first.append(k) } else { rest.append(k) } }
+  func wantDrawings(scrolled: Bool = true) {
+    guard !drawings.asked.isEmpty || !drawings.renders.fallen.isEmpty else { return }
+    func chars(_ r: NSRect) -> NSRange { layout.characterRange(forGlyphRange: layout.glyphRange(forBoundingRect: r.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y), in: textContainer!), actualGlyphRange: nil) }
+    let round = visibleRect.insetBy(dx: 0, dy: -visibleRect.height), seen = chars(visibleRect), by = chars(round), p = document.parsed
+    var first: [RenderKey] = [], rest: [RenderKey] = [], near: [RenderKey] = []
+    func add(_ k: RenderKey, _ d: Int) {
+      if NSLocationInRange(d, seen) { first.append(k) } else { rest.append(k) }
+      if NSLocationInRange(d, by) { near.append(k) }
+    }
     for q in map.pieces where q.kind == .preview { if let k = renderKey(q.lines) { add(k, map.display(q.source.location)) } }
     for i in under.keys { if let l = previewLines(p, i), let k = renderKey(l) { add(k, map.display(p.starts[i])) } }
     for b in p.blocks { if case .fence = b.kind, map.piece(line: b.lines.lowerBound) == nil, let k = codeKey(b) { add(k, map.display(p.starts[b.lines.lowerBound])) } }
@@ -241,7 +244,8 @@ extension EditorTextView {
       if case .drawn(let k)? = (v as? AtomBox)?.kind { add(k, r.location) }
     }
     for b in p.blocks { if case .quote(let k?, _) = b.kind, let k = styler.theme.callouts[k].flatMap(layout.calloutKey) { add(k, map.display(p.starts[b.lines.lowerBound])) } }
-    rest += tables?.keys ?? []
+    rest += tables?.keys() ?? []
+    drawings.bringBack(near + (tables?.keys(round) ?? []), scrolled: scrolled)
     drawings.want(first + rest)
   }
 }

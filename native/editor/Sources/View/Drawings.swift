@@ -42,11 +42,23 @@ final class Drawings {
   /// Which version of a set-in note is asked for (its target → anything that changes with it).
   var versions: [String: String] = [:]
 
+  /// It is asked for the first time only: what had to make room for others would push those out again, and so on.
   func get(_ k: RenderKey) -> Rendered? {
     if untaken.contains(k) { return nil }
-    let r = renders.get(k)
-    if r == nil { asked.insert(k) }
-    return r
+    if let r = renders.kept(k) { return r }
+    if renders.fallen.contains(k) { return nil }
+    asked.insert(k)
+    return renders.get(k)
+  }
+  /// Asked for once more since the article was scrolled.
+  private var again = Set<RenderKey>()
+  /// What is near the window of that comes back, once each until the next `scrolled`.
+  func bringBack(_ near: [RenderKey], scrolled: Bool) {
+    if scrolled { again = [] }
+    for k in near where renders.fallen.contains(k) && again.insert(k).inserted {
+      asked.insert(k)
+      _ = renders.get(k)
+    }
   }
   func want(_ keys: [RenderKey]) {
     renders.want(keys)

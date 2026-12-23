@@ -287,4 +287,28 @@ func registerSystemTests() {
       try r.check("row \(row)")
     }
   }
+  check("drawings: more than is kept: asked for once, and again only when it comes into the window") {
+    let r = Rig("top\n$$a$$\n$$b$$" + String(repeating: "\n字", count: 200) + "\n$$c$$\nend", at: 0)
+    let fake = FakeRenderer(delay: 0.001)
+    r.editor.renders = Renders(fake, most: (1, 128 << 20))
+    func rest(_ s: TimeInterval = 0.15) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+    rest()
+    try equal(Set(fake.asked.map(\.source)), ["a", "b", "c"])
+    // (those in the window that fell out once more)
+    let all = fake.asked.count
+    try expect(all <= 5, "\(fake.asked.map(\.source))")
+    r.type("字")
+    r.t.drawAnew()
+    rest()
+    try equal(fake.asked.count, all, "what fell out is asked for again and again: \(fake.asked.map(\.source))")
+    // there again
+    r.t.scroll(NSPoint(x: 0, y: 100000))
+    rest()
+    r.t.scroll(NSPoint(x: 0, y: 0))
+    rest()
+    let n = fake.asked.count
+    try expect(n > all && fake.asked.dropFirst(all).contains { $0.source == "a" }, "\(fake.asked.map(\.source))")
+    rest()
+    try equal(fake.asked.count, n)
+  }
 }

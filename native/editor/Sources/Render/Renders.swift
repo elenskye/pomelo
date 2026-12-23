@@ -118,13 +118,19 @@ final class Renders {
     silent.values.forEach { $0.timer.invalidate() }
   }
 
+  /// Cached, or nil: nobody is asked.
+  func kept(_ key: RenderKey) -> Rendered? {
+    guard let hit = cache[key] else { return nil }
+    uses += 1
+    cache[key]!.used = uses
+    return hit.value
+  }
+  /// What was here and had to make room.
+  private(set) var fallen = Set<RenderKey>()
+
   /// Cached, or nil and the job is on its way (once per key).
   func get(_ key: RenderKey) -> Rendered? {
-    if let hit = cache[key] {
-      uses += 1
-      cache[key]!.used = uses
-      return hit.value
-    }
+    if let hit = kept(key) { return hit }
     if running?.key == key { running!.wanted = true }
     guard source != nil, running?.key != key, !waiting.contains(key) else { return nil }
     if silent[key] != nil {
@@ -214,6 +220,7 @@ final class Renders {
     uses += 1
     endSilence(key)
     waiting.removeAll { $0 == key }
+    fallen.remove(key)
     cache[key] = (value, value.bytes, uses)
     bytes += value.bytes
     // (a tenth at once, so a full cache isn't searched at every arrival; the newest always stays)
@@ -222,6 +229,8 @@ final class Renders {
       guard k != key, cache.count > most.count * 9 / 10 || bytes > most.bytes / 10 * 9 else { break }
       bytes -= e.bytes
       cache[k] = nil
+      fallen.insert(k)
     }
+    if fallen.count > 20000 { fallen = [] }
   }
 }
