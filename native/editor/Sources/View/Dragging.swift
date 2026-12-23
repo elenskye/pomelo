@@ -164,6 +164,11 @@ extension EditorTextView {
     }
     let text = pasteText(what, into: here)
     guard !text.isEmpty else { return false }
+    if to.cell == nil {
+      let x = placed(text, over: NSRange(location: to.at, length: 0), from: board, plain: into != .body, beside: (to.behind, to.ahead))
+      write(renumbered(TableChange(pieces: [TableChange.Piece(range: x.over, text: x.text)], place: Place(selection: NSRange(location: x.over.location + x.caret, length: 0)))), was)
+      return true
+    }
     guard let c = put(here == .cell ? CellText(text).words : text, to, taking: nil, caretOnly: true) else { return false }
     write(c, was)
     return true

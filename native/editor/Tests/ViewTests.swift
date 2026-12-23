@@ -4,12 +4,10 @@ import AppKit
 
 private let sample = "# 一\n甲 **乙** `丙`\n![](a.png)\n- 子 [字](https://e.com)\n  - 孙\n  $$\n  x^2\n  $$\n  - 孙二\n## 二\n| 甲 | 乙 |\n| --- | --- |\n| **A** 甲 `c` | [字](u) $x$ |\n\n```mermaid\ngraph TD\nA-->B\n```\n# 三\n> [!TIP]\n> 提示\n![[念念不忘/一条]]\n```js\nlet a = 1\n```\n段 $y$ 落 ![](b.png) 尾 :pm-star:\n# 四\n![](没有.png)"
 
-private let pastes: [(String, String?)] = [
+let pastes: [(String, String?)] = [
   ("新", nil), ("一\n二\n", nil), ("| 子 | 丑 |\n| --- | --- |\n| 1 | 2 |", nil), ("```\nx", nil), ("https://a.com/b|c", nil), ("a|b *c* \\", nil),
   ("粗 一 二", "<p>粗 <b>字</b> a*b</p><ol><li>一</li><li>二</li></ol>"), ("格", "<table><tr><th>甲</th><th>乙</th></tr><tr><td>a|b</td><td><b>c</b></td></tr></table>"),
 ]
-/// Without what is written anew around words that are put in or taken out: lists' numbers, line breaks.
-private func bare(_ s: String) -> String { s.filter { !$0.isNewline && !$0.isNumber } }
 
 func registerViewTests() {
   for part in 0..<4 { check("random view \(part + 1)/4: edits, folds, blocks opening and closing, undo, pictures late, pasting, dragging, replacing") {
@@ -50,7 +48,8 @@ func registerViewTests() {
           if plain { r.input.pasteAsPlainText(nil) } else { r.input.paste(nil) }
           if inBody, plain || !words.hasPrefix("http") {
             let put = pasteText(pasted(from: r.t.board, plain: plain || into.plain)!, into: into)
-            try equal(bare(r.d.string), bare((text as NSString).replacingCharacters(in: s, with: put)), "seed \(seed), \(turn): \(trail.suffix(6))")
+            if plain || into != .body { try equal(bare(r.d.string), bare((text as NSString).replacingCharacters(in: s, with: put)), "seed \(seed), \(turn): \(trail.suffix(6))") }
+            else { try expect(stands(put, in: r.d.string, text, s), "seed \(seed), \(turn): \(put.debugDescription) over \(s) of \(text.debugDescription)\n    → \(r.d.string.debugDescription)") }
           }
         case 106..<116:
           let p = NSPoint(x: .random(in: 60...r.t.bounds.width - 60, using: &g), y: .random(in: 0...r.t.bounds.height, using: &g)), copy = Int.random(in: 0..<4, using: &g) == 0
