@@ -311,4 +311,48 @@ func registerSystemTests() {
     rest()
     try equal(fake.asked.count, n)
   }
+  check("folds: a break put in before a folded line and taken back, it is still folded") {
+    let r = Rig("# A\nx", at: 0)
+    r.editor.folds = [0]
+    r.t.insertNewline(nil)
+    try equal(r.editor.folds, [1])
+    r.undo()
+    try equal(r.editor.folds, [0])
+    r.redo()
+    try equal(r.editor.folds, [1])
+    r.go(1)
+    r.key(#selector(NSResponder.deleteBackward(_:)))
+    try equal(r.d.string, "# A\nx")
+    try equal(r.editor.folds, [0])
+    try r.check("at the top again")
+    // what stood before it goes: it is itself still; joined to the line before it is a part of that
+    let q = Rig("# A\n一\n# B\n二", at: 0)
+    q.editor.folds = [6]
+    q.d.edit(TextEdit(range: NSRange(location: 0, length: 6), text: "", selection: NSRange()), .other, before: q.t.place)
+    try equal(q.editor.folds, [0])
+    q.undo()
+    try equal(q.editor.folds, [6])
+    q.d.edit(TextEdit(range: NSRange(location: 5, length: 1), text: "", selection: NSRange()), .other, before: q.t.place)
+    try equal(q.editor.folds, [])
+  }
+  check("folds, pictures, colours: nothing is remembered of what can't come back") {
+    let r = Rig("# A\nb", at: 0)
+    for _ in 0..<History.limit + 200 {
+      r.editor.folds = [0]
+      r.d.edit(TextEdit(range: NSRange(location: 0, length: 2), text: "", selection: NSRange()), .other, before: r.t.place)
+      r.d.edit(TextEdit(range: NSRange(location: 0, length: 0), text: "# ", selection: NSRange()), .other, before: r.t.place)
+    }
+    let gone = Mirror(reflecting: Mirror(reflecting: Mirror(reflecting: r.t).descendant("folding")!).descendant("gone")!).children.count
+    try expect(gone <= History.limit / 2 + 1, "\(gone)")
+    let code = "$$x$$\n\n```js\nlet i = 1\n```\n"
+    let q = Rig(String(repeating: code, count: 5) + "end", at: 0)
+    q.drawing()
+    q.settle()
+    func coloured() -> Int { Mirror(reflecting: Mirror(reflecting: q.t).descendant("coloured")!).children.count }
+    try expect(q.t.recent.count == 5 && coloured() == 5, "\(q.t.recent.count) \(coloured())")
+    for i in (0..<5).reversed() {
+      q.d.edit(TextEdit(range: NSRange(location: i * code.utf16.count, length: code.utf16.count - 1), text: "字", selection: NSRange()), .other, before: q.t.place)
+      try expect(q.t.recent.count == i && coloured() == i, "\(i): \(q.t.recent.count) \(coloured())")
+    }
+  }
 }

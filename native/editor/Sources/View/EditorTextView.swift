@@ -379,13 +379,18 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     switch step {
     case .load: (folding, recent, coloured, standing) = (Folding(at: marked()), [:], [:], [:])
     case .edit(let c, _), .back(let c, _), .again(let c, _):
-      folding.apply(step, document.parsed)
+      folding.apply(step, document.parsed, oldest: document.history.past.first?.id ?? 0)
       for c in c where !recent.isEmpty || !coloured.isEmpty {
         let end = c.at + c.old.utf16.count, by = c.new.utf16.count - c.old.utf16.count
         let moved = { (at: Int) in at >= end && (at > c.at || by == 0) ? at + by : at <= c.at ? at : nil }
         recent = Dictionary(recent.compactMap { at, k in moved(at).map { ($0, k) } }, uniquingKeysWith: { a, _ in a })
         coloured = Dictionary(coloured.compactMap { at, k in moved(at).map { ($0, k) } }, uniquingKeysWith: { a, _ in a })
       }
+      // (what is no such block any more)
+      let p = document.parsed
+      func first(_ at: Int) -> Int? { let i = p.lineIndex(at: min(at, p.string.length)); return p.starts[i] == at ? i : nil }
+      recent = recent.filter { at, _ in first(at).map { i in previewLines(p, i)?.lowerBound == i } == true }
+      coloured = coloured.filter { at, _ in first(at).flatMap { p.lines[$0].block.map { p.blocks[$0] } }.map { p.starts[$0.lines.lowerBound] == at && codeKey($0) != nil } == true }
     case .nothing: break
     }
     if !lines.isEmpty { looking = nil }

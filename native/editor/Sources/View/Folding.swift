@@ -15,7 +15,8 @@ struct Folding {
 
   init(at: [Int] = []) { self.at = at }
 
-  mutating func apply(_ step: TextStep, _ p: ParsedText) {
+  /// `oldest`: the first step that can still be taken back.
+  mutating func apply(_ step: TextStep, _ p: ParsedText, oldest: Int = 0) {
     switch step {
     case .nothing: break
     case .load: self = Folding()
@@ -28,6 +29,8 @@ struct Folding {
       }
       if !lost.isEmpty { gone[Way(step: id, forward: true), default: []] += lost }
       run.from = from
+      // (what was taken back before this can't be done again)
+      gone = gone.filter { $0.key.forward && $0.key.step >= oldest }
       at = from.keys.sorted()
     case .back(let changes, let id): travel(changes, id, false, p)
     case .again(let changes, let id): travel(changes, id, true, p)
@@ -57,8 +60,9 @@ struct Folding {
       if f > end { return to }
       let last = new.range(of: "\n", options: .backwards)
       if last.location != NSNotFound { return c.at + NSMaxRange(last) }
-      // (its line break before it is gone: it is a part of the line before now)
-      return f == c.at ? f : nil
+      // (the break before it is gone: where the change began, if a line does — else it is a part of the line before now,
+      // and nothing starts there: `hidden`)
+      return c.at
     }
     // in it: the same line of as many
     let before = old.substring(to: f - c.at)
