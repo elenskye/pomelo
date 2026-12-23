@@ -112,6 +112,7 @@ final class TableGrid: NSView {
         if !writing, let l = laid(r, c) {
           let glyphs = l.layout.glyphRange(for: l.container), at = NSPoint(x: box.minX + Self.pad, y: box.minY + 3)
           l.layout.drawBackground(forGlyphRange: glyphs, at: at)
+          tables.body.drawHits(CellPlace(table: table, row: r, column: c), l.layout, at)
           l.layout.drawGlyphs(forGlyphRange: glyphs, at: at)
         }
         line(NSRect(x: box.minX, y: y, width: 1, height: h))

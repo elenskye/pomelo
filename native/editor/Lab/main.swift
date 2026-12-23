@@ -5,7 +5,8 @@
 //   cell {table,row,column} · cellGlyph {table,row,column,at,len} · columnLine {table,column} (screen rects)
 //   fold {at} · foldAll · rects (previews, pencils, triangles in the window: screen rects and their places in the text)
 //   renders {"delay":s} (the made-up source of pictures) · files {"files":{name:path}} · opened (what clicks opened since)
-//   tableScroll {table,x} · board (string and html) · scroll {"y":n} · shot {"path":…} · front · quit
+//   paste {text|html, plain} (the Lab's own clipboard) · dragText {from,to,at,copy,table,row,column} (the last three: into that cell)
+//   find {q,replace} · findState · tableScroll {table,x} · board (string and html) · scroll {"y":n} · shot {"path":…} · front · quit
 import AppKit
 import Carbon
 
@@ -51,7 +52,6 @@ func show(_ text: String) {
   window.contentView = editor
   editor.renders = Renders(FakeRenderer(delay: delay))
   editor.opened = { opened.append("\($0)") }
-  editor.editLink = { opened.append("edit \($0.location) \($0.length)") }
   editor.text.log = { logged.append($0); if logged.count > 400 { logged.removeFirst() } }
   window.makeFirstResponder(editor.text)
 }
@@ -71,8 +71,11 @@ submenu("Lab", [("Quit", #selector(NSApplication.terminate(_:)), "q", .command)]
 submenu("Edit", [
   ("Undo", #selector(EditorTextView.undo(_:)), "z", .command), ("Redo", #selector(EditorTextView.redo(_:)), "z", [.command, .shift]),
   ("Cut", #selector(NSText.cut(_:)), "x", .command), ("Copy", #selector(NSText.copy(_:)), "c", .command), ("Paste", #selector(NSText.paste(_:)), "v", .command),
-  ("Select All", #selector(NSText.selectAll(_:)), "a", .command),
+  ("Paste as Plain Text", #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift]), ("Select All", #selector(NSText.selectAll(_:)), "a", .command),
 ])
+let finder = #selector(NSTextView.performFindPanelAction(_:))
+submenu("Find", [("Find", finder, "f", .command), ("Replace", finder, "f", [.command, .option]), ("Next", finder, "g", .command), ("Previous", finder, "g", [.command, .shift])])
+for (i, tag) in zip(menu.items.last!.submenu!.items, [1, 12, 2, 3]) { i.tag = tag }
 app.mainMenu = menu
 show(editor.document.string)
 window.makeKeyAndOrderFront(nil)
@@ -113,6 +116,14 @@ func state() -> [String: Any] {
     out["candidate"] = ["x": f.minX, "y": NSScreen.screens[0].frame.height - f.maxY, "w": f.width, "h": f.height]
   }
   return out
+}
+
+func findState() -> [String: Any] {
+  let s = editor.search
+  return [
+    "open": editor.finding, "q": s.query, "count": s.hits.count, "current": s.current.map { $0 as Any } ?? NSNull(), "hits": s.hits.map { [$0.range.location, $0.range.length] },
+    "keys": editor.bar?.holdsKeys == true, "replacing": editor.bar?.expanded == true, "bar": editor.finding ? screen(editor.bar!.bounds, editor.bar!) : NSNull(), "folds": editor.folds,
+  ]
 }
 
 func run(_ q: [String: Any]) -> [String: Any] {
@@ -195,6 +206,33 @@ func run(_ q: [String: Any]) -> [String: Any] {
       "previews": t.previews().filter { $0.frame.intersects(seen) }.map { at($0.frame, p.starts[$0.lines.lowerBound], ["len": NSMaxRange(p.lineRange($0.lines.upperBound - 1)) - p.starts[$0.lines.lowerBound], "open": $0.open]) },
       "pencils": pencils, "triangles": folds,
     ]
+  case "paste":
+    board.clearContents()
+    if let s = q["text"] as? String { board.setString(s, forType: .string) }
+    if let s = q["html"] as? String { board.setString(s, forType: .html) }
+    guard let v = window.firstResponder as? NSTextView else { return ["error": "no text has the keyboard"] }
+    if q["plain"] as? Bool == true { v.pasteAsPlainText(nil) } else { v.paste(nil) }
+  case "dragText":
+    var to = Landing(at: int("at"))
+    if q["row"] != nil {
+      guard let g = editor.tables.grids.dropFirst(int("table")).first else { return ["error": "no such table"] }
+      to.cell = CellPlace(table: g.table, row: int("row"), column: int("column"))
+    } else {
+      let d = t.map.display(to.at)
+      to = Landing(at: to.at, behind: t.room(d - 1) != nil, ahead: t.room(d) != nil)
+    }
+    let done = t.move(NSRange(location: int("from"), length: max(0, int("to") - int("from"))), cell: nil, to: to, copy: q["copy"] as? Bool ?? false)
+    return state().merging(["moved": done]) { a, _ in a }
+  case "find":
+    editor.find(replace: q["replace"] != nil)
+    if let s = q["q"] as? String {
+      editor.bar!.query.set(s)
+      editor.bar!.query.focus()
+      editor.findChanged(s)
+    }
+    if let s = q["replace"] as? String { editor.findReplaceAll(s) }
+    return findState()
+  case "findState": return findState()
   case "board": return ["string": board.string(forType: .string) ?? "", "html": board.string(forType: .html) ?? ""]
   case "scroll": t.scroll(NSPoint(x: 0, y: int("y")))
   case "source": NSTextInputContext.current?.selectedKeyboardInputSource = q["id"] as? String

@@ -13,6 +13,7 @@ func registerAll() {
   registerLookTests()
   registerPastingTests()
   registerDraggingTests()
+  registerFindingTests()
   registerViewTests()
   registerPlaceTests()
 }

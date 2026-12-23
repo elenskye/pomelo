@@ -98,6 +98,13 @@ final class CellTextView: NSTextView {
     before = nil
     edited = nil
     dress()
+    light()
+  }
+  /// What is looked for, in it (Finding.swift).
+  func light() {
+    layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: textStorage!.length))
+    guard let at, let body = tables?.body, same(string, text.words) else { return }
+    for (r, c) in body.hits(at) where NSMaxRange(r) <= textStorage!.length { layout.addTemporaryAttribute(.backgroundColor, value: c, forCharacterRange: r) }
   }
   private var plain: [NSAttributedString.Key: Any] { TableGrid.attributes(theme, head: at?.row == 0, align: at.flatMap { tables?.alignment($0) }) }
 
@@ -303,6 +310,7 @@ final class CellTextView: NSTextView {
     switch i.action {
     case #selector(undo(_:)): return hasMarkedText() || document.history.canUndo
     case #selector(redo(_:)): return !hasMarkedText() && document.history.canRedo
+    case #selector(performFindPanelAction(_:)), #selector(performTextFinderAction(_:)): return editor?.canFind(i) ?? false
     case #selector(paste(_:)), #selector(pasteAsPlainText(_:)): return isEditable && board.availableType(from: takenTypes) != nil
     case #selector(copy(_:)), #selector(cut(_:)): return tables?.picked != nil || super.validateUserInterfaceItem(i)
     default: return super.validateUserInterfaceItem(i)
@@ -402,8 +410,11 @@ final class CellTextView: NSTextView {
     if r.length == 0, r.location < textStorage!.length, textStorage!.attribute(.pmUnit, at: r.location, effectiveRange: nil) != nil { super.setSelectedRanges([NSValue(range: NSRange(location: r.location, length: textStorage!.step(r.location, true) - r.location))], affinity: .downstream, stillSelecting: true) }
     if r.length > 0 || r.location < textStorage!.length { super.deleteForward(sender) }
   }
+  override func performFindPanelAction(_ sender: Any?) { editor?.findAction(sender) }
+  override func performTextFinderAction(_ sender: Any?) { editor?.findAction(sender) }
   override func cancelOperation(_ sender: Any?) {
     if tables?.picked != nil { tables?.clearPick() }
+    else if let e = editor, e.finding { e.closeFind() }
     else { super.cancelOperation(sender) }
   }
   override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn: Bool) {

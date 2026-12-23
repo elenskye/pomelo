@@ -227,6 +227,14 @@ func registerFoldTests() {
     c.editor.toggleFold(at: 0)
     try r.check("the table again")
   }
+  check("folds: over the cell being written, its row taller for the marks that show") {
+    let r = Rig("# 一\n甲\n## 二\n| 甲 | 乙 |\n| --- | --- |\n| **丙丙丙丙** | 丁 |\n# 三\n尾", at: 0)
+    let s = r.d.text.range(of: "丙")
+    r.t.go(Place(selection: NSRange(location: s.location, length: 0), cell: CellPlace(table: r.d.text.range(of: "| 甲").location, row: 1, column: 0)))
+    r.editor.foldAll()
+    try equal(r.t.place.selection, NSRange(location: 3, length: 0))
+    try r.check("folded")
+  }
   check("folds: everything is selected and copied, the one at the end too") {
     let r = Rig(text, at: 0)
     r.editor.folds = [0, at(r, "# 三")]

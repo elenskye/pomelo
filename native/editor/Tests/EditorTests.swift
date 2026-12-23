@@ -120,6 +120,7 @@ final class Rig {
     fresh.editor.renders = editor.renders
     editor.renders.arrived = told
     fresh.editor.folds = editor.folds
+    if let l = t.looking, window.firstResponder !== t { fresh.window.makeFirstResponder(nil); fresh.t.look(l) }
     try equal(fresh.editor.folds, editor.folds, "\(what): the folds")
     if window.firstResponder === t { t.showMarks(); fresh.t.go(t.place) } else if window.firstResponder === cell, !cell.pending { fresh.t.go(cell.place); fresh.t.showMarks(); t.showMarks() } else { fresh.window.makeFirstResponder(nil); fresh.t.showMarks(); t.showMarks() }
     try equal(t.reveal, fresh.t.reveal, "\(what): which marks show")

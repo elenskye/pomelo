@@ -62,6 +62,11 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private var exact: NSRange?
   var goalX: CGFloat?
   weak var tables: Tables?
+  /// (Finding.swift)
+  var lit = Lit()
+  /// The hit gone to while the keyboard is elsewhere: it shows as if it were selected.
+  private(set) var looking: NSRange?
+  var stepped: ((TextStep) -> Void)?
   /// (Dragging.swift)
   var dragged: Dragged?
   var dropMark: DropMark?
@@ -117,6 +122,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     inlinePredictionType = .no
     writingToolsBehavior = .none
     usesFindBar = false
+    usesFindPanel = false
     drawsBackground = false
     textContainerInset = NSSize(width: 0, height: 10)
     updateDragTypeRegistration()
@@ -152,7 +158,10 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   func go(_ p: Place) {
     if typing == 0, ours == 0, unsettled != nil { settle() }
     if unfold(folding.around(p.selection, document.parsed)) { rebuild(0..<0, place) }
-    if p.cell != nil, let enterCell { return enterCell(p) }
+    if let c = p.cell, let enterCell {
+      // (the keyboard stays in the find bar: beside the table)
+      return window?.firstResponder is BarEditor ? go(Place(selection: NSRange(location: c.table, length: 0))) : enterCell(p)
+    }
     guard leaveCell?() != false else { return }
     if window?.firstResponder !== self, window?.firstResponder is CellTextView { window?.makeFirstResponder(self) }
     // (a block it goes into has its places only when it is open)
@@ -207,7 +216,10 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   /// With the caret at `at`.
   private func wantedReveal(_ at: Place) -> Reveal {
-    guard at.cell == nil, window?.firstResponder === self, window?.isKeyWindow != false else { return Reveal() }
+    var at = at
+    if let looking, window?.firstResponder !== self { at = Place(selection: looking) } else {
+      guard at.cell == nil, window?.firstResponder === self, window?.isKeyWindow != false else { return Reveal() }
+    }
     let s = at.selection
     let ends = s.length == 0 ? [s.location] : [s.location, NSMaxRange(s)]
     return Reveal(ends: ends, block: document.parsed.lines[document.parsed.lineIndex(at: at.backward ? s.location : NSMaxRange(s))].block)
@@ -217,6 +229,15 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     guard !held, !frozen else { late = true; return }
     let at = place
     if wantedReveal(at) != reveal { rebuild(0..<0, at) }
+  }
+
+  /// Show this hit (in a cell: only what it is folded in opens). Which lines had to be unfolded.
+  @discardableResult func look(_ r: NSRange?, cell: Bool = false) -> [Int] {
+    guard !held, !frozen else { return [] }
+    looking = cell ? nil : r
+    let shut = r.map { folding.around($0, document.parsed) } ?? []
+    if unfold(shut) || wantedReveal(place) != reveal { rebuild(0..<0, place) }
+    return shut
   }
 
   /// Give line `i` its look, touching only the characters whose look differs.
@@ -341,6 +362,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       }
     case .nothing: break
     }
+    if !lines.isEmpty { looking = nil }
+    stepped?(step)
     unsettled = nil
     before = nil
     if place != nil { _ = unfold(folding.around(at.selection, document.parsed)) }
@@ -535,12 +558,12 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     guard next != folds else { return true }
     document.history.cut()
     var at = place
-    let was = folding
+    let gone = next.map { Folding.hidden(p, $0)! }
+    // (first: leaving a cell may show the text anew)
+    if let c = tables?.active?.place, gone.contains(where: { c.table > $0.location && c.table <= NSMaxRange($0) }), tables?.leave() == false { return false }
     folding.at = next
-    for f in next {
-      let q = Folding.hidden(p, f)!
+    for q in gone {
       func out(_ e: Int) -> Int { e > q.location && e <= NSMaxRange(q) ? q.location : e }
-      if let c = tables?.active?.place, out(c.table) != c.table, tables?.leave() == false { folding = was; return false }
       let a = out(at.selection.location), b = NSMaxRange(at.selection)
       if a <= q.location, b == p.string.length, at.selection.length > 0 { continue }
       at.selection = NSRange(location: a, length: out(b) - a)
@@ -807,6 +830,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     switch item.action {
     case #selector(undo(_:)): return hasMarkedText() || document.history.canUndo
     case #selector(redo(_:)): return !hasMarkedText() && document.history.canRedo
+    case #selector(performFindPanelAction(_:)), #selector(performTextFinderAction(_:)): return editor?.canFind(item) ?? false
     case #selector(paste(_:)), #selector(pasteAsPlainText(_:)): return isEditable && board.availableType(from: takenTypes) != nil
     default: return super.validateUserInterfaceItem(item)
     }
@@ -882,6 +906,12 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if r.length > 0 { return delete(r) }
     let t = outside(to(r.location))
     delete(NSRange(location: min(t, r.location), length: abs(t - r.location)))
+  }
+
+  override func performFindPanelAction(_ sender: Any?) { editor?.findAction(sender) }
+  override func performTextFinderAction(_ sender: Any?) { editor?.findAction(sender) }
+  override func cancelOperation(_ sender: Any?) {
+    if let e = editor, e.finding { e.closeFind() } else { super.cancelOperation(sender) }
   }
 
   // MARK: moving

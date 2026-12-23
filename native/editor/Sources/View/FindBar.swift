@@ -86,6 +86,12 @@ class BarEditor: NSTextView {
     copy(sender)
     insertText("", replacementRange: selectedRange())
   }
+  // (the menu's: the article's, not the system's find panel)
+  override func performFindPanelAction(_ sender: Any?) { editor?.findAction(sender) }
+  override func performTextFinderAction(_ sender: Any?) { editor?.findAction(sender) }
+  override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+    [#selector(performFindPanelAction(_:)), #selector(performTextFinderAction(_:))].contains(item.action) ? editor?.canFind(item) ?? false : super.validateUserInterfaceItem(item)
+  }
   override func paste(_ sender: Any?) { _ = readSelection(from: board, type: .string) }
 
   /// ⌘Z ⇧⌘Z ⌘A ⌘C ⌘V ⌘X are this box's, whatever the menus say. True: it was one.
@@ -363,6 +369,8 @@ final class FindBar: BarCard {
     let c = e.charactersIgnoringModifiers?.lowercased() ?? ""
     if c == "g", f.subtracting(.shift) == .command {
       if !field.composing { target?.findStep(!f.contains(.shift)) }
+    } else if c == "f", f == .command {
+      if !field.composing { query.focus() }
     } else if c == "f", f == [.command, .option] {
       if !field.composing, !readOnly { expand(true) }
     } else if e.keyCode == 36 || e.keyCode == 76, f == [.command, .option] {

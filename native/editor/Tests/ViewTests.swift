@@ -4,8 +4,15 @@ import AppKit
 
 private let sample = "# 一\n甲 **乙** `丙`\n![](a.png)\n- 子 [字](https://e.com)\n  - 孙\n  $$\n  x^2\n  $$\n  - 孙二\n## 二\n| 甲 | 乙 |\n| --- | --- |\n| **A** 甲 `c` | [字](u) $x$ |\n\n```mermaid\ngraph TD\nA-->B\n```\n# 三\n> [!TIP]\n> 提示\n![[念念不忘/一条]]\n```js\nlet a = 1\n```\n段 $y$ 落 ![](b.png) 尾 :pm-star:\n# 四\n![](没有.png)"
 
+private let pastes: [(String, String?)] = [
+  ("新", nil), ("一\n二\n", nil), ("| 子 | 丑 |\n| --- | --- |\n| 1 | 2 |", nil), ("```\nx", nil), ("https://a.com/b|c", nil), ("a|b *c* \\", nil),
+  ("粗 一 二", "<p>粗 <b>字</b> a*b</p><ol><li>一</li><li>二</li></ol>"), ("格", "<table><tr><th>甲</th><th>乙</th></tr><tr><td>a|b</td><td><b>c</b></td></tr></table>"),
+]
+/// Without what is written anew around words that are put in or taken out: lists' numbers, line breaks.
+private func bare(_ s: String) -> String { s.filter { !$0.isNewline && !$0.isNumber } }
+
 func registerViewTests() {
-  for part in 0..<4 { check("random view \(part + 1)/4: edits, folds, blocks opening and closing, undo, pictures late") {
+  for part in 0..<4 { check("random view \(part + 1)/4: edits, folds, blocks opening and closing, undo, pictures late, pasting, dragging, replacing") {
     let keys: [Selector] = ["moveLeft:", "moveRight:", "moveUp:", "moveDown:", "moveRightAndModifySelection:", "moveDownAndModifySelection:", "moveWordRight:", "moveToEndOfLine:", "insertNewline:", "deleteBackward:", "deleteForward:", "insertTab:"].map { Selector($0) }
     let bits = ["a", "字", "\n", "# ", "- ", "$$", "```", "![](a.png)", "> ", "**"]
     for seed in stride(from: part, to: 40, by: 4) {
@@ -20,7 +27,7 @@ func registerViewTests() {
         if r.window.firstResponder !== r.t, Bool.random(using: &g) { r.editor.tables.out(0) }
         let text = r.d.string, folds = r.editor.folds
         var still = false
-        switch Int.random(in: 0..<100, using: &g) {
+        switch Int.random(in: 0..<120, using: &g) {
         case 0..<22: let b = bits.randomElement(using: &g)!; trail.append("type \(b.debugDescription)"); r.input.insertText(b, replacementRange: r.none)
         case 22..<30: trail.append("word"); r.word("wen", "文")
         case 30..<55: let k = keys.randomElement(using: &g)!; trail.append("\(k)"); r.key(k)
@@ -33,7 +40,43 @@ func registerViewTests() {
           trail.append("fold \(at)"); r.editor.toggleFold(at: at); still = true
         case 84..<86: trail.append("fold all"); r.editor.foldAll(); still = true
         case 86..<95: trail.append("undo"); r.undo()
-        default: trail.append("redo"); r.redo()
+        case 95..<100: trail.append("redo"); r.redo()
+        case 100..<106:
+          let (words, html) = pastes.randomElement(using: &g)!, plain = Bool.random(using: &g)
+          trail.append("paste \(words.debugDescription)")
+          r.board(words, html: html)
+          r.input.unmarkText()
+          let s = r.t.caret.selection, inBody = r.input === r.t, into = r.d.parsed.into(s)
+          if plain { r.input.pasteAsPlainText(nil) } else { r.input.paste(nil) }
+          if inBody, plain || !words.hasPrefix("http") {
+            let put = pasteText(pasted(from: r.t.board, plain: plain || into.plain)!, into: into)
+            try equal(bare(r.d.string), bare((text as NSString).replacingCharacters(in: s, with: put)), "seed \(seed), \(turn): \(trail.suffix(6))")
+          }
+        case 106..<116:
+          let p = NSPoint(x: .random(in: 60...r.t.bounds.width - 60, using: &g), y: .random(in: 0...r.t.bounds.height, using: &g)), copy = Int.random(in: 0..<4, using: &g) == 0
+          let s = r.t.caret.selection, inBody = r.input === r.t, to = r.t.landing(p)!
+          guard s.length > 0 else { break }
+          trail.append("drag \(s) → \(to) \(copy)")
+          let did = r.drag(to: p, copy: copy)
+          if !did { try equal(r.d.string, text, "seed \(seed), \(turn): refused, and changed") }
+          // the words are all there, whatever stands around them
+          else if inBody, to.cell == nil, copied(s, ParsedText(text)) == (text as NSString).substring(with: s) {
+            try equal(bare(r.d.string).sorted(), (bare(text) + (copy ? bare((text as NSString).substring(with: s)) : "")).sorted(), "seed \(seed), \(turn): \(trail.suffix(6))")
+          }
+        default:
+          let (q, w) = [("a", "文"), ("文", "a|b"), ("字", ""), ("图", "**x**"), ("a", "aa")].randomElement(using: &g)!
+          trail.append("replace \(q) \(w)")
+          let want = replaceAll(q, with: w, in: r.d.parsed)
+          r.editor.find(replace: true)
+          let field = r.editor.bar!.query
+          field.focus()
+          field.editor.selectAll(nil)
+          field.editor.insertText(q, replacementRange: r.none)
+          r.editor.findReplaceAll(w)
+          var after = text as NSString
+          for x in (want?.pieces ?? []).reversed() { after = after.replacingCharacters(in: x.range, with: x.text) as NSString }
+          try equal(r.d.string, after as String, "seed \(seed), \(turn): \(trail.suffix(6))")
+          if Bool.random(using: &g) { r.editor.closeFind() } else { r.window.makeFirstResponder(r.t); r.t.showMarks() }
         }
         let what = "seed \(seed), \(turn): \(trail.suffix(6)), folds \(folds) → \(r.editor.folds)"
         if still { try equal(r.d.string, text, what) }

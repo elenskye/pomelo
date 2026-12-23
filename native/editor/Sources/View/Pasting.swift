@@ -32,13 +32,13 @@ extension ParsedText {
     let over = string.substring(with: r), words = trimJSSpace(over)
     guard same(copied(r, self), over), let out = PomeloEditor.linked(url, over: over) else { return nil }
     let from = r.location + (over as NSString).range(of: words).location
-    return isLink(NSRange(location: from, length: words.utf16.count), out.utf16.count - over.utf16.count, after: r, out) ? out : nil
+    return isLink(NSRange(location: from, length: words.utf16.count + out.utf16.count - over.utf16.count), after: r, out) ? out : nil
   }
-  /// With `r` written as `out`, `link` grown by `by` is a link and nothing but one.
-  func isLink(_ link: NSRange, _ by: Int, after r: NSRange, _ out: String) -> Bool {
+  /// With `r` written as `out`, `link` is one, all of it.
+  func isLink(_ link: NSRange, after r: NSRange, _ out: String) -> Bool {
     var q = self
     _ = q.replace(r, with: out)
-    let i = q.lineIndex(at: link.location), want = NSRange(location: link.location - q.starts[i], length: link.length + by)
+    let i = q.lineIndex(at: link.location), want = NSRange(location: link.location - q.starts[i], length: link.length)
     func find(_ x: Inline) -> Bool { if case .link = x.kind, x.range == want { return true }; return x.children.contains(where: find) }
     return q.lines[i].inlines.contains(where: find)
   }

@@ -1,5 +1,6 @@
 // Clicks on what opens something: a web address, `[[…]]`, an attachment, a tag. On the line being written (in a table: in the
-// cell being written) only with ⌘, elsewhere at once. A link's address is a pencil: the page asks for a new one where it stands.
+// cell being written) only with ⌘, elsewhere at once. A link's address is a pencil: a click on it asks for
+// another title or address in a little box beside it (LinkBox.swift), and what comes back is one edit.
 import AppKit
 
 /// Followed until the button is up. False: it was dragged, the press selects.
@@ -50,12 +51,72 @@ extension EditorTextView {
   }
 }
 
-/// The `[words](address)` whose address is at `at`.
-func linkRange(_ p: ParsedText, _ at: Int) -> NSRange? {
+/// The `[words](address)` whose address is at `at`, its words and its address.
+func linkAt(_ p: ParsedText, _ at: Int) -> (all: NSRange, words: NSRange, address: NSRange)? {
   let i = p.lineIndex(at: at), start = p.starts[i]
-  func find(_ x: Inline) -> NSRange? {
-    if case .link = x.kind, x.atoms.contains(where: { NSLocationInRange(at - start, $0) }) { return NSRange(location: start + x.range.location, length: x.range.length) }
+  func there(_ r: NSRange) -> NSRange { NSRange(location: start + r.location, length: r.length) }
+  func find(_ x: Inline) -> (all: NSRange, words: NSRange, address: NSRange)? {
+    if case .link = x.kind, let a = x.atoms.first(where: { NSLocationInRange(at - start, $0) }) { return (there(x.range), there(x.content), there(a)) }
     return x.children.lazy.compactMap(find).first
   }
   return p.lines[i].inlines.lazy.compactMap(find).first
+}
+func linkRange(_ p: ParsedText, _ at: Int) -> NSRange? { linkAt(p, at)?.all }
+
+extension EditorView {
+  /// The box beside the link's pencil; what it says is written back.
+  func askLink(_ link: NSRange) {
+    guard text.isEditable, let window, let rect = pencilRect(link).map({ text.convert(window.convertFromScreen($0), from: nil) }) else { return }
+    linkBox?.dismiss()
+    let c = tables.active.flatMap { NSIntersectionRange(tables.cell.span, link).length > 0 ? $0.place : nil }
+    guard finish(), link.length > 1, let l = linkAt(document.parsed, NSMaxRange(link) - 2), l.all == link else { return }
+    // (in a cell as it reads there)
+    func read(_ r: NSRange) -> String { let s = document.text.substring(with: r); return c == nil ? s : CellText(s).words }
+    let was = (title: read(l.words), address: read(l.address)), revision = document.revision
+    let box = LinkBox(theme: theme), size = box.fittingSize, seen = text.visibleRect.insetBy(dx: 8, dy: 8)
+    linkBox = box
+    for f in [box.title, box.address] { f.editor.board = text.board }
+    let under = rect.maxY + 6 + size.height <= seen.maxY
+    box.frame = NSRect(x: max(seen.minX, min(rect.midX - size.width / 2, seen.maxX - size.width)), y: max(seen.minY, under ? rect.maxY + 6 : rect.minY - 6 - size.height), width: min(size.width, seen.width), height: size.height)
+    text.addSubview(box)
+    box.open(title: was.title, address: was.address) { [weak self, weak box] new in
+      guard let self, let box else { return }
+      if box.holdsKeys { window.makeFirstResponder(c != nil && self.tables.active != nil ? self.tables.cell : self.text) }
+      if self.linkBox === box { self.linkBox = nil }
+      box.removeFromSuperview()
+      if let new, self.document.revision == revision { self.write(l.all, words: l.words, c, was, new) }
+    }
+  }
+
+  /// No address: only the words are left. No title: the old one stays. Written so that it reads as one link, or not at all.
+  private func write(_ link: NSRange, words at: NSRange, _ c: CellPlace?, _ was: (title: String, address: String), _ new: (title: String, address: String)) {
+    let p = document.parsed, before = text.caret
+    var title = trimJSSpace(new.title), to = trimJSSpace(new.address)
+    if title.isEmpty { title = was.title }
+    if title == was.title, to == was.address { return }
+    if to != was.address, !to.isEmpty {
+      if to.lowercased().hasPrefix("www.") { to = "https://" + to }
+      // (one with no scheme names an attachment)
+      guard let a = address(to) ?? (to.range(of: "^[A-Za-z][A-Za-z0-9+.-]+:", options: .regularExpression) == nil ? encodedAddress(to) : nil) else { return NSSound.beep() }
+      to = a
+    }
+    // (a bracket that would end it early gets a \)
+    let shut = title.replacingOccurrences(of: "]", with: "\\]")
+    for t in [title, shut, shut.replacingOccurrences(of: "[", with: "\\["), plainWords(title)] {
+      let words = to.isEmpty ? t : "[\(t)](\(to))"
+      guard let e = c == nil ? TextEdit(range: link, text: words, selection: NSRange(location: link.location, length: words.utf16.count)) : text.cellEdit(words, over: link, in: c!) else { continue }
+      guard to.isEmpty || p.isLink(e.selection, after: e.range, e.text) else { continue }
+      document.history.cut()
+      // (the caret where it was: in the words, else behind the link)
+      func there(_ x: Int) -> Int {
+        if x <= link.location { return x }
+        if x >= NSMaxRange(link) { return x + e.text.utf16.count - e.range.length }
+        return to.isEmpty || x > NSMaxRange(at) ? NSMaxRange(e.selection) : min(x, e.selection.location + 1 + t.utf16.count)
+      }
+      let from = there(before.selection.location)
+      document.edit(TextEdit(range: e.range, text: e.text, selection: NSRange(location: from, length: there(NSMaxRange(before.selection)) - from)), .other, before: before, cell: c)
+      return document.history.cut()
+    }
+    NSSound.beep()
+  }
 }

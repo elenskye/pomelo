@@ -117,6 +117,7 @@ extension EditorTextView {
 
   func drawPreviews(_ chars: NSRange) {
     for q in previews(in: chars) { if let v = preview(q.lines, open: q.open) { draw(v, q.frame) } }
+    drawHits(chars)
   }
   private func draw(_ v: Preview, _ f: NSRect) {
     let theme = styler.theme, r = v.inside.offsetBy(dx: f.minX, dy: f.minY)

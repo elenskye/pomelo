@@ -255,6 +255,15 @@ extension EditorTextView {
     return renumbered(TableChange(pieces: pieces, place: Place(selection: caretOnly ? NSRange(location: from + size, length: 0) : NSRange(location: from, length: size))))
   }
 
+  /// `words` written over `r`, some of the cell's; selected: where they are then. nil: they can't be.
+  func cellEdit(_ words: String, over r: NSRange, in c: CellPlace) -> TextEdit? {
+    guard let s = tables?.spot(c)?.words else { return nil }
+    let p = document.parsed, i = p.lineIndex(at: s.location), start = p.starts[i], text = CellText(p.string.substring(with: s)), a = text.display(r.location - s.location)
+    guard let done = Row(p.string.substring(with: p.lineRange(i))).with(c.column, NSRange(location: s.location - start, length: s.length), NSRange(location: a, length: text.display(NSMaxRange(r) - s.location) - a), words) else { return nil }
+    let (x, y) = common(done.old, done.now), now = CellText(done.now.substring(with: done.span)), at = now.source(NSRange(location: a, length: min(words.utf16.count, now.words.utf16.count - a)))
+    return TextEdit(range: NSRange(location: start + x, length: done.old.length - x - y), text: done.now.substring(with: NSRange(location: x, length: done.now.length - x - y)), selection: NSRange(location: start + done.span.location + at.location, length: at.length))
+  }
+
   /// With the ordered lists it touches renumbered, as every edit's are.
   private func renumbered(_ c: TableChange) -> TableChange {
     var q = document.parsed

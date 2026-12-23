@@ -149,6 +149,7 @@ func registerLookTests() {
     try expect(r.t.clickLink(point(r, "www", 1), command: true), "⌘")
     try equal(opened, [.url("https://www.a.cn")])
     let link = NSRange(location: at(r, "[字"), length: "[字](https://e.com)".utf16.count), pencil = point(r, "https://e")
+    r.editor.editLink = nil
     try expect(!r.t.clickLink(pencil), "nobody to ask")
     r.editor.editLink = { edited.append($0) }
     try expect(r.t.clickLink(pencil), "the pencil")

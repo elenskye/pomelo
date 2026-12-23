@@ -14,6 +14,11 @@ final class EditorView: NSScrollView {
   var due: (() -> Void)?
   private var timer: Timer?
   private var revision = 0
+  /// (Finding.swift)
+  var bar: FindBar?
+  var search = Search()
+  /// (Links.swift)
+  var linkBox: LinkBox?
   var pending: Bool { text.pending || tables.cell.pending }
 
   private func editingChanged() {
@@ -21,12 +26,15 @@ final class EditorView: NSScrollView {
     tables.cell.isEditable = text.isEditable
     text.frozen = frozen
     document.locked = !text.isEditable
+    bar?.readOnly = readOnly
     if !text.isEditable {
+      linkBox?.dismiss()
       tables.cancelGestures()
       timer?.invalidate(); timer = nil
     }
   }
   func changed() {
+    if document.revision != revision { searchAgain() }
     guard revision != document.revision else { return }
     revision = document.revision
     timer?.invalidate()
@@ -69,6 +77,8 @@ final class EditorView: NSScrollView {
     contentInsets = NSEdgeInsets()
     documentView = text
     fit()
+    text.stepped = { [weak self] in self?.searchMoved($0) }
+    text.editLink = { [weak self] in self?.askLink($0) }
     text.changed = { [weak self] in self?.changed() }
     text.lostFocus = { [weak self] in self?.saveDue() }
     tables.cell.lostFocus = { [weak self] in self?.saveDue() }
@@ -90,6 +100,7 @@ final class EditorView: NSScrollView {
   override func setFrameSize(_ s: NSSize) {
     super.setFrameSize(s)
     fit()
+    placeBar()
   }
   /// What is being composed goes into the text, in the place it was typed in (another article, a dialog, a save comes next).
   @discardableResult func finish() -> Bool {
@@ -102,6 +113,12 @@ final class EditorView: NSScrollView {
   /// the host has the new one's number by now.
   func load(_ s: String) {
     finish()
+    linkBox?.dismiss()
+    if finding {
+      if bar!.holdsKeys { window?.makeFirstResponder(text) }
+      dropFind()
+      search.opened = Folding()
+    }
     tables.leave(discard: true)
     tables.cancelGestures(resetScroll: true)
     document.load(s)
@@ -128,7 +145,7 @@ final class EditorView: NSScrollView {
   }
   /// Keeps what was pasted or dropped and answers with what it is called now (nothing: refused). Asked by `add`.
   var attach: ((AttachWhat, @escaping ([AttachedFile]) -> Void) -> Void)?
-  /// A link's pencil was clicked: the whole `[words](address)`, in the text. Where to ask for the new one: `pencilRect`.
+  /// A link's pencil was clicked: the whole `[words](address)`, in the text. Asked for here (`askLink`), beside `pencilRect`.
   var editLink: ((NSRange) -> Void)? {
     get { text.editLink }
     set { text.editLink = newValue }
@@ -159,6 +176,10 @@ final class EditorView: NSScrollView {
     let input = window?.firstResponder as? NSTextView
     switch (e.charactersIgnoringModifiers?.lowercased(), e.modifierFlags.intersection([.command, .shift, .option, .control])) {
     case ("v", [.command, .option, .shift]): input?.pasteAsPlainText(nil)
+    case ("f", .command): find()
+    case ("f", [.command, .option]): find(replace: !readOnly)
+    case ("g", .command): findNext(true)
+    case ("g", [.command, .shift]): findNext(false)
     default: return false
     }
     return true
