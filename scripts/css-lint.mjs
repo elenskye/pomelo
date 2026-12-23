@@ -7,14 +7,14 @@
 // In every stylesheet of the app's windows: a box that cuts its words off (text-overflow: ellipsis, -webkit-line-clamp)
 // clips with `overflow: clip`, not `hidden` — in WebKit a hidden box with words cut off catches the mouse wheel, and the
 // list under the pointer doesn't scroll (index.css does the same for Tailwind's truncate / line-clamp-*).
-// Shared stylesheets (index.css, app/frame.css, shared/**) are global on purpose; the print page and the 速记小窗 are
+// Shared stylesheets (index.css, app/frame.css, shared/**) are global on purpose; the print page, the render page and the 速记小窗 are
 // documents of their own (their stylesheets are checked against nothing).
 import { readFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 
 const files = execSync("find src -name '*.css' -not -path 'src/vendor/*'", { cwd: new URL("..", import.meta.url) }).toString().trim().split("\n").sort();
-const own = (f) => !/^src\/(index\.css|app\/frame\.css|shared\/|print\/|capture\/)/.test(f);
-const mainWindow = (f) => !/^src\/(print|capture)\//.test(f);
+const own = (f) => !/^src\/(index\.css|app\/frame\.css|shared\/|print\/|capture\/|render\/)/.test(f);
+const mainWindow = (f) => !/^src\/(print|capture|render)\//.test(f);
 const moduleOf = (f) => (f.match(/^src\/modules\/[^/]+\//) ?? f.match(/^src\/[^/]+\//) ?? [f])[0];
 
 const root = new URL("..", import.meta.url);

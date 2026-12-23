@@ -5,7 +5,24 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import { errorText } from "@/shared/feedback";
 
-const mathCache = new Map<string, string | null>();
+/** What was drawn, the latest used last: every step of typing a formula or a block of code is one more, so the oldest go. */
+class Drawn<V> extends Map<string, V> {
+  constructor(private most: number) {
+    super();
+  }
+  get(k: string) {
+    const v = super.get(k);
+    if (v !== undefined && super.delete(k)) super.set(k, v);
+    return v;
+  }
+  set(k: string, v: V) {
+    super.set(k, v);
+    if (this.size > this.most) this.delete(this.keys().next().value!);
+    return this;
+  }
+}
+
+const mathCache = new Drawn<string | null>(4000);
 export function renderMath(tex: string, display: boolean): string | null {
   const k = `${display ? "D" : "I"}\u0000${tex}`;
   if (!mathCache.has(k)) {
@@ -18,7 +35,7 @@ export function renderMath(tex: string, display: boolean): string | null {
   return mathCache.get(k) ?? null;
 }
 
-const codeCache = new Map<string, string[] | null>();
+const codeCache = new Drawn<string[] | null>(1000);
 /** hljs HTML cut into lines, every line closing and reopening the spans it is inside. */
 function splitLines(html: string): string[] {
   const out: string[] = [];
@@ -53,7 +70,7 @@ export function renderCode(src: string, lang: string): string[] | null {
 }
 
 type Diagram = { svg: string } | { error: string };
-const diagramCache = new Map<string, Diagram>();
+const diagramCache = new Drawn<Diagram>(300);
 const diagramWaits = new Map<string, Promise<void>>();
 let mermaidSeq = 0;
 export function renderDiagram(src: string, dark: boolean, then: () => void): Diagram | null {
@@ -68,7 +85,10 @@ export function renderDiagram(src: string, dark: boolean, then: () => void): Dia
         diagramCache.set(k, { svg });
       })
       .catch((e) => void diagramCache.set(k, { error: `画不出来：${errorText(e).split("\n")[0]}` }))
-      .finally(then);
+      .finally(() => {
+        diagramWaits.delete(k);
+        then();
+      });
     diagramWaits.set(k, job);
   } else void diagramWaits.get(k)!.then(then);
   return null;

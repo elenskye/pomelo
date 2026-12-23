@@ -265,7 +265,7 @@ pub fn run() {
             }
             _ => {}
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(native_editor::render::only_reads(tauri::generate_handler![
             app_info,
             reveal_data_dir,
             menu::app_menu_index,
@@ -914,7 +914,7 @@ pub fn run() {
             native_editor::native_theme,
             native_editor::quit::quit_listen,
             native_editor::quit::quit_saved,
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| match event {

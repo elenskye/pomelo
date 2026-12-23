@@ -6,7 +6,7 @@
 // shows stickers only. effectiveLooks() settles what each one shows; the picker greys out what another one wears.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/shared/ipc";
-import { isTint, markSvg, stickerById, TINTS, type Sticker, type Tint } from "@/shared/marks";
+import { isTint, markSvg, sizedMark, stickerById, tintColor, TINTS, type Sticker, type Tint } from "@/shared/marks";
 import type { ModuleDef } from "./modules";
 
 export type Look = { mark?: string; tint?: Tint };
@@ -32,9 +32,11 @@ const clean = (v: unknown): Looks => {
 /** A module's CSS color variable (`--module-todo`, made ones `--module-list-3`). */
 export const colorVar = (id: string) => `--module-${id.replace(/[^a-zA-Z0-9]+/g, "-")}`;
 
+export const readLooks = () => api.settingsGet<unknown>(KEY).then(clean);
+
 export function useLooks() {
   const qc = useQueryClient();
-  const { data: looks = {} } = useQuery({ queryKey: QUERY, queryFn: () => api.settingsGet<unknown>(KEY).then(clean) });
+  const { data: looks = {} } = useQuery({ queryKey: QUERY, queryFn: readLooks });
   /** Save one module's look (null or empty = back to its own). */
   const set = (id: string, look: Look | null) => {
     const next = { ...(qc.getQueryData<Looks>(QUERY) ?? looks) };
@@ -103,6 +105,15 @@ export function effectiveLooks(defs: ModuleDef[], looks: Looks): Map<string, Eff
   mods.filter((d) => looks[d.id]).forEach(place);
   mods.filter((d) => isMade(d.id) && !looks[d.id]).forEach(place);
   return out;
+}
+
+/** A module's sticker as HTML, `size` px: what it wears (`e`, from effectiveLooks; without it, its own). `uid`: see sizedMark. */
+export function stickerHtml(def: ModuleDef, e: Effective | undefined, size: number, uid: string): string {
+  const svg = ((e && stickerById(e.mark)) ?? stickerById(ownMark(def)))?.svg;
+  if (!svg) return "";
+  const tint = e ? e.tint : ownTint(def);
+  const style = tint ? ` style="--mark-color:${tintColor(tint)};--mark-color-soft:var(--pm-cat-${tint}-sticker)"` : "";
+  return `<span class="pm-mk"${style}>${sizedMark(svg, size, uid)}</span>`;
 }
 
 /** The first color, from `from` on, that `mark` isn't worn in (`taken` holds lookKey()s); null when all are. */

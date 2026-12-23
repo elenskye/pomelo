@@ -3,6 +3,7 @@
 #[allow(dead_code)] mod places;
 mod save;
 pub(crate) mod quit;
+pub(crate) mod render;
 use save::{Events, Open, Opened, Outcome, Who};
 use crate::{AppState, modules::articles::{self, Article}};
 use std::{collections::VecDeque, ffi::{c_char, c_void, CStr}, sync::{Mutex, OnceLock, atomic::{AtomicU64, AtomicUsize, Ordering}}};
@@ -215,6 +216,7 @@ pub fn init(app: &AppHandle) {
             EDITOR.store(e as usize, Ordering::Release);
         });
     }
+    render::init();
 }
 extern "C" fn due(no: u64) {
     if let Some(app) = APP.get() {

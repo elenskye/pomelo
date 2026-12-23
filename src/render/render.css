@@ -1,0 +1,13 @@
+/* The render page (src/render/main.ts): one thing at a time at the window's top-left, on nothing. How the thing looks is
+   articles.css's. Nothing clips (index.css clips the app's body to the window; a diagram may be taller). */
+html, body { margin: 0; padding: 0; background: transparent !important; overflow: visible !important; height: auto !important; }
+#stage { position: absolute; left: 0; top: 0; width: max-content; min-height: 0; }
+/* where the line's baseline is */
+.rd-base { display: inline-block; width: 0; height: 0; }
+.rd-line { white-space: nowrap; }
+/* a block formula is as wide as itself: its number (\tag) stands after it, not over it at the column's end */
+.rd-line .katex-display { margin: 0; }
+.rd-line .katex-display > .katex > .katex-html > .katex-tag { position: static; margin-left: 2em; }
+/* a gradient that is transparent somewhere comes out black there in WebKit's PDF: the same stripe as one solid piece
+   (index.css .pm-hashtag: 56% to 94%; a position in % is of what is left over) */
+#stage .pm-hashtag { background: linear-gradient(var(--color-marker) 0 0) 0 calc(56% / 0.62) / 100% 38% no-repeat; }

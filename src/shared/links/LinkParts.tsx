@@ -3,9 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ModuleIcon } from "@/app/ModuleIcon";
-import { ownMark, ownTint } from "@/app/looks";
+import { stickerHtml } from "@/app/looks";
 import { useModuleLooks } from "@/app/moduleLooks";
-import { sizedMark, stickerById, tintColor } from "@/shared/marks";
 import { moduleById } from "@/app/modules";
 import { useHiddenModules } from "@/app/hidden";
 import { useTabs } from "@/app/tabs";
@@ -49,18 +48,7 @@ export function useLinkThings(text: string): (target: string) => Thing | null | 
 export function useStickerHtml(size = 16): (module: string) => string {
   const { eff } = useModuleLooks();
   const n = useRef(0);
-  return useCallback(
-    (module: string) => {
-      const def = moduleById(module);
-      const e = eff.get(module);
-      const svg = ((e && stickerById(e.mark)) ?? stickerById(ownMark(def)))?.svg;
-      if (!svg) return "";
-      const tint = e ? e.tint : ownTint(def);
-      const style = tint ? ` style="--mark-color:${tintColor(tint)};--mark-color-soft:var(--pm-cat-${tint}-sticker)"` : "";
-      return `<span class="pm-mk"${style}>${sizedMark(svg, size, `lk${++n.current}`)}</span>`;
-    },
-    [eff, size],
-  );
+  return useCallback((module: string) => stickerHtml(moduleById(module), eff.get(module), size, `lk${++n.current}`), [eff, size]);
 }
 
 /** A module's sticker, small. */
