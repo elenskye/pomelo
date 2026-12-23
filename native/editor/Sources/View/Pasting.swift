@@ -9,7 +9,7 @@ extension ParsedText {
   /// What `r` is in, a cell's words being words like others. (Before a block's first fence and behind its last is outside of it.)
   func into(_ r: NSRange) -> PasteInto {
     let i = lineIndex(at: r.location), at = r.location - starts[i], l = lines[i]
-    if let b = l.block.map({ blocks[$0].lines }), at == 0 && i == b.lowerBound || at == l.length && i == b.upperBound - 1 && l.kind == .fence { return .body }
+    if let b = l.block.map({ blocks[$0].lines }), at == 0 && i == b.lowerBound || at == l.length && i == b.upperBound - 1 && (l.kind == .fence || l.kind == .math && previewLines(self, i) != nil) { return .body }
     switch l.kind {
     case .fence, .code: return .code
     case .math: return .formula
@@ -73,8 +73,11 @@ extension CellTextView {
     if !plain, !all, into == .cell, let l = p.linked(was.selection, to: board) { words = CellText(l).words } else {
       guard let what = pasted(from: board, plain: plain || into.plain) else { return }
       if let a = AttachWhat(what) { editor?.add(a); return }
-      let text = pasteText(what, into: into)
-      words = into == .cell ? CellText(text).words : text
+      // (plain: the letters as they are)
+      if case .text(let s) = what, plain, into == .cell { words = s } else {
+        let text = pasteText(what, into: into)
+        words = into == .cell ? CellText(text).words : text
+      }
     }
     guard !words.isEmpty else { return }
     document.history.cut()

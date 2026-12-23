@@ -197,6 +197,21 @@ func registerPastingTests() {
       } } }
     }
   }
+  check("pasting: plain in a cell only its breaks and pipes are written another way; behind a formula it is text") {
+    let r = Rig("| Z |\n| --- |", at: 0)
+    r.go(CellPlace(table: 0, row: 0, column: 0), 2, 0)
+    r.board("# 甲\n---\n- a|b\n\n**乙**")
+    r.input.pasteAsPlainText(nil)
+    try equal(r.d.string, "| # 甲<br>---<br>- a\\|b<br><br>**乙**Z |\n| --- |")
+    try r.once("| Z |\n| --- |", "plain")
+    for (text, spot, want) in [("$$a$$", 5, "$$a$$**字**"), ("$$a$$", 0, "**字**$$a$$"), ("$$a$$", 3, "$$a字$$"), ("$$\na\n$$", 7, "$$\na\n$$**字**"), ("```\na", 5, "```\na字"), ("```\na\n```", 9, "```\na\n```**字**")] {
+      let r = Rig(text, at: 0)
+      r.go(spot)
+      r.board("字", html: "<p><b>字</b></p>")
+      r.input.paste(nil)
+      try equal(r.d.string, want)
+    }
+  }
   check("pasting: ⇧⌥⌘V and the menu") {
     let r = Rig("甲", at: 1)
     var given = 0
