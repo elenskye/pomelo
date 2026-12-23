@@ -39,7 +39,8 @@ let part = CommandLine.arguments.compactMap { a -> (Int, Int)? in let n = a.drop
 let wanted = checks.filter { only == nil || $0.0.contains(only!) }.enumerated().filter { part == nil || (checks.count - $0.offset) % part!.1 == part!.0 }.map(\.element)
 for (name, run) in wanted {
   if CommandLine.arguments.contains("-v") { print("· \(name)") }
-  do { try run() } catch let f as Failure { failed += 1; print("✗ \(name)\n    \(f.what)") } catch { failed += 1; print("✗ \(name): \(error)") }
+  // (what one leaves behind is let go before the next, as after an event: hundreds of windows alive slow the later ones down)
+  do { try autoreleasepool(invoking: run) } catch let f as Failure { failed += 1; print("✗ \(name)\n    \(f.what)") } catch { failed += 1; print("✗ \(name): \(error)") }
 }
 print("native editor: \(wanted.count - failed)/\(wanted.count) checks, \(Int(Date().timeIntervalSince(began) * 1000)) ms")
 exit(failed == 0 ? 0 : 1)
