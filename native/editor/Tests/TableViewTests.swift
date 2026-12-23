@@ -2,6 +2,204 @@
 import AppKit
 
 func registerTableViewTests() {
+  check("review4 5: write virtual cell after escape") {
+    let r = Rig("|H|I|\n|---|---|\n|a\\")
+    let t = r.editor.tables
+    t.go(CellPlace(table: 0, row: 1, column: 1))
+    r.type("字")
+    r.key(#selector(NSResponder.insertTab(_:)))
+    try expect(r.d.string.contains("|a\\ | 字 |"), r.d.string)
+    try expect(!r.editor.pending, "settled")
+  }
+  check("review4 6: hit before composition settles") {
+    let r = Rig("|A|B|C|\n|---|---|---|")
+    let t = r.editor.tables, g = t.grids[0]
+    t.go(CellPlace(table: 0, row: 0, column: 0))
+    r.compose("zhongguorenmin")
+    let b = g.rect(0, 1)!
+    g.begin(NSPoint(x: b.midX, y: b.midY)); g.finish()
+    r.type("字")
+    try equal(r.cell.at?.column, 1)
+    try expect(g.shape.words[0][1].contains("字"), r.d.string)
+  }
+  check("review4 7: stale width drag") {
+    let r = Rig("|A|B|\n|---|---|"), g = r.editor.tables.grids[0]
+    let x = g.rect(0, 0)!.maxX
+    g.begin(NSPoint(x: x, y: 10)); g.stretch(NSPoint(x: x + 60, y: 10))
+    let next = "|C|D|\n|---|---|"
+    r.editor.load(next)
+    g.finish()
+    try equal(r.d.string, next)
+    try equal(g.preview?.column, nil)
+  }
+  check("review4 8: unframed separator") {
+    let r = Rig("|A|B|\n:-----|---:")
+    let t = r.editor.tables, a = CellPlace(table: 0, row: 0, column: 0)
+    t.change(a, .width(5))
+    try equal(r.d.string, "|A|B|\n:----------|---:")
+    t.change(a, .align(.center))
+    try equal(r.d.string, "|A|B|\n:----------:|---:")
+    t.change(a, .columnLeft)
+    try equal(t.size(of: 0).columns, 3)
+    t.change(a, .deleteColumn)
+    try equal(t.size(of: 0).columns, 2)
+  }
+  check("review4 9: delete the only long row") {
+    let r = Rig("|A|\n|-|\n|1|2|3|")
+    let t = r.editor.tables, c = CellPlace(table: 0, row: 1, column: 2)
+    t.go(c); t.change(c, .deleteRow)
+    r.type("X")
+    try equal(r.cell.at?.column, 0)
+    try equal(r.d.string, "|XA|\n|-|")
+  }
+  check("review4 9: a virtual column still reachable after row deletion") {
+    let r = Rig("|A|\n|---|---|---|\n|1|2|3|")
+    let t = r.editor.tables, c = CellPlace(table: 0, row: 1, column: 2)
+    t.go(c); t.change(c, .deleteRow)
+    try equal(r.cell.at, CellPlace(table: 0, row: 0, column: 2))
+    r.type("X")
+    try equal(r.d.string, "|A|  | X |\n|---|---|---|")
+  }
+  check("review4 11: only the edited break is rewritten") {
+    let r = Rig("|x<BR /><br>y|B|\n|---|---|")
+    r.editor.tables.go(CellPlace(table: 0, row: 0, column: 0), all: false)
+    r.cell.setSelectedRange(NSRange(location: 2, length: 0))
+    r.key(#selector(NSResponder.deleteBackward(_:)))
+    try equal(r.d.string, "|x<br>y|B|\n|---|---|")
+    let q = Rig("|`<br>`<BR />abc|B|\n|---|---|")
+    q.editor.tables.go(CellPlace(table: 0, row: 0, column: 0), all: false)
+    q.cell.setSelectedRange(NSRange(location: q.cell.string.utf16.count, length: 0))
+    q.type("d")
+    try equal(q.d.string, "|`<br>`<BR />abcd|B|\n|---|---|")
+  }
+  check("review4 11: escape at the end preserves the original break") {
+    let r = Rig("|x<BR />y|B|\n|---|---|")
+    r.editor.tables.go(CellPlace(table: 0, row: 0, column: 0), all: false)
+    r.cell.setSelectedRange(NSRange(location: r.cell.string.utf16.count, length: 0))
+    r.type("\\")
+    try equal(r.d.string, "|x<BR />y\\ |B|\n|---|---|")
+    try expect(!r.editor.pending, "written")
+  }
+  check("review4 11: escaped insertion keeps untouched code and break spelling") {
+    let r = Rig("|`a|b`<BR />x\\ |other|\n|---|---|")
+    r.editor.tables.go(CellPlace(table: 0, row: 0, column: 0), all: false)
+    r.cell.setSelectedRange(NSRange(location: r.cell.string.utf16.count, length: 0))
+    r.type("|")
+    let source = "|`a|b`<BR />x" + String(repeating: "\\", count: 3) + "| |other|\n|---|---|"
+    try equal(r.d.string, source)
+    try expect(!r.editor.pending, "written")
+  }
+  check("review4 12: code, combining marks and footnotes") {
+    try equal(CellText("``x<br>y``").words, "``x<br>y``")
+    try equal(CellText("a<br>\u{301}b").words, "a\n\u{301}b")
+    try equal(CellText("[^a<br>b]").words, "[^a<br>b]")
+    try equal(CellText("`a<br>b").words, "`a\nb")
+    try equal(CellText("a<br >b").words, "a\nb")
+  }
+  check("review4 5: pending words block navigation and freezing") {
+    let r = Rig("before\n|H|I|\n|---|---|\n|a\\")
+    let t = r.editor.tables, a = CellPlace(table: 7, row: 1, column: 1), b = CellPlace(table: 7, row: 0, column: 0)
+    t.go(a)
+    // Refuse the write while leaving the input view editable, to exercise the failure path.
+    r.d.locked = true
+    r.type("字")
+    let source = r.d.string
+    try expect(!r.cell.endComposing(), "write refused")
+    t.tab(false); t.newline(); t.horizontal(false); t.vertical(false, x: 10)
+    t.go(b); t.pick(from: a, to: b); t.out(0); r.go(0)
+    for (_, op) in t.operations(a) { t.change(a, op) }
+    try expect(!r.editor.freeze(), "cannot freeze")
+    try equal(r.d.string, source)
+    try equal(r.cell.at, a)
+    try equal(r.cell.string, "字")
+    try expect(r.editor.pending && t.picked == nil, "unwritten words retained")
+    r.d.locked = false
+    try expect(r.editor.freeze(), "retry settles")
+    try expect(r.d.string.hasSuffix("|a\\ | 字 |"), r.d.string)
+  }
+  check("review4 5: break that cannot be represented stays visible") {
+    let r = Rig("|[^abc]|B|\n|---|---|")
+    let t = r.editor.tables, a = CellPlace(table: 0, row: 0, column: 0)
+    t.go(a, all: false)
+    r.cell.setSelectedRange(NSRange(location: 3, length: 0))
+    r.key(#selector(NSResponder.insertLineBreak(_:)))
+    try expect(r.editor.pending && r.cell.string.contains("\n"), "pending word")
+    t.tab(false); t.out(0)
+    try equal(r.cell.at, a)
+    try expect(!r.editor.freeze(), "freeze refused")
+    r.key(#selector(NSResponder.deleteBackward(_:)))
+    try expect(!r.editor.pending, "deleting the unwritable break settles")
+    try equal(r.d.string, "|[^abc]|B|\n|---|---|")
+  }
+  check("review4 6: body composition, column line and body hit") {
+    let r = Rig("a\n|A|B|C|\n|---|---|---|\nend")
+    let t = r.editor.tables, g = t.grids[0]
+    r.go(1); r.compose("ni")
+    let b = g.rect(0, 1)!
+    g.begin(NSPoint(x: b.midX, y: b.midY)); g.finish()
+    try equal(r.cell.at, CellPlace(table: 4, row: 0, column: 1))
+    try expect(r.d.string.hasPrefix("ani\n"), r.d.string)
+    t.go(CellPlace(table: 4, row: 0, column: 0))
+    r.compose("zhongguorenmin")
+    let x = g.rect(0, 1)!.maxX
+    g.begin(NSPoint(x: x, y: 10))
+    g.stretch(NSPoint(x: x + 60, y: 10)); g.finish()
+    try expect(g.shape.columns[1].width != nil, "second column line")
+    try equal(g.shape.columns[0].width, nil)
+    t.go(CellPlace(table: 4, row: 0, column: 0))
+    r.compose("long")
+    let body = r.t, last = body.length - 1
+    let glyph = body.layout.glyphRange(forCharacterRange: NSRange(location: last, length: 1), actualCharacterRange: nil)
+    let rect = body.layout.boundingRect(forGlyphRange: glyph, in: body.textContainer!).offsetBy(dx: body.textContainerOrigin.x, dy: body.textContainerOrigin.y)
+    let hit = body.place(at: NSPoint(x: rect.maxX, y: rect.midY)).0
+    let offset = body.length - hit
+    let settled = body.settledHit(at: NSPoint(x: rect.maxX, y: rect.midY))
+    try equal(settled?.0, body.length - offset)
+    try expect(!r.editor.pending, "settled cell")
+  }
+  check("review4 6 and 7: right click records its cell and stale menu is inert") {
+    let r = Rig("|A|BCD|C|\n|---|---|---|"), t = r.editor.tables, g = t.grids[0]
+    t.go(CellPlace(table: 0, row: 0, column: 0))
+    r.compose("zhongguorenmin")
+    let b = g.rect(0, 1)!
+    let menu = g.menu(at: NSPoint(x: b.midX, y: b.midY))!
+    let item = menu.items.first { $0.title == "右对齐" }!
+    _ = g.perform(item.action!, with: item)
+    try equal(g.shape.columns[1].align, .right)
+    try equal(g.shape.columns[0].align, nil)
+    let fresh = g.rect(0, 1)!
+    let stale = g.menu(at: NSPoint(x: fresh.midX, y: fresh.midY))!
+    let delete = stale.items.first { $0.title == "删掉这一列" }!
+    let next = "|D|E|F|\n|---|---|---|"
+    r.editor.load(next)
+    _ = g.perform(delete.action!, with: delete)
+    try equal(r.d.string, next)
+  }
+  check("review4 7: stale rectangle, width, scroll and freeze") {
+    let source = "|A|B|\n|---|" + String(repeating: "-", count: 100) + "|"
+    let r = Rig(source), t = r.editor.tables, g = t.grids[0]
+    let x = g.rect(0, 0)!.maxX
+    g.begin(NSPoint(x: x, y: 10)); g.stretch(NSPoint(x: x + 50, y: 10))
+    try expect(r.editor.freeze(), "freeze")
+    g.finish()
+    r.editor.frozen = false
+    try equal(r.d.string, source)
+    try equal(g.preview?.column, nil)
+    g.begin(NSPoint(x: 15, y: 10))
+    g.stretch(NSPoint(x: x + 15, y: 10))
+    try expect(t.picked != nil, "picked")
+    g.scroll(to: 50)
+    r.editor.load(source)
+    g.stretch(NSPoint(x: x + 15, y: 10)); g.finish()
+    try equal(t.picked, nil)
+    try equal(g.offset, 0)
+    t.change(CellPlace(table: 0, row: 0, column: 0), .width(6))
+    let line = g.rect(0, 0)!.maxX
+    g.begin(NSPoint(x: line, y: 10)); g.stretch(NSPoint(x: line + 60, y: 10))
+    r.undo(); g.finish()
+    try equal(r.d.string, source)
+    try equal(g.preview?.column, nil)
+  }
   check("table view: manual width and rule-only columns") {
     let r = Rig("| A |\n| ----- | :---: | ----- |")
     let g = r.t.subviews.compactMap { $0 as? TableGrid }.first!
@@ -268,6 +466,30 @@ func registerTableViewTests() {
     t.change(last, .rowBelow)
     try expect(r.d.string != was, "thawed")
   }
+  check("table view: `<br>` typed out is a break, and the keys go on") {
+    let r = Rig("|a|b|\n|---|---|\n|c|d|")
+    let c = CellPlace(table: 0, row: 1, column: 0)
+    r.editor.tables.go(c, all: false)
+    r.cell.setSelectedRange(NSRange(location: 1, length: 0))
+    for ch in "<br>x" { r.cell.insertText(String(ch), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+    try equal(r.cell.string, "c\nx")
+    try expect(!r.editor.pending, "all of it written")
+    r.editor.tables.tab(false)
+    try equal(r.editor.tables.active!.place.column, 1)
+    try equal(r.d.string, "|a|b|\n|---|---|\n|c<br>x|d|")
+  }
+  check("table view: another article takes the place of one that can't be finished") {
+    let r = Rig("|[^ab]|b|\n|---|---|\n|c|d|")
+    r.editor.tables.go(CellPlace(table: 0, row: 0, column: 0), all: false)
+    r.cell.setSelectedRange(NSRange(location: 3, length: 0))
+    r.cell.insertText("\n", replacementRange: NSRange(location: NSNotFound, length: 0))
+    r.editor.load("other")
+    try equal(r.d.string, "other")
+    try expect(!r.editor.pending && r.editor.tables.active == nil, "nothing left of it")
+    try expect(r.editor.freeze(), "frozen")
+    r.editor.load("third")
+    try equal(r.d.string, "third")
+  }
   check("table view: scroll gesture ownership") {
     var still = TableWheel()
     _ = still.handles(x: 0, y: 0, phase: .began, momentum: [], offset: 0, limit: 100)
@@ -341,4 +563,129 @@ func registerTableViewTests() {
       try r.check("redone table seed \(seed)")
     }
   }
+  check("review4 random: empty an unclosed cell with trailing spaces") {
+    let r = Rig("|a|b|\n|---|---|\n|x|  b  ")
+    r.editor.tables.go(CellPlace(table: 0, row: 1, column: 1))
+    r.key(#selector(NSResponder.deleteBackward(_:)))
+    try equal(r.d.string, "|a|b|\n|---|---|\n|x|    |")
+    try expect(!r.editor.pending, "last cell closed without losing spaces")
+  }
+  check("review4 random: ragged tables, input, gestures and history") {
+    for seed in 0..<40 {
+      var rng = Seeded(UInt64(4100 + seed))
+      let words = ["a", "  b  ", "", "a<BR />b", "x<br ><br>y", "``x<br>y``", "`a|b`", "🥝", "e\u{301}", "a<br>\u{301}b", "[^a<br>b]", "\\|"]
+      let count = { (n: Int) in Int.random(in: 1...n, using: &rng) }
+      // Separate rule syntax from rows: only the rule may omit its opening pipe.
+      var lines: [String] = []
+      for row in 0..<4 {
+        if row == 1 {
+          let parts = (0..<count(4)).map { _ in ["---", ":-----", "---:", ":---:"].randomElement(using: &rng)! }
+          lines.append((seed % 2 == 0 ? "|" : "") + parts.joined(separator: "|") + (seed % 3 == 0 ? "|" : ""))
+        } else {
+          var parts = (0..<count(5)).map { _ in words.randomElement(using: &rng)! }
+          if seed % 4 == 0 && row == 3 { parts[parts.count - 1] = "a\\" }
+          let close = parts.last!.isEmpty || (!parts.last!.hasSuffix("\\") && count(2) == 1)
+          lines.append("|" + parts.joined(separator: "|") + (close ? "|" : ""))
+        }
+      }
+      let original = "前\n" + lines.joined(separator: "\n") + "\n后"
+      let r = Rig(original), t = r.editor.tables
+      func snapshot() -> [[String]] {
+        let p = r.d.parsed, b = p.blocks.first(where: { $0.kind == .table })!
+        return b.lines.enumerated().map { i, line in
+          let s = p.string.substring(with: p.lineRange(line)) as NSString
+          return cellSpans(s, rule: i == 1).map { s.substring(with: $0.outer) }
+        }
+      }
+      var trace: [String] = []
+      do {
+        for step in 0..<40 {
+          let n = t.size(of: 2), c = CellPlace(table: 2, row: count(n.rows) - 1, column: count(n.columns) - 1)
+          let old = snapshot(), before = r.d.string
+          t.go(c)
+          let op = count(16), row = c.row == 0 ? 0 : c.row + 1
+          trace.append("\(step): op \(op) row \(c.row) col \(c.column) \(before.debugDescription)")
+          var rowMap = old.indices.map(Optional.some), columnMap = (0..<n.columns).map(Optional.some)
+          var changedCell = false, changedRule: Int?
+          switch op {
+          case 1: r.type(["字", "🥝", "e\u{301}", "x", "\\", "|"].randomElement(using: &rng)!); changedCell = true
+          case 2: r.key(#selector(NSResponder.deleteBackward(_:))); changedCell = true
+          case 3: r.key(#selector(NSResponder.insertLineBreak(_:))); changedCell = true
+          case 4:
+            r.compose("zhongguorenmin")
+            let g = t.grids[0], target = g.rect(c.row, (c.column + 1) % n.columns)!
+            g.begin(NSPoint(x: target.midX, y: target.midY)); g.finish()
+            changedCell = true
+          case 5:
+            let g = t.grids[0]; g.reveal(c)
+            let box = g.rect(c.row, c.column)!.intersection(g.bounds)
+            g.begin(NSPoint(x: box.midX, y: box.midY)); g.finish()
+          case 6: t.change(c, .width(Double(count(6)) + 2.5)); changedRule = c.column
+          case 7: t.change(c, .rowBelow)
+            if r.d.string != before { rowMap.insert(nil, at: max(1, row) + 1) }
+          case 8: t.change(c, .deleteRow)
+            if r.d.string != before { rowMap.remove(at: row) }
+          case 9: t.change(c, .columnRight)
+            if r.d.string != before { columnMap.insert(nil, at: c.column + 1) }
+          case 10: t.change(c, .deleteColumn)
+            if r.d.string != before { columnMap.remove(at: c.column); changedRule = c.column }
+          case 11:
+            if let last = r.d.history.past.last {
+              let expected = NSMutableString(string: before)
+              for change in last.changes.reversed() {
+                expected.replaceCharacters(in: NSRange(location: change.at, length: change.new.utf16.count), with: change.old)
+              }
+              r.undo()
+              try expect(same(r.d.string, expected as String), "undo must restore the prior source")
+              try r.check("seed \(seed) step \(step)")
+              r.redo()
+              try expect(same(r.d.string, before), "redo must restore the source")
+            }
+          case 12:
+            t.tab(true)
+          case 13:
+            t.change(c, .rowAbove)
+            if r.d.string != before {
+              if row == 0 { rowMap = [nil, 1, 0] + rowMap.dropFirst(2) }
+              else { rowMap.insert(nil, at: row) }
+            }
+          case 14:
+            t.change(c, .columnLeft)
+            if r.d.string != before { columnMap.insert(nil, at: c.column) }
+          case 15:
+            r.key(#selector(NSResponder.moveRight(_:)))
+          default: t.change(c, .align(.center)); changedRule = c.column
+          }
+          let now = snapshot()
+          for (j, oldRow) in rowMap.enumerated() {
+            guard let i = oldRow else { continue }
+            for (k, oldColumn) in columnMap.enumerated() {
+              guard let col = oldColumn, col < old[i].count, !(changedCell && i == row && col == c.column),
+                !(i == 1 && changedRule == col) else { continue }
+              let was = old[i][col]
+              try expect(j < now.count && k < now[j].count, "untouched cell disappeared: \(i),\(col)")
+              let fresh = now[j][k]
+              try expect(same(was, fresh) || (endsInEscape(was as NSString) && same(was + " ", fresh)) ||
+                (i == 1 && (col == 0 || k == 0) && same(was.trimmingCharacters(in: .whitespaces), fresh.trimmingCharacters(in: .whitespaces))), "untouched cell changed: \(was.debugDescription) → \(fresh.debugDescription)")
+            }
+          }
+          if !r.editor.pending, r.cell.at != nil {
+            try expect(same(r.cell.string, CellText(r.d.text.substring(with: r.cell.span)).words), "active words differ from source")
+          }
+          try r.check("seed \(seed) step \(step)")
+          try expect(!r.editor.pending, "pending after ordinary operation")
+        }
+        while r.d.history.canUndo {
+          let revision = r.d.revision
+          r.undo()
+          try expect(r.d.revision > revision, "undo must advance")
+        }
+        try expect(same(r.d.string, original), "undo must restore the initial source")
+      } catch {
+        print("random seed \(4100 + seed):\n" + trace.joined(separator: "\n"))
+        throw error
+      }
+    }
+  }
+
 }

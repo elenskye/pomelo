@@ -418,21 +418,41 @@ private func parseListMark(_ s: NSString, lineStart: Int, contentRange: NSRange)
 
 // ---------- tables ----------
 
-/// A table row's cells as UTF-16 ranges between pipes. bear.ts `cells`.
-func cells(_ line: NSString) -> [NSRange] {
+/// The matching run of backticks, if there is one on this line.
+func codeEnd(_ line: NSString, at start: Int, escaped: Bool = true) -> Int? {
+  var i = start
+  while i < line.length && line.character(at: i) == 0x60 { i += 1 }
+  let count = i - start, content = i
+  while i < line.length {
+    let c = line.character(at: i)
+    if c == 10 || c == 13 { return nil }
+    if escaped && c == 0x5C { i += 2; continue }
+    if c != 0x60 { i += 1; continue }
+    let from = i
+    while i < line.length && line.character(at: i) == 0x60 { i += 1 }
+    if from > content && i - from == count { return i }
+  }
+  return nil
+}
+
+/// A table row's cells as UTF-16 ranges between pipes. A separator can omit its first pipe.
+func cells(_ line: NSString, rule: Bool = false) -> [NSRange] {
   let len = line.length
-  var first = -1
-  for i in 0..<len where line.character(at: i) == 0x7C { first = i; break }
-  if first < 0 { return [] }
+  var start = 0
+  while start < len && isJSSpace(line.character(at: start)) { start += 1 }
+  if start < len && line.character(at: start) == 0x7C { start += 1 }
+  else if !rule { return [] }
   var out: [NSRange] = []
-  var start = first + 1
-  var code = false
   var i = start
   while i < len {
     let c = line.character(at: i)
-    if c == 0x60 { code.toggle() }
     if c == 0x5C { i += 2; continue }
-    if c == 0x7C && !code {
+    if c == 0x60 {
+      if let end = codeEnd(line, at: i) { i = end; continue }
+      while i < len && line.character(at: i) == 0x60 { i += 1 }
+      continue
+    }
+    if c == 0x7C {
       out.append(NSRange(location: start, length: i - start))
       start = i + 1
     }
@@ -445,8 +465,8 @@ func cells(_ line: NSString) -> [NSRange] {
 }
 
 /// A table row's cells: between pipes (`outer`) and trimmed words (`words`; spaces-only keeps `outer`). bear.ts `cellSpans`.
-func cellSpans(_ line: NSString) -> [CellSpan] {
-  cells(line).map { outer in
+func cellSpans(_ line: NSString, rule: Bool = false) -> [CellSpan] {
+  cells(line, rule: rule).map { outer in
     let tr = trimmedRange(line, in: outer)
     return CellSpan(outer: outer, words: tr.length == 0 ? outer : tr)
   }
@@ -454,7 +474,7 @@ func cellSpans(_ line: NSString) -> [CellSpan] {
 
 /// The columns a table's rule line writes. bear.ts `tableCols`.
 func tableColumns(_ rule: NSString) -> [TableColumn] {
-  cells(rule).map { r in
+  cells(rule, rule: true).map { r in
     let tr = trimmedRange(rule, in: r)
     var dashes = 0
     var i = tr.location

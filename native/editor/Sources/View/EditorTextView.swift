@@ -20,7 +20,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// Asked for when a place is in a table's cell.
   var enterCell: ((Place) -> Void)?
   /// The caret is in the body: no cell is being written.
-  var leaveCell: (() -> Void)?
+  var leaveCell: (() -> Bool)?
   /// (the tests have one of their own)
   lazy var board = NSPasteboard.general
   var log: ((String) -> Void)?
@@ -113,7 +113,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   func go(_ p: Place) {
     if typing == 0, ours == 0, unsettled != nil { settle() }
     if p.cell != nil, let enterCell { return enterCell(p) }
-    leaveCell?()
+    guard leaveCell?() != false else { return }
     if window?.firstResponder !== self, window?.firstResponder is CellTextView { window?.makeFirstResponder(self) }
     let r = map.display(p.selection)
     select(from: p.backward ? NSMaxRange(r) : r.location, to: p.backward ? r.location : NSMaxRange(r))
@@ -235,7 +235,12 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   // MARK: the document → the view
 
+  private var shownRevision = -1
   func documentChanged(_ lines: Range<Int>, place: Place?) {
+    if shownRevision != document.revision {
+      shownRevision = document.revision
+      tables?.cancelGestures()
+    }
     let p = document.parsed
     let s = textStorage!
     let old = map
@@ -518,13 +523,17 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   @objc func undo(_ sender: Any?) {
     guard isEditable else { return }
     if hasMarkedText() { return dropComposition() }
+    guard tables?.cell.endComposing() != false else { return }
     settle()
+    tables?.cancelGestures()
     document.undo()
   }
   @objc func redo(_ sender: Any?) {
     guard isEditable else { return }
     if hasMarkedText() { return }
+    guard tables?.cell.endComposing() != false else { return }
     settle()
+    tables?.cancelGestures()
     document.redo()
   }
   override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
@@ -794,16 +803,35 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   /// The whole press is followed here, not by the system: nothing shows or hides its marks until the button is up (what is
   /// under the pointer would move away from it), and the ends are never inside hidden marks.
-  override func mouseDown(with e: NSEvent) {
+  func settledHit(at point: NSPoint) -> (Int, NSSelectionAffinity)? {
+    let hit = place(at: point)
+    var source = map.source(hit.0)
+    let length = document.text.length
+    let cellTable = tables?.active.flatMap { active in map.pieces.first { $0.source.location == active.place.table } }
+    if let u = unsettled {
+      let old = map.source(u.old), (new, offset) = written(u.new, caret: hit.0)
+      if hit.0 >= NSMaxRange(u.new) {
+        source = map.source(hit.0 - u.new.length + u.old.length) + new.utf16.count - old.length
+      } else if hit.0 >= u.new.location {
+        source = old.location + offset
+      }
+    }
+    guard tables?.cell.endComposing() != false else { return nil }
+    if let cellTable, source >= NSMaxRange(cellTable.source) { source += document.text.length - length }
     endComposing()
-    guard let w = window else { return }
-    if w.firstResponder !== self { w.makeFirstResponder(self) }
+    guard !pending else { return nil }
+    return (map.display(max(0, min(source, document.text.length))), hit.1)
+  }
+
+  override func mouseDown(with e: NSEvent) {
     let down = convert(e.locationInWindow, from: nil)
-    if isEditable, e.clickCount == 1, toggleTask(down) { return }
+    let task = isEditable && e.clickCount == 1 && taskHit(down)
+    guard let at = settledHit(at: down), let w = window else { return }
+    if w.firstResponder !== self, !w.makeFirstResponder(self) { return }
+    if task, toggleTask(at: at.0) { return }
     document.history.cut()
     let by: NSSelectionGranularity = e.clickCount == 1 ? .selectByCharacter : e.clickCount == 2 ? .selectByWord : .selectByParagraph
     let whole = { (d: Int) in by == .selectByCharacter ? NSRange(location: d, length: 0) : self.selectionRange(forProposedRange: NSRange(location: d, length: 0), granularity: by) }
-    let at = place(at: down)
     let first = by == .selectByCharacter && e.modifierFlags.contains(.shift) ? NSRange(location: anchor, length: 0) : whole(at.0)
     var ends = (first.location, NSMaxRange(first))
     func reach(_ d: Int) {
@@ -816,8 +844,10 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     reach(at.0)
     var moved = false
     var last = e
+    let revision = document.revision, gesture = tables?.gestureVersion
     NSEvent.startPeriodicEvents(afterDelay: 0.1, withPeriod: 0.05)
     while let n = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]) {
+      if document.revision != revision || tables?.gestureVersion != gesture { NSEvent.stopPeriodicEvents(); return }
       if n.type != .periodic { last = n }
       let p = convert(last.locationInWindow, from: nil)
       moved = moved || hypot(p.x - down.x, p.y - down.y) >= 3
@@ -832,25 +862,28 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
 
   /// A task's box: a click ticks it, the caret stays.
-  private func toggleTask(_ p: NSPoint) -> Bool {
-    let text = document.parsed
+  private func taskHit(_ p: NSPoint) -> Bool {
     let o = textContainerOrigin
     guard length > 0 else { return false }
     let g = layout.glyphIndex(for: NSPoint(x: p.x - o.x, y: p.y - o.y), in: textContainer!)
     let c = layout.characterIndexForGlyph(at: g)
-    guard c < length, let box = textStorage!.attribute(.pmAtom, at: c, effectiveRange: nil) as? AtomBox, case .task(let done) = box.kind, layout.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: textContainer!).contains(NSPoint(x: p.x - o.x, y: p.y - o.y)) else { return false }
-    let i = text.lineIndex(at: map.source(c))
+    guard c < length, let box = textStorage!.attribute(.pmAtom, at: c, effectiveRange: nil) as? AtomBox, case .task = box.kind, layout.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: textContainer!).contains(NSPoint(x: p.x - o.x, y: p.y - o.y)) else { return false }
+    return true
+  }
+
+  private func toggleTask(at d: Int) -> Bool {
+    let text = document.parsed, i = text.lineIndex(at: map.source(d))
     guard case .list(let l) = text.lines[i].kind, let t = l.task else { return false }
     let now = place
-    document.edit(TextEdit(range: NSRange(location: text.starts[i] + t.location + 1, length: 1), text: done ? " " : "x", selection: now.selection), .other, before: now, backward: now.backward)
+    document.edit(TextEdit(range: NSRange(location: text.starts[i] + t.location + 1, length: 1), text: l.done ? " " : "x", selection: now.selection), .other, before: now, backward: now.backward)
     return true
   }
 
   // MARK: focus
 
   override func becomeFirstResponder() -> Bool {
+    guard leaveCell?() != false else { return false }
     let ok = super.becomeFirstResponder()
-    if ok { leaveCell?() }
     if ok { DispatchQueue.main.async { [weak self] in self?.showMarks() } }
     return ok
   }

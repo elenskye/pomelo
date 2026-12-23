@@ -20,7 +20,10 @@ final class EditorView: NSScrollView {
     text.isEditable = !frozen && !readOnly
     tables.cell.isEditable = text.isEditable
     document.locked = !text.isEditable
-    if !text.isEditable { timer?.invalidate(); timer = nil }
+    if !text.isEditable {
+      tables.cancelGestures()
+      timer?.invalidate(); timer = nil
+    }
   }
   func changed() {
     guard revision != document.revision else { return }
@@ -48,7 +51,7 @@ final class EditorView: NSScrollView {
   func abandon() {
     guard !frozen else { return }
     finish()
-    tables.leave()
+    tables.leave(discard: true)
     frozen = true
   }
 
@@ -80,15 +83,18 @@ final class EditorView: NSScrollView {
     fit()
   }
   /// What is being composed goes into the text, in the place it was typed in (another article, a dialog, a save comes next).
-  func finish() {
-    tables.cell.endComposing()
+  @discardableResult func finish() -> Bool {
+    guard tables.cell.endComposing() else { return false }
     text.endComposing()
+    return !pending
   }
 
-  /// Another article in the same view.
+  /// Another article in the same view. It always takes the old one's place (whoever loads has its text already, or gave it up):
+  /// the host has the new one's number by now.
   func load(_ s: String) {
     finish()
-    tables.leave()
+    tables.leave(discard: true)
+    tables.cancelGestures(resetScroll: true)
     document.load(s)
   }
 
@@ -97,7 +103,7 @@ final class EditorView: NSScrollView {
     guard let shortcut, e.modifierFlags.contains(.command), let c = e.charactersIgnoringModifiers?.unicodeScalars.first, (0x21...0x7E).contains(c.value) else { return false }
     // the text's own, when they have nothing to do (their menu items are off then): not the page's either
     if "zxcva".contains(e.charactersIgnoringModifiers?.lowercased() ?? "") { return true }
-    finish()
+    guard finish() else { return true }
     shortcut(e)
     return true
   }

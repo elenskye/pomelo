@@ -20,6 +20,7 @@ final class TableGrid: NSView {
   private let bar = NSScroller()
   private var drag: (start: CellPlace, anchor: Int)?
   private var resizing: (column: Int, x: CGFloat, width: CGFloat)?
+  private var gesture: Int?
   private(set) var preview: (column: Int, width: CGFloat)?
 
   init(_ t: Tables) {
@@ -159,29 +160,65 @@ final class TableGrid: NSView {
   }
   override func mouseMoved(with event: NSEvent) { cursorUpdate(with: event) }
 
+  func cancelGesture(resetScroll: Bool) {
+    drag = nil; resizing = nil; preview = nil; gesture = nil
+    if resetScroll { scroll(to: 0, reposition: false); wheel = TableWheel() }
+    needsDisplay = true
+  }
+
   func begin(_ p: NSPoint, shift: Bool = false, clicks: Int = 1) {
-    tables.cell.endComposing()
+    guard let hit = cell(at: p) else { return }
+    let column = line(at: p.x)
+    let hitWords = tables.active?.place == hit ? tables.cell.string as NSString : nil
+    var at: Int
+    if tables.active?.place == hit {
+      at = tables.cell.characterIndexForInsertion(at: tables.cell.convert(p, from: self))
+    } else {
+      let box = rect(hit.row, hit.column)!
+      let (storage, layout, container) = textLayout(hit.row, hit.column)
+      at = withExtendedLifetime(storage) {
+        var fraction: CGFloat = 0
+        let index = layout.characterIndex(for: NSPoint(x: p.x - box.minX - Self.pad, y: p.y - box.minY - 3), in: container, fractionOfDistanceBetweenInsertionPoints: &fraction)
+        return min(storage.length, index + (fraction > 0.5 ? 1 : 0))
+      }
+    }
+    guard tables.cell.endComposing() else { return }
+    tables.body.endComposing()
+    guard !tables.body.pending, tables.grids.contains(where: { $0 === self }),
+      rect(hit.row, hit.column) != nil else { return }
+    let c = CellPlace(table: table, row: hit.row, column: hit.column)
+    if let hitWords, tables.active?.place == c {
+      let now = tables.cell.string as NSString
+      let (a, b) = common(hitWords, now)
+      if at >= hitWords.length - b { at += now.length - hitWords.length }
+      else if at > a { at = min(at, now.length - b) }
+    }
     tables.body.document.history.cut()
-    if let c = line(at: p.x) {
-      if clicks == 2, let at = cell(at: p) { tables.change(CellPlace(table: at.table, row: at.row, column: c), .width(nil)); return }
-      resizing = (c, p.x + offset, shape.widths[c])
+    gesture = tables.gestureVersion
+    if let column, shape.widths.indices.contains(column) {
+      guard !tables.body.document.locked else { return }
+      if clicks == 2 { tables.change(CellPlace(table: table, row: c.row, column: column), .width(nil)); return }
+      resizing = (column, p.x + offset, shape.widths[column])
       return
     }
-    guard let c = cell(at: p) else { return }
     if shift, let a = tables.active, a.grid === self {
       let from = tables.cell.selectedRange().location
       drag = (a.place, from)
-      if c == a.place { stretch(p) } else { tables.pick(from: a.place, to: c) }
+      if c == a.place {
+        let to = min(at, tables.cell.string.utf16.count)
+        tables.cell.setSelectedRange(NSRange(location: min(from, to), length: abs(from - to)))
+      } else { tables.pick(from: a.place, to: c) }
       return
     }
     tables.go(c, all: false)
     guard tables.active?.place == c else { return }
-    let at = tables.cell.characterIndexForInsertion(at: tables.cell.convert(p, from: self))
-    let range = tables.cell.selectionRange(forProposedRange: NSRange(location: at, length: 0), granularity: clicks == 2 ? .selectByWord : clicks >= 3 ? .selectByParagraph : .selectByCharacter)
+    let caret = min(at, tables.cell.string.utf16.count)
+    let range = tables.cell.selectionRange(forProposedRange: NSRange(location: caret, length: 0), granularity: clicks == 2 ? .selectByWord : clicks >= 3 ? .selectByParagraph : .selectByCharacter)
     tables.cell.setSelectedRange(range)
-    drag = (c, at)
+    drag = (c, caret)
   }
   func stretch(_ p: NSPoint) {
+    guard gesture == tables.gestureVersion else { return }
     if let d = resizing {
       let w = max(theme.size * 2.5, (max(theme.size * 2.5, d.width + p.x + offset - d.x) / theme.size * 2).rounded() * theme.size / 2)
       preview = p.x + offset == d.x || w == d.width ? nil : (d.column, w)
@@ -203,7 +240,8 @@ final class TableGrid: NSView {
     }
   }
   func finish() {
-    defer { resizing = nil; drag = nil }
+    guard gesture == tables.gestureVersion else { return }
+    defer { cancelGesture(resetScroll: false) }
     if let c = preview {
       preview = nil
       let row = tables.active?.grid === self ? tables.active!.place.row : 0
@@ -221,6 +259,7 @@ final class TableGrid: NSView {
     while let n = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]) {
       if n.type != .periodic { last = n }
       moved = moved || hypot(last.locationInWindow.x - down.x, last.locationInWindow.y - down.y) >= 3
+      if gesture != tables.gestureVersion { break }
       if moved {
         if n.type == .periodic { _ = tables.body.autoscroll(with: last) }
         stretch(convert(last.locationInWindow, from: nil))
@@ -228,24 +267,30 @@ final class TableGrid: NSView {
       if n.type == .leftMouseUp { break }
     }
   }
-  override func rightMouseDown(with e: NSEvent) {
-    tables.cell.endComposing()
-    guard let c = cell(at: convert(e.locationInWindow, from: nil)) else { return }
+  func menu(at point: NSPoint) -> NSMenu? {
+    guard let hit = cell(at: point), tables.cell.endComposing() else { return nil }
+    tables.body.endComposing()
+    guard !tables.body.pending, tables.grids.contains(where: { $0 === self }),
+      rect(hit.row, hit.column) != nil, !tables.body.document.locked else { return nil }
+    let c = CellPlace(table: table, row: hit.row, column: hit.column)
     let menu = NSMenu()
     for (title, op) in tables.operations(c) {
       let item = NSMenuItem(title: title, action: #selector(applyMenu(_:)), keyEquivalent: "")
       item.target = self
-      item.representedObject = MenuChange(c, op)
+      item.representedObject = MenuChange(c, op, tables.gestureVersion)
       menu.addItem(item)
     }
-    NSMenu.popUpContextMenu(menu, with: e, for: self)
+    return menu
+  }
+  override func rightMouseDown(with e: NSEvent) {
+    if let menu = menu(at: convert(e.locationInWindow, from: nil)) { NSMenu.popUpContextMenu(menu, with: e, for: self) }
   }
   private final class MenuChange: NSObject {
-    let cell: CellPlace, op: TableOp
-    init(_ cell: CellPlace, _ op: TableOp) { self.cell = cell; self.op = op }
+    let cell: CellPlace, op: TableOp, version: Int
+    init(_ cell: CellPlace, _ op: TableOp, _ version: Int) { self.cell = cell; self.op = op; self.version = version }
   }
   @objc private func applyMenu(_ item: NSMenuItem) {
-    if let c = item.representedObject as? MenuChange { tables.change(c.cell, c.op) }
+    if let c = item.representedObject as? MenuChange, c.version == tables.gestureVersion { tables.change(c.cell, c.op) }
   }
 
   override func scrollWheel(with e: NSEvent) {

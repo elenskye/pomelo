@@ -14,7 +14,7 @@
 import { createElement, createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { bearFlavor, cellBreaks, drawDoc, tableWidths, withTableWidths, type Look } from "@/modules/articles/bear";
+import { bearFlavor, cellBreaks, cellSpans, drawDoc, tableWidths, withTableWidths, type Look } from "@/modules/articles/bear";
 import { runChange, tableInput, tableKey, tableOps, tableReach, type Change, type Input } from "@/modules/articles/table";
 import { renderCode, renderMath } from "@/modules/articles/render";
 import { offsetOf, paint, picksAll, pointAt, select, selectionIn, serialize, lineStartsOf } from "@/shared/editor/editable";
@@ -456,7 +456,7 @@ const TABLE_EDITS: [string, string, { key: string; shiftKey?: boolean } | Input,
   ["行内代码的标签按字删除", "| `a<br>‸b` |\n| --- |", { kind: "delete", range: [7, 8] }, "（照常）"],
   ["成组反引号里的标签按字删除", "|``a<br>‸b``|\n|---|", { kind: "delete", range: [7, 8] }, "（照常）"],
   ["脚注里的标签按字删除", "|[^a<br>‸b]|\n|---|", { kind: "delete", range: [7, 8] }, "（照常）"],
-  ["脚注里的带空格标签按字删除", "|[^a<BR />‸b]|\n|---|", { kind: "delete", range: [9, 10] }, "（照常）"],
+  ["带空格的标签让它不成脚注，算换行", "|[^a<BR />‸b]|\n|---|", { kind: "delete", range: [9, 10] }, "|[^a‸b]|\n|---|"],
   ["格内脚注的 ⇧↩ 照旧不动", "|[^a<br>‸b]|\n|---|", { key: "Enter", shiftKey: true }, "（不动）"],
   ["换行退格后保留奇数反斜杠后的分隔线", "|a\\<br>‸|B|\n|---|---|", { kind: "delete", range: [6, 7] }, "|a\\‸ |B|\n|---|---|"],
   ["换行退格后偶数反斜杠不用补空格", "|a\\\\<br>‸|B|\n|---|---|", { kind: "delete", range: [7, 8] }, "|a\\\\‸|B|\n|---|---|"],
@@ -516,8 +516,11 @@ function tableUnits(check: Check) {
   check("选区 · 不切破换行", reach("| a<«br»>b |\n| --- |"), "| a«<br>»b |\n| --- |");
   check("选区 · 脚注里的标签按字复制", reach("| [^a<«br»>b] |\n| --- |"), "| [^a<«br»>b] |\n| --- |");
   check("选区 · 成组反引号里的标签按字复制", reach("| ``a<«br»>b`` |\n| --- |"), "| ``a<«br»>b`` |\n| --- |");
-  const mixed = "``a`<br>b``<BR/>[^x<BR />y]<br />";
-  check("换行 · 成组反引号和脚注之外才算", cellBreaks(mixed).map(([a, b]) => mixed.slice(a, b)), ["<BR/>", "<br />"]);
+  const mixed = "``a`<br>b``<BR/>[^x<BR/>y]<br >";
+  check("换行 · 成组反引号和脚注之外才算", cellBreaks(mixed).map(([a, b]) => mixed.slice(a, b)), ["<BR/>", "<br >"]);
+  const escaped = "\\`a<br>b`";
+  check("换行 · 转义的反引号不开代码", cellBreaks(escaped).map(([a, b]) => escaped.slice(a, b)), ["<br>"]);
+  check("格 · 转义的反引号不收代码", cellSpans("|`a\\`|b`|c|").map((c) => [c.s, c.e]), [[1, 8], [9, 10]]);
   const mixedRow = drawDoc(`|${mixed}|B|\n|---|---|`, null, null, LOOK)[0];
   check("换行 · 画出来的数量与编辑一致", (mixedRow.match(/class="tbr"/g) ?? []).length, 2);
   check("换行 · 成组反引号不影响相邻的格", (mixedRow.match(/class="td"/g) ?? []).length, 2);

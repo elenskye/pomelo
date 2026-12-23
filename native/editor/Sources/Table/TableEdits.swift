@@ -30,7 +30,7 @@ private struct TableSource {
     start = table
     ranges = p.blocks[b].lines.map { p.lineRange($0) }
     lines = ranges.map { p.string.substring(with: $0) as NSString }
-    spans = lines.map(cellSpans)
+    spans = lines.enumerated().map { cellSpans($0.element, rule: $0.offset == 1) }
     columns = spans.map(\.count).max() ?? 0
   }
 
@@ -50,12 +50,8 @@ private struct TableSource {
     }
     let end = trimmedRange(l, in: NSRange(location: 0, length: l.length)).upperBound
     let open = cells.last.map { NSMaxRange($0.outer) == l.length } ?? false
-    // Nothing can be put after an open code span or escape without changing the old cell.
-    if open {
-      guard !opensCode(l), !endsInEscape(l) else { return nil }
-    }
     let at = open ? l.length : end
-    let close = open || l.character(at: end - 1) != 0x7C ? "|" : ""
+    let close = open || l.character(at: end - 1) != 0x7C ? (endsInEscape(l) ? " |" : "|") : ""
     let blank = i == 1 ? " --- |" : "  |"
     return piece(i, NSRange(location: at, length: 0), close + String(repeating: blank, count: column - cells.count) + text)
   }
@@ -69,6 +65,9 @@ private struct TableSource {
       edited.replaceCharacters(in: NSRange(location: q.range.location - start, length: q.range.length), with: q.text)
     }
     let newLines = (edited as String).components(separatedBy: "\n")
+    var c = c
+    let count = newLines.enumerated().map { cells($0.element as NSString, rule: $0.offset == 1).count }.max() ?? 1
+    c.column = min(c.column, max(0, count - 1))
     let i = line(c.row)
     let offset = start + newLines[..<i].reduce(0) { $0 + $1.utf16.count + 1 }
     let spot = CellSpot(newLines[i] as NSString, c.column)
@@ -76,7 +75,7 @@ private struct TableSource {
   }
 }
 
-private func endsInEscape(_ line: NSString) -> Bool {
+func endsInEscape(_ line: NSString) -> Bool {
   var i = line.length
   while i > 0 && line.character(at: i - 1) == 0x5C { i -= 1 }
   return (line.length - i) % 2 != 0
@@ -133,9 +132,13 @@ func tableChange(_ p: ParsedText, _ c: CellPlace, _ op: TableOp) -> TableChange?
       if j == 1 {
         let remaining = l.replacingCharacters(in: gone, with: "") as NSString
         if !isTableSep(remaining, in: NSRange(location: 0, length: remaining.length)) {
-          // A short rule with its sole column deleted still needs a default rule to be a table.
-          let w = cells[c.column].words
-          if l.substring(with: w) != "---" { pieces.append(t.piece(j, w, "---")) }
+          // A lone unframed dash needs a pipe, while an entirely removed rule needs a default cell.
+          if !cellSpans(remaining, rule: true).isEmpty {
+            pieces.append(t.piece(j, gone, "|"))
+          } else {
+            let w = cells[c.column].words
+            if l.substring(with: w) != "---" { pieces.append(t.piece(j, w, "---")) }
+          }
           continue
         }
       }
@@ -227,16 +230,13 @@ func copiedCells(_ p: ParsedText, _ table: Int, rows: ClosedRange<Int>, columns:
   for r in rows {
     let i = t.line(r), l = t.lines[i], tag = r == rows.lowerBound ? "th" : "td"
     var row = "|"
-    var open = false
     html += "<tr>"
     for (n, k) in columns.enumerated() {
       let s = k < t.spans[i].count ? t.spans[i][k] : nil
       let raw = s.map { l.substring(with: $0.outer) } ?? " "
-      if !open {
-        open = opensCode(raw as NSString) || endsInEscape(raw as NSString)
-        // Leave an unfinished final cell open: an added pipe would become part of its words.
-        row += raw + (open ? "" : "|")
-      }
+      // Leave a final escape open, or separate it from the new pipe if the copy includes more cells.
+      let escape = endsInEscape(raw as NSString)
+      row += raw + (escape ? (k == columns.upperBound ? "" : " |") : "|")
       let words = s.map { isAllJSSpace(l, in: $0.outer) ? "" : CellText(l.substring(with: $0.words)).words } ?? ""
       let escaped = words.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
         .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")

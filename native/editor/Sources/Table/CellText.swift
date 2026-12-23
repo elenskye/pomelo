@@ -13,7 +13,7 @@ struct CellText: Equatable {
     let s = source as NSString
     var out = "", at: [Int] = []
     var i = 0
-    var code = false
+    var literalEnd = 0
     while i < s.length {
       let c = s.character(at: i)
       if c == 0x5C {
@@ -24,33 +24,46 @@ struct CellText: Equatable {
         if next == 0x7C || next == 0x60 {
           for k in 0..<(n - i) / 2 { at.append(i + k * 2); out += "\\" }
           let odd = (n - i) % 2 == 1
+          if next == 0x60, !odd { i = n; continue }
           at.append(odd ? n - 1 : n)
           out += next == 0x7C ? "|" : "`"
-          if next == 0x60, !odd { code.toggle() }
           i = n + 1
         } else {
           for k in i..<n { at.append(k); out += "\\" }
           i = n
         }
-      } else if c == 0x3C, !code, let r = Self.breakLength(s, i) {
+      } else if c == 0x3C, i >= literalEnd, let r = Self.breakLength(s, i) {
         at.append(i)
         out += "\n"
         i += r
       } else {
-        if c == 0x60 { code.toggle() }
-        let r = s.rangeOfComposedCharacterSequence(at: i)
-        for k in 0..<r.length { at.append(i + k) }
-        out += s.substring(with: r)
-        i = NSMaxRange(r)
+        if c == 0x60 {
+          if i >= literalEnd { literalEnd = codeEnd(s, at: i) ?? i }
+          var end = i
+          while end < s.length && s.character(at: end) == 0x60 { end += 1 }
+          at += Array(i..<end)
+          out += s.substring(with: NSRange(location: i, length: end - i))
+          i = end
+          continue
+        }
+        if c == 0x5B, i >= literalEnd, i + 1 < s.length, s.character(at: i + 1) == 0x5E {
+          var end = i + 2
+          while end < s.length && !isJSSpace(s.character(at: end)) && s.character(at: end) != 0x5D { end += 1 }
+          if end > i + 2, end < s.length, s.character(at: end) == 0x5D { literalEnd = end + 1 }
+        }
+        let end = NSMaxRange(s.rangeOfComposedCharacterSequence(at: i))
+        at += Array(i..<end)
+        out += s.substring(with: NSRange(location: i, length: end - i))
+        i = end
       }
     }
     at.append(s.length)
     (words, self.at) = (out, at)
   }
 
-  /// `<br>`, `<br/>`, `<br />`, any case.
+  /// `<br>`, `<br >`, `<br/>`, `<br />`, any case.
   private static func breakLength(_ s: NSString, _ i: Int) -> Int? {
-    for t in ["<br>", "<br/>", "<br />"] where i + t.utf16.count <= s.length && s.substring(with: NSRange(location: i, length: t.utf16.count)).lowercased() == t { return t.utf16.count }
+    for t in ["<br>", "<br >", "<br/>", "<br />"] where i + t.utf16.count <= s.length && s.substring(with: NSRange(location: i, length: t.utf16.count)).lowercased() == t { return t.utf16.count }
     return nil
   }
   /// A few words typed into a cell, as they are written.
@@ -61,10 +74,12 @@ struct CellText: Equatable {
   static func whole(_ words: String) -> String {
     let u = Array(lines(words).utf16)
     // backticks that close no code: the one left over, one with a line break before the next (`<br>` in code is no break)
-    let ticks = u.indices.filter { u[$0] == 0x60 }
+    let line = String(decoding: u, as: UTF16.self) as NSString
     var alone: Set<Int> = [], t = 0
-    while t < ticks.count {
-      if t + 1 < ticks.count, !u[ticks[t]..<ticks[t + 1]].contains(0x0A) { t += 2 } else { alone.insert(ticks[t]); t += 1 }
+    while t < u.count {
+      if u[t] != 0x60 { t += 1; continue }
+      if let end = codeEnd(line, at: t, escaped: false) { t = end; continue }
+      while t < u.count && u[t] == 0x60 { alone.insert(t); t += 1 }
     }
     var out: [unichar] = []
     var i = 0
@@ -113,20 +128,9 @@ struct CellSpot: Equatable {
     if !closed { end = line.length }
     words = NSRange(location: end, length: 0)
     outer = words
-    lead = (closed ? "" : "|") + String(repeating: "  |", count: column - all.count) + " "
+    lead = (closed ? "" : endsInEscape(line) ? " |" : "|") + String(repeating: "  |", count: column - all.count) + " "
     tail = " |"
   }
-}
-
-/// It has a backtick with no partner: whatever pipe comes after it is code.
-func opensCode(_ s: NSString) -> Bool {
-  var code = false, i = 0
-  while i < s.length {
-    let c = s.character(at: i)
-    if c == 0x60 { code.toggle() }
-    i += c == 0x5C ? 2 : 1
-  }
-  return code
 }
 
 /// `gone` of a cell's words became `put`, the cell now reads `words`: what to write in its row's line, and where its words
@@ -134,29 +138,83 @@ func opensCode(_ s: NSString) -> Bool {
 func cellWrite(_ line: NSString, _ column: Int, span: NSRange, gone: NSRange, put: String, words: String) -> (range: NSRange, text: String, span: NSRange)? {
   let was = cells(line)
   let spot = CellSpot(line, column)
-  let reads = Array(CellText(CellText.lines(words).replacingOccurrences(of: "\\", with: "/").replacingOccurrences(of: "`", with: "'").replacingOccurrences(of: "|", with: "/")).words.utf16).count
-  func ok(_ range: NSRange, _ text: String, _ s: NSRange, exact: Bool = true) -> Bool {
+  let all = CellText.whole(words)
+  let canonical = CellText(all), reads = canonical.words
+  // A new hard break must survive even inside text that otherwise reads literally (e.g. a footnote).
+  guard reads.utf16.filter({ $0 == 10 }).count >= words.utf16.filter({ $0 == 10 }).count else { return nil }
+  func ok(_ range: NSRange, _ text: String, _ s: NSRange) -> Bool {
     let new = line.replacingCharacters(in: range, with: text) as NSString
     let now = cells(new)
     guard now.count == max(was.count, column + 1), now[column].location <= s.location, NSMaxRange(s) <= NSMaxRange(now[column]) else { return false }
-    if opensCode(new.substring(with: s) as NSString) { return false }
     // the pipe that closed it still does
     if column < was.count {
       let had = line.length - NSMaxRange(was[column]), has = new.length - NSMaxRange(now[column])
       guard has == had || had == 0 && has == 1 else { return false }
     }
-    for i in was.indices where i != column { if new.substring(with: now[i]) != line.substring(with: was[i]) { return false } }
-    return !exact || CellText(new.substring(with: s)).words.utf16.count == reads
+    for i in was.indices where i != column {
+      let old = line.substring(with: was[i]), fresh = new.substring(with: now[i])
+      if !same(old, fresh) && !(i == was.count - 1 && column >= was.count && endsInEscape(line) && same(fresh, old + " ")) { return false }
+    }
+    return same(CellText(new.substring(with: s)).words, reads)
   }
-  let piece = CellText.written(put), all = CellText.whole(words)
+  let piece = CellText.written(put)
   let grown = NSRange(location: span.location, length: span.length - gone.length + piece.utf16.count)
-  if spot.tail.isEmpty, ok(gone, piece, grown) { return (gone, piece, grown) }
-  let at = NSRange(location: span.location + spot.lead.utf16.count, length: all.utf16.count)
-  // (a space keeps a last backslash off the pipe; the last cell of a row left open closes when it is emptied)
-  for exact in [true, false] {
-    for end in spot.tail.isEmpty ? ["", " ", " |"] : [spot.tail] {
-      let text = spot.lead + all + end
-      if ok(span, text, at, exact: exact) { return (span, text, at) }
+  if spot.tail.isEmpty {
+    if ok(gone, piece, grown) { return (gone, piece, grown) }
+    if column == was.count - 1, NSMaxRange(was[column]) == line.length {
+      // The last cell may disappear when emptied. Its original trailing spaces stay before the new pipe.
+      let range = NSRange(location: gone.location, length: line.length - gone.location)
+      let closed = piece + line.substring(from: NSMaxRange(gone)) + "|"
+      if ok(range, closed, grown) { return (range, closed, grown) }
+    }
+    if NSMaxRange(gone) == NSMaxRange(span) {
+      for pad in [" ", " |"] where ok(gone, piece + pad, grown) { return (gone, piece + pad, grown) }
+    }
+  }
+
+  // Keep unchanged source tokens when the edit needs a different spelling around its boundaries.
+  let old = CellText(line.substring(with: span))
+  let oldWords = old.words as NSString, newWords = reads as NSString
+  let first = old.display(gone.location - span.location), last = old.display(NSMaxRange(gone) - span.location)
+  let prefix = oldWords.substring(to: first), suffix = oldWords.substring(from: last)
+  let a = newWords.hasPrefix(prefix) ? first : 0
+  let b = newWords.hasSuffix(suffix) ? oldWords.length - last : 0
+  if spot.tail.isEmpty, a + b <= newWords.length {
+    var left = a, right = b
+    // Escapes can cross the replacement's boundary: include the adjoining run when rewriting it.
+    while left > 0 && oldWords.character(at: left - 1) == 0x5C { left -= 1 }
+    while right > 0 && oldWords.character(at: oldWords.length - right) == 0x5C { right -= 1 }
+    let oldPart = old.source(NSRange(location: left, length: oldWords.length - left - right))
+    let newPart = canonical.source(NSRange(location: left, length: newWords.length - left - right))
+    let range = NSRange(location: span.location + oldPart.location, length: oldPart.length)
+    let piece = (all as NSString).substring(with: newPart)
+    let grown = NSRange(location: span.location, length: span.length - oldPart.length + newPart.length)
+    if ok(range, piece, grown) { return (range, piece, grown) }
+    if NSMaxRange(range) == NSMaxRange(span) {
+      for pad in [" ", " |"] where ok(range, piece + pad, grown) { return (range, piece + pad, grown) }
+    }
+  }
+  let encoded = NSMutableString(string: all)
+  var restored: [(NSRange, String)] = []
+  for i in 0..<oldWords.length where i < a || i >= oldWords.length - b {
+    let j = i < a ? i : newWords.length - (oldWords.length - i)
+    guard j >= 0, j < newWords.length, oldWords.character(at: i) == 10, newWords.character(at: j) == 10 else { continue }
+    let token = old.source(NSRange(location: i, length: 1))
+    let spelling = line.substring(with: NSRange(location: span.location + token.location, length: token.length))
+    restored.append((canonical.source(NSRange(location: j, length: 1)), spelling))
+  }
+  for (r, spelling) in restored.reversed() { encoded.replaceCharacters(in: r, with: spelling) }
+
+  let spelling = encoded as String
+  let at = NSRange(location: span.location + spot.lead.utf16.count, length: spelling.utf16.count)
+  // A space keeps a final backslash off the pipe; an open empty last cell needs a closing pipe.
+  for end in spot.tail.isEmpty ? ["", " ", " |"] : [spot.tail] {
+    let replacement = spot.lead + spelling + end
+    if ok(span, replacement, at) {
+      let original = line.substring(with: span) as NSString
+      let (a, b) = common(original, replacement as NSString)
+      return (NSRange(location: span.location + a, length: original.length - a - b),
+              (replacement as NSString).substring(with: NSRange(location: a, length: replacement.utf16.count - a - b)), at)
     }
   }
   return nil

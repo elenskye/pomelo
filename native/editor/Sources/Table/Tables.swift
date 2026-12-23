@@ -7,6 +7,7 @@ final class Tables {
   private(set) var grids: [TableGrid] = []
   let cell: CellTextView
   private(set) var picked: CellPick?
+  private(set) var gestureVersion = 0
   private(set) var active: (grid: TableGrid, place: CellPlace)?
 
   init(_ body: EditorTextView) {
@@ -65,7 +66,7 @@ final class Tables {
   }
   func positionCell() {
     if let a = active {
-      guard let q = body.map.pieces.firstIndex(where: { $0.source.location == a.place.table }), let r = grids[q].rect(a.place.row, a.place.column) else { return leave() }
+      guard let q = body.map.pieces.firstIndex(where: { $0.source.location == a.place.table }), let r = grids[q].rect(a.place.row, a.place.column) else { leave(); return }
       active = (grids[q], a.place)
       if cell.superview !== grids[q] { grids[q].addSubview(cell, positioned: .below, relativeTo: nil) }
       cell.frame = r.insetBy(dx: TableGrid.pad, dy: 0)
@@ -82,7 +83,7 @@ final class Tables {
   /// Into a cell (`p.cell`), its words picked as `p.selection` says (in the text; nil: all of them).
   func enter(_ p: Place, all: Bool = false) {
     guard let c = p.cell else { return }
-    cell.endComposing()
+    guard cell.endComposing() else { return }
     guard let i = body.map.pieces.firstIndex(where: { $0.source.location == c.table }), let s = spot(c) else {
       leave()
       return body.go(Place(selection: p.selection, backward: p.backward))
@@ -107,19 +108,31 @@ final class Tables {
   }
 
   /// No cell is being written any more; the keyboard, if it was in one, is the body's.
-  func leave() {
-    guard active != nil else { return }
-    active = nil
+  @discardableResult func leave(discard: Bool = false) -> Bool {
+    guard active != nil else { return true }
+    guard discard || cell.endComposing() else { return false }
     clearPick()
+    active = nil
     cell.forget()
     if cell.window?.firstResponder === cell { cell.window?.makeFirstResponder(body) }
     cell.removeFromSuperview()
     grids.forEach { $0.needsDisplay = true }
+    return true
   }
+
+  func cancelGestures(resetScroll: Bool = false) {
+    gestureVersion += 1
+    clearPick()
+    let hadPreview = grids.contains { $0.preview != nil }
+    for g in grids { g.cancelGesture(resetScroll: resetScroll) }
+    if resetScroll {
+      if hadPreview { resize() } else { positionCell() }
+    }
+  }
+
   /// To the body's caret at `p` (in the text).
   func out(_ p: Int) {
-    cell.endComposing()
-    leave()
+    guard cell.endComposing(), leave() else { return }
     body.window?.makeFirstResponder(body)
     body.go(Place(selection: NSRange(location: p, length: 0)))
   }
@@ -131,11 +144,9 @@ final class Tables {
     let first = p.lineIndex(at: c.table)
     guard let b = p.lines[first].block, p.blocks[b].kind == .table, p.blocks[b].lines.lowerBound == first else { return nil }
     let line = first + (c.row == 0 ? 0 : c.row + 1)
-    guard line < p.blocks[b].lines.upperBound else { return nil }
+    guard c.row >= 0, c.column >= 0, c.column < shape(b).widths.count, line < p.blocks[b].lines.upperBound else { return nil }
     let l = p.string.substring(with: p.lineRange(line)) as NSString
     var s = CellSpot(l, c.column)
-    // (nothing can be put after a row whose last cell leaves code open)
-    if !s.tail.isEmpty, opensCode(l) { return nil }
     s.words.location += p.starts[line]
     s.outer.location += p.starts[line]
     return s
@@ -151,7 +162,7 @@ final class Tables {
 
   func go(_ c: CellPlace, all: Bool = true) {
     // (what is being composed in another cell of its row moves it)
-    cell.endComposing()
+    guard cell.endComposing() else { return }
     guard let s = spot(c) else { return }
     enter(Place(selection: NSRange(location: s.words.location, length: 0), cell: c), all: all)
   }
@@ -165,7 +176,7 @@ final class Tables {
   /// Tab / ⇧Tab from the cell being written; past the last one a row is added (one step of its own).
   func tab(_ back: Bool) {
     guard let c = active?.place else { return }
-    cell.endComposing()
+    guard cell.endComposing() else { return }
     body.document.history.cut()
     clearPick()
     let n = size(of: c.table)
@@ -180,7 +191,7 @@ final class Tables {
     }
   }
   func addRow(after c: CellPlace, columns: Int) {
-    guard var edit = tableChange(body.document.parsed, c, .rowBelow) else { return }
+    guard cell.endComposing(), var edit = tableChange(body.document.parsed, c, .rowBelow) else { return }
     let next = CellPlace(table: c.table, row: c.row + 1, column: 0)
     var p = body.document.parsed
     for piece in edit.pieces.reversed() { _ = p.replace(piece.range, with: piece.text) }
@@ -191,7 +202,7 @@ final class Tables {
   }
 
   func change(_ c: CellPlace, _ op: TableOp) {
-    cell.endComposing()
+    guard !body.document.locked, cell.endComposing() else { return }
     guard var edit = tableChange(body.document.parsed, c, op) else { return }
     let before = active == nil ? body.place : cell.place
     if case .width = op, let a = active, a.place.table == c.table {
@@ -212,7 +223,7 @@ final class Tables {
   }
   func newline() {
     guard let c = active?.place else { return }
-    cell.endComposing()
+    guard cell.endComposing() else { return }
     clearPick()
     body.document.history.cut()
     let n = size(of: c.table)
@@ -221,7 +232,7 @@ final class Tables {
     else { addRow(after: c, columns: n.columns) }
   }
   func horizontal(_ forward: Bool) {
-    guard let c = active?.place else { return }
+    guard let c = active?.place, cell.endComposing() else { return }
     clearPick()
     body.document.history.cut()
     body.goalX = nil
@@ -251,7 +262,7 @@ final class Tables {
     body.goalX = x
   }
   func vertical(_ down: Bool, x: CGFloat) {
-    guard let c = active?.place, let q = body.map.pieces.first(where: { $0.source.location == c.table }) else { return }
+    guard cell.endComposing(), let c = active?.place, let q = body.map.pieces.first(where: { $0.source.location == c.table }) else { return }
     let row = c.row + (down ? 1 : -1)
     body.document.history.cut()
     if row >= 0 && row < size(of: c.table).rows { verticalInto(c.table, row: row, x: x, down: down); return }
@@ -266,6 +277,7 @@ final class Tables {
     body.goalX = x
   }
   func pick(from: CellPlace, to: CellPlace) {
+    guard cell.endComposing() else { return }
     guard from.table == to.table, from != to else { clearPick(); return }
     picked = CellPick(start: from, end: to)
     cell.showPick(true)
@@ -284,7 +296,7 @@ final class Tables {
     body.document.history.cut()
   }
   func erasePick() {
-    guard let pick = picked else { return }
+    guard cell.endComposing(), let pick = picked else { return }
     if let edit = clearCells(body.document.parsed, pick.start.table, rows: pick.rows, columns: pick.columns, caret: pick.start) {
       body.document.edit(edit, before: cell.place)
       picked = pick
@@ -305,8 +317,7 @@ final class Tables {
     guard let q = body.map.pieces.first(where: { $0.source.location == table }) else { return }
     let edge = body.map.display(down ? q.source.location : NSMaxRange(q.source))
     let target = body.place(at: point).0
-    clearPick()
-    leave()
+    guard leave() else { return }
     body.selectAcrossTable(edge, target)
   }
 }

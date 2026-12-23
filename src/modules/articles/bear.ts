@@ -109,7 +109,7 @@ const txt = (st: St, t: string, html = esc(t)) => (t ? `<span${cls(st) ? ` class
 
 const URL_RE = /^(?:https?:\/\/|www\.)[^\s<>"'，。；！？、）】」』]+/iu;
 const CODE_SPAN = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g;
-const FOOTNOTE_SPAN = /\[\^((?:[^\]\s]|<[bB][rR] \/>)+)\]/;
+const FOOTNOTE_SPAN = /\[\^([^\]\s]+)\]/;
 // code · $math$ · image · [[wiki]] · [^fn] · [text](url) · **b** / __b__ · ~~s~~ · ==hl== · *i* · _i_ · ~u~ · <url> · :pm-icon: · #tag · url
 const INLINE = new RegExp([
   CODE_SPAN.source,
@@ -240,16 +240,31 @@ export function blocks(lines: string[]): Block[] {
   return out;
 }
 
+/** Where the code opening with the backticks at `i` ends (as many of them close it), or those backticks do when nothing
+ * closes it. In a table an escaped one is only a backtick: it opens and closes nothing (CellText.swift reads them the same). */
+function codeEnd(line: string, i: number): number {
+  let open = i;
+  while (line[open] === "`") open++;
+  for (let k = open; k < line.length; ) {
+    if (line[k] === "\\") k += 2;
+    else if (line[k] !== "`") k++;
+    else {
+      const from = k;
+      while (line[k] === "`") k++;
+      if (from > open && k - from === open - i) return k;
+    }
+  }
+  return open;
+}
+
 /** A table row's cells as [start, end) offsets in the line (between the pipes). */
 export function cells(line: string): [number, number][] {
   const out: [number, number][] = [];
   let start = line.indexOf("|") + 1;
   if (start === 0) return out;
-  const code = new Map([...line.matchAll(CODE_SPAN)].map((m) => [m.index, m[0].length]));
   for (let i = start; i < line.length; i++) {
-    const run = code.get(i);
-    if (run !== undefined) {
-      i += run - 1;
+    if (line[i] === "`") {
+      i = codeEnd(line, i) - 1;
       continue;
     }
     if (line[i] === "\\") {
@@ -323,11 +338,16 @@ export function cellSpans(line: string): { s: number; e: number; from: number; t
 }
 
 /** A cell's hard breaks, as source offsets; code spans and footnotes keep their literal text. */
-const CELL_BREAK = new RegExp(`${CODE_SPAN.source}|${FOOTNOTE_SPAN.source}|<br(?: ?\\/)?>`, "gi");
+const CELL_BREAK = new RegExp(`${FOOTNOTE_SPAN.source}|<br ?\\/?>`, "iy");
 export function cellBreaks(raw: string): [number, number][] {
-  return [...raw.matchAll(CELL_BREAK)]
-    .filter((m) => m[0].startsWith("<"))
-    .map((m) => [m.index, m.index + m[0].length]);
+  const out: [number, number][] = [];
+  for (let i = 0; i < raw.length; ) {
+    CELL_BREAK.lastIndex = i;
+    const m = raw[i] === "[" || raw[i] === "<" ? CELL_BREAK.exec(raw) : null;
+    if (m && raw[i] === "<") out.push([i, i + m[0].length]);
+    i = m ? i + m[0].length : raw[i] === "`" ? codeEnd(raw, i) : i + (raw[i] === "\\" && "\\`".includes(raw[i + 1]) ? 2 : 1);
+  }
+  return out;
 }
 
 /** Keep the source in a fixed unit, and the visual break (even at the end of a cell) out of serialization. */

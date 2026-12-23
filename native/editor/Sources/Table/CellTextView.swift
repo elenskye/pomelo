@@ -9,9 +9,10 @@ final class CellTextView: NSTextView {
   private let theme: Theme
   private(set) var at: CellPlace?
   /// Its words in the text, and how they read.
-  private var span = NSRange()
+  private(set) var span = NSRange()
   private var text = CellText("")
   private var before: Place?
+  private var edited: (old: NSRange, new: NSRange)?
   private var ours = 0
   private var typing = 0
   private var dropping = false
@@ -21,8 +22,22 @@ final class CellTextView: NSTextView {
   lazy var board = NSPasteboard.general
   var lostFocus: (() -> Void)?
   /// Something of it isn't in the text yet.
-  var pending: Bool { hasMarkedText() || before != nil || (at != nil && !same(string, text.words)) }
-  override func shouldChangeText(in r: NSRange, replacementString s: String?) -> Bool { isEditable && super.shouldChangeText(in: r, replacementString: s) }
+  var pending: Bool { at != nil && (hasMarkedText() || before != nil || !same(string, text.words)) }
+  override func shouldChangeText(in r: NSRange, replacementString s: String?) -> Bool {
+    guard isEditable, super.shouldChangeText(in: r, replacementString: s) else { return false }
+    if ours == 0, at != nil, let s {
+      if before == nil { before = place }
+      let delta = s.utf16.count - r.length
+      if let e = edited {
+        let from = min(e.new.location, r.location), to = max(NSMaxRange(e.new), NSMaxRange(r))
+        edited = (NSRange(location: from, length: e.old.length + e.new.location - from + to - NSMaxRange(e.new)),
+                  NSRange(location: from, length: to - from + delta))
+      } else {
+        edited = (r, NSRange(location: r.location, length: s.utf16.count))
+      }
+    }
+    return true
+  }
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { isEditable && super.performDragOperation(sender) }
 
   init(_ d: EditorDocument, _ theme: Theme) {
@@ -65,7 +80,7 @@ final class CellTextView: NSTextView {
   /// What was just written reads otherwise than it was typed (`<br>` is a break).
   func again() { if let c = at, !same(string, text.words) { load(c, span) } }
   func forget() {
-    (at, before) = (nil, nil)
+    (at, before, edited) = (nil, nil, nil)
     span = NSRange()
   }
 
@@ -81,6 +96,7 @@ final class CellTextView: NSTextView {
     typingAttributes = look
     ours -= 1
     before = nil
+    edited = nil
   }
   func pick(_ r: NSRange?) {
     let n = textStorage!.length
@@ -109,14 +125,22 @@ final class CellTextView: NSTextView {
     if marked || hasMarkedText() { tables?.resize() }
   }
   /// What changed in the cell, and only that, into the text.
-  func settle() {
-    guard !dropping, !settling, !hasMarkedText(), let c = at else { return }
+  @discardableResult func settle() -> Bool {
+    if settling { return true }
+    if at == nil { before = nil; edited = nil; return true }
+    guard !dropping, !hasMarkedText(), let c = at else { return false }
     let was = before ?? place
-    before = nil
     let new = string as NSString, old = text.words as NSString
-    guard !same(string, text.words) else { return }
+    if same(string, text.words) { before = nil; edited = nil; return true }
+    guard !document.locked, revision == document.revision else { return false }
     let p = document.parsed
-    let (a, b) = common(old, new)
+    var (a, b) = common(old, new)
+    if let e = edited, e.old.location == e.new.location,
+      NSMaxRange(e.old) <= old.length, NSMaxRange(e.new) <= new.length,
+      same(old.substring(to: e.old.location), new.substring(to: e.new.location)),
+      same(old.substring(from: NSMaxRange(e.old)), new.substring(from: NSMaxRange(e.new))) {
+      (a, b) = (e.old.location, old.length - NSMaxRange(e.old))
+    }
     let line = p.lineIndex(at: min(span.location, p.string.length)), start = p.starts[line]
     let gone = text.source(NSRange(location: a, length: old.length - a - b))
     let inLine = { (r: NSRange) in NSRange(location: r.location - start, length: r.length) }
@@ -128,8 +152,10 @@ final class CellTextView: NSTextView {
       log?("cell \(c): \(string.debugDescription) can't be written")
       // (its words stay where they are to be seen; nothing takes this cell away meanwhile)
       before = was
-      return
+      return false
     }
+    before = nil
+    edited = nil
     span = NSRange(location: start + w.span.location, length: w.span.length)
     let line2 = (p.string.substring(with: p.lineRange(line)) as NSString).replacingCharacters(in: w.range, with: w.text) as NSString
     text = CellText(line2.substring(with: w.span))
@@ -137,17 +163,19 @@ final class CellTextView: NSTextView {
     settling = true
     defer { (settling, revision) = (false, document.revision) }
     document.edit(TextEdit(range: NSRange(location: start + w.range.location, length: w.range.length), text: w.text, selection: NSRange(location: to, length: 0)), a + b == new.length ? .delete : .type, before: was, cell: c)
+    return !pending
   }
 
   /// (see EditorTextView)
-  func endComposing() {
+  @discardableResult func endComposing() -> Bool {
     let marked = hasMarkedText()
     if marked {
       unmarkText()
       inputContext?.discardMarkedText()
     }
-    settle()
+    let ok = settle()
     if marked { tables?.resize() }
+    return ok
   }
 
   override func insertText(_ s: Any, replacementRange r: NSRange) {
@@ -188,17 +216,19 @@ final class CellTextView: NSTextView {
   @objc func undo(_ sender: Any?) {
     guard isEditable else { return }
     if hasMarkedText() { return dropComposition() }
-    settle()
+    guard settle() else { return }
+    tables?.cancelGestures()
     document.undo()
   }
   @objc func redo(_ sender: Any?) {
     guard isEditable else { return }
     if hasMarkedText() { return }
-    settle()
+    guard settle() else { return }
+    tables?.cancelGestures()
     document.redo()
   }
   override func resignFirstResponder() -> Bool {
-    if typing == 0 { endComposing() }
+    if typing == 0, !endComposing() { return false }
     let ok = super.resignFirstResponder()
     if ok { lostFocus?() }
     return ok
@@ -326,8 +356,8 @@ final class CellTextView: NSTextView {
     super.keyDown(with: e)
   }
   override func doCommand(by s: Selector) {
-    endComposing()
-    super.doCommand(by: s)
+    let ok = endComposing()
+    if ok || s == #selector(deleteBackward(_:)) || s == #selector(deleteForward(_:)) { super.doCommand(by: s) }
   }
   override func insertTab(_ s: Any?) { tables?.tab(false) }
   override func insertBacktab(_ s: Any?) { tables?.tab(true) }
@@ -339,14 +369,14 @@ final class CellTextView: NSTextView {
   override func insertNewlineIgnoringFieldEditor(_ s: Any?) { insertLineBreak(s) }
   override func paste(_ s: Any?) {
     guard isEditable, let t = board.string(forType: .string) else { return }
-    endComposing()
+    guard endComposing() else { return }
     document.history.cut()
     insertText(t.split(whereSeparator: \.isNewline).joined(separator: " "), replacementRange: NSRange(location: NSNotFound, length: 0))
     document.history.cut()
   }
   override func pasteAsPlainText(_ s: Any?) { paste(s) }
   override func copy(_ s: Any?) {
-    endComposing()
+    guard endComposing() else { return }
     if tables?.picked != nil { _ = tables?.copyPick() }
     else if selectedRange().length > 0 {
       board.clearContents()
@@ -355,7 +385,7 @@ final class CellTextView: NSTextView {
   }
   override func cut(_ s: Any?) {
     guard isEditable else { return }
-    endComposing()
+    guard endComposing() else { return }
     document.history.cut()
     if let tables, tables.picked != nil {
       if tables.copyPick() { tables.erasePick() }
@@ -366,7 +396,7 @@ final class CellTextView: NSTextView {
     document.history.cut()
   }
   override func selectAll(_ s: Any?) {
-    endComposing()
+    guard endComposing() else { return }
     tables?.clearPick()
     super.selectAll(s)
   }

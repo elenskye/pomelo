@@ -86,6 +86,10 @@ func registerTableEditTests() {
     try edit("|a|b|\n|---|\n|x|", 0, 0, .deleteColumn, "|b|\n|---|\n|", (0, 0))
     try equal(tableChange(ParsedText("|a|\n|-|"), CellPlace(table: 0, row: 0, column: 0), .deleteColumn), nil)
   }
+  check("review4 8: deleting from unframed rules") {
+    try edit("|a|b|\n:-|-", 0, 0, .deleteColumn, "|b|\n|-", (0, 0))
+    try edit("|a|b|\n-|:-", 0, 1, .deleteColumn, "|a|\n-|", (0, 0))
+  }
   check("table edit/delete table") {
     try edit("|a|\n|-|\nafter", 0, 0, .deleteTable, "after", nil, at: 0)
     try edit("before\n|a|\n|-|", 0, 0, .deleteTable, "before", nil, table: 7, at: 6)
@@ -130,14 +134,14 @@ func registerTableEditTests() {
   check("table edit/short and open cells") {
     try edit("|a|b|\n|---|---|\n| |last", 1, 1, .deleteColumn, "|a|\n|---|\n| |", (1, 0))
     try edit("|a|b|\n| --- |\n|\tlast", 1, 0, .deleteColumn, "|b|\n| --- |\n|", (1, 0))
-    try edit("|a|b|\n  --\n|x|y|", 0, 0, .align(.left), "|a|b|\n  --| :--- |\n|x|y|", (0, 0))
+    try edit("|a|b|\n  --\n|x|y|", 0, 0, .align(.left), "|a|b|\n  :--\n|x|y|", (0, 0))
     try edit("|a|b|\n|---|---|\n|x|y  ", 1, 1, .columnRight, "|a|b|  |\n|---|---| --- |\n|x|y  |  |", (1, 2))
     try edit("|a|b|\n|-|---|", 0, 0, .align(.center), "|a|b|\n|:-:|---|", (0, 0))
     try edit("1. earlier\n|a|\n|-|\n9. later", 0, 0, .deleteTable, "1. earlier\n9. later", nil, table: 11, at: 11)
     let c = CellPlace(table: 0, row: 1, column: 0)
     let s = "|a|b|\n|---|---|\n|`open"
-    try equal(tableChange(ParsedText(s), c, .columnRight), nil)
-    try equal(copiedCells(ParsedText(s), 0, rows: 1...1, columns: 0...1).markdown, "|`open\n| --- | --- |")
+    try edit(s, 1, 0, .columnRight, "|a|  |b|\n|---| --- |---|\n|`open|  |", (1, 1))
+    try equal(copiedCells(ParsedText(s), 0, rows: 1...1, columns: 0...1).markdown, "|`open| |\n| --- | --- |")
     let short = "|a|b|\n|---|---|\n|x|"
     try applyTableEdit(short, clearCells(ParsedText(short), 0, rows: 1...1, columns: 0...1, caret: c),
       "|a|b|\n|---|---|\n| |", Place(selection: NSRange(location: 0, length: 0), cell: c), c)
@@ -215,7 +219,9 @@ private func randomTableEdits() throws {
       switch op {
       case .rowBelow: target?.row += 1
       case .columnRight: target?.column += 1
-      case .deleteRow: target?.row -= 1
+      case .deleteRow:
+        target?.row -= 1
+        if row > 0 { target?.column = min(col, max(0, old.enumerated().filter { $0.offset != rowLine }.map { $0.element.count }.max()! - 1)) }
       case .deleteColumn: target?.column = max(0, col - 1)
       case .deleteTable: target = nil
       default: break

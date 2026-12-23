@@ -143,11 +143,24 @@ func run(_ q: [String: Any]) -> [String: Any] {
     guard let g = editor.tables.grids.dropFirst(int("table")).first else { return ["error": "no such table"] }
     if q["do"] as? String == "tableScroll" { g.scroll(to: CGFloat(q["x"] as? Double ?? 0)); return state() }
     let row = q["do"] as? String == "columnLine" ? 0 : int("row"), col = int("column")
+    guard g.rect(row, col) != nil else { return ["error": "no such cell"] }
+    g.reveal(CellPlace(table: g.table, row: row, column: col))
+    if q["do"] as? String == "columnLine", let r = g.rect(row, col), r.maxX > g.bounds.width {
+      g.scroll(to: g.offset + r.maxX - g.bounds.width + 1)
+    }
+    if q["do"] as? String == "cellGlyph", let box = g.glyph(row, col, at: int("at"), len: max(1, int("len"))) {
+      if box.minX < 0 { g.scroll(to: g.offset + box.minX) }
+      else if box.maxX > g.bounds.width { g.scroll(to: g.offset + box.maxX - g.bounds.width) }
+    }
     guard let r = g.rect(row, col) else { return ["error": "no such cell"] }
-    if q["do"] as? String == "cellGlyph", let box = g.glyph(row, col, at: int("at"), len: max(1, int("len"))) { return screen(box, g) }
+    g.scrollToVisible(r.intersection(g.bounds))
+    if q["do"] as? String == "cellGlyph", let box = g.glyph(row, col, at: int("at"), len: max(1, int("len"))) {
+      let visible = box.intersection(g.bounds)
+      g.scrollToVisible(visible)
+      return screen(visible, g)
+    }
     if q["do"] as? String == "columnLine" { return screen(NSRect(x: r.maxX, y: r.midY, width: 0, height: 0), g) }
-    g.scrollToVisible(r)
-    return screen(r, g)
+    return screen(r.intersection(g.bounds), g)
   case "board": return ["string": board.string(forType: .string) ?? "", "html": board.string(forType: .html) ?? ""]
   case "scroll": t.scroll(NSPoint(x: 0, y: int("y")))
   case "source": NSTextInputContext.current?.selectedKeyboardInputSource = q["id"] as? String
