@@ -53,8 +53,8 @@ const step = (not: string, punct = PUNCT, end = String.raw`\n\r\u2028\u2029`) =>
 const LABEL = `${step("\\]", PUNCT, "")}*`;
 /** An address ends at a `)` that closes nothing in it (one level of pairs) or at plain white space (not `\s`: a name an
  * older import wrote with a raw no-break space is one name, as articles.rs `names_in` reads it). */
-const ADDRESS = String.raw`(?:\([^() \t\n]*\)|[^) \t\n])`;
-const TITLE = String.raw`(?:\s+"[^"]*")?`;
+export const ADDRESS = String.raw`(?:\([^() \t\n]*\)|[^) \t\n])`;
+export const TITLE = String.raw`(?:\s+"[^"]*")?`;
 /** A cell's line break; a backslash before one is only a backslash (as CellText.swift reads it). */
 const BREAK = "<[bB][rR] ?/?>";
 

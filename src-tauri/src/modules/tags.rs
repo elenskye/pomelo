@@ -66,6 +66,24 @@ fn table_rows(text: &str) -> Vec<bool> {
     if text.contains('|') { super::articles::table_lines(text).map(|(_, t)| t).collect() } else { vec![] }
 }
 
+/// `text` as it reads: without the `\` that only make a mark plain (code keeps its own).
+pub fn without_escapes(text: &str) -> String {
+    if !text.contains('\\') { return text.to_string(); }
+    let masked = mask_code(text);
+    let mut out = String::with_capacity(text.len());
+    let mut it = text.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        if c == '\\' && masked[i..].starts_with('\\') {
+            if let Some((_, next)) = it.next_if(|(_, next)| next.is_ascii_punctuation()) {
+                out.push(next);
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// `text` with code (spans and fenced blocks) blanked out, byte for byte, so offsets still match.
 pub fn mask_code(text: &str) -> String {
     let rows = table_rows(text);

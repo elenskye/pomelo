@@ -9,7 +9,7 @@
 //!   and an 8th column gives the row's own key ("list/3"), which docs keep.
 
 use crate::modules::common::err;
-use crate::modules::notes;
+use crate::modules::{notes, tags};
 use rusqlite::Connection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,7 +264,7 @@ pub fn read(conn: &Connection, s: &Source) -> Result<Vec<Row>, String> {
     for row in rows {
         let mut row = row.map_err(err)?;
         row.title = if s.kind == "note" { notes::excerpt(&row.title) } else { clean(&row.title).replace('\n', " ") };
-        row.body = clean(&row.body);
+        row.body = clean(&if s.kind == "article" { tags::without_escapes(&row.body) } else { row.body });
         out.push(row);
     }
     Ok(out)
@@ -273,6 +273,15 @@ pub fn read(conn: &Connection, s: &Source) -> Result<Vec<Row>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_article_is_searched_as_it_reads() {
+        let c = crate::db::tests::memory_db();
+        let text = "甲\n5\\*3，\\#1，C:\\Users\n`\\*`\n```\na\\.b\n```";
+        c.execute("INSERT INTO articles (title, content) VALUES ('甲', ?1)", [text]).unwrap();
+        let rows = read(&c, SOURCES.iter().find(|s| s.kind == "article").unwrap()).unwrap();
+        assert_eq!(rows[0].body, "甲\n甲\n5*3，#1，C:\\Users\n`\\*`\n```\na\\.b\n```");
+    }
 
     #[test]
     fn every_source_reads_and_the_vault_is_not_one() {

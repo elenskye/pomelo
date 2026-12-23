@@ -9,7 +9,7 @@ import { Tip } from "@/shared/handParts";
 import { Button } from "@/shared/ui";
 import { DiffView } from "@/modules/youzi/Assist";
 import { useDragFit, type Anchor } from "@/shared/fit";
-import { decodeName } from "./bear";
+import { ADDRESS, TITLE, decodeName } from "./bear";
 
 // ---------- text helpers ----------
 
@@ -23,7 +23,7 @@ export const lineAt = (text: string, pos: number) => text.slice(0, pos).split("\
 /** Names written into the text (pictures and file links), decoded. */
 export function namesIn(text: string): Set<string> {
   const out = new Set<string>();
-  for (const m of text.matchAll(/\]\(([^) \t\n]+)(?:\s+"[^"]*")?\)/g)) out.add(decodeName(m[1]));
+  for (const m of text.matchAll(new RegExp(String.raw`\]\((${ADDRESS}+)${TITLE}\)`, "g"))) out.add(decodeName(m[1]));
   return out;
 }
 
