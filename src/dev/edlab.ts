@@ -7,6 +7,8 @@
 //           浏览器式的退格并行、右键「编号列表」，看字、光标和撤销是一步
 //   table   见字如面的表格：同一列各行的左右边逐像素对齐、记号和分隔行不露、不伸出正文；在表格里写（table.ts）的每条规则
 //           先当函数算一遍，再装进 LiveText 真按 Tab / ↩ / ⌘Z、真发 beforeinput / 粘贴 / 剪切；右键菜单的每一项；列宽的读写
+//   undo    LiveText 的撤销分段（history.ts）：纯逻辑拨时钟（60 字分段、标点、2 秒停顿、拼字时间不算、19+2、删除互换、移动光标、
+//           满 20 删除、撤销后再写、选区覆写、上限 1000）和真的 LiveText（合成输入 / 拼字 / ⌘Z / ⌘⇧Z / ⌘B / 标点 / 移动光标等）
 //   光标走过每一个字时，不画出来的行（分隔行）跳过：光标本来就进不去
 // `?mock&edlab=1`：无头 Chrome（scripts/editor-lab.mjs 读 window.__edlab）；`&edlab=<端口>`：Safari（WebKit），结果 POST 回来。
 import { createElement, createRef } from "react";
@@ -15,7 +17,8 @@ import { createRoot } from "react-dom/client";
 import { bearFlavor, drawDoc, tableWidths, withTableWidths, type Look } from "@/modules/articles/bear";
 import { runChange, tableInput, tableKey, tableOps, tableReach, type Change, type Input } from "@/modules/articles/table";
 import { renderCode, renderMath } from "@/modules/articles/render";
-import { offsetOf, paint, picksAll, select, selectionIn, serialize, lineStartsOf } from "@/shared/editor/editable";
+import { offsetOf, paint, picksAll, pointAt, select, selectionIn, serialize, lineStartsOf } from "@/shared/editor/editable";
+import { History, HISTORY_LIMIT, type Snap } from "@/shared/editor/history";
 import { liteFlavor } from "@/shared/editor/lite";
 import { markdownFlavor } from "@/shared/editor/markdown";
 import { asItems, renumberEdit } from "@/shared/editor/lists";
@@ -845,6 +848,582 @@ async function listLive(check: Check) {
   }
 }
 
+// ---------- undo segmentation (history.ts, LiveText) ----------
+
+function undoUnits(check: Check) {
+  // helper: drive a History instance with a controllable clock
+  const make = (limit?: number) => {
+    let now = 1000;
+    const h = new History(() => now, limit);
+    let cur: Snap = { text: "", sel: [0, 0] };
+    const type = (s: string, dt = 100, how: "type" | "ime" | "break" = "type") => {
+      now += dt;
+      const [a, b] = cur.sel;
+      const next: Snap = { text: cur.text.slice(0, a) + s + cur.text.slice(b), sel: [a + s.length, a + s.length] };
+      h.record(cur, next, how);
+      cur = next;
+    };
+    const del = (n = 1, dt = 100, forward = false) => {
+      now += dt;
+      const [a, b] = cur.sel;
+      const from = a === b ? (forward ? a : Math.max(0, a - n)) : a;
+      const to = a === b ? (forward ? Math.min(cur.text.length, a + n) : a) : b;
+      const next: Snap = { text: cur.text.slice(0, from) + cur.text.slice(to), sel: [from, from] };
+      h.record(cur, next, "type");
+      cur = next;
+    };
+    const undo = () => {
+      const s = h.undo(cur);
+      if (s) cur = s;
+      return s;
+    };
+    const redo = () => {
+      const s = h.redo(cur);
+      if (s) cur = s;
+      return s;
+    };
+    const move = (a: number, b = a) => {
+      h.moved();
+      cur = { text: cur.text, sel: [a, b] };
+    };
+    return { h, type, del, undo, redo, move, get cur() { return cur; }, set cur(s: Snap) { cur = s; }, tick: (ms: number) => (now += ms), get now() { return now; } };
+  };
+
+  // 1. 60 chars typed one by one -> 3 steps of 20, undo to empty, redo all back
+  {
+    const u = make();
+    const s60 = "abcdefghij".repeat(6);
+    for (const ch of s60) u.type(ch);
+    check("纯逻辑 · 60 个字第 1 次撤销剩 40", u.undo(), { text: s60.slice(0, 40), sel: [40, 40] });
+    check("纯逻辑 · 60 个字第 2 次撤销剩 20", u.undo(), { text: s60.slice(0, 20), sel: [20, 20] });
+    check("纯逻辑 · 60 个字第 3 次撤销为空", u.undo(), { text: "", sel: [0, 0] });
+    check("纯逻辑 · 撤空后不再撤", u.undo(), null);
+    check("纯逻辑 · 重做回到 20", u.redo(), { text: s60.slice(0, 20), sel: [20, 20] });
+    check("纯逻辑 · 重做回到 40", u.redo(), { text: s60.slice(0, 40), sel: [40, 40] });
+    check("纯逻辑 · 重做回到 60", u.redo(), { text: s60, sel: [60, 60] });
+    check("纯逻辑 · 重做到头不再重做", u.redo(), null);
+  }
+  // 2. sentence-ending punctuation (。！？!? and `. `), plain `.` and plain ` ` do not split
+  {
+    for (const p of ["。", "！", "？", "!", "?"]) {
+      const u = make();
+      for (const ch of `甲乙${p}丙丁`) u.type(ch);
+      check(`纯逻辑 · 标点「${p}」归前一段`, [u.undo()?.text, u.undo()?.text], [`甲乙${p}`, ""]);
+    }
+    const u1 = make();
+    for (const ch of "hi. ok") u1.type(ch);
+    check("纯逻辑 · `. ` 空格写进去时切", [u1.undo()?.text, u1.undo()?.text], ["hi. ", ""]);
+    const u2 = make();
+    for (const ch of "3.14 ok") u2.type(ch);
+    check("纯逻辑 · 单独句点和普通空格不切", u2.undo()?.text, "");
+  }
+  // 3. line break breaks before and after
+  {
+    const u = make();
+    u.type("a");
+    u.type("b");
+    u.type("\n");
+    u.type("c");
+    u.type("d");
+    check("纯逻辑 · 换行前后都切", [u.undo()?.text, u.undo()?.text, u.undo()?.text], ["ab\n", "ab", ""]);
+  }
+  // 4. 2s pause splits, <2s stays merged
+  {
+    const u = make();
+    u.type("a", 0);
+    u.type("b", 1999);
+    u.type("c", 2000);
+    u.type("d", 100);
+    check("纯逻辑 · 停顿 2 秒切开、不到 2 秒不切", [u.undo()?.text, u.undo()?.text], ["ab", ""]);
+  }
+  // 5. composing time does not count as pause (measured from last write to keyStart)
+  {
+    const u = make();
+    u.type("甲", 0, "ime");
+    u.tick(1500);
+    u.h.keyStart(); // started composing 1.5s after last write (< 2s)
+    u.type("乙", 5000, "ime"); // spent 5s composing before committing
+    check("纯逻辑 · 拼字花 5 秒但不到 2 秒开始拼：不切", u.undo()?.text, "");
+
+    const u2 = make();
+    u2.type("甲", 0, "ime");
+    u2.tick(2000);
+    u2.h.keyStart(); // started composing 2.0s after last write (>= 2s)
+    u2.type("乙", 500, "ime");
+    check("纯逻辑 · 停 2 秒才开始拼：切", [u2.undo()?.text, u2.undo()?.text], ["甲", ""]);
+
+    // pause after IME is measured from commit time, not keyStart
+    const u3 = make();
+    u3.type("甲", 0, "ime");
+    u3.tick(1000);
+    u3.h.keyStart();
+    u3.type("乙", 5000, "ime"); // committed at t = 7000
+    u3.tick(1500); // 1.5s after commit
+    u3.h.keyStart();
+    u3.type("丙", 100, "ime");
+    check("纯逻辑 · 拼字上屏后 1.5 秒再拼：从上屏算，不切", u3.undo()?.text, "");
+  }
+  // 6. 19 + 2 IME commit is never split; 20 compound emojis count as 20 graphemes
+  {
+    const u = make();
+    for (let i = 0; i < 19; i++) u.type("a");
+    u.type("你好", 100, "ime");
+    u.type("啊", 100, "ime");
+    check("纯逻辑 · 19+2 不拆，下一字另起一段", [u.undo()?.text, u.undo()?.text], ["a".repeat(19) + "你好", ""]);
+
+    const u2 = make();
+    const emoji = "👩🏽‍💻";
+    for (let i = 0; i < 20; i++) u2.type(emoji);
+    u2.type(emoji);
+    check("纯逻辑 · 组合表情按看得见的字算 20 个", [u2.undo()?.text, u2.undo()?.text], [emoji.repeat(20), ""]);
+  }
+  // 7. insert / delete switch
+  {
+    const u = make();
+    for (const ch of "abcde") u.type(ch);
+    u.del(1);
+    u.del(1);
+    u.type("x");
+    u.type("y");
+    check("纯逻辑 · 打字和删除互换切开", [u.undo()?.text, u.undo()?.text, u.undo()?.text], ["abc", "abcde", ""]);
+  }
+  // 8. deleting 20 graphemes splits
+  {
+    const u = make();
+    const s25 = "abcdefghijklmnopqrstuvwxy";
+    u.cur = { text: s25, sel: [25, 25] };
+    for (let i = 0; i < 25; i++) u.del(1);
+    check("纯逻辑 · 满 20 的删除切开", [u.undo()?.text, u.undo()?.text], [s25.slice(0, 5), s25]);
+
+    const u2 = make();
+    u2.cur = { text: s25, sel: [25, 25] };
+    for (let i = 0; i < 19; i++) u2.del(1);
+    u2.del(3); // 19 + 3 = 22 in one step
+    u2.del(1); // 23rd starts new step
+    check("纯逻辑 · 删除 19+3 不拆，下一次删除另起一段", [u2.undo()?.text, u2.undo()?.text], [s25.slice(0, 3), s25]);
+  }
+  // 9. cursor movement (including moved() back to original spot, and changed before.sel without moved())
+  {
+    const u = make();
+    u.type("a");
+    u.type("b");
+    u.move(0);
+    u.move(2); // moved away and returned to 2
+    u.type("c");
+    u.type("d");
+    check("纯逻辑 · 移走再移回原处也切", [u.undo()?.text, u.undo()?.text], ["ab", ""]);
+
+    const u2 = make();
+    u2.type("a");
+    u2.type("b");
+    u2.cur = { text: "ab", sel: [0, 0] }; // changed selection without calling moved()
+    u2.type("x");
+    check("纯逻辑 · 写之前选区和上次写完不同即切", [u2.undo()?.text, u2.undo()?.text], ["ab", ""]);
+  }
+  // 10. typing over a selection: replace + first typing are one step, selection restored
+  {
+    const u = make();
+    u.cur = { text: "hello", sel: [0, 5] };
+    u.type("a");
+    u.type("b");
+    check("纯逻辑 · 选着字打字与盖掉同一步并还原选区", u.undo(), { text: "hello", sel: [0, 5] });
+  }
+  // 11. writing after undo always starts a new segment and clears redo
+  {
+    const u = make();
+    u.type("a");
+    u.type("b");
+    u.move(2);
+    u.type("c");
+    u.type("d");
+    check("纯逻辑 · 撤销前一段", u.undo()?.text, "ab");
+    u.type("e");
+    check("纯逻辑 · 撤销后再写清重做且另起一段", [u.h.canRedo, u.undo()?.text, u.undo()?.text], [false, "ab", ""]);
+  }
+  // 12. break atomic, no-op keeps future, cap 1000
+  {
+    const u = make();
+    u.type("a");
+    u.type("X", 100, "break");
+    u.type("b");
+    check("纯逻辑 · break 前后都切", [u.undo()?.text, u.undo()?.text, u.undo()?.text], ["aX", "a", ""]);
+    // no-op record must not clear future
+    u.h.record(u.cur, u.cur, "ime");
+    check("纯逻辑 · 无改动不丢重做历史", u.h.canRedo, true);
+
+    const big = make();
+    for (let i = 0; i < HISTORY_LIMIT + 5; i++) big.type("a", 10, "break");
+    let steps = 0;
+    while (big.undo()) steps++;
+    check("纯逻辑 · 历史上限 1000", steps, HISTORY_LIMIT);
+  }
+}
+
+/** Real LiveText undo segmentation checks: synthetic input, IME composition, shortcuts, cursor moves, formats. */
+async function undoLive(check: Check) {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:0;top:0;width:480px;z-index:99999;background:var(--background)";
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const ref = createRef<LiveTextHandle>();
+  const frame = () => new Promise((r) => setTimeout(r, 10));
+  const flavor = liteFlavor({ tags: true });
+  const suggest = {
+    label: "tags",
+    at: (text: string, caret: number) => {
+      const m = /#([^\s#]*)$/.exec(text.slice(0, caret));
+      return m ? { start: caret - m[0].length, query: m[1] } : null;
+    },
+    items: (q: string) => ["旅行", "读书"].filter((x) => x.includes(q)),
+    insert: (item: string) => `#${item} `,
+  };
+  let n = 0;
+  try {
+    const mount = async (text = "", sel?: [number, number]) => {
+      flushSync(() => root.render(createElement(LiveText, { key: n++, ref, value: text, onChange: () => {}, flavor, suggest, label: "edlab-undo" })));
+      const at = sel ?? [text.length, text.length];
+      ref.current!.select(at[0], at[1]);
+      await frame();
+    };
+    const box = () => host.querySelector<HTMLElement>("[contenteditable]")!;
+    const key = (k: string, mods: { shiftKey?: boolean; metaKey?: boolean; code?: string } = {}) =>
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...mods }));
+    const undo = () => key("z", { metaKey: true });
+    const redo = () => key("z", { metaKey: true, shiftKey: true });
+    const typeChar = (ch: string) => {
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: ch, bubbles: true, cancelable: true }));
+      box().dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: ch, bubbles: true, cancelable: true }));
+      const sel = window.getSelection()!;
+      const r = sel.getRangeAt(0);
+      r.deleteContents();
+      const node = document.createTextNode(ch);
+      r.insertNode(node);
+      sel.collapse(node, ch.length);
+      box().dispatchEvent(new InputEvent("input", { inputType: "insertText", data: ch, bubbles: true }));
+    };
+    const backspace = () => {
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+      box().dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
+      const [s0, s1] = selectionIn(box())!;
+      const from = s0 === s1 ? Math.max(0, s0 - 1) : s0;
+      const r = document.createRange();
+      const [n0, o0] = pointAt(box(), from);
+      const [n1, o1] = pointAt(box(), s1);
+      r.setStart(n0, o0);
+      r.setEnd(n1, o1);
+      r.deleteContents();
+      select(box(), from, from);
+      box().dispatchEvent(new InputEvent("input", { inputType: "deleteContentBackward", bubbles: true }));
+    };
+    const compose = async (word: string) => {
+      box().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      const sel = window.getSelection()!;
+      const r = sel.getRangeAt(0);
+      r.deleteContents();
+      const node = document.createTextNode(word);
+      r.insertNode(node);
+      sel.collapse(node, word.length);
+      box().dispatchEvent(new InputEvent("input", { inputType: "insertCompositionText", data: word, bubbles: true }));
+      box().dispatchEvent(new CompositionEvent("compositionend", { data: word, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 160));
+    };
+
+    // 1. 60 consecutive inputs -> ⌘Z undoes one segment, all ⌘Z back to empty, redo all back
+    {
+      await mount("");
+      const s60 = "abcdefghij".repeat(6);
+      for (const ch of s60) typeChar(ch);
+      check("LiveText · 连打 60 字全文", ref.current!.text(), s60);
+      undo();
+      check("LiveText · 60 字第 1 次 ⌘Z 只退一段（剩 40）", ref.current!.text(), s60.slice(0, 40));
+      undo();
+      check("LiveText · 60 字第 2 次 ⌘Z 剩 20", ref.current!.text(), s60.slice(0, 20));
+      undo();
+      check("LiveText · 60 字第 3 次 ⌘Z 回到空", ref.current!.text(), "");
+      redo();
+      check("LiveText · 60 字第 1 次重做回到 20", ref.current!.text(), s60.slice(0, 20));
+      redo();
+      check("LiveText · 60 字第 2 次重做回到 40", ref.current!.text(), s60.slice(0, 40));
+      redo();
+      check("LiveText · 60 字第 3 次重做全回来", ref.current!.text(), s60);
+    }
+
+    // 2. IME commit never split (19 + 2 = 21 in one step, next char starts a new step)
+    {
+      await mount("");
+      for (let i = 0; i < 19; i++) typeChar("a");
+      await compose("你好");
+      typeChar("x");
+      undo();
+      check("LiveText · 19+2 拼字确认不拆（第 1 次 ⌘Z 留 21 字）", ref.current!.text(), "a".repeat(19) + "你好");
+      undo();
+      check("LiveText · 19+2 第 2 次 ⌘Z 回到空", ref.current!.text(), "");
+    }
+
+    // 3. `。` and `. ` split after punctuation; plain `.` does not
+    {
+      await mount("");
+      for (const ch of "甲乙。丙丁") typeChar(ch);
+      undo();
+      const s1 = ref.current!.text();
+      undo();
+      check("LiveText · 中文句号切开", [s1, ref.current!.text()], ["甲乙。", ""]);
+
+      await mount("");
+      for (const ch of "hi. ok") typeChar(ch);
+      undo();
+      const s2 = ref.current!.text();
+      undo();
+      check("LiveText · `. ` 空格写进去时切开", [s2, ref.current!.text()], ["hi. ", ""]);
+
+      await mount("");
+      for (const ch of "3.14") typeChar(ch);
+      undo();
+      check("LiveText · 单独句点不切", ref.current!.text(), "");
+    }
+
+    // 4. ⌘B breaks before and after (both collapsed and wrapping selection)
+    {
+      await mount("");
+      typeChar("a");
+      typeChar("b");
+      key("b", { metaKey: true });
+      typeChar("c");
+      typeChar("d");
+      const seq: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        undo();
+        seq.push(ref.current!.text());
+      }
+      check("LiveText · ⌘B 前后都切", seq, ["ab****", "ab", ""]);
+
+      await mount("abc", [0, 3]);
+      key("b", { metaKey: true });
+      typeChar("d");
+      undo();
+      const after1 = ref.current!.text();
+      undo();
+      check("LiveText · 选中 ⌘B 撤销还原选区", [after1, ref.current!.text(), ref.current!.selection()], ["**abc**", "abc", [0, 3]]);
+    }
+
+    // 5. Enter breaks before and after; insert/delete switch splits
+    {
+      await mount("");
+      typeChar("a");
+      typeChar("b");
+      key("Enter");
+      typeChar("c");
+      typeChar("d");
+      const seq: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        undo();
+        seq.push(ref.current!.text());
+      }
+      check("LiveText · 换行前后都切", seq, ["ab\n", "ab", ""]);
+
+      await mount("");
+      for (const ch of "abcd") typeChar(ch);
+      backspace();
+      backspace();
+      typeChar("x");
+      typeChar("y");
+      const seq2: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        undo();
+        seq2.push(ref.current!.text());
+      }
+      check("LiveText · 打字和删除互换切开", seq2, ["ab", "abcd", ""]);
+    }
+
+    // 6. Cursor movement (away and back to same offset via selectionchange, and ref.select) splits
+    {
+      await mount("");
+      typeChar("a");
+      typeChar("b");
+      select(box(), 0, 0);
+      await frame();
+      select(box(), 2, 2);
+      await frame();
+      typeChar("c");
+      typeChar("d");
+      undo();
+      const mid = ref.current!.text();
+      undo();
+      check("LiveText · 光标移走又移回原处切开", [mid, ref.current!.text()], ["ab", ""]);
+
+      await mount("");
+      typeChar("a");
+      typeChar("b");
+      ref.current!.select(2);
+      await frame();
+      typeChar("c");
+      undo();
+      check("LiveText · 调 select 切开", ref.current!.text(), "ab");
+    }
+
+    // 7. Paste, edit, replaceRange, insertLines, suggest pick break before and after
+    {
+      await mount("");
+      typeChar("a");
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "XY");
+      box().dispatchEvent(new InputEvent("beforeinput", { inputType: "insertFromPaste", data: "XY", dataTransfer: dt, bubbles: true, cancelable: true }));
+      typeChar("b");
+      const seq: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        undo();
+        seq.push(ref.current!.text());
+      }
+      check("LiveText · 粘贴前后切", seq, ["aXY", "a", ""]);
+
+      await mount("");
+      typeChar("a");
+      ref.current!.edit(1, 1, "E", [2, 2]);
+      typeChar("b");
+      const seqE: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        undo();
+        seqE.push(ref.current!.text());
+      }
+      check("LiveText · edit 前后切", seqE, ["aE", "a", ""]);
+
+      await mount("");
+      typeChar("a");
+      ref.current!.replaceRange(1, 1, "R");
+      ref.current!.select(2);
+      typeChar("b");
+      const seqR: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        undo();
+        seqR.push(ref.current!.text());
+      }
+      check("LiveText · replaceRange 前后切", seqR, ["aR", "a", ""]);
+
+      await mount("");
+      typeChar("a");
+      ref.current!.insertLines(["L"]);
+      typeChar("b");
+      const seqI: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        undo();
+        seqI.push(ref.current!.text());
+      }
+      check("LiveText · insertLines 前后切", seqI, ["a\n\nL\n", "a", ""]);
+
+      await mount("");
+      typeChar("x");
+      typeChar("#");
+      await frame();
+      key("Enter");
+      await frame();
+      typeChar("y");
+      const seqS: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        undo();
+        seqS.push(ref.current!.text());
+      }
+      check("LiveText · 选补全前后切", seqS, ["x#旅行 ", "x#", ""]);
+
+      // right-click format (applyFormat) and list continuation ↩ break before and after
+      await mount("");
+      typeChar("a");
+      typeChar("b");
+      ref.current!.applyFormat({ label: "标题", line: "# " });
+      typeChar("c");
+      const seqF: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        undo();
+        seqF.push(ref.current!.text());
+      }
+      check("LiveText · 右键格式前后切", seqF, ["# ab", "ab", ""]);
+
+      await mount("1. ");
+      typeChar("a");
+      typeChar("b");
+      key("Enter");
+      typeChar("c");
+      typeChar("d");
+      const seqL: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        undo();
+        seqL.push(ref.current!.text());
+      }
+      check("LiveText · 续列表换行前后切", seqL, ["1. ab\n2. ", "1. ab", "1. "]);
+
+      // one character typed through intercept (a table's cell) stays in the run
+      flushSync(() =>
+        root.render(
+          createElement(LiveText, {
+            key: n++,
+            ref,
+            value: "",
+            onChange: () => {},
+            flavor,
+            label: "edlab-undo-intercept",
+            intercept: (text, sel, input) => (input.kind === "insert" && input.data === "|" ? { text: text.slice(0, sel[0]) + "\\|" + text.slice(sel[1]), sel: [sel[0] + 2, sel[0] + 2] } : null),
+          }),
+        ),
+      );
+      ref.current!.select(0, 0);
+      await frame();
+      typeChar("a");
+      box().dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "|", bubbles: true, cancelable: true }));
+      typeChar("b");
+      const seqInt: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        undo();
+        seqInt.push(ref.current!.text());
+      }
+      check("LiveText · intercept 打的字并进这一段", seqInt, ["", "", ""]);
+
+      // caretAware redraw + programmatic select restoration during typing does not falsely split
+      const bear = bearFlavor(() => LOOK, () => []);
+      flushSync(() => root.render(createElement("div", { className: "ar-text" }, createElement(LiveText, { key: n++, ref, value: "", onChange: () => {}, flavor: bear, label: "edlab-undo-bear" }))));
+      ref.current!.select(0, 0);
+      await frame();
+      for (const ch of "**ab**c") {
+        typeChar(ch);
+        await frame(); // let selectionchange from draw() settle between keystrokes
+      }
+      undo();
+      check("LiveText · 程序画完放回选区不算移动光标", ref.current!.text(), "");
+    }
+
+    // 8. Typing over selection and ⌘Z while composing keeps redo history
+    {
+      await mount("hello", [0, 5]);
+      typeChar("a");
+      typeChar("b");
+      undo();
+      check("LiveText · 选着字打字同一步并还原选区", [ref.current!.text(), ref.current!.selection()], ["hello", [0, 5]]);
+
+      await mount("");
+      typeChar("a");
+      typeChar("b");
+      key("Enter");
+      typeChar("c");
+      typeChar("d");
+      undo(); // now "ab\n", future has "ab\ncd"
+      check("LiveText · 拼字取消前正文", ref.current!.text(), "ab\n");
+      box().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      const sel = window.getSelection()!;
+      const r = sel.getRangeAt(0);
+      r.insertNode(document.createTextNode("wo"));
+      box().dispatchEvent(new InputEvent("input", { inputType: "insertCompositionText", data: "wo", bubbles: true }));
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", metaKey: true, isComposing: true, bubbles: true, cancelable: true }));
+      await frame();
+      box().dispatchEvent(new CompositionEvent("compositionend", { data: "wo", bubbles: true }));
+      await new Promise((r) => setTimeout(r, 160));
+      check("LiveText · 拼字中 ⌘Z 后正文不变", ref.current!.text(), "ab\n");
+      redo();
+      check("LiveText · 拼字中 ⌘Z 不丢重做历史", ref.current!.text(), "ab\ncd");
+    }
+  } finally {
+    root.unmount();
+    host.remove();
+  }
+}
+
 // ---------- the run ----------
 
 export async function runEdLab(port: string): Promise<LabResult> {
@@ -939,6 +1518,12 @@ export async function runEdLab(port: string): Promise<LabResult> {
   };
   tableUnits(tcheck);
   await tableLive(tcheck);
+  const ucheck: Check = (what, got, want) => {
+    count("undo");
+    if (JSON.stringify(got) !== JSON.stringify(want)) fail("undo", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);
+  };
+  undoUnits(ucheck);
+  await undoLive(ucheck);
   res.ms = Math.round(performance.now() - t0);
   res.done = true;
   (window as unknown as { __edlab?: LabResult }).__edlab = res;

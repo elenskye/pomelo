@@ -2,7 +2,7 @@
 // plain-text editable box drawn one block (div) per line by a Flavor, the text being the model. The
 // browser types and deletes inside a line; everything else (↩, paste, drop, shortcuts) edits the text
 // here; after each change the lines are drawn again and the caret put back by its offset (editable.ts).
-// Own ⌘Z / ⌘⇧Z (the page's ⌘Z skips editables); typing, or deleting, in a row is one step.
+// Own ⌘Z / ⌘⇧Z (the page's ⌘Z skips editables), segmented by history.ts (docs/editor/bear.md 「结论 · 撤销」).
 // - Only lines that changed are touched: the flavor draws one HTML string per line, compared with what was drawn last;
 //   a line that only gained or lost a class keeps its nodes (the caret stays put), a line the browser already typed
 //   just so is left alone, and the caret is put back only when its place moved.
@@ -43,6 +43,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { groupsNow, lineStart, lineStartsOf, offsetOf, paint, picksAll, select, selectionIn, serialize, pointAt } from "./editable";
+import { History, type EditHow, type Snap } from "./history";
 import { asItems, renumberEdit } from "./lists";
 import { MdMenu } from "./MdMenu";
 
@@ -111,8 +112,7 @@ export type LiveTextHandle = {
   flush: () => void;
 };
 
-type Snap = { text: string; sel: [number, number] };
-const HISTORY = 300;
+const NON_EDIT_KEY = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Escape", "Tab", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 
 /** The line index of `pos` when that line is blank. */
 function blankAt(text: string, pos: number): number | null {
@@ -154,9 +154,7 @@ export const LiveText = forwardRef<
   const ref = props.boxRef ?? own;
   const start = (v: string): [number, number] => (props.focusAt === "start" ? [0, 0] : [v.length, v.length]);
   const doc = useRef<Snap>({ text: props.value, sel: start(props.value) });
-  const past = useRef<Snap[]>([]);
-  const future = useRef<Snap[]>([]);
-  const typed = useRef<{ at: number; kind: "insert" | "delete" | null }>({ at: 0, kind: null });
+  const [history] = useState(() => new History());
   const composing = useRef(false);
   /** The box shows text not read back yet (an IME composed it). */
   const dirty = useRef(false);
@@ -213,24 +211,18 @@ export const LiveText = forwardRef<
   };
 
   /** A new text: its touched ordered lists renumbered (lists.ts, the same ⌘Z step), remembered for ⌘Z, drawn, reported. */
-  const commit = (text: string, sel: [number, number], typing = false) => {
-    const now = Date.now();
-    const kind = !typing ? null : text.length >= doc.current.text.length ? "insert" : "delete";
-    const re = props.flavor.line ? renumberEdit(doc.current.text, text, props.flavor.line) : null;
+  const commit = (text: string, sel: [number, number], how: EditHow = "break") => {
+    const before = doc.current;
+    const raw: Snap = { text, sel };
+    const re = props.flavor.line ? renumberEdit(before.text, text, props.flavor.line) : null;
     if (re) {
       text = re.text;
       sel = [re.map(sel[0]), re.map(sel[1])];
     }
-    if (text !== doc.current.text) {
-      if (!(kind && kind === typed.current.kind && now - typed.current.at < 1000)) {
-        past.current.push(doc.current);
-        if (past.current.length > HISTORY) past.current.shift();
-      }
-      future.current = [];
-    }
-    typed.current = { at: kind ? now : 0, kind };
-    const changed = text !== doc.current.text;
-    doc.current = { text, sel };
+    const after: Snap = { text, sel };
+    history.record(before, after, how, undefined, re ? raw : undefined);
+    const changed = text !== before.text;
+    doc.current = after;
     draw(sel);
     setCaret(sel[0]);
     setActive(0);
@@ -247,18 +239,14 @@ export const LiveText = forwardRef<
     flush();
     const v = doc.current.text;
     const at = from + text.length;
-    commit(v.slice(0, from) + text + v.slice(to), sel ?? [at, at]);
+    commit(v.slice(0, from) + text + v.slice(to), sel ?? [at, at], "break");
   };
 
   const travel = (back: boolean) => {
     flush();
-    const from = back ? past.current : future.current;
-    const to = back ? future.current : past.current;
-    const snap = from.pop();
+    const snap = back ? history.undo(doc.current) : history.redo(doc.current);
     if (!snap) return;
-    to.push(doc.current);
     doc.current = snap;
-    typed.current = { at: 0, kind: null };
     draw(snap.sel);
     setCaret(snap.sel[0]);
     props.onChange(snap.text);
@@ -277,21 +265,23 @@ export const LiveText = forwardRef<
     ime.current = null;
     if (m?.dropped && !m.committed) {
       // cancelled before anything was committed: as it was, what was selected (and typed over) too
+      history.keyCancel();
       drawn.current.html = [];
       doc.current = m.base;
       return draw(m.base.sel);
     }
     if (m) {
+      doc.current = m.base;
       const [s0, s1] = m.base.sel;
       const meant = m.base.text.slice(0, s0) + m.committed + m.base.text.slice(s1);
       if (text !== meant) {
         drawn.current.html = [];
         const at = s0 + m.committed.length;
-        commit(meant, [at, at], true);
+        commit(meant, [at, at], "ime");
         return;
       }
     }
-    commit(text, selectionIn(el, lineStartsOf(text)) ?? [text.length, text.length], true);
+    commit(text, selectionIn(el, lineStartsOf(text)) ?? [text.length, text.length], m ? "ime" : "type");
   }
   const onInput = () => {
     if (composing.current || settling.current) dirty.current = true;
@@ -305,7 +295,12 @@ export const LiveText = forwardRef<
       if (dirty.current && !settling.current) sync();
       const el = ref.current;
       const sel = (el && !dirty.current && selectionIn(el, known())) || doc.current.sel;
+      if (sel[0] !== doc.current.sel[0] || sel[1] !== doc.current.sel[1]) {
+        history.moved();
+        doc.current.sel = sel;
+      }
       ime.current = { base: { text: doc.current.text, sel }, committed: "" };
+      history.keyStart();
     }
     composing.current = true;
     dirty.current = true;
@@ -331,8 +326,7 @@ export const LiveText = forwardRef<
   useLayoutEffect(() => {
     if (props.value === doc.current.text && ref.current?.childNodes.length) return;
     doc.current = { text: props.value, sel: start(props.value) };
-    past.current = [];
-    future.current = [];
+    history.clear();
     if (!composing.current) dirty.current = false;
     draw(doc.current.sel);
   }, [props.value]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -370,6 +364,7 @@ export const LiveText = forwardRef<
       if (!el || composing.current) return;
       flush();
       el.focus();
+      history.moved();
       doc.current.sel = [from, to ?? from];
       draw(doc.current.sel, false);
       select(el, from, to ?? from, known());
@@ -397,6 +392,7 @@ export const LiveText = forwardRef<
       if (dirty.current) return void (!settling.current && el.contains(window.getSelection()?.anchorNode ?? null) && sync());
       const s = selectionIn(el, known());
       if (!s) return;
+      if (s[0] !== doc.current.sel[0] || s[1] !== doc.current.sel[1]) history.moved();
       doc.current.sel = s;
       setCaret(s[0]);
       if (pressing.current) return;
@@ -579,13 +575,22 @@ export const LiveText = forwardRef<
       if (e.shiftKey) {
         if (li.indent >= 2) replace(ls, ls + 2, "", [s - 2, end - 2]);
       } else replace(ls, ls, "  ", [s + 2, end + 2]);
+      return;
     }
+    if (!NON_EDIT_KEY.has(e.key) && !(e.metaKey && e.key !== "Backspace" && e.key !== "Delete")) history.keyStart();
   };
 
   // what the browser would do in its own way: done here, on the text
   const onBeforeInput = (e: InputEvent) => {
     if (composing.current) return;
     const el = ref.current!;
+    if (!dirty.current && !settling.current) {
+      const cur = selectionIn(el, known());
+      if (cur && (cur[0] !== doc.current.sel[0] || cur[1] !== doc.current.sel[1])) {
+        history.moved();
+        doc.current.sel = cur;
+      }
+    }
     const at = (): [number, number] => (flush(), reached(selectionIn(el, known()) ?? doc.current.sel));
     // (not over an IME's text not read back yet: that is read in its own time)
     if (props.intercept && !dirty.current && !settling.current && offer(e, selectionIn(el, known()) ?? doc.current.sel)) return;
@@ -662,8 +667,11 @@ export const LiveText = forwardRef<
     }
     e.preventDefault();
     if (r === "skip") return true;
-    if (r.text === undefined) select(ref.current!, r.sel[0], r.sel[1], known());
-    else commit(r.text, r.sel, input.kind === "insert" && sel[0] === sel[1] && !/\n/.test(input.kind === "insert" ? input.data : ""));
+    if (r.text === undefined) {
+      history.moved();
+      doc.current.sel = r.sel;
+      select(ref.current!, r.sel[0], r.sel[1], known());
+    } else commit(r.text, r.sel, input.kind === "insert" && sel[0] === sel[1] && !input.data.includes("\n") ? "type" : "break");
     return true;
   };
 
@@ -676,7 +684,13 @@ export const LiveText = forwardRef<
     if (!cut) return;
     const r = props.intercept?.(doc.current.text, [s, end], { kind: "delete" }) ?? null;
     if (r === null) replace(s, end, "");
-    else if (r !== "skip") (r.text === undefined ? select(e.currentTarget, r.sel[0], r.sel[1], known()) : commit(r.text, r.sel));
+    else if (r !== "skip") {
+      if (r.text === undefined) {
+        history.moved();
+        doc.current.sel = r.sel;
+        select(e.currentTarget, r.sel[0], r.sel[1], known());
+      } else commit(r.text, r.sel, "break");
+    }
   };
 
   const host = listed ? (ref.current?.closest("dialog") ?? document.body) : null;
