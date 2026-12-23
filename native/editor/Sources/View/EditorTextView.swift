@@ -628,7 +628,13 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   private func word(_ d: Int, _ forward: Bool) -> Int {
     guard forward ? d < length : d > 0 else { return d }
-    return outside(textStorage!.nextWord(from: d, forward: forward))
+    let to = outside(textStorage!.nextWord(from: d, forward: forward))
+    // a table is never passed over (or deleted) with the word before or after it
+    let between = NSRange(location: min(d, to), length: abs(to - d))
+    let table = shown.range(of: "\u{FFFC}", options: forward ? [] : .backwards, range: between)
+    if table.location == NSNotFound { return to }
+    let edge = forward ? table.location : NSMaxRange(table)
+    return edge == d ? to : edge
   }
   private func paragraphEdge(_ d: Int, _ forward: Bool) -> Int {
     let r = shown.paragraphRange(for: NSRange(location: d, length: 0))

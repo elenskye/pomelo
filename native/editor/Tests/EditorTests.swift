@@ -88,6 +88,11 @@ func registerEditorTests() {
     try equal(left, [40, 20, 0])
     for _ in left { r.redo() }
     try equal(r.d.text.length, 60)
+    // a full run that ends in a full stop: its space still ends the sentence
+    let q = Rig("")
+    q.type(String(repeating: "a", count: 19) + ". b")
+    q.undo()
+    try equal(q.d.string, String(repeating: "a", count: 19) + ". ")
   }
   check("undo: 60 characters of 拼音, words never split") {
     let r = Rig("")
@@ -379,6 +384,11 @@ func registerEditorTests() {
     r = Rig(all); r.go(0, 2)
     r.type("新")
     try equal(r.d.string, "新\n\(table)\n后")
+    for (at, key) in [(end + 1, "deleteWordBackward:"), (1, "deleteWordForward:")] {
+      r = Rig(all, at: at)
+      r.key(Selector(key))
+      try equal(r.d.string, all, key)
+    }
     r = Rig("前\n\(table)\n\n后", at: end + 1)
     r.key(#selector(NSResponder.deleteBackward(_:)))
     try equal(r.d.string, all, "an empty line under it goes")
@@ -408,10 +418,10 @@ func registerEditorTests() {
     m.d.edit(TextEdit(range: NSRange(), text: "$$\n1. a\n9. b\n$$", selection: NSRange()), .other, before: m.t.place)
     try equal(m.d.string, "$$\n1. a\n9. b\n$$")
   }
-  check("random, in cells: 240 × 60 inputs; only the cell written in changes") {
+  for part in 0..<4 { check("random, in cells \(part + 1)/4: 240 × 60 inputs; only the cell written in changes") {
     let bits = ["a", "字", " ", "|", "\\", "`", "<br>", "\n", "*", "👩🏽‍💻", "é", "- ", "b"]
     let table = ["| 甲 | 乙 | 丙 |", "| --- | :-: | --- |", "| A2 | B2 | C2 |", "|A|`b|c`", "|a\\|b||", "| 1 | 2 | 3 | 4 |", "|x"]
-    for seed in 0..<240 {
+    for seed in stride(from: part, to: 240, by: 4) {
       var g = Seeded(UInt64(seed + 1000))
       let r = Rig("前\n" + table.joined(separator: "\n") + (seed % 2 == 0 ? "\n后" : ""))
       let start = r.d.string
@@ -448,12 +458,12 @@ func registerEditorTests() {
       while r.d.history.canRedo { r.redo() }
       try equal(r.d.string, end, "seed \(seed): all redone")
     }
-  }
-  check("random: 60 × 80 inputs, what shows as a fresh view would show it, all of it undone and redone") {
+  } }
+  for part in 0..<4 { check("random \(part + 1)/4: 60 × 80 inputs, what shows as a fresh view would show it, all of it undone and redone") {
     let keys: [Selector] = ["moveLeft:", "moveRight:", "moveUp:", "moveDown:", "moveRightAndModifySelection:", "moveLeftAndModifySelection:", "moveDownAndModifySelection:", "moveToBeginningOfLine:", "moveToEndOfLine:"].map { Selector($0) }
     let edits: [Selector] = ["insertNewline:", "insertLineBreak:", "insertTab:", "insertBacktab:", "deleteBackward:", "deleteBackward:", "deleteForward:"].map { Selector($0) }
     let bits = ["a", " ", "*", "**", "`", "|", "[", "](u)", "#", "- ", "1. ", "~~", "。", "字", "👩🏽‍💻", "| x | y |", "> ", "---", "\t"]
-    for seed in 0..<60 {
+    for seed in stride(from: part, to: 60, by: 4) {
       var g = Seeded(UInt64(seed))
       let r = Rig(seed % 3 == 0 ? "" : mixed)
       let start = r.d.string
@@ -494,5 +504,5 @@ func registerEditorTests() {
       try equal(r.d.string, end, "seed \(seed): all redone")
       try r.check("seed \(seed), redone")
     }
-  }
+  } }
 }

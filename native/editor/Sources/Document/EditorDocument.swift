@@ -48,7 +48,7 @@ final class EditorDocument {
       sel = NSRange(location: a, length: b - a)
     }
     let after = Place(selection: sel, backward: backward, cell: cell)
-    history.record(changes, kind, before: before, after: after, now: clock())
+    history.record(changes, kind, before: before, after: after, dot: e.range.location > 0 && text.character(at: e.range.location - 1) == 0x2E, now: clock())
     revision += 1
     view?.documentChanged(lines, place: after)
   }

@@ -119,6 +119,8 @@ final class Tables {
   }
 
   func go(_ c: CellPlace, all: Bool = true) {
+    // (what is being composed in another cell of its row moves it)
+    cell.endComposing()
     guard let s = spot(c) else { return }
     enter(Place(selection: NSRange(location: s.words.location, length: 0), cell: c), all: all)
   }

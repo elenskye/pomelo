@@ -6,20 +6,31 @@ import AppKit
 /// Lies over the page where the article is; follows the web view when the window changes.
 final class EditorHost: NSView {
   let editor: EditorView
-  unowned let web: NSView
+  weak var web: NSView?
   /// What had the keyboard when it was covered (the body, or the cell).
   weak var held: NSView?
+  /// Hidden while something of the page's lies over it, or while the page shows no article.
+  var covered = false { didSet { isHidden = covered || away } }
+  var away = false { didSet { isHidden = covered || away } }
   init(_ web: NSView, _ editor: EditorView) {
     (self.web, self.editor) = (web, editor)
     super.init(frame: .zero)
     addSubview(editor)
-    editor.shortcut = { [unowned self] e in self.web.keyDown(with: e) }
+    editor.shortcut = { [weak self] e in self?.web?.keyDown(with: e) }
     web.superview!.addSubview(self, positioned: .above, relativeTo: web)
   }
   required init?(coder: NSCoder) { fatalError() }
   override var isFlipped: Bool { true }
 
   func lay(_ r: NSRect) {
+    // the page has no room for it now (another tab): out of the way, laid out as it was
+    let away = r.width <= 0 || r.height <= 0
+    if away {
+      editor.finish()
+      if let v = window?.firstResponder as? NSView, v.isDescendant(of: self) { window?.makeFirstResponder(web) }
+    }
+    self.away = away
+    guard !away, let web else { return }
     // the web view may or may not be flipped: go through its own coordinates
     let y = web.isFlipped ? r.minY : web.bounds.height - r.maxY
     frame = web.convert(NSRect(x: r.minX, y: y, width: r.width, height: r.height), to: superview)
@@ -67,7 +78,7 @@ public func editorFree(_ s: UnsafeMutableRawPointer?) { free(s) }
 public func editorFocus(_ p: UnsafeMutableRawPointer, _ on: Bool) -> Bool {
   let h = host(p)
   guard let w = h.window else { return false }
-  let to: NSView = on ? h.editor.text : h.web
+  guard let to: NSView = on ? h.editor.text : h.web else { return false }
   return w.makeFirstResponder(to) && w.firstResponder === to
 }
 /// Something of the page's is about to lie over the article: whatever is being composed is finished, a picture of what
@@ -76,20 +87,26 @@ public func editorFocus(_ p: UnsafeMutableRawPointer, _ on: Bool) -> Bool {
 public func editorCover(_ p: UnsafeMutableRawPointer, _ on: Bool) -> UnsafeMutablePointer<CChar>? {
   let h = host(p)
   if on {
-    guard !h.isHidden else { return nil }
+    guard !h.covered else { return nil }
     let had = h.window?.firstResponder as? NSView
     h.held = had?.isDescendant(of: h) == true ? had : nil
     h.editor.finish()
+    if h.away {
+      h.covered = true
+      return nil
+    }
     if h.held != nil { h.window?.makeFirstResponder(h.web) }
+    // the picture is of an article nobody is writing in: no marks
+    h.editor.text.showMarks()
     var out: String?
     if let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) {
       h.effectiveAppearance.performAsCurrentDrawingAppearance { h.cacheDisplay(in: h.bounds, to: rep) }
       out = rep.representation(using: .png, properties: [:])?.base64EncodedString()
     }
-    h.isHidden = true
+    h.covered = true
     return out.flatMap(give)
   }
-  h.isHidden = false
+  h.covered = false
   if let v = h.held { h.window?.makeFirstResponder(v.isDescendant(of: h) ? v : h.editor.text) }
   h.held = nil
   return nil

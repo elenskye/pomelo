@@ -41,8 +41,8 @@ final class EditorView: NSScrollView {
   /// True: it was one of those.
   func gaveAway(_ e: NSEvent) -> Bool {
     guard let shortcut, e.modifierFlags.contains(.command), let c = e.charactersIgnoringModifiers?.unicodeScalars.first, (0x21...0x7E).contains(c.value) else { return false }
-    // (nothing left to undo: not the page's to undo either)
-    if e.charactersIgnoringModifiers?.lowercased() == "z" { return true }
+    // the text's own, when they have nothing to do (their menu items are off then): not the page's either
+    if "zxcva".contains(e.charactersIgnoringModifiers?.lowercased() ?? "") { return true }
     finish()
     shortcut(e)
     return true

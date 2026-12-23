@@ -53,9 +53,9 @@ struct History {
   /// A key went down with nothing being composed: the next write began here.
   mutating func keyStart(_ now: TimeInterval) { keyAt = now }
   /// The caret was moved by hand (or anything else that ends the run).
-  mutating func cut() { open = nil }
+  mutating func cut() { _ = stop() }
 
-  mutating func record(_ changes: [Change], _ kind: EditKind, before: Place, after: Place, now: TimeInterval) {
+  mutating func record(_ changes: [Change], _ kind: EditKind, before: Place, after: Place, dot: Bool = false, now: TimeInterval) {
     let first = changes[0]
     let began = keyAt ?? now
     keyAt = nil
@@ -64,7 +64,7 @@ struct History {
     let seen = { (s: String) in after.cell == nil ? s : CellText(s).words }
     let written = seen(kind == .delete ? first.old : first.new)
     let newline = kind == .type && written.contains("\n")
-    if let run = open, kind != .other, !newline, run.kind == kind, run.count < Self.full, began - run.at <= Self.pause, var last = past.last {
+    if let run = open, kind != .other, !newline, run.kind == kind, run.count < Self.full, began - run.at <= Self.pause, var last = past.last, last.after == before {
       last.changes = Self.joined(last.changes, changes)
       last.after = after
       past[past.count - 1] = last
@@ -74,16 +74,14 @@ struct History {
       if past.count > Self.limit { past.removeFirst() }
       open = kind == .other || newline ? nil : (kind, written.count, now)
     }
-    if kind == .type, ends(first, changes: past[past.count - 1].changes) { open = nil }
+    if kind == .type, ends(first, dot: dot) { open = nil }
   }
 
-  /// The run ends with what was just written: 。！？!? or the space of `. `.
-  private func ends(_ c: Change, changes: [Change]) -> Bool {
+  /// The run ends with what was just written: 。！？!? or the space of `. ` (`dot`: right before it).
+  private func ends(_ c: Change, dot: Bool) -> Bool {
     guard let last = c.new.last else { return false }
     if "。！？!?".contains(last) { return true }
-    if last != " " { return false }
-    let run = changes.last { $0.at <= c.at && $0.new.hasSuffix(c.new) }?.new ?? c.new
-    return run.hasSuffix(". ")
+    return last == " " && (c.new.count > 1 ? c.new.hasSuffix(". ") : dot)
   }
 
   /// Typing on where the last change ended (or deleting back from where it began) grows it; else one more change.
