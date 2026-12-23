@@ -18,6 +18,7 @@ use super::common::{self, err, NOW};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 
 pub const TAG_MAX: usize = 50;
 
@@ -137,19 +138,31 @@ pub fn mask_code(text: &str) -> String {
     out
 }
 
+/// A Markdown text's tags, and the pairs of marks (`**…**`, `==…==` …) in it, an outer one before those in it.
+fn marked_tokens(text: &str) -> (Vec<Token>, Vec<scan::Found>) {
+    use scan::Kind;
+    let (mut out, mut pairs) = (Vec::new(), Vec::new());
+    if text.contains('#') {
+        scan::walk(text, &mut |f, link, _| match f.kind {
+            Kind::Tag if !link => {
+                let tag = text[f.words.clone()].trim_end_matches('/');
+                if valid_tag(tag) {
+                    out.push(Token { hash: f.all.start, end: f.all.end, tag: tag.to_string() });
+                }
+            }
+            Kind::Bold | Kind::Strike | Kind::Highlight | Kind::Italic | Kind::Underline => pairs.push(f.clone()),
+            _ => {}
+        });
+    }
+    (out, pairs)
+}
+
 pub fn tokens(text: &str, markdown: bool) -> Vec<Token> {
+    if markdown {
+        return marked_tokens(text).0;
+    }
     if !text.contains('#') {
         return vec![];
-    }
-    if markdown {
-        let mut out = Vec::new();
-        scan::walk(text, &mut |f, link, _| {
-            let tag = text[f.words.clone()].trim_end_matches('/');
-            if f.kind == scan::Kind::Tag && !link && valid_tag(tag) {
-                out.push(Token { hash: f.all.start, end: f.all.end, tag: tag.to_string() });
-            }
-        });
-        return out;
     }
     let mut out = Vec::new();
     let mut prev: Option<char> = None;
@@ -189,32 +202,50 @@ pub fn tags_in(text: &str, markdown: bool) -> Vec<String> {
 }
 
 /// `text` without the tags at or under `root`: one space next to each goes with it, and a line (or
-/// list item) left with nothing goes too.
+/// list item) left with nothing goes too, and so does a pair of marks (`**#tag**`).
 pub fn strip_tag(text: &str, root: &str, markdown: bool) -> String {
     let mut lines = Vec::new();
-    let mut all = tokens(text, markdown).into_iter().filter(|t| under(&t.tag, root)).peekable();
+    let (all, pairs) = if markdown { marked_tokens(text) } else { (tokens(text, false), vec![]) };
+    let mut all = all.into_iter().filter(|t| under(&t.tag, root)).map(|t| t.hash..t.end).peekable();
+    let mut pairs = pairs.into_iter().peekable();
     let mut at = 0;
     for line in text.split('\n') {
         let from = at;
         at += line.len() + 1;
-        let toks: Vec<Token> = std::iter::from_fn(|| all.next_if(|t| t.hash < at)).map(|t| Token { hash: t.hash - from, end: t.end - from, ..t }).collect();
-        if toks.is_empty() {
+        let mut cuts: Vec<Range<usize>> = std::iter::from_fn(|| all.next_if(|t| t.start < at)).map(|t| t.start - from..t.end - from).collect();
+        let marks: Vec<(Range<usize>, Range<usize>)> = std::iter::from_fn(|| pairs.next_if(|p| p.all.start < at)).map(|p| (p.all.start - from..p.all.end - from, p.words.start - from..p.words.end - from)).collect();
+        if cuts.is_empty() {
             lines.push(line.to_string());
             continue;
         }
+        // marks with no other words between them go with the tags, from the inside out
+        for (whole, words) in marks.iter().rev() {
+            let i = cuts.partition_point(|c| c.start < words.start);
+            let j = i + cuts[i..].partition_point(|c| c.end <= words.end);
+            let mut rest = words.start;
+            if i < j && cuts[i..j].iter().all(|c| line[std::mem::replace(&mut rest, c.end)..c.start].trim().is_empty()) && line[rest..words.end].trim().is_empty() {
+                cuts.splice(i..j, [whole.clone()]);
+            }
+        }
+        let (starts, ends): (HashSet<usize>, HashSet<usize>) = marks.iter().map(|(_, words)| (words.start, words.end)).unzip();
         let mut out = String::with_capacity(line.len());
-        let mut last = 0;
-        for t in toks {
-            let (mut a, mut b) = (t.hash, t.end);
-            match line[b..].chars().next() {
-                Some(c) if c.is_whitespace() => b += c.len_utf8(),
-                _ => {
-                    if let Some(c) = line[last..a].chars().next_back().filter(|c| c.is_whitespace()) {
-                        a -= c.len_utf8();
-                    }
-                }
+        let (mut last, mut opens) = (0, false);
+        for Range { start: mut a, end: mut b } in cuts {
+            // right after an opening mark, right before a closing one: no space may be left there, the marks would be none
+            opens = starts.contains(&a) || (opens && a == last);
+            let closes = ends.contains(&b);
+            let after = &line[b..];
+            if opens {
+                b = line.len() - after.trim_start().len();
+            } else if let Some(c) = after.chars().next().filter(|c| c.is_whitespace()) {
+                b += c.len_utf8();
+            } else if let Some(c) = line[last..a].chars().next_back().filter(|c| c.is_whitespace()) {
+                a -= c.len_utf8();
             }
             out.push_str(&line[last..a]);
+            if closes {
+                out.truncate(out.trim_end().len());
+            }
             last = b;
         }
         out.push_str(&line[last..]);
@@ -648,6 +679,44 @@ mod tests {
         assert_eq!(replace_tag(&t, "a", "z", true), format!("#z 正文 {file} #z/b"));
         assert_eq!(strip_tag(&t, "a", true), format!("正文 {file}"));
         assert_eq!(strip_tag(&format!("{file} #1.pdf](x"), "1.pdf](x", true), file);
+    }
+
+    #[test]
+    fn a_tag_goes_with_marks_around_nothing_else() {
+        for (from, to) in [
+            ("前 **#a** 后", "前 后"),
+            ("前**#a**后", "前后"),
+            ("前 __#a__ ==#a== ==🟢#a== ==🟢 #a== ~~#a~~ ~#a~ _#a_ 后", "前 后"),
+            ("**==#a==** 后 _**#a/b/**_ ~~==**#a**==~~", "后"),
+            // several of them, the marks' other words
+            ("**#a #a/b　#a** 后", "后"),
+            ("**#a 今天**", "**今天**"),
+            ("**#a 　 今天**", "**今天**"),
+            ("**#a  #a/b  今天  #a  #a**，==今天  #a==", "**今天**，==今天=="),
+            ("**今天 #a 明天**", "**今天 明天**"),
+            ("**==#a== 今天 ~~#a~~** 后", "**今天** 后"),
+            ("**==#a 今天==** **_今天_ #a**", "**==今天==** **_今天_**"),
+            ("**#a #b** #a", "**#b**"),
+            // alone in its line, its item, its cell
+            ("一\n**#a**\n- ==#a==\n1. ~~#a~~\n二", "一\n二"),
+            ("| **#a** | **#a<br>乙** |\n|---|---|", "| | **<br>乙** |\n|---|---|"),
+            // not a tag: in the page's reading too
+            ("***#a*** `**#a**` **\\#a** [**#a**](b)", "***#a*** `**#a**` **\\#a** [**#a**](b)"),
+        ] {
+            assert_eq!(strip_tag(from, "a", true), to, "{from}");
+        }
+        assert_eq!(replace_tag("**#a** ==#a/b 今天==", "a", "z", true), "**#z** ==#z/b 今天==");
+        // a note's marks aren't read
+        assert_eq!(strip_tag("** #a ** 后", "a", false), "** ** 后");
+        // whatever the marks around it, none that held other words comes apart
+        for open in ["**", "__", "~~", "==", "~", "_", "*", "==🔴", "**==", "~~_"] {
+            let close: String = open.replace('🔴', "").chars().rev().collect();
+            for words in ["#a 今", "今 #a", "#a 今 #a", "  今 #a", "#a  今", "#a #a 今 #a  #a", "#a 今 #a 天"] {
+                let text = format!("前 {open}{}{close} 后", words.trim_start());
+                let left = strip_tag(&text, "a", true);
+                assert!(marked_tokens(&format!("{left} #x")).1.len() == marked_tokens(&text).1.len() && !left.contains("#a"), "{text} -> {left}");
+            }
+        }
     }
 
     #[test]
