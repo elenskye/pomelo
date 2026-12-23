@@ -278,6 +278,19 @@ func registerSystemTests() {
     try equal(r.t.roomSize(r.t.map.tables[0])!.height, low, "the first one's room")
     try r.check("in the other one")
   }
+  check("cell: ⇧← and ⇧→ take whole letters") {
+    for word in ["😀", "👩🏽‍💻", "e\u{301}", "🇨🇳"] {
+      let r = Rig("| 甲 |\n| --- |\n|  |")
+      r.editor.tables.go(CellPlace(table: 0, row: 1, column: 0))
+      r.type("字")
+      r.word("biaoqing", word)
+      r.key(Selector(("moveLeftAndModifySelection:")))
+      try equal(r.d.text.substring(with: r.cell.place.selection), word, "⇧← over \(word)")
+      r.key(Selector(("moveLeft:")))
+      r.key(Selector(("moveRightAndModifySelection:")))
+      try equal(r.d.text.substring(with: r.cell.place.selection), word, "⇧→ over \(word)")
+    }
+  }
   check("system: two places at once: what stands between stays to the letter") {
     let text = "a\n\n1. A\n8. B\n\nb"
     for how in 0..<4 {

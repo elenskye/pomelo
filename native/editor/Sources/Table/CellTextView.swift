@@ -401,6 +401,9 @@ final class CellTextView: NSTextView {
   }
   private func extend(_ forward: Bool) {
     tables?.clearPick()
+    // (what is written moves the caret without a word to `setSelectedRanges`)
+    let r = selectedRange()
+    if r.length == 0 || r.location != anchor && NSMaxRange(r) != anchor { anchor = r.location }
     let a = anchor, h = textStorage!.step(head, forward)
     setSelectedRange(NSRange(location: min(a, h), length: abs(a - h)))
     anchor = a
