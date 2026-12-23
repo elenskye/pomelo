@@ -1,18 +1,19 @@
 // Tables in the text: each is one attachment there (TableRoom) with a TableGrid lying over it; at most one cell in the whole
-// article has a text view (CellTextView), moved to the cell being written. Phase 2–3 of docs/editor/plan.md: enough to try
-// 拼音, Tab and one history across the body and a cell; picking several cells, dragging columns, sideways scrolling are Phase 4.
+// article has a text view (CellTextView), moved to the cell being written.
 import AppKit
 
 final class Tables {
   unowned let body: EditorTextView
-  private var grids: [TableGrid] = []
+  private(set) var grids: [TableGrid] = []
   let cell: CellTextView
+  private(set) var picked: CellPick?
   private(set) var active: (grid: TableGrid, place: CellPlace)?
 
   init(_ body: EditorTextView) {
     self.body = body
     cell = CellTextView(body.document, body.styler.theme)
     cell.tables = self
+    body.tables = self
     body.tableSize = { [unowned self] b in self.size(b) }
     body.tablesChanged = { [unowned self] in self.lay() }
     body.enterCell = { [unowned self] p in self.enter(p) }
@@ -22,23 +23,30 @@ final class Tables {
     lay()
   }
 
-  /// Measured once for the same Markdown: a key pressed in the body asks for every table's.
-  private var shapes: [NSString: TableGrid.Shape] = [:]
-  private var asked: Set<NSString> = []
+  private let measure = TableMeasure()
+  private var shapes: [Int: TableGrid.Shape] = [:]
+  private var revision = -1
   func shape(_ block: Int) -> TableGrid.Shape {
-    let p = body.document.parsed, lines = p.blocks[block].lines
-    let from = p.starts[lines.lowerBound]
-    let key = p.string.substring(with: NSRange(location: from, length: NSMaxRange(p.lineRange(lines.upperBound - 1)) - from)) as NSString
-    asked.insert(key)
-    if let s = shapes[key] { return s }
-    let s = TableGrid.measure(p, block, body.styler.theme)
-    shapes[key] = s
+    let p = body.document.parsed
+    if revision != body.document.revision { revision = body.document.revision; shapes.removeAll() }
+    let table = p.starts[p.blocks[block].lines.lowerBound]
+    let preview = grids.first(where: { $0.table == table })?.preview
+    var s: TableGrid.Shape
+    if preview != nil { s = measure.measure(p, block, body.styler.theme, preview: preview) }
+    else if let cached = shapes[block] { s = cached }
+    else { s = measure.measure(p, block, body.styler.theme); shapes[block] = s }
+    if let a = active, a.place.table == table, cell.hasMarkedText(), s.heights.indices.contains(a.place.row) {
+      s.heights[a.place.row] = max(s.heights[a.place.row], cell.measuredHeight())
+    }
     return s
   }
   private func size(_ block: Int) -> NSSize {
     let g = shape(block)
-    return NSSize(width: g.widths.reduce(0, +) + 1, height: g.heights.reduce(0, +) + 1)
+    let available = max(1, body.bounds.width - body.textContainerInset.width * 2 - body.styler.theme.gutter)
+    return NSSize(width: min(available, g.widths.reduce(0, +) + 1), height: g.heights.reduce(0, +) + 1)
   }
+
+  func resize() { body.resizeTables(); lay() }
 
   /// One grid per table, over its room; the cell's text view stays in the grid it is in.
   func lay() {
@@ -53,14 +61,22 @@ final class Tables {
       g.show(shape(q.block), q.source.location, body.styler.theme)
       g.frame = body.tableFrame(q)
     }
-    shapes = shapes.filter { asked.contains($0.key) }
-    asked = []
+    positionCell()
+  }
+  func positionCell() {
     if let a = active {
-      guard let q = pieces.firstIndex(where: { $0.source.location == a.place.table }), let r = grids[q].rect(a.place.row, a.place.column) else { return leave() }
+      guard let q = body.map.pieces.firstIndex(where: { $0.source.location == a.place.table }), let r = grids[q].rect(a.place.row, a.place.column) else { return leave() }
       active = (grids[q], a.place)
-      if cell.superview !== grids[q] { grids[q].addSubview(cell) }
+      if cell.superview !== grids[q] { grids[q].addSubview(cell, positioned: .below, relativeTo: nil) }
       cell.frame = r.insetBy(dx: TableGrid.pad, dy: 0)
     }
+  }
+
+  func revealCaret() {
+    guard let a = active, cell.superview === a.grid, cell.selectedRange().length == 0 else { return }
+    let x = a.grid.convert(cell.caretPoint(cell.selectedRange().location), from: cell).x
+    if x < 0 { a.grid.scroll(to: a.grid.offset + x - TableGrid.pad) }
+    else if x > a.grid.bounds.width { a.grid.scroll(to: a.grid.offset + x - a.grid.bounds.width + TableGrid.pad) }
   }
 
   /// Into a cell (`p.cell`), its words picked as `p.selection` says (in the text; nil: all of them).
@@ -71,6 +87,9 @@ final class Tables {
       leave()
       return body.go(Place(selection: p.selection, backward: p.backward))
     }
+    clearPick()
+    if active?.place != c { body.clearForCell(c.table) }
+    if i >= grids.count { lay() }
     active = (grids[i], c)
     if cell.holds(c) {
       cell.again()
@@ -82,12 +101,16 @@ final class Tables {
     lay()
     if cell.window?.firstResponder !== cell { cell.window?.makeFirstResponder(cell) }
     cell.pick(all ? nil : p.selection)
+    grids[i].reveal(c)
+    revealCaret()
+    if let box = grids[i].rect(c.row, c.column) { body.scrollToVisible(grids[i].convert(box.intersection(grids[i].bounds), to: body)) }
   }
 
   /// No cell is being written any more; the keyboard, if it was in one, is the body's.
   func leave() {
     guard active != nil else { return }
     active = nil
+    clearPick()
     cell.forget()
     if cell.window?.firstResponder === cell { cell.window?.makeFirstResponder(body) }
     cell.removeFromSuperview()
@@ -118,6 +141,14 @@ final class Tables {
     return s
   }
 
+  func alignment(_ c: CellPlace) -> TableColumn.Align? {
+    let p = body.document.parsed
+    let first = p.lineIndex(at: c.table)
+    guard first + 1 < p.lines.count else { return nil }
+    let columns = tableColumns(p.string.substring(with: p.lineRange(first + 1)) as NSString)
+    return c.column < columns.count ? columns[c.column].align : nil
+  }
+
   func go(_ c: CellPlace, all: Bool = true) {
     // (what is being composed in another cell of its row moves it)
     cell.endComposing()
@@ -136,6 +167,7 @@ final class Tables {
     guard let c = active?.place else { return }
     cell.endComposing()
     body.document.history.cut()
+    clearPick()
     let n = size(of: c.table)
     if back {
       if c.column > 0 { go(CellPlace(table: c.table, row: c.row, column: c.column - 1)) } else if c.row > 0 { go(CellPlace(table: c.table, row: c.row - 1, column: n.columns - 1)) }
@@ -148,334 +180,141 @@ final class Tables {
     }
   }
   func addRow(after c: CellPlace, columns: Int) {
-    let p = body.document.parsed
-    let line = p.lineIndex(at: c.table) + (c.row == 0 ? 1 : c.row + 1)
-    let end = NSMaxRange(p.lineRange(line))
-    let row = "\n|" + String(repeating: "  |", count: columns)
-    body.document.edit(TextEdit(range: NSRange(location: end, length: 0), text: row, selection: NSRange(location: end + 3, length: 0)), .other, before: cell.place, cell: CellPlace(table: c.table, row: c.row + 1, column: 0))
+    guard var edit = tableChange(body.document.parsed, c, .rowBelow) else { return }
+    let next = CellPlace(table: c.table, row: c.row + 1, column: 0)
+    var p = body.document.parsed
+    for piece in edit.pieces.reversed() { _ = p.replace(piece.range, with: piece.text) }
+    let line = p.lineIndex(at: c.table) + next.row + 1
+    let spot = CellSpot(p.string.substring(with: p.lineRange(line)) as NSString, 0)
+    edit.place = Place(selection: NSRange(location: p.starts[line] + spot.words.location, length: 0), cell: next)
+    body.document.edit(edit, before: cell.place)
   }
-}
 
-/// A table as drawn: lines, the head's ground, the words of every cell but the one being written.
-final class TableGrid: NSView {
-  static let pad: CGFloat = 10
-  struct Shape { var widths: [CGFloat]; var heights: [CGFloat]; var words: [[String]] }
-  unowned let tables: Tables
-  private var shape = Shape(widths: [], heights: [], words: [])
-  private var theme = Theme()
-  private var table = 0
-
-  init(_ t: Tables) {
-    tables = t
-    super.init(frame: .zero)
-  }
-  required init?(coder: NSCoder) { fatalError() }
-  override var isFlipped: Bool { true }
-
-  static func measure(_ p: ParsedText, _ block: Int, _ theme: Theme) -> Shape {
-    let lines = p.blocks[block].lines
-    var words: [[String]] = []
-    for i in lines where i != lines.lowerBound + 1 {
-      let l = p.string.substring(with: p.lineRange(i)) as NSString
-      words.append(cellSpans(l).map { CellText(l.substring(with: $0.words)).words.trimmingCharacters(in: .whitespaces) })
+  func change(_ c: CellPlace, _ op: TableOp) {
+    cell.endComposing()
+    guard var edit = tableChange(body.document.parsed, c, op) else { return }
+    let before = active == nil ? body.place : cell.place
+    if case .width = op, let a = active, a.place.table == c.table {
+      let delta = edit.pieces.filter { NSMaxRange($0.range) <= before.selection.location }.reduce(0) { $0 + $1.text.utf16.count - $1.range.length }
+      edit.place = Place(selection: NSRange(location: before.selection.location + delta, length: before.selection.length), backward: before.backward, cell: a.place)
     }
-    let n = max(1, words.map(\.count).max() ?? 1)
-    var widths = [CGFloat](repeating: 0, count: n)
-    for (r, row) in words.enumerated() {
-      for (c, w) in row.enumerated() { widths[c] = max(widths[c], (w as NSString).size(withAttributes: [.font: theme.body(bold: r == 0)]).width) }
-    }
-    widths = widths.map { min(theme.size * 24, max(theme.size * 3, ($0 + pad * 2 + 2).rounded(.up))) }
-    let line = theme.lineHeight()
-    let heights = words.enumerated().map { r, row in
-      row.enumerated().map { c, w in
-        ceil((w as NSString).boundingRect(with: NSSize(width: widths[c] - pad * 2, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], attributes: attributes(theme, head: r == 0)).height)
-      }.max().map { max($0, line) + 6 } ?? line + 6
-    }
-    return Shape(widths: widths, heights: heights, words: words)
+    clearPick()
+    body.document.history.cut()
+    body.document.edit(edit, before: before)
   }
-  static func attributes(_ theme: Theme, head: Bool) -> [NSAttributedString.Key: Any] {
-    let s = NSMutableParagraphStyle()
-    s.minimumLineHeight = theme.lineHeight()
-    s.maximumLineHeight = theme.lineHeight()
-    let f = theme.body(bold: head)
-    return [.font: f, .foregroundColor: theme.text, .paragraphStyle: s, .baselineOffset: (theme.lineHeight() - (f.ascender - f.descender)) / 2]
+  func operations(_ c: CellPlace) -> [(String, TableOp)] {
+    var ops: [(String, TableOp)] = [("上面加一行", .rowAbove), ("下面加一行", .rowBelow), ("左边加一列", .columnLeft), ("右边加一列", .columnRight), ("左对齐", .align(.left)), ("居中", .align(.center)), ("右对齐", .align(.right))]
+    if grids.first(where: { $0.table == c.table })?.shape.columns.contains(where: { $0.width != nil }) == true { ops.append(("自动列宽", .autoWidths)) }
+    if c.row > 0 { ops.append(("删掉这一行", .deleteRow)) }
+    if size(of: c.table).columns > 1 { ops.append(("删掉这一列", .deleteColumn)) }
+    ops.append(("删掉表格", .deleteTable))
+    return ops
   }
-
-  func show(_ shape: Shape, _ table: Int, _ theme: Theme) {
-    (self.shape, self.table, self.theme) = (shape, table, theme)
-    needsDisplay = true
+  func newline() {
+    guard let c = active?.place else { return }
+    cell.endComposing()
+    clearPick()
+    body.document.history.cut()
+    let n = size(of: c.table)
+    if c.row < n.rows - 1 { go(CellPlace(table: c.table, row: c.row + 1, column: c.column)) }
+    else if let edit = leaveEmptyRow(body.document.parsed, c) { body.document.edit(edit, before: cell.place) }
+    else { addRow(after: c, columns: n.columns) }
   }
-  func rect(_ row: Int, _ column: Int) -> NSRect? {
-    guard row < shape.heights.count, column < shape.widths.count else { return nil }
-    return NSRect(x: shape.widths[..<column].reduce(0, +), y: shape.heights[..<row].reduce(0, +), width: shape.widths[column], height: shape.heights[row])
-  }
-
-  override func draw(_ dirty: NSRect) {
-    var y: CGFloat = 0
-    let line = theme.muted.withAlphaComponent(0.35)
-    for (r, h) in shape.heights.enumerated() {
-      defer { y += h }
-      guard y + h >= dirty.minY, y <= dirty.maxY else { continue }
-      if r == 0 { theme.muted.withAlphaComponent(0.14).setFill(); NSRect(x: 0, y: y, width: bounds.width, height: h).fill() }
-      var x: CGFloat = 0
-      for c in shape.widths.indices {
-        let writing = tables.active.map { $0.grid === self && $0.place.row == r && $0.place.column == c } ?? false
-        if !writing, c < shape.words[r].count {
-          (shape.words[r][c] as NSString).draw(with: NSRect(x: x + Self.pad, y: y + 3, width: shape.widths[c] - Self.pad * 2, height: h), options: [.usesLineFragmentOrigin], attributes: Self.attributes(theme, head: r == 0))
-        }
-        line.setFill()
-        NSRect(x: x, y: y, width: 1, height: h).fill()
-        x += shape.widths[c]
-      }
-      line.setFill()
-      NSRect(x: 0, y: y, width: bounds.width, height: 1).fill()
-    }
-    line.setFill()
-    NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
-    NSRect(x: bounds.width - 1, y: 0, width: 1, height: bounds.height).fill()
-  }
-
-  override func mouseDown(with e: NSEvent) {
-    let p = convert(e.locationInWindow, from: nil)
-    guard let c = cell(at: p) else { return }
-    tables.body.document.history.cut()
-    tables.go(c, all: false)
-    guard tables.active?.place == c else { return }
-    tables.cell.mouseDown(with: e)
-  }
-  func cell(at p: NSPoint) -> CellPlace? {
-    var y: CGFloat = 0
-    guard let r = shape.heights.firstIndex(where: { y += $0; return p.y < y }) else { return nil }
-    var x: CGFloat = 0
-    let c = shape.widths.firstIndex { x += $0; return p.x < x } ?? shape.widths.count - 1
-    return CellPlace(table: table, row: r, column: max(0, c))
-  }
-}
-
-/// The text view of the cell being written. Same bargain as the body: the system types, the document is told once nothing is
-/// being composed, and the history is the document's.
-final class CellTextView: NSTextView {
-  let document: EditorDocument
-  weak var tables: Tables?
-  private let theme: Theme
-  private(set) var at: CellPlace?
-  /// Its words in the text, and how they read.
-  private var span = NSRange()
-  private var text = CellText("")
-  private var before: Place?
-  private var ours = 0
-  private var typing = 0
-  private var dropping = false
-  /// (the document is told, and shows the cell again before it returns)
-  private var settling = false
-  var log: ((String) -> Void)?
-  var board = NSPasteboard.general
-
-  init(_ d: EditorDocument, _ theme: Theme) {
-    (document, self.theme) = (d, theme)
-    let storage = NSTextStorage(), layout = NSLayoutManager()
-    storage.addLayoutManager(layout)
-    let box = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
-    box.lineFragmentPadding = 0
-    box.widthTracksTextView = true
-    layout.addTextContainer(box)
-    super.init(frame: .zero, textContainer: box)
-    isRichText = false
-    allowsUndo = false
-    isAutomaticQuoteSubstitutionEnabled = false
-    isAutomaticDashSubstitutionEnabled = false
-    isAutomaticTextReplacementEnabled = false
-    isAutomaticSpellingCorrectionEnabled = false
-    isContinuousSpellCheckingEnabled = false
-    smartInsertDeleteEnabled = false
-    inlinePredictionType = .no
-    writingToolsBehavior = .none
-    drawsBackground = false
-    textContainerInset = NSSize(width: 0, height: 3)
-  }
-  required init?(coder: NSCoder) { fatalError() }
-  override init(frame: NSRect, textContainer: NSTextContainer?) { fatalError() }
-
-  /// (while composing: where that began — what is composed has no place in the text yet)
-  var place: Place {
-    if let before { return before }
-    let n = text.words.utf16.count, s = selectedRange(), from = min(s.location, n)
-    let r = text.source(NSRange(location: from, length: min(NSMaxRange(s), n) - from))
-    return Place(selection: NSRange(location: span.location + r.location, length: r.length), cell: at)
-  }
-
-  /// It is this cell, and nothing but what was written in it changed the text since: its own idea of where the words end is
-  /// the better one (spaces at their end count).
-  func holds(_ c: CellPlace) -> Bool { at == c && (settling || revision == document.revision) }
-  private var revision = -1
-  /// What was just written reads otherwise than it was typed (`<br>` is a break).
-  func again() { if let c = at, !same(string, text.words) { load(c, span) } }
-  func forget() {
-    (at, before) = (nil, nil)
-    span = NSRange()
-  }
-
-  func load(_ c: CellPlace, _ s: NSRange) {
-    at = c
-    span = s
-    revision = document.revision
-    text = CellText(document.text.substring(with: s))
-    ours += 1
-    let look = TableGrid.attributes(theme, head: c.row == 0)
-    if !same(string, text.words) { textStorage!.setAttributedString(NSAttributedString(string: text.words, attributes: look)) }
-    typingAttributes = look
-    ours -= 1
-    before = nil
-  }
-  func pick(_ r: NSRange?) {
-    let n = textStorage!.length
-    ours += 1
-    if let r {
-      let a = min(n, text.display(r.location - span.location)), b = min(n, text.display(NSMaxRange(r) - span.location))
-      setSelectedRange(NSRange(location: a, length: max(0, b - a)))
-    } else {
-      setSelectedRange(NSRange(location: 0, length: n))
-    }
-    ours -= 1
-  }
-
-  override func setSelectedRanges(_ r: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
-    super.setSelectedRanges(r, affinity: affinity, stillSelecting: stillSelecting)
-    if ours == 0, typing == 0, !hasMarkedText() { document.history.cut() }
-  }
-
-  private func system(_ run: () -> Void) {
-    if before == nil { before = place }
-    typing += 1
-    run()
-    typing -= 1
-    settle()
-  }
-  /// What changed in the cell, and only that, into the text.
-  func settle() {
-    guard !dropping, !settling, !hasMarkedText(), let c = at else { return }
-    let was = before ?? place
-    before = nil
-    let new = string as NSString, old = text.words as NSString
-    guard !same(string, text.words) else { return }
-    let p = document.parsed
-    let (a, b) = common(old, new)
-    let line = p.lineIndex(at: min(span.location, p.string.length)), start = p.starts[line]
-    let gone = text.source(NSRange(location: a, length: old.length - a - b))
-    let inLine = { (r: NSRange) in NSRange(location: r.location - start, length: r.length) }
-    let caret = selectedRange().location
-    // the text must still have, right there, the words this began from
-    guard NSMaxRange(span) <= NSMaxRange(p.lineRange(line)), same(CellText(p.string.substring(with: span)).words, text.words),
-      let w = cellWrite(p.string.substring(with: p.lineRange(line)) as NSString, c.column, span: inLine(span), gone: NSRange(location: span.location - start + gone.location, length: gone.length), put: new.substring(with: NSRange(location: a, length: new.length - a - b)), words: string)
-    else {
-      log?("cell \(c): \(string.debugDescription) can't be written")
-      tables?.leave()
+  func horizontal(_ forward: Bool) {
+    guard let c = active?.place else { return }
+    clearPick()
+    body.document.history.cut()
+    body.goalX = nil
+    let n = size(of: c.table)
+    let index = c.row * n.columns + c.column + (forward ? 1 : -1)
+    if index < 0 || index >= n.rows * n.columns {
+      guard let q = body.map.pieces.first(where: { $0.source.location == c.table }) else { return }
+      out(forward ? NSMaxRange(q.source) : q.source.location)
       return
     }
-    span = NSRange(location: start + w.span.location, length: w.span.length)
-    let line2 = (p.string.substring(with: p.lineRange(line)) as NSString).replacingCharacters(in: w.range, with: w.text) as NSString
-    text = CellText(line2.substring(with: w.span))
-    let to = span.location + text.at[min(caret, text.at.count - 1)]
-    settling = true
-    defer { (settling, revision) = (false, document.revision) }
-    document.edit(TextEdit(range: NSRange(location: start + w.range.location, length: w.range.length), text: w.text, selection: NSRange(location: to, length: 0)), a + b == new.length ? .delete : .type, before: was, cell: c)
+    enterEdge(CellPlace(table: c.table, row: index / n.columns, column: index % n.columns), forward: forward)
   }
-
-  /// (see EditorTextView)
-  func endComposing() {
-    if hasMarkedText() {
-      unmarkText()
-      inputContext?.discardMarkedText()
+  func enterEdge(_ c: CellPlace, forward: Bool) {
+    guard let s = spot(c) else { return }
+    enter(Place(selection: NSRange(location: forward ? s.words.location : NSMaxRange(s.words), length: 0), cell: c))
+  }
+  func enterTable(_ table: Int, forward: Bool) {
+    let n = size(of: table)
+    enterEdge(CellPlace(table: table, row: forward ? 0 : n.rows - 1, column: forward ? 0 : n.columns - 1), forward: forward)
+  }
+  func verticalInto(_ table: Int, row: Int, x: CGFloat, down: Bool) {
+    guard let g = grids.first(where: { $0.table == table }) else { return }
+    let local = body.convert(NSPoint(x: x + body.textContainerOrigin.x, y: 0), to: g).x
+    guard let c = g.cell(at: NSPoint(x: local, y: g.rect(row, 0)!.midY)) else { return }
+    go(c, all: false)
+    cell.placeVertically(x: x, down: down)
+    body.goalX = x
+  }
+  func vertical(_ down: Bool, x: CGFloat) {
+    guard let c = active?.place, let q = body.map.pieces.first(where: { $0.source.location == c.table }) else { return }
+    let row = c.row + (down ? 1 : -1)
+    body.document.history.cut()
+    if row >= 0 && row < size(of: c.table).rows { verticalInto(c.table, row: row, x: x, down: down); return }
+    let edge = down ? NSMaxRange(q.source) : q.source.location
+    if down && edge == body.document.text.length {
+      body.document.edit(TextEdit(range: NSRange(location: edge, length: 0), text: "\n", selection: NSRange(location: edge + 1, length: 0)), .other, before: cell.place)
+    } else {
+      out(edge)
+      body.goalX = x
+      if down || edge > 0 { body.moveVerticalFromTable(down) }
     }
-    settle()
+    body.goalX = x
   }
-
-  override func insertText(_ s: Any, replacementRange r: NSRange) { system { super.insertText(s, replacementRange: r) } }
-  override func setMarkedText(_ s: Any, selectedRange a: NSRange, replacementRange r: NSRange) {
-    if typing == 0, hasMarkedText(), ((s as? NSAttributedString)?.string ?? s as? String ?? "").isEmpty { return emptied { super.setMarkedText(s, selectedRange: a, replacementRange: r) } }
-    system { super.setMarkedText(s, selectedRange: a, replacementRange: r) }
+  func pick(from: CellPlace, to: CellPlace) {
+    guard from.table == to.table, from != to else { clearPick(); return }
+    picked = CellPick(start: from, end: to)
+    cell.showPick(true)
+    active?.grid.needsDisplay = true
   }
-  override func unmarkText() { system { super.unmarkText() } }
-  override func didChangeText() {
-    super.didChangeText()
-    if typing == 0, ours == 0 { settle() }
+  func clearPick() {
+    guard picked != nil else { return }
+    picked = nil
+    cell.showPick(false)
+    active?.grid.needsDisplay = true
   }
-
-  /// ⌘Z while composing: only what is being composed goes.
-  private func dropComposition() {
-    emptied { inputContext?.discardMarkedText() }
-    document.history.cut()
+  func replacePick() {
+    guard picked != nil else { return }
+    clearPick()
+    cell.selectAll(nil)
+    body.document.history.cut()
   }
-  /// (see EditorTextView)
-  private func emptied(_ run: () -> Void) {
-    guard let was = before, let c = at else { return }
-    (typing, dropping) = (typing + 1, true)
-    run()
-    if hasMarkedText() { super.unmarkText() }
-    load(c, span)
-    pick(was.selection)
-    (typing, dropping) = (typing - 1, false)
-  }
-  @objc func undo(_ sender: Any?) {
-    if hasMarkedText() { return dropComposition() }
-    settle()
-    document.undo()
-  }
-  @objc func redo(_ sender: Any?) {
-    if hasMarkedText() { return }
-    settle()
-    document.redo()
-  }
-  override func resignFirstResponder() -> Bool {
-    if typing == 0 { endComposing() }
-    return super.resignFirstResponder()
-  }
-  override func validateUserInterfaceItem(_ i: NSValidatedUserInterfaceItem) -> Bool {
-    switch i.action {
-    case #selector(undo(_:)): return hasMarkedText() || document.history.canUndo
-    case #selector(redo(_:)): return !hasMarkedText() && document.history.canRedo
-    default: return super.validateUserInterfaceItem(i)
+  func erasePick() {
+    guard let pick = picked else { return }
+    if let edit = clearCells(body.document.parsed, pick.start.table, rows: pick.rows, columns: pick.columns, caret: pick.start) {
+      body.document.edit(edit, before: cell.place)
+      picked = pick
+      cell.showPick(true)
+      active?.grid.needsDisplay = true
     }
   }
+  @discardableResult func copyPick() -> Bool {
+    guard let pick = picked else { return false }
+    let copy = copiedCells(body.document.parsed, pick.start.table, rows: pick.rows, columns: pick.columns)
+    let item = NSPasteboardItem()
+    item.setString(copy.markdown, forType: .string)
+    item.setString(copy.html, forType: .html)
+    cell.board.clearContents()
+    return cell.board.writeObjects([item])
+  }
+  func selectBody(_ table: Int, down: Bool, point: NSPoint) {
+    guard let q = body.map.pieces.first(where: { $0.source.location == table }) else { return }
+    let edge = body.map.display(down ? q.source.location : NSMaxRange(q.source))
+    let target = body.place(at: point).0
+    clearPick()
+    leave()
+    body.selectAcrossTable(edge, target)
+  }
+}
 
-  override func keyDown(with e: NSEvent) {
-    if (enclosingScrollView as? EditorView)?.gaveAway(e) == true { return }
-    if !hasMarkedText() { document.keyStart() }
-    super.keyDown(with: e)
-  }
-  override func doCommand(by s: Selector) {
-    endComposing()
-    super.doCommand(by: s)
-  }
-  override func insertTab(_ s: Any?) { tables?.tab(false) }
-  override func insertBacktab(_ s: Any?) { tables?.tab(true) }
-  override func insertNewline(_ s: Any?) {
-    if NSApp.currentEvent?.type == .keyDown, NSApp.currentEvent?.modifierFlags.contains(.shift) == true { return insertText("\n", replacementRange: NSRange(location: NSNotFound, length: 0)) }
-    guard let c = at, let t = tables else { return }
-    endComposing()
-    document.history.cut()
-    let n = t.size(of: c.table)
-    if c.row < n.rows - 1 { t.go(CellPlace(table: c.table, row: c.row + 1, column: c.column)) } else { t.addRow(after: c, columns: n.columns) }
-  }
-  override func paste(_ s: Any?) {
-    guard let t = board.string(forType: .string) else { return }
-    endComposing()
-    document.history.cut()
-    insertText(t.split(whereSeparator: \.isNewline).joined(separator: " "), replacementRange: NSRange(location: NSNotFound, length: 0))
-    document.history.cut()
-  }
-  override func pasteAsPlainText(_ s: Any?) { paste(s) }
-  override func cut(_ s: Any?) {
-    endComposing()
-    super.cut(s)
-  }
-  override func selectAll(_ s: Any?) {
-    endComposing()
-    super.selectAll(s)
-  }
-  override func mouseDown(with e: NSEvent) {
-    endComposing()
-    super.mouseDown(with: e)
-    document.history.cut()
-  }
+struct CellPick: Equatable {
+  let start: CellPlace
+  let end: CellPlace
+  var rows: ClosedRange<Int> { min(start.row, end.row)...max(start.row, end.row) }
+  var columns: ClosedRange<Int> { min(start.column, end.column)...max(start.column, end.column) }
+  func contains(_ table: Int, _ row: Int, _ column: Int) -> Bool { start.table == table && rows.contains(row) && columns.contains(column) }
 }

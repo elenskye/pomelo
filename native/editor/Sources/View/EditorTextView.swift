@@ -22,13 +22,14 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// The caret is in the body: no cell is being written.
   var leaveCell: (() -> Void)?
   /// (the tests have one of their own)
-  var board = NSPasteboard.general
+  lazy var board = NSPasteboard.general
   var log: ((String) -> Void)?
 
   /// The end of the selection that moves, in the view; the other one stays.
   private(set) var head = 0
   private(set) var anchor = 0
-  private var goalX: CGFloat?
+  var goalX: CGFloat?
+  weak var tables: Tables?
   /// We are putting text or a selection in ourselves.
   private var ours = 0
   /// The system is typing: the selection it sets isn't the user's.
@@ -551,11 +552,22 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   override func deleteBackward(_ sender: Any?) {
     let r = selectedRange()
+    if r.length == 0, isTable(r.location - 1), let q = map.pieces.first(where: { map.display($0.source.location) == r.location - 1 }) {
+      if let change = tableChange(document.parsed, CellPlace(table: q.source.location, row: 0, column: 0), .deleteTable) { document.edit(change, before: place) }
+      return
+    }
+    if r.length == 0, r.location >= 2, isTable(r.location - 2), shown.character(at: r.location - 1) == 10, r.location == length || shown.character(at: r.location) != 10 {
+      return select(from: r.location - 1, to: r.location - 1)
+    }
     if r.length == 0, let e = deleteAtMarker(document.text, source.location) { return edit(e, .delete) }
     delete(r.length > 0 ? r : NSRange(location: step(r.location, false), length: r.location - step(r.location, false)))
   }
   override func deleteForward(_ sender: Any?) {
     let r = selectedRange()
+    if r.length == 0, isTable(r.location), let q = map.pieces.first(where: { map.display($0.source.location) == r.location }) {
+      if let change = tableChange(document.parsed, CellPlace(table: q.source.location, row: 0, column: 0), .deleteTable) { document.edit(change, before: place) }
+      return
+    }
     delete(r.length > 0 ? r : NSRange(location: r.location, length: step(r.location, true) - r.location))
   }
   private func delete(_ r: NSRange, _ kind: EditKind = .delete) {
@@ -593,8 +605,14 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private func moveBy(_ to: @escaping (Int, Bool) -> Int, _ forward: Bool, _ extend: Bool, close: Bool = false) {
     move(extend: extend, forward: forward, close: close) { (to($0, forward), .downstream) }
   }
-  override func moveLeft(_ s: Any?) { moveBy(step, false, false, close: true) }
-  override func moveRight(_ s: Any?) { moveBy(step, true, false, close: true) }
+  private func enterBesideTable(_ forward: Bool) -> Bool {
+    let r = selectedRange()
+    guard r.length == 0, let tables, isTable(forward ? r.location : r.location - 1) else { return false }
+    tables.enterTable(map.source(forward ? r.location : r.location - 1), forward: forward)
+    return true
+  }
+  override func moveLeft(_ s: Any?) { if !enterBesideTable(false) { moveBy(step, false, false, close: true) } }
+  override func moveRight(_ s: Any?) { if !enterBesideTable(true) { moveBy(step, true, false, close: true) } }
   override func moveLeftAndModifySelection(_ s: Any?) { moveBy(step, false, true) }
   override func moveRightAndModifySelection(_ s: Any?) { moveBy(step, true, true) }
   override func moveBackward(_ s: Any?) { moveLeft(s) }
@@ -678,12 +696,27 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       // the next line's first character is after this one's last (its line break too); the one before ends right before it
       let end = NSMaxRange(now.range)
       let next = down ? visualLine(shown.character(at: end) == 10 ? end + 1 : end, upstream: false) : visualLine(now.range.location - 1, upstream: false)
+      if !extend, isTable(next.range.location), let tables {
+        let table = map.source(next.range.location)
+        tables.verticalInto(table, row: down ? 0 : tables.size(of: table).rows - 1, x: x, down: down)
+        return
+      }
       (to, side) = nearest(x, in: next.range)
     }
     let keep = to != from
     goalX = x
     select(from: extend ? anchor : to, to: to, affinity: side, keepGoal: keep)
     scrollRangeToVisible(NSRange(location: head, length: 0))
+  }
+
+  func moveVerticalFromTable(_ down: Bool) { vertical(down, false) }
+  func clearForCell(_ table: Int) {
+    let at = map.display(table)
+    select(from: at, to: at, keepGoal: true)
+  }
+  func selectAcrossTable(_ a: Int, _ h: Int) {
+    window?.makeFirstResponder(self)
+    select(from: a, to: h)
   }
 
   /// The caret's x at `d`, in the container.

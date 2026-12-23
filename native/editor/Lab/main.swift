@@ -2,7 +2,8 @@
 // docs/editor/roadmap are passed here). A control socket in the user's temp folder lets a script read what the editor holds
 // between real key presses (native/keys posts those): one JSON line in, one out.
 //   {"do":"load","text":…} · state · place {"at":n} (screen point of a source offset) · select {"at":n,"len":n} · source {"id":…}
-//   cell {"row":r,"column":c} (screen rect) · scroll {"y":n} · shot {"path":…} · front · quit
+//   cell {table,row,column} · cellGlyph {table,row,column,at,len} · columnLine {table,column} (screen rects)
+//   tableScroll {table,x} · board (string and html) · scroll {"y":n} · shot {"path":…} · front · quit
 import AppKit
 import Carbon
 
@@ -37,9 +38,12 @@ var editor = EditorView(EditorDocument(CommandLine.arguments.dropFirst().first(w
 let window = NSWindow(contentRect: NSRect(x: 160, y: 120, width: 860, height: 720), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
 window.title = "Pomelo Editor Lab"
 var logged: [String] = []
+let board = NSPasteboard(name: NSPasteboard.Name("com.elenskye.pomelo.editor-lab.private"))
 
 func show(_ text: String) {
   editor = EditorView(EditorDocument(text))
+  editor.text.board = board
+  editor.tables.cell.board = board
   window.contentView = editor
   editor.text.log = { logged.append($0); if logged.count > 400 { logged.removeFirst() } }
   window.makeFirstResponder(editor.text)
@@ -92,6 +96,8 @@ func state() -> [String: Any] {
     out["agree"] = t.string == want + editor.document.text.substring(from: at)
   }
   if let c = p.cell { out["cell"] = [c.row, c.column] }
+  if let pick = editor.tables.picked { out["picked"] = [pick.rows.lowerBound, pick.columns.lowerBound, pick.rows.upperBound, pick.columns.upperBound] }
+  out["tableScroll"] = (editor.tables.active?.grid ?? editor.tables.grids.first)?.offset ?? 0
   if marked, let i = input {
     let r = i.markedRange()
     out["composing"] = (i.string as NSString).substring(with: r)
@@ -133,10 +139,16 @@ func run(_ q: [String: Any]) -> [String: Any] {
     var b = t.layout.boundingRect(forGlyphRange: g, in: t.textContainer!)
     b = b.offsetBy(dx: t.textContainerOrigin.x, dy: t.textContainerOrigin.y)
     return screen(b, t)
-  case "cell":
-    guard let q0 = t.map.pieces.dropFirst(int("table")).first, let g = t.subviews.compactMap({ $0 as? TableGrid }).first(where: { $0.frame.minY == t.tableFrame(q0).minY }), let r = g.rect(int("row"), int("column")) else { return ["error": "no such cell"] }
+  case "cell", "cellGlyph", "columnLine", "tableScroll":
+    guard let g = editor.tables.grids.dropFirst(int("table")).first else { return ["error": "no such table"] }
+    if q["do"] as? String == "tableScroll" { g.scroll(to: CGFloat(q["x"] as? Double ?? 0)); return state() }
+    let row = q["do"] as? String == "columnLine" ? 0 : int("row"), col = int("column")
+    guard let r = g.rect(row, col) else { return ["error": "no such cell"] }
+    if q["do"] as? String == "cellGlyph", let box = g.glyph(row, col, at: int("at"), len: max(1, int("len"))) { return screen(box, g) }
+    if q["do"] as? String == "columnLine" { return screen(NSRect(x: r.maxX, y: r.midY, width: 0, height: 0), g) }
     g.scrollToVisible(r)
     return screen(r, g)
+  case "board": return ["string": board.string(forType: .string) ?? "", "html": board.string(forType: .html) ?? ""]
   case "scroll": t.scroll(NSPoint(x: 0, y: int("y")))
   case "source": NSTextInputContext.current?.selectedKeyboardInputSource = q["id"] as? String
   case "front":

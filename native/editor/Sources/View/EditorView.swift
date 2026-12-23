@@ -54,6 +54,6 @@ final class EditorView: NSScrollView {
     if text.textContainerInset.width != side { text.textContainerInset = NSSize(width: side, height: 10) }
     text.minSize = NSSize(width: 0, height: contentSize.height)
     if text.frame.width != contentSize.width { text.setFrameSize(NSSize(width: contentSize.width, height: max(text.frame.height, contentSize.height))) }
-    tables.lay()
+    tables.resize()
   }
 }

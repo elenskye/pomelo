@@ -108,10 +108,11 @@ struct CellSpot: Equatable {
     }
     var end = line.length
     while end > 0, let u = UnicodeScalar(line.character(at: end - 1)), CharacterSet.whitespaces.contains(u) { end -= 1 }
+    // An unclosed last cell includes its trailing spaces; keep them inside that cell.
+    let closed = all.last.map { NSMaxRange($0.outer) < end } ?? true
+    if !closed { end = line.length }
     words = NSRange(location: end, length: 0)
     outer = words
-    // (its last cell may have no closing pipe)
-    let closed = all.last.map { NSMaxRange($0.outer) < end } ?? true
     lead = (closed ? "" : "|") + String(repeating: "  |", count: column - all.count) + " "
     tail = " |"
   }

@@ -2,7 +2,8 @@
 // the commands of keys) in a window that is never shown. What only a real IME does is gate 2's (scripts/native-lab.mjs).
 import AppKit
 
-private final class Rig {
+final class Rig {
+  private static let board = NSPasteboard.withUniqueName()
   let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
   let editor: EditorView
   var now: TimeInterval = 100
@@ -12,6 +13,8 @@ private final class Rig {
 
   init(_ text: String, at: Int? = nil) {
     editor = EditorView(EditorDocument(text))
+    editor.text.board = Self.board
+    editor.tables.cell.board = Self.board
     window.contentView = editor
     window.makeFirstResponder(editor.text)
     editor.document.clock = { [unowned self] in self.now }
@@ -58,6 +61,10 @@ private final class Rig {
     let fresh = Rig(d.string)
     if window.firstResponder === t { fresh.t.go(t.place) } else { fresh.window.makeFirstResponder(nil); fresh.t.showMarks(); t.showMarks() }
     try equal(t.reveal, fresh.t.reveal, "\(what): which marks show")
+    for (a, b) in zip(editor.tables.grids, fresh.editor.tables.grids) {
+      try equal(a.shape, b.shape, "\(what): table dimensions and words")
+      try equal(a.frame, b.frame, "\(what): table frame")
+    }
     let a = t.textStorage!, b = fresh.t.textStorage!
     var i = 0
     while i < a.length {
@@ -80,6 +87,7 @@ private final class Rig {
 private let mixed = "# 标题\n\n甲 **乙丙** 丁 ~~戊~~ [己](https://e.com/a) `庚`\n8. 八\n9. 九\n  - 子\n- [ ] 任务\n\n| 甲 | 乙 |\n| --- | --- |\n| A2 | B2 |\n\n> 引用 **粗**\n```\n代码 **x**\n```\n尾👩🏽‍💻"
 
 func registerEditorTests() {
+  registerTableViewTests()
   check("undo: 20 characters, then the next run") {
     let r = Rig("")
     r.type(String(repeating: "a", count: 60))
@@ -327,7 +335,7 @@ func registerEditorTests() {
     try equal(r.d.string, "| 甲 | 乙 |\n| --- | --- |\n| hello x | B |")
   }
   check("a row short of cells: the missing one is written where it is drawn") {
-    for (row, want) in [("|A|B|", "|A|B| X |"), ("|A|B", "|A|B| X |"), ("|A|", "|A|  | X |")] {
+    for (row, want) in [("|A|B|", "|A|B| X |"), ("|A|B", "|A|B| X |"), ("|A|B  ", "|A|B  | X |"), ("|A|", "|A|  | X |")] {
       let r = Rig("|甲|乙|丙|\n|---|---|---|\n\(row)\n后")
       r.editor.tables.go(CellPlace(table: 0, row: 1, column: 2))
       try equal(r.cell.at?.column, 2)
