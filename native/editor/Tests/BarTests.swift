@@ -224,6 +224,35 @@ func registerBarTests() {
     try equal(s.bar.counter.stringValue, "")
     try equal(s.target.take().last, "changed ")
   }
+  check("find bar, link box: closed with words that could be undone, nothing of their boxes stays") {
+    let boxes = NSHashTable<AnyObject>.weakObjects(), histories = NSHashTable<AnyObject>.weakObjects()
+    var opened = true
+    func note(_ e: BarEditor) { boxes.add(e); histories.add(e.history) }
+    for i in 0..<12 { autoreleasepool {
+      let r = Rig("甲 [乙](https://a.b)", at: 3)
+      if i % 2 == 0 { r.editor.find(replace: true) } else { r.editor.askLink(linkRange(r.d.parsed, 8)!) }
+      for _ in 0..<2 {
+        guard let e = r.window.firstResponder as? BarEditor else { opened = false; return }
+        note(e)
+        e.insertText("字", replacementRange: NSRange(location: NSNotFound, length: 0))
+        r.window.selectNextKeyView(nil)
+      }
+      // (as the app does: the editor leaves the window)
+      r.window.contentView = NSView()
+    } }
+    try expect(opened, "no box has the keyboard")
+    let end = Date().addingTimeInterval(5)
+    // (counting them takes hold of them)
+    var left = [0, 0]
+    repeat {
+      autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+      left = autoreleasepool { [boxes.allObjects.count, histories.allObjects.count] }
+    } while left[0] + left[1] > 0 && Date() < end
+    try equal(left, [0, 0], "boxes and their histories that are still there")
+    // (`NSTextView.init(frame:)` goes by way of its other init: what is made while it is set up is made twice, the first never let go)
+    let made = Mirror(reflecting: BarEditor(frame: .zero)).children.filter { $0.label?.contains("history") == true }
+    try expect(made.count == 1 && made.allSatisfy { ($0.value as? UndoManager) == nil }, "a box begins with an undo manager: \(made)")
+  }
   check("find bar: pictures") {
     let s = Finding()
     s.type("柚子")

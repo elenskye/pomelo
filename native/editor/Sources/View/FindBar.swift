@@ -22,7 +22,8 @@ private func oneLine(_ s: String) -> String {
 /// A box's own field editor: its own undo, one line only, the clipboard given to it.
 class BarEditor: NSTextView {
   var board = NSPasteboard.general
-  let history = UndoManager()
+  // (made when asked for: `init(frame:)` goes by way of the other init, what is made in it would be made twice, one never let go)
+  private(set) lazy var history = UndoManager()
   var changed: (() -> Void)?
   /// Return, Esc and Tab, when nothing is being composed.
   var key: ((NSEvent) -> Bool)?
