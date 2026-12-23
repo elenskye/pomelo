@@ -1,0 +1,17 @@
+[
+{"kind":"paragraph","range":[0,16],"content":[0,16],"marks":[]},
+{"kind":"link","up":"paragraph@0","range":[0,16],"content":[1,2],"marks":[[0,1],[2,16]],"href":"https://a.b"},
+{"kind":"paragraph","range":[17,40],"content":[17,40],"marks":[]},
+{"kind":"link","up":"paragraph@17","range":[17,40],"content":[18,26],"marks":[[17,18],[26,40]],"href":"https://a.b"},
+{"kind":"bold","up":"link@17","range":[18,23],"content":[20,21],"marks":[[18,20],[21,23]]},
+{"kind":"paragraph","range":[41,60],"content":[41,60],"marks":[]},
+{"kind":"autolink","up":"paragraph@41","range":[41,54],"content":[42,53],"marks":[[41,42],[53,54]],"href":"https://a.b"},
+{"kind":"footnote","up":"paragraph@41","range":[56,60],"content":[58,59],"marks":[[56,58],[59,60]],"id":"1"},
+{"kind":"paragraph","range":[61,81],"content":[61,81],"marks":[]},
+{"kind":"wiki","up":"paragraph@61","range":[61,73],"content":[68,71],"marks":[[61,68],[71,73]],"target":"念念不忘/甲*","escapes":[[69,70]]},
+{"kind":"wiki","up":"paragraph@61","range":[74,81],"content":[78,79],"marks":[[74,78],[79,81]],"target":"乙","alias":"丙"},
+{"kind":"paragraph","range":[82,97],"content":[82,97],"marks":[]},
+{"kind":"attachment","up":"paragraph@82","range":[82,97],"content":[83,85],"marks":[[82,83],[85,97]],"name":"a b.pdf"},
+{"kind":"image","range":[98,109],"marks":[[98,109]],"alt":"图","name":"a.png"},
+{"kind":"blank","range":[110,110],"marks":[]}
+]

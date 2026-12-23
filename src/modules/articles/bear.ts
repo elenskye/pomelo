@@ -86,7 +86,8 @@ function wikiParts(inner: string): [string, string | undefined, string] {
   return [raw.replace(/\\([!-/:-@[-`{-~])/g, "$1"), i < 0 ? undefined : inner.slice(i + 1), raw];
 }
 /** Text with each \\x escape's backslash as a mark. */
-const escMarks = (s: string) => s.split(/(\\(?=[!-/:-@[-`{-~]))/).map((p) => (p === "\\" ? mk(p) : esc(p))).join("");
+const ESCAPE = /(\\(?=[!-/:-@[-`{-~]))/g;
+const escMarks = (s: string) => s.split(ESCAPE).map((p) => (p === "\\" ? mk(p) : esc(p))).join("");
 
 export const decodeName = (u: string) => {
   try {
@@ -99,6 +100,39 @@ export const decodeName = (u: string) => {
 export const fileLabel = (n: string) => n.replace(/\[/g, "［").replace(/\]/g, "］");
 /** An attachment's name as written in a link (articles.rs `encode_name`). */
 export const encodeName = (n: string) => n.replace(/[%\s()#?<>]/g, (c) => ({ "%": "%25", " ": "%20", "(": "%28", ")": "%29", "#": "%23", "?": "%3F", "<": "%3C", ">": "%3E" })[c] ?? encodeURIComponent(c));
+
+// ---------- what was drawn ----------
+// The branches below say what they took each piece of the text for while `recorded` runs (scripts/editor-parity.mjs holds
+// it against what the native editor's parser finds in the same text); otherwise `rec` is null and nothing is made.
+
+type Span = [number, number];
+/** `of`: a block of lines, a line (its parts come from more than one branch), a table's cell or an inline construct.
+ * Offsets are in the whole text. The rest is what it means (a level, a target, a colour …). */
+export type Drawn = { of: "block" | "line" | "cell" | "inline"; line: number; kind?: string; range?: Span; content?: Span; marks?: Span[]; [meaning: string]: unknown };
+let rec: { take: (d: Drawn) => void; line: number; at: number } | null = null;
+/** Runs `draw` (a drawDoc) and gives what its branches took. */
+export function recorded(draw: () => void): Drawn[] {
+  const out: Drawn[] = [];
+  rec = { take: (d) => out.push(d), line: 0, at: 0 };
+  try {
+    draw();
+  } finally {
+    rec = null;
+  }
+  return out;
+}
+/** `len` at `a` in the line being drawn; its first `open` and last `close` are marks. */
+function took(kind: string, a: number, len: number, open: number, close: number, more?: object) {
+  const { line, at, take } = rec!;
+  const [s, e] = [at + a, at + a + len];
+  take({ of: "inline", line, kind, range: [s, e], content: [s + open, e - close], marks: [...(open ? [[s, s + open] as Span] : []), ...(close ? [[e - close, e] as Span] : [])], ...more });
+}
+/** Of the line being drawn: its own marks, and where its words are. */
+function tookLine(kind: string | undefined, marks: Span[], content?: Span, more?: object) {
+  const { line, at, take } = rec!;
+  const abs = ([a, b]: Span): Span => [at + a, at + b];
+  take({ of: "line", line, ...(kind ? { kind } : {}), marks: marks.map(abs), ...(content ? { content: abs(content) } : {}), ...more });
+}
 
 // ---------- inline ----------
 
@@ -139,18 +173,23 @@ function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_E
     const a = at + m.index;
     const fx = (html: string) => group(a, a + all.length, ends, html);
     const sub = (t: string, s2: St, skip: number) => inline(t, look, s2, a + skip, ends, breaks);
-    if (m[1] !== undefined) out += fx(mk(m[1]) + span(cls(st, "cd"), m[2]) + mk(m[1]));
-    else if (m[3] !== undefined) {
+    if (m[1] !== undefined) {
+      if (rec) took("code", a, all.length, m[1].length, m[1].length);
+      out += fx(mk(m[1]) + span(cls(st, "cd"), m[2]) + mk(m[1]));
+    } else if (m[3] !== undefined) {
       const html = look.math(m[3], false);
+      if (rec && html) took("math", a, all.length, 1, 1, { marks: [[rec.at + a, rec.at + a + all.length]] });
       out += html ? fx(span("msrc", all) + pv(html, 'class="mrender" data-src="inline"')) : plain(all, a);
     } else if (m[4] !== undefined) {
       const name = decodeName(m[5]);
       const src = look.image(name);
+      if (rec) took("image", a, all.length, 2, all.length - 2 - m[4].length, { name, marks: src ? [[rec.at + a, rec.at + a + all.length]] : [] });
       out += src ? fx(span("mk imgsrc", all) + pv(`<img src="${esc(src)}" alt="${esc(m[4])}" draggable="false">`, 'class="img-inline"')) : span(look.file(name) ? "plainsrc" : "missing", all);
     } else if (m[6] !== undefined) {
       const [target, alias, raw] = wikiParts(m[6]);
       const t = look.thing(target.trim());
       const dead = t === null ? " dead" : "";
+      if (rec && alias !== undefined) took("wiki", a, all.length, 3 + raw.length, 2, { target: target.trim(), alias });
       if (alias !== undefined) out += fx(mk("[[") + mk(`${raw}|`, "url") + `<span class="${cls(st, `pm-lkw${dead}`)}" data-link="${esc(target.trim())}">${read(alias, a + 3 + raw.length)}</span>` + mk("]]"));
       else {
         // the module's name is a mark; the sticker draws in front of the name
@@ -158,31 +197,61 @@ function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_E
         const label = module === "articles" ? "" : (KINDS.find(([k]) => k === module)?.[1] ?? "");
         const head = label && raw.startsWith(`${label}/`) ? label.length + 1 : 0;
         const mark = look.sticker(module);
+        if (rec) {
+          const from = rec.at + a + 2 + head;
+          took("wiki", a, all.length, 2 + head, 2, { target: target.trim(), escapes: [...raw.slice(head).matchAll(ESCAPE)].map((x) => [from + x.index, from + x.index + 1]) });
+        }
         // a note is written as its time: its opening words show on hover
         const hint = t && t.module === "notes" && t.title ? ` title="${esc(t.title)}"` : "";
         out += fx(mk(`[[${raw.slice(0, head)}`) + `<span class="${cls(st, `pm-lk${dead}`)}" data-link="${esc(target.trim())}"${hint}>${mark ? pv(mark, 'class="pm-lk-mk"') : ""}${read(raw.slice(head), a + 2 + head, escMarks)}</span>` + mk("]]"));
       }
-    } else if (m[7] !== undefined) out += fx(`<sup class="fn">${mk("[^")}${esc(m[7])}${mk("]")}</sup>`);
-    else if (m[9] !== undefined) {
+    } else if (m[7] !== undefined) {
+      if (rec) took("footnote", a, all.length, 2, 1, { id: m[7] });
+      out += fx(`<sup class="fn">${mk("[^")}${esc(m[7])}${mk("]")}</sup>`);
+    } else if (m[9] !== undefined) {
       const name = decodeName(m[9]);
-      if (look.file(name) || look.image(name)) out += fx(mk("[") + `<span class="${cls(st, "att")}" data-file="${esc(name)}">${pv("📎 ", 'class="att-ico"')}${read(m[8], a + 1)}</span>` + mk(`](${m[9]})`, "url"));
+      const own = look.file(name) || look.image(name);
+      if (rec) {
+        const from = rec.at + a, to = from + 1 + m[8].length;
+        took(own ? "attachment" : "link", a, all.length, 1, all.length - 1 - m[8].length, { ...(own ? { name } : { href: m[9] }), marks: [[from, from + 1], [to, to + m[9].length + 3]] });
+      }
+      if (own) out += fx(mk("[") + `<span class="${cls(st, "att")}" data-file="${esc(name)}">${pv("📎 ", 'class="att-ico"')}${read(m[8], a + 1)}</span>` + mk(`](${m[9]})`, "url"));
       else out += fx(mk("[") + `<span class="${cls({ ...st, link: true })}" data-href="${esc(m[9])}">${sub(m[8], { ...st, link: true }, 1)}</span>` + mk(`](${m[9]})`, "url"));
-    } else if (m[10] !== undefined) out += fx(mk(m[10]) + sub(m[11], { ...st, b: true }, m[10].length) + mk(m[10]));
-    else if (m[12] !== undefined) out += fx(mk("~~") + sub(m[12], { ...st, s: true }, 2) + mk("~~"));
-    else if (m[14] !== undefined) {
+    } else if (m[10] !== undefined) {
+      if (rec) took("bold", a, all.length, m[10].length, m[10].length);
+      out += fx(mk(m[10]) + sub(m[11], { ...st, b: true }, m[10].length) + mk(m[10]));
+    } else if (m[12] !== undefined) {
+      if (rec) took("strike", a, all.length, 2, 2);
+      out += fx(mk("~~") + sub(m[12], { ...st, s: true }, 2) + mk("~~"));
+    } else if (m[14] !== undefined) {
       const tint = HIGHLIGHTS.find((h) => h.patch && h.patch === m[13])?.tint ?? null;
+      if (rec) took("highlight", a, all.length, 2 + (m[13]?.length ?? 0), 2, tint ? { tint } : {});
       out += fx(mk(`==${m[13] ?? ""}`) + sub(m[14], { ...st, hl: tint }, 2 + (m[13]?.length ?? 0)) + mk("=="));
-    } else if (m[15] !== undefined) out += fx(mk("*") + sub(m[15], { ...st, i: true }, 1) + mk("*"));
-    else if (m[16] !== undefined) out += fx(mk("_") + sub(m[16], { ...st, i: true }, 1) + mk("_"));
-    else if (m[17] !== undefined) out += fx(mk("~") + sub(m[17], { ...st, u: true }, 1) + mk("~"));
-    else if (m[18] !== undefined) out += fx(mk("<") + `<span class="${cls({ ...st, link: true })}" data-href="${esc(m[18])}">${esc(m[18])}</span>` + mk(">"));
-    else if (m[19] !== undefined) out += iconHtml(m[19]) ?? plain(all, a);
-    else if (m[20] !== undefined) {
+    } else if (m[15] !== undefined) {
+      if (rec) took("italic", a, all.length, 1, 1);
+      out += fx(mk("*") + sub(m[15], { ...st, i: true }, 1) + mk("*"));
+    } else if (m[16] !== undefined) {
+      if (rec) took("italic", a, all.length, 1, 1);
+      out += fx(mk("_") + sub(m[16], { ...st, i: true }, 1) + mk("_"));
+    } else if (m[17] !== undefined) {
+      if (rec) took("underline", a, all.length, 1, 1);
+      out += fx(mk("~") + sub(m[17], { ...st, u: true }, 1) + mk("~"));
+    } else if (m[18] !== undefined) {
+      if (rec) took("autolink", a, all.length, 1, 1, { href: m[18] });
+      out += fx(mk("<") + `<span class="${cls({ ...st, link: true })}" data-href="${esc(m[18])}">${esc(m[18])}</span>` + mk(">"));
+    } else if (m[19] !== undefined) {
+      const icon = iconHtml(m[19]);
+      if (rec && icon) took("icon", a, all.length, 0, 0, { name: m[19] });
+      out += icon ?? plain(all, a);
+    } else if (m[20] !== undefined) {
       const tag = m[20].replace(/\/+$/, "");
       // not inside a link's label: `[Report #1.pdf](…)` is words (tags.rs link_spans)
-      out += !st.link && tag && !tag.startsWith("/") && !tag.includes("//") && [...tag].length <= 50 ? `<span class="pm-hashtag" data-tags="articles" data-tag="${esc(tag)}"><span class="pm-hash">#</span>${read(m[20], a + 1)}</span>` : plain(all, a);
+      const is = !st.link && tag && !tag.startsWith("/") && !tag.includes("//") && [...tag].length <= 50;
+      if (rec && is) took("tag", a, all.length, 0, 0, { name: tag });
+      out += is ? `<span class="pm-hashtag" data-tags="articles" data-tag="${esc(tag)}"><span class="pm-hash">#</span>${read(m[20], a + 1)}</span>` : plain(all, a);
     } else if (m[21] !== undefined && URL_RE.test(m[21])) {
       const url = m[21].replace(/[.,;:!?)\]]+$/, "");
+      if (rec) took("url", a, url.length, 0, 0, { href: url });
       out += `<span class="${cls({ ...st, link: true })}" data-href="${esc(url)}">${esc(url)}</span>` + plain(m[21].slice(url.length), a + url.length);
     } else out += plain(all, a);
   }
@@ -437,6 +506,7 @@ function tableRow(l: string, i: number, t: TableLook, look: Look, ends: Ends, hi
     const breaks = cellBreaks(raw).map(([a, b]): [number, number] => [sp.from + a, sp.from + b]);
     let inner = unit(l.slice(at, sp.from)) + escPipes(inline(raw, look, {}, sp.from, ends, breaks));
     at = sp.to;
+    if (rec) rec.take({ of: "cell", line: i, kind: "cell", range: [rec.at + sp.s, rec.at + sp.e], content: [rec.at + sp.from, rec.at + sp.to], html: inner });
     if (c === spans.length - 1) inner += unit(l.slice(at));
     html += td(c, inner);
   });
@@ -497,21 +567,33 @@ function lineHtml(line: string, look: Look, margin = false, at = 0, ends: Ends =
   let m: RegExpExecArray | null;
   if ((m = HEADING.exec(line))) {
     const n = m[1].length;
+    const words = at + n + m[2].length;
+    if (rec) tookLine("heading", [[at, words]], [words, at + line.length], { level: n });
     const marks = margin ? `<span class="hg" contenteditable="false" data-level="${n}"><span class="hg-src">${esc(m[1] + m[2])}</span></span>` : mk(m[1] + m[2], "hm");
     // an empty heading: a <br> after the margin's unit gives the caret its place at the line's start (WebKit draws a caret
     // right after a non-editable unit that ends the line at the line's far end)
     return { cls: `h h${n}`, html: marks + (m[3] ? inline(m[3], look, {}, at + m[1].length + m[2].length, ends) : margin ? "<br>" : "") };
   }
-  if (RULE.test(line)) return { cls: "hr", html: mk(line) };
-  if ((m = FOOTDEF.exec(line))) return { cls: "fndef", html: mk(m[1]) + esc(m[2]) + inline(m[3], look, {}, at + m[1].length + m[2].length, ends) };
+  if (RULE.test(line)) {
+    if (rec) tookLine("rule", [[at, at + line.length]]);
+    return { cls: "hr", html: mk(line) };
+  }
+  if ((m = FOOTDEF.exec(line))) {
+    if (rec) tookLine("footnoteDef", [[at, at + m[1].length]], [at + m[1].length + m[2].length, at + line.length], { id: m[1].slice(2, -2) });
+    return { cls: "fndef", html: mk(m[1]) + esc(m[2]) + inline(m[3], look, {}, at + m[1].length + m[2].length, ends) };
+  }
   if ((m = EMBED_ONLY.exec(line)) && targetOf(wikiParts(m[1])[0]).module === "notes") {
     const target = wikiParts(m[1])[0].trim();
+    if (rec) tookLine("embed", [[at, at + line.length]], undefined, { target });
     return { cls: "embline", html: span("mk embsrc", line) + pv(noteCardHtml(look.thing(target), look.sticker), `class="emb" data-emb="${esc(target)}"`, "div") };
   }
   if ((m = IMAGE_ONLY.exec(line))) {
     const name = decodeName(m[2]);
     const src = look.image(name);
-    if (src) return { cls: "imgline", html: span("mk imgsrc", line) + pv(`<img src="${esc(src)}" alt="${esc(m[1])}" draggable="false">`, 'class="img"') };
+    if (src) {
+      if (rec) tookLine("image", [[at, at + line.length]], undefined, { alt: m[1], name });
+      return { cls: "imgline", html: span("mk imgsrc", line) + pv(`<img src="${esc(src)}" alt="${esc(m[1])}" draggable="false">`, 'class="img"') };
+    }
   }
   if ((m = LIST.exec(line))) {
     const level = Math.floor(indentOf(line) / 2);
@@ -523,8 +605,14 @@ function lineHtml(line: string, look: Look, margin = false, at = 0, ends: Ends =
       ? span("mk task-src", m[4]) + pv(`<span class="box${/x/i.test(m[4]) ? " on" : ""}"></span>`, `class="task" data-task="1" role="checkbox" aria-checked="${/x/i.test(m[4])}"`)
       : "";
     const done = m[4] && /x/i.test(m[4]);
+    if (rec) {
+      const words = at + line.length - m[5].length;
+      const more = { indent: m[1].length, level, marker: m[2], ...(ordered ? { number: parseInt(m[2]) } : {}), ...(m[4] ? { done: !!done } : {}) };
+      tookLine("list", [[at + m[1].length, words]], [words, at + line.length], more);
+    }
     return { cls: `li${done ? " done" : ""}`, style: `--hang:${hang}em`, html: ind + marker + box + inline(m[5], look, {}, at + line.length - m[5].length, ends) };
   }
+  if (rec) tookLine("paragraph", [], [at, at + line.length]);
   return { cls: "p", html: inline(line, look, {}, at, ends) };
 }
 
@@ -554,6 +642,10 @@ export function drawDoc(text: string, pending: number | null, active: number | n
   const fenced = fencedLines(bs);
   const curBlock = active != null ? blockOf.get(active) : undefined;
   const isCur = (i: number) => active === i || (!!curBlock && i >= curBlock.from && i <= curBlock.to);
+  if (rec) for (const b of bs) {
+    const kind = b.kind === "table" ? { cols: tableCols(lines[b.from + 1]) } : b.kind === "fence" ? { lang: b.lang } : b.kind === "quote" && b.callout ? { callout: b.callout, folded: !!b.fold } : {};
+    rec.take({ of: "block", line: b.from, kind: b.kind, range: [startOf[b.from], startOf[b.to] + lines[b.to].length], ...kind });
+  }
   // folds
   const hidden = new Set<number>();
   const folded = new Set<number>();
@@ -563,6 +655,7 @@ export function drawDoc(text: string, pending: number | null, active: number | n
     const r = foldRange(lines, i, fenced);
     if (!r) continue;
     foldable.add(i);
+    if (rec) rec.take({ of: "line", line: i, folds: [startOf[r[0]], startOf[r[1]] + lines[r[1]].length] });
     if (look.folds.has(keys[i]) && !(active != null && active > r[0] - 1 && active <= r[1])) {
       folded.add(i);
       for (let j = r[0]; j <= r[1]; j++) hidden.add(j);
@@ -576,8 +669,10 @@ export function drawDoc(text: string, pending: number | null, active: number | n
     const b = blockOf.get(i);
     const fold = foldable.has(i) ? pv("", `class="fold${folded.has(i) ? " shut" : ""}" data-fold="${esc(keys[i])}" aria-label="${folded.has(i) ? "展开" : "折叠"}"`) : "";
     const more = folded.has(i) ? pv("…", 'class="folded"') : "";
+    if (rec) [rec.line, rec.at] = [i, startOf[i]];
     if (b?.kind === "fence") {
       const edge = i === b.from || i === b.to;
+      if (rec) tookLine(edge ? "fence" : "code", edge ? [[0, l.length]] : [], edge ? undefined : [0, l.length]);
       const c = of(b);
       const code = (c.code ??= lines.slice(b.from + 1, b.to).join("\n"));
       if (b.lang === "mermaid" && !isCur(i)) {
@@ -600,6 +695,7 @@ export function drawDoc(text: string, pending: number | null, active: number | n
       continue;
     }
     if (b?.kind === "math") {
+      if (rec) tookLine("math", []);
       const c = of(b);
       const src = (c.math ??= lines.slice(b.from, b.to + 1).join("\n").trim().replace(/^\$\$|\$\$/g, ""));
       const html = c.html === undefined ? (c.html = look.math(src, true)) : c.html;
@@ -614,6 +710,7 @@ export function drawDoc(text: string, pending: number | null, active: number | n
     }
     if (b?.kind === "table") {
       const t = (of(b).table ??= tableLook(lines, b, tableNo.get(b)!, look));
+      if (rec) tookLine(i === b.from + 1 ? "tableRule" : "tableRow", [], undefined, i === b.from + 1 ? {} : { head: i === b.from });
       out.push(i === b.from + 1 ? `<div class="ln tsep${hid}">${unit(l)}</div>` : tableRow(l, i, t, look, endsOf(i), hid));
       continue;
     }
@@ -627,12 +724,16 @@ export function drawDoc(text: string, pending: number | null, active: number | n
       const first = bare ? b.from + 1 : b.from;
       const edge = `${i === first ? " qtop" : ""}${i === b.to ? " qbottom" : ""}`;
       const head = c && i === first ? calloutHead(c) : "";
+      if (rec) tookLine(undefined, [[0, q[1].length]]);
       if (c && i === b.from) {
         const cm = CALLOUT.exec(q[2])!;
+        const words = q[1].length + cm[0].length;
+        if (rec) tookLine("paragraph", [[q[1].length, words]], [words, l.length]);
         out.push(`<div class="ln q${tint}${bare ? " cohid" : edge}${cur}${hid}">${mk(q[1])}${mk(cm[0], "comark")}${head}${inline(q[2].slice(cm[0].length), look, {}, q[1].length + cm[0].length, endsOf(i))}</div>`);
         continue;
       }
       if (!q[2].trim()) {
+        if (rec) tookLine("blank", []);
         out.push(`<div class="ln q${tint}${edge}${cur}${hid}">${mk(q[1])}${head || (q[1] ? "" : "<br>")}</div>`);
         continue;
       }
@@ -641,10 +742,12 @@ export function drawDoc(text: string, pending: number | null, active: number | n
       continue;
     }
     if (!l.trim()) {
+      if (rec) tookLine("blank", []);
       out.push(hidden.has(i) ? `<div class="ln hid"><br></div>` : gap(i, pending));
       continue;
     }
     const fm = FOLD_MARK.exec(l);
+    if (rec && fm) tookLine(undefined, [[fm.index, l.length]]);
     const { cls: c2, html, style } = lineHtml(fm ? l.slice(0, fm.index) : l, look, true, 0, endsOf(i));
     out.push(`<div class="ln ${c2}${cur}${hid}"${style ? ` style="${style}"` : ""}>${fold}${html}${fm ? mk(fm[0], "foldmk") : ""}${more}</div>`);
   }

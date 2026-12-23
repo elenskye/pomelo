@@ -1,0 +1,10 @@
+[
+{"kind":"list","range":[0,26],"content":[2,3],"marks":[[0,2],[3,26]],"indent":0,"level":0,"marker":"-","folds":[27,36],"shut":true},
+{"kind":"list","range":[27,36],"content":[35,36],"marks":[[29,35]],"indent":2,"level":1,"marker":"-","done":true},
+{"kind":"list","range":[37,44],"content":[41,44],"marks":[[37,41]],"indent":0,"level":0,"marker":"12.","number":12},
+{"kind":"italic","up":"list@37","range":[41,44],"content":[42,43],"marks":[[41,42],[43,44]]},
+{"kind":"blank","range":[45,45],"marks":[]},
+{"kind":"heading","range":[46,50],"content":[49,50],"marks":[[46,49]],"level":2,"folds":[51,53]},
+{"kind":"paragraph","range":[51,52],"content":[51,52],"marks":[]},
+{"kind":"blank","range":[53,53],"marks":[]}
+]

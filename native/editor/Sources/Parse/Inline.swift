@@ -67,11 +67,11 @@ func indentOf(_ s: NSString, in range: NSRange) -> Int {
 
 /// Percent-decode a link or image target after stripping a single leading `<` and/or trailing `>`. bear.ts `decodeName`.
 func decodeName(_ raw: String) -> String {
-  var s = raw
-  if s.hasPrefix("<") { s.removeFirst() }
-  if s.hasSuffix(">") { s.removeLast() }
-  if !s.contains("%") { return s }
-  let utf8 = Array(s.utf8)
+  // (by code unit: Swift's characters take in an accent or a variation selector after a `<`, `%` or `/`)
+  var utf8 = Array(raw.utf8)
+  if utf8.first == 0x3C { utf8.removeFirst() }
+  if utf8.last == 0x3E { utf8.removeLast() }
+  if !utf8.contains(0x25) { return String(decoding: utf8, as: UTF8.self) }
   var bytes: [UInt8] = []
   bytes.reserveCapacity(utf8.count)
   var i = 0
@@ -132,6 +132,21 @@ func wikiParts(_ s: NSString, in range: NSRange) -> (target: String, alias: Stri
   return (target, alias, pipe)
 }
 
+/// The modules a link's target can name, 见字如面 (a bare title) left out. shared/links/links.ts `KINDS`.
+private let linkModules = ["念念不忘", "摸鱼读读", "好奇看看", "玩物有志"]
+
+private func startsWith(_ s: NSString, _ r: NSRange, _ head: String) -> Bool {
+  let n = head.utf16.count
+  return r.length >= n && s.compare(head, options: .literal, range: NSRange(location: r.location, length: n)) == .orderedSame
+}
+
+/// The module a target names (nil: an article). shared/links/links.ts `targetOf`.
+func linkModule(_ target: String) -> String? {
+  let s = target as NSString
+  let t = trimmedRange(s, in: NSRange(location: 0, length: s.length))
+  return linkModules.first { startsWith(s, t, "\($0)/") && !isAllJSSpace(s, in: NSRange(location: t.location + $0.utf16.count + 1, length: t.length - $0.utf16.count - 1)) }
+}
+
 // Highlight colour patches after `==`. bear.ts `HIGHLIGHTS`.
 private let highlightTints: [String: String] = [
   "🟢": "mint",
@@ -149,7 +164,7 @@ private let inlineRegex: NSRegularExpression = {
   // 1,2: code  3: math  4,5: image  6: wiki  7: footnote  8,9: link  10,11: bold  12: strike
   // 13,14: highlight  15: italic(*)  16: italic(_)  17: underline(~)  18: autolink  19: icon  20: tag  21: url
   let parts = [
-    "(`+)(\(dot)+?)\\1(?!`)",
+    "(?<!`)(`+)(?!`)(\(dot)+?)(?<!`)\\1(?!`)",
     "\\$(?=\(ns))([^$\\n]*?\(ns))\\$(?![0-9])",
     "!\\[([^\\]]*)\\]\\(([^) \\t\\n]*)(?:[\(s)]+\"[^\"]*\")?\\)",
     "\\[\\[([^\\]\\n]+)\\]\\]",
@@ -260,8 +275,20 @@ func parseInline(_ line: NSString, in range: NSRange, link: Bool = false) -> [In
         let content = NSRange(location: open.upperBound, length: sr6.length - pipe - 1)
         out.append(Inline(kind: .wiki(target: target, alias: parts.alias), range: all, content: content, marks: [open, close], atoms: [], children: []))
       } else {
-        let open = NSRange(location: all.location, length: 2)
-        out.append(Inline(kind: .wiki(target: target, alias: nil), range: all, content: sr6, marks: [open, close], atoms: [], children: []))
+        // the module's name goes with the marks; a pair of backslashes is one that reads
+        let head = linkModule(target).map { startsWith(subNS, r6, "\($0)/") ? $0.utf16.count + 1 : 0 } ?? 0
+        let open = NSRange(location: all.location, length: 2 + head)
+        let words = NSRange(location: open.upperBound, length: sr6.length - head)
+        var escapes: [NSRange] = []
+        var i = words.location
+        while i + 1 < words.upperBound {
+          if line.character(at: i) == 0x5C, isASCIIPunct(line.character(at: i + 1)) {
+            escapes.append(NSRange(location: i, length: 1))
+            i += 1
+          }
+          i += 1
+        }
+        out.append(Inline(kind: .wiki(target: target, alias: nil), range: all, content: words, marks: [open, close], atoms: [], children: [], escapes: escapes))
       }
       continue
     }
@@ -373,8 +400,9 @@ func parseInline(_ line: NSString, in range: NSRange, link: Bool = false) -> [In
       while tagEnd > r20.location && subNS.character(at: tagEnd - 1) == 0x2F { tagEnd -= 1 }
       let tagLen = tagEnd - r20.location
       if tagLen == 0 { continue }
-      let tag = subNS.substring(with: NSRange(location: r20.location, length: tagLen))
-      if !tag.hasPrefix("/") && !tag.contains("//") && tag.unicodeScalars.count <= 50 {
+      let tagRange = NSRange(location: r20.location, length: tagLen)
+      let tag = subNS.substring(with: tagRange)
+      if subNS.character(at: r20.location) != 0x2F, subNS.range(of: "//", options: .literal, range: tagRange).location == NSNotFound, tag.unicodeScalars.count <= 50 {
         out.append(Inline(kind: .tag(name: tag), range: all, content: all, marks: [], atoms: [], children: []))
       }
       continue

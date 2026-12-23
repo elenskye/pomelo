@@ -1,0 +1,14 @@
+[
+{"kind":"heading","range":[0,4],"content":[2,4],"marks":[[0,2]],"level":1,"folds":[5,41]},
+{"kind":"fence","range":[5,20],"lang":"js"},
+{"kind":"fence","up":"fence@5","range":[5,10],"marks":[[5,10]]},
+{"kind":"code","up":"fence@5","range":[11,16],"content":[11,16],"marks":[]},
+{"kind":"fence","up":"fence@5","range":[17,20],"marks":[[17,20]]},
+{"kind":"math","range":[21,28]},
+{"kind":"math","up":"math@21","range":[21,23],"marks":[]},
+{"kind":"math","up":"math@21","range":[24,25],"marks":[]},
+{"kind":"math","up":"math@21","range":[26,28],"marks":[]},
+{"kind":"rule","range":[29,32],"marks":[[29,32]]},
+{"kind":"footnoteDef","range":[33,40],"content":[39,40],"marks":[[33,38]],"id":"1"},
+{"kind":"blank","range":[41,41],"marks":[]}
+]

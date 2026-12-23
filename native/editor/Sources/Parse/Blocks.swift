@@ -135,6 +135,16 @@ func isTableSep(_ s: NSString, in range: NSRange) -> Bool {
   return i == end && hasPipeOrDoubleDash
 }
 
+/// The `(.*)$` a line's rule ends with: a line separator (U+2028, U+2029, a lone CR) left in the line fails it.
+private func reachesEnd(_ s: NSString, from: Int, _ end: Int) -> Bool {
+  var i = from
+  while i < end {
+    if isJSLineTerminator(s.character(at: i)) { return false }
+    i += 1
+  }
+  return true
+}
+
 /// Matches bear.ts `QUOTE = /^(\s*(?:>[ \t]?)+)(.*)$/`. Returns length of the `>` prefix (relative to `range.location`).
 func quotePrefixLength(_ s: NSString, in range: NSRange) -> Int? {
   let end = range.upperBound
@@ -146,7 +156,7 @@ func quotePrefixLength(_ s: NSString, in range: NSRange) -> Int? {
     i += 1
     if i < end && (s.character(at: i) == 0x20 || s.character(at: i) == 0x09) { i += 1 }
   }
-  return gt > 0 ? i - range.location : nil
+  return gt > 0 && reachesEnd(s, from: i, end) ? i - range.location : nil
 }
 
 /// Matches bear.ts `CALLOUT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]([+-]?)/i`.
@@ -201,6 +211,18 @@ func parseFoldMark(_ s: NSString, in range: NSRange) -> NSRange? {
   return NSRange(location: i - start, length: range.upperBound - i)
 }
 
+/// Matches bear.ts `HEADING = /^(#{1,6})([ \t]+)(.*)$/`: the level, and how long `## ` is.
+func headingMark(_ s: NSString, in range: NSRange) -> (level: Int, length: Int)? {
+  let start = range.location, end = range.upperBound
+  var i = start
+  while i < end && s.character(at: i) == 0x23 && i - start < 7 { i += 1 }
+  let level = i - start
+  guard level >= 1, level <= 6 else { return nil }
+  while i < end && (s.character(at: i) == 0x20 || s.character(at: i) == 0x09) { i += 1 }
+  guard i > start + level, reachesEnd(s, from: i, end) else { return nil }
+  return (level, i - start)
+}
+
 /// Parse one line's body (bear.ts `lineHtml` order): HEADING, RULE, FOOTDEF, EMBED_ONLY, IMAGE_ONLY, LIST, paragraph.
 /// `lineStart` is where the full line begins in `doc`; `contentRange` is inside that line (in `doc` coordinates).
 /// Returned ranges are all relative to `lineStart`.
@@ -216,17 +238,9 @@ func parseLineBody(_ doc: NSString, lineStart: Int, contentRange: NSRange) -> (k
     return parseInline(lineNS, in: NSRange(location: sub.location - lineStart, length: sub.length))
   }
 
-  // 1. HEADING: /^(#{1,6})([ \t]+)(.*)$/
-  if start < end && doc.character(at: start) == 0x23 {
-    var i = start
-    while i < end && doc.character(at: i) == 0x23 && i - start < 7 { i += 1 }
-    let level = i - start
-    if level >= 1 && level <= 6 && i < end && (doc.character(at: i) == 0x20 || doc.character(at: i) == 0x09) {
-      while i < end && (doc.character(at: i) == 0x20 || doc.character(at: i) == 0x09) { i += 1 }
-      let mark = rel(start, i - start)
-      let body = NSRange(location: i, length: end - i)
-      return (.heading(level: level), [mark], inlineRel(body))
-    }
+  // 1. HEADING
+  if let h = headingMark(doc, in: contentRange) {
+    return (.heading(level: h.level), [rel(start, h.length)], inlineRel(NSRange(location: start + h.length, length: contentRange.length - h.length)))
   }
 
   // 2. RULE: /^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$/
@@ -248,12 +262,12 @@ func parseLineBody(_ doc: NSString, lineStart: Int, contentRange: NSRange) -> (k
       var bodyStart = markEnd
       while bodyStart < end && (doc.character(at: bodyStart) == 0x20 || doc.character(at: bodyStart) == 0x09) { bodyStart += 1 }
       let body = NSRange(location: bodyStart, length: end - bodyStart)
-      return (.footnote(id: id), [rel(start, markEnd - start)], inlineRel(body))
+      if reachesEnd(doc, from: bodyStart, end) { return (.footnote(id: id), [rel(start, markEnd - start)], inlineRel(body)) }
     }
   }
 
-  // 4. EMBED_ONLY: /^\s*!\[\[([^\]\n]+)\]\]\s*$/
-  if let target = parseEmbedOnly(doc, in: contentRange) {
+  // 4. EMBED_ONLY: /^\s*!\[\[([^\]\n]+)\]\]\s*$/, a note
+  if let target = parseEmbedOnly(doc, in: contentRange), linkModule(target) == "念念不忘" {
     return (.embed(target: target), [rel(start, contentRange.length)], [])
   }
 
@@ -352,7 +366,7 @@ private func parseImageOnly(_ s: NSString, in range: NSRange) -> (alt: String, n
   return (alt, decodeName(rawName))
 }
 
-private func parseListMark(_ s: NSString, lineStart: Int, contentRange: NSRange) -> ListMark? {
+func parseListMark(_ s: NSString, lineStart: Int, contentRange: NSRange) -> ListMark? {
   let start = contentRange.location
   let end = contentRange.upperBound
   var i = start
@@ -403,6 +417,7 @@ private func parseListMark(_ s: NSString, lineStart: Int, contentRange: NSRange)
     }
   }
 
+  guard reachesEnd(s, from: i, end) else { return nil }
   let level = indentOf(s, in: contentRange) / 2
   return ListMark(
     indent: indent,

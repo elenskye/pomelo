@@ -24,6 +24,11 @@ struct Seeded: RandomNumberGenerator {
   }
 }
 
+// (`-parity [texts.json]`: no checks, Manifest.swift's lists)
+if let i = CommandLine.arguments.firstIndex(of: "-parity") {
+  try printManifests(CommandLine.arguments.dropFirst(i + 1).first)
+  exit(0)
+}
 setvbuf(stdout, nil, _IOLBF, 0)
 registerAll()
 let only = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("-") } // (`-v`: each name before it runs)

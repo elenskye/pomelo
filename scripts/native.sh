@@ -3,6 +3,7 @@
 # so plain swiftc. One module: the lab and the tests compile Sources/ together with their own files (no `public` needed).
 #   native.sh lib <dir>    libpomelo_editor.a into <dir> (src-tauri/build.rs)
 #   native.sh test [name]  build and run Tests/ (non-zero exit = failed); `name`: only the checks holding it
+#   native.sh parity [texts.json]  what the parser finds in every corpus/*.md (or in {name: text}), as JSON (editor-parity.mjs)
 #   native.sh lab          「Pomelo Editor Lab」.app into ~/Applications, signed
 #   native.sh keys         「Pomelo Keys」.app (native/keys), signed: 「辅助功能」 was granted to this identity and place
 set -euo pipefail
@@ -40,13 +41,21 @@ P
   echo "$a"
 }
 
+# the tests' program; `fresh`: not again when it is newer than every source
+tests() {
+  if [ "${1:-}" = fresh ] && [ -x "$OUT/editor-test" ] && [ -e "$OUT/editor-test.began" ] && [ -z "$(find native/editor/Sources native/editor/Tests scripts/native.sh -newer "$OUT/editor-test.began" | head -1)" ]; then return; fi
+  rm -f "$OUT/editor-test"
+  touch "$OUT/editor-test.began"
+  swiftc "${FLAGS[@]}" -Onone -o "$OUT/editor-test" "${SRC[@]}" $(find native/editor/Tests -name '*.swift' | sort)
+}
+
 case "${1:-}" in
   lib)
     dir=${2:?where to}
     swiftc "${FLAGS[@]}" -O -wmo -parse-as-library -emit-library -static -o "$dir/libpomelo_editor.a" "${SRC[@]}"
     ;;
   test)
-    swiftc "${FLAGS[@]}" -Onone -o "$OUT/editor-test" "${SRC[@]}" $(find native/editor/Tests -name '*.swift' | sort)
+    tests
     if [ $# -gt 1 ]; then "$OUT/editor-test" "${@:2}"; exit; fi
     # four parts side by side
     pids=()
@@ -54,6 +63,10 @@ case "${1:-}" in
     bad=0
     for p in "${pids[@]}"; do wait "$p" || bad=1; done
     exit $bad
+    ;;
+  parity)
+    tests fresh >&2
+    "$OUT/editor-test" -parity "${@:2}"
     ;;
   lab)
     swiftc "${FLAGS[@]}" -O -wmo -o "$OUT/editor-lab" "${SRC[@]}" $(find native/editor/Lab -name '*.swift' | sort)
@@ -63,5 +76,5 @@ case "${1:-}" in
     swiftc -swift-version 5 -target "arm64-apple-macosx$MACOS" -O -o "$OUT/keys" native/keys/main.swift
     app "Pomelo Keys" com.elenskye.pomelo.keys keys "$OUT/keys" "<key>LSUIElement</key><true/>"
     ;;
-  *) echo "native.sh lib <dir> | test [name] | lab | keys" >&2; exit 2 ;;
+  *) echo "native.sh lib <dir> | test [name] | parity [texts.json] | lab | keys" >&2; exit 2 ;;
 esac

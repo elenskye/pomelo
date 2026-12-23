@@ -1,0 +1,15 @@
+[
+{"kind":"table","range":[0,51],"cols":[{"align":"center","w":null},{"align":null,"w":3}]},
+{"kind":"tableRow","up":"table@0","range":[0,13],"marks":[],"head":true},
+{"kind":"cell","up":"tableRow@0","range":[1,4],"content":[2,3],"marks":[],"text":"甲"},
+{"kind":"cell","up":"tableRow@0","range":[5,12],"content":[6,11],"marks":[],"text":"乙"},
+{"kind":"bold","up":"cell@5","range":[6,11],"content":[8,9],"marks":[[6,8],[9,11]]},
+{"kind":"tableRule","up":"table@0","range":[14,30],"marks":[]},
+{"kind":"tableRow","up":"table@0","range":[31,43],"marks":[],"head":false},
+{"kind":"cell","up":"tableRow@31","range":[32,41],"content":[32,41],"marks":[],"text":"a|b\nc"},
+{"kind":"cell","up":"tableRow@31","range":[42,42],"content":[42,42],"marks":[],"text":""},
+{"kind":"tableRow","up":"table@0","range":[44,51],"marks":[],"head":false},
+{"kind":"cell","up":"tableRow@44","range":[45,51],"content":[46,51],"marks":[],"text":"x|y"},
+{"kind":"code","up":"cell@45","range":[46,51],"content":[47,50],"marks":[[46,47],[50,51]]},
+{"kind":"blank","range":[52,52],"marks":[]}
+]

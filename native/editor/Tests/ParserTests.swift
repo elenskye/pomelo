@@ -1,5 +1,5 @@
 // Tests for the Swift Markdown parser (Inline.swift, Blocks.swift, Parser.swift):
-// 1. Hand-written unit checks for every inline/block/table/fold rule and edge case.
+// 1. Hand-written unit checks for every inline/block/table/fold rule and edge case (held against bear.ts: editor-parity.mjs).
 // 2. Fixed-seed randomized edit fuzzing (25 seeds × 350 steps) asserting incremental == full reparse every step.
 // 3. 60k-char single-keystroke timing benchmark (prints median & worst ms; no assertion).
 import Foundation
@@ -11,6 +11,8 @@ func registerParserTests() {
   check("parse/blocks-and-lines", testBlocksAndLines)
   check("parse/tables", testTables)
   check("parse/fold-range", testFoldRange)
+  check("parse/marked-folds", testMarkedFolds)
+  check("parse/as-bear-ts", testAsBear)
   check("parse/line-index-and-cow", testLineIndexAndCoW)
   check("parse/incremental-edge-cases", testIncrementalEdgeCases)
   check("parse/fuzz-random-edits", testFuzzRandomEdits)
@@ -445,14 +447,69 @@ private func testFoldRange() throws {
   > 正文
   """
   let p = ParsedText(doc)
-  try equal(foldRange(p, 0), 1..<7)    // # H1 folds up to # 下一个H1 (line 7)
-  try equal(foldRange(p, 3), nil)      // # inside fence cannot fold
-  try equal(foldRange(p, 5), 6..<7)    // ## H2 folds line 6
-  try equal(foldRange(p, 7), 8..<17)   // # 下一个H1 folds to end
-  try equal(foldRange(p, 8), 9..<13)   // - 父项 folds 9..12, trailing blank line 13 excluded
-  try equal(foldRange(p, 9), 10..<11)  // - 子项1 (col 2) folds \t- 孙项 (col 4)
-  try equal(foldRange(p, 14), nil)     // - 兄弟项 has no deeper children
-  try equal(foldRange(p, 15), nil)     // heading inside quote cannot fold
+  try equal(foldRange(p, line: 0), 1..<7)    // # H1 folds up to # 下一个H1 (line 7)
+  try equal(foldRange(p, line: 3), nil)      // # inside fence cannot fold
+  try equal(foldRange(p, line: 5), 6..<7)    // ## H2 folds line 6
+  try equal(foldRange(p, line: 7), 8..<17)   // # 下一个H1 folds to end
+  try equal(foldRange(p, line: 8), 9..<13)   // - 父项 folds 9..12, trailing blank line 13 excluded
+  try equal(foldRange(p, line: 9), 10..<11)  // - 子项1 (col 2) folds \t- 孙项 (col 4)
+  try equal(foldRange(p, line: 14), nil)     // - 兄弟项 has no deeper children
+  try equal(foldRange(p, line: 15), nil)     // heading inside quote cannot fold
+}
+
+private func testMarkedFolds() throws {
+  let mark = #" <!-- {"fold":true} -->"#
+  let p = ParsedText("""
+  # 折着\(mark)
+  正文
+  ## 没有内容\(mark)
+  # 没标
+  - 父\(mark)
+    - 子
+  - 没有子项\(mark)
+  ```
+  # 围栏里\(mark)
+  x
+  ```
+  #\(mark)
+  空标题的内容
+  -\(mark)
+    空项的内容
+  # \u{2028}\(mark)
+  不是标题
+  """)
+  try equal(markedFolds(p), [0, 4, 11, 13])
+  try equal(foldRange(p, line: 11), 12..<17) // `# \u{2028}` is no heading
+  try equal(foldRange(p, line: 13), 14..<15)
+}
+
+/// What scripts/editor-parity.mjs found read otherwise here than in bear.ts.
+private func testAsBear() throws {
+  func inlines(_ s: String) -> [Inline] { parseInline(s as NSString, in: NSRange(location: 0, length: s.utf16.count)) }
+  // code opens with a whole run of backticks and closes with one as long
+  try equal(inlines("``a`"), [])
+  try equal(inlines("```a``"), [])
+  try equal(inlines("`a``b`").map { $0.content }, [NSRange(location: 1, length: 4)])
+
+  // the module's name is a mark; so is a backslash that escapes, but not the one it escapes
+  let s: NSString = #"[[念念不忘/a\*b]] [[见字如面/甲]] [[念念不忘/]] [[a\\\*b]] [[a\b]]"#
+  let w = parseInline(s, in: NSRange(location: 0, length: s.length))
+  try equal(w.map { sub(s, $0.marks[0]) }, ["[[念念不忘/", "[[", "[[", "[[", "[["])
+  try equal(w.map { sub(s, $0.content) }, [#"a\*b"#, "见字如面/甲", "念念不忘/", #"a\\\*b"#, #"a\b"#])
+  try equal(w.map { x in x.escapes.map { $0.location - x.content.location } }, [[1], [], [], [1, 3], []])
+
+  // only a note is set in as a card
+  let p = ParsedText("![[念念不忘/甲]]\n![[某篇]]\n![[摸鱼读读/乙]]\n![[念念不忘/ ]]")
+  try equal(p.lines.map(\.kind), [.embed(target: "念念不忘/甲"), .paragraph, .paragraph, .paragraph])
+  try equal(p.lines[1].inlines.map(\.range), [NSRange(location: 1, length: 6)])
+
+  // a line separator inside the line: no heading, quote, item or footnote
+  try equal(ParsedText("# a\u{2028}b\n> a\u{2028}b\n- a\u{2029}b\n[^1]: a\u{2028}b").lines.map(\.kind), [.paragraph, .paragraph, .paragraph, .paragraph])
+
+  // a variation selector or an accent after a `/`, `<` or `%` doesn't hide it
+  try equal(inlines("#/\u{FE0F}a #a//\u{301} #a/\u{FE0F}b").map(\.kind), [.tag(name: "a/\u{FE0F}b")])
+  try equal(decodeName("<\u{301}a>"), "\u{301}a")
+  try equal(linkModule("念念不忘/\u{301}甲"), "念念不忘")
 }
 
 private func testLineIndexAndCoW() throws {
@@ -543,6 +600,7 @@ private func testFuzzRandomEdits() throws {
   > [!TIP]- 提示
   > ## 引用标题
   > - [x] 任务
+  > 分\u{2028}行 [[念念不忘/a\\*b]]
 
   | 头1 | 头2 |
   | :--- | ---: |
@@ -572,7 +630,13 @@ private func testFuzzRandomEdits() throws {
     "> ", "> [!WARNING]- ", "# ", "## ", "- ", "- [x] ", "8. ", "---",
     "**", "__", "~~", "~", "==", "==🔴", "`", "$", "[", "]", "(", ")",
     "[[", "]]", "![", "[^1]: ", " <!-- {\"fold\":true} -->", "\\|", "https://a.b/c.",
+    "\u{2028}", "``", "\\", "![[念念不忘/", "[[念念不忘/a\\*", "/\u{FE0F}", "<br>",
   ]
+
+  // whole lines of the samples, so that a text the deletes wore down grows back
+  let dir = "native/editor/corpus"
+  let samples = try FileManager.default.contentsOfDirectory(atPath: dir).filter { $0.hasSuffix(".md") }.sorted()
+    .flatMap { try String(contentsOfFile: "\(dir)/\($0)", encoding: .utf8).components(separatedBy: "\n") }
 
   let seeds = 25
   let steps = 350
@@ -592,7 +656,7 @@ private func testFuzzRandomEdits() throws {
         }
         return p
       }
-      let op = rng.next() % 3
+      let op = len < 500 && rng.next() % 2 == 0 ? 3 : rng.next() % 3
       let a = validPos()
       let range: NSRange
       let rep: String
@@ -612,6 +676,9 @@ private func testFuzzRandomEdits() throws {
         }
         range = NSRange(location: lo, length: adjHi - lo)
         rep = ""
+      case 3: // a few lines
+        range = NSRange(location: a, length: 0)
+        rep = "\n" + (0..<3).map { _ in samples[Int(rng.next() % UInt64(samples.count))] }.joined(separator: "\n") + "\n"
       default: // replace
         let b = validPos()
         let lo = min(a, b)

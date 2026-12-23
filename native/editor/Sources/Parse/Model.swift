@@ -35,6 +35,9 @@ struct Inline: Equatable {
   /// The parts of `marks` that are one stop (a link's address, without its brackets).
   var atoms: [NSRange]
   var children: [Inline]
+  /// The backslashes in a `[[name]]`'s words that only escape what follows them (hidden as the marks are). Not in `marks`:
+  /// those are what opens and closes it.
+  var escapes: [NSRange] = []
 }
 
 struct ListMark: Equatable {
@@ -62,7 +65,7 @@ struct Line: Equatable {
     case footnote(id: String)
     /// Only a picture: `![alt](name)`.
     case image(alt: String, name: String)
-    /// Only `![[target]]`.
+    /// Only `![[念念不忘/…]]` (anything else set in is words and a link).
     case embed(target: String)
     case fence, code
     case math
