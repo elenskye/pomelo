@@ -143,4 +143,37 @@ func registerSystemTests() {
     try equal(r.t.string, "# A")
     try expect(r.t.previews().isEmpty && r.t.under.isEmpty, "\(r.t.under)")
   }
+  check("system: two places at once: what stands between stays to the letter") {
+    let text = "a\n\n1. A\n8. B\n\nb"
+    for how in 0..<4 {
+      let r = Rig(text, at: 0), n = r.t.length
+      let ends = [(NSRange(location: n - 1, length: 1), plain("yy")), (NSRange(location: 0, length: 1), plain("x"))]
+      switch how {
+      case 0: system(r, ends)
+      case 1: system(r, ends, once: true)
+      case 2: system(r, [(NSRange(location: 0, length: n), plain("x\n\n1. A\n8. B\n\nyy"))])
+      default: r.t.insertText("x\n\n1. A\n8. B\n\nyy", replacementRange: NSRange(location: 0, length: n))
+      }
+      try equal(r.d.string, "x\n\n1. A\n8. B\n\nyy", "\(how)")
+      try r.check("\(how)")
+      r.undo()
+      try equal(r.d.string, text, "one step (\(how))")
+      try expect(!r.d.history.canUndo, "one step (\(how))")
+      r.redo()
+      try equal(r.d.string, "x\n\n1. A\n8. B\n\nyy")
+      try r.check("again")
+    }
+    // a list it did write in is in order again
+    let r = Rig("a\n\n1. A\n8. B\n\n段\n\n1. c\n5. d", at: 0), n = r.t.length
+    system(r, [(NSRange(location: n - 1, length: 1), plain("dd")), (NSRange(location: 0, length: 1), plain("x"))], once: true)
+    try equal(r.d.string, "x\n\n1. A\n8. B\n\n段\n\n1. c\n2. dd")
+    try r.check("the list")
+    // a table between, over which it wrote the same back
+    let q = Rig("a\n\(table)\n1. A\n8. B\nb", at: 0), s = q.t.textStorage!
+    let back = NSMutableAttributedString(attributedString: s)
+    back.replaceCharacters(in: NSRange(location: 0, length: 1), with: "x")
+    system(q, [(NSRange(location: 0, length: s.length), back)])
+    try equal(q.d.string, "x\n\(table)\n1. A\n8. B\nb")
+    try q.check("the table")
+  }
 }

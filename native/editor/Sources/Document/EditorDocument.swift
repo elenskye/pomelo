@@ -67,6 +67,37 @@ final class EditorDocument {
     view?.documentChanged(lines, place: after, by: .edit(changes, history.past.last?.id ?? 0))
   }
 
+  /// Several places at once, one step (`pieces` in order, in the text as it is; `selection` in the text they make). Only the
+  /// lists they touch are renumbered.
+  func edit(_ pieces: [TableChange.Piece], selection: NSRange, before: Place) {
+    guard !locked, !pieces.isEmpty else { return }
+    var changes: [Change] = [], lines: Range<Int>?, spots: [NSRange] = [], by = 0
+    for q in pieces {
+      spots.append(NSRange(location: q.range.location + by, length: q.text.utf16.count))
+      by += q.text.utf16.count - q.range.length
+    }
+    func put(_ r: NSRange, _ s: String) {
+      changes.append(Change(at: r.location, old: text.substring(with: r), new: s))
+      lines = replace(r, s, and: lines)
+    }
+    for q in pieces.reversed() { put(q.range, q.text) }
+    var sel = selection
+    for i in spots.indices.reversed() {
+      let numbers = renumbering(text, changed: spots[i]) { at in
+        if case .math = self.parsed.lines[self.parsed.lineIndex(at: at)].kind { return true }
+        return false
+      }
+      for n in numbers.reversed() { put(n.range, n.text) }
+      func shift(_ r: NSRange) -> NSRange { let a = moved(r.location, by: numbers); return NSRange(location: a, length: moved(NSMaxRange(r), by: numbers) - a) }
+      sel = shift(sel)
+      for j in 0..<i { spots[j] = shift(spots[j]) }
+    }
+    let after = Place(selection: sel)
+    history.record(changes, .other, before: before, after: after, now: clock())
+    revision += 1
+    view?.documentChanged(lines!, place: after, by: .edit(changes, history.past.last?.id ?? 0))
+  }
+
   func undo() { if !locked { travel(history.undo(), back: true) } }
   func redo() { if !locked { travel(history.redo(), back: false) } }
 
@@ -95,6 +126,31 @@ final class EditorDocument {
     guard let b = before else { return l }
     return min(b.lowerBound, l.lowerBound)..<max(l.upperBound, min(parsed.lines.count, b.upperBound + parsed.lines.count - count))
   }
+}
+
+/// Where `new` differs from `old`, by lines: what stands between two such places was not written.
+func rewritten(_ old: String, _ new: String) -> [TableChange.Piece] {
+  let a = old.components(separatedBy: "\n"), b = new.components(separatedBy: "\n")
+  // (unit by unit: Swift's == takes é for e and an accent)
+  let diff = b.difference(from: a) { same($0, $1) }
+  let gone = Set(diff.removals.map { if case .remove(let i, _, _) = $0 { return i }; return -1 }), come = Set(diff.insertions.map { if case .insert(let i, _, _) = $0 { return i }; return -1 })
+  var out: [TableChange.Piece] = [], i = 0, j = 0, at = 0
+  while i < a.count || j < b.count {
+    if i < a.count, j < b.count, !gone.contains(i), !come.contains(j) { at += a[i].utf16.count + 1; i += 1; j += 1; continue }
+    let from = at, x = i, y = j
+    while gone.contains(i) { at += a[i].utf16.count + 1; i += 1 }
+    while come.contains(j) { j += 1 }
+    // whole lines with their breaks; at the very end the break before them
+    var was = a[x..<i].map { $0 + "\n" }.joined(), now = b[y..<j].map { $0 + "\n" }.joined(), start = from
+    if i == a.count {
+      if !was.isEmpty { was.removeLast() }
+      if !now.isEmpty { now.removeLast() }
+      if x == i { now = "\n" + now; start -= 1 } else if y == j, x > 0 { was = "\n" + was; start -= 1 }
+    }
+    let (p, q) = common(was as NSString, now as NSString)
+    out.append(.init(range: NSRange(location: start + p, length: was.utf16.count - p - q), text: (now as NSString).substring(with: NSRange(location: p, length: now.utf16.count - p - q))))
+  }
+  return out
 }
 
 extension EditorDocument {

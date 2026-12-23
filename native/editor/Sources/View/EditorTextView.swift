@@ -79,6 +79,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private var ours = 0
   /// The system is typing: the selection it sets isn't the user's.
   private var typing = 0
+  /// The lines the system wrote in, as they were numbered, and how many there were: while that goes into the document.
+  private var wrote: (lines: Range<Int>, of: Int)?
   /// What the storage has that the document doesn't: `old` in the document's display, `new` in the storage.
   private var unsettled: (old: NSRange, new: NSRange)?
   /// What is being composed is being thrown away: finishing it must not write it.
@@ -359,7 +361,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if dark != drawings.dark { drawings.dark = dark; drawAnew() }
   }
 
-  func documentChanged(_ lines: Range<Int>, place: Place?, by step: TextStep) {
+  func documentChanged(_ parsed: Range<Int>, place: Place?, by step: TextStep) {
+    let lines = wrote.map { min(parsed.lowerBound, $0.lines.lowerBound)..<max(parsed.upperBound, $0.lines.upperBound + document.parsed.lines.count - $0.of) } ?? parsed
     if shownRevision != document.revision {
       shownRevision = document.revision
       tables?.cancelGestures()
@@ -673,7 +676,16 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       let put = same(shown.substring(with: u.new), map.text(document.text, old.location, NSMaxRange(old)) as String)
       return restore(old, put ? Place(selection: NSRange(location: old.location + at, length: 0)) : was)
     }
-    document.edit(TextEdit(range: old, text: new, selection: NSRange(location: old.location + at, length: 0)), u.new.length == 0 ? .delete : .type, before: was)
+    let had = document.text.substring(with: old), caretAt = NSRange(location: old.location + at, length: 0)
+    // (what it wrote back unchanged has lost its looks too)
+    let p = document.parsed
+    wrote = (p.lineIndex(at: old.location)..<p.lineIndex(at: NSMaxRange(old)) + 1, p.lines.count)
+    defer { wrote = nil }
+    if had.utf16.contains(10), new.utf16.contains(10) {
+      let pieces = rewritten(had, new).map { TableChange.Piece(range: NSRange(location: old.location + $0.range.location, length: $0.range.length), text: $0.text) }
+      return document.edit(pieces, selection: caretAt, before: was)
+    }
+    document.edit(TextEdit(range: old, text: new, selection: caretAt), u.new.length == 0 ? .delete : .type, before: was)
   }
 
   /// What the system wrote over `old` can't be taken: the text as it is shows again.
