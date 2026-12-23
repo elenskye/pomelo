@@ -18,6 +18,8 @@ final class WebRenderer: NSObject, RenderSource, WKScriptMessageHandler {
   private var page = 0
   private var ready = false
   private var asked = false
+  /// Asked again for one that went before it was ready, and none has been ready since.
+  private var askedAgain = false
   private var stopped = false
   /// The first is the one the page has while `busy`.
   private var jobs: [(no: Int, key: RenderKey, done: (Rendered) -> Void)] = []
@@ -37,10 +39,15 @@ final class WebRenderer: NSObject, RenderSource, WKScriptMessageHandler {
     lose()
   }
 
-  /// The page is gone, or couldn't be opened; the next job asks for another.
+  /// The page is gone, or couldn't be opened. What waits asks for another at once, but once only: where none can be opened
+  /// this is called again straight away, and the next one is asked for when the job's time is up.
   func detach() {
     letGo()
     lose()
+    if !jobs.isEmpty, !asked, !askedAgain {
+      askedAgain = true
+      pump()
+    }
   }
 
   /// Pomelo quits.
@@ -80,6 +87,7 @@ final class WebRenderer: NSObject, RenderSource, WKScriptMessageHandler {
   }
   private func greeted() {
     ready = web != nil
+    askedAgain = false
     pump()
   }
 

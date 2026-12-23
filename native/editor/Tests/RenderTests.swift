@@ -156,9 +156,7 @@ func registerRenderTests() {
     try equal(fake.asked.count, 2)
   }
   calm("render: no answer is asked for once more, then left alone") {
-    let fake = FakeRenderer(), r = Renders(fake, patience: 0.05)
-    var now: TimeInterval = 100
-    r.clock = { now }
+    let fake = FakeRenderer(), r = Renders(fake, patience: 0.05, pause: 1)
     fake.mute = { $0.source == "hang" }
     _ = r.get(key("hang")); _ = r.get(key("b"))
     try expect(wait { r.get(key("b")) != nil }, "the next gets its turn")
@@ -166,10 +164,49 @@ func registerRenderTests() {
     try equal(fake.dropped, [key("hang"), key("hang")])
     try expect(r.get(key("hang")) == nil, "not cached")
     try equal(fake.asked.count, 3, "not at every draw")
-    now += 61
+    // nobody asks again, nothing on the screen has changed
     fake.mute = { _ in false }
-    try expect(r.get(key("hang")) == nil, "not cached")
-    try expect(wait { r.get(key("hang")) != nil }, "a minute later it is tried again")
+    var came: [RenderKey] = []
+    r.arrived = { came.append($0) }
+    try expect(wait { !came.isEmpty }, "after the pause it is tried again")
+    try equal(came, [key("hang")])
+    try equal(fake.asked.count, 4)
+  }
+  calm("render: what was left alone is let go of") {
+    let fake = FakeRenderer(), r = Renders(fake, patience: 0.02, pause: 1.5)
+    let left = { (Mirror(reflecting: r).children.first { $0.label == "silent" }!.value as! [RenderKey: (timer: Timer, wanted: Bool)]).count }
+    fake.mute = { _ in true }
+    let keys = ["a", "b", "c"].map { key($0) }
+    keys.forEach { _ = r.get($0) }
+    try expect(wait { fake.asked.count == 6 && left() > 0 }, "each twice")
+    // scrolled away, then one of them back
+    r.want([])
+    r.want([keys[2]])
+    try expect(wait { fake.asked.count == 8 }, "the one on the screen")
+    r.want([])
+    try expect(wait { left() == 0 }, "\(left()) still kept")
+    wait(1.8) { false }
+    try equal(fake.asked, [keys[0], keys[0], keys[1], keys[1], keys[2], keys[2], keys[2], keys[2]])
+    // an answer that comes in the meantime ends it as well
+    let slow = FakeRenderer(delay: 0.3), s = Renders(slow, patience: 0.05, pause: 0.6)
+    _ = s.get(key("a"))
+    try expect(wait { s.get(key("a")) != nil }, "late")
+    wait(1) { false }
+    try equal(slow.asked.count, 2)
+  }
+  calm("render: é is not e + ´") {
+    let one = "let s = \"é\"; 42", two = "let s = \"e\u{301}\"; 42"
+    try expect(one == two, "(they are to Swift)")
+    let fake = FakeRenderer(), r = Renders(fake)
+    let a = key(one, .code(lang: "js")), b = key(two, .code(lang: "js"))
+    _ = r.get(a); _ = r.get(b)
+    try expect(wait { r.get(a) != nil && r.get(b) != nil }, "both")
+    guard case .spans(let x)? = r.get(a), case .spans(let y)? = r.get(b) else { throw Failure(what: "spans") }
+    try equal([x.last!.range.location, y.last!.range.location], [13, 14])
+    var v = key("a"), w = key("a")
+    (v.version, w.version) = ("é", "e\u{301}")
+    try expect(v != w && key("", .mark("é")) != key("", .mark("e\u{301}")) && key("", .code(lang: "é")) != key("", .code(lang: "e\u{301}")), "wherever it is")
+    try expect(a == key(one, .code(lang: "js")) && key("a", .note) != key("a", .diagram) && key("a") != key("a", .math(display: true)), "the rest as ever")
   }
   calm("render: a lost job nobody wants isn't asked again") {
     let fake = FakeRenderer(), r = Renders(fake, patience: 0.05)
@@ -312,7 +349,10 @@ func registerRenderTests() {
     pages.opens = false
     _ = r.get(key("10x10"))
     pages.source.detach()
-    try expect(wait { pages.asks.count > 4 }, "asked for again")
+    try equal(pages.asks, [true, true, true, true], "at once: something waits")
+    for _ in 0..<5 { pages.source.detach() }
+    try equal(pages.asks.count, 4, "not on and on")
+    try expect(wait { pages.asks.count > 4 }, "asked for again when its time is up")
     pages.opens = true
     _ = r.get(key("20x20"))
     try expect(wait { r.get(key("20x20")) != nil }, "drawn once one opens")
@@ -341,6 +381,7 @@ func registerRenderTests() {
     pages.source.stop()
     let asks = pages.asks
     _ = r.get(key("10x10"))
+    pages.source.detach()
     wait(2.5) { false }
     try expect(r.get(key("slow")) == nil && r.get(key("10x10")) == nil, "nothing more")
     try equal(pages.asks, asks)
