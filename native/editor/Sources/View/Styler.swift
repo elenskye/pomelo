@@ -145,7 +145,7 @@ struct Styler {
     /// A picture among words. One that isn't there is only its source.
     func picture(_ r: NSRange, _ name: String, shown: Bool) {
       guard let s = drawings?.size(name) else {
-        if drawings?.files[name] == nil { paint(r) { $0[.foregroundColor] = theme.destructive } }
+        if drawings?.attached(name) != true { paint(r) { $0[.foregroundColor] = theme.destructive } }
         return
       }
       if shown { return mark(r, shown: true) }
@@ -186,7 +186,7 @@ struct Styler {
         }
       case .link(let href):
         let name = decodeName(href)
-        guard drawings?.files[name] != nil else { link(x.content, .url(href.hasPrefix("www.") ? "https://" + href : href)); break }
+        guard drawings?.attached(name) == true else { link(x.content, .url(href.hasPrefix("www.") ? "https://" + href : href)); break }
         paint(x.content) { $0[.foregroundColor] = theme.link; $0[.pmLink] = LinkMark(.file(name)) }
         if !shown, let m = marks.first {
           atom(m, AtomBox(.clip, (theme.size * 1.35).rounded()))

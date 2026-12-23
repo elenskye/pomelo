@@ -38,6 +38,9 @@ final class Drawings {
   var untaken = Set<RenderKey>()
   /// The article's attachments: the name written in the text → the file.
   var files: [String: URL] = [:]
+  /// Those whose file isn't on this Mac: they are attachments all the same.
+  var missing = Set<String>()
+  func attached(_ name: String) -> Bool { files[name] != nil || missing.contains(name) }
   var dark = false
   /// Which version of a set-in note is asked for (its target → anything that changes with it).
   var versions: [String: String] = [:]

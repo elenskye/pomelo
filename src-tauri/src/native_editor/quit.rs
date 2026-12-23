@@ -1,5 +1,7 @@
 //! All quit paths meet the AppKit termination delegate. The web reply is awaited before taking
-//! the editor gate; a timeout always counts as an unsuccessful save.
+//! the editor gate; a timeout always counts as an unsuccessful save. Files still being kept are waited for before the web is
+//! asked (mod.rs `quiet`: twice the web's time, and a page being left waits for the same). When they are given up the text
+//! is saved and the app stays, so that it is read; the next time there is nothing to wait for.
 use super::{APP, SESSION, Native, on_main, post, Outcome};
 use std::sync::{Mutex, atomic::{AtomicBool, AtomicU64, Ordering}, mpsc};
 use std::time::Duration;
@@ -68,6 +70,15 @@ extern "C" fn should_terminate() -> usize {
                 on_main(|| unsafe { pomelo_quit_reply(true) });
                 return;
             };
+            if SESSION.now().is_some_and(|no| !SESSION.quiet(&Native, app, no)) {
+                let _ = super::flush_current(app, true);
+                crate::tray::show_main(app);
+                on_main(|| {
+                    QUIT.finish(false);
+                    unsafe { pomelo_quit_reply(false) };
+                });
+                return;
+            }
             let web_ok = QUIT.web(Duration::from_secs(5), |n| app.emit_to("main", "quit-save", serde_json::json!({"n":n})).is_ok());
             // Freeze through the final OS reply, including the alert. The web wait above holds no gate.
             let mut guard = SESSION.gate();

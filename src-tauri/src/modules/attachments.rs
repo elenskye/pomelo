@@ -188,67 +188,124 @@ pub fn free_among(name: &str, taken: impl Fn(&str) -> bool) -> String {
 }
 
 fn store_as(conn: &Connection, dir: &Path, name: &str, data: &[u8], exact: bool) -> Result<FileInfo, String> {
-    if data.is_empty() {
-        return Err("文件是空的".into());
-    }
-    if data.len() as u64 > MAX_BYTES {
-        return Err("文件太大了（超过 200 MB）".into());
-    }
-    let name = clean_name(name);
-    let sha = crate::youzi::pdf::sha256_hex(data);
-    let same: Vec<i64> = {
-        let mut st = conn.prepare("SELECT id FROM attachment_files WHERE sha256 = ?1 ORDER BY stored IS NULL, id").map_err(err)?;
-        let rows = st.query_map([&sha], |r| r.get(0)).map_err(err)?;
-        rows.collect::<Result<_, _>>().map_err(err)?
-    };
-    // (exact: only rows of this name count, intact or missing)
-    let same: Vec<i64> = same.into_iter().filter(|id| !exact || info(conn, *id).is_ok_and(|f| f.name == name)).collect();
-    for id in &same {
-        if let Ok(p) = path_of(conn, dir, *id) {
-            if std::fs::read(&p).is_ok_and(|b| crate::youzi::pdf::sha256_hex(&b) == sha) {
-                return info(conn, *id);
-            }
+    keep(conn, dir, Coming::new(name, data.to_vec())?, exact)
+}
+
+fn keep(conn: &Connection, dir: &Path, mut file: Coming, exact: bool) -> Result<FileInfo, String> {
+    let had = file.copies(conn, dir, exact)?;
+    file.settle(dir, &had)?;
+    let into = file.missing(conn, exact)?;
+    file.register(conn, dir, into)
+}
+
+/// A file on its way in, in steps, so that the slow ones (reading, checksums, writing: `new`, `read`, `settle`) can be
+/// done without holding a connection (native_editor). A copy that is never registered goes with it.
+pub struct Coming {
+    pub name: String,
+    pub sha: String,
+    data: Vec<u8>,
+    bytes: i64,
+    had: Option<i64>,
+    copy: Option<PathBuf>,
+}
+
+impl Coming {
+    pub fn new(name: &str, data: Vec<u8>) -> Result<Self, String> {
+        if data.is_empty() {
+            return Err("文件是空的".into());
         }
+        if data.len() as u64 > MAX_BYTES {
+            return Err("文件太大了（超过 200 MB）".into());
+        }
+        Ok(Self { name: clean_name(name), sha: crate::youzi::pdf::sha256_hex(&data), bytes: data.len() as i64, data, had: None, copy: None })
     }
-    ensure_folder(dir)?;
-    let ext = Path::new(&name).extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
-    let stored = random_name(&ext);
-    let target = dir.join(&stored);
-    let write = || -> std::io::Result<()> {
+
+    /// A file the user picked or dropped (a regular file, not a folder or symlink).
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let meta = std::fs::symlink_metadata(path).map_err(|_| "文件不存在或没有读取权限".to_string())?;
+        if !meta.file_type().is_file() {
+            return Err("只能添加普通文件，不能添加文件夹".into());
+        }
+        if meta.len() > MAX_BYTES {
+            return Err("文件太大了（超过 200 MB）".into());
+        }
+        let data = std::fs::read(path).map_err(|e| format!("无法读取文件：{e}"))?;
+        Self::new(&path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), data)
+    }
+
+    /// The rows with these bytes (`exact`: and this name), those with a copy first, and whether they are missing.
+    fn same(&self, conn: &Connection, exact: bool) -> Result<Vec<(i64, bool)>, String> {
+        let mut st = conn.prepare("SELECT id, stored IS NULL FROM attachment_files WHERE sha256 = ?1 AND (NOT ?2 OR name = ?3) ORDER BY stored IS NULL, id").map_err(err)?;
+        let rows = st.query_map(params![self.sha, exact, self.name], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)
+    }
+
+    /// Where copies of it should be: `settle` looks at them.
+    pub fn copies(&self, conn: &Connection, dir: &Path, exact: bool) -> Result<Vec<(i64, PathBuf)>, String> {
+        Ok(self.same(conn, exact)?.into_iter().filter_map(|(id, _)| Some((id, path_of(conn, dir, id).ok()?))).collect())
+    }
+
+    /// A row for it that has no copy (cleaned up, or known from a data file).
+    pub fn missing(&self, conn: &Connection, exact: bool) -> Result<Option<i64>, String> {
+        Ok(self.same(conn, exact)?.into_iter().find(|(_, missing)| *missing).map(|(id, _)| id))
+    }
+
+    /// One of `had` that is intact will do, else a copy is written.
+    pub fn settle(&mut self, dir: &Path, had: &[(i64, PathBuf)]) -> Result<(), String> {
+        self.had = had.iter().find(|(_, p)| std::fs::read(p).is_ok_and(|b| crate::youzi::pdf::sha256_hex(&b) == self.sha)).map(|(id, _)| *id);
+        let data = std::mem::take(&mut self.data);
+        if self.had.is_some() {
+            return Ok(());
+        }
+        ensure_folder(dir)?;
+        let ext = Path::new(&self.name).extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
+        let target = dir.join(random_name(&ext));
         use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&target)?;
-        f.write_all(data)?;
-        f.sync_all()
-    };
-    write().map_err(|e| format!("没能保存附件：{e}"))?;
-    // a file known by name only (from a data file) gets this copy
-    let missing = same.iter().find_map(|id| info(conn, *id).ok().filter(|f| f.missing)).map(|f| f.id);
-    let saved = match missing {
-        Some(id) => conn.execute("UPDATE attachment_files SET stored = ?1, bytes = ?2 WHERE id = ?3", params![stored, data.len() as i64, id]).map(|_| id),
-        None => conn
-            .execute("INSERT INTO attachment_files (name, stored, kind, bytes, sha256) VALUES (?1, ?2, ?3, ?4, ?5)", params![name, stored, kind_of(&name), data.len() as i64, sha])
-            .map(|_| conn.last_insert_rowid()),
-    };
-    match saved {
-        Ok(id) => info(conn, id),
-        Err(e) => {
-            let _ = std::fs::remove_file(&target); // the fresh copy just written, never the user's file
-            Err(err(e))
+        let failed = |e| format!("没能保存附件：{e}");
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&target).map_err(failed)?;
+        self.copy = Some(target);
+        f.write_all(&data).and_then(|_| f.sync_all()).map_err(failed)
+    }
+
+    /// An intact copy there was will do.
+    pub fn settled(&self) -> bool {
+        self.had.is_some()
+    }
+
+    /// The row for it: the one `settle` found, else `into` (a row of these bytes without a copy) or a new one gets the copy.
+    pub fn register(mut self, conn: &Connection, dir: &Path, into: Option<i64>) -> Result<FileInfo, String> {
+        if let Some(id) = self.had {
+            path_of(conn, dir, id)?;
+            return info(conn, id);
+        }
+        let stored = self.copy.as_ref().and_then(|p| p.file_name()).ok_or("没能保存附件")?.to_string_lossy().into_owned();
+        let id = match into {
+            Some(id) => conn.execute("UPDATE attachment_files SET stored = ?1, bytes = ?2 WHERE id = ?3", params![stored, self.bytes, id]).map(|_| id),
+            None => conn
+                .execute("INSERT INTO attachment_files (name, stored, kind, bytes, sha256) VALUES (?1, ?2, ?3, ?4, ?5)", params![self.name, stored, kind_of(&self.name), self.bytes, self.sha])
+                .map(|_| conn.last_insert_rowid()),
+        }
+        .map_err(err)?;
+        self.copy = None;
+        info(conn, id)
+    }
+}
+
+impl Drop for Coming {
+    fn drop(&mut self) {
+        if let Some(p) = &self.copy {
+            let _ = std::fs::remove_file(p); // the fresh copy just written, never the user's file
         }
     }
 }
 
+pub fn sha_of(conn: &Connection, id: i64) -> Result<String, String> {
+    conn.query_row("SELECT sha256 FROM attachment_files WHERE id = ?1", [id], |r| r.get(0)).map_err(err)
+}
+
 /// Reads a file the user picked or dropped (a regular file, not a folder or symlink) and keeps it.
 pub fn store_path(conn: &Connection, dir: &Path, path: &Path) -> Result<FileInfo, String> {
-    let meta = std::fs::symlink_metadata(path).map_err(|_| "文件不存在或没有读取权限".to_string())?;
-    if !meta.file_type().is_file() {
-        return Err("只能添加普通文件，不能添加文件夹".into());
-    }
-    if meta.len() > MAX_BYTES {
-        return Err("文件太大了（超过 200 MB）".into());
-    }
-    let data = std::fs::read(path).map_err(|e| format!("无法读取文件：{e}"))?;
-    store(conn, dir, &path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), &data)
+    keep(conn, dir, Coming::read(path)?, false)
 }
 
 // ---------- links ----------
@@ -325,7 +382,7 @@ pub fn prune(conn: &Connection) -> Result<(), String> {
 pub fn records_of(files: &[FileInfo], conn: &Connection) -> Result<Vec<AttachmentRecord>, String> {
     files
         .iter()
-        .map(|f| conn.query_row("SELECT sha256 FROM attachment_files WHERE id = ?1", [f.id], |r| r.get(0)).map(|sha256| AttachmentRecord { name: f.name.clone(), sha256 }).map_err(err))
+        .map(|f| sha_of(conn, f.id).map(|sha256| AttachmentRecord { name: f.name.clone(), sha256 }))
         .collect()
 }
 

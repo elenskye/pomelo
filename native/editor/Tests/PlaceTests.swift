@@ -39,7 +39,7 @@ private final class Bridge {
     h.editor.renders = Renders(nil)
   }
   func load(_ open: UInt64, _ text: String, caret: Int = -1, spot: Spot? = nil, same: Bool = true, files: [String: String] = [:]) -> Bool {
-    if h.open != 0 { _ = h.editor.freeze() }
+    if h.open != 0 { editorGiveUp(p, h.open); _ = h.editor.freeze() }
     let t = Array(text.utf8), s = spot.map { Array(try! JSONEncoder().encode($0)) } ?? [], f = Array(try! JSONEncoder().encode(files))
     return editorLoad(p, open, h.open, t.isEmpty ? [0] : t, t.count, false, caret, s, s.count, same, f, f.count)
   }
@@ -273,6 +273,7 @@ func registerPlaceTests() {
     try equal(attachedMarkdown(AttachedFile(name: "截图 2026-12-23 10.00.00.png", image: true)), "![](截图%202026-12-23%2010.00.00.png)")
     try equal(attachedMarkdown(AttachedFile(name: "a[1] (50%)#?<x>.pdf", image: false)), "[a［1］ (50%)#?<x>.pdf](a[1]%20%2850%25%29%23%3F%3Cx%3E.pdf)")
     try equal(attachedMarkdown(AttachedFile(name: "a\u{A0}b\u{3000}c.png", image: true)), "![](a%C2%A0b%E3%80%80c.png)")
+    try equal(attachedMarkdown(AttachedFile(name: "a|b\\c`d.png", image: true)), "![](a%7Cb%5Cc%60d.png)")
     try equal(AttachWhat(.text("甲")), nil)
     try equal(AttachWhat(.image(Data([1]), .png)), .image(Data([1])))
     let tiff = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!.tiffRepresentation!
@@ -357,7 +358,7 @@ func registerPlaceTests() {
     try equal(r.d.string, "甲\n\n![](a)\n\n中乙")
     (r, next) = waiting("甲", 1)
     r.editor.add(.files([]))
-    try expect(r.editor.freeze(), "freeze")
+    r.editor.frozen = true
     next()("a")
     wait(0.3)
     try equal(r.d.string, "甲")
@@ -379,10 +380,10 @@ func registerPlaceTests() {
     r.cell.setSelectedRange(NSRange(location: 2, length: 0))
     r.editor.add(.files([]))
     next()("a|b", "c")
-    try equal(r.d.string, table.replacingOccurrences(of: "二\\|三", with: "二\\|![](a\\|b) ![](c)三"))
+    try equal(r.d.string, table.replacingOccurrences(of: "二\\|三", with: "二\\|![](a%7Cb) ![](c)三"))
     try equal(r.cell.at, c)
     r.type("字")
-    try equal(r.d.string, table.replacingOccurrences(of: "二\\|三", with: "二\\|![](a\\|b) ![](c)字三"))
+    try equal(r.d.string, table.replacingOccurrences(of: "二\\|三", with: "二\\|![](a%7Cb) ![](c)字三"))
     try r.check("cell")
     // gone on to another cell and the body
     (r, next) = waiting(table, 0)
@@ -427,6 +428,45 @@ func registerPlaceTests() {
     }
     print("attach: \(under) of 400 went under the table")
   }
+  check("attach: many places changed at once meanwhile") {
+    let r = Rig("甲\n中间\n甲", at: 3)
+    var done: [([AttachedFile]) -> Void] = []
+    r.editor.attach = { done.append($1) }
+    let put = { () in
+      r.editor.add(.files([]))
+      return { done.removeFirst()([AttachedFile(name: "x.png", image: true)]) }
+    }
+    var land = put()
+    func all(_ s: String, _ t: String) {
+      r.editor.find(replace: true)
+      r.editor.bar!.query.editor.selectAll(nil)
+      r.editor.bar!.query.editor.insertText(s, replacementRange: r.none)
+      r.editor.findReplaceAll(t)
+    }
+    all("甲", "甲甲")
+    land()
+    try equal(r.d.string, "甲甲\n中\n\n![](x.png)\n\n间\n甲甲")
+    // back and forth again
+    r.editor.load("甲\n中间\n甲")
+    r.go(3)
+    land = put()
+    all("甲", "甲甲")
+    r.undo()
+    r.redo()
+    r.undo()
+    land()
+    try equal(r.d.string, "甲\n中\n\n![](x.png)\n\n间\n甲")
+    // the words around it are gone: where they were
+    r.editor.load("甲\n中间\n甲")
+    r.go(3)
+    land = put()
+    r.window.makeFirstResponder(r.t)
+    r.go(2, 3)
+    r.t.deleteBackward(nil)
+    try equal(r.d.string, "甲\n甲")
+    land()
+    try equal(r.d.string, "甲\n\n![](x.png)\n\n甲")
+  }
   check("attach: random typing meanwhile") {
     // the place is right when what was on both sides of it still is: marks stand there
     var g = Seeded(9)
@@ -455,5 +495,73 @@ func registerPlaceTests() {
       try equal(r.d.string, want, "round \(round)")
       try r.check("round \(round)")
     }
+  }
+  check("attach: not left while something is being kept") {
+    let b = Bridge()
+    try expect(b.load(1, "甲"), "load")
+    var finish: (([AttachedFile]) -> Void)?
+    b.h.editor.attach = { _, done in finish = done }
+    b.h.editor.add(.files([URL(fileURLWithPath: "/tmp/big.png")]))
+    let froze = b.h.editor.freeze()
+    try expect(!froze, "it was left")
+    try expect(b.h.editor.text.isEditable, "nothing can be written meanwhile")
+    finish?([AttachedFile(name: "big.png", image: true)])
+    try expect(b.h.editor.freeze(), "it can't be left now")
+    try equal(b.h.editor.document.string, "![](big.png)\n\n甲", "text")
+  }
+  check("bridge: what is still being kept, and giving it up") {
+    let b = Bridge()
+    try expect(b.load(1, "甲"), "load")
+    said = []
+    let add = { (n: String) -> UInt64 in
+      b.h.editor.add(.files([URL(fileURLWithPath: "/tmp/\(n)")]))
+      return UInt64(said.last!.split(separator: " ")[2])!
+    }
+    try equal(editorWaiting(b.p, 1), 0, "at first")
+    let one = add("a.png")
+    try equal(editorWaiting(b.p, 1), 1, "one")
+    try equal(editorWaiting(b.p, 2), 0, "for another article")
+    try expect(editorWants(b.p, one) && !editorWants(b.p, one + 1), "wanted")
+    b.attached(one, [AttachedFile(name: "a.png", image: true)])
+    try equal(editorWaiting(b.p, 1), 0, "written")
+    try expect(!editorWants(b.p, one), "asked twice")
+    let two = add("b.png")
+    editorGiveUp(b.p, 2)
+    try equal(editorWaiting(b.p, 1), 1, "given up for another article")
+    editorGiveUp(b.p, 1)
+    try equal(editorWaiting(b.p, 1), 0, "given up")
+    try expect(!editorWants(b.p, two), "wanted after that")
+    b.attached(two, [AttachedFile(name: "b.png", image: true)])
+    try equal(b.h.editor.document.string, "![](a.png)\n\n甲", "text")
+    try expect(b.h.editor.freeze(), "it can't be left")
+  }
+  check("bridge: attachments that aren't on this Mac") {
+    let b = Bridge()
+    try expect(b.load(1, "[r.pdf](r.pdf)"), "load")
+    let given = Data(#"{"a.png":"/t/a.png","r.pdf":null}"#.utf8)
+    given.withUnsafeBytes { editorFiles(b.p, 1, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
+    try equal(b.h.editor.files, ["a.png": URL(fileURLWithPath: "/t/a.png")], "here")
+    try equal(b.h.editor.missing, ["r.pdf"], "not here")
+  }
+  check("attach: a name's own marks, in a cell") {
+    for name in ["a|b.png", "a\\b.png", "a`b`.png"] {
+      let (r, next) = waiting("| H |\n| --- |\n| x |", 0)
+      r.editor.tables.go(CellPlace(table: 0, row: 1, column: 0))
+      r.editor.add(.files([]))
+      next()(name)
+      let names = r.d.parsed.lines[2].inlines.compactMap { i -> String? in if case .image(let n) = i.kind { n } else { nil } }
+      try equal(names, [name], r.d.string)
+    }
+  }
+  check("files: one that isn't on this Mac is an attachment all the same") {
+    let r = Rig("见 [report.pdf](report.pdf) ![](a.png)\n\n![](a.png)")
+    func runs(_ line: Int) -> [[NSAttributedString.Key: Any]] { r.t.styler.runs(r.d.parsed, line, Reveal()).0.map(\.attributes) }
+    func red(_ line: Int) -> Bool { runs(line).contains { ($0[.foregroundColor] as? NSColor) == r.t.styler.theme.destructive } }
+    r.editor.files = [:]
+    try expect(red(0) && red(2), "a name nobody knows")
+    // (as the web: its source)
+    r.editor.missing = ["report.pdf", "a.png"]
+    try equal(runs(0).compactMap { ($0[.pmLink] as? LinkMark)?.target }.first, .file("report.pdf"), "link")
+    try expect(!red(0) && !red(2) && r.t.preview(2..<3) == nil, "a picture that is an attachment")
   }
 }

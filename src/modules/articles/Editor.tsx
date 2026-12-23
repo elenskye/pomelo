@@ -59,7 +59,7 @@ import { CALLOUTS, HEADING, HIGHLIGHTS, LIST, bearFlavor, blocks, fencedLines, e
 import { inTable, runChange, tableEnd, tableInput, tableKey, tableOps, tableReach, type Change } from "./table";
 import { useTableTools } from "./TableTools";
 import { renderCode, renderDiagram, renderMath } from "./render";
-import { AssistCard, BarButton, CalloutIcon, PopMenu, lineAt, lineStarts, named, namesIn, type AssistState, type MenuItem } from "./EditorParts";
+import { AssistCard, BarButton, CalloutIcon, PopMenu, lineAt, lineStarts, named, namesIn, sameName, type AssistState, type MenuItem } from "./EditorParts";
 import "./articles.css";
 
 export type BarMode = "always" | "select";
@@ -494,14 +494,16 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
       if (frozen.current || !live.current) return;
       const map = new Map(filesRef.current);
       const lines: string[] = [];
+      const used = namesIn(current());
       for (const f of got) {
-        // the text names files by name: another file of a name this article has would take its place in every link
-        const had = map.get(f.name);
+        // the text names files by name: another file of a name it has would take its place in every link
+        const had = map.get(sameName(used, f.name) ?? "");
         if (had && had.id !== f.id) {
-          toast(`已有同名的「${f.name}」`, "error");
+          toast(`已有同名的「${had.name}」`, "error");
           continue;
         }
         map.set(f.name, f);
+        used.add(f.name);
         lines.push(f.kind === "image" ? `![](${encodeName(f.name)})` : `[${fileLabel(f.name)}](${encodeName(f.name)})`);
       }
       setFiles(map);

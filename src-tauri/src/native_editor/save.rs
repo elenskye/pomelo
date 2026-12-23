@@ -2,13 +2,19 @@
 //! locks are released before asking the editor to do anything.
 //! - Where the article is left (places.rs) is written when its text is in the database: the editor's revision is the one
 //!   saved, and `updated_at` is that text's. Anything else (unsaved, given up, changed elsewhere) keeps the place there was.
-//! - `files` are the attachments this open knows by name: the article's and those added since. A save sends the ids of the
-//!   ones its text names; the editor is told where they are (`give`) whenever that changed.
+//! - Attachments are named in the text, so a name means one file: `files` are those the saved text has, `added` those put in
+//!   since, which another file of the same name (whatever its case: export writes them side by side) can't replace. A name the
+//!   text gave up is free again; `past` still knows its file, for an undo that brings the link back (the copy and its row
+//!   stay until the user cleans up, attachments.rs). A save sends the ids of the ones its text names; the editor is told where
+//!   all of them are (`give`) whenever that changed.
+//! - Putting files in (mod.rs `attach`): `look` and `put` are the short steps, under the gate and with the database;
+//!   what is read, summed and written in between is under neither.
 use super::{places::Spot, Editor, Frozen, Snap};
 use crate::{AppState, modules::{articles::{self, Article, Patch}, attachments, common::err}, undo};
+use attachments::Coming;
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
-use std::{collections::BTreeMap, path::{Path, PathBuf}};
+use std::{collections::BTreeMap, path::PathBuf};
 
 #[derive(Clone, Debug)]
 pub(super) struct Who { id: i64, created_at: String }
@@ -23,8 +29,10 @@ pub(super) struct Open {
     updated_at: String,
     saved_rev: u64,
     files: BTreeMap<String, i64>,
-    /// What the editor was told of `files`.
-    given: BTreeMap<String, PathBuf>,
+    added: BTreeMap<String, i64>,
+    past: BTreeMap<String, i64>,
+    /// What the editor was told of them.
+    given: Files,
     conflict: Option<Option<Article>>,
     dropped: bool,
     leaving: bool,
@@ -56,40 +64,19 @@ pub(super) trait Events {
 pub(super) enum What { Files(Vec<PathBuf>), Picture(Vec<u8>) }
 /// What to write into the text for it.
 #[derive(Debug, PartialEq, Serialize)]
-pub(super) struct Attached { pub name: String, pub image: bool }
+pub(crate) struct Attached { pub name: String, pub image: bool }
 
-/// Where the files are, those that are on this Mac.
-fn paths(state: &AppState, files: &BTreeMap<String, i64>) -> BTreeMap<String, PathBuf> {
+/// Attachments by the name the text has, and where they are; None: not on this Mac.
+pub(super) type Files = BTreeMap<String, Option<PathBuf>>;
+fn paths(state: &AppState, files: &BTreeMap<String, i64>) -> Files {
     if files.is_empty() { return BTreeMap::new(); }
     let dir = attachments::folder_of(&state.paths.root);
-    state.with_db(|c| Ok(files.iter().filter_map(|(name, id)| Some((name.clone(), attachments::path_of(c, &dir, *id).ok()?))).collect())).unwrap_or_default()
+    state.with_db(|c| Ok(files.iter().map(|(name, id)| (name.clone(), attachments::path_of(c, &dir, *id).ok())).collect())).unwrap_or_default()
 }
 
-/// Keeps what was put in, by the rules of every attachment (attachments.rs). The text names files by name: another file of
-/// a name in `known` would take its place in every link, so it isn't taken.
-fn keep(c: &Connection, dir: &Path, known: &mut BTreeMap<String, i64>, what: What) -> (Vec<Attached>, Vec<String>) {
-    let kept: Vec<(String, Result<attachments::FileInfo, String>)> = match what {
-        What::Files(paths) => paths.iter().map(|p| (p.file_name().unwrap_or_default().to_string_lossy().into_owned(), attachments::store_path(c, dir, p))).collect(),
-        What::Picture(png) => {
-            // (as EditorParts.tsx `named` calls a pasted one)
-            let name = c.query_row("SELECT strftime('截图 %Y-%m-%d %H.%M.%S.png', 'now', 'localtime')", [], |r| r.get::<_, String>(0)).map_err(err);
-            let file = name.and_then(|name| attachments::store(c, dir, &attachments::free_among(&name, |n| known.contains_key(n)), &png));
-            vec![("截图".into(), file)]
-        }
-    };
-    let (mut out, mut refused) = (vec![], vec![]);
-    for (name, file) in kept {
-        match file {
-            Ok(f) if known.get(&f.name).is_some_and(|id| *id != f.id) => refused.push(format!("已有同名的「{}」", f.name)),
-            Ok(f) => {
-                known.insert(f.name.clone(), f.id);
-                out.push(Attached { image: f.kind == "image", name: f.name });
-            }
-            Err(e) => refused.push(format!("{name}：{e}")),
-        }
-    }
-    (out, refused)
-}
+pub(super) fn taken(name: &str) -> String { format!("已有同名的「{name}」") }
+/// (which file it is about)
+pub(super) fn told(name: &str, why: String) -> String { if why.starts_with("已有") { why } else { format!("{name}：{why}") } }
 
 fn files(article: &Article) -> BTreeMap<String, i64> {
     article.attachments.iter().map(|f| (f.name.clone(), f.id)).collect()
@@ -135,7 +122,7 @@ impl Open {
             no, who: article.map(|a| Who { id: a.id, created_at: a.created_at.clone() }),
             base: article.map(|a| a.content.clone()).unwrap_or_else(|| seed.clone()),
             updated_at: article.map(|a| a.updated_at.clone()).unwrap_or_default(),
-            seed, saved_rev: 0, files: article.map(files).unwrap_or_default(), given: BTreeMap::new(),
+            seed, saved_rev: 0, files: article.map(files).unwrap_or_default(), added: BTreeMap::new(), past: article.map(files).unwrap_or_default(), given: BTreeMap::new(),
             conflict: None, dropped: false, leaving: false, read_only: article.is_some_and(|a| a.trashed_at.is_some()),
         }
     }
@@ -165,35 +152,85 @@ impl Open {
 
     /// Tells the editor where the article's files are, if that is news.
     pub fn give(&mut self, state: &AppState, editor: &impl Editor) {
-        let now = paths(state, &self.files);
+        let now = paths(state, &self.past);
         if now == self.given { return; }
         editor.files(self.no, &now);
         self.given = now;
     }
     /// The same for the text's own way to the editor, which takes them along.
-    pub fn knows(&mut self, state: &AppState) -> BTreeMap<String, PathBuf> {
-        self.given = paths(state, &self.files);
+    pub fn knows(&mut self, state: &AppState) -> Files {
+        self.given = paths(state, &self.past);
         self.given.clone()
     }
     /// The editor has the text, as its revision `rev`.
     pub fn shown(&mut self, rev: u64) { self.saved_rev = rev; }
 
-    pub fn attach(&mut self, state: &AppState, editor: &impl Editor, events: &impl Events, what: What) -> Vec<Attached> {
-        if self.read_only { return vec![]; }
-        let dir = attachments::folder_of(&state.paths.root);
-        let (out, refused) = state.with_db(|c| Ok(keep(c, &dir, &mut self.files, what))).unwrap_or_else(|e| (vec![], vec![e]));
-        if !refused.is_empty() { events.refused(self.no, &refused.join("\n")); }
-        self.give(state, editor);
-        out
+    /// The file the text has under this name, and what it is called there.
+    fn holds(&self, name: &str) -> Option<(&String, i64)> {
+        let name = name.to_lowercase();
+        self.added.iter().chain(&self.files).find(|(n, _)| n.to_lowercase() == name).map(|(n, id)| (n, *id))
     }
-    pub fn file(&self, name: &str) -> Option<i64> { self.files.get(name).copied() }
+    /// May it come in, and where is it already? A picture gets its name here (as EditorParts.tsx `named` calls a pasted one),
+    /// or is the one the text has. Then, whether the text has it: that copy has to do.
+    pub fn look(&self, state: &AppState, file: &mut Coming, picture: bool) -> Result<(Vec<(i64, PathBuf)>, bool), String> {
+        let dir = attachments::folder_of(&state.paths.root);
+        state.with_db(|c| {
+            if picture { file.name = self.called(c, file)?; }
+            let Some((name, id)) = self.holds(&file.name) else { return Ok((file.copies(c, &dir, true)?, false)) };
+            if attachments::sha_of(c, id)? != file.sha { return Err(taken(name)); }
+            let had: Vec<_> = attachments::path_of(c, &dir, id).map(|p| (id, p)).into_iter().collect();
+            let has = !had.is_empty();
+            Ok((had, has))
+        })
+    }
+    fn called(&self, c: &Connection, file: &Coming) -> Result<String, String> {
+        for (name, id) in self.added.iter().chain(&self.files) {
+            if attachments::sha_of(c, *id)? == file.sha { return Ok(name.clone()); }
+        }
+        let now = c.query_row("SELECT strftime('截图 %Y-%m-%d %H.%M.%S.png', 'now', 'localtime')", [], |r| r.get::<_, String>(0)).map_err(err)?;
+        Ok(attachments::free_among(&now, |n| self.holds(n).is_some()))
+    }
+    /// They are the article's now: what to write for them, and why not for some.
+    pub fn put(&mut self, state: &AppState, come: Vec<(Coming, bool)>) -> (Vec<Attached>, Vec<String>) {
+        let dir = attachments::folder_of(&state.paths.root);
+        let (mut out, mut refused) = (vec![], vec![]);
+        for (mut file, picture) in come {
+            let was = file.name.clone();
+            let kept = state.with_db(|c| {
+                // (looked at again: something else may have come in meanwhile)
+                if picture { file.name = self.called(c, &file)?; }
+                let Some((name, id)) = self.holds(&file.name) else {
+                    let into = file.missing(c, true)?;
+                    return file.register(c, &dir, into);
+                };
+                if attachments::sha_of(c, id)? != file.sha { return Err(taken(name)); }
+                if attachments::path_of(c, &dir, id).is_ok() { attachments::info(c, id) } else { file.register(c, &dir, Some(id)) }
+            });
+            match kept {
+                Ok(f) => {
+                    self.added.insert(f.name.clone(), f.id);
+                    self.past.insert(f.name.clone(), f.id);
+                    out.push(Attached { image: f.kind == "image", name: f.name });
+                }
+                Err(e) => refused.push(told(&was, e)),
+            }
+        }
+        (out, refused)
+    }
+    pub fn file(&self, name: &str) -> Option<i64> { self.past.get(name).copied() }
+    /// What was put in is in the text that was just saved, or was taken out of it again.
+    fn settled(&mut self) { self.added.clear(); }
 
     fn accepted(&mut self, article: &Article, rev: u64) {
         self.who = Some(Who { id: article.id, created_at: article.created_at.clone() });
         self.base = article.content.clone();
         self.updated_at = article.updated_at.clone();
         self.saved_rev = rev;
-        self.files.extend(files(article));
+        self.has(article);
+    }
+    fn has(&mut self, article: &Article) {
+        self.files = files(article);
+        self.past.extend(self.files.clone());
     }
 
     pub fn save(&mut self, state: &AppState, events: &impl Events, snap: Snap) -> Outcome {
@@ -217,7 +254,7 @@ impl Open {
             if self.who.is_some() && theirs.as_ref().is_none_or(|a| a.content != self.base) {
                 return Ok(Saved::Conflict(theirs));
             }
-            write(c, &snap.text, &self.files, theirs.as_ref()).map(Saved::Article)
+            write(c, &snap.text, &self.past, theirs.as_ref()).map(Saved::Article)
         });
         match result {
             Ok(Saved::Article(article)) => {
@@ -239,9 +276,12 @@ impl Open {
 
     /// Written down after a pause or when the keyboard goes elsewhere, and where it is with it.
     pub fn due(&mut self, state: &AppState, editor: &impl Editor, events: &impl Events) -> Outcome {
+        // (asked first: what comes in between is in the text, but not known to be)
+        let settled = editor.waiting(self.no) == 0;
         let Some(snap) = editor.peek(self.no) else { return Outcome::Failed };
         let result = self.save(state, events, snap);
         if result == Outcome::Ok {
+            if settled { self.settled(); }
             self.place(state, editor);
             self.give(state, editor);
         }
@@ -255,6 +295,7 @@ impl Open {
             Frozen::Gone => Outcome::Failed,
         };
         if result == Outcome::Ok {
+            self.settled();
             self.place(state, editor);
             if thaw && !self.leaving { editor.thaw(self.no); }
             else { self.leaving = true; }
@@ -285,7 +326,7 @@ impl Open {
         if theirs.as_ref().is_some_and(|a| a.locked) { return Err("笔记已加密".into()); }
         if theirs.as_ref().is_some_and(|a| a.content == self.base) {
             let theirs = theirs.as_ref().unwrap();
-            self.files.extend(files(theirs));
+            self.has(theirs);
             self.updated_at = theirs.updated_at.clone();
             self.give(state, editor);
             return Ok(());
@@ -323,7 +364,7 @@ impl Open {
             if theirs.as_ref().map(|a| (&a.content, &a.created_at)) != expected.as_ref().map(|a| (&a.content, &a.created_at)) {
                 return Ok(Resolved::Again(theirs));
             }
-            let (ours, change) = undo::record(c, |c| write(c, &snap.text, &self.files, theirs.as_ref()))?;
+            let (ours, change) = undo::record(c, |c| write(c, &snap.text, &self.past, theirs.as_ref()))?;
             if let Some(change) = change { steps.push((if theirs.is_some() { "修改笔记" } else { "新建笔记" }.into(), change)); }
             if mine { return Ok(Resolved::Saved(ours)); }
             let (article, change) = undo::record(c, |c| {

@@ -53,6 +53,8 @@ final class EditorView: NSScrollView {
     finish()
     if let responder, window?.firstResponder !== responder { window?.makeFirstResponder(responder) }
     guard !pending else { return false }
+    arrivals.arrive()
+    guard arrivals.isEmpty else { return false }
     frozen = true
     return true
   }
@@ -135,6 +137,14 @@ final class EditorView: NSScrollView {
     set {
       text.drawings.files = newValue
       text.drawings.forgetHeads()
+      text.drawAnew()
+    }
+  }
+  /// Attachments of the article that aren't on this Mac, by name.
+  var missing: Set<String> {
+    get { text.drawings.missing }
+    set {
+      text.drawings.missing = newValue
       text.drawAnew()
     }
   }

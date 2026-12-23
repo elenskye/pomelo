@@ -56,11 +56,24 @@ final class EditorHost: NSView {
   /// What is being written in: the body, or the cell.
   var writer: NSView { editor.tables.active == nil ? editor.text : editor.tables.cell }
   func attached(_ ask: UInt64, _ files: [AttachedFile]) { asked.removeValue(forKey: ask)?(files) }
-  /// Another article is on its way in: nothing meant for the last one gets into it.
-  func fresh() {
+  func wants(_ ask: UInt64) -> Bool { asked[ask] != nil }
+  /// What is still being kept isn't waited for any more.
+  func giveUp() {
     asked = [:]
     editor.arrivals.clear()
+  }
+  /// Another article is on its way in: nothing meant for the last one gets into it.
+  func fresh() {
+    giveUp()
     editor.places.waiting = nil
+  }
+  /// The article's attachments: `{name: path}`, null for one that isn't on this Mac.
+  func give(_ p: UnsafePointer<UInt8>?, _ n: Int) {
+    let all: [String: String?] = read(p, n) ?? [:]
+    let files = all.compactMapValues { $0 }.mapValues { URL(fileURLWithPath: $0) }, missing = Set(all.filter { $0.value == nil }.keys)
+    // (all is drawn again for either)
+    if editor.files != files { editor.files = files }
+    if editor.missing != missing { editor.missing = missing }
   }
 
   func lay(_ r: NSRect) {
@@ -96,7 +109,6 @@ private var calls: (
 private func send(_ d: Data, _ to: (UnsafePointer<UInt8>?, Int) -> Void) { d.withUnsafeBytes { to($0.bindMemory(to: UInt8.self).baseAddress, $0.count) } }
 private func json(_ v: some Encodable) -> Data { (try? JSONEncoder().encode(v)) ?? Data() }
 private func read<T: Decodable>(_ p: UnsafePointer<UInt8>?, _ n: Int) -> T? { n == 0 ? nil : try? JSONDecoder().decode(T.self, from: Data(UnsafeBufferPointer(start: p, count: n))) }
-private func files(_ p: UnsafePointer<UInt8>?, _ n: Int) -> [String: URL] { (read(p, n) as [String: String]?)?.mapValues { URL(fileURLWithPath: $0) } ?? [:] }
 
 extension LinkTarget {
   /// `{"kind","to"}`; a note by its number.
@@ -151,9 +163,7 @@ func editorLoad(
   h.covered = false
   h.away = true
   h.editor.frozen = true
-  let files = files(given, givenN)
-  // (all is drawn again for it)
-  if h.editor.files != files { h.editor.files = files }
+  h.give(given, givenN)
   h.editor.load(String(decoding: UnsafeBufferPointer(start: text, count: n), as: UTF8.self))
   h.editor.readOnly = readOnly
   h.editor.frozen = false
@@ -180,7 +190,7 @@ func editorAdopt(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ old: UInt64) ->
 func editorSnap(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ freeze: Int32, _ rev: UnsafeMutablePointer<UInt64>, _ n: UnsafeMutablePointer<Int>, _ out: UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Int32 {
   let h = host(p)
   guard h.open == open else { return 0 }
-  if freeze == 2 { h.editor.abandon() } else if freeze == 1 && !h.editor.freeze() { return 2 }
+  if freeze == 2 { h.giveUp(); h.editor.abandon() } else if freeze == 1 && !h.editor.freeze() { return 2 }
   let bytes = Array(h.editor.document.string.utf8)
   rev.pointee = UInt64(h.editor.document.revision)
   n.pointee = bytes.count
@@ -220,7 +230,7 @@ func editorForget(_ p: UnsafeMutableRawPointer, _ open: UInt64) {
   h.away = true
   h.editor.frozen = true
   h.editor.load("")
-  if !h.editor.files.isEmpty { h.editor.files = [:] }
+  h.give(nil, 0)
   h.window?.makeFirstResponder(h.web)
 }
 @_cdecl("pomelo_editor_park")
@@ -246,11 +256,25 @@ func editorSpot(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ rev: UnsafeMutab
   rev.pointee = UInt64(h.editor.document.revision)
   return strdup(String(decoding: json(h.editor.spot()), as: UTF8.self))
 }
-/// The article's attachments: `{name: path}`.
 @_cdecl("pomelo_editor_files")
 func editorFiles(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ given: UnsafePointer<UInt8>?, _ n: Int) {
   let h = host(p)
-  if h.open == open { h.editor.files = files(given, n) }
+  if h.open == open { h.give(given, n) }
+}
+/// Files on their way into the text: 1 some are being kept, 2 some only wait to be written (for what is composed).
+@_cdecl("pomelo_editor_waiting")
+func editorWaiting(_ p: UnsafeMutableRawPointer, _ open: UInt64) -> Int32 {
+  let h = host(p)
+  guard h.open == open else { return 0 }
+  return (h.editor.arrivals.storing ? 1 : 0) | (h.editor.arrivals.ready ? 2 : 0)
+}
+/// False: it was given up, or its article is gone.
+@_cdecl("pomelo_editor_wants")
+func editorWants(_ p: UnsafeMutableRawPointer, _ ask: UInt64) -> Bool { host(p).wants(ask) }
+@_cdecl("pomelo_editor_give_up")
+func editorGiveUp(_ p: UnsafeMutableRawPointer, _ open: UInt64) {
+  let h = host(p)
+  if h.open == open { h.giveUp() }
 }
 /// What was handed over as `ask` is kept (`[{name, image}]`; none: it wasn't).
 @_cdecl("pomelo_editor_attached")

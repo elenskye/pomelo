@@ -1,13 +1,16 @@
 //! One native document in the main window. All persistence operations serialize on a worker-only
 //! gate. The C bridge is touched on the main thread, without any SQLite or history lock held.
+//! Files put in are kept outside the gate (`Coordinator::attach`), so whatever finishes the text (leaving, another
+//! article, quitting, taking what changed elsewhere) first waits for them to be in it (`quiet`), also outside the gate:
+//! the user may write on. After `PATIENCE` they are given up and said so; what had been copied goes again.
 pub(crate) mod places;
 mod save;
 pub(crate) mod quit;
 pub(crate) mod render;
 use places::Spot;
-use save::{Attached, Events, Open, Opened, Outcome, What, Who};
-use crate::{AppState, modules::articles::{self, Article}};
-use std::{collections::{BTreeMap, VecDeque}, ffi::{c_char, c_void, CStr}, path::PathBuf, sync::{Mutex, OnceLock, atomic::{AtomicU64, AtomicUsize, Ordering}}};
+use save::{Attached, Events, Files, Open, Opened, Outcome, What, Who};
+use crate::{AppState, modules::{articles::{self, Article}, attachments::{self, Coming}}};
+use std::{collections::VecDeque, ffi::{c_char, c_void, CStr}, sync::{Mutex, OnceLock, atomic::{AtomicU64, AtomicUsize, Ordering}}, time::{Duration, Instant}};
 use tauri::{AppHandle, Emitter, Manager};
 use serde::Serialize;
 
@@ -24,6 +27,9 @@ extern "C" {
     fn pomelo_editor_spot(e: *mut c_void, open: u64, rev: *mut u64) -> *mut c_char;
     fn pomelo_editor_files(e: *mut c_void, open: u64, files: *const u8, n: usize);
     fn pomelo_editor_attached(e: *mut c_void, ask: u64, files: *const u8, n: usize);
+    fn pomelo_editor_waiting(e: *mut c_void, open: u64) -> i32;
+    fn pomelo_editor_wants(e: *mut c_void, ask: u64) -> bool;
+    fn pomelo_editor_give_up(e: *mut c_void, open: u64);
     fn pomelo_editor_forget_notes(e: *mut c_void);
     fn pomelo_editor_free(s: *mut c_void);
     fn pomelo_editor_focus(e: *mut c_void, open: u64, on: bool) -> bool;
@@ -35,13 +41,16 @@ extern "C" {
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static EDITOR: AtomicUsize = AtomicUsize::new(0);
 static SESSION: Coordinator = Coordinator::new();
+const PATIENCE: Duration = Duration::from_secs(10);
+/// `Editor::waiting`: some are still being kept.
+const STORING: i32 = 1;
 
 pub(super) struct Snap { rev: u64, text: String }
 pub(super) enum Frozen { Snap(Snap), Composing, Gone }
 /// Where an article opens. Only a new one takes the keyboard.
 pub(super) enum Start { New(usize), Top, Left { spot: Spot, same: bool } }
 /// An article for the editor to show; `files`: its attachments, by the name its text has.
-pub(super) struct Page { text: String, read_only: bool, start: Start, files: BTreeMap<String, PathBuf> }
+pub(super) struct Page { text: String, read_only: bool, start: Start, files: Files }
 pub(super) trait Editor {
     fn peek(&self, open: u64) -> Option<Snap>;
     fn freeze(&self, open: u64) -> Frozen;
@@ -52,7 +61,13 @@ pub(super) trait Editor {
     fn replace(&self, open: u64, rev: u64, text: &str) -> bool;
     /// Where it is, and in which revision. Changes nothing (what is being composed stays so).
     fn spot(&self, open: u64) -> Option<(u64, Spot)>;
-    fn files(&self, open: u64, files: &BTreeMap<String, PathBuf>);
+    fn files(&self, open: u64, files: &Files);
+    /// Files on their way into the text: `STORING`, and 2 for those only to be written into it.
+    fn waiting(&self, open: u64) -> i32;
+    /// The answer is still waited for, by the article that is open.
+    fn wants(&self, ask: u64) -> bool;
+    fn attached(&self, ask: u64, files: &[Attached]);
+    fn give_up(&self, open: u64);
     fn forget(&self, open: u64);
     fn hide(&self, open: u64);
 }
@@ -125,10 +140,17 @@ impl Editor for Native {
             Some((rev, serde_json::from_str(&spot).ok()?))
         }))
     }
-    fn files(&self, open: u64, files: &BTreeMap<String, PathBuf>) {
+    fn files(&self, open: u64, files: &Files) {
         let files = json(files);
         on_main(move || with((), |e| unsafe { pomelo_editor_files(e, open, files.as_ptr(), files.len()) }))
     }
+    fn waiting(&self, open: u64) -> i32 { on_main(move || with(0, |e| unsafe { pomelo_editor_waiting(e, open) })) }
+    fn wants(&self, ask: u64) -> bool { on_main(move || with(false, |e| unsafe { pomelo_editor_wants(e, ask) })) }
+    fn attached(&self, ask: u64, files: &[Attached]) {
+        let files = json(&files);
+        on_main(move || with((), |e| unsafe { pomelo_editor_attached(e, ask, files.as_ptr(), files.len()) }))
+    }
+    fn give_up(&self, open: u64) { on_main(move || with((), |e| unsafe { pomelo_editor_give_up(e, open) })) }
     fn adopt(&self, open: u64, old: u64) -> bool { on_main(move || with(false, |e| unsafe { pomelo_editor_adopt(e, open, old) })) }
     fn replace(&self, open: u64, rev: u64, text: &str) -> bool {
         let text = text.to_string();
@@ -157,12 +179,32 @@ struct Coordinator {
     gate: Mutex<Session>,
     asked: AtomicU64,
     closed: AtomicU64,
+    patience: Duration,
 }
 impl Coordinator {
     /// (a panic while it was held must not keep the app from saving or quitting)
     fn gate(&self) -> std::sync::MutexGuard<'_, Session> { self.gate.lock().unwrap_or_else(|e| e.into_inner()) }
-    const fn new() -> Self { Self { gate: Mutex::new(Session { document: None, recent: VecDeque::new() }), asked: AtomicU64::new(0), closed: AtomicU64::new(0) } }
+    const fn new() -> Self { Self { gate: Mutex::new(Session { document: None, recent: VecDeque::new() }), asked: AtomicU64::new(0), closed: AtomicU64::new(0), patience: PATIENCE } }
+    /// Files put in are in the text now. False: they took too long, and won't be.
+    fn quiet(&self, editor: &impl Editor, events: &impl Events, no: u64) -> bool {
+        let until = Instant::now() + self.patience;
+        while editor.waiting(no) & STORING != 0 {
+            if Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            // (they are put in under the gate: now they are, or never will be)
+            let _gate = self.gate();
+            if editor.waiting(no) & STORING == 0 { break; }
+            editor.give_up(no);
+            events.refused(no, "附件没存好，没有放进来");
+            return false;
+        }
+        true
+    }
+    fn now(&self) -> Option<u64> { self.gate().document.as_ref().map(|o| o.no) }
     fn open(&self, state: &AppState, editor: &impl Editor, events: &impl Events, no: u64, id: Option<i64>, seed: Option<String>, adopt: Option<u64>, caret: Option<usize>) -> Result<Opened, String> {
+        if let Some(old) = self.now().filter(|old| *old != no && adopt != Some(*old)) { self.quiet(editor, events, old); }
         let mut guard = self.gate();
         let stale = || no < self.asked.load(Ordering::Acquire) || no <= self.closed.load(Ordering::Acquire);
         if stale() || quit::allowed() { return Ok(Opened::Gone); }
@@ -238,6 +280,7 @@ impl Coordinator {
     }
 
     fn close(&self, state: &AppState, editor: &impl Editor, events: &impl Events, no: u64) {
+        self.quiet(editor, events, no);
         let mut guard = self.gate();
         if let Some(old) = guard.document.as_mut().filter(|o| o.no == no) {
             if old.leave(state, editor, events, false) == Outcome::Ok {
@@ -251,6 +294,55 @@ impl Coordinator {
     }
     fn with<T>(&self, no: u64, default: T, f: impl FnOnce(&mut Open) -> T) -> T {
         self.gate().document.as_mut().filter(|o| o.no == no && no > self.closed.load(Ordering::Acquire)).map_or(default, f)
+    }
+    fn leave(&self, state: &AppState, editor: &impl Editor, events: &impl Events, no: u64, thaw: bool) -> Outcome {
+        self.quiet(editor, events, no);
+        self.with(no, Outcome::Ok, |o| o.leave(state, editor, events, thaw))
+    }
+    fn refresh(&self, state: &AppState, editor: &impl Editor, events: &impl Events, no: u64) -> Result<(), String> {
+        self.quiet(editor, events, no);
+        self.with(no, Ok(()), |o| o.refresh(state, editor, events))
+    }
+    fn resolve(&self, state: &AppState, editor: &impl Editor, events: &impl Events, no: u64, mine: bool) -> &'static str {
+        self.quiet(editor, events, no);
+        self.with(no, "ok", |o| o.resolve(state, editor, events, mine))
+    }
+
+    /// Keeps what was put in and has it written. Whose it is `ask` says, not the number: the article may have been taken over
+    /// by another open, or be on its way out (`quiet` waits for this).
+    fn attach(&self, state: &AppState, editor: &impl Editor, events: &impl Events, ask: u64, what: What) {
+        fn mine<T>(c: &Coordinator, editor: &impl Editor, ask: u64, f: impl FnOnce(&mut Open) -> T) -> Option<T> {
+            let mut gate = c.gate();
+            editor.wants(ask).then(|| gate.document.as_mut().map(f)).flatten()
+        }
+        let dir = attachments::folder_of(&state.paths.root);
+        let (all, picture): (Vec<(String, Box<dyn FnOnce() -> Result<Coming, String>>)>, bool) = match what {
+            What::Files(paths) => (paths.into_iter().map(|p| (p.file_name().unwrap_or_default().to_string_lossy().into_owned(), Box::new(move || Coming::read(&p)) as Box<_>)).collect(), false),
+            What::Picture(png) => (vec![("截图".into(), Box::new(move || Coming::new("截图.png", png)))], true),
+        };
+        let (mut come, mut refused) = (vec![], vec![]);
+        for (name, read) in all {
+            let got = read().and_then(|mut file| {
+                let Some(had) = mine(self, editor, ask, |o| o.look(state, &mut file, picture)) else { return Ok(None) };
+                let (had, has) = had?;
+                file.settle(&dir, &had)?;
+                // (its copy was changed since it came in: another file by now)
+                if has && !file.settled() { return Err(save::taken(&file.name)); }
+                Ok(Some(file))
+            });
+            match got {
+                Ok(Some(file)) => come.push((file, picture)),
+                Ok(None) => return,
+                Err(e) => refused.push(save::told(&name, e)),
+            }
+        }
+        mine(self, editor, ask, |o| {
+            let (files, more) = o.put(state, come);
+            o.give(state, editor);
+            editor.attached(ask, &files);
+            refused.extend(more);
+            if !refused.is_empty() { events.refused(o.no, &refused.join("\n")); }
+        });
     }
 }
 
@@ -296,13 +388,11 @@ extern "C" fn opened(no: u64, target: *const u8, n: usize) {
     });
 }
 /// Files (their paths, JSON) or a picture (PNG) were put in; the answer is what to write for them, nothing if nothing.
-extern "C" fn attach(no: u64, ask: u64, picture: bool, data: *const u8, n: usize) {
+extern "C" fn attach(_no: u64, ask: u64, picture: bool, data: *const u8, n: usize) {
     let data = unsafe { bytes(data, n) };
     std::thread::spawn(move || {
         let what = if picture { What::Picture(data) } else { What::Files(serde_json::from_slice(&data).unwrap_or_default()) };
-        let got: Vec<Attached> = APP.get().map_or(vec![], |app| SESSION.with(no, vec![], |o| o.attach(&app.state(), &Native, app, what)));
-        let got = json(&got);
-        post(move || with((), |e| unsafe { pomelo_editor_attached(e, ask, got.as_ptr(), got.len()) }));
+        if let Some(app) = APP.get() { SESSION.attach(&app.state(), &Native, app, ask, what); }
     });
 }
 pub fn flush_hidden(app: &AppHandle) {
@@ -312,6 +402,7 @@ pub fn flush_hidden(app: &AppHandle) {
     });
 }
 fn flush_current(app: &AppHandle, thaw: bool) -> Outcome {
+    if let Some(no) = SESSION.now() { SESSION.quiet(&Native, app, no); }
     SESSION.gate().document.as_mut().map_or(Outcome::Ok, |o| o.leave(&app.state(), &Native, app, thaw))
 }
 
@@ -325,11 +416,11 @@ pub async fn native_open(app: AppHandle, open: u64, id: Option<i64>, seed: Optio
 }
 #[tauri::command]
 pub async fn native_leave(app: AppHandle, open: u64) -> Result<Outcome, String> {
-    worker(move || SESSION.with(open, Outcome::Ok, |o| o.leave(&app.state(), &Native, &app, false))).await
+    worker(move || SESSION.leave(&app.state(), &Native, &app, open, false)).await
 }
 #[tauri::command]
 pub async fn native_flush(app: AppHandle, open: u64) -> Result<Outcome, String> {
-    worker(move || SESSION.with(open, Outcome::Ok, |o| o.leave(&app.state(), &Native, &app, true))).await
+    worker(move || SESSION.leave(&app.state(), &Native, &app, open, true)).await
 }
 #[tauri::command]
 pub async fn native_close(app: AppHandle, open: u64) -> Result<(), String> {
@@ -346,11 +437,11 @@ pub async fn native_drop(open: u64) -> Result<(), String> {
 }
 #[tauri::command]
 pub async fn native_refresh(app: AppHandle, open: u64) -> Result<(), String> {
-    worker(move || SESSION.with(open, Ok(()), |o| o.refresh(&app.state(), &Native, &app))).await?
+    worker(move || SESSION.refresh(&app.state(), &Native, &app, open)).await?
 }
 #[tauri::command]
 pub async fn native_resolve(app: AppHandle, open: u64, mine: bool) -> Result<&'static str, String> {
-    worker(move || SESSION.with(open, "ok", |o| o.resolve(&app.state(), &Native, &app, mine))).await
+    worker(move || SESSION.resolve(&app.state(), &Native, &app, open, mine)).await
 }
 #[tauri::command]
 pub fn native_frame(open: u64, x: f64, y: f64, w: f64, h: f64) { with((), |e| unsafe { pomelo_editor_frame(e, open, x, y, w, h) }) }

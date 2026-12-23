@@ -3,6 +3,8 @@
 // - Meanwhile the place moves with whatever is written: words typed on after it come after the file. A selection they were to
 //   replace is left alone once anything in it changed.
 // - What comes back while something is being composed, or while the article is being saved to be left, waits until it isn't.
+// - An article isn't left while something is still being kept (`EditorView.freeze`): Rust waits for it first, and gives it
+//   up when that takes too long (native_editor/mod.rs `quiet`).
 // - Another article (`Arrivals.clear`, whoever loads it says so): written nowhere.
 import AppKit
 
@@ -31,7 +33,7 @@ func attachedMarkdown(_ f: AttachedFile) -> String {
   let label = f.image ? "!" : ""
   let words = f.image ? "" : f.name.replacingOccurrences(of: "[", with: "［").replacingOccurrences(of: "]", with: "］")
   let address = f.name.unicodeScalars.map { c in
-    "%()#?<>".unicodeScalars.contains(c) || c.value <= 0xFFFF && isJSSpace(unichar(c.value)) ? String(c).utf8.map { String(format: "%%%02X", $0) }.joined() : String(c)
+    "%()#?<>|\\`".unicodeScalars.contains(c) || c.value <= 0xFFFF && isJSSpace(unichar(c.value)) ? String(c).utf8.map { String(format: "%%%02X", $0) }.joined() : String(c)
   }.joined()
   return "\(label)[\(words)](\(address))"
 }
@@ -51,48 +53,51 @@ final class Arrivals {
   /// By when they were put in.
   fileprivate var items: [Int: Item] = [:]
   fileprivate var last = 0
-  fileprivate var was: NSString = ""
   fileprivate var retry: Timer?
   fileprivate unowned let view: EditorView
 
   fileprivate init(_ view: EditorView) {
     self.view = view
-    let changed = view.text.changed
-    view.text.changed = { [weak self] in
-      changed?()
-      self?.follow()
+    let stepped = view.text.stepped
+    view.text.stepped = { [weak self] in
+      stepped?($0)
+      self?.follow($0)
     }
   }
   deinit { retry?.invalidate() }
 
   var isEmpty: Bool { items.isEmpty }
+  /// Something is still being kept; something is, and only has to be written.
+  var storing: Bool { items.contains { $0.value.files == nil } }
+  var ready: Bool { items.contains { $0.value.files != nil } }
   func clear() {
     items = [:]
-    was = ""
     retry?.invalidate()
   }
 
-  /// The text changed: the places go along.
-  private func follow() {
+  /// The places go along with every change, one after the other as they were made: one step may have many (all replaced).
+  private func follow(_ step: TextStep) {
     guard !items.isEmpty else { return }
-    let old = was, new = view.document.string as NSString
-    was = new
-    // where the caret stands is where an edit ends: of several ways to see "aa" become "aaa", the one that was typed
-    let place = view.tables.active == nil ? view.text.place : view.tables.cell.place
-    let most = min(old.length, new.length - min(new.length, NSMaxRange(place.selection)))
-    var b = 0
-    while b < most, old.character(at: old.length - 1 - b) == new.character(at: new.length - 1 - b) { b += 1 }
-    let a = min(common(old, new).0, min(old.length, new.length) - b), end = old.length - b, by = new.length - old.length
-    guard a < end || by != 0 else { return }
-    func moved(_ p: Int) -> Int { p <= a ? p : p >= end ? p + by : max(a, min(new.length - b, p + by)) }
-    for (k, i) in items {
-      let from = moved(i.range.location)
-      let touched = a < NSMaxRange(i.range) && end >= i.range.location
-      items[k]!.range = NSRange(location: from, length: touched ? 0 : i.range.length)
+    let text = view.document.text
+    switch step {
+    case .nothing: return
+    case .edit(let changes, _), .back(let changes, _), .again(let changes, _):
+      for c in changes {
+        let old = c.old as NSString, new = c.new as NSString, (x, y) = common(old, new)
+        let a = c.at + x, end = c.at + old.length - y, last = c.at + new.length - y
+        guard a < end || a < last else { continue }
+        for (k, i) in items {
+          let p = i.range.location, touched = a < NSMaxRange(i.range) && end >= p
+          items[k]!.range = NSRange(location: p <= a ? p : p >= end ? p + last - end : max(a, min(last, p + last - end)), length: touched ? 0 : i.range.length)
+        }
+      }
+    // (the same article's, changed elsewhere; what waited for another one is cleared)
+    case .load: for k in items.keys { items[k]!.range = NSRange(location: min(items[k]!.range.location, text.length), length: 0) }
     }
+    for (k, i) in items where i.range.location > 0 && i.range.location < text.length && text.character(at: i.range.location) & 0xFC00 == 0xDC00 { items[k]!.range = NSRange(location: i.range.location - 1, length: 0) }
   }
 
-  fileprivate func arrive() {
+  func arrive() {
     retry?.invalidate()
     guard items.contains(where: { $0.value.files != nil }) else { return }
     guard view.text.isEditable, !view.pending else {
@@ -170,7 +175,6 @@ extension EditorView {
     guard let attach, text.isEditable, finish() else { return }
     let place = at.map { Place(selection: $0) } ?? (tables.active == nil ? text.place : tables.cell.place)
     let a = arrivals
-    if a.items.isEmpty { a.was = document.string as NSString }
     a.last += 1
     let k = a.last
     a.items[k] = Arrivals.Item(range: place.selection, cell: place.cell)
