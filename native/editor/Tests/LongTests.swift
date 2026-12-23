@@ -671,7 +671,13 @@ private final class Long {
     // (where no letter is left the code, the link's brackets go too, an emptied cell gets its space)
     let marks = Set((w.isEmpty ? "*_~=\\`[] " : "*_~=\\").utf16)
     func bare(_ s: NSString) -> [unichar] { (s as String).utf16.filter { !marks.contains($0) } }
-    if bare(plain) != bare(now) { return fail("replacing took or moved something else: \(difference(plain as String, now as String))") }
+    // (an emptied last cell with no bar behind it would be gone: it gets one)
+    let a = plain.components(separatedBy: "\n"), b = now.components(separatedBy: "\n")
+    let barred = w.isEmpty && a.count == b.count && zip(a, b).allSatisfy { x, y in
+      let (x, y) = (bare(x as NSString), bare(y as NSString))
+      return x == y || x.contains(0x7C) && y == x + [0x7C]
+    }
+    if bare(plain) != bare(now), !barred { return fail("replacing took or moved something else: \(difference(plain as String, now as String))") }
     return .whole(now as String)
   }
   private func replaceAllOfThem() -> Touch? {
@@ -858,7 +864,7 @@ private final class Long {
     settle()
     warm()
     r.t.layout.ensureLayout(for: r.t.textContainer!)
-    let was = r.d.string, spot = r.editor.spot(), y = r.editor.contentView.bounds.minY
+    let was = r.d.string, spot = r.editor.spot(), y = r.editor.contentView.bounds.minY, hit = r.t.looking
     if let bad = load(other, nil) { return fail(bad) }
     if !same(r.d.string, other) { return fail("the other one isn't there") }
     r.go(4)
@@ -869,9 +875,19 @@ private final class Long {
     let now = r.editor.spot()
     // (a line with hidden marks in it is told by one of its letters or another, as it was laid out)
     let still = abs(r.editor.contentView.bounds.minY - y) <= 1 && now.at == spot.at && now.len == spot.len && now.cell == spot.cell && now.folds == spot.folds && abs(now.x - spot.x) < 1
-    if !near(now, spot), !still { return fail("it was left at \(spot), is at \(now)") }
+    if !near(now, spot), !still, !(hit.map { rowed(now, spot, $0) } ?? false) { return fail("it was left at \(spot), is at \(now)") }
     opened(was)
     return .nothing
+  }
+  /// The marks round a hit showed when it was left, and don't now: its paragraph's rows begin elsewhere, and the one with what was
+  /// at the top is there.
+  private func rowed(_ now: Spot, _ spot: Spot, _ hit: NSRange) -> Bool {
+    let p = r.d.parsed, l = r.t.layout
+    guard now.at == spot.at, now.len == spot.len, now.cell == spot.cell, now.folds == spot.folds, abs(now.part - spot.part) < 0.04,
+      p.lineIndex(at: spot.top) == p.lineIndex(at: hit.location), p.lineIndex(at: now.top) == p.lineIndex(at: hit.location) else { return false }
+    var row = NSRange()
+    _ = l.lineFragmentRect(forGlyphAt: l.glyphIndexForCharacter(at: r.t.map.display(spot.top)), effectiveRange: &row)
+    return NSLocationInRange(l.glyphIndexForCharacter(at: r.t.map.display(now.top)), row)
   }
   /// The article as it began.
   private func again() -> Touch? {
