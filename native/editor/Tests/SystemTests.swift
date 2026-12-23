@@ -290,6 +290,24 @@ func registerSystemTests() {
     try equal(r.t.string, "# A")
     try expect(r.t.previews().isEmpty && r.t.under.isEmpty, "\(r.t.under)")
   }
+  check("system: composing over a selection and leaving: one change, the list behind it keeps its number") {
+    let text = "1. 甲\n2. 乙\n\n3. 丙\n4. 丁\n", from = 10, to = 16
+    for how in 0..<3 {
+      let r = Rig(text, at: 0)
+      r.go(from, to - from)
+      r.compose("pin")
+      switch how {
+      case 0: r.input.unmarkText()
+      case 1: r.t.endComposing()
+      default: r.input.insertText("pin", replacementRange: r.none)
+      }
+      try equal(r.d.string, "1. 甲\n2. 乙\npin4. 丁\n", "\(how)")
+      try equal(r.d.history.past.count, 1, "\(how): steps")
+      r.undo()
+      try equal(r.d.string, text, "\(how)")
+      try equal(r.t.place.selection, NSRange(location: from, length: to - from), "\(how)")
+    }
+  }
   check("light, dark: a view knows from the start (nobody says so when it is as the system is)") {
     let app = NSApplication.shared, was = app.appearance
     defer { app.appearance = was }

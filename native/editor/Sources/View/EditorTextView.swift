@@ -814,7 +814,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     typing += 1
     run()
     typing -= 1
-    if !hasMarkedText() {
+    // (AppKit ends composing by emptying the marked text and typing it: in between nothing is typed yet)
+    if typing == 0, !hasMarkedText() {
       if unsettled == nil, !dropping { before = nil }
       settle()
       showMarks()

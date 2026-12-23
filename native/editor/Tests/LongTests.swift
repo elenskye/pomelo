@@ -923,7 +923,9 @@ private final class Long {
         let want = [words, "\n" + words, words + "\n", "\n" + words + "\n"].map { first + $0 + rest }
         try expect(want.contains { let x = lines($0), y = lines(mid); return x.count == y.count && zip(x, y).allSatisfy { same($0, $1) || same(numberless($0), numberless($1)) } }, "\(words.debugDescription) was put in at \(at)\n    want \(want[0].debugDescription)\n    got  \(mid.debugDescription)")
       } else {
-        try expect(mid.utf16.count >= first.utf16.count + rest.utf16.count && numberless(mid).hasPrefix(numberless(first)) && mid.hasSuffix(rest), "beside \(at)\n    want \(first.debugDescription) … \(rest.debugDescription)\n    got  \(mid.debugDescription)")
+        // (the first of the letters can make the line a row of the table over it: the others go behind that)
+        let row = r.d.parsed.lines[head].kind == .tableRow(head: false) && was.lines[head].kind != .tableRow(head: false) && mid.contains(rest)
+        try expect(mid.utf16.count >= first.utf16.count + rest.utf16.count && numberless(mid).hasPrefix(numberless(first)) && (row || mid.hasSuffix(rest)), "beside \(at)\n    want \(first.debugDescription) … \(rest.debugDescription)\n    got  \(mid.debugDescription)")
       }
     case .gone(let at):
       let (x, y) = wide(was, was.lineIndex(at: at.location), was.lineIndex(at: NSMaxRange(at)))

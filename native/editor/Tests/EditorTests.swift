@@ -118,6 +118,8 @@ final class Rig {
   func undo() { input === cell ? cell.undo(nil) : t.undo(nil) }
   func redo() { input === cell ? cell.redo(nil) : t.redo(nil) }
 
+  /// Every table: the letters before it, its columns, its rows.
+  var shapes: String { t.map.tables.map { q in let s = editor.tables.shape(d.parsed.lines[q.lines.lowerBound].block!); return "\(q.source.location): \(s.widths) \(s.heights)" }.joined(separator: ", ") }
   /// What the view has must be what a view made afresh from the same text has.
   func check(_ what: String) throws {
     // (moved along with every change, not looked for again)
@@ -155,7 +157,7 @@ final class Rig {
     if window.firstResponder === t { t.showMarks(); fresh.t.go(t.place, stay: t.resting != nil) } else if window.firstResponder === cell, !cell.pending { fresh.t.go(Place(selection: cell.span, cell: cell.at)); fresh.t.go(cell.place); fresh.t.showMarks(); t.showMarks() } else { fresh.window.makeFirstResponder(nil); fresh.t.showMarks(); t.showMarks() }
     try equal(t.reveal, fresh.t.reveal, "\(what): which marks show")
     let mine = rows, theirs = fresh.rows
-    if let i = zip(mine, theirs).enumerated().first(where: { $0.element.0 != $0.element.1 })?.offset { throw Failure(what: "\(what): the lines\n    got  \(mine[max(0, i - 1)...i])\n    want \(theirs[max(0, i - 1)...i])\n    of   \(t.string.debugDescription)") }
+    if let i = zip(mine, theirs).enumerated().first(where: { $0.element.0 != $0.element.1 })?.offset { throw Failure(what: "\(what): the lines\n    tables, here and made afresh: \(shapes)\n                               \(fresh.shapes)\n    got  \(mine[max(0, i - 1)...i])\n    want \(theirs[max(0, i - 1)...i])\n    of   \(t.string.debugDescription)") }
     // (TextKit has no line for a last one that is hidden altogether, or keeps the one it had)
     let tail = (t.string as NSString).range(of: "\n", options: .backwards), from = tail.location == NSNotFound ? 0 : NSMaxRange(tail)
     let gone = from < t.length && (from..<t.length).allSatisfy { t.textStorage!.attribute(.pmHidden, at: $0, effectiveRange: nil) != nil }
