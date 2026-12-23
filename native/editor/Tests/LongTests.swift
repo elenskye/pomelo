@@ -838,6 +838,9 @@ private final class Long {
     guard abs(a.part - b.part) < 0.05, abs(a.x - b.x) < 1 else { return false }
     var a = a
     (a.part, a.x) = (b.part, b.x)
+    // (a formula that is read as it is written, then drawn: anywhere in it)
+    let p = r.d.parsed, x = previewLines(p, p.lineIndex(at: min(a.top, p.string.length)))
+    if x != nil, x == previewLines(p, p.lineIndex(at: min(b.top, p.string.length))) { a.top = b.top }
     return a == b
   }
   private func away() -> Touch? {
