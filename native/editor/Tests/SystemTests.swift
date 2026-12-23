@@ -291,6 +291,21 @@ func registerSystemTests() {
       try equal(r.d.text.substring(with: r.cell.place.selection), word, "⇧→ over \(word)")
     }
   }
+  check("cell: spaces typed before the words have room, the row stays as high as it was") {
+    for words in [["　", "*", "hello", "文", "hello"], [" ", "hello"], [" ", " ", "**", "粗", "**", "hello"], ["　", "`", "a", "`", "文"]] { for size in [14, 17, 20] as [CGFloat] {
+      let r = Rig("头\n| 甲 | 乙 |\n| --- | --- |\n|  |  |\n\n尾", at: 0, theme: Theme(size: size))
+      r.editor.tables.go(CellPlace(table: 2, row: 1, column: 0))
+      let tall = r.editor.tables.grids[0].shape.heights
+      for w in words {
+        if w == "hello" { r.word("hello", w) } else { r.type(w) }
+        // (marks that show may take a line more)
+        if !words.contains(where: { ["**", "`"].contains($0) }) { try equal(r.editor.tables.grids[0].shape.heights, tall, "\(words) at \(size), \(w) typed") }
+        try r.check("\(words) at \(size), \(w) typed")
+      }
+      r.t.go(Place(selection: NSRange(location: 0, length: 0)))
+      try r.check("\(words) at \(size), left")
+    } }
+  }
   check("system: two places at once: what stands between stays to the letter") {
     let text = "a\n\n1. A\n8. B\n\nb"
     for how in 0..<4 {

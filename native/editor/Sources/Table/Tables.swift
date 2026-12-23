@@ -39,20 +39,24 @@ final class Tables {
     else if let cached = shapes[block] { s = cached }
     else { s = measure.measure(p, block, body.styler); shapes[block] = s }
     if let a = active, a.place.table == table, cell.at == a.place, s.heights.indices.contains(a.place.row), s.widths.indices.contains(a.place.column) {
-      // (what is being composed isn't in the text yet: its column makes room for it as it will once it is)
-      if cell.hasMarkedText(), s.columns.indices.contains(a.place.column), s.columns[a.place.column].width == nil {
+      // (what is being composed isn't in the text yet: its column makes room for it as it will once it is; spaces before the
+      // words are no words of the cell, but here they stand)
+      var wider = false
+      let lead = String(cell.string.prefix(while: \.isWhitespace))
+      if cell.hasMarkedText() || !lead.isEmpty, s.columns.indices.contains(a.place.column), s.columns[a.place.column].width == nil {
         let row = s.cells[a.place.row], theme = body.styler.theme
         var w = TableMeasure.width(cell.string, theme, head: a.place.row == 0)
         // (the marks of what is in it show, and go again)
         if a.place.column < row.count, !row[a.place.column].inlines.isEmpty {
-          let more = ((cell.string as NSString).substring(with: cell.markedRange()) as NSString).size(withAttributes: [.font: theme.body(bold: a.place.row == 0)]).width
+          let more = ((cell.hasMarkedText() ? (cell.string as NSString).substring(with: cell.markedRange()) : lead) as NSString).size(withAttributes: [.font: theme.body(bold: a.place.row == 0)]).width
           w = min(theme.size * 24, ceil(measure.width(row[a.place.column], head: a.place.row == 0, body.styler) + more))
         }
+        wider = w > s.widths[a.place.column]
         s.widths[a.place.column] = max(s.widths[a.place.column], w)
       }
       // (and marks that show take room)
       let tall = ceil(cell.measuredHeight(s.widths[a.place.column]))
-      grown = tall > s.heights[a.place.row]
+      grown = wider || tall > s.heights[a.place.row]
       s.heights[a.place.row] = max(s.heights[a.place.row], tall)
     }
     return s
