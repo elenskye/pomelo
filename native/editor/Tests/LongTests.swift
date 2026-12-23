@@ -1119,7 +1119,9 @@ func runLong(_ args: [String]) -> Int32 {
   return bad
 }
 private func soak(minutes: Double, reopen: Double) -> Int32 {
-  let began = Date(), end = began.addingTimeInterval(minutes * 60), l = Long(1, 6000), c = Census()
+  let began = Date(), end = began.addingTimeInterval(minutes * 60), c = Census()
+  // (AppKit autoreleases what a window is made of: without a pool of its own the first view stays to the end)
+  let l = autoreleasepool { Long(1, 6000) }
   l.census = c
   c.note(l.r)
   var next = began.addingTimeInterval(reopen), opened = 0
@@ -1131,7 +1133,7 @@ private func soak(minutes: Double, reopen: Double) -> Int32 {
     do { try autoreleasepool { try run() } } catch {
       bad += 1
       print("✗ step \(l.turn): \((error as? Failure)?.what ?? "\(error)")\n    \(l.trail.joined(separator: "\n    "))\n    the article: \(l.r.d.string.debugDescription)\n    \(l.r.editor.spot()), \(l.r.editor.frame.size), \(l.r.editor.theme.size) pt")
-      l.anew()
+      autoreleasepool { l.anew() }
     }
   }
   while Date() < end, bad < 20 {
@@ -1155,7 +1157,7 @@ func registerLongTests() {
     for s in [1, 2] as [UInt64] { _ = try one(s, 150, 75) }
   }
   check("long: closed and opened thirty times, nothing of it stays") {
-    let l = Long(3, 1500), c = Census()
+    let l = autoreleasepool { Long(3, 1500) }, c = Census()
     l.census = c
     c.note(l.r)
     for _ in 0..<30 {
