@@ -113,6 +113,7 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
   const textRef = useRef(initial);
   const saved = useRef(props.article?.content ?? "");
   const id = useRef<number | null>(props.article?.id ?? null);
+  const createdAt = useRef(props.article?.createdAt);
   const creating = useRef<Promise<void> | null>(null);
   const timer = useRef<number | null>(null);
   const [files, setFiles] = useState<Map<string, FileInfo>>(() => new Map((props.article?.attachments ?? []).map((f) => [f.name, f])));
@@ -165,6 +166,7 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
         if (content === (props.seed ?? "") || !content.replace(/^#{1,6}[ \t]*$/gm, "").trim()) { saved.current = content; failed.current = false; return true; }
         const job = articlesApi.create({ content, attachments }).then((a) => {
           id.current = a.id;
+          createdAt.current = a.createdAt;
           saved.current = content;
           props.onCreated(a);
         });
@@ -172,7 +174,7 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
         await job;
         creating.current = null;
       } else {
-        const a = await articlesApi.update({ id: id.current, patch: { content, attachments } });
+        const a = await articlesApi.update({ id: id.current, createdAt: createdAt.current, patch: { content, attachments } });
         saved.current = content;
         took(a);
       }
@@ -290,7 +292,7 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
   // those added here that the text names but no save has linked yet (dropping them would unlink them with the next save)
   useEffect(() => {
     const a = props.article;
-    if (!a || a.id !== id.current) return;
+    if (!a || a.id !== id.current || a.createdAt !== createdAt.current) return;
     if (a.content !== saved.current && textRef.current === saved.current) {
       saved.current = a.content;
       textRef.current = a.content;

@@ -406,6 +406,7 @@ export const articleHandlers: Record<string, (a: Args) => unknown> = {
   },
   article_update: (a) => {
     const r = get(Number(a.id));
+    if (a.createdAt != null && a.createdAt !== r.createdAt) throw "找不到这篇笔记，可能已经被删除了";
     const p = a.patch as { content?: string; pinned?: boolean; archived?: boolean; attachments?: number[] };
     if (p.content !== undefined && p.content !== r.content) put(r, p.content);
     if (p.attachments) deps.aSet("article", r.id, keptFiles(r, p.attachments, p.content));

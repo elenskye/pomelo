@@ -969,10 +969,16 @@ pub async fn article_get(state: State<'_, AppState>, id: i64) -> Result<Article,
 }
 #[tauri::command]
 pub async fn article_create(state: State<'_, AppState>, patch: Patch) -> Result<Article, String> {
-    state.with_undo("新建笔记", |c| create(c, patch))
+    create_saved(&state, patch)
+}
+fn create_saved(state: &AppState, patch: Patch) -> Result<Article, String> {
+    state.with_undo_tx("新建笔记", |c| create(c, patch))
 }
 #[tauri::command]
-pub async fn article_update(state: State<'_, AppState>, id: i64, patch: Patch) -> Result<Article, String> {
+pub async fn article_update(state: State<'_, AppState>, id: i64, patch: Patch, created_at: Option<String>) -> Result<Article, String> {
+    update_saved(&state, id, patch, created_at.as_deref())
+}
+fn update_saved(state: &AppState, id: i64, patch: Patch, created_at: Option<&str>) -> Result<Article, String> {
     let label = match (&patch.content, &patch.attachments, patch.pinned, patch.archived) {
         (None, None, Some(true), None) => "置顶笔记",
         (None, None, Some(false), None) => "取消置顶",
@@ -980,8 +986,15 @@ pub async fn article_update(state: State<'_, AppState>, id: i64, patch: Patch) -
         (None, None, None, Some(false)) => "取消归档",
         _ => "修改笔记",
     };
-    let key = if patch.content.is_some() && state.with_db(|c| Ok(load(c, id)?.sealed.is_some()))? { Some(state.vault_key()?) } else { None };
-    state.with_undo(label, |c| update(c, id, patch, key.as_ref()))
+    let body = patch.content.is_some();
+    let edit = |c: &Connection| {
+        let r = load(c, id)?;
+        if created_at.is_some_and(|stamp| stamp != r.created_at) { return Err(gone()); }
+        let key = if body && r.sealed.is_some() { Some(state.vault_key()?) } else { None };
+        update(c, id, patch, key.as_ref())
+    };
+    if body || created_at.is_some() { state.with_undo_tx(label, edit) }
+    else { state.with_undo(label, edit) }
 }
 #[tauri::command]
 pub fn article_trash(state: State<AppState>, id: i64) -> Result<(), String> {
@@ -1033,3 +1046,44 @@ pub fn articles_tag_delete(state: State<AppState>, tag: String, articles: bool) 
 
 #[cfg(test)]
 pub mod tests;
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+    use crate::{db::tests::temp_dir, paths::DataPaths, undo, youzi::Mode};
+
+    #[test]
+    fn stale_body_save_cannot_update_a_reused_id() {
+        let dir = temp_dir("article-save-identity");
+        let state = AppState::init(DataPaths::new(dir.to_path_buf()), &dir, Mode::Mock);
+        let a = create_saved(&state, Patch { content: Some("A".into()), ..Default::default() }).unwrap();
+        state.with_db(|c| delete(c, a.id)).unwrap();
+        let b = create_saved(&state, Patch { content: Some("B".into()), ..Default::default() }).unwrap();
+        assert_eq!(a.id, b.id);
+        state.with_db(|c| { c.execute("UPDATE articles SET created_at='2000-01-01T00:00:00.000Z'", []).map_err(err)?; Ok(()) }).unwrap();
+        let patch = Patch { content: Some("A甲".into()), ..Default::default() };
+        assert_eq!(update_saved(&state, a.id, patch, Some(&a.created_at)).err().as_deref(), Some(gone().as_str()));
+        assert_eq!(state.with_db(|c| get(c, b.id, None)).unwrap().content, "B");
+        let b = state.with_db(|c| get(c, b.id, None)).unwrap();
+        assert_eq!(update_saved(&state, b.id, Patch { content: Some("B乙".into()), ..Default::default() }, Some(&b.created_at)).unwrap().content, "B乙");
+        assert!(update_saved(&state, b.id, Patch { pinned: Some(true), ..Default::default() }, None).unwrap().pinned);
+    }
+
+    #[test]
+    fn failed_readback_rolls_back_article_creation_and_body_update() {
+        let dir = temp_dir("article-save-readback");
+        let state = AppState::init(DataPaths::new(dir.to_path_buf()), &dir, Mode::Mock);
+        state.with_db(|c| c.execute_batch("ALTER TABLE notes RENAME TO saved_notes").map_err(err)).unwrap();
+        assert!(create_saved(&state, Patch { content: Some("A".into()), ..Default::default() }).is_err());
+        assert_eq!(state.with_db(|c| c.query_row("SELECT count(*) FROM articles", [], |r| r.get::<_, i64>(0)).map_err(err)).unwrap(), 0);
+        assert!(undo::step_back(&state, false).unwrap().label.is_none());
+        state.with_db(|c| c.execute_batch("ALTER TABLE saved_notes RENAME TO notes").map_err(err)).unwrap();
+        let a = create_saved(&state, Patch { content: Some("A".into()), ..Default::default() }).unwrap();
+        state.with_db(|c| c.execute_batch("ALTER TABLE notes RENAME TO saved_notes").map_err(err)).unwrap();
+        assert!(update_saved(&state, a.id, Patch { content: Some("A甲".into()), ..Default::default() }, Some(&a.created_at)).is_err());
+        state.with_db(|c| c.execute_batch("ALTER TABLE saved_notes RENAME TO notes").map_err(err)).unwrap();
+        assert_eq!(state.with_db(|c| get(c, a.id, None)).unwrap().content, "A");
+        assert_eq!(undo::step_back(&state, false).unwrap().label.as_deref(), Some("新建笔记"));
+        assert!(state.with_db(|c| get(c, a.id, None)).is_err());
+    }
+}
