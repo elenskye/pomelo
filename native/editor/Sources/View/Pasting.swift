@@ -10,6 +10,11 @@ extension Line {
   /// Nothing but a mark, or a table's: with words on it it is none any more.
   var bare: Bool { switch kind { case .rule, .fence, .math, .image, .embed, .tableRow, .tableRule: return true; default: return false } }
 }
+/// What is written over `over`; `part` of it is what was brought.
+struct Placed {
+  var over: NSRange, text: String, part: NSRange
+  var caret: NSRange { NSRange(location: over.location + NSMaxRange(part), length: 0) }
+}
 extension ParsedText {
   /// What `r` is in, a cell's words being words like others. (Before a block's first fence and behind its last is outside of it.)
   func into(_ r: NSRange) -> PasteInto {
@@ -49,55 +54,59 @@ extension ParsedText {
     return at
   }
   /// `text` written over `r` of the body so that nothing else is lost, neither words nor marks: what is written over what,
-  /// and how far into that the caret is. `beside`: a table is there, before `r` or behind it. Rules:
+  /// and which part of that is `text` (or what goes on from an item), the caret behind it. `beside`: a table is there, before
+  /// `r` or behind it. Rules:
   /// - A list where an empty item's words would begin goes on from that item: a `-` is its to replace, a number and a box stay.
   /// - A block between a line's marks and its words goes above that line; among words it gets lines of its own (a list's last
   ///   item and a quote take the words behind them).
-  /// - No line of several joins one that begins with marks, or is nothing else; Bear's fold mark stays at its line's end.
+  /// - No line of several joins one that begins with marks, or is nothing else.
   /// - `asIs` (one line of plain text): it goes in as it is written, but for the first and beside a fence.
-  func pasting(_ text: String, over r: NSRange, asIs: Bool, beside: (before: Bool, behind: Bool)) -> (over: NSRange, text: String, caret: Int) {
-    let q = ParsedText(text), a = lineIndex(at: r.location), b = lineIndex(at: NSMaxRange(r)), start = starts[a], at = r.location - start, end = starts[b] + lines[b].length
+  func pasting(_ text: String, over r: NSRange, asIs: Bool, beside: (before: Bool, behind: Bool)) -> Placed {
+    let q = ParsedText(text), a = lineIndex(at: r.location), b = lineIndex(at: NSMaxRange(r)), start = starts[a], at = r.location - start, end = max(NSMaxRange(r), tail(b)?.location ?? starts[b] + lines[b].length)
     func words(_ from: Int, _ to: Int) -> Bool { !string.substring(with: NSRange(location: from, length: to - from)).allSatisfy(\.isWhitespace) }
     func own(_ l: Line) -> Bool { switch l.kind { case .blank, .paragraph, .image, .embed: return false; default: return true } }
     func block(_ l: Line) -> Bool { own(l) || l.quote != nil }
     // (with words on it all that follows would be code)
     func fence(_ i: Int, _ x: Int) -> Bool { (lines[i].kind == .fence || lines[i].kind == .math) && lines[i].block.map { blocks[$0].lines.count > 1 } == true && (x > starts[i] || words(x, starts[i] + lines[i].length)) }
     let first = q.lines[0], last = q.lines[q.lines.count - 1], rest = words(NSMaxRange(r), end), its = q.lines.contains(where: block)
-    var over = r, out = text, lead = beside.before, tail = beside.behind, before = "", behind = ""
+    var over = r, out = text, lead = beside.before, tail = beside.behind, behind = ""
     if at == head(a), !rest, case .list(let mine) = lines[a].kind, case .list(let new) = first.kind, first.quote == nil {
       // (its lines stand where the item's do: in the quote, as deep)
       out = text.replacingOccurrences(of: "\n", with: "\n" + string.substring(with: NSRange(location: start, length: mine.marker.location)))
       if mine.number == nil, mine.task == nil { over = NSRange(location: start + mine.marker.location, length: NSMaxRange(r) - start - mine.marker.location) }
       else { out = (out as NSString).substring(from: mine.task == nil ? NSMaxRange(new.space) : new.body) }
     } else if fence(a, r.location) || fence(b, NSMaxRange(r)) || !asIs && (its || q.lines.count > 1) {
-      if let f = lines[b].fold, NSMaxRange(r) <= starts[b] + f.location, !words(NSMaxRange(r), starts[b] + f.location) {
-        over.length = end - r.location
-        (lead, before) = (true, string.substring(with: NSRange(location: NSMaxRange(r), length: end - NSMaxRange(r))))
-      } else if its, at > 0, at <= head(a), rest, a == b || NSMaxRange(r) - starts[b] >= head(b) {
+      if its, at > 0, at <= head(a), rest, a == b || NSMaxRange(r) - starts[b] >= head(b) {
         // (nothing of the line is written anew without need: it stays folded)
         over = NSRange(location: start, length: r.length == 0 ? 0 : NSMaxRange(r) - start)
         (tail, behind) = (true, r.length == 0 ? "" : string.substring(with: NSRange(location: start, length: at)))
       } else {
-        lead = lead || (block(first) || lines[a].bare || lines[a].fold != nil && at == lines[a].length) && words(start, r.location)
+        lead = lead || (block(first) || lines[a].bare) && words(start, r.location)
         var tails = own(last)
         switch last.kind { case .list, .footnote: tails = false; default: break }
         tail = tail || rest && (tails || NSMaxRange(r) - starts[b] < head(b))
       }
     }
     /// With so many more line breaks before it and behind it.
-    func whole(_ x: (Int, Int)) -> (String, Int) {
-      let ahead = before + (lead && !out.hasPrefix("\n") ? "\n" : "") + String(repeating: "\n", count: x.0)
-      return (ahead + out + (tail && !out.hasSuffix("\n") ? "\n" : "") + String(repeating: "\n", count: x.1) + behind, (ahead + out).utf16.count)
+    func whole(_ x: (Int, Int)) -> (String, NSRange) {
+      let ahead = (lead && !out.hasPrefix("\n") ? "\n" : "") + String(repeating: "\n", count: x.0)
+      return (ahead + out + (tail && !out.hasSuffix("\n") ? "\n" : "") + String(repeating: "\n", count: x.1) + behind, NSRange(location: ahead.utf16.count, length: out.utf16.count))
     }
-    var (all, caret) = whole((0, 0))
+    var (all, part) = whole((0, 0))
     // (two tables would be one)
     func tables(_ p: ParsedText) -> Int { p.blocks.reduce(0) { $1.kind == .table ? $0 + 1 : $0 } }
     func tables(with x: String) -> Int { var p = self; _ = p.replace(over, with: x); return tables(p) }
     if tables(q) > 0 {
-      let want = tables(with: before + behind) + tables(q)
-      if tables(with: all) < want, let x = [(1, 0), (0, 1), (1, 1)].lazy.map(whole).first(where: { tables(with: $0.0) >= want }) { (all, caret) = x }
+      let want = tables(with: behind) + tables(q)
+      if tables(with: all) < want, let x = [(1, 0), (0, 1), (1, 1)].lazy.map(whole).first(where: { tables(with: $0.0) >= want }) { (all, part) = x }
     }
-    return (over, all, caret)
+    return Placed(over: over, text: all, part: part)
+  }
+  /// (see `pasting`; `plain`: the letters as they are)
+  func placed(_ text: String, over r: NSRange, asIs: Bool, plain: Bool, beside: (before: Bool, behind: Bool)) -> Placed {
+    if !plain { return pasting(text, over: r, asIs: asIs, beside: beside) }
+    let lead = beside.before && !text.hasPrefix("\n") ? "\n" : ""
+    return Placed(over: r, text: lead + text + (beside.behind && !text.hasSuffix("\n") ? "\n" : ""), part: NSRange(location: lead.utf16.count, length: text.utf16.count))
   }
   /// With `r` written as `out`, `link` is one, all of it.
   func isLink(_ link: NSRange, after r: NSRange, _ out: String) -> Bool {
@@ -120,16 +129,12 @@ extension EditorTextView {
     if let a = AttachWhat(what) { editor?.add(a); return }
     let text = pasteText(what, into: into)
     guard !text.isEmpty else { return }
-    let r = selectedRange(), x = placed(text, over: s, from: board, plain: plain || into != .body, beside: (isTable(r.location - 1), isTable(NSMaxRange(r))))
-    edit(TextEdit(range: x.over, text: x.text, selection: NSRange(location: x.over.location + x.caret, length: 0)), .other)
-  }
-  /// (see `pasting`; `plain`: the letters as they are)
-  func placed(_ text: String, over r: NSRange, from board: NSPasteboard, plain: Bool, beside: (before: Bool, behind: Bool)) -> (over: NSRange, text: String, caret: Int) {
-    if !plain { return document.parsed.pasting(text, over: r, asIs: !text.contains("\n") && board.string(forType: .string).map(cleaned) == text, beside: beside) }
-    let lead = beside.before && !text.hasPrefix("\n") ? "\n" : ""
-    return (r, lead + text + (beside.behind && !text.hasSuffix("\n") ? "\n" : ""), (lead + text).utf16.count)
+    let r = selectedRange(), x = p.placed(text, over: s, asIs: isLine(text, board), plain: plain || into != .body, beside: (isTable(r.location - 1), isTable(NSMaxRange(r))))
+    edit(TextEdit(range: x.over, text: x.text, selection: x.caret), .other)
   }
 }
+/// One line of plain text, as the clipboard has it.
+func isLine(_ text: String, _ board: NSPasteboard) -> Bool { !text.contains("\n") && board.string(forType: .string).map(cleaned) == text }
 extension NSTextView {
   /// (the body's, a cell's, the find bar's)
   var editor: EditorView? { sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? EditorView }.first }

@@ -4,7 +4,11 @@
 import Foundation
 
 func copied(_ sel: NSRange, _ p: ParsedText) -> String {
-  let c = copiedParts(sel, p)
+  let c = copiedParts(sel, p), i = p.lineIndex(at: c.range.location)
+  // (Bear's mark is its line's: of a part of that it isn't one)
+  if let t = p.tail(i), c.range.location > p.starts[i], NSMaxRange(c.range) >= NSMaxRange(t), c.range.location <= t.location {
+    return c.head + p.string.substring(with: NSRange(location: c.range.location, length: t.location - c.range.location)) + p.string.substring(with: NSRange(location: NSMaxRange(t), length: NSMaxRange(c.range) - NSMaxRange(t))) + c.tail
+  }
   return c.head + p.string.substring(with: c.range) + c.tail
 }
 /// The marks added before it, what is taken of the text, the marks added behind.

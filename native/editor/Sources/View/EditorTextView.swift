@@ -184,6 +184,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       // (the keyboard stays in the find bar: beside the table)
       return window?.firstResponder is BarEditor ? go(Place(selection: NSRange(location: c.table, length: 0))) : enterCell(p)
     }
+    if p.selection.length == 0, let t = document.parsed.tail(document.parsed.lineIndex(at: p.selection.location)), p.selection.location > t.location { return go(Place(selection: NSRange(location: t.location, length: 0)), stay: stay) }
     guard leaveCell?() != false else { return }
     if window?.firstResponder !== self, window?.firstResponder is CellTextView { window?.makeFirstResponder(self) }
     // (a block it goes into has its places only when it is open)
@@ -225,7 +226,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private func settleSelection() {
     guard !hasMarkedText(), unsettled == nil else { return }
     if anchor != head || map.source(head) != resting { resting = nil }
-    let a = resting == nil ? outside(anchor) : anchor, h = resting == nil ? outside(head) : head
+    var a = resting == nil ? outside(anchor) : anchor, h = resting == nil ? outside(head) : head
+    if a == h, let t = tail(at: h) { (a, h) = (t.location, t.location) }
     if a != anchor || h != head {
       ours += 1
       exact = nil
@@ -237,7 +239,21 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
 
   private func outside(_ d: Int) -> Int { textStorage!.outside(d) }
-  func step(_ d: Int, _ forward: Bool) -> Int { textStorage!.step(d, forward) }
+  /// Bear's mark that `d` is before, in or behind.
+  func tail(at d: Int) -> NSRange? {
+    let p = document.parsed, s = map.source(min(d, length))
+    guard unsettled == nil, let t = p.tail(p.lineIndex(at: s)), s >= t.location else { return nil }
+    return map.display(t)
+  }
+  /// (Bear's mark behind a line's words is no place to be: from its line's end one goes to the next)
+  func step(_ d: Int, _ forward: Bool) -> Int {
+    if let t = tail(at: d) {
+      if forward { return NSMaxRange(t) < length ? textStorage!.step(NSMaxRange(t), true) : d }
+      if d > t.location { return textStorage!.step(t.location, false) }
+    }
+    let to = textStorage!.step(d, forward)
+    return forward ? to : tail(at: to)?.location ?? to
+  }
 
   // MARK: marks
 
@@ -697,11 +713,12 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// (the keyboard goes to the page: AppKit just drops the marking), so everything that reads or edits the text asks first.
   func settle() {
     guard !dropping, !hasMarkedText(), var u = unsettled else { return }
-    // (the system may name whole lines, their breaks too, for one letter: a fold there isn't written over)
+    // (the system may name whole lines, their breaks too, for one letter: a fold there isn't written over, nor Bear's mark)
     let all = map.source(u.old), before = map.text(document.text, all.location, NSMaxRange(all)), from = u.old.location, typed = selectedRange().location
     func folds() -> Bool { u.old.length > 0 && u.new.length > 0 && !map.folds(in: map.source(u.old)).isEmpty }
     func stood(_ d: Int, _ was: Int) -> Bool { let c = shown.character(at: d); return c != 0xFFFC && c == before.character(at: was - from) }
-    while folds(), NSMaxRange(u.new) > typed, stood(NSMaxRange(u.new) - 1, NSMaxRange(u.old) - 1) { u.old.length -= 1; u.new.length -= 1 }
+    func marks() -> Bool { let e = NSMaxRange(map.source(u.old)); return u.old.length > 0 && u.new.length > 0 && (document.parsed.tail(document.parsed.lineIndex(at: max(0, e - 1)))?.location ?? e) < e }
+    while folds() || marks(), NSMaxRange(u.new) > typed, stood(NSMaxRange(u.new) - 1, NSMaxRange(u.old) - 1) { u.old.length -= 1; u.new.length -= 1 }
     while folds(), u.new.location < typed, stood(u.new.location, u.old.location) { u = (NSRange(location: u.old.location + 1, length: u.old.length - 1), NSRange(location: u.new.location + 1, length: u.new.length - 1)) }
     unsettled = u
     let old = map.source(u.old)
@@ -1110,7 +1127,11 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   private func word(_ d: Int, _ forward: Bool) -> Int {
     guard forward ? d < length : d > 0 else { return d }
-    let to = outside(textStorage!.nextWord(from: d, forward: forward))
+    var from = d
+    if let t = tail(at: d) { from = forward ? NSMaxRange(t) : t.location }
+    guard from < length || !forward else { return d }
+    var to = outside(textStorage!.nextWord(from: from, forward: forward))
+    if let t = tail(at: to) { to = t.location }
     // a table is never passed over (or deleted) with the word before or after it
     let between = NSRange(location: min(d, to), length: abs(to - d))
     let table = shown.range(of: "\u{FFFC}", options: forward ? [] : .backwards, range: between)

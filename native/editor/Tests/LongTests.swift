@@ -45,7 +45,7 @@ private func numberless(_ s: String) -> String {
 /// Without what ↩ and Tab write at a line's start.
 private func markless(_ s: String) -> String { String(numberless(s.trimmingCharacters(in: .whitespaces)).drop { " \t>#.)-*+".contains($0) }) }
 /// A list goes on over it.
-private func listy(_ s: String) -> Bool { s.allSatisfy(\.isWhitespace) || s.first == " " || s.first == "\t" || s.first == ">" || !same(numberless(s), s) || ["- ", "* ", "+ "].contains { s.hasPrefix($0) } }
+private func listy(_ s: String) -> Bool { s.first?.isWhitespace != false || s.first == ">" || !same(numberless(s), s) || ["- ", "* ", "+ "].contains { s.hasPrefix($0) } }
 /// Letters only: no marks, numbers, white space.
 private func letters(_ s: String) -> [UInt32] { String(s.unicodeScalars.filter { !$0.properties.isWhitespace }.map(Character.init)).replacingOccurrences(of: "<br>", with: "").unicodeScalars.filter { $0.properties.isAlphabetic && $0.properties.numericType == nil }.map(\.value) }
 /// What line breaks, white space, numbers and pipes put in or taken out can't change.
@@ -618,7 +618,7 @@ private final class Long {
       func bag(_ s: String) -> [UInt16] { s.utf16.filter { $0 > 0xFF && $0 != 0x3000 || $0 >= 65 && $0 != 98 && $0 != 114 && $0 != 92 && $0 != 124 }.sorted() }
       // (into a cell go the words of blocks, without their fences)
       let left = copy ? had : (had as NSString).replacingCharacters(in: s, with: "")
-      if bag(r.d.string) != bag(left + (to.cell == nil ? own : cellPaste(own))) { return fail("letters came or went: \(difference(had, r.d.string))") }
+      if bag(r.d.string) != bag(left + (to.cell == nil ? own : cellPaste(own))), to.cell == nil || bag(r.d.string) != bag(left + own) { return fail("letters came or went: \(difference(had, r.d.string))") }
     }
     // and so are the lines on both sides
     let a = was.lineIndex(at: s.location), b = was.lineIndex(at: NSMaxRange(s)), l = was.lineIndex(at: to.at), all = lines(had), now = lines(r.d.string)

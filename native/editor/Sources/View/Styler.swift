@@ -255,7 +255,9 @@ struct Styler {
       if !own { b.paint(NSRange(location: q.location, length: 1)) { $0[.pmHidden] = nil; $0[.pmAtom] = AtomBox(.space, 0) } }
     }
     if let c = line.callout { b.mark(c, shown: own) }
-    if let f = line.fold { b.mark(f, shown: touched) }
+    // (behind words Bear's mark never shows, and the caret is before it)
+    if let t = p.tail(i) { b.paint(NSRange(location: t.location - start, length: t.length)) { $0[.pmHidden] = true; $0[.pmUnit] = t.location } }
+    else if let f = line.fold { b.mark(f, shown: touched) }
     return (b.out, base)
   }
 

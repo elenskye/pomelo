@@ -52,6 +52,130 @@ func registerFoldTests() {
     r.editor.load("# 一\n甲")
     try equal(r.editor.folds, [], "another article")
   }
+  check("folds: Bear's mark stays behind the words of its line, unseen, whatever is written there") {
+    let m = " <!-- {\"fold\":true} -->"
+    func seen(_ r: Rig) -> String { (0..<r.t.length).filter { r.t.textStorage!.attribute(.pmHidden, at: $0, effectiveRange: nil) == nil }.map { (r.t.string as NSString).substring(with: NSRange(location: $0, length: 1)) }.joined() }
+    typealias Act = (String, (Rig) -> Void)
+    let acts: [Act] = [
+      ("typed", { $0.type("x") }), ("two words", { $0.type("x y") }), ("a space", { $0.type(" ") }), ("composed", { $0.word("zi", "字") }), ("pasted", { $0.board("x"); $0.input.paste(nil) }), ("plain", { $0.board("x"); $0.input.pasteAsPlainText(nil) }),
+      ("bold", { $0.board("字", html: "<p><b>字</b></p>"); $0.input.paste(nil) }), ("lines", { $0.board("x\ny"); $0.input.paste(nil) }), ("deleted", { $0.key(#selector(NSResponder.deleteBackward(_:))) }), ("a word deleted", { $0.key(#selector(NSResponder.deleteWordBackward(_:))) }),
+      ("↩", { $0.key(#selector(NSResponder.insertNewline(_:))) }), ("⇧↩", { $0.key(#selector(NSResponder.insertLineBreak(_:))) }),
+    ]
+    let did = ["typed": "x", "two words": "x y", "a space": " ", "composed": "字", "pasted": "x", "plain": "x", "bold": "**字**"]
+    for (line, next) in [("# 甲乙", "\n"), ("- 甲乙", "\n- "), ("12. 甲乙", "\n13. "), ("  - [x] 甲乙", "\n  - [ ] ")] { for folded in [true, false] { for (way, act) in acts { for how in ["end", "there", "clicked", "reopened"] {
+      let kid = line.hasPrefix("#") ? "里" : "    - 里", text = "\(line)\(m)\n\(kid)\n# 尾", what = "\(line), \(way), \(folded ? "folded" : "open"), \(how)"
+      var r = Rig(text, at: 0)
+      try equal(r.editor.folds, [0], what)
+      if !folded { r.editor.folds = [] }
+      switch how {
+      case "end": r.go(line.utf16.count - 1); r.key(#selector(NSResponder.moveToEndOfLine(_:)))
+      case "there": r.go(line.utf16.count + m.utf16.count)
+      case "clicked": let l = r.t.visualLine(1, upstream: false).rect; r.t.click(NSPoint(x: r.t.textContainerOrigin.x + 400, y: r.t.textContainerOrigin.y + l.midY))
+      default:
+        r.go(line.utf16.count)
+        let q = Rig(text, at: 0)
+        var spot = r.editor.spot()
+        // (as one kept before could say)
+        if folded { spot.at += m.utf16.count }
+        q.editor.restore(spot)
+        r = q
+      }
+      try equal(r.t.place.selection, NSRange(location: line.utf16.count, length: 0), what)
+      try expect(!seen(r).contains("<!--"), "\(what): it shows")
+      act(r)
+      if way == "a word deleted" {
+        // (what a word is the system says)
+        try expect(r.d.string.contains("甲\(m)\n") || r.d.string.hasPrefix(line.dropLast(2) + m), "\(what): \(r.d.string.debugDescription)")
+        try r.check(what)
+        try r.once(text, what)
+        continue
+      }
+      let want: String, at: Int
+      switch way {
+      case "lines": (want, at) = ("\(line)x\(m)\ny\n\(kid)\n# 尾", line.utf16.count + 1 + m.utf16.count + 2)
+      case "deleted": (want, at) = ("\(line.dropLast())\(m)\n\(kid)\n# 尾", line.utf16.count - 1)
+      case "↩": (want, at) = ("\(line)\(m)\(next)\n\(kid)\n# 尾", line.utf16.count + m.utf16.count + next.utf16.count)
+      case "⇧↩": (want, at) = ("\(line)\(m)\n\n\(kid)\n# 尾", line.utf16.count + m.utf16.count + 1)
+      default: (want, at) = ("\(line)\(did[way]!)\(m)\n\(kid)\n# 尾", line.utf16.count + did[way]!.utf16.count)
+      }
+      try equal(r.d.string, want, what)
+      try equal(r.t.place.selection, NSRange(location: at, length: 0), what)
+      try expect(r.d.parsed.lines[0].fold != nil && !seen(r).contains("<!--"), "\(what): \(r.d.string.debugDescription) \(seen(r))")
+      if folded, did[way] != nil || way == "deleted" { try equal(r.editor.folds, [0], what) }
+      try r.check(what)
+      try r.once(text, what)
+    } } } }
+  }
+  check("folds: Bear's mark and the lines around it: split, joined, taken whole") {
+    let m = " <!-- {\"fold\":true} -->", n = m.utf16.count
+    let back = #selector(NSResponder.deleteBackward(_:)), ahead = #selector(NSResponder.deleteForward(_:)), enter = #selector(NSResponder.insertNewline(_:))
+    for (text, at, len, key, want, caret) in [
+      ("# 甲乙\(m)\n里", 3, 0, enter, "# 甲\(m)\n乙\n里", 3 + n + 1), ("- 甲乙\(m)\n  - 里", 3, 0, enter, "- 甲\(m)\n- 乙\n  - 里", 3 + n + 3), ("# 甲\(m)\n里", 0, 0, enter, "\n# 甲\(m)\n里", 1),
+      ("# 甲\(m)\n里", 3 + n + 1, 0, back, "# 甲里\(m)", 3), ("# 甲\(m)\n里", 3, 0, ahead, "# 甲里\(m)", 3), ("# 甲\(m)\n里", 2, 3 + n, back, "# \(m)", 2), ("头\n# 甲\(m)\n里", 2, 0, back, "头# 甲\(m)\n里", 1),
+      ("# 甲\(m)\n# 乙\(m)\n里", 3 + n + 1, 0, back, "# 甲# 乙\(m)\n里", 3), ("# 甲乙\(m)\n里外", 3, 3 + n, back, "# 甲外\(m)", 3), ("# 甲\(m)\n里", 0, 3, back, "\n里", 0), ("# 甲\(m)\n里", 0, 3 + n, back, "\n里", 0), ("头\n# 甲\(m)\n里", 1, 4, back, "头\n里", 1),
+      ("# \(m.dropFirst())\n里", 2, 0, back, "#\(m.dropFirst())\n里", 1), ("#\(m.dropFirst())\n里", 1, 0, back, "\n里", 0), ("- \(m.dropFirst())\n  - 里", 2, 0, back, "\n  - 里", 0), ("甲\(m)", 1, 0, back, "", 0), ("甲\(m)", 1, 0, ahead, "甲\(m)", 1),
+    ] as [(String, Int, Int, Selector, String, Int)] {
+      let r = Rig(text, at: 0), what = "\(key) at \(at), \(len) of \(text.debugDescription)"
+      r.editor.folds = []
+      r.go(at, len)
+      r.key(key)
+      try equal(r.d.string, want, what)
+      try equal(r.t.place.selection, NSRange(location: caret, length: 0), what)
+      try r.check(what)
+      if want != text { try r.once(text, what) }
+    }
+    // the caret goes past it in one step, as past nothing
+    let r = Rig("# 甲\(m)\n里", at: 0)
+    r.editor.folds = []
+    var way: [Int] = []
+    r.go(0)
+    for k in ["moveRight:", "moveRight:", "moveRight:", "moveLeft:", "moveLeft:", "moveToEndOfParagraph:", "moveWordRight:", "moveUp:", "moveToEndOfLine:", "moveRightAndModifySelection:"] { r.key(Selector(k)); way.append(r.t.place.selection.location) }
+    try equal(way, [2, 3, 3 + n + 1, 3, 2, 3, 3 + n + 2, 2, 3, 3].enumerated().map { $0 == 7 ? way[7] : $1 }, "\(way)")
+    try equal(r.t.place.selection, NSRange(location: 3, length: n + 1))
+    // (the caret stands where it would without it)
+    let q = Rig("# 甲\n里", at: 3)
+    r.go(3)
+    try equal(r.t.caretX(3), q.t.caretX(3))
+    r.t.selectAll(nil); r.type("字")
+    try equal(r.d.string, "字")
+  }
+  check("folds: random writing round Bear's marks: each ends a line, none is seen beside words, none is new") {
+    let m = " <!-- {\"fold\":true} -->", lines = ["# 甲乙\(m)", "- 丙\(m)", "  - 丁", "## 戊 **己**\(m)", "1. 庚\(m)", "辛\(m)", "# \(m.dropFirst())", "壬癸", "", "> 引", "# 尾<!-- {\"fold\":true} -->"]
+    let keys = ["deleteBackward:", "deleteForward:", "deleteWordBackward:", "deleteWordForward:", "deleteToEndOfParagraph:", "deleteToBeginningOfLine:", "insertNewline:", "insertLineBreak:", "insertTab:", "moveLeft:", "moveRight:", "moveDown:", "moveUp:", "moveToEndOfLine:", "moveWordRight:", "moveWordLeft:", "moveRightAndModifySelection:", "moveLeftAndModifySelection:", "moveDownAndModifySelection:", "moveToEndOfLineAndModifySelection:"]
+    var g = Seeded(4417)
+    for round in 0..<60 { try autoreleasepool {
+      let text = (0..<Int.random(in: 2...6, using: &g)).map { _ in lines.randomElement(using: &g)! }.joined(separator: "\n"), r = Rig(text, at: 0)
+      if Bool.random(using: &g) { r.editor.folds = [] }
+      var trail: [String] = [], most = text.components(separatedBy: "<!--").count
+      for _ in 0..<40 {
+        let was = r.d.string
+        switch Int.random(in: 0..<10, using: &g) {
+        case 0..<2: let s = ["x", " ", "字", "x y"].randomElement(using: &g)!; trail.append("type \(s)"); r.type(s)
+        case 2: trail.append("word"); r.word("zi", "字")
+        case 3: let s = ["x", "一\n二", "- 一\n- 二", " "].randomElement(using: &g)!; trail.append("paste \(s)"); r.board(s); r.input.paste(nil)
+        case 4: let at = r.d.text.whole(NSRange(location: Int.random(in: 0...r.d.text.length, using: &g), length: 0)).location; trail.append("go \(at)"); r.go(at)
+        case 5: trail.append("undo"); r.undo()
+        case 6: let c = r.t.place.selection; trail.append("\(c) end"); r.key(Selector(("moveToEndOfLine:")))
+        default: let k = keys.randomElement(using: &g)!; trail.append(k); r.key(Selector(k))
+        }
+        let what = "\(round): \(trail.suffix(5)) of \(was.debugDescription)\n    → \(r.d.string.debugDescription)", p = r.d.parsed, n = r.d.string.components(separatedBy: "<!--").count
+        try equal(p.lines.filter { $0.fold != nil }.count, n - 1, "each ends a line: \(what)")
+        if n > most { try expect(false, "a new one: \(what)") }
+        most = max(most, n)
+        for (i, l) in p.lines.enumerated() where l.fold != nil && r.t.map.piece(line: i) == nil {
+          guard let t = p.tail(i) else { continue }
+          let d = r.t.map.display(t)
+          if !r.t.map.folds(in: t).isEmpty || r.t.map.pieces.contains(where: { $0.lines.contains(i) }) { continue }
+          try expect((d.location..<NSMaxRange(d)).allSatisfy { r.t.textStorage!.attribute(.pmHidden, at: $0, effectiveRange: nil) != nil }, "it is seen: \(what)")
+          let s = r.t.place.selection
+          if s.length == 0 { try expect(s.location <= t.location || s.location > NSMaxRange(t), "the caret is behind it: \(what)") }
+        }
+        try r.check(what)
+      }
+      while r.d.history.canUndo { r.undo() }
+      try equal(r.d.string, text, "\(round): all undone")
+    } }
+  }
   check("folds: a block is never cut in two") {
     for block in ["  | a | b |\n| --- | --- |\n| c | d |", "  $$\nx\n$$", "  ```mermaid\ngraph TD\n```"] {
       let r = Rig("- 一\n\(block)\n尾")

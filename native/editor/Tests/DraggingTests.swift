@@ -86,6 +86,77 @@ func registerDraggingTests() {
     try equal(r.d.string, "# 一\n甲\n头\n# 二\n丙")
     try r.once("头\n# 一\n甲\n# 二\n丙", "from a fold")
   }
+  check("dragging: in the text it goes where pasting would put it, one step") {
+    let table = "| A |\n| --- |\n| B |", mark = " <!-- {\"fold\":true} -->"
+    // (what is moved, in the text before or behind the rest)
+    for (words, rest, at, want) in [
+      ("- 一\n- 二", "# 甲", 2, "- 一\n- 二\n# 甲"), ("- 一\n- 二", "- [x] 甲", 6, "- 一\n- 二\n- [x] 甲"), ("- 一", "- [x] 甲", 6, "- 一\n- [x] 甲"), ("- 一\n- 二", "> 甲", 2, "- 一\n- 二\n> 甲"), (table, "# 甲乙", 3, "# 甲\n\(table)\n乙"), (table, "3. 甲", 3, "\(table)\n3. 甲"),
+      (table, "甲乙", 1, "甲\n\(table)\n乙"), ("# 一", "甲乙", 1, "甲\n# 一\n乙"), ("# 一", "甲乙", 2, "甲乙\n# 一"), ("# 一", "- 甲", 0, "# 一\n- 甲"), ("```\nx\n```", "甲乙", 1, "甲\n```\nx\n```\n乙"), ("> 引", "# 甲", 2, "> 引\n# 甲"),
+      ("- 一\n- 二", "- ", 2, "- 一\n- 二"), ("- 一\n- 二", "- [x] ", 6, "- [x] 一\n- 二"), ("- 一\n- 二", "  - ", 4, "  - 一\n  - 二"), ("- 一", "```\nab\n```", 5, "```\na- 一b\n```"), ("字", "# 甲", 2, "# 字甲"), ("一\n二", "甲乙", 1, "甲一\n二乙"), ("一\n二", "# 甲", 2, nil),
+      ("- 一\n- 二", "# 甲\(mark)\n里", 2, "- 一\n- 二\n# 甲\(mark)\n里"), ("- 一\n- 二", "# 甲\(mark)\n里", 3, "# 甲\(mark)\n- 一\n- 二\n里"), ("字", "# 甲\(mark)\n里", 3, "# 甲字\(mark)\n里"),
+    ] as [(String, String, Int, String?)] { for before in [true, false] { for copy in [false, true] {
+      let text = before ? "\(words)\n\n\n\(rest)" : "\(rest)\n\n\n\(words)", n = words.utf16.count, r = Rig(text, at: 0), what = "\(words.debugDescription) → \(at) of \(rest.debugDescription), \(before ? "from before" : "from behind")\(copy ? ", a copy" : "")"
+      r.editor.folds = []
+      r.go(before ? 0 : text.utf16.count - n, n)
+      let from = r.t.place.selection, source = copy ? words : ""
+      try equal(from, NSRange(location: before ? 0 : text.utf16.count - n, length: n), what)
+      try expect(r.t.move(from, cell: nil, to: Landing(at: at + (before ? n + 3 : 0)), copy: copy), what)
+      if let want { try equal(r.d.string, before ? "\(source)\n\n\n\(want)" : "\(want)\n\n\n\(source)", what) }
+      else { try expect(r.d.string.contains("甲") && r.d.string.contains("一\n二"), "\(what): \(r.d.string.debugDescription)") }
+      if !rest.contains("[x] ") || at != 6 || rest.count > 6, !rest.hasPrefix("  ") { try equal(r.picked, words, what) }
+      try r.once(text, what)
+      r.undo()
+      try equal(r.t.place.selection, from, "\(what): selected again")
+    } } }
+    // within its own lines
+    for (text, from, len, to, want) in [
+      ("- 一\n- 二\n- 三", 0, 4, 10, "- 二\n- 一\n- 三"), ("- 一\n- 二", 0, 3, 7, "\n- 二\n- 一"), ("- 一\n- 二", 4, 3, 2, "- 二\n- 一\n"), ("1. 一\n2. 二\n3. 三", 5, 4, 3, "2. 二\n3. 一\n\n4. 三"), ("# 一二三", 2, 1, 5, "# 二三一"), ("# 一二三", 4, 1, 2, "# 三一二"),
+      ("# 一二\(mark)\n里", 2, 1, 4, "# 二一\(mark)\n里"), ("# 一二\(mark)\n里\n尾", 3, 1 + mark.utf16.count + 2, 6 + mark.utf16.count + 2, "# 一\(mark)\n尾二\n里"), ("\(table)\n甲\n\(table)\n尾", 20, 2, 2 * table.utf16.count + 4, nil),
+    ] as [(String, Int, Int, Int, String?)] {
+      let r = Rig(text, at: 0), what = "\(from), \(len) → \(to) of \(text.debugDescription)"
+      r.editor.folds = []
+      r.go(from, len)
+      try expect(r.t.move(r.t.place.selection, cell: nil, to: Landing(at: to), copy: false), what)
+      if let want { try equal(r.d.string, want, what) } else { try equal(r.t.map.tables.count, 2, "\(what): \(r.d.string.debugDescription)") }
+      try r.once(text, what)
+    }
+  }
+  check("dragging: whatever is moved wherever in the text, no letter comes or goes, no table joins another, one step") {
+    let mark = " <!-- {\"fold\":true} -->", lines = ["# 甲乙", "### 丙 **丁**", "- 戊己", "- ", "  - 庚", "2. 辛", "- [x] 壬", "> 癸", "> - 子", "> [!note] 题", "```\nlet a\n```", "$$\nx\n$$", "---", "[^1]: 注", "| 丑 | 寅 |\n| --- | --- |\n| 卯 | 辰 |", "巳午未", "", "", "# 申\(mark)"]
+    var g = Seeded(9021), moves = 0
+    func letters(_ s: String) -> [Character] { s.filter { $0.isLetter }.sorted() }
+    func tables(_ r: Rig) -> Int { r.d.parsed.blocks.filter { $0.kind == .table }.count }
+    for round in 0..<700 { try autoreleasepool {
+      let text = (0..<Int.random(in: 2...6, using: &g)).map { _ in lines.randomElement(using: &g)! }.joined(separator: "\n"), r = Rig(text, at: 0), p = r.d.parsed
+      r.editor.folds = []
+      // whole lines, or any part
+      let i = p.lines.indices.randomElement(using: &g)!, j = min(p.lines.count - 1, i + Int.random(in: 0...3, using: &g)), any = Bool.random(using: &g)
+      let from = any ? Int.random(in: 0...text.utf16.count, using: &g) : p.starts[i], to = any ? Int.random(in: from...min(text.utf16.count, from + 15), using: &g) : p.starts[j] + p.lines[j].length
+      r.go(from, to - from)
+      let s = r.t.place.selection, k = p.lines.indices.randomElement(using: &g)!, copy = Int.random(in: 0..<4, using: &g) == 0
+      guard s.length > 0, r.input === r.t else { return }
+      let d = r.t.step(r.t.map.display(p.starts[k] + (Bool.random(using: &g) ? min(p.head(k), p.lines[k].length) : Int.random(in: 0...p.lines[k].length, using: &g))), false), at = r.t.map.source(r.t.step(d, true))
+      guard r.t.map.pieces.allSatisfy({ at <= $0.source.location || at >= NSMaxRange($0.source) }), at < s.location || at > NSMaxRange(s) else { return }
+      let near = r.t.map.display(at), landing = Landing(at: at, behind: r.t.room(near - 1) != nil, ahead: r.t.room(near) != nil), words = copied(s, p)
+      let what = "\(round): \(s) → \(at)\(copy ? ", a copy," : "") of \(text.debugDescription)"
+      // (a fence, a formula cut in two: what follows is something else)
+      func cut(_ b: Block) -> Bool { let a = p.starts[b.lines.lowerBound], z = NSMaxRange(p.lineRange(b.lines.upperBound - 1)); return NSIntersectionRange(s, NSRange(location: a, length: z - a)).length > 0 && !(s.location <= a && NSMaxRange(s) >= z) }
+      guard !p.blocks.contains(where: cut), !words.isEmpty else { return }
+      let had = tables(r)
+      moves += 1
+      try expect(r.t.move(s, cell: nil, to: landing, copy: copy), what)
+      let said = "\(what)\n    → \(r.d.string.debugDescription)"
+      try equal(letters(r.d.string.replacingOccurrences(of: mark, with: "")), letters((copy ? text + words : text).replacingOccurrences(of: mark, with: "")), said)
+      if p.into(NSRange(location: at, length: 0)) == .body {
+        try equal(tables(r), had + (copy ? ParsedText(words).blocks.filter { $0.kind == .table }.count : 0), said)
+        try equal(r.d.parsed.lines.filter { $0.fold != nil }.count, r.d.string.components(separatedBy: "<!--").count - 1, said)
+      }
+      try r.once(text, what)
+      r.undo()
+      try equal(r.t.place.selection, s, "\(what): selected again")
+    } }
+    try expect(moves > 250, "\(moves)")
+  }
   check("dragging: into a cell, out of one, from one to another") {
     let table = "| 甲 | 乙\\|b |\n| --- | --- |\n| A **粗** | C<br>D |", text = "头 **重** a|b\n- 项\n\n\(table)\n尾"
     func rig() -> (Rig, Int) { let r = Rig(text, at: 0); return (r, at(r, "| 甲")) }

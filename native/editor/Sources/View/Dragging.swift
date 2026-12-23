@@ -3,6 +3,7 @@
 // The body takes every drop, over its tables too, and works out both ends in the text: the system never writes in the storage.
 // - What is dropped beside a table or a closed preview gets a line of its own; in a cell it is what pasting there makes of it.
 // - Taking words out follows deleting: what a fold hides of them shows first, no words come to stand on a table's line.
+// - In the text it goes where pasting would put it (`pasting`), once what is moved is taken out.
 // - Two tables stay two: a blank line comes between them.
 // - Ordered lists at both ends are renumbered in the same step.
 import AppKit
@@ -105,7 +106,7 @@ extension EditorTextView {
       let text = CellText(document.text.substring(with: s.words))
       return Landing(at: s.words.location + text.at[min(d, text.at.count - 1)], cell: c)
     }
-    let d = place(at: p).0
+    let on = place(at: p).0, d = tail(at: on)?.location ?? on
     return Landing(at: map.source(d), behind: room(d - 1) != nil, ahead: room(d) != nil)
   }
 
@@ -165,8 +166,8 @@ extension EditorTextView {
     let text = pasteText(what, into: here)
     guard !text.isEmpty else { return false }
     if to.cell == nil {
-      let x = placed(text, over: NSRange(location: to.at, length: 0), from: board, plain: into != .body, beside: (to.behind, to.ahead))
-      write(renumbered(TableChange(pieces: [TableChange.Piece(range: x.over, text: x.text)], place: Place(selection: NSRange(location: x.over.location + x.caret, length: 0)))), was)
+      let x = document.parsed.placed(text, over: NSRange(location: to.at, length: 0), asIs: isLine(text, board), plain: into != .body, beside: (to.behind, to.ahead))
+      write(renumbered(TableChange(pieces: [TableChange.Piece(range: x.over, text: x.text)], place: Place(selection: x.caret))), was)
       return true
     }
     guard let c = put(here == .cell ? CellText(text).words : text, to, taking: nil, caretOnly: true) else { return false }
@@ -185,13 +186,46 @@ extension EditorTextView {
     var to = to
     if c == nil, to.cell == nil {
       let blocks = map.pieces.filter { $0.width == 1 && $0.source.location >= from.location && NSMaxRange($0.source) <= NSMaxRange(from) }
+      let i = p.lineIndex(at: to.at), at = to.at - p.starts[i]
+      // (at a line's marks: over it)
+      if blocks.first?.source.location == from.location || blocks.last.map({ NSMaxRange($0.source) }) == NSMaxRange(from), at > 0, at <= p.head(i), p.head(i) < p.lines[i].length { to = Landing(at: p.starts[i], ahead: true) }
       if blocks.first?.source.location == from.location, to.at > 0, p.string.character(at: to.at - 1) != 10 { to.behind = true }
       if let b = blocks.last, NSMaxRange(b.source) == NSMaxRange(from), to.at < p.string.length, p.string.character(at: to.at) != 10 { to.ahead = true }
     }
-    guard let change = put(words, to, taking: copy ? nil : (from, c), caretOnly: false) else { return false }
+    guard let change = c == nil && to.cell == nil ? carried(words, from, to, copy: copy) : put(words, to, taking: copy ? nil : (from, c), caretOnly: false) else { return false }
     if !copy, c == nil { unfoldAcross(from) }
     write(change, was)
     return true
+  }
+  /// `words` of the body, `r` of its text, put at `to` as pasting would (a part of a line goes in as it is).
+  private func carried(_ words: String, _ r: NSRange, _ to: Landing, copy: Bool) -> TableChange {
+    typealias Piece = TableChange.Piece
+    let p = document.parsed, asIs = !words.contains("\n") && r.location > p.starts[p.lineIndex(at: r.location)]
+    func tables(_ p: ParsedText) -> Int { p.blocks.reduce(0) { $1.kind == .table ? $0 + 1 : $0 } }
+    /// Into this text.
+    func placed(_ q: ParsedText, _ at: Int) -> Placed {
+      let into = q.into(NSRange(location: at, length: 0))
+      return q.placed(words, over: NSRange(location: at, length: 0), asIs: asIs, plain: into != .body, beside: (to.behind, to.ahead))
+    }
+    func change(_ pieces: [Piece], _ x: Placed) -> TableChange { renumbered(TableChange(pieces: pieces, place: Place(selection: NSRange(location: x.over.location + x.part.location, length: x.part.length)))) }
+    if copy {
+      let x = placed(p, to.at)
+      return change([Piece(range: x.over, text: x.text)], x)
+    }
+    // first the text without them (two tables that would be one then get a blank line)
+    var left = joins(map.display(r)) ? "\n" : "", q = p
+    _ = q.replace(r, with: left)
+    if tables(q) < tables(p) - map.tables.filter({ NSLocationInRange($0.source.location, r) }).count {
+      left += "\n"
+      q = p
+      _ = q.replace(r, with: left)
+    }
+    let by = left.utf16.count - r.length, x = placed(q, to.at < NSMaxRange(r) ? to.at : to.at + by), hole = NSRange(location: r.location, length: left.utf16.count)
+    // then both as they are in the text there is
+    if NSMaxRange(x.over) < hole.location { return change([Piece(range: x.over, text: x.text), Piece(range: r, text: left)], x) }
+    if x.over.location > NSMaxRange(hole) { return change([Piece(range: r, text: left), Piece(range: NSRange(location: x.over.location - by, length: x.over.length), text: x.text)], x) }
+    let all = NSUnionRange(hole, x.over), text = q.string.substring(with: NSRange(location: all.location, length: x.over.location - all.location)) + x.text + q.string.substring(with: NSRange(location: NSMaxRange(x.over), length: NSMaxRange(all) - NSMaxRange(x.over)))
+    return change([Piece(range: NSRange(location: all.location, length: all.length - by), text: text)], x)
   }
   /// `r` in a cell, as a copy holds it: marks made whole, the rest as it reads there (the whole cell says how: a `<br>` in
   /// its code is four letters).

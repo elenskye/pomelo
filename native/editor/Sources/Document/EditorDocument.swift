@@ -36,7 +36,8 @@ final class EditorDocument {
 
   func keyStart() { history.keyStart(clock()) }
 
-  /// One edit of the user's, `before` where the caret was. The ordered lists it touched are renumbered in the same step.
+  /// One edit of the user's, `before` where the caret was. The ordered lists it touched are renumbered in the same step, Bear's
+  /// marks stay at the ends of their lines.
   func edit(_ e: TextEdit, _ kind: EditKind, before: Place, cell: CellPlace? = nil, backward: Bool = false) {
     guard !locked else { return }
     let e = whole(e)
@@ -46,11 +47,17 @@ final class EditorDocument {
       view?.documentChanged(0..<0, place: Place(selection: e.selection, backward: backward, cell: cell), by: .nothing)
       return
     }
+    let was = parsed
     var lines = parsed.replace(e.range, with: e.text)
     let dot = e.range.location > 0 && text.character(at: e.range.location - 1) == 0x2E
-    var sel = e.selection
+    let tails = tailsKept(was, [TableChange.Piece(range: e.range, text: e.text)], parsed)
+    for t in tails.reversed() {
+      changes.append(Change(at: t.range.location, old: text.substring(with: t.range), new: t.text))
+      lines = replace(t.range, t.text, and: lines)
+    }
+    var sel = moved(e.selection, by: tails)
     // a cell's text is one line of its table: no list is touched
-    let changed = NSRange(location: e.range.location, length: e.text.utf16.count)
+    let changed = moved(NSRange(location: e.range.location, length: e.text.utf16.count), by: tails)
     let numbers = cell == nil ? renumbering(text, changed: changed) { at in
       if case .math = self.parsed.lines[self.parsed.lineIndex(at: at)].kind { return true }
       return false
@@ -60,10 +67,7 @@ final class EditorDocument {
       changes.append(Change(at: n.range.location, old: text.substring(with: n.range), new: n.text))
       lines = replace(n.range, n.text, and: lines)
     }
-    if !numbers.isEmpty {
-      let a = moved(sel.location, by: numbers), b = moved(NSMaxRange(sel), by: numbers)
-      sel = NSRange(location: a, length: b - a)
-    }
+    sel = moved(sel, by: numbers)
     let after = Place(selection: sel, backward: backward, cell: cell)
     history.record(changes, kind, before: before, after: after, dot: dot, now: clock())
     revision += 1
@@ -74,7 +78,7 @@ final class EditorDocument {
   /// lists they touch are renumbered.
   func edit(_ pieces: [TableChange.Piece], selection: NSRange, before: Place) {
     guard !locked, !pieces.isEmpty else { return }
-    let given = pieces, pieces = whole(given)
+    let given = pieces, pieces = whole(given), was = parsed
     var changes: [Change] = [], lines: Range<Int>?, spots: [NSRange] = [], by = 0
     for q in pieces {
       spots.append(NSRange(location: q.range.location + by, length: q.text.utf16.count))
@@ -85,16 +89,18 @@ final class EditorDocument {
       lines = replace(r, s, and: lines)
     }
     for q in pieces.reversed() { put(q.range, q.text) }
-    var sel = carried(selection, given, pieces)
+    let tails = tailsKept(was, pieces, parsed)
+    for t in tails.reversed() { put(t.range, t.text) }
+    var sel = moved(carried(selection, given, pieces), by: tails)
+    spots = spots.map { moved($0, by: tails) }
     for i in spots.indices.reversed() {
       let numbers = renumbering(text, changed: spots[i]) { at in
         if case .math = self.parsed.lines[self.parsed.lineIndex(at: at)].kind { return true }
         return false
       }.filter { n in !spots.contains { inNumber(n.range, $0) } }
       for n in numbers.reversed() { put(n.range, n.text) }
-      func shift(_ r: NSRange) -> NSRange { let a = moved(r.location, by: numbers); return NSRange(location: a, length: moved(NSMaxRange(r), by: numbers) - a) }
-      sel = shift(sel)
-      for j in 0..<i { spots[j] = shift(spots[j]) }
+      sel = moved(sel, by: numbers)
+      for j in 0..<i { spots[j] = moved(spots[j], by: numbers) }
     }
     let after = Place(selection: sel)
     history.record(changes, .other, before: before, after: after, now: clock())
@@ -212,12 +218,20 @@ extension EditorDocument {
     if let t = c.place.cell?.table { c.place.cell!.table = carried(t, given, c.pieces) }
     var changes: [Change] = []
     var lines: Range<Int>?
+    let was = parsed
     for q in c.pieces.reversed() {
       let old = text.substring(with: q.range)
       if same(old, q.text) { continue }
       changes.append(Change(at: q.range.location, old: old, new: q.text))
       lines = replace(q.range, q.text, and: lines)
     }
+    let tails = tailsKept(was, c.pieces, parsed)
+    for t in tails.reversed() {
+      changes.append(Change(at: t.range.location, old: text.substring(with: t.range), new: t.text))
+      lines = replace(t.range, t.text, and: lines)
+    }
+    c.place.selection = moved(c.place.selection, by: tails)
+    if let t = c.place.cell?.table { c.place.cell!.table = moved(t, by: tails) }
     let s = text.whole(c.place.selection), at = min(s.location, text.length)
     c.place.selection = NSRange(location: at, length: min(NSMaxRange(s), text.length) - at)
     guard let lines else {

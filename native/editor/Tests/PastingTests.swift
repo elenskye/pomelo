@@ -231,7 +231,7 @@ func registerPastingTests() {
       ("  - 甲", 4, 0, "A\nB", grid, "\(table)\n  - 甲"), ("> - [ ] 甲", 8, 0, "A\nB", grid, "\(table)\n> - [ ] 甲"), ("> [!note] 题\n> 里", 10, 0, "A\nB", grid, "\(table)\n> [!note] 题\n> 里"), ("[^1]: 注", 6, 0, "A\nB", grid, "\(table)\n[^1]: 注"),
       ("# 甲乙", 3, 0, "A\nB", grid, "# 甲\n\(table)\n乙"), ("# 甲乙", 2, 1, "A\nB", grid, "\(table)\n# 乙"), ("# 甲\n- 乙丙", 2, 5, "A\nB", grid, "\(table)\n# 丙"), ("# 甲", 2, 1, "A\nB", grid, "# \n\(table)"), ("- ", 2, 0, "A\nB", grid, "- \n\(table)"),
       ("# 甲", 0, 0, "x\ny", nil, "x\ny\n# 甲"), ("- 甲", 0, 0, "一\n二", list, "- 一\n- 二\n- 甲"), ("---", 0, 0, "x\ny", nil, "x\ny\n---"), ("---", 3, 0, "x\ny", nil, "---\nx\ny"), ("甲乙\n# 丙", 1, 2, "x\ny", nil, "甲x\ny\n# 丙"), ("```\nx\n```", 9, 0, "y", nil, "```\nx\n```\ny"), ("```\nx\n```", 0, 0, "y", nil, "y\n```\nx\n```"), ("---", 3, 0, "y", nil, "---y"),
-      ("# 甲\(mark)\n里", 3, 0, "A\nB", grid, "# 甲\(mark)\n\(table)\n里"), ("# 甲\(mark)\n里", 3 + mark.utf16.count, 0, "x\ny", nil, "# 甲\(mark)\nx\ny\n里"),
+      ("# 甲\(mark)\n里", 3, 0, "A\nB", grid, "# 甲\(mark)\n\(table)\n里"), ("# 甲\(mark)\n里", 3, 0, "x\ny", nil, "# 甲x\(mark)\ny\n里"),
       // an empty item: the list goes on from it
       ("- ", 2, 0, "一\n二", list, "- 一\n- 二"), ("- 甲", 2, 1, "一\n二", list, "- 一\n- 二"), ("- 甲\n  - ", 8, 0, "一\n二", list, "- 甲\n  - 一\n  - 二"), ("> - ", 4, 0, "一\n二", list, "> - 一\n> - 二"),
       ("- [x] ", 6, 0, "一\n二", list, "- [x] 一\n- 二"), ("- ", 2, 0, "- [x] 一", nil, "- [x] 一"),
@@ -283,9 +283,16 @@ func registerPastingTests() {
       r.board(words, html: html)
       let s = r.t.place.selection, put = pasteText(pasted(from: r.t.board, plain: false)!, into: .body), what = "\(round): \(put.debugDescription) over \(s) of \(text.debugDescription)"
       r.input.paste(nil)
-      let now = r.d.parsed, a = was.lineIndex(at: s.location), b = was.lineIndex(at: NSMaxRange(s)), said = "\(what)\n    → \(r.d.string.debugDescription)"
+      let now = r.d.parsed, a = was.lineIndex(at: s.location), b = was.lineIndex(at: NSMaxRange(s))
+      // (Bear's mark, selected with the end of its line, stays)
+      if let t = was.tail(a), s.location > was.starts[a], NSMaxRange(s) > t.location { return try expect(now.lines.contains { $0.fold != nil }, what) }
+      let said = "\(what)\n    → \(r.d.string.debugDescription)"
       let before = was.string.substring(with: NSRange(location: was.starts[a], length: min(s.location - was.starts[a], was.head(a)))), rest = was.string.substring(with: NSRange(location: NSMaxRange(s), length: was.starts[b] + was.lines[b].length - NSMaxRange(s)))
-      try expect(stands(put, in: r.d.string, text, s), said)
+      // (a line cut in two: Bear's mark is at the end of the first; one whose beginning and words went: it has gone too)
+      func bare(_ x: String) -> String { x.replacingOccurrences(of: " <!-- {\"fold\":true} -->", with: "") }
+      let gone = a != b && was.tail(b)?.location == NSMaxRange(s), cut = gone || was.tail(a) != nil && put.contains("\n"), over = cut ? NSRange(location: bare((text as NSString).substring(to: s.location)).utf16.count, length: s.length) : s
+      try expect(cut ? stands(put, in: bare(r.d.string), bare(text), over) : stands(put, in: r.d.string, text, s), said)
+      try equal(now.lines.filter { $0.fold != nil }.count, was.lines.filter { $0.fold != nil }.count - (gone ? 1 : 0), said)
       // (half a fence selected: what follows is something else)
       guard s.length == 0 || !was.lines[a...b].contains(where: \.bare) else { return }
       // the lines it didn't touch

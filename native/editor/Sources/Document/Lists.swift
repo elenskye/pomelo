@@ -131,6 +131,10 @@ func moved(_ position: Int, by edits: [TextEdit]) -> Int {
   }
   return position + shift
 }
+func moved(_ r: NSRange, by edits: [TextEdit]) -> NSRange {
+  let a = moved(r.location, by: edits)
+  return NSRange(location: a, length: moved(NSMaxRange(r), by: edits) - a)
+}
 
 /// ↩: continues list items and quotes; outdents/exits empty items; plain newline with a selection, before/inside a
 /// marker, or inside a code fence, $$ math block, or table.
