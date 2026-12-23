@@ -22,6 +22,8 @@ final class Tables {
     resize()
   }
 
+  /// A cell is being composed in, cells are picked with the mouse, a column's line is dragged.
+  var busy: Bool { cell.hasMarkedText() || grids.contains { $0.gesturing } }
   private let measure = TableMeasure()
   /// The cell being written makes its row taller than it is otherwise.
   private var grown = false

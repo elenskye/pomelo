@@ -257,7 +257,7 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
         c.stroke()
       }
     case .drawn(let key):
-      if case .picture(let p)? = drawings?.renders.get(key) {
+      if case .picture(let p)? = drawings?.get(key) {
         p.image.draw(in: NSRect(x: r.minX, y: r.minY - box.rise, width: r.width - box.gap, height: box.rise + box.drop), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
       } else if case .math = key.kind {
         theme.code.setFill()

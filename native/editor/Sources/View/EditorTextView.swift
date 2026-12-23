@@ -243,7 +243,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
 
   func showMarks() {
-    guard !held, !frozen else { late = true; return }
+    guard !busy, !frozen else { late = true; return }
     let at = place
     if wantedReveal(at) != reveal { rebuild(0..<0, at) }
   }
@@ -325,23 +325,28 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private var shownRevision = -1
   /// Nothing here may touch the storage or the selection: the system is writing in it, or the mouse is selecting.
   private var held: Bool { hasMarkedText() || unsettled != nil || tracking || typing > 0 }
+  /// Nothing shown may change under the hand: that, or a cell is being composed in, cells are picked, a column is dragged.
+  private var busy: Bool { held || tables?.busy == true }
   private var tracking = false
   /// The article is being left: only its text may still be shown anew.
   var frozen = false { didSet { if !frozen { flush() } } }
   /// Something was to be shown differently while it could not be.
   private var late = false
-  private func flush() {
-    guard late, !held, !frozen else { return }
+  /// All of it was.
+  private var anew = false
+  func flush() {
+    guard late, !busy, !frozen else { return }
     late = false
-    rebuild(0..<0, place, sizes: true)
+    if anew { drawAnew() } else { rebuild(0..<0, place, sizes: true) }
     takeArrivals()
   }
   /// What has been drawn meanwhile goes in, when nothing is in the way.
   func takeArrivals() {
     guard !arrivals.isEmpty else { return }
-    guard !held, !frozen, tables?.cell.hasMarkedText() != true else { late = true; return }
+    guard !busy, !frozen else { late = true; return }
     let come = arrivals, touched = lines(with: come)
     arrivals = []
+    drawings.untaken = []
     tables?.came(come)
     if come.contains(where: { if case .render(let k) = $0, case .mark(let m) = k.kind { return m.hasPrefix("icons/") }; return false }) { needsDisplay = true }
     rebuild(0..<0, place, touched: touched, sizes: true)
@@ -351,6 +356,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// The light or the dark, or what is drawn with, changed.
   func drawAnew() {
     guard shownRevision >= 0 else { return }
+    guard !busy else { (late, anew) = (true, true); return }
+    anew = false
     tables?.came(nil)
     rebuild(0..<0, place, touched: IndexSet(integersIn: document.parsed.lines.indices), sizes: true)
     needsDisplay = true
@@ -481,7 +488,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if wide != was.column { for i in p.lines.indices where p.lines[i].inlines.contains(where: hasPicture) || p.lines[i].quote != nil { look.insert(i) } }
     reveal = want
     made = (p.string.length, p.lines.count, folded, open, bad, wide, ends, block)
-    let rooms = now.pieces.filter { $0.width == 1 && (look.intersects(integersIn: $0.lines) || sizes && room(now.display($0.source.location))?.size != size($0)) }
+    let rooms = now.pieces.filter { $0.width == 1 && (look.intersects(integersIn: $0.lines) || sizes && ($0.kind == .table || !busy) && room(now.display($0.source.location))?.size != size($0)) }
     if look.isEmpty, rooms.isEmpty { return }
 
     let shows = !spots.isEmpty || !rooms.isEmpty || !touched.isEmpty || under != before

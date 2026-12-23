@@ -221,4 +221,47 @@ func registerSystemTests() {
     try equal(f.editor.folds, [])
     try f.check("the fold")
   }
+  check("held: nothing is drawn anew while something is composed, picked or dragged; then it is") {
+    let shown = { (r: Rig) in (NSAttributedString(attributedString: r.t.textStorage!), r.t.displayVersion) }
+    // composing in the body
+    let r = Rig("hello\n$$x$$\n![](a.png)", at: 2)
+    r.compose("pinyin")
+    var was = shown(r)
+    r.editor.files = ["a.png": Rig.png(NSSize(width: 300, height: 120))]
+    r.editor.renders = Renders(FakeRenderer())
+    r.t.drawAnew()
+    r.settle(0.05)
+    try expect(shown(r).0.isEqual(to: was.0), "the body while composing")
+    try equal(r.t.displayVersion, was.1)
+    r.t.insertText("拼", replacementRange: r.none)
+    r.settle()
+    try equal(r.d.string, "he拼llo\n$$x$$\n![](a.png)")
+    try r.check("composed")
+    // a cell: composing, picking, a column's line
+    let text = "top\n$$x$$\n\n![](a.png)\n\n\(table)\nend"
+    for how in 0..<3 {
+      let r = Rig(text, at: 1)
+      let at = r.t.map.tables[0].source.location, c = CellPlace(table: at, row: 1, column: 1)
+      r.editor.tables.go(c)
+      let g = r.editor.tables.grids[0], b = g.rect(1, 1)!
+      switch how {
+      case 0: r.compose("yin")
+      case 1: g.begin(NSPoint(x: b.midX, y: b.midY)); g.stretch(NSPoint(x: g.rect(1, 0)!.midX, y: b.midY))
+      default: g.begin(NSPoint(x: b.maxX, y: b.midY)); g.stretch(NSPoint(x: b.maxX + 40, y: b.midY))
+      }
+      was = shown(r)
+      let y = g.frame.minY
+      r.drawing(["a.png": NSSize(width: 300, height: 120)], delay: 0.005)
+      r.settle(0.08)
+      if how == 0 { r.input.setMarkedText("yinyue", selectedRange: NSRange(location: 6, length: 0), replacementRange: r.none) }
+      if how == 2 { g.stretch(NSPoint(x: b.maxX + 80, y: b.midY)) }
+      try equal(g.frame.minY, y, "the table moved (\(how))")
+      if how == 1 { try expect(shown(r).0.isEqual(to: was.0), "shown anew (\(how))"); try equal(r.t.displayVersion, was.1) }
+      if how == 0 { r.input.insertText("音", replacementRange: r.none) } else { g.finish() }
+      r.settle()
+      try expect(g.frame.minY > y + 50, "never came (\(how)): \(y) \(g.frame.minY)")
+      if how == 0 { try equal(r.d.string, text.replacingOccurrences(of: "B", with: "音")) }
+      if how != 1 { try r.check("after \(how)") }
+    }
+  }
 }

@@ -23,12 +23,19 @@ final class Drawings {
   var renders = Renders(nil) {
     didSet {
       oldValue.arrived = nil
-      asked = []
-      renders.arrived = { [weak self] k in self?.asked.remove(k); self?.arrived?(.render(k)) }
+      (asked, untaken) = ([], [])
+      renders.arrived = { [weak self] k in
+        guard let self else { return }
+        asked.remove(k)
+        untaken.insert(k)
+        arrived?(.render(k))
+      }
     }
   }
   /// Asked for and not there yet.
   private(set) var asked = Set<RenderKey>()
+  /// There, but the view hasn't taken them in yet: until it does nobody is to see them.
+  var untaken = Set<RenderKey>()
   /// The article's attachments: the name written in the text → the file.
   var files: [String: URL] = [:]
   var dark = false
@@ -36,6 +43,7 @@ final class Drawings {
   var versions: [String: String] = [:]
 
   func get(_ k: RenderKey) -> Rendered? {
+    if untaken.contains(k) { return nil }
     let r = renders.get(k)
     if r == nil { asked.insert(k) }
     return r

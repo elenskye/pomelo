@@ -201,8 +201,8 @@ func registerPreviewTests() {
   }
   check("previews: nothing comes in while composing, or frozen") {
     let r = Rig("甲\n\n$$\nx\n$$\n尾", at: 2)
+    r.drawing(delay: 0.05)
     r.compose("ni")
-    r.drawing(delay: 0.01)
     let shown = r.t.string, version = r.t.displayVersion
     for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     try equal(r.t.string, shown)

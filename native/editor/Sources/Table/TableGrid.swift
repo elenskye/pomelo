@@ -24,6 +24,7 @@ final class TableGrid: NSView {
   private var drag: (start: CellPlace, anchor: Int)? { didSet { tables.cell.still = drag != nil } }
   private var resizing: (column: Int, x: CGFloat, width: CGFloat)?
   private var gesture: Int?
+  var gesturing: Bool { drag != nil || resizing != nil }
   private(set) var preview: (column: Int, width: CGFloat)?
 
   init(_ t: Tables) {
@@ -263,6 +264,7 @@ final class TableGrid: NSView {
     }
   }
   func finish() {
+    defer { tables.body.flush() }
     guard gesture == tables.gestureVersion else { return }
     defer { cancelGesture(resetScroll: false) }
     if let c = preview {
