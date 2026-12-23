@@ -951,12 +951,21 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   override func deleteWordForward(_ sender: Any?) { deleteTo { self.word($0, true) } }
   override func deleteToBeginningOfLine(_ sender: Any?) { deleteTo { self.lineEdge($0, false).0 } }
   override func deleteToEndOfLine(_ sender: Any?) { deleteTo { self.lineEdge($0, true).0 } }
+  override func deleteToBeginningOfParagraph(_ sender: Any?) { deleteTo { self.paragraphEdge($0, false) } }
   override func deleteToEndOfParagraph(_ sender: Any?) { deleteTo { self.paragraphEdge($0, true) } }
   private func deleteTo(_ to: (Int) -> Int) {
     let r = selectedRange()
     if r.length > 0 { return delete(r) }
-    let t = outside(to(r.location))
-    delete(NSRange(location: min(t, r.location), length: abs(t - r.location)))
+    let d = r.location
+    var t = outside(to(d))
+    // no block goes with them, nor the break that keeps words off its line: with nothing else between the caret goes to its edge
+    let on = t > d
+    if t != d, let b = (on ? Array(d..<t) : (t..<d).reversed()).first(where: { room($0) != nil }) { t = on ? b : b + 1 }
+    if t != d, room(on ? t : t - 1) != nil, shown.character(at: on ? t - 1 : t) == 10 {
+      if abs(t - d) == 1 { return select(from: t, to: t) }
+      t += on ? -1 : 1
+    }
+    delete(NSRange(location: min(t, d), length: abs(t - d)))
   }
 
   override func performFindPanelAction(_ sender: Any?) { editor?.findAction(sender) }

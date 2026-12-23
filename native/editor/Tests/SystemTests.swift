@@ -176,4 +176,49 @@ func registerSystemTests() {
     try equal(q.d.string, "x\n\(table)\n1. A\n8. B\nb")
     try q.check("the table")
   }
+  check("⌥⌫, ⌥⌦, ⌘⌫ and the like stop at a block's edge") {
+    let back: [Selector] = ["deleteWordBackward:", "deleteToBeginningOfLine:", "deleteToBeginningOfParagraph:"].map { Selector(($0)) }
+    let on: [Selector] = ["deleteWordForward:", "deleteToEndOfLine:", "deleteToEndOfParagraph:"].map { Selector(($0)) }
+    let text = "a b\n\(table)\nc d", end = 4 + table.utf16.count
+    for k in back {
+      let r = Rig(text, at: end)
+      try untouched(r, "\(k) right behind the table") { r.key(k) }
+    }
+    for k in on {
+      let r = Rig(text, at: 4)
+      try untouched(r, "\(k) right before the table") { r.key(k) }
+    }
+    // from the next line: to the edge first
+    let r = Rig(text, at: end + 1)
+    r.key(back[0])
+    try equal(r.d.string, text)
+    try equal(r.t.place.selection, NSRange(location: end, length: 0))
+    r.go(3)
+    r.key(on[0])
+    try equal(r.d.string, text)
+    try equal(r.t.place.selection, NSRange(location: 4, length: 0))
+    // blank lines between go, the block's own break stays
+    for block in [table, "$$x$$"] {
+      let n = block.utf16.count
+      let q = Rig("a\n\n\(block)\n\nb", at: 5 + n)
+      q.key(back[0])
+      try equal(q.d.string, "a\n\n\(block)\nb")
+      q.go(1)
+      q.key(on[0])
+      try equal(q.d.string, "a\n\(block)\nb")
+      q.go(3 + n)
+      q.key(back[0])
+      try equal(q.d.string, "a\n\(block)\nb", "beside it nothing goes")
+      try equal(q.t.place.selection, NSRange(location: 2 + n, length: 0))
+      try q.check("beside \(block)")
+    }
+    // a fold shows what would go
+    let f = Rig("# A\n里面 字\n# B", at: 0)
+    f.editor.folds = [0]
+    f.go(9 + 1)
+    f.key(back[0])
+    try equal(f.d.string, "# A\n里面 字\n# B")
+    try equal(f.editor.folds, [])
+    try f.check("the fold")
+  }
 }
