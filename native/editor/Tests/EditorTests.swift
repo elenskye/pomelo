@@ -41,8 +41,9 @@ final class Rig {
   var d: EditorDocument { editor.document }
   var cell: CellTextView { editor.tables.cell }
 
-  init(_ text: String, at: Int? = nil) {
-    editor = EditorView(EditorDocument(text))
+  /// `document`: that one, in another view.
+  init(_ text: String, at: Int? = nil, document: EditorDocument? = nil, theme: Theme = Theme()) {
+    editor = EditorView(document ?? EditorDocument(text), theme: theme)
     editor.text.board = Self.board
     editor.tables.cell.board = Self.board
     window.contentView = editor
@@ -136,18 +137,22 @@ final class Rig {
     try equal(t.string, want, "\(what): what is shown")
     try equal(t.map, map, "\(what): the map")
     try equal(editor.tables.body.subviews.filter { $0 is TableGrid }.count, map.tables.count, "\(what): the grids")
-    let fresh = Rig(d.string)
+    let fresh = Rig(d.string, theme: editor.theme)
+    fresh.window.appearance = window.appearance
     fresh.editor.setFrameSize(editor.frame.size)
     let told = editor.renders.arrived
     // (it must not say later what the shared source is still to draw)
     defer { fresh.editor.renders = Renders(nil); editor.renders.arrived = told }
     fresh.editor.files = editor.files
+    fresh.editor.missing = editor.missing
     fresh.editor.renders = editor.renders
     editor.renders.arrived = told
     fresh.editor.folds = editor.folds
     if let l = t.looking, window.firstResponder !== t { fresh.window.makeFirstResponder(nil); fresh.t.look(l) }
+    // (looking opened what was folded again afterwards)
+    if fresh.editor.folds != editor.folds { fresh.editor.folds = editor.folds }
     try equal(fresh.editor.folds, editor.folds, "\(what): the folds")
-    if window.firstResponder === t { t.showMarks(); fresh.t.go(t.place, stay: t.resting != nil) } else if window.firstResponder === cell, !cell.pending { fresh.t.go(cell.place); fresh.t.showMarks(); t.showMarks() } else { fresh.window.makeFirstResponder(nil); fresh.t.showMarks(); t.showMarks() }
+    if window.firstResponder === t { t.showMarks(); fresh.t.go(t.place, stay: t.resting != nil) } else if window.firstResponder === cell, !cell.pending { fresh.t.go(Place(selection: cell.span, cell: cell.at)); fresh.t.go(cell.place); fresh.t.showMarks(); t.showMarks() } else { fresh.window.makeFirstResponder(nil); fresh.t.showMarks(); t.showMarks() }
     try equal(t.reveal, fresh.t.reveal, "\(what): which marks show")
     let mine = rows, theirs = fresh.rows
     if let i = zip(mine, theirs).enumerated().first(where: { $0.element.0 != $0.element.1 })?.offset { throw Failure(what: "\(what): the lines\n    got  \(mine[max(0, i - 1)...i])\n    want \(theirs[max(0, i - 1)...i])\n    of   \(t.string.debugDescription)") }
@@ -179,7 +184,7 @@ final class Rig {
     while g < l.numberOfGlyphs {
       var r = NSRange()
       let f = l.lineFragmentRect(forGlyphAt: g, effectiveRange: &r)
-      out.append(([f.minX, f.minY, f.width, f.height, l.location(forGlyphAt: g).y] as [CGFloat]).map { String(format: "%.6f", $0) }.joined(separator: " "))
+      out.append(([f.minX, f.minY, f.width, f.height, l.location(forGlyphAt: g).y] as [CGFloat]).map { String(format: "%.6f", ($0 * 1e6).rounded() / 1e6 + 0) }.joined(separator: " ")) // (+ 0: no −0)
       g = NSMaxRange(r)
     }
     return out

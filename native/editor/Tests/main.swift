@@ -30,6 +30,8 @@ if let i = CommandLine.arguments.firstIndex(of: "-parity") {
   exit(0)
 }
 setvbuf(stdout, nil, _IOLBF, 0)
+// (`-long [seeds] [-steps n] [-every n]`, `-soak <minutes> [-reopen <seconds>]`: only that, LongTests.swift)
+if CommandLine.arguments.contains("-long") || CommandLine.arguments.contains("-soak") { exit(runLong(Array(CommandLine.arguments.dropFirst()))) }
 registerAll()
 let only = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("-") } // (`-v`: each name before it runs)
 var failed = 0

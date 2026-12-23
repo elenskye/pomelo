@@ -306,6 +306,66 @@ func registerSystemTests() {
       try r.check("\(words) at \(size), left")
     } }
   }
+  check("typed at the start of a folded heading with another one folded over it: every letter goes in") {
+    for key in ["x", "[", "字"] {
+      let text = "头\n# 一\n甲\n# 二\n乙\n# 三\n尾"
+      let r = Rig(text, at: 0)
+      r.editor.folds = [2, 8]
+      r.go(8)
+      r.type(key)
+      try equal(r.d.string, "头\n# 一\n甲\n\(key)# 二\n乙\n# 三\n尾", "typed \(key)")
+      try equal(r.t.place.selection, NSRange(location: 9, length: 0), "the caret after \(key)")
+      try r.check("typed \(key)")
+      r.undo()
+      try equal(r.d.string, text, "undone")
+      r.editor.folds = [2, 8]
+      r.go(8)
+      r.word("pin", "拼")
+      try equal(r.d.string, "头\n# 一\n甲\n拼# 二\n乙\n# 三\n尾", "composed")
+      try r.check("composed")
+    }
+  }
+  check("typed where a mark closes round the caret: the next letter comes after the last one") {
+    for (text, at, typed) in [("# 二", 0, "#x"), ("    1. 一", 0, "- "), ("1. 一", 0, "1. "), ("- 一", 0, "- "), ("> 引", 0, ">x"), ("- [ ] 做", 3, "] x"), ("[链](https://e.com) 尾", 3, "](u)"), ("[链](https://e.com) 尾", 4, "ab)")] {
+      let r = Rig("头\n\(text)\n尾", at: 0)
+      r.go(2 + at)
+      let start = r.t.place.selection.location
+      r.type(typed)
+      let want = ("头\n\(text)\n尾" as NSString).replacingCharacters(in: NSRange(location: start, length: 0), with: typed)
+      try equal(r.d.string, want, "\(typed) in \(text)")
+      try equal(r.t.place.selection, NSRange(location: start + typed.utf16.count, length: 0), "the caret, \(typed) in \(text)")
+      try r.check("\(typed) in \(text)")
+      r.go(0)
+      try r.check("left, \(typed) in \(text)")
+    }
+    let r = Rig("头\n# 二\n尾", at: 0)
+    r.go(2)
+    r.type("#")
+    r.key(Selector(("deleteBackward:")))
+    try equal(r.d.string, "头\n# 二\n尾", "⌫ takes what was typed")
+    try r.check("⌫")
+    // composing there, and a click somewhere else (AppKit empties what is composed, then types it)
+    for (text, typed) in [("# 二", "#"), (" 雾气", "- "), ("1. 雾", "1")] {
+      let r = Rig("头\n\(text)\n\n尾", at: 0)
+      r.go(2)
+      r.type(typed)
+      r.compose("pin")
+      r.t.click(NSPoint(x: 500, y: 5))
+      try equal(r.d.string, "头\n\(typed)pin\(text)\n\n尾", "composed after \(typed)")
+      try r.check("composed after \(typed)")
+    }
+    for at in [3, 4] {
+      let r = Rig("| 甲 |\n| --- |\n| [链](https://e.com) 尾 |")
+      r.editor.tables.go(CellPlace(table: 0, row: 1, column: 0))
+      r.cell.setSelectedRange(NSRange(location: at, length: 0))
+      let start = r.cell.place.selection.location, was = r.d.text
+      r.type("](u)")
+      try equal(r.d.string, was.replacingCharacters(in: NSRange(location: start, length: 0), with: "](u)"), "in a cell")
+      try r.check("in a cell")
+      r.key(Selector(("moveLeft:")))
+      try r.check("in a cell, moved")
+    }
+  }
   check("system: two places at once: what stands between stays to the letter") {
     let text = "a\n\n1. A\n8. B\n\nb"
     for how in 0..<4 {

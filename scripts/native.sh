@@ -3,6 +3,8 @@
 # so plain swiftc. One module: the lab and the tests compile Sources/ together with their own files (no `public` needed).
 #   native.sh lib <dir>    libpomelo_editor.a into <dir> (src-tauri/build.rs)
 #   native.sh test [name]  build and run Tests/ (non-zero exit = failed); `name`: only the checks holding it
+#   native.sh long [seeds] [-steps n] [-every n]   the long test (LongTests.swift), optimised: 15 seeds of 1000 steps each; also in native/build/long.txt
+#   native.sh soak [minutes] [-reopen seconds]     the same steps for that long (45), the article closed and opened again every five; also in native/build/soak.txt
 #   native.sh parity [texts.json]  what the parser finds in every corpus/*.md (or in {name: text}), as JSON (editor-parity.mjs)
 #   native.sh lab          「Pomelo Editor Lab」.app into ~/Applications, signed
 #   native.sh keys         「Pomelo Keys」.app (native/keys), signed: 「辅助功能」 was granted to this identity and place
@@ -65,6 +67,25 @@ case "${1:-}" in
     for p in "${pids[@]}"; do wait "$p" || bad=1; done
     exit $bad
     ;;
+  long|soak)
+    if [ ! -x "$OUT/editor-long" ] || [ -n "$(find native/editor/Sources native/editor/Tests scripts/native.sh -newer "$OUT/editor-long.began" | head -1)" ]; then
+      touch "$OUT/editor-long.began"
+      swiftc "${FLAGS[@]}" -O -wmo -o "$OUT/editor-long.new" "${SRC[@]}" $(find native/editor/Tests -name '*.swift' | sort)
+      mv "$OUT/editor-long.new" "$OUT/editor-long" # (one that is running goes on with the old)
+    fi
+    # (sets in the same order every time)
+    export SWIFT_DETERMINISTIC_HASHING=1
+    if [ "$1" = soak ]; then "$OUT/editor-long" -soak "${@:2}" 2>&1 | tee "$OUT/soak.txt"; exit; fi
+    # every seed a process of its own (one that crashes takes no other with it), four side by side
+    seeds=(); more=()
+    for a in "${@:2}"; do if [ ${#more[@]} -eq 0 ] && [[ $a != -* ]]; then seeds+=("$a"); else more+=("$a"); fi; done
+    [ ${#seeds[@]} -gt 0 ] || seeds=(11 1 2 3 4 5 6 7 8 9 10 13 24 27 31)
+    rm -f "$OUT"/long-*.txt
+    bad=0
+    printf '%s\n' "${seeds[@]}" | xargs -P 4 -I{} sh -c 's=$1; shift; "$0" -long "$s" "$@" > "'"$OUT"'/long-$s.txt" 2>&1' "$OUT/editor-long" {} ${more[@]+"${more[@]}"} || bad=1
+    for s in $(printf '%s\n' "${seeds[@]}" | sort -n); do cat "$OUT/long-$s.txt"; done | tee "$OUT/long.txt"
+    exit $bad
+    ;;
   parity)
     tests fresh >&2
     "$OUT/editor-test" -parity "${@:2}"
@@ -80,5 +101,5 @@ case "${1:-}" in
   latency)
     swiftc -swift-version 5 -target "arm64-apple-macosx$MACOS" -O -o "$OUT/latency" native/keys/latency.swift
     ;;
-  *) echo "native.sh lib <dir> | test [name] | parity [texts.json] | lab | keys | latency" >&2; exit 2 ;;
+  *) echo "native.sh lib <dir> | test [name] | long [seeds] | soak [minutes] | parity [texts.json] | lab | keys | latency" >&2; exit 2 ;;
 esac
