@@ -18,6 +18,7 @@
 ## 要留意
 
 - **这台 Mac 上 SwiftPM 用不了**（只有命令行工具）：原生编辑器用 `swiftc` 直接编，见 `docs/editor/plan.md`「这台 Mac 的限制」。
+- **嵌入试验没验到的**（Phase 4b 一起验）：在表格格子里开弹窗再回来；切到别的页签再回来；换篇时读另一篇的正文（试验里读成了空的，`native_editor.rs` 已改，没再打包验）。
 - **`~/Applications` 里的 Pomelo Editor Lab、Pomelo Keys** 是测原生编辑器用的，Keys 有「辅助功能」授权（重编要用同一个签名、放同一个位置，不然得重新授权）。2.2.0 做完删掉，授权也去掉。
 - **导出的基线**在 `~/Downloads/v2.2.0 验收/导出基线/`（4 篇编的样本，PDF、Word 各两种样式，不进 Git）：2.2.0 Phase 6 拿它比，做完再删。
 - **不开思考的模型偶尔还会「嘴上做了」**：历史里补了前几轮做成的动作（`context.rs` 的 `with_lookups`）后，DeepSeek Flash 不开思考连着改删，定时任务 4 次全对，记忆本的删除 5 次里还有 1 次没调工具就说删了（`real_scenes`，`POMELO_SCENE=memory,schedule`）。再要治本得把真的工具调用和结果放回历史。
