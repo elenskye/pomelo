@@ -3,6 +3,11 @@
 //   node scripts/editor-parity.mjs            every native/editor/corpus/*.md, 300 texts put together from their lines, and
 //                                             corpus/expected/*.json (written by hand) against both
 //   node scripts/editor-parity.mjs <sample>   bear.ts's list of one sample, an entry a line (to look at)
+//   node scripts/editor-parity.mjs --write    corpus/found.json again (see below)
+// Rust reads tags, links and files' names out of the same texts (articles/scan.rs, articles.rs `names_in`). Its tests hold it to
+//   corpus/found.json: the tags and [[links]] bear.ts finds in every sample; here it is only checked to be up to date;
+//   corpus/names.json: files' names, how each is written now and was before, where (in a cell some differ), what may follow.
+// scan.ts itself is held against the expressions its rules can be written as (SPEC) on 40 000 lines of marks.
 // A list has an entry for each block, line, cell and inline construct, in the order of the text:
 //   kind; range, content (its words), marks (what is hidden or drawn as something else): [start, end) in the whole text's
 //   UTF-16; up: what it is in (`bold@12`: the bold starting at 12); then what it means (level, marker, number, done, tint,
@@ -25,6 +30,8 @@ const dir = mkdtempSync(`${tmpdir()}/editor-parity-`);
 const vite = await createServer({ root, cacheDir: `${dir}/vite`, logLevel: "error", appType: "custom", server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } });
 const bear = await vite.ssrLoadModule("/src/modules/articles/bear.ts");
 (await vite.ssrLoadModule("/src/shared/editor/inlineIcon.ts")).setIconDrawer(() => "<path/>");
+
+const scanner = await vite.ssrLoadModule("/src/modules/articles/scan.ts");
 
 /** The article's own files, in the samples: the same rule as in Manifest.swift. */
 const own = (name) => !name.includes("://") && /\.(png|jpg|pdf)$/.test(name);
@@ -71,6 +78,62 @@ function fromBear(text) {
   });
 }
 
+// ---------- the rules as expressions ----------
+
+const SPEC = (() => {
+  const PUNCT = String.raw`[!-/:-@\[-\x60{-~]`, BREAK = "<[bB][rR] ?/?>", END = String.raw`\n\r\u2028\u2029`;
+  /** One step through words: an escape, or any one character but `not` and a line's end. */
+  const step = (not, punct = PUNCT, end = END) => String.raw`(?:\\${punct}|[^\\${end}${not}]|\\(?!${punct}))`;
+  const LABEL = `${step("\\]", PUNCT, "")}*`;
+  const PAIR = String.raw`\([^() \t\n]*\)`, FREE = String.raw`[^) \t\n]`;
+  // up to the first white space with a "title" after it; else as far as it goes, back to its last pair of brackets
+  const LINK = String.raw`\[(${LABEL})\]\((?:((?:${PAIR}|(?!${PAIR})${FREE})*?)\s+"[^"]*"|((?:${PAIR}|${FREE})*))\)`;
+  const OPENS = "(?<!(?<!\\\\)(?:\\\\\\\\)*`)(`+)(?!`)";
+  return [false, true].map((cell) => {
+    const punct = cell ? `(?!${BREAK})${PUNCT}` : PUNCT;
+    const any = step("", punct), last = step("\\s", punct);
+    const parts = {
+      escape: String.raw`\\${punct}`,
+      code: OPENS + (cell ? String.raw`((?:\\.|[^\\\x60${END}]|(?!\2(?!\x60))\x60+(?!\x60))+?)\2(?!\x60)` : "(.+?)(?<!`)\\2(?!`)"),
+      math: String.raw`\$(?=\S)(${step("$", punct, "\\n")}*?${step("$\\s", punct, "")})\$(?!\d)`,
+      image: "!" + LINK,
+      wiki: String.raw`\[\[([^\]\n]+)\]\]`,
+      footnote: String.raw`\[\^([^\]\s]+)\]`,
+      link: LINK,
+      bold: String.raw`(\*\*|__)(?=\S)(${any}*?${last})\2`,
+      strike: String.raw`~~(?=\S)(${any}*?${last})~~`,
+      highlight: String.raw`==(?=\S)(?:🟢|🔴|🔵|🟡|🟣)?(${any}*?${last})==`,
+      italic: String.raw`\*(?=[^\s*])(${any}*?${step("\\s*", punct)})\*(?!\*)|(?<![\p{L}\p{N}_])_(?=\S)(${any}*?${last})_(?![\p{L}\p{N}_])`,
+      underline: String.raw`(?<!~)~(?=[^\s~])(${step("~", punct, "")}*?${step("\\s~", punct, "")})~(?!~)`,
+      autolink: String.raw`<(https?:\/\/[^<>\s]+)>`,
+      icon: ":pm-([a-z0-9-]+):",
+      tag: String.raw`(?<=^|\s)#(${cell ? `(?:(?!${BREAK})[^\\s#])+` : "[^\\s#]+"})`,
+      url: String.raw`(?<![\w/])((?:https?:\/\/|www\.)[^\s<>"'，。；！？、）】」』]+)`,
+    };
+    return Object.entries(parts).map(([k, x]) => [k, new RegExp(`(${x})`, "duy")]);
+  });
+})();
+/** What a line's constructs are by the expressions: the first that fits at each place, the leftmost first. */
+function bySpec(t, cell) {
+  const out = [];
+  for (let i = 0; i < t.length; ) {
+    let got = null;
+    for (const [k, x] of SPEC[+cell]) {
+      x.lastIndex = i;
+      const m = x.exec(t);
+      if (!m) continue;
+      const groups = m.indices.slice(2).filter(Boolean), link = k === "image" || k === "link";
+      const [s, e] = k === "escape" ? [i + 1, i + 2] : link ? groups[0] : groups.at(-1);
+      got = { k, a: i, b: i + m[0].length, s, e, ...(link ? { to: groups[1][1] } : {}) };
+      break;
+    }
+    if (got) out.push(got);
+    // (a place inside a letter of two units starts nothing)
+    i = got ? got.b : i + (t.codePointAt(i) > 0xffff ? 2 : 1);
+  }
+  return out;
+}
+
 // ---------- known ----------
 
 /** bear.ts's faults: `mend` gives the entry as it should have been, or null when it isn't this one. `t`: the text. */
@@ -103,13 +166,48 @@ function report(name, text, names, pair) {
 // ---------- the texts ----------
 
 const samples = Object.fromEntries(readdirSync(corpus).filter((f) => f.endsWith(".md")).sort().map((f) => [f.slice(0, -3), readFileSync(corpus + f, "utf8")]));
-if (process.argv[2]) {
+const write = process.argv[2] === "--write";
+if (process.argv[2] && !write) {
   for (const e of fromBear(samples[process.argv[2]])) console.log(plain(e));
   await vite.close();
   rmSync(dir, { recursive: true });
   process.exit(0);
 }
+// (marks that find no partner: a line of them is one pass. The editor's half: ParserTests, long-lines)
+let slowest = [0, ""];
+for (const bit of ["[", "![", "[[", "**a ", "*a ", "~~", "~a ", "==", "==🟢a ", "`", "`a``b```c", "$", "$a ", "\\", "\\`", "\\|", "](", "[a](b ", "[^", "(", "<https://", "_a ", "__a ", "　\""]) {
+  const long = bit.repeat(20000 / bit.length);
+  for (const text of [long, `| ${long} |\n| --- |`, `| a |\n| --- |\n| ${long} |`]) {
+    let ms = Infinity;
+    for (let k = 0; k < 5 && ms > 25; k++) {
+      const from = performance.now();
+      bear.drawDoc(text, null, null, LOOK);
+      ms = Math.min(ms, performance.now() - from);
+    }
+    if (ms > slowest[0]) slowest = [ms, text.slice(0, 12)];
+    if (ms > 50) bad++, console.error(`✗ 两万字的 ${JSON.stringify(text.slice(0, 12))} 画了 ${ms.toFixed(0)} ms`);
+  }
+}
 const texts = { ...samples };
+/** What Rust has to find too: the tags, and [target, the words shown] (a `![[…]]`'s are never shown: only the target). */
+const found = Object.fromEntries(Object.entries(samples).map(([name, text]) => {
+  const all = fromBear(text);
+  const links = all.filter((e) => (e.kind === "wiki" || e.kind === "embed") && e.target).map((e) => (e.kind === "embed" ? [e.target] : [e.target, e.alias?.trim() || null]));
+  return [name, { tags: all.filter((e) => e.kind === "tag").map((e) => e.name), links }];
+}));
+const foundJson = `{\n${Object.entries(found).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`;
+if (write) writeFileSync(`${corpus}found.json`, foundJson);
+else if (readFileSync(`${corpus}found.json`, "utf8") !== foundJson) bad++, console.error("✗ corpus/found.json 旧了：看过没问题就 --write");
+// (every name, however and wherever it is written)
+const table = JSON.parse(readFileSync(`${corpus}names.json`, "utf8"));
+const wanted = {};
+for (const { name, now, old = [], cell = old } of table.names) {
+  if (bear.encodeName(name) !== now) bad++, console.error(`✗ encodeName ${name}：${bear.encodeName(name)}`);
+  for (const [where, forms] of [["text", [now, ...old]], ["cell", [now, ...cell]]]) for (const place of table.places[where]) for (const title of table.titles) for (const form of forms) {
+    const text = place.replace("@", () => form + title);
+    wanted[(texts[`名字 ${name} ${JSON.stringify(text)}`] = text)] = name;
+  }
+}
 // (mulberry32: the same texts on every run)
 let state = 20261223;
 const random = (n) => {
@@ -119,7 +217,17 @@ const random = (n) => {
   return ((t ^ (t >>> 14)) >>> 0) % n;
 };
 const pool = Object.values(samples).flatMap((t) => t.split("\n"));
-for (let k = 1; k <= 300; k++) texts[`随机 ${k}`] = Array.from({ length: 5 + random(36) }, () => pool[random(pool.length)]).join("\n");
+// lines of marks thrown together, most with no partner
+const BITS = ["*", "**", "_", "__", "~", "~~", "=", "==", "==🟢", "`", "``", "```", "$", "\\", "\\\\", "[", "[[", "![", "]", "]]", "](", "[^", "(", ")", "|", "\\|", "<", ">", "<br>", "<BR />", "#", "#标", " ", " ", " ", "　", "\u00a0", "\"", " \"题\"", "　\"第 一\"", "a", "b1", "甲", "乙", "🟢", "𠮷", "é", "https://a.b", "www.", "<https://x>", ":pm-", ":pm-star:", "a.png", "%7C", "%", "\u2028", "!", "-", "/"];
+const soup = (n) => Array.from({ length: n }, () => BITS[random(BITS.length)]).join("");
+let soups = 0;
+for (; soups < 40000; soups++) {
+  const t = soup(1 + random(soups % 50 ? 24 : 300)), cell = soups % 2 === 1;
+  const [mine, spec] = [scanner.scan(t, cell), bySpec(t, cell)].map((x) => JSON.stringify(x));
+  if (mine !== spec && ++bad <= 8) console.error(`✗ scan.ts${cell ? "（格子）" : ""} ${JSON.stringify(t)}\n    读出来 ${mine}\n    规则   ${spec}`);
+}
+for (let k = 1; k <= 200; k++) texts[`乱记号 ${k}`] = Array.from({ length: 12 }, () => soup(4 + random(20))).concat("", "| 甲 | 乙 |", "| --- | --- |", ...Array.from({ length: 6 }, () => `| ${soup(4 + random(12))} | ${soup(3 + random(12))} |`)).join("\n");
+for (let k = 1; k <= 300; k++) texts[`随机 ${k}`] = Array.from({ length: 5 + random(36) }, () => pool[random(pool.length)]).join("\n").replace(/^\ufeff/, ""); // (Foundation's JSON drops one there)
 
 try {
   writeFileSync(`${dir}/texts.json`, JSON.stringify(texts));
@@ -130,6 +238,8 @@ try {
     lists[name] = fromBear(text);
     entries += lists[name].length;
     const pair = differs(text, lists[name], swift[name], true);
+    const file = name.startsWith("名字 ") && wanted[text];
+    if (file && !(lists[name].filter((e) => e.kind === "image" || e.kind === "attachment").map((e) => e.name).join() === file && bear.namesIn(text).has(file)) && ++bad <= 8) console.error(`✗ 没认出「${file}」：${JSON.stringify(text)}`);
     if (pair) report(name, text, ["bear.ts", "Swift"], pair);
   }
   const expected = readdirSync(`${corpus}expected`).filter((f) => f.endsWith(".json"));
@@ -142,7 +252,7 @@ try {
     }
   }
   for (const [k, n] of met) if (!n) bad++, console.error(`✗ 这个例外没碰到，改好了就删掉：${k.why}`);
-  console.log(`editor-parity：${Object.keys(samples).length} 份样本、300 篇随机的，${entries} 条；手写的预期 ${expected.length} 份；${bad ? `${bad} 处不一样` : "都一样"}${KNOWN.length ? `（bear.ts 已知的 ${KNOWN.length} 处除外，碰到 ${[...met.values()].join("、")} 次）` : ""}`);
+  console.log(`editor-parity：${Object.keys(samples).length} 份样本、300 篇随机的，${entries} 条；附件名 ${Object.keys(wanted).length} 种写法；两万字没配对的记号最慢 ${slowest[0].toFixed(0)} ms；手写的预期 ${expected.length} 份；${bad ? `${bad} 处不一样` : "都一样"}${KNOWN.length ? `（bear.ts 已知的 ${KNOWN.length} 处除外，碰到 ${[...met.values()].join("、")} 次）` : ""}`);
 } finally {
   await vite.close();
   rmSync(dir, { recursive: true });

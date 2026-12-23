@@ -18,6 +18,35 @@ func registerParserTests() {
   check("parse/fuzz-random-edits", testFuzzRandomEdits)
   check("parse/fuzz-block-lines", testFuzzBlockLines)
   check("parse/bench-60k", testBench60k)
+  check("parse/long-lines", testLongLines)
+  check("parse/break-in-names", testBreakInNames)
+}
+
+/// In a cell the `\` of a `\<br>` is a letter, in a name as in the words; in the text it is an escape.
+private func testBreakInNames() throws {
+  let s = "[[a\\<br>b]]" as NSString, all = NSRange(location: 0, length: s.length)
+  try equal(parseInline(s, in: all, cell: s.length).map(\.kind), [.wiki(target: "a\\<br>b", alias: nil)])
+  try equal(parseInline(s, in: all).map(\.kind), [.wiki(target: "a<br>b", alias: nil)])
+}
+
+/// A line of marks that find no partner costs a pass, not one for each of them.
+private func testLongLines() throws {
+  let bits = ["[", "![", "[[", "**a ", "*a ", "~~", "~~a ", "==", "==a ", "==🟢a ", "`", "`a``b```c", "$", "$a ", "\\", "\\`", "\\|", "](", "[](", "[a](b ", "[^", "(", "<", "<https://", "_a ", "__a ", "~a ", ":pm-", "#", "　\"", "<br>", "[a"]
+  var worst = (0.0, "")
+  for b in bits {
+    let long = String(repeating: b, count: 20_000 / b.utf16.count)
+    for text in [long, "x " + long, "| \(long) |\n| --- |", "> - \(long)"] {
+      var best = Double.infinity
+      for _ in 0..<3 where best > 40 { // (the machine may be busy with something else)
+        let from = CFAbsoluteTimeGetCurrent()
+        _ = ParsedText(text)
+        best = min(best, (CFAbsoluteTimeGetCurrent() - from) * 1000)
+      }
+      if best > worst.0 { worst = (best, String(text.prefix(12))) }
+      try expect(best < 50, "20 000 of \(text.prefix(12).debugDescription): \(best) ms")
+    }
+  }
+  print(String(format: "long lines: worst %.1f ms, %@", worst.0, worst.1.debugDescription))
 }
 
 private func sub(_ s: NSString, _ r: NSRange) -> String { s.substring(with: r) }
@@ -58,7 +87,7 @@ private func testInlineBasic() throws {
     try equal(r[0].kind, .image(name: "a b.png"))
     try equal(sub(s, r[0].content), "图")
     try equal(r[0].marks, [r[0].range])
-    try equal(r[1].kind, .image(name: "<c%ZZd.png>"))
+    try equal(r[1].kind, .image(name: "c%ZZd.png"))
     try equal(r[2].kind, .image(name: "a\u{00A0}b.png"))
   }
 

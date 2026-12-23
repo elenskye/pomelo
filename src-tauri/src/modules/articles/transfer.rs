@@ -92,9 +92,8 @@ fn rename_links(text: &str, renames: &[(String, String)]) -> String {
     while let Some(i) = rest.find("](") {
         out.push_str(&rest[..i + 2]);
         rest = &rest[i + 2..];
-        let Some((end, _)) = tags::address(rest, 0) else { continue };
-        let name = attachments::percent_decode(&rest[..end]);
-        if let Some((_, new)) = renames.iter().find(|(old, _)| *old == name) {
+        let Some((end, _)) = scan::address(rest, 0) else { continue };
+        if let Some((_, new)) = readings(&rest[..end]).iter().find_map(|name| renames.iter().find(|(old, _)| old == name)) {
             out.push_str(&encode_name(new));
             rest = &rest[end..];
         }

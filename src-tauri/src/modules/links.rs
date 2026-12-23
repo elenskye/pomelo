@@ -16,6 +16,7 @@
 //!   An article's title and a note's time are not followed (Bear doesn't either).
 //! - Hidden modules: `[[` offers nothing of theirs; links to them still show.
 
+use super::articles::scan;
 use super::common::err;
 use super::{articles, notes, tags};
 use rusqlite::Connection;
@@ -72,43 +73,51 @@ pub struct Found {
     pub span: (usize, usize),
 }
 
-/// The links in a text, in order (`markdown`: an article's, where code doesn't count).
+/// The links in a text, in order. `markdown`: an article's, those the page draws (articles/scan.rs: none in code, formulas …).
 pub fn found_in(text: &str, markdown: bool) -> Vec<Found> {
-    let masked = if markdown { tags::mask_code(text) } else { text.to_string() };
     let mut out = Vec::new();
-    let mut at = 0;
-    while let Some(i) = masked[at..].find("[[").map(|i| at + i) {
-        if markdown && tags::escaped(text, i) {
-            at = i + 1;
-            continue;
-        }
-        let Some(j) = masked[i + 2..].find("]]").map(|j| i + 2 + j) else { break };
-        let inner = &text[i + 2..j];
-        if !inner.contains('\n') {
-            // up to the first `|` not escaped; escapes undone
-            let (mut target, mut cut, mut k) = (String::new(), inner.len(), 0);
-            let b = inner.as_bytes();
-            while k < b.len() {
-                let c = inner[k..].chars().next().unwrap_or(' ');
-                if c == '\\' && inner[k + 1..].chars().next().is_some_and(|n| n.is_ascii_punctuation()) {
-                    let n = inner[k + 1..].chars().next().unwrap_or(' ');
-                    target.push(n);
-                    k += 1 + n.len_utf8();
-                    continue;
-                }
-                if c == '|' {
-                    cut = k;
-                    break;
-                }
+    if !text.contains("[[") {
+        return out;
+    }
+    // the words between `[[` at `i` and `]]`; `cell`: in a table a `\` before a `<br>` is only itself
+    let mut take = |i: usize, inner: &str, cell: bool| {
+        // up to the first `|` not escaped; escapes undone
+        let (mut target, mut cut) = (String::new(), inner.len());
+        let mut it = inner.char_indices().peekable();
+        while let Some((k, c)) = it.next() {
+            let plain = c == '\\' && !(cell && scan::is_break(&inner.as_bytes()[k + 1..]));
+            if let Some((_, n)) = it.next_if(|(_, n)| plain && n.is_ascii_punctuation()) {
+                target.push(n);
+            } else if c == '|' {
+                cut = k;
+                break;
+            } else {
                 target.push(c);
-                k += c.len_utf8();
-            }
-            let alias = (cut < inner.len()).then(|| inner[cut + 1..].trim().to_string()).filter(|a| !a.is_empty());
-            if !target.trim().is_empty() {
-                out.push(Found { embed: text[..i].ends_with('!') && !(markdown && tags::escaped(text, i - 1)), target: target.trim().to_string(), alias, span: (i + 2, i + 2 + cut) });
             }
         }
-        at = j + 2;
+        let alias = (cut < inner.len()).then(|| inner[cut + 1..].trim().to_string()).filter(|a| !a.is_empty());
+        if !target.trim().is_empty() {
+            let embed = text[..i].ends_with('!') && !(markdown && tags::escaped(text, i - 1));
+            out.push(Found { embed, target: target.trim().to_string(), alias, span: (i + 2, i + 2 + cut) });
+        }
+    };
+    if markdown {
+        scan::walk(text, &mut |f, _, cell| {
+            if f.kind == scan::Kind::Wiki {
+                take(f.all.start, &text[f.words.clone()], cell);
+            }
+        });
+        return out;
+    }
+    let mut from = 0;
+    for line in text.split_inclusive('\n') {
+        let mut at = 0;
+        while let Some(i) = line[at..].find("[[").map(|i| at + i) {
+            let Some(j) = line[i + 2..].find("]]").map(|j| i + 2 + j) else { break };
+            take(from + i, &line[i + 2..j], false);
+            at = j + 2;
+        }
+        from += line.len();
     }
     out
 }
@@ -488,6 +497,12 @@ mod tests {
         let f = found_in("\\[[不算]] \\\\[[甲\\\\|字]] \\![[乙]] \\[[[丙]] \\`[[丁]]`", true);
         assert_eq!(f.iter().map(|x| (x.embed, x.target.as_str(), x.alias.as_deref())).collect::<Vec<_>>(), [(false, "甲\\", Some("字")), (false, "乙", None), (false, "丙", None), (false, "丁", None)]);
         assert_eq!(found_in("\\[[算]]", false).len(), 1);
+        // one left open takes nothing of the next line; a name holds no bare `]`; none in a formula
+        for markdown in [true, false] {
+            let f = found_in("[[草稿\n[[目标]]", markdown);
+            assert_eq!(f.iter().map(|x| (x.target.as_str(), x.span)).collect::<Vec<_>>(), [("目标", (11, 17))], "{markdown}");
+        }
+        assert!(found_in("[[a]b]] $[[c]]$\n$$\n[[d]]\n$$", true).is_empty());
         assert_eq!(target_of("玩物有志/风之旅人"), ("games", "风之旅人".into()));
         assert_eq!(target_of("关于慢慢来"), ("articles", "关于慢慢来".into()));
         assert_eq!(target_of("见字如面/关于慢慢来"), ("articles", "关于慢慢来".into()));

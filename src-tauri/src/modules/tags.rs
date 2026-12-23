@@ -2,8 +2,9 @@
 //! (`Tables`) and its own way to read / rewrite / remove an item (`Items`); the rules are one.
 //! - A tag starts with `#` at the start of the text or after whitespace and runs to the next whitespace
 //!   or `#`; trailing `/` is dropped; valid when non-empty, ≤ 50 chars, no leading `/`, no `//` (the
-//!   UI mirrors this). In Markdown (见字如面) code spans, fenced blocks and links (`[label](target)`: a file's name may
-//!   hold ` #`) don't count, nor does `\#`; in a table's cell a tag ends at a `<br>` too.
+//!   UI mirrors this). In Markdown (见字如面) it is what the page draws as one (articles/scan.rs): none in code, formulas,
+//!   `[[…]]` and links' labels and addresses (a file's name may hold ` #`), nor is `\#`; one starts right after a mark
+//!   too (`**#标签**`), and in a table's cell it ends at a `<br>`.
 //! - `<tags>` (item, tag) is re-derived from the text on every write; filtering by a tag includes sub-tags.
 //!   Renaming rewrites the items' text (into an existing tag = merge); dragging under another tag is a
 //!   rename too. Deleting takes `#tag` (and sub-tags) out of the text — an item that would be left
@@ -12,6 +13,7 @@
 //!   place among siblings (dragged; never-placed ones follow in pinyin order, the UI sorts). They outlive
 //!   a tag's last item, move on rename; deleting a tag drops those no item uses any more.
 
+use super::articles::scan;
 use super::common::{self, err, NOW};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -135,104 +137,25 @@ pub fn mask_code(text: &str) -> String {
     out
 }
 
-/// `mask_code`, and a table's `<br>`s: each as a space (a tag ends there) and letters (none starts after it).
-fn mask(text: &str) -> String {
-    let mut masked = mask_code(text);
-    if !text.contains('<') {
-        return masked;
+pub fn tokens(text: &str, markdown: bool) -> Vec<Token> {
+    if !text.contains('#') {
+        return vec![];
     }
-    let mut at = 0;
-    for (line, row) in text.split_inclusive('\n').zip(table_rows(text)) {
-        for i in (at..at + line.len()).filter(|_| row) {
-            let tag = ["<br>", "<br >", "<br/>", "<br />"].iter().find(|t| masked.get(i..i + t.len()).is_some_and(|s| s.eq_ignore_ascii_case(t)));
-            if let Some(tag) = tag {
-                masked.replace_range(i..i + tag.len(), &format!(" {}", "x".repeat(tag.len() - 1)));
+    if markdown {
+        let mut out = Vec::new();
+        scan::walk(text, &mut |f, link, _| {
+            let tag = text[f.words.clone()].trim_end_matches('/');
+            if f.kind == scan::Kind::Tag && !link && valid_tag(tag) {
+                out.push(Token { hash: f.all.start, end: f.all.end, tag: tag.to_string() });
             }
-        }
-        at += line.len();
-    }
-    masked
-}
-
-/// Where `[label](target)` links are (byte ranges, per line; `![…](…)` pictures too), read the way the page draws them
-/// (bear.ts: a label has no `]` but an escaped one). No tag starts inside one: `[Report #1.pdf](…)` is a file's name, not
-/// a tag.
-fn link_spans(text: &str) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    if !text.contains("](") {
+        });
         return out;
     }
-    let mut base = 0;
-    for line in text.split('\n') {
-        let b = line.as_bytes();
-        let (mut i, mut open) = (0, None);
-        while i < b.len() {
-            match b[i] {
-                b'\\' if b.get(i + 1).is_some_and(u8::is_ascii_punctuation) => i += 1,
-                b'[' if open.is_none() => open = Some(i),
-                b']' => {
-                    if let (Some(a), Some((_, end))) = (open.take(), line[i + 1..].starts_with('(').then(|| address(line, i + 2)).flatten()) {
-                        out.push((base + a, base + end));
-                        i = end;
-                        continue;
-                    }
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        base += line.len() + 1;
-    }
-    out
-}
-
-/// Where a link's address ends and where the link does (after its `)`), `from` being just after `](`: bear.ts `ADDRESS`
-/// (no white space; brackets in pairs, one deep), then an optional "title".
-pub(crate) fn address(text: &str, from: usize) -> Option<(usize, usize)> {
-    let b = text.as_bytes();
-    let space = |c: u8| matches!(c, b' ' | b'\t' | b'\n');
-    let (mut i, mut pair) = (from, None);
-    while i < b.len() && b[i] != b')' && !space(b[i]) {
-        if b[i] == b'(' {
-            if let Some(n) = (i + 1..b.len()).find(|&n| matches!(b[n], b'(' | b')') || space(b[n])).filter(|&n| b[n] == b')') {
-                pair = Some(n);
-                i = n;
-            }
-        }
-        i += 1;
-    }
-    let tail = text[i..].split('\n').next().unwrap_or("");
-    if tail.starts_with(')') {
-        return Some((i, i + 1));
-    }
-    let titled = tail.trim_start().strip_prefix('"').and_then(|t| t.split_once('"')).filter(|(_, after)| after.starts_with(')'));
-    // else the last pair's `)` was the link's own
-    titled.map(|(_, after)| (i, i + tail.len() - after.len() + 1)).or(pair.map(|p| (p, p + 1)))
-}
-
-pub fn tokens(text: &str, markdown: bool) -> Vec<Token> {
-    let masked;
-    let text = if markdown {
-        masked = mask(text);
-        masked.as_str()
-    } else {
-        text
-    };
-    scan(text, markdown)
-}
-
-/// The tags of `text` (code already blanked when it matters); in Markdown, links hide theirs.
-fn scan(text: &str, links: bool) -> Vec<Token> {
-    let spans = if links { link_spans(text) } else { vec![] };
-    let mut span = 0;
     let mut out = Vec::new();
     let mut prev: Option<char> = None;
     let mut it = text.char_indices().peekable();
     while let Some((i, c)) = it.next() {
-        while span < spans.len() && spans[span].1 <= i {
-            span += 1;
-        }
-        if c == '#' && prev.is_none_or(char::is_whitespace) && !spans.get(span).is_some_and(|s| s.0 <= i) {
+        if c == '#' && prev.is_none_or(char::is_whitespace) {
             let start = i + 1;
             let mut end = start;
             while let Some(&(j, d)) = it.peek() {
@@ -269,13 +192,12 @@ pub fn tags_in(text: &str, markdown: bool) -> Vec<String> {
 /// list item) left with nothing goes too.
 pub fn strip_tag(text: &str, root: &str, markdown: bool) -> String {
     let mut lines = Vec::new();
-    // code fences span lines: mask the whole text once, then cut it the same way
-    let masked = if markdown { mask(text) } else { text.to_string() };
+    let mut all = tokens(text, markdown).into_iter().filter(|t| under(&t.tag, root)).peekable();
     let mut at = 0;
     for line in text.split('\n') {
-        let shadow = &masked[at..at + line.len()];
+        let from = at;
         at += line.len() + 1;
-        let toks: Vec<Token> = scan(shadow, markdown).into_iter().filter(|t| under(&t.tag, root)).collect();
+        let toks: Vec<Token> = std::iter::from_fn(|| all.next_if(|t| t.hash < at)).map(|t| Token { hash: t.hash - from, end: t.end - from, ..t }).collect();
         if toks.is_empty() {
             lines.push(line.to_string());
             continue;
@@ -712,6 +634,11 @@ mod tests {
         // pictures, a title after the target, labels with `[`, a link in a list or after a tag
         assert!(tags_in("![a #b](c.png) [x [y #z](u \"t #w\") - [p #q](r)", true).is_empty());
         assert_eq!(tags_in("#前 [文件 #1.pdf](a%231.pdf) 后 #后", true), ["前", "后"]);
+        // nor does what is in a formula or a [[name]] count, for a new name for it either
+        let t = "[[项目 #1]] 和 [[标题|别名 #2]] 和 $a #3$ #3 **#1**\n$$\n#4\n$$\n$$ #2 $$";
+        assert_eq!(tags_in(t, true), ["3", "1"]);
+        assert_eq!(replace_tag(&replace_tag(t, "1", "一", true), "3", "三", true), t.replace("$ #3", "$ #三").replace("**#1", "**#一"));
+        assert_eq!([replace_tag(t, "4", "四", true), replace_tag(t, "2", "二", true), strip_tag(t, "4", true)], [t, t, t]);
         // ordinary tags next to links are as before: a tag after a link, in a link's target, with a broken link
         assert_eq!(tags_in("[a](u) #一 [b](#c) [d #二](v) #三", true), ["一", "三"]);
         assert_eq!(tags_in("[开着 #甲 ](没有收尾 #乙", true), ["甲", "乙"]);
@@ -738,8 +665,6 @@ mod tests {
         assert_eq!(replace_tag(t, "甲", "子", true), t.replace("#甲", "#子"));
         assert_eq!(strip_tag("| #甲<br>乙 |\n|---|", "甲", true), "|<br>乙 |\n|---|");
         assert_eq!(tags_in("#甲<br>乙", false), ["甲<br>乙"]);
-        assert_eq!(mask(t).len(), t.len());
-        assert_eq!([address("a_(b)) c", 0), address("a_(b) c", 0), address("a_(b \"c\")", 0), address("a b)", 0), address("a", 0)], [Some((5, 6)), Some((4, 5)), Some((4, 9)), None, None]);
     }
 
     #[test]

@@ -21,6 +21,7 @@ import type { Flavor, Format, LineKind } from "@/shared/editor/LiveText";
 import { KINDS, targetOf, type Thing } from "@/shared/links/links";
 import { noteCardHtml } from "@/shared/links/noteHtml";
 import { markSvg } from "@/shared/marks";
+import { addressesIn, breakAt, cellRead, imageOnly, replaceCode, replaceLinks, scan } from "./scan";
 
 export type Look = {
   /** A picture written into the text by name → its src (null: not one of the article's pictures). */
@@ -43,20 +44,8 @@ export type Look = {
   measure?: (text: string, bold: boolean) => number;
 };
 
-// ---------- what the expressions below are made of ----------
-
 /** ASCII punctuation: what a backslash can escape. */
 const PUNCT = String.raw`[!-/:-@\[-\x60{-~]`;
-/** One step through words: an escape, or any one character but `not` and a line's end (a backslash that escapes nothing is
- * only itself). Stepping so, an escaped mark never closes what is open. */
-const step = (not: string, punct = PUNCT, end = String.raw`\n\r\u2028\u2029`) => String.raw`(?:\\${punct}|[^\\${end}${not}]|\\(?!${punct}))`;
-const LABEL = `${step("\\]", PUNCT, "")}*`;
-/** An address ends at a `)` that closes nothing in it (one level of pairs) or at plain white space (not `\s`: a name an
- * older import wrote with a raw no-break space is one name, as articles.rs `names_in` reads it). */
-export const ADDRESS = String.raw`(?:\([^() \t\n]*\)|[^) \t\n])`;
-export const TITLE = String.raw`(?:\s+"[^"]*")?`;
-/** A cell's line break; a backslash before one is only a backslash (as CellText.swift reads it). */
-const BREAK = "<[bB][rR] ?/?>";
 
 const span = (cls: string, text: string) => (text ? `<span class="${cls}">${esc(text)}</span>` : "");
 const mk = (text: string, extra = "") => span(`mk${extra ? ` ${extra}` : ""}`, text);
@@ -69,9 +58,6 @@ const FENCE = /^(\s*)(`{3,}|~{3,})\s*([^`\s]*)?.*$/;
 const RULE = /^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$/;
 const TABLE_SEP = /^(?=.*(?:\||--))\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/; // one - is enough beside a | (alone it is a list item)
 const FOOTDEF = /^(\[\^[^\]\s]+\]:)([ \t]*)(.*)$/;
-/** A picture anywhere in a line, its words 1 (print/layout.ts). */
-export const PICTURE = new RegExp(String.raw`(?<!(?<!\\)(?:\\\\)*\\)!\[(${LABEL})\]\(${ADDRESS}*${TITLE}\)`, "g");
-const IMAGE_ONLY = new RegExp(String.raw`^\s*!\[(${LABEL})\]\((${ADDRESS}+)${TITLE}\)\s*$`);
 /** A line that is only a set-in thing: `![[…]]`. */
 const EMBED_ONLY = /^\s*!\[\[([^\]\n]+)\]\]\s*$/;
 const CALLOUT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]([+-]?)/i;
@@ -96,13 +82,15 @@ export const HIGHLIGHTS: { patch: string; label: string; tint: string | null }[]
   { patch: "🟣", label: "紫", tint: "grape" },
 ];
 
-/** A [[link]]'s inside: [target (Bear's \\x escapes undone), alias, the target as written]; the first | not escaped splits. */
-function wikiParts(inner: string): [string, string | undefined, string] {
-  const raw = WIKI_TARGET.exec(inner)![0];
-  return [raw.replace(ESCAPE, "$1"), raw.length === inner.length ? undefined : inner.slice(raw.length + 1), raw];
-}
-const WIKI_TARGET = new RegExp(`^${step("|", PUNCT, "")}*`);
+/** A backslash that escapes: in a cell one before a `<br>` is only a backslash (CellText.swift). */
 const ESCAPE = new RegExp(String.raw`\\(${PUNCT})`, "g");
+const CELL_ESCAPE = new RegExp(String.raw`\\(?!<br ?/?>)(${PUNCT})`, "gi");
+/** A [[link]]'s inside: [target (Bear's \\x escapes undone), alias, the target as written]; the first | not escaped splits. */
+function wikiParts(inner: string, cell = false): [string, string | undefined, string] {
+  const raw = WIKI_TARGET.exec(inner)![0];
+  return [raw.replace(cell ? CELL_ESCAPE : ESCAPE, "$1"), raw.length === inner.length ? undefined : inner.slice(raw.length + 1), raw];
+}
+const WIKI_TARGET = new RegExp(String.raw`^(?:\\${PUNCT}|[^|])*`);
 /** Text with each \\x escape's backslash as a mark. */
 const escMarks = (s: string) => {
   let html = "", last = 0;
@@ -114,16 +102,27 @@ const escMarks = (s: string) => {
 };
 
 export const decodeName = (u: string) => {
+  const name = u.replace(/^<|>$/g, "");
   try {
-    return decodeURIComponent(u.replace(/^<|>$/g, ""));
+    return decodeURIComponent(name);
   } catch {
-    return u;
+    return name;
   }
 };
+/** The names written into a text (pictures and file links), decoded; `names_in` (articles.rs) knows them all, and more. */
+export function namesIn(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const [address, row] of addressesIn(text)) {
+    out.add(decodeName(address));
+    if (row) out.add(decodeName(cellRead(address)));
+  }
+  return out;
+}
 /** A file link's label (articles.rs `file_label`): the name, its [ ] as the full-width ones — a ] would end the label early (the target has the real name). */
 export const fileLabel = (n: string) => n.replace(/\[/g, "［").replace(/\]/g, "］");
-/** An attachment's name as written in a link (articles.rs `encode_name`). */
-export const encodeName = (n: string) => n.replace(/[%\s()#?<>]/g, (c) => ({ "%": "%25", " ": "%20", "(": "%28", ")": "%29", "#": "%23", "?": "%3F", "<": "%3C", ">": "%3E" })[c] ?? encodeURIComponent(c));
+/** An attachment's name as written in a link (articles.rs `encode_name`, Attach.swift): what would end the address, or be a
+ * cell's, code's or an escape's. */
+export const encodeName = (n: string) => n.replace(/[%\s()#?<>|\\`]/g, (c) => (c < "\x80" ? `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}` : encodeURIComponent(c)));
 
 // ---------- what was drawn ----------
 // The branches below say what they took each piece of the text for while `recorded` runs (scripts/editor-parity.mjs holds
@@ -152,7 +151,7 @@ function took(kind: string, a: number, len: number, open: number, close: number,
   take({ of: "inline", line, kind, range: [s, e], content: [s + open, e - close], marks: [...(open ? [[s, s + open] as Span] : []), ...(close ? [[e - close, e] as Span] : [])], ...more });
 }
 /** The backslashes in `s` (at `at` in the text) that escape what follows. */
-const escapesIn = (s: string, at: number): Span[] => [...s.matchAll(ESCAPE)].map((x) => [at + x.index, at + x.index + 1]);
+const escapesIn = (s: string, at: number, cell: boolean): Span[] => [...s.matchAll(cell ? CELL_ESCAPE : ESCAPE)].map((x) => [at + x.index, at + x.index + 1]);
 /** Of the line being drawn: its own marks, and where its words are. */
 function tookLine(kind: string | undefined, marks: Span[], content?: Span, more?: object) {
   const { line, at, take } = rec!;
@@ -167,34 +166,6 @@ const cls = (st: St, base = "") =>
   [base, st.b && "b", st.i && "i", st.s && "s", st.u && "u", st.hl !== undefined && `hl hl-${st.hl ?? "def"}`, st.link && "lk"].filter(Boolean).join(" ");
 const txt = (st: St, t: string, html = esc(t)) => (t ? `<span${cls(st) ? ` class="${cls(st)}"` : ""}>${html}</span>` : "");
 
-const URL_RE = /^(?:https?:\/\/|www\.)[^\s<>"'，。；！？、）】」』]+/iu;
-/** Backticks open code where none stands before them, an escaped one aside. */
-const OPENS = "(?<!(?<!\\\\)(?:\\\\\\\\){0,9}`)(`+)(?!`)";
-const CODE_SPAN = `${OPENS}(.+?)(?<!\`)\\1(?!\`)`;
-/** In a cell an escaped backtick closes no code either (`codeEnd`, CellText.swift). */
-const CELL_CODE = String.raw`${OPENS}((?:\\.|[^\\\x60\n\r\u2028\u2029]|(?!\1(?!\x60))\x60+(?!\x60))+?)\1(?!\x60)`;
-const FOOTNOTE_SPAN = /\[\^([^\]\s]+)\]/;
-/** \x · code · $math$ · image · [[wiki]] · [^fn] · [text](url) · **b** / __b__ · ~~s~~ · ==hl== · *i* · _i_ · ~u~ · <url> ·
- * :pm-icon: · #tag · url (Inline.swift has the same, in the same order). `cell`: in a table a `<br>` ends a tag. */
-const constructs = (cell: boolean) => {
-  const punct = cell ? `(?!${BREAK})${PUNCT}` : PUNCT;
-  const any = step("", punct), last = step("\\s", punct);
-  return new RegExp([
-    String.raw`\\${punct}`,
-    cell ? CELL_CODE : CODE_SPAN,
-    String.raw`\$(?=\S)(${step("$", punct, "\\n")}*?${step("$\\s", punct, "")})\$(?!\d)`,
-    String.raw`!\[(${LABEL})\]\((${ADDRESS}*)${TITLE}\)|\[\[([^\]\n]+)\]\]`,
-    FOOTNOTE_SPAN.source,
-    String.raw`\[(${LABEL})\]\((${ADDRESS}*)${TITLE}\)`,
-    String.raw`(\*\*|__)(?=\S)(${any}*?${last})\10|~~(?=\S)(${any}*?${last})~~|==(?=\S)(🟢|🔴|🔵|🟡|🟣)?(${any}*?${last})==`,
-    String.raw`\*(?=[^\s*])(${any}*?${step("\\s*", punct)})\*(?!\*)|(?<![\p{L}\p{N}_])_(?=\S)(${any}*?${last})_(?![\p{L}\p{N}_])`,
-    String.raw`(?<!~)~(?=[^\s~])(${step("~", punct, "")}*?${step("\\s~", punct, "")})~(?!~)|<(https?:\/\/[^>\s]+)>|:pm-([a-z0-9-]+):`,
-    String.raw`(?<=^|\s)#(${cell ? `(?:(?!${BREAK})[^\\s#])+` : "[^\\s#]+"})|(?<![\w/])((?:https?:\/\/|www\.)[^\s<>"'，。；！？、）】」』]+)`,
-  ].join("|"), "gu");
-};
-const INLINE = constructs(false);
-const CELL_INLINE = constructs(true);
-
 /** Where the selection's ends are in the line being drawn (offsets in the line); none when the box isn't focused. */
 type Ends = readonly number[];
 const NO_ENDS: Ends = [];
@@ -206,108 +177,135 @@ const group = (a: number, b: number, ends: Ends, html: string) => `<span class="
 /** `at`: where `text` starts in its line (for the groups' offsets). `cuts`: in a table's cell, all of its units in that line
  * (`cellCuts`). */
 function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_ENDS, cuts?: Cut[]): string {
-  const read = (t: string, from: number) => (cuts ? cellHtml(t, from, cuts) : esc(t));
+  const cell = !!cuts;
+  const read = (t: string, from: number) => (cuts ? cellHtml(t, from, cutsIn(cuts, from, from + t.length)) : esc(t));
   const plain = (t: string, from: number) => txt(st, t, read(t, from));
   // what is shown as written (code, an address …): no breaks in it; words whose escapes are their own (a name's, a file's)
-  const source = (t: string, from: number) => (cuts ? cellHtml(t, from, cuts.filter((c) => c[1] - c[0] === 1)) : esc(t));
-  const named = (t: string, from: number) => (cuts ? cellHtml(t, from, cuts.filter((c) => c[1] - c[0] > 1), escMarks) : escMarks(t));
+  const source = (t: string, from: number) => (cuts ? cellHtml(t, from, cutsIn(cuts, from, from + t.length).filter((c) => c[1] - c[0] === 1)) : esc(t));
+  const named = (t: string, from: number) => (cuts ? cellHtml(t, from, cutsIn(cuts, from, from + t.length).filter((c) => c[1] - c[0] > 1), escMarks) : escMarks(t));
   const src = (cls: string, t: string, from: number) => (t ? `<span class="${cls}">${source(t, from)}</span>` : "");
+  const address = (t: string) => (cell ? cellRead(t) : t);
   let out = "";
   let last = 0;
-  for (const m of text.matchAll(cuts ? CELL_INLINE : INLINE)) {
-    out += plain(text.slice(last, m.index), at + last);
-    last = m.index + m[0].length;
-    const all = m[0];
-    const a = at + m.index;
-    const fx = (html: string) => group(a, a + all.length, ends, html);
-    const sub = (t: string, s2: St, skip: number) => inline(t, look, s2, a + skip, ends, cuts);
-    if (all[0] === "\\") {
-      // (one its cell reads as its own isn't a mark: the cell's marks never show)
-      const own = cuts?.some(([s]) => s === a);
-      if (rec && !own) took("escape", a, 2, 1, 0);
-      out += own ? plain(all, a) : fx(mk("\\") + txt(st, all[1]));
-    } else if (m[1] !== undefined) {
-      if (rec) took("code", a, all.length, m[1].length, m[1].length);
-      out += fx(mk(m[1]) + src(cls(st, "cd"), m[2], a + m[1].length) + mk(m[1]));
-    } else if (m[3] !== undefined) {
-      const html = look.math(m[3], false);
-      if (rec && html) took("math", a, all.length, 1, 1, { marks: [[rec.at + a, rec.at + a + all.length]] });
-      out += html ? fx(src("msrc", all, a) + pv(html, 'class="mrender" data-src="inline"')) : plain(all, a);
-    } else if (m[4] !== undefined) {
-      const name = decodeName(m[5]);
-      const pic = look.image(name);
-      if (rec) took("image", a, all.length, 2, all.length - 2 - m[4].length, { name, marks: pic ? [[rec.at + a, rec.at + a + all.length]] : [] });
-      out += pic ? fx(src("mk imgsrc", all, a) + pv(`<img src="${esc(pic)}" alt="${esc(m[4])}" draggable="false">`, 'class="img-inline"')) : src(look.file(name) ? "plainsrc" : "missing", all, a);
-    } else if (m[6] !== undefined) {
-      const [target, alias, raw] = wikiParts(m[6]);
-      const t = look.thing(target.trim());
-      const dead = t === null ? " dead" : "";
-      if (rec && alias !== undefined) took("wiki", a, all.length, 3 + raw.length, 2, { target: target.trim(), alias });
-      if (alias !== undefined) out += fx(mk("[[") + src("mk url", `${raw}|`, a + 2) + `<span class="${cls(st, `pm-lkw${dead}`)}" data-link="${esc(target.trim())}">${read(alias, a + 3 + raw.length)}</span>` + mk("]]"));
-      else {
-        // the module's name is a mark; the sticker draws in front of the name
-        const { module } = targetOf(target);
-        const label = module === "articles" ? "" : (KINDS.find(([k]) => k === module)?.[1] ?? "");
-        const head = label && raw.startsWith(`${label}/`) ? label.length + 1 : 0;
-        const mark = look.sticker(module);
-        if (rec) {
-          took("wiki", a, all.length, 2 + head, 2, { target: target.trim(), escapes: escapesIn(raw.slice(head), rec.at + a + 2 + head) });
+  for (const f of scan(text, cell)) {
+    if (f.a > last) out += plain(text.slice(last, f.a), at + last);
+    last = f.b;
+    const all = text.slice(f.a, f.b);
+    const words = text.slice(f.s, f.e);
+    const a = at + f.a;
+    const len = all.length;
+    /** How long its marks are, before and after the words. */
+    const open = f.s - f.a, close = f.b - f.e;
+    const fx = (html: string) => group(a, a + len, ends, html);
+    const sub = (s2: St) => inline(words, look, s2, at + f.s, ends, cuts);
+    /** Marks around words that are read again. */
+    const around = (kind: string, s2: St, more?: object) => {
+      if (rec) took(kind, a, len, open, close, more);
+      out += fx(mk(all.slice(0, open)) + sub(s2) + mk(text.slice(f.e, f.b)));
+    };
+    switch (f.k) {
+      case "escape": {
+        // (one its cell reads as its own isn't a mark: the cell's marks never show)
+        const own = !!cuts && cutsIn(cuts, a, a + 1).length > 0;
+        if (rec && !own) took("escape", a, 2, 1, 0);
+        out += own ? plain(all, a) : fx(mk("\\") + txt(st, all[1]));
+        break;
+      }
+      case "code":
+        if (rec) took("code", a, len, open, close);
+        out += fx(mk(all.slice(0, open)) + src(cls(st, "cd"), words, at + f.s) + mk(all.slice(0, open)));
+        break;
+      case "math": {
+        const html = look.math(words, false);
+        if (rec && html) took("math", a, len, 1, 1, { marks: [[rec.at + a, rec.at + a + len]] });
+        out += html ? fx(src("msrc", all, a) + pv(html, 'class="mrender" data-src="inline"')) : plain(all, a);
+        break;
+      }
+      case "image": {
+        const name = decodeName(address(text.slice(f.e + 2, f.to)));
+        const pic = look.image(name);
+        if (rec) took("image", a, len, open, close, { name, marks: pic ? [[rec.at + a, rec.at + a + len]] : [] });
+        out += pic ? fx(src("mk imgsrc", all, a) + pv(`<img src="${esc(pic)}" alt="${esc(words)}" draggable="false">`, 'class="img-inline"')) : src(look.file(name) ? "plainsrc" : "missing", all, a);
+        break;
+      }
+      case "wiki": {
+        const [target, alias, raw] = wikiParts(words, cell);
+        const t = look.thing(target.trim());
+        const dead = t === null ? " dead" : "";
+        if (rec && alias !== undefined) took("wiki", a, len, 3 + raw.length, 2, { target: target.trim(), alias });
+        if (alias !== undefined) out += fx(mk("[[") + src("mk url", `${raw}|`, a + 2) + `<span class="${cls(st, `pm-lkw${dead}`)}" data-link="${esc(target.trim())}">${read(alias, a + 3 + raw.length)}</span>` + mk("]]"));
+        else {
+          // the module's name is a mark; the sticker draws in front of the name
+          const { module } = targetOf(target);
+          const label = module === "articles" ? "" : (KINDS.find(([k]) => k === module)?.[1] ?? "");
+          const head = label && raw.startsWith(`${label}/`) ? label.length + 1 : 0;
+          const mark = look.sticker(module);
+          if (rec) took("wiki", a, len, 2 + head, 2, { target: target.trim(), escapes: escapesIn(raw.slice(head), rec.at + a + 2 + head, cell) });
+          // a note is written as its time: its opening words show on hover
+          const hint = t && t.module === "notes" && t.title ? ` title="${esc(t.title)}"` : "";
+          out += fx(mk(`[[${raw.slice(0, head)}`) + `<span class="${cls(st, `pm-lk${dead}`)}" data-link="${esc(target.trim())}"${hint}>${mark ? pv(mark, 'class="pm-lk-mk"') : ""}${named(raw.slice(head), a + 2 + head)}</span>` + mk("]]"));
         }
-        // a note is written as its time: its opening words show on hover
-        const hint = t && t.module === "notes" && t.title ? ` title="${esc(t.title)}"` : "";
-        out += fx(mk(`[[${raw.slice(0, head)}`) + `<span class="${cls(st, `pm-lk${dead}`)}" data-link="${esc(target.trim())}"${hint}>${mark ? pv(mark, 'class="pm-lk-mk"') : ""}${named(raw.slice(head), a + 2 + head)}</span>` + mk("]]"));
+        break;
       }
-    } else if (m[7] !== undefined) {
-      if (rec) took("footnote", a, all.length, 2, 1, { id: m[7] });
-      out += fx(`<sup class="fn">${mk("[^")}${source(m[7], a + 2)}${mk("]")}</sup>`);
-    } else if (m[9] !== undefined) {
-      const name = decodeName(m[9]);
-      const own = look.file(name) || look.image(name);
-      if (rec) {
-        const escapes = own ? escapesIn(m[8], rec.at + a + 1) : [];
-        took(own ? "attachment" : "link", a, all.length, 1, all.length - 1 - m[8].length, { ...(own ? { name } : { href: m[9] }), ...(escapes.length ? { escapes } : {}) });
+      case "footnote":
+        if (rec) took("footnote", a, len, 2, 1, { id: words });
+        out += fx(`<sup class="fn">${mk("[^")}${source(words, a + 2)}${mk("]")}</sup>`);
+        break;
+      case "link": {
+        const href = address(text.slice(f.e + 2, f.to));
+        const name = decodeName(href);
+        const own = look.file(name) || look.image(name);
+        if (rec) {
+          const escapes = own ? escapesIn(words, rec.at + a + 1, cell) : [];
+          took(own ? "attachment" : "link", a, len, 1, close, { ...(own ? { name } : { href }), ...(escapes.length ? { escapes } : {}) });
+        }
+        // the address and its title
+        const tail = src("mk url", text.slice(f.e, f.b), at + f.e);
+        if (own) out += fx(mk("[") + `<span class="${cls(st, "att")}" data-file="${esc(name)}">${pv("📎 ", 'class="att-ico"')}${named(words, a + 1)}</span>` + tail);
+        else out += fx(mk("[") + `<span class="${cls({ ...st, link: true })}" data-href="${esc(href)}">${sub({ ...st, link: true })}</span>` + tail);
+        break;
       }
-      // the address and its title
-      const tail = src("mk url", all.slice(1 + m[8].length), a + 1 + m[8].length);
-      if (own) out += fx(mk("[") + `<span class="${cls(st, "att")}" data-file="${esc(name)}">${pv("📎 ", 'class="att-ico"')}${named(m[8], a + 1)}</span>` + tail);
-      else out += fx(mk("[") + `<span class="${cls({ ...st, link: true })}" data-href="${esc(m[9])}">${sub(m[8], { ...st, link: true }, 1)}</span>` + tail);
-    } else if (m[10] !== undefined) {
-      if (rec) took("bold", a, all.length, m[10].length, m[10].length);
-      out += fx(mk(m[10]) + sub(m[11], { ...st, b: true }, m[10].length) + mk(m[10]));
-    } else if (m[12] !== undefined) {
-      if (rec) took("strike", a, all.length, 2, 2);
-      out += fx(mk("~~") + sub(m[12], { ...st, s: true }, 2) + mk("~~"));
-    } else if (m[14] !== undefined) {
-      const tint = HIGHLIGHTS.find((h) => h.patch && h.patch === m[13])?.tint ?? null;
-      if (rec) took("highlight", a, all.length, 2 + (m[13]?.length ?? 0), 2, tint ? { tint } : {});
-      out += fx(mk(`==${m[13] ?? ""}`) + sub(m[14], { ...st, hl: tint }, 2 + (m[13]?.length ?? 0)) + mk("=="));
-    } else if (m[15] !== undefined) {
-      if (rec) took("italic", a, all.length, 1, 1);
-      out += fx(mk("*") + sub(m[15], { ...st, i: true }, 1) + mk("*"));
-    } else if (m[16] !== undefined) {
-      if (rec) took("italic", a, all.length, 1, 1);
-      out += fx(mk("_") + sub(m[16], { ...st, i: true }, 1) + mk("_"));
-    } else if (m[17] !== undefined) {
-      if (rec) took("underline", a, all.length, 1, 1);
-      out += fx(mk("~") + sub(m[17], { ...st, u: true }, 1) + mk("~"));
-    } else if (m[18] !== undefined) {
-      if (rec) took("autolink", a, all.length, 1, 1, { href: m[18] });
-      out += fx(mk("<") + `<span class="${cls({ ...st, link: true })}" data-href="${esc(m[18])}">${source(m[18], a + 1)}</span>` + mk(">"));
-    } else if (m[19] !== undefined) {
-      const icon = iconHtml(m[19]);
-      if (rec && icon) took("icon", a, all.length, 0, 0, { name: m[19] });
-      out += icon ?? plain(all, a);
-    } else if (m[20] !== undefined) {
-      const tag = m[20].replace(/\/+$/, "");
-      // not inside a link's label: `[Report #1.pdf](…)` is words (tags.rs link_spans)
-      const is = !st.link && tag && !tag.startsWith("/") && !tag.includes("//") && [...tag].length <= 50;
-      if (rec && is) took("tag", a, all.length, 0, 0, { name: tag });
-      out += is ? `<span class="pm-hashtag" data-tags="articles" data-tag="${esc(tag)}"><span class="pm-hash">#</span>${read(m[20], a + 1)}</span>` : plain(all, a);
-    } else if (m[21] !== undefined && URL_RE.test(m[21])) {
-      const url = m[21].replace(/[.,;:!?)\]]+$/, "");
-      if (rec) took("url", a, url.length, 0, 0, { href: url });
-      out += `<span class="${cls({ ...st, link: true })}" data-href="${esc(url)}">${source(url, a)}</span>` + plain(m[21].slice(url.length), a + url.length);
-    } else out += plain(all, a);
+      case "bold":
+        around("bold", { ...st, b: true });
+        break;
+      case "strike":
+        around("strike", { ...st, s: true });
+        break;
+      case "highlight": {
+        const tint = open > 2 ? (HIGHLIGHTS.find((h) => h.patch && all.startsWith(h.patch, 2))?.tint ?? null) : null;
+        around("highlight", { ...st, hl: tint }, tint ? { tint } : {});
+        break;
+      }
+      case "italic":
+        around("italic", { ...st, i: true });
+        break;
+      case "underline":
+        around("underline", { ...st, u: true });
+        break;
+      case "autolink":
+        if (rec) took("autolink", a, len, 1, 1, { href: words });
+        out += fx(mk("<") + `<span class="${cls({ ...st, link: true })}" data-href="${esc(words)}">${source(words, a + 1)}</span>` + mk(">"));
+        break;
+      case "icon": {
+        const icon = iconHtml(words);
+        if (rec && icon) took("icon", a, len, 0, 0, { name: words });
+        out += icon ?? plain(all, a);
+        break;
+      }
+      case "tag": {
+        const tag = words.replace(/\/+$/, "");
+        // not inside a link's label: `[Report #1.pdf](…)` is words (tags.rs)
+        const is = !st.link && tag && !tag.startsWith("/") && !tag.includes("//") && [...tag].length <= 50;
+        if (rec && is) took("tag", a, len, 0, 0, { name: tag });
+        out += is ? `<span class="pm-hashtag" data-tags="articles" data-tag="${esc(tag)}"><span class="pm-hash">#</span>${read(words, a + 1)}</span>` : plain(all, a);
+        break;
+      }
+      case "url": {
+        const url = all.replace(/[.,;:!?)\]]+$/, "");
+        if (rec) took("url", a, url.length, 0, 0, { href: url });
+        out += `<span class="${cls({ ...st, link: true })}" data-href="${esc(url)}">${source(url, a)}</span>` + plain(all.slice(url.length), a + url.length);
+      }
+    }
   }
   return out + plain(text.slice(last), at + last);
 }
@@ -465,14 +463,16 @@ export function cellSpans(line: string): { s: number; e: number; from: number; t
 }
 
 /** A cell's hard breaks, as source offsets; code spans and footnotes keep their literal text. */
-const CELL_BREAK = new RegExp(`${FOOTNOTE_SPAN.source}|${BREAK}`, "y");
 export function cellBreaks(raw: string): [number, number][] {
   const out: [number, number][] = [];
+  let shut = -1; // where the first `]` or white space after a `[^` is
   for (let i = 0; i < raw.length; ) {
-    CELL_BREAK.lastIndex = i;
-    const m = raw[i] === "[" || raw[i] === "<" ? CELL_BREAK.exec(raw) : null;
-    if (m && raw[i] === "<") out.push([i, i + m[0].length]);
-    i = m ? i + m[0].length : raw[i] === "`" ? codeEnd(raw, i) : i + (raw[i] === "\\" && "\\`".includes(raw[i + 1]) ? 2 : 1);
+    const n = breakAt(raw, i);
+    if (n) out.push([i, i + n]);
+    if (raw.startsWith("[^", i)) {
+      if (shut < i + 2) for (shut = i + 2; shut < raw.length && !/[\]\s]/.test(raw[shut]); ) shut++;
+      i = shut > i + 2 && raw[shut] === "]" ? shut + 1 : i + 1;
+    } else i = n ? i + n : raw[i] === "`" ? codeEnd(raw, i) : i + (raw[i] === "\\" && "\\`".includes(raw[i + 1]) ? 2 : 1);
   }
   return out;
 }
@@ -480,17 +480,27 @@ export function cellBreaks(raw: string): [number, number][] {
 /** The units in a cell's source: a break, or one backslash the cell reads as its own: of those before a pipe or a backtick
  * two are one, an odd one makes it plain (CellText.swift). */
 type Cut = [number, number];
-const RUN = /\\+(?=[|`])/g;
 function cellCuts(raw: string): Cut[] {
-  const slashes = [...raw.matchAll(RUN)].flatMap((m) => Array.from({ length: Math.ceil(m[0].length / 2) }, (_, k): Cut => [m.index + k * 2, m.index + k * 2 + 1]));
+  const slashes = [...raw.matchAll(/(\\+)([|`])?/g)].flatMap((m) => Array.from({ length: m[2] ? Math.ceil(m[1].length / 2) : 0 }, (_, k): Cut => [m.index + k * 2, m.index + k * 2 + 1]));
   return slashes.length ? [...cellBreaks(raw), ...slashes].sort((a, b) => a[0] - b[0]) : cellBreaks(raw);
+}
+/** Those of `cuts` in [a, b). */
+function cutsIn(cuts: Cut[], a: number, b: number): Cut[] {
+  let lo = 0, hi = cuts.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (cuts[m][0] < a) lo = m + 1;
+    else hi = m;
+  }
+  let end = lo;
+  while (end < cuts.length && cuts[end][1] <= b) end++;
+  return end > lo ? cuts.slice(lo, end) : [];
 }
 /** Keep the source in fixed units, and the visual break (even at the end of a cell) out of serialization. */
 function cellHtml(raw: string, at: number, cuts: Cut[], draw = esc): string {
   let html = "";
   let from = 0;
   for (const [start, end] of cuts) {
-    if (start < at || end > at + raw.length) continue;
     const a = start - at, b = end - at;
     html += draw(raw.slice(from, a)) + (b - a === 1 ? unit("\\") : `<span class="tbr" contenteditable="false"><span class="tp">${esc(raw.slice(a, b))}</span><span data-pv><br>&#8203;</span></span>`);
     from = b;
@@ -498,24 +508,24 @@ function cellHtml(raw: string, at: number, cuts: Cut[], draw = esc): string {
   return html + draw(raw.slice(from));
 }
 
-const LINKS = new RegExp(String.raw`(!?)\[(${LABEL})\]\(${ADDRESS}*${TITLE}\)`, "g");
 /** A cell's words as they read (the marks and addresses gone), for its width. */
 const cellWords = (t: string) =>
-  t
-    .replace(/\\\|/g, "|")
-    .replace(/\$(?=\S)([^$\n]*?\S)\$/g, (_, x: string) => x.replace(/\\[a-z]+|[{}^_]/gi, "").trim() + "  ")
-    .replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2")
-    .replace(LINKS, (_, pic: string, words: string) => (pic ? "　".repeat(8) : words))
+  replaceLinks(
+    t
+      .replace(/\\\|/g, "|")
+      .replace(/\$(?=\S)([^$\n]*?\S)\$/g, (_, x: string) => x.replace(/\\[a-z]+|[{}^_]/gi, "").trim() + "  ")
+      .replace(/\[\[([^\]]*)(\]\]|\]|$)/g, (all, x: string, end: string) => (end === "]]" ? x.replace(/^[^|]*\|/, "") : all)),
+    (words, picture) => (picture ? "　".repeat(8) : words),
+  )
     // (an escaped letter out of the marks' way until they are gone)
     .replace(ESCAPE, (_, c: string) => String.fromCharCode(0xe000 + c.charCodeAt(0)))
-    .replace(/<(https?:\/\/[^>\s]+)>/g, "$1")
+    .replace(/<(https?:\/\/[^<>\s]+)>/g, "$1")
     .replace(/(\*\*|__|~~|==[🟢🔴🔵🟡🟣]?|`+)/gu, "")
     .replace(/(^|\s)[*_~]|[*_~](\s|$)/g, "$1$2")
     .replace(/[\ue000-\ue07f]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xe000));
 /** Without a measure: CJK about 1em, the rest about half. */
 const countWide = (s: string) => [...s].reduce((n, c) => n + (/[ᄀ-￿]/.test(c) ? 1.05 : 0.6), 0);
 const em = (n: number) => `${Math.round(n * 100) / 100}em`;
-const CELL_CODES = new RegExp(`\\\\${PUNCT}|${CELL_CODE}`, "g");
 /** How wide a cell reads (em): its words in the body font, its inline code in its own (articles.css .cd: mono at 0.86em, 0.25em each side). */
 function cellEm(raw: string, bold: boolean, look: Look): number {
   const rows: string[] = [];
@@ -526,9 +536,8 @@ function cellEm(raw: string, bold: boolean, look: Look): number {
   }
   rows.push(raw.slice(from));
   const code = rows.map(() => 0);
-  const rest = rows.map((row, i) => row.replace(CELL_CODES, (all, _t: string | undefined, x: string) => {
-    if (all[0] === "\\") return all;
-    code[i] += countWide(x.replace(RUN, (s) => s.slice(0, s.length >> 1))) * 0.86 + 0.5;
+  const rest = rows.map((row, i) => replaceCode(row, (x) => {
+    code[i] += countWide(cellRead(x)) * 0.86 + 0.5;
     return " ";
   })).join("\n");
   return cellWords(rest).split("\n").reduce((most, line, i) => {
@@ -658,12 +667,13 @@ function lineHtml(line: string, look: Look, margin = false, at = 0, ends: Ends =
     if (rec) tookLine("embed", [[at, at + line.length]], undefined, { target });
     return { cls: "embline", html: span("mk embsrc", line) + pv(noteCardHtml(look.thing(target), look.sticker), `class="emb" data-emb="${esc(target)}"`, "div") };
   }
-  if ((m = IMAGE_ONLY.exec(line))) {
-    const name = decodeName(m[2]);
+  const only = imageOnly(line);
+  if (only) {
+    const name = decodeName(only[1]);
     const src = look.image(name);
     if (src) {
-      if (rec) tookLine("image", [[at, at + line.length]], undefined, { alt: m[1], name });
-      return { cls: "imgline", html: span("mk imgsrc", line) + pv(`<img src="${esc(src)}" alt="${esc(m[1])}" draggable="false">`, 'class="img"') };
+      if (rec) tookLine("image", [[at, at + line.length]], undefined, { alt: only[0], name });
+      return { cls: "imgline", html: span("mk imgsrc", line) + pv(`<img src="${esc(src)}" alt="${esc(only[0])}" draggable="false">`, 'class="img"') };
     }
   }
   if ((m = LIST.exec(line))) {

@@ -9,7 +9,6 @@ import { Tip } from "@/shared/handParts";
 import { Button } from "@/shared/ui";
 import { DiffView } from "@/modules/youzi/Assist";
 import { useDragFit, type Anchor } from "@/shared/fit";
-import { ADDRESS, TITLE, decodeName } from "./bear";
 
 // ---------- text helpers ----------
 
@@ -19,13 +18,6 @@ export const lineStarts = (text: string) => {
   return out;
 };
 export const lineAt = (text: string, pos: number) => text.slice(0, pos).split("\n").length - 1;
-
-/** Names written into the text (pictures and file links), decoded. */
-export function namesIn(text: string): Set<string> {
-  const out = new Set<string>();
-  for (const m of text.matchAll(new RegExp(String.raw`\]\((${ADDRESS}+)${TITLE}\)`, "g"))) out.add(decodeName(m[1]));
-  return out;
-}
 
 /** The one of `names` that is this one, whatever its case: export writes an article's files side by side. */
 export function sameName(names: Iterable<string>, name: string): string | undefined {

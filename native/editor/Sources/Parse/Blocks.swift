@@ -331,9 +331,11 @@ private func parseEmbedOnly(_ s: NSString, in range: NSRange) -> String? {
 private func parseImageOnly(_ s: NSString, in range: NSRange) -> (alt: String, name: String)? {
   let r = trimmedRange(s, in: range)
   guard r.length >= 5, s.character(at: r.location) == 0x21, s.character(at: r.location + 1) == 0x5B, s.character(at: NSMaxRange(r) - 1) == 0x29 else { return nil }
-  let line = s.substring(with: r)
-  guard let m = imageOnlyRegex.firstMatch(in: line, range: NSRange(location: 0, length: r.length)) else { return nil }
-  return ((line as NSString).substring(with: m.range(at: 1)), decodeName((line as NSString).substring(with: m.range(at: 2))))
+  let line = Array(s.substring(with: r).utf16)
+  return line.withUnsafeBufferPointer { t in
+    var scan = Scan(t, 0, t.count, cell: false)
+    return scan.imageOnly().map { (String(decoding: t[2..<$0.words], as: UTF16.self), decodeName(String(decoding: t[($0.words + 2)..<$0.to], as: UTF16.self))) }
+  }
 }
 
 func parseListMark(_ s: NSString, lineStart: Int, contentRange: NSRange) -> ListMark? {

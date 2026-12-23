@@ -1,0 +1,21 @@
+{
+"names": [
+{"name":"图.png","now":"图.png"},
+{"name":"截图 2026-11-13 10.32.05.png","now":"截图%202026-11-13%2010.32.05.png","old":["<截图%202026-11-13%2010.32.05.png>","%E6%88%AA%E5%9B%BE%202026-11-13%2010.32.05.png"]},
+{"name":"a|b.png","now":"a%7Cb.png","old":["a|b.png"],"cell":["a\\|b.png"]},
+{"name":"a||b.pdf","now":"a%7C%7Cb.pdf","old":["a||b.pdf"],"cell":["a\\|\\|b.pdf"]},
+{"name":"a\\b.png","now":"a%5Cb.png","old":["a\\b.png"],"cell":["a\\b.png"]},
+{"name":"a\\|b.png","now":"a%5C%7Cb.png","old":["a\\|b.png"],"cell":["a\\\\\\|b.png"]},
+{"name":"a`b`c.png","now":"a%60b%60c.png","old":["a`b`c.png"],"cell":["a`b`c.png"]},
+{"name":"a`b.pdf","now":"a%60b.pdf","old":["a`b.pdf"],"cell":["a\\`b.pdf"]},
+{"name":"100%.png","now":"100%25.png","old":["100%.png","<100%.png>"],"cell":["100%.png"]},
+{"name":"a%2050%.png","now":"a%252050%25.png","old":["a%2050%.png"],"cell":["a%2050%.png"]},
+{"name":"报告(1).pdf","now":"报告%281%29.pdf","old":["报告(1).pdf"],"cell":["报告(1).pdf"]},
+{"name":"图 一　二.png","now":"图%C2%A0一%E3%80%80二.png","old":["图 一　二.png"],"cell":["图 一　二.png"]},
+{"name":"Shot PM#1?.png","now":"Shot%E2%80%AFPM%231%3F.png","old":["Shot PM#1?.png"],"cell":["Shot PM#1?.png"]},
+{"name":"[a]b.pdf","now":"[a]b.pdf"},
+{"name":"x<y>.png","now":"x%3Cy%3E.png","old":["x<y>.png"],"cell":["x<y>.png"]}
+],
+"places": {"text":["![](@)","见 ![图](@) 后","> - [文\\]件](@)，","**[x](@)**"],"cell":["| ![](@) | 乙 |\n| --- | --- |","| 甲 |\n| - |\n| 见 [x](@)后 |"]},
+"titles": [""," \"题\""," \"第 一\"","　\"题\"","　\"第一张 图\"","  \"第一张 图\""]
+}

@@ -55,11 +55,11 @@ import { escapeName } from "@/shared/links/links";
 import { ClipBox } from "@/shared/links/ClipBox";
 import { LinkPicker, linkText } from "@/shared/links/LinkPicker";
 import { selectionAnchor, type Anchor } from "@/shared/fit";
-import { CALLOUTS, HEADING, HIGHLIGHTS, LIST, bearFlavor, blocks, fencedLines, encodeName, fileLabel, foldKey, foldRange, markedFolds, type Look } from "./bear";
+import { CALLOUTS, HEADING, HIGHLIGHTS, LIST, bearFlavor, blocks, fencedLines, encodeName, fileLabel, foldKey, foldRange, markedFolds, namesIn, type Look } from "./bear";
 import { inTable, runChange, tableEnd, tableInput, tableKey, tableOps, tableReach, type Change } from "./table";
 import { useTableTools } from "./TableTools";
 import { renderCode, renderDiagram, renderMath } from "./render";
-import { AssistCard, BarButton, CalloutIcon, PopMenu, lineAt, lineStarts, named, namesIn, sameName, type AssistState, type MenuItem } from "./EditorParts";
+import { AssistCard, BarButton, CalloutIcon, PopMenu, lineAt, lineStarts, named, sameName, type AssistState, type MenuItem } from "./EditorParts";
 import "./articles.css";
 
 export type BarMode = "always" | "select";

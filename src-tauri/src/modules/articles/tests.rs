@@ -36,22 +36,98 @@ fn titles_previews_and_marks() {
     assert_eq!(preview_of("# 题\n甲\\_乙\n```\na\\.b\n```\n丙\\.丁"), "甲_乙 a\\.b 丙.丁");
     assert_eq!(plain_text("\\# 甲\n```\na\\.b\n```\n乙\\~"), "# 甲\n\na\\.b\n\n乙~");
     assert_eq!(without_fold("一 \\<!-- {\"fold\":true} -->"), "一 \\<!-- {\"fold\":true} -->");
-    assert_eq!(names_in("[x](报告(1).pdf) ![](图(1).png \"题\") [y](a_(b 后)"), ["报告(1).pdf", "图(1).png", "a_(b"].into_iter().map(String::from).collect::<HashSet<_>>());
+    assert_eq!(targets("[x](报告(1).pdf) ![](图(1).png \"题\") [y](a_(b 后)").collect::<Vec<_>>(), ["报告(1).pdf", "图(1).png"]);
     assert_eq!(links_in("见 [[东京的第三天]] 和 [[Rust 笔记|这篇]]，`[[不算]]` [[A\\&B]] [[x \\| y|别名]]"), ["东京的第三天", "Rust 笔记", "A&B", "x | y"]);
     assert!(names("东京的第三天#早上", "东京的第三天") && names("rust 笔记", "Rust 笔记") && !names("东京", "东京的第三天"));
     assert_eq!(encode_name("截图 (1)#.png"), "截图%20%281%29%23.png");
     // every white space the page's \s matches, as the page encodes it (encodeURIComponent)
     assert_eq!(encode_name("Shot 6.30\u{202f}PM\u{a0}a\u{3000}b<c>.png"), "Shot%206.30%E2%80%AFPM%C2%A0a%E3%80%80b%3Cc%3E.png");
     let named = names_in("![](%E5%9B%BE%201.png) [说明](<说明%20%281%29.pdf>) [站](https://a.b/x.png \"t\") ![](raw\u{a0}name.png)");
-    assert_eq!(named, ["图 1.png", "说明 (1).pdf", "https://a.b/x.png", "raw\u{a0}name.png"].into_iter().map(String::from).collect::<HashSet<_>>());
+    assert!(["图 1.png", "说明 (1).pdf", "https://a.b/x.png", "raw\u{a0}name.png"].iter().all(|n| named.contains(*n)), "{named:?}");
     // a name with brackets: the page writes a full-width label and the real name in the target; the same names come back
     // (the page's namesIn reads the target alone too), and an older text with a raw ] in the label names the same file
     assert_eq!(file_label("a]b [c].pdf"), "a］b ［c］.pdf");
     for name in ["a]b.pdf", "[a].pdf", "x](y).pdf", "#1 [v2].pdf", "a］b.pdf"] {
         let text = format!("见 [{}]({}) 和 ![]({})", file_label(name), encode_name(name), encode_name(name));
-        assert_eq!(names_in(&text), [name.to_string()].into_iter().collect::<HashSet<_>>(), "{text}");
+        assert!(targets(&text).next().as_deref() == Some(name) && names_in(&text).contains(name), "{text}");
     }
-    assert_eq!(names_in("[a]b.pdf](a]b.pdf)"), ["a]b.pdf".to_string()].into_iter().collect::<HashSet<_>>());
+    assert!(names_in("[a]b.pdf](a]b.pdf)").contains("a]b.pdf"));
+}
+
+/// Files' names, each as it is written now and was before, in the text and in a cell, whatever follows it: the page's and
+/// the editor's readings are held to the same table (scripts/editor-parity.mjs).
+#[test]
+fn every_way_a_name_was_written_is_known() {
+    #[derive(Deserialize)]
+    struct Table {
+        names: Vec<Name>,
+        places: HashMap<String, Vec<String>>,
+        titles: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    struct Name {
+        name: String,
+        now: String,
+        #[serde(default)]
+        old: Vec<String>,
+        cell: Option<Vec<String>>,
+    }
+    let table: Table = serde_json::from_str(include_str!("../../../../native/editor/corpus/names.json")).unwrap();
+    let mut n = 0;
+    for Name { name, now, old, cell } in &table.names {
+        assert_eq!(encode_name(name), *now);
+        for (place, forms) in [("text", old), ("cell", cell.as_ref().unwrap_or(old))] {
+            for (place, title, form) in table.places[place].iter().flat_map(|p| table.titles.iter().map(move |t| (p, t))).flat_map(|(p, t)| forms.iter().chain([now]).map(move |f| (p, t, f))) {
+                let text = place.replace('@', &format!("{form}{title}"));
+                assert!(names_in(&text).contains(name), "{name}: {text:?}");
+                // the thumbnail and what a data file or 搬家 renames go by the first link's own reading
+                assert!(targets(&text).any(|x| x == *name), "{name}: {text:?}");
+                n += 1;
+            }
+        }
+    }
+    assert!(n > 1000, "{n}");
+    // where a name ends isn't sure: all it may be; what no link leads to is no name
+    let named = names_in("[x](旧(1.png) 和 [y](a b.png) `[z](c.png)` [u](e)f.png) d.png");
+    assert!(["旧(1.png", "a b.png", "c.png", "e", "e)f.png"].iter().all(|n| named.contains(*n)) && !named.contains("d.png"), "{named:?}");
+}
+
+/// The tags and `[[links]]` of every sample, as the page finds them (scripts/editor-parity.mjs writes the list).
+#[test]
+fn tags_and_links_are_those_the_page_draws() {
+    #[derive(Deserialize)]
+    struct Has {
+        tags: Vec<String>,
+        links: Vec<Vec<Option<String>>>,
+    }
+    let all: std::collections::BTreeMap<String, Has> = serde_json::from_str(include_str!("../../../../native/editor/corpus/found.json")).unwrap();
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../native/editor/corpus");
+    assert_eq!(std::fs::read_dir(&corpus).unwrap().filter(|f| f.as_ref().unwrap().path().extension().is_some_and(|x| x == "md")).count(), all.len());
+    for (name, has) in all {
+        let text = std::fs::read_to_string(corpus.join(format!("{name}.md"))).unwrap();
+        assert_eq!(tags::tag_spans(&text, true).into_iter().map(|t| t.2).collect::<Vec<_>>(), has.tags, "{name}");
+        assert_eq!(crate::modules::links::found_in(&text, true).into_iter().zip(&has.links).map(|(f, l)| vec![Some(f.target), f.alias].into_iter().take(l.len()).collect::<Vec<_>>()).collect::<Vec<_>>(), has.links, "{name}");
+        assert_eq!(crate::modules::links::found_in(&text, true).len(), has.links.len(), "{name}");
+    }
+}
+
+/// A line of marks that find no partner: nothing goes through it once for each of them.
+#[test]
+fn long_lines_of_marks() {
+    for bit in ["[", "![", "[[", "**a ", "*a ", "~~", "~a ", "==🟢a ", "`", "`a``b```c", "$a ", "\\", "\\`", "](", "[a](b ", "(", "<https://", "_a ", "　\""] {
+        let long = bit.repeat(20_000 / bit.len());
+        for text in [format!("#甲 {long}"), format!("| #甲 {long} |\n|---|")] {
+            let best = (0..3).map(|_| (std::time::Instant::now(), tags::tags_in(&text, true)).0.elapsed().as_millis()).min().unwrap();
+            // (a debug build)
+            assert!(best < 200, "{bit:?}: {best} ms");
+        }
+    }
+    // as many links as a long article can have, none of them written as `encode_name` does
+    for link in ["[a](b) ", "[a](b(c d) ", "[a](%62 \\"] {
+        let from = std::time::Instant::now();
+        names_in(&link.repeat(60_000 / link.len()));
+        assert!(from.elapsed().as_millis() < 20_000, "{link:?}: {:?}", from.elapsed());
+    }
 }
 
 #[test]

@@ -3,8 +3,9 @@
 // top of the first page, then cut into A4 pages (1 CSS px = 1 pt) line by line: a heading never ends a page, a gap
 // never starts one, a picture / formula / diagram stays whole (scaled to fit the page). Two looks (print.css):
 // 柚儿园 and 印刷. Word gets the same lines as blocks and runs (docx.rs); formulas and diagrams as pictures.
-import { CALLOUTS, LIST, PICTURE, blocks, codeOf, drawDoc, type Look } from "@/modules/articles/bear";
+import { CALLOUTS, LIST, blocks, codeOf, drawDoc, type Look } from "@/modules/articles/bear";
 import { diagramReady, renderCode, renderMath } from "@/modules/articles/render";
+import { replaceLinks } from "@/modules/articles/scan";
 import { fileSrc, type FileInfo } from "@/shared/attachments/api";
 import { esc } from "@/shared/editor/markdown";
 import { moduleMark, sizedMark } from "@/shared/marks";
@@ -47,7 +48,7 @@ export function titleIndex(lines: string[]): number {
     const kind = all.find((b) => b.kind !== "quote" && b.from <= i && i <= b.to)?.kind;
     if (kind === "fence") continue;
     if (kind) return -1;
-    const words = lines[i].replace(PICTURE, "$1");
+    const words = replaceLinks(lines[i], (w, picture) => (picture ? w : null));
     if (words !== lines[i]) {
       if (words.trim()) return -1;
       continue;

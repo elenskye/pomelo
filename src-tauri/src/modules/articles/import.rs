@@ -281,12 +281,12 @@ pub(super) fn relink(text: &str, mut to: impl FnMut(&str) -> Option<String>) -> 
                 }
             }
         } else {
-            let j = tags::address(&masked, start).map(|(end, _)| end).or_else(|| masked[start..].find(|c: char| c == ')' || c.is_whitespace()).map(|j| start + j)).unwrap_or(masked.len());
+            let j = super::scan::address(&masked, start).map(|(end, _)| end).or_else(|| masked[start..].find(|c: char| c == ')' || c.is_whitespace()).map(|j| start + j)).unwrap_or(masked.len());
             (start, j, j)
         };
         let target = &text[from..to_end];
         if !target.is_empty() {
-            if let Some(name) = to(&attachments::percent_decode(target)) {
+            if let Some(name) = super::readings(target).iter().find_map(|name| to(name)) {
                 out.push_str(&text[last..start]);
                 out.push_str(&encode_name(&name));
                 last = after;

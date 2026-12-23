@@ -28,6 +28,7 @@
 pub mod docx;
 pub mod export;
 pub mod import;
+pub mod scan;
 
 use super::attachments::{self, AttachmentRecord, FileInfo, Owner};
 use super::common::{self, err, NOW};
@@ -185,7 +186,7 @@ fn strip_marks(line: &str, code: bool) -> String {
 }
 /// Where the link whose `](` is at `j` ends (an address no link can have: at its first `)`).
 fn address_end(s: &str, j: usize) -> Option<usize> {
-    tags::address(s, j + 2).map(|(_, end)| end).or_else(|| s[j..].find(')').map(|k| j + k + 1))
+    scan::address(s, j + 2).map(|(_, end)| end).or_else(|| s[j..].find(')').map(|k| j + k + 1))
 }
 
 /// The line without Bear's mark that it's folded (`<!-- {"fold":true} -->` at a heading's or list item's end). The
@@ -421,13 +422,13 @@ pub(crate) fn names(target: &str, title: &str) -> bool {
     t == title || t.rsplit_once('#').is_some_and(|(a, _)| a.trim() == title) || t.rsplit_once('/').is_some_and(|(a, _)| a.trim() == title)
 }
 
-/// An attachment's name as written in a link, exactly as the page writes it (bear.ts `encodeName`): % ( ) # ? < > and
-/// every character JS's \s matches (a no-break or narrow space in a screenshot's name, a full-width one) as its UTF-8
-/// bytes in %XX — the page reads a link's target up to the first white space.
+/// An attachment's name as written in a link, exactly as the page writes it (bear.ts `encodeName`, Attach.swift): what would
+/// end the address, or be a cell's, code's or an escape's (% ( ) # ? < > | \ `), and every character JS's \s matches (a
+/// no-break or narrow space in a screenshot's name, a full-width one) as its UTF-8 bytes in %XX.
 pub fn encode_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for c in name.chars() {
-        if matches!(c, '%' | '(' | ')' | '#' | '?' | '<' | '>' | '\u{feff}') || c.is_whitespace() {
+        if matches!(c, '%' | '(' | ')' | '#' | '?' | '<' | '>' | '|' | '\\' | '`') || scan::space(c) {
             let mut b = [0u8; 4];
             for x in c.encode_utf8(&mut b).bytes() {
                 out.push_str(&format!("%{x:02X}"));
@@ -445,19 +446,58 @@ pub fn file_label(name: &str) -> String {
     name.replace('[', "［").replace(']', "］")
 }
 
-/// What the text's pictures and links lead to, decoded (the page's `namesIn`, the same rule: a target ends only at `)` or
-/// plain white space, so a name an older import wrote with a raw no-break space is still found).
-fn targets(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.match_indices("](").filter_map(|(i, _)| {
-        let from = i + 2;
-        let end = tags::address(text, from).map_or_else(|| text[from..].find([')', ' ', '\t', '\n']).map_or(text.len(), |n| from + n), |(end, _)| end);
-        let target = text[from..end].strip_prefix('<').unwrap_or(&text[from..end]);
-        let target = target.strip_suffix('>').unwrap_or(target);
-        (!target.is_empty()).then(|| attachments::percent_decode(target))
-    })
+/// A target as the page reads it (bear.ts `decodeName`): out of its `<…>`, its %XX undone if they are all right.
+fn decode_name(raw: &str) -> String {
+    let s = raw.strip_prefix('<').unwrap_or(raw);
+    let s = s.strip_suffix('>').unwrap_or(s);
+    let b = s.as_bytes();
+    let whole = (0..b.len()).all(|i| b[i] != b'%' || b.get(i + 1..i + 3).is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit)));
+    let name = attachments::percent_decode(s);
+    if whole && !(name.contains('\u{fffd}') && !s.contains('\u{fffd}')) { name } else { s.to_string() }
 }
+/// Every name a target as written may stand for: as the page reads it (in a table's cell too), as it is, its %XX undone one
+/// by one.
+fn readings(raw: &str) -> Vec<String> {
+    let bare = raw.strip_prefix('<').unwrap_or(raw);
+    let bare = bare.strip_suffix('>').unwrap_or(bare);
+    let mut out = vec![decode_name(raw)];
+    if raw.contains('\\') {
+        let cell = scan::cell_read(bare);
+        out.extend([decode_name(&cell), attachments::percent_decode(&cell)]);
+    }
+    if raw.contains(['%', '<', '>']) {
+        out.extend([raw.to_string(), bare.to_string(), attachments::percent_decode(bare)]);
+    }
+    let mut seen = HashSet::new();
+    out.retain(|name| seen.insert(name.clone()));
+    out
+}
+/// What the text's pictures and links lead to, in order, each as the page reads it.
+fn targets(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.match_indices("](").filter_map(|(i, _)| scan::address(text, i + 2).filter(|(end, _)| *end > i + 2).map(|(end, _)| &text[i + 2..end])).flat_map(readings)
+}
+/// The names of files a text may link to: a file whose name isn't here is unlinked with the next save, then cleaned away.
+/// So it is more than the page reads (bear.ts `namesIn`): wherever a `](` is (code too) and what follows isn't just as
+/// `encode_name` writes a name, all of it up to each place where one could end (its first two dozen, in its line).
 pub(crate) fn names_in(text: &str) -> HashSet<String> {
-    targets(text).collect()
+    let mut out: HashSet<String> = targets(text).collect();
+    for (i, _) in text.match_indices("](") {
+        let sure = scan::address(text, i + 2).is_some_and(|(end, close)| {
+            let raw = &text[i + 2..end];
+            encode_name(&decode_name(raw)) == raw && !text[close..].chars().take(255).take_while(|c| !scan::space(*c)).any(|c| c == ')')
+        });
+        if sure {
+            continue;
+        }
+        // (a name is at most 255 bytes, each written as three at most)
+        let rest = &text[i + 2..];
+        let line = rest.char_indices().find(|&(k, c)| c == '\n' || k > 800).map_or(rest.len(), |(k, _)| k);
+        let ends = rest[..line].char_indices().filter(|&(k, c)| k > 0 && (c == ')' || scan::space(c))).map(|(k, _)| k);
+        for end in ends.take(24).chain([line]) {
+            out.extend(readings(&rest[..end]));
+        }
+    }
+    out
 }
 
 fn hex(b: &[u8]) -> String {
