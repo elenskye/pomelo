@@ -84,7 +84,7 @@ private final class Linking: Stage {
     super.init()
     page.addSubview(box)
     box.setFrameOrigin(NSPoint(x: 20, y: 20))
-    box.open(title: title, address: address) { [unowned self] r in self.got.append(r.map { "\($0.title) | \($0.address)" } ?? "nil") }
+    box.open(title: title, address: address) { [weak self] r in self?.got.append(r.map { "\($0.title) | \($0.address)" } ?? "nil") }
     for f in [box.title, box.address] { f.editor.board = board }
   }
 }

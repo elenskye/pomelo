@@ -275,6 +275,9 @@ final class TableGrid: NSView {
     }
   }
   override func mouseDown(with e: NSEvent) {
+    // (the editor may go before the button is up)
+    let body = tables.body
+    defer { withExtendedLifetime(body) {} }
     if e.clickCount == 1, !e.modifierFlags.contains(.shift), clickLink(convert(e.locationInWindow, from: nil), e) { return }
     begin(convert(e.locationInWindow, from: nil), shift: e.modifierFlags.contains(.shift), clicks: e.clickCount)
     guard let window, resizing != nil || drag != nil else { return }
@@ -309,7 +312,9 @@ final class TableGrid: NSView {
     return menu
   }
   override func rightMouseDown(with e: NSEvent) {
+    let body = tables.body
     if let menu = menu(at: convert(e.locationInWindow, from: nil)) { NSMenu.popUpContextMenu(menu, with: e, for: self) }
+    withExtendedLifetime(body) {}
   }
   private final class MenuChange: NSObject {
     let cell: CellPlace, op: TableOp, version: Int

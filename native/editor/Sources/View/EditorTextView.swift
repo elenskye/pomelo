@@ -68,7 +68,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// ⌘A took it, not a selection that came to be as long.
   private var everything = false
   var goalX: CGFloat?
-  weak var tables: Tables?
+  /// Its own: AppKit may hold the view a while longer than the editor does, and ask it to draw.
+  var tables: Tables?
   /// The hit gone to while the keyboard is elsewhere: it shows as if it were selected.
   private(set) var looking: NSRange?
   var stepped: ((TextStep) -> Void)?
@@ -114,7 +115,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     layout.view = self
     layout.drawings = drawings
     styler.drawings = drawings
-    styler.tones = { [unowned self] in self.tones($0) }
+    styler.tones = { [weak self] in self?.tones($0) ?? [] }
     drawings.arrived = { [weak self] in self?.came($0) }
     document.view = self
     isVerticallyResizable = true
@@ -203,7 +204,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
     super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
-    guard ours == 0 else { return }
+    guard ours == 0, textStorage != nil else { return }
     goalX = nil
     exact = nil
     let r = selectedRange()
@@ -347,7 +348,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
   /// What has been drawn meanwhile goes in, when nothing is in the way.
   func takeArrivals() {
-    guard !arrivals.isEmpty else { return }
+    guard !arrivals.isEmpty, textStorage != nil else { return }
     guard !busy, !frozen else { late = true; return }
     let come = arrivals, touched = lines(with: come)
     arrivals = []
@@ -417,7 +418,9 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// differs from what stands there is touched. `lines`: those parsed again (none: the text is the same). `sizes`: a block's
   /// size may have changed. `touched`: lines drawn with something that has. `anchored`: the words at the top of the window stay where they are.
   private func rebuild(_ lines: Range<Int>, _ at: Place, touched: IndexSet = IndexSet(), sizes: Bool = false, anchored: Bool = true) {
-    let p = document.parsed, s = textStorage!, old = map, was = made
+    // (being taken apart: a turn later the storage may be gone already)
+    guard let s = textStorage else { return }
+    let p = document.parsed, old = map, was = made
     block = nil
     let more = (length: p.string.length - was.length, lines: p.lines.count - was.lines)
     // a line's number and a place in the text, from before the change to after it (in what was parsed again: its edges)

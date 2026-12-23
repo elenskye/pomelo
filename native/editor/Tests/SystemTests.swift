@@ -29,6 +29,103 @@ private func untouched(_ r: Rig, _ what: String = "", _ run: () -> Void) throws 
 }
 
 func registerSystemTests() {
+  // (AppKit holds a text view a while longer than whoever had it)
+  check("let go: a text view that outlives its editor, a turn later and in another light") {
+    let text = "甲\n\n\(table)\n\n$$x$$\n乙"
+    for (what, step) in [
+      ("the body", { r in r.go(0) }), ("in a cell", { r in r.t.go(Place(selection: NSRange(location: 5, length: 0), cell: CellPlace(table: 3, row: 0, column: 0))) }),
+      ("composing", { r in r.go(1); r.compose("zi") }), ("the storage written in", { r in r.t.textStorage!.replaceCharacters(in: NSRange(location: 0, length: 0), with: "丙") }),
+    ] as [(String, (Rig) -> Void)] {
+      var kept: EditorTextView?, cell: CellTextView?
+      weak var view: EditorView?
+      autoreleasepool {
+        let r = Rig(text, at: 0)
+        step(r)
+        r.window.makeFirstResponder(nil)
+        r.window.makeFirstResponder(r.t)
+        (kept, cell, view) = (r.t, r.cell, r.editor)
+      }
+      // (what AppKit still holds of it, a turn or two later)
+      for _ in 0..<20 where view != nil { autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) } }
+      try expect(view == nil, "\(what): the editor stays")
+      let t = kept!
+      t.showMarks()
+      t.drawAnew()
+      t.go(Place(selection: NSRange(location: t.document.text.length - 3, length: 0)))
+      t.go(Place(selection: NSRange(location: 5, length: 0), cell: CellPlace(table: 3, row: 0, column: 0)))
+      cell!.dress()
+      _ = t.becomeFirstResponder()
+      _ = t.resignFirstResponder()
+      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+      // half taken apart: its storage is the first to go
+      t.textStorage!.removeLayoutManager(t.layout)
+      cell!.textStorage!.removeLayoutManager(cell!.layout)
+      t.showMarks()
+      t.drawAnew()
+      t.came(.file("p.png"))
+      cell!.dress()
+      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    }
+  }
+  check("let go: an article or a window goes while a link's box is open") {
+    let text = "[甲](abc.pdf) 乙\n\n| [丙](d.pdf) |\n| --- |"
+    for cell in [false, true] {
+      func open() throws -> Rig {
+        let r = Rig(text, at: 0)
+        if cell { r.t.go(Place(selection: NSRange(location: 22, length: 0), cell: CellPlace(table: 16, row: 0, column: 0))) } else { r.go(3) }
+        r.editor.askLink(linkRange(r.d.parsed, cell ? 22 : 6)!)
+        try expect(r.editor.linkBox?.holdsKeys == true, "the box has the keyboard")
+        return r
+      }
+      let r = try open()
+      weak let old = r.editor.linkBox
+      r.editor.load("新")
+      try expect(r.editor.linkBox == nil && r.d.string == "新", "another article")
+      r.settle(0.02)
+      try expect(old?.superview == nil && r.window.firstResponder === r.t, "the keyboard is the article's")
+      for out in [false, true] {
+        weak var view: EditorView?, box: LinkBox?, window: NSWindow?, body: EditorTextView?, tables: Tables?
+        try autoreleasepool {
+          let r = try open()
+          (view, box, window, body, tables) = (r.editor, r.editor.linkBox, r.window, r.t, r.editor.tables)
+          if out { r.window.contentView = nil }
+        }
+        for _ in 0..<50 where view != nil || box != nil || window != nil || body != nil || tables != nil { autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) } }
+        try expect(view == nil && box == nil && window == nil, "cell \(cell), out \(out): \(view == nil) \(box == nil) \(window == nil)")
+        try expect(body == nil && tables == nil, "cell \(cell), out \(out): the text \(body == nil), its tables \(tables == nil)")
+      }
+    }
+  }
+  check("system: words written straight into the storage, the keyboard gone and back") {
+    let text = "甲 **乙**\n\n| 丙 |\n| --- |\n\n$$x$$\n丁"
+    // (told of it, or not a word: a service, dictation, an accessibility client that knows no better)
+    for cell in [false, true] { for told in [false, true] {
+      let r = Rig(text, at: 0), what = "cell \(cell), told \(told)"
+      r.settle(0.01)
+      if cell { r.t.go(Place(selection: NSRange(location: 11, length: 0), cell: CellPlace(table: 9, row: 0, column: 0))) }
+      let v = r.input
+      if told { _ = v.shouldChangeText(in: NSRange(location: 0, length: 0), replacementString: "新") }
+      v.textStorage!.replaceCharacters(in: NSRange(location: 0, length: 0), with: "新")
+      if told { v.didChangeText() }
+      for _ in 0..<2 {
+        r.window.makeFirstResponder(nil)
+        r.window.makeFirstResponder(v)
+      }
+      r.settle(0.05)
+      let want = text.replacingOccurrences(of: cell ? "丙" : "甲", with: cell ? "新丙" : "新甲")
+      try equal(r.d.string, want, what)
+      try r.check(what)
+      // the turn comes while it isn't in the text yet
+      r.window.makeFirstResponder(nil)
+      r.window.makeFirstResponder(v)
+      v.textStorage!.replaceCharacters(in: NSRange(location: 0, length: 0), with: "又")
+      r.settle(0.05)
+      r.window.makeFirstResponder(nil)
+      r.settle(0.05)
+      try equal(r.d.string, want.replacingOccurrences(of: "新", with: "又新"), "\(what), the turn first")
+      try r.check("\(what), the turn first")
+    } }
+  }
   check("system: a range it names is the text's, whatever opens or is put in before it") {
     for (at, want) in [(NSRange(location: 3, length: 1), "a\n\(table)\nXbc"), (NSRange(location: 4, length: 1), "a\n\(table)\nXc"), (NSRange(location: 1, length: 1), "aX\n\(table)\nbc"), (NSRange(location: 5, length: 0), "a\n\(table)\nbXc")] {
       for caret in [2, 2 + table.utf16.count, 0] {

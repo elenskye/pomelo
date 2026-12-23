@@ -119,7 +119,7 @@ final class CellTextView: NSTextView {
   var looking: Int? { didSet { if looking != oldValue { dress() } } }
   /// As the body's: the marks at the ends of the selection show, the others are hidden. Not while something isn't in the text.
   func dress() {
-    guard let c = at, !still, !hasMarkedText(), before == nil, settling || revision == document.revision, same(string, text.words) else { return }
+    guard let c = at, textStorage != nil, !still, !hasMarkedText(), before == nil, settling || revision == document.revision, same(string, text.words) else { return }
     let p = document.parsed, i = p.lineIndex(at: min(span.location, p.string.length)), words = NSRange(location: span.location - p.starts[i], length: span.length)
     guard NSMaxRange(words) <= p.lines[i].length else { return }
     let cell = Cell(p.string.substring(with: p.lineRange(i)) as NSString, p.lines[i], words)

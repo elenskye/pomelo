@@ -15,10 +15,10 @@ final class Tables {
     cell = CellTextView(body.document, body.styler)
     cell.tables = self
     body.tables = self
-    body.tableSize = { [unowned self] b in self.size(b) }
-    body.tablesChanged = { [unowned self] in self.lay() }
-    body.enterCell = { [unowned self] p in self.enter(p) }
-    body.leaveCell = { [unowned self] in self.leave() }
+    body.tableSize = { [weak self] b in self?.size(b) ?? .zero }
+    body.tablesChanged = { [weak self] in self?.lay() }
+    body.enterCell = { [weak self] p in self?.enter(p) }
+    body.leaveCell = { [weak self] in self?.leave() ?? true }
     resize()
   }
 
