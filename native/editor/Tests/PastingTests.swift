@@ -178,6 +178,25 @@ func registerPastingTests() {
     r.board(png: png); r.input.paste(nil); r.t.paste(nil)
     try equal(got.count, 3, "not while it can't be written")
   }
+  check("pasting: everything selected is replaced, wherever the caret was, folded or not") {
+    for text in ["# 一\n甲", "头\n# 一\n甲\n## 二\n乙", "# 一\n| 甲 |\n| --- |"] {
+      for folded in [true, false] { for from in [0, 3, 99] { for way in 0..<3 {
+        let r = Rig(text, at: 0)
+        if folded { r.editor.foldAll() }
+        r.go(min(from, r.d.text.range(of: "\n").location))
+        r.t.selectAll(nil)
+        let what = "\(text.debugDescription) \(folded) \(from) \(way)"
+        try equal(r.t.place.selection, NSRange(location: 0, length: text.utf16.count), what)
+        switch way {
+        case 0: r.board("X"); r.t.paste(nil)
+        case 1: r.type("X")
+        default: r.key(#selector(NSResponder.deleteBackward(_:)))
+        }
+        try equal(r.d.string, way == 2 ? "" : "X", what)
+        try r.once(text, what)
+      } } }
+    }
+  }
   check("pasting: ⇧⌥⌘V and the menu") {
     let r = Rig("甲", at: 1)
     var given = 0

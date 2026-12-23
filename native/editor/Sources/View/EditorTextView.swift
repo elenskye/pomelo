@@ -64,7 +64,9 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private(set) var anchor = 0
   /// The selection in the text where the view's can't say it: an end is in a preview that closed when the keyboard went
   /// elsewhere, or it takes all of a fold the article ends with. Gone with the next selection.
-  private var exact: NSRange?
+  private var exact: NSRange? { didSet { everything = false } }
+  /// ⌘A took it, not a selection that came to be as long.
+  private var everything = false
   var goalX: CGFloat?
   weak var tables: Tables?
   /// (Finding.swift)
@@ -528,7 +530,9 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if !spots.isEmpty {
       let r = now.display(at.selection)
       (anchor, head) = at.backward ? (NSMaxRange(r), r.location) : (r.location, NSMaxRange(r))
+      let all = everything
       exact = at.cell == nil ? unsaid(at.selection) : nil
+      everything = all
       super.setSelectedRanges([NSValue(range: r)], affinity: affinity, stillSelecting: false)
     }
     ours -= 1
@@ -961,8 +965,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private func delete(_ r: NSRange, _ kind: EditKind = .delete) {
     guard r.length > 0 else { return }
     let s = r == selectedRange() ? source : map.source(r)
-    // (nothing goes that isn't seen: the first time it only shows)
-    if isEditable, unfoldAcross(s) { return }
+    // (nothing goes that isn't seen: the first time it only shows; ⌘A means what is folded too)
+    if isEditable, !everything || s.length < document.text.length, unfoldAcross(s) { return }
     edit(TextEdit(range: s, text: joins(r) ? "\n" : "", selection: NSRange(location: s.location, length: 0)), kind)
   }
   override func deleteWordBackward(_ sender: Any?) { deleteTo { self.word($0, false) } }
@@ -1324,7 +1328,10 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   override func selectAll(_ sender: Any?) {
     endComposing()
     super.selectAll(sender)
-    selectThrough()
+    // (all of the text, folds too, wherever the caret was)
+    exact = length > 0 ? unsaid(NSRange(location: 0, length: document.text.length)) : nil
+    everything = true
+    showMarks()
   }
   override func paste(_ sender: Any?) { paste(from: board, plain: false) }
   override func pasteAsPlainText(_ sender: Any?) { paste(from: board, plain: true) }
