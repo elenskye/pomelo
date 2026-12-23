@@ -144,7 +144,7 @@ final class Rig {
     for (a, b) in zip(editor.tables.grids, fresh.editor.tables.grids) {
       try equal(a.shape, b.shape, "\(what): table dimensions and words")
       // (heights added up in another order: the last digits differ)
-      try expect(zip([a.frame.minX, a.frame.minY, a.frame.width, a.frame.height], [b.frame.minX, b.frame.minY, b.frame.width, b.frame.height]).allSatisfy { abs($0 - $1) < 0.001 }, "\(what): table frame\n    got  \(a.frame)\n    want \(b.frame)")
+      try expect(zip([a.frame.minX, a.frame.minY, a.frame.width, a.frame.height], [b.frame.minX, b.frame.minY, b.frame.width, b.frame.height]).allSatisfy { abs($0 - $1) < 1e-6 }, "\(what): table frame \(a.frame), \(b.frame)")
     }
     let a = t.textStorage!, b = fresh.t.textStorage!
     var i = 0

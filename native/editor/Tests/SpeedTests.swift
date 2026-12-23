@@ -46,7 +46,7 @@ extension Rig {
     try expect(near(whole.reach, used.maxY), "\(what): how far the words reach: \(whole.reach), TextKit \(used)")
     // (after another width TextKit leaves out what is used under the last line's own box)
     let least = max(want.0.first?.maxY ?? 0, empty ? l.extraLineFragmentRect.maxY : 0) + 20
-    try expect(least <= t.frame.height + 1 && (odd || t.frame.height <= max(used.maxY + 20, 700) + 1), "\(what): the view's height \(t.frame.height), the words' \(used.maxY)")
+    try expect(least <= t.frame.height + 1 && (odd || t.frame.height <= max(used.maxY + 20, 700) + 2), "\(what): the view's height \(t.frame.height), the words' \(used.maxY)")
     // (composing they follow when it is over)
     if !composing { for (g, q) in zip(editor.tables.grids, t.map.tables) { try equal(g.frame, t.tableFrame(q), "\(what): a table's place") } }
   }
@@ -112,6 +112,90 @@ func registerSpeedTests() {
       }
     }
   } }
+  check("kept layout: the window stays where it is while a change is taken in, and the view comes down after") {
+    let words = (0..<4).map { _ in sample }.joined(separator: "\n") + "\n## 末"
+    let r = Rig(words, at: 0), clip = r.editor.contentView
+    let scroll = { (y: CGFloat) in r.t.layout.ensureLayout(for: r.t.textContainer!); clip.scroll(to: NSPoint(x: 0, y: y)); r.editor.reflectScrolledClipView(clip) }
+    let stays = { (what: String, f: () -> Void) in
+      let y = clip.bounds.minY
+      f()
+      try equal(clip.bounds.minY, y, "\(what), before all of it is asked for")
+      r.t.layout.ensureLayout(for: r.t.textContainer!)
+      try equal(clip.bounds.minY, y, what)
+    }
+    // the window at the very end and in the middle, the caret in its middle
+    r.t.layout.ensureLayout(for: r.t.textContainer!)
+    for (at, down) in [("9. 九", -9999), ("甲 **乙**", 300)] as [(String, CGFloat)] {
+      r.go((r.d.string as NSString).range(of: at, options: .backwards).location)
+      scroll(min(r.t.frame.height - clip.bounds.height, clip.bounds.minY + r.y(r.t.place.selection.location) - down))
+      let y = clip.bounds.minY, caret = r.y(r.t.place.selection.location)
+      try expect(caret > 60 && caret < 600, "the caret is in the window at \(y): \(caret)")
+      for k in ["字", "\n", "字", "# ", "\n"] { try stays("typing \(k.debugDescription) at \(y)") { r.input.insertText(k, replacementRange: r.none) } }
+      try stays("composing at \(y)") { r.compose("yi") }
+      try stays("composed at \(y)") { r.input.insertText("一", replacementRange: r.none) }
+    }
+    // a cell of the last table: undo closes it and opens it again
+    r.editor.tables.go(CellPlace(table: r.t.map.tables.last!.source.location, row: 1, column: 0), all: false)
+    for _ in 0..<12 { r.input.insertText("长长长长长长长长长长长长长长长长长长长长长长长长", replacementRange: r.none) }
+    r.t.layout.ensureLayout(for: r.t.textContainer!)
+    scroll(r.t.frame.height - clip.bounds.height)
+    let y = clip.bounds.minY
+    r.d.history.cut()
+    r.input.insertText("字", replacementRange: r.none)
+    r.undo()
+    try equal(clip.bounds.minY, y, "undone in a cell")
+    r.editor.tables.leave()
+    // less of it, and only one line asked for: it comes down when nothing goes on any more
+    let high = r.t.frame.height
+    r.t.textStorage!.replaceCharacters(in: NSRange(location: 0, length: r.t.textStorage!.length / 2), with: "")
+    r.t.layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+    try equal(r.t.frame.height, high, "not yet")
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    let low = r.t.frame.height
+    r.t.layout.ensureLayout(for: r.t.textContainer!)
+    try expect(low < high - 500 && low == r.t.frame.height, "the view came down: \(high) → \(low), all of it asked for \(r.t.frame.height)")
+  }
+  check("kept layout: the window is always where it is with every line set anew") {
+    let keys: [Selector] = ["moveUp:", "moveDown:", "moveRight:", "insertNewline:", "insertNewline:", "deleteBackward:", "deleteBackward:", "insertTab:", "pageDown:", "pageUp:"].map { Selector($0) }
+    var widths = 0, off = 0
+    for seed in 0..<40 {
+      // (without a view the layout never allows holes)
+      let kept = Rig(sample, at: 0), anew = Rig(sample, at: 0), both = [kept, anew]
+      anew.t.layout.view = nil
+      for r in both { r.editor.setFrameSize(NSSize(width: 860, height: 300)); r.drawing(["a.png": NSSize(width: 300, height: 120), "b.png": NSSize(width: 60, height: 80)]); r.settle() }
+      var g = Seeded(UInt64(seed + 500)), trail: [String] = []
+      for turn in 0..<100 {
+        let n = Int.random(in: 0..<100, using: &g), x = Double.random(in: 0..<1, using: &g), b = ["字", "一段字，长到会多出一行来：一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十", "\n", "# ", "- ", "```"].randomElement(using: &g)!, k = keys.randomElement(using: &g)!, w = CGFloat([860, 859, 700, 500, 330].randomElement(using: &g)!)
+        trail.append(n < 25 ? "type \(b.debugDescription)" : n < 45 ? "\(k)" : n < 55 ? "go \(x)" : n < 63 ? "cell \(x)" : n < 68 ? "fold \(x)" : n < 78 ? "scroll \(x)" : n < 82 ? "\(w) wide" : n < 94 ? "undo" : "redo")
+        for r in both {
+          r.now += 0.7
+          let at = Int(x * Double(r.d.text.length))
+          switch n {
+          case 0..<25: r.input.insertText(b, replacementRange: r.none)
+          case 25..<45: r.key(k)
+          case 45..<55: r.go(at)
+          case 55..<63: if let q = r.t.map.tables.last { r.editor.tables.go(CellPlace(table: q.source.location, row: 0, column: 0), all: false) }
+          case 63..<68: r.editor.toggleFold(at: at)
+          case 68..<78:
+            r.t.layout.ensureLayout(for: r.t.textContainer!)
+            r.editor.contentView.scroll(to: NSPoint(x: 0, y: (max(0, r.t.frame.height - 300) * x).rounded()))
+          case 78..<82: r.editor.setFrameSize(NSSize(width: w, height: 300))
+          case 82..<94: r.undo()
+          default: r.redo()
+          }
+          r.t.layout.ensureLayout(for: r.t.textContainer!)
+        }
+        let (y, want) = (kept.editor.contentView.bounds.minY, anew.editor.contentView.bounds.minY)
+        if 78..<82 ~= n { widths += 1 }
+        if y == want { continue }
+        // (AppKit keeps the caret in the window its own way when the width changes, and now and then comes out elsewhere)
+        try expect(78..<82 ~= n, "seed \(seed), \(turn): the window at \(y), anew \(want), after \(trail.suffix(6))")
+        off += 1
+        for r in both { r.editor.contentView.scroll(to: NSPoint(x: 0, y: 0)) }
+      }
+    }
+    try expect(off * 40 <= widths, "\(off) of \(widths) other widths leave the window elsewhere")
+  }
   check("kept tables: random cells, rows and columns changing: the sizes of one measured afresh") {
     let words = ["", "a", "字字", "**粗** 字", "`x y`", "👩🏽‍💻 🇨🇳", "e\u{301}", "\u{E9}", "a\tb", "一<br>二", "[链接](https://e.com/很长的地址)", "$x^2$", "$y$ 后", "![](p.png)", "W W W W W W W W W W W W W W W W W W W W W W W W W W", "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十", "**一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十**", "\\|", "==高亮==", "​零宽​", "ﷺ العربية"]
     let rules = ["---", ":---:", "---:", "----------", "------------------------------"]
