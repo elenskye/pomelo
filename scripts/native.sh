@@ -6,6 +6,7 @@
 #   native.sh parity [texts.json]  what the parser finds in every corpus/*.md (or in {name: text}), as JSON (editor-parity.mjs)
 #   native.sh lab          「Pomelo Editor Lab」.app into ~/Applications, signed
 #   native.sh keys         「Pomelo Keys」.app (native/keys), signed: 「辅助功能」 was granted to this identity and place
+#   native.sh latency      native/build/latency: from a key to the picture changing, in any window (Bear's too)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 MACOS=27.0 # the same number: tauri.conf.json minimumSystemVersion, .cargo/config.toml MACOSX_DEPLOYMENT_TARGET
@@ -76,5 +77,8 @@ case "${1:-}" in
     swiftc -swift-version 5 -target "arm64-apple-macosx$MACOS" -O -o "$OUT/keys" native/keys/main.swift
     app "Pomelo Keys" com.elenskye.pomelo.keys keys "$OUT/keys" "<key>LSUIElement</key><true/>"
     ;;
-  *) echo "native.sh lib <dir> | test [name] | parity [texts.json] | lab | keys" >&2; exit 2 ;;
+  latency)
+    swiftc -swift-version 5 -target "arm64-apple-macosx$MACOS" -O -o "$OUT/latency" native/keys/latency.swift
+    ;;
+  *) echo "native.sh lib <dir> | test [name] | parity [texts.json] | lab | keys | latency" >&2; exit 2 ;;
 esac

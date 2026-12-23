@@ -10,7 +10,8 @@
 import AppKit
 import Carbon
 
-let allowed: Set<String> = ["com.elenskye.pomelo.editor-lab", "com.elenskye.pomelo", "com.apple.Safari", "com.apple.TextEdit"]
+// (Bear: only to measure how fast it is, in an article made up for it — plan.md「怎么测」4)
+let allowed: Set<String> = ["com.elenskye.pomelo.editor-lab", "com.elenskye.pomelo", "com.apple.Safari", "com.apple.TextEdit", "net.shinyfrog.bear"]
 var target = ""
 var lastUse = Date()
 let path = NSTemporaryDirectory() + "pomelo-keys.sock"
