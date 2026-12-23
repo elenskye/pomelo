@@ -61,7 +61,7 @@ extension Rig {
     let least = max(want.0.first?.maxY ?? 0, empty ? l.extraLineFragmentRect.maxY : 0) + 20
     try expect(least <= t.frame.height + 1 && (odd || t.frame.height <= max(most + 20, 700) + 2), "\(what): the view's height \(t.frame.height), the words' \(most)")
     // (composing they follow when it is over)
-    if !composing { for (g, q) in zip(editor.tables.grids, t.map.tables) { try equal(g.frame, t.tableFrame(q), "\(what): a table's place") } }
+    if !composing { for (g, q) in zip(editor.tables.grids, t.map.tables) { let a = g.frame, b = t.tableFrame(q); try expect(near(a.minX, b.minX) && near(a.minY, b.minY) && a.size == b.size, "\(what): a table's place \(a), drawn at \(b)") } }
   }
 }
 

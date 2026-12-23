@@ -939,6 +939,11 @@ private final class Long {
       try check(outside(a, b, head: x, tail: a.count - y - 1, markless))
       let left = cut ? (had as NSString).replacingCharacters(in: at, with: "") : had
       try expect(letters(left) == letters(now) || !cut && letters((had as NSString).replacingCharacters(in: at, with: "")) == letters(now), "letters came or went: \(difference(had, now))")
+    case .cells(let table, _) where r.d.parsed.lines[r.d.parsed.lineIndex(at: table)].kind == .math:
+      // (`$` written in a cell shut a formula that was open over the table)
+      let at = rows(was, table)!.at
+      try check(outside(a, b, head: at.lowerBound, tail: a.count - at.upperBound) { $0 })
+      try expect(a.count == b.count, "lines came or went: \(difference(had, now))")
     case .cells(let table, let may):
       guard let old = rows(was, table), let new = rows(r.d.parsed, table) else { throw Failure(what: "no table any more: \(difference(had, now))") }
       try check(outside(a, b, head: old.at.lowerBound, tail: a.count - old.at.upperBound) { $0 })

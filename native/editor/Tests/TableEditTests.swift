@@ -146,6 +146,30 @@ func registerTableEditTests() {
     try applyTableEdit(short, clearCells(ParsedText(short), 0, rows: 1...1, columns: 0...1, caret: c),
       "|a|b|\n|---|---|\n| |", Place(selection: NSRange(location: 0, length: 0), cell: c), c)
   }
+  check("backticks are letters in a cell when a cell beside it would make a code with them") {
+    func write(_ line: String, _ c: Int, _ words: String) throws -> String {
+      let l = line as NSString, span = CellSpot(l, c).words, old = CellText(l.substring(with: span)), (a, b) = common(old.words as NSString, words as NSString)
+      let gone = old.source(NSRange(location: a, length: old.words.utf16.count - a - b)), put = (words as NSString).substring(with: NSRange(location: a, length: words.utf16.count - a - b))
+      guard let w = cellWrite(l, c, span: span, gone: NSRange(location: span.location + gone.location, length: gone.length), put: put, words: words) else { throw Failure(what: "\(words.debugDescription) can't be written in \(line)") }
+      let new = l.replacingCharacters(in: w.range, with: w.text) as NSString
+      try expect(cells(new).count == max(cells(l).count, c + 1) && same(CellText(new.substring(with: w.span)).words, words), "\(words.debugDescription) in \(line): \(new)")
+      for (i, r) in cells(l).enumerated() where i != c { try equal(new.substring(with: cells(new)[i]), l.substring(with: r), "the cell beside it") }
+      return new as String
+    }
+    try equal(try write("| - ``` | ``\\`😀``😀 |", 1, "```😀```😀"), "| - ``` | \\```😀\\```😀 |".replacingOccurrences(of: "\\```", with: "\\`\\`\\`"))
+    try equal(try write("| ` | 字 |", 1, "字`"), "| ` | 字\\` |")
+    try equal(try write("| 字 | ` |", 0, "字`"), "| 字\\` | ` |")
+    try equal(try write("| `` | `a` b |", 1, "`a` ``b"), "| `` | `a` \\`\\`b |")
+    var dice = Seeded(24)
+    let bits = ["`", "`", "``", "```", "a", "字", "😀", " ", "|", "\\", "\n", "**"]
+    for _ in 0..<20000 {
+      let line = "|" + (0..<3).map { _ in " " + CellText.whole((0..<Int.random(in: 0...4, using: &dice)).map { _ in bits.randomElement(using: &dice)! }.joined()) + " |" }.joined()
+      guard cells(line as NSString).count == 3 else { continue }
+      let c = Int.random(in: 0..<3, using: &dice), words = CellText((line as NSString).substring(with: CellSpot(line as NSString, c).words)).words as NSString
+      let at = words.rangeOfComposedCharacterSequences(for: NSRange(location: Int.random(in: 0...words.length, using: &dice), length: 0)).location
+      _ = try write(line, c, words.replacingCharacters(in: NSRange(location: at, length: 0), with: bits.randomElement(using: &dice)!))
+    }
+  }
   check("table edit/random 3000 operations", randomTableEdits)
 
 }
