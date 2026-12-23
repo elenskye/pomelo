@@ -9,9 +9,6 @@ final class EditorView: NSScrollView {
   /// A ⌘ shortcut neither the menu nor the text knows: the page's (⌘K). It never reaches the IME, which would take the letter.
   var shortcut: ((NSEvent) -> Void)?
 
-  /// Pasted or dropped files, or a picture: whoever keeps the attachments takes them and says what they are called now.
-  var attach: ((AttachWhat, @escaping ([AttachedFile]) -> Void) -> Void)?
-
   var frozen = false { didSet { editingChanged() } }
   var readOnly = false { didSet { editingChanged() } }
   var due: (() -> Void)?

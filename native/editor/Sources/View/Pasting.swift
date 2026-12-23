@@ -1,19 +1,9 @@
 // ⌘V, ⇧⌥⌘V: what the clipboard holds as Markdown (Document/Paste.swift), written where the caret is, one step, the caret
-// behind it. A web address over selected words makes them a link; files and pictures without words go to `EditorView.attach`.
+// behind it. A web address over selected words makes them a link; files and pictures without words go to `EditorView.add`.
 import AppKit
 
 /// What can be pasted, or dropped.
 let takenTypes: [NSPasteboard.PasteboardType] = [.fileURL, .html, .rtfd, .rtf, .string] + ["public.png", "com.compuserve.gif", "public.jpeg", "public.heic", "public.tiff"].map { NSPasteboard.PasteboardType($0) }
-
-extension Pasted {
-  var attachment: AttachWhat? {
-    switch self {
-    case .text: return nil
-    case .files(let u): return .files(u)
-    case .image(let d, _): return .image(d)
-    }
-  }
-}
 
 extension ParsedText {
   /// What `r` is in, a cell's words being words like others. (Before a block's first fence and behind its last is outside of it.)
@@ -62,16 +52,16 @@ extension EditorTextView {
     let s = source, p = document.parsed, into = p.into(s)
     if !plain, into == .body, let l = p.linked(s, to: board) { return edit(TextEdit(range: s, text: l, selection: NSRange(location: s.location + l.utf16.count, length: 0)), .other) }
     guard let what = pasted(from: board, plain: plain || into.plain) else { return }
-    if let a = what.attachment { return attach(a) }
+    if let a = AttachWhat(what) { editor?.add(a); return }
     let text = pasteText(what, into: into)
     guard !text.isEmpty else { return }
     let r = selectedRange(), lead = isTable(r.location - 1) && !text.hasPrefix("\n") ? "\n" : "", tail = isTable(NSMaxRange(r)) && !text.hasSuffix("\n") ? "\n" : ""
     edit(TextEdit(range: s, text: lead + text + tail, selection: NSRange(location: s.location + (lead + text).utf16.count, length: 0)), .other)
   }
-  func attach(_ what: AttachWhat) {
-    guard let e = enclosingScrollView as? EditorView else { return }
-    e.attach?(what) { [weak e] in e?.insert($0) }
-  }
+}
+extension NSTextView {
+  /// (the body's, a cell's, the find bar's)
+  var editor: EditorView? { sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? EditorView }.first }
 }
 
 extension CellTextView {
@@ -82,7 +72,7 @@ extension CellTextView {
     let words: String
     if !plain, !all, into == .cell, let l = p.linked(was.selection, to: board) { words = CellText(l).words } else {
       guard let what = pasted(from: board, plain: plain || into.plain) else { return }
-      if let a = what.attachment { tables?.body.attach(a); return }
+      if let a = AttachWhat(what) { editor?.add(a); return }
       let text = pasteText(what, into: into)
       words = into == .cell ? CellText(text).words : text
     }

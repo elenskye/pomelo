@@ -1,5 +1,5 @@
 // Selected words dragged: within the article they move (⌥: a copy), one step, and stand selected where they were dropped;
-// another app gets their Markdown. Words from another app are pasted where they fall, files and pictures go to `attach`.
+// another app gets their Markdown. Words from another app are pasted where they fall, files and pictures go to `EditorView.add`.
 // The body takes every drop, over its tables too, and works out both ends in the text: the system never writes in the storage.
 // - What is dropped beside a table or a closed preview gets a line of its own; in a cell it is what pasting there makes of it.
 // - Taking words out follows deleting: what a fold hides of them shows first, no words come to stand on a table's line.
@@ -153,11 +153,11 @@ extension EditorTextView {
     let into = document.parsed.into(NSRange(location: to.at, length: 0)), here: PasteInto = to.cell == nil || into.plain ? into : .cell
     guard let what = pasted(from: board, plain: here.plain) else { return false }
     let was = caret
-    if let a = what.attachment {
+    if let a = AttachWhat(what) {
       guard tables?.leave() != false, window?.makeFirstResponder(self) != false else { return false }
       go(Place(selection: NSRange(location: to.at, length: 0), cell: to.cell))
       document.history.cut()
-      attach(a)
+      editor?.add(a)
       return true
     }
     let text = pasteText(what, into: here)
