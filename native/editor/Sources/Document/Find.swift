@@ -234,11 +234,12 @@ private func rewritten(_ p: ParsedText, _ i: Int, _ hits: [FindHit], _ words: St
       var inside = write(words.0, words.1, x.children)[...]
       var before: [Unit] = [], after: [Unit] = []
       if bare, words.0 < words.1, gone.intersects(integersIn: words.0..<words.1) {
-        // no letters left: no marks; and no space at their ends
+        // no letters left: no marks; and no space at their ends (a code may have had one there: that stays)
+        let (first, last) = (isJSSpace(s.character(at: words.0)), isJSSpace(s.character(at: words.1 - 1)))
         if inside.allSatisfy({ isJSSpace($0.c) }) { out += inside; continue }
         // (written anew there: what stayed is in the order it was)
-        while isJSSpace(inside.first!.c) { before.append(Unit(c: inside.removeFirst().c, at: nil)) }
-        while isJSSpace(inside.last!.c) { after.append(Unit(c: inside.removeLast().c, at: nil)) }
+        while !first, isJSSpace(inside.first!.c) { before.append(Unit(c: inside.removeFirst().c, at: nil)) }
+        while !last, isJSSpace(inside.last!.c) { after.append(Unit(c: inside.removeLast().c, at: nil)) }
       }
       out += before + copy(x.range.location, words.0) + inside + copy(words.1, at) + after
     }

@@ -151,6 +151,13 @@ func registerFindTests() {
     let c = replaceAll("甲", with: "|", in: ParsedText("x\n\n| 名 |\n|---|\n| 甲 |"))!
     try equal(c.place.cell, CellPlace(table: 3, row: 1, column: 0))
   }
+  check("replace: spaces a code begins or ends with stay in it") {
+    try all("`字\t`词", "字", "新", "`新\t`词")
+    try all("` 字`词", "字", "新 ", "` 新`  词".replacingOccurrences(of: "  ", with: " "))
+    try all("é```一段字](x新\t```mermaid", "字", "**字**", "é```一段**字**](x新\t```mermaid")
+    try all("` 甲 字`", "字", "", "` 甲` ")
+    try all("| `字 ` |\n| --- |", "字", "新", "| `新 ` |\n| --- |")
+  }
   check("replace: one of them") {
     let s = "甲**甲**甲", p = ParsedText(s), hits = find("甲", in: p)
     try equal(hits.map { done(replace($0, with: "乙", in: p), s) }, ["乙**甲**甲", "甲**乙**甲", "甲**甲**乙"])
