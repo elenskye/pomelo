@@ -318,6 +318,22 @@ func registerFindingTests() {
     n = try next("甲甲甲 甲", "甲甲", "甲", from: 0, all: true)
     try equal(n.0, "甲甲 甲")
   }
+  check("finding: folds opened by ⌘G from the text are folded again too") {
+    let r = Rig("甲\n# 一\n甲\n# 二\n甲\n# 三\n尾", at: 0)
+    r.editor.folds = [2, 8]
+    r.editor.find()
+    r.ask("甲")
+    r.window.makeFirstResponder(r.t)
+    r.editor.findNext(true)
+    r.editor.findNext(true)
+    try equal(r.t.place.selection.location, 6)
+    r.editor.findNext(true)
+    try equal(r.t.place.selection.location, 12)
+    try equal(r.editor.folds, [])
+    r.editor.closeFind()
+    try equal(r.editor.folds, [2], "not the one the caret is in")
+    try equal(r.t.place.selection, NSRange(location: 12, length: 1))
+  }
   check("finding: the system's own actions") {
     let r = Rig("甲乙甲", at: 0)
     r.go(0, 1)

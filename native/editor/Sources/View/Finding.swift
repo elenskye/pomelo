@@ -62,6 +62,7 @@ extension EditorView: FindBarTarget {
     let hit = search.hits[i]
     search.current = i
     search.from = hit.range.location
+    if finding { opened(text.folded(around: hit.range)) }
     text.go(place(of: hit))
     document.history.cut()
     if finding {
@@ -189,9 +190,12 @@ extension EditorView: FindBarTarget {
     bar?.show(count: search.hits.count, current: search.current.map { $0 + 1 })
     guard let i = search.current else { text.look(nil); return light() }
     let hit = search.hits[i], opened = text.look(hit.range, cell: hit.cell != nil)
-    if !opened.isEmpty { search.opened.at = Array(Set(search.opened.at + opened)).sorted() }
+    self.opened(opened)
     light()
     show(hit)
+  }
+  private func opened(_ folds: [Int]) {
+    if !folds.isEmpty { search.opened.at = Array(Set(search.opened.at + folds)).sorted() }
   }
   /// The text changed (called while it is being shown).
   func searchMoved(_ step: TextStep) {

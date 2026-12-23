@@ -250,11 +250,13 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if wantedReveal(at) != reveal { rebuild(0..<0, at) }
   }
 
+  /// The lines `r` is folded at.
+  func folded(around r: NSRange) -> [Int] { folding.around(r, document.parsed) }
   /// Show this hit (in a cell: only what it is folded in opens). Which lines had to be unfolded.
   @discardableResult func look(_ r: NSRange?, cell: Bool = false) -> [Int] {
     guard !held, !frozen else { return [] }
     looking = cell ? nil : r
-    let shut = r.map { folding.around($0, document.parsed) } ?? []
+    let shut = r.map(folded(around:)) ?? []
     if unfold(shut) || wantedReveal(place) != reveal { rebuild(0..<0, place) }
     return shut
   }
