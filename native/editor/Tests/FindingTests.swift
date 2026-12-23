@@ -360,6 +360,19 @@ func registerFindingTests() {
     try expect(a == nil && b == nil, "the box's fields")
     try expect(c == nil && d == nil, "the bar's fields")
   }
+  check("link box: the pencil in a cell stays while its box is open") {
+    let r = Rig("| [甲](abc.pdf) 乙 |\n| --- |", at: 0)
+    r.go(CellPlace(table: 0, row: 0, column: 0), 3, 0)
+    let link = linkRange(r.d.parsed, 6)!
+    r.editor.askLink(link)
+    r.settle(0.02)
+    try expect(r.editor.linkBox!.holdsKeys && r.editor.pencilRect(link) != nil, "open")
+    r.editor.linkBox!.dismiss()
+    r.settle(0.02)
+    try expect(r.window.firstResponder === r.cell && r.editor.pencilRect(link) != nil, "closed: the cell's caret is at it")
+    r.go(CellPlace(table: 0, row: 0, column: 0), 15, 0)
+    try expect(r.editor.pencilRect(link) == nil, "gone with the caret")
+  }
   check("finding: the system's own actions") {
     let r = Rig("甲乙甲", at: 0)
     r.go(0, 1)

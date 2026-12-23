@@ -114,6 +114,8 @@ final class CellTextView: NSTextView {
 
   /// (the mouse is selecting)
   var still = false { didSet { if oldValue, !still { dress() } } }
+  /// While the keyboard is in the box of a link (in the text): it shows as if the caret were in it.
+  var looking: Int? { didSet { if looking != oldValue { dress() } } }
   /// As the body's: the marks at the ends of the selection show, the others are hidden. Not while something isn't in the text.
   func dress() {
     guard let c = at, !still, !hasMarkedText(), before == nil, settling || revision == document.revision, same(string, text.words) else { return }
@@ -124,7 +126,7 @@ final class CellTextView: NSTextView {
     if window?.firstResponder === self, window?.isKeyWindow != false {
       let s = place.selection
       reveal.ends = s.length == 0 ? [s.location] : [s.location, NSMaxRange(s)]
-    }
+    } else if let looking { reveal.ends = [looking] }
     let look = styler.cell(cell, head: c.row == 0, align: tables?.alignment(c), width: tables?.width(c), reveal: reveal, at: span.location)
     var changed = false
     let tall = measuredHeight()
