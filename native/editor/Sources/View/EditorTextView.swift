@@ -47,7 +47,12 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   var lostFocus: (() -> Void)?
   var pending: Bool { unsettled != nil || hasMarkedText() }
   @discardableResult override func shouldChangeText(in r: NSRange, replacementString s: String?) -> Bool {
-    isEditable && super.shouldChangeText(in: r, replacementString: s)
+    if isEditable { begin() }
+    return isEditable && super.shouldChangeText(in: r, replacementString: s)
+  }
+  override func shouldChangeText(inRanges r: [NSValue], replacementStrings s: [String]?) -> Bool {
+    if isEditable { begin() }
+    return super.shouldChangeText(inRanges: r, replacementStrings: s)
   }
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
@@ -80,6 +85,10 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private var dropping = false
   /// Where the caret was when what isn't settled yet began.
   private var before: Place?
+  /// The system is about to write: it may have moved the selection by the time it says so.
+  private func begin() {
+    if unsettled == nil, !hasMarkedText() { before = tables?.active == nil ? place : tables?.cell.place }
+  }
 
   init(_ document: EditorDocument, theme: Theme = Theme()) {
     self.document = document
@@ -174,6 +183,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private func select(from a: Int, to h: Int, affinity: NSSelectionAffinity = .downstream, keepGoal: Bool = false, exact: NSRange? = nil) {
     let g = goalX
     self.exact = exact
+    if unsettled == nil, typing == 0 { before = nil }
     ours += 1
     (anchor, head) = (a, h)
     super.setSelectedRanges([NSValue(range: NSRange(location: min(a, h), length: abs(a - h)))], affinity: affinity, stillSelecting: false)
@@ -192,6 +202,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if r.length > 0, r.location == anchor { head = NSMaxRange(r) } else if r.length > 0, NSMaxRange(r) == anchor { head = r.location } else { (anchor, head) = (r.location, NSMaxRange(r)) }
     if typing > 0 || hasMarkedText() || stillSelecting { return }
     document.history.cut()
+    if unsettled == nil { before = nil }
     settleSelection()
   }
 
@@ -619,6 +630,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     guard ours == 0, mask.contains(.editedCharacters) else { return }
     let was = NSRange(location: range.location, length: range.length - delta)
     guard let u = unsettled else {
+      if before == nil { begin() }
       unsettled = (was, range)
       return
     }
@@ -709,7 +721,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   /// The system types (or an IME composes) inside `run`.
   private func system(_ run: () -> Void) {
-    if unsettled == nil { before = place }
+    begin()
     typing += 1
     run()
     typing -= 1

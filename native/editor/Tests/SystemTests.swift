@@ -73,4 +73,23 @@ func registerSystemTests() {
     try expect(!r.d.history.canUndo && !r.t.pending && r.t.place.selection == NSRange(location: 1, length: 0), "\(r.t.place)")
     try r.check("the same")
   }
+  check("system: the selection is the one from before it wrote, not taken or taken back") {
+    let text = "丁\n\(table)\n乙"
+    let r = Rig(text, at: 0)
+    r.t.selectAll(nil)
+    let n = r.t.length, before = r.t.place
+    try untouched(r, "not taken") { system(r, [(NSRange(location: 0, length: n), plain("丁\n\(mark)\n后面"))], caret: 99) }
+    system(r, [(NSRange(location: 0, length: n), plain("new"))], caret: 99)
+    try equal(r.d.string, "new")
+    r.undo()
+    try equal(r.t.place, before)
+    try r.check("taken back")
+    // (a question nothing came of is forgotten)
+    r.t.shouldChangeText(in: NSRange(location: 0, length: 1), replacementString: "x")
+    r.go(1)
+    r.t.textStorage!.replaceCharacters(in: NSRange(location: 0, length: 1), with: "戊")
+    r.t.didChangeText()
+    r.undo()
+    try equal(r.t.place.selection, NSRange(location: 1, length: 0))
+  }
 }
