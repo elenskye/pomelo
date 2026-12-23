@@ -259,6 +259,15 @@ func registerSystemTests() {
     try equal(r.t.string, "# A")
     try expect(r.t.previews().isEmpty && r.t.under.isEmpty, "\(r.t.under)")
   }
+  check("light, dark: a view knows from the start (nobody says so when it is as the system is)") {
+    let app = NSApplication.shared, was = app.appearance
+    defer { app.appearance = was }
+    for (look, dark) in [(NSAppearance.Name.darkAqua, true), (.aqua, false), (.darkAqua, true)] {
+      app.appearance = NSAppearance(named: look)
+      let r = Rig("$$x$$\n\na")
+      try equal(r.t.drawings.dark, dark, "\(look.rawValue)")
+    }
+  }
   check("system: two places at once: what stands between stays to the letter") {
     let text = "a\n\n1. A\n8. B\n\nb"
     for how in 0..<4 {
