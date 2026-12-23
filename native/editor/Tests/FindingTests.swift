@@ -349,6 +349,17 @@ func registerFindingTests() {
     r.go(c, 3, 0)
     try expect(pencil() && lit(4) && !lit(1), "and back")
   }
+  check("link box, find bar: nothing of them stays behind") {
+    weak var box: LinkBox?, bar: FindBar?
+    weak var a: BarField?, b: BarField?, c: BarField?, d: BarField?
+    autoreleasepool {
+      let x = LinkBox(theme: Theme()), y = FindBar(theme: Theme(), target: EditorView(EditorDocument("")))
+      (box, bar, a, b, c, d) = (x, y, x.title, x.address, y.query, y.replacement)
+    }
+    try expect(box == nil && bar == nil, "the cards")
+    try expect(a == nil && b == nil, "the box's fields")
+    try expect(c == nil && d == nil, "the bar's fields")
+  }
   check("finding: the system's own actions") {
     let r = Rig("甲乙甲", at: 0)
     r.go(0, 1)

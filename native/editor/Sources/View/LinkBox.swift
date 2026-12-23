@@ -19,7 +19,7 @@ final class LinkBox: BarCard {
       addSubview(f)
       marks[i].frame = NSRect(x: 8, y: 11 + 32 * CGFloat(i), width: 16, height: 16)
       marks[i].toolTip = i == 0 ? "标题" : "地址"
-      f.editor.key = { [weak self] e in self?.key(e, in: f) ?? false }
+      f.editor.key = { [weak self, weak f] e in if let self, let f { return self.key(e, in: f) }; return false }
       // (asked a turn later: in the middle of a move the window has the keyboard for a moment)
       f.editor.left = { [weak self] in
         DispatchQueue.main.async { if let self, !self.holdsKeys { self.dismiss() } }
