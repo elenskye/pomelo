@@ -541,7 +541,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
     let shows = !spots.isEmpty || !rooms.isEmpty || !touched.isEmpty || under != before
     if shows { displayVersion += 1 }
-    let top = shows && anchored && lines.isEmpty ? topWords(old) : nil
+    let top = shows && anchored && lines.isEmpty ? topWords(old) : nil, short = shows && lines.isEmpty ? (enclosingScrollView as? EditorView)?.stillShort : nil
     let affinity = selectionAffinity
     // (what the system typed is in the storage already)
     let typed = s.length - old.shown(was.length)
@@ -573,7 +573,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       super.setSelectedRanges([NSValue(range: r)], affinity: affinity, stillSelecting: false)
     }
     ours -= 1
-    if let top { putBack(top) }
+    if let short { (enclosingScrollView as? EditorView)?.scroll(to: short) } else if let top { putBack(top) }
     // (marks that show may take a line more)
     if lines.isEmpty { if shows { tablesChanged?() } else { tables?.follow() } }
   }
@@ -752,7 +752,16 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       let pieces = rewritten(had, new).map { TableChange.Piece(range: NSRange(location: old.location + $0.range.location, length: $0.range.length), text: $0.text) }
       return document.edit(pieces, selection: caretAt, before: was)
     }
-    document.edit(TextEdit(range: old, text: new, selection: caretAt), u.new.length == 0 ? .delete : .type, before: was)
+    // (it may name a whole line for one letter: what stood on both sides of the caret, and still does, isn't part of the edit)
+    let (h, n) = (had as NSString, new as NSString)
+    let ahead = min(max(0, was.selection.location - old.location), at, h.length), behind = min(max(0, NSMaxRange(old) - NSMaxRange(was.selection)), n.length - at, h.length)
+    var a = 0, b = 0
+    while a < ahead, h.character(at: a) == n.character(at: a) { a += 1 }
+    while b < behind, b < h.length - a, b < n.length - a, h.character(at: h.length - 1 - b) == n.character(at: n.length - 1 - b) { b += 1 }
+    if a > 0, h.character(at: a - 1) & 0xFC00 == 0xD800 { a -= 1 }
+    if b > 0, h.character(at: h.length - b) & 0xFC00 == 0xDC00 { b -= 1 }
+    let e = TextEdit(range: NSRange(location: old.location + a, length: h.length - a - b), text: n.substring(with: NSRange(location: a, length: n.length - a - b)), selection: caretAt)
+    document.edit(e, u.new.length == 0 ? .delete : .type, before: was)
   }
 
   /// What the system wrote over `old` can't be taken: the text as it is shows again.

@@ -66,7 +66,7 @@ final class EditorHost: NSView {
   func fresh() {
     asked = [:]
     editor.arrivals.clear()
-    editor.places.waiting = nil
+    (editor.places.waiting, editor.places.short) = (nil, nil)
   }
   /// The article's attachments: `{name: path}`, null for one that isn't on this Mac.
   func give(_ p: UnsafePointer<UInt8>?, _ n: Int) {

@@ -3,6 +3,8 @@
 // - Asking changes nothing: what is being composed stays so, and doesn't count.
 // - Putting back never takes the keyboard. First the folds, then the caret, last the scrolling, which waits (`Places.waiting`)
 //   until the view has its size: how lines break is the width's. Asked meanwhile, the line waited for is the answer.
+// - What isn't drawn yet is lower than it will be: near the end the window may not get as far down as it was. It goes on when
+//   drawings come (`Places.short`), unless the caret, the text or the window was moved meanwhile.
 // - In another text (`same` false, or not as long) only the caret and the line are tried, as whole characters in it.
 import AppKit
 
@@ -29,6 +31,8 @@ struct Spot: Codable, Equatable {
 final class Places: NSObject {
   /// To be scrolled to, in this revision of the text.
   var waiting: (spot: Spot, revision: Int)?
+  /// As far down as the window got, on its way to `spot`.
+  var short: (spot: Spot, revision: Int, place: Place, y: CGFloat)?
   /// The text has stood still for `pause` since it was scrolled.
   var moved: (() -> Void)?
   var pause: TimeInterval = 1
@@ -69,6 +73,8 @@ extension EditorView {
     if let w = places.waiting, w.revision == document.revision {
       (s.top, s.part) = (w.spot.top, w.spot.part)
       if s.cell != nil { s.x = w.spot.x }
+    } else if let w = stillShort {
+      (s.top, s.part) = (w.top, w.part)
     } else {
       (s.top, s.part) = text.topLine()
     }
@@ -99,7 +105,18 @@ extension EditorView {
     places.waiting = nil
     guard w.revision == document.revision else { return }
     tables.active?.grid.scroll(to: CGFloat(w.spot.x))
-    text.scroll(NSPoint(x: contentView.bounds.minX, y: text.height(of: w.spot.top, CGFloat(w.spot.part))))
+    scroll(to: w.spot)
+  }
+  /// The line the window is still on its way to.
+  var stillShort: Spot? {
+    guard let w = places.short, w.revision == document.revision, w.place == text.place, abs(w.y - contentView.bounds.minY) < 0.5 else { return nil }
+    return w.spot
+  }
+  func scroll(to spot: Spot) {
+    let y = text.height(of: spot.top, CGFloat(spot.part))
+    text.scroll(NSPoint(x: contentView.bounds.minX, y: y))
+    let got = contentView.bounds.minY
+    places.short = y - got > 1 ? (spot, document.revision, text.place, got) : nil
   }
 }
 

@@ -853,7 +853,7 @@ private final class Long {
     settle()
     warm()
     r.t.layout.ensureLayout(for: r.t.textContainer!)
-    let was = r.d.string, spot = r.editor.spot()
+    let was = r.d.string, spot = r.editor.spot(), y = r.editor.contentView.bounds.minY
     if let bad = load(other, nil) { return fail(bad) }
     if !same(r.d.string, other) { return fail("the other one isn't there") }
     r.go(4)
@@ -862,7 +862,9 @@ private final class Long {
     if chance(2) { r.compose("pin") }
     if let bad = load(was, spot) { return fail(bad) }
     let now = r.editor.spot()
-    if !near(now, spot) { return fail("it was left at \(spot), is at \(now)") }
+    // (a line with hidden marks in it is told by one of its letters or another, as it was laid out)
+    let still = abs(r.editor.contentView.bounds.minY - y) <= 1 && now.at == spot.at && now.len == spot.len && now.cell == spot.cell && now.folds == spot.folds && abs(now.x - spot.x) < 1
+    if !near(now, spot), !still { return fail("it was left at \(spot), is at \(now)") }
     opened(was)
     return .nothing
   }
@@ -928,7 +930,7 @@ private final class Long {
       } else {
         // (the first of the letters can make the line a row of the table over it: the others go behind that)
         let row = r.d.parsed.lines[head].kind == .tableRow(head: false) && was.lines[head].kind != .tableRow(head: false) && mid.contains(rest)
-        try expect(mid.utf16.count >= first.utf16.count + rest.utf16.count && numberless(mid).hasPrefix(numberless(first)) && (row || mid.hasSuffix(rest)), "beside \(at)\n    want \(first.debugDescription) … \(rest.debugDescription)\n    got  \(mid.debugDescription)")
+        try expect(mid.utf16.count >= first.utf16.count + rest.utf16.count && (mid.hasPrefix(first) || numberless(mid).hasPrefix(numberless(first))) && (row || mid.hasSuffix(rest)), "beside \(at)\n    want \(first.debugDescription) … \(rest.debugDescription)\n    got  \(mid.debugDescription)")
       }
     case .gone(let at):
       let (x, y) = wide(was, was.lineIndex(at: at.location), was.lineIndex(at: NSMaxRange(at)))
@@ -1014,6 +1016,8 @@ private final class Long {
     defer { q.editor.renders = Renders(nil); renders.arrived = told }
     let spot = r.editor.spot()
     q.editor.restore(spot)
+    // (at the end, a picture over it not kept any more: it gets there when that is drawn again)
+    if q.editor.stillShort != nil { while !source.isEmpty { source.hand(0) }; q.settle() }
     if cell == nil, r.t.resting != nil { q.t.go(r.t.place, stay: true) }
     try expect(near(q.editor.spot(), spot), "\(what): opened again at \(q.editor.spot()), was at \(spot)")
     // (scrolled into the margin over the first line only: at the start)

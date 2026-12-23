@@ -370,6 +370,37 @@ func registerPlaceTests() {
     try expect(r.input === r.cell && r.cell.place == Place(selection: NSRange(location: 7, length: 0), cell: CellPlace(table: 4, row: 0, column: 0)), "\(r.cell.place)")
     try r.once(s)
   }
+  check("places: left at the end, opened before its pictures are drawn: the window goes on down as they come") {
+    let text = (0..<40).map { "第 \($0) 段，写几个字。" }.joined(separator: "\n\n") + (0..<4).map { "\n\n```mermaid\ngraph TD\nA-->B\($0)\n```\n\n图 \($0)" }.joined()
+    func open(_ delay: TimeInterval) -> Rig {
+      let r = Rig(text, at: 0)
+      r.drawing(delay: delay)
+      r.editor.setFrameSize(NSSize(width: 700, height: 500))
+      return r
+    }
+    let r = open(0)
+    r.settle()
+    r.t.scroll(NSPoint(x: 0, y: 1e6)); r.settle(); r.t.scroll(NSPoint(x: 0, y: 1e6)); r.settle()
+    let y = r.editor.contentView.bounds.minY, spot = r.editor.spot()
+    for how in ["left alone", "scrolled", "the caret moved", "written in"] {
+      let q = open(0.05), clip = q.editor.contentView
+      q.editor.restore(spot)
+      let first = clip.bounds.minY
+      try expect(first < y - 20, "it can't get there yet: \(first) of \(y)")
+      if how != "written in" { try expect(q.editor.spot().top == spot.top, "asked meanwhile it is the line it goes to") }
+      if how == "scrolled" { q.t.scroll(NSPoint(x: 0, y: first - 60)) }
+      if how == "the caret moved" { q.t.go(Place(selection: NSRange(location: 3, length: 0))); q.t.scroll(NSPoint(x: 0, y: first)) }
+      if how == "written in" { q.type("字"); q.t.scroll(NSPoint(x: 0, y: first)) }
+      let top = q.editor.spot()
+      q.settle()
+      if how == "left alone" {
+        try expect(abs(clip.bounds.minY - y) <= 1, "\(how): \(clip.bounds.minY), was at \(y)")
+      } else {
+        try equal(q.editor.spot().top, top.top, "\(how): the line at the top stays")
+      }
+      try q.check(how)
+    }
+  }
   check("lists: what is typed, pasted or dropped into a number stays, the list goes on from it") {
     let text = "1. 甲\n2. 乙\n3. 字\n4. 尾"
     func at(_ i: Int) -> Rig { let r = Rig(text, at: 0); r.go(i); return r }
@@ -382,6 +413,19 @@ func registerPlaceTests() {
       if typed == "1" { try equal(r.d.string, "1. 甲\n2. 乙\n13. 字\n4. 尾", "the others are as they were") }
       while r.d.string != text, !r.d.history.past.isEmpty { r.undo() }
       try equal(r.d.string, text, "\(typed.debugDescription) undone")
+    }
+    // the last line, nothing behind it: the system names the whole line for one letter
+    for text in ["8. 甲\n9. 乙", "写\n\n8. 甲\n9. 乙", "8. 甲\n9. 👩🏽‍💻"] {
+      for (typed, want) in [("1", "19. "), ("1.", "1.9. "), ("1. ", "9. 9. "), ("👩🏽‍💻", "👩🏽‍💻9. ")] {
+        let r = Rig(text, at: 0), start = (text as NSString).range(of: "9.").location
+        r.go(start)
+        r.type(typed)
+        try expect(r.d.string.components(separatedBy: "\n").last!.hasPrefix(want), "\(typed.debugDescription) before the last of \(text.debugDescription): \(r.d.string.debugDescription)")
+        try expect(r.d.string.hasSuffix(String(text.last!)), r.d.string)
+        try r.check(typed)
+        while r.d.string != text, !r.d.history.past.isEmpty { r.undo() }
+        try equal(r.d.string, text, "\(typed.debugDescription) undone")
+      }
     }
     // composed, pasted
     var r = at(10)
