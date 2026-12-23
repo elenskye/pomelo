@@ -283,7 +283,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       s.endEditing()
     }
     ours -= 1
-    rooms = map.pieces.map { s.attribute(.attachment, at: map.display($0.source.location), effectiveRange: nil) as? NSTextAttachment }
+    nameRooms()
     if let place { go(place) }
     showMarks()
     tablesChanged?()
@@ -320,13 +320,11 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let style = NSMutableParagraphStyle()
     style.firstLineHeadIndent = styler.theme.gutter
     if at + 1 < s.length { put([.paragraphStyle: style, .font: styler.theme.body(), .foregroundColor: styler.theme.text], NSRange(location: at + 1, length: 1)) }
-    if let a = s.attribute(.attachment, at: at, effectiveRange: nil) as? NSTextAttachment, a.attachmentCell?.cellSize() == size {
+    if let a = room(at), a.size == size {
       // (the same one stays, its look put right: a line written right beside it lent it its own)
       return put([.attachment: a, .paragraphStyle: style, .font: styler.theme.body()], NSRange(location: at, length: 1))
     }
-    let a = NSTextAttachment(data: nil, ofType: nil)
-    a.attachmentCell = TableRoom(size)
-    s.setAttributes([.attachment: a, .paragraphStyle: style, .font: styler.theme.body()], range: NSRange(location: at, length: 1))
+    s.setAttributes([.attachment: Room(.table, p.starts[p.blocks[b].lines.lowerBound], size), .paragraphStyle: style, .font: styler.theme.body()], range: NSRange(location: at, length: 1))
   }
   /// The tables' sizes changed without the text's lines changing.
   func resizeTables() {
@@ -366,18 +364,30 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let was = before ?? place
     let caret = selectedRange().location
     // the caret is in or right after what was typed: as far from its start as it stands now
-    let (new, at) = written(u.new, caret: caret)
+    guard let (new, at) = written(u.new, over: old, caret: caret) else { return restore(old, was) }
     log?("settle \(old) → \(new.debugDescription)")
     document.edit(TextEdit(range: old, text: new, selection: NSRange(location: old.location + at, length: 0)), u.new.length == 0 ? .delete : .type, before: was)
   }
 
-  /// Each table's attachment, in the order of `map.pieces`: a table is known by it wherever the system puts it.
-  private var rooms: [NSTextAttachment?] = []
-  private func isTable(_ d: Int) -> Bool { d >= 0 && d < length && shown.character(at: d) == 0xFFFC && textStorage!.attribute(.attachment, at: d, effectiveRange: nil) != nil }
+  /// What the system wrote over `old` can't be taken: the text as it is shows again.
+  private func restore(_ old: NSRange, _ was: Place) {
+    log?("not taken: \(old)")
+    let line = document.parsed.lineIndex(at: old.location), last = document.parsed.lineIndex(at: NSMaxRange(old))
+    documentChanged(line..<last + 1, place: was)
+  }
+  private func room(_ d: Int) -> Room? { d >= 0 && d < length && shown.character(at: d) == 0xFFFC ? textStorage!.attribute(.attachment, at: d, effectiveRange: nil) as? Room : nil }
+  /// Every room says which block it stands for now.
+  private func nameRooms() {
+    for q in map.pieces { room(map.display(q.source.location))?.at = q.source.location }
+  }
+  private func isTable(_ d: Int) -> Bool { room(d) != nil }
   /// What `r` of the storage says in the text, tables as their Markdown, each on lines of its own whatever is put beside it;
-  /// and how far into that the caret is.
-  private func written(_ r: NSRange, caret: Int) -> (String, Int) {
+  /// and how far into that the caret is. `old`: where that was in the text. nil: a table there is known no more (the system
+  /// wrote it back as a bare character) or stands there twice; which is which is never guessed.
+  private func written(_ r: NSRange, over old: NSRange, caret: Int) -> (String, Int)? {
     if r.length == 0 { return (joins(r) ? "\n" : "", 0) }
+    var left = Set(map.pieces.lazy.filter { $0.source.location >= old.location && NSMaxRange($0.source) <= NSMaxRange(old) }.map(\.source.location))
+    var bare = false
     var out = "", at: Int?
     var line = r.location == 0 || shown.character(at: r.location - 1) == 10
     var from = r.location
@@ -387,13 +397,16 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       if to > from { line = shown.character(at: to - 1) == 10 }
     }
     if isTable(r.location - 1), shown.character(at: r.location) != 10 { out = "\n"; line = true }
-    for d in r.location..<NSMaxRange(r) where isTable(d) {
+    for d in r.location..<NSMaxRange(r) where shown.character(at: d) == 0xFFFC {
+      // (the character itself, written in the text)
+      guard textStorage!.attribute(.attachment, at: d, effectiveRange: nil) != nil else { bare = true; continue }
+      guard let a = room(d), left.remove(a.at) != nil, let q = map.pieces.first(where: { $0.source.location == a.at }) else { return nil }
       words(d)
       from = d + 1
-      guard let a = textStorage!.attribute(.attachment, at: d, effectiveRange: nil) as? NSTextAttachment, let i = rooms.firstIndex(where: { $0 === a }) else { continue }
-      out += (line ? "" : "\n") + document.text.substring(with: map.pieces[i].source)
+      out += (line ? "" : "\n") + document.text.substring(with: q.source)
       if d + 1 < length, shown.character(at: d + 1) != 10 { out += "\n"; line = true } else { line = false }
     }
+    if bare, !left.isEmpty { return nil }
     words(NSMaxRange(r))
     let after = out.utf16.count
     if isTable(NSMaxRange(r)), !line { out += "\n" }
@@ -515,9 +528,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       before = nil
       return go(was)
     }
-    let old = map.source(u.old)
-    let line = document.parsed.lineIndex(at: old.location), last = document.parsed.lineIndex(at: NSMaxRange(old))
-    documentChanged(line..<last + 1, place: was)
+    restore(map.source(u.old), was)
   }
 
   @objc func undo(_ sender: Any?) {
@@ -809,7 +820,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let length = document.text.length
     let cellTable = tables?.active.flatMap { active in map.pieces.first { $0.source.location == active.place.table } }
     if let u = unsettled {
-      let old = map.source(u.old), (new, offset) = written(u.new, caret: hit.0)
+      let old = map.source(u.old), (new, offset) = written(u.new, over: old, caret: hit.0) ?? (document.text.substring(with: old), 0)
       if hit.0 >= NSMaxRange(u.new) {
         source = map.source(hit.0 - u.new.length + u.old.length) + new.utf16.count - old.length
       } else if hit.0 >= u.new.location {
@@ -934,15 +945,28 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   override func pasteAsPlainText(_ sender: Any?) { paste(sender) }
 }
 
-/// The room a table takes in the text; Table/ draws over it.
-final class TableRoom: NSTextAttachmentCell {
+/// The room a block takes in the text; Table/ draws a table over it. It says itself which block it stands for (its kind and
+/// where that starts in the text), so that is known wherever the system puts it and whatever became of the one before it.
+final class Room: NSTextAttachment {
+  let kind: DisplayMap.Kind
+  var at: Int
   let size: NSSize
-  init(_ size: NSSize) {
-    self.size = size
-    super.init(textCell: "")
+  init(_ kind: DisplayMap.Kind, _ at: Int, _ size: NSSize) {
+    (self.kind, self.at, self.size) = (kind, at, size)
+    super.init(data: nil, ofType: nil)
+    attachmentCell = Cell(size)
   }
-  required init(coder: NSCoder) { fatalError() }
-  override func cellSize() -> NSSize { size }
-  override func cellBaselineOffset() -> NSPoint { .zero }
-  override func draw(withFrame f: NSRect, in v: NSView?) {}
+  required init?(coder: NSCoder) { fatalError() }
+
+  private final class Cell: NSTextAttachmentCell {
+    let size: NSSize
+    init(_ size: NSSize) {
+      self.size = size
+      super.init(textCell: "")
+    }
+    required init(coder: NSCoder) { fatalError() }
+    override func cellSize() -> NSSize { size }
+    override func cellBaselineOffset() -> NSPoint { .zero }
+    override func draw(withFrame f: NSRect, in v: NSView?) {}
+  }
 }

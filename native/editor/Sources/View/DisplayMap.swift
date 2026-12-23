@@ -3,6 +3,7 @@
 import Foundation
 
 struct DisplayMap: Equatable {
+  enum Kind: Equatable { case table }
   struct Piece: Equatable {
     /// Its lines in the text, without the last line's break.
     var source: NSRange

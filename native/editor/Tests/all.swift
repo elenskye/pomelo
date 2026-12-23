@@ -7,4 +7,5 @@ func registerAll() {
   registerFindTests()
   registerRenderTests()
   registerBarTests()
+  registerRoomTests()
 }
