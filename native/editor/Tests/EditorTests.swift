@@ -156,7 +156,8 @@ final class Rig {
       i = min(NSMaxRange(r), NSMaxRange(s))
     }
   }
-  /// Every visual line: its box and its baseline (which glyph is its first depends on what was laid out before).
+  /// Every visual line: its box and its baseline (which glyph is its first depends on what was laid out before), to a millionth
+  /// of a point: a line that was moved has added up other numbers than one laid out there.
   var rows: [String] {
     let l = t.layout
     l.ensureLayout(for: t.textContainer!)
@@ -164,7 +165,7 @@ final class Rig {
     while g < l.numberOfGlyphs {
       var r = NSRange()
       let f = l.lineFragmentRect(forGlyphAt: g, effectiveRange: &r)
-      out.append("\(f) \(l.location(forGlyphAt: g).y)")
+      out.append(([f.minX, f.minY, f.width, f.height, l.location(forGlyphAt: g).y] as [CGFloat]).map { String(format: "%.6f", $0) }.joined(separator: " "))
       g = NSMaxRange(r)
     }
     return out

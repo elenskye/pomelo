@@ -11,10 +11,96 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
   override init() {
     super.init()
     delegate = self
-    // off: the text's height is right from the start (scrolling back to a place, the caret at the end)
     allowsNonContiguousLayout = false
   }
   required init?(coder: NSCoder) { fatalError() }
+
+  // MARK: all of it, always
+  // Laid out in one go TextKit sets every line under a change anew whenever it moved; allowed holes, it moves them. So holes
+  // are allowed once the body's characters change. But what TextKit says of places under a hole is a guess, and nobody may see
+  // one: whoever asks where something is has all of it filled first, and the view is not made as high as a guess. The places
+  // are then those of a layout made from nothing (SpeedTests). A new width takes the leave back, all of it is new then.
+
+  /// Something changed since all of it was laid out: there may be holes.
+  private var open = false
+  /// TextKit is taking a change in, or filling already: no layout may begin.
+  private var busy = false
+  /// The height the view has yet to come down to.
+  private var low: CGFloat?
+  /// To the text view there never are any holes: it would scroll by other rules.
+  override var allowsNonContiguousLayout: Bool { get { false } set { super.allowsNonContiguousLayout = newValue } }
+
+  override func processEditing(for s: NSTextStorage, edited: NSTextStorageEditActions, range: NSRange, changeInLength by: Int, invalidatedRange: NSRange) {
+    let was = busy
+    busy = true
+    if let view, super.allowsNonContiguousLayout || edited.contains(.editedCharacters) { (open, allowsNonContiguousLayout, view.isVerticallyResizable) = (true, true, false) }
+    super.processEditing(for: s, edited: edited, range: range, changeInLength: by, invalidatedRange: invalidatedRange)
+    busy = was
+  }
+  private func fill() {
+    guard open, !busy, let view, let box = textContainers.first else { return }
+    busy = true
+    super.ensureLayout(for: box)
+    let high = reach + view.textContainerInset.height * 2
+    (busy, open) = (false, false)
+    view.isVerticallyResizable = true
+    if high >= view.frame.height { return fit(high) }
+    // (one step can be several changes, a table closed and open again: lower in between, the window would be moved up. So only
+    // when all of it is asked for, or nothing goes on any more)
+    if low == nil { RunLoop.main.perform(inModes: [.common]) { [weak self] in self?.settle() } }
+    low = high
+  }
+  private func settle() {
+    fill()
+    if let low { fit(low) }
+  }
+  private func fit(_ high: CGFloat) {
+    low = nil
+    if let view { view.setConstrainedFrameSize(NSSize(width: view.frame.width, height: high)) }
+  }
+  /// No holes from here on, before the width changes: the text view compares where things were with where they are.
+  func close() {
+    guard super.allowsNonContiguousLayout, let box = textContainers.first else { return }
+    settle()
+    allowsNonContiguousLayout = false
+    super.ensureLayout(for: box)
+  }
+  /// How far down the words go, as TextKit has it for a layout in one go. (After holes it leaves out what is used under a line's
+  /// own box, the room over a heading: only the last few lines can reach furthest.)
+  var reach: CGFloat {
+    var most = extraLineFragmentRect.height > 0 ? extraLineFragmentRect.maxY : 0, g = numberOfGlyphs
+    while g > 0 {
+      var r = NSRange()
+      let f = lineFragmentRect(forGlyphAt: g - 1, effectiveRange: &r)
+      if f.maxY + theme.lineHeight() * 2 < most { break }
+      most = max(most, f.maxY, lineFragmentUsedRect(forGlyphAt: g - 1, effectiveRange: nil).maxY)
+      g = r.location
+    }
+    return most
+  }
+  override func textContainerChangedGeometry(_ box: NSTextContainer) {
+    if let view, super.allowsNonContiguousLayout { (open, low, allowsNonContiguousLayout, view.isVerticallyResizable) = (false, nil, false, true) }
+    super.textContainerChangedGeometry(box)
+  }
+  override func ensureLayout(for box: NSTextContainer) {
+    if !busy { settle() }
+    super.ensureLayout(for: box)
+  }
+  override func ensureLayout(forCharacterRange r: NSRange) { fill(); super.ensureLayout(forCharacterRange: r) }
+  override func ensureLayout(forGlyphRange r: NSRange) { fill(); super.ensureLayout(forGlyphRange: r) }
+  override func ensureLayout(forBoundingRect r: NSRect, in box: NSTextContainer) { fill(); super.ensureLayout(forBoundingRect: r, in: box) }
+  @discardableResult override func lineFragmentRect(forGlyphAt g: Int, effectiveRange r: NSRangePointer?) -> NSRect { fill(); return super.lineFragmentRect(forGlyphAt: g, effectiveRange: r) }
+  override func glyphIndex(for p: NSPoint, in box: NSTextContainer, fractionOfDistanceThroughGlyph f: UnsafeMutablePointer<CGFloat>?) -> Int { fill(); return super.glyphIndex(for: p, in: box, fractionOfDistanceThroughGlyph: f) }
+  override func characterIndex(for p: NSPoint, in box: NSTextContainer, fractionOfDistanceBetweenInsertionPoints f: UnsafeMutablePointer<CGFloat>?) -> Int { fill(); return super.characterIndex(for: p, in: box, fractionOfDistanceBetweenInsertionPoints: f) }
+  /// (Allowed holes TextKit asks this while it fills them, for what is in the window, to scroll there itself after the next
+  /// change: nothing. Where the view stands is EditorTextView's to say.)
+  override func glyphRange(forBoundingRect r: NSRect, in box: NSTextContainer) -> NSRange {
+    if busy { return NSRange() }
+    fill()
+    return super.glyphRange(forBoundingRect: r, in: box)
+  }
+  override func boundingRect(forGlyphRange g: NSRange, in box: NSTextContainer) -> NSRect { fill(); return super.boundingRect(forGlyphRange: g, in: box) }
+  override func enumerateLineFragments(forGlyphRange g: NSRange, using f: @escaping (NSRect, NSRect, NSTextContainer, NSRange, UnsafeMutablePointer<ObjCBool>) -> Void) { fill(); super.enumerateLineFragments(forGlyphRange: g, using: f) }
 
   func layoutManager(_ lm: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>, properties props: UnsafePointer<NSLayoutManager.GlyphProperty>, characterIndexes idx: UnsafePointer<Int>, font: NSFont, forGlyphRange range: NSRange) -> Int {
     guard let text = textStorage, range.length > 0 else { return 0 }

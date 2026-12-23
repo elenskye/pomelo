@@ -17,4 +17,5 @@ func registerAll() {
   registerFindingTests()
   registerViewTests()
   registerPlaceTests()
+  registerSpeedTests()
 }

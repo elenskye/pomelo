@@ -100,6 +100,7 @@ final class EditorView: NSScrollView {
   required init?(coder: NSCoder) { fatalError() }
 
   override func setFrameSize(_ s: NSSize) {
+    if window != nil, s.width != frame.width { text.layout.close() }
     super.setFrameSize(s)
     fit()
     placeBar()
