@@ -86,8 +86,18 @@ final class Rig {
   }
   var none: NSRange { NSRange(location: NSNotFound, length: 0) }
   var input: NSTextView { window.firstResponder === cell ? cell : t }
+  /// The first letter that didn't end up right before the caret, where the next one goes: `check` tells.
+  private var astray: String?
   func type(_ s: String, wait: TimeInterval = 0.1) {
-    for c in s { now += wait; d.keyStart(); input.insertText(String(c), replacementRange: none) }
+    for c in s {
+      let v = input, plain = v.selectedRange().length == 0, was = d.string
+      now += wait; d.keyStart(); v.insertText(String(c), replacementRange: none)
+      // (a number may be another by now; what makes a table is in it, the caret behind)
+      guard plain, astray == nil, input === v, !c.isNumber else { continue }
+      let shows = v.string as NSString, at = v.selectedRange().location
+      if at > 0, shows.character(at: at - 1) == 0xFFFC { continue }
+      if !shows.substring(to: at).hasSuffix(String(c)) { astray = "\(c.debugDescription) of \(s.debugDescription) isn't before the caret: \(was.debugDescription) → \(d.string.debugDescription), at \(at)" }
+    }
   }
   func compose(_ letters: String) {
     now += 0.1
@@ -112,6 +122,10 @@ final class Rig {
     // (moved along with every change, not looked for again)
     if editor.finding { try equal(editor.search.hits, find(editor.search.query, in: d.parsed), "\(what): the hits") }
     try expect(!d.text.halved, "\(what): half a letter in \(d.string.debugDescription)")
+    if let astray { throw Failure(what: "\(what): \(astray)") }
+    let caret = t.selectedRange()
+    // (only an edit may leave it in an atom)
+    if window.firstResponder === t, !t.pending, t.resting == nil { try expect(t.textStorage!.outside(caret.location) == caret.location && t.textStorage!.outside(NSMaxRange(caret)) == NSMaxRange(caret), "\(what): \(caret) ends in an atom of \(d.string.debugDescription)") }
     let p = d.parsed
     try expect(p == ParsedText(d.string), "\(what): the parsed text isn't the text's")
     var want = "", at = 0
@@ -133,7 +147,7 @@ final class Rig {
     fresh.editor.folds = editor.folds
     if let l = t.looking, window.firstResponder !== t { fresh.window.makeFirstResponder(nil); fresh.t.look(l) }
     try equal(fresh.editor.folds, editor.folds, "\(what): the folds")
-    if window.firstResponder === t { t.showMarks(); fresh.t.go(t.place) } else if window.firstResponder === cell, !cell.pending { fresh.t.go(cell.place); fresh.t.showMarks(); t.showMarks() } else { fresh.window.makeFirstResponder(nil); fresh.t.showMarks(); t.showMarks() }
+    if window.firstResponder === t { t.showMarks(); fresh.t.go(t.place, stay: t.resting != nil) } else if window.firstResponder === cell, !cell.pending { fresh.t.go(cell.place); fresh.t.showMarks(); t.showMarks() } else { fresh.window.makeFirstResponder(nil); fresh.t.showMarks(); t.showMarks() }
     try equal(t.reveal, fresh.t.reveal, "\(what): which marks show")
     let mine = rows, theirs = fresh.rows
     if let i = zip(mine, theirs).enumerated().first(where: { $0.element.0 != $0.element.1 })?.offset { throw Failure(what: "\(what): the lines\n    got  \(mine[max(0, i - 1)...i])\n    want \(theirs[max(0, i - 1)...i])\n    of   \(t.string.debugDescription)") }
@@ -676,6 +690,45 @@ func registerEditorTests() {
       try equal(r.d.string, end, "seed \(seed): all redone")
     }
   } }
+  for (kind, start) in [("the body", mixed + "\n\n    1. 字\n> [!note] 题\n> 里\n\n---\n # 一\n[ ] 二"), ("a cell", "| 甲 **乙** | `丙` 丁 |\n| --- | --- |\n| [戊](https://e.com) | 己 |")] {
+    check("random runs in \(kind): letters typed one after the other stay in that order") {
+      let bits = Array("ab字#-*+>.) [x]`~_|!$=:/（。").map(String.init) + ["1", "2", "- ", "1. ", "# ", "> ", "- [ ] ", "```", "---", "👩🏽‍💻"]
+      let keys: [Selector] = ["moveLeft:", "moveRight:", "moveUp:", "moveDown:", "moveToBeginningOfLine:", "moveToBeginningOfLine:", "moveToEndOfLine:", "deleteBackward:", "deleteForward:"].map { Selector($0) }
+      // (lists are numbered anew under the hand)
+      func masked(_ s: String) -> String { s.replacingOccurrences(of: "[0-9]+", with: "0", options: .regularExpression) }
+      var runs = 0
+      for seed in 0..<40 { try autoreleasepool {
+        var g = Seeded(UInt64(7000 + seed))
+        let r = Rig(start, at: 0)
+        for turn in 0..<40 {
+          if kind == "the body" {
+            if r.input !== r.t || Int.random(in: 0..<3, using: &g) == 0 { r.window.makeFirstResponder(r.t); r.go(r.d.parsed.starts.randomElement(using: &g)!) }
+          } else if r.input !== r.cell || Int.random(in: 0..<4, using: &g) == 0 {
+            r.editor.tables.go(CellPlace(table: 0, row: Int.random(in: 0...1, using: &g), column: Int.random(in: 0...1, using: &g)))
+            r.cell.setSelectedRange(NSRange(location: Int.random(in: 0...r.cell.string.utf16.count, using: &g), length: 0))
+          }
+          switch Int.random(in: 0..<8, using: &g) { case 0: r.undo(); case 1: r.undo(); r.redo(); case 2: r.compose("wen"); r.undo(); case 3, 4: r.key(keys.randomElement(using: &g)!); default: break }
+          let v = r.input
+          if v.selectedRange().length > 0 { v.setSelectedRange(NSRange(location: v.selectedRange().location, length: 0)) }
+          let was = r.d.string, at = v.selectedRange().location, blocks = r.t.map.pieces.count
+          var typed = ""
+          for _ in 0..<Int.random(in: 2...5, using: &g) {
+            let s = bits.randomElement(using: &g)!
+            typed += s
+            if Int.random(in: 0..<5, using: &g) == 0 { r.word("wen", s) } else { r.type(s) }
+          }
+          // (what makes a table is in it, the caret behind)
+          guard r.input === v, r.t.map.pieces.count == blocks else { continue }
+          let head = (v.string as NSString).substring(to: v.selectedRange().location)
+          runs += 1
+          try expect(masked(head).hasSuffix(masked(typed)), "seed \(seed), \(turn): \(typed.debugDescription) at \(at) of \(was.debugDescription)\n    → \(r.d.string.debugDescription)")
+          if turn % 8 == 0 { try r.check("seed \(seed), \(turn)") }
+        }
+        try r.check("seed \(seed)")
+      } }
+      try expect(runs > 1200, "only \(runs) runs")
+    }
+  }
   for part in 0..<4 { check("random \(part + 1)/4: 60 × 80 inputs, what shows as a fresh view would show it, all of it undone and redone") {
     let keys: [Selector] = ["moveLeft:", "moveRight:", "moveUp:", "moveDown:", "moveRightAndModifySelection:", "moveLeftAndModifySelection:", "moveDownAndModifySelection:", "moveToBeginningOfLine:", "moveToEndOfLine:"].map { Selector($0) }
     let edits: [Selector] = ["insertNewline:", "insertLineBreak:", "insertTab:", "insertBacktab:", "deleteBackward:", "deleteBackward:", "deleteForward:"].map { Selector($0) }

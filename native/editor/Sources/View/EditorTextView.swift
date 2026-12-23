@@ -67,6 +67,9 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private var exact: NSRange? { didSet { everything = false } }
   /// ⌘A took it, not a selection that came to be as long.
   private var everything = false
+  /// Where an edit left the caret (in the text): it stays there though that is inside an atom by now (`#` written before ` a`),
+  /// so that what is typed next stands behind what was typed last. Gone when the caret moves.
+  private(set) var resting: Int?
   var goalX: CGFloat?
   /// Its own: AppKit may hold the view a while longer than the editor does, and ask it to draw.
   var tables: Tables?
@@ -173,8 +176,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     return map.source(map.display(s)) == r ? nil : r
   }
 
-  /// Put the caret there (offsets in the text).
-  func go(_ p: Place) {
+  /// Put the caret there (offsets in the text). `stay`: exactly there, an edit left it.
+  func go(_ p: Place, stay: Bool = false) {
     if typing == 0, ours == 0, unsettled != nil { settle() }
     if unfold(folding.around(p.selection, document.parsed)) { rebuild(0..<0, place) }
     if let c = p.cell, let enterCell {
@@ -186,6 +189,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     // (a block it goes into has its places only when it is open)
     if !held, !frozen, wantedReveal(p) != reveal { rebuild(0..<0, p) }
     let r = map.display(p.selection)
+    resting = stay && r.length == 0 ? p.selection.location : nil
     select(from: p.backward ? NSMaxRange(r) : r.location, to: p.backward ? r.location : NSMaxRange(r), exact: unsaid(p.selection))
   }
 
@@ -207,6 +211,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     guard ours == 0, textStorage != nil else { return }
     goalX = nil
     exact = nil
+    if typing == 0, !hasMarkedText() { resting = nil }
     let r = selectedRange()
     // the system moved one end (its own keys that extend, a drag): the other is the anchor
     if r.length > 0, r.location == anchor { head = NSMaxRange(r) } else if r.length > 0, NSMaxRange(r) == anchor { head = r.location } else { (anchor, head) = (r.location, NSMaxRange(r)) }
@@ -219,7 +224,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// No end inside an atom; then the marks at the ends show, the others hide.
   private func settleSelection() {
     guard !hasMarkedText(), unsettled == nil else { return }
-    let a = outside(anchor), h = outside(head)
+    if anchor != head || map.source(head) != resting { resting = nil }
+    let a = resting == nil ? outside(anchor) : anchor, h = resting == nil ? outside(head) : head
     if a != anchor || h != head {
       ours += 1
       exact = nil
@@ -406,7 +412,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     before = nil
     if place != nil { _ = unfold(folding.around(at.selection, document.parsed)) }
     rebuild(lines, at)
-    if let place { go(place) }
+    if let place { go(place, stay: true) }
     showMarks()
     flush()
     tablesChanged?()
@@ -895,7 +901,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     (typing, dropping) = (typing - 1, false)
     guard let u = unsettled else {
       before = nil
-      return go(was)
+      return go(was, stay: true)
     }
     restore(map.source(u.old), was)
   }

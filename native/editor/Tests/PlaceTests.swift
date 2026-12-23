@@ -169,6 +169,93 @@ func registerPlaceTests() {
       try r.check("\(a) to \(b)")
     }
   }
+  check("typed on: what comes next stands behind it, whatever mark it makes with what was there") {
+    let there = ["# 标题", "## 标题", " 标题", "- 甲", " 甲", "* 甲", "+ 甲", "1. 甲", "9) 甲", ". 甲", "    1. 甲", "- [ ] 甲", "- [x] 甲", " [ ] 甲", "[ ] 甲", "] 甲", "> 引", "> - 引", "> # 引", "> [!note] 题\n> 里", "[!note] 题", "```\n码\n```", "``", "$$\nx\n$$", "---", "--", "***", "![](p.png)", "[^1]: 注", "| 甲 |\n| --- |", "字"]
+    let typed = ["#x", "# 一", "- ", "-x", "* 一", "1. ", "1", "- [ ] ", "> ", "```", "---", " x", "**粗**"]
+    var bad: [String] = []
+    for (i, old) in there.enumerated() { for (j, new) in typed.enumerated() { autoreleasepool {
+      // (a table is no line to write on: one of its own is made)
+      let lead = i % 2 == 0 ? "" : "头\n"
+      let rest = (old.hasPrefix("|") ? "\n" : "") + old, want = lead + new + rest, at = lead.utf16.count
+      func rig() -> Rig { let r = Rig(lead + old, at: 0); r.t.setSelectedRange(NSRange(location: at, length: 0)); return r }
+      func says(_ r: Rig, _ what: String) {
+        if r.d.string != want { bad.append("\(what) \(new.debugDescription) before \(old.debugDescription): \(r.d.string.debugDescription)") }
+      }
+      let r = rig()
+      r.type(new)
+      says(r, "typed")
+      r.undo(); r.redo(); r.type("乙")
+      if r.d.string != lead + new + "乙" + rest { bad.append("undone and again, \(new.debugDescription) before \(old.debugDescription): \(r.d.string.debugDescription)") }
+      if (i + j) % 3 == 0, new.count > 1 {
+        let cut = max(1, new.count - 2)
+        let a = String(new.prefix(cut)), b = String(new.dropFirst(cut)), p = rig()
+        p.board(a); p.t.pasteAsPlainText(nil); p.type(b)
+        says(p, "\(cut) pasted")
+        let c = rig()
+        c.word("pin", a); c.word("pin", b)
+        says(c, "\(cut) composed")
+        let g = rig()
+        g.type(a); g.compose("pin"); g.undo(); g.type(b)
+        says(g, "\(cut), a word given up")
+        let f = rig()
+        f.type(a); f.window.makeFirstResponder(nil); f.settle(0.001); f.window.makeFirstResponder(f.t); f.settle(0.001); f.type(b)
+        says(f, "\(cut), the keyboard gone and back")
+        let k = rig()
+        k.type(a + "乙"); k.key(#selector(NSResponder.deleteBackward(_:))); k.type(b)
+        says(k, "\(cut), a letter taken back")
+      }
+    } } }
+    try expect(bad.isEmpty, "\(bad.count)\n    " + bad.prefix(60).joined(separator: "\n    "))
+  }
+  check("typed on: before a folded heading; the caret inside a mark, and out of it again") {
+    let r = Rig("头\n# 一\n里\n# 二", at: 2)
+    r.editor.folds = [2]
+    r.go(2)
+    r.type("#x")
+    try equal(r.d.string, "头\n#x# 一\n里\n# 二")
+    try r.check("before a folded heading")
+    r.undo()
+    try equal(r.d.string, "头\n# 一\n里\n# 二")
+    r.type("##")
+    try equal(r.editor.folds, [2], "still a heading, still folded")
+    r.type(" x")
+    try equal(r.d.string, "头\n## x# 一\n里\n# 二")
+    try r.check("folded")
+    // drawn right behind the mark; a key goes to its ends, as does a click there
+    func rest() throws -> Rig {
+      let q = Rig(" 二\n尾", at: 0)
+      q.type("#")
+      try equal(q.t.place.selection, NSRange(location: 1, length: 0))
+      try equal(q.t.resting, 1)
+      return q
+    }
+    func x(_ q: Rig) -> CGFloat { q.t.firstRect(forCharacterRange: q.t.selectedRange(), actualRange: nil).minX }
+    for (way, to) in [("moveLeft:", 0), ("moveRight:", 2), ("moveToEndOfLine:", 3), ("moveDown:", 4)] {
+      let q = try rest(), before = x(q)
+      q.key(Selector(way))
+      try equal(q.t.place.selection, NSRange(location: to, length: 0), way)
+      try equal(q.t.resting, nil, way)
+      if to == 2 { try expect(abs(before - x(q)) < 0.01, "drawn at \(before), behind the mark \(x(q))") }
+    }
+    for (way, want) in [("deleteBackward:", " 二\n尾"), ("deleteForward:", "#二\n尾"), ("insertNewline:", "#\n 二\n尾")] {
+      let q = try rest()
+      q.key(Selector(way))
+      try equal(q.d.string, want, way)
+      try q.check(way)
+      q.type("x")
+      try q.check(way)
+      try expect(q.d.string.contains(way == "deleteBackward:" ? "x 二" : way == "deleteForward:" ? "#x二" : "\nx 二"), "\(way): \(q.d.string.debugDescription)")
+    }
+    let q = try rest()
+    q.t.setSelectedRange(NSRange(location: 1, length: 0))
+    try equal(q.t.place.selection, NSRange(location: 2, length: 0), "put there by hand: the nearer end")
+    // a picture that arrives, another light: it isn't moved
+    let p = try rest()
+    p.t.drawAnew(); p.settle(0.01)
+    try equal(p.t.place.selection.location, 1)
+    p.type("x")
+    try equal(p.d.string, "#x 二\n尾")
+  }
   check("letters: a change that would cut one takes it whole, the caret with it") {
     // (the caret as whoever cut it counts)
     for (text, pieces, caret, want, at) in [
