@@ -176,7 +176,8 @@ final class Rig {
     }
   }
   /// Every visual line: its box and its baseline (which glyph is its first depends on what was laid out before), to a millionth
-  /// of a point: a line that was moved has added up other numbers than one laid out there.
+  /// of a point: a line that was moved has added up other numbers than one laid out there. The baseline is that of the first
+  /// glyph that shows: a hidden one is said to stand now here, now there.
   var rows: [String] {
     let l = t.layout
     l.ensureLayout(for: t.textContainer!)
@@ -184,7 +185,8 @@ final class Rig {
     while g < l.numberOfGlyphs {
       var r = NSRange()
       let f = l.lineFragmentRect(forGlyphAt: g, effectiveRange: &r)
-      out.append(([f.minX, f.minY, f.width, f.height, l.location(forGlyphAt: g).y] as [CGFloat]).map { String(format: "%.6f", ($0 * 1e6).rounded() / 1e6 + 0) }.joined(separator: " ")) // (+ 0: no −0)
+      let shown = (g..<NSMaxRange(r)).first { l.propertyForGlyph(at: $0) != .null } ?? g
+      out.append(([f.minX, f.minY, f.width, f.height, l.location(forGlyphAt: shown).y] as [CGFloat]).map { String(format: "%.6f", ($0 * 1e6).rounded() / 1e6 + 0) }.joined(separator: " ")) // (+ 0: no −0)
       g = NSMaxRange(r)
     }
     return out

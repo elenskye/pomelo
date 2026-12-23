@@ -145,6 +145,20 @@ func registerPlaceTests() {
       try says("over what is composed", at: 1, "a拼😀bc") { $1.setMarkedText("pin", selectedRange: NSRange(location: 3, length: 0), replacementRange: none); $1.insertText(half("拼", 0xD83D), replacementRange: none); $1.insertText(low, replacementRange: none) }
     }
   }
+  check("place: a line that begins with hidden marks, whichever line they were laid out with") {
+    let s = String(repeating: "一行字\n", count: 30) + "\n```js\nlet a = 1\n```\n" + String(repeating: "一行字\n", count: 40), r = Rig(s, at: 0), at = (s as NSString).range(of: "js").location
+    // (the marks shown and hidden again: laid out by themselves)
+    r.go(at); r.t.showMarks(); _ = r.rows
+    r.go(0); r.t.showMarks(); _ = r.rows
+    let l = r.t.layout, line = l.lineFragmentRect(forGlyphAt: l.glyphIndexForCharacter(at: at + 2), effectiveRange: nil)
+    for y in [line.minY - 20, line.minY + 6, line.maxY + 6] {
+      scrolled(r, to: r.t.textContainerOrigin.y + y)
+      let was = r.editor.spot(), q = Rig(s, at: 0)
+      q.editor.restore(was)
+      try near(q.editor.spot(), was)
+      try expect(abs(q.editor.contentView.bounds.minY - r.editor.contentView.bounds.minY) < 1, "\(q.editor.contentView.bounds) \(r.editor.contentView.bounds)")
+    }
+  }
   check("place: the caret left in a mark by an edit is there again; ways to say so") {
     for (s, typed, more, want) in [(" 二", "#", "X", "#X 二"), ("1. 二", "1", "X", "1X1. 二"), ("# 二", "-", " ", "- # 二")] {
       let r = Rig(s, at: 0)
@@ -158,6 +172,23 @@ func registerPlaceTests() {
       q.type(more)
       try equal(q.d.string, want)
       try q.check(want)
+    }
+  }
+  check("place: what the keys do where an edit left the caret in a mark, however it came there") {
+    for how in ["typed", "composed", "pasted", "redone"] {
+      for (key, want, at) in [("deleteBackward:", " 二\n尾", 0), ("deleteForward:", "#二\n尾", 1), ("insertNewline:", "#\n 二\n尾", 2), ("insertTab:", "#\t 二\n尾", 2), ("moveToEndOfLine:", "# 二\n尾", 3), ("find", "# 二\n尾", 4)] {
+        let r = Rig(" 二\n尾", at: 0), what = "\(how), \(key)"
+        switch how {
+        case "composed": r.word("jing", "#")
+        case "pasted": r.board("#"); r.input.pasteAsPlainText(nil)
+        default: r.type("#"); if how == "redone" { r.undo(); r.redo() }
+        }
+        try equal(r.t.place.selection.location, 1, what)
+        if key == "find" { r.editor.find(); r.editor.findChanged("尾"); r.editor.closeFind() } else { r.key(Selector(key)) }
+        try equal(r.d.string, want, what)
+        try equal(r.t.place.selection.location, at, what)
+        try r.check(what)
+      }
     }
   }
   check("letters: half of one doesn't wait for the other in another place") {

@@ -211,7 +211,7 @@ private func article(_ chars: Int, _ seed: UInt64) -> String {
   return out + "\n"
 }
 private let other = "# 另一篇\n字 **粗**\n\n| 子 | 丑 |\n| --- | --- |\n| 1 | 2 |\n\n尾"
-private let pastes: [(String, String?)] = [
+let clipboards: [(String, String?)] = [
   ("新", nil), ("一\n二\n", nil), ("| 子 | 丑 |\n| --- | --- |\n| 1 | 2 |", nil), ("- 项\n  - 子项\n\n1. 数\n2. 数", nil), ("```js\nlet i = 1\n```", nil), ("# 题\n\n段 **粗** `码`\n\n> 引", nil), ("https://a.com/b|c", nil), ("a|b *c* \\", nil), ("👨‍👩‍👧e\u{301}\r\n二", nil), ("$$\nz^2\n$$", nil),
   ("粗 一 二", "<p>粗 <b>字</b> a*b</p><ol><li>一</li><li>二</li></ol>"), ("格", "<table><tr><th>甲</th><th>乙</th></tr><tr><td>a|b</td><td><b>c</b></td></tr></table>"), ("链", "<p>去 <a href=\"https://e.com/a_b\">链</a>，<i>斜</i></p>"),
 ]
@@ -574,7 +574,7 @@ private final class Long {
 
   private func paste() -> Touch? {
     focus()
-    let (words, html) = one(pastes), plain = chance(3), at = sel, c = cell
+    let (words, html) = one(clipboards), plain = chance(3), at = sel, c = cell
     say("paste \(words.debugDescription)\(plain ? " plain" : "") over \(at)")
     r.board(words, html: html)
     owed = words.contains("```") && !chance(3)
@@ -583,11 +583,13 @@ private final class Long {
     if t == nil {
       let link = !plain && words.hasPrefix("http") && at.length > 0
       let text = pasteText(pasted(from: r.t.board, plain: plain || into.plain)!, into: into)
-      // (a list where an item's words begin goes on from that item: its mark goes)
-      let p = r.d.parsed, i = p.lineIndex(at: at.location), from = p.starts[i]
-      var over = at
-      if !plain, into == .body, at.location == from + p.lines[i].head, case .list(let l) = p.lines[i].kind, l.indent == 0, p.lines[i].quote == nil, case .list = ParsedText(text).lines[0].kind { over = NSRange(location: from, length: NSMaxRange(at) - from) }
-      t = .put(over, link ? nil : text)
+      if link || plain || into != .body { t = .put(at, link ? nil : text) } else {
+        // (it stands before the line, in it or behind it, as the marks there want it; all that wasn't selected is there)
+        let p = r.d.parsed, was = r.d.string, a = p.lineIndex(at: at.location), b = p.lineIndex(at: NSMaxRange(at))
+        r.input.paste(nil)
+        if !stands(text, in: r.d.string, was, at) { return fail("something else is gone: \(difference(was, r.d.string))") }
+        return .put(NSRange(location: p.starts[a], length: p.starts[b] + p.lines[b].length - p.starts[a]), nil)
+      }
     }
     if plain { r.input.pasteAsPlainText(nil) } else { r.input.paste(nil) }
     return t

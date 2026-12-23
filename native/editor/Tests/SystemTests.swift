@@ -116,6 +116,20 @@ func registerSystemTests() {
     }
   }
   check("system: all of it written anew for one letter, folds before and behind") {
+    for n in 1...12 { for (folded, typed) in [(0, 0), (0, n + 6), (n + 6, 0)] {
+      // (the same letters on both sides of what is folded: where one was put in can't be told from the letters alone)
+      let title = "# " + String(repeating: "a", count: n), text = title + "\n密密\n" + title + "\n尾", r = Rig(text, at: 0), what = "\(n) letters, folded \(folded), typed \(typed)"
+      r.editor.folds = [folded]
+      r.go(typed + 2)
+      let s = r.t.textStorage!, d = r.t.map.display(typed + 2), over = NSRange(location: 0, length: s.length), now = (s.string as NSString).replacingCharacters(in: NSRange(location: d, length: 0), with: "a")
+      s.replaceCharacters(in: over, with: NSAttributedString(string: now, attributes: [.foregroundColor: NSColor.red]))
+      r.t.setSelectedRange(NSRange(location: d + 1, length: 0))
+      r.t.didChangeText()
+      try equal(r.d.string, (text as NSString).replacingCharacters(in: NSRange(location: typed + 2, length: 0), with: "a"), what)
+      try equal(r.editor.folds, [folded > typed ? folded + 1 : folded], what)
+      try r.check(what)
+      try r.once(text, what)
+    } }
     let text = "# a\n密\n# a\n秘\n# a\n尾"
     for folds in [[0], [6], [0, 6], [0, 6, 12]] { for (n, at) in [2, 3, 8, 9, 14, 15].enumerated() { for (put, len) in [("a", 0), ("字", 0), ("", 1), ("b", 1)] where len == 0 || n % 2 == 0 {
       let r = Rig(text, at: 0), s = r.t.textStorage!, what = "\(put.debugDescription) over \(at), \(len), folded \(folds)"
@@ -721,12 +735,18 @@ func registerSystemTests() {
           var there: [ObjectIdentifier: Int] = [:]
           for (d, p) in now.enumerated() where !ranges.contains(where: { NSLocationInRange(d, $0) }) { for case .block(let a, _, _) in p { there[ObjectIdentifier(a), default: 0] += 1 } }
           for (_, p) in meant { for case .block(let a, _, _) in p { there[ObjectIdentifier(a), default: 0] += 1 } }
-          let folds = r.t.map.pieces.contains { $0.kind == .fold && r.t.map.display($0.source.location) >= from && r.t.map.display($0.source.location) < to }
+          let folded = r.t.map.pieces.filter { $0.kind == .fold }.map { r.t.map.display($0.source.location) }.filter { (from..<to).contains($0) }, folds = !folded.isEmpty
+          // (one among letters that are only said again, before the first change or behind the last, may be left alone)
+          let said = NSMutableString(string: (s.string as NSString).substring(with: span(from, to - from)))
+          let old = Array((said as String).utf16)
+          for (x, put) in edits { said.replaceCharacters(in: span(x.location - from, x.length), with: put.string) }
+          let new = Array((said as String).utf16), ahead = zip(old, new).prefix { $0 == $1 }.count, behind = zip(old.reversed(), new.reversed()).prefix { $0 == $1 }.count
+          let over = folded.contains { $0 >= from + ahead && $0 < to - behind }
           // (two edits are told as one range, and that may reach on to the end of the line, where a fold is)
           let end = NSMaxRange((s.string as NSString).paragraphRange(for: span(to, 0))), beside = ranges.count > 1 && r.t.map.pieces.contains { $0.kind == .fold && (to..<end).contains(r.t.map.display($0.source.location)) }
           let short = r.t.map.source(all) != r.t.place.selection && from <= NSMaxRange(all) && to >= all.location
           system(r, edits, once: Bool.random(using: &g), caret: Bool.random(using: &g) ? Int.random(in: 0...n, using: &g) : nil)
-          if stranger || folds || short || there.values.contains(where: { $0 > 1 }) { try expect(same(r.d.string, was), "taken: \(what())") }
+          if stranger || over || short || there.values.contains(where: { $0 > 1 }) { try expect(same(r.d.string, was), "taken: \(what())") }
           try judge(meant, now, place, unsure: odd || bare || beside || stranger || folds || short || there.values.contains { $0 > 1 })
           if safe.location != NSNotFound, was.contains(guarded), ranges.allSatisfy({ NSMaxRange($0) < safe.location || $0.location > NSMaxRange(safe) }) {
             try expect(r.d.string.contains(guarded), "the list nobody touched: \(what())")

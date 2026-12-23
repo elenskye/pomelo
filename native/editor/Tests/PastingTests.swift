@@ -30,7 +30,7 @@ extension Rig {
 }
 
 /// Without what is written anew around words that are put in or taken out: lists' numbers, line breaks.
-func bare(_ s: String) -> String { s.filter { !$0.isNewline && !$0.isNumber } }
+func unnumbered(_ s: String) -> String { s.filter { !$0.isNewline && !$0.isNumber } }
 /// A list pasted where an empty item's words would begin.
 func goesOn(_ put: String, _ was: String, _ s: NSRange) -> Bool {
   let p = ParsedText(was), a = p.lineIndex(at: s.location), b = p.lineIndex(at: NSMaxRange(s))
@@ -40,10 +40,10 @@ func goesOn(_ put: String, _ was: String, _ s: NSRange) -> Bool {
 /// `put` pasted over `s` of `was` stands in `now` in one piece, all that wasn't selected around it in its order. (Where a list
 /// goes on from an item: that is there, and all of the list's words.)
 func stands(_ put: String, in now: String, _ was: String, _ s: NSRange) -> Bool {
-  let left = Array(bare((was as NSString).replacingCharacters(in: s, with: ""))), new = Array(bare(put)), all = Array(bare(now))
+  let left = Array(unnumbered((was as NSString).replacingCharacters(in: s, with: ""))), new = Array(unnumbered(put)), all = Array(unnumbered(now))
   if goesOn(put, was, s) {
     func within(_ x: [Character]) -> Bool { var i = x.startIndex; for c in all where i < x.count && x[i] == c { i += 1 }; return i == x.count }
-    return within(Array(bare((was as NSString).replacingCharacters(in: s, with: "")))) && within(new.filter { $0.isLetter })
+    return within(Array(unnumbered((was as NSString).replacingCharacters(in: s, with: "")))) && within(new.filter { $0.isLetter })
   }
   guard all.count == left.count + new.count else { return false }
   let same = zip(all, left).prefix { $0 == $1 }.count
@@ -277,9 +277,9 @@ func registerPastingTests() {
       let i = was.lines.indices.randomElement(using: &g)!, at = was.starts[i] + (Bool.random(using: &g) ? min(was.head(i), was.lines[i].length) : Int.random(in: 0...was.lines[i].length, using: &g))
       r.go(at, Int.random(in: 0..<3, using: &g) == 0 ? Int.random(in: 0...min(12, text.utf16.count - at), using: &g) : 0)
       guard r.input === r.t, was.into(r.t.place.selection) == .body else { return }
-      let (words, html) = pastes.randomElement(using: &g)!
+      let (words, html) = clipboards.randomElement(using: &g)!
       // (a fence that isn't closed takes all that follows)
-      guard !words.hasPrefix("http"), !words.hasPrefix("```") else { return }
+      guard !words.hasPrefix("http"), words != "```\nx" else { return }
       r.board(words, html: html)
       let s = r.t.place.selection, put = pasteText(pasted(from: r.t.board, plain: false)!, into: .body), what = "\(round): \(put.debugDescription) over \(s) of \(text.debugDescription)"
       r.input.paste(nil)
@@ -289,9 +289,9 @@ func registerPastingTests() {
       // (half a fence selected: what follows is something else)
       guard s.length == 0 || !was.lines[a...b].contains(where: \.bare) else { return }
       // the lines it didn't touch
-      var left = (0..<now.lines.count).map { bare(now.string.substring(with: now.lineRange($0))) + marked(now, $0) }[...]
+      var left = (0..<now.lines.count).map { unnumbered(now.string.substring(with: now.lineRange($0))) + marked(now, $0) }[...]
       for j in was.lines.indices where j < a || j > b {
-        let want = bare(was.string.substring(with: was.lineRange(j))) + marked(was, j)
+        let want = unnumbered(was.string.substring(with: was.lineRange(j))) + marked(was, j)
         guard let k = left.firstIndex(of: want) else { throw Failure(what: "line \(j) is another: \(said)") }
         left = left[(k + 1)...]
       }
@@ -340,6 +340,17 @@ func registerPastingTests() {
       r.board("字", html: "<p><b>字</b></p>")
       r.input.paste(nil)
       try equal(r.d.string, want)
+    }
+  }
+  check("pasting: rich text without HTML, at a caret and in code") {
+    let bold = NSAttributedString(string: "A", attributes: [.font: NSFont.boldSystemFont(ofSize: 14)])
+    for (s, at, want) in [("甲乙", 1, "甲**A**乙"), ("- 甲", 2, "- **A**甲"), ("```\n甲乙\n```", 5, "```\n甲A乙\n```")] {
+      let r = Rig(s, at: at)
+      r.board("A")
+      r.t.board.setData(bold.rtf(from: NSRange(location: 0, length: 1))!, forType: .rtf)
+      r.input.paste(nil)
+      try equal(r.d.string, want)
+      try r.once(s, want)
     }
   }
   check("pasting: ⇧⌥⌘V and the menu") {

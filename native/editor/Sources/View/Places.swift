@@ -113,8 +113,10 @@ extension EditorTextView {
     var r = NSRange(), at = document.text.length, line = last
     if last.height == 0 || y < last.minY {
       line = layout.lineFragmentRect(forGlyphAt: layout.glyphIndex(for: NSPoint(x: 0, y: y), in: box), effectiveRange: &r)
+      // (hidden marks before the first letter that shows are now of this line, now of the one above, as it was laid out)
+      let shown = (r.location..<NSMaxRange(r)).first { layout.propertyForGlyph(at: $0) != .null } ?? r.location
       // (while composing the view has letters the text hasn't)
-      at = min(at, map.source(layout.characterIndexForGlyph(at: r.location)))
+      at = min(at, map.source(layout.characterIndexForGlyph(at: shown)))
     }
     return (at, line.height > 0 ? Double(min(1, max(0, (y - line.minY) / line.height))) : 0)
   }
