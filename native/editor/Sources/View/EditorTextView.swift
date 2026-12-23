@@ -425,7 +425,10 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let want = wantedReveal(at)
     let folded = folding.at.map { p.lineIndex(at: $0) }
     let near = want.ends.compactMap { previewLines(p, p.lineIndex(at: $0)) }
-    let bad = broken(p), open = bad.union(near.map(\.lowerBound))
+    var bad = broken(p)
+    // (a picture whose file came, or went, under the hand: as it was until the hand is off)
+    if busy { bad = bad.filter { $0 >= lines.lowerBound && $0 < lines.upperBound }.union(was.broken.filter { $0 < lines.lowerBound || $0 >= edge }.map { moved($0..<$0 + 1).lowerBound }) }
+    let open = bad.union(near.map(\.lowerBound))
     let wide = column, before = under
     styler.column = wide
     under = [:]
