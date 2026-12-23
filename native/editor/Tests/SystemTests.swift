@@ -115,6 +115,23 @@ func registerSystemTests() {
       try r.once(text, what)
     }
   }
+  check("system: all of it written anew for one letter, folds before and behind") {
+    let text = "# a\n密\n# a\n秘\n# a\n尾"
+    for folds in [[0], [6], [0, 6], [0, 6, 12]] { for (n, at) in [2, 3, 8, 9, 14, 15].enumerated() { for (put, len) in [("a", 0), ("字", 0), ("", 1), ("b", 1)] where len == 0 || n % 2 == 0 {
+      let r = Rig(text, at: 0), s = r.t.textStorage!, what = "\(put.debugDescription) over \(at), \(len), folded \(folds)"
+      r.editor.folds = folds
+      r.go(at, len)
+      let d = r.t.map.display(at), over = NSRange(location: 0, length: s.length), now = (s.string as NSString).replacingCharacters(in: NSRange(location: d, length: len), with: put)
+      _ = r.t.shouldChangeText(in: over, replacementString: now)
+      s.replaceCharacters(in: over, with: NSAttributedString(string: now, attributes: [.foregroundColor: NSColor.red]))
+      r.t.setSelectedRange(NSRange(location: d + put.utf16.count, length: 0))
+      r.t.didChangeText()
+      try equal(r.d.string, (text as NSString).replacingCharacters(in: NSRange(location: at, length: len), with: put), what)
+      try equal(r.editor.folds, folds.map { $0 > at ? $0 + put.utf16.count - len : $0 }, what)
+      try r.check(what)
+      try r.once(text, what)
+    } } }
+  }
   check("system: words written straight into the storage, the keyboard gone and back") {
     let text = "甲 **乙**\n\n| 丙 |\n| --- |\n\n$$x$$\n丁"
     // (told of it, or not a word: a service, dictation, an accessibility client that knows no better)

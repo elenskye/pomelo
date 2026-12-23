@@ -697,37 +697,39 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// (the keyboard goes to the page: AppKit just drops the marking), so everything that reads or edits the text asks first.
   func settle() {
     guard !dropping, !hasMarkedText(), var u = unsettled else { return }
-    // (the system may name the whole line, its break too, for one letter: a fold there isn't written over)
-    let stood = map.text(document.text, map.source(u.old.location), map.source(NSMaxRange(u.old))) as NSString
-    while !map.folds(in: map.source(u.old)).isEmpty, u.old.length > 0, u.new.length > 0, NSMaxRange(u.new) > selectedRange().location,
-          case let c = shown.character(at: NSMaxRange(u.new) - 1), c != 0xFFFC, c == stood.character(at: u.old.length - 1) { u.old.length -= 1; u.new.length -= 1 }
+    // (the system may name whole lines, their breaks too, for one letter: a fold there isn't written over)
+    let all = map.source(u.old), before = map.text(document.text, all.location, NSMaxRange(all)), from = u.old.location, typed = selectedRange().location
+    func folds() -> Bool { u.old.length > 0 && u.new.length > 0 && !map.folds(in: map.source(u.old)).isEmpty }
+    func stood(_ d: Int, _ was: Int) -> Bool { let c = shown.character(at: d); return c != 0xFFFC && c == before.character(at: was - from) }
+    while folds(), NSMaxRange(u.new) > typed, stood(NSMaxRange(u.new) - 1, NSMaxRange(u.old) - 1) { u.old.length -= 1; u.new.length -= 1 }
+    while folds(), u.new.location < typed, stood(u.new.location, u.old.location) { u = (NSRange(location: u.old.location + 1, length: u.old.length - 1), NSRange(location: u.new.location + 1, length: u.new.length - 1)) }
     unsettled = u
     let old = map.source(u.old)
-    let was = before ?? place
+    let was = self.before ?? place
     // (folds go with what is written over them only when it is seen)
     if !map.folds(in: old).isEmpty {
       _ = unfold(folding.across(old, document.parsed))
-      return restore(old, was)
+      return restore(all, was)
     }
     // (over a selection of which it saw only a part)
     if let s = short, u.old.location <= NSMaxRange(s), NSMaxRange(u.old) >= s.location {
       _ = unfold(folding.across(was.selection, document.parsed))
-      return restore(old, was)
+      return restore(all, was)
     }
     let caret = selectedRange().location
     // the caret is in or right after what was typed: as far from its start as it stands now
-    guard let (new, at) = written(u.new, over: old, caret: caret) else { return restore(old, was) }
+    guard let (new, at) = written(u.new, over: old, caret: caret) else { return restore(all, was) }
     log?("settle \(old) → \(new.debugDescription)")
     if same(new, document.text.substring(with: old)) {
       // the text is the same, what the view has isn't: a table's line break it took, looks it wrote over
       document.history.cut()
       let put = same(shown.substring(with: u.new), map.text(document.text, old.location, NSMaxRange(old)) as String)
-      return restore(old, put ? Place(selection: NSRange(location: old.location + at, length: 0)) : was)
+      return restore(all, put ? Place(selection: NSRange(location: old.location + at, length: 0)) : was)
     }
     let had = document.text.substring(with: old), caretAt = NSRange(location: old.location + at, length: 0)
     // (what it wrote back unchanged has lost its looks too)
     let p = document.parsed
-    wrote = (p.lineIndex(at: old.location)..<p.lineIndex(at: NSMaxRange(old)) + 1, p.lines.count)
+    wrote = (p.lineIndex(at: all.location)..<p.lineIndex(at: NSMaxRange(all)) + 1, p.lines.count)
     defer { wrote = nil }
     if had.utf16.contains(10), new.utf16.contains(10) {
       let pieces = rewritten(had, new).map { TableChange.Piece(range: NSRange(location: old.location + $0.range.location, length: $0.range.length), text: $0.text) }
@@ -803,7 +805,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// No other half comes: what there is of the letter goes into the text.
   private func endHalf() {
     halves.stand(place, document.revision)
-    if halves.end() { insertText("\u{FFFD}", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+    if let r = halves.end() { insertText("\u{FFFD}", replacementRange: r) }
   }
 
   /// The system types (or an IME composes) inside `run`.
@@ -823,13 +825,18 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   override func insertText(_ string: Any, replacementRange: NSRange) {
     guard isEditable else { return }
     halves.stand(place, document.revision)
-    guard let s = halves.take((string as? NSAttributedString)?.string ?? string as? String ?? "") else { return }
+    var replacementRange = whole(replacementRange)
+    guard let s = halves.take((string as? NSAttributedString)?.string ?? string as? String ?? "", &replacementRange, caret: selectedRange()) else { return }
     guard !s.isEmpty || hasMarkedText() || selectedRange().length > 0 || replacementRange.location != NSNotFound else { return }
-    guard let replacementRange = clear(whole(replacementRange)) else { return }
+    guard let replacementRange = clear(replacementRange) else { return }
     if replacementRange.location == NSNotFound { besideTable() }
     plainTyping()
-    if !hasMarkedText(), replacementRange.location == NSNotFound, wrapSelection(s) { return }
+    if !hasMarkedText(), replacementRange.location == NSNotFound, !halves.waiting, wrapSelection(s) { return }
+    let half = halves
+    halves = Halves()
     system { super.insertText(s, replacementRange: replacementRange) }
+    halves = half
+    halves.follow(place, document.revision)
   }
   override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
     guard isEditable else { return }

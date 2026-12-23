@@ -84,7 +84,8 @@ extension EditorView {
     let cell = same ? spot.cell.map { CellPlace(table: $0.table, row: $0.row, column: $0.column) } : nil
     let place = Place(selection: NSRange(location: from, length: to - from), backward: spot.back && to > from, cell: cell)
     tables.quiet = (window?.firstResponder as? NSView)?.isDescendant(of: self) != true
-    text.go(place)
+    // (in this text the caret stood exactly there: an edit may have left it in a mark)
+    text.go(place, stay: same)
     tables.quiet = false
     var line = spot
     line.top = whole(spot.top)

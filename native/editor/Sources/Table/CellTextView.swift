@@ -257,16 +257,21 @@ final class CellTextView: NSTextView {
 
   private func endHalf() {
     halves.stand(place, document.revision)
-    if halves.end() { insertText("\u{FFFD}", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+    if let r = halves.end() { insertText("\u{FFFD}", replacementRange: r) }
   }
 
   override func insertText(_ s: Any, replacementRange r: NSRange) {
     guard isEditable else { return }
     halves.stand(place, document.revision)
-    guard let s = halves.take((s as? NSAttributedString)?.string ?? s as? String ?? "") else { return }
     let replace = tables?.picked != nil
+    var r = replace ? NSRange(location: NSNotFound, length: 0) : whole(r)
+    guard let s = halves.take((s as? NSAttributedString)?.string ?? s as? String ?? "", &r, caret: selectedRange()) else { return }
     if replace { tables?.replacePick() }
-    system { super.insertText(s, replacementRange: replace ? NSRange(location: NSNotFound, length: 0) : whole(r)) }
+    let half = halves
+    halves = Halves()
+    system { super.insertText(s, replacementRange: r) }
+    halves = half
+    halves.follow(place, document.revision)
   }
   override func setMarkedText(_ s: Any, selectedRange a: NSRange, replacementRange r: NSRange) {
     guard isEditable else { return }

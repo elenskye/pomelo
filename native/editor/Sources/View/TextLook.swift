@@ -45,6 +45,8 @@ extension NSTextStorage {
 /// for the other only where it was typed; left alone it is a `�`.
 struct Halves {
   private var first: unichar?
+  /// What the letter is to be written over, when that was said with its first half (as the view counts).
+  private var over: NSRange?
   private var spot: (NSRange, CellPlace?, Int)?
   /// Where it is typed now, in the text as it is (`revision`): a half that came anywhere else is forgotten.
   mutating func stand(_ p: Place, _ revision: Int) {
@@ -52,20 +54,29 @@ struct Halves {
     if let spot, spot != now { first = nil }
     spot = now
   }
-  /// It waits no longer. True: a half did.
-  mutating func end() -> Bool {
-    defer { first = nil }
-    return first != nil
+  var waiting: Bool { first != nil }
+  /// What came with the half is written (it is set aside meanwhile: writing ends what waits): it waits behind that now.
+  mutating func follow(_ p: Place, _ revision: Int) { spot = (p.selection, p.cell, revision) }
+  /// It waits no longer. Where to write what stands for it; nil: no half did.
+  mutating func end() -> NSRange? {
+    defer { (first, over) = (nil, nil) }
+    return first.map { _ in over ?? NSRange(location: NSNotFound, length: 0) }
   }
-  /// nil: half a letter so far.
-  mutating func take(_ s: String) -> String? {
+  /// nil: half a letter so far. `r`: where it is to be written (nowhere: at `caret`), then where all of it is.
+  mutating func take(_ s: String, _ r: inout NSRange, caret: NSRange) -> String? {
     guard !s.isEmpty else { return s }
+    if first != nil {
+      if r.location == NSNotFound { r = over ?? r } else if r != over ?? caret { first = nil }
+    }
     let n = NSMutableString(string: s)
     if let first { n.insert(String(utf16CodeUnits: [first], count: 1), at: 0) }
-    first = nil
+    (first, over) = (nil, nil)
     let last = n.character(at: n.length - 1)
     if last & 0xFC00 == 0xD800 { first = last; n.deleteCharacters(in: NSRange(location: n.length - 1, length: 1)) }
-    return n.length == 0 ? nil : mended(n as String)
+    let now = n.length == 0 ? nil : mended(n as String)
+    // (behind what goes over a range: the caret may stay elsewhere)
+    if first != nil, r.location != NSNotFound { over = now.map { NSRange(location: r.location + $0.utf16.count, length: 0) } ?? r }
+    return now
   }
 }
 

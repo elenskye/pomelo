@@ -114,6 +114,52 @@ func registerPlaceTests() {
     try expect(!r.d.text.halved, "in between")
     r.t.layout.ensureLayout(for: r.t.textContainer!)
   }
+  check("letters: the first half with words before it, or said to go over others") {
+    // (a string put together in Swift has no halves)
+    func half(_ a: String, _ c: unichar..., then b: String = "") -> String { let u = Array(a.utf16) + c + Array(b.utf16); return String(utf16CodeUnits: u, count: u.count) }
+    let high = half("", 0xD83D), low = half("", 0xDE00)
+    try expect((half("x", 0xD83D) as NSString).halved, "it was mended already")
+    for (kind, s) in [("body", "abc"), ("cell", "| abc | 丙 |\n| --- | --- |")] {
+      func says(_ what: String, at: Int, len: Int = 0, _ want: String, _ run: (Rig, NSTextInputClient) -> Void) throws {
+        let r = Rig(s, at: 0)
+        if kind == "cell" { r.t.go(Place(selection: NSRange(location: at + 2, length: len), cell: CellPlace(table: 0, row: 0, column: 0))) } else { r.go(at, len) }
+        run(r, r.input)
+        try equal(r.d.string, s.replacingOccurrences(of: "abc", with: want), "\(kind), \(what)")
+        try r.check("\(kind), \(what)")
+        while r.d.history.canUndo { r.undo() }
+        try equal(r.d.string, s, "\(kind), \(what), undone")
+      }
+      let first = NSRange(location: 0, length: 1), none = NSRange(location: NSNotFound, length: 0)
+      try says("a word and the half", at: 1, "ax😀bc") { $1.insertText(half("x", 0xD83D), replacementRange: none); $1.insertText(low, replacementRange: none) }
+      try says("and more behind", at: 1, "ax😀ybc") { $1.insertText(half("x", 0xD83D), replacementRange: none); $1.insertText(half("", 0xDE00, then: "y"), replacementRange: none) }
+      try says("halves in a row", at: 1, "a😀😀😀bc") { for x in [high, half("", 0xDE00, 0xD83D), half("", 0xDE00, 0xD83D), low] { $1.insertText(x, replacementRange: none) } }
+      try says("over the selection", at: 0, len: 2, "x😀c") { $1.insertText(half("x", 0xD83D), replacementRange: none); $1.insertText(low, replacementRange: none) }
+      try says("a bracket over it", at: 0, len: 2, "(😀c") { $1.insertText(half("(", 0xD83D), replacementRange: none); $1.insertText(low, replacementRange: none) }
+      try says("over a range", at: 3, "😀bc") { $1.insertText(high, replacementRange: first); $1.insertText(low, replacementRange: none) }
+      try says("said twice", at: 3, "😀bc") { $1.insertText(high, replacementRange: first); $1.insertText(low, replacementRange: first) }
+      try says("a word and the half over a range", at: 3, "x😀bc") { $1.insertText(half("x", 0xD83D), replacementRange: first); $1.insertText(low, replacementRange: none) }
+      try says("the other over another range", at: 3, "a\u{FFFD}c") { $1.insertText(high, replacementRange: first); $1.insertText(low, replacementRange: NSRange(location: 1, length: 1)) }
+      try says("the other over the caret's", at: 1, "a😀bc") { $1.insertText(high, replacementRange: none); $1.insertText(low, replacementRange: NSRange(location: 1, length: 0)) }
+      try says("left alone over a range", at: 3, "\u{FFFD}bc") { r, v in v.insertText(high, replacementRange: first); r.key(#selector(NSResponder.moveLeft(_:))) }
+      try says("a word and the half, an arrow key", at: 1, "ax\u{FFFD}bc") { r, v in v.insertText(half("x", 0xD83D), replacementRange: none); r.key(#selector(NSResponder.moveRight(_:))) }
+      try says("over what is composed", at: 1, "a拼😀bc") { $1.setMarkedText("pin", selectedRange: NSRange(location: 3, length: 0), replacementRange: none); $1.insertText(half("拼", 0xD83D), replacementRange: none); $1.insertText(low, replacementRange: none) }
+    }
+  }
+  check("place: the caret left in a mark by an edit is there again; ways to say so") {
+    for (s, typed, more, want) in [(" 二", "#", "X", "#X 二"), ("1. 二", "1", "X", "1X1. 二"), ("# 二", "-", " ", "- # 二")] {
+      let r = Rig(s, at: 0)
+      r.type(typed)
+      let was = r.editor.spot(), q = Rig(r.d.string, at: 0)
+      try equal(was.at, 1)
+      q.window.makeFirstResponder(nil)
+      q.editor.restore(was)
+      try equal(q.editor.spot().at, 1)
+      q.window.makeFirstResponder(q.t)
+      q.type(more)
+      try equal(q.d.string, want)
+      try q.check(want)
+    }
+  }
   check("letters: half of one doesn't wait for the other in another place") {
     let high = String(utf16CodeUnits: [0xD83D], count: 1), low = String(utf16CodeUnits: [0xDE00], count: 1)
     for (kind, s) in [("body", "甲😀乙"), ("cell", "| 甲😀乙 | 丙 |\n| --- | --- |")] {
