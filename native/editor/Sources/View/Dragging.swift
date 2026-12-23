@@ -264,35 +264,44 @@ extension EditorTextView {
     return TextEdit(range: NSRange(location: start + x, length: done.old.length - x - y), text: done.now.substring(with: NSRange(location: x, length: done.now.length - x - y)), selection: NSRange(location: start + done.span.location + at.location, length: at.length))
   }
 
-  /// With the ordered lists it touches renumbered, as every edit's are.
+  /// With the ordered lists it touches renumbered, as every edit's are. A number that is only partly in a piece makes one with
+  /// it: every number is written, so the places can go by all of them.
   private func renumbered(_ c: TableChange) -> TableChange {
     var q = document.parsed
     for x in c.pieces.reversed() { _ = q.replace(x.range, with: x.text) }
-    // (where each piece's words are afterwards)
-    var now: [NSRange] = [], by = 0
+    /// `now`: where it is afterwards, numbers not yet written.
+    struct Span { var old: NSRange, now: NSRange, numbers: [TextEdit] = [] }
+    var spans: [Span] = [], by = 0
     for x in c.pieces {
-      now.append(NSRange(location: x.range.location + by, length: x.text.utf16.count))
+      spans.append(Span(old: x.range, now: NSRange(location: x.range.location + by, length: x.text.utf16.count)))
       by += x.text.utf16.count - x.range.length
     }
     var numbers: [Int: TextEdit] = [:]
-    for r in now {
+    for r in spans.map(\.now) {
       for n in renumbering(q.string, changed: r, plain: { at in if case .math = q.lines[q.lineIndex(at: at)].kind { return true }; return false }) { numbers[n.range.location] = n }
     }
     let all = numbers.values.sorted { $0.range.location < $1.range.location }
     guard !all.isEmpty else { return c }
-    var out = c, more: [TableChange.Piece] = []
-    // (one half in what was moved is left: the next edit there puts it right)
-    for n in all.reversed() {
-      if let k = now.firstIndex(where: { $0.length > 0 && n.range.location < NSMaxRange($0) && NSMaxRange(n.range) > $0.location }) {
-        let r = NSRange(location: n.range.location - now[k].location, length: n.range.length)
-        guard r.location >= 0, NSMaxRange(r) <= out.pieces[k].text.utf16.count else { continue }
-        out.pieces[k].text = (out.pieces[k].text as NSString).replacingCharacters(in: r, with: n.text)
-      } else if !now.contains(where: { $0.length == 0 && $0.location > n.range.location && $0.location < NSMaxRange(n.range) }) {
-        let before = c.pieces.indices.reduce(0) { now[$1].location < NSMaxRange(n.range) ? $0 + now[$1].length - c.pieces[$1].range.length : $0 }
-        more.append(.init(range: NSRange(location: n.range.location - before, length: n.range.length), text: n.text))
+    for n in all {
+      let a = n.range.location, b = NSMaxRange(n.range)
+      let on = spans.indices.filter { spans[$0].now.location < b && NSMaxRange(spans[$0].now) > a }
+      var old = (a, b), now = (a, b)
+      for x in spans {
+        let gone = x.old.length - x.now.length
+        if NSMaxRange(x.now) <= a { old.0 += gone }
+        if x.now.location < b { old.1 += gone }
       }
+      if let k = on.first, spans[k].now.location <= a { (old.0, now.0) = (spans[k].old.location, spans[k].now.location) }
+      if let k = on.last, NSMaxRange(spans[k].now) >= b { (old.1, now.1) = (NSMaxRange(spans[k].old), NSMaxRange(spans[k].now)) }
+      let one = Span(old: NSRange(location: old.0, length: old.1 - old.0), now: NSRange(location: now.0, length: now.1 - now.0), numbers: on.flatMap { spans[$0].numbers } + [n])
+      if let k = on.first { spans.replaceSubrange(k...on.last!, with: [one]) } else { spans.insert(one, at: spans.firstIndex { $0.now.location >= b } ?? spans.count) }
     }
-    out.pieces = (out.pieces + more).sorted { ($0.range.location, NSMaxRange($0.range)) < ($1.range.location, NSMaxRange($1.range)) }
+    var out = c
+    out.pieces = spans.map { x in
+      let text = NSMutableString(string: q.string.substring(with: x.now))
+      for n in x.numbers.reversed() { text.replaceCharacters(in: NSRange(location: n.range.location - x.now.location, length: n.range.length), with: n.text) }
+      return TableChange.Piece(range: x.old, text: text as String)
+    }
     let s = c.place.selection, a = moved(s.location, by: all)
     out.place.selection = NSRange(location: a, length: moved(NSMaxRange(s), by: all) - a)
     if let t = c.place.cell?.table { out.place.cell!.table = moved(t, by: all) }
