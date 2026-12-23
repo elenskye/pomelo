@@ -229,7 +229,7 @@ func registerPreviewTests() {
     r.window.makeFirstResponder(nil)
     let source = r.drawing(delay: 0.002)
     r.t.layout.ensureLayout(for: r.t.textContainer!)
-    r.t.scroll(NSPoint(x: 0, y: r.t.frame.height - 700))
+    r.t.scrollRangeToVisible(NSRange(location: r.t.length, length: 0))
     r.t.wantDrawings()
     r.settle()
     let order = source.asked.map(\.source)
