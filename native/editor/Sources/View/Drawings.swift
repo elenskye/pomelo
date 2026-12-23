@@ -65,7 +65,8 @@ final class Drawings {
     meant[n] = .some(m)
     return m
   }
-  var dark = false
+  /// (as the system is, till the view is in a window: else all of a text is drawn twice)
+  var dark = NSApplication.shared.effectiveAppearance.isDark
   /// Which version of a set-in note is asked for (its target → anything that changes with it).
   var versions: [String: String] = [:]
 
@@ -185,4 +186,8 @@ final class Drawings {
     css[c] = s
     return s
   }
+}
+
+extension NSAppearance {
+  var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
 }

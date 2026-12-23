@@ -14,7 +14,7 @@ struct Theme {
   private static func pair(_ light: Int, _ dark: Int, _ alpha: CGFloat = 1) -> NSColor {
     func c(_ x: Int) -> NSColor { NSColor(srgbRed: CGFloat(x >> 16 & 255) / 255, green: CGFloat(x >> 8 & 255) / 255, blue: CGFloat(x & 255) / 255, alpha: alpha) }
     let (l, d) = (c(light), c(dark))
-    return NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? d : l }
+    return NSColor(name: nil) { $0.isDark ? d : l }
   }
   private static let ink = pair(0x1F2328, 0xECEEF3), soft = pair(0x5D626A, 0xB8BECC), penInk = pair(0x2340A8, 0x9EB5FF), blue = pair(0x2B4BC0, 0xA6B8FF), brown = pair(0xA85210, 0xFFB870)
   private static let ground = pair(0xECEDE5, 0x13151B), edge = pair(0xDCDDD2, 0x3A404D), red = pair(0xC8322A, 0xFFA291), marking = pair(0xFFD23F, 0x745C00)

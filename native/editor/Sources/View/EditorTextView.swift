@@ -385,7 +385,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if window != nil { lookAround() }
   }
   private func lookAround() {
-    let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    let dark = effectiveAppearance.isDark
     if dark != drawings.dark { drawings.dark = dark; drawAnew() }
   }
 

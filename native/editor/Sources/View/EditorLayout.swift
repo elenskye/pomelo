@@ -72,8 +72,9 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
   private func lastLine() -> (x: CGFloat, height: CGFloat)? {
     guard let view else { return nil }
     // (a line break that was just typed isn't in `parsed` yet, and the last line there is the one before it: under code there
-    // is more code, under all else the body)
-    let p = view.document.parsed, line = p.lines[p.lines.count - 1], known = line.length == 0 || line.kind == .code
+    // is more code, under all else the body. Without one it is the last line itself, of nothing but hidden marks: a shut ```)
+    let p = view.document.parsed, line = p.lines[p.lines.count - 1]
+    let known = line.length == 0 || line.kind == .code || textStorage?.mutableString.hasSuffix("\n") != true
     let look = known ? view.styler.baseAttributes(p, p.lines.count - 1, own: true) : view.styler.baseAttributes(ParsedText(""), 0, own: true)
     return (look[.paragraphStyle] as? NSParagraphStyle).map { ($0.firstLineHeadIndent, $0.paragraphSpacingBefore + $0.maximumLineHeight + $0.paragraphSpacing) }
   }

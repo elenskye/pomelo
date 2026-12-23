@@ -1072,7 +1072,7 @@ private final class Long {
       }
     } catch let f as Failure { throw Failure(what: "seed \(seed), step \(turn): \(f.what)\n    the last steps:\n      \(trail.joined(separator: "\n      "))\n    again: scripts/native.sh long \(seed) -steps \(turn)") }
   }
-  var sum: String { "\(text.length) letters, \(r.t.map.tables.count) tables, \(undone) steps undone and redone, \(late) pictures late, \(refused) times a fold opened instead, \(Rig.torn) letters torn by TextKit" }
+  var sum: String { "\(text.length) letters, \(r.t.map.tables.count) tables, \(undone) steps undone and redone, \(late) pictures late, \(refused) times a fold opened instead" }
 }
 private extension Rig {
   /// Line `i` of the text as it is.
@@ -1174,7 +1174,7 @@ private func soak(minutes: Double, seed: UInt64, reopen: Double) -> Int32 {
       next = Date().addingTimeInterval(reopen)
     }
   } }
-  print("\(bad == 0 ? "✓" : "✗") \(l.turn) steps, \(bad) went wrong; \(Rig.torn) letters torn by TextKit")
+  print("\(bad == 0 ? "✓" : "✗") \(l.turn) steps, \(bad) went wrong")
   return bad == 0 ? 0 : 1
 }
 

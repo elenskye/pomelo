@@ -5,19 +5,6 @@ import AppKit
 private let sample = "# 一\n甲 **乙** `丙` 一段长到要折行的字，写到第二行、第三行去，这样换一个字下面就会动，再长一点，再长一点，再长一点，再长一点，再长一点。\n![](a.png)\n- 子 [字](https://e.com)\n  - 孙\n  - 孙二\n## 二\n| 甲 | 乙 | 丙 |\n| --- | :---: | ---------- |\n| **A** 甲 `c` | [字](u) $x$ | 👩🏽‍💻 é |\n| 长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长 | a<br>b | |\n\n```mermaid\ngraph TD\nA-->B\n```\n9. 九\n10. 十\n> [!TIP]\n> 提示\n```js\nlet a = 1\n```\n段 $y$ 落 ![](b.png) 尾\n\n| 一 |\n| --- |\n| 二 |\n尾"
 
 extension Rig {
-  /// How often two layouts couldn't be compared for a letter torn in two.
-  private(set) static var torn = 0
-  /// The letters of several characters that are drawn in more than one part.
-  private func torn(_ m: EditorLayout, _ s: NSString) -> [Int] {
-    var out: [Int] = [], at = 0
-    while at < s.length {
-      if s.character(at: at) & 0xFC00 != 0xD800 { at += 1; continue }
-      let r = s.rangeOfComposedCharacterSequence(at: at), first = m.glyphIndexForCharacter(at: at)
-      if (at + 1..<max(at + 1, NSMaxRange(r))).contains(where: { let g = m.glyphIndexForCharacter(at: $0); return g != first && !m.propertyForGlyph(at: g).contains(.null) }) { out.append(at) }
-      at = NSMaxRange(r)
-    }
-    return out
-  }
   /// The body's lines and its height as they stand now, nothing asked to be laid out first, against a layout of the same
   /// characters made from nothing, in one go.
   func laidOut(_ what: String, composing: Bool = false) throws {
@@ -30,9 +17,6 @@ extension Rig {
     whole.ensureLayout(for: room)
     let n = l.numberOfGlyphs
     try equal(n, whole.numberOfGlyphs, "\(what): glyphs")
-    // (TextKit makes glyphs so many characters at a time. A letter of several, 👨‍👩‍👧, right across such an end is drawn as two,
-    // here or there: that is its own doing, and the line isn't the same one then)
-    if torn(l, s.mutableString) != torn(whole, s.mutableString) { Rig.torn += 1; return }
     let near = { (a: CGFloat, b: CGFloat) in abs(a - b) < 1e-6 }
     // every line's box, from the end (a guess under a hole would be there), and every glyph that is drawn. (Which line hidden
     // ones are of depends on what was laid out before)
