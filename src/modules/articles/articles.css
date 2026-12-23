@@ -183,6 +183,8 @@
 .ar-text .katex-mathml { overflow: clip; }
 /* not drawn at all: WebKit's caret steps over a unit of no size only when it isn't (→ stopped at a cell's end) */
 .ar-text .tp { display: none; }
+/* A cell break is a fixed source unit, not a clickable image/formula preview. */
+.ar-text .tbr [data-pv] { pointer-events: none; }
 .ar-text .ln.tsep { display: none; }
 /* a line between columns that a drag can move (Editor.tsx), the bar a wide table scrolls by */
 .ar-scroll.ar-colhit, .ar-scroll.ar-colhit .ar-text { cursor: col-resize; }

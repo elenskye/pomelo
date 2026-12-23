@@ -24,7 +24,8 @@ import { markdownFlavor } from "@/shared/editor/markdown";
 import { asItems, renumberEdit } from "@/shared/editor/lists";
 import { LiveText, type Flavor, type LiveTextHandle } from "@/shared/editor/LiveText";
 import { showGroups } from "@/shared/editor/editable";
-import { titleIndex } from "@/print/layout";
+import { layout, titleIndex, wordBlocks } from "@/print/layout";
+import printCss from "@/print/print.css?inline";
 import "@/shared/editor/MdMenu"; // hands the icon drawings to the editors
 
 type Fail = { check: string; where: string; detail: string };
@@ -169,8 +170,11 @@ const TABLES = [
   "| `a \\| b` | 管道符要转义：a \\| b |",
   "| **加粗** 和 [链接](https://example.com) | 公式 $E = mc^2$ 和 ![](pic.png) |",
   "| 只有一格 |",
+  "| <br>甲<BR/><br />乙<br> | **粗<br>体** [链<BR />接](https://example.com) `<br>` <i>字</i> |",
+  "| <br> | <br><br> |",
   "| 多 | 出 | 来 |",
   "||",
+  "格外 <br> <BR/> <br />",
   "",
   "| 编号 | 名称 | 说明 | 状态 | 负责人 | 开始 | 结束 | 备注 |",
   "| --- | --- | --- | --- | --- | --- | --- | --- |",
@@ -446,6 +450,14 @@ const TABLE_EDITS: [string, string, { key: string; shiftKey?: boolean } | Input,
   ["表下一行开头退格：光标回到表里", T.replace("\n后", "\n‸后"), { kind: "delete", range: [T.length - 2, T.length - 1] }, T.replace("4 |", "4‸ |")],
   ["表下的空行退格照常", T.replace("\n后", "\n‸"), { kind: "delete", range: [T.length - 2, T.length - 1] }, "（照常）"],
   ["表上一行末尾 Delete 不动", T.replace("前", "前‸"), { kind: "delete", range: [1, 2] }, "（不动）"],
+  ["格内换行整段退格", "| a<br>‸b |\n| --- |", { kind: "delete", range: [6, 7] }, "| a‸b |\n| --- |"],
+  ["格内换行整段 Delete", "| a‸<BR />b |\n| --- |", { kind: "delete", range: [3, 4] }, "| a‸b |\n| --- |"],
+  ["几个换行一次只删一个", "| a<br><Br/>‸b |\n| --- |", { kind: "delete", range: [11, 12] }, "| a<br>‸b |\n| --- |"],
+  ["行内代码的标签按字删除", "| `a<br>‸b` |\n| --- |", { kind: "delete", range: [7, 8] }, "（照常）"],
+  ["换行之前打字", "| a‸<br>b |\n| --- |", { kind: "insert", data: "x" }, "| ax‸<br>b |\n| --- |"],
+  ["换行之后打字", "| <br>‸ |\n| --- |", { kind: "insert", data: "x" }, "| <br>x‸ |\n| --- |"],
+  ["仅换行的格子不算空", "| a |\n| --- |\n| <br>‸ |", { key: "Enter" }, "| a |\n| --- |\n| <br> |\n| ‸ |"],
+  ["格外的标签按字删除", "a<br>‸b", { kind: "delete", range: [4, 5] }, "（照常）"],
   ["表外照常", "一段字‸", { kind: "insert", data: "|" }, "（照常）"],
 ];
 // the right-click list at the caret: [what, row ‸ is in, the row's label, the text after]
@@ -490,6 +502,11 @@ function tableUnits(check: Check) {
   check("选区 · 表里的几格不变", reach(T.replace("| a", "| «a").replace("4 |", "4» |")), T.replace("| a", "| «a").replace("4 |", "4» |"));
   check("选区 · 一行里的不变", reach(T.replace("| a", "| «a").replace("b |", "b» |")), T.replace("| a", "| «a").replace("b |", "b» |"));
   check("选区 · 从格子中间开始的不变", reach(T.replace("前", "«前").replace("3 |", "3» |")), T.replace("前", "«前").replace("3 |", "3» |"));
+  const widths = (t: string) => /--w0:([\d.]+)em/.exec(drawDoc(t, null, null, LOOK)[0])?.[1];
+  check("格内换行 · 自动列宽按最长一行", widths("| abcdef<br>abcdef |\n| --- |"), widths("| abcdef |\n| --- |"));
+  check("格内换行 · 手动列宽照旧", widths("| abcdef<br>abcdef |\n| -------- |"), "4");
+  check("格内换行 · 代码照字面量宽", Number(widths("| `abcdef<br>abcdef` |\n| --- |")) > Number(widths("| abcdef |\n| --- |")), true);
+  check("选区 · 不切破换行", reach("| a<«br»>b |\n| --- |"), "| a«<br>»b |\n| --- |");
   check("列宽 · 读", tableWidths("| :------: | --- | ----------: | -- |"), [3, null, 5, null]);
   check("列宽 · 写（半个 em 一个 -，至少 5 个，冒号留着）", withTableWidths("  | :------: | --- | ----------: |", [null, 4.2, 5, 1]), "  | :---: | -------- | ----------: | ----- |");
 }
@@ -545,6 +562,57 @@ async function tableLive(check: Check) {
       window.getSelection()!.modify("move", "backward", "character");
       check(`表格（LiveText）· ← 从「${y}」前面回到「${x}」的末尾`, selectionIn(box())?.[0], from);
     }
+    // A break is one caret stop and one deletion, with its source restored by undo.
+    const br = "| a<br>‸b |\n| --- |";
+    await run("格内换行退格", br, () => input("deleteContentBackward"), "| a‸b |\n| --- |");
+    await run("格内换行 Delete", "| a‸<BR />b |\n| --- |", () => input("deleteContentForward"), "| a‸b |\n| --- |");
+    await run("只有换行的格子删空", "| <br>‸ |\n| --- |", () => input("deleteContentBackward"), "| ‸ |\n| --- |");
+    await run("换行后写字", "| <br>‸ |\n| --- |", () => input("insertText", "字"), "| <br>字‸ |\n| --- |");
+    await mount(br);
+    input("deleteContentBackward");
+    await frame();
+    key("z", { metaKey: true });
+    await frame();
+    key("z", { metaKey: true, shiftKey: true });
+    await frame();
+    check("格内换行 · 重做", state(), "| a‸b |\n| --- |");
+    await mount(br);
+    for (const [from, direction, to] of [[3, "forward", 7], [7, "backward", 3]] as const) {
+      select(box(), from);
+      window.getSelection()!.modify("move", direction, "character");
+      check("格内换行 · " + direction, selectionIn(box()), [to, to]);
+    }
+    for (const [from, direction] of [[3, "forward"], [7, "backward"]] as const) {
+      select(box(), from);
+      window.getSelection()!.modify("move", direction, "line");
+      const pos = selectionIn(box())?.[0];
+      check("格内换行 · 上下移动不切破记号 " + direction, pos !== undefined && (pos <= 3 || pos >= 7), true);
+    }
+    // The print renderer uses the same cell drawing, and Word receives actual newlines.
+    const item = { id: 1, title: "标题", createdAt: "", updatedAt: "", tags: [], files: [], content:
+      "# 标题\n| <br>甲<BR/><br />乙<br> | **粗<br>体** [链<BR />接](https://example.com) `<br>` <i>字</i> |\n| --- | -------- |\n| <br> | <br><br> |\n\n外面 <br>" };
+    const opts = { format: "pdf", style: "print" as const, toc: false, header: false, meta: false };
+    const preview = document.createElement("div");
+    const printStyle = document.createElement("style");
+    printStyle.textContent = printCss;
+    host.append(printStyle, preview);
+    await layout(item, opts, preview);
+    const tds = [...preview.querySelectorAll<HTMLElement>(".td")];
+    check("PDF · 格内换行显示", tds.map((td) => td.querySelectorAll("br").length), [4, 2, 1, 2]);
+    check("PDF · 格内可见文字", tds.map((td) => td.innerText.replace(/\u200b/g, "")),
+      ["\n甲\n\n乙\n", "粗\n体 链\n接 <br> <i>字</i>", "\n", "\n\n"]);
+    check("PDF · 连续、格首和格末换行撑高行", tds[0].offsetHeight > tds[2].offsetHeight, true);
+    check("PDF · 格外保持字面", preview.querySelector<HTMLElement>(".ln.p")?.innerText, "外面 <br>");
+    const word = await wordBlocks(item, opts, preview, async () => null);
+    const table = word.find((b) => b.k === "table");
+    check("Word · 格内换行与代码", table?.rows.map((r) => r.map((c) => c.map((run) => run.t ?? "").join(""))),
+      [["\n甲\n\n乙\n", "粗\n体 链\n接 <br> <i>字</i>"], ["\n", "\n\n"]]);
+    check("Word · 换行保留粗体", table?.rows[0][1].find((r) => r.b)?.t, "粗\n体");
+    check("Word · 换行保留链接", table?.rows[0][1].find((r) => r.href)?.t, "链\n接");
+    check("Word · 代码样式", table?.rows[0][1].find((r) => r.code)?.t, "<br>");
+    check("Word · 格外保持字面", word.find((b) => b.k === "p"), { k: "p", runs: [{ t: "外面 <br>" }] });
+    preview.remove();
+    printStyle.remove();
     // a group the caret walked into within its line (classes only) shuts when the caret leaves for another line
     {
       await mount("甲‸ **乙丙** 丁\n\n下一行");

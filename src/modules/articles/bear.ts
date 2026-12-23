@@ -121,20 +121,22 @@ const NO_ENDS: Ends = [];
 const group = (a: number, b: number, ends: Ends, html: string) => `<span class="fx${ends.some((e) => e >= a && e <= b) ? " on" : ""}">${html}</span>`;
 
 /** `at`: where `text` starts in its line (for the groups' offsets). */
-function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_ENDS): string {
+function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_ENDS, inCell = false): string {
+  const read = (t: string) => inCell ? cellBreakHtml(esc(t)) : esc(t);
+  const plain = (t: string) => inCell ? cellBreakHtml(txt(st, t)) : txt(st, t);
   let out = "";
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
-    out += txt(st, text.slice(last, m.index));
+    out += plain(text.slice(last, m.index));
     last = m.index + m[0].length;
     const all = m[0];
     const a = at + m.index;
     const fx = (html: string) => group(a, a + all.length, ends, html);
-    const sub = (t: string, s2: St, skip: number) => inline(t, look, s2, a + skip, ends);
+    const sub = (t: string, s2: St, skip: number) => inline(t, look, s2, a + skip, ends, inCell);
     if (m[1] !== undefined) out += fx(mk(m[1]) + span(cls(st, "cd"), m[2]) + mk(m[1]));
     else if (m[3] !== undefined) {
       const html = look.math(m[3], false);
-      out += html ? fx(span("msrc", all) + pv(html, 'class="mrender" data-src="inline"')) : txt(st, all);
+      out += html ? fx(span("msrc", all) + pv(html, 'class="mrender" data-src="inline"')) : plain(all);
     } else if (m[4] !== undefined) {
       const name = decodeName(m[5]);
       const src = look.image(name);
@@ -143,7 +145,7 @@ function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_E
       const [target, alias, raw] = wikiParts(m[6]);
       const t = look.thing(target.trim());
       const dead = t === null ? " dead" : "";
-      if (alias !== undefined) out += fx(mk("[[") + mk(`${raw}|`, "url") + `<span class="${cls(st, `pm-lkw${dead}`)}" data-link="${esc(target.trim())}">${esc(alias)}</span>` + mk("]]"));
+      if (alias !== undefined) out += fx(mk("[[") + mk(`${raw}|`, "url") + `<span class="${cls(st, `pm-lkw${dead}`)}" data-link="${esc(target.trim())}">${read(alias)}</span>` + mk("]]"));
       else {
         // the module's name is a mark; the sticker draws in front of the name
         const { module } = targetOf(target);
@@ -152,12 +154,12 @@ function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_E
         const mark = look.sticker(module);
         // a note is written as its time: its opening words show on hover
         const hint = t && t.module === "notes" && t.title ? ` title="${esc(t.title)}"` : "";
-        out += fx(mk(`[[${raw.slice(0, head)}`) + `<span class="${cls(st, `pm-lk${dead}`)}" data-link="${esc(target.trim())}"${hint}>${mark ? pv(mark, 'class="pm-lk-mk"') : ""}${escMarks(raw.slice(head))}</span>` + mk("]]"));
+        out += fx(mk(`[[${raw.slice(0, head)}`) + `<span class="${cls(st, `pm-lk${dead}`)}" data-link="${esc(target.trim())}"${hint}>${mark ? pv(mark, 'class="pm-lk-mk"') : ""}${inCell ? cellBreakHtml(escMarks(raw.slice(head))) : escMarks(raw.slice(head))}</span>` + mk("]]"));
       }
     } else if (m[7] !== undefined) out += fx(`<sup class="fn">${mk("[^")}${esc(m[7])}${mk("]")}</sup>`);
     else if (m[9] !== undefined) {
       const name = decodeName(m[9]);
-      if (look.file(name) || look.image(name)) out += fx(mk("[") + `<span class="${cls(st, "att")}" data-file="${esc(name)}">${pv("📎 ", 'class="att-ico"')}${esc(m[8])}</span>` + mk(`](${m[9]})`, "url"));
+      if (look.file(name) || look.image(name)) out += fx(mk("[") + `<span class="${cls(st, "att")}" data-file="${esc(name)}">${pv("📎 ", 'class="att-ico"')}${read(m[8])}</span>` + mk(`](${m[9]})`, "url"));
       else out += fx(mk("[") + `<span class="${cls({ ...st, link: true })}" data-href="${esc(m[9])}">${sub(m[8], { ...st, link: true }, 1)}</span>` + mk(`](${m[9]})`, "url"));
     } else if (m[10] !== undefined) out += fx(mk(m[10]) + sub(m[11], { ...st, b: true }, m[10].length) + mk(m[10]));
     else if (m[12] !== undefined) out += fx(mk("~~") + sub(m[12], { ...st, s: true }, 2) + mk("~~"));
@@ -168,17 +170,17 @@ function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_E
     else if (m[16] !== undefined) out += fx(mk("_") + sub(m[16], { ...st, i: true }, 1) + mk("_"));
     else if (m[17] !== undefined) out += fx(mk("~") + sub(m[17], { ...st, u: true }, 1) + mk("~"));
     else if (m[18] !== undefined) out += fx(mk("<") + `<span class="${cls({ ...st, link: true })}" data-href="${esc(m[18])}">${esc(m[18])}</span>` + mk(">"));
-    else if (m[19] !== undefined) out += iconHtml(m[19]) ?? txt(st, all);
+    else if (m[19] !== undefined) out += iconHtml(m[19]) ?? plain(all);
     else if (m[20] !== undefined) {
       const tag = m[20].replace(/\/+$/, "");
       // not inside a link's label: `[Report #1.pdf](…)` is words (tags.rs link_spans)
-      out += !st.link && tag && !tag.startsWith("/") && !tag.includes("//") && [...tag].length <= 50 ? `<span class="pm-hashtag" data-tags="articles" data-tag="${esc(tag)}"><span class="pm-hash">#</span>${esc(m[20])}</span>` : txt(st, all);
+      out += !st.link && tag && !tag.startsWith("/") && !tag.includes("//") && [...tag].length <= 50 ? `<span class="pm-hashtag" data-tags="articles" data-tag="${esc(tag)}"><span class="pm-hash">#</span>${read(m[20])}</span>` : plain(all);
     } else if (m[21] !== undefined && URL_RE.test(m[21])) {
       const url = m[21].replace(/[.,;:!?)\]]+$/, "");
-      out += `<span class="${cls({ ...st, link: true })}" data-href="${esc(url)}">${esc(url)}</span>` + txt(st, m[21].slice(url.length));
-    } else out += txt(st, all);
+      out += `<span class="${cls({ ...st, link: true })}" data-href="${esc(url)}">${esc(url)}</span>` + plain(m[21].slice(url.length));
+    } else out += plain(all);
   }
-  return out + txt(st, text.slice(last));
+  return out + plain(text.slice(last));
 }
 
 // ---------- blocks ----------
@@ -303,6 +305,17 @@ export function cellSpans(line: string): { s: number; e: number; from: number; t
   });
 }
 
+/** A cell's hard breaks, as source offsets; a code span keeps its literal text. */
+export function cellBreaks(raw: string): [number, number][] {
+  return [...raw.matchAll(/(`+)(.+?)\1(?!`)|<br(?: ?\/)?>/gi)]
+    .filter((m) => m[1] === undefined)
+    .map((m) => [m.index, m.index + m[0].length]);
+}
+
+/** Keep the source in a fixed unit, and the visual break (even at the end of a cell) out of serialization. */
+const cellBreakHtml = (html: string) =>
+  html.replace(/&lt;br(?: ?\/)?&gt;/gi, (source) => `<span class="tbr" contenteditable="false"><span class="tp">${source}</span><span data-pv><br>&#8203;</span></span>`);
+
 /** A cell's words as they read (the marks and addresses gone), for its width. */
 const cellWords = (t: string) =>
   t
@@ -313,20 +326,29 @@ const cellWords = (t: string) =>
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/<(https?:\/\/[^>\s]+)>/g, "$1")
     .replace(/(\*\*|__|~~|==[🟢🔴🔵🟡🟣]?|`+)/gu, "")
-    .replace(/(^|\s)[*_~]|[*_~](\s|$)/g, "$1$2")
-    .trim();
+    .replace(/(^|\s)[*_~]|[*_~](\s|$)/g, "$1$2");
 /** Without a measure: CJK about 1em, the rest about half. */
 const countWide = (s: string) => [...s].reduce((n, c) => n + (/[ᄀ-￿]/.test(c) ? 1.05 : 0.6), 0);
 const em = (n: number) => `${Math.round(n * 100) / 100}em`;
 /** How wide a cell reads (em): its words in the body font, its inline code in its own (articles.css .cd: mono at 0.86em, 0.25em each side). */
 function cellEm(raw: string, bold: boolean, look: Look): number {
-  let code = 0;
-  const rest = raw.replace(/(`+)([^`]+)\1/g, (_, _t: string, x: string) => {
-    code += countWide(x.replace(/\\\|/g, "|")) * 0.86 + 0.5;
+  const rows: string[] = [];
+  let from = 0;
+  for (const [a, b] of cellBreaks(raw)) {
+    rows.push(raw.slice(from, a));
+    from = b;
+  }
+  rows.push(raw.slice(from));
+  const code = rows.map(() => 0);
+  const rest = rows.map((row, i) => row.replace(/(`+)(.+?)\1(?!`)/g, (_, _t: string, x: string) => {
+    code[i] += countWide(x.replace(/\\\|/g, "|")) * 0.86 + 0.5;
     return " ";
-  });
-  const t = cellWords(rest);
-  return code + (t ? (look.measure ? look.measure(t, bold) : countWide(t) * (bold ? 1.06 : 1)) : 0);
+  })).join("\n");
+  return cellWords(rest).split("\n").reduce((most, line, i) => {
+    const t = line.trim();
+    const width = (code[i] ?? 0) + (t ? (look.measure ? look.measure(t, bold) : countWide(t) * (bold ? 1.06 : 1)) : 0);
+    return Math.max(most, width);
+  }, 0);
 }
 /** A cell's room around its words (articles.css .td: 0.8em each side), a bit more for the line between. */
 const CELL_PAD = 1.7;
@@ -364,7 +386,7 @@ function tableRow(l: string, i: number, t: TableLook, look: Look, ends: Ends, hi
   const td = (c: number, inner: string, cls = "td", attrs = "") => `<span class="${cls}"${attrs} style="width:var(--w${c});text-align:var(--a${c},start)">${inner}</span>`;
   if (!spans.length) html = td(0, unit(l));
   spans.forEach((sp, c) => {
-    let inner = unit(l.slice(at, sp.from)) + escPipes(inline(l.slice(sp.from, sp.to), look, {}, sp.from, ends));
+    let inner = unit(l.slice(at, sp.from)) + escPipes(inline(l.slice(sp.from, sp.to), look, {}, sp.from, ends, true));
     at = sp.to;
     if (c === spans.length - 1) inner += unit(l.slice(at));
     html += td(c, inner);

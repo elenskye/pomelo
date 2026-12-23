@@ -215,12 +215,17 @@ impl Out<'_> {
 
     fn text(t: &str) -> String {
         let mut out = String::new();
-        for (k, part) in t.split('\t').enumerate() {
-            if k > 0 {
-                out.push_str("<w:tab/>");
+        for (i, line) in t.split('\n').enumerate() {
+            if i > 0 {
+                out.push_str("<w:br/>");
             }
-            if !part.is_empty() {
-                out.push_str(&format!(r#"<w:t xml:space="preserve">{}</w:t>"#, esc(part)));
+            for (k, part) in line.split('\t').enumerate() {
+                if k > 0 {
+                    out.push_str("<w:tab/>");
+                }
+                if !part.is_empty() {
+                    out.push_str(&format!(r#"<w:t xml:space="preserve">{}</w:t>"#, esc(part)));
+                }
             }
         }
         out
@@ -561,7 +566,7 @@ mod tests {
                 {"k": "code", "lines": ["fn main() {", "\tprintln!(\"<hi>\");", "}"]},
                 {"k": "table", "widths": [95, 190, 95], "aligns": ["start", "center", "right"], "rows": [
                     [[{"t": "日期"}], [{"t": "什么"}], [{"t": "日元"}]],
-                    [[{"t": "周四"}], [{"t": "地铁"}], [{"t": "¥600"}]],
+                    [[{"t": "周四"}], [{"t": "\n地铁\n\n", "b": true}, {"t": "<br>", "code": true}], [{"t": "¥600"}]],
                     [[{"t": "周五"}], [{"t": "早餐"}], [{"t": "¥800"}]]
                 ]},
                 {"k": "table", "rows": [[[], []]]},
@@ -582,16 +587,21 @@ mod tests {
         assert!(d.contains(r#"w:fill="D8F0E4""#) && d.contains("<w:strike/>") && d.contains("<w:vertAlign w:val=\"superscript\"/>"));
         let table = d.split_once("<w:tbl>").unwrap().1.split_once("</w:tbl>").unwrap().0;
         assert_eq!(table.matches("<w:tc>").count(), 9);
+        let cell = table.split("<w:tc>").nth(5).unwrap().split("</w:tc>").next().unwrap();
+        assert_eq!(cell.matches("<w:br/>").count(), 3);
+        assert_eq!(cell.matches("<w:p>").count(), 1);
+        assert!(cell.contains("&lt;br&gt;"));
         assert!(table.contains(r#"<w:tblGrid><w:gridCol w:w="2337"/><w:gridCol w:w="4673"/><w:gridCol w:w="2336"/></w:tblGrid>"#));
         assert!(d.contains(r#"<w:tblGrid><w:gridCol w:w="4673"/><w:gridCol w:w="4673"/></w:tblGrid>"#));
         for (r, row) in table.split("<w:tr>").skip(1).enumerate() {
             for (cell, (w, align)) in row.split("<w:tc>").skip(1).zip([(2337, "left"), (4673, "center"), (2336, "right")]) {
                 assert!(cell.contains(&format!(r#"<w:tcW w:w="{w}" w:type="dxa"/>"#)));
                 assert!(cell.contains(&format!(r#"<w:jc w:val="{align}"/>"#)));
+                let cell_props = cell.split("</w:tcPr>").next().unwrap();
                 match r {
-                    0 => assert!(cell.contains(r#"<w:shd w:val="clear" w:fill="ECE8E0"/>"#)),
-                    1 => assert!(!cell.contains("<w:shd")),
-                    _ => assert!(cell.contains(r#"<w:shd w:val="clear" w:fill="F5F1E9"/>"#)),
+                    0 => assert!(cell_props.contains(r#"<w:shd w:val="clear" w:fill="ECE8E0"/>"#)),
+                    1 => assert!(!cell_props.contains("<w:shd")),
+                    _ => assert!(cell_props.contains(r#"<w:shd w:val="clear" w:fill="F5F1E9"/>"#)),
                 }
             }
         }

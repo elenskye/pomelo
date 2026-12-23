@@ -19,6 +19,12 @@ fn titles_previews_and_marks() {
     assert_eq!(preview_of("# 标题\n\n第一段 ==高亮== 和 [[别的笔记|那篇]]。\n\n---\n\n- 一条\n![](图%201.png)"), "第一段 高亮 和 那篇。 一条");
     assert_eq!(preview_of("# 标题\n\n| 城市 | **天数** |\n| :--- | ---: |\n| 东京 | a \\| b |\n|  | 3 |\n\n后面"), "城市 天数 东京 a | b 3 后面");
     assert_eq!(preview_of("# 标题\n\n> [!WARNING]\n> 注意\n\n> [!tip]- 带标题的\n> 内容\n\n[!NOTE] 不在引用里的照旧"), "注意 带标题的 内容 [!NOTE] 不在引用里的照旧");
+    assert_eq!(title_of("| <br>甲<BR/>乙<br />丙 | `<br>` |\n| --- | --- |"), "甲 乙 丙 <br>");
+    assert_eq!(preview_of("# 标题\n| **甲<br>乙** | [丙<BR />丁](https://a.b) |\n| --- | --- |\n| <br> | <i>字</i> |\n外面 <br>"), "甲 乙 丙 丁 <i>字</i> 外面 <br>");
+    assert_eq!(title_of("格外 <br>"), "格外 <br>");
+    assert_eq!(title_of("| 格外 <BR/> |"), "格外 <BR/>");
+    assert_eq!(title_of("| <br> |\n| --- |\n| 下一行 |"), "下一行");
+    assert_eq!(preview_of("# 标题\n```\n| <br> |\n| --- |\n```"), "<br>");
     assert_eq!(strip_marks("a * b ~c~ snake_case `x`"), "a * b c snake_case x");
     assert_eq!(links_in("见 [[东京的第三天]] 和 [[Rust 笔记|这篇]]，`[[不算]]` [[A\\&B]] [[x \\| y|别名]]"), ["东京的第三天", "Rust 笔记", "A&B", "x | y"]);
     assert!(names("东京的第三天#早上", "东京的第三天") && names("rust 笔记", "Rust 笔记") && !names("东京", "东京的第三天"));

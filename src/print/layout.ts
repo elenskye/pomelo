@@ -307,6 +307,10 @@ async function runsOf(root: Element, item: Item, snap: Snap): Promise<Run[]> {
     }
     if (!(n instanceof HTMLElement)) return;
     if (n.matches(SKIP)) return;
+    if (n.classList.contains("tbr")) {
+      out.push({ ...st, t: "\n" });
+      return;
+    }
     if (n.classList.contains("mrender")) {
       const p = await snap(n);
       if (p) out.push(p);
@@ -340,9 +344,9 @@ async function runsOf(root: Element, item: Item, snap: Snap): Promise<Run[]> {
   }
   // a block's text starts and ends with its words (the marks' spaces gone)
   const first = merged[0];
-  if (first?.t !== undefined) first.t = first.t.replace(/^\s+/, "");
+  if (first?.t !== undefined) first.t = first.t.replace(/^[^\S\n]+/, "");
   const last = merged[merged.length - 1];
-  if (last?.t !== undefined) last.t = last.t.replace(/\s+$/, "");
+  if (last?.t !== undefined) last.t = last.t.replace(/[^\S\n]+$/, "");
   return merged.filter((r) => r.t !== "" || r.pic !== undefined || r.file !== undefined);
 }
 

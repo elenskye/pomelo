@@ -14,7 +14,7 @@
 //   last place takes the row's unseen pipes in (tableReach), for copying and for every edit (the whole text picked, ⌘A,
 //   is LiveText's to find).
 // Every change is one ⌘Z step (LiveText).
-import { blocks, cellSpans, cells, tableCols, tableRule } from "./bear";
+import { blocks, cellBreaks, cellSpans, cells, tableCols, tableRule } from "./bear";
 
 export type Sel = [number, number];
 /** A new text and selection, a new selection only, or "skip": swallow the key / input, nothing changes. */
@@ -129,11 +129,23 @@ export function tableReach(text: string, sel: Sel): Sel {
   const d = docOf(text);
   const la = lineOf(d, a0);
   const lb = lineOf(d, b0);
-  if (la === lb) return sel;
   const ta = tableAt(d, la);
   const tb = tableAt(d, lb);
-  let a = a0;
-  let b = b0;
+  // An endpoint inside a source tag picks the whole break, even for a selection within one cell.
+  const edge = (i: number, p: number, end: boolean) => {
+    const ls = d.starts[i];
+    for (const c of cellSpans(d.lines[i])) {
+      if (p < ls + c.from || p > ls + c.to) continue;
+      for (const [a, b] of cellBreaks(d.lines[i].slice(c.from, c.to))) {
+        const start = ls + c.from + a, stop = ls + c.from + b;
+        if (start < p && p < stop) return end ? stop : start;
+      }
+    }
+    return p;
+  };
+  let a = ta ? edge(la, a0, false) : a0;
+  let b = tb ? edge(lb, b0, true) : b0;
+  if (la === lb || ta && tb && ta.from === tb.from) return [a, b];
   if (ta) {
     const sp = cellSpans(d.lines[la]);
     if (!sp.length || a0 - d.starts[la] <= sp[0].from) a = d.starts[la];
@@ -142,7 +154,6 @@ export function tableReach(text: string, sel: Sel): Sel {
     const sp = cellSpans(d.lines[lb]);
     if (!sp.length || b0 - d.starts[lb] >= sp[sp.length - 1].to) b = lb === tb.from && tb.to === tb.from + 1 ? endOf(d, tb.to) : endOf(d, lb);
   }
-  if (ta && tb && ta.from === tb.from) return sel;
   return a === a0 && b === b0 ? sel : [a, b];
 }
 
@@ -151,7 +162,7 @@ export type Input = { kind: "insert"; data: string } | { kind: "delete"; range?:
 /** Typing / pasting (`insert`) or deleting (`range`: what the browser would delete when nothing is selected) where a
  * table is involved (null: none is, the browser's or LiveText's own way). */
 export function tableInput(text: string, sel: Sel, input: Input): Change | null {
-  const [a0, b0] = sel;
+  const [a0, b0] = tableReach(text, sel);
   const collapsed = a0 === b0;
   const r = input.kind === "delete" && collapsed ? (input.range ?? sel) : sel;
   const a = Math.min(r[0], a0);
@@ -184,23 +195,34 @@ export function tableInput(text: string, sel: Sel, input: Input): Change | null 
     if (!sp) return input.kind === "insert" ? { text: splice(text, a0, a0, cellData(data)), sel: [a0 + cellData(data).length, a0 + cellData(data).length] } : "skip";
     const spaces = blank(row, sp);
     const [f, t] = [ls + sp.from, ls + sp.to];
+    const breaks = cellBreaks(row.slice(sp.from, sp.to)).map(([a, b]) => [f + a, f + b]);
     if (input.kind === "delete") {
       if (spaces) return "skip";
-      const x = Math.max(r[0], f);
-      const y = Math.min(r[1], t);
+      let x = Math.max(r[0], f);
+      let y = Math.min(r[1], t);
+      let atomic = false;
+      for (const [a, b] of breaks) {
+        if (x < b && y > a) {
+          x = Math.min(x, a);
+          y = Math.max(y, b);
+          atomic = true;
+        }
+      }
       if (x >= y) return "skip";
       // all its words: done here, the cell left as spaces (the browser's own way leaves a <br> for them, see editable.ts)
       if (x === f && y === t) {
         const [s, e] = [ls + sp.s, ls + sp.e];
         return { text: splice(text, s, e, " ".repeat(Math.max(2, e - s - (t - f)))), sel: [s + 1, s + 1] };
       }
-      if (x === r[0] && y === r[1]) return null;
+      if (!atomic && x === r[0] && y === r[1]) return null;
       return { text: splice(text, x, y, ""), sel: [x, x] };
     }
     const ins = cellData(data);
     let at = Math.max(f, Math.min(t, a0));
+    for (const [a, b] of breaks) if (a < at && at < b) at = b;
     if (spaces && t - f >= 2 && (at === f || at === t)) at = f + 1;
-    if (at === a0 && ins === data) return null;
+    // At a fixed break the browser has no editable text node to type into; write beside the unit.
+    if (at === a0 && ins === data && !breaks.some(([a, b]) => a <= at && at <= b)) return null;
     return { text: splice(text, at, at, ins), sel: [at + ins.length, at + ins.length] };
   }
   // a selection

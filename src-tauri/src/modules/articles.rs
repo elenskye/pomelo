@@ -218,7 +218,7 @@ pub fn title_of(content: &str) -> String {
 /// (index of the title line, title).
 fn title_line(content: &str) -> (Option<usize>, String) {
     let mut fence = false;
-    for (i, line) in content.lines().enumerate() {
+    for (i, (line, in_table)) in table_lines(content).enumerate() {
         if is_fence(line) {
             fence = !fence;
             continue;
@@ -226,7 +226,7 @@ fn title_line(content: &str) -> (Option<usize>, String) {
         if fence || line.trim().is_empty() {
             continue;
         }
-        let t = match table_words(line) {
+        let t = match table_words(line, in_table) {
             Some(words) => line_text(&words),
             None => line_text(line),
         };
@@ -237,8 +237,38 @@ fn title_line(content: &str) -> (Option<usize>, String) {
     (None, String::new())
 }
 
-/// A table row as its cells' words (None: not a table's line; an empty one: the line under its head).
-fn table_words(line: &str) -> Option<String> {
+/// Which pipe rows belong to a table (a head followed by a rule, then pipe rows).
+fn table_lines(content: &str) -> impl Iterator<Item = (&str, bool)> {
+    let mut lines = content.lines().peekable();
+    let mut fence = false;
+    let mut math = false;
+    let mut table = false;
+    let mut rule = false;
+    std::iter::from_fn(move || {
+        let line = lines.next()?;
+        let t = line.trim();
+        if is_fence(line) {
+            fence = !fence;
+        } else if !fence && (t == "$$" || t.starts_with("$$") && !t.ends_with("$$") || math && t.ends_with("$$")) {
+            math = !math;
+        }
+        let row = !fence && !math && t.starts_with('|');
+        let head = row && !table && lines.peek().is_some_and(|next| {
+            let next = next.trim();
+            (next.contains('|') || next.contains("--"))
+                && next.trim_matches('|').split('|').all(|c| {
+                    let c = c.trim().trim_matches(':');
+                    !c.is_empty() && c.chars().all(|ch| ch == '-')
+                })
+        });
+        table = head || table && (rule || row);
+        rule = head;
+        Some((line, table))
+    })
+}
+
+/// A pipe row as its cells' words (None: no opening pipe; an empty one: the rule under a head).
+fn table_words(line: &str, in_table: bool) -> Option<String> {
     let t = line.trim();
     if !t.starts_with('|') {
         return None;
@@ -247,11 +277,39 @@ fn table_words(line: &str) -> Option<String> {
         return Some(String::new());
     }
     let mut cells = vec![String::new()];
-    let mut it = t.chars().peekable();
-    while let Some(c) = it.next() {
+    let mut code = 0;
+    let mut it = t.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
         match c {
-            '\\' if it.peek() == Some(&'|') => cells.last_mut().unwrap().push(it.next().unwrap_or(c)),
-            '|' => cells.push(String::new()),
+            '\\' if it.peek().is_some_and(|&(_, ch)| ch == '|' || ch == '`' || ch == '\\') => {
+                let (_, next) = it.next().unwrap();
+                if next != '|' {
+                    cells.last_mut().unwrap().push(c);
+                }
+                cells.last_mut().unwrap().push(next);
+            }
+            '`' => {
+                let mut ticks = 1;
+                while it.peek().is_some_and(|&(_, ch)| ch == '`') {
+                    it.next();
+                    ticks += 1;
+                }
+                if code == 0 {
+                    code = ticks;
+                } else if code == ticks {
+                    code = 0;
+                }
+                cells.last_mut().unwrap().extend(std::iter::repeat_n(c, ticks));
+            }
+            '|' if code == 0 => cells.push(String::new()),
+            '<' if in_table && code == 0 => {
+                if let Some(tag) = ["<br>", "<br/>", "<br />"].iter().find(|tag| t[i..].get(..tag.len()).is_some_and(|s| s.eq_ignore_ascii_case(tag))) {
+                    it.nth(tag.len() - 2);
+                    cells.last_mut().unwrap().push(' ');
+                } else {
+                    cells.last_mut().unwrap().push(c);
+                }
+            }
             _ => cells.last_mut().unwrap().push(c),
         }
     }
@@ -264,11 +322,11 @@ pub fn preview_of(content: &str) -> String {
     let (at, _) = title_line(content);
     let mut words = Vec::new();
     let mut n = 0;
-    for (i, line) in content.lines().enumerate() {
+    for (i, (line, in_table)) in table_lines(content).enumerate() {
         if Some(i) == at || is_fence(line) || line.trim().trim_matches(['-', '*', '_', ' ']).is_empty() {
             continue;
         }
-        let t = line_text(&table_words(line).unwrap_or_else(|| line.to_string()));
+        let t = line_text(&table_words(line, in_table).unwrap_or_else(|| line.to_string()));
         if t.is_empty() {
             continue;
         }
