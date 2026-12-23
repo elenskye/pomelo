@@ -41,6 +41,8 @@ for (name, run) in wanted {
   if CommandLine.arguments.contains("-v") { print("· \(name)") }
   // (what one leaves behind is let go before the next, as after an event: hundreds of windows alive slow the later ones down)
   do { try autoreleasepool(invoking: run) } catch let f as Failure { failed += 1; print("✗ \(name)\n    \(f.what)") } catch { failed += 1; print("✗ \(name): \(error)") }
+  // (AppKit keeps views in blocks waiting for the main loop: thousands of them let go at once held up the next check that waits for something)
+  RunLoop.main.run(until: Date().addingTimeInterval(0.002))
 }
 print("native editor: \(wanted.count - failed)/\(wanted.count) checks, \(Int(Date().timeIntervalSince(began) * 1000)) ms")
 exit(failed == 0 ? 0 : 1)
