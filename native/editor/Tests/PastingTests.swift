@@ -113,6 +113,30 @@ func registerPastingTests() {
     try equal(l.d.string, "1. 甲\n2. 丙\n3. 丁\n4. 乙")
     try l.once("1. 甲\n2. 乙", "in a list")
   }
+  check("pasting: a block among words gets lines of its own") {
+    for (text, at, html, words, want) in [
+      ("甲乙", 1, "<h2>题</h2><p>字</p>", "题\n字", "甲\n## 题\n\n字乙"),
+      ("甲乙", 1, "<h2>题</h2>", "题", "甲\n## 题\n乙"),
+      ("甲乙", 1, "<ul><li>一</li><li>二</li></ul>", "一\n二", "甲\n- 一\n- 二乙"),
+      ("甲乙", 2, "<table><tr><th>A</th></tr><tr><td>B</td></tr></table>", "A\nB", "甲乙\n| A |\n| --- |\n| B |"),
+      ("- ", 2, "<ul><li>一</li></ul>", "一", "- 一"),
+      ("- 甲", 2, "<ul><li>一</li></ul>", "一", "- 一甲"),
+      ("甲乙", 1, "<p>一</p><h2>题</h2>", "一\n题", "甲一\n\n## 题\n乙"),
+      ("甲\n\n乙", 2, "<h2>题</h2>", "题", "甲\n## 题\n乙"),
+      ("甲乙", 1, nil, "```\nlet a\n```", "甲\n```\nlet a\n```\n乙"),
+      ("甲乙", 1, nil, "# 一", "甲# 一乙"),
+    ] as [(String, Int, String?, String, String)] {
+      let r = Rig(text, at: at)
+      r.board(words, html: html)
+      r.input.paste(nil)
+      try equal(r.d.string, want, "\(html ?? words)")
+      try r.once(text, html ?? words)
+    }
+    let r = Rig("甲乙", at: 1)
+    r.board("```\na\n```")
+    r.input.pasteAsPlainText(nil)
+    try equal(r.d.string, "甲```\na\n```乙", "plain: as it is")
+  }
   check("pasting: in a cell") {
     let table = "| 甲 | 乙 |\n| --- | --- |\n| A `x` | B |"
     func rig(_ s: String, _ by: Int = 0, _ len: Int = 0, _ c: Int = 0) -> Rig {

@@ -124,7 +124,7 @@ let failed = 0;
 let lab;
 /** `run` n times; it returns null when right, else what was wrong; numbers it pushes into `m` are summed up. */
 async function item(id, what, n, run) {
-  if (args[2] && !id.includes(args[2])) return;
+  if (args[2] && !args[2].split(",").some((x) => id.includes(x))) return;
   const m = {};
   const wrong = [];
   for (let k = 0; k < n; k++) {
@@ -868,14 +868,16 @@ async function gate5(T, n) {
   await item("F2", "查找框里打拼音：上屏了才找，拼着时 ↩ 不走", n, async () => {
     await T.load("前面 柚子 中间 柚子 后面");
     await T.key("f", "cmd", 80);
+    // (what was looked for last stands there, selected)
+    const was = (await found()).q;
     await T.source(PINYIN);
     try {
       await T.type("youzi");
       await sleep(80);
       const f = await found();
-      if (f.q) return `没上屏就找了 ${JSON.stringify(f.q)}`;
+      if (f.q !== was) return `没上屏就找了 ${JSON.stringify(f.q)}`;
       await T.key(" ");
-      const g = await finds((x) => x.q !== "");
+      const g = await finds((x) => x.q !== was);
       if (!/^\p{Script=Han}+$/u.test(g.q)) return `上屏的是 ${JSON.stringify(g.q)}`;
     } finally {
       await T.source(ABC);
@@ -897,6 +899,8 @@ async function gate5(T, n) {
     const from = ALL.indexOf("**粗体**");
     await T.L({ do: "select", at: from, len: 6 });
     await T.key("c", "cmd", 60);
+    // (a busy app may still have it before it)
+    for (let i = 0; i < 80 && (await T.L({ do: "board" })).string !== "**粗体**"; i++) await sleep(12);
     await T.L({ do: "select", at: ALL.length });
     await T.key("v", "cmd", 60);
     let s = await T.until((x) => x.text !== ALL);
@@ -913,7 +917,7 @@ async function gate5(T, n) {
     await T.L({ do: "select", at: 1 });
     await T.L({ do: "paste", text: "x", html: "<h2>题</h2><ul><li>一 <b>粗</b></li><li>2*3=6</li></ul>" });
     const s = await T.state();
-    return (/^## 题$/m.test(s.text) && s.text.includes("**粗**") && s.text.includes("2*3=6") ? null : JSON.stringify(s.text)) ?? back("甲");
+    return (s.text.startsWith("甲\n## 题\n") && s.text.includes("**粗**") && s.text.includes("2*3=6") ? null : JSON.stringify(s.text)) ?? back("甲");
   });
   await item("D1", "真鼠标拖选中的字：移动、一步撤销", n, async () => {
     const t = "甲乙丙丁 戊己庚辛\n\n第二行 在这里";
@@ -959,10 +963,11 @@ async function gate5(T, n) {
   await item("V1", "图和公式晚到：没有反跳，看着的那行不动", n, async (k, m) => {
     const t = Array.from({ length: 40 }, (_, i) => `$$\nx_{${i}}\n$$\n\n第 ${i} 段的字在这里。`).join("\n\n");
     await T.load(t);
-    await T.L({ do: "scroll", y: 1500 });
-    const at = t.indexOf(`第 ${22} 段`);
-    await T.L({ do: "place", at });
+    // (the first line seen is what stays; all above and under it grows)
+    const top = (await glyph(0)).y, at = t.indexOf("第 22 段");
+    await T.L({ do: "scroll", y: Math.round((await glyph(at)).y - top) });
     const was = await glyph(at);
+    if (Math.abs(was.y - top) > 40) return `没滚到：${was.y - top}`;
     await T.L({ do: "renders", delay: 0.01 });
     await sleep(900);
     const now = await glyph(at);
