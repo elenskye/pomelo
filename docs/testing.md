@@ -42,7 +42,7 @@
 ## 原生编辑器（2.2.0）
 
 - **不用键盘的**：`bash scripts/native.sh test [名字]`，含随机打字和「从头新建的视图」逐项比对。和网页的读法比：`node scripts/editor-parity.mjs`（样本在 `native/editor/corpus/`）；借网页画的公式、代码、流程图：`node scripts/render-check.mjs`。两条都在 `pnpm check` 里。
-- **长测**（不在 `pnpm check` 里，动了打字、排版、表格、折叠后跑）：`bash scripts/native.sh long [种子]` 15 个种子各 1,000 步混合操作，约两分钟；`bash scripts/native.sh soak [分钟]` 不停地写、每 5 分钟开关一次，看视图数和内存涨不涨。出错会打出种子、步数和全文，照着能重演。
+- **长测**（不在 `pnpm check` 里，动了打字、排版、表格、折叠后跑）：`bash scripts/native.sh long [种子]` 15 个种子各 1,000 步混合操作，约两分钟；`bash scripts/native.sh soak [分钟] [种子…]` 不停地写、每 5 分钟开关一次，看视图数和内存涨不涨（每个种子一个进程，默认 45 分钟、种子 1；关掉的几秒后还在就算错）。出错会打出种子、步数和全文，照着能重演。
 - **真键盘**（要我同意，跑的时候键盘和鼠标归它）：`bash scripts/native.sh lab` 编出小样，`node scripts/native-lab.mjs gate1|gate2|cell|gate3|gate4|gate5 [次数] [只跑哪项]`，`--wetype` 换成微信输入法。复制粘贴用小样自己的剪贴板，不碰系统的。按键由 `~/Applications/Pomelo Keys.app` 发，「辅助功能」授给它的签名和位置，别换。前台不是小样就停手，一个键也不发。
 - **输入法的 Esc 不能往全系统发**：电脑操作开着时，Claude 桌面版把 Esc 当「停止」，会打断整轮、连后台命令一起停。Pomelo Keys 的 Esc 只发给要测的那个 App。
 - **按键到上屏多久**：`bash scripts/native.sh latency` 编出尺子，`native/build/latency <bundle id> <次数> <键码,…> [结果.json]` 量前台那个 App（Bear 也能量）。机器忙的时候量的不算。

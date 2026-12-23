@@ -4,7 +4,7 @@
 #   native.sh lib <dir>    libpomelo_editor.a into <dir> (src-tauri/build.rs)
 #   native.sh test [name]  build and run Tests/ (non-zero exit = failed); `name`: only the checks holding it
 #   native.sh long [seeds] [-steps n] [-every n]   the long test (LongTests.swift), optimised: 15 seeds of 1000 steps each; also in native/build/long.txt
-#   native.sh soak [minutes] [-reopen seconds]     the same steps for that long (45), the article closed and opened again every five; also in native/build/soak.txt
+#   native.sh soak [minutes] [seeds] [-reopen seconds]   the same steps for that long (45), the article closed and opened again every five minutes; each seed (1) in native/build/soak-<seed>.txt, all side by side
 #   native.sh parity [texts.json]  what the parser finds in every corpus/*.md (or in {name: text}), as JSON (editor-parity.mjs)
 #   native.sh lab          「Pomelo Editor Lab」.app into ~/Applications, signed
 #   native.sh keys         「Pomelo Keys」.app (native/keys), signed: 「辅助功能」 was granted to this identity and place
@@ -75,7 +75,18 @@ case "${1:-}" in
     fi
     # (sets in the same order every time)
     export SWIFT_DETERMINISTIC_HASHING=1
-    if [ "$1" = soak ]; then "$OUT/editor-long" -soak "${@:2}" 2>&1 | tee "$OUT/soak.txt"; exit; fi
+if [ "$1" = soak ]; then
+      seeds=(); more=(); minutes=45
+      [[ ${2:--} == -* ]] || { minutes=$2; shift; }
+      for a in "${@:2}"; do if [ ${#more[@]} -eq 0 ] && [[ $a != -* ]]; then seeds+=("$a"); else more+=("$a"); fi; done
+      [ ${#seeds[@]} -gt 0 ] || seeds=(1)
+      rm -f "$OUT"/soak-*.txt
+      pids=(); bad=0
+      for s in "${seeds[@]}"; do "$OUT/editor-long" -soak "$minutes" "$s" ${more[@]+"${more[@]}"} > "$OUT/soak-$s.txt" 2>&1 & pids+=($!); done
+      for p in "${pids[@]}"; do wait "$p" || bad=1; done
+      for s in "${seeds[@]}"; do echo "seed $s"; grep -a "min,\|^✗\|^✓" "$OUT/soak-$s.txt"; done
+      exit $bad
+    fi
     # every seed a process of its own (one that crashes takes no other with it), four side by side
     seeds=(); more=()
     for a in "${@:2}"; do if [ ${#more[@]} -eq 0 ] && [[ $a != -* ]]; then seeds+=("$a"); else more+=("$a"); fi; done

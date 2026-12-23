@@ -343,7 +343,8 @@ private final class Long {
     let at = sel, c = cell, wraps = at.length > 0
     let t = touched(at, wraps ? nil : s)
     r.type(s, wait: chance(3) ? 0.6 : 0.1)
-    if let bad = behind(s) { return fail(bad) }
+    // (over a selection marks go round it)
+    if !wraps, let bad = behind(s) { return fail(bad) }
     return c == nil ? t : cells(c!)
   }
   /// The caret is right behind what was just written: what comes next goes there. (A number may be another one by now.)
@@ -1081,6 +1082,8 @@ private final class Census {
   }
   /// (a timer that has gone off is only waiting to be let go)
   var alive: [(String, Int)] { autoreleasepool { kinds.map { ($0.0, $0.1.allObjects.filter { ($0 as? Timer)?.isValid != false }.count) } } }
+  /// No more than `n` views, `n` documents.
+  func only(_ n: Int) -> Bool { alive.allSatisfy { !["EditorView", "EditorTextView", "CellTextView", "EditorDocument"].contains($0.0) || $0.1 <= n } }
   var line: String { alive.map { "\($0.0) \($0.1)" }.joined(separator: ", ") }
 }
 private func footprint() -> Double {
@@ -1099,7 +1102,7 @@ private func one(_ seed: UInt64, _ steps: Int, _ every: Int) throws -> Long {
   return l
 }
 
-/// `-long [seeds] [-steps n] [-every n]`, `-soak <minutes> [-reopen <seconds>]`.
+/// `-long [seeds] [-steps n] [-every n]`, `-soak <minutes> [seed] [-reopen <seconds>]`.
 func runLong(_ args: [String]) -> Int32 {
   var plain: [Double] = [], after: [String: Double] = [:], i = 0
   while i < args.count {
@@ -1109,7 +1112,7 @@ func runLong(_ args: [String]) -> Int32 {
   }
   setvbuf(stdout, nil, _IOLBF, 0)
   for s in [SIGABRT, SIGTRAP, SIGSEGV, SIGBUS, SIGILL] { signal(s) { n in print("✗ crashed: \(lastWords)"); fflush(stdout); signal(n, SIG_DFL); raise(n) } }
-  if args.contains("-soak") { return soak(minutes: plain.first ?? 45, reopen: after["-reopen"] ?? 300) }
+  if args.contains("-soak") { return soak(minutes: plain.first ?? 45, seed: UInt64(plain.dropFirst().first ?? 1), reopen: after["-reopen"] ?? 300) }
   var bad: Int32 = 0
   for s in plain.isEmpty ? seeds : plain.map({ UInt64($0) }) {
     let began = Date(), steps = Int(after["-steps"] ?? 1000)
@@ -1120,10 +1123,10 @@ func runLong(_ args: [String]) -> Int32 {
   }
   return bad
 }
-private func soak(minutes: Double, reopen: Double) -> Int32 {
+private func soak(minutes: Double, seed: UInt64, reopen: Double) -> Int32 {
   let began = Date(), end = began.addingTimeInterval(minutes * 60), c = Census()
   // (AppKit autoreleases what a window is made of: without a pool of its own the first view stays to the end)
-  let l = autoreleasepool { Long(1, 6000) }
+  let l = autoreleasepool { Long(seed, 6000) }
   l.census = c
   c.note(l.r)
   var next = began.addingTimeInterval(reopen), opened = 0
@@ -1138,7 +1141,8 @@ private func soak(minutes: Double, reopen: Double) -> Int32 {
       autoreleasepool { l.anew() }
     }
   }
-  while Date() < end, bad < 20 {
+  // (a pool each time: whatever only asks a view something leaves it in the one outside, till the end)
+  while Date() < end, bad < 20 { autoreleasepool {
     l.turn += 1
     trying { try l.step() }
     // (a look now and then: the rest is writing)
@@ -1146,10 +1150,14 @@ private func soak(minutes: Double, reopen: Double) -> Int32 {
     if Date() >= next {
       trying { try l.reopen() }
       opened += 1
+      // (AppKit lets go of what was closed a few seconds later: then there is one of each)
+      let by = Date().addingTimeInterval(10)
+      while !c.only(1), Date() < by { autoreleasepool { l.spin(0.1) } }
+      if !c.only(1) { bad += 1; print("✗ step \(l.turn): something closed is still there: \(c.line)") }
       say()
       next = Date().addingTimeInterval(reopen)
     }
-  }
+  } }
   print("\(bad == 0 ? "✓" : "✗") \(l.turn) steps, \(bad) went wrong")
   return bad == 0 ? 0 : 1
 }
@@ -1167,10 +1175,9 @@ func registerLongTests() {
       try autoreleasepool { try l.step() }
       try autoreleasepool { try l.reopen(0.01) }
     }
-    l.spin(0.05)
-    // (AppKit holds the last few a while. One left behind each time would be thirty)
-    let now = Census()
-    now.note(l.r)
-    for (a, b) in zip(c.alive, now.alive) { try expect(a.1 <= max(1, b.1) * 10, "of \(b.1) \(a.0) there are \(a.1): \(c.line)") }
+    // (AppKit lets go of the last few some seconds later; one left behind each time would be thirty)
+    let by = Date().addingTimeInterval(10)
+    while !c.only(3), Date() < by { autoreleasepool { l.spin(0.05) } }
+    try expect(c.only(3), "still there: \(c.line)")
   }
 }
