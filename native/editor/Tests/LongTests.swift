@@ -582,7 +582,12 @@ private final class Long {
     var t = c.map(cells)
     if t == nil {
       let link = !plain && words.hasPrefix("http") && at.length > 0
-      t = .put(at, link ? nil : pasteText(pasted(from: r.t.board, plain: plain || into.plain)!, into: into))
+      let text = pasteText(pasted(from: r.t.board, plain: plain || into.plain)!, into: into)
+      // (a list where an item's words begin goes on from that item: its mark goes)
+      let p = r.d.parsed, i = p.lineIndex(at: at.location), from = p.starts[i]
+      var over = at
+      if !plain, into == .body, at.location == from + p.lines[i].head, case .list(let l) = p.lines[i].kind, l.indent == 0, p.lines[i].quote == nil, case .list = ParsedText(text).lines[0].kind { over = NSRange(location: from, length: NSMaxRange(at) - from) }
+      t = .put(over, link ? nil : text)
     }
     if plain { r.input.pasteAsPlainText(nil) } else { r.input.paste(nil) }
     return t
