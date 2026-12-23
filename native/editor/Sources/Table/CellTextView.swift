@@ -481,8 +481,8 @@ final class CellTextView: NSTextView {
     pick(was.selection)
     tables?.resize()
   }
-  /// What is selected, as a copy holds it: marks made whole (Copy.swift), the cell's own escapes undone.
-  var picked: String { CellText(copied(place.selection, document.parsed)).words }
+  /// What is selected, as a copy holds it.
+  var picked: String { at.flatMap { tables?.body.cellWords(place.selection, $0) } ?? "" }
   override func copy(_ s: Any?) {
     guard endComposing() else { return }
     if tables?.picked != nil { _ = tables?.copyPick() }

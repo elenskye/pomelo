@@ -187,6 +187,26 @@ func registerDraggingTests() {
       try equal(r.picked, b, "\(to)")
     }
   }
+  check("dragging: what is written in a cell's code is only letters, dragged or copied") {
+    let text = "| `a<br>b` x<br>y `p\\|q` | 右 |\n| --- | --- |\n尾", c = CellPlace(table: 0, row: 0, column: 0)
+    for (from, len, words) in [(4, 4, "<br>"), (3, 6, "a<br>b"), (4, 8, "`<br>b` x"), (11, 6, "x\ny"), (19, 4, "p|q")] {
+      let r = Rig(text, at: 0)
+      r.go(c, from, len)
+      try equal(r.cell.picked, words, "copied")
+      try expect(r.drag(to: r.point(r.d.text.length), copy: true), words)
+      try equal(r.d.string, text + words)
+      try r.once(text, words)
+    }
+    let r = Rig(text, at: 0)
+    r.go(c, 4, 4)
+    try expect(r.drag(to: r.point(r.d.text.length)), "moved")
+    try equal(r.d.string, "| `ab` x<br>y `p\\|q` | 右 |\n| --- | --- |\n尾<br>")
+    r.undo()
+    r.go(c, 4, 4)
+    try expect(r.drag(to: r.point(CellPlace(table: 0, row: 0, column: 1), 1), copy: true), "to another cell")
+    // (typed there it is a break too)
+    try equal(r.d.string, text.replacingOccurrences(of: "右", with: "右<br>"))
+  }
   check("dragging: from elsewhere it is pasted there, files go to whoever keeps them") {
     let r = Rig("甲乙\n\n| 丙 |\n| --- |\n尾", at: 0)
     r.board("粗 字", html: "<p>粗 <b>字</b></p>")

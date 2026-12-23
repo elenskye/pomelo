@@ -4,7 +4,12 @@
 import Foundation
 
 func copied(_ sel: NSRange, _ p: ParsedText) -> String {
-  guard sel.length > 0 else { return "" }
+  let c = copiedParts(sel, p)
+  return c.head + p.string.substring(with: c.range) + c.tail
+}
+/// The marks added before it, what is taken of the text, the marks added behind.
+func copiedParts(_ sel: NSRange, _ p: ParsedText) -> (head: String, range: NSRange, tail: String) {
+  guard sel.length > 0 else { return ("", sel, "") }
   let a = p.lineIndex(at: sel.location), b = p.lineIndex(at: NSMaxRange(sel))
   var from = sel.location, to = NSMaxRange(sel)
   var head = "", tail = ""
@@ -39,5 +44,5 @@ func copied(_ sel: NSRange, _ p: ParsedText) -> String {
   }
   marks(p.lines[a].inlines, p.starts[a], start: true)
   marks(p.lines[b].inlines, p.starts[b], start: false)
-  return head + (to > from ? p.string.substring(with: NSRange(location: from, length: to - from)) : "") + tail
+  return (head, NSRange(location: from, length: max(0, to - from)), tail)
 }

@@ -173,7 +173,7 @@ extension EditorTextView {
     // (dropped on itself)
     if !copy, to.at > from.location && to.at < NSMaxRange(from) || to.cell == c && (to.at == from.location || to.at == NSMaxRange(from)) { return true }
     let p = document.parsed, md = copied(from, p), was = caret
-    let words = c == nil ? to.cell == nil ? md : CellText(cellPaste(md)).words : CellText(md).words
+    let words = c == nil ? to.cell == nil ? md : CellText(cellPaste(md)).words : cellWords(from, c!)
     guard !words.isEmpty else { return false }
     // blocks that are moved stand on lines of their own there too
     var to = to
@@ -186,6 +186,14 @@ extension EditorTextView {
     if !copy, c == nil { unfoldAcross(from) }
     write(change, was)
     return true
+  }
+  /// `r` in a cell, as a copy holds it: marks made whole, the rest as it reads there (the whole cell says how: a `<br>` in
+  /// its code is four letters).
+  func cellWords(_ r: NSRange, _ c: CellPlace) -> String {
+    guard let s = tables?.spot(c)?.words else { return "" }
+    let part = copiedParts(r, document.parsed), all = NSUnionRange(s, NSUnionRange(r, part.range))
+    let text = CellText(document.text.substring(with: all)), a = text.display(part.range.location - all.location), b = text.display(NSMaxRange(part.range) - all.location)
+    return CellText(part.head).words + (text.words as NSString).substring(with: NSRange(location: a, length: max(0, b - a))) + CellText(part.tail).words
   }
   private func write(_ c: TableChange, _ was: Place) {
     guard tables?.leave() != false, window?.makeFirstResponder(self) != false else { return }
