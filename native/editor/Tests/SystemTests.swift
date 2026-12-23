@@ -268,6 +268,16 @@ func registerSystemTests() {
       try equal(r.t.drawings.dark, dark, "\(look.rawValue)")
     }
   }
+  check("tables: from a cell its marks make taller straight into another table: the first one's room goes down again") {
+    let one = "| 甲 |\n| ---------- |\n| **一**[二](https://e.com) |"
+    let r = Rig("\(one)\n\n\(one)\n尾")
+    let second = r.t.map.tables[1].source.location, low = r.t.roomSize(r.t.map.tables[0])!.height
+    r.editor.tables.go(CellPlace(table: 0, row: 1, column: 0))
+    try expect(r.t.roomSize(r.t.map.tables[0])!.height > low, "the marks take no room")
+    r.editor.tables.go(CellPlace(table: second, row: 0, column: 0))
+    try equal(r.t.roomSize(r.t.map.tables[0])!.height, low, "the first one's room")
+    try r.check("in the other one")
+  }
   check("system: two places at once: what stands between stays to the letter") {
     let text = "a\n\n1. A\n8. B\n\nb"
     for how in 0..<4 {
