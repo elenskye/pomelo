@@ -719,8 +719,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     guard isEditable else { return }
     let s = (string as? NSAttributedString)?.string ?? string as? String ?? ""
     guard !s.isEmpty || hasMarkedText() || selectedRange().length > 0 || replacementRange.location != NSNotFound else { return }
-    let replacementRange = clear(replacementRange)
-    besideTable()
+    guard let replacementRange = clear(replacementRange) else { return }
+    if replacementRange.location == NSNotFound { besideTable() }
     plainTyping()
     if !hasMarkedText(), replacementRange.location == NSNotFound, wrapSelection(s) { return }
     system { super.insertText(string, replacementRange: replacementRange) }
@@ -732,8 +732,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if typing == 0, hasMarkedText(), empty, let was = before {
       return emptied(was) { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }
     }
-    let replacementRange = clear(replacementRange)
-    if !empty { besideTable() }
+    guard let replacementRange = clear(replacementRange) else { return }
+    if !empty, replacementRange.location == NSNotFound { besideTable() }
     plainTyping()
     system { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }
   }
@@ -746,13 +746,14 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
 
   /// Something is about to be written over `r` (nowhere: over the selection): the blocks and marks it touches show, what it
-  /// takes out of a fold too. Where `r` is then.
-  private func clear(_ r: NSRange) -> NSRange {
+  /// takes out of a fold too. Where `r` is then; nil: there is no such range.
+  private func clear(_ r: NSRange) -> NSRange? {
+    guard r.location == NSNotFound || NSMaxRange(r) <= length else { return nil }
     guard !hasMarkedText(), unsettled == nil else { return r }
+    let s = r.location == NSNotFound ? nil : map.source(r)
     showMarks()
-    guard r.location != NSNotFound else { _ = unfoldAcross(source); return r }
-    let s = map.source(r)
-    return unfoldAcross(s) ? map.display(s) : r
+    _ = unfoldAcross(s ?? source)
+    return s.map { map.display($0) } ?? r
   }
 
   /// Right before or after a table nothing can be written on its line (it would be a row's): a line of its own first, only
