@@ -286,6 +286,14 @@ final class FindBar: BarCard {
     if !asked.isEmpty { target?.findChanged(asked) } else { counter.stringValue = ""; arrange() }
   }
 
+  /// Other words to look for; the keyboard stays where it is.
+  func take(_ q: String) {
+    let had = query.currentEditor() != nil
+    query.set(q)
+    if had { query.focus() }
+    asked = query.value
+  }
+
   /// 0: the number goes red.
   func show(count: Int, current: Int?) {
     counter.stringValue = query.value.isEmpty ? "" : "\(count == 0 ? 0 : current ?? 0)/\(count)"

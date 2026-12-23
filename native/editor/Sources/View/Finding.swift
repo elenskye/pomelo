@@ -37,10 +37,11 @@ extension EditorView: FindBarTarget {
     let b = bar ?? FindBar(theme: theme, target: self)
     bar = b
     for f in [b.query, b.replacement] { f.editor.board = text.board }
-    var words: String?
+    // (⌘G may have been given others)
+    var words = finding ? nil : search.query
     if !finding || !b.holdsKeys {
       search.from = text.caret.selection.location
-      words = selectedWords
+      words = selectedWords ?? words
     }
     if !finding { addSubview(b, positioned: .above, relativeTo: nil) }
     b.readOnly = readOnly
@@ -100,7 +101,12 @@ extension EditorView: FindBarTarget {
     case 12: find(replace: !readOnly)
     case 2: findNext(true)
     case 3: findNext(false)
-    case 7: if let w = selectedWords { search.query = w }
+    case 7:
+      guard let w = selectedWords else { break }
+      if !finding { search.query = w; break }
+      bar!.take(w)
+      search.from = text.caret.selection.location
+      findChanged(w)
     case 11: closeFind()
     default: break
     }
