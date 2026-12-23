@@ -3,6 +3,8 @@
 //   node scripts/native-lab.mjs gate1 [times] [only]     记号、光标、选区、删除（M03–M12、L01–L02）
 //   node scripts/native-lab.mjs gate2 [times] [only]     真拼音六处 + 撤销（`--wetype`：微信输入法）
 //   node scripts/native-lab.mjs cell [times]             活动格：拼音、Tab、点另一格、和正文一起撤
+//   node scripts/native-lab.mjs gate3 [times] [only]     表格：换格、光标、选几格、加删行列、列宽、横滚、大表（T06–T26）
+//   node scripts/native-lab.mjs gate4 [times] [only]     一份撤销、没碰的原文不变（每次一轮：改格子 → 加行 → 正文，全撤全重做）
 //   node scripts/native-lab.mjs keep                     开着不关，手动看
 // The keyboard and the mouse are this script's while it runs. `--json <file>`: every result. Exit 1 when any failed.
 import { execFileSync } from "node:child_process";
@@ -564,7 +566,250 @@ async function cell(T, n) {
   });
 }
 
-const run = { gate1, gate2, cell }[args[0]];
+// ---------- gate 3: a table as one writes in it ----------
+
+/** Text, its rows as cells' words (`\\n`: a break in the cell). */
+const rowsOf = (t) => t.split("\n").filter((l) => l.trimStart().startsWith("|")).filter((_, i) => i !== 1).map((l) => l.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((x) => x.trim()));
+const mid = (r) => [r.x + r.w / 2, r.y + r.h / 2];
+const WIDE = `宽表前\n| ${["一", "二", "三", "四", "五", "六", "七", "八"].map((c) => c.repeat(9)).join(" | ")} |\n|${" --- |".repeat(8)}\n${[1, 2, 3].map((r) => `| ${[1, 2, 3, 4, 5, 6, 7, 8].map((c) => `第${r}行第${c}列的几个字`).join(" | ")} |`).join("\n")}\n宽表后`;
+const BIG = `大表前\n| 甲 | 乙 | 丙 | 丁 | 戊 | 己 |\n|${" --- |".repeat(6)}\n${Array.from({ length: 600 }, (_, r) => `| ${[1, 2, 3, 4, 5, 6].map((c) => `${r + 1}-${c}`).join(" | ")} |`).join("\n")}\n大表后`;
+
+async function gate3(T, n) {
+  await T.source(ABC);
+  const cellAt = async (row, column) => mid(await T.L({ do: "cell", row, column }));
+  const click = async (row, column, mods) => T.click(...(await cellAt(row, column)), 1, mods);
+  const put = (r, c, w, t = TABLE) => { const l = t.split("\n"), i = 1 + (r ? r + 1 : 0); const x = l[i].split(/(?<!\\)\|/); const old = x[c + 1].trim(); x[c + 1] = old ? x[c + 1].replace(old, w) : w; l[i] = x.join("|"); return l.join("\n"); };
+  const where = (s) => (s.focus === "cell" ? s.cell?.join() : s.focus);
+  const undone = async (times, want = TABLE) => { for (let i = 0; i < times; i++) await T.key("z", "cmd", 40); return same((await T.state()).text, want, `⌘Z ${times} 次`); };
+  const pinyin = async (run) => { await T.source(wetype ? WETYPE : PINYIN); try { return await run(); } finally { await T.source(ABC); } };
+
+  await item("G3a", "改左格再点空右格，接着写", n, async (k) => {
+    await T.load(TABLE);
+    await click(2, 0);
+    await T.key("right", "cmd");
+    await T.type("ab");
+    await click(2, 1);
+    const s = await T.until((x) => x.cell?.join() === "2,1");
+    if (where(s) !== "2,1") return `焦点在 ${where(s)}`;
+    const w = k % 2 ? "cd" : (await pinyin(() => T.word("zhong"))).got;
+    if (k % 2) await T.type(w);
+    const now = (await T.until((x) => x.text.includes(w))).text;
+    return same(JSON.stringify(rowsOf(now)), JSON.stringify([["甲", "乙", "丙"], ["A2", "B2", "C2"], ["A3ab", w, "有\\|竖线"]])) ?? same(now.split("\n")[3], TABLE.split("\n")[3], "没碰的那行");
+  });
+  await item("G3b", "拼着字换格（点、来回）", n, (k) => pinyin(async () => {
+    await T.load(TABLE);
+    await click(1, 1);
+    await T.key("right", "cmd");
+    await T.compose("wen");
+    await click(1, 2);
+    let s = await T.until((x) => !x.marked && where(x) === "1,2");
+    const typed = s.text.split("\n")[3].split("|")[2].trim().slice(2);
+    if (!/^(wen|\p{Script=Han})$/u.test(typed)) return `B2 后面写成了 ${typed}`;
+    await T.key("right", "cmd");
+    await T.compose("ni");
+    await click(1, 1);
+    s = await T.until((x) => !x.marked && where(x) === "1,1");
+    const back = s.text.split("\n")[3].split("|")[3].trim().slice(2);
+    if (!/^(ni|\p{Script=Han})$/u.test(back)) return `C2 后面写成了 ${back}`;
+    return same(s.text, TABLE.replace("B2", `B2${typed}`).replace("C2", `C2${back}`));
+  }));
+  await item("G3c", "点折行中间的字，光标就在那个字旁边", n, async (k) => {
+    const long = "这一格里有很多很多字会折成好几行好让我们点中间的某个字看看光标落在哪里再写一个字进去试试看行不行";
+    const t = TABLE.replace("B2", long);
+    await T.load(t);
+    const i = 3 + ((k * 7) % (long.length - 6));
+    const g = await T.L({ do: "cellGlyph", row: 1, column: 1, at: i, len: 1 });
+    await T.click(g.x + 2, g.y + g.h / 2);
+    await T.type("x");
+    const s = await T.until((x) => x.text !== t);
+    return same(s.text, t.replace(long, long.slice(0, i) + "x" + long.slice(i)));
+  });
+  await item("G3d", "宽表横滚到最右，拼音写进那一格，候选贴着它", n, (k, m) => pinyin(async () => {
+    await T.load(WIDE);
+    const r = await T.L({ do: "cell", row: 2, column: 7 });
+    await T.click(...mid(r));
+    await T.key("right", "cmd");
+    const c = await T.compose("zhongwen");
+    const now = await T.L({ do: "cell", row: 2, column: 7 });
+    const dx = c.candidate.x - now.x, dy = c.candidate.y - now.y;
+    note(m, "候选离格左", dx), note(m, "候选离格上", dy);
+    if (dx < -2 || dx > now.w + 2 || dy < -2 || dy > now.h + 40) return `候选在 ${dx.toFixed(0)},${dy.toFixed(0)}`;
+    if (!(c.tableScroll > 0)) return "没横滚";
+    await T.key(" ");
+    const s = await T.until((x) => !x.marked && x.text !== WIDE);
+    const got = s.text.length - WIDE.length;
+    return same(s.text, WIDE.replace("第2行第8列的几个字", `第2行第8列的几个字${s.text.split("\n")[4].match(/第8列的几个字(.*?) \|/)[1]}`)) ?? (got > 0 ? null : "没写进去");
+  }));
+  await item("T04", "⇧Tab 回去并全选；首格不动；末格 Tab 加行", n, async () => {
+    await T.load(TABLE);
+    await click(1, 0);
+    await T.key("tab", "shift", 40);
+    const a = await T.state();
+    await T.key("tab", "shift", 40), await T.key("tab", "shift", 40), await T.key("tab", "shift", 40);
+    const b = await T.state();
+    return same(where(a), "0,2") ?? same(a.len, 1, "选中的字数") ?? same(where(b), "0,0") ?? same(b.text, TABLE);
+  });
+  await item("T06", "⇧↩ 格内换行（存 <br>），行变高，一步撤销", n, async () => {
+    await T.load(TABLE);
+    const was = await T.L({ do: "cell", row: 1, column: 1 });
+    await click(1, 1);
+    await T.key("left", "cmd"), await T.key("right");
+    await T.key("return", "shift", 50);
+    const s = await T.state();
+    const now = await T.L({ do: "cell", row: 1, column: 1 });
+    if (now.h < was.h + 15) return `行没变高：${was.h} → ${now.h}`;
+    await T.key("delete", "", 40);
+    return same(s.text, TABLE.replace("B2", "B<br>2")) ?? same((await T.state()).text, TABLE, "⌫") ?? (await undone(2));
+  });
+  await item("T0R", "↩ 到下一行同一列；末行有字加一行到第一格；空末行退出表格", n, async () => {
+    await T.load(TABLE);
+    await click(1, 2);
+    await T.key("return", "", 40);
+    const a = where(await T.state());
+    await T.key("return", "", 40);
+    const b = await T.state();
+    await T.key("return", "", 40);
+    const c = await T.state();
+    return same(a, "2,2") ?? same(where(b), "3,0") ?? same(b.text.split("\n").length, 7, "行数") ?? same(where(c), "body") ?? same(c.text, TABLE.replace("\n后", "\n\n后")) ?? same(c.at, TABLE.length - 1, "光标") ?? (await undone(2));
+  });
+  await item("T08", "↓ 先走格内的行，再到下面一格，最后出表；↑ 回来，横坐标不变", n, async () => {
+    const t = TABLE.replace("B2", "第一行<br>第二行");
+    await T.load(t);
+    const g = await T.L({ do: "cellGlyph", row: 1, column: 1, at: 1, len: 1 });
+    await T.click(g.x + 1, g.y + g.h / 2);
+    const seen = [];
+    for (let i = 0; i < 3; i++) { await T.key("down", "", 40); const s = await T.state(); seen.push(where(s)); }
+    for (let i = 0; i < 3; i++) { await T.key("up", "", 40); const s = await T.state(); seen.push(where(s)); }
+    await T.type("x");
+    return same(seen.join(" "), "1,1 2,1 body 2,1 1,1 1,1") ?? same((await T.until((x) => x.text !== t)).text, t.replace("第一行", "第x一行"));
+  });
+  await item("T09", "格首 ← 、格末 → 到旁边一格；表头表尾走到表边", n, async () => {
+    await T.load(TABLE);
+    await click(1, 1);
+    await T.key("left", "cmd"), await T.key("left", "", 40);
+    const a = await T.state();
+    await T.key("right", "", 40);
+    const b = await T.state();
+    await click(0, 0);
+    await T.key("left", "cmd"), await T.key("left", "", 40);
+    const c = await T.state();
+    await T.key("right", "", 40);
+    const d = await T.state();
+    await click(2, 2);
+    await T.key("right", "cmd"), await T.key("right", "", 40);
+    const e = await T.state();
+    await T.key("left", "", 40);
+    const f = await T.state();
+    return same([a, b, c, d, e, f].map(where).join(" "), "1,0 1,1 body 0,0 body 2,2") ?? same(c.at, 2, "表左边") ?? same(e.at, TABLE.length - 2, "表右边") ?? same(f.text, TABLE);
+  });
+  await item("T0E", "表边上：打字另起一行，⌫ 删整张表，一步撤销", n, async () => {
+    await T.load(TABLE);
+    await T.L({ do: "select", at: TABLE.length - 2 });
+    await T.type("x");
+    const a = (await T.state()).text;
+    const back = await undone(1);
+    await T.key("delete", "", 40);
+    const b = (await T.state()).text;
+    return same(a, TABLE.replace("\n后", "\nx\n后")) ?? back ?? (b.includes("|") ? "表没删掉" : null) ?? (await undone(1));
+  });
+  await item("T10", "拖着选几格是矩形；复制成整的小表；⌫ 清空；剪切；打字只换起点", n, async (k) => {
+    await T.load(TABLE);
+    const [a, b] = k % 2 ? [[2, 1], [1, 0]] : [[1, 0], [2, 1]];
+    const pick = async () => T.drag(await cellAt(...a), await cellAt(...b));
+    await pick();
+    const s = await T.state();
+    await T.key("c", "cmd", 40);
+    const board = await T.L({ do: "board" });
+    await T.key("delete", "", 40);
+    const gone = (await T.state()).text;
+    const u = await undone(1);
+    await pick();
+    await T.key("x", "cmd", 40);
+    const cut = await T.L({ do: "board" }), left = (await T.state()).text;
+    const u2 = await undone(1);
+    await pick();
+    await T.type("q");
+    const typed = rowsOf((await T.state()).text);
+    const want = [["甲", "乙", "丙"], ["A2", "B2", "C2"], ["A3", "", "有\\|竖线"]];
+    want[a[0]][a[1]] = "q";
+    return same(JSON.stringify(s.picked), "[1,0,2,1]", "选中的") ?? same(board.string, "| A2 | B2 |\n| --- | :-: |\n| A3 |  |", "复制") ?? (/<th[^>]*>A2<\/th>/.test(board.html ?? "") && /<td[^>]*>A3<\/td>/.test(board.html) ? null : `HTML：${board.html}`) ?? same(JSON.stringify(rowsOf(gone)), JSON.stringify([["甲", "乙", "丙"], ["", "", "C2"], ["", "", "有\\|竖线"]]), "清空") ?? u ?? same(cut.string, board.string, "剪切") ?? same(left, gone, "剪切后") ?? u2 ?? same(JSON.stringify(typed), JSON.stringify(want), "打字") ?? (await undone(1));
+  });
+  await item("T10b", "选了几格再拼音：只换起点那格", n, () => pinyin(async () => {
+    await T.load(TABLE);
+    await T.drag(await cellAt(1, 1), await cellAt(2, 2));
+    const { got } = await T.word("wo");
+    const s = await T.state();
+    return same(s.text, put(1, 1, got)) ?? (got ? null : "没写进去") ?? (await undone(1));
+  }));
+  await item("T13", "⌃⌘ 方向键加行加列，⌃⌘⌫ 删行，⌃⇧⌘⌫ 删列，各一步撤销", n, async (k) => {
+    await T.load(TABLE);
+    await click(1, 1);
+    const [key, mods, to, rows] = [["down", "cmd,ctrl", "2,1", 1], ["up", "cmd,ctrl", "1,1", 1], ["right", "cmd,ctrl", "1,2", 0], ["left", "cmd,ctrl", "1,1", 0], ["delete", "cmd,ctrl", "0,1", -1], ["delete", "cmd,ctrl,shift", "1,0", 0]][k % 6];
+    await T.key(key, mods, 60);
+    const s = await T.state();
+    const cols = rowsOf(s.text)[1].length;
+    return same(where(s), to) ?? same(s.text.split("\n").length, 6 + rows, "行数") ?? same(cols, k % 6 === 2 || k % 6 === 3 ? 4 : k % 6 === 5 ? 2 : 3, "列数") ?? (await undone(1));
+  });
+  await item("T19", "拖列线：只改那一列的横线，重开后宽度差 ≤ 1pt，一步撤销", n, async (k, m) => {
+    await T.load(TABLE);
+    const l = await T.L({ do: "columnLine", column: k % 3 });
+    await T.drag([l.x, l.y], [l.x + 40 + (k % 5) * 13, l.y]);
+    await sleep(60);
+    const s = await T.state();
+    const w = (await T.L({ do: "cell", row: 1, column: k % 3 })).w;
+    const rule = (t) => t.split("\n")[2].split("|");
+    if (s.text === TABLE) return "没写进去";
+    const other = rule(s.text).filter((_, i) => i !== (k % 3) + 1).join("|");
+    const u = await undone(1);
+    await T.load(s.text);
+    const again = (await T.L({ do: "cell", row: 1, column: k % 3 })).w;
+    note(m, "差", Math.abs(again - w));
+    return same(other, rule(TABLE).filter((_, i) => i !== (k % 3) + 1).join("|"), "别的列") ?? same(s.text.split("\n").filter((_, i) => i !== 2).join("\n"), TABLE.split("\n").filter((_, i) => i !== 2).join("\n"), "别的行") ?? (Math.abs(again - w) > 1 ? `宽 ${w} 重开 ${again}` : null) ?? u;
+  });
+  await item("T26", "600 行的表：顶上、底下各写一格，光标在点的格，页面不跳", Math.max(2, Math.ceil(n / 5)), async (k, m) => {
+    await T.load(BIG);
+    const row = k % 2 ? 600 : 1;
+    const p = await cellAt(row, 3);
+    const was = await T.state();
+    await T.click(...p);
+    await T.key("right", "cmd");
+    const t0 = Date.now();
+    await T.type("ab", 0);
+    const s = await T.until((x) => x.text !== BIG && x.text.length === BIG.length + 2);
+    note(m, "写两个字 ms", Date.now() - t0);
+    if (Math.abs(s.scroll - was.scroll) > 1) return `页面滚了 ${s.scroll - was.scroll}`;
+    return same(where(s), `${row},3`) ?? same(s.text, BIG.replace(`| ${row}-4 |`, `| ${row}-4ab |`));
+  });
+}
+
+// ---------- gate 4: one history, nothing else touched ----------
+
+const ODD = "前面一段 [[双链|别名]] 和 `a|b` 的字\n  |甲|  乙  |丙\n  | :--- |:-:|-----:|\n| A2 | `x|y` | C2 |   \n|A3|  | 有\\|竖线\n| 短 |\n\n后面一段  \n- 列表\n";
+async function gate4(T, n) {
+  await T.source(ABC);
+  await item("T24", "改格子 → 加行 → 回正文写，全撤回逐字原文，全重做回来", n, async (k) => {
+    if (k === 0) await T.load(ODD);
+    const base = (await T.state()).text;
+    const cells = [[1, 0], [1, 2], [2, 0], [3, 0], [0, 1]][k % 5];
+    await T.click(...mid(await T.L({ do: "cell", row: cells[0], column: cells[1] })));
+    await T.key("right", "cmd");
+    await T.type("ab");
+    const one = (await T.until((x) => x.text !== base && !x.marked)).text;
+    await T.key("down", "cmd,ctrl", 40);
+    const two = (await T.state()).text;
+    await T.L({ do: "select", at: two.length });
+    await T.type("cd");
+    const three = (await T.until((x) => x.text.length === two.length + 2)).text;
+    const seen = [], again = [];
+    for (let i = 0; i < 3; i++) (await T.key("z", "cmd", 25), seen.push((await T.state()).text));
+    for (let i = 0; i < 3; i++) (await T.key("z", "cmd,shift", 25), again.push((await T.state()).text));
+    for (let i = 0; i < 3; i++) await T.key("z", "cmd", 25);
+    const end = (await T.state()).text;
+    return same(JSON.stringify(seen), JSON.stringify([two, one, base]), "撤销") ?? same(JSON.stringify(again), JSON.stringify([one, two, three]), "重做") ?? same(end, base, "再撤") ?? same(three.length, base.length + 4 + two.length - one.length, "多出来的字");
+  });
+}
+
+const run = { gate1, gate2, cell, gate3, gate4 }[args[0]];
 if (run || args[0] === "keep") {
   const T = await start();
   const was = (await T.state()).source;

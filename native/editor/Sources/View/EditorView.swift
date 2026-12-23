@@ -17,6 +17,9 @@ final class EditorView: NSScrollView {
     super.init(frame: NSRect(x: 0, y: 0, width: theme.width + 120, height: 600))
     hasVerticalScroller = true
     drawsBackground = false
+    // (the window's title bar is the page's business)
+    automaticallyAdjustsContentInsets = false
+    contentInsets = NSEdgeInsets()
     documentView = text
     fit()
   }
@@ -52,6 +55,8 @@ final class EditorView: NSScrollView {
   private func fit() {
     let side = max(20, ((contentSize.width - theme.width - theme.gutter) / 2).rounded())
     if text.textContainerInset.width != side { text.textContainerInset = NSSize(width: side, height: 10) }
+    // (put in before the view has its height, the text would hang above the top)
+    if text.frame.origin != .zero { text.setFrameOrigin(.zero) }
     text.minSize = NSSize(width: 0, height: contentSize.height)
     if text.frame.width != contentSize.width { text.setFrameSize(NSSize(width: contentSize.width, height: max(text.frame.height, contentSize.height))) }
     tables.resize()
