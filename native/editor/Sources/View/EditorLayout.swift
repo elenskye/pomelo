@@ -35,7 +35,8 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
   override func processEditing(for s: NSTextStorage, edited: NSTextStorageEditActions, range: NSRange, changeInLength by: Int, invalidatedRange: NSRange) {
     let was = busy
     busy = true
-    if let view, super.allowsNonContiguousLayout || edited.contains(.editedCharacters) {
+    // (not while lines are still to be laid for a new width: TextKit cuts one in two there. All of them come anew then)
+    if let view, super.allowsNonContiguousLayout || edited.contains(.editedCharacters) && super.firstUnlaidCharacterIndex() >= s.length - by {
       (open, allowsNonContiguousLayout, view.isVerticallyResizable) = (true, true, false)
       later()
     }
@@ -64,12 +65,17 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
   /// The empty last line as the line it is in the text. (TextKit makes it, and the caret in it, like what is typed where the
   /// caret stands, or like the line over it: as high as a heading, and as far to the left.)
   override func setExtraLineFragmentRect(_ r: NSRect, usedRect u: NSRect, textContainer box: NSTextContainer) {
-    guard r.height > 0, let view else { return super.setExtraLineFragmentRect(r, usedRect: u, textContainer: box) }
-    let p = view.document.parsed, look = view.styler.baseAttributes(p, p.lines.count - 1, own: true)
-    guard let s = look[.paragraphStyle] as? NSParagraphStyle else { return super.setExtraLineFragmentRect(r, usedRect: u, textContainer: box) }
+    guard r.height > 0, let last = lastLine() else { return super.setExtraLineFragmentRect(r, usedRect: u, textContainer: box) }
     // (the room under it is the line's, as TextKit has it for one with letters)
-    let high = s.paragraphSpacingBefore + s.maximumLineHeight + s.paragraphSpacing
-    super.setExtraLineFragmentRect(NSRect(x: r.minX, y: r.minY, width: r.width, height: high), usedRect: NSRect(x: r.minX + s.firstLineHeadIndent, y: r.minY, width: 0, height: high), textContainer: box)
+    super.setExtraLineFragmentRect(NSRect(x: r.minX, y: r.minY, width: r.width, height: last.height), usedRect: NSRect(x: r.minX + last.x, y: r.minY, width: 0, height: last.height), textContainer: box)
+  }
+  private func lastLine() -> (x: CGFloat, height: CGFloat)? {
+    guard let view else { return nil }
+    // (a line break that was just typed isn't in `parsed` yet, and the last line there is the one before it: under code there
+    // is more code, under all else the body)
+    let p = view.document.parsed, line = p.lines[p.lines.count - 1], known = line.length == 0 || line.kind == .code
+    let look = known ? view.styler.baseAttributes(p, p.lines.count - 1, own: true) : view.styler.baseAttributes(ParsedText(""), 0, own: true)
+    return (look[.paragraphStyle] as? NSParagraphStyle).map { ($0.firstLineHeadIndent, $0.paragraphSpacingBefore + $0.maximumLineHeight + $0.paragraphSpacing) }
   }
   private func fill() {
     // (in the middle of an edit the glyphs are still those of the words before it)
@@ -195,6 +201,10 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
     guard let text = textStorage, range.length > 0 else { return 0 }
     var out: [NSLayoutManager.GlyphProperty]?
     var i = 0
+    // TextKit makes them some thousand characters at a time, and where it stops between the two halves of an emoji or a rare
+    // character neither half gets a glyph: it is gone. The first half gets the one of both, the other has none as always.
+    let last = range.length - 1, whole = pair(text, idx[last], font)
+    if whole != nil { out = Array(UnsafeBufferPointer(start: props, count: range.length)); out![last] = [] }
     while i < range.length {
       var run = NSRange()
       let a = text.attributes(at: idx[i], effectiveRange: &run)
@@ -207,8 +217,17 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
       for k in from..<i { out![k] = atom ? .controlCharacter : .null }
     }
     guard let out else { return 0 }
-    out.withUnsafeBufferPointer { lm.setGlyphs(glyphs, properties: $0.baseAddress!, characterIndexes: idx, font: font, forGlyphRange: range) }
+    var made = Array(UnsafeBufferPointer(start: glyphs, count: range.length))
+    if let whole { made[last] = whole }
+    lm.setGlyphs(made, properties: out, characterIndexes: idx, font: font, forGlyphRange: range)
     return range.length
+  }
+  /// The glyph of the character whose first half is at `i`.
+  private func pair(_ text: NSTextStorage, _ i: Int, _ font: NSFont) -> CGGlyph? {
+    let s = text.mutableString
+    guard i + 1 < s.length, UTF16.isLeadSurrogate(s.character(at: i)) else { return nil }
+    var halves = [s.character(at: i), s.character(at: i + 1)], made: [CGGlyph] = [0, 0]
+    return CTFontGetGlyphsForCharacters(font, &halves, &made, 2) && made[0] != 0 ? made[0] : nil
   }
 
   func layoutManager(_ lm: NSLayoutManager, shouldUse action: NSLayoutManager.ControlCharacterAction, forControlCharacterAt i: Int) -> NSLayoutManager.ControlCharacterAction {

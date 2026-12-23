@@ -62,7 +62,10 @@ extension Rig {
     let empty = s.length == 0 || s.string.hasSuffix("\n")
     if empty { try expect(near(l.extraLineFragmentRect.minY, whole.extraLineFragmentRect.minY), "\(what): the empty last line: \(l.extraLineFragmentRect), made afresh \(whole.extraLineFragmentRect)") }
     // (it is as the line it is in the text)
-    if empty, d.parsed.lines.last!.block == nil, d.parsed.lines.last!.length == 0 { try equal([l.extraLineFragmentRect.height, l.extraLineFragmentUsedRect.height, l.extraLineFragmentUsedRect.minX], [l.theme.lineHeight(), l.theme.lineHeight(), l.theme.gutter], "\(what): the empty last line") }
+    if empty, !composing {
+      let last = t.styler.baseAttributes(d.parsed, d.parsed.lines.count - 1, own: true)[.paragraphStyle] as! NSParagraphStyle, high = last.paragraphSpacingBefore + last.maximumLineHeight + last.paragraphSpacing
+      try equal([l.extraLineFragmentRect.height, l.extraLineFragmentUsedRect.height, l.extraLineFragmentUsedRect.minX], [high, high, last.firstLineHeadIndent], "\(what): the empty last line")
+    }
     let used = whole.usedRect(for: room)
     try expect(near(whole.reach, used.maxY), "\(what): how far the words reach: \(whole.reach), TextKit \(used)")
     // (after another width TextKit leaves out what is used under the last line's own box)
@@ -381,6 +384,42 @@ func registerSpeedTests() {
       }
     }
   }
+  check("kept layout: no character is lost where TextKit stops for breath, between its two halves") {
+    // (it makes glyphs some thousand characters at a time)
+    var lost: [String] = []
+    for word in ["😀", "👋🏽", "🇨🇳", "👨‍👩‍👧‍👦", "𠮷", "𝒙"] {
+      for seed in 0..<16 {
+        var g = Seeded(UInt64(seed + 500)), words = ""
+        while words.utf16.count < 12500 { words += word + String(repeating: "字", count: Int.random(in: 0...2, using: &g)) + (Int.random(in: 0..<20, using: &g) == 0 ? "\n" : "") }
+        let r = Rig(words, at: 0), l = r.t.layout
+        func look(_ what: String) throws {
+          l.ensureLayout(for: r.t.textContainer!)
+          let s = r.t.textStorage!.string as NSString
+          var at = 0, first: [Int]?
+          while true {
+            let q = s.range(of: word, options: .literal, range: NSRange(location: at, length: s.length - at))
+            if q.location == NSNotFound { break }
+            let g = (q.location..<NSMaxRange(q)).flatMap { [Int(l.cgGlyph(at: $0)), l.propertyForGlyph(at: $0).rawValue] }
+            if first == nil { first = g; try expect(l.propertyForGlyph(at: q.location).isEmpty, "\(word) isn't drawn at all") }
+            if g != first! { lost.append("\(what), \(seed): \(word) at \(q.location) of \(s.length): \(g), not \(first!)") }
+            at = NSMaxRange(q)
+          }
+        }
+        try look("opened")
+        if seed < 4 {
+          for at in [0, r.d.text.length / 3] {
+            r.go(at)
+            r.type("a")
+            // every glyph anew
+            r.t.layout.invalidateGlyphs(forCharacterRange: NSRange(location: at, length: r.t.length - at), changeInLength: 0, actualCharacterRange: nil)
+            r.t.layout.invalidateLayout(forCharacterRange: NSRange(location: at, length: r.t.length - at), actualCharacterRange: nil)
+            try look("made anew from \(at)")
+          }
+        }
+      }
+    }
+    try expect(lost.isEmpty, "\(lost.count) lost: \(lost.prefix(8).joined(separator: "; "))")
+  }
   check("kept layout: the empty last line is as the line it is, wherever the caret is, and so is the caret in it") {
     for end in ["# 一\n字\n## 二\n", "## 二\n", "字\n", "", "# 一\n```js\nlet a\n", "- 子\n"] {
       let words = end == "" ? "" : String(repeating: "字\n", count: 25) + end
@@ -407,6 +446,67 @@ func registerSpeedTests() {
       l.ensureLayout(for: t.textContainer!)
       try equal([empty.minY, empty.height, below], [caret().minY, caret().height, l.location(forGlyphAt: l.numberOfGlyphs - 1).x], "\(words.debugDescription): the caret there, and after a letter")
     }
+  }
+  check("kept layout: the empty last line is as it is in the text from the moment its line break is typed, and the window goes no further") {
+    for end in ["字", "# 一", "> 一", "> [!note] 一", "- 一", "---", "![](a.png)", "```\na", "```\na\n```", "```", "``", "$$\nx", "$$\nx\n$$", "| a |\n| - |\n| 1 |", "", "```\na\n"] {
+      for typed in ["\n", "\n\n", "x\n", "`\n", "```\n"] {
+        for keys in [false, true] {
+          let words = String(repeating: "字\n", count: 30) + end
+          let r = Rig(words, at: words.utf16.count), t = r.t, clip = r.editor.contentView, what = "\(end.debugDescription) and \(typed.debugDescription), \(keys)"
+          if r.window.firstResponder !== t { continue }
+          t.layout.ensureLayout(for: t.textContainer!)
+          clip.scroll(to: NSPoint(x: 0, y: t.frame.height - clip.bounds.height))
+          let high = t.frame.height
+          var most = high
+          t.postsFrameChangedNotifications = true
+          let told = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: t, queue: nil) { _ in most = max(most, t.frame.height) }
+          defer { NotificationCenter.default.removeObserver(told) }
+          if keys { r.type(typed) } else { r.input.insertText(typed, replacementRange: r.none) }
+          RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+          let q = Rig(r.d.string, at: r.d.text.length)
+          q.t.layout.ensureLayout(for: q.t.textContainer!)
+          let have = t.layout.extraLineFragmentRect, want = q.t.layout.extraLineFragmentRect
+          if r.d.string.hasSuffix("\n") {
+            try equal([have.minY, have.height, t.layout.extraLineFragmentUsedRect.minX], [want.minY, want.height, q.t.layout.extraLineFragmentUsedRect.minX], what)
+          }
+          try equal(t.frame.height, q.t.frame.height, "\(what): the view's height")
+          // (several at once look like the line they come after until the text is read, and the line over new code has the room
+          // under the block till then; a formula shuts behind the caret)
+          if r.d.string.hasSuffix("\n") { try expect(clip.bounds.maxY >= have.maxY + t.textContainerOrigin.y - 0.5, "\(what): the caret's line \(have) under the window \(clip.bounds)") }
+          if keys, !end.hasPrefix("$$") { try expect(most <= max(high, t.frame.height) + 8, "\(what): the view was \(most) high on the way from \(high) to \(t.frame.height)") }
+        }
+      }
+    }
+  }
+  check("kept layout: typed right after the width changed, no row is cut in two") {
+    for text in ["\n\n#\n", "\n字字\n", "字\n\n字字\n# 一\n"] {
+      for at in 0...text.utf16.count {
+        let r = Rig(text, at: at)
+        for (wide, typed) in [(640, "。"), (500, "\n"), (700, "字")] {
+          r.editor.setFrameSize(NSSize(width: wide, height: 700))
+          r.input.insertText(typed, replacementRange: r.none)
+          try r.laidOut("\(text.debugDescription) at \(at), \(wide), \(typed.debugDescription)")
+        }
+      }
+    }
+  }
+  check("kept layout: all of it written over and undone at the end, then left and opened again: the same line at the top") {
+    let r = Rig("# 一\n" + String(repeating: "一行字\n", count: 60), at: 0), clip = r.editor.contentView
+    func low() {
+      r.t.layout.ensureLayout(for: r.t.textContainer!)
+      clip.scroll(to: NSPoint(x: 0, y: r.t.frame.height - clip.bounds.height))
+    }
+    r.go(0, r.d.text.length)
+    r.type("x")
+    r.now += 5
+    r.undo()
+    try equal(r.t.place.selection, NSRange(location: 0, length: r.d.text.length))
+    low()
+    let left = r.editor.spot(), q = Rig(r.d.string, at: 0)
+    q.editor.setFrameSize(r.editor.frame.size)
+    q.editor.restore(left)
+    try expect(left.top > 0, "nothing is scrolled away")
+    try equal(q.editor.contentView.bounds.minY, clip.bounds.minY, "\(left), \(q.editor.spot())")
   }
   check("kept layout: written by the system and nothing asked after: the view is as high as it gets by itself") {
     let base = String(repeating: "一段abc\n", count: 240)
