@@ -51,7 +51,8 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
     guard let text = textStorage, text.length > 0 else { return false }
     let chars = characterRange(forGlyphRange: range, actualGlyphRange: nil)
     let i = min(chars.location, text.length - 1)
-    if let room = text.attribute(.attachment, at: i, effectiveRange: nil) as? Room, room.kind == .preview {
+    let held = text.attribute(.attachment, at: i, effectiveRange: nil)
+    if let room = held as? Room, room.kind == .preview {
       rect.pointee.size.height = room.size.height
       used.pointee.size.height = room.size.height
       baselineOffset.pointee = room.size.height
@@ -63,7 +64,7 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
       baselineOffset.pointee = 0
       return true
     }
-    guard text.attribute(.attachment, at: i, effectiveRange: nil) == nil, let s = text.attribute(.paragraphStyle, at: i, effectiveRange: nil) as? NSParagraphStyle, s.maximumLineHeight > 0, let f = text.attribute(.pmLine, at: i, effectiveRange: nil) as? NSFont else { return false }
+    guard held == nil, let s = text.attribute(.paragraphStyle, at: i, effectiveRange: nil) as? NSParagraphStyle, s.maximumLineHeight > 0, let f = text.attribute(.pmLine, at: i, effectiveRange: nil) as? NSFont else { return false }
     var over = (s.maximumLineHeight - (f.ascender - f.descender)) / 2 + f.ascender, under = s.maximumLineHeight - over
     text.enumerateAttribute(.pmAtom, in: chars) { v, _, _ in
       if let b = v as? AtomBox, b.rise + b.drop > 0 { (over, under) = (max(over, b.rise.rounded(.up)), max(under, b.drop.rounded(.up))) }
@@ -81,13 +82,13 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
   /// Whether a row is its paragraph's first, its last. (Hidden characters at either end, the break after them, those after
   /// that, may or may not be in the range.)
   private func edges(_ chars: NSRange, _ text: NSTextStorage) -> (Bool, Bool) {
-    var start = min(chars.location, text.length - 1), end = NSMaxRange(chars)
-    let i = start
-    while start > 0, !paragraphStart(start, text), text.attribute(.pmHidden, at: start - 1, effectiveRange: nil) != nil { start -= 1 }
-    while end < text.length, !paragraphStart(end, text), text.attribute(.pmHidden, at: end, effectiveRange: nil) != nil { end += 1 }
-    return (paragraphStart(start, text), end >= text.length || (text.string as NSString).range(of: "\n", range: NSRange(location: i, length: end + 1 - i)).location != NSNotFound)
+    let words = text.string as NSString, n = words.length, i = min(chars.location, n - 1)
+    func head(_ d: Int) -> Bool { d == 0 || words.character(at: d - 1) == 10 }
+    var start = i, end = NSMaxRange(chars)
+    while start > 0, !head(start), text.attribute(.pmHidden, at: start - 1, effectiveRange: nil) != nil { start -= 1 }
+    while end < n, !head(end), text.attribute(.pmHidden, at: end, effectiveRange: nil) != nil { end += 1 }
+    return (head(start), end >= n || (i...end).reversed().contains { words.character(at: $0) == 10 })
   }
-  private func paragraphStart(_ i: Int, _ text: NSTextStorage) -> Bool { i == 0 || (text.string as NSString).character(at: i - 1) == 10 }
 
   // MARK: drawing
 

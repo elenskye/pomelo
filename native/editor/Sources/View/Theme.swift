@@ -17,7 +17,7 @@ struct Theme {
     return NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? d : l }
   }
   private static let ink = pair(0x1F2328, 0xECEEF3), soft = pair(0x5D626A, 0xB8BECC), penInk = pair(0x2340A8, 0x9EB5FF), blue = pair(0x2B4BC0, 0xA6B8FF), brown = pair(0xA85210, 0xFFB870)
-  private static let ground = pair(0xECEDE5, 0x13151B), edge = pair(0xDCDDD2, 0x3A404D), paper = pair(0xFFFFFF, 0x232731), red = pair(0xC8322A, 0xFFA291), marking = pair(0xFFD23F, 0x745C00), lemon = pair(0xFFD23F, 0xFFD23F)
+  private static let ground = pair(0xECEDE5, 0x13151B), edge = pair(0xDCDDD2, 0x3A404D), red = pair(0xC8322A, 0xFFA291), marking = pair(0xFFD23F, 0x745C00)
   private static let patches = ["mint": pair(0xD4F1E5, 0x2B544C), "pink": pair(0xFDE6EE, 0x634658), "sky": pair(0xD7ECFA, 0x2F4E68), "yuzu": pair(0xFFD23F, 0xFFD23F, 0.45), "grape": pair(0xE9E5FD, 0x47446C)]
   private static let boxes = [
     "note": Callout(tint: pair(0xE2EFF3, 0x233647), bar: pair(0x4AA8E8, 0x4AA8E8), icon: "pen-line"),
@@ -37,10 +37,8 @@ struct Theme {
   /// Behind code and whatever waits.
   var code = ground
   var border = edge
-  var card = paper
   var destructive = red
   var marker = marking
-  var yuzu = lemon
   /// `==🟢…==`.
   var tints = patches
   struct Callout { var tint: NSColor; var bar: NSColor; var icon: String }
