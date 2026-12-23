@@ -23,8 +23,8 @@ struct Lit {
   struct Spot: Hashable { var table: Int, row: Int, column: Int }
   var hits: [FindHit] = []
   var current: Int?
-  /// In a cell's words.
-  var cells: [Spot: [(range: NSRange, now: Bool)]] = [:]
+  /// In a cell's words; `pencil`: an address', lit instead while it shows.
+  var cells: [Spot: [(range: NSRange, now: Bool, pencil: NSRange?)]] = [:]
   var revision = -1
 }
 
@@ -225,11 +225,14 @@ extension EditorView: FindBarTarget {
     for (i, h) in lit.hits.enumerated() {
       guard let c = h.cell, let s = tables.spot(c) else { continue }
       let words = CellText(document.text.substring(with: s.words))
-      func put(_ r: NSRange) {
-        let a = words.display(r.location - s.words.location), b = words.display(NSMaxRange(r) - s.words.location)
-        if b > a { lit.cells[Lit.Spot(table: c.table, row: c.row, column: c.column), default: []].append((NSRange(location: a, length: b - a), i == lit.current)) }
+      func there(_ r: NSRange) -> NSRange {
+        let a = words.display(r.location - s.words.location)
+        return NSRange(location: a, length: max(0, words.display(NSMaxRange(r) - s.words.location) - a))
       }
-      if case .address = h.site { if let l = linkAt(document.parsed, h.range.location) { put(l.words) } } else { h.pieces.forEach(put) }
+      func put(_ r: NSRange, _ pencil: NSRange? = nil) {
+        if there(r).length > 0 { lit.cells[Lit.Spot(table: c.table, row: c.row, column: c.column), default: []].append((there(r), i == lit.current, pencil)) }
+      }
+      if case .address = h.site { if let l = linkAt(document.parsed, h.range.location) { put(l.words, there(l.address)) } } else { h.pieces.forEach { put($0) } }
     }
     text.lit = lit
     text.needsDisplay = true
@@ -330,9 +333,9 @@ extension EditorTextView {
     for h in all { wash(layout, h.range, at, h.now) }
   }
   /// In the one that is.
-  func hits(_ c: CellPlace) -> [(NSRange, NSColor)] {
+  func hits(_ c: CellPlace) -> [(range: NSRange, pencil: NSRange?, colour: NSColor)] {
     guard lit.revision == document.revision else { return [] }
-    return (lit.cells[Lit.Spot(table: c.table, row: c.row, column: c.column)] ?? []).map { ($0.range, Self.colour(styler.theme, $0.now)) }
+    return (lit.cells[Lit.Spot(table: c.table, row: c.row, column: c.column)] ?? []).map { ($0.range, $0.pencil, Self.colour(styler.theme, $0.now)) }
   }
   private func wash(_ layout: EditorLayout, _ r: NSRange, _ origin: NSPoint, _ now: Bool) {
     guard let s = layout.textStorage, r.length > 0, NSMaxRange(r) <= s.length else { return }

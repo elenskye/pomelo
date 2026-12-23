@@ -334,6 +334,21 @@ func registerFindingTests() {
     try equal(r.editor.folds, [2], "not the one the caret is in")
     try equal(r.t.place.selection, NSRange(location: 12, length: 1))
   }
+  check("finding: an address in a cell lights its pencil while that shows") {
+    let r = Rig("| [甲](abc.pdf) 乙 |\n| --- |", at: 0), c = CellPlace(table: 0, row: 0, column: 0)
+    r.go(c, 3, 0)
+    r.editor.find()
+    r.ask("abc")
+    func lit(_ i: Int) -> Bool { r.cell.layout.temporaryAttribute(.backgroundColor, atCharacterIndex: i, effectiveRange: nil) != nil }
+    func pencil() -> Bool { r.cell.textStorage!.attribute(.pmAtom, at: 4, effectiveRange: nil) != nil }
+    r.window.makeFirstResponder(r.cell)
+    r.go(c, 3, 0)
+    try expect(pencil() && lit(4) && !lit(1), "the pencil: \(pencil()) \(lit(4)) \(lit(1))")
+    r.go(c, 15, 0)
+    try expect(!pencil() && lit(1), "hidden: the link's words")
+    r.go(c, 3, 0)
+    try expect(pencil() && lit(4) && !lit(1), "and back")
+  }
   check("finding: the system's own actions") {
     let r = Rig("甲乙甲", at: 0)
     r.go(0, 1)

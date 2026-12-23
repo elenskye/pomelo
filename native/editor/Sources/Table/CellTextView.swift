@@ -98,13 +98,15 @@ final class CellTextView: NSTextView {
     before = nil
     edited = nil
     dress()
-    light()
   }
   /// What is looked for, in it (Finding.swift).
   func light() {
     layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: textStorage!.length))
     guard let at, let body = tables?.body, same(string, text.words) else { return }
-    for (r, c) in body.hits(at) where NSMaxRange(r) <= textStorage!.length { layout.addTemporaryAttribute(.backgroundColor, value: c, forCharacterRange: r) }
+    for h in body.hits(at) {
+      let r = h.pencil.flatMap { $0.length > 0 && NSMaxRange($0) <= textStorage!.length && textStorage!.attribute(.pmAtom, at: $0.location, effectiveRange: nil) != nil ? $0 : nil } ?? h.range
+      if NSMaxRange(r) <= textStorage!.length { layout.addTemporaryAttribute(.backgroundColor, value: h.colour, forCharacterRange: r) }
+    }
   }
   private var plain: [NSAttributedString.Key: Any] { TableGrid.attributes(theme, head: at?.row == 0, align: at.flatMap { tables?.alignment($0) }) }
 
@@ -131,6 +133,7 @@ final class CellTextView: NSTextView {
     look.enumerateAttributes(in: NSRange(location: 0, length: look.length)) { a, r, _ in if textStorage!.put(a, r) { changed = true } }
     textStorage!.endEditing()
     ours -= 1
+    light()
     if changed, measuredHeight() != tall { tables?.resize() }
   }
   var keys: [RenderKey] {
