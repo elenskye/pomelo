@@ -212,7 +212,7 @@ struct Styler {
         paint(x.range) { $0[.pmPatch] = Patch(theme.marker, 0.56, 0.94); $0[.pmLink] = LinkMark(.tag(name)) }
       }
       for c in x.children { style(c) }
-      for m in marks { mark(m, shown: shown) }
+      for m in marks + x.escapes { mark(m, shown: shown) }
       if shown { for a in x.atoms where a.length > 0 { atom(a, AtomBox(.pencil, theme.size)) } }
     }
   }
@@ -235,7 +235,8 @@ struct Styler {
     }
     if line.kind == .code { for t in tones?(i) ?? [] { b.paint(t.range) { $0[.foregroundColor] = theme.tone[t.tone]; if t.tone == .comment { $0[.obliqueness] = 0.15 } } } }
     line.inlines.forEach { b.style($0) }
-    if line.quote != nil, case .image(_, let name) = line.kind {
+    // (one that isn't there is no preview: its source is among the words)
+    if case .image(_, let name) = line.kind, line.quote != nil || drawings?.size(name) == nil {
       for m in line.marks { b.picture(m, name, shown: b.shows(m)) }
     } else if case .heading(let level) = line.kind {
       for m in line.marks { b.atom(m, AtomBox(.heading(level), line.quote == nil ? theme.gutter : theme.size * 1.5)) }
@@ -269,6 +270,13 @@ struct Styler {
     for r in b.out {
       let from = c.text.first(from: r.range.location), to = c.text.first(from: NSMaxRange(r.range))
       if to > from { words.setAttributes(r.attributes, range: NSRange(location: from, length: to - from)) }
+    }
+    // (a backslash and what it escapes are one unit here: hidden only when all of it is)
+    if c.raw.contains("\\") {
+      func run(_ i: Int) -> [NSAttributedString.Key: Any]? { b.out.first { NSLocationInRange(i, $0.range) }?.attributes }
+      for k in 0..<c.text.at.count - 1 where c.text.at[k + 1] - c.text.at[k] > 1 {
+        if run(c.text.at[k])?[.pmHidden] != nil, let last = run(c.text.at[k + 1] - 1), last[.pmHidden] == nil { words.setAttributes(last, range: NSRange(location: k, length: 1)) }
+      }
     }
     return words
   }

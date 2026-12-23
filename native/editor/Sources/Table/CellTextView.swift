@@ -40,7 +40,6 @@ final class CellTextView: NSTextView {
     }
     return true
   }
-  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { isEditable && super.performDragOperation(sender) }
 
   init(_ d: EditorDocument, _ styler: Styler) {
     (document, self.styler) = (d, styler)
@@ -304,6 +303,7 @@ final class CellTextView: NSTextView {
     switch i.action {
     case #selector(undo(_:)): return hasMarkedText() || document.history.canUndo
     case #selector(redo(_:)): return !hasMarkedText() && document.history.canRedo
+    case #selector(paste(_:)), #selector(pasteAsPlainText(_:)): return isEditable && board.availableType(from: takenTypes) != nil
     case #selector(copy(_:)), #selector(cut(_:)): return tables?.picked != nil || super.validateUserInterfaceItem(i)
     default: return super.validateUserInterfaceItem(i)
     }
@@ -462,20 +462,22 @@ final class CellTextView: NSTextView {
   }
   override func insertLineBreak(_ s: Any?) { insertText("\n", replacementRange: NSRange(location: NSNotFound, length: 0)) }
   override func insertNewlineIgnoringFieldEditor(_ s: Any?) { insertLineBreak(s) }
-  override func paste(_ s: Any?) {
-    guard isEditable, let t = board.string(forType: .string) else { return }
-    guard endComposing() else { return }
-    document.history.cut()
-    insertText(t.split(whereSeparator: \.isNewline).joined(separator: " "), replacementRange: NSRange(location: NSNotFound, length: 0))
-    document.history.cut()
+  override func paste(_ s: Any?) { paste(from: board, plain: false) }
+  override func pasteAsPlainText(_ s: Any?) { paste(from: board, plain: true) }
+  /// What was put in can't be written: the cell as it was.
+  func takeBack(_ c: CellPlace, _ was: Place) {
+    load(c, span)
+    pick(was.selection)
+    tables?.resize()
   }
-  override func pasteAsPlainText(_ s: Any?) { paste(s) }
+  /// What is selected, as a copy holds it: marks made whole (Copy.swift), the cell's own escapes undone.
+  var picked: String { CellText(copied(place.selection, document.parsed)).words }
   override func copy(_ s: Any?) {
     guard endComposing() else { return }
     if tables?.picked != nil { _ = tables?.copyPick() }
     else if selectedRange().length > 0 {
       board.clearContents()
-      board.setString((string as NSString).substring(with: selectedRange()), forType: .string)
+      board.setString(picked, forType: .string)
     }
   }
   override func cut(_ s: Any?) {
@@ -486,7 +488,7 @@ final class CellTextView: NSTextView {
       if tables.copyPick() { tables.erasePick() }
     } else if selectedRange().length > 0 {
       board.clearContents()
-      if board.setString((string as NSString).substring(with: selectedRange()), forType: .string) { deleteBackward(s) }
+      if board.setString(picked, forType: .string) { deleteBackward(s) }
     }
     document.history.cut()
   }
@@ -496,6 +498,7 @@ final class CellTextView: NSTextView {
     super.selectAll(s)
   }
   override func mouseDown(with e: NSEvent) {
+    if dragSelection(e) { return }
     if let grid = superview as? TableGrid { grid.mouseDown(with: e) }
     else { super.mouseDown(with: e) }
   }

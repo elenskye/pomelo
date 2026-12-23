@@ -53,9 +53,6 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let hit = super.hitTest(point)
     return !isEditable && hit != nil ? self : hit
   }
-  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    isEditable && super.performDragOperation(sender)
-  }
 
   /// The end of the selection that moves, in the view; the other one stays.
   private(set) var head = 0
@@ -65,6 +62,9 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private var exact: NSRange?
   var goalX: CGFloat?
   weak var tables: Tables?
+  /// (Dragging.swift)
+  var dragged: Dragged?
+  var dropMark: DropMark?
   /// We are putting text or a selection in ourselves.
   private var ours = 0
   /// The system is typing: the selection it sets isn't the user's.
@@ -119,6 +119,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     usesFindBar = false
     drawsBackground = false
     textContainerInset = NSSize(width: 0, height: 10)
+    updateDragTypeRegistration()
     folding.at = marked()
     documentChanged(0..<document.parsed.lines.count, place: nil, by: .nothing)
   }
@@ -135,7 +136,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if unsettled != nil, let before { return before }
     return Place(selection: source, backward: selectedRange().length > 0 && head == selectedRange().location)
   }
-  private var source: NSRange { exact ?? map.source(selectedRange()) }
+  var source: NSRange { exact ?? map.source(selectedRange()) }
   /// `s`, when what the view has for it is something else.
   private func unsaid(_ s: NSRange) -> NSRange? {
     // (in a table only a cell has places)
@@ -518,7 +519,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     return true
   }
   /// What `r` of the text would take out of folds shows first. True: something was folded there.
-  private func unfoldAcross(_ r: NSRange) -> Bool {
+  @discardableResult func unfoldAcross(_ r: NSRange) -> Bool {
     guard !map.folds(in: r).isEmpty, unfold(folding.across(r, document.parsed)) else { return false }
     rebuild(0..<0, place)
     return true
@@ -626,8 +627,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let line = document.parsed.lineIndex(at: old.location), last = document.parsed.lineIndex(at: NSMaxRange(old))
     documentChanged(line..<last + 1, place: was, by: .nothing)
   }
-  private func room(_ d: Int) -> Room? { d >= 0 && d < length && shown.character(at: d) == 0xFFFC ? textStorage!.attribute(.attachment, at: d, effectiveRange: nil) as? Room : nil }
-  private func isTable(_ d: Int) -> Bool { room(d)?.kind == .table }
+  func room(_ d: Int) -> Room? { d >= 0 && d < length && shown.character(at: d) == 0xFFFC ? textStorage!.attribute(.attachment, at: d, effectiveRange: nil) as? Room : nil }
+  func isTable(_ d: Int) -> Bool { room(d)?.kind == .table }
   /// What `r` of the storage says in the text, blocks as their Markdown, tables on lines of their own whatever is put beside
   /// them; and how far into that the caret is. `old`: where that was in the text. nil: a block there is known no more (the system
   /// wrote it back as a bare character) or stands there twice; which is which is never guessed.
@@ -661,7 +662,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     return (out, at ?? after)
   }
   /// Without `r`, words would be on a table's line.
-  private func joins(_ r: NSRange) -> Bool {
+  func joins(_ r: NSRange) -> Bool {
     let a = r.location, b = NSMaxRange(r)
     return (isTable(a - 1) && b < length && shown.character(at: b) != 10) || (isTable(b) && a > 0 && shown.character(at: a - 1) != 10)
   }
@@ -806,6 +807,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     switch item.action {
     case #selector(undo(_:)): return hasMarkedText() || document.history.canUndo
     case #selector(redo(_:)): return !hasMarkedText() && document.history.canRedo
+    case #selector(paste(_:)), #selector(pasteAsPlainText(_:)): return isEditable && board.availableType(from: takenTypes) != nil
     default: return super.validateUserInterfaceItem(item)
     }
   }
@@ -821,7 +823,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     super.keyDown(with: e)
   }
 
-  private func edit(_ e: TextEdit?, _ kind: EditKind) {
+  func edit(_ e: TextEdit?, _ kind: EditKind) {
     guard isEditable, let e else { return }
     _ = unfoldAcross(source)
     document.edit(e, kind, before: place)
@@ -966,7 +968,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     return e > r.location && shown.character(at: e - 1) == 10 ? e - 1 : e
   }
   /// The visual line `d` is on: its rectangle and characters (its line break not counted); the empty one at the very end.
-  private func visualLine(_ d: Int, upstream: Bool) -> (rect: NSRect, range: NSRange) {
+  func visualLine(_ d: Int, upstream: Bool) -> (rect: NSRect, range: NSRange) {
     layout.ensureLayout(for: textContainer!)
     if d >= length, length == 0 || shown.character(at: length - 1) == 10 { return (layout.extraLineFragmentRect, NSRange(location: length, length: 0)) }
     var g = layout.glyphIndexForCharacter(at: min(d, length - 1))
@@ -1102,6 +1104,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
 
   override func mouseDown(with e: NSEvent) {
+    if dragSelection(e) { return }
     let down = convert(e.locationInWindow, from: nil)
     if clickFold(down) || e.clickCount == 1 && !e.modifierFlags.contains(.shift) && (clickPreview(down) || clickLink(down, e)) { return }
     let task = isEditable && e.clickCount == 1 && taskHit(down)
@@ -1142,6 +1145,15 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     tracking = false
     select(from: ends.0, to: ends.1, affinity: ends.0 == ends.1 ? at.1 : .downstream)
     if by == .selectByParagraph, max(ends.0, ends.1) == length { selectThrough() }
+  }
+
+  /// A press and its release are over: a task is ticked, or the caret goes there.
+  func click(_ p: NSPoint) {
+    let task = isEditable && taskHit(p)
+    guard let at = settledHit(at: p), let w = window, w.firstResponder === self || w.makeFirstResponder(self) else { return }
+    if task, toggleTask(at: at.0) { return }
+    document.history.cut()
+    select(from: at.0, to: at.0, affinity: at.1)
   }
 
   /// A task's box: a click ticks it, the caret stays.
@@ -1206,16 +1218,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     super.selectAll(sender)
     selectThrough()
   }
-  override func paste(_ sender: Any?) {
-    guard isEditable else { return }
-    guard let t = board.string(forType: .string) else { return }
-    endComposing()
-    let r = selectedRange(), s = source
-    let text = CellText.lines(t)
-    let lead = isTable(r.location - 1) && !text.hasPrefix("\n") ? "\n" : "", tail = isTable(NSMaxRange(r)) && !text.hasSuffix("\n") ? "\n" : ""
-    edit(TextEdit(range: s, text: lead + text + tail, selection: NSRange(location: s.location + (lead + text).utf16.count, length: 0)), .other)
-  }
-  override func pasteAsPlainText(_ sender: Any?) { paste(sender) }
+  override func paste(_ sender: Any?) { paste(from: board, plain: false) }
+  override func pasteAsPlainText(_ sender: Any?) { paste(from: board, plain: true) }
 }
 
 /// The room a block takes in the text; Table/ draws a table over it. It says itself which block it stands for (its kind and

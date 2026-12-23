@@ -247,4 +247,56 @@ func registerLookTests() {
     try expect(Set(source.asked).count == source.asked.count, "each once")
     try r.check("there")
   }
+  check("looks: a backslash that escapes in a [[name]] is hidden with the marks, in a cell too") {
+    let r = Rig("头\n[[甲\\|乙]] 丙\n\n| [[甲\\|乙]] | `x\\|y` |\n| --- | --- |\n| [[a\\*b]] | 丁 |\n", at: 0)
+    r.drawing()
+    r.settle()
+    try expect(look(r, "\\|乙")[.pmHidden] != nil && look(r, "|乙")[.pmHidden] == nil, "the backslash goes, what it escapes stays")
+    try r.check("shut")
+    r.go(at(r, "甲"))
+    try expect(look(r, "\\|乙")[.pmHidden] == nil, "it shows with the caret in it")
+    r.settle()
+    try r.check("open")
+    r.go(0)
+    let g = r.editor.tables.grids[0]
+    /// What reads of a cell.
+    func reads(_ s: NSTextStorage) -> String {
+      var out = ""
+      for i in 0..<s.length where s.attribute(.pmHidden, at: i, effectiveRange: nil) == nil && s.attribute(.pmAtom, at: i, effectiveRange: nil) == nil { out += (s.string as NSString).substring(with: NSRange(location: i, length: 1)) }
+      return out
+    }
+    try equal(reads(g.laid(0, 0)!.storage), "甲|乙", "one name with a pipe in it, as on the web")
+    try equal(reads(g.laid(0, 1)!.storage), "x|y")
+    try equal(reads(g.laid(1, 0)!.storage), "a*b")
+    r.t.go(Place(selection: NSRange(location: at(r, "a\\*b"), length: 0), cell: CellPlace(table: g.table, row: 1, column: 0)))
+    try equal(reads(r.cell.textStorage!), "[[a\\*b]]", "all of it with the caret in it")
+    r.settle()
+    try r.check("in the cell")
+  }
+  check("looks: a picture that isn't there is its source, in red, alone on its line too; a file that is no picture only its source") {
+    let r = Rig("头\n![](没有.png)\n段 ![图](没有.png) 落\n![](a.txt)\n> ![](没有.png)\n尾", at: 0), theme = Theme()
+    r.drawing()
+    r.editor.files = ["a.txt": URL(fileURLWithPath: #filePath)]
+    r.settle()
+    try equal(r.t.string, r.d.string, "no card")
+    for by in [0, 3] {
+      try equal(look(r, "![](没", by)[.foregroundColor] as? NSColor, theme.destructive)
+      try equal(look(r, "![图]", by)[.foregroundColor] as? NSColor, theme.destructive)
+      try equal(look(r, "> ![", by + 2)[.foregroundColor] as? NSColor, theme.destructive)
+      try equal(look(r, "![](a", by)[.foregroundColor] as? NSColor, theme.text)
+    }
+    try expect(look(r, "![](没")[.pmHidden] == nil, "nothing of it is hidden")
+    try r.check("shut")
+    r.go(at(r, "![](没"))
+    try expect(r.t.under.isEmpty, "nothing under it")
+    try r.check("in it")
+    r.go(0)
+    // it is there now
+    r.editor.files = ["没有.png": Rig.png(NSSize(width: 40, height: 30))]
+    try expect(r.t.map.pieces.contains { $0.kind == .preview }, "a picture")
+    try r.check("there")
+    r.editor.files = [:]
+    try equal(r.t.string, r.d.string)
+    try r.check("gone again")
+  }
 }

@@ -9,6 +9,9 @@ final class EditorView: NSScrollView {
   /// A ⌘ shortcut neither the menu nor the text knows: the page's (⌘K). It never reaches the IME, which would take the letter.
   var shortcut: ((NSEvent) -> Void)?
 
+  /// Pasted or dropped files, or a picture: whoever keeps the attachments takes them and says what they are called now.
+  var attach: ((AttachWhat, @escaping ([AttachedFile]) -> Void) -> Void)?
+
   var frozen = false { didSet { editingChanged() } }
   var readOnly = false { didSet { editingChanged() } }
   var due: (() -> Void)?
@@ -154,8 +157,18 @@ final class EditorView: NSScrollView {
     text.fold(heads.allSatisfy(Set(folds).contains) ? [] : heads)
   }
 
+  /// The text's own shortcuts, whatever the menus say.
+  private func own(_ e: NSEvent) -> Bool {
+    let input = window?.firstResponder as? NSTextView
+    switch (e.charactersIgnoringModifiers?.lowercased(), e.modifierFlags.intersection([.command, .shift, .option, .control])) {
+    case ("v", [.command, .option, .shift]): input?.pasteAsPlainText(nil)
+    default: return false
+    }
+    return true
+  }
   /// True: it was one of those.
   func gaveAway(_ e: NSEvent) -> Bool {
+    if own(e) { return true }
     guard let shortcut, e.modifierFlags.contains(.command), let c = e.charactersIgnoringModifiers?.unicodeScalars.first, (0x21...0x7E).contains(c.value) else { return false }
     // the text's own, when they have nothing to do (their menu items are off then): not the page's either
     if "zxcva".contains(e.charactersIgnoringModifiers?.lowercased() ?? "") { return true }

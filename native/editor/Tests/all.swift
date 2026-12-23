@@ -11,6 +11,8 @@ func registerAll() {
   registerFoldTests()
   registerPreviewTests()
   registerLookTests()
+  registerPastingTests()
+  registerDraggingTests()
   registerViewTests()
   registerPlaceTests()
 }

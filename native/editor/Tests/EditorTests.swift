@@ -2,16 +2,15 @@
 // the commands of keys) in a window that is never shown. What only a real IME does is gate 2's (scripts/native-lab.mjs).
 import AppKit
 
-// No actual drag session or system pasteboard is needed to exercise the destination's refusal.
-private final class Drop: NSObject, NSDraggingInfo {
+// No actual drag session or system pasteboard is needed: what one would say when it drops.
+final class Drop: NSObject, NSDraggingInfo {
   let draggingPasteboard: NSPasteboard
-  init(_ board: NSPasteboard) { draggingPasteboard = board }
+  let draggingLocation: NSPoint, draggingSource: Any?, draggingSourceOperationMask: NSDragOperation
+  /// `at`: in the window.
+  init(_ board: NSPasteboard, at: NSPoint = .zero, from: Any? = nil, _ mask: NSDragOperation = .copy) { (draggingPasteboard, draggingLocation, draggingSource, draggingSourceOperationMask) = (board, at, from, mask) }
   var draggingDestinationWindow: NSWindow? { nil }
-  var draggingSourceOperationMask: NSDragOperation { .copy }
-  var draggingLocation: NSPoint { .zero }
   var draggedImageLocation: NSPoint { .zero }
   var draggedImage: NSImage? { nil }
-  var draggingSource: Any? { nil }
   var draggingSequenceNumber: Int { 1 }
   var draggingFormation: NSDraggingFormation = .none
   var animatesToDestination = false

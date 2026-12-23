@@ -68,7 +68,7 @@ func registerPreviewTests() {
     try equal(inside(0), NSSize(width: 100, height: 50))
     try equal(inside(1), NSSize(width: 640, height: 320), "no wider than the words")
     try equal(inside(2), NSSize(width: 260, height: 520), "no taller than 520")
-    if case .gone(let s) = r.t.preview(3..<4)!.look { try equal(s, "gone.png") } else { throw Failure(what: "a missing file") }
+    try expect(r.t.preview(3..<4) == nil && r.t.string.contains("![](gone.png)"), "a missing file is only its source")
     let f = r.t.preview(4..<7)!
     try expect(abs(f.inside.midX - 320) <= 1, "a formula is in the middle: \(f.inside)")
     r.editor.setFrameSize(NSSize(width: 460, height: 700))

@@ -8,7 +8,7 @@ struct Preview {
   enum Look {
     case file(String), picture(Picture)
     case wait
-    /// A picture whose file isn't there, a note that isn't.
+    /// A note that isn't there.
     case gone(String)
     /// A diagram that can't be drawn.
     case failed(String)
@@ -41,7 +41,7 @@ extension EditorTextView {
     }
   }
 
-  /// nil: nothing to draw (a formula that can't be: its source is shown).
+  /// nil: nothing to draw (a formula that can't be, a picture that isn't there: the source is shown).
   func preview(_ lines: Range<Int>, open: Bool = false) -> Preview? {
     let theme = styler.theme, em = theme.size, w = column
     func boxed(_ look: Preview.Look, _ s: NSSize, over: CGFloat, under: CGFloat, x: CGFloat = 0, ruled: Bool = false) -> Preview {
@@ -52,7 +52,7 @@ extension EditorTextView {
       return boxed(look, NSSize(width: min(w, wide + em * 1.6), height: (em * 2).rounded()), over: em * 0.35, under: em * 0.35)
     }
     if case .image(_, let name) = document.parsed.lines[lines.lowerBound].kind {
-      guard let s = drawings.size(name) else { return open ? nil : words(.gone(name), name) }
+      guard let s = drawings.size(name) else { return nil }
       return boxed(.file(name), fitted(s, w), over: em * 0.3, under: em * 0.3)
     }
     guard let key = renderKey(lines) else { return nil }
@@ -81,9 +81,10 @@ extension EditorTextView {
     return NSSize(width: max(1, (s.width * k).rounded()), height: max(1, (s.height * k).rounded()))
   }
 
-  /// Formulas that can't be drawn: they stay words.
+  /// Formulas that can't be drawn, pictures that aren't there: they stay words.
   func broken(_ p: ParsedText) -> Set<Int> {
     var out = Set<Int>()
+    for i in p.lines.indices { if case .image(_, let name) = p.lines[i].kind, p.lines[i].quote == nil, drawings.size(name) == nil { out.insert(i) } }
     for b in p.blocks where b.kind == .math && previewLines(p, b.lines.lowerBound) != nil {
       if case .failed? = renderKey(b.lines).flatMap(drawings.get) { out.insert(b.lines.lowerBound) }
     }

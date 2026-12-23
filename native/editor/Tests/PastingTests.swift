@@ -1,0 +1,197 @@
+// Pasting into the view, the clipboard being one of our own: what goes in where, as one step, with the caret behind it.
+import AppKit
+
+private func at(_ r: Rig, _ s: String, _ by: Int = 0) -> Int { r.d.text.range(of: s).location + by }
+extension Rig {
+  /// On the tests' clipboard.
+  func board(_ text: String? = nil, html: String? = nil, png: Data? = nil, files: [URL] = []) {
+    let b = t.board
+    b.clearContents()
+    if !files.isEmpty { b.writeObjects(files as [NSURL]) }
+    var types: [NSPasteboard.PasteboardType] = []
+    if text != nil { types.append(.string) }
+    if html != nil { types.append(.html) }
+    if png != nil { types.append(.png) }
+    if !types.isEmpty { b.addTypes(types, owner: nil) }
+    if let text { b.setString(text, forType: .string) }
+    if let html { b.setString(html, forType: .html) }
+    if let png { b.setData(png, forType: .png) }
+  }
+  /// The step just made, taken back and made again.
+  func once(_ was: String, _ what: String = "") throws {
+    let now = d.string
+    undo()
+    try equal(d.string, was, "\(what): one step back")
+    redo()
+    try equal(d.string, now, "\(what): and again")
+    settle(0.01)
+    try check(what)
+  }
+}
+
+func registerPastingTests() {
+  let html = "<p>粗 <b>字</b></p><ul><li>一</li><li>二</li></ul>"
+  check("pasting: rich text as Markdown, plain when asked, one step, the caret behind it") {
+    let r = Rig("甲乙", at: 1)
+    r.board("粗 字\n一\n二", html: html)
+    r.input.paste(nil)
+    try equal(r.d.string, "甲粗 **字**\n\n- 一\n- 二乙")
+    try equal(r.t.place.selection, NSRange(location: r.d.text.length - 1, length: 0))
+    try r.once("甲乙", "rich")
+    r.undo()
+    r.input.pasteAsPlainText(nil)
+    try equal(r.d.string, "甲粗 字\n一\n二乙")
+    try r.once("甲乙", "plain")
+    // over a selection
+    r.undo()
+    r.go(0, 2)
+    r.board("丙\r\n丁")
+    r.input.paste(nil)
+    try equal(r.d.string, "丙\n丁")
+  }
+  check("pasting: in code, in a formula and in inline code only the words") {
+    for (text, spot, want) in [
+      ("```js\nab\n```\n尾", "b", "```js\na粗 字\n一\n二b\n```\n尾"), ("$$\nab\n$$", "b", "$$\na粗 字\n一\n二b\n$$"),
+      ("x `ab` y", "b", "x `a粗 字 一 二b` y"), ("x **`ab`** y", "b", "x **`a粗 字 一 二b`** y"),
+      ("```\nab\n```", "```\nab", "粗 **字**\n\n- 一\n- 二```\nab\n```"), ("x `ab` y", " y", "x `ab`粗 **字**\n\n- 一\n- 二 y"),
+    ] {
+      let r = Rig(text)
+      r.go(at(r, spot))
+      r.board("粗 字\n一\n二", html: html)
+      r.input.paste(nil)
+      try equal(r.d.string, want, text)
+      try r.once(text, text)
+    }
+  }
+  check("pasting: a web address over words makes them a link; not where it would take marks apart") {
+    let url = "https://e.com/a(b)"
+    for (text, from, len, want) in [
+      ("甲 乙丙 丁", 2, 2, "甲 [乙丙](https://e.com/a%28b%29) 丁"), ("甲 乙丙 丁", 1, 4, "甲 [乙丙](https://e.com/a%28b%29) 丁"),
+      ("**乙丙**", 2, 2, "**[乙丙](https://e.com/a%28b%29)**"), ("**乙丙** 丁", 0, 6, "[**乙丙**](https://e.com/a%28b%29) 丁"),
+      ("**乙丙** 丁", 3, 5, "**乙\(url)"), ("[乙丙](x.pdf)", 1, 1, "[\(url)丙](x.pdf)"), ("甲\n乙", 0, 3, url), ("甲乙", 1, 0, "甲\(url)乙"),
+      ("```\nab\n```", 4, 2, "```\n\(url)\n```"), ("x `ab` y", 3, 2, "x `\(url)` y"),
+    ] {
+      let r = Rig(text, at: 0)
+      r.go(from, len)
+      try equal(r.t.place.selection, NSRange(location: from, length: len), text)
+      r.board(url)
+      r.input.paste(nil)
+      try equal(r.d.string, want, text)
+      try equal(r.t.place.selection, NSRange(location: want.utf16.count - (text.utf16.count - from - len), length: 0), text)
+      try r.once(text, text)
+    }
+    let r = Rig("甲乙", at: 0)
+    r.go(0, 2)
+    r.board(url)
+    r.input.pasteAsPlainText(nil)
+    try equal(r.d.string, url, "only the words, when asked")
+  }
+  check("pasting: beside a table, in a fold, in a list") {
+    let table = "| 甲 |\n| --- |\n| 乙 |"
+    let r = Rig("\(table)\n尾", at: 0)
+    r.board("丙\n丁")
+    r.input.paste(nil)
+    try equal(r.d.string, "丙\n丁\n\(table)\n尾")
+    try equal(r.t.place.selection.location, 3)
+    try r.once("\(table)\n尾", "before a table")
+    r.undo()
+    r.go(table.utf16.count)
+    r.input.paste(nil)
+    try equal(r.d.string, "\(table)\n丙\n丁\n尾")
+    try r.once("\(table)\n尾", "behind it")
+    // over what is folded: it shows, all that was selected goes
+    let f = Rig("# 一\n甲\n乙\n# 二\n丙", at: 0)
+    f.editor.folds = [0]
+    f.go(2, 7)
+    f.board("新")
+    f.input.paste(nil)
+    try equal(f.d.string, "# 新二\n丙")
+    try f.once("# 一\n甲\n乙\n# 二\n丙", "over a fold")
+    let l = Rig("1. 甲\n2. 乙", at: 4)
+    l.board("\n1. 丙\n2. 丁")
+    l.input.paste(nil)
+    try equal(l.d.string, "1. 甲\n2. 丙\n3. 丁\n4. 乙")
+    try l.once("1. 甲\n2. 乙", "in a list")
+  }
+  check("pasting: in a cell") {
+    let table = "| 甲 | 乙 |\n| --- | --- |\n| A `x` | B |"
+    func rig(_ s: String, _ by: Int = 0, _ len: Int = 0, _ c: Int = 0) -> Rig {
+      let r = Rig(table, at: 0)
+      r.t.go(Place(selection: NSRange(location: at(r, s, by), length: len), cell: CellPlace(table: 0, row: 1, column: c)))
+      return r
+    }
+    var r = rig("A", 1)
+    r.board("粗 字\n一\n二", html: html)
+    r.input.paste(nil)
+    try equal(r.d.string, table.replacingOccurrences(of: "A ", with: "A粗 **字**<br>- 一<br>- 二 "))
+    try equal(r.cell.place.selection, NSRange(location: at(r, "二 `", 1), length: 0))
+    try r.once(table, "rich")
+    try expect(r.input === r.cell, "still in the cell")
+    r = rig("B", 1, 0, 1)
+    r.board("a|b\nc\\|d")
+    r.input.pasteAsPlainText(nil)
+    try equal(CellText(r.d.text.substring(with: r.editor.tables.spot(CellPlace(table: 0, row: 1, column: 1))!.words)).words, "Ba|b\nc\\|d")
+    try r.once(table, "pipes")
+    r = rig("B", 0, 1, 1)
+    r.board("https://e.com/a|b")
+    r.input.paste(nil)
+    try equal(r.d.string, table.replacingOccurrences(of: "B", with: "[B](https://e.com/a%7Cb)"))
+    try r.once(table, "an address")
+    r = rig("x")
+    r.board("粗 字\n一\n二", html: html)
+    r.input.paste(nil)
+    try equal(r.d.string, table.replacingOccurrences(of: "x", with: "粗 字 一 二x"))
+    try r.once(table, "in its code")
+    // several cells: the first is written over
+    r = rig("A")
+    r.editor.tables.pick(from: CellPlace(table: 0, row: 1, column: 0), to: CellPlace(table: 0, row: 1, column: 1))
+    r.board("新")
+    r.input.paste(nil)
+    try equal(r.d.string, table.replacingOccurrences(of: "A `x`", with: "新"))
+    try r.once(table, "over several")
+    // a copy: marks whole, the cell's escapes undone
+    let q = Rig("| **甲乙**\\|丙<br>丁 |\n| --- |", at: 0)
+    q.t.go(Place(selection: NSRange(location: 5, length: 13), cell: CellPlace(table: 0, row: 0, column: 0)))
+    q.input.copy(nil)
+    try equal(q.t.board.string(forType: .string), "**乙**|丙\n丁")
+  }
+  check("pasting: files and pictures go to whoever keeps them; with words the words count") {
+    let png = try Data(contentsOf: Rig.png(NSSize(width: 8, height: 8))), file = Rig.png(NSSize(width: 9, height: 9))
+    let r = Rig("甲\n\n| 乙 |\n| --- |", at: 1)
+    var got: [String] = []
+    r.editor.attach = { what, _ in
+      switch what {
+      case .files(let u): got.append(u.map(\.lastPathComponent).joined(separator: " "))
+      case .image(let d): got.append("\(d == png)")
+      }
+    }
+    r.board(png: png); r.input.paste(nil)
+    r.board(files: [file]); r.input.paste(nil)
+    r.t.go(Place(selection: NSRange(location: at(r, "乙"), length: 0), cell: CellPlace(table: 3, row: 0, column: 0)))
+    try expect(r.input === r.cell, "in the cell")
+    r.input.paste(nil)
+    try equal(got, ["true", "9x9.png", "9x9.png"])
+    try equal(r.d.revision, 0, "nothing is written")
+    r.board("字", png: png); r.input.paste(nil)
+    try expect(got.count == 3 && r.d.string.contains("| 字乙 |"), r.d.string)
+    r.editor.frozen = true
+    r.board(png: png); r.input.paste(nil); r.t.paste(nil)
+    try equal(got.count, 3, "not while it can't be written")
+  }
+  check("pasting: ⇧⌥⌘V and the menu") {
+    let r = Rig("甲", at: 1)
+    var given = 0
+    r.editor.shortcut = { _ in given += 1 }
+    r.board("字", html: "<p><b>字</b></p>")
+    let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .option, .shift], timestamp: 0, windowNumber: r.window.windowNumber, context: nil, characters: "V", charactersIgnoringModifiers: "V", isARepeat: false, keyCode: 9)!
+    r.input.keyDown(with: e)
+    try equal(r.d.string, "甲字")
+    try equal(given, 0)
+    let item = NSMenuItem(title: "", action: #selector(NSText.paste(_:)), keyEquivalent: ""), plain = NSMenuItem(title: "", action: #selector(NSTextView.pasteAsPlainText(_:)), keyEquivalent: "")
+    try expect(r.t.validateUserInterfaceItem(item) && r.t.validateUserInterfaceItem(plain), "on")
+    r.board(png: Data([1]))
+    try expect(r.t.validateUserInterfaceItem(item), "a picture can be pasted too")
+    r.t.board.clearContents()
+    try expect(!r.t.validateUserInterfaceItem(item), "nothing to paste")
+  }
+}

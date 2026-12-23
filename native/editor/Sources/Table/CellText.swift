@@ -126,7 +126,7 @@ extension Inline {
   func moved(_ by: Int) -> Inline {
     if by == 0 { return self }
     func m(_ r: NSRange) -> NSRange { NSRange(location: r.location + by, length: r.length) }
-    return Inline(kind: kind, range: m(range), content: m(content), marks: marks.map(m), atoms: atoms.map(m), children: children.map { $0.moved(by) })
+    return Inline(kind: kind, range: m(range), content: m(content), marks: marks.map(m), atoms: atoms.map(m), children: children.map { $0.moved(by) }, escapes: escapes.map(m))
   }
 }
 

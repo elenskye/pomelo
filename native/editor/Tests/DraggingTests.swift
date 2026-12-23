@@ -1,0 +1,208 @@
+// Selected words dragged within the article, out of a cell and into one, and what falls in from elsewhere. No drag session:
+// what is selected is taken as one would take it, the drop told as the system tells it.
+import AppKit
+
+private func at(_ r: Rig, _ s: String, _ by: Int = 0) -> Int { r.d.text.range(of: s).location + by }
+extension Rig {
+  /// Where the caret stands at a place in the text, in the view.
+  func point(_ at: Int) -> NSPoint {
+    let d = t.map.display(at), l = t.visualLine(d, upstream: false).rect
+    return NSPoint(x: t.caretX(d) + t.textContainerOrigin.x, y: l.maxY - 6 + t.textContainerOrigin.y)
+  }
+  /// At a place in a cell's words.
+  func point(_ c: CellPlace, _ at: Int) -> NSPoint {
+    let g = editor.tables.grids.first { $0.table == c.table }!, box = g.rect(c.row, c.column)!
+    guard let n = g.glyph(c.row, c.column, at: at, len: 1), n.width > 0 else {
+      let before = at > 0 ? g.glyph(c.row, c.column, at: at - 1, len: 1)! : NSRect(x: box.minX + 11, y: box.minY, width: 0, height: box.height)
+      return t.convert(NSPoint(x: before.maxX, y: before.midY), from: g)
+    }
+    return t.convert(NSPoint(x: n.minX + 0.5, y: n.midY), from: g)
+  }
+  /// What is selected now, dropped at `p`.
+  @discardableResult func drag(to p: NSPoint, copy: Bool = false) -> Bool {
+    let inCell = window.firstResponder === cell
+    t.dragged = inCell ? Dragged(range: cell.place.selection, cell: cell.at, revision: d.revision) : Dragged(range: t.source, cell: nil, revision: d.revision)
+    defer { t.dragged = nil }
+    return t.performDragOperation(Drop(t.board, at: t.convert(p, to: nil), from: input, copy ? .copy : [.copy, .move]))
+  }
+  func drop(at p: NSPoint) -> Bool { t.performDragOperation(Drop(t.board, at: t.convert(p, to: nil))) }
+  func go(_ c: CellPlace, _ at: Int, _ len: Int) { t.go(Place(selection: NSRange(location: at, length: len), cell: c)); d.history.cut() }
+  var picked: String { d.text.substring(with: (window.firstResponder === cell ? cell.place : t.place).selection) }
+}
+
+func registerDraggingTests() {
+  check("dragging: selected words move, ⌥ copies; one step; selected where they are") {
+    for (text, from, len, to, move, copy, words) in [
+      ("甲乙丙丁", 1, 2, 4, "甲丁乙丙", "甲乙丙丁乙丙", "乙丙"), ("甲乙丙丁", 1, 2, 0, "乙丙甲丁", "乙丙甲乙丙丁", "乙丙"),
+      ("甲乙丙丁", 1, 2, 1, "甲乙丙丁", "甲乙丙乙丙丁", "乙丙"), ("甲乙丙丁", 1, 2, 3, "甲乙丙丁", "甲乙丙乙丙丁", "乙丙"),
+      ("**乙丙** 丁\n尾", 3, 5, 10, "**乙\n尾**丙** 丁", "**乙丙** 丁\n尾**丙** 丁", "**丙** 丁"),
+      ("```\nab\n```\n甲乙", 11, 2, 5, "```\na甲乙b\n```\n", "```\na甲乙b\n```\n甲乙", "甲乙"),
+      ("1. 甲\n2. 乙\n3. 丙\n尾", 5, 5, 0, "2. 乙\n3. 甲\n4. 丙\n尾", nil, "2. 乙\n"),
+      ("1. 甲\n2. 乙\n3. 丙\n尾", 0, 5, 15, "2. 乙\n3. 丙\n4. 甲\n尾", nil, nil),
+    ] as [(String, Int, Int, Int, String, String?, String?)] {
+      for (isCopy, want) in [(false, move), (true, copy)] {
+        guard let want else { continue }
+        let r = Rig(text, at: 0)
+        r.go(from, len)
+        let p = r.point(to)
+        try expect(r.drag(to: p, copy: isCopy), text)
+        try equal(r.d.string, want, "\(text) \(from)+\(len) → \(to) \(isCopy)")
+        if want == text { try equal(r.d.revision, 0); try expect(!r.d.history.canUndo, "nothing happened"); continue }
+        if let words { try equal(r.picked, words, text) }
+        try r.once(text, text)
+        r.undo()
+        try equal(r.t.place.selection, NSRange(location: from, length: len), "what was selected is again")
+      }
+    }
+  }
+  check("dragging: to a table's edge, a closed preview's, a folded line's") {
+    let table = "| 甲 |\n| --- |\n| 乙 |"
+    for (text, from, len, spot, by, want) in [
+      ("头尾\n\(table)\n后", 0, 1, "| 甲", 0, "尾\n头\n\(table)\n后"), ("头尾\n\(table)\n后", 0, 1, "| 乙 |", 5, "尾\n\(table)\n头\n后"),
+      ("头尾\n![](a.png)\n后", 0, 1, "![", 0, "尾\n头\n![](a.png)\n后"), ("头尾\n![](a.png)\n后", 0, 1, "png)", 4, "尾\n![](a.png)\n头\n后"),
+      ("头尾\n```mermaid\nA\n```\n后", 0, 1, "A\n```", 5, "尾\n```mermaid\nA\n```\n头\n后"),
+      // blocks that go themselves
+      ("头\n\(table)\n后面", 2, table.utf16.count, "后面", 1, "头\n\n后\n\(table)\n面"), ("头\n![](a.png)\n后面", 1, 11, "后面", 1, "头\n后\n![](a.png)面"),
+      ("# 一\n甲\n# 二\n丙丁", 8, 1, "# 一", 3, "# 一二\n甲\n# \n丙丁"),
+    ] {
+      let r = Rig(text, at: 0)
+      r.drawing(["a.png": NSSize(width: 60, height: 40)])
+      r.settle()
+      if text.hasPrefix("# 一") { r.editor.folds = [0] }
+      r.go(from, len)
+      let to = at(r, spot, by), d = r.t.map.display(to, after: r.t.room(r.t.map.display(to, after: true) - 1) != nil && by > 0)
+      let l = r.t.visualLine(d, upstream: false).rect, p = NSPoint(x: r.t.caretX(d) + r.t.textContainerOrigin.x + (by == 0 ? -2 : 2), y: l.midY + r.t.textContainerOrigin.y)
+      try equal(r.t.landing(p)?.at, to, "\(text) \(spot)")
+      try expect(r.drag(to: p), text)
+      try equal(r.d.string, want, text)
+      try equal(r.picked, (text as NSString).substring(with: NSRange(location: from, length: len)), text)
+      try r.once(text, text)
+    }
+    // out of a fold: all that was selected goes, hidden words with it
+    let r = Rig("头\n# 一\n甲\n# 二\n丙", at: 0)
+    r.editor.folds = [2]
+    r.go(2, 6)
+    try expect(r.drag(to: r.point(0)), "from a fold")
+    try equal(r.d.string, "# 一\n甲\n头\n# 二\n丙")
+    try r.once("头\n# 一\n甲\n# 二\n丙", "from a fold")
+  }
+  check("dragging: into a cell, out of one, from one to another") {
+    let table = "| 甲 | 乙\\|b |\n| --- | --- |\n| A **粗** | C<br>D |", text = "头 **重** a|b\n- 项\n\n\(table)\n尾"
+    func rig() -> (Rig, Int) { let r = Rig(text, at: 0); return (r, at(r, "| 甲")) }
+    func words(_ r: Rig, _ row: Int, _ c: Int) -> String {
+      let t = r.d.text.range(of: "| 甲").location == NSNotFound ? r.editor.tables.grids[0].table : r.editor.tables.grids[0].table
+      return CellText(r.d.text.substring(with: r.editor.tables.spot(CellPlace(table: t, row: row, column: c))!.words)).words
+    }
+    var (r, t) = rig()
+    // the body's words, as pasting there makes them
+    r.go(2, 13)
+    try equal(r.picked, "**重** a|b\n- 项")
+    try expect(r.drag(to: r.point(CellPlace(table: t, row: 1, column: 1), 1)), "in")
+    try expect(r.input === r.cell, "the cell has the keyboard")
+    try equal(words(r, 1, 1), "C**重** a|b\n- 项\nD")
+    try equal(r.picked, "**重** a\\|b<br>- 项")
+    try expect(r.d.string.hasPrefix("头 \n\n| 甲 | 乙\\|b |\n| --- | --- |\n| A **粗** | C"), r.d.string)
+    try r.once(text, "in")
+    // out: as it reads
+    (r, t) = rig()
+    var c = CellPlace(table: t, row: 1, column: 1)
+    r.go(c, at(r, "C<br>D"), 6)
+    try expect(r.drag(to: r.point(r.d.text.length)), "out")
+    try expect(r.d.string.hasSuffix("| A **粗** |  |\n尾C\nD"), r.d.string)
+    try equal(r.picked, "C\nD")
+    try expect(r.input === r.t, "the body has the keyboard")
+    try r.once(text, "out")
+    r.undo()
+    try equal(r.cell.place, Place(selection: NSRange(location: at(r, "C<br>D"), length: 6), cell: c))
+    // from one to another, in its row and in another; the same
+    for (row, col, k, want) in [(1, 0, 0, "CA **粗**"), (0, 0, 1, "甲C"), (1, 1, 3, "\nDC")] {
+      (r, t) = rig()
+      c = CellPlace(table: t, row: 1, column: 1)
+      r.go(c, at(r, "C<br>"), 1)
+      try expect(r.drag(to: r.point(CellPlace(table: t, row: row, column: col), k)), want)
+      try equal(words(r, row, col), want)
+      if col == 0 { try equal(words(r, 1, 1), "\nD") }
+      try equal(r.picked, "C")
+      try expect(r.d.string.contains("| 甲\(row == 0 ? "C" : "") | 乙\\|b |\n| --- | --- |\n"), r.d.string)
+      try r.once(text, want)
+    }
+    (r, t) = rig()
+    c = CellPlace(table: t, row: 0, column: 1)
+    r.go(c, at(r, "\\|b"), 3)
+    try expect(r.drag(to: r.point(CellPlace(table: t, row: 1, column: 0), 0), copy: true), "a copy")
+    try equal(words(r, 1, 0), "|bA **粗**")
+    try equal(words(r, 0, 1), "乙|b")
+    // onto itself
+    r.undo()
+    r.go(c, at(r, "\\|b"), 3)
+    let rev = r.d.revision
+    try expect(r.drag(to: r.point(c, 2)), "itself")
+    try equal(r.d.revision, rev)
+    // words with a table in them, dropped in it
+    r.go(0, r.d.text.length)
+    try expect(r.drag(to: r.point(c, 2)), "itself")
+    try equal(r.d.revision, rev)
+  }
+  check("dragging: from elsewhere it is pasted there, files go to whoever keeps them") {
+    let r = Rig("甲乙\n\n| 丙 |\n| --- |\n尾", at: 0)
+    r.board("粗 字", html: "<p>粗 <b>字</b></p>")
+    try expect(r.drop(at: r.point(1)), "words")
+    try equal(r.d.string, "甲粗 **字**乙\n\n| 丙 |\n| --- |\n尾")
+    try equal(r.t.place.selection, NSRange(location: 8, length: 0), "the caret behind them")
+    try r.once("甲乙\n\n| 丙 |\n| --- |\n尾", "words")
+    r.undo()
+    let c = CellPlace(table: 4, row: 0, column: 0)
+    r.board("a|b\nc")
+    try expect(r.drop(at: r.point(c, 1)), "in a cell")
+    try equal(r.d.string, "甲乙\n\n| 丙a\\|b<br>c |\n| --- |\n尾")
+    try equal(r.cell.place.selection, NSRange(location: at(r, "c |", 1), length: 0))
+    try r.once("甲乙\n\n| 丙 |\n| --- |\n尾", "in a cell")
+    r.undo()
+    var got: [Place] = []
+    r.editor.attach = { what, _ in if case .files(let u) = what, u.count == 1 { got.append(r.t.caret) } }
+    r.board(files: [Rig.png(NSSize(width: 9, height: 9))])
+    try expect(r.drop(at: r.point(1)) && r.drop(at: r.point(c, 1)), "files")
+    try equal(got, [Place(selection: NSRange(location: 1, length: 0)), Place(selection: NSRange(location: 7, length: 0), cell: c)], "the caret is where they fell")
+    // nothing falls where nothing may be written
+    let was = r.d.string
+    for off in [{ (on: Bool) in r.editor.frozen = on }, { r.editor.readOnly = $0 }] {
+      off(true)
+      r.board("字")
+      let drop = Drop(r.t.board, at: r.t.convert(r.point(1), to: nil))
+      try equal(r.t.draggingUpdated(drop), [])
+      try expect(!r.t.prepareForDragOperation(drop) && !r.t.performDragOperation(drop), "refused")
+      r.t.go(Place(selection: NSRange(location: 0, length: 1)))
+      try expect(!r.drag(to: r.point(2)), "nor moved")
+      off(false)
+    }
+    try equal(r.d.string, was)
+    try expect(got.count == 2, "\(got)")
+  }
+  check("dragging: a bar where it falls; words that changed meanwhile are only copied; a click on the selection") {
+    let r = Rig("甲乙丙\n\n| 丁 |\n| --- |\n尾", at: 0)
+    r.go(0, 1)
+    r.board("甲")
+    r.t.dragged = Dragged(range: NSRange(location: 0, length: 1), cell: nil, revision: r.d.revision)
+    func over(_ p: NSPoint) -> NSDragOperation { r.t.draggingUpdated(Drop(r.t.board, at: r.t.convert(p, to: nil), from: r.t, [.copy, .move])) }
+    try equal(over(r.point(2)), .move)
+    try expect(abs(r.t.dropMark!.frame.midX - r.point(2).x) < 1, "\(r.t.dropMark!.frame)")
+    try equal(over(r.point(CellPlace(table: 5, row: 0, column: 0), 1)), .move)
+    try expect(r.editor.tables.grids[0].frame.contains(r.t.dropMark!.frame), "\(r.t.dropMark!.frame)")
+    r.t.draggingExited(nil)
+    try expect(r.t.dropMark == nil && !r.t.subviews.contains { $0 is DropMark }, "gone")
+    r.t.insertText("新", replacementRange: r.none)
+    try expect(r.t.performDragOperation(Drop(r.t.board, at: r.t.convert(r.point(3), to: nil), from: r.t, [.copy, .move])), "from before")
+    try equal(r.d.string, "新乙丙甲\n\n| 丁 |\n| --- |\n尾")
+    // a press on it and no drag: the caret goes there
+    r.go(0, 3)
+    let p = r.point(1), w = r.t.convert(NSPoint(x: p.x + 2, y: p.y), to: nil)
+    func mouse(_ t: NSEvent.EventType) -> NSEvent { NSEvent.mouseEvent(with: t, location: w, modifierFlags: [], timestamp: 0, windowNumber: r.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)! }
+    r.window.postEvent(mouse(.leftMouseUp), atStart: false)
+    r.t.mouseDown(with: mouse(.leftMouseDown))
+    try equal(r.t.place.selection, NSRange(location: 1, length: 0))
+    // what another app gets
+    let q = Rig("**乙丙** 丁", at: 0)
+    q.go(3, 5)
+    try equal(copied(q.t.source, q.d.parsed), "**丙** 丁")
+  }
+}
