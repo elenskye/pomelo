@@ -244,6 +244,7 @@ final class CellTextView: NSTextView {
 
   /// (see EditorTextView)
   @discardableResult func endComposing() -> Bool {
+    endHalf()
     let marked = hasMarkedText()
     if marked {
       unmarkText()
@@ -254,8 +255,15 @@ final class CellTextView: NSTextView {
     return ok
   }
 
+  private func endHalf() {
+    halves.stand(place, document.revision)
+    if halves.end() { insertText("\u{FFFD}", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+  }
+
   override func insertText(_ s: Any, replacementRange r: NSRange) {
-    guard isEditable, let s = halves.take((s as? NSAttributedString)?.string ?? s as? String ?? "") else { return }
+    guard isEditable else { return }
+    halves.stand(place, document.revision)
+    guard let s = halves.take((s as? NSAttributedString)?.string ?? s as? String ?? "") else { return }
     let replace = tables?.picked != nil
     if replace { tables?.replacePick() }
     system { super.insertText(s, replacementRange: replace ? NSRange(location: NSNotFound, length: 0) : whole(r)) }
@@ -263,6 +271,7 @@ final class CellTextView: NSTextView {
   override func setMarkedText(_ s: Any, selectedRange a: NSRange, replacementRange r: NSRange) {
     guard isEditable else { return }
     if typing == 0, hasMarkedText(), ((s as? NSAttributedString)?.string ?? s as? String ?? "").isEmpty { return emptied { super.setMarkedText(s, selectedRange: a, replacementRange: r) } }
+    if !hasMarkedText(), r.location == NSNotFound { endHalf() }
     let replace = tables?.picked != nil
     if replace { tables?.replacePick() }
     system { super.setMarkedText(marked(s), selectedRange: a, replacementRange: replace ? NSRange(location: NSNotFound, length: 0) : whole(r)) }
@@ -293,6 +302,7 @@ final class CellTextView: NSTextView {
     guard isEditable else { return }
     if hasMarkedText() { return dropComposition() }
     guard settle() else { return }
+    _ = halves.end()
     tables?.cancelGestures()
     document.undo()
   }

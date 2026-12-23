@@ -73,7 +73,7 @@ final class EditorDocument {
   /// lists they touch are renumbered.
   func edit(_ pieces: [TableChange.Piece], selection: NSRange, before: Place) {
     guard !locked, !pieces.isEmpty else { return }
-    let pieces = whole(pieces)
+    let given = pieces, pieces = whole(given)
     var changes: [Change] = [], lines: Range<Int>?, spots: [NSRange] = [], by = 0
     for q in pieces {
       spots.append(NSRange(location: q.range.location + by, length: q.text.utf16.count))
@@ -84,7 +84,7 @@ final class EditorDocument {
       lines = replace(r, s, and: lines)
     }
     for q in pieces.reversed() { put(q.range, q.text) }
-    var sel = selection
+    var sel = carried(selection, given, pieces)
     for i in spots.indices.reversed() {
       let numbers = renumbering(text, changed: spots[i]) { at in
         if case .math = self.parsed.lines[self.parsed.lineIndex(at: at)].kind { return true }
@@ -176,8 +176,8 @@ func mended(_ s: String) -> String {
 
 extension EditorDocument {
   fileprivate func whole(_ e: TextEdit) -> TextEdit {
-    let r = text.whole(e.range)
-    return TextEdit(range: r, text: mended(e.text), selection: NSRange(location: e.selection.location - (e.range.location - r.location), length: e.selection.length))
+    let q = [TableChange.Piece(range: e.range, text: e.text)], w = whole(q)
+    return TextEdit(range: w[0].range, text: w[0].text, selection: carried(e.selection, q, w))
   }
   fileprivate func whole(_ pieces: [TableChange.Piece]) -> [TableChange.Piece] {
     var end = 0
@@ -187,10 +187,28 @@ extension EditorDocument {
       return TableChange.Piece(range: NSRange(location: a, length: end - a), text: mended(q.text))
     }
   }
+  /// A place in the text `pieces` would have made, in the one they make as `wider` ones.
+  private func carried(_ at: Int, _ pieces: [TableChange.Piece], _ wider: [TableChange.Piece]) -> Int {
+    var by = 0, now = 0, end = 0
+    for (q, w) in zip(pieces, wider) {
+      let n = w.text.utf16.count, from = q.range.location + by
+      if at < from { return min(max(at - by, end), w.range.location) + now }
+      if at <= from + n { return w.range.location + now + at - from }
+      (by, now, end) = (by + n - q.range.length, now + n - w.range.length, NSMaxRange(w.range))
+    }
+    return max(at - by, end) + now
+  }
+  private func carried(_ r: NSRange, _ pieces: [TableChange.Piece], _ wider: [TableChange.Piece]) -> NSRange {
+    let a = carried(r.location, pieces, wider)
+    return NSRange(location: a, length: carried(NSMaxRange(r), pieces, wider) - a)
+  }
   func edit(_ c: TableChange, before: Place) {
     guard !locked else { return }
     var c = c
-    c.pieces = whole(c.pieces)
+    let given = c.pieces
+    c.pieces = whole(given)
+    c.place.selection = carried(c.place.selection, given, c.pieces)
+    if let t = c.place.cell?.table { c.place.cell!.table = carried(t, given, c.pieces) }
     var changes: [Change] = []
     var lines: Range<Int>?
     for q in c.pieces.reversed() {

@@ -41,14 +41,27 @@ extension NSTextStorage {
   }
 }
 
-/// What the system types, in whole letters: what sends keys for somebody may cut an emoji in two, one key each.
+/// What the system types, in whole letters: what sends keys for somebody may cut an emoji in two, one key each. The first half waits
+/// for the other only where it was typed; left alone it is a `�`.
 struct Halves {
   private var first: unichar?
+  private var spot: (NSRange, CellPlace?, Int)?
+  /// Where it is typed now, in the text as it is (`revision`): a half that came anywhere else is forgotten.
+  mutating func stand(_ p: Place, _ revision: Int) {
+    let now = (p.selection, p.cell, revision)
+    if let spot, spot != now { first = nil }
+    spot = now
+  }
+  /// It waits no longer. True: a half did.
+  mutating func end() -> Bool {
+    defer { first = nil }
+    return first != nil
+  }
   /// nil: half a letter so far.
   mutating func take(_ s: String) -> String? {
     guard !s.isEmpty else { return s }
     let n = NSMutableString(string: s)
-    if let first, n.character(at: 0) & 0xFC00 == 0xDC00 { n.insert(String(utf16CodeUnits: [first], count: 1), at: 0) }
+    if let first { n.insert(String(utf16CodeUnits: [first], count: 1), at: 0) }
     first = nil
     let last = n.character(at: n.length - 1)
     if last & 0xFC00 == 0xD800 { first = last; n.deleteCharacters(in: NSRange(location: n.length - 1, length: 1)) }

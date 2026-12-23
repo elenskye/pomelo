@@ -82,7 +82,7 @@ func registerPlaceTests() {
       try says(r, "甲\u{FFFD}😀乙", "the second alone")
       r = rig(1)
       r.input.insertText(high, replacementRange: r.none); r.input.insertText("新", replacementRange: r.none)
-      try says(r, "甲新😀乙", "the first alone")
+      try says(r, "甲\u{FFFD}新😀乙", "the first alone")
       r = rig(1)
       r.input.insertText("丙\(high)\(joined)\(low)丁", replacementRange: r.none)
       try says(r, "甲丙\u{FFFD}\(joined)\u{FFFD}丁😀乙", "among others")
@@ -113,6 +113,91 @@ func registerPlaceTests() {
     for w in [joined, "| --- | --- |乙~~甲"] { r.d.edit(TextEdit(range: NSRange(location: at + 1, length: 0), text: w, selection: NSRange(location: at + 1, length: 0)), .other, before: r.t.place) }
     try expect(!r.d.text.halved, "in between")
     r.t.layout.ensureLayout(for: r.t.textContainer!)
+  }
+  check("letters: half of one doesn't wait for the other in another place") {
+    let high = String(utf16CodeUnits: [0xD83D], count: 1), low = String(utf16CodeUnits: [0xDE00], count: 1)
+    for (kind, s) in [("body", "甲😀乙"), ("cell", "| 甲😀乙 | 丙 |\n| --- | --- |")] {
+      func at(_ i: Int) -> Place { kind == "body" ? Place(selection: NSRange(location: i, length: 0)) : Place(selection: NSRange(location: i + 2, length: 0), cell: CellPlace(table: 0, row: 0, column: 0)) }
+      func half(_ what: String, _ want: String, before: String = "", _ then: (Rig) throws -> Void) throws {
+        let r = Rig(s, at: 0)
+        r.t.go(at(1))
+        if !before.isEmpty { r.type(before) }
+        r.input.insertText(high, replacementRange: r.none)
+        try then(r)
+        r.input.insertText(low, replacementRange: r.none)
+        try equal(r.d.string, s.replacingOccurrences(of: "甲😀乙", with: want), "\(kind), \(what)")
+        try r.check("\(kind), \(what)")
+      }
+      try half("a word between", "甲\u{FFFD}新\u{FFFD}😀乙") { $0.input.insertText("新", replacementRange: $0.none) }
+      try half("a word composed between", "甲\u{FFFD}拼\u{FFFD}😀乙") { $0.word("pin", "拼") }
+      try half("an arrow key", "甲\u{FFFD}😀\u{FFFD}乙") { $0.key(#selector(NSResponder.moveRight(_:))) }
+      try half("deleted", "甲\u{FFFD}😀乙") { $0.key(#selector(NSResponder.deleteBackward(_:))) }
+      // (going into a cell ends what was being written in one)
+      try half("the caret put elsewhere", kind == "body" ? "\u{FFFD}甲😀乙" : "\u{FFFD}甲\u{FFFD}😀乙") { $0.t.go(at(0)) }
+      try half("the caret put elsewhere by the system", "\u{FFFD}甲😀乙") { $0.input.setSelectedRange(NSRange(location: 0, length: 0)) }
+      try half("the keyboard gone and back", "甲\u{FFFD}\u{FFFD}😀乙") { r in
+        let was = r.input, other = NSTextField()
+        r.editor.addSubview(other)
+        r.window.makeFirstResponder(other)
+        try equal(r.d.string, s.replacingOccurrences(of: "甲", with: "甲\u{FFFD}"), "\(kind), the keyboard gone")
+        r.window.makeFirstResponder(was)
+      }
+      try half("undone", "甲\u{FFFD}😀乙", before: "新") { $0.undo() }
+      try half("undone and again", "甲新\u{FFFD}😀乙", before: "新") { $0.undo(); $0.redo() }
+      // another article, the caret in the same place
+      let r = Rig(s, at: 0)
+      r.t.go(at(1))
+      r.input.insertText(high, replacementRange: r.none)
+      r.editor.load(s)
+      r.t.go(at(1))
+      r.input.insertText(low, replacementRange: r.none)
+      try equal(r.d.string, s.replacingOccurrences(of: "甲", with: "甲\u{FFFD}"), "\(kind), another article")
+    }
+    // from cell to cell, and between the body and a cell
+    let s = "甲\n\n| 乙 | 丙 |\n| --- | --- |"
+    let body = Place(selection: NSRange(location: 1, length: 0)), one = Place(selection: NSRange(location: 6, length: 0), cell: CellPlace(table: 3, row: 0, column: 0)), two = Place(selection: NSRange(location: 10, length: 0), cell: CellPlace(table: 3, row: 0, column: 1))
+    // (the body's own caret had left it already)
+    for (from, to, a, b, marks) in [(one, two, "乙", "丙", 2), (two, one, "丙", "乙", 2), (body, one, "甲", "乙", 1), (one, body, "乙", "甲", 2)] {
+      let r = Rig(s, at: 0)
+      r.t.go(from)
+      r.input.insertText(high, replacementRange: r.none)
+      if to.cell == nil { r.editor.tables.leave() }
+      r.t.go(to)
+      r.input.insertText(low, replacementRange: r.none)
+      try expect(!r.d.text.halved && !r.d.string.contains("😀"), "\(a) to \(b): \(r.d.string)")
+      try equal(r.d.string.filter { $0 == "\u{FFFD}" }.count, marks, "\(a) to \(b): \(r.d.string)")
+      try r.check("\(a) to \(b)")
+    }
+  }
+  check("letters: a change that would cut one takes it whole, the caret with it") {
+    // (the caret as whoever cut it counts)
+    for (text, pieces, caret, want, at) in [
+      ("a😀b", [(2, 1, "X")], 3, "aXb", 2), ("a😀b", [(2, 1, "X")], 4, "aXb", 3), ("a😀b", [(2, 1, "X")], 0, "aXb", 0), ("a😀b", [(2, 1, "X")], 1, "aXb", 1),
+      ("a😀b", [(1, 1, "X")], 2, "aXb", 2), ("a😀b", [(1, 1, "X")], 4, "aXb", 3), ("a😀b", [(2, 0, "X")], 3, "aX😀b", 2), ("a😀b", [(2, 0, "X")], 5, "aX😀b", 5),
+      ("a😀b😀c", [(2, 1, "X"), (4, 1, "YY")], 3, "aXbYYc", 2), ("a😀b😀c", [(2, 1, "X"), (4, 1, "YY")], 6, "aXbYYc", 5), ("a😀b😀c", [(2, 1, "X"), (4, 1, "YY")], 4, "aXbYYc", 3),
+      ("a😀b", [(1, 1, "X"), (2, 1, "Y")], 2, "aXYb", 2), ("a😀b", [(1, 1, "X"), (2, 1, "Y")], 4, "aXYb", 4), ("a😀b", [(0, 1, "")], 0, "😀b", 0),
+    ] as [(String, [(Int, Int, String)], Int, String, Int)] {
+      let sel = NSRange(location: caret, length: 0), all = pieces.map { TableChange.Piece(range: NSRange(location: $0.0, length: $0.1), text: $0.2) }
+      for way in all.count == 1 ? ["one", "several", "a table's"] : ["several", "a table's"] {
+        let r = Rig(text, at: 0), what = "\(way) \(pieces) \(caret)"
+        switch way {
+        case "one": r.d.edit(TextEdit(range: all[0].range, text: all[0].text, selection: sel), .other, before: r.t.place)
+        case "several": r.d.edit(all, selection: sel, before: r.t.place)
+        default: r.d.edit(TableChange(pieces: all, place: Place(selection: sel)), before: r.t.place)
+        }
+        try equal(r.d.string, want, what)
+        try equal(r.d.history.past.last?.after.selection, NSRange(location: at, length: 0), what)
+        try equal(r.t.place.selection, NSRange(location: at, length: 0), what)
+        try r.once(text, what)
+        try equal(r.t.place.selection, NSRange(location: at, length: 0), "\(what), again")
+      }
+    }
+    // a cell's table starts elsewhere then
+    let s = "a😀b\n\n| 甲 |\n| --- |", r = Rig(s, at: 0)
+    r.d.edit(TableChange(pieces: [.init(range: NSRange(location: 2, length: 1), text: "")], place: Place(selection: NSRange(location: 8, length: 0), cell: CellPlace(table: 5, row: 0, column: 0))), before: r.t.place)
+    try equal(r.d.string, "ab\n\n| 甲 |\n| --- |")
+    try expect(r.input === r.cell && r.cell.place == Place(selection: NSRange(location: 7, length: 0), cell: CellPlace(table: 4, row: 0, column: 0)), "\(r.cell.place)")
+    try r.once(s)
   }
   check("lists: the last item written in, its number shorter then") {
     let r = Rig("1. 甲\n100. 乙", at: 11)

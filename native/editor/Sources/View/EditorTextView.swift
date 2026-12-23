@@ -770,11 +770,18 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// first, then the IME is told to forget it. The other way round, or left to the IME, it hands the same letters over once
   /// more, a moment later, to wherever the caret is by then.
   func endComposing() {
+    endHalf()
     if hasMarkedText() {
       unmarkText()
       inputContext?.discardMarkedText()
     }
     settle()
+  }
+
+  /// No other half comes: what there is of the letter goes into the text.
+  private func endHalf() {
+    halves.stand(place, document.revision)
+    if halves.end() { insertText("\u{FFFD}", replacementRange: NSRange(location: NSNotFound, length: 0)) }
   }
 
   /// The system types (or an IME composes) inside `run`.
@@ -793,6 +800,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   override func insertText(_ string: Any, replacementRange: NSRange) {
     guard isEditable else { return }
+    halves.stand(place, document.revision)
     guard let s = halves.take((string as? NSAttributedString)?.string ?? string as? String ?? "") else { return }
     guard !s.isEmpty || hasMarkedText() || selectedRange().length > 0 || replacementRange.location != NSNotFound else { return }
     guard let replacementRange = clear(whole(replacementRange)) else { return }
@@ -808,6 +816,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if typing == 0, hasMarkedText(), empty, let was = before {
       return emptied(was) { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }
     }
+    if !hasMarkedText(), replacementRange.location == NSNotFound { endHalf() }
     let string = marked(string)
     guard let replacementRange = clear(whole(replacementRange)) else { return }
     if !empty, replacementRange.location == NSNotFound { besideTable() }
@@ -893,6 +902,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if hasMarkedText() { return dropComposition() }
     guard tables?.cell.endComposing() != false else { return }
     settle()
+    _ = halves.end()
     tables?.cancelGestures()
     document.undo()
   }
