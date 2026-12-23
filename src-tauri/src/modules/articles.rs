@@ -30,7 +30,7 @@ pub mod export;
 pub mod import;
 pub mod scan;
 
-use super::attachments::{self, AttachmentRecord, FileInfo, Owner};
+use super::attachments::{self, AttachmentRecord, FileInfo, Names, Owner};
 use super::common::{self, err, NOW};
 use super::tags::{self, TagCount, TagPatch, TagRecord};
 use super::vault::{self, Key};
@@ -612,7 +612,8 @@ fn ordered_tags(r: &Row, stored: Vec<String>) -> Vec<String> {
 
 /// The first picture the text shows, among the article's files.
 fn thumb_of(content: &str, files: &[FileInfo]) -> Option<i64> {
-    targets(content).find_map(|name| files.iter().find(|f| f.kind == "image" && !f.missing && f.name == name)).map(|f| f.id)
+    let names = Names::new(files.iter().map(|f| (f.name.as_str(), f)));
+    targets(content).find_map(|name| names.get(&name).filter(|f| f.kind == "image" && !f.missing)).map(|f| f.id)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -877,12 +878,15 @@ pub fn update(conn: &Connection, id: i64, p: Patch, key: Option<&Key>) -> Result
         let had = attachments::of(&tx, Owner::Article, id)?;
         // ids that are gone are left out (the text is saved all the same)
         let mut files: Vec<i64> = files.iter().copied().filter(|i| attachments::info(&tx, *i).is_ok()).collect();
-        // with a text: a file the article has and the text still names stays, unless a sent file has its name
+        // with a text: a file the article has and the text still names stays, unless that name is a sent one's (even if only
+        // but for its case: the article must not have two for it, whoever reads it next would take the other)
         if let Some(c) = &p.content {
-            let named = names_in(c);
-            let sent: HashSet<String> = files.iter().filter_map(|i| attachments::info(&tx, *i).ok()).map(|f| f.name).collect();
+            let sent: Vec<FileInfo> = files.iter().filter_map(|i| attachments::info(&tx, *i).ok()).collect();
+            let sent = Names::new(sent.iter().map(|f| (f.name.as_str(), ())));
+            let old = Names::new(had.iter().map(|f| (f.name.as_str(), f.id)));
+            let stay: HashSet<i64> = names_in(c).iter().filter(|n| sent.get(n).is_none()).filter_map(|n| old.get(n)).collect();
             for f in &had {
-                if files.len() < attachments::MAX_PER_RECORD && !files.contains(&f.id) && !sent.contains(&f.name) && named.contains(&f.name) {
+                if files.len() < attachments::MAX_PER_RECORD && !files.contains(&f.id) && stay.contains(&f.id) {
                     files.push(f.id);
                 }
             }

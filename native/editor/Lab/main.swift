@@ -186,7 +186,7 @@ func run(_ q: [String: Any]) -> [String: Any] {
   case "renders":
     delay = q["delay"] as? Double ?? 0
     editor.renders = Renders(FakeRenderer(delay: delay))
-  case "files": editor.files = (q["files"] as? [String: String] ?? [:]).mapValues { URL(fileURLWithPath: $0) }
+  case "files": editor.files = (q["files"] as? [NSString: String] ?? [:]).mapValues { URL(fileURLWithPath: $0) }
   case "opened":
     defer { opened = [] }
     return ["opened": opened]

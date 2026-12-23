@@ -7,7 +7,8 @@
 // Rust reads tags, links and files' names out of the same texts (articles/scan.rs, articles.rs `names_in`). Its tests hold it to
 //   corpus/found.json: the tags and [[links]] bear.ts finds in every sample, and those a note with that text has (links.ts
 //     `foundIn`); here it is only checked to be up to date;
-//   corpus/names.json: files' names, how each is written now and was before, where (in a cell some differ), what may follow.
+//   corpus/names.json: files' names, how each is written now and was before, where (in a cell some differ), what may follow;
+//     `asked`: which of `files` a name stands for (attachments.rs `Names`).
 // scan.ts itself is held against the expressions its rules can be written as (SPEC) on 40 000 lines of marks.
 // A list has an entry for each block, line, cell and inline construct, in the order of the text:
 //   kind; range, content (its words), marks (what is hidden or drawn as something else): [start, end) in the whole text's
@@ -211,6 +212,9 @@ for (const { name, now, old = [], cell = old } of table.names) {
     wanted[(texts[`名字 ${name} ${JSON.stringify(text)}`] = text)] = name;
   }
 }
+const { fileNamed } = await vite.ssrLoadModule("/src/shared/attachments/api.ts");
+const files = new Map(table.files.map((name) => [name, { name }]));
+for (const [name, want] of table.asked) if ((fileNamed(files, name)?.name ?? null) !== want) bad++, console.error(`✗ fileNamed ${name}：${fileNamed(files, name)?.name}`);
 // (mulberry32: the same texts on every run)
 let state = 20261223;
 const random = (n) => {

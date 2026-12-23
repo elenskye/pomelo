@@ -496,7 +496,7 @@ func registerPlaceTests() {
     editorFiles(b.p, 9, more, more.count)
     try equal(b.h.editor.files.count, 1)
     editorFiles(b.p, 1, more, more.count)
-    try equal(b.h.editor.files.keys.sorted(), ["b.pdf"])
+    try equal(b.h.editor.files, ["b.pdf": URL(fileURLWithPath: "/t/b.pdf")])
     b.h.editor.text.go(Place(selection: NSRange(location: 1, length: 0)))
     b.h.editor.add(.files([URL(fileURLWithPath: "/t/b c.pdf")]))
     b.h.editor.add(.image(Data("PNG".utf8)))
@@ -841,12 +841,41 @@ func registerPlaceTests() {
     try expect(r.editor.freeze(), "freeze after timeout")
     try expect(r.d.string.contains("fast.png") && !r.d.string.contains("late.png"), r.d.string)
   }
-  check("files: however an accent is written") {
-    // (Rust never gives two that differ in that alone: attachments.rs `name_key`)
-    let r = Rig("见 [a](e\u{301}.pdf)")
-    r.editor.files = ["é.pdf": URL(fileURLWithPath: "/t/a")]
-    let (runs, _) = r.t.styler.runs(r.d.parsed, 0, Reveal())
-    try equal(runs.compactMap { ($0.attributes[.pmLink] as? LinkMark)?.target }.first, .file("e\u{301}.pdf"))
+  check("files: whatever its case and however an accent is written") {
+    let r = Rig("见 [a](e\u{301}.pdf) [b](p.pdf) [c](q.pdf) [d](R.pdf)")
+    r.editor.files = ["é.pdf": URL(fileURLWithPath: "/t/a"), "P.pdf": URL(fileURLWithPath: "/t/b")]
+    r.editor.missing = ["r.pdf"]
+    func links() -> [LinkTarget] { r.t.styler.runs(r.d.parsed, 0, Reveal()).0.compactMap { ($0.attributes[.pmLink] as? LinkMark)?.target } }
+    try equal(links(), [.file("e\u{301}.pdf"), .file("p.pdf"), .url("q.pdf"), .file("R.pdf")])
+    // (asked again when there are others)
+    r.editor.files = ["Q.pdf": URL(fileURLWithPath: "/t/c")]
+    try equal(links(), [.url("e\u{301}.pdf"), .url("p.pdf"), .file("q.pdf"), .file("R.pdf")])
+    r.editor.missing = []
+    try equal(links().last, .url("R.pdf"))
+  }
+  check("files: a name means the same one everywhere (corpus/names.json)") {
+    struct Table: Decodable { let asked: [[String?]] }
+    let data = try Data(contentsOf: URL(fileURLWithPath: "native/editor/corpus/names.json"))
+    let table = try JSONDecoder().decode(Table.self, from: data), names = (try JSONSerialization.jsonObject(with: data) as! NSDictionary)["files"] as! [NSString]
+    // (each a picture of its own size, given as Rust does)
+    let b = Bridge(), sizes = Dictionary(uniqueKeysWithValues: names.enumerated().map { ($1, NSSize(width: 10 + $0, height: 10)) })
+    try expect(b.load(1, "甲"), "load")
+    let given = try JSONSerialization.data(withJSONObject: Dictionary(uniqueKeysWithValues: names.map { ($0, Rig.png(sizes[$0]!).path) }) as NSDictionary)
+    given.withUnsafeBytes { editorFiles(b.p, 1, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
+    try equal(b.h.editor.files.count, names.count)
+    for ask in table.asked { try equal(b.h.editor.text.drawings.size(ask[0]!), ask[1].map { sizes[$0 as NSString]! }, ask[0]!) }
+  }
+  check("files: one picture under two names") {
+    let r = Rig("甲\n\n![](p.png)\n\n![](P.png)")
+    r.editor.files = ["P.png": Rig.png(NSSize(width: 40, height: 30))]
+    let d = r.t.drawings, told = d.arrived
+    var came = Set<Drawings.Come>()
+    d.arrived = { came.insert($0) }
+    defer { d.arrived = told }
+    try expect(d.image("p.png", width: 40) == nil && d.image("P.png", width: 40) == nil, "at once")
+    wait(0.5)
+    try equal(came, [.file("p.png"), .file("P.png")])
+    try expect(d.image("p.png", width: 40) != nil, "there")
   }
   check("attach: undone past the one that came after") {
     let r = Rig("A",at:1)

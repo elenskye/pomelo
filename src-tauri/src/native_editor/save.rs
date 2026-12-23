@@ -10,11 +10,11 @@
 //! - Putting files in (mod.rs `attach`): `look` and `put` are the short steps, under the gate and with the database;
 //!   what is read, summed and written in between is under neither.
 use super::{places::Spot, Editor, Frozen, Snap};
-use crate::{AppState, modules::{articles::{self, Article, Patch}, attachments, common::err}, undo};
-use attachments::Coming;
+use crate::{AppState, Eyed, modules::{articles::{self, Article, Patch}, attachments, common::err}, undo};
+use attachments::{Coming, Names};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
-use std::{collections::{BTreeMap, HashMap, HashSet}, path::PathBuf};
+use std::{collections::{BTreeMap, HashSet}, path::{Path, PathBuf}};
 
 #[derive(Clone, Debug)]
 pub(super) struct Who { id: i64, created_at: String }
@@ -72,8 +72,18 @@ fn paths(state: &AppState, files: &BTreeMap<String, i64>) -> Files {
     state.with_db(|c| Ok(files.iter().map(|(name, id)| (name.clone(), attachments::path_of(c, &dir, *id).ok())).collect())).unwrap_or_default()
 }
 
-/// A file on its way in, under the name it came with; `not`: the one that has these bytes no longer (its copy was changed).
-pub(super) struct Come { pub file: Coming, pub name: String, pub picture: bool, pub not: Option<i64> }
+/// A file on its way in, under the name it came with; `not`: those of these bytes that have them no longer (their copies were
+/// changed; until `settle`, all that are to be looked at).
+pub(super) struct Come { file: Coming, name: String, picture: bool, not: Vec<i64>, eyed: Option<Eyed> }
+impl Come {
+    pub fn new(file: Coming, name: &str, picture: bool) -> Self { Self { file, name: if picture { "" } else { name }.into(), picture, not: vec![], eyed: None } }
+    /// The slow part, after `look` and before `put`.
+    pub fn settle(&mut self, dir: &Path, had: &[(i64, PathBuf)]) -> Result<(), String> {
+        self.file.settle(dir, had)?;
+        if let Some(i) = self.not.iter().position(|id| self.file.had() == Some(*id)) { self.not.truncate(i); }
+        Ok(())
+    }
+}
 /// (which file it is about)
 pub(super) fn told(name: &str, why: String) -> String { format!("{name}：{why}") }
 
@@ -102,8 +112,8 @@ fn empty(text: &str) -> bool {
 fn patch(text: &str, known: &BTreeMap<String, i64>, article: Option<&Article>) -> Patch {
     let mut all = known.clone();
     if let Some(article) = article { fill(&mut all, article); }
-    let keys: HashMap<String, i64> = all.iter().map(|(name, id)| (attachments::name_key(name), *id)).collect();
-    let named: HashSet<i64> = articles::names_in(text).iter().filter_map(|n| all.get(n).or_else(|| keys.get(&attachments::name_key(n))).copied()).collect();
+    let names = Names::new(all.iter().map(|(name, id)| (name.as_str(), *id)));
+    let named: HashSet<i64> = articles::names_in(text).iter().filter_map(|n| names.get(n)).collect();
     Patch {
         content: Some(text.into()),
         attachments: Some(all.into_values().filter(|id| named.contains(id)).collect()),
@@ -176,16 +186,13 @@ impl Open {
 
     /// The file a name stands for, and how it is written.
     fn holds(&self, name: &str) -> Option<(&String, i64)> {
-        if let Some((n, id)) = self.files.get_key_value(name) { return Some((n, *id)); }
-        let key = attachments::name_key(name);
-        self.files.iter().find(|(n, _)| attachments::name_key(n) == key).map(|(n, id)| (n, *id))
+        Names::new(self.files.iter().map(|(n, id)| (n.as_str(), (n, *id)))).get(name)
     }
     pub fn file(&self, name: &str) -> Option<i64> { self.holds(name).map(|(_, id)| id) }
     /// What it is to be called: its own name, or the first with a number that is free or has these very bytes already. A picture
     /// has none (EditorParts.tsx `named` calls a pasted one so); one there is will do.
     fn called(&self, c: &Connection, come: &mut Come) -> Result<(String, Option<i64>), String> {
-        let not = come.not;
-        let same = |id: i64| Some(id) != not && attachments::sha_of(c, id).is_ok_and(|s| s == come.file.sha);
+        let same = |id: i64| !come.not.contains(&id) && attachments::sha_of(c, id).is_ok_and(|s| s == come.file.sha);
         if come.picture {
             if let Some((name, id)) = self.files.iter().find(|(_, id)| same(**id)) { return Ok((name.clone(), Some(*id))); }
             if come.name.is_empty() { come.name = c.query_row("SELECT strftime('截图 %Y-%m-%d %H.%M.%S.png', 'now', 'localtime')", [], |r| r.get(0)).map_err(err)?; }
@@ -193,14 +200,23 @@ impl Open {
         let name = attachments::free_among(&come.name, |n| self.file(n).is_some_and(|id| !same(id)));
         Ok(self.holds(&name).map(|(n, id)| (n.clone(), Some(id))).unwrap_or((name, None)))
     }
-    /// Where it may be already, and whose copy that is: the one this name has here (else any will do).
-    pub fn look(&self, state: &AppState, come: &mut Come) -> Result<(Vec<(i64, PathBuf)>, Option<i64>), String> {
+    /// Where it may be already: each of these bytes here that it could be, in turn, then any of the name that is left for it.
+    /// None of them is cleaned up as long as `come` is there.
+    pub fn look(&self, state: &AppState, come: &mut Come) -> Result<Vec<(i64, PathBuf)>, String> {
         let dir = attachments::folder_of(&state.paths.root);
         state.with_db(|c| {
-            let (name, id) = self.called(c, come)?;
-            come.file.name = name;
-            let Some(id) = id else { return Ok((come.file.copies(c, &dir, true)?, None)) };
-            Ok((attachments::path_of(c, &dir, id).map(|p| (id, p)).into_iter().collect(), Some(id)))
+            let mut had = vec![];
+            loop {
+                let (name, id) = self.called(c, come)?;
+                come.file.name = name;
+                let Some(id) = id else { had.extend(come.file.copies(c, &dir, true)?); break };
+                // (not on this Mac: this will be its copy)
+                let Ok(path) = attachments::path_of(c, &dir, id) else { break };
+                had.push((id, path));
+                come.not.push(id);
+            }
+            come.eyed = Some(state.eye_files(had.iter().map(|(id, _)| *id).collect()));
+            Ok(had)
         })
     }
     /// They are the article's now: what to write for them, and why not for some.
@@ -212,7 +228,8 @@ impl Open {
             let kept = state.with_db(|c| {
                 // (asked again: something else may have come in meanwhile)
                 let (name, id) = self.called(c, &mut one)?;
-                let mut file = one.file;
+                // (let go of only when it is the article's)
+                let (mut file, _eyed) = (one.file, one.eyed);
                 let f = match id {
                     Some(id) if attachments::path_of(c, &dir, id).is_ok() => attachments::info(c, id)?,
                     Some(id) => file.register(c, &dir, Some(id))?,

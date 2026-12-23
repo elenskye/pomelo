@@ -136,8 +136,8 @@ final class EditorView: NSScrollView {
     get { text.drawings.renders }
     set { text.drawings.renders = newValue; text.drawAnew() }
   }
-  /// The article's attachments: the name written in the text → the file. Given with every article.
-  var files: [String: URL] {
+  /// The article's attachments: what each is called → the file. Given with every article.
+  var files: [NSString: URL] {
     get { text.drawings.files }
     set {
       text.drawings.files = newValue
@@ -146,7 +146,7 @@ final class EditorView: NSScrollView {
     }
   }
   /// Attachments of the article that aren't on this Mac, by name.
-  var missing: Set<String> {
+  var missing: Set<NSString> {
     get { text.drawings.missing }
     set {
       text.drawings.missing = newValue

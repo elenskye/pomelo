@@ -257,7 +257,7 @@ pub(super) fn insert_tasks(conn: &Connection, place: Place, tasks: &[TaskRecord]
         )
         .map_err(err)?;
         let id = conn.last_insert_rowid();
-        let files = attachments::import_records(conn, &t.attachments)?;
+        let files = attachments::import_records(conn, &t.attachments, false)?;
         attachments::set(conn, Owner::Task, id, &files)?;
         for l in &t.logs {
             conn.execute(
@@ -301,7 +301,7 @@ pub fn replace_all(conn: &Connection, rec: &TodoRecord) -> Result<usize, String>
             )
             .map_err(err)?;
             let goal_id = conn.last_insert_rowid();
-            let files = attachments::import_records(conn, &goal.attachments)?;
+            let files = attachments::import_records(conn, &goal.attachments, false)?;
             attachments::set(conn, Owner::Goal, goal_id, &files)?;
             let place = Place { group_id, goal_id: Some(goal_id), parent_id: None };
             insert_tasks(conn, place, &goal.tasks)?;

@@ -325,12 +325,9 @@ impl Coordinator {
         let (mut come, mut refused) = (vec![], vec![]);
         for (name, read) in all {
             let got = read().and_then(|file| {
-                let mut come = Come { file, name: if picture { String::new() } else { name.clone() }, picture, not: None };
+                let mut come = Come::new(file, &name, picture);
                 let Some(had) = mine(self, editor, ask, |o| o.look(state, &mut come)) else { return Ok(None) };
-                let (had, id) = had?;
-                come.file.settle(&dir, &had)?;
-                // (its copy was changed since it came in: another file by now)
-                if !had.is_empty() && !come.file.settled() { come.not = id; }
+                come.settle(&dir, &had?)?;
                 Ok(Some(come))
             });
             match got {

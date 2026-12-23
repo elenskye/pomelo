@@ -7,7 +7,7 @@
 //! - Links (`attachments`): owner + record id + file, ordered, at most 50 per record. They are
 //!   written with the record by its module (one ⌘Z step) and removed in the same step as the
 //!   record (`prune` after every delete: cascades included, no triggers so undo replays cleanly).
-//! - Cleaning (设置 → 附件): copies no record uses (nor the article being written: `AppState::held_files`) go to the Trash under their own names (`Bin`: the system's only
+//! - Cleaning (设置 → 附件): copies no record uses (nor the article being written, nor what is on its way into it: `AppState::held_files`) go to the Trash under their own names (`Bin`: the system's only
 //!   for the real app; dev, tests and scratch data dirs use <data>/attachments-trash); not undoable. The row stays as
 //!   a file not on this Mac (name and checksum): ids are never reused (an undone step may link one again) and the
 //!   same bytes added again fill it back in. The 速记小窗's draft (settings `capture.files`, capture.rs) counts as a use.
@@ -179,9 +179,37 @@ fn numbered(name: &str, n: usize) -> String {
 }
 
 /// What two names of one article mustn't share: on the disk (an export's folder), as on every Mac's, neither case nor how an
-/// accent is written makes another file. (EditorParts.tsx `sameName`)
+/// accent is written makes another file. (api.ts `nameKey`, Drawings.swift `named`)
 pub fn name_key(name: &str) -> String {
-    crate::youzi::assistants::janitor::backup::diff::nfc(name).to_lowercase()
+    // (which small sigma a capital one becomes depends on what is around it, and on who is asked)
+    crate::youzi::assistants::janitor::backup::diff::nfc(name).to_lowercase().replace('ς', "σ")
+}
+
+/// What a name written in a text stands for among its files: the one called just so, else the first by its letters of those
+/// `name_key` takes for the same. Everything that shows, opens, links or exports an article's files goes by this
+/// (api.ts `fileNamed` and Drawings.swift `named` too; corpus/names.json `asked`): else a text would have one file here and
+/// another there.
+pub struct Names<'a, T> {
+    exact: HashMap<&'a str, T>,
+    keys: HashMap<String, &'a str>,
+}
+
+impl<'a, T: Copy> Names<'a, T> {
+    pub fn new(files: impl IntoIterator<Item = (&'a str, T)>) -> Self {
+        let exact: HashMap<&str, T> = files.into_iter().collect();
+        let mut keys = HashMap::new();
+        for name in exact.keys().copied() {
+            let first = keys.entry(name_key(name)).or_insert(name);
+            *first = name.min(first);
+        }
+        Self { exact, keys }
+    }
+    pub fn get(&self, name: &str) -> Option<T> {
+        if self.exact.is_empty() {
+            return None;
+        }
+        self.exact.get(name).or_else(|| self.exact.get(self.keys.get(&name_key(name))?)).copied()
+    }
 }
 
 /// `name` (as a stored name), or `名字 2.ext`, `名字 3.ext`… until `taken` says no.
@@ -276,9 +304,9 @@ impl Coming {
         f.write_all(&data).and_then(|_| f.sync_all()).map_err(failed)
     }
 
-    /// An intact copy there was will do.
-    pub fn settled(&self) -> bool {
-        self.had.is_some()
+    /// The one whose intact copy will do.
+    pub fn had(&self) -> Option<i64> {
+        self.had
     }
 
     /// A copy of its own after all: the one there is belongs to another name. (A clone on this disk, it takes no time.)
@@ -417,26 +445,35 @@ pub fn check_records(recs: &[AttachmentRecord]) -> Result<(), String> {
     Ok(())
 }
 
-/// The file ids for imported attachments: the same bytes if known, else a missing-file row.
-pub fn import_records(conn: &Connection, recs: &[AttachmentRecord]) -> Result<Vec<i64>, String> {
+/// The file ids for imported attachments: the same bytes if known (best under the same name), else a missing-file row.
+/// `named`: a text names them, so no two come under one name: one that has another's now goes by its own.
+pub fn import_records(conn: &Connection, recs: &[AttachmentRecord], named: bool) -> Result<Vec<i64>, String> {
     check_records(recs)?;
-    recs.iter()
-        .map(|r| {
-            let known: Option<i64> = conn
-                .query_row("SELECT id FROM attachment_files WHERE sha256 = ?1 ORDER BY stored IS NULL, id LIMIT 1", [&r.sha256], |x| x.get(0))
-                .optional()
-                .map_err(err)?;
-            match known {
-                Some(id) => Ok(id),
-                None => {
-                    let name = clean_name(&r.name);
-                    conn.execute("INSERT INTO attachment_files (name, stored, kind, bytes, sha256) VALUES (?1, NULL, ?2, 0, ?3)", params![name, kind_of(&name), r.sha256])
-                        .map_err(err)?;
-                    Ok(conn.last_insert_rowid())
-                }
-            }
-        })
-        .collect()
+    let known = |r: &AttachmentRecord, exact: bool| {
+        conn.query_row(
+            "SELECT id, name FROM attachment_files WHERE sha256 = ?1 AND (NOT ?3 OR name = ?2) ORDER BY stored IS NULL, name <> ?2, id LIMIT 1",
+            params![r.sha256, clean_name(&r.name), exact],
+            |x| Ok((x.get::<_, i64>(0)?, x.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(err)
+    };
+    let take = |r: &AttachmentRecord, exact: bool| {
+        if let Some(row) = known(r, exact)? {
+            return Ok::<_, String>(row);
+        }
+        let name = clean_name(&r.name);
+        conn.execute("INSERT INTO attachment_files (name, stored, kind, bytes, sha256) VALUES (?1, NULL, ?2, 0, ?3)", params![name, kind_of(&name), r.sha256]).map_err(err)?;
+        Ok((conn.last_insert_rowid(), name))
+    };
+    let mut got = recs.iter().map(|r| take(r, false)).collect::<Result<Vec<_>, _>>()?;
+    let mut own = vec![!named; recs.len()];
+    let clash = |got: &[(i64, String)], i: usize| (0..recs.len()).any(|j| recs[j].sha256 != recs[i].sha256 && name_key(&got[j].1) == name_key(&got[i].1));
+    while let Some(i) = (0..recs.len()).find(|&i| !own[i] && got[i].1 != clean_name(&recs[i].name) && clash(&got, i)) {
+        got[i] = take(&recs[i], true)?;
+        own[i] = true;
+    }
+    Ok(got.into_iter().map(|(id, _)| id).collect())
 }
 
 // ---------- space ----------
@@ -667,6 +704,22 @@ pub(crate) mod tests {
         crate::modules::notes::create(c, serde_json::from_value(serde_json::json!({ "content": text })).unwrap()).unwrap().id
     }
 
+    /// (the page: editor-parity.mjs; the editor: PlaceTests.swift)
+    #[test]
+    fn a_name_means_the_same_file_everywhere() {
+        #[derive(Deserialize)]
+        struct Table {
+            files: Vec<String>,
+            asked: Vec<(String, Option<String>)>,
+        }
+        let t: Table = serde_json::from_str(include_str!("../../../native/editor/corpus/names.json")).unwrap();
+        let names = Names::new(t.files.iter().map(|n| (n.as_str(), n)));
+        for (name, want) in &t.asked {
+            assert_eq!(names.get(name), want.as_ref(), "{name}");
+        }
+        assert_eq!(Names::<i64>::new([]).get("a"), None);
+    }
+
     #[test]
     fn store_dedupes_and_keeps_names_and_kinds() {
         let c = memory_db();
@@ -726,7 +779,6 @@ pub(crate) mod tests {
                 had.push(next);
             }
         }
-        assert_eq!((name_key("É.PNG"), name_key("E\u{301}.png")), ("é.png".into(), "é.png".into()));
     }
 
     #[test]
@@ -774,12 +826,12 @@ pub(crate) mod tests {
         let dir = temp_dir("att-import");
         let a = store(&c, &dir, "a.png", b"aaa").unwrap();
         let recs = records_of(std::slice::from_ref(&a), &c).unwrap();
-        assert_eq!(import_records(&c, &recs).unwrap(), [a.id]);
+        assert_eq!(import_records(&c, &recs, false).unwrap(), [a.id]);
         let other = AttachmentRecord { name: "别处.jpg".into(), sha256: crate::youzi::pdf::sha256_hex(b"elsewhere") };
-        let ids = import_records(&c, std::slice::from_ref(&other)).unwrap();
+        let ids = import_records(&c, std::slice::from_ref(&other), false).unwrap();
         let f = info(&c, ids[0]).unwrap();
         assert_eq!((f.name.as_str(), f.kind.as_str(), f.missing), ("别处.jpg", "image", true));
-        assert_eq!(import_records(&c, &[other]).unwrap(), ids); // known by name now
+        assert_eq!(import_records(&c, &[other], false).unwrap(), ids); // known by name now
         // the same bytes added later fill the missing file
         assert_eq!(store(&c, &dir, "x.jpg", b"elsewhere").unwrap().id, ids[0]);
         assert!(!info(&c, ids[0]).unwrap().missing);

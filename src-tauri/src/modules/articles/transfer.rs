@@ -85,15 +85,15 @@ pub fn count(conn: &Connection) -> Result<i64, String> {
     conn.query_row("SELECT count(*) FROM articles", [], |r| r.get(0)).map_err(err)
 }
 
-/// The text with each `](old)` link target replaced by its new one, in one pass (a new name may be another's old one).
-fn rename_links(text: &str, renames: &[(String, String)]) -> String {
+/// The text with the links to each file that has a new name now leading to that, in one pass (it may be another's old one).
+fn rename_links(text: &str, files: &Names<Option<&str>>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find("](") {
         out.push_str(&rest[..i + 2]);
         rest = &rest[i + 2..];
         let Some((end, _)) = scan::address(rest, 0) else { continue };
-        if let Some((_, new)) = readings(&rest[..end]).iter().find_map(|name| renames.iter().find(|(old, _)| old == name)) {
+        if let Some(new) = readings(&rest[..end]).iter().find_map(|name| files.get(name)).flatten() {
             out.push_str(&encode_name(new));
             rest = &rest[end..];
         }
@@ -112,16 +112,10 @@ pub fn replace_all(conn: &Connection, rec: &ArticlesRecord) -> Result<usize, Str
             Some(s) => s.clone(),
             None => common::free_stamp(conn, "articles", None)?,
         };
-        let files = attachments::import_records(conn, &a.attachments)?;
+        let files = attachments::import_records(conn, &a.attachments, true)?;
         // a same-bytes file already here under another name: the text follows its name (all links at once: a swap works)
-        let mut renames = Vec::new();
-        for (r, id) in a.attachments.iter().zip(&files) {
-            let name: String = conn.query_row("SELECT name FROM attachment_files WHERE id = ?1", [id], |x| x.get(0)).map_err(err)?;
-            if name != r.name {
-                renames.push((r.name.clone(), name));
-            }
-        }
-        let content = rename_links(&a.content, &renames);
+        let names = files.iter().map(|id| attachments::info(conn, *id).map(|f| f.name)).collect::<Result<Vec<_>, _>>()?;
+        let content = rename_links(&a.content, &Names::new(a.attachments.iter().zip(&names).map(|(r, name)| (r.name.as_str(), (*name != r.name).then_some(name.as_str())))));
         let sealed = a.sealed.as_deref().and_then(unhex);
         let (title, tag_list) = match &sealed {
             Some(_) => (a.title.clone().unwrap_or_default(), a.tags.clone()),

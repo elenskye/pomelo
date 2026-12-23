@@ -14,7 +14,7 @@
 
 use super::import::{relink, Left};
 use super::{get, list, Filter};
-use crate::modules::attachments::{self, FileInfo};
+use crate::modules::attachments::{self, FileInfo, Names};
 use crate::modules::tags;
 use crate::modules::vault::Key;
 use crate::AppState;
@@ -227,48 +227,41 @@ pub fn write_new(path: &Path, data: &[u8]) -> Result<(), String> {
     f.write_all(data).map_err(|e| format!("没能写「{}」：{e}", path.display()))
 }
 
-/// Copies an article's files into its folder (names kept; a repeat gets 2); returns the files missing here.
-pub fn copy_files(conn: &Connection, attachments_dir: &Path, p: &Planned) -> Result<Vec<Left>, String> {
-    let Some(dir) = &p.assets else { return Ok(vec![]) };
+/// Copies an article's files into its folder (names kept; a repeat gets 2); returns what each is called there and the files
+/// missing here.
+pub fn copy_files(conn: &Connection, attachments_dir: &Path, p: &Planned) -> Result<(HashMap<i64, String>, Vec<Left>), String> {
+    let Some(dir) = &p.assets else { return Ok((HashMap::new(), vec![])) };
     mkdirs(dir)?;
-    let mut left = Vec::new();
-    let mut used = HashSet::new();
+    let (mut names, mut left) = (HashMap::new(), Vec::new());
     for f in &p.files {
         let src = if f.missing { Err("这个附件不在这台 Mac 上".to_string()) } else { attachments::path_of(conn, attachments_dir, f.id) };
         match src {
             Ok(src) => {
-                let (stem, ext) = match f.name.rsplit_once('.') {
-                    Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
-                    _ => (f.name.clone(), String::new()),
-                };
-                let mut name = f.name.clone();
-                for n in 2.. {
-                    if used.insert(name.to_lowercase()) && !dir.join(&name).exists() {
-                        break;
-                    }
-                    name = format!("{stem} {n}{ext}");
-                }
+                // (the folder is this article's alone, and the disk knows best which names are one)
+                let name = attachments::free_among(&f.name, |n| dir.join(n).exists());
                 std::fs::copy(&src, dir.join(&name)).map_err(|e| format!("没能拷贝附件「{}」：{e}", f.name))?;
+                names.insert(f.id, name);
             }
             Err(e) => left.push(Left { title: p.title.clone(), what: format!("附件「{}」：{e}", f.name) }),
         }
     }
-    Ok(left)
+    Ok((names, left))
 }
 
-/// The text with its file links pointing into its folder (`名字/文件`).
-pub fn markdown_of(p: &Planned) -> String {
+/// The text with its file links pointing into its folder (`名字/文件`), where they are called `names`.
+pub fn markdown_of(p: &Planned, names: &HashMap<i64, String>) -> String {
     let Some(dir) = &p.assets else { return p.content.clone() };
     let folder = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let names: HashSet<&str> = p.files.iter().map(|f| f.name.as_str()).collect();
-    relink(&p.content, |t| names.contains(t).then(|| format!("{folder}/{t}")))
+    let files = Names::new(p.files.iter().map(|f| (f.name.as_str(), f)));
+    relink(&p.content, |t| files.get(t).map(|f| format!("{folder}/{}", names.get(&f.id).unwrap_or(&f.name))))
 }
 
 /// Writes the Markdown files (and every format's attachment folders).
 pub fn write_markdown(conn: &Connection, attachments_dir: &Path, planned: &[Planned], report: &mut ExportReport) -> Result<(), String> {
     for p in planned {
-        report.left.extend(copy_files(conn, attachments_dir, p)?);
-        write_new(&p.path, markdown_of(p).as_bytes())?;
+        let (names, left) = copy_files(conn, attachments_dir, p)?;
+        report.left.extend(left);
+        write_new(&p.path, markdown_of(p, &names).as_bytes())?;
         report.written += 1;
     }
     Ok(())
@@ -323,7 +316,7 @@ pub async fn export(app: &tauri::AppHandle, target: Target, options: Options) ->
     }
     state.with_db(|c| {
         for p in &planned {
-            report.left.extend(copy_files(c, &dir, p)?);
+            report.left.extend(copy_files(c, &dir, p)?.1);
         }
         Ok(())
     })?;
@@ -434,6 +427,17 @@ mod tests {
         assert_eq!(plan(one, &dest, "pdf")[0].path, dest.join("读书 2.pdf"));
         let (t, _) = pick(&c, &Target { tag: Some("读书".into()), ..Default::default() }, None).unwrap();
         assert_eq!(t.len(), 2);
+        // links lead to the file they do here, by the name it got there: two of one name but for the case, one that isn't on this Mac
+        let [x, y] = [("A.png", b"\x89PNG A"), ("a.png", b"\x89PNG a")].map(|(n, b)| attachments::store_exact(&c, &att, n, b).unwrap().id);
+        let m = attachments::import_records(&c, &[attachments::AttachmentRecord { name: "R.pdf".into(), sha256: "0".repeat(64) }], true).unwrap()[0];
+        let two = create(&c, Patch { content: Some("# 两张\n![](A.png) ![](a.png) ![](a.PNG) [r](r.pdf) [s](s.pdf)".into()), attachments: Some(vec![x, y, m]), ..Default::default() }).unwrap();
+        assert_eq!(two.attachments.len(), 3);
+        let mut report = ExportReport::default();
+        write_markdown(&c, &att, &plan(vec![two], &dest, "md"), &mut report).unwrap();
+        assert_eq!(std::fs::read_to_string(dest.join("两张.md")).unwrap(), "# 两张\n![](两张/A.png) ![](两张/a%202.png) ![](两张/A.png) [r](两张/R.pdf) [s](s.pdf)");
+        assert_eq!(std::fs::read(dest.join("两张/A.png")).unwrap(), b"\x89PNG A");
+        assert_eq!(std::fs::read(dest.join("两张/a 2.png")).unwrap(), b"\x89PNG a");
+        assert_eq!(report.left.len(), 1);
         // locked: only with the key
         let k = crate::modules::vault::test_key();
         crate::modules::articles::set_locked(&c, u, true, &k).unwrap();

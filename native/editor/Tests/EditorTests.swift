@@ -59,7 +59,7 @@ final class Rig {
   @discardableResult func drawing(_ files: [String: NSSize] = [:], delay: TimeInterval = 0) -> FakeRenderer {
     let source = FakeRenderer(delay: delay)
     editor.renders = Renders(source)
-    editor.files = Dictionary(uniqueKeysWithValues: files.map { ($0, Self.png($1)) })
+    editor.files = Dictionary(uniqueKeysWithValues: files.map { ($0 as NSString, Self.png($1)) })
     return source
   }
   private static let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("pm-editor-\(getpid())")

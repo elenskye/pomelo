@@ -70,8 +70,12 @@ final class EditorHost: NSView {
   }
   /// The article's attachments: `{name: path}`, null for one that isn't on this Mac.
   func give(_ p: UnsafePointer<UInt8>?, _ n: Int) {
-    let all: [String: String?] = read(p, n) ?? [:]
-    let files = all.compactMapValues { $0 }.mapValues { URL(fileURLWithPath: $0) }, missing = Set(all.filter { $0.value == nil }.keys)
+    // (not `read`: to its `String`s two names that differ in how an accent is written are one)
+    let all = n == 0 ? nil : try? JSONSerialization.jsonObject(with: Data(UnsafeBufferPointer(start: p, count: n))) as? NSDictionary
+    var files: [NSString: URL] = [:], missing = Set<NSString>()
+    for (name, path) in all ?? [:] {
+      if let path = path as? String { files[name as! NSString] = URL(fileURLWithPath: path) } else { missing.insert(name as! NSString) }
+    }
     // (all is drawn again for either)
     if editor.files != files { editor.files = files }
     if editor.missing != missing { editor.missing = missing }

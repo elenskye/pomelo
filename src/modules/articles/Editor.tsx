@@ -17,7 +17,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { attachmentsApi, fileSrc, type FileInfo } from "@/shared/attachments/api";
+import { attachmentsApi, fileNamed, fileSrc, sameName, type FileInfo } from "@/shared/attachments/api";
 import { pickAttachments } from "@/shared/attachments/Attachments";
 import { useAttachTarget } from "@/shared/attachments/target";
 import { offsetOf } from "@/shared/editor/editable";
@@ -59,7 +59,7 @@ import { CALLOUTS, HEADING, HIGHLIGHTS, LIST, bearFlavor, blocks, fencedLines, e
 import { inTable, runChange, tableEnd, tableInput, tableKey, tableOps, tableReach, type Change } from "./table";
 import { useTableTools } from "./TableTools";
 import { renderCode, renderDiagram, renderMath } from "./render";
-import { AssistCard, BarButton, CalloutIcon, PopMenu, lineAt, lineStarts, named, sameName, type AssistState, type MenuItem } from "./EditorParts";
+import { AssistCard, BarButton, CalloutIcon, PopMenu, lineAt, lineStarts, named, type AssistState, type MenuItem } from "./EditorParts";
 import "./articles.css";
 
 export type BarMode = "always" | "select";
@@ -159,8 +159,8 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
     const content = textRef.current;
     if (creating.current) await creating.current;
     if (content === saved.current) return !(failed.current = false);
-    const used = namesIn(content);
-    const attachments = [...filesRef.current.values()].filter((f) => used.has(f.name)).map((f) => f.id);
+    const used = new Set([...namesIn(content)].map((n) => fileNamed(filesRef.current, n)));
+    const attachments = [...filesRef.current.values()].filter((f) => used.has(f)).map((f) => f.id);
     try {
       if (id.current === null) {
         if (content === (props.seed ?? "") || !content.replace(/^#{1,6}[ \t]*$/gm, "").trim()) { saved.current = content; failed.current = false; return true; }
@@ -298,10 +298,13 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
       textRef.current = a.content;
       setText(a.content);
     }
-    const used = namesIn(textRef.current);
-    const next = new Map(a.attachments.map((f) => [f.name, f]));
-    for (const [name, f] of filesRef.current) if (!next.has(name) && used.has(name)) next.set(name, f);
     const now = filesRef.current;
+    const theirs = new Map(a.attachments.map((f) => [f.name, f]));
+    const next = new Map(theirs);
+    for (const name of namesIn(textRef.current)) {
+      const f = theirs.has(name) ? undefined : (now.get(name) ?? (fileNamed(theirs, name) ? undefined : fileNamed(now, name)));
+      if (f && !next.has(f.name)) next.set(f.name, f);
+    }
     if (next.size === now.size && [...next].every(([name, f]) => now.get(name)?.id === f.id && now.get(name)?.missing === f.missing)) return;
     filesRef.current = next;
     setFiles(next);
@@ -336,10 +339,10 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
   const look = useRef<() => Look>(() => ({} as Look));
   look.current = () => ({
     image: (name) => {
-      const f = filesRef.current.get(name);
+      const f = fileNamed(filesRef.current, name);
       return f && f.kind === "image" && !f.missing ? fileSrc(f.id) : null;
     },
-    file: (name) => filesRef.current.has(name),
+    file: (name) => !!fileNamed(filesRef.current, name),
     thing: (t) => thingsRef.current.get(t),
     sticker: (m) => stickerRef.current(m),
     math: renderMath,
@@ -497,7 +500,7 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
       const used = namesIn(current());
       for (const f of got) {
         // the text names files by name: another file of a name it has would take its place in every link
-        const had = map.get(sameName(used, f.name) ?? "");
+        const had = sameName(used, f.name) === undefined ? undefined : fileNamed(map, f.name);
         if (had && had.id !== f.id) {
           toast(`已有同名的「${had.name}」`, "error");
           continue;
@@ -670,7 +673,7 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
       props.onOpenTag(tag);
     } else if (file) {
       stop();
-      const f = filesRef.current.get(file);
+      const f = fileNamed(filesRef.current, file);
       if (f) void attachmentsApi.open(f.id).catch((err) => toast(errorText(err), "error"));
     }
   };

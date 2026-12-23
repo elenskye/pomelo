@@ -260,7 +260,7 @@ private final class Long {
     }
     census?.note(r)
   }
-  private var files = ["a.png": Rig.png(NSSize(width: 300, height: 120)), "b.png": Rig.png(NSSize(width: 60, height: 80))]
+  private var files: [NSString: URL] = ["a.png": Rig.png(NSSize(width: 300, height: 120)), "b.png": Rig.png(NSSize(width: 60, height: 80))]
 
   func pick(_ n: Int) -> Int { Int.random(in: 0..<n, using: &g) }
   func chance(_ n: Int) -> Bool { pick(n) == 0 }

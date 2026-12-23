@@ -633,7 +633,7 @@ pub fn replace_all(conn: &Connection, rec: &NotesRecord) -> Result<usize, String
         .map_err(|e| format!("{LABEL}：{e}"))?;
         let id = conn.last_insert_rowid();
         sync_tags(conn, id, &content)?;
-        let files = attachments::import_records(conn, &n.attachments)?;
+        let files = attachments::import_records(conn, &n.attachments, false)?;
         attachments::set(conn, Owner::Note, id, &files)?;
         if let Some(s) = &n.created_at {
             ids.insert(s, id);

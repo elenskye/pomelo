@@ -1,6 +1,8 @@
 // 见字如面 in the browser mock (`?mock`): made-up articles and the same rules as modules/articles.rs, simplified
 // (titles from the first line with words, tags outside code, the six lists, the trash, locking with 芝麻开门 open,
 // [[links]] by title). mockIpc wraps the writes in its undo and keeps `ar` in its snapshots.
+import { fileNamed } from "@/shared/attachments/api";
+
 type Args = Record<string, unknown>;
 type FileInfo = { id: number; name: string; kind: "image" | "file"; bytes: number; missing: boolean };
 type Meta = { pin: number | null; icon: string | null; order: number | null };
@@ -162,8 +164,10 @@ function keptFiles(r: ARow, ids: number[], content: string | undefined): number[
     }
   }));
   const had = deps.aOf("article", r.id);
-  const sent = new Set(had.filter((f) => ids.includes(f.id)).map((f) => f.name));
-  return [...ids, ...had.filter((f) => !ids.includes(f.id) && !sent.has(f.name) && named.has(f.name)).map((f) => f.id)];
+  const map = (files: typeof had) => new Map(files.map((f) => [f.name, f]));
+  const [all, sent] = [map(had), map(had.filter((f) => ids.includes(f.id)))];
+  const stay = new Set([...named].filter((n) => !fileNamed(sent, n)).map((n) => fileNamed(all, n)));
+  return [...ids, ...had.filter((f) => !ids.includes(f.id) && stay.has(f)).map((f) => f.id)];
 }
 
 // ---------- tags ----------

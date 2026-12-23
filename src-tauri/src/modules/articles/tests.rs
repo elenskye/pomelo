@@ -284,6 +284,26 @@ fn export_import_round_trip() {
     replace_all(&c, &serde_json::from_value(v).unwrap()).unwrap();
     assert!(get(&c, 1, None).unwrap().content.contains("![](旧名字.png)"));
     assert!(list(&c, &Filter { view: Some("any".into()), ..Default::default() }).unwrap().iter().find(|s| s.title == "有图").unwrap().thumb.is_some());
+    // under the name another of the article's files has: it keeps its own (not here, rather than the other one)
+    let d = memory_db();
+    let [one, two] = [(b"\x89PNG 1"), (b"\x89PNG 2")].map(|b| attachments::store(&d, &dir, "一.png", b).unwrap().id);
+    let shas = [one, two].map(|id| attachments::sha_of(&d, id).unwrap());
+    let rec = json!({"articles": [{"content": "![](二.png) ![](一.PNG)", "attachments": [{"name": "二.png", "sha256": shas[0]}, {"name": "一.png", "sha256": shas[1]}]}]});
+    replace_all(&d, &serde_json::from_value(rec.clone()).unwrap()).unwrap();
+    let got = get(&d, 1, None).unwrap();
+    assert_eq!((got.content.as_str(), got.attachments.iter().map(|f| (f.name.as_str(), f.missing)).collect::<Vec<_>>()), ("![](二.png) ![](一.PNG)", vec![("二.png", true), ("一.png", false)]));
+    // read back where it was written: each the row it was, though the same bytes are there under another name
+    let own = attachments::store_exact(&d, &dir, "二.png", b"\x89PNG 1").unwrap().id;
+    replace_all(&d, &serde_json::from_value(rec).unwrap()).unwrap();
+    assert_eq!(get(&d, 1, None).unwrap().attachments.iter().map(|f| (f.id, f.missing)).collect::<Vec<_>>(), [(own, false), (two, false)]);
+    let rec = json!({"articles": [{"content": "![](二.png)", "attachments": [{"name": "二.png", "sha256": shas[0]}]}]});
+    replace_all(&d, &serde_json::from_value(rec).unwrap()).unwrap();
+    assert_eq!(get(&d, 1, None).unwrap().content, "![](二.png)");
+    // a link that says it in another case follows too
+    let e = memory_db();
+    attachments::store(&e, &dir, "三.png", b"\x89PNG 1").unwrap();
+    replace_all(&e, &serde_json::from_value(json!({"articles": [{"content": "![](A.PNG)", "attachments": [{"name": "a.png", "sha256": shas[0]}]}]})).unwrap()).unwrap();
+    assert_eq!(get(&e, 1, None).unwrap().content, "![](三.png)");
     // a bad record
     let bad: ArticlesRecord = serde_json::from_value(json!({"articles": [{"content": "x", "title": "y"}]})).unwrap();
     assert!(validate_records(&bad).is_err());

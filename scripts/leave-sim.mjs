@@ -248,7 +248,7 @@ check("legacy saves keep the identity received when the draft was created", asyn
   const textRef = ref("# A"), props = { seed: "# ", onCreated: () => {} };
   const saveNow = evaluate(part(source("src/modules/articles/Editor.tsx"), "const saveNow =", "  const saveRef ="), {
     textRef, props, creating: ref(null), saved: ref(""), id: ref(null), createdAt: ref(undefined), failed: ref(false),
-    filesRef: ref(new Map()), namesIn: () => new Set(),
+    filesRef: ref(new Map()), namesIn: () => new Set(), fileNamed: () => undefined,
     articlesApi: { create: async () => ({ id: 1, createdAt: "old" }), update: async (a) => { sent.push(a); return a; } },
     took: () => {}, qc: { invalidateQueries: () => {} }, ARTICLES_KEY: [], linksChanged: () => {}, toast: assert.fail, errorText: String,
   }, "saveNow");

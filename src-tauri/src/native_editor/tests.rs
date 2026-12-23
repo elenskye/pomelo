@@ -1057,12 +1057,122 @@ fn cleaning_up_leaves_the_open_article_its_files() {
     r.open(3, Some(b.id), None);
     let file = Coming::read(&r.file("in", "r.png", "z")).unwrap();
     r.backend.with(3, (), |o| {
-        let mut one = Come { file, name: "r.png".into(), picture: false, not: None };
-        let (had, _) = o.look(&r.state, &mut one).unwrap();
-        one.file.settle(&attachments::folder_of(&r.state.paths.root), &had).unwrap();
+        let mut one = Come::new(file, "r.png", false);
+        let had = o.look(&r.state, &mut one).unwrap();
+        one.settle(&attachments::folder_of(&r.state.paths.root), &had).unwrap();
         assert_eq!(o.put(&r.state, vec![one]).0.len(), 1);
     });
     assert_eq!((unused(), clean()), (0, 0));
+}
+
+/// A copy there is may do for what comes in: until it is the article's, or won't be, it isn't cleaned up.
+#[test]
+fn a_copy_about_to_be_used_is_not_cleaned_up() {
+    let r = Rig::new("native-eyed");
+    let a = r.create("A");
+    let dir = attachments::folder_of(&r.state.paths.root);
+    r.state.with_db(|c| attachments::store_exact(c, &dir, "b.pdf", b"old")).unwrap();
+    r.open(1, Some(a.id), None);
+    let coming = || {
+        let mut one = Come::new(Coming::read(&r.file("in", "b.pdf", "old")).unwrap(), "b.pdf", false);
+        let had = r.backend.with(1, None, |o| Some(o.look(&r.state, &mut one).unwrap())).unwrap();
+        assert_eq!(had.len(), 1);
+        (one, had)
+    };
+    let clean = || attachments::clean_now(&r.state).unwrap();
+    let (mut one, had) = coming();
+    assert_eq!(clean(), 0);
+    one.settle(&dir, &had).unwrap();
+    // (two at once: one that is given up leaves the other's)
+    let (other, _) = coming();
+    drop(other);
+    assert_eq!((clean(), attachments::usage_now(&r.state).unwrap().unused), (0, 0));
+    drop(one);
+    assert!(r.state.held_files().is_empty());
+    let (mut one, had) = coming();
+    one.settle(&dir, &had).unwrap();
+    let put = r.backend.with(1, None, |o| Some(o.put(&r.state, vec![one]))).unwrap();
+    assert_eq!((put.0.len(), put.1.len(), clean(), r.copies()), (1, 0, 0, 1));
+    r.close(1);
+    assert!(r.state.held_files().is_empty());
+    assert_eq!(clean(), 1);
+}
+
+/// However many copies of it were changed, it comes in as it is; one that is still right is used again.
+#[test]
+fn what_comes_in_is_never_a_changed_copy() {
+    let r = Rig::new("native-changed");
+    let a = r.create("A");
+    let dir = attachments::folder_of(&r.state.paths.root);
+    // (another article's, under a name it will come to)
+    let other = r.state.with_db(|c| attachments::store_exact(c, &dir, "b 4.pdf", b"old")).unwrap().id;
+    r.open(1, Some(a.id), None);
+    let file = r.file("in", "b.pdf", "old");
+    let at = |name: &str| r.editor.0.lock().unwrap().files[name].clone().unwrap();
+    let put = || {
+        let got = r.attach(1, What::Files(vec![file.clone()]));
+        assert_eq!(std::fs::read_to_string(at(&got[0].name)).unwrap(), "old");
+        got[0].name.clone()
+    };
+    for name in ["b.pdf", "b 2.pdf", "b 3.pdf"] {
+        assert_eq!((put().as_str(), put().as_str()), (name, name));
+        std::fs::write(at(name), "changed").unwrap();
+    }
+    assert_eq!(put(), "b 4.pdf");
+    assert_eq!(r.backend.with(1, None, |o| o.file("b 4.pdf")), Some(other));
+    // the second one put right again; what takes the next name meanwhile doesn't matter to it
+    std::fs::write(at("b 2.pdf"), "old").unwrap();
+    assert_eq!(put(), "b 2.pdf");
+    let mut one = Come::new(Coming::read(&file).unwrap(), "b.pdf", false);
+    let had = r.backend.with(1, None, |o| Some(o.look(&r.state, &mut one).unwrap())).unwrap();
+    one.settle(&dir, &had).unwrap();
+    assert_eq!(r.attach(1, What::Files(vec![r.file("else", "b.pdf", "else")]))[0].name, "b 5.pdf");
+    assert_eq!(r.backend.with(1, None, |o| Some(o.put(&r.state, vec![one]).0[0].name.clone())).unwrap(), "b 2.pdf");
+    // a picture has no name to go by: any that is still right
+    let shot = || r.attach(1, What::Picture(b"\x89PNG".to_vec()))[0].name.clone();
+    let first = shot();
+    assert_eq!(shot(), first);
+    std::fs::write(at(&first), "changed").unwrap();
+    let second = shot();
+    std::fs::write(at(&second), "changed").unwrap();
+    let third = shot();
+    assert_eq!((std::fs::read(at(&third)).unwrap(), third == first, third == second), (b"\x89PNG".to_vec(), false, false));
+}
+
+/// Mine is `P.png` and named `p.png`, theirs is `p.png`: kept mine, it is my file for whoever reads the article next.
+#[test]
+fn mine_in_another_case_is_mine_for_everyone() {
+    use crate::modules::articles::export;
+    let r = Rig::new("native-mine-case");
+    let a = r.create("A");
+    r.open(1, Some(a.id), None);
+    r.attach(1, What::Files(vec![r.file("mine", "P.png", "mine")]));
+    r.editor.type_text(" local\n![](p.png)");
+    let dir = attachments::folder_of(&r.state.paths.root);
+    r.state.with_db(|c| {
+        let theirs = attachments::store_exact(c, &dir, "p.png", b"theirs")?;
+        articles::update(c, a.id, Patch { content: Some("remote\n![](p.png)".into()), attachments: Some(vec![theirs.id]), ..Default::default() }, None)
+    }).unwrap();
+    r.refresh(1);
+    assert_eq!(r.resolve(1, true), "ok");
+    let mine = r.backend.with(1, None, |o| o.file("p.png")).unwrap();
+    r.close(1);
+    let saved = r.read(a.id);
+    assert_eq!((saved.content.as_str(), saved.attachments.iter().map(|f| (f.id, f.name.as_str())).collect::<Vec<_>>()), ("A local\n![](p.png)", vec![(mine, "P.png")]));
+    assert_eq!(r.state.with_db(|c| articles::list(c, &Default::default())).unwrap()[0].thumb, Some(mine));
+    r.open(2, Some(a.id), None);
+    assert_eq!(r.backend.with(2, None, |o| o.file("p.png")), Some(mine));
+    // saved again: by the editor, by a page that sends it, by one that sends none
+    r.editor.type_text("!");
+    assert_eq!(r.leave(2), Outcome::Ok);
+    for sent in [vec![mine], vec![]] {
+        let got = r.state.with_db(|c| articles::update(c, a.id, Patch { content: Some(format!("{} {}", saved.content, sent.len())), attachments: Some(sent), ..Default::default() }, None)).unwrap();
+        assert_eq!(got.attachments.iter().map(|f| f.id).collect::<Vec<_>>(), [mine]);
+    }
+    let out = r._dir.join("out");
+    r.state.with_db(|c| export::write_markdown(c, &dir, &export::plan(vec![articles::get(c, a.id, None)?], &out, "md"), &mut Default::default())).unwrap();
+    assert!(std::fs::read_to_string(out.join("A local.md")).unwrap().contains("![](A%20local/P.png)"));
+    assert_eq!(std::fs::read_to_string(out.join("A local/P.png")).unwrap(), "mine");
 }
 
 #[test]

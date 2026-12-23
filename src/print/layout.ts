@@ -6,7 +6,7 @@
 import { CALLOUTS, LIST, blocks, codeOf, drawDoc, type Look } from "@/modules/articles/bear";
 import { diagramReady, renderCode, renderMath } from "@/modules/articles/render";
 import { replaceLinks } from "@/modules/articles/scan";
-import { fileSrc, type FileInfo } from "@/shared/attachments/api";
+import { fileNamed, fileSrc, type FileInfo } from "@/shared/attachments/api";
 import { esc } from "@/shared/editor/markdown";
 import { moduleMark, sizedMark } from "@/shared/marks";
 
@@ -77,10 +77,10 @@ async function lookOf(item: Item, text: string): Promise<Look> {
   const byName = new Map(item.files.map((f) => [f.name, f]));
   return {
     image: (name) => {
-      const f = byName.get(name);
+      const f = fileNamed(byName, name);
       return f && f.kind === "image" && !f.missing ? fileSrc(f.id) : null;
     },
-    file: (name) => byName.has(name),
+    file: (name) => !!fileNamed(byName, name),
     thing: () => undefined,
     sticker: () => "",
     math: renderMath,

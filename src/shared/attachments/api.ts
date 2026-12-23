@@ -23,6 +23,27 @@ export const ATTACHMENTS_KEY = ["attachments"];
 export const useAttachmentsOf = (owner: Owner, record: number | null) =>
   useQuery({ queryKey: [...ATTACHMENTS_KEY, owner, record], queryFn: () => attachmentsApi.of(owner, record!), enabled: record !== null, gcTime: 0 });
 
+/** What two names of one article mustn't share (attachments.rs `name_key`). */
+const nameKey = (name: string) => name.normalize("NFC").toLowerCase().replace(/ς/g, "σ");
+/** The one of `names` that is this one, whatever its case and however its accents are written: export writes an article's files side by side. */
+export function sameName(names: Iterable<string>, name: string): string | undefined {
+  const key = nameKey(name);
+  for (const n of names) if (nameKey(n) === key) return n;
+}
+const byKey = new WeakMap<ReadonlyMap<string, FileInfo>, { size: number; names: Map<string, string> }>();
+/** The file a name written in a text stands for (attachments.rs `Names`): the one called just so, else the first of the same name. */
+export function fileNamed(files: ReadonlyMap<string, FileInfo>, name: string): FileInfo | undefined {
+  const own = files.get(name);
+  if (own || !files.size) return own;
+  let at = byKey.get(files);
+  if (at?.size !== files.size) {
+    at = { size: files.size, names: new Map() };
+    for (const n of [...files.keys()].sort().reverse()) at.names.set(nameKey(n), n);
+    byKey.set(files, at);
+  }
+  return files.get(at.names.get(nameKey(name)) ?? "");
+}
+
 /** Where the page loads a stored image (lib.rs serves it; the browser mock hands out its own URLs). */
 export function fileSrc(id: number): string {
   const mock = (window as unknown as { __pomeloFileSrc?: (id: number) => string }).__pomeloFileSrc;

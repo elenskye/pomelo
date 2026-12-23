@@ -36,11 +36,35 @@ final class Drawings {
   private(set) var asked = Set<RenderKey>()
   /// There, but the view hasn't taken them in yet: until it does nobody is to see them.
   var untaken = Set<RenderKey>()
-  /// The article's attachments: the name written in the text → the file.
-  var files: [String: URL] = [:]
+  /// The article's attachments: what each is called → the file. (`NSString`: to `String` an accent is the same however it is
+  /// written, and an article may have one of each.)
+  var files: [NSString: URL] = [:] { didSet { (keys, meant) = (nil, [:]) } }
   /// Those whose file isn't on this Mac: they are attachments all the same.
-  var missing = Set<String>()
-  func attached(_ name: String) -> Bool { files[name] != nil || missing.contains(name) }
+  var missing = Set<NSString>() { didSet { (keys, meant) = (nil, [:]) } }
+  func attached(_ name: String) -> Bool { named(name) != nil }
+
+  private var keys: [String: NSString]?
+  /// What names that aren't an attachment's own were found to stand for: asked with every line and every drawing.
+  private var meant: [NSString: NSString?] = [:]
+  /// The attachment a name written in the text stands for (attachments.rs `Names`).
+  private func named(_ name: String) -> NSString? {
+    let n = name as NSString
+    if files[n] != nil || missing.contains(n) { return n }
+    if files.isEmpty && missing.isEmpty { return nil }
+    if let m = meant[n] { return m }
+    func key(_ n: NSString) -> String { n.precomposedStringWithCanonicalMapping.lowercased().replacingOccurrences(of: "ς", with: "σ") }
+    if keys == nil {
+      keys = [:]
+      for n in missing.union(files.keys) {
+        let k = key(n)
+        if let had = keys![k], had.compare(n as String, options: .literal) == .orderedAscending { continue }
+        keys![k] = n
+      }
+    }
+    let m = keys![key(n)]
+    meant[n] = .some(m)
+    return m
+  }
   var dark = false
   /// Which version of a set-in note is asked for (its target → anything that changes with it).
   var versions: [String: String] = [:]
@@ -74,7 +98,8 @@ final class Drawings {
   private var heads: [URL: Head?] = [:]
   private struct Cut: Hashable { var file: URL; var width: Int }
   private let cuts = NSCache<NSString, NSImage>()
-  private var cutting = Set<Cut>()
+  /// Being decoded, and the names it is waited for under.
+  private var cutting: [Cut: Set<String>] = [:]
   private let queue = DispatchQueue(label: "pictures", qos: .userInitiated)
   /// (the tests hold the decoding back)
   var delay: TimeInterval = 0
@@ -86,7 +111,7 @@ final class Drawings {
 
   /// As large as it is, in pt; nil: no such picture.
   func size(_ name: String) -> NSSize? {
-    guard let url = files[name] else { return nil }
+    guard let url = named(name).flatMap({ files[$0] }) else { return nil }
     if let h = heads[url] { return h?.size }
     let h = head(url)
     heads[url] = .some(h)
@@ -105,11 +130,12 @@ final class Drawings {
 
   /// The picture for a place this wide on the screen (in its pixels); nil: it is coming.
   func image(_ name: String, width: Int) -> NSImage? {
-    guard let url = files[name], let h = heads[url] ?? nil else { return nil }
+    guard let url = named(name).flatMap({ files[$0] }), let h = heads[url] ?? nil else { return nil }
     let key = "\(width) \(h.changed?.timeIntervalSince1970 ?? 0) \(url.path)" as NSString
     if let i = cuts.object(forKey: key) { return i }
     let cut = Cut(file: url, width: width)
-    guard cutting.insert(cut).inserted else { return nil }
+    cutting[cut, default: []].insert(name)
+    guard cutting[cut]!.count == 1 else { return nil }
     let most = max(CGFloat(width), CGFloat(width) * h.size.height / h.size.width)
     queue.asyncAfter(deadline: .now() + delay) { [weak self] in
       var image: NSImage?
@@ -118,10 +144,10 @@ final class Drawings {
       } else { image = NSImage(contentsOf: url) }
       DispatchQueue.main.async {
         guard let self else { return }
-        self.cutting.remove(cut)
+        let names = self.cutting.removeValue(forKey: cut) ?? []
         guard let image else { return }
         self.cuts.setObject(image, forKey: key, cost: width * Int(most) * 4)
-        self.arrived?(.file(name))
+        for name in names { self.arrived?(.file(name)) }
       }
     }
     return nil

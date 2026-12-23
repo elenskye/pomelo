@@ -33,7 +33,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
@@ -54,6 +54,19 @@ pub struct AppState {
     pub(crate) places: native_editor::places::Places,
     /// The attachments of the article in the native editor, saved with it or not yet (native_editor/save.rs `hold`).
     held_files: Mutex<Vec<i64>>,
+    /// Those a file on its way into it may turn out to be (`eye_files`).
+    eyed_files: Arc<Mutex<Vec<i64>>>,
+}
+
+/// Attachments cleaning up leaves alone for now (`AppState::eye_files`).
+pub(crate) struct Eyed(Arc<Mutex<Vec<i64>>>, Vec<i64>);
+impl Drop for Eyed {
+    fn drop(&mut self) {
+        let mut ids = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        for id in &self.1 {
+            if let Some(i) = ids.iter().position(|x| x == id) { ids.swap_remove(i); }
+        }
+    }
 }
 
 impl AppState {
@@ -78,11 +91,21 @@ impl AppState {
             Ok(conn) => (Some(conn), None),
             Err(e) => (None, Some(e)),
         };
-        Self { paths, db: Mutex::new(db), history: Mutex::default(), vault: Mutex::default(), startup_error, youzi, search, places, held_files: Mutex::default() }
+        Self { paths, db: Mutex::new(db), history: Mutex::default(), vault: Mutex::default(), startup_error, youzi, search, places, held_files: Mutex::default(), eyed_files: Arc::default() }
     }
 
     pub(crate) fn hold_files(&self, ids: Vec<i64>) { *self.held_files.lock().unwrap_or_else(|e| e.into_inner()) = ids; }
-    pub(crate) fn held_files(&self) -> Vec<i64> { self.held_files.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+    /// Until what it gives is dropped.
+    pub(crate) fn eye_files(&self, ids: Vec<i64>) -> Eyed {
+        self.eyed_files.lock().unwrap_or_else(|e| e.into_inner()).extend(&ids);
+        Eyed(self.eyed_files.clone(), ids)
+    }
+    /// What cleaning up leaves alone, used or not.
+    pub(crate) fn held_files(&self) -> Vec<i64> {
+        let mut ids = self.held_files.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        ids.extend(self.eyed_files.lock().unwrap_or_else(|e| e.into_inner()).iter());
+        ids
+    }
 
     pub(crate) fn with_db<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T, String>) -> Result<T, String> {
         let mut guard = self.db.lock().map_err(|_| "数据库连接异常，请重启 App".to_string())?;

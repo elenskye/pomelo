@@ -15,7 +15,7 @@
 //! - One ⌘Z for the whole import (the attachment copies stay, as attachments.rs says).
 
 use super::{encode_name, file_label, insert, links_in, names, title_of};
-use crate::modules::attachments::{self, MAX_BYTES, MAX_PER_RECORD};
+use crate::modules::attachments::{self, Names, MAX_BYTES, MAX_PER_RECORD};
 use crate::modules::common::{self, err, Tx};
 use crate::modules::tags;
 use crate::AppState;
@@ -383,12 +383,11 @@ pub fn import_bear(conn: &Connection, dir: &Path, bear: &dyn Bear) -> Result<Rep
             }
         }
         let mut used = HashSet::new();
+        let names = Names::new(files.names.iter().map(|(source, (name, _))| (source.as_str(), (source, name))));
         let mut text = relink(&text, |target| {
-            let hit = files.names.get(target).map(|(n, _)| n.clone());
-            if hit.is_some() {
-                used.insert(target.to_string());
-            }
-            hit
+            let (source, name) = names.get(target)?;
+            used.insert(source.clone());
+            Some(name.clone())
         });
         let mut unnamed: Vec<(String, bool)> = files.names.iter().filter(|(k, _)| !used.contains(*k)).map(|(_, v)| v.clone()).collect();
         if !unnamed.is_empty() {
@@ -949,6 +948,22 @@ mod tests {
         let b = get(&c, 2, None).unwrap();
         assert_eq!(b.attachments.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["img.png", "IMG 2.png", "img 3.png"]);
         assert_eq!(b.content, "# 乙\n![](img.png) ![](IMG%202.png) ![](img%203.png)");
+    }
+
+    #[test]
+    fn a_bear_link_in_another_case_finds_its_file() {
+        struct One;
+        impl Bear for One {
+            fn notes(&self) -> Result<Vec<BearNote>, String> {
+                Ok(vec![serde_json::from_value(serde_json::json!({ "id": "1", "title": "甲", "content": "# 甲\n![](e\u{301}.PNG)", "attachments": ["é.png"] })).unwrap()])
+            }
+            fn tags(&self) -> Result<Vec<String>, String> { Ok(vec![]) }
+            fn file(&self, _: &str, _: &str) -> Result<Vec<u8>, String> { Ok(b"\x89PNG 1".to_vec()) }
+        }
+        let c = memory_db();
+        import_bear(&c, &tmp(), &One).unwrap();
+        let a = get(&c, 1, None).unwrap();
+        assert_eq!((a.content.as_str(), a.attachments.len()), ("# 甲\n![](é.png)", 1));
     }
 
     #[test]

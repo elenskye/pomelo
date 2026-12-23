@@ -17,5 +17,7 @@
 {"name":"x<y>.png","now":"x%3Cy%3E.png","old":["x<y>.png"],"cell":["x<y>.png"]}
 ],
 "places": {"text":["![](@)","见 ![图](@) 后","> - [文\\]件](@)，","**[x](@)**"],"cell":["| ![](@) | 乙 |\n| --- | --- |","| 甲 |\n| - |\n| 见 [x](@)后 |"]},
+"files": ["a.png","B.png","b.png","e\u0301.png","\u00e9.png","\u03a3\u0391\u03a3","\u0130.pdf","\u7ae0.pdf"],
+"asked": [["a.png","a.png"],["A.PNG","a.png"],["B.png","B.png"],["b.png","b.png"],["b.PNG","B.png"],["\u00e9.png","\u00e9.png"],["e\u0301.png","e\u0301.png"],["\u00c9.png","e\u0301.png"],["E\u0301.png","e\u0301.png"],["\u03c3\u03b1\u03c2","\u03a3\u0391\u03a3"],["\u03c3\u03b1\u03c3","\u03a3\u0391\u03a3"],["i\u0307.pdf","\u0130.pdf"],["\u7ae0.PDF","\u7ae0.pdf"],["i.pdf",null],["c.png",null],["",null]],
 "titles": [""," \"题\""," \"第 一\"","　\"题\"","　\"第一张 图\"","  \"第一张 图\""]
 }
