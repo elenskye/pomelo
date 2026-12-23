@@ -77,6 +77,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// (Dragging.swift)
   var dragged: Dragged?
   var dropMark: DropMark?
+  private var halves = Halves()
   /// We are putting text or a selection in ourselves.
   private var ours = 0
   /// The system is typing: the selection it sets isn't the user's.
@@ -792,13 +793,13 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   override func insertText(_ string: Any, replacementRange: NSRange) {
     guard isEditable else { return }
-    let s = (string as? NSAttributedString)?.string ?? string as? String ?? ""
+    guard let s = halves.take((string as? NSAttributedString)?.string ?? string as? String ?? "") else { return }
     guard !s.isEmpty || hasMarkedText() || selectedRange().length > 0 || replacementRange.location != NSNotFound else { return }
-    guard let replacementRange = clear(replacementRange) else { return }
+    guard let replacementRange = clear(whole(replacementRange)) else { return }
     if replacementRange.location == NSNotFound { besideTable() }
     plainTyping()
     if !hasMarkedText(), replacementRange.location == NSNotFound, wrapSelection(s) { return }
-    system { super.insertText(string, replacementRange: replacementRange) }
+    system { super.insertText(s, replacementRange: replacementRange) }
   }
   override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
     guard isEditable else { return }
@@ -807,7 +808,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if typing == 0, hasMarkedText(), empty, let was = before {
       return emptied(was) { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }
     }
-    guard let replacementRange = clear(replacementRange) else { return }
+    let string = marked(string)
+    guard let replacementRange = clear(whole(replacementRange)) else { return }
     if !empty, replacementRange.location == NSNotFound { besideTable() }
     plainTyping()
     system { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }

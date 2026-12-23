@@ -18,6 +18,7 @@ final class CellTextView: NSTextView {
   private var ours = 0
   private var typing = 0
   private var dropping = false
+  private var halves = Halves()
   /// (the document is told, and shows the cell again before it returns)
   private var settling = false
   var log: ((String) -> Void)?
@@ -254,17 +255,17 @@ final class CellTextView: NSTextView {
   }
 
   override func insertText(_ s: Any, replacementRange r: NSRange) {
-    guard isEditable else { return }
+    guard isEditable, let s = halves.take((s as? NSAttributedString)?.string ?? s as? String ?? "") else { return }
     let replace = tables?.picked != nil
     if replace { tables?.replacePick() }
-    system { super.insertText(s, replacementRange: replace ? NSRange(location: NSNotFound, length: 0) : r) }
+    system { super.insertText(s, replacementRange: replace ? NSRange(location: NSNotFound, length: 0) : whole(r)) }
   }
   override func setMarkedText(_ s: Any, selectedRange a: NSRange, replacementRange r: NSRange) {
     guard isEditable else { return }
     if typing == 0, hasMarkedText(), ((s as? NSAttributedString)?.string ?? s as? String ?? "").isEmpty { return emptied { super.setMarkedText(s, selectedRange: a, replacementRange: r) } }
     let replace = tables?.picked != nil
     if replace { tables?.replacePick() }
-    system { super.setMarkedText(s, selectedRange: a, replacementRange: replace ? NSRange(location: NSNotFound, length: 0) : r) }
+    system { super.setMarkedText(marked(s), selectedRange: a, replacementRange: replace ? NSRange(location: NSNotFound, length: 0) : whole(r)) }
   }
   override func unmarkText() { system { super.unmarkText() } }
   override func didChangeText() {

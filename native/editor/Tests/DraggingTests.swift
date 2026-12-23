@@ -157,6 +157,27 @@ func registerDraggingTests() {
     try equal(r.picked, "Z")
     try r.once(text, "out of one")
   }
+  check("dragging: into a cell beside an emoji, never into it") {
+    let words = "甲👨‍👩‍👧乙😀丙👍🏽é🇨🇳", s = "| \(words) | 乙 |\n| --- | --- |\n尾", c = CellPlace(table: 0, row: 0, column: 0)
+    for writing in [true, false] {
+      let r = Rig(s, at: 0), g = r.editor.tables.grids[0]
+      if writing { r.go(c, 2, 0) } else { r.go(s.utf16.count - 1, 1) }
+      var places = Set<Int>()
+      for x in 0..<Int(g.rect(0, 0)!.maxX) {
+        guard let to = r.t.landing(r.t.convert(NSPoint(x: Double(x), y: g.rect(0, 0)!.midY), from: g)), to.cell == c else { continue }
+        places.insert(to.at)
+      }
+      let letters = words.reduce(into: [2]) { $0.append($0.last! + String($1).utf16.count) }
+      try equal(places.sorted(), letters, "a cell \(writing ? "being written" : "at rest")")
+      guard !writing else { continue }
+      for at in letters {
+        try expect(r.t.move(r.t.source, cell: nil, to: Landing(at: at, cell: c), copy: true), "\(at)")
+        try r.check("\(at)")
+        r.undo()
+        try equal(r.d.string, s)
+      }
+    }
+  }
   check("dragging: two tables stay two") {
     let a = "| A |\n| --- |", b = "| B |\n| --- |", n = a.utf16.count
     func two(_ r: Rig, _ was: String, _ want: String, _ what: String) throws {

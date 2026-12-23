@@ -39,6 +39,7 @@ final class EditorDocument {
   /// One edit of the user's, `before` where the caret was. The ordered lists it touched are renumbered in the same step.
   func edit(_ e: TextEdit, _ kind: EditKind, before: Place, cell: CellPlace? = nil, backward: Bool = false) {
     guard !locked else { return }
+    let e = whole(e)
     var changes = [Change(at: e.range.location, old: text.substring(with: e.range), new: e.text)]
     if same(changes[0].old, e.text) {
       history.cut()
@@ -72,6 +73,7 @@ final class EditorDocument {
   /// lists they touch are renumbered.
   func edit(_ pieces: [TableChange.Piece], selection: NSRange, before: Place) {
     guard !locked, !pieces.isEmpty else { return }
+    let pieces = whole(pieces)
     var changes: [Change] = [], lines: Range<Int>?, spots: [NSRange] = [], by = 0
     for q in pieces {
       spots.append(NSRange(location: q.range.location + by, length: q.text.utf16.count))
@@ -154,9 +156,41 @@ func rewritten(_ old: String, _ new: String) -> [TableChange.Piece] {
   return out
 }
 
+// No half of a surrogate pair ever is in the text: laying one out may never end (TextKit's own doing), and it can't be saved. Whoever
+// makes an edit goes by whole letters; this is for what comes from outside, and the last word.
+extension NSString {
+  /// `r` without an end between the halves of a pair: empty it goes before it, else it takes both.
+  func whole(_ r: NSRange) -> NSRange {
+    func cuts(_ i: Int) -> Bool { i > 0 && i < length && character(at: i) & 0xFC00 == 0xDC00 && character(at: i - 1) & 0xFC00 == 0xD800 }
+    let a = cuts(r.location) ? r.location - 1 : r.location
+    return NSRange(location: a, length: r.length == 0 ? 0 : NSMaxRange(r) + (cuts(NSMaxRange(r)) ? 1 : 0) - a)
+  }
+}
+/// Each half that stands alone is a `�`.
+func mended(_ s: String) -> String {
+  let n = s as NSString
+  var u = [unichar](repeating: 0, count: n.length)
+  n.getCharacters(&u, range: NSRange(location: 0, length: n.length))
+  return u.contains { $0 & 0xF800 == 0xD800 } ? String(decoding: u, as: UTF16.self) : s
+}
+
 extension EditorDocument {
+  fileprivate func whole(_ e: TextEdit) -> TextEdit {
+    let r = text.whole(e.range)
+    return TextEdit(range: r, text: mended(e.text), selection: NSRange(location: e.selection.location - (e.range.location - r.location), length: e.selection.length))
+  }
+  fileprivate func whole(_ pieces: [TableChange.Piece]) -> [TableChange.Piece] {
+    var end = 0
+    return pieces.map { q in
+      let r = text.whole(q.range), a = max(end, r.location)
+      end = max(a, NSMaxRange(r))
+      return TableChange.Piece(range: NSRange(location: a, length: end - a), text: mended(q.text))
+    }
+  }
   func edit(_ c: TableChange, before: Place) {
     guard !locked else { return }
+    var c = c
+    c.pieces = whole(c.pieces)
     var changes: [Change] = []
     var lines: Range<Int>?
     for q in c.pieces.reversed() {
@@ -165,6 +199,8 @@ extension EditorDocument {
       changes.append(Change(at: q.range.location, old: old, new: q.text))
       lines = replace(q.range, q.text, and: lines)
     }
+    let s = text.whole(c.place.selection), at = min(s.location, text.length)
+    c.place.selection = NSRange(location: at, length: min(NSMaxRange(s), text.length) - at)
     guard let lines else {
       history.cut()
       view?.documentChanged(0..<0, place: c.place, by: .nothing)

@@ -58,6 +58,62 @@ private final class Bridge {
 }
 
 func registerPlaceTests() {
+  check("letters: half of one never gets into the text") {
+    func half(_ c: unichar) -> String { String(utf16CodeUnits: [c], count: 1) }
+    let high = half(0xD83D), low = half(0xDE00), joined = "\u{200D}"
+    for (kind, s) in [("body", "甲😀乙"), ("cell", "| 甲😀乙 |\n| --- |")] {
+      func rig(_ at: Int) -> Rig {
+        let r = Rig(s, at: 0)
+        if kind == "cell" { r.t.go(Place(selection: NSRange(location: at + 2, length: 0), cell: CellPlace(table: 0, row: 0, column: 0))) } else { r.go(at) }
+        return r
+      }
+      func says(_ r: Rig, _ want: String, _ what: String) throws {
+        try expect(!r.d.text.halved && !(r.input.string as NSString).halved, "\(kind), \(what)")
+        try equal(r.d.string, s.replacingOccurrences(of: "甲😀乙", with: want), "\(kind), \(what)")
+        try r.check("\(kind), \(what)")
+        r.undo()
+        try equal(r.d.string, s, "\(kind), \(what)")
+      }
+      var r = rig(1)
+      r.input.insertText(high, replacementRange: r.none); r.input.insertText(low, replacementRange: r.none)
+      try says(r, "甲😀😀乙", "one half after the other")
+      r = rig(1)
+      r.input.insertText(low, replacementRange: r.none)
+      try says(r, "甲\u{FFFD}😀乙", "the second alone")
+      r = rig(1)
+      r.input.insertText(high, replacementRange: r.none); r.input.insertText("新", replacementRange: r.none)
+      try says(r, "甲新😀乙", "the first alone")
+      r = rig(1)
+      r.input.insertText("丙\(high)\(joined)\(low)丁", replacementRange: r.none)
+      try says(r, "甲丙\u{FFFD}\(joined)\u{FFFD}丁😀乙", "among others")
+      r = rig(0)
+      r.input.insertText("新", replacementRange: NSRange(location: 2, length: 1))
+      try says(r, "甲新乙", "over a half")
+      r = rig(0)
+      r.input.insertText("新", replacementRange: NSRange(location: 2, length: 0))
+      try says(r, "甲新😀乙", "between them")
+      r = rig(1)
+      r.input.setMarkedText("\(high)", selectedRange: NSRange(location: 1, length: 0), replacementRange: r.none)
+      r.input.unmarkText()
+      try says(r, "甲\u{FFFD}😀乙", "composed")
+      r = rig(0)
+      r.editor.find(replace: true)
+      r.editor.findChanged("乙")
+      r.editor.findReplace("\(high)")
+      try says(r, "甲😀\u{FFFD}", "replaced")
+      r = rig(1)
+      r.board("丙\(high)丁")
+      r.input.paste(nil)
+      try says(r, "甲丙\u{FFFD}丁😀乙", "pasted")
+    }
+    // TextKit 1 alone never ends laying out `乙~甲` and half an emoji, 60 points wide; here is where that was first met: words
+    // put in between the halves
+    let r = Rig("$$~~甲👨‍👩‍👧乙\n\n\n~~甲\n# #~~甲*```1. |$$`甲`# `👨甲乙- \u{200D}# 👨‍👩‍👧", at: 40)
+    let at = r.d.text.range(of: "👨甲").location
+    for w in [joined, "| --- | --- |乙~~甲"] { r.d.edit(TextEdit(range: NSRange(location: at + 1, length: 0), text: w, selection: NSRange(location: at + 1, length: 0)), .other, before: r.t.place) }
+    try expect(!r.d.text.halved, "in between")
+    r.t.layout.ensureLayout(for: r.t.textContainer!)
+  }
   check("lists: the last item written in, its number shorter then") {
     let r = Rig("1. 甲\n100. 乙", at: 11)
     r.key(#selector(NSResponder.deleteBackward(_:)))

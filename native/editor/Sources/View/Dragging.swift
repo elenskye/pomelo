@@ -98,8 +98,9 @@ extension EditorTextView {
       let o = writing.map { g.convert($0.textContainerOrigin, from: $0) } ?? NSPoint(x: box.minX + TableGrid.pad, y: box.minY + 3)
       var part: CGFloat = 0
       let i = layout.characterIndex(for: NSPoint(x: q.x - o.x, y: q.y - o.y), in: room, fractionOfDistanceBetweenInsertionPoints: &part)
-      // (past a line's end: before its break)
-      let d = storage.outside(min(storage.length, i + (part > 0.5 && (storage.string as NSString).character(at: min(i, storage.length - 1)) != 10 ? 1 : 0)))
+      // (before or behind the whole letter: an emoji is many; past a line's end before its break)
+      let letter = (storage.string as NSString).rangeOfComposedCharacterSequence(at: min(i, storage.length - 1)), past = i > letter.location || part > 0.5
+      let d = storage.outside(past && (storage.string as NSString).character(at: letter.location) != 10 ? NSMaxRange(letter) : letter.location)
       if let writing { return Landing(at: writing.source(d), cell: c) }
       let text = CellText(document.text.substring(with: s.words))
       return Landing(at: s.words.location + text.at[min(d, text.at.count - 1)], cell: c)

@@ -22,6 +22,14 @@ final class Drop: NSObject, NSDraggingInfo {
   func resetSpringLoading() {}
 }
 
+extension NSString {
+  /// Half of a surrogate pair stands alone somewhere (String's own units don't say: they come mended).
+  var halved: Bool { (0..<length).contains { i in
+    let c = character(at: i) & 0xFC00
+    return c == 0xD800 && (i + 1 == length || character(at: i + 1) & 0xFC00 != 0xDC00) || c == 0xDC00 && (i == 0 || character(at: i - 1) & 0xFC00 != 0xD800)
+  } }
+}
+
 final class Rig {
   private static let board = NSPasteboard.withUniqueName()
   /// (marks and blocks only open in the window that has the keyboard)
@@ -103,6 +111,7 @@ final class Rig {
   func check(_ what: String) throws {
     // (moved along with every change, not looked for again)
     if editor.finding { try equal(editor.search.hits, find(editor.search.query, in: d.parsed), "\(what): the hits") }
+    try expect(!d.text.halved, "\(what): half a letter in \(d.string.debugDescription)")
     let p = d.parsed
     try expect(p == ParsedText(d.string), "\(what): the parsed text isn't the text's")
     var want = "", at = 0

@@ -41,7 +41,31 @@ extension NSTextStorage {
   }
 }
 
+/// What the system types, in whole letters: what sends keys for somebody may cut an emoji in two, one key each.
+struct Halves {
+  private var first: unichar?
+  /// nil: half a letter so far.
+  mutating func take(_ s: String) -> String? {
+    guard !s.isEmpty else { return s }
+    let n = NSMutableString(string: s)
+    if let first, n.character(at: 0) & 0xFC00 == 0xDC00 { n.insert(String(utf16CodeUnits: [first], count: 1), at: 0) }
+    first = nil
+    let last = n.character(at: n.length - 1)
+    if last & 0xFC00 == 0xD800 { first = last; n.deleteCharacters(in: NSRange(location: n.length - 1, length: 1)) }
+    return n.length == 0 ? nil : mended(n as String)
+  }
+}
+
 extension NSTextView {
+  /// Where the system wants to write, as whole letters.
+  func whole(_ r: NSRange) -> NSRange { r.location == NSNotFound ? r : (string as NSString).whole(r) }
+  /// What it composes, without halves of letters (its look, the underlines, stays).
+  func marked(_ s: Any) -> Any {
+    guard let given = s as? NSAttributedString else { return mended(s as? String ?? "") }
+    let out = NSMutableAttributedString(attributedString: given)
+    out.mutableString.setString(mended(given.string))
+    return (given.string as NSString).isEqual(to: out.string) ? given : out
+  }
   /// What is typed next looks like `plain`, inside bold and the like as the character before; a hidden mark's or an atom's look
   /// must not spread to it.
   func typeLike(_ plain: [NSAttributedString.Key: Any]) {

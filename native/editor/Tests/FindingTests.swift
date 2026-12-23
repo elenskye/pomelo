@@ -409,6 +409,7 @@ func registerFindingTests() {
           r.d.edit(TextEdit(range: NSRange(location: a, length: l), text: w, selection: NSRange(location: a + w.utf16.count, length: 0)), .other, before: r.t.place)
         }
         changes += 1
+        try expect(!r.d.text.halved, "half a letter: \(round) \(turn)")
         let want = find(r.search.query, in: r.d.parsed)
         try equal(r.search.hits, want, "\(round) \(turn) \(r.search.query): \(r.d.string.debugDescription)")
         try equal(r.search.current, want.isEmpty ? nil : want.firstIndex { $0.range.location >= r.search.from } ?? 0, "\(round) \(turn)")
