@@ -49,7 +49,12 @@ private class Stage {
   func commit(_ s: String) { input!.insertText(s, replacementRange: none) }
   /// From here on the keys of a composition reach an input method (object_setClass: the box makes its own editor).
   func keep() { object_setClass(input!, Keeping.self) }
-  func spin() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+  /// Until what was put off for a turn is done, however much there is to do before it.
+  func spin() {
+    var done = false
+    DispatchQueue.main.async { done = true }
+    repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) } while !done
+  }
 
   func shot(_ view: NSView, _ name: String) throws {
     for (look, suffix) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
