@@ -134,7 +134,8 @@ final class Rig {
     if !gone { try equal(mine.count, theirs.count, "\(what): how many lines of \(t.string.debugDescription): \(mine.suffix(3)) \(theirs.suffix(2))") }
     for (a, b) in zip(editor.tables.grids, fresh.editor.tables.grids) {
       try equal(a.shape, b.shape, "\(what): table dimensions and words")
-      try equal(a.frame, b.frame, "\(what): table frame")
+      // (heights added up in another order: the last digits differ)
+      try expect(zip([a.frame.minX, a.frame.minY, a.frame.width, a.frame.height], [b.frame.minX, b.frame.minY, b.frame.width, b.frame.height]).allSatisfy { abs($0 - $1) < 0.001 }, "\(what): table frame\n    got  \(a.frame)\n    want \(b.frame)")
     }
     let a = t.textStorage!, b = fresh.t.textStorage!
     var i = 0

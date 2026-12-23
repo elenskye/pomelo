@@ -609,9 +609,9 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     folding.at = next
     for q in gone {
       func out(_ e: Int) -> Int { e > q.location && e <= NSMaxRange(q) ? q.location : e }
-      let a = out(at.selection.location), b = NSMaxRange(at.selection)
-      if a <= q.location, b == p.string.length, at.selection.length > 0 { continue }
-      at.selection = NSRange(location: a, length: out(b) - a)
+      let a = at.selection.location, b = NSMaxRange(at.selection)
+      if a <= q.location, b == p.string.length, b > a { continue }
+      at.selection = NSRange(location: out(a), length: out(b) - out(a))
     }
     rebuild(0..<0, at)
     showMarks()

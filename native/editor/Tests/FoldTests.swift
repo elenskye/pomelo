@@ -235,6 +235,18 @@ func registerFoldTests() {
     try equal(r.t.place.selection, NSRange(location: 3, length: 0))
     try r.check("folded")
   }
+  check("folds: a selection from inside the last one to the article's end") {
+    let r = Rig("头\n# 一\n甲乙丙", at: 0)
+    r.go(7, 2)
+    r.editor.foldAll()
+    try equal(r.t.place.selection, NSRange(location: 5, length: 0))
+    try r.check("folded")
+    // from before it, it stays
+    r.editor.folds = []
+    r.go(0, 9)
+    r.editor.foldAll()
+    try equal(r.t.place.selection, NSRange(location: 0, length: 9))
+  }
   check("folds: everything is selected and copied, the one at the end too") {
     let r = Rig(text, at: 0)
     r.editor.folds = [0, at(r, "# 三")]
