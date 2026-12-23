@@ -536,27 +536,29 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     return out
   }
 
-  /// The first line of words in the window: where it is in the text, and how far under the window's top. nil: the window is
-  /// at the article's top, and stays there.
-  private func topWords(_ map: DisplayMap) -> (at: Int, gap: CGFloat)? {
+  /// The first line of words in the window: where it is in the text, and how far under the window's top; the window's top in a
+  /// table: that, its row there and how far under the top that is. nil: the window is at the article's top, and stays there.
+  private func topWords(_ map: DisplayMap) -> (at: Int, row: Int?, gap: CGFloat)? {
     guard let clip = enclosingScrollView?.contentView, clip.bounds.minY > 0, length > 0 else { return nil }
     let y = clip.bounds.minY - textContainerOrigin.y
     var g = layout.glyphIndex(for: NSPoint(x: 0, y: max(0, y)), in: textContainer!)
+    if let q = map.piece(at: layout.characterIndexForGlyph(at: g)), q.kind == .table, let (row, into) = tables?.row(q.source.location, y - layout.lineFragmentRect(forGlyphAt: g, effectiveRange: nil).minY) { return (q.source.location, row, -into) }
     while g < layout.numberOfGlyphs {
       var r = NSRange()
       let line = layout.lineFragmentRect(forGlyphAt: g, effectiveRange: &r)
       if line.minY > y + clip.bounds.height { break }
       let d = layout.characterIndexForGlyph(at: r.location)
-      if line.minY >= y, room(d) == nil { return (map.source(d), line.minY - y) }
+      if line.minY >= y, room(d) == nil { return (map.source(d), nil, line.minY - y) }
       g = NSMaxRange(r)
     }
     return nil
   }
-  private func putBack(_ top: (at: Int, gap: CGFloat)) {
+  private func putBack(_ top: (at: Int, row: Int?, gap: CGFloat)) {
     guard let clip = enclosingScrollView?.contentView, length > 0 else { return }
     layout.ensureLayout(for: textContainer!)
     let g = layout.glyphIndexForCharacter(at: min(map.display(top.at), length - 1))
-    let y = max(0, layout.lineFragmentRect(forGlyphAt: g, effectiveRange: nil).minY - top.gap + textContainerOrigin.y)
+    let row = top.row.flatMap { tables?.top(top.at, $0) } ?? 0
+    let y = max(0, layout.lineFragmentRect(forGlyphAt: g, effectiveRange: nil).minY + row - top.gap + textContainerOrigin.y)
     if abs(y - clip.bounds.minY) > 0.5 { scroll(NSPoint(x: clip.bounds.minX, y: y)) }
   }
 

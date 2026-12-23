@@ -264,4 +264,27 @@ func registerSystemTests() {
       if how != 1 { try r.check("after \(how)") }
     }
   }
+  check("scroll: inside a long table the row at the window's top stays there") {
+    let r = Rig("top\n$$a$$\n\(table)" + String(repeating: "\n| c | d |", count: 65) + "\n| $y$ | z |" + String(repeating: "\n| c | d |", count: 65), at: 0)
+    func pictures(_ block: CGFloat, _ inline: CGFloat) {
+      let fake = FakeRenderer(delay: 0.01)
+      fake.instead = { k in .picture(Picture(image: NSImage(size: NSSize(width: 100, height: 100)), size: NSSize(width: 100, height: k.kind == .math(display: true) ? block : inline))) }
+      r.editor.renders = Renders(fake)
+    }
+    pictures(240, 90)
+    let g = r.editor.tables.grids[0]
+    for y in [530, 3400] as [CGFloat] {
+      r.t.layout.ensureLayout(for: r.t.textContainer!)
+      r.t.scroll(NSPoint(x: 0, y: y))
+      let top = r.editor.contentView.bounds.minY
+      let p = NSPoint(x: 5, y: top - g.frame.minY), row = g.cell(at: p)!.row, off = p.y - g.rect(row, 0)!.minY
+      let before = r.t.place
+      if y > 1000 { pictures(120, 60) }
+      r.settle()
+      let now = r.editor.tables.grids[0]
+      try expect(abs(now.frame.minY + now.rect(row, 0)!.minY + off - r.editor.contentView.bounds.minY) <= 1, "row \(row): \(now.frame.minY + now.rect(row, 0)!.minY + off) \(r.editor.contentView.bounds.minY)")
+      try equal(r.t.place, before)
+      try r.check("row \(row)")
+    }
+  }
 }

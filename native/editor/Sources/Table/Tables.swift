@@ -57,6 +57,16 @@ final class Tables {
     }
     return s
   }
+  /// The row of a table, as it is drawn now, `y` is in, and how far into it.
+  func row(_ table: Int, _ y: CGFloat) -> (row: Int, into: CGFloat)? {
+    guard y > 0, let g = grids.first(where: { $0.table == table }), let c = g.cell(at: NSPoint(x: 0, y: y)), let r = g.rect(c.row, 0) else { return nil }
+    return (c.row, y - r.minY)
+  }
+  /// How far down in its table a row begins, as that is to be drawn.
+  func top(_ table: Int, _ row: Int) -> CGFloat? {
+    guard let q = body.map.table(table), let b = body.document.parsed.lines[q.lines.lowerBound].block else { return nil }
+    return shape(b).heights.prefix(row).reduce(0, +)
+  }
   private func size(_ block: Int) -> NSSize {
     let g = shape(block)
     let available = max(1, body.bounds.width - body.textContainerInset.width * 2 - body.styler.theme.gutter)
