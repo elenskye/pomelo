@@ -1,5 +1,5 @@
-// What is kept of the layout from one change to the next is what laying all of it out afresh gives, after every step of anything
-// that can be done, and while composing.
+// What is kept from one change to the next (the layout under it, a table's rows and sizes) is what working all of it out
+// afresh gives, after every step of anything that can be done, and while composing.
 import AppKit
 
 private let sample = "# 一\n甲 **乙** `丙` 一段长到要折行的字，写到第二行、第三行去，这样换一个字下面就会动，再长一点，再长一点，再长一点，再长一点，再长一点。\n![](a.png)\n- 子 [字](https://e.com)\n  - 孙\n  - 孙二\n## 二\n| 甲 | 乙 | 丙 |\n| --- | :---: | ---------- |\n| **A** 甲 `c` | [字](u) $x$ | 👩🏽‍💻 é |\n| 长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长 | a<br>b | |\n\n```mermaid\ngraph TD\nA-->B\n```\n9. 九\n10. 十\n> [!TIP]\n> 提示\n```js\nlet a = 1\n```\n段 $y$ 落 ![](b.png) 尾\n\n| 一 |\n| --- |\n| 二 |\n尾"
@@ -52,6 +52,23 @@ extension Rig {
   }
 }
 
+/// A table's sizes with nothing kept and nothing taken for granted: every cell laid out in its column.
+private func sizes(_ p: ParsedText, _ b: Block, _ s: Styler) -> (widths: [CGFloat], heights: [CGFloat]) {
+  let theme = s.theme, pad = TableGrid.pad * 2
+  let cells = b.lines.filter { $0 != b.lines.lowerBound + 1 }.map { i -> [Cell] in
+    let l = p.string.substring(with: p.lineRange(i)) as NSString
+    return cellSpans(l).map { Cell(l, p.lines[i], l.substring(with: $0.outer).allSatisfy(\.isWhitespace) ? NSRange(location: $0.words.location, length: 0) : $0.words) }
+  }
+  let columns = tableColumns(p.string.substring(with: p.lineRange(b.lines.lowerBound + 1)) as NSString)
+  let w = (0..<max(1, columns.count, cells.map(\.count).max()!)).map { i -> CGFloat in
+    if i < columns.count, let w = columns[i].width { return CGFloat(w) * theme.size }
+    return cells.enumerated().reduce(theme.size * 3) { most, row in row.element.count > i ? max(most, TableMeasure().width(row.element[i], head: row.offset == 0, s)) : most }
+  }
+  return (w, cells.enumerated().map { r, row in
+    ceil(row.enumerated().map { i, c in TableMeasure.Laid(s.cell(c, head: r == 0, width: w[i] - pad), width: w[i] - pad, s).height }.reduce(theme.lineHeight(), max)) + 6
+  })
+}
+
 func registerSpeedTests() {
   for part in 0..<4 { check("kept layout \(part + 1)/4: after every step the one made from nothing") {
     let keys: [Selector] = ["moveUp:", "moveDown:", "moveRight:", "moveDownAndModifySelection:", "insertNewline:", "insertNewline:", "deleteBackward:", "deleteBackward:", "insertTab:"].map { Selector($0) }
@@ -83,7 +100,49 @@ func registerSpeedTests() {
         }
         if turn % 25 == 0 { r.settle() }
         try r.laidOut("seed \(seed), \(turn): \(trail.suffix(6))")
+        if turn % 10 == 0, !r.cell.pending {
+          let p = r.d.parsed
+          r.editor.tables.leave()
+          for (grid, q) in zip(r.editor.tables.grids, r.t.map.tables) {
+            let want = sizes(p, p.blocks[p.lines[q.lines.lowerBound].block!], r.t.styler)
+            try equal(grid.shape.widths, want.widths, "seed \(seed), \(turn): columns after \(trail.suffix(6))")
+            try equal(grid.shape.heights, want.heights, "seed \(seed), \(turn): rows after \(trail.suffix(6))")
+          }
+        }
       }
     }
   } }
+  check("kept tables: random cells, rows and columns changing: the sizes of one measured afresh") {
+    let words = ["", "a", "字字", "**粗** 字", "`x y`", "👩🏽‍💻 🇨🇳", "e\u{301}", "\u{E9}", "a\tb", "一<br>二", "[链接](https://e.com/很长的地址)", "$x^2$", "$y$ 后", "![](p.png)", "W W W W W W W W W W W W W W W W W W W W W W W W W W", "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十", "**一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十**", "\\|", "==高亮==", "​零宽​", "ﷺ العربية"]
+    let rules = ["---", ":---:", "---:", "----------", "------------------------------"]
+    for seed in 0..<60 {
+      var g = Seeded(UInt64(seed + 400))
+      let r = Rig("前")
+      r.drawing(["p.png": NSSize(width: 200, height: 90)])
+      let kept = TableMeasure(), n = Int.random(in: 1...4, using: &g)
+      var rule = (0..<n).map { _ in rules.randomElement(using: &g)! }
+      var rows = (0..<Int.random(in: 2...7, using: &g)).map { _ in (0..<n).map { _ in words.randomElement(using: &g)! } }
+      for turn in 0..<25 {
+        switch Int.random(in: 0..<6, using: &g) {
+        case 0: rows.insert((0..<n).map { _ in words.randomElement(using: &g)! }, at: Int.random(in: 0...rows.count, using: &g))
+        case 1 where rows.count > 2: rows.remove(at: Int.random(in: 0..<rows.count, using: &g))
+        case 2: rule[Int.random(in: 0..<n, using: &g)] = rules.randomElement(using: &g)!
+        case 3: rows.swapAt(0, rows.count - 1)
+        default: rows[Int.random(in: 0..<rows.count, using: &g)][Int.random(in: 0..<n, using: &g)] += words.randomElement(using: &g)!
+        }
+        let lines = rows.map { "| " + $0.joined(separator: " | ") + " |" }
+        r.d.load("前\n\(lines[0])\n| \(rule.joined(separator: " | ")) |\n\(lines.dropFirst().joined(separator: "\n"))")
+        let p = r.d.parsed
+        guard let b = p.blocks.firstIndex(where: { $0.kind == .table }) else { throw Failure(what: "no table: \(r.d.string)") }
+        for again in 0..<2 {
+          let have = kept.measure(p, b, r.t.styler), want = sizes(p, p.blocks[b], r.t.styler), what = "seed \(seed), \(turn), \(again): \(r.d.string)"
+          try equal(have.widths, want.widths, what)
+          try equal(have.heights, want.heights, what)
+          try equal(have.words, TableMeasure().measure(p, b, r.t.styler).words, what)
+          // (the formulas are there now)
+          if again == 0 { r.settle(); let keys = kept.keys(have.cells); if !keys.isEmpty { kept.forget(Set(keys.map { .render($0) })) } }
+        }
+      }
+    }
+  }
 }
