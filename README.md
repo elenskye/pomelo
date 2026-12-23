@@ -48,7 +48,7 @@
 
 ## 数据在哪里
 
-- 真实数据：`~/Library/Application Support/Pomelo OS/`（`pomelo.db` 生活数据，`youzi.db` 柚子，`attachments/` 笔记、文章、任务、目标的附件，`youzi-files/` 柚子的附件，`youzi-undo/` 柚子改文件前的副本（留 30 天），`backups/` 每日备份，`rclone/` DevJanitor 备份到 PikPak 的登录；`search.db` 搜索索引、`ocr.db` 知识库扫描件识别出的字、`janitor.db` DevJanitor 的扫描结果、`icons/` 网站图标，都是算出来的，删了自动重建）
+- 真实数据：`~/Library/Application Support/Pomelo OS/`（`pomelo.db` 生活数据，`youzi.db` 柚子，`attachments/` 笔记、文章、任务、目标的附件，`youzi-files/` 柚子的附件，`youzi-undo/` 柚子改文件前的副本（留 30 天），`backups/` 每日备份，`rclone/` DevJanitor 备份到 PikPak 的登录；`search.db` 搜索索引、`ocr.db` 知识库扫描件识别出的字、`janitor.db` DevJanitor 的扫描结果、`icons/` 网站图标，都是算出来的，删了自动重建；`places.db` 每篇文章上次看到哪（只有数字），删了就从头看起）
 - 本机模型（只有向量和重排）：`~/Documents/Studio/LLM`（模型、清单 `config/models.json`、脚本 `scripts/llmctl.sh`）
 - 开发用的测试数据：`~/Library/Application Support/Pomelo OS Dev/`
 

@@ -3,4 +3,6 @@ func registerAll() {
   registerListTests()
   registerEditorTests()
   registerTableEditTests()
+  registerPasteTests()
+  registerFindTests()
 }

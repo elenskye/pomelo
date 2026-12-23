@@ -1,5 +1,6 @@
 //! One native document in the main window. All persistence operations serialize on a worker-only
 //! gate. The C bridge is touched on the main thread, without any SQLite or history lock held.
+#[allow(dead_code)] mod places;
 mod save;
 pub(crate) mod quit;
 use save::{Events, Open, Opened, Outcome, Who};

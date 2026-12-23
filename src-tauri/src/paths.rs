@@ -62,6 +62,8 @@ pub struct DataPaths {
     pub youzi_files: PathBuf,
     /// everything search computes from the data (rebuilt when missing; never backed up).
     pub search_db: PathBuf,
+    /// where each article was left (native_editor/places.rs; never backed up).
+    pub places_db: PathBuf,
     pub backups: PathBuf,
 }
 
@@ -77,6 +79,7 @@ impl DataPaths {
             youzi_db: root.join("youzi.db"),
             youzi_files: youzi_files_beside(&root.join("youzi.db")),
             search_db: root.join("search.db"),
+            places_db: root.join("places.db"),
             backups: root.join("backups"),
             root,
         }
@@ -122,5 +125,6 @@ mod tests {
         assert_eq!(p.youzi_db, PathBuf::from("/r/youzi.db"));
         assert_eq!(p.youzi_files, PathBuf::from("/r/youzi-files"));
         assert_eq!(p.search_db, PathBuf::from("/r/search.db"));
+        assert_eq!(p.places_db, PathBuf::from("/r/places.db"));
     }
 }

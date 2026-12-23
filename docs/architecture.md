@@ -21,7 +21,7 @@
 
 ```
 界面（React） ──┐
-               ├── 调用命令 ──▶ Rust 命令层 ──▶ SQLite（pomelo.db · youzi.db · search.db · ocr.db · janitor.db）
+               ├── 调用命令 ──▶ Rust 命令层 ──▶ SQLite（pomelo.db · youzi.db · search.db · ocr.db · janitor.db · places.db）
 柚子的 Agent ───┘              业务规则、校验都在这里
                                └─ 柚子服务 ──▶ 云端模型 · 本机的向量 8081 · 重排 8082
 ```
@@ -34,7 +34,7 @@
 
 - **进每日备份、能导出**：`pomelo.db`、`youzi.db`。
 - **附件**（`attachments/`）：不进每日备份，交给 Time Machine 这类工具；导出的数据文件里只有名字。
-- **不备份、不导出**：`youzi-files/`（柚子的附件，不和 `attachments/` 共用）、`youzi-undo/`；算出来的几个库和 `icons/`；`rclone/`（PikPak 的登录，丢了重新登录）。
+- **不备份、不导出**：`youzi-files/`（柚子的附件，不和 `attachments/` 共用）、`youzi-undo/`；算出来的几个库、`places.db`（文章的位置）和 `icons/`；`rclone/`（PikPak 的登录，丢了重新登录）。
 - **钥匙串**：「Pomelo OS Agent」（云端、技能、Pub2MD 的 Key 合成一项）、「Pomelo OS 芝麻开门」（Touch ID 用的钥匙）。
 - 开发版用 `Pomelo OS Dev/`。
 - 数据库别放进 iCloud、Dropbox 这类同步文件夹（可能弄坏）；异地保存就复制**备份文件**。
