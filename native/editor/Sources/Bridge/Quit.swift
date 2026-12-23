@@ -31,9 +31,14 @@ func quitAlert() -> Bool {
   (NSApp.mainWindow ?? NSApp.windows.first(where: { $0.canBecomeKey }))?.makeKeyAndOrderFront(nil)
   let a = NSAlert()
   a.messageText = "没存上"
-  a.addButton(withTitle: "留下").keyEquivalent = "\r"
+  a.addButton(withTitle: "留下") // the first is the default: ↩
   a.addButton(withTitle: "丢掉并退出").keyEquivalent = ""
-  a.window.defaultButtonCell = a.buttons[0].cell as? NSButtonCell
-  a.buttons[0].keyEquivalent = "\u{1b}"
+  // (a button has one key of its own: Esc stays too, by way of ↩'s button)
+  let esc = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+    guard e.keyCode == 53, e.window === a.window else { return e }
+    a.buttons[0].performClick(nil)
+    return nil
+  }
+  defer { esc.map(NSEvent.removeMonitor) }
   return a.runModal() == .alertSecondButtonReturn
 }
