@@ -3,6 +3,8 @@
 // between real key presses (native/keys posts those): one JSON line in, one out.
 //   {"do":"load","text":…} · state · place {"at":n} (screen point of a source offset) · select {"at":n,"len":n} · source {"id":…}
 //   cell {table,row,column} · cellGlyph {table,row,column,at,len} · columnLine {table,column} (screen rects)
+//   fold {at} · foldAll · rects (previews, pencils, triangles in the window: screen rects and their places in the text)
+//   renders {"delay":s} (the made-up source of pictures) · files {"files":{name:path}} · opened (what clicks opened since)
 //   tableScroll {table,x} · board (string and html) · scroll {"y":n} · shot {"path":…} · front · quit
 import AppKit
 import Carbon
@@ -38,6 +40,8 @@ var editor = EditorView(EditorDocument(CommandLine.arguments.dropFirst().first(w
 let window = NSWindow(contentRect: NSRect(x: 160, y: 120, width: 860, height: 720), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
 window.title = "Pomelo Editor Lab"
 var logged: [String] = []
+var opened: [String] = []
+var delay = 0.0
 let board = NSPasteboard(name: NSPasteboard.Name("com.elenskye.pomelo.editor-lab.private"))
 
 func show(_ text: String) {
@@ -45,6 +49,9 @@ func show(_ text: String) {
   editor.text.board = board
   editor.tables.cell.board = board
   window.contentView = editor
+  editor.renders = Renders(FakeRenderer(delay: delay))
+  editor.opened = { opened.append("\($0)") }
+  editor.editLink = { opened.append("edit \($0.location) \($0.length)") }
   editor.text.log = { logged.append($0); if logged.count > 400 { logged.removeFirst() } }
   window.makeFirstResponder(editor.text)
 }
@@ -136,7 +143,7 @@ func run(_ q: [String: Any]) -> [String: Any] {
     // the box of the characters at an offset, as drawn
     let r = t.map.display(NSRange(location: int("at"), length: max(1, int("len"))))
     let g = t.layout.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
-    var b = t.layout.boundingRect(forGlyphRange: g, in: t.textContainer!)
+    var b = t.layout.box(of: g)
     b = b.offsetBy(dx: t.textContainerOrigin.x, dy: t.textContainerOrigin.y)
     return screen(b, t)
   case "cell", "cellGlyph", "columnLine", "tableScroll":
@@ -161,6 +168,33 @@ func run(_ q: [String: Any]) -> [String: Any] {
     }
     if q["do"] as? String == "columnLine" { return screen(NSRect(x: r.maxX, y: r.midY, width: 0, height: 0), g) }
     return screen(r.intersection(g.bounds), g)
+  case "fold": return ["folded": editor.toggleFold(at: int("at")), "folds": editor.folds]
+  case "foldAll":
+    editor.foldAll()
+    return ["folds": editor.folds]
+  case "renders":
+    delay = q["delay"] as? Double ?? 0
+    editor.renders = Renders(FakeRenderer(delay: delay))
+  case "files": editor.files = (q["files"] as? [String: String] ?? [:]).mapValues { URL(fileURLWithPath: $0) }
+  case "opened":
+    defer { opened = [] }
+    return ["opened": opened]
+  case "rects":
+    let p = editor.document.parsed, seen = t.visibleRect
+    func at(_ r: NSRect, _ a: Int, _ more: [String: Any] = [:]) -> [String: Any] { more.merging(screen(r, t)) { a, _ in a }.merging(["at": a]) { a, _ in a } }
+    var pencils: [[String: Any]] = []
+    func look(_ x: Inline, _ start: Int) {
+      if case .link = x.kind, let r = editor.pencilRect(NSRange(location: start + x.range.location, length: x.range.length)) {
+        pencils.append(["at": start + x.range.location, "len": x.range.length, "x": r.minX, "y": NSScreen.screens[0].frame.height - r.maxY, "w": r.width, "h": r.height])
+      }
+      x.children.forEach { look($0, start) }
+    }
+    for i in p.lines.indices { p.lines[i].inlines.forEach { look($0, p.starts[i]) } }
+    let folds = p.lines.indices.filter { hiddenLines(p, $0) != nil }.compactMap { i in t.triangle(p.starts[i]).flatMap { $0.intersects(seen) ? at($0, p.starts[i], ["folded": editor.folds.contains(p.starts[i])]) : nil } }
+    return [
+      "previews": t.previews().filter { $0.frame.intersects(seen) }.map { at($0.frame, p.starts[$0.lines.lowerBound], ["len": NSMaxRange(p.lineRange($0.lines.upperBound - 1)) - p.starts[$0.lines.lowerBound], "open": $0.open]) },
+      "pencils": pencils, "triangles": folds,
+    ]
   case "board": return ["string": board.string(forType: .string) ?? "", "html": board.string(forType: .html) ?? ""]
   case "scroll": t.scroll(NSPoint(x: 0, y: int("y")))
   case "source": NSTextInputContext.current?.selectedKeyboardInputSource = q["id"] as? String

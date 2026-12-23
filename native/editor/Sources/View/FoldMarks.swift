@@ -112,7 +112,7 @@ extension EditorTextView {
   override func mouseMoved(with e: NSEvent) {
     let p = convert(e.locationInWindow, from: nil)
     hover(p)
-    if foldHit(p) != nil { NSCursor.arrow.set() } else { super.mouseMoved(with: e) }
+    if foldHit(p) != nil { NSCursor.arrow.set() } else if opens(at: p, command: e.modifierFlags.contains(.command)) { NSCursor.pointingHand.set() } else { super.mouseMoved(with: e) }
   }
   override func mouseExited(with e: NSEvent) {
     super.mouseExited(with: e)

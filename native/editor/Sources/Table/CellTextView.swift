@@ -6,7 +6,9 @@ import AppKit
 final class CellTextView: NSTextView {
   let document: EditorDocument
   weak var tables: Tables?
-  private let theme: Theme
+  private let styler: Styler
+  private var theme: Theme { styler.theme }
+  let layout = EditorLayout()
   private(set) var at: CellPlace?
   /// Its words in the text, and how they read.
   private(set) var span = NSRange()
@@ -40,9 +42,10 @@ final class CellTextView: NSTextView {
   }
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { isEditable && super.performDragOperation(sender) }
 
-  init(_ d: EditorDocument, _ theme: Theme) {
-    (document, self.theme) = (d, theme)
-    let storage = NSTextStorage(), layout = NSLayoutManager()
+  init(_ d: EditorDocument, _ styler: Styler) {
+    (document, self.styler) = (d, styler)
+    (layout.theme, layout.drawings) = (styler.theme, styler.drawings)
+    let storage = NSTextStorage()
     storage.addLayoutManager(layout)
     let box = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
     box.lineFragmentPadding = 0
@@ -90,14 +93,59 @@ final class CellTextView: NSTextView {
     revision = document.revision
     text = CellText(document.text.substring(with: s))
     ours += 1
-    let look = TableGrid.attributes(theme, head: c.row == 0, align: tables?.alignment(c))
-    if !same(string, text.words) { textStorage!.setAttributedString(NSAttributedString(string: text.words, attributes: look)) }
-    else if textStorage!.length > 0 { textStorage!.setAttributes(look, range: NSRange(location: 0, length: textStorage!.length)) }
-    typingAttributes = look
+    if !same(string, text.words) { textStorage!.setAttributedString(NSAttributedString(string: text.words, attributes: plain)) }
+    typingAttributes = plain
     ours -= 1
     before = nil
     edited = nil
+    dress()
   }
+  private var plain: [NSAttributedString.Key: Any] { TableGrid.attributes(theme, head: at?.row == 0, align: at.flatMap { tables?.alignment($0) }) }
+
+  // MARK: its look
+
+  /// (the mouse is selecting)
+  var still = false { didSet { if oldValue, !still { dress() } } }
+  /// As the body's: the marks at the ends of the selection show, the others are hidden. Not while something isn't in the text.
+  func dress() {
+    guard let c = at, !still, !hasMarkedText(), before == nil, settling || revision == document.revision, same(string, text.words) else { return }
+    let p = document.parsed, i = p.lineIndex(at: min(span.location, p.string.length)), words = NSRange(location: span.location - p.starts[i], length: span.length)
+    guard NSMaxRange(words) <= p.lines[i].length else { return }
+    let cell = Cell(p.string.substring(with: p.lineRange(i)) as NSString, p.lines[i], words)
+    var reveal = Reveal()
+    if window?.firstResponder === self, window?.isKeyWindow != false {
+      let s = place.selection
+      reveal.ends = s.length == 0 ? [s.location] : [s.location, NSMaxRange(s)]
+    }
+    let look = styler.cell(cell, head: c.row == 0, align: tables?.alignment(c), width: tables?.width(c), reveal: reveal, at: span.location)
+    var changed = false
+    let tall = measuredHeight()
+    ours += 1
+    textStorage!.beginEditing()
+    look.enumerateAttributes(in: NSRange(location: 0, length: look.length)) { a, r, _ in if textStorage!.put(a, r) { changed = true } }
+    textStorage!.endEditing()
+    ours -= 1
+    if changed, measuredHeight() != tall { tables?.resize() }
+  }
+  var keys: [RenderKey] {
+    var out: [RenderKey] = []
+    guard at != nil else { return out }
+    textStorage!.enumerateAttribute(.pmAtom, in: NSRange(location: 0, length: textStorage!.length)) { v, _, _ in if case .drawn(let k)? = (v as? AtomBox)?.kind { out.append(k) } }
+    return out
+  }
+  func uses(_ come: Set<Drawings.Come>) -> Bool { keys.contains { come.contains(.render($0)) } }
+  /// A place in its words, in the text.
+  func source(_ d: Int) -> Int { span.location + text.at[min(d, text.at.count - 1)] }
+  func pencilFrame(_ link: NSRange) -> NSRect? {
+    var out: NSRect?
+    textStorage!.enumerateAttribute(.pmAtom, in: NSRange(location: 0, length: textStorage!.length)) { v, r, stop in
+      guard (v as? AtomBox)?.kind == .pencil, NSLocationInRange(source(r.location), link) else { return }
+      out = glyph(r.location, 1)
+      stop.pointee = true
+    }
+    return out
+  }
+
   func pick(_ r: NSRange?) {
     let n = textStorage!.length
     ours += 1
@@ -108,15 +156,30 @@ final class CellTextView: NSTextView {
       setSelectedRange(NSRange(location: 0, length: n))
     }
     ours -= 1
+    dress()
   }
 
+  /// A key moves the caret: out of an atom it goes on the way it came.
+  private var moving = false
+  /// The end of the selection that stays.
+  private var anchor = 0
+  private var head: Int { let r = selectedRange(); return r.location == anchor ? NSMaxRange(r) : r.location }
   override func setSelectedRanges(_ r: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
-    super.setSelectedRanges(r, affinity: affinity, stillSelecting: stillSelecting)
-    if ours == 0, typing == 0, !hasMarkedText() { document.history.cut(); tables?.body.goalX = nil; tables?.revealCaret() }
+    guard ours == 0, typing == 0, !hasMarkedText(), let s = textStorage, let to = r.first?.rangeValue else { return super.setSelectedRanges(r, affinity: affinity, stillSelecting: stillSelecting) }
+    let was = selectedRange()
+    let a = s.outside(to.location, moving && to.location != was.location ? to.location > was.location : nil)
+    if to.length == 0 || to.location != anchor && NSMaxRange(to) != anchor { anchor = a }
+    let b = to.length == 0 ? a : max(a, s.outside(NSMaxRange(to), moving && NSMaxRange(to) != NSMaxRange(was) ? NSMaxRange(to) > NSMaxRange(was) : nil))
+    super.setSelectedRanges([NSValue(range: NSRange(location: a, length: b - a))], affinity: affinity, stillSelecting: stillSelecting)
+    document.history.cut()
+    tables?.body.goalX = nil
+    dress()
+    tables?.revealCaret()
   }
 
   private func system(_ run: () -> Void) {
     let marked = hasMarkedText()
+    if !marked { typeLike(plain) }
     if before == nil { before = place }
     typing += 1
     run()
@@ -161,8 +224,9 @@ final class CellTextView: NSTextView {
     text = CellText(line2.substring(with: w.span))
     let to = span.location + text.at[min(caret, text.at.count - 1)]
     settling = true
-    defer { (settling, revision) = (false, document.revision) }
     document.edit(TextEdit(range: NSRange(location: start + w.range.location, length: w.range.length), text: w.text, selection: NSRange(location: to, length: 0)), a + b == new.length ? .delete : .type, before: was, cell: c)
+    (settling, revision) = (false, document.revision)
+    dress()
     return !pending
   }
 
@@ -230,7 +294,10 @@ final class CellTextView: NSTextView {
   override func resignFirstResponder() -> Bool {
     if typing == 0, !endComposing() { return false }
     let ok = super.resignFirstResponder()
-    if ok { lostFocus?() }
+    if ok {
+      DispatchQueue.main.async { [weak self] in self?.dress() }
+      lostFocus?()
+    }
     return ok
   }
   override func validateUserInterfaceItem(_ i: NSValidatedUserInterfaceItem) -> Bool {
@@ -244,20 +311,18 @@ final class CellTextView: NSTextView {
 
   /// How high its row must be; `column`: in one that wide.
   func measuredHeight(_ column: CGFloat? = nil) -> CGFloat {
-    guard let layoutManager, let textContainer else { return theme.lineHeight() + 6 }
+    guard let textContainer else { return theme.lineHeight() + 6 }
     if let column, abs(column - TableGrid.pad * 2 - bounds.width) > 0.5 {
-      let (storage, layout, container) = TableMeasure.layout(string, width: column, attributes: TableGrid.attributes(theme, head: at?.row == 0))
-      return withExtendedLifetime(storage) { max(theme.lineHeight(), layout.usedRect(for: container).height, layout.extraLineFragmentUsedRect.maxY) } + 6
+      return max(theme.lineHeight(), TableMeasure.Laid(textStorage!, width: column - TableGrid.pad * 2, styler).height) + 6
     }
-    layoutManager.ensureLayout(for: textContainer)
-    return max(theme.lineHeight(), layoutManager.usedRect(for: textContainer).height, layoutManager.extraLineFragmentUsedRect.maxY) + 6
+    layout.ensureLayout(for: textContainer)
+    return max(theme.lineHeight(), layout.usedRect(for: textContainer).height, layout.extraLineFragmentUsedRect.maxY) + 6
   }
   func glyph(_ at: Int, _ len: Int) -> NSRect {
-    guard let layoutManager, let textContainer else { return .zero }
     let start = min(max(0, at), textStorage!.length)
     let r = NSRange(location: start, length: min(max(0, len), textStorage!.length - start))
-    let g = layoutManager.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
-    return layoutManager.boundingRect(forGlyphRange: g, in: textContainer).offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    let g = layout.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+    return layout.box(of: g).offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
   }
   func placeVertically(x: CGFloat, down: Bool) {
     guard let body = tables?.body else { return }
@@ -265,25 +330,26 @@ final class CellTextView: NSTextView {
     let y = down ? textContainerOrigin.y + theme.lineHeight() / 2 : measuredHeight() - 3 - theme.lineHeight() / 2
     setSelectedRange(NSRange(location: characterIndexForInsertion(at: NSPoint(x: p.x, y: y)), length: 0))
   }
-  func caretPoint(_ at: Int) -> NSPoint {
-    guard let lm = layoutManager, let container = textContainer else { return .zero }
-    lm.ensureLayout(for: container)
-    if at >= textStorage!.length, lm.extraLineFragmentRect.height > 0 {
-      return NSPoint(x: lm.extraLineFragmentUsedRect.minX + textContainerOrigin.x, y: lm.extraLineFragmentRect.midY + textContainerOrigin.y)
-    }
-    guard textStorage!.length > 0 else { return .zero }
-    let g = lm.glyphIndexForCharacter(at: min(at, textStorage!.length - 1))
-    let rect = lm.lineFragmentRect(forGlyphAt: g, effectiveRange: nil)
-    let x = at == textStorage!.length ? lm.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: container).maxX : rect.minX + lm.location(forGlyphAt: g).x
-    return NSPoint(x: x + textContainerOrigin.x, y: rect.midY + textContainerOrigin.y)
+  func caretPoint(_ at: Int) -> NSPoint { let r = caretRow(at); return NSPoint(x: r.x, y: r.row.midY) }
+  /// The caret's x at `at`, and the row it is on.
+  private func caretRow(_ at: Int) -> (x: CGFloat, row: NSRect) {
+    guard let container = textContainer else { return (0, .zero) }
+    layout.ensureLayout(for: container)
+    let o = textContainerOrigin
+    if at >= textStorage!.length, layout.extraLineFragmentRect.height > 0 { return (layout.extraLineFragmentUsedRect.minX + o.x, layout.extraLineFragmentRect.offsetBy(dx: o.x, dy: o.y)) }
+    guard textStorage!.length > 0 else { return (0, NSRect(x: 0, y: o.y, width: 0, height: theme.lineHeight())) }
+    let g = layout.glyphIndexForCharacter(at: min(at, textStorage!.length - 1))
+    let row = layout.lineFragmentRect(forGlyphAt: g, effectiveRange: nil)
+    let x = at == textStorage!.length ? layout.box(of: NSRange(location: g, length: 1)).maxX : row.minX + layout.location(forGlyphAt: g).x
+    return (x + o.x, row.offsetBy(dx: o.x, dy: o.y))
   }
   private func vertical(_ down: Bool) {
     guard let t = tables else { return }
     t.clearPick()
     let body = t.body
-    let current = caretPoint(down ? NSMaxRange(selectedRange()) : selectedRange().location)
-    let x = body.goalX ?? (convert(current, to: body).x - body.textContainerOrigin.x)
-    let y = current.y + (down ? theme.lineHeight() : -theme.lineHeight())
+    let now = caretRow(down ? NSMaxRange(selectedRange()) : selectedRange().location)
+    let x = body.goalX ?? (convert(NSPoint(x: now.x, y: 0), to: body).x - body.textContainerOrigin.x)
+    let y = down ? now.row.maxY + theme.lineHeight() / 2 : now.row.minY - theme.lineHeight() / 2
     if y >= 3 && y < measuredHeight() - 3 {
       let local = convert(NSPoint(x: x + body.textContainerOrigin.x, y: 0), from: body)
       setSelectedRange(NSRange(location: characterIndexForInsertion(at: NSPoint(x: local.x, y: y)), length: 0))
@@ -294,25 +360,47 @@ final class CellTextView: NSTextView {
   override func moveDown(_ sender: Any?) { vertical(true) }
   override func moveLeft(_ sender: Any?) {
     tables?.clearPick()
-    if selectedRange().length == 0 && selectedRange().location == 0 { tables?.horizontal(false) }
-    else { super.moveLeft(sender) }
+    let r = selectedRange()
+    if r.length == 0 && r.location == 0 { tables?.horizontal(false) }
+    else { to(r.length > 0 ? r.location : textStorage!.step(r.location, false)) }
   }
   override func moveRight(_ sender: Any?) {
     tables?.clearPick()
-    if selectedRange().length == 0 && selectedRange().location == textStorage!.length { tables?.horizontal(true) }
-    else { super.moveRight(sender) }
+    let r = selectedRange()
+    if r.length == 0 && r.location == textStorage!.length { tables?.horizontal(true) }
+    else { to(r.length > 0 ? NSMaxRange(r) : textStorage!.step(r.location, true)) }
   }
+  /// (the system's own steps jump over hidden marks: they would never show)
+  private func to(_ d: Int) {
+    setSelectedRange(NSRange(location: d, length: 0))
+    scrollRangeToVisible(selectedRange())
+  }
+  private func extend(_ forward: Bool) {
+    tables?.clearPick()
+    let a = anchor, h = textStorage!.step(head, forward)
+    setSelectedRange(NSRange(location: min(a, h), length: abs(a - h)))
+    anchor = a
+  }
+  override func moveLeftAndModifySelection(_ sender: Any?) { extend(false) }
+  override func moveRightAndModifySelection(_ sender: Any?) { extend(true) }
+  override func moveBackwardAndModifySelection(_ sender: Any?) { extend(false) }
+  override func moveForwardAndModifySelection(_ sender: Any?) { extend(true) }
   override func moveBackward(_ sender: Any?) { moveLeft(sender) }
   override func moveForward(_ sender: Any?) { moveRight(sender) }
   override func deleteBackward(_ sender: Any?) {
     guard isEditable else { return }
     if tables?.picked != nil { return tables?.erasePick() ?? () }
-    if selectedRange().length > 0 || selectedRange().location > 0 { super.deleteBackward(sender) }
+    // (an atom goes whole)
+    let r = selectedRange()
+    if r.length == 0, r.location > 0, textStorage!.attribute(.pmUnit, at: r.location - 1, effectiveRange: nil) != nil { super.setSelectedRanges([NSValue(range: NSRange(location: textStorage!.step(r.location, false), length: r.location - textStorage!.step(r.location, false)))], affinity: .downstream, stillSelecting: true) }
+    if r.length > 0 || r.location > 0 { super.deleteBackward(sender) }
   }
   override func deleteForward(_ sender: Any?) {
     guard isEditable else { return }
     if tables?.picked != nil { return tables?.erasePick() ?? () }
-    if selectedRange().length > 0 || selectedRange().location < textStorage!.length { super.deleteForward(sender) }
+    let r = selectedRange()
+    if r.length == 0, r.location < textStorage!.length, textStorage!.attribute(.pmUnit, at: r.location, effectiveRange: nil) != nil { super.setSelectedRanges([NSValue(range: NSRange(location: r.location, length: textStorage!.step(r.location, true) - r.location))], affinity: .downstream, stillSelecting: true) }
+    if r.length > 0 || r.location < textStorage!.length { super.deleteForward(sender) }
   }
   override func cancelOperation(_ sender: Any?) {
     if tables?.picked != nil { tables?.clearPick() }
@@ -362,6 +450,8 @@ final class CellTextView: NSTextView {
   }
   override func doCommand(by s: Selector) {
     let ok = endComposing()
+    moving = true
+    defer { moving = false }
     if ok || s == #selector(deleteBackward(_:)) || s == #selector(deleteForward(_:)) { super.doCommand(by: s) }
   }
   override func insertTab(_ s: Any?) { tables?.tab(false) }

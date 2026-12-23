@@ -10,5 +10,6 @@ func registerAll() {
   registerRoomTests()
   registerFoldTests()
   registerPreviewTests()
+  registerLookTests()
   registerViewTests()
 }

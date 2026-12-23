@@ -8,6 +8,8 @@ final class TableGrid: NSView {
     var heights: [CGFloat]
     var words: [[String]]
     var columns: [TableColumn]
+    var cells: [[Cell]] = []
+    static func == (a: Shape, b: Shape) -> Bool { a.widths == b.widths && a.heights == b.heights && a.words == b.words && a.columns == b.columns }
   }
   unowned let tables: Tables
   private(set) var shape = Shape(widths: [], heights: [], words: [], columns: [])
@@ -18,7 +20,8 @@ final class TableGrid: NSView {
   private var tracking: NSTrackingArea?
   private var wheel = TableWheel()
   private let bar = NSScroller()
-  private var drag: (start: CellPlace, anchor: Int)?
+  /// (marks stay as they are while the mouse selects: the words would move away from under it)
+  private var drag: (start: CellPlace, anchor: Int)? { didSet { tables.cell.still = drag != nil } }
   private var resizing: (column: Int, x: CGFloat, width: CGFloat)?
   private var gesture: Int?
   private(set) var preview: (column: Int, width: CGFloat)?
@@ -43,8 +46,9 @@ final class TableGrid: NSView {
     s.minimumLineHeight = theme.lineHeight()
     s.maximumLineHeight = theme.lineHeight()
     s.alignment = align == .right ? .right : align == .center ? .center : .left
+    s.lineBreakStrategy = []
     let f = theme.body(bold: head)
-    return [.font: f, .foregroundColor: theme.text, .paragraphStyle: s, .baselineOffset: (theme.lineHeight() - (f.ascender - f.descender)) / 2]
+    return [.font: f, .pmLine: f, .foregroundColor: theme.text, .paragraphStyle: s]
   }
 
   func show(_ shape: Shape, _ table: Int, _ theme: Theme) {
@@ -93,51 +97,71 @@ final class TableGrid: NSView {
     guard !shape.heights.isEmpty, !shape.widths.isEmpty else { return }
     NSGraphicsContext.saveGraphicsState()
     NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8).addClip()
-    let line = theme.muted.withAlphaComponent(0.35)
+    let edge = theme.border, over = theme.pen.withAlphaComponent(0.24)
+    func line(_ r: NSRect) { edge.setFill(); r.fill(); over.setFill(); r.fill(using: .sourceOver) }
     for r in index(dirty.minY, ys)...index(dirty.maxY, ys) {
       let h = shape.heights[r], y = ys[r]
       if r == 0 || r % 2 == 0 {
-        theme.muted.withAlphaComponent(r == 0 ? 0.14 : 0.035).setFill()
-        NSRect(x: 0, y: y, width: bounds.width, height: h).fill()
+        theme.pen.withAlphaComponent(r == 0 ? 0.09 : 0.035).setFill()
+        NSRect(x: 0, y: y, width: bounds.width, height: h).fill(using: .sourceOver)
       }
       for c in index(dirty.minX + offset, xs)...index(dirty.maxX + offset, xs) {
         let box = rect(r, c)!
         if tables.picked?.contains(table, r, c) == true { NSColor.selectedTextBackgroundColor.setFill(); box.fill() }
         let writing = tables.active.map { $0.grid === self && $0.place.row == r && $0.place.column == c } ?? false
-        if !writing, c < shape.words[r].count {
-          let (storage, layout, container) = textLayout(r, c)
-          withExtendedLifetime(storage) {
-            let glyphs = layout.glyphRange(for: container)
-            layout.drawGlyphs(forGlyphRange: glyphs, at: NSPoint(x: box.minX + Self.pad, y: box.minY + 3))
-          }
+        if !writing, let l = laid(r, c) {
+          let glyphs = l.layout.glyphRange(for: l.container), at = NSPoint(x: box.minX + Self.pad, y: box.minY + 3)
+          l.layout.drawBackground(forGlyphRange: glyphs, at: at)
+          l.layout.drawGlyphs(forGlyphRange: glyphs, at: at)
         }
-        line.setFill()
-        NSRect(x: box.minX, y: y, width: 1, height: h).fill()
+        line(NSRect(x: box.minX, y: y, width: 1, height: h))
       }
-      line.setFill()
-      NSRect(x: 0, y: y, width: bounds.width, height: 1).fill()
+      line(NSRect(x: 0, y: y, width: bounds.width, height: 1))
     }
     NSGraphicsContext.restoreGraphicsState()
-    line.setStroke()
-    NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8).stroke()
+    for c in [edge, over] { c.setStroke(); NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8).stroke() }
   }
 
-  func textLayout(_ row: Int, _ column: Int) -> (NSTextStorage, NSLayoutManager, NSTextContainer) {
-    let words = column < shape.words[row].count ? shape.words[row][column] : ""
-    return TableMeasure.layout(words, width: shape.widths[column], attributes: Self.attributes(theme, head: row == 0, align: shape.columns[column].align))
+  /// A cell as it is drawn while it isn't being written; nil: its row is short of it.
+  func laid(_ row: Int, _ column: Int) -> TableMeasure.Laid? {
+    guard shape.cells.indices.contains(row), column < shape.cells[row].count else { return nil }
+    return tables.laid(shape.cells[row][column], head: row == 0, align: shape.columns[column].align, width: shape.widths[column])
   }
   func glyph(_ row: Int, _ column: Int, at: Int, len: Int) -> NSRect? {
     guard let box = rect(row, column) else { return nil }
     if let a = tables.active, a.grid === self, a.place.row == row, a.place.column == column {
       return convert(tables.cell.glyph(at, len), from: tables.cell)
     }
-    let (storage, layout, container) = textLayout(row, column)
-    return withExtendedLifetime(storage) {
-      let start = min(max(0, at), storage.length)
-      let range = NSRange(location: start, length: min(max(0, len), storage.length - start))
-      let g = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-      return layout.boundingRect(forGlyphRange: g, in: container).offsetBy(dx: box.minX + Self.pad, dy: box.minY + 3)
+    guard let l = laid(row, column) else { return NSRect(x: box.minX + Self.pad, y: box.minY + 3, width: 0, height: theme.lineHeight()) }
+    let start = min(max(0, at), l.storage.length)
+    let range = NSRange(location: start, length: min(max(0, len), l.storage.length - start))
+    let g = l.layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+    return l.layout.box(of: g).offsetBy(dx: box.minX + Self.pad, dy: box.minY + 3)
+  }
+
+  /// The words at a point, their layout and the point in it.
+  private func words(at p: NSPoint) -> (place: CellPlace, layout: EditorLayout, storage: NSTextStorage, point: NSPoint)? {
+    guard let c = cell(at: p), let box = rect(c.row, c.column) else { return nil }
+    if tables.active?.grid === self, tables.active?.place == c {
+      let q = tables.cell.convert(p, from: self), o = tables.cell.textContainerOrigin
+      return (c, tables.cell.layout, tables.cell.textStorage!, NSPoint(x: q.x - o.x, y: q.y - o.y))
     }
+    return laid(c.row, c.column).map { (c, $0.layout, $0.storage, NSPoint(x: p.x - box.minX - Self.pad, y: p.y - box.minY - 3)) }
+  }
+  func link(at p: NSPoint, command: Bool) -> LinkTarget? {
+    guard line(at: p.x) == nil, let w = words(at: p), command || tables.active?.place != w.place || !tables.cell.isEditable, let d = w.layout.character(at: w.point), d < w.storage.length else { return nil }
+    return (w.storage.attribute(.pmLink, at: d, effectiveRange: nil) as? LinkMark)?.target
+  }
+  /// (only the cell being written shows any)
+  func pencil(at p: NSPoint) -> NSRange? {
+    guard line(at: p.x) == nil, let w = words(at: p), w.layout === tables.cell.layout, let d = w.layout.character(at: w.point), d < w.storage.length, (w.storage.attribute(.pmAtom, at: d, effectiveRange: nil) as? AtomBox)?.kind == .pencil else { return nil }
+    return linkRange(tables.body.document.parsed, tables.cell.source(d))
+  }
+  func clickLink(_ p: NSPoint, _ e: NSEvent? = nil, command: Bool = false) -> Bool {
+    let body = tables.body, target = link(at: p, command: command || e?.modifierFlags.contains(.command) == true), pencil = body.editLink == nil || !body.isEditable ? nil : pencil(at: p)
+    guard target != nil || pencil != nil, e.map({ pressed($0, in: window) }) ?? true else { return false }
+    if let pencil { body.editLink?(pencil) } else if let target { body.opened?(target) }
+    return true
   }
 
   func cell(at p: NSPoint) -> CellPlace? {
@@ -156,7 +180,8 @@ final class TableGrid: NSView {
     addTrackingArea(a); tracking = a
   }
   override func cursorUpdate(with event: NSEvent) {
-    (line(at: convert(event.locationInWindow, from: nil).x) != nil ? NSCursor.resizeLeftRight : NSCursor.iBeam).set()
+    let p = convert(event.locationInWindow, from: nil)
+    (line(at: p.x) != nil ? NSCursor.resizeLeftRight : link(at: p, command: event.modifierFlags.contains(.command)) != nil || pencil(at: p) != nil ? .pointingHand : .iBeam).set()
   }
   override func mouseMoved(with event: NSEvent) { cursorUpdate(with: event) }
 
@@ -173,15 +198,12 @@ final class TableGrid: NSView {
     var at: Int
     if tables.active?.place == hit {
       at = tables.cell.characterIndexForInsertion(at: tables.cell.convert(p, from: self))
-    } else {
+    } else if let l = laid(hit.row, hit.column) {
       let box = rect(hit.row, hit.column)!
-      let (storage, layout, container) = textLayout(hit.row, hit.column)
-      at = withExtendedLifetime(storage) {
-        var fraction: CGFloat = 0
-        let index = layout.characterIndex(for: NSPoint(x: p.x - box.minX - Self.pad, y: p.y - box.minY - 3), in: container, fractionOfDistanceBetweenInsertionPoints: &fraction)
-        return min(storage.length, index + (fraction > 0.5 ? 1 : 0))
-      }
-    }
+      var fraction: CGFloat = 0
+      let index = l.layout.characterIndex(for: NSPoint(x: p.x - box.minX - Self.pad, y: p.y - box.minY - 3), in: l.container, fractionOfDistanceBetweenInsertionPoints: &fraction)
+      at = min(l.storage.length, index + (fraction > 0.5 ? 1 : 0))
+    } else { at = 0 }
     guard tables.cell.endComposing() else { return }
     tables.body.endComposing()
     guard !tables.body.pending, tables.grids.contains(where: { $0 === self }),
@@ -250,6 +272,7 @@ final class TableGrid: NSView {
     }
   }
   override func mouseDown(with e: NSEvent) {
+    if e.clickCount == 1, !e.modifierFlags.contains(.shift), clickLink(convert(e.locationInWindow, from: nil), e) { return }
     begin(convert(e.locationInWindow, from: nil), shift: e.modifierFlags.contains(.shift), clicks: e.clickCount)
     guard let window, resizing != nil || drag != nil else { return }
     let down = e.locationInWindow

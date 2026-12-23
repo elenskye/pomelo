@@ -104,6 +104,30 @@ struct CellText: Equatable {
   func source(_ r: NSRange) -> NSRange { NSRange(location: at[r.location], length: at[NSMaxRange(r)] - at[r.location]) }
   /// A source offset, in the words (inside a `<br>`: before it).
   func display(_ p: Int) -> Int { at.lastIndex { $0 <= p } ?? 0 }
+  /// The first unit of the words that starts at `p` of the source or after it.
+  func first(from p: Int) -> Int {
+    var lo = 0, hi = at.count - 1
+    while lo < hi { let m = (lo + hi) / 2; if at[m] < p { lo = m + 1 } else { hi = m } }
+    return lo
+  }
+}
+
+/// A cell as it is drawn: its words as they are written, what the parser found in them (offsets in them), how they read.
+struct Cell {
+  let raw: String, inlines: [Inline], text: CellText
+  /// `words` in the row's line.
+  init(_ line: NSString, _ row: Line, _ words: NSRange) {
+    raw = line.substring(with: words)
+    text = CellText(raw)
+    inlines = row.inlines.filter { $0.range.location >= words.location && NSMaxRange($0.range) <= NSMaxRange(words) }.map { $0.moved(-words.location) }
+  }
+}
+extension Inline {
+  func moved(_ by: Int) -> Inline {
+    if by == 0 { return self }
+    func m(_ r: NSRange) -> NSRange { NSRange(location: r.location + by, length: r.length) }
+    return Inline(kind: kind, range: m(range), content: m(content), marks: marks.map(m), atoms: atoms.map(m), children: children.map { $0.moved(by) })
+  }
 }
 
 /// Where a column's cell is in its row's line: its words (empty: where they would go, a space in) and all it may take up.

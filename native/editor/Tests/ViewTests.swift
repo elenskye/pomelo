@@ -2,7 +2,7 @@
 // folds, moves, undos and pictures coming late, a view made afresh shows the same.
 import AppKit
 
-private let sample = "# 一\n甲 **乙** `丙`\n![](a.png)\n- 子 [字](https://e.com)\n  - 孙\n  $$\n  x^2\n  $$\n  - 孙二\n## 二\n| 甲 | 乙 |\n| --- | --- |\n| A | B |\n\n```mermaid\ngraph TD\nA-->B\n```\n# 三\n> [!TIP]\n> 提示\n![[念念不忘/一条]]\n```js\nlet a = 1\n```\n段 $y$ 落 ![](b.png) 尾 :pm-star:\n# 四\n![](没有.png)"
+private let sample = "# 一\n甲 **乙** `丙`\n![](a.png)\n- 子 [字](https://e.com)\n  - 孙\n  $$\n  x^2\n  $$\n  - 孙二\n## 二\n| 甲 | 乙 |\n| --- | --- |\n| **A** 甲 `c` | [字](u) $x$ |\n\n```mermaid\ngraph TD\nA-->B\n```\n# 三\n> [!TIP]\n> 提示\n![[念念不忘/一条]]\n```js\nlet a = 1\n```\n段 $y$ 落 ![](b.png) 尾 :pm-star:\n# 四\n![](没有.png)"
 
 func registerViewTests() {
   for part in 0..<4 { check("random view \(part + 1)/4: edits, folds, blocks opening and closing, undo, pictures late") {

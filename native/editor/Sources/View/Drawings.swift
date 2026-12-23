@@ -104,6 +104,22 @@ final class Drawings {
     return nil
   }
 
+  /// One of the article's pictures: round corners, a thin edge; a light block until it is decoded.
+  func draw(_ name: String, _ theme: Theme, _ r: NSRect) {
+    let round = min(10, r.width / 4, r.height / 4), path = NSBezierPath(roundedRect: r, xRadius: round, yRadius: round)
+    if let i = image(name, width: Int(r.width * (NSGraphicsContext.current.map { abs($0.cgContext.userSpaceToDeviceSpaceTransform.a) } ?? 2).rounded(.up))) {
+      NSGraphicsContext.saveGraphicsState()
+      path.addClip()
+      i.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+      NSGraphicsContext.restoreGraphicsState()
+    } else {
+      theme.code.setFill()
+      path.fill()
+    }
+    theme.border.setStroke()
+    NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: round, yRadius: round).stroke()
+  }
+
   // MARK: colours
 
   private var css: [NSColor: String] = [:]

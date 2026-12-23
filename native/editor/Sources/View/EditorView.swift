@@ -126,6 +126,17 @@ final class EditorView: NSScrollView {
     get { text.opened }
     set { text.opened = newValue }
   }
+  /// A link's pencil was clicked: the whole `[words](address)`, in the text. Where to ask for the new one: `pencilRect`.
+  var editLink: ((NSRange) -> Void)? {
+    get { text.editLink }
+    set { text.editLink = newValue }
+  }
+  /// That link's pencil on the screen; nil: it isn't showing.
+  func pencilRect(_ link: NSRange) -> NSRect? {
+    guard let window else { return nil }
+    if let c = tables.active, NSIntersectionRange(tables.cell.span, link).length > 0 { return tables.cell.pencilFrame(link).map { window.convertToScreen(c.grid.convert(tables.cell.convert($0, to: c.grid).intersection(c.grid.bounds), to: nil)) } }
+    return text.pencilFrame(link).map { window.convertToScreen(text.convert($0, to: nil)) }
+  }
 
   /// The lines folded, by where they start in the text. Setting takes those that can be.
   var folds: [Int] {

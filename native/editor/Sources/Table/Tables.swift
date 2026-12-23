@@ -12,7 +12,7 @@ final class Tables {
 
   init(_ body: EditorTextView) {
     self.body = body
-    cell = CellTextView(body.document, body.styler.theme)
+    cell = CellTextView(body.document, body.styler)
     cell.tables = self
     body.tables = self
     body.tableSize = { [unowned self] b in self.size(b) }
@@ -23,6 +23,8 @@ final class Tables {
   }
 
   private let measure = TableMeasure()
+  /// The cell being written makes its row taller than it is otherwise.
+  private var grown = false
   private var shapes: [Int: TableGrid.Shape] = [:]
   private var revision = -1
   func shape(_ block: Int) -> TableGrid.Shape {
@@ -31,15 +33,25 @@ final class Tables {
     let table = p.starts[p.blocks[block].lines.lowerBound]
     let preview = grids.first(where: { $0.table == table })?.preview
     var s: TableGrid.Shape
-    if preview != nil { s = measure.measure(p, block, body.styler.theme, preview: preview) }
+    if preview != nil { s = measure.measure(p, block, body.styler, preview: preview) }
     else if let cached = shapes[block] { s = cached }
-    else { s = measure.measure(p, block, body.styler.theme); shapes[block] = s }
-    if let a = active, a.place.table == table, cell.hasMarkedText(), s.heights.indices.contains(a.place.row), s.widths.indices.contains(a.place.column) {
+    else { s = measure.measure(p, block, body.styler); shapes[block] = s }
+    if let a = active, a.place.table == table, cell.at == a.place, s.heights.indices.contains(a.place.row), s.widths.indices.contains(a.place.column) {
       // (what is being composed isn't in the text yet: its column makes room for it as it will once it is)
-      if s.columns.indices.contains(a.place.column), s.columns[a.place.column].width == nil {
-        s.widths[a.place.column] = max(s.widths[a.place.column], TableMeasure.width(cell.string, body.styler.theme, head: a.place.row == 0))
+      if cell.hasMarkedText(), s.columns.indices.contains(a.place.column), s.columns[a.place.column].width == nil {
+        let row = s.cells[a.place.row], theme = body.styler.theme
+        var w = TableMeasure.width(cell.string, theme, head: a.place.row == 0)
+        // (the marks of what is in it show, and go again)
+        if a.place.column < row.count, !row[a.place.column].inlines.isEmpty {
+          let more = ((cell.string as NSString).substring(with: cell.markedRange()) as NSString).size(withAttributes: [.font: theme.body(bold: a.place.row == 0)]).width
+          w = min(theme.size * 24, ceil(measure.width(row[a.place.column], head: a.place.row == 0, body.styler) + more))
+        }
+        s.widths[a.place.column] = max(s.widths[a.place.column], w)
       }
-      s.heights[a.place.row] = max(s.heights[a.place.row], cell.measuredHeight(s.widths[a.place.column]))
+      // (and marks that show take room)
+      let tall = ceil(cell.measuredHeight(s.widths[a.place.column]))
+      grown = tall > s.heights[a.place.row]
+      s.heights[a.place.row] = max(s.heights[a.place.row], tall)
     }
     return s
   }
@@ -50,7 +62,27 @@ final class Tables {
   }
 
   /// What the cells are drawn with.
-  var keys: [RenderKey] { [] }
+  var keys: [RenderKey] {
+    var out = Set<RenderKey>()
+    for g in grids { out.formUnion(measure.keys(g.shape.cells)) }
+    return Array(out) + cell.keys
+  }
+  /// The room a cell's words have.
+  func width(_ c: CellPlace) -> CGFloat? {
+    let p = body.document.parsed
+    guard c.table <= p.string.length, let b = p.lines[p.lineIndex(at: c.table)].block, p.blocks[b].kind == .table else { return nil }
+    let w = shape(b).widths
+    return c.column < w.count ? w[c.column] - TableGrid.pad * 2 : nil
+  }
+  func laid(_ c: Cell, head: Bool, align: TableColumn.Align?, width: CGFloat) -> TableMeasure.Laid { measure.laid(c, head: head, align: align, width: width, body.styler) }
+  /// What cells are drawn with is there now; nil: all of it is another (the light, the files).
+  func came(_ come: Set<Drawings.Come>?) {
+    if let come, !measure.uses(come), !cell.uses(come) { return }
+    measure.forget(come)
+    shapes.removeAll()
+    cell.dress()
+    grids.forEach { $0.needsDisplay = true }
+  }
 
   func resize() { body.resizeTables(); lay() }
 
@@ -114,6 +146,7 @@ final class Tables {
     lay()
     if cell.window?.firstResponder !== cell { cell.window?.makeFirstResponder(cell) }
     cell.pick(all ? nil : p.selection)
+    if body.map.table(c.table).map({ body.roomSize($0) != size(body.document.parsed.lines[$0.lines.lowerBound].block!) }) == true { resize() }
     grids[i].reveal(c)
     revealCaret()
     if let box = grids[i].rect(c.row, c.column) { body.scrollToVisible(grids[i].convert(box.intersection(grids[i].bounds), to: body)) }
@@ -129,6 +162,7 @@ final class Tables {
     if cell.window?.firstResponder === cell { cell.window?.makeFirstResponder(body) }
     cell.removeFromSuperview()
     grids.forEach { $0.needsDisplay = true }
+    if grown { grown = false; resize() }
     return true
   }
 

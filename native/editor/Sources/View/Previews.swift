@@ -127,7 +127,7 @@ extension EditorTextView {
       l.stroke()
     }
     switch v.look {
-    case .file(let name): drawFile(name, r)
+    case .file(let name): drawings.draw(name, theme, r)
     case .picture(let p): p.image.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     case .wait:
       theme.code.withAlphaComponent(theme.code.alphaComponent * 0.5).setFill()
@@ -148,23 +148,6 @@ extension EditorTextView {
     let h = (s as NSString).size(withAttributes: a).height
     (s as NSString).draw(in: NSRect(x: r.minX, y: r.midY - h / 2, width: r.width, height: h), withAttributes: a)
   }
-  /// One of the article's pictures: round corners, a thin edge; a light block until it is decoded.
-  func drawFile(_ name: String, _ r: NSRect) {
-    let theme = styler.theme, path = NSBezierPath(roundedRect: r, xRadius: min(10, r.width / 4), yRadius: min(10, r.height / 4))
-    if let i = drawings.image(name, width: Int(r.width * (window?.backingScaleFactor ?? 2))) {
-      NSGraphicsContext.saveGraphicsState()
-      path.addClip()
-      i.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
-      NSGraphicsContext.restoreGraphicsState()
-    } else {
-      theme.code.setFill()
-      path.fill()
-    }
-    theme.border.setStroke()
-    let edge = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: min(10, r.width / 4), yRadius: min(10, r.height / 4))
-    edge.stroke()
-  }
-
   // MARK: clicks
 
   /// What a click there does: something in the picture, or (nil) its source.
@@ -255,6 +238,7 @@ extension EditorTextView {
     textStorage!.enumerateAttribute(.pmAtom, in: NSRange(location: 0, length: length)) { v, r, _ in
       if case .drawn(let k)? = (v as? AtomBox)?.kind { add(k, r.location) }
     }
+    for b in p.blocks { if case .quote(let k?, _) = b.kind, let k = styler.theme.callouts[k].flatMap(layout.calloutKey) { add(k, map.display(p.starts[b.lines.lowerBound])) } }
     rest += tables?.keys ?? []
     drawings.want(first + rest)
   }

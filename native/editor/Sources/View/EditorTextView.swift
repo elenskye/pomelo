@@ -24,6 +24,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// What it is drawn with, and what a click opens.
   let drawings = Drawings()
   var opened: ((LinkTarget) -> Void)?
+  /// A link's pencil was clicked: all of the link, in the text.
+  var editLink: ((NSRange) -> Void)?
   /// The room under the open previews' last lines, by line.
   private(set) var under: [Int: CGFloat] = [:]
   /// The last picture of a block, by where that starts in the text: it stays until the next one is there.
@@ -87,7 +89,9 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     super.init(frame: NSRect(x: 0, y: 0, width: theme.width, height: 400), textContainer: container)
     storage.delegate = self
     layout.view = self
+    layout.drawings = drawings
     styler.drawings = drawings
+    styler.tones = { [unowned self] in self.tones($0) }
     drawings.arrived = { [weak self] in self?.came($0) }
     document.view = self
     isVerticallyResizable = true
@@ -195,26 +199,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     showMarks()
   }
 
-  /// The atom around `d`, its ends in the view (nil: `d` is a place of its own).
-  private func unit(around d: Int) -> NSRange? {
-    guard d > 0, d < length else { return nil }
-    var r = NSRange()
-    guard let u = textStorage!.attribute(.pmUnit, at: d, longestEffectiveRange: &r, in: NSRange(location: 0, length: length)) as? Int, r.location < d, (textStorage!.attribute(.pmUnit, at: r.location, effectiveRange: nil) as? Int) == u else { return nil }
-    return r
-  }
-  private func outside(_ d: Int) -> Int {
-    guard let u = unit(around: d) else { return d }
-    return d - u.location < NSMaxRange(u) - d ? u.location : NSMaxRange(u)
-  }
-
-  /// One step from `d`: a whole character (an emoji with its parts), a whole atom.
-  func step(_ d: Int, _ forward: Bool) -> Int {
-    if forward ? d >= length : d <= 0 { return d }
-    let c = shown.rangeOfComposedCharacterSequence(at: forward ? d : d - 1)
-    let to = forward ? NSMaxRange(c) : c.location
-    guard let u = unit(around: to) else { return to }
-    return forward ? NSMaxRange(u) : u.location
-  }
+  private func outside(_ d: Int) -> Int { textStorage!.outside(d) }
+  func step(_ d: Int, _ forward: Bool) -> Int { textStorage!.step(d, forward) }
 
   // MARK: marks
 
@@ -238,36 +224,59 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let at = map.display(p.starts[i])
     var (runs, base) = styler.runs(p, i, reveal, bare: p.lines[i].block.map { made.broken.contains(p.blocks[$0].lines.lowerBound) } ?? false)
     if let h = under[i] {
-      let s = roomy(base, h)
-      base[.paragraphStyle] = s
-      for k in runs.indices { runs[k].attributes[.paragraphStyle] = s }
+      base = roomy(base, h)
+      for k in runs.indices { runs[k].attributes[.paragraphStyle] = base[.paragraphStyle]; runs[k].attributes[.pmBand] = base[.pmBand] }
     }
-    for r in runs { put(r.attributes, NSRange(location: at + r.range.location, length: r.range.length)) }
+    for r in runs { textStorage!.put(r.attributes, NSRange(location: at + r.range.location, length: r.range.length)) }
     let end = at + p.lines[i].length
-    if end < length { put(base, NSRange(location: end, length: 1)) }
+    if end < length { textStorage!.put(base, NSRange(location: end, length: 1)) }
   }
-  /// The line's paragraph with room under it.
-  private func roomy(_ a: [NSAttributedString.Key: Any], _ h: CGFloat) -> NSParagraphStyle {
+  /// The line's look with room under it.
+  private func roomy(_ a: [NSAttributedString.Key: Any], _ h: CGFloat) -> [NSAttributedString.Key: Any] {
+    var a = a
     let s = (a[.paragraphStyle] as! NSParagraphStyle).mutableCopy() as! NSMutableParagraphStyle
     s.paragraphSpacing += h
-    return s
+    a[.paragraphStyle] = s
+    if let b = a[.pmBand] as? Band { a[.pmBand] = Band(b.kind, top: b.top, bottom: b.bottom, below: b.below + h) }
+    return a
   }
-  private func put(_ a: [NSAttributedString.Key: Any], _ r: NSRange) {
-    let s = textStorage!
-    var i = r.location
-    while i < NSMaxRange(r) {
-      var e = NSRange()
-      let now = s.attributes(at: i, longestEffectiveRange: &e, in: r)
-      if !same(now, a) { s.setAttributes(a, range: e) }
-      i = NSMaxRange(e)
+
+  // MARK: code's colours
+
+  /// The last colours of a block of code, by where it starts in the text: what is written in it keeps them until the new are there.
+  private var coloured: [Int: (source: NSString, spans: [(range: NSRange, tone: CodeTone)])] = [:]
+  /// (of one block, while its lines are given their look)
+  private var block: (at: Int, first: Int, spans: [(range: NSRange, tone: CodeTone)])?
+  private func colours(_ b: Block) -> [(range: NSRange, tone: CodeTone)] {
+    guard let key = codeKey(b) else { return [] }
+    let at = document.parsed.starts[b.lines.lowerBound], new = key.source as NSString
+    switch drawings.get(key) {
+    case .spans(let s)?: coloured[at] = (new, s); return s
+    case nil: break
+    default: coloured[at] = nil; return []
+    }
+    guard let (old, spans) = coloured[at] else { return [] }
+    let (a, z) = common(old, new), by = new.length - old.length, end = old.length - z
+    func moved(_ x: Int) -> Int { x <= a ? x : x >= end ? x + by : min(x, new.length - z) }
+    return spans.compactMap { s in
+      let from = moved(s.range.location), to = moved(NSMaxRange(s.range))
+      return to > from ? (NSRange(location: from, length: to - from), s.tone) : nil
     }
   }
-  private func same(_ a: [NSAttributedString.Key: Any], _ b: [NSAttributedString.Key: Any]) -> Bool {
-    var a = a
-    // a character the font lacks (an emoji) was given another font by the system, which keeps the one asked for here
-    let asked = NSAttributedString.Key("NSOriginalFont")
-    if let f = a.removeValue(forKey: asked) { a[.font] = f }
-    return (a as NSDictionary).isEqual(to: b)
+  private func tones(_ i: Int) -> [(range: NSRange, tone: CodeTone)] {
+    let p = document.parsed
+    guard let n = p.lines[i].block else { return [] }
+    if block?.at != n { block = (n, p.starts[p.blocks[n].lines.lowerBound + 1], colours(p.blocks[n])) }
+    let spans = block!.spans, from = p.starts[i] - block!.first, line = NSRange(location: from, length: p.lines[i].length)
+    var lo = 0, hi = spans.count
+    while lo < hi { let m = (lo + hi) / 2; if NSMaxRange(spans[m].range) <= from { lo = m + 1 } else { hi = m } }
+    var out: [(range: NSRange, tone: CodeTone)] = []
+    while lo < spans.count, spans[lo].range.location < NSMaxRange(line) {
+      let x = NSIntersectionRange(spans[lo].range, line)
+      if x.length > 0 { out.append((NSRange(location: x.location - from, length: x.length), spans[lo].tone)) }
+      lo += 1
+    }
+    return out
   }
 
   // MARK: the document → the view
@@ -294,6 +303,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     guard !held, !frozen, tables?.cell.hasMarkedText() != true else { late = true; return }
     let come = arrivals, touched = lines(with: come)
     arrivals = []
+    tables?.came(come)
+    if come.contains(where: { if case .render(let k) = $0, case .mark(let m) = k.kind { return m.hasPrefix("icons/") }; return false }) { needsDisplay = true }
     rebuild(0..<0, place, touched: touched, sizes: true)
     for i in touched where map.piece(line: i) == nil { layout.invalidateDisplay(forCharacterRange: map.display(document.parsed.lineRange(i))) }
     for q in previews() { setNeedsDisplay(q.frame) }
@@ -301,6 +312,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// The light or the dark, or what is drawn with, changed.
   func drawAnew() {
     guard shownRevision >= 0 else { return }
+    tables?.came(nil)
     rebuild(0..<0, place, touched: IndexSet(integersIn: document.parsed.lines.indices), sizes: true)
     needsDisplay = true
   }
@@ -317,12 +329,14 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     }
     let at = place ?? self.place
     switch step {
-    case .load: (folding, recent) = (Folding(at: marked()), [:])
+    case .load: (folding, recent, coloured) = (Folding(at: marked()), [:], [:])
     case .edit(let c, _), .back(let c, _), .again(let c, _):
       folding.apply(step, document.parsed)
-      for c in c where !recent.isEmpty {
+      for c in c where !recent.isEmpty || !coloured.isEmpty {
         let end = c.at + c.old.utf16.count, by = c.new.utf16.count - c.old.utf16.count
-        recent = Dictionary(recent.compactMap { at, k in at >= end && (at > c.at || by == 0) ? (at + by, k) : at <= c.at ? (at, k) : nil }, uniquingKeysWith: { a, _ in a })
+        let moved = { (at: Int) in at >= end && (at > c.at || by == 0) ? at + by : at <= c.at ? at : nil }
+        recent = Dictionary(recent.compactMap { at, k in moved(at).map { ($0, k) } }, uniquingKeysWith: { a, _ in a })
+        coloured = Dictionary(coloured.compactMap { at, k in moved(at).map { ($0, k) } }, uniquingKeysWith: { a, _ in a })
       }
     case .nothing: break
     }
@@ -343,6 +357,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// size may have changed. `touched`: lines drawn with something that has. `anchored`: the words at the top of the window stay where they are.
   private func rebuild(_ lines: Range<Int>, _ at: Place, touched: IndexSet = IndexSet(), sizes: Bool = false, anchored: Bool = true) {
     let p = document.parsed, s = textStorage!, old = map, was = made
+    block = nil
     let more = (length: p.string.length - was.length, lines: p.lines.count - was.lines)
     // a line's number and a place in the text, from before the change to after it (in what was parsed again: its edges)
     let edge = lines.upperBound - more.lines
@@ -396,6 +411,20 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     var ends = IndexSet(), look = touched
     for e in want.ends { ends.insert(p.lineIndex(at: e)) }
     let block = want.block.map { p.blocks[$0].lines }
+    // a block's first and last line look otherwise than those between, a callout's all like its first; code's colours
+    // depend on all of it
+    if !lines.isEmpty, lines.count < p.lines.count {
+      for n in Set((max(0, lines.lowerBound - 1)..<min(p.lines.count, lines.upperBound + 1)).compactMap { p.lines[$0].block }) {
+        let b = p.blocks[n]
+        switch b.kind {
+        case .quote: look.insert(integersIn: b.lines)
+        case .fence:
+          for i in [lines.lowerBound - 1, lines.upperBound] where b.lines.contains(i) { look.insert(i) }
+          if b.lines.overlaps(lines), let k = codeKey(b), drawings.get(k) != nil { look.insert(integersIn: b.lines) }
+        default: break
+        }
+      }
+    }
     for r in spots { look.insert(integersIn: r) }
     if want != reveal || !lines.isEmpty {
       look.formUnion(ends)
@@ -527,16 +556,19 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private func size(_ q: DisplayMap.Piece) -> NSSize {
     q.kind == .table ? tableSize(document.parsed.lines[q.lines.lowerBound].block!) : preview(q.lines)?.size ?? NSSize(width: column, height: styler.theme.lineHeight())
   }
+  /// The room it has now.
+  func roomSize(_ q: DisplayMap.Piece) -> NSSize? { room(map.display(q.source.location))?.size }
   private func putRoom(_ q: DisplayMap.Piece) {
     let s = textStorage!
     let at = map.display(q.source.location)
     let size = size(q)
     let style = NSMutableParagraphStyle()
     style.firstLineHeadIndent = styler.theme.gutter
-    if at + 1 < s.length { put([.paragraphStyle: style, .font: styler.theme.body(), .foregroundColor: styler.theme.text], NSRange(location: at + 1, length: 1)) }
+    if at + 1 < s.length { s.put([.paragraphStyle: style, .font: styler.theme.body(), .foregroundColor: styler.theme.text], NSRange(location: at + 1, length: 1)) }
     if let a = room(at), a.kind == q.kind, a.size == size {
       // (the same one stays, its look put right: a line written right beside it lent it its own)
-      return put([.attachment: a, .paragraphStyle: style, .font: styler.theme.body()], NSRange(location: at, length: 1))
+      s.put([.attachment: a, .paragraphStyle: style, .font: styler.theme.body()], NSRange(location: at, length: 1))
+      return
     }
     s.setAttributes([.attachment: Room(q.kind, q.source.location, size), .paragraphStyle: style, .font: styler.theme.body()], range: NSRange(location: at, length: 1))
   }
@@ -705,7 +737,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let d = selectedRange().location
     guard !hasMarkedText(), unsettled == nil, selectedRange().length == 0, isTable(d) || isTable(d - 1) else { return }
     before = place
-    let look = styler.baseAttributes(ParsedText("").lines[0], first: false)
+    let look = styler.baseAttributes(ParsedText(""), 0)
     typing += 1
     textStorage!.insert(NSAttributedString(string: "\n", attributes: look), at: d)
     setSelectedRange(NSRange(location: isTable(d - 1) ? d + 1 : d, length: 0))
@@ -718,15 +750,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     guard !hasMarkedText(), unsettled == nil else { return }
     let p = document.parsed
     let i = p.lineIndex(at: map.source(selectedRange().location))
-    var a = styler.baseAttributes(p.lines[i], first: i == 0)
-    if let h = under[i] { a[.paragraphStyle] = roomy(a, h) }
-    // inside bold and the like: as the character before
-    let d = selectedRange().location
-    if d > 0, d <= length, shown.character(at: d - 1) != 10 {
-      let near = textStorage!.attributes(at: d - 1, effectiveRange: nil)
-      if near[.pmHidden] == nil, near[.pmUnit] == nil, near[.attachment] == nil { for k in [NSAttributedString.Key.font, .foregroundColor, .backgroundColor, .strikethroughStyle, .underlineStyle, .obliqueness] { a[k] = near[k] } }
-    }
-    typingAttributes = a
+    let a = styler.baseAttributes(p, i, own: true)
+    typeLike(under[i].map { roomy(a, $0) } ?? a)
   }
 
   /// A bracket or a quote typed over a selection goes around it.
@@ -1005,7 +1030,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if l.range.length == 0 || length == 0 { return paragraphIndent(d) }
     if d >= NSMaxRange(l.range) {
       let g = layout.glyphIndexForCharacter(at: NSMaxRange(l.range) - 1)
-      return layout.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: textContainer!).maxX
+      return layout.box(of: NSRange(location: g, length: 1)).maxX
     }
     let g = layout.glyphIndexForCharacter(at: d)
     return l.rect.minX + layout.location(forGlyphAt: g).x
@@ -1025,7 +1050,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       if n == d { break }
       if !hidden(d) {
         let g = layout.glyphRange(forCharacterRange: NSRange(location: d, length: n - d), actualCharacterRange: nil)
-        let b = layout.boundingRect(forGlyphRange: g, in: textContainer!)
+        let b = layout.box(of: g)
         if x < b.midX { return (d, .downstream) }
         if x < b.maxX { return (n, n == NSMaxRange(line) && n < length && shown.character(at: n) != 10 ? .upstream : .downstream) }
       }
@@ -1078,7 +1103,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   override func mouseDown(with e: NSEvent) {
     let down = convert(e.locationInWindow, from: nil)
-    if clickFold(down) || e.clickCount == 1 && !e.modifierFlags.contains(.shift) && clickPreview(down) { return }
+    if clickFold(down) || e.clickCount == 1 && !e.modifierFlags.contains(.shift) && (clickPreview(down) || clickLink(down, e)) { return }
     let task = isEditable && e.clickCount == 1 && taskHit(down)
     guard let at = settledHit(at: down), let w = window else { return }
     if w.firstResponder !== self, !w.makeFirstResponder(self) { return }
@@ -1125,7 +1150,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     guard length > 0 else { return false }
     let g = layout.glyphIndex(for: NSPoint(x: p.x - o.x, y: p.y - o.y), in: textContainer!)
     let c = layout.characterIndexForGlyph(at: g)
-    guard c < length, let box = textStorage!.attribute(.pmAtom, at: c, effectiveRange: nil) as? AtomBox, case .task = box.kind, layout.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: textContainer!).contains(NSPoint(x: p.x - o.x, y: p.y - o.y)) else { return false }
+    guard c < length, let box = textStorage!.attribute(.pmAtom, at: c, effectiveRange: nil) as? AtomBox, case .task = box.kind, layout.box(of: NSRange(location: g, length: 1)).contains(NSPoint(x: p.x - o.x, y: p.y - o.y)) else { return false }
     return true
   }
 

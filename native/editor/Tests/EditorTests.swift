@@ -115,12 +115,14 @@ final class Rig {
     let fresh = Rig(d.string)
     fresh.editor.setFrameSize(editor.frame.size)
     let told = editor.renders.arrived
+    // (it must not say later what the shared source is still to draw)
+    defer { fresh.editor.renders = Renders(nil); editor.renders.arrived = told }
     fresh.editor.files = editor.files
     fresh.editor.renders = editor.renders
     editor.renders.arrived = told
     fresh.editor.folds = editor.folds
     try equal(fresh.editor.folds, editor.folds, "\(what): the folds")
-    if window.firstResponder === t { t.showMarks(); fresh.t.go(t.place) } else { fresh.window.makeFirstResponder(nil); fresh.t.showMarks(); t.showMarks() }
+    if window.firstResponder === t { t.showMarks(); fresh.t.go(t.place) } else if window.firstResponder === cell, !cell.pending { fresh.t.go(cell.place); fresh.t.showMarks(); t.showMarks() } else { fresh.window.makeFirstResponder(nil); fresh.t.showMarks(); t.showMarks() }
     try equal(t.reveal, fresh.t.reveal, "\(what): which marks show")
     let mine = rows, theirs = fresh.rows
     if let i = zip(mine, theirs).enumerated().first(where: { $0.element.0 != $0.element.1 })?.offset { throw Failure(what: "\(what): the lines\n    got  \(mine[max(0, i - 1)...i])\n    want \(theirs[max(0, i - 1)...i])\n    of   \(t.string.debugDescription)") }
