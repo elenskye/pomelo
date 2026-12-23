@@ -58,4 +58,19 @@ func registerSystemTests() {
     // a range there isn't
     try untouched(r) { r.t.insertText("X", replacementRange: NSRange(location: 90, length: 2)) }
   }
+  check("system: what it takes that must stay is put back, and is no step") {
+    for (text, at) in [("a\n\(table)\nb", 1), ("a\n\(table)\nb", 3)] {
+      let r = Rig(text, at: 0)
+      try untouched(r, "the break at \(at)") { system(r, [(NSRange(location: at, length: 1), plain(""))]) }
+      try equal(r.t.string, "a\n\(mark)\nb")
+      r.type("前")
+      try equal(r.d.string, "前" + text)
+    }
+    // the same over the same: only the caret is where it left it
+    let r = Rig("a\n\(table)\nb", at: 0), n = r.t.length
+    system(r, [(NSRange(location: 0, length: 1), plain("a")), (NSRange(location: n - 1, length: 1), plain("b"))], caret: 1)
+    try equal(r.d.string, "a\n\(table)\nb")
+    try expect(!r.d.history.canUndo && !r.t.pending && r.t.place.selection == NSRange(location: 1, length: 0), "\(r.t.place)")
+    try r.check("the same")
+  }
 }

@@ -641,6 +641,12 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     // the caret is in or right after what was typed: as far from its start as it stands now
     guard let (new, at) = written(u.new, over: old, caret: caret) else { return restore(old, was) }
     log?("settle \(old) → \(new.debugDescription)")
+    if same(new, document.text.substring(with: old)) {
+      // the text is the same, what the view has isn't: a table's line break it took, looks it wrote over
+      document.history.cut()
+      let put = same(shown.substring(with: u.new), map.text(document.text, old.location, NSMaxRange(old)) as String)
+      return restore(old, put ? Place(selection: NSRange(location: old.location + at, length: 0)) : was)
+    }
     document.edit(TextEdit(range: old, text: new, selection: NSRange(location: old.location + at, length: 0)), u.new.length == 0 ? .delete : .type, before: was)
   }
 
