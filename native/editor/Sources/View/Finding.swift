@@ -137,12 +137,17 @@ extension EditorView: FindBarTarget {
   }
   func findReplace(_ with: String) {
     guard text.isEditable, ready(), let i = search.current else { return }
-    change(PomeloEditor.replace(search.hits[i], with: with, in: document.parsed)) { $0.place.selection.location }
+    let at = search.hits[i].range.location
+    // right behind the new words (they are where its first letter was)
+    change(PomeloEditor.replace(search.hits[i], with: with, in: document.parsed)) { c in
+      guard let k = c.pieces.firstIndex(where: { NSMaxRange($0.range) > at || $0.range.location == at }) else { return at }
+      return c.pieces[...k].reduce(NSMaxRange(c.pieces[k].range)) { $0 + $1.text.utf16.count - $1.range.length }
+    }
   }
   func findReplaceAll(_ with: String) {
     guard text.isEditable, ready(), !search.hits.isEmpty else { return }
-    let from = search.from
-    change(replaceAll(search.query, with: with, in: document.parsed)) { _ in from }
+    let at = search.hits[search.current!].range.location
+    change(replaceAll(search.query, with: with, in: document.parsed)) { c in c.pieces.prefix { NSMaxRange($0.range) <= at }.reduce(at) { $0 + $1.text.utf16.count - $1.range.length } }
   }
   func findClosed() { closeFind() }
 

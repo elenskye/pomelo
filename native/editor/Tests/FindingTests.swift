@@ -295,6 +295,29 @@ func registerFindingTests() {
     press(r, "f", .command)
     try equal(r.bar.query.value, "x")
   }
+  check("finding: after replacing it goes on right behind the new words") {
+    func next(_ text: String, _ q: String, _ w: String, from: Int = 0, all: Bool = false) throws -> (String, [Int], Int?) {
+      let r = Rig(text, at: from)
+      r.editor.find(replace: true)
+      r.ask(q)
+      if all { r.editor.findReplaceAll(w) } else { r.editor.findReplace(w) }
+      return (r.d.string, r.search.hits.map(\.range.location), r.search.current)
+    }
+    var n = try next("[甲](aa-aa.pdf) aa", "aa", "b")
+    try equal(n.0, "[甲](b-aa.pdf) aa")
+    try equal(n.2, 0, "the second one in the address")
+    n = try next("aaa aa", "aa", "a")
+    try equal(n.0, "aa aa")
+    try equal(n.2, 1, "not what the new words are part of")
+    n = try next("甲**乙**甲乙", "甲乙", "甲乙甲乙")
+    try equal(n.0, "甲乙甲乙甲乙")
+    try equal(n.2, 2)
+    n = try next("甲甲 甲甲 甲甲", "甲甲", "长长甲甲", from: 6, all: true)
+    try equal(n.1, [2, 7, 12])
+    try equal(n.2, 2, "all: where the one it was at is now")
+    n = try next("甲甲甲 甲", "甲甲", "甲", from: 0, all: true)
+    try equal(n.0, "甲甲 甲")
+  }
   check("finding: the system's own actions") {
     let r = Rig("甲乙甲", at: 0)
     r.go(0, 1)
