@@ -721,7 +721,8 @@ async function gate3(T, n) {
   await item("T10", "拖着选几格是矩形；复制成整的小表；⌫ 清空；剪切；打字只换起点", n, async (k) => {
     await T.load(TABLE);
     const [a, b] = k % 2 ? [[2, 1], [1, 0]] : [[1, 0], [2, 1]];
-    const pick = async () => T.drag(await cellAt(...a), await cellAt(...b));
+    // (a press on words that are selected, as an undo leaves them, would drag them away)
+    const pick = async () => (await T.click(...(await cellAt(1, 2))), await T.drag(await cellAt(...a), await cellAt(...b)));
     await pick();
     const s = await T.state();
     await T.key("c", "cmd", 40);
