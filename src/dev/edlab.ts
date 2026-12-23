@@ -14,7 +14,7 @@
 import { createElement, createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { bearFlavor, drawDoc, tableWidths, withTableWidths, type Look } from "@/modules/articles/bear";
+import { bearFlavor, cellBreaks, drawDoc, tableWidths, withTableWidths, type Look } from "@/modules/articles/bear";
 import { runChange, tableInput, tableKey, tableOps, tableReach, type Change, type Input } from "@/modules/articles/table";
 import { renderCode, renderMath } from "@/modules/articles/render";
 import { offsetOf, paint, picksAll, pointAt, select, selectionIn, serialize, lineStartsOf } from "@/shared/editor/editable";
@@ -454,6 +454,13 @@ const TABLE_EDITS: [string, string, { key: string; shiftKey?: boolean } | Input,
   ["格内换行整段 Delete", "| a‸<BR />b |\n| --- |", { kind: "delete", range: [3, 4] }, "| a‸b |\n| --- |"],
   ["几个换行一次只删一个", "| a<br><Br/>‸b |\n| --- |", { kind: "delete", range: [11, 12] }, "| a<br>‸b |\n| --- |"],
   ["行内代码的标签按字删除", "| `a<br>‸b` |\n| --- |", { kind: "delete", range: [7, 8] }, "（照常）"],
+  ["成组反引号里的标签按字删除", "|``a<br>‸b``|\n|---|", { kind: "delete", range: [7, 8] }, "（照常）"],
+  ["脚注里的标签按字删除", "|[^a<br>‸b]|\n|---|", { kind: "delete", range: [7, 8] }, "（照常）"],
+  ["脚注里的带空格标签按字删除", "|[^a<BR />‸b]|\n|---|", { kind: "delete", range: [9, 10] }, "（照常）"],
+  ["格内脚注的 ⇧↩ 照旧不动", "|[^a<br>‸b]|\n|---|", { key: "Enter", shiftKey: true }, "（不动）"],
+  ["换行退格后保留奇数反斜杠后的分隔线", "|a\\<br>‸|B|\n|---|---|", { kind: "delete", range: [6, 7] }, "|a\\‸ |B|\n|---|---|"],
+  ["换行退格后偶数反斜杠不用补空格", "|a\\\\<br>‸|B|\n|---|---|", { kind: "delete", range: [7, 8] }, "|a\\\\‸|B|\n|---|---|"],
+  ["选中换行删除也保留分隔线", "|a\\«<br>»|B|\n|---|---|", { kind: "delete" }, "|a\\‸ |B|\n|---|---|"],
   ["换行之前打字", "| a‸<br>b |\n| --- |", { kind: "insert", data: "x" }, "| ax‸<br>b |\n| --- |"],
   ["换行之后打字", "| <br>‸ |\n| --- |", { kind: "insert", data: "x" }, "| <br>x‸ |\n| --- |"],
   ["仅换行的格子不算空", "| a |\n| --- |\n| <br>‸ |", { key: "Enter" }, "| a |\n| --- |\n| <br> |\n| ‸ |"],
@@ -507,8 +514,26 @@ function tableUnits(check: Check) {
   check("格内换行 · 手动列宽照旧", widths("| abcdef<br>abcdef |\n| -------- |"), "4");
   check("格内换行 · 代码照字面量宽", Number(widths("| `abcdef<br>abcdef` |\n| --- |")) > Number(widths("| abcdef |\n| --- |")), true);
   check("选区 · 不切破换行", reach("| a<«br»>b |\n| --- |"), "| a«<br>»b |\n| --- |");
+  check("选区 · 脚注里的标签按字复制", reach("| [^a<«br»>b] |\n| --- |"), "| [^a<«br»>b] |\n| --- |");
+  check("选区 · 成组反引号里的标签按字复制", reach("| ``a<«br»>b`` |\n| --- |"), "| ``a<«br»>b`` |\n| --- |");
+  const mixed = "``a`<br>b``<BR/>[^x<BR />y]<br />";
+  check("换行 · 成组反引号和脚注之外才算", cellBreaks(mixed).map(([a, b]) => mixed.slice(a, b)), ["<BR/>", "<br />"]);
+  const mixedRow = drawDoc(`|${mixed}|B|\n|---|---|`, null, null, LOOK)[0];
+  check("换行 · 画出来的数量与编辑一致", (mixedRow.match(/class="tbr"/g) ?? []).length, 2);
+  check("换行 · 成组反引号不影响相邻的格", (mixedRow.match(/class="td"/g) ?? []).length, 2);
+  const unmatched = "``a<br>b`";
+  check("换行 · 不成组的反引号不藏换行", cellBreaks(unmatched).map(([a, b]) => unmatched.slice(a, b)), ["<br>"]);
+  check("换行 · 不成组的反引号照常画换行", (drawDoc(`|${unmatched}|\n|---|`, null, null, LOOK)[0].match(/class="tbr"/g) ?? []).length, 1);
+  const nested = "**粗<br>体 ``a<br>b``**[^x<br>y]<BR/>";
+  check("换行 · 套着的记号内外", cellBreaks(nested).map(([a, b]) => nested.slice(a, b)), ["<br>", "<BR/>"]);
+  check("换行 · 套着的记号内外画法一致", (drawDoc(`|${nested}|\n|---|`, null, null, LOOK)[0].match(/class="tbr"/g) ?? []).length, 2);
   check("列宽 · 读", tableWidths("| :------: | --- | ----------: | -- |"), [3, null, 5, null]);
   check("列宽 · 写（半个 em 一个 -，至少 5 个，冒号留着）", withTableWidths("  | :------: | --- | ----------: |", [null, 4.2, 5, 1]), "  | :---: | -------- | ----------: | ----- |");
+  check("列宽 · 没有开头竖线的读", tableWidths(":-----|---:"), [2.5, null]);
+  check("列宽 · 没有开头竖线的写", withTableWidths(":-----|---:", [5, null]), ":----------|---:");
+  check("列宽 · 改一列保留其他列原文", withTableWidths("  :----- | -- | ----: ", [5, null, 2]), "  :---------- | -- | ----: ");
+  check("列宽 · 单列分隔行没有竖线", tableWidths("  :------: "), [3]);
+  check("列宽 · 单列分隔行没有竖线的写", withTableWidths("  :------: ", [5]), "  :----------: ");
 }
 
 /** LiveText with 见字如面's flavor wired as Editor.tsx wires it: real keys, beforeinput, paste and cut; each one ⌘Z step. */
@@ -565,6 +590,7 @@ async function tableLive(check: Check) {
     // A break is one caret stop and one deletion, with its source restored by undo.
     const br = "| a<br>‸b |\n| --- |";
     await run("格内换行退格", br, () => input("deleteContentBackward"), "| a‸b |\n| --- |");
+    await run("格内换行退格保留竖线", "|a\\<br>‸|B|\n|---|---|", () => input("deleteContentBackward"), "|a\\‸ |B|\n|---|---|");
     await run("格内换行 Delete", "| a‸<BR />b |\n| --- |", () => input("deleteContentForward"), "| a‸b |\n| --- |");
     await run("只有换行的格子删空", "| <br>‸ |\n| --- |", () => input("deleteContentBackward"), "| ‸ |\n| --- |");
     await run("换行后写字", "| <br>‸ |\n| --- |", () => input("insertText", "字"), "| <br>字‸ |\n| --- |");

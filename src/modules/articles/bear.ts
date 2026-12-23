@@ -105,12 +105,18 @@ export const encodeName = (n: string) => n.replace(/[%\s()#?<>]/g, (c) => ({ "%"
 type St = { b?: boolean; i?: boolean; s?: boolean; u?: boolean; hl?: string | null; link?: boolean };
 const cls = (st: St, base = "") =>
   [base, st.b && "b", st.i && "i", st.s && "s", st.u && "u", st.hl !== undefined && `hl hl-${st.hl ?? "def"}`, st.link && "lk"].filter(Boolean).join(" ");
-const txt = (st: St, t: string) => (t ? `<span${cls(st) ? ` class="${cls(st)}"` : ""}>${esc(t)}</span>` : "");
+const txt = (st: St, t: string, html = esc(t)) => (t ? `<span${cls(st) ? ` class="${cls(st)}"` : ""}>${html}</span>` : "");
 
 const URL_RE = /^(?:https?:\/\/|www\.)[^\s<>"'，。；！？、）】」』]+/iu;
+const CODE_SPAN = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g;
+const FOOTNOTE_SPAN = /\[\^((?:[^\]\s]|<[bB][rR] \/>)+)\]/;
 // code · $math$ · image · [[wiki]] · [^fn] · [text](url) · **b** / __b__ · ~~s~~ · ==hl== · *i* · _i_ · ~u~ · <url> · :pm-icon: · #tag · url
-const INLINE =
-  /(`+)(.+?)\1(?!`)|\$(?=\S)([^$\n]*?\S)\$(?!\d)|!\[([^\]]*)\]\(([^) \t\n]*)(?:\s+"[^"]*")?\)|\[\[([^\]\n]+)\]\]|\[\^([^\]\s]+)\]|\[([^\]]*)\]\(([^) \t\n]*)(?:\s+"[^"]*")?\)|(\*\*|__)(?=\S)(.*?\S)\10|~~(?=\S)(.*?\S)~~|==(?=\S)(🟢|🔴|🔵|🟡|🟣)?(.*?\S)==|\*(?=[^\s*])(.*?[^\s*])\*(?!\*)|(?<![\p{L}\p{N}_])_(?=\S)(.*?\S)_(?![\p{L}\p{N}_])|(?<!~)~(?=[^\s~])([^~]*?[^\s~])~(?!~)|<(https?:\/\/[^>\s]+)>|:pm-([a-z0-9-]+):|(?<=^|\s)#([^\s#]+)|(?<![\w/])((?:https?:\/\/|www\.)[^\s<>"'，。；！？、）】」』]+)/gu;
+const INLINE = new RegExp([
+  CODE_SPAN.source,
+  /\$(?=\S)([^$\n]*?\S)\$(?!\d)|!\[([^\]]*)\]\(([^) \t\n]*)(?:\s+"[^"]*")?\)|\[\[([^\]\n]+)\]\]/.source,
+  FOOTNOTE_SPAN.source,
+  String.raw`\[([^\]]*)\]\(([^) \t\n]*)(?:\s+"[^"]*")?\)|(\*\*|__)(?=\S)(.*?\S)\10|~~(?=\S)(.*?\S)~~|==(?=\S)(🟢|🔴|🔵|🟡|🟣)?(.*?\S)==|\*(?=[^\s*])(.*?[^\s*])\*(?!\*)|(?<![\p{L}\p{N}_])_(?=\S)(.*?\S)_(?![\p{L}\p{N}_])|(?<!~)~(?=[^\s~])([^~]*?[^\s~])~(?!~)|<(https?:\/\/[^>\s]+)>|:pm-([a-z0-9-]+):|(?<=^|\s)#([^\s#]+)|(?<![\w/])((?:https?:\/\/|www\.)[^\s<>"'，。；！？、）】」』]+)`,
+].join("|"), "gu");
 
 /** Where the selection's ends are in the line being drawn (offsets in the line); none when the box isn't focused. */
 type Ends = readonly number[];
@@ -120,23 +126,23 @@ const NO_ENDS: Ends = [];
  * offsets in the HTML: typing before it mustn't change how its line is drawn (LiveText keeps a line the browser typed). */
 const group = (a: number, b: number, ends: Ends, html: string) => `<span class="fx${ends.some((e) => e >= a && e <= b) ? " on" : ""}">${html}</span>`;
 
-/** `at`: where `text` starts in its line (for the groups' offsets). */
-function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_ENDS, inCell = false): string {
-  const read = (t: string) => inCell ? cellBreakHtml(esc(t)) : esc(t);
-  const plain = (t: string) => inCell ? cellBreakHtml(txt(st, t)) : txt(st, t);
+/** `at`: where `text` starts in its line (for the groups' offsets). `breaks`: the whole cell's breaks in that line. */
+function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_ENDS, breaks?: [number, number][]): string {
+  const read = (t: string, from: number, draw = esc) => breaks ? cellBreakHtml(t, from, breaks, draw) : draw(t);
+  const plain = (t: string, from: number) => txt(st, t, read(t, from));
   let out = "";
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
-    out += plain(text.slice(last, m.index));
+    out += plain(text.slice(last, m.index), at + last);
     last = m.index + m[0].length;
     const all = m[0];
     const a = at + m.index;
     const fx = (html: string) => group(a, a + all.length, ends, html);
-    const sub = (t: string, s2: St, skip: number) => inline(t, look, s2, a + skip, ends, inCell);
+    const sub = (t: string, s2: St, skip: number) => inline(t, look, s2, a + skip, ends, breaks);
     if (m[1] !== undefined) out += fx(mk(m[1]) + span(cls(st, "cd"), m[2]) + mk(m[1]));
     else if (m[3] !== undefined) {
       const html = look.math(m[3], false);
-      out += html ? fx(span("msrc", all) + pv(html, 'class="mrender" data-src="inline"')) : plain(all);
+      out += html ? fx(span("msrc", all) + pv(html, 'class="mrender" data-src="inline"')) : plain(all, a);
     } else if (m[4] !== undefined) {
       const name = decodeName(m[5]);
       const src = look.image(name);
@@ -145,7 +151,7 @@ function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_E
       const [target, alias, raw] = wikiParts(m[6]);
       const t = look.thing(target.trim());
       const dead = t === null ? " dead" : "";
-      if (alias !== undefined) out += fx(mk("[[") + mk(`${raw}|`, "url") + `<span class="${cls(st, `pm-lkw${dead}`)}" data-link="${esc(target.trim())}">${read(alias)}</span>` + mk("]]"));
+      if (alias !== undefined) out += fx(mk("[[") + mk(`${raw}|`, "url") + `<span class="${cls(st, `pm-lkw${dead}`)}" data-link="${esc(target.trim())}">${read(alias, a + 3 + raw.length)}</span>` + mk("]]"));
       else {
         // the module's name is a mark; the sticker draws in front of the name
         const { module } = targetOf(target);
@@ -154,12 +160,12 @@ function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_E
         const mark = look.sticker(module);
         // a note is written as its time: its opening words show on hover
         const hint = t && t.module === "notes" && t.title ? ` title="${esc(t.title)}"` : "";
-        out += fx(mk(`[[${raw.slice(0, head)}`) + `<span class="${cls(st, `pm-lk${dead}`)}" data-link="${esc(target.trim())}"${hint}>${mark ? pv(mark, 'class="pm-lk-mk"') : ""}${inCell ? cellBreakHtml(escMarks(raw.slice(head))) : escMarks(raw.slice(head))}</span>` + mk("]]"));
+        out += fx(mk(`[[${raw.slice(0, head)}`) + `<span class="${cls(st, `pm-lk${dead}`)}" data-link="${esc(target.trim())}"${hint}>${mark ? pv(mark, 'class="pm-lk-mk"') : ""}${read(raw.slice(head), a + 2 + head, escMarks)}</span>` + mk("]]"));
       }
     } else if (m[7] !== undefined) out += fx(`<sup class="fn">${mk("[^")}${esc(m[7])}${mk("]")}</sup>`);
     else if (m[9] !== undefined) {
       const name = decodeName(m[9]);
-      if (look.file(name) || look.image(name)) out += fx(mk("[") + `<span class="${cls(st, "att")}" data-file="${esc(name)}">${pv("📎 ", 'class="att-ico"')}${read(m[8])}</span>` + mk(`](${m[9]})`, "url"));
+      if (look.file(name) || look.image(name)) out += fx(mk("[") + `<span class="${cls(st, "att")}" data-file="${esc(name)}">${pv("📎 ", 'class="att-ico"')}${read(m[8], a + 1)}</span>` + mk(`](${m[9]})`, "url"));
       else out += fx(mk("[") + `<span class="${cls({ ...st, link: true })}" data-href="${esc(m[9])}">${sub(m[8], { ...st, link: true }, 1)}</span>` + mk(`](${m[9]})`, "url"));
     } else if (m[10] !== undefined) out += fx(mk(m[10]) + sub(m[11], { ...st, b: true }, m[10].length) + mk(m[10]));
     else if (m[12] !== undefined) out += fx(mk("~~") + sub(m[12], { ...st, s: true }, 2) + mk("~~"));
@@ -170,17 +176,17 @@ function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_E
     else if (m[16] !== undefined) out += fx(mk("_") + sub(m[16], { ...st, i: true }, 1) + mk("_"));
     else if (m[17] !== undefined) out += fx(mk("~") + sub(m[17], { ...st, u: true }, 1) + mk("~"));
     else if (m[18] !== undefined) out += fx(mk("<") + `<span class="${cls({ ...st, link: true })}" data-href="${esc(m[18])}">${esc(m[18])}</span>` + mk(">"));
-    else if (m[19] !== undefined) out += iconHtml(m[19]) ?? plain(all);
+    else if (m[19] !== undefined) out += iconHtml(m[19]) ?? plain(all, a);
     else if (m[20] !== undefined) {
       const tag = m[20].replace(/\/+$/, "");
       // not inside a link's label: `[Report #1.pdf](…)` is words (tags.rs link_spans)
-      out += !st.link && tag && !tag.startsWith("/") && !tag.includes("//") && [...tag].length <= 50 ? `<span class="pm-hashtag" data-tags="articles" data-tag="${esc(tag)}"><span class="pm-hash">#</span>${read(m[20])}</span>` : plain(all);
+      out += !st.link && tag && !tag.startsWith("/") && !tag.includes("//") && [...tag].length <= 50 ? `<span class="pm-hashtag" data-tags="articles" data-tag="${esc(tag)}"><span class="pm-hash">#</span>${read(m[20], a + 1)}</span>` : plain(all, a);
     } else if (m[21] !== undefined && URL_RE.test(m[21])) {
       const url = m[21].replace(/[.,;:!?)\]]+$/, "");
-      out += `<span class="${cls({ ...st, link: true })}" data-href="${esc(url)}">${esc(url)}</span>` + plain(m[21].slice(url.length));
-    } else out += plain(all);
+      out += `<span class="${cls({ ...st, link: true })}" data-href="${esc(url)}">${esc(url)}</span>` + plain(m[21].slice(url.length), a + url.length);
+    } else out += plain(all, a);
   }
-  return out + plain(text.slice(last));
+  return out + plain(text.slice(last), at + last);
 }
 
 // ---------- blocks ----------
@@ -239,14 +245,18 @@ export function cells(line: string): [number, number][] {
   const out: [number, number][] = [];
   let start = line.indexOf("|") + 1;
   if (start === 0) return out;
-  let code = false;
+  const code = new Map([...line.matchAll(CODE_SPAN)].map((m) => [m.index, m[0].length]));
   for (let i = start; i < line.length; i++) {
-    if (line[i] === "`") code = !code;
+    const run = code.get(i);
+    if (run !== undefined) {
+      i += run - 1;
+      continue;
+    }
     if (line[i] === "\\") {
       i++;
       continue;
     }
-    if (line[i] === "|" && !code) {
+    if (line[i] === "|") {
       out.push([start, i]);
       start = i + 1;
     }
@@ -270,8 +280,7 @@ export type TableCol = { align: "left" | "center" | "right" | null; w: number | 
 
 /** The columns a table's rule line writes. */
 export function tableCols(sep: string): TableCol[] {
-  return cells(sep).map(([a, b]) => {
-    const t = sep.slice(a, b).trim();
+  return (sep.match(/:?-+:?/g) ?? []).map((t) => {
     const dashes = (t.match(/-/g) ?? []).length;
     const l = t.startsWith(":");
     const r = t.endsWith(":") && t.length > 1;
@@ -291,6 +300,14 @@ export const tableWidths = (sep: string): (number | null)[] => tableCols(sep).ma
 /** The rule line with these widths (null: auto; columns past its end added). */
 export function withTableWidths(sep: string, widths: (number | null)[]): string {
   const cols = tableCols(sep);
+  if (widths.length <= cols.length) {
+    let c = 0;
+    return sep.replace(/-+/g, (d) => {
+      const w = widths[c];
+      const old = cols[c++].w;
+      return w === undefined || w === old ? d : "-".repeat(w === null ? 3 : Math.max(5, Math.round(w * 2)));
+    });
+  }
   widths.forEach((w, i) => (cols[i] = { align: cols[i]?.align ?? null, w }));
   return tableRule(sep, cols);
 }
@@ -305,16 +322,26 @@ export function cellSpans(line: string): { s: number; e: number; from: number; t
   });
 }
 
-/** A cell's hard breaks, as source offsets; a code span keeps its literal text. */
+/** A cell's hard breaks, as source offsets; code spans and footnotes keep their literal text. */
+const CELL_BREAK = new RegExp(`${CODE_SPAN.source}|${FOOTNOTE_SPAN.source}|<br(?: ?\\/)?>`, "gi");
 export function cellBreaks(raw: string): [number, number][] {
-  return [...raw.matchAll(/(`+)(.+?)\1(?!`)|<br(?: ?\/)?>/gi)]
-    .filter((m) => m[1] === undefined)
+  return [...raw.matchAll(CELL_BREAK)]
+    .filter((m) => m[0].startsWith("<"))
     .map((m) => [m.index, m.index + m[0].length]);
 }
 
 /** Keep the source in a fixed unit, and the visual break (even at the end of a cell) out of serialization. */
-const cellBreakHtml = (html: string) =>
-  html.replace(/&lt;br(?: ?\/)?&gt;/gi, (source) => `<span class="tbr" contenteditable="false"><span class="tp">${source}</span><span data-pv><br>&#8203;</span></span>`);
+function cellBreakHtml(raw: string, at: number, breaks: [number, number][], draw = esc): string {
+  let html = "";
+  let from = 0;
+  for (const [start, end] of breaks) {
+    if (start < at || end > at + raw.length) continue;
+    const a = start - at, b = end - at;
+    html += draw(raw.slice(from, a)) + `<span class="tbr" contenteditable="false"><span class="tp">${esc(raw.slice(a, b))}</span><span data-pv><br>&#8203;</span></span>`;
+    from = b;
+  }
+  return html + draw(raw.slice(from));
+}
 
 /** A cell's words as they read (the marks and addresses gone), for its width. */
 const cellWords = (t: string) =>
@@ -340,7 +367,7 @@ function cellEm(raw: string, bold: boolean, look: Look): number {
   }
   rows.push(raw.slice(from));
   const code = rows.map(() => 0);
-  const rest = rows.map((row, i) => row.replace(/(`+)(.+?)\1(?!`)/g, (_, _t: string, x: string) => {
+  const rest = rows.map((row, i) => row.replace(CODE_SPAN, (_, _t: string, x: string) => {
     code[i] += countWide(x.replace(/\\\|/g, "|")) * 0.86 + 0.5;
     return " ";
   })).join("\n");
@@ -386,7 +413,9 @@ function tableRow(l: string, i: number, t: TableLook, look: Look, ends: Ends, hi
   const td = (c: number, inner: string, cls = "td", attrs = "") => `<span class="${cls}"${attrs} style="width:var(--w${c});text-align:var(--a${c},start)">${inner}</span>`;
   if (!spans.length) html = td(0, unit(l));
   spans.forEach((sp, c) => {
-    let inner = unit(l.slice(at, sp.from)) + escPipes(inline(l.slice(sp.from, sp.to), look, {}, sp.from, ends, true));
+    const raw = l.slice(sp.from, sp.to);
+    const breaks = cellBreaks(raw).map(([a, b]): [number, number] => [sp.from + a, sp.from + b]);
+    let inner = unit(l.slice(at, sp.from)) + escPipes(inline(raw, look, {}, sp.from, ends, breaks));
     at = sp.to;
     if (c === spans.length - 1) inner += unit(l.slice(at));
     html += td(c, inner);

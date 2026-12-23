@@ -78,6 +78,7 @@ function cellCaret(d: Doc, i: number, c: number): Sel {
 export const cellData = (s: string) => s.replace(/\r\n?|\n/g, " ").replace(/(?<!\\)\|/g, "\\|");
 
 const splice = (text: string, a: number, b: number, ins: string) => text.slice(0, a) + ins + text.slice(b);
+const danglingSlash = /(?<!\\)(?:\\\\)*\\$/;
 
 // ---------- keys ----------
 
@@ -214,6 +215,9 @@ export function tableInput(text: string, sel: Sel, input: Input): Change | null 
         const [s, e] = [ls + sp.s, ls + sp.e];
         return { text: splice(text, s, e, " ".repeat(Math.max(2, e - s - (t - f)))), sel: [s + 1, s + 1] };
       }
+      if (y === ls + sp.e && row[sp.e] === "|" && danglingSlash.test(text.slice(f, x))) {
+        return { text: splice(text, x, y, " "), sel: [x, x] };
+      }
       if (!atomic && x === r[0] && y === r[1]) return null;
       return { text: splice(text, x, y, ""), sel: [x, x] };
     }
@@ -274,6 +278,7 @@ function clearCells(d: Doc, t: Tbl, a: number, b: number, ins: string): Change {
           caret = at + row.length + put + ins.length;
         }
       } else if (x < y && !inner.trim()) inner = inner.length >= 2 ? inner : "  ";
+      if (line[c.e] === "|" && danglingSlash.test(inner)) inner += " ";
       row += inner;
     });
     row += line.slice(last);
