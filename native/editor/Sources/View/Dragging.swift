@@ -3,6 +3,7 @@
 // The body takes every drop, over its tables too, and works out both ends in the text: the system never writes in the storage.
 // - What is dropped beside a table or a closed preview gets a line of its own; in a cell it is what pasting there makes of it.
 // - Taking words out follows deleting: what a fold hides of them shows first, no words come to stand on a table's line.
+// - Two tables stay two: a blank line comes between them.
 // - Ordered lists at both ends are renumbered in the same step.
 import AppKit
 
@@ -193,8 +194,26 @@ extension EditorTextView {
   }
 
   /// `words` written at `to` and `gone` taken out, in one change; its place: the words there, or the caret behind them.
-  /// nil: a cell can't be written so.
+  /// Two tables that would become one that way get a blank line between them. nil: a cell can't be written so.
   private func put(_ words: String, _ to: Landing, taking gone: (range: NSRange, cell: CellPlace?)?, caretOnly: Bool) -> TableChange? {
+    func tables(_ p: ParsedText) -> Int { p.blocks.reduce(0) { $1.kind == .table ? $0 + 1 : $0 } }
+    func after(_ c: TableChange) -> Int {
+      var q = document.parsed
+      for x in c.pieces.reversed() { _ = q.replace(x.range, with: x.text) }
+      return tables(q)
+    }
+    guard let plain = put(words, to, taking: gone, caretOnly: caretOnly, blank: []) else { return nil }
+    let moving = gone.map { $0.cell == nil } == true
+    var want = tables(document.parsed)
+    if to.cell == nil, !moving { want += tables(ParsedText(words)) }
+    if to.cell != nil, moving { want -= map.tables.filter { NSLocationInRange($0.source.location, gone!.range) }.count }
+    if after(plain) >= want { return plain }
+    let ways: [Set<Blank>] = [[.gone], [.before], [.behind], [.before, .behind], [.gone, .before], [.gone, .behind], [.gone, .before, .behind]]
+    return ways.lazy.compactMap { self.put(words, to, taking: gone, caretOnly: caretOnly, blank: $0) }.first { after($0) >= want } ?? plain
+  }
+  /// Where one more line break goes: in place of what is taken out, before or behind what is put in.
+  private enum Blank { case gone, before, behind }
+  private func put(_ words: String, _ to: Landing, taking gone: (range: NSRange, cell: CellPlace?)?, caretOnly: Bool, blank: Set<Blank>) -> TableChange? {
     let p = document.parsed, size = words.utf16.count
     typealias Piece = TableChange.Piece
     var pieces: [Piece] = [], rows: [Int: Row] = [:]
@@ -218,7 +237,7 @@ extension EditorTextView {
         guard let done = line(i).with(from.column, NSRange(location: s.location - p.starts[i], length: s.length), NSRange(location: a, length: b - a), "") else { return nil }
         rows[i] = done
         if from == to.cell { last = done.span; if at >= b { at -= b - a } }
-      } else { pieces.append(Piece(range: r, text: joins(map.display(r)) ? "\n" : "")) }
+      } else { pieces.append(Piece(range: r, text: (joins(map.display(r)) ? "\n" : "") + (blank.contains(.gone) ? "\n" : ""))) }
     }
     if let c = to.cell {
       let i = row(c), l = line(i)
@@ -239,8 +258,8 @@ extension EditorTextView {
     }
     var lead = ""
     if to.cell == nil {
-      lead = to.behind && !words.hasPrefix("\n") ? "\n" : ""
-      pieces.append(Piece(range: NSRange(location: to.at, length: 0), text: lead + words + (to.ahead && !words.hasSuffix("\n") ? "\n" : "")))
+      lead = (to.behind && !words.hasPrefix("\n") ? "\n" : "") + (blank.contains(.before) ? "\n" : "")
+      pieces.append(Piece(range: NSRange(location: to.at, length: 0), text: lead + words + (to.ahead && !words.hasSuffix("\n") ? "\n" : "") + (blank.contains(.behind) ? "\n" : "")))
     }
     pieces.sort { ($0.range.location, NSMaxRange($0.range)) < ($1.range.location, NSMaxRange($1.range)) }
     /// How far what starts at `x` goes.

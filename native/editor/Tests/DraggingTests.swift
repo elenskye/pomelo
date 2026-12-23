@@ -157,6 +157,36 @@ func registerDraggingTests() {
     try equal(r.picked, "Z")
     try r.once(text, "out of one")
   }
+  check("dragging: two tables stay two") {
+    let a = "| A |\n| --- |", b = "| B |\n| --- |", n = a.utf16.count
+    func two(_ r: Rig, _ was: String, _ want: String, _ what: String) throws {
+      try equal(r.d.string, want, what)
+      try equal(r.t.map.tables.count, 2, what)
+      try r.once(was, what)
+    }
+    // the line between them goes
+    for (from, len, gone) in [(n + 1, 2, "X\n"), (n, 2, "\nX"), (n, 3, "\nX\n"), (n + 1, 1, "X")] {
+      let s = "\(a)\nX\n\(b)\n尾", r = Rig(s, at: 0)
+      r.go(from, len)
+      try expect(r.drag(to: r.point(CellPlace(table: n + 3, row: 0, column: 0), 0)), gone)
+      try equal(r.t.map.tables.count, 2, "\(gone.debugDescription): \(r.d.string)")
+      try expect(r.d.string.hasPrefix("\(a)\n\n| "), "a blank line: \(r.d.string.debugDescription)")
+      try r.once(s, gone)
+      r.undo()
+      try expect(r.t.move(NSRange(location: from, length: len), cell: nil, to: Landing(at: r.d.text.length), copy: false), "in the text")
+      try expect(r.d.string.hasPrefix("\(a)\n\n\(b)\n尾"), "a blank line: \(r.d.string.debugDescription)")
+      try r.once(s, gone)
+    }
+    // one is put beside the other
+    let s = "\(a)\n\n\(b)\n尾"
+    for (to, want) in [(Landing(at: 0, ahead: true), "\(b)\n\n\(a)\n\n\n尾"), (Landing(at: n, behind: true), "\(a)\n\n\(b)\n\n\n尾"), (Landing(at: n + 1), "\(a)\n\n\(b)\n\n尾")] {
+      let r = Rig(s, at: 0)
+      r.go(n + 2, b.utf16.count)
+      try expect(r.t.move(r.t.source, cell: nil, to: to, copy: false), "\(to)")
+      try two(r, s, want, "\(to)")
+      try equal(r.picked, b, "\(to)")
+    }
+  }
   check("dragging: from elsewhere it is pasted there, files go to whoever keeps them") {
     let r = Rig("甲乙\n\n| 丙 |\n| --- |\n尾", at: 0)
     r.board("粗 字", html: "<p>粗 <b>字</b></p>")
