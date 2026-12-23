@@ -164,7 +164,7 @@ func registerFindTests() {
   }
   check("replace: random words over random texts") {
     var g = Seeded(4242)
-    let bits = ["甲", "乙", "甲乙", "a", "A", "ß", "é", "哈哈", " ", "**甲**", "*乙*", "~a~", "~~甲~~", "==乙==", "`a`", "`甲|乙`", "[甲](https://a.com/a)", "[甲 **乙**](https://a.com/乙 \"a\")", "[[甲|乙]]", "[[甲]]", "$a$", "#甲", ":pm-cat:", "👨‍👩‍👧", "https://a.com/a", "**", "|", "\\", "[", "2*3", "[^1]", "![a](a.png)"]
+    let bits = ["甲", "乙", "甲乙", "a", "A", "ß", "é", "哈哈", " ", "**甲**", "*乙*", "~a~", "~~甲~~", "==乙==", "`a`", "`甲|乙`", "`甲 `", "`\t乙\t`", "[甲](https://a.com/a)", "[甲 **乙**](https://a.com/乙 \"a\")", "[[甲|乙]]", "[[甲]]", "$a$", "#甲", ":pm-cat:", "👨‍👩‍👧", "https://a.com/a", "**", "|", "\\", "[", "2*3", "[^1]", "![a](a.png)"]
     let heads = ["", "", "", "# ", "- ", "- [ ] ", "1. ", "9. ", "> ", "> - ", "  - ", "[^1]: "]
     let queries = ["甲", "乙", "甲乙", "a", "A", "哈", "s", "ss", "é", " ", "乙甲", "a甲", "|", "https", ".", "👨‍👩‍👧", "*"]
     let news = ["", "新", "新 词", "甲甲", "a", "**", "*", "`", "|", "<br>", "#", "- ", "[x](y)", "\\", "~", "==", "1. ", "$", " ", "https://b.com", "```", "[[甲]]"]
@@ -199,7 +199,7 @@ func registerFindTests() {
       try expect(now.lines.count == p.lines.count, "lines: \(hint)")
       // every part reads as before with the hits' letters exchanged, worked out here from the pieces alone
       let was = Seen(p), is_ = Seen(now)
-      func read(_ x: Seen, _ part: Seen.Part) -> String { x.string(part).trimmingCharacters(in: CharacterSet(charactersIn: " ")) }
+      func read(_ x: Seen, _ part: Seen.Part) -> String { x.string(part).trimmingCharacters(in: CharacterSet(charactersIn: " \t")) }
       var want: [String] = []
       for part in was.parts {
         let address: Bool = if case .address = part.site { true } else { false }
@@ -209,10 +209,24 @@ func registerFindTests() {
             if h.pieces[0].location == was.from[k] { u += Array((address ? encodedAddress(new) : new).utf16) }
           } else { u.append(was.units[k]) }
         }
-        want.append(String(decoding: u, as: UTF16.self).trimmingCharacters(in: CharacterSet(charactersIn: " ")))
+        want.append(String(decoding: u, as: UTF16.self).trimmingCharacters(in: CharacterSet(charactersIn: " \t")))
       }
       let got = is_.parts.map { read(is_, $0) }
       try equal(got.filter { !$0.isEmpty }, want.filter { !$0.isEmpty }, hint)
+      // so do the letters that don't read, codes' backticks and spaces with them: only marks come, go or have a space move across (a new
+      // word's own spaces may stand outside of a code)
+      let plain = NSMutableString(string: s)
+      let put = one.flatMap { h in h.pieces.enumerated().map { k, q -> (NSRange, String) in
+        if case .address = h.site { return (q, k == 0 ? encodedAddress(new) : "") }
+        return (q, k == 0 ? new : "")
+      } }
+      for (q, w) in put.sorted(by: { $0.0.location > $1.0.location }) { plain.replaceCharacters(in: q, with: w) }
+      // (a code or a [[name]] left without a letter is none any more; an emptied cell gets a space)
+      func count(_ x: String) -> Int { x.utf16.filter { $0 == 0x60 || $0 == 0x5B }.count }
+      let gone = new.allSatisfy(\.isWhitespace) || count(to) < count(plain as String), spaced = new.trimmingCharacters(in: .whitespaces) != new
+      let marks = Set(((gone ? "`[]| \t" : spaced ? " \t" : "") + "*_~=\\<>").utf16)
+      func bare(_ x: String) -> String { String(decoding: x.utf16.filter { !marks.contains($0) }, as: UTF16.self) }
+      try equal(bare(to), bare(plain as String), hint)
       // the lines without a hit are the same letter for letter
       let touched = Set(one.map { p.lineIndex(at: $0.range.location) })
       for i in p.lines.indices where !touched.contains(i) { try equal(now.string.substring(with: now.lineRange(i)), p.string.substring(with: p.lineRange(i)), hint) }

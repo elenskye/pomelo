@@ -648,20 +648,36 @@ private final class Long {
     ask(s)
     guard let i = r.editor.search.current else { say("nothing of \(s)"); return .nothing }
     say("replace \(s) by \(w.debugDescription) at \(r.editor.search.hits[i].range)")
-    let at = r.editor.search.hits[i].range
+    let hit = r.editor.search.hits[i], t = replacing([hit], w, PomeloEditor.replace(hit, with: w, in: r.d.parsed))
     r.editor.findReplace(w)
-    return .put(at, nil)
+    return t
+  }
+  /// The text it should make: what the hits are put in for, and beside them only marks may come, go or have a space move across
+  /// (`** 乙**` is no bold).
+  private func replacing(_ hits: [FindHit], _ w: String, _ c: TableChange?) -> Touch? {
+    guard let c else { return .nothing }
+    let now = NSMutableString(string: r.d.string), plain = NSMutableString(string: r.d.string)
+    for q in c.pieces.reversed() { now.replaceCharacters(in: q.range, with: q.text) }
+    let put = hits.flatMap { h in h.pieces.enumerated().map { k, q -> (NSRange, String) in
+      if case .address = h.site { return (q, k == 0 ? encodedAddress(w) : "") }
+      return (q, k == 0 ? w : "")
+    } }
+    for (q, s) in put.sorted(by: { $0.0.location > $1.0.location }) { plain.replaceCharacters(in: q, with: s) }
+    // (where no letter is left the code, the link's brackets go too, an emptied cell gets its space)
+    let marks = Set((w.isEmpty ? "*_~=\\`[] " : "*_~=\\").utf16)
+    func bare(_ s: NSString) -> [unichar] { (s as String).utf16.filter { !marks.contains($0) } }
+    if bare(plain) != bare(now) { return fail("replacing took or moved something else: \(difference(plain as String, now as String))") }
+    return .whole(now as String)
   }
   private func replaceAllOfThem() -> Touch? {
     let (s, w) = one([("柚子", "橙子"), ("橙子", "柚子"), ("茶", "**茶**"), ("甲", "a|b"), ("x", "")])
     say("replace all \(s) by \(w.debugDescription)")
     r.editor.find(replace: true)
     ask(s)
-    let want = PomeloEditor.replaceAll(s, with: w, in: r.d.parsed), now = NSMutableString(string: r.d.string)
-    for q in (want?.pieces ?? []).reversed() { now.replaceCharacters(in: q.range, with: q.text) }
+    let t = replacing(PomeloEditor.find(s, in: r.d.parsed), w, PomeloEditor.replaceAll(s, with: w, in: r.d.parsed))
     r.editor.findReplaceAll(w)
     if chance(2) { r.editor.closeFind() } else { focus(); r.t.showMarks() }
-    return .whole(now as String)
+    return t
   }
 
   // MARK: what doesn't touch the text
@@ -1056,7 +1072,7 @@ private final class Long {
       }
     } catch let f as Failure { throw Failure(what: "seed \(seed), step \(turn): \(f.what)\n    the last steps:\n      \(trail.joined(separator: "\n      "))\n    again: scripts/native.sh long \(seed) -steps \(turn)") }
   }
-  var sum: String { "\(text.length) letters, \(r.t.map.tables.count) tables, \(undone) steps undone and redone, \(late) pictures late, \(refused) times a fold opened instead" }
+  var sum: String { "\(text.length) letters, \(r.t.map.tables.count) tables, \(undone) steps undone and redone, \(late) pictures late, \(refused) times a fold opened instead, \(Rig.torn) letters torn by TextKit" }
 }
 private extension Rig {
   /// Line `i` of the text as it is.
@@ -1158,7 +1174,7 @@ private func soak(minutes: Double, seed: UInt64, reopen: Double) -> Int32 {
       next = Date().addingTimeInterval(reopen)
     }
   } }
-  print("\(bad == 0 ? "✓" : "✗") \(l.turn) steps, \(bad) went wrong")
+  print("\(bad == 0 ? "✓" : "✗") \(l.turn) steps, \(bad) went wrong; \(Rig.torn) letters torn by TextKit")
   return bad == 0 ? 0 : 1
 }
 

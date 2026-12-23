@@ -5,6 +5,19 @@ import AppKit
 private let sample = "# 一\n甲 **乙** `丙` 一段长到要折行的字，写到第二行、第三行去，这样换一个字下面就会动，再长一点，再长一点，再长一点，再长一点，再长一点。\n![](a.png)\n- 子 [字](https://e.com)\n  - 孙\n  - 孙二\n## 二\n| 甲 | 乙 | 丙 |\n| --- | :---: | ---------- |\n| **A** 甲 `c` | [字](u) $x$ | 👩🏽‍💻 é |\n| 长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长 | a<br>b | |\n\n```mermaid\ngraph TD\nA-->B\n```\n9. 九\n10. 十\n> [!TIP]\n> 提示\n```js\nlet a = 1\n```\n段 $y$ 落 ![](b.png) 尾\n\n| 一 |\n| --- |\n| 二 |\n尾"
 
 extension Rig {
+  /// How often two layouts couldn't be compared for a letter torn in two.
+  private(set) static var torn = 0
+  /// The letters of several characters that are drawn in more than one part.
+  private func torn(_ m: EditorLayout, _ s: NSString) -> [Int] {
+    var out: [Int] = [], at = 0
+    while at < s.length {
+      if s.character(at: at) & 0xFC00 != 0xD800 { at += 1; continue }
+      let r = s.rangeOfComposedCharacterSequence(at: at), first = m.glyphIndexForCharacter(at: at)
+      if (at + 1..<max(at + 1, NSMaxRange(r))).contains(where: { let g = m.glyphIndexForCharacter(at: $0); return g != first && !m.propertyForGlyph(at: g).contains(.null) }) { out.append(at) }
+      at = NSMaxRange(r)
+    }
+    return out
+  }
   /// The body's lines and its height as they stand now, nothing asked to be laid out first, against a layout of the same
   /// characters made from nothing, in one go.
   func laidOut(_ what: String, composing: Bool = false) throws {
@@ -17,6 +30,9 @@ extension Rig {
     whole.ensureLayout(for: room)
     let n = l.numberOfGlyphs
     try equal(n, whole.numberOfGlyphs, "\(what): glyphs")
+    // (TextKit makes glyphs so many characters at a time. A letter of several, 👨‍👩‍👧, right across such an end is drawn as two,
+    // here or there: that is its own doing, and the line isn't the same one then)
+    if torn(l, s.mutableString) != torn(whole, s.mutableString) { Rig.torn += 1; return }
     let near = { (a: CGFloat, b: CGFloat) in abs(a - b) < 1e-6 }
     // every line's box, from the end (a guess under a hole would be there), and every glyph that is drawn. (Which line hidden
     // ones are of depends on what was laid out before)
@@ -36,7 +52,10 @@ extension Rig {
     let (have, want) = (lines(l), lines(whole))
     try equal(have.0.count, want.0.count, "\(what): lines")
     for (a, b) in zip(have.0, want.0) { try expect(near(a.minX, b.minX) && near(a.minY, b.minY) && near(a.width, b.width) && near(a.height, b.height), "\(what): a line \(a), made afresh \(b)") }
-    try equal(have.1.count, want.1.count, "\(what): glyphs drawn")
+    if have.1.count != want.1.count, let g = Set(have.1.keys).symmetricDifference(want.1.keys).min() {
+      let c = whole.characterIndexForGlyph(at: g), near = (s.string as NSString).substring(with: NSRange(location: max(0, c - 8), length: min(s.length, c + 8) - max(0, c - 8)))
+      throw Failure(what: "\(what): glyph \(g) of \(n) is only drawn \(have.1[g] == nil ? "afresh" : "here"), character \(c) of \(s.length), in \(near.debugDescription), \(l.propertyForGlyph(at: g).rawValue) here, \(whole.propertyForGlyph(at: g).rawValue) afresh; \(have.1.count) here, \(want.1.count) afresh")
+    }
     for (i, p) in want.1 { try expect(have.1[i].map { near($0.x, p.x) && near($0.y, p.y) } ?? false, "\(what): glyph \(i) of \(n) at \(String(describing: have.1[i])), made afresh \(p)") }
     l.ensureLayout(for: box)
     // (without an empty last line it is left over from whatever was)
@@ -48,7 +67,10 @@ extension Rig {
     try expect(near(whole.reach, used.maxY), "\(what): how far the words reach: \(whole.reach), TextKit \(used)")
     // (after another width TextKit leaves out what is used under the last line's own box)
     // (the empty last line is ours: the one made afresh has no view, and TextKit's height)
-    let most = empty ? l.extraLineFragmentRect.maxY : used.maxY
+    // (so is one of nothing but hidden marks that ends the text, a shut ```: the room it has when it shows)
+    let unseen = !empty && l.extraLineFragmentRect.height > 0 && l.propertyForGlyph(at: n - 1) == .null
+    if unseen, let last = have.0.first { try expect(near(l.extraLineFragmentRect.minY, last.maxY), "\(what): the hidden last line \(l.extraLineFragmentRect), over it \(last)") }
+    let most = empty || unseen ? l.extraLineFragmentRect.maxY : used.maxY
     let least = max(want.0.first?.maxY ?? 0, empty ? l.extraLineFragmentRect.maxY : 0) + 20
     try expect(least <= t.frame.height + 1 && (odd || t.frame.height <= max(most + 20, 700) + 2), "\(what): the view's height \(t.frame.height), the words' \(most)")
     // (composing they follow when it is over)
@@ -186,6 +208,16 @@ func registerSpeedTests() {
       }
     }
   } }
+  check("layout: an article that ends with a shut code keeps its last line's room") {
+    let r = Rig(String(repeating: "甲\n", count: 40) + "\n```js\nlet i = 1\n```", at: 3)
+    r.settle(0.01)
+    let shut = r.t.frame.height
+    try r.laidOut("shut")
+    r.go(r.d.text.length)
+    r.t.layout.ensureLayout(for: r.t.textContainer!)
+    try r.laidOut("open")
+    try equal(r.t.frame.height, shut)
+  }
   check("kept layout: the window stays where it is while a change is taken in, and the view comes down after") {
     let words = (0..<4).map { _ in sample }.joined(separator: "\n") + "\n## 末"
     let r = Rig(words, at: 0), clip = r.editor.contentView
