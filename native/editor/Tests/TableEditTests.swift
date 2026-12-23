@@ -1,0 +1,349 @@
+// Structural table edits: exact source, caret, and a single history step.
+import Foundation
+
+private final class TableEditView: DocumentView {
+  var changes: [(Range<Int>, Place?)] = []
+  func documentChanged(_ lines: Range<Int>, place: Place?) { changes.append((lines, place)) }
+}
+
+private func applyTableEdit(_ source: String, _ change: TableChange?, _ expected: String, _ before: Place, _ cell: CellPlace?, at: Int? = nil) throws {
+  guard let change else { throw Failure(what: "missing change for \(source.debugDescription)") }
+  for (a, b) in zip(change.pieces, change.pieces.dropFirst()) {
+    try expect(NSMaxRange(a.range) <= b.range.location, "pieces overlap or are out of order")
+  }
+  let d = EditorDocument(source), view = TableEditView()
+  d.view = view
+  func notified(_ old: ParsedText) throws {
+    let lines = view.changes.last!.0
+    try expect(lines.lowerBound >= 0 && lines.upperBound <= d.parsed.lines.count, "notified range out of bounds")
+    let delta = d.parsed.lines.count - old.lines.count
+    for i in d.parsed.lines.indices where !lines.contains(i) {
+      let j = i < lines.lowerBound ? i : i - delta
+      try expect(old.lines.indices.contains(j), "unreported new line")
+      var now = d.parsed.lines[i], was = old.lines[j]
+      now.block = nil; was.block = nil
+      try equal(now, was, "line outside notification changed")
+    }
+  }
+  let original = d.parsed
+  d.edit(change, before: before)
+  try expect(same(d.string, expected), "got \(d.string.debugDescription), want \(expected.debugDescription)")
+  try equal(d.parsed, ParsedText(expected))
+  try equal(d.revision, 1)
+  try equal(d.history.past.count, 1)
+  try equal(view.changes.count, 1)
+  try equal(view.changes.last?.1, change.place)
+  try notified(original)
+  try equal(change.place.cell, cell)
+  if let at { try equal(change.place.selection, NSRange(location: at, length: 0)) }
+  if let c = cell {
+    let line = d.parsed.lineIndex(at: c.table) + (c.row == 0 ? 0 : c.row + 1)
+    let range = d.parsed.lineRange(line)
+    let spot = CellSpot(d.text.substring(with: range) as NSString, c.column)
+    try equal(change.place.selection, NSRange(location: range.location + spot.words.location, length: 0))
+  }
+  let edited = d.parsed
+  d.undo()
+  try expect(same(d.string, source), "undo differs")
+  try equal(d.parsed, ParsedText(source))
+  try equal(d.revision, 2)
+  try equal(view.changes.count, 2)
+  try equal(view.changes.last?.1, before)
+  try notified(edited)
+  try expect(!d.history.canUndo, "extra undo step")
+  d.redo()
+  try expect(same(d.string, expected), "redo differs")
+  try equal(d.parsed, ParsedText(expected))
+  try equal(d.revision, 3)
+  try equal(view.changes.count, 3)
+  try equal(view.changes.last?.1, change.place)
+  try notified(original)
+}
+
+func registerTableEditTests() {
+  func edit(_ source: String, _ row: Int, _ column: Int, _ op: TableOp, _ want: String, _ to: (Int, Int)?, table: Int = 0, at: Int? = nil) throws {
+    let c = CellPlace(table: table, row: row, column: column)
+    let before = Place(selection: NSRange(location: table + 1, length: 0), cell: c)
+    try applyTableEdit(source, tableChange(ParsedText(source), c, op), want, before, to.map { CellPlace(table: table, row: $0.0, column: $0.1) }, at: at)
+  }
+  check("table edit/rows") {
+    let s = "  |a| b  |  \n| :- | ------ |\n|x| y|z  "
+    try edit(s, 0, 1, .rowAbove, "|  |  |  |\n| :- | ------ |\n  |a| b  |  \n|x| y|z  ", (0, 1))
+    try edit("|a|\n|-|-|-|", 0, 0, .rowBelow, "|a|\n|-|-|-|\n|  |  |  |", (1, 0))
+    try edit(s, 0, 1, .rowBelow, "  |a| b  |  \n| :- | ------ |\n|  |  |  |\n|x| y|z  ", (1, 1))
+    try edit(s, 1, 2, .rowAbove, "  |a| b  |  \n| :- | ------ |\n|  |  |  |\n|x| y|z  ", (1, 2))
+    try edit(s, 1, 2, .rowBelow, s + "\n|  |  |  |", (2, 2))
+    try edit("before\n|a|\n|----|\n|b|\nafter", 1, 0, .deleteRow, "before\n|a|\n|----|\nafter", (0, 0), table: 7)
+    try edit("|a|\n|----|\n|b|", 1, 0, .deleteRow, "|a|\n|----|", (0, 0))
+    try equal(tableChange(ParsedText(s), CellPlace(table: 0, row: 0, column: 0), .deleteRow), nil)
+  }
+  check("table edit/columns") {
+    let s = "  || 🥝|    \n | :-:|  ------ |\n|a  \n|x|y|z|  "
+    try edit(s, 0, 0, .columnLeft, "  |  || 🥝|    \n | --- | :-:|  ------ |\n|  |a  \n|  |x|y|z|  ", (0, 0))
+    try edit(s, 0, 1, .columnRight, "  || 🥝|  |    \n | :-:|  ------ | --- |\n|a  |  |  |\n|x|y|  |z|  ", (0, 2))
+    try edit(s, 1, 1, .deleteColumn, "  ||    \n | :-:|\n|a  \n|x|z|  ", (1, 0))
+    try edit("| a | b\n|---| -\n|x| y", 0, 1, .deleteColumn, "| a \n|---\n|x", (0, 0))
+    try edit("|a|b|\n|---|\n|x|", 0, 0, .deleteColumn, "|b|\n|---|\n|", (0, 0))
+    try equal(tableChange(ParsedText("|a|\n|-|"), CellPlace(table: 0, row: 0, column: 0), .deleteColumn), nil)
+  }
+  check("table edit/delete table") {
+    try edit("|a|\n|-|\nafter", 0, 0, .deleteTable, "after", nil, at: 0)
+    try edit("before\n|a|\n|-|", 0, 0, .deleteTable, "before", nil, table: 7, at: 6)
+    try edit("|a|\n|-|", 0, 0, .deleteTable, "", nil, at: 0)
+    try edit("before\n|a|\n|-|\nafter", 0, 0, .deleteTable, "before\nafter", nil, table: 7, at: 7)
+  }
+  check("table edit/rule") {
+    let s = "|a|b|c|\n  | -  |  :------: |  \n|x|y|z|"
+    try edit(s, 1, 0, .align(.right), "|a|b|c|\n  | -:  |  :------: |  \n|x|y|z|", (1, 0))
+    try edit(s, 1, 1, .align(.left), "|a|b|c|\n  | -  |  :------ |  \n|x|y|z|", (1, 1))
+    try edit(s, 1, 1, .width(3.75), "|a|b|c|\n  | -  |  :--------: |  \n|x|y|z|", (1, 1))
+    try edit(s, 0, 0, .width(0.5), "|a|b|c|\n  | -----  |  :------: |  \n|x|y|z|", (0, 0))
+    try edit(s, 0, 1, .width(nil), "|a|b|c|\n  | -  |  :---: |  \n|x|y|z|", (0, 1))
+    try edit(s, 0, 2, .align(.center), "|a|b|c|\n  | -  |  :------: | :---: |  \n|x|y|z|", (0, 2))
+    try edit("|a|b|c|\n|---\n|x|", 0, 2, .width(4), "|a|b|c|\n|---| --- | -------- |\n|x|", (0, 2))
+    try edit(s, 1, 2, .autoWidths, "|a|b|c|\n  | -  |  :---: |  \n|x|y|z|", (1, 2))
+    try edit("|a|b|c|\n|:------- |  -:| -----: |", 0, 0, .autoWidths, "|a|b|c|\n|:--- |  -:| ---: |", (0, 0))
+    try equal(tableChange(ParsedText("|a|\n|-|"), CellPlace(table: 0, row: 0, column: 0), .autoWidths), nil)
+  }
+  check("table edit/clear and copy") {
+    let s = "|h|  z  |\n|:-----:|---:|\n||  `x|y` \\|<BR> 🥝  |\n|one|last  "
+    let p = ParsedText(s), c = CellPlace(table: 0, row: 2, column: 1)
+    let before = Place(selection: NSRange(location: 1, length: 0), cell: c)
+    try applyTableEdit(s, clearCells(p, 0, rows: 1...2, columns: 0...1, caret: c), "|h|  z  |\n|:-----:|---:|\n| |    |\n| |  |", before, c)
+    let copied = copiedCells(p, 0, rows: 1...2, columns: 0...1)
+    try equal(copied.markdown, "||  `x|y` \\|<BR> 🥝  |\n| :---: | ---: |\n|one|last  |")
+    try equal(copied.html, "<table><tr><th style=\"text-align:center\"></th><th style=\"text-align:right\">`x|y` |<br style=\"mso-data-placement:same-cell\"> 🥝</th></tr><tr><td style=\"text-align:center\">one</td><td style=\"text-align:right\">last</td></tr></table>")
+    let short = "|&<>\"|**b**|\n|---|---|\n| x|"
+    let cp = copiedCells(ParsedText(short), 0, rows: 0...1, columns: 0...1)
+    try equal(cp.markdown, "|&<>\"|**b**|\n| --- | --- |\n| x| |")
+    try equal(cp.html, "<table><tr><th>&amp;&lt;&gt;&quot;</th><th>**b**</th></tr><tr><td>x</td><td></td></tr></table>")
+    try equal(clearCells(ParsedText("||  |\n|---|---|"), 0, rows: 0...0, columns: 0...1, caret: CellPlace(table: 0, row: 0, column: 0)), nil)
+  }
+  check("table edit/leave empty row") {
+    let s = "|a|\n|-|\n  | |  \nnext", c = CellPlace(table: 0, row: 1, column: 0)
+    try applyTableEdit(s, leaveEmptyRow(ParsedText(s), c), "|a|\n|-|\n\nnext", Place(selection: NSRange(location: 12, length: 0), cell: c), nil, at: 8)
+    try applyTableEdit("|a|\n|-|\n| |", leaveEmptyRow(ParsedText("|a|\n|-|\n| |"), c), "|a|\n|-|\n", Place(selection: NSRange(location: 10, length: 0), cell: c), nil, at: 8)
+    try equal(leaveEmptyRow(ParsedText("|a|\n|-|\n|<br>|"), c), nil)
+    try equal(leaveEmptyRow(ParsedText(s), CellPlace(table: 0, row: 0, column: 0)), nil)
+    try equal(leaveEmptyRow(ParsedText("|a|\n|-|\n| |\n| |"), c), nil)
+  }
+  check("table edit/short and open cells") {
+    try edit("|a|b|\n|---|---|\n| |last", 1, 1, .deleteColumn, "|a|\n|---|\n| |", (1, 0))
+    try edit("|a|b|\n| --- |\n|\tlast", 1, 0, .deleteColumn, "|b|\n| --- |\n|", (1, 0))
+    try edit("|a|b|\n  --\n|x|y|", 0, 0, .align(.left), "|a|b|\n  --| :--- |\n|x|y|", (0, 0))
+    try edit("|a|b|\n|---|---|\n|x|y  ", 1, 1, .columnRight, "|a|b|  |\n|---|---| --- |\n|x|y  |  |", (1, 2))
+    try edit("|a|b|\n|-|---|", 0, 0, .align(.center), "|a|b|\n|:-:|---|", (0, 0))
+    try edit("1. earlier\n|a|\n|-|\n9. later", 0, 0, .deleteTable, "1. earlier\n9. later", nil, table: 11, at: 11)
+    let c = CellPlace(table: 0, row: 1, column: 0)
+    let s = "|a|b|\n|---|---|\n|`open"
+    try equal(tableChange(ParsedText(s), c, .columnRight), nil)
+    try equal(copiedCells(ParsedText(s), 0, rows: 1...1, columns: 0...1).markdown, "|`open\n| --- | --- |")
+    let short = "|a|b|\n|---|---|\n|x|"
+    try applyTableEdit(short, clearCells(ParsedText(short), 0, rows: 1...1, columns: 0...1, caret: c),
+      "|a|b|\n|---|---|\n| |", Place(selection: NSRange(location: 0, length: 0), cell: c), c)
+  }
+  check("table edit/random 3000 operations", randomTableEdits)
+
+}
+
+// Each trial starts with independently generated source, so the checking of untouched cells does not rely on the edits.
+private func randomTableEdits() throws {
+  var rng = Seeded(0xE0175)
+  func number(_ a: ClosedRange<Int>) -> Int { Int.random(in: a, using: &rng) }
+  func pick<T>(_ a: [T]) -> T { a.randomElement(using: &rng)! }
+  func generatedRow(_ rule: Bool) -> String {
+    let count = number(1...5)
+    let values = (0..<count).map { _ -> String in
+      let words: String
+      if rule {
+        words = pick(["", ":"]) + String(repeating: "-", count: number(1...9)) + pick(["", ":"])
+      } else {
+        words = pick(["", "", "x", "🥝", "e\u{301}", "\\|", "`a|b`", "<br>", "a<BR />b", "**x**", "a\\", "&<>"])
+      }
+      return pick(["", " ", "  ", "\t"]) + words + (words.hasSuffix("\\") ? " " : pick(["", " ", "  "]))
+    }
+    let closed = number(0...1) == 0 || values.last!.allSatisfy(\.isWhitespace)
+    return pick(["", " ", "\t"]) + "|" + values.joined(separator: "|") + (closed ? "|" + pick(["", " ", "  "]) : "")
+  }
+  func snapshot(_ text: String) -> [[String]] {
+    text.components(separatedBy: "\n").map { line in
+      let s = line as NSString
+      return cellSpans(s).map { s.substring(with: $0.outer) }
+    }
+  }
+  var applied = 0
+  for trial in 0..<4500 {
+    if applied == 3000 { break }
+    let prefix = pick(["", "前🥝\n", "before\n1. previous\n"])
+    let suffix = pick(["", "\n", "\n后文", "\n9. after\n"])
+    let count = number(1...5)
+    var lines = [generatedRow(false), generatedRow(true)] + (1..<count).map { _ in generatedRow(false) }
+    if count > 1 && number(0...4) == 0 { lines[lines.count - 1] = "  | |  |  " }
+    let table = lines.joined(separator: "\n"), source = prefix + table + suffix
+    let old = snapshot(table), maxCols = old.map(\.count).max()!
+    let start = prefix.utf16.count, p = ParsedText(source)
+    let row = number(0...count - 1), col = number(0...maxCols - 1)
+    let c = CellPlace(table: start, row: row, column: col)
+    let rowLine = row == 0 ? 0 : row + 1
+    let oldRule = tableColumns(lines[1] as NSString)
+    let context = "trial \(trial) \(source.debugDescription) row=\(row) col=\(col)"
+    try equal(p.blocks.filter { $0.kind == .table }.count, 1, context)
+    let spot = CellSpot(lines[rowLine] as NSString, col)
+    let before = Place(selection: NSRange(location: p.starts[p.lineIndex(at: start) + rowLine] + spot.words.location, length: 0), cell: c)
+    let ops: [TableOp] = [.rowAbove, .rowBelow, .columnLeft, .columnRight, .deleteRow, .deleteColumn, .deleteTable,
+                          .align(pick([.left, .center, .right])), .width(pick([nil, 1, 3.75, 6.5])), .autoWidths]
+    let opIndex = number(0...11)
+    let op = opIndex < ops.count ? ops[opIndex] : nil
+    let lastCell = CellPlace(table: start, row: count - 1, column: col)
+    let selectedRows = min(row, number(0...count - 1))...row
+    let selectedCols = min(col, number(0...maxCols - 1))...col
+    let copied = copiedCells(p, start, rows: selectedRows, columns: selectedCols)
+    let copyParsed = ParsedText(copied.markdown)
+    try equal(copyParsed.blocks, [Block(kind: .table, lines: 0..<(selectedRows.count + 1))], context)
+    let copyRows = snapshot(copied.markdown)
+    for (j, r) in selectedRows.enumerated() {
+      let cells = old[r == 0 ? 0 : r + 1]
+      let wanted = selectedCols.map { $0 < cells.count ? cells[$0] : " " }
+      try equal(copyRows[j == 0 ? 0 : j + 1], wanted, context)
+    }
+    try equal(tableColumns(copied.markdown.components(separatedBy: "\n")[1] as NSString),
+      selectedCols.map { TableColumn(align: $0 < oldRule.count ? oldRule[$0].align : nil, width: nil) }, context)
+    let change: TableChange?
+    var target: CellPlace? = c
+    if let op {
+      change = tableChange(p, c, op)
+      switch op {
+      case .rowBelow: target?.row += 1
+      case .columnRight: target?.column += 1
+      case .deleteRow: target?.row -= 1
+      case .deleteColumn: target?.column = max(0, col - 1)
+      case .deleteTable: target = nil
+      default: break
+      }
+    } else if opIndex == 10 {
+      change = clearCells(p, start, rows: selectedRows, columns: selectedCols, caret: c)
+    } else {
+      change = leaveEmptyRow(p, lastCell)
+      target = nil
+    }
+    guard let change else {
+      let allowed: Bool
+      switch op {
+      case .deleteRow: allowed = row == 0
+      case .deleteColumn: allowed = maxCols == 1
+      case .align(let a): allowed = col < oldRule.count && oldRule[col].align == a
+      case .width(let w):
+        let dashes = w.map { max(5, Int(($0 * 2).rounded())) } ?? 3
+        allowed = col < oldRule.count && old[1][col].filter { $0 == "-" }.count == dashes
+      case .autoWidths: allowed = oldRule.allSatisfy { $0.width == nil }
+      case nil where opIndex == 10:
+        allowed = selectedRows.allSatisfy { r in
+          let cells = old[r == 0 ? 0 : r + 1]
+          return selectedCols.allSatisfy { k in k >= cells.count || cells[k].allSatisfy(\.isWhitespace) }
+        }
+      case nil: allowed = count == 1 || !old.last!.allSatisfy { $0.allSatisfy(\.isWhitespace) }
+      default: allowed = false
+      }
+      try expect(allowed, "\(context) unexpectedly missing \(String(describing: op))")
+      continue
+    }
+    applied += 1
+    let result = NSMutableString(string: source)
+    for q in change.pieces.reversed() { result.replaceCharacters(in: q.range, with: q.text) }
+    let after = result as String
+    do {
+      try applyTableEdit(source, change, after, before, target)
+      if op == .deleteTable {
+        let remaining = !suffix.isEmpty ? prefix + String(suffix.dropFirst()) : (prefix.isEmpty ? "" : String(prefix.dropLast()))
+        try expect(same(after, remaining), "outside deleted table changed")
+        try equal(ParsedText(after).blocks.filter { $0.kind == .table }.count, 0)
+        continue
+      }
+      let fresh = ParsedText(after)
+      let tables = fresh.blocks.filter { $0.kind == .table }
+      try equal(tables.count, 1)
+      let block = tables[0], from = fresh.starts[block.lines.lowerBound], end = NSMaxRange(fresh.lineRange(block.lines.upperBound - 1))
+      try equal(from, start)
+      try expect(same(fresh.string.substring(to: from), prefix), "prefix changed")
+      let leave = opIndex == 11
+      try expect(same(fresh.string.substring(from: end), (leave ? "\n" : "") + suffix), "suffix changed")
+      let new = snapshot(fresh.string.substring(with: NSRange(location: from, length: end - from)))
+      let newRule = tableColumns(fresh.string.substring(with: fresh.lineRange(block.lines.lowerBound + 1)) as NSString)
+      let newMax = new.map(\.count).max()!
+      var expectedRows = old.count
+      var expectedCols = maxCols
+      var rowMap = old.indices.map(Optional.some)
+      switch op {
+      case .rowAbove:
+        expectedRows += 1
+        if row == 0 { rowMap = [nil, 1, 0] + rowMap.dropFirst(2) }
+        else { rowMap.insert(nil, at: rowLine) }
+      case .rowBelow:
+        expectedRows += 1; rowMap.insert(nil, at: max(1, rowLine) + 1)
+      case .deleteRow:
+        expectedRows -= 1; rowMap.remove(at: rowLine)
+        expectedCols = rowMap.compactMap { $0 }.map { old[$0].count }.max()!
+      case .columnLeft, .columnRight: expectedCols += 1
+      case .deleteColumn: expectedCols -= 1
+      case nil where leave:
+        expectedRows -= 1; rowMap.removeLast()
+        expectedCols = rowMap.compactMap { $0 }.map { old[$0].count }.max()!
+      default: break
+      }
+      try equal(new.count, expectedRows)
+      try equal(newMax, expectedCols)
+      for (j, original) in rowMap.enumerated() {
+        guard let i = original else {
+          try equal(new[j], Array(repeating: "  ", count: maxCols))
+          continue
+        }
+        let cells = old[i]
+        switch op {
+        case .columnLeft, .columnRight:
+          let k = col + (op == .columnRight ? 1 : 0)
+          try equal(new[j].count, max(cells.count, k) + 1)
+          for n in cells.indices {
+            try expect(same(cells[n], new[j][n < k ? n : n + 1]), "old cell \(i),\(n) changed")
+          }
+          try equal(new[j][k], i == 1 ? " --- " : "  ")
+        case .deleteColumn:
+          let soleRule = i == 1 && cells.count == 1 && col == 0
+          try equal(new[j].count, soleRule ? 1 : cells.count - (col < cells.count ? 1 : 0))
+          for n in cells.indices where n != col {
+            try expect(same(cells[n], new[j][n < col ? n : n - 1]), "old cell \(i),\(n) changed")
+          }
+        default:
+          let ruleEdit = i == 1 && (opIndex == 7 || opIndex == 8 || opIndex == 9)
+          let growsRule = ruleEdit && opIndex != 9 && col >= cells.count
+          try equal(new[j].count, growsRule ? col + 1 : cells.count)
+          for n in cells.indices {
+            let affectedRule = ruleEdit && (op == .autoWidths ? oldRule[n].width != nil : n == col)
+            let affectedClear = opIndex == 10 && i != 1 && selectedRows.contains(i == 0 ? 0 : i - 1) && selectedCols.contains(n)
+            if affectedClear {
+              try expect(!new[j][n].isEmpty && new[j][n].allSatisfy(\.isWhitespace), "cell not cleared")
+            } else if !affectedRule {
+              try expect(same(cells[n], new[j][n]), "old cell \(i),\(n) changed")
+            }
+          }
+        }
+      }
+      switch op {
+      case .align(let a):
+        try equal(newRule[col].align, a)
+        try equal(newRule[col].width, col < oldRule.count ? oldRule[col].width : nil)
+      case .width(let w):
+        try equal(newRule[col].width, w.map { max(5, ($0 * 2).rounded()) / 2 })
+        try equal(newRule[col].align, col < oldRule.count ? oldRule[col].align : nil)
+      case .autoWidths:
+        try equal(newRule, oldRule.map { TableColumn(align: $0.align, width: nil) })
+      default: break
+      }
+      if opIndex == 7 || opIndex == 8 {
+        for k in oldRule.indices where k != col { try equal(newRule[k], oldRule[k]) }
+      }
+    } catch let f as Failure {
+      throw Failure(what: "\(context) op=\(String(describing: op)) index=\(opIndex)\n  after=\(after.debugDescription)\n  \(f.what)")
+    }
+  }
+  try equal(applied, 3000, "successful random operations")
+}

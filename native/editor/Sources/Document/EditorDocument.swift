@@ -84,3 +84,24 @@ final class EditorDocument {
     return min(b.lowerBound, l.lowerBound)..<max(l.upperBound, min(parsed.lines.count, b.upperBound + parsed.lines.count - count))
   }
 }
+
+extension EditorDocument {
+  func edit(_ c: TableChange, before: Place) {
+    var changes: [Change] = []
+    var lines: Range<Int>?
+    for q in c.pieces.reversed() {
+      let old = text.substring(with: q.range)
+      if same(old, q.text) { continue }
+      changes.append(Change(at: q.range.location, old: old, new: q.text))
+      lines = replace(q.range, q.text, and: lines)
+    }
+    guard let lines else {
+      history.cut()
+      view?.documentChanged(0..<0, place: c.place)
+      return
+    }
+    history.record(changes, .other, before: before, after: c.place, now: clock())
+    revision += 1
+    view?.documentChanged(lines, place: c.place)
+  }
+}
