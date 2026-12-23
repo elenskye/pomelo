@@ -6,4 +6,5 @@ func registerAll() {
   registerPasteTests()
   registerFindTests()
   registerRenderTests()
+  registerBarTests()
 }
