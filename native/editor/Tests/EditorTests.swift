@@ -101,6 +101,8 @@ final class Rig {
 
   /// What the view has must be what a view made afresh from the same text has.
   func check(_ what: String) throws {
+    // (moved along with every change, not looked for again)
+    if editor.finding { try equal(editor.search.hits, find(editor.search.query, in: d.parsed), "\(what): the hits") }
     let p = d.parsed
     try expect(p == ParsedText(d.string), "\(what): the parsed text isn't the text's")
     var want = "", at = 0

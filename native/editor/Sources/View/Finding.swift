@@ -2,7 +2,8 @@
 // gone to more so. The keyboard stays in the bar: a hit is gone to by showing it (a fold opens, a preview shows its source, a
 // link its pencil, a table scrolls to the cell); with the keyboard in the text the next one is selected.
 // - Nothing of this is in the text's storage: the hits are drawn, in the cell being written they are the layout's own.
-// - The text is looked through again after every change; `from` (where looking goes on) moves with it.
+// - A change moves the hits along and only the lines parsed again are looked through (`follow`); the whole text is, a moment
+//   after the last one and before a hit is gone to or replaced. `from` (where looking goes on) moves with the text.
 // - Closing selects the hit and folds again what was opened to show the others.
 import AppKit
 
@@ -16,16 +17,54 @@ struct Search {
   var then: Int?
   /// The lines unfolded to show what is in them.
   var opened = Folding()
-}
+  /// The lines to be lit anew.
+  var touched = IndexSet()
+  /// The hits were only moved along since the text was last looked through; when it will be.
+  var later: Timer?
 
-/// The hits as they are drawn.
-struct Lit {
-  struct Spot: Hashable { var table: Int, row: Int, column: Int }
-  var hits: [FindHit] = []
-  var current: Int?
-  /// In a cell's words; `pencil`: an address', lit instead while it shows.
-  var cells: [Spot: [(range: NSRange, now: Bool, pencil: NSRange?)]] = [:]
-  var revision = -1
+  /// The first hit from there on.
+  func first(from at: Int) -> Int {
+    var lo = 0, hi = hits.count
+    while lo < hi { let m = (lo + hi) / 2; if hits[m].range.location < at { lo = m + 1 } else { hi = m } }
+    return lo
+  }
+
+  /// The hits are `p`'s, which `changes` made; `lines`: those parsed again. Those before and behind these lines stay the
+  /// same, only in another place; in them they are looked for again.
+  mutating func follow(_ changes: [Change], _ lines: Range<Int>, _ p: ParsedText) {
+    guard let c = changes.first else { return }
+    var by = 0, a = c.at, b = c.at, rows = false
+    for c in changes {
+      let old = c.old.utf16.count, new = c.new.utf16.count
+      (a, b) = (min(a, c.at), max(b, c.at + old) + new - old)
+      by += new - old
+      rows = rows || c.old.contains(where: \.isNewline) || c.new.contains(where: \.isNewline)
+    }
+    var from = max(0, min(lines.lowerBound, p.lineIndex(at: a))), to = min(p.lines.count, max(lines.upperBound, p.lineIndex(at: b) + 1))
+    // a hit in a table knows where that starts and which row it is in
+    func table(_ i: Int) -> Range<Int>? { p.lines[i].block.flatMap { p.blocks[$0].kind == .table ? p.blocks[$0].lines : nil } }
+    if rows { (from, to) = (max(0, from - 1), min(p.lines.count, to + 1)) }
+    if rows, let t = table(from) { from = t.lowerBound }
+    if let t = table(to - 1), rows || t.lowerBound > from { to = t.upperBound }
+    let start = p.starts[from], end = p.starts[to - 1] + p.lines[to - 1].length - by
+    let lo = first(from: start), hi = max(lo, first(from: end + 1))
+    if by != 0 {
+      hits.withUnsafeMutableBufferPointer { h in
+        for k in hi..<h.count {
+          h[k].range.location += by
+          for j in h[k].pieces.indices { h[k].pieces[j].location += by }
+          guard var t = h[k].cell, t.table > end else { continue }
+          t.table += by
+          if case .cell = h[k].site { h[k].site = .cell(t) } else { h[k].site = .address(t) }
+        }
+      }
+    }
+    touched = IndexSet(integersIn: from..<to)
+    // (the current one may be another now)
+    if let c = current, !(lo..<hi).contains(c) { touched.insert(p.lineIndex(at: hits[c].range.location)) }
+    let new = Finder(p, lines: from..<to).find(query)
+    if lo < hi || !new.isEmpty { hits.replaceSubrange(lo..<hi, with: new) }
+  }
 }
 
 extension EditorView: FindBarTarget {
@@ -55,6 +94,7 @@ extension EditorView: FindBarTarget {
     guard !search.query.isEmpty else { return find() }
     if finding, bar!.holdsKeys { return findStep(forward) }
     guard finish() else { return }
+    if finding { correct() }
     if !finding { search.hits = PomeloEditor.find(search.query, in: document.parsed) }
     let s = text.caret.selection, places = search.hits.map { place(of: $0).selection }
     guard !places.isEmpty else { return NSSound.beep() }
@@ -74,6 +114,7 @@ extension EditorView: FindBarTarget {
   /// Esc: the hit is selected, the keyboard the text's again.
   func closeFind() {
     guard finding, let bar else { return }
+    correct()
     let had = bar.holdsKeys, hit = search.current.map { search.hits[$0] }
     dropFind()
     if had {
@@ -90,7 +131,8 @@ extension EditorView: FindBarTarget {
   func dropFind() {
     guard finding, let bar else { return }
     bar.removeFromSuperview()
-    (search.hits, search.current, search.then) = ([], nil, nil)
+    search.later?.invalidate()
+    (search.hits, search.current, search.then, search.later) = ([], nil, nil, nil)
     text.look(nil)
     light()
   }
@@ -159,8 +201,15 @@ extension EditorView: FindBarTarget {
       bar?.refused()
       return false
     }
-    again()
+    correct()
     return true
+  }
+  /// The whole text looked through, when it wasn't since it changed.
+  private func correct() {
+    guard search.later != nil else { return }
+    let had = (search.hits, search.current)
+    again()
+    if had.0 != search.hits || had.1 != search.current { glance(); light() }
   }
 
   private func change(_ c: TableChange?, _ then: (TableChange) -> Int) {
@@ -181,8 +230,15 @@ extension EditorView: FindBarTarget {
 
   /// Look again, from where it goes on.
   private func again() {
+    search.later?.invalidate()
+    search.later = nil
     search.hits = search.query.isEmpty ? [] : PomeloEditor.find(search.query, in: document.parsed)
-    search.current = search.hits.isEmpty ? nil : search.hits.firstIndex { $0.range.location >= search.from } ?? 0
+    aim()
+  }
+  /// The current one: the first from where it goes on.
+  private func aim() {
+    let i = search.first(from: search.from)
+    search.current = search.hits.isEmpty ? nil : i < search.hits.count ? i : 0
     bar?.show(count: search.hits.count, current: search.current.map { $0 + 1 })
   }
   /// To the current one.
@@ -204,6 +260,7 @@ extension EditorView: FindBarTarget {
     case .load: dropFind(); search.opened = Folding()
     case .edit(let changes, _), .back(let changes, _), .again(let changes, _):
       search.opened.apply(step, document.parsed)
+      if !search.query.isEmpty { search.follow(changes, text.again, document.parsed) }
       if let t = search.then { search.from = t; break }
       for c in changes {
         let end = c.at + c.old.utf16.count
@@ -214,29 +271,30 @@ extension EditorView: FindBarTarget {
   }
   func searchAgain() {
     guard finding else { return }
-    again()
-    // (what is written in the text itself opens nothing)
+    aim()
+    search.later?.invalidate()
+    search.later = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in self?.correct() }
+    RunLoop.main.add(search.later!, forMode: .common)
+    glance()
+    if let i = search.current { search.touched.insert(document.parsed.lineIndex(at: search.hits[i].range.location)) }
+    light(search.touched)
+  }
+  /// The current one shows, as far as nothing has to be opened for it (what is written in the text itself opens nothing).
+  private func glance() {
     let hit = search.current.map { search.hits[$0] }
     text.look(hit.flatMap { h in text.map.folds(in: h.range).isEmpty ? h.range : nil }, cell: hit?.cell != nil)
-    light()
   }
-  private func light() {
-    var lit = Lit(hits: finding ? search.hits : [], current: finding ? search.current : nil, revision: document.revision)
-    for (i, h) in lit.hits.enumerated() {
-      guard let c = h.cell, let s = tables.spot(c) else { continue }
-      let words = CellText(document.text.substring(with: s.words))
-      func there(_ r: NSRange) -> NSRange {
-        let a = words.display(r.location - s.words.location)
-        return NSRange(location: a, length: max(0, words.display(NSMaxRange(r) - s.words.location) - a))
+  /// `lines`: where they are otherwise than they were (nil: anywhere).
+  private func light(_ lines: IndexSet? = nil) {
+    if let lines, lines.count < 200, !lines.contains(where: { text.map.piece(line: $0).map { $0.kind != .table } ?? false }) {
+      for i in lines {
+        if let q = text.map.piece(line: i) { tables.grids.filter { $0.table == q.source.location }.forEach { $0.needsDisplay = true } }
+        else { text.layout.invalidateDisplay(forCharacterRange: text.map.display(document.parsed.lineRange(i))) }
       }
-      func put(_ r: NSRange, _ pencil: NSRange? = nil) {
-        if there(r).length > 0 { lit.cells[Lit.Spot(table: c.table, row: c.row, column: c.column), default: []].append((there(r), i == lit.current, pencil)) }
-      }
-      if case .address = h.site { if let l = linkAt(document.parsed, h.range.location) { put(l.words, there(l.address)) } } else { h.pieces.forEach { put($0) } }
+    } else {
+      text.needsDisplay = true
+      tables.grids.forEach { $0.needsDisplay = true }
     }
-    text.lit = lit
-    text.needsDisplay = true
-    tables.grids.forEach { $0.needsDisplay = true }
     tables.cell.light()
   }
 
@@ -266,7 +324,7 @@ extension EditorView: FindBarTarget {
     if let c = h.cell {
       guard let g = tables.grids.first(where: { $0.table == c.table }), let box = g.rect(c.row, c.column) else { return }
       g.reveal(c)
-      let words = text.lit.cells[Lit.Spot(table: c.table, row: c.row, column: c.column)]?.first { $0.now }?.range
+      let words = text.hits(c).first { $0.now }?.range
       let at = { words.flatMap { g.glyph(c.row, c.column, at: $0.location, len: 1) } ?? g.rect(c.row, c.column) ?? box }
       if at().minX < 0 { g.scroll(to: g.offset + at().minX - TableGrid.pad) } else if at().maxX > g.bounds.width { g.scroll(to: g.offset + at().maxX - g.bounds.width + TableGrid.pad) }
       r = text.convert(at(), from: g)
@@ -296,17 +354,15 @@ extension FindHit {
 }
 
 extension EditorTextView {
-  private static func colour(_ theme: Theme, _ now: Bool) -> NSColor { (theme.callouts["warning"]?.bar ?? .systemOrange).withAlphaComponent(now ? 0.6 : 0.24) }
+  static func colour(_ theme: Theme, _ now: Bool) -> NSColor { (theme.callouts["warning"]?.bar ?? .systemOrange).withAlphaComponent(now ? 0.6 : 0.24) }
 
   /// Under the words of `chars`, over what they stand on.
   func drawHits(_ chars: NSRange) {
-    guard !lit.hits.isEmpty, lit.revision == document.revision else { return }
-    let p = document.parsed, from = p.starts[p.lineIndex(at: map.source(chars.location))], to = map.source(NSMaxRange(chars))
-    var lo = 0, hi = lit.hits.count
-    while lo < hi { let m = (lo + hi) / 2; if lit.hits[m].range.location < from { lo = m + 1 } else { hi = m } }
+    guard let e = editor, e.finding, !e.search.hits.isEmpty else { return }
+    let p = document.parsed, to = map.source(NSMaxRange(chars))
     var shut: [DisplayMap.Piece] = []
-    for i in lo..<lit.hits.count {
-      let h = lit.hits[i], now = i == lit.current
+    for i in e.search.first(from: p.starts[p.lineIndex(at: map.source(chars.location))])..<e.search.hits.count {
+      let h = e.search.hits[i], now = i == e.search.current
       if h.range.location > to { break }
       if let q = map.piece(line: p.lineIndex(at: h.range.location)) {
         if q.kind != .table, shut.last != q { shut.append(q) }
@@ -329,13 +385,30 @@ extension EditorTextView {
   }
   /// In a cell that isn't being written.
   func drawHits(_ c: CellPlace, _ layout: EditorLayout, _ at: NSPoint) {
-    guard lit.revision == document.revision, let all = lit.cells[Lit.Spot(table: c.table, row: c.row, column: c.column)] else { return }
-    for h in all { wash(layout, h.range, at, h.now) }
+    for h in hits(c) { wash(layout, h.range, at, h.now) }
   }
-  /// In the one that is.
-  func hits(_ c: CellPlace) -> [(range: NSRange, pencil: NSRange?, colour: NSColor)] {
-    guard lit.revision == document.revision else { return [] }
-    return (lit.cells[Lit.Spot(table: c.table, row: c.row, column: c.column)] ?? []).map { ($0.range, $0.pencil, Self.colour(styler.theme, $0.now)) }
+  /// In a cell's words; `pencil`: an address', lit instead while it shows.
+  func hits(_ c: CellPlace) -> [(range: NSRange, pencil: NSRange?, now: Bool)] {
+    guard let e = editor, e.finding, !e.search.hits.isEmpty else { return [] }
+    let p = document.parsed, line = p.lineIndex(at: min(c.table, p.string.length)) + (c.row == 0 ? 0 : c.row + 1)
+    guard line < p.lines.count else { return [] }
+    let first = e.search.first(from: p.starts[line]), end = NSMaxRange(p.lineRange(line))
+    guard first < e.search.hits.count, e.search.hits[first].range.location <= end, let s = tables?.spot(c)?.words else { return [] }
+    let words = CellText(document.text.substring(with: s))
+    func there(_ r: NSRange) -> NSRange {
+      let a = words.display(r.location - s.location)
+      return NSRange(location: a, length: max(0, words.display(NSMaxRange(r) - s.location) - a))
+    }
+    var out: [(range: NSRange, pencil: NSRange?, now: Bool)] = []
+    for i in first..<e.search.hits.count {
+      let h = e.search.hits[i]
+      if h.range.location > end { break }
+      guard h.cell == c else { continue }
+      if case .address = h.site {
+        if let l = linkAt(p, h.range.location) { out.append((there(l.words), there(l.address), i == e.search.current)) }
+      } else { out += h.pieces.map { (there($0), nil, i == e.search.current) } }
+    }
+    return out.filter { $0.range.length > 0 }
   }
   private func wash(_ layout: EditorLayout, _ r: NSRange, _ origin: NSPoint, _ now: Bool) {
     guard let s = layout.textStorage, r.length > 0, NSMaxRange(r) <= s.length else { return }

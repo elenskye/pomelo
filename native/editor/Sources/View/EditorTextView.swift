@@ -69,11 +69,11 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private var everything = false
   var goalX: CGFloat?
   weak var tables: Tables?
-  /// (Finding.swift)
-  var lit = Lit()
   /// The hit gone to while the keyboard is elsewhere: it shows as if it were selected.
   private(set) var looking: NSRange?
   var stepped: ((TextStep) -> Void)?
+  /// The lines parsed again in that step.
+  private(set) var again = 0..<0
   /// (Dragging.swift)
   var dragged: Dragged?
   var dropMark: DropMark?
@@ -398,6 +398,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     case .nothing: break
     }
     if !lines.isEmpty { looking = nil }
+    again = lines
     stepped?(step)
     unsettled = nil
     before = nil

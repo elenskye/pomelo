@@ -296,7 +296,9 @@ final class FindBar: BarCard {
 
   /// 0: the number goes red.
   func show(count: Int, current: Int?) {
-    counter.stringValue = query.value.isEmpty ? "" : "\(count == 0 ? 0 : current ?? 0)/\(count)"
+    let says = query.value.isEmpty ? "" : "\(count == 0 ? 0 : current ?? 0)/\(count)"
+    if counter.stringValue == says, count > 0 { return }
+    counter.stringValue = says
     counter.textColor = count == 0 ? .systemRed : theme.muted
     arrange()
   }

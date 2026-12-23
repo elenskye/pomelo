@@ -105,7 +105,7 @@ final class CellTextView: NSTextView {
     guard let at, let body = tables?.body, same(string, text.words) else { return }
     for h in body.hits(at) {
       let r = h.pencil.flatMap { $0.length > 0 && NSMaxRange($0) <= textStorage!.length && textStorage!.attribute(.pmAtom, at: $0.location, effectiveRange: nil) != nil ? $0 : nil } ?? h.range
-      if NSMaxRange(r) <= textStorage!.length { layout.addTemporaryAttribute(.backgroundColor, value: h.colour, forCharacterRange: r) }
+      if NSMaxRange(r) <= textStorage!.length { layout.addTemporaryAttribute(.backgroundColor, value: EditorTextView.colour(theme, h.now), forCharacterRange: r) }
     }
   }
   private var plain: [NSAttributedString.Key: Any] { TableGrid.attributes(theme, head: at?.row == 0, align: at.flatMap { tables?.alignment($0) }) }

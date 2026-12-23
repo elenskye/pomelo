@@ -25,8 +25,8 @@ struct Finder {
   private var folded: [unichar] = []
   private var starts: [Int32] = []
 
-  init(_ p: ParsedText) {
-    seen = Seen(p)
+  init(_ p: ParsedText, lines: Range<Int>? = nil) {
+    seen = Seen(p, lines: lines)
     (folded, starts) = Self.fold(seen.units)
   }
 

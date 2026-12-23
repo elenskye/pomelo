@@ -373,6 +373,74 @@ func registerFindingTests() {
     r.go(CellPlace(table: 0, row: 0, column: 0), 15, 0)
     try expect(r.editor.pencilRect(link) == nil, "gone with the caret")
   }
+  check("finding: the hits follow every change as if looked for again") {
+    let bits = ["甲", "乙", "甲乙", "**甲**", "`甲`", "[甲](https://甲.com/甲)", "[[甲|乙]]", "~~甲", "**", "`", "$$", "```", "|", "| 甲 | 乙甲 |", "| --- | --- |", "\n", "\n", "\n\n", "# ", "- ", "1. ", "9. 甲\n", "> ", "\\", "👨‍👩‍👧", " "]
+    var g = Seeded(2026), changes = 0, corrected = 0
+    for round in 0..<120 {
+      func some(_ n: ClosedRange<Int>) -> String { (0..<Int.random(in: n, using: &g)).map { _ in bits.randomElement(using: &g)! }.joined() }
+      var blocks: [String] = []
+      for _ in 0..<Int.random(in: 1...6, using: &g) {
+        switch Int.random(in: 0..<5, using: &g) {
+        case 0: blocks.append("| 甲 | a乙 |\n| --- | --- |\n| [乙](甲.pdf) | 甲甲 |\n| 乙 | **甲** |")
+        case 1: blocks.append("1. 甲\n2. 乙甲\n3. 丙\n10. 甲")
+        case 2: blocks.append("```\n甲\n乙甲\n```")
+        default: blocks.append(some(1...8))
+        }
+      }
+      let r = Rig(blocks.joined(separator: ["\n", "\n\n"].randomElement(using: &g)!), at: 0)
+      r.editor.find()
+      r.ask(["甲", "乙甲", "乙", "a"].randomElement(using: &g)!)
+      for turn in 0..<25 {
+        let n = r.d.text.length
+        switch Int.random(in: 0..<12, using: &g) {
+        case 0, 1: r.d.undo()
+        case 2: r.d.redo()
+        case 3:
+          // several places in one step
+          var at = 0, pieces: [TableChange.Piece] = []
+          while at <= n, pieces.count < 4 {
+            let a = Int.random(in: at...n, using: &g), l = min(n - a, Int.random(in: 0...3, using: &g))
+            pieces.append(TableChange.Piece(range: NSRange(location: a, length: l), text: some(0...2)))
+            at = a + l + 1
+          }
+          r.d.edit(TableChange(pieces: pieces, place: Place(selection: NSRange(location: 0, length: 0))), before: r.t.place)
+        default:
+          let a = Int.random(in: 0...n, using: &g), l = Int.random(in: 0..<3, using: &g) == 0 ? min(n - a, Int.random(in: 0...12, using: &g)) : 0, w = l > 0 && Bool.random(using: &g) ? "" : some(1...3)
+          r.d.edit(TextEdit(range: NSRange(location: a, length: l), text: w, selection: NSRange(location: a + w.utf16.count, length: 0)), .other, before: r.t.place)
+        }
+        changes += 1
+        let want = find(r.search.query, in: r.d.parsed)
+        try equal(r.search.hits, want, "\(round) \(turn) \(r.search.query): \(r.d.string.debugDescription)")
+        try equal(r.search.current, want.isEmpty ? nil : want.firstIndex { $0.range.location >= r.search.from } ?? 0, "\(round) \(turn)")
+        if turn == 24, r.search.later != nil {
+          corrected += 1
+          if round < 3 {
+            let end = Date().addingTimeInterval(5)
+            while r.search.later != nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            try expect(r.search.later == nil, "the whole text once more")
+            try equal(r.search.hits, find(r.search.query, in: r.d.parsed))
+          }
+        }
+      }
+    }
+    try expect(corrected > 100 && changes == 3000, "\(changes) \(corrected)")
+  }
+  check("finding: what a change moves is lit where it is, a moment later all of it is looked through") {
+    let r = Rig("甲乙\n丙\n| 乙 |\n| --- |\n| 甲甲甲 |\n尾甲", at: 0)
+    r.editor.find()
+    r.ask("甲")
+    r.window.makeFirstResponder(r.t)
+    r.go(3)
+    r.type("字字甲")
+    let g = r.editor.tables.grids[0], marks = [r.lit(r.box(0, 1)), r.lit(r.box(3, 1)), r.lit(r.box(5, 1)), r.lit(g.bounds, g), r.lit(r.box(r.d.text.length - 1, 1))]
+    try equal(marks, [true, false, true, true, true], r.d.string)
+    try expect(r.search.later != nil, "only followed")
+    r.search.later?.fire()
+    try expect(r.search.later == nil && r.search.hits.count == 6, "looked through")
+    r.type("甲")
+    r.editor.closeFind()
+    try expect(r.search.later == nil, "nothing is left to come")
+  }
   check("finding: the system's own actions") {
     let r = Rig("甲乙甲", at: 0)
     r.go(0, 1)
