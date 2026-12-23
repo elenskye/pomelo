@@ -950,7 +950,7 @@ func registerPlaceTests() {
     d.arrived = { came.insert($0) }
     defer { d.arrived = told }
     try expect(d.image("p.png", width: 40) == nil && d.image("P.png", width: 40) == nil, "at once")
-    wait(0.5)
+    wait(10) { came.count > 1 }
     try equal(came, [.file("p.png"), .file("P.png")])
     try expect(d.image("p.png", width: 40) != nil, "there")
   }
