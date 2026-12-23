@@ -246,6 +246,13 @@ func registerPlaceTests() {
       try q.check(way)
       try expect(q.d.string.contains(way == "deleteBackward:" ? "x 二" : way == "deleteForward:" ? "#x二" : "\nx 二"), "\(way): \(q.d.string.debugDescription)")
     }
+    // what makes a table of the line under it: behind that
+    for (under, typed, want) in [("---", "|x", "头\n|\n---\nx\n尾"), ("| - |\n| 乙 |", "|x", "头\n|\n| - |\n| 乙 |\nx\n尾"), ("| --- | --- |", "甲|x", "头\n甲|x\n| --- | --- |\n尾")] {
+      let b = Rig("头\n\n\(under)\n尾", at: 2)
+      b.type(typed)
+      try equal(b.d.string, want, under)
+      try b.check(under)
+    }
     let q = try rest()
     q.t.setSelectedRange(NSRange(location: 1, length: 0))
     try equal(q.t.place.selection, NSRange(location: 2, length: 0), "put there by hand: the nearer end")

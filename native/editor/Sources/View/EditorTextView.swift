@@ -176,7 +176,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     return map.source(map.display(s)) == r ? nil : r
   }
 
-  /// Put the caret there (offsets in the text). `stay`: exactly there, an edit left it.
+  /// Put the caret there (offsets in the text). `stay`: exactly there, an edit left it (behind the table that has become of it).
   func go(_ p: Place, stay: Bool = false) {
     if typing == 0, ours == 0, unsettled != nil { settle() }
     if unfold(folding.around(p.selection, document.parsed)) { rebuild(0..<0, place) }
@@ -188,8 +188,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if window?.firstResponder !== self, window?.firstResponder is CellTextView { window?.makeFirstResponder(self) }
     // (a block it goes into has its places only when it is open)
     if !held, !frozen, wantedReveal(p) != reveal { rebuild(0..<0, p) }
-    let r = map.display(p.selection)
-    resting = stay && r.length == 0 ? p.selection.location : nil
+    let left = stay && p.selection.length == 0, r = left ? NSRange(location: map.display(p.selection.location, after: true), length: 0) : map.display(p.selection)
+    resting = left ? p.selection.location : nil
     select(from: p.backward ? NSMaxRange(r) : r.location, to: p.backward ? r.location : NSMaxRange(r), exact: unsaid(p.selection))
   }
 
