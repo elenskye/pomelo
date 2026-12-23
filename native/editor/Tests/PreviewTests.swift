@@ -233,6 +233,7 @@ func registerPreviewTests() {
     r.t.wantDrawings()
     r.settle()
     let order = source.asked.map(\.source)
-    try expect(order.firstIndex(of: "\nx_{59}\n")! < order.firstIndex(of: "\nx_{30}\n")!, "\(order.prefix(12))")
+    // (those above grow as they come and the words seen stay where they are: the last ones may leave the window meanwhile)
+    try expect(order.firstIndex(of: "\nx_{54}\n")! < order.firstIndex(of: "\nx_{30}\n")!, "\(order.prefix(12))")
   }
 }
