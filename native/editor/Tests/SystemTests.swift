@@ -291,7 +291,8 @@ func registerSystemTests() {
     let r = Rig("top\n$$a$$\n$$b$$" + String(repeating: "\n字", count: 200) + "\n$$c$$\nend", at: 0)
     let fake = FakeRenderer(delay: 0.001)
     r.editor.renders = Renders(fake, most: (1, 128 << 20))
-    func rest(_ s: TimeInterval = 0.15) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+    // (all that was asked for has come, and a while after that)
+    func rest() { r.settle(20); RunLoop.main.run(until: Date().addingTimeInterval(0.15)); r.settle(20) }
     rest()
     try equal(Set(fake.asked.map(\.source)), ["a", "b", "c"])
     // (those in the window that fell out once more)
