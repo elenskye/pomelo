@@ -50,10 +50,11 @@ final class EditorDocument {
     let dot = e.range.location > 0 && text.character(at: e.range.location - 1) == 0x2E
     var sel = e.selection
     // a cell's text is one line of its table: no list is touched
-    let numbers = cell == nil ? renumbering(text, changed: NSRange(location: e.range.location, length: e.text.utf16.count)) { at in
+    let changed = NSRange(location: e.range.location, length: e.text.utf16.count)
+    let numbers = cell == nil ? renumbering(text, changed: changed) { at in
       if case .math = self.parsed.lines[self.parsed.lineIndex(at: at)].kind { return true }
       return false
-    } : []
+    }.filter { !inNumber($0.range, changed) } : []
     // (from the end, so the earlier ones' offsets hold; undone in the opposite order)
     for n in numbers.reversed() {
       changes.append(Change(at: n.range.location, old: text.substring(with: n.range), new: n.text))
@@ -89,7 +90,7 @@ final class EditorDocument {
       let numbers = renumbering(text, changed: spots[i]) { at in
         if case .math = self.parsed.lines[self.parsed.lineIndex(at: at)].kind { return true }
         return false
-      }
+      }.filter { n in !spots.contains { inNumber(n.range, $0) } }
       for n in numbers.reversed() { put(n.range, n.text) }
       func shift(_ r: NSRange) -> NSRange { let a = moved(r.location, by: numbers); return NSRange(location: a, length: moved(NSMaxRange(r), by: numbers) - a) }
       sel = shift(sel)

@@ -370,6 +370,41 @@ func registerPlaceTests() {
     try expect(r.input === r.cell && r.cell.place == Place(selection: NSRange(location: 7, length: 0), cell: CellPlace(table: 4, row: 0, column: 0)), "\(r.cell.place)")
     try r.once(s)
   }
+  check("lists: what is typed, pasted or dropped into a number stays, the list goes on from it") {
+    let text = "1. 甲\n2. 乙\n3. 字\n4. 尾"
+    func at(_ i: Int) -> Rig { let r = Rig(text, at: 0); r.go(i); return r }
+    for (typed, want) in [("1", "13. 字"), ("1. ", "3. 3. 字"), ("12", "123. 字"), ("1.", "1.3. 字"), ("7) ", "3) 3. 字"), ("a", "a3. 字")] {
+      let r = at(10)
+      r.type(typed)
+      let line = r.d.string.components(separatedBy: "\n")[2]
+      try equal(line, want, "\(typed.debugDescription) before the third")
+      try r.check(typed)
+      if typed == "1" { try equal(r.d.string, "1. 甲\n2. 乙\n13. 字\n4. 尾", "the others are as they were") }
+      while r.d.string != text, !r.d.history.past.isEmpty { r.undo() }
+      try equal(r.d.string, text, "\(typed.debugDescription) undone")
+    }
+    // composed, pasted
+    var r = at(10)
+    r.word("yi", "1")
+    try equal(r.d.string.components(separatedBy: "\n")[2], "13. 字", "composed")
+    r = at(10)
+    r.board("1"); r.t.paste(nil)
+    try equal(r.d.string.components(separatedBy: "\n")[2], "13. 字", "pasted")
+    // the next edit of the list, the caret elsewhere: a number like the others again
+    r.go(3); r.type("x")
+    try equal(r.d.string, "1. x甲\n2. 乙\n3. 字\n4. 尾", "written elsewhere")
+    // taken out of a number, or put between two of them
+    r = Rig("1. 甲\n1x2. 字", at: 0)
+    r.go(7); r.key(#selector(NSResponder.deleteBackward(_:)))
+    try equal(r.d.string, "1. 甲\n12. 字", "a letter between two numbers gone")
+    // whole numbers are the list's as ever
+    r = at(9)
+    r.key(#selector(NSResponder.insertNewline(_:)))
+    try equal(r.d.string, "1. 甲\n2. 乙\n3. \n4. 字\n5. 尾")
+    r = at(14)
+    r.type("\n"); r.type("9"); r.type("."); r.type(" ")
+    try r.check("a number by hand")
+  }
   check("lists: the last item written in, its number shorter then") {
     let r = Rig("1. 甲\n100. 乙", at: 11)
     r.key(#selector(NSResponder.deleteBackward(_:)))

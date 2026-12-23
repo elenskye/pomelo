@@ -8,6 +8,13 @@ import Foundation
 /// One edit: replace `range` with `text`, then set the selection (in post-edit coordinates).
 struct TextEdit: Equatable { var range: NSRange; var text: String; var selection: NSRange }
 
+/// An edit wrote these digits themselves, or ends between them (`changed`: where, afterwards): they stay as they came, `1` typed
+/// before `3. x` is `13. x`. The list's next edit numbers them like the others.
+func inNumber(_ digits: NSRange, _ changed: NSRange) -> Bool {
+  func splits(_ at: Int) -> Bool { digits.location < at && at < NSMaxRange(digits) }
+  return splits(changed.location) || splits(NSMaxRange(changed)) || changed.length > 0 && changed == digits
+}
+
 /// Ordered-list number rewrites in `after` for the lists touched by `changed` (post-edit coordinates, front to back,
 /// non-overlapping); empty when nothing changes. `selection` is unused (zero).
 /// `plain`: the line there is a formula's, whatever it looks like.

@@ -311,7 +311,7 @@ extension EditorTextView {
     }
     var numbers: [Int: TextEdit] = [:]
     for r in spans.map(\.now) {
-      for n in renumbering(q.string, changed: r, plain: { at in if case .math = q.lines[q.lineIndex(at: at)].kind { return true }; return false }) { numbers[n.range.location] = n }
+      for n in renumbering(q.string, changed: r, plain: { at in if case .math = q.lines[q.lineIndex(at: at)].kind { return true }; return false }) where !spans.contains(where: { inNumber(n.range, $0.now) }) { numbers[n.range.location] = n }
     }
     let all = numbers.values.sorted { $0.range.location < $1.range.location }
     guard !all.isEmpty else { return c }

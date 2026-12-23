@@ -143,17 +143,17 @@ func registerDraggingTests() {
     try expect(r.drag(to: r.point(c, 2)), "itself")
     try equal(r.d.revision, rev)
   }
-  check("dragging: a list's number is cut or joined: written anew, what moved stays selected") {
+  check("dragging: a list's number is cut or joined: its digits stay, what moved stays selected") {
     var r = Rig("1. 甲\n2. 乙\n9尾", at: 0)
     r.go(10, 1)
     try expect(r.drag(to: r.point(5)), "into a number")
-    try equal(r.d.string, "1. 甲\n2. 乙\n尾")
+    try equal(r.d.string, "1. 甲\n92. 乙\n尾")
     try r.once("1. 甲\n2. 乙\n9尾", "into a number")
     let text = "1. 甲\n2Z2. 乙\n\n| 右 |\n| --- |"
     r = Rig(text, at: 0)
     r.go(6, 1)
     try expect(r.drag(to: r.point(CellPlace(table: at(r, "|"), row: 0, column: 0), 0)), "out of one")
-    try equal(r.d.string, "1. 甲\n2. 乙\n\n| Z右 |\n| --- |")
+    try equal(r.d.string, "1. 甲\n22. 乙\n\n| Z右 |\n| --- |")
     try equal(r.picked, "Z")
     try r.once(text, "out of one")
   }
