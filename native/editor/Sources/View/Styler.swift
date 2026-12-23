@@ -169,7 +169,7 @@ struct Styler {
         paint(x.content) { $0[.pmPatch] = patch }
       case .math where !shown && drawn(x.range, .math(display: false), text(x.content)): return
       case .math:
-        paint(x.range) { $0[.font] = theme.mono() }
+        paint(x.range) { $0[.font] = theme.mono(); $0[.kern] = 0 }
         if shown { for m in [NSRange(location: x.range.location, length: 1), NSRange(location: NSMaxRange(x.range) - 1, length: 1)] { mark(m, shown: true) } }
         return
       case .icon(let name):
@@ -177,7 +177,7 @@ struct Styler {
         return
       case .image(let name): return picture(x.range, name, shown: shown)
       case .code:
-        paint(x.content) { $0[.font] = theme.mono() }
+        paint(x.content) { $0[.font] = theme.mono(); $0[.kern] = 0 }
         paint(shown ? x.content : x.range) { $0[.pmPatch] = Patch(theme.code, 0, 1, radius: 4) }
         // (the marks' place is the room beside the letters)
         if !shown {

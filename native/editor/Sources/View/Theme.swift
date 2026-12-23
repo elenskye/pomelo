@@ -64,6 +64,8 @@ struct Theme {
   }
   /// The marks that show: narrow (苹方's asterisk is half as wide again), so words move no more than in Bear when they do.
   func marks(_ size: CGFloat) -> NSFont { NSFont(name: "HelveticaNeue", size: size) ?? .systemFont(ofSize: size) }
+  /// (Among words always with `.kern` 0: the system puts an eighth of its size between a Chinese character and this font's letters, but
+  /// only where what is set in one go begins with a Chinese one: the same line came out one way or the other.)
   func mono(_ scale: CGFloat = 0.86) -> NSFont { .monospacedSystemFont(ofSize: size * scale, weight: .regular) }
   func lineHeight(heading level: Int? = nil) -> CGFloat {
     guard let level else { return (size * leading).rounded() }

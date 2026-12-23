@@ -86,7 +86,7 @@ extension NSTextView {
     let d = selectedRange().location, s = textStorage!
     if d > 0, d <= s.length, (s.string as NSString).character(at: d - 1) != 10 {
       let near = s.attributes(at: d - 1, effectiveRange: nil)
-      if near[.pmHidden] == nil, near[.pmUnit] == nil, near[.attachment] == nil { for k in [NSAttributedString.Key.font, .foregroundColor, .pmPatch, .strikethroughStyle, .strikethroughColor, .underlineStyle, .underlineColor, .obliqueness, .baselineOffset] { a[k] = near[k] } }
+      if near[.pmHidden] == nil, near[.pmUnit] == nil, near[.attachment] == nil { for k in [NSAttributedString.Key.font, .kern, .foregroundColor, .pmPatch, .strikethroughStyle, .strikethroughColor, .underlineStyle, .underlineColor, .obliqueness, .baselineOffset] { a[k] = near[k] } }
     }
     typingAttributes = a
   }

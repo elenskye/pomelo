@@ -39,8 +39,37 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
       (open, allowsNonContiguousLayout, view.isVerticallyResizable) = (true, true, false)
       later()
     }
-    super.processEditing(for: s, edited: edited, range: range, changeInLength: by, invalidatedRange: invalidatedRange)
+    let from = clean(invalidatedRange.location, s.string as NSString, s.length - by)
+    super.processEditing(for: s, edited: edited, range: range, changeInLength: by, invalidatedRange: NSRange(location: from, length: NSMaxRange(invalidatedRange) - from))
     busy = was
+  }
+  /// From where on to set anew for a change at `at`, when the text was `old` long. TextKit goes back to the start of the row
+  /// over the change's, but by characters: a row that begins with a hidden one it takes for beginning at the last letter of the
+  /// row over it, and that letter gets into the wrong row. So on up to a row that begins with something seen, or the paragraph.
+  private func clean(_ at: Int, _ words: NSString, _ old: Int) -> Int {
+    let head = words.paragraphRange(for: NSRange(location: min(at, words.length), length: 0)).location
+    // (nothing to go by where rows are still to be set: the glyphs there are of other words)
+    guard at > head, at <= old, super.firstUnlaidCharacterIndex() >= old else { return head }
+    var from = at, row = NSRange()
+    super.lineFragmentRect(forGlyphAt: super.glyphIndexForCharacter(at: min(at, old - 1)), effectiveRange: &row, withoutAdditionalLayout: true)
+    while row.location > 0 {
+      super.lineFragmentRect(forGlyphAt: row.location - 1, effectiveRange: &row, withoutAdditionalLayout: true)
+      if super.characterIndexForGlyph(at: row.location) <= head { return head }
+      if super.propertyForGlyph(at: row.location) != .null { return from }
+      guard let seen = (row.location..<NSMaxRange(row)).first(where: { super.propertyForGlyph(at: $0) != .null }) else { continue }
+      from = super.characterIndexForGlyph(at: seen)
+    }
+    return head
+  }
+  /// The empty last line as the line it is in the text. (TextKit makes it, and the caret in it, like what is typed where the
+  /// caret stands, or like the line over it: as high as a heading, and as far to the left.)
+  override func setExtraLineFragmentRect(_ r: NSRect, usedRect u: NSRect, textContainer box: NSTextContainer) {
+    guard r.height > 0, let view else { return super.setExtraLineFragmentRect(r, usedRect: u, textContainer: box) }
+    let p = view.document.parsed, look = view.styler.baseAttributes(p, p.lines.count - 1, own: true)
+    guard let s = look[.paragraphStyle] as? NSParagraphStyle else { return super.setExtraLineFragmentRect(r, usedRect: u, textContainer: box) }
+    // (the room under it is the line's, as TextKit has it for one with letters)
+    let high = s.paragraphSpacingBefore + s.maximumLineHeight + s.paragraphSpacing
+    super.setExtraLineFragmentRect(NSRect(x: r.minX, y: r.minY, width: r.width, height: high), usedRect: NSRect(x: r.minX + s.firstLineHeadIndent, y: r.minY, width: 0, height: high), textContainer: box)
   }
   private func fill() {
     // (in the middle of an edit the glyphs are still those of the words before it)

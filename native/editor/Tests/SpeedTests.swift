@@ -39,14 +39,18 @@ extension Rig {
     try equal(have.1.count, want.1.count, "\(what): glyphs drawn")
     for (i, p) in want.1 { try expect(have.1[i].map { near($0.x, p.x) && near($0.y, p.y) } ?? false, "\(what): glyph \(i) of \(n) at \(String(describing: have.1[i])), made afresh \(p)") }
     l.ensureLayout(for: box)
-    // (without an empty last line it is left over from whatever was; how high it is goes by what would be typed there)
+    // (without an empty last line it is left over from whatever was)
     let empty = s.length == 0 || s.string.hasSuffix("\n")
     if empty { try expect(near(l.extraLineFragmentRect.minY, whole.extraLineFragmentRect.minY), "\(what): the empty last line: \(l.extraLineFragmentRect), made afresh \(whole.extraLineFragmentRect)") }
+    // (it is as the line it is in the text)
+    if empty, d.parsed.lines.last!.block == nil, d.parsed.lines.last!.length == 0 { try equal([l.extraLineFragmentRect.height, l.extraLineFragmentUsedRect.height, l.extraLineFragmentUsedRect.minX], [l.theme.lineHeight(), l.theme.lineHeight(), l.theme.gutter], "\(what): the empty last line") }
     let used = whole.usedRect(for: room)
     try expect(near(whole.reach, used.maxY), "\(what): how far the words reach: \(whole.reach), TextKit \(used)")
     // (after another width TextKit leaves out what is used under the last line's own box)
+    // (the empty last line is ours: the one made afresh has no view, and TextKit's height)
+    let most = empty ? l.extraLineFragmentRect.maxY : used.maxY
     let least = max(want.0.first?.maxY ?? 0, empty ? l.extraLineFragmentRect.maxY : 0) + 20
-    try expect(least <= t.frame.height + 1 && (odd || t.frame.height <= max(used.maxY + 20, 700) + 2), "\(what): the view's height \(t.frame.height), the words' \(used.maxY)")
+    try expect(least <= t.frame.height + 1 && (odd || t.frame.height <= max(most + 20, 700) + 2), "\(what): the view's height \(t.frame.height), the words' \(most)")
     // (composing they follow when it is over)
     if !composing { for (g, q) in zip(editor.tables.grids, t.map.tables) { try equal(g.frame, t.tableFrame(q), "\(what): a table's place") } }
   }
@@ -258,6 +262,8 @@ func registerSpeedTests() {
         let (y, want) = (kept.editor.contentView.bounds.minY, anew.editor.contentView.bounds.minY)
         if 78..<82 ~= n { widths += 1 }
         if y == want { continue }
+        // (the other's empty last line is TextKit's: as high as what the caret is in)
+        if kept.t.layout.extraLineFragmentRect.height != anew.t.layout.extraLineFragmentRect.height { for r in both { r.editor.contentView.scroll(to: NSPoint(x: 0, y: 0)) }; continue }
         // (AppKit keeps the caret in the window its own way when the width changes, and now and then comes out elsewhere)
         try expect(78..<82 ~= n, "seed \(seed), \(turn): the window at \(y), anew \(want), after \(trail.suffix(6))")
         off += 1
@@ -306,6 +312,69 @@ func registerSpeedTests() {
       try r.laidOut("\(name) asked in the middle of an edit", composing: true)
     }
     try expect(bad.isEmpty, bad.sorted { $0.key < $1.key }.map { "\($0.key) (\($0.value.count)): \($0.value[0])" }.joined(separator: "\n    "))
+  }
+  check("kept layout: set anew from its middle, a paragraph's rows are those set from its start") {
+    // a row that begins with a hidden mark; code after a mark that hides at the paragraph's start, after a row's start
+    let escaped = "头\n月色，铅笔顺手收好旧书，\\*\\*茶\\*\\*杯轻轻落在纸页。旧书反复提到远山\n尾"
+    let r = Rig(escaped, at: 0)
+    r.editor.setFrameSize(NSSize(width: 330, height: 700))
+    r.go((escaped as NSString).range(of: "提到").location + 1)
+    try r.laidOut("nothing typed yet")
+    r.type("字")
+    try r.laidOut("typed two rows under one that begins with a hidden mark")
+    let struck = "头\n~~小路~~ 月色正好对着棋盘。信封反复提到花架，柚子慢慢靠近清晨，`code_79` 月色一直通向雨声。\n尾"
+    let q = Rig(struck, at: 0)
+    q.go(4)
+    try q.laidOut("a mark shown")
+    q.go(0)
+    try q.laidOut("and hidden again")
+    let bits = ["字", "月色一直通向雨声", "，", "a", " ", "The words", "\\*", "\\*\\*茶", "**粗**", "~~小路~~", "`code`", "`一`", "==亮==", "[字](https://e.com)", "$x$", "#标签", "👩🏽‍💻", "\n"]
+    for seed in 0..<120 {
+      var g = Seeded(UInt64(seed + 12000)), words = ""
+      for _ in 0..<60 { words += bits.dropLast().randomElement(using: &g)! }
+      // (some of them a block of code)
+      let r = Rig(seed % 4 == 3 ? "头\n```\n" + words + "\n```\n尾" : "头\n" + words + "\n尾", at: 0)
+      r.editor.setFrameSize(NSSize(width: [330, 500, 860].randomElement(using: &g)!, height: 700))
+      var trail: [String] = []
+      for turn in 0..<40 {
+        let to = Int.random(in: 0...r.d.text.length, using: &g), b = bits.randomElement(using: &g)!
+        switch Int.random(in: 0..<10, using: &g) {
+        case 0..<4: trail.append("go \(to)"); r.go(to)
+        case 4..<7: trail.append("type \(b.debugDescription)"); r.now += 0.7; r.input.insertText(b, replacementRange: r.none)
+        case 7: trail.append("⌫"); r.key(#selector(NSResponder.deleteBackward(_:)))
+        case 8: trail.append("compose"); r.compose("zi"); r.input.insertText("字", replacementRange: r.none)
+        default: trail.append("undo"); r.undo()
+        }
+        try r.laidOut("seed \(seed), \(turn): \(trail.suffix(4)) in \(r.d.string.debugDescription)")
+      }
+    }
+  }
+  check("kept layout: the empty last line is as the line it is, wherever the caret is, and so is the caret in it") {
+    for end in ["# 一\n字\n## 二\n", "## 二\n", "字\n", "", "# 一\n```js\nlet a\n", "- 子\n"] {
+      let words = end == "" ? "" : String(repeating: "字\n", count: 25) + end
+      let r = Rig(words, at: 0), t = r.t, l = t.layout
+      l.ensureLayout(for: t.textContainer!)
+      let line = l.extraLineFragmentRect, high = t.frame.height
+      for (at, long) in (words.utf16.count - end.utf16.count...words.utf16.count).map({ ($0, 0) }) + [(0, 0), (0, words.utf16.count)] {
+        r.go(at, long)
+        l.ensureLayout(for: t.textContainer!)
+        try equal(l.extraLineFragmentRect, line, "\(words.debugDescription), the caret at \(at), \(long)")
+        try equal(t.frame.height, high, "\(words.debugDescription), the caret at \(at), \(long)")
+        try r.laidOut("\(words.debugDescription), the caret at \(at), \(long)")
+      }
+      // (long enough that the view is higher than the window)
+      let q = Rig(words, at: words.utf16.count)
+      q.t.layout.ensureLayout(for: q.t.textContainer!)
+      // where the caret stands, against where it stands once something is written there
+      r.go(words.utf16.count)
+      try equal(q.t.frame.height, high, "\(words.debugDescription): opened again")
+      let caret = { () -> NSRect in t.firstRect(forCharacterRange: t.selectedRange(), actualRange: nil) }
+      t.scrollRangeToVisible(t.selectedRange())
+      let empty = caret(), below = l.extraLineFragmentUsedRect.minX
+      r.type("字")
+      l.ensureLayout(for: t.textContainer!)
+      try equal([empty.minY, empty.height, below], [caret().minY, caret().height, l.location(forGlyphAt: l.numberOfGlyphs - 1).x], "\(words.debugDescription): the caret there, and after a letter")
+    }
   }
   check("kept layout: written by the system and nothing asked after: the view is as high as it gets by itself") {
     let base = String(repeating: "一段abc\n", count: 240)
