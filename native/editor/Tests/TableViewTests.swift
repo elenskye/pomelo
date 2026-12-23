@@ -478,6 +478,18 @@ func registerTableViewTests() {
     try equal(r.editor.tables.active!.place.column, 1)
     try equal(r.d.string, "|a|b|\n|---|---|\n|c<br>x|d|")
   }
+  check("table view: the column makes room for what is being composed, as it will once it is there") {
+    let r = Rig("|a|b|\n|---|---|\n|c|d|"), c = CellPlace(table: 0, row: 1, column: 0)
+    r.editor.tables.go(c, all: false)
+    r.cell.setSelectedRange(NSRange(location: 1, length: 0))
+    r.cell.setMarkedText("zhongguoren", selectedRange: NSRange(location: 11, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    let g = r.editor.tables.grids[0], during = g.rect(1, 0)!, next = g.rect(1, 1)!
+    try expect(during.height < 40, "one line: \(during.height)")
+    r.cell.insertText("zhongguoren", replacementRange: NSRange(location: NSNotFound, length: 0))
+    try equal(r.editor.tables.grids[0].rect(1, 0)!, during)
+    try equal(r.editor.tables.grids[0].rect(1, 1)!, next)
+    try equal(r.cell.frame, during.insetBy(dx: TableGrid.pad, dy: 0))
+  }
   check("table view: another article takes the place of one that can't be finished") {
     let r = Rig("|[^ab]|b|\n|---|---|\n|c|d|")
     r.editor.tables.go(CellPlace(table: 0, row: 0, column: 0), all: false)

@@ -36,8 +36,12 @@ final class Tables {
     if preview != nil { s = measure.measure(p, block, body.styler.theme, preview: preview) }
     else if let cached = shapes[block] { s = cached }
     else { s = measure.measure(p, block, body.styler.theme); shapes[block] = s }
-    if let a = active, a.place.table == table, cell.hasMarkedText(), s.heights.indices.contains(a.place.row) {
-      s.heights[a.place.row] = max(s.heights[a.place.row], cell.measuredHeight())
+    if let a = active, a.place.table == table, cell.hasMarkedText(), s.heights.indices.contains(a.place.row), s.widths.indices.contains(a.place.column) {
+      // (what is being composed isn't in the text yet: its column makes room for it as it will once it is)
+      if s.columns.indices.contains(a.place.column), s.columns[a.place.column].width == nil {
+        s.widths[a.place.column] = max(s.widths[a.place.column], TableMeasure.width(cell.string, body.styler.theme, head: a.place.row == 0))
+      }
+      s.heights[a.place.row] = max(s.heights[a.place.row], cell.measuredHeight(s.widths[a.place.column]))
     }
     return s
   }

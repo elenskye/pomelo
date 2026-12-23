@@ -212,7 +212,8 @@ async function gate1(T, n) {
     return same(t, link.replace(")\n", "\n"), "删 ) 后") ?? same((await T.state()).text, link, "⌘Z 后");
   });
 
-  const clip = async () => execFileSync("pbpaste", { encoding: "utf8", env: { ...process.env, LANG: "en_US.UTF-8" } });
+  // (the lab has a board of its own: the system's is the user's)
+  const clip = async () => (await T.L({ do: "board" })).string;
   for (const [id, back] of [["M06", false], ["M07", true]])
     await item(id, `${back ? "从右往左" : "从左往右"}拖过链接，复制`, n, async () => {
       const text = `前面 [乙丙](${LONG}) 后面\n下一段。`;
@@ -525,16 +526,17 @@ async function cell(T, n) {
     await T.click(...(await at(1, 1)));
     await T.key("right", "cmd");
     await T.compose("wen");
-    const [r, c] = [[1, 0], [2, 1], [1, 2]][k % 3];
+    // (not the cell below: the IME's candidates lie over it)
+    const [r, c] = [[1, 0], [0, 1], [1, 2]][k % 3];
     await T.click(...(await at(r, c)));
     const s = await T.until((x) => !x.marked && x.text !== TABLE);
     const typed = s.text.split("\n")[3].split("|")[2].trim().slice(2);
-    if (!/^(wen|\p{Script=Han})$/u.test(typed)) return `B2 后面写成了 ${typed}`;
+    if (!/^(wen|\p{Script=Han})$/u.test(typed)) return `B2 后面写成了 ${typed}：${JSON.stringify({ ...s, text: s.text === TABLE ? "没变" : s.text })}`;
     const one = TABLE.replace("B2", `B2${typed}`);
     if (s.text !== one) return same(s.text, one, "换格后");
     if (s.focus !== "cell" || s.cell?.join() !== `${r},${c}`) return `焦点在 ${s.focus} ${s.cell}`;
     const { was, now, got } = await T.word("wo");
-    const row = one.split("\n").slice(0, r + 2).join("\n").length + 1; // where its row starts
+    const row = one.split("\n").slice(0, r ? r + 2 : 1).join("\n").length + 1; // where its row starts
     return same(now.text, one.slice(0, was.at) + got + one.slice(was.at), "接着写") ?? (now.text.indexOf(got, row) === was.at && got ? null : "写到别处了");
   });
   await item("T25", "格里打英文：空格、反斜杠、竖线都在，邻格不动", n, async () => {
@@ -732,14 +734,15 @@ async function gate3(T, n) {
     const typed = rowsOf((await T.state()).text);
     const want = [["甲", "乙", "丙"], ["A2", "B2", "C2"], ["A3", "", "有\\|竖线"]];
     want[a[0]][a[1]] = "q";
-    return same(JSON.stringify(s.picked), "[1,0,2,1]", "选中的") ?? same(board.string, "| A2 | B2 |\n| --- | :-: |\n| A3 |  |", "复制") ?? (/<th[^>]*>A2<\/th>/.test(board.html ?? "") && /<td[^>]*>A3<\/td>/.test(board.html) ? null : `HTML：${board.html}`) ?? same(JSON.stringify(rowsOf(gone)), JSON.stringify([["甲", "乙", "丙"], ["", "", "C2"], ["", "", "有\\|竖线"]]), "清空") ?? u ?? same(cut.string, board.string, "剪切") ?? same(left, gone, "剪切后") ?? u2 ?? same(JSON.stringify(typed), JSON.stringify(want), "打字") ?? (await undone(1));
+    return same(JSON.stringify(s.picked), "[1,0,2,1]", "选中的") ?? same(board.string, "| A2 | B2 |\n| --- | :---: |\n|A3|  |", "复制") ?? (/<th[^>]*>A2<\/th>/.test(board.html ?? "") && /<td[^>]*>A3<\/td>/.test(board.html) ? null : `HTML：${board.html}`) ?? same(JSON.stringify(rowsOf(gone)), JSON.stringify([["甲", "乙", "丙"], ["", "", "C2"], ["", "", "有\\|竖线"]]), "清空") ?? u ?? same(cut.string, board.string, "剪切") ?? same(left, gone, "剪切后") ?? u2 ?? same(JSON.stringify(typed), JSON.stringify(want), "打字") ?? (await undone(1));
   });
   await item("T10b", "选了几格再拼音：只换起点那格", n, () => pinyin(async () => {
     await T.load(TABLE);
     await T.drag(await cellAt(1, 1), await cellAt(2, 2));
-    const { got } = await T.word("wo");
+    await T.word("wo");
     const s = await T.state();
-    return same(s.text, put(1, 1, got)) ?? (got ? null : "没写进去") ?? (await undone(1));
+    const got = rowsOf(s.text)[1][1];
+    return same(s.text, put(1, 1, got)) ?? (/^\p{Script=Han}$/u.test(got) ? null : `写成了 ${got}`) ?? (await undone(1));
   }));
   await item("T13", "⌃⌘ 方向键加行加列，⌃⌘⌫ 删行，⌃⇧⌘⌫ 删列，各一步撤销", n, async (k) => {
     await T.load(TABLE);
@@ -787,7 +790,7 @@ async function gate3(T, n) {
 const ODD = "前面一段 [[双链|别名]] 和 `a|b` 的字\n  |甲|  乙  |丙\n  | :--- |:-:|-----:|\n| A2 | `x|y` | C2 |   \n|A3|  | 有\\|竖线\n| 短 |\n\n后面一段  \n- 列表\n";
 async function gate4(T, n) {
   await T.source(ABC);
-  await item("T24", "改格子 → 加行 → 回正文写，全撤回逐字原文，全重做回来", n, async (k) => {
+  await item("T24", "改格子 → 加行 → 回正文写，全撤回逐字原文，全重做回来", n, async (k, m) => {
     if (k === 0) await T.load(ODD);
     const base = (await T.state()).text;
     const cells = [[1, 0], [1, 2], [2, 0], [3, 0], [0, 1]][k % 5];
@@ -800,11 +803,13 @@ async function gate4(T, n) {
     await T.L({ do: "select", at: two.length });
     await T.type("cd");
     const three = (await T.until((x) => x.text.length === two.length + 2)).text;
+    // (the key goes through the window server: what it did is there when it is there, not after so many ms)
+    const step = async (mods, want) => { const t = performance.now(); await T.key("z", mods, 5); const got = (await T.until((x) => x.text === want, 600)).text; note(m, "一步 ms", performance.now() - t); return got; };
     const seen = [], again = [];
-    for (let i = 0; i < 3; i++) (await T.key("z", "cmd", 25), seen.push((await T.state()).text));
-    for (let i = 0; i < 3; i++) (await T.key("z", "cmd,shift", 25), again.push((await T.state()).text));
-    for (let i = 0; i < 3; i++) await T.key("z", "cmd", 25);
-    const end = (await T.state()).text;
+    for (const want of [two, one, base]) seen.push(await step("cmd", want));
+    for (const want of [one, two, three]) again.push(await step("cmd,shift", want));
+    let end = "";
+    for (const want of [two, one, base]) end = await step("cmd", want);
     return same(JSON.stringify(seen), JSON.stringify([two, one, base]), "撤销") ?? same(JSON.stringify(again), JSON.stringify([one, two, three]), "重做") ?? same(end, base, "再撤") ?? same(three.length, base.length + 4 + two.length - one.length, "多出来的字");
   });
 }

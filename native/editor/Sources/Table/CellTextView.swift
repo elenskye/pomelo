@@ -242,8 +242,13 @@ final class CellTextView: NSTextView {
     }
   }
 
-  func measuredHeight() -> CGFloat {
+  /// How high its row must be; `column`: in one that wide.
+  func measuredHeight(_ column: CGFloat? = nil) -> CGFloat {
     guard let layoutManager, let textContainer else { return theme.lineHeight() + 6 }
+    if let column, abs(column - TableGrid.pad * 2 - bounds.width) > 0.5 {
+      let (storage, layout, container) = TableMeasure.layout(string, width: column, attributes: TableGrid.attributes(theme, head: at?.row == 0))
+      return withExtendedLifetime(storage) { max(theme.lineHeight(), layout.usedRect(for: container).height, layout.extraLineFragmentUsedRect.maxY) } + 6
+    }
     layoutManager.ensureLayout(for: textContainer)
     return max(theme.lineHeight(), layoutManager.usedRect(for: textContainer).height, layoutManager.extraLineFragmentUsedRect.maxY) + 6
   }

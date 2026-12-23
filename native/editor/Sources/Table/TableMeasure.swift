@@ -19,6 +19,12 @@ final class TableMeasure {
     layout.ensureLayout(for: container)
     return (storage, layout, container)
   }
+  /// The column its longest line asks for.
+  static func width(_ words: String, _ theme: Theme, head: Bool) -> CGFloat {
+    let font = theme.body(bold: head)
+    let line = words.components(separatedBy: "\n").map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+    return min(theme.size * 24, ceil(line + TableGrid.pad * 2 + 2))
+  }
   func measure(_ p: ParsedText, _ block: Int, _ theme: Theme, preview: (column: Int, width: CGFloat)? = nil) -> TableGrid.Shape {
     let lines = p.blocks[block].lines
     let raw = lines.filter { $0 != lines.lowerBound + 1 }.map { i in
@@ -37,17 +43,16 @@ final class TableMeasure {
       words[s] = w
       return w
     } }
-    let fonts = [theme.body(bold: true), theme.body()]
     var w = columns.map { $0.width.map { CGFloat($0) * theme.size } ?? theme.size * 3 }
     for (r, row) in raw.enumerated() {
       for (c, s) in row.enumerated() where columns[c].width == nil {
         let k = WidthKey(raw: s, head: r == 0)
         let measured: CGFloat
         if let v = widths[k] { measured = v } else {
-          measured = text[r][c].components(separatedBy: "\n").map { ($0 as NSString).size(withAttributes: [.font: fonts[r == 0 ? 0 : 1]]).width }.max() ?? 0
+          measured = Self.width(text[r][c], theme, head: r == 0)
           widths[k] = measured
         }
-        w[c] = min(theme.size * 24, max(w[c], ceil(measured + TableGrid.pad * 2 + 2)))
+        w[c] = max(w[c], measured)
       }
     }
     if let preview, w.indices.contains(preview.column) { w[preview.column] = preview.width }
