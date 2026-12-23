@@ -355,4 +355,183 @@ func registerSystemTests() {
       try expect(q.t.recent.count == i && coloured() == i, "\(i): \(q.t.recent.count) \(coloured())")
     }
   }
+  for part in 0..<4 { check("random system \(part + 1)/4: storage written in places, ranges named, accessibility, deletes, undo") {
+    let start = "# 一\n甲 **乙** `丙` 丁\n$$x$$\n- 子\n  - 孙\n\n守甲\n8. 八\n3. 三\n守乙\n## 二\n\(table)\n中间 的 字\n| 1 | 2 |\n| - | - |\n![](a.png)\n1. 某\n2. 某\n# 三\n> [!TIP]\n> 提示\n```js\nlet a = 1\n```\n\(table)\n尾"
+    let guarded = "\n守甲\n8. 八\n3. 三\n守乙\n"
+    let bits = ["", "x", "字", "\n", "一\n二", "\n\n", "# T\n", "$$", "\(mark)", "1. 项\n", "**", "👩🏽‍💻", "e\u{301}"]
+    let deletes = ["deleteWordBackward:", "deleteWordForward:", "deleteToBeginningOfLine:", "deleteToEndOfLine:", "deleteToBeginningOfParagraph:", "deleteToEndOfParagraph:"].map { Selector(($0)) }
+    let moves = ["moveLeft:", "moveRight:", "moveUp:", "moveDown:", "moveRightAndModifySelection:", "moveDownAndModifySelection:"].map { Selector(($0)) }
+    /// A character of the view, a block of it, what a fold hides right before the next character, a block that isn't here.
+    enum Part { case char(unichar), block(Room, String, Bool), hidden(String), stranger }
+    let numbers = try! NSRegularExpression(pattern: "^([ \\t>]*)\\d+(?=[.)])", options: .anchorsMatchLines)
+    func plainly(_ s: String) -> String { numbers.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: s.utf16.count), withTemplate: "$11") }
+    func parts(_ r: Rig) -> [[Part]] {
+      let s = r.t.textStorage!, map = r.t.map
+      var out = (0..<s.length).map { d -> [Part] in
+        if let q = map.piece(at: d), let a = s.attribute(.attachment, at: d, effectiveRange: nil) as? Room { return [.block(a, r.d.text.substring(with: q.source), q.kind == .table)] }
+        return [.char((s.string as NSString).character(at: d))]
+      } + [[]]
+      for q in map.pieces where q.kind == .fold { out[map.display(q.source.location)].insert(.hidden(r.d.text.substring(with: q.source)), at: 0) }
+      return out
+    }
+    func text(_ p: [Part]) -> String {
+      var out: [unichar] = [], after = false
+      for x in p {
+        var s: [unichar], table = false
+        switch x {
+        case .char(let c): s = [c]
+        case .block(_, let m, let t): (s, table) = (Array(m.utf16), t)
+        case .hidden(let h): s = Array(h.utf16)
+        case .stranger: s = []
+        }
+        if after && s.first != 10 && !s.isEmpty || table && !out.isEmpty && out.last != 10 { out.append(10) }
+        out += s
+        if !s.isEmpty { after = table }
+      }
+      return String(utf16CodeUnits: out, count: out.count)
+    }
+    var taken = 0, refused = 0, between = 0, others = 0
+    for seed in stride(from: part, to: 40, by: 4) {
+      var g = Seeded(UInt64(seed + 9000)), trail: [String] = [], kept: [NSAttributedString] = []
+      let r = Rig(start, at: 0), s = r.t.textStorage!
+      r.drawing(["a.png": NSSize(width: 300, height: 120)])
+      r.settle()
+      for turn in 0..<100 {
+        r.now += Double.random(in: 0...1.2, using: &g)
+        let n = s.length, was = r.d.string, steps = (r.d.history.past.count, r.d.history.future.count)
+        // (whole characters: what a font has for half of one is the system's business)
+        func some() -> NSRange {
+          let a = Int.random(in: 0...n, using: &g), r = NSRange(location: a, length: Bool.random(using: &g) ? min(n - a, Int.random(in: 0...3, using: &g)) : Int.random(in: 0...min(n - a, 60), using: &g))
+          let c = (s.string as NSString).rangeOfComposedCharacterSequences(for: r)
+          return r.length == 0 ? NSRange(location: c.location, length: 0) : c
+        }
+        func what() -> String { "seed \(seed), \(turn): \(trail.suffix(4))\n    of \(was.debugDescription)" }
+        /// The text is what these edits of the view make of it, or (`must`: only where something is unsure) untouched.
+        func judge(_ edits: [(NSRange, [Part])], _ now: [[Part]], _ place: Place, unsure: Bool) throws {
+          var p = now
+          for (at, new) in edits { p.replaceSubrange(at.location..<NSMaxRange(at), with: at.length == 0 ? [] : []); if p.count > at.location { p[at.location] = new + p[at.location] } }
+          let want = text(p.flatMap { $0 })
+          if same(r.d.string, was) {
+            if !same(plainly(want), plainly(was)) {
+              refused += 1
+              try expect(unsure, "refused: \(what())")
+              try expect((r.t.window?.firstResponder === r.cell ? r.cell.place : r.t.place) == place, "the selection \(r.t.place) \(place): \(what())")
+            }
+            try expect(steps == (r.d.history.past.count, r.d.history.future.count), "the history: \(what())")
+          } else {
+            taken += 1
+            try equal(plainly(r.d.string), plainly(want), what())
+            // (a delete right after a delete is one step with it: that goes back further)
+            let end = r.d.string, own = r.d.history.past.count == steps.0 + 1
+            r.undo()
+            try expect(!own || same(r.d.string, was), "taken back: \(what())")
+            if own, r.t.window?.firstResponder === r.t { try equal(r.t.place, place, "the selection taken back: \(what())") }
+            r.redo()
+            try expect(same(r.d.string, end), "done again: \(what())")
+          }
+        }
+        // (where the character a block stands as is one of the text itself, which is which can be unsure)
+        let odd = was.contains(mark)
+        let now = parts(r), place = r.input === r.cell ? r.cell.place : r.t.place
+        switch Int.random(in: 0..<100, using: &g) {
+        case 0..<34:
+          var ranges: [NSRange] = []
+          for _ in 0..<Int.random(in: 1...3, using: &g) { let x = some(); if ranges.allSatisfy({ NSMaxRange(x) < $0.location || NSMaxRange($0) < x.location }) { ranges.append(x) } }
+          // (a list nobody touches between two of them; a block of another article that says it is the one here)
+          let list = r.t.map.display((was as NSString).range(of: guarded)), blocks = r.t.map.pieces.filter { $0.width == 1 }
+          if turn < 30, was.contains(guarded), list.location > 2, NSMaxRange(list) + 3 < n, Int.random(in: 0..<4, using: &g) > 0 {
+            ranges = [span(Int.random(in: 0..<list.location - 1, using: &g), 1), span(Int.random(in: NSMaxRange(list) + 1..<n - 1, using: &g), 1)].map { (s.string as NSString).rangeOfComposedCharacterSequences(for: $0) }
+          }
+          let other = Int.random(in: 0..<6, using: &g) == 0 ? blocks.randomElement(using: &g) : nil
+          if let q = other { ranges = [span(r.t.map.display(q.source.location), 1)] }
+          ranges.sort { $0.location > $1.location }
+          let rooms = now.flatMap { $0 }.compactMap { x -> Room? in if case .block(let a, _, _) = x { return a }; return nil }
+          var edits: [(NSRange, NSAttributedString)] = [], meant: [(NSRange, [Part])] = [], bare = false, stranger = false
+          for x in ranges {
+            var put = plain(bits.randomElement(using: &g)!)
+            if put.string == mark, turn % 5 != 0 { put = plain("y") }
+            switch Int.random(in: 0..<6, using: &g) {
+            case 0: put = s.attributedSubstring(from: x)
+            case 1: let m = NSMutableAttributedString(attributedString: s.attributedSubstring(from: x)); m.insert(plain("新"), at: Bool.random(using: &g) ? 0 : m.length); put = m
+            case 2: put = plain(s.attributedSubstring(from: x).string)
+            case 3: if let k = kept.randomElement(using: &g) { put = k }
+            default: break
+            }
+            if let q = other {
+              let foreign = NSMutableAttributedString(attributedString: s.attributedSubstring(from: x))
+              foreign.addAttribute(.attachment, value: Room(q.kind, q.source.location, NSSize(width: 90, height: 50)), range: span(0, 1))
+              put = foreign
+              others += 1
+            }
+            var list: [Part] = []
+            for i in 0..<put.length {
+              let c = (put.string as NSString).character(at: i), a = c == 0xFFFC ? put.attribute(.attachment, at: i, effectiveRange: nil) as? NSTextAttachment : nil
+              if let a {
+                if let b = rooms.first(where: { $0 === a }) { list.append(now[Int(r.t.map.display(b.at))].last!) } else { stranger = true; list.append(.stranger) }
+              } else { bare = bare || c == 0xFFFC; list.append(.char(c)) }
+            }
+            edits.append((x, put)); meant.append((x, list))
+          }
+          if Bool.random(using: &g) { kept.append(s.attributedSubstring(from: some())) }
+          trail.append("system \(edits.map { "\($0.0) \($0.1.string.debugDescription)" })")
+          let from = ranges.last!.location, to = NSMaxRange(ranges[0]), all = r.t.selectedRange()
+          let safe = r.t.map.display((was as NSString).range(of: guarded))
+          // (twice: a block that is still where it was, or in two of these)
+          var there: [ObjectIdentifier: Int] = [:]
+          for (d, p) in now.enumerated() where !ranges.contains(where: { NSLocationInRange(d, $0) }) { for case .block(let a, _, _) in p { there[ObjectIdentifier(a), default: 0] += 1 } }
+          for (_, p) in meant { for case .block(let a, _, _) in p { there[ObjectIdentifier(a), default: 0] += 1 } }
+          let folds = r.t.map.pieces.contains { $0.kind == .fold && r.t.map.display($0.source.location) >= from && r.t.map.display($0.source.location) < to }
+          // (two edits are told as one range, and that may reach on to the end of the line, where a fold is)
+          let end = NSMaxRange((s.string as NSString).paragraphRange(for: span(to, 0))), beside = ranges.count > 1 && r.t.map.pieces.contains { $0.kind == .fold && (to..<end).contains(r.t.map.display($0.source.location)) }
+          let short = r.t.map.source(all) != r.t.place.selection && from <= NSMaxRange(all) && to >= all.location
+          system(r, edits, once: Bool.random(using: &g), caret: Bool.random(using: &g) ? Int.random(in: 0...n, using: &g) : nil)
+          if stranger || folds || short || there.values.contains(where: { $0 > 1 }) { try expect(same(r.d.string, was), "taken: \(what())") }
+          try judge(meant, now, place, unsure: odd || bare || beside || stranger || folds || short || there.values.contains { $0 > 1 })
+          if safe.location != NSNotFound, was.contains(guarded), ranges.allSatisfy({ NSMaxRange($0) < safe.location || $0.location > NSMaxRange(safe) }) {
+            try expect(r.d.string.contains(guarded), "the list nobody touched: \(what())")
+            if !same(r.d.string, was), ranges.contains(where: { $0.location < safe.location }), ranges.contains(where: { $0.location > safe.location }) { between += 1 }
+          }
+        case 34..<48:
+          let x = some(), new = bits.randomElement(using: &g)!
+          trail.append("insert \(new.debugDescription) over \(x)")
+          if Bool.random(using: &g), !new.isEmpty { r.t.setMarkedText("p", selectedRange: NSRange(location: 1, length: 0), replacementRange: x); r.t.insertText(new, replacementRange: r.none) } else { r.t.insertText(new, replacementRange: x) }
+          if new.isEmpty, x.length == 0 { break }
+          var p = now
+          // (what a fold there hides opens and goes with it)
+          try judge([(x, new.utf16.map { .char($0) })], { for d in x.location..<NSMaxRange(x) { p[d] = p[d].filter { if case .hidden = $0 { return false }; return true } }; return p }(), place, unsure: odd || new.contains(mark))
+        case 48..<56:
+          r.window.makeFirstResponder(r.t)
+          let x = some(), new = bits.randomElement(using: &g)!
+          r.t.setAccessibilitySelectedTextRange(x)
+          trail.append("accessibility \(x) \(r.t.selectedRange()) \(new.debugDescription)")
+          let all = r.t.selectedRange(), now = parts(r), place = r.t.place
+          let folds = r.t.map.pieces.contains { $0.kind == .fold && r.t.map.display($0.source.location) >= all.location && r.t.map.display($0.source.location) < NSMaxRange(all) }
+          r.t.setAccessibilitySelectedText(new)
+          try judge([(all, new.utf16.map { .char($0) })], now, place, unsure: folds || r.t.map.source(all) != place.selection || odd || new.contains(mark))
+        case 56..<68:
+          let k = deletes.randomElement(using: &g)!, empty = r.input.selectedRange().length == 0, blocks = r.t.map.tables.map { r.d.text.substring(with: $0.source) }
+          trail.append("\(k) at \(r.t.place)")
+          let body = r.input === r.t
+          r.key(k)
+          if empty, body { for b in blocks { try expect(r.d.string.contains(b), "a table went: \(what())") } }
+        case 68..<74: let k = moves.randomElement(using: &g)!; trail.append("\(k)"); r.key(k)
+        case 74..<80: let x = some(); trail.append("select \(x)"); r.window.makeFirstResponder(r.t); r.t.setSelectedRange(x)
+        case 80..<82: trail.append("all"); r.window.makeFirstResponder(r.t); r.t.selectAll(nil)
+        case 82..<87: let at = r.d.parsed.starts.randomElement(using: &g)!; trail.append("fold \(at)"); r.editor.toggleFold(at: at)
+        case 87..<89: trail.append("keyboard away"); r.window.makeFirstResponder(nil); r.t.showMarks()
+        case 89..<92: if let q = r.t.map.tables.randomElement(using: &g) { trail.append("cell"); r.editor.tables.go(CellPlace(table: q.source.location, row: 0, column: 0)) }
+        case 92..<97: trail.append("undo"); r.undo()
+        default: trail.append("redo"); r.redo()
+        }
+        try expect(!r.t.pending, "something is left: \(what())")
+        r.settle()
+        do { try r.check("seed \(seed), \(turn)") } catch let f as Failure { throw Failure(what: f.what + "\n    after \(what())") }
+      }
+      while r.d.history.canUndo { r.undo() }
+      try equal(r.d.string, start, "seed \(seed): all undone")
+      r.settle()
+      try r.check("seed \(seed), undone")
+    }
+    try expect(taken > 100 && refused > 5 && between > 10 && others > 10, "\(taken) taken, \(refused) refused, \(between) round the list, \(others) of another article")
+  } }
 }
