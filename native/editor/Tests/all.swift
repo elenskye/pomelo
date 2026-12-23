@@ -8,4 +8,6 @@ func registerAll() {
   registerRenderTests()
   registerBarTests()
   registerRoomTests()
+  registerFoldTests()
+  registerViewTests()
 }

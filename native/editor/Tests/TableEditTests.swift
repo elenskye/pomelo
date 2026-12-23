@@ -3,7 +3,7 @@ import Foundation
 
 private final class TableEditView: DocumentView {
   var changes: [(Range<Int>, Place?)] = []
-  func documentChanged(_ lines: Range<Int>, place: Place?) { changes.append((lines, place)) }
+  func documentChanged(_ lines: Range<Int>, place: Place?, by step: TextStep) { changes.append((lines, place)) }
 }
 
 private func applyTableEdit(_ source: String, _ change: TableChange?, _ expected: String, _ before: Place, _ cell: CellPlace?, at: Int? = nil) throws {

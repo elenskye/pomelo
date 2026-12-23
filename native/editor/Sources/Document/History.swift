@@ -29,6 +29,8 @@ struct Change: Equatable {
 }
 
 struct Step {
+  /// Its number: a run of typing stays one step.
+  var id: Int
   var changes: [Change]
   var before: Place
   var after: Place
@@ -43,6 +45,7 @@ struct History {
 
   private(set) var past: [Step] = []
   private(set) var future: [Step] = []
+  private var made = 0
   /// The run still being written: past.last while it is open.
   private var open: (kind: EditKind, count: Int, at: TimeInterval)?
   private var keyAt: TimeInterval?
@@ -70,7 +73,8 @@ struct History {
       past[past.count - 1] = last
       open = (kind, run.count + written.count, now)
     } else {
-      past.append(Step(changes: changes, before: before, after: after))
+      made += 1
+      past.append(Step(id: made, changes: changes, before: before, after: after))
       if past.count > Self.limit { past.removeFirst() }
       open = kind == .other || newline ? nil : (kind, written.count, now)
     }

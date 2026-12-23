@@ -10,6 +10,8 @@ extension NSAttributedString.Key {
   static let pmAtom = NSAttributedString.Key("pm.atom")
   /// The whole run is one stop for the caret (the value tells two next to each other apart).
   static let pmUnit = NSAttributedString.Key("pm.unit")
+  /// The font of the line's plain words: its baseline goes by that whatever stands first in it.
+  static let pmLine = NSAttributedString.Key("pm.line")
 }
 
 final class AtomBox: NSObject {
@@ -104,7 +106,7 @@ struct Styler {
     } else {
       // a footnote keeps its label, a rule its line
       let kept: Bool
-      switch line.kind { case .footnote, .rule: kept = true; default: kept = false }
+      switch line.kind { case .footnote, .rule: kept = true; case .image, .embed: kept = line.quote != nil; default: kept = false }
       for m in line.marks { mark(m, shown: kept || own || reveal.shows(NSRange(location: start, length: line.length))) }
     }
     if let q = line.quote { mark(q, shown: own) }
@@ -165,6 +167,6 @@ struct Styler {
     s.minimumLineHeight = height
     s.maximumLineHeight = height
     s.lineBreakStrategy = []
-    return [.font: font, .foregroundColor: colour, .paragraphStyle: s]
+    return [.font: font, .pmLine: font, .foregroundColor: colour, .paragraphStyle: s]
   }
 }

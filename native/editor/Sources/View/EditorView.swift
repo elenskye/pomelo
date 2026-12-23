@@ -19,6 +19,7 @@ final class EditorView: NSScrollView {
   private func editingChanged() {
     text.isEditable = !frozen && !readOnly
     tables.cell.isEditable = text.isEditable
+    text.frozen = frozen
     document.locked = !text.isEditable
     if !text.isEditable {
       tables.cancelGestures()
@@ -96,6 +97,20 @@ final class EditorView: NSScrollView {
     tables.leave(discard: true)
     tables.cancelGestures(resetScroll: true)
     document.load(s)
+  }
+
+  /// The lines folded, by where they start in the text. Setting takes those that can be.
+  var folds: [Int] {
+    get { text.folds }
+    set { text.fold(newValue) }
+  }
+  /// Folds or opens the line `at` is on. False: nothing to fold there.
+  @discardableResult func toggleFold(at: Int) -> Bool { text.toggleFold(at: at) }
+  /// Every heading (and only them); all open again when they were folded already.
+  func foldAll() {
+    let p = document.parsed
+    let heads = p.lines.indices.filter { if case .heading = p.lines[$0].kind { return hiddenLines(p, $0) != nil }; return false }.map { p.starts[$0] }
+    text.fold(heads.allSatisfy(Set(folds).contains) ? [] : heads)
   }
 
   /// True: it was one of those.

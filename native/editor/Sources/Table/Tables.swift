@@ -1,4 +1,4 @@
-// Tables in the text: each is one attachment there (TableRoom) with a TableGrid lying over it; at most one cell in the whole
+// Tables in the text: each is one attachment there (`Room`) with a TableGrid lying over it; at most one cell in the whole
 // article has a text view (CellTextView), moved to the cell being written.
 import AppKit
 
@@ -19,9 +19,7 @@ final class Tables {
     body.tablesChanged = { [unowned self] in self.lay() }
     body.enterCell = { [unowned self] p in self.enter(p) }
     body.leaveCell = { [unowned self] in self.leave() }
-    body.documentChanged(0..<body.document.parsed.lines.count, place: nil)
-    body.resizeTables()
-    lay()
+    resize()
   }
 
   private let measure = TableMeasure()
@@ -55,7 +53,7 @@ final class Tables {
 
   /// One grid per table, over its room; the cell's text view stays in the grid it is in.
   func lay() {
-    let pieces = body.map.pieces
+    let pieces = body.map.tables
     while grids.count > pieces.count { grids.removeLast().removeFromSuperview() }
     while grids.count < pieces.count {
       let g = TableGrid(self)
@@ -63,14 +61,21 @@ final class Tables {
       body.addSubview(g)
     }
     for (g, q) in zip(grids, pieces) {
-      g.show(shape(q.block), q.source.location, body.styler.theme)
+      g.show(shape(body.document.parsed.lines[q.lines.lowerBound].block!), q.source.location, body.styler.theme)
       g.frame = body.tableFrame(q)
     }
     positionCell()
   }
+  /// The words round them moved.
+  func follow() {
+    for (g, q) in zip(grids, body.map.tables) {
+      let f = body.tableFrame(q)
+      if g.frame != f { g.frame = f }
+    }
+  }
   func positionCell() {
     if let a = active {
-      guard let q = body.map.pieces.firstIndex(where: { $0.source.location == a.place.table }), let r = grids[q].rect(a.place.row, a.place.column) else { leave(); return }
+      guard let q = body.map.tables.firstIndex(where: { $0.source.location == a.place.table }), let r = grids[q].rect(a.place.row, a.place.column) else { leave(); return }
       active = (grids[q], a.place)
       if cell.superview !== grids[q] { grids[q].addSubview(cell, positioned: .below, relativeTo: nil) }
       cell.frame = r.insetBy(dx: TableGrid.pad, dy: 0)
@@ -88,7 +93,7 @@ final class Tables {
   func enter(_ p: Place, all: Bool = false) {
     guard let c = p.cell else { return }
     guard cell.endComposing() else { return }
-    guard let i = body.map.pieces.firstIndex(where: { $0.source.location == c.table }), let s = spot(c) else {
+    guard let i = body.map.tables.firstIndex(where: { $0.source.location == c.table }), let s = spot(c) else {
       leave()
       return body.go(Place(selection: p.selection, backward: p.backward))
     }
@@ -243,7 +248,7 @@ final class Tables {
     let n = size(of: c.table)
     let index = c.row * n.columns + c.column + (forward ? 1 : -1)
     if index < 0 || index >= n.rows * n.columns {
-      guard let q = body.map.pieces.first(where: { $0.source.location == c.table }) else { return }
+      guard let q = body.map.table(c.table) else { return }
       out(forward ? NSMaxRange(q.source) : q.source.location)
       return
     }
@@ -266,7 +271,7 @@ final class Tables {
     body.goalX = x
   }
   func vertical(_ down: Bool, x: CGFloat) {
-    guard cell.endComposing(), let c = active?.place, let q = body.map.pieces.first(where: { $0.source.location == c.table }) else { return }
+    guard cell.endComposing(), let c = active?.place, let q = body.map.table(c.table) else { return }
     let row = c.row + (down ? 1 : -1)
     body.document.history.cut()
     if row >= 0 && row < size(of: c.table).rows { verticalInto(c.table, row: row, x: x, down: down); return }
@@ -318,7 +323,7 @@ final class Tables {
     return cell.board.writeObjects([item])
   }
   func selectBody(_ table: Int, down: Bool, point: NSPoint) {
-    guard let q = body.map.pieces.first(where: { $0.source.location == table }) else { return }
+    guard let q = body.map.table(table) else { return }
     let edge = body.map.display(down ? q.source.location : NSMaxRange(q.source))
     let target = body.place(at: point).0
     guard leave() else { return }

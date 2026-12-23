@@ -2,10 +2,21 @@
 // it and hand it edits; what they show is rebuilt from it. What an IME is composing is not in it until it is committed.
 import Foundation
 
+/// How the text became what it is, for what a view keeps by place in it (its folds): the changes in the order they were
+/// made (taking a step back they are its own, turned round), and which step they are.
+enum TextStep {
+  case nothing
+  case edit([Change], Int)
+  case back([Change], Int)
+  case again([Change], Int)
+  /// Another text.
+  case load
+}
+
 protocol DocumentView: AnyObject {
   /// The text changed: `lines` are the new numbers of the lines parsed again (those outside only moved), `place` where the
   /// caret belongs now (nil: where it is).
-  func documentChanged(_ lines: Range<Int>, place: Place?)
+  func documentChanged(_ lines: Range<Int>, place: Place?, by step: TextStep)
 }
 
 final class EditorDocument {
@@ -31,7 +42,7 @@ final class EditorDocument {
     var changes = [Change(at: e.range.location, old: text.substring(with: e.range), new: e.text)]
     if same(changes[0].old, e.text) {
       history.cut()
-      view?.documentChanged(0..<0, place: Place(selection: e.selection, backward: backward, cell: cell))
+      view?.documentChanged(0..<0, place: Place(selection: e.selection, backward: backward, cell: cell), by: .nothing)
       return
     }
     var lines = parsed.replace(e.range, with: e.text)
@@ -53,7 +64,7 @@ final class EditorDocument {
     let after = Place(selection: sel, backward: backward, cell: cell)
     history.record(changes, kind, before: before, after: after, dot: e.range.location > 0 && text.character(at: e.range.location - 1) == 0x2E, now: clock())
     revision += 1
-    view?.documentChanged(lines, place: after)
+    view?.documentChanged(lines, place: after, by: .edit(changes, history.past.last?.id ?? 0))
   }
 
   func undo() { if !locked { travel(history.undo(), back: true) } }
@@ -62,12 +73,10 @@ final class EditorDocument {
   private func travel(_ step: Step?, back: Bool) {
     guard let step else { return }
     var lines: Range<Int>?
-    for c in back ? step.changes.reversed() : step.changes {
-      let was = back ? c.new : c.old
-      lines = replace(NSRange(location: c.at, length: was.utf16.count), back ? c.old : c.new, and: lines)
-    }
+    let changes = back ? step.changes.reversed().map { Change(at: $0.at, old: $0.new, new: $0.old) } : step.changes
+    for c in changes { lines = replace(NSRange(location: c.at, length: c.old.utf16.count), c.new, and: lines) }
     revision += 1
-    view?.documentChanged(lines ?? 0..<0, place: back ? step.before : step.after)
+    view?.documentChanged(lines ?? 0..<0, place: back ? step.before : step.after, by: back ? .back(changes, step.id) : .again(changes, step.id))
   }
 
   /// Another text altogether (another article, one changed outside): the history starts afresh.
@@ -75,7 +84,7 @@ final class EditorDocument {
     parsed = ParsedText(text)
     history.clear()
     revision += 1
-    view?.documentChanged(0..<parsed.lines.count, place: Place(selection: NSRange(location: 0, length: 0)))
+    view?.documentChanged(0..<parsed.lines.count, place: Place(selection: NSRange(location: 0, length: 0)), by: .load)
   }
 
   /// One replacement; the lines parsed again, together with `before` (those of the step's earlier ones, counted as the lines
@@ -101,11 +110,11 @@ extension EditorDocument {
     }
     guard let lines else {
       history.cut()
-      view?.documentChanged(0..<0, place: c.place)
+      view?.documentChanged(0..<0, place: c.place, by: .nothing)
       return
     }
     history.record(changes, .other, before: before, after: c.place, now: clock())
     revision += 1
-    view?.documentChanged(lines, place: c.place)
+    view?.documentChanged(lines, place: c.place, by: .edit(changes, history.past.last?.id ?? 0))
   }
 }

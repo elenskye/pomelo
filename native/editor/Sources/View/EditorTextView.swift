@@ -5,6 +5,8 @@
 //   storage, the selection or the attributes.
 // - Everything else (↩, Tab, ⌫, paste, a format) is an edit of the document, shown by `documentChanged`: only the lines
 //   parsed again are compared and restyled.
+// - What is shown changes in one place, `rebuild`, whatever the reason (the text, a fold, a preview opening, a size). Where
+//   the view is meanwhile not to be touched (`held`) the reasons that aren't the text wait for `flush`.
 // - Marks show where the caret is (`Reveal`); an atom (a heading's `## `, a list's marker, a link's address) is one stop.
 //   Every caret move goes through `place` / `settleSelection`; the vertical ones remember the column they started in.
 import AppKit
@@ -14,6 +16,13 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   var styler = Styler()
   private(set) var map = DisplayMap()
   private(set) var reveal = Reveal()
+  /// Counts what is shown, as the revision counts the text: places in the view from before mean nothing now.
+  private(set) var displayVersion = 0
+  /// The lines folded.
+  private var folding = Folding()
+  var folds: [Int] { folding.at }
+  /// The line the mouse is on, if it can be folded.
+  var hovered: Int? { didSet { if hovered != oldValue { needsDisplay = true } } }
   let layout = EditorLayout()
   /// The tables' views (Table/), kept in step after each layout.
   var tablesChanged: (() -> Void)?
@@ -41,6 +50,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// The end of the selection that moves, in the view; the other one stays.
   private(set) var head = 0
   private(set) var anchor = 0
+  /// The selection ends where the article does, and that is in a fold: what it hides is selected too.
+  private var through = false
   var goalX: CGFloat?
   weak var tables: Tables?
   /// We are putting text or a selection in ourselves.
@@ -66,6 +77,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     layout.addTextContainer(container)
     super.init(frame: NSRect(x: 0, y: 0, width: theme.width, height: 400), textContainer: container)
     storage.delegate = self
+    layout.view = self
     document.view = self
     isVerticallyResizable = true
     isHorizontallyResizable = false
@@ -92,7 +104,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     usesFindBar = false
     drawsBackground = false
     textContainerInset = NSSize(width: 0, height: 10)
-    documentChanged(0..<document.parsed.lines.count, place: nil)
+    folding.at = marked()
+    documentChanged(0..<document.parsed.lines.count, place: nil, by: .nothing)
   }
   required init?(coder: NSCoder) { fatalError() }
   override init(frame: NSRect, textContainer: NSTextContainer?) { fatalError() }
@@ -105,23 +118,29 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// The selection in the text (while composing: where that began).
   var place: Place {
     if unsettled != nil, let before { return before }
-    let s = selectedRange()
-    return Place(selection: map.source(s), backward: s.length > 0 && head == s.location)
+    return Place(selection: source, backward: selectedRange().length > 0 && head == selectedRange().location)
+  }
+  private var source: NSRange {
+    let r = selectedRange(), s = map.source(r)
+    guard through, r.length > 0, NSMaxRange(r) == length, let q = map.pieces.last, q.kind == .fold, NSMaxRange(q.source) == document.text.length else { return s }
+    return NSRange(location: s.location, length: document.text.length - s.location)
   }
 
   /// Put the caret there (offsets in the text).
   func go(_ p: Place) {
     if typing == 0, ours == 0, unsettled != nil { settle() }
+    if unfold(folding.around(p.selection, document.parsed)) { rebuild(0..<0, place) }
     if p.cell != nil, let enterCell { return enterCell(p) }
     guard leaveCell?() != false else { return }
     if window?.firstResponder !== self, window?.firstResponder is CellTextView { window?.makeFirstResponder(self) }
     let r = map.display(p.selection)
-    select(from: p.backward ? NSMaxRange(r) : r.location, to: p.backward ? r.location : NSMaxRange(r))
+    select(from: p.backward ? NSMaxRange(r) : r.location, to: p.backward ? r.location : NSMaxRange(r), through: r.length > 0 && NSMaxRange(p.selection) == document.text.length)
   }
 
   /// Ours: `anchor` stays, `head` moves.
-  private func select(from a: Int, to h: Int, affinity: NSSelectionAffinity = .downstream, keepGoal: Bool = false) {
+  private func select(from a: Int, to h: Int, affinity: NSSelectionAffinity = .downstream, keepGoal: Bool = false, through: Bool = false) {
     let g = goalX
+    self.through = through
     ours += 1
     (anchor, head) = (a, h)
     super.setSelectedRanges([NSValue(range: NSRange(location: min(a, h), length: abs(a - h)))], affinity: affinity, stillSelecting: false)
@@ -134,6 +153,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
     guard ours == 0 else { return }
     goalX = nil
+    through = false
     let r = selectedRange()
     // the system moved one end (its own keys that extend, a drag): the other is the anchor
     if r.length > 0, r.location == anchor { head = NSMaxRange(r) } else if r.length > 0, NSMaxRange(r) == anchor { head = r.location } else { (anchor, head) = (r.location, NSMaxRange(r)) }
@@ -178,37 +198,23 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   // MARK: marks
 
-  private func wantedReveal() -> Reveal {
-    guard window?.firstResponder === self, window?.isKeyWindow != false else { return Reveal() }
-    let s = map.source(selectedRange())
+  /// With the caret at `at`.
+  private func wantedReveal(_ at: Place) -> Reveal {
+    guard at.cell == nil, window?.firstResponder === self, window?.isKeyWindow != false else { return Reveal() }
+    let s = at.selection
     let ends = s.length == 0 ? [s.location] : [s.location, NSMaxRange(s)]
-    return Reveal(ends: ends, block: document.parsed.lines[document.parsed.lineIndex(at: map.source(head))].block)
+    return Reveal(ends: ends, block: document.parsed.lines[document.parsed.lineIndex(at: at.backward ? s.location : NSMaxRange(s))].block)
   }
 
-  /// The lines whose marks can differ between two reveals are the ones the ends were and are in, and the block's.
   func showMarks() {
-    let want = wantedReveal()
-    guard want != reveal else { return }
-    let p = document.parsed
-    var lines = IndexSet()
-    for r in [reveal, want] {
-      for e in r.ends where e <= p.string.length { lines.insert(p.lineIndex(at: e)) }
-    }
-    for b in Set([reveal.block, want.block]) where reveal.block != want.block {
-      if let b, b < p.blocks.count { lines.insert(integersIn: p.blocks[b].lines) }
-    }
-    reveal = want
-    ours += 1
-    textStorage!.beginEditing()
-    for i in lines { restyle(i) }
-    textStorage!.endEditing()
-    ours -= 1
+    guard !held, !frozen else { late = true; return }
+    let at = place
+    if wantedReveal(at) != reveal { rebuild(0..<0, at) }
   }
 
   /// Give line `i` its look, touching only the characters whose look differs.
   private func restyle(_ i: Int) {
     let p = document.parsed
-    if case .table? = p.lines[i].block.map({ p.blocks[$0].kind }) { return }
     let at = map.display(p.starts[i])
     let (runs, base) = styler.runs(p, i, reveal)
     for r in runs { put(r.attributes, NSRange(location: at + r.range.location, length: r.range.length)) }
@@ -235,110 +241,245 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   // MARK: the document → the view
 
+  /// What is shown was made from a text this long, these lines folded, these previews open, the marks of these lines showing.
+  private var made = (length: 0, lines: 0, folds: [Int](), open: Set<Int>(), ends: IndexSet(), block: nil as Range<Int>?)
   private var shownRevision = -1
-  func documentChanged(_ lines: Range<Int>, place: Place?) {
+  /// Nothing here may touch the storage or the selection: the system is writing in it, or the mouse is selecting.
+  private var held: Bool { hasMarkedText() || unsettled != nil || tracking || typing > 0 }
+  private var tracking = false
+  /// The article is being left: only its text may still be shown anew.
+  var frozen = false { didSet { if !frozen { flush() } } }
+  /// Something was to be shown differently while it could not be.
+  private var late = false
+  private func flush() {
+    guard late, !held, !frozen else { return }
+    late = false
+    rebuild(0..<0, place, sizes: true)
+  }
+
+  func documentChanged(_ lines: Range<Int>, place: Place?, by step: TextStep) {
     if shownRevision != document.revision {
       shownRevision = document.revision
       tables?.cancelGestures()
     }
-    let p = document.parsed
-    let s = textStorage!
-    let old = map
-    map = DisplayMap(p)
+    let at = place ?? self.place
+    if case .load = step { folding = Folding(at: marked()) } else { folding.apply(step, document.parsed) }
     unsettled = nil
     before = nil
-    ours += 1
-    if !lines.isEmpty {
-      // whole tables: a table is one character, whichever of its lines changed
-      var from = lines.lowerBound, to = lines.upperBound
-      for i in [from, max(from, to - 1), min(to, p.lines.count - 1)] {
-        if let b = p.lines[i].block, p.blocks[b].kind == .table, p.blocks[b].lines.overlaps(from..<max(to, from + 1)) || p.blocks[b].lines.lowerBound < from {
-          from = min(from, p.blocks[b].lines.lowerBound)
-          to = max(to, p.blocks[b].lines.upperBound)
-        }
-      }
-      // the storage before `from` and after `to` is as it was
-      let start = old.display(p.starts[from])
-      let tail = p.string.length == 0 ? 0 : map.display(p.string.length, after: true) - map.display(NSMaxRange(p.lineRange(to - 1)), after: true)
-      let have = NSRange(location: start, length: max(0, s.length - tail - start))
-      let want = piece(p, from..<to)
-      s.beginEditing()
-      let now = s.string as NSString
-      // only what differs is replaced: the system keeps its layout and an attachment its view
-      let (a, b) = common(now.substring(with: have) as NSString, want)
-      if a < have.length - b || a < want.length - b {
-        s.replaceCharacters(in: NSRange(location: have.location + a, length: have.length - a - b), with: want.substring(with: NSRange(location: a, length: want.length - a - b)))
-      }
-      reveal = Reveal()
-      var i = from
-      while i < to {
-        if let b = p.lines[i].block, p.blocks[b].kind == .table {
-          putTable(b)
-          i = p.blocks[b].lines.upperBound
-        } else {
-          restyle(i)
-          i += 1
-        }
-      }
-      s.endEditing()
-    }
-    ours -= 1
-    nameRooms()
+    if place != nil { _ = unfold(folding.around(at.selection, document.parsed)) }
+    rebuild(lines, at)
     if let place { go(place) }
     showMarks()
+    flush()
     tablesChanged?()
     changed?()
     if let place, place.cell == nil { scrollRangeToVisible(NSRange(location: head, length: 0)) }
   }
 
-  /// What the view shows for these lines.
-  private func piece(_ p: ParsedText, _ lines: Range<Int>) -> NSString {
-    var out = ""
-    var i = lines.lowerBound
-    while i < lines.upperBound {
-      if i > lines.lowerBound { out += "\n" }
-      if let b = p.lines[i].block, p.blocks[b].kind == .table {
-        out += "\u{FFFC}"
-        i = p.blocks[b].lines.upperBound
-      } else {
-        out += p.string.substring(with: p.lineRange(i))
-        i += 1
+  /// The only way to what is shown: made from the text, the folds and where the caret is (`at`, in the text), and only what
+  /// differs from what stands there is touched. `lines`: those parsed again (none: the text is the same). `sizes`: a block's
+  /// size may have changed. `anchored`: the words at the top of the window stay where they are.
+  private func rebuild(_ lines: Range<Int>, _ at: Place, sizes: Bool = false, anchored: Bool = true) {
+    let p = document.parsed, s = textStorage!, old = map, was = made
+    let more = (length: p.string.length - was.length, lines: p.lines.count - was.lines)
+    // a line's number and a place in the text, from before the change to after it (in what was parsed again: its edges)
+    let edge = lines.upperBound - more.lines
+    func moved(_ r: Range<Int>) -> Range<Int> {
+      if lines.isEmpty { return r }
+      let a = r.lowerBound < lines.lowerBound ? r.lowerBound : r.lowerBound >= edge ? r.lowerBound + more.lines : lines.lowerBound
+      let b = r.upperBound <= lines.lowerBound ? r.upperBound : r.upperBound >= edge ? r.upperBound + more.lines : lines.upperBound
+      return a..<max(a, b)
+    }
+    let want = wantedReveal(at)
+    let folded = folding.at.map { p.lineIndex(at: $0) }
+    let open = Set(want.ends.compactMap { previewLines(p, p.lineIndex(at: $0))?.lowerBound })
+    if !lines.isEmpty || folded != was.folds || open != was.open { map = DisplayMap(p, folds: folded, open: open) }
+    let now = map
+
+    // where the two differ, in lines
+    func whole(_ q: DisplayMap.Piece) -> Range<Int> { q.kind == .fold ? q.lines.lowerBound - 1..<q.lines.upperBound : q.lines }
+    var spots: [Range<Int>] = lines.isEmpty ? [] : [lines]
+    if now != old || !lines.isEmpty {
+      var blocks: [(lines: Range<Int>, whole: Range<Int>)] = now.pieces.map { ($0.lines, whole($0)) }
+      var i = 0
+      for var q in old.pieces {
+        let there = moved(whole(q))
+        blocks.append((moved(q.lines), there))
+        if !lines.isEmpty, q.lines.lowerBound >= edge {
+          q.lines = q.lines.lowerBound + more.lines..<q.lines.upperBound + more.lines
+          q.source.location += more.length
+        } else if !lines.isEmpty, q.lines.upperBound > lines.lowerBound {
+          spots.append(there)
+          continue
+        }
+        while i < now.pieces.count, now.pieces[i].source.location < q.source.location { spots.append(whole(now.pieces[i])); i += 1 }
+        if i < now.pieces.count, now.pieces[i] == q { i += 1 } else { spots.append(there) }
+      }
+      while i < now.pieces.count { spots.append(whole(now.pieces[i])); i += 1 }
+      // never a part of a block
+      spots = joined(spots)
+      while true {
+        let grown = joined(spots.map { r in blocks.reduce(r) { $1.lines.overlaps($0) ? min($0.lowerBound, $1.whole.lowerBound)..<max($0.upperBound, $1.whole.upperBound) : $0 } })
+        if grown == spots { break }
+        spots = grown
       }
     }
-    return out as NSString
+
+    // whose look differs: those, and the lines whose marks showed or show now
+    var ends = IndexSet(), look = IndexSet()
+    for e in want.ends { ends.insert(p.lineIndex(at: e)) }
+    let block = want.block.map { p.blocks[$0].lines }
+    for r in spots { look.insert(integersIn: r) }
+    if want != reveal || !lines.isEmpty {
+      look.formUnion(ends)
+      for i in was.ends { look.insert(integersIn: moved(i..<i + 1)) }
+      let before = was.block.map(moved)
+      if before != block { for r in [before, block] { if let r { look.insert(integersIn: r) } } }
+    }
+    reveal = want
+    made = (p.string.length, p.lines.count, folded, open, ends, block)
+    let rooms = now.pieces.filter { $0.width == 1 && (look.intersects(integersIn: $0.lines) || sizes && room(now.display($0.source.location))?.size != size($0)) }
+    if look.isEmpty, rooms.isEmpty { return }
+
+    let shows = !spots.isEmpty || !rooms.isEmpty
+    if shows { displayVersion += 1 }
+    let top = shows && anchored && lines.isEmpty ? topWords(old) : nil
+    let affinity = selectionAffinity
+    // (what the system typed is in the storage already)
+    let typed = s.length - old.shown(was.length)
+    ours += 1
+    s.beginEditing()
+    for r in spots.reversed() {
+      let a = p.starts[r.lowerBound], b = NSMaxRange(p.lineRange(r.upperBound - 1))
+      let after = !lines.isEmpty && r.lowerBound >= lines.upperBound, past = !lines.isEmpty && r.upperBound >= lines.upperBound
+      let from = old.display(after ? a - more.length : a) + (after ? typed : 0)
+      let to = old.display(past ? b - more.length : b, after: true) + (past ? typed : 0)
+      let have = NSRange(location: from, length: max(0, to - from)), text = now.text(p.string, a, b)
+      // only what differs is replaced: the system keeps its layout and an attachment its view
+      let (x, y) = common((s.string as NSString).substring(with: have) as NSString, text)
+      if x < have.length - y || x < text.length - y {
+        s.replaceCharacters(in: NSRange(location: from + x, length: have.length - x - y), with: text.substring(with: NSRange(location: x, length: text.length - x - y)))
+      }
+    }
+    for i in look where now.piece(line: i) == nil { restyle(i) }
+    for q in rooms { putRoom(q) }
+    s.endEditing()
+    for q in now.pieces { room(now.display(q.source.location))?.at = q.source.location }
+    if !spots.isEmpty {
+      let r = now.display(at.selection)
+      (anchor, head) = at.backward ? (NSMaxRange(r), r.location) : (r.location, NSMaxRange(r))
+      through = r.length > 0 && NSMaxRange(at.selection) == p.string.length
+      super.setSelectedRanges([NSValue(range: r)], affinity: affinity, stillSelecting: false)
+    }
+    ours -= 1
+    if let top { putBack(top) }
+    // (marks that show may take a line more)
+    if lines.isEmpty { if shows { tablesChanged?() } else { tables?.follow() } }
+  }
+  private func joined(_ a: [Range<Int>]) -> [Range<Int>] {
+    var out: [Range<Int>] = []
+    for r in a.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+      if let l = out.last, r.lowerBound < l.upperBound { out[out.count - 1] = l.lowerBound..<max(l.upperBound, r.upperBound) } else { out.append(r) }
+    }
+    return out
+  }
+
+  /// The first line of words in the window: where it is in the text, and how far under the window's top. nil: the window is
+  /// at the article's top, and stays there.
+  private func topWords(_ map: DisplayMap) -> (at: Int, gap: CGFloat)? {
+    guard let clip = enclosingScrollView?.contentView, clip.bounds.minY > 0, length > 0 else { return nil }
+    let y = clip.bounds.minY - textContainerOrigin.y
+    var g = layout.glyphIndex(for: NSPoint(x: 0, y: max(0, y)), in: textContainer!)
+    while g < layout.numberOfGlyphs {
+      var r = NSRange()
+      let line = layout.lineFragmentRect(forGlyphAt: g, effectiveRange: &r)
+      if line.minY > y + clip.bounds.height { break }
+      let d = layout.characterIndexForGlyph(at: r.location)
+      if line.minY >= y, room(d) == nil { return (map.source(d), line.minY - y) }
+      g = NSMaxRange(r)
+    }
+    return nil
+  }
+  private func putBack(_ top: (at: Int, gap: CGFloat)) {
+    guard let clip = enclosingScrollView?.contentView, length > 0 else { return }
+    layout.ensureLayout(for: textContainer!)
+    let g = layout.glyphIndexForCharacter(at: min(map.display(top.at), length - 1))
+    let y = max(0, layout.lineFragmentRect(forGlyphAt: g, effectiveRange: nil).minY - top.gap + textContainerOrigin.y)
+    if abs(y - clip.bounds.minY) > 0.5 { scroll(NSPoint(x: clip.bounds.minX, y: y)) }
+  }
+
+  // MARK: folds
+
+  private func marked() -> [Int] { markedFolds(document.parsed).filter { hiddenLines(document.parsed, $0) != nil }.map { document.parsed.starts[$0] } }
+  private func unfold(_ lines: [Int]) -> Bool {
+    guard !lines.isEmpty else { return false }
+    folding.at.removeAll { lines.contains($0) }
+    return true
+  }
+  /// What `r` of the text would take out of folds shows first. True: something was folded there.
+  private func unfoldAcross(_ r: NSRange) -> Bool {
+    guard !map.folds(in: r).isEmpty, unfold(folding.across(r, document.parsed)) else { return false }
+    rebuild(0..<0, place)
+    return true
+  }
+  /// Exactly these lines (where they start in the text) are folded; what can't be is left out. A caret in what is hidden now
+  /// goes to the end of the line it is folded at. The keyboard stays where it is.
+  @discardableResult func fold(_ lines: [Int]) -> Bool {
+    guard !frozen, !tracking, tables?.cell.endComposing() != false else { return false }
+    endComposing()
+    guard !pending else { return false }
+    let p = document.parsed
+    let next = Set(lines).filter { $0 >= 0 && $0 <= p.string.length && p.starts[p.lineIndex(at: $0)] == $0 && hiddenLines(p, p.lineIndex(at: $0)) != nil }.sorted()
+    guard next != folds else { return true }
+    document.history.cut()
+    var at = place
+    let was = folding
+    folding.at = next
+    for f in next {
+      let q = Folding.hidden(p, f)!
+      func out(_ e: Int) -> Int { e > q.location && e <= NSMaxRange(q) ? q.location : e }
+      if let c = tables?.active?.place, out(c.table) != c.table, tables?.leave() == false { folding = was; return false }
+      let a = out(at.selection.location), b = NSMaxRange(at.selection)
+      if a <= q.location, b == p.string.length, at.selection.length > 0 { continue }
+      at.selection = NSRange(location: a, length: out(b) - a)
+    }
+    rebuild(0..<0, at)
+    showMarks()
+    return true
   }
 
   // MARK: tables (one attachment each)
 
   /// How tall a table is drawn; Table/ sets it.
   var tableSize: (Int) -> NSSize = { _ in NSSize(width: 100, height: 60) }
-  private func putTable(_ b: Int) {
+  private func size(_ q: DisplayMap.Piece) -> NSSize {
+    q.kind == .table ? tableSize(document.parsed.lines[q.lines.lowerBound].block!) : NSSize(width: styler.theme.width - styler.theme.gutter, height: styler.theme.lineHeight())
+  }
+  private func putRoom(_ q: DisplayMap.Piece) {
     let s = textStorage!
-    let p = document.parsed
-    let at = map.display(p.starts[p.blocks[b].lines.lowerBound])
-    let size = tableSize(b)
+    let at = map.display(q.source.location)
+    let size = size(q)
     let style = NSMutableParagraphStyle()
     style.firstLineHeadIndent = styler.theme.gutter
     if at + 1 < s.length { put([.paragraphStyle: style, .font: styler.theme.body(), .foregroundColor: styler.theme.text], NSRange(location: at + 1, length: 1)) }
-    if let a = room(at), a.size == size {
+    if let a = room(at), a.kind == q.kind, a.size == size {
       // (the same one stays, its look put right: a line written right beside it lent it its own)
       return put([.attachment: a, .paragraphStyle: style, .font: styler.theme.body()], NSRange(location: at, length: 1))
     }
-    s.setAttributes([.attachment: Room(.table, p.starts[p.blocks[b].lines.lowerBound], size), .paragraphStyle: style, .font: styler.theme.body()], range: NSRange(location: at, length: 1))
+    s.setAttributes([.attachment: Room(q.kind, q.source.location, size), .paragraphStyle: style, .font: styler.theme.body()], range: NSRange(location: at, length: 1))
   }
   /// The tables' sizes changed without the text's lines changing.
   func resizeTables() {
-    ours += 1
-    textStorage!.beginEditing()
-    for q in map.pieces { putTable(q.block) }
-    textStorage!.endEditing()
-    ours -= 1
+    guard !held else { late = true; return }
+    rebuild(0..<0, place, sizes: true, anchored: false)
   }
   /// Where the table's character is drawn, in the view.
   func tableFrame(_ q: DisplayMap.Piece) -> NSRect {
-    let g = layout.glyphIndexForCharacter(at: map.display(q.source.location))
+    var d = map.display(q.source.location)
+    if let u = unsettled, d >= NSMaxRange(u.old) { d += u.new.length - u.old.length }
+    let g = layout.glyphIndexForCharacter(at: d)
     let line = layout.lineFragmentRect(forGlyphAt: g, effectiveRange: nil)
-    let size = tableSize(q.block)
+    let size = size(q)
     let o = textContainerOrigin
     return NSRect(x: o.x + line.minX + layout.location(forGlyphAt: g).x, y: o.y + line.minY, width: size.width, height: size.height)
   }
@@ -362,6 +503,11 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     guard !dropping, !hasMarkedText(), let u = unsettled else { return }
     let old = map.source(u.old)
     let was = before ?? place
+    // (folds go with what is written over them only when it is seen)
+    if !map.folds(in: old).isEmpty {
+      _ = unfold(folding.across(old, document.parsed))
+      return restore(old, was)
+    }
     let caret = selectedRange().location
     // the caret is in or right after what was typed: as far from its start as it stands now
     guard let (new, at) = written(u.new, over: old, caret: caret) else { return restore(old, was) }
@@ -373,20 +519,16 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private func restore(_ old: NSRange, _ was: Place) {
     log?("not taken: \(old)")
     let line = document.parsed.lineIndex(at: old.location), last = document.parsed.lineIndex(at: NSMaxRange(old))
-    documentChanged(line..<last + 1, place: was)
+    documentChanged(line..<last + 1, place: was, by: .nothing)
   }
   private func room(_ d: Int) -> Room? { d >= 0 && d < length && shown.character(at: d) == 0xFFFC ? textStorage!.attribute(.attachment, at: d, effectiveRange: nil) as? Room : nil }
-  /// Every room says which block it stands for now.
-  private func nameRooms() {
-    for q in map.pieces { room(map.display(q.source.location))?.at = q.source.location }
-  }
-  private func isTable(_ d: Int) -> Bool { room(d) != nil }
-  /// What `r` of the storage says in the text, tables as their Markdown, each on lines of its own whatever is put beside it;
-  /// and how far into that the caret is. `old`: where that was in the text. nil: a table there is known no more (the system
+  private func isTable(_ d: Int) -> Bool { room(d)?.kind == .table }
+  /// What `r` of the storage says in the text, blocks as their Markdown, tables on lines of their own whatever is put beside
+  /// them; and how far into that the caret is. `old`: where that was in the text. nil: a block there is known no more (the system
   /// wrote it back as a bare character) or stands there twice; which is which is never guessed.
   private func written(_ r: NSRange, over old: NSRange, caret: Int) -> (String, Int)? {
     if r.length == 0 { return (joins(r) ? "\n" : "", 0) }
-    var left = Set(map.pieces.lazy.filter { $0.source.location >= old.location && NSMaxRange($0.source) <= NSMaxRange(old) }.map(\.source.location))
+    var left = Set(map.pieces.lazy.filter { $0.width == 1 && $0.source.location >= old.location && NSMaxRange($0.source) <= NSMaxRange(old) }.map(\.source.location))
     var bare = false
     var out = "", at: Int?
     var line = r.location == 0 || shown.character(at: r.location - 1) == 10
@@ -403,6 +545,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       guard let a = room(d), left.remove(a.at) != nil, let q = map.pieces.first(where: { $0.source.location == a.at }) else { return nil }
       words(d)
       from = d + 1
+      guard a.kind == .table else { out += document.text.substring(with: q.source); line = false; continue }
       out += (line ? "" : "\n") + document.text.substring(with: q.source)
       if d + 1 < length, shown.character(at: d + 1) != 10 { out += "\n"; line = true } else { line = false }
     }
@@ -439,6 +582,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       if unsettled == nil, !dropping { before = nil }
       settle()
       showMarks()
+      flush()
     }
   }
 
@@ -446,6 +590,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     guard isEditable else { return }
     let s = (string as? NSAttributedString)?.string ?? string as? String ?? ""
     guard !s.isEmpty || hasMarkedText() || selectedRange().length > 0 || replacementRange.location != NSNotFound else { return }
+    let replacementRange = clear(replacementRange)
     besideTable()
     plainTyping()
     if !hasMarkedText(), replacementRange.location == NSNotFound, wrapSelection(s) { return }
@@ -458,6 +603,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if typing == 0, hasMarkedText(), empty, let was = before {
       return emptied(was) { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }
     }
+    let replacementRange = clear(replacementRange)
     if !empty { besideTable() }
     plainTyping()
     system { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }
@@ -468,6 +614,16 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   override func didChangeText() {
     super.didChangeText()
     if typing == 0 { settle() }
+  }
+
+  /// Something is about to be written over `r` (nowhere: over the selection): the blocks and marks it touches show, what it
+  /// takes out of a fold too. Where `r` is then.
+  private func clear(_ r: NSRange) -> NSRange {
+    guard !hasMarkedText(), unsettled == nil else { return r }
+    showMarks()
+    guard r.location != NSNotFound else { _ = unfoldAcross(source); return r }
+    let s = map.source(r)
+    return unfoldAcross(s) ? map.display(s) : r
   }
 
   /// Right before or after a table nothing can be written on its line (it would be a row's): a line of its own first, only
@@ -568,9 +724,9 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   private func edit(_ e: TextEdit?, _ kind: EditKind) {
     guard isEditable, let e else { return }
+    _ = unfoldAcross(source)
     document.edit(e, kind, before: place)
   }
-  private var source: NSRange { map.source(selectedRange()) }
   override func doCommand(by s: Selector) {
     endComposing()
     super.doCommand(by: s)
@@ -590,7 +746,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   override func deleteBackward(_ sender: Any?) {
     let r = selectedRange()
-    if r.length == 0, isTable(r.location - 1), let q = map.pieces.first(where: { map.display($0.source.location) == r.location - 1 }) {
+    if r.length == 0, isTable(r.location - 1), let q = map.piece(at: r.location - 1) {
       if let change = tableChange(document.parsed, CellPlace(table: q.source.location, row: 0, column: 0), .deleteTable) { document.edit(change, before: place) }
       return
     }
@@ -602,7 +758,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
   override func deleteForward(_ sender: Any?) {
     let r = selectedRange()
-    if r.length == 0, isTable(r.location), let q = map.pieces.first(where: { map.display($0.source.location) == r.location }) {
+    if r.length == 0, isTable(r.location), let q = map.piece(at: r.location) {
       if let change = tableChange(document.parsed, CellPlace(table: q.source.location, row: 0, column: 0), .deleteTable) { document.edit(change, before: place) }
       return
     }
@@ -610,7 +766,9 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
   private func delete(_ r: NSRange, _ kind: EditKind = .delete) {
     guard r.length > 0 else { return }
-    let s = map.source(r)
+    let s = r == selectedRange() ? source : map.source(r)
+    // (nothing goes that isn't seen: the first time it only shows)
+    if isEditable, unfoldAcross(s) { return }
     edit(TextEdit(range: s, text: joins(r) ? "\n" : "", selection: NSRange(location: s.location, length: 0)), kind)
   }
   override func deleteWordBackward(_ sender: Any?) { deleteTo { self.word($0, false) } }
@@ -676,11 +834,20 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   override func moveToBeginningOfDocument(_ s: Any?) { moveBy({ _, _ in 0 }, false, false) }
   override func moveToEndOfDocument(_ s: Any?) { moveBy({ _, _ in self.length }, true, false) }
   override func moveToBeginningOfDocumentAndModifySelection(_ s: Any?) { moveBy({ _, _ in 0 }, false, true) }
-  override func moveToEndOfDocumentAndModifySelection(_ s: Any?) { moveBy({ _, _ in self.length }, true, true) }
+  override func moveToEndOfDocumentAndModifySelection(_ s: Any?) {
+    moveBy({ _, _ in self.length }, true, true)
+    selectThrough()
+  }
   override func moveUp(_ s: Any?) { vertical(false, false) }
   override func moveDown(_ s: Any?) { vertical(true, false) }
   override func moveUpAndModifySelection(_ s: Any?) { vertical(false, true) }
   override func moveDownAndModifySelection(_ s: Any?) { vertical(true, true) }
+
+  /// The selection reaches the article's very end.
+  private func selectThrough() {
+    through = true
+    showMarks()
+  }
 
   private func word(_ d: Int, _ forward: Bool) -> Int {
     guard forward ? d < length : d > 0 else { return d }
@@ -818,7 +985,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let hit = place(at: point)
     var source = map.source(hit.0)
     let length = document.text.length
-    let cellTable = tables?.active.flatMap { active in map.pieces.first { $0.source.location == active.place.table } }
+    let cellTable = tables?.active.flatMap { active in map.table(active.place.table) }
     if let u = unsettled {
       let old = map.source(u.old), (new, offset) = written(u.new, over: old, caret: hit.0) ?? (document.text.substring(with: old), 0)
       if hit.0 >= NSMaxRange(u.new) {
@@ -836,6 +1003,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   override func mouseDown(with e: NSEvent) {
     let down = convert(e.locationInWindow, from: nil)
+    if clickFold(down) { return }
     let task = isEditable && e.clickCount == 1 && taskHit(down)
     guard let at = settledHit(at: down), let w = window else { return }
     if w.firstResponder !== self, !w.makeFirstResponder(self) { return }
@@ -855,10 +1023,12 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     reach(at.0)
     var moved = false
     var last = e
-    let revision = document.revision, gesture = tables?.gestureVersion
+    let version = displayVersion, gesture = tables?.gestureVersion
+    tracking = true
+    defer { tracking = false; flush() }
     NSEvent.startPeriodicEvents(afterDelay: 0.1, withPeriod: 0.05)
     while let n = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]) {
-      if document.revision != revision || tables?.gestureVersion != gesture { NSEvent.stopPeriodicEvents(); return }
+      if displayVersion != version || tables?.gestureVersion != gesture { NSEvent.stopPeriodicEvents(); return }
       if n.type != .periodic { last = n }
       let p = convert(last.locationInWindow, from: nil)
       moved = moved || hypot(p.x - down.x, p.y - down.y) >= 3
@@ -869,7 +1039,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       if n.type == .leftMouseUp { break }
     }
     NSEvent.stopPeriodicEvents()
-    select(from: ends.0, to: ends.1, affinity: ends.0 == ends.1 ? at.1 : .downstream)
+    tracking = false
+    select(from: ends.0, to: ends.1, affinity: ends.0 == ends.1 ? at.1 : .downstream, through: by == .selectByParagraph && max(ends.0, ends.1) == length)
   }
 
   /// A task's box: a click ticks it, the caret stays.
@@ -932,6 +1103,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   override func selectAll(_ sender: Any?) {
     endComposing()
     super.selectAll(sender)
+    selectThrough()
   }
   override func paste(_ sender: Any?) {
     guard isEditable else { return }

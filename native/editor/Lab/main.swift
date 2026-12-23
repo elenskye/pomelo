@@ -92,7 +92,7 @@ func state() -> [String: Any] {
   // what is shown is what the document says (a table is one character there)
   if !marked {
     var want = "", at = 0
-    for q in t.map.pieces { want += editor.document.text.substring(with: NSRange(location: at, length: q.source.location - at)) + "\u{FFFC}"; at = NSMaxRange(q.source) }
+    for q in t.map.pieces { want += editor.document.text.substring(with: NSRange(location: at, length: q.source.location - at)) + (q.kind == .fold ? "" : "\u{FFFC}"); at = NSMaxRange(q.source) }
     out["agree"] = t.string == want + editor.document.text.substring(from: at)
   }
   if let c = p.cell { out["cell"] = [c.row, c.column] }

@@ -4,6 +4,7 @@ import AppKit
 
 final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
   var theme = Theme()
+  weak var view: EditorTextView?
 
   override init() {
     super.init()
@@ -41,19 +42,35 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
     return NSRect(x: glyphPosition.x, y: glyphPosition.y, width: box.width, height: rect.height)
   }
 
-  /// Fixed line heights put the words at the bottom of the line: the baseline goes up so they stand in the middle.
+  /// Fixed line heights put the words at the bottom of the line: the baseline goes up so they stand in the middle, further
+  /// where a box in the line is taller. The room over and under a paragraph is given here too: left to TextKit it comes and
+  /// goes with whether the first character is hidden, and is missing under a last line without a break.
   func layoutManager(_ lm: NSLayoutManager, shouldSetLineFragmentRect rect: UnsafeMutablePointer<NSRect>, lineFragmentUsedRect used: UnsafeMutablePointer<NSRect>, baselineOffset: UnsafeMutablePointer<CGFloat>, in container: NSTextContainer, forGlyphRange range: NSRange) -> Bool {
     guard let text = textStorage, text.length > 0 else { return false }
-    let i = min(characterIndexForGlyph(at: range.location), text.length - 1)
-    guard text.attribute(.attachment, at: i, effectiveRange: nil) == nil, let s = text.attribute(.paragraphStyle, at: i, effectiveRange: nil) as? NSParagraphStyle, s.maximumLineHeight > 0, let f = text.attribute(.font, at: i, effectiveRange: nil) as? NSFont else { return false }
-    let room = s.maximumLineHeight - (f.ascender - f.descender)
-    let before = paragraphStart(i, text) ? s.paragraphSpacingBefore : 0
-    baselineOffset.pointee = before + room / 2 + f.ascender
+    let chars = characterRange(forGlyphRange: range, actualGlyphRange: nil)
+    let i = min(chars.location, text.length - 1)
+    guard text.attribute(.attachment, at: i, effectiveRange: nil) == nil, let s = text.attribute(.paragraphStyle, at: i, effectiveRange: nil) as? NSParagraphStyle, s.maximumLineHeight > 0, let f = text.attribute(.pmLine, at: i, effectiveRange: nil) as? NSFont else { return false }
+    let over = (s.maximumLineHeight - (f.ascender - f.descender)) / 2 + f.ascender
+    // (hidden characters at either end, the break after them, those after that, may or may not be in the range)
+    var start = i, end = NSMaxRange(chars)
+    while start > 0, !paragraphStart(start, text), text.attribute(.pmHidden, at: start - 1, effectiveRange: nil) != nil { start -= 1 }
+    while end < text.length, !paragraphStart(end, text), text.attribute(.pmHidden, at: end, effectiveRange: nil) != nil { end += 1 }
+    let ends = end >= text.length || (text.string as NSString).range(of: "\n", range: NSRange(location: i, length: end + 1 - i)).location != NSNotFound
+    let before = start > 0 && paragraphStart(start, text) ? s.paragraphSpacingBefore : 0
+    let after = ends ? s.paragraphSpacing : 0
+    used.pointee.size.height = before + s.maximumLineHeight
+    rect.pointee.size.height = used.pointee.height + after
+    baselineOffset.pointee = before + over
     return true
   }
   private func paragraphStart(_ i: Int, _ text: NSTextStorage) -> Bool { i == 0 || (text.string as NSString).character(at: i - 1) == 10 }
 
   // MARK: drawing
+
+  override func drawBackground(forGlyphRange range: NSRange, at origin: NSPoint) {
+    super.drawBackground(forGlyphRange: range, at: origin)
+    view?.drawFolds(range)
+  }
 
   override func drawGlyphs(forGlyphRange range: NSRange, at origin: NSPoint) {
     super.drawGlyphs(forGlyphRange: range, at: origin)

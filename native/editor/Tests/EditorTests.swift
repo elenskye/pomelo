@@ -73,15 +73,24 @@ final class Rig {
     let p = d.parsed
     try expect(p == ParsedText(d.string), "\(what): the parsed text isn't the text's")
     var want = "", at = 0
-    let map = DisplayMap(p)
-    for q in map.pieces { want += d.text.substring(with: NSRange(location: at, length: q.source.location - at)) + "\u{FFFC}"; at = NSMaxRange(q.source) }
+    let open = Set(t.reveal.ends.compactMap { previewLines(p, p.lineIndex(at: $0))?.lowerBound })
+    let map = DisplayMap(p, folds: editor.folds.map { p.lineIndex(at: $0) }, open: open)
+    for q in map.pieces { want += d.text.substring(with: NSRange(location: at, length: q.source.location - at)) + (q.kind == .fold ? "" : "\u{FFFC}"); at = NSMaxRange(q.source) }
     want += d.text.substring(from: at)
     try equal(t.string, want, "\(what): what is shown")
     try equal(t.map, map, "\(what): the map")
-    try equal(editor.tables.body.subviews.filter { $0 is TableGrid }.count, map.pieces.count, "\(what): the grids")
+    try equal(editor.tables.body.subviews.filter { $0 is TableGrid }.count, map.tables.count, "\(what): the grids")
     let fresh = Rig(d.string)
+    fresh.editor.folds = editor.folds
+    try equal(fresh.editor.folds, editor.folds, "\(what): the folds")
     if window.firstResponder === t { fresh.t.go(t.place) } else { fresh.window.makeFirstResponder(nil); fresh.t.showMarks(); t.showMarks() }
     try equal(t.reveal, fresh.t.reveal, "\(what): which marks show")
+    let mine = rows, theirs = fresh.rows
+    if let i = zip(mine, theirs).enumerated().first(where: { $0.element.0 != $0.element.1 })?.offset { throw Failure(what: "\(what): the lines\n    got  \(mine[max(0, i - 1)...i])\n    want \(theirs[max(0, i - 1)...i])\n    of   \(t.string.debugDescription)") }
+    // (TextKit has no line for a last one that is hidden altogether, or keeps the one it had)
+    let tail = (t.string as NSString).range(of: "\n", options: .backwards), from = tail.location == NSNotFound ? 0 : NSMaxRange(tail)
+    let gone = from < t.length && (from..<t.length).allSatisfy { t.textStorage!.attribute(.pmHidden, at: $0, effectiveRange: nil) != nil }
+    if !gone { try equal(mine.count, theirs.count, "\(what): how many lines of \(t.string.debugDescription): \(mine.suffix(3)) \(theirs.suffix(2))") }
     for (a, b) in zip(editor.tables.grids, fresh.editor.tables.grids) {
       try equal(a.shape, b.shape, "\(what): table dimensions and words")
       try equal(a.frame, b.frame, "\(what): table frame")
@@ -95,6 +104,19 @@ final class Rig {
       guard x == y else { throw Failure(what: "\(what): the look at \(i) of \(d.string.debugDescription)\n    got  \(x)\n    want \(y)") }
       i = min(NSMaxRange(r), NSMaxRange(s))
     }
+  }
+  /// Every visual line: its box and its baseline (which glyph is its first depends on what was laid out before).
+  var rows: [String] {
+    let l = t.layout
+    l.ensureLayout(for: t.textContainer!)
+    var out: [String] = [], g = 0
+    while g < l.numberOfGlyphs {
+      var r = NSRange()
+      let f = l.lineFragmentRect(forGlyphAt: g, effectiveRange: &r)
+      out.append("\(f) \(l.location(forGlyphAt: g).y)")
+      g = NSMaxRange(r)
+    }
+    return out
   }
   private func look(_ a: [NSAttributedString.Key: Any]) -> NSDictionary {
     var a = a
