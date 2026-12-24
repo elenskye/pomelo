@@ -35,7 +35,7 @@ const ask = async (l) => {
   if (!a.startsWith("ok")) throw new Error(`${l}: ${a}`);
   return a;
 };
-const CODES = { a: 0, b: 11, c: 8, d: 2, f: 3, k: 40, m: 46, x: 7, z: 6, esc: 53, down: 125, up: 126, right: 124, delete: 51 };
+const CODES = { a: 0, b: 11, c: 8, d: 2, f: 3, k: 40, q: 12, x: 7, z: 6, esc: 53, down: 125, up: 126, right: 124, delete: 51 };
 const key = async (k, mods = "", wait = 60) => (await ask(`key ${CODES[k]} ${mods}`), await sleep(wait));
 
 /** The app's window (the biggest one), in points. */
@@ -59,7 +59,7 @@ const until = async (ok) => {
 await ask(`click ${x + w * 0.62} ${y + h * 0.86} 1`);
 await sleep(200);
 await key("up", "cmd");
-if (where === "cell") for (let i = 0; i < 4; i++) await key("down");
+if (where === "cell") for (let i = 0; i < 5; i++) await key("down");
 else await key("down", "cmd");
 
 if (where === "sealed") {
@@ -72,7 +72,7 @@ if (where === "sealed") {
 
 let failed = 0;
 const before = read();
-await key("m");
+await key("q");
 if (!(await until((s) => s.length === before.length + 1))) throw new Error("第一个字没有进库");
 let now = read(), at = 0;
 while (now[at] === before[at]) at++;
@@ -105,7 +105,7 @@ for (let n = 1; n <= Number(rounds); n++) {
       if (failed > 5) process.exit(1);
       // (goes on from what is there)
       now = got;
-      await key("m", "", 1200);
+      await key("q", "", 1200);
       const s = read();
       for (at = 0; s[at] === got[at] && at < s.length; at++);
       if (s.length !== got.length + 1) (console.log("键盘不在正文里了"), process.exit(1));
