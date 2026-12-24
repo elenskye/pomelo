@@ -315,7 +315,7 @@ private func parseEmbedOnly(_ s: NSString, in range: NSRange) -> String? {
   while i < end {
     let c = s.character(at: i)
     if c == 0x5D || c == 0x0A { break }
-    i += 1
+    i += c == 0x5C && i + 1 < end && isASCIIPunct(s.character(at: i + 1)) ? 2 : 1
   }
   guard i > innerStart, i + 1 < end, s.character(at: i) == 0x5D, s.character(at: i + 1) == 0x5D else { return nil }
   let innerEnd = i

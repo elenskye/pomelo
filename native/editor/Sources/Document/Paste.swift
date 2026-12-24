@@ -1008,7 +1008,9 @@ private struct LineWriter {
       let look = ink.look[i]
       // (a backtick next to code would be one more of its own)
       let edge = ink.units[i] == 0x60 && (i > 0 && ink.look[i - 1].contains(.code) || i + 1 < ink.count && ink.look[i + 1].contains(.code))
-      if plain.contains(i) || !look.contains(.code) && (edge || ink.units[i] == 0x5D && look.contains(.link)) { mark("\\") }
+      // (nor does a link's mark and its first letter open a [[link]])
+      let opens = ink.units[i] == 0x5B && md.last == 0x5B && !(md.count > 1 && md[md.count - 2] == 0x5C)
+      if plain.contains(i) || !look.contains(.code) && (edge || look.contains(.link) && (ink.units[i] == 0x5D || opens)) { mark("\\") }
       md.append(ink.units[i])
       from.append(i)
     }

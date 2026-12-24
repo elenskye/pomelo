@@ -75,6 +75,7 @@ extension EditorView {
     if linkBox?.superview == nil { linkBox = nil }
     if tables.active == nil { tables.cell.wipe() }
     text.drawings.wipe()
+    text.arrivals = []
     tables.came(nil)
     text.drawAnew()
   }

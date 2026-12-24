@@ -1024,7 +1024,6 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   override func deleteBackward(_ sender: Any?) {
     let r = selectedRange()
-    if let e = hollowed(document.parsed, source) { return edit(e, .delete) }
     if r.length == 0, isTable(r.location - 1), let q = map.piece(at: r.location - 1) {
       if let change = tableChange(document.parsed, CellPlace(table: q.source.location, row: 0, column: 0), .deleteTable) { document.edit(change, before: place) }
       return
@@ -1037,7 +1036,6 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
   override func deleteForward(_ sender: Any?) {
     let r = selectedRange()
-    if let e = hollowed(document.parsed, source) { return edit(e, .delete) }
     if r.length == 0, isTable(r.location), let q = map.piece(at: r.location) {
       if let change = tableChange(document.parsed, CellPlace(table: q.source.location, row: 0, column: 0), .deleteTable) { document.edit(change, before: place) }
       return
@@ -1399,7 +1397,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
   override func copy(_ sender: Any?) {
     endComposing()
-    guard selectedRange().length > 0 else { return }
+    // (what stands between an empty pair of marks is nothing to copy)
+    guard selectedRange().length > 0, !hollow(document.parsed, source) else { return }
     _ = writeSelection(to: board, types: [.string])
   }
   override func cut(_ sender: Any?) {

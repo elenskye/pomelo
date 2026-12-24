@@ -186,10 +186,11 @@ extension EditorDocument {
     let q = [TableChange.Piece(range: e.range, text: e.text)], w = whole(q)
     return TextEdit(range: w[0].range, text: w[0].text, selection: carried(e.selection, q, w))
   }
+  /// (What stands between an empty pair of marks goes with them, whoever takes it out.)
   fileprivate func whole(_ pieces: [TableChange.Piece]) -> [TableChange.Piece] {
     var end = 0
     return pieces.map { q in
-      let r = text.whole(q.range), a = max(end, r.location)
+      let r = (q.text.isEmpty ? hollowed(parsed, q.range) : nil) ?? text.whole(q.range), a = max(end, r.location)
       end = max(a, NSMaxRange(r))
       return TableChange.Piece(range: NSRange(location: a, length: end - a), text: mended(q.text))
     }

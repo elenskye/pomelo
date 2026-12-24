@@ -80,6 +80,21 @@ func registerWearTests() {
     r.settle()
     try expect(source.asked.count > was, "a drawing was kept")
   }
+  check("wipe: nor what has come and wasn't taken in yet") {
+    let r = Rig("$$\n密\n$$\n\n```js\nlet 密 = 1\n```\n尾", at: 0)
+    r.drawing(delay: 0.02)
+    try expect(r.editor.freeze(), "frozen")
+    r.settle()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    try expect("\(r.t.arrivals)".contains("密"), "nothing waits: \(r.t.arrivals)")
+    r.editor.load("$$\n新\n$$\n尾")
+    r.editor.wipe()
+    try expect(!"\(r.t.arrivals)".contains("密") && !"\(r.t.drawings.untaken)".contains("密"), "\(r.t.arrivals)")
+    r.editor.frozen = false
+    r.settle()
+    try expect(r.t.arrivals.isEmpty && r.t.drawings.asked.isEmpty, "the new one's")
+    try r.check("the new one")
+  }
   check("wipe: nor in the cell, nor what had no room, nor what is being drawn") {
     func words(_ r: Rig) -> String { Mirror(reflecting: r.cell).children.first { $0.label == "text" }.map { "\($0.value)" } ?? "?" }
     let r = Rig("| 密码 | 乙 |\n| --- | --- |\n\n$$\n密一\n$$\n\n$$\n密二\n$$\n\n$$\n密三\n$$", at: 0), source = FakeRenderer(delay: 0.03)

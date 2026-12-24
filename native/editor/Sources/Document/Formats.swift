@@ -70,8 +70,15 @@ func formattable(_ p: ParsedText, _ at: Place, _ f: Format) -> Bool {
     let r = at.selection
     // (words a link can't have for its name)
     if f == .wiki, r.length > 0, !hollow(p, r) {
-      if at.cell != nil { return markingCell(p, at, f) != nil }
-      // (asked at each move of the caret: of many lines one will do)
+      // (asked at each move of the caret: of many lines one will do, a cell's each looked at alone; the rest is tried when it is pressed)
+      if let c = at.cell {
+        guard let w = CellLine(p, r, c.column) else { return false }
+        let parts = w.stretches
+        return parts.count > 40 || parts.contains { part, whole in
+          let s = "| \(w.line.substring(with: whole)) |" as NSString, q = NSRange(location: part.location - whole.location + 2, length: part.length)
+          return covered(s, parsed(s, row: true).lines[0].inlines, q, f) || made(s, q, row: true, f) != nil
+        }
+      }
       let lines = picked(p, r)
       return lines.prefix(40).contains { i in p.words(i, r).map { q in
         let s = p.string.substring(with: p.lineRange(i)) as NSString
@@ -136,17 +143,18 @@ private func trimmed(_ s: NSString, _ r: NSRange) -> NSRange {
 }
 /// Stands between an empty pair of marks that couldn't be written without it, selected.
 private let filler = "\u{A0}"
-/// `r` is that.
+/// `r` is that (in a code, where marks are letters, it is one of them).
 func hollow(_ p: ParsedText, _ r: NSRange) -> Bool {
   guard r.length == 1, p.string.character(at: r.location) == 0xA0 else { return false }
-  let i = p.lineIndex(at: r.location)
+  let i = p.lineIndex(at: r.location), at = r.location - p.starts[i]
+  guard p.bounds(i) != nil, !all(p.lines[i].inlines).contains(where: { [.code, .math].contains($0.look) && inRange(at, $0.range) }) else { return false }
   return !pairs(p.string.substring(with: p.lineRange(i)) as NSString, NSRange(location: r.location - p.starts[i], length: 1)).isEmpty
 }
-/// Deleting it, the marks round it go too: without it they would be what it kept them from being.
-func hollowed(_ p: ParsedText, _ r: NSRange) -> TextEdit? {
+/// It and the marks round it, which go with it: without it they would be what it kept them from being.
+func hollowed(_ p: ParsedText, _ r: NSRange) -> NSRange? {
   guard hollow(p, r) else { return nil }
   let i = p.lineIndex(at: r.location), all = pairs(p.string.substring(with: p.lineRange(i)) as NSString, NSRange(location: r.location - p.starts[i], length: 1)).last!, from = p.starts[i] + all.open.location
-  return TextEdit(range: NSRange(location: from, length: p.starts[i] + NSMaxRange(all.close) - from), text: "", selection: NSRange(location: from, length: 0))
+  return NSRange(location: from, length: p.starts[i] + NSMaxRange(all.close) - from)
 }
 /// The empty pairs of marks the caret (or the filler) is between, from the inside (`**_¦_**` is two): what they are, and where.
 private func pairs(_ s: NSString, _ at: NSRange) -> [(f: Format, open: NSRange, close: NSRange)] {
@@ -543,15 +551,17 @@ private struct CellLine {
     }
   }
   /// What is selected, line by line (`<br>`).
-  var parts: [NSRange] {
+  var parts: [NSRange] { stretches.map(\.part) }
+  /// And each with the line it is in.
+  var stretches: [(part: NSRange, whole: NSRange)] {
     let t = CellText(line.substring(with: words)), n = t.words as NSString
-    var out: [NSRange] = [], a = 0
+    var out: [(part: NSRange, whole: NSRange)] = [], a = 0
     for k in 0...n.length where k == n.length || n.character(at: k) == 0x0A {
-      let q = NSIntersectionRange(NSRange(location: words.location + t.at[a], length: t.at[k] - t.at[a]), at)
-      if q.length > 0 { out.append(trimmed(line, q)) }
+      let l = NSRange(location: words.location + t.at[a], length: t.at[k] - t.at[a]), q = NSIntersectionRange(l, at)
+      if q.length > 0 { out.append((trimmed(line, q), l)) }
       a = min(k + 1, n.length)
     }
-    return out.filter { $0.length > 0 }
+    return out.filter { $0.part.length > 0 }
   }
   /// The row as `new`, none of its other cells touched.
   func written(_ new: NSString, _ sel: NSRange, _ c: CellPlace) -> TableChange? {

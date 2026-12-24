@@ -193,7 +193,7 @@ struct Scan {
       return d == 0x5B ? link(.image, i, i + 2) : nil
     case 0x5B: // [
       if d == 0x5B {
-        let e = bracket.find(i + 2, x) { $0.t[$1] == 0x5D }
+        let e = bracket.find(i + 2, x) { $0.t[$1] == 0x5D && !$0.escaped($1) }
         if e > i + 2, at(e + 1) == 0x5D { return Found(kind: .wiki, a: i, b: e + 2, s: i + 2, e: e) }
       } else if d == 0x5E {
         let e = noted.find(i + 2, x) { $0.t[$1] == 0x5D || isJSSpace($0.t[$1]) }

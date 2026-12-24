@@ -93,6 +93,13 @@ private func testInlineBasic() throws {
 
   // Wiki links: plain, alias, escapes
   do {
+    // a name's own brackets don't shut it
+    for (was, target, alias) in [("甲\\[1\\]", "甲[1]", nil), ("甲\\|乙", "甲|乙", nil), ("甲\\]\\]乙", "甲]]乙", nil), ("甲\\\\", "甲\\", nil), ("甲\\[1\\]|字", "甲[1]", "字"), ("甲\\]|a\\]", "甲]", "a\\]")] as [(String, String, String?)] {
+      let t = "字 [[\(was)]] 后"
+      try equal(parseInline(t as NSString, in: NSRange(location: 0, length: t.utf16.count)).map(\.kind), [.wiki(target: target, alias: alias)], t)
+      try equal(ParsedText("![[念念不忘/\(was)]]").lines[0].kind, .embed(target: "念念不忘/" + target), t)
+    }
+    for t in ["[[甲\\]]", "[[甲\\]"] { try expect(!parseInline(t as NSString, in: NSRange(location: 0, length: t.utf16.count)).contains { if case .wiki = $0.kind { return true }; return false }, t); try equal(ParsedText("!" + t).lines[0].kind, .paragraph, t) }
     let s: NSString = "[[ 目标 ]] [[a\\|b|别名]] [[x\\*y]] [[k\\\\|m]]"
     let r = parseInline(s, in: NSRange(location: 0, length: s.length))
     try equal(r.count, 4)

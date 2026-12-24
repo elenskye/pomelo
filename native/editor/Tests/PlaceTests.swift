@@ -632,6 +632,23 @@ func registerPlaceTests() {
       }
     }
   }
+  check("bridge: laid out again before the box is up, the keyboard waits all the same") {
+    let b = Bridge()
+    try expect(b.load(1, "甲\n\n| 一 |\n| --- |"), "load")
+    editorFrame(b.p, 1, 0, 0, 800, 600)
+    let place = Place(selection: NSRange(location: 6, length: 0), cell: CellPlace(table: 3, row: 0, column: 0))
+    b.h.editor.text.go(place)
+    if let s = editorCover(b.p, 1, true) { editorFree(s) }
+    _ = editorFocus(b.p, 1, false)
+    _ = editorFocus(b.p, 1, true)
+    editorFrame(b.p, 1, 0, 0, 700, 500)
+    try expect(b.window.firstResponder === b.web, "under what comes up")
+    editorHide(b.p, 1)
+    editorFrame(b.p, 1, 0, 0, 720, 500)
+    try expect(b.window.firstResponder === b.web, "under it")
+    _ = editorCover(b.p, 1, false)
+    try expect(b.window.firstResponder === b.h.editor.tables.cell && b.h.editor.text.caret == place, "it doesn't come back")
+  }
   check("bridge: given up with words that can't be written, what was kept is in it") {
     let b = Bridge(), e = b.h.editor
     try expect(b.load(1, "甲\n\n|[^abc]|B|\n|---|---|"), "load")

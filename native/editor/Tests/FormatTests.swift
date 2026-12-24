@@ -142,12 +142,85 @@ func registerFormatTests() {
     r.type("（")
     try equal(r.d.string, "~~（~~")
   }
+  check("format: what stands between an empty pair goes with it, by whatever takes it out") {
+    let x = "\u{A0}"
+    let ways: [(String, (Rig) -> Void)] = [
+      ("⌫", { $0.key(#selector(NSResponder.deleteBackward(_:))) }), ("⌦", { $0.key(#selector(NSResponder.deleteForward(_:))) }), ("⌥⌫", { $0.key(#selector(NSResponder.deleteWordBackward(_:))) }), ("⌥⌦", { $0.key(#selector(NSResponder.deleteWordForward(_:))) }),
+      ("⌘⌫", { $0.key(#selector(NSResponder.deleteToBeginningOfLine(_:))) }), ("⌃K", { $0.key(#selector(NSResponder.deleteToEndOfParagraph(_:))) }), ("删除", { $0.t.delete(nil) }), ("⌘X", { $0.t.cut(nil) }), ("the system", { $0.t.insertText("", replacementRange: $0.none) }),
+      ("the system, by its place", { let r = $0.t.selectedRange(); $0.t.insertText("", replacementRange: r) }), ("⌫ from behind it", { r in r.go(NSMaxRange(r.t.caret.selection)); r.key(#selector(NSResponder.deleteBackward(_:))) }), ("⌦ before it", { r in r.go(r.t.caret.selection.location); r.key(#selector(NSResponder.deleteForward(_:))) }),
+    ]
+    for (was, f) in [("¦\n后\n\n# 题", Format.strike), ("前\n¦\n后", .bold), ("> ¦\n后", .bold)] {
+      for (name, act) in ways {
+        let r = rig(was), what = "\(name), \(f) at \(was.debugDescription)"
+        r.board("别的")
+        r.editor.format(f)
+        try equal(r.d.text.substring(with: r.t.caret.selection), x, what)
+        let full = r.d.string
+        act(r)
+        try equal(shown(r.d, r.t.caret), was, what)
+        if name == "⌘X" { try equal(r.t.board.string(forType: .string), "别的", "\(what): the clipboard") }
+        try r.check(what)
+        r.undo()
+        try equal(r.d.string, full, "\(what), taken back")
+        r.redo()
+        try equal(shown(r.d, r.t.caret), was, "\(what), again")
+        try r.check("\(what), again")
+      }
+      // dragged off
+      do {
+        let r = rig(was + "\n末"), what = "dragged, \(f) at \(was.debugDescription)"
+        r.editor.format(f)
+        try expect(r.t.move(r.t.caret.selection, cell: nil, to: Landing(at: r.d.text.length), copy: false), what)
+        try expect(r.d.string.hasPrefix(was.replacingOccurrences(of: "¦", with: "") + "\n末"), "\(what): \(r.d.string.debugDescription)")
+        try r.check(what)
+      }
+      // looked for and replaced by nothing
+      for all in [false, true] {
+        let r = rig(was), what = "replaced, \(f) at \(was.debugDescription)"
+        r.editor.format(f)
+        let kinds = r.d.parsed.lines.map(\.kind)
+        r.editor.find(replace: true)
+        r.editor.findChanged(x)
+        if all { r.editor.findReplaceAll("") } else { r.editor.findReplace("") }
+        try expect(r.d.parsed.lines.map(\.kind) == kinds || !r.d.string.contains("~~~~") && !r.d.string.contains("****"), "\(what): \(r.d.string.debugDescription)")
+        try r.check(what)
+      }
+    }
+  }
+  check("format: a no-break space somebody wrote is only that") {
+    let x = "\u{A0}"
+    for was in ["```\n~~‹\(x)›~~\n```", "```\n**‹\(x)›**\n```\n后", "`~~‹\(x)›~~`", "甲 `**‹\(x)›**` 乙", "$$\n~~‹\(x)›~~\n$$", "$**‹\(x)›**$", "| ~~‹\(x)›~~ | 乙 |\n| --- | --- |", "`‹\(x)›`"] {
+      let at = place(was)
+      for key in [#selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteForward(_:)), #selector(NSText.cut(_:))] {
+        let r = rig(was)
+        r.key(key)
+        try equal(r.d.string, (at.text as NSString).replacingCharacters(in: at.r, with: ""), "\(key) in \(was.debugDescription)")
+        try r.check(was)
+      }
+      let r = rig(was)
+      if r.t.caret.cell == nil {
+        r.type("（")
+        try expect(r.d.string.contains("（\(x)）"), "a bracket round it: \(r.d.string.debugDescription)")
+      }
+    }
+  }
+  check("format: a cell of hundreds of lines doesn't hold up the bar") {
+    for (what, word) in [("one can be", "甲乙"), ("none can be", "[甲](b)"), ("so already", "[[甲]]")] {
+      let words = Array(repeating: word, count: 500).joined(separator: "<br>"), p = ParsedText("| \(words) |\n| --- |"), at = Place(selection: NSRange(location: 2, length: words.utf16.count), cell: CellPlace(table: 0, row: 0, column: 0))
+      let from = Date()
+      for _ in 0..<5 { _ = formattable(p, at, .wiki) }
+      let each = Date().timeIntervalSince(from) / 5
+      if ProcessInfo.processInfo.environment["PM_TIMES"] != nil { print("\(what): \((each * 10000).rounded() / 10) ms") }
+      try expect(each < 0.1, "\(what): \(each * 1000) ms")
+    }
+  }
   check("format: a link names the words it is made of, or isn't made") {
     for (was, want) in [("‹甲|乙›", "[[‹甲\\|乙›]]"), ("‹甲]]乙›", "[[‹甲\\]\\]乙›]]"), ("‹甲[1]›", "[[‹甲\\[1\\]›]]"), ("‹甲\n乙›", "[[‹甲]]\n[[乙›]]")] {
       let r = rig(was), names = shown(r.d, r.t.caret).filter { $0 != "‹" && $0 != "›" }.components(separatedBy: "\n"), can = r.editor.canFormat(.wiki), text = r.d.string
       r.editor.format(.wiki)
       try expect(can == (r.d.string != text), "\(was): can \(can), \(r.d.string)")
       let got = r.d.parsed.lines.flatMap(\.inlines).compactMap { i -> String? in if case .wiki(let t, nil) = i.kind { return t }; return nil }
+      try expect(can, "\(was) can't be one")
       if can { try equal(got, names, was); try equal(shown(r.d, r.t.caret), want) }
       try r.check(was)
     }
@@ -157,6 +230,7 @@ func registerFormatTests() {
       r.editor.format(.wiki)
       try expect(can == (r.d.string != text), "\(was): can \(can), \(r.d.string)")
       let got = r.d.parsed.lines.flatMap(\.inlines).compactMap { i -> String? in if case .wiki(let t, nil) = i.kind { return t }; return nil }
+      try expect(can, "\(was) can't be one")
       if can { try equal(got, [was.contains("[1]") ? "甲[1]" : "甲|乙"], r.d.string) }
       try r.check(was)
     }

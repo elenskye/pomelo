@@ -167,7 +167,7 @@ final class EditorHost: NSView {
     frame = web.convert(NSRect(x: r.minX, y: y, width: r.width, height: r.height), to: superview)
     editor.frame = bounds
     editor.scrollBack()
-    if focusOnShow && !covered {
+    if focusOnShow && !covered && !covering {
       focusOnShow = false
       window?.makeFirstResponder(writer)
     }
