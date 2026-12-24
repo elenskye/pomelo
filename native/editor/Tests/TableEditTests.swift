@@ -181,6 +181,11 @@ func registerTableEditTests() {
     try edit(s, 2, 0, .moveRow(-1), "|h|i|\n|:--|---|\n|c\n  |a| b  |  \n| e |f|g|\nafter", (1, 0))
     try edit(s, 3, 2, .moveRow(-1), "|h|i|\n|:--|---|\n  |a| b  |  \n| e |f|g|\n|c\nafter", (2, 2))
     for (row, by) in [(0, 1), (0, -1), (1, -1), (3, 1)] { try equal(tableChange(ParsedText(s), CellPlace(table: 0, row: row, column: 0), .moveRow(by)), nil, "row \(row) by \(by)") }
+    // line breaks stay where they are, whatever they are written as
+    try edit("|h|\r\n|-|\r\n|a|\r\n|c|", 1, 0, .moveRow(1), "|h|\r\n|-|\r\n|c|\r\n|a|", (2, 0))
+    try edit("|h|\r\n|-|\r\n|a|\r\n|c|", 2, 0, .moveRow(-1), "|h|\r\n|-|\r\n|c|\r\n|a|", (1, 0))
+    try edit("|h|\r\n|-|\r\n|a|\r\n|c\r\n尾", 1, 0, .moveRow(1), "|h|\r\n|-|\r\n|c\r\n|a|\r\n尾", (2, 0))
+    try edit("|h|\n|-|\n|a|\n|c|\r\n尾", 1, 0, .moveRow(1), "|h|\n|-|\n|c|\n|a|\r\n尾", (2, 0))
   }
   check("table edit/a column moved") {
     let s = "|h|  i |j|\n| :-- | -----: |---|\n|a| b  |c|  \n|x"

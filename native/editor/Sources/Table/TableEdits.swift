@@ -177,7 +177,9 @@ func tableChange(_ p: ParsedText, _ c: CellPlace, _ op: TableOp) -> TableChange?
     to.row += by
     guard c.row > 0, to.row > 0, to.row < t.rows else { return nil }
     let a = min(i, i + by)
-    pieces = [TableChange.Piece(range: t.ranges[a], text: t.lines[a + 1] as String), TableChange.Piece(range: t.ranges[a + 1], text: t.lines[a] as String)]
+    // (the CR of a CRLF is the last letter of its line here, and stays where it is: the last row may have none)
+    func row(_ k: Int) -> NSRange { NSRange(location: 0, length: t.lines[k].length - (t.lines[k].hasSuffix("\r") ? 1 : 0)) }
+    pieces = [(a, a + 1), (a + 1, a)].map { k, from in TableChange.Piece(range: NSRange(location: t.ranges[k].location, length: row(k).length), text: t.lines[from].substring(with: row(from))) }
   case .moveColumn(let by):
     to.column += by
     guard to.column >= 0, to.column < t.columns else { return nil }
