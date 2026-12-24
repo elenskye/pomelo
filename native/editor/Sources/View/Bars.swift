@@ -165,6 +165,7 @@ final class Bars {
     switch a {
     case .format(let f): target?.format(f)
     case .foldAll(let shut): target?.foldAll(shut)
+    case .pastePlain: e.text.pasteAsPlainText(nil)
     case .pasteAsCode: e.text.pasteAsCode()
     case .attach, .pin: asked?(a)
     }
@@ -203,7 +204,7 @@ final class Bars {
   fileprivate func context(_ e: NSEvent) {
     guard let editor, !editor.frozen, editor.finish(), editor.text.pointed(e) else { return }
     let words = editor.text.selectedRange().length > 0
-    let menu = editor.readOnly ? FormatMenus.reading(words ? { [weak editor] in editor?.text.copy(nil) } : nil) : menus()!.context(assist: assistOn ? words : nil, code: editor.text.canPasteAsCode)
+    let menu = editor.readOnly ? FormatMenus.reading(words ? { [weak editor] in editor?.text.copy(nil) } : nil) : menus()!.context(assist: assistOn ? words : nil, plain: editor.text.canPastePlain, code: editor.text.canPasteAsCode)
     pop(menu, editor.convert(e.locationInWindow, from: nil), editor)
   }
 }

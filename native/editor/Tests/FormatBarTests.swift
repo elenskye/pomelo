@@ -394,7 +394,7 @@ func registerFormatBarTests() {
     k.right(2)
     try equal(k.r.t.selectedRange(), NSRange(location: 1, length: 3), "on the selection: it stays")
     let words = "文字: 加粗 ⌘B, 斜体 ⌘I, 下划线 ⌘U, 删除线 ⌘⇧E, 高亮 ⌘⇧H, 行内代码 ⌘⇧C, 链接 ⌘⇧K", lines = "段落: 大标题 ⌥⌘1, 中标题 ⌥⌘2, 小标题 ⌥⌘3, 列表, 编号列表, 待办 ⌘⇧L, 引用"
-    let head = ["记到念念不忘", "柚子链接…", "-", words, lines, "插入: 代码块, 表格 ⌥⌘T, 分隔线, 公式, 流程图, 脚注", "提示框: 备注, 提示, 重要, 注意, 小心", "粘贴为代码块"], tail = ["-", "柚儿园图标…", "网站图标…"]
+    let head = ["记到念念不忘", "柚子链接…", "-", words, lines, "插入: 代码块, 表格 ⌥⌘T, 分隔线, 公式, 流程图, 脚注", "提示框: 备注, 提示, 重要, 注意, 小心", "-", "粘贴为纯文本 ⌥⌘⇧V", "粘贴为代码块"], tail = ["-", "柚儿园图标…", "网站图标…"]
     try equal(rows(k.menus.last!), head + ["-", "柚子润色", "柚子续写"] + tail, "with words selected")
     for n in ["记到念念不忘", "柚子链接…", "柚子润色", "柚子续写", "柚儿园图标…", "网站图标…"] { try choose(k.menus.last!, n) }
     try equal(k.asked, MenuAsk.allCases, "asked for")
@@ -455,6 +455,12 @@ func registerFormatBarTests() {
     try equal(row("乙"), "(粘贴为代码块)", "a picture")
     k.r.t.board.clearContents()
     try equal(row("乙"), "(粘贴为代码块)", "nothing")
+    k.r.board("**a**")
+    _ = row("乙")
+    try choose(k.menus.last!, "粘贴为纯文本")
+    try expect(k.r.d.string.hasPrefix("甲**a**乙") || k.r.d.string.hasPrefix("**a**"), "as plain text: \(k.r.d.string)")
+    k.r.t.undo(nil)
+    try equal(k.r.d.string, text, "taken back")
     k.r.board("let a = 1")
     k.go(1, 1)
     _ = row("乙")

@@ -143,6 +143,7 @@ extension EditorTextView {
   }
 }
 extension EditorTextView {
+  var canPastePlain: Bool { isEditable && board.availableType(from: [.string]) != nil }
   /// Words to paste, where a block can go: not among code's lines, a formula's, an inline code's letters.
   var canPasteAsCode: Bool {
     let s = source, p = document.parsed, end = p.into(NSRange(location: NSMaxRange(s), length: 0))

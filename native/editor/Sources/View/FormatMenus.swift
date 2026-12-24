@@ -84,8 +84,8 @@ struct FormatMenus {
     ])
   }
 
-  /// `assist`: nil without 柚子, else whether there are words to polish. `code`: there is something to paste as that, here.
-  func context(assist: Bool?, code: Bool) -> NSMenu {
+  /// `assist`: nil without 柚子, else whether there are words to polish. `plain`, `code`: there is something to paste so, here.
+  func context(assist: Bool?, plain: Bool, code: Bool) -> NSMenu {
     func asks(_ title: String, _ a: MenuAsk, _ icon: String? = nil, can: Bool = true) -> NSMenuItem { MenuRow(title, image: icon.flatMap { dress.icon($0, 16) }, can: can) { [ask] in ask(a) } }
     var out: [NSMenuItem?] = [
       asks("记到念念不忘", .clip, "feather"), asks("柚子链接…", .link, "wikilink"), nil,
@@ -99,6 +99,7 @@ struct FormatMenus {
       ]),
       group("插入", [row("代码块", .codeBlock), row("表格", .table, ("t", [.option, .command])), row("分隔线", .rule), row("公式", .math), row("流程图", .diagram), row("脚注", .footnote)]),
       boxes,
+      nil, MenuRow("粘贴为纯文本", ("v", [.shift, .option, .command]), can: plain) { [act] in act(.pastePlain) },
       MenuRow("粘贴为代码块", can: code) { [act] in act(.pasteAsCode) },
     ]
     if let words = assist { out += [nil, asks("柚子润色", .polish, can: words), asks("柚子续写", .more)] }
