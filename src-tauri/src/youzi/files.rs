@@ -502,6 +502,11 @@ pub fn path_of(conn: &Connection, dir: &Path, id: i64) -> Result<PathBuf, String
     if deleted.is_some() {
         return Err("文件已删除".into());
     }
+    copy_path(dir, &file)
+}
+
+/// The same by its stored name.
+pub fn copy_path(dir: &Path, file: &str) -> Result<PathBuf, String> {
     if file.contains('/') || file.contains("..") {
         return Err("文件路径无效".into());
     }

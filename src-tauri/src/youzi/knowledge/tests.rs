@@ -18,15 +18,16 @@ fn mock_space() -> Space {
 /// Builds every pending doc of `source` the way `drain` does; (passages embedded, passages whose
 /// vector was kept).
 pub async fn build_source(youzi: &Connection, search: &Connection, source: i64, rt: &Runtime, model: &ServiceModel) -> (usize, usize) {
-    build_with(youzi, search, &scans::tests::memory(), source, rt, model).await
+    build_with(youzi, search, &scans::tests::memory(), Path::new("/nonexistent"), source, rt, model).await
 }
 
-pub async fn build_with(youzi: &Connection, search: &Connection, scans: &Scans, source: i64, rt: &Runtime, model: &ServiceModel) -> (usize, usize) {
+/// `files`: where the stored copies are.
+pub async fn build_with(youzi: &Connection, search: &Connection, scans: &Scans, files: &Path, source: i64, rt: &Runtime, model: &ServiceModel) -> (usize, usize) {
     let src = super::source(youzi, source).unwrap();
     let space = Space::of(model, index::CHUNKS);
     let (mut embedded, mut kept) = (0, 0);
     while let Some(doc) = next_pending(search, &[source], &space).unwrap() {
-        match read_doc(youzi, scans, &src, &doc) {
+        match read_doc(youzi, files, scans, &src, &doc) {
             Err(e) => fail(search, &doc, &e).unwrap(),
             Ok((read, waiting)) => {
                 let scan = before_embed(scans, &src, &doc, &read, waiting).unwrap();
@@ -147,9 +148,9 @@ fn scans_find_new_changed_and_gone_files() {
     // an image waits to be recognized, nothing to build till then
     assert!(is_image("图.png") && is_image("x/Y.JPG") && !is_image("a.md"));
     apply_scan(&s, 2, &seen[1..2]).unwrap();
-    assert_eq!(scans::adopt(&s, &scans::tests::memory()).unwrap(), 2);
+    assert_eq!(scans::adopt(&s, &scans::tests::memory(), &[]).unwrap(), 2);
     assert!(next_pending(&s, &[2], &mock_space()).unwrap().is_none());
-    let src2 = Source { id: 2, library_id: 1, kind: "folder".into(), name: "图库".into(), path: Some(root.display().to_string()), url: None, artifact_id: None, deleted: false, cloud: true };
+    let src2 = Source { id: 2, library_id: 1, kind: "folder".into(), name: "图库".into(), path: Some(root.display().to_string()), url: None, artifact_id: None, deleted: false, cloud: true, copy: None };
     let v = source_view(&s, src2, &mock_space()).unwrap();
     assert_eq!((v.files, v.images, v.pending), (0, 1, 0));
     let mut later = seen.clone();
@@ -160,7 +161,7 @@ fn scans_find_new_changed_and_gone_files() {
     keep_sources(&s, &HashSet::new()).unwrap();
     assert!(docs(&s, 1).unwrap().is_empty());
     // paths never leave the folder
-    let src = Source { id: 1, library_id: 1, kind: "folder".into(), name: "库".into(), path: Some(root.display().to_string()), url: None, artifact_id: None, deleted: false, cloud: true };
+    let src = Source { id: 1, library_id: 1, kind: "folder".into(), name: "库".into(), path: Some(root.display().to_string()), url: None, artifact_id: None, deleted: false, cloud: true, copy: None };
     assert!(file_path(&src, "../x.md").is_err() && file_path(&src, "/etc/hosts").is_err() && file_path(&src, "").is_err());
     assert_eq!(file_path(&src, "子/b.txt").unwrap(), root.join("子/b.txt"));
 }
@@ -199,12 +200,12 @@ fn browsing_and_reading_a_whole_file() {
     assert_eq!(pick(&both, "租房/清单 (2).txt").unwrap().shown, "租房/清单 (2).txt");
     // outline, read (cited as 知识库 passages: the citation opens the file), find
     let mut sources = crate::youzi::cite::Sources::default();
-    let o = whole_view(l, whole(&c, &super::scans::tests::memory(), l).unwrap(), &mut sources, &serde_json::json!({ "view": "outline" }), 4000);
+    let o = whole_view(l, whole(&c, Path::new(""), &super::scans::tests::memory(), l).unwrap(), &mut sources, &serde_json::json!({ "view": "outline" }), 4000);
     assert!(o.text.contains("第 4 段 · 第4条：押金在退房后七天内退还"), "{}", o.text);
-    let r = whole_view(l, whole(&c, &super::scans::tests::memory(), l).unwrap(), &mut sources, &serde_json::json!({ "view": "read", "from": 4 }), 4000);
+    let r = whole_view(l, whole(&c, Path::new(""), &super::scans::tests::memory(), l).unwrap(), &mut sources, &serde_json::json!({ "view": "read", "from": 4 }), 4000);
     assert!(r.text.starts_with("【[1] 租房合同.md · 第4条】") && r.label == "知识库 · 读《租房合同.md》第 4 段", "{r:?}");
     assert_eq!((sources.0[0].kb_source, sources.0[0].kb_path.as_deref()), (Some(src), Some("合同/租房合同.md")));
-    let f = whole_view(l, whole(&c, &super::scans::tests::memory(), l).unwrap(), &mut sources, &serde_json::json!({ "view": "find", "keyword": "押金" }), 4000);
+    let f = whole_view(l, whole(&c, Path::new(""), &super::scans::tests::memory(), l).unwrap(), &mut sources, &serde_json::json!({ "view": "find", "keyword": "押金" }), 4000);
     assert!(f.text.contains("找到 1 段") && f.label.contains("在《租房合同.md》里找「押金」"), "{f:?}");
 }
 
@@ -216,7 +217,7 @@ fn passages_of_a_pdf_bring_their_page_unless_not_for_the_cloud_gone_or_changed()
     let pdf = crate::youzi::pdf::tests::sample_pdf(&["Page one words", "Page two words", "Page three words"]);
     std::fs::write(root.join("a.pdf"), &pdf).unwrap();
     std::fs::write(root.join("b.pdf"), &pdf).unwrap();
-    let folder = |id: i64, cloud: bool| Source { id, library_id: 1, kind: "folder".into(), name: "资料".into(), path: Some(root.to_string_lossy().into()), url: None, artifact_id: None, deleted: false, cloud };
+    let folder = |id: i64, cloud: bool| Source { id, library_id: 1, kind: "folder".into(), name: "资料".into(), path: Some(root.to_string_lossy().into()), url: None, artifact_id: None, deleted: false, cloud, copy: None };
     let sources = HashMap::from([(1, folder(1, true)), (2, folder(2, false)), (3, Source { kind: "web".into(), path: None, ..folder(3, true) })]);
     let now = |name: &str| {
         let m = std::fs::metadata(root.join(name)).unwrap();
@@ -264,7 +265,7 @@ fn scans_are_recognized_in_the_background_then_built_again() {
     let f = add_folder(&c, lib, &root, &dir.join("data")).unwrap();
     scan_one(&c, &s, f);
     let (rt, model) = mock_rt();
-    let build = || tauri::async_runtime::block_on(build_with(&c, &s, &sc, f, &rt, &model));
+    let build = || tauri::async_runtime::block_on(build_with(&c, &s, &sc, Path::new(""), f, &rt, &model));
     let labels = |path: &str| -> Vec<String> {
         let mut st = s.prepare("SELECT k.label FROM kb_chunks k JOIN kb_docs d ON d.id = k.doc_id WHERE d.path = ?1 ORDER BY k.ordinal").unwrap();
         st.query_map([path], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
@@ -280,7 +281,7 @@ fn scans_are_recognized_in_the_background_then_built_again() {
     // one seen before 1.2 (listed by name) joins the queue
     s.execute("UPDATE kb_docs SET error = ?1 WHERE path = '旧扫描.pdf'", [files::SCANNED_PDF]).unwrap();
     sc.unqueue(f, "旧扫描.pdf").unwrap();
-    assert_eq!(scans::adopt(&s, &sc).unwrap(), 1);
+    assert_eq!(scans::adopt(&s, &sc, &[]).unwrap(), 1);
     assert!(sc.is_queued(f, "旧扫描.pdf").unwrap());
     let v = source_view(&s, source(&c, f).unwrap(), &Space::of(&model, index::CHUNKS)).unwrap();
     assert_eq!((v.files, v.scans, v.ready), (1, 2, 1));
@@ -289,8 +290,8 @@ fn scans_are_recognized_in_the_background_then_built_again() {
     let nothing = |_: &engine_pdf::Document, _: u32, _: &engine_pdf::Cancel| Ok::<_, String>(String::new());
     while let Some(next) = sc.with_db(|q| q.query_row("SELECT path FROM queue ORDER BY seq LIMIT 1", [], |r| r.get::<_, String>(0)).optional().map_err(err)).unwrap() {
         let ocr: &dyn Fn(&engine_pdf::Document, u32, &engine_pdf::Cancel) -> Result<String, String> = if next == "旧扫描.pdf" { &nothing } else { &fake };
-        let (source, path) = scans::tests::run_one(&sc, &root, ocr).unwrap();
-        scans::build_again(&s, source, &path).unwrap();
+        let (from, path) = scans::tests::run_one(&sc, &[source(&c, f).unwrap()], Path::new(""), ocr).unwrap();
+        scans::build_again(&s, from, &path).unwrap();
     }
     build();
     assert_eq!(labels("扫描.pdf"), ["第 1 页 · 本机识别", "第 2 页 · 本机识别"]);
@@ -304,7 +305,7 @@ fn scans_are_recognized_in_the_background_then_built_again() {
     assert!(hits.iter().any(|h| h.path == "扫描.pdf" && h.label == "第 2 页 · 本机识别" && h.content.contains("page 2")));
     // reading it whole uses what was recognized
     let l = listed(&s, &Scope { libraries: vec!["生活".into()], sources: vec![(source(&c, f).unwrap(), "生活".into())], skipped: vec![] }).unwrap().into_iter().find(|l| l.path == "扫描.pdf").unwrap();
-    assert_eq!(whole(&c, &sc, &l).unwrap().2.len(), 2);
+    assert_eq!(whole(&c, Path::new(""), &sc, &l).unwrap().2.len(), 2);
 }
 
 /// "TILE" drawn as shapes: an SVG without words of its own.
@@ -342,12 +343,12 @@ fn subtitles_and_every_kind_of_image_are_read_and_cited() {
     let lib = create_library(&c, "生活").unwrap();
     let f = add_folder(&c, lib, &root, &dir.join("data")).unwrap();
     scan_one(&c, &s, f);
-    assert_eq!(scans::adopt(&s, &sc).unwrap(), 8);
+    assert_eq!(scans::adopt(&s, &sc, &[]).unwrap(), 8);
     let (rt, model) = mock_rt();
-    let build = || tauri::async_runtime::block_on(build_with(&c, &s, &sc, f, &rt, &model));
+    let build = || tauri::async_runtime::block_on(build_with(&c, &s, &sc, Path::new(""), f, &rt, &model));
     build(); // the words that are there; the SVG drawn as shapes joins the queue
-    while let Some((source, path)) = scans::tests::run_one(&sc, &root, &scans::tests::real) {
-        scans::build_again(&s, source, &path).unwrap();
+    while let Some((from, path)) = scans::tests::run_one(&sc, &[source(&c, f).unwrap()], Path::new(""), &scans::tests::real) {
+        scans::build_again(&s, from, &path).unwrap();
     }
     build();
     let passages = |path: &str| -> Vec<(String, String)> {
@@ -379,7 +380,7 @@ fn subtitles_and_every_kind_of_image_are_read_and_cited() {
     let text = files_view(&s, &scope, &serde_json::json!({}), 4000).unwrap().text;
     assert!(text.contains("a.png（图片，字能读") && text.contains("坏.bmp（图片，没认出字") && !text.contains("读不了"), "{text}");
     let l = listed(&s, &scope).unwrap().into_iter().find(|l| l.path == "a.png").unwrap();
-    assert_eq!(whole(&c, &sc, &l).unwrap().2[0].content, "TILE");
+    assert_eq!(whole(&c, Path::new(""), &sc, &l).unwrap().2[0].content, "TILE");
     let look = |p: &str, args: serde_json::Value| picture(&root.join(p), &args, &dir.join("tmp"));
     assert_eq!(look("a.tiff", serde_json::json!({})).unwrap().0, None);
     assert_eq!(look("两页.tiff", serde_json::json!({ "page": 2 })).unwrap().0, Some((2, 2)));
@@ -410,11 +411,11 @@ fn an_older_library_catches_up_on_images() {
     apply_scan(&s, f, &seen.into_iter().filter(|x| x.path.ends_with(".png")).collect::<Vec<_>>()).unwrap();
     let (rt, model) = mock_rt();
     let sc = Scans::new(&data);
-    let build = |sc: &Scans| tauri::async_runtime::block_on(build_with(&c, &s, sc, f, &rt, &model));
+    let build = |sc: &Scans| tauri::async_runtime::block_on(build_with(&c, &s, sc, Path::new(""), f, &rt, &model));
     let doc = |p: &str| docs(&s, f).unwrap().into_iter().find(|d| d.path == p).unwrap();
     let scan = |sc: &Scans| {
         scan_one(&c, &s, f);
-        scans::adopt(&s, sc).unwrap()
+        scans::adopt(&s, sc, &[]).unwrap()
     };
     assert_eq!(scan(&sc), 3);
     build(&sc);
@@ -436,9 +437,9 @@ fn an_older_library_catches_up_on_images() {
             *read.borrow_mut() += 1;
             Ok(if order.last().is_some_and(|p| p == "z.pdf") { String::new() } else { "认出的字".to_string() })
         };
-        let next = scans::tests::run_one(sc, &root, &fake);
-        next.map(|(source, path)| {
-            scans::build_again(&s, source, &path).unwrap();
+        let next = scans::tests::run_one(sc, &[source(&c, f).unwrap()], Path::new(""), &fake);
+        next.map(|(from, path)| {
+            scans::build_again(&s, from, &path).unwrap();
             order.push(path);
         })
     };
@@ -711,4 +712,161 @@ fn old_tables_are_built_again_once() {
     s.execute("UPDATE kb_docs SET fresh = 1, sha256 = 'new'", []).unwrap();
     rebuild_old_tables(&s, &[2]).unwrap();
     assert!(state(&s).iter().all(|d| d.0 == 1));
+}
+
+/// Attached pictures and scans (the Inbox's): recognized right away and before the folders', found, cited, opened; those
+/// attached before 2.2.0 catch up; what was recognized goes with the attachment, and never comes from a 私密 子对话.
+#[test]
+fn inbox_pictures_and_scans_are_recognized_and_go_with_the_attachment() {
+    use crate::youzi::{cite::Sources, library, storage, talk};
+    let dir = crate::db::tests::temp_dir("kb-inbox-words");
+    let st = AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, Mode::Mock);
+    let (files, sc) = (dir.join("files"), st.youzi.scans.clone());
+    let png = |name: &str| std::fs::read(drawn(&dir, name, name.rsplit_once('.').map(|x| if x.1 == "jpg" { "jpeg" } else { x.1 }).unwrap())).unwrap();
+    // a folder with a scan and a picture, waiting already
+    let root = dir.join("资料");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("手册.pdf"), scans::tests::scanned_pdf(&["", "", ""])).unwrap();
+    std::fs::write(root.join("招牌.bmp"), png("招牌.bmp")).unwrap();
+    let folder = st.youzi.with_db(|c| { let lib = create_library(c, "生活")?; add_folder(c, lib, &root, &dir.join("data")) }).unwrap();
+    // attached before 2.2.0: listed as unreadable, or by the sentence its message has
+    let attach = |session: i64, name: &str, bytes: &[u8]| st.youzi.with_db(|c| { let a = files::tests::add(c, &dir, name, bytes); inbox_attach(c, session, &[a]).map(|s| (a, s)) }).unwrap();
+    let main = st.youzi.with_db(|c| talk::main_id(c)).unwrap();
+    let (_, old_scan) = attach(main, "旧扫描.pdf", &scans::tests::scanned_pdf(&["", ""]));
+    let (_, old_picture) = attach(main, "旧图.jpg", &png("旧图.jpg"));
+    let (_, page) = attach(main, "旧文.pdf", &crate::youzi::pdf::tests::sample_pdf(&["Rent is due on the fifth of every month, by bank transfer."]));
+    let (old_scan, old_picture, page) = (old_scan[0], old_picture[0], page[0]);
+    let space = mock_space();
+    let (rt, model) = mock_rt();
+    for id in [old_scan, old_picture, page] {
+        st.youzi.with_db(|c| st.search.with_db(|s| {
+            ensure_web(s, id, 1)?;
+            Ok(tauri::async_runtime::block_on(build_source(c, s, id, &rt, &model))) // (from the text it was stored with)
+        })).unwrap();
+    }
+    st.search.with_db(|s| s.execute("UPDATE kb_docs SET error = '没有可以建立索引的文字' WHERE source_id = ?1", [old_picture]).map_err(err)).unwrap();
+    let all = || st.youzi.with_db(|c| sources(c, None)).unwrap();
+    let build = |id: i64| st.youzi.with_db(|c| st.search.with_db(|s| Ok(tauri::async_runtime::block_on(build_with(c, s, &sc, &files, id, &rt, &model))))).unwrap();
+    let view = |id: i64| st.search.with_db(|s| source_view(s, all().into_iter().find(|x| x.id == id).unwrap(), &space)).unwrap();
+    let passages = |id: i64| -> Vec<(String, String)> {
+        st.search.with_db(|s| {
+            let mut q = s.prepare("SELECT k.label, k.content FROM kb_chunks k JOIN kb_docs d ON d.id = k.doc_id WHERE d.source_id = ?1 ORDER BY k.ordinal").map_err(err)?;
+            let rows = q.query_map([id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+            rows.collect::<Result<_, _>>().map_err(err)
+        }).unwrap()
+    };
+    assert!(passages(old_scan)[0].1.contains("可能是扫描件"));
+    let made = || st.search.with_db(|s| s.query_row("SELECT max(k.rowid) FROM kb_chunks k JOIN kb_docs d ON d.id = k.doc_id WHERE d.source_id = ?1", [page], |r| r.get::<_, i64>(0)).map_err(err)).unwrap();
+    let first_made = made();
+    scan_now(&st).unwrap();
+    build(folder);
+    // sent now: a receipt, a scan, a picture without words, a recording
+    let (receipt, r) = attach(main, "收据.png", &png("收据.png"));
+    let (lease, l) = attach(main, "租约.pdf", &scans::tests::scanned_pdf(&["", "", "", ""]));
+    let (_, b) = attach(main, "空白.png", &crate::youzi::office::tests_png());
+    assert!(attach(main, "周会.m4a", b"sound").1.is_empty());
+    let (r, l, b) = (r[0], l[0], b[0]);
+    let first = st.search.with_db(|s| unread(s, &all(), &[r, l, b])).unwrap();
+    assert_eq!(first, [r, l, b]);
+    sc.queue_first(&first).unwrap();
+    scan_now(&st).unwrap();
+    assert_eq!((view(r).pending, view(r).blank, sc.view().unwrap()[&r].waiting), (0, 0, 1));
+    // recognized in this order: sent just now, then every scan, then every picture; a restart meanwhile keeps it
+    let read = std::cell::RefCell::new(0);
+    let words = |_: &engine_pdf::Document, page: u32, _: &engine_pdf::Cancel| { *read.borrow_mut() += 1; Ok::<_, String>(format!("Page {page}: the deposit comes back")) };
+    let nothing = |_: &engine_pdf::Document, _: u32, _: &engine_pdf::Cancel| { *read.borrow_mut() += 1; Ok::<_, String>(String::new()) };
+    let run = |ocr: &dyn Fn(&engine_pdf::Document, u32, &engine_pdf::Cancel) -> Result<String, String>| {
+        let done = scans::tests::run_one(&sc, &all(), &files, ocr);
+        if let Some((id, path)) = &done {
+            st.search.with_db(|s| scans::build_again(s, *id, path)).unwrap();
+        }
+        done.map(|(id, path)| if path.is_empty() { id } else { folder })
+    };
+    assert_eq!([run(&scans::tests::real), run(&words), run(&nothing)], [Some(r), Some(l), Some(b)]);
+    assert_eq!([run(&words), run(&words), run(&words)], [Some(old_scan), Some(page), Some(folder)]);
+    let mut last = [run(&words), run(&words)];
+    last.sort();
+    let mut pictures = [Some(folder), Some(old_picture)];
+    pictures.sort();
+    assert_eq!((last, run(&words)), (pictures, None));
+    for id in [folder, old_scan, old_picture, page, r, l, b] {
+        build(id);
+    }
+    assert_eq!(passages(r), [("本机识别".to_string(), "TILE".to_string())]);
+    assert_eq!(passages(l).len(), 4);
+    assert_eq!(passages(old_scan).iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["第 1 页 · 本机识别", "第 2 页 · 本机识别"]);
+    assert_eq!((passages(old_picture).len(), made()), (1, first_made)); // (its own words unchanged: not made again)
+    let v = view(b);
+    assert_eq!((v.blank, v.pending, v.failed.len()), (1, 0, 0));
+    // found, cited, opened as its page
+    let side = st.youzi.with_db(|c| library::create(c, "丙", "", None)).unwrap();
+    let scope = |cloud| st.youzi.with_db(|c| tool_scope(c, side, cloud)).unwrap().unwrap();
+    let find = |scope: &Scope, words: &str| -> Vec<Passage> {
+        let ids: Vec<i64> = scope.ids().into_iter().collect();
+        st.search.with_db(|s| similar(s, &ids, &space, &embed::mock_vector(words), 50, -1.0)).unwrap().iter().map(|h| passage(h, scope)).collect()
+    };
+    let from = |found: &[Passage], id: i64| found.iter().find(|p| p.kb.as_ref().is_some_and(|k| k.source == id)).cloned();
+    let p = from(&find(&scope(true), "TILE"), r).unwrap();
+    assert_eq!((p.label.as_str(), p.artifact_id, p.content.as_str()), ("收据.png · 本机识别", receipt, "TILE"));
+    let mut cited = Sources::default();
+    for p in find(&scope(true), "Page 3: the deposit comes back") {
+        cited.knowledge(&p);
+    }
+    let c = cited.0.iter().find(|s| s.title == "租约.pdf · 第 3 页 · 本机识别").unwrap();
+    assert_eq!((c.artifact_id, c.pdf_page, c.kb_source), (Some(lease), Some(3), Some(l)));
+    assert!(st.youzi.with_db(|c| files::path_of(c, &files, lease)).unwrap().is_file());
+    // the tool's list, and one read whole
+    let text = st.search.with_db(|s| files_view(s, &scope(true), &serde_json::json!({}), 4000)).unwrap().text;
+    assert!(text.contains("收据.png（图片，字能读") && text.contains("空白.png（图片，没认出字") && text.contains("租约.pdf（PDF"), "{text}");
+    let listed = st.search.with_db(|s| listed(s, &scope(true))).unwrap();
+    let whole_of = |name: &str| st.youzi.with_db(|c| whole(c, &files, &sc, listed.iter().find(|l| l.shown == name).unwrap()));
+    assert_eq!(whole_of("收据.png").unwrap().2[0].content, "TILE");
+    assert!(whole_of("空白.png").unwrap_err().contains(scans::IMAGE_NOTHING));
+    // 「发给云端」 off: not for a cloud model
+    st.youzi.with_db(|c| set_cloud(c, r, false)).unwrap();
+    assert!(from(&find(&scope(true), "TILE"), r).is_none() && from(&find(&scope(false), "TILE"), r).is_some());
+    // nothing is recognized twice, not by sending it again, by 重新建立 or by scanning
+    let reads = *read.borrow();
+    scan_now(&st).unwrap();
+    assert!(st.search.with_db(|s| unread(s, &all(), &[r, l, b])).unwrap().is_empty() && run(&words).is_none());
+    st.search.with_db(|s| force(s, b)).unwrap();
+    scan_now(&st).unwrap();
+    assert_eq!((run(&words), run(&words)), (Some(b), None));
+    build(b);
+    assert_eq!((*read.borrow(), view(b).blank), (reads, 1));
+    // deleting the attachment, or taking one out: not found, its index and what was read of it gone; a file in the folder
+    // with the same bytes as one keeps its own
+    let kept = |bytes: &[u8], image: bool| if image { sc.read_image(bytes).unwrap().segments.len() } else { sc.read(bytes).unwrap().segments.len() };
+    let (receipt_bytes, lease_bytes) = (std::fs::read(st.youzi.with_db(|c| files::path_of(c, &files, receipt)).unwrap()).unwrap(), std::fs::read(st.youzi.with_db(|c| files::path_of(c, &files, lease)).unwrap()).unwrap());
+    assert_eq!((kept(&receipt_bytes, true), kept(&lease_bytes, false)), (1, 4));
+    std::fs::write(root.join("租约副本.pdf"), &lease_bytes).unwrap();
+    scan_now(&st).unwrap();
+    build(folder);
+    st.youzi.with_db(|c| storage::delete_file(c, &files, receipt)).unwrap();
+    st.youzi.with_db(|c| remove_source(c, l)).unwrap();
+    assert!(from(&find(&scope(false), "TILE"), r).is_none());
+    drop_gone(&st).unwrap();
+    assert!(passages(r).is_empty() && passages(l).is_empty());
+    assert_eq!((kept(&receipt_bytes, true), kept(&lease_bytes, false)), (0, 4));
+    std::fs::remove_file(root.join("租约副本.pdf")).unwrap();
+    scan_now(&st).unwrap(); // (its doc goes)
+    drop_gone(&st).unwrap();
+    assert_eq!(kept(&lease_bytes, false), 0);
+    // a 子对话 made 私密: what only it brought goes too, half recognized or not; one sent in it later never comes in
+    let photo = png("私.tiff");
+    let private = st.youzi.with_db(|c| library::create(c, "日记", "", None)).unwrap();
+    let id = st.youzi.with_db(|c| {
+        let a = files::tests::add(c, &dir, "私.tiff", &photo);
+        c.execute("INSERT INTO messages (session_id, role, content, state) VALUES (?1, 'user', 'q', 'complete')", [private]).map_err(err)?;
+        c.execute("INSERT INTO message_attachments (message_id, artifact_id, position) VALUES (?1, ?2, 0)", params![c.last_insert_rowid(), a]).map_err(err)?;
+        inbox_attach(c, private, &[a])
+    }).unwrap()[0];
+    sc.queue_first(&[id]).unwrap();
+    assert_eq!(run(&words), Some(id));
+    assert_eq!(kept(&photo, true), 1);
+    sc.queue_first(&[id]).unwrap();
+    st.youzi.with_db(|c| library::set_private(c, private, true)).unwrap();
+    drop_gone(&st).unwrap();
+    assert!(!sc.is_queued(id, "").unwrap() && kept(&photo, true) == 0 && run(&words).is_none());
+    assert!(attach(private, "又一张.png", &crate::youzi::office::tests_png()).1.is_empty());
 }

@@ -118,6 +118,21 @@ pub fn walk(folder: &Path) -> Result<(Vec<Seen>, bool), String> {
     Ok((out, false))
 }
 
+/// Of the copies `added`, the PDFs and images 本机识别 may have to read: not built yet, or still waiting.
+pub(super) fn unread(search: &Connection, sources: &[Source], added: &[i64]) -> Result<Vec<i64>, String> {
+    let mut out = vec![];
+    for id in added {
+        if !sources.iter().any(|s| s.id == *id && !s.deleted && s.copy.as_deref().is_some_and(|f| scans::takes(f) && !is_svg(f))) {
+            continue;
+        }
+        let doc = docs(search, *id)?.into_iter().next();
+        if doc.is_none_or(|d| !d.fresh || matches!(d.error.as_deref(), Some(scans::WAITING | scans::IMAGE_WAITING))) {
+            out.push(*id);
+        }
+    }
+    Ok(out)
+}
+
 /// What a scan found in one source: new files are added, changed ones become pending, gone ones go.
 /// Returns whether anything changed.
 pub fn apply_scan(search: &Connection, source: i64, seen: &[Seen]) -> Result<bool, String> {
@@ -190,6 +205,23 @@ pub fn rebuild_old_tables(search: &Connection, copies: &[i64]) -> Result<(), Str
     tx.commit()
 }
 
+/// PDFs and images attached before the Inbox had them recognized (2.2.0): once per search.db (meta `inbox_words`) they
+/// are read again (one with its own words keeps its passages); the PDFs' pages are queued now, images by `adopt`.
+pub fn reread_copies(search: &Connection, scans: &Scans, sources: &[Source]) -> Result<(), String> {
+    if crate::search::store::meta(search, "inbox_words")?.is_some() {
+        return Ok(());
+    }
+    let tx = Tx::begin(search)?;
+    for s in sources.iter().filter(|s| !s.deleted && s.copy.as_deref().is_some_and(scans::takes)) {
+        tx.execute("UPDATE kb_docs SET fresh = 0, error = NULL WHERE source_id = ?1", [s.id]).map_err(err)?;
+        if scans::is_pdf(s.file("")) {
+            scans.queue(s.id, "", None)?;
+        }
+    }
+    crate::search::store::set_meta(&tx, "inbox_words", "1")?;
+    tx.commit()
+}
+
 /// A passage made for a doc.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Made {
@@ -244,46 +276,59 @@ pub fn unchanged(search: &Connection, doc: &Doc) -> Result<(), String> {
 /// What a doc reads as: its name, sha256 and text.
 pub type Read = (String, String, Vec<Segment>);
 
-/// A folder's file (or a web page's copy) as text, and how many of a PDF's pages still wait for 本机识别.
-/// Err: it can't be read (kept as its error).
-pub fn read_doc(youzi: &Connection, scans: &Scans, src: &Source, doc: &Doc) -> Result<(Read, usize), String> {
-    if is_copy(&src.kind) {
-        let id = src.artifact_id.ok_or("副本不见了")?;
-        files::usable(youzi, id)?;
-        let sha: String = youzi.query_row("SELECT sha256 FROM artifacts WHERE id = ?1", [id], |r| r.get(0)).map_err(err)?;
-        return Ok(((src.name.clone(), sha, files::segments(youzi, id)?), 0));
-    }
-    read_file(scans, src, &doc.path)
+/// A stored copy whose text is what adding it extracted: a web page, any file 本机识别 doesn't read (or one gone from
+/// `files`, youzi-files/).
+pub(super) fn is_stored_text(files: &Path, src: &Source) -> bool {
+    is_copy(&src.kind) && !(scans::takes(src.file("")) && src.on_disk(files, "").is_ok())
 }
 
-/// A folder's file as the knowledge base reads it (slow: off the main thread): a PDF with the pages 本机识别
-/// has done so far (its `sha` is what the passages are made from, scans.rs), and how many still wait; an image the same
-/// way, an SVG with words of its own as those.
-pub fn read_file(scans: &Scans, src: &Source, rel: &str) -> Result<(Read, usize), String> {
-    let full = file_path(src, rel)?;
-    if !scans::is_pdf(rel) && !is_image(rel) {
+/// That text (`is_stored_text`).
+pub(super) fn stored_text(youzi: &Connection, src: &Source) -> Result<Read, String> {
+    let id = src.artifact_id.ok_or("副本不见了")?;
+    files::usable(youzi, id)?;
+    let sha: String = youzi.query_row("SELECT sha256 FROM artifacts WHERE id = ?1", [id], |r| r.get(0)).map_err(err)?;
+    Ok((src.name.clone(), sha, files::segments(youzi, id)?))
+}
+
+/// A folder's file (or a stored copy) as text, and how many of a PDF's pages still wait for 本机识别.
+/// Err: it can't be read (kept as its error).
+#[cfg(test)]
+pub fn read_doc(youzi: &Connection, files: &Path, scans: &Scans, src: &Source, doc: &Doc) -> Result<(Read, usize), String> {
+    if is_stored_text(files, src) {
+        return Ok((stored_text(youzi, src)?, 0));
+    }
+    read_file(files, scans, src, &doc.path)
+}
+
+/// A folder's file, or a PDF or image in the Inbox, as the knowledge base reads it (slow: off the main thread): a PDF
+/// with the pages 本机识别 has done so far (its `sha` is what the passages are made from, scans.rs), and how many still
+/// wait; an image the same way, an SVG with words of its own as those.
+pub fn read_file(files: &Path, scans: &Scans, src: &Source, rel: &str) -> Result<(Read, usize), String> {
+    let (full, file) = (src.on_disk(files, rel)?, src.file(rel));
+    if !scans::takes(file) {
         let p = files::read(&full, true)?;
         return Ok(((p.name, p.sha256, p.segments), 0));
     }
     let data = files::checked_bytes(&full)?;
-    let name = full.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    if is_svg(rel) {
+    let name = if is_copy(&src.kind) { src.name.clone() } else { full.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
+    if is_svg(file) {
         let words = super::super::office::svg_text(&files::decode(&data).unwrap_or_default());
         if !words.is_empty() {
             return Ok(((name, super::super::pdf::sha256_hex(&data), files::split_text(&words, false)), 0));
         }
     }
-    let t = if is_image(rel) { scans.read_image(&data)? } else { scans.read(&data)? };
+    let t = if is_image(file) { scans.read_image(&data)? } else { scans.read(&data)? };
     Ok(((name, t.made_from, t.segments), t.waiting))
 }
 
 /// Before embedding a library PDF or image: its waiting pages go into the queue (or it leaves it); the error to keep
 /// when there is nothing to embed yet.
 pub fn before_embed(scans: &Scans, src: &Source, doc: &Doc, read: &Read, waiting: usize) -> Result<Option<&'static str>, String> {
-    let image = is_image(&doc.path);
-    if src.kind != "folder" || !(image || scans::is_pdf(&doc.path)) {
+    let file = src.file(&doc.path);
+    if !scans::takes(file) {
         return Ok(None);
     }
+    let image = is_image(file);
     let sha = read.1.split('+').next().unwrap_or(&read.1);
     if waiting > 0 {
         scans.queue(src.id, &doc.path, Some(sha))?;
@@ -372,11 +417,12 @@ pub async fn embed_doc(rt: &Runtime, model: &ServiceModel, name: &str, segs: &[S
 pub(super) async fn build_doc(app: &AppHandle, model: &ServiceModel, doc: &Doc, src: &Source) -> Result<(), String> {
     let st = app.state::<AppState>();
     let scans = &st.youzi.scans;
-    let read = if is_copy(&src.kind) {
-        st.youzi.with_db(|c| Ok(read_doc(c, scans, src, doc)))?
+    let files = st.youzi.files_dir().to_path_buf();
+    let read = if is_stored_text(&files, src) {
+        st.youzi.with_db(|c| Ok(stored_text(c, src).map(|r| (r, 0))))?
     } else {
         let (sc, s, d) = (scans.clone(), src.clone(), doc.clone());
-        tauri::async_runtime::spawn_blocking(move || read_file(&sc, &s, &d.path)).await.map_err(|e| e.to_string())?
+        tauri::async_runtime::spawn_blocking(move || read_file(&files, &sc, &s, &d.path)).await.map_err(|e| e.to_string())?
     };
     let (read, waiting) = match read {
         Ok(r) => r,

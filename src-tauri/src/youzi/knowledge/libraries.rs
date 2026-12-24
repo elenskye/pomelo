@@ -31,13 +31,31 @@ pub struct Source {
     pub artifact_id: Option<i64>,
     pub deleted: bool,
     pub cloud: bool,
+    /// A stored copy's name in youzi-files/ (its extension says what it is).
+    #[serde(skip)]
+    pub copy: Option<String>,
+}
+
+impl Source {
+    /// The file a doc of it is, for its extension: a folder's by its path, a copy's by its stored name (its doc's path is "").
+    pub fn file<'a>(&'a self, path: &'a str) -> &'a str {
+        self.copy.as_deref().unwrap_or(path)
+    }
+
+    /// Where that file is (`files`: youzi-files/).
+    pub fn on_disk(&self, files: &Path, path: &str) -> Result<PathBuf, String> {
+        match &self.copy {
+            Some(name) => files::copy_path(files, name),
+            None => file_path(self, path),
+        }
+    }
 }
 
 pub(super) fn folder_name(p: &str) -> String {
     Path::new(p).file_name().map_or_else(|| p.to_string(), |n| n.to_string_lossy().to_string())
 }
 
-pub(super) const SOURCE_COLS: &str = "s.id, s.library_id, s.kind, s.path, s.artifact_id, s.cloud, a.display_name, a.source_url, a.deleted_at IS NOT NULL, s.name";
+pub(super) const SOURCE_COLS: &str = "s.id, s.library_id, s.kind, s.path, s.artifact_id, s.cloud, a.display_name, a.source_url, a.deleted_at IS NOT NULL, s.name, a.file_name";
 
 pub(super) fn source_row(r: &rusqlite::Row) -> rusqlite::Result<Source> {
     let path: Option<String> = r.get(3)?;
@@ -46,7 +64,7 @@ pub(super) fn source_row(r: &rusqlite::Row) -> rusqlite::Result<Source> {
         Some(p) => folder_name(p),
         None => title.unwrap_or_else(|| "网页".into()),
     };
-    Ok(Source { id: r.get(0)?, library_id: r.get(1)?, kind: r.get(2)?, name, path, url: r.get(7)?, artifact_id: r.get(4)?, deleted: r.get::<_, Option<bool>>(8)?.unwrap_or(false), cloud: r.get(5)? })
+    Ok(Source { id: r.get(0)?, library_id: r.get(1)?, kind: r.get(2)?, name, path, url: r.get(7)?, artifact_id: r.get(4)?, deleted: r.get::<_, Option<bool>>(8)?.unwrap_or(false), cloud: r.get(5)?, copy: r.get(10)? })
 }
 
 pub fn libraries(conn: &Connection) -> Result<Vec<Library>, String> {
@@ -86,6 +104,18 @@ pub fn source(conn: &Connection, id: i64) -> Result<Source, String> {
         .optional()
         .map_err(err)?
         .ok_or_else(|| "这个文件夹或网页已经不在知识库里了".into())
+}
+
+/// The bytes (sha256) of PDFs and images attached or added once that no source holds any more.
+pub(super) fn unheld(conn: &Connection) -> Result<HashSet<String>, String> {
+    let mut st = conn
+        .prepare(
+            "SELECT DISTINCT sha256 FROM artifacts WHERE (media_type = 'application/pdf' OR media_type LIKE 'image/%')
+               AND sha256 NOT IN (SELECT a.sha256 FROM kb_sources s JOIN artifacts a ON a.id = s.artifact_id WHERE a.deleted_at IS NULL)",
+        )
+        .map_err(err)?;
+    let rows = st.query_map([], |r| r.get(0)).map_err(err)?;
+    rows.collect::<Result<_, _>>().map_err(err)
 }
 
 pub(super) fn library_name(conn: &Connection, name: &str, except: Option<i64>) -> Result<String, String> {

@@ -3,7 +3,9 @@
 //! - The Inbox: a fixed library (`kb_libraries.fixed = 'inbox'`, never renamed or deleted) of stored copies:
 //!   every attachment sent in the main conversation, a temp one or a 子对话 that isn't 私密 goes in (`inbox_attach`, as
 //!   sending; a web page as kind 'web', any other file as 'file'), and I add files and pages on its page, rename them
-//!   (`kb_sources.name`) and take them out (the attachment stays with its message). Built like a saved web page. 查知识库
+//!   (`kb_sources.name`) and take them out (the attachment stays with its message). Built like a saved web page, its PDFs and
+//!   images like a folder's (from the stored copy, with what 本机识别 read: scans.rs). A copy deleted or taken out takes its
+//!   passages and recognized words along (`tidy`). 查知识库
 //!   always has it in a conversation (`scope_with`): the main one and temp ones search their libraries (none chosen: all)
 //!   and the Inbox, a 子对话 only its own libraries and the Inbox.
 //! - youzi.db (undoable, `with_youzi_undo`): libraries (name, order); their sources — a folder (its
@@ -204,6 +206,8 @@ pub struct SourceView {
     pub images: i64,
     /// PDFs without text (scans): by name only.
     pub scans: i64,
+    /// Of both, those 本机识别 found no words in.
+    pub blank: i64,
     pub ready: i64,
     pub pending: i64,
     pub failed: Vec<Failed>,
@@ -239,11 +243,12 @@ pub struct Overview {
 pub fn source_view(search: &Connection, s: Source, space: &Space) -> Result<SourceView, String> {
     let all = docs(search, s.id)?;
     let pending = all.iter().filter(|d| !d.fresh || (d.error.is_none() && !d.made_in(space))).count() as i64;
-    let (images, list): (Vec<Doc>, Vec<Doc>) = all.into_iter().partition(|d| is_image(&d.path));
+    let blank = all.iter().filter(|d| matches!(d.error.as_deref(), Some(scans::NOTHING | scans::IMAGE_NOTHING))).count() as i64;
+    let (images, list): (Vec<Doc>, Vec<Doc>) = all.into_iter().partition(|d| is_image(s.file(&d.path)));
     let (scanned, list): (Vec<Doc>, Vec<Doc>) = list.into_iter().partition(|d| d.fresh && is_scan(d.error.as_deref()));
     let ready = list.iter().filter(|d| d.error.is_none() && d.made_in(space)).count() as i64;
     let failed = list.iter().chain(images.iter().filter(|d| !scans::is_unread_image(d.error.as_deref()))).filter_map(|d| d.error.clone().map(|error| Failed { path: d.path.clone(), error })).collect();
-    Ok(SourceView { files: list.len() as i64, images: images.len() as i64, scans: scanned.len() as i64, ready, pending, failed, building: false, missing: false, truncated: false, waiting: 0, recognizing: None, preparing: false, paused: false, source: s })
+    Ok(SourceView { files: list.len() as i64, images: images.len() as i64, scans: scanned.len() as i64, blank, ready, pending, failed, building: false, missing: false, truncated: false, waiting: 0, recognizing: None, preparing: false, paused: false, source: s })
 }
 
 fn overview(app: &AppHandle) -> Result<Overview, String> {
@@ -320,6 +325,7 @@ pub fn youzi_kb_web_add(app: AppHandle, library_id: i64, artifact_id: i64) -> Re
 #[tauri::command]
 pub fn youzi_kb_file_add(app: AppHandle, artifact_id: i64) -> Result<i64, String> {
     let id = app.state::<AppState>().with_youzi_undo("添加文件", |c| add_file(c, artifact_id, false))?;
+    recognize_first(&app, &[id]);
     scan_and_build(&app, id);
     Ok(id)
 }
@@ -340,14 +346,17 @@ pub fn attach_to_inbox(app: &AppHandle, session: i64, artifacts: &[i64]) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        recognize_first(&app, &added);
         scan(&app).await;
         request(&app, &added, false);
     });
 }
 
 #[tauri::command]
-pub fn youzi_kb_source_remove(state: State<AppState>, id: i64) -> Result<(), String> {
-    state.with_youzi_undo("从知识库移除", |c| remove_source(c, id))
+pub fn youzi_kb_source_remove(app: AppHandle, id: i64) -> Result<(), String> {
+    app.state::<AppState>().with_youzi_undo("从知识库移除", |c| remove_source(c, id))?;
+    tidy(&app);
+    Ok(())
 }
 
 #[tauri::command]

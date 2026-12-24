@@ -65,7 +65,7 @@ export function PassageDialog(props: { source: Source; onClose: () => void }) {
       )}
       <div className="mt-4 flex justify-end gap-2">
         {s.kbSource != null ? (
-          <Button onClick={() => openKnowledge(s.kbSource!, s.kbPath ?? "", toast)}>{s.kbPath ? "打开文件" : "打开网页"}</Button>
+          <Button onClick={() => openKnowledge(s.kbSource!, s.kbPath ?? "", toast)}>{s.kbPath ? "打开文件" : "打开"}</Button>
         ) : (
           s.artifactId != null && <Button onClick={() => openFile(s.artifactId!, toast)}>打开文件</Button>
         )}

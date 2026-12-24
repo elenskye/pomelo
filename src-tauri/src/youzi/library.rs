@@ -22,7 +22,7 @@ use crate::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 const NAME_MAX: usize = 40;
 const PROMPT_MAX: usize = 20_000;
@@ -450,8 +450,10 @@ pub fn youzi_side_icon(state: State<AppState>, id: i64, icon: Option<String>) ->
 }
 
 #[tauri::command]
-pub fn youzi_side_private(state: State<AppState>, id: i64, private: bool) -> Result<(), String> {
+pub fn youzi_side_private(app: AppHandle, id: i64, private: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
     state.with_youzi_undo(if private { "设为私密" } else { "取消私密" }, |c| set_private(c, id, private))?;
+    knowledge::tidy(&app);
     state.youzi.changed();
     Ok(())
 }

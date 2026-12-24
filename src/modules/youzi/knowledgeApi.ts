@@ -18,6 +18,8 @@ export type KbSource = {
   images: number;
   /** PDFs without text of their own yet (scans): by name only until recognized. */
   scans: number;
+  /** Of both, those no words were found in. */
+  blank: number;
   /** Files queued for 本机识别; the one being recognized now (`page` of `total` done), Vision loading, 停下. */
   waiting: number;
   recognizing: { path: string; page: number; total: number } | null;

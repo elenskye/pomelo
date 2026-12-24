@@ -467,7 +467,7 @@ export const pSkillRun = (tool: string, args: Record<string, unknown>, sources: 
     }
     const hit = all.find((x) => !x.d.error && (!x.d.image || x.d.text) && x.shown.includes(want));
     if (!hit) return { module: null, label: `知识库 · 「${want}」· 没查成`, state: "failed", result: `没查成：知识库里没有「${want}」（用 view=files 看有哪些）`, records: [] };
-    const name = hit.d.path.split("/").pop()!;
+    const name = hit.d.path.split("/").pop() || pKbName(hit.src);
     const lib = pkb.libraries.find((l) => l.id === hit.src.libraryId)?.name ?? "";
     const n = sources.length + 1;
     sources.push({ n, kind: "passage", module: null, recordKind: null, id: null, parent: null, day: null, artifactId: null, segment: 0, title: `${name} · 第 1 段`, detail: `知识库 · ${lib}`, content: hit.d.text, kbSource: hit.src.id, kbPath: hit.d.path });

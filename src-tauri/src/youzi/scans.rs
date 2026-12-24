@@ -1,16 +1,20 @@
-//! 知识库's scans (1.2.0): the pages of a library's PDFs without text of their own, and its images (2.2.0), are
+//! 知识库's scans (1.2.0): the pages of a library's PDFs (the Inbox's too) without text of their own, and its images (2.2.0), are
 //! recognized on this Mac (engine-pdf: Vision, offline), in the background, one file at a time and a page at a time.
 //! - ocr.db (derived like search.db: never backed up, exported or undone; a missing, broken or older one is
 //!   made again and the scans are recognized again): `pages` what each page of a file's bytes (sha256) reads
 //!   as ("" = nothing recognized); `queue` the library files still to recognize (source, path relative to the
-//!   folder, the bytes queued, in order).
+//!   folder or "" for a stored copy, the bytes queued, in order).
+//! - The Inbox's copies (youzi-files/): one just attached or added goes before everything (`queue_first`), a folder's file
+//!   being recognized giving way (it goes on later at that page); then PDFs, then images (`next`). Those attached before 2.2.0 are read
+//!   once more (folders.rs `reread_copies`). What was recognized in an attachment goes when no source holds it any more
+//!   (`forget`: deleted, taken out, its 子对话 made 私密).
 //! - Which pages (`plan`): those engine-pdf finds without their own text (a scan, a garbled layer) and not
 //!   blank. In a PDF of mostly text pages only those with no text at all (a page with a few words is a figure
 //!   or a cover), as engine-pdf's find does.
 //! - Images: made a PDF first (`image_doc`; a TIFF of several pages a page each), every page recognized. Page 0 (`DONE`)
 //!   in `pages` says the whole image was, so one without words isn't recognized again. Its words are labelled
 //!   「本机识别」 (several pages: 「第 3 页 · 本机识别」). `adopt` queues new and changed ones right after a scan of the
-//!   folders, so building (and a question) never waits for them; PDFs go before images (`ORDER`). An SVG with words
+//!   folders, so building (and a question) never waits for them. An SVG with words
 //!   of its own is read, not recognized (folders.rs `read_file`).
 //! - Building (knowledge.rs) reads a library PDF with what is recognized so far (`read`) and queues the rest:
 //!   a file whose pages all wait has no passages yet (`WAITING`), one with nothing recognized is a scan listed
@@ -69,8 +73,6 @@ pub const LOCAL_OCR: &str = "本机识别";
 const DONE: u32 = 0;
 /// Images the PDF maker doesn't take are converted at most this big (px).
 const IMAGE_SIDE: u32 = 3000;
-/// Which queued file goes first: PDFs, then images, each in order.
-const ORDER: &str = "lower(path) NOT GLOB '*.pdf', seq";
 
 /// A scan: no passages of its own (waiting, nothing recognized, or seen before 1.2).
 pub fn is_scan(error: Option<&str>) -> bool {
@@ -84,6 +86,11 @@ pub fn is_unread_image(error: Option<&str>) -> bool {
 
 pub fn is_pdf(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, x)| x.eq_ignore_ascii_case("pdf"))
+}
+
+/// What is read here: a PDF or an image.
+pub fn takes(file: &str) -> bool {
+    is_pdf(file) || knowledge::is_image(file)
 }
 
 // ---------- which pages, and the text ----------
@@ -250,13 +257,37 @@ impl Scans {
     pub fn queue(&self, source: i64, path: &str, sha: Option<&str>) -> Result<(), String> {
         self.with_db(|c| {
             c.execute(
-                "INSERT INTO queue (source_id, path, sha256, seq) VALUES (?1, ?2, ?3, (SELECT coalesce(max(seq), 0) + 1 FROM queue))
+                "INSERT INTO queue (source_id, path, sha256, seq) VALUES (?1, ?2, ?3, (SELECT max(coalesce(max(seq), 0), 0) + 1 FROM queue))
                  ON CONFLICT (source_id, path) DO UPDATE SET sha256 = excluded.sha256",
                 params![source, path, sha],
             )
             .map(|_| ())
             .map_err(err)
         })
+    }
+
+    /// Copies just put into the Inbox go before everything else (`seq` below 0), in their order; a library file being
+    /// recognized gives way and goes on later with the page it was at.
+    pub fn queue_first(&self, sources: &[i64]) -> Result<(), String> {
+        self.with_db(|c| {
+            let tx = Tx::begin(c)?;
+            for s in sources.iter().rev() {
+                tx.execute(
+                    "INSERT INTO queue (source_id, path, seq) VALUES (?1, '', (SELECT min(coalesce(min(seq), 0), 0) - 1 FROM queue))
+                     ON CONFLICT (source_id, path) DO UPDATE SET sha256 = NULL, seq = excluded.seq",
+                    [s],
+                )
+                .map_err(err)?;
+            }
+            tx.commit()
+        })?;
+        let running = self.state().cancel.clone();
+        if let Some((id, cancel)) = running.filter(|_| !sources.is_empty()) {
+            if !self.with_db(|c| c.query_row("SELECT EXISTS (SELECT 1 FROM queue WHERE source_id = ?1 AND seq < 0)", [id], |r| r.get(0)).map_err(err))? {
+                cancel.cancel();
+            }
+        }
+        Ok(())
     }
 
     pub fn unqueue(&self, source: i64, path: &str) -> Result<(), String> {
@@ -267,8 +298,11 @@ impl Scans {
         self.with_db(|c| c.query_row("SELECT 1 FROM queue WHERE source_id = ?1 AND path = ?2", params![source, path], |_| Ok(())).optional().map(|r| r.is_some()).map_err(err))
     }
 
-    /// Forgets the queued files of sources that are gone.
+    /// Forgets the queued files of sources that are gone (one of theirs being recognized stops).
     pub fn keep_sources(&self, keep: &HashSet<i64>) -> Result<(), String> {
+        if let Some((_, cancel)) = self.state().cancel.as_ref().filter(|(id, _)| !keep.contains(id)) {
+            cancel.cancel();
+        }
         let ids: Vec<i64> = self.with_db(|c| {
             let mut st = c.prepare("SELECT DISTINCT source_id FROM queue").map_err(err)?;
             let rows = st.query_map([], |r| r.get(0)).map_err(err)?;
@@ -278,6 +312,28 @@ impl Scans {
             self.with_db(|c| c.execute("DELETE FROM queue WHERE source_id = ?1", [id]).map(|_| ()).map_err(err))?;
         }
         Ok(())
+    }
+
+    /// Drops what was recognized in the bytes of `gone` (attachments no 知识库 source holds any more), but for those a
+    /// folder's file has too (`search`: made from them; or queued).
+    pub fn forget(&self, search: &Connection, gone: &HashSet<String>) -> Result<(), String> {
+        let shas = |c: &Connection, sql: &str| -> Result<HashSet<String>, String> {
+            let mut st = c.prepare(sql).map_err(err)?;
+            let rows = st.query_map([], |r| r.get(0)).map_err(err)?;
+            rows.collect::<Result<_, _>>().map_err(err)
+        };
+        let mut have = self.with_db(|c| shas(c, "SELECT DISTINCT sha256 FROM pages WHERE sha256 NOT IN (SELECT sha256 FROM queue WHERE sha256 IS NOT NULL)"))?;
+        have.retain(|s| gone.contains(s));
+        if have.is_empty() {
+            return Ok(());
+        }
+        let used = shas(search, "SELECT DISTINCT substr(sha256, 1, 64) FROM kb_docs WHERE sha256 IS NOT NULL")?;
+        self.with_db(|c| {
+            for sha in have.difference(&used) {
+                c.execute("DELETE FROM pages WHERE sha256 = ?1", [sha]).map_err(err)?;
+            }
+            Ok(())
+        })
     }
 
     /// Per source: files queued, the one being recognized, whether 停下.
@@ -324,18 +380,15 @@ struct Queued {
     source: i64,
     path: String,
     sha256: Option<String>,
+    seq: i64,
 }
 
-fn next(c: &Connection, live: &HashSet<i64>, paused: &HashSet<i64>) -> Result<Option<Queued>, String> {
-    let mut st = c.prepare(&format!("SELECT source_id, path, sha256 FROM queue ORDER BY {ORDER}")).map_err(err)?;
-    let rows = st.query_map([], |r| Ok(Queued { source: r.get(0)?, path: r.get(1)?, sha256: r.get(2)? })).map_err(err)?;
-    for q in rows {
-        let q = q.map_err(err)?;
-        if live.contains(&q.source) && !paused.contains(&q.source) {
-            return Ok(Some(q));
-        }
-    }
-    Ok(None)
+/// The queued file that goes first: just put into the Inbox (`queue_first`), then PDFs, then images, each in order.
+fn next(c: &Connection, live: &HashMap<i64, Source>, paused: &HashSet<i64>) -> Result<Option<Queued>, String> {
+    let mut st = c.prepare("SELECT source_id, path, sha256, seq FROM queue").map_err(err)?;
+    let rows = st.query_map([], |r| Ok(Queued { source: r.get(0)?, path: r.get(1)?, sha256: r.get(2)?, seq: r.get(3)? })).map_err(err)?;
+    let all: Vec<Queued> = rows.collect::<Result<_, _>>().map_err(err)?;
+    Ok(all.into_iter().filter(|q| !paused.contains(&q.source)).filter_map(|q| live.get(&q.source).map(|s| ((q.seq >= 0, q.seq >= 0 && !is_pdf(s.file(&q.path)), q.seq), q))).min_by_key(|(order, _)| *order).map(|(_, q)| q))
 }
 
 // ---------- the worker ----------
@@ -386,7 +439,7 @@ fn recognize(scans: &Scans, file: &Path, q: &Queued, cancel: &Cancel, ocr: &dyn 
     }
     let save = |page: u32, text: &str| scans.with_db(|c| c.execute("INSERT OR REPLACE INTO pages (sha256, page, text) VALUES (?1, ?2, ?3)", params![sha, page, text]).map(|_| ()).map_err(err));
     let done = scans.with_db(|c| recognized(c, &sha))?;
-    let image = knowledge::is_image(&q.path);
+    let image = knowledge::is_image(&file.to_string_lossy());
     if image && done.contains_key(&DONE) {
         return Ok(Ended::Done);
     }
@@ -446,8 +499,9 @@ pub fn wake(app: &AppHandle) {
 
 /// The scans listed by name before 1.2 (search.db `kb_docs`), and the images new or changed since they were read, go
 /// into the queue and wait; how many. (A recognized image not built yet keeps `IMAGE_WAITING`: `build_again`; one still
-/// waiting that the queue lost, ocr.db made again, goes back in.)
-pub fn adopt(search: &Connection, scans: &Scans) -> Result<usize, String> {
+/// waiting that the queue lost, ocr.db made again, goes back in.) `sources`: the 知识库's.
+pub fn adopt(search: &Connection, scans: &Scans, sources: &[Source]) -> Result<usize, String> {
+    let copies: HashMap<i64, &str> = sources.iter().filter_map(|s| Some((s.id, s.copy.as_deref()?))).collect();
     let old: Vec<(i64, String)> = {
         let mut q = search.prepare("SELECT source_id, path FROM kb_docs WHERE error = ?1").map_err(err)?;
         let rows = q.query_map([files::SCANNED_PDF], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
@@ -469,7 +523,10 @@ pub fn adopt(search: &Connection, scans: &Scans) -> Result<usize, String> {
     })?;
     let images: Vec<_> = images
         .into_iter()
-        .filter(|(_, source, path, waiting)| if *waiting { !queued.contains(&(*source, path.clone())) } else { knowledge::is_image(path) && !knowledge::is_svg(path) })
+        .filter(|(_, source, path, waiting)| {
+            let file = copies.get(source).copied().unwrap_or(path);
+            if *waiting { !queued.contains(&(*source, path.clone())) } else { knowledge::is_image(file) && !knowledge::is_svg(file) }
+        })
         .collect();
     let tx = Tx::begin(search)?;
     for (id, source, path, _) in &images {
@@ -486,13 +543,12 @@ pub fn build_again(search: &Connection, source: i64, path: &str) -> Result<(), S
     search.execute("UPDATE kb_docs SET fresh = 0 WHERE source_id = ?1 AND path = ?2", params![source, path]).map(|_| ()).map_err(err)
 }
 
-/// The next file to recognize: of a folder source still there, not 停下.
+/// The next file to recognize: of a source still there, not 停下.
 fn next_live(app: &AppHandle) -> Result<Option<(Queued, Source)>, String> {
     let st = app.state::<AppState>();
-    let live: HashMap<i64, Source> = st.youzi.with_db(|c| knowledge::sources(c, None))?.into_iter().filter(|s| s.kind == "folder" && !s.deleted).map(|s| (s.id, s)).collect();
-    let ids: HashSet<i64> = live.keys().copied().collect();
+    let live: HashMap<i64, Source> = st.youzi.with_db(|c| knowledge::sources(c, None))?.into_iter().filter(|s| !s.deleted).map(|s| (s.id, s)).collect();
     let paused = st.youzi.scans.state().paused.clone();
-    Ok(st.youzi.scans.with_db(|c| next(c, &ids, &paused))?.map(|q| {
+    Ok(st.youzi.scans.with_db(|c| next(c, &live, &paused))?.map(|q| {
         let src = live[&q.source].clone();
         (q, src)
     }))
@@ -504,7 +560,7 @@ pub(crate) async fn run(app: &AppHandle, ocr: Arc<Recognize>) {
     loop {
         {
             let Ok(_running) = scans.0.run.try_lock() else { return };
-            if let Err(e) = st.search.with_db(|c| adopt(c, &scans)) {
+            if let Err(e) = st.youzi.with_db(|c| knowledge::sources(c, None)).and_then(|srcs| st.search.with_db(|c| adopt(c, &scans, &srcs))) {
                 eprintln!("scans: {e}");
             }
             loop {
@@ -513,8 +569,12 @@ pub(crate) async fn run(app: &AppHandle, ocr: Arc<Recognize>) {
                     Ok(None) => break,
                     Err(e) => return eprintln!("scans: {e}"),
                 };
-                let Ok(file) = knowledge::file_path(&src, &q.path) else {
+                let Ok(file) = src.on_disk(st.youzi.files_dir(), &q.path) else {
                     let _ = scans.unqueue(q.source, &q.path);
+                    if src.copy.is_some() {
+                        // its file is gone: built from the text it was stored with (none: 没有字)
+                        let _ = st.search.with_db(|c| build_again(c, q.source, &q.path));
+                    }
                     continue;
                 };
                 let cancel = Cancel::new();
@@ -562,10 +622,11 @@ pub mod tests {
         vision(doc, page, cancel)
     }
 
-    /// The worker's next file recognized with `ocr` (files under `folder`): its source and path.
-    pub fn run_one(scans: &Scans, folder: &Path, ocr: &dyn Fn(&Document, u32, &Cancel) -> Result<String, String>) -> Option<(i64, String)> {
-        let q = scans.with_db(|c| c.query_row(&format!("SELECT source_id, path, sha256 FROM queue ORDER BY {ORDER} LIMIT 1"), [], |r| Ok(Queued { source: r.get(0)?, path: r.get(1)?, sha256: r.get(2)? })).optional().map_err(err)).unwrap()?;
-        assert_eq!(recognize(scans, &folder.join(&q.path), &q, &Cancel::new(), ocr).unwrap(), Ended::Done);
+    /// The worker's next file recognized with `ocr` (of `sources`, the copies in `files`): its source and path.
+    pub fn run_one(scans: &Scans, sources: &[Source], files: &Path, ocr: &dyn Fn(&Document, u32, &Cancel) -> Result<String, String>) -> Option<(i64, String)> {
+        let live: HashMap<i64, Source> = sources.iter().map(|s| (s.id, s.clone())).collect();
+        let q = scans.with_db(|c| next(c, &live, &HashSet::new())).unwrap()?;
+        assert_eq!(recognize(scans, &live[&q.source].on_disk(files, &q.path).unwrap(), &q, &Cancel::new(), ocr).unwrap(), Ended::Done);
         scans.unqueue(q.source, &q.path).unwrap();
         Some((q.source, q.path))
     }
@@ -636,11 +697,15 @@ pub mod tests {
         s.queue(2, "b.pdf", None).unwrap();
         s.queue(1, "c.pdf", None).unwrap();
         s.queue(1, "a.pdf", Some("y")).unwrap(); // queued again: same place, new bytes
-        let first = s.with_db(|c| next(c, &HashSet::from([1, 2]), &HashSet::new())).unwrap().unwrap();
+        let live = |ids: &[i64]| -> HashMap<i64, Source> {
+            let folder = |id: i64| Source { id, library_id: 1, kind: "folder".into(), name: "资料".into(), path: Some("/x".into()), url: None, artifact_id: None, deleted: false, cloud: true, copy: None };
+            ids.iter().map(|id| (*id, folder(*id))).collect()
+        };
+        let first = s.with_db(|c| next(c, &live(&[1, 2]), &HashSet::new())).unwrap().unwrap();
         assert_eq!((first.source, first.path.as_str(), first.sha256.as_deref()), (1, "a.pdf", Some("y")));
-        let next2 = s.with_db(|c| next(c, &HashSet::from([1, 2]), &HashSet::from([1]))).unwrap().unwrap();
+        let next2 = s.with_db(|c| next(c, &live(&[1, 2]), &HashSet::from([1]))).unwrap().unwrap();
         assert_eq!(next2.path, "b.pdf");
-        assert!(s.with_db(|c| next(c, &HashSet::from([3]), &HashSet::new())).unwrap().is_none());
+        assert!(s.with_db(|c| next(c, &live(&[3]), &HashSet::new())).unwrap().is_none());
         s.pause(1);
         let v = s.view().unwrap();
         assert_eq!((v[&1].waiting, v[&1].paused, v[&2].waiting, v[&2].paused), (2, true, 1, false));
@@ -648,6 +713,30 @@ pub mod tests {
         assert!(!s.is_queued(1, "c.pdf").unwrap() && s.is_queued(2, "b.pdf").unwrap());
         s.unqueue(2, "b.pdf").unwrap();
         assert!(s.view().unwrap().is_empty());
+        // just put into the Inbox: a folder's file gives way, one just put in too doesn't, one whose source is gone stops
+        s.queue(1, "a.pdf", None).unwrap();
+        let running = |source: i64| {
+            let c = Cancel::new();
+            s.state().cancel = Some((source, c.clone()));
+            c
+        };
+        let c = running(1);
+        s.queue_first(&[7, 8]).unwrap();
+        assert!(c.is_cancelled());
+        let c = running(7);
+        s.queue_first(&[9]).unwrap();
+        s.queue_first(&[]).unwrap();
+        s.queue(1, "c.pdf", None).unwrap(); // (never among them)
+        s.keep_sources(&HashSet::from([1, 7, 8])).unwrap();
+        assert!(!c.is_cancelled());
+        let mut order = vec![];
+        while let Some(q) = s.with_db(|c| next(c, &live(&[1, 7, 8]), &HashSet::new())).unwrap() {
+            s.unqueue(q.source, &q.path).unwrap();
+            order.push(q.source);
+        }
+        assert_eq!(order, [7, 8, 1, 1]);
+        s.keep_sources(&HashSet::from([1])).unwrap();
+        assert!(c.is_cancelled());
     }
 
     #[test]
@@ -657,7 +746,7 @@ pub mod tests {
         let file = dir.join("scan.pdf");
         std::fs::write(&file, scanned_pdf(&["", "", ""])).unwrap();
         let sha = pdf::sha256_hex(&std::fs::read(&file).unwrap());
-        let q = Queued { source: 1, path: "scan.pdf".into(), sha256: Some(sha.clone()) };
+        let q = Queued { source: 1, path: "scan.pdf".into(), sha256: Some(sha.clone()), seq: 1 };
         let seen = Mutex::new(vec![]);
         let cancel = Cancel::new();
         // stopped after the second page
@@ -694,7 +783,7 @@ pub mod tests {
         assert!(std::process::Command::new("/usr/bin/sips").args(["-s", "format", "tiff"]).arg(dir.join("a.png")).arg("--out").arg(&one).output().unwrap().status.success());
         assert!(std::process::Command::new("/usr/bin/tiffutil").arg("-cat").args([&one, &one, &one]).arg("-out").arg(&file).output().unwrap().status.success());
         let data = std::fs::read(&file).unwrap();
-        let q = Queued { source: 1, path: "b.tiff".into(), sha256: None };
+        let q = Queued { source: 1, path: "b.tiff".into(), sha256: None, seq: 1 };
         let seen = Mutex::new(vec![]);
         let fake = |_: &Document, page: u32, c: &Cancel| -> Result<String, String> {
             seen.lock().unwrap().push(page);

@@ -53,7 +53,7 @@ const pKbFileAdd = (artifactId: number, quiet: boolean) => {
     throw "Inbox 里已经有它了";
   }
   const art = pArt(artifactId);
-  const src: PKbSource = { id: ipc.id(), libraryId: inbox, kind: art.url ? "web" : "file", path: null, artifactId: art.id, cloud: true, docs: [{ path: "", text: art.segments.join("\n\n") }], buildUntil: null };
+  const src: PKbSource = { id: ipc.id(), libraryId: inbox, kind: art.url ? "web" : "file", path: null, artifactId: art.id, cloud: true, docs: [art.format === "图片" ? { path: "", text: "", image: true, words: art.name.includes("空白") ? "" : `${art.name}：押金 4500 元。` } : { path: "", text: art.segments.join("\n\n") }], buildUntil: null };
   pKbBuild(src);
   pkb.sources.push(src);
   return src.id;
@@ -73,7 +73,7 @@ export const pKbView = (src: PKbSource) => {
   const done = building ? Math.floor((ok.length * (2500 - (src.buildUntil! - Date.now()))) / 2500) : pKbBuilt(src) ? ok.length : 0;
   return {
     id: src.id, libraryId: src.libraryId, kind: src.kind, name: pKbName(src), path: src.path, url: art?.url ?? null, artifactId: src.artifactId, deleted: !!art?.deleted, cloud: src.cloud,
-    files: src.docs.filter((d) => !d.image && !(pKbBuilt(src) && d.error === P_SCANNED)).length, images: src.docs.filter((d) => d.image).length, scans: pKbBuilt(src) ? src.docs.filter((d) => d.error === P_SCANNED).length : 0, ready: done, pending: building || pKbBuilt(src) ? 0 : ok.length, failed: pKbBuilt(src) ? src.docs.filter((d) => d.error && d.error !== P_SCANNED).map((d) => ({ path: d.path, error: d.error! })) : [],
+    files: src.docs.filter((d) => !d.image && !(pKbBuilt(src) && d.error === P_SCANNED)).length, images: src.docs.filter((d) => d.image).length, scans: pKbBuilt(src) ? src.docs.filter((d) => d.error === P_SCANNED).length : 0, blank: src.docs.filter((d) => d.image && !d.text && d.words === undefined).length, ready: done, pending: building || pKbBuilt(src) ? 0 : ok.length, failed: pKbBuilt(src) ? src.docs.filter((d) => d.error && d.error !== P_SCANNED).map((d) => ({ path: d.path, error: d.error! })) : [],
     building, missing: !!art?.deleted, truncated: false,
     waiting: ocr?.waiting ?? 0, recognizing: ocr && !ocr.paused ? { path: ocr.path, page: ocr.page, total: ocr.total } : null, preparing: !!ocr?.preparing && !ocr.paused, paused: !!ocr?.paused,
   };

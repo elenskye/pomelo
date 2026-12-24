@@ -221,7 +221,7 @@ pub fn sources(conn: &Connection, earlier: &[i64], attachments: &[i64], passages
 
 /// The files called what the task they came with calls them (委派: `names`, artifact and name).
 pub fn rename(sources: &mut [Source], names: &[(i64, String)]) {
-    for s in sources.iter_mut().filter(|s| s.artifact > 0) {
+    for s in sources.iter_mut().filter(|s| s.artifact > 0 && s.kb.is_none()) {
         if let Some((_, name)) = names.iter().find(|(a, _)| *a == s.artifact) {
             s.label = format!("{name}{}", s.label.strip_prefix(&s.name).unwrap_or(""));
             s.name = name.clone();

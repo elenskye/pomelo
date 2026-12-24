@@ -13,7 +13,7 @@ use crate::AppState;
 use rusqlite::Connection;
 use serde::Serialize;
 use std::path::Path;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -172,12 +172,15 @@ pub fn youzi_storage(state: State<AppState>) -> Result<Usage, String> {
 }
 
 #[tauri::command]
-pub fn youzi_storage_delete_file(state: State<AppState>, id: i64) -> Result<(), String> {
+pub fn youzi_storage_delete_file(app: AppHandle, id: i64) -> Result<(), String> {
+    let state = app.state::<AppState>();
     if state.youzi.runs.busy() {
         return Err("正在生成回复，等它写完再删。".into());
     }
     let dir = state.youzi.files_dir().to_path_buf();
-    state.youzi.with_db(|c| delete_file(c, &dir, id))
+    state.youzi.with_db(|c| delete_file(c, &dir, id))?;
+    super::knowledge::tidy(&app);
+    Ok(())
 }
 
 #[tauri::command]

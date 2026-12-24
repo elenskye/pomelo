@@ -87,12 +87,12 @@ fn detail(f: &Found) -> String {
 }
 
 /// A passage that is one page of a PDF (「x.pdf · 第 3 页」, 「… · 本机识别」) opens as that page: a 知识库 file by its
-/// path, a stored file (artifact) by its name. Not a page range, a PowerPoint slide or anything else.
+/// path, a stored file (artifact, also one in the Inbox) by its name. Not a page range, a PowerPoint slide or anything else.
 fn pdf_page_of(label: &str, kb: Option<&super::knowledge::KbRef>, artifact: i64) -> Option<i64> {
     let name = match kb {
-        Some(k) => k.path.as_str(),
-        None if artifact > 0 => &label[..label.rfind(" · 第 ")?],
-        None => return None,
+        Some(k) if !k.path.is_empty() => k.path.as_str(),
+        _ if artifact > 0 => &label[..label.rfind(" · 第 ")?],
+        _ => return None,
     };
     super::files::page_of(label).filter(|_| super::scans::is_pdf(name))
 }
@@ -598,9 +598,11 @@ mod tests {
             one(Kind::Knowledge, 0, "简报.pdf · 第 3–4 页", kb("简报.pdf")),
             one(Kind::Knowledge, 0, "合同.md · 第 2 段", kb("合同.md")),
             one(Kind::Excerpt, 0, "长文.pdf · 第 7 页", None),
+            one(Kind::Knowledge, 6, "租约.pdf · 第 2 页 · 本机识别", kb("")),
+            one(Kind::Knowledge, 7, "收据.png · 本机识别", kb("")),
         ];
         let s = Sources::of_material(&material);
-        assert_eq!(s.0.iter().map(|x| x.pdf_page).collect::<Vec<_>>(), vec![Some(2), Some(5), None, None, Some(4), None, None]);
+        assert_eq!(s.0.iter().map(|x| x.pdf_page).collect::<Vec<_>>(), vec![Some(2), Some(5), None, None, Some(2), None, Some(4), None, None]);
         // 查知识库 the same way; a pdf_* page of that file still gets its own number
         let mut s = Sources::default();
         let p = super::super::index::Passage { artifact_id: 0, segment_ordinal: 1, label: "简报.pdf · 第 2 页".into(), content: "游客".into(), kb: kb("2026/简报.pdf") };
@@ -734,13 +736,13 @@ pub fn pdf_page(path: &std::path::Path, page: u32, rects: &[[f64; 4]]) -> Result
     Ok(PdfPage { image: format!("data:image/jpeg;base64,{}", super::office::base64(&image.bytes)), boxes, label: doc.label(page) })
 }
 
-/// A cited PDF page (an attachment by `artifact_id`, a 知识库 file by `kb_source` and `kb_path`).
+/// A cited PDF page (an attachment or a stored copy by `artifact_id`, a 知识库 folder's file by `kb_source` and `kb_path`).
 #[tauri::command]
 pub async fn youzi_pdf_page(app: tauri::AppHandle, artifact_id: Option<i64>, kb_source: Option<i64>, kb_path: Option<String>, page: u32, rects: Option<Vec<[f64; 4]>>) -> Result<PdfPage, String> {
     use tauri::Manager;
     let st = app.state::<crate::AppState>();
     let path = match (kb_source, kb_path, artifact_id) {
-        (Some(source), Some(rel), _) => {
+        (Some(source), Some(rel), _) if !rel.is_empty() => {
             let src = st.youzi.with_db(|c| super::knowledge::source(c, source))?;
             super::knowledge::file_path(&src, &rel)?
         }
