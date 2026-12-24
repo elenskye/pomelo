@@ -268,6 +268,11 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   };
   const [narrow, setNarrow] = useState(false);
   const [focus, setFocus] = useState(false);
+  /** 专心写, in and out: the caret stays, and the keyboard is the text's again (the button had taken it). */
+  const setFocused = (on: boolean) => {
+    setFocus(on);
+    editor.current?.focus?.();
+  };
   const [drag, setDrag] = useState<"t" | "l" | null>(null);
   /** ⌘ / ⇧-clicked (two or more: the right side offers to export them). */
   const [picked, setPicked] = useState<number[]>([]);
@@ -395,7 +400,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   usePageKeys({
     onNew: () => void create(),
     onFind: () => searchRef.current?.focus(),
-    onEscape: focus ? () => setFocus(false) : several ? () => setPicked([]) : undefined,
+    onEscape: focus ? () => setFocused(false) : several ? () => setPicked([]) : undefined,
   });
   usePageContext({
     module: MOD,
@@ -621,7 +626,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
           <Feather size={16} />
         </IconButton>
       )}
-      <IconButton label={focus ? "缩小" : "专心写"} onClick={() => setFocus(!focus)}>
+      <IconButton label={focus ? "缩小" : "专心写"} onClick={() => setFocused(!focus)}>
         {focus ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
       </IconButton>
     </div>

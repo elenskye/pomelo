@@ -17,10 +17,11 @@ import { Button } from "@/shared/ui";
 import { ARTICLES_KEY, nativeSaved, oneKey, type Article } from "./api";
 import type { EditorHandle, EditorProps } from "./Editor";
 import { NativeBody } from "./NativeBody";
+import { NativeTools, type NativeAsk, type NativeSuggest, type ToolsHandle } from "./NativeTools";
 
 export type Stuck = { kind: "stuck"; open: number; id: number | null; seed: string };
 type Opened = { kind: "open"; article: Article | null } | Stuck | { kind: "gone" };
-type Target = { open: number } & ({ kind: "web" | "link" | "tag"; to: string } | { kind: "file" | "note"; id: number } | { kind: "record"; module: LinkModule; id: number } | { kind: "fold"; to: number } | { kind: "carry"; on: boolean });
+type Target = { open: number } & ({ kind: "web" | "link" | "tag"; to: string } | { kind: "file" | "note"; id: number } | { kind: "record"; module: LinkModule; id: number } | { kind: "fold"; to: number } | { kind: "carry"; on: boolean } | { kind: "pin" } | NativeAsk | NativeSuggest);
 type SaveResult = "ok" | "failed" | "conflict" | "composing";
 let sequence = Date.now();
 
@@ -60,7 +61,8 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
   const openThing = useOpenThing();
   /** 书架: the native view has the card now; or Esc put it back. */
   const carried = useRef<((on: boolean) => void) | null>(null);
-  const ask1 = <T,>(what: object) => active.current === null || readyRef.current !== active.current ? Promise.resolve(null) : invoke<T | null>("native_do", { open: active.current, what });
+  const tools = useRef<ToolsHandle | null>(null);
+  const send = <T,>(what: object) => active.current === null || readyRef.current !== active.current ? Promise.resolve(null) : invoke<T | null>("native_do", { open: active.current, what });
   const go = useRef<(t: Target) => Promise<void>>(async () => {});
   go.current = async (t) => {
     if (t.kind === "web") await api.openLink(/^www\./.test(t.to) ? `https://${t.to}` : t.to);
@@ -68,6 +70,9 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
     else if (t.kind === "file") await attachmentsApi.open(t.id);
     else if (t.kind === "record") openThing({ module: t.module, id: t.id, title: "" });
     else if (t.kind === "fold") now.current.onFold?.(t.to);
+    else if (t.kind === "pin") now.current.onBar(now.current.look.bar === "always" ? "select" : "always");
+    else if (t.kind === "ask") tools.current?.ask(t);
+    else if (t.kind === "suggest") tools.current?.suggest(t);
     else if (t.kind === "carry") carried.current?.(t.on);
     else if (t.kind === "note") openThing({ module: "notes", id: t.id, title: "" });
     else if (t.kind === "link") {
@@ -198,7 +203,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
   const back = useBacklinks("articles", props.article?.id ?? null).data;
   useEffect(() => {
     if (ready === null) return;
-    void ask1({ act: "links", items: (back ?? []).map((b) => ({ module: b.module, id: b.id, title: b.title, date: shortDay(b.date) })) }).catch(console.error);
+    void send({ act: "links", items: (back ?? []).map((b) => ({ module: b.module, id: b.id, title: b.title, date: shortDay(b.date) })) }).catch(console.error);
   }, [ready, back]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (command: "native_leave" | "native_flush") => {
@@ -244,20 +249,21 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
     },
   };
   useLeaveSave(saver);
-  useImperativeHandle(handle, () => ({ ...saver, flush: async () => (await save("native_flush")) === "ok", dropHint: () => false, dropLine: () => false, carry: {
+  useImperativeHandle(handle, () => ({ ...saver, flush: async () => (await save("native_flush")) === "ok", dropHint: () => false, dropLine: () => false, focus: () => { if (active.current !== null) void invoke("native_focus", { open: active.current, on: true }).catch(console.error); }, carry: {
     start: (box, at, told) => {
       carried.current = told;
-      void ask1({ act: "carry", ...box, gx: at.x, gy: at.y }).catch(console.error);
+      void send({ act: "carry", ...box, gx: at.x, gy: at.y }).catch(console.error);
     },
     end: (at, line) => {
       carried.current = null;
-      return ask1<boolean>({ act: "drop", ...at, line }).then((ok) => ok === true);
+      return send<boolean>({ act: "drop", ...at, line }).then((ok) => ok === true);
     },
   } }));
   return (
     <div className="ar-editor">
       {props.head}
       {ready !== null && <NativeBody key={ready} open={ready} look={props.look} />}
+      {ready !== null && <NativeTools key={`t${ready}`} editor={props} id={() => id.current} save={async () => (await save("native_flush")) === "ok"} send={send} handle={tools} />}
       {conflict && <dialog ref={dialog} onCancel={(e) => { e.preventDefault(); if (!resolving) done(false); }} onClick={(e) => {
         const r = e.currentTarget.getBoundingClientRect();
         if (e.target === e.currentTarget && !resolving && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) done(false);

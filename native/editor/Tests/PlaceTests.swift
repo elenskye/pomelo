@@ -21,8 +21,8 @@ private func wait(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTime
 private func wait(_ most: TimeInterval, _ done: () -> Bool) { let end = Date().addingTimeInterval(most); while !done(), Date() < end { wait(0.02) } }
 
 /// What the bridge called (a C function can't take anything along).
-private var said: [String] = []
-private final class Bridge {
+var said: [String] = []
+final class Bridge {
   let parent = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
   let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
   let web = Page(frame: NSRect(x: 0, y: 0, width: 900, height: 700))

@@ -66,7 +66,7 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
     d.frozen = result === "ok" && !flush;
     return result;
   };
-  return {
+  const handlers: Record<string, (a: Args) => unknown> = {
     native_open: (a) => {
       const open = Number(a.open);
       asked = Math.max(asked, open);
@@ -142,7 +142,16 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
     },
     native_frame: () => null,
     native_wear: () => null,
-    native_do: () => null,
+    // (Does.swift: the bar and the menus are the native view's; what the page writes back is put in here)
+    native_do: (a) => {
+      const d = get(a), w = a.what as { act: string; from?: number; to?: number; text?: string; line?: string | null };
+      if (!d) return null;
+      const put = (text: string) => { (handlers.native_mock_edit as (a: Args) => void)({ open: d.open, text }); return true; };
+      if (w.act === "sizes") return [[557, 40], [464, 40], [361, 40], [341, 38]];
+      if (w.act === "write") return !d.frozen && !d.readOnly && put(d.text.slice(0, w.from) + w.text + d.text.slice(w.to));
+      if (w.act === "drop") return !!w.line && !d.frozen && !d.readOnly && put(`${d.text.replace(/\n+$/, "")}\n\n${w.line}`);
+      return null;
+    },
     native_forget_notes: () => null,
     native_focus: () => null,
     native_cover: () => null,
@@ -158,4 +167,5 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
     quit_listen: () => null,
     quit_saved: () => null,
   };
+  return handlers;
 }

@@ -73,6 +73,8 @@ export type EditorHandle = LeaveSaver & {
   dropHint: (x: number, y: number) => boolean;
   /** Puts `line` there as a paragraph of its own (one ⌘Z step); false: not over the text. */
   dropLine: (x: number, y: number, line: string) => boolean;
+  /** The native editor's: the keyboard is the text's, the caret where it was. */
+  focus?: () => void;
   /** The native editor's: it draws the card itself (Carry.swift). `told`: it has it now; false: Esc put it back. */
   carry?: {
     start: (box: { x: number; y: number; w: number; h: number }, grab: { x: number; y: number }, told: (on: boolean) => void) => void;

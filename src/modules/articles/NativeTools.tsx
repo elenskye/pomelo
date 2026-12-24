@@ -8,6 +8,7 @@ import { useAssistOn } from "@/modules/youzi/Assist";
 import { MdMenu } from "@/shared/editor/MdMenu";
 import { errorText, useToast } from "@/shared/feedback";
 import type { Anchor } from "@/shared/fit";
+import { handNs } from "@/shared/hand";
 import { ClipBox } from "@/shared/links/ClipBox";
 import { LinkPicker, linkText } from "@/shared/links/LinkPicker";
 import { escapeName, linksApi } from "@/shared/links/links";
@@ -22,10 +23,9 @@ export type NativeSuggest = { kind: "suggest"; no: number; what: "link" | "tag";
 export type NativeDo = <T>(what: object) => Promise<T | null>;
 
 const ICONS = ["heading", "chevron-down", "bold", "italic", "underline", "strikethrough", "highlighter", "list", "list-ordered", "list-checks", "quote", "code", "link-2", "wikilink", "paperclip", "ellipsis", "pin", "pin-off", "feather", "pen-line", "lightbulb", "star", "triangle-alert", "flame"];
-type Hand = { hand?: { wob: (w: number, h: number, o: object) => string } };
 /** `sizes`: every size the bar can have, the floating one's last (FormatBar.swift `sizes`). */
 function dress(sizes: [number, number][]) {
-  const hand = (window.Pomelo as Hand | undefined)?.hand;
+  const hand = handNs();
   return {
     icons: Object.fromEntries(ICONS.flatMap((n) => { const s = markSvg(`icons/${n}`); return s ? [[n, s]] : []; })),
     edges: hand ? Object.fromEntries(sizes.map(([w, h], i) => [`${w}x${h}`, hand.wob(w, h, { r: 12, amp: 0.6, sw: 1.6, pad: 4, seed: i === sizes.length - 1 ? 1871 : 1870, fill: "currentColor" })])) : {},
@@ -43,7 +43,6 @@ export function NativeTools(props: { editor: EditorProps; id: () => number | nul
   const [linking, setLinking] = useState<NativeAsk | null>(null);
   const [icons, setIcons] = useState<NativeAsk | null>(null);
   const [assist, setAssist] = useState<{ state: AssistState; ask: NativeAsk } | null>(null);
-  const host = useRef<HTMLSpanElement>(null);
   const run = useRef(0);
   const report = (e: unknown) => toast(errorText(e), "error");
 
@@ -96,10 +95,9 @@ export function NativeTools(props: { editor: EditorProps; id: () => number | nul
   };
   return (
     <>
-      <span ref={host} hidden />
       {clip && <ClipBox at={clip.at} text={clip.text} onClose={() => setClip(null)} />}
       {linking && <LinkPicker at={anchor(linking)} except={p.article ? ["articles", p.article.id] : null} onPick={(t) => { setLinking(null); write(linking, linking.from, linking.to, linkText(t.target, linking.words)); }} onClose={() => setLinking(null)} />}
-      {icons && host.current && <MdMenu x={icons.left} y={icons.bottom + 6} formats={[]} libraries={[icons.what === "icons" ? "pomelo" : "site"]} host={host.current} onFormat={() => {}} onInsert={(text) => write(icons, icons.from, icons.to, text)} onClose={() => setIcons(null)} />}
+      {icons && <MdMenu x={icons.left} y={icons.bottom + 6} formats={[]} libraries={[icons.what === "icons" ? "pomelo" : "site"]} host={document.body} onFormat={() => {}} onInsert={(text) => write(icons, icons.from, icons.to, text)} onClose={() => setIcons(null)} />}
       {assist && (
         <AssistCard
           state={assist.state}
