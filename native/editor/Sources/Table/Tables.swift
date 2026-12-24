@@ -154,6 +154,8 @@ final class Tables {
     clearPick()
     // (the table it comes from may be taller for it)
     let both = [active?.place.table, c.table].compactMap { $0 }
+    // (and somewhere else by now: a step taken back put another before it)
+    let tall = grown && active?.place != c
     if active?.place != c { body.clearForCell(c.table) }
     if i >= grids.count { lay() }
     active = (grids[i], c)
@@ -167,7 +169,7 @@ final class Tables {
     lay()
     if !quiet, cell.window?.firstResponder !== cell { cell.window?.makeFirstResponder(cell) }
     cell.pick(all ? nil : p.selection)
-    if both.compactMap(body.map.table).contains(where: { body.roomSize($0) != size(body.document.parsed.lines[$0.lines.lowerBound].block!) }) { resize() }
+    if tall || both.compactMap(body.map.table).contains(where: { body.roomSize($0) != size(body.document.parsed.lines[$0.lines.lowerBound].block!) }) { resize() }
     grids[i].reveal(c)
     revealCaret()
     if let box = grids[i].rect(c.row, c.column) { body.scrollToVisible(grids[i].convert(box.intersection(grids[i].bounds), to: body)) }

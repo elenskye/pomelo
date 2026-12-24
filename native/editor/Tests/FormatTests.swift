@@ -241,10 +241,36 @@ func registerFormatTests() {
       try expect(each < 0.02, "\(each * 1000) ms at \(r)")
     }
   }
+  check("format: the link the caret is in is asked about") {
+    for was in ["甲 [乙¦丙](https://a.com)", "| 甲 [乙¦丙](https://a.com) |\n| --- |"] {
+      let r = rig(was), text = r.d.string
+      r.editor.format(.link)
+      try expect(r.editor.linkBox != nil && r.d.string == text, was)
+      r.editor.linkBox?.dismiss()
+      try equal(shown(r.d, r.t.caret), was)
+      try r.check(was)
+    }
+  }
+  check("format: a table put before the one written in, again") {
+    let r = Rig("甲\n\n| 列 1 | 列 2 |\n| --- | --- |\n| a | b |", at: 1), at = r.d.text.range(of: "列 2").location
+    r.editor.format(.table)
+    let by = r.d.text.length - "甲\n\n| 列 1 | 列 2 |\n| --- | --- |\n| a | b |".utf16.count
+    r.t.go(Place(selection: NSRange(location: at + by, length: 1), cell: cellAt(r.d.parsed, NSRange(location: at + by, length: 1))))
+    r.editor.format(.bold)
+    r.undo()
+    r.undo()
+    r.t.go(Place(selection: NSRange(location: at, length: 1), cell: cellAt(r.d.parsed, NSRange(location: at, length: 1))))
+    r.redo()
+    try r.check("its row is as tall as it was")
+    r.redo()
+    try r.check("and again")
+  }
   check("format: at random") {
     let lines = ["甲 **乙** 丙", "*甲*乙~丙~", "# 甲 ==🟢乙== 丙", "- 甲\n  - `乙` 丙\n- 丁", "1. 甲\n2. [乙](https://a.com) 丙\n3. 丁", "- [x] 甲 ~~乙 *丙* 丁~~", "> 甲\n> - 乙", "> [!TIP] 甲\n> 乙", "", "| 甲 | **乙** |\n| --- | --- |\n| 丙\\|丁 | a<br>`b` |", "```\n甲\n乙\n```", "$$\nx\n$$", "[[甲|乙]] #标签 $x$ a\\*b 👨‍👩‍👧", "甲[^1]\n\n[^1]: 乙", "---", "a*b_c`d", "# 甲 <!-- {\"fold\":true} -->\n乙"]
-    var g = Seeded(20261), did = 0
-    for round in 0..<(ProcessInfo.processInfo.environment["MANY_FORMATS"] == nil ? 50 : 1500) { try autoreleasepool {
+    // MANY_FORMATS=<seed>: more of them, others
+    let seed = ProcessInfo.processInfo.environment["MANY_FORMATS"].flatMap(UInt64.init)
+    var g = Seeded(seed ?? 20261), did = 0
+    for round in 0..<(seed == nil ? 50 : 400) { try autoreleasepool {
       let r = Rig((0..<Int.random(in: 1...5, using: &g)).map { _ in lines.randomElement(using: &g)! }.joined(separator: "\n"), at: 0)
       var trail = [r.d.string.debugDescription], texts = [r.d.string], places: [Place] = []
       for _ in 0..<12 {
@@ -256,6 +282,8 @@ func registerFormatTests() {
         trail.append("\(f) at \(shown(r.d, was).debugDescription)")
         let what = "round \(round): " + trail.suffix(2).joined(separator: "; ")
         r.editor.format(f)
+        // (a link's box shows its marks)
+        r.editor.linkBox?.dismiss()
         try r.check(what)
         if r.d.string == texts.last! { continue }
         did += 1
