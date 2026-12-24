@@ -11,9 +11,9 @@
 | 数据和柚子 | Rust + SQLite；柚子由 Rust 直接连云端模型 |
 | 读写文件 | 共用引擎 agent-engine（见下）；见字如面的 PDF 用系统的 WebKit 排版，Word 自己写，不为它加依赖 |
 
-**引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 的 tag `v1.6.0`。编进来 engine-core（`encoding`）、engine-pdf（`pdfium` 静态链进 App，许可证随 App 带；`fake` 用于模拟 Mathpix）、engine-excel、engine-word；engine-txt、engine-web、engine-ppt 只在测试里用。柚子的引擎工具走另外装好的 `engine` 命令（见「柚子（AI）」）。
+**引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 的 tag `v1.7.0`。编进来 engine-core（`encoding`）、engine-pdf（`pdfium` 静态链进 App，许可证随 App 带；`fake` 用于模拟 Mathpix）、engine-excel、engine-word；engine-txt、engine-web、engine-ppt、engine-image、engine-audio 只在测试里用。柚子的引擎工具走另外装好的 `engine` 命令（见「柚子（AI）」）。
 
-**文件怎么读**：附件、知识库、Importer 都经引擎读，Pomelo 只切成自己的段。Pages 不读（引擎要借 Pages.app）。自己读的只剩：PowerPoint 附件切成段的那份、Word 里嵌的图（要按旁边的字说位置，引擎只按段号列）、图片缩小、TextPack 导入、Pub2MD 的 Mathpix 结果和报价前读 Word 存的页数。
+**文件怎么读**：附件、知识库、Importer 都经引擎读，Pomelo 只切成自己的段。Pages 不读（引擎要借 Pages.app）。自己读的只剩：PowerPoint 附件切成段的那份、Word 里嵌的图（要按旁边的字说位置，引擎只按段号列）、图片缩小和转成模型认得的格式（SVG、HEIC、TIFF 这些）、TextPack 导入、Pub2MD 的 Mathpix 结果和报价前读 Word 存的页数。
 
 **联网**：柚子的联网搜索就是引擎的 `web_tavily`。引擎自己的 `web_search` 和论文工具不给 Pomelo（引擎开关关着）。开发版和测试不连 Tavily，结果由 Pomelo 编。
 
@@ -153,8 +153,11 @@
 - **问我**（`ask.rs`）：等回答期间生成位置一直占着；退出后的回答当新消息发，所以不存模型的中间状态。
 - **提示词清单**（`prompts.rs`）：改过的连当时内置的那份一起存（`base`），内置的变了，手册里才能出点让我选「换成新的」或「保留我的」。
 - **技能**：点名的在系统消息里写明必须先用，不用 `tool_choice: required`（有的服务不认）。
-- **引擎工具**（`skills/enginekit.rs`）来自装好的 `engine`（最低 1.6.0），读清单和调用都带 `caller: "pomelo"`，正式版用共用账本、模拟不记账。
+- **引擎工具**（`skills/enginekit.rs`）来自装好的 `engine`（最低 1.7.0），读清单和调用都带 `caller: "pomelo"`。正式版用共用账本；模拟的用数据文件夹里的 `ledgers/`：长录音转到一半的留底在账本文件夹里，没有就接不下去。
   - 引擎开关决定清单里有什么，插件和运行场景决定在哪里给；开发版照引擎的默认开关，默认关着的写工具（改 PDF、改文字、Word 排版这些）开发版里没有。PPT 只开了 `ppt_read`、`ppt_find`。
+  - 不接的写死在 `taken`：云端转写（`audio_transcribe_cloud`，要花钱，2026-12-24 我定先不接），和 Pomelo 不认识的付费服务（没有它的 Key，也不知道怎么记账）。
+  - 哪些参数是文件由清单的 `files` 说（`file_args`），不写名单。
+  - 做不完的长任务（转写长录音）说了怎么接（`next`）和做到哪，这两样先留住再截正文。转写附的 `.vtt` 不存、也不给模型，逐字稿用 `audio_read`、`audio_find` 接着看。
   - 清单读到后留到退出：改了引擎开关或换了 `engine` 要重开 Pomelo。
   - 文件名和路径的对照 Pomelo 自己做，不用引擎上下文的 `names`：要对照的还有知识库的显示名、这条回答改到一半的版本，自己做一处就够。
 - **查数据**（`data.rs`）：书影游共用一个工具，但按真实模块键鉴权和保存引用；钱来钱往的云端按收支、资产两块算，查询、页面、卡片、搜索结果各按自己那块挡。
@@ -171,7 +174,9 @@
 - **Work**（`work.rs`、`drafts.rs`、`fileundo.rs`）：改文件全用引擎，Pomelo 自己不写文件格式。
   - 按引擎清单里的事实接（会不会写文件、改哪个参数指的文件、要不要每次确认），不按工具名；非写死不可的几处集中在 `enginekit.rs` 和 `drafts.rs`。
   - 直接改的在回答结束时才一次写，完成、出错、停止、中断都要走到；和读时的指纹不一样就不写、转成等我点。
+  - 新文件（可能是很长的录音）只交路径、边读边写，不整份进内存。
   - 等我点的卡片从原文件照各步重做，有一步不成就什么都不写。只有最后一步能去勾：前面的步被后面的步用着行号。
+  - 引擎换过参数写法：旧卡片存的仍是旧写法，先按旧编号去勾、再由 `drafts/old.rs` 转成新写法。图表的系列从文件里认出是第几个，认不出就不写、说清楚是哪个。
   - 没有步骤的旧卡片（Pomelo 自己的文本、Word 工具箱留下的）照旧显示、能撤销，没写的写不了。
 - **DevJanitor**（规则见 `CLAUDE.md`「DevJanitor」，细则在 `janitor/` 各文件开头）：
   - **克隆**：APFS 的克隆（`cp -c`）共用块，按块算会算出比整块磁盘还大的数，所以按 APFS 报的独占字节和克隆家族算，共用的只算一次。剩余空间用「重要用途可用」（含可清除的），和系统设置一样。
