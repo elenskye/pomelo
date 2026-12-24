@@ -1,6 +1,6 @@
 // How long from a key to the picture changing, in any app's front window: Pomelo Keys posts the keys (it must be running and
 // its target in front), ScreenCaptureKit says when the window server showed a frame that differs. The same ruler for Bear and
-// for us (docs/editor/plan.md「怎么测」4).
+// for us (docs/testing.md「原生编辑器」).
 //   latency <bundle id> <times> <keys: comma-separated codes[:mods], repeated> [out.json] · latency probe <bundle id>
 import AppKit
 import ScreenCaptureKit

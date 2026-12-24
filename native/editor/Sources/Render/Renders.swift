@@ -1,4 +1,4 @@
-// What the web draws for the editor (docs/editor/plan.md「借网页画」): formulas, diagrams, set-in notes, stickers as
+// What the web draws for the editor (src/render/, in a hidden window): formulas, diagrams, set-in notes, stickers as
 // pictures, code as coloured ranges. This is the one cache, by everything that changes the look; it never touches the
 // document. All on the main thread. Rules:
 // - One job at the source at a time, the rest wait here, so the ones nobody looks at any more can still be dropped.

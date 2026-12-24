@@ -1,4 +1,4 @@
-// The long made-up article the native editor is measured on (docs/editor/plan.md「怎么测」4), the same on every run; Bear is
+// The long made-up article the native editor is measured on (docs/testing.md「原生编辑器」), the same on every run; Bear is
 // recorded on it too. `node scripts/long-sample.mjs [chars] [plain|table|one]` prints it.
 //   plain: every way of writing, no big table · table: then a table of 600 × 6 · one: a paragraph of 20,000 characters first
 import { fileURLToPath } from "node:url";

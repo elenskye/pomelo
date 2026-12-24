@@ -1,5 +1,5 @@
-// TextKit 1's layout manager with two things of our own: characters marked hidden make no glyphs (width truly nothing,
-// research.md X01), and an atom's first character takes a box's width and is drawn as what it means.
+// TextKit 1's layout manager with two things of our own: characters marked hidden make no glyphs (width truly nothing;
+// lines without height would put the caret and the candidates where nothing shows), and an atom's first character takes a box's width and is drawn as what it means.
 import AppKit
 
 final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {

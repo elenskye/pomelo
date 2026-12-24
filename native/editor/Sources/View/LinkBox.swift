@@ -1,4 +1,4 @@
-// The little box of a link's title and address (the pencil, docs/editor/bear.md). Return takes them; Esc, a click outside it
+// The little box of a link's title and address (the pencil). Return takes them; Esc, a click outside it
 // and the keyboard going elsewhere in the window change nothing, as does Return with nothing changed: done(nil). done is
 // called once per open. The wiring places it (fittingSize), takes it away on done and gives the keyboard back; another app
 // coming to the front leaves it open. The card and the boxes are FindBar.swift's.

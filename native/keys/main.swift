@@ -1,5 +1,5 @@
 // Pomelo Keys: posts real key and mouse events (CGEvent, the hardware level) so the real input method is exercised:
-// typing 拼音 through an API or a paste never opens the candidate window (docs/editor/plan.md「怎么测」3). It only posts;
+// typing 拼音 through an API or a paste never opens the candidate window (docs/testing.md「原生编辑器」). It only posts;
 // what to press and what should come of it is the caller's (native/editor/Lab, scripts/keys.mjs).
 // - Its own signed .app (scripts/native.sh keys), so 「辅助功能」 is granted to it alone and survives a rebuild (same certificate).
 // - Before every event the front app must be the one named by `target`, one of `allowed`; anything else stops the run.
@@ -10,7 +10,7 @@
 import AppKit
 import Carbon
 
-// (Bear: only to measure how fast it is, in an article made up for it — plan.md「怎么测」4)
+// (Bear: only to measure how fast it is, in an article made up for it)
 let allowed: Set<String> = ["com.elenskye.pomelo.editor-lab", "com.elenskye.pomelo", "com.apple.Safari", "com.apple.TextEdit", "net.shinyfrog.bear"]
 var target = ""
 var lastUse = Date()

@@ -1,6 +1,6 @@
 // List and quote editing rules (pure functions on UTF-16 NSString): renumbering (matching src/shared/editor/lists.ts
 // `renumberEdit` / `map` verbatim), ↩ continuation and outdent/exit, ⇧↩ plain newline, Tab / ⇧Tab indent, and ⌫
-// marker / indent deletion (docs/editor/bear.md「列表」, src/modules/articles/bear.ts, LiveText.tsx).
+// marker / indent deletion (as Bear does; src/modules/articles/bear.ts, LiveText.tsx).
 // Never splits the whole document: scans fences/blocks line-by-line without allocating an array of all lines, and only
 // inspects lines around the selection / touched list.
 import Foundation

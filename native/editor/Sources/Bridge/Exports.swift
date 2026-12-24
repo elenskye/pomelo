@@ -1,5 +1,5 @@
 // The C side of the editor, for src-tauri/src/native_editor/mod.rs. All on the main thread. One editor per host view; it is a
-// sibling of the page's WKWebView, above it (docs/editor/plan.md「嵌进主窗口」). Rectangles are the page's: CSS px from the
+// sibling of the page's WKWebView, above it (docs/architecture.md「见字如面的写字框（原生）」). Rectangles are the page's: CSS px from the
 // web view's top left (the page isn't zoomed, so a px is a point).
 import AppKit
 

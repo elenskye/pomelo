@@ -1,4 +1,4 @@
-// The gates of the native editor (docs/roadmap.md 2.2.0), with real key presses and the real 拼音: Pomelo Keys posts them,
+// The gates of the native editor (docs/testing.md「原生编辑器」; M03, T22…: the checks' numbers, only names here), with real key presses and the real 拼音: Pomelo Keys posts them,
 // Pomelo Editor Lab says what the editor holds in between (scripts/native.sh lab · keys build both).
 //   node scripts/native-lab.mjs gate1 [times] [only]     记号、光标、选区、删除（M03–M12、L01–L02）
 //   node scripts/native-lab.mjs gate2 [times] [only]     真拼音六处 + 撤销（`--wetype`：微信输入法）

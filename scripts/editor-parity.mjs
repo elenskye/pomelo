@@ -1,5 +1,5 @@
 // Two readings of an article's Markdown side by side: bear.ts (export, printing, the settings' preview) and the native
-// editor's parser (native/editor/Sources/Parse, Document/Folds.swift). docs/editor/plan.md「两套画法怎么不走样」
+// editor's parser (native/editor/Sources/Parse, Document/Folds.swift). docs/architecture.md「见字如面的写字框（原生）」
 //   node scripts/editor-parity.mjs            every native/editor/corpus/*.md, 300 texts put together from their lines, and
 //                                             corpus/expected/*.json (written by hand) against both
 //   node scripts/editor-parity.mjs <sample>   bear.ts's list of one sample, an entry a line (to look at)

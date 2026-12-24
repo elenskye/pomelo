@@ -1,6 +1,6 @@
 // The document's one undo history: every edit (typing, a table cell, list numbers, a format) goes through EditorDocument,
-// which records what was replaced by what; nothing here knows a view. Where a run of typing is cut into steps is decided in
-// docs/editor/bear.md「结论 · 撤销」; shared/editor/history.ts is the same rules for the web box — change both.
+// which records what was replaced by what; nothing here knows a view. Where a run of typing is cut into steps is finer
+// than Bear's on purpose (docs/requirements.md「文章「见字如面」」); shared/editor/history.ts is the same rules for the web box — change both.
 // A step ends: around ↩; after 。！？!? and `. `; after a pause of 2 s (from the last write to the next key going down — an
 // IME's first letter, so composing doesn't count); between typing and deleting; when the caret was moved; around everything
 // that isn't typing; once it holds 20 visible characters. What an IME commits at once is never split.

@@ -1,6 +1,5 @@
 // What a copy holds: the Markdown of the selection, with the marks of what it starts or ends in the middle of made whole
 // (「丙 丁」 of `**乙丙** 丁` is `**丙** 丁`); both ends in the same words: the words only. A letter made plain keeps its `\`.
-// docs/editor/bear.md「结论 · 记号」
 import Foundation
 
 func copied(_ sel: NSRange, _ p: ParsedText) -> String {

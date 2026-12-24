@@ -1,4 +1,4 @@
-// Undo / redo history for LiveText, segmented by docs/editor/bear.md 「结论 · 撤销」.
+// Undo / redo history for LiveText, finer than Bear's on purpose; native/editor/Sources/Document/History.swift has the same rules, change both.
 // Pure logic (no React / DOM); tested in dev/edlab.ts (check `undo`).
 // Any of these breaks the current run so the next edit starts a new undo step:
 // 1. Line break (`\n` inserted) breaks before and after; sentence-ending punctuation (`。！？!?` or `. ` when the space

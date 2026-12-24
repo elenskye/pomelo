@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The native editor (native/editor, docs/editor/plan.md): this Mac has the command line tools only and SwiftPM fails there,
+# The native editor (native/editor, docs/architecture.md「见字如面的写字框（原生）」): this Mac has the command line tools only and SwiftPM fails there,
 # so plain swiftc. One module: the lab and the tests compile Sources/ together with their own files (no `public` needed).
 #   native.sh lib <dir>    libpomelo_editor.a into <dir> (src-tauri/build.rs)
 #   native.sh test [name]  build and run Tests/ (non-zero exit = failed); `name`: only the checks holding it

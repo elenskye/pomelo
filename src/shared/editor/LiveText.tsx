@@ -2,7 +2,7 @@
 // plain-text editable box drawn one block (div) per line by a Flavor, the text being the model. The
 // browser types and deletes inside a line; everything else (↩, paste, drop, shortcuts) edits the text
 // here; after each change the lines are drawn again and the caret put back by its offset (editable.ts).
-// Own ⌘Z / ⌘⇧Z (the page's ⌘Z skips editables), segmented by history.ts (docs/editor/bear.md 「结论 · 撤销」).
+// Own ⌘Z / ⌘⇧Z (the page's ⌘Z skips editables), segmented by history.ts.
 // - Only lines that changed are touched: the flavor draws one HTML string per line, compared with what was drawn last;
 //   a line that only gained or lost a class keeps its nodes (the caret stays put), a line the browser already typed
 //   just so is left alone, and the caret is put back only when its place moved.

@@ -1,5 +1,5 @@
-// Pomelo Editor Lab: the native editor alone in a window, on a Markdown file or the built-in sample (gates 1–4 of
-// docs/editor/roadmap are passed here). A control socket in the user's temp folder lets a script read what the editor holds
+// Pomelo Editor Lab: the native editor alone in a window, on a Markdown file or the built-in sample (scripts/native-lab.mjs
+// passes its gates here). A control socket in the user's temp folder lets a script read what the editor holds
 // between real key presses (native/keys posts those): one JSON line in, one out.
 //   {"do":"load","text":…} · state · place {"at":n} (screen point of a source offset) · select {"at":n,"len":n} · source {"id":…}
 //   cell {table,row,column} · cellGlyph {table,row,column,at,len} · columnLine {table,column} (screen rects)
