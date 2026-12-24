@@ -120,6 +120,23 @@ final class EditorHost: NSView {
     return rep.representation(using: .png, properties: [:])?.base64EncodedString()
   }
   override var isFlipped: Bool { true }
+  /// Where the page's notes (toasts) lie over the article for a moment: nothing of ours is drawn there, so they are seen
+  /// whole while the writing goes on. The clicks stay ours, the notes take none.
+  var holes: [NSRect] = [] { didSet { if holes != oldValue { cut() } } }
+  private func cut() {
+    wantsLayer = true
+    guard let layer, !holes.isEmpty else { self.layer?.mask = nil; return }
+    let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer(), path = CGMutablePath()
+    path.addRect(bounds)
+    // (one over another would be filled again by the even-odd rule: joined first)
+    path.addPath(holes.reduce(CGPath(rect: .null, transform: nil)) { $0.union(CGPath(rect: $1.intersection(bounds), transform: nil)) })
+    mask.fillRule = .evenOdd
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    (mask.frame, mask.path) = (bounds, path)
+    layer.mask = mask
+    CATransaction.commit()
+  }
 
   /// What is being written in: the body, or the cell.
   var writer: NSView { editor.tables.active == nil ? editor.text : editor.tables.cell }
@@ -171,6 +188,7 @@ final class EditorHost: NSView {
     let y = web.isFlipped ? r.minY : web.bounds.height - r.maxY
     frame = web.convert(NSRect(x: r.minX, y: y, width: r.width, height: r.height), to: superview)
     editor.frame = bounds
+    if !holes.isEmpty { cut() }
     editor.scrollBack()
     if focusOnShow && !covered && !covering {
       focusOnShow = false

@@ -2,6 +2,7 @@
 // while a web dialog or floating control overlaps it. Cover commands go in order, with only the latest picture shown.
 // Nothing flashes: the view hides once its picture is up and painted, and the picture goes once the view is back. What
 // changes meanwhile (its look, its size, a drawing that came) is another picture (`again`).
+// The notes in the corner (toasts) don't do that, somebody may be writing: the view leaves their place out (`holes`).
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Look2 } from "./Editor";
@@ -33,6 +34,7 @@ export function NativeBody({ open, look }: { open: number; look: Look2 }) {
     let live = true;
     let frame = 0;
     let last = "";
+    let holes = "[]";
     let desired = false;
     let covered = false;
     let covering = false;
@@ -97,6 +99,16 @@ export function NativeBody({ open, look }: { open: number; look: Look2 }) {
         })
       );
       desired = want;
+      // (a note and what sticks out of it, its tape)
+      const rects = [...document.querySelectorAll(".pm-toast, .pm-toast > *")].filter(overlap).map((a) => {
+        const b = a.getBoundingClientRect();
+        return [b.left - x, b.top - y, b.width, b.height].map(Math.round);
+      });
+      const cut = JSON.stringify(rects);
+      if (cut !== holes) {
+        holes = cut;
+        void invoke("native_do", { open, what: { act: "holes", rects } }).catch(console.error);
+      }
       void cover();
       frame = requestAnimationFrame(tick);
     };
@@ -119,6 +131,7 @@ export function NativeBody({ open, look }: { open: number; look: Look2 }) {
     }
     return () => {
       live = false;
+      if (holes !== "[]") void invoke("native_do", { open, what: { act: "holes", rects: [] } }).catch(console.error);
       cancelAnimationFrame(frame);
       window.clearTimeout(later);
       again.current = () => {};

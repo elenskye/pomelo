@@ -24,6 +24,8 @@ private struct Asked: Decodable {
   var paths: [String]?
   /// things: what the article's links name (`targets`), those that were found and those that weren't.
   var things: [Thing]?
+  /// holes: [x, y, w, h] each, from the article's top left.
+  var rects: [[Double]]?
   struct Thing: Decodable { var to: String, gone: Bool, hint: String? }
 }
 
@@ -55,6 +57,7 @@ func editorDo(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ given: UnsafePoint
     // (a name alone is a file the browser has, not one on this Mac)
     let files = (a.paths ?? []).filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0) }
     if !files.isEmpty { h.editor.add(.files(files)) }
+  case "holes": h.holes = (a.rects ?? []).filter { $0.count == 4 }.map { NSRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) }
   case "targets": return strdup(String(decoding: (try? JSONEncoder().encode(h.aim())) ?? Data(), as: UTF8.self))
   case "things": h.editor.text.drawings.learn(Dictionary((a.things ?? []).map { (linkKey($0.to), Linked(gone: $0.gone, hint: $0.hint)) }, uniquingKeysWith: { $1 }))
   default: break

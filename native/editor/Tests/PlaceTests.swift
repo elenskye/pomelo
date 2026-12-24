@@ -1118,6 +1118,20 @@ func registerPlaceTests() {
       try equal(s as String, "甲\n\n![](0.png)\n\n![](1.png)\n\n丙", "first \(first)")
     }
   }
+  check("bridge: the page's notes are seen through the article, and only while they are there") {
+    let r = Rig("甲"), parent = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300)), web = NSView(frame: parent.bounds)
+    parent.addSubview(web)
+    let h = EditorHost(web, r.editor)
+    h.lay(NSRect(x: 100, y: 0, width: 300, height: 300))
+    func shown(_ x: CGFloat, _ y: CGFloat) -> Bool { (h.layer?.mask as? CAShapeLayer)?.path?.contains(CGPoint(x: x, y: y), using: .evenOdd) ?? true }
+    // (two that lie over each other, one of them partly beside the article)
+    h.holes = [NSRect(x: 200, y: 200, width: 150, height: 60), NSRect(x: 190, y: 190, width: 40, height: 40)]
+    try expect(!shown(210, 210) && !shown(195, 195) && !shown(290, 250) && shown(100, 100) && shown(210, 270), "the wrong place")
+    h.lay(NSRect(x: 100, y: 0, width: 300, height: 400))
+    try expect(shown(100, 390) && !shown(210, 210), "after another size")
+    h.holes = []
+    try expect(h.layer?.mask == nil && shown(210, 210), "still there")
+  }
   check("bridge: only what is still being kept is given up") {
     let r = Rig("甲", at: 1), parent = NSView(), web = NSView()
     parent.addSubview(web)
