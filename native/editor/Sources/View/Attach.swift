@@ -143,7 +143,7 @@ final class Arrivals {
 }
 
 /// `put` in the cell `r` is in, instead of `r`; nil: it is in none (any more).
-private func cellPut(_ p: ParsedText, _ r: NSRange, _ column: Int, _ put: String) -> TextEdit? {
+func cellPut(_ p: ParsedText, _ r: NSRange, _ column: Int, _ put: String) -> TextEdit? {
   let i = p.lineIndex(at: r.location), start = p.starts[i]
   guard let b = p.lines[i].block, p.blocks[b].kind == .table, i != p.blocks[b].lines.lowerBound + 1 else { return nil }
   let line = p.string.substring(with: p.lineRange(i)) as NSString, at = NSRange(location: r.location - start, length: r.length)

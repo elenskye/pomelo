@@ -32,10 +32,10 @@ func registerFoldTests() {
   check("folds: all of them, headings only") {
     let r = Rig("# 一\n- 甲\n  - 乙\n# 二\n丙\n# 空", at: 0)
     r.editor.toggleFold(at: at(r, "- 甲"))
-    r.editor.foldAll()
+    r.editor.foldAll(true)
     try equal(r.editor.folds, [0, at(r, "# 二")], "the list's opens")
     try r.check("all")
-    r.editor.foldAll()
+    r.editor.foldAll(false)
     try equal(r.editor.folds, [])
     try r.check("none")
   }
@@ -355,20 +355,20 @@ func registerFoldTests() {
     let r = Rig("# 一\n甲\n## 二\n| 甲 | 乙 |\n| --- | --- |\n| **丙丙丙丙** | 丁 |\n# 三\n尾", at: 0)
     let s = r.d.text.range(of: "丙")
     r.t.go(Place(selection: NSRange(location: s.location, length: 0), cell: CellPlace(table: r.d.text.range(of: "| 甲").location, row: 1, column: 0)))
-    r.editor.foldAll()
+    r.editor.foldAll(true)
     try equal(r.t.place.selection, NSRange(location: 3, length: 0))
     try r.check("folded")
   }
   check("folds: a selection from inside the last one to the article's end") {
     let r = Rig("头\n# 一\n甲乙丙", at: 0)
     r.go(7, 2)
-    r.editor.foldAll()
+    r.editor.foldAll(true)
     try equal(r.t.place.selection, NSRange(location: 5, length: 0))
     try r.check("folded")
     // from before it, it stays
     r.editor.folds = []
     r.go(0, 9)
-    r.editor.foldAll()
+    r.editor.foldAll(true)
     try equal(r.t.place.selection, NSRange(location: 0, length: 9))
   }
   check("folds: everything is selected and copied, the one at the end too") {

@@ -3,7 +3,7 @@
 // between real key presses (native/keys posts those): one JSON line in, one out.
 //   {"do":"load","text":…} · state · place {"at":n} (screen point of a source offset) · select {"at":n,"len":n} · source {"id":…}
 //   cell {table,row,column} · cellGlyph {table,row,column,at,len} · columnLine {table,column} (screen rects)
-//   fold {at} · foldAll · rects (previews, pencils, triangles in the window: screen rects and their places in the text)
+//   fold {at} · foldAll {shut} · rects (previews, pencils, triangles in the window: screen rects and their places in the text)
 //   renders {"delay":s} (the made-up source of pictures) · files {"files":{name:path}} · opened (what clicks opened since)
 //   paste {text|html, plain} (the Lab's own clipboard) · dragText {from,to,at,copy,table,row,column} (the last three: into that cell)
 //   find {q,replace} · findState · tableScroll {table,x} · board (string and html) · scroll {"y":n} · shot {"path":…} · front · quit
@@ -181,7 +181,7 @@ func run(_ q: [String: Any]) -> [String: Any] {
     return screen(r.intersection(g.bounds), g)
   case "fold": return ["folded": editor.toggleFold(at: int("at")), "folds": editor.folds]
   case "foldAll":
-    editor.foldAll()
+    editor.foldAll(q["shut"] as? Bool ?? true)
     return ["folds": editor.folds]
   case "renders":
     delay = q["delay"] as? Double ?? 0

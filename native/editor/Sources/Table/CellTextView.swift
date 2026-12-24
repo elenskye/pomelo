@@ -472,7 +472,7 @@ final class CellTextView: NSTextView {
     if e.modifierFlags.contains(.command), e.modifierFlags.intersection([.control, .option]).isEmpty {
       switch e.charactersIgnoringModifiers?.lowercased() {
       case "a": selectAll(nil); return
-      case "c": copy(nil); return
+      case "c" where !e.modifierFlags.contains(.shift): copy(nil); return
       case "x": cut(nil); return
       case "v": paste(nil); return
       case "z": if e.modifierFlags.contains(.shift) { redo(nil) } else { undo(nil) }; return

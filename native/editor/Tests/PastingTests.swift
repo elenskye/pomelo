@@ -273,7 +273,7 @@ func registerPastingTests() {
     func marked(_ p: ParsedText, _ i: Int) -> String { "\(p.lines[i].kind)".prefix { $0.isLetter } + (p.lines[i].quote == nil ? "" : " quoted") }
     for round in 0..<900 { try autoreleasepool {
       let text = (0..<Int.random(in: 1...6, using: &g)).map { _ in lines.randomElement(using: &g)! }.joined(separator: "\n"), r = Rig(text, at: 0), was = r.d.parsed
-      if Bool.random(using: &g) { r.editor.foldAll() }
+      if Bool.random(using: &g) { r.editor.foldAll(true) }
       let i = was.lines.indices.randomElement(using: &g)!, at = was.starts[i] + (Bool.random(using: &g) ? min(was.head(i), was.lines[i].length) : Int.random(in: 0...was.lines[i].length, using: &g))
       r.go(at, Int.random(in: 0..<3, using: &g) == 0 ? Int.random(in: 0...min(12, text.utf16.count - at), using: &g) : 0)
       guard r.input === r.t, was.into(r.t.place.selection) == .body else { return }
@@ -319,7 +319,7 @@ func registerPastingTests() {
     for text in ["# 一\n甲", "头\n# 一\n甲\n## 二\n乙", "# 一\n| 甲 |\n| --- |"] {
       for folded in [true, false] { for from in [0, 3, 99] { for way in 0..<3 {
         let r = Rig(text, at: 0)
-        if folded { r.editor.foldAll() }
+        if folded { r.editor.foldAll(true) }
         r.go(min(from, r.d.text.range(of: "\n").location))
         r.t.selectAll(nil)
         let what = "\(text.debugDescription) \(folded) \(from) \(way)"

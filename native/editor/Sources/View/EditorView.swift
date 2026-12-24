@@ -197,16 +197,17 @@ final class EditorView: NSScrollView {
   }
   /// Folds or opens the line `at` is on. False: nothing to fold there.
   @discardableResult func toggleFold(at: Int) -> Bool { text.toggleFold(at: at) }
-  /// Every heading (and only them); all open again when they were folded already.
-  func foldAll() {
+  /// Every heading, and only them; open: the lists too.
+  func foldAll(_ shut: Bool) {
     let p = document.parsed
-    let heads = p.lines.indices.filter { if case .heading = p.lines[$0].kind { return hiddenLines(p, $0) != nil }; return false }.map { p.starts[$0] }
-    text.fold(heads.allSatisfy(Set(folds).contains) ? [] : heads)
+    text.fold(shut ? p.lines.indices.filter { if case .heading = p.lines[$0].kind { return hiddenLines(p, $0) != nil }; return false }.map { p.starts[$0] } : [])
   }
 
   /// The text's own shortcuts, whatever the menus say.
   private func own(_ e: NSEvent) -> Bool {
     let input = window?.firstResponder as? NSTextView
+    // (nothing the page is to have when it is only read either)
+    if let f = formatKey(e) { format(f); return true }
     switch (e.charactersIgnoringModifiers?.lowercased(), e.modifierFlags.intersection([.command, .shift, .option, .control])) {
     case ("v", [.command, .option, .shift]): input?.pasteAsPlainText(nil)
     case ("f", .command): find()

@@ -36,7 +36,7 @@ func registerViewTests() {
         case 70..<84:
           let at = Int.random(in: 0...r.d.text.length, using: &g)
           trail.append("fold \(at)"); r.editor.toggleFold(at: at); still = true
-        case 84..<86: trail.append("fold all"); r.editor.foldAll(); still = true
+        case 84..<86: trail.append("fold all"); r.editor.foldAll(r.editor.folds.isEmpty); still = true
         case 86..<95: trail.append("undo"); r.undo()
         case 95..<100: trail.append("redo"); r.redo()
         case 100..<106:

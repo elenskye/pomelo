@@ -184,7 +184,7 @@ private func codeSpan(_ s: String) -> String? {
   return mark + s + mark
 }
 /// More backticks than are in it.
-private func codeMark(_ s: some Sequence<unichar>) -> Int {
+func codeMark(_ s: some Sequence<unichar>) -> Int {
   var most = 0, run = 0
   for c in s { run = c == 0x60 ? run + 1 : 0; most = max(most, run) }
   return most + 1

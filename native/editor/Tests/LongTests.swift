@@ -704,7 +704,7 @@ private final class Long {
   private func foldAll() -> Touch? {
     focus()
     say("fold all")
-    r.editor.foldAll()
+    r.editor.foldAll(r.editor.folds.isEmpty)
     return .nothing
   }
   private func scroll() -> Touch? {
