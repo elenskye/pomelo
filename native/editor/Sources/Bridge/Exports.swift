@@ -292,7 +292,7 @@ func editorThaw(_ p: UnsafeMutableRawPointer, _ open: UInt64) {
 @_cdecl("pomelo_editor_replace")
 func editorReplace(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ rev: UInt64, _ text: UnsafePointer<UInt8>, _ n: Int) -> Bool {
   let h = host(p), e = h.editor
-  guard h.open == open, e.document.revision == Int(rev), !e.pending else { return false }
+  guard h.open == open, UInt64(e.document.revision) == rev, !e.pending else { return false }
   // (one that isn't shown now is laid out as it was: it can be asked and scrolled all the same)
   let spot = e.spot(), waiting = e.places.waiting != nil
   let frozen = e.frozen

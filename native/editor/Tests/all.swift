@@ -4,6 +4,7 @@ func registerAll() {
   registerEditorTests()
   registerTableEditTests()
   registerPasteTests()
+  registerBadTests()
   registerFindTests()
   registerRenderTests()
   registerBarTests()

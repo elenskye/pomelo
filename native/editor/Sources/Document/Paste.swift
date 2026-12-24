@@ -93,7 +93,8 @@ func cellPaste(_ markdown: String) -> String {
       continue
     default: break
     }
-    out.append(trimJSSpace(s.substring(with: NSRange(location: a, length: (l.fold?.location ?? s.length) - a))))
+    // (a heading or a quote of nothing but its fold: that begins at the space before it, which is the mark's)
+    out.append(trimJSSpace(s.substring(with: NSRange(location: a, length: max(0, (l.fold?.location ?? s.length) - a)))))
   }
   return CellText.whole(out.filter { !$0.isEmpty }.joined(separator: "\n"))
 }
@@ -570,7 +571,7 @@ private final class Rich {
     if s.hasPrefix("white") || s.hasPrefix("window") { return false }
     var v: [Double] = []
     if s.hasPrefix("#") {
-      var h = Array(s.dropFirst().prefix { $0.isHexDigit })
+      var h = Array(s.dropFirst().prefix { $0.isASCII && $0.isHexDigit })
       if h.count < 6 { h = h.flatMap { [$0, $0] } }
       v = stride(from: 0, to: h.count - 1, by: 2).map { Double(Int(String(h[$0...($0 + 1)]), radix: 16)!) }
       if v.count == 4 { v[3] /= 255 }
@@ -970,8 +971,8 @@ private struct LineWriter {
   func written(_ ink: Ink, _ p: Prefix, after: String? = nil) -> String {
     var ink = ink
     if ink.count == 0 { return p.kind == .cell ? "" : p.prefix }
-    /// The units with a `\` before them.
-    var plain: Set<Int> = []
+    /// The units with a `\` before them; whether an address may still be put in `<>`.
+    var plain: Set<Int> = [], links = true
     while true {
       var fixes: [Fix] = [], line = ""
       for v in 0..<4 {
@@ -981,13 +982,15 @@ private struct LineWriter {
         if fixes.isEmpty { fixes = found }
       }
       // (each only adds a `\` or takes a look: there is an end to it)
-      if fixes.reduce(false, { apply($1, &ink, &plain) || $0 }) { continue }
+      if fixes.reduce(false, { apply($1, &ink, &plain, links) || $0 }) { continue }
       // no letter is to blame: perhaps one of the marks' own, in one or next to it
       let near = ink.units.indices.filter { i in "*_~=".utf16.contains(ink.units[i]) && [i - 1, i, i + 1].contains { ink.look.indices.contains($0) && !ink.look[$0].isEmpty } }
-      if near.reduce(false, { apply(.plain($1), &ink, &plain) || $0 }) { continue }
+      if near.reduce(false, { apply(.plain($1), &ink, &plain, links) || $0 }) { continue }
       // some of the marks can't stand together
       guard let l = [Look.underline, .highlight, .strike, .autolink, .italic, .code, .bold, .link].first(where: { l in ink.look.contains { $0.contains(l) } }) else { return line }
       ink.take(l)
+      // (put there again, it would go on for ever)
+      if l == .autolink { links = false }
       plain = []
     }
   }
@@ -1155,20 +1158,19 @@ private struct LineWriter {
     return r.count == ink.count && zip(r, ink.units.indices).allSatisfy { seen.units[$0] == ink.units[$1] && seen.look[$0].subtracting(.url) == ink.look[$1] } ? nil : []
   }
 
-  private func apply(_ f: Fix, _ ink: inout Ink, _ plain: inout Set<Int>) -> Bool {
+  private func apply(_ f: Fix, _ ink: inout Ink, _ plain: inout Set<Int>, _ links: Bool) -> Bool {
     switch f {
     case .plain(let k):
       return k >= 0 && k < ink.count && isASCIIPunct(ink.units[k]) && ink.look[k].isDisjoint(with: [.code, .math, .autolink]) && plain.insert(k).inserted
     case .autolink(let r):
-      if String(decoding: ink.units[r], as: UTF16.self).range(of: "^https?://[^>\\s]+$", options: .regularExpression) != nil, !ink.look[r].contains(where: { $0.contains(.autolink) }) {
+      if links, String(decoding: ink.units[r], as: UTF16.self).range(of: "^https?://[^>\\s]+$", options: .regularExpression) != nil, !ink.look[r].contains(where: { $0.contains(.autolink) }) {
         for i in r { ink.look[i].insert(.autolink) }
         return true
       }
       // no address at all: its `:`, or the dot of its `www.`
-      return ink.units[r].firstIndex { $0 == 0x3A || $0 == 0x2E }.map { apply(.plain($0), &ink, &plain) } ?? false
+      return ink.units[r].firstIndex { $0 == 0x3A || $0 == 0x2E }.map { apply(.plain($0), &ink, &plain, links) } ?? false
     case .without(let k, let l):
-      ink.look[k].remove(l)
-      return true
+      return ink.look[k].remove(l) != nil
     }
   }
   /// Where the `<br>` that starts there ends.

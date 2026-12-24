@@ -45,6 +45,8 @@ const render = async (job) => {
     if (job.source === 'bad') return { error: 'no such thing' };
     if (job.source === 'gone') return { gone: true };
     if (job.source === 'throw') throw new Error('page bug');
+    if (job.source === 'odd') return { spans: [[-5, 3, 'keyword'], [9, 2, 'string'], [-9e18, 9e18, 'string'], [1e300, 1, 'string'], ['a', 1, 'string'], [1], [], [0, 3, 'keyword']] };
+    if (job.source.startsWith('size')) return { w: Number(job.source.slice(4)), h: 5, spots: [{ x: 'a' }, 3], descent: 'a' };
     if (job.kind === 'code') return { spans: [[0, 3, 'keyword'], [4, 5, 'nothing'], [6, 9, 'string']] };
     const [w, h] = job.source.split('x').map(Number);
     a.style.cssText += `;width:${w}px;height:${h}px;background:${job.colour}`;
@@ -304,6 +306,12 @@ func registerRenderTests() {
     guard case .failed("no such thing")? = r.get(keys[0]), case .gone? = r.get(keys[1]), case .spans(let s)? = r.get(keys[2]) else { throw Failure(what: "kinds") }
     try equal(s.map(\.range), [NSRange(location: 0, length: 3), NSRange(location: 6, length: 3)])
     try equal(s.map(\.tone), [.keyword, .string])
+    let odd = ["odd", "size1e300", "size-1", "sizeNaN", "sizeInfinity"].map { key($0) }
+    odd.forEach { _ = r.get($0) }
+    try expect(wait { odd.allSatisfy { r.get($0) != nil } }, "the odd ones")
+    guard case .spans(let some)? = r.get(odd[0]) else { throw Failure(what: "odd spans") }
+    try equal(some.map(\.range), [NSRange(location: 0, length: 3)])
+    for k in odd.dropFirst() { guard case .failed? = r.get(k) else { throw Failure(what: k.source) } }
   }
   calm("render: web: waits for the page, then one at a time") {
     let pages = Pages(late: 200)

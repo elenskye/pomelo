@@ -173,11 +173,11 @@ final class WebRenderer: NSObject, RenderSource, WKScriptMessageHandler {
     if let e = a["error"] as? String { return finish(.failed(e)) }
     if let spans = a["spans"] as? [[Any]] {
       return finish(.spans(spans.compactMap { s in
-        guard s.count == 3, let from = s[0] as? Int, let to = s[1] as? Int, let tone = (s[2] as? String).flatMap(CodeTone.init) else { return nil }
+        guard s.count == 3, let from = s[0] as? Int, let to = s[1] as? Int, 0 <= from, from <= to, let tone = (s[2] as? String).flatMap(CodeTone.init) else { return nil }
         return (NSRange(location: from, length: to - from), tone)
       }))
     }
-    guard let w = a["w"] as? Double, let h = a["h"] as? Double, w > 0, h > 0 else { return finish(.failed("画不出来")) }
+    guard let w = a["w"] as? Double, let h = a["h"] as? Double, w > 0, h > 0, max(w, h) < 1e6 else { return finish(.failed("画不出来")) }
     let size = NSSize(width: w, height: h)
     let pdf = WKPDFConfiguration()
     let scale = a["scale"] as? Double ?? 1

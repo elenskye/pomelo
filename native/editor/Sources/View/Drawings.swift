@@ -147,7 +147,9 @@ final class Drawings {
       return Head(size: turned ? NSSize(width: h, height: w) : NSSize(width: w, height: h), changed: changed)
     }
     // (SVG, which ImageIO doesn't read)
-    guard let i = NSImage(contentsOf: url), i.size.width > 0, i.size.height > 0 else { return nil }
+    guard let i = NSImage(contentsOf: url), i.size.width > 0, i.size.height > 0, i.size.width.isFinite, i.size.height.isFinite else { return nil }
+    // (it may say it is any size: one that is but a line has no picture, and as wide as the page would be higher than numbers go)
+    guard (1e-5...1e5).contains(i.size.height / i.size.width) else { return nil }
     return Head(size: i.size, changed: changed)
   }
 

@@ -14,9 +14,11 @@ struct Worn: Decodable {
 
 extension Theme {
   init(_ l: Worn) {
-    self.init(size: l.size, leading: l.leading, paragraph: l.paragraph, width: l.width.map { CGFloat($0) } ?? 100_000)
+    // (设置 is only read as numbers: with one far off AppKit throws while it draws)
+    func sane(_ v: Double, _ r: ClosedRange<Double>) -> CGFloat { CGFloat(min(r.upperBound, max(r.lowerBound, v))) }
+    self.init(size: sane(l.size, 6...100), leading: sane(l.leading, 1...5), paragraph: sane(l.paragraph, 0...5), width: sane(l.width ?? .infinity, 100...100_000))
     func c(_ name: String, _ to: inout NSColor) {
-      if let v = l.colours[name], v.count == 4 { to = NSColor(srgbRed: v[0], green: v[1], blue: v[2], alpha: v[3]) }
+      if let v = l.colours[name], v.count == 4 { to = NSColor(srgbRed: sane(v[0], -1...2), green: sane(v[1], -1...2), blue: sane(v[2], -1...2), alpha: sane(v[3], 0...1)) }
     }
     c("text", &text); c("muted", &muted); c("pen", &pen); c("link", &link); c("pomelo", &pomelo); c("code", &code)
     c("border", &border); c("destructive", &destructive); c("marker", &marker); c("card", &card); c("chosen", &chosen)

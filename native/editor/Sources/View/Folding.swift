@@ -74,7 +74,7 @@ struct Folding {
 
   /// What the line that starts at `f` hides when folded.
   static func hidden(_ p: ParsedText, _ f: Int) -> NSRange? {
-    guard f <= p.string.length else { return nil }
+    guard f >= 0, f <= p.string.length else { return nil }
     let i = p.lineIndex(at: f)
     guard p.starts[i] == f, let lines = hiddenLines(p, i) else { return nil }
     let from = NSMaxRange(p.lineRange(i))

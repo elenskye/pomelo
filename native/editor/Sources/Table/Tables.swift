@@ -212,11 +212,12 @@ final class Tables {
   /// Where a cell is in the text.
   func spot(_ c: CellPlace) -> CellSpot? {
     let p = body.document.parsed
-    guard c.table <= p.string.length else { return nil }
+    // (one read back from places.db can be anywhere)
+    guard c.table >= 0, c.table <= p.string.length, c.row >= 0, c.row < p.lines.count, c.column >= 0 else { return nil }
     let first = p.lineIndex(at: c.table)
     guard let b = p.lines[first].block, p.blocks[b].kind == .table, p.blocks[b].lines.lowerBound == first else { return nil }
     let line = first + (c.row == 0 ? 0 : c.row + 1)
-    guard c.row >= 0, c.column >= 0, c.column < shape(b).widths.count, line < p.blocks[b].lines.upperBound else { return nil }
+    guard c.column < shape(b).widths.count, line < p.blocks[b].lines.upperBound else { return nil }
     let l = p.string.substring(with: p.lineRange(line)) as NSString
     var s = CellSpot(l, c.column)
     s.words.location += p.starts[line]
