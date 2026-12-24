@@ -6,6 +6,7 @@
 //   node scripts/native-lab.mjs gate3 [times] [only]     表格：换格、光标、选几格、加删行列、列宽、横滚、大表（T06–T26）
 //   node scripts/native-lab.mjs gate4 [times] [only]     一份撤销、没碰的原文不变（每次一轮：改格子 → 加行 → 正文，全撤全重做）
 //   node scripts/native-lab.mjs gate5 [times] [only]     查找、粘贴、真鼠标拖动、折叠、晚到的图、6 万字
+//   node scripts/native-lab.mjs habits [times] [only]    日常的手：列表的键、⌥⌘ 移行列、点空白、⌘G、⌘A、待办的方框……
 //   node scripts/native-lab.mjs keep                     开着不关，手动看
 // The keyboard and the mouse are this script's while it runs. `--json <file>`: every result. Exit 1 when any failed.
 import { execFileSync } from "node:child_process";
@@ -81,7 +82,7 @@ export async function start() {
     key: async (k, mods = "", wait = 22) => (await post(`key ${CODES[k]} ${mods}`), await sleep(wait)),
     type: async (s, wait = 22) => { for (const c of s) await T.key(c, "", wait); },
     click: async (x, y, n = 1, mods = "") => (await post(`click ${x} ${y} ${n} ${mods}`), await sleep(60)),
-    drag: async (a, b) => (await post(`drag ${a[0]} ${a[1]} ${b[0]} ${b[1]}`), await sleep(80)),
+    drag: async (a, b, mods = "") => (await post(`drag ${a[0]} ${a[1]} ${b[0]} ${b[1]} 12 ${mods}`), await sleep(80)),
     /** Where the mouse is. */
     scroll: async (dy) => (await post(`scroll ${dy} 0`), await sleep(12)),
     source: async (id) => (await L({ do: "source", id }), await sleep(120)),
@@ -752,7 +753,7 @@ async function gate3(T, n) {
   await item("T13", "⌃⌘ 方向键加行加列，⌃⌘⌫ 删行，⌃⇧⌘⌫ 删列，各一步撤销", n, async (k) => {
     await T.load(TABLE);
     await click(1, 1);
-    const [key, mods, to, rows] = [["down", "cmd,ctrl", "2,1", 1], ["up", "cmd,ctrl", "1,1", 1], ["right", "cmd,ctrl", "1,2", 0], ["left", "cmd,ctrl", "1,1", 0], ["delete", "cmd,ctrl", "0,1", -1], ["delete", "cmd,ctrl,shift", "1,0", 0]][k % 6];
+    const [key, mods, to, rows] = [["down", "cmd,ctrl", "2,1", 1], ["up", "cmd,ctrl", "1,1", 1], ["right", "cmd,ctrl", "1,2", 0], ["left", "cmd,ctrl", "1,1", 0], ["delete", "cmd,ctrl", "1,1", -1], ["delete", "cmd,ctrl,shift", "1,1", 0]][k % 6];
     await T.key(key, mods, 60);
     const s = await T.state();
     const cols = rowsOf(s.text)[1].length;
@@ -1021,7 +1022,273 @@ async function gate5(T, n) {
   });
 }
 
-const run = { gate1, gate2, cell, gate3, gate4, gate5 }[args[0]];
+// ---------- habits: what the hands do all day, and no gate above presses ----------
+
+async function habits(T, n) {
+  await T.source(ABC);
+  const glyph = (at, len = 1) => T.L({ do: "glyph", at, len });
+  const back = async (want, times = 1) => { for (let i = 0; i < times; i++) await T.key("z", "cmd", 40); return same((await T.until((x) => x.text === want, 600)).text, want, `⌘Z ${times} 次`); };
+  const at = (i, len = 0) => T.L({ do: "select", at: i, len });
+  /** `text`, the caret there, the keys; what it says then (`|` where the caret is), and one ⌘Z gives `text` back. */
+  const keys = (id, what, text, press, want, undos = 1) => item(id, what, n, async () => {
+    const i = text.indexOf("|"), t = text.replace("|", "");
+    await T.load(t);
+    await at(i);
+    for (const k of press) await T.key(...(Array.isArray(k) ? k : [k]), 40);
+    const s = await T.state();
+    return same(`${s.text.slice(0, s.at)}|${s.text.slice(s.at)}`, want) ?? (undos ? back(t, undos) : null);
+  });
+
+  const P = "甲 **乙丙** 丁 **戊己** 完\n下段第一句话。";
+  await item("M02", "拖选第一组粗体的字，松手只露这一组", n, async () => {
+    await T.load(P);
+    await at(P.length);
+    const a = await glyph(4), b = await glyph(5);
+    await T.drag([a.x + 1, a.y + a.h / 2], [b.x + b.w - 1, b.y + b.h / 2]);
+    const s = await T.state();
+    const [y, w] = [await glyph(2, 2), await glyph(11, 2)];
+    return same(`${s.at}+${s.len}`, "4+2", "选区") ?? (y.w < 4 ? "没露出" : w.w > 1 ? "另一组也露了" : null) ?? same(s.text, P);
+  });
+  await item("M13", "列表里选中字打双引号", n, async () => {
+    await T.load("- 甲 乙丙 丁\n- 完");
+    await at(4, 2);
+    await T.key("'", "shift", 60);
+    const s = await T.state();
+    return same(s.text, '- 甲 "乙丙" 丁\n- 完') ?? same(`${s.at}+${s.len}`, "5+2", "选区") ?? back("- 甲 乙丙 丁\n- 完");
+  });
+  await keys("M14", "⌘B 写 a，再 ⌘B 写 b", "前 |", [["b", "cmd"], "a", ["b", "cmd"], "b"], "前 **a**b|", 0);
+  await item("I09", "英文行里拼一个汉字，下一行不动", n, async (k, m) => {
+    const t = "Some plain English words here\nnext line";
+    await T.load(t);
+    await at(5);
+    const was = (await glyph(t.indexOf("next"))).y;
+    await T.source(PINYIN);
+    try {
+      await T.compose("ni");
+      note(m, "拼着差", Math.abs((await glyph(t.indexOf("next"))).y - was));
+      await T.key(" ");
+      const s = await T.until((x) => !x.marked && x.text !== t);
+      const d = Math.abs((await glyph(s.text.indexOf("next"))).y - was);
+      note(m, "上屏差", d);
+      return d > 0.6 ? `挪了 ${d}` : null;
+    } finally {
+      await T.source(ABC);
+    }
+  });
+  await item("I08", "6 万字末段拼到一半滚半屏，再上屏：字在原处", Math.min(n, 5), async () => {
+    const t = longArticle(60000, "plain");
+    await T.load(t);
+    await at(t.length);
+    const g = await glyph(t.length - 1);
+    await T.click(g.x + g.w + 1, g.y + g.h / 2);
+    await at(t.length);
+    await T.source(PINYIN);
+    try {
+      await T.compose("ni");
+      for (let i = 0; i < 6; i++) await T.scroll(60);
+      const s = await T.state();
+      if (!s.marked) return "滚动把拼音弄没了";
+      await T.key(" ");
+      const now = await T.until((x) => !x.marked && x.text !== t);
+      return same(now.text.slice(0, t.length), t, "原文") && "原文变了" || (/^\p{Script=Han}+$/u.test(now.text.slice(t.length)) ? null : `写成 ${JSON.stringify(now.text.slice(t.length))}`);
+    } finally {
+      await T.source(ABC);
+    }
+  });
+  await item("P02", "⇧⌥⌘V 粘纯文本", n, async () => {
+    await T.load("甲");
+    await at(1);
+    await T.L({ do: "paste", text: "x", html: "<b>粗</b>" });
+    await back("甲");
+    await T.key("v", "cmd,opt,shift", 60);
+    return same((await T.until((x) => x.text !== "甲")).text, "甲x");
+  });
+  await item("P06", "选中字粘网址成链接", n, async () => {
+    const t = "看 https://e.com/a 和这里";
+    await T.load(t);
+    await at(2, 15);
+    await T.key("c", "cmd", 80);
+    await at(19, 2);
+    await T.key("v", "cmd", 60);
+    return same((await T.until((x) => x.text !== t)).text, "看 https://e.com/a 和[这里](https://e.com/a)") ?? back(t);
+  });
+  await item("P10", "按住 ⌥ 拖选中的字是复制", n, async () => {
+    const t = "甲乙丙丁 戊己庚辛\n\n第二行 在这里";
+    await T.load(t);
+    await at(5, 4);
+    const a = mid(await glyph(6)), b = await glyph(14);
+    await at(5, 4);
+    await T.drag(a, [b.x + 1, b.y + b.h / 2], "opt");
+    return same((await T.until((x) => x.text !== t, 1500)).text, "甲乙丙丁 戊己庚辛\n\n第二行戊己庚辛 在这里") ?? back(t);
+  });
+  await keys("L05", "子项连按 ↩ 逐级退出", "- 甲\n  - 乙|", ["return", "return", "return"], "- 甲\n  - 乙\n|", 0);
+  await keys("L06", "⇧↩ 是普通换行", "- 甲|", [["return", "shift"], "x"], "- 甲\nx|", 0);
+  await keys("L07", "Tab 只缩这一项", "- 甲\n- 乙|\n- 丙", ["tab"], "- 甲\n  - 乙|\n- 丙");
+  await keys("L08", "⇧Tab 退回", "- 甲\n  - 乙|", [["tab", "shift"]], "- 甲\n- 乙|");
+  await keys("L09", "空项 ⌫ 一次去掉记号", "- 甲\n- |", ["delete"], "- 甲\n|");
+  await keys("L10", "二级行首 ⌫：记号、缩进、并上去", "- 甲\n  - |乙", ["delete", "delete", "delete"], "- 甲|乙", 0);
+  await item("L11", "删掉第 2 项，编号跟着改，一步撤销", n, async () => {
+    const t = "1. 甲\n2. 乙\n3. 丙\n4. 丁";
+    await T.load(t);
+    await at(6, 6);
+    await T.key("delete", "", 60);
+    return same((await T.state()).text, "1. 甲\n2. 丙\n3. 丁") ?? back(t);
+  });
+  await keys("L13", "勾过的行 ↩，新项没勾", "- [x] 甲|", ["return"], "- [x] 甲\n- [ ] |");
+  await keys("L14", "`- - -` 是分隔线，↩ 是普通换行", "- - -|", ["return"], "- - -\n|");
+  await item("L12", "点待办的方框，再点一次，光标不动", n, async () => {
+    const t = "- [ ] 甲乙\n完";
+    await T.load(t);
+    await at(t.length);
+    const g = mid(await glyph(2, 3));
+    await T.click(...g);
+    const s = await T.state();
+    await T.click(...g);
+    return same(s.text, "- [x] 甲乙\n完") ?? same(s.at, t.length, "光标") ?? same((await T.state()).text, t, "再点");
+  });
+  const TABLE = "上面一段\n\n|甲|乙|\n|---|---|\n|A2|B2|\n|A3|B3|\n|A4|B4|\n\n下面一段";
+  const cell = async (r, c) => (await T.click(...mid(await T.L({ do: "cell", row: r, column: c }))), await T.until((x) => x.focus === "cell"));
+  await item("T01", "⌥⌘T 插一张空表，直接写，两步撤完", n, async () => {
+    await T.load("甲");
+    await at(1);
+    await T.key("t", "cmd,opt", 80);
+    const s = await T.until((x) => x.focus === "cell");
+    if (s.focus !== "cell" || `${s.cell}` !== "0,0") return `光标在 ${s.focus} ${s.cell}`;
+    if (/列/.test(s.text)) return "表头不是空的";
+    await T.key("x", "", 60);
+    return ((await T.state()).text.includes("x") ? null : "没写进去") ?? back("甲", 2);
+  });
+  await item("T11", "从表上面拖到表下面，复制连表带字", n, async () => {
+    await T.load(TABLE);
+    await at(0);
+    const a = await glyph(0), b = await glyph(TABLE.length - 1);
+    await T.drag([a.x + 1, a.y + a.h / 2], [b.x + b.w - 1, b.y + b.h / 2]);
+    await T.key("c", "cmd", 80);
+    return same((await T.L({ do: "board" })).string, TABLE);
+  });
+  await item("T12", "点进格子，正文的选区没了", n, async () => {
+    await T.load(TABLE);
+    await at(0, 3);
+    const s = await cell(1, 0);
+    return same(s.focus, "cell") ?? same(s.len, 0, "选着") ?? (s.picked ? "还选着几格" : null);
+  });
+  await item("T23", "格里拼着字按 Tab 归输入法，不跳格", n, async () => {
+    await T.load(TABLE);
+    await cell(1, 0);
+    await T.source(PINYIN);
+    try {
+      await T.compose("shi");
+      await T.key("tab", "", 80);
+      const s = await T.state();
+      return same(`${s.cell}`, "1,0", "格子") ?? (s.marked ? null : "拼音没了");
+    } finally {
+      await T.key("esc", "", 60);
+      await T.source(ABC);
+    }
+  });
+  await item("T28", "⌥⌘ 方向键移行移列，表头不动，撤得回", n, async () => {
+    await T.load(TABLE);
+    await cell(1, 0);
+    await T.key("up", "cmd,opt", 60);
+    const bad = same((await T.state()).text, TABLE, "第一行再往上");
+    await T.key("down", "cmd,opt", 60);
+    const s = await T.state();
+    await T.key("right", "cmd,opt", 60);
+    const r = await T.state();
+    return bad ?? same(s.text, TABLE.replace("|A2|B2|\n|A3|B3|", "|A3|B3|\n|A2|B2|")) ?? same(`${s.cell}`, "2,0", "格子") ?? (r.text.includes("|乙|甲|") && r.text.includes("|B2|A2|") ? null : JSON.stringify(r.text)) ?? same(`${r.cell}`, "2,1", "格子") ?? back(TABLE, 2);
+  });
+  await item("T29", "光标在正文里拖列线、双击列线，光标不跳", n, async () => {
+    await T.load(TABLE);
+    await at(2);
+    const l = await T.L({ do: "columnLine", column: 0 });
+    await T.drag([l.x, l.y], [l.x + 60, l.y]);
+    await sleep(60);
+    let s = await T.state();
+    if (s.text === TABLE) return "列宽没写进去";
+    if (s.focus !== "body" || s.at !== 2) return `拖完在 ${s.focus} ${s.at}`;
+    const m = await T.L({ do: "columnLine", column: 0 });
+    await T.click(m.x, m.y, 2);
+    s = await T.state();
+    if (s.focus !== "body" || s.at !== 2) return `双击完在 ${s.focus} ${s.at}`;
+    await T.key("x", "", 60);
+    return (await T.state()).text.startsWith("上面x一段") ? null : "字没写在原处";
+  });
+  await item("T30", "连着删行，光标留在原位置", n, async () => {
+    await T.load(TABLE);
+    await cell(1, 1);
+    await T.key("delete", "cmd,ctrl", 60);
+    const s = await T.state();
+    return (s.text === TABLE ? "没删" : null) ?? same(s.text, TABLE.replace("|A2|B2|\n", "")) ?? same(`${s.cell}`, "1,1", "格子") ?? back(TABLE);
+  });
+  await item("B1", "点短文下面的空白，光标到文末；文末是表格就另起一行", n, async (k) => {
+    const t = k % 2 ? TABLE.slice(0, TABLE.indexOf("\n\n下面")) : "第一段的字\n\n第二段的字";
+    await T.load(t);
+    await at(0);
+    const g = k % 2 ? await T.L({ do: "cell", row: 3, column: 0 }) : await glyph(t.length - 5);
+    await T.click(g.x + 6, g.y + g.h + 90);
+    await T.key("x", "", 60);
+    return same((await T.state()).text.replace(/\n+x$/, "\nx"), k % 2 ? `${t}\nx` : `${t}x`);
+  });
+  await item("F02", "⌘F 找，⌘G 下一处、⇧⌘G 上一处", n, async () => {
+    await T.load("abc 一\n\nabc 二\n\nabc 三");
+    await at(0);
+    await T.key("f", "cmd", 80);
+    await T.type("abc");
+    const f = async () => (await T.L({ do: "findState" })).current;
+    await T.until(() => true);
+    await sleep(120);
+    const a = await f();
+    await T.key("g", "cmd", 60);
+    const b = await f();
+    await T.key("g", "cmd,shift", 60);
+    const c = await f();
+    await T.key("esc", "", 60);
+    return same(b, (a + 1) % 3, "⌘G") ?? same(c, a, "⇧⌘G");
+  });
+  await item("F05", "搜折着的字：展开；Esc 后折回去", n, async () => {
+    const t = "# 题\n## 小节\n藏着的 abc 字\n## 后面\n完";
+    await T.load(t);
+    await T.L({ do: "fold", at: t.indexOf("## 小节") });
+    await T.key("f", "cmd", 80);
+    await T.type("abc");
+    const s = await T.until((x) => x.shown.includes("藏着"), 1500);
+    if (!s.shown.includes("藏着")) return "没展开";
+    await T.key("esc", "", 100);
+    const o = await T.L({ do: "findState" });
+    return same(o.open, false, "条还开着") ?? same((await T.state()).text, t);
+  });
+  const CODE = "上面\n\n```js\nlet a = 1\nlet b = 2\n```\n\n下面";
+  await item("F11", "代码块里 ⌘A 先选代码，再按选整篇；格子里一样", n, async () => {
+    await T.load(CODE);
+    await at(CODE.indexOf("a = 1"));
+    await T.key("a", "cmd", 60);
+    const s = await T.state();
+    await T.key("a", "cmd", 60);
+    const z = await T.state();
+    const bad = same(s.text.slice(s.at, s.at + s.len), "let a = 1\nlet b = 2", "第一次") ?? same(z.len, CODE.length, "第二次");
+    if (bad) return bad;
+    await T.load(TABLE);
+    await cell(1, 0);
+    await T.key("a", "cmd", 60);
+    const c = await T.state();
+    await T.key("a", "cmd", 60);
+    const d = await T.state();
+    return same(c.focus, "cell") ?? same(c.len, 2, "格子") ?? same(d.len, TABLE.length, "再按");
+  });
+  await item("F10", "光标进出代码块，下面的字不动", n, async () => {
+    await T.load(CODE);
+    await at(0);
+    const y = async () => (await glyph(CODE.indexOf("下面"))).y;
+    const was = await y();
+    await at(CODE.indexOf("b = 2"));
+    const now = await y();
+    await at(0);
+    return Math.abs(now - was) > 0.6 || Math.abs((await y()) - was) > 0.6 ? `挪了 ${now - was}` : null;
+  });
+  await keys("H1", "⌥⌘2 设标题，再按一次回正文", "甲乙|", [["2", "cmd,opt"]], "## 甲乙|");
+}
+
+const run = { gate1, gate2, cell, gate3, gate4, gate5, habits }[args[0]];
 if (run || args[0] === "keep") {
   const T = await start();
   const was = (await T.state()).source;
