@@ -1047,11 +1047,12 @@ async function habits(T, n) {
   await item("M02", "拖选第一组粗体的字，松手只露这一组", n, async () => {
     await T.load(P);
     await at(P.length);
-    const a = await glyph(4), b = await glyph(5);
+    const a = await glyph(4), b = await glyph(5), c = await glyph(9), d = await glyph(13);
     await T.drag([a.x + 1, a.y + a.h / 2], [b.x + b.w - 1, b.y + b.h / 2]);
     const s = await T.state();
-    const [y, w] = [await glyph(2, 2), await glyph(11, 2)];
-    return same(`${s.at}+${s.len}`, "4+2", "选区") ?? (y.w < 4 ? "没露出" : w.w > 1 ? "另一组也露了" : null) ?? same(s.text, P);
+    // (what each pair takes: 丁 stands behind the first, 戊 behind the second's front too)
+    const y = (await glyph(9)).x - c.x, w = (await glyph(13)).x - d.x - y;
+    return same(`${s.at}+${s.len}`, "4+2", "选区") ?? (y < 4 ? "没露出" : Math.abs(w) > 0.6 ? "另一组也露了" : null) ?? same(s.text, P);
   });
   await item("M13", "列表里选中字打双引号", n, async () => {
     await T.load("- 甲 乙丙 丁\n- 完");
@@ -1068,8 +1069,9 @@ async function habits(T, n) {
     const was = (await glyph(t.indexOf("next"))).y;
     await T.source(PINYIN);
     try {
-      await T.compose("ni");
-      note(m, "拼着差", Math.abs((await glyph(t.indexOf("next"))).y - was));
+      const c = await T.compose("ni");
+      // (the letters being composed aren't in the text: what is drawn is that much further)
+      note(m, "拼着差", Math.abs((await glyph(t.indexOf("next") + c.composing.length)).y - was));
       await T.key(" ");
       const s = await T.until((x) => !x.marked && x.text !== t);
       const d = Math.abs((await glyph(s.text.indexOf("next"))).y - was);
@@ -1134,7 +1136,7 @@ async function habits(T, n) {
   await item("L11", "删掉第 2 项，编号跟着改，一步撤销", n, async () => {
     const t = "1. 甲\n2. 乙\n3. 丙\n4. 丁";
     await T.load(t);
-    await at(6, 6);
+    await at(5, 5);
     await T.key("delete", "", 60);
     return same((await T.state()).text, "1. 甲\n2. 丙\n3. 丁") ?? back(t);
   });
@@ -1144,7 +1146,10 @@ async function habits(T, n) {
     const t = "- [ ] 甲乙\n完";
     await T.load(t);
     await at(t.length);
-    const g = mid(await glyph(2, 3));
+    // (the box is drawn where one of the mark's letters is)
+    const all = [];
+    for (let i = 0; i < 6; i++) all.push(await glyph(i));
+    const g = mid(all.reduce((a, b) => (b.w > a.w ? b : a)));
     await T.click(...g);
     const s = await T.state();
     await T.click(...g);
