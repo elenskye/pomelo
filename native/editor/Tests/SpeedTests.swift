@@ -4,6 +4,9 @@ import AppKit
 
 private let sample = "# 一\n甲 **乙** `丙` 一段长到要折行的字，写到第二行、第三行去，这样换一个字下面就会动，再长一点，再长一点，再长一点，再长一点，再长一点。\n![](a.png)\n- 子 [字](https://e.com)\n  - 孙\n  - 孙二\n## 二\n| 甲 | 乙 | 丙 |\n| --- | :---: | ---------- |\n| **A** 甲 `c` | [字](u) $x$ | 👩🏽‍💻 é |\n| 长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长 | a<br>b | |\n\n```mermaid\ngraph TD\nA-->B\n```\n9. 九\n10. 十\n> [!TIP]\n> 提示\n```js\nlet a = 1\n```\n段 $y$ 落 ![](b.png) 尾\n\n| 一 |\n| --- |\n| 二 |\n尾"
 
+/// `MANY_ROWS=20`: so many times the seeds of the one that needs many.
+private let many = ProcessInfo.processInfo.environment["MANY_ROWS"].flatMap(Int.init) ?? 1
+
 extension Rig {
   /// The body's lines and its height as they stand now, nothing asked to be laid out first, against a layout of the same
   /// characters made from nothing, in one go.
@@ -367,6 +370,32 @@ func registerSpeedTests() {
         try r.laidOut("seed \(seed), \(turn): \(trail.suffix(4)) in \(r.d.string.debugDescription)")
       }
     }
+  }
+  check("kept layout: set anew from its middle, in a column of any width, short or long") {
+    let bits = ["字", "月色一直通向雨声", "，", "。", "a", " ", "The words", "\\*", "\\*\\*茶", "**粗**", "~~小路~~", "`code`", "`一`", "==亮==", "[字](https://e.com)", "$x$", "#标签", "👩🏽‍💻", "（", "「引」", "——"]
+    var bad: [String] = []
+    let seeds = 40 * many
+    for seed in 0..<seeds {
+      // (one in eight longer than is set anew whole)
+      var g = Seeded(UInt64(seed + 41000)), words = ""
+      let long = seed % 8 == 7
+      for _ in 0..<(long ? 900 : Int.random(in: 20...160, using: &g)) { words += bits.randomElement(using: &g)! }
+      let head = ["", "", "- ", "> ", "# "].randomElement(using: &g)!, r = Rig("头\n" + head + words + "\n尾", at: 0), width = CGFloat(Int.random(in: 200...700, using: &g))
+      r.editor.setFrameSize(NSSize(width: width, height: 700))
+      var trail: [String] = []
+      for turn in 0..<(long ? 12 : 30) {
+        let to = Int.random(in: 0...r.d.text.length, using: &g), b = bits.randomElement(using: &g)!
+        switch Int.random(in: 0..<10, using: &g) {
+        case 0..<4: trail.append("go \(to)"); r.go(to)
+        case 4..<7: trail.append("type \(b.debugDescription)"); r.now += 0.7; r.input.insertText(b, replacementRange: r.none)
+        case 7: trail.append("⌫"); r.key(#selector(NSResponder.deleteBackward(_:)))
+        case 8: trail.append("compose"); r.compose("zi"); r.input.insertText("字", replacementRange: r.none)
+        default: trail.append("undo"); r.undo()
+        }
+        do { try r.laidOut("seed \(seed), \(width) wide, \(turn): \(trail.suffix(4)) in \(r.d.string.debugDescription)") } catch let e as Failure { bad.append(String(e.what.prefix(700))); break }
+      }
+    }
+    try expect(bad.isEmpty, "\(bad.count) of \(seeds): \(bad.prefix(3).joined(separator: "\n    "))")
   }
   check("kept layout: no character is lost where TextKit stops for breath, between its two halves") {
     // (it makes glyphs some thousand characters at a time)

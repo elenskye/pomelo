@@ -50,17 +50,20 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
   }
   /// From where on to set anew for a change at `at`, when the text was `old` long. TextKit goes back to the start of the row
   /// over the change's, but by characters: a row that begins with a hidden one it takes for beginning at the last letter of the
-  /// row over it, and that letter gets into the wrong row. So on up to a row that begins with something seen, or the paragraph.
+  /// row over it, and that letter gets into the wrong row. And now and then a letter stands elsewhere than in a paragraph set
+  /// from its start, the less wide the more often, however the row begins. So from the paragraph's start; where that is far,
+  /// a few rows up, from one under a row that begins with something seen (all of 20 000 characters would be felt at every key).
   private func clean(_ at: Int, _ words: NSString, _ old: Int) -> Int {
     let head = words.paragraphRange(for: NSRange(location: min(at, words.length), length: 0)).location
     // (nothing to go by where rows are still to be set: the glyphs there are of other words)
-    guard at > head, at <= old, super.firstUnlaidCharacterIndex() >= old else { return head }
-    var from = at, row = NSRange()
+    guard at - head > 2000, at <= old, super.firstUnlaidCharacterIndex() >= old else { return head }
+    var from = at, row = NSRange(), up = 4
     super.lineFragmentRect(forGlyphAt: super.glyphIndexForCharacter(at: min(at, old - 1)), effectiveRange: &row, withoutAdditionalLayout: true)
     while row.location > 0 {
       super.lineFragmentRect(forGlyphAt: row.location - 1, effectiveRange: &row, withoutAdditionalLayout: true)
       if super.characterIndexForGlyph(at: row.location) <= head { return head }
-      if super.propertyForGlyph(at: row.location) != .null { return from }
+      if super.propertyForGlyph(at: row.location) != .null { up -= 1 }
+      if up == 0 { return from }
       guard let seen = (row.location..<NSMaxRange(row)).first(where: { super.propertyForGlyph(at: $0) != .null }) else { continue }
       from = super.characterIndexForGlyph(at: seen)
     }
