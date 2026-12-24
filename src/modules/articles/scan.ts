@@ -199,13 +199,13 @@ export function imageOnly(line: string): [string, string] | null {
 }
 
 /** The addresses written into a text that may be a file's name, wherever they are (code too), each with whether its line may
- * be a table's row. A name has 255 letters at most, each at worst twelve in %XX. */
+ * be a table's row. A name has 255 letters at most, each at worst four pieces (accents) of twelve in %XX. */
 export function* addressesIn(text: string): Generator<[string, boolean]> {
   for (const line of text.split("\n")) {
     const addresses = new Addresses(line), row = /^\s*\|/.test(line);
     for (let i = line.indexOf("]("); i >= 0; i = line.indexOf("](", i + 2)) {
       const to = addresses.find(i + 2);
-      if (to && to[0] > i + 2 && to[0] - i <= 12 * 255 + 4) yield [line.slice(i + 2, to[0]), row];
+      if (to && to[0] > i + 2 && to[0] - i <= 4 * 12 * 255 + 4) yield [line.slice(i + 2, to[0]), row];
     }
   }
 }

@@ -142,6 +142,18 @@ fn long_lines_of_marks() {
     }
 }
 
+/// A name may be written in pieces (NFD) and those in %XX: 각 is 27 letters then.
+#[test]
+fn the_longest_names_are_read_however_written() {
+    for (c, n) in [("각", 250), ("\u{1100}\u{1161}\u{11a8}", 250), ("e\u{302}\u{301}", 250), ("柚", 250), ("😀", 250)] {
+        let name = format!("{}.png", c.repeat(n));
+        let raw: String = name.bytes().map(|b| format!("%{b:02X}")).collect();
+        for raw in [raw, name.clone()] {
+            assert!(names_in(&format!("![]({raw})")).iter().any(|x| crate::modules::attachments::name_key(x) == crate::modules::attachments::name_key(&name)), "{c}");
+        }
+    }
+}
+
 /// As many of them as a long article can have, whatever follows: none is gone through again for each.
 #[test]
 fn long_lines_of_links() {

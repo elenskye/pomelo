@@ -25,7 +25,7 @@ pub(super) struct Who { id: i64, created_at: String }
 /// Written into an encrypted article and not saved when 芝麻开门 shut. Opened to be written in again it goes on from here
 /// (one in the trash can't be saved: it stays kept). Its files are put in and known nowhere else: held like the open one's.
 /// (each file's bytes' checksum too: a backup restored since, or a data file read in, may have given its number to another)
-pub(super) struct Kept { who: Who, base: Vec<u8>, pub(super) text: Vec<u8>, files: BTreeMap<String, (i64, String)> }
+pub(super) struct Kept { who: Who, base: Vec<u8>, pub(super) text: Vec<u8>, files: BTreeMap<String, (i64, String)>, came: Vec<i64> }
 impl Kept {
     pub fn is(&self, id: i64, created_at: &str) -> bool { id == self.who.id && created_at == self.who.created_at }
     pub fn of(&self, a: &Article) -> bool { a.trashed_at.is_none() && self.is(a.id, &a.created_at) }
@@ -47,7 +47,8 @@ pub(super) struct Open {
     updated_at: String,
     saved_rev: u64,
     pub(super) files: BTreeMap<String, i64>,
-    /// Those of them put in since it was saved: a text that names one is to be saved though no letter of it changed.
+    /// Those of them put in since it was saved (LOST too: the article may have another of that name): a text that names one is
+    /// to be saved though no letter of it changed.
     came: Vec<i64>,
     /// What the editor was told of them.
     given: Files,
@@ -198,10 +199,10 @@ impl Open {
     /// What it was given up with goes on, on top of what it was made of. (`key`: the article may be encrypted no longer.)
     pub fn resume(&mut self, state: &AppState, kept: &Kept, key: &Key) -> Result<String, String> {
         let (text, base) = (vault::unseal_article(key, &kept.text)?, vault::unseal_article(key, &kept.base)?);
-        let files = state.with_db(|c| kept.files.iter().map(|(name, (id, sha))| Ok((name.clone(), attachments::same(c, *id, name, sha)?.unwrap_or(LOST)))).collect::<Result<Vec<_>, String>>())?;
+        let files = state.with_db(|c| kept.files.iter().map(|(name, (id, sha))| Ok((name.clone(), attachments::same(c, *id, name, sha)?.unwrap_or(LOST), kept.came.contains(id)))).collect::<Result<Vec<_>, String>>())?;
         self.base = base;
-        self.came = files.iter().map(|(_, id)| *id).filter(|id| *id != LOST).collect();
-        self.files.extend(files);
+        self.came = files.iter().filter(|(_, id, came)| *came || *id == LOST).map(|(_, id, _)| *id).collect();
+        self.files.extend(files.into_iter().map(|(name, id, _)| (name, id)));
         Ok(text)
     }
     /// 芝麻开门 is shut: saved if it can be, for the editor is to forget it. What couldn't be is given back, and what was
@@ -217,7 +218,7 @@ impl Open {
         let snap = match editor.freeze(self.no) { Frozen::Snap(snap) => snap, _ => editor.peek(self.no)? };
         let (key, who) = (self.key.as_ref()?, self.who.clone()?);
         let files = self.files.iter().map(|(name, id)| (name.clone(), (*id, state.with_db(|c| attachments::sha_of(c, *id)).unwrap_or_default()))).collect();
-        Some(Kept { who, base: vault::seal_article(key, &self.base), text: vault::seal_article(key, &snap.text), files })
+        Some(Kept { who, base: vault::seal_article(key, &self.base), text: vault::seal_article(key, &snap.text), files, came: self.came.clone() })
     }
 
     /// Where it is now, if that is in the text the database has.

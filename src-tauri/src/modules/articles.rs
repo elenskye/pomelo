@@ -473,10 +473,10 @@ fn readings(raw: &str) -> Vec<String> {
     out
 }
 /// Short enough for a file's name: 255 letters at most (attachments.rs `clean_name`), each up to four pieces (a letter and its
-/// accents) or twelve bytes in %XX. Longer ones aren't read: each `](` of a text of nothing else leads to all the rest of it.
+/// accents), a piece up to twelve bytes in %XX. Longer ones aren't read: each `](` of a text of nothing else leads to all the rest of it.
 fn nameable(raw: &str) -> bool {
     let b = raw.as_bytes();
-    if b.len() > 12 * 255 + 2 {
+    if b.len() > 4 * 12 * 255 + 2 {
         return false;
     }
     let hex = |i: usize| b.get(i + 1..i + 3).filter(|h| h.iter().all(u8::is_ascii_hexdigit)).and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());

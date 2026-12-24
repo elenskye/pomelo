@@ -46,6 +46,7 @@ func registerPasteTests() {
     try html("<ul><li>一<ul><li>二<ol><li>三</li></ol></li></ul></li><li>四</li></ul>", "- 一\n  - 二\n    1. 三\n- 四")
     try html("<ol start=3><li>一</li><li>二<ol start=5><li>甲</li><li>乙</li></ol></li><li>三</li></ol>", "3. 一\n4. 二\n  1. 甲\n  2. 乙\n5. 三")
     try html("<ol start='3'><li>一</li><li value='9'>二</li><li>三</li></ol>", "3. 一\n9. 二\n10. 三")
+    try html("<ol start='-5'><li>一</li><li>二</li></ol>", "0. 一\n1. 二")
     try html("<ul><li><input type=checkbox checked> 一</li><li><input type=checkbox> 二</li></ul>", "- [x] 一\n- [ ] 二")
     try html("<ul><li><p>一</p><p>二</p></li><li>三<pre><code class='language-js'>a\n  b</code></pre></li></ul>", "- 一\n  二\n- 三\n  ```js\na\n  b\n  ```")
     try html("<blockquote><p>一</p><p>二</p><ul><li>三</li></ul></blockquote><p>四</p>", "> 一\n>\n> 二\n>\n> - 三\n\n四")

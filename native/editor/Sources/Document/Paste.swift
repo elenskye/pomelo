@@ -503,7 +503,7 @@ private final class Rich {
     case "ul", "ol", "menu", "dir":
       f.paragraph()
       c.level += 1
-      var number = n.tag == "ol" ? Int(n["start"] ?? "") ?? 1 : nil, first = c.level == 0
+      var number = n.tag == "ol" ? max(0, min(Int(trimJSSpace(n["start"] ?? "")) ?? 1, 999_999_999)) : nil, first = c.level == 0
       items(n.kids, c, f, &number, &first)
     case "li": // out of any list
       f.paragraph()

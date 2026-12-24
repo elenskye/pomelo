@@ -1548,6 +1548,47 @@ fn what_was_kept_never_leads_to_another_file() {
 }
 
 #[test]
+fn a_file_kept_and_lost_leaves_its_name_to_no_other_though_no_letter_changed() {
+    let r = Rig::new("native-kept-lost");
+    let a = r.locked("![](图.png)");
+    let dir = attachments::folder_of(&r.state.paths.root);
+    r.open(1, Some(a.id), None);
+    assert_eq!(r.attach(1, What::Files(vec![r.file("from", "图.png", "picture")])).len(), 1);
+    kept(&r, 1, "");
+    assert_eq!(r.backend.gate().kept.len(), 1);
+    // a backup is restored: the same words, but another picture of that name
+    r.sql("DELETE FROM attachments; DELETE FROM attachment_files");
+    let other = r.state.with_db(|c| attachments::store(c, &dir, "图.png", b"another")).unwrap();
+    r.unlock();
+    let key = r.state.vault_key().unwrap();
+    r.state.with_db(|c| articles::update(c, a.id, Patch { attachments: Some(vec![other.id]), ..Default::default() }, Some(&key))).unwrap();
+    r.open(2, Some(a.id), None);
+    assert_eq!(r.leave(2), Outcome::Ok);
+    assert!(r.state.with_db(|c| articles::get(c, a.id, Some(&key))).unwrap().attachments.is_empty(), "another picture took its place");
+}
+
+#[test]
+fn what_was_kept_and_taken_back_letter_by_letter_is_no_conflict() {
+    let r = Rig::new("native-kept-undone");
+    let a = r.locked("密![](图.png)");
+    let dir = attachments::folder_of(&r.state.paths.root);
+    let file = r.state.with_db(|c| attachments::store(c, &dir, "图.png", b"picture")).unwrap();
+    r.unlock();
+    let key = r.state.vault_key().unwrap();
+    let write = |p: Patch| r.state.with_db(|c| articles::update(c, a.id, p, Some(&key))).unwrap();
+    write(Patch { attachments: Some(vec![file.id]), ..Default::default() });
+    r.open(1, Some(a.id), None);
+    kept(&r, 1, "甲");
+    r.unlock();
+    write(Patch { content: Some("那边![](图.png)".into()), ..Default::default() });
+    r.open(2, Some(a.id), None);
+    let snap = r.editor.peek(2).unwrap();
+    assert!(r.editor.replace(2, snap.rev, "密![](图.png)"));
+    assert_eq!(r.leave(2), Outcome::Ok);
+    assert_eq!(r.state.with_db(|c| articles::get(c, a.id, Some(&key))).unwrap().content, "那边![](图.png)");
+}
+
+#[test]
 fn a_file_for_a_link_that_was_there_is_the_articles_though_no_letter_changed() {
     let r = Rig::new("native-files-only");
     let a = r.create("![](a.png)\n");
