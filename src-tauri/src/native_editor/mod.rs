@@ -380,13 +380,11 @@ impl Coordinator {
     }
 }
 
-pub fn enabled() -> bool {
-    std::env::var("POMELO_NATIVE").as_deref() == Ok("1") && std::env::var_os(crate::paths::DATA_DIR_ENV).is_some() && EDITOR.load(Ordering::Acquire) != 0
-}
+/// It is in the window. Whether it writes is the page's setting (ArticlesPage.tsx `useWhich`).
+pub fn enabled() -> bool { EDITOR.load(Ordering::Acquire) != 0 }
 pub fn init(app: &AppHandle) {
     let _ = APP.set(app.clone());
     quit::install();
-    if std::env::var("POMELO_NATIVE").as_deref() != Ok("1") || std::env::var_os(crate::paths::DATA_DIR_ENV).is_none() { return; }
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.with_webview(|v| {
             let e = unsafe { pomelo_editor_attach(v.inner().cast(), due, moved, opened, attach, active) };

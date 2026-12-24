@@ -8,7 +8,7 @@
 // its own (a portal), which moves between the card and <body> — the box stays mounted (caret, its ⌘Z). A new article is written straight away and
 // kept from its first word: it starts as an empty first-level heading (the caret there) and, in a tag view, that tag on
 // the second line. 「设置」 is the module's second page (纸签), the only one with a title. Both editors save before
-// a navigation or a row action can replace them; the development flag selects native for unencrypted articles.
+// a navigation or a row action can replace them; 设置「写字框」 says which is used (`articles.editor`), the native one unless told.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -76,6 +76,20 @@ function useLook() {
   const [look, setLook] = useSetting<Look2>("articles.look", DEFAULT_LOOK, isLook);
   return [{ ...look, para: look.para ?? DEFAULT_LOOK.para }, setLook] as const;
 }
+/** Which editor writes: the native one, or the page's own (kept a while in case). `null`: not read yet. */
+type Which = "native" | "web";
+function useWhich() {
+  const qc = useQueryClient();
+  const info = useQuery({ queryKey: ["app_info"], queryFn: api.appInfo });
+  const saved = useQuery({ queryKey: ["articles.editor"], queryFn: () => api.settingsGet<unknown>("articles.editor").catch(() => null) });
+  const can = info.data?.nativeEditor === true;
+  const which: Which | null = info.isPending || saved.isPending ? null : can && saved.data !== "web" ? "native" : "web";
+  const set = (v: Which) => {
+    qc.setQueryData(["articles.editor"], v);
+    api.settingsSet("articles.editor", v).catch(() => {});
+  };
+  return { which, can, set };
+}
 /** 正文宽度: 480–1120 px; one step past the end is 占满 (null). */
 const WIDTH = { min: 480, max: 1160, step: 40 };
 
@@ -132,6 +146,7 @@ function Settings() {
   useEffect(() => () => window.clearTimeout(keep.current), []);
   const sample = useMemo(() => drawDoc(SAMPLE, null, null, SAMPLE_LOOK).join(""), []);
   const isDefault = look.size === DEFAULT_LOOK.size && look.leading === DEFAULT_LOOK.leading && look.para === DEFAULT_LOOK.para && look.width === DEFAULT_LOOK.width;
+  const editor = useWhich();
   const [bear, setBear] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [importFiles, importDialog] = useImportFiles();
@@ -159,6 +174,11 @@ function Settings() {
         <Row label="格式条">
           <Segmented<BarMode> ariaLabel="格式条" value={look.bar} onChange={(bar) => set({ bar })} options={[{ value: "always", label: "一直在" }, { value: "select", label: "选中时" }]} />
         </Row>
+        {editor.can && editor.which && (
+          <Row label="写字框">
+            <Segmented<Which> ariaLabel="写字框" value={editor.which} onChange={editor.set} options={[{ value: "native", label: "原生" }, { value: "web", label: "旧的" }]} />
+          </Row>
+        )}
         <Row label="从 Bear 搬家">
           <Button onClick={() => setBear(true)}>开始…</Button>
         </Row>
@@ -251,8 +271,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   const [fresh, setFresh] = useState<{ n: number; seed: string } | null>(null);
   const [editorKey, setEditorKey] = useState(0);
   const [adopt, setAdopt] = useState<Stuck | undefined>();
-  const info = useQuery({ queryKey: ["app_info"], queryFn: api.appInfo });
-  const native = info.data?.nativeEditor === true;
+  const { which } = useWhich();
   const [fold, setFold] = useState(0);
   /** 书架 (念念不忘 at the right while writing): opening it folds the tags away, closing puts back what was. */
   const [shelf, setShelf] = useState<{ fold: number } | null>(null);
@@ -632,8 +651,9 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     </div>
   );
 
-  const showEditor = !info.isPending && (adopt !== undefined || fresh !== null || (article !== null && article.id === sel));
-  const Editor = native ? NativeEditor : ArticleEditor;
+  const showEditor = which !== null && (adopt !== undefined || fresh !== null || (article !== null && article.id === sel));
+  // (what couldn't be saved is kept by the native one)
+  const Editor = which === "native" || adopt ? NativeEditor : ArticleEditor;
   const lockedShut = !adopt && article?.locked && !article.open;
   const empty = listQ.isFetched && list.length === 0 && near.length === 0;
   return (

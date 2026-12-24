@@ -1,5 +1,5 @@
 // Gate 6 of the native editor (docs/roadmap.md 2.2.0): in the packaged app, over made-up data, with real keys (Pomelo Keys).
-//   POMELO_DATA_DIR=<temp dir> POMELO_NATIVE=1, 见字如面 open on an article; then
+//   POMELO_DATA_DIR=<temp dir>, 见字如面 open on an article; then
 //   node scripts/native-app.mjs <temp dir> <article id> [rounds] [body|cell|sealed]
 // A round: ⌘K and Esc (light and dark change under it) · ⌘F, a letter, Esc · a letter, ⌘Z, ⇧⌘Z · the window's bottom left corner pulled (Claude floats over the right one).
 // After each a letter is typed with nothing clicked: it must be where the caret was, once. Read from the data, never asked
