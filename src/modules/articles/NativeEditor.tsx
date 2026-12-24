@@ -5,7 +5,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLeaveSave } from "@/app/leave";
+import { leaveBusy, useLeaveSave } from "@/app/leave";
 import type { LeaveSaver } from "@/app/leaveProtocol";
 import { errorText, useToast } from "@/shared/feedback";
 import { attachmentsApi } from "@/shared/attachments/api";
@@ -26,7 +26,9 @@ type Target = { open: number } & ({ kind: "web" | "link" | "tag"; to: string } |
 type SaveResult = "ok" | "failed" | "conflict" | "composing";
 let sequence = Date.now();
 
-export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stuck; onStuck?: (stuck: Stuck) => void; onGone?: () => void; onShut?: () => void; onFold?: (step: number) => void; readErrorAt?: number }>(function NativeEditor(props, handle) {
+/** (onTurned: it was moved to the trash, or out of it, since it was opened, and not by the page's own buttons) */
+export type NativeProps = { adopt?: Stuck; onStuck?: (stuck: Stuck) => void; onGone?: () => void; onShut?: () => void; onFold?: (step: number) => void; onTurned?: (trashed: boolean) => void; readErrorAt?: number };
+export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(function NativeEditor(props, handle) {
   const qc = useQueryClient();
   const toast = useToast();
   const now = useRef(props);
@@ -40,6 +42,8 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
   const opened = useRef<Promise<void>>(Promise.resolve());
   const id = useRef<number | null>(props.adopt?.id ?? props.article?.id ?? null);
   const last = useRef<Article | null>(props.article);
+  /** In the trash when it was opened: Rust has it read-only for good. */
+  const trashed = useRef(false);
   const lastError = useRef(0);
   const failed = useRef<string | null>(null);
   const pending = useRef<{ promise: Promise<boolean>; resolve: (ok: boolean) => void } | null>(null);
@@ -182,6 +186,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
       if (!own(open)) return;
       if (result.kind === "stuck") now.current.onStuck?.(result);
       else if (result.kind === "open") {
+        trashed.current = !!result.article?.trashedAt;
         if (result.article) {
           if (id.current === null || result.article.content !== last.current?.content || result.article.updatedAt !== last.current?.updatedAt) took(result.article);
         }
@@ -211,6 +216,19 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
     if (changed) last.current = a;
     void invoke("native_refresh", { open: ready }).catch(report);
   }, [ready, props.article?.updatedAt, props.article?.content, props.readErrorAt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Trashed or taken back elsewhere. The page's own ways are inside `leave`, and take this editor away themselves.
+  const inTrash = props.article && props.article.id === id.current ? !!props.article.trashedAt : null;
+  useEffect(() => {
+    if (ready === null || inTrash === null || inTrash === trashed.current) return;
+    const turn = () => {
+      if (gone.current) return;
+      if (leaveBusy()) timer = window.setTimeout(turn, 100);
+      else now.current.onTurned?.(inTrash);
+    };
+    let timer = window.setTimeout(turn);
+    return () => window.clearTimeout(timer);
+  }, [ready, inTrash]);
 
   const back = useBacklinks("articles", props.article?.id ?? null).data;
   useEffect(() => {

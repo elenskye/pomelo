@@ -84,6 +84,8 @@ export const articlesApi = {
   bearPreview: () => invoke<BearPreview>("articles_bear_preview"),
   bearImport: () => invoke<ImportReport>("articles_bear_import"),
   importFiles: (paths: string[]) => invoke<ImportReport>("articles_import_files", { paths }),
+  /** Something of it couldn't be saved when 芝麻开门 shut, and the native editor has it. */
+  kept: (a: { id: number; createdAt: string }) => invoke<boolean>("native_kept", { id: a.id, createdAt: a.createdAt }),
   /** 柚子 润色 / 续写 (youzi/assist.rs): proposed text only; the page shows it on a card first. */
   assist: (v: { id: number; mode: "polish" | "continue"; text: string; after?: string | null }) => invoke<{ text: string }>("article_assist", v),
 };

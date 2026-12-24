@@ -96,6 +96,7 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
       doc = { open, id, createdAt: article?.createdAt, seed, base: text, text, frozen: false, readOnly: !!article?.trashedAt, dropped: false, conflict: undefined };
       return { kind: "open", article };
     },
+    native_kept: () => false,
     native_close: (a) => {
       closed = Math.max(closed, Number(a.open));
       const d = get(a);

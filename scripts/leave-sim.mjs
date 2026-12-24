@@ -293,6 +293,118 @@ check("adopt after a successful delayed close reloads the saved draft", async ()
     await invoke("native_close", { open: 3 });
   }
 });
+/** React's state and effects, by hand: `draw(f)` runs f until nothing changes. */
+const hooks = () => {
+  const cells = [];
+  let i = 0, again = true;
+  const cell = (make) => cells[i++] ??= make(), later = [];
+  const changed = (a, b) => !a || a.some((x, k) => !Object.is(x, b[k]));
+  return {
+    useRef: (v) => cell(() => ref(v)),
+    useState: (v) => {
+      const c = cell(() => ({ v, set: (n) => { if (!Object.is(n, c.v)) c.v = n, again = true; } }));
+      return [c.v, c.set];
+    },
+    useEffect: (run, deps) => {
+      const c = cell(() => ({}));
+      if (changed(c.deps, deps)) later.push(() => { c.off?.(); c.off = run(); });
+      c.deps = deps;
+    },
+    draw: (f) => {
+      let out;
+      for (again = true; again; ) { again = false; i = 0; out = f(); for (const run of later.splice(0)) run(); }
+      return out;
+    },
+  };
+};
+/** ArticlesPage.tsx `Writer`, and 设置's `useWhich`, over a cache that remembers what was read (a failure isn't). */
+const writer = (o) => {
+  const cache = new Map(), toasts = [], h = hooks(), props = { article: { id: 1, createdAt: "1", title: "A", trashedAt: null }, ...o.props };
+  const src = source("src/modules/articles/ArticlesPage.tsx");
+  const qc = {
+    fetchQuery: async (q) => { const k = q.queryKey.join(); if (!cache.has(k)) cache.set(k, await q.queryFn()); return cache.get(k); },
+    setQueryData: (k, v) => void cache.set(k.join(), v), invalidateQueries: () => {},
+  };
+  const scope = {
+    ...h, api: { appInfo: async () => ({ nativeEditor: o.can ?? true }), settingsGet: o.get, settingsSet: o.set }, articlesApi: { kept: async (a) => (o.kept ?? []).includes(a.id) },
+    vaultApi: { status: async () => o.vault }, VAULT_STATUS_KEY: ["vault"], useVaultStatus: () => ({ data: cache.get("vault") }), errorText: String,
+    useQueryClient: () => qc, useQuery: (q) => ({ data: cache.get(q.queryKey.join()) }), useToast: () => (m) => toasts.push(m), forwardRef: (f) => f,
+    NativeEditor: "native", ArticleEditor: "web", Shut: "gate", React: { createElement: (type, p, ...kids) => type ?? kids.find((k) => k) ?? null, Fragment: null },
+  };
+  const { Writer, useWhich } = evaluate(ts.transpile(part(src, 'type Which = "native"', "function Shut("), { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React }, "a.tsx"), scope, "{ Writer, useWhich }");
+  return { cache, toasts, shown: () => h.draw(() => Writer(props, null)), useWhich };
+};
+check("an open article keeps the editor it was opened in", async () => {
+  let saved = "web";
+  const w = writer({ get: async () => saved });
+  assert.equal(w.shown(), null);
+  await tick();
+  assert.equal(w.shown(), "web");
+  for (const now of ["native", null, undefined]) { w.cache.set("articles.editor", now); assert.equal(w.shown(), "web"); }
+  assert.equal(writer({ props: { adopt: {} } }).shown(), "native");
+  const old = writer({ can: false, get: () => assert.fail("asked") });
+  old.shown();
+  await tick();
+  assert.equal(old.shown(), "web");
+});
+check("a setting that couldn't be read is said, and read again", async () => {
+  let fail = true;
+  const w = writer({ get: async () => { if (fail) throw "读不到"; return "web"; } });
+  w.shown();
+  await tick();
+  assert.equal(w.shown(), "native");
+  assert.deepEqual(w.toasts, ["读不到"]);
+  assert.equal(w.cache.has("articles.editor"), false);
+});
+check("a setting that couldn't be written goes back, and is said", async () => {
+  const w = writer({ get: async () => null, set: async () => { throw "写不进"; } });
+  w.cache.set("app_info", { nativeEditor: true }).set("articles.editor", "web");
+  const job = w.useWhich().set("native");
+  assert.equal(w.useWhich().which, "native");
+  await job;
+  assert.equal(w.useWhich().which, "web");
+  assert.deepEqual(w.toasts, ["写不进"]);
+});
+check("what the native editor has kept opens in it whatever is set, behind the lock while it is shut", async () => {
+  const w = writer({ get: async () => "web", kept: [1], vault: { state: "locked" } });
+  w.shown();
+  await tick();
+  assert.equal(w.shown(), "gate");
+  w.cache.set("vault", { state: "open" });
+  assert.equal(w.shown(), "native");
+  w.cache.set("vault", { state: "locked" });
+  assert.equal(w.shown(), "native", "shut again: the open one stays");
+  for (const o of [{ vault: { state: "open" } }, { vault: { state: "new" } }, { vault: { state: "locked" }, props: { article: { id: 1, createdAt: "1", trashedAt: "x" } } }]) {
+    const v = writer({ get: async () => "web", kept: [1], ...o });
+    v.shown();
+    await tick();
+    assert.equal(v.shown(), "native");
+  }
+});
+check("trashed or taken back elsewhere: the page is told once, and not while something else leaves", async () => {
+  const src = source("src/modules/articles/NativeEditor.tsx");
+  for (const was of [false, true]) {
+    const h = hooks(), told = [], timers = new Map();
+    let busy = false, n = 0;
+    const props = { article: { id: 1, trashedAt: was ? "x" : null }, onTurned: (t) => told.push(t) };
+    const gone = ref(false), wait = () => { for (const [k, f] of [...timers]) { timers.delete(k); f(); } };
+    const scope = { ...h, props, now: ref(props), id: ref(1), gone, trashed: ref(was), ready: 1, leaveBusy: () => busy, window: { setTimeout: (f) => (timers.set(++n, f), n), clearTimeout: (k) => timers.delete(k) } };
+    const draw = () => h.draw(() => evaluate(part(src, "const inTrash =", "  const back ="), scope, "null"));
+    draw(); wait();
+    assert.deepEqual(told, []);
+    props.article = { id: 1, trashedAt: was ? null : "x" };
+    busy = true;
+    draw(); wait(); wait();
+    assert.deepEqual(told, [], "the page's own");
+    busy = false;
+    wait(); wait(); draw(); wait();
+    assert.deepEqual(told, [!was]);
+    // back as it was before anything was done
+    props.article = { id: 1, trashedAt: was ? "x" : null };
+    draw(); wait();
+    assert.deepEqual(told, [!was]);
+  }
+});
 for (const [name, run] of extra) {
   try { await run(); console.log("ok", name); }
   catch (e) { console.error("FAILED", name, e); process.exitCode = 1; }

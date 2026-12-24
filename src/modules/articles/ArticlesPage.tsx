@@ -8,10 +8,12 @@
 // its own (a portal), which moves between the card and <body> — the box stays mounted (caret, its ⌘Z). A new article is written straight away and
 // kept from its first word: it starts as an empty first-level heading (the caret there) and, in a tag view, that tag on
 // the second line. 「设置」 is the module's second page (纸签), the only one with a title. Both editors save before
-// a navigation or a row action can replace them; 设置「写字框」 says which is used (`articles.editor`), the native one unless told.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+// a navigation or a row action can replace them; 设置「写字框」 says which is used (`articles.editor`), the native one unless
+// told. That is settled as an article opens (`Writer`) and stays so until it is left; one the native editor has unsaved
+// words of (native_editor/save.rs `Kept`) opens in that one whatever is set.
+import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { leave } from "@/app/leave";
 import { api } from "@/shared/ipc";
 import { moduleById } from "@/app/modules";
@@ -27,10 +29,10 @@ import { useSetting } from "@/shared/settings";
 import { Button, IconButton, PageHeader, Picked, SearchInput, Segmented } from "@/shared/ui";
 import { TagTree, type TagScope } from "@/modules/notes/TagTree";
 import { Unlock } from "@/modules/vault/Gate";
-import { VAULT_STATUS_KEY, useVaultStatus, vaultApi } from "@/modules/vault/api";
-import { listDate, oneKey, useArticle, useArticleMutations, useArticles, useArticlesOverview, useSimilarArticles, useTitles, type Article, type Filter, type Summary, type View } from "./api";
-import { ArticleEditor, type BarMode, type EditorHandle, type Look2 } from "./Editor";
-import { NativeEditor, type Stuck } from "./NativeEditor";
+import { VAULT_STATUS_KEY, useVaultStatus, vaultApi, type VaultStatus } from "@/modules/vault/api";
+import { articlesApi, listDate, oneKey, useArticle, useArticleMutations, useArticles, useArticlesOverview, useSimilarArticles, useTitles, type Article, type Filter, type Summary, type View } from "./api";
+import { ArticleEditor, type BarMode, type EditorHandle, type EditorProps, type Look2 } from "./Editor";
+import { NativeEditor, type NativeProps, type Stuck } from "./NativeEditor";
 import { drawDoc, type Look } from "./bear";
 import { BearDialog, ExportDialog, useImportFiles } from "./Transfer";
 import type { ExportTarget } from "./api";
@@ -76,19 +78,78 @@ function useLook() {
   const [look, setLook] = useSetting<Look2>("articles.look", DEFAULT_LOOK, isLook);
   return [{ ...look, para: look.para ?? DEFAULT_LOOK.para }, setLook] as const;
 }
-/** Which editor writes: the native one, or the page's own (kept a while in case). `null`: not read yet. */
+/** Which editor writes: the native one, or the page's own (kept a while in case). */
 type Which = "native" | "web";
+const INFO = { queryKey: ["app_info"], queryFn: api.appInfo, staleTime: Infinity };
+const WHICH = { queryKey: ["articles.editor"], queryFn: () => api.settingsGet<unknown>("articles.editor"), staleTime: Infinity };
+/** 设置's row; `which` is null until it is read. */
 function useWhich() {
   const qc = useQueryClient();
-  const info = useQuery({ queryKey: ["app_info"], queryFn: api.appInfo });
-  const saved = useQuery({ queryKey: ["articles.editor"], queryFn: () => api.settingsGet<unknown>("articles.editor").catch(() => null) });
-  const can = info.data?.nativeEditor === true;
-  const which: Which | null = info.isPending || saved.isPending ? null : can && saved.data !== "web" ? "native" : "web";
-  const set = (v: Which) => {
-    qc.setQueryData(["articles.editor"], v);
-    api.settingsSet("articles.editor", v).catch(() => {});
+  const toast = useToast();
+  const info = useQuery(INFO);
+  const saved = useQuery(WHICH);
+  const which: Which | null = !info.data?.nativeEditor || saved.data === undefined ? null : saved.data === "web" ? "web" : "native";
+  const set = async (v: Which) => {
+    const was = saved.data;
+    qc.setQueryData(WHICH.queryKey, v);
+    try {
+      await api.settingsSet("articles.editor", v);
+    } catch (e) {
+      qc.setQueryData(WHICH.queryKey, was);
+      void qc.invalidateQueries({ queryKey: WHICH.queryKey });
+      toast(errorText(e), "error");
+    }
   };
-  return { which, can, set };
+  return { which, set };
+}
+/** `shut`: the native one, once 芝麻开门 is open (what it has unsaved is under its key, the article encrypted no longer). */
+async function pickEditor(qc: QueryClient, a: Article | null): Promise<Which | "shut"> {
+  if (!(await qc.fetchQuery(INFO)).nativeEditor) return "web";
+  if (a && (await articlesApi.kept(a))) {
+    const vault = await vaultApi.status();
+    qc.setQueryData(VAULT_STATUS_KEY, vault);
+    return vault.state === "locked" && !a.trashedAt ? "shut" : "native";
+  }
+  return (await qc.fetchQuery(WHICH)) === "web" ? "web" : "native";
+}
+/** The box an article is written in, one mount for as long as it is open. */
+const Writer = forwardRef<EditorHandle, EditorProps & NativeProps>(function Writer(props, handle) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const vault = useVaultStatus().data;
+  // (what couldn't be saved is kept by the native one)
+  const [which, setWhich] = useState<Which | "shut" | null>(props.adopt ? "native" : null);
+  useEffect(() => {
+    if (which) return;
+    let live = true;
+    // not read: the usual one, this once
+    const failed = (e: unknown) => (live && toast(errorText(e), "error"), "native" as const);
+    void pickEditor(qc, props.article).catch(failed).then((w) => live && setWhich(w));
+    return () => {
+      live = false;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (which === "shut" && vault?.state === "open") setWhich("native");
+  }, [which, vault?.state]);
+  if (which === "native") return <NativeEditor ref={handle} {...props} />;
+  if (which === "web") return <ArticleEditor ref={handle} {...props} />;
+  return (
+    <>
+      {props.head}
+      {which === "shut" && props.article && vault && <Shut title={props.article.title} vault={vault} />}
+    </>
+  );
+});
+function Shut(props: { title: string; vault: VaultStatus }) {
+  return (
+    <div className="ar-locked">
+      <div className="text-center">
+        <p className="mb-1 font-bold">{props.title || "无标题"}</p>
+        <Unlock color="var(--module-articles)" status={props.vault} autoTouch={false} />
+      </div>
+    </div>
+  );
 }
 /** 正文宽度: 480–1120 px; one step past the end is 占满 (null). */
 const WIDTH = { min: 480, max: 1160, step: 40 };
@@ -174,9 +235,9 @@ function Settings() {
         <Row label="格式条">
           <Segmented<BarMode> ariaLabel="格式条" value={look.bar} onChange={(bar) => set({ bar })} options={[{ value: "always", label: "一直在" }, { value: "select", label: "选中时" }]} />
         </Row>
-        {editor.can && editor.which && (
+        {editor.which && (
           <Row label="写字框">
-            <Segmented<Which> ariaLabel="写字框" value={editor.which} onChange={editor.set} options={[{ value: "native", label: "原生" }, { value: "web", label: "旧的" }]} />
+            <Segmented<Which> ariaLabel="写字框" value={editor.which} onChange={(v) => void editor.set(v)} options={[{ value: "native", label: "原生" }, { value: "web", label: "旧的" }]} />
           </Row>
         )}
         <Row label="从 Bear 搬家">
@@ -271,7 +332,6 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   const [fresh, setFresh] = useState<{ n: number; seed: string } | null>(null);
   const [editorKey, setEditorKey] = useState(0);
   const [adopt, setAdopt] = useState<Stuck | undefined>();
-  const { which } = useWhich();
   const [fold, setFold] = useState(0);
   /** 书架 (念念不忘 at the right while writing): opening it folds the tags away, closing puts back what was. */
   const [shelf, setShelf] = useState<{ fold: number } | null>(null);
@@ -366,6 +426,8 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     setEditorKey((k) => k + 1);
   };
   const open = (id: number | null) => leave(() => selectArticle(id));
+  /** Moved to the trash some other way (its tag deleted, ⌘Z, 柚子, …): left as from here; back out of it: written in again. */
+  const turned = (trashed: boolean) => void leave(() => (trashed ? selectArticle(null) : setEditorKey((k) => k + 1)));
   /** For what leaves the editor where it is: saved, the caret stays. */
   const kept = async () => (await editor.current?.flush()) !== false;
   const create = () => leave(() => {
@@ -651,9 +713,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
     </div>
   );
 
-  const showEditor = which !== null && (adopt !== undefined || fresh !== null || (article !== null && article.id === sel));
-  // (what couldn't be saved is kept by the native one)
-  const Editor = which === "native" || adopt ? NativeEditor : ArticleEditor;
+  const showEditor = adopt !== undefined || fresh !== null || (article !== null && article.id === sel);
   const lockedShut = !adopt && article?.locked && !article.open;
   const empty = listQ.isFetched && list.length === 0 && near.length === 0;
   return (
@@ -727,23 +787,21 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
           ) : lockedShut ? (
             <>
               {head(article)}
-              <div className="ar-locked">
-                {vault?.state === "new" ? (
+              {vault?.state === "new" ? (
+                <div className="ar-locked">
                   <p className="text-sm text-muted-foreground">芝麻开门还没设主密码</p>
-                ) : vault ? (
-                  <div className="text-center">
-                    <p className="mb-1 font-bold">{article.title || "无标题"}</p>
-                    <Unlock color="var(--module-articles)" status={vault} autoTouch={false} />
-                  </div>
-                ) : null}
-              </div>
+                </div>
+              ) : vault ? (
+                <Shut title={article.title} vault={vault} />
+              ) : null}
             </>
           ) : showEditor ? (
-            <Editor
+            <Writer
               adopt={adopt}
               readErrorAt={articleQ.errorUpdatedAt}
               onStuck={stuck}
               onGone={() => selectArticle(null)}
+              onTurned={turned}
               onFold={foldBy}
               onShut={() => {
                 setAdopt(undefined);
