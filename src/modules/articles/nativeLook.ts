@@ -15,6 +15,7 @@ const COLOURS: Record<string, string> = {
   destructive: "var(--destructive)",
   marker: "var(--pm-marker)",
   card: "var(--card)",
+  chosen: "var(--accent)",
   "tint-yuzu": "color-mix(in srgb, var(--pm-yuzu) 45%, transparent)",
   ...Object.fromEntries(["mint", "pink", "sky", "grape"].map((t) => [`tint-${t}`, `var(--pm-cat-${t}-bg)`])),
   ...Object.fromEntries(Object.entries(BOXES).flatMap(([k, t]) => [[`box-${k}`, `var(--pm-cat-${t}-tint)`], [`bar-${k}`, `var(--pm-cat-${t})`]])),

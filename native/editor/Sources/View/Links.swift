@@ -73,7 +73,9 @@ extension EditorView {
     // (in a cell as it reads there)
     func read(_ r: NSRange) -> String { let s = document.text.substring(with: r); return c == nil ? s : CellText(s).words }
     let was = (title: read(l.words), address: read(l.address)), revision = document.revision
-    let box = LinkBox(theme: theme), size = box.fittingSize, seen = text.visibleRect.insetBy(dx: 8, dy: 8)
+    let box = LinkBox(theme: theme), size = box.fittingSize
+    var seen = text.visibleRect.insetBy(dx: 8, dy: 8)
+    seen.size.height = min(seen.height, contentView.bounds.maxY - contentInsets.bottom - seen.minY)
     linkBox = box
     for f in [box.title, box.address] { f.editor.board = text.board }
     let under = rect.maxY + 6 + size.height <= seen.maxY

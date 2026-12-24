@@ -114,7 +114,7 @@ final class CellTextView: NSTextView {
   // MARK: its look
 
   /// (the mouse is selecting)
-  var still = false { didSet { if oldValue, !still { dress() } } }
+  var still = false { didSet { if oldValue, !still { dress() }; if still != oldValue { editor?.dressed?.later() } } }
   /// While the keyboard is in the box of a link (in the text): it shows as if the caret were in it.
   var looking: Int? { didSet { if looking != oldValue { dress() } } }
   /// As the body's: the marks at the ends of the selection show, the others are hidden. Not while something isn't in the text.

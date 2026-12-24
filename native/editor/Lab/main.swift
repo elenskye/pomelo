@@ -6,9 +6,11 @@
 //   fold {at} · foldAll {shut} · rects (previews, pencils, triangles in the window: screen rects and their places in the text)
 //   renders {"delay":s} (the made-up source of pictures) · files {"files":{name:path}} · opened (what clicks opened since)
 //   paste {text|html, plain} (the Lab's own clipboard) · dragText {from,to,at,copy,table,row,column} (the last three: into that cell)
+//   bar {mode?} (its buttons: name, screen rect, lit; what was pressed since) · suggest (the open list's rows) ·
 //   find {q,replace} · findState · tableScroll {table,x} · board (string and html) · scroll {"y":n} · shot {"path":…} · front · quit
 import AppKit
 import Carbon
+import JavaScriptCore
 
 let sample = """
 # 小样
@@ -45,6 +47,29 @@ var opened: [String] = []
 var delay = 0.0
 let board = NSPasteboard(name: NSPasteboard.Name("com.elenskye.pomelo.editor-lab.private"))
 
+/// The editor itself, and what it was told to do.
+final class Pressed: FormatTarget {
+  var done: [String] = []
+  func format(_ f: Format) { done.append("\(f)"); editor.format(f) }
+  func canFormat(_ f: Format) -> Bool { editor.canFormat(f) }
+  func isOn(_ f: Format) -> Bool { editor.isOn(f) }
+  func foldAll(_ shut: Bool) { done.append("foldAll \(shut)"); editor.foldAll(shut) }
+}
+let pressed = Pressed()
+/// The page's drawings, from the files it has them from.
+let vendor = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../src/vendor/pomelo").standardizedFileURL
+let icons = Dictionary(uniqueKeysWithValues: Dress.symbols.keys.compactMap { n in (try? String(contentsOf: vendor.appendingPathComponent("marks/icons/\(n).svg"), encoding: .utf8)).map { (n, $0) } })
+let edges: [String: String] = {
+  guard let js = try? String(contentsOf: vendor.appendingPathComponent("handmade.js"), encoding: .utf8), let c = JSContext() else { return [:] }
+  c.evaluateScript("var window = this")
+  c.evaluateScript(js)
+  return Dictionary(uniqueKeysWithValues: FormatBar.sizes.enumerated().compactMap { i, s in
+    c.evaluateScript("Pomelo.hand.wob(\(s.width), \(s.height), { r: 12, amp: 0.6, sw: 1.6, pad: 4, seed: \(i == 3 ? 1871 : 1870), fill: 'currentColor' })")?.toString().map { (Dress.key(s), $0) }
+  })
+}()
+let things = [Suggestion(title: "小样", mark: "articles", insert: "小样"), Suggestion(title: "买菜", mark: "notes", insert: "念念不忘/买菜"), Suggestion(title: "一本书", mark: "books", insert: "摸鱼读读/一本书")]
+let tags = ["工作", "工作/周报", "生活", "旅行"]
+
 func show(_ text: String) {
   editor = EditorView(EditorDocument(text))
   editor.text.board = board
@@ -52,6 +77,17 @@ func show(_ text: String) {
   window.contentView = editor
   editor.renders = Renders(FakeRenderer(delay: delay))
   editor.opened = { opened.append("\($0)") }
+  (editor.bars.target, editor.bars.dress.icons, editor.bars.dress.edges) = (pressed, icons, edges)
+  editor.bars.asked = { a in
+    pressed.done.append("\(a)")
+    if a == .pin { editor.barMode = editor.barMode == .always ? .select : .always }
+  }
+  editor.bars.menuAsked = { pressed.done.append("\($0)") }
+  editor.bars.suggests.ask = { kind, q, answer in
+    let all = kind == .tag ? tags.filter { $0.contains(q) || q.isEmpty }.map { Suggestion(title: "#" + $0, insert: $0) } : things.filter { $0.title.contains(q) || q.isEmpty }
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { answer(all) }
+  }
+  editor.barMode = .always
   editor.text.log = { logged.append($0); if logged.count > 400 { logged.removeFirst() } }
   window.makeFirstResponder(editor.text)
 }
@@ -223,6 +259,16 @@ func run(_ q: [String: Any]) -> [String: Any] {
     }
     let done = t.move(NSRange(location: int("from"), length: max(0, int("to") - int("from"))), cell: nil, to: to, copy: q["copy"] as? Bool ?? false)
     return state().merging(["moved": done]) { a, _ in a }
+  case "bar":
+    if let m = (q["mode"] as? String).flatMap(BarMode.init) { editor.barMode = m }
+    editor.bars.now()
+    defer { pressed.done = [] }
+    let b = editor.bars.docked ?? editor.bars.floating
+    return ["mode": editor.barMode.rawValue, "shown": b?.isHidden == false, "pressed": pressed.done, "buttons": b?.buttons.map { b -> [String: Any] in ["name": b.item.name, "on": b.on, "can": b.can, "rect": screen(b.bounds, b)] } ?? []]
+  case "suggest":
+    editor.bars.now()
+    let l = editor.bars.suggests.list
+    return ["open": l != nil, "rows": l?.rows.map(\.title) ?? [], "active": l?.active ?? 0, "rect": l.map { screen($0.bounds, $0) } ?? NSNull()]
   case "find":
     editor.find(replace: q["replace"] != nil)
     if let s = q["q"] as? String {

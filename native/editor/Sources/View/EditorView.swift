@@ -18,7 +18,7 @@ final class EditorView: NSScrollView {
   var bar: FindBar?
   var search = Search()
   /// (Links.swift)
-  var linkBox: LinkBox?
+  var linkBox: LinkBox? { didSet { dressed?.later() } }
   /// Where a note from 书架 would fall (Carry.swift).
   var gapMark: DropMark?
   /// How much of the window's end the format bar lies over.
@@ -36,6 +36,7 @@ final class EditorView: NSScrollView {
       tables.cancelGestures()
       timer?.invalidate(); timer = nil
     }
+    dressed?.now()
   }
   func changed() {
     if document.revision != revision { searchAgain() }
@@ -83,7 +84,7 @@ final class EditorView: NSScrollView {
     contentInsets = NSEdgeInsets()
     documentView = text
     fit()
-    text.stepped = { [weak self] in self?.searchMoved($0) }
+    text.stepped = { [weak self] in self?.searchMoved($0); self?.dressed?.moved($0) }
     text.editLink = { [weak self] in self?.askLink($0) }
     text.changed = { [weak self] in self?.changed() }
     text.lostFocus = { [weak self] in self?.saveDue() }
@@ -125,6 +126,7 @@ final class EditorView: NSScrollView {
     super.setFrameSize(s)
     fit()
     placeBar()
+    dressed?.now()
   }
   /// What is being composed goes into the text, in the place it was typed in (another article, a dialog, a save comes next).
   @discardableResult func finish() -> Bool {
@@ -220,6 +222,7 @@ final class EditorView: NSScrollView {
   }
   /// True: it was one of those.
   func gaveAway(_ e: NSEvent) -> Bool {
+    if dressed?.key(e) == true { return true }
     if own(e) { return true }
     guard let shortcut, e.modifierFlags.contains(.command), let c = e.charactersIgnoringModifiers?.unicodeScalars.first, (0x21...0x7E).contains(c.value) else { return false }
     // the text's own, when they have nothing to do (their menu items are off then): not the page's either
@@ -235,8 +238,10 @@ final class EditorView: NSScrollView {
     if text.textContainerInset.width != side { text.textContainerInset = NSSize(width: side, height: 10) }
     // (put in before the view has its height, the text would hang above the top)
     if text.frame.origin != .zero { text.setFrameOrigin(.zero) }
-    text.minSize = NSSize(width: 0, height: contentSize.height)
-    if text.frame.width != contentSize.width { text.setFrameSize(NSSize(width: contentSize.width, height: max(text.frame.height, contentSize.height))) }
+    // (the bar's room is the window's, not a short text's; the chips' is under it)
+    let high = max(0, contentSize.height - barRoom)
+    text.minSize = NSSize(width: 0, height: high)
+    if text.frame.width != contentSize.width { text.setFrameSize(NSSize(width: contentSize.width, height: max(text.frame.height, high))) }
     tables.resize()
   }
 }

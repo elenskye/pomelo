@@ -358,7 +358,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private var held: Bool { hasMarkedText() || unsettled != nil || tracking || typing > 0 }
   /// Nothing shown may change under the hand: that, or a cell is being composed in, cells are picked, a column is dragged.
   var busy: Bool { held || tables?.busy == true }
-  private var tracking = false
+  private(set) var tracking = false { didSet { if tracking != oldValue { editor?.dressed?.later() } } }
   /// The article is being left: only its text may still be shown anew.
   var frozen = false { didSet { if !frozen { flush() } } }
   /// Something was to be shown differently while it could not be.
@@ -382,6 +382,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let come = arrivals, touched = lines(with: come)
     arrivals = []
     drawings.untaken = []
+    editor?.dressed?.suggests.came()
     tables?.came(come)
     if come.contains(where: { if case .render(let k) = $0, case .mark(let m) = k.kind { return m.hasPrefix("icons/") }; return false }) { needsDisplay = true }
     rebuild(0..<0, place, touched: touched, sizes: true)

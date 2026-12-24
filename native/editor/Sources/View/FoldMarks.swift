@@ -110,6 +110,7 @@ extension EditorTextView {
     addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: ["pm": true]))
   }
   override func mouseMoved(with e: NSEvent) {
+    if editor?.covered(e) == true { hovered = nil; return NSCursor.arrow.set() }
     let p = convert(e.locationInWindow, from: nil)
     hover(p)
     if foldHit(p) != nil { NSCursor.arrow.set() } else if opens(at: p, command: e.modifierFlags.contains(.command)) { NSCursor.pointingHand.set() } else { super.mouseMoved(with: e) }

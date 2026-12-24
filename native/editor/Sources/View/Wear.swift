@@ -19,7 +19,7 @@ extension Theme {
       if let v = l.colours[name], v.count == 4 { to = NSColor(srgbRed: v[0], green: v[1], blue: v[2], alpha: v[3]) }
     }
     c("text", &text); c("muted", &muted); c("pen", &pen); c("link", &link); c("pomelo", &pomelo); c("code", &code)
-    c("border", &border); c("destructive", &destructive); c("marker", &marker); c("card", &card)
+    c("border", &border); c("destructive", &destructive); c("marker", &marker); c("card", &card); c("chosen", &chosen)
     for k in tints.keys { c("tint-\(k)", &tints[k]!) }
     for k in callouts.keys { c("box-\(k)", &callouts[k]!.tint); c("bar-\(k)", &callouts[k]!.bar) }
     for k in tone.keys { c("tone-\(k.rawValue)", &tone[k]!) }
@@ -42,6 +42,7 @@ extension EditorView {
     tables.lay()
     for card in [bar, linkBox] as [BarCard?] { card?.wear(t) }
     placeFoot(anew: true)
+    dressed?.restyle(t)
     if let line { scroll(to: line) }
   }
 }

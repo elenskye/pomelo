@@ -331,8 +331,8 @@ extension EditorView: FindBarTarget {
     } else { r = text.row(text.map.display(h.range.location)) }
     guard let r else { return }
     let seen = contentView.bounds, top = finding ? bar!.frame.height + 28 : 20
-    guard r.minY < seen.minY + top || r.maxY > seen.maxY - 30 else { return }
-    text.scroll(NSPoint(x: seen.minX, y: max(0, min(r.midY - seen.height * 0.4, text.frame.height - seen.height))))
+    guard r.minY < seen.minY + top || r.maxY > seen.maxY - 30 - contentInsets.bottom else { return }
+    text.scroll(NSPoint(x: seen.minX, y: max(0, min(r.midY - seen.height * 0.4, text.frame.height + contentInsets.bottom - seen.height))))
   }
 
   /// At the top right, clear of the scroller; narrower when the window is.

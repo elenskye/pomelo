@@ -2,7 +2,7 @@
 // step of the history each; the keyboard stays where it is. What is written: Document/Formats.swift.
 import AppKit
 
-extension EditorView {
+extension EditorView: FormatTarget {
   /// Nothing is done when it can't be, when it is only read, when cells are picked. A link the caret is in is asked about instead.
   func format(_ f: Format) {
     guard text.isEditable, finish(), tables.picked == nil else { return }

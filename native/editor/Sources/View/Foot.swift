@@ -147,13 +147,15 @@ extension EditorView {
     if f.frame != at { f.frame = at }
     roomy()
   }
-  /// So much is free under the text: the chips that don't fit beside it, and what the bar lies over.
+  /// So much is free under the text: the chips that don't fit beside it, and what the bar lies over. The scroll view's own
+  /// inset: every scrolling to the caret keeps it clear, and no height of the text knows of it.
   func roomy() {
     let under = foot.map { max(0, $0.frame.maxY + 16 - text.frame.maxY) } ?? 0, h = under + barRoom
     guard contentInsets.bottom != h else { return }
     contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: h, right: 0)
+    // (the scroller goes all the way down)
     scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: -h, right: 0)
     fit()
-    if h == 0 { text.scroll(contentView.bounds.origin) } else if let line = stillShort { scroll(to: line) }
+    if h == 0 { text.scroll(contentView.constrainBoundsRect(contentView.bounds).origin) } else if let line = stillShort { scroll(to: line) }
   }
 }

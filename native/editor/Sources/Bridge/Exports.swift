@@ -31,6 +31,9 @@ final class EditorHost: NSView {
   /// (View/Carry.swift)
   var carried: Carry?
   var carryNo = 0
+  /// What the page was last asked for the suggestions, and who waits for it (Tools.swift).
+  var wondered = 0
+  var wonder: (no: Int, done: ([Suggestion]) -> Void)?
   init(_ web: NSView, _ editor: EditorView) {
     (self.web, self.editor) = (web, editor)
     super.init(frame: .zero)
@@ -59,6 +62,7 @@ final class EditorHost: NSView {
       if let v = self.window?.firstResponder as? NSView { self.gave = (v, ProcessInfo.processInfo.systemUptime) }
       self.web?.keyDown(with: e)
     }
+    equip()
     web.superview!.addSubview(self, positioned: .above, relativeTo: web)
     watch = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .mouseMoved, .scrollWheel, .magnify]) { [weak self] e in
       guard let self else { return e }
@@ -124,6 +128,7 @@ final class EditorHost: NSView {
   func fresh() {
     _ = letGo(nil, nil)
     asked = [:]
+    wonder = nil
     editor.arrivals.clear()
     (editor.places.waiting, editor.places.short) = (nil, nil)
   }

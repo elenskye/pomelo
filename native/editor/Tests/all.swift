@@ -23,6 +23,7 @@ func registerAll() {
   registerFootTests()
   registerCarryTests()
   registerReadingTests()
+  registerFormatBarTests()
   registerSpeedTests()
   registerLongTests()
 }
