@@ -54,10 +54,10 @@ pub fn is_break(s: &[u8]) -> bool {
 
 // ---------- addresses ----------
 
-/// Just after a `](`: where the address ends and where the link does (Err: it is no link's; where the walk stopped). An
+/// Just after a `](`: where the address ends and where the link does (None: it is no link's), then where the walk stopped. An
 /// address ends at a `)` that closes nothing in it (one level of pairs), at a space or tab, or at white space of any kind
 /// with a "title" after it. All in one line.
-fn walk_address(t: &str, f: usize) -> Result<(usize, usize), usize> {
+fn walk_address(t: &str, f: usize) -> (Option<(usize, usize)>, usize) {
     let b = t.as_bytes();
     let hi = b.len();
     let blank = |c: char| c != '\n' && space(c);
@@ -67,7 +67,7 @@ fn walk_address(t: &str, f: usize) -> Result<(usize, usize), usize> {
             run = hi - t[i..].trim_start_matches(blank).len();
             if b.get(run) == Some(&b'"') {
                 if let Some(close) = t[run + 1..].find(['"', '\n']).map(|n| run + 1 + n).filter(|&c| b[c] == b'"' && b.get(c + 1) == Some(&b')')) {
-                    return Ok((i, close + 2));
+                    return (Some((i, close + 2)), i);
                 }
             }
         }
@@ -75,21 +75,48 @@ fn walk_address(t: &str, f: usize) -> Result<(usize, usize), usize> {
             break;
         }
         if b[i] == b'(' {
-            if let Some(n) = (i + 1..hi).find(|&n| matches!(b[n], b'(' | b')' | b' ' | b'\t' | b'\n')).filter(|&n| b[n] == b')') {
+            if let Some(n) = bracket(b, i + 1).filter(|&n| b[n] == b')') {
                 (i, pair) = (n, Some(n));
             }
         }
         i += 1;
     }
     if i < hi && b[i] == b')' {
-        return Ok((i, i + 1));
+        return (Some((i, i + 1)), i);
     }
     // else the last pair's `)` was the link's own
-    pair.map(|p| (p, p + 1)).ok_or(i)
+    (pair.map(|p| (p, p + 1)), i)
 }
-/// Just after a `](`: where the address ends and where the link does (after its `)`).
+/// The first bracket or white space from `p` on: what says whether a `(` before it has its `)`.
+fn bracket(b: &[u8], p: usize) -> Option<usize> {
+    (p..b.len()).find(|&n| matches!(b[n], b'(' | b')' | b' ' | b'\t' | b'\n'))
+}
+
+/// The addresses of the links in `t`, asked for from its front to its end.
+pub struct Addresses<'a> {
+    t: &'a str,
+    /// The last walk: from where, to where, what it found. One starting on its way goes the same way.
+    last: Option<(usize, usize, Option<(usize, usize)>)>,
+}
+impl<'a> Addresses<'a> {
+    pub fn new(t: &'a str) -> Self {
+        Self { t, last: None }
+    }
+    /// Just after a `](`: where the address ends and where the link does (after its `)`).
+    pub fn find(&mut self, f: usize) -> Option<(usize, usize)> {
+        if let Some((_, _, got)) = self.last.filter(|&(from, to, _)| f >= from && f <= to) {
+            // (but for one in a pair of brackets that it went past: that ends in there)
+            let b = self.t.as_bytes();
+            return if bracket(b, f).is_some_and(|n| b[n] == b')') { walk_address(self.t, f).0 } else { got.filter(|(end, _)| f <= *end) };
+        }
+        let (got, to) = walk_address(self.t, f);
+        self.last = Some((f, to, got));
+        got
+    }
+}
+/// The same for one link by itself.
 pub fn address(text: &str, from: usize) -> Option<(usize, usize)> {
-    walk_address(text, from).ok()
+    walk_address(text, from).0
 }
 
 /// An address in a table's cell without the cell's own backslashes: of those before a pipe or a backtick two are one, an odd
@@ -197,26 +224,19 @@ struct Scan<'a> {
     angle: Next,
     /// The runs of backticks that can close code, by how many they are; the next to look at of each.
     runs: Option<HashMap<usize, (Vec<usize>, usize)>>,
-    /// A walk after an address's end that found none: one starting inside it finds none either.
-    dead: Option<(usize, usize)>,
+    addresses: Addresses<'a>,
 }
 
 const PATCHES: [&str; 5] = ["🟢", "🔴", "🔵", "🟡", "🟣"];
 
 impl Scan<'_> {
-    fn address(&mut self, f: usize) -> Option<(usize, usize)> {
-        if self.dead.is_some_and(|(a, b)| f >= a && f <= b) {
-            return None;
-        }
-        walk_address(self.x.t, f).map_err(|i| self.dead = Some((f, i))).ok()
-    }
     /// `[words](address)` whose words start at `s`.
     fn link(&mut self, kind: Kind, a: usize, s: usize) -> Option<Found> {
         let e = self.label.find(&self.x, s, |x, p| x.b[p] == b']' && !x.escaped(p));
         if self.x.at(e + 1) != b'(' {
             return None;
         }
-        let (_, end) = self.address(e + 2)?;
+        let (_, end) = self.addresses.find(e + 2)?;
         Some(Found { kind, all: a..end, words: s..e })
     }
     /// Words from `s` up to the partner at `e`, `m` letters long.
@@ -383,7 +403,7 @@ pub fn scan(t: &str, cell: bool) -> Vec<Found> {
         noted: Next::default(),
         angle: Next::default(),
         runs: None,
-        dead: None,
+        addresses: Addresses::new(t),
     };
     let (mut out, mut i) = (Vec::new(), 0);
     while i < t.len() {

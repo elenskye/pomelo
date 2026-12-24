@@ -142,6 +142,77 @@ fn long_lines_of_marks() {
     }
 }
 
+/// As many of them as a long article can have, whatever follows: none is gone through again for each.
+#[test]
+fn long_lines_of_links() {
+    let (mut slow, mut spent) = (vec![], vec![]);
+    for bit in ["](", "](a ", "](()", "](x](a)", "](<", "](%41", "](\\", "](　"] {
+        for end in ["", ")"] {
+            let text = format!("甲 {}{end}", bit.repeat(200_000 / bit.chars().count()));
+            let mut time = |what: &str, run: &dyn Fn()| {
+                // (once in time will do: other programs have the machine too)
+                let ms: Vec<_> = (0..3).map(|_| (std::time::Instant::now(), run()).0.elapsed().as_millis()).scan(false, |done, ms| (!std::mem::replace(done, ms < 2_000)).then_some(ms)).collect();
+                if ms.iter().all(|ms| *ms >= 2_000) { slow.push(format!("{what} {bit:?}…{end:?}: {ms:?} ms")); }
+                spent.push((ms[ms.len() - 1], format!("{what} {bit:?}…{end:?}")));
+            };
+            time("targets", &|| assert!(targets(&text).count() < 200_000));
+            time("names_in", &|| drop(names_in(&text)));
+            time("scan", &|| drop(scan::scan(&text, false)));
+            time("title", &|| drop(title_of(&text)));
+            time("preview", &|| drop(preview_of(&text)));
+            time("tags", &|| drop(tags::tags_in(&text, true)));
+            time("relink", &|| drop(import::relink(&text, |_| None)));
+            time("rename", &|| drop(transfer::rename_links(&text, &Names::new([("b.png", None)]))));
+        }
+    }
+    spent.sort();
+    println!("{:?}", &spent[spent.len() - 8..]);
+    assert!(slow.is_empty(), "{slow:#?}");
+}
+
+/// The same addresses and names as when each `](` is read by itself.
+#[test]
+fn links_read_together_are_those_read_one_by_one() {
+    fn one_by_one(text: &str) -> HashSet<String> {
+        let mut out: HashSet<String> = text.match_indices("](").filter_map(|(i, _)| scan::address(text, i + 2).filter(|(end, _)| *end > i + 2).map(|(end, _)| &text[i + 2..end])).flat_map(readings).collect();
+        for (i, _) in text.match_indices("](") {
+            let sure = scan::address(text, i + 2).is_some_and(|(end, close)| {
+                let raw = &text[i + 2..end];
+                encode_name(&decode_name(raw)) == raw && !text[close..].chars().take(255).take_while(|c| !scan::space(*c)).any(|c| c == ')')
+            });
+            if sure { continue; }
+            let rest = &text[i + 2..];
+            let line = rest.char_indices().find(|&(k, c)| c == '\n' || k > 800).map_or(rest.len(), |(k, _)| k);
+            let ends = rest[..line].char_indices().filter(|&(k, c)| k > 0 && (c == ')' || scan::space(c))).map(|(k, _)| k);
+            for end in ends.take(24).chain([line]) { out.extend(readings(&rest[..end])); }
+        }
+        out
+    }
+    const BITS: [&str; 22] = ["](", "](", "](", "](", "(", ")", "()", "(a)", " ", "\t", "\n", "　", "\u{a0}", "\"", " \"题\")", "　\"题\")", "a.png", "图", "%E5%9B%BE", "%2", "\\", "<"];
+    let mut state = 20261224u32;
+    let mut random = |n: usize| {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        (state >> 16) as usize % n
+    };
+    let mut again = 0;
+    for k in 0..20_000 {
+        // (rarely a blank: the walks are long, and go through each other)
+        let (n, few) = (1 + random(if k % 50 == 0 { 300 } else { 24 }), k % 3 == 0);
+        let text: String = (0..n).map(|_| BITS[loop { let b = random(BITS.len()); if !few || !(8..=13).contains(&b) || random(20) == 0 { break b } }]).collect();
+        let mut together = scan::Addresses::new(&text);
+        for (i, _) in text.match_indices("](") {
+            assert_eq!(together.find(i + 2), scan::address(&text, i + 2), "{text:?} at {i}");
+            again += 1;
+        }
+        assert_eq!(names_in(&text), one_by_one(&text), "{text:?}");
+    }
+    assert!(again > 50_000, "{again}");
+    // the longest a name can be written is a name still
+    let long = "图".repeat(251) + ".png";
+    let full: String = long.bytes().map(|b| format!("%{b:02X}")).collect();
+    for form in [&long, &full, &format!("<{full}>")] { assert!(targets(&format!("![]({form})")).any(|n| n == long)); }
+}
+
 #[test]
 fn a_data_file_that_swaps_two_names_keeps_each_link() {
     let c = memory_db();

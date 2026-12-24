@@ -3,6 +3,8 @@
 // three together, and this one against the expressions the rules were first written as (`SPEC` there: the rules at a glance).
 // A mark that finds no partner must not cost a walk to the line's end each time (a line of 20 000 `[`): whatever is looked
 // for ahead (`Next`, the runs of backticks) is remembered, and since openers only move on, each letter is passed once.
+// Whoever reads the address after every `](`, in another link's too, asks one `Addresses` for all of them (100 000 of them
+// may end at the same `)`), and leaves out what is too long for a name (articles.rs `nameable`) before reading it.
 // - At one place the first of these that fits: \x · code · $math$ · picture · [[wiki]] · [^fn] · [text](url) · **b** __b__ ·
 //   ~~s~~ · ==hl== · *i* · _i_ · ~u~ · <url> · :pm-icon: · #tag · url. What is in one is read again, by itself (`sub`).
 // - A backslash before ASCII punctuation makes it plain: it closes nothing. In code, formulas and addresses it is a letter.
@@ -58,14 +60,31 @@ class Next {
   }
 }
 
-/** Links' addresses in `t`. `find`: just after a `](`, where the address ends and where the link does. */
+/** Links' addresses in `t`, asked for from its front to its end. `find`: just after a `](`, where the address ends and where
+ * the link does. */
 class Addresses {
-  /** A walk that found no end: one starting inside it finds none either. */
-  private dead: [number, number] = [0, -1];
+  /** The last walk: from where, to where, what it found. One starting on its way goes the same way. */
+  private last: { from: number; to: number; got: [number, number] | null } = { from: 0, to: -1, got: null };
   constructor(private t: string) {}
+  /** The first bracket or white space from `p` on: what says whether a `(` before it has its `)`. */
+  private bracket(p: number) {
+    while (p < this.t.length && !"() \t\n".includes(this.t[p])) p++;
+    return p;
+  }
   /** `whole`: the link must end there. */
   find(f: number, whole = -1): [number, number] | null {
-    if (f >= this.dead[0] && f <= this.dead[1]) return null;
+    const { from, to, got } = this.last;
+    if (whole >= 0 || f < from || f > to) {
+      const [found, stop] = this.walk(f, whole);
+      if (whole < 0) this.last = { from: f, to: stop, got: found };
+      return found;
+    }
+    // (but for one in a pair of brackets that it went past: that ends in there)
+    if (this.t.charCodeAt(this.bracket(f)) === 41) return this.walk(f, whole)[0];
+    return got && f <= got[0] ? got : null;
+  }
+  /** What is there, and where the walk stopped. */
+  private walk(f: number, whole: number): [[number, number] | null, number] {
     const { t } = this, n = t.length;
     const ok = (end: number) => whole < 0 || end === whole;
     let i = f, pair = -1, run = -1;
@@ -77,21 +96,18 @@ class Addresses {
         while (run < n && space(t.charCodeAt(run))) run++;
         if (t[run] === '"') {
           const close = t.indexOf('"', run + 1);
-          if (close > 0 && t.charCodeAt(close + 1) === 41 && ok(close + 2)) return [i, close + 2];
+          if (close > 0 && t.charCodeAt(close + 1) === 41 && ok(close + 2)) return [[i, close + 2], i];
         }
       }
       if (c === 32 || c === 9 || c === 10) break;
       if (c === 40) {
-        let j = i + 1;
-        while (j < n && !"() \t\n".includes(t[j])) j++;
+        const j = this.bracket(i + 1);
         if (t.charCodeAt(j) === 41) i = pair = j;
       }
     }
-    if (t.charCodeAt(i) === 41 && ok(i + 1)) return [i, i + 1];
+    if (t.charCodeAt(i) === 41 && ok(i + 1)) return [[i, i + 1], i];
     // else the last pair's `)` was the link's own
-    if (pair >= 0 && ok(pair + 1)) return [pair, pair + 1];
-    if (whole < 0) this.dead = [f, i];
-    return null;
+    return [pair >= 0 && ok(pair + 1) ? [pair, pair + 1] : null, i];
   }
 }
 
@@ -182,13 +198,14 @@ export function imageOnly(line: string): [string, string] | null {
   return to && to[0] > e + 2 ? [t.slice(2, e), t.slice(e + 2, to[0])] : null;
 }
 
-/** The addresses written into a text, wherever they are (code too), each with whether its line may be a table's row. */
+/** The addresses written into a text that may be a file's name, wherever they are (code too), each with whether its line may
+ * be a table's row. A name has 255 letters at most, each at worst twelve in %XX. */
 export function* addressesIn(text: string): Generator<[string, boolean]> {
   for (const line of text.split("\n")) {
-    const addresses = new Addresses(line);
+    const addresses = new Addresses(line), row = /^\s*\|/.test(line);
     for (let i = line.indexOf("]("); i >= 0; i = line.indexOf("](", i + 2)) {
       const to = addresses.find(i + 2);
-      if (to && to[0] > i + 2) yield [line.slice(i + 2, to[0]), /^\s*\|/.test(line)];
+      if (to && to[0] > i + 2 && to[0] - i <= 12 * 255 + 4) yield [line.slice(i + 2, to[0]), row];
     }
   }
 }

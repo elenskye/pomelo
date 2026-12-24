@@ -46,6 +46,19 @@ private func testLongLines() throws {
       try expect(best < 50, "20 000 of \(text.prefix(12).debugDescription): \(best) ms")
     }
   }
+  // as many links as a long article can have, with no end, or all with the same one
+  for b in ["](", "[](", "![](a", "](a()b", "[a](b ", "[](<", "[](%41"] {
+    for end in ["", ")", " \"t\")"] {
+      let text = "甲 " + String(repeating: b, count: 200_000 / b.utf16.count) + end
+      var best = Double.infinity
+      for _ in 0..<3 where best > 400 {
+        let from = CFAbsoluteTimeGetCurrent()
+        _ = ParsedText(text)
+        best = min(best, (CFAbsoluteTimeGetCurrent() - from) * 1000)
+      }
+      try expect(best < 500, "200 000 of \(b.debugDescription), then \(end.debugDescription): \(best) ms")
+    }
+  }
   print(String(format: "long lines: worst %.1f ms, %@", worst.0, worst.1.debugDescription))
 }
 

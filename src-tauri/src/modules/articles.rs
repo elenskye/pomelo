@@ -472,26 +472,54 @@ fn readings(raw: &str) -> Vec<String> {
     out.retain(|name| seen.insert(name.clone()));
     out
 }
+/// Short enough for a file's name: 255 letters at most (attachments.rs `clean_name`), each up to four pieces (a letter and its
+/// accents) or twelve bytes in %XX. Longer ones aren't read: each `](` of a text of nothing else leads to all the rest of it.
+fn nameable(raw: &str) -> bool {
+    let b = raw.as_bytes();
+    if b.len() > 12 * 255 + 2 {
+        return false;
+    }
+    let hex = |i: usize| b.get(i + 1..i + 3).filter(|h| h.iter().all(u8::is_ascii_hexdigit)).and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
+    let (mut i, mut letters) = (0, 0);
+    while i < b.len() && letters <= 4 * 255 {
+        let (c, len) = if b[i] == b'%' { hex(i).map_or((b'%', 1), |c| (c, 3)) } else { (b[i], 1) };
+        // (a backslash may be the cell's)
+        letters += usize::from(c & 0xc0 != 0x80 && c != b'\\');
+        i += len;
+    }
+    i == b.len()
+}
 /// What the text's pictures and links lead to, in order, each as the page reads it.
 fn targets(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.match_indices("](").filter_map(|(i, _)| scan::address(text, i + 2).filter(|(end, _)| *end > i + 2).map(|(end, _)| &text[i + 2..end])).flat_map(readings)
+    let mut addresses = scan::Addresses::new(text);
+    let at = move |(i, _): (usize, &str)| addresses.find(i + 2).filter(|(end, _)| *end > i + 2).map(|(end, _)| &text[i + 2..end]);
+    text.match_indices("](").filter_map(at).filter(|raw| nameable(raw)).flat_map(readings)
 }
 /// The names of files a text may link to: a file whose name isn't here is unlinked with the next save, then cleaned away.
 /// So it is more than the page reads (bear.ts `namesIn`): wherever a `](` is (code too) and what follows isn't just as
 /// `encode_name` writes a name, all of it up to each place where one could end (its first two dozen, in its line).
 pub(crate) fn names_in(text: &str) -> HashSet<String> {
     let mut out: HashSet<String> = targets(text).collect();
+    let mut addresses = scan::Addresses::new(text);
+    let (mut seen, mut stop) = (HashSet::new(), 0);
     for (i, _) in text.match_indices("](") {
-        let sure = scan::address(text, i + 2).is_some_and(|(end, close)| {
+        let sure = addresses.find(i + 2).is_some_and(|(end, close)| {
             let raw = &text[i + 2..end];
-            encode_name(&decode_name(raw)) == raw && !text[close..].chars().take(255).take_while(|c| !scan::space(*c)).any(|c| c == ')')
+            // (a bracket first: it isn't `encode_name`'s, and the next `](` has one)
+            !raw.contains('(') && encode_name(&decode_name(raw)) == raw && !text[close..].chars().take(255).take_while(|c| !scan::space(*c)).any(|c| c == ')')
         });
         if sure {
             continue;
         }
         // (a name is at most 255 bytes, each written as three at most)
         let rest = &text[i + 2..];
-        let line = rest.char_indices().find(|&(k, c)| c == '\n' || k > 800).map_or(rest.len(), |(k, _)| k);
+        if stop < i + 2 {
+            stop = rest.find('\n').map_or(text.len(), |k| i + 2 + k);
+        }
+        let line = (801..rest.len()).find(|&k| rest.is_char_boundary(k)).unwrap_or(rest.len()).min(stop - i - 2);
+        if !seen.insert(&rest[..line]) {
+            continue;
+        }
         let ends = rest[..line].char_indices().filter(|&(k, c)| k > 0 && (c == ')' || scan::space(c))).map(|(k, _)| k);
         for end in ends.take(24).chain([line]) {
             out.extend(readings(&rest[..end]));

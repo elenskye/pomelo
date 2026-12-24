@@ -86,19 +86,20 @@ pub fn count(conn: &Connection) -> Result<i64, String> {
 }
 
 /// The text with the links to each file that has a new name now leading to that, in one pass (it may be another's old one).
-fn rename_links(text: &str, files: &Names<Option<&str>>) -> String {
+pub(super) fn rename_links(text: &str, files: &Names<Option<&str>>) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(i) = rest.find("](") {
-        out.push_str(&rest[..i + 2]);
-        rest = &rest[i + 2..];
-        let Some((end, _)) = scan::address(rest, 0) else { continue };
-        if let Some(new) = readings(&rest[..end]).iter().find_map(|name| files.get(name)).flatten() {
+    let mut addresses = scan::Addresses::new(text);
+    let (mut at, mut last) = (0, 0);
+    while let Some(from) = text[at..].find("](").map(|i| at + i + 2) {
+        at = from;
+        let Some((end, _)) = addresses.find(from).filter(|&(end, _)| nameable(&text[from..end])) else { continue };
+        if let Some(new) = readings(&text[from..end]).iter().find_map(|name| files.get(name)).flatten() {
+            out.push_str(&text[last..from]);
             out.push_str(&encode_name(new));
-            rest = &rest[end..];
+            (at, last) = (end, end);
         }
     }
-    out.push_str(rest);
+    out.push_str(&text[last..]);
     out
 }
 

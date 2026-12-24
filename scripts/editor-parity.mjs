@@ -191,6 +191,19 @@ for (const bit of ["[", "![", "[[", "**a ", "*a ", "~~", "~a ", "==", "==🟢a "
     if (ms > 50) bad++, console.error(`✗ 两万字的 ${JSON.stringify(text.slice(0, 12))} 画了 ${ms.toFixed(0)} ms`);
   }
 }
+// (every `](` of a long article, read for the names and the titles: the walks go through each other. ParserTests, and
+// articles/tests.rs `long_lines_of_links`, for the others)
+for (const bit of ["](", "](a", "](()", "](a()b", "](x](a)", "](<", "](%41", "](\\", "](　", "](　\"", "![](a", "[](", "[a](b)"]) for (const end of ["", ")", "(a)", " \"t\")"]) {
+  const text = `甲 ${bit.repeat(200000 / bit.length)}${end}`;
+  let ms = Infinity;
+  for (let k = 0; k < 3 && ms > 300; k++) {
+    const from = performance.now();
+    bear.namesIn(text);
+    scanner.replaceLinks(text, () => null);
+    ms = Math.min(ms, performance.now() - from);
+  }
+  if (ms > 300) bad++, console.error(`✗ 二十万字的 ${JSON.stringify(bit)}（${JSON.stringify(end)} 结尾）找附件名花了 ${ms.toFixed(0)} ms`);
+}
 const texts = { ...samples };
 /** What Rust has to find too: the tags, and [target, the words shown] (a `![[…]]`'s are never shown: only the target);
  *  for a note [target as written, target, the words shown, with a `!`]. */
@@ -232,6 +245,19 @@ for (; soups < 40000; soups++) {
   const t = soup(1 + random(soups % 50 ? 24 : 300)), cell = soups % 2 === 1;
   const [mine, spec] = [scanner.scan(t, cell), bySpec(t, cell)].map((x) => JSON.stringify(x));
   if (mine !== spec && ++bad <= 8) console.error(`✗ scan.ts${cell ? "（格子）" : ""} ${JSON.stringify(t)}\n    读出来 ${mine}\n    规则   ${spec}`);
+}
+// the addresses of a line, read together, are those each `](` leads to by itself
+const INNER = ["](", "](", "](", "](", "(", ")", "()", "(a)", "a", "图", "%41", "\\", " ", "　", "\u00a0", "\"", " \"题\")", "　\"题\")"];
+for (let k = 0; k < 20000; k++) {
+  const few = k % 3 === 0; // (hardly a blank: long walks)
+  const t = Array.from({ length: 1 + random(k % 50 ? 24 : 300) }, () => INNER[random(few && random(20) ? 12 : INNER.length)]).join("");
+  const alone = [];
+  for (let i = t.indexOf("]("); i >= 0; i = t.indexOf("](", i + 2)) {
+    const f = scanner.scan(`[${t.slice(i)}`)[0];
+    if (f?.a === 0 && f.to > 3) alone.push(t.slice(i + 2, i + f.to - 1));
+  }
+  const together = [...scanner.addressesIn(t)].map(([a]) => a);
+  if (JSON.stringify(together) !== JSON.stringify(alone) && ++bad <= 8) console.error(`✗ 地址 ${JSON.stringify(t)}\n    一起读 ${JSON.stringify(together)}\n    分开读 ${JSON.stringify(alone)}`);
 }
 for (let k = 1; k <= 200; k++) texts[`乱记号 ${k}`] = Array.from({ length: 12 }, () => soup(4 + random(20))).concat("", "| 甲 | 乙 |", "| --- | --- |", ...Array.from({ length: 6 }, () => `| ${soup(4 + random(12))} | ${soup(3 + random(12))} |`)).join("\n");
 for (let k = 1; k <= 300; k++) texts[`随机 ${k}`] = Array.from({ length: 5 + random(36) }, () => pool[random(pool.length)]).join("\n").replace(/^\ufeff/, ""); // (Foundation's JSON drops one there)

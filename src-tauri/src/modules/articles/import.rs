@@ -267,21 +267,24 @@ pub struct Report {
 /// Rewrites the targets of `](…)` links outside code: `to(target, decoded)` gives the attachment name to write.
 pub(super) fn relink(text: &str, mut to: impl FnMut(&str) -> Option<String>) -> String {
     let masked = tags::mask_code(text);
+    let mut addresses = super::scan::Addresses::new(&masked);
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     let mut at = 0;
+    let mut angles = masked.contains('>');
     while let Some(i) = masked[at..].find("](").map(|i| at + i) {
         let start = i + 2;
         let (from, to_end, after) = if masked[start..].starts_with('<') {
-            match masked[start..].find('>') {
+            match angles.then(|| masked[start..].find('>')).flatten() {
                 Some(j) => (start + 1, start + j, start + j + 1),
                 None => {
+                    angles = false;
                     at = start;
                     continue;
                 }
             }
         } else {
-            let j = super::scan::address(&masked, start).map(|(end, _)| end).or_else(|| masked[start..].find(|c: char| c == ')' || c.is_whitespace()).map(|j| start + j)).unwrap_or(masked.len());
+            let j = addresses.find(start).map(|(end, _)| end).or_else(|| masked[start..].find(|c: char| c == ')' || c.is_whitespace()).map(|j| start + j)).unwrap_or(masked.len());
             (start, j, j)
         };
         let target = &text[from..to_end];
