@@ -329,6 +329,7 @@ private final class Long {
         writes = ["type", "word", "meanwhile", "composing, elsewhere"].contains(name)
         try judge(touch, was, had, folded)
         clock()
+        try tablesStand()
         break
       }
       census?.note(r)
@@ -992,6 +993,23 @@ private final class Long {
       try expect(more == 0 || more == 1 && b[new.at.upperBound].isEmpty, "under the table: \(difference(had, now))")
       try check(outside(a, b, head: old.at.lowerBound, tail: under) { $0 })
       try expect(same(old.rule, new.rule) && old.rows.filter { !empty($0) } == new.rows.filter { !empty($0) }, "the table's rows: \(difference(had, now))")
+    }
+  }
+  /// Every table is as wide and as tall as one measured afresh (and as the cell being written makes it), and has that room.
+  private func tablesStand() throws {
+    let t = r.editor.tables, p = r.d.parsed
+    guard !r.editor.pending, r.t.arrivals.isEmpty, !t.busy else { return }
+    for (g, q) in zip(t.grids, r.t.map.tables) {
+      var want = TableMeasure().measure(p, p.lines[q.lines.lowerBound].block!, r.t.styler)
+      if let a = t.active, a.grid === g {
+        if r.cell.string.first?.isWhitespace == true { continue }
+        // (as one laid out in one go has it, not as it came to be)
+        let own = TableMeasure.Laid(r.cell.textStorage!, width: want.widths[a.place.column] - TableGrid.pad * 2, r.t.styler).height
+        want.heights[a.place.row] = max(want.heights[a.place.row], ceil(max(r.editor.theme.lineHeight(), own) + 6))
+      }
+      try expect(g.shape.widths == want.widths && g.shape.heights == want.heights, "the table at \(q.source.location), cell \(String(describing: t.active?.place)):\n    \(g.shape.widths) \(g.shape.heights)\n    afresh \(want.widths) \(want.heights)\n    \(p.string.substring(with: q.source).debugDescription)")
+      let room = r.t.roomSize(q), high = want.heights.reduce(0, +) + 1
+      try expect(room.map { abs($0.height - high) < 1e-6 } == true, "the table at \(q.source.location) is \(high) high, its room \(String(describing: room))")
     }
   }
   private func difference(_ a: String, _ b: String) -> String {

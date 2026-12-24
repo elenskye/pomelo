@@ -35,6 +35,7 @@ final class TableMeasure {
       layout = EditorLayout()
       layout.theme = s.theme
       layout.drawings = s.drawings
+      layout.cell = true
       container = NSTextContainer(size: NSSize(width: max(1, width), height: .greatestFiniteMagnitude))
       container.lineFragmentPadding = 0
       storage.addLayoutManager(layout)

@@ -44,7 +44,7 @@ final class CellTextView: NSTextView, NSTextStorageDelegate {
 
   init(_ d: EditorDocument, _ styler: Styler) {
     (document, self.styler) = (d, styler)
-    (layout.theme, layout.drawings) = (styler.theme, styler.drawings)
+    (layout.theme, layout.drawings, layout.cell) = (styler.theme, styler.drawings, true)
     let storage = NSTextStorage()
     storage.addLayoutManager(layout)
     let box = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))

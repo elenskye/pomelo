@@ -29,6 +29,10 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
   /// The height the view has yet to come down to.
   private var low: CGFloat?
   private var soon = false
+  /// A cell's (`view` is the body's). Every change sets all of it: a formula or code over several lines of it hides the breaks
+  /// in there, and TextKit begins a row at each when it sets only some of the lines, none when it sets them all. The table was a
+  /// row too high.
+  var cell = false
   /// To the text view there never are any holes: it would scroll by other rules.
   override var allowsNonContiguousLayout: Bool { get { false } set { super.allowsNonContiguousLayout = newValue } }
 
@@ -40,8 +44,8 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
       (open, allowsNonContiguousLayout, view.isVerticallyResizable) = (true, true, false)
       later()
     }
-    let from = clean(invalidatedRange.location, s.string as NSString, s.length - by)
-    super.processEditing(for: s, edited: edited, range: range, changeInLength: by, invalidatedRange: NSRange(location: from, length: NSMaxRange(invalidatedRange) - from))
+    let from = cell ? 0 : clean(invalidatedRange.location, s.string as NSString, s.length - by), to = cell ? s.length : NSMaxRange(invalidatedRange)
+    super.processEditing(for: s, edited: edited, range: range, changeInLength: by, invalidatedRange: NSRange(location: from, length: to - from))
     busy = was
   }
   /// From where on to set anew for a change at `at`, when the text was `old` long. TextKit goes back to the start of the row
@@ -65,6 +69,12 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
   /// The empty last line as the line it is in the text. (TextKit makes it, and the caret in it, like what is typed where the
   /// caret stands, or like the line over it: as high as a heading, and as far to the left.)
   override func setExtraLineFragmentRect(_ r: NSRect, usedRect u: NSRect, textContainer box: NSTextContainer) {
+    if cell, r.height > 0 {
+      // (TextKit has one behind a formula that hides a break too, and at 20 pt makes it a point higher than a line)
+      if let s = textStorage, s.length > 0, !s.mutableString.hasSuffix("\n") { return super.setExtraLineFragmentRect(.zero, usedRect: .zero, textContainer: box) }
+      let high = theme.lineHeight()
+      return super.setExtraLineFragmentRect(NSRect(x: r.minX, y: r.minY, width: r.width, height: high), usedRect: NSRect(x: u.minX, y: r.minY, width: u.width, height: high), textContainer: box)
+    }
     guard r.height > 0, let last = lastLine() else { return super.setExtraLineFragmentRect(r, usedRect: u, textContainer: box) }
     // (the room under it is the line's, as TextKit has it for one with letters)
     super.setExtraLineFragmentRect(NSRect(x: r.minX, y: r.minY, width: r.width, height: last.height), usedRect: NSRect(x: r.minX + last.x, y: r.minY, width: 0, height: last.height), textContainer: box)

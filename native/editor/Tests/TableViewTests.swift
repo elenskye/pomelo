@@ -604,6 +604,73 @@ func registerTableViewTests() {
     t.change(last, .rowBelow)
     try expect(r.d.string != was, "thawed")
   }
+  check("table view: a cell being written has the rows it has set in one go") {
+    func rows(_ l: NSLayoutManager, _ box: NSTextContainer) -> [String] {
+      var out: [String] = []
+      l.enumerateLineFragments(forGlyphRange: l.glyphRange(for: box)) { r, u, _, g, _ in
+        // (which of the two rows a hidden character between them is in is nobody's business)
+        let seen = (g.location..<NSMaxRange(g)).filter { l.propertyForGlyph(at: $0) != .null }.map { l.characterIndexForGlyph(at: $0) }
+        out.append("\(r.minY) \(r.height) \(seen)")
+      }
+      return out
+    }
+    func stands(_ r: Rig, _ what: @autoclosure () -> String) throws {
+      let box = r.cell.textContainer!, once = TableMeasure.Laid(r.cell.textStorage!, width: box.size.width, r.t.styler)
+      let mine = rows(r.cell.layoutManager!, box), want = rows(once.layout, once.container)
+      try expect(mine == want, "\(what()): \(r.cell.string.debugDescription), \(box.size.width) wide\n    \(mine.joined(separator: "\n    "))\n    in one go\n    \(want.joined(separator: "\n    "))")
+      // (or as high as the row is when nothing in it shows its marks)
+      guard let a = r.editor.tables.active, let q = r.t.map.tables.first else { return }
+      let p = r.d.parsed, idle = TableMeasure().measure(p, p.lines[q.lines.lowerBound].block!, r.t.styler).heights[a.place.row]
+      try equal(a.grid.shape.heights[a.place.row], max(idle, ceil(max(r.editor.theme.lineHeight(), once.height) + 6)), "\(what()): the row")
+    }
+    // a formula over three lines of a cell, and a letter behind it
+    let r = Rig("| 甲 |\n| --- |\n| $$<br>z^2<br>$$ |", at: 0)
+    r.drawing()
+    r.editor.tables.go(CellPlace(table: 0, row: 1, column: 0), all: false)
+    r.cell.setSelectedRange(NSRange(location: r.cell.string.utf16.count, length: 0))
+    r.settle()
+    r.cell.insertText("乙", replacementRange: r.none)
+    r.settle()
+    try stands(r, "a letter behind a formula")
+    // no line is behind one that ends the cell; an empty last line is as high as any, whatever it would be typed in
+    for size in [14, 17, 20] as [CGFloat] {
+      let r = Rig("| 甲 |\n| --- |\n| $甲<br>乙$ |\n| 甲<br>**乙** |", at: 0, theme: Theme(size: size)), line = r.editor.theme.lineHeight()
+      r.drawing()
+      r.settle()
+      try equal(r.editor.tables.grids[0].shape.heights, [line + 6, line + 6, line * 2 + 6], "at \(size)")
+      r.editor.tables.go(CellPlace(table: 0, row: 2, column: 0), all: false)
+      r.cell.setSelectedRange(NSRange(location: r.cell.string.utf16.count, length: 0))
+      r.cell.insertLineBreak(nil)
+      r.settle()
+      try stands(r, "a break behind bold")
+      try equal(r.editor.tables.grids[0].shape.heights[2], line * 3 + 6, "at \(size), a break behind bold")
+    }
+    let bits = ["字", "月色一直通向雨声", "，", "a", " ", "The words", "\\*", "**粗**", "~~小路~~", "`code`", "`一`", "[字](https://e.com)", "$x$", "$$\nz^2\n$$", "#标签", "👩🏽‍💻", "\n", "\n", "$", "`"]
+    var bad: [String] = []
+    for seed in 0..<60 {
+      var g = Seeded(UInt64(seed + 700))
+      // (columns of 6 to 30 letters, and one as wide as its words)
+      let r = Rig("| 甲 |\n| \(seed % 3 == 0 ? "---" : String(repeating: "-", count: Int.random(in: 6...30, using: &g))) |\n|  |", at: 0)
+      r.drawing()
+      r.editor.tables.go(CellPlace(table: 0, row: 1, column: 0), all: false)
+      var trail: [String] = []
+      do {
+        for turn in 0..<40 {
+          let n = r.cell.string.utf16.count, b = bits.randomElement(using: &g)!
+          switch Int.random(in: 0..<10, using: &g) {
+          case 0..<3: let to = Int.random(in: 0...n, using: &g); trail.append("go \(to)"); r.cell.setSelectedRange(NSRange(location: to, length: 0))
+          case 3..<8: trail.append("type \(b.debugDescription)"); r.now += 0.7; r.cell.insertText(b, replacementRange: r.none)
+          case 8: trail.append("⌫"); r.cell.deleteBackward(nil)
+          default: trail.append("undo"); r.undo()
+          }
+          r.settle()
+          guard r.editor.tables.active != nil else { break }
+          try stands(r, "seed \(seed), \(turn): \(trail.suffix(3))")
+        }
+      } catch { bad.append((error as? Failure)?.what ?? "\(error)") }
+    }
+    try expect(bad.isEmpty, "\(bad.count) of 60:\n\(bad.prefix(12).joined(separator: "\n"))")
+  }
   check("table view: `<br>` typed out is a break, and the keys go on") {
     let r = Rig("|a|b|\n|---|---|\n|c|d|")
     let c = CellPlace(table: 0, row: 1, column: 0)
