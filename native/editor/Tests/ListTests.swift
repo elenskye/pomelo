@@ -534,6 +534,28 @@ func registerListTests() {
     try equal(bs("甲|"), nil, "plain line -> nil")
   }
 
+  check("lists: a rule of dashes or stars with spaces is no item") {
+    func after(_ s: String, _ act: (NSString, NSRange) -> TextEdit?) -> String? {
+      let (t, sel) = marked(s)
+      return act(t, sel).map { let (o, os) = apply(t, $0); return marking(o, os) }
+    }
+    for rule in ["- - -", "* * *", "-  -\t-", "- - - -", "- - - "] {
+      try equal(after("甲\n\(rule)|\n乙", newline), "甲\n\(rule)\n|\n乙", "↩ behind \(rule)")
+      try equal(after("\(rule)|", { indent($0, $1, out: false) }), nil, "Tab at \(rule)")
+      try equal(after("  \(rule)|", { indent($0, $1, out: true) }), nil, "⇧Tab at \(rule)")
+      try equal(after("\(rule)|", { t, r in deleteAtMarker(t, r.location) }), nil, "⌫ behind \(rule)")
+    }
+    try equal(after("- |- -", newline), "- \n|- -", "↩ in the middle")
+    try equal(after("- |- -", { t, r in deleteAtMarker(t, r.location) }), nil, "⌫ in the middle")
+    // the items beside it still move
+    try equal(after("«- 甲\n- - -\n- 乙»", { indent($0, $1, out: false) }), "  «- 甲\n- - -\n  - 乙»", "Tab over all of it")
+    // four spaces before it, another mark, or a word: an item
+    try equal(after("    - - -|", newline), "    - - -\n    - |", "too far in")
+    try equal(after("- - a|", newline), "- - a\n- |", "words")
+    try equal(after("- - *|", newline), "- - *\n- |", "two kinds")
+    try equal(after("- -|", newline), "- -\n- |", "only two")
+  }
+
   // 7. 3000 fixed-seed random edits vs slow split-the-whole-text lists.ts translation
   check("lists: 3000 random edits match slow lists.ts reference") {
     var rng = Seeded(0x2026_1223_0001)

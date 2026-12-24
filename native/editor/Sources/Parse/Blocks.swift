@@ -287,7 +287,7 @@ func parseLineBody(_ doc: NSString, lineStart: Int, contentRange: NSRange) -> (k
   return (.paragraph, [], inlineRel(contentRange))
 }
 
-private func isRule(_ s: NSString, in range: NSRange) -> Bool {
+func isRule(_ s: NSString, in range: NSRange) -> Bool {
   let end = range.upperBound
   var i = range.location
   var spaces = 0

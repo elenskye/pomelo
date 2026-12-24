@@ -145,7 +145,7 @@ func newline(_ text: NSString, _ selection: NSRange) -> TextEdit {
   let line = lineRange(in: text, at: caret)
   let col = caret - line.location
 
-  if let li = matchList(text, line) {
+  if let li = matchItem(text, line) {
     if col < li.bodyStart { return plainNewline(text, sel) }
     if isProtectedLine(text, lineStart: line.location) { return plainNewline(text, sel) }
     if !li.empty {
@@ -205,7 +205,7 @@ func indent(_ text: NSString, _ selection: NSRange, out: Bool) -> TextEdit? {
   var anyList = false
   var cur = firstLine
   while true {
-    let li = matchList(text, cur)
+    let li = matchItem(text, cur)
     if li != nil { anyList = true }
     lines.append((cur, li))
     if cur.location >= lastLine.location || NSMaxRange(cur) >= text.length { break }
@@ -288,7 +288,7 @@ func deleteAtMarker(_ text: NSString, _ caret: Int) -> TextEdit? {
   let col = caret - line.location
   if col == 0 { return nil }
 
-  if let li = matchList(text, line) {
+  if let li = matchItem(text, line) {
     if li.empty {
       if col < li.bodyStart { return nil }
       if isProtectedLine(text, lineStart: line.location) { return nil }
@@ -481,6 +481,9 @@ private func matchList(_ text: NSString, _ line: NSRange) -> ListMatch? {
     numLen: listNum != nil ? markerLen - 1 : 0
   )
 }
+
+/// An item to write in: `- - -` is a rule (bear.ts `lineKind`).
+private func matchItem(_ text: NSString, _ line: NSRange) -> ListMatch? { isRule(text, in: line) ? nil : matchList(text, line) }
 
 /// `lists.ts` `ITEM_LIKE`: `/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/`.
 private func matchItemLike(_ text: NSString, _ line: NSRange) -> Bool {
