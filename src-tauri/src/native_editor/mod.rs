@@ -9,7 +9,7 @@ pub(crate) mod quit;
 pub(crate) mod render;
 use places::Spot;
 use save::{Attached, Come, Events, Files, Kept, Open, Opened, Outcome, What, Who};
-use crate::{AppState, modules::{articles::Article, attachments::{self, Coming}}};
+use crate::{AppState, modules::{articles::Article, attachments::{self, Coming}, vault}};
 use std::{collections::VecDeque, ffi::{c_char, c_void, CStr}, sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering}}, time::{Duration, Instant}};
 use tauri::{AppHandle, Emitter, Manager};
 use serde::Serialize;
@@ -277,9 +277,19 @@ impl Coordinator {
         };
         let seed = seed.unwrap_or_default();
         let mut next = Open::new(no, article.as_ref(), key, seed.clone());
-        let kept = article.as_ref().and_then(|a| guard.kept.iter().position(|k| k.of(a)));
-        // (what was kept is as if it had just been written)
-        let more = kept.and_then(|i| next.resume(&guard.kept[i]).ok());
+        // (the last: one before it that is still there couldn't be read)
+        let kept = article.as_ref().and_then(|a| guard.kept.iter().rposition(|k| k.of(a)));
+        // what was kept is as if it had just been written. The article may be encrypted no longer: it is all the same.
+        let more = match kept.map(|i| (i, next.key().map_or_else(|| state.vault_key(), Ok))) {
+            Some((i, Ok(key))) => next.resume(state, &guard.kept[i], &key).ok(),
+            // (a backup of before there was a password: nothing opens it)
+            Some((_, Err(_))) if state.with_db(|c| Ok(vault::status(c, &mut *state.vault()?)?.state == "new")).unwrap_or(false) => None,
+            Some((_, Err(e))) => {
+                if let Some(old) = guard.document.as_mut() { old.stay(editor); }
+                return Err(e);
+            }
+            None => None,
+        };
         let text = more.as_deref().unwrap_or_else(|| article.as_ref().map_or(seed.as_str(), |a| a.content.as_str()));
         let page = Page {
             text: text.into(),
@@ -300,7 +310,11 @@ impl Coordinator {
         if more.is_none() { next.shown(editor.peek(no).filter(|s| s.text == text).map_or(0, |s| s.rev)); }
         next.hold(state);
         guard.document = Some(next);
-        if let Some(i) = kept.filter(|_| more.is_some()) { guard.kept.remove(i); guard.keep(state); }
+        match kept {
+            Some(i) if more.is_some() => { guard.kept.remove(i); guard.keep(state); }
+            Some(_) => events.refused(no, "没存上的字打不开了"),
+            None => {}
+        }
         Ok(Opened::Open { article })
     }
 
@@ -313,6 +327,8 @@ impl Coordinator {
             } else { editor.hide(no); }
         }
     }
+    /// Something of it is kept, and only the native editor can go on with that.
+    fn kept(&self, id: i64, created_at: &str) -> bool { self.gate().kept.iter().any(|k| k.is(id, created_at)) }
     fn encrypted(&self) -> Option<u64> { self.gate().document.as_ref().filter(|o| o.encrypted()).map(|o| o.no) }
     /// 芝麻开门 shuts: an encrypted article is out of the editor when this is back.
     fn shut(&self, state: &AppState, editor: &impl Editor, events: &impl Events) {
@@ -480,6 +496,9 @@ pub async fn native_open(app: AppHandle, open: u64, id: Option<i64>, seed: Optio
         out
     }).await?
 }
+/// (whichever editor is asked for: ArticlesPage.tsx `Writer`)
+#[tauri::command]
+pub async fn native_kept(id: i64, created_at: String) -> Result<bool, String> { worker(move || SESSION.kept(id, &created_at)).await }
 #[tauri::command]
 pub async fn native_leave(app: AppHandle, open: u64) -> Result<Outcome, String> {
     worker(move || SESSION.leave(&app.state(), &Native, &app, open, false)).await

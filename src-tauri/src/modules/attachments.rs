@@ -349,6 +349,11 @@ pub fn sha_of(conn: &Connection, id: i64) -> Result<String, String> {
     conn.query_row("SELECT sha256 FROM attachment_files WHERE id = ?1", [id], |r| r.get(0)).map_err(err)
 }
 
+/// The file of this name and these bytes: `id`, unless that is another's now.
+pub fn same(conn: &Connection, id: i64, name: &str, sha: &str) -> Result<Option<i64>, String> {
+    conn.query_row("SELECT id FROM attachment_files WHERE name = ?1 AND sha256 = ?2 ORDER BY id <> ?3, stored IS NULL, id", params![name, sha, id], |r| r.get(0)).optional().map_err(err)
+}
+
 /// Reads a file the user picked or dropped (a regular file, not a folder or symlink) and keeps it.
 pub fn store_path(conn: &Connection, dir: &Path, path: &Path) -> Result<FileInfo, String> {
     keep(conn, dir, Coming::read(path)?, false)

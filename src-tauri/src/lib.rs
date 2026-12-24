@@ -936,6 +936,7 @@ pub fn run() {
             canvas::canvas_restore,
             canvas::canvas_name,
             native_editor::native_open,
+            native_editor::native_kept,
             native_editor::native_leave,
             native_editor::native_stay,
             native_editor::native_drop,

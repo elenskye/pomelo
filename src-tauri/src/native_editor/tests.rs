@@ -1432,3 +1432,185 @@ fn encrypted_or_not_any_more_while_it_is_open() {
     assert_eq!(r.backend.encrypted(), Some(1));
     assert_eq!((r.read(a.id).content.as_str(), r.unsealed(a.id).as_str()), ("", "密甲乙"));
 }
+
+/// Something of it is kept: 芝麻开门 shut while nothing could be written.
+fn kept(r: &Rig, n: u64, more: &str) {
+    r.editor.type_text(more);
+    r.sql("CREATE TRIGGER no_write BEFORE UPDATE ON articles BEGIN SELECT RAISE(ABORT, 'disk failure'); END");
+    r.shut();
+    r.sql("DROP TRIGGER no_write");
+    assert!(r.wiped() && r.backend.now().is_none(), "{n}");
+}
+
+#[test]
+fn what_was_kept_is_there_when_the_article_is_encrypted_no_longer() {
+    let r = Rig::new("native-kept-plain");
+    let a = r.locked("密"); let b = r.create("B");
+    r.open(1, Some(a.id), None);
+    kept(&r, 1, "甲");
+    r.unlock();
+    r.lock(a.id, false);
+    // 芝麻开门 shut again: it can't be read, and its article isn't opened as if there were none
+    r.state.vault_lock();
+    r.open(2, Some(b.id), None);
+    r.backend.asked.store(3, Ordering::Release);
+    assert!(r.backend.open(&r.state, &r.editor, &r.events, 3, Some(a.id), None, None, None).is_err());
+    assert!(r.editor.type_text("乙"));
+    r.unlock();
+    r.open(4, Some(a.id), None);
+    assert_eq!(r.editor.peek(4).unwrap().text, "密甲");
+    assert_eq!(r.leave(4), Outcome::Ok);
+    assert_eq!(r.read(a.id).content, "密甲");
+    assert!(r.backend.gate().kept.is_empty() && r.backend.encrypted().is_none());
+    assert_eq!(r.read(b.id).content, "B乙");
+}
+
+#[test]
+fn what_was_kept_and_changed_since_is_asked_about_encrypted_or_not() {
+    let r = Rig::new("native-kept-plain-conflict");
+    let a = r.locked("密");
+    r.open(1, Some(a.id), None);
+    kept(&r, 1, "甲");
+    r.unlock();
+    r.lock(a.id, false);
+    r.external(a.id, "那边");
+    r.open(2, Some(a.id), None);
+    assert_eq!(r.editor.peek(2).unwrap().text, "密甲");
+    assert_eq!(r.leave(2), Outcome::Conflict);
+    assert_eq!(r.resolve(2, true), "ok");
+    assert_eq!(r.read(a.id).content, "密甲");
+}
+
+#[test]
+fn what_was_kept_and_cannot_be_read_is_said() {
+    let r = Rig::new("native-kept-other-key");
+    let a = r.locked("密");
+    r.open(1, Some(a.id), None);
+    kept(&r, 1, "甲");
+    r.unlock();
+    r.lock(a.id, false);
+    // (as after a backup of before there was one)
+    for k in &mut r.backend.gate().kept { k.text.fill(0); }
+    r.open(2, Some(a.id), None);
+    assert_eq!(r.editor.peek(2).unwrap().text, "密");
+    assert!(r.events.0.lock().unwrap().iter().any(|(n, e)| *n == 2 && e.starts_with("refused")), "nothing was said");
+    r.close(2);
+    assert_eq!(r.backend.gate().kept.len(), 1, "thrown away");
+    // nor is it in the way where there is no 芝麻开门 (a backup of before it was set up)
+    r.state.with_db(|c| c.execute_batch("ALTER TABLE vault_meta RENAME TO away; CREATE TABLE vault_meta AS SELECT * FROM away WHERE 0").map_err(|e| e.to_string())).unwrap();
+    r.state.vault_lock();
+    r.open(20, Some(a.id), None);
+    assert_eq!(r.editor.peek(20).unwrap().text, "密");
+    r.close(20);
+    r.state.with_db(|c| c.execute_batch("DROP TABLE vault_meta; ALTER TABLE away RENAME TO vault_meta").map_err(|e| e.to_string())).unwrap();
+    r.unlock();
+    // what is kept of it later isn't behind that
+    r.lock(a.id, true);
+    r.open(23, Some(a.id), None);
+    kept(&r, 23, "乙");
+    r.unlock();
+    r.open(24, Some(a.id), None);
+    assert_eq!(r.editor.peek(24).unwrap().text, "密乙");
+}
+
+#[test]
+fn what_was_kept_never_leads_to_another_file() {
+    // (whether the text there has a file of that name too, whether the same bytes are there under another number)
+    for (named, back) in [(false, false), (true, false), (false, true)] {
+        let r = Rig::new(&format!("native-kept-files-{named}-{back}"));
+        let a = r.locked("密");
+        let dir = attachments::folder_of(&r.state.paths.root);
+        r.open(1, Some(a.id), None);
+        let file = r.state.with_db(|c| attachments::store(c, &dir, "图.png", b"picture")).unwrap();
+        r.backend.with(1, (), |o| { o.files.insert(file.name.clone(), file.id); o.hold(&r.state); });
+        kept(&r, 1, "![](图.png)");
+        // a backup of before it is restored, another file gets its number
+        r.state.with_db(|c| c.execute("DELETE FROM attachment_files WHERE id = ?1", [file.id]).map_err(|e| e.to_string())).unwrap();
+        let other = r.state.with_db(|c| attachments::store(c, &dir, if named { "图.png" } else { "别的.png" }, b"another")).unwrap();
+        assert_eq!(other.id, file.id);
+        let same = if back { r.state.with_db(|c| attachments::store(c, &dir, "图.png", b"picture")).unwrap().id } else { 0 };
+        r.unlock();
+        let key = r.state.vault_key().unwrap();
+        if named { r.state.with_db(|c| articles::update(c, a.id, Patch { attachments: Some(vec![other.id]), ..Default::default() }, Some(&key))).unwrap(); }
+        r.open(2, Some(a.id), None);
+        assert_eq!(r.editor.peek(2).unwrap().text, "密![](图.png)");
+        let shown = r.editor.0.lock().unwrap().files.get("图.png").cloned().flatten();
+        assert_eq!(shown.map(|p| std::fs::read(p).unwrap()), back.then(|| b"picture".to_vec()));
+        r.editor.type_text("甲");
+        assert_eq!(r.leave(2), Outcome::Ok);
+        let saved = r.state.with_db(|c| articles::get(c, a.id, Some(&key))).unwrap();
+        assert_eq!(saved.content, "密![](图.png)甲");
+        assert_eq!(saved.attachments.iter().map(|f| f.id).collect::<Vec<_>>(), if back { vec![same] } else { vec![] });
+        r.close(2);
+        r.open(3, Some(a.id), None);
+        assert!(back || r.editor.0.lock().unwrap().files.values().all(Option::is_none));
+    }
+}
+
+#[test]
+fn a_file_for_a_link_that_was_there_is_the_articles_though_no_letter_changed() {
+    let r = Rig::new("native-files-only");
+    let a = r.create("![](a.png)\n");
+    r.open(1, Some(a.id), None);
+    let path = r.file("from", "a.png", "picture");
+    assert_eq!(r.attach(1, What::Files(vec![path])), [Attached { name: "a.png".into(), image: true }]);
+    // (written in place of the same words: the revision may be a new one or not)
+    assert_eq!(r.leave(1), Outcome::Ok);
+    let saved = r.read(a.id);
+    assert_eq!((saved.content.as_str(), saved.attachments.len()), ("![](a.png)\n", 1));
+    r.close(1);
+    r.open(2, Some(a.id), None);
+    assert!(r.editor.0.lock().unwrap().files["a.png"].is_some());
+    // one step, and nothing more is written while nothing is new
+    let written = r.events.0.lock().unwrap().len();
+    assert_eq!((r.due(2), r.leave(2)), (Outcome::Ok, Outcome::Ok));
+    assert_eq!(r.events.0.lock().unwrap().len(), written);
+    assert!(undo::step_back(&r.state, false).unwrap().label.is_some());
+    assert!(r.read(a.id).attachments.is_empty());
+
+    // kept when it couldn't be, it is still the article's
+    let b = r.locked("![](b.png)");
+    r.open(3, Some(b.id), None);
+    let path = r.file("from", "b.png", "another");
+    r.attach(3, What::Files(vec![path]));
+    kept(&r, 3, "");
+    r.unlock();
+    r.open(4, Some(b.id), None);
+    assert_eq!(r.leave(4), Outcome::Ok);
+    let key = r.state.vault_key().unwrap();
+    assert_eq!(r.state.with_db(|c| articles::get(c, b.id, Some(&key))).unwrap().attachments.len(), 1);
+}
+
+#[test]
+fn a_file_put_in_is_not_lost_to_a_text_from_elsewhere_unasked() {
+    let r = Rig::new("native-files-only-conflict");
+    let a = r.create("![](a.png)");
+    r.open(1, Some(a.id), None);
+    let path = r.file("from", "a.png", "picture");
+    r.attach(1, What::Files(vec![path]));
+    r.external(a.id, "![](a.png) 那边");
+    r.refresh(1);
+    assert_eq!(r.leave(1), Outcome::Conflict);
+    assert_eq!(r.resolve(1, true), "ok");
+    assert_eq!(r.read(a.id).attachments.len(), 1);
+}
+
+#[test]
+fn trashed_elsewhere_it_is_saved_first_then_read_only_and_written_in_again_once_it_is_back() {
+    let r = Rig::new("native-trashed-elsewhere");
+    let a = r.create("A #标签");
+    r.open(1, Some(a.id), None);
+    r.editor.type_text("甲");
+    r.state.with_undo("删除标签", |c| articles::delete_tag(c, "标签", true, None)).unwrap();
+    // (the page leaves it and opens it again: NativeEditor.tsx `turned`)
+    assert_eq!(r.leave(1), Outcome::Ok);
+    assert_eq!(r.read(a.id).content, "A #标签甲");
+    r.open(2, Some(a.id), None);
+    assert!(!r.editor.type_text("乙"));
+    assert_eq!(r.leave(2), Outcome::Ok);
+    r.state.with_db(|c| articles::restore(c, a.id)).unwrap();
+    r.open(3, Some(a.id), None);
+    assert!(r.editor.type_text("丙"));
+    assert_eq!(r.leave(3), Outcome::Ok);
+    assert_eq!(r.read(a.id).content, "A #标签甲丙");
+}

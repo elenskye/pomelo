@@ -24,11 +24,16 @@ use std::{collections::{BTreeMap, HashSet}, path::{Path, PathBuf}};
 pub(super) struct Who { id: i64, created_at: String }
 /// Written into an encrypted article and not saved when 芝麻开门 shut. Opened to be written in again it goes on from here
 /// (one in the trash can't be saved: it stays kept). Its files are put in and known nowhere else: held like the open one's.
-pub(super) struct Kept { who: Who, base: Vec<u8>, text: Vec<u8>, files: BTreeMap<String, i64> }
+/// (each file's bytes' checksum too: a backup restored since, or a data file read in, may have given its number to another)
+pub(super) struct Kept { who: Who, base: Vec<u8>, pub(super) text: Vec<u8>, files: BTreeMap<String, (i64, String)> }
 impl Kept {
-    pub fn of(&self, a: &Article) -> bool { a.trashed_at.is_none() && a.id == self.who.id && a.created_at == self.who.created_at }
-    pub fn files(&self) -> impl Iterator<Item = i64> + '_ { self.files.values().copied() }
+    pub fn is(&self, id: i64, created_at: &str) -> bool { id == self.who.id && created_at == self.who.created_at }
+    pub fn of(&self, a: &Article) -> bool { a.trashed_at.is_none() && self.is(a.id, &a.created_at) }
+    pub fn files(&self) -> impl Iterator<Item = i64> + '_ { self.files.values().map(|(id, _)| *id) }
 }
+/// In `Open::files`: the file a name stood for when the text was kept isn't here any more. The name stays its own: no other
+/// file of that name, the article's either, is taken for it.
+const LOST: i64 = 0;
 
 #[derive(Clone)]
 pub(super) struct Open {
@@ -42,6 +47,8 @@ pub(super) struct Open {
     updated_at: String,
     saved_rev: u64,
     pub(super) files: BTreeMap<String, i64>,
+    /// Those of them put in since it was saved: a text that names one is to be saved though no letter of it changed.
+    came: Vec<i64>,
     /// What the editor was told of them.
     given: Files,
     conflict: Option<Option<Article>>,
@@ -136,7 +143,7 @@ fn patch(text: &str, known: &BTreeMap<String, i64>, article: Option<&Article>) -
     let mut all = known.clone();
     if let Some(article) = article { fill(&mut all, article); }
     let names = Names::new(all.iter().map(|(name, id)| (name.as_str(), *id)));
-    let named: HashSet<i64> = articles::names_in(text).iter().filter_map(|n| names.get(n)).collect();
+    let named: HashSet<i64> = articles::names_in(text).iter().filter_map(|n| names.get(n)).filter(|id| *id != LOST).collect();
     Patch {
         content: Some(text.into()),
         attachments: Some(all.into_values().filter(|id| named.contains(id)).collect()),
@@ -147,6 +154,12 @@ fn patch(text: &str, known: &BTreeMap<String, i64>, article: Option<&Article>) -
 fn write(c: &Connection, text: &str, known: &BTreeMap<String, i64>, article: Option<&Article>, key: Option<&Key>) -> Result<Article, String> {
     let p = patch(text, known, article);
     if let Some(article) = article {
+        // (`update` leaves an article what its text still names: not what a lost one's name would lead to)
+        let lost: HashSet<String> = known.iter().filter(|(_, id)| **id == LOST).map(|(name, _)| attachments::name_key(name)).collect();
+        if !lost.is_empty() {
+            let left: Vec<i64> = article.attachments.iter().filter(|f| !lost.contains(&attachments::name_key(&f.name))).map(|f| f.id).collect();
+            attachments::set(c, attachments::Owner::Article, article.id, &left)?;
+        }
         articles::update(c, article.id, p, key)
     } else {
         // (an encrypted one that is gone meanwhile comes back encrypted)
@@ -161,7 +174,7 @@ impl Open {
             no, who: article.map(|a| Who { id: a.id, created_at: a.created_at.clone() }), key,
             base: article.map(|a| a.content.clone()).unwrap_or_else(|| seed.clone()),
             updated_at: article.map(|a| a.updated_at.clone()).unwrap_or_default(),
-            seed, saved_rev: 0, files: article.map(files).unwrap_or_default(), given: BTreeMap::new(),
+            seed, saved_rev: 0, files: article.map(files).unwrap_or_default(), came: vec![], given: BTreeMap::new(),
             conflict: None, dropped: false, leaving: false, read_only: article.is_some_and(|a| a.trashed_at.is_some()),
         }
     }
@@ -181,12 +194,14 @@ impl Open {
         }
     }
     pub fn encrypted(&self) -> bool { self.key.is_some() }
-    /// What it was given up with goes on, on top of what it was made of.
-    pub fn resume(&mut self, kept: &Kept) -> Result<String, String> {
-        let Some(key) = &self.key else { return Err("笔记已加密".into()) };
-        let text = vault::unseal_article(key, &kept.text)?;
-        self.base = vault::unseal_article(key, &kept.base)?;
-        self.files.extend(kept.files.iter().map(|(name, id)| (name.clone(), *id)));
+    pub fn key(&self) -> Option<Key> { self.key.clone() }
+    /// What it was given up with goes on, on top of what it was made of. (`key`: the article may be encrypted no longer.)
+    pub fn resume(&mut self, state: &AppState, kept: &Kept, key: &Key) -> Result<String, String> {
+        let (text, base) = (vault::unseal_article(key, &kept.text)?, vault::unseal_article(key, &kept.base)?);
+        let files = state.with_db(|c| kept.files.iter().map(|(name, (id, sha))| Ok((name.clone(), attachments::same(c, *id, name, sha)?.unwrap_or(LOST)))).collect::<Result<Vec<_>, String>>())?;
+        self.base = base;
+        self.came = files.iter().map(|(_, id)| *id).filter(|id| *id != LOST).collect();
+        self.files.extend(files);
         Ok(text)
     }
     /// 芝麻开门 is shut: saved if it can be, for the editor is to forget it. What couldn't be is given back, and what was
@@ -201,7 +216,8 @@ impl Open {
         if result == Outcome::Ok { return None; }
         let snap = match editor.freeze(self.no) { Frozen::Snap(snap) => snap, _ => editor.peek(self.no)? };
         let (key, who) = (self.key.as_ref()?, self.who.clone()?);
-        Some(Kept { who, base: vault::seal_article(key, &self.base), text: vault::seal_article(key, &snap.text), files: self.files.clone() })
+        let files = self.files.iter().map(|(name, id)| (name.clone(), (*id, state.with_db(|c| attachments::sha_of(c, *id)).unwrap_or_default()))).collect();
+        Some(Kept { who, base: vault::seal_article(key, &self.base), text: vault::seal_article(key, &snap.text), files })
     }
 
     /// Where it is now, if that is in the text the database has.
@@ -287,7 +303,7 @@ impl Open {
                         file.register(c, &dir, into)?
                     }
                 };
-                self.files.insert(f.name.clone(), f.id);
+                if self.files.insert(f.name.clone(), f.id) != Some(f.id) { self.came.push(f.id); }
                 self.hold(state);
                 Ok(f)
             });
@@ -303,7 +319,15 @@ impl Open {
         self.base = article.content.clone();
         self.updated_at = article.updated_at.clone();
         self.saved_rev = rev;
+        self.came.clear();
         fill(&mut self.files, article);
+    }
+    /// The text is the one the article has, and names nothing that was put in since.
+    fn clean(&self, snap: &Snap) -> bool {
+        if snap.rev != self.saved_rev && snap.text.replace("\r\n", "\n").replace('\r', "\n") != self.base { return false; }
+        if self.came.is_empty() { return true; }
+        let names = Names::new(self.files.iter().map(|(name, id)| (name.as_str(), *id)));
+        !articles::names_in(&snap.text).iter().filter_map(|n| names.get(n)).any(|id| self.came.contains(&id))
     }
     /// Its text is another one now, from elsewhere, and what could be undone is gone.
     fn anew(&mut self, state: &AppState, editor: &impl Editor, article: &Article, rev: u64) {
@@ -318,7 +342,7 @@ impl Open {
             events.conflict(self.no);
             return Outcome::Conflict;
         }
-        if snap.rev == self.saved_rev || snap.text.replace("\r\n", "\n").replace('\r', "\n") == self.base || (self.who.is_none() && (snap.text == self.seed || empty(&snap.text))) {
+        if self.clean(&snap) || (self.who.is_none() && (snap.text == self.seed || empty(&snap.text))) {
             self.saved_rev = snap.rev;
             return Outcome::Ok;
         }
@@ -407,7 +431,7 @@ impl Open {
             return Ok(());
         }
         let Some(snap) = editor.peek(self.no) else { return Ok(()); };
-        if snap.rev == self.saved_rev || snap.text.replace("\r\n", "\n").replace('\r', "\n") == self.base {
+        if self.clean(&snap) {
             if let Some(article) = &theirs {
                 if editor.replace(self.no, snap.rev, &article.content) {
                     self.anew(state, editor, article, snap.rev + 1);
