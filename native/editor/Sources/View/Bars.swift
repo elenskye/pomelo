@@ -261,7 +261,6 @@ extension EditorTextView {
   /// The caret goes to where a right click is, unless that is on what is selected, or on a preview it is in already. A preview
   /// gets it behind its source, as a click gives it.
   fileprivate func pointed(_ e: NSEvent) -> Bool {
-    let was = caret
     guard let w = window, w.firstResponder === self || w.makeFirstResponder(self) else { return false }
     let p = convert(e.locationInWindow, from: nil), at = NSPoint(x: p.x - textContainerOrigin.x, y: p.y - textContainerOrigin.y), t = document.parsed
     if selectedRange().length > 0, layout.character(at: at).map({ NSLocationInRange($0, selectedRange()) }) == true { return true }
@@ -272,7 +271,7 @@ extension EditorTextView {
       return true
     }
     guard let d = settledHit(at: p) else { return false }
-    if below(p), lineBelow(was) { return true }
+    // (under a table the article ends with, behind it: only a click writes a line there)
     go(Place(selection: NSRange(location: map.source(d.0), length: 0)))
     return true
   }

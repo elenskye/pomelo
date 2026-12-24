@@ -67,6 +67,14 @@ func registerViewTests() {
         if open { r.go(text.utf16.count) }
         let was = r.t.caret
         if way == "click" { r.press(r.bare) } else { r.t.rightMouseDown(with: r.event(.rightMouseDown, r.bare)) }
+        // (the menu may be shut again: it writes nothing)
+        if way == "right" {
+          try equal(r.d.string, text, what)
+          try equal(r.t.caret, Place(selection: NSRange(location: text.utf16.count, length: 0)), what)
+          try expect(r.window.firstResponder === r.t && !r.d.history.canUndo, "\(what): the keyboard, nothing to undo")
+          try r.check(what)
+          continue
+        }
         try equal(r.d.string, text + "\n", what)
         try equal(r.t.caret, Place(selection: NSRange(location: text.utf16.count + 1, length: 0)), what)
         try expect(r.window.firstResponder === r.t, "\(what): the keyboard")
@@ -92,6 +100,19 @@ func registerViewTests() {
     try c.check("from a cell")
     c.undo()
     try equal(c.t.caret.cell, CellPlace(table: 2, row: 1, column: 1), "back in the cell")
+    // the menu from a cell: what is composed there goes in, nothing else
+    let m = Rig("前\n\(table)", at: 0)
+    m.editor.bars.open = { _, _, _ in }
+    m.editor.tables.go(CellPlace(table: 2, row: 1, column: 1), all: false)
+    m.cell.setSelectedRange(NSRange(location: 1, length: 0))
+    m.compose("wen")
+    m.t.rightMouseDown(with: m.event(.rightMouseDown, m.bare))
+    try equal(m.d.string, "前\n| 甲 | 乙 |\n| --- | --- |\n| 丙 | 丁wen |")
+    try equal(m.t.caret, Place(selection: NSRange(location: m.d.text.length, length: 0)))
+    try m.check("the menu from a cell")
+    m.board("新")
+    m.t.paste(nil)
+    try equal(m.d.string, "前\n| 甲 | 乙 |\n| --- | --- |\n| 丙 | 丁wen |\n新", "pasted from it")
     // only read: nothing is written
     for text in [table, "前\n![](a.png)"] {
       let r = Rig(text, at: 0)
@@ -112,9 +133,9 @@ func registerViewTests() {
     f.editor.folds = [0]
     f.press(f.bare)
     try expect(f.t.place.selection.location == 3 && !f.d.history.canUndo && f.editor.folds == [0], "folded: \(f.t.place)")
-    let m = Rig("前\n![](没有.png)", at: 0)
-    m.press(m.bare)
-    try expect(m.t.place.selection.location == m.d.text.length && !m.d.history.canUndo, "no picture: \(m.t.place)")
+    let n = Rig("前\n![](没有.png)", at: 0)
+    n.press(n.bare)
+    try expect(n.t.place.selection.location == n.d.text.length && !n.d.history.canUndo, "no picture: \(n.t.place)")
   }
   check("⌘A: the code first, then all of it") {
     let text = "甲\n```js\nlet a\nlet b\n```\n乙", code = NSRange(location: 8, length: 11), all = NSRange(location: 0, length: text.utf16.count)

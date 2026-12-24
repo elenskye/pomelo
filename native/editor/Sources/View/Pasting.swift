@@ -151,6 +151,8 @@ extension EditorTextView {
   }
   /// They stand between fences as they are (a longer fence than any in them), on lines of their own as any block that is
   /// pasted, the caret on the line under it: the one that is empty there or has the rest of the words, else a new one.
+  /// (`plain`: hard spaces become spaces and letters of no width go. In code copied from a page they are nearly always the
+  /// page's, and with them it doesn't run.)
   func pasteAsCode() {
     endComposing()
     guard !pending, canPasteAsCode, case .text(let code)? = pasted(from: board, plain: true) else { return }
