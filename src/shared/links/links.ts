@@ -61,6 +61,15 @@ type Found = {
   inner: [number, number, number];
 };
 
+/** Where the `]]` is that shuts the link whose name starts at `from` (-1: none): a name's own brackets are written `\]`. */
+function shut(line: string, from: number): number {
+  for (let k = from; k < line.length; k++) {
+    if (line[k] === "\\" && /[!-/:-@[-`{-~]/.test(line[k + 1] ?? "")) k++;
+    else if (line.startsWith("]]", k)) return k;
+  }
+  return -1;
+}
+
 /** The links in a line, or in each line of a text: one left open takes nothing of the next. links.rs `found_in` (for a
  *  note); both are held to native/editor/corpus/found.json. */
 export function foundIn(text: string): Found[] {
@@ -69,7 +78,7 @@ export function foundIn(text: string): Found[] {
   for (const line of text.split("\n")) {
     for (let at = 0; ; ) {
       const a = line.indexOf("[[", at);
-      const b = a < 0 ? -1 : line.indexOf("]]", a + 2);
+      const b = a < 0 ? -1 : shut(line, a + 2);
       if (b < 0) break;
       at = b + 2;
       const [i, j] = [from + a, from + b];

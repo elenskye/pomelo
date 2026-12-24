@@ -284,7 +284,7 @@ impl Scan<'_> {
             b'!' if d == b'[' => self.link(Kind::Image, i, i + 2),
             b'[' => {
                 if d == b'[' {
-                    let e = self.bracket.find(&self.x, i + 2, |x, p| x.b[p] == b']');
+                    let e = self.bracket.find(&self.x, i + 2, |x, p| x.b[p] == b']' && !x.escaped(p));
                     if e > i + 2 && self.x.at(e + 1) == b']' {
                         return found(Kind::Wiki, i..e + 2, i + 2, e);
                     }

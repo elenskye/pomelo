@@ -59,7 +59,7 @@ const RULE = /^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$/;
 const TABLE_SEP = /^(?=.*(?:\||--))\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/; // one - is enough beside a | (alone it is a list item)
 const FOOTDEF = /^(\[\^[^\]\s]+\]:)([ \t]*)(.*)$/;
 /** A line that is only a set-in thing: `![[…]]`. */
-const EMBED_ONLY = /^\s*!\[\[([^\]\n]+)\]\]\s*$/;
+const EMBED_ONLY = /^\s*!\[\[((?:\\[!-/:-@[-`{-~]|[^\]\\\n]|\\(?![!-/:-@[-`{-~]))+)\]\]\s*$/;
 const CALLOUT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]([+-]?)/i;
 /** The five callouts: its name (menus, the Word export), its tint and the icon that heads it in the text. */
 export const CALLOUTS: Record<string, { label: string; tint: string; icon: string }> = {
@@ -514,7 +514,7 @@ const cellWords = (t: string) =>
     t
       .replace(/\\\|/g, "|")
       .replace(/\$(?=\S)([^$\n]*?\S)\$/g, (_, x: string) => x.replace(/\\[a-z]+|[{}^_]/gi, "").trim() + "  ")
-      .replace(/\[\[([^\]]*)(\]\]|\]|$)/g, (all, x: string, end: string) => (end === "]]" ? x.replace(/^[^|]*\|/, "") : all)),
+      .replace(/\[\[((?:\\[!-/:-@[-`{-~]|[^\]])*)(\]\]|\]|$)/g, (all, x: string, end: string) => (end === "]]" ? x.replace(/^[^|]*\|/, "") : all)),
     (words, picture) => (picture ? "　".repeat(8) : words),
   )
     // (an escaped letter out of the marks' way until they are gone)

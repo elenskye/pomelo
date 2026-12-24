@@ -73,6 +73,22 @@ pub struct Found {
     pub span: (usize, usize),
 }
 
+/// Where the `]]` is in `s`, a link from its name on, that shuts it: a name's own brackets are written `\]`.
+fn shut(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut k = 0;
+    while k < b.len() {
+        if b[k] == b'\\' && b.get(k + 1).is_some_and(u8::is_ascii_punctuation) {
+            k += 2;
+        } else if b[k..].starts_with(b"]]") {
+            return Some(k);
+        } else {
+            k += 1;
+        }
+    }
+    None
+}
+
 /// The links in a text, in order. `markdown`: an article's, those the page draws (articles/scan.rs: none in code, formulas …).
 pub fn found_in(text: &str, markdown: bool) -> Vec<Found> {
     let mut out = Vec::new();
@@ -113,7 +129,7 @@ pub fn found_in(text: &str, markdown: bool) -> Vec<Found> {
     for line in text.split_inclusive('\n') {
         let mut at = 0;
         while let Some(i) = line[at..].find("[[").map(|i| at + i) {
-            let Some(j) = line[i + 2..].find("]]").map(|j| i + 2 + j) else { break };
+            let Some(j) = shut(&line[i + 2..]).map(|j| i + 2 + j) else { break };
             take(from + i, &line[i + 2..j], false);
             at = j + 2;
         }
@@ -128,7 +144,7 @@ pub fn shown(text: &str) -> String {
     let mut last = 0;
     for f in found_in(text, false) {
         let start = f.span.0 - 2 - usize::from(text[..f.span.0 - 2].ends_with('!'));
-        let Some(end) = text[f.span.0..].find("]]").map(|j| f.span.0 + j + 2) else { continue };
+        let Some(end) = shut(&text[f.span.0..]).map(|j| f.span.0 + j + 2) else { continue };
         if start < last {
             continue;
         }
@@ -433,7 +449,7 @@ pub fn quote_embeds(conn: &Connection, text: &str) -> Result<String, String> {
     for f in found.into_iter().rev() {
         let Some(t) = names.resolve(&f.target) else { continue };
         // the whole `![[…]]`, alone on its line
-        let (a, b) = (f.span.0 - 3, text[f.span.0..].find("]]").map(|j| f.span.0 + j + 2).unwrap_or(f.span.1));
+        let (a, b) = (f.span.0 - 3, shut(&text[f.span.0..]).map(|j| f.span.0 + j + 2).unwrap_or(f.span.1));
         let line_start = text[..a].rfind('\n').map_or(0, |i| i + 1);
         let line_end = text[b..].find('\n').map_or(text.len(), |i| b + i);
         if !text[line_start..a].trim().is_empty() || !text[b..line_end].trim().is_empty() {

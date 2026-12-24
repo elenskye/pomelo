@@ -100,7 +100,7 @@ const SPEC = (() => {
       code: OPENS + (cell ? String.raw`((?:\\.|[^\\\x60${END}]|(?!\2(?!\x60))\x60+(?!\x60))+?)\2(?!\x60)` : "(.+?)(?<!`)\\2(?!`)"),
       math: String.raw`\$(?=\S)(${step("$", punct, "\\n")}*?${step("$\\s", punct, "")})\$(?!\d)`,
       image: "!" + LINK,
-      wiki: String.raw`\[\[([^\]\n]+)\]\]`,
+      wiki: String.raw`\[\[(${step("\\]", PUNCT, "\\n")}+)\]\]`,
       footnote: String.raw`\[\^([^\]\s]+)\]`,
       link: LINK,
       bold: String.raw`(\*\*|__)(?=\S)(${any}*?${last})\2`,

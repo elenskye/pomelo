@@ -212,7 +212,7 @@ export function scan(t: string, cell = false): Found[] {
   const bar = partner(95, false, (p) => !letter(t, p + 1));
   const tilde = next((p) => at(p) === 126 && !escaped(t, p));
   const dollar = next((p) => at(p) === 36 && !escaped(t, p));
-  const bracket = next((p) => at(p) === 93);
+  const bracket = next((p) => at(p) === 93 && !escaped(t, p));
   const label = next((p) => at(p) === 93 && !escaped(t, p));
   const noted = next((p) => at(p) === 93 || space(at(p)));
   const angle = next((p) => at(p) === 62 || at(p) === 60 || space(at(p)));
