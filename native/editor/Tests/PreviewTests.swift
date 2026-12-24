@@ -5,6 +5,14 @@ import AppKit
 private func at(_ r: Rig, _ s: String) -> Int { r.d.text.range(of: s).location }
 private let four = "甲\n![图](a.png)\n乙\n![[念念不忘/一条]]\n丙\n$$\nx^2\n$$\n丁\n```mermaid\ngraph TD\nA-->B\n```\n戊"
 
+/// Draws when it is told to.
+private final class Held: RenderSource {
+  var lost: ((RenderKey) -> Void)?
+  private(set) var job: (key: RenderKey, done: (Rendered) -> Void)?
+  func render(_ key: RenderKey, done: @escaping (Rendered) -> Void) { job = (key, done) }
+  func answer() { if let j = job { job = nil; j.done(FakeRenderer.draw(j.key)) } }
+}
+
 func registerPreviewTests() {
   check("previews: one character each, open where the caret touches them") {
     let r = Rig(four, at: 0)
@@ -198,6 +206,51 @@ func registerPreviewTests() {
     q.drawing(delay: 0.02)
     q.settle()
     try equal(q.editor.contentView.bounds.minY, 0)
+  }
+  check("previews: scrolled to a line, those over it come before, meanwhile and after, one by one or many at once") {
+    // (the lab's V1, whatever the machine is doing)
+    let text = (0..<40).map { "$$\nx_{\($0)}\n$$\n\n第 \($0) 段的字在这里。" }.joined(separator: "\n\n"), line = (text as NSString).range(of: "第 22 段").location
+    var g = Seeded(22)
+    for before in [0, 1, 7, 22, 23, 24, 39, 40] {
+      for most in [1, 2, 5, 40] {
+        let source = Held(), r = Rig(text, at: 0), clip = r.editor.contentView, what = "\(before) before, \(most) at once"
+        r.editor.renders = Renders(source)
+        /// `n` more are there, in whatever order, and in the view.
+        func come(_ n: Int) {
+          for _ in 0..<n where source.job != nil {
+            r.t.drawings.want(r.t.drawings.asked.sorted { $0.source < $1.source }.shuffled(using: &g))
+            source.answer()
+          }
+          for _ in 0..<3 { RunLoop.main.run(until: Date()) }
+        }
+        come(before)
+        r.t.scroll(NSPoint(x: 0, y: (r.y(line) + clip.bounds.minY).rounded()))
+        let was = r.y(line)
+        try expect(abs(was) <= 0.5, "\(what): scrolled there, it is at \(was)")
+        while source.job != nil {
+          come(Int.random(in: 1...most, using: &g))
+          try expect(abs(r.y(line) - was) <= 0.5, "\(what): \(was) → \(r.y(line)), \(r.t.drawings.asked.count) to come")
+        }
+        try expect(r.t.drawings.asked.isEmpty && r.t.arrivals.isEmpty, "\(what): all there")
+        // drawn with something else, all of them are gone and come again
+        r.editor.renders = Renders(source)
+        for _ in 0..<3 { RunLoop.main.run(until: Date()) }
+        try expect(abs(r.y(line) - was) <= 0.5, "\(what), anew: \(was) → \(r.y(line))")
+        while source.job != nil {
+          come(Int.random(in: 1...most, using: &g))
+          try expect(abs(r.y(line) - was) <= 0.5, "\(what), again: \(was) → \(r.y(line))")
+        }
+      }
+    }
+    // measured before one over it is there and gone to after: that is where it was, one picture (69 pt) higher
+    let source = Held(), r = Rig(text, at: 0), clip = r.editor.contentView
+    r.editor.renders = Renders(source)
+    let y = r.y(line)
+    source.answer()
+    for _ in 0..<3 { RunLoop.main.run(until: Date()) }
+    r.t.scroll(NSPoint(x: 0, y: y))
+    try equal(clip.bounds.minY, y)
+    try equal(r.y(line), 69)
   }
   check("previews: nothing comes in while composing, or frozen") {
     let r = Rig("甲\n\n$$\nx\n$$\n尾", at: 2)

@@ -965,13 +965,17 @@ async function gate5(T, n) {
   await item("V1", "图和公式晚到：没有反跳，看着的那行不动", n, async (k, m) => {
     const t = Array.from({ length: 40 }, (_, i) => `$$\nx_{${i}}\n$$\n\n第 ${i} 段的字在这里。`).join("\n\n");
     await T.load(t);
+    // (one that came between measuring and scrolling would leave the window its 69 pt short: PreviewTests.swift has every order)
+    const still = await T.until((x) => x.coming === 0, 5000);
+    if (still.coming !== 0) return `还有 ${still.coming} 张没画好`;
     // (the first line seen is what stays; all above and under it grows)
     const top = (await glyph(0)).y, at = t.indexOf("第 22 段");
     await T.L({ do: "scroll", y: Math.round((await glyph(at)).y - top) });
     const was = await glyph(at);
     if (Math.abs(was.y - top) > 40) return `没滚到：${was.y - top}`;
     await T.L({ do: "renders", delay: 0.01 });
-    await sleep(900);
+    const late = await T.until((x) => x.coming === 0, 5000);
+    if (late.coming !== 0) return `晚到的还有 ${late.coming} 张没画好`;
     const now = await glyph(at);
     note(m, "差 pt", Math.abs(now.y - was.y));
     await T.L({ do: "renders" });

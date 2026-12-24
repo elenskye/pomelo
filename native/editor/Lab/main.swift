@@ -132,6 +132,8 @@ func state() -> [String: Any] {
   var out: [String: Any] = [
     "text": editor.document.string, "at": p.selection.location, "len": p.selection.length, "backward": p.backward, "marked": marked, "revision": editor.document.revision,
     "past": editor.document.history.past.count, "future": editor.document.history.future.count, "shown": t.string, "ends": t.reveal.ends, "scroll": editor.contentView.bounds.minY,
+    // (pictures asked for, or there and not in the text yet: every one moves what is under it)
+    "coming": t.drawings.asked.count + t.arrivals.count,
     "focus": window.firstResponder === t ? "body" : window.firstResponder === editor.tables.cell ? "cell" : "none", "key": window.isKeyWindow,
     "source": NSTextInputContext.current?.selectedKeyboardInputSource ?? "",
   ]
