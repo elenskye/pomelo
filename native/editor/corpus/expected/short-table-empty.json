@@ -1,0 +1,16 @@
+[
+{"content":[0,1],"kind":"paragraph","marks":[],"range":[0,1]},
+{"cols":[{"align":null,"w":null},{"align":null,"w":null}],"kind":"table","range":[2,31]},
+{"head":true,"kind":"tableRow","marks":[],"range":[2,9],"up":"table@2"},
+{"content":[3,5],"kind":"cell","marks":[],"range":[3,5],"text":"  ","up":"tableRow@2"},
+{"content":[6,8],"kind":"cell","marks":[],"range":[6,8],"text":"  ","up":"tableRow@2"},
+{"kind":"tableRule","marks":[],"range":[10,23],"up":"table@2"},
+{"head":false,"kind":"tableRow","marks":[],"range":[24,31],"up":"table@2"},
+{"content":[25,27],"kind":"cell","marks":[],"range":[25,27],"text":"  ","up":"tableRow@24"},
+{"content":[28,30],"kind":"cell","marks":[],"range":[28,30],"text":"  ","up":"tableRow@24"},
+{"kind":"blank","marks":[],"range":[32,32]},
+{"cols":[{"align":null,"w":null}],"kind":"table","range":[33,45]},
+{"head":true,"kind":"tableRow","marks":[],"range":[33,37],"up":"table@33"},
+{"content":[34,36],"kind":"cell","marks":[],"range":[34,36],"text":"  ","up":"tableRow@33"},
+{"kind":"tableRule","marks":[],"range":[38,45],"up":"table@33"}
+]

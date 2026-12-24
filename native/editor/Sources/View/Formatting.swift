@@ -43,6 +43,7 @@ extension EditorView: FormatTarget {
     case ("c", [.command, .shift]): return .code
     case ("k", [.command, .shift]): return .link
     case ("l", [.command, .shift]): return .task
+    case ("t", [.command, .option]): return .table
     case (_, [.command, .option]): return [29, 18, 19, 20, 21, 23, 22].firstIndex(of: e.keyCode).map { .heading($0) }
     default: return nil
     }

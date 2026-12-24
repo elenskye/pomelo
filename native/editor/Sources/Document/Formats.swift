@@ -11,6 +11,7 @@
 // - A `[[…]]` names just the words that were selected (`|` and brackets get their \), or it isn't made.
 // - Lines: all of them or, when each is so already, none; a heading's, an item's, a quote's marks take each other's place.
 //   In a quote, an item or a heading is changed where it is. Not touched: code, formulas, tables, rules, footnotes.
+// - In a callout another kind takes the place of its own; that is all that is written.
 // - A line with new marks is parsed again and compared with what it should read, letter by letter; one that can't be
 //   made so stays as it was. Blocks get the blank lines they need to be what they are.
 import Foundation
@@ -58,7 +59,7 @@ func formatted(_ p: ParsedText, _ at: Place, _ f: Format) -> Bool {
     }
     return some
   case .codeBlock: return at.cell == nil && p.lines[p.lineIndex(at: at.selection.location)].block.map { if case .fence = p.blocks[$0].kind { return true }; return false } == true
-  case .callout(let k): return at.cell == nil && p.lines[p.lineIndex(at: at.selection.location)].block.map { if case .quote(k, _) = p.blocks[$0].kind { return true }; return false } == true
+  case .callout(let k): return calloutAt(p, at)?.kind == k
   default: return false
   }
 }
@@ -674,13 +675,29 @@ private func bottom(_ p: ParsedText, _ at: Place) -> Int {
   return p.lines[i].block.map { p.blocks[$0].lines.upperBound - 1 } ?? i
 }
 
+/// The callout all of the selection is in: its kind, and where that is written.
+private func calloutAt(_ p: ParsedText, _ at: Place) -> (kind: String, word: NSRange)? {
+  let some = picked(p, at.selection)
+  guard at.cell == nil, let b = p.lines[some.lowerBound].block, p.lines[some.upperBound - 1].block == b, case .quote(let k?, _) = p.blocks[b].kind, let mark = p.lines[p.blocks[b].lines.lowerBound].callout else { return nil }
+  return (k, NSRange(location: p.starts[p.blocks[b].lines.lowerBound] + mark.location + 2, length: k.utf16.count))
+}
+private func recalled(_ p: ParsedText, _ at: Place, _ c: (kind: String, word: NSRange), _ k: String) -> TableChange? {
+  if c.kind == k { return nil }
+  let by = k.utf16.count - c.word.length, end = NSMaxRange(c.word)
+  func moved(_ x: Int) -> Int { x >= end ? x + by : min(x, end + by) }
+  let a = moved(at.selection.location)
+  return TableChange(pieces: [.init(range: c.word, text: k.uppercased())], place: Place(selection: NSRange(location: a, length: moved(NSMaxRange(at.selection)) - a)))
+}
+
 private func block(_ p: ParsedText, _ at: Place, _ f: Format) -> TableChange? {
   switch f {
   case .math: return block(p, at, "$$\nE = mc^2\n$$", 3) { $0.kind == .math && $0.lines.count == 3 }
   case .diagram: return block(p, at, "```mermaid\nflowchart LR\n  开始 --> 结束\n```", 11) { $0.kind == .fence(lang: "mermaid") && $0.lines.count == 4 }
-  case .table: return block(p, at, "| 列 1 | 列 2 |\n| --- | --- |\n|  |  |", 2) { $0.kind == .table && $0.lines.count == 3 }
+  case .table: return block(p, at, "|  |  |\n| --- | --- |\n|  |  |", 2) { $0.kind == .table && $0.lines.count == 3 }
   case .rule: return block(p, at, "---\n", 4, nil)
-  case .callout(let k): return block(p, at, "> [!\(k.uppercased())]\n> ", k.utf16.count + 8) { $0.kind == .quote(callout: k, folded: false) && $0.lines.count == 2 }
+  case .callout(let k):
+    if let c = calloutAt(p, at) { return recalled(p, at, c, k) }
+    return block(p, at, "> [!\(k.uppercased())]\n> ", k.utf16.count + 8) { $0.kind == .quote(callout: k, folded: false) && $0.lines.count == 2 }
   case .codeBlock: return block(p, at, "```\n\n```", 4) { $0.kind == .fence(lang: "") && $0.lines.count == 3 }
   default: return nil
   }
@@ -741,7 +758,11 @@ private func noting(_ p: ParsedText, _ at: Place) -> TableChange? {
     (line, to) = (old, max(b.location, min(NSMaxRange(at.selection) - start, NSMaxRange(b))))
   }
   // (the last line may be an empty one: with the note in it, it isn't any more)
-  let i = p.lineIndex(at: start), tail = (i == p.lines.count - 1 || s.character(at: s.length - 1) != 0x0A ? "\n" : "") + note + ": "
+  let i = p.lineIndex(at: start), end = p.lines.count - 1, free = i != end && p.lines[end].length == 0, above = p.lines[free ? end - 1 : end]
+  // an empty line before it, unless there is one, or another note
+  var apart = true
+  if case .footnote = above.kind { apart = above.quote != nil } else if above.kind == .blank, above.quote == nil { apart = i == (free ? end - 1 : end) }
+  let tail = (free ? "" : "\n") + (apart ? "\n" : "") + note + ": "
   // (in what has no footnotes, a code or an address: behind it)
   for to in [to] + xs.filter({ $0.range.location < to && to < NSMaxRange($0.range) }).map({ NSMaxRange($0.range) }) {
     let new = line.replacingCharacters(in: NSRange(location: to, length: 0), with: note) as NSString

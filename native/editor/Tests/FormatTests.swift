@@ -255,12 +255,57 @@ func registerFormatTests() {
   check("format: blocks") {
     for (was, f, want) in [
       ("甲¦\n乙", .math, "甲\n$$\n¦E = mc^2\n$$\n乙"), ("甲\n¦", .math, "甲\n$$\n¦E = mc^2\n$$"), ("甲¦\n乙", .diagram, "甲\n```mermaid\n¦flowchart LR\n  开始 --> 结束\n```\n乙"),
-      ("甲¦\n乙", .table, "甲\n| ¦列 1 | 列 2 |\n| --- | --- |\n|  |  |\n乙"), ("甲¦\n乙", .rule, "甲\n---\n¦\n乙"), ("甲¦\n乙", .callout("tip"), "甲\n> [!TIP]\n> ¦\n乙"), ("> 甲¦\n乙", .callout("note"), "> 甲\n\n> [!NOTE]\n> ¦\n乙"), ("¦\n> 甲", .callout("note"), "> [!NOTE]\n> ¦\n\n> 甲"),
+      ("甲¦\n乙", .table, "甲\n| ¦ |  |\n| --- | --- |\n|  |  |\n乙"), ("甲¦\n乙", .rule, "甲\n---\n¦\n乙"), ("甲¦\n乙", .callout("tip"), "甲\n> [!TIP]\n> ¦\n乙"), ("> 甲¦\n乙", .callout("note"), "> 甲\n\n> [!NOTE]\n> ¦\n乙"), ("¦\n> 甲", .callout("note"), "> [!NOTE]\n> ¦\n\n> 甲"),
       ("¦", .codeBlock, "```\n¦\n```"), ("甲¦\n乙", .codeBlock, "```\n甲¦\n```\n乙"), ("‹甲\n乙›\n丙", .codeBlock, "```\n甲\n乙¦\n```\n丙"), ("```\n甲¦\n```", .codeBlock, nil), ("```\n甲¦\n```\n乙", .rule, "```\n甲\n```\n---\n¦\n乙"),
       ("‹甲\n```\n乙\n```›", .codeBlock, "````\n甲\n```\n乙\n```¦\n````"),
-      ("甲¦乙\n丙", .footnote, "甲[^1]乙\n丙\n[^1]: ¦"), ("甲[^3]¦\n\n[^3]: 乙\n", .footnote, "甲[^3][^4]\n\n[^3]: 乙\n[^4]: ¦"), ("甲¦", .footnote, "甲[^1]\n[^1]: ¦"), ("甲\n¦", .footnote, "甲\n[^1]\n[^1]: ¦"), ("¦", .footnote, "[^1]\n[^1]: ¦"), ("甲¦\n", .footnote, "甲[^1]\n[^1]: ¦"), ("> ¦", .footnote, "> [^1]\n[^1]: ¦"), ("`甲¦乙`丙", .footnote, "`甲乙`[^1]丙\n[^1]: ¦"), ("```\n甲¦\n```", .footnote, nil),
+      ("甲¦乙\n丙", .footnote, "甲[^1]乙\n丙\n\n[^1]: ¦"), ("甲[^3]¦\n\n[^3]: 乙\n", .footnote, "甲[^3][^4]\n\n[^3]: 乙\n[^4]: ¦"), ("甲¦", .footnote, "甲[^1]\n\n[^1]: ¦"), ("甲\n¦", .footnote, "甲\n[^1]\n\n[^1]: ¦"), ("¦", .footnote, "[^1]\n\n[^1]: ¦"), ("甲¦\n", .footnote, "甲[^1]\n\n[^1]: ¦"), ("> ¦", .footnote, "> [^1]\n\n[^1]: ¦"), ("`甲¦乙`丙", .footnote, "`甲乙`[^1]丙\n\n[^1]: ¦"),
+      // an empty line there already, or another note: none more
+      ("甲¦\n\n", .footnote, "甲[^1]\n\n[^1]: ¦"), ("甲¦\n  ", .footnote, "甲[^1]\n  \n[^1]: ¦"), ("甲\n¦\n", .footnote, "甲\n[^1]\n\n[^1]: ¦"), ("甲¦\n\n[^1]: 乙", .footnote, "甲[^2]\n\n[^1]: 乙\n[^2]: ¦"), ("[^1]: 甲¦", .footnote, "[^1]: 甲[^2]\n[^2]: ¦"), ("甲¦\n> ", .footnote, "甲[^1]\n> \n\n[^1]: ¦"), ("甲¦\n```\n码\n```", .footnote, "甲[^1]\n```\n码\n```\n\n[^1]: ¦"), ("```\n甲¦\n```", .footnote, nil),
       ("甲‹乙›丙", .insert(":pm-cat:"), "甲:pm-cat:¦丙"), ("甲¦", .insert("[[乙|丙]]"), "甲[[乙|丙]]¦"),
     ] as [(String, Format, String?)] { try run(was, f, want) }
+  }
+  check("format: a box is made another kind, not one more") {
+    for (was, k, want) in [
+      ("甲\n> [!NOTE]\n> 乙¦丙\n丁", "tip", "甲\n> [!TIP]\n> 乙¦丙\n丁"), ("> [!tip]- 甲¦\n> - 乙", "important", "> [!IMPORTANT]- 甲¦\n> - 乙"), ("> [!NOTE] ‹甲\n> 乙›\n丙", "caution", "> [!CAUTION] ‹甲\n> 乙›\n丙"), ("> [!IMPORTANT]\n> ‹甲\n›丙", "tip", "> [!TIP]\n> ‹甲\n›丙"),
+      ("¦> [!WARNING]\n> 甲", "tip", "¦> [!TIP]\n> 甲"), (">[!NOTE]\n>\n> 甲¦\n\n> [!NOTE]\n> 乙", "tip", ">[!TIP]\n>\n> 甲¦\n\n> [!NOTE]\n> 乙"),
+      // with code, a formula, another quote in it
+      ("> [!NOTE]\n> ```\n> 甲¦\n> ```", "tip", "> [!TIP]\n> ```\n> 甲¦\n> ```"), ("> [!NOTE]\n> > 甲¦", "tip", "> [!TIP]\n> > 甲¦"),
+      // the same one, lower case or not
+      ("> [!NOTE]\n> 甲¦", "note", nil), ("> [!note] 甲¦", "note", nil), ("> [!NOTE]\n> ‹甲\n›乙", "note", nil),
+      // in none, or only partly in one: a new one
+      ("> 甲¦", "tip", "> 甲\n\n> [!TIP]\n> ¦"), ("> [!NOTE]\n> ‹甲\n乙›", "tip", "> [!NOTE]\n> 甲\n乙\n> [!TIP]\n> ¦"),
+    ] as [(String, String, String?)] { try run(was, .callout(k), want) }
+    // the row of what it is is marked, for all that is selected
+    for (was, on) in [("> [!NOTE]\n> 甲¦", "note"), ("> [!note]\n> ‹甲\n›乙", "note"), ("> [!TIP] ¦", "tip"), ("> [!TIP]\n> ‹甲\n乙›", nil), ("‹甲\n> [!TIP]\n> 乙›", nil), ("> 甲¦", nil), ("甲¦", nil)] as [(String, String?)] {
+      let r = rig(was)
+      for (_, k) in FormatMenus.callouts {
+        try equal(r.editor.isOn(.callout(k)), k == on, "\(k) at \(was.debugDescription)")
+        try expect(r.editor.canFormat(.callout(k)), "\(k) at \(was.debugDescription)")
+      }
+    }
+    // composed in it: that is written first
+    let r = rig("> [!NOTE]\n> 甲¦")
+    r.compose("wen")
+    r.editor.format(.callout("tip"))
+    try equal(shown(r.d, r.t.caret), "> [!TIP]\n> 甲wen¦")
+    try r.check("composed")
+    r.undo()
+    try equal(r.d.string, "> [!NOTE]\n> 甲wen")
+  }
+  check("format: a new table is empty, its head too, and is written in from there") {
+    let r = rig("甲¦")
+    press(r, "t", [.command, .option], 17)
+    try equal(shown(r.d, r.t.caret), "甲\n| ¦ |  |\n| --- | --- |\n|  |  |")
+    try equal(r.t.caret.cell, CellPlace(table: 2, row: 0, column: 0))
+    try expect(r.window.firstResponder === r.cell, "the keyboard is in it")
+    try equal(r.editor.tables.grids[0].shape.words, [["", ""], ["", ""]])
+    r.type("名")
+    r.key(#selector(NSResponder.insertTab(_:)))
+    r.word("shu", "数")
+    try equal(r.d.string, "甲\n| 名 | 数 |\n| --- | --- |\n|  |  |")
+    try r.check("written in")
+    for _ in 0..<3 { r.undo() }
+    try equal(shown(r.d, r.t.caret), "甲¦")
   }
   check("format: in a table") {
     let rest = "\n| --- | --- |\n| 丙 | 丁 |", table = { (s: String) in s + rest }
@@ -271,10 +316,11 @@ func registerFormatTests() {
       ("| 甲¦ | 乙 |", .insert("[[念念不忘/a|b]]"), "| 甲[[念念不忘/a\\|b]]¦ | 乙 |"), ("| ‹甲› | 乙 |", .insert(":pm-cat:"), "| :pm-cat:¦ | 乙 |"),
       ("| 甲¦ | 乙 |", .heading(1), nil), ("| 甲¦ | 乙 |", .list, nil), ("| 甲¦ | 乙 |", .quote, nil),
     ] as [(String, Format, String?)] { try run(table(was), f, want.map(table)) }
-    for (f, block) in [(.math, "$$\n¦E = mc^2\n$$"), (.rule, "---\n¦"), (.callout("note"), "> [!NOTE]\n> ¦"), (.codeBlock, "```\n¦\n```"), (.table, "| ¦列 1 | 列 2 |\n| --- | --- |\n|  |  |")] as [(Format, String)] {
+    for (f, block) in [(.math, "$$\n¦E = mc^2\n$$"), (.rule, "---\n¦"), (.callout("note"), "> [!NOTE]\n> ¦"), (.codeBlock, "```\n¦\n```"), (.table, "| ¦ |  |\n| --- | --- |\n|  |  |")] as [(Format, String)] {
       try run(table("| 甲¦ | 乙 |") + "\n后", f, table("| 甲 | 乙 |") + "\n\n" + block + "\n后")
     }
-    try run(table("| 甲¦ | 乙 |") + "\n后", .footnote, table("| 甲[^1] | 乙 |") + "\n后\n[^1]: ¦")
+    try run(table("| 甲¦ | 乙 |") + "\n后", .footnote, table("| 甲[^1] | 乙 |") + "\n后\n\n[^1]: ¦")
+    try run(table("| 甲¦ | 乙 |"), .footnote, table("| 甲[^1] | 乙 |") + "\n\n[^1]: ¦")
     // right behind one, in the body: on a line of its own
     let b = Rig(table("| 甲 | 乙 |") + "\n后", at: table("| 甲 | 乙 |").utf16.count)
     if b.t.caret.cell == nil {
@@ -325,7 +371,7 @@ func registerFormatTests() {
   check("format: keys") {
     let digits: [UInt16] = [29, 18, 19, 20, 21, 23, 22]
     for cell in [false, true] {
-      for (c, flags, f) in [("b", .command, .bold), ("i", .command, .italic), ("u", .command, .underline), ("E", [.command, .shift], .strike), ("H", [.command, .shift], .highlight("")), ("C", [.command, .shift], .code), ("K", [.command, .shift], .link), ("L", [.command, .shift], .task)] as [(String, NSEvent.ModifierFlags, Format)] {
+      for (c, flags, f) in [("t", [.command, .option], .table), ("b", .command, .bold), ("i", .command, .italic), ("u", .command, .underline), ("E", [.command, .shift], .strike), ("H", [.command, .shift], .highlight("")), ("C", [.command, .shift], .code), ("K", [.command, .shift], .link), ("L", [.command, .shift], .task)] as [(String, NSEvent.ModifierFlags, Format)] {
         let was = cell ? "| ‹甲› |\n| --- |" : "‹甲›", r = rig(was), s = rig(was)
         var page = 0
         r.editor.shortcut = { _ in page += 1 }
@@ -429,7 +475,7 @@ func registerFormatTests() {
           let first = p.lineIndex(at: was.selection.location), last = p.lineIndex(at: NSMaxRange(was.selection)), end = p.lines.count - last - 1
           func words(_ s: ArraySlice<String>) -> [String] { s.map { $0.replacingOccurrences(of: "^([ >]*)[0-9]+", with: "$1", options: .regularExpression) } }
           let old = texts.last!.components(separatedBy: "\n"), new = r.d.string.components(separatedBy: "\n")
-          if f != .codeBlock || p.lines[first].block == nil { try equal(words(new[..<first]), words(old[..<first]), what) }
+          if f != .codeBlock && f != .callout("note") || p.lines[first].block == nil { try equal(words(new[..<first]), words(old[..<first]), what) }
           if f != .footnote, p.lines[last].block == nil { try equal(words(new.suffix(end)), words(old.suffix(end)), what) }
         }
         texts.append(r.d.string)
