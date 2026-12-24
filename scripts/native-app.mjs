@@ -1,13 +1,14 @@
 // Gate 6 of the native editor (docs/roadmap.md 2.2.0): in the packaged app, over made-up data, with real keys (Pomelo Keys).
 //   POMELO_DATA_DIR=<temp dir> POMELO_NATIVE=1, 见字如面 open on an article; then
 //   node scripts/native-app.mjs <temp dir> <article id> [rounds] [body|cell|sealed]
-// A round: ⌘K and Esc (light and dark change under it) · ⌘F, a letter, Esc · a letter, ⌘Z, ⇧⌘Z · the window's corner pulled.
+// A round: ⌘K and Esc (light and dark change under it) · ⌘F, a letter, Esc · a letter, ⌘Z, ⇧⌘Z · the window's bottom left corner pulled (Claude floats over the right one).
 // After each a letter is typed with nothing clicked: it must be where the caret was, once. Read from the data, never asked
 // of the app. `sealed`: the article is encrypted (its text can't be read here): letters for `rounds` × 10 s, and it must
 // still be open at the end (look at it).
 // The keyboard and the mouse are this script's while it runs. Exit 1 when a round failed.
 import { execFileSync } from "node:child_process";
 import { connect } from "node:net";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -38,11 +39,15 @@ const CODES = { a: 0, b: 11, c: 8, d: 2, f: 3, k: 40, m: 46, x: 7, z: 6, esc: 53
 const key = async (k, mods = "", wait = 60) => (await ask(`key ${CODES[k]} ${mods}`), await sleep(wait));
 
 /** The app's window (the biggest one), in points. */
-const [x, y, w, h] = execFileSync("swift", ["-e", `import AppKit
+const frame = `${tmpdir()}/pomelo-frame`;
+writeFileSync(`${frame}.swift`, `import AppKit
 let pids = NSRunningApplication.runningApplications(withBundleIdentifier: "${APP}").map { Int($0.processIdentifier) }
 let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
 let b = all.filter { pids.contains($0["kCGWindowOwnerPID"] as! Int) }.map { $0["kCGWindowBounds"] as! [String: Double] }.max { $0["Width"]! * $0["Height"]! < $1["Width"]! * $1["Height"]! }!
-print(b["X"]!, b["Y"]!, b["Width"]!, b["Height"]!)`]).toString().trim().split(" ").map(Number);
+print(b["X"]!, b["Y"]!, b["Width"]!, b["Height"]!)`);
+execFileSync("swiftc", [`${frame}.swift`, "-o", frame]);
+const bounds = () => execFileSync(frame).toString().trim().split(" ").map(Number);
+const [x, y, w, h] = bounds();
 
 await ask(`target ${APP}`);
 await ask("source com.apple.keylayout.ABC");
@@ -80,9 +85,11 @@ for (let n = 1; n <= Number(rounds); n++) {
     ["⌘F", "b", async () => { await key("f", "cmd", 200); await key("x", "", 120); await key("esc", "", 200); }],
     ["撤销", "", async () => { await key("c"); await key("z", "cmd"); await key("z", "cmd,shift"); }, "c"],
     ["缩放", "d", async () => {
-      const by = n % 2 ? -90 : 90, from = n % 2 ? 0 : -90;
-      await ask(`drag ${x + w - 3 + from} ${y + h - 3 + from} ${x + w - 3 + from + by} ${y + h - 3 + from + by} 8`);
-      await sleep(200);
+      const [x, y, w, h] = bounds(), by = w > 1080 ? -90 : 90;
+      await ask(`drag ${x + 4} ${y + h - 4} ${x + 4 - by} ${y + h - 4 + by} 8`);
+      for (let i = 0; i < 30 && bounds()[2] === w; i++) await sleep(50);
+      await sleep(150);
+      if (bounds()[2] === w) throw new Error("窗口没有变大小");
     }],
   ];
   for (const [what, letter, run, done] of steps) {

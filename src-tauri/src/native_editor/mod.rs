@@ -399,6 +399,7 @@ extern "C" fn due(no: u64) {
     if let Some(app) = APP.get() {
         std::thread::spawn(move || {
             SESSION.with(no, (), |o| if !o.conflicted() { o.due(&app.state(), &Native, app); });
+            watch(app.clone());
         });
     }
 }
@@ -504,7 +505,12 @@ pub async fn native_drop(open: u64) -> Result<(), String> {
 }
 #[tauri::command]
 pub async fn native_refresh(app: AppHandle, open: u64) -> Result<(), String> {
-    worker(move || SESSION.refresh(&app.state(), &Native, &app, open)).await?
+    worker(move || {
+        let out = SESSION.refresh(&app.state(), &Native, &app, open);
+        // (encrypted while it was open)
+        watch(app);
+        out
+    }).await?
 }
 #[tauri::command]
 pub async fn native_resolve(app: AppHandle, open: u64, mine: bool) -> Result<&'static str, String> {

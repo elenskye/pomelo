@@ -57,6 +57,7 @@
 
 ## 升级测试（装正式版前做）
 
+- 打包版设了 `POMELO_DATA_DIR` 就不碰真的钥匙串（`secure.rs`：没有 Touch ID、主密码的钥匙不存进去），能放心试芝麻开门和加密。
 - 先在正式版二进制里 `grep -c -a` 各 migration 的特征 SQL，确定它在哪个版本（不读真实数据目录；`youzi.db` 的升级脚本也要查）。
 - 在临时目录里用 `sqlite3` 依次执行到那个版本的 migration、`PRAGMA user_version=<版本>`、插几条会被新 migration 改动的数据，再照「真实窗口」打开新打包的 App，检查版本号、`backups/` 里的「升级前」备份和数据。
 - 没有新 migration 时（只改了数据文件格式或记录的 JSON 形状）：确认二进制里已有全部 migration，用单元测试读旧形状的记录，再用临时目录打开新 App，确认能启动、版本号不变、数据没被改。
