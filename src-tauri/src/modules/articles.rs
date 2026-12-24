@@ -1078,6 +1078,9 @@ pub fn articles_empty_trash(state: State<AppState>) -> Result<usize, String> {
 #[tauri::command]
 pub fn article_lock(state: State<AppState>, id: i64, lock: bool) -> Result<Article, String> {
     let key = state.vault_key().map_err(|_| "先用 Touch ID 打开芝麻开门".to_string())?;
+    if lock {
+        state.search.unwiped()?;
+    }
     state.with_no_undo_of("articles", id, |c| set_locked(c, id, lock, &key))
 }
 #[tauri::command]

@@ -123,6 +123,20 @@ impl Derived {
     }
 }
 
+/// Writes the whole database anew and empties its WAL: nothing deleted or overwritten before can be read from the
+/// files. Its contents stay as they are. An error when another connection is reading (try again later).
+pub fn wipe(c: &Connection) -> Result<(), String> {
+    let err = |e: rusqlite::Error| e.to_string();
+    // (the App waits for this lock: a reader isn't waited for long)
+    c.busy_timeout(std::time::Duration::from_millis(200)).map_err(err)?;
+    let done = c.execute_batch("VACUUM;").and_then(|_| c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0)));
+    c.busy_timeout(std::time::Duration::from_secs(5)).map_err(err)?;
+    match done.map_err(err)? {
+        0 => Ok(()),
+        _ => Err("数据库正在被读".into()),
+    }
+}
+
 /// Deletes a database file and its WAL files.
 pub fn remove_files(path: &Path) {
     for p in [path.to_path_buf(), path.with_extension("db-wal"), path.with_extension("db-shm")] {

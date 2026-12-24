@@ -10,6 +10,7 @@
 //!   (embed.rs `Space`: model id, dimension, `text::CHUNKS`). Once complete, other spaces' vectors and other
 //!   models' memory vectors are dropped; memory vectors refill when memories are next picked.
 //! - search.db deleted while running: opened again empty (= rebuild).
+//! - Encrypted articles: what they said before is wiped from the files of pomelo.db and search.db (`wipe_sealed`).
 
 use super::sources::{self, Db, Row, SOURCES};
 use super::store;
@@ -68,6 +69,8 @@ pub struct Search {
     fill_lock: tokio::sync::Mutex<()>,
     /// After a failed start or fill, background filling waits until then.
     retry_at: Mutex<Option<std::time::Instant>>,
+    /// Same for `wipe_sealed`.
+    wipe_at: Mutex<Option<std::time::Instant>>,
 }
 
 /// A doc that needs vectors.
@@ -100,6 +103,7 @@ impl Search {
             status: Mutex::new(IndexStatus { error, ..IndexStatus::default() }),
             fill_lock: tokio::sync::Mutex::new(()),
             retry_at: Mutex::new(None),
+            wipe_at: Mutex::new(None),
         }
     }
 
@@ -190,6 +194,49 @@ impl Search {
             }
         }
         Ok(())
+    }
+
+    // ----- encrypted articles -----
+
+    /// An article is about to be encrypted: the files are to be wiped after it, also when it was encrypted before.
+    pub fn unwiped(&self) -> Result<(), String> {
+        self.with_db(|c| c.execute("DELETE FROM meta WHERE key = 'wiped'", []).map(|_| ()).map_err(err))
+    }
+
+    /// SQLite leaves what was deleted or overwritten in its files. Once the index let go of the encrypted articles (after
+    /// a sync), both databases are written anew when one is encrypted that wasn't at the last wipe (`meta.wiped`: their
+    /// ids; none = never wiped). Backups are left alone. Returns whether it did.
+    fn wipe_sealed(&self, st: &AppState) -> Result<bool, String> {
+        if self.wipe_at.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| std::time::Instant::now() < t) {
+            return Ok(false);
+        }
+        let sealed = st.with_db(|c| {
+            let mut q = c.prepare("SELECT id FROM articles WHERE sealed IS NOT NULL ORDER BY id").map_err(err)?;
+            let ids = q.query_map([], |r| r.get::<_, i64>(0)).map_err(err)?.collect::<Result<Vec<_>, _>>().map_err(err)?;
+            Ok(ids)
+        })?;
+        let now = sealed.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let was = self.with_db(|c| store::meta(c, "wiped"))?;
+        if was.as_deref() == Some(now.as_str()) {
+            return Ok(false);
+        }
+        let known: HashSet<&str> = was.as_deref().unwrap_or_default().split(',').collect();
+        let due = !sealed.is_empty() && (was.is_none() || now.split(',').any(|id| !known.contains(id)));
+        if due {
+            let done = st.with_db(|c| crate::db::wipe(c)).and_then(|_| {
+                self.with_db(|c| {
+                    // (the word index keeps the words of deleted docs until its parts are merged)
+                    c.execute("INSERT INTO docs_fts (docs_fts) VALUES ('optimize')", []).map_err(err)?;
+                    crate::db::wipe(c)
+                })
+            });
+            if done.is_err() {
+                *self.wipe_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now() + Duration::from_secs(60));
+            }
+            done?;
+        }
+        self.with_db(|c| store::set_meta(c, "wiped", &now))?;
+        Ok(due)
     }
 
     // ----- vectors -----
@@ -479,7 +526,15 @@ async fn tick(app: &AppHandle, first: bool) -> bool {
         }
     };
     let app2 = app.clone();
-    let synced = tauri::async_runtime::spawn_blocking(move || app2.state::<AppState>().search.sync_changed()).await.map_err(|e| e.to_string()).and_then(|r| r);
+    let synced = tauri::async_runtime::spawn_blocking(move || {
+        let st = app2.state::<AppState>();
+        let any = st.search.sync_changed()?;
+        if let Err(e) = st.search.wipe_sealed(&st) {
+            eprintln!("wiping after encryption failed: {e}");
+        }
+        Ok(any)
+    })
+    .await.map_err(|e| e.to_string()).and_then(|r| r);
     match &synced {
         Err(e) => s.set_status(|x| x.error = Some(format!("搜索索引没能更新：{e}"))),
         Ok(_) if s.status().error.as_deref().is_some_and(|e| e.starts_with("搜索索引没能更新")) => s.set_status(|x| x.error = None),
@@ -603,5 +658,65 @@ mod tests {
         save_vectors(&s, &m, &d, &[vectors::quantize(&[1.0, 0.0]), vectors::quantize(&[0.0, 1.0])]).unwrap();
         let flat = load(&s, &m).unwrap();
         assert_eq!(flat.len(), 2);
+    }
+
+    /// What the files of the two databases hold, as text.
+    fn on_disk(dir: &Path, word: &str) -> Vec<String> {
+        std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).filter(|p| p.is_file()).filter(|p| std::fs::read(p).unwrap().windows(word.len()).any(|w| w == word.as_bytes())).map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn what_an_encrypted_article_said_before_is_gone_from_the_files() {
+        use crate::modules::{articles, vault};
+        let dir = crate::db::tests::temp_dir("wipe");
+        let st = AppState::init(DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
+        let s = &st.search;
+        let key = vault::test_key();
+        let write = |text: &str| st.with_db(|c| articles::create(c, articles::Patch { content: Some(text.into()), ..Default::default() })).unwrap().id;
+        let seal = |id: i64, lock: bool| {
+            s.unwiped().unwrap();
+            st.with_no_undo_of("articles", id, |c| articles::set_locked(c, id, lock, &key)).unwrap();
+        };
+        let round = || {
+            s.sync_changed().unwrap();
+            s.wipe_sealed(&st).unwrap()
+        };
+        let long = "zanzibarish 说过的话。".repeat(600);
+        let (id, open) = (write(&format!("# 信\n{long}")), write("# 开着的\nkilimanjaro 照样搜得到"));
+        // nothing encrypted: nothing to do
+        assert!(!round());
+        st.with_db(|c| articles::update(c, id, articles::Patch { content: Some(format!("# 信\n{long}又写")), ..Default::default() }, None)).unwrap();
+        s.sync_changed().unwrap();
+        seal(id, true);
+        assert!(!on_disk(&dir, "zanzibarish").is_empty()); // (else this test says nothing)
+        assert!(round());
+        assert_eq!(on_disk(&dir, "zanzibarish"), Vec::<String>::new());
+        // the rest is as it was, and one wipe is enough
+        assert_eq!(st.with_db(|c| articles::get(c, id, Some(&key))).unwrap().content, format!("# 信\n{long}又写"));
+        assert_eq!(st.with_db(|c| articles::get(c, open, None)).unwrap().content, "# 开着的\nkilimanjaro 照样搜得到");
+        assert_eq!(s.with_db(|c| Ok(fts(c, "kilimanjaro"))).unwrap(), [open]);
+        assert!(!round());
+        // written while encrypted: no wipe needed, nothing of it on disk
+        st.with_db(|c| articles::update(c, id, articles::Patch { content: Some("# 信\nmadagascarish".into()), ..Default::default() }, Some(&key))).unwrap();
+        assert!(!round());
+        assert_eq!(on_disk(&dir, "madagascarish"), Vec::<String>::new());
+        // opened and encrypted again between two rounds
+        seal(id, false);
+        seal(id, true);
+        assert!(round());
+        assert_eq!(on_disk(&dir, "madagascarish"), Vec::<String>::new());
+        // someone reading the database: it is done later
+        let reader = Connection::open(dir.join("pomelo.db")).unwrap();
+        reader.execute_batch("BEGIN; SELECT count(*) FROM articles;").unwrap();
+        let _: i64 = reader.query_row("SELECT count(*) FROM articles", [], |r| r.get(0)).unwrap();
+        s.unwiped().unwrap();
+        assert!(s.wipe_sealed(&st).is_err());
+        assert!(!s.wipe_sealed(&st).unwrap());
+        drop(reader);
+        *s.wipe_at.lock().unwrap() = None;
+        assert!(s.wipe_sealed(&st).unwrap());
+        // encrypted before this version wiped anything (no `wiped`): the first round does it
+        s.unwiped().unwrap();
+        assert!(round());
     }
 }
