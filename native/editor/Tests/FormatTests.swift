@@ -221,7 +221,8 @@ func registerFormatTests() {
       for f in [Format.bold, .wiki, .code, .highlight("")] {
         let r = Rig(text)
         r.editor.tables.go(CellPlace(table: 0, row: 0, column: 0))
-        func time(_ run: () -> Void) -> Double { let from = Date(); run(); return Date().timeIntervalSince(from) }
+        // (this thread's own: other programs have the machine too)
+        func time(_ run: () -> Void) -> Double { let from = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); run(); return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - from) / 1e9 }
         let made = time { r.editor.format(f) }, now = r.d.string, back = time { r.undo() }, again = time { r.redo() }
         try expect((now == text) == (what == "links" && f == .wiki) && same(r.d.string, now), "\(what), \(f)")
         if ProcessInfo.processInfo.environment["PM_TIMES"] != nil { print("\(what), \(f): " + [made, back, again].map { "\(Int($0 * 1000)) ms" }.joined(separator: ", ")) }
