@@ -156,6 +156,17 @@ struct Styler {
       paint(r) { $0[.foregroundColor] = theme.link; $0[.underlineStyle] = NSUnderlineStyle.single.rawValue; $0[.underlineColor] = theme.link.withAlphaComponent(0.45); $0[.pmLink] = LinkMark(target) }
     }
 
+    /// The words of a `[[…]]`: grey when there is no such thing; how the note begins, for the mouse. True: there is none.
+    func names(_ x: Inline, _ target: String) -> Bool {
+      let known = drawings?.linked(target), gone = known?.gone == true
+      paint(x.content) {
+        $0[.foregroundColor] = gone ? theme.muted : theme.pomelo
+        $0[.pmLink] = LinkMark(.wiki(target))
+        if let h = known?.hint { $0[.toolTip] = h }
+      }
+      return gone
+    }
+
     func style(_ x: Inline) {
       let shown = shows(x.range)
       var marks = x.marks
@@ -194,17 +205,19 @@ struct Styler {
         }
       case .autolink(let href), .url(let href): link(x.content, .url(href.hasPrefix("www.") ? "https://" + href : href))
       case .wiki(let target, nil):
-        paint(x.content) { $0[.foregroundColor] = theme.pomelo; $0[.pmLink] = LinkMark(.wiki(target)) }
-        let chip = Patch(theme.pomelo.withAlphaComponent(0.09), radius: shown ? 4 : 7)
+        let gone = names(x, target)
+        let chip = Patch(gone ? theme.muted.withAlphaComponent(theme.muted.alphaComponent * 0.08) : theme.pomelo.withAlphaComponent(0.09), radius: shown ? 4 : 7)
         if shown { paint(x.content) { $0[.pmPatch] = chip }; break }
         // the module's name is a mark, its sticker stands in front
         let (module, prefix) = linkModule(target)
         let named = prefix > 0 && text(x.content).hasPrefix((target as NSString).substring(to: prefix))
         let front = NSRange(location: x.range.location, length: x.content.location + (named ? prefix : 0) - x.range.location)
-        paint(NSRange(location: front.location, length: NSMaxRange(x.content) - front.location)) { $0[.pmPatch] = chip }
+        let hint = drawings?.linked(target)?.hint
+        paint(NSRange(location: front.location, length: NSMaxRange(x.content) - front.location)) { $0[.pmPatch] = chip; if let hint { $0[.toolTip] = hint } }
         if drawn(front, .mark("module/\(module)"), "", gap: (theme.size * 0.2).rounded()) { marks.removeFirst() } else { mark(front, shown: false) }
       case .wiki(let target, _):
-        paint(x.content) { $0[.foregroundColor] = theme.pomelo; $0[.underlineStyle] = NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue; $0[.underlineColor] = theme.pomelo; $0[.pmLink] = LinkMark(.wiki(target)) }
+        let ink = names(x, target) ? theme.muted : theme.pomelo
+        paint(x.content) { $0[.underlineStyle] = NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue; $0[.underlineColor] = ink }
       case .footnote: paint(x.content) { $0[.foregroundColor] = theme.link; $0[.font] = theme.body(theme.size * 0.7); $0[.baselineOffset] = (theme.size * 0.36).rounded() }
       case .tag(let name):
         var name = name

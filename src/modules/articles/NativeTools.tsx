@@ -12,7 +12,7 @@ import type { Anchor } from "@/shared/fit";
 import { handNs } from "@/shared/hand";
 import { ClipBox } from "@/shared/links/ClipBox";
 import { LinkPicker, linkable, linkText } from "@/shared/links/LinkPicker";
-import { escapeName, linksApi } from "@/shared/links/links";
+import { dayText, escapeName, linksApi } from "@/shared/links/links";
 import { markSvg } from "@/shared/marks";
 import { articlesApi } from "./api";
 import type { EditorProps } from "./Editor";
@@ -91,9 +91,9 @@ export function NativeTools(props: { open: number; editor: EditorProps; id: () =
       else runAssist({ mode: "continue", from: [a.to, a.to], text: a.before ?? "", after: a.after ?? "" }, a);
     },
     suggest: (s) => {
-      const answer = (items: { title: string; mark: string | null; insert: string }[]) => void send({ act: "suggested", no: s.no, items }).catch(console.error);
+      const answer = (items: { title: string; mark: string | null; insert: string; meta?: string | null }[]) => void send({ act: "suggested", no: s.no, items }).catch(console.error);
       if (s.what === "link") {
-        void linksApi.suggest(s.query, hidden, p.article ? ["articles", p.article.id] : null).then((r) => answer(r.map((t) => ({ title: t.title, mark: t.module, insert: t.target })))).catch(() => answer([]));
+        void linksApi.suggest(s.query, hidden, p.article ? ["articles", p.article.id] : null).then((r) => answer(r.map((t) => ({ title: t.title || "无标题", mark: t.module, insert: t.target, meta: (t.module === "articles" || t.module === "notes" ? dayText(t.date) : t.meta) || null })))).catch(() => answer([]));
         return;
       }
       const q = s.query, low = q.toLowerCase();

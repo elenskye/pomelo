@@ -60,7 +60,6 @@ final class TableGrid: NSView {
     for w in shape.widths { xs.append(xs.last! + w) }
     for h in shape.heights { ys.append(ys.last! + h) }
     scroll(to: offset, reposition: false)
-    needsDisplay = true
   }
   var fullWidth: CGFloat { xs.last! + 1 }
   var maxOffset: CGFloat { max(0, fullWidth - bounds.width) }
@@ -75,7 +74,36 @@ final class TableGrid: NSView {
     bar.knobProportion = min(1, bounds.width / fullWidth)
     bar.doubleValue = maxOffset > 0 ? offset / maxOffset : 0
     needsDisplay = true
+    placeTips()
     if reposition { tables.positionCell() }
+  }
+
+  /// Where a note's link is drawn, and how that note begins: the words here are in no text view that would tell the mouse.
+  private(set) var tips: [Tip] = []
+  struct Tip: Equatable { var rect: NSRect, words: NSString }
+  private func placeTips() {
+    let links = tables.body.drawings.links
+    var now: [Tip] = []
+    if links.contains(where: { $0.value.hint != nil }) {
+      func hinted(_ x: Inline) -> Bool { if case .wiki(let t, _) = x.kind { return links[linkKey(t)]?.hint != nil }; return x.children.contains(where: hinted) }
+      for (r, row) in shape.cells.enumerated() {
+        for (c, cell) in row.enumerated() where cell.inlines.contains(where: hinted) {
+          guard let l = laid(r, c), let box = rect(r, c) else { continue }
+          l.storage.enumerateAttribute(.toolTip, in: NSRange(location: 0, length: l.storage.length)) { v, at, _ in
+            guard let v = v as? String else { return }
+            l.layout.enumerateEnclosingRects(forGlyphRange: l.layout.glyphRange(forCharacterRange: at, actualCharacterRange: nil), withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: l.container) { q, _ in
+              let seen = q.offsetBy(dx: box.minX + Self.pad, dy: box.minY + 3).intersection(self.bounds)
+              if !seen.isEmpty { now.append(Tip(rect: seen, words: v as NSString)) }
+            }
+          }
+        }
+      }
+    }
+    guard now != tips else { return }
+    removeAllToolTips()
+    // (nobody but `tips` keeps the words)
+    tips = now
+    for t in tips { addToolTip(t.rect, owner: t.words, userData: nil) }
   }
   @objc private func scrolled(_ sender: NSScroller) { scroll(to: sender.doubleValue * maxOffset) }
   func reveal(_ c: CellPlace) {
@@ -185,7 +213,7 @@ final class TableGrid: NSView {
   }
   func pointer(at p: NSPoint, command: Bool = false) -> NSCursor {
     if tables.body.isEditable, line(at: p.x) != nil { return .resizeLeftRight }
-    return link(at: p, command: command) != nil || pencil(at: p) != nil ? .pointingHand : .iBeam
+    return link(at: p, command: command).map { !tables.body.drawings.gone($0) } == true || pencil(at: p) != nil ? .pointingHand : .iBeam
   }
   override func cursorUpdate(with event: NSEvent) { pointer(at: convert(event.locationInWindow, from: nil), command: event.modifierFlags.contains(.command)).set() }
   override func mouseMoved(with event: NSEvent) { cursorUpdate(with: event) }

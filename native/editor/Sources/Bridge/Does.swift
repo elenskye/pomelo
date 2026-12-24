@@ -5,7 +5,7 @@ import AppKit
 private struct Asked: Decodable {
   struct Item: Decodable {
     /// links: a `Backlink`. suggested: a `Suggestion`.
-    var module: String?, id: Int?, title: String, date: String?, mark: String?, insert: String?
+    var module: String?, id: Int?, title: String, date: String?, mark: String?, insert: String?, meta: String?
   }
   var act: String
   /// links: what links here. suggested: what it could become, for `no`.
@@ -20,6 +20,11 @@ private struct Asked: Decodable {
   var mode: String?, assist: Bool?
   /// write: these words over from..<to, if the text is still `rev`; `pick`: they stay selected.
   var from, to, rev: Int?, text: String?, pick: Bool?
+  /// files: let go of beside the text.
+  var paths: [String]?
+  /// things: what the article's links name (`targets`), those that were found and those that weren't.
+  var things: [Thing]?
+  struct Thing: Decodable { var to: String, gone: Bool, hint: String? }
 }
 
 /// → JSON (malloc'd), or null.
@@ -42,10 +47,16 @@ func editorDo(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ given: UnsafePoint
   case "bar":
     h.editor.assistOn = a.assist ?? false
     h.editor.barMode = a.mode.flatMap(BarMode.init) ?? .none
-  case "suggested": h.suggested(a.no ?? 0, (a.items ?? []).map { Suggestion(title: $0.title, mark: $0.mark, insert: $0.insert ?? $0.title) })
+  case "suggested": h.suggested(a.no ?? 0, (a.items ?? []).map { Suggestion(title: $0.title, mark: $0.mark, insert: $0.insert ?? $0.title, meta: $0.meta) })
   case "write":
     guard let from = a.from, let to = a.to, from >= 0, from <= to, let rev = a.rev, let text = a.text else { return answer(false) }
     return answer(h.write(text, NSRange(location: from, length: to - from), rev, pick: a.pick ?? false))
+  case "files":
+    // (a name alone is a file the browser has, not one on this Mac)
+    let files = (a.paths ?? []).filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0) }
+    if !files.isEmpty { h.editor.add(.files(files)) }
+  case "targets": return strdup(String(decoding: (try? JSONEncoder().encode(h.aim())) ?? Data(), as: UTF8.self))
+  case "things": h.editor.text.drawings.learn(Dictionary((a.things ?? []).map { (linkKey($0.to), Linked(gone: $0.gone, hint: $0.hint)) }, uniquingKeysWith: { $1 }))
   default: break
   }
   return nil

@@ -36,6 +36,8 @@ final class EditorHost: NSView {
   var wonder: (no: Int, done: ([Suggestion]) -> Void)?
   /// What the page's boxes were asked for over, in the text as it is (Tools.swift): what they have goes there.
   var lent: [(revision: Int, place: Place)] = []
+  /// What the article links to, as the page was told last, and when to look whether that is still so (Tools.swift).
+  var aimed = Set<NSString>(), aiming: Timer?
   init(_ web: NSView, _ editor: EditorView) {
     (self.web, self.editor) = (web, editor)
     super.init(frame: .zero)
@@ -74,7 +76,7 @@ final class EditorHost: NSView {
     }
   }
   required init?(coder: NSCoder) { fatalError() }
-  deinit { if let watch { NSEvent.removeMonitor(watch) } }
+  deinit { aiming?.invalidate(); if let watch { NSEvent.removeMonitor(watch) } }
   func used(_ e: NSEvent) {
     guard open != 0, !isHidden, e.window != nil, e.window === window, e.timestamp - told >= 5 || e.timestamp < told else { return }
     let over = e.type == .keyDown ? (window?.firstResponder as? NSView)?.isDescendant(of: self) == true : bounds.contains(convert(e.locationInWindow, from: nil))
@@ -134,6 +136,9 @@ final class EditorHost: NSView {
     asked = [:]
     wonder = nil
     lent = []
+    aiming?.invalidate()
+    aimed = []
+    editor.text.drawings.forgetLinks()
     editor.dressed?.returned()
     editor.arrivals.clear()
     (editor.places.waiting, editor.places.short) = (nil, nil)

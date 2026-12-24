@@ -3,6 +3,22 @@
 // another title or address in a little box beside it (LinkBox.swift), and what comes back is one edit.
 import AppKit
 
+/// A target as it is looked up.
+func linkKey(_ target: String) -> NSString { trimJSSpace(target) as NSString }
+
+extension ParsedText {
+  /// What its `[[…]]` name, each once, in the order they stand (a note set in on a line of its own looks after itself).
+  var targets: [String] {
+    var out: [String] = [], seen = Set<NSString>()
+    func look(_ x: Inline) {
+      if case .wiki(let t, _) = x.kind, case let k = linkKey(t), k.length > 0, seen.insert(k).inserted { out.append(k as String) }
+      x.children.forEach(look)
+    }
+    for l in lines { l.inlines.forEach(look) }
+    return out
+  }
+}
+
 /// Followed until the button is up. False: it was dragged, the press selects.
 func pressed(_ e: NSEvent, in w: NSWindow?) -> Bool {
   guard let w else { return true }
@@ -11,6 +27,10 @@ func pressed(_ e: NSEvent, in w: NSWindow?) -> Bool {
     if hypot(n.locationInWindow.x - e.locationInWindow.x, n.locationInWindow.y - e.locationInWindow.y) >= 3 { return false }
   }
   return true
+}
+
+extension Drawings {
+  func gone(_ t: LinkTarget) -> Bool { if case .wiki(let s) = t { return linked(s)?.gone == true }; return false }
 }
 
 extension EditorTextView {
@@ -30,7 +50,7 @@ extension EditorTextView {
     return linkRange(document.parsed, map.source(d))
   }
   /// The mouse is on something that a click opens.
-  func opens(at p: NSPoint, command: Bool) -> Bool { link(at: p, command: command) != nil || pencil(at: p) != nil || previewHit(p)?.opens != nil }
+  func opens(at p: NSPoint, command: Bool) -> Bool { link(at: p, command: command).map { !drawings.gone($0) } == true || pencil(at: p) != nil || previewHit(p)?.opens != nil }
 
   func clickLink(_ p: NSPoint, _ e: NSEvent? = nil, command: Bool = false) -> Bool {
     let target = link(at: p, command: command || e?.modifierFlags.contains(.command) == true), pencil = editLink == nil || !isEditable ? nil : pencil(at: p)

@@ -20,6 +20,29 @@ extension EditorHost {
       self.wonder = (self.wondered, done)
       self.say(["kind": "suggest", "no": self.wondered, "what": kind == .link ? "link" : "tag", "query": query])
     }
+    let stepped = editor.text.stepped
+    editor.text.stepped = { [weak self] in
+      stepped?($0)
+      if case .nothing = $0 { return }
+      self?.aimLater()
+    }
+  }
+
+  /// What the article links to now; the page looks it up (`things`) and is told when it is something else, a moment after
+  /// the last letter.
+  func aim() -> [String] {
+    let now = editor.document.parsed.targets
+    aimed = Set(now.map { $0 as NSString })
+    return now
+  }
+  private func aimLater() {
+    aiming?.invalidate()
+    aiming = Timer(timeInterval: 0.4, repeats: false) { [weak self] _ in
+      guard let self, self.open != 0 else { return }
+      let was = self.aimed, now = self.aim()
+      if self.aimed != was { self.say(["kind": "targets", "to": now]) }
+    }
+    RunLoop.main.add(aiming!, forMode: .common)
   }
   func suggested(_ no: Int, _ items: [Suggestion]) {
     guard let w = wonder, w.no == no else { return }

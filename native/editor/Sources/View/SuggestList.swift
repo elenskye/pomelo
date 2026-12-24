@@ -12,6 +12,8 @@ struct Suggestion: Equatable {
   var mark: String?
   /// What goes in, bare: the tag's name, the link's target.
   var insert: String
+  /// A soft line under it.
+  var meta: String?
 }
 
 /// Something being typed right before the caret, in a line (or a cell's words) up to there: from where on, what of it is there.
@@ -132,7 +134,7 @@ final class Suggests {
       e.addSubview(l, positioned: .above, relativeTo: nil)
       list = l
     }
-    list!.set(rows)
+    list!.set(rows, typing?.query ?? "")
     place()
   }
   /// Under the word it is for; away when that is no longer in the window.
@@ -203,7 +205,9 @@ final class SuggestList: BarCard {
   private var first = 0
   var picked: ((Suggestion) -> Void)?
   var sticker: ((String) -> NSImage?)?
-  private var high: CGFloat { rows.contains { $0.mark != nil } ? 32 : 28 }
+  /// What is typed: marked in the names of what can be linked to.
+  private var query = ""
+  private var high: CGFloat { rows.contains { $0.meta != nil } ? 46 : rows.contains { $0.mark != nil } ? 32 : 28 }
   private static let pad: CGFloat = 5
 
   init(theme: Theme) {
@@ -214,8 +218,13 @@ final class SuggestList: BarCard {
   }
   required init?(coder: NSCoder) { fatalError() }
 
-  func set(_ r: [Suggestion]) {
-    (rows, active, first) = (r, 0, 0)
+  func set(_ r: [Suggestion], _ q: String) {
+    (rows, active, first, query) = (r, 0, 0, trimJSSpace(q))
+  }
+  func hit(_ s: Suggestion) -> NSRange? {
+    guard s.mark != nil, !query.isEmpty else { return nil }
+    let r = (s.title as NSString).range(of: query, options: .caseInsensitive)
+    return r.location == NSNotFound ? nil : r
   }
   func step(_ by: Int) { active = (active + by + rows.count) % rows.count; follow() }
   private func follow() {
@@ -223,9 +232,10 @@ final class SuggestList: BarCard {
     first = max(0, min(max(first, active - n + 1), active, rows.count - n))
   }
 
-  private var font: NSFont { theme.body(14) }
+  private var font: NSFont { theme.body(rows.contains { $0.meta != nil } ? 15 : 14) }
+  private var small: NSFont { theme.body(12) }
   override var fittingSize: NSSize {
-    let wide = rows.map { ($0.title as NSString).size(withAttributes: [.font: font]).width + ($0.mark == nil ? 0 : 26) }.max() ?? 0
+    let wide = rows.map { max(($0.title as NSString).size(withAttributes: [.font: font]).width, (($0.meta ?? "") as NSString).size(withAttributes: [.font: small]).width) + ($0.mark == nil ? 0 : 26) }.max() ?? 0
     return NSSize(width: max(192, min(320, ceil(wide) + 24 + Self.pad * 2)), height: CGFloat(rows.count) * high + Self.pad * 2)
   }
   /// Under the word, over it when there is more room there; as many rows as fit.
@@ -251,6 +261,7 @@ final class SuggestList: BarCard {
     let style = NSMutableParagraphStyle()
     style.lineBreakMode = .byTruncatingTail
     let look: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: theme.text, .paragraphStyle: style], line = ceil(font.ascender - font.descender)
+    let soft: [NSAttributedString.Key: Any] = [.font: small, .foregroundColor: theme.muted, .paragraphStyle: style], under = ceil(small.ascender - small.descender)
     for i in rows.indices {
       let r = rect(i)
       guard r.minY >= 0, r.maxY <= bounds.height else { continue }
@@ -263,7 +274,15 @@ final class SuggestList: BarCard {
         sticker?(m)?.draw(in: NSRect(x: x - 4, y: r.midY - 11, width: 22, height: 22), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         x += 26
       }
-      (rows[i].title as NSString).draw(with: NSRect(x: x, y: (r.midY - line / 2).rounded(), width: r.maxX - 12 - x, height: line), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: look)
+      let title = rows[i].title as NSString, meta = rows[i].meta, name = NSRect(x: x, y: (r.midY - (line + (meta == nil ? 0 : under + 1)) / 2).rounded(), width: r.maxX - 12 - x, height: line)
+      if let h = hit(rows[i]) {
+        func wide(_ n: Int) -> CGFloat { title.substring(to: n).size(withAttributes: [.font: font]).width }
+        let a = wide(h.location)
+        theme.marker.setFill()
+        NSRect(x: x + a, y: name.minY + line * 0.52, width: wide(NSMaxRange(h)) - a, height: line * 0.4).intersection(name).fill(using: .sourceOver)
+      }
+      title.draw(with: name, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: look)
+      if let meta { (meta as NSString).draw(with: NSRect(x: x, y: name.maxY + 1, width: name.width, height: under), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: soft) }
     }
   }
 
@@ -278,7 +297,7 @@ final class SuggestList: BarCard {
 
   override func accessibilityChildren() -> [Any]? {
     rows.indices.map { i in
-      let r = NSAccessibilityElement.element(withRole: .staticText, frame: window.map { $0.convertToScreen(convert(rect(i), to: nil)) } ?? .zero, label: rows[i].title, parent: self) as! NSAccessibilityElement
+      let r = NSAccessibilityElement.element(withRole: .staticText, frame: window.map { $0.convertToScreen(convert(rect(i), to: nil)) } ?? .zero, label: rows[i].title + (rows[i].meta.map { "，" + $0 } ?? ""), parent: self) as! NSAccessibilityElement
       r.setAccessibilitySelected(i == active)
       return r
     }

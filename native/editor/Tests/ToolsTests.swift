@@ -206,6 +206,52 @@ func registerToolsTests() {
     try b.act(2, ["act": "suggested", "no": late, "items": [["title": "迟", "insert": "迟"]]])
     try equal(got, [["工作"]])
   }
+  check("tools: the page is told what the links name, once for each, and again when it is something else") {
+    let b = Bridge(), e = b.h.editor
+    func turn(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+    func times() -> Int { said.filter { $0.contains("\"targets\"") }.count }
+    let text = "# 看 [[ 甲 ]]\n**重 [[念念不忘/a|那条]]** [[甲]]\n![[念念不忘/不算]]\n\n| [[乙]] | [[丙\\|字]] |\n| --- | --- |\n\n`[[不是]]`\n末"
+    try b.show(text, at: text.utf16.count)
+    let first = try JSONDecoder().decode([String].self, from: Data(try b.act(1, ["act": "targets"])!.utf8))
+    try equal(first, ["甲", "念念不忘/a", "乙", "丙|字"])
+    turn(0.5)
+    try equal(times(), 0, "it has them already")
+    func type(_ s: String) { for c in s { e.text.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)); turn(0.02) } }
+    type(" [[丁]]")
+    try equal(times(), 0, "not with every letter")
+    turn(0.5)
+    try equal(times(), 1, "once they stop")
+    try equal(b.told("targets")?["to"] as? [String], first + ["丁"])
+    type("别的字")
+    turn(0.5)
+    try equal(times(), 1, "the same ones")
+    // another article: nothing is known of its links
+    try b.act(1, ["act": "things", "things": [["to": "甲", "gone": true]]])
+    try expect(e.text.drawings.linked("甲")?.gone == true, "told")
+    turn(0.05)
+    func ink() -> NSColor? { let s = e.text.textStorage!; return s.attribute(.foregroundColor, at: (s.string as NSString).range(of: "甲").location, effectiveRange: nil) as? NSColor }
+    try equal(ink(), e.theme.muted, "grey")
+    try expect(b.load(2, "头\n[[甲]]"), "load")
+    try expect(e.text.drawings.links.isEmpty, "the last one's")
+    try equal(ink(), e.theme.pomelo, "as if it were there")
+    turn(0.5)
+    try equal(b.told("targets")?["to"] as? [String], ["甲"])
+  }
+  check("tools: files let go of beside the text go in at the caret") {
+    let b = Bridge()
+    try b.show("头\n尾", at: 1)
+    said = []
+    func asked() -> [String] { said.filter { $0.hasPrefix("attach ") } }
+    try b.act(1, ["act": "files", "paths": ["/tmp/编的 一.pdf", "二.pdf"]])
+    try equal(asked().count, 1, "as if let go of in it")
+    try expect(asked()[0].contains("一.pdf") && !asked()[0].contains("二.pdf"), "only what is somewhere: \(asked())")
+    try b.act(1, ["act": "files", "paths": ["三.pdf"]])
+    try b.act(1, ["act": "files"])
+    b.h.editor.readOnly = true
+    try b.act(1, ["act": "files", "paths": ["/tmp/编的 一.pdf"]])
+    try equal(asked().count, 1, "only read, or nothing: not taken")
+    try equal(b.h.editor.document.string, "头\n尾")
+  }
   check("tools: the pin is the page's") {
     let b = Bridge()
     try b.show("甲", at: 1)

@@ -192,10 +192,11 @@ extension EditorTextView {
   /// The lines drawn with any of these.
   func lines(with come: Set<Drawings.Come>) -> IndexSet {
     let p = document.parsed
-    var maths = Set<String>(), marks = Set<String>(), files = Set<String>(), codes = Set<String>()
+    var maths = Set<String>(), marks = Set<String>(), files = Set<String>(), codes = Set<String>(), links = Set<NSString>()
     for c in come {
       switch c {
       case .file(let n): files.insert(n)
+      case .link(let t): links.insert(t)
       case .render(let k):
         switch k.kind {
         case .math(false): maths.insert(k.source)
@@ -206,12 +207,13 @@ extension EditorTextView {
       }
     }
     var out = IndexSet()
-    if !maths.isEmpty || !marks.isEmpty || !files.isEmpty {
+    if !maths.isEmpty || !marks.isEmpty || !files.isEmpty || !links.isEmpty {
       func uses(_ x: Inline, _ at: Int) -> Bool {
         switch x.kind {
         case .math: return maths.contains(p.string.substring(with: NSRange(location: at + x.content.location, length: x.content.length)))
         case .icon(let n): return marks.contains("pm-\(n)")
         case .image(let n): return files.contains(n)
+        case .wiki(let t, _) where !links.isEmpty && links.contains(linkKey(t)): return true
         case .wiki(let t, nil): return marks.contains("module/\(linkModule(t).key)")
         default: return x.children.contains { uses($0, at) }
         }

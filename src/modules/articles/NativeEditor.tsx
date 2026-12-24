@@ -9,6 +9,7 @@ import { useLeaveSave } from "@/app/leave";
 import type { LeaveSaver } from "@/app/leaveProtocol";
 import { errorText, useToast } from "@/shared/feedback";
 import { attachmentsApi } from "@/shared/attachments/api";
+import { useDropTarget } from "@/shared/attachments/target";
 import { useOpenThing } from "@/shared/links/LinkParts";
 import { LINKS_KEY, linksApi, linksChanged, shortDay, useBacklinks, type LinkModule } from "@/shared/links/links";
 import { api } from "@/shared/ipc";
@@ -21,7 +22,7 @@ import { NativeTools, type NativeAsk, type NativeSuggest, type ToolsHandle } fro
 
 export type Stuck = { kind: "stuck"; open: number; id: number | null; seed: string };
 type Opened = { kind: "open"; article: Article | null } | Stuck | { kind: "gone" };
-type Target = { open: number } & ({ kind: "web" | "link" | "tag"; to: string } | { kind: "file" | "note"; id: number } | { kind: "record"; module: LinkModule; id: number } | { kind: "fold"; to: number } | { kind: "carry"; on: boolean } | { kind: "pin" } | NativeAsk | NativeSuggest);
+type Target = { open: number } & ({ kind: "web" | "link" | "tag"; to: string } | { kind: "file" | "note"; id: number } | { kind: "record"; module: LinkModule; id: number } | { kind: "fold"; to: number } | { kind: "carry"; on: boolean } | { kind: "pin" } | { kind: "targets"; to: string[] } | NativeAsk | NativeSuggest);
 type SaveResult = "ok" | "failed" | "conflict" | "composing";
 let sequence = Date.now();
 
@@ -58,6 +59,13 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
     if (!quiet.current && !leaving.current) await invoke("native_forget_notes").catch(console.error);
     return Date.now();
   } });
+  // What the article's links name, asked again with whatever links show; the editor says when they name something else
+  // (Tools.swift `aim`). Kept nowhere longer: the article may be encrypted.
+  const [targets, setTargets] = useState<string[]>([]);
+  const things = useQuery({ queryKey: [...LINKS_KEY, "things", ...targets], enabled: ready !== null && targets.length > 0, staleTime: 0, gcTime: 0, queryFn: async () => {
+    const found = await linksApi.lookup(targets);
+    return targets.map((to, i) => ({ to, gone: !found[i], hint: found[i]?.module === "notes" ? found[i].title || null : null }));
+  } }).data;
   const openThing = useOpenThing();
   /** 书架: the native view has the card now; or Esc put it back. */
   const carried = useRef<((on: boolean) => void) | null>(null);
@@ -71,6 +79,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
     else if (t.kind === "record") openThing({ module: t.module, id: t.id, title: "" });
     else if (t.kind === "fold") now.current.onFold?.(t.to);
     else if (t.kind === "pin") now.current.onBar(now.current.look.bar === "always" ? "select" : "always");
+    else if (t.kind === "targets") setTargets(t.to);
     else if (t.kind === "ask") tools.current?.ask(t);
     else if (t.kind === "suggest") tools.current?.suggest(t);
     else if (t.kind === "carry") carried.current?.(t.on);
@@ -154,6 +163,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
         gone.current = true;
         // (its picture, and the words a box was opened with, at once: not when the page has asked again)
         setReady(null);
+        setTargets([]);
         now.current.onShut?.();
       }),
       listen<{ open: number }>("native-gone", ({ payload: p }) => {
@@ -207,6 +217,14 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
     if (ready === null) return;
     void send({ act: "links", items: (back ?? []).map((b) => ({ module: b.module, id: b.id, title: b.title, date: shortDay(b.date) })) }).catch(console.error);
   }, [ready, back]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { if (ready !== null) void send<string[]>({ act: "targets" }).then((t) => { if (t && active.current === ready) setTargets(t); }).catch(console.error); }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  // (`targets`: another text was read in, the editor has let go of what it knew)
+  useEffect(() => { if (ready !== null && things) void send({ act: "things", things }).catch(console.error); }, [ready, targets, things]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Files let go of beside the text: the native view takes those that are let go of in it.
+  const root = useRef<HTMLDivElement>(null);
+  const dropped = (paths: string[]) => void send({ act: "files", paths }).catch(report);
+  const dropping = useDropTarget(root, { paths: dropped, files: (files) => dropped(files.map((f) => f.name)) }, ready !== null && !props.readOnly);
 
   const save = async (command: "native_leave" | "native_flush") => {
     await opened.current;
@@ -262,7 +280,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
     },
   } }));
   return (
-    <div className="ar-editor">
+    <div ref={root} className={`ar-editor ${dropping ? "dropping" : ""}`}>
       {props.head}
       {ready !== null && <NativeBody key={ready} open={ready} look={props.look} />}
       {ready !== null && <NativeTools key={`t${ready}`} open={ready} editor={props} id={() => id.current} save={async () => (await save("native_flush")) === "ok"} send={send} handle={tools} />}

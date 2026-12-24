@@ -110,6 +110,7 @@ final class TableMeasure {
       switch c {
       case .render(let k): return needs.values.contains { $0.contains(k) }
       case .file: return !pictured.isEmpty
+      case .link: return true
       }
     }
   }

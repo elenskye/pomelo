@@ -21,6 +21,7 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
     const a = d.id === null ? null : read(d.id);
     return a?.createdAt === d.createdAt ? a : null;
   };
+  const aim = (d: Open) => [...new Set([...d.text.matchAll(/(?<!!)\[\[([^\]\n|]+)/g)].map((m) => m[1].trim()))];
   const notify = (name: string, d: Open, extra: Args = {}) => void emit(name, { open: d.open, ...extra });
   const write = (d: Open) => {
     const a = (d.id === null
@@ -144,10 +145,12 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
     native_wear: () => null,
     // (Does.swift: the bar and the menus are the native view's; what the page writes back is put in here)
     native_do: (a) => {
-      const d = get(a), w = a.what as { act: string; from?: number; to?: number; text?: string; line?: string | null };
+      const d = get(a), w = a.what as { act: string; from?: number; to?: number; text?: string; line?: string | null; paths?: string[] };
       if (!d) return null;
       const put = (text: string) => { (handlers.native_mock_edit as (a: Args) => void)({ open: d.open, text }); return true; };
       if (w.act === "sizes") return [[557, 40], [464, 40], [361, 40], [341, 38]];
+      if (w.act === "targets") return aim(d);
+      if (w.act === "files") return !!w.paths?.length && !d.frozen && !d.readOnly && put(`${d.text.replace(/\n+$/, "")}\n\n${w.paths.map((n) => `[${n}](${encodeURIComponent(n)})`).join("\n")}\n`);
       if (w.act === "write") return !d.frozen && !d.readOnly && put(d.text.slice(0, w.from) + w.text + d.text.slice(w.to));
       if (w.act === "drop") return !!w.line && !d.frozen && !d.readOnly && put(`${d.text.replace(/\n+$/, "")}\n\n${w.line}`);
       return null;
@@ -160,7 +163,9 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
     native_mock_edit: (a) => {
       const d = get(a);
       if (!d || d.frozen || d.readOnly) return;
+      const was = aim(d).join("\n");
       d.text = String(a.text);
+      if (aim(d).join("\n") !== was) notify("native-opened", d, { kind: "targets", to: aim(d) });
       window.clearTimeout(timer);
       timer = window.setTimeout(() => { if (doc === d && d.conflict === undefined) save(d); }, 600);
     },

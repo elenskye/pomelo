@@ -14,6 +14,50 @@ private func band(_ r: Rig, _ s: String) -> Band? { look(r, s)[.pmBand] as? Band
 private func patch(_ r: Rig, _ s: String) -> Patch? { look(r, s)[.pmPatch] as? Patch }
 
 func registerLookTests() {
+  check("look: a link to nothing is grey, one to a note says how that begins") {
+    let text = "头\n看 [[甲]] 和 [[ 甲 |这里]] 和 [[念念不忘/a]]\n\n| [[甲]] | [[念念不忘/a]] | b |\n| --- | --- | --- |\n| c | d | e |\n末"
+    let r = Rig(text, at: 0), g = r.editor.tables.grids[0], theme = r.editor.theme, table = (text as NSString).range(of: "| [[").location
+    r.drawing()
+    r.settle()
+    func at(_ s: NSTextStorage, _ d: Int) -> [NSAttributedString.Key: Any] { s.attributes(at: d, effectiveRange: nil) }
+    func body(_ what: String, _ skip: Int) -> [NSAttributedString.Key: Any] { at(r.t.textStorage!, r.t.map.display((text as NSString).range(of: what).location + skip)) }
+    func drawn(_ c: Int) -> [NSAttributedString.Key: Any] { let s = g.laid(0, c)!.storage; return at(s, s.length - 3) }
+    func same(_ a: [NSAttributedString.Key: Any], _ c: NSColor, _ what: String) throws {
+      try equal(a[.foregroundColor] as? NSColor, c, what)
+      if let p = a[.pmPatch] as? Patch { try equal(p.colour, c.withAlphaComponent(c == theme.muted ? c.alphaComponent * 0.08 : 0.09), what) }
+      if let u = a[.underlineColor] as? NSColor { try equal(u, c, what) }
+    }
+    func all(_ gone: Bool, _ hint: String?, _ what: String) throws {
+      let ink = gone ? theme.muted : theme.pomelo
+      try same(body("[[甲]]", 2), ink, what + ": a chip"); try same(body("这里", 0), ink, what + ": its own words"); try same(drawn(0), ink, what + ": in a cell")
+      try same(body("[[念念不忘/a]]", 7), theme.pomelo, what + ": the note")
+      try equal(body("[[念念不忘/a]]", 7)[.toolTip] as? String, hint, what); try equal(drawn(1)[.toolTip] as? String, hint, what)
+      try expect(body("[[甲]]", 2)[.toolTip] == nil, what)
+      try equal(g.tips.map { $0.words as String }, hint.map { [$0] } ?? [], what)
+      try r.check(what)
+    }
+    try all(false, nil, "not known yet")
+    let steps = r.d.history.past.count, note = linkKey("念念不忘/a")
+    r.t.drawings.learn(["甲": Linked(gone: true), note: Linked(hint: "买菜")])
+    r.settle()
+    try all(true, "买菜", "found and not found")
+    // the mouse stops on the words in the cell, and nothing there says it can be clicked
+    let box = g.rect(0, 1)!, tip = g.tips[0].rect
+    try expect(box.contains(tip) && tip.width > 25 && tip.height > 10, "\(tip) in \(box)")
+    try expect(g.pointer(at: NSPoint(x: tip.maxX - 4, y: tip.midY)) == .pointingHand && g.pointer(at: NSPoint(x: g.rect(0, 0)!.midX, y: tip.midY)) == .iBeam, "the pointer")
+    // written in, the cell looks the same; what is composed is let be, and catches up
+    r.t.go(Place(selection: NSRange(location: table + 2, length: 0), cell: CellPlace(table: table, row: 0, column: 0)))
+    try same(at(r.cell.textStorage!, 2), theme.muted, "the cell being written")
+    r.t.go(Place(selection: NSRange(location: text.utf16.count, length: 0)))
+    r.compose("ni")
+    r.t.drawings.learn(["甲": Linked()])
+    r.settle(0.05)
+    try same(body("[[甲]]", 2), theme.muted, "while composing")
+    r.input.insertText("你", replacementRange: r.none)
+    r.settle()
+    try all(false, "买菜", "there again")
+    try equal(r.d.history.past.count, steps + 1, "only what was typed is a step")
+  }
   check("looks: quotes and callouts, from their first line to their last") {
     let r = Rig("头\n> 甲\n> 乙\n\n> [!WARNING] 丙\n> 丁\n尾", at: 0)
     r.drawing()

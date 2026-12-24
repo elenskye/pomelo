@@ -149,6 +149,7 @@ final class Rig {
     fresh.editor.missing = editor.missing
     fresh.editor.renders = editor.renders
     editor.renders.arrived = told
+    if !t.drawings.links.isEmpty { fresh.t.drawings.learn(t.drawings.links); fresh.t.takeArrivals() }
     fresh.editor.folds = editor.folds
     if let l = t.looking, window.firstResponder !== t { fresh.window.makeFirstResponder(nil); fresh.t.look(l) }
     // (looking opened what was folded again afterwards)

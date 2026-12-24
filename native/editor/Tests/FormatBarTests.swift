@@ -614,6 +614,38 @@ func registerFormatBarTests() {
     try expect(l.e.text.caret.selection.location == 8 && l.list == nil && l.r.window.firstResponder === l.r.t, "behind the link")
     try l.r.check("after it")
   }
+  check("suggestions: a soft line under the name, what is typed marked in it") {
+    let k = Bench("甲 ", at: 2), theme = k.e.theme
+    let one = Suggestion(title: "一本 Notes 书", mark: "books", insert: "摸鱼读读/一本 Notes 书", meta: "某某"), none = Suggestion(title: "别的", mark: "games", insert: "玩物有志/别的")
+    k.found = [Suggestion(title: "小样", mark: "articles", insert: "小样")]
+    k.type("[[")
+    let low = k.list!.frame.height
+    k.found = [one, none]
+    k.type("n")
+    let l = k.list!
+    try expect(l.frame.height > low * 2 + 10, "higher rows: \(l.frame.height), \(low)")
+    try equal(l.hit(one).map { (one.title as NSString).substring(with: $0) }, "N", "whatever its case")
+    try expect(l.hit(none) == nil, "not in its name")
+    // pressed low in the second row: that one
+    k.type("otes")
+    try equal(l.hit(one).map { (one.title as NSString).substring(with: $0) }, "Notes", "with every letter")
+    let p = NSPoint(x: 40, y: l.bounds.height - 8)
+    l.mouseMoved(with: k.mouse(.mouseMoved, p, l))
+    try equal(l.active, 1)
+    // drawn in the page's colours
+    let far = k.far(l, theme.marker)
+    l.set(l.rows, "没有")
+    let bare = k.far(l, theme.marker)
+    try expect(far < 0.3 && bare > far + 0.3, "the marker: \(far), without it \(bare)")
+    l.set(l.rows, "notes")
+    l.step(1)
+    let said = l.accessibilityChildren()!.map { ($0 as! NSAccessibilityElement).accessibilityLabel() }
+    try equal(said, ["一本 Notes 书，某某", "别的"])
+    // tags: one line, nothing marked
+    let t = Bench("甲 ", at: 2)
+    t.type("#工")
+    try expect(t.list!.rows.count == 3 && t.list!.frame.height < low * 3 && t.list!.rows.allSatisfy { t.list!.hit($0) == nil }, "as they were: \(t.list!.frame.height)")
+  }
   check("suggestions: in a cell") {
     let k = Bench("| 甲 | 乙 |\n| --- | --- |\n| 丙 \\| 丁 | 戊 |", at: 0)
     k.r.t.go(Place(selection: NSRange(location: k.r.d.text.range(of: " | 戊").location, length: 0), cell: CellPlace(table: 0, row: 1, column: 0)))
@@ -724,8 +756,8 @@ func registerFormatBarTests() {
     try dress(k.b.dress)
     k.b.restyle(k.e.theme)
     try k.shot("bar-docked")
-    k.found = [Suggestion(title: "小样", mark: "articles", insert: "小样"), Suggestion(title: "买菜", mark: "notes", insert: "念念不忘/买菜"), Suggestion(title: String(repeating: "很长的名字", count: 8), mark: "books", insert: "摸鱼读读/一本书")]
-    k.type("甲 [[")
+    k.found = [Suggestion(title: "小样", mark: "articles", insert: "小样", meta: "12 月 3 日"), Suggestion(title: "买菜，小样两份", mark: "notes", insert: "念念不忘/买菜", meta: "11 月 20 日"), Suggestion(title: String(repeating: "很长的名字", count: 8) + "小样", mark: "books", insert: "摸鱼读读/一本书", meta: "某某"), Suggestion(title: "无标题", mark: "games", insert: "玩物有志/别的")]
+    k.type("甲 [[小样")
     k.r.settle()
     try k.shot("bar-suggest")
     k.r.t.scroll(.zero)
@@ -736,5 +768,18 @@ func registerFormatBarTests() {
   }
 }
 private extension Bench {
+  /// How far from that colour the nearest there is in it.
+  func far(_ v: NSView, _ c: NSColor) -> CGFloat {
+    let b = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+    v.cacheDisplay(in: v.bounds, to: b)
+    var w = NSColor.clear
+    v.effectiveAppearance.performAsCurrentDrawingAppearance { w = c.usingColorSpace(.sRGB)! }
+    var out: CGFloat = 3
+    for y in 0..<b.pixelsHigh { for x in 0..<b.pixelsWide {
+      guard let q = b.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), q.alphaComponent > 0.9 else { continue }
+      out = min(out, abs(q.redComponent - w.redComponent) + abs(q.greenComponent - w.greenComponent) + abs(q.blueComponent - w.blueComponent))
+    } }
+    return out
+  }
   func undoAll() { while !r.d.history.past.isEmpty { r.undo() }; turn() }
 }

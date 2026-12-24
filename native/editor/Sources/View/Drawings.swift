@@ -16,8 +16,11 @@ enum LinkTarget: Equatable {
   case note(Int)
 }
 
+/// What a `[[…]]` turned out to name: nothing; a note, and how that begins.
+struct Linked: Equatable { var gone = false; var hint: String? }
+
 final class Drawings {
-  enum Come: Hashable { case render(RenderKey), file(String) }
+  enum Come: Hashable { case render(RenderKey), file(String), link(NSString) }
   /// Main thread, never while something is being asked for here.
   var arrived: ((Come) -> Void)?
   var renders = Renders(nil) {
@@ -67,6 +70,15 @@ final class Drawings {
   }
   /// (as the system is, till the view is in a window: else all of a text is drawn twice)
   var dark = NSApplication.shared.effectiveAppearance.isDark
+  /// What `[[…]]` names, as the page found it (Links.swift `linkKey`); one that isn't here isn't known yet: drawn as if it were there.
+  private(set) var links: [NSString: Linked] = [:]
+  func linked(_ target: String) -> Linked? { links.isEmpty ? nil : links[linkKey(target)] }
+  func learn(_ found: [NSString: Linked]) {
+    for (t, l) in found where links.updateValue(l, forKey: t) ?? Linked() != l { arrived?(.link(t)) }
+  }
+  /// (another text is coming in)
+  func forgetLinks() { links = [:] }
+
   /// Which version of a set-in note is asked for (its target → anything that changes with it).
   var versions: [String: String] = [:]
 
