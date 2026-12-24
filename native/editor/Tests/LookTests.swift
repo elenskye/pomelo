@@ -259,6 +259,68 @@ func registerLookTests() {
     r.settle()
     try r.check("out again")
   }
+  check("look: the sticker belongs to its link") {
+    let text = "头\n看 [[文]] 和 [[念念不忘/a]]\n\n| 甲 [[文]] | 二 |\n| --- | --- |\n末"
+    let r = Rig(text, at: 0), g = r.editor.tables.grids[0]
+    r.drawing()
+    r.settle()
+    var opened: [LinkTarget] = []
+    r.editor.opened = { opened.append($0) }
+    let one = point(r, "[[文]]"), note = point(r, "[[念念不忘/a]]"), b = g.glyph(0, 0, at: 2, len: 1)!, cell = NSPoint(x: b.midX, y: b.midY)
+    try expect([one, note].allSatisfy { r.t.opens(at: $0, command: false) } && g.pointer(at: cell) == .pointingHand, "the hand")
+    try expect(r.t.clickLink(one) && r.t.clickLink(note) && g.clickLink(cell), "a click")
+    try equal(opened, [.wiki("文"), .wiki("念念不忘/a"), .wiki("文")])
+    // where it is being written: as the name, with ⌘
+    r.go(at(r, "看"))
+    try expect(!r.t.opens(at: one, command: false) && !r.t.clickLink(one) && r.t.opens(at: one, command: true) && r.t.clickLink(one, command: true), "on the line being written")
+    r.t.go(Place(selection: NSRange(location: at(r, "甲 "), length: 0), cell: CellPlace(table: g.table, row: 0, column: 0)))
+    r.settle()
+    try expect(g.pointer(at: cell) == .iBeam && !g.clickLink(cell) && g.pointer(at: cell, command: true) == .pointingHand && g.clickLink(cell, command: true), "in the cell being written")
+    // nothing of that name: no hand, the page says so
+    r.t.drawings.learn(["文": Linked(gone: true)])
+    r.settle()
+    try expect(!r.t.opens(at: one, command: true) && r.t.clickLink(one, command: true), "there is none")
+    try r.check("after it")
+  }
+  check("cells: links open where it is only read") {
+    let r = Rig("头\n\n| 甲 | [字](https://e.com) | [[念念不忘/a]] |\n| --- | --- | --- |\n| [附件](r.pdf) | #标签 | 二 |\n末", at: 0)
+    r.drawing()
+    r.editor.files = ["r.pdf": URL(fileURLWithPath: "/tmp/r.pdf")]
+    r.t.drawings.learn([linkKey("念念不忘/a"): Linked(hint: "买菜")])
+    r.settle()
+    let g = r.editor.tables.grids[0]
+    var opened: [LinkTarget] = []
+    r.editor.opened = { opened.append($0) }
+    func mid(_ row: Int, _ c: Int, _ at: Int) -> NSPoint { let b = g.glyph(row, c, at: at, len: 1)!; return NSPoint(x: b.midX, y: b.midY) }
+    let links = [mid(0, 1, 1), mid(0, 2, 0), mid(0, 2, 7), mid(1, 0, 1), mid(1, 1, 1)], words = [mid(0, 0, 0), mid(1, 2, 0)]
+    func all(_ what: String) throws {
+      opened = []
+      for p in links + words {
+        let q = r.t.convert(p, from: g)
+        try expect(r.t.hitTest(r.t.superview!.convert(q, from: r.t)) === r.t, what + ": the text takes the press")
+        try equal(r.t.clickLink(q), links.contains(p), what + ": a click at \(p)")
+        try expect(r.t.opens(at: q, command: false) == links.contains(p) && (g.pointer(at: p) == .pointingHand) == links.contains(p), what + ": the hand at \(p)")
+      }
+      try equal(opened, [.url("https://e.com"), .wiki("念念不忘/a"), .wiki("念念不忘/a"), .file("r.pdf"), .tag("标签")], what)
+      try expect(g.tips.count == 1 && g.tips[0].words == "买菜" && g.tips[0].rect.contains(links[1]) && g.tips[0].rect.contains(links[2]), what + ": how it begins")
+    }
+    r.editor.readOnly = true
+    try all("read")
+    // it was being written in a cell when that ended
+    r.editor.readOnly = false
+    r.t.go(Place(selection: NSRange(location: at(r, "[字"), length: 0), cell: CellPlace(table: g.table, row: 0, column: 1)))
+    r.settle()
+    r.editor.readOnly = true
+    r.settle()
+    opened = []
+    let p = mid(0, 1, 1)
+    try expect(r.t.opens(at: r.t.convert(p, from: g), command: false) && r.t.clickLink(r.t.convert(p, from: g)), "the cell it was in")
+    try equal(opened, [.url("https://e.com")])
+    let pencil = mid(0, 1, 4)
+    try expect(!r.t.opens(at: r.t.convert(pencil, from: g), command: false) && g.pointer(at: pencil) == .iBeam, "nothing to ask for with a pencil")
+    // beside the table there is nothing
+    try expect(!r.t.clickLink(NSPoint(x: g.frame.maxX + 30, y: g.frame.midY)), "beside it")
+  }
   check("cells: links open, the pencil asks") {
     let r = Rig("头\n\n| 甲 | [字](https://e.com) |\n| --- | --- |\n| [[文]] | 二 |\n", at: 0)
     r.drawing()

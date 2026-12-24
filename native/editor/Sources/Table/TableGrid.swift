@@ -186,7 +186,7 @@ final class TableGrid: NSView {
   }
   /// (only the cell being written shows any)
   func pencil(at p: NSPoint) -> NSRange? {
-    guard line(at: p.x) == nil, let w = words(at: p), w.layout === tables.cell.layout, let d = w.layout.character(at: w.point), d < w.storage.length, (w.storage.attribute(.pmAtom, at: d, effectiveRange: nil) as? AtomBox)?.kind == .pencil else { return nil }
+    guard tables.body.isEditable, line(at: p.x) == nil, let w = words(at: p), w.layout === tables.cell.layout, let d = w.layout.character(at: w.point), d < w.storage.length, (w.storage.attribute(.pmAtom, at: d, effectiveRange: nil) as? AtomBox)?.kind == .pencil else { return nil }
     return linkRange(tables.body.document.parsed, tables.cell.source(d))
   }
   func clickLink(_ p: NSPoint, _ e: NSEvent? = nil, command: Bool = false) -> Bool {

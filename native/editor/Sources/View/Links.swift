@@ -39,6 +39,8 @@ extension EditorTextView {
     return d
   }
   func link(at p: NSPoint, command: Bool) -> LinkTarget? {
+    // (only read, the press on a table is the text's: `hitTest`)
+    if !isEditable, let g = tables?.grids.first(where: { $0.frame.contains(p) }) { return g.link(at: g.convert(p, from: self), command: command) }
     guard let d = hit(p), let l = textStorage!.attribute(.pmLink, at: d, effectiveRange: nil) as? LinkMark else { return nil }
     let t = document.parsed
     if !command, isEditable, window?.firstResponder === self, t.lineIndex(at: map.source(d)) == t.lineIndex(at: map.source(head)) { return nil }
@@ -46,7 +48,7 @@ extension EditorTextView {
   }
   /// The link whose pencil is there: all of it, in the text.
   func pencil(at p: NSPoint) -> NSRange? {
-    guard let d = hit(p), (textStorage!.attribute(.pmAtom, at: d, effectiveRange: nil) as? AtomBox)?.kind == .pencil else { return nil }
+    guard isEditable, let d = hit(p), (textStorage!.attribute(.pmAtom, at: d, effectiveRange: nil) as? AtomBox)?.kind == .pencil else { return nil }
     return linkRange(document.parsed, map.source(d))
   }
   /// The mouse is on something that a click opens.

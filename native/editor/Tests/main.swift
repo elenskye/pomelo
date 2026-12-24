@@ -32,6 +32,8 @@ if let i = CommandLine.arguments.firstIndex(of: "-parity") {
 setvbuf(stdout, nil, _IOLBF, 0)
 // (`-long [seeds] [-steps n] [-every n]`, `-soak <minutes> [seed] [-reopen <seconds>]`: only that, LongTests.swift)
 if CommandLine.arguments.contains("-long") || CommandLine.arguments.contains("-soak") { exit(runLong(Array(CommandLine.arguments.dropFirst()))) }
+// (light, whatever the Mac is just now: a view made afresh to compare with looks as the app does, not as the page said)
+NSApplication.shared.appearance = NSAppearance(named: .aqua)
 registerAll()
 let only = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("-") } // (`-v`: each name before it runs)
 var failed = 0

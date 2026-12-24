@@ -213,7 +213,7 @@ struct Styler {
         let named = prefix > 0 && text(x.content).hasPrefix((target as NSString).substring(to: prefix))
         let front = NSRange(location: x.range.location, length: x.content.location + (named ? prefix : 0) - x.range.location)
         let hint = drawings?.linked(target)?.hint
-        paint(NSRange(location: front.location, length: NSMaxRange(x.content) - front.location)) { $0[.pmPatch] = chip; if let hint { $0[.toolTip] = hint } }
+        paint(NSRange(location: front.location, length: NSMaxRange(x.content) - front.location)) { $0[.pmPatch] = chip; $0[.pmLink] = LinkMark(.wiki(target)); if let hint { $0[.toolTip] = hint } }
         if drawn(front, .mark("module/\(module)"), "", gap: (theme.size * 0.2).rounded()) { marks.removeFirst() } else { mark(front, shown: false) }
       case .wiki(let target, _):
         let ink = names(x, target) ? theme.muted : theme.pomelo
