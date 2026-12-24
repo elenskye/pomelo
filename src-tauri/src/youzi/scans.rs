@@ -1,5 +1,5 @@
-//! 知识库's scans (1.2.0): the pages of a library's PDFs without text of their own are recognized on this Mac
-//! (engine-pdf: Vision, offline), in the background, one file at a time and a page at a time.
+//! 知识库's scans (1.2.0): the pages of a library's PDFs without text of their own, and its images (2.2.0), are
+//! recognized on this Mac (engine-pdf: Vision, offline), in the background, one file at a time and a page at a time.
 //! - ocr.db (derived like search.db: never backed up, exported or undone; a missing, broken or older one is
 //!   made again and the scans are recognized again): `pages` what each page of a file's bytes (sha256) reads
 //!   as ("" = nothing recognized); `queue` the library files still to recognize (source, path relative to the
@@ -7,6 +7,11 @@
 //! - Which pages (`plan`): those engine-pdf finds without their own text (a scan, a garbled layer) and not
 //!   blank. In a PDF of mostly text pages only those with no text at all (a page with a few words is a figure
 //!   or a cover), as engine-pdf's find does.
+//! - Images: made a PDF first (`image_doc`; a TIFF of several pages a page each), every page recognized. Page 0 (`DONE`)
+//!   in `pages` says the whole image was, so one without words isn't recognized again. Its words are labelled
+//!   「本机识别」 (several pages: 「第 3 页 · 本机识别」). `adopt` queues new and changed ones right after a scan of the
+//!   folders, so building (and a question) never waits for them; PDFs go before images (`ORDER`). An SVG with words
+//!   of its own is read, not recognized (folders.rs `read_file`).
 //! - Building (knowledge.rs) reads a library PDF with what is recognized so far (`read`) and queues the rest:
 //!   a file whose pages all wait has no passages yet (`WAITING`), one with nothing recognized is a scan listed
 //!   by name (`NOTHING`). A recognized page that reads more than the page's own few words is a passage labelled
@@ -14,14 +19,14 @@
 //!   When a file is done its doc is built again (passages already embedded keep their vectors). A build that
 //!   read a file while it waited checks the queue after saving, so a file finished meanwhile is built again.
 //! - The worker (`wake`): one at a time; at launch (taking the scans listed by name before 1.2, `files::
-//!   SCANNED_PDF`, into the queue), after a build queues a file and after 接着识别. Vision's first load in the
+//!   SCANNED_PDF`, into the queue), after a scan of the folders, after a build queues a file and after 接着识别. Vision's first load in the
 //!   process is 「准备识别」. 停下 (`pause`) stops a source's files until 接着识别 or the next launch.
 
 use super::files::{self, Segment};
 use super::knowledge::{self, Source};
-use super::pdf;
+use super::{office, pdf};
 use crate::db;
-use crate::modules::common::err;
+use crate::modules::common::{err, Tx};
 use crate::AppState;
 use engine_pdf::{Cancel, Content, Document, NoTextReason, Ocr, ReadOptions};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -55,12 +60,26 @@ const DB: db::Derived = db::Derived { what: "扫描件的识别结果", not_it: 
 pub const WAITING: &str = "这份扫描件还在本机识别，识别完才能读";
 /// A library PDF where nothing was recognized (listed by name, like an image).
 pub const NOTHING: &str = "这份 PDF 里没有认得出的字";
+/// The same of a library image.
+pub const IMAGE_WAITING: &str = "这张图还在本机识别";
+pub const IMAGE_NOTHING: &str = "这张图里没有认得出的字";
 /// A recognized page's note (its segment's heading).
 pub const LOCAL_OCR: &str = "本机识别";
+/// `pages`' row of an image recognized whole.
+const DONE: u32 = 0;
+/// Images the PDF maker doesn't take are converted at most this big (px).
+const IMAGE_SIDE: u32 = 3000;
+/// Which queued file goes first: PDFs, then images, each in order.
+const ORDER: &str = "lower(path) NOT GLOB '*.pdf', seq";
 
 /// A scan: no passages of its own (waiting, nothing recognized, or seen before 1.2).
 pub fn is_scan(error: Option<&str>) -> bool {
     matches!(error, Some(e) if e == WAITING || e == NOTHING || e == files::SCANNED_PDF)
+}
+
+/// An image with nothing read of it: waiting, or no words in it.
+pub fn is_unread_image(error: Option<&str>) -> bool {
+    matches!(error, Some(e) if e == IMAGE_WAITING || e == IMAGE_NOTHING)
 }
 
 pub fn is_pdf(path: &str) -> bool {
@@ -100,13 +119,13 @@ fn plan(doc: &Document) -> Result<Vec<Plan>, String> {
         .collect())
 }
 
-/// What a library PDF reads as now.
+/// What a library PDF or image reads as now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PdfText {
     /// What its passages are made from: the bytes' sha256, with how many recognized pages (`…+ocr3`).
     pub made_from: String,
     pub segments: Vec<Segment>,
-    /// Pages still to recognize (the file is queued).
+    /// Pages still to recognize (the file is queued); 1 for an image not done.
     pub waiting: usize,
 }
 
@@ -208,6 +227,26 @@ impl Scans {
         Ok(text_from(&plan, &recognized, &sha))
     }
 
+    /// A library image's text: what is recognized of it so far.
+    pub fn read_image(&self, data: &[u8]) -> Result<PdfText, String> {
+        let sha = pdf::sha256_hex(data);
+        let mut pages = self.with_db(|c| recognized(c, &sha))?;
+        let waiting = usize::from(pages.remove(&DONE).is_none());
+        let several = pages.len() > 1;
+        let mut read: Vec<(u32, String)> = pages.into_iter().filter(|(_, t)| !t.trim().is_empty()).collect();
+        read.sort_unstable();
+        let made_from = if read.is_empty() { sha } else { format!("{sha}+ocr{}", read.len()) };
+        let segments = read
+            .into_iter()
+            .enumerate()
+            .map(|(i, (page, t))| {
+                let page = several.then_some(i64::from(page));
+                Segment { ordinal: i as i64, page_start: page, page_end: page, heading: Some(LOCAL_OCR.into()), content: t.trim().to_string() }
+            })
+            .collect();
+        Ok(PdfText { made_from, segments, waiting })
+    }
+
     pub fn queue(&self, source: i64, path: &str, sha: Option<&str>) -> Result<(), String> {
         self.with_db(|c| {
             c.execute(
@@ -288,7 +327,7 @@ struct Queued {
 }
 
 fn next(c: &Connection, live: &HashSet<i64>, paused: &HashSet<i64>) -> Result<Option<Queued>, String> {
-    let mut st = c.prepare("SELECT source_id, path, sha256 FROM queue ORDER BY seq").map_err(err)?;
+    let mut st = c.prepare(&format!("SELECT source_id, path, sha256 FROM queue ORDER BY {ORDER}")).map_err(err)?;
     let rows = st.query_map([], |r| Ok(Queued { source: r.get(0)?, path: r.get(1)?, sha256: r.get(2)? })).map_err(err)?;
     for q in rows {
         let q = q.map_err(err)?;
@@ -328,6 +367,16 @@ enum Ended {
     Stopped,
 }
 
+/// An image as pages to recognize: made a PDF; what can't be (an SVG) converted first, as for a model.
+fn image_doc(file: &Path, data: &[u8]) -> Result<Document, String> {
+    let ext = file.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let made = pdf::image_to_pdf(data).or_else(|_| {
+        let media = office::image_type(&ext).ok_or("不认识这种图片")?;
+        office::converted(file, media, IMAGE_SIDE, &std::env::temp_dir().join("pomelo-youzi-images")).and_then(|(_, d)| pdf::image_to_pdf(&d))
+    })?;
+    pdf::open(&made)
+}
+
 /// Recognizes a queued file's waiting pages, saving each as it is done.
 fn recognize(scans: &Scans, file: &Path, q: &Queued, cancel: &Cancel, ocr: &dyn Fn(&Document, u32, &Cancel) -> Result<String, String>) -> Result<Ended, String> {
     let Ok(data) = std::fs::read(file) else { return Ok(Ended::Gone) };
@@ -335,10 +384,25 @@ fn recognize(scans: &Scans, file: &Path, q: &Queued, cancel: &Cancel, ocr: &dyn 
     if q.sha256.as_deref().is_some_and(|s| s != sha) {
         return Ok(Ended::Gone);
     }
-    let Ok(doc) = pdf::open(&data) else { return Ok(Ended::Gone) };
-    let Ok(plan) = plan(&doc) else { return Ok(Ended::Gone) };
-    let wanted: Vec<u32> = plan.iter().enumerate().filter(|(_, p)| matches!(p, Plan::Wanted(_))).map(|(i, _)| i as u32 + 1).collect();
+    let save = |page: u32, text: &str| scans.with_db(|c| c.execute("INSERT OR REPLACE INTO pages (sha256, page, text) VALUES (?1, ?2, ?3)", params![sha, page, text]).map(|_| ()).map_err(err));
     let done = scans.with_db(|c| recognized(c, &sha))?;
+    let image = knowledge::is_image(&q.path);
+    if image && done.contains_key(&DONE) {
+        return Ok(Ended::Done);
+    }
+    let (doc, wanted): (Document, Vec<u32>) = if image {
+        let Ok(doc) = image_doc(file, &data) else {
+            save(DONE, "")?; // broken: like one without words
+            return Ok(Ended::Done);
+        };
+        let pages = (1..=doc.page_count()).collect();
+        (doc, pages)
+    } else {
+        let Ok(doc) = pdf::open(&data) else { return Ok(Ended::Gone) };
+        let Ok(plan) = plan(&doc) else { return Ok(Ended::Gone) };
+        let wanted = plan.iter().enumerate().filter(|(_, p)| matches!(p, Plan::Wanted(_))).map(|(i, _)| i as u32 + 1).collect();
+        (doc, wanted)
+    };
     let todo: Vec<u32> = wanted.iter().copied().filter(|p| !done.contains_key(p)).collect();
     let total = wanted.len();
     let mut finished = total - todo.len();
@@ -364,9 +428,12 @@ fn recognize(scans: &Scans, file: &Path, q: &Queued, cancel: &Cancel, ocr: &dyn 
             Err(_) if cancel.is_cancelled() => return Ok(Ended::Stopped),
             Err(_) => String::new(),
         };
-        scans.with_db(|c| c.execute("INSERT OR REPLACE INTO pages (sha256, page, text) VALUES (?1, ?2, ?3)", params![sha, page, text]).map(|_| ()).map_err(err))?;
+        save(page, &text)?;
         finished += 1;
         show(finished);
+    }
+    if image {
+        save(DONE, "")?;
     }
     Ok(Ended::Done)
 }
@@ -377,7 +444,9 @@ pub fn wake(app: &AppHandle) {
     tauri::async_runtime::spawn(async move { run(&app, Arc::new(vision)).await });
 }
 
-/// The scans listed by name before 1.2 (search.db `kb_docs`) go into the queue and wait; how many.
+/// The scans listed by name before 1.2 (search.db `kb_docs`), and the images new or changed since they were read, go
+/// into the queue and wait; how many. (A recognized image not built yet keeps `IMAGE_WAITING`: `build_again`; one still
+/// waiting that the queue lost, ocr.db made again, goes back in.)
 pub fn adopt(search: &Connection, scans: &Scans) -> Result<usize, String> {
     let old: Vec<(i64, String)> = {
         let mut q = search.prepare("SELECT source_id, path FROM kb_docs WHERE error = ?1").map_err(err)?;
@@ -388,7 +457,28 @@ pub fn adopt(search: &Connection, scans: &Scans) -> Result<usize, String> {
         scans.queue(*source, path, None)?;
         search.execute("UPDATE kb_docs SET error = ?1 WHERE source_id = ?2 AND path = ?3", params![WAITING, source, path]).map_err(err)?;
     }
-    Ok(old.len())
+    let images: Vec<(i64, i64, String, bool)> = {
+        let mut q = search.prepare("SELECT id, source_id, path, fresh FROM kb_docs WHERE fresh = (error IS ?1)").map_err(err)?;
+        let rows = q.query_map([IMAGE_WAITING], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)?
+    };
+    let queued: HashSet<(i64, String)> = scans.with_db(|c| {
+        let mut st = c.prepare("SELECT source_id, path FROM queue").map_err(err)?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)
+    })?;
+    let images: Vec<_> = images
+        .into_iter()
+        .filter(|(_, source, path, waiting)| if *waiting { !queued.contains(&(*source, path.clone())) } else { knowledge::is_image(path) && !knowledge::is_svg(path) })
+        .collect();
+    let tx = Tx::begin(search)?;
+    for (id, source, path, _) in &images {
+        scans.queue(*source, path, None)?;
+        tx.execute("DELETE FROM kb_chunks WHERE doc_id = ?1", [id]).map_err(err)?;
+        tx.execute("UPDATE kb_docs SET sha256 = NULL, model = NULL, dimension = NULL, chunk_version = NULL, error = ?1, fresh = 1 WHERE id = ?2", params![IMAGE_WAITING, id]).map_err(err)?;
+    }
+    tx.commit()?;
+    Ok(old.len() + images.len())
 }
 
 /// A file recognized (already unqueued: a build that read it meanwhile checks the queue after saving): built again.
@@ -467,9 +557,14 @@ pub(crate) async fn run(app: &AppHandle, ocr: Arc<Recognize>) {
 pub mod tests {
     use super::*;
 
-/// The worker's next file recognized with `ocr` (files under `folder`): its source and path.
+    /// Vision itself.
+    pub fn real(doc: &Document, page: u32, cancel: &Cancel) -> Result<String, String> {
+        vision(doc, page, cancel)
+    }
+
+    /// The worker's next file recognized with `ocr` (files under `folder`): its source and path.
     pub fn run_one(scans: &Scans, folder: &Path, ocr: &dyn Fn(&Document, u32, &Cancel) -> Result<String, String>) -> Option<(i64, String)> {
-        let q = scans.with_db(|c| c.query_row("SELECT source_id, path, sha256 FROM queue ORDER BY seq LIMIT 1", [], |r| Ok(Queued { source: r.get(0)?, path: r.get(1)?, sha256: r.get(2)? })).optional().map_err(err)).unwrap()?;
+        let q = scans.with_db(|c| c.query_row(&format!("SELECT source_id, path, sha256 FROM queue ORDER BY {ORDER} LIMIT 1"), [], |r| Ok(Queued { source: r.get(0)?, path: r.get(1)?, sha256: r.get(2)? })).optional().map_err(err)).unwrap()?;
         assert_eq!(recognize(scans, &folder.join(&q.path), &q, &Cancel::new(), ocr).unwrap(), Ended::Done);
         scans.unqueue(q.source, &q.path).unwrap();
         Some((q.source, q.path))
@@ -587,6 +682,35 @@ pub mod tests {
         let other = Queued { sha256: Some("other".into()), ..q.clone() };
         assert_eq!(recognize(&s, &file, &other, &Cancel::new(), &fake).unwrap(), Ended::Gone);
         assert_eq!(recognize(&s, &dir.join("missing.pdf"), &q, &Cancel::new(), &fake).unwrap(), Ended::Gone);
+    }
+
+    /// An image of several pages stopped half way: goes on with the rest, and only then is done.
+    #[test]
+    fn an_image_picks_up_where_it_stopped() {
+        let dir = crate::db::tests::temp_dir("scans-image");
+        let s = memory();
+        let (one, file) = (dir.join("a.tiff"), dir.join("b.tiff"));
+        std::fs::write(dir.join("a.png"), crate::youzi::office::tests_png()).unwrap();
+        assert!(std::process::Command::new("/usr/bin/sips").args(["-s", "format", "tiff"]).arg(dir.join("a.png")).arg("--out").arg(&one).output().unwrap().status.success());
+        assert!(std::process::Command::new("/usr/bin/tiffutil").arg("-cat").args([&one, &one, &one]).arg("-out").arg(&file).output().unwrap().status.success());
+        let data = std::fs::read(&file).unwrap();
+        let q = Queued { source: 1, path: "b.tiff".into(), sha256: None };
+        let seen = Mutex::new(vec![]);
+        let fake = |_: &Document, page: u32, c: &Cancel| -> Result<String, String> {
+            seen.lock().unwrap().push(page);
+            if page == 1 {
+                c.cancel();
+            }
+            Ok(format!("Page {page}"))
+        };
+        assert_eq!(s.read_image(&data).unwrap().waiting, 1);
+        assert_eq!(recognize(&s, &file, &q, &Cancel::new(), &fake).unwrap(), Ended::Stopped);
+        assert_eq!(s.read_image(&data).unwrap().waiting, 1);
+        assert_eq!(recognize(&s, &file, &q, &Cancel::new(), &fake).unwrap(), Ended::Done);
+        assert_eq!(recognize(&s, &file, &q, &Cancel::new(), &fake).unwrap(), Ended::Done);
+        assert_eq!(*seen.lock().unwrap(), [1, 2, 3]);
+        let text = s.read_image(&data).unwrap();
+        assert_eq!((text.waiting, text.segments.len(), text.segments[2].label()), (0, 3, "第 3 页 · 本机识别".to_string()));
     }
 
     /// Vision for real, offline (its first load in a process takes a while).

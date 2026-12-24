@@ -41,8 +41,8 @@ pub(super) fn space_params(space: &Space) -> (String, i64, i64) {
 }
 
 /// Needs (re)building in the space ?1…?3: changed since, or never made in it.
-/// What still needs building (images never do).
-pub(super) const PENDING: &str = "(NOT (lower(path) GLOB '*.png' OR lower(path) GLOB '*.jpg' OR lower(path) GLOB '*.jpeg' OR lower(path) GLOB '*.gif' OR lower(path) GLOB '*.webp' OR lower(path) GLOB '*.heic' OR lower(path) GLOB '*.heif') AND (fresh = 0 OR (error IS NULL AND (model IS NULL OR model <> ?1 OR dimension IS NOT ?2 OR chunk_version IS NOT ?3))))";
+/// (New and changed images are taken off it into 本机识别's queue after each scan: scans.rs `adopt`.)
+pub(super) const PENDING: &str = "(fresh = 0 OR (error IS NULL AND (model IS NULL OR model <> ?1 OR dimension IS NOT ?2 OR chunk_version IS NOT ?3)))";
 
 pub(super) fn id_list(ids: &[i64]) -> String {
     ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
@@ -131,7 +131,8 @@ pub fn apply_scan(search: &Connection, source: i64, seen: &[Seen]) -> Result<boo
                 changed = true;
             }
             Some((id, size, mtime)) if (*size, *mtime) != (s.size, s.mtime) => {
-                tx.execute("UPDATE kb_docs SET size = ?1, mtime = ?2, fresh = 0 WHERE id = ?3", params![s.size, s.mtime, id]).map_err(err)?;
+                // (an image recognized before isn't any more: scans.rs `adopt`)
+                tx.execute("UPDATE kb_docs SET size = ?1, mtime = ?2, fresh = 0, error = nullif(error, ?4) WHERE id = ?3", params![s.size, s.mtime, id, scans::IMAGE_WAITING]).map_err(err)?;
                 changed = true;
             }
             Some(_) => {}
@@ -256,23 +257,31 @@ pub fn read_doc(youzi: &Connection, scans: &Scans, src: &Source, doc: &Doc) -> R
 }
 
 /// A folder's file as the knowledge base reads it (slow: off the main thread): a PDF with the pages 本机识别
-/// has done so far (its `sha` is what the passages are made from, scans.rs), and how many still wait.
+/// has done so far (its `sha` is what the passages are made from, scans.rs), and how many still wait; an image the same
+/// way, an SVG with words of its own as those.
 pub fn read_file(scans: &Scans, src: &Source, rel: &str) -> Result<(Read, usize), String> {
     let full = file_path(src, rel)?;
-    if !scans::is_pdf(rel) {
+    if !scans::is_pdf(rel) && !is_image(rel) {
         let p = files::read(&full, true)?;
         return Ok(((p.name, p.sha256, p.segments), 0));
     }
     let data = files::checked_bytes(&full)?;
     let name = full.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let t = scans.read(&data)?;
+    if is_svg(rel) {
+        let words = super::super::office::svg_text(&files::decode(&data).unwrap_or_default());
+        if !words.is_empty() {
+            return Ok(((name, super::super::pdf::sha256_hex(&data), files::split_text(&words, false)), 0));
+        }
+    }
+    let t = if is_image(rel) { scans.read_image(&data)? } else { scans.read(&data)? };
     Ok(((name, t.made_from, t.segments), t.waiting))
 }
 
-/// Before embedding a library PDF: its waiting pages go into the queue (or it leaves it); the error to keep
+/// Before embedding a library PDF or image: its waiting pages go into the queue (or it leaves it); the error to keep
 /// when there is nothing to embed yet.
 pub fn before_embed(scans: &Scans, src: &Source, doc: &Doc, read: &Read, waiting: usize) -> Result<Option<&'static str>, String> {
-    if src.kind != "folder" || !scans::is_pdf(&doc.path) {
+    let image = is_image(&doc.path);
+    if src.kind != "folder" || !(image || scans::is_pdf(&doc.path)) {
         return Ok(None);
     }
     let sha = read.1.split('+').next().unwrap_or(&read.1);
@@ -281,7 +290,12 @@ pub fn before_embed(scans: &Scans, src: &Source, doc: &Doc, read: &Read, waiting
     } else {
         scans.unqueue(src.id, &doc.path)?;
     }
-    Ok(read.2.is_empty().then_some(if waiting > 0 { scans::WAITING } else { scans::NOTHING }))
+    Ok(read.2.is_empty().then_some(match (image, waiting > 0) {
+        (false, true) => scans::WAITING,
+        (false, false) => scans::NOTHING,
+        (true, true) => scans::IMAGE_WAITING,
+        (true, false) => scans::IMAGE_NOTHING,
+    }))
 }
 
 /// After saving a PDF that was read while pages waited (`queued`: still is): if 本机识别 finished it

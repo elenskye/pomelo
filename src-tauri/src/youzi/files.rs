@@ -311,7 +311,8 @@ pub fn read(path: &Path, whole_tables: bool) -> Result<Prepared, String> {
         if text.trim().is_empty() {
             return Err("文件只有空白，没有可以读取的文字".into());
         }
-        (None, split_text(&text, media_type == "text/markdown"))
+        let spoken = if is_subtitles(&ext) { split_subtitles(&text) } else { vec![] };
+        (None, if spoken.is_empty() { split_text(&text, media_type == "text/markdown") } else { spoken })
     };
     Ok(Prepared { name, ext, media_type, sha256: super::pdf::sha256_hex(&data), data: Content::Bytes(data), page_count, segments, row_count, source_url: None })
 }
@@ -386,6 +387,88 @@ pub fn split_text(text: &str, markdown: bool) -> Vec<Segment> {
         }
     }
     out
+}
+
+/// Subtitles (srt, vtt): what is said, without the numbers, times and styles. A segment is about one passage
+/// (index.rs), its heading the time it starts at (「00:12:05」). Empty: no cue in it.
+fn split_subtitles(text: &str) -> Vec<Segment> {
+    let mut out: Vec<Segment> = vec![];
+    for (start, said) in cues(text) {
+        if let Some(s) = out.last_mut() {
+            let longer = format!("{}\n{said}", s.content);
+            if super::index::split(&longer).len() == 1 {
+                s.content = longer;
+                continue;
+            }
+        }
+        let time = format!("{:02}:{:02}:{:02}", start / 3600, start / 60 % 60, start % 60);
+        out.push(Segment { ordinal: out.len() as i64, page_start: None, page_end: None, heading: Some(time), content: said });
+    }
+    out
+}
+
+/// Each cue's start (seconds) and words, those without words left out. A cue runs from its time line to the next one's
+/// (a blank line missing or doubled is fine), less the next one's number; a vtt's ends at the blank line (then come
+/// ids, NOTE, STYLE).
+fn cues(text: &str) -> Vec<(u64, String)> {
+    let vtt = text.trim_start().starts_with("WEBVTT");
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let times: Vec<(usize, u64)> = lines.iter().enumerate().filter_map(|(i, l)| cue_start(l).map(|t| (i, t))).collect();
+    let is_number = |l: &str| !l.is_empty() && l.chars().all(|c| c.is_ascii_digit());
+    let numbered = times.first().is_some_and(|(i, _)| lines[..*i].iter().rev().find(|l| !l.is_empty()).is_some_and(|l| is_number(l)));
+    let mut out = vec![];
+    for (k, (i, start)) in times.iter().enumerate() {
+        let next = times.get(k + 1).map(|t| t.0);
+        let block = &lines[i + 1..next.unwrap_or(lines.len())];
+        let mut said: Vec<&str> = if vtt { block.iter().take_while(|l| !l.is_empty()).copied().collect() } else { block.iter().filter(|l| !l.is_empty()).copied().collect() };
+        if !vtt && numbered && next.is_some() && said.last().is_some_and(|l| is_number(l)) {
+            said.pop();
+        }
+        let said = said.into_iter().map(cue_words).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+        if !said.is_empty() {
+            out.push((*start, said));
+        }
+    }
+    out
+}
+
+/// `00:01:02,500 --> …` (a vtt's hours may be missing) → 62.
+fn cue_start(line: &str) -> Option<u64> {
+    let (from, to) = line.split_once("-->")?;
+    let secs = |s: &str| -> Option<u64> {
+        let clock = s.split([',', '.']).next()?;
+        let parts: Vec<u64> = clock.split(':').map(|p| p.trim().parse().ok()).collect::<Option<_>>()?;
+        (2..=3).contains(&parts.len()).then(|| parts.iter().fold(0, |t, p| t * 60 + p))
+    };
+    secs(to.split_whitespace().next()?)?;
+    secs(from.trim())
+}
+
+/// A cue's line without its styles (`<i>`, `<c.x>`, `{\an8}`); `<v 林小柚>` reads 「林小柚：」.
+fn cue_words(line: &str) -> String {
+    let (mut out, mut rest) = (String::new(), line);
+    while let Some(at) = rest.find(['<', '{']) {
+        out.push_str(&rest[..at]);
+        let tag = &rest[at..];
+        let style = if tag.starts_with('{') { tag[1..].starts_with('\\') } else { tag[1..].starts_with(|c: char| c == '/' || c.is_ascii_alphanumeric()) };
+        match tag.find(if tag.starts_with('{') { '}' } else { '>' }).filter(|_| style) {
+            Some(end) => {
+                let inner = &tag[1..end];
+                if let Some((_, who)) = inner.split_once(' ').filter(|(v, who)| (*v == "v" || v.starts_with("v.")) && !who.trim().is_empty()) {
+                    out.push_str(who.trim());
+                    out.push('：');
+                }
+                rest = &tag[end + 1..];
+            }
+            None => {
+                out.push_str(&tag[..1]);
+                rest = &tag[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    let out = out.replace("&nbsp;", " ").replace("&lrm;", "").replace("&rlm;", "").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+    out.trim().to_string()
 }
 
 // ---------- storing ----------
@@ -886,8 +969,10 @@ pub mod tests {
         let dir = crate::db::tests::temp_dir("youzi-kinds");
         for name in ["会.srt", "会.vtt"] {
             let p = prepare(&temp_file(&dir, name, "1\n00:00:01,000 --> 00:00:02,000\n先说分工\n".as_bytes())).unwrap();
-            assert!(format_of(p.media_type, false) == "文本" && p.segments[0].content.contains("先说分工"), "{name}");
+            assert_eq!((format_of(p.media_type, false), p.segments.len(), p.segments[0].label(), p.segments[0].content.as_str()), ("文本", 1, "00:00:01".to_string(), "先说分工"), "{name}");
         }
+        // no cue in it: read as it is
+        assert_eq!(prepare(&temp_file(&dir, "稿.srt", "只是一段话".as_bytes())).unwrap().segments[0].content, "只是一段话");
         let png = temp_file(&dir, "a.png", &super::super::office::tests_png());
         for (ext, format, sent) in [("avif", "avif", "image/jpeg"), ("tiff", "tiff", "image/jpeg"), ("bmp", "bmp", "image/jpeg"), ("heic", "heic", "image/jpeg")] {
             let out = dir.join(format!("a.{ext}"));
@@ -901,6 +986,22 @@ pub mod tests {
         let p = prepare(&svg).unwrap();
         let (media, data) = super::super::office::image_for_model(&svg, p.media_type, &dir.join("tmp")).unwrap();
         assert_eq!((format_of(p.media_type, false), media.as_str(), data.starts_with("iVBOR")), ("图片", "image/png", true));
+    }
+
+    #[test]
+    fn subtitles_are_cut_by_time_without_numbers_and_styles() {
+        // a blank line missing, one too many, a line that is only a number, entities, styles
+        let srt = "1\r\n00:00:01,000 --> 00:00:02,000\r\n{\\an8}<font color=\"#fff\">开头</font>\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\n\r\n2026\r\n\r\n3\r\n01:02:05,5 --> 01:02:06,000\r\nA &amp; B，3 < 5\r\n";
+        assert_eq!(cues(srt), [(1, "开头".to_string()), (3, "2026".into()), (3725, "A & B，3 < 5".into())]);
+        // not numbered: a number is what is said
+        assert_eq!(cues("00:01,0 --> 00:02,0\n42\n\n00:03,0 --> 00:04,0\n好"), [(1, "42".to_string()), (3, "好".into())]);
+        let vtt = "\u{feff}WEBVTT - 课\n\nSTYLE\n::cue { color: red }\n\n第一条\n00:01.000 --> 00:02.000 line:0\n<v.loud 林小柚>你好</v>\n\nNOTE 不算\n\n00:03.000 --> 00:04.000\n<i></i>\n";
+        assert_eq!(cues(vtt.trim_start_matches('\u{feff}')), [(1, "林小柚：你好".to_string())]);
+        // long ones: a passage each, by time
+        let long: String = (0..200).map(|i| format!("{}\n00:{:02}:{:02},000 --> 00:59:00,000\n这是第{i}句话，说一点点事情。\n\n", i + 1, i / 60, i % 60)).collect();
+        let segs = split_subtitles(&long);
+        assert!(segs.len() > 5 && segs.iter().all(|s| crate::youzi::index::split(&s.content).len() == 1));
+        assert_eq!((segs[0].label(), segs.iter().map(|s| s.content.lines().count()).sum::<usize>()), ("00:00:00".into(), 200));
     }
 
     /// A table stored before youzi v56 is cut again the first time it is read (physical row numbers, no pomelo_table);

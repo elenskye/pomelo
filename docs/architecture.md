@@ -13,7 +13,7 @@
 
 **引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 的 tag `v1.7.0`。编进来 engine-core（`encoding`）、engine-pdf（`pdfium` 静态链进 App，许可证随 App 带；`fake` 用于模拟 Mathpix）、engine-excel、engine-word；engine-txt、engine-web、engine-ppt、engine-image、engine-audio 只在测试里用。柚子的引擎工具走另外装好的 `engine` 命令（见「柚子（AI）」）。
 
-**文件怎么读**：附件、知识库、Importer 都经引擎读，Pomelo 只切成自己的段。Pages 不读（引擎要借 Pages.app）。自己读的只剩：PowerPoint 附件切成段的那份、Word 里嵌的图（要按旁边的字说位置，引擎只按段号列）、图片缩小和转成模型认得的格式（SVG、HEIC、TIFF 这些）、TextPack 导入、Pub2MD 的 Mathpix 结果和报价前读 Word 存的页数。
+**文件怎么读**：附件、知识库、Importer 都经引擎读，Pomelo 只切成自己的段。Pages 不读（引擎要借 Pages.app）。自己读的只剩：PowerPoint 附件切成段的那份、Word 里嵌的图（要按旁边的字说位置，引擎只按段号列）、图片缩小和转成模型认得的格式（SVG、HEIC、TIFF 这些）、字幕和 SVG 里的字、TextPack 导入、Pub2MD 的 Mathpix 结果和报价前读 Word 存的页数。
 
 **联网**：柚子的联网搜索就是引擎的 `web_tavily`。引擎自己的 `web_search` 和论文工具不给 Pomelo（引擎开关关着）。开发版和测试不连 Tavily，结果由 Pomelo 编。
 
@@ -162,7 +162,7 @@
   - 文件名和路径的对照 Pomelo 自己做，不用引擎上下文的 `names`：要对照的还有知识库的显示名、这条回答改到一半的版本，自己做一处就够。
 - **查数据**（`data.rs`）：书影游共用一个工具，但按真实模块键鉴权和保存引用；钱来钱往的云端按收支、资产两块算，查询、页面、卡片、搜索结果各按自己那块挡。
 - **定时**（`schedule.rs`）：和发消息走同一条路，只是只读、系统消息说我不在。简报不占对话的生成位置。
-- **知识库**（`knowledge.rs`）：`youzi.db` 只记库、来源、开关这类选择（能撤销）；文件清单、分段和向量在 `search.db`，后台扫描只写它，不挡 ⌘Z。扫描件的识别结果按文件内容另存在 `ocr.db`，重建索引不用重新识别。
+- **知识库**（`knowledge.rs`）：`youzi.db` 只记库、来源、开关这类选择（能撤销）；文件清单、分段和向量在 `search.db`，后台扫描只写它，不挡 ⌘Z。扫描件和图片的识别结果按文件内容另存在 `ocr.db`（没认出字的也记），重建索引不用重新识别；识别排自己的队（扫描件先），建索引和提问都不等它。
 - **只读 MCP**（`mcp.rs`，细则在 `mcp/` 各文件开头）：
   - **本地**：`pomelo-mcp` 是第二个可执行文件，和 `pomelo` 一起打包、签名，本机的 Agent 自己启动它。每次调用都只读地重新打开两个库（Pomelo 没开也能读），版本不一样就拒绝。用自己那套「发给 MCP」开关，不跟「发给云端」。
   - **云端**（给 Muse）：只有正式数据目录的打包版起 Cloudflare 的命名隧道（`POMELO_REAL_MODELS=1` 也不算），不盖已有的 DNS 记录。

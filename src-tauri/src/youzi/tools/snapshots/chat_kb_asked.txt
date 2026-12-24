@@ -1290,7 +1290,7 @@
   },
   {
     "function": {
-      "description": "查用户的知识库（自己的文件夹和保存的网页）。view=search（默认）：按意思找和问题有关的段落，重排后最多 6 段；问到用户自己的资料、文档里的内容时先用它，可以换个说法再查。view=files：列出库里有哪些文件（keyword 按路径里的字筛）。要读完整的一份（file 写 files 列出的路径）：view=outline 看目录（每段的段号和开头），view=read 按段号读（from、to），view=find 按字找段落（keyword）。图片文件没有文字，按意思找不到：files 里标着「图片」，view=look 看一张（要看几张就调用几次）。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号，PDF 用 page 写第几页；一次一张，只有云端模型能看）。",
+      "description": "查用户的知识库（自己的文件夹和保存的网页）。view=search（默认）：按意思找和问题有关的段落，重排后最多 6 段；问到用户自己的资料、文档里的内容时先用它，可以换个说法再查。view=files：列出库里有哪些文件（keyword 按路径里的字筛）。要读完整的一份（file 写 files 列出的路径）：view=outline 看目录（每段的段号和开头），view=read 按段号读（from、to），view=find 按字找段落（keyword）。图片里的字在这台 Mac 上认过（出处标「本机识别」），能找能读；要看样子用 view=look 看一张（要看几张就调用几次）。Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号，PDF 用 page 写第几页；一次一张，只有云端模型能看）。",
       "name": "pomelo_kb",
       "parameters": {
         "properties": {
@@ -1311,7 +1311,7 @@
             "type": "string"
           },
           "page": {
-            "description": "look：PDF 的第几页",
+            "description": "look：PDF、TIFF 的第几页",
             "type": "integer"
           },
           "query": {

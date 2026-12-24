@@ -173,7 +173,11 @@ pub fn files_view(search: &Connection, scope: &Scope, args: &serde_json::Value, 
         } else if l.source.kind == "file" {
             Path::new(&l.source.name).extension().map_or("文件".into(), |e| e.to_string_lossy().to_uppercase())
         } else if is_image(&l.path) {
-            "图片，用 look 看".to_string()
+            match l.error.as_deref() {
+                Some(scans::IMAGE_WAITING) => "图片，还在本机识别，用 look 看".to_string(),
+                Some(scans::IMAGE_NOTHING) => "图片，没认出字，用 look 看".to_string(),
+                _ => "图片，字能读，样子用 look 看".to_string(),
+            }
         } else if is_scan(l.error.as_deref()) {
             // (the pdf_* tools named only when the engine's list has them)
             let cat = super::super::skills::enginekit::known();
@@ -186,7 +190,7 @@ pub fn files_view(search: &Connection, scope: &Scope, args: &serde_json::Value, 
         } else {
             Path::new(&l.path).extension().map_or("文件".into(), |e| e.to_string_lossy().to_uppercase())
         };
-        let broken = l.error.as_deref().filter(|e| !is_scan(Some(e))).map(|e| format!(" · 读不了：{e}")).unwrap_or_default();
+        let broken = l.error.as_deref().filter(|e| !is_scan(Some(e)) && !scans::is_unread_image(Some(e))).map(|e| format!(" · 读不了：{e}")).unwrap_or_default();
         let line = format!("- {}（{kind} · {} · {}{broken}）", l.shown, size_text(l.size), l.date);
         if used + super::super::context::estimate(&line) > budget {
             lines.push(format!("……还有 {} 个没列出，可以用 keyword 缩小", hits.len() - i));
@@ -259,9 +263,7 @@ pub(super) async fn browse(app: &AppHandle, scope: &Scope, sources: &mut super::
         Ok(l) => l,
         Err(e) => return browse_failed(&format!("「{}」", file.chars().take(30).collect::<String>()), &e),
     };
-    if l.source.kind == "folder" && is_image(&l.path) {
-        return browse_failed(&format!("《{}》", l.shown), "这是图片，没有文字：用 view=look 看");
-    }
+
     // PDFs are the PDF 工具箱's while it can read them; else read here like the other files
     if let Some(hint) = super::super::skills::files::pdf_hint().filter(|_| l.source.kind == "folder" && scans::is_pdf(&l.path)) {
         return browse_failed(&format!("《{}》", l.shown), &format!("{hint}；file 写「{}」", l.shown));
@@ -271,6 +273,7 @@ pub(super) async fn browse(app: &AppHandle, scope: &Scope, sources: &mut super::
     } else {
         let (one, sc) = (l.clone(), st.youzi.scans.clone());
         tauri::async_runtime::spawn_blocking(move || match read_file(&sc, &one.source, &one.path)? {
+            ((_, _, segs), waiting) if segs.is_empty() && is_image(&one.path) => Err(format!("{}：用 view=look 看", if waiting > 0 { scans::IMAGE_WAITING } else { scans::IMAGE_NOTHING })),
             ((_, _, segs), waiting) if segs.is_empty() && waiting > 0 => Err(scans::WAITING.to_string()),
             (read, _) => Ok::<Read, String>(read),
         })
@@ -349,29 +352,43 @@ pub async fn look(app: &AppHandle, scope: &Scope, sources: &mut super::super::ci
     if l.source.kind != "folder" || !is_image(&l.path) {
         return (browse_failed(&format!("《{}》", l.shown), "这不是图片：文字用 outline / read 读"), None);
     }
-    let one = l.clone();
+    let (one, wanted) = (l.clone(), args.clone());
     let tmp = std::env::temp_dir().join("pomelo-youzi-images");
-    let shrunk = tauri::async_runtime::spawn_blocking(move || {
-        let path = file_path(&one.source, &one.path)?;
-        let ext = one.path.rsplit_once('.').map(|(_, x)| x.to_lowercase()).unwrap_or_default();
-        let media = super::super::office::image_type(&ext).ok_or("不认识这种图片")?;
-        if !path.is_file() {
-            return Err("找不到这张图片，可能已经移走或删除了".to_string());
-        }
-        super::super::office::image_for_model(&path, media, &tmp)
-    })
+    let shrunk = tauri::async_runtime::spawn_blocking(move || picture(&file_path(&one.source, &one.path)?, &wanted, &tmp))
     .await
     .map_err(|e| e.to_string())
     .and_then(|r| r);
     match shrunk {
-        Ok((media_type, data)) => {
+        Ok((pages, media_type, data)) => {
             let kb = KbRef { source: l.source.id, path: l.path.clone(), library: l.library.clone() };
-            let n = sources.knowledge(&Passage { artifact_id: 0, segment_ordinal: 0, label: format!("{} · 图片", l.shown), content: String::new(), kb: Some(kb) });
-            let text = format!("[{n}] 图片《{}》（知识库 · {}）附在下面那条消息里：看了再回答，用到时标 [{n}]。", l.shown, l.library);
-            (super::super::data::Answer { module: None, label: format!("知识库 · 看图《{}》", l.shown), state: "ok", text, records: vec![] }, Some(super::super::provider::Image { media_type, data }))
+            let place = pages.map(|(page, _)| format!("第 {page} 页")).unwrap_or_default();
+            let n = sources.knowledge(&Passage { artifact_id: 0, segment_ordinal: 0, label: format!("{} · {}", l.shown, if place.is_empty() { "图片" } else { &place }), content: String::new(), kb: Some(kb) });
+            let more = pages.map(|(_, count)| format!("共 {count} 页，看别的页用 page 写第几页。")).unwrap_or_default();
+            let text = format!("[{n}] 图片《{}》{place}（知识库 · {}）附在下面那条消息里：看了再回答，用到时标 [{n}]。{more}", l.shown, l.library);
+            (super::super::data::Answer { module: None, label: format!("知识库 · 看图《{}》{place}", l.shown), state: "ok", text, records: vec![] }, Some(super::super::provider::Image { media_type, data }))
         }
         Err(e) => (browse_failed(&format!("《{}》", l.shown), &e), None),
     }
+}
+
+/// A folder's image as sent: (its page and how many, a TIFF of several), media type, base64.
+pub(super) fn picture(path: &Path, args: &serde_json::Value, tmp: &Path) -> Result<(Option<(usize, usize)>, String, String), String> {
+    use super::super::{office, pdf};
+    let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let media = office::image_type(&ext).ok_or("不认识这种图片")?;
+    if !path.is_file() {
+        return Err("找不到这张图片，可能已经移走或删除了".into());
+    }
+    if media == "image/tiff" {
+        let pages = pdf::images_to_pdf(&[path.to_path_buf()])?;
+        let count = pdf::page_count(&pages)?;
+        if count > 1 {
+            let page = args["page"].as_u64().or_else(|| args["page"].as_str().and_then(|s| s.trim().parse().ok())).unwrap_or(1) as usize;
+            let (_, media_type, data) = office::look_at(&pages, "pdf", &serde_json::json!({ "page": page }), tmp)?;
+            return Ok((Some((page, count)), media_type, data));
+        }
+    }
+    office::image_for_model(path, media, tmp).map(|(media_type, data)| (None, media_type, data))
 }
 
 /// What the composer's menu says about the scope.

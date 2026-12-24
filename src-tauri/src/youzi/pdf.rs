@@ -139,6 +139,11 @@ pub fn images_to_pdf(paths: &[PathBuf]) -> Result<Vec<u8>, String> {
     })
 }
 
+/// One image's bytes as a PDF (a TIFF of several pages a page each); Err: not a kind macOS reads whole.
+pub fn image_to_pdf(data: &[u8]) -> Result<Vec<u8>, String> {
+    compose::images(&[ImageSource::Bytes(data)], &Cancel::new()).map_err(error_text)
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;

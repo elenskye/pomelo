@@ -53,6 +53,63 @@ pub fn pptx_slides(data: &[u8]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// The character an XML reference names (`amp`, `#20013`, `#x4e2d`).
+fn char_of(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        n => {
+            let n = n.strip_prefix('#')?;
+            let hex = n.strip_prefix('x').or_else(|| n.strip_prefix('X'));
+            hex.map_or_else(|| n.parse().ok(), |h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32)
+        }
+    }
+}
+
+/// An SVG's own words: its `<text>`s and the HTML in its `<foreignObject>`s (Mermaid, draw.io), a line per text,
+/// paragraph or `<tspan>` moved down; "" when it has none (drawn as outlines, or no words at all).
+pub fn svg_text(xml: &str) -> String {
+    use quick_xml::events::Event;
+    let mut r = quick_xml::Reader::from_str(xml);
+    let (mut lines, mut line, mut inside, mut hidden) = (vec![], String::new(), 0usize, 0usize);
+    let mut end_line = |line: &mut String| {
+        let l = std::mem::take(line).split_whitespace().collect::<Vec<_>>().join(" ");
+        if !l.is_empty() {
+            lines.push(l);
+        }
+    };
+    loop {
+        match r.read_event() {
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                "text" | "foreignObject" => inside += 1,
+                "style" | "script" | "title" | "desc" => hidden += 1,
+                "tspan" if attr(&e, "dy").or_else(|| attr(&e, "y")).is_some() => end_line(&mut line),
+                _ => {}
+            },
+            Ok(Event::End(e)) => match e.local_name().as_ref() {
+                "text" | "foreignObject" => {
+                    inside = inside.saturating_sub(1);
+                    end_line(&mut line);
+                }
+                "style" | "script" | "title" | "desc" => hidden = hidden.saturating_sub(1),
+                "p" | "div" | "li" | "td" => end_line(&mut line),
+                _ => {}
+            },
+            Ok(Event::Empty(e)) if e.local_name().as_ref() == "br" => end_line(&mut line),
+            Ok(Event::Text(t)) if inside > 0 && hidden == 0 => line.push_str(&t.into_inner()),
+            Ok(Event::CData(t)) if inside > 0 && hidden == 0 => line.push_str(&t.into_inner()),
+            Ok(Event::GeneralRef(e)) if inside > 0 && hidden == 0 => line.extend(char_of(&e.into_inner())),
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    end_line(&mut line);
+    lines.join("\n")
+}
+
 /// `<a:t>` runs joined, one line per `<a:p>` paragraph.
 fn slide_text(xml: &str) -> String {
     use quick_xml::events::Event;
@@ -71,18 +128,7 @@ fn slide_text(xml: &str) -> String {
             }
             Ok(Event::Empty(e)) if is(e.local_name(), "br") => line.push(' '),
             Ok(Event::Text(t)) if in_text => line.push_str(&t.into_inner()),
-            Ok(Event::GeneralRef(e)) if in_text => {
-                let name = e.into_inner();
-                let num = |s: &str| if let Some(h) = s.strip_prefix('x').or_else(|| s.strip_prefix('X')) { u32::from_str_radix(h, 16).ok() } else { s.parse().ok() };
-                match name.as_ref() {
-                    "amp" => line.push('&'),
-                    "lt" => line.push('<'),
-                    "gt" => line.push('>'),
-                    "quot" => line.push('"'),
-                    "apos" => line.push('\''),
-                    n => line.extend(n.strip_prefix('#').and_then(num).and_then(char::from_u32)),
-                }
-            }
+            Ok(Event::GeneralRef(e)) if in_text => line.extend(char_of(&e.into_inner())),
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
@@ -326,21 +372,26 @@ pub(crate) fn size_of(path: &Path) -> Option<(u32, u32)> {
 /// The image as sent: (media type, base64). Shrunk to `MAX_SIDE`, big ones and the kinds models don't take made JPEG (an
 /// SVG PNG), in a temporary copy (`tmp_dir`), never the stored one.
 pub fn image_for_model(path: &Path, media: &str, tmp_dir: &Path) -> Result<(String, String), String> {
+    converted(path, media, MAX_SIDE, tmp_dir).map(|(media_type, data)| (media_type, base64(&data)))
+}
+
+/// `image_for_model`'s bytes, at most `side` px (an SVG drawn that big when it's more than a model gets, for 本机识别).
+pub fn converted(path: &Path, media: &str, side: u32, tmp_dir: &Path) -> Result<(String, Vec<u8>), String> {
     let (w, h) = size_of(path).unwrap_or((0, 0));
     let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let svg = media == "image/svg+xml";
     let converted = matches!(media, "image/heic" | "image/avif" | "image/tiff" | "image/bmp");
-    let shrink = w.max(h) > MAX_SIDE;
+    let shrink = w.max(h) > side || (svg && side > MAX_SIDE);
     if !svg && !converted && !shrink && bytes <= 4 * 1024 * 1024 {
         let data = std::fs::read(path).map_err(|e| format!("读不了图片：{e}"))?;
-        return Ok((media.to_string(), base64(&data)));
+        return Ok((media.to_string(), data));
     }
     std::fs::create_dir_all(tmp_dir).map_err(|e| format!("没能准备图片：{e}"))?;
     let jpeg = !svg && (converted || bytes > 4 * 1024 * 1024 || media == "image/gif" || media == "image/webp");
-    let out = tmp_dir.join(format!("send-{}.{}", std::process::id(), if jpeg { "jpg" } else { "png" }));
+    let out = tmp_dir.join(format!("send-{}-{side}.{}", std::process::id(), if jpeg { "jpg" } else { "png" }));
     let mut cmd = Command::new("/usr/bin/sips");
     if shrink {
-        cmd.args(["-Z", &MAX_SIDE.to_string()]);
+        cmd.args(["-Z", &side.to_string()]);
     }
     if jpeg {
         cmd.args(["-s", "format", "jpeg", "-s", "formatOptions", "85"]);
@@ -352,7 +403,7 @@ pub fn image_for_model(path: &Path, media: &str, tmp_dir: &Path) -> Result<(Stri
     let data = if ok { std::fs::read(&out).ok() } else { None };
     let _ = std::fs::remove_file(&out);
     let data = data.ok_or("没能缩小这张图片")?;
-    Ok((if jpeg { "image/jpeg" } else if svg { "image/png" } else { media }.to_string(), base64(&data)))
+    Ok((if jpeg { "image/jpeg" } else if svg { "image/png" } else { media }.to_string(), data))
 }
 
 // ---------- images inside documents ----------
@@ -591,6 +642,14 @@ pub fn tests_png() -> Vec<u8> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_svgs_own_words() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><title>题</title><style>.a{}</style><text>押<tspan>金</tspan> A &amp; &#x4e2d;<tspan x="0" dy="1em">第二行</tspan></text><foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><p>签合同</p><style>.b{}</style>交钥匙</div></foreignObject><path d="M0 0"/></svg>"#;
+        assert_eq!(svg_text(svg), "押金 A & 中\n第二行\n签合同\n交钥匙");
+        assert_eq!(svg_text(r#"<svg><path d="M0 0"/><title>x</title></svg>"#), "");
+        assert_eq!(svg_text("not xml <"), "");
+    }
 
     #[test]
     fn tables_read_by_the_engine_with_their_rows() {

@@ -1,21 +1,24 @@
 // 柚子's 知识库 in the browser mock (Rust knowledge.rs).
 // ---- 知识库 (knowledge.rs): libraries of folders (made-up files) and saved pages; a build takes ~2.5 s ----
 import { pky, pArt, ipc, pOnCloud, type Args } from "./youziMock";
-type PKbDoc = { path: string; text: string; error?: string; image?: boolean };
+/** `words`: an image's, until 本机识别 has read them into `text` ("" = none). */
+type PKbDoc = { path: string; text: string; error?: string; image?: boolean; words?: string };
 type PKbSource = { id: number; libraryId: number; kind: "folder" | "web" | "file"; name?: string | null; path: string | null; artifactId: number | null; cloud: boolean; docs: PKbDoc[]; buildUntil: number | null; ocr?: { from: number; stoppedAt: number | null } };
-/** 1.2 本机识别 (scans.rs): after a build the scans wait for Vision (1.5 s), then 12 pages at 1.5 s; 停下 freezes it. */
+/** 本机识别 (scans.rs): after a build the scans and images wait for Vision (1.5 s), then 12 pages at 1.5 s; 停下 freezes it. */
 const P_OCR = { prepare: 1500, page: 1500, pages: 12 };
 const pKbOcr = (src: PKbSource) => {
   const scans = src.docs.filter((d) => d.error === P_SCANNED);
-  if (!pKbBuilt(src) || !scans.length) return null;
+  const images = src.docs.filter((d) => d.words !== undefined);
+  if (!pKbBuilt(src) || !(scans.length + images.length)) return null;
   src.ocr ??= { from: Math.max(src.buildUntil!, Date.now()), stoppedAt: null };
   const t = (src.ocr.stoppedAt ?? Date.now()) - src.ocr.from;
   const page = Math.max(0, Math.floor((t - P_OCR.prepare) / P_OCR.page));
   if (page >= P_OCR.pages) {
+    for (const d of images) Object.assign(d, { text: d.words, words: undefined });
     for (const d of scans) Object.assign(d, { error: undefined, text: "（本机识别）超市收据：牛奶 12.5 元，面包 8 元，合计 20.5 元。" });
     return null;
   }
-  return { path: scans[0].path, page, total: P_OCR.pages, preparing: t < P_OCR.prepare, paused: src.ocr.stoppedAt != null, waiting: scans.length };
+  return { path: [...scans, ...images][0].path, page, total: P_OCR.pages, preparing: t < P_OCR.prepare, paused: src.ocr.stoppedAt != null, waiting: scans.length + images.length };
 };
 const P_SCANNED = "PDF 没有可提取的文字，可能是扫描版；请先转换成带文字的 PDF";
 export const P_KB_FILES: PKbDoc[] = [
@@ -25,7 +28,11 @@ export const P_KB_FILES: PKbDoc[] = [
   { path: "读书/百年孤独.pdf", text: "马孔多的故事，布恩迪亚家族七代人。" },
   { path: "扫描件.pdf", text: "", error: P_SCANNED },
   { path: "坏掉的.docx", text: "", error: "文件读不了：不是有效的 Word 文件" },
-  { path: "照片/白板.png", text: "", image: true },
+  { path: "会议/租房分工.srt", text: "先说分工：小柚去看房，周五前把合同发出来。" },
+  { path: "照片/白板.png", text: "", image: true, words: "下周三件事：看房、签合同、搬家。" },
+  { path: "照片/收据.tiff", text: "", image: true, words: "收据：押金 4500 元。" },
+  { path: "照片/公园.avif", text: "", image: true, words: "" },
+  { path: "图/搬家流程.svg", text: "打包 → 约车 → 交钥匙", image: true },
 ];
 export const pkb = {
   /** The Inbox (knowledge.rs) is always there, always first */

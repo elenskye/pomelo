@@ -18,8 +18,9 @@
 //!   new and changed files become pending, gone ones go. Building a pending file reads it again
 //!   (`read_file`: files::read, the formats attachments take, whole tables; a PDF with what 本机识别 has
 //!   done so far, scans.rs), cuts it into passages (index::pieces) and embeds what changed —
-//!   passages whose text is the same keep their vectors; the same bytes only mark it current. Images
-//!   are listed but never built (no text: `PENDING` leaves them out); a PDF whose pages all wait for
+//!   passages whose text is the same keep their vectors; the same bytes only mark it current. Subtitles are cut by
+//!   time (files.rs: a passage's label is when it starts). An image is built from the words 本机识别 finds in it
+//!   (scans.rs; an SVG from its own, office.rs `svg_text`, if it has any); a PDF whose pages all wait for
 //!   本机识别, or where nothing was recognized, is listed by name the same way (`is_scan`); tables built before youzi v56
 //!   are built again once (`rebuild_old_tables`); a cloud model
 //!   looks at one with `view=look` (`look`: shrunk like an attached image, sent in a user message after
@@ -66,9 +67,9 @@ pub use retrieval::*;
 
 const NAME_CHARS: usize = 30;
 pub const MAX_FILES: usize = 2000;
-const READABLE: &[&str] = &["txt", "text", "md", "markdown", "pdf", "docx", "doc", "pptx", "xlsx", "xlsm", "xls", "ods", "csv"];
-/// Listed (and looked at by a cloud model), never built.
-const IMAGES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "heic", "heif"];
+const READABLE: &[&str] = &["txt", "text", "md", "markdown", "srt", "vtt", "pdf", "docx", "doc", "pptx", "xlsx", "xlsm", "xls", "ods", "csv"];
+/// Read by 本机识别 (scans.rs; an SVG by its own words first), looked at by a cloud model.
+const IMAGES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "avif", "bmp", "svg"];
 
 /// A scanned PDF: no passages of its own (waiting for 本机识别, or nothing recognized).
 pub fn is_scan(error: Option<&str>) -> bool {
@@ -79,6 +80,11 @@ pub fn is_scan(error: Option<&str>) -> bool {
 pub fn is_image(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, x)| IMAGES.contains(&x.to_lowercase().as_str()))
 }
+
+pub fn is_svg(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, x)| x.eq_ignore_ascii_case("svg"))
+}
+
 const PACKAGES: &[&str] = &["app", "bundle", "framework", "photoslibrary", "musiclibrary", "tvlibrary", "pkg", "xcodeproj", "xcworkspace"];
 /// The monitor scans the folders this often (seconds).
 pub const SCAN_EVERY: u64 = 600;
@@ -127,7 +133,8 @@ pub fn tool() -> serde_json::Value {
     props.insert("view".into(), json!({ "type": "string", "enum": ["search", "files", "outline", "read", "find", "images", "look"] }));
     props.insert("query".into(), json!({ "type": "string", "description": "search：要找的事，用自然的说法（一句话说清）" }));
     props.insert("keyword".into(), json!({ "type": "string", "description": "files：路径里的字；find：要找的字（空格隔开的几个字都要有）" }));
-    let description = format!("查用户的知识库（自己的文件夹和保存的网页）。view=search（默认）：按意思找和问题有关的段落，重排后最多 6 段；问到用户自己的资料、文档里的内容时先用它，可以换个说法再查。view=files：列出库里有哪些文件（keyword 按路径里的字筛）。要读完整的一份（file 写 files 列出的路径）：{VIEWS}。图片文件没有文字，按意思找不到：files 里标着「图片」，view=look 看一张（要看几张就调用几次）。{IMAGES}。");
+    props.insert("page".into(), json!({ "type": "integer", "description": "look：PDF、TIFF 的第几页" }));
+    let description = format!("查用户的知识库（自己的文件夹和保存的网页）。view=search（默认）：按意思找和问题有关的段落，重排后最多 6 段；问到用户自己的资料、文档里的内容时先用它，可以换个说法再查。view=files：列出库里有哪些文件（keyword 按路径里的字筛）。要读完整的一份（file 写 files 列出的路径）：{VIEWS}。图片里的字在这台 Mac 上认过（出处标「本机识别」），能找能读；要看样子用 view=look 看一张（要看几张就调用几次）。{IMAGES}。");
     json!({ "type": "function", "function": { "name": TOOL, "description": description, "parameters": { "type": "object", "properties": props, "required": ["view"] } } })
 }
 
@@ -192,10 +199,10 @@ pub struct Failed {
 pub struct SourceView {
     #[serde(flatten)]
     pub source: Source,
-    /// Files it holds (images and scanned PDFs apart); with passages; still to (re)build; that can't be read.
+    /// Files it holds (images and scanned PDFs apart) and those with passages; still to (re)build and that can't be read (images too).
     pub files: i64,
     pub images: i64,
-    /// PDFs without text (scans): by name only, like images.
+    /// PDFs without text (scans): by name only.
     pub scans: i64,
     pub ready: i64,
     pub pending: i64,
@@ -230,11 +237,12 @@ pub struct Overview {
 }
 
 pub fn source_view(search: &Connection, s: Source, space: &Space) -> Result<SourceView, String> {
-    let (images, list): (Vec<Doc>, Vec<Doc>) = docs(search, s.id)?.into_iter().partition(|d| is_image(&d.path));
+    let all = docs(search, s.id)?;
+    let pending = all.iter().filter(|d| !d.fresh || (d.error.is_none() && !d.made_in(space))).count() as i64;
+    let (images, list): (Vec<Doc>, Vec<Doc>) = all.into_iter().partition(|d| is_image(&d.path));
     let (scanned, list): (Vec<Doc>, Vec<Doc>) = list.into_iter().partition(|d| d.fresh && is_scan(d.error.as_deref()));
     let ready = list.iter().filter(|d| d.error.is_none() && d.made_in(space)).count() as i64;
-    let pending = list.iter().filter(|d| !d.fresh || (d.error.is_none() && !d.made_in(space))).count() as i64;
-    let failed = list.iter().filter_map(|d| d.error.clone().map(|error| Failed { path: d.path.clone(), error })).collect();
+    let failed = list.iter().chain(images.iter().filter(|d| !scans::is_unread_image(d.error.as_deref()))).filter_map(|d| d.error.clone().map(|error| Failed { path: d.path.clone(), error })).collect();
     Ok(SourceView { files: list.len() as i64, images: images.len() as i64, scans: scanned.len() as i64, ready, pending, failed, building: false, missing: false, truncated: false, waiting: 0, recognizing: None, preparing: false, paused: false, source: s })
 }
 

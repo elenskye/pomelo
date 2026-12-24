@@ -89,7 +89,7 @@ pub async fn prepare(app: &AppHandle, scope: &Scope) -> Result<(), String> {
     r
 }
 
-/// Compares every folder with what search.db saw, then builds the changes if 8081 runs anyway.
+/// Compares every folder with what search.db saw, then has new images recognized and builds the changes if 8081 runs anyway.
 pub async fn scan(app: &AppHandle) {
     let st = app.state::<AppState>();
     if st.youzi.kb.scanning.swap(true, Ordering::SeqCst) {
@@ -99,6 +99,7 @@ pub async fn scan(app: &AppHandle) {
     let ids = tauri::async_runtime::spawn_blocking(move || scan_now(&app2)).await.ok().and_then(Result::ok);
     st.youzi.kb.scanning.store(false, Ordering::SeqCst);
     if let Some(ids) = ids {
+        scans::wake(app);
         if st.youzi.runtime.service_status(Svc::Embedding).state == ServiceState::Running {
             request(app, &ids, false);
         }
@@ -134,6 +135,7 @@ pub(super) fn scan_now(app: &AppHandle) -> Result<Vec<i64>, String> {
             _ => {}
         }
     }
+    st.search.with_db(|c| scans::adopt(c, &st.youzi.scans))?;
     let mut g = st.youzi.kb.lock();
     (g.missing, g.truncated) = (missing, truncated);
     Ok(keep.into_iter().collect())

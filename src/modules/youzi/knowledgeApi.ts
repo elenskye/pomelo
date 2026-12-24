@@ -16,7 +16,7 @@ export type KbSource = {
   cloud: boolean;
   files: number;
   images: number;
-  /** PDFs without text of their own yet (scans): by name only, like images, until recognized. */
+  /** PDFs without text of their own yet (scans): by name only until recognized. */
   scans: number;
   /** Files queued for 本机识别; the one being recognized now (`page` of `total` done), Vision loading, 停下. */
   waiting: number;

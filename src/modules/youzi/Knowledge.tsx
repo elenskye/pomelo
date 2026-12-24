@@ -324,7 +324,7 @@ function LibraryPane(props: { library: KbLibrary; onChanged: () => void }) {
 /** How a source's index stands, in a few words. */
 function status(s: KbSource): { text: string; bad?: boolean } {
   if (s.missing) return { text: s.kind === "web" ? "网页副本已删除" : s.kind === "file" ? "文件副本已删除" : "找不到文件夹", bad: true };
-  if (s.building) return { text: `索引中 ${s.ready + s.failed.length}/${s.files}` };
+  if (s.building) return { text: s.files ? `索引中 ${Math.min(s.ready + s.failed.length, s.files)}/${s.files}` : "索引中" };
   if (s.kind === "folder" && s.files === 0 && s.images === 0 && !s.scans) return { text: "没有能读的文件" };
   const parts = [s.kind === "folder" ? `${s.files} 个文件` : s.pending ? "未索引" : "已索引"];
   if (s.images > 0) parts.push(`${s.images} 张图片`);

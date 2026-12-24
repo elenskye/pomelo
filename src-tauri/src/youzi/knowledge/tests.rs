@@ -144,9 +144,10 @@ fn scans_find_new_changed_and_gone_files() {
     assert!(apply_scan(&s, 1, &seen).unwrap());
     assert!(!apply_scan(&s, 1, &seen).unwrap());
     assert_eq!(next_pending(&s, &[1], &mock_space()).unwrap().unwrap().path, "a.md");
-    // an image is listed, never built
+    // an image waits to be recognized, nothing to build till then
     assert!(is_image("图.png") && is_image("x/Y.JPG") && !is_image("a.md"));
     apply_scan(&s, 2, &seen[1..2]).unwrap();
+    assert_eq!(scans::adopt(&s, &scans::tests::memory()).unwrap(), 2);
     assert!(next_pending(&s, &[2], &mock_space()).unwrap().is_none());
     let src2 = Source { id: 2, library_id: 1, kind: "folder".into(), name: "图库".into(), path: Some(root.display().to_string()), url: None, artifact_id: None, deleted: false, cloud: true };
     let v = source_view(&s, src2, &mock_space()).unwrap();
@@ -299,6 +300,165 @@ fn scans_are_recognized_in_the_background_then_built_again() {
     // reading it whole uses what was recognized
     let l = listed(&s, &Scope { libraries: vec!["生活".into()], sources: vec![(source(&c, f).unwrap(), "生活".into())], skipped: vec![] }).unwrap().into_iter().find(|l| l.path == "扫描.pdf").unwrap();
     assert_eq!(whole(&c, &sc, &l).unwrap().2.len(), 2);
+}
+
+/// "TILE" drawn as shapes: an SVG without words of its own.
+const TILE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="620" height="240"><rect width="620" height="240" fill="#fff"/><g fill="#000"><path d="M40 50h100v24h-38v116h-24v-116h-38z"/><path d="M180 50h24v140h-24z"/><path d="M250 50h24v116h76v24h-100z"/><path d="M400 50h100v24h-76v34h60v24h-60v34h76v24h-100z"/></g></svg>"##;
+
+/// `TILE` as another kind of image.
+fn drawn(dir: &Path, name: &str, format: &str) -> PathBuf {
+    let (svg, out) = (dir.join("tile.svg"), dir.join(name));
+    std::fs::write(&svg, TILE).unwrap();
+    let made = std::process::Command::new("/usr/bin/sips").args(["-s", "format", format]).arg(&svg).arg("--out").arg(&out).output().unwrap();
+    assert!(made.status.success() && out.is_file(), "{name}: {made:?}");
+    out
+}
+
+/// srt, vtt, SVG with words, and every other kind of image (Vision for real): taken in, found, cited, opened.
+#[test]
+fn subtitles_and_every_kind_of_image_are_read_and_cited() {
+    let c = memory_db();
+    let s = crate::search::store::tests::memory_db();
+    let sc = scans::tests::memory();
+    let dir = crate::db::tests::temp_dir("kb-kinds");
+    let root = dir.join("资料");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("周会.srt"), "1\n00:12:05,000 --> 00:12:08,000\n<i>押金在退房后退</i>\n\n2\n00:12:09,000 --> 00:12:12,000\n七天之内\n").unwrap();
+    std::fs::write(root.join("讲座.vtt"), "WEBVTT\n\nNOTE 不算\n\nintro\n00:03.000 --> 00:05.000 align:start\n<v 林小柚>先讲租房</v>\n").unwrap();
+    std::fs::write(root.join("流程.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg"><title>x</title><text>签合同</text></svg>"#).unwrap();
+    std::fs::write(root.join("招牌.svg"), TILE).unwrap();
+    let kinds = [("a.png", "png"), ("a.jpg", "jpeg"), ("a.heic", "heic"), ("a.tiff", "tiff"), ("a.avif", "avif"), ("a.bmp", "bmp")];
+    for (name, format) in kinds {
+        std::fs::rename(drawn(&dir, name, format), root.join(name)).unwrap();
+    }
+    std::fs::write(root.join("坏.bmp"), b"not a picture").unwrap();
+    let two = std::process::Command::new("/usr/bin/tiffutil").arg("-cat").arg(root.join("a.tiff")).arg(root.join("a.tiff")).arg("-out").arg(root.join("两页.tiff")).output().unwrap();
+    assert!(two.status.success(), "{two:?}");
+    let lib = create_library(&c, "生活").unwrap();
+    let f = add_folder(&c, lib, &root, &dir.join("data")).unwrap();
+    scan_one(&c, &s, f);
+    assert_eq!(scans::adopt(&s, &sc).unwrap(), 8);
+    let (rt, model) = mock_rt();
+    let build = || tauri::async_runtime::block_on(build_with(&c, &s, &sc, f, &rt, &model));
+    build(); // the words that are there; the SVG drawn as shapes joins the queue
+    while let Some((source, path)) = scans::tests::run_one(&sc, &root, &scans::tests::real) {
+        scans::build_again(&s, source, &path).unwrap();
+    }
+    build();
+    let passages = |path: &str| -> Vec<(String, String)> {
+        let mut st = s.prepare("SELECT k.label, k.content FROM kb_chunks k JOIN kb_docs d ON d.id = k.doc_id WHERE d.path = ?1 ORDER BY k.ordinal").unwrap();
+        st.query_map([path], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+    };
+    let one = |label: &str, content: &str| vec![(label.to_string(), content.to_string())];
+    assert_eq!(passages("周会.srt"), one("00:12:05", "押金在退房后退\n七天之内"));
+    assert_eq!(passages("讲座.vtt"), one("00:00:03", "林小柚：先讲租房"));
+    assert_eq!(passages("流程.svg"), one("第 1 段", "签合同"));
+    for name in kinds.iter().map(|k| k.0).chain(["招牌.svg"]) {
+        assert_eq!(passages(name), one("本机识别", "TILE"), "{name}");
+    }
+    assert_eq!(passages("两页.tiff"), [("第 1 页 · 本机识别".to_string(), "TILE".to_string()), ("第 2 页 · 本机识别".to_string(), "TILE".to_string())]);
+    let doc = |p: &str| docs(&s, f).unwrap().into_iter().find(|d| d.path == p).unwrap();
+    assert_eq!(doc("坏.bmp").error.as_deref(), Some(scans::IMAGE_NOTHING));
+    let v = source_view(&s, source(&c, f).unwrap(), &mock_space()).unwrap();
+    assert_eq!((v.files, v.images, v.ready, v.pending, v.failed.len()), (2, 10, 2, 0, 0));
+    // found by meaning, cited with the file it opens
+    let src = source(&c, f).unwrap();
+    let scope = Scope { libraries: vec!["生活".into()], sources: vec![(src.clone(), "生活".into())], skipped: vec![] };
+    for (words, path) in [("押金在退房后退\n七天之内", "周会.srt"), ("签合同", "流程.svg"), ("TILE", "a.avif")] {
+        let hits = similar(&s, &[f], &mock_space(), &embed::mock_vector(words), 20, -1.0).unwrap();
+        let p = passage(hits.iter().find(|h| h.path == path).unwrap(), &scope);
+        let kb = p.kb.unwrap();
+        assert!((kb.source, kb.path.as_str()) == (f, path) && file_path(&src, &kb.path).unwrap().is_file(), "{path}");
+    }
+    // the list says which can be read; one is read whole and looked at
+    let text = files_view(&s, &scope, &serde_json::json!({}), 4000).unwrap().text;
+    assert!(text.contains("a.png（图片，字能读") && text.contains("坏.bmp（图片，没认出字") && !text.contains("读不了"), "{text}");
+    let l = listed(&s, &scope).unwrap().into_iter().find(|l| l.path == "a.png").unwrap();
+    assert_eq!(whole(&c, &sc, &l).unwrap().2[0].content, "TILE");
+    let look = |p: &str, args: serde_json::Value| picture(&root.join(p), &args, &dir.join("tmp"));
+    assert_eq!(look("a.tiff", serde_json::json!({})).unwrap().0, None);
+    assert_eq!(look("两页.tiff", serde_json::json!({ "page": 2 })).unwrap().0, Some((2, 2)));
+    assert!(look("两页.tiff", serde_json::json!({ "page": 3 })).is_err());
+}
+
+/// A library made before 2.2.0: its images (listed, never read) and the kinds skipped then come in at the next scan.
+/// One without words isn't recognized again, a changed one is; 停下 and a restart go on where it was; PDFs go first.
+#[test]
+fn an_older_library_catches_up_on_images() {
+    let c = memory_db();
+    let s = crate::search::store::tests::memory_db();
+    let dir = crate::db::tests::temp_dir("kb-catch-up");
+    let (root, data) = (dir.join("资料"), dir.join("ocr"));
+    for d in [&root, &data] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    for (name, format) in [("旧.png", "png"), ("空白.png", "png"), ("新.bmp", "bmp")] {
+        std::fs::rename(drawn(&dir, name, format), root.join(name)).unwrap();
+    }
+    std::fs::write(root.join("空白.png"), crate::youzi::office::tests_png()).unwrap();
+    std::fs::write(root.join("周会.srt"), "1\n00:00:01,000 --> 00:00:02,000\n先说分工\n").unwrap();
+    std::fs::write(root.join("z.pdf"), scans::tests::scanned_pdf(&[""])).unwrap();
+    let lib = create_library(&c, "生活").unwrap();
+    let f = add_folder(&c, lib, &root, &dir.join("data")).unwrap();
+    // as the last version left it: the PNGs seen, the others not
+    let (seen, _) = walk(&root).unwrap();
+    apply_scan(&s, f, &seen.into_iter().filter(|x| x.path.ends_with(".png")).collect::<Vec<_>>()).unwrap();
+    let (rt, model) = mock_rt();
+    let sc = Scans::new(&data);
+    let build = |sc: &Scans| tauri::async_runtime::block_on(build_with(&c, &s, sc, f, &rt, &model));
+    let doc = |p: &str| docs(&s, f).unwrap().into_iter().find(|d| d.path == p).unwrap();
+    let scan = |sc: &Scans| {
+        scan_one(&c, &s, f);
+        scans::adopt(&s, sc).unwrap()
+    };
+    assert_eq!(scan(&sc), 3);
+    build(&sc);
+    assert!(doc("周会.srt").error.is_none() && doc("旧.png").error.as_deref() == Some(scans::IMAGE_WAITING));
+    assert_eq!(scan(&sc), 0); // already waiting
+    sc.unqueue(f, "旧.png").unwrap(); // the queue lost it
+    sc.unqueue(f, "新.bmp").unwrap();
+    assert_eq!(scan(&sc), 2);
+    // 停下, then a restart: the queue is still there, and not paused
+    sc.pause(f);
+    assert!(sc.view().unwrap()[&f].paused);
+    drop(sc);
+    let sc = Scans::new(&data);
+    let v = sc.view().unwrap();
+    assert_eq!((v[&f].waiting, v[&f].paused), (4, false));
+    let read = std::cell::RefCell::new(0);
+    let run = |sc: &Scans, order: &mut Vec<String>| {
+        let fake = |_: &engine_pdf::Document, _: u32, _: &engine_pdf::Cancel| {
+            *read.borrow_mut() += 1;
+            Ok(if order.last().is_some_and(|p| p == "z.pdf") { String::new() } else { "认出的字".to_string() })
+        };
+        let next = scans::tests::run_one(sc, &root, &fake);
+        next.map(|(source, path)| {
+            scans::build_again(&s, source, &path).unwrap();
+            order.push(path);
+        })
+    };
+    let mut order = vec![];
+    while run(&sc, &mut order).is_some() {}
+    assert_eq!(order, ["z.pdf", "空白.png", "旧.png", "新.bmp"]);
+    assert_eq!(scan(&sc), 0); // recognized, waiting only to be built
+    build(&sc);
+    assert!(doc("旧.png").error.is_none() && doc("空白.png").error.as_deref() == Some(scans::IMAGE_NOTHING));
+    // nothing changed: nothing recognized again, not by 重新建立 either
+    assert_eq!((scan(&sc), *read.borrow()), (0, 4));
+    force(&s, f).unwrap();
+    assert_eq!(scan(&sc), 3);
+    while run(&sc, &mut order).is_some() {}
+    build(&sc);
+    assert_eq!(*read.borrow(), 4);
+    assert_eq!(doc("空白.png").error.as_deref(), Some(scans::IMAGE_NOTHING));
+    // other bytes: recognized again, found by its new words
+    std::fs::copy(root.join("新.bmp"), root.join("空白.png")).unwrap();
+    std::fs::write(root.join("旧.png"), TILE).unwrap(); // (bytes no other file has)
+    assert_eq!(scan(&sc), 2);
+    while run(&sc, &mut order).is_some() {}
+    build(&sc);
+    assert!(doc("空白.png").error.is_none());
+    assert!(next_pending(&s, &[f], &mock_space()).unwrap().is_none());
 }
 
 #[test]
