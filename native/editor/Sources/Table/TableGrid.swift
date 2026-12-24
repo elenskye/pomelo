@@ -183,10 +183,11 @@ final class TableGrid: NSView {
     let a = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .cursorUpdate, .activeInKeyWindow, .mouseMoved], owner: self, userInfo: nil)
     addTrackingArea(a); tracking = a
   }
-  override func cursorUpdate(with event: NSEvent) {
-    let p = convert(event.locationInWindow, from: nil)
-    (line(at: p.x) != nil ? NSCursor.resizeLeftRight : link(at: p, command: event.modifierFlags.contains(.command)) != nil || pencil(at: p) != nil ? .pointingHand : .iBeam).set()
+  func pointer(at p: NSPoint, command: Bool = false) -> NSCursor {
+    if tables.body.isEditable, line(at: p.x) != nil { return .resizeLeftRight }
+    return link(at: p, command: command) != nil || pencil(at: p) != nil ? .pointingHand : .iBeam
   }
+  override func cursorUpdate(with event: NSEvent) { pointer(at: convert(event.locationInWindow, from: nil), command: event.modifierFlags.contains(.command)).set() }
   override func mouseMoved(with event: NSEvent) { cursorUpdate(with: event) }
 
   func cancelGesture(resetScroll: Bool) {
@@ -305,11 +306,14 @@ final class TableGrid: NSView {
       rect(hit.row, hit.column) != nil, !tables.body.document.locked else { return nil }
     let c = CellPlace(table: table, row: hit.row, column: hit.column)
     let menu = NSMenu()
-    for (title, op) in tables.operations(c) {
-      let item = NSMenuItem(title: title, action: #selector(applyMenu(_:)), keyEquivalent: "")
-      item.target = self
-      item.representedObject = MenuChange(c, op, tables.gestureVersion)
-      menu.addItem(item)
+    for group in tables.operations(c) {
+      if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+      for (title, op) in group {
+        let item = NSMenuItem(title: title, action: #selector(applyMenu(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = MenuChange(c, op, tables.gestureVersion)
+        menu.addItem(item)
+      }
     }
     return menu
   }

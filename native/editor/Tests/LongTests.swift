@@ -514,7 +514,7 @@ private final class Long {
 
   private func table() -> Touch? {
     guard let c = aCell() else { return nil }
-    let op = one([TableOp.rowAbove, .rowBelow, .rowBelow, .columnLeft, .columnRight, .deleteRow, .deleteRow, .deleteColumn, .deleteTable, .align(.center), .align(.right), .width(12), .width(nil), .autoWidths])
+    let op = one([TableOp.rowAbove, .rowBelow, .rowBelow, .columnLeft, .columnRight, .deleteRow, .deleteRow, .deleteColumn, .moveRow(-1), .moveRow(1), .moveColumn(-1), .moveColumn(1), .deleteTable, .align(.center), .align(.right), .width(12), .width(nil), .autoWidths])
     guard chance(2) || cell == nil else { return nil }
     say("\(op) at \(c)")
     let was = r.d.parsed, old = rows(was, c.table)!, before = lines(r.d.string), n = r.d.revision
@@ -544,6 +544,14 @@ private final class Long {
       if new.rows.map({ column($0, k) }) != old.rows.map({ trimmed(inCells($0)) }) { return fail("other columns: \(new.rows)\n    of \(old.rows)") }
     case .deleteColumn:
       if new.rows.map({ trimmed(inCells($0)) }) != old.rows.map({ column($0, c.column) }) { return fail("other columns: \(new.rows)\n    of \(old.rows)") }
+    case .moveRow(let by):
+      var want = old.rows
+      want.swapAt(c.row, c.row + by)
+      if want != new.rows || !same(new.rule, old.rule) { return fail("other rows: \(new.rows)") }
+    case .moveColumn(let by):
+      func swapped(_ row: String) -> [String] { var x = inCells(row); while x.count <= max(c.column, c.column + by) { x.append("") }; x.swapAt(c.column, c.column + by); return trimmed(x) }
+      func reads(_ x: [String]) -> [String] { x.map { CellText($0).words } }
+      if new.rows.map({ reads(trimmed(inCells($0))) }) != old.rows.map({ reads(swapped($0)) }) { return fail("other columns: \(new.rows)\n    of \(old.rows)") }
     default: if new.rows != old.rows { return fail("rows: \(new.rows)") }
     }
     return .judged

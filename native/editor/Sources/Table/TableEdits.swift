@@ -10,6 +10,8 @@ struct TableChange: Equatable {
 }
 
 enum TableOp: Equatable {
+  /// (moved by one, up or left when it is -1)
+  case moveRow(Int), moveColumn(Int)
   case rowAbove, rowBelow, columnLeft, columnRight, deleteRow, deleteColumn, deleteTable, align(TableColumn.Align), width(Double?), autoWidths
 }
 
@@ -54,6 +56,33 @@ private struct TableSource {
     let close = open || l.character(at: end - 1) != 0x7C ? (endsInEscape(l) ? " |" : "|") : ""
     let blank = i == 1 ? " --- |" : "  |"
     return piece(i, NSRange(location: at, length: 0), close + String(repeating: blank, count: column - cells.count) + text)
+  }
+
+  /// Line `i` with its cells `k` and the next in each other's place: only these two are written. nil: it has neither, or no
+  /// words in the one that would move past its end; `fail`: it can't be written.
+  func swapped(_ i: Int, _ k: Int) -> (pieces: [TableChange.Piece], fail: Bool) {
+    let l = lines[i], all = spans[i]
+    guard k < all.count else { return ([], false) }
+    guard k + 1 < all.count else {
+      let blank = i == 1 ? tableColumns(l)[k] == TableColumn(align: nil, width: nil) : isAllJSSpace(l, in: all[k].outer)
+      return (blank ? [] : [insert(i, k, i == 1 ? " --- |" : "  |")!], false)
+    }
+    let a = all[k].outer, b = all[k + 1].outer, first = l.substring(with: b), last = l.substring(with: a)
+    // (a last cell without its pipe needs one when nothing is in it, and must not make a letter of the one it comes before)
+    let ways = [TableChange.Piece(range: a, text: first + (endsInEscape(first as NSString) ? " " : "")), TableChange.Piece(range: b, text: last + (NSMaxRange(b) == l.length && isAllJSSpace(l, in: a) ? "|" : ""))]
+    let now = NSMutableString(string: l)
+    for q in ways.reversed() { now.replaceCharacters(in: q.range, with: q.text) }
+    let want = all.indices.map { l.substring(with: all[$0 == k ? k + 1 : $0 == k + 1 ? k : $0].outer) }, have = cells(now, rule: i == 1).map { now.substring(with: $0) }
+    if have.count == want.count, zip(have, want).allSatisfy({ same($0, $1) || same($0, $1 + " ") }) { return (ways.map { piece(i, $0.range, $0.text) }, false) }
+    // a backtick one has over would make a code with the other's: written as letters then
+    var line = l
+    for (n, of) in [(k, k + 1), (k + 1, k)] {
+      let words = CellText(l.substring(with: all[of].words)).words, s = CellSpot(line, n).words
+      guard let w = cellWrite(line, n, span: s, gone: s, put: words, words: words) else { return ([], true) }
+      line = line.replacingCharacters(in: w.range, with: w.text) as NSString
+    }
+    let (x, y) = common(l, line)
+    return ([piece(i, NSRange(location: x, length: l.length - x - y), line.substring(with: NSRange(location: x, length: line.length - x - y)))], false)
   }
 
   // Derive the source caret from the patched table, including its virtual cells. The pieces, rather than this temporary
@@ -115,10 +144,10 @@ func tableChange(_ p: ParsedText, _ c: CellPlace, _ op: TableOp) -> TableChange?
     // At the last row, keep any newline after the table and remove the preceding one.
     let hasNext = i < t.lines.count - 1
     pieces = [TableChange.Piece(range: NSRange(location: r.location - (hasNext ? 0 : 1), length: r.length + 1), text: "")]
-    to.row -= 1
+    if !hasNext { to.row -= 1 }
   case .deleteColumn:
     guard t.columns > 1 else { return nil }
-    to.column = max(0, c.column - 1)
+    to.column = min(c.column, t.columns - 2)
     for j in t.lines.indices where c.column < t.spans[j].count {
       let l = t.lines[j], cells = t.spans[j], r = cells[c.column].outer
       var gone = r
@@ -143,6 +172,19 @@ func tableChange(_ p: ParsedText, _ c: CellPlace, _ op: TableOp) -> TableChange?
         }
       }
       pieces.append(t.piece(j, gone, ""))
+    }
+  case .moveRow(let by):
+    to.row += by
+    guard c.row > 0, to.row > 0, to.row < t.rows else { return nil }
+    let a = min(i, i + by)
+    pieces = [TableChange.Piece(range: t.ranges[a], text: t.lines[a + 1] as String), TableChange.Piece(range: t.ranges[a + 1], text: t.lines[a] as String)]
+  case .moveColumn(let by):
+    to.column += by
+    guard to.column >= 0, to.column < t.columns else { return nil }
+    for j in t.lines.indices {
+      let s = t.swapped(j, min(c.column, to.column))
+      if s.fail { return nil }
+      pieces += s.pieces
     }
   case .deleteTable:
     let after = t.end < p.string.length

@@ -476,6 +476,17 @@ func registerFormatBarTests() {
     let g = k.e.tables.grids[0]
     try expect(g.menu(at: NSPoint(x: 20, y: 10))!.items.allSatisfy { !($0 is MenuRow) }, "the table's rows")
     try expect(k.menus.isEmpty, "none of ours")
+    // only read: as the words round it, and no column can be dragged
+    let line = NSPoint(x: g.rect(0, 0)!.maxX, y: 10)
+    try expect(g.pointer(at: line) == .resizeLeftRight, "a column's line")
+    k.e.readOnly = true
+    try expect(g.pointer(at: line) == .iBeam, "no column to drag")
+    let e = k.mouse(.rightMouseDown, k.e.convert(NSPoint(x: 20, y: 10), from: g), k.e)
+    k.e.hitTest(k.e.superview!.convert(e.locationInWindow, from: nil))!.rightMouseDown(with: e)
+    try equal(k.menus.last.map(rows), ["(拷贝 ⌘C)"], "on a table")
+    k.go(0, k.r.d.text.length)
+    k.e.hitTest(k.e.superview!.convert(e.locationInWindow, from: nil))!.rightMouseDown(with: e)
+    try equal(k.menus.last.map(rows), ["拷贝 ⌘C"], "on a table that is selected")
   }
 
   // MARK: suggestions

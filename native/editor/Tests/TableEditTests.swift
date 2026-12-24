@@ -75,13 +75,18 @@ func registerTableEditTests() {
     try edit(s, 1, 2, .rowBelow, s + "\n|  |  |  |", (2, 2))
     try edit("before\n|a|\n|----|\n|b|\nafter", 1, 0, .deleteRow, "before\n|a|\n|----|\nafter", (0, 0), table: 7)
     try edit("|a|\n|----|\n|b|", 1, 0, .deleteRow, "|a|\n|----|", (0, 0))
+    // the caret stays: the next row comes up under it, only behind the last one is there none
+    try edit("|a|b|\n|--|--|\n|c|d|\n|e|f|\n|g|h|", 1, 1, .deleteRow, "|a|b|\n|--|--|\n|e|f|\n|g|h|", (1, 1))
+    try edit("|a|b|\n|--|--|\n|c|d|\n|e|f|\n|g|h|", 3, 1, .deleteRow, "|a|b|\n|--|--|\n|c|d|\n|e|f|", (2, 1))
     try equal(tableChange(ParsedText(s), CellPlace(table: 0, row: 0, column: 0), .deleteRow), nil)
   }
   check("table edit/columns") {
     let s = "  || 🥝|    \n | :-:|  ------ |\n|a  \n|x|y|z|  "
     try edit(s, 0, 0, .columnLeft, "  |  || 🥝|    \n | --- | :-:|  ------ |\n|  |a  \n|  |x|y|z|  ", (0, 0))
     try edit(s, 0, 1, .columnRight, "  || 🥝|  |    \n | :-:|  ------ | --- |\n|a  |  |  |\n|x|y|  |z|  ", (0, 2))
-    try edit(s, 1, 1, .deleteColumn, "  ||    \n | :-:|\n|a  \n|x|z|  ", (1, 0))
+    try edit(s, 1, 1, .deleteColumn, "  ||    \n | :-:|\n|a  \n|x|z|  ", (1, 1))
+    try edit("|a|b|c|\n|--|--|--|\n|x|y|z|", 1, 0, .deleteColumn, "|b|c|\n|--|--|\n|y|z|", (1, 0))
+    try edit("|a|b|c|\n|--|--|--|\n|x|y|z|", 0, 2, .deleteColumn, "|a|b|\n|--|--|\n|x|y|", (0, 1))
     try edit("| a | b\n|---| -\n|x| y", 0, 1, .deleteColumn, "| a \n|---\n|x", (0, 0))
     try edit("|a|b|\n|---|\n|x|", 0, 0, .deleteColumn, "|b|\n|---|\n|", (0, 0))
     try equal(tableChange(ParsedText("|a|\n|-|"), CellPlace(table: 0, row: 0, column: 0), .deleteColumn), nil)
@@ -170,6 +175,65 @@ func registerTableEditTests() {
       _ = try write(line, c, words.replacingCharacters(in: NSRange(location: at, length: 0), with: bits.randomElement(using: &dice)!))
     }
   }
+  check("table edit/a row moved") {
+    let s = "|h|i|\n|:--|---|\n  |a| b  |  \n|c\n| e |f|g|\nafter"
+    try edit(s, 1, 1, .moveRow(1), "|h|i|\n|:--|---|\n|c\n  |a| b  |  \n| e |f|g|\nafter", (2, 1))
+    try edit(s, 2, 0, .moveRow(-1), "|h|i|\n|:--|---|\n|c\n  |a| b  |  \n| e |f|g|\nafter", (1, 0))
+    try edit(s, 3, 2, .moveRow(-1), "|h|i|\n|:--|---|\n  |a| b  |  \n| e |f|g|\n|c\nafter", (2, 2))
+    for (row, by) in [(0, 1), (0, -1), (1, -1), (3, 1)] { try equal(tableChange(ParsedText(s), CellPlace(table: 0, row: row, column: 0), .moveRow(by)), nil, "row \(row) by \(by)") }
+  }
+  check("table edit/a column moved") {
+    let s = "|h|  i |j|\n| :-- | -----: |---|\n|a| b  |c|  \n|x"
+    try edit(s, 1, 0, .moveColumn(1), "|  i |h|j|\n| -----: | :-- |---|\n| b  |a|c|  \n|  |x", (1, 1))
+    try edit(s, 0, 1, .moveColumn(-1), "|  i |h|j|\n| -----: | :-- |---|\n| b  |a|c|  \n|  |x", (0, 0))
+    try edit(s, 2, 2, .moveColumn(-1), "|h|j|  i |\n| :-- |---| -----: |\n|a|c| b  |  \n|x", (2, 1))
+    for (column, by) in [(0, -1), (2, 1)] { try equal(tableChange(ParsedText(s), CellPlace(table: 0, row: 1, column: column), .moveColumn(by)), nil, "column \(column) by \(by)") }
+    // a rule short of it, without its pipes; a last cell without one: empty it would be none, a \\ would make its pipe a letter
+    try edit("|a|b|\n:-----|-", 0, 0, .moveColumn(1), "|b|a|\n-|:-----", (0, 1))
+    try edit("|a|b|\n| :---: |", 0, 0, .moveColumn(1), "|b|a|\n| --- | :---: |", (0, 1))
+    try edit("|a|b|\n|---|---|\n| |c", 1, 1, .moveColumn(-1), "|b|a|\n|---|---|\n|c| |", (1, 0))
+    try edit("|a|b|\n|---|---|\n|c|d\\", 1, 1, .moveColumn(-1), "|b|a|\n|---|---|\n|d\\ |c", (1, 0))
+    // (a backtick by itself would make a code with those it comes before)
+    try edit("|a|b|\n|---|---|\n| `c` | ` d |", 1, 1, .moveColumn(-1), "|b|a|\n|---|---|\n| \\` d | `c` |", (1, 0))
+  }
+  check("table edit/moved about at random, and back") {
+    var dice = Seeded(77)
+    func n(_ a: ClosedRange<Int>) -> Int { Int.random(in: a, using: &dice) }
+    let bits = ["", " ", "x", "  y ", "🥝", "\\|", "`a|b`", "a<BR />b", "**x**", "` z", "`q`", "p\\"]
+    for trial in 0..<3000 {
+      func row(_ all: [String]) -> String {
+        let cells = (0..<n(1...4)).map { _ in all.randomElement(using: &dice)! }, last = cells.last!
+        return "|" + cells.map { $0.hasSuffix("\\") ? $0 + " " : $0 }.joined(separator: "|") + (last.allSatisfy(\.isWhitespace) || n(0...2) > 0 ? "|" : "")
+      }
+      let lines = [row(bits), row(["---", " :-- ", "-----:", ":--:"])] + (0..<n(0...3)).map { _ in row(bits) }
+      let source = "前\n" + lines.joined(separator: "\n") + "\n后", p = ParsedText(source), g = lines.map { l in cells(l as NSString).map { CellText((l as NSString).substring(with: $0)).words.trimmingCharacters(in: .whitespaces) } }
+      let rows = lines.count - 1, columns = g.map(\.count).max()!, c = CellPlace(table: 2, row: n(0...rows - 1), column: n(0...columns - 1)), by = n(0...1) * 2 - 1
+      let context = "trial \(trial) \(source.debugDescription) \(c) by \(by)"
+      func full(_ r: [String]) -> [String] { r + Array(repeating: "", count: columns - r.count) }
+      func grid(_ s: String) -> [[String]] { s.components(separatedBy: "\n").dropFirst().dropLast().map { l in full(cells(l as NSString).map { CellText((l as NSString).substring(with: $0)).words.trimmingCharacters(in: .whitespaces) }) } }
+      let rule = tableColumns(lines[1] as NSString), before = Place(selection: NSRange(location: 2, length: 0), cell: c)
+      func result(_ x: TableChange) -> String { let s = NSMutableString(string: source); for q in x.pieces.reversed() { s.replaceCharacters(in: q.range, with: q.text) }; return s as String }
+      if let x = tableChange(p, c, .moveRow(by)) {
+        try expect(c.row > 0 && c.row + by > 0 && c.row + by < rows, context)
+        var want = lines; want.swapAt(c.row + 1, c.row + 1 + by)
+        try equal(result(x), "前\n" + want.joined(separator: "\n") + "\n后", context)
+        if want != lines { try applyTableEdit(source, x, result(x), before, CellPlace(table: 2, row: c.row + by, column: c.column)) }
+      } else { try expect(c.row == 0 || c.row + by == 0 || c.row + by == rows, context) }
+      if let x = tableChange(p, c, .moveColumn(by)) {
+        let k = c.column + by, now = result(x)
+        try expect(k >= 0 && k < columns, context)
+        var want = g.map(full); for i in want.indices where i != 1 { want[i].swapAt(c.column, k) }
+        var got = grid(now); got[1] = want[1]
+        try equal(got, want, context + "\n  \(now.debugDescription)")
+        let none = TableColumn(align: nil, width: nil)
+        var r = rule + Array(repeating: none, count: columns - rule.count), q = tableColumns(now.components(separatedBy: "\n")[2] as NSString)
+        r.swapAt(c.column, k)
+        q += Array(repeating: none, count: columns - q.count)
+        try equal(q, r, context)
+        if now != source { try applyTableEdit(source, x, now, before, CellPlace(table: 2, row: c.row, column: k)) }
+      } else { try expect(c.column + by < 0 || c.column + by == columns, context) }
+    }
+  }
   check("table edit/random 3000 operations", randomTableEdits)
 
 }
@@ -244,9 +308,9 @@ private func randomTableEdits() throws {
       case .rowBelow: target?.row += 1
       case .columnRight: target?.column += 1
       case .deleteRow:
-        target?.row -= 1
+        if row == count - 1 { target?.row -= 1 }
         if row > 0 { target?.column = min(col, max(0, old.enumerated().filter { $0.offset != rowLine }.map { $0.element.count }.max()! - 1)) }
-      case .deleteColumn: target?.column = max(0, col - 1)
+      case .deleteColumn: target?.column = max(0, min(col, maxCols - 2))
       case .deleteTable: target = nil
       default: break
       }

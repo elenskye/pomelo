@@ -467,6 +467,11 @@ final class CellTextView: NSTextView {
   }
 
   override func keyDown(with e: NSEvent) {
+    if e.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command, .option], let c = at, let t = tables, let op = [126: TableOp.moveRow(-1), 125: .moveRow(1), 123: .moveColumn(-1), 124: .moveColumn(1)][e.keyCode] {
+      // (at the end, too, it is nobody else's key)
+      if t.picked == nil { t.change(c, op) }
+      return
+    }
     if e.modifierFlags.contains([.control, .command]), let c = at, let t = tables {
       let op: TableOp?
       switch e.keyCode {

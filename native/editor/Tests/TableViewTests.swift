@@ -1,6 +1,12 @@
 // Tables driven through the same text views and layout as the editor.
 import AppKit
 
+/// Who gets a key nobody wanted.
+private final class Next: NSResponder {
+  var keys = 0
+  override func keyDown(with e: NSEvent) { keys += 1 }
+}
+
 func registerTableViewTests() {
   check("review4 5: write virtual cell after escape") {
     let r = Rig("|H|I|\n|---|---|\n|a\\")
@@ -107,7 +113,7 @@ func registerTableViewTests() {
     try expect(!r.cell.endComposing(), "write refused")
     t.tab(false); t.newline(); t.horizontal(false); t.vertical(false, x: 10)
     t.go(b); t.pick(from: a, to: b); t.out(0); r.go(0)
-    for (_, op) in t.operations(a) { t.change(a, op) }
+    for (_, op) in t.operations(a).flatMap({ $0 }) { t.change(a, op) }
     try expect(!r.editor.freeze(), "cannot freeze")
     try equal(r.d.string, source)
     try equal(r.cell.at, a)
@@ -282,8 +288,8 @@ func registerTableViewTests() {
     let r = Rig("| A | B |\n| -----: | :---: |\n| C<br>D | E |")
     let t = r.editor.tables, g = t.grids[0]
     let first = CellPlace(table: 0, row: 0, column: 0), next = CellPlace(table: 0, row: 1, column: 1)
-    try equal(t.operations(first).map(\.0), ["上面加一行", "下面加一行", "左边加一列", "右边加一列", "左对齐", "居中", "右对齐", "自动列宽", "删掉这一列", "删掉表格"])
-    try expect(t.operations(next).contains(where: { $0.1 == .deleteRow }), "body row deletion")
+    try equal(t.operations(first).flatMap { $0 }.map(\.0), ["上面加一行", "下面加一行", "左边加一列", "右边加一列", "左对齐", "居中", "右对齐", "自动列宽", "删掉这一列", "删掉表格"])
+    try expect(t.operations(next).flatMap { $0 }.contains(where: { $0.1 == .deleteRow }), "body row deletion")
     t.go(first)
     try equal((r.cell.typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.alignment, .right)
     try expect(g.shape.heights[1] > g.shape.heights[0], "hard break measures two lines")
@@ -295,7 +301,139 @@ func registerTableViewTests() {
     t.change(first, .deleteRow)
     try equal(r.d.revision, old)
     let single = Rig("| A |\n| --- |")
-    try expect(!single.editor.tables.operations(first).contains(where: { $0.1 == .deleteColumn }), "last column menu")
+    try expect(!single.editor.tables.operations(first).flatMap { $0 }.contains(where: { $0.1 == .deleteColumn }), "last column menu")
+  }
+  check("table view: a column's width moves no caret, no selection, no keyboard") {
+    let one = "| A | B |\n| --- | --- |\n| C | D |", text = "前文\n" + one + "\n中间\n" + one + "\n后文"
+    let second = 3 + one.utf16.count + 4, end = text.utf16.count
+    /// The first table's first column by hand, back to automatic, the menu's row, one after the other.
+    func widths(_ r: Rig, _ grid: Int, _ look: (String) throws -> Void) throws {
+      let g = r.editor.tables.grids[grid]
+      func line() -> NSPoint { NSPoint(x: g.rect(0, 0)!.maxX, y: 10) }
+      for how in ["dragged", "double click", "dragged again", "automatic"] {
+        let was = r.d.string, steps = r.d.history.past.count
+        switch how {
+        case "double click": g.begin(line(), clicks: 2); g.finish()
+        case "automatic": r.editor.tables.change(CellPlace(table: g.table, row: 0, column: 0), .autoWidths)
+        default: g.begin(line()); g.stretch(NSPoint(x: line().x + 60, y: 10)); g.finish()
+        }
+        try expect(r.d.string != was && r.d.history.past.count == steps + 1, how)
+        try look(how)
+        try r.check(how)
+      }
+    }
+    // in the text, before and behind, words selected, all across the table
+    for (at, n) in [(1, 0), (end, 0), (end - 2, 1), (1, end - 2)] {
+      let r = Rig(text)
+      r.t.go(Place(selection: NSRange(location: at, length: n), backward: n > 1))
+      try widths(r, 0) { how in
+        let by = r.d.text.length - end, s = r.t.place
+        try equal(s.selection, NSRange(location: at > 3 ? at + by : at, length: n > 1 ? n + by : n), how)
+        try equal(s.backward, n > 1, how)
+        try expect(r.cell.at == nil && r.window.firstResponder === r.t, "\(how): the keyboard")
+      }
+    }
+    // in the other table, the one before it and the one behind
+    for (cell, grid) in [(CellPlace(table: second, row: 1, column: 1), 0), (CellPlace(table: 3, row: 1, column: 1), 1), (CellPlace(table: 3, row: 1, column: 1), 0)] {
+      let r = Rig(text), t = r.editor.tables
+      t.go(cell)
+      try widths(r, grid) { how in
+        let by = r.d.text.length - end, moves = grid == 0
+        try equal(r.cell.at, CellPlace(table: cell.table + (moves && cell.table == second ? by : 0), row: 1, column: 1), how)
+        try equal(r.d.text.substring(with: r.cell.place.selection), "D", how)
+        try expect(r.window.firstResponder === r.cell, "\(how): the keyboard")
+      }
+      r.type("字")
+      try expect(r.d.string.components(separatedBy: "字").count == 2 && r.d.string.contains("| 字 |"), r.d.string)
+    }
+    // cells picked stay picked
+    let r = Rig(text), t = r.editor.tables
+    t.go(CellPlace(table: second, row: 0, column: 1))
+    t.pick(from: CellPlace(table: second, row: 0, column: 1), to: CellPlace(table: second, row: 1, column: 0))
+    try widths(r, 0) { how in
+      let at = second + r.d.text.length - end
+      try equal(t.picked, CellPick(start: CellPlace(table: at, row: 0, column: 1), end: CellPlace(table: at, row: 1, column: 0)), how)
+    }
+    // the keyboard is somewhere else, the caret in a cell or not
+    for cell in [true, false] {
+      let r = Rig(text), t = r.editor.tables, field = NSTextField(frame: NSRect(x: 0, y: 0, width: 50, height: 20))
+      r.window.contentView!.addSubview(field)
+      if cell { t.go(CellPlace(table: second, row: 1, column: 1)) } else { r.go(end) }
+      r.window.makeFirstResponder(field)
+      let had = r.window.firstResponder
+      try widths(r, 0) { how in try expect(r.window.firstResponder === had && (r.cell.at != nil) == cell, "\(how): the keyboard isn't ours") }
+    }
+  }
+  check("table view: a column's width scrolls nowhere") {
+    let r = Rig(table + "\n" + (0..<200).map { "第 \($0) 行" }.joined(separator: "\n")), g = r.editor.tables.grids[0]
+    r.go(r.d.text.length)
+    r.t.scroll(.zero)
+    let x = g.rect(0, 0)!.maxX
+    g.begin(NSPoint(x: x, y: 10)); g.stretch(NSPoint(x: x + 60, y: 10)); g.finish()
+    try equal(r.editor.contentView.bounds.minY, 0)
+    try equal(r.t.place.selection.location, r.d.text.length)
+  }
+  check("table view: ⌥⌘ and an arrow move the row, the column") {
+    func press(_ r: Rig, _ code: UInt16, _ more: NSEvent.ModifierFlags = []) {
+      r.input.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.option, .command, .function, .numericPad, more], timestamp: 0, windowNumber: r.window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!)
+    }
+    let (left, right, down, up) = (UInt16(123), UInt16(124), UInt16(125), UInt16(126))
+    let s = "前\n|h|i|j|\n|---|:--------:|---|\n|a|  bcd|e|\n|k|l|m|", r = Rig(s), t = r.editor.tables
+    t.go(CellPlace(table: 2, row: 1, column: 1), all: false)
+    r.cell.setSelectedRange(NSRange(location: 1, length: 1))
+    func at(_ row: Int, _ column: Int, _ what: String) throws {
+      try equal(r.cell.at, CellPlace(table: 2, row: row, column: column), what)
+      try equal(r.d.text.substring(with: r.cell.place.selection), "c", what)
+      try expect(r.window.firstResponder === r.cell, what)
+      try r.check(what)
+    }
+    press(r, down)
+    try equal(r.d.string, "前\n|h|i|j|\n|---|:--------:|---|\n|k|l|m|\n|a|  bcd|e|"); try at(2, 1, "down")
+    press(r, left)
+    try equal(r.d.string, "前\n|i|h|j|\n|:--------:|---|---|\n|l|k|m|\n|  bcd|a|e|"); try at(2, 0, "left")
+    try equal(t.grids[0].shape.columns[0], TableColumn(align: .center, width: 4))
+    try equal(r.d.history.past.count, 2)
+    // no further: nothing, and nobody else gets the key
+    let steps = r.d.revision, said = Next()
+    r.cell.nextResponder?.nextResponder = said
+    press(r, down); press(r, left)
+    try equal(r.d.revision, steps); try equal(said.keys, 0); try at(2, 0, "at the end")
+    press(r, up); try at(1, 0, "up")
+    press(r, up); try at(1, 0, "not over the head")
+    press(r, right); press(r, right); try at(1, 2, "right")
+    press(r, right); try at(1, 2, "right, at the end")
+    while r.d.history.canUndo { r.undo() }
+    try equal(r.d.string, s)
+    // the head goes nowhere, its columns do
+    t.go(CellPlace(table: 2, row: 0, column: 0))
+    press(r, down); try equal(r.d.string, s)
+    press(r, right); try equal(r.d.string, "前\n|i|h|j|\n|:--------:|---|---|\n|  bcd|a|e|\n|l|k|m|")
+    r.undo()
+    // cells picked, only read: nothing; ⇧ or ⌃ with it is another key
+    t.go(CellPlace(table: 2, row: 1, column: 1))
+    t.pick(from: CellPlace(table: 2, row: 1, column: 1), to: CellPlace(table: 2, row: 2, column: 1))
+    press(r, down); try equal(r.d.string, s); try expect(t.picked != nil, "still picked")
+    t.clearPick()
+    press(r, down, .shift); try equal(r.d.string, s)
+    r.editor.frozen = true
+    press(r, down); try equal(r.d.string, s)
+    r.editor.frozen = false
+    // what is being composed goes in first
+    t.go(CellPlace(table: 2, row: 1, column: 0))
+    r.compose("zi")
+    press(r, down)
+    try equal(r.d.string, "前\n|h|i|j|\n|---|:--------:|---|\n|k|l|m|\n|zi|  bcd|e|")
+    try expect(!r.editor.pending, "written")
+  }
+  check("table view: the menu's rows in their groups") {
+    func titles(_ s: String, _ c: CellPlace) -> [String] {
+      let r = Rig(s), g = r.editor.tables.grids[0], b = g.rect(c.row, c.column)!
+      return g.menu(at: NSPoint(x: b.midX, y: b.midY))!.items.map { $0.isSeparatorItem ? "-" : $0.title }
+    }
+    let add = ["上面加一行", "下面加一行", "左边加一列", "右边加一列", "-", "左对齐", "居中", "右对齐", "-"]
+    try equal(titles(table, CellPlace(table: 0, row: 1, column: 1)), add + ["删掉这一行", "删掉这一列", "删掉表格"])
+    try equal(titles("|a|b|\n|-----|---|", CellPlace(table: 0, row: 0, column: 1)), add + ["自动列宽", "-", "删掉这一列", "删掉表格"])
+    try equal(titles("|a|\n|---|", CellPlace(table: 0, row: 0, column: 0)), add + ["删掉表格"])
   }
   check("table view: structural keyboard shortcuts") {
     let r = Rig(table), t = r.editor.tables
@@ -448,7 +586,7 @@ func registerTableViewTests() {
     let last = CellPlace(table: 0, row: t.size(of: 0).rows - 1, column: t.size(of: 0).columns - 1)
     t.go(last, all: false)
     try expect(r.editor.freeze(), "nothing pending")
-    for (_, op) in t.operations(CellPlace(table: 0, row: 1, column: 1)) { t.change(CellPlace(table: 0, row: 1, column: 1), op) }
+    for (_, op) in t.operations(CellPlace(table: 0, row: 1, column: 1)).flatMap({ $0 }) { t.change(CellPlace(table: 0, row: 1, column: 1), op) }
     t.pick(from: CellPlace(table: 0, row: 0, column: 0), to: last)
     t.erasePick()
     t.clearPick()
@@ -550,7 +688,9 @@ func registerTableViewTests() {
         let n = t.size(of: 2)
         let c = CellPlace(table: 2, row: Int.random(in: 0..<n.rows, using: &random), column: Int.random(in: 0..<n.columns, using: &random))
         t.go(c)
-        switch Int.random(in: 0..<10, using: &random) {
+        switch Int.random(in: 0..<12, using: &random) {
+        case 10: t.change(c, .moveRow(Bool.random(using: &random) ? 1 : -1))
+        case 11: t.change(c, .moveColumn(Bool.random(using: &random) ? 1 : -1))
         case 0: t.tab(false)
         case 1: t.change(c, .rowBelow)
         case 2: t.change(c, .columnRight)

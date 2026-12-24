@@ -185,7 +185,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if unfold(folding.around(p.selection, document.parsed)) { rebuild(0..<0, place) }
     if let c = p.cell, let enterCell {
       // (the keyboard stays in the find bar: beside the table)
-      return window?.firstResponder is BarEditor ? go(Place(selection: NSRange(location: c.table, length: 0))) : enterCell(p)
+      return window?.firstResponder is BarEditor && tables?.widening != true ? go(Place(selection: NSRange(location: c.table, length: 0))) : enterCell(p)
     }
     if p.selection.length == 0, let t = document.parsed.tail(document.parsed.lineIndex(at: p.selection.location)), p.selection.location > t.location { return go(Place(selection: NSRange(location: t.location, length: 0)), stay: stay) }
     guard leaveCell?() != false else { return }
@@ -450,7 +450,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     flush()
     tablesChanged?()
     changed?()
-    if let place, place.cell == nil { scrollRangeToVisible(NSRange(location: head, length: 0)) }
+    if let place, place.cell == nil, tables?.widening != true { scrollRangeToVisible(NSRange(location: head, length: 0)) }
   }
 
   /// The only way to what is shown: made from the text, the folds and where the caret is (`at`, in the text), and only what

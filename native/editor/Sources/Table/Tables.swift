@@ -142,6 +142,8 @@ final class Tables {
 
   /// A cell is put back where it was: the keyboard is somebody else's, and stays there.
   var quiet = false
+  /// A column gets another width: caret, selection and keyboard stay where they are, whoever has them, and nothing scrolls to them.
+  private(set) var widening = false
 
   /// Into a cell (`p.cell`), its words picked as `p.selection` says (in the text; nil: all of them).
   func enter(_ p: Place, all: Bool = false) {
@@ -167,9 +169,10 @@ final class Tables {
       cell.load(c, r)
     }
     lay()
-    if !quiet, cell.window?.firstResponder !== cell { cell.window?.makeFirstResponder(cell) }
+    if !quiet, !widening, cell.window?.firstResponder !== cell { cell.window?.makeFirstResponder(cell) }
     cell.pick(all ? nil : p.selection)
     if tall || both.compactMap(body.map.table).contains(where: { body.roomSize($0) != size(body.document.parsed.lines[$0.lines.lowerBound].block!) }) { resize() }
+    if widening { return }
     grids[i].reveal(c)
     revealCaret()
     if let box = grids[i].rect(c.row, c.column) { body.scrollToVisible(grids[i].convert(box.intersection(grids[i].bounds), to: body)) }
@@ -273,21 +276,52 @@ final class Tables {
   func change(_ c: CellPlace, _ op: TableOp) {
     guard !body.document.locked, cell.endComposing() else { return }
     guard var edit = tableChange(body.document.parsed, c, op) else { return }
-    let before = active == nil ? body.place : cell.place
-    if case .width = op, let a = active, a.place.table == c.table {
-      let delta = edit.pieces.filter { NSMaxRange($0.range) <= before.selection.location }.reduce(0) { $0 + $1.text.utf16.count - $1.range.length }
-      edit.place = Place(selection: NSRange(location: before.selection.location + delta, length: before.selection.length), backward: before.backward, cell: a.place)
+    let before = active == nil ? body.place : cell.place, was = spot(c), pick = picked
+    switch op {
+    case .width, .autoWidths:
+      func shift(_ x: Int) -> Int { edit.pieces.reduce(x) { NSMaxRange($1.range) <= x ? $0 + $1.text.utf16.count - $1.range.length : $0 } }
+      func shift(_ c: CellPlace) -> CellPlace { CellPlace(table: shift(c.table), row: c.row, column: c.column) }
+      let s = before.selection, from = shift(s.location)
+      edit.place = Place(selection: NSRange(location: from, length: shift(NSMaxRange(s)) - from), backward: before.backward, cell: before.cell.map { shift($0) })
+      body.document.history.cut()
+      widening = true
+      body.document.edit(edit, before: before)
+      widening = false
+      if let pick, active != nil {
+        picked = CellPick(start: shift(pick.start), end: shift(pick.end))
+        cell.showPick(true)
+        active?.grid.needsDisplay = true
+      }
+      return
+    case .moveRow, .moveColumn:
+      // (what is selected in it goes with it)
+      if before.cell == c, let was, let to = edit.place.cell {
+        var p = body.document.parsed
+        for q in edit.pieces.reversed() { _ = p.replace(q.range, with: q.text) }
+        let line = p.lineIndex(at: to.table) + (to.row == 0 ? 0 : to.row + 1), l = p.string.substring(with: p.lineRange(line)) as NSString, now = CellSpot(l, to.column)
+        let old = body.document.text.substring(with: was.words), new = l.substring(with: now.words), room = NSMaxRange(now.outer) - now.words.location
+        func at(_ x: Int) -> Int {
+          let d = x - was.words.location
+          if same(old, new) || d > was.words.length { return edit.place.selection.location + min(d, room) }
+          let words = CellText(new)
+          return edit.place.selection.location + words.source(NSRange(location: min(CellText(old).display(d), words.words.utf16.count), length: 0)).location
+        }
+        let from = at(before.selection.location)
+        edit.place.selection = NSRange(location: from, length: max(0, at(NSMaxRange(before.selection)) - from))
+      }
+    default: break
     }
     clearPick()
     body.document.history.cut()
     body.document.edit(edit, before: before)
   }
-  func operations(_ c: CellPlace) -> [(String, TableOp)] {
-    var ops: [(String, TableOp)] = [("上面加一行", .rowAbove), ("下面加一行", .rowBelow), ("左边加一列", .columnLeft), ("右边加一列", .columnRight), ("左对齐", .align(.left)), ("居中", .align(.center)), ("右对齐", .align(.right))]
-    if grids.first(where: { $0.table == c.table })?.shape.columns.contains(where: { $0.width != nil }) == true { ops.append(("自动列宽", .autoWidths)) }
-    if c.row > 0 { ops.append(("删掉这一行", .deleteRow)) }
-    if size(of: c.table).columns > 1 { ops.append(("删掉这一列", .deleteColumn)) }
-    ops.append(("删掉表格", .deleteTable))
+  /// The menu's rows, in their groups.
+  func operations(_ c: CellPlace) -> [[(String, TableOp)]] {
+    var ops: [[(String, TableOp)]] = [[("上面加一行", .rowAbove), ("下面加一行", .rowBelow), ("左边加一列", .columnLeft), ("右边加一列", .columnRight)], [("左对齐", .align(.left)), ("居中", .align(.center)), ("右对齐", .align(.right))]]
+    if grids.first(where: { $0.table == c.table })?.shape.columns.contains(where: { $0.width != nil }) == true { ops.append([("自动列宽", .autoWidths)]) }
+    ops.append([("删掉表格", .deleteTable)])
+    if size(of: c.table).columns > 1 { ops[ops.count - 1].insert(("删掉这一列", .deleteColumn), at: 0) }
+    if c.row > 0 { ops[ops.count - 1].insert(("删掉这一行", .deleteRow), at: 0) }
     return ops
   }
   func newline() {
