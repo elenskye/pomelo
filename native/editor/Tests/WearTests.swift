@@ -80,6 +80,36 @@ func registerWearTests() {
     r.settle()
     try expect(source.asked.count > was, "a drawing was kept")
   }
+  check("wipe: nor in the cell, nor what had no room, nor what is being drawn") {
+    func words(_ r: Rig) -> String { Mirror(reflecting: r.cell).children.first { $0.label == "text" }.map { "\($0.value)" } ?? "?" }
+    let r = Rig("| 密码 | 乙 |\n| --- | --- |\n\n$$\n密一\n$$\n\n$$\n密二\n$$\n\n$$\n密三\n$$", at: 0), source = FakeRenderer(delay: 0.03)
+    r.editor.renders = Renders(source, most: (1, 128 << 20))
+    r.editor.tables.go(CellPlace(table: 0, row: 0, column: 0), all: false)
+    r.type("字")
+    r.settle()
+    try expect(words(r).contains("密码") && !r.editor.renders.fallen.isEmpty, "nothing to wipe: \(words(r))")
+    r.editor.wear(worn())
+    try expect(!r.t.drawings.asked.isEmpty, "nothing being drawn")
+    // the next one is in already
+    let next = "$$\n新\n$$\n\n| 新格 | 乙 |\n| --- | --- |"
+    r.editor.load(next)
+    r.editor.tables.go(CellPlace(table: 9, row: 0, column: 0), all: false)
+    r.editor.wipe()
+    try expect(!words(r).contains("密") && r.cell.string == "新格", "the new one's cell: \(words(r)), \(r.cell.string)")
+    try expect(!r.editor.renders.fallen.contains { $0.source.contains("密") } && !r.t.drawings.asked.contains { $0.source.contains("密") }, "keys of it stay")
+    r.settle()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    for k in source.asked where k.source.contains("密") { try expect(r.editor.renders.kept(k) == nil, "a late one was taken in: \(k.source)") }
+    try expect(source.asked.contains { $0.source.contains("新") && r.editor.renders.kept($0) != nil }, "the new one's isn't drawn")
+    try r.check("the new one")
+    // none after it
+    r.editor.load("| 密码 | 乙 |\n| --- | --- |")
+    r.editor.tables.go(CellPlace(table: 0, row: 0, column: 0), all: false)
+    r.editor.load("")
+    r.editor.wipe()
+    try expect(!words(r).contains("密") && r.cell.string == "" && r.cell.textStorage!.length == 0, "the cell: \(words(r)), \(r.cell.string)")
+    try r.check("empty")
+  }
 }
 
 func registerSwipeTests() {

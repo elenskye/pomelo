@@ -25,6 +25,9 @@ final class Bars {
   /// How a menu is opened (the tests only look at it): `at` in the view, y down.
   var open: (NSMenu, NSPoint, NSView) -> Void = { $0.popUp(positioning: nil, at: $1, in: $2) }
   private var waiting = false
+  /// A box of the page's was asked for over this: until it is gone (`returned`), or something else is selected, no bar floats
+  /// there: it would be in the picture the box lies over.
+  private var lent: Place?
   private var watched: [Any] = []
   private weak var window: NSWindow?
   private var focus: NSKeyValueObservation?
@@ -62,6 +65,14 @@ final class Bars {
     dock(e)
     float(e)
     suggests.now()
+  }
+  func lend() {
+    lent = editor?.text.caret
+    now()
+  }
+  func returned() {
+    if lent != nil { later() }
+    lent = nil
   }
   /// True: it was the list's. (What was typed right before it is looked at first.)
   func key(_ e: NSEvent) -> Bool {
@@ -121,7 +132,8 @@ final class Bars {
 
   private func float(_ e: EditorView) {
     let input = window?.firstResponder as? NSTextView
-    let show = mode == .select && !e.readOnly && !e.frozen && !e.pending && !e.text.tracking && !e.tables.cell.still && e.linkBox == nil && e.tables.picked == nil
+    if lent != nil, lent != e.text.caret { lent = nil }
+    let show = mode == .select && lent == nil && !e.readOnly && !e.frozen && !e.pending && !e.text.tracking && !e.tables.cell.still && e.linkBox == nil && e.tables.picked == nil
       && (input === e.text || input === e.tables.cell) && input!.selectedRange().length > 0
     guard show else {
       floating?.removeFromSuperview()

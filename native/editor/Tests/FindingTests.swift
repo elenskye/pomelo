@@ -35,6 +35,34 @@ private func press(_ r: Rig, _ c: String, _ f: NSEvent.ModifierFlags) {
 }
 
 func registerFindingTests() {
+  check("finding: closed without a hit, the keyboard is back in the cell it came from") {
+    let text = "前\n\n| 甲乙丙 | 丁 |\n| --- | --- |\n| 一二三 | 四 |\n\n后", at = (text as NSString).range(of: "一二三").location
+    for sel in [NSRange(location: at + 1, length: 0), NSRange(location: at + 1, length: 1)] {
+      for query in ["没有", "", "甲→没有"] {
+        let r = Rig(text, at: 0), place = Place(selection: sel, cell: CellPlace(table: 3, row: 1, column: 0)), what = "\(sel), \(query)"
+        r.t.go(place)
+        r.editor.find()
+        try expect(r.window.firstResponder !== r.cell, "\(what): the bar has no keyboard")
+        for q in query.components(separatedBy: "→") { r.editor.findChanged(q) }
+        r.editor.closeFind()
+        try expect(r.window.firstResponder === r.cell, "\(what): \(String(describing: r.window.firstResponder))")
+        try equal(r.t.caret, place, what)
+        r.type("字")
+        try equal(r.d.string, (text as NSString).replacingCharacters(in: sel, with: "字"), what)
+        try r.check(what)
+      }
+    }
+    // there is one: it is selected, as ever, in its cell or out of it
+    for (q, cell) in [("丁", CellPlace(table: 3, row: 0, column: 1)), ("后", nil)] as [(String, CellPlace?)] {
+      let r = Rig(text, at: 0)
+      r.t.go(Place(selection: NSRange(location: at + 1, length: 0), cell: CellPlace(table: 3, row: 1, column: 0)))
+      r.editor.find()
+      r.editor.findChanged(q)
+      r.editor.closeFind()
+      try equal(r.t.caret, Place(selection: (text as NSString).range(of: q), cell: cell), q)
+      try expect(r.window.firstResponder === (cell == nil ? r.t : r.cell), q)
+    }
+  }
   check("finding: the bar, its hits, next and previous, closing") {
     let r = Rig("甲乙甲\n丙**甲**丁\n乙", at: 1)
     r.editor.find()

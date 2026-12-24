@@ -933,7 +933,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// A bracket or a quote typed over a selection goes around it.
   private func wrapSelection(_ s: String) -> Bool {
     let r = selectedRange()
-    guard r.length > 0, let close = ["(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'", "（": "）", "「": "」", "『": "』", "“": "”", "‘": "’", "《": "》", "【": "】", "*": "*", "_": "_", "`": "`", "~": "~"][s] else { return false }
+    guard r.length > 0, let close = ["(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'", "（": "）", "「": "」", "『": "』", "“": "”", "‘": "’", "《": "》", "【": "】", "*": "*", "_": "_", "`": "`", "~": "~"][s], !hollow(document.parsed, source) else { return false }
     let at = map.source(r)
     guard !shown.substring(with: r).contains(where: { $0 == "\n" || $0 == "\u{FFFC}" }) else { return false }
     document.edit(TextEdit(range: at, text: s + document.text.substring(with: at) + close, selection: NSRange(location: at.location + s.utf16.count, length: at.length)), .other, before: place, backward: place.backward)
@@ -1024,6 +1024,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   override func deleteBackward(_ sender: Any?) {
     let r = selectedRange()
+    if let e = hollowed(document.parsed, source) { return edit(e, .delete) }
     if r.length == 0, isTable(r.location - 1), let q = map.piece(at: r.location - 1) {
       if let change = tableChange(document.parsed, CellPlace(table: q.source.location, row: 0, column: 0), .deleteTable) { document.edit(change, before: place) }
       return
@@ -1036,6 +1037,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
   override func deleteForward(_ sender: Any?) {
     let r = selectedRange()
+    if let e = hollowed(document.parsed, source) { return edit(e, .delete) }
     if r.length == 0, isTable(r.location), let q = map.piece(at: r.location) {
       if let change = tableChange(document.parsed, CellPlace(table: q.source.location, row: 0, column: 0), .deleteTable) { document.edit(change, before: place) }
       return

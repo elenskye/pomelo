@@ -93,6 +93,16 @@ final class Drawings {
     asked.formIntersection(keys)
   }
 
+  /// Nothing stays of an article that is gone; the files of the one there is now (`files`) are still its.
+  func wipe() {
+    renders.wipe()
+    (asked, untaken, again) = ([], [], [])
+    let own = Set(files.values)
+    heads = heads.filter { own.contains($0.key) }
+    cutting = cutting.filter { own.contains($0.key.file) }
+    cuts.removeAllObjects()
+  }
+
   // MARK: files
 
   private struct Head { var size: NSSize; var changed: Date? }
@@ -145,8 +155,8 @@ final class Drawings {
       } else { image = NSImage(contentsOf: url) }
       DispatchQueue.main.async {
         guard let self else { return }
-        let names = self.cutting.removeValue(forKey: cut) ?? []
-        guard let image else { return }
+        // (none: its article was wiped meanwhile)
+        guard let names = self.cutting.removeValue(forKey: cut), let image else { return }
         self.cuts.setObject(image, forKey: key, cost: width * Int(most) * 4)
         for name in names { self.arrived?(.file(name)) }
       }

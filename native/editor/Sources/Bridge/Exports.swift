@@ -34,6 +34,8 @@ final class EditorHost: NSView {
   /// What the page was last asked for the suggestions, and who waits for it (Tools.swift).
   var wondered = 0
   var wonder: (no: Int, done: ([Suggestion]) -> Void)?
+  /// What the page's boxes were asked for over, in the text as it is (Tools.swift): what they have goes there.
+  var lent: [(revision: Int, place: Place)] = []
   init(_ web: NSView, _ editor: EditorView) {
     (self.web, self.editor) = (web, editor)
     super.init(frame: .zero)
@@ -110,6 +112,8 @@ final class EditorHost: NSView {
     guard !away, bounds.width > 0, let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
     // (the picture is of an article nobody is writing in: no marks)
     editor.text.showMarks()
+    // (nor what is there only for whoever has the keyboard)
+    editor.dressed?.now()
     effectiveAppearance.performAsCurrentDrawingAppearance { editor.cacheDisplay(in: editor.bounds, to: rep) }
     return rep.representation(using: .png, properties: [:])?.base64EncodedString()
   }
@@ -129,6 +133,8 @@ final class EditorHost: NSView {
     _ = letGo(nil, nil)
     asked = [:]
     wonder = nil
+    lent = []
+    editor.dressed?.returned()
     editor.arrivals.clear()
     (editor.places.waiting, editor.places.short) = (nil, nil)
   }
@@ -259,12 +265,13 @@ func editorAdopt(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ old: UInt64) ->
   h.editor.frozen = false
   return true
 }
-/// `freeze`: 0 as it is, 1 finished and frozen, 2 the same whatever can't be finished. → 0 gone, 1 snapshot, 2 composing.
+/// `freeze`: 0 as it is, 1 finished and frozen, 2 the same whatever can't be finished (attachments that are kept go in, those
+/// still being kept don't). → 0 gone, 1 snapshot, 2 composing.
 @_cdecl("pomelo_editor_snap")
 func editorSnap(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ freeze: Int32, _ rev: UnsafeMutablePointer<UInt64>, _ n: UnsafeMutablePointer<Int>, _ out: UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Int32 {
   let h = host(p)
   guard h.open == open else { return 0 }
-  if freeze == 2 { h.giveUp(); h.editor.arrivals.clear(); h.editor.abandon() } else if freeze == 1 && !h.editor.freeze() { return 2 }
+  if freeze == 2 { h.giveUp(); h.editor.abandon() } else if freeze == 1 && !h.editor.freeze() { return 2 }
   let bytes = Array(h.editor.document.string.utf8)
   rev.pointee = UInt64(h.editor.document.revision)
   n.pointee = bytes.count
@@ -370,12 +377,15 @@ func editorWipe(_ p: UnsafeMutableRawPointer) {
 @_cdecl("pomelo_editor_free")
 func editorFree(_ s: UnsafeMutableRawPointer?) { free(s) }
 
+/// Off: the page's something has it. On: it goes back to where it was, the cell too; not under what lies over the article,
+/// then when that goes (`cover`).
 @_cdecl("pomelo_editor_focus")
 func editorFocus(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ on: Bool) -> Bool {
   let h = host(p)
   guard h.open == open, !h.parked, let w = h.window else { return false }
-  h.focusOnShow = on && (h.away || h.covered)
+  h.focusOnShow = on && (h.away || h.covered || h.covering)
   if !on { h.held = nil; h.gave = nil }
+  if on { h.editor.dressed?.returned() }
   if h.focusOnShow { return false }
   guard let to: NSView = on ? h.writer : h.web else { return false }
   return w.makeFirstResponder(to) && w.firstResponder === to
@@ -411,11 +421,13 @@ func editorCover(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ on: Bool) -> Un
   }
   (h.covering, h.covered) = (false, false)
   if !h.away {
-    if let v = h.held { h.window?.makeFirstResponder(v.isDescendant(of: h) ? v : h.writer) }
+    // (what the page wrote may be in another cell than the one that had it)
+    if let v = h.held { h.window?.makeFirstResponder(v.isDescendant(of: h) && v !== h.editor.text && v !== h.editor.tables.cell ? v : h.writer) }
     else if h.focusOnShow { h.window?.makeFirstResponder(h.writer) }
     h.focusOnShow = false
   }
   h.held = nil
+  h.editor.dressed?.returned()
   return nil
 }
 @_cdecl("pomelo_editor_hide")

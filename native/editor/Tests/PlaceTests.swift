@@ -588,6 +588,106 @@ func registerPlaceTests() {
     }
   }
 
+  check("bridge: a box of the page's takes the keyboard, and gives it back to where it was") {
+    let text = "甲乙丙\n\n| 一二 | 三 |\n| --- | --- |\n| 四 | 五 |"
+    for place in [Place(selection: NSRange(location: 1, length: 2)), Place(selection: NSRange(location: 7, length: 2), cell: CellPlace(table: 5, row: 0, column: 0))] {
+      for order in ["up, then away", "away, then up", "back before it is down", "back before it is up"] {
+        let b = Bridge()
+        try expect(b.load(1, text), "load")
+        editorFrame(b.p, 1, 0, 0, 800, 600)
+        b.h.editor.text.go(place)
+        let input: NSView = place.cell == nil ? b.h.editor.text : b.h.editor.tables.cell
+        b.window.makeFirstResponder(input)
+        try equal(b.h.editor.text.caret, place)
+        func cover(_ on: Bool) { if let s = editorCover(b.p, 1, on) { editorFree(s) } }
+        switch order {
+        case "up, then away":
+          cover(true); editorHide(b.p, 1); _ = editorFocus(b.p, 1, false)
+          cover(false); _ = editorFocus(b.p, 1, true)
+        case "away, then up":
+          _ = editorFocus(b.p, 1, false); cover(true); editorHide(b.p, 1)
+          cover(false); _ = editorFocus(b.p, 1, true)
+        case "back before it is down":
+          cover(true); editorHide(b.p, 1); _ = editorFocus(b.p, 1, false)
+          _ = editorFocus(b.p, 1, true)
+          try expect(b.window.firstResponder === b.web, "\(order): the keyboard is under it")
+          cover(false)
+        default:
+          cover(true); _ = editorFocus(b.p, 1, false)
+          _ = editorFocus(b.p, 1, true)
+          try expect(b.window.firstResponder === b.web, "\(order): the keyboard is under it")
+          editorHide(b.p, 1); cover(false)
+        }
+        // (its page goes and comes back: 专心写, another tab)
+        for first in [true, false] {
+          editorFrame(b.p, 1, 0, 0, 0, 0)
+          try expect(b.window.firstResponder === b.web, "\(order): kept while it is away")
+          if first { _ = editorFocus(b.p, 1, true) }
+          editorFrame(b.p, 1, 0, 0, 700, 500)
+          if !first { _ = editorFocus(b.p, 1, true) }
+          try expect(b.window.firstResponder === input && b.h.editor.text.caret == place, "\(order), away and back: \(b.h.editor.text.caret)")
+        }
+        try expect(b.window.firstResponder === input, "\(order), \(place): \(String(describing: b.window.firstResponder))")
+        try equal(b.h.editor.text.caret, place, order)
+      }
+    }
+  }
+  check("bridge: given up with words that can't be written, what was kept is in it") {
+    let b = Bridge(), e = b.h.editor
+    try expect(b.load(1, "甲\n\n|[^abc]|B|\n|---|---|"), "load")
+    editorFrame(b.p, 1, 0, 0, 800, 600)
+    func add(_ n: String) -> UInt64 {
+      e.add(.files([URL(fileURLWithPath: "/tmp/\(n)")]))
+      return UInt64(said.last!.split(separator: " ")[2])!
+    }
+    e.text.go(Place(selection: NSRange(location: 1, length: 0)))
+    let one = add("a.png"), two = add("b.png")
+    e.tables.go(CellPlace(table: 3, row: 0, column: 0), all: false)
+    e.tables.cell.setSelectedRange(NSRange(location: 3, length: 0))
+    e.tables.cell.doCommand(by: #selector(NSResponder.insertLineBreak(_:)))
+    try expect(e.pending, "it could be written")
+    b.attached(one, [AttachedFile(name: "a.png", image: true)])
+    try equal(editorWaiting(b.p, 1), 3)
+    func snap(_ how: Int32) -> String? {
+      var rev: UInt64 = 0, n = 0, out: UnsafeMutableRawPointer?
+      guard editorSnap(b.p, 1, how, &rev, &n, &out) == 1, let out else { return nil }
+      defer { editorFree(out) }
+      return String(decoding: UnsafeRawBufferPointer(start: out, count: n), as: UTF8.self)
+    }
+    try expect(snap(1) == nil, "left all the same")
+    let got = snap(2)!
+    try expect(got.contains("![](a.png)") && got.contains("|[^abc]|B|") && !got.contains("b.png"), got.debugDescription)
+    // (nothing gets in after that)
+    b.attached(two, [AttachedFile(name: "b.png", image: true)])
+    try equal(snap(0), got)
+    try equal(editorWaiting(b.p, 1), 0)
+  }
+  check("places: near the end, still on its way down, the bar comes and goes") {
+    let text = "# 题\n" + (1...30).map { "段 \($0)，再写几个字\n" }.joined() + (1...6).map { _ in "\n$$\n" + String(repeating: "x\n", count: 12) + "$$\n" }.joined() + "尾"
+    for start in [CGFloat(0), 80] {
+      let was = Rig(text, at: 0)
+      was.drawing()
+      was.settle()
+      was.t.layout.ensureLayout(for: was.t.textContainer!)
+      was.editor.barRoom = start
+      was.t.scroll(NSPoint(x: 0, y: was.t.frame.height))
+      let spot = was.editor.spot()
+      let r = Rig(text, at: 0)
+      r.drawing(delay: 0.05)
+      r.editor.barRoom = start
+      r.editor.restore(spot)
+      try expect(r.editor.stillShort != nil, "it is there at once")
+      // (the bar's room, the chips' too)
+      for h in [80 - start, start, 80 - start] {
+        r.editor.barRoom = h
+        try expect(r.editor.stillShort != nil, "room \(start), then \(h): given up")
+      }
+      r.editor.barRoom = start
+      r.settle()
+      let now = r.editor.spot()
+      try expect(now.top == spot.top && abs(now.part - spot.part) < 0.05, "room \(start): \(now) / \(spot)")
+    }
+  }
   check("bridge: opened where it was left, the keyboard stays with the page") {
     let b = Bridge()
     try expect(b.load(1, long), "load")

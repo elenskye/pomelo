@@ -64,11 +64,15 @@ final class EditorView: NSScrollView {
     frozen = true
     return true
   }
-  /// Given up with whatever could not be finished.
+  /// Given up with whatever could not be finished; what only waited for that to be written goes in.
   func abandon() {
-    guard !frozen else { return }
-    finish()
-    tables.leave(discard: true)
+    if !frozen || arrivals.ready {
+      frozen = false
+      finish()
+      tables.leave(discard: true)
+      arrivals.arrive()
+    }
+    arrivals.clear()
     frozen = true
   }
 

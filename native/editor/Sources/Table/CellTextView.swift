@@ -87,6 +87,16 @@ final class CellTextView: NSTextView {
     span = NSRange()
   }
 
+  /// It is in no cell: what it had of the last one goes too.
+  func wipe() {
+    forget()
+    text = CellText("")
+    halves = Halves()
+    ours += 1
+    textStorage!.setAttributedString(NSAttributedString())
+    ours -= 1
+  }
+
   func load(_ c: CellPlace, _ s: NSRange) {
     at = c
     span = s

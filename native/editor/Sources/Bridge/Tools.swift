@@ -29,8 +29,11 @@ extension EditorHost {
 
   /// With what is selected, where that is on the page, and the revision it is so in.
   private func ask(_ a: MenuAsk) {
-    guard let web else { return }
+    // (what is still composed is in the text it is asked about: put in later it would be another one)
+    guard let web, editor.finish() else { return }
     let place = editor.text.caret, r = place.selection, s = editor.document.text, input: NSTextView = place.cell == nil ? editor.text : editor.tables.cell
+    lent = lent.filter { $0.revision == editor.document.revision } + [(editor.document.revision, place)]
+    editor.bars.lend()
     var said: [String: Any] = ["kind": "ask", "from": r.location, "to": NSMaxRange(r), "rev": editor.document.revision, "words": s.substring(with: r)]
     switch a {
     case .clip: said["what"] = "clip"
@@ -51,11 +54,20 @@ extension EditorHost {
     said["bottom"] = min(max(top + q.height, least), least + seen.height)
     say(said)
   }
-  /// What a box of the page's has for the text it was opened over. False: that isn't the text any more.
+  /// What a box of the page's has for the text it was opened over (`r`: in what was selected then, in the cell that was in).
+  /// False: that isn't the text any more. What is composed meanwhile goes in first: it may move the words, or be over them.
   func write(_ words: String, _ r: NSRange, _ rev: Int, pick: Bool) -> Bool {
-    guard editor.document.revision == rev, NSMaxRange(r) <= editor.document.text.length, !editor.readOnly, !editor.frozen, editor.finish() else { return false }
-    let cell = editor.text.caret.cell
-    if editor.text.caret.selection != r { editor.text.go(Place(selection: r, cell: cell)) }
+    guard !editor.readOnly, !editor.frozen, editor.finish(), editor.document.revision == rev, NSMaxRange(r) <= editor.document.text.length else { return false }
+    guard let from = lent.last(where: { $0.revision == rev && NSUnionRange($0.place.selection, r) == $0.place.selection })?.place else { return false }
+    let cell = from.cell
+    if let cell { guard let words = editor.tables.spot(cell)?.words, r.location >= words.location, NSMaxRange(r) <= NSMaxRange(words) else { return false } }
+    func there() -> Bool { editor.text.caret.selection == r && editor.text.caret.cell == cell }
+    if !there() {
+      editor.tables.quiet = (window?.firstResponder as? NSView)?.isDescendant(of: self) != true
+      editor.text.go(Place(selection: r, cell: cell), stay: true)
+      editor.tables.quiet = false
+      guard there(), editor.document.revision == rev else { return false }
+    }
     editor.document.history.cut()
     editor.format(.insert(words))
     editor.document.history.cut()

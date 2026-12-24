@@ -75,14 +75,12 @@ func registerFormatTests() {
   }
   check("format: the caret alone") {
     for (was, f, want) in [
-      ("甲¦", .bold, "甲**¦**"), ("甲**¦**", .bold, "甲¦"), ("¦", .bold, "**¦**"), ("**¦**", .bold, "¦"), ("**¦**", .italic, "**_¦_**"), ("**_¦_**", .bold, "_¦_"), ("**_¦_**", .italic, "**¦**"), ("**==¦==**", .bold, "==¦=="),
+      ("甲¦", .bold, "甲**¦**"), ("甲**¦**", .bold, "甲¦"), ("**¦**", .bold, "¦"), ("**¦**", .italic, "**_¦_**"), ("**_¦_**", .bold, "_¦_"), ("甲**_¦_**", .italic, "甲**¦**"), ("**==¦==**", .bold, "==¦=="),
       ("甲¦", .italic, "甲*¦*"), ("甲¦", .underline, "甲~¦~"), ("甲¦", .strike, "甲~~¦~~"), ("甲¦", .code, "甲`¦`"), ("甲`¦`", .code, "甲¦"), ("甲¦", .highlight("🟢"), "甲==🟢¦=="), ("甲==🟢¦==", .highlight("🟢"), "甲¦"),
       ("甲¦", .link, "甲[¦](https://)"), ("甲¦", .wiki, "甲[[¦]]"), ("- ¦", .bold, "- **¦**"), ("## ¦", .bold, "## **¦**"), ("甲\n\n乙¦", .highlight(""), "甲\n\n乙==¦=="),
       // out of it at its ends, two of it in the middle
       ("**甲¦** 乙", .bold, "**甲**¦ 乙"), ("**¦甲** 乙", .bold, "¦**甲** 乙"), ("**甲¦乙**", .bold, "**甲**¦**乙**"), ("**甲**¦**乙**", .bold, "**甲¦乙**"), ("**甲 ¦乙**", .bold, "**甲** ¦**乙**"),
       ("`甲¦乙`", .bold, nil), ("```\n甲¦\n```", .bold, nil),
-      // (it would be a fence, all under it code)
-      ("¦\n甲", .strike, nil),
     ] as [(String, Format, String?)] { try run(was, f, want) }
     let r = rig("**甲¦** 乙")
     try expect(r.editor.isOn(.bold), "in it")
@@ -97,6 +95,71 @@ func registerFormatTests() {
     s.editor.format(.bold)
     s.type("后")
     try equal(s.d.string, "**_字_**后")
+  }
+  check("format: an empty pair leaves its line what it was") {
+    let x = "\u{A0}"
+    for (was, f, want) in [
+      // `~~~~` is a fence, all under it code; `****`, `* **`, `* ****` are rules
+      ("¦", .strike, "~~‹\(x)›~~"), ("¦\n甲", .strike, "~~‹\(x)›~~\n甲"), ("甲\n¦", .strike, "甲\n~~‹\(x)›~~"), ("¦", .bold, "**‹\(x)›**"), ("甲\n¦\n乙", .bold, "甲\n**‹\(x)›**\n乙"), ("* ¦", .bold, "* __¦__"), ("* ¦", .italic, "* _¦_"), ("> ¦", .bold, "> **‹\(x)›**"), ("> ¦", .strike, "> ~~¦~~"),
+      ("**_¦_**", .italic, "**‹\(x)›**"), ("~¦~", .underline, "¦"),
+      // pressed again: gone; another: round it
+      ("~~‹\(x)›~~", .strike, "¦"), ("**‹\(x)›**", .bold, "¦"), ("甲\n~~‹\(x)›~~\n乙", .strike, "甲\n¦\n乙"), ("**‹\(x)›**", .italic, "**_¦_**"),
+      // (written so before, or its words deleted)
+      ("~~¦~~", .strike, "¦"), ("~~¦~~\n甲", .strike, "¦\n甲"),
+      // these are nothing else
+      ("¦", .highlight(""), "==¦=="), ("¦", .underline, "~¦~"), ("¦", .italic, "*¦*"), ("¦", .code, "`¦`"), ("¦", .wiki, "[[¦]]"), ("¦", .link, "[¦](https://)"), ("- ¦", .strike, "- ~~¦~~"),
+    ] as [(String, Format, String?)] { try run(was, f, want) }
+    for was in ["¦", "¦\n甲", "甲\n¦", "- ¦", "* ¦", "+ ¦", "1. ¦", "- [ ] ¦", "> ¦", "> * ¦", "# ¦", "  ¦", "[^1]: ¦", "> [!NOTE]\n> ¦"] {
+      for f in [Format.bold, .italic, .underline, .strike, .code, .highlight(""), .highlight("🟢"), .link, .wiki] {
+        let r = rig(was), i = r.d.parsed.lineIndex(at: r.t.caret.selection.location), what = "\(f) at \(was.debugDescription)"
+        func kinds(_ p: ParsedText) -> [Line.Kind] { p.lines.map { $0.kind == .blank ? .paragraph : $0.kind } }
+        let kind = kinds(r.d.parsed)
+        r.editor.format(f)
+        try equal(kinds(r.d.parsed), kind, "\(what): \(r.d.string.debugDescription)")
+        try expect(r.editor.isOn(f), "\(what) isn't on: \(shown(r.d, r.t.caret).debugDescription)")
+        r.type("字")
+        try expect(!r.d.string.contains(x) && r.d.string.contains("字") && kinds(r.d.parsed)[i] == kind[i] && r.editor.isOn(f), "\(what), written in: \(r.d.string.debugDescription)")
+        r.undo()
+        r.undo()
+        try equal(shown(r.d, r.t.caret), was, "\(what), taken back")
+        // deleting it, the marks don't stay to be a fence
+        r.editor.format(f)
+        if r.t.caret.selection.length > 0 {
+          r.t.deleteBackward(nil)
+          try equal(shown(r.d, r.t.caret), was, "\(what), deleted")
+          r.editor.format(f)
+        }
+        r.compose("zi")
+        try expect(r.t.hasMarkedText(), "\(what): not composing")
+        r.t.endComposing()
+        try expect(!r.d.string.contains(x) && kinds(r.d.parsed)[i] == kind[i], "\(what), composed in: \(r.d.string.debugDescription)")
+        try r.check(what)
+      }
+    }
+    // a bracket typed there is only that
+    let r = rig("¦")
+    r.editor.format(.strike)
+    r.type("（")
+    try equal(r.d.string, "~~（~~")
+  }
+  check("format: a link names the words it is made of, or isn't made") {
+    for (was, want) in [("‹甲|乙›", "[[‹甲\\|乙›]]"), ("‹甲]]乙›", "[[‹甲\\]\\]乙›]]"), ("‹甲[1]›", "[[‹甲\\[1\\]›]]"), ("‹甲\n乙›", "[[‹甲]]\n[[乙›]]")] {
+      let r = rig(was), names = shown(r.d, r.t.caret).filter { $0 != "‹" && $0 != "›" }.components(separatedBy: "\n"), can = r.editor.canFormat(.wiki), text = r.d.string
+      r.editor.format(.wiki)
+      try expect(can == (r.d.string != text), "\(was): can \(can), \(r.d.string)")
+      let got = r.d.parsed.lines.flatMap(\.inlines).compactMap { i -> String? in if case .wiki(let t, nil) = i.kind { return t }; return nil }
+      if can { try equal(got, names, was); try equal(shown(r.d, r.t.caret), want) }
+      try r.check(was)
+    }
+    try expect(rig("‹甲|乙›").editor.canFormat(.wiki), "a bar in it")
+    for was in ["| ‹甲\\|乙› |\n| --- |", "| ‹甲[1]› |\n| --- |"] {
+      let r = rig(was), can = r.editor.canFormat(.wiki), text = r.d.string
+      r.editor.format(.wiki)
+      try expect(can == (r.d.string != text), "\(was): can \(can), \(r.d.string)")
+      let got = r.d.parsed.lines.flatMap(\.inlines).compactMap { i -> String? in if case .wiki(let t, nil) = i.kind { return t }; return nil }
+      if can { try equal(got, [was.contains("[1]") ? "甲[1]" : "甲|乙"], r.d.string) }
+      try r.check(was)
+    }
   }
   check("format: marks on several lines") {
     for (was, f, want) in [
@@ -121,7 +184,7 @@ func registerFormatTests() {
       ("甲¦\n乙", .table, "甲\n| ¦列 1 | 列 2 |\n| --- | --- |\n|  |  |\n乙"), ("甲¦\n乙", .rule, "甲\n---\n¦\n乙"), ("甲¦\n乙", .callout("tip"), "甲\n> [!TIP]\n> ¦\n乙"), ("> 甲¦\n乙", .callout("note"), "> 甲\n\n> [!NOTE]\n> ¦\n乙"), ("¦\n> 甲", .callout("note"), "> [!NOTE]\n> ¦\n\n> 甲"),
       ("¦", .codeBlock, "```\n¦\n```"), ("甲¦\n乙", .codeBlock, "```\n甲¦\n```\n乙"), ("‹甲\n乙›\n丙", .codeBlock, "```\n甲\n乙¦\n```\n丙"), ("```\n甲¦\n```", .codeBlock, nil), ("```\n甲¦\n```\n乙", .rule, "```\n甲\n```\n---\n¦\n乙"),
       ("‹甲\n```\n乙\n```›", .codeBlock, "````\n甲\n```\n乙\n```¦\n````"),
-      ("甲¦乙\n丙", .footnote, "甲[^1]乙\n丙\n[^1]: ¦"), ("甲[^3]¦\n\n[^3]: 乙\n", .footnote, "甲[^3][^4]\n\n[^3]: 乙\n[^4]: ¦"), ("甲¦", .footnote, "甲[^1]\n[^1]: ¦"), ("`甲¦乙`丙", .footnote, "`甲乙`[^1]丙\n[^1]: ¦"), ("```\n甲¦\n```", .footnote, nil),
+      ("甲¦乙\n丙", .footnote, "甲[^1]乙\n丙\n[^1]: ¦"), ("甲[^3]¦\n\n[^3]: 乙\n", .footnote, "甲[^3][^4]\n\n[^3]: 乙\n[^4]: ¦"), ("甲¦", .footnote, "甲[^1]\n[^1]: ¦"), ("甲\n¦", .footnote, "甲\n[^1]\n[^1]: ¦"), ("¦", .footnote, "[^1]\n[^1]: ¦"), ("甲¦\n", .footnote, "甲[^1]\n[^1]: ¦"), ("> ¦", .footnote, "> [^1]\n[^1]: ¦"), ("`甲¦乙`丙", .footnote, "`甲乙`[^1]丙\n[^1]: ¦"), ("```\n甲¦\n```", .footnote, nil),
       ("甲‹乙›丙", .insert(":pm-cat:"), "甲:pm-cat:¦丙"), ("甲¦", .insert("[[乙|丙]]"), "甲[[乙|丙]]¦"),
     ] as [(String, Format, String?)] { try run(was, f, want) }
   }

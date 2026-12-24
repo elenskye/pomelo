@@ -152,10 +152,12 @@ extension EditorView {
   func roomy() {
     let under = foot.map { max(0, $0.frame.maxY + 16 - text.frame.maxY) } ?? 0, h = under + barRoom
     guard contentInsets.bottom != h else { return }
+    // (with less room the window's top moves: then nobody knows it was on its way any more)
+    let line = stillShort
     contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: h, right: 0)
     // (the scroller goes all the way down)
     scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: -h, right: 0)
     fit()
-    if h == 0 { text.scroll(contentView.constrainBoundsRect(contentView.bounds).origin) } else if let line = stillShort { scroll(to: line) }
+    if let line { scroll(to: line) } else if h == 0 { text.scroll(contentView.constrainBoundsRect(contentView.bounds).origin) }
   }
 }

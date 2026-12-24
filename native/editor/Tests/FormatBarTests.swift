@@ -606,6 +606,52 @@ func registerFormatBarTests() {
     try equal(SuggestList.frame(size, word: NSRect(x: 100, y: 330, width: 10, height: 30), in: seen, row: 28), NSRect(x: 96, y: 92, width: 200, height: 234), "over")
     try equal(SuggestList.frame(size, word: NSRect(x: 550, y: 180, width: 10, height: 30), in: seen, row: 28), NSRect(x: 392, y: 214, width: 200, height: 178), "as many as fit, not out at the side")
   }
+  check("suggestions: a list for what was typed before can't be taken") {
+    for table in [false, true] {
+      for how in ["enter", "tab", "click"] {
+        let k = table ? Bench("| 甲 | 乙 |\n| --- | --- |", at: 0) : Bench("甲 ", at: 2), what = "\(how), \(table ? "a cell" : "the body")"
+        if table { k.r.t.go(Place(selection: NSRange(location: 3, length: 0), cell: CellPlace(table: 0, row: 0, column: 0))); k.turn(); k.type(" ") }
+        k.found = nil
+        k.type("#a")
+        k.answers.last!([Suggestion(title: "#abc", insert: "abc")])
+        let l = k.list!
+        k.type("x")
+        try expect(k.list === l, "\(what): it goes at once")
+        switch how {
+        case "enter": k.enter()
+        case "tab": k.tab()
+        default: l.picked?(l.rows[0])
+        }
+        try expect(k.r.d.string.contains("#ax") && !k.r.d.string.contains("abc"), "\(what): \(k.r.d.string.debugDescription)")
+        // (a click there does nothing, the keys what they do without a list)
+        if how == "click" {
+          k.answers.last!([Suggestion(title: "#axe", insert: "axe")])
+          try expect(k.list === l && l.rows.first?.insert == "axe", "\(what): the new ones")
+          k.enter()
+          try expect(k.r.d.string.contains("#axe"), "\(what): \(k.r.d.string.debugDescription)")
+        } else {
+          try expect(k.list == nil, "\(what): still there")
+          if !table, how == "enter" { try equal(k.r.d.string, "甲 #ax\n") }
+          k.answers.last!([Suggestion(title: "#axe", insert: "axe")])
+          try expect(k.list == nil, "\(what): it comes late")
+        }
+        try k.r.check(what)
+      }
+    }
+    // an answer that comes in the middle of composing
+    let k = Bench("甲 ", at: 2)
+    k.found = nil
+    k.type("#a")
+    let late = k.answers.last!
+    k.r.input.setMarkedText("gong", selectedRange: NSRange(location: 4, length: 0), replacementRange: k.r.none)
+    late([Suggestion(title: "#abc", insert: "abc")])
+    try expect(k.list == nil, "over what is composed")
+    k.r.input.insertText("工", replacementRange: k.r.none)
+    k.turn()
+    k.answers.last!([Suggestion(title: "#a工", insert: "a工作")])
+    k.enter()
+    try equal(k.r.d.string, "甲 #a工作 ")
+  }
   check("suggestions: the stickers come when they are drawn") {
     let k = Bench("甲 ", at: 2)
     let source = k.r.drawing(delay: 0.03)

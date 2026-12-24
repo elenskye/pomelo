@@ -5,6 +5,10 @@
 //   what else had those marks keeps them. Told by what the parser found, not by the letters: `*` isn't half of a `**`.
 // - Nothing selected: the caret between a pair of marks; between an empty pair they go. In words that are so already: at their
 //   end (start) the caret steps out, in the middle they are two, what is typed between isn't so.
+// - An empty pair never makes another line of its line (`****` is a rule, `~~~~` a fence with all under it code, `* **` a rule
+//   too): then the other letter, else a no-break space stands between them, selected (`filler`). What is typed takes its place,
+//   ⌫ takes the marks with it, to the formats it is the caret between an empty pair.
+// - A `[[…]]` names just the words that were selected (`|` and brackets get their \), or it isn't made.
 // - Lines: all of them or, when each is so already, none; a heading's, an item's, a quote's marks take each other's place.
 //   In a quote, an item or a heading is changed where it is. Not touched: code, formulas, tables, rules, footnotes.
 // - A line with new marks is parsed again and compared with what it should read, letter by letter; one that can't be
@@ -30,12 +34,13 @@ func formatted(_ p: ParsedText, _ at: Place, _ f: Format) -> Bool {
     let r = at.selection
     if let c = at.cell {
       guard let w = CellLine(p, r, c.column) else { return false }
-      return r.length == 0 ? inside(w.line, w.inlines, w.at.location, f) : allMarked(w.parts.map { (w.line, w.inlines, $0) }, f)
+      return r.length == 0 ? inside(w.line, w.inlines, w.at, f) : allMarked(w.parts.map { (w.line, w.inlines, $0) }, f)
     }
     if r.length == 0 {
       let i = p.lineIndex(at: r.location), s = p.string.substring(with: p.lineRange(i)) as NSString
-      return p.lines[i].block.map { if case .quote = p.blocks[$0].kind { return true }; return false } != false && inside(s, p.lines[i].inlines, r.location - p.starts[i], f)
+      return (p.lines[i].block.map { if case .quote = p.blocks[$0].kind { return true }; return false } != false || p.opened(i, r)) && inside(s, p.lines[i].inlines, NSRange(location: r.location - p.starts[i], length: 0), f)
     }
+    if hollow(p, r) { let i = p.lineIndex(at: r.location); return pairs(p.string.substring(with: p.lineRange(i)) as NSString, NSRange(location: r.location - p.starts[i], length: 1)).contains { $0.f == f } }
     var some = false
     for i in picked(p, r) {
       guard let q = p.words(i, r) else { continue }
@@ -62,9 +67,19 @@ func formatted(_ p: ParsedText, _ at: Place, _ f: Format) -> Bool {
 func formattable(_ p: ParsedText, _ at: Place, _ f: Format) -> Bool {
   switch f {
   case .bold, .italic, .underline, .strike, .code, .highlight, .link, .wiki, .footnote:
-    if at.cell != nil { return true }
     let r = at.selection
-    if r.length == 0 || f == .footnote { return p.bounds(picked(p, r).upperBound - 1, NSMaxRange(r)) != nil }
+    // (words a link can't have for its name)
+    if f == .wiki, r.length > 0, !hollow(p, r) {
+      if at.cell != nil { return markingCell(p, at, f) != nil }
+      // (asked at each move of the caret: of many lines one will do)
+      let lines = picked(p, r)
+      return lines.prefix(40).contains { i in p.words(i, r).map { q in
+        let s = p.string.substring(with: p.lineRange(i)) as NSString
+        return covered(s, p.lines[i].inlines, q, f) || made(s, q, row: false, f) != nil
+      } == true } || lines.dropFirst(40).contains { p.words($0, r) != nil }
+    }
+    if at.cell != nil { return true }
+    if r.length == 0 || f == .footnote || hollow(p, r) { return p.bounds(picked(p, r).upperBound - 1, r) != nil }
     return picked(p, r).contains { p.words($0, r) != nil }
   case .heading(0): return at.cell == nil && picked(p, at.selection).contains { if case .heading = p.lines[$0].kind { return true }; return takes(p, $0) && p.lines[$0].quote == nil && has(p.lines[$0], f) }
   case .heading, .list, .ordered, .task, .quote: return at.cell == nil && picked(p, at.selection).contains { takes(p, $0) }
@@ -82,13 +97,20 @@ private func picked(_ p: ParsedText, _ r: NSRange) -> Range<Int> {
 // ---------- marks round words ----------
 
 extension ParsedText {
-  /// Where marks can be in line `i`; nil: nowhere. (`at`: the caret, in a pair of `**` on a line of their own, which is a rule.)
-  fileprivate func bounds(_ i: Int, _ at: Int? = nil) -> NSRange? {
+  /// The caret is between an empty pair that made another line of its line (its words were deleted): `****`, a rule, or
+  /// `~~~~`, a fence nothing shuts.
+  fileprivate func opened(_ i: Int, _ r: NSRange) -> Bool {
     let l = lines[i]
-    if l.kind == .rule, let at, at >= starts[i], at <= starts[i] + l.length {
-      let s = string.substring(with: lineRange(i)) as NSString, from = l.quote.map(NSMaxRange) ?? 0
-      return !pairs(s, at - starts[i]).isEmpty ? NSRange(location: from, length: l.length - from) : nil
-    }
+    guard r.length == 0, r.location >= starts[i], r.location <= starts[i] + l.length else { return false }
+    if l.kind == .fence {
+      guard let b = l.block.map({ blocks[$0].lines }), b.lowerBound == i, b.count == 1 || lines[b.upperBound - 1].kind != .fence else { return false }
+    } else if l.kind != .rule { return false }
+    return !pairs(string.substring(with: lineRange(i)) as NSString, NSRange(location: r.location - starts[i], length: 0)).isEmpty
+  }
+  /// Where marks can be in line `i`; nil: nowhere. (`at`: the caret, which may be in such a pair.)
+  fileprivate func bounds(_ i: Int, _ at: NSRange? = nil) -> NSRange? {
+    let l = lines[i]
+    if let at, opened(i, at) { let from = l.quote.map(NSMaxRange) ?? 0; return NSRange(location: from, length: l.length - from) }
     switch l.kind {
     case .rule, .fence, .code, .math, .image, .embed, .tableRow, .tableRule: return nil
     default: break
@@ -112,9 +134,23 @@ private func trimmed(_ s: NSString, _ r: NSRange) -> NSRange {
   while b > a, isJSSpace(s.character(at: b - 1)) { b -= 1 }
   return NSRange(location: a, length: b - a)
 }
-/// The empty pairs of marks the caret is between, from the inside (`**_¦_**` is two): what they are, and where.
-private func pairs(_ s: NSString, _ at: Int) -> [(f: Format, open: NSRange, close: NSRange)] {
-  var out: [(f: Format, open: NSRange, close: NSRange)] = [], a = at, b = at
+/// Stands between an empty pair of marks that couldn't be written without it, selected.
+private let filler = "\u{A0}"
+/// `r` is that.
+func hollow(_ p: ParsedText, _ r: NSRange) -> Bool {
+  guard r.length == 1, p.string.character(at: r.location) == 0xA0 else { return false }
+  let i = p.lineIndex(at: r.location)
+  return !pairs(p.string.substring(with: p.lineRange(i)) as NSString, NSRange(location: r.location - p.starts[i], length: 1)).isEmpty
+}
+/// Deleting it, the marks round it go too: without it they would be what it kept them from being.
+func hollowed(_ p: ParsedText, _ r: NSRange) -> TextEdit? {
+  guard hollow(p, r) else { return nil }
+  let i = p.lineIndex(at: r.location), all = pairs(p.string.substring(with: p.lineRange(i)) as NSString, NSRange(location: r.location - p.starts[i], length: 1)).last!, from = p.starts[i] + all.open.location
+  return TextEdit(range: NSRange(location: from, length: p.starts[i] + NSMaxRange(all.close) - from), text: "", selection: NSRange(location: from, length: 0))
+}
+/// The empty pairs of marks the caret (or the filler) is between, from the inside (`**_¦_**` is two): what they are, and where.
+private func pairs(_ s: NSString, _ at: NSRange) -> [(f: Format, open: NSRange, close: NSRange)] {
+  var out: [(f: Format, open: NSRange, close: NSRange)] = [], a = at.location, b = NSMaxRange(at)
   /// Exactly these letters: `**` isn't two of `*`.
   func stands(_ open: String, _ close: String) -> Bool {
     let n = open.utf16.count, m = close.utf16.count
@@ -207,7 +243,7 @@ private func allMarked(_ parts: [(NSString, [Inline], NSRange)], _ f: Format) ->
 private func holder(_ s: NSString, _ xs: [Inline], _ at: Int, _ f: Format) -> Inline? {
   all(xs).last { f.made($0, s) && $0.content.location <= at && at <= NSMaxRange($0.content) }
 }
-private func inside(_ s: NSString, _ xs: [Inline], _ at: Int, _ f: Format) -> Bool { at <= s.length && (holder(s, xs, at, f) != nil || pairs(s, at).contains { $0.f == f }) }
+private func inside(_ s: NSString, _ xs: [Inline], _ at: NSRange, _ f: Format) -> Bool { NSMaxRange(at) <= s.length && (holder(s, xs, at.location, f) != nil || pairs(s, at).contains { $0.f == f }) }
 
 /// A line some of which is to be written anew: what is taken out of it and what is put in.
 private struct Rewrite {
@@ -275,7 +311,10 @@ private func reads(_ old: NSString, _ new: NSString, row: Bool, _ inOld: [NSRang
 private func types(_ old: NSString, _ new: NSString, _ at: Int, row: Bool, _ f: Format, on: Bool) -> Bool {
   let now = new.replacingCharacters(in: NSRange(location: at, length: 0), with: "x") as NSString
   let p = parsed(old, row: row), q = parsed(now, row: row), a = Reads(p), b = Reads(q)
-  guard let k = b.from.firstIndex(of: at), b.units[k] == 0x78, b.look[k].contains(f.look) == on, a.units.count + 1 == b.units.count else { return false }
+  guard let k = b.from.firstIndex(of: at), b.units[k] == 0x78, b.look[k].contains(f.look) == on else { return false }
+  // (a blank line's spaces read once there is a word)
+  if p.lines[0].kind == .blank { return b.units.indices.allSatisfy { $0 == k || isJSSpace(b.units[$0]) } }
+  guard a.units.count + 1 == b.units.count else { return false }
   return a.units.indices.allSatisfy { let j = $0 < k ? $0 : $0 + 1; return a.units[$0] == b.units[j] && a.look[$0] == b.look[j] }
 }
 
@@ -327,7 +366,7 @@ private func made(_ s: NSString, _ r: NSRange, row: Bool, _ f: Format) -> (NSStr
     if runs.isEmpty { continue }
     // (then the other letter only where the usual one would run into another's)
     for way in 0..<(f.marks.count == 2 ? 3 : 1) {
-      for escaped in f == .link ? [false, true] : [false] {
+      for escaped in f.joins ? [false] : [false, true] {
         var w = Rewrite(s)
         for q in runs {
           var (open, close) = f.marks[way % 2]
@@ -340,10 +379,11 @@ private func made(_ s: NSString, _ r: NSRange, row: Bool, _ f: Format) -> (NSStr
           w.put(close, NSMaxRange(q), close: true)
           let within = all(xs).filter { NSIntersectionRange($0.range, q).length > 0 }
           if f.joins { for x in within where f.made(x, s) { x.marks.forEach { w.cut($0) } } }
-          if escaped { for i in q.location..<NSMaxRange(q) where [0x5B, 0x5D].contains(s.character(at: i)) && !within.contains(where: { inRange(i, $0.range) }) { w.put("\\", i, close: false, its: true) } }
+          if escaped, f == .wiki { for i in q.location..<NSMaxRange(q) where [0x5B, 0x5C, 0x5D, 0x7C].contains(s.character(at: i)) { w.put("\\", i, close: false, its: true) } }
+          else if escaped { for i in q.location..<NSMaxRange(q) where [0x5B, 0x5D].contains(s.character(at: i)) && !within.contains(where: { inRange(i, $0.range) }) { w.put("\\", i, close: false, its: true) } }
         }
         let new = w.line, now = runs.map(w.moved)
-        guard reads(s, new, row: row, runs, now, f, on: true) else { continue }
+        guard reads(s, new, row: row, runs, now, f, on: true), f != .wiki || zip(runs, now).allSatisfy({ names(new, $1, row: row, s.substring(with: $0)) }) else { continue }
         let sel = w.moved(NSRange(location: runs[0].location, length: NSMaxRange(runs.last!) - runs[0].location))
         // (what it was one with isn't selected with it)
         return (new, runs.count == 1 && f.joins ? within(w.moved(r), sel) : sel)
@@ -351,6 +391,11 @@ private func made(_ s: NSString, _ r: NSRange, row: Bool, _ f: Format) -> (NSStr
     }
   }
   return nil
+}
+/// The `[[…]]` round `r` names `words`, as they are written or as they read, and shows them.
+private func names(_ s: NSString, _ r: NSRange, row: Bool, _ words: String) -> Bool {
+  guard let x = all(parsed(s, row: row).lines[0].inlines).first(where: { $0.look == .wiki && NSIntersectionRange($0.range, r).length > 0 }), case .wiki(let target, nil) = x.kind else { return false }
+  return same(target, words) || same(target, words.replacingOccurrences(of: #"\\([!-/:-@\[-`{-~])"#, with: "$1", options: .regularExpression))
 }
 private func within(_ r: NSRange, _ all: NSRange) -> NSRange {
   let q = NSIntersectionRange(r, all)
@@ -390,26 +435,25 @@ private func unmade(_ s: NSString, _ r: NSRange, row: Bool, _ f: Format) -> (NSS
   return good ? (new, now) : nil
 }
 
-/// The caret at `at` of the line.
-private func marked(_ s: NSString, _ at: Int, row: Bool, _ f: Format) -> (NSString, NSRange)? {
+/// The caret at `at` of the line: what can be written, the best first (nothing says yet what kind of line that is).
+private func marked(_ s: NSString, _ at: Int, row: Bool, _ f: Format) -> [(NSString, NSRange)] {
   func caret(_ i: Int) -> NSRange { NSRange(location: i, length: 0) }
   let xs = parsed(s, row: row).lines[0].inlines
   // (among a code's letters they are letters)
-  if f != .code, all(xs).contains(where: { [.code, .math].contains($0.look) && $0.content.location <= at && at <= NSMaxRange($0.content) }) { return nil }
-  let empty = pairs(s, at)
-  if let q = empty.first(where: { $0.f == f }) { return ((s.replacingCharacters(in: q.close, with: "") as NSString).replacingCharacters(in: q.open, with: "") as NSString, caret(at - q.open.length)) }
+  if f != .code, all(xs).contains(where: { [.code, .math].contains($0.look) && $0.content.location <= at && at <= NSMaxRange($0.content) }) { return [] }
+  let empty = pairs(s, caret(at))
+  if let q = empty.first(where: { $0.f == f }) { return [((s.replacingCharacters(in: q.close, with: "") as NSString).replacingCharacters(in: q.open, with: "") as NSString, caret(at - q.open.length))] }
   if f.joins, let x = holder(s, xs, at, f) {
-    if onlyMarks(x.children, at, NSMaxRange(x.content)) { return (s, caret(NSMaxRange(x.range))) }
-    if onlyMarks(x.children, x.content.location, at) { return (s, caret(x.range.location)) }
-    return unmade(s, caret(at), row: row, f)
+    if onlyMarks(x.children, at, NSMaxRange(x.content)) { return [(s, caret(NSMaxRange(x.range)))] }
+    if onlyMarks(x.children, x.content.location, at) { return [(s, caret(x.range.location))] }
+    return [unmade(s, caret(at), row: row, f)].compactMap { $0 }
   }
-  for (open, close) in f.marks {
+  return f.marks.compactMap { open, close in
     let new = s.replacingCharacters(in: caret(at), with: open + close) as NSString, to = at + open.utf16.count
     // (the empty pairs round it aren't there once there are words)
     let bare = empty.last.map { s.replacingCharacters(in: NSUnionRange($0.open, $0.close), with: "") as NSString } ?? s
-    if types(bare, new, to, row: row, f, on: true) { return (new, caret(to)) }
+    return types(bare, new, to, row: row, f, on: true) ? (new, caret(to)) : nil
   }
-  return nil
 }
 
 /// What of the line that starts at `start` was written anew.
@@ -432,11 +476,24 @@ private func after(_ p: ParsedText, _ pieces: [TableChange.Piece]) -> ParsedText
 
 private func marking(_ p: ParsedText, _ r: NSRange, _ f: Format) -> TableChange? {
   func line(_ i: Int) -> NSString { p.string.substring(with: p.lineRange(i)) as NSString }
-  if r.length == 0 {
-    let i = p.lineIndex(at: r.location), s = line(i)
-    guard let b = p.bounds(i, r.location), let (new, sel) = marked(s, max(b.location, min(r.location - p.starts[i], NSMaxRange(b))), row: false, f) else { return nil }
-    let pieces = [piece(p.starts[i], s, new)].compactMap { $0 }
-    return keeps(p, after(p, pieces), i..<i + 1) ? TableChange(pieces: pieces, place: Place(selection: NSRange(location: p.starts[i] + sel.location, length: 0))) : nil
+  let filled = hollow(p, r)
+  if r.length == 0 || filled {
+    let i = p.lineIndex(at: r.location), s = line(i), x = NSRange(location: r.location - p.starts[i], length: r.length)
+    guard let b = p.bounds(i, r) else { return nil }
+    let bare = s.replacingCharacters(in: filled ? x : NSRange(), with: "") as NSString, tries = marked(bare, filled ? x.location : max(b.location, min(x.location, NSMaxRange(b))), row: false, f)
+    // (a fence took all under it)
+    let own = i..<(p.lines[i].kind == .fence ? p.lines.count : i + 1)
+    for full in [false, true] {
+      for (new, at) in tries {
+        let new = full ? new.replacingCharacters(in: at, with: filler) as NSString : new, pieces = [piece(p.starts[i], s, new)].compactMap { $0 }, q = after(p, pieces), empty = pairs(new, NSRange(location: at.location, length: full ? 1 : 0)).isEmpty
+        if full && empty { continue }
+        // (the line it is with nothing between them is the one it will be)
+        let kind = empty ? nil : ParsedText(new.replacingCharacters(in: NSRange(location: at.location, length: full ? 1 : 0), with: "x")).lines[0].kind
+        guard kind == nil || kind == q.lines[i].kind, keeps(p, q, own.lowerBound..<min(own.upperBound, q.lines.count)) else { continue }
+        return TableChange(pieces: pieces, place: Place(selection: NSRange(location: p.starts[i] + at.location, length: full ? 1 : 0)))
+      }
+    }
+    return nil
   }
   let lines = picked(p, r).compactMap { i in p.words(i, r).map { (i, $0) } }
   let off = allMarked(lines.map { (line($0), p.lines[$0].inlines, $1) }, f)
@@ -506,7 +563,7 @@ private struct CellLine {
 
 private func markingCell(_ p: ParsedText, _ at: Place, _ f: Format) -> TableChange? {
   guard let c = at.cell, let w = CellLine(p, at.selection, c.column) else { return nil }
-  if at.selection.length == 0 { return marked(w.line, w.at.location, row: true, f).flatMap { w.written($0, $1, c) } }
+  if at.selection.length == 0 { return marked(w.line, w.at.location, row: true, f).first.flatMap { w.written($0, $1, c) } }
   let parts = w.parts, off = allMarked(parts.map { (w.line, w.inlines, $0) }, f)
   var line = w.line, sel: NSRange?
   for q in parts.reversed() {
@@ -662,7 +719,7 @@ private func coding(_ p: ParsedText, _ at: Place) -> TableChange? {
 private func noting(_ p: ParsedText, _ at: Place) -> TableChange? {
   let s = p.string, ids = try! NSRegularExpression(pattern: "\\[\\^([0-9]{1,9})\\]")
   let n = ids.matches(in: s as String, range: NSRange(location: 0, length: s.length)).compactMap { Int(s.substring(with: $0.range(at: 1))) }.max() ?? 0
-  let note = "[^\(n + 1)]", tail = (s.length > 0 && s.character(at: s.length - 1) != 0x0A ? "\n" : "") + note + ": "
+  let note = "[^\(n + 1)]"
   var line: NSString, start: Int, to: Int, old: NSString, xs: [Inline]
   if let c = at.cell {
     guard let w = CellLine(p, at.selection, c.column) else { return nil }
@@ -673,7 +730,8 @@ private func noting(_ p: ParsedText, _ at: Place) -> TableChange? {
     (start, xs, old) = (p.starts[i], p.lines[i].inlines, p.string.substring(with: p.lineRange(i)) as NSString)
     (line, to) = (old, max(b.location, min(NSMaxRange(at.selection) - start, NSMaxRange(b))))
   }
-  let i = p.lineIndex(at: start)
+  // (the last line may be an empty one: with the note in it, it isn't any more)
+  let i = p.lineIndex(at: start), tail = (i == p.lines.count - 1 || s.character(at: s.length - 1) != 0x0A ? "\n" : "") + note + ": "
   // (in what has no footnotes, a code or an address: behind it)
   for to in [to] + xs.filter({ $0.range.location < to && to < NSMaxRange($0.range) }).map({ NSMaxRange($0.range) }) {
     let new = line.replacingCharacters(in: NSRange(location: to, length: 0), with: note) as NSString

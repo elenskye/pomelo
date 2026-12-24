@@ -5,6 +5,7 @@
 //   one thing. An answer counts only for the page (`page`) and the job (`no`) it was asked of.
 // - Any error from WebKit means the page is gone (what can't be drawn comes back as an answer): the job is lost, the page
 //   loads again. A page that hangs (`drop`) can't be reloaded, so another window is asked for.
+// - After an encrypted article (`wipe`) the page goes as an idle one does: what it drew last and what it keeps go with it.
 import AppKit
 import WebKit
 
@@ -74,6 +75,15 @@ final class WebRenderer: NSObject, RenderSource, WKScriptMessageHandler {
       ask?(false)
     }
     pump()
+  }
+
+  func wipe() {
+    let had = web != nil || asked
+    jobs = []
+    busy = false
+    askedAgain = false
+    letGo()
+    if had, !stopped { ask?(false) }
   }
 
   /// The page says it is ready, at every load; or it was before anyone listened (`greet`).

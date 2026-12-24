@@ -68,11 +68,14 @@ extension BarCard {
 }
 
 extension EditorView {
-  /// Nothing stays of an article that is no longer in it: not what was drawn, looked for or put into a link either.
+  /// Nothing stays of an article that is no longer in it: not what was drawn, is being drawn, looked for, written in a cell or
+  /// put into a link either. The next one may be in already: what it is drawn with is asked for again.
   func wipe() {
     if !finding { (bar, search) = (nil, Search()) }
     if linkBox?.superview == nil { linkBox = nil }
-    renders.forget { _ in true }
+    if tables.active == nil { tables.cell.wipe() }
+    text.drawings.wipe()
+    tables.came(nil)
     text.drawAnew()
   }
 }

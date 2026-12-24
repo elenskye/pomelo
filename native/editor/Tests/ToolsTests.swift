@@ -94,6 +94,97 @@ func registerToolsTests() {
     try equal(try b.act(1, ["act": "write", "from": 2, "to": 4, "rev": t["rev"] as! Int, "text": "[[题|甲乙]]", "pick": false]), "true")
     try expect(e.document.string.contains("题") && e.document.parsed.blocks.count == 1 && e.tables.active?.place.column == 0, e.document.string)
   }
+  check("tools: what comes back goes to the cell it was asked in, wherever one is by then") {
+    let text = "| 甲乙 | 丙 |\n| --- | --- |\n| 一 | 二 |\n\n后"
+    for to in [Place(selection: NSRange(location: text.utf16.count, length: 0)), Place(selection: NSRange(location: 26, length: 0), cell: CellPlace(table: 0, row: 1, column: 0))] {
+      let b = Bridge(), e = b.h.editor
+      try b.show(text, at: 0)
+      e.text.go(Place(selection: NSRange(location: 2, length: 2), cell: CellPlace(table: 0, row: 0, column: 0)))
+      e.bars.menuAsked?(.link)
+      let rev = b.told("ask")!["rev"] as! Int
+      e.text.go(to)
+      try expect(e.text.caret.cell != CellPlace(table: 0, row: 0, column: 0) && e.document.revision == rev, "elsewhere")
+      try equal(try b.act(1, ["act": "write", "from": 2, "to": 4, "rev": rev, "text": "[[题|甲乙]]", "pick": false]), "true")
+      try equal(e.document.string, text.replacingOccurrences(of: "甲乙", with: "[[题\\|甲乙]]"))
+    }
+    // words nobody asked about
+    let b = Bridge(), e = b.h.editor
+    try b.show(text, at: 0)
+    e.text.go(Place(selection: NSRange(location: 2, length: 2), cell: CellPlace(table: 0, row: 0, column: 0)))
+    e.bars.menuAsked?(.link)
+    try equal(try b.act(1, ["act": "write", "from": 7, "to": 8, "rev": b.told("ask")!["rev"] as! Int, "text": "别的", "pick": false]), "false")
+    try equal(e.document.string, text)
+  }
+  check("tools: what is being composed goes in before anything is written, and moves the words on") {
+    let b = Bridge(), e = b.h.editor
+    func compose(_ s: String) { e.text.setMarkedText(s, selectedRange: NSRange(location: s.utf16.count, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+    try b.show("甲乙丙丁", at: 2, 1)
+    e.bars.menuAsked?(.polish)
+    let t = b.told("ask")!
+    e.text.go(Place(selection: NSRange(location: 0, length: 0)))
+    compose("ni")
+    try expect(e.pending && e.document.revision == t["rev"] as! Int, "not composing")
+    try equal(try b.act(1, ["act": "write", "from": 2, "to": 3, "rev": t["rev"] as! Int, "text": "新", "pick": false]), "false")
+    try equal(e.document.string, "ni甲乙丙丁")
+    // asked while composing: about the text with that in it
+    e.text.go(Place(selection: NSRange(location: 0, length: 0)))
+    compose("hao")
+    e.bars.menuAsked?(.icons)
+    let u = b.told("ask")!
+    try equal([u["from"] as? Int, u["rev"] as? Int], [3, e.document.revision])
+    try equal(try b.act(1, ["act": "write", "from": 3, "to": 3, "rev": u["rev"] as! Int, "text": "新", "pick": false]), "true")
+    try equal(e.document.string, "hao新ni甲乙丙丁")
+  }
+  check("tools: the bar over the words isn't in the picture of a box that was asked for") {
+    func look(_ mode: String) throws -> Bridge {
+      let b = Bridge()
+      try b.show("甲乙丙丁\n\n戊己\n\n庚", at: 6, 2)
+      try b.act(1, ["act": "bar", "mode": mode, "assist": true])
+      b.window.makeFirstResponder(b.h.editor.text)
+      b.h.editor.bars.now()
+      return b
+    }
+    func cover(_ b: Bridge) -> String { let s = editorCover(b.p, 1, true)!; defer { editorFree(s) }; return String(cString: s) }
+    func turn() { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    let plain = cover(try look("none"))
+    for ask in [MenuAsk.link, .clip, .polish] {
+      let b = try look("select"), bars = b.h.editor.bars
+      try expect(bars.floating != nil, "no bar to begin with")
+      bars.menuAsked?(ask)
+      try expect(bars.floating == nil, "\(ask): still there")
+      turn()
+      try expect(bars.floating == nil, "\(ask): there again before the box is")
+      try equal(cover(b) == plain, true, "\(ask): it is in the picture")
+      editorHide(b.p, 1)
+      // (the box takes the keyboard, and gives it back once it is gone)
+      _ = editorFocus(b.p, 1, false)
+      turn()
+      try equal(cover(b) == plain, true, "\(ask): in the next one")
+      _ = editorCover(b.p, 1, false)
+      turn()
+      try expect(bars.floating == nil, "\(ask): there without the keyboard")
+      _ = editorFocus(b.p, 1, true)
+      turn()
+      try expect(bars.floating != nil, "\(ask): it doesn't come back")
+    }
+    // one nobody asked for from here (a shortcut's): neither
+    let b = try look("select")
+    try equal(cover(b) == plain, true, "a box of the page's own")
+    _ = editorCover(b.p, 1, false)
+    turn()
+    try expect(b.h.editor.bars.floating != nil, "it doesn't come back")
+    // nothing came of it: with the next words selected
+    b.h.editor.bars.menuAsked?(.link)
+    b.h.editor.text.go(Place(selection: NSRange(location: 0, length: 2)))
+    turn()
+    try expect(b.h.editor.bars.floating != nil, "none for other words")
+    // the one that is pinned stays
+    let k = try look("always")
+    k.h.editor.bars.menuAsked?(.link)
+    turn()
+    let with = cover(k)
+    try expect(k.h.editor.bars.docked?.isHidden == false && with != plain, "the pinned one is gone")
+  }
   check("tools: the page answers what it was asked last, and nobody else's") {
     let b = Bridge()
     try b.show("甲", at: 1)

@@ -47,6 +47,8 @@ final class Suggests {
   private(set) var list: SuggestList?
   /// What the list is for, or was asked for.
   private var typing: Typing?, at = 0, cell: CellPlace?
+  /// The rows are for that; else they are the last ones, which stay until the answer is there (nothing flickers) but can't be taken.
+  private var fresh = false
   private var asks = 0
   /// The text was changed, not only gone about in.
   private var typed = false
@@ -58,6 +60,7 @@ final class Suggests {
   func close() {
     asks += 1
     typing = nil
+    fresh = false
     list?.removeFromSuperview()
     list = nil
   }
@@ -104,14 +107,18 @@ final class Suggests {
     // (another word: nothing of the last one's may be taken for it)
     if l.at != at || l.cell != cell || l.0.kind != typing?.kind { close() }
     (typing, at, cell) = (l.0, l.at, l.cell)
+    fresh = false
     asks += 1
     let mine = asks, query = l.0.query, kind = l.0.kind
     ask?(kind, query) { [weak self] found in
-      guard let self, mine == asks else { return }
+      guard let self, mine == asks, let e = self.editor, self.stands(e) != nil else { return }
+      fresh = true
       // (a tag that is all there needs none)
       show(kind == .tag && found.contains { same($0.insert, query) } ? [] : Array(found.prefix(8)))
     }
   }
+  /// How it looks there, if what is typed is still what was asked about.
+  private func stands(_ e: EditorView) -> (Typing, at: Int, cell: CellPlace?, after: String)? { look(e).flatMap { $0.0 == typing && $0.at == at && $0.cell == cell ? $0 : nil } }
   private func show(_ rows: [Suggestion]) {
     guard let e = editor, !rows.isEmpty else {
       list?.removeFromSuperview()
@@ -148,7 +155,10 @@ final class Suggests {
     switch e.keyCode {
     case 125: l.step(1)
     case 126: l.step(-1)
-    case 36, 76, 48: take(l.rows[l.active])
+    case 36, 76, 48:
+      // (still the last ones: the key is the text's, as if there were none)
+      guard fresh else { close(); return false }
+      take(l.rows[l.active])
     case 53:
       done = at
       close()
@@ -157,7 +167,8 @@ final class Suggests {
     return true
   }
   private func take(_ s: Suggestion) {
-    guard let e = editor, let t = typing, let l = look(e), l.at == at, l.0.kind == t.kind else { return close() }
+    guard fresh else { return }
+    guard let e = editor, let l = stands(e) else { return close() }
     let before = e.text.caret, over = NSRange(location: at, length: before.selection.location - at), new = l.0.written(s.insert, before: l.after)
     let edit = cell == nil ? TextEdit(range: over, text: new.text, selection: NSRange(location: at + new.text.utf16.count, length: 0)) : e.text.cellEdit(new.text, over: over, in: cell!)
     guard var edit else { return close() }

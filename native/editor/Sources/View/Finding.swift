@@ -4,7 +4,7 @@
 // - Nothing of this is in the text's storage: the hits are drawn, in the cell being written they are the layout's own.
 // - A change moves the hits along and only the lines parsed again are looked through (`follow`); the whole text is, a moment
 //   after the last one and before a hit is gone to or replaced. `from` (where looking goes on) moves with the text.
-// - Closing selects the hit and folds again what was opened to show the others.
+// - Closing selects the hit (none: the caret is where it was, the cell too) and folds again what was opened to show the others.
 import AppKit
 
 struct Search {
@@ -111,14 +111,14 @@ extension EditorView: FindBarTarget {
     }
     show(hit)
   }
-  /// Esc: the hit is selected, the keyboard the text's again.
+  /// Esc: the hit is selected, the keyboard the text's again (the cell's it was in, when nothing was found).
   func closeFind() {
     guard finding, let bar else { return }
     correct()
     let had = bar.holdsKeys, hit = search.current.map { search.hits[$0] }
     dropFind()
     if had {
-      window?.makeFirstResponder(text)
+      window?.makeFirstResponder(hit == nil && tables.active != nil ? tables.cell : text)
       if let hit { text.go(place(of: hit)) } else { text.showMarks() }
       document.history.cut()
     }

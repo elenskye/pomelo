@@ -95,6 +95,25 @@ private final class Pages {
 }
 
 func registerRenderTests() {
+  calm("render: an encrypted article gone, its page goes with it") {
+    let pages = Pages(), r = Rig("字\n$60x30$ 字\n$hang$ 字", at: 0)
+    r.editor.renders = Renders(pages.source)
+    try expect(wait { pages.web != nil && r.t.drawings.asked.map(\.source) == ["hang"] }, "the first one never came: \(r.t.drawings.asked.map(\.source))")
+    let old = pages.web
+    // the next one is in by then, and has something to be drawn
+    r.editor.load("字\n$80x40$ 字")
+    r.editor.wipe()
+    try expect(pages.asks.contains(false) && pages.web !== old, "the page is there still: \(pages.asks)")
+    try expect(wait { r.t.drawings.asked.isEmpty && pages.web != nil }, "the new one's never comes: \(r.t.drawings.asked.map(\.source))")
+    try equal(pages.js("window.seen.join()") as? String, "80x40", "what the new page saw")
+    // nothing more to draw: no page
+    r.editor.load("")
+    r.editor.wipe()
+    try expect(pages.web == nil && pages.asks.last == false, "\(pages.asks)")
+    let n = pages.asks.count
+    r.editor.wipe()
+    try equal(pages.asks.count, n, "there was none to close")
+  }
   calm("render: one job per key") {
     let fake = FakeRenderer(delay: 0.02), r = Renders(fake)
     var came: [RenderKey] = []

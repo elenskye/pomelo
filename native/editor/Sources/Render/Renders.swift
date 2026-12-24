@@ -83,11 +83,14 @@ protocol RenderSource: AnyObject {
   func render(_ key: RenderKey, done: @escaping (Rendered) -> Void)
   /// It took too long: whoever asked stopped waiting.
   func drop(_ key: RenderKey)
+  /// Nothing it has been asked is to stay anywhere: no answer comes to any of it.
+  func wipe()
   /// To be called when a job ends without an answer (the page crashed or closed). `Renders` sets it.
   var lost: ((RenderKey) -> Void)? { get set }
 }
 extension RenderSource {
   func drop(_ key: RenderKey) {}
+  func wipe() {}
   var lost: ((RenderKey) -> Void)? { get { nil } set {} }
 }
 
@@ -158,6 +161,16 @@ final class Renders {
       cache[key] = nil
     }
     for key in silent.keys where kind(key) { endSilence(key) }
+  }
+
+  /// Nothing is left of any of it, not as a key either; what is on its way isn't taken when it comes.
+  func wipe() {
+    forgets += 1
+    (cache, bytes, waiting, fallen) = ([:], 0, [], [])
+    for key in Array(silent.keys) { endSilence(key) }
+    running?.timer.invalidate()
+    running = nil
+    source?.wipe()
   }
 
   private func next() {
