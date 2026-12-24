@@ -453,28 +453,138 @@ fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
     assert!(dir.join("新表.xlsx").exists() && !dir.join("新表 (2).xlsx").exists());
 }
 
-/// Another program writes into a new file as it is saved: 撤销 compares with what 柚子 wrote, so it sees the change and
-/// asks, instead of taking the other's work to the Trash.
+/// Another program writes into a new file as soon as it is there: 撤销 compares with what 柚子 made, so it sees the change
+/// and asks, instead of taking the other's work to the Trash. Never over a file; nothing else is left in the folder.
 #[test]
 fn a_new_files_undo_is_measured_from_what_was_made() {
-    struct Meddled<'a>(&'a [u8], PathBuf);
-    impl std::io::Read for Meddled<'_> {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            let n = self.0.read(buf)?;
-            if n == 0 {
-                use std::io::Write;
-                std::fs::OpenOptions::new().append(true).open(&self.1)?.write_all("别人写的".as_bytes())?;
-            }
-            Ok(n)
-        }
-    }
     let dir = crate::db::tests::temp_dir("drafts-meddled");
-    let path = dir.join("新表.csv");
-    let Put::New(at, after) = save_from(&dir.display().to_string(), "新表.csv", Meddled(b"a,b\n", path.clone())).unwrap() else { panic!("a new file") };
+    let (place, folder) = (Place::test(&dir), dir.join("文档"));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("新表.csv"), "别人的").unwrap();
+    let path = folder.join("新表 (2).csv");
+    let Put::New(at, after) = save_new(&place, 1, folder.to_str().unwrap(), "新表.csv", &made(b"a,b\n").path, &[0]).unwrap() else { panic!("a new file") };
+    std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all("别人写的".as_bytes()).unwrap();
     assert_eq!((Path::new(&at), after.as_str()), (path.as_path(), crate::youzi::pdf::sha256_hex(b"a,b\n").as_str()));
     let u = fileundo::Undoable { run_id: 1, path: at, name: "新表.csv".into(), new: true, after, snapshot: None };
-    assert_eq!(Place::test(&dir).undo(&u, false).unwrap(), fileundo::Undone::Changed);
+    assert_eq!(place.undo(&u, false).unwrap(), fileundo::Undone::Changed);
     assert!(std::fs::read_to_string(&path).unwrap().ends_with("别人写的"));
+    assert_eq!((std::fs::read_dir(&folder).unwrap().count(), std::fs::read_to_string(folder.join("新表.csv")).unwrap().as_str()), (2, "别人的"));
+    said(1);
+    // a folder that can't be written in: nothing noted, nothing left
+    assert!(save_new(&place, 2, dir.join("没有").to_str().unwrap(), "新表.csv", &made(b"a").path, &[0]).is_err());
+    assert!(!place.undo.join("2").exists() && unsaid(2).is_none());
+}
+
+/// Pomelo quitting in the middle of writing: what was half made goes, and the card waits as before.
+#[test]
+fn a_file_only_half_written_when_quitting_is_not_taken_for_written() {
+    let c = memory_db();
+    let dir = crate::db::tests::temp_dir("drafts-half");
+    let place = Place::test(&dir);
+    let (path, staged, original) = (dir.join("新表.xlsx"), dir.join(".pomelo-1-1"), dir.join("表.xlsx"));
+    let sha = crate::youzi::pdf::sha256_hex(b"made");
+    let state = |run: i64| work::edit_of(&c, run).unwrap().unwrap().state;
+    let new = Note { sha256: sha.clone(), kept: vec![0], staged: Some(staged.clone()), ..Default::default() };
+    // while it is made; while it gets its name; its name taken by a file of someone's just then
+    for (note, there) in [(new.clone(), None), (Note { path: path.display().to_string(), ..new.clone() }, Some("")), (Note { path: path.display().to_string(), ..new }, Some("别人的"))] {
+        let job = waiting(&c, "新表.xlsx", &dir, None);
+        std::fs::write(&staged, b"ma").unwrap();
+        there.map(|t| std::fs::write(&path, t).unwrap());
+        note.keep(&Note::at(&place.undo, job.run_id)).unwrap();
+        recover(&c, &place.undo);
+        assert_eq!((state(job.run_id).as_str(), staged.exists(), path.exists()), ("pending", false, there == Some("别人的")));
+        assert!(!place.undo.join(job.run_id.to_string()).exists());
+    }
+    // a file about to be changed: as it was, or changed by another program, it isn't 柚子's
+    for now in ["before", "别人改的"] {
+        std::fs::write(&original, b"before").unwrap();
+        let job = waiting(&c, "表.xlsx", &dir, Some(&original));
+        Note { path: original.display().to_string(), sha256: sha.clone(), kept: vec![0], copy: Some("x".into()), ..Default::default() }.keep(&Note::at(&place.undo, job.run_id)).unwrap();
+        std::fs::write(&original, now).unwrap();
+        recover(&c, &place.undo);
+        assert_eq!((state(job.run_id).as_str(), std::fs::read_to_string(&original).unwrap().as_str()), ("pending", now));
+    }
+    // written, its note not marked yet
+    std::fs::write(&original, b"before").unwrap();
+    let job = waiting(&c, "表.xlsx", &dir, Some(&original));
+    Note { path: original.display().to_string(), sha256: sha, kept: vec![0], copy: Some("x".into()), ..Default::default() }.keep(&Note::at(&place.undo, job.run_id)).unwrap();
+    std::fs::write(&original, b"made").unwrap();
+    recover(&c, &place.undo);
+    assert_eq!(state(job.run_id), "written");
+}
+
+/// A replay's result with these bytes.
+fn made(bytes: &[u8]) -> Made {
+    let scratch = Scratch(crate::db::tests::temp_dir("drafts-made").to_path_buf());
+    std::fs::create_dir_all(&scratch.0).unwrap();
+    std::fs::write(scratch.0.join("made"), bytes).unwrap();
+    Made { path: scratch.0.join("made"), _dir: scratch }
+}
+
+/// A waiting card of one item for `original`, or for a new file `name` in `folder`.
+fn waiting(c: &Connection, name: &str, folder: &Path, original: Option<&Path>) -> Job {
+    let run = begin_run(c, None, "做", "local:x", "X").unwrap().run_id;
+    let (path, sha) = original.map_or((folder.display().to_string(), String::new()), |o| (o.display().to_string(), crate::youzi::pdf::sha256_hex(&std::fs::read(o).unwrap())));
+    c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, ?2, ?3, ?4, ?5, 1)", params![run, path, name, kind_of(name, original.is_none()), sha]).unwrap();
+    c.execute("INSERT INTO file_edit_items (run_id, position, paragraph, before, after, step) VALUES (?1, 0, 1, '', '新', 1)", [run]).unwrap();
+    Job { run_id: run, name: name.into(), original: original.map(Path::to_path_buf), sha256: sha, steps: vec![], kept: vec![0] }
+}
+
+/// The same, and then Pomelo quits: the next run finds what was written and puts it on the card; no second file, 撤销
+/// works, and sees what another program did to it since.
+#[test]
+fn a_file_written_whose_card_wasnt_told_before_quitting_is_told_at_the_next_start() {
+    let dir = crate::db::tests::temp_dir("drafts-quit");
+    let place = Place::test(&dir);
+    let folder = dir.join("文档");
+    std::fs::create_dir_all(&folder).unwrap();
+    let open = || crate::AppState::init(crate::paths::DataPaths::new(dir.join("data")), &dir, crate::youzi::Mode::Mock);
+    let files = || std::fs::read_dir(&folder).unwrap().flatten().count();
+    let original = folder.join("表.xlsx");
+    for (new, after) in [(true, ""), (true, "changed"), (true, "gone"), (false, ""), (false, "changed")] {
+        if !new {
+            std::fs::write(&original, b"before").unwrap();
+        }
+        let st = open();
+        let job = st.youzi.with_db(|c| {
+            let job = waiting(c, if new { "新表.xlsx" } else { "表.xlsx" }, &folder, (!new).then_some(original.as_path()));
+            c.execute_batch("CREATE TEMP TRIGGER full BEFORE UPDATE ON file_edits BEGIN SELECT RAISE(ABORT, '满了'); END").map_err(err)?;
+            assert_eq!(finish(c, &place, &job, Ok(made(b"made")), new.then_some(folder.to_str().unwrap())).unwrap().state, "written");
+            Ok(job)
+        }).unwrap();
+        let path = if new { folder.join("新表.xlsx") } else { original.clone() };
+        drop(st);
+        unsaid_now().as_mut().unwrap().remove(&key(job.run_id));
+        match after {
+            "changed" => std::fs::write(&path, b"made, and more").unwrap(),
+            "gone" => std::fs::remove_file(&path).unwrap(),
+            _ => {}
+        }
+        let st = open();
+        st.youzi.with_db(|c| {
+            let state = |c: &Connection| c.query_row("SELECT state FROM file_edits WHERE run_id = ?1", [job.run_id], |r| r.get::<_, String>(0)).unwrap();
+            if after == "gone" {
+                assert_eq!(state(c), "pending");
+                assert_eq!(finish(c, &place, &job, Ok(made(b"made")), folder.to_str()).unwrap().state, "written");
+            } else {
+                assert_eq!(state(c), "written", "{new} {after}");
+                let e = work::edit_of(c, job.run_id)?.unwrap();
+                assert!(e.items[0].checked && e.undoable && Path::new(&e.path) == path, "{e:?}");
+            }
+            assert_eq!(files(), 1);
+            let u = fileundo::undoable(c, job.run_id)?;
+            assert_eq!(place.undo(&u, false).unwrap(), if after == "changed" { fileundo::Undone::Changed } else { fileundo::Undone::Done });
+            place.undo(&u, true).ok();
+            assert!(!place.undo.join(job.run_id.to_string()).join(NOTE).exists());
+            Ok(())
+        }).unwrap();
+        if new {
+            assert_eq!(files(), 0);
+        } else {
+            assert_eq!(std::fs::read(&original).unwrap(), b"before");
+            std::fs::remove_file(&original).unwrap();
+        }
+    }
 }
 
 /// The file is written and youzi.db can't take it (the disk full…): the card says written, a second click or 取消
@@ -487,19 +597,7 @@ fn a_file_written_whose_card_couldnt_be_updated_is_not_written_twice() {
     let folder = dir.display().to_string();
     let original = dir.join("表.xlsx");
     std::fs::write(&original, b"before").unwrap();
-    let made = |bytes: &[u8]| {
-        let scratch = Scratch(crate::db::tests::temp_dir("drafts-unsaid-made").to_path_buf());
-        std::fs::create_dir_all(&scratch.0).unwrap();
-        std::fs::write(scratch.0.join("made"), bytes).unwrap();
-        Made { path: scratch.0.join("made"), _dir: scratch }
-    };
-    let card = |name: &str, new: bool| {
-        let run = begin_run(&c, None, "做", "local:x", "X").unwrap().run_id;
-        let (path, sha) = if new { (folder.clone(), String::new()) } else { (original.display().to_string(), crate::youzi::pdf::sha256_hex(&std::fs::read(&original).unwrap())) };
-        c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, ?2, ?3, ?4, ?5, 1)", params![run, path, name, kind_of(name, new), sha]).unwrap();
-        c.execute("INSERT INTO file_edit_items (run_id, position, paragraph, before, after, step) VALUES (?1, 0, 1, '', '新', 1)", [run]).unwrap();
-        Job { run_id: run, name: name.into(), original: (!new).then(|| original.clone()), sha256: sha, steps: vec![], kept: vec![0] }
-    };
+    let card = |name: &str, new: bool| waiting(&c, name, &dir, (!new).then_some(original.as_path()));
     let full = |on: bool| c.execute_batch(if on { "CREATE TEMP TRIGGER full BEFORE UPDATE ON file_edits BEGIN SELECT RAISE(ABORT, '满了'); END" } else { "DROP TRIGGER full" }).unwrap();
     let state = |run: i64| c.query_row("SELECT state FROM file_edits WHERE run_id = ?1", [run], |r| r.get::<_, String>(0)).unwrap();
     let files = || std::fs::read_dir(&dir).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("新表")).count();

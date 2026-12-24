@@ -23,7 +23,7 @@ use crate::modules::common::err;
 use crate::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State};
 
 /// A card from before the engine's (one without steps).
@@ -379,6 +379,26 @@ fn write_new(conn: &Connection, folder: &str, name: &str, ext: &str, bytes: &[u8
 /// A new file in `folder` (「 (2)」… rather than over a file), without the database; `from`: what is in it. The path
 /// written.
 pub fn create_new(folder: &str, name: &str, ext: &str, mut from: impl std::io::Read) -> Result<String, String> {
+    let (mut f, path) = new_file(folder, name, ext, |_| Ok(()))?;
+    if let Err(e) = std::io::copy(&mut from, &mut f) {
+        // half a file isn't left behind (the disk full)
+        let _ = std::fs::remove_file(&path);
+        return Err(format!("没能保存：{e}"));
+    }
+    Ok(path.display().to_string())
+}
+
+/// The file `staged` (in `folder`) named as a new file there, at once. `before`: told the path first.
+pub fn name_new(folder: &str, name: &str, ext: &str, staged: &Path, before: impl FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
+    let (_, path) = new_file(folder, name, ext, before)?;
+    std::fs::rename(staged, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&path);
+        format!("没能保存：{e}")
+    })
+}
+
+/// An empty new file, its name numbered rather than over a file. `before`: told each path before it is made.
+fn new_file(folder: &str, name: &str, ext: &str, mut before: impl FnMut(&Path) -> Result<(), String>) -> Result<(std::fs::File, PathBuf), String> {
     let dir = Path::new(folder);
     if !dir.is_dir() {
         return Err("找不到这个文件夹".into());
@@ -388,15 +408,13 @@ pub fn create_new(folder: &str, name: &str, ext: &str, mut from: impl std::io::R
     loop {
         let file = if k == 1 { format!("{base}.{ext}") } else { format!("{base} ({k}).{ext}") };
         let path = dir.join(&file);
+        if path.symlink_metadata().is_ok() && k < 100 {
+            k += 1;
+            continue;
+        }
+        before(&path)?;
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut f) => {
-                if let Err(e) = std::io::copy(&mut from, &mut f) {
-                    // half a file isn't left behind (the disk full)
-                    let _ = std::fs::remove_file(&path);
-                    return Err(format!("没能保存：{e}"));
-                }
-                return Ok(path.display().to_string());
-            }
+            Ok(f) => return Ok((f, path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && k < 100 => k += 1,
             Err(e) => return Err(format!("没能保存：{e}")),
         }

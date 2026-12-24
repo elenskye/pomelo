@@ -29,6 +29,9 @@ pub struct Editable {
     pub from: String,
 }
 
+/// How `from` starts for a 知识库 file.
+pub const FROM_KB: &str = "知识库 · ";
+
 /// The files the question may change with the toolboxes: every kind an engine's write tools change.
 pub fn editable(youzi: &Connection, search: Option<&Connection>, sources: &[Source], legacy: Option<&work::Target>, kb: Option<&Scope>) -> Vec<Editable> {
     files_that(youzi, search, sources, legacy, kb, &|p| fits_excel(p) || fits_word(p) || fits_pdf(p) || fits_text(p))
@@ -106,7 +109,7 @@ fn files_that(youzi: &Connection, search: Option<&Connection>, sources: &[Source
     if let (Some(search), Some(scope)) = (search, kb) {
         for l in knowledge::listed(search, scope).unwrap_or_default().into_iter().filter(|l| l.source.kind == "folder" && l.error.is_none()) {
             if let Ok(full) = knowledge::file_path(&l.source, &l.path) {
-                add(l.shown.clone(), full.display().to_string(), format!("知识库 · {}", l.library));
+                add(l.shown.clone(), full.display().to_string(), format!("{FROM_KB}{}", l.library));
             }
         }
     }

@@ -85,11 +85,13 @@ use tauri::{AppHandle, Emitter, Manager, State};
 mod runs;
 mod compose;
 mod lookups;
+mod gate;
 mod host;
 mod generate;
 pub use runs::*;
 use compose::*;
 pub(crate) use lookups::*;
+use gate::*;
 use host::*;
 use generate::*;
 

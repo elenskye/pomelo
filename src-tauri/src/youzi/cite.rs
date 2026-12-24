@@ -412,11 +412,16 @@ pub fn read(app: &AppHandle, access: &Access, sources: &Sources, arguments: &str
     })
 }
 
+/// The source pomelo_read's `n` asks for.
+pub fn numbered<'a>(sources: &'a Sources, arguments: &str) -> Option<&'a Source> {
+    let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+    let n = args["n"].as_i64().or_else(|| args["n"].as_str().and_then(|s| s.trim_matches(|c| c == '[' || c == ']').parse().ok()))?;
+    sources.get(n)
+}
+
 /// pomelo_read with `fetch` (module, kind, id → the whole text) doing the reading.
 pub fn read_with(access: &Access, sources: &Sources, arguments: &str, budget: i64, fetch: impl FnOnce(&str, &str, i64) -> Result<String, String>) -> Answer {
-    let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
-    let n = args["n"].as_i64().or_else(|| args["n"].as_str().and_then(|s| s.trim_matches(|c| c == '[' || c == ']').parse().ok()));
-    let Some(s) = n.and_then(|n| sources.get(n)) else {
+    let Some(s) = numbered(sources, arguments) else {
         return answer("读全文 · 没有这个编号".into(), "failed", "没有这个编号的结果：先用 pomelo_search 搜，再用结果前面的编号。".into());
     };
     let label = format!("读了 [{}] {}", s.n, clip(&s.title, 20));

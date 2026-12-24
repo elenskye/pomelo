@@ -609,7 +609,7 @@ pub fn info(conn: &Connection, id: i64) -> Result<Option<FileInfo>, String> {
     conn.query_row(&format!("SELECT {INFO_COLS} FROM artifacts a WHERE a.id = ?1"), [id], info_row).optional().map_err(err)
 }
 
-/// A copy's segments, a table stored before youzi v56 cut again first (`renew`).
+/// A copy's segments, one cut the old way cut again first (`renew`).
 pub fn segments(conn: &Connection, id: i64) -> Result<Vec<Segment>, String> {
     if let Some(db) = conn.path().filter(|p| !p.is_empty()) {
         renew(conn, &crate::paths::youzi_files_beside(Path::new(db)), id)?;
@@ -621,14 +621,32 @@ pub fn segments(conn: &Connection, id: i64) -> Result<Vec<Segment>, String> {
 
 /// A table stored before youzi v56 (`artifacts.old_table`: rows numbered from the first data row, a big one pointing at
 /// the gone pomelo_table) is cut again from its copy, once, as adding it would now (physical row numbers, the engine's
-/// excel_read / excel_find for the rest). A copy that is gone or can't be read keeps its old segments.
+/// excel_read / excel_find for the rest). Subtitles stored before 2.2.0 (cut like any text: segments without a time) are
+/// cut by their times. A copy that is gone or can't be read keeps its old segments.
 pub fn renew(conn: &Connection, dir: &Path, id: i64) -> Result<(), String> {
-    let old: Option<(String, bool)> = conn.query_row("SELECT display_name, old_table FROM artifacts WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?;
-    let Some((name, true)) = old else { return Ok(()) };
+    let old: Option<(String, bool, bool, Option<i64>)> = conn
+        .query_row(
+            "SELECT display_name, old_table, (lower(file_name) GLOB '*.srt' OR lower(file_name) GLOB '*.vtt') AND EXISTS (SELECT 1 FROM artifact_segments s WHERE s.artifact_id = a.id AND s.heading IS NULL), row_count
+               FROM artifacts a WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    let Some((name, table, _, rows)) = old.filter(|o| o.1 || o.2) else { return Ok(()) };
     let Ok(path) = path_of(conn, dir, id) else { return Ok(()) };
-    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let Ok(sheets) = super::office::read_table(&path, &ext) else { return Ok(()) };
-    let (segs, rows) = super::office::table_segments(&sheets, &name, false);
+    let (segs, rows) = if table {
+        let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let Ok(sheets) = super::office::read_table(&path, &ext) else { return Ok(()) };
+        let (segs, rows) = super::office::table_segments(&sheets, &name, false);
+        (segs, Some(rows))
+    } else {
+        let segs = std::fs::read(&path).ok().and_then(|b| decode(&b).ok()).map(|t| split_subtitles(&t)).unwrap_or_default();
+        if segs.is_empty() {
+            return Ok(()); // no time in it: text
+        }
+        (segs, rows)
+    };
     let tx = Tx::begin(conn)?;
     tx.execute("DELETE FROM artifact_segments WHERE artifact_id = ?1", [id]).map_err(err)?;
     for s in &segs {

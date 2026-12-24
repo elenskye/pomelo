@@ -11,7 +11,7 @@
 //! - Writing (`replace`): refused when the file isn't what 柚子 read (its sha256); the file as it was before this reply
 //!   is copied once into `youzi-undo/<run_id>/` (several steps in a reply: one copy, the one before the first); then
 //!   written as work.rs writes (a temporary file beside it, renamed over it, its permissions kept). The sha256 after
-//!   is kept for 撤销.
+//!   is kept for 撤销. What is about to be written is noted beside the copy until the card says so (drafts.rs `Note`).
 //! - New files (the write tools without `revises`: word_create, excel_create, pdf_split, image_prep, audio_prep…) go to the Desktop (mock mode: a pretend one in the data folder), never over a
 //!   file (「 (2)」…); into a folder the user named in the conversation only once it was allowed (asked once with a 问我
 //!   card, remembered: preference `work.folders`; never a protected one; nobody there to ask — a 定时任务 — the Desktop).
@@ -213,20 +213,18 @@ impl Place {
     }
 
     /// Writes `bytes` over `path` (card `run_id`'s file): refused when it isn't `expected` (its sha256) any more; before
-    /// that, the file as it is now is copied for 撤销 unless this reply already has a copy (`snapshot`). (sha256 after,
-    /// the copy's place under youzi-undo/.)
-    pub fn replace(&self, run_id: i64, path: &Path, name: &str, expected: &str, bytes: &[u8], snapshot: Option<&str>) -> Result<(String, String), String> {
+    /// that, the file as it is now is copied for 撤销, and `before` (given what is returned) says it may go on. (sha256
+    /// after, the copy's place under youzi-undo/.)
+    pub fn replace(&self, run_id: i64, path: &Path, name: &str, expected: &str, bytes: &[u8], before: impl FnOnce(&str, &str) -> Result<(), String>) -> Result<(String, String), String> {
         let now = std::fs::read(path).map_err(|_| "读不了这个文件，可能已经移走或删除了".to_string())?;
         if sha256_hex(&now) != expected {
             return Err(changed(name));
         }
-        let snap = match snapshot {
-            Some(s) if self.undo.join(s).is_file() => s.to_string(),
-            _ => self.copy(run_id, path, "before", Some(&now))?,
-        };
+        let (after, snap) = (sha256_hex(bytes), self.copy(run_id, path, "before", Some(&now))?);
+        before(&after, &snap)?;
         // a symlink stays one: the file it points at is written
         work::replace_file(&canonical(path), name, bytes)?;
-        Ok((sha256_hex(bytes), snap))
+        Ok((after, snap))
     }
 
     /// A copy of `bytes` (None: the file at `path` as it is) under youzi-undo/<run>/ as `<what>.<ext>` (`<what>-2.<ext>`…

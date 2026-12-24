@@ -870,3 +870,135 @@ fn inbox_pictures_and_scans_are_recognized_and_go_with_the_attachment() {
     assert!(!sc.is_queued(id, "").unwrap() && kept(&photo, true) == 0 && run(&words).is_none());
     assert!(attach(private, "又一张.png", &crate::youzi::office::tests_png()).1.is_empty());
 }
+
+/// A copy taken out of the Inbox and another of the same size attached before anything was tidied: the new one never
+/// goes by what was read of the old one, and a build still running for the old one writes nothing.
+#[test]
+fn a_new_copy_never_answers_with_a_gone_ones_words() {
+    let dir = crate::db::tests::temp_dir("kb-reused");
+    let st = AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, Mode::Mock);
+    let (files, sc, space, (rt, model)) = (dir.join("files"), st.youzi.scans.clone(), mock_space(), mock_rt());
+    let main = st.youzi.with_db(|c| crate::youzi::talk::main_id(c)).unwrap();
+    let png = crate::youzi::office::tests_png();
+    let attach = |name: &str, last: &[u8]| st.youzi.with_db(|c| { let a = files::tests::add(c, &dir, name, &[&png[..], last].concat()); inbox_attach(c, main, &[a]) }).unwrap()[0];
+    let run = |words: &'static str| {
+        let all = st.youzi.with_db(|c| sources(c, None)).unwrap();
+        let (id, path) = scans::tests::run_one(&sc, &all, &files, &|_, _, _| Ok(words.into())).unwrap();
+        st.search.with_db(|s| scans::build_again(s, id, &path)).unwrap();
+        st.youzi.with_db(|c| st.search.with_db(|s| Ok(tauri::async_runtime::block_on(build_with(c, s, &sc, &files, id, &rt, &model))))).unwrap();
+    };
+    let found = |id: i64| st.search.with_db(|s| similar(s, &[id], &space, &embed::mock_vector("the lease"), 5, -1.0)).unwrap().into_iter().map(|h| h.content).collect::<Vec<_>>();
+    let old = attach("租约.png", b"1");
+    scan_now(&st).unwrap();
+    run("the lease of the flat");
+    assert_eq!(found(old), ["the lease of the flat"]);
+    let doc = st.search.with_db(|s| docs(s, old)).unwrap().remove(0);
+    st.youzi.with_db(|c| remove_source(c, old)).unwrap();
+    let new = attach("菜单.png", b"2");
+    assert!(found(new).is_empty(), "before the scan");
+    scan_now(&st).unwrap();
+    assert!(found(new).is_empty() && sc.is_queued(new, "").unwrap());
+    // the old one's build ends only now
+    st.search.with_db(|s| save(s, &doc, "x", &space, &[Made { segment: 0, label: String::new(), content: "the lease of the flat".into(), vector: vectors::to_blob(&vectors::quantize(&embed::mock_vector("the lease"))) }])).unwrap();
+    assert!(found(new).is_empty() && found(old).is_empty());
+    run("noodles");
+    assert_eq!(found(new), ["noodles"]);
+}
+
+/// ocr.db made again alone (broken, deleted) while search.db stays: what was recognized is recognized again, a scan and an
+/// image, one without words and one still waiting.
+#[test]
+fn an_ocr_db_made_again_has_everything_recognized_again() {
+    let dir = crate::db::tests::temp_dir("kb-ocr-again");
+    let files = dir.join("files");
+    let open = || AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, Mode::Mock);
+    let (rt, model) = mock_rt();
+    let build = |st: &AppState, id: i64| st.youzi.with_db(|c| st.search.with_db(|s| Ok(tauri::async_runtime::block_on(build_with(c, s, &st.youzi.scans, &files, id, &rt, &model))))).unwrap();
+    let st = open();
+    let main = st.youzi.with_db(|c| crate::youzi::talk::main_id(c)).unwrap();
+    let png = crate::youzi::office::tests_png();
+    let ids = st.youzi.with_db(|c| {
+        let scan = |n: usize| scans::tests::scanned_pdf(&vec![""; n]);
+        let all: Vec<i64> = [("图.png", png.clone()), ("空.png", [&png[..], b"2"].concat()), ("扫描.pdf", scan(1)), ("空白.pdf", scan(2)), ("没认完.pdf", scan(3))].iter().map(|(n, b)| files::tests::add(c, &dir, n, b)).collect();
+        inbox_attach(c, main, &all)
+    }).unwrap();
+    scan_now(&st).unwrap();
+    ids.iter().for_each(|id| { build(&st, *id); });
+    let all = |st: &AppState| st.youzi.with_db(|c| sources(c, None)).unwrap();
+    let recognize = |st: &AppState, times: usize| for _ in 0..times {
+        let said = std::cell::Cell::new(0);
+        let (id, path) = scans::tests::run_one(&st.youzi.scans, &all(st), &files, &|d, _, _| { said.set(d.page_count()); Ok(String::new()) }).unwrap();
+        // (words on the first image and the one-page scan)
+        if id == ids[0] || id == ids[2] {
+            st.youzi.scans.with_db(|c| c.execute("UPDATE pages SET text = 'the words of it' WHERE page = 1 AND sha256 IN (SELECT ?1)", [st.youzi.with_db(|y| y.query_row("SELECT a.sha256 FROM artifacts a JOIN kb_sources k ON k.artifact_id = a.id WHERE k.id = ?1", [id], |r| r.get::<_, String>(0)).map_err(err))?]).map_err(err)).unwrap();
+        }
+        st.search.with_db(|s| scans::build_again(s, id, &path)).unwrap();
+        build(st, id);
+    };
+    // the last scan is left waiting
+    recognize(&st, 2);
+    st.youzi.scans.queue_first(&ids[..2]).unwrap();
+    recognize(&st, 2);
+    let queued = |st: &AppState| st.youzi.scans.view().unwrap().values().filter(|v| v.waiting > 0).count();
+    let errors = |st: &AppState| ids.iter().map(|id| st.search.with_db(|s| docs(s, *id)).unwrap()[0].error.clone()).collect::<Vec<_>>();
+    assert_eq!(errors(&st), [None, Some(scans::IMAGE_NOTHING.to_string()), None, Some(scans::NOTHING.into()), Some(scans::WAITING.into())]);
+    assert_eq!(queued(&st), 1);
+    // nothing lost: a restart and a scan queue nothing more
+    drop(st);
+    let st = open();
+    scan_now(&st).unwrap();
+    assert_eq!(queued(&st), 1);
+    drop(st);
+    crate::db::remove_files(&dir.join("ocr.db"));
+    let st = open();
+    scan_now(&st).unwrap();
+    assert_eq!(queued(&st), 5, "{:?}", errors(&st));
+    recognize(&st, 5);
+    scan_now(&st).unwrap();
+    assert_eq!(queued(&st), 0);
+    assert_eq!(errors(&st), [None, Some(scans::IMAGE_NOTHING.to_string()), None, Some(scans::NOTHING.into()), Some(scans::NOTHING.into())]);
+}
+
+/// Subtitles stored before 2.2.0 (cut like any text): cut again by their times, once, and indexed again; sent again too.
+#[test]
+fn subtitles_stored_before_get_their_times() {
+    let dir = crate::db::tests::temp_dir("kb-old-subtitles");
+    let st = AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, Mode::Mock);
+    let (files, sc, (rt, model)) = (dir.join("files"), st.youzi.scans.clone(), mock_rt());
+    // (the helper's folder is the App's)
+    std::fs::create_dir_all(&files).unwrap();
+    std::os::unix::fs::symlink(&files, st.youzi.files_dir()).unwrap();
+    let main = st.youzi.with_db(|c| crate::youzi::talk::main_id(c)).unwrap();
+    let srt = b"1\n00:12:05,000 --> 00:12:08,000\nthe deposit comes back\n";
+    let (a, id) = st.youzi.with_db(|c| {
+        let a = files::tests::add(c, &dir, "课.srt", srt);
+        // as stored then
+        c.execute("UPDATE artifact_segments SET heading = NULL, content = ?2 WHERE artifact_id = ?1", params![a, String::from_utf8_lossy(srt)]).map_err(err)?;
+        Ok((a, inbox_attach(c, main, &[a])?[0]))
+    }).unwrap();
+    let build = || st.youzi.with_db(|c| st.search.with_db(|s| Ok(tauri::async_runtime::block_on(build_with(c, s, &sc, &files, id, &rt, &model))))).unwrap();
+    let passages = || st.search.with_db(|s| { let mut q = s.prepare("SELECT k.label, k.content FROM kb_chunks k JOIN kb_docs d ON d.id = k.doc_id WHERE d.source_id = ?1").map_err(err)?; let rows = q.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(err)?; rows.collect::<Result<Vec<_>, _>>().map_err(err) }).unwrap();
+    // indexed then
+    st.search.with_db(|s| {
+        let sha = crate::youzi::pdf::sha256_hex(srt);
+        s.execute("INSERT INTO kb_docs (source_id, path, size, mtime) VALUES (?1, '', ?2, 0)", params![id, srt.len() as i64]).map_err(err)?;
+        let doc = docs(s, id)?.remove(0);
+        save(s, &doc, &sha, &mock_space(), &[Made { segment: 0, label: String::new(), content: String::from_utf8_lossy(srt).into(), vector: vectors::to_blob(&vectors::quantize(&embed::mock_vector("x"))) }])
+    }).unwrap();
+    let cut = vec![("00:12:05".to_string(), "the deposit comes back".to_string())];
+    scan_now(&st).unwrap();
+    build();
+    assert_eq!(passages(), cut);
+    // once
+    let made = || st.search.with_db(|s| s.query_row("SELECT max(rowid) FROM kb_chunks", [], |r| r.get::<_, i64>(0)).map_err(err)).unwrap();
+    let first = made();
+    scan_now(&st).unwrap();
+    build();
+    assert_eq!((passages(), made()), (cut, first));
+    // sent again: the same copy, with its times
+    st.youzi.with_db(|c| {
+        assert_eq!(files::tests::add(c, &dir, "课.srt", srt), a);
+        assert_eq!(files::segments(c, a)?[0].heading.as_deref(), Some("00:12:05"));
+        Ok(())
+    }).unwrap();
+}

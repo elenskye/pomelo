@@ -99,11 +99,17 @@ pub fn sources(conn: &Connection, library: Option<i64>) -> Result<Vec<Source>, S
     rows.collect::<Result<_, _>>().map_err(err)
 }
 
+fn find(conn: &Connection, id: i64) -> Result<Option<Source>, String> {
+    conn.query_row(&format!("SELECT {SOURCE_COLS} FROM kb_sources s LEFT JOIN artifacts a ON a.id = s.artifact_id WHERE s.id = ?1"), [id], source_row).optional().map_err(err)
+}
+
 pub fn source(conn: &Connection, id: i64) -> Result<Source, String> {
-    conn.query_row(&format!("SELECT {SOURCE_COLS} FROM kb_sources s LEFT JOIN artifacts a ON a.id = s.artifact_id WHERE s.id = ?1"), [id], source_row)
-        .optional()
-        .map_err(err)?
-        .ok_or_else(|| "这个文件夹或网页已经不在知识库里了".into())
+    find(conn, id)?.ok_or_else(|| "这个文件夹或网页已经不在知识库里了".into())
+}
+
+/// The source as it is now; None: taken out, or its copy deleted.
+pub fn there_now(conn: &Connection, id: i64) -> Result<Option<Source>, String> {
+    Ok(find(conn, id)?.filter(|s| !s.deleted))
 }
 
 /// The bytes (sha256) of PDFs and images attached or added once that no source holds any more.
@@ -182,6 +188,13 @@ pub fn reorder_libraries(conn: &Connection, ids: &[i64]) -> Result<(), String> {
     tx.commit()
 }
 
+/// A new source's id: the time in microseconds, so never one a source before it had. (SQLite would hand out the last one
+/// again; search.db, ocr.db and the citations of old replies go by the id.)
+fn new_id(conn: &Connection) -> Result<i64, String> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as i64);
+    conn.query_row("SELECT max(coalesce(max(id), 0) + 1, ?1) FROM kb_sources", [now], |r| r.get(0)).map_err(err)
+}
+
 /// `data`: Pomelo's own data folder (never in a library). Folders of one library don't overlap.
 pub fn add_folder(conn: &Connection, library: i64, path: &Path, data: &Path) -> Result<i64, String> {
     if fixed(conn, library)? {
@@ -211,8 +224,8 @@ pub fn add_folder(conn: &Connection, library: i64, path: &Path, data: &Path) -> 
         }
     }
     tx.execute(
-        "INSERT INTO kb_sources (library_id, kind, path, sort_order) VALUES (?1, 'folder', ?2, (SELECT coalesce(max(sort_order), -1) + 1 FROM kb_sources WHERE library_id = ?1))",
-        params![library, real.to_string_lossy().to_string()],
+        "INSERT INTO kb_sources (id, library_id, kind, path, sort_order) VALUES (?3, ?1, 'folder', ?2, (SELECT coalesce(max(sort_order), -1) + 1 FROM kb_sources WHERE library_id = ?1))",
+        params![library, real.to_string_lossy().to_string(), new_id(&tx)?],
     )
     .map_err(err)?;
     let id = tx.last_insert_rowid();
@@ -233,8 +246,8 @@ pub fn add_web(conn: &Connection, library: i64, artifact: i64) -> Result<i64, St
         return Err("这个库里已经有这个网页了".into());
     }
     tx.execute(
-        "INSERT INTO kb_sources (library_id, kind, artifact_id, sort_order) VALUES (?1, 'web', ?2, (SELECT coalesce(max(sort_order), -1) + 1 FROM kb_sources WHERE library_id = ?1))",
-        [library, artifact],
+        "INSERT INTO kb_sources (id, library_id, kind, artifact_id, sort_order) VALUES (?3, ?1, 'web', ?2, (SELECT coalesce(max(sort_order), -1) + 1 FROM kb_sources WHERE library_id = ?1))",
+        [library, artifact, new_id(&tx)?],
     )
     .map_err(err)?;
     let id = tx.last_insert_rowid();
@@ -256,8 +269,8 @@ pub fn add_file(conn: &Connection, artifact: i64, quiet: bool) -> Result<i64, St
     }
     let kind = if f.url.is_some() { "web" } else { "file" };
     tx.execute(
-        "INSERT INTO kb_sources (library_id, kind, artifact_id, sort_order) VALUES (?1, ?2, ?3, (SELECT coalesce(max(sort_order), -1) + 1 FROM kb_sources WHERE library_id = ?1))",
-        params![library, kind, artifact],
+        "INSERT INTO kb_sources (id, library_id, kind, artifact_id, sort_order) VALUES (?4, ?1, ?2, ?3, (SELECT coalesce(max(sort_order), -1) + 1 FROM kb_sources WHERE library_id = ?1))",
+        params![library, kind, artifact, new_id(&tx)?],
     )
     .map_err(err)?;
     let id = tx.last_insert_rowid();
@@ -282,17 +295,20 @@ pub fn inbox_attach(conn: &Connection, session: i64, artifacts: &[i64]) -> Resul
     Ok(out)
 }
 
-/// A 子对话 made 私密 afterwards: the Inbox copies that came only from it go (library.rs `set_private`, in its step). Only
-/// from it = attached in its messages and in no other conversation's, and the copy made when it was attached there
-/// (not before: the same file added to the Inbox by hand earlier stays — artifacts are shared by their bytes). The
-/// sources taken out.
+/// A 子对话 made 私密 afterwards: the Inbox copies only 私密 子对话 brought go (library.rs `set_private`, in its step): those
+/// attached in its messages and in no conversation that isn't 私密, and made as one of them was attached there (within
+/// a minute of a message; else the file was put in the Inbox by hand and stays — artifacts are shared by their bytes).
+/// The sources taken out.
 pub fn drop_private_copies(conn: &Connection, session: i64) -> Result<Vec<i64>, String> {
     let mut st = conn
         .prepare(
-            "SELECT k.id FROM kb_sources k
+            "WITH sent AS (SELECT a.artifact_id, m.created_at, m.session_id, s.kind = 'side' AND s.private AS hidden
+                             FROM message_attachments a JOIN messages m ON m.id = a.message_id JOIN sessions s ON s.id = m.session_id)
+             SELECT k.id FROM kb_sources k
               WHERE k.library_id = (SELECT id FROM kb_libraries WHERE fixed = 'inbox') AND k.kind IN ('file', 'web') AND k.artifact_id IS NOT NULL
-                AND EXISTS (SELECT 1 FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE a.artifact_id = k.artifact_id AND m.session_id = ?1 AND m.created_at <= k.created_at)
-                AND NOT EXISTS (SELECT 1 FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE a.artifact_id = k.artifact_id AND m.session_id <> ?1)",
+                AND EXISTS (SELECT 1 FROM sent WHERE artifact_id = k.artifact_id AND session_id = ?1)
+                AND EXISTS (SELECT 1 FROM sent WHERE artifact_id = k.artifact_id AND hidden AND julianday(k.created_at) - julianday(created_at) BETWEEN 0 AND 1.0 / 1440)
+                AND NOT EXISTS (SELECT 1 FROM sent WHERE artifact_id = k.artifact_id AND NOT hidden)",
         )
         .map_err(err)?;
     let ids: Vec<i64> = st.query_map([session], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;

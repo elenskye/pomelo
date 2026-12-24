@@ -14,6 +14,11 @@ pub(super) trait Host {
     fn fold_usage(&self);
     /// Images a lookup looked at (查知识库's look), sent after the round's results.
     fn take_images(&mut self) -> Vec<Image>;
+    /// Before the round's results are sent (and before `take_images`): the calls whose results may not be after all, and
+    /// what goes instead (gate.rs).
+    fn withdraw(&mut self) -> Vec<(String, &'static str)> {
+        vec![]
+    }
 }
 
 pub(super) struct AppHost<'a> {
@@ -30,7 +35,7 @@ pub(super) struct AppHost<'a> {
     pub(super) materials: Vec<skills::files::Material>,
     /// Its pictures and recordings: only the engine reads them (no text of theirs is stored).
     pub(super) media: Vec<skills::files::Material>,
-    pub(super) kb: Option<knowledge::Scope>,
+    pub(super) kb: Kb,
     /// What the toolboxes may change (Excel, Word, PDF, text: skills/toolbox.rs `editable`).
     pub(super) editable: Vec<skills::toolbox::Editable>,
     /// Where files are written without a click, and what holds them (fileundo.rs).
@@ -123,7 +128,7 @@ impl AppHost<'_> {
                     .collect())
             })
             .unwrap_or_default();
-        if let Some(scope) = &self.kb {
+        if let Some(scope) = &self.kb.scope {
             let listed = st.search.with_db(|c| knowledge::listed(c, scope)).unwrap_or_default();
             out.extend(listed.into_iter().filter(|l| l.source.kind == "folder").filter_map(|l| {
                 let path = knowledge::file_path(&l.source, &l.path).ok()?;
@@ -131,7 +136,14 @@ impl AppHost<'_> {
             }));
         }
         self.shared.draft.lock().unwrap_or_else(|e| e.into_inner()).over(&mut out);
+        out.retain(|a| !self.kb.is_shut_file(&a.id));
         out
+    }
+
+    /// Sources taken out of the 知识库, or no longer sent to a cloud model, since the reply began leave it.
+    fn check_kb(&mut self) -> bool {
+        let (kb, editable) = (&mut self.kb, &mut self.editable);
+        self.app.state::<AppState>().youzi.with_db(|c| Ok(kb.check(c, editable))).unwrap_or(false)
     }
 
     /// A new file's folder (the `folder` of a write tool that makes a new file): one allowed before (or the Desktop) as it is; one not
@@ -466,6 +478,49 @@ impl Host for AppHost<'_> {
         stream_round(self.app, self.shared, &self.target, messages, opts, &mut self.last).await
     }
     async fn lookup(&mut self, call: &ToolCall, budget: i64) -> data::Answer {
+        self.check_kb();
+        let first = self.images.len();
+        let a = self.run(call, budget).await;
+        if !matches!(tools::handler(&call.name), Some(tools::Handler::Kb | tools::Handler::Engine | tools::Handler::Read)) {
+            return a;
+        }
+        let shut = self.check_kb();
+        self.kb.after(call, a, shut, &mut self.images, first)
+    }
+    fn record(&self, position: usize, round: usize, call: &ToolCall, q: Query) {
+        use tools::Handler as H;
+        let h = tools::handler(&call.name);
+        // A card (including a replacement on an earlier reply), an action or a question can stand alone.
+        if q.state == super::super::own::DONE || (q.state == "ok" && (tools::effect(&call.name) == Some(tools::Effect::Propose) || matches!(h, Some(H::Ask | H::Delegate | H::Record)))) {
+            self.shared.buf.lock().unwrap_or_else(|e| e.into_inner()).has_output = true;
+        }
+        if matches!(h, Some(H::Act | H::Ask)) || (matches!(h, Some(H::JanitorPropose | H::KbAdd | H::SideOpen | H::Delegate)) && q.state == "ok") || q.state == MISSING {
+            return; // proposals and questions show as their cards, not as 「查了」 (a proposal that didn't make it does); 「缺」 not at all
+        }
+        let _ = self.app.state::<AppState>().youzi.with_db(|c| data::save_query(c, self.shared.run_id, position, round, call, &q));
+        if call.id != tools::load::PRELOAD_CALL {
+            let _ = self.shared.channel.send(StreamEvent::Query(q));
+        }
+    }
+    fn fold_usage(&self) {
+        let mut b = self.shared.buf.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((p, c)) = b.usage.take() {
+            b.extra = (b.extra.0 + p, b.extra.1 + c);
+        }
+    }
+    fn take_images(&mut self) -> Vec<Image> {
+        std::mem::take(&mut self.images)
+    }
+    fn withdraw(&mut self) -> Vec<(String, &'static str)> {
+        let shut = self.check_kb();
+        let gone = self.kb.withdrawn(shut, &mut self.images);
+        let _ = self.app.state::<AppState>().youzi.with_db(|c| gone.iter().try_for_each(|(call, text)| Kb::forget(c, self.shared.run_id, call, text)));
+        gone
+    }
+}
+
+impl AppHost<'_> {
+    async fn run(&mut self, call: &ToolCall, budget: i64) -> data::Answer {
         use tools::Handler as H;
         match tools::handler(&call.name) {
             Some(H::Search) => {
@@ -487,6 +542,7 @@ impl Host for AppHost<'_> {
                 let found = text.starts_with("# /") || text.contains("没写做法");
                 data::Answer { module: None, label: format!("我的技能 · {}", serde_json::from_str::<serde_json::Value>(&call.arguments).ok().and_then(|v| v["name"].as_str().map(|n| n.trim().trim_start_matches('/').to_string())).unwrap_or_default()), state: if found { "ok" } else { "failed" }, text, records: vec![] }
             }
+            Some(H::Read) if cite::numbered(&self.sources, &call.arguments).is_some_and(|s| self.kb.is_shut(s)) => withheld(WITHHELD),
             Some(H::Read) => cite::read(self.app, &self.access, &self.sources, &call.arguments, &self.today, budget),
             Some(H::File) if matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("images" | "look")) => {
                 let args: serde_json::Value = serde_json::from_str(&call.arguments).unwrap_or_default();
@@ -502,7 +558,7 @@ impl Host for AppHost<'_> {
             Some(H::Kb) => {
                 let before = self.sources.0.len();
                 let args: serde_json::Value = serde_json::from_str(&call.arguments).unwrap_or_default();
-                let a = match &self.kb {
+                let a = match &self.kb.scope {
                     // a cloud model looks at an image (at most MAX_IMAGES a reply)
                     Some(scope) if args["view"] == "look" && matches!(self.target, Target::Cloud { .. }) => {
                         if self.looked >= MAX_IMAGES {
@@ -621,29 +677,5 @@ impl Host for AppHost<'_> {
                 .with_db(|c| Ok(data::run(c, &self.access, &call.name, &call.arguments, &self.today, budget)))
                 .unwrap_or_else(|e| data::Answer::failed("没查成", format!("没查成：{e}"))),
         }
-    }
-    fn record(&self, position: usize, round: usize, call: &ToolCall, q: Query) {
-        use tools::Handler as H;
-        let h = tools::handler(&call.name);
-        // A card (including a replacement on an earlier reply), an action or a question can stand alone.
-        if q.state == super::super::own::DONE || (q.state == "ok" && (tools::effect(&call.name) == Some(tools::Effect::Propose) || matches!(h, Some(H::Ask | H::Delegate | H::Record)))) {
-            self.shared.buf.lock().unwrap_or_else(|e| e.into_inner()).has_output = true;
-        }
-        if matches!(h, Some(H::Act | H::Ask)) || (matches!(h, Some(H::JanitorPropose | H::KbAdd | H::SideOpen | H::Delegate)) && q.state == "ok") || q.state == MISSING {
-            return; // proposals and questions show as their cards, not as 「查了」 (a proposal that didn't make it does); 「缺」 not at all
-        }
-        let _ = self.app.state::<AppState>().youzi.with_db(|c| data::save_query(c, self.shared.run_id, position, round, call, &q));
-        if call.id != tools::load::PRELOAD_CALL {
-            let _ = self.shared.channel.send(StreamEvent::Query(q));
-        }
-    }
-    fn fold_usage(&self) {
-        let mut b = self.shared.buf.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((p, c)) = b.usage.take() {
-            b.extra = (b.extra.0 + p, b.extra.1 + c);
-        }
-    }
-    fn take_images(&mut self) -> Vec<Image> {
-        std::mem::take(&mut self.images)
     }
 }

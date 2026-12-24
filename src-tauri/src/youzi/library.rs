@@ -591,6 +591,42 @@ mod tests {
         assert!(!st.youzi.with_db(|c| private_ids(c)).unwrap().contains(&side));
     }
 
+    /// Two 子对话 that sent the same file, made 私密 one after the other: it stays for the one still open, then goes; one put
+    /// there by hand stays.
+    #[test]
+    fn a_file_two_sides_sent_goes_when_both_are_private() {
+        let c = memory_db();
+        let dir = crate::db::tests::temp_dir("private-both");
+        let file = |name: &str| crate::youzi::files::tests::add(&c, &dir, name, name.as_bytes());
+        let (shared, by_hand) = (file("a.md"), file("b.md"));
+        let names = || -> Vec<String> { knowledge::sources(&c, None).unwrap().into_iter().map(|s| s.name).collect() };
+        let send = |session: i64, artifacts: &[i64], at: &str| {
+            c.execute("INSERT INTO messages (session_id, role, content, state, created_at) VALUES (?1, 'user', 'q', 'complete', ?2)", params![session, at]).unwrap();
+            let m = c.last_insert_rowid();
+            for (i, a) in artifacts.iter().enumerate() {
+                c.execute("INSERT INTO message_attachments (message_id, artifact_id, position) VALUES (?1, ?2, ?3)", params![m, a, i as i64]).unwrap();
+            }
+            for s in knowledge::inbox_attach(&c, session, artifacts).unwrap() {
+                c.execute("UPDATE kb_sources SET created_at = ?1 WHERE id = ?2 AND created_at > '2026-06'", params![at, s]).unwrap();
+            }
+        };
+        let (one, two, later) = (create(&c, "甲", "", None).unwrap(), create(&c, "乙", "", None).unwrap(), create(&c, "丙", "", None).unwrap());
+        // sent while 私密 (not brought in); then added by hand
+        set_private(&c, one, true).unwrap();
+        send(one, &[by_hand], "2026-01-01T00:00:00.000Z");
+        let hand = knowledge::add_file(&c, by_hand, false).unwrap();
+        c.execute("UPDATE kb_sources SET created_at = '2026-01-02T00:00:00.000Z' WHERE id = ?1", [hand]).unwrap();
+        set_private(&c, one, false).unwrap();
+        send(one, &[shared], "2026-01-03T00:00:00.000Z");
+        send(two, &[shared, by_hand], "2026-01-04T00:00:00.000Z");
+        send(later, &[shared], "2026-01-05T00:00:00.000Z");
+        assert_eq!(names(), ["b.md", "a.md"]);
+        for (side, left) in [(one, vec!["b.md", "a.md"]), (two, vec!["b.md", "a.md"]), (later, vec!["b.md"])] {
+            set_private(&c, side, true).unwrap();
+            assert_eq!(names(), left);
+        }
+    }
+
     #[test]
     fn sides_are_made_ordered_and_deleted_but_never_the_main_one() {
         let c = memory_db();

@@ -44,7 +44,7 @@ pub(super) fn space_params(space: &Space) -> (String, i64, i64) {
 /// (New and changed images are taken off it into 本机识别's queue after each scan: scans.rs `adopt`.)
 pub(super) const PENDING: &str = "(fresh = 0 OR (error IS NULL AND (model IS NULL OR model <> ?1 OR dimension IS NOT ?2 OR chunk_version IS NOT ?3)))";
 
-pub(super) fn id_list(ids: &[i64]) -> String {
+pub fn id_list(ids: &[i64]) -> String {
     ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
 }
 
@@ -215,10 +215,24 @@ pub fn reread_copies(search: &Connection, scans: &Scans, sources: &[Source]) -> 
     for s in sources.iter().filter(|s| !s.deleted && s.copy.as_deref().is_some_and(scans::takes)) {
         tx.execute("UPDATE kb_docs SET fresh = 0, error = NULL WHERE source_id = ?1", [s.id]).map_err(err)?;
         if scans::is_pdf(s.file("")) {
-            scans.queue(s.id, "", None)?;
+            scans.queue(s.id, "", None, false)?;
         }
     }
     crate::search::store::set_meta(&tx, "inbox_words", "1")?;
+    tx.commit()
+}
+
+/// Subtitles in the Inbox indexed before 2.2.0 (without their times): once per search.db (meta `subtitles`) they are
+/// built again, from the copy cut again (files.rs `renew`). Their old passages go now.
+pub fn rebuild_old_subtitles(search: &Connection, sources: &[Source]) -> Result<(), String> {
+    if crate::search::store::meta(search, "subtitles")?.is_some() {
+        return Ok(());
+    }
+    let tx = Tx::begin(search)?;
+    for s in sources.iter().filter(|s| s.copy.as_deref().is_some_and(|f| files::is_subtitles(&super::super::skills::files::ext_of(f)))) {
+        force(&tx, s.id)?;
+    }
+    crate::search::store::set_meta(&tx, "subtitles", "1")?;
     tx.commit()
 }
 
@@ -239,10 +253,18 @@ pub fn old_vectors(search: &Connection, doc: i64) -> Result<HashMap<(String, Str
     rows.collect::<Result<_, _>>().map_err(err)
 }
 
+/// The doc is still there (its row's id may be another file's by now: its source taken out while it was built).
+fn there(search: &Connection, doc: &Doc) -> Result<bool, String> {
+    search.query_row("SELECT EXISTS (SELECT 1 FROM kb_docs WHERE id = ?1 AND source_id = ?2 AND path = ?3)", params![doc.id, doc.source_id, doc.path], |r| r.get(0)).map_err(err)
+}
+
 /// Its new passages; current only if the file is still as it was when read (a scan may have seen it
 /// change meanwhile).
 pub fn save(search: &Connection, doc: &Doc, sha: &str, space: &Space, made: &[Made]) -> Result<(), String> {
     let tx = Tx::begin(search)?;
+    if !there(&tx, doc)? {
+        return Ok(());
+    }
     tx.execute("DELETE FROM kb_chunks WHERE doc_id = ?1", [doc.id]).map_err(err)?;
     {
         let mut st = tx.prepare("INSERT INTO kb_chunks (doc_id, ordinal, segment, label, content, vector) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").map_err(err)?;
@@ -261,6 +283,9 @@ pub fn save(search: &Connection, doc: &Doc, sha: &str, space: &Space, made: &[Ma
 /// The file couldn't be read: no passages until it changes.
 pub fn fail(search: &Connection, doc: &Doc, error: &str) -> Result<(), String> {
     let tx = Tx::begin(search)?;
+    if !there(&tx, doc)? {
+        return Ok(());
+    }
     tx.execute("DELETE FROM kb_chunks WHERE doc_id = ?1", [doc.id]).map_err(err)?;
     tx.execute("UPDATE kb_docs SET sha256 = NULL, model = NULL, dimension = NULL, chunk_version = NULL, error = ?1, fresh = (size = ?2 AND mtime = ?3) WHERE id = ?4", params![error, doc.size, doc.mtime, doc.id]).map_err(err)?;
     tx.commit()
@@ -268,7 +293,7 @@ pub fn fail(search: &Connection, doc: &Doc, error: &str) -> Result<(), String> {
 
 /// Touched but the same bytes: its passages stay.
 pub fn unchanged(search: &Connection, doc: &Doc) -> Result<(), String> {
-    search.execute("UPDATE kb_docs SET fresh = (size = ?1 AND mtime = ?2) WHERE id = ?3", params![doc.size, doc.mtime, doc.id]).map(|_| ()).map_err(err)
+    search.execute("UPDATE kb_docs SET fresh = (size = ?1 AND mtime = ?2) WHERE id = ?3 AND source_id = ?4 AND path = ?5", params![doc.size, doc.mtime, doc.id, doc.source_id, doc.path]).map(|_| ()).map_err(err)
 }
 
 // ---------- building ----------
@@ -331,7 +356,7 @@ pub fn before_embed(scans: &Scans, src: &Source, doc: &Doc, read: &Read, waiting
     let image = is_image(file);
     let sha = read.1.split('+').next().unwrap_or(&read.1);
     if waiting > 0 {
-        scans.queue(src.id, &doc.path, Some(sha))?;
+        scans.queue(src.id, &doc.path, Some(sha), image)?;
     } else {
         scans.unqueue(src.id, &doc.path)?;
     }
@@ -347,7 +372,7 @@ pub fn before_embed(scans: &Scans, src: &Source, doc: &Doc, read: &Read, waiting
 /// meanwhile, build it again.
 pub fn after_save(search: &Connection, doc: &Doc, waiting: usize, queued: bool) -> Result<(), String> {
     if waiting > 0 && !queued {
-        search.execute("UPDATE kb_docs SET fresh = 0 WHERE id = ?1", [doc.id]).map_err(err)?;
+        scans::build_again(search, doc.source_id, &doc.path)?;
     }
     Ok(())
 }
@@ -455,14 +480,18 @@ pub(super) async fn build_doc(app: &AppHandle, model: &ServiceModel, doc: &Doc, 
 pub(super) async fn drain(app: &AppHandle, sources: &HashSet<i64>, start: bool) -> Result<(), String> {
     let st = app.state::<AppState>();
     let mut model: Option<ServiceModel> = None;
+    let mut ids: Vec<i64> = sources.iter().copied().collect();
     loop {
-        let srcs: Vec<Source> = st.youzi.with_db(|c| sources_of(c, sources))?;
-        let ids: Vec<i64> = srcs.iter().map(|s| s.id).collect();
         let space = embed::space(&st.youzi, index::CHUNKS);
         if space.is_empty() {
             return Err("模型清单里没有向量模型".into());
         }
         let Some(doc) = st.search.with_db(|c| next_pending(c, &ids, &space))? else { return Ok(()) };
+        // only its source, as it is now (thousands of images recognized come here one at a time)
+        let Some(src) = st.youzi.with_db(|c| there_now(c, doc.source_id))? else {
+            ids.retain(|id| *id != doc.source_id);
+            continue;
+        };
         let m = match &model {
             Some(m) if Space::of(m, index::CHUNKS) == space => m.clone(),
             _ if start => embed::prepare(app).await?,
@@ -470,12 +499,7 @@ pub(super) async fn drain(app: &AppHandle, sources: &HashSet<i64>, start: bool) 
             _ => return Ok(()), // waits until a question needs it
         };
         model = Some(m.clone());
-        let Some(src) = srcs.iter().find(|s| s.id == doc.source_id) else { return Ok(()) };
         st.youzi.kb.lock().current = Some(src.id);
-        build_doc(app, &m, &doc, src).await?;
+        build_doc(app, &m, &doc, &src).await?;
     }
-}
-
-pub(super) fn sources_of(youzi: &Connection, ids: &HashSet<i64>) -> Result<Vec<Source>, String> {
-    Ok(sources(youzi, None)?.into_iter().filter(|s| ids.contains(&s.id) && !s.deleted).collect())
 }

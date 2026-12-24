@@ -299,7 +299,7 @@ fn an_old_text_card_still_shows_and_undoes_and_a_waiting_one_is_refused() {
     let run = begin_run(&c, None, "改", "local:x", "X").unwrap().run_id;
     c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total, direct) VALUES (?1, ?2, '周报.md', 'markdown', ?3, 3, 1)", rusqlite::params![run, p.display().to_string(), crate::youzi::pdf::sha256_hex(&before)]).unwrap();
     c.execute("INSERT INTO file_edit_items (run_id, position, paragraph, before, after) VALUES (?1, 0, 2, '旧的。', '新的。')", [run]).unwrap();
-    let (after, snap) = place.replace(run, &p, "周报.md", &crate::youzi::pdf::sha256_hex(&before), "# 周报\n\n新的。\n".as_bytes(), None).unwrap();
+    let (after, snap) = place.replace(run, &p, "周报.md", &crate::youzi::pdf::sha256_hex(&before), "# 周报\n\n新的。\n".as_bytes(), |_, _| Ok(())).unwrap();
     let card = work::written(&c, run, &[0], Some((&after, Some(&snap)))).unwrap();
     assert!(card.undoable && card.items[0].step.is_none() && card.items[0].after == "新的。", "{card:?}");
     assert!(land(&c, &place, &Draft::new(run)).unwrap().is_none());

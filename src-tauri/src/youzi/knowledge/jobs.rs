@@ -142,7 +142,10 @@ pub(super) fn scan_now(st: &AppState) -> Result<Vec<i64>, String> {
     let srcs = drop_gone(st)?;
     let keep: HashSet<i64> = srcs.iter().filter(|s| !s.deleted).map(|s| s.id).collect();
     let tables: Vec<i64> = st.youzi.with_db(|c| Ok(srcs.iter().filter(|s| s.artifact_id.and_then(|a| files::media_of(c, a).ok()).is_some_and(|m| files::is_table_media(&m))).map(|s| s.id).collect()))?;
-    st.search.with_db(|c| rebuild_old_tables(c, &tables))?;
+    st.search.with_db(|c| {
+        rebuild_old_tables(c, &tables)?;
+        rebuild_old_subtitles(c, &srcs)
+    })?;
     let (mut missing, mut truncated) = (HashSet::new(), HashSet::new());
     for s in srcs.iter().filter(|s| !s.deleted) {
         match (&s.path, s.artifact_id) {

@@ -13,7 +13,8 @@
 //!   like 添加网页) — each with 「发给云端」 (default on); the libraries a conversation chose; the conversation's
 //!   switch.
 //! - What a question searches (`scope`; the page asks `youzi_retrieval_plan`, then `youzi_retrieve`): the
-//!   conversation's own libraries, else all (a 子对话: only its own). With a cloud model, sources not allowed there are left out (`Scope::skipped`, shown in the menu).
+//!   conversation's own libraries, else all (a 子对话: only its own). With a cloud model, sources not allowed there are left out (`Scope::skipped`, shown in the menu);
+//!   one closed while a reply is written stops there (chat/gate.rs).
 //! - search.db (derived, never undone): every readable file of each folder (`kb_docs`: path, size and
 //!   mtime last seen, what its passages were made from) and its passages with int8 vectors
 //!   (`kb_chunks`). `scan` (opening 柚子, every 10 minutes, after adding) compares size and mtime:

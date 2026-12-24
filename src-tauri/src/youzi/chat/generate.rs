@@ -173,6 +173,12 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
         } else {
             loading_rounds = 0;
         }
+        // a source taken out, or closed to cloud models, during the round: what was found in it doesn't go
+        for (id, text) in host.withdraw() {
+            if let Some(m) = messages.iter_mut().rev().find(|m| m.tool_call_id.as_deref() == Some(id.as_str())) {
+                m.content = text.into();
+            }
+        }
         // images looked at: a user message after the results (tool results carry text only)
         let images = host.take_images();
         if !images.is_empty() {
@@ -273,6 +279,12 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         request.system = [request.system.as_str(), task.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n");
         request.rounds = Some(janitor::ROUNDS);
     }
+    // passages found for the question just now, of a source taken out or closed to cloud models since: left out
+    let cloud = route.model.starts_with("cloud:");
+    let _ = app.state::<AppState>().youzi.with_db(|c| {
+        request.sources.retain(|s| s.kb.as_ref().is_none_or(|k| knowledge::there_now(c, k.source).ok().flatten().is_some_and(|s| s.cloud || !cloud)));
+        Ok(())
+    });
     // 读文件: the question's files; 查知识库: the conversation's libraries under this model's rules
     let materials = skills::files::materials(&request.sources);
     let media = skills::files::media(&request.sources);
@@ -281,7 +293,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         .youzi
         .with_db(|c| {
             let session: i64 = c.query_row("SELECT session_id FROM runs WHERE id = ?1", [shared.run_id], |r| r.get(0)).map_err(err)?;
-            knowledge::tool_scope(c, session, route.model.starts_with("cloud:"))
+            knowledge::tool_scope(c, session, cloud)
         })
         .ok()
         .flatten() };
@@ -403,7 +415,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         Some(l) if !read => {
             let place = super::super::fileundo::Place::of(&app);
             let can_ask = matches!(scene, tools::Scene::Chat | tools::Scene::Record) && !situation.unattended;
-            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, media, kb, editable, place, can_ask, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
+            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, media, kb: Kb::new(kb, shared.session_id, cloud), editable, place, can_ask, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
             answer_with_lookups(&mut host, &l.tools, &l.deferred, &l.preloaded, &l.forced, &question, l.cost, &counter, &request, messages, window, window - kept - max_tokens).await
         }
         _ => {

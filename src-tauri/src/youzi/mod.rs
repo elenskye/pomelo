@@ -149,6 +149,7 @@ impl Youzi {
             if let Err(e) = storage::sweep_after_upgrade(c, &paths.youzi_files) {
                 eprintln!("youzi sweep after upgrade failed: {e}");
             }
+            drafts::recover(c, &fileundo::undo_dir(&paths.youzi_files));
         }
         let runtime = Runtime::new(mode, runtime::LlmPaths::new(home));
         for svc in Svc::ALL {

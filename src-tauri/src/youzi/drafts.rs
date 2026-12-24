@@ -39,7 +39,8 @@
 //!   read and written off the youzi.db lock (`put`), only the card's state in it (`commit`, `done`).
 //! - A file written whose card couldn't be updated then (the disk full): `UNSAID` keeps what was written, the card reads
 //!   as written (work.rs `edit_of`), and the next 保存 / 写入 / 取消 / 撤销 only updates it (`catch_up`), never writes again.
-//!   Kept for this run of the app.
+//!   Pomelo quitting then too: what is about to be written is noted first (`Note`, youzi-undo/<run>/writing.json, gone
+//!   once the card says so), and the next start goes by it (`recover`).
 //! - A card whose request is in the engine's shape from before 1.7.0: unticked by its own lists, then turned into
 //!   today's request (drafts/old.rs).
 //! - A card from before (items without `step`: Pomelo's own 文本工具箱 `pomelo_text` and Word 工具箱, gone) still shows
@@ -56,6 +57,7 @@ use engine_core::runtime::{Called, Done};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 use std::sync::Mutex;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -867,22 +869,116 @@ pub enum Put {
     New(String, String),
 }
 
-/// Written files whose card doesn't say so yet: run id (`key`) → what was written, its items' positions.
-static UNSAID: Mutex<Option<HashMap<String, (Put, Vec<i64>)>>> = Mutex::new(None);
+/// A written file whose card doesn't say so yet.
+#[derive(Debug, Clone)]
+struct Unsaid {
+    put: Put,
+    /// Its items' positions.
+    kept: Vec<i64>,
+    /// Its `Note`.
+    note: PathBuf,
+}
 
-fn unsaid_now() -> std::sync::MutexGuard<'static, Option<HashMap<String, (Put, Vec<i64>)>>> {
+/// By run id (`key`).
+static UNSAID: Mutex<Option<HashMap<String, Unsaid>>> = Mutex::new(None);
+
+fn unsaid_now() -> std::sync::MutexGuard<'static, Option<HashMap<String, Unsaid>>> {
     UNSAID.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// What card `run_id` wrote without saying so (a new file gone since: nothing, it can be saved again).
-fn unsaid(run_id: i64) -> Option<(Put, Vec<i64>)> {
-    unsaid_now().as_ref()?.get(&key(run_id)).filter(|(put, _)| !matches!(put, Put::New(path, _) if !Path::new(path).exists())).cloned()
+fn unsaid(run_id: i64) -> Option<Unsaid> {
+    unsaid_now().as_ref()?.get(&key(run_id)).filter(|u| !matches!(&u.put, Put::New(path, _) if !Path::new(path).exists())).cloned()
 }
 
 /// Right after a file is written, before its card is told.
-fn wrote(run_id: i64, put: Put, kept: &[i64]) -> Put {
-    unsaid_now().get_or_insert_with(HashMap::new).insert(key(run_id), (put.clone(), kept.to_vec()));
+fn wrote(run_id: i64, put: Put, kept: &[i64], note: PathBuf) -> Put {
+    unsaid_now().get_or_insert_with(HashMap::new).insert(key(run_id), Unsaid { put: put.clone(), kept: kept.to_vec(), note });
     put
+}
+
+/// The card says it, or there is nothing to say.
+fn said(run_id: i64) {
+    if let Some(u) = unsaid_now().as_mut().and_then(|map| map.remove(&key(run_id))) {
+        Note::drop(&u.note);
+    }
+}
+
+const NOTE: &str = "writing.json";
+
+/// What is about to be written for a card, on the disk before it is (youzi-undo/<run>/writing.json).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Note {
+    /// Empty: a new file without a name yet.
+    path: String,
+    /// What is written.
+    sha256: String,
+    kept: Vec<i64>,
+    /// A new file is made whole as this one beside it, then given its name.
+    staged: Option<PathBuf>,
+    /// A changed file: the copy from before (fileundo.rs).
+    copy: Option<String>,
+    /// A changed file: it is written (its bytes say so too, unless another program changes them after).
+    written: bool,
+}
+
+impl Note {
+    fn at(undo: &Path, run_id: i64) -> PathBuf {
+        undo.join(run_id.to_string()).join(NOTE)
+    }
+
+    fn keep(&self, at: &Path) -> Result<(), String> {
+        let write = || -> std::io::Result<()> {
+            use std::io::Write;
+            std::fs::create_dir_all(at.parent().unwrap_or(at))?;
+            let new = at.with_extension("new");
+            let mut f = std::fs::File::create(&new)?;
+            f.write_all(&serde_json::to_vec(self)?)?;
+            f.sync_all()?;
+            std::fs::rename(&new, at)
+        };
+        write().map_err(|e| format!("没能保存：{e}"))
+    }
+
+    fn drop(at: &Path) {
+        let _ = std::fs::remove_file(at);
+        let _ = at.parent().map(std::fs::remove_dir); // (only an empty one goes)
+    }
+
+    /// What came of it; None: nothing was written (what was half made is taken away), or the new file is gone again.
+    fn came_to(&self) -> Option<Put> {
+        let path = Path::new(&self.path);
+        if let Some(staged) = &self.staged {
+            if staged.exists() {
+                let _ = std::fs::remove_file(staged);
+                if std::fs::metadata(path).is_ok_and(|m| m.len() == 0) {
+                    let _ = std::fs::remove_file(path); // its name was taken for it
+                }
+                return None;
+            }
+            return path.exists().then(|| Put::New(self.path.clone(), self.sha256.clone()));
+        }
+        let written = self.written || super::pdf::sha256_file(path).is_ok_and(|now| now == self.sha256);
+        self.copy.clone().filter(|_| written).map(|copy| Put::Replaced(self.sha256.clone(), copy))
+    }
+}
+
+/// At the start (mod.rs): the files the last run wrote without their cards saying so. The cards are told now; one that
+/// still can't be reads as written (`as_written`).
+pub fn recover(conn: &Connection, undo: &Path) {
+    for d in std::fs::read_dir(undo).into_iter().flatten().flatten() {
+        let at = d.path().join(NOTE);
+        let Some(run_id) = d.file_name().to_str().and_then(|n| n.parse::<i64>().ok()) else { continue };
+        let Some(note) = std::fs::read(&at).ok().and_then(|b| serde_json::from_slice::<Note>(&b).ok()) else { continue };
+        let Some(put) = note.came_to() else {
+            Note::drop(&at);
+            continue;
+        };
+        wrote(run_id, put, &note.kept, at);
+        if let Ok(None) = catch_up(conn, run_id) {
+            said(run_id);
+        }
+    }
 }
 
 /// The card told what was written, all of it or nothing (then it still reads as written, `as_written`).
@@ -898,9 +994,7 @@ fn say(conn: &Connection, run_id: i64, put: &Put, kept: &[i64]) -> Result<FileEd
     })();
     match said {
         Ok(card) => {
-            if let Some(map) = unsaid_now().as_mut() {
-                map.remove(&key(run_id));
-            }
+            self::said(run_id);
             Ok(card)
         }
         Err(e) => work::edit_of(conn, run_id)?.filter(|c| c.state == "written").ok_or(e),
@@ -910,7 +1004,7 @@ fn say(conn: &Connection, run_id: i64, put: &Put, kept: &[i64]) -> Result<FileEd
 /// A card whose file is written without it saying so: told now, and the card (nothing is written again). None: any
 /// other card.
 pub fn catch_up(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, String> {
-    let Some((put, kept)) = unsaid(run_id) else { return Ok(None) };
+    let Some(Unsaid { put, kept, .. }) = unsaid(run_id) else { return Ok(None) };
     let state: Option<String> = conn.query_row("SELECT state FROM file_edits WHERE run_id = ?1", [run_id], |r| r.get(0)).optional().map_err(err)?;
     if state.as_deref() != Some("pending") {
         return Ok(None);
@@ -920,7 +1014,7 @@ pub fn catch_up(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, Stri
 
 /// A waiting card as read (work.rs `edit_of`): written, if its file is.
 pub fn as_written(e: &mut FileEdit) {
-    let Some((put, kept)) = unsaid(e.run_id).filter(|_| e.state == "pending") else { return };
+    let Some(Unsaid { put, kept, .. }) = unsaid(e.run_id).filter(|_| e.state == "pending") else { return };
     if let Put::New(path, _) = put {
         e.name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().to_string());
         e.path = path;
@@ -932,31 +1026,56 @@ pub fn as_written(e: &mut FileEdit) {
 /// The file written, off the lock: the original replaced (unless changed since it was read; copied first for 撤销), or a
 /// new file saved in `folder` (never over a file).
 pub fn put(place: &Place, job: &Job, made: &Made, folder: Option<&str>) -> Result<Put, String> {
-    let put = match (&job.original, folder) {
-        (Some(p), _) => {
-            let bytes = std::fs::read(&made.path).map_err(|e| format!("没找到改好的那份：{e}"))?;
-            let (after, snap) = place.replace(job.run_id, p, &job.name, &job.sha256, &bytes, None)?;
-            Put::Replaced(after, snap)
-        }
-        (None, Some(folder)) => save_new(folder, &job.name, &made.path)?,
-        (None, None) => return Err("找不到这份文档".into()),
-    };
-    Ok(wrote(job.run_id, put, &job.kept))
+    match (&job.original, folder) {
+        (Some(p), _) => change(place, job.run_id, p, &job.name, &job.sha256, &made.path, &job.kept),
+        (None, Some(folder)) => save_new(place, job.run_id, folder, &job.name, &made.path, &job.kept),
+        (None, None) => Err("找不到这份文档".into()),
+    }
 }
 
-/// `made` saved in `folder` as the new file `name`.
-fn save_new(folder: &str, name: &str, made: &Path) -> Result<Put, String> {
-    save_from(folder, name, std::fs::File::open(made).map_err(|e| format!("没找到改好的那份：{e}"))?)
+/// `made` over the original `path` (`expected`: its sha256 as it was read).
+fn change(place: &Place, run_id: i64, path: &Path, name: &str, expected: &str, made: &Path, kept: &[i64]) -> Result<Put, String> {
+    let bytes = std::fs::read(made).map_err(|e| format!("没找到改好的那份：{e}"))?;
+    let at = Note::at(&place.undo, run_id);
+    let mut note = Note { path: path.display().to_string(), kept: kept.to_vec(), ..Default::default() };
+    let done = place.replace(run_id, path, name, expected, &bytes, |after, copy| {
+        (note.sha256, note.copy) = (after.into(), Some(copy.into()));
+        note.keep(&at)
+    });
+    let (after, copy) = done.inspect_err(|_| Note::drop(&at))?;
+    note.written = true;
+    let _ = note.keep(&at);
+    Ok(wrote(run_id, Put::Replaced(after, copy), kept, at))
 }
 
-/// What is read from `from`, as a new file. Its sha256 is of what was read, not of the file read back: another program
-/// may have written to it by then, and 撤销 has to see that.
-fn save_from(folder: &str, name: &str, from: impl std::io::Read) -> Result<Put, String> {
+/// `made` saved in `folder` as the new file `name`: whole at once. Its sha256 is of what was read, not of the file read
+/// back: another program may have written to it by then, and 撤销 has to see that.
+fn save_new(place: &Place, run_id: i64, folder: &str, name: &str, made: &Path, kept: &[i64]) -> Result<Put, String> {
+    let from = std::fs::File::open(made).map_err(|e| format!("没找到改好的那份：{e}"))?;
     let e = ext(name);
     let stem = name.strip_suffix(&format!(".{e}")).unwrap_or(name);
-    let mut from = super::pdf::Hashed::new(from);
-    let path = work::create_new(folder, stem, &e, &mut from)?;
-    Ok(Put::New(path, from.finish()))
+    let at = Note::at(&place.undo, run_id);
+    let staged = Path::new(folder).join(format!(".pomelo-{run_id}-{}", std::process::id()));
+    let mut note = Note { kept: kept.to_vec(), staged: Some(staged.clone()), ..Default::default() };
+    let done = (|| {
+        note.keep(&at)?;
+        let mut from = super::pdf::Hashed::new(from);
+        std::fs::File::create(&staged).and_then(|mut f| std::io::copy(&mut from, &mut f).and_then(|_| f.sync_all())).map_err(|e| format!("没能保存：{e}"))?;
+        note.sha256 = from.finish();
+        work::name_new(folder, stem, &e, &staged, |path| {
+            note.path = path.display().to_string();
+            note.keep(&at)
+        })
+    })();
+    match done {
+        Ok(()) => Ok(wrote(run_id, Put::New(note.path, note.sha256), kept, at)),
+        Err(e) => {
+            // half a file isn't left behind (the disk full)
+            let _ = std::fs::remove_file(&staged);
+            Note::drop(&at);
+            Err(e)
+        }
+    }
 }
 
 /// The card after `put` (in the lock).
@@ -1025,15 +1144,13 @@ pub fn write_landing(place: &Place, l: &Landing) -> Result<Put, Missed> {
         if !Path::new(&folder).is_dir() {
             std::fs::create_dir_all(&folder).map_err(|x| failed(format!("没能保存：{x}")))?;
         }
-        return save_new(&folder, &e.name, &l.staged).map(|p| wrote(l.run_id, p, &all)).map_err(failed);
+        return save_new(place, l.run_id, &folder, &e.name, &l.staged, &all).map_err(failed);
     }
     let path = Path::new(&e.path);
     if let Gate::Held(why) = place.gate(path) {
         return Err(Missed::Held(why));
     }
-    let b = std::fs::read(&l.staged).map_err(|e| failed(format!("没找到改好的那份：{e}")))?;
-    let (after, snap) = place.replace(l.run_id, path, &e.name, &l.sha256, &b, None).map_err(failed)?;
-    Ok(wrote(l.run_id, Put::Replaced(after, snap), &all))
+    change(place, l.run_id, path, &e.name, &l.sha256, &l.staged, &all).map_err(failed)
 }
 
 /// The card after landing (in the lock): written, or waiting for a click with why.
