@@ -240,7 +240,7 @@ type CardPick = { position: number; option: number | null };
 export type Card = { runId: number; state: "pending" | "confirmed" | "cancelled"; items: CardItem[] };
 /** What a page tells the 小窗 (ids only; Rust fetches the content under its rules). */
 export type PageContextPayload = { module: string; page: string | null; filter: string | null; record: { kind: string; id: number } | null; selected: { kind: string; id: number }[] };
-type FileFormat = "PDF" | "Markdown" | "文本" | "Word" | "PowerPoint" | "Excel" | "CSV" | "图片" | "网页";
+type FileFormat = "PDF" | "Markdown" | "文本" | "Word" | "PowerPoint" | "Excel" | "CSV" | "图片" | "录音" | "视频" | "网页";
 /** pageCount: PDF pages / PowerPoint slides; rowCount: a table's rows; url: a saved web page's address. */
 export type FileInfo = { id: number; name: string; format: FileFormat; pageCount: number | null; byteCount: number; deleted: boolean; rowCount: number | null; url: string | null };
 export type Note = { label: string; content: string };
@@ -259,7 +259,7 @@ export type EditTarget = { path: string; name: string };
 export type EditItem = { position: number; paragraph: number; label?: string | null; before: string; after: string; checked: boolean; step?: number; op?: string; index?: number; follow?: boolean; unit?: string; kind?: string; sheet?: string; at?: string; status?: "ok" | "warning"; notes?: string[]; locked?: boolean; preview?: string; note?: string };
 /** excel / new-excel / word / new-word: the engine's steps (items with `step`; a new sheet's first rows or a new document's Markdown in `preview`; Word's `note` says what else changed); path = a new file's folder (then the file). Older ones (no `step`): new-word's Markdown in items[0].after, excel's label says where. */
 /** `direct`: 柚子 writes it at the reply's end (no ticks); `held`: why it waits for a click instead (open · protected · dev · big); `undoable`: 撤销 shows (written, a copy kept, within 30 days). */
-export type FileEdit = { runId: number; path: string; name: string; kind: "markdown" | "text" | "word" | "excel" | "pdf" | "new-word" | "new-excel" | "new-pdf"; total: number; state: "pending" | "written" | "cancelled" | "undone"; error: string | null; items: EditItem[]; direct: boolean; held: string | null; undoable: boolean };
+export type FileEdit = { runId: number; path: string; name: string; kind: "markdown" | "text" | "word" | "excel" | "pdf" | "new-word" | "new-excel" | "new-pdf" | "new-image" | "new-audio"; total: number; state: "pending" | "written" | "cancelled" | "undone"; error: string | null; items: EditItem[]; direct: boolean; held: string | null; undoable: boolean };
 
 export type StreamEvent =
   | { kind: "reasoning"; text: string }
@@ -551,4 +551,4 @@ export const fileDetail = (f: FileInfo) =>
         : f.pageCount != null
           ? `${f.pageCount} 页`
           : byteText(f.byteCount);
-export const FILE_EXTENSIONS = ["txt", "text", "md", "markdown", "pdf", "docx", "doc", "pptx", "xlsx", "xlsm", "xls", "ods", "csv", "png", "jpg", "jpeg", "gif", "webp", "heic", "heif"];
+export const FILE_EXTENSIONS = ["txt", "text", "md", "markdown", "pdf", "docx", "doc", "pptx", "xlsx", "xlsm", "xls", "ods", "csv", "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "tif", "tiff", "bmp", "svg", "srt", "vtt", "m4a", "m4b", "mp3", "wav", "aac", "aif", "aiff", "aifc", "caf", "flac", "amr", "mp4", "m4v", "mov"];

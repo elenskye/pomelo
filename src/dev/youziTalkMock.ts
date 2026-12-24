@@ -671,7 +671,7 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
       const calls = pSkillCalls(prompt, pAskedOf(user.id), !!a.readOnly);
       const qs: PQuery[] = [];
       pky.queries.set(msg.id, qs);
-      const demand = calls.map((c) => c[0]).filter((n, idx, arr) => arr.indexOf(n) === idx && !["pomelo_find_work", "web_tavily", "pdf_read", "pdf_find", "pdf_outline", "word_read", "word_find", "word_outline", "excel_read", "excel_find", "excel_outline", "txt_read", "txt_find", "txt_outline"].includes(n));
+      const demand = calls.map((c) => c[0]).filter((n, idx, arr) => arr.indexOf(n) === idx && !["pomelo_find_work", "web_tavily", "pdf_read", "pdf_find", "pdf_outline", "word_read", "word_find", "word_outline", "excel_read", "excel_find", "excel_outline", "txt_read", "txt_find", "txt_outline", "audio_info", "audio_transcribe", "audio_read"].includes(n));
       let idx = 0;
       const next = () => {
         if (!pky.runs.has(runId)) return;
@@ -1265,13 +1265,14 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     const name = path.split("/").pop() ?? "文件";
     const ext = name.split(".").pop()?.toLowerCase() ?? "";
     const format = pFormatOf(ext);
-    if (!format) throw "只支持文本、Markdown、PDF、Word、PowerPoint、Excel、CSV 和图片";
+    if (!format) throw "只支持文本、Markdown、PDF、Word、PowerPoint、Excel、CSV、图片、录音和视频";
+    const bytes = { 图片: 840_000, 录音: 48_000_000, 视频: 1_600_000_000 }[format as string];
     const same = pky.artifacts.find((x) => x.path === path && !x.deleted);
     if (same) return pInfo(same);
-    const pages = format === "PDF" ? 12 : format === "PowerPoint" ? 8 : format === "图片" ? 0 : 2;
+    const pages = format === "PDF" ? 12 : format === "PowerPoint" ? 8 : bytes ? 0 : 2;
     const segments = Array.from({ length: pages }, (_, i) => `${name} 第 ${i + 1} 部分。` + "这里是用来模拟的正文，讲向量检索、资料整理和论文写作。".repeat(format === "PDF" ? 30 : 4));
     const rowCount = format === "Excel" || format === "CSV" ? (name.includes("大") ? 320 : 24) : null;
-    const art: PArtifact = { id: ipc.id(), name, format, pageCount: format === "PDF" || format === "PowerPoint" ? pages : null, byteCount: format === "图片" ? 840_000 : segments.join("").length * 3, deleted: false, path, segments, rowCount };
+    const art: PArtifact = { id: ipc.id(), name, format, pageCount: format === "PDF" || format === "PowerPoint" ? pages : null, byteCount: bytes ?? segments.join("").length * 3, deleted: false, path, segments, rowCount };
     pky.artifacts.push(art);
     return pInfo(art);
   },

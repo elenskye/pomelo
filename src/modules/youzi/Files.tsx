@@ -14,9 +14,9 @@ import {
   type FileInfo,
 } from "./api";
 
-const BADGE: Record<FileInfo["format"], string> = { PDF: "PDF", Markdown: "MD", 文本: "TXT", Word: "DOC", PowerPoint: "PPT", Excel: "XLS", CSV: "CSV", 图片: "图", 网页: "网" };
+const BADGE: Record<FileInfo["format"], string> = { PDF: "PDF", Markdown: "MD", 文本: "TXT", Word: "DOC", PowerPoint: "PPT", Excel: "XLS", CSV: "CSV", 图片: "图", 录音: "音", 视频: "影", 网页: "网" };
 
-/** PDF / MD / TXT / DOC / PPT / XLS / CSV / 图 / 网 */
+/** PDF / MD / TXT / DOC / PPT / XLS / CSV / 图 / 音 / 影 / 网 */
 export function FileBadge(props: { format: FileInfo["format"] }) {
   const t = BADGE[props.format] ?? "TXT";
   return (
@@ -81,7 +81,7 @@ export function useImport() {
     return out;
   };
   const choose = async (multiple: boolean) => {
-    const picked = await openDialog({ multiple, directory: false, filters: [{ name: "文本、PDF、Word、PowerPoint、表格、图片", extensions: FILE_EXTENSIONS }] });
+    const picked = await openDialog({ multiple, directory: false, filters: [{ name: "文本、PDF、Word、PowerPoint、表格、图片、录音、视频", extensions: FILE_EXTENSIONS }] });
     const paths = picked == null ? [] : Array.isArray(picked) ? picked : [picked];
     return paths.length ? importPaths(paths) : [];
   };
@@ -90,7 +90,7 @@ export function useImport() {
     const out: FileInfo[] = [];
     for (const f of files) {
       try {
-        const ext = f.type.split("/")[1]?.replace("jpeg", "jpg") ?? "png";
+        const ext = f.type.split("/")[1]?.replace("jpeg", "jpg").replace("svg+xml", "svg") ?? "png";
         out.push(await youziApi.importImage(f.name && f.name !== "image.png" ? f.name : `粘贴的图片.${ext}`, [...new Uint8Array(await f.arrayBuffer())]));
       } catch (e) {
         toast(`没能添加图片：${errorText(e)}`, "error");

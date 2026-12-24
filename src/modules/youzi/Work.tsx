@@ -40,7 +40,7 @@ export function EditFileTag(props: { target: EditTarget }) {
 const HELD: Record<string, string> = { open: "开着", protected: "受保护", dev: "开发版", big: "太大", confirm: "先确认" };
 
 /** A new file's kind, as its header says it. */
-const NEW_KIND: Record<string, string> = { "new-excel": "Excel", "new-word": "Word", "new-pdf": "PDF" };
+const NEW_KIND: Record<string, string> = { "new-excel": "Excel", "new-word": "Word", "new-pdf": "PDF", "new-image": "图片", "new-audio": "录音" };
 const isNewKind = (kind: string) => kind.startsWith("new-");
 
 /** A held card's header marker: why it waits for a click. */

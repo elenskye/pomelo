@@ -29,7 +29,7 @@ export function initYouzi(d: YouziDeps) {
 type PIssue = { kind: string; title: string; message: string; details: string | null; actions: { kind: string; key?: string }[] };
 export type PMsg = { id: number; role: "user" | "assistant"; content: string; reasoning: string; reasoningMs: number | null; state: string; createdAt: string; model: string | null; error: string | null };
 // ---- stored copies (files.rs) ----
-type PFormat = "PDF" | "Markdown" | "文本" | "Word" | "PowerPoint" | "Excel" | "CSV" | "图片" | "网页";
+type PFormat = "PDF" | "Markdown" | "文本" | "Word" | "PowerPoint" | "Excel" | "CSV" | "图片" | "录音" | "视频" | "网页";
 export type PArtifact = { id: number; name: string; format: PFormat; pageCount: number | null; byteCount: number; deleted: boolean; path: string; segments: string[]; rowCount?: number | null; url?: string | null };
 export type PUsed = { attachments: number[] };
 export const pToday = () => toYmd(new Date());
@@ -110,7 +110,7 @@ const pOldEmpty = (s: PSession) => !s.nodes.length && Date.now() - Date.parse(s.
 export const pInfo = (a: PArtifact) => ({ id: a.id, name: a.name, format: a.format, pageCount: a.pageCount, byteCount: a.byteCount, deleted: a.deleted, rowCount: a.rowCount ?? null, url: a.url ?? null });
 /** files.rs format by extension (office.rs kinds). */
 export const pFormatOf = (ext: string): PFormat | null =>
-  ({ pdf: "PDF", md: "Markdown", markdown: "Markdown", txt: "文本", text: "文本", docx: "Word", doc: "Word", pptx: "PowerPoint", xlsx: "Excel", xlsm: "Excel", xls: "Excel", ods: "Excel", csv: "CSV", png: "图片", jpg: "图片", jpeg: "图片", gif: "图片", webp: "图片", heic: "图片", heif: "图片" })[ext] as PFormat | undefined ?? null;
+  ({ pdf: "PDF", md: "Markdown", markdown: "Markdown", txt: "文本", text: "文本", docx: "Word", doc: "Word", pptx: "PowerPoint", xlsx: "Excel", xlsm: "Excel", xls: "Excel", ods: "Excel", csv: "CSV", png: "图片", jpg: "图片", jpeg: "图片", gif: "图片", webp: "图片", heic: "图片", heif: "图片", avif: "图片", tif: "图片", tiff: "图片", bmp: "图片", svg: "图片", srt: "文本", vtt: "文本", m4a: "录音", m4b: "录音", amr: "录音", aifc: "录音", mp3: "录音", wav: "录音", aac: "录音", aif: "录音", aiff: "录音", caf: "录音", flac: "录音", mp4: "视频", mov: "视频", m4v: "视频" })[ext] as PFormat | undefined ?? null;
 export const pArt = (id: number) => {
   const a = pky.artifacts.find((x) => x.id === id);
   if (!a || a.deleted) throw "附件不存在了，请重新选择";

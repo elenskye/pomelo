@@ -94,6 +94,8 @@ export function pHandbook() {
     pHbTool("pdf_edit", "编辑 PDF", "文件和工具箱", "direct", { skill: "general-pdf-toolkit" }),
     pHbTool("pdf_redact", "永久涂黑 PDF（需 PDFium）", "文件和工具箱", "direct", { skill: "general-pdf-toolkit" }),
     pHbTool("pdf_split", "提取 PDF 页面", "文件和工具箱", "direct", { skill: "general-pdf-toolkit" }),
+    pHbTool("image_ocr", "识别图片文字", "文件和工具箱", "read", { skill: "general-file-reader" }),
+    pHbTool("audio_transcribe", "本机转写录音", "文件和工具箱", "read", { skill: "general-file-reader" }),
     pHbTool("txt_read", "读文字文件的一段", "文件和工具箱", "read", { skill: "general-text-toolkit" }),
     pHbTool("txt_find", "在文字文件里找字", "文件和工具箱", "read", { skill: "general-text-toolkit" }),
     pHbTool("txt_edit", "改文字文件里的几处字", "文件和工具箱", "direct", { skill: "general-text-toolkit" }),
@@ -263,18 +265,22 @@ export const pSkillCalls = (q: string, asked: string[], scheduled = false): [str
   // Excel 工具箱 (the engine's excel_*, drafts.rs): 「存成 Excel」 creates then formats (two steps); 「改预算表」 reads, then edits in two steps
   if (offered("excel") && /(存成|写成|保存成|做成|新建) ?Excel/i.test(q)) {
     out.push(["excel_create", { name: "柚子的表格", sheets: [{ name: "十月", rows: [["项目", "金额"], ["房租", "3000"], ["水电", "120.5"]] }], ...pFolderOf(q) }]);
-    out.push(["excel_format", { file: "柚子的表格.xlsx", cells: [{ sheet: "十月", range: "A1:B1", bold: true }] }]);
+    out.push(["excel_format", { file: "柚子的表格.xlsx", ops: [{ action: "format_cells", sheet: "十月", range: "A1:B1", bold: true }] }]);
   } else if (offered("excel") && /改|调整|加一行|删/.test(q) && /Excel|xlsx|表格|预算表/i.test(q)) {
     out.push(["excel_read", { file: "预算.xlsx", sheet: "十月" }]);
-    out.push(["excel_edit", { file: "预算.xlsx", changes: [{ sheet: "十月", cell: "B3", value: "3200" }], add_rows: [{ sheet: "十月", after: 4, rows: [["网费", "100"]] }] }]);
-    out.push(["excel_edit", { file: "预算.xlsx", changes: [{ sheet: "十月", cell: "C3", value: "已付" }, { sheet: "十月", cell: "B5", value: "=B3+B4" }] }]);
+    out.push(["excel_edit", { file: "预算.xlsx", ops: [{ action: "set_cell", sheet: "十月", cell: "B3", value: "3200" }, { action: "add_rows", sheet: "十月", after_row: 4, data: [["网费", "100"]] }] }]);
+    out.push(["excel_edit", { file: "预算.xlsx", ops: [{ action: "set_cell", sheet: "十月", cell: "C3", value: "已付" }, { action: "set_cell", sheet: "十月", cell: "B5", value: "=B3+B4" }] }]);
   }
   // 读文件's images (chat.rs file_images): 「文档里的图」
   if (offered("files") && /(文档|Word|PPT|PowerPoint|PDF).*图/i.test(q)) out.push(["pomelo_file", { view: "images", file: "报告.docx" }], ["pomelo_file", { view: "look", file: "报告.docx", image: 1 }]);
   // PDF 工具箱 (skills/enginekit.rs): 「把合同 PDF 第 3 页删掉」 edits it, 「涂黑」 redacts (always a card), 「合同 PDF 里押金那段在哪一页」 finds
   if (offered("pdf") && /PDF/i.test(q) && /涂黑/.test(q)) out.push(["pdf_redact", { file: "合同.pdf", areas: [{ page: 1, rects: [{ x: 72, y: 700, width: 200, height: 14 }] }] }]);
-  else if (offered("pdf") && /PDF/i.test(q) && /删|旋转|转一下|改/.test(q)) out.push(["pdf_edit", { file: "合同.pdf", plan: { pages: [{ source: 0, page: 1 }, { source: 0, page: 2 }] } }]);
+  else if (offered("pdf") && /PDF/i.test(q) && /删|旋转|转一下|改/.test(q)) out.push(["pdf_edit", { file: "合同.pdf", pages: [{ source: 0, page: 1 }, { source: 0, page: 2 }] }]);
   else if (offered("pdf") && /PDF/i.test(q) && /找|哪一页|哪页|第.*页/.test(q)) out.push(["pdf_find", { file: "合同.pdf", query: "押金" }]);
+  // pictures and recordings (the engine's image_*, audio_*): 「把照片转成 PNG」 and 「把录音前 10 分钟截出来」 make a new file, 「把录音转成文字」 transcribes
+  if (/(图片|照片).*(PNG|裁|缩|压)/i.test(q)) out.push(["image_prep", { file: "照片.heic", format: "png" }]);
+  else if (/(录音|视频).*(截|抽)/.test(q)) out.push(["audio_prep", { file: "周会.m4a", start: "0", end: "10:00", format: "m4a" }]);
+  else if (/(录音|视频).*(文字|逐字稿|转写)/.test(q)) out.push(["audio_info", { file: "周会.m4a" }], ["audio_transcribe", { file: "周会.m4a" }]);
   // 文本工具箱 (the engine's txt_*): 「把周末计划改一下」 reads, then changes one place
   if (offered("text") && /周末计划|\.md|\.txt|Markdown|文本/i.test(q) && /改|润色|删/.test(q)) {
     out.push(["txt_read", { file: "周末计划.md" }]);
@@ -301,17 +307,17 @@ const pExcelRun = (tool: string, args: Record<string, unknown>, msgId: number): 
     name = `${String(args.name)}.xlsx`;
     items = [item({ op: "sheets", kind: "sheet", at: "十月", after: "3 行 × 2 列", label: "新建表「十月」：3 行 × 2 列", preview: "| 项目 | 金额 |\n| --- | --- |\n| 房租 | 3000 |\n| 水电 | 120.5 |" })];
   } else if (tool === "excel_format") {
-    items = [item({ op: "cells", kind: "range", sheet: "十月", at: "A1:B1", label: "表「十月」A1:B1：加粗" })];
+    items = [item({ op: "format_cells", kind: "range", sheet: "十月", at: "A1:B1", label: "表「十月」A1:B1：加粗" })];
   } else if (step === 1) {
     items = [
-      item({ op: "changes", kind: "cell", sheet: "十月", at: "B3", before: "3000", after: "3200", label: "表「十月」B3：3000 → 3200" }),
-      item({ op: "add_rows", kind: "row", sheet: "十月", at: "5", after: "网费 | 100", label: "表「十月」第 4 行后加 1 行：网费 | 100" }),
-      item({ op: "add_rows", follow: true, kind: "cell", sheet: "十月", at: "B6", before: "=SUM(B3:B4)", after: "=SUM(B3:B5)", label: "表「十月」B6（=SUM(B3:B4)）的范围扩进了新行" }),
+      item({ op: "set_cell", kind: "cell", sheet: "十月", at: "B3", before: "3000", after: "3200", label: "表「十月」B3：3000 → 3200" }),
+      item({ op: "add_rows", index: 1, kind: "row", sheet: "十月", at: "5", after: "网费 | 100", label: "表「十月」第 4 行后加 1 行：网费 | 100" }),
+      item({ op: "add_rows", index: 1, follow: true, kind: "cell", sheet: "十月", at: "B6", before: "=SUM(B3:B4)", after: "=SUM(B3:B5)", label: "表「十月」B6（=SUM(B3:B4)）的范围扩进了新行" }),
     ];
   } else {
     items = [
-      item({ op: "changes", kind: "cell", sheet: "十月", at: "C3", after: "已付", label: "表「十月」C3：空 → 已付" }),
-      item({ op: "changes", index: 1, kind: "cell", sheet: "十月", at: "B5", before: "100", after: "=B3+B4", status: "warning", notes: ["这一格原来是数字，改成公式后结果要等 Excel 重算"], label: "表「十月」B5：100 → =B3+B4" }),
+      item({ op: "set_cell", kind: "cell", sheet: "十月", at: "C3", after: "已付", label: "表「十月」C3：空 → 已付" }),
+      item({ op: "set_cell", index: 1, kind: "cell", sheet: "十月", at: "B5", before: "100", after: "=B3+B4", status: "warning", notes: ["这一格原来是数字，改成公式后结果要等 Excel 重算"], label: "表「十月」B5：100 → =B3+B4" }),
     ];
   }
   const kind = tool === "excel_create" ? "new-excel" : card?.kind ?? "excel";
@@ -395,6 +401,16 @@ const pPdfRun = (tool: string, args: Record<string, unknown>, msgId: number): PQ
   const note = e.held ? `「${e.name}」是每次都要用户先确认的改动，这次不直接改：改动放进确认卡片，用户确认后才写进文件；回答里不要说已经改好了，说明为什么要用户确认。` : pEditNote(e, isNew);
   return { module: null, label: `${e.name} · ${tool}`, state: "ok", result: `${title}，${pages} 页\n\n${note}`, records: [] };
 };
+/** The picture and recording tools, mocked: image_prep and audio_prep make a new file (one locked row), the others read. */
+const pMediaRun = (tool: string, msgId: number): PQuery => {
+  if (tool === "audio_info") return { module: null, label: "录音 · 《周会.m4a》的信息", state: "ok", result: "周会.m4a：M4A，42:10，还没有逐字稿", records: [] };
+  if (tool === "audio_transcribe") return { module: null, label: "录音 · 转写《周会.m4a》· 转完了", state: "ok", result: "[0:00] 今天先说分工。\n[0:06] 下周三之前把方案定下来。", records: [] };
+  const image = tool === "image_prep";
+  const row = image ? "整理图片 · 3024 × 4032" : "裁切和转换录音 · 10:00";
+  const e = { runId: msgId, path: P_DESKTOP, name: image ? "照片.png" : "周会.m4a", kind: image ? ("new-image" as const) : ("new-audio" as const), total: 1, state: "pending" as const, error: null, items: [{ position: 0, paragraph: 1, step: 1, op: tool, index: 0, kind: image ? "image" : "audio", label: row, before: "", after: "", checked: true, locked: true }], direct: true, held: null, undoable: false };
+  pky.edits.set(msgId, e);
+  return { module: null, label: `${image ? "图片" : "录音"} · ${tool} · ${e.name} · 改了`, state: "ok", result: `${row}\n\n${pEditNote(e, true)}`, records: [] };
+};
 /** Where a new file goes (the mock's Desktop). */
 export const P_DESKTOP = "/Users/me/Desktop";
 /** What the model is told after a step (drafts.rs CARDED · CARDED_NEW · CARDED_HELD). */
@@ -414,6 +430,7 @@ export const pSkillRun = (tool: string, args: Record<string, unknown>, sources: 
   if (tool.startsWith("excel_")) return pExcelRun(tool, args, msgId);
   if (tool.startsWith("word_")) return pWordRun(tool, args, msgId);
   if (tool.startsWith("txt_")) return pTextRun(tool, args, msgId);
+  if (tool.startsWith("image_") || tool.startsWith("audio_")) return pMediaRun(tool, msgId);
   if (["pdf_edit", "pdf_redact", "pdf_split"].includes(tool)) return pPdfRun(tool, args, msgId);
   if (tool === "pdf_find") {
     const n = sources.length + 1;
