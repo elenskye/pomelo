@@ -79,13 +79,13 @@ struct FormatMenus {
     if narrow > 1 { top += [row("列表", .list), row("编号列表", .ordered), row("待办", .task, ("l", [.command, .shift]))] }
     if narrow > 0 { top += [row("引用", .quote), row("行内代码", .code, ("c", [.command, .shift])), row("柚子链接", .wiki, badge: "[["), nil] }
     return menu(top + [
-      row("代码块", .codeBlock), row("表格", .table), boxes, row("分隔线", .rule), row("公式", .math), row("流程图", .diagram), row("脚注", .footnote), nil,
+      row("代码块", .codeBlock), row("表格", .table, ("t", [.option, .command])), boxes, row("分隔线", .rule), row("公式", .math), row("流程图", .diagram), row("脚注", .footnote), nil,
       MenuRow("全部折起来") { [act] in act(.foldAll(true)) }, MenuRow("全部展开") { [act] in act(.foldAll(false)) },
     ])
   }
 
-  /// `assist`: nil without 柚子, else whether there are words to polish.
-  func context(assist: Bool?) -> NSMenu {
+  /// `assist`: nil without 柚子, else whether there are words to polish. `code`: there is something to paste as that, here.
+  func context(assist: Bool?, code: Bool) -> NSMenu {
     func asks(_ title: String, _ a: MenuAsk, _ icon: String? = nil, can: Bool = true) -> NSMenuItem { MenuRow(title, image: icon.flatMap { dress.icon($0, 16) }, can: can) { [ask] in ask(a) } }
     var out: [NSMenuItem?] = [
       asks("记到念念不忘", .clip, "feather"), asks("柚子链接…", .link, "wikilink"), nil,
@@ -97,8 +97,9 @@ struct FormatMenus {
         row("大标题", .heading(1), ("1", [.option, .command])), row("中标题", .heading(2), ("2", [.option, .command])), row("小标题", .heading(3), ("3", [.option, .command])),
         row("列表", .list), row("编号列表", .ordered), row("待办", .task, ("l", [.command, .shift])), row("引用", .quote),
       ]),
-      group("插入", [row("代码块", .codeBlock), row("表格", .table), row("分隔线", .rule), row("公式", .math), row("流程图", .diagram), row("脚注", .footnote)]),
+      group("插入", [row("代码块", .codeBlock), row("表格", .table, ("t", [.option, .command])), row("分隔线", .rule), row("公式", .math), row("流程图", .diagram), row("脚注", .footnote)]),
       boxes,
+      MenuRow("粘贴为代码块", can: code) { [act] in act(.pasteAsCode) },
     ]
     if let words = assist { out += [nil, asks("柚子润色", .polish, can: words), asks("柚子续写", .more)] }
     return menu(out + [nil, asks("柚儿园图标…", .icons), asks("网站图标…", .siteIcons)])

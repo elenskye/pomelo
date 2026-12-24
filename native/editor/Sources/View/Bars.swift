@@ -165,6 +165,7 @@ final class Bars {
     switch a {
     case .format(let f): target?.format(f)
     case .foldAll(let shut): target?.foldAll(shut)
+    case .pasteAsCode: e.text.pasteAsCode()
     case .attach, .pin: asked?(a)
     }
     later()
@@ -202,7 +203,7 @@ final class Bars {
   fileprivate func context(_ e: NSEvent) {
     guard let editor, !editor.frozen, editor.finish(), editor.text.pointed(e) else { return }
     let words = editor.text.selectedRange().length > 0
-    let menu = editor.readOnly ? FormatMenus.reading(words ? { [weak editor] in editor?.text.copy(nil) } : nil) : menus()!.context(assist: assistOn ? words : nil)
+    let menu = editor.readOnly ? FormatMenus.reading(words ? { [weak editor] in editor?.text.copy(nil) } : nil) : menus()!.context(assist: assistOn ? words : nil, code: editor.text.canPasteAsCode)
     pop(menu, editor.convert(e.locationInWindow, from: nil), editor)
   }
 }
@@ -259,6 +260,7 @@ extension EditorTextView {
   /// The caret goes to where a right click is, unless that is on what is selected, or on a preview it is in already. A preview
   /// gets it behind its source, as a click gives it.
   fileprivate func pointed(_ e: NSEvent) -> Bool {
+    let was = caret
     guard let w = window, w.firstResponder === self || w.makeFirstResponder(self) else { return false }
     let p = convert(e.locationInWindow, from: nil), at = NSPoint(x: p.x - textContainerOrigin.x, y: p.y - textContainerOrigin.y), t = document.parsed
     if selectedRange().length > 0, layout.character(at: at).map({ NSLocationInRange($0, selectedRange()) }) == true { return true }
@@ -269,6 +271,7 @@ extension EditorTextView {
       return true
     }
     guard let d = settledHit(at: p) else { return false }
+    if below(p), lineBelow(was) { return true }
     go(Place(selection: NSRange(location: map.source(d.0), length: 0)))
     return true
   }

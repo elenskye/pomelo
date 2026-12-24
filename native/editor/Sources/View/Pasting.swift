@@ -16,6 +16,15 @@ struct Placed {
   var caret: NSRange { NSRange(location: over.location + NSMaxRange(part), length: 0) }
 }
 extension ParsedText {
+  /// The lines of code `r` is in, without the fences; nil: it is in none, or there is nothing between them.
+  func code(around r: NSRange) -> NSRange? {
+    let b = lines[lineIndex(at: r.location)].block
+    guard let b, lines[lineIndex(at: NSMaxRange(r))].block == b, case .fence = blocks[b].kind, into(NSRange(location: r.location, length: 0)) == .code, into(NSRange(location: NSMaxRange(r), length: 0)) == .code else { return nil }
+    let all = blocks[b].lines, last = all.upperBound - (all.count > 1 && lines[all.upperBound - 1].kind == .fence ? 2 : 1)
+    guard last > all.lowerBound else { return nil }
+    let from = starts[all.lowerBound + 1], to = NSMaxRange(lineRange(last))
+    return to > from ? NSRange(location: from, length: to - from) : nil
+  }
   /// What `r` is in, a cell's words being words like others. (Before a block's first fence and behind its last is outside of it.)
   func into(_ r: NSRange) -> PasteInto {
     let i = lineIndex(at: r.location), at = r.location - starts[i], l = lines[i]
@@ -131,6 +140,27 @@ extension EditorTextView {
     guard !text.isEmpty else { return }
     let r = selectedRange(), x = p.placed(text, over: s, asIs: isLine(text, board), plain: plain || into != .body, beside: (isTable(r.location - 1), isTable(NSMaxRange(r))))
     edit(TextEdit(range: x.over, text: x.text, selection: x.caret), .other)
+  }
+}
+extension EditorTextView {
+  /// Words to paste, where a block can go: not among code's lines, a formula's, an inline code's letters.
+  var canPasteAsCode: Bool {
+    let s = source, p = document.parsed, end = p.into(NSRange(location: NSMaxRange(s), length: 0))
+    return isEditable && p.into(s) == .body && end != .code && end != .formula && board.availableType(from: [.string]) != nil
+  }
+  /// They stand between fences as they are (a longer fence than any in them), on lines of their own as any block that is
+  /// pasted, the caret on the line under it: the one that is empty there or has the rest of the words, else a new one.
+  func pasteAsCode() {
+    endComposing()
+    guard !pending, canPasteAsCode, case .text(let code)? = pasted(from: board, plain: true) else { return }
+    let r = selectedRange(), p = document.parsed, fence = String(repeating: "`", count: max(3, codeMark(code.utf16)))
+    var x = p.pasting(fence + "\n" + code + (code.hasSuffix("\n") ? "" : "\n") + fence, over: source, asIs: false, beside: (isTable(r.location - 1), isTable(NSMaxRange(r)))), q = p
+    _ = q.replace(x.over, with: x.text)
+    let end = x.caret.location, next = q.lineIndex(at: end) + 1, rest = NSMaxRange(x.part) < x.text.utf16.count
+    if next == q.lines.count || q.starts[next] != end + 1 || !(q.lines[next].quote == nil && (q.lines[next].kind == .blank || rest && q.head(next) == 0)) {
+      x.text = (x.text as NSString).replacingCharacters(in: NSRange(location: NSMaxRange(x.part), length: 0), with: "\n")
+    }
+    edit(TextEdit(range: x.over, text: x.text, selection: NSRange(location: end + 1, length: 0)), .other)
   }
 }
 /// One line of plain text, as the clipboard has it.

@@ -12,7 +12,7 @@ protocol FormatTarget: AnyObject {
 }
 
 enum BarAction: Equatable {
-  case format(Format), attach, foldAll(Bool), pin
+  case format(Format), attach, foldAll(Bool), pin, pasteAsCode
 }
 
 struct BarItem: Equatable {

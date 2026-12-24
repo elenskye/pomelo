@@ -1268,13 +1268,28 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     guard length > 0 else { return (0, .downstream) }
     layout.ensureLayout(for: textContainer!)
     let last = layout.extraLineFragmentRect
-    if last.height > 0, q.y >= last.minY { return (length, .downstream) }
+    if last.height > 0 ? q.y >= last.minY : q.y >= layout.reach { return (length, .downstream) }
     let g = layout.glyphIndex(for: NSPoint(x: max(q.x, 0), y: q.y), in: textContainer!)
     var r = NSRange()
     layout.lineFragmentRect(forGlyphAt: g, effectiveRange: &r)
     var c = layout.characterRange(forGlyphRange: r, actualGlyphRange: nil)
     if c.length > 0, shown.character(at: NSMaxRange(c) - 1) == 10 { c.length -= 1 }
     return nearest(q.x, in: c)
+  }
+
+  /// Under the last line there is.
+  func below(_ p: NSPoint) -> Bool {
+    layout.ensureLayout(for: textContainer!)
+    return p.y - textContainerOrigin.y >= layout.reach
+  }
+  /// Under a table or a preview the article ends with a click makes a line to write on, as ↓ does from the table's last row.
+  /// False: there are words there, or it is only read. `was`: where the caret was.
+  func lineBelow(_ was: Place) -> Bool {
+    let p = document.parsed, i = p.lines.count - 1, end = p.string.length
+    guard isEditable, let shows = map.piece(line: i).map({ $0.kind != .fold }) ?? previewLines(p, i).map({ !made.broken.contains($0.lowerBound) }), shows else { return false }
+    document.history.cut()
+    document.edit(TextEdit(range: NSRange(location: end, length: 0), text: "\n", selection: NSRange(location: end + 1, length: 0)), .other, before: was)
+    return true
   }
 
   /// The whole press is followed here, not by the system: nothing shows or hides its marks until the button is up (what is
@@ -1305,6 +1320,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if clickFold(down) || e.clickCount == 1 && !e.modifierFlags.contains(.shift) && (clickPreview(down) || clickLink(down, e)) { return }
     let task = isEditable && e.clickCount == 1 && taskHit(down)
     guard let at = settledHit(at: down), let w = window else { return }
+    let was = caret
     if w.firstResponder !== self, !w.makeFirstResponder(self) { return }
     if task, toggleTask(at: at.0) { return }
     document.history.cut()
@@ -1339,8 +1355,10 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     }
     NSEvent.stopPeriodicEvents()
     tracking = false
+    let under = below(convert(last.locationInWindow, from: nil))
+    if under, !moved, by == .selectByCharacter, first.length == 0, ends.0 == ends.1, lineBelow(was) { return }
     select(from: ends.0, to: ends.1, affinity: ends.0 == ends.1 ? at.1 : .downstream)
-    if by == .selectByParagraph, max(ends.0, ends.1) == length { selectThrough() }
+    if by == .selectByParagraph || under, max(ends.0, ends.1) == length { selectThrough() }
   }
 
   /// A press and its release are over: a task is ticked, or the caret goes there.
@@ -1410,9 +1428,15 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     endComposing()
     delete(selectedRange())
   }
+  /// In code its lines first; when those are what is selected, everything.
   override func selectAll(_ sender: Any?) {
     endComposing()
-    super.selectAll(sender)
+    guard let code = document.parsed.code(around: source), code != source else { return selectEverything() }
+    document.history.cut()
+    go(Place(selection: code))
+  }
+  func selectEverything() {
+    super.selectAll(nil)
     // (all of the text, folds too, wherever the caret was)
     exact = length > 0 ? unsaid(NSRange(location: 0, length: document.text.length)) : nil
     everything = true

@@ -367,7 +367,7 @@ func registerFormatBarTests() {
     try k.click("高亮")
     try equal(rows(k.menus.last!), ["默认 ⌘⇧H", "✓绿", "红", "蓝", "黄", "紫"], "colours")
     try expect(k.menus.last!.items.allSatisfy { $0.image?.isTemplate == false }, "with their dots")
-    let boxes = "提示框: 备注, 提示, 重要, 注意, 小心", rest = ["代码块", "(表格)", boxes, "分隔线", "公式", "流程图", "脚注", "-", "全部折起来", "全部展开"]
+    let boxes = "提示框: 备注, 提示, 重要, 注意, 小心", rest = ["代码块", "(表格 ⌥⌘T)", boxes, "分隔线", "公式", "流程图", "脚注", "-", "全部折起来", "全部展开"]
     try k.click("更多格式")
     try equal(rows(k.menus.last!), rest, "more")
     try expect(k.menus.last!.items[2].submenu!.items.allSatisfy { $0.image != nil }, "boxes have icons")
@@ -387,13 +387,14 @@ func registerFormatBarTests() {
   check("format menus: the right click") {
     let text = "甲乙丙丁戊己\n第二行也有字\n\n$$\nx^2\n$$\n\n末行"
     let k = Bench(text, at: 0)
+    k.r.board("x")
     k.r.drawing()
     k.r.settle()
     k.go(1, 3)
     k.right(2)
     try equal(k.r.t.selectedRange(), NSRange(location: 1, length: 3), "on the selection: it stays")
     let words = "文字: 加粗 ⌘B, 斜体 ⌘I, 下划线 ⌘U, 删除线 ⌘⇧E, 高亮 ⌘⇧H, 行内代码 ⌘⇧C, 链接 ⌘⇧K", lines = "段落: 大标题 ⌥⌘1, 中标题 ⌥⌘2, 小标题 ⌥⌘3, 列表, 编号列表, 待办 ⌘⇧L, 引用"
-    let head = ["记到念念不忘", "柚子链接…", "-", words, lines, "插入: 代码块, 表格, 分隔线, 公式, 流程图, 脚注", "提示框: 备注, 提示, 重要, 注意, 小心"], tail = ["-", "柚儿园图标…", "网站图标…"]
+    let head = ["记到念念不忘", "柚子链接…", "-", words, lines, "插入: 代码块, 表格 ⌥⌘T, 分隔线, 公式, 流程图, 脚注", "提示框: 备注, 提示, 重要, 注意, 小心", "粘贴为代码块"], tail = ["-", "柚儿园图标…", "网站图标…"]
     try equal(rows(k.menus.last!), head + ["-", "柚子润色", "柚子续写"] + tail, "with words selected")
     for n in ["记到念念不忘", "柚子链接…", "柚子润色", "柚子续写", "柚儿园图标…", "网站图标…"] { try choose(k.menus.last!, n) }
     try equal(k.asked, MenuAsk.allCases, "asked for")
@@ -434,6 +435,35 @@ func registerFormatBarTests() {
     k.right(0)
     try equal(k.menus.count, before, "being left: none")
     try expect(k.menus.allSatisfy { !$0.allowsContextMenuPlugIns && !$0.automaticallyInsertsWritingToolsItems }, "nothing of the system's in them")
+  }
+  check("format menus: the kind of box it is in is marked") {
+    let k = Bench("甲\n> [!TIP]\n> 乙丙", at: 0)
+    k.b.target = k.e
+    k.right(14)
+    try expect(rows(k.menus.last!).contains("提示框: 备注, ✓提示, 重要, 注意, 小心"), "\(rows(k.menus.last!))")
+    try choose(k.menus.last!, "小心")
+    try equal(k.r.d.string, "甲\n> [!CAUTION]\n> 乙丙")
+    k.right(0)
+    try expect(rows(k.menus.last!).contains("提示框: 备注, 提示, 重要, 注意, 小心"), "in none")
+  }
+  check("format menus: what is copied, pasted as code") {
+    let text = "甲乙\n```\n码码\n```\n$$\nx\n$$\n`丙丙`丁", k = Bench(text, at: 0)
+    func row(_ at: String) -> String { k.right((k.r.d.string as NSString).range(of: at).location); return rows(k.menus.last!).first { $0.contains("粘贴为代码块") } ?? "" }
+    k.r.board("let a = 1")
+    for (at, want) in [("乙", "粘贴为代码块"), ("码", "(粘贴为代码块)"), ("丙丙", "(粘贴为代码块)"), ("丁", "粘贴为代码块")] { try equal(row(at), want, at) }
+    k.r.board(png: Data([1]))
+    try equal(row("乙"), "(粘贴为代码块)", "a picture")
+    k.r.t.board.clearContents()
+    try equal(row("乙"), "(粘贴为代码块)", "nothing")
+    k.r.board("let a = 1")
+    k.go(1, 1)
+    _ = row("乙")
+    try choose(k.menus.last!, "粘贴为代码块")
+    try expect(k.r.d.string.hasPrefix("甲\n```\nlet a = 1\n```\n\n```\n码码"), k.r.d.string)
+    // a menu from before: for nobody
+    let now = k.r.d.string
+    try choose(k.menus.last!, "粘贴为代码块")
+    try equal(k.r.d.string, now, "an old menu")
   }
   check("format menus: a table keeps its own") {
     let k = Bench("甲\n\n| 甲 | 乙 |\n| --- | --- |\n| 丙 | 丁 |\n\n乙", at: 0)

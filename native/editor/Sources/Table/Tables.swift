@@ -361,7 +361,7 @@ final class Tables {
   func replacePick() {
     guard picked != nil else { return }
     clearPick()
-    cell.selectAll(nil)
+    cell.selectCell()
     body.document.history.cut()
   }
   func erasePick() {

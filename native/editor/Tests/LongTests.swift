@@ -483,6 +483,8 @@ private final class Long {
     if cell != nil { r.editor.tables.out(0) }
     say("⌘A, type")
     r.t.selectAll(nil)
+    // (the code it was in first)
+    if sel != NSRange(location: 0, length: text.length) { r.t.selectAll(nil) }
     if sel != NSRange(location: 0, length: text.length) { return fail("not all is selected: \(sel) of \(text.length)") }
     r.type("新")
     owed = !chance(8)

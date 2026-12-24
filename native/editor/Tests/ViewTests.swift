@@ -9,7 +9,188 @@ private let pastes: [(String, String?)] = [
   ("粗 一 二", "<p>粗 <b>字</b> a*b</p><ol><li>一</li><li>二</li></ol>"), ("格", "<table><tr><th>甲</th><th>乙</th></tr><tr><td>a|b</td><td><b>c</b></td></tr></table>"),
 ]
 
+private extension Rig {
+  func event(_ t: NSEvent.EventType, _ p: NSPoint, _ clicks: Int = 1, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+    NSEvent.mouseEvent(with: t, location: self.t.convert(p, to: nil), modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
+  }
+  /// Pressed at `a`, let go at `b`.
+  func press(_ a: NSPoint, _ b: NSPoint? = nil, clicks: Int = 1, _ flags: NSEvent.ModifierFlags = []) {
+    if let b { window.postEvent(event(.leftMouseDragged, b, clicks, flags), atStart: false) }
+    window.postEvent(event(.leftMouseUp, b ?? a, clicks, flags), atStart: false)
+    t.mouseDown(with: event(.leftMouseDown, a, clicks, flags))
+    settle(0.02)
+  }
+  /// On the bare page, far under the last line.
+  var bare: NSPoint { NSPoint(x: t.textContainerOrigin.x + 60, y: t.bounds.maxY - 20) }
+}
+
 func registerViewTests() {
+  check("under a short text: a click goes to its end") {
+    for text in ["甲乙丙丁戊己庚", "甲\n乙丙丁戊己庚", "甲乙\n", "", "# 甲乙丙丁", "> 甲乙丙丁戊", "- 甲乙丙丁", "```\n甲乙丙丁\n```", "甲\n---", "甲乙 [丙丁](https://a.com)", "# 甲乙丙丁 <!-- {\"fold\":true} -->"] {
+      for way in ["click", "right"] {
+        let r = Rig(text, at: 0), what = "\(way) under \(text.debugDescription)"
+        r.editor.bars.open = { _, _, _ in }
+        if way == "click" { r.press(r.bare) } else { r.t.rightMouseDown(with: r.event(.rightMouseDown, r.bare)) }
+        let end = text.hasSuffix("-->") ? "# 甲乙丙丁".utf16.count : text.utf16.count
+        try equal(r.t.place.selection, NSRange(location: end, length: 0), what)
+        try expect(!r.d.history.canUndo && r.d.string == text, "\(what): written")
+        try r.check(what)
+      }
+    }
+    // from above, and from there up
+    let r = Rig("甲乙丙丁戊\n己庚辛壬癸", at: 0), top = r.t.row(0)!, first = NSPoint(x: r.t.textContainerOrigin.x + r.t.caretX(1), y: r.t.textContainerOrigin.y + top.midY)
+    r.press(first, r.bare)
+    try equal(r.t.place.selection, NSRange(location: 1, length: 10), "selected down to there")
+    r.go(0)
+    r.press(r.bare, first)
+    try equal(r.t.place, Place(selection: NSRange(location: 1, length: 10), backward: true), "and up from there")
+    r.go(2)
+    r.press(r.bare, clicks: 1, .shift)
+    try equal(r.t.place.selection, NSRange(location: 2, length: 9), "with ⇧")
+    // what is folded at the end is selected with it
+    let f = Rig("甲\n# 乙丙丁戊\n己", at: 0)
+    f.editor.folds = [2]
+    f.press(NSPoint(x: f.t.textContainerOrigin.x + f.t.caretX(0), y: f.t.textContainerOrigin.y + f.t.row(0)!.midY), f.bare)
+    try equal(f.t.place.selection, NSRange(location: 0, length: f.d.text.length), "a fold")
+    f.press(f.bare)
+    try equal(f.t.place.selection.location, 8, "the folded line's end")
+    try equal(f.d.string, "甲\n# 乙丙丁戊\n己")
+  }
+  check("under a table or a preview the article ends with: a line to write on") {
+    let table = "| 甲 | 乙 |\n| --- | --- |\n| 丙 | 丁 |"
+    for (text, open) in [(table, false), ("前\n\(table)", false), ("前\n![](a.png)", false), ("前\n![](a.png)", true), ("$$\nx\n$$", false), ("前\n```mermaid\ngraph TD\n```", false), ("前\n```mermaid\ngraph TD\n```", true), ("前\n![[念念不忘/一条]]", false)] {
+      for way in ["click", "right"] {
+        let r = Rig(text, at: 0), what = "\(way) under \(text.debugDescription)\(open ? ", open" : "")"
+        r.drawing(["a.png": NSSize(width: 200, height: 100)])
+        r.settle()
+        r.editor.bars.open = { _, _, _ in }
+        if open { r.go(text.utf16.count) }
+        let was = r.t.caret
+        if way == "click" { r.press(r.bare) } else { r.t.rightMouseDown(with: r.event(.rightMouseDown, r.bare)) }
+        try equal(r.d.string, text + "\n", what)
+        try equal(r.t.caret, Place(selection: NSRange(location: text.utf16.count + 1, length: 0)), what)
+        try expect(r.window.firstResponder === r.t, "\(what): the keyboard")
+        try r.check(what)
+        // again: it is there
+        r.press(r.bare)
+        try equal(r.d.string, text + "\n", "\(what), again")
+        r.undo()
+        try equal(r.d.string, text, "\(what), taken back")
+        try equal(r.t.caret, was, "\(what), taken back")
+        try expect(!r.d.history.canUndo, "\(what): one step")
+        try r.check("\(what), taken back")
+      }
+    }
+    // from a cell, a word in it only composed
+    let c = Rig("前\n\(table)", at: 0)
+    c.editor.tables.go(CellPlace(table: 2, row: 1, column: 1), all: false)
+    c.cell.setSelectedRange(NSRange(location: 1, length: 0))
+    c.compose("wen")
+    c.press(c.bare)
+    try equal(c.d.string, "前\n| 甲 | 乙 |\n| --- | --- |\n| 丙 | 丁wen |\n")
+    try equal(c.t.caret, Place(selection: NSRange(location: c.d.text.length, length: 0)))
+    try c.check("from a cell")
+    c.undo()
+    try equal(c.t.caret.cell, CellPlace(table: 2, row: 1, column: 1), "back in the cell")
+    // only read: nothing is written
+    for text in [table, "前\n![](a.png)"] {
+      let r = Rig(text, at: 0)
+      r.drawing(["a.png": NSSize(width: 200, height: 100)])
+      r.settle()
+      r.editor.readOnly = true
+      r.press(r.bare)
+      try equal(r.d.string, text, "only read")
+      try equal(r.t.place.selection.location, text.utf16.count)
+    }
+    // selected down to there: with the table, no line
+    let r = Rig("前后\n\(table)", at: 0)
+    r.press(NSPoint(x: r.t.textContainerOrigin.x + r.t.caretX(1), y: r.t.textContainerOrigin.y + r.t.row(0)!.midY), r.bare)
+    try equal(r.t.place.selection, NSRange(location: 1, length: r.d.text.length - 1), "selected")
+    try expect(!r.d.history.canUndo, "written")
+    // folded away, or not drawn (its source stands there): the end of the last line that shows
+    let f = Rig("# 题\n\(table)", at: 0)
+    f.editor.folds = [0]
+    f.press(f.bare)
+    try expect(f.t.place.selection.location == 3 && !f.d.history.canUndo && f.editor.folds == [0], "folded: \(f.t.place)")
+    let m = Rig("前\n![](没有.png)", at: 0)
+    m.press(m.bare)
+    try expect(m.t.place.selection.location == m.d.text.length && !m.d.history.canUndo, "no picture: \(m.t.place)")
+  }
+  check("⌘A: the code first, then all of it") {
+    let text = "甲\n```js\nlet a\nlet b\n```\n乙", code = NSRange(location: 8, length: 11), all = NSRange(location: 0, length: text.utf16.count)
+    for (from, to) in [(8, 8), (14, 14), (19, 19), (9, 16), (5, 5), (21, 21), (3, 10)] {
+      let r = Rig(text, at: 0)
+      r.go(from, to - from)
+      r.t.selectAll(nil)
+      try equal(r.t.place.selection, code, "from \(from)–\(to)")
+      try r.check("the code")
+      r.t.selectAll(nil)
+      try equal(r.t.place.selection, all, "again")
+      r.type("新")
+      try equal(r.d.string, "新")
+      r.undo()
+      try equal(r.t.place.selection, all)
+    }
+    // elsewhere, over its edges, right before or behind it; in an empty one: all at once
+    for (s, from, to) in [(text, 0, 0), (text, 0, 10), (text, 10, 25), (text, 2, 2), (text, 23, 23), ("甲\n```\n\n```", 6, 6), ("甲\n```\n```", 5, 5), ("甲\n`乙丙`", 4, 4), ("甲\n\n乙", 1, 1)] {
+      let r = Rig(s, at: 0)
+      r.go(from, to - from)
+      r.t.selectAll(nil)
+      try equal(r.t.place.selection, NSRange(location: 0, length: s.utf16.count), "\(from)–\(to) of \(s.debugDescription)")
+    }
+    // only read
+    let q = Rig(text, at: 14)
+    q.editor.readOnly = true
+    q.t.selectAll(nil)
+    try equal(q.t.place.selection, code, "only read")
+    q.t.selectAll(nil)
+    try equal(q.t.place.selection, all, "only read, again")
+    // one nobody has closed; typed over, one step
+    let r = Rig("甲\n```\n乙\n丙", at: 7)
+    r.t.selectAll(nil)
+    try equal(r.t.place.selection, NSRange(location: 6, length: 3))
+    r.type("新")
+    try equal(r.d.string, "甲\n```\n新")
+    r.undo()
+    try equal(r.d.string, "甲\n```\n乙\n丙")
+    r.compose("wen")
+    r.t.selectAll(nil)
+    try equal(r.d.text.substring(with: r.t.place.selection), "wen", "composed first")
+  }
+  check("⌘A in a cell: the cell first, then all of it") {
+    let text = "前\n\n| 甲乙 |  |\n| --- | --- |\n| <br> | 丁 |\n\n后", all = NSRange(location: 0, length: text.utf16.count)
+    for (row, column, words) in [(0, 0, "甲乙"), (1, 0, "<br>"), (1, 1, "丁")] {
+      let r = Rig(text, at: 0), c = CellPlace(table: 3, row: row, column: column)
+      r.editor.tables.go(c, all: false)
+      r.cell.setSelectedRange(NSRange(location: 0, length: 0))
+      r.cell.selectAll(nil)
+      try equal(r.t.caret.cell, c)
+      try equal(r.d.text.substring(with: r.t.caret.selection), words)
+      r.cell.selectAll(nil)
+      try expect(r.window.firstResponder === r.t && r.t.caret == Place(selection: all), "again: \(r.t.caret)")
+      try r.check("all")
+      r.type("新")
+      try equal(r.d.string, "新")
+      r.undo()
+      try equal(r.d.string, text)
+    }
+    let r = Rig(text, at: 0)
+    r.editor.tables.go(CellPlace(table: 3, row: 0, column: 1))
+    r.cell.selectAll(nil)
+    try expect(r.window.firstResponder === r.t && r.t.caret == Place(selection: all), "an empty one: \(r.t.caret)")
+    // several picked: the one being written, then typing is only over that; typed over the picked ones only that cell goes
+    r.editor.tables.go(CellPlace(table: 3, row: 0, column: 0))
+    r.editor.tables.pick(from: CellPlace(table: 3, row: 0, column: 0), to: CellPlace(table: 3, row: 1, column: 1))
+    r.cell.selectAll(nil)
+    try expect(r.editor.tables.picked == nil && r.window.firstResponder === r.cell && r.cell.selectedRange() == NSRange(location: 0, length: 2), "picked")
+    r.editor.tables.pick(from: CellPlace(table: 3, row: 0, column: 0), to: CellPlace(table: 3, row: 1, column: 1))
+    r.type("新")
+    try equal(r.d.string, text.replacingOccurrences(of: "甲乙", with: "新"))
+    // composed in: written first
+    r.compose("wen")
+    r.cell.selectAll(nil)
+    try expect(r.window.firstResponder === r.cell && r.d.string.contains("新wen") && r.cell.selectedRange().length == 4, r.d.string)
+  }
   for part in 0..<4 { check("random view \(part + 1)/4: edits, folds, blocks opening and closing, undo, pictures late, pasting, dragging, replacing") {
     let keys: [Selector] = ["moveLeft:", "moveRight:", "moveUp:", "moveDown:", "moveRightAndModifySelection:", "moveDownAndModifySelection:", "moveWordRight:", "moveToEndOfLine:", "insertNewline:", "deleteBackward:", "deleteForward:", "insertTab:"].map { Selector($0) }
     let bits = ["a", "字", "\n", "# ", "- ", "$$", "```", "![](a.png)", "> ", "**"]

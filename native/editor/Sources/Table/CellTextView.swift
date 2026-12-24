@@ -537,10 +537,18 @@ final class CellTextView: NSTextView {
     }
     document.history.cut()
   }
+  /// The cell first; when that is what is selected, or it is empty, all of the article.
   override func selectAll(_ s: Any?) {
     guard endComposing() else { return }
+    if let t = tables, t.picked == nil, selectedRange().length == textStorage!.length || string.allSatisfy({ $0.isWhitespace && !$0.isNewline }) {
+      if t.leave() { t.body.selectEverything() }
+      return
+    }
+    selectCell()
+  }
+  func selectCell() {
     tables?.clearPick()
-    super.selectAll(s)
+    super.selectAll(nil)
   }
   override func mouseDown(with e: NSEvent) {
     if dragSelection(e) { return }

@@ -360,6 +360,52 @@ func registerPastingTests() {
       try r.once(s, want)
     }
   }
+  check("pasting: as code: the letters as they are, on lines of its own, the caret under it") {
+    let code = "```\nif a < b {\n  **c**\n}\n```"
+    for (was, want) in [
+      ("¦", "\(code)\n¦"), ("甲¦", "甲\n\(code)\n¦"), ("甲¦\n乙", "甲\n\(code)\n¦\n乙"), ("甲¦\n\n乙", "甲\n\(code)\n¦\n乙"), ("甲¦乙", "甲\n\(code)\n¦乙"), ("¦甲", "\(code)\n¦甲"), ("甲\n¦\n乙", "甲\n\(code)\n¦\n乙"),
+      ("甲‹乙›丙", "甲\n\(code)\n¦丙"), ("‹甲\n乙›\n丙", "\(code)\n¦\n丙"), ("‹甲\n乙›", "\(code)\n¦"),
+      ("- ¦甲", "\(code)\n¦\n- 甲"), ("- 甲¦\n- 乙", "- 甲\n\(code)\n¦\n- 乙"), ("# 甲¦", "# 甲\n\(code)\n¦"), ("¦# 甲", "\(code)\n¦\n# 甲"), ("> 甲¦\n> 乙", "> 甲\n\(code)\n¦\n> 乙"),
+      ("| 甲 |\n| --- |¦\n乙", "| 甲 |\n| --- |\n\(code)\n¦\n乙"), ("¦| 甲 |\n| --- |", "\(code)\n¦\n| 甲 |\n| --- |"), ("```\n甲\n```¦", "```\n甲\n```\n\(code)\n¦"),
+    ] {
+      for ending in ["", "\n"] {
+        let n = was as NSString, a = n.range(of: "‹").location, b = n.range(of: "›").location, text = was.filter { !"¦‹›".contains($0) }, r = Rig(text, at: 0), what = was.debugDescription
+        if a == NSNotFound { r.go(n.range(of: "¦").location) } else { r.go(a, b - a - 1) }
+        r.board("if a < b {\r\n  **c**\r\n}" + ending, html: "<p><b>别的</b></p>")
+        r.t.pasteAsCode()
+        try equal(r.d.string, want.replacingOccurrences(of: "¦", with: ""), what)
+        try equal(r.t.place.selection, NSRange(location: (want as NSString).range(of: "¦").location, length: 0), what)
+        try r.once(text, what)
+        r.type("字")
+        try expect(r.d.parsed.blocks.contains { $0.kind == .fence(lang: "") && $0.lines.count == 5 }, "\(what), written on: \(r.d.string.debugDescription)")
+      }
+    }
+    // fences in it: a longer one round it; empty lines and tabs stay
+    let r = Rig("甲", at: 1)
+    r.board("\n```js\n\tx\n````\n\n")
+    r.t.pasteAsCode()
+    try equal(r.d.string, "甲\n`````\n\n```js\n\tx\n````\n\n`````\n")
+    try r.once("甲", "fences in it")
+    // not where it can't be: in code, a formula, a selection that ends in one; read only; with nothing to paste
+    for (text, from, to) in [("```\n甲\n```", 5, 5), ("$$\n甲\n$$", 4, 4), ("`甲乙`", 2, 2), ("甲\n```\n乙丙\n```", 0, 7)] {
+      let r = Rig(text, at: 0)
+      r.go(from, to - from)
+      r.board("x")
+      r.t.pasteAsCode()
+      try equal(r.d.string, text)
+      try expect(!r.t.canPasteAsCode, text)
+    }
+    let q = Rig("甲", at: 1)
+    q.board("x")
+    q.editor.readOnly = true
+    q.t.pasteAsCode()
+    try equal(q.d.string, "甲", "read only")
+    q.editor.readOnly = false
+    q.compose("wen")
+    q.t.pasteAsCode()
+    try equal(q.d.string, "甲wen\n```\nx\n```\n", "composed first")
+    try q.check("composed first")
+  }
   check("pasting: ⇧⌥⌘V and the menu") {
     let r = Rig("甲", at: 1)
     var given = 0
