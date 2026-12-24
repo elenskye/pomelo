@@ -1267,7 +1267,7 @@
   },
   {
     "function": {
-      "description": "按名加载下列工具，下次请求起可用。\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\nword_read：按段读带格式标记的原文，列脚注、批注和修订\nword_outline：查看标题树、分节、表图、引用及样式全貌\nword_find：找词句所在段落编号、容器及上下文\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nword_edit：替换或增删指定段落文字，可保留修订记录\nword_format：按学校期刊整套规范排页面、样式、目录和三线表\nword_check：统计摘要字数、关键词、文献及图表编号\nword_style：统一指定样式的字体段距及纸张页边距\nword_math：读取原生公式的 LaTeX、段落及编号\nword_math_edit：用 LaTeX 插入、替换、删除可编辑公式并改编号\nword_comment：新增、回复、删除批注或修改解决状态\nword_revise：按编号、作者或范围接受或拒绝已有修订\nword_clean：交稿前清理修订、批注、隐藏文字和元数据\nword_compare：比较任意两稿，把差异写成修订并列清单\nword_readback：对照 Pith 报告原样副本，读回用户文字和格式改动\nword_table：增删表格行列、改格子、新建或删除表格\nword_image：替换、插入或删除文档图片及图题\nword_note：添加脚注尾注，替换或删除现有注释\nword_fill：按占位符、重复区块或样板段填写模板\nword_ref：增删题注、书签，插交叉引用，管理超链接\nexcel_create：从表名、行数据和公式新建工作簿",
+      "description": "按名加载下列工具，下次请求起可用。\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\nword_read：按段读带格式标记的原文，列脚注、批注和修订\nword_outline：查看标题树、分节、表图、引用及样式全貌\nword_find：找词句所在段落编号、容器及上下文\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nword_edit：替换或增删指定段落文字，可保留修订记录\nword_format：按学校期刊整套规范排页面、样式、目录和三线表\nword_count：统计全文、摘要、关键词、文献及图表编号\nword_style：统一指定样式的字体段距及纸张页边距\nword_math：读取原生公式的 LaTeX、段落及编号\nword_math_edit：用 LaTeX 插入、替换、删除可编辑公式并改编号\nword_comment：新增、回复、删除批注或修改解决状态\nword_revise：按编号、作者或范围接受或拒绝已有修订\nword_clean：交稿前清理修订、批注、隐藏文字和元数据\nword_compare：比较任意两稿，把差异写成修订并列清单\nword_readback：对照 Pith 报告原样副本，读回用户文字和格式改动\nword_table：增删表格行列、改格子、新建或删除表格\nword_image：替换、插入或删除文档图片及图题\nword_note：添加脚注尾注，替换或删除现有注释\nword_fill：按占位符、重复区块或样板段填写模板\nword_ref：增删题注、书签，插交叉引用，管理超链接\nexcel_create：从表名、行数据和公式新建工作簿",
       "name": "pomelo_tools",
       "parameters": {
         "properties": {
@@ -1506,7 +1506,7 @@ word_find：找词句所在段落编号、容器及上下文
 word_create：从 Markdown 或文档 JSON 新建带样式文稿
 word_edit：替换或增删指定段落文字，可保留修订记录
 word_format：按学校期刊整套规范排页面、样式、目录和三线表
-word_check：统计摘要字数、关键词、文献及图表编号
+word_count：统计全文、摘要、关键词、文献及图表编号
 word_style：统一指定样式的字体段距及纸张页边距
 word_math：读取原生公式的 LaTeX、段落及编号
 word_math_edit：用 LaTeX 插入、替换、删除可编辑公式并改编号

@@ -23,7 +23,7 @@ fn edit(c: &Connection, cat: &Catalog, draft: &mut Draft, files: &[Editable], pl
     let mut allowed = vec![];
     draft.over(&mut allowed);
     match drafts::call(cat, &plan, &allowed, enginekit::app_and_ledger(crate::youzi::Mode::Mock), &|| false).unwrap() {
-        engine_core::runtime::Called::Done(out) => drafts::settle(c, draft, &plan, &allowed, &out).unwrap(),
+        engine_core::runtime::Called::Done(out) => drafts::settle(c, draft, &plan, &allowed, &out, cat).unwrap(),
         other => panic!("{other:?}"),
     }
 }

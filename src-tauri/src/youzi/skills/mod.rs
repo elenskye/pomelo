@@ -630,7 +630,7 @@ pub fn instructions(skills: &[&Skill], forced: &[String]) -> String {
 /// that changes a file) named as this reply has them (`offered`: depends on its files, the mode, the model, the scene).
 pub fn instructions_in(conn: &Connection, skills: &[&Skill], forced: &[String], offered: &[&str]) -> String {
     let cat = enginekit::known();
-    instructions_with(skills, forced, &|name| if cat.lands(name) || ["excel_", "word_", "txt_"].iter().any(|p| name.starts_with(p)) { offered.contains(&name) } else { cat.has(name) }, &|k| super::prompts::part(conn, &md::key(k)))
+    instructions_with(skills, forced, &|name| if cat.lands(name) || ["excel_", "word_", "txt_", "image_", "audio_"].iter().any(|p| name.starts_with(p)) { offered.contains(&name) } else { cat.has(name) }, &|k| super::prompts::part(conn, &md::key(k)))
 }
 
 /// The PDF 工具箱's line: only the tools this reply has (`has`); none of them, no line.
@@ -718,6 +718,25 @@ fn word_line(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> String {
     format!("\n  {read}file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。段落编号一律是文件里的物理位置。{write}{pages}")
 }
 
+/// What this reply has for the pictures and the recordings attached (`has`): a line each, no skill's of their own.
+fn media_lines(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> String {
+    let make = |engine: &str| {
+        let writes = carded_names(cat, engine, has);
+        if writes.is_empty() { String::new() } else { format!("出新文件用 {}（原件不动）：存到桌面，用户能一键撤销；用户在对话里明确说了文件夹才写 folder。", writes.join("、")) }
+    };
+    let named = |tools: &[(&str, &'static str)]| tools.iter().filter(|(n, _)| has(n)).map(|(_, t)| *t).collect::<Vec<_>>().join("，");
+    let mut s = String::new();
+    let looks = named(&[("image_ocr", "image_ocr 在本机取图里的字"), ("image_find", "image_find 在图里找字"), ("image_crop", "image_crop 放大看局部"), ("image_info", "image_info 看尺寸、拍摄信息和 AI 生成标识")]);
+    if !looks.is_empty() {
+        s.push_str(&format!("\n- 图片（image_*）：{looks}。file 写附件的文件名。{}", make("image")));
+    }
+    let hears = named(&[("audio_info", "audio_info 看时长和有没有转好的逐字稿"), ("audio_transcribe", "audio_transcribe 在本机转成逐字稿（不花钱；长的一次转不完，照结果说的接着调）"), ("audio_read", "audio_read 读逐字稿"), ("audio_find", "audio_find 在逐字稿里找")]);
+    if !hears.is_empty() {
+        s.push_str(&format!("\n- 录音、视频和字幕（audio_*）：{hears}。file 写附件的文件名。{}", make("audio")));
+    }
+    s
+}
+
 /// `instructions` with the engine tools this reply has (`has`: by name) and the SKILL.md of each (`skill_md`: by key).
 /// Each skill: its name and tool, when to use it, how (its body, indented); then what the program adds.
 pub fn instructions_with(skills: &[&Skill], forced: &[String], has: &dyn Fn(&str) -> bool, skill_md: &dyn Fn(&str) -> String) -> String {
@@ -763,6 +782,7 @@ pub fn instructions_with(skills: &[&Skill], forced: &[String], has: &dyn Fn(&str
             s.push_str("\n  知识库里的 PDF 要读整篇、按字找、看某一页时用 pdf_*（file 写 files 列出的路径）。");
         }
     }
+    s.push_str(&media_lines(&cat, has));
     let qbank: Vec<String> = skills.iter().filter_map(|sk| qbank::value_of(sk.key).and_then(|v| qbank::category(v).map(|c| format!("category={v} {c}")))).collect();
     if !qbank.is_empty() {
         s.push_str(&format!("\n- 题库（{}：{}）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。", qbank::TOOL, qbank.join("、")));

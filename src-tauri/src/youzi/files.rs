@@ -1,8 +1,10 @@
 //! Files the user adds (attachments; the 知识库's Inbox keeps them too, knowledge.rs):
-//! - Formats: .txt / .text (any encoding the engine's decoding knows: UTF-8, UTF-16, GBK, Big5…), .md / .markdown, .pdf (engine-pdf; pages with
+//! - Formats: .txt / .text (any encoding the engine's decoding knows: UTF-8, UTF-16, GBK, Big5…), subtitles (.srt, .vtt: as text), .md / .markdown, .pdf (engine-pdf; pages with
 //!   text — a scanned PDF is refused); Word, PowerPoint, Excel / CSV, images and saved web
 //!   pages (office.rs). Only a regular file the user chose (no folders, no symlinks), at most 200 MB,
 //!   with some text (images have none).
+//! - Recordings and videos (`recording_type`), at most 4 GB: never read into memory. The copy is cloned (`take`:
+//!   `std::fs::copy` is an APFS clone on the same disk) and has no text here: the engine's audio_* tools get its path.
 //! - Adding copies the bytes into youzi-files/ (random name, never overwriting) and extracts the text
 //!   once into segments: a PDF page, or a Markdown section, each at most 6000 characters. The same
 //!   bytes are stored once (sha256) while that copy is intact. Storing is not undoable (it only adds
@@ -18,6 +20,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const MAX_BYTES: u64 = 200 * 1024 * 1024;
+/// A recording's or video's (the engine's own limit).
+const MAX_RECORDING: u64 = 4 * 1024 * 1024 * 1024;
 const SEGMENT_CHARS: usize = 6000;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -25,7 +29,7 @@ const SEGMENT_CHARS: usize = 6000;
 pub struct FileInfo {
     pub id: i64,
     pub name: String,
-    /// PDF | Markdown | 文本 | Word | PowerPoint | Excel | CSV | 图片 | 网页
+    /// PDF | Markdown | 文本 | Word | PowerPoint | Excel | CSV | 图片 | 录音 | 视频 | 网页
     pub format: &'static str,
     /// PDF pages / PowerPoint slides.
     pub page_count: Option<i64>,
@@ -81,6 +85,8 @@ fn format_of(media: &str, url: bool) -> &'static str {
         "text/csv" => "CSV",
         m if m.contains("spreadsheet") || m == "application/vnd.ms-excel" => "Excel",
         m if m.starts_with("image/") => "图片",
+        m if m.starts_with("audio/") => "录音",
+        m if m.starts_with("video/") => "视频",
         _ => "文本",
     }
 }
@@ -94,19 +100,88 @@ pub fn is_image(media: &str) -> bool {
     media.starts_with("image/")
 }
 
+/// A recording's or video's media type by its extension (what the engine's audio_* tools read).
+fn recording_type(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "m4a" | "m4b" => "audio/mp4",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "aac" => "audio/aac",
+        "flac" => "audio/flac",
+        "aif" | "aiff" | "aifc" => "audio/aiff",
+        "caf" => "audio/x-caf",
+        "amr" => "audio/amr",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        _ => return None,
+    })
+}
+
+/// A recording or video, by its extension / its stored media type.
+pub fn is_recording(ext: &str) -> bool {
+    recording_type(ext).is_some()
+}
+pub fn is_recording_media(media: &str) -> bool {
+    media.starts_with("audio/") || media.starts_with("video/")
+}
+
+pub fn is_subtitles(ext: &str) -> bool {
+    matches!(ext, "srt" | "vtt")
+}
+
 // ---------- preparing ----------
+
+/// What `store` keeps: bytes to write, or a recording's copy already in the folder (`take`).
+#[derive(Debug, Clone)]
+pub enum Content {
+    Bytes(Vec<u8>),
+    Placed(PathBuf),
+}
 
 #[derive(Debug, Clone)]
 pub struct Prepared {
     pub name: String,
     pub ext: String,
     pub media_type: &'static str,
-    pub data: Vec<u8>,
+    pub data: Content,
     pub sha256: String,
     pub page_count: Option<i64>,
     pub segments: Vec<Segment>,
     pub row_count: Option<i64>,
     pub source_url: Option<String>,
+}
+
+/// A file the user chose, for `store` into `dir` (slow for a big one: call off the main thread).
+fn chosen(path: &Path, dir: &Path) -> Result<Prepared, String> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    match recording_type(&ext) {
+        Some(media_type) => take(path, ext, media_type, dir),
+        None => prepare(path),
+    }
+}
+
+/// A recording's copy put into `dir`: cloned, never read whole.
+fn take(path: &Path, ext: String, media_type: &'static str, dir: &Path) -> Result<Prepared, String> {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).ok_or("请选择一个文件")?;
+    let len = regular(path, MAX_RECORDING, "4 GB")?;
+    if len == 0 {
+        return Err("文件是空的".into());
+    }
+    folder(dir)?;
+    let target = dir.join(random_name(&ext));
+    let copied = (|| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::copy(path, &target)?;
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))?;
+        super::pdf::sha256_file(&target)
+    })();
+    match copied {
+        Ok(sha256) => Ok(Prepared { name, ext, media_type, data: Content::Placed(target), sha256, page_count: None, segments: vec![], row_count: None, source_url: None }),
+        Err(e) => {
+            let _ = std::fs::remove_file(&target); // the fresh copy, never the user's file
+            Err(format!("没能保存文件副本：{e}"))
+        }
+    }
 }
 
 /// Reads and extracts a file the user chose (slow for a big PDF: call off the main thread). A scan, or a
@@ -144,21 +219,27 @@ fn pictures_only(path: &Path) -> Option<Prepared> {
         _ => return None,
     };
     let segments = vec![Segment { ordinal: 0, page_start: page_count.map(|_| 1), page_end: page_count, heading: None, content }];
-    Some(Prepared { name, ext, media_type, sha256: super::pdf::sha256_hex(&data), data, page_count, segments, row_count: None, source_url: None })
+    Some(Prepared { name, ext, media_type, sha256: super::pdf::sha256_hex(&data), data: Content::Bytes(data), page_count, segments, row_count: None, source_url: None })
 }
 
 /// A PDF without a text layer (a scan): the knowledge base lists it by name only, like an image.
 pub const SCANNED_PDF: &str = "PDF 没有可提取的文字，可能是扫描版；请先转换成带文字的 PDF";
 
-/// A file's bytes: a regular file (no folder, no symlink), at most 200 MB, not empty.
-pub fn checked_bytes(path: &Path) -> Result<Vec<u8>, String> {
+/// A regular file (no folder, no symlink) of at most `max` bytes: how many it has.
+fn regular(path: &Path, max: u64, shown: &str) -> Result<u64, String> {
     let meta = std::fs::symlink_metadata(path).map_err(|_| "文件不存在或没有读取权限".to_string())?;
     if !meta.file_type().is_file() {
         return Err("请选择普通文件，不能添加文件夹或符号链接".into());
     }
-    if meta.len() > MAX_BYTES {
-        return Err("文件太大了（超过 200 MB）".into());
+    if meta.len() > max {
+        return Err(format!("文件太大了（超过 {shown}）"));
     }
+    Ok(meta.len())
+}
+
+/// A file's bytes: a regular file, at most 200 MB, not empty.
+pub fn checked_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    regular(path, MAX_BYTES, "200 MB")?;
     let data = std::fs::read(path).map_err(|e| format!("无法读取文件：{e}"))?;
     if data.is_empty() {
         return Err("文件是空的，没有可以读取的文字".into());
@@ -172,7 +253,7 @@ pub fn read(path: &Path, whole_tables: bool) -> Result<Prepared, String> {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).ok_or("请选择一个文件")?;
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let media_type = match ext.as_str() {
-        "txt" | "text" => "text/plain",
+        "txt" | "text" | "srt" | "vtt" => "text/plain",
         "md" | "markdown" => "text/markdown",
         "pdf" => "application/pdf",
         "docx" => DOCX,
@@ -182,7 +263,7 @@ pub fn read(path: &Path, whole_tables: bool) -> Result<Prepared, String> {
         "xls" => "application/vnd.ms-excel",
         "ods" => "application/vnd.oasis.opendocument.spreadsheet",
         "csv" | "tsv" => "text/csv",
-        e => super::office::image_type(e).ok_or("只支持文本、Markdown、PDF、Word、PowerPoint、Excel、CSV 和图片")?,
+        e => super::office::image_type(e).ok_or("只支持文本、Markdown、PDF、Word、PowerPoint、Excel、CSV、图片、录音和视频")?,
     };
     let data = checked_bytes(path)?;
     let mut row_count = None;
@@ -232,7 +313,7 @@ pub fn read(path: &Path, whole_tables: bool) -> Result<Prepared, String> {
         }
         (None, split_text(&text, media_type == "text/markdown"))
     };
-    Ok(Prepared { name, ext, media_type, sha256: super::pdf::sha256_hex(&data), data, page_count, segments, row_count, source_url: None })
+    Ok(Prepared { name, ext, media_type, sha256: super::pdf::sha256_hex(&data), data: Content::Bytes(data), page_count, segments, row_count, source_url: None })
 }
 
 /// A pasted image (⌘V): only images; named by the page.
@@ -242,7 +323,7 @@ pub fn prepare_image(name: &str, data: Vec<u8>) -> Result<Prepared, String> {
     if data.is_empty() || data.len() as u64 > MAX_BYTES {
         return Err("图片是空的或太大了".into());
     }
-    Ok(Prepared { name: name.to_string(), ext, media_type, sha256: super::pdf::sha256_hex(&data), data, page_count: None, segments: vec![], row_count: None, source_url: None })
+    Ok(Prepared { name: name.to_string(), ext, media_type, sha256: super::pdf::sha256_hex(&data), data: Content::Bytes(data), page_count: None, segments: vec![], row_count: None, source_url: None })
 }
 
 /// A saved web page: its article as Markdown is the copy.
@@ -250,7 +331,7 @@ pub fn prepare_web(url: &str, title: &str, text: &str) -> Prepared {
     let host = url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or(url).trim_start_matches("www.");
     let name = if title.trim().is_empty() { host.to_string() } else { title.trim().chars().take(80).collect::<String>() };
     let data = text.as_bytes().to_vec();
-    Prepared { name, ext: "md".into(), media_type: "text/markdown", sha256: super::pdf::sha256_hex(&data), data, page_count: None, segments: split_text(text, true), row_count: None, source_url: Some(url.to_string()) }
+    Prepared { name, ext: "md".into(), media_type: "text/markdown", sha256: super::pdf::sha256_hex(&data), data: Content::Bytes(data), page_count: None, segments: split_text(text, true), row_count: None, source_url: Some(url.to_string()) }
 }
 
 /// A text file's words, whatever it was saved as: the engine's decoding (a BOM, UTF-8, UTF-16, else guessed: GBK, Big5,
@@ -347,7 +428,8 @@ pub fn path_of(conn: &Connection, dir: &Path, id: i64) -> Result<PathBuf, String
     }
 }
 
-/// Stores a prepared file (reusing an intact copy of the same bytes). Returns its id.
+/// Stores a prepared file (reusing an intact copy of the same bytes; a recording's by its size, not read again under
+/// the database's lock). Returns its id.
 pub fn store(conn: &Connection, dir: &Path, p: &Prepared) -> Result<i64, String> {
     let same: Vec<i64> = {
         let mut st = conn.prepare("SELECT id FROM artifacts WHERE sha256 = ?1 AND deleted_at IS NULL ORDER BY id").map_err(err)?;
@@ -356,27 +438,38 @@ pub fn store(conn: &Connection, dir: &Path, p: &Prepared) -> Result<i64, String>
     };
     for id in same {
         if let Ok(path) = path_of(conn, dir, id) {
-            if std::fs::read(&path).is_ok_and(|b| super::pdf::sha256_hex(&b) == p.sha256) {
-                return Ok(id);
+            match &p.data {
+                Content::Bytes(_) if std::fs::read(&path).is_ok_and(|b| super::pdf::sha256_hex(&b) == p.sha256) => return Ok(id),
+                Content::Placed(placed) if std::fs::metadata(&path).ok().map(|m| m.len()) == std::fs::metadata(placed).ok().map(|m| m.len()) => {
+                    let _ = std::fs::remove_file(placed);
+                    return Ok(id);
+                }
+                _ => {}
             }
         }
     }
-    folder(dir)?;
-    let file_name = random_name(&p.ext);
-    let target = dir.join(&file_name);
-    let write = || -> std::io::Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&target)?;
-        f.write_all(&p.data)?;
-        f.sync_all()
+    let (target, byte_count) = match &p.data {
+        Content::Placed(placed) => (placed.clone(), std::fs::metadata(placed).map_err(|e| format!("没能保存文件副本：{e}"))?.len()),
+        Content::Bytes(data) => {
+            folder(dir)?;
+            let target = dir.join(random_name(&p.ext));
+            let write = || -> std::io::Result<()> {
+                use std::os::unix::fs::OpenOptionsExt;
+                let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&target)?;
+                f.write_all(data)?;
+                f.sync_all()
+            };
+            write().map_err(|e| format!("没能保存文件副本：{e}"))?;
+            (target, data.len() as u64)
+        }
     };
-    write().map_err(|e| format!("没能保存文件副本：{e}"))?;
+    let file_name = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let saved = (|| {
         let tx = Tx::begin(conn)?;
         let chars: i64 = p.segments.iter().map(|s| s.content.chars().count() as i64).sum();
         tx.execute(
             "INSERT INTO artifacts (display_name, file_name, media_type, byte_count, sha256, page_count, text_chars, row_count, source_url) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![p.name, file_name, p.media_type, p.data.len() as i64, p.sha256, p.page_count, chars, p.row_count, p.source_url],
+            params![p.name, file_name, p.media_type, byte_count as i64, p.sha256, p.page_count, chars, p.row_count, p.source_url],
         )
         .map_err(err)?;
         let id = tx.last_insert_rowid();
@@ -479,10 +572,10 @@ pub fn attachments_of(conn: &Connection, message_id: i64) -> Result<Vec<FileInfo
 #[tauri::command]
 pub async fn youzi_import_file(app: tauri::AppHandle, path: String) -> Result<FileInfo, String> {
     use tauri::Manager;
-    let p = PathBuf::from(&path);
-    let prepared = tauri::async_runtime::spawn_blocking(move || prepare(&p)).await.map_err(|e| e.to_string())??;
     let st = app.state::<crate::AppState>();
     let dir = st.youzi.files_dir().to_path_buf();
+    let (p, d) = (PathBuf::from(&path), dir.clone());
+    let prepared = tauri::async_runtime::spawn_blocking(move || chosen(&p, &d)).await.map_err(|e| e.to_string())??;
     st.youzi.with_db(|c| {
         let id = store(c, &dir, &prepared)?;
         remember_source(c, id, Path::new(&path))?;
@@ -566,12 +659,13 @@ pub async fn youzi_import_web(app: tauri::AppHandle, url: String) -> Result<File
 pub async fn web_page(app: &tauri::AppHandle, url: &str) -> Result<(String, String, String), String> {
     use tauri::Manager;
     let url = clean_url(url)?;
-    let (title, text) = if app.state::<crate::AppState>().youzi.mode == super::Mode::Mock {
+    let mode = app.state::<crate::AppState>().youzi.mode;
+    let (title, text) = if mode == super::Mode::Mock {
         mock_page(&url)
     } else {
         let (html, kind) = fetch_page(&url).await?;
         let u = url.clone();
-        tauri::async_runtime::spawn_blocking(move || super::office::web_article(&html, &u, &kind)).await.map_err(|e| e.to_string())??
+        tauri::async_runtime::spawn_blocking(move || super::office::web_article(&html, &u, &kind, mode)).await.map_err(|e| e.to_string())??
     };
     Ok((url, title, text))
 }
@@ -602,7 +696,8 @@ pub mod tests {
     pub fn add(c: &Connection, dir: &Path, name: &str, bytes: &[u8]) -> i64 {
         let src = dir.join("src");
         std::fs::create_dir_all(&src).unwrap();
-        store(c, &dir.join("files"), &prepare(&temp_file(&src, name, bytes)).unwrap()).unwrap()
+        let files = dir.join("files");
+        store(c, &files, &chosen(&temp_file(&src, name, bytes), &files).unwrap()).unwrap()
     }
 
     /// A zip of (name, text) entries, stored (what .pptx / .xlsx are).
@@ -750,6 +845,62 @@ pub mod tests {
         std::fs::remove_file(path_of(&c, &dir.join("files"), a).unwrap()).unwrap();
         let b = add(&c, &dir, "笔记.md", b"# Hi\ntext");
         assert_ne!(a, b);
+    }
+
+    /// A recording is cloned, never read whole: 200 MB doesn't bind it, 4 GB does; the same one is kept once.
+    #[test]
+    fn a_recording_is_cloned_and_kept_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let c = memory_db();
+        let dir = crate::db::tests::temp_dir("youzi-recording");
+        let files = dir.join("files");
+        // (sparse: 300 MB on no disk; a few real bytes, so there is something to share)
+        let src = temp_file(&dir, "周会.m4a", &vec![7u8; 1 << 20]);
+        std::fs::OpenOptions::new().write(true).open(&src).unwrap().set_len(300 << 20).unwrap();
+        let p = chosen(&src, &files).unwrap();
+        assert_eq!((format_of(p.media_type, false), p.segments.len()), ("录音", 0));
+        let id = store(&c, &files, &p).unwrap();
+        let kept = path_of(&c, &files, id).unwrap();
+        assert_eq!((std::fs::metadata(&kept).unwrap().len(), std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777), (300 << 20, 0o600));
+        if let Some(info) = crate::youzi::assistants::janitor::system::clone_info(&kept) {
+            assert!(info.shared && info.private < 1 << 20, "not a clone: {info:?}");
+        }
+        assert_eq!(store(&c, &files, &chosen(&src, &files).unwrap()).unwrap(), id);
+        assert_eq!(std::fs::read_dir(&files).unwrap().count(), 1);
+        // a video too; over 4 GB, empty, or a link: refused, nothing left behind
+        let video = temp_file(&dir, "讲座.MOV", b"moov");
+        assert_eq!(format_of(chosen(&video, &files).unwrap().media_type, false), "视频");
+        let n = std::fs::read_dir(&files).unwrap().count();
+        let big = temp_file(&dir, "很长.mp4", b"x");
+        std::fs::OpenOptions::new().write(true).open(&big).unwrap().set_len(MAX_RECORDING + 1).unwrap();
+        assert!(chosen(&big, &files).unwrap_err().contains("4 GB"));
+        assert!(chosen(&temp_file(&dir, "空.wav", b""), &files).unwrap_err().contains("空的"));
+        std::os::unix::fs::symlink(&src, dir.join("链接.m4a")).unwrap();
+        assert!(chosen(&dir.join("链接.m4a"), &files).unwrap_err().contains("符号链接"));
+        assert_eq!(std::fs::read_dir(&files).unwrap().count(), n);
+    }
+
+    /// Subtitles are text; the picture kinds models don't take are sent as JPEG, an SVG as PNG.
+    #[test]
+    fn subtitles_and_the_other_picture_kinds() {
+        let dir = crate::db::tests::temp_dir("youzi-kinds");
+        for name in ["会.srt", "会.vtt"] {
+            let p = prepare(&temp_file(&dir, name, "1\n00:00:01,000 --> 00:00:02,000\n先说分工\n".as_bytes())).unwrap();
+            assert!(format_of(p.media_type, false) == "文本" && p.segments[0].content.contains("先说分工"), "{name}");
+        }
+        let png = temp_file(&dir, "a.png", &super::super::office::tests_png());
+        for (ext, format, sent) in [("avif", "avif", "image/jpeg"), ("tiff", "tiff", "image/jpeg"), ("bmp", "bmp", "image/jpeg"), ("heic", "heic", "image/jpeg")] {
+            let out = dir.join(format!("a.{ext}"));
+            let made = std::process::Command::new("/usr/bin/sips").args(["-s", "format", format]).arg(&png).arg("--out").arg(&out).output().unwrap();
+            assert!(made.status.success() && out.is_file(), "{ext}: {made:?}");
+            let p = prepare(&out).unwrap();
+            assert_eq!((format_of(p.media_type, false), p.segments.len()), ("图片", 0), "{ext}");
+            assert_eq!(super::super::office::image_for_model(&out, p.media_type, &dir.join("tmp")).unwrap().0, sent, "{ext}");
+        }
+        let svg = temp_file(&dir, "a.svg", br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#f00"/></svg>"##);
+        let p = prepare(&svg).unwrap();
+        let (media, data) = super::super::office::image_for_model(&svg, p.media_type, &dir.join("tmp")).unwrap();
+        assert_eq!((format_of(p.media_type, false), media.as_str(), data.starts_with("iVBOR")), ("图片", "image/png", true));
     }
 
     /// A table stored before youzi v56 is cut again the first time it is read (physical row numbers, no pomelo_table);

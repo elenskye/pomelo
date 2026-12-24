@@ -94,6 +94,15 @@ pub fn directory(defs: &[Value]) -> String {
     lines.into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
+/// An engine's tools given at once with an attachment of its kind (`<engine>_<this>`); its others are in the directory.
+pub fn with_attachment(engine: &str) -> &'static [&'static str] {
+    match engine {
+        "image" => &["info", "ocr", "find", "crop"],
+        "audio" => &["info", "read", "find", "transcribe"],
+        _ => &["read", "find", "outline"],
+    }
+}
+
 pub fn page_tools(module: &str) -> &[&str] {
     match module {
         "todo" => &["pomelo_todo", "pomelo_write_task"],

@@ -43,11 +43,33 @@ pub fn mock_calls(question: &str, system: &str) -> Vec<(&'static str, Value)> {
         let file = file.as_str();
         let page: Option<u64> = q.split_once(file).and_then(|(_, r)| r.split_once('页')).map(|(b, _)| b.chars().filter(char::is_ascii_digit).collect::<String>()).and_then(|d| d.parse().ok());
         match (q.split_once('「').and_then(|(_, r)| r.split_once('」')).map(|(t, _)| t.to_string()), page) {
-            _ if q.contains("标题改成") => out.push(("pdf_edit", json!({ "file": file, "plan": { "info": { "title": mock_to(&q).unwrap_or_default() } } }))),
+            _ if q.contains("标题改成") => out.push(("pdf_edit", json!({ "file": file, "info": { "title": mock_to(&q).unwrap_or_default() } }))),
             (_, Some(p)) if q.contains("拆出") => out.push(("pdf_split", json!({ "file": file, "pages": [p] }))),
             (Some(query), _) => out.push(("pdf_find", json!({ "file": file, "query": query }))),
             (None, Some(p)) => out.push(("pdf_read", json!({ "file": file, "pages": [p] }))),
             _ => out.push(("pdf_info", json!({ "file": file }))),
+        }
+    }
+    // pictures and recordings (the engine's, offered with one attached): 「把 照片.jpg 转成 PNG」 and 「把 会议.m4a 的前
+    // 10 秒截出来」 make a new file, 「会议.m4a 转成文字」 transcribes, else what the file is
+    for file in words(&q) {
+        let e = crate::youzi::drafts::ext(&file);
+        if crate::youzi::files::is_recording(&e) {
+            out.push(if q.contains("截出") {
+                ("audio_prep", json!({ "file": file, "start": "0", "end": "10" }))
+            } else if q.contains("转成文字") {
+                ("audio_transcribe", json!({ "file": file }))
+            } else {
+                ("audio_info", json!({ "file": file }))
+            });
+        } else if crate::youzi::office::image_type(&e).is_some() {
+            out.push(if e == "svg" && q.contains("PNG") {
+                ("image_render_svg", json!({ "file": file }))
+            } else if q.contains("PNG") {
+                ("image_prep", json!({ "file": file, "format": "png" }))
+            } else {
+                ("image_ocr", json!({ "file": file }))
+            });
         }
     }
     // 文本工具箱 (the engine's txt_*): 「把 周报.md 里「A」改成 B」 changes it (txt_edit), else it's read
@@ -72,7 +94,7 @@ pub fn mock_calls(question: &str, system: &str) -> Vec<(&'static str, Value)> {
         let cell = q.split_once(file).and_then(|(_, r)| r.split_whitespace().find(|w| w.len() >= 2 && w.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && w[1..].chars().all(|c| c.is_ascii_digit())));
         let to = mock_to(&q);
         match (cell, to) {
-            (Some(cell), Some(value)) => out.push(("excel_edit", json!({ "file": file, "changes": [{ "cell": cell, "value": value }] }))),
+            (Some(cell), Some(value)) => out.push(("excel_edit", json!({ "file": file, "ops": [{ "action": "set_cell", "cell": cell, "value": value }] }))),
             _ => out.push(("excel_read", json!({ "file": file }))),
         }
     }

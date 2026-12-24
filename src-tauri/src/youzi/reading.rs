@@ -27,6 +27,8 @@ pub enum Kind {
     Excerpt,
     /// An attached image (or one chosen as 资料): no text; chat.rs says whether this model sees it.
     Image,
+    /// An attached recording or video: no text; the engine's audio_* tools read it.
+    Recording,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +97,9 @@ pub fn earlier_names(sources: &[Source]) -> Vec<String> {
     out
 }
 
+/// What a recording says of itself.
+const RECORDING: &str = "（没有文字：file 写这个名字，audio_info 看有没有转好的逐字稿，有就用 audio_read 读，没有先用 audio_transcribe 转。没有这些工具时，在回答开头说明听不了。）";
+
 const EARLIER: &str = "（之前已经提供过，不是这次新加的；只在和这个问题有关时参考，不用重新介绍）";
 
 /// The question followed by all the material, grouped by where it came from.
@@ -106,6 +111,7 @@ pub fn prompt(question: &str, sources: &[Source]) -> String {
     let mut n = 0;
     let earlier_files = format!("以下是这段对话前面的问题附过的附件{EARLIER}：");
     let earlier_images = format!("前面的问题还附过这些图片{EARLIER}：");
+    let earlier_recordings = format!("前面的问题还附过这些录音或视频{EARLIER}：");
     for (kind, earlier, intro) in [
         (Kind::Attachment, false, "以下是用户这次附上的附件："),
         (Kind::Attachment, true, earlier_files.as_str()),
@@ -113,6 +119,8 @@ pub fn prompt(question: &str, sources: &[Source]) -> String {
         (Kind::Excerpt, false, "以下是按问题从附件和资料里挑出的段落（资料太长，没有全部放进来）："),
         (Kind::Image, false, "用户这次附上了这些图片："),
         (Kind::Image, true, earlier_images.as_str()),
+        (Kind::Recording, false, "用户这次附上了这些录音或视频："),
+        (Kind::Recording, true, earlier_recordings.as_str()),
     ] {
         let items: Vec<String> = sources
             .iter()
@@ -165,8 +173,13 @@ pub fn sources(conn: &Connection, earlier: &[i64], attachments: &[i64], passages
     let add = |out: &mut Vec<Source>, kind: Kind, id: i64| -> Result<(), String> {
         let f = files::usable(conn, id)?;
         let earlier = kind == Kind::Attachment && !attachments.contains(&id);
-        if files::is_image(&files::media_of(conn, id)?) {
+        let media = files::media_of(conn, id)?;
+        if files::is_image(&media) {
             out.push(Source { kind: Kind::Image, artifact: id, ordinal: 0, label: f.name, content: String::new(), kb: None, earlier });
+            return Ok(());
+        }
+        if files::is_recording_media(&media) {
+            out.push(Source { kind: Kind::Recording, artifact: id, ordinal: 0, label: f.name, content: RECORDING.into(), kb: None, earlier });
             return Ok(());
         }
         let segs = files::segments(conn, id)?;

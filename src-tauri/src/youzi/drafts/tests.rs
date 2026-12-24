@@ -63,22 +63,22 @@ pub fn sample_xlsx() -> Vec<u8> {
     zipped(&[("[Content_Types].xml", types), ("_rels/.rels", root), ("xl/workbook.xml", workbook), ("xl/_rels/workbook.xml.rels", rels), ("xl/worksheets/sheet1.xml", sheet1), ("xl/worksheets/sheet2.xml", sheet2), ("xl/sharedStrings.xml", strings), ("xl/styles.xml", styles), ("xl/calcChain.xml", r#"<calcChain xmlns="x"><c r="B6" i="1"/></calcChain>"#)])
 }
 
-fn who() -> Who {
+pub(super) fn who() -> Who {
     enginekit::app_and_ledger(crate::youzi::Mode::Mock)
 }
 
-struct Bench {
-    c: Connection,
-    cat: Catalog,
-    dir: crate::db::tests::TempDir,
-    run: i64,
-    files: Vec<Editable>,
-    draft: Draft,
-    place: Place,
+pub(super) struct Bench {
+    pub(super) c: Connection,
+    pub(super) cat: Catalog,
+    pub(super) dir: crate::db::tests::TempDir,
+    pub(super) run: i64,
+    pub(super) files: Vec<Editable>,
+    pub(super) draft: Draft,
+    pub(super) place: Place,
 }
 
 /// A reply (its run), the question's workbook 「预算.xlsx」 (`bytes`, as `name`) it may change.
-fn bench(tag: &str, name: &str, bytes: &[u8]) -> Option<Bench> {
+pub(super) fn bench(tag: &str, name: &str, bytes: &[u8]) -> Option<Bench> {
     let cat = enginekit::carding_for_tests()?;
     let c = memory_db();
     let dir = crate::db::tests::temp_dir(&format!("drafts-{tag}"));
@@ -91,7 +91,7 @@ fn bench(tag: &str, name: &str, bytes: &[u8]) -> Option<Bench> {
 }
 
 /// A bench whose file 柚子 writes itself.
-fn direct(tag: &str, name: &str, bytes: &[u8]) -> Option<Bench> {
+pub(super) fn direct(tag: &str, name: &str, bytes: &[u8]) -> Option<Bench> {
     let mut b = bench(tag, name, bytes)?;
     b.place = Place::test(&b.dir);
     Some(b)
@@ -99,24 +99,24 @@ fn direct(tag: &str, name: &str, bytes: &[u8]) -> Option<Bench> {
 
 impl Bench {
     /// One write call as chat.rs runs it: the text for the model, whether the card changed.
-    fn propose(&mut self, tool: &str, args: Value) -> Result<(String, bool), String> {
+    pub(super) fn propose(&mut self, tool: &str, args: Value) -> Result<(String, bool), String> {
         let plan = plan(&self.c, &self.draft, &self.files, tool, &args, &self.place, &self.cat)?;
         // the question's files (what a new file is made from), this reply's draft over them
         let mut allowed: Vec<Allowed> = self.files.iter().map(|f| Allowed { id: f.name.clone(), path: PathBuf::from(&f.path), artifact: None, kb: None }).collect();
         self.draft.over(&mut allowed);
         match call(&self.cat, &plan, &allowed, who(), &|| false)? {
-            Called::Done(out) => settle(&self.c, &mut self.draft, &plan, &allowed, &out),
+            Called::Done(out) => settle(&self.c, &mut self.draft, &plan, &allowed, &out, &self.cat),
             Called::Failed(e) => Err(e.message),
             Called::Quote { .. } => Err("quote".into()),
         }
     }
 
-    fn card(&self) -> FileEdit {
+    pub(super) fn card(&self) -> FileEdit {
         work::edit_of(&self.c, self.run).unwrap().expect("a card")
     }
 
     /// Writes the card with these items ticked (new workbook: saved in the bench's folder).
-    fn write(&self, positions: &[i64]) -> Result<FileEdit, String> {
+    pub(super) fn write(&self, positions: &[i64]) -> Result<FileEdit, String> {
         let job = job(&self.c, self.run, positions)?.expect("an engine card");
         let made = replay(&self.cat, &job, who(), &|| false);
         let folder = self.dir.display().to_string();
@@ -124,11 +124,11 @@ impl Bench {
     }
 
     /// The reply's end.
-    fn land(&self) -> Option<FileEdit> {
+    pub(super) fn land(&self) -> Option<FileEdit> {
         land(&self.c, &self.place, &self.draft).unwrap()
     }
 
-    fn undo(&self, force: bool) -> Result<fileundo::Undone, String> {
+    pub(super) fn undo(&self, force: bool) -> Result<fileundo::Undone, String> {
         let u = fileundo::undoable(&self.c, self.run)?;
         let done = self.place.undo(&u, force)?;
         if done == fileundo::Undone::Done {
@@ -137,22 +137,22 @@ impl Bench {
         Ok(done)
     }
 
-    fn all(&self) -> Vec<i64> {
+    pub(super) fn all(&self) -> Vec<i64> {
         self.card().items.iter().map(|i| i.position).collect()
     }
 
-    fn original(&self) -> Vec<u8> {
+    pub(super) fn original(&self) -> Vec<u8> {
         std::fs::read(&self.files[0].path).unwrap()
     }
 }
 
 /// A sheet read back by engine-excel: (its values, its formulas) — the same sheet twice, as `value` and `formula` read it.
-fn sheet(bytes: &[u8], name: &str) -> (engine_excel::Sheet, engine_excel::Sheet) {
+pub(super) fn sheet(bytes: &[u8], name: &str) -> (engine_excel::Sheet, engine_excel::Sheet) {
     let s = engine_excel::Book::open(bytes, &engine_excel::Open::new("x.xlsx")).unwrap().sheet(name).unwrap();
     (s.clone(), s)
 }
 
-fn value(s: &engine_excel::Sheet, row: u32, col: u32) -> Data {
+pub(super) fn value(s: &engine_excel::Sheet, row: u32, col: u32) -> Data {
     s.cell(col, row).map_or(Data::Empty, |c| c.value.clone())
 }
 
@@ -164,14 +164,14 @@ fn formula(s: &engine_excel::Sheet, row: u32, col: u32) -> String {
 fn a_cell_and_a_row_into_the_card_then_written() {
     let Some(mut b) = bench("one", "预算.xlsx", &sample_xlsx()) else { return };
     let before = b.original();
-    let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "预算 表", "cell": "B3", "value": "3200" }], "add_rows": [{ "sheet": "预算 表", "after": 5, "rows": [["电话", "50"]] }] })).unwrap();
+    let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "set_cell", "sheet": "预算 表", "cell": "B3", "value": "3200" }, { "action": "add_rows", "sheet": "预算 表", "after_row": 5, "data": [["电话", "50"]] }] })).unwrap();
     assert!(carded && text.contains("放进确认卡片") && text.contains("「预算.xlsx」") && !text.contains(&b.files[0].path), "{text}");
     // nothing written yet
     assert_eq!(b.original(), before);
     let card = b.card();
     assert_eq!((card.kind.as_str(), card.state.as_str(), card.total), ("excel", "pending", 1));
     assert!(card.items.iter().all(|i| i.step == Some(1) && !i.locked), "{:?}", card.items);
-    assert!(card.items.iter().any(|i| i.op.as_deref() == Some("changes") && i.at.as_deref() == Some("B3") && i.after == "3200"));
+    assert!(card.items.iter().any(|i| i.op.as_deref() == Some("set_cell") && i.at.as_deref() == Some("B3") && i.after == "3200"));
     let follow = card.items.iter().find(|i| i.follow).expect("the total's range follows the new row");
     assert_eq!(follow.op.as_deref(), Some("add_rows"));
     // the JSON the page gets: the old fields and the new ones
@@ -198,9 +198,9 @@ fn a_cell_and_a_row_into_the_card_then_written() {
 #[test]
 fn a_second_step_uses_the_first_steps_rows_and_only_the_last_can_be_unticked() {
     let Some(mut b) = bench("two", "预算.xlsx", &sample_xlsx()) else { return };
-    b.propose("excel_edit", json!({ "file": "预算.xlsx", "add_rows": [{ "sheet": "预算 表", "after": 5, "rows": [["电话", "50"]] }] })).unwrap();
+    b.propose("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "add_rows", "sheet": "预算 表", "after_row": 5, "data": [["电话", "50"]] }] })).unwrap();
     // row 6 is the new one after step 1
-    let (text, carded) = b.propose("excel_format", json!({ "file": "预算.xlsx", "cells": [{ "sheet": "预算 表", "range": "A6:B6", "bold": true }, { "sheet": "预算 表", "range": "A7:B7", "italic": true }] })).unwrap();
+    let (text, carded) = b.propose("excel_format", json!({ "file": "预算.xlsx", "ops": [{ "action": "format_cells", "sheet": "预算 表", "range": "A6:B6", "bold": true }, { "action": "format_cells", "sheet": "预算 表", "range": "A7:B7", "italic": true }] })).unwrap();
     assert!(carded, "{text}");
     let card = b.card();
     assert_eq!(card.total, 2);
@@ -225,7 +225,7 @@ fn a_second_step_uses_the_first_steps_rows_and_only_the_last_can_be_unticked() {
     assert!(sheet1.contains("r=\"A6\""));
 }
 
-fn unzip(bytes: &[u8], part: &str) -> Vec<u8> {
+pub(super) fn unzip(bytes: &[u8], part: &str) -> Vec<u8> {
     use std::io::Read as _;
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).unwrap();
     let mut f = z.by_name(part).unwrap();
@@ -237,20 +237,20 @@ fn unzip(bytes: &[u8], part: &str) -> Vec<u8> {
 #[test]
 fn a_rejected_batch_never_reaches_the_card() {
     let Some(mut b) = bench("rejected", "预算.xlsx", &sample_xlsx()) else { return };
-    let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "没有这张表", "cell": "B3", "value": "1" }, { "sheet": "预算 表", "cell": "B4", "value": "2" }] })).unwrap();
+    let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "set_cell", "sheet": "没有这张表", "cell": "B3", "value": "1" }, { "action": "set_cell", "sheet": "预算 表", "cell": "B4", "value": "2" }] })).unwrap();
     assert!(!carded && !text.contains("放进确认卡片"), "{text}");
     assert!(work::edit_of(&b.c, b.run).unwrap().is_none());
     // a preview neither
-    let (_, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "check_only": true, "changes": [{ "sheet": "预算 表", "cell": "B4", "value": "2" }] })).unwrap();
+    let (_, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "check_only": true, "ops": [{ "action": "set_cell", "sheet": "预算 表", "cell": "B4", "value": "2" }] })).unwrap();
     assert!(!carded && work::edit_of(&b.c, b.run).unwrap().is_none());
     // only the question's files; one file per reply
-    assert!(b.propose("excel_edit", json!({ "file": "别的.xlsx", "changes": [{ "cell": "B4", "value": "2" }] })).unwrap_err().contains("没有「别的.xlsx」"));
+    assert!(b.propose("excel_edit", json!({ "file": "别的.xlsx", "ops": [{ "action": "set_cell", "cell": "B4", "value": "2" }] })).unwrap_err().contains("没有「别的.xlsx」"));
 }
 
 #[test]
 fn deleting_several_rows_ticks_each() {
     let Some(mut b) = bench("delete", "预算.xlsx", &sample_xlsx()) else { return };
-    b.propose("excel_edit", json!({ "file": "预算.xlsx", "delete_rows": [{ "sheet": "预算 表", "rows": [3, 4] }] })).unwrap();
+    b.propose("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "delete_rows", "sheet": "预算 表", "row_numbers": [3, 4] }] })).unwrap();
     let card = b.card();
     let own: Vec<&EditItem> = card.items.iter().filter(|i| !i.follow).collect();
     assert_eq!(own.len(), 2);
@@ -269,15 +269,14 @@ fn a_row_into_a_sheet_with_a_chart() {
     let tmp = crate::db::tests::temp_dir("drafts-chart-src");
     let made = enginekit::call_with(&cat, CREATE, &json!({ "name": "图", "sheets": [{ "name": "数据", "rows": [["月", "额"], ["一月", "10"], ["二月", "20"]] }] }), &[], &Keys::default(), who(), false, &|| false).unwrap();
     let Called::Done(out) = made else { panic!("create") };
-    let (_, bytes) = output(&out).unwrap();
     let base = tmp.join("图.xlsx");
-    std::fs::write(&base, &bytes).unwrap();
+    std::fs::copy(output(&out).unwrap().1, &base).unwrap();
     let all = [Allowed { id: "图.xlsx".into(), path: base.clone(), artifact: None, kb: None }];
-    let charted = enginekit::call_with(&cat, "excel_chart", &json!({ "file": "图.xlsx", "add": [{ "sheet": "数据", "type": "column", "data": "A1:B3", "at": "D2" }] }), &all, &Keys::default(), who(), false, &|| false).unwrap();
+    let charted = enginekit::call_with(&cat, "excel_chart", &json!({ "file": "图.xlsx", "edits": [{ "action": "add", "sheet": "数据", "at": "D2", "chart": { "type": "column", "data": "A1:B3" } }] }), &all, &Keys::default(), who(), false, &|| false).unwrap();
     let Called::Done(out) = charted else { panic!("chart") };
-    let (_, with_chart) = output(&out).expect("a chart added");
+    let with_chart = std::fs::read(output(&out).expect("a chart added").1).unwrap();
     let Some(mut b) = bench("chart", "图.xlsx", &with_chart) else { return };
-    let (text, carded) = b.propose("excel_edit", json!({ "file": "图.xlsx", "add_rows": [{ "sheet": "数据", "after": 3, "rows": [["三月", "30"]] }] })).unwrap();
+    let (text, carded) = b.propose("excel_edit", json!({ "file": "图.xlsx", "ops": [{ "action": "add_rows", "sheet": "数据", "after_row": 3, "data": [["三月", "30"]] }] })).unwrap();
     assert!(carded, "{text}");
     b.write(&b.all()).unwrap();
     let out = b.original();
@@ -292,7 +291,7 @@ fn a_csv_changes_one_cell_and_keeps_the_rest() {
     // UTF-8 with a BOM, CRLF, a quoted field
     let bom = |t: &str| [&[0xEF, 0xBB, 0xBF][..], t.as_bytes()].concat();
     let Some(mut b) = bench("csv", "账.csv", &bom("名字,金额\r\n\"房租, 押一付三\",3000\r\n水电,120\r\n")) else { return };
-    let (text, carded) = b.propose("excel_edit", json!({ "file": "账.csv", "changes": [{ "cell": "B3", "value": "130" }] })).unwrap();
+    let (text, carded) = b.propose("excel_edit", json!({ "file": "账.csv", "ops": [{ "action": "set_cell", "cell": "B3", "value": "130" }] })).unwrap();
     assert!(carded, "{text}");
     b.write(&b.all()).unwrap();
     assert_eq!(String::from_utf8_lossy(&b.original()), String::from_utf8_lossy(&bom("名字,金额\r\n\"房租, 押一付三\",3000\r\n水电,130\r\n")));
@@ -304,8 +303,8 @@ fn a_new_workbook_then_formatted_then_saved() {
     let (text, carded) = b.propose(CREATE, json!({ "name": "十一月", "sheets": [{ "name": "支出", "rows": [["项目", "金额"], ["房租", "3000"]] }] })).unwrap();
     assert!(carded && text.contains("「十一月.xlsx」"), "{text}");
     // it is the file now; another file isn't
-    assert!(b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "cell": "B3", "value": "1" }] })).unwrap_err().contains("一条回答只做一件"));
-    let (text, carded) = b.propose("excel_format", json!({ "file": "十一月.xlsx", "cells": [{ "sheet": "支出", "range": "A1:B1", "bold": true }] })).unwrap();
+    assert!(b.propose("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "set_cell", "cell": "B3", "value": "1" }] })).unwrap_err().contains("一条回答只做一件"));
+    let (text, carded) = b.propose("excel_format", json!({ "file": "十一月.xlsx", "ops": [{ "action": "format_cells", "sheet": "支出", "range": "A1:B1", "bold": true }] })).unwrap();
     assert!(carded, "{text}");
     let card = b.card();
     assert_eq!(card.kind, "new-excel");
@@ -327,7 +326,7 @@ fn a_new_workbook_then_formatted_then_saved() {
 #[test]
 fn a_file_changed_in_between_is_not_written() {
     let Some(mut b) = bench("changed", "预算.xlsx", &sample_xlsx()) else { return };
-    b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
+    b.propose("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "set_cell", "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
     let mut changed = sample_xlsx();
     changed.push(0);
     std::fs::write(&b.files[0].path, &changed).unwrap();
@@ -366,7 +365,7 @@ fn a_card_from_before_says_it_cant_be_written() {
 
 #[test]
 fn mock_mode_never_borrows_excel() {
-    let o = enginekit::Offer { real: false, cloud: true, writes: true, tables: true, docs: true, slides: false };
+    let o = enginekit::Offer { real: false, cloud: true, writes: true, tables: true, docs: true, slides: false, images: false, audio: false };
     for d in enginekit::offered(&[crate::youzi::skills::EXCEL, crate::youzi::skills::WORD], o) {
         let n = d["function"]["name"].as_str().unwrap();
         assert!(!enginekit::BORROWS.contains(&n), "{n}");
@@ -407,10 +406,16 @@ fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
     let card = |tag: &str| {
         let run = begin_run(&c, None, tag, "local:x", "X").unwrap().run_id;
         c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, ?2, '表.xlsx', 'excel', ?3, 1)", params![run, path.display().to_string(), crate::youzi::pdf::sha256_hex(b"before")]).unwrap();
-        Job { run_id: run, name: "表.xlsx".into(), ext: "xlsx".into(), original: Some(path.clone()), sha256: crate::youzi::pdf::sha256_hex(b"before"), steps: vec![], kept: vec![] }
+        Job { run_id: run, name: "表.xlsx".into(), original: Some(path.clone()), sha256: crate::youzi::pdf::sha256_hex(b"before"), steps: vec![], kept: vec![] }
     };
     let state = |run: i64| work::edit_of(&c, run).unwrap().unwrap().state;
     let place = Place::test(&dir);
+    let made = |bytes: &[u8]| {
+        let scratch = Scratch(crate::db::tests::temp_dir("drafts-made").to_path_buf());
+        std::fs::create_dir_all(&scratch.0).unwrap();
+        std::fs::write(scratch.0.join("made"), bytes).unwrap();
+        Made { path: scratch.0.join("made"), _dir: scratch }
+    };
 
     // a second 写入 while the first replays: refused
     let job = card("一");
@@ -428,11 +433,11 @@ fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
     let w = Writing::begin(job.run_id).unwrap();
     commit(&c, &w).unwrap();
     assert_eq!(cancel(&c, job.run_id).unwrap_err(), "正在写");
-    let p = put(&place, &job, b"after", None).unwrap();
+    let p = put(&place, &job, &made(b"after"), None).unwrap();
     assert_eq!(done(&c, &job, p).unwrap().state, "written");
     drop(w);
     assert_eq!(std::fs::read(&path).unwrap(), b"after");
-    assert!(finish(&c, &place, &job, Ok(b"again".to_vec()), None).is_err());
+    assert!(finish(&c, &place, &job, Ok(made(b"again")), None).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"after");
     assert!(cancel(&c, job.run_id).is_err());
     assert_eq!(state(job.run_id), "written");
@@ -442,9 +447,9 @@ fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
     job.original = None;
     let folder = dir.display().to_string();
     job.name = "新表.xlsx".into();
-    let saved = finish(&c, &place, &job, Ok(b"new".to_vec()), Some(&folder)).unwrap();
+    let saved = finish(&c, &place, &job, Ok(made(b"new")), Some(&folder)).unwrap();
     assert_eq!(saved.state, "written");
-    assert!(finish(&c, &place, &job, Ok(b"new".to_vec()), Some(&folder)).is_err());
+    assert!(finish(&c, &place, &job, Ok(made(b"new")), Some(&folder)).is_err());
     assert!(dir.join("新表.xlsx").exists() && !dir.join("新表 (2).xlsx").exists());
 }
 
@@ -522,7 +527,7 @@ fn a_word_comment_is_signed_and_a_rejected_one_never_reaches_the_card() {
     let comments = String::from_utf8_lossy(&unzip(&b.original(), "word/comments.xml")).to_string();
     assert!(comments.contains("w:author=\"柚子\""), "{comments}");
     // an Excel tool never takes the document
-    assert!(b.propose("excel_edit", json!({ "file": "周报.docx", "changes": [{ "cell": "B3", "value": "1" }] })).is_err());
+    assert!(b.propose("excel_edit", json!({ "file": "周报.docx", "ops": [{ "action": "set_cell", "cell": "B3", "value": "1" }] })).is_err());
 }
 
 #[test]
@@ -622,9 +627,9 @@ fn word_revise_unticks_by_its_own_list() {
 fn a_direct_workbook_lands_once_at_the_end_and_undoes_byte_for_byte() {
     let Some(mut b) = direct("direct", "预算.xlsx", &sample_xlsx()) else { return };
     let before = b.original();
-    let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
+    let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "set_cell", "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
     assert!(carded && text.contains("改好了") && text.contains("一键撤销") && !text.contains("确认卡片"), "{text}");
-    let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "add_rows": [{ "sheet": "预算 表", "after": 5, "rows": [["电话", "50"]] }] })).unwrap();
+    let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "add_rows", "sheet": "预算 表", "after_row": 5, "data": [["电话", "50"]] }] })).unwrap();
     assert!(carded, "{text}");
     // nothing written until the reply ends
     assert_eq!(b.original(), before);
@@ -649,7 +654,7 @@ fn a_direct_workbook_lands_once_at_the_end_and_undoes_byte_for_byte() {
 #[test]
 fn a_direct_file_changed_meanwhile_is_not_written_and_waits() {
     let Some(mut b) = direct("direct-changed", "预算.xlsx", &sample_xlsx()) else { return };
-    b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
+    b.propose("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "set_cell", "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
     let mut changed = sample_xlsx();
     changed.push(0);
     std::fs::write(&b.files[0].path, &changed).unwrap();
@@ -665,7 +670,7 @@ fn an_open_workbook_waits_for_a_click_and_is_refused_while_still_open() {
     let lock = b.dir.join("~$预算.xlsx");
     std::fs::write(&lock, b"lock").unwrap();
     b.place = b.place.clone().running(&["com.microsoft.Excel"]);
-    let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "预算 表", "cell": "B3", "value": "3200" }], "add_rows": [{ "sheet": "预算 表", "after": 5, "rows": [["电话", "50"]] }] })).unwrap();
+    let (text, carded) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "set_cell", "sheet": "预算 表", "cell": "B3", "value": "3200" }, { "action": "add_rows", "sheet": "预算 表", "after_row": 5, "data": [["电话", "50"]] }] })).unwrap();
     assert!(carded && text.contains("开着") && text.contains("放进确认卡片"), "{text}");
     let card = b.card();
     assert!(!card.direct && card.held.as_deref() == Some(fileundo::OPEN), "{card:?}");
@@ -724,14 +729,14 @@ fn a_protected_or_outside_file_only_gets_a_card() {
     let path = seeker.join("预算.xlsx");
     std::fs::write(&path, sample_xlsx()).unwrap();
     let mut b = Bench { files: vec![Editable { name: "预算.xlsx".into(), path: path.display().to_string(), from: "知识库 · 测试".into() }], ..b };
-    let (text, _) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
+    let (text, _) = b.propose("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "set_cell", "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
     assert!(text.contains("受保护") && text.contains("放进确认卡片"), "{text}");
     assert_eq!(b.card().held.as_deref(), Some(fileundo::PROTECTED));
     assert!(b.land().is_none());
     assert_eq!(std::fs::read(&path).unwrap(), sample_xlsx());
     // mock mode, outside its folders (the bench's default)
     let Some(mut b) = bench("outside", "预算.xlsx", &sample_xlsx()) else { return };
-    b.propose("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
+    b.propose("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "set_cell", "sheet": "预算 表", "cell": "B3", "value": "3200" }] })).unwrap();
     assert_eq!(b.card().held.as_deref(), Some(fileundo::DEV));
     assert!(b.land().is_none());
     assert_eq!(b.original(), sample_xlsx());
@@ -740,7 +745,7 @@ fn a_protected_or_outside_file_only_gets_a_card() {
 // 文本工具箱 (txt_edit), the other Word tools, PDF 工具箱: the installed engine's, by the list's facts
 
 /// A file next to the bench's, also the question's.
-fn also(b: &mut Bench, name: &str, bytes: &[u8]) -> PathBuf {
+pub(super) fn also(b: &mut Bench, name: &str, bytes: &[u8]) -> PathBuf {
     let p = b.dir.join(name);
     std::fs::write(&p, bytes).unwrap();
     b.files.push(Editable { name: name.into(), path: p.display().to_string(), from: "附件".into() });
@@ -833,7 +838,7 @@ fn word_compare_makes_a_new_document_from_two() {
 fn a_pdf_edited_in_place_then_undone() {
     let pdf = crate::youzi::pdf::tests::sample_pdf(&["One", "Two", "Three"]);
     let Some(mut b) = direct("pdf-edit", "合同.pdf", &pdf) else { return };
-    let (text, carded) = b.propose("pdf_edit", json!({ "file": "合同.pdf", "plan": { "pages": [{ "source": 0, "page": 1 }, { "source": 0, "page": 3, "rotate": 90 }] } })).unwrap();
+    let (text, carded) = b.propose("pdf_edit", json!({ "file": "合同.pdf", "pages": [{ "source": 0, "page": 1 }, { "source": 0, "page": 3, "rotate": 90 }] })).unwrap();
     assert!(carded && text.contains("改好了"), "{text}");
     let card = b.card();
     assert_eq!((card.kind.as_str(), card.items.len()), (work::PDF, 1));
@@ -902,7 +907,7 @@ fn an_open_or_protected_pdf_or_text_file_gets_a_card() {
     let path = seeker.join("合同.pdf");
     std::fs::write(&path, crate::youzi::pdf::tests::sample_pdf(&["One", "Two"])).unwrap();
     let mut b = Bench { files: vec![Editable { name: "合同.pdf".into(), path: path.display().to_string(), from: "附件".into() }], ..b };
-    let (text, _) = b.propose("pdf_edit", json!({ "file": "合同.pdf", "plan": { "pages": [{ "source": 0, "page": 2 }] } })).unwrap();
+    let (text, _) = b.propose("pdf_edit", json!({ "file": "合同.pdf", "pages": [{ "source": 0, "page": 2 }] })).unwrap();
     assert!(text.contains("受保护"), "{text}");
     assert_eq!(b.card().held.as_deref(), Some(fileundo::PROTECTED));
     assert!(b.land().is_none());
@@ -910,4 +915,74 @@ fn an_open_or_protected_pdf_or_text_file_gets_a_card() {
     b.propose("txt_edit", json!({ "file": "a.md", "edits": [{ "old": "b", "new": "c" }] })).unwrap();
     assert_eq!(b.card().held.as_deref(), Some(fileundo::DEV));
     assert!(b.land().is_none());
+}
+
+// ---------- pictures and recordings: only new files ----------
+
+#[test]
+fn a_picture_prepared_or_drawn_is_a_new_file() {
+    let samples = engine_image::samples::generate();
+    let of = |name: &str| samples.iter().find(|(n, _)| n == name).unwrap().1.clone();
+    let Some(mut b) = direct("image-prep", "照片.jpg", &of("oriented-6.jpg")) else { return };
+    let before = b.original();
+    let (text, carded) = b.propose("image_prep", json!({ "file": "照片.jpg", "format": "png", "crop": { "x": 10, "y": 10, "w": 200, "h": 100 } })).unwrap();
+    assert!(carded && text.contains("新建好了") && text.contains(".png」"), "{text}");
+    let card = b.card();
+    assert_eq!((card.kind.as_str(), card.items.len(), card.direct), ("new-image", 1, true));
+    assert!(card.items[0].locked && card.items[0].label.as_deref().is_some_and(|l| l.contains("200 × 100")), "{:?}", card.items);
+    let saved = b.land().unwrap();
+    let path = PathBuf::from(&saved.path);
+    assert!(saved.state == "written" && path.starts_with(&b.place.desktop) && path.extension().is_some_and(|e| e == "png"), "{saved:?}");
+    assert!(std::fs::read(&path).unwrap().starts_with(b"\x89PNG"));
+    assert_eq!(b.original(), before, "the picture itself stays");
+    assert_eq!(b.undo(false).unwrap(), fileundo::Undone::Done);
+    assert!(!path.exists());
+    // an SVG drawn, into a folder I named
+    let Some(mut b) = direct("image-svg", "图.svg", &of("diagram.svg")) else { return };
+    let folder = b.dir.join("插图");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (_, carded) = b.propose("image_render_svg", json!({ "file": "图.svg", "width": 640, "folder": folder.display().to_string() })).unwrap();
+    assert!(carded);
+    let saved = b.land().unwrap();
+    assert!(Path::new(&saved.path).starts_with(&folder) && std::fs::read(&saved.path).unwrap().starts_with(b"\x89PNG"), "{saved:?}");
+}
+
+#[test]
+fn a_recording_cut_is_a_new_file() {
+    let dir = crate::db::tests::temp_dir("drafts-audio-sample");
+    let wav = dir.join("a.wav");
+    engine_audio::samples::wav(&wav, 16000, 1, &engine_audio::samples::beeps(16000, 1, &[1000, 3250, 6000, 9000])).unwrap();
+    let Some(mut b) = direct("audio-prep", "周会.wav", &std::fs::read(&wav).unwrap()) else { return };
+    let before = b.original();
+    let (text, carded) = b.propose("audio_prep", json!({ "file": "周会.wav", "start": "1", "end": "3", "format": "m4a" })).unwrap();
+    assert!(carded && text.contains("新建好了") && text.contains(".m4a」"), "{text}");
+    let card = b.card();
+    assert_eq!((card.kind.as_str(), card.items.len()), ("new-audio", 1));
+    assert!(card.items[0].label.as_deref().is_some_and(|l| l.contains("0:02")), "{:?}", card.items);
+    let saved = b.land().unwrap();
+    let path = PathBuf::from(&saved.path);
+    assert!(path.starts_with(&b.place.desktop) && path.extension().is_some_and(|e| e == "m4a") && std::fs::metadata(&path).unwrap().len() > 500, "{saved:?}");
+    assert_eq!(b.original(), before);
+    assert_eq!(b.undo(false).unwrap(), fileundo::Undone::Done);
+    assert!(!path.exists());
+}
+
+/// The first page of a comparison makes the document and says how to see the rest; the next page only reads.
+#[test]
+fn a_comparisons_next_page_makes_no_file() {
+    let Some(mut b) = direct("word-compare-next", "旧稿.docx", &sample_docx()) else { return };
+    let new = crate::youzi::word::markdown_to_docx("# 周报\n\n这周做完了知识库和搜索。\n\n| 项 | 状态 |\n|---|---|\n| A | 好 |\n\n下周做 Work。\n\n再下周休息。", &[]).unwrap();
+    also(&mut b, "新稿.docx", &new);
+    let args = json!({ "old": "旧稿.docx", "new": "新稿.docx", "limit": 1 });
+    assert!(!b.cat.continues("word_compare", &args));
+    let (text, carded) = b.propose("word_compare", args.clone()).unwrap();
+    let after = text.find("\"after\":").map(|i| &text[i + 8..]).and_then(|t| serde_json::Deserializer::from_str(t).into_iter::<Value>().next()).and_then(Result::ok).unwrap_or_else(|| panic!("{text}"));
+    assert!(carded && after["files"].is_string() && after["offset"].is_number(), "{text}");
+    let mut more = args;
+    more["after"] = after;
+    assert!(b.cat.continues("word_compare", &more));
+    let allowed: Vec<Allowed> = b.files.iter().map(|f| Allowed { id: f.name.clone(), path: PathBuf::from(&f.path), artifact: None, kb: None }).collect();
+    let Ok(Called::Done(out)) = enginekit::call_with(&b.cat, "word_compare", &more, &allowed, &enginekit::Keys::default(), who(), false, &|| false) else { panic!("the next page") };
+    assert!(out.attachments.is_empty() && !out.text.is_empty());
+    assert_eq!(b.card().items.len(), 1);
 }

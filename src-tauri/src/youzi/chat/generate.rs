@@ -275,6 +275,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
     }
     // 读文件: the question's files; 查知识库: the conversation's libraries under this model's rules
     let materials = skills::files::materials(&request.sources);
+    let media = skills::files::media(&request.sources);
     let kb = if worker { None } else { app
         .state::<AppState>()
         .youzi
@@ -298,7 +299,8 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
     // the 记忆本 is written in the main conversation and a 子对话 with 写记忆; a 子对话 has the groups it ticked
     // a 委派's own conversation has nobody to answer 问我 either; a 临时会话 doesn't delegate
     let ((groups, memo_groups), temp) = app.state::<AppState>().youzi.with_db(|c| Ok((session_tools(c, shared.session_id)?, is_temp(c, shared.session_id)))).unwrap_or(((None, None), false));
-    let attachment_engines: Vec<String> = ["pdf", "word", "excel", "ppt", "txt"]
+    let recording = |m: &skills::files::Material| files::is_recording(&skills::files::ext_of(&m.name));
+    let attachment_engines: Vec<String> = ["pdf", "word", "excel", "ppt", "txt", "image", "audio"]
         .into_iter()
         .filter(|e| match *e {
             "pdf" => materials.iter().any(|m| skills::files::ext_of(&m.name) == "pdf"),
@@ -306,6 +308,9 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
             "excel" => materials.iter().any(|m| super::super::office::is_table(&skills::files::ext_of(&m.name))),
             "ppt" => materials.iter().any(|m| super::super::office::is_slides(&skills::files::ext_of(&m.name))),
             "txt" => has("txt") && materials.iter().any(|m| super::super::drafts::fits_text(&m.name)),
+            "image" => media.iter().any(|m| !recording(m)),
+            // (its subtitles too: audio_read and audio_find read a .vtt or .srt)
+            "audio" => media.iter().any(recording) || materials.iter().any(|m| files::is_subtitles(&skills::files::ext_of(&m.name))),
             _ => false,
         })
         .map(String::from)
@@ -398,7 +403,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         Some(l) if !read => {
             let place = super::super::fileundo::Place::of(&app);
             let can_ask = matches!(scene, tools::Scene::Chat | tools::Scene::Record) && !situation.unattended;
-            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, kb, editable, place, can_ask, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
+            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, media, kb, editable, place, can_ask, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
             answer_with_lookups(&mut host, &l.tools, &l.deferred, &l.preloaded, &l.forced, &question, l.cost, &counter, &request, messages, window, window - kept - max_tokens).await
         }
         _ => {

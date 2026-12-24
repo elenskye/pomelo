@@ -11,13 +11,37 @@ use std::path::{Path, PathBuf};
 
 extern "C" {
     fn CC_SHA256(data: *const c_void, len: u32, md: *mut u8) -> *mut u8;
+    fn CC_SHA256_Init(c: *mut ShaState) -> i32;
+    fn CC_SHA256_Update(c: *mut ShaState, data: *const c_void, len: u32) -> i32;
+    fn CC_SHA256_Final(md: *mut u8, c: *mut ShaState) -> i32;
 }
+
+/// CommonCrypto's CC_SHA256_CTX (count, hash, wbuf: 26 words).
+#[repr(C)]
+struct ShaState([u32; 26]);
 
 pub fn sha256_hex(data: &[u8]) -> String {
     assert!(data.len() <= u32::MAX as usize);
     let mut out = [0u8; 32];
     unsafe { CC_SHA256(data.as_ptr().cast(), data.len() as u32, out.as_mut_ptr()) };
     out.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `sha256_hex` of a file read a piece at a time (a recording can be 4 GB).
+pub fn sha256_file(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let (mut state, mut out, mut piece) = (ShaState([0; 26]), [0u8; 32], vec![0u8; 1 << 20]);
+    unsafe { CC_SHA256_Init(&mut state) };
+    loop {
+        let n = f.read(&mut piece)?;
+        if n == 0 {
+            break;
+        }
+        unsafe { CC_SHA256_Update(&mut state, piece.as_ptr().cast(), n as u32) };
+    }
+    unsafe { CC_SHA256_Final(out.as_mut_ptr(), &mut state) };
+    Ok(out.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Pomelo's words for a PDF that can't be opened (知识库 keeps them as the file's error).
@@ -213,6 +237,12 @@ pub mod tests {
     #[test]
     fn sha256() {
         assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        // a file is hashed piece by piece, the same
+        let path = crate::db::tests::temp_dir("youzi-sha").join("a.bin");
+        let bytes: Vec<u8> = (0..3_000_001u32).map(|i| (i % 251) as u8).collect();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(sha256_file(&path).unwrap(), sha256_hex(&bytes));
     }
 }
 

@@ -70,7 +70,7 @@ fn tools_instructions_and_the_mock() {
     // Word, txt, Excel 工具箱 and the deck tools; Excel's and Word's write tools give `items` since agent-engine 1.2.0, so they are on)
     let cat = enginekit::catalog();
     let engine = &cat.tools;
-    assert!(engine.iter().filter(|(e, _)| e == "pdf").count() >= 7 && ["pdf", "web", "word", "txt", "excel", "ppt"].iter().all(|k| engine.iter().any(|(e, _)| e == k)) && engine.iter().all(|(e, _)| ["pdf", "web", "word", "txt", "excel", "ppt"].contains(&e.as_str())));
+    assert!(engine.iter().filter(|(e, _)| e == "pdf").count() >= 7 && ["pdf", "web", "word", "txt", "excel", "ppt", "image", "audio"].iter().all(|k| engine.iter().any(|(e, _)| e == k)) && engine.iter().all(|(e, _)| ["pdf", "web", "word", "txt", "excel", "ppt", "image", "audio"].contains(&e.as_str())));
     assert!(cat.has("excel_read") && cat.has("excel_edit"));
     // (联网搜索 is the engine's web_tavily since 2.1.4; 书单 and 影单检索 share one tool, so do the 题库 SKILLs: five of
     // their own)
@@ -82,7 +82,7 @@ fn tools_instructions_and_the_mock() {
     assert_eq!(qb["function"]["parameters"]["properties"]["category"]["enum"], json!(["general"]));
     assert!(qb["function"]["parameters"]["properties"].get("job").is_none() && qb["function"]["parameters"]["properties"].get("materials").is_none(), "{qb}");
     assert!(definition(&[]).is_none());
-    assert!(engine.iter().all(|(e, t)| is_tool(&t.name) && by_tool(&t.name).map(|s| s.key) == Some(match e.as_str() { "pdf" => PDF, "web" => WEB, "word" => WORD, "txt" => TEXT, "ppt" => FILES, _ => EXCEL }) && defs.iter().any(|d| d["function"]["name"] == t.name)));
+    assert!(engine.iter().all(|(e, t)| is_tool(&t.name) && by_tool(&t.name).map(|s| s.key) == Some(match e.as_str() { "pdf" => PDF, "web" => WEB, "word" => WORD, "txt" => TEXT, "ppt" | "image" | "audio" => FILES, _ => EXCEL }) && defs.iter().any(|d| d["function"]["name"] == t.name)));
     assert!(defs.iter().any(|t| t["function"]["name"] == files::TOOL) && defs.iter().any(|t| t["function"]["name"] == KB_TOOL));
     // 读文件 / 查知识库 / 文本工具箱 only where the question has something for them; Word 和 Excel 工具箱 always
     // (it can also make a new document)
@@ -139,7 +139,7 @@ fn tools_instructions_and_the_mock() {
     let writing = instructions_with(&all, &[], &|n| ["excel_read", "excel_edit", "excel_create"].contains(&n), &|k| md::default(k).to_string());
     assert!(writing.contains("改用 excel_edit、excel_create：直接改") && !writing.contains("excel_calc"), "{writing}");
     assert!(!none.contains("excel_"), "{none}");
-    assert_eq!(mock_calls("把 预算.xlsx 的 B3 改成 3200", "")[0], ("excel_edit", json!({ "file": "预算.xlsx", "changes": [{ "cell": "B3", "value": "3200" }] })));
+    assert_eq!(mock_calls("把 预算.xlsx 的 B3 改成 3200", "")[0], ("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "set_cell", "cell": "B3", "value": "3200" }] })));
     assert_eq!(mock_calls("预算.xlsx 里最贵的是哪项", "")[0], ("excel_read", json!({ "file": "预算.xlsx" })));
     assert_eq!(mock_calls("把这些存成 Excel", "")[0].0, "excel_create");
     // Word 工具箱: the built-in list has it; no `engine` at all, no line…
@@ -153,8 +153,13 @@ fn tools_instructions_and_the_mock() {
     assert!(new_only.contains("这次没有 Word 可读，只能用 word_create 新建"), "{new_only}");
     assert_eq!(mock_calls("把这些存成 Word", "")[0].0, "word_create");
     // the mock model edits a PDF, a text file, compares two documents
-    assert_eq!(mock_calls("把 合同.pdf 的标题改成 租房合同", "")[0], ("pdf_edit", json!({ "file": "合同.pdf", "plan": { "info": { "title": "租房合同" } } })));
+    assert_eq!(mock_calls("把 合同.pdf 的标题改成 租房合同", "")[0], ("pdf_edit", json!({ "file": "合同.pdf", "info": { "title": "租房合同" } })));
     assert_eq!(mock_calls("把 合同.pdf 第 2 页拆出来", "")[0], ("pdf_split", json!({ "file": "合同.pdf", "pages": [2] })));
+    assert_eq!(mock_calls("把 会议.m4a 转成文字", "")[0], ("audio_transcribe", json!({ "file": "会议.m4a" })));
+    assert_eq!(mock_calls("把 照片.heic 转成 PNG", "")[0], ("image_prep", json!({ "file": "照片.heic", "format": "png" })));
+    // attached pictures and recordings: a line each with what this reply has of them
+    let media = instructions_with(&all, &[], &|n| ["image_ocr", "image_prep", "audio_info", "audio_transcribe"].contains(&n), &|k| md::default(k).to_string());
+    assert!(media.contains("图片（image_*）：image_ocr 在本机取图里的字。file 写附件的文件名。出新文件用 image_prep（原件不动）") && media.contains("（audio_*）：audio_info") && !media.contains("audio_prep") && !none.contains("image_"), "{media}");
     assert_eq!(mock_calls("把 周报.md 里「知识库」改成 搜索", "")[0], ("txt_edit", json!({ "file": "周报.md", "edits": [{ "old": "知识库", "new": "搜索" }] })));
     assert_eq!(mock_calls("周报.md 写了什么", "")[0].0, "txt_read");
     assert_eq!(mock_calls("对比 旧稿.docx 和 新稿.docx", "")[0], ("word_compare", json!({ "old": "旧稿.docx", "new": "新稿.docx" })));

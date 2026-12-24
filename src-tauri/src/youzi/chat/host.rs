@@ -28,6 +28,8 @@ pub(super) struct AppHost<'a> {
     pub(super) question: String,
     /// Its files (读文件) and the 知识库 it may search (查知识库).
     pub(super) materials: Vec<skills::files::Material>,
+    /// Its pictures and recordings: only the engine reads them (no text of theirs is stored).
+    pub(super) media: Vec<skills::files::Material>,
     pub(super) kb: Option<knowledge::Scope>,
     /// What the toolboxes may change (Excel, Word, PDF, text: skills/toolbox.rs `editable`).
     pub(super) editable: Vec<skills::toolbox::Editable>,
@@ -111,6 +113,7 @@ impl AppHost<'_> {
                 Ok(self
                     .materials
                     .iter()
+                    .chain(&self.media)
                     .filter_map(|m| {
                         // a file a toolbox may change: its original as it is now (else the stored copy, read only)
                         let original = self.editable.iter().any(|f| f.name == m.name).then(|| files::source_of(c, m.artifact).ok().flatten()).flatten().map(std::path::PathBuf::from);
@@ -179,7 +182,7 @@ impl AppHost<'_> {
             return a;
         }
         let allowed = self.engine_files();
-        if enginekit::writes(&name) {
+        if enginekit::writes(&name) && !enginekit::continues(&name, &args) {
             return self.engine_write(&name, &args, &allowed).await;
         }
         let file = args["file"].as_str().and_then(|f| enginekit::resolve(&allowed, f).ok()).cloned();
@@ -188,7 +191,7 @@ impl AppHost<'_> {
         let read = |account: &str| st.youzi.keys.read(account).ok().map(zeroize::Zeroizing::new);
         let keys = enginekit::Keys {
             mathpix: if enginekit::MATHPIX.contains(&name.as_str()) { read(enginekit::ID_ACCOUNT).zip(read(enginekit::KEY_ACCOUNT)) } else { None },
-            tavily: if enginekit::metered(&name) && !enginekit::MATHPIX.contains(&name.as_str()) { read(skills::web::ACCOUNT) } else { None },
+            tavily: if enginekit::paid(&name) == Some(enginekit::Paid::Tavily) { read(skills::web::ACCOUNT) } else { None },
         };
         let run = |yes: bool| {
             let (a, n, k, keys, done) = (allowed.clone(), name.clone(), args.clone(), keys.clone(), self.shared.done.clone());
@@ -231,6 +234,8 @@ impl AppHost<'_> {
             Some("excel") => "Excel 工具箱",
             Some("pdf") => "PDF 工具箱",
             Some("txt") => "文本工具箱",
+            Some("image") => "图片",
+            Some("audio") => "录音",
             _ => "引擎",
         };
         let files = self.editable.as_slice();
@@ -260,7 +265,8 @@ impl AppHost<'_> {
         };
         let who = enginekit::app_and_ledger(st.youzi.mode);
         let (p, a, done) = (plan.clone(), allowed.to_vec(), self.shared.done.clone());
-        let called = tauri::async_runtime::spawn_blocking(move || super::super::drafts::call(&cat, &p, &a, who, &|| done.load(std::sync::atomic::Ordering::SeqCst))).await;
+        let list = cat.clone();
+        let called = tauri::async_runtime::spawn_blocking(move || super::super::drafts::call(&list, &p, &a, who, &|| done.load(std::sync::atomic::Ordering::SeqCst))).await;
         let out = match called {
             Ok(Ok(engine_core::runtime::Called::Done(out))) => out,
             Ok(Ok(engine_core::runtime::Called::Failed(e))) => return enginekit::failed(name, &e),
@@ -268,7 +274,7 @@ impl AppHost<'_> {
             Ok(Err(e)) => return failed(e),
             Err(e) => return failed(e.to_string()),
         };
-        match st.youzi.with_db(|c| super::super::drafts::settle(c, &mut shared.draft.lock().unwrap_or_else(|e| e.into_inner()), &plan, allowed, &out)) {
+        match st.youzi.with_db(|c| super::super::drafts::settle(c, &mut shared.draft.lock().unwrap_or_else(|e| e.into_inner()), &plan, allowed, &out, &cat)) {
             Ok((text, carded)) => {
                 let text = match &folder_note {
                     Some(n) if carded => format!("{n}\n{text}"),
@@ -280,7 +286,8 @@ impl AppHost<'_> {
                         let _ = self.shared.channel.send(StreamEvent::Edit { edit });
                     }
                 }
-                let file = plan.target.as_ref().map_or_else(|| args["name"].as_str().unwrap_or("").to_string(), |t| t.id.clone());
+                let made = || shared.draft.lock().unwrap_or_else(|e| e.into_inner()).staged.as_ref().filter(|_| carded).map(|s| s.id.clone());
+                let file = plan.target.as_ref().map(|t| t.id.clone()).or_else(made).unwrap_or_else(|| args["name"].as_str().unwrap_or("").to_string());
                 let did = if carded { "改了" } else if super::super::drafts::previewed(&plan) { "预览" } else { "没改" };
                 data::Answer { module: None, label: format!("{what} · {name} · {file} · {did}"), state: if carded || super::super::drafts::previewed(&plan) { "ok" } else { "failed" }, text, records: vec![] }
             }

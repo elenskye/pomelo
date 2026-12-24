@@ -5,7 +5,8 @@
 //!   heading (else the conversation) and the date; an existing file is never overwritten (「 (2)」…).
 //! - 改文件 (the engine's write tools, drafts.rs): a card (`file_edits`, one file per reply, the file's sha256 when first
 //!   changed) of steps (`file_edit_steps`) whose items have `step` set (the item in `payload`), for a workbook
-//!   (`excel`), a document (`word`), a PDF (`pdf`), a text file (`text`) or a new one (`new-…`). (站主 2026-12-10,
+//!   (`excel`), a document (`word`), a PDF (`pdf`), a text file (`text`) or a new one (`new-…`, a picture or a
+//!   recording too). (站主 2026-12-10,
 //!   fileundo.rs) A file that isn't held (`fileundo::Gate`) is written by 柚子 at the reply's end (`direct`; drafts.rs
 //!   `land`), with 撤销 on the card; a held one waits with its ticks for 写入文件 (drafts.rs).
 //! - A card from before (items without `step`): Pomelo's own 文本工具箱 (`pomelo_text`, kinds `markdown` / `text`, a
@@ -105,8 +106,8 @@ pub struct FileEdit {
     pub run_id: i64,
     pub path: String,
     pub name: String,
-    /// word | excel | pdf | text | new-word | new-excel | new-pdf (markdown, and text / word / new-word without steps:
-    /// Pomelo's own toolboxes from before)
+    /// word | excel | pdf | text | new-word | new-excel | new-pdf | new-image | new-audio (markdown, and text / word /
+    /// new-word without steps: Pomelo's own toolboxes from before)
     pub kind: String,
     pub total: i64,
     /// pending | written | cancelled | undone
@@ -128,6 +129,9 @@ pub const EXCEL: &str = "excel";
 pub const NEW_EXCEL: &str = "new-excel";
 pub const PDF: &str = "pdf";
 pub const TEXT: &str = "text";
+/// Only ever new.
+pub const IMAGE: &str = "image";
+pub const AUDIO: &str = "audio";
 
 pub fn is_new(kind: &str) -> bool {
     kind.starts_with("new-")
@@ -235,7 +239,8 @@ pub fn edit_of(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, Strin
             i.op = s("op");
             i.index = v["index"].as_i64();
             i.follow = v["follow"].as_bool().unwrap_or(false);
-            i.shared = v["shared"].as_array().into_iter().flatten().filter_map(|u| Some((u["op"].as_str()?.to_string(), u["index"].as_i64()?))).collect();
+            // Word's: an object; Excel 图表's: [action, index]
+            i.shared = v["shared"].as_array().into_iter().flatten().filter_map(|u| Some((u["op"].as_str().or(u[0].as_str())?.to_string(), u["index"].as_i64().or(u[1].as_i64())?))).collect();
             i.kind = s("kind");
             i.sheet = s("sheet");
             i.at = s("at");
@@ -370,8 +375,9 @@ fn write_new(conn: &Connection, folder: &str, name: &str, ext: &str, bytes: &[u8
     Ok(path)
 }
 
-/// A new file in `folder` (「 (2)」… rather than over a file), without the database. The path written.
-pub fn create_new(folder: &str, name: &str, ext: &str, bytes: &[u8]) -> Result<String, String> {
+/// A new file in `folder` (「 (2)」… rather than over a file), without the database; `from`: what is in it. The path
+/// written.
+pub fn create_new(folder: &str, name: &str, ext: &str, mut from: impl std::io::Read) -> Result<String, String> {
     let dir = Path::new(folder);
     if !dir.is_dir() {
         return Err("找不到这个文件夹".into());
@@ -383,8 +389,11 @@ pub fn create_new(folder: &str, name: &str, ext: &str, bytes: &[u8]) -> Result<S
         let path = dir.join(&file);
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut f) => {
-                use std::io::Write;
-                f.write_all(bytes).map_err(|e| format!("没能保存：{e}"))?;
+                if let Err(e) = std::io::copy(&mut from, &mut f) {
+                    // half a file isn't left behind (the disk full)
+                    let _ = std::fs::remove_file(&path);
+                    return Err(format!("没能保存：{e}"));
+                }
                 return Ok(path.display().to_string());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && k < 100 => k += 1,
@@ -415,15 +424,15 @@ async fn replayed(app: &AppHandle, place: &Place, run_id: i64, positions: &[i64]
     let who = super::skills::enginekit::app_and_ledger(st.youzi.mode);
     let j = job.clone();
     let made = tauri::async_runtime::spawn_blocking(move || drafts::replay(&super::skills::enginekit::known(), &j, who, &|| false)).await.unwrap_or_else(|e| Err(e.to_string()));
-    let bytes = match made {
-        Ok(b) => b,
+    let made = match made {
+        Ok(m) => m,
         Err(e) => return Some(st.youzi.with_db(|c| drafts::failed(c, &job, &e)).and(Err(e))),
     };
     if let Err(e) = st.youzi.with_db(|c| drafts::commit(c, &writing)) {
         return Some(Err(e));
     }
     let (j, p, save_as) = (job.clone(), place.clone(), save_as.map(str::to_string));
-    let put = tauri::async_runtime::spawn_blocking(move || drafts::put(&p, &j, &bytes, save_as.as_deref())).await.unwrap_or_else(|e| Err(e.to_string()));
+    let put = tauri::async_runtime::spawn_blocking(move || drafts::put(&p, &j, &made, save_as.as_deref())).await.unwrap_or_else(|e| Err(e.to_string()));
     let done = put.and_then(|p| st.youzi.with_db(|c| drafts::done(c, &job, p)));
     drop(writing);
     Some(done)

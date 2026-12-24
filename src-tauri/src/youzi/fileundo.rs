@@ -12,7 +12,7 @@
 //!   is copied once into `youzi-undo/<run_id>/` (several steps in a reply: one copy, the one before the first); then
 //!   written as work.rs writes (a temporary file beside it, renamed over it, its permissions kept). The sha256 after
 //!   is kept for 撤销.
-//! - New files (the write tools without `revises`: word_create, excel_create, pdf_split…) go to the Desktop (mock mode: a pretend one in the data folder), never over a
+//! - New files (the write tools without `revises`: word_create, excel_create, pdf_split, image_prep, audio_prep…) go to the Desktop (mock mode: a pretend one in the data folder), never over a
 //!   file (「 (2)」…); into a folder the user named in the conversation only once it was allowed (asked once with a 问我
 //!   card, remembered: preference `work.folders`; never a protected one; nobody there to ask — a 定时任务 — the Desktop).
 //! - 撤销 (`undo`): puts the copy back (a new file: into the Trash); when the file changed since Pomelo wrote it, it
@@ -22,7 +22,7 @@
 //! - Tests and mock mode: the Desktop, the Trash and 「is Word running」 are pretend ones (`Place::test`, `Place::new`).
 
 use super::assistants::janitor::rules::{self, Protected};
-use super::pdf::sha256_hex;
+use super::pdf::{sha256_file, sha256_hex};
 use super::store::{pref_get, pref_set};
 use super::work;
 use super::Mode;
@@ -218,15 +218,16 @@ impl Place {
         }
         let snap = match snapshot {
             Some(s) if self.undo.join(s).is_file() => s.to_string(),
-            _ => self.copy(run_id, path, "before", &now)?,
+            _ => self.copy(run_id, path, "before", Some(&now))?,
         };
         // a symlink stays one: the file it points at is written
         work::replace_file(&canonical(path), name, bytes)?;
         Ok((sha256_hex(bytes), snap))
     }
 
-    /// A copy of `bytes` (the file at `path`) under youzi-undo/<run>/ as `<what>.<ext>` (`<what>-2.<ext>`… when there).
-    fn copy(&self, run_id: i64, path: &Path, what: &str, bytes: &[u8]) -> Result<String, String> {
+    /// A copy of `bytes` (None: the file at `path` as it is) under youzi-undo/<run>/ as `<what>.<ext>` (`<what>-2.<ext>`…
+    /// when there).
+    fn copy(&self, run_id: i64, path: &Path, what: &str, bytes: Option<&[u8]>) -> Result<String, String> {
         let dir = self.undo.join(run_id.to_string());
         std::fs::create_dir_all(&dir).map_err(|e| format!("没能留撤销用的副本：{e}"))?;
         let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
@@ -238,7 +239,8 @@ impl Place {
             }
             k += 1;
         };
-        std::fs::write(dir.join(&file), bytes).map_err(|e| format!("没能留撤销用的副本：{e}"))?;
+        let to = dir.join(&file);
+        bytes.map_or_else(|| std::fs::copy(path, &to).map(|_| ()), |b| std::fs::write(&to, b)).map_err(|e| format!("没能留撤销用的副本：{e}"))?;
         Ok(format!("{run_id}/{file}"))
     }
 
@@ -246,8 +248,8 @@ impl Place {
     /// first).
     pub fn undo(&self, u: &Undoable, force: bool) -> Result<Undone, String> {
         let path = Path::new(&u.path);
-        let now = std::fs::read(path).map_err(|_| "找不到这个文件了".to_string())?;
-        let changed = sha256_hex(&now) != u.after;
+        // (never read whole: a new recording can be long)
+        let changed = sha256_file(path).map_err(|_| "找不到这个文件了".to_string())? != u.after;
         if changed && !force {
             return Ok(Undone::Changed);
         }
@@ -260,7 +262,7 @@ impl Place {
             None => return Err("这次没有撤销用的副本".into()),
         };
         if changed {
-            self.copy(u.run_id, path, "now", &now)?;
+            self.copy(u.run_id, path, "now", None)?;
         }
         match before {
             Some(b) => work::replace_file(&canonical(path), &u.name, &b)?,

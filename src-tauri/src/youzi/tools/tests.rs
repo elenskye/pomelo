@@ -60,6 +60,9 @@ fn cases() -> Vec<Case> {
         Case { situation: Situation { ctx: skills::Ctx { tables: true, ..ctx(true, false, false, false) }, attachment_engines: vec!["excel".into()], ..Default::default() }, ..plain("chat_tables", true, Scene::Chat) },
         // a deck attached: the engine's ppt_read and ppt_find preloaded with the files skill
         Case { situation: Situation { ctx: ctx(true, false, false, false), attachment_engines: vec!["ppt".into()], ..Default::default() }, ..plain("chat_slides", true, Scene::Chat) },
+        // a picture attached, a recording attached: the engine's image_* and audio_* with the files skill
+        Case { situation: Situation { ctx: ctx(true, false, false, false), attachment_engines: vec!["image".into()], ..Default::default() }, ..plain("chat_images", true, Scene::Chat) },
+        Case { situation: Situation { ctx: ctx(true, false, false, false), attachment_engines: vec!["audio".into()], ..Default::default() }, ..plain("chat_audio", true, Scene::Chat) },
         Case { situation: Situation { ctx: ctx(false, true, true, true), asked: vec![skills::WEB.into(), skills::BOOKS.into()], ..Default::default() }, ..plain("chat_kb_asked", true, Scene::Chat) },
         Case { situation: Situation { memo_groups: Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() }, ..plain("chat_main", true, Scene::Chat) },
         // 右侧小窗 TEMP on a module page: core resident + page's read/write preloaded + rest in directory
@@ -216,6 +219,16 @@ fn main_tool_budget() {
     eprintln!("  sum of 13 added tools alone: {att_added_tools} tokens (directory growth: +{})", att_loader - base_loader);
     assert!(att_added_tools <= 4700, "13 added tools {att_added_tools} > 4700");
     assert!(att_tokens <= base_tokens + 5900, "main_4_attachments tokens {att_tokens} > base({base_tokens}) + 5900");
+
+    // a picture's and a recording's: the reads preloaded, the rest in the directory; no single one over its budget
+    for engine in ["image", "audio"] {
+        let p = offer(&youzi, env, &acc, Scene::Chat, &Situation { memo_groups: memo.clone(), ctx: skills::Ctx { files: true, ..ctx(true, false, false, false) }, attachment_engines: vec![engine.into()], ..Default::default() }).unwrap();
+        let added: Vec<(String, i64)> = p.tools.iter().filter(|t| load::name(t).starts_with(&format!("{engine}_"))).map(|t| (load::name(t).to_string(), estimate(&t.to_string()))).collect();
+        eprintln!("{engine}: preloaded {added:?}");
+        assert!(added.len() <= 4 && added.iter().map(|a| a.1).sum::<i64>() <= 1400 && added.iter().all(|a| a.1 <= 500), "{added:?}");
+        assert!(p.deferred.iter().filter(|t| load::name(t).starts_with(&format!("{engine}_"))).all(|t| estimate(&t.to_string()) <= 1000));
+        assert!(p.deferred.iter().chain(&p.tools).any(|t| load::name(t) == format!("{engine}_prep")));
+    }
 
     // 3. TEMP window on a module page (resident + page's read/write preloaded)
     for page in ["todo", "finance", "articles", "books"] {
@@ -460,7 +473,7 @@ fn my_skill_brings_its_tools_when_asked_for() {
 fn old_names_are_today_s() {
     // every old name: a tool that is offered somewhere (or the engine's), no old name is a tool of today
     for r in LEGACY {
-        assert!(spec_of(r.new).is_some() || r.new == skills::web::TOOL, "{}", r.new);
+        assert!(spec_of(r.new).is_some() || enginekit::catalog().has(r.new), "{}", r.new);
         assert!(spec_of(r.old).is_none() && handler(r.old).is_none(), "{}", r.old);
         if !r.with.0.is_empty() {
             assert_eq!(spec_of(r.new).and_then(|s| s.selector), Some(r.with.0), "{}", r.old);

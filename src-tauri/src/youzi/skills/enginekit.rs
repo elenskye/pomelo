@@ -3,20 +3,22 @@
 //! reinstalled `engine` brings new tools without changing Pomelo. A list that was read is kept until Pomelo quits (new
 //! tools show after a restart); one that wasn't is read again after `RETRY`. Each engine's tools go with the 插件库 skill for that kind of file
 //! (`skill_of`): pdf → PDF 工具箱 (general-pdf-toolkit, 1.2.0), word → Word 工具箱, txt → 文本工具箱, excel → Excel 工具箱,
-//! web → 联网搜索; a new engine → 读文件. They are offered when their skill is (its switches, its keys).
+//! web → 联网搜索; ppt, image, audio and a new engine → 读文件. They are offered when their skill is (its switches, its keys).
 //! - The engine's switches decide what's in the catalog (`caller: "pomelo"` on lists and calls; the engine turns
-//!   Pomelo's PDF, txt_edit and some Word write tools off until the user turns them on in Pith 设置 › 引擎工具).
+//!   Pomelo's PDF, txt_edit, image_prep, image_render_svg, audio_prep and some Word write tools off until the user turns
+//!   them on in Pith 设置 › 引擎工具). What Pomelo never takes from the list, whatever the switches say: `taken`.
 //!   Every write tool (`effects.writes == new_bytes`) lands through the reply's card (drafts.rs), decided by the
 //!   list's own facts: `revises` (changes that file; none: a new file), `result_schema.items`, `confirm`. Word's
 //!   author defaults to 「柚子」 where it signs changes, and drafts.rs uses that name when writing. The paid ones
 //!   (Mathpix, Tavily) only in the real app (mock mode has no simulated service here; web_tavily it makes up: web.rs),
 //!   Mathpix only with its keys (Pub2MD's), Tavily's with 联网搜索's key, and only while the month's bill allows.
 //! - Borrowing this Mac's Excel or Word (`BORROWS`, and `recalc` on any tool) only in the real app: mock mode (the dev
-//!   app, tests, a `POMELO_DATA_DIR` build) never opens them. excel_pages' and word_pages' page images are like
+//!   app, tests, a `POMELO_DATA_DIR` build) never opens them. excel_pages', word_pages' and image_crop's images are like
 //!   pdf_render's: a cloud model's only, counted with the reply's others.
 //! - Files (`Allowed`): only the question's attachments (their stored copies; a table Excel 工具箱 may change: the
 //!   original, as it is now) and the 知识库's files (read in place); the model names one by its file name or the path
 //!   查知识库 view=files lists (`resolve`), Pomelo hands the engine the real path and lets it read only those (`read`).
+//!   Which arguments name a file is the list's own `files` (`ToolSpec::file_args`), never a list of names here.
 //!   A file this reply already proposed changes to is read as the card leaves it (drafts.rs `Draft::over`).
 //! - Page images go to a cloud model, counted with the reply's others (chat.rs `MAX_IMAGES`); the mock model gets
 //!   pdf_read without images and no pdf_render. pdf_read recognizes scanned pages (`ocr` on by default).
@@ -25,7 +27,11 @@
 //! - Paid calls: the engine's spend rule (engine-core `spend`) decides when to ask: the call comes back as a quote,
 //!   chat.rs asks with a 问我 card and calls again with yes (no sends nothing). Real uploads go into the engine's
 //!   ledger shared by every app, as 「Pomelo」 (the tests' real Mathpix as 「Pomelo（测试）」).
-//! - A call stops with the reply (停止: `stopped`) and after `CALL_TIMEOUT`.
+//! - A call stops with the reply (停止: `stopped`) and after `CALL_TIMEOUT`. One that isn't done says how to go on
+//!   (`next`: a long recording's transcription, pages not read yet): that goes to the model whole, whatever else is cut
+//!   to fit (`answer`).
+//! - A transcription's .vtt is neither kept nor shown (the user's choice): the engine keeps the transcript, audio_read and audio_find
+//!   read it.
 //! - `engine` not installed / too old / its list unreadable: no engine tools (`Catalog::problem`, shown in the 插件库
 //!   on PDF 工具箱), and 读文件 / 查知识库 read PDFs from their stored text again (`pdf_hint`). Sentences for the model
 //!   name an engine tool only when the list has it.
@@ -48,8 +54,16 @@ use std::time::{Duration, Instant};
 pub const MATHPIX: [&str; 2] = ["pdf_mathpix_quote", "pdf_mathpix"];
 /// The tools that borrow this Mac's Excel or Word (only in the real app).
 pub const BORROWS: [&str; 4] = ["excel_calc", "excel_pages", "word_pages", "word_update"];
-/// The tools that hand back page images (a cloud model's only).
-const PAGES: [&str; 2] = ["excel_pages", "word_pages"];
+/// 云端转写 costs money by the second and is never 柚子's, even with the engine's switch on: the user's choice (2026-12-24;
+/// this Mac's own transcription is free). To take it: its keys (OpenAI, 百炼), its 花费 in the 手册, a 问我 before it.
+const CLOUD_TRANSCRIPTION: &str = "audio_transcribe_cloud";
+/// The paid services Pomelo has keys, a bill and a label for (`Cost::Metered`'s `service`).
+const MATHPIX_SERVICE: &str = "Mathpix";
+const TAVILY_SERVICE: &str = "tavily";
+/// What a transcription hands back besides its text (`answer` leaves it out).
+const SUBTITLES: &str = "text/vtt";
+/// The tools that hand back images to look at (a cloud model's only).
+const PAGES: [&str; 3] = ["excel_pages", "word_pages", "image_crop"];
 /// The write tools that read no file (they make one from the request alone): offered without a table / document.
 const FROM_NOTHING: [&str; 2] = ["excel_create", "word_create"];
 /// Who Word's revisions and comments are by.
@@ -58,7 +72,7 @@ pub const AUTHOR: &str = "柚子";
 pub const ID_ACCOUNT: &str = "mathpix-id";
 pub const KEY_ACCOUNT: &str = "mathpix-key";
 /// The lowest `engine` this Pomelo works with.
-pub const MIN_VERSION: &str = "1.6.0";
+pub const MIN_VERSION: &str = "1.7.0";
 /// A page's text attachment inlined at most (characters).
 const INLINE_CHARS: usize = 6000;
 /// A list that couldn't be read is read again after this long.
@@ -90,7 +104,7 @@ impl Catalog {
     }
 
     pub fn from_manifest(engine: Option<Engine>, manifest: &Manifest) -> Result<Catalog, String> {
-        let raw: Vec<ToolSpec> = manifest.tools.iter().map(|t| t.spec.clone()).collect();
+        let raw: Vec<ToolSpec> = manifest.tools.iter().map(|t| t.spec.clone()).filter(taken).collect();
         let mut o = Overrides::new();
         // pdf_read's default, when the list has the tool (an override for a tool that isn't there spoils the whole list)
         if manifest.get("pdf_read").is_some_and(|t| t.spec.effects.writes == Writes::None) {
@@ -134,6 +148,12 @@ impl Catalog {
         self.lands(name) && self.revises(name).is_none()
     }
 
+    /// A tool that makes a new file, asked only for the rest of its list (`after`: word_compare's changes): a read, no
+    /// file comes back.
+    pub fn continues(&self, name: &str, args: &Value) -> bool {
+        self.makes_new(name) && !args["after"].is_null()
+    }
+
     /// The list says to ask the user every time (`confirm: always`): its change never lands without a click.
     pub fn always_asks(&self, name: &str) -> bool {
         self.get(name).is_some_and(|(_, s)| matches!(s.confirm, Confirm::Always))
@@ -147,6 +167,15 @@ impl Catalog {
     /// The engine a tool is in (pdf, word, txt, excel, web).
     pub fn engine_of(&self, name: &str) -> Option<&str> {
         self.get(name).map(|(e, _)| e.as_str())
+    }
+}
+
+/// What Pomelo takes from the list: not 云端转写, and nothing paid whose service it doesn't know (no key for it, nothing
+/// to bill it as).
+fn taken(spec: &ToolSpec) -> bool {
+    spec.name != CLOUD_TRANSCRIPTION && match &spec.cost {
+        Cost::Metered { service, .. } => [MATHPIX_SERVICE, TAVILY_SERVICE].contains(&service.as_str()),
+        _ => true,
     }
 }
 
@@ -218,13 +247,15 @@ pub fn built_in_manifest() -> Manifest {
     use engine_core::runtime::RemoteSpec;
     let remote = |engine: &str, specs: Vec<ToolSpec>| specs.into_iter().map(|spec| RemoteSpec { spec, engine: engine.into() }).collect::<Vec<_>>();
     let kit = engine_pdf::tools::toolkit_with_mathpix(engine_pdf::mathpix::Options::default());
-    // The installed `engine`'s order: pdf, web, word, txt, excel, ppt.
+    // The installed `engine`'s order: pdf, web, word, txt, excel, ppt, image, audio.
     let mut tools = remote("pdf", kit.manifest().to_vec());
     tools.extend(remote("web", engine_web::tools::manifest()));
     tools.extend(remote("word", engine_word::tools::manifest()));
     tools.extend(remote("txt", engine_txt::tools::manifest()));
     tools.extend(remote("excel", engine_excel::tools::manifest()));
     tools.extend(remote("ppt", engine_ppt::tools::manifest()));
+    tools.extend(remote("image", engine_image::tools::manifest()));
+    tools.extend(remote("audio", engine_audio::tools::manifest()));
     Manifest { version: engine_core::VERSION.into(), features: Default::default(), tools, skipped: vec![] }
 }
 
@@ -240,7 +271,7 @@ pub fn carding_for_tests() -> Option<Catalog> {
 /// The write tools the engine turns off for Pomelo by default (core design §14.2) that the tests turn on: in the
 /// tests' own ledger folder (`test_ledger`), never the user's.
 #[cfg(test)]
-const TEST_ON: [&str; 13] = ["pdf_edit", "pdf_redact", "pdf_searchable", "pdf_compose_images", "pdf_assemble", "pdf_split", "txt_edit", "word_format", "word_style", "word_math_edit", "word_clean", "word_compare", "word_note"];
+const TEST_ON: [&str; 16] = ["pdf_edit", "pdf_redact", "pdf_searchable", "pdf_compose_images", "pdf_assemble", "pdf_split", "txt_edit", "word_format", "word_style", "word_math_edit", "word_clean", "word_compare", "word_note", "image_prep", "image_render_svg", "audio_prep"];
 
 /// The tests' ledger folder (the engine's switches, ledger and call log under it, §14.5): `TEST_ON` switched on for
 /// Pomelo, as `engine callers set` would write it.
@@ -334,7 +365,7 @@ pub fn skill_of(name: &str) -> &'static str {
         Some("txt") => TEXT,
         Some("excel") => EXCEL,
         Some("web") => WEB,
-        // (ppt_read and ppt_find go with reading an attachment: `Offer::slides`)
+        // (the deck's, pictures' and recordings' go with reading an attachment: `Offer::slides`, `images`, `audio`)
         _ => FILES,
     }
 }
@@ -344,9 +375,25 @@ pub fn writes(name: &str) -> bool {
     known().get(name).is_some_and(|(_, s)| s.effects.writes != Writes::None)
 }
 
+/// Who a paid call is paid to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paid {
+    Mathpix,
+    Tavily,
+}
+
+/// The service a tool costs money at; None: it is free (one at any other service isn't in the list, `taken`).
+pub fn paid(name: &str) -> Option<Paid> {
+    match known().get(name).map(|(_, s)| &s.cost) {
+        Some(Cost::Metered { service, .. }) if service == MATHPIX_SERVICE => Some(Paid::Mathpix),
+        Some(Cost::Metered { service, .. }) if service == TAVILY_SERVICE => Some(Paid::Tavily),
+        _ => None,
+    }
+}
+
 /// A tool that costs money (Mathpix, Tavily).
 pub fn metered(name: &str) -> bool {
-    known().get(name).is_some_and(|(_, s)| matches!(s.cost, Cost::Metered { .. }))
+    paid(name).is_some()
 }
 
 /// The definitions of the engine tools that go with these skills. This is where a reply reads the list (`catalog`).
@@ -370,17 +417,21 @@ pub struct Offer {
     pub docs: bool,
     /// Has a deck among this question's files: else none of the engine's ppt_* tools.
     pub slides: bool,
+    /// Has a picture among them: else none of its image_* tools.
+    pub images: bool,
+    /// Has a recording, a video or its subtitles among them: else none of its audio_* tools.
+    pub audio: bool,
 }
 
 /// `definitions` for this reply: mock mode without what borrows Excel or Word (`BORROWS`, `recalc`), a model that can't
 /// see images without page images, a scene that may not propose without the write tools, no table without Excel's but
-/// excel_create, no document without Word's but word_create, no deck without the ppt tools.
+/// excel_create, no document without Word's but word_create, no deck, picture or recording without its own.
 pub fn offered(skill_keys: &[&str], o: Offer) -> Vec<Value> {
     let mut defs = definitions(skill_keys);
     defs.retain(|d| {
         let n = d["function"]["name"].as_str().unwrap_or("");
         let engine = known().get(n).map(|(e, _)| e.clone()).unwrap_or_default();
-        (o.real || !BORROWS.contains(&n)) && (o.cloud || !PAGES.contains(&n)) && (o.writes || !writes(n)) && (o.tables || engine != "excel" || FROM_NOTHING.contains(&n)) && (o.docs || engine != "word" || FROM_NOTHING.contains(&n)) && (o.slides || engine != "ppt")
+        (o.real || !BORROWS.contains(&n)) && (o.cloud || !PAGES.contains(&n)) && (o.writes || !writes(n)) && (o.tables || engine != "excel" || FROM_NOTHING.contains(&n)) && (o.docs || engine != "word" || FROM_NOTHING.contains(&n)) && (o.slides || engine != "ppt") && (o.images || engine != "image") && (o.audio || engine != "audio")
     });
     if !o.real {
         for d in &mut defs {
@@ -403,21 +454,30 @@ pub fn offered(skill_keys: &[&str], o: Offer) -> Vec<Value> {
 pub fn makes_new(name: &str) -> bool {
     known().makes_new(name)
 }
+
+/// `Catalog::continues` with the list there is.
+pub fn continues(name: &str, args: &Value) -> bool {
+    known().continues(name, args)
+}
 /// `folder`'s description.
 pub const FOLDER: &str = "用户指定的完整文件夹路径，默认桌面";
 
 /// The ledger and the name Pomelo calls the engine with (`Who`): the real app into the shared ledger as 「Pomelo」;
-/// mock mode records nothing (its paid tools aren't offered anyway) and has the engine's default switches. Tests: their
-/// own ledger folder, with the write tools switched on (`test_ledger`).
+/// mock mode into its own data folder (`LEDGERS`), never the shared one: the engine keeps a long recording's transcript
+/// there, and its default switches hold. Tests: their own ledger folder, with the write tools switched on
+/// (`test_ledger`).
 pub fn app_and_ledger(mode: Mode) -> Who {
     match mode {
         Mode::Real => ("Pomelo".into(), None),
         #[cfg(not(test))]
-        Mode::Mock => ("Pomelo（开发版）".into(), Some("off".into())),
+        Mode::Mock => ("Pomelo（开发版）".into(), Some(crate::paths::root_at_start().map_or_else(|| "off".into(), |root| root.join(LEDGERS).display().to_string()))),
         #[cfg(test)]
         Mode::Mock => ("Pomelo（开发版）".into(), Some(test_ledger())),
     }
 }
+
+/// Mock mode's ledger folder, in its data folder.
+const LEDGERS: &str = "ledgers";
 
 /// Mathpix as this run of Pomelo uses it for Pub2MD (built in): real uploads into the shared ledger, or (mock) the
 /// simulated service.
@@ -428,7 +488,7 @@ pub fn options(mode: Mode, data: &Path) -> engine_pdf::mathpix::Options {
         Mode::Mock => mathpix::Options {
             app: "Pomelo（开发版）".into(),
             transport: simulated(),
-            ledger: Ledger::At(data.join("ledgers")),
+            ledger: Ledger::At(data.join(LEDGERS)),
             ..mathpix::Options::default()
         },
     }
@@ -518,6 +578,8 @@ pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize, real: bool)
         // (word_pages hands back at most 5 pages; `answer` takes only as many as there's room for)
         "word_pages" if !cloud => Err("现在的模型看不了页图：用 word_read 读文字。".into()),
         "word_pages" if room == 0 => Err("这条回答已经看了够多的图片，不能再看了：用 word_read 读文字。".into()),
+        "image_crop" if !cloud => Err("现在的模型看不了图片：用 image_ocr 取图里的字。".into()),
+        "image_crop" if room == 0 => Err("这条回答已经看了够多的图片，不能再看了：用 image_ocr 取图里的字。".into()),
         "pdf_render" if !cloud => Err(format!("现在的模型看不了页图：{read}这一页的文字。")),
         "pdf_render" if room == 0 => Err(format!("这条回答已经看了够多的图片，不能再看了：{read}文字。")),
         "pdf_read" => {
@@ -547,27 +609,11 @@ pub fn call(name: &str, args: &Value, allowed: &[Allowed], keys: &Keys, mode: Mo
 #[allow(clippy::too_many_arguments)]
 pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], keys: &Keys, who: Who, yes: bool, stopped: &(dyn Fn() -> bool + Sync)) -> Result<Called, String> {
     let engine = cat.engine.as_ref().ok_or_else(|| cat.problem.clone().unwrap_or_else(|| "没有 engine".into()))?;
+    let (_, spec) = cat.get(name).ok_or_else(|| format!("引擎里没有 {name}"))?;
     let mut args = args.clone();
     let mut read: Vec<PathBuf> = vec![];
-    if let Some(o) = args.as_object_mut() {
-        for key in ["file", "files"] {
-            let Some(v) = o.get_mut(key) else { continue };
-            let ids: Vec<&mut Value> = match v {
-                Value::Array(a) => a.iter_mut().collect(),
-                one => vec![one],
-            };
-            for id in ids {
-                let Some(want) = id.as_str() else { continue };
-                let a = resolve(allowed, want)?;
-                *id = json!(a.path.to_string_lossy());
-                read.push(a.path.clone());
-            }
-        }
-    }
-    // the pictures and templates a write tool names (the question's files, drafts.rs): handed over as their real paths too
-    for at in paths_mut(name, &mut args) {
-        let Some(want) = at.as_str() else { continue };
-        let a = resolve(allowed, want)?;
+    for (_, at) in spec.file_args(&mut args) {
+        let a = resolve(allowed, at.as_str().unwrap_or_default())?;
         *at = json!(a.path.to_string_lossy());
         read.push(a.path.clone());
     }
@@ -587,38 +633,12 @@ pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], k
     }
 }
 
-/// The places a call names a file besides `file` / `files` (the list's parameters don't say which strings are files, so
-/// they are named here, the only place): excel_image's pictures (`add`, `replace`: `path`), word_image's (`ops`:
-/// `src`), word_create's template, word_compare's two drafts (`old`, `new`), pdf_edit's other PDFs (`sources`).
-pub fn paths_mut<'a>(name: &str, args: &'a mut Value) -> Vec<&'a mut Value> {
-    let Some(o) = args.as_object_mut() else { return vec![] };
-    o.iter_mut().flat_map(|(key, v)| paths_in(name, key, v)).collect()
-}
-
-/// `paths_mut` for one parameter.
-fn paths_in<'a>(name: &str, key: &str, v: &'a mut Value) -> Vec<&'a mut Value> {
-    let each = |v: &'a mut Value, field: &str| -> Vec<&'a mut Value> { v.as_array_mut().into_iter().flatten().filter_map(|i| i.get_mut(field)).collect() };
-    match (name, key) {
-        ("excel_image", "add" | "replace") => each(v, "path"),
-        ("word_image", "ops") => each(v, "src"),
-        ("word_create", "template") | ("word_compare", "old" | "new") => vec![v],
-        ("pdf_edit", "sources") => v.as_array_mut().into_iter().flatten().collect(),
-        _ => vec![],
+impl Catalog {
+    /// Every file a call reads besides the one it changes (`revises`).
+    pub fn inputs_mut<'a>(&self, name: &str, args: &'a mut Value) -> Vec<&'a mut Value> {
+        let Some((_, spec)) = self.get(name) else { return vec![] };
+        spec.file_args(args).into_iter().filter(|(at, _)| spec.revises.as_deref() != Some(*at)).map(|(_, v)| v).collect()
     }
-}
-
-/// Every file a call reads besides the one it changes (`revises`): `file` (a new file's source: pdf_split, word_fill),
-/// `files` (pdf_assemble, pdf_compose_images) and `paths_mut`'s.
-pub fn inputs_mut<'a>(name: &str, revises: Option<&str>, args: &'a mut Value) -> Vec<&'a mut Value> {
-    let Some(o) = args.as_object_mut() else { return vec![] };
-    o.iter_mut()
-        .flat_map(|(key, v)| match key.as_str() {
-            k if revises == Some(k) => vec![],
-            "file" => vec![v],
-            "files" => v.as_array_mut().into_iter().flatten().collect(),
-            k => paths_in(name, k, v),
-        })
-        .collect()
 }
 
 /// The real paths in what the engine said, back to the names the model knows.
@@ -641,6 +661,8 @@ pub fn failed(name: &str, e: &ToolError) -> Answer {
     let spent = if usd > 0.0 { format!("（已花 ${usd:.3}）") } else { String::new() };
     let what = match name {
         n if n.starts_with("pdf_") => "PDF",
+        n if n.starts_with("image_") => "图片",
+        n if n.starts_with("audio_") => "录音",
         super::web::TOOL => "联网搜索",
         _ => "引擎",
     };
@@ -677,6 +699,7 @@ pub fn answer(name: &str, file: Option<&Allowed>, allowed: &[Allowed], out: &Don
     let mut numbers: Vec<String> = vec![];
     let mut label = match known().get(name).map(|(e, _)| e.as_str()) {
         Some("pdf") => format!("PDF · {name}"),
+
         _ => format!("{} · {name}", file.map(Allowed::name).unwrap_or("引擎")),
     };
     match name {
@@ -732,6 +755,14 @@ pub fn answer(name: &str, file: Option<&Allowed>, allowed: &[Allowed], out: &Don
         _ if spent(out.usage.as_ref(), &out.extra_usage) > 0.0 => label = format!("{label} · ${:.3}", spent(out.usage.as_ref(), &out.extra_usage)),
         "pdf_outline" => label = format!("PDF · 《{}》的目录", file.map(Allowed::name).unwrap_or("")),
         "pdf_info" => label = format!("PDF · 《{}》的信息", file.map(Allowed::name).unwrap_or("")),
+        "image_info" => label = format!("图片 · 《{}》的信息", file.map(Allowed::name).unwrap_or("")),
+        "image_crop" => label = format!("图片 · 看《{}》的局部", file.map(Allowed::name).unwrap_or("")),
+        "image_ocr" => label = format!("图片 · 取《{}》里的字", file.map(Allowed::name).unwrap_or("")),
+        "image_find" => label = format!("图片 · 在《{}》里找 · {} 处", file.map(Allowed::name).unwrap_or(""), data["total"].as_u64().unwrap_or(0)),
+        "audio_info" => label = format!("录音 · 《{}》的信息", file.map(Allowed::name).unwrap_or("")),
+        "audio_read" => label = format!("录音 · 读《{}》的逐字稿", file.map(Allowed::name).unwrap_or("")),
+        "audio_find" => label = format!("录音 · 在《{}》里找 · {} 处", file.map(Allowed::name).unwrap_or(""), data["total"].as_u64().unwrap_or(0)),
+        "audio_transcribe" => label = format!("录音 · 转写《{}》· {}", file.map(Allowed::name).unwrap_or(""), if data["status"] == "partial" { progress(data) } else { "转完了".into() }),
         _ => {}
     }
     // attachments: page images to a cloud model; long text inline
@@ -744,7 +775,7 @@ pub fn answer(name: &str, file: Option<&Allowed>, allowed: &[Allowed], out: &Don
                 images.push(Image { media_type: a.mime_type.clone(), data: base64(&bytes) });
                 text.push_str(&format!("\n`{}` 是下面那条消息里的第 {} 张图。", a.filename(), before + images.len()));
             }
-        } else if a.mime_type.starts_with("text/") {
+        } else if a.mime_type.starts_with("text/") && a.mime_type != SUBTITLES {
             let full = back_to_names(&String::from_utf8_lossy(&bytes), allowed);
             let piece = format!("\n\n`{}`：\n{}", a.filename(), clip(&full, INLINE_CHARS));
             let cost = crate::youzi::context::estimate(&piece);
@@ -756,16 +787,53 @@ pub fn answer(name: &str, file: Option<&Allowed>, allowed: &[Allowed], out: &Don
             }
         }
     }
-    if let Some(next) = &out.next {
-        text.push_str(&format!("\n\n后面还有：接着读把这些参数原样再调用一次 {name}：{}", back_to_names(&next.to_string(), allowed)));
+    // how to go on and the source numbers: kept whole, the text above them cut to what is left
+    let mut tail = go_on(name, out, allowed);
+    if let Some(after) = data["read_after"].as_str().filter(|_| name == "audio_transcribe") {
+        tail.push_str(&format!("\n\n逐字稿后面的用 audio_read 接着读，after 填 {after}；按字找用 audio_find。"));
     }
     if !numbers.is_empty() {
-        text.push_str(&format!("\n\n引用时标：{}", numbers.join("、")));
+        tail.push_str(&format!("\n\n引用时标：{}", numbers.join("、")));
     }
-    if crate::youzi::context::estimate(&text) > budget {
-        text = clip(&text, (budget.max(200) * 2) as usize);
+    let left = budget - crate::youzi::context::estimate(&tail);
+    if crate::youzi::context::estimate(&text) > left {
+        text = shortened(name, data, &text, (left.max(200) * 2) as usize);
     }
+    text.push_str(&tail);
     (Answer { module: None, label, state: "ok", text, records: vec![] }, images)
+}
+
+/// How to call again for the rest (the engine's `next`), for the model; empty: that was all.
+pub fn go_on(name: &str, out: &Done, allowed: &[Allowed]) -> String {
+    match &out.next {
+        Some(next) if name == "audio_transcribe" => format!("\n\n还没转完（{}）：把这些参数并进原来的，再调用一次 {name}：{next}", progress(&out.data)),
+        Some(next) => format!("\n\n后面还有：接着读把这些参数并进原来的，再调用一次 {name}：{}", back_to_names(&next.to_string(), allowed)),
+        None => String::new(),
+    }
+}
+
+/// 12:30, 1:02:03.
+pub fn clock(ms: u64) -> String {
+    let s = ms / 1000;
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+/// 「转到 12:30，共 1:02:03」: how far a transcription got.
+fn progress(data: &Value) -> String {
+    format!("转到 {}，共 {}", clock(data["done_ms"].as_u64().unwrap_or(0)), clock(data["end_ms"].as_u64().unwrap_or(0)))
+}
+
+/// A result cut to `chars`. Of a transcript whole segments (a line each, 「[时间] …」), and which ones were left out:
+/// `next` and `read_after` go on after what the engine gave, not after what was kept here.
+fn shortened(name: &str, data: &Value, text: &str, chars: usize) -> String {
+    let segments = data["segments"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if !matches!(name, "audio_read" | "audio_transcribe") || segments.is_empty() {
+        return clip(text, chars);
+    }
+    let kept: String = text.chars().take(chars).collect();
+    let kept = kept.rsplit_once('\n').map_or(kept.as_str(), |(whole, _)| whole);
+    let given = kept.lines().filter(|l| l.starts_with('[')).count().min(segments.len() - 1);
+    format!("{kept}\n（第 {}–{} 段放不下，没给：{}用 audio_read 读，segments 填 {0}-{1}。）", segments[given]["n"], segments[segments.len() - 1]["n"], if data["status"] == "partial" { "转完以后" } else { "" })
 }
 
 /// The 问我 card before a paid call the spend rule asks about.
@@ -833,13 +901,116 @@ mod tests {
         let names: Vec<&str> = defs.iter().filter_map(|d| d["function"]["name"].as_str()).collect();
         assert!(names.contains(&"pdf_read") && names.contains(&"pdf_find") && names.contains(&"pdf_mathpix"), "{names:?}");
         assert!(names.contains(&"pdf_edit") && names.contains(&"pdf_split"), "{names:?}");
-        // the files skill has the deck tools, given only with a deck (`Offer::slides`)
-        let with = |slides: bool| -> Vec<String> { offered(&[FILES], Offer { real: false, cloud: true, writes: true, tables: false, docs: false, slides }).iter().filter_map(|d| d["function"]["name"].as_str().map(String::from)).collect() };
-        assert!(with(false).is_empty(), "{:?}", with(false));
-        assert!(with(true).iter().all(|n| n.starts_with("ppt_")) && ["ppt_read", "ppt_find"].iter().all(|n| with(true).iter().any(|w| w == n)), "{:?}", with(true));
-        assert_eq!(skill_of("ppt_read"), FILES);
+        // the files skill has the deck's, pictures' and recordings' tools, given only with one (`Offer`)
+        let offer = Offer { real: false, cloud: true, writes: true, tables: false, docs: false, slides: false, images: false, audio: false };
+        let with = |o: Offer| -> Vec<String> { offered(&[FILES], o).iter().filter_map(|d| d["function"]["name"].as_str().map(String::from)).collect() };
+        assert!(with(offer).is_empty(), "{:?}", with(offer));
+        for (o, prefix, has) in [
+            (Offer { slides: true, ..offer }, "ppt_", ["ppt_read", "ppt_find"].as_slice()),
+            (Offer { images: true, ..offer }, "image_", &["image_info", "image_ocr", "image_crop", "image_prep"]),
+            (Offer { audio: true, ..offer }, "audio_", &["audio_info", "audio_read", "audio_transcribe", "audio_prep"]),
+        ] {
+            let names = with(o);
+            assert!(names.iter().all(|n| n.starts_with(prefix)) && has.iter().all(|n| names.iter().any(|w| w == n)), "{names:?}");
+        }
+        // a model that can't see: no image_crop; a Worker makes no file; never 云端转写
+        assert!(!with(Offer { images: true, cloud: false, ..offer }).contains(&"image_crop".to_string()));
+        let worker = with(Offer { images: true, audio: true, writes: false, ..offer });
+        assert!(worker.contains(&"audio_transcribe".into()) && ["image_prep", "image_render_svg", "audio_prep"].iter().all(|n| !worker.contains(&n.to_string())), "{worker:?}");
+        assert!(!with(Offer { audio: true, ..offer }).contains(&CLOUD_TRANSCRIPTION.to_string()));
+        assert_eq!((skill_of("ppt_read"), skill_of("image_ocr"), skill_of("audio_read")), (FILES, FILES, FILES));
         assert_eq!(skill_of("pdf_read"), PDF);
         assert!(metered("pdf_mathpix") && !metered("pdf_mathpix_quote"));
+    }
+
+    /// 云端转写 never comes in, on or off; nor does a paid tool whose service Pomelo has no key and no bill for.
+    #[test]
+    fn a_paid_service_pomelo_does_not_know_is_not_taken() {
+        let list = built_in_manifest();
+        assert!(list.tools.iter().any(|t| t.spec.name == CLOUD_TRANSCRIPTION), "the engine has it");
+        let mut m = manifest_without(&[]);
+        let mut new = m.tools[0].spec.clone();
+        (new.name, new.cost) = ("pdf_new".into(), Cost::Metered { service: "someone".into(), unit: "page".into(), usd_per_unit: 0.1 });
+        m.tools.push(engine_core::runtime::RemoteSpec { spec: new, engine: "pdf".into() });
+        m.tools.extend(list.tools.into_iter().filter(|t| t.engine == "audio" || t.engine == "web"));
+        let cat = Catalog::from_manifest(None, &m).unwrap();
+        assert!(!cat.has("pdf_new") && !cat.has(CLOUD_TRANSCRIPTION) && cat.has("audio_transcribe") && cat.has("pdf_mathpix") && cat.has(crate::youzi::skills::web::TOOL));
+        assert_eq!((paid("pdf_mathpix"), paid(crate::youzi::skills::web::TOOL), paid("audio_transcribe"), paid("没有这个")), (Some(Paid::Mathpix), Some(Paid::Tavily), None, None));
+    }
+
+    /// An `engine` that answers every call with `reply`, with the built-in list.
+    #[cfg(unix)]
+    fn answering(dir: &Path, reply: &Value) -> Catalog {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = dir.join("engine");
+        std::fs::write(dir.join("reply.json"), reply.to_string()).unwrap();
+        std::fs::write(&bin, "#!/bin/sh\ncat > /dev/null\ncat \"$(dirname \"$0\")/reply.json\"\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        Catalog::from_manifest(Some(Engine::at(&bin)), &built_in_manifest()).unwrap()
+    }
+
+    /// A long recording's transcription: however little fits, how to go on is whole; its subtitles are nowhere.
+    #[cfg(unix)]
+    #[test]
+    fn how_to_go_on_is_never_cut() {
+        let dir = crate::db::tests::temp_dir("enginekit-next");
+        let all = [Allowed { id: "会议.m4a".into(), path: dir.join("a.m4a"), artifact: Some(1), kb: None }];
+        std::fs::write(&all[0].path, b"x").unwrap();
+        let vtt = dir.join("会议.vtt");
+        std::fs::write(&vtt, "WEBVTT\n\n00:00.000 --> 00:01.000\n字幕里的话\n").unwrap();
+        let segments: Vec<Value> = (1..=200).map(|n| json!({ "n": n, "start_ms": n * 1000, "end_ms": n * 1000 + 900, "text": "这一段说了很多很多很多的话" })).collect();
+        let text = std::iter::once("第 1–200 段".to_string()).chain(segments.iter().map(|s| format!("[0:{:02}] {}", s["n"].as_u64().unwrap() % 60, s["text"].as_str().unwrap()))).collect::<Vec<_>>().join("\n");
+        let next = json!({ "after": "很长的续转记号".repeat(20), "fresh": false });
+        let reply = |status: &str, next: Value| json!({ "text": text, "data": { "status": status, "done_ms": 480000, "end_ms": 3723000, "segments": segments, "read_after": "seg-200", "attachment": "会议.vtt" }, "next": next, "attachments": [{ "path": vtt, "mime_type": "text/vtt" }] });
+        let told = |reply: Value, budget: i64| {
+            let cat = answering(&dir, &reply);
+            let Ok(Called::Done(out)) = run(&cat, "audio_transcribe", &json!({ "file": "会议.m4a" }), &all, &Keys::default()) else { panic!("audio_transcribe") };
+            answer("audio_transcribe", all.first(), &all, &out, &mut Sources::default(), true, 4, 0, budget).0
+        };
+        for budget in [100, 1000, 100_000] {
+            let a = told(reply("partial", next.clone()), budget);
+            assert!(a.text.contains(&next.to_string()) && a.text.contains("还没转完（转到 8:00，共 1:02:03）") && a.text.contains("after 填 seg-200"), "{budget}: {}", a.text);
+            assert!(!a.text.contains("字幕里的话"), "{}", a.text);
+            assert_eq!(a.label, "录音 · 转写《会议.m4a》· 转到 8:00，共 1:02:03");
+            assert_eq!(a.text.contains("放不下，没给"), budget < 100_000, "{budget}: {}", a.text);
+        }
+        // what was cut says which segments, so audio_read can give them
+        let a = told(reply("done", Value::Null), 1000);
+        let kept = a.text.lines().filter(|l| l.starts_with('[')).count();
+        assert!(kept > 5 && a.text.contains(&format!("第 {}–200 段放不下", kept + 1)) && a.text.contains(&format!("segments 填 {}-200", kept + 1)) && !a.text.contains("还没转完"), "{}", a.text);
+        assert_eq!(a.label, "录音 · 转写《会议.m4a》· 转完了");
+        // any other tool's too
+        let cat = answering(&dir, &json!({ "text": "字".repeat(5000), "data": {}, "next": { "cursor": "接着这里".repeat(30) } }));
+        let Ok(Called::Done(out)) = run(&cat, "pdf_info", &json!({}), &[], &Keys::default()) else { panic!("pdf_info") };
+        let a = answer("pdf_info", None, &[], &out, &mut Sources::default(), true, 4, 0, 300).0;
+        assert!(a.text.contains(&"接着这里".repeat(30)) && a.text.chars().count() < 1200, "{}", a.text);
+    }
+
+    /// 本机转写 for real (`say` speaks it; skipped without that voice or the engine's audio parts, `ENGINE_AUDIO_DIR`): the
+    /// transcript stays in this run's own ledger folder, so audio_read and audio_find go on with it.
+    #[test]
+    fn a_recording_becomes_text_on_this_mac() {
+        let Some(cat) = installed_for_tests() else { return };
+        let dir = crate::db::tests::temp_dir("enginekit-speech");
+        let file = dir.join("周会.aiff");
+        let spoke = std::process::Command::new("/usr/bin/say").args(["-v", "Tingting", "-o"]).arg(&file).arg("今天先说分工。下周三之前把方案定下来。").status().is_ok_and(|s| s.success());
+        if std::env::var_os("ENGINE_AUDIO_DIR").is_none() || !spoke || std::fs::metadata(&file).map_or(0, |m| m.len()) < 10_000 {
+            eprintln!("没有语音可转，跳过");
+            return;
+        }
+        let all = [Allowed { id: "周会.aiff".into(), path: file, artifact: Some(1), kb: None }];
+        let call = |tool: &str, args: Value| match run(&cat, tool, &args, &all, &Keys::default()) {
+            Ok(Called::Done(out)) => (answer(tool, all.first(), &all, &out, &mut Sources::default(), true, 4, 0, 50_000).0, out),
+            Ok(Called::Failed(e)) => panic!("{tool}: {} {:?}", e.message, e.hint),
+            other => panic!("{tool}: {:?}", other.err()),
+        };
+        let (a, out) = call("audio_transcribe", json!({ "file": "周会.aiff" }));
+        assert!(a.text.contains("方案") && !a.text.contains("WEBVTT") && !a.text.contains(".vtt"), "{}", a.text);
+        assert!(out.attachments.iter().any(|a| a.mime_type == "text/vtt"), "it hands one back");
+        assert_eq!(a.label, "录音 · 转写《周会.aiff》· 转完了");
+        assert!(call("audio_read", json!({ "file": "周会.aiff" })).0.text.contains("方案"));
+        assert!(call("audio_find", json!({ "file": "周会.aiff", "query": "方案" })).0.text.contains("方案"));
+        assert!(Path::new(&test_ledger()).join("engine").read_dir().unwrap().count() > 0);
     }
 
     /// The engine's own PDF list without some tools.
@@ -884,14 +1055,19 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = crate::db::tests::temp_dir("enginekit-context");
         let bin = dir.join("engine");
+        // (its list: the one tool that is called)
+        let info = manifest_without(&[]).tools.into_iter().find(|t| t.spec.name == "pdf_info").unwrap();
+        let mut spec = serde_json::to_value(&info.spec).unwrap();
+        spec["engine"] = json!("pdf");
+        std::fs::write(dir.join("list.json"), json!({ "version": MIN_VERSION, "tools": [spec] }).to_string()).unwrap();
         std::fs::write(&bin, r#"#!/bin/sh
 case "$1" in
-    version) printf '%s\n' '{"version":"1.6.0"}' ;;
-    tools) cat > "$0.tools.json"; printf '%s\n' '{"version":"1.6.0","tools":[]}' ;;
+    version) printf '%s\n' '{"version":"MIN"}' ;;
+    tools) cat > "$0.tools.json"; cat "$(dirname "$0")/list.json" ;;
     call) cat > "$0.call.json"; printf '%s\n' '{"text":"ok"}' ;;
     *) exit 1 ;;
 esac
-"#).unwrap();
+"#.replace("MIN", MIN_VERSION)).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
         for (mode, ledger) in [(Mode::Mock, app_and_ledger(Mode::Mock).1), (Mode::Real, None)] {
             let cat = load(Some(Engine::at(&bin)), mode);

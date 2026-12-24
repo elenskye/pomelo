@@ -529,7 +529,7 @@ impl TestHost {
             Err(e) => return failed(e),
         };
         // the write tools: into the card as AppHost does (drafts.rs)
-        if cat.get(name).is_some_and(|(_, s)| s.effects.writes != engine_core::tool::Writes::None) {
+        if cat.get(name).is_some_and(|(_, s)| s.effects.writes != engine_core::tool::Writes::None) && !cat.continues(name, &args) {
             let (what, files) = (format!("{} 工具箱", cat.engine_of(name).unwrap_or("")), &self.editable);
             let draft = self.draft.get_or_insert_with(|| crate::youzi::drafts::Draft::new(self.run_id));
             let plan = match crate::youzi::drafts::plan(youzi, draft, files, name, &args, &self.place, &cat) {
@@ -537,7 +537,7 @@ impl TestHost {
                 Err(e) => return failed(e),
             };
             return match crate::youzi::drafts::call(&cat, &plan, &allowed, enginekit::app_and_ledger(crate::youzi::Mode::Mock), &|| false) {
-                Ok(engine_core::runtime::Called::Done(out)) => match crate::youzi::drafts::settle(youzi, draft, &plan, &allowed, &out) {
+                Ok(engine_core::runtime::Called::Done(out)) => match crate::youzi::drafts::settle(youzi, draft, &plan, &allowed, &out, &cat) {
                     Ok((text, carded)) => data::Answer { module: None, label: format!("{what} · {name}{}", if carded { " · 放进卡片" } else { "" }), state: "ok", text, records: vec![] },
                     Err(e) => failed(e),
                 },

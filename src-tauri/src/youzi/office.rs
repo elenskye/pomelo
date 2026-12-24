@@ -119,7 +119,7 @@ pub fn is_doc(ext: &str) -> bool {
     matches!(ext, "docx" | "docm" | "dotx" | "dotm" | "doc" | "rtf" | "odt")
 }
 
-/// A deck the engine's ppt_read and ppt_find read (the installed `engine`, 1.6.0 on); .pptx is the one Pomelo takes.
+/// A deck the engine's ppt_read and ppt_find read (the installed `engine`); .pptx is the one Pomelo takes.
 pub fn is_slides(ext: &str) -> bool {
     ext == "pptx"
 }
@@ -238,9 +238,9 @@ pub fn table_segments(sheets: &[Sheet], file: &str, whole: bool) -> (Vec<Segment
 
 /// (title, the article as Markdown) of a fetched page (`html`: its bytes as they came, `content_type`: the header, for the
 /// encoding): the engine's web_extract on a temporary copy (the installed `engine`, enginekit.rs; local, nothing sent).
-pub fn web_article(html: &[u8], url: &str, content_type: &str) -> Result<(String, String), String> {
+pub fn web_article(html: &[u8], url: &str, content_type: &str, mode: super::Mode) -> Result<(String, String), String> {
     use super::skills::enginekit;
-    web_article_with(&enginekit::catalog(), html, url, content_type, enginekit::app_and_ledger(super::Mode::Real))
+    web_article_with(&enginekit::catalog(), html, url, content_type, enginekit::app_and_ledger(mode))
 }
 
 /// `web_article` with a given list and ledger (tests: the installed engine's, their own ledger).
@@ -306,6 +306,10 @@ pub fn image_type(ext: &str) -> Option<&'static str> {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "heic" | "heif" => "image/heic",
+        "avif" => "image/avif",
+        "tif" | "tiff" => "image/tiff",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
         _ => return None,
     })
 }
@@ -314,25 +318,25 @@ pub fn image_type(ext: &str) -> Option<&'static str> {
 pub(crate) fn size_of(path: &Path) -> Option<(u32, u32)> {
     let out = Command::new("/usr/bin/sips").args(["-g", "pixelWidth", "-g", "pixelHeight"]).arg(path).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let get = |k: &str| text.lines().find_map(|l| l.trim().strip_prefix(k).map(|v| v.trim().parse::<u32>().ok())).flatten();
+    // (an SVG's come with decimals)
+    let get = |k: &str| text.lines().find_map(|l| l.trim().strip_prefix(k).map(|v| v.trim().parse::<f64>().ok().map(|n| n.round() as u32))).flatten();
     Some((get("pixelWidth:")?, get("pixelHeight:")?))
 }
 
-/// The image as sent: (media type, base64). Shrunk to `MAX_SIDE` and HEIC / big ones made JPEG, in
-/// a temporary copy (`tmp_dir`), never the stored one.
+/// The image as sent: (media type, base64). Shrunk to `MAX_SIDE`, big ones and the kinds models don't take made JPEG (an
+/// SVG PNG), in a temporary copy (`tmp_dir`), never the stored one.
 pub fn image_for_model(path: &Path, media: &str, tmp_dir: &Path) -> Result<(String, String), String> {
     let (w, h) = size_of(path).unwrap_or((0, 0));
     let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let heic = media == "image/heic";
-    // kinds a document may hold that models don't take
-    let converted = media == "image/tiff" || media == "image/bmp";
+    let svg = media == "image/svg+xml";
+    let converted = matches!(media, "image/heic" | "image/avif" | "image/tiff" | "image/bmp");
     let shrink = w.max(h) > MAX_SIDE;
-    if !heic && !converted && !shrink && bytes <= 4 * 1024 * 1024 {
+    if !svg && !converted && !shrink && bytes <= 4 * 1024 * 1024 {
         let data = std::fs::read(path).map_err(|e| format!("读不了图片：{e}"))?;
         return Ok((media.to_string(), base64(&data)));
     }
     std::fs::create_dir_all(tmp_dir).map_err(|e| format!("没能准备图片：{e}"))?;
-    let jpeg = heic || converted || bytes > 4 * 1024 * 1024 || media == "image/gif" || media == "image/webp";
+    let jpeg = !svg && (converted || bytes > 4 * 1024 * 1024 || media == "image/gif" || media == "image/webp");
     let out = tmp_dir.join(format!("send-{}.{}", std::process::id(), if jpeg { "jpg" } else { "png" }));
     let mut cmd = Command::new("/usr/bin/sips");
     if shrink {
@@ -340,13 +344,15 @@ pub fn image_for_model(path: &Path, media: &str, tmp_dir: &Path) -> Result<(Stri
     }
     if jpeg {
         cmd.args(["-s", "format", "jpeg", "-s", "formatOptions", "85"]);
+    } else if svg {
+        cmd.args(["-s", "format", "png"]);
     }
     // paths are absolute (never taken for an option)
     let ok = cmd.arg(path).arg("--out").arg(&out).output().map(|o| o.status.success()).unwrap_or(false);
     let data = if ok { std::fs::read(&out).ok() } else { None };
     let _ = std::fs::remove_file(&out);
     let data = data.ok_or("没能缩小这张图片")?;
-    Ok((if jpeg { "image/jpeg" } else { media }.to_string(), base64(&data)))
+    Ok((if jpeg { "image/jpeg" } else if svg { "image/png" } else { media }.to_string(), base64(&data)))
 }
 
 // ---------- images inside documents ----------
@@ -372,8 +378,7 @@ pub fn holds_images(ext: &str) -> bool {
 fn embedded_media(part: &str) -> Option<&'static str> {
     let ext = part.rsplit_once('.').map(|(_, x)| x.to_lowercase()).unwrap_or_default();
     match ext.as_str() {
-        "tif" | "tiff" => Some("image/tiff"),
-        "bmp" => Some("image/bmp"),
+        "svg" => None,
         e => image_type(e),
     }
 }

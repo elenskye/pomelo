@@ -1,14 +1,17 @@
 //! Every engine write tool (`effects.writes == new_bytes`, enginekit.rs) lands through the reply's card, decided by the
-//! list's facts, not the tools' names (the few names that matter are in enginekit.rs `paths_mut` / `FROM_NOTHING`):
+//! list's facts, not the tools' names (the few names that matter are in enginekit.rs):
 //! - `revises` (the parameter naming the file it changes, `file`): it changes that file — one the question may change
 //!   (skills/toolbox.rs `editable`: an attachment's original, a 知识库 file, of the kinds its engine changes: Excel
 //!   .xlsx/.xlsm/.csv/.tsv, Word .docx/.docm, PDF, Markdown / plain text), named as there; or the new file this reply
 //!   made. No `revises`: it makes a new file (excel_create, word_create, word_compare, word_fill, pdf_split,
-//!   pdf_assemble, pdf_compose_images), saved onto the Desktop or a folder allowed (`folder`, chat.rs), never over a
-//!   file; the files it reads (`file`, `files`, enginekit.rs `paths_mut`) are the question's.
+//!   pdf_assemble, pdf_compose_images, image_prep, image_render_svg, audio_prep), saved onto the Desktop or a folder
+//!   allowed (`folder`, chat.rs), never over a file; the files it reads (the list's `files`) are the question's. Such a
+//!   tool called for the rest of its list (`after`: word_compare) hands back no file: chat.rs answers it like a read
+//!   (`Catalog::continues`).
 //! - The card's items: the result's `items` (Excel, Word; word_create's as one row showing the request's Markdown,
 //!   excel_create's sheets with their first rows); else its `changes` (txt_edit: one row each, the text before and
-//!   after); else one row saying what was done (the PDF tools: the tool's title and the page count).
+//!   after); else one row saying what was done (the PDF, picture and recording tools: the tool's title and the page
+//!   count, the size, the length).
 //! - `confirm: always` (pdf_redact): never written without a click (the card is held, `fileundo::CONFIRM`); the
 //!   engine's own question is that click, so its calls here go with yes.
 //! - Each call really runs, on the reply's latest version of it (`Draft`: the original first, then each step's output
@@ -17,7 +20,7 @@
 //!   does `check_only` (a preview). Otherwise the step goes into the card (`file_edit_steps`: the tool and its
 //!   arguments without the file it changes, the files it reads as their real paths; `file_edit_items`: one row each,
 //!   `step` set, the item as `payload`), and later calls in the reply (reading too) see the file as the card leaves it.
-//!   `delete_rows` / `delete_cols` listing several are split first (one item, one tick, each).
+//!   Excel's `delete_rows` / `delete_cols` listing several are split first (one item, one tick, each).
 //! - Writing without a click (站主 2026-12-10, fileundo.rs): the first step decides (`fileundo::Gate`): a file
 //!   that isn't open, protected, too big or (mock mode) outside its folders is `direct`, and at the reply's end — done,
 //!   failed or 停止 — `land` writes the draft's last version over it (one write a reply; the file copied first for
@@ -26,8 +29,7 @@
 //! - A held card (`held`) is written on 写入文件 (`job`, `replay`, `finish`): refused when the original changed since step
 //!   1 or is still open. Only the last step's items can be unticked, and only where the request has the entry to take
 //!   out (`removable`; a unit: `op` + `index`, its `follow` items go with it; entries Word says share an item,
-//!   `shared`, are one unit: `link_units`. Excel's `op` names the request's list, txt_edit's is `edits`, Word's is the
-//!   entry's own and `index` its place in `edits` / `ops` / `accept` / `reject`: `list_key`); the rest are locked (an
+//!   `shared`, are one unit: `link_units`. The list an `op` and `index` are in: `list_key`); the rest are locked (an
 //!   earlier step's, a new file's first step, a whole-call item: word_format, word_style, word_clean, the PDF tools).
 //!   Replayed from the original: each step without its unticked items (a step left with none is skipped), `check_only`
 //!   and `recalc` taken out; any step failing writes nothing and the card says why. Written as fileundo.rs writes, with
@@ -35,8 +37,12 @@
 //! - Once at a time (`Writing`): a second 写入 / 保存 / 撤销 of a card being written is refused; 取消 during the replay wins
 //!   (`commit` finds it no longer pending and writes nothing); from `commit` until written, 取消 is refused. The file is
 //!   read and written off the youzi.db lock (`put`), only the card's state in it (`commit`, `done`).
+//! - A card whose request is in the engine's shape from before 1.7.0: unticked by its own lists, then turned into
+//!   today's request (drafts/old.rs).
 //! - A card from before (items without `step`: Pomelo's own 文本工具箱 `pomelo_text` and Word 工具箱, gone) still shows
 //!   and its 撤销 works; writing one still waiting is refused (work.rs `OLD`).
+
+pub mod old;
 
 use super::skills::enginekit::{self, Allowed, Catalog, Keys, Who};
 use super::skills::toolbox::{self, Editable};
@@ -56,6 +62,9 @@ pub const WORD_CREATE: &str = "word_create";
 const EXCEL_KINDS: [&str; 4] = ["xlsx", "xlsm", "csv", "tsv"];
 const WORD_KINDS: [&str; 2] = ["docx", "docm"];
 const TEXT_KINDS: [&str; 4] = ["md", "markdown", "txt", "text"];
+/// What the picture and recording tools make (they change no file).
+const IMAGE_KINDS: [&str; 3] = ["png", "jpg", "jpeg"];
+const AUDIO_KINDS: [&str; 2] = ["wav", "m4a"];
 
 /// What the model is told after a step (〔名字〕 the file's): written at the reply's end.
 pub const CARDED: &str = "改好了：这条回答结束时写进「〔名字〕」，用户能一键撤销。这条回答之后读、改「〔名字〕」都照改完的样子（行号、段落编号、页码、图表编号这些都照改完的算）。";
@@ -122,12 +131,25 @@ pub fn fits_engine(engine: &str, p: &str) -> bool {
 
 /// A file some engine's write tools hand back.
 fn fits(p: &str) -> bool {
-    fits_excel(p) || fits_word(p) || fits_text(p) || fits_pdf(p)
+    kind(p).is_some()
 }
 
-/// The card's kind for a file: word | excel | pdf | text (a new one: new-…).
+fn kind(p: &str) -> Option<&'static str> {
+    let e = ext(p);
+    match e.as_str() {
+        _ if fits_word(p) => Some(work::WORD),
+        _ if fits_excel(p) => Some(work::EXCEL),
+        _ if fits_pdf(p) => Some(work::PDF),
+        _ if fits_text(p) => Some(work::TEXT),
+        e if IMAGE_KINDS.contains(&e) => Some(work::IMAGE),
+        e if AUDIO_KINDS.contains(&e) => Some(work::AUDIO),
+        _ => None,
+    }
+}
+
+/// The card's kind for a file: word | excel | pdf | text | image | audio (a new one: new-…).
 pub fn kind_of(p: &str, new: bool) -> String {
-    let k = if fits_word(p) { work::WORD } else if fits_excel(p) { work::EXCEL } else if fits_pdf(p) { work::PDF } else { work::TEXT };
+    let k = kind(p).unwrap_or(work::TEXT);
     if new { format!("new-{k}") } else { k.to_string() }
 }
 
@@ -167,14 +189,19 @@ impl Draft {
         }
     }
 
-    fn stage(&mut self, file: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    fn stage(&mut self, file: &str, made: &Path) -> Result<PathBuf, String> {
         self.steps += 1;
-        let dir = self.dir.join(self.steps.to_string());
-        std::fs::create_dir_all(&dir).map_err(|e| format!("没能放草稿：{e}"))?;
-        let path = dir.join(file);
-        std::fs::write(&path, bytes).map_err(|e| format!("没能放草稿：{e}"))?;
-        Ok(path)
+        kept_in(&self.dir.join(self.steps.to_string()), file, made).map_err(|e| format!("没能放草稿：{e}"))
     }
+}
+
+/// What a call handed back, copied into `dir` as `file` before the call's own temporary folder goes (on this disk a
+/// clone: a long recording isn't written twice).
+fn kept_in(dir: &Path, file: &str, made: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(file);
+    std::fs::copy(made, &path)?;
+    Ok(path)
 }
 
 impl Drop for Draft {
@@ -217,24 +244,24 @@ pub struct Plan {
 
 /// `delete_rows` / `delete_cols` listing several: one entry each (one item, one tick).
 fn split_deletes(args: &mut Value) {
-    for key in ["delete_rows", "delete_cols"] {
-        let Some(list) = args.get_mut(key).and_then(Value::as_array_mut) else { continue };
-        let mut out = vec![];
-        for entry in list.drain(..) {
-            let many = ["rows", "cols", "columns"].into_iter().find(|k| entry[*k].as_array().is_some_and(|a| a.len() > 1));
-            match many {
-                Some(k) => {
-                    for one in entry[k].as_array().cloned().unwrap_or_default() {
-                        let mut e = entry.clone();
-                        e[k] = json!([one]);
-                        out.push(e);
-                    }
-                }
-                None => out.push(entry),
-            }
+    let Some(ops) = args.get_mut("ops").and_then(Value::as_array_mut) else { return };
+    let mut out = vec![];
+    for entry in ops.drain(..) {
+        let key = match entry["action"].as_str() {
+            Some("delete_rows") => "row_numbers",
+            Some("delete_cols") => "columns",
+            _ => "",
+        };
+        match entry[key].as_array().filter(|a| a.len() > 1) {
+            Some(many) => out.extend(many.iter().map(|one| {
+                let mut e = entry.clone();
+                e[key] = json!([one]);
+                e
+            })),
+            None => out.push(entry),
         }
-        *list = out;
     }
+    *ops = out;
 }
 
 /// Which file a write call changes, checked against the reply's card (one file per reply), and (its first step) whether
@@ -318,11 +345,12 @@ pub fn call(cat: &Catalog, plan: &Plan, allowed: &[Allowed], who: Who, stopped: 
     enginekit::call_with(cat, &plan.tool, &plan.args, &reads(plan, allowed), &Keys::default(), who, plan.asks && !enginekit::metered(&plan.tool), stopped)
 }
 
-/// The new file a call handed back: its name and bytes (the one the result names, else the first that fits).
-fn output(out: &Done) -> Option<(String, Vec<u8>)> {
+/// The new file a call handed back: its name and where it is while `out` is kept (the one the result names, else the
+/// first that fits).
+fn output(out: &Done) -> Option<(String, &Path)> {
     let named = [&out.data["name"], &out.data["attachment"]].into_iter().filter_map(Value::as_str).find(|n| !n.is_empty());
     let a = out.attachments.iter().find(|a| named.is_some_and(|n| a.filename() == n) && fits(a.filename())).or_else(|| out.attachments.iter().find(|a| fits(a.filename())))?;
-    Some((a.filename().to_string(), std::fs::read(&a.path).ok()?))
+    Some((a.filename().to_string(), a.path.as_ref()))
 }
 
 fn rejected(out: &Done) -> bool {
@@ -364,23 +392,24 @@ fn items_of(plan: &Plan, out: &Done) -> Vec<Value> {
             .map(|c| json!({ "op": "edits", "index": c["edit"].as_u64().unwrap_or(1).saturating_sub(1), "kind": "text", "label": c["label"], "before": c["old"], "after": c["new"], "notes": data["warnings"] }))
             .collect();
     }
-    let pages = data["page_count"].as_u64().map(|n| format!(" · {n} 页")).unwrap_or_default();
-    vec![json!({ "op": plan.tool, "index": 0, "kind": plan.engine, "label": format!("{}{pages}", plan.title) })]
+    let what = match (data["page_count"].as_u64(), data["width"].as_u64().zip(data["height"].as_u64()), data["duration_ms"].as_u64()) {
+        (Some(n), ..) => format!(" · {n} 页"),
+        (_, Some((w, h)), _) => format!(" · {w} × {h}"),
+        (.., Some(ms)) => format!(" · {}", enginekit::clock(ms)),
+        _ => String::new(),
+    };
+    vec![json!({ "op": plan.tool, "index": 0, "kind": plan.engine, "label": format!("{}{what}", plan.title) })]
 }
 
 /// What came back: into the card (a step) or only told to the model. The text for the model; true when the card
 /// changed.
-pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allowed], out: &Done) -> Result<(String, bool), String> {
+pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allowed], out: &Done, cat: &Catalog) -> Result<(String, bool), String> {
     let list = reads(plan, allowed);
-    let text = enginekit::back_to_names(out.text.trim_end(), &list);
-    let file = output(out);
+    let text = format!("{}{}", enginekit::back_to_names(out.text.trim_end(), &list), enginekit::go_on(&plan.tool, out, &list));
     if !plan.check_only && rejected(out) {
         return Ok((format!("{text}\n\n{NOT_CARDED}"), false));
     }
-    if plan.check_only || file.is_none() {
-        return Ok((text, false));
-    }
-    let (file, bytes) = file.unwrap_or_default();
+    let Some((file, made)) = output(out).filter(|_| !plan.check_only) else { return Ok((text, false)) };
     let new = plan.target.is_none();
     // a new file: the model's name (cleaned) with the extension of what came back, else the engine's name
     let new_name = || {
@@ -399,12 +428,12 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
         }
         o.remove("check_only");
     }
-    for at in enginekit::inputs_mut(&plan.tool, plan.revises.as_deref(), &mut stored) {
+    for at in cat.inputs_mut(&plan.tool, &mut stored) {
         if let Some(a) = at.as_str().and_then(|w| enginekit::resolve(&list, w).ok()) {
             *at = json!(a.path.to_string_lossy());
         }
     }
-    let path = draft.stage(&file, &bytes)?;
+    let path = draft.stage(&file, made)?;
     let tx = Tx::begin(conn)?;
     if let Some(o) = &plan.open {
         let (direct, held) = work::gate_columns(o.gate);
@@ -487,8 +516,7 @@ fn sheet_preview(rows: &Value) -> Option<String> {
 pub struct Job {
     pub run_id: i64,
     pub name: String,
-    /// A new file's extension (xlsx, docx, pdf).
-    pub ext: String,
+
     pub original: Option<PathBuf>,
     pub sha256: String,
     pub steps: Vec<(i64, String, Value)>,
@@ -569,8 +597,7 @@ pub fn job(conn: &Connection, run_id: i64, positions: &[i64]) -> Result<Option<J
             return Err(changed(&e.name));
         }
     }
-    let ext = ext(&e.name);
-    Ok(Some(Job { run_id, name: e.name, ext, original, sha256: sha, steps: out, kept }))
+    Ok(Some(Job { run_id, name: e.name, original, sha256: sha, steps: out, kept }))
 }
 
 fn unit_name(entry: &(String, i64)) -> String {
@@ -607,16 +634,26 @@ pub fn link_units(items: &mut [work::EditItem]) {
     }
 }
 
-/// The request's list a unit's entry is in: Excel's and txt_edit's `op` names it (`changes`, `add_rows`…, `edits`);
-/// Word's `op` is the entry's own, in `edits` (word_edit), `accept` / `reject` / `all` (word_revise) or `ops` (the
-/// others). The engine's items say only `op` + `index`, so this is the one place that knows Word's lists.
-fn list_key<'a>(tool: &str, op: &'a str) -> &'a str {
-    match tool {
+/// The request's list a unit's entry is in; None: it has none (a whole-call item). The engine's items say only `op` +
+/// `index`, so this is the one place that knows the lists:
+/// - Word: the `op` is the entry's own, in `edits` (word_edit), `accept` / `reject` (word_revise) or `ops` (the others).
+/// - Excel: the entry's `action`, in `ops` or `edits` (excel_chart); a list of its own (`conditional`, `validation`,
+///   `add_pivots`) by its name, whose `op` for the last is `add_pivot`.
+/// - txt_edit, and Excel's from before (drafts/old.rs): the list's name.
+fn list_key<'a>(tool: &str, args: &Value, op: &'a str, index: usize) -> Option<&'a str> {
+    let entry = |list: &str| args[list].as_array().and_then(|l| l.get(index));
+    let key = match tool {
         "word_edit" => "edits",
         "word_revise" => op,
         t if t.starts_with("word_") => "ops",
+        t if t.starts_with("excel_") => match ["ops", "edits"].into_iter().find(|l| entry(l).is_some_and(|e| e["action"] == op)) {
+            Some(list) => list,
+            None if op == "add_pivot" => "add_pivots",
+            None => op,
+        },
         _ => op,
-    }
+    };
+    entry(key).map(|_| key)
 }
 
 /// A unit the request can do without: its entry is there to take out (word_revise's `all`, an entry of a list). A
@@ -625,7 +662,7 @@ pub fn removable(tool: &str, args: &Value, op: &str, index: i64) -> bool {
     if tool == "word_revise" && op == "all" {
         return args.get("all").is_some();
     }
-    args.get(list_key(tool, op)).and_then(Value::as_array).is_some_and(|l| index >= 0 && (index as usize) < l.len())
+    usize::try_from(index).is_ok_and(|i| list_key(tool, args, op, i).is_some())
 }
 
 /// An unticked unit out of its step's request (`removable`).
@@ -634,14 +671,25 @@ fn drop_entry(tool: &str, args: &mut Value, op: &str, index: usize) -> Result<()
         args.as_object_mut().map(|o| o.remove("all"));
         return Ok(());
     }
-    let list = args.get_mut(list_key(tool, op)).and_then(Value::as_array_mut).ok_or("这一处取消不了：全勾上再写，或者让柚子重新改")?;
-    if index < list.len() {
+    let key = list_key(tool, args, op, index).ok_or("这一处取消不了：全勾上再写，或者让柚子重新改")?;
+    if let Some(list) = args[key].as_array_mut() {
         list.remove(index);
+        if list.is_empty() {
+            args.as_object_mut().map(|o| o.remove(key));
+        }
     }
     Ok(())
 }
 
+/// What a replay made: the new file, in its temporary folder (gone with this).
+#[derive(Debug)]
+pub struct Made {
+    pub path: PathBuf,
+    _dir: Scratch,
+}
+
 /// A temporary folder for a replay.
+#[derive(Debug)]
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {
@@ -650,46 +698,81 @@ impl Drop for Scratch {
     }
 }
 
-/// The steps again from the original (slow: off the lock and the main thread): the new file's bytes.
-pub fn replay(cat: &Catalog, job: &Job, who: Who, stopped: &(dyn Fn() -> bool + Sync)) -> Result<Vec<u8>, String> {
+/// The steps again from the original (slow: off the lock and the main thread): the new file.
+pub fn replay(cat: &Catalog, job: &Job, who: Who, stopped: &(dyn Fn() -> bool + Sync)) -> Result<Made, String> {
     let dir = Scratch(Draft::new(job.run_id).dir.clone());
     let mut current = job.original.clone();
-    let mut last = None;
+    let mut made = false;
     for (k, (_, tool, args)) in job.steps.iter().enumerate() {
         let k = k + 1;
+        let fail = |why: &str| format!("第 {k} 步没成，没写：{why}");
         let mut args = args.clone();
         if let Some(o) = args.as_object_mut() {
             o.remove("check_only");
             o.remove("recalc");
         }
+        // stored before engine 1.7.0: today's request, its charts' series counted in the file as it is by now
+        let mut args = old::convert(tool, args, &mut |chart| series_of(cat, current.as_deref(), chart, &who, stopped)).map_err(|e| fail(&e))?;
         let mut list = vec![];
         let revises = cat.revises(tool).map(String::from);
         if let (Some(p), Some(key)) = (&current, &revises) {
             args[key] = json!("file");
             list.push(Allowed { id: "file".into(), path: p.clone(), artifact: None, kb: None });
         }
-        let named: Vec<String> = enginekit::inputs_mut(tool, revises.as_deref(), &mut args.clone()).into_iter().filter_map(|v| v.as_str().map(String::from)).collect();
-        list.extend(named.into_iter().map(|p| Allowed { id: p.clone(), path: PathBuf::from(p), artifact: None, kb: None }));
-        let fail = |why: &str| format!("第 {k} 步没成，没写：{why}");
+        let named: Vec<String> = cat.inputs_mut(tool, &mut args.clone()).into_iter().filter_map(|v| v.as_str().map(String::from)).collect();
+        // (one picture put in twice is one file)
+        for p in named {
+            if !list.iter().any(|a| a.id == p) {
+                list.push(Allowed { id: p.clone(), path: PathBuf::from(p), artifact: None, kb: None });
+            }
+        }
         let yes = cat.always_asks(tool) && !enginekit::metered(tool);
         match enginekit::call_with(cat, tool, &args, &list, &Keys::default(), who.clone(), yes, stopped)? {
             Called::Done(out) => {
-                let Some((file, bytes)) = output(&out).filter(|_| !rejected(&out)) else {
+                let Some((file, new)) = output(&out).filter(|_| !rejected(&out)) else {
                     let why = first_rejected(&out).unwrap_or_else(|| out.text.lines().next().unwrap_or("").to_string());
                     return Err(fail(&why));
                 };
-                let step_dir = dir.0.join(k.to_string());
-                std::fs::create_dir_all(&step_dir).map_err(|e| fail(&e.to_string()))?;
-                let path = step_dir.join(&file);
-                std::fs::write(&path, &bytes).map_err(|e| fail(&e.to_string()))?;
-                current = Some(path);
-                last = Some(bytes);
+                current = Some(kept_in(&dir.0.join(k.to_string()), &file, new).map_err(|e| fail(&e.to_string()))?);
+                made = true;
             }
             Called::Failed(e) => return Err(fail(&e.message)),
             Called::Quote { .. } => return Err(fail("要先问花钱")),
         }
     }
-    last.ok_or_else(|| "没有要写的改动".into())
+    current.filter(|_| made).map(|path| Made { path, _dir: dir }).ok_or_else(|| "没有要写的改动".into())
+}
+
+/// A chart's series names in order, as the engine reads them back (old.rs).
+fn series_of(cat: &Catalog, file: Option<&Path>, chart: old::Chart, who: &Who, stopped: &(dyn Fn() -> bool + Sync)) -> Result<Vec<String>, String> {
+    let ask = |tool: &str, args: Value, path: &Path| match enginekit::call_with(cat, tool, &args, &[Allowed { id: "file".into(), path: path.into(), artifact: None, kb: None }], &Keys::default(), who.clone(), false, stopped)? {
+        Called::Done(out) => Ok(out),
+        _ => Err("读不了这张图".to_string()),
+    };
+    let file = file.ok_or("没有文件")?;
+    // new data: the chart made by itself first (its file goes with `made`)
+    let made = match chart {
+        old::Chart::After(entry) => Some(ask("excel_chart", json!({ "file": "file", "edits": [entry] }), file)?),
+        old::Chart::There { .. } => None,
+    };
+    let (path, sheet, id) = match (&made, chart) {
+        (Some(out), _) => {
+            let item = &out.data["items"][0];
+            (output(out).ok_or("没出文件")?.1, item["sheet"].as_str().map(String::from), item["at"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0))
+        }
+        (None, old::Chart::There { sheet, id }) => (file, sheet.map(String::from), id),
+        _ => return Err("读不了这张图".into()),
+    };
+    let mut args = json!({ "file": "file" });
+    if let Some(s) = sheet.filter(|s| !s.trim().is_empty()) {
+        args["sheet"] = json!(s);
+    }
+    let outline = ask("excel_outline", args, path)?;
+    let charts: Vec<&Value> = outline.data["charts"].as_array().into_iter().flatten().filter(|c| c["chart"].as_u64() == Some(id)).collect();
+    match charts.as_slice() {
+        [one] => Ok(one["series"].as_array().into_iter().flatten().map(|s| s["name"].as_str().unwrap_or("").to_string()).collect()),
+        _ => Err("找不到这张图".into()),
+    }
 }
 
 /// The cards being written now: run id → past `commit` (the file is being written). Tests: each its own in-memory
@@ -772,18 +855,26 @@ pub enum Put {
 
 /// The file written, off the lock: the original replaced (unless changed since it was read; copied first for 撤销), or a
 /// new file saved in `folder` (never over a file).
-pub fn put(place: &Place, job: &Job, bytes: &[u8], folder: Option<&str>) -> Result<Put, String> {
+pub fn put(place: &Place, job: &Job, made: &Made, folder: Option<&str>) -> Result<Put, String> {
     match (&job.original, folder) {
         (Some(p), _) => {
-            let (after, snap) = place.replace(job.run_id, p, &job.name, &job.sha256, bytes, None)?;
+            let bytes = std::fs::read(&made.path).map_err(|e| format!("没找到改好的那份：{e}"))?;
+            let (after, snap) = place.replace(job.run_id, p, &job.name, &job.sha256, &bytes, None)?;
             Ok(Put::Replaced(after, snap))
         }
-        (None, Some(folder)) => {
-            let name = job.name.trim_end_matches(&format!(".{}", job.ext)).to_string();
-            Ok(Put::New(work::create_new(folder, &name, &job.ext, bytes)?, super::pdf::sha256_hex(bytes)))
-        }
+        (None, Some(folder)) => save_new(folder, &job.name, &made.path),
         (None, None) => Err("找不到这份文档".into()),
     }
+}
+
+/// `made` saved in `folder` as the new file `name`.
+fn save_new(folder: &str, name: &str, made: &Path) -> Result<Put, String> {
+    let e = ext(name);
+    let stem = name.strip_suffix(&format!(".{e}")).unwrap_or(name);
+    let from = std::fs::File::open(made).map_err(|e| format!("没找到改好的那份：{e}"))?;
+    let path = work::create_new(folder, stem, &e, from)?;
+    let after = super::pdf::sha256_file(Path::new(&path)).map_err(|e| format!("没能保存：{e}"))?;
+    Ok(Put::New(path, after))
 }
 
 /// The card after `put` (in the lock).
@@ -797,9 +888,9 @@ pub fn done(conn: &Connection, job: &Job, put: Put) -> Result<FileEdit, String> 
 /// After the replay, all in one (tests): the file written (or saved, a new workbook: in `folder`), or the reason on the
 /// card. The app does these steps apart (work.rs `replayed`: the file off the lock).
 #[cfg(test)]
-pub fn finish(conn: &Connection, place: &Place, job: &Job, made: Result<Vec<u8>, String>, folder: Option<&str>) -> Result<FileEdit, String> {
-    let bytes = match made {
-        Ok(b) => b,
+pub fn finish(conn: &Connection, place: &Place, job: &Job, made: Result<Made, String>, folder: Option<&str>) -> Result<FileEdit, String> {
+    let made = match made {
+        Ok(m) => m,
         Err(e) => {
             failed(conn, job, &e)?;
             return Err(e);
@@ -810,7 +901,7 @@ pub fn finish(conn: &Connection, place: &Place, job: &Job, made: Result<Vec<u8>,
     }
     let w = Writing::begin(job.run_id)?;
     commit(conn, &w)?;
-    let put = put(place, job, &bytes, folder)?;
+    let put = put(place, job, &made, folder)?;
     done(conn, job, put)
 }
 
@@ -846,22 +937,18 @@ pub fn landing(conn: &Connection, draft: &Draft) -> Result<Option<Landing>, Stri
 pub fn write_landing(place: &Place, l: &Landing) -> Result<Put, Missed> {
     let e = &l.edit;
     let failed = Missed::Failed;
-    let bytes = |p: &Path| std::fs::read(p).map_err(|e| failed(format!("没找到改好的那份：{e}")));
     if work::is_new(&e.kind) {
-        let b = bytes(&l.staged)?;
-        let ext = ext(&e.name);
-        let name = e.name.trim_end_matches(&format!(".{ext}")).to_string();
         let folder = if Path::new(&e.path).is_dir() { e.path.clone() } else { place.desktop.display().to_string() };
         if !Path::new(&folder).is_dir() {
             std::fs::create_dir_all(&folder).map_err(|x| failed(format!("没能保存：{x}")))?;
         }
-        return Ok(Put::New(work::create_new(&folder, &name, &ext, &b).map_err(failed)?, super::pdf::sha256_hex(&b)));
+        return save_new(&folder, &e.name, &l.staged).map_err(failed);
     }
     let path = Path::new(&e.path);
     if let Gate::Held(why) = place.gate(path) {
         return Err(Missed::Held(why));
     }
-    let b = bytes(&l.staged)?;
+    let b = std::fs::read(&l.staged).map_err(|e| failed(format!("没找到改好的那份：{e}")))?;
     let (after, snap) = place.replace(l.run_id, path, &e.name, &l.sha256, &b, None).map_err(failed)?;
     Ok(Put::Replaced(after, snap))
 }

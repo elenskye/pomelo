@@ -44,7 +44,7 @@ pub struct Material {
     pub name: String,
 }
 
-/// The question's text files, in order (images have nothing to read).
+/// The question's text files, in order (images and recordings have nothing to read: `media`).
 pub fn materials(sources: &[Source]) -> Vec<Material> {
     let mut out: Vec<Material> = vec![];
     for s in sources.iter().filter(|s| matches!(s.kind, Kind::Attachment | Kind::Excerpt) && s.artifact > 0) {
@@ -54,6 +54,11 @@ pub fn materials(sources: &[Source]) -> Vec<Material> {
         }
     }
     out
+}
+
+/// Its images, recordings and videos: the engine's image_* and audio_* tools read them.
+pub fn media(sources: &[Source]) -> Vec<Material> {
+    sources.iter().filter(|s| matches!(s.kind, Kind::Image | Kind::Recording) && s.artifact > 0).map(|s| Material { artifact: s.artifact, name: s.label.clone() }).collect()
 }
 
 /// One file's outline: 「第 3 段 · 第 2 页：开头的字…」 per segment (a long one shows its start and end);

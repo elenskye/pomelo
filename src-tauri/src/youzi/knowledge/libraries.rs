@@ -215,6 +215,9 @@ pub fn add_web(conn: &Connection, library: i64, artifact: i64) -> Result<i64, St
 /// A stored file (or a page) into the Inbox (`quiet`: one already there is fine — sending; else it says so). Its source.
 pub fn add_file(conn: &Connection, artifact: i64, quiet: bool) -> Result<i64, String> {
     let f = files::usable(conn, artifact)?;
+    if files::is_recording_media(&files::media_of(conn, artifact)?) {
+        return Err("录音和视频放不进知识库".into());
+    }
     let tx = Tx::begin(conn)?;
     let library = inbox(&tx)?;
     let dup: Option<i64> = tx.query_row("SELECT id FROM kb_sources WHERE library_id = ?1 AND artifact_id = ?2", [library, artifact], |r| r.get(0)).optional().map_err(err)?;
@@ -232,7 +235,7 @@ pub fn add_file(conn: &Connection, artifact: i64, quiet: bool) -> Result<i64, St
     Ok(id)
 }
 
-/// A question's attachments go into the Inbox — unless they were sent in a 私密 子对话, or somewhere not a
+/// A question's attachments go into the Inbox (not its recordings: nothing to search in them) — unless they were sent in a 私密 子对话, or somewhere not a
 /// conversation of mine (an assistant's, a 定时任务's). The sources added.
 pub fn inbox_attach(conn: &Connection, session: i64, artifacts: &[i64]) -> Result<Vec<i64>, String> {
     let (kind, private): (String, bool) = conn.query_row("SELECT kind, private FROM sessions WHERE id = ?1", [session], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
@@ -242,7 +245,7 @@ pub fn inbox_attach(conn: &Connection, session: i64, artifacts: &[i64]) -> Resul
     }
     let mut out = vec![];
     for a in artifacts {
-        if files::usable(conn, *a).is_ok() {
+        if files::usable(conn, *a).is_ok() && !files::is_recording_media(&files::media_of(conn, *a)?) {
             out.push(add_file(conn, *a, true)?);
         }
     }

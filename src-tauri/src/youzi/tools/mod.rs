@@ -438,7 +438,7 @@ pub const SPECS: &[Spec] = &[
     spec(backup::cards::MOVE, "在硬盘上改名或挪", Group::Agent, Effect::Propose, JANITOR, Handler::JanitorPropose, |_| janitor_tool(backup::cards::MOVE)).fields(F_MOVE),
     // skills (SKILLS' order; the PDF 工具箱's are the engine's)
     spec(skills::WORKS_TOOL, "书单 · 影单检索", Group::Web, Effect::Read, CHAT, Handler::Lookup, |o| skill_of(o, &[skills::BOOKS, skills::FILMS])).skills(&[skills::BOOKS, skills::FILMS]).selector("kind"),
-    spec(skills::files::TOOL, "读文件", Group::Files, Effect::Read, READS, Handler::File, |o| skill_of(o, &[skills::FILES])).skills(&[skills::FILES]),
+    spec(skills::files::TOOL, "读文件", Group::Files, Effect::Read, READS, Handler::File, |o| (!o.situation.only_media()).then(|| skill_of(o, &[skills::FILES])).flatten()).skills(&[skills::FILES]),
     spec(skills::KB_TOOL, "查知识库", Group::Kb, Effect::Read, CHAT, Handler::Kb, |o| skill_of(o, &[skills::KB])).skills(&[skills::KB]).gate("知识库的文件夹"),
     spec(act::kb::TOOL, "往知识库加", Group::Kb, Effect::Propose, MAIN, Handler::KbAdd, |_| Some(act::kb::definition())).fields(F_KB_ADD),
     spec(act::side::TOOL, "开子对话", Group::Side, Effect::Propose, MAIN, Handler::SideOpen, |_| Some(act::side::definition())).fields(F_SIDE_OPEN),
@@ -592,6 +592,7 @@ pub const LEGACY: &[Renamed] = &[
     was("search_terms", pub2md::SEARCH_TERMS, "", ""),
     was("fetch_page", pub2md::FETCH_PAGE, "", ""),
     was(skills::web::OLD_TOOL, skills::web::TOOL, "", ""),
+    was("word_check", "word_count", "", ""),
 ];
 
 pub fn renamed(name: &str) -> Option<&'static Renamed> {
@@ -693,6 +694,16 @@ impl Situation {
         self.groups.as_ref().map_or(true, |gs| gs.contains(&g))
     }
 
+    /// The question (or one before it) carries a file of this engine's.
+    fn carries(&self, engine: &str) -> bool {
+        self.attachment_engines.iter().chain(&self.loaded.attachments).any(|e| e == engine)
+    }
+
+    /// It carries pictures or recordings and nothing 读文件 reads: only the engine's tools for them.
+    fn only_media(&self) -> bool {
+        (self.carries("image") || self.carries("audio")) && !self.ctx.files && !self.loaded.files
+    }
+
     fn allows(&self, sp: &Spec) -> bool {
         if sp.group == Group::Delegate && self.temp {
             return false;
@@ -750,7 +761,7 @@ pub struct Plan {
 fn chosen(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, s: &Situation, also: &[String]) -> Vec<&'static Skill> {
     let janitor = skills::Ctx { files: false, kb: false, text: false, scheduled: true, pdf: false, tables: false, docs: false };
     let (asked, mut ctx) = if scene == Scene::Janitor { (vec![], janitor) } else { (s.asked.iter().chain(&s.loaded.skills).chain(also).cloned().collect(), s.ctx) };
-    ctx.files |= s.loaded.files;
+    ctx.files |= s.loaded.files || s.only_media();
     ctx.pdf |= s.loaded.attachments.iter().any(|e| e == "pdf");
     ctx.text |= s.loaded.attachments.iter().any(|e| e == "txt");
     let mut offered = skills::offered(youzi, env, &asked, ctx);
@@ -777,7 +788,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.name != load::TOOL).filter(|sp| sp.scenes.contains(&scene) && (s.allows(sp) || ticked.contains(&sp.name))).filter_map(|sp| (sp.define)(&o)).collect();
     // the installed engine's tools that go with these skills (this is where a reply reads its list)
     let keys: Vec<&str> = skills_now.iter().map(|sk| sk.key).collect();
-    tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables || s.loaded.attachments.iter().any(|e| e == "excel"), docs: s.ctx.docs || s.loaded.attachments.iter().any(|e| e == "word"), slides: s.attachment_engines.iter().chain(&s.loaded.attachments).any(|e| e == "ppt") }));
+    tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables || s.loaded.attachments.iter().any(|e| e == "excel"), docs: s.ctx.docs || s.loaded.attachments.iter().any(|e| e == "word"), slides: s.carries("ppt"), images: s.carries("image"), audio: s.carries("audio") }));
     keep_payable(env, &mut tools);
     if scene == Scene::Worker {
         // Worker: the toolboxes list and read only; nothing that costs money by the call (nobody to ask) but 联网搜索's
@@ -794,13 +805,16 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     if tools.is_empty() {
         return None;
     }
-    let asked: &[String] = if scene == Scene::Janitor { &[] } else { &s.asked };
+    // (a question with only pictures or recordings has 读文件's skill for the engine's tools, not 读文件)
+    let told: Vec<&'static Skill> = skills_now.iter().filter(|sk| sk.key != skills::FILES || !s.only_media()).copied().collect();
+    let asked: Vec<String> = if scene == Scene::Janitor { vec![] } else { s.asked.iter().filter(|a| *a != skills::FILES || !s.only_media()).cloned().collect() };
+    let asked = asked.as_slice();
     let mut forced: Vec<String> = skills_now.iter().filter(|sk| asked.iter().any(|a| a == sk.key)).map(|sk| sk.tool.to_string()).collect();
     forced.dedup();
     let names: Vec<&str> = tools.iter().filter_map(|t| t["function"]["name"].as_str()).collect();
-    let skilled = [skills::instructions_in(youzi, &skills_now, asked, &names), mine::instructions(&used, asked)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
+    let skilled = [skills::instructions_in(youzi, &told, asked, &names), mine::instructions(&used, asked)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
     let verify = scene != Scene::Janitor && skills::verifies(&skills_now);
-    let reads_files = skills_now.iter().any(|sk| sk.key == skills::FILES);
+    let reads_files = names.contains(&skills::files::TOOL);
     let mut deferred = vec![];
     let mut preloaded = load::Loaded::default();
     if matches!(scene, Scene::Chat | Scene::Scheduled | Scene::Worker) {
@@ -824,7 +838,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
         let cat = enginekit::known();
         for d in &deferred {
             let n = load::name(d);
-            let attached = cat.engine_of(n).is_some_and(|e| s.attachment_engines.iter().any(|a| a == e) && ["read", "find", "outline"].iter().any(|suffix| n == format!("{e}_{suffix}")));
+            let attached = cat.engine_of(n).is_some_and(|e| s.attachment_engines.iter().any(|a| a == e) && load::with_attachment(e).iter().any(|suffix| n == format!("{e}_{suffix}")));
             let page = s.temp && s.page.as_deref().is_some_and(|m| load::page_tools(m).contains(&n));
             let asked = spec_of(n).is_some_and(|sp| sp.skills.iter().any(|k| s.asked.iter().any(|a| a == k))) || (cat.has(n) && s.asked.iter().any(|a| a == enginekit::skill_of(n))) || ticked.contains(&n);
             if (attached || page || asked || always_preloaded(n)) && !resident.iter().any(|d| load::name(d) == n) {
@@ -886,7 +900,11 @@ fn keep_payable(env: Env, tools: &mut Vec<Value>) {
     let tavily = real && keys.has(skills::web::ACCOUNT);
     tools.retain(|t| {
         let Some(n) = t["function"]["name"].as_str() else { return true };
-        !enginekit::metered(n) || if enginekit::MATHPIX.contains(&n) { mathpix } else { tavily || (!real && n == skills::web::TOOL) }
+        match enginekit::paid(n) {
+            None => true,
+            Some(enginekit::Paid::Mathpix) => mathpix,
+            Some(enginekit::Paid::Tavily) => tavily || (!real && n == skills::web::TOOL),
+        }
     });
 }
 
@@ -984,10 +1002,10 @@ pub fn handbook(cat: &enginekit::Catalog) -> Vec<Listed> {
         let skill = enginekit::skill_of(&spec.name);
         let def = engine_core::overrides::to_openai(std::slice::from_ref(spec)).into_iter().next().unwrap_or_default();
         let group = if skill == skills::WEB { Group::Web } else { Group::Files };
-        let cost = match (enginekit::metered(&spec.name), enginekit::MATHPIX.contains(&spec.name.as_str())) {
-            (true, true) => MATHPIX,
-            (true, false) => TAVILY,
-            _ => Cost::Free,
+        let cost = match enginekit::paid(&spec.name) {
+            Some(enginekit::Paid::Mathpix) => MATHPIX,
+            Some(enginekit::Paid::Tavily) => TAVILY,
+            None => Cost::Free,
         };
         let effect = if enginekit::writes(&spec.name) { Effect::Direct } else { Effect::Read };
         // its name in Chinese is the engine's own short name (`engine callers` shows the same)

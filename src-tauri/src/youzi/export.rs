@@ -185,14 +185,23 @@ fn cited_block(text: &str, sources: &[super::cite::Source]) -> String {
 /// 改文件: each changed paragraph before → after, and whether it was written (a new file: its content, the engine's in
 /// `preview`).
 fn edit_block(e: &super::work::FileEdit) -> String {
-    if e.kind == super::work::NEW_WORD || e.kind == super::work::NEW_EXCEL {
+    let what = match e.kind.as_str() {
+        super::work::NEW_WORD => Some("Word"),
+        super::work::NEW_EXCEL => Some("Excel"),
+        "new-pdf" => Some("PDF"),
+        "new-image" => Some("图片"),
+        "new-audio" => Some("录音"),
+        _ => None,
+    };
+    if let Some(what) = what {
         let state = match e.state.as_str() {
             "written" => format!("已保存：{}", e.path),
             "cancelled" => "已取消".into(),
             _ => "还没保存".into(),
         };
-        let what = if e.kind == super::work::NEW_WORD { "Word" } else { "Excel" };
-        return format!("新建 {what}「{}」（{state}）：\n\n{}", e.name, e.items.first().map(|i| i.preview.as_deref().unwrap_or(&i.after)).unwrap_or(""));
+        // (a PDF, picture or recording: one row saying what was done)
+        let held = e.items.first().map(|i| i.preview.as_deref().or(Some(i.after.as_str()).filter(|a| !a.is_empty())).or(i.label.as_deref()).unwrap_or("")).unwrap_or("");
+        return format!("新建 {what}「{}」（{state}）：\n\n{held}", e.name);
     }
     let state = match e.state.as_str() {
         "written" => "已写入",

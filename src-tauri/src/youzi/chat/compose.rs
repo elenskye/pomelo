@@ -58,7 +58,7 @@ pub(super) async fn compose(app: &AppHandle, shared: &Shared, route: &Route, req
             budget /= 2;
         }
     }
-    let (pictures, sources): (Vec<reading::Source>, Vec<reading::Source>) = sources.into_iter().partition(|s| s.kind == reading::Kind::Image);
+    let (pictures, sources): (Vec<reading::Source>, Vec<reading::Source>) = sources.into_iter().partition(|s| matches!(s.kind, reading::Kind::Image | reading::Kind::Recording));
     let pictures = if pictures.is_empty() { String::new() } else { format!("\n\n{}", reading::prompt("", &pictures).trim()) };
     let st = app.state::<AppState>();
     st.youzi.with_db(|c| c.execute("UPDATE runs SET kind = 'reading' WHERE id = ?1 AND state = 'running'", [shared.run_id]).map(|_| ()).map_err(err))?;
