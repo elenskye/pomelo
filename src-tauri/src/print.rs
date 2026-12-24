@@ -201,7 +201,8 @@ pub fn assemble(pages: &[Vec<u8>], links: &[PdfLink], outline: &[Mark], title: &
     let to = |page: usize, y: f64| Target::Page { page: page as u32 + 1, y: (h - y).clamp(0.0, h) };
     let links = links
         .iter()
-        .filter(|l| l.page < count)
+        // (a link with no words, `[](…)`, is drawn 0 wide: nothing to click, and the engine takes no such box)
+        .filter(|l| l.page < count && l.w > 0.0 && l.h > 0.0)
         .filter_map(|l| {
             let target = match (l.to_page, l.to_y, &l.url) {
                 (Some(p), Some(y), _) if p < count => to(p, y),

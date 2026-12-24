@@ -373,6 +373,15 @@ mod compare {
         out
     }
 
+    /// A link with no words (`[](…)`) is drawn 0 wide: left out, the others stay, the PDF is made.
+    #[test]
+    fn a_link_with_no_words_is_left_out() {
+        use crate::print::{assemble, PdfLink};
+        let link = |w| PdfLink { page: 0, x: 72.0, y: 100.0, w, h: 18.0, to_page: None, to_y: None, url: Some("https://example.com".into()) };
+        let pdf = assemble(&[a4("One")], &[link(0.0), link(120.0)], &[], "一").unwrap();
+        assert_eq!(engine_pdf::Document::from_bytes(&pdf).unwrap().annotations(1).unwrap().len(), 1);
+    }
+
     /// 见字如面's PDF: pages, links, outline and title, read back by engine-pdf.
     #[test]
     #[ignore]
