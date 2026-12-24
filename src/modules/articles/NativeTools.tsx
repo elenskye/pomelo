@@ -3,6 +3,7 @@
 // 柚子链接…, 柚子's card, the icon libraries. What they put into the text goes back with the revision it was asked at: the
 // editor writes it only while the text is still that one.
 import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useHiddenModules } from "@/app/hidden";
 import { useAssistOn } from "@/modules/youzi/Assist";
 import { MdMenu } from "@/shared/editor/MdMenu";
@@ -10,7 +11,7 @@ import { errorText, useToast } from "@/shared/feedback";
 import type { Anchor } from "@/shared/fit";
 import { handNs } from "@/shared/hand";
 import { ClipBox } from "@/shared/links/ClipBox";
-import { LinkPicker, linkText } from "@/shared/links/LinkPicker";
+import { LinkPicker, linkable, linkText } from "@/shared/links/LinkPicker";
 import { escapeName, linksApi } from "@/shared/links/links";
 import { markSvg } from "@/shared/marks";
 import { articlesApi } from "./api";
@@ -34,7 +35,7 @@ function dress(sizes: [number, number][]) {
 
 export type ToolsHandle = { ask: (a: NativeAsk) => void; suggest: (s: NativeSuggest) => void };
 
-export function NativeTools(props: { editor: EditorProps; id: () => number | null; save: () => Promise<boolean>; send: NativeDo; handle: React.RefObject<ToolsHandle | null> }) {
+export function NativeTools(props: { open: number; editor: EditorProps; id: () => number | null; save: () => Promise<boolean>; send: NativeDo; handle: React.RefObject<ToolsHandle | null> }) {
   const { editor: p, send } = props;
   const toast = useToast();
   const [hidden] = useHiddenModules();
@@ -44,6 +45,12 @@ export function NativeTools(props: { editor: EditorProps; id: () => number | nul
   const [icons, setIcons] = useState<NativeAsk | null>(null);
   const [assist, setAssist] = useState<{ state: AssistState; ask: NativeAsk } | null>(null);
   const run = useRef(0);
+  // a box closed: the keyboard goes back to the text, unless it was taken elsewhere
+  const boxed = !!(clip || linking || icons || assist), was = useRef(false);
+  useEffect(() => {
+    if (was.current && !boxed && !document.activeElement?.matches("input, textarea, [contenteditable]")) void invoke("native_focus", { open: props.open, on: true }).catch(console.error);
+    was.current = boxed;
+  }, [boxed]); // eslint-disable-line react-hooks/exhaustive-deps
   const report = (e: unknown) => toast(errorText(e), "error");
 
   useEffect(() => { void send<[number, number][]>({ act: "sizes" }).then((s) => s && send({ act: "dress", ...dress(s) })).catch(console.error); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -96,7 +103,7 @@ export function NativeTools(props: { editor: EditorProps; id: () => number | nul
   return (
     <>
       {clip && <ClipBox at={clip.at} text={clip.text} onClose={() => setClip(null)} />}
-      {linking && <LinkPicker at={anchor(linking)} except={p.article ? ["articles", p.article.id] : null} onPick={(t) => { setLinking(null); write(linking, linking.from, linking.to, linkText(t.target, linking.words)); }} onClose={() => setLinking(null)} />}
+      {linking && <LinkPicker at={anchor(linking)} except={p.article ? ["articles", p.article.id] : null} onPick={(t) => { setLinking(null); write(linking, linkable(linking.words) ? linking.from : linking.to, linking.to, linkText(t.target, linkable(linking.words) ? linking.words : "")); }} onClose={() => setLinking(null)} />}
       {icons && <MdMenu x={icons.left} y={icons.bottom + 6} formats={[]} libraries={[icons.what === "icons" ? "pomelo" : "site"]} host={document.body} onFormat={() => {}} onInsert={(text) => write(icons, icons.from, icons.to, text)} onClose={() => setIcons(null)} />}
       {assist && (
         <AssistCard

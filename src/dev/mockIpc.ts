@@ -233,7 +233,7 @@ export const handlers: Record<string, (a: Args) => unknown> = {
   article_restore: undoable("捡回笔记", articleHandlers.article_restore),
   article_delete: undoable("彻底删除笔记", articleHandlers.article_delete),
   articles_empty_trash: undoable("清空废纸篓", articleHandlers.articles_empty_trash),
-  article_lock: undoable("加密笔记", articleHandlers.article_lock),
+  article_lock: articleHandlers.article_lock,
   articles_tag_set: undoable("标签", articleHandlers.articles_tag_set),
   articles_tag_rename: undoable("标签改名", articleHandlers.articles_tag_rename),
   articles_tag_place: undoable("移动标签", articleHandlers.articles_tag_place),

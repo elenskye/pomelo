@@ -1232,7 +1232,7 @@ impl Rig {
     }
     fn lock(&self, id: i64, lock: bool) {
         let key = self.state.vault_key().unwrap();
-        self.state.with_undo("加密笔记", |c| articles::set_locked(c, id, lock, &key)).unwrap();
+        self.state.with_no_undo_of("articles", id, |c| articles::set_locked(c, id, lock, &key)).unwrap();
     }
     fn unlock(&self) { self.state.with_db(|c| crate::modules::vault::unlock(c, &mut *self.state.vault()?, "测试用的主密码 1")).map(|_| ()).unwrap(); }
     fn unsealed(&self, id: i64) -> String {
@@ -1321,7 +1321,7 @@ fn shutting_waits_for_nothing() {
     assert!(r.wiped());
     r.unlock();
     assert_eq!(r.unsealed(a.id), "密甲");
-    // changed elsewhere: ours counts, theirs is a step back
+    // changed elsewhere: both stay, and it is asked when it is open again
     r.open(2, Some(a.id), None);
     r.editor.type_text("乙");
     let key = r.state.vault_key().unwrap();
@@ -1329,9 +1329,68 @@ fn shutting_waits_for_nothing() {
     r.shut();
     assert!(r.wiped());
     r.unlock();
+    assert_eq!(r.unsealed(a.id), "那边");
+    r.open(3, Some(a.id), None);
+    assert_eq!(r.editor.peek(3).unwrap().text, "密甲乙");
+    assert_eq!(r.due(3), Outcome::Conflict);
+    // (once more, before it was said which)
+    r.shut();
+    r.unlock();
+    assert_eq!(r.unsealed(a.id), "那边");
+    r.open(4, Some(a.id), None);
+    assert_eq!(r.due(4), Outcome::Conflict);
+    assert_eq!(r.resolve(4, true), "ok");
     assert_eq!(r.unsealed(a.id), "密甲乙");
     undo::step_back(&r.state, false).unwrap();
     assert_eq!(r.unsealed(a.id), "那边");
+}
+
+#[test]
+fn what_was_kept_waits_in_the_trash_with_its_files() {
+    let r = Rig::new("native-sealed-kept-trash");
+    let a = r.locked("密");
+    let dir = attachments::folder_of(&r.state.paths.root);
+    r.open(1, Some(a.id), None);
+    // a picture put in, known to nothing but the open article
+    let file = r.state.with_db(|c| attachments::store(c, &dir, "图.png", b"picture")).unwrap();
+    r.backend.with(1, (), |o| { o.files.insert(file.name.clone(), file.id); o.hold(&r.state); });
+    r.editor.type_text("![](图.png)");
+    r.sql("CREATE TRIGGER no_write BEFORE UPDATE ON articles BEGIN SELECT RAISE(ABORT, 'disk failure'); END");
+    r.shut();
+    assert!(r.wiped());
+    r.sql("DROP TRIGGER no_write");
+    assert!(r.state.held_files().contains(&file.id), "would be cleaned away");
+    r.unlock();
+    // looked at in the trash: what is kept stays kept
+    r.state.with_db(|c| articles::trash(c, a.id)).unwrap();
+    r.open(2, Some(a.id), None);
+    assert_eq!(r.editor.peek(2).unwrap().text, "密");
+    r.close(2);
+    assert!(r.state.held_files().contains(&file.id));
+    r.state.with_db(|c| articles::restore(c, a.id)).unwrap();
+    r.open(3, Some(a.id), None);
+    assert_eq!(r.editor.peek(3).unwrap().text, "密![](图.png)");
+    assert_eq!(r.leave(3), Outcome::Ok);
+    let key = r.state.vault_key().unwrap();
+    let saved = r.state.with_db(|c| articles::get(c, a.id, Some(&key))).unwrap();
+    assert_eq!(saved.attachments.iter().map(|f| f.id).collect::<Vec<_>>(), [file.id]);
+    r.close(3);
+    assert!(r.state.held_files().is_empty());
+}
+
+#[test]
+fn an_encrypted_article_that_is_gone_comes_back_encrypted() {
+    let r = Rig::new("native-sealed-gone");
+    let a = r.locked("密");
+    r.open(1, Some(a.id), None);
+    r.editor.type_text("\n秘文");
+    r.state.with_db(|c| articles::delete(c, a.id)).unwrap();
+    assert_eq!(r.due(1), Outcome::Conflict);
+    assert_eq!(r.resolve(1, true), "ok");
+    let clear: i64 = r.state.with_db(|c| c.query_row("SELECT count(*) FROM articles WHERE content <> ''", [], |r| r.get(0)).map_err(|e| e.to_string())).unwrap();
+    assert_eq!(clear, 0);
+    assert!(!r.state.history.lock().unwrap().contains_text("秘文"));
+    assert_eq!(r.backend.encrypted(), Some(1));
 }
 
 #[test]

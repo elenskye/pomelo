@@ -56,8 +56,9 @@ mod imp {
             .unwrap_or_default()
     }
 
+    /// (a data folder of its own is for trying things: the item in the keychain is the real one's, so no Touch ID there)
     pub fn bio_available() -> bool {
-        unsafe { LAContext::new().canEvaluatePolicy_error(POLICY).is_ok() }
+        std::env::var_os(crate::paths::DATA_DIR_ENV).is_none() && unsafe { LAContext::new().canEvaluatePolicy_error(POLICY).is_ok() }
     }
 
     /// Shows the system Touch ID prompt and waits for it (call off the main thread).
@@ -86,6 +87,7 @@ mod imp {
     /// Adds or overwrites. An item an older build wrote refuses the write until this build is let
     /// in: the read shows that prompt, then the write is tried once more.
     pub fn key_save(account: &str, key: &[u8]) -> Result<(), String> {
+        if std::env::var_os(crate::paths::DATA_DIR_ENV).is_some() { return Err("临时数据不用钥匙串".into()); }
         let put = || set_generic_password(&keychain_service(), account, key);
         if put().is_ok() {
             return Ok(());

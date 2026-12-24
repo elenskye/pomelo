@@ -139,6 +139,18 @@ export function AssistCard(props: { state: AssistState; at: Anchor; onRun: () =>
   const box = useRef<HTMLDivElement>(null);
   const { style: place, grab } = useDragFit(box, props.at);
   const name = s.mode === "polish" ? "柚子润色" : "柚子续写";
+  const close = useRef(props.onClose);
+  close.current = props.onClose;
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      close.current();
+    };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, []);
   return createPortal(
     // a hand-drawn card like the panels (.pm-float), kept in the window as the reply grows; the reply scrolls inside;
     // dragged by its title or empty parts to see the text under it

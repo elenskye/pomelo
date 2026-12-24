@@ -152,6 +152,8 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
         if (!own(p.open)) return;
         done(false);
         gone.current = true;
+        // (its picture, and the words a box was opened with, at once: not when the page has asked again)
+        setReady(null);
         now.current.onShut?.();
       }),
       listen<{ open: number }>("native-gone", ({ payload: p }) => {
@@ -263,7 +265,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & { adopt?: Stu
     <div className="ar-editor">
       {props.head}
       {ready !== null && <NativeBody key={ready} open={ready} look={props.look} />}
-      {ready !== null && <NativeTools key={`t${ready}`} editor={props} id={() => id.current} save={async () => (await save("native_flush")) === "ok"} send={send} handle={tools} />}
+      {ready !== null && <NativeTools key={`t${ready}`} open={ready} editor={props} id={() => id.current} save={async () => (await save("native_flush")) === "ok"} send={send} handle={tools} />}
       {conflict && <dialog ref={dialog} onCancel={(e) => { e.preventDefault(); if (!resolving) done(false); }} onClick={(e) => {
         const r = e.currentTarget.getBoundingClientRect();
         if (e.target === e.currentTarget && !resolving && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) done(false);

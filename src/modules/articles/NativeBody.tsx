@@ -66,10 +66,10 @@ export function NativeBody({ open, look }: { open: number; look: Look2 }) {
       finally { covering = false; }
     };
     again.current = () => {
-      stale = covered;
+      stale = covered || covering;
       // (formulas and pictures in the new size come a little later)
       window.clearTimeout(later);
-      if (covered) later = window.setTimeout(() => { stale = covered; }, 400);
+      if (stale) later = window.setTimeout(() => { stale = covered || covering; }, 400);
     };
     const tick = () => {
       if (!live) return;
@@ -90,7 +90,7 @@ export function NativeBody({ open, look }: { open: number; look: Look2 }) {
         return getComputedStyle(a).visibility !== "hidden" && b.left < x + w && b.right > x && b.top < y + h && b.bottom > y && b.width > 0 && b.height > 0;
       };
       const want = w > 0 && h > 0 && (
-        [...document.querySelectorAll("dialog[open], [popover]:popover-open, .pm-float, [role=menu]")].some((a) => !el.contains(a) && overlap(a)) ||
+        [...document.querySelectorAll("dialog[open], [popover]:popover-open, .pm-float, [role=menu], [role=dialog]")].some((a) => !el.contains(a) && overlap(a)) ||
         [[.2, .2], [.8, .2], [.5, .5], [.2, .8], [.8, .8]].some(([a, b]) => {
           const hit = document.elementFromPoint(x + w * a, y + h * b);
           return hit !== null && !el.contains(hit);

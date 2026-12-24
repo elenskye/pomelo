@@ -54,6 +54,8 @@ pub struct AppState {
     pub(crate) places: native_editor::places::Places,
     /// The attachments of the article in the native editor, saved with it or not yet (native_editor/save.rs `hold`).
     held_files: Mutex<Vec<i64>>,
+    /// Those of what couldn't be saved when 芝麻开门 shut.
+    kept_files: Mutex<Vec<i64>>,
     /// Those a file on its way into it may turn out to be (`eye_files`).
     eyed_files: Arc<Mutex<Vec<i64>>>,
 }
@@ -91,9 +93,10 @@ impl AppState {
             Ok(conn) => (Some(conn), None),
             Err(e) => (None, Some(e)),
         };
-        Self { paths, db: Mutex::new(db), history: Mutex::default(), vault: Mutex::default(), startup_error, youzi, search, places, held_files: Mutex::default(), eyed_files: Arc::default() }
+        Self { paths, db: Mutex::new(db), history: Mutex::default(), vault: Mutex::default(), startup_error, youzi, search, places, held_files: Mutex::default(), kept_files: Mutex::default(), eyed_files: Arc::default() }
     }
 
+    pub(crate) fn keep_files(&self, ids: Vec<i64>) { *self.kept_files.lock().unwrap_or_else(|e| e.into_inner()) = ids; }
     pub(crate) fn hold_files(&self, ids: Vec<i64>) { *self.held_files.lock().unwrap_or_else(|e| e.into_inner()) = ids; }
     /// Until what it gives is dropped.
     pub(crate) fn eye_files(&self, ids: Vec<i64>) -> Eyed {
@@ -103,6 +106,7 @@ impl AppState {
     /// What cleaning up leaves alone, used or not.
     pub(crate) fn held_files(&self) -> Vec<i64> {
         let mut ids = self.held_files.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        ids.extend(self.kept_files.lock().unwrap_or_else(|e| e.into_inner()).iter());
         ids.extend(self.eyed_files.lock().unwrap_or_else(|e| e.into_inner()).iter());
         ids
     }

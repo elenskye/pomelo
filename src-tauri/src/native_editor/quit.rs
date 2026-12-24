@@ -56,11 +56,6 @@ pub fn install() { unsafe { pomelo_quit_hook(should_terminate) } }
 pub fn allowed() -> bool { QUIT.allowed.load(Ordering::Acquire) }
 pub fn request() { post(|| unsafe { pomelo_quit_request() }); }
 
-fn decision(web: impl FnOnce() -> bool, native: impl FnOnce() -> bool, discard: impl FnOnce() -> bool) -> bool {
-    let web_ok = web();
-    let native_ok = native();
-    (web_ok && native_ok) || discard()
-}
 extern "C" fn should_terminate() -> usize {
     let (reply, start) = QUIT.begin();
     if start {
@@ -80,11 +75,16 @@ extern "C" fn should_terminate() -> usize {
                 return;
             }
             let web_ok = QUIT.web(Duration::from_secs(5), |n| app.emit_to("main", "quit-save", serde_json::json!({"n":n})).is_ok());
-            // Freeze through the final OS reply, including the alert. The web wait above holds no gate.
+            // Frozen through the final OS reply once it is saved. The waits, the web's above and the alert's, hold no gate: 芝麻开门
+            // must be able to shut meanwhile (nothing can be written behind the alert).
             let mut guard = SESSION.gate();
-            let ok = decision(|| web_ok,
-                || guard.document.as_mut().is_none_or(|o| o.leave(&app.state(), &Native, app, false) == Outcome::Ok) && guard.kept.is_empty(),
-                || on_main(|| unsafe { pomelo_quit_alert() }));
+            let native_ok = guard.document.as_mut().is_none_or(|o| o.leave(&app.state(), &Native, app, false) == Outcome::Ok) && guard.kept.is_empty();
+            let ok = web_ok && native_ok || {
+                drop(guard);
+                let discard = on_main(|| unsafe { pomelo_quit_alert() });
+                guard = SESSION.gate();
+                discard
+            };
             if !ok {
                 if let Some(o) = guard.document.as_mut() { o.stay(&Native); }
             }
@@ -107,13 +107,6 @@ pub async fn quit_saved(n: u64, ok: bool) { QUIT.saved(n, ok); }
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn quit_decision() {
-        assert!(decision(|| true, || true, || panic!("no alert")));
-        assert!(!decision(|| false, || true, || false));
-        assert!(!decision(|| true, || false, || false));
-        assert!(decision(|| false, || false, || true));
-    }
     #[test]
     fn quit_web_no_listener_timeout_and_old_reply() {
         let q = Quit::default();

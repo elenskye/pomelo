@@ -192,7 +192,9 @@ impl Session {
         self.recent.push_back((old.no, old.who));
         if self.recent.len() > 8 { self.recent.pop_front(); }
         state.hold_files(vec![]);
+        self.keep(state);
     }
+    fn keep(&self, state: &AppState) { state.keep_files(self.kept.iter().flat_map(Kept::files).collect()); }
 }
 struct Coordinator {
     gate: Mutex<Session>,
@@ -297,8 +299,8 @@ impl Coordinator {
         if wiped { editor.wipe(); }
         if more.is_none() { next.shown(editor.peek(no).filter(|s| s.text == text).map_or(0, |s| s.rev)); }
         next.hold(state);
-        if let Some(i) = kept.filter(|_| more.is_some()) { guard.kept.remove(i); }
         guard.document = Some(next);
+        if let Some(i) = kept.filter(|_| more.is_some()) { guard.kept.remove(i); guard.keep(state); }
         Ok(Opened::Open { article })
     }
 
@@ -314,12 +316,14 @@ impl Coordinator {
     fn encrypted(&self) -> Option<u64> { self.gate().document.as_ref().filter(|o| o.encrypted()).map(|o| o.no) }
     /// 芝麻开门 shuts: an encrypted article is out of the editor when this is back.
     fn shut(&self, state: &AppState, editor: &impl Editor, events: &impl Events) {
-        let Some(no) = self.encrypted() else { return };
-        self.quiet(editor, events, no);
-        let mut guard = self.gate();
-        // (another number: taken over by the page meanwhile)
-        let Some(old) = guard.document.as_mut().filter(|o| o.encrypted()) else { return };
-        let no = old.no;
+        let (mut guard, no) = loop {
+            let Some(no) = self.encrypted() else { return };
+            self.quiet(editor, events, no);
+            let guard = self.gate();
+            // (another number: taken over by the page meanwhile, or another article, with files of its own to wait for)
+            match &guard.document { Some(o) if o.no == no && o.encrypted() => break (guard, no), _ => {} }
+        };
+        let Some(old) = guard.document.as_mut() else { return };
         if let Some(kept) = old.shut(state, editor, events) { guard.kept.push(kept); }
         guard.done(state, editor);
         events.shut(no);
@@ -425,7 +429,7 @@ extern "C" fn attach(_no: u64, ask: u64, picture: bool, data: *const u8, n: usiz
         if let Some(app) = APP.get() { SESSION.attach(&app.state(), &Native, app, ask, what); }
     });
 }
-/// Before 芝麻开门 is shut.
+/// 芝麻开门 was shut by hand.
 pub async fn shut(app: &AppHandle) {
     let app = app.clone();
     let _ = worker(move || SESSION.shut(&app.state(), &Native, &app)).await;
@@ -436,7 +440,7 @@ fn watch(app: AppHandle) {
     if SESSION.encrypted().is_none() || WATCHED.swap(true, Ordering::AcqRel) { return; }
     std::thread::spawn(move || {
         while SESSION.encrypted().is_some() {
-            if app.state::<AppState>().vault_open() { std::thread::sleep(Duration::from_secs(2)); }
+            if app.state::<AppState>().vault_open() { std::thread::sleep(Duration::from_millis(500)); }
             else { SESSION.shut(&app.state(), &Native, &app); }
         }
         WATCHED.store(false, Ordering::Release);

@@ -1078,7 +1078,7 @@ pub fn articles_empty_trash(state: State<AppState>) -> Result<usize, String> {
 #[tauri::command]
 pub fn article_lock(state: State<AppState>, id: i64, lock: bool) -> Result<Article, String> {
     let key = state.vault_key().map_err(|_| "先用 Touch ID 打开芝麻开门".to_string())?;
-    state.with_undo(if lock { "加密笔记" } else { "取消加密" }, |c| set_locked(c, id, lock, &key))
+    state.with_no_undo_of("articles", id, |c| set_locked(c, id, lock, &key))
 }
 #[tauri::command]
 pub fn articles_tag_set(state: State<AppState>, tag: String, patch: TagPatch) -> Result<(), String> {

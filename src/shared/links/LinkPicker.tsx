@@ -9,8 +9,10 @@ import { IconButton } from "@/shared/ui";
 import { LinkMark } from "./LinkParts";
 import { dayText, linksApi, type Thing } from "./links";
 
-/** What goes into the text for a picked thing: the words as a link to it, or (no words, or words a link can't hold) a chip. */
-export const linkText = (target: string, words: string) => (words.trim() && !/[\n\]|[]/.test(words) ? `[[${target}|${words}]]` : `[[${target}]]`);
+/** Words a link can't hold stay as they are, the chip behind them. */
+export const linkable = (words: string) => !/[\n\]|[]/.test(words);
+/** What goes into the text for a picked thing: the words as a link to it, or (no words) a chip. */
+export const linkText = (target: string, words: string) => (!words.trim() ? `[[${target}]]` : linkable(words) ? `[[${target}|${words}]]` : `${words}[[${target}]]`);
 
 export function LinkPicker(props: { at: Anchor; except: [string, number] | null; onPick: (t: Thing) => void; onClose: () => void }) {
   const [q, setQ] = useState("");
@@ -18,7 +20,11 @@ export function LinkPicker(props: { at: Anchor; except: [string, number] | null;
   const [active, setActive] = useState(0);
   const [hidden] = useHiddenModules();
   const box = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const place = useFit(box, props.at);
+  // (not autoFocus: it is hidden until it has its place, and what is hidden takes no keyboard)
+  const placed = place.visibility !== "hidden";
+  useEffect(() => { if (placed) input.current?.focus(); }, [placed]);
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
@@ -38,10 +44,10 @@ export function LinkPicker(props: { at: Anchor; except: [string, number] | null;
     return () => window.removeEventListener("pointerdown", away, true);
   });
   return createPortal(
-    <div ref={box} role="dialog" aria-label="柚子链接" className="pm-linkpick pm-menu animate-pop-in" style={place}>
+    <div ref={box} role="dialog" aria-label="柚子链接" className="pm-linkpick pm-float animate-pop-in" style={place} data-hand="card" data-seed={1551} data-amp="0.8">
       <div className="flex items-center gap-1 px-1 pb-1">
         <input
-          autoFocus
+          ref={input}
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="找…"
@@ -66,7 +72,7 @@ export function LinkPicker(props: { at: Anchor; except: [string, number] | null;
           <X size={14} />
         </IconButton>
       </div>
-      <div role="listbox" aria-label="柚子链接">
+      <div role="listbox" aria-label="柚子链接" className="min-h-0 overflow-y-auto">
         {items.map((t, i) => (
           <button key={`${t.module}${t.id}`} type="button" role="option" aria-selected={i === active} onMouseEnter={() => setActive(i)} onClick={() => props.onPick(t)} className="pm-menu-item pm-linkpick-row">
             <span className="pm-sug">

@@ -59,8 +59,10 @@
 .pm-lkw-edit { color: var(--pm-link-pomelo); text-decoration: underline dotted 1.5px; text-underline-offset: 3px; }
 
 /* 柚子链接…（右键里的那一项，LinkPicker.tsx）：一条纸，上面找、下面挑 */
-.pm-linkpick { position: fixed; z-index: 70; width: min(360px, calc(100vw - 24px)); padding: 6px; box-shadow: 0 8px 16px var(--pm-shadow); }
-.pm-linkpick-row { width: 100%; height: 48px; justify-content: flex-start; text-align: left; }
+.pm-linkpick { width: min(360px, calc(100vw - 24px)); }
+.pm-linkpick.pm-float { padding: 10px; }
+.pm-linkpick .pm-linkpick-row { width: 100%; height: 48px; justify-content: flex-start; border-width: 0; border-radius: var(--radius-paper); text-align: left; }
+.pm-linkpick .pm-linkpick-row:not([aria-selected="true"]) { background: none; }
 
 /* 念念不忘的输入框浮在别处（ClipBox.tsx：记到念念不忘、书影游面板的「记一条」），左上角拍着它的贴纸 */
 .pm-clip { width: min(440px, calc(100vw - 24px)); padding-bottom: 12px; }

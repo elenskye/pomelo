@@ -729,7 +729,9 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
                 setAdopt(undefined);
                 setMade(null);
                 void qc.invalidateQueries({ queryKey: VAULT_STATUS_KEY });
-                if (sel !== null) void qc.invalidateQueries({ queryKey: oneKey(sel) });
+                if (sel === null) return;
+                qc.setQueryData<Article>(oneKey(sel), (a) => a && { ...a, open: false, content: "" });
+                void qc.invalidateQueries({ queryKey: oneKey(sel) });
               }}
               key={editorKey}
               ref={editor}

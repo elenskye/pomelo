@@ -22,10 +22,12 @@ use std::{collections::{BTreeMap, HashSet}, path::{Path, PathBuf}};
 
 #[derive(Clone, Debug)]
 pub(super) struct Who { id: i64, created_at: String }
-/// Written into an encrypted article and not saved when 芝麻开门 shut.
-pub(super) struct Kept { who: Who, base: Vec<u8>, text: Vec<u8> }
+/// Written into an encrypted article and not saved when 芝麻开门 shut. Opened to be written in again it goes on from here
+/// (one in the trash can't be saved: it stays kept). Its files are put in and known nowhere else: held like the open one's.
+pub(super) struct Kept { who: Who, base: Vec<u8>, text: Vec<u8>, files: BTreeMap<String, i64> }
 impl Kept {
-    pub fn of(&self, a: &Article) -> bool { a.id == self.who.id && a.created_at == self.who.created_at }
+    pub fn of(&self, a: &Article) -> bool { a.trashed_at.is_none() && a.id == self.who.id && a.created_at == self.who.created_at }
+    pub fn files(&self) -> impl Iterator<Item = i64> + '_ { self.files.values().copied() }
 }
 
 #[derive(Clone)]
@@ -39,7 +41,7 @@ pub(super) struct Open {
     /// The article's, as `base` is its text; "" for a new one.
     updated_at: String,
     saved_rev: u64,
-    files: BTreeMap<String, i64>,
+    pub(super) files: BTreeMap<String, i64>,
     /// What the editor was told of them.
     given: Files,
     conflict: Option<Option<Article>>,
@@ -147,7 +149,9 @@ fn write(c: &Connection, text: &str, known: &BTreeMap<String, i64>, article: Opt
     if let Some(article) = article {
         articles::update(c, article.id, p, key)
     } else {
-        articles::create(c, p)
+        // (an encrypted one that is gone meanwhile comes back encrypted)
+        let new = articles::create(c, p)?;
+        match key { Some(key) => articles::set_locked(c, new.id, true, key), None => Ok(new) }
     }
 }
 
@@ -180,23 +184,24 @@ impl Open {
     /// What it was given up with goes on, on top of what it was made of.
     pub fn resume(&mut self, kept: &Kept) -> Result<String, String> {
         let Some(key) = &self.key else { return Err("笔记已加密".into()) };
+        let text = vault::unseal_article(key, &kept.text)?;
         self.base = vault::unseal_article(key, &kept.base)?;
-        vault::unseal_article(key, &kept.text)
+        self.files.extend(kept.files.iter().map(|(name, id)| (name.clone(), *id)));
+        Ok(text)
     }
-    /// 芝麻开门 is shut: saved whatever stands in the way, for the editor is to forget it. What couldn't be is given back.
+    /// 芝麻开门 is shut: saved if it can be, for the editor is to forget it. What couldn't be is given back, and what was
+    /// changed elsewhere too: which one counts is the user's to say, when it is open again. Nothing can be written once the
+    /// last of it is taken.
     pub fn shut(&mut self, state: &AppState, editor: &impl Editor, events: &impl Events) -> Option<Kept> {
         let mut result = self.leave(state, editor, events, false);
         if result == Outcome::Composing {
             editor.abandon(self.no);
             result = editor.peek(self.no).map_or(Outcome::Failed, |snap| self.save(state, events, snap));
         }
-        for _ in 0..3 {
-            if result != Outcome::Conflict { break; }
-            match self.resolve(state, editor, events, true) { "ok" => result = Outcome::Ok, "again" => {} _ => break }
-        }
         if result == Outcome::Ok { return None; }
-        let (snap, key, who) = (editor.peek(self.no)?, self.key.as_ref()?, self.who.clone()?);
-        Some(Kept { who, base: vault::seal_article(key, &self.base), text: vault::seal_article(key, &snap.text) })
+        let snap = match editor.freeze(self.no) { Frozen::Snap(snap) => snap, _ => editor.peek(self.no)? };
+        let (key, who) = (self.key.as_ref()?, self.who.clone()?);
+        Some(Kept { who, base: vault::seal_article(key, &self.base), text: vault::seal_article(key, &snap.text), files: self.files.clone() })
     }
 
     /// Where it is now, if that is in the text the database has.

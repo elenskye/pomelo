@@ -37,6 +37,14 @@ impl History {
         self.redo.clear();
     }
 
+    /// Steps (undone ones too) that changed this row are gone: what they hold must not come back.
+    fn drop_row(&mut self, table: &str, id: i64) {
+        // (one that can't be read goes too)
+        let keep = |e: &Entry| e.store != Store::Pomelo || touches(&e.forward, table, id).is_ok_and(|yes| !yes);
+        self.undo.retain(keep);
+        self.redo.retain(keep);
+    }
+
     /// The store the next undo (or redo) step belongs to.
     fn next_store(&self, redo: bool) -> Option<Store> {
         (if redo { &self.redo } else { &self.undo }).last().map(|e| e.store)
@@ -79,6 +87,21 @@ fn apply(conn: &Connection, changeset: &[u8]) -> Result<(), String> {
     let r = conn.apply_strm(&mut input, None::<fn(&str) -> bool>, |_: ConflictType, _| ConflictAction::SQLITE_CHANGESET_ABORT);
     conn.execute_batch("PRAGMA foreign_keys = ON").map_err(err)?;
     r.map_err(|_| "数据已经变了，没法撤销这一步".to_string())
+}
+
+/// Whether a changeset has a row of `table` whose first column (its id) is `id`.
+fn touches(changeset: &[u8], table: &str, id: i64) -> Result<bool, String> {
+    use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
+    let mut bytes: &[u8] = changeset;
+    let input: &mut dyn std::io::Read = &mut bytes;
+    let mut iter = rusqlite::session::ChangesetIter::start_strm(&input).map_err(err)?;
+    while let Some(item) = iter.next().map_err(err)? {
+        let op = item.op().map_err(err)?;
+        if op.table_name() != table { continue; }
+        let at = if op.code() == rusqlite::hooks::Action::SQLITE_INSERT { item.new_value(0) } else { item.old_value(0) };
+        if at.map_err(err)?.as_i64().map_err(err)? == id { return Ok(true); }
+    }
+    Ok(false)
 }
 
 fn invert(changeset: &[u8]) -> Result<Vec<u8>, String> {
@@ -134,6 +157,16 @@ impl AppState {
             let mut history = self.history.lock().map_err(|_| "撤销记录异常，请重启 App".to_string())?;
             tx.commit()?;
             for (label, change) in steps { history.push(Store::Pomelo, &label, change); }
+            Ok(out)
+        })
+    }
+
+    /// An edit that can't be undone, nor what was done to that row before it (an article encrypted or not any more: the steps
+    /// have its text in the clear, and are there until the app quits).
+    pub(crate) fn with_no_undo_of<T>(&self, table: &str, id: i64, f: impl FnOnce(&Connection) -> Result<T, String>) -> Result<T, String> {
+        self.with_db(|c| {
+            let out = f(c)?;
+            self.history.lock().map_err(|_| "撤销记录异常，请重启 App".to_string())?.drop_row(table, id);
             Ok(out)
         })
     }
@@ -215,6 +248,30 @@ pub(crate) mod tests {
     }
     fn n(c: &Connection, table: &str) -> i64 {
         c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+    }
+
+    /// Encrypting an article: what was done to it (undone steps too) is gone from the history, the rest can still be undone.
+    #[test]
+    fn steps_of_one_row_can_be_dropped() {
+        use crate::modules::articles as ar;
+        let c = memory_db();
+        let mut h = History::default();
+        let write = |c: &Connection, id: i64, text: &str| ar::update(c, id, ar::Patch { content: Some(text.into()), ..Default::default() }, None).map(|_| ());
+        let new = |c: &Connection, text: &str| ar::create(c, ar::Patch { content: Some(text.into()), ..Default::default() }).unwrap().id;
+        let (a, b) = (new(&c, "甲"), new(&c, "乙"));
+        step(&c, &mut h, "一", |c| write(c, a, "甲秘密"));
+        step(&c, &mut h, "二", |c| write(c, b, "乙改"));
+        step(&c, &mut h, "三", |c| ar::delete(c, a));
+        undo(&c, &mut h).unwrap();
+        assert!(h.contains_text("甲秘密"));
+        h.push(Store::Youzi, "柚子的", vec![1, 2, 3]);
+        h.drop_row("articles", a);
+        assert!(!h.contains_text("甲秘密"));
+        assert_eq!(h.undo.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["二", "柚子的"]);
+        assert!(h.redo.is_empty());
+        h.undo.pop();
+        assert_eq!(undo(&c, &mut h).unwrap().as_deref(), Some("二"));
+        assert_eq!(ar::get(&c, b, None).unwrap().content, "乙");
     }
 
     #[test]
