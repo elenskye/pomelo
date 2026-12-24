@@ -11,6 +11,8 @@ final class EditorHost: NSView {
   weak var held: NSView?
   /// Who had it when a shortcut was handed to the page, and when.
   var gave: (NSView, TimeInterval)?
+  /// The page has its picture, and says when that is up (`pomelo_editor_hide`): until then this stays, nothing flashes.
+  var covering = false
   /// Hidden while something of the page's lies over it, or while the page shows no article.
   var covered = false { didSet { isHidden = covered || away } }
   var open: UInt64 = 0
@@ -20,6 +22,15 @@ final class EditorHost: NSView {
   /// What was handed to Rust to be kept, by its number.
   private var asked: [UInt64: ([AttachedFile]) -> Void] = [:]
   private var asks: UInt64 = 0
+  /// The page sees nothing of what is done over it: it is told that something is, now and then (芝麻开门 stays open).
+  private var watch: Any?
+  private var told: TimeInterval = 0
+  private var swipes = Swipes()
+  /// Those that came before it was clear whose the gesture is.
+  private var kept: [NSEvent] = []
+  /// (View/Carry.swift)
+  var carried: Carry?
+  var carryNo = 0
   init(_ web: NSView, _ editor: EditorView) {
     (self.web, self.editor) = (web, editor)
     super.init(frame: .zero)
@@ -49,8 +60,55 @@ final class EditorHost: NSView {
       self.web?.keyDown(with: e)
     }
     web.superview!.addSubview(self, positioned: .above, relativeTo: web)
+    watch = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .mouseMoved, .scrollWheel, .magnify]) { [weak self] e in
+      guard let self else { return e }
+      used(e)
+      if carrying(e) { return nil }
+      return e.type != .scrollWheel || swiped(e) ? e : nil
+    }
   }
   required init?(coder: NSCoder) { fatalError() }
+  deinit { if let watch { NSEvent.removeMonitor(watch) } }
+  func used(_ e: NSEvent) {
+    guard open != 0, !isHidden, e.window != nil, e.window === window, e.timestamp - told >= 5 || e.timestamp < told else { return }
+    let over = e.type == .keyDown ? (window?.firstResponder as? NSView)?.isDescendant(of: self) == true : bounds.contains(convert(e.locationInWindow, from: nil))
+    guard over else { return }
+    told = e.timestamp
+    calls?.active()
+  }
+  /// False: it isn't the article's.
+  func swiped(_ e: NSEvent) -> Bool {
+    guard open != 0, !isHidden, e.window != nil, e.window === window else { return true }
+    if e.phase == .began { kept = [] }
+    // (a gesture stays whose it is wherever the pointer gets to; one that began elsewhere is none of ours)
+    guard e.phase != .began && swipes.whose != .text || bounds.contains(convert(e.locationInWindow, from: nil)) else { return true }
+    let fold = swipes.feed(x: e.scrollingDeltaX, y: e.scrollingDeltaY, phase: e.phase, momentum: e.momentumPhase) { x in
+      editor.tables.grids.contains { g in !g.isHiddenOrHasHiddenAncestor && g.visibleRect.contains(g.convert(e.locationInWindow, from: nil)) && (x > 0 ? g.offset > 0 : g.offset < g.maxOffset) }
+    }
+    if let fold { say(["kind": "fold", "to": fold]) }
+    switch swipes.whose {
+    case .unknown: kept.append(e); return false
+    case .columns: kept = []; return false
+    case .text:
+      let first = kept
+      kept = []
+      first.forEach { window?.sendEvent($0) }
+      return true
+    }
+  }
+  /// To the page (`native-opened`): `kind`, and what goes with it.
+  func say(_ v: [String: Any]) {
+    guard open != 0, let d = try? JSONSerialization.data(withJSONObject: v) else { return }
+    send(d) { calls?.opened(open, $0, $1) }
+  }
+  /// What shows now, for the page (PNG, base64), hidden or not.
+  func picture() -> String? {
+    guard !away, bounds.width > 0, let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
+    // (the picture is of an article nobody is writing in: no marks)
+    editor.text.showMarks()
+    effectiveAppearance.performAsCurrentDrawingAppearance { editor.cacheDisplay(in: editor.bounds, to: rep) }
+    return rep.representation(using: .png, properties: [:])?.base64EncodedString()
+  }
   override var isFlipped: Bool { true }
 
   /// What is being written in: the body, or the cell.
@@ -64,6 +122,7 @@ final class EditorHost: NSView {
   }
   /// Another article is on its way in: nothing meant for the last one gets into it.
   func fresh() {
+    _ = letGo(nil, nil)
     asked = [:]
     editor.arrivals.clear()
     (editor.places.waiting, editor.places.short) = (nil, nil)
@@ -104,16 +163,18 @@ final class EditorHost: NSView {
   }
 }
 
-private func host(_ p: UnsafeMutableRawPointer) -> EditorHost { Unmanaged<EditorHost>.fromOpaque(p).takeUnretainedValue() }
+func host(_ p: UnsafeMutableRawPointer) -> EditorHost { Unmanaged<EditorHost>.fromOpaque(p).takeUnretainedValue() }
 /// Rust's side, each with the number of the article it is about: to be saved; stands still since it was scrolled; something
 /// was clicked (`LinkTarget.message`); files to be kept (paths, JSON; or a picture, PNG), answered by `pomelo_editor_attached`.
+/// And `active`: somebody is there (at most every five seconds).
 private var calls: (
   due: @convention(c) (UInt64) -> Void, moved: @convention(c) (UInt64) -> Void,
-  opened: @convention(c) (UInt64, UnsafePointer<UInt8>?, Int) -> Void, attach: @convention(c) (UInt64, UInt64, Bool, UnsafePointer<UInt8>?, Int) -> Void
+  opened: @convention(c) (UInt64, UnsafePointer<UInt8>?, Int) -> Void, attach: @convention(c) (UInt64, UInt64, Bool, UnsafePointer<UInt8>?, Int) -> Void,
+  active: @convention(c) () -> Void
 )?
 private func send(_ d: Data, _ to: (UnsafePointer<UInt8>?, Int) -> Void) { d.withUnsafeBytes { to($0.bindMemory(to: UInt8.self).baseAddress, $0.count) } }
 private func json(_ v: some Encodable) -> Data { (try? JSONEncoder().encode(v)) ?? Data() }
-private func read<T: Decodable>(_ p: UnsafePointer<UInt8>?, _ n: Int) -> T? { n == 0 ? nil : try? JSONDecoder().decode(T.self, from: Data(UnsafeBufferPointer(start: p, count: n))) }
+func read<T: Decodable>(_ p: UnsafePointer<UInt8>?, _ n: Int) -> T? { n == 0 ? nil : try? JSONDecoder().decode(T.self, from: Data(UnsafeBufferPointer(start: p, count: n))) }
 
 extension LinkTarget {
   /// `{"kind","to"}`; a note by its number.
@@ -134,11 +195,12 @@ extension LinkTarget {
 @_cdecl("pomelo_editor_attach")
 func editorAttach(
   _ web: UnsafeMutableRawPointer, _ due: @convention(c) (UInt64) -> Void, _ moved: @convention(c) (UInt64) -> Void,
-  _ opened: @convention(c) (UInt64, UnsafePointer<UInt8>?, Int) -> Void, _ attach: @convention(c) (UInt64, UInt64, Bool, UnsafePointer<UInt8>?, Int) -> Void
+  _ opened: @convention(c) (UInt64, UnsafePointer<UInt8>?, Int) -> Void, _ attach: @convention(c) (UInt64, UInt64, Bool, UnsafePointer<UInt8>?, Int) -> Void,
+  _ active: @convention(c) () -> Void
 ) -> UnsafeMutableRawPointer? {
   let web = Unmanaged<NSView>.fromOpaque(web).takeUnretainedValue()
   guard web.superview != nil else { return nil }
-  calls = (due, moved, opened, attach)
+  calls = (due, moved, opened, attach, active)
   let editor = EditorView(EditorDocument(""))
   editor.renders = Renders(webRenderer)
   return Unmanaged.passRetained(EditorHost(web, editor)).toOpaque()
@@ -165,6 +227,7 @@ func editorLoad(
   h.parked = false
   h.held = nil
   h.gave = nil
+  h.covering = false
   h.covered = false
   h.away = true
   h.editor.frozen = true
@@ -186,6 +249,7 @@ func editorAdopt(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ old: UInt64) ->
   h.parked = false
   h.held = nil
   h.gave = nil
+  h.covering = false
   h.covered = false
   h.editor.frozen = false
   return true
@@ -231,6 +295,7 @@ func editorForget(_ p: UnsafeMutableRawPointer, _ open: UInt64) {
   h.parked = false
   h.held = nil
   h.gave = nil
+  h.covering = false
   h.covered = false
   h.away = true
   h.editor.frozen = true
@@ -246,6 +311,7 @@ func editorPark(_ p: UnsafeMutableRawPointer, _ open: UInt64) {
   h.focusOnShow = false
   h.held = nil
   h.gave = nil
+  h.covering = false
   h.covered = false
   h.away = true
   if !h.editor.pending {
@@ -291,6 +357,11 @@ func editorForgetNotes(_ p: UnsafeMutableRawPointer) {
   e.renders.forget { $0.kind == .note }
   e.text.drawAnew()
 }
+/// An encrypted article was in it: nothing of its is to stay, not what was drawn, looked for or put into a link either.
+@_cdecl("pomelo_editor_wipe")
+func editorWipe(_ p: UnsafeMutableRawPointer) {
+  host(p).editor.wipe()
+}
 @_cdecl("pomelo_editor_free")
 func editorFree(_ s: UnsafeMutableRawPointer?) { free(s) }
 
@@ -304,16 +375,23 @@ func editorFocus(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ on: Bool) -> Bo
   guard let to: NSView = on ? h.writer : h.web else { return false }
   return w.makeFirstResponder(to) && w.firstResponder === to
 }
-@_cdecl("pomelo_editor_theme")
-func editorTheme(_ p: UnsafeMutableRawPointer, _ dark: Bool) { host(p).appearance = NSAppearance(named: dark ? .darkAqua : .aqua) }
+/// How it looks from now on (`Worn`, JSON).
+@_cdecl("pomelo_editor_wear")
+func editorWear(_ p: UnsafeMutableRawPointer, _ given: UnsafePointer<UInt8>?, _ n: Int) {
+  let h = host(p)
+  guard let look: Worn = read(given, n) else { return }
+  h.editor.wear(look)
+  h.appearance = NSAppearance(named: look.dark ? .darkAqua : .aqua)
+}
 /// Something of the page's is about to lie over the article: whatever is being composed is finished, a picture of what
-/// shows goes to the page (PNG, base64) and the view hides. Off: it comes back, with the keyboard if it had it.
+/// shows goes to the page (PNG, base64), which says when it is up (`hide`). Asked again meanwhile: another picture, it looks
+/// otherwise now. Off: it comes back, with the keyboard if it had it.
 @_cdecl("pomelo_editor_cover")
 func editorCover(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ on: Bool) -> UnsafeMutablePointer<CChar>? {
   let h = host(p)
   guard h.open == open, !h.parked else { return nil }
   if on {
-    guard !h.covered else { return nil }
+    guard !h.covered, !h.covering else { return h.picture().flatMap { strdup($0) } }
     let had = h.window?.firstResponder as? NSView
     h.held = had?.isDescendant(of: h) == true ? had : h.gave.flatMap { ProcessInfo.processInfo.systemUptime - $0.1 < 2 ? $0.0 : nil }
     h.gave = nil
@@ -323,17 +401,10 @@ func editorCover(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ on: Bool) -> Un
       return nil
     }
     if h.held != nil { h.window?.makeFirstResponder(h.web) }
-    // the picture is of an article nobody is writing in: no marks
-    h.editor.text.showMarks()
-    var out: String?
-    if let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) {
-      h.effectiveAppearance.performAsCurrentDrawingAppearance { h.cacheDisplay(in: h.bounds, to: rep) }
-      out = rep.representation(using: .png, properties: [:])?.base64EncodedString()
-    }
-    h.covered = true
-    return out.flatMap { strdup($0) }
+    h.covering = true
+    return h.picture().flatMap { strdup($0) }
   }
-  h.covered = false
+  (h.covering, h.covered) = (false, false)
   if !h.away {
     if let v = h.held { h.window?.makeFirstResponder(v.isDescendant(of: h) ? v : h.writer) }
     else if h.focusOnShow { h.window?.makeFirstResponder(h.writer) }
@@ -341,4 +412,9 @@ func editorCover(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ on: Bool) -> Un
   }
   h.held = nil
   return nil
+}
+@_cdecl("pomelo_editor_hide")
+func editorHide(_ p: UnsafeMutableRawPointer, _ open: UInt64) {
+  let h = host(p)
+  if h.open == open, h.covering { (h.covering, h.covered) = (false, true) }
 }

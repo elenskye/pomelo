@@ -31,6 +31,9 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// The last picture of a block, by where that starts in the text: it stays until the next one is there.
   var recent: [Int: RenderKey] = [:]
   var arrivals = Set<Drawings.Come>()
+  /// What else is drawn with `drawings` in the window; and some of it may be there now.
+  var others: (() -> [RenderKey])?
+  var came: (() -> Void)?
   /// The line the mouse is on, if it can be folded.
   var hovered: Int? { didSet { if hovered != oldValue { needsDisplay = true } } }
   let layout = EditorLayout()
@@ -354,7 +357,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   /// Nothing here may touch the storage or the selection: the system is writing in it, or the mouse is selecting.
   private var held: Bool { hasMarkedText() || unsettled != nil || tracking || typing > 0 }
   /// Nothing shown may change under the hand: that, or a cell is being composed in, cells are picked, a column is dragged.
-  private var busy: Bool { held || tables?.busy == true }
+  var busy: Bool { held || tables?.busy == true }
   private var tracking = false
   /// The article is being left: only its text may still be shown anew.
   var frozen = false { didSet { if !frozen { flush() } } }
@@ -362,8 +365,12 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   private var late = false
   /// All of it was.
   private var anew = false
+  /// What else waits for that (Wear.swift).
+  var after: (() -> Void)?
   func flush() {
-    guard late, !busy, !frozen else { return }
+    guard late || after != nil, !busy, !frozen else { return }
+    after?()
+    guard late else { return }
     late = false
     if anew { drawAnew() } else { rebuild(0..<0, place, sizes: true) }
     takeArrivals()
@@ -380,6 +387,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     rebuild(0..<0, place, touched: touched, sizes: true)
     for i in touched where map.piece(line: i) == nil { layout.invalidateDisplay(forCharacterRange: map.display(document.parsed.lineRange(i))) }
     for q in previews() { setNeedsDisplay(q.frame) }
+    came?()
     if drawings.asked.isEmpty { wantDrawings(scrolled: false) }
   }
   /// The light or the dark, or what is drawn with, changed.
@@ -1064,7 +1072,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   override func performFindPanelAction(_ sender: Any?) { editor?.findAction(sender) }
   override func performTextFinderAction(_ sender: Any?) { editor?.findAction(sender) }
   override func cancelOperation(_ sender: Any?) {
-    if let e = editor, e.finding { e.closeFind() } else { super.cancelOperation(sender) }
+    if let e = editor, e.finding { e.closeFind() } else { editor?.escaped() }
   }
 
   // MARK: moving

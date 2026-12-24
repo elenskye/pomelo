@@ -83,7 +83,7 @@ extern "C" fn should_terminate() -> usize {
             // Freeze through the final OS reply, including the alert. The web wait above holds no gate.
             let mut guard = SESSION.gate();
             let ok = decision(|| web_ok,
-                || guard.document.as_mut().is_none_or(|o| o.leave(&app.state(), &Native, app, false) == Outcome::Ok),
+                || guard.document.as_mut().is_none_or(|o| o.leave(&app.state(), &Native, app, false) == Outcome::Ok) && guard.kept.is_empty(),
                 || on_main(|| unsafe { pomelo_quit_alert() }));
             if !ok {
                 if let Some(o) = guard.document.as_mut() { o.stay(&Native); }

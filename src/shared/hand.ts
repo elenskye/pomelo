@@ -129,7 +129,7 @@ export function flash(el: Element | null | undefined, cls: string, ms?: number) 
 }
 
 /** handmade.js's pen (a path in, the same path drawn by hand out). */
-type Hand = { P: (d: string) => unknown; handFill: (c: unknown, o: object) => string; handStroke: (c: unknown, o: object) => string };
+type Hand = { wob: (w: number, h: number, o: object) => string; P: (d: string) => unknown; handFill: (c: unknown, o: object) => string; handStroke: (c: unknown, o: object) => string };
 /** The pen, null until handmade.js has loaded. */
 export const handNs = () => (window as unknown as { Pomelo?: { hand?: Hand } }).Pomelo?.hand ?? null;
 /** A coordinate with two decimals at most (SVG paths, positions). */

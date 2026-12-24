@@ -141,10 +141,12 @@ export function nativeHandlers(articles: () => Record<string, (a: Args) => unkno
       return "ok";
     },
     native_frame: () => null,
-    native_theme: () => null,
+    native_wear: () => null,
+    native_do: () => null,
     native_forget_notes: () => null,
     native_focus: () => null,
     native_cover: () => null,
+    native_hide: () => null,
     native_mock_read: (a) => { const d = get(a); return d ? { text: d.text, frozen: d.frozen || d.readOnly } : null; },
     native_mock_edit: (a) => {
       const d = get(a);

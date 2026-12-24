@@ -14,13 +14,15 @@ import { linksApi } from "@/shared/links/links";
 import { LinkLookup, LinkMark } from "@/shared/links/LinkParts";
 import { pad } from "@/shared/dates";
 import { listDate } from "./api";
+import type { EditorHandle } from "./Editor";
 
 function when(iso: string) {
   const d = new Date(iso);
   return `${listDate(iso)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-type Drag = { note: Note; x: number; y: number; w: number };
+/** `flat`: having its picture taken; `away`: the native editor draws it. */
+type Drag = { note: Note; x: number; y: number; w: number; flat?: boolean; away?: boolean };
 
 export function Shelf(props: {
   onClose: () => void;
@@ -28,6 +30,8 @@ export function Shelf(props: {
   onHover: (x: number, y: number) => boolean;
   /** Let go: put the note's set-in line there (false: not over the text). */
   onDrop: (x: number, y: number, line: string) => boolean;
+  /** The native editor's own way. */
+  carry?: () => EditorHandle["carry"];
 }) {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
@@ -41,6 +45,9 @@ export function Shelf(props: {
   const toast = useToast();
   const [drag, setDrag] = useState<Drag | null>(null);
   const targetOf = useRef(new Map<number, string>());
+  const copy = useRef<HTMLDivElement>(null);
+  const drop = useRef<(() => void) | null>(null);
+  useEffect(() => () => drop.current?.(), []);
 
   const start = (n: Note) => (e: React.PointerEvent<HTMLElement>) => {
     if (e.button !== 0) return;
@@ -48,16 +55,31 @@ export function Shelf(props: {
     const sx = e.clientX;
     const sy = e.clientY;
     let d: Drag | null = null;
+    const native = props.carry?.();
+    // the page's card holds still till it has been painted flat and its picture is asked for: a frame or two
+    const pick = () => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const r = copy.current?.getBoundingClientRect();
+      if (!d?.flat || !r) return;
+      native!.start({ x: r.left, y: r.top, w: r.width, h: r.height }, { x: sx - card.left, y: sy - card.top }, (on) => {
+        if (!on) stop();
+        else if (d) setDrag(d = { ...d, away: true });
+      });
+      setTimeout(() => { if (d) setDrag(d = { ...d, flat: false }); }, 80);
+    }));
     // what the note is written as in a link (asked now, there by the time it's dropped)
     if (!targetOf.current.has(n.id)) void linksApi.thing("notes", n.id).then((t) => t && targetOf.current.set(n.id, t.target));
     const move = (ev: PointerEvent) => {
       if (!d && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
-      if (!d) window.getSelection()?.removeAllRanges();
-      d = { note: n, x: ev.clientX - (sx - card.left), y: ev.clientY - (sy - card.top), w: card.width };
+      const first = !d;
+      if (first) window.getSelection()?.removeAllRanges();
+      if (d?.flat) return;
+      d = { ...d, note: n, x: ev.clientX - (sx - card.left), y: ev.clientY - (sy - card.top), w: card.width, flat: first && !!native };
       setDrag(d);
+      if (native) return first ? void pick() : undefined;
       props.onHover(ev.clientX, ev.clientY);
     };
     const stop = () => {
+      drop.current = null;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
@@ -68,6 +90,11 @@ export function Shelf(props: {
       stop();
       if (!d) return;
       const target = targetOf.current.get(n.id);
+      if (native) {
+        void native.end(target ? { x: ev.clientX, y: ev.clientY } : null, target ? `![[${target}]]` : null).catch((e) => toast(errorText(e), "error"));
+        if (!target) toast("这条还没准备好", "error");
+        return;
+      }
       if (!target) {
         props.onHover(-1, -1);
         return toast("这条还没准备好", "error");
@@ -80,6 +107,7 @@ export function Shelf(props: {
     };
     const cancel = () => {
       stop();
+      if (native) return void (d && native.end(null, null));
       props.onHover(-1, -1);
     };
     const key = (ev: KeyboardEvent) => {
@@ -88,6 +116,7 @@ export function Shelf(props: {
       ev.stopPropagation();
       cancel();
     };
+    drop.current = cancel;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
@@ -127,7 +156,7 @@ export function Shelf(props: {
       </LinkLookup>
       {drag &&
         createPortal(
-          <div className="ar-shelf-note ar-shelf-drag" style={{ left: drag.x, top: drag.y, width: drag.w }}>
+          <div ref={copy} className="ar-shelf-note ar-shelf-drag" style={{ left: drag.x, top: drag.y, width: drag.w, ...(drag.flat ? { transform: "none", boxShadow: "none" } : {}), ...(drag.away ? { visibility: "hidden" } : {}) }}>
             <span className="ar-shelf-when">
               {when(drag.note.createdAt)}
               <GripVertical size={14} className="ml-auto" />

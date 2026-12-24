@@ -256,6 +256,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   const [fold, setFold] = useState(0);
   /** 书架 (念念不忘 at the right while writing): opening it folds the tags away, closing puts back what was. */
   const [shelf, setShelf] = useState<{ fold: number } | null>(null);
+  const foldBy = (step: number) => setFold((f) => Math.max(0, Math.min(2, f + step)));
   const toggleShelf = () => {
     if (shelf) {
       setFold(shelf.fold);
@@ -442,7 +443,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   // two fingers sideways anywhere on the page: left folds (tags, then the list), right unfolds; over a row, its delete
   useSwipes({
     cols: colsBox,
-    onFold: (step) => setFold((f) => Math.max(0, Math.min(2, f + step))),
+    onFold: foldBy,
     onDelete: async (id) => {
       const a = rowsRef.current.find((x) => x.id === id);
       if (!a) return null;
@@ -615,7 +616,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
           triggerClassName="pm-tip-host rounded-control p-1.5 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         />
       )}
-      {a && !a.trashedAt && !focus && Editor === ArticleEditor && (
+      {a && !a.trashedAt && !focus && (
         <IconButton label="念念不忘" onClick={toggleShelf} on={!!shelf}>
           <Feather size={16} />
         </IconButton>
@@ -627,7 +628,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   );
 
   const showEditor = !info.isPending && (adopt !== undefined || fresh !== null || (article !== null && article.id === sel));
-  const Editor = native && (adopt !== undefined || fresh !== null || !article?.locked) ? NativeEditor : ArticleEditor;
+  const Editor = native ? NativeEditor : ArticleEditor;
   const lockedShut = !adopt && article?.locked && !article.open;
   const empty = listQ.isFetched && list.length === 0 && near.length === 0;
   return (
@@ -674,8 +675,8 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
             <div className={`ar-grip ${drag === "l" ? "on" : ""}`} role="separator" aria-orientation="vertical" aria-label="调宽列表" onPointerDown={startDrag("l")} />
         </div>
         <div ref={slot as React.RefObject<HTMLDivElement>} className="ar-slot" />
-        {shelf && !focus && showEditor && Editor === ArticleEditor && (
-          <Shelf onClose={toggleShelf} onHover={(x, y) => editor.current?.dropHint(x, y) ?? false} onDrop={(x, y, line) => editor.current?.dropLine(x, y, line) ?? false} />
+        {shelf && !focus && showEditor && (
+          <Shelf onClose={toggleShelf} onHover={(x, y) => editor.current?.dropHint(x, y) ?? false} onDrop={(x, y, line) => editor.current?.dropLine(x, y, line) ?? false} carry={() => editor.current?.carry} />
         )}
         {createPortal(
           <>
@@ -718,6 +719,13 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
               readErrorAt={articleQ.errorUpdatedAt}
               onStuck={stuck}
               onGone={() => selectArticle(null)}
+              onFold={foldBy}
+              onShut={() => {
+                setAdopt(undefined);
+                setMade(null);
+                void qc.invalidateQueries({ queryKey: VAULT_STATUS_KEY });
+                if (sel !== null) void qc.invalidateQueries({ queryKey: oneKey(sel) });
+              }}
               key={editorKey}
               ref={editor}
               article={fresh ? null : article}

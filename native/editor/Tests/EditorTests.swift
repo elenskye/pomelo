@@ -547,7 +547,7 @@ func registerEditorTests() {
     let parent = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 500))
     let web = NSView(frame: parent.bounds)
     parent.addSubview(web)
-    guard let pointer = editorAttach(Unmanaged.passUnretained(web).toOpaque(), { _ in }, { _ in }, { _, _, _ in }, { _, _, _, _, _ in }) else { throw Failure(what: "attach") }
+    guard let pointer = editorAttach(Unmanaged.passUnretained(web).toOpaque(), { _ in }, { _ in }, { _, _, _ in }, { _, _, _, _, _ in }, {}) else { throw Failure(what: "attach") }
     let h = Unmanaged<EditorHost>.fromOpaque(pointer).takeRetainedValue()
     defer { h.removeFromSuperview() }
     let a = Array("甲".utf8), b = Array("乙".utf8)
@@ -562,6 +562,20 @@ func registerEditorTests() {
     _ = editorCover(pointer, 2, false)
     try expect(h.covered, "stale cover")
     try expect(!editorFocus(pointer, 2, true), "stale focus")
+    // covered: it stays until the page has its picture up, and gives another one while it is hidden
+    _ = editorCover(pointer, 1, false)
+    func picture() -> NSBitmapImageRep? {
+      guard let s = editorCover(pointer, 1, true) else { return nil }
+      defer { editorFree(s) }
+      return Data(base64Encoded: String(cString: s)).flatMap(NSBitmapImageRep.init(data:))
+    }
+    func inked(_ p: NSBitmapImageRep?) -> Bool { p.map { p in (0..<p.pixelsHigh).contains { y in (0..<p.pixelsWide).contains { x in (p.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 } } } == true }
+    try expect(inked(picture()) && !h.isHidden, "a picture, still there")
+    editorHide(pointer, 1)
+    try expect(h.isHidden && inked(picture()) && h.isHidden, "hidden, another picture")
+    _ = editorCover(pointer, 1, false)
+    editorHide(pointer, 1)
+    try expect(!h.isHidden, "a late word hid what is back")
     editorForget(pointer, 2)
     try equal(h.editor.document.string, "甲X")
     try expect(editorAdopt(pointer, 3, 1), "adopt")

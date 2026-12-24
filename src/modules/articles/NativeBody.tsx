@@ -1,13 +1,32 @@
 // The native view lies above the webview. Its placeholder tracks the layout every frame, and holds its picture
 // while a web dialog or floating control overlaps it. Cover commands go in order, with only the latest picture shown.
+// Nothing flashes: the view hides once its picture is up and painted, and the picture goes once the view is back. What
+// changes meanwhile (its look, its size, a drawing that came) is another picture (`again`).
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { Look2 } from "./Editor";
+import { nativeLook } from "./nativeLook";
 
 const mock = import.meta.env.DEV && new URLSearchParams(location.search).has("mock");
 
-export function NativeBody({ open }: { open: number }) {
+export function NativeBody({ open, look }: { open: number; look: Look2 }) {
   const box = useRef<HTMLDivElement>(null);
-  const [picture, setPicture] = useState<string | null>(null);
+  const { size, leading, para, width, bar } = look;
+  useEffect(() => {
+    let last = "";
+    const wear = () => {
+      const now = nativeLook({ size, leading, para, width, bar }), key = JSON.stringify(now);
+      if (key === last) return;
+      last = key;
+      void invoke("native_wear", { look: now }).then(() => again.current()).catch(console.error);
+    };
+    wear();
+    const observer = new MutationObserver(wear);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette"] });
+    return () => observer.disconnect();
+  }, [open, size, leading, para, width, bar]);
+  const [picture, setPicture] = useState<{ src: string; w: number } | null>(null);
+  const again = useRef<() => void>(() => {});
   const [text, setText] = useState("");
   const [frozen, setFrozen] = useState(false);
   useEffect(() => {
@@ -17,18 +36,40 @@ export function NativeBody({ open }: { open: number }) {
     let desired = false;
     let covered = false;
     let covering = false;
+    let stale = false;
+    let later: number | undefined;
+    const painted = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const cover = async () => {
       if (covering || !live) return;
       covering = true;
       try {
-        while (live && covered !== desired) {
+        while (live && (covered !== desired || (covered && stale))) {
           const on = desired;
+          stale = false;
           const png = await invoke<string | null>("native_cover", { open, on });
+          if (on && png) {
+            const src = `data:image/png;base64,${png}`, img = new Image(), w = box.current?.clientWidth ?? 0;
+            img.src = src;
+            await img.decode().catch(() => {});
+            if (!live) return;
+            setPicture({ src, w });
+            await painted();
+          }
+          if (on) await invoke("native_hide", { open });
+          else {
+            await painted();
+            if (live && !desired) setPicture(null);
+          }
           covered = on;
-          if (live && desired === on) setPicture(on && png ? (png.startsWith("data:") ? png : `data:image/png;base64,${png}`) : null);
         }
       } catch (e) { console.error(e); }
       finally { covering = false; }
+    };
+    again.current = () => {
+      stale = covered;
+      // (formulas and pictures in the new size come a little later)
+      window.clearTimeout(later);
+      if (covered) later = window.setTimeout(() => { stale = covered; }, 400);
     };
     const tick = () => {
       if (!live) return;
@@ -42,7 +83,7 @@ export function NativeBody({ open }: { open: number }) {
       const key = [x, y, w, h].join(",");
       if (key !== last) {
         last = key;
-        void invoke("native_frame", { open, x, y, w, h }).catch(console.error);
+        void invoke("native_frame", { open, x, y, w, h }).then(() => again.current()).catch(console.error);
       }
       const overlap = (a: Element) => {
         const b = a.getBoundingClientRect();
@@ -55,17 +96,10 @@ export function NativeBody({ open }: { open: number }) {
           return hit !== null && !el.contains(hit);
         })
       );
-      if (desired !== want) {
-        desired = want;
-        if (!desired) setPicture(null);
-      }
+      desired = want;
       void cover();
       frame = requestAnimationFrame(tick);
     };
-    const theme = () => void invoke("native_theme", { dark: document.documentElement.dataset.theme === "dark" }).catch(console.error);
-    const observer = new MutationObserver(theme);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    theme();
     const focusWeb = (e: FocusEvent) => {
       const target = e.target;
       if (target instanceof HTMLElement && !box.current?.contains(target) && !target.closest("dialog") &&
@@ -86,7 +120,8 @@ export function NativeBody({ open }: { open: number }) {
     return () => {
       live = false;
       cancelAnimationFrame(frame);
-      observer.disconnect();
+      window.clearTimeout(later);
+      again.current = () => {};
       document.removeEventListener("focusin", focusWeb);
       window.clearInterval(poll);
     };
@@ -97,7 +132,7 @@ export function NativeBody({ open }: { open: number }) {
         setText(e.target.value);
         void invoke("native_mock_edit", { open, text: e.target.value }).catch(console.error);
       }} />}
-      {picture && <img alt="" src={picture} className="pointer-events-none absolute inset-0 h-full w-full" />}
+      {picture && <img alt="" src={picture.src} style={{ width: picture.w }} className="pointer-events-none absolute top-0 left-0 h-auto max-w-none" />}
     </div>
   );
 }

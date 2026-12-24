@@ -5,7 +5,7 @@ final class EditorView: NSScrollView {
   let document: EditorDocument
   let text: EditorTextView
   let tables: Tables
-  let theme: Theme
+  var theme: Theme { text.styler.theme }
   /// A ⌘ shortcut neither the menu nor the text knows: the page's (⌘K). It never reaches the IME, which would take the letter.
   var shortcut: ((NSEvent) -> Void)?
 
@@ -19,6 +19,10 @@ final class EditorView: NSScrollView {
   var search = Search()
   /// (Links.swift)
   var linkBox: LinkBox?
+  /// Where a note from 书架 would fall (Carry.swift).
+  var gapMark: DropMark?
+  /// How much of the window's end the format bar lies over.
+  var barRoom: CGFloat = 0 { didSet { if barRoom != oldValue { roomy() } } }
   var pending: Bool { text.pending || tables.cell.pending }
 
   private func editingChanged() {
@@ -35,6 +39,7 @@ final class EditorView: NSScrollView {
   }
   func changed() {
     if document.revision != revision { searchAgain() }
+    later()
     guard revision != document.revision else { return }
     revision = document.revision
     timer?.invalidate()
@@ -68,7 +73,6 @@ final class EditorView: NSScrollView {
 
   init(_ document: EditorDocument, theme: Theme = Theme()) {
     self.document = document
-    self.theme = theme
     text = EditorTextView(document, theme: theme)
     tables = Tables(text)
     super.init(frame: NSRect(x: 0, y: 0, width: theme.width + 120, height: 600))
@@ -84,6 +88,8 @@ final class EditorView: NSScrollView {
     text.changed = { [weak self] in self?.changed() }
     text.lostFocus = { [weak self] in self?.saveDue() }
     tables.cell.lostFocus = { [weak self] in self?.saveDue() }
+    text.postsFrameChangedNotifications = true
+    NotificationCenter.default.addObserver(self, selector: #selector(later), name: NSView.frameDidChangeNotification, object: text)
     NotificationCenter.default.addObserver(self, selector: #selector(windowLostFocus(_:)), name: NSWindow.didResignKeyNotification, object: nil)
     contentView.postsBoundsChangedNotifications = true
     NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
@@ -93,7 +99,18 @@ final class EditorView: NSScrollView {
     NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(wantDrawings), object: nil)
     perform(#selector(wantDrawings), with: nil, afterDelay: 0.05)
   }
+  /// Esc with nothing of ours to put away is the page's (out of 专心写); the system would offer to complete a word.
+  func escaped() {
+    if let e = NSApp.currentEvent, e.type == .keyDown { shortcut?(e) }
+  }
   @objc private func wantDrawings() { text.wantDrawings() }
+  /// (at the end of the turn: asked in the middle of a change the layout isn't done)
+  @objc private func later() {
+    guard foot != nil else { return }
+    NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(footMoved), object: nil)
+    perform(#selector(footMoved), with: nil, afterDelay: 0, inModes: [.common])
+  }
+  @objc private func footMoved() { placeFoot() }
   @objc private func windowLostFocus(_ note: Notification) {
     if note.object as? NSWindow === window { saveDue() }
   }
@@ -128,6 +145,7 @@ final class EditorView: NSScrollView {
     }
     tables.leave(discard: true)
     tables.cancelGestures(resetScroll: true)
+    linked(from: [])
     document.load(s)
   }
 
@@ -211,7 +229,7 @@ final class EditorView: NSScrollView {
   }
 
   /// The words' column keeps its width; the room left over is on both sides.
-  private func fit() {
+  func fit() {
     let side = max(20, ((contentSize.width - theme.width - theme.gutter) / 2).rounded())
     if text.textContainerInset.width != side { text.textContainerInset = NSSize(width: side, height: 10) }
     // (put in before the view has its height, the text would hang above the top)

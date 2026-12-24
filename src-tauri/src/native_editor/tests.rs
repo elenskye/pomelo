@@ -1,9 +1,9 @@
 use super::*;
-use crate::{db::tests::{temp_dir, TempDir}, modules::{articles::Patch, attachments}, paths::DataPaths, undo, youzi::Mode};
+use crate::{db::tests::{temp_dir, TempDir}, modules::{articles::{self, Patch}, attachments}, paths::DataPaths, undo, youzi::Mode};
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Default)]
-struct Fake(Mutex<FakeDocument>);
+struct Fake(Mutex<FakeDocument>, AtomicU64);
 #[derive(Default)]
 struct FakeDocument {
     open: u64,
@@ -106,6 +106,7 @@ impl Editor for Fake {
         let mut d = self.0.lock().unwrap();
         if d.open == open { *d = FakeDocument::default(); }
     }
+    fn wipe(&self) { self.1.fetch_add(1, Ordering::AcqRel); }
     fn hide(&self, _: u64) {}
 }
 #[derive(Default)]
@@ -115,6 +116,7 @@ impl Events for Seen {
     fn failed(&self, open: u64, message: &str) { self.0.lock().unwrap().push((open, message.into())); }
     fn conflict(&self, open: u64) { self.0.lock().unwrap().push((open, "conflict".into())); }
     fn gone(&self, open: u64) { self.0.lock().unwrap().push((open, "gone".into())); }
+    fn shut(&self, open: u64) { self.0.lock().unwrap().push((open, "shut".into())); }
     fn refused(&self, open: u64, message: &str) { self.0.lock().unwrap().push((open, format!("refused {message}"))); }
 }
 
@@ -1216,4 +1218,158 @@ fn files_and_whatever_ends_the_text_in_any_order() {
     assert!(!r.backend.quiet(&r.editor, &r.events, 13));
     r.backend.attach(&r.state, &r.editor, &r.events, 999, What::Files(vec![r.file("late","late.png","3")]));
     assert_eq!(r.copies(), 24);
+}
+
+// ---------- encrypted articles ----------
+
+impl Rig {
+    /// 芝麻开门 is open, the article encrypted.
+    fn locked(&self, content: &str) -> Article {
+        let _ = self.state.with_db(|c| crate::modules::vault::setup(c, &mut *self.state.vault()?, "测试用的主密码 1")).unwrap();
+        let a = self.create(content);
+        self.lock(a.id, true);
+        a
+    }
+    fn lock(&self, id: i64, lock: bool) {
+        let key = self.state.vault_key().unwrap();
+        self.state.with_undo("加密笔记", |c| articles::set_locked(c, id, lock, &key)).unwrap();
+    }
+    fn unlock(&self) { self.state.with_db(|c| crate::modules::vault::unlock(c, &mut *self.state.vault()?, "测试用的主密码 1")).map(|_| ()).unwrap(); }
+    fn unsealed(&self, id: i64) -> String {
+        let key = self.state.vault_key().unwrap();
+        self.state.with_db(|c| articles::get(c, id, Some(&key))).unwrap().content
+    }
+    /// As `vault_lock` does it.
+    fn shut(&self) {
+        self.backend.shut(&self.state, &self.editor, &self.events);
+        self.state.vault_lock();
+    }
+    fn wiped(&self) -> bool { self.editor.0.lock().unwrap().open == 0 && self.editor.0.lock().unwrap().text.is_empty() && self.editor.1.load(Ordering::Acquire) > 0 }
+}
+
+#[test]
+fn an_encrypted_article_is_written_like_any_other_and_stays_sealed() {
+    let r = Rig::new("native-sealed");
+    let a = r.locked("# 密\n甲");
+    assert!(matches!(r.open(1, Some(a.id), None), Opened::Open { article: Some(Article { open: true, .. }) }));
+    assert_eq!(r.editor.peek(1).unwrap().text, "# 密\n甲");
+    r.editor.type_text("乙");
+    assert_eq!(r.due(1), Outcome::Ok);
+    assert_eq!(r.read(a.id).content, "", "written in the clear");
+    assert_eq!(r.unsealed(a.id), "# 密\n甲乙");
+    r.scrolled(1, 3);
+    // a step back elsewhere, taken over; both have a text of their own: asked, theirs taken
+    undo::step_back(&r.state, false).unwrap();
+    r.refresh(1);
+    assert_eq!(r.editor.peek(1).unwrap().text, "# 密\n甲");
+    r.editor.type_text("丙");
+    undo::step_back(&r.state, true).unwrap();
+    assert_eq!(r.due(1), Outcome::Conflict);
+    assert_eq!(r.resolve(1, false), "ok");
+    assert_eq!(r.editor.peek(1).unwrap().text, "# 密\n甲乙");
+    r.close(1);
+    assert!(r.wiped());
+    // nothing of it is anywhere in the clear
+    let clear: i64 = r.state.with_db(|c| c.query_row("SELECT count(*) FROM articles WHERE content <> ''", [], |r| r.get(0)).map_err(|e| e.to_string())).unwrap();
+    assert_eq!(clear, 0);
+}
+
+#[test]
+fn an_encrypted_article_needs_the_vault_open() {
+    let r = Rig::new("native-sealed-shut");
+    let a = r.locked("密"); let b = r.create("B");
+    r.state.vault_lock();
+    r.open(1, Some(b.id), None);
+    r.backend.asked.store(2, Ordering::Release);
+    assert!(r.backend.open(&r.state, &r.editor, &r.events, 2, Some(a.id), None, None, None).is_err());
+    // (the one that was open stays, and can be written in)
+    assert!(r.editor.type_text("乙"));
+    assert_eq!(r.backend.now(), Some(1));
+}
+
+#[test]
+fn shutting_the_vault_saves_and_takes_it_away() {
+    let r = Rig::new("native-sealed-lock");
+    let a = r.locked("密");
+    r.open(1, Some(a.id), None);
+    r.editor.type_text("甲");
+    // it shut by itself a moment ago: what was written gets in all the same
+    r.state.vault_lock();
+    r.shut();
+    assert!(r.wiped());
+    assert_eq!(r.backend.now(), None);
+    assert_eq!(r.events.0.lock().unwrap().last().unwrap(), &(1, "shut".to_string()));
+    assert_eq!(r.leave(1), Outcome::Ok);
+    r.close(1);
+    r.unlock();
+    assert_eq!(r.unsealed(a.id), "密甲");
+    // one that isn't encrypted has nothing to do with it
+    let b = r.create("B");
+    r.open(2, Some(b.id), None);
+    r.shut();
+    assert!(r.editor.type_text("乙"));
+}
+
+#[test]
+fn shutting_waits_for_nothing() {
+    let r = Rig::new("native-sealed-composing");
+    let a = r.locked("密");
+    r.open(1, Some(a.id), None);
+    r.editor.type_text("甲");
+    r.editor.0.lock().unwrap().composing = true;
+    r.shut();
+    assert!(r.wiped());
+    r.unlock();
+    assert_eq!(r.unsealed(a.id), "密甲");
+    // changed elsewhere: ours counts, theirs is a step back
+    r.open(2, Some(a.id), None);
+    r.editor.type_text("乙");
+    let key = r.state.vault_key().unwrap();
+    r.state.with_undo("修改笔记", |c| articles::update(c, a.id, Patch { content: Some("那边".into()), ..Default::default() }, Some(&key))).unwrap();
+    r.shut();
+    assert!(r.wiped());
+    r.unlock();
+    assert_eq!(r.unsealed(a.id), "密甲乙");
+    undo::step_back(&r.state, false).unwrap();
+    assert_eq!(r.unsealed(a.id), "那边");
+}
+
+#[test]
+fn what_could_not_be_saved_when_it_shut_is_there_again() {
+    let r = Rig::new("native-sealed-kept");
+    let a = r.locked("密"); let b = r.create("B");
+    r.open(1, Some(a.id), None);
+    r.editor.type_text("甲");
+    r.sql("CREATE TRIGGER no_write BEFORE UPDATE ON articles BEGIN SELECT RAISE(ABORT, 'disk failure'); END");
+    r.shut();
+    assert!(r.wiped());
+    r.sql("DROP TRIGGER no_write");
+    // others open meanwhile
+    r.open(2, Some(b.id), None);
+    r.close(2);
+    r.unlock();
+    r.open(3, Some(a.id), None);
+    assert_eq!(r.editor.peek(3).unwrap().text, "密甲");
+    assert_eq!(r.unsealed(a.id), "密");
+    assert_eq!(r.leave(3), Outcome::Ok);
+    assert_eq!(r.unsealed(a.id), "密甲");
+    assert!(r.backend.gate().kept.is_empty());
+}
+
+#[test]
+fn encrypted_or_not_any_more_while_it_is_open() {
+    let r = Rig::new("native-sealed-turned");
+    let a = r.locked("密");
+    r.open(1, Some(a.id), None);
+    r.lock(a.id, false);
+    r.refresh(1);
+    assert_eq!(r.backend.encrypted(), None);
+    r.editor.type_text("甲");
+    assert_eq!(r.due(1), Outcome::Ok);
+    assert_eq!(r.read(a.id).content, "密甲");
+    r.lock(a.id, true);
+    r.editor.type_text("乙");
+    assert_eq!(r.due(1), Outcome::Ok);
+    assert_eq!(r.backend.encrypted(), Some(1));
+    assert_eq!((r.read(a.id).content.as_str(), r.unsealed(a.id).as_str()), ("", "密甲乙"));
 }

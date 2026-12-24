@@ -175,7 +175,7 @@ final class BarField: NSTextField {
 
 /// The card both float as: rounded, a thin edge, a light shadow, the boxes drawn on it.
 class BarCard: NSView {
-  let theme: Theme
+  var theme: Theme
   var boxes: [NSRect] = []
   override var isFlipped: Bool { true }
 
@@ -193,7 +193,7 @@ class BarCard: NSView {
 
   override func draw(_ dirty: NSRect) {
     let card = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
-    NSColor.textBackgroundColor.setFill()
+    theme.card.setFill()
     card.fill()
     theme.muted.withAlphaComponent(0.3).setStroke()
     card.lineWidth = 1

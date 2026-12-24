@@ -36,7 +36,7 @@ private final class Bridge {
     window.makeFirstResponder(web)
     p = editorAttach(Unmanaged.passUnretained(web).toOpaque(), { said.append("due \($0)") }, { said.append("moved \($0)") },
       { said.append("opened \($0) " + String(decoding: UnsafeBufferPointer(start: $1, count: $2), as: UTF8.self)) },
-      { said.append("attach \($0) \($1) \($2) " + String(decoding: UnsafeBufferPointer(start: $3, count: $4), as: UTF8.self)) })!
+      { said.append("attach \($0) \($1) \($2) " + String(decoding: UnsafeBufferPointer(start: $3, count: $4), as: UTF8.self)) }, { said.append("active") })!
     h = Unmanaged<EditorHost>.fromOpaque(p).takeRetainedValue()
     h.editor.renders = Renders(nil)
   }

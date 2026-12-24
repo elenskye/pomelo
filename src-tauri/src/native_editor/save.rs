@@ -9,8 +9,12 @@
 //!   ids of the ones its text names; the editor is told where all of them are (`give`) whenever that changed.
 //! - Putting files in (mod.rs `attach`): `look` and `put` are the short steps, under the gate and with the database;
 //!   what is read, summed and written in between is under neither.
+//! - An encrypted article's key is held as long as its text is in the editor, so what was written gets saved even if 芝麻开门
+//!   shut a moment ago. When that shuts, `shut` saves the text and the editor forgets it at once: nothing being composed and no
+//!   question holds that up (changed elsewhere: ours counts, theirs is a step back in the history). What the database wouldn't
+//!   take is kept sealed (`Kept`) and is there again, unsaved, when the article is opened the next time.
 use super::{places::Spot, Editor, Frozen, Snap};
-use crate::{AppState, Eyed, modules::{articles::{self, Article, Patch}, attachments, common::err}, undo};
+use crate::{AppState, Eyed, modules::{articles::{self, Article, Patch}, attachments, common::err, vault::{self, Key}}, undo};
 use attachments::{Coming, Names};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
@@ -18,11 +22,18 @@ use std::{collections::{BTreeMap, HashSet}, path::{Path, PathBuf}};
 
 #[derive(Clone, Debug)]
 pub(super) struct Who { id: i64, created_at: String }
+/// Written into an encrypted article and not saved when 芝麻开门 shut.
+pub(super) struct Kept { who: Who, base: Vec<u8>, text: Vec<u8> }
+impl Kept {
+    pub fn of(&self, a: &Article) -> bool { a.id == self.who.id && a.created_at == self.who.created_at }
+}
 
 #[derive(Clone)]
 pub(super) struct Open {
     pub no: u64,
     pub(super) who: Option<Who>,
+    /// An encrypted article's.
+    key: Option<Key>,
     seed: String,
     base: String,
     /// The article's, as `base` is its text; "" for a new one.
@@ -54,6 +65,8 @@ pub(super) trait Events {
     fn failed(&self, open: u64, message: &str);
     fn conflict(&self, open: u64);
     fn gone(&self, open: u64);
+    /// 芝麻开门 is shut, and the encrypted article with it.
+    fn shut(&self, open: u64);
     /// Something couldn't be added (its reason).
     fn refused(&self, open: u64, message: &str);
 }
@@ -96,10 +109,18 @@ fn fill(known: &mut BTreeMap<String, i64>, article: &Article) {
     known.extend(files(article).into_iter().filter(|(n, _)| !had.contains(&attachments::name_key(n))));
 }
 
-pub(super) fn current(c: &Connection, who: &Who) -> Result<Option<Article>, String> {
+/// The article with its text. `key` is what opened it: 芝麻开门's if there was none, None for one that isn't encrypted.
+pub(super) fn read(state: &AppState, c: &Connection, id: i64, key: &mut Option<Key>) -> Result<Article, String> {
+    let a = articles::get(c, id, key.as_ref())?;
+    if !a.locked { *key = None; }
+    if a.open { return Ok(a); }
+    *key = Some(state.vault_key().map_err(|_| "笔记已加密".to_string())?);
+    articles::get(c, id, key.as_ref())
+}
+pub(super) fn current(state: &AppState, c: &Connection, who: &Who, key: &mut Option<Key>) -> Result<Option<Article>, String> {
     let stamp: Option<String> = c.query_row("SELECT created_at FROM articles WHERE id=?1", [who.id], |r| r.get(0)).optional().map_err(err)?;
     if stamp.as_ref() != Some(&who.created_at) { return Ok(None); }
-    articles::get(c, who.id, None).map(Some)
+    read(state, c, who.id, key).map(Some)
 }
 
 fn empty(text: &str) -> bool {
@@ -121,20 +142,19 @@ fn patch(text: &str, known: &BTreeMap<String, i64>, article: Option<&Article>) -
     }
 }
 
-fn write(c: &Connection, text: &str, known: &BTreeMap<String, i64>, article: Option<&Article>) -> Result<Article, String> {
+fn write(c: &Connection, text: &str, known: &BTreeMap<String, i64>, article: Option<&Article>, key: Option<&Key>) -> Result<Article, String> {
     let p = patch(text, known, article);
     if let Some(article) = article {
-        if article.locked { return Err("笔记已加密".into()); }
-        articles::update(c, article.id, p, None)
+        articles::update(c, article.id, p, key)
     } else {
         articles::create(c, p)
     }
 }
 
 impl Open {
-    pub fn new(no: u64, article: Option<&Article>, seed: String) -> Self {
+    pub fn new(no: u64, article: Option<&Article>, key: Option<Key>, seed: String) -> Self {
         Self {
-            no, who: article.map(|a| Who { id: a.id, created_at: a.created_at.clone() }),
+            no, who: article.map(|a| Who { id: a.id, created_at: a.created_at.clone() }), key,
             base: article.map(|a| a.content.clone()).unwrap_or_else(|| seed.clone()),
             updated_at: article.map(|a| a.updated_at.clone()).unwrap_or_default(),
             seed, saved_rev: 0, files: article.map(files).unwrap_or_default(), given: BTreeMap::new(),
@@ -152,9 +172,31 @@ impl Open {
     }
     pub fn article(&self, state: &AppState) -> Result<Option<Article>, String> {
         match &self.who {
-            Some(who) => state.with_db(|c| current(c, who)),
+            Some(who) => state.with_db(|c| current(state, c, who, &mut self.key.clone())),
             None => Ok(None),
         }
+    }
+    pub fn encrypted(&self) -> bool { self.key.is_some() }
+    /// What it was given up with goes on, on top of what it was made of.
+    pub fn resume(&mut self, kept: &Kept) -> Result<String, String> {
+        let Some(key) = &self.key else { return Err("笔记已加密".into()) };
+        self.base = vault::unseal_article(key, &kept.base)?;
+        vault::unseal_article(key, &kept.text)
+    }
+    /// 芝麻开门 is shut: saved whatever stands in the way, for the editor is to forget it. What couldn't be is given back.
+    pub fn shut(&mut self, state: &AppState, editor: &impl Editor, events: &impl Events) -> Option<Kept> {
+        let mut result = self.leave(state, editor, events, false);
+        if result == Outcome::Composing {
+            editor.abandon(self.no);
+            result = editor.peek(self.no).map_or(Outcome::Failed, |snap| self.save(state, events, snap));
+        }
+        for _ in 0..3 {
+            if result != Outcome::Conflict { break; }
+            match self.resolve(state, editor, events, true) { "ok" => result = Outcome::Ok, "again" => {} _ => break }
+        }
+        if result == Outcome::Ok { return None; }
+        let (snap, key, who) = (editor.peek(self.no)?, self.key.as_ref()?, self.who.clone()?);
+        Some(Kept { who, base: vault::seal_article(key, &self.base), text: vault::seal_article(key, &snap.text) })
     }
 
     /// Where it is now, if that is in the text the database has.
@@ -277,17 +319,18 @@ impl Open {
         }
         enum Saved { Article(Article), Conflict(Option<Article>) }
         let label = if self.who.is_some() { "修改笔记" } else { "新建笔记" };
+        let mut key = self.key.clone();
         let result = state.with_undo_tx(label, |c| {
             let theirs = match &self.who {
-                Some(who) => current(c, who)?,
+                Some(who) => current(state, c, who, &mut key)?,
                 None => None,
             };
-            if theirs.as_ref().is_some_and(|a| a.locked) { return Err("笔记已加密".into()); }
             if self.who.is_some() && theirs.as_ref().is_none_or(|a| a.content != self.base) {
                 return Ok(Saved::Conflict(theirs));
             }
-            write(c, &snap.text, &self.files, theirs.as_ref()).map(Saved::Article)
+            write(c, &snap.text, &self.files, theirs.as_ref(), key.as_ref()).map(Saved::Article)
         });
+        self.key = key;
         match result {
             Ok(Saved::Article(article)) => {
                 self.accepted(&article, snap.rev);
@@ -350,8 +393,7 @@ impl Open {
 
     pub fn refresh(&mut self, state: &AppState, editor: &impl Editor, events: &impl Events) -> Result<(), String> {
         if self.who.is_none() || self.dropped || self.conflict.is_some() { return Ok(()); }
-        let theirs = self.article(state)?;
-        if theirs.as_ref().is_some_and(|a| a.locked) { return Err("笔记已加密".into()); }
+        let theirs = match &self.who { Some(who) => state.with_db(|c| current(state, c, who, &mut self.key))?, None => None };
         if theirs.as_ref().is_some_and(|a| a.content == self.base) {
             let theirs = theirs.as_ref().unwrap();
             fill(&mut self.files, theirs);
@@ -385,20 +427,20 @@ impl Open {
         let Some(expected) = self.conflict.as_ref() else { return "ok"; };
         let Frozen::Snap(snap) = editor.freeze(self.no) else { return "failed"; };
         enum Resolved { Again(Option<Article>), Saved(Article), Gone }
+        let mut key = self.key.clone();
         let out = state.with_undo_steps(|c, steps| {
-            let theirs = match &self.who { Some(who) => current(c, who)?, None => None };
-            if theirs.as_ref().is_some_and(|a| a.locked) { return Err("笔记已加密".into()); }
+            let theirs = match &self.who { Some(who) => current(state, c, who, &mut key)?, None => None };
             if theirs.as_ref().map(|a| (&a.content, &a.created_at)) != expected.as_ref().map(|a| (&a.content, &a.created_at)) {
                 return Ok(Resolved::Again(theirs));
             }
-            let (ours, change) = undo::record(c, |c| write(c, &snap.text, &self.files, theirs.as_ref()))?;
+            let (ours, change) = undo::record(c, |c| write(c, &snap.text, &self.files, theirs.as_ref(), key.as_ref()))?;
             if let Some(change) = change { steps.push((if theirs.is_some() { "修改笔记" } else { "新建笔记" }.into(), change)); }
             if mine { return Ok(Resolved::Saved(ours)); }
             let (article, change) = undo::record(c, |c| {
                 if let Some(theirs) = &theirs {
-                    articles::update(c, ours.id, Patch { content: Some(theirs.content.clone()), ..Default::default() }, None)?;
+                    articles::update(c, ours.id, Patch { content: Some(theirs.content.clone()), ..Default::default() }, key.as_ref())?;
                     crate::modules::attachments::set(c, crate::modules::attachments::Owner::Article, ours.id, &theirs.attachments.iter().map(|a| a.id).collect::<Vec<_>>())?;
-                    articles::get(c, ours.id, None).map(Some)
+                    articles::get(c, ours.id, key.as_ref()).map(Some)
                 } else {
                     articles::trash(c, ours.id)?;
                     Ok(None)
@@ -407,6 +449,7 @@ impl Open {
             if let Some(change) = change { steps.push(("修改笔记".into(), change)); }
             Ok(article.map_or(Resolved::Gone, Resolved::Saved))
         });
+        self.key = key;
         let result = match out {
             Ok(Resolved::Again(theirs)) => { self.conflict = Some(theirs); "again" }
             Ok(Resolved::Saved(article)) => {

@@ -26,6 +26,8 @@ final class TableGrid: NSView {
   private var gesture: Int?
   var gesturing: Bool { drag != nil || resizing != nil }
   private(set) var preview: (column: Int, width: CGFloat)?
+  /// (View/Reading.swift)
+  var speech: [SpokenRow] = []
 
   init(_ t: Tables) {
     tables = t

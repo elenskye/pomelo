@@ -246,7 +246,7 @@ extension EditorTextView {
     for b in p.blocks { if case .quote(let k?, _) = b.kind, let k = styler.theme.callouts[k].flatMap(layout.calloutKey) { add(k, map.display(p.starts[b.lines.lowerBound])) } }
     rest += tables?.keys() ?? []
     drawings.bringBack(near + (tables?.keys(round) ?? []), scrolled: scrolled)
-    drawings.want(first + rest)
+    drawings.want(first + (others?() ?? []) + rest)
   }
 }
 

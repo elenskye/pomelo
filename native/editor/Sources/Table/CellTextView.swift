@@ -6,7 +6,7 @@ import AppKit
 final class CellTextView: NSTextView {
   let document: EditorDocument
   weak var tables: Tables?
-  private let styler: Styler
+  var styler: Styler
   private var theme: Theme { styler.theme }
   let layout = EditorLayout()
   private(set) var at: CellPlace?
@@ -439,7 +439,7 @@ final class CellTextView: NSTextView {
   override func cancelOperation(_ sender: Any?) {
     if tables?.picked != nil { tables?.clearPick() }
     else if let e = editor, e.finding { e.closeFind() }
-    else { super.cancelOperation(sender) }
+    else { editor?.escaped() }
   }
   override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn: Bool) {
     if tables?.picked == nil { super.drawInsertionPoint(in: rect, color: color, turnedOn: turnedOn) }

@@ -73,6 +73,12 @@ export type EditorHandle = LeaveSaver & {
   dropHint: (x: number, y: number) => boolean;
   /** Puts `line` there as a paragraph of its own (one ⌘Z step); false: not over the text. */
   dropLine: (x: number, y: number, line: string) => boolean;
+  /** The native editor's: it draws the card itself (Carry.swift). `told`: it has it now; false: Esc put it back. */
+  carry?: {
+    start: (box: { x: number; y: number; w: number; h: number }, grab: { x: number; y: number }, told: (on: boolean) => void) => void;
+    /** Let go: `line` goes into the text there (none: nothing does). */
+    end: (at: { x: number; y: number } | null, line: string | null) => Promise<boolean>;
+  };
 };
 
 const isDark = () => document.documentElement.dataset.theme === "dark";

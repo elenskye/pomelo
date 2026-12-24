@@ -228,8 +228,11 @@ function useVaultIdleLock(enabled: boolean) {
     };
     const events = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
     events.forEach((e) => window.addEventListener(e, onActive, { passive: true }));
+    // (the page sees nothing of what is done in the native editor)
+    const native = listen("native-active", onActive);
     const timer = setInterval(tick, 10_000);
     return () => {
+      void native.then((off) => off());
       events.forEach((e) => window.removeEventListener(e, onActive));
       clearInterval(timer);
     };

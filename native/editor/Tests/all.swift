@@ -17,6 +17,11 @@ func registerAll() {
   registerFindingTests()
   registerViewTests()
   registerPlaceTests()
+  registerWearTests()
+  registerSwipeTests()
+  registerFootTests()
+  registerCarryTests()
+  registerReadingTests()
   registerSpeedTests()
   registerLongTests()
 }

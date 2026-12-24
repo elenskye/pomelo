@@ -682,6 +682,8 @@ impl AppState {
             s.lock();
         }
     }
+    /// Open now; doesn't count as use.
+    pub(crate) fn vault_open(&self) -> bool { self.vault().is_ok_and(|mut s| s.peek()) }
     /// The open vault key (counts as use) or the 已锁上 error.
     pub(crate) fn vault_key(&self) -> Result<Key, String> {
         self.vault()?.key()
@@ -708,9 +710,12 @@ pub async fn vault_unlock_touch(state: State<'_, AppState>) -> Result<Status, St
     let bio = tauri::async_runtime::spawn_blocking(|| secure::bio_verify("打开芝麻开门")).await.map_err(err)?;
     state.with_db(|c| finish_touch(c, &mut *state.vault()?, bio))
 }
+/// (what is being written in an encrypted article is saved first)
 #[tauri::command]
-pub fn vault_lock(state: State<AppState>) {
-    state.vault_lock();
+pub async fn vault_lock(app: tauri::AppHandle) -> Result<(), String> {
+    crate::native_editor::shut(&app).await;
+    tauri::Manager::state::<AppState>(&app).vault_lock();
+    Ok(())
 }
 /// Activity elsewhere in the app keeps an open vault open.
 #[tauri::command]

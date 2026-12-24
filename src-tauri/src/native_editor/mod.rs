@@ -8,14 +8,14 @@ mod save;
 pub(crate) mod quit;
 pub(crate) mod render;
 use places::Spot;
-use save::{Attached, Come, Events, Files, Open, Opened, Outcome, What, Who};
-use crate::{AppState, modules::{articles::{self, Article}, attachments::{self, Coming}}};
-use std::{collections::VecDeque, ffi::{c_char, c_void, CStr}, sync::{Mutex, OnceLock, atomic::{AtomicU64, AtomicUsize, Ordering}}, time::{Duration, Instant}};
+use save::{Attached, Come, Events, Files, Kept, Open, Opened, Outcome, What, Who};
+use crate::{AppState, modules::{articles::Article, attachments::{self, Coming}}};
+use std::{collections::VecDeque, ffi::{c_char, c_void, CStr}, sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering}}, time::{Duration, Instant}};
 use tauri::{AppHandle, Emitter, Manager};
 use serde::Serialize;
 
 extern "C" {
-    fn pomelo_editor_attach(web: *mut c_void, due: extern "C" fn(u64), moved: extern "C" fn(u64), opened: extern "C" fn(u64, *const u8, usize), attach: extern "C" fn(u64, u64, bool, *const u8, usize)) -> *mut c_void;
+    fn pomelo_editor_attach(web: *mut c_void, due: extern "C" fn(u64), moved: extern "C" fn(u64), opened: extern "C" fn(u64, *const u8, usize), attach: extern "C" fn(u64, u64, bool, *const u8, usize), active: extern "C" fn()) -> *mut c_void;
     fn pomelo_editor_frame(e: *mut c_void, open: u64, x: f64, y: f64, w: f64, h: f64);
     fn pomelo_editor_load(e: *mut c_void, open: u64, old: u64, text: *const u8, n: usize, read_only: bool, caret: isize, spot: *const u8, spot_n: usize, same: bool, files: *const u8, files_n: usize) -> bool;
     fn pomelo_editor_adopt(e: *mut c_void, open: u64, old: u64) -> bool;
@@ -23,6 +23,7 @@ extern "C" {
     fn pomelo_editor_thaw(e: *mut c_void, open: u64);
     fn pomelo_editor_replace(e: *mut c_void, open: u64, rev: u64, text: *const u8, n: usize) -> bool;
     fn pomelo_editor_forget(e: *mut c_void, open: u64);
+    fn pomelo_editor_wipe(e: *mut c_void);
     fn pomelo_editor_park(e: *mut c_void, open: u64);
     fn pomelo_editor_spot(e: *mut c_void, open: u64, rev: *mut u64) -> *mut c_char;
     fn pomelo_editor_files(e: *mut c_void, open: u64, files: *const u8, n: usize);
@@ -34,7 +35,9 @@ extern "C" {
     fn pomelo_editor_free(s: *mut c_void);
     fn pomelo_editor_focus(e: *mut c_void, open: u64, on: bool) -> bool;
     fn pomelo_editor_cover(e: *mut c_void, open: u64, on: bool) -> *mut c_char;
-    fn pomelo_editor_theme(e: *mut c_void, dark: bool);
+    fn pomelo_editor_hide(e: *mut c_void, open: u64);
+    fn pomelo_editor_wear(e: *mut c_void, look: *const u8, n: usize);
+    fn pomelo_editor_do(e: *mut c_void, open: u64, what: *const u8, n: usize) -> *mut c_char;
     fn pomelo_main_post(context: *mut c_void, callback: extern "C" fn(*mut c_void));
 }
 
@@ -69,6 +72,8 @@ pub(super) trait Editor {
     fn attached(&self, ask: u64, files: &[Attached]);
     fn give_up(&self, open: u64);
     fn forget(&self, open: u64);
+    /// Nothing stays of what is no longer open (an encrypted article).
+    fn wipe(&self);
     fn hide(&self, open: u64);
 }
 
@@ -157,6 +162,7 @@ impl Editor for Native {
         on_main(move || with(false, |e| unsafe { pomelo_editor_replace(e, open, rev, text.as_ptr(), text.len()) }))
     }
     fn forget(&self, open: u64) { on_main(move || with((), |e| unsafe { pomelo_editor_forget(e, open) })) }
+    fn wipe(&self) { on_main(|| with((), |e| unsafe { pomelo_editor_wipe(e) })) }
     fn hide(&self, open: u64) { on_main(move || with((), |e| unsafe { pomelo_editor_park(e, open) })) }
 }
 
@@ -168,12 +174,25 @@ impl Events for AppHandle {
     fn failed(&self, open: u64, message: &str) { let _ = self.emit_to("main", "native-failed", serde_json::json!({"open":open,"message":message})); }
     fn conflict(&self, open: u64) { let _ = self.emit_to("main", "native-conflict", serde_json::json!({"open":open})); }
     fn gone(&self, open: u64) { let _ = self.emit_to("main", "native-gone", serde_json::json!({"open":open})); }
+    fn shut(&self, open: u64) { let _ = self.emit_to("main", "native-shut", serde_json::json!({"open":open})); }
     fn refused(&self, open: u64, message: &str) { let _ = self.emit_to("main", "native-refused", serde_json::json!({"open":open,"message":message})); }
 }
 
 struct Session {
     document: Option<Open>,
     recent: VecDeque<(u64, Option<Who>)>,
+    kept: Vec<Kept>,
+}
+impl Session {
+    /// The document is saved or kept: the editor has it no longer.
+    fn done(&mut self, state: &AppState, editor: &impl Editor) {
+        let Some(old) = self.document.take() else { return };
+        editor.forget(old.no);
+        if old.encrypted() { editor.wipe(); }
+        self.recent.push_back((old.no, old.who));
+        if self.recent.len() > 8 { self.recent.pop_front(); }
+        state.hold_files(vec![]);
+    }
 }
 struct Coordinator {
     gate: Mutex<Session>,
@@ -184,7 +203,7 @@ struct Coordinator {
 impl Coordinator {
     /// (a panic while it was held must not keep the app from saving or quitting)
     fn gate(&self) -> std::sync::MutexGuard<'_, Session> { self.gate.lock().unwrap_or_else(|e| e.into_inner()) }
-    const fn new() -> Self { Self { gate: Mutex::new(Session { document: None, recent: VecDeque::new() }), asked: AtomicU64::new(0), closed: AtomicU64::new(0), patience: PATIENCE } }
+    const fn new() -> Self { Self { gate: Mutex::new(Session { document: None, recent: VecDeque::new(), kept: vec![] }), asked: AtomicU64::new(0), closed: AtomicU64::new(0), patience: PATIENCE } }
     /// Files put in are in the text now. False: they took too long, and won't be.
     fn quiet(&self, editor: &impl Editor, events: &impl Events, no: u64) -> bool {
         let until = Instant::now() + self.patience;
@@ -228,9 +247,10 @@ impl Coordinator {
             if let Some(old) = guard.document.as_mut() { old.stay(editor); }
             return Ok(Opened::Gone);
         }
+        let mut key = None;
         let found = if let Some(adopt) = adopt {
             match guard.recent.iter().find(|(no, _)| *no == adopt) {
-                Some((_, Some(who))) => match state.with_db(|c| save::current(c, who)) {
+                Some((_, Some(who))) => match state.with_db(|c| save::current(state, c, who, &mut key)) {
                     Ok(None) => {
                         if let Some(old) = guard.document.as_mut() { old.stay(editor); }
                         return Ok(Opened::Gone);
@@ -244,22 +264,21 @@ impl Coordinator {
                 }
             }
         } else {
-            id.map(|id| state.with_db(|c| articles::get(c, id, None))).transpose()
+            id.map(|id| state.with_db(|c| save::read(state, c, id, &mut key))).transpose()
         };
         let article = match found {
-            Ok(article) if article.as_ref().is_none_or(|a| !a.locked) => article,
-            Ok(_) => {
-                if let Some(old) = guard.document.as_mut() { old.stay(editor); }
-                return Err("笔记已加密".into());
-            }
+            Ok(article) => article,
             Err(e) => {
                 if let Some(old) = guard.document.as_mut() { old.stay(editor); }
                 return Err(e);
             }
         };
         let seed = seed.unwrap_or_default();
-        let text = article.as_ref().map_or(seed.as_str(), |a| a.content.as_str());
-        let mut next = Open::new(no, article.as_ref(), seed.clone());
+        let mut next = Open::new(no, article.as_ref(), key, seed.clone());
+        let kept = article.as_ref().and_then(|a| guard.kept.iter().position(|k| k.of(a)));
+        // (what was kept is as if it had just been written)
+        let more = kept.and_then(|i| next.resume(&guard.kept[i]).ok());
+        let text = more.as_deref().unwrap_or_else(|| article.as_ref().map_or(seed.as_str(), |a| a.content.as_str()));
         let page = Page {
             text: text.into(),
             read_only: article.as_ref().is_some_and(|a| a.trashed_at.is_some()),
@@ -270,12 +289,15 @@ impl Coordinator {
             files: next.knows(state),
         };
         let old = guard.document.as_ref().map_or(0, |o| o.no);
+        let wiped = guard.document.as_ref().is_some_and(|o| o.encrypted());
         if stale() || !editor.load(no, old, page) {
             if let Some(old) = guard.document.as_mut() { old.stay(editor); }
             return Ok(Opened::Gone);
         }
-        next.shown(editor.peek(no).filter(|s| s.text == text).map_or(0, |s| s.rev));
+        if wiped { editor.wipe(); }
+        if more.is_none() { next.shown(editor.peek(no).filter(|s| s.text == text).map_or(0, |s| s.rev)); }
         next.hold(state);
+        if let Some(i) = kept.filter(|_| more.is_some()) { guard.kept.remove(i); }
         guard.document = Some(next);
         Ok(Opened::Open { article })
     }
@@ -285,14 +307,22 @@ impl Coordinator {
         let mut guard = self.gate();
         if let Some(old) = guard.document.as_mut().filter(|o| o.no == no) {
             if old.leave(state, editor, events, false) == Outcome::Ok {
-                editor.forget(no);
-                let who = old.who.clone();
-                guard.recent.push_back((no, who));
-                if guard.recent.len() > 8 { guard.recent.pop_front(); }
-                guard.document = None;
-                state.hold_files(vec![]);
+                guard.done(state, editor);
             } else { editor.hide(no); }
         }
+    }
+    fn encrypted(&self) -> Option<u64> { self.gate().document.as_ref().filter(|o| o.encrypted()).map(|o| o.no) }
+    /// 芝麻开门 shuts: an encrypted article is out of the editor when this is back.
+    fn shut(&self, state: &AppState, editor: &impl Editor, events: &impl Events) {
+        let Some(no) = self.encrypted() else { return };
+        self.quiet(editor, events, no);
+        let mut guard = self.gate();
+        // (another number: taken over by the page meanwhile)
+        let Some(old) = guard.document.as_mut().filter(|o| o.encrypted()) else { return };
+        let no = old.no;
+        if let Some(kept) = old.shut(state, editor, events) { guard.kept.push(kept); }
+        guard.done(state, editor);
+        events.shut(no);
     }
     fn with<T>(&self, no: u64, default: T, f: impl FnOnce(&mut Open) -> T) -> T {
         self.gate().document.as_mut().filter(|o| o.no == no && no > self.closed.load(Ordering::Acquire)).map_or(default, f)
@@ -355,7 +385,7 @@ pub fn init(app: &AppHandle) {
     if std::env::var("POMELO_NATIVE").as_deref() != Ok("1") || std::env::var_os(crate::paths::DATA_DIR_ENV).is_none() { return; }
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.with_webview(|v| {
-            let e = unsafe { pomelo_editor_attach(v.inner().cast(), due, moved, opened, attach) };
+            let e = unsafe { pomelo_editor_attach(v.inner().cast(), due, moved, opened, attach, active) };
             EDITOR.store(e as usize, Ordering::Release);
         });
     }
@@ -395,6 +425,35 @@ extern "C" fn attach(_no: u64, ask: u64, picture: bool, data: *const u8, n: usiz
         if let Some(app) = APP.get() { SESSION.attach(&app.state(), &Native, app, ask, what); }
     });
 }
+/// Before 芝麻开门 is shut.
+pub async fn shut(app: &AppHandle) {
+    let app = app.clone();
+    let _ = worker(move || SESSION.shut(&app.state(), &Native, &app)).await;
+}
+/// It shuts by itself too, and nobody is told: looked after as long as an encrypted article is open.
+fn watch(app: AppHandle) {
+    static WATCHED: AtomicBool = AtomicBool::new(false);
+    if SESSION.encrypted().is_none() || WATCHED.swap(true, Ordering::AcqRel) { return; }
+    std::thread::spawn(move || {
+        while SESSION.encrypted().is_some() {
+            if app.state::<AppState>().vault_open() { std::thread::sleep(Duration::from_secs(2)); }
+            else { SESSION.shut(&app.state(), &Native, &app); }
+        }
+        WATCHED.store(false, Ordering::Release);
+        // (one opened just now)
+        if SESSION.encrypted().is_some() { watch(app); }
+    });
+}
+/// Written, clicked, scrolled in the editor: 芝麻开门 counts it as the page's own.
+extern "C" fn active() {
+    if let Some(app) = APP.get() {
+        std::thread::spawn(move || {
+            let state = app.state::<AppState>();
+            if state.vault_open() { let _ = state.vault_key(); }
+            let _ = app.emit_to("main", "native-active", ());
+        });
+    }
+}
 pub fn flush_hidden(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
@@ -412,7 +471,11 @@ async fn worker<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Re
 #[tauri::command]
 pub async fn native_open(app: AppHandle, open: u64, id: Option<i64>, seed: Option<String>, adopt: Option<u64>, caret: Option<usize>) -> Result<Opened, String> {
     SESSION.asked.fetch_max(open, Ordering::AcqRel);
-    worker(move || SESSION.open(&app.state(), &Native, &app, open, id, seed, adopt, caret)).await?
+    worker(move || {
+        let out = SESSION.open(&app.state(), &Native, &app, open, id, seed, adopt, caret);
+        watch(app);
+        out
+    }).await?
 }
 #[tauri::command]
 pub async fn native_leave(app: AppHandle, open: u64) -> Result<Outcome, String> {
@@ -449,10 +512,23 @@ pub fn native_frame(open: u64, x: f64, y: f64, w: f64, h: f64) { with((), |e| un
 pub fn native_cover(open: u64, on: bool) -> Option<String> {
     with(None, |e| unsafe { taken(pomelo_editor_cover(e, open, on)) })
 }
+/// The picture is up.
+#[tauri::command]
+pub fn native_hide(open: u64) { with((), |e| unsafe { pomelo_editor_hide(e, open) }) }
 #[tauri::command]
 pub fn native_focus(open: u64, on: bool) -> bool { with(false, |e| unsafe { pomelo_editor_focus(e, open, on) }) }
+/// What the page asks of the open article (Does.swift; nativeDo.ts).
 #[tauri::command]
-pub fn native_theme(dark: bool) { with((), |e| unsafe { pomelo_editor_theme(e, dark) }) }
+pub fn native_do(open: u64, what: serde_json::Value) -> Option<serde_json::Value> {
+    let what = json(&what);
+    with(None, |e| unsafe { taken(pomelo_editor_do(e, open, what.as_ptr(), what.len())) }).and_then(|s| serde_json::from_str(&s).ok())
+}
+/// (Wear.swift `Worn`)
+#[tauri::command]
+pub fn native_wear(look: serde_json::Value) {
+    let look = json(&look);
+    with((), |e| unsafe { pomelo_editor_wear(e, look.as_ptr(), look.len()) })
+}
 /// The notes set into articles read otherwise now.
 #[tauri::command]
 pub fn native_forget_notes() { with((), |e| unsafe { pomelo_editor_forget_notes(e) }) }
