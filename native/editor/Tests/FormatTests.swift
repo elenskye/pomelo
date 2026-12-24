@@ -214,6 +214,48 @@ func registerFormatTests() {
       try expect(each < 0.1, "\(what): \(each * 1000) ms")
     }
   }
+  check("format: a cell of hundreds of lines made so at once") {
+    // (as the keys do it: the text, the view, taken back, done again)
+    for (what, word) in [("words", "甲乙"), ("links", "[甲](b)"), ("柚子链接", "[[甲]]"), ("bold", "**甲**"), ("all sorts", "甲 `x` *乙* \\| 丙"), ("lone marks", "甲_乙 [1] 3 * 4 = 5 $ ~ 丙")] {
+      let text = "| \(Array(repeating: word, count: 500).joined(separator: "<br>")) | 乙 |\n| --- | --- |\n| 1 | 2 |"
+      for f in [Format.bold, .wiki, .code, .highlight("")] {
+        let r = Rig(text)
+        r.editor.tables.go(CellPlace(table: 0, row: 0, column: 0))
+        func time(_ run: () -> Void) -> Double { let from = Date(); run(); return Date().timeIntervalSince(from) }
+        let made = time { r.editor.format(f) }, now = r.d.string, back = time { r.undo() }, again = time { r.redo() }
+        try expect((now == text) == (what == "links" && f == .wiki) && same(r.d.string, now), "\(what), \(f)")
+        if ProcessInfo.processInfo.environment["PM_TIMES"] != nil { print("\(what), \(f): " + [made, back, again].map { "\(Int($0 * 1000)) ms" }.joined(separator: ", ")) }
+        // (these are built without the optimizer, the app takes a third of it)
+        try expect(made < 1.5, "\(what), \(f): \(made) s")
+      }
+    }
+  }
+  check("format: a cell's lines at once are what one after the other gives") {
+    let bits = ["甲", "乙丙", " ", "a", "_", "*", "**", "~", "~~", "==", "=", "$", "`", "``", "[", "]", "[[", "]]", "(", ")", "](b)", "\\", "\\|", "\\`", "#", "#签", "🟢", "<", "https://a.b", "5", "!", "[^1]", "\""]
+    let whole = ["**甲**", "*甲*", "~~甲~~", "~甲~", "==甲==", "==🟢甲==", "`甲`", "$x$", "[甲](b)", "[甲](b(c))", "[甲](b \"c\")", "![](a.png)", "[[甲]]", "[[甲\\|乙]]", "<https://a.b>", ":pm-star:", "**甲*乙*丙**", "\\*", "甲_乙", "[1]"]
+    let breaks = ["<br>", "<br>", "<br>", "<br/>", "<BR >"], formats = [Format.bold, .italic, .underline, .strike, .code, .highlight(""), .highlight("🟢"), .link, .wiki]
+    var g = Seeded(7), at = (once: 0, all: 0)
+    func one<T>(_ a: [T]) -> T { a[Int.random(in: 0..<a.count, using: &g)] }
+    for turn in 0..<6000 {
+      // (half of them with nothing that waits for anything)
+      let tame = turn % 2 == 0
+      func line() -> String { (0..<Int.random(in: 0...3, using: &g)).map { _ in tame || one([true, false]) ? one(whole + ["甲", "乙 丙", " "]) : one(bits) }.joined() }
+      func cell(_ n: Int) -> String { var s = line(); for _ in 1..<max(2, n) { s += one(breaks) + line() }; return s }
+      let row = "| " + (one([true, false, false]) ? line() : "前") + " | " + cell(Int.random(in: 2...5, using: &g)) + " | " + (one([true, false, false]) ? line() : "后") + one([" |", " |", ""])
+      let p = ParsedText(row + "\n| --- | --- | --- |\n| 1 | 2 | 3 |")
+      guard p.lines[0].block != nil, case let all = cells(row as NSString), all.count == 3 else { continue }
+      let words = CellSpot(row as NSString, 1).words, n = CellText((row as NSString).substring(with: words))
+      if words.length == 0 { continue }
+      var (a, b) = (0, n.at.count - 1)
+      if one([true, false]) { a = Int.random(in: 0...b, using: &g); b = Int.random(in: a...b, using: &g) }
+      let place = Place(selection: NSRange(location: words.location + n.at[a], length: n.at[b] - n.at[a]), cell: CellPlace(table: 0, row: 0, column: 1)), f = one(formats)
+      let once = markingCell(p, place, f), slow = markingCell(p, place, f, slow: true)
+      at.all += 1
+      if slow != nil { at.once += 1 }
+      try expect(once == slow, "turn \(turn), \(f) on \(row.debugDescription), \(place.selection):\n    \(String(describing: once))\n    \(String(describing: slow))")
+    }
+    try expect(at.once > 2000, "only \(at) did anything")
+  }
   check("format: a link names the words it is made of, or isn't made") {
     for (was, want) in [("‹甲|乙›", "[[‹甲\\|乙›]]"), ("‹甲]]乙›", "[[‹甲\\]\\]乙›]]"), ("‹甲[1]›", "[[‹甲\\[1\\]›]]"), ("‹甲\n乙›", "[[‹甲]]\n[[乙›]]")] {
       let r = rig(was), names = shown(r.d, r.t.caret).filter { $0 != "‹" && $0 != "›" }.components(separatedBy: "\n"), can = r.editor.canFormat(.wiki), text = r.d.string

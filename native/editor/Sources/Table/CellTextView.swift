@@ -3,7 +3,7 @@ import AppKit
 
 /// The text view of the cell being written. Same bargain as the body: the system types, the document is told once nothing is
 /// being composed, and the history is the document's.
-final class CellTextView: NSTextView {
+final class CellTextView: NSTextView, NSTextStorageDelegate {
   let document: EditorDocument
   weak var tables: Tables?
   var styler: Styler
@@ -52,6 +52,7 @@ final class CellTextView: NSTextView {
     box.widthTracksTextView = true
     layout.addTextContainer(box)
     super.init(frame: .zero, textContainer: box)
+    storage.delegate = self
     isRichText = false
     allowsUndo = false
     isAutomaticQuoteSubstitutionEnabled = false
@@ -108,7 +109,7 @@ final class CellTextView: NSTextView {
     ours -= 1
     before = nil
     edited = nil
-    dress()
+    dress(new: true)
   }
   /// What is looked for, in it (Finding.swift).
   func light() {
@@ -128,7 +129,8 @@ final class CellTextView: NSTextView {
   /// While the keyboard is in the box of a link (in the text): it shows as if the caret were in it.
   var looking: Int? { didSet { if looking != oldValue { dress() } } }
   /// As the body's: the marks at the ends of the selection show, the others are hidden. Not while something isn't in the text.
-  func dress() {
+  /// `new`: other words than before, whoever put them here sees to the room they take.
+  func dress(new: Bool = false) {
     guard let c = at, textStorage != nil, !still, !hasMarkedText(), before == nil, settling || revision == document.revision, same(string, text.words) else { return }
     let p = document.parsed, i = p.lineIndex(at: min(span.location, p.string.length)), words = NSRange(location: span.location - p.starts[i], length: span.length)
     guard NSMaxRange(words) <= p.lines[i].length else { return }
@@ -140,14 +142,14 @@ final class CellTextView: NSTextView {
     } else if let looking { reveal.ends = [looking] }
     let look = styler.cell(cell, head: c.row == 0, align: tables?.alignment(c), width: tables?.width(c), reveal: reveal, at: span.location)
     var changed = false
-    let tall = measuredHeight()
+    let high = new ? 0 : measuredHeight()
     ours += 1
     textStorage!.beginEditing()
     look.enumerateAttributes(in: NSRange(location: 0, length: look.length)) { a, r, _ in if textStorage!.put(a, r) { changed = true } }
     textStorage!.endEditing()
     ours -= 1
     light()
-    if changed, measuredHeight() != tall { tables?.resize() }
+    if !new, changed, measuredHeight() != high { tables?.resize() }
   }
   var keys: [RenderKey] {
     var out: [RenderKey] = []
@@ -348,11 +350,17 @@ final class CellTextView: NSTextView {
     }
   }
 
+  /// How high its row must be in columns this wide, for as long as its words and their look stay (one change asks a dozen times).
+  private var tall: [CGFloat: CGFloat] = [:]
+  func textStorage(_ s: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions, range: NSRange, changeInLength delta: Int) { tall = [:] }
   /// How high its row must be; `column`: in one that wide.
   func measuredHeight(_ column: CGFloat? = nil) -> CGFloat {
     guard let textContainer else { return theme.lineHeight() + 6 }
     if let column, abs(column - TableGrid.pad * 2 - bounds.width) > 0.5 {
-      return max(theme.lineHeight(), TableMeasure.Laid(textStorage!, width: column - TableGrid.pad * 2, styler).height) + 6
+      if let h = tall[column] { return h }
+      let h = max(theme.lineHeight(), TableMeasure.Laid(textStorage!, width: column - TableGrid.pad * 2, styler).height) + 6
+      tall[column] = h
+      return h
     }
     layout.ensureLayout(for: textContainer)
     return max(theme.lineHeight(), layout.usedRect(for: textContainer).height, layout.extraLineFragmentUsedRect.maxY) + 6

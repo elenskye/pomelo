@@ -228,6 +228,12 @@ extension Inline {
 }
 private func all(_ xs: [Inline]) -> [Inline] { xs.flatMap { [$0] + all($0.children) } }
 private func inRange(_ i: Int, _ r: NSRange) -> Bool { NSLocationInRange(i, r) }
+/// A line's (in order, none over another) that have some of `r`.
+private func those(_ xs: [Inline], in r: NSRange) -> [Inline] {
+  var lo = 0, hi = xs.count
+  while lo < hi { let m = (lo + hi) / 2; if NSMaxRange(xs[m].range) <= r.location { lo = m + 1 } else { hi = m } }
+  return Array(xs[lo...].prefix { $0.range.location < NSMaxRange(r) })
+}
 
 /// Only hidden marks from `a` to `b`.
 private func onlyMarks(_ xs: [Inline], _ a: Int, _ b: Int) -> Bool {
@@ -236,7 +242,7 @@ private func onlyMarks(_ xs: [Inline], _ a: Int, _ b: Int) -> Bool {
 }
 /// Every letter of `r` is made so.
 private func covered(_ s: NSString, _ xs: [Inline], _ r: NSRange, _ f: Format) -> Bool {
-  let xs = all(xs).filter { NSIntersectionRange($0.range, r).length > 0 }, mine = xs.filter { f.made($0, s) }.map(\.content)
+  let xs = all(those(xs, in: r)).filter { NSIntersectionRange($0.range, r).length > 0 }, mine = xs.filter { f.made($0, s) }.map(\.content)
   if mine.isEmpty { return false }
   let hidden = xs.filter { switch $0.kind { case .math, .image: return false; default: return true } }.flatMap { $0.marks + $0.escapes }
   var some = false
@@ -282,7 +288,15 @@ private struct Rewrite {
   }
 }
 
-private func parsed(_ s: NSString, row: Bool) -> ParsedText { ParsedText(row ? "\(s)\n| --- |" : s as String) }
+private func parsed(_ s: NSString, row: Bool) -> ParsedText { row && rowsRead != nil ? readRow(s).parsed : ParsedText(row ? "\(s)\n| --- |" : s as String) }
+/// While a cell is gone through line by line: the last few rows, what was made of one line being what the next is made in.
+private var rowsRead: [(line: NSString, parsed: ParsedText, reads: Reads)]?
+private func readRow(_ s: NSString) -> (line: NSString, parsed: ParsedText, reads: Reads) {
+  if let r = rowsRead!.last(where: { $0.line.isEqual(s) }) { return r }
+  let p = ParsedText("\(s)\n| --- |")
+  rowsRead = rowsRead!.suffix(2) + [(s, p, Reads(p))]
+  return rowsRead!.last!
+}
 
 /// What a line reads, without its links' addresses.
 private struct Reads {
@@ -304,7 +318,7 @@ private struct Reads {
 private func reads(_ old: NSString, _ new: NSString, row: Bool, _ inOld: [NSRange], _ inNew: [NSRange], _ f: Format, on: Bool) -> Bool {
   let p = parsed(old, row: row), q = parsed(new, row: row)
   guard p.lines[0].kind == q.lines[0].kind || p.lines[0].kind == .rule else { return false }
-  let a = Reads(p), b = Reads(q)
+  let a = row && rowsRead != nil ? readRow(old).reads : Reads(p), b = row && rowsRead != nil ? readRow(new).reads : Reads(q)
   func split(_ x: Reads, _ r: [NSRange]) -> (in: [Int], out: [Int]) {
     var i: [Int] = [], o: [Int] = []
     for k in x.units.indices { if r.contains(where: { inRange(x.from[k], $0) }) { i.append(k) } else { o.append(k) } }
@@ -554,15 +568,17 @@ private struct CellLine {
   /// What is selected, line by line (`<br>`).
   var parts: [NSRange] { stretches.map(\.part) }
   /// And each with the line it is in.
-  var stretches: [(part: NSRange, whole: NSRange)] {
+  var stretches: [(part: NSRange, whole: NSRange)] { lines.filter { $0.part.length > 0 } }
+  /// All of them, those nothing is selected of too.
+  var lines: [(part: NSRange, whole: NSRange)] {
     let t = CellText(line.substring(with: words)), n = t.words as NSString
     var out: [(part: NSRange, whole: NSRange)] = [], a = 0
     for k in 0...n.length where k == n.length || n.character(at: k) == 0x0A {
-      let l = NSRange(location: words.location + t.at[a], length: t.at[k] - t.at[a]), q = NSIntersectionRange(l, at)
-      if q.length > 0 { out.append((trimmed(line, q), l)) }
+      let l = NSRange(location: words.location + t.at[a], length: t.at[k] - t.at[a])
+      out.append((trimmed(line, NSIntersectionRange(l, at)), l))
       a = min(k + 1, n.length)
     }
-    return out.filter { $0.part.length > 0 }
+    return out
   }
   /// The row as `new`, none of its other cells touched.
   func written(_ new: NSString, _ sel: NSRange, _ c: CellPlace) -> TableChange? {
@@ -572,10 +588,96 @@ private struct CellLine {
   }
 }
 
-private func markingCell(_ p: ParsedText, _ at: Place, _ f: Format) -> TableChange? {
+/// Nothing in these words waits for what may stand behind them: whatever could open something (Scan.swift) does, and shuts there
+/// too, or can't whatever comes. `s` goes on behind `r`, with a break or the cell's end.
+private func shut(_ s: NSString, _ r: NSRange, _ xs: [Inline]) -> Bool {
+  func plain(_ a: Int, _ b: Int) -> Bool {
+    var i = a
+    while i < b {
+      let c = s.character(at: i), next = s.character(at: i + 1), spaced = isJSSpace(next)
+      switch c {
+      case 0x5C: if isASCIIPunct(next), next != 0x3C { i += 1 } // \
+      case 0x60: return false // `
+      case 0x24, 0x2A, 0x7E: if !spaced { return false } // $ * ~
+      case 0x5F: if !spaced, next == c || i == r.location || !isWord(s.character(at: i - 1)) { return false } // _
+      case 0x3D: if next == c { return false } // =
+      case 0x5B: // [
+        var e = i + 1
+        while e < b, s.character(at: e) != 0x5D { e += s.character(at: e) == 0x5C ? 2 : 1 }
+        if e >= b || s.character(at: e + 1) == 0x28 || s.character(at: e + 1) == 0x5D { return false }
+      default: break
+      }
+      i += 1
+    }
+    return true
+  }
+  var at = r.location
+  for x in xs {
+    guard plain(at, x.range.location) else { return false }
+    at = NSMaxRange(x.range)
+    // (an address with a bracket or a title may end further on, a colour with nothing behind it is a word as long as no `==` follows)
+    switch x.kind {
+    case .link, .image: if (NSMaxRange(x.content) + 2..<at).contains(where: { [0x22, 0x28].contains(s.character(at: $0)) }) { return false }
+    case .highlight(nil): if s.character(at: x.content.location) == 0xD83D { return false }
+    default: break
+    }
+    if x.open, !shut(s, x.content, x.children) { return false }
+  }
+  return plain(at, NSMaxRange(r))
+}
+/// (Scan.swift `letter`; half of one is none here)
+private func isWord(_ c: unichar) -> Bool {
+  if c == 0x5F { return true }
+  switch UnicodeScalar(c)?.properties.generalCategory {
+  case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter, .decimalNumber, .letterNumber, .otherNumber: return true
+  default: return false
+  }
+}
+/// All the lines of a cell at once, each made so (`off`: not so any more) in a row of its own: what one after the other in the
+/// whole row gives, but for that the row is read again and again, seconds long with some hundred lines. nil: a line may have to
+/// do with another (a lone `*`), or together they don't read as each by itself.
+private func apart(_ w: CellLine, off: Bool, _ f: Format) -> (NSString, NSRange)? {
+  let lines = w.lines, end = NSMaxRange(w.words), new = NSMutableString(string: w.line.substring(to: w.words.location))
+  var xs = w.inlines.filter { $0.range.location < w.words.location }, from: Int?, to = 0
+  for (k, (part, whole)) in lines.enumerated() {
+    // (with the breaks round it: a `#` behind one is no tag; the one before it is written already)
+    let a = k > 0 ? NSMaxRange(lines[k - 1].whole) : whole.location, b = k + 1 < lines.count ? lines[k + 1].whole.location : end
+    let lead = whole.location - a, tail = b - NSMaxRange(whole), by = new.length - lead - 2
+    var s = "| \(w.line.substring(with: NSRange(location: a, length: b - a))) |" as NSString
+    func read() -> [Inline]? {
+      let l = parsed(s, row: true).lines[0]
+      return cells(s).count == 1 && shut(s, NSRange(location: 2 + lead, length: s.length - 4 - lead - tail), l.inlines) ? l.inlines : nil
+    }
+    guard var mine = read() else { return nil }
+    if part.length > 0 {
+      var now = NSRange(location: part.location - a + 2, length: part.length)
+      if off || !covered(s, mine, now, f), let x = off ? unmade(s, now, row: true, f) : made(s, now, row: true, f) {
+        (s, now) = x
+        guard let x = read() else { return nil }
+        mine = x
+      }
+      if from == nil { from = now.location + by }
+      to = NSMaxRange(now) + by
+    }
+    new.append(s.substring(with: NSRange(location: 2 + lead, length: s.length - 4 - lead)))
+    xs += mine.map { $0.moved(by) }
+  }
+  let more = new.length - end
+  new.append(w.line.substring(from: end))
+  xs += w.inlines.filter { $0.range.location >= end }.map { $0.moved(more) }
+  let words = NSRange(location: w.words.location, length: end + more - w.words.location)
+  guard let from, parsed(new, row: true).lines[0].inlines == xs, CellText(new.substring(with: words)).words.utf16.filter({ $0 == 0x0A }).count == lines.count - 1 else { return nil }
+  return (new, NSRange(location: from, length: to - from))
+}
+
+/// `slow`: one line after the other whatever they are (the tests').
+func markingCell(_ p: ParsedText, _ at: Place, _ f: Format, slow: Bool = false) -> TableChange? {
   guard let c = at.cell, let w = CellLine(p, at.selection, c.column) else { return nil }
   if at.selection.length == 0 { return marked(w.line, w.at.location, row: true, f).first.flatMap { w.written($0, $1, c) } }
   let parts = w.parts, off = allMarked(parts.map { (w.line, w.inlines, $0) }, f)
+  if !slow, parts.count > 1, let (line, sel) = apart(w, off: off, f) { return same(line as String, w.line as String) ? nil : w.written(line, sel, c) }
+  rowsRead = []
+  defer { rowsRead = nil }
   var line = w.line, sel: NSRange?
   for q in parts.reversed() {
     let s = line, xs = parsed(s, row: true).lines[0].inlines

@@ -54,13 +54,17 @@ final class TableMeasure {
   private func dressed(_ c: Cell, head: Bool, align: TableColumn.Align? = nil, width: CGFloat?, _ s: Styler) -> NSAttributedString {
     let words = s.cell(c, head: head, align: align, width: width.map { $0 - TableGrid.pad * 2 })
     if c.inlines.isEmpty { return words }
+    // (looked up once: a long cell's words take their time to be told from others)
+    var drawn = Set<RenderKey>(), filed = false
     words.enumerateAttribute(.pmAtom, in: NSRange(location: 0, length: words.length)) { v, _, _ in
       switch (v as? AtomBox)?.kind {
-      case .drawn(let k)?: needs[c.raw, default: []].insert(k)
-      case .file?: pictured.insert(c.raw)
+      case .drawn(let k)?: drawn.insert(k)
+      case .file?: filed = true
       default: break
       }
     }
+    if !drawn.isEmpty { needs[c.raw, default: []].formUnion(drawn) }
+    if filed { pictured.insert(c.raw) }
     return words
   }
 

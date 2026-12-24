@@ -101,12 +101,20 @@ struct Styler {
     func text(_ r: NSRange) -> String { source.substring(with: NSRange(location: base + r.location, length: r.length)) }
     func shows(_ r: NSRange) -> Bool { reveal.shows(NSRange(location: at + r.location, length: r.length)) }
 
-    /// Cut the runs at `r` and change what is inside.
+    /// Which run `i` is in (past the end: the last).
+    func run(at i: Int) -> Int {
+      var lo = 0, hi = out.count - 1
+      while lo < hi { let m = (lo + hi) / 2; if NSMaxRange(out[m].range) <= i { lo = m + 1 } else { hi = m } }
+      return lo
+    }
+    /// Cut the runs at `r` and change what is inside. (Only those: a cell may have thousands.)
     func paint(_ r: NSRange, _ change: (inout [NSAttributedString.Key: Any]) -> Void) {
       guard r.length > 0 else { return }
-      var next: [Run] = []
-      for run in out {
-        let x = NSIntersectionRange(run.range, r)
+      let first = run(at: r.location)
+      var next: [Run] = [], end = first
+      while end < out.count, out[end].range.location < NSMaxRange(r) {
+        let run = out[end], x = NSIntersectionRange(run.range, r)
+        end += 1
         if x.length == 0 { next.append(run); continue }
         if x.location > run.range.location { next.append(Run(range: NSRange(location: run.range.location, length: x.location - run.range.location), attributes: run.attributes)) }
         var a = run.attributes
@@ -114,7 +122,7 @@ struct Styler {
         next.append(Run(range: x, attributes: a))
         if NSMaxRange(x) < NSMaxRange(run.range) { next.append(Run(range: NSRange(location: NSMaxRange(x), length: NSMaxRange(run.range) - NSMaxRange(x)), attributes: run.attributes)) }
       }
-      out = next
+      out.replaceSubrange(first..<end, with: next)
     }
     func mark(_ r: NSRange, shown: Bool) {
       paint(r) { a in
@@ -132,7 +140,7 @@ struct Styler {
     /// Drawn in place of `r`; false: it can't be, its source stays.
     func drawn(_ r: NSRange, _ kind: RenderKey.Kind, _ source: String, gap: CGFloat = 0) -> Bool {
       guard let drawings, r.length > 0 else { return false }
-      let a = out.first { NSLocationInRange(r.location, $0.range) }!.attributes
+      let a = out[run(at: r.location)].attributes
       let size = (a[.font] as? NSFont)?.pointSize ?? theme.size
       let key = RenderKey(kind: kind, source: source, size: size, width: 0, dark: drawings.dark, colour: drawings.css(a[.foregroundColor] as? NSColor ?? theme.text))
       switch drawings.get(key) {
@@ -288,9 +296,8 @@ struct Styler {
     }
     // (a backslash and what it escapes are one unit here: hidden only when all of it is)
     if c.raw.contains("\\") {
-      func run(_ i: Int) -> [NSAttributedString.Key: Any]? { b.out.first { NSLocationInRange(i, $0.range) }?.attributes }
       for k in 0..<c.text.at.count - 1 where c.text.at[k + 1] - c.text.at[k] > 1 {
-        if run(c.text.at[k])?[.pmHidden] != nil, let last = run(c.text.at[k + 1] - 1), last[.pmHidden] == nil { words.setAttributes(last, range: NSRange(location: k, length: 1)) }
+        if b.out[b.run(at: c.text.at[k])].attributes[.pmHidden] != nil, case let last = b.out[b.run(at: c.text.at[k + 1] - 1)].attributes, last[.pmHidden] == nil { words.setAttributes(last, range: NSRange(location: k, length: 1)) }
       }
     }
     return words

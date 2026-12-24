@@ -18,7 +18,8 @@ extension NSTextStorage {
     // a character the font lacks (an emoji) was given another font by the system, which keeps the one asked for here
     let asked = NSAttributedString.Key("NSOriginalFont")
     if let f = a.removeValue(forKey: asked) { a[.font] = f }
-    return (a as NSDictionary).isEqual(to: b)
+    // (one by one: as two NSDictionaries they take several times as long, and a long cell has thousands of these)
+    return a.count == b.count && a.allSatisfy { k, v in b[k].map { let (v, w) = (v as AnyObject, $0 as AnyObject); return v === w || v.isEqual(w) } == true }
   }
 
   /// The atom around `d` (nil: `d` is a place of its own).
