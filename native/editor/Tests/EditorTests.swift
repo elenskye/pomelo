@@ -140,7 +140,8 @@ final class Rig {
     try equal(t.map, map, "\(what): the map")
     try equal(editor.tables.body.subviews.filter { $0 is TableGrid }.count, map.tables.count, "\(what): the grids")
     let fresh = Rig(d.string, theme: editor.theme)
-    fresh.window.appearance = window.appearance
+    // (worn, it is dark or light whatever the system is)
+    fresh.window.appearance = window.appearance ?? NSAppearance(named: t.drawings.dark ? .darkAqua : .aqua)
     fresh.editor.setFrameSize(editor.frame.size)
     let told = editor.renders.arrived
     // (it must not say later what the shared source is still to draw)
