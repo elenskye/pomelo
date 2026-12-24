@@ -258,6 +258,7 @@ pub fn edit_of(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, Strin
         i
     }).collect();
     super::drafts::link_units(&mut e.items);
+    super::drafts::as_written(&mut e);
     Ok(Some(e))
 }
 
@@ -412,6 +413,12 @@ async fn replayed(app: &AppHandle, place: &Place, run_id: i64, positions: &[i64]
         Ok(w) => w,
         Err(e) => return Some(Err(e)),
     };
+    // its file is written already, only the card doesn't say so
+    match st.youzi.with_db(|c| drafts::catch_up(c, run_id)) {
+        Ok(Some(card)) => return Some(Ok(card)),
+        Ok(None) => {}
+        Err(e) => return Some(Err(e)),
+    }
     let job = match st.youzi.with_db(|c| drafts::job(c, run_id, positions)) {
         Ok(Some(job)) => job,
         Ok(None) => return None,
@@ -423,7 +430,7 @@ async fn replayed(app: &AppHandle, place: &Place, run_id: i64, positions: &[i64]
     }
     let who = super::skills::enginekit::app_and_ledger(st.youzi.mode);
     let j = job.clone();
-    let made = tauri::async_runtime::spawn_blocking(move || drafts::replay(&super::skills::enginekit::known(), &j, who, &|| false)).await.unwrap_or_else(|e| Err(e.to_string()));
+    let made = tauri::async_runtime::spawn_blocking(move || drafts::replay_clicked(&j, who)).await.unwrap_or_else(|e| Err(e.to_string()));
     let made = match made {
         Ok(m) => m,
         Err(e) => return Some(st.youzi.with_db(|c| drafts::failed(c, &job, &e)).and(Err(e))),
@@ -433,7 +440,7 @@ async fn replayed(app: &AppHandle, place: &Place, run_id: i64, positions: &[i64]
     }
     let (j, p, save_as) = (job.clone(), place.clone(), save_as.map(str::to_string));
     let put = tauri::async_runtime::spawn_blocking(move || drafts::put(&p, &j, &made, save_as.as_deref())).await.unwrap_or_else(|e| Err(e.to_string()));
-    let done = put.and_then(|p| st.youzi.with_db(|c| drafts::done(c, &job, p)));
+    let done = put.and_then(|p| st.youzi.with_db(|c| drafts::done(c, &job, &p)));
     drop(writing);
     Some(done)
 }

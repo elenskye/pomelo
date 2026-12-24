@@ -49,8 +49,7 @@ pub fn materials(sources: &[Source]) -> Vec<Material> {
     let mut out: Vec<Material> = vec![];
     for s in sources.iter().filter(|s| matches!(s.kind, Kind::Attachment | Kind::Excerpt) && s.artifact > 0) {
         if !out.iter().any(|m| m.artifact == s.artifact) {
-            let name = s.label.split(" · ").next().unwrap_or(&s.label).to_string();
-            out.push(Material { artifact: s.artifact, name });
+            out.push(Material { artifact: s.artifact, name: s.name.clone() });
         }
     }
     out
@@ -58,7 +57,7 @@ pub fn materials(sources: &[Source]) -> Vec<Material> {
 
 /// Its images, recordings and videos: the engine's image_* and audio_* tools read them.
 pub fn media(sources: &[Source]) -> Vec<Material> {
-    sources.iter().filter(|s| matches!(s.kind, Kind::Image | Kind::Recording) && s.artifact > 0).map(|s| Material { artifact: s.artifact, name: s.label.clone() }).collect()
+    sources.iter().filter(|s| matches!(s.kind, Kind::Image | Kind::Recording) && s.artifact > 0).map(|s| Material { artifact: s.artifact, name: s.name.clone() }).collect()
 }
 
 /// One file's outline: 「第 3 段 · 第 2 页：开头的字…」 per segment (a long one shows its start and end);
@@ -185,7 +184,7 @@ pub fn excerpts(conn: &Connection, question: &str, sources: &[Source], budget: i
         .map(|(fi, si)| {
             let (m, segs) = &files_segs[fi];
             let s = &segs[si];
-            Source { kind: Kind::Excerpt, artifact: m.artifact, ordinal: s.ordinal, label: format!("{} · {}", m.name, s.label()), content: clip(&s.content, EXCERPT_CHARS), kb: None, earlier: false }
+            Source { kind: Kind::Excerpt, artifact: m.artifact, ordinal: s.ordinal, name: m.name.clone(), label: format!("{} · {}", m.name, s.label()), content: clip(&s.content, EXCERPT_CHARS), kb: None, earlier: false }
         })
         .collect();
     Ok((directory, out))
@@ -404,7 +403,7 @@ mod tests {
         let a = add(&c, &dir, "租房手册.md", md.as_bytes());
         let label = |s: &Segment| format!("租房手册.md · {}", s.label());
         let segs = files::segments(&c, a).unwrap();
-        let src: Vec<Source> = segs.iter().map(|s| Source { kind: Kind::Attachment, artifact: a, ordinal: s.ordinal, label: label(s), content: s.content.clone(), kb: None, earlier: false }).collect();
+        let src: Vec<Source> = segs.iter().map(|s| Source { kind: Kind::Attachment, artifact: a, ordinal: s.ordinal, name: "租房手册.md".into(), label: label(s), content: s.content.clone(), kb: None, earlier: false }).collect();
         let mats = materials(&src);
         assert_eq!(mats, [Material { artifact: a, name: "租房手册.md".into() }]);
         let mut sources = Sources::default();
@@ -437,7 +436,7 @@ mod tests {
         let segs = files::segments(&c, a).unwrap();
         assert_eq!(segs.iter().map(|s| s.heading.as_deref()).collect::<Vec<_>>(), [Some("租房笔记"), Some("比较"), Some("合同")]);
         assert!(segs[1].content.contains("| 朝阳 | 6500 |"), "{}", segs[1].content);
-        let src: Vec<Source> = segs.iter().map(|s| Source { kind: Kind::Attachment, artifact: a, ordinal: s.ordinal, label: format!("租房.docx · {}", s.label()), content: s.content.clone(), kb: None, earlier: false }).collect();
+        let src: Vec<Source> = segs.iter().map(|s| Source { kind: Kind::Attachment, artifact: a, ordinal: s.ordinal, name: "租房.docx".into(), label: format!("租房.docx · {}", s.label()), content: s.content.clone(), kb: None, earlier: false }).collect();
         let mats = materials(&src);
         let mut sources = Sources::default();
         let o = run(&c, &mats, &mut sources, r#"{"view":"outline"}"#, 4000);

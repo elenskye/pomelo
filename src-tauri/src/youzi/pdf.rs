@@ -27,21 +27,44 @@ pub fn sha256_hex(data: &[u8]) -> String {
     out.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Counts the sha256 of what is read through it.
+pub struct Hashed<R> {
+    from: R,
+    state: ShaState,
+}
+
+impl<R: std::io::Read> Hashed<R> {
+    pub fn new(from: R) -> Self {
+        let mut state = ShaState([0; 26]);
+        unsafe { CC_SHA256_Init(&mut state) };
+        Hashed { from, state }
+    }
+
+    /// `sha256_hex` of everything read so far.
+    pub fn finish(mut self) -> String {
+        let mut out = [0u8; 32];
+        unsafe { CC_SHA256_Final(out.as_mut_ptr(), &mut self.state) };
+        out.iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for Hashed<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.from.read(buf)?;
+        // (a piece at a time: `len` is 32 bits)
+        for piece in buf[..n].chunks(1 << 30) {
+            unsafe { CC_SHA256_Update(&mut self.state, piece.as_ptr().cast(), piece.len() as u32) };
+        }
+        Ok(n)
+    }
+}
+
 /// `sha256_hex` of a file read a piece at a time (a recording can be 4 GB).
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     use std::io::Read;
-    let mut f = std::fs::File::open(path)?;
-    let (mut state, mut out, mut piece) = (ShaState([0; 26]), [0u8; 32], vec![0u8; 1 << 20]);
-    unsafe { CC_SHA256_Init(&mut state) };
-    loop {
-        let n = f.read(&mut piece)?;
-        if n == 0 {
-            break;
-        }
-        unsafe { CC_SHA256_Update(&mut state, piece.as_ptr().cast(), n as u32) };
-    }
-    unsafe { CC_SHA256_Final(out.as_mut_ptr(), &mut state) };
-    Ok(out.iter().map(|b| format!("{b:02x}")).collect())
+    let (mut from, mut piece) = (Hashed::new(std::fs::File::open(path)?), vec![0u8; 1 << 20]);
+    while from.read(&mut piece)? > 0 {}
+    Ok(from.finish())
 }
 
 /// Pomelo's words for a PDF that can't be opened (知识库 keeps them as the file's error).

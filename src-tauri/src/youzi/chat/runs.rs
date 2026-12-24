@@ -181,8 +181,8 @@ impl Runs {
         self.lock().retain(|a| a.run_id != run_id);
     }
     /// ASK: my answer, to the reply waiting for it; that reply, if one was.
-    pub(super) fn answer(&self, run_id: i64, ask_id: i64, text: String) -> Option<Arc<Shared>> {
-        self.lock().iter().find(|a| a.run_id == run_id).map(|a| a.shared.clone()).filter(|s| s.ask.answer(ask_id, text))
+    pub(super) fn answer(&self, run_id: i64, ask_id: i64, said: ask::Said) -> Option<Arc<Shared>> {
+        self.lock().iter().find(|a| a.run_id == run_id).map(|a| a.shared.clone()).filter(|s| s.ask.answer(ask_id, said))
     }
     pub(super) fn take(&self, run_id: i64) -> Option<Active> {
         let mut g = self.lock();
@@ -222,7 +222,7 @@ pub(super) fn land(app: &AppHandle, shared: &Shared) {
     let Ok(Some(l)) = st.youzi.with_db(|c| drafts::landing(c, &shared.draft.lock().unwrap_or_else(|e| e.into_inner()))) else { return };
     let Ok(w) = drafts::Writing::begin(l.run_id) else { return };
     let r = drafts::write_landing(&place, &l);
-    if let Ok(edit) = st.youzi.with_db(|c| drafts::landed(c, &l, r)) {
+    if let Ok(edit) = st.youzi.with_db(|c| drafts::landed(c, &l, &r)) {
         let _ = shared.channel.send(StreamEvent::Edit { edit });
     }
     drop(w);

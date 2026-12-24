@@ -14,8 +14,8 @@ use serde_json::{json, Map, Value};
 pub enum Chart<'a> {
     /// The file's `id`th on `sheet`.
     There { sheet: Option<&'a str>, id: u64 },
-    /// The one this `edits` entry makes (new, or an old one with new data).
-    After(&'a Value),
+    /// The one these `edits` make (a new one; an old one with new data, and its new type).
+    After(&'a [Value]),
 }
 
 /// (the old list, its action, its renamed fields)
@@ -145,11 +145,14 @@ fn charts(o: &mut Map<String, Value>, series: &mut dyn FnMut(Chart) -> Result<Ve
                     (None, None) => return Err(lost("")),
                     (None, Some(name)) => {
                         if names.is_none() {
-                            let after = data.clone().map(|mut a| {
-                                if let (None, Some(sheet)) = (a.get("sheet"), &default) {
-                                    a["sheet"] = json!(sheet);
+                            // (how many series the new data gives goes by the type it becomes: a pie has one)
+                            let kind = chart.get("type").filter(|_| action == "edit").map(|t| entry(action, Some(Map::from_iter([("type".to_string(), t.clone())]))));
+                            let after = data.clone().map(|a| {
+                                let mut all: Vec<Value> = std::iter::once(a).chain(kind).collect();
+                                if let Some(sheet) = &default {
+                                    all.iter_mut().filter(|a| a.get("sheet").is_none()).for_each(|a| a["sheet"] = json!(sheet));
                                 }
-                                a
+                                all
                             });
                             let of = match &after {
                                 Some(after) => Chart::After(after),

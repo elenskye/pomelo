@@ -242,6 +242,27 @@ fn a_chart_series_is_counted_in_its_new_data() {
     assert!(b.original() == swapped && b.card().state == "pending" && b.card().error.is_some());
 }
 
+/// A pie turned into columns with new data in two series: the second is named, though a pie would keep only the first.
+#[test]
+fn a_charts_series_are_counted_in_the_type_it_becomes() {
+    let Some(cat) = crate::youzi::skills::enginekit::carding_for_tests() else { return };
+    let dir = crate::db::tests::temp_dir("old-pie");
+    let path = dir.join("图.xlsx");
+    std::fs::write(&path, plain("月,收入,支出\n一月,10,4\n二月,20,8\n")).unwrap();
+    let all = [super::super::Allowed { id: "图.xlsx".into(), path, artifact: None, kb: None }];
+    let pie = json!({ "file": "图.xlsx", "edits": [{ "action": "add", "sheet": "数据", "at": "E2", "chart": { "type": "pie", "data": "A1:B3" } }] });
+    let made = crate::youzi::skills::enginekit::call_with(&cat, "excel_chart", &pie, &all, &Default::default(), who(), false, &|| false).unwrap();
+    let engine_core::runtime::Called::Done(out) = made else { panic!("excel_chart") };
+    let pie = std::fs::read(super::super::output(&out).expect("a pie").1).unwrap();
+    let args = json!({ "sheet": "数据", "edit": [{ "chart": 1, "type": "column", "data": "A1:C3", "series": [{ "name": "支出", "color": "#FF0011" }] }] });
+    let b = stored("pie", "图.xlsx", &pie, "excel", "excel_chart", &args, &[("edit", 0, &[])]).unwrap();
+    assert_eq!(request(&b, &[]).unwrap()["edits"], json!([
+        { "action": "set_data", "id": 1, "chart": { "data": "A1:C3", "series_match": "position" } },
+        { "action": "edit", "id": 1, "chart": { "type": "column", "series": [{ "name": "#2", "color": "#FF0011" }] } },
+    ]));
+    assert_eq!(coloured(&write(&b, &[]), 1, "FF0011"), ["支出"]);
+}
+
 /// Two old entries the old engine couldn't tell apart (`shared`): one tick for both, still.
 #[test]
 fn entries_that_share_go_together() {

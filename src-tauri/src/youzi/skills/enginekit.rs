@@ -209,6 +209,10 @@ static CATALOG: Mutex<Option<(Arc<Catalog>, Instant)>> = Mutex::new(None);
 /// an `engine` installed meanwhile is there for the next question. Tests: engine-pdf's own list (built in), whatever
 /// is installed; the tests that really call the engine use `installed_for_tests`.
 pub fn catalog() -> Arc<Catalog> {
+    #[cfg(test)]
+    if let Some(c) = COLD.with_borrow(Clone::clone) {
+        return c;
+    }
     static READING: Mutex<()> = Mutex::new(());
     let usable = || CATALOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(c, at)| c.problem.is_none() || at.elapsed() < RETRY).map(|(c, _)| c.clone());
     if let Some(c) = usable() {
@@ -230,11 +234,15 @@ pub fn catalog() -> Arc<Catalog> {
 /// The list as last read, without reading it (where nothing may wait for `engine`: commands on the main thread, a
 /// reply's calls after its tools were put together). None was read yet: an empty one.
 pub fn known() -> Arc<Catalog> {
-    if cfg!(test) {
-        return catalog();
-    }
+    #[cfg(test)]
+    return if COLD.with_borrow(Option::is_some) { Default::default() } else { catalog() };
+    #[cfg(not(test))]
     CATALOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(c, _)| c.clone()).unwrap_or_default()
 }
+
+// A test's app just started: what `catalog` finds when it reads (`known` has nothing yet).
+#[cfg(test)]
+thread_local!(pub static COLD: std::cell::RefCell<Option<Arc<Catalog>>> = const { std::cell::RefCell::new(None) });
 
 /// Tests: the engine crates' own lists as pinned (`built_in_manifest`), the same tools as the installed `engine` of that version.
 #[cfg(test)]
@@ -602,7 +610,8 @@ pub type Who = (String, Option<String>);
 /// files the engine may read. `yes`: the user said yes to what this call costs (after `Called::Quote`). `stopped`:
 /// the reply's 停止 (chat.rs `Shared`), which ends the call too.
 pub fn call(name: &str, args: &Value, allowed: &[Allowed], keys: &Keys, mode: Mode, yes: bool, stopped: &AtomicBool) -> Result<Called, String> {
-    call_with(&known(), name, args, allowed, keys, app_and_ledger(mode), yes, &|| stopped.load(Ordering::SeqCst))
+    // (Pub2MD's queue goes on right after a start: nothing has read the list yet)
+    call_with(&catalog(), name, args, allowed, keys, app_and_ledger(mode), yes, &|| stopped.load(Ordering::SeqCst))
 }
 
 /// `call` with a given list (tests: the installed engine's) and name in the ledger.
@@ -848,11 +857,6 @@ pub fn ask_question(name: &str, file: &str, quote: Option<&Quote>, why: &str) ->
         kind: "judge".into(),
         options: vec!["是".into(), "否".into()],
     }
-}
-
-/// The card was answered 是.
-pub fn said_yes(answer: &str) -> bool {
-    answer.lines().any(|l| l.trim() == "→ 是")
 }
 
 #[cfg(test)]
@@ -1178,7 +1182,7 @@ esac
         assert!(matches!(yes, Called::Done(_)));
         let q = ask_question(MATHPIX[1], "合同.pdf", Some(&Quote { service: "Mathpix".into(), unit: "page".into(), units: 3.0, usd: 0.015 }), "最近 24 小时已花 $4.99。");
         assert!(q.question.contains("送 Mathpix 识别《合同.pdf》的 3 页") && q.question.contains("最近 24 小时"), "{}", q.question);
-        assert!(said_yes("我的回答：\n送 Mathpix …？\n→ 是") && !said_yes("我的回答：\n送 Mathpix …？\n→ 否"));
+
     }
 
     fn run(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], keys: &Keys) -> Result<Called, String> {

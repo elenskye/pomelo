@@ -79,13 +79,13 @@ impl AppHost<'_> {
             Err(e) => return not_asked(e),
         };
         match self.ask_questions(&questions).await {
-            Ok(text) => data::Answer { module: None, label: "问了你".into(), state: "ok", text, records: vec![] },
+            Ok(said) => data::Answer { module: None, label: "问了你".into(), state: "ok", text: said.text, records: vec![] },
             Err(e) => not_asked(e),
         }
     }
 
     /// A 问我 card (the model's, or a paid call's question): the reply waits for my answer.
-    async fn ask_questions(&self, questions: &[ask::Question]) -> Result<String, String> {
+    async fn ask_questions(&self, questions: &[ask::Question]) -> Result<ask::Said, String> {
         let st = self.app.state::<AppState>();
         let card = st.youzi.with_db(|c| ask::save(c, self.shared.run_id, questions))?;
         // what it wrote so far is safe while it waits
@@ -96,9 +96,9 @@ impl AppHost<'_> {
         let answer = self.shared.ask.open(card.id);
         let _ = self.shared.channel.send(StreamEvent::Ask { ask: card });
         st.youzi.changed();
-        let text = answer.await.map_err(|_| "没等到回答。".to_string())?;
+        let said = answer.await.map_err(|_| "没等到回答。".to_string())?;
         st.youzi.changed();
-        Ok(text)
+        Ok(said)
     }
 
     /// The files this question may hand the engine: its own files (stored copies; one a toolbox may change: the
@@ -135,18 +135,17 @@ impl AppHost<'_> {
     }
 
     /// A new file's folder (the `folder` of a write tool that makes a new file): one allowed before (or the Desktop) as it is; one not
-    /// allowed yet is asked about with a 问我 card (yes: remembered); otherwise the Desktop and why. (the folder, a word
-    /// for the model)
+    /// allowed yet is asked about with a 问我 card (yes: remembered); otherwise, and with nobody there to ask (定时任务),
+    /// the Desktop and why. (the folder, a word for the model)
     async fn new_folder(&self, asked: Option<&str>) -> (Option<String>, Option<String>) {
         use super::super::fileundo::{self, Folder};
         let st = self.app.state::<AppState>();
         let to_desktop = |why: &str| (None, Some(format!("没存到「{}」（{why}），存到桌面。", asked.unwrap_or_default())));
-        match st.youzi.with_db(|c| Ok(self.place.folder_for(c, asked))).unwrap_or(Folder::Desktop("读不了设置")) {
+        match st.youzi.with_db(|c| Ok(self.place.folder_for(c, asked, self.can_ask))).unwrap_or(Folder::Desktop("读不了设置")) {
             Folder::Use(p) => (Some(p.display().to_string()), None),
             Folder::Desktop(why) => to_desktop(why),
-            Folder::Ask(_) if !self.can_ask => to_desktop("没人能答应存到别的文件夹"),
             Folder::Ask(p) => match self.ask_questions(&[fileundo::ask_folder(&p)]).await {
-                Ok(answer) if skills::enginekit::said_yes(&answer) => {
+                Ok(said) if said.yes() => {
                     let _ = st.youzi.with_db(|c| fileundo::allow_folder(c, &p));
                     (Some(p.display().to_string()), None)
                 }
@@ -202,7 +201,7 @@ impl AppHost<'_> {
         if let Ok(Ok(engine_core::runtime::Called::Quote { quote, why })) = &result {
             let q = enginekit::ask_question(&name, file.as_ref().map_or("文件", |f| f.id.as_str()), quote.as_ref(), why.as_deref().unwrap_or(""));
             let yes = match self.ask_questions(&[q]).await {
-                Ok(answer) => enginekit::said_yes(&answer),
+                Ok(said) => said.yes(),
                 Err(e) => return failed(e),
             };
             if !yes {

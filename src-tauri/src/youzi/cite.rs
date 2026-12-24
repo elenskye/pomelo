@@ -569,9 +569,9 @@ mod tests {
     #[test]
     fn passages_first_then_records_keep_their_numbers() {
         let material = vec![
-            reading::Source { kind: Kind::Attachment, artifact: 9, ordinal: 0, label: "附件".into(), content: "x".into(), kb: None, earlier: false },
-            reading::Source { kind: Kind::Excerpt, artifact: 3, ordinal: 2, label: "租房.md · 押金".into(), content: "押金怎么退".into(), kb: None, earlier: false },
-            reading::Source { kind: Kind::Knowledge, artifact: 0, ordinal: 1, label: "合同.md · 第 2 段".into(), content: "合同".into(), kb: Some(super::super::knowledge::KbRef { source: 4, path: "合同.md".into(), library: "生活".into() }), earlier: false },
+            reading::Source { kind: Kind::Attachment, artifact: 9, ordinal: 0, name: "附件".into(), label: "附件".into(), content: "x".into(), kb: None, earlier: false },
+            reading::Source { kind: Kind::Excerpt, artifact: 3, ordinal: 2, name: "租房.md".into(), label: "租房.md · 押金".into(), content: "押金怎么退".into(), kb: None, earlier: false },
+            reading::Source { kind: Kind::Knowledge, artifact: 0, ordinal: 1, name: String::new(), label: "合同.md · 第 2 段".into(), content: "合同".into(), kb: Some(super::super::knowledge::KbRef { source: 4, path: "合同.md".into(), library: "生活".into() }), earlier: false },
         ];
         let mut s = Sources::of_material(&material);
         // the 知识库 passage first, with what opens its file; then the excerpt
@@ -589,7 +589,7 @@ mod tests {
     #[test]
     fn passages_of_one_pdf_page_open_as_that_page() {
         let kb = |path: &str| Some(super::super::knowledge::KbRef { source: 4, path: path.into(), library: "生活".into() });
-        let one = |kind, artifact, label: &str, kb| reading::Source { kind, artifact, ordinal: 0, label: label.into(), content: "x".into(), kb, earlier: false };
+        let one = |kind, artifact, label: &str, kb| reading::Source { kind, artifact, ordinal: 0, name: String::new(), label: label.into(), content: "x".into(), kb, earlier: false };
         let material = vec![
             one(Kind::Excerpt, 3, "合同 · 附录.pdf · 第 4 页", None),
             one(Kind::Excerpt, 3, "讲稿.pptx · 第 2 页", None),

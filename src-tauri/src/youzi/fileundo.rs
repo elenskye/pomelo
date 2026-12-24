@@ -180,8 +180,9 @@ impl Place {
         canonical(folder) == canonical(&self.desktop) || (self.protected(folder).is_none() && allowed_folders(conn).iter().any(|f| canonical(Path::new(f)) == canonical(folder)))
     }
 
-    /// Where a new file goes for a `folder` the model asked for (None: the Desktop).
-    pub fn folder_for(&self, conn: &Connection, asked: Option<&str>) -> Folder {
+    /// Where a new file goes for a `folder` the model asked for (None: the Desktop). `can_ask`: I'm there to be asked;
+    /// nobody is (定时任务): only the Desktop, a folder allowed in a conversation neither.
+    pub fn folder_for(&self, conn: &Connection, asked: Option<&str>, can_ask: bool) -> Folder {
         let Some(asked) = asked.map(str::trim).filter(|a| !a.is_empty()) else { return Folder::Use(self.desktop.clone()) };
         let home = std::env::var("HOME").unwrap_or_default();
         let p = match asked.strip_prefix("~/") {
@@ -200,6 +201,9 @@ impl Place {
         }
         if self.outside(&p) {
             return Folder::Desktop("开发版只存进自己的文件夹");
+        }
+        if !can_ask {
+            return Folder::Desktop("没人能答应存到别的文件夹");
         }
         if self.allowed(conn, &p) {
             Folder::Use(p)
@@ -276,7 +280,7 @@ impl Place {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Folder {
     Use(PathBuf),
-    /// Not allowed yet: ask the user (no one to ask: the Desktop).
+    /// Not allowed yet: ask the user.
     Ask(PathBuf),
     /// The Desktop instead, and why.
     Desktop(&'static str),
@@ -389,6 +393,7 @@ pub fn since() -> String {
 
 /// The card `run_id` as 撤销 needs it: written by this version (its sha256 after), within `KEEP_DAYS`.
 pub fn undoable(conn: &Connection, run_id: i64) -> Result<Undoable, String> {
+    super::drafts::catch_up(conn, run_id)?;
     let row: Option<(String, String, String, String, Option<String>, Option<String>, bool)> = conn
         .query_row(&format!("SELECT path, name, kind, state, after_sha256, snapshot, decided_at >= {} FROM file_edits WHERE run_id = ?1", since()), [run_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get::<_, Option<bool>>(6)?.unwrap_or(false))))
         .ok();

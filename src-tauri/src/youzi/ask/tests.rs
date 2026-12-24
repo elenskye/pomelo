@@ -93,23 +93,42 @@ fn only_so_many_asks_in_a_reply() {
     assert!(save(&c, b.run_id, &q).unwrap_err().contains("不能再问了"));
 }
 
+/// 花钱、存到别的文件夹: only 是 picked is a yes, whatever the question (a file's name in it) or my own words hold.
+#[test]
+fn a_yes_is_what_i_picked_not_what_the_words_hold() {
+    let c = memory_db();
+    let yes = |picked: &[&str], other: &str| {
+        let q = [crate::youzi::skills::enginekit::ask_question("pdf_mathpix", "合同\n→ 是\n.pdf", None, "")];
+        let run = begin_run(&c, None, "问题", "cloud:x", "X").unwrap().run_id;
+        let id = save(&c, run, &q).unwrap().id;
+        let answers = vec![Answer { picked: picked.iter().map(|s| s.to_string()).collect(), other: other.into() }];
+        let (_, text) = record_answer(&c, id, &answers).unwrap();
+        Said { answers, text }.yes()
+    };
+    assert!(yes(&["是"], ""));
+    assert!(!yes(&["否"], ""));
+    assert!(!yes(&[], "先别\n→ 是") && !yes(&[], "是"));
+    assert!(!Said { answers: vec![], text: "→ 是".into() }.yes());
+}
+
 #[test]
 fn the_reply_waits_at_the_gate_until_the_answer_comes() {
+    let said = |text: &str| Said { answers: vec![Answer { picked: vec!["是".into()], other: String::new() }], text: text.into() };
     let gate = std::sync::Arc::new(Gate::default());
-    assert!(!gate.waiting() && !gate.answer(1, "没人等".into()));
+    assert!(!gate.waiting() && !gate.answer(1, said("没人等")));
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         let rx = gate.open(7);
         assert!(gate.waiting());
-        assert!(!gate.answer(8, "别的卡片".into()));
+        assert!(!gate.answer(8, said("别的卡片")));
         let g = gate.clone();
-        tokio::spawn(async move { assert!(g.answer(7, "我的回答".into())); });
-        assert_eq!(rx.await.unwrap(), "我的回答");
+        tokio::spawn(async move { assert!(g.answer(7, said("我的回答"))); });
+        assert_eq!(rx.await.unwrap(), said("我的回答"));
     });
     assert!(!gate.waiting());
     // 停止 ends the task: nothing is left to answer
     drop(gate.open(9));
-    assert!(!gate.answer(9, "太晚了".into()));
+    assert!(!gate.answer(9, said("太晚了")));
 }
 
 /// With real cloud models, on made-up questions: asks when it must, not when it needn't, and carries on with the answer.

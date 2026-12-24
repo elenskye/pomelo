@@ -192,6 +192,11 @@ fn browsing_and_reading_a_whole_file() {
     assert_eq!(pick(&all, "租房合同.md").unwrap().path, "合同/租房合同.md");
     assert!(pick(&all, "没有.md").unwrap_err().contains("view=files"));
     let l = pick(&all, "租房/合同/租房合同.md").unwrap();
+    // two folders with one name: each file its own, none guessed
+    let twice = Scope { sources: vec![scope.sources[0].clone(), scope.sources[0].clone()], ..scope.clone() };
+    let both = listed(&s, &twice).unwrap();
+    assert_eq!(both.iter().map(|l| l.shown.as_str()).collect::<Vec<_>>(), ["租房/合同/租房合同.md", "租房/清单.txt", "租房/合同/租房合同 (2).md", "租房/清单 (2).txt"]);
+    assert_eq!(pick(&both, "租房/清单 (2).txt").unwrap().shown, "租房/清单 (2).txt");
     // outline, read (cited as 知识库 passages: the citation opens the file), find
     let mut sources = crate::youzi::cite::Sources::default();
     let o = whole_view(l, whole(&c, &super::scans::tests::memory(), l).unwrap(), &mut sources, &serde_json::json!({ "view": "outline" }), 4000);

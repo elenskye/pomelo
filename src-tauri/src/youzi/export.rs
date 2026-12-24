@@ -18,7 +18,7 @@ use super::files::{self, FileInfo};
 use super::index::Passage;
 use super::reading;
 use crate::modules::common::err;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use crate::AppState;
 use rusqlite::{params, Connection};
 use serde::Serialize;
@@ -340,22 +340,10 @@ pub fn export_markdown(conn: &Connection, id: i64, path: &Path) -> Result<(), St
 }
 
 /// A file name that fits in a folder: no slashes, colons or leading dots; " (2)" for repeats.
-fn unique_name(name: &str, taken: &mut Vec<String>) -> String {
+fn unique_name(name: &str, taken: &mut HashSet<String>) -> String {
     let clean: String = name.chars().map(|c| if c == '/' || c == ':' || c.is_control() { '-' } else { c }).collect();
     let clean = clean.trim_start_matches('.').trim().to_string();
-    let clean = if clean.is_empty() { "文件".to_string() } else { clean };
-    let (stem, ext) = match clean.rfind('.') {
-        Some(i) if i > 0 => (clean[..i].to_string(), clean[i..].to_string()),
-        _ => (clean.clone(), String::new()),
-    };
-    let mut n = 1;
-    let mut out = clean.clone();
-    while taken.iter().any(|t| t.eq_ignore_ascii_case(&out)) {
-        n += 1;
-        out = format!("{stem} ({n}){ext}");
-    }
-    taken.push(out.clone());
-    out
+    files::numbered(if clean.is_empty() { "文件" } else { &clean }, taken)
 }
 
 pub fn export_package(conn: &Connection, id: i64, dest: &Path, files_dir: &Path) -> Result<PathBuf, String> {
@@ -399,7 +387,7 @@ pub fn export_package(conn: &Connection, id: i64, dest: &Path, files_dir: &Path)
     // every file the conversation used, once, with its copy's path in the package
     let mut copies: Vec<(PathBuf, String)> = vec![];
     let mut links: HashMap<i64, String> = HashMap::new();
-    let mut taken: Vec<String> = vec![];
+    let mut taken = HashSet::new();
     for f in all.iter().flat_map(|n| n.files.iter()) {
         if f.deleted || links.contains_key(&f.id) {
             continue;
@@ -519,7 +507,7 @@ mod file_tests {
         assert!(md.contains("附件：[初稿:v1.md](<附件/初稿-v1.md>)"), "{md}");
         assert!(md.contains("附件：旧.txt（文件已删除）") && md.contains("<summary>各段阅读要点</summary>") && md.contains("要点一"));
         assert_eq!(std::fs::read_dir(dest.join("附件")).unwrap().count(), 1);
-        let mut taken = vec![];
+        let mut taken = HashSet::new();
         assert_eq!((unique_name("x.md", &mut taken), unique_name("X.md", &mut taken), unique_name(".hidden", &mut taken)), ("x.md".into(), "X (2).md".into(), "hidden".into()));
     }
 }

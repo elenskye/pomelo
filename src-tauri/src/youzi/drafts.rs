@@ -37,6 +37,9 @@
 //! - Once at a time (`Writing`): a second 写入 / 保存 / 撤销 of a card being written is refused; 取消 during the replay wins
 //!   (`commit` finds it no longer pending and writes nothing); from `commit` until written, 取消 is refused. The file is
 //!   read and written off the youzi.db lock (`put`), only the card's state in it (`commit`, `done`).
+//! - A file written whose card couldn't be updated then (the disk full): `UNSAID` keeps what was written, the card reads
+//!   as written (work.rs `edit_of`), and the next 保存 / 写入 / 取消 / 撤销 only updates it (`catch_up`), never writes again.
+//!   Kept for this run of the app.
 //! - A card whose request is in the engine's shape from before 1.7.0: unticked by its own lists, then turned into
 //!   today's request (drafts/old.rs).
 //! - A card from before (items without `step`: Pomelo's own 文本工具箱 `pomelo_text` and Word 工具箱, gone) still shows
@@ -317,7 +320,9 @@ pub fn plan(conn: &Connection, draft: &Draft, files: &[Editable], tool: &str, ar
             }
             let open = if card.is_none() && !check_only {
                 let bytes = std::fs::read(&f.path).map_err(|_| "读不了这个文件，可能已经移走或删除了".to_string())?;
-                Some(Open { path: f.path.clone(), name: f.name.clone(), sha256: super::pdf::sha256_hex(&bytes), gate: gate(Some(Path::new(&f.path))) })
+                // (the card: the file's own name, whatever the model calls it: 「周报 (2).md」 for a second 「周报.md」)
+                let own = Path::new(&f.path).file_name().filter(|_| !f.name.contains('/')).map_or_else(|| f.name.clone(), |n| n.to_string_lossy().to_string());
+                Some(Open { path: f.path.clone(), name: own, sha256: super::pdf::sha256_hex(&bytes), gate: gate(Some(Path::new(&f.path))) })
             } else {
                 None
             };
@@ -698,6 +703,12 @@ impl Drop for Scratch {
     }
 }
 
+/// `replay` for a click on a card: the engine's list is read now if it wasn't yet (a card from an earlier run of the
+/// app, clicked right after it starts), and what is wrong with it said if it can't be.
+pub fn replay_clicked(job: &Job, who: Who) -> Result<Made, String> {
+    replay(&enginekit::catalog(), job, who, &|| false)
+}
+
 /// The steps again from the original (slow: off the lock and the main thread): the new file.
 pub fn replay(cat: &Catalog, job: &Job, who: Who, stopped: &(dyn Fn() -> bool + Sync)) -> Result<Made, String> {
     let dir = Scratch(Draft::new(job.run_id).dir.clone());
@@ -752,7 +763,7 @@ fn series_of(cat: &Catalog, file: Option<&Path>, chart: old::Chart, who: &Who, s
     let file = file.ok_or("没有文件")?;
     // new data: the chart made by itself first (its file goes with `made`)
     let made = match chart {
-        old::Chart::After(entry) => Some(ask("excel_chart", json!({ "file": "file", "edits": [entry] }), file)?),
+        old::Chart::After(edits) => Some(ask("excel_chart", json!({ "file": "file", "edits": edits }), file)?),
         old::Chart::There { .. } => None,
     };
     let (path, sheet, id) = match (&made, chart) {
@@ -830,12 +841,15 @@ pub fn commit(conn: &Connection, w: &Writing) -> Result<(), String> {
     Ok(())
 }
 
-/// 取消 (in the lock): refused while the file is being written, else as `work::cancel`.
+/// 取消 (in the lock): refused while the file is being written, too late once it is, else as `work::cancel`.
 pub fn cancel(conn: &Connection, run_id: i64) -> Result<FileEdit, String> {
     if writing().as_ref().is_some_and(|m| m.get(&key(run_id)) == Some(&true)) {
         return Err("正在写".into());
     }
-    work::cancel(conn, run_id)
+    match catch_up(conn, run_id)? {
+        Some(written) => Ok(written),
+        None => work::cancel(conn, run_id),
+    }
 }
 
 /// A replay that failed: the reason on the card.
@@ -845,7 +859,7 @@ pub fn failed(conn: &Connection, job: &Job, e: &str) -> Result<(), String> {
 }
 
 /// What `put` wrote.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Put {
     /// The original replaced: its sha256 after, the copy from before (fileundo.rs).
     Replaced(String, String),
@@ -853,42 +867,110 @@ pub enum Put {
     New(String, String),
 }
 
+/// Written files whose card doesn't say so yet: run id (`key`) → what was written, its items' positions.
+static UNSAID: Mutex<Option<HashMap<String, (Put, Vec<i64>)>>> = Mutex::new(None);
+
+fn unsaid_now() -> std::sync::MutexGuard<'static, Option<HashMap<String, (Put, Vec<i64>)>>> {
+    UNSAID.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What card `run_id` wrote without saying so (a new file gone since: nothing, it can be saved again).
+fn unsaid(run_id: i64) -> Option<(Put, Vec<i64>)> {
+    unsaid_now().as_ref()?.get(&key(run_id)).filter(|(put, _)| !matches!(put, Put::New(path, _) if !Path::new(path).exists())).cloned()
+}
+
+/// Right after a file is written, before its card is told.
+fn wrote(run_id: i64, put: Put, kept: &[i64]) -> Put {
+    unsaid_now().get_or_insert_with(HashMap::new).insert(key(run_id), (put.clone(), kept.to_vec()));
+    put
+}
+
+/// The card told what was written, all of it or nothing (then it still reads as written, `as_written`).
+fn say(conn: &Connection, run_id: i64, put: &Put, kept: &[i64]) -> Result<FileEdit, String> {
+    let said = (|| {
+        let tx = Tx::begin(conn)?;
+        let card = match put {
+            Put::Replaced(after, snap) => work::written(&tx, run_id, kept, Some((after, Some(snap)))),
+            Put::New(path, after) => work::saved_new(&tx, run_id, path, kept, after),
+        }?;
+        tx.commit()?;
+        Ok(card)
+    })();
+    match said {
+        Ok(card) => {
+            if let Some(map) = unsaid_now().as_mut() {
+                map.remove(&key(run_id));
+            }
+            Ok(card)
+        }
+        Err(e) => work::edit_of(conn, run_id)?.filter(|c| c.state == "written").ok_or(e),
+    }
+}
+
+/// A card whose file is written without it saying so: told now, and the card (nothing is written again). None: any
+/// other card.
+pub fn catch_up(conn: &Connection, run_id: i64) -> Result<Option<FileEdit>, String> {
+    let Some((put, kept)) = unsaid(run_id) else { return Ok(None) };
+    let state: Option<String> = conn.query_row("SELECT state FROM file_edits WHERE run_id = ?1", [run_id], |r| r.get(0)).optional().map_err(err)?;
+    if state.as_deref() != Some("pending") {
+        return Ok(None);
+    }
+    say(conn, run_id, &put, &kept).map(Some)
+}
+
+/// A waiting card as read (work.rs `edit_of`): written, if its file is.
+pub fn as_written(e: &mut FileEdit) {
+    let Some((put, kept)) = unsaid(e.run_id).filter(|_| e.state == "pending") else { return };
+    if let Put::New(path, _) = put {
+        e.name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().to_string());
+        e.path = path;
+    }
+    (e.state, e.error, e.held, e.undoable) = ("written".into(), None, None, true);
+    e.items.iter_mut().for_each(|i| i.checked = kept.contains(&i.position));
+}
+
 /// The file written, off the lock: the original replaced (unless changed since it was read; copied first for 撤销), or a
 /// new file saved in `folder` (never over a file).
 pub fn put(place: &Place, job: &Job, made: &Made, folder: Option<&str>) -> Result<Put, String> {
-    match (&job.original, folder) {
+    let put = match (&job.original, folder) {
         (Some(p), _) => {
             let bytes = std::fs::read(&made.path).map_err(|e| format!("没找到改好的那份：{e}"))?;
             let (after, snap) = place.replace(job.run_id, p, &job.name, &job.sha256, &bytes, None)?;
-            Ok(Put::Replaced(after, snap))
+            Put::Replaced(after, snap)
         }
-        (None, Some(folder)) => save_new(folder, &job.name, &made.path),
-        (None, None) => Err("找不到这份文档".into()),
-    }
+        (None, Some(folder)) => save_new(folder, &job.name, &made.path)?,
+        (None, None) => return Err("找不到这份文档".into()),
+    };
+    Ok(wrote(job.run_id, put, &job.kept))
 }
 
 /// `made` saved in `folder` as the new file `name`.
 fn save_new(folder: &str, name: &str, made: &Path) -> Result<Put, String> {
+    save_from(folder, name, std::fs::File::open(made).map_err(|e| format!("没找到改好的那份：{e}"))?)
+}
+
+/// What is read from `from`, as a new file. Its sha256 is of what was read, not of the file read back: another program
+/// may have written to it by then, and 撤销 has to see that.
+fn save_from(folder: &str, name: &str, from: impl std::io::Read) -> Result<Put, String> {
     let e = ext(name);
     let stem = name.strip_suffix(&format!(".{e}")).unwrap_or(name);
-    let from = std::fs::File::open(made).map_err(|e| format!("没找到改好的那份：{e}"))?;
-    let path = work::create_new(folder, stem, &e, from)?;
-    let after = super::pdf::sha256_file(Path::new(&path)).map_err(|e| format!("没能保存：{e}"))?;
-    Ok(Put::New(path, after))
+    let mut from = super::pdf::Hashed::new(from);
+    let path = work::create_new(folder, stem, &e, &mut from)?;
+    Ok(Put::New(path, from.finish()))
 }
 
 /// The card after `put` (in the lock).
-pub fn done(conn: &Connection, job: &Job, put: Put) -> Result<FileEdit, String> {
-    match put {
-        Put::Replaced(after, snap) => work::written(conn, job.run_id, &job.kept, Some((&after, Some(&snap)))),
-        Put::New(path, after) => work::saved_new(conn, job.run_id, &path, &job.kept, &after),
-    }
+pub fn done(conn: &Connection, job: &Job, put: &Put) -> Result<FileEdit, String> {
+    say(conn, job.run_id, put, &job.kept)
 }
 
 /// After the replay, all in one (tests): the file written (or saved, a new workbook: in `folder`), or the reason on the
 /// card. The app does these steps apart (work.rs `replayed`: the file off the lock).
 #[cfg(test)]
 pub fn finish(conn: &Connection, place: &Place, job: &Job, made: Result<Made, String>, folder: Option<&str>) -> Result<FileEdit, String> {
+    if let Some(card) = catch_up(conn, job.run_id)? {
+        return Ok(card);
+    }
     let made = match made {
         Ok(m) => m,
         Err(e) => {
@@ -902,7 +984,7 @@ pub fn finish(conn: &Connection, place: &Place, job: &Job, made: Result<Made, St
     let w = Writing::begin(job.run_id)?;
     commit(conn, &w)?;
     let put = put(place, job, &made, folder)?;
-    done(conn, job, put)
+    done(conn, job, &put)
 }
 
 // ---------- the reply's end: writing without a click ----------
@@ -936,13 +1018,14 @@ pub fn landing(conn: &Connection, draft: &Draft) -> Result<Option<Landing>, Stri
 /// Writes a landing (off the lock): the original (unless changed or held by now), or a new file into its folder.
 pub fn write_landing(place: &Place, l: &Landing) -> Result<Put, Missed> {
     let e = &l.edit;
+    let all: Vec<i64> = e.items.iter().map(|i| i.position).collect();
     let failed = Missed::Failed;
     if work::is_new(&e.kind) {
         let folder = if Path::new(&e.path).is_dir() { e.path.clone() } else { place.desktop.display().to_string() };
         if !Path::new(&folder).is_dir() {
             std::fs::create_dir_all(&folder).map_err(|x| failed(format!("没能保存：{x}")))?;
         }
-        return save_new(&folder, &e.name, &l.staged).map_err(failed);
+        return save_new(&folder, &e.name, &l.staged).map(|p| wrote(l.run_id, p, &all)).map_err(failed);
     }
     let path = Path::new(&e.path);
     if let Gate::Held(why) = place.gate(path) {
@@ -950,15 +1033,13 @@ pub fn write_landing(place: &Place, l: &Landing) -> Result<Put, Missed> {
     }
     let b = std::fs::read(&l.staged).map_err(|e| failed(format!("没找到改好的那份：{e}")))?;
     let (after, snap) = place.replace(l.run_id, path, &e.name, &l.sha256, &b, None).map_err(failed)?;
-    Ok(Put::Replaced(after, snap))
+    Ok(wrote(l.run_id, Put::Replaced(after, snap), &all))
 }
 
 /// The card after landing (in the lock): written, or waiting for a click with why.
-pub fn landed(conn: &Connection, l: &Landing, r: Result<Put, Missed>) -> Result<FileEdit, String> {
-    let all: Vec<i64> = l.edit.items.iter().map(|i| i.position).collect();
+pub fn landed(conn: &Connection, l: &Landing, r: &Result<Put, Missed>) -> Result<FileEdit, String> {
     match r {
-        Ok(Put::Replaced(after, snap)) => work::written(conn, l.run_id, &all, Some((&after, Some(&snap)))),
-        Ok(Put::New(path, after)) => work::saved_new(conn, l.run_id, &path, &all, &after),
+        Ok(put) => say(conn, l.run_id, put, &l.edit.items.iter().map(|i| i.position).collect::<Vec<_>>()),
         Err(m) => {
             let (held, error) = match m {
                 Missed::Held(h) => (Some(h), None),
@@ -977,7 +1058,7 @@ pub fn land(conn: &Connection, place: &Place, draft: &Draft) -> Result<Option<Fi
     let w = Writing::begin(l.run_id)?;
     let r = write_landing(place, &l);
     drop(w);
-    landed(conn, &l, r).map(Some)
+    landed(conn, &l, &r).map(Some)
 }
 
 #[cfg(test)]

@@ -97,8 +97,7 @@ fn files_that(youzi: &Connection, search: Option<&Connection>, sources: &[Source
         }
         seen.push(s.artifact);
         if let Ok(Some(p)) = files::source_of(youzi, s.artifact) {
-            let name = Path::new(&p).file_name().map_or_else(|| p.clone(), |n| n.to_string_lossy().to_string());
-            add(name, p, "附件".into());
+            add(s.name.clone(), p, "附件".into());
         }
     }
     if let Some(t) = legacy {
@@ -138,8 +137,8 @@ mod tests {
         name.rsplit('.').next().unwrap_or("")
     }
 
-    fn att(a: i64) -> Source {
-        Source { kind: Kind::Attachment, artifact: a, ordinal: 0, label: "x".into(), content: String::new(), kb: None, earlier: false }
+    fn att(a: i64, name: &str) -> Source {
+        Source { kind: Kind::Attachment, artifact: a, ordinal: 0, name: name.into(), label: name.into(), content: String::new(), kb: None, earlier: false }
     }
 
     /// Only files with an original, of the kinds the engines change; the system message's line names the tools this
@@ -160,10 +159,10 @@ mod tests {
             std::fs::write(&path, &bytes).unwrap();
             let a = add(&c, &dir, name, &bytes);
             files::remember_source(&c, a, &path).unwrap();
-            sources.push(att(a));
+            sources.push(att(a, name));
         }
         // a pasted one: no original
-        sources.push(att(add(&c, &dir, "截图.md", b"# x")));
+        sources.push(att(add(&c, &dir, "截图.md", b"# x"), "截图.md"));
         let all = editable(&c, None, &sources, None, None);
         assert_eq!(all.iter().map(|e| (e.name.as_str(), e.from.as_str())).collect::<Vec<_>>(), [("求职信.docx", "附件"), ("周报.md", "附件"), ("合同.pdf", "附件"), ("预算.xlsx", "附件")]);
         assert_eq!(of_engine(&all, "txt").map(|e| e.name.as_str()).collect::<Vec<_>>(), ["周报.md"]);

@@ -462,17 +462,15 @@ pub enum Picked<'a, T> {
 }
 
 /// The one file `want` names: one it is (`is`: its id or full path), else one whose file name it is, else the one whose
-/// name (`shown`) holds it, else the one whose name it holds (a path written out). Nothing said: the only one.
+/// name (`shown`) holds it, else the one whose name it holds (a path written out). Several alike: `Many`, never a guess.
+/// Nothing said: the only one.
 pub fn pick_file<'a, T>(all: &'a [T], want: &str, is: impl Fn(&T, &str) -> bool, shown: impl Fn(&T) -> &str) -> Picked<'a, T> {
     let want = want.trim();
     if want.is_empty() {
         return if all.len() == 1 { Picked::One(&all[0]) } else { Picked::Unsaid };
     }
-    if let Some(t) = all.iter().find(|t| is(t, want)) {
-        return Picked::One(t);
-    }
     let base = |t: &T| shown(t).rsplit('/').next().unwrap_or("").to_string();
-    let tiers: [&dyn Fn(&T) -> bool; 3] = [&|t| base(t) == want, &|t| shown(t).contains(want), &|t| !shown(t).is_empty() && want.contains(shown(t))];
+    let tiers: [&dyn Fn(&T) -> bool; 4] = [&|t| is(t, want), &|t| base(t) == want, &|t| shown(t).contains(want), &|t| !shown(t).is_empty() && want.contains(shown(t))];
     for tier in tiers {
         let found: Vec<&T> = all.iter().filter(|t| tier(t)).collect();
         match found.len() {

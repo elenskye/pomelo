@@ -434,7 +434,7 @@ fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
     commit(&c, &w).unwrap();
     assert_eq!(cancel(&c, job.run_id).unwrap_err(), "正在写");
     let p = put(&place, &job, &made(b"after"), None).unwrap();
-    assert_eq!(done(&c, &job, p).unwrap().state, "written");
+    assert_eq!(done(&c, &job, &p).unwrap().state, "written");
     drop(w);
     assert_eq!(std::fs::read(&path).unwrap(), b"after");
     assert!(finish(&c, &place, &job, Ok(made(b"again")), None).is_err());
@@ -451,6 +451,136 @@ fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
     assert_eq!(saved.state, "written");
     assert!(finish(&c, &place, &job, Ok(made(b"new")), Some(&folder)).is_err());
     assert!(dir.join("新表.xlsx").exists() && !dir.join("新表 (2).xlsx").exists());
+}
+
+/// Another program writes into a new file as it is saved: 撤销 compares with what 柚子 wrote, so it sees the change and
+/// asks, instead of taking the other's work to the Trash.
+#[test]
+fn a_new_files_undo_is_measured_from_what_was_made() {
+    struct Meddled<'a>(&'a [u8], PathBuf);
+    impl std::io::Read for Meddled<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            if n == 0 {
+                use std::io::Write;
+                std::fs::OpenOptions::new().append(true).open(&self.1)?.write_all("别人写的".as_bytes())?;
+            }
+            Ok(n)
+        }
+    }
+    let dir = crate::db::tests::temp_dir("drafts-meddled");
+    let path = dir.join("新表.csv");
+    let Put::New(at, after) = save_from(&dir.display().to_string(), "新表.csv", Meddled(b"a,b\n", path.clone())).unwrap() else { panic!("a new file") };
+    assert_eq!((Path::new(&at), after.as_str()), (path.as_path(), crate::youzi::pdf::sha256_hex(b"a,b\n").as_str()));
+    let u = fileundo::Undoable { run_id: 1, path: at, name: "新表.csv".into(), new: true, after, snapshot: None };
+    assert_eq!(Place::test(&dir).undo(&u, false).unwrap(), fileundo::Undone::Changed);
+    assert!(std::fs::read_to_string(&path).unwrap().ends_with("别人写的"));
+}
+
+/// The file is written and youzi.db can't take it (the disk full…): the card says written, a second click or 取消
+/// writes nothing again, and 撤销 works once it can.
+#[test]
+fn a_file_written_whose_card_couldnt_be_updated_is_not_written_twice() {
+    let c = memory_db();
+    let dir = crate::db::tests::temp_dir("drafts-unsaid");
+    let place = Place::test(&dir);
+    let folder = dir.display().to_string();
+    let original = dir.join("表.xlsx");
+    std::fs::write(&original, b"before").unwrap();
+    let made = |bytes: &[u8]| {
+        let scratch = Scratch(crate::db::tests::temp_dir("drafts-unsaid-made").to_path_buf());
+        std::fs::create_dir_all(&scratch.0).unwrap();
+        std::fs::write(scratch.0.join("made"), bytes).unwrap();
+        Made { path: scratch.0.join("made"), _dir: scratch }
+    };
+    let card = |name: &str, new: bool| {
+        let run = begin_run(&c, None, "做", "local:x", "X").unwrap().run_id;
+        let (path, sha) = if new { (folder.clone(), String::new()) } else { (original.display().to_string(), crate::youzi::pdf::sha256_hex(&std::fs::read(&original).unwrap())) };
+        c.execute("INSERT INTO file_edits (run_id, path, name, kind, sha256, total) VALUES (?1, ?2, ?3, ?4, ?5, 1)", params![run, path, name, kind_of(name, new), sha]).unwrap();
+        c.execute("INSERT INTO file_edit_items (run_id, position, paragraph, before, after, step) VALUES (?1, 0, 1, '', '新', 1)", [run]).unwrap();
+        Job { run_id: run, name: name.into(), original: (!new).then(|| original.clone()), sha256: sha, steps: vec![], kept: vec![0] }
+    };
+    let full = |on: bool| c.execute_batch(if on { "CREATE TEMP TRIGGER full BEFORE UPDATE ON file_edits BEGIN SELECT RAISE(ABORT, '满了'); END" } else { "DROP TRIGGER full" }).unwrap();
+    let state = |run: i64| c.query_row("SELECT state FROM file_edits WHERE run_id = ?1", [run], |r| r.get::<_, String>(0)).unwrap();
+    let files = || std::fs::read_dir(&dir).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("新表")).count();
+
+    // a new file
+    let job = card("新表.xlsx", true);
+    full(true);
+    let saved = finish(&c, &place, &job, Ok(made(b"new")), Some(&folder)).unwrap();
+    assert!(saved.state == "written" && saved.error.is_none() && saved.undoable && saved.items[0].checked, "{saved:?}");
+    assert_eq!((Path::new(&saved.path), state(job.run_id).as_str()), (dir.join("新表.xlsx").as_path(), "pending"));
+    assert!(work::in_history(Some(&saved)).contains("已存好"));
+    // again while it still can't, then when it can: the one file
+    assert_eq!(finish(&c, &place, &job, Ok(made(b"new")), Some(&folder)).unwrap().state, "written");
+    full(false);
+    assert_eq!(finish(&c, &place, &job, Ok(made(b"new")), Some(&folder)).unwrap().path, saved.path);
+    assert_eq!((state(job.run_id).as_str(), files()), ("written", 1));
+    assert_eq!(place.undo(&fileundo::undoable(&c, job.run_id).unwrap(), false).unwrap(), fileundo::Undone::Done);
+    assert_eq!(files(), 0);
+
+    // 撤销 and 取消 come before any second click
+    for click in ["undo", "cancel"] {
+        let job = card("新表.xlsx", true);
+        full(true);
+        finish(&c, &place, &job, Ok(made(b"new")), Some(&folder)).unwrap();
+        full(false);
+        if click == "cancel" {
+            assert_eq!(cancel(&c, job.run_id).unwrap().state, "written");
+        }
+        assert_eq!(place.undo(&fileundo::undoable(&c, job.run_id).unwrap(), false).unwrap(), fileundo::Undone::Done);
+        assert_eq!(files(), 0);
+    }
+
+    // gone from the disk meanwhile: it can be saved again
+    let job = card("新表.xlsx", true);
+    full(true);
+    finish(&c, &place, &job, Ok(made(b"new")), Some(&folder)).unwrap();
+    full(false);
+    std::fs::remove_file(dir.join("新表.xlsx")).unwrap();
+    assert_eq!(work::edit_of(&c, job.run_id).unwrap().unwrap().state, "pending");
+    assert_eq!(finish(&c, &place, &job, Ok(made(b"new")), Some(&folder)).unwrap().state, "written");
+    assert_eq!(files(), 1);
+
+    // a changed file: its copy from before goes with it
+    let job = card("表.xlsx", false);
+    full(true);
+    assert_eq!(finish(&c, &place, &job, Ok(made(b"after")), None).unwrap().state, "written");
+    full(false);
+    assert_eq!(place.undo(&fileundo::undoable(&c, job.run_id).unwrap(), false).unwrap(), fileundo::Undone::Done);
+    assert_eq!(std::fs::read(&original).unwrap(), b"before");
+}
+
+/// The same at a reply's end.
+#[test]
+fn a_landing_the_card_couldnt_take_still_reads_as_written() {
+    let Some(mut b) = direct("unsaid-landing", "预算.xlsx", &sample_xlsx()) else { return };
+    std::fs::create_dir_all(&b.place.desktop).unwrap();
+    b.propose(CREATE, json!({ "name": "十一月", "sheets": [{ "name": "支出", "rows": [["项目", "金额"], ["房租", "3000"]] }] })).unwrap();
+    b.c.execute_batch("CREATE TEMP TRIGGER full BEFORE UPDATE ON file_edits BEGIN SELECT RAISE(ABORT, '满了'); END").unwrap();
+    let saved = b.land().unwrap();
+    assert!(saved.state == "written" && Path::new(&saved.path) == b.place.desktop.join("十一月.xlsx"), "{saved:?}");
+    b.c.execute_batch("DROP TRIGGER full").unwrap();
+    assert_eq!(b.undo(false).unwrap(), fileundo::Undone::Done);
+    assert_eq!(b.card().state, "undone");
+}
+
+/// 写入文件 right after the app starts (nothing has read the engine's list yet): read then; and what is wrong with the
+/// engine is what the card says.
+#[test]
+fn a_card_clicked_right_after_a_start_reads_the_engines_list() {
+    let Some(mut b) = bench("cold", "预算.xlsx", &sample_xlsx()) else { return };
+    b.propose("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "set_cell", "sheet": "预算 表", "cell": "B3", "value": "4500" }] })).unwrap();
+    let job = job(&b.c, b.run, &b.all()).unwrap().unwrap();
+    let cold = |cat: Catalog| {
+        enginekit::COLD.set(Some(std::sync::Arc::new(cat)));
+        assert!(enginekit::known().engine.is_none(), "nothing read yet");
+        let made = replay_clicked(&job, who());
+        enginekit::COLD.set(None);
+        made
+    };
+    assert!(cold(b.cat).unwrap().path.is_file());
+    assert_eq!(cold(Catalog { problem: Some("engine 1.6.0 太旧".into()), ..Default::default() }).unwrap_err(), "engine 1.6.0 太旧");
 }
 
 // Word 工具箱 (the engine's word_* write tools)

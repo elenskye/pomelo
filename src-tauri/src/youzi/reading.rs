@@ -36,6 +36,9 @@ pub struct Source {
     pub kind: Kind,
     pub artifact: i64,
     pub ordinal: i64,
+    /// The file as the model names it: its own among the question's files (a second 「周会.wav」 with something else in it
+    /// is 「周会 (2).wav」). A 知识库 passage: none.
+    pub name: String,
     pub label: String,
     pub content: String,
     /// 知识库 passages: where they came from.
@@ -89,9 +92,8 @@ pub fn kinds(sources: &[Source]) -> HashSet<Kind> {
 pub fn earlier_names(sources: &[Source]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for s in sources.iter().filter(|s| s.earlier) {
-        let name = s.label.split(" · ").next().unwrap_or(&s.label).to_string();
-        if !out.contains(&name) {
-            out.push(name);
+        if !out.contains(&s.name) {
+            out.push(s.name.clone());
         }
     }
     out
@@ -170,23 +172,26 @@ pub fn sources(conn: &Connection, earlier: &[i64], attachments: &[i64], passages
         }
     }
     let mut out = vec![];
-    let add = |out: &mut Vec<Source>, kind: Kind, id: i64| -> Result<(), String> {
+    // (the same bytes are one artifact, once: a name taken is another file's)
+    let mut taken = HashSet::new();
+    let mut add = |out: &mut Vec<Source>, kind: Kind, id: i64| -> Result<(), String> {
         let f = files::usable(conn, id)?;
+        let name = files::numbered(&f.name, &mut taken);
         let earlier = kind == Kind::Attachment && !attachments.contains(&id);
         let media = files::media_of(conn, id)?;
         if files::is_image(&media) {
-            out.push(Source { kind: Kind::Image, artifact: id, ordinal: 0, label: f.name, content: String::new(), kb: None, earlier });
+            out.push(Source { kind: Kind::Image, artifact: id, ordinal: 0, label: name.clone(), name, content: String::new(), kb: None, earlier });
             return Ok(());
         }
         if files::is_recording_media(&media) {
-            out.push(Source { kind: Kind::Recording, artifact: id, ordinal: 0, label: f.name, content: RECORDING.into(), kb: None, earlier });
+            out.push(Source { kind: Kind::Recording, artifact: id, ordinal: 0, label: name.clone(), name, content: RECORDING.into(), kb: None, earlier });
             return Ok(());
         }
         let segs = files::segments(conn, id)?;
         if segs.is_empty() {
             return Err(format!("「{}」没有可读取的文字。", f.name));
         }
-        out.extend(segs.into_iter().map(|s| Source { kind, artifact: id, ordinal: s.ordinal, label: format!("{} · {}", f.name, s.label()), content: s.content, kb: None, earlier }));
+        out.extend(segs.into_iter().map(|s| Source { kind, artifact: id, ordinal: s.ordinal, name: name.clone(), label: format!("{name} · {}", s.label()), content: s.content, kb: None, earlier }));
         Ok(())
     };
     for id in &ids {
@@ -205,12 +210,23 @@ pub fn sources(conn: &Connection, earlier: &[i64], attachments: &[i64], passages
         kind: Kind::Knowledge,
         artifact: p.artifact_id,
         ordinal: p.segment_ordinal,
+        name: String::new(),
         label: p.label.clone(),
         content: parts.join("\n……\n"),
         kb: p.kb.clone(),
         earlier: false,
     }));
     Ok(out)
+}
+
+/// The files called what the task they came with calls them (委派: `names`, artifact and name).
+pub fn rename(sources: &mut [Source], names: &[(i64, String)]) {
+    for s in sources.iter_mut().filter(|s| s.artifact > 0) {
+        if let Some((_, name)) = names.iter().find(|(a, _)| *a == s.artifact) {
+            s.label = format!("{name}{}", s.label.strip_prefix(&s.name).unwrap_or(""));
+            s.name = name.clone();
+        }
+    }
 }
 
 pub fn record_passages(conn: &Connection, run_id: i64, passages: &[Passage]) -> Result<(), String> {
@@ -453,7 +469,7 @@ mod tests {
 
     #[test]
     fn prompts_group_material_and_cite_only_attachments() {
-        let s = |kind, label: &str| Source { kind, artifact: 1, ordinal: 0, label: label.into(), content: "内容".into(), kb: None, earlier: false };
+        let s = |kind, label: &str| Source { kind, artifact: 1, ordinal: 0, name: label.split(" · ").next().unwrap().into(), label: label.into(), content: "内容".into(), kb: None, earlier: false };
         let p = prompt("问题", &[s(Kind::Attachment, "a.pdf · 第 1 页"), s(Kind::Knowledge, "b.md · 引言")]);
         assert!(p.starts_with("问题\n\n以下是用户这次附上的附件：\n\n【a.pdf · 第 1 页】\n内容"));
         // what earlier questions carried comes under its own heading, after this question's
@@ -491,6 +507,46 @@ mod tests {
         assert_eq!((back.len(), back[0].kb.as_ref().map(|k| k.path.as_str()), back[1].kb.is_none()), (4, Some("d.md"), true));
     }
 
+    /// Two files with one name and something else in each: the later one gets a name of its own, the same everywhere the
+    /// model reads or writes it, and each name gives its own file. The same bytes twice: one file.
+    #[test]
+    fn files_that_share_a_name_are_told_apart() {
+        use crate::youzi::skills::{enginekit, files as qf};
+        use crate::youzi::{delegate, files as store};
+        let c = memory_db();
+        let dir = crate::db::tests::temp_dir("youzi-same-name");
+        let one = add(&c, &dir, "周报 · 三月.md", b"# A\none");
+        let two = add(&c, &dir, "周报 · 三月.md", b"# B\ntwo");
+        assert_eq!(add(&c, &dir, "周报 · 三月.md", b"# A\none"), one);
+        let record = |sha: &str| {
+            c.execute("INSERT INTO artifacts (display_name, file_name, media_type, byte_count, sha256, text_chars) VALUES ('周会.wav', ?1, 'audio/wav', 1, ?1, 0)", [sha]).unwrap();
+            c.last_insert_rowid()
+        };
+        let (first, second) = (record("s1"), record("s2"));
+        let s = sources(&c, &[], &[one, first, two, second], &[]).unwrap();
+        assert_eq!(s.iter().map(|x| x.label.as_str()).collect::<Vec<_>>(), ["周报 · 三月.md · A", "周会.wav", "周报 · 三月 (2).md · B", "周会 (2).wav"]);
+        let mats = qf::materials(&s);
+        assert_eq!(mats.iter().map(|m| (m.artifact, m.name.as_str())).collect::<Vec<_>>(), [(one, "周报 · 三月.md"), (two, "周报 · 三月 (2).md")]);
+        let pick = |name: &str| qf::pick_one(&mats, &serde_json::json!({ "file": name })).map(|m| m.artifact);
+        assert_eq!((pick("周报 · 三月.md").unwrap(), pick("周报 · 三月 (2).md").unwrap()), (one, two));
+        // the engine's tools: each name its own recording
+        let all: Vec<enginekit::Allowed> = qf::media(&s).into_iter().map(|m| enginekit::Allowed { id: m.name, path: Default::default(), artifact: Some(m.artifact), kb: None }).collect();
+        assert_eq!((enginekit::resolve(&all, "周会.wav").unwrap().artifact, enginekit::resolve(&all, "周会 (2).wav").unwrap().artifact), (Some(first), Some(second)));
+        // alike all the same: not guessed
+        let alike: Vec<enginekit::Allowed> = all.into_iter().map(|a| enginekit::Allowed { id: "周会.wav".into(), ..a }).collect();
+        assert!(enginekit::resolve(&alike, "周会.wav").unwrap_err().contains("有 2 份文件对得上"));
+        // 委派: the name in the task goes on meaning that file, handed over alone too
+        let asked = delegate::parse(r#"{"agent":"worker","task":"读","files":["周报 · 三月 (2).md"]}"#, &mats).unwrap();
+        assert_eq!(asked.files.iter().map(|g| g.artifact).collect::<Vec<_>>(), [two]);
+        assert!(delegate::parse(r#"{"agent":"worker","task":"读","files":["三月"]}"#, &mats).unwrap_err().contains("有 2 个文件对得上"));
+        let mut alone = sources(&c, &[], &[two], &[]).unwrap();
+        rename(&mut alone, &[(two, "周报 · 三月 (2).md".into())]);
+        assert_eq!((alone[0].name.as_str(), alone[0].label.as_str()), ("周报 · 三月 (2).md", "周报 · 三月 (2).md · B"));
+        // a real 「 (2)」 after them isn't mixed up with the made one; names differ by more than case
+        let mut taken = HashSet::new();
+        assert_eq!(["a.md", "A.md", "a (2).md", "无扩展", "无扩展", "资料.v2/说明", "资料.v2/说明"].map(|n| store::numbered(n, &mut taken)), ["a.md", "A (2).md", "a (2) (2).md", "无扩展", "无扩展 (2)", "资料.v2/说明", "资料.v2/说明 (2)"]);
+    }
+
     #[test]
     fn reading_and_compressing_with_the_mock_model() {
         let counter = Counter::for_target(&Target::Mock { thinking: false, bill: None });
@@ -507,7 +563,7 @@ mod tests {
             thinking: false,
             tasks: (EXTRACTION.into(), COMPRESSION.into()),
         };
-        let long = Source { kind: Kind::Attachment, artifact: 1, ordinal: 0, label: "长.pdf · 第 1 页".into(), content: "很长的内容。".repeat(1200), kb: None, earlier: false };
+        let long = Source { kind: Kind::Attachment, artifact: 1, ordinal: 0, name: "长.pdf".into(), label: "长.pdf · 第 1 页".into(), content: "很长的内容。".repeat(1200), kb: None, earlier: false };
         let out = tauri::async_runtime::block_on(r.read("讲了什么", &[long])).unwrap();
         assert!(out.len() > 1 && out[0].starts_with("【长.pdf · 第 1 页（1/"));
         let n = notes.lock().unwrap();

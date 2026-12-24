@@ -207,7 +207,7 @@ fn protected_places_and_mock_modes_outside_are_held_and_vault_is_never_listed() 
     std::fs::write(vault.join("秘密.md"), "# x\n\ny\n").unwrap();
     let a = crate::youzi::files::tests::add(&c, &dir.join("store"), "秘密.md", b"# x");
     crate::youzi::files::remember_source(&c, a, &vault.join("秘密.md")).unwrap();
-    let sources = vec![crate::youzi::reading::Source { kind: crate::youzi::reading::Kind::Attachment, artifact: a, ordinal: 0, label: "x".into(), content: String::new(), kb: None, earlier: false }];
+    let sources = vec![crate::youzi::reading::Source { kind: crate::youzi::reading::Kind::Attachment, artifact: a, ordinal: 0, name: "x".into(), label: "x".into(), content: String::new(), kb: None, earlier: false }];
     assert!(toolbox::editable(&c, None, &sources, None, None).is_empty());
     assert_eq!(place.gate(&vault.join("秘密.md")), Gate::Held(PROTECTED));
 }
@@ -220,20 +220,24 @@ fn a_new_files_folder_is_the_desktop_unless_one_was_allowed() {
     let reports = dir.join("报告");
     std::fs::create_dir_all(&reports).unwrap();
     std::fs::create_dir_all(dir.join("home/Documents/Seeker")).unwrap();
-    assert_eq!(place.folder_for(&c, None), Folder::Use(place.desktop.clone()));
-    assert_eq!(place.folder_for(&c, Some(&place.desktop.display().to_string())), Folder::Use(place.desktop.clone()));
+    assert_eq!(place.folder_for(&c, None, true), Folder::Use(place.desktop.clone()));
+    assert_eq!(place.folder_for(&c, Some(&place.desktop.display().to_string()), true), Folder::Use(place.desktop.clone()));
     // not allowed yet: asked; allowed: remembered, never asked again
-    assert_eq!(place.folder_for(&c, Some(&reports.display().to_string())), Folder::Ask(reports.clone()));
+    assert_eq!(place.folder_for(&c, Some(&reports.display().to_string()), true), Folder::Ask(reports.clone()));
     allow_folder(&c, &reports).unwrap();
-    assert_eq!(place.folder_for(&c, Some(&reports.display().to_string())), Folder::Use(reports.clone()));
+    assert_eq!(place.folder_for(&c, Some(&reports.display().to_string()), true), Folder::Use(reports.clone()));
     allow_folder(&c, &reports).unwrap();
     assert_eq!(allowed_folders(&c).len(), 1);
+    // nobody to ask (定时任务): the Desktop, one allowed in a conversation neither
+    assert_eq!(place.folder_for(&c, Some(&reports.display().to_string()), false), Folder::Desktop("没人能答应存到别的文件夹"));
+    assert_eq!(place.folder_for(&c, None, false), Folder::Use(place.desktop.clone()));
+    assert_eq!(place.folder_for(&c, Some(&place.desktop.display().to_string()), false), Folder::Use(place.desktop.clone()));
     // a protected one can't be asked for; one that isn't there neither
-    assert!(matches!(place.folder_for(&c, Some(&dir.join("home/Documents/Seeker").display().to_string())), Folder::Desktop(_)));
-    assert!(matches!(place.folder_for(&c, Some(&dir.join("没有").display().to_string())), Folder::Desktop(_)));
-    assert!(matches!(place.folder_for(&c, Some("相对/路径")), Folder::Desktop(_)));
+    assert!(matches!(place.folder_for(&c, Some(&dir.join("home/Documents/Seeker").display().to_string()), true), Folder::Desktop(_)));
+    assert!(matches!(place.folder_for(&c, Some(&dir.join("没有").display().to_string()), true), Folder::Desktop(_)));
+    assert!(matches!(place.folder_for(&c, Some("相对/路径"), true), Folder::Desktop(_)));
     // mock mode outside its folders: the Desktop
-    assert!(matches!(place.clone().only_in(&[&dir.join("data")]).folder_for(&c, Some(&reports.display().to_string())), Folder::Desktop(_)));
+    assert!(matches!(place.clone().only_in(&[&dir.join("data")]).folder_for(&c, Some(&reports.display().to_string()), true), Folder::Desktop(_)));
     assert!(ask_folder(&reports).question.contains("报告"));
 }
 

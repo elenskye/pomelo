@@ -239,12 +239,12 @@ pub fn parse(arguments: &str, materials: &[skills::files::Material]) -> Result<A
     let text = a["text"].as_str().unwrap_or("").trim().to_string();
     let mut files: Vec<Given> = vec![];
     for f in a["files"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::trim).filter(|f| !f.is_empty()) {
-        let m = materials.iter().find(|m| m.name == f).or_else(|| materials.iter().find(|m| m.name.contains(f)));
-        match m {
-            Some(m) if !files.iter().any(|g| g.artifact == m.artifact) => files.push(Given { artifact: m.artifact, name: m.name.clone() }),
-            Some(_) => {}
-            None if materials.is_empty() => return Err(format!("这个问题没有附文件，交不了「{f}」")),
-            None => return Err(format!("没有这个文件：{f}（这个问题附的有：{}）", materials.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("、"))),
+        match skills::pick_file(materials, f, |m, w| m.name == w, |m| m.name.as_str()) {
+            skills::Picked::One(m) if !files.iter().any(|g| g.artifact == m.artifact) => files.push(Given { artifact: m.artifact, name: m.name.clone() }),
+            skills::Picked::One(_) => {}
+            skills::Picked::Many(many) => return Err(format!("有 {} 个文件对得上「{f}」，files 写完整的名字：{}", many.len(), many.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("、"))),
+            _ if materials.is_empty() => return Err(format!("这个问题没有附文件，交不了「{f}」")),
+            _ => return Err(format!("没有这个文件：{f}（这个问题附的有：{}）", materials.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("、"))),
         }
     }
     let target = a["to"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from);
@@ -423,14 +423,14 @@ async fn run_talk(app: &AppHandle, d: &Delegation) {
         Ok(r) => r,
         Err(e) => return finish(app, id, "failed", String::new(), Some(e)),
     };
-    let files: Vec<i64> = st.youzi.with_db(|c| Ok(c.query_row("SELECT files FROM delegations WHERE id = ?1", [id], |r| r.get::<_, String>(0)).map_err(err)?)).ok().and_then(|f| serde_json::from_str::<Vec<Given>>(&f).ok()).unwrap_or_default().into_iter().map(|g| g.artifact).collect();
+    let files: Vec<(i64, String)> = st.youzi.with_db(|c| Ok(c.query_row("SELECT files FROM delegations WHERE id = ?1", [id], |r| r.get::<_, String>(0)).map_err(err)?)).ok().and_then(|f| serde_json::from_str::<Vec<Given>>(&f).ok()).unwrap_or_default().into_iter().map(|g| (g.artifact, g.name)).collect();
     let begun = st.youzi.with_db(|c| {
         let tx = Tx::begin(c)?;
         let title: String = d.task.chars().take(30).collect();
         tx.execute("INSERT INTO sessions (title, title_source, kind) VALUES (?1, 'user', 'work')", [&title]).map_err(err)?;
         let session = tx.last_insert_rowid();
         tx.execute("UPDATE delegations SET session_id = ?1 WHERE id = ?2", [session, id]).map_err(err)?;
-        let b = chat::begin_run_in(&tx, session, &[prompt_of(d)], &route.model, &route.name, &Extras { attachments: files, ..Default::default() })?;
+        let b = chat::begin_run_in(&tx, session, &[prompt_of(d)], &route.model, &route.name, &Extras { attachments: files.iter().map(|f| f.0).collect(), ..Default::default() })?;
         tx.commit()?;
         Ok(b)
     });
@@ -438,6 +438,7 @@ async fn run_talk(app: &AppHandle, d: &Delegation) {
         Ok(b) => b,
         Err(e) => return finish(app, id, "failed", String::new(), Some(e)),
     };
+    super::reading::rename(&mut b.request.sources, &files);
     // Worker reads, and nobody is there to ask; DevJanitor proposes its cards
     b.request.read_only = d.agent == "worker";
     let run_id = b.run_id;

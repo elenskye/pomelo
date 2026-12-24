@@ -845,7 +845,7 @@ pub struct Answered {
 pub fn youzi_ask_answer(app: AppHandle, ask_id: i64, answers: Vec<ask::Answer>) -> Result<Answered, String> {
     let st = app.state::<AppState>();
     let (run, text) = st.youzi.with_db(|c| ask::record_answer(c, ask_id, &answers))?;
-    let reply = st.youzi.runs.answer(run, ask_id, text.clone());
+    let reply = st.youzi.runs.answer(run, ask_id, ask::Said { answers, text: text.clone() });
     if let Some(s) = &reply {
         if let Ok(a) = st.youzi.with_db(|c| ask::get(c, ask_id)) {
             let _ = s.channel.send(StreamEvent::Ask { ask: a });

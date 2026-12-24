@@ -201,12 +201,26 @@ pub fn block(asks: &[Ask]) -> String {
     })).collect::<Vec<_>>().join("\n")
 }
 
+/// My answer to a card: what I picked and wrote, and as the model gets it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Said {
+    pub answers: Vec<Answer>,
+    pub text: String,
+}
+
+impl Said {
+    /// The card's one 是 / 否 question was answered 是 (what I picked: never the words, which can hold anything).
+    pub fn yes(&self) -> bool {
+        matches!(self.answers.as_slice(), [a] if a.picked == ["是"])
+    }
+}
+
 /// Where a reply's task waits for my answer.
 #[derive(Default)]
-pub struct Gate(Mutex<Option<(i64, oneshot::Sender<String>)>>);
+pub struct Gate(Mutex<Option<(i64, oneshot::Sender<Said>)>>);
 
 impl Gate {
-    pub fn open(&self, id: i64) -> oneshot::Receiver<String> {
+    pub fn open(&self, id: i64) -> oneshot::Receiver<Said> {
         let (tx, rx) = oneshot::channel();
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, tx));
         rx
@@ -215,11 +229,11 @@ impl Gate {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).is_some()
     }
     /// False: nothing waits for this one (the reply ended).
-    pub fn answer(&self, id: i64, text: String) -> bool {
+    pub fn answer(&self, id: i64, said: Said) -> bool {
         let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if g.as_ref().is_some_and(|(open, _)| *open == id) {
             if let Some((_, tx)) = g.take() {
-                return tx.send(text).is_ok();
+                return tx.send(said).is_ok();
             }
         }
         false

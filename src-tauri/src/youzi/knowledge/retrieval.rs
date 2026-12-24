@@ -142,12 +142,14 @@ pub struct Listed {
 /// Every file the scope's sources hold (as last scanned), in order.
 pub fn listed(search: &Connection, scope: &Scope) -> Result<Vec<Listed>, String> {
     let mut out = vec![];
+    // (two saved pages with one title, two folders with one name: each file its own name)
+    let mut taken = HashSet::new();
     let mut st = search.prepare("SELECT path, size, date(mtime / 1000000000, 'unixepoch', 'localtime'), error FROM kb_docs WHERE source_id = ?1 ORDER BY path").map_err(err)?;
     for (src, library) in &scope.sources {
         let rows = st.query_map([src.id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?))).map_err(err)?;
         for row in rows {
             let (path, size, date, error) = row.map_err(err)?;
-            let shown = if is_copy(&src.kind) { src.name.clone() } else { format!("{}/{path}", src.name) };
+            let shown = files::numbered(&if is_copy(&src.kind) { src.name.clone() } else { format!("{}/{path}", src.name) }, &mut taken);
             out.push(Listed { source: src.clone(), library: library.clone(), path, shown, size, date: date.unwrap_or_default(), error });
         }
     }

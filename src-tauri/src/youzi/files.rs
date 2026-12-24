@@ -16,6 +16,7 @@
 use crate::modules::common::{err, Tx};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -509,6 +510,21 @@ pub fn path_of(conn: &Connection, dir: &Path, id: i64) -> Result<PathBuf, String
         Ok(m) if m.file_type().is_file() => Ok(p),
         _ => Err("文件不见了，可能已被删除".into()),
     }
+}
+
+/// `name`, or 「名字 (2).扩展名」… when `taken` (lower case) has it; taken from now on.
+pub fn numbered(name: &str, taken: &mut HashSet<String>) -> String {
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > name.rfind('/').map_or(0, |s| s + 1) => name.split_at(i),
+        _ => (name, ""),
+    };
+    let mut n = 1;
+    let mut out = name.to_string();
+    while !taken.insert(out.to_lowercase()) {
+        n += 1;
+        out = format!("{stem} ({n}){ext}");
+    }
+    out
 }
 
 /// Stores a prepared file (reusing an intact copy of the same bytes; a recording's by its size, not read again under
