@@ -45,6 +45,7 @@
 - **长测**（不在 `pnpm check` 里，动了打字、排版、表格、折叠后跑）：`bash scripts/native.sh long [种子]` 15 个种子各 1,000 步混合操作，约两分钟；`bash scripts/native.sh soak [分钟] [种子…]` 不停地写、每 5 分钟开关一次，看视图数和内存涨不涨（每个种子一个进程，默认 45 分钟、种子 1；关掉的几秒后还在就算错）。出错会打出种子、步数和全文，照着能重演。
 - **真键盘**（要我同意，跑的时候键盘和鼠标归它）：`bash scripts/native.sh lab` 编出小样，`node scripts/native-lab.mjs gate1|gate2|cell|gate3|gate4|gate5|habits [次数] [只跑哪项]`，`--wetype` 换成微信输入法。复制粘贴用小样自己的剪贴板，不碰系统的。按键由 `~/Applications/Pomelo Keys.app` 发，「辅助功能」授给它的签名和位置，别换。前台不是小样就停手，一个键也不发。菜单要两种都试：右键和 ⌃ 点按走的不是一条路（`gate3 1 T14`）。
 - **主窗口的第 6 关**（也是真键盘，要我同意）：打包版带 `POMELO_DATA_DIR=<临时目录>` 打开、见字如面停在一篇上，`node scripts/native-app.mjs <临时目录> <文章编号> [轮数] [body|cell|sealed]`。`sealed` 要先设好编的主密码、加密那篇。
+- **脚本切输入法，系统偶尔没生效**：上屏的是整串字母（系统的「文本编辑」里更常见）。碰到先单独重跑那一项，别当成写字框的毛病。
 - **输入法的 Esc 不能往全系统发**：电脑操作开着时，Claude 桌面版把 Esc 当「停止」，会打断整轮、连后台命令一起停。Pomelo Keys 的 Esc 只发给要测的那个 App。
 - **按键到上屏多久**：`bash scripts/native.sh latency` 编出尺子，`native/build/latency <bundle id> <次数> <键码,…> [结果.json]` 量前台那个 App（Bear 也能量）。机器忙的时候量的不算。6 万字是日常的门槛（p95 约 20–30 毫秒）；20 万字、2 万字不换段、600 行的表只看坏没坏，不要求快。
 - **原生正文**：打包版里默认就是它（「见字如面 · 设置」的「写字框」能切回旧的）；`?mock` 里照旧是旧的。
