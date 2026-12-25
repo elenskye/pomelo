@@ -48,6 +48,12 @@ function dropOrphans() {
   }
 }
 
+/** React puts a button's new word in by emptying it: the painted layer goes too. A word that is back at once (正在打开… and
+ *  back) leaves the same size, and the painter would take it for painted: a white word on nothing. */
+function forgetWiped() {
+  for (const el of document.querySelectorAll<HTMLElement>("[data-hand-sig]:not(:has(> [data-hand-painted]))")) delete el.dataset.handSig;
+}
+
 /** WebKit, when a scroller's 12px scrollbar comes or goes: the box gets narrower, what's inside isn't laid out again
  *  until something in it changes — and then the old painted edges stay on screen next to the new ones (two right edges).
  *  So when that happens the contents are laid out at once and the layers in it painted anew. */
@@ -97,6 +103,7 @@ export function startHand() {
     moved.clear();
     autoCards();
     dropOrphans();
+    forgetWiped();
     ns.paint(document.body);
     for (const el of document.querySelectorAll("[data-hand]")) {
       if (seen.has(el)) continue;
