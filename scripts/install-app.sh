@@ -17,13 +17,30 @@ pnpm tauri build --bundles app
 SRC="src-tauri/target/release/bundle/macos/Pomelo OS.app"
 DST="/Applications/Pomelo OS.app"
 
-if pgrep -f "$DST/" >/dev/null; then
+# Open: it quits (what is being written is kept first, native_editor/quit.rs), and only once it is really gone is it
+# replaced; opened again after. It may stay (something couldn't be saved): then nothing is touched.
+# (pomelo-mcp runs from the same bundle, for other programs: not this one)
+running() {
+  local s=0
+  pgrep -f "^$DST/Contents/MacOS/pomelo( |$)" >/dev/null || s=$?
+  # (1: none; more: it couldn't look)
+  if [ "$s" -gt 1 ]; then echo "看不出 Pomelo 开没开着，没有替换。新版在 $SRC" >&2; exit 1; fi
+  return "$s"
+}
+again=
+if running; then
+  again=1
   osascript -e 'quit app "Pomelo OS"' >/dev/null 2>&1 || true
-  sleep 1
+  for _ in $(seq 60); do running || break; sleep 0.5; done
+  if running; then
+    echo "Pomelo 没有退出（可能有没存好的内容），没有替换。新版在 $SRC" >&2
+    exit 1
+  fi
 fi
 # Move (not copy): leaving the build output behind makes macOS list a second, real-data-using app.
 rm -rf "$DST"
 mv "$SRC" "$DST"
 codesign --verify --strict "$DST"
+if [ -n "$again" ]; then open "$DST"; fi
 echo "已安装：$DST"
 bash scripts/clean-build.sh --auto
