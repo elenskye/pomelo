@@ -19,10 +19,34 @@ extension ParsedText {
   }
 }
 
+/// The mouse from a press on, for who follows it until the button is up. The release may have gone to somebody else (a menu
+/// that was open meanwhile): waited for, every key would lie in the queue until the next click, and come out over whatever
+/// that selects. So the button itself is asked too, and when it is up and no release comes, that was it: nil.
+struct Press {
+  static var held = { NSEvent.pressedMouseButtons & 1 != 0 }
+  private var up = 0
+  mutating func next(_ w: NSWindow) -> NSEvent? {
+    while true {
+      let n = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic], until: Date(timeIntervalSinceNow: 0.1), inMode: .eventTracking, dequeue: true)
+      if let n, n.type != .periodic { up = 0; return n }
+      // (its event may still be on the way)
+      up = Press.held() ? 0 : up + 1
+      if up == 3 { return nil }
+      if let n { return n }
+    }
+  }
+}
+extension NSEvent {
+  /// A press with ⌃ was a right click: `menu(for:)` has shown the menu, and as it gives AppKit none to show, the press comes
+  /// after it all the same.
+  var askedForMenu: Bool { type == .leftMouseDown && modifierFlags.contains(.control) }
+}
+
 /// Followed until the button is up. False: it was dragged, the press selects.
 func pressed(_ e: NSEvent, in w: NSWindow?) -> Bool {
   guard let w else { return true }
-  while let n = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+  var press = Press()
+  while let n = press.next(w) {
     if n.type == .leftMouseUp { return true }
     if hypot(n.locationInWindow.x - e.locationInWindow.x, n.locationInWindow.y - e.locationInWindow.y) >= 3 { return false }
   }

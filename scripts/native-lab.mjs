@@ -77,6 +77,8 @@ export async function start() {
   };
   const T = {
     L,
+    /** A line as Pomelo Keys takes it. */
+    raw: async (l) => (await post(l), await sleep(40)),
     state: () => L({ do: "state" }),
     /** One key, and a moment for it to arrive. */
     key: async (k, mods = "", wait = 22) => (await post(`key ${CODES[k]} ${mods}`), await sleep(wait)),
@@ -758,6 +760,35 @@ async function gate3(T, n) {
     const s = await T.state();
     const cols = rowsOf(s.text)[1].length;
     return same(where(s), to) ?? same(s.text.split("\n").length, 6 + rows, "行数") ?? same(cols, k % 6 === 2 || k % 6 === 3 ? 4 : k % 6 === 5 ? 2 : 3, "列数") ?? (await undone(1));
+  });
+  await item("T14", "菜单里加一列（⌃ 点按、右键轮着），接着在格里、正文里打拼音：当场看得见，表还在", n, async (k) => {
+    await T.load(TABLE);
+    await click(1, 1);
+    const open = async (p) => (await (k % 2 ? T.raw(`rclick ${p[0]} ${p[1]}`) : T.click(...p, 1, "ctrl")), await sleep(350));
+    await open(await cellAt(1, 1));
+    for (let i = 0; i < 4; i++) await T.key("down", "", 50);
+    await T.key("return", "", 400);
+    const s = await T.state();
+    const bad = same(where(s), "1,2") ?? same(rowsOf(s.text)[1].length, 4, "列数");
+    if (bad) return bad;
+    // (keys that lie in the queue never compose: `compose` says so)
+    await T.source(wetype ? WETYPE : PINYIN);
+    try {
+      await T.compose("ceshi");
+      await click(0, 0);
+      await sleep(80);
+      const a = await T.state();
+      if (rowsOf(a.text)[1].length !== 4 || !/ce.?shi/.test(a.text)) return `点到别的格：${JSON.stringify(a.text)}`;
+      const g = await T.L({ do: "glyph", at: 0, len: 1 });
+      await open([g.x + 2, g.y + g.h / 2]);
+      await T.key("esc", "", 300);
+      await T.compose("ni");
+      await T.key(" ", "", 80);
+      const b = await T.state();
+      return same(where(b), "body") ?? same(rowsOf(b.text)[1].length, 4, "正文里打字后的列数");
+    } finally {
+      await T.source(ABC);
+    }
   });
   await item("T19", "拖列线：只改那一列的横线，重开后宽度差 ≤ 1pt，一步撤销", n, async (k, m) => {
     await T.load(TABLE);

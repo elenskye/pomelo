@@ -5,7 +5,7 @@
 // - Before every event the front app must be the one named by `target`, one of `allowed`; anything else stops the run.
 // - One line in, one line out ("ok …" / "err …") over a Unix socket in the user's own temp folder. Quits after 10 idle minutes.
 //   target <bundle id> · trusted · front · key <code> [mods] · down <code> [mods] · up <code> [mods]
-//   click <x> <y> [count] [mods] · drag <x1> <y1> <x2> <y2> [steps] [mods] · press/release/move <x> <y> · scroll <dy> <dx>
+//   click <x> <y> [count] [mods] · rclick <x> <y> · drag <x1> <y1> <x2> <y2> [steps] [mods] · press/release/move <x> <y> · scroll <dy> <dx>
 //   source [id] · quit          (mods: cmd,shift,opt,ctrl; x y: global points, top left origin)
 import AppKit
 import Carbon
@@ -96,6 +96,15 @@ func run(_ line: String) -> String {
       mouse(.leftMouseDown, p, f, i)
       usleep(20000)
       mouse(.leftMouseUp, p, f, i)
+      usleep(30000)
+    }
+  case "rclick":
+    guard let x = num(1), let y = num(2) else { return "err rclick" }
+    let p = CGPoint(x: x, y: y)
+    mouse(.mouseMoved, p, [])
+    usleep(15000)
+    for t in [CGEventType.rightMouseDown, .rightMouseUp] {
+      post(CGEvent(mouseEventSource: source, mouseType: t, mouseCursorPosition: p, mouseButton: .right), [])
       usleep(30000)
     }
   case "press", "release", "move":

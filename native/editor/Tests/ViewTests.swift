@@ -56,6 +56,48 @@ func registerViewTests() {
     try equal(f.t.place.selection.location, 8, "the folded line's end")
     try equal(f.d.string, "甲\n# 乙丙丁戊\n己")
   }
+  check("a press whose release never comes ends by itself, one with ⌃ is only the menu's") {
+    let held = Press.held
+    defer { Press.held = held }
+    Press.held = { false }
+    let text = "甲乙丙丁 [戊](https://e.com)\n\n| 子 | 丑 |\n| --- | --- |\n| 寅 | 卯 |", r = Rig(text, at: 0), table = (text as NSString).range(of: "| 子").location
+    r.editor.bars.open = { _, _, _ in }
+    let word = NSPoint(x: r.t.textContainerOrigin.x + r.t.caretX(2), y: r.t.textContainerOrigin.y + r.t.row(0)!.midY)
+    let grid = r.editor.tables.grids[0], box = grid.rect(1, 1)!, inCell = r.t.convert(NSPoint(x: box.minX + 12, y: box.midY), from: grid)
+    func alone(_ v: NSView, _ p: NSPoint, _ flags: NSEvent.ModifierFlags = []) throws {
+      // (one that waits is let go in the end; not by the clock, the Mac may be busy)
+      var over = false, rescued = false
+      DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+        if !over { rescued = true; r.window.postEvent(r.event(.leftMouseUp, p), atStart: false) }
+      }
+      v.mouseDown(with: r.event(.leftMouseDown, p, 1, flags))
+      over = true
+      try expect(!rescued, "it waited")
+      r.settle(0.02)
+    }
+    try alone(r.t, word)
+    try equal(r.t.place, Place(selection: NSRange(location: 2, length: 0)), "in the text the caret is where it was pressed")
+    try alone(grid, inCell)
+    try equal(r.editor.tables.active?.place, CellPlace(table: table, row: 1, column: 1), "in a table: the cell")
+    // what is typed then goes there, and nowhere else
+    r.cell.insertText("辰", replacementRange: NSRange(location: NSNotFound, length: 0))
+    try expect(["辰卯", "卯辰"].contains { r.d.string == text.replacingOccurrences(of: "卯", with: $0) }, "typed in the cell, the rest stays: \(r.d.string)")
+    try expect(!r.editor.tables.busy, "nothing goes on in it")
+    r.undo()
+    // (⌃: the button may well be down still, the menu took the release)
+    Press.held = { true }
+    r.go(0)
+    let was = r.t.place
+    try alone(r.t, word, .control)
+    try equal(r.t.place, was, "⌃ in the text: the press does nothing")
+    try alone(grid, inCell, .control)
+    try expect(r.editor.tables.active == nil, "⌃ on a table: nothing either")
+    r.editor.tables.go(CellPlace(table: table, row: 1, column: 0), all: false)
+    try alone(r.cell, inCell, .control)
+    try equal(r.editor.tables.active?.place, CellPlace(table: table, row: 1, column: 0), "⌃ in the cell being written")
+    try equal(r.d.string, text)
+    try r.check("after them")
+  }
   check("under a table or a preview the article ends with: a line to write on") {
     let table = "| 甲 | 乙 |\n| --- | --- |\n| 丙 | 丁 |"
     for (text, open) in [(table, false), ("前\n\(table)", false), ("前\n![](a.png)", false), ("前\n![](a.png)", true), ("$$\nx\n$$", false), ("前\n```mermaid\ngraph TD\n```", false), ("前\n```mermaid\ngraph TD\n```", true), ("前\n![[念念不忘/一条]]", false)] {

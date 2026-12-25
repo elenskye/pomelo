@@ -564,7 +564,7 @@ final class CellTextView: NSTextView, NSTextStorageDelegate {
     super.selectAll(nil)
   }
   override func mouseDown(with e: NSEvent) {
-    if dragSelection(e) { return }
+    if e.askedForMenu || dragSelection(e) { return }
     if let grid = superview as? TableGrid { grid.mouseDown(with: e) }
     else { super.mouseDown(with: e) }
   }

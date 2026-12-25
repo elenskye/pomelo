@@ -1315,7 +1315,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   }
 
   override func mouseDown(with e: NSEvent) {
-    if dragSelection(e) { return }
+    if e.askedForMenu || dragSelection(e) { return }
     let down = convert(e.locationInWindow, from: nil)
     if clickFold(down) || e.clickCount == 1 && !e.modifierFlags.contains(.shift) && (clickPreview(down) || clickLink(down, e)) { return }
     let task = isEditable && e.clickCount == 1 && taskHit(down)
@@ -1342,7 +1342,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     tracking = true
     defer { tracking = false; flush() }
     NSEvent.startPeriodicEvents(afterDelay: 0.1, withPeriod: 0.05)
-    while let n = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]) {
+    var press = Press()
+    while let n = press.next(w) {
       if displayVersion != version || tables?.gestureVersion != gesture { NSEvent.stopPeriodicEvents(); return }
       if n.type != .periodic { last = n }
       let p = convert(last.locationInWindow, from: nil)

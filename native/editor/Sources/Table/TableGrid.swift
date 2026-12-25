@@ -309,14 +309,15 @@ final class TableGrid: NSView {
     // (the editor may go before the button is up)
     let body = tables.body
     defer { withExtendedLifetime(body) {} }
-    if e.clickCount == 1, !e.modifierFlags.contains(.shift), clickLink(convert(e.locationInWindow, from: nil), e) { return }
+    if e.askedForMenu || e.clickCount == 1 && !e.modifierFlags.contains(.shift) && clickLink(convert(e.locationInWindow, from: nil), e) { return }
     begin(convert(e.locationInWindow, from: nil), shift: e.modifierFlags.contains(.shift), clicks: e.clickCount)
     guard let window, resizing != nil || drag != nil else { return }
     let down = e.locationInWindow
     var moved = false, last = e
     NSEvent.startPeriodicEvents(afterDelay: 0.1, withPeriod: 0.05)
     defer { NSEvent.stopPeriodicEvents(); finish() }
-    while let n = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]) {
+    var press = Press()
+    while let n = press.next(window) {
       if n.type != .periodic { last = n }
       moved = moved || hypot(last.locationInWindow.x - down.x, last.locationInWindow.y - down.y) >= 3
       if gesture != tables.gestureVersion { break }
