@@ -4,7 +4,7 @@
 // never starts one, a picture / formula / diagram stays whole (scaled to fit the page). Two looks (print.css):
 // 柚儿园 and 印刷. Word gets the same lines as blocks and runs (docx.rs); formulas and diagrams as pictures.
 import { CALLOUTS, LIST, blocks, codeOf, drawDoc, type Look } from "@/modules/articles/bear";
-import { diagramReady, renderCode, renderMath } from "@/modules/articles/render";
+import { diagramReady, fontsIn, renderCode, renderMath } from "@/modules/articles/render";
 import { replaceLinks } from "@/modules/articles/scan";
 import { fileNamed, fileSrc, type FileInfo } from "@/shared/attachments/api";
 import { esc } from "@/shared/editor/markdown";
@@ -178,7 +178,7 @@ export async function layout(item: Item, o: Options, host: HTMLElement): Promise
   const heads = [...flow.querySelectorAll<HTMLElement>(":scope > .ln.h")].filter((h) => h.innerText.trim());
   const toc = o.toc ? tocOf(heads) : null;
   if (toc) top.append(toc);
-  await document.fonts.ready;
+  await fontsIn(measure);
 
   // cut by line: the space each takes is the distance to the next one
   const lines = [...flow.children] as HTMLElement[];
@@ -281,7 +281,7 @@ export async function layout(item: Item, o: Options, host: HTMLElement): Promise
 
 // ---------- Word ----------
 
-type Run = { t?: string; b?: boolean; i?: boolean; u?: boolean; s?: boolean; code?: boolean; sup?: boolean; hl?: string; href?: string; pic?: number; file?: number; w?: number; h?: number };
+type Run = { t?: string; b?: boolean; i?: boolean; u?: boolean; s?: boolean; code?: boolean; sup?: boolean; hl?: string; href?: string; pic?: number; file?: number; w?: number; h?: number; drop?: number };
 type Block =
   | { k: "h"; level: number; runs: Run[] }
   | { k: "p"; runs: Run[] }
@@ -292,8 +292,8 @@ type Block =
   | { k: "hr" }
   | { k: "pic"; pic?: number; file?: number; w: number; h: number }
   | { k: "note"; runs: Run[] };
-/** Draws a box as a picture (print_picture): its number. */
-export type Snap = (e: HTMLElement) => Promise<{ pic: number; w: number; h: number } | null>;
+/** Draws a box as a picture (print_picture): its number, and how far it hangs below the line the words stand on. */
+export type Snap = (e: HTMLElement) => Promise<{ pic: number; w: number; h: number; drop: number } | null>;
 
 const SKIP = ".mk, .tp, .hg, .fold, .folded, .msrc, .srchid, .ind, .bul, .bul-hide, .num, .task, .co-head, .pv-err, .pv-wait";
 
@@ -361,7 +361,7 @@ export async function wordBlocks(item: Item, o: Options, host: HTMLElement, snap
   measure.append(flow);
   host.append(measure);
   const source = await drawLines(item, flow);
-  await document.fonts.ready;
+  await fontsIn(measure);
   const out: Block[] = [];
   let code: string[] | null = null;
   let table: Extract<Block, { k: "table" }> | null = null;

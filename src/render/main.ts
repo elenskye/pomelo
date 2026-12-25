@@ -16,7 +16,7 @@ import "@/shared/editor/md-menu.css";
 import "./render.css";
 import { effectiveLooks, readLooks, stickerHtml } from "@/app/looks";
 import { ASSISTANT_MODULES, MODULES, moduleById } from "@/app/modules";
-import { diagramReady, renderCode, renderMath } from "@/modules/articles/render";
+import { diagramReady, fontsIn, renderCode, renderMath } from "@/modules/articles/render";
 import { DEFAULT_APPEARANCE, isAppearance } from "@/shared/appearance";
 import { iconHtml, setIconDrawer } from "@/shared/editor/inlineIcon";
 import { errorText } from "@/shared/feedback";
@@ -67,9 +67,7 @@ async function show(html: string, job: Job, cls = "") {
   stage.style.color = job.colour;
   if (cls !== "rd-line" && job.width) stage.style.width = `${job.width}px`;
   stage.innerHTML = html;
-  void stage.offsetHeight; // fonts are asked for when the words are laid out
-  await Promise.all([...document.fonts].filter((f) => f.status === "loading").map((f) => f.loaded.catch(() => {})));
-  await document.fonts.ready;
+  await fontsIn(stage);
   await Promise.all([...stage.querySelectorAll("img")].map((i) => i.decode().catch(() => {})));
 }
 

@@ -22,6 +22,14 @@ class Drawn<V> extends Map<string, V> {
   }
 }
 
+/** Waits for the fonts `e`'s words need. They are asked for only when the words are laid out; measured before they are there,
+ *  a formula is narrower than it will be drawn. */
+export async function fontsIn(e: HTMLElement) {
+  void e.offsetHeight;
+  await Promise.all([...document.fonts].filter((f) => f.status === "loading").map((f) => f.loaded.catch(() => {})));
+  await document.fonts.ready;
+}
+
 const mathCache = new Drawn<string | null>(4000);
 export function renderMath(tex: string, display: boolean): string | null {
   const k = `${display ? "D" : "I"}\u0000${tex}`;

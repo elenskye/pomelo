@@ -8,6 +8,7 @@ import "@/index.css";
 import "@/modules/articles/articles.css";
 import "@/vendor/pomelo/handmade.js";
 import "./print.css";
+import { fontsIn } from "@/modules/articles/render";
 import { DEFAULT_APPEARANCE, isAppearance } from "@/shared/appearance";
 import { layout, longDate, themeOf, wordBlocks, type Item, type Options, type Snap } from "./layout";
 
@@ -46,13 +47,22 @@ async function word(job: number, index: number, item: Item, o: Options) {
     // on 柚儿园's paper colour (Word's page is that colour too)
     if (o.style === "pomelo") s.style.background = "var(--color-paper)";
     s.append(box.cloneNode(true));
+    // (in a line of words: no higher than itself, and the mark tells where the words stand)
+    const line = box.matches(".mrender") ? document.createElement("i") : null;
+    if (line) {
+      s.style.lineHeight = "1.2";
+      line.style.cssText = "display:inline-block;width:0;height:0";
+      s.append(line);
+    }
     document.body.append(s);
     host.style.visibility = "hidden";
     try {
+      await fontsIn(s);
       const r = s.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) return null;
+      const drop = line ? r.bottom - line.getBoundingClientRect().bottom : 0;
       const pic = await invoke<number>("print_picture", { job, w: Math.ceil(r.width), h: Math.ceil(r.height) });
-      return { pic, w: r.width, h: r.height };
+      return { pic, w: r.width, h: r.height, drop };
     } finally {
       s.remove();
       host.style.visibility = "";
@@ -96,7 +106,7 @@ async function preview() {
     const laid = await layout(item, o, host);
     (window as unknown as { __laid: unknown }).__laid = { pages: laid.pages.length, links: laid.links, outline: laid.outline };
   } else {
-    const blocks = await wordBlocks(item, o, host, async (b) => ({ pic: 0, w: b.offsetWidth, h: b.offsetHeight }));
+    const blocks = await wordBlocks(item, o, host, async (b) => ({ pic: 0, w: b.offsetWidth, h: b.offsetHeight, drop: 0 }));
     const pre = document.createElement("pre");
     pre.style.cssText = "background:#fff;padding:12px;font:11px/1.4 Menlo,monospace;white-space:pre-wrap;width:595px";
     pre.textContent = JSON.stringify({ blocks, theme: themeOf(o.style, host) }, null, 1);

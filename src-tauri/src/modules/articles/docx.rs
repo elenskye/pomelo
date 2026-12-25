@@ -50,6 +50,9 @@ pub struct Run {
     pub w: f64,
     #[serde(default)]
     pub h: f64,
+    /// How far (pt) it hangs below the line the words stand on.
+    #[serde(default)]
+    pub drop: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -182,7 +185,7 @@ impl Out<'_> {
         id
     }
     /// A picture as a drawing run (None: unreadable).
-    fn drawing(&mut self, pic: Option<usize>, file: Option<i64>, w: f64, h: f64) -> Option<String> {
+    fn drawing(&mut self, pic: Option<usize>, file: Option<i64>, w: f64, h: f64, drop: f64) -> Option<String> {
         let (bytes, ext) = match (pic, file) {
             (Some(i), _) => {
                 let p = self.pictures.get(i)?;
@@ -200,7 +203,10 @@ impl Out<'_> {
             _ => return None,
         };
         let max_w = self.look.width() as f64 / 20.0;
-        let (w, h) = if w > max_w && w > 0.0 { (max_w, h * max_w / w) } else { (w.max(1.0), h.max(1.0)) };
+        let (w, h, drop) = if w > max_w && w > 0.0 { (max_w, h * max_w / w, drop * max_w / w) } else { (w.max(1.0), h.max(1.0), drop) };
+        // (half points)
+        let down = (drop * 2.0).round() as i64;
+        let place = if down > 0 { format!(r#"<w:rPr><w:position w:val="-{down}"/></w:rPr>"#) } else { String::new() };
         self.shapes += 1;
         let n = self.shapes;
         let file_name = format!("image{n}.{ext}");
@@ -209,7 +215,7 @@ impl Out<'_> {
         self.media.push((file_name, bytes));
         let (cx, cy) = ((w * EMU).round() as i64, (h * EMU).round() as i64);
         Some(format!(
-            r#"<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/><wp:docPr id="{n}" name="图 {n}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="{n}" name="图 {n}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
+            r#"<w:r>{place}<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/><wp:docPr id="{n}" name="图 {n}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="{n}" name="图 {n}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
         ))
     }
 
@@ -233,7 +239,7 @@ impl Out<'_> {
 
     fn run(&mut self, r: &Run, base: &str) -> String {
         if r.pic.is_some() || r.file.is_some() {
-            return self.drawing(r.pic, r.file, r.w, r.h).unwrap_or_else(|| r#"<w:r><w:t>[图]</w:t></w:r>"#.to_string());
+            return self.drawing(r.pic, r.file, r.w, r.h, r.drop).unwrap_or_else(|| r#"<w:r><w:t>[图]</w:t></w:r>"#.to_string());
         }
         if r.t.is_empty() {
             return String::new();
@@ -448,7 +454,7 @@ pub fn write(doc: &Doc, options: &Options, pictures: &[Picture], files: &HashMap
             }
             Block::Hr {} => body.push_str(&para(&format!(r#"<w:pBdr><w:bottom w:val="{}" w:sz="8" w:space="1" w:color="{line}"/></w:pBdr>"#, if look.print { "single" } else { "dashed" }), "")),
             Block::Pic { pic, file, w, h } => {
-                let d = out.drawing(*pic, *file, *w, *h).unwrap_or_else(|| "<w:r><w:t>[图]</w:t></w:r>".into());
+                let d = out.drawing(*pic, *file, *w, *h, 0.0).unwrap_or_else(|| "<w:r><w:t>[图]</w:t></w:r>".into());
                 body.push_str(&para(r#"<w:jc w:val="center"/>"#, &d));
             }
             Block::Note { runs } => body.push_str(&para(r#"<w:pStyle w:val="Note"/>"#, &out.runs(runs, ""))),
@@ -572,7 +578,7 @@ mod tests {
                 {"k": "table", "rows": [[[], []]]},
                 {"k": "hr"},
                 {"k": "pic", "pic": 0, "w": 900, "h": 300},
-                {"k": "p", "runs": [{"t": "公式 "}, {"pic": 0, "w": 30, "h": 12}]},
+                {"k": "p", "runs": [{"t": "公式 "}, {"pic": 0, "w": 30, "h": 12, "drop": 3.5}]},
                 {"k": "note", "runs": [{"t": "1. 后来查了"}]}
             ]
         }))
@@ -605,6 +611,9 @@ mod tests {
                 }
             }
         }
+        // a formula hangs below the line as far as the page said; a picture of its own doesn't
+        assert_eq!(d.matches(r#"<w:rPr><w:position w:val="-7"/></w:rPr><w:drawing>"#).count(), 1);
+        assert_eq!(d.matches("<w:position").count(), 1);
         // a picture wider than the text is scaled to it (A4 − margins = 467 pt)
         assert!(d.contains(&format!("cx=\"{}\"", (9346.0 / 20.0 * 12_700.0f64).round() as i64)), "{d}");
         let rels = part(&bytes, "word/_rels/document.xml.rels");
