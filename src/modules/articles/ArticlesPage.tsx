@@ -28,7 +28,7 @@ import { usePageKeys } from "@/shared/panel";
 import { useSetting } from "@/shared/settings";
 import { Button, IconButton, PageHeader, Picked, SearchInput, Segmented } from "@/shared/ui";
 import { TagTree, type TagScope } from "@/modules/notes/TagTree";
-import { Unlock } from "@/modules/vault/Gate";
+import { Unlock, useOpenVault } from "@/modules/vault/Gate";
 import { VAULT_STATUS_KEY, useVaultStatus, vaultApi, type VaultStatus } from "@/modules/vault/api";
 import { articlesApi, listDate, oneKey, useArticle, useArticleMutations, useArticles, useArticlesOverview, useSimilarArticles, useTitles, type Article, type Filter, type Summary, type View } from "./api";
 import { ArticleEditor, type BarMode, type EditorHandle, type EditorProps, type Look2 } from "./Editor";
@@ -319,6 +319,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   const qc = useQueryClient();
   const toast = useToast();
   const [confirm, confirmDialog] = useConfirm();
+  const [openVault, vaultDialog] = useOpenVault();
   const m = useArticleMutations();
   const [look, setLook] = useLook();
   const [cols, setCols] = useSetting<Cols>("articles.cols", { t: 196, l: 300 }, isCols);
@@ -562,13 +563,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
           toast(what === "archive" ? "已归档" : "已放回全部笔记");
         }
         if (what === "lock" || what === "unlock") {
-          const status = await vaultApi.status();
-          if (status.state === "new") return toast("先在芝麻开门里设好主密码", "error");
-          if (status.state !== "open") {
-            const s = await vaultApi.unlockTouch().catch((e) => (toast(errorText(e), "error"), null));
-            if (!s || s.state !== "open") return;
-            void qc.invalidateQueries({ queryKey: VAULT_STATUS_KEY });
-          }
+          if (!(await openVault())) return;
           const changed = await m.lock.mutateAsync({ id: a.id, lock: what === "lock" });
           if (a.id === selRef.current) {
             qc.setQueryData(oneKey(a.id), changed);
@@ -850,6 +845,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
         )}
       </div>
       {confirmDialog}
+      {vaultDialog}
       {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
       {exporting && <ExportDialog target={exporting.target} label={exporting.label} onClose={() => setExporting(null)} />}
     </div>
