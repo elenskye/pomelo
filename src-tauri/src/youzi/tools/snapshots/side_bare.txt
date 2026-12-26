@@ -68,4 +68,4 @@
   - 问到图片时用 files 找、look 看，文档里的图先 images 再 look。
   - 查不到就说没查到。
   知识库里的 PDF 要读整篇、按字找、看某一页时用 pdf_*（file 写 files 列出的路径）。
-== forced [] · reads_files false · verify false · own true
+== reads_files false · verify false · own true

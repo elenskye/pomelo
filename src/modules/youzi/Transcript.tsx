@@ -14,8 +14,7 @@
 //   an edit the words fit several records lists them to pick one; long text shows its changes marked.
 //   取消 / 确认 once the reply is finished; confirming writes the ticked ones in one ⌘Z step. Afterwards
 //   each written item opens its record (已撤销 when it is gone or back to how it was), unticked ones are muted.
-// - Skills: a question that asked for some shows them (「/联网搜索」) above it; web
-//   sources (联网搜索, 书单 / 影单检索) open in the browser.
+// - Web sources (联网搜索, 书单 / 影单检索) open in the browser.
 // - `compact`: the 小窗's narrow column.
 // - Follows new text only while the reader is at the bottom (scrolling up stops it; ↓ comes back).
 // - Links open in the browser (Rust); code blocks copy; right-click a formula → 复制 LaTeX; a selection

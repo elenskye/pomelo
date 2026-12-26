@@ -39,7 +39,7 @@ struct Case {
 }
 
 fn ctx(files: bool, kb: bool, text: bool, pdf: bool) -> skills::Ctx {
-    skills::Ctx { files, kb, text, scheduled: false, pdf, tables: false, docs: false }
+    skills::Ctx { files, kb, text, pdf, tables: false, docs: false }
 }
 
 fn cases() -> Vec<Case> {
@@ -48,7 +48,7 @@ fn cases() -> Vec<Case> {
         plain("chat_cloud", true, Scene::Chat),
         Case { hidden: &["finance", "books", "rater", "seeker", "janitor", "list/1"], ..plain("chat_hidden", true, Scene::Chat) },
         Case { hidden: &["todo", "books", "films", "games", "drawing", "packing", "finance", "jobs", "notes", "articles", "days", "bookmarks", "list/1", "progress/2", "janitor", "rater", "seeker"], ..plain("chat_all_hidden", true, Scene::Chat) },
-        Case { situation: Situation { ctx: skills::Ctx { scheduled: true, ..ctx(false, false, false, false) }, ..Default::default() }, ..plain("scheduled", true, Scene::Scheduled) },
+        Case { situation: Situation::default(), ..plain("scheduled", true, Scene::Scheduled) },
         Case { situation: Situation { ctx: ctx(true, false, true, true), attachment_engines: vec!["txt".into(), "pdf".into()], ..Default::default() }, ..plain("chat_files", true, Scene::Chat) },
         // a Word document attached: Word 工具箱's reads preloaded, rest deferred
         Case { situation: Situation { ctx: skills::Ctx { docs: true, ..ctx(true, false, false, false) }, attachment_engines: vec!["word".into()], ..Default::default() }, ..plain("chat_docs", true, Scene::Chat) },
@@ -63,24 +63,24 @@ fn cases() -> Vec<Case> {
         // a picture attached, a recording attached: the engine's image_* and audio_* with the files skill
         Case { situation: Situation { ctx: ctx(true, false, false, false), attachment_engines: vec!["image".into()], ..Default::default() }, ..plain("chat_images", true, Scene::Chat) },
         Case { situation: Situation { ctx: ctx(true, false, false, false), attachment_engines: vec!["audio".into()], ..Default::default() }, ..plain("chat_audio", true, Scene::Chat) },
-        Case { situation: Situation { ctx: ctx(false, true, true, true), asked: vec![skills::WEB.into(), skills::BOOKS.into()], ..Default::default() }, ..plain("chat_kb_asked", true, Scene::Chat) },
+        Case { situation: Situation { ctx: ctx(false, true, true, true), ..Default::default() }, ..plain("chat_kb", true, Scene::Chat) },
         Case { situation: Situation { memo_groups: Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() }, ..plain("chat_main", true, Scene::Chat) },
         // 右侧小窗 TEMP on a module page: core resident + page's read/write preloaded + rest in directory
         Case { situation: Situation { temp: true, page: Some("todo".into()), ..Default::default() }, ..plain("chat_temp", true, Scene::Chat) },
         // 子对话 (2.0 P6): nothing ticked (查知识库 only, with a 知识库); some groups and 写记忆
-        Case { situation: Situation { ctx: ctx(false, true, false, false), groups: Some(vec![]), ..Default::default() }, ..plain("side_bare", true, Scene::Chat) },
+        Case { situation: Situation { ctx: ctx(false, true, false, false), ticked: Some(Ticked::default()), ..Default::default() }, ..plain("side_bare", true, Scene::Chat) },
         Case {
-            situation: Situation { groups: Some(vec![Group::Data, Group::Web, Group::Ask]), memo_groups: Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() },
+            situation: Situation { ticked: Some(vec![Group::Data, Group::Web, Group::Ask].into()), memo_groups: Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() },
             ..plain("side_some", true, Scene::Chat)
         },
         plain("record", true, Scene::Record),
         // Worker (2.0 P7): its files, reading like a 定时任务 (no one to ask)
-        Case { situation: Situation { ctx: skills::Ctx { scheduled: true, tables: true, ..ctx(true, false, true, true) }, attachment_engines: vec!["txt".into(), "pdf".into(), "excel".into()], ..Default::default() }, ..plain("worker", true, Scene::Worker) },
+        Case { situation: Situation { ctx: skills::Ctx { tables: true, ..ctx(true, false, true, true) }, attachment_engines: vec!["txt".into(), "pdf".into(), "excel".into()], ..Default::default() }, ..plain("worker", true, Scene::Worker) },
         plain("janitor_cloud", true, Scene::Janitor),
         Case { situation: Situation { unattended: true, ..Default::default() }, ..plain("janitor_unattended", true, Scene::Janitor) },
         Case { situation: Situation { ctx: ctx(true, true, false, true), attachment_engines: vec!["pdf".into()], ..Default::default() }, mode: Mode::Real, ..plain("real_no_keys", true, Scene::Chat) },
         Case {
-            situation: Situation { ctx: skills::Ctx { tables: true, ..ctx(true, true, false, true) }, asked: vec![skills::WEB.into()], attachment_engines: vec!["pdf".into(), "excel".into()], ..Default::default() },
+            situation: Situation { ctx: skills::Ctx { tables: true, ..ctx(true, true, false, true) }, attachment_engines: vec!["pdf".into(), "excel".into()], ..Default::default() },
             mode: Mode::Real,
             keys: &[skills::web::ACCOUNT, skills::enginekit::ID_ACCOUNT, skills::enginekit::KEY_ACCOUNT],
             ..plain("real_keys", true, Scene::Chat)
@@ -96,17 +96,16 @@ fn render(case: &Case, pomelo: &Connection, youzi: &Connection) -> String {
     let env = Env { mode: case.mode, keys: &keys };
     let access = access(pomelo, case.cloud, case.hidden);
     let Some(mut plan) = offer(youzi, env, &access, case.scene, &case.situation) else { return "(nothing offered)\n".into() };
-    with_writing(&mut plan, pomelo, &access, TODAY, case.scene, &case.situation);
+    with_writing(&mut plan, pomelo, &access, TODAY, case.scene);
     let data_part = if plan.own { String::new() } else { data::instructions(TODAY, &access, plan.verify) };
     let dir_defs: Vec<Value> = plan.deferred.iter().filter(|d| !matches!(load::name(d), skills::KB_TOOL | skills::files::TOOL | mine::TOOL)).cloned().collect();
     let dir_part = if dir_defs.is_empty() { String::new() } else { format!("== 目录\n{}\n", load::directory(&dir_defs)) };
     format!(
-        "== tools\n{}\n{dir_part}== 查数据\n{}\n== 记数据\n{}\n== 技能\n{}\n== forced {:?} · reads_files {} · verify {} · own {}\n",
+        "== tools\n{}\n{dir_part}== 查数据\n{}\n== 记数据\n{}\n== 技能\n{}\n== reads_files {} · verify {} · own {}\n",
         serde_json::to_string_pretty(&plan.tools).unwrap(),
         data_part,
         plan.writing,
         plan.skilled,
-        plan.forced,
         plan.reads_files,
         plan.verify,
         plan.own
@@ -123,7 +122,7 @@ fn offers_as_before() {
     let youzi = crate::youzi::store::tests::memory_db();
     let with_mine = crate::youzi::store::tests::memory_db();
     let id = mine::save(&with_mine, None, "---\nname: digest\ndescription: 回顾旧对话、核对书时用 talk_recall 和 pomelo_find_book\n---\n\n先 talk_recall，再 pomelo_find_book。", &["talk_recall".into(), "pomelo_find_book".into()]).unwrap();
-    mine::set(&with_mine, id, Some(true), Some(true)).unwrap();
+    mine::set(&with_mine, id, true).unwrap();
     let write = std::env::var_os("POMELO_SNAPSHOT_WRITE").is_some();
     let mut differ = vec![];
     for case in cases() {
@@ -165,7 +164,7 @@ fn the_chat_tool_set_fits_the_mock_window() {
         let env = Env { mode: case.mode, keys: &keys };
         let access = access(&pomelo, case.cloud, case.hidden);
         let mut plan = offer(&youzi, env, &access, case.scene, &case.situation).unwrap();
-        with_writing(&mut plan, &pomelo, &access, TODAY, case.scene, &case.situation);
+        with_writing(&mut plan, &pomelo, &access, TODAY, case.scene);
         let kept = estimate(&serde_json::to_string(&plan.tools).unwrap()) + 64 + reserve(MOCK_WINDOW);
         let left = MOCK_WINDOW - kept;
         let base = estimate(&[data::instructions(TODAY, &access, plan.verify), plan.writing.clone(), plan.skilled.clone()].concat()) + 1000;
@@ -197,7 +196,7 @@ fn main_tool_budget() {
     // 2. Main conversation + all 4 attachment kinds (3 reads preloaded each + pomelo_file = base + 13)
     let att_sit = Situation {
         memo_groups: memo.clone(),
-        ctx: skills::Ctx { files: true, kb: false, text: true, scheduled: false, pdf: true, tables: true, docs: true },
+        ctx: skills::Ctx { files: true, kb: false, text: true, pdf: true, tables: true, docs: true },
         attachment_engines: vec!["pdf".into(), "word".into(), "excel".into(), "txt".into()],
         ..Default::default()
     };
@@ -245,11 +244,10 @@ fn main_tool_budget() {
     for k in [skills::web::ACCOUNT, skills::enginekit::ID_ACCOUNT, skills::enginekit::KEY_ACCOUNT] {
         real_keys.save(k, "test").unwrap();
     }
-    let full_ctx = skills::Ctx { files: true, kb: true, text: true, scheduled: false, pdf: true, tables: true, docs: true };
+    let full_ctx = skills::Ctx { files: true, kb: true, text: true, pdf: true, tables: true, docs: true };
     let full_sit = Situation {
         memo_groups: memo.clone(),
         ctx: full_ctx,
-        asked: vec![skills::WEB.into()],
         attachment_engines: vec!["pdf".into(), "word".into(), "excel".into(), "txt".into()],
         ..Default::default()
     };
@@ -263,9 +261,9 @@ fn main_tool_budget() {
     eprintln!("main_full_loaded(real): {full_count} tools, {full_tokens} tokens");
 
     // Also report side_some and scheduled for visibility
-    let side_plan = offer(&youzi, env, &acc, Scene::Chat, &Situation { groups: Some(vec![Group::Data, Group::Web, Group::Ask]), memo_groups: memo.clone(), ..Default::default() }).unwrap();
+    let side_plan = offer(&youzi, env, &acc, Scene::Chat, &Situation { ticked: Some(vec![Group::Data, Group::Web, Group::Ask].into()), memo_groups: memo.clone(), ..Default::default() }).unwrap();
     eprintln!("side_some: {} tools, {} tokens", side_plan.tools.len(), estimate(&serde_json::to_string(&side_plan.tools).unwrap()));
-    let sched_plan = offer(&youzi, env, &acc, Scene::Scheduled, &Situation { ctx: skills::Ctx { scheduled: true, ..ctx(false, false, false, false) }, ..Default::default() }).unwrap();
+    let sched_plan = offer(&youzi, env, &acc, Scene::Scheduled, &Situation::default()).unwrap();
     eprintln!("scheduled: {} tools, {} tokens", sched_plan.tools.len(), estimate(&serde_json::to_string(&sched_plan.tools).unwrap()));
 
     // Per-tool single-item budgets and exemption lists (may only shrink, never grow)
@@ -420,11 +418,11 @@ fn ask_delegate_and_pdf_go_where_they_can_be_used() {
     let access = access(&pomelo, true, &[]);
     let names = |s: &Situation, scene: Scene| offer(&youzi, env, &access, scene, s).map(|p| p.tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_default();
     let has = |s: &Situation, scene: Scene, tool: &str| names(s, scene).iter().any(|t| t == tool);
-    // a 子对话 that ticked any group may ask (a cloud model); one that ticked none may not
-    assert!(has(&Situation { groups: Some(vec![Group::Web]), ..Default::default() }, Scene::Chat, ask::TOOL));
-    assert!(!has(&Situation { groups: Some(vec![]), ..Default::default() }, Scene::Chat, ask::TOOL));
+    // a 子对话 asks when it ticked 问我 (a cloud model)
+    assert!(has(&Situation { ticked: Some(vec![Group::Ask].into()), ..Default::default() }, Scene::Chat, ask::TOOL));
+    assert!(!has(&Situation { ticked: Some(vec![Group::Web].into()), ..Default::default() }, Scene::Chat, ask::TOOL));
     let local = super::data::Access { cloud: false, ..access.clone() };
-    assert!(!offer(&youzi, env, &local, Scene::Chat, &Situation { groups: Some(vec![Group::Web]), ..Default::default() }).unwrap().tools.iter().any(|t| t["function"]["name"] == ask::TOOL));
+    assert!(!offer(&youzi, env, &local, Scene::Chat, &Situation { ticked: Some(vec![Group::Ask].into()), ..Default::default() }).is_some_and(|p| p.tools.iter().any(|t| t["function"]["name"] == ask::TOOL)));
     // the main conversation delegates; a 临时会话 doesn't
     assert!(has(&Situation::default(), Scene::Chat, super::super::delegate::TOOL));
     assert!(!has(&Situation { temp: true, ..Default::default() }, Scene::Chat, super::super::delegate::TOOL));
@@ -434,16 +432,15 @@ fn ask_delegate_and_pdf_go_where_they_can_be_used() {
     // Worker handed a PDF reads it with the PDF 工具箱 (a 定时任务 doesn't get it)
     let pdf = [skills::files::Material { artifact: 7, name: "论文.pdf".into() }];
     assert!(offers_pdf(true, true, false, &pdf) && !offers_pdf(true, false, false, &pdf) && !offers_pdf(true, true, false, &[]));
-    let worker = Situation { ctx: skills::Ctx { scheduled: true, ..ctx(true, false, false, offers_pdf(true, true, false, &pdf)) }, attachment_engines: vec!["pdf".into()], ..Default::default() };
+    let worker = Situation { ctx: ctx(true, false, false, offers_pdf(true, true, false, &pdf)), attachment_engines: vec!["pdf".into()], ..Default::default() };
     let got = names(&worker, Scene::Worker);
     assert!(got.iter().any(|t| t == "pdf_read") && got.iter().all(|t| !skills::enginekit::metered(t) || t == skills::web::TOOL), "{got:?}");
 }
 
-/// 2.0 P8: a skill of mine brings the tools it ticked only when it's in use (asked for, or automatic), even in a
-/// 子对话 that ticked none of their groups; a built-in skill's tool comes with that skill. One that ticked the old
-/// pomelo_web_search gets the engine's web_tavily.
+/// A skill of mine brings the tools it ticked, in a 子对话 only when that ticked the skill (not their 技能 too); a built-in
+/// skill's tool comes with that skill. One that ticked the old pomelo_web_search gets the engine's web_tavily.
 #[test]
-fn my_skill_brings_its_tools_when_asked_for() {
+fn my_skill_brings_its_tools() {
     let pomelo = pomelo();
     let youzi = crate::youzi::store::tests::memory_db();
     let keys = KeyStore::memory();
@@ -451,20 +448,67 @@ fn my_skill_brings_its_tools_when_asked_for() {
     let access = access(&pomelo, true, &[]);
     let names = |s: &Situation, scene: Scene| offer(&youzi, env, &access, scene, s).map(|p| (p.tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect::<Vec<_>>(), p.skilled)).unwrap_or_default();
     let id = mine::save(&youzi, None, "---\nname: digest\ndescription: 回顾旧对话时用\n---\n\n先翻旧对话，再上网核对。", &[super::super::recall::TOOL.into(), skills::web::OLD_TOOL.into()]).unwrap();
-    let side = Situation { groups: Some(vec![]), ..Default::default() };
+    let side = Situation { ticked: Some(Ticked::default()), ..Default::default() };
     let (tools, skilled) = names(&side, Scene::Chat);
     assert!(!tools.iter().any(|t| t == super::super::recall::TOOL || t == skills::web::TOOL || t == mine::TOOL), "{tools:?}");
     assert!(!skilled.contains("digest"));
-    let asked = Situation { asked: vec![format!("{}{id}", mine::PREFIX)], ..side.clone() };
-    let (tools, skilled) = names(&asked, Scene::Chat);
+    let ticked = Situation { ticked: Some(Ticked { groups: vec![], mine: vec![id] }), ..Default::default() };
+    let (tools, skilled) = names(&ticked, Scene::Chat);
     assert!([super::super::recall::TOOL, skills::web::TOOL, mine::TOOL].iter().all(|n| tools.iter().any(|t| t == n)), "{tools:?}");
-    assert!(skilled.contains("/digest：回顾旧对话时用") && skilled.contains("先翻旧对话，再上网核对。") && !skilled.contains("要求用「general-web-search」"), "{skilled}");
-    // a 定时任务 only gets the automatic ones (and only the tools it may have)
-    assert!(!names(&Situation::default(), Scene::Scheduled).0.iter().any(|t| t == mine::TOOL));
-    mine::set(&youzi, id, None, Some(true)).unwrap();
+    assert!(skilled.contains("- digest：回顾旧对话时用") && !skilled.contains("先翻旧对话"), "{skilled}");
+    // a 定时任务 only gets the tools it may have
     let (tools, skilled) = names(&Situation::default(), Scene::Scheduled);
     assert!(tools.iter().any(|t| t == mine::TOOL) && tools.iter().any(|t| t == skills::web::TOOL) && !tools.iter().any(|t| t == super::super::recall::TOOL), "{tools:?}");
-    assert!(skilled.contains("/digest") && !skilled.contains("先翻旧对话"), "{skilled}");
+    assert!(skilled.contains("- digest："), "{skilled}");
+    // off: nowhere
+    mine::set(&youzi, id, false).unwrap();
+    assert!(!names(&ticked, Scene::Chat).0.iter().any(|t| t == mine::TOOL));
+}
+
+/// Each 技能 switched off takes its tools (and only its) out of a reply; a 子对话 gets what it ticked, whatever the scene has.
+#[test]
+fn a_switch_takes_its_tools_away() {
+    let pomelo = pomelo();
+    let youzi = crate::youzi::store::tests::memory_db();
+    let keys = KeyStore::memory();
+    let env = Env { mode: Mode::Mock, keys: &keys };
+    let access = access(&pomelo, true, &[]);
+    let all = |s: &Situation| -> Vec<String> {
+        let p = offer(&youzi, env, &access, Scene::Chat, s).unwrap();
+        p.tools.iter().chain(&p.deferred).map(|t| load::name(t).to_string()).collect()
+    };
+    let group_of = |n: &str| spec_of(n).map(|s| s.group).unwrap_or_else(|| skill_group(enginekit::skill_of(n)));
+    let full = Situation {
+        ctx: skills::Ctx { files: true, kb: true, text: true, pdf: true, tables: true, docs: true },
+        memo_groups: Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec()),
+        attachment_engines: ["pdf", "word", "excel", "txt", "ppt", "image", "audio"].map(String::from).to_vec(),
+        ..Default::default()
+    };
+    let before = all(&full);
+    for g in GROUPS {
+        assert!(before.iter().any(|n| group_of(n) == g), "{} has no tool", g.label());
+        skills::set_on(&youzi, g.key(), false).unwrap();
+        let now = all(&full);
+        assert_eq!(now, before.iter().filter(|n| group_of(n) != g).cloned().collect::<Vec<_>>(), "{}", g.label());
+        skills::set_on(&youzi, g.key(), true).unwrap();
+    }
+    for g in SIDE_GROUPS {
+        let got = all(&Situation { ticked: Some(vec![g].into()), memo_groups: None, ..full.clone() });
+        assert!(got.iter().any(|n| group_of(n) == g) && got.iter().all(|n| [g, Group::Kb, Group::Mine].contains(&group_of(n))), "{}: {got:?}", g.label());
+    }
+}
+
+/// What a 子对话 ticked before 2.2.2 is today's 技能.
+#[test]
+fn old_ticks_are_today_s() {
+    let t = |ks: &[&str]| ticks(&ks.iter().map(|k| k.to_string()).collect::<Vec<_>>()).join(" ");
+    assert_eq!(t(&["data", "write", "search", "web", "files", "schedule", "open", "ask"]), SIDE_GROUPS.map(|g| g.key()).join(" "));
+    assert_eq!(t(&["web"]), "ask works online");
+    assert_eq!(t(&["online", "my:3", "side", "memory", "records", "my:3", "my:x"]), "records online my:3");
+    assert_eq!(t(&[]), "");
+    for (old, _) in OLD_TICKS {
+        assert!(Group::of_key(old).is_none(), "{old}");
+    }
 }
 
 /// 2.1.4: the old names in one table. A call, a tick of 我的技能, a card and what I wrote under an old name are today's;
@@ -514,13 +558,14 @@ fn old_names_are_today_s() {
     // 我的技能: an old tick is today's tool (once), what I wrote reaches the model with today's names
     let one = mine::save(&c, None, "---\nname: write\ndescription: 记账\n---\n\n用 pomelo_add_entry。", &[act::ADD_ENTRY.into()]).unwrap();
     c.execute("UPDATE my_skills SET tools = ?1 WHERE id = ?2", rusqlite::params![r#"["pomelo_add_entry"]"#, one]).unwrap();
-    assert_eq!(mine::get(&c, one).unwrap().unwrap().tools, ["pomelo_write_entry"]);
+    let get = |id| mine::list(&c).unwrap().into_iter().find(|m| m.id == id);
+    assert_eq!(get(one).unwrap().tools, ["pomelo_write_entry"]);
     let id = mine::save(&c, None, "---\nname: memo\ndescription: 用 memory_add 记\n---\n\n先 memory_find，再 memory_add。", &["memory_find".into(), "memory_add".into()]).unwrap();
-    let m = mine::get(&c, id).unwrap().unwrap();
+    let m = get(id).unwrap();
     assert_eq!(m.tools, [super::super::memory::TOOL]);
-    let text = mine::instructions(std::slice::from_ref(&m), &[m.key()]);
-    assert!(text.contains("用 pomelo_memory（action=add） 记") && text.contains("先 pomelo_memory（action=find），再 pomelo_memory（action=add）。"), "{text}");
-    assert!(mine::read(std::slice::from_ref(&m), r#"{"name":"memo"}"#).contains("pomelo_memory（action=find）"));
+    let text = mine::instructions(std::slice::from_ref(&m));
+    assert!(text.contains("用 pomelo_memory（action=add） 记"), "{text}");
+    assert!(mine::read(std::slice::from_ref(&m), r#"{"name":"memo"}"#).contains("先 pomelo_memory（action=find），再 pomelo_memory（action=add）。"));
 }
 
 /// Where nothing may be written (定时任务, Worker, DevJanitor, a 子对话 without 写记忆), the merged tools that write
@@ -535,10 +580,10 @@ fn read_only_places_get_no_writing_action() {
     let groups = Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec());
     let writing = [super::super::memory::TOOL, super::super::own::SCHEDULE, skills::qbank::TOOL, act::side::TOOL];
     for (scene, s) in [
-        (Scene::Scheduled, Situation { ctx: skills::Ctx { scheduled: true, ..Default::default() }, ..Default::default() }),
+        (Scene::Scheduled, Situation::default()),
         (Scene::Worker, Situation { unattended: true, ..Default::default() }),
         (Scene::Janitor, Situation::default()),
-        (Scene::Chat, Situation { groups: Some(vec![Group::Data, Group::Web]), ..Default::default() }),
+        (Scene::Chat, Situation { ticked: Some(vec![Group::Data, Group::Web].into()), ..Default::default() }),
     ] {
         let plan = offer(&youzi, env, &access, scene, &s).unwrap_or_default();
         let got: Vec<&str> = plan.tools.iter().chain(&plan.deferred).map(load::name).collect();

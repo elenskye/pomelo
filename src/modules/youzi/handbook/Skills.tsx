@@ -1,7 +1,7 @@
-// 手册 → 技能: the skills (rules in Rust skills/). Left the list, right the
-// chosen one: what it does and sends (its flow, FlowChart.tsx), 启用 / 自动用, its keys (keychain only: shown as 已保存, never
-// read back). Each built-in has a SKILL.md (the 手册 prompt `skill.<key>`: what the model is told of it, mine to
-// change); 我的 are my own skills — a SKILL.md and the tools it ticks, 启用 / 自动用 like the others, 「/名字」 to ask for one.
+// 手册 → 技能: what 柚子 can do (rules in Rust skills/, tools/mod.rs `Group`), 内置 and 插件 (the engine's, outside services,
+// mine). Left the list, right the chosen one: its one switch (on: used when a question needs it), its keys (keychain only:
+// shown as 已保存, never read back), its tools (Tools.tsx), and for each SKILL.md it has the flow (FlowChart.tsx) and the
+// text (the 手册 prompt `skill.<key>`, mine to change). One of mine: its SKILL.md and the tools it ticks.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "@/shared/icons";
@@ -11,12 +11,14 @@ import { Button, IconButton, Picked, Switch, TextInput } from "@/shared/ui";
 import { SKILLS_KEY, youziApi, useHandbook, useSkills, type Skill, type SkillKey } from "../api";
 import { FlowChart } from "../FlowChart";
 import { Pick } from "../SideSetup";
+import { inYouziBook } from "./nav";
 import { PromptBody } from "./PromptEdit";
+import { ToolDialog, ToolRow } from "./Tools";
 
 /** A new skill's SKILL.md: the front matter only (Rust mine.rs wants both fields filled). */
 const NEW_SKILL = "---\nname: my-skill\ndescription: 新技能\n---\n";
 
-/** 手册 → 技能: the skills on the left (内置, 我的), the chosen one on the right. */
+/** 手册 → 技能: the list on the left (内置, 插件), the chosen one on the right. */
 export function SkillsChapter() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -44,82 +46,93 @@ export function SkillsChapter() {
       </button>
     );
   };
-  const mine = skills.filter((s) => s.mine);
   return (
     <div className="flex min-h-0 flex-1 rounded-card border bg-card">
       <nav aria-label="技能" className="side-list flex w-56 shrink-0 flex-col p-3">
-        <div className="flex justify-end pb-1">
-          <IconButton label="新增" onClick={create}>
-            <Plus size={14} />
-          </IconButton>
-        </div>
-        <div className="-m-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1">
-          {mine.length > 0 && <p className="px-3 pb-0.5 text-xs text-muted-foreground">内置</p>}
-          {skills.filter((s) => !s.mine).map(row)}
-          {mine.length > 0 && <p className="px-3 pt-3 pb-0.5 text-xs text-muted-foreground">我的</p>}
-          {mine.map(row)}
+        <div className="-m-1 min-h-0 flex-1 space-y-0.5 overflow-x-hidden overflow-y-auto p-1">
+          <p className="px-3 pb-0.5 text-xs text-muted-foreground">内置</p>
+          {skills.filter((s) => !s.plugin).map(row)}
+          <div className="flex items-center justify-between pt-3 pb-0.5 pl-3">
+            <span className="text-xs text-muted-foreground">插件</span>
+            <IconButton label="新增" onClick={create}>
+              <Plus size={14} />
+            </IconButton>
+          </div>
+          {skills.filter((s) => s.plugin).map(row)}
         </div>
       </nav>
       <div className="flex min-w-0 flex-1 flex-col px-6 py-5">
-        <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">{shown && (shown.mine ? <MySkillPane key={shown.key} skill={shown} onDeleted={() => setChosen(null)} /> : <SkillPane skill={shown} />)}</div>
+        <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">{shown && (shown.mine ? <MySkillPane key={shown.key} skill={shown} onDeleted={() => setChosen(null)} /> : <SkillPane key={shown.key} skill={shown} />)}</div>
       </div>
     </div>
   );
 }
 
-function Switches(props: { skill: Skill }) {
+/** Its name and switch. */
+function Head(props: { skill: Skill }) {
   const s = props.skill;
   const qc = useQueryClient();
   const toast = useToast();
-  const set = (p: { enabled?: boolean; auto?: boolean }) =>
-    void youziApi.skillSet(s.key, p.enabled ?? null, p.auto ?? null).then(
+  const set = (enabled: boolean) =>
+    void youziApi.skillSet(s.key, enabled).then(
       (list) => qc.setQueryData(SKILLS_KEY, list),
       (e) => toast(errorText(e), "error"),
     );
   return (
-    <div className="flex flex-col gap-2.5 border-t pt-4">
-      <label className="flex items-center justify-between gap-4">
-        <span>启用</span>
-        <Switch label="启用" checked={s.enabled} onChange={(v) => set({ enabled: v })} />
-      </label>
-      <label className={`flex items-center justify-between gap-4 ${s.enabled ? "" : "opacity-50"}`}>
-        <span>自动用</span>
-        <Switch label="自动用" checked={s.auto} onChange={(v) => s.enabled && set({ auto: v })} />
-      </label>
+    <div className="flex items-center gap-3">
+      <p className="text-base font-bold">{s.name}</p>
+      {s.problem && <span className="text-xs text-destructive">{s.problem}</span>}
+      <span className="flex-1" />
+      <Switch label="启用" checked={s.enabled} onChange={set} />
     </div>
   );
 }
+
+const LOAD_ORDER: Record<string, number> = { 常驻: 0, 预带: 1, 按需: 2 };
 
 function SkillPane(props: { skill: Skill }) {
   const s = props.skill;
-  const md = useHandbook().data?.prompts.find((p) => p.key === `skill.${s.key}`);
+  const book = useHandbook().data;
+  const [open, setOpen] = useState<string | null>(null);
+  const tools = (book?.tools ?? [])
+    .filter((t) => t.group === s.name && inYouziBook.tool(t.who))
+    .sort((a, b) => (LOAD_ORDER[a.loading ?? ""] ?? 3) - (LOAD_ORDER[b.loading ?? ""] ?? 3));
+  const shown = tools.find((t) => t.name === open);
   return (
-    <div className="flex flex-col gap-4 text-sm">
-      <div className="flex items-baseline gap-2">
-        <p className="text-base font-bold">{s.name}</p>
-        <span className="rounded-control bg-muted px-1.5 text-xs text-muted-foreground">{s.command}</span>
-        {s.problem && <span className="text-xs text-destructive">{s.problem}</span>}
-      </div>
-      <FlowChart flow={s.flow} />
-      <div className="flex max-w-lg flex-col gap-4">
-        <ul className="list-disc space-y-1 pl-5 leading-relaxed">{s.features.map((f) => <li key={f}>{f}</li>)}</ul>
-        <Switches skill={s} />
-        {s.usesContact && <ContactField value={s.contact} />}
-        {s.keys.map((k) => (
-          <KeyField key={k.account} spec={k} />
-        ))}
-      </div>
-      {md && (
-        <div className="flex max-w-2xl flex-col gap-1.5 border-t pt-4">
-          <span className="text-xs text-muted-foreground">SKILL.md</span>
-          <PromptBody prompt={md} />
+    <div className="flex max-w-3xl flex-col gap-4 text-sm">
+      <Head skill={s} />
+      {s.usesContact && <ContactField value={s.contact} />}
+      {s.keys.map((k) => (
+        <KeyField key={k.account} spec={k} />
+      ))}
+      {tools.length > 0 && (
+        <div className="border-t pt-2">
+          {tools.map((t) => (
+            <ToolRow key={t.name} tool={t} onOpen={() => setOpen(t.name)} />
+          ))}
         </div>
       )}
+      {s.parts.map((p) => {
+        const md = book?.prompts.find((x) => x.key === `skill.${p.key}`);
+        return (
+          <div key={p.key} className="flex flex-col gap-4 border-t pt-4">
+            {s.parts.length > 1 && <p className="font-bold">{p.name}</p>}
+            <FlowChart flow={p.flow} />
+            {md && (
+              <div className="flex max-w-2xl flex-col gap-1.5">
+                <span className="text-xs text-muted-foreground">SKILL.md</span>
+                <PromptBody prompt={md} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {shown && <ToolDialog tool={shown} onClose={() => setOpen(null)} />}
     </div>
   );
 }
 
-/** One of mine: SKILL.md (saved when it loses focus), the tools it ticks, 启用 / 自动用, delete. */
+/** One of mine: SKILL.md (saved when it loses focus), the tools it ticks, its switch, delete. */
 function MySkillPane(props: { skill: Skill; onDeleted: () => void }) {
   const s = props.skill;
   const mine = s.mine!;
@@ -167,11 +180,8 @@ function MySkillPane(props: { skill: Skill; onDeleted: () => void }) {
   };
   const toggle = (name: string) => save(text ?? mine.skill, mine.tools.includes(name) ? mine.tools.filter((t) => t !== name) : [...mine.tools, name]);
   return (
-    <div className="flex flex-col gap-4 text-sm">
-      <div className="flex items-center gap-2">
-        <p className="text-base font-bold">{s.name}</p>
-        <span className="rounded-control bg-muted px-1.5 text-xs text-muted-foreground">{s.command}</span>
-      </div>
+    <div className="flex max-w-3xl flex-col gap-4 text-sm">
+      <Head skill={s} />
       <MdField
         label="SKILL.md"
         rows={12}
@@ -187,7 +197,7 @@ function MySkillPane(props: { skill: Skill; onDeleted: () => void }) {
         <span className="text-xs text-muted-foreground">工具</span>
         {groups.map((g) => (
           <div key={g} className="flex flex-wrap items-center gap-1.5">
-            <span className="w-20 shrink-0 text-xs text-muted-foreground">{g}</span>
+            <span className="w-28 shrink-0 text-xs text-muted-foreground">{g}</span>
             {tools
               .filter((t) => t.group === g)
               .map((t) => {
@@ -196,9 +206,6 @@ function MySkillPane(props: { skill: Skill; onDeleted: () => void }) {
               })}
           </div>
         ))}
-      </div>
-      <div className="max-w-lg">
-        <Switches skill={s} />
       </div>
       <div className="flex">
         <Button variant="ghost-danger" onClick={() => void remove()}>

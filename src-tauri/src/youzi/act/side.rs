@@ -10,7 +10,8 @@ use crate::youzi::data::Answer;
 use crate::youzi::knowledge;
 use crate::youzi::library::{self, Setup};
 use crate::youzi::profiles;
-use crate::youzi::tools::{Group, SIDE_GROUPS};
+use crate::youzi::skills::mine;
+use crate::youzi::tools::SIDE_GROUPS;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -34,7 +35,7 @@ pub fn definition() -> Value {
     let groups: Vec<&str> = SIDE_GROUPS.iter().map(|g| g.label()).collect();
     json!({ "type": "function", "function": {
         "name": TOOL,
-        "description": "提议开一个子对话（放进确认卡片，我可以改了再开）：一个专门做一件事的对话，比如练口语、改简历。新开的什么都不带：要它像柚子一样说话、读写记忆本、用工具、查知识库，就写出来。可以从一个子对话模板开（template 写模板名），写了的参数盖过模板。",
+        "description": "提议开一个子对话（放进确认卡片，我可以改了再开）：一个专门做一件事的对话，比如练口语、改简历。新开的什么都不带：要它像柚子一样说话、读写记忆本、用技能、查知识库，就写出来。可以从一个子对话模板开（template 写模板名），写了的参数盖过模板。",
         "parameters": { "type": "object", "properties": {
             "name": { "type": "string", "description": "子对话的名字，几个字" },
             "prompt": { "type": "string", "description": "它的提示词：扮演谁、做什么、怎么回答" },
@@ -42,7 +43,7 @@ pub fn definition() -> Value {
             "persona": { "type": "boolean", "description": "带柚子的人格" },
             "memo_read": { "type": "boolean", "description": "读记忆本里常驻的" },
             "memo_write": { "type": "boolean", "description": "能往记忆本里记" },
-            "tools": { "type": "array", "items": { "type": "string", "enum": groups }, "description": "能用的工具" },
+            "tools": { "type": "array", "items": { "type": "string", "enum": groups }, "description": "能用的技能" },
             "libraries": { "type": "array", "items": { "type": "string" }, "description": "能查的知识库：库的名字（Inbox 本来就能查）" },
             "replace": { "type": "string", "description": super::REPLACE },
         }, "required": ["name"] },
@@ -82,7 +83,7 @@ pub fn prepare(conn: &Connection, args: &Value) -> Result<(Item, String, Vec<Fie
     if let Some(list) = args["tools"].as_array() {
         let said: Vec<&str> = list.iter().filter_map(Value::as_str).map(str::trim).collect();
         if let Some(bad) = said.iter().find(|w| !SIDE_GROUPS.iter().any(|g| g.label() == **w || g.key() == **w)) {
-            return Err(format!("没有「{bad}」这组工具，能用的：{}", SIDE_GROUPS.iter().map(|g| g.label()).collect::<Vec<_>>().join("、")));
+            return Err(format!("没有「{bad}」这个技能，能用的：{}", SIDE_GROUPS.iter().map(|g| g.label()).collect::<Vec<_>>().join("、")));
         }
         s.tools = SIDE_GROUPS.iter().filter(|g| said.iter().any(|w| *w == g.label() || *w == g.key())).map(|g| g.key().to_string()).collect();
     }
@@ -125,9 +126,11 @@ pub fn fields(conn: &Connection, item: &Item) -> Result<Vec<Field>, String> {
     if !on.is_empty() {
         out.push(line("开着", on.join("、"), false));
     }
-    let groups: Vec<&str> = s.groups().into_iter().map(Group::label).collect();
-    if !groups.is_empty() {
-        out.push(line("工具", groups.join("、"), false));
+    let ticked = s.ticked();
+    let mut names: Vec<String> = ticked.groups.into_iter().map(|g| g.label().to_string()).collect();
+    names.extend(mine::list(conn)?.into_iter().filter(|m| ticked.mine.contains(&m.id)).map(|m| m.name));
+    if !names.is_empty() {
+        out.push(line("技能", names.join("、"), false));
     }
     if !s.libraries.is_empty() {
         let all = knowledge::libraries(conn)?;

@@ -56,4 +56,4 @@
 
 == 技能
 
-== forced [] · reads_files false · verify false · own false
+== reads_files false · verify false · own false

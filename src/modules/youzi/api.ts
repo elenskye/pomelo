@@ -85,21 +85,10 @@ export type Ask = { id: number; runId: number; questions: AskQuestion[]; answers
 
 type YouziInfo = { mode: Mode; dbPath: string; filesDir: string; schemaVersion: number | null; error: string | null };
 
-/** What a 子对话 (or its template) is set up with (Rust library.rs `Setup`): the three switches, the tool groups
- * ticked (`SIDE_GROUPS` keys), the 知识库 chosen (the Inbox is searched anyway), its 预设 (null = 柚子现在选的). */
+/** What a 子对话 (or its template) is set up with (Rust library.rs `Setup`): the three switches, the 技能
+ * ticked (`Skill.key`), the 知识库 chosen (the Inbox is searched anyway), its 预设 (null = 柚子现在选的). */
 export type SideSetup = { persona: boolean; memoRead: boolean; memoWrite: boolean; tools: string[]; libraries: number[]; profile: string | null };
 export const NO_SETUP: SideSetup = { persona: false, memoRead: false, memoWrite: false, tools: [], libraries: [], profile: null };
-/** The tool groups a 子对话 can tick (Rust tools/mod.rs `SIDE_GROUPS`). */
-export const SIDE_GROUPS: readonly { key: string; label: string }[] = [
-  { key: "data", label: "查数据" },
-  { key: "write", label: "记和改" },
-  { key: "search", label: "搜索和回想" },
-  { key: "web", label: "联网" },
-  { key: "files", label: "文件和工具箱" },
-  { key: "schedule", label: "定时任务" },
-  { key: "open", label: "打开页面" },
-  { key: "ask", label: "问我" },
-];
 /** A 子对话 (Rust library.rs): its own prompt and setup; `used`: talked in; `unseen`: what a 定时任务 wrote, not seen yet. */
 export type SideRow = { id: number; title: string; icon: string | null; prompt: string; private: boolean; updatedAt: string; used: boolean; setup: SideSetup; unseen: number };
 /** What a new 子对话 can start from (手册 → 子对话模板). */
@@ -174,8 +163,6 @@ export type ChatMessage = {
   card?: Card | null;
   /** Questions asked in the 小窗: the page they went with. */
   page: Query | null;
-  /** Questions: the skills they asked for (「/书单检索」, 联网), as names. */
-  skills?: string[];
   /** Older questions: the file they picked to change (改文件 before the 工具箱). */
   editFile?: EditTarget | null;
   /** Replies: the changes they proposed to it (work.rs). */
@@ -318,10 +305,9 @@ export const youziApi = {
   keyRemove: (service: Service) => invoke<void>("youzi_cloud_key_remove", { service }),
   ...handbookApi,
   messages: (sessionId: number) => invoke<ChatMessage[]>("youzi_messages", { sessionId }),
-  /** Returns at once; the reply arrives on `onEvent` (deltas, then one `done`). `page`: the page it is asked on (the 小窗);
-   *  `skills`: what the question asks for (「/书单检索」, 联网; keys). */
-  send: (sessionId: number, text: string, extras: Extras, page: PageContextPayload | null, skills: string[], onEvent: (e: StreamEvent) => void) =>
-    invoke<Sent>("youzi_send", { sessionId, text, ...extras, page, skills, onEvent: channel(onEvent) }),
+  /** Returns at once; the reply arrives on `onEvent` (deltas, then one `done`). `page`: the page it is asked on (the 小窗). */
+  send: (sessionId: number, text: string, extras: Extras, page: PageContextPayload | null, onEvent: (e: StreamEvent) => void) =>
+    invoke<Sent>("youzi_send", { sessionId, text, ...extras, page, onEvent: channel(onEvent) }),
   // ---- The main conversation, the queue, 子对话, temp sessions, the persona ----
   main: () => invoke<MainInfo>("youzi_main"),
   /** A page of messages ending before `before` (null: the end). */

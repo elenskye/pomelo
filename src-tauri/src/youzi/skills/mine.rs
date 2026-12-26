@@ -1,10 +1,10 @@
 //! My own skills (手册 → 技能 → 我的; youzi.db `my_skills`). Rules:
 //! - A skill is a SKILL.md (front matter `name`, `description`, then the body: how to do it) and the tools it ticks.
-//!   `name` is what 「/名字」 calls: letters, digits, - and _ (any script), at most 40, unique among mine and the
-//!   built-ins' names. Keys are `my:<id>` (what a question asks for, the switches).
-//! - In use in a reply (conversations and 定时任务, tools/mod.rs `offer`): on, and automatic or asked for (a 定时任务 has no one
-//!   to ask: only automatic ones). Its description always goes along; the body only when asked for (in the system
-//!   message) or read with `pomelo_skill`. Its ticked tools are offered while it's in use, as far as the scene has them
+//!   `name`: letters, digits, - and _ (any script), at most 40, unique among mine and the built-ins' names. Keys are
+//!   `my:<id>` (the switches, a 子对话's ticks).
+//! - In use in a reply (conversations and 定时任务, tools/mod.rs `offer`): the ones on, in a 子对话 the ones it ticked. Its
+//!   description always goes along, the body only read with `pomelo_skill`. (The `auto` column is from before 2.2.2, when one
+//!   could wait for 「/名字」: no longer read.) Its ticked tools are offered while it's in use, as far as the scene has them
 //!   (a 子对话 needn't tick their groups); a tool of a built-in skill comes as that skill does (on, its keys).
 //! - Saving, switching and deleting are one ⌘Z step each; in the data file from format 48.
 //! - A tool ticked before it was renamed or merged (tools/mod.rs `LEGACY`: pomelo_web_search → the engine's web_tavily,
@@ -35,7 +35,6 @@ pub struct Mine {
     pub skill: String,
     pub tools: Vec<String>,
     pub enabled: bool,
-    pub auto: bool,
 }
 
 impl Mine {
@@ -79,17 +78,13 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Mine> {
             now.push(t);
         }
     }
-    Ok(Mine { id: r.get(0)?, name, description, body, skill, tools: now, enabled: r.get(4)?, auto: r.get(5)? })
+    Ok(Mine { id: r.get(0)?, name, description, body, skill, tools: now, enabled: r.get(4)? })
 }
 
 pub fn list(conn: &Connection) -> Result<Vec<Mine>, String> {
-    let mut st = conn.prepare("SELECT id, name, skill, tools, enabled, auto FROM my_skills ORDER BY sort_order, id").map_err(err)?;
+    let mut st = conn.prepare("SELECT id, name, skill, tools, enabled FROM my_skills ORDER BY sort_order, id").map_err(err)?;
     let rows = st.query_map([], row).map_err(err)?;
     rows.collect::<Result<_, _>>().map_err(err)
-}
-
-pub fn get(conn: &Connection, id: i64) -> Result<Option<Mine>, String> {
-    conn.query_row("SELECT id, name, skill, tools, enabled, auto FROM my_skills WHERE id = ?1", [id], row).optional().map_err(err)
 }
 
 /// The tools a skill may tick: a conversation's (the 手册 lists them), not 问我 and not its own reader.
@@ -136,8 +131,8 @@ pub fn save(conn: &Connection, id: Option<i64>, md: &str, tools: &[String]) -> R
     }
 }
 
-pub fn set(conn: &Connection, id: i64, enabled: Option<bool>, auto: Option<bool>) -> Result<(), String> {
-    let n = conn.execute("UPDATE my_skills SET enabled = COALESCE(?2, enabled), auto = COALESCE(?3, auto) WHERE id = ?1", params![id, enabled, auto]).map_err(err)?;
+pub fn set(conn: &Connection, id: i64, enabled: bool) -> Result<(), String> {
+    let n = conn.execute("UPDATE my_skills SET enabled = ?2 WHERE id = ?1", params![id, enabled]).map_err(err)?;
     if n == 0 {
         return Err("这个技能已经删掉了".into());
     }
@@ -145,57 +140,75 @@ pub fn set(conn: &Connection, id: i64, enabled: Option<bool>, auto: Option<bool>
 }
 
 pub fn delete(conn: &Connection, id: i64) -> Result<(), String> {
-    conn.execute("DELETE FROM my_skills WHERE id = ?1", [id]).map(|_| ()).map_err(err)
-}
-
-/// Replaces them all (import): name, SKILL.md, tools, enabled, auto, in order. Tools no longer there are dropped.
-pub fn replace(conn: &Connection, all: &[(String, Vec<String>, bool, bool)]) -> Result<(), String> {
-    conn.execute("DELETE FROM my_skills", []).map_err(err)?;
-    for (md, tools, enabled, auto) in all {
-        let tools: Vec<String> = tools.iter().map(|t| super::super::tools::current(t).to_string()).filter(|t| tickable(t)).collect();
-        let id = save(conn, None, md, &tools)?;
-        set(conn, id, Some(*enabled), Some(*auto))?;
+    conn.execute("DELETE FROM my_skills WHERE id = ?1", [id]).map_err(err)?;
+    // no 子对话 or template keeps its tick (a later skill may get the id)
+    let key = format!("{PREFIX}{id}");
+    for table in ["sessions", "side_templates"] {
+        conn.execute(&format!("UPDATE {table} SET tool_groups = (SELECT json_group_array(value) FROM json_each({table}.tool_groups) WHERE value <> ?1) WHERE EXISTS (SELECT 1 FROM json_each({table}.tool_groups) WHERE value = ?1)"), [&key]).map_err(err)?;
     }
     Ok(())
 }
 
-/// The ones in use this reply: on, and automatic or asked for (`asked`: keys); `scheduled`: automatic ones only.
-pub fn in_use(conn: &Connection, asked: &[String], scheduled: bool) -> Vec<Mine> {
-    list(conn).unwrap_or_default().into_iter().filter(|m| m.enabled && !m.description.is_empty() && (m.auto || (!scheduled && asked.iter().any(|a| *a == m.key())))).collect()
+/// Replaces them all (import): SKILL.md, tools, enabled, in order. One of the same name keeps its id (子对话 tick by it).
+/// Tools no longer there are dropped.
+pub fn replace(conn: &Connection, all: &[(String, Vec<String>, bool)]) -> Result<(), String> {
+    let mut left = list(conn)?;
+    let mut now = vec![];
+    for (md, tools, enabled) in all {
+        let name = parse(md)?.0;
+        let same = left.iter().position(|m| m.name == name).map(|i| left.remove(i).id);
+        let tools: Vec<String> = tools.iter().map(|t| super::super::tools::current(t).to_string()).filter(|t| tickable(t)).collect();
+        let id = save(conn, same, md, &tools)?;
+        set(conn, id, *enabled)?;
+        now.push(id);
+    }
+    for m in left {
+        delete(conn, m.id)?;
+    }
+    for (i, id) in now.iter().enumerate() {
+        conn.execute("UPDATE my_skills SET sort_order = ?2 WHERE id = ?1", params![id, i as i64 + 1]).map_err(err)?;
+    }
+    Ok(())
 }
 
-/// Their part of the system message: each one's description (asked for: its body too).
-pub fn instructions(used: &[Mine], asked: &[String]) -> String {
+/// The ones on (with a description to go by).
+pub fn in_use(conn: &Connection) -> Vec<Mine> {
+    list(conn).unwrap_or_default().into_iter().filter(|m| m.enabled && !m.description.is_empty()).collect()
+}
+
+/// Their part of the system message: each one's description.
+pub fn instructions(used: &[Mine]) -> String {
     if used.is_empty() {
         return String::new();
     }
-    let mut s = format!("【我的技能】Elen 自己写的做法。用得上时照着做；只有说明的，先用 {TOOL} 读它的做法。");
+    let mut s = format!("【我的技能】Elen 自己写的做法。用得上时先用 {TOOL} 读它的做法，照着做。");
     for m in used {
-        s.push_str(&format!("\n- /{}：{}", m.name, modern(&m.description)));
-    }
-    for m in used.iter().filter(|m| asked.iter().any(|a| *a == m.key())) {
-        s.push_str(&format!("\n\n这一条 Elen 要求用「/{}」，照下面做：\n{}", m.name, if m.body.is_empty() { "（没写做法，照说明做）".into() } else { modern(&m.body) }));
+        s.push_str(&format!("\n- {}：{}", m.name, modern(&m.description)));
     }
     s
 }
 
 pub fn tool() -> Value {
-    json!({ "type": "function", "function": { "name": TOOL, "description": "读我的技能的做法（SKILL.md 的正文）。要用某个我的技能、只看到它的说明时先读。", "parameters": { "type": "object", "properties": { "name": { "type": "string", "description": "技能名（/ 后面的部分）" } }, "required": ["name"] } } })
+    json!({ "type": "function", "function": { "name": TOOL, "description": "读我的技能的做法（SKILL.md 的正文）。要用某个我的技能时先读。", "parameters": { "type": "object", "properties": { "name": { "type": "string", "description": "技能名" } }, "required": ["name"] } } })
 }
 
 /// `pomelo_skill`: a skill's body, among those in use.
 pub fn read(used: &[Mine], arguments: &str) -> String {
     let name = serde_json::from_str::<Value>(arguments).ok().and_then(|v| v["name"].as_str().map(|n| n.trim().trim_start_matches('/').to_string())).unwrap_or_default();
     match used.iter().find(|m| m.name == name) {
-        Some(m) if m.body.is_empty() => format!("「/{}」没写做法，照说明做：{}", m.name, modern(&m.description)),
-        Some(m) => format!("# /{}\n{}\n\n{}", m.name, modern(&m.description), modern(&m.body)),
-        None => format!("没有「{name}」这个技能（能用的：{}）", used.iter().map(|m| format!("/{}", m.name)).collect::<Vec<_>>().join("、")),
+        Some(m) if m.body.is_empty() => format!("「{}」没写做法，照说明做：{}", m.name, modern(&m.description)),
+        Some(m) => format!("# {}\n{}\n\n{}", m.name, modern(&m.description), modern(&m.body)),
+        None => format!("没有「{name}」这个技能（能用的：{}）", used.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("、")),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn one(c: &Connection, id: i64) -> Mine {
+        list(c).unwrap().into_iter().find(|m| m.id == id).unwrap()
+    }
 
     #[test]
     fn saves_parses_and_offers() {
@@ -205,32 +218,28 @@ mod tests {
         assert!(parse("---\nname: a b\ndescription: d\n---\n").is_err());
         let md = "---\nname: ielts-tutor\ndescription: 练雅思口语时用\n---\n\n一题一题问我，最后打分。";
         let id = save(&c, None, md, &["pomelo_web_search".into(), "pomelo_todo".into()]).unwrap();
-        let m = get(&c, id).unwrap().unwrap();
+        let m = one(&c, id);
         assert_eq!((m.name.as_str(), m.description.as_str(), m.body.as_str()), ("ielts-tutor", "练雅思口语时用", "一题一题问我，最后打分。"));
         assert_eq!(m.tools, vec!["web_tavily", "pomelo_todo"]); // the old search: the engine's
         // one saved before the rename reads as the engine's too
         c.execute("UPDATE my_skills SET tools = '[\"pomelo_web_search\"]' WHERE id = ?1", [id]).unwrap();
-        assert_eq!(get(&c, id).unwrap().unwrap().tools, vec!["web_tavily"]);
+        assert_eq!(one(&c, id).tools, vec!["web_tavily"]);
         // names are unique, the built-ins' too; unknown tools are refused
         assert!(save(&c, None, md, &[]).unwrap_err().contains("已经有"));
         assert!(save(&c, None, "---\nname: general-web-search\ndescription: d\n---", &[]).unwrap_err().contains("已经有"));
         assert!(save(&c, Some(id), md, &["pomelo_nope".into()]).is_err());
-        // not automatic: only when asked for (never in a 定时任务)
-        assert!(in_use(&c, &[], false).is_empty());
-        let asked = vec![m.key()];
-        assert_eq!(in_use(&c, &asked, false).len(), 1);
-        assert!(in_use(&c, &asked, true).is_empty());
-        let used = in_use(&c, &asked, false);
-        let text = instructions(&used, &asked);
-        assert!(text.contains("/ielts-tutor：练雅思口语时用") && text.contains("一题一题问我"), "{text}");
-        set(&c, id, None, Some(true)).unwrap();
-        let used = in_use(&c, &[], true);
-        assert!(!instructions(&used, &[]).contains("一题一题问我"));
+        let used = in_use(&c);
+        let text = instructions(&used);
+        assert!(text.contains("- ielts-tutor：练雅思口语时用") && !text.contains("一题一题问我"), "{text}");
         assert!(read(&used, r#"{"name":"/ielts-tutor"}"#).contains("一题一题问我"));
         assert!(read(&used, r#"{"name":"nope"}"#).starts_with("没有"));
-        set(&c, id, Some(false), None).unwrap();
-        assert!(in_use(&c, &asked, false).is_empty());
+        // an import: the same name keeps its id, whatever the order
+        let second = save(&c, None, "---\nname: other\ndescription: d\n---", &[]).unwrap();
+        replace(&c, &[("---\nname: new\ndescription: d\n---".into(), vec![], true), ("---\nname: other\ndescription: e\n---".into(), vec![], true), (md.into(), vec![], false)]).unwrap();
+        let now: Vec<(String, i64)> = list(&c).unwrap().into_iter().map(|m| (m.name, m.id)).collect();
+        assert!(now.contains(&("ielts-tutor".into(), id)) && now.contains(&("other".into(), second)) && now.len() == 3, "{now:?}");
+        assert!(in_use(&c).iter().all(|m| m.id != id));
         delete(&c, id).unwrap();
-        assert!(list(&c).unwrap().is_empty());
+        assert_eq!(list(&c).unwrap().len(), 2);
     }
 }

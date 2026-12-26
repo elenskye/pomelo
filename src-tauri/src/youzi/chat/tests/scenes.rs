@@ -164,14 +164,14 @@ fn run_shot(target: &Target, window: i64, dir: &std::path::Path, shot: Shot) -> 
         let has = |engine: &str| skills::toolbox::of_engine(&editable, engine).next().is_some();
         let any = |fits: fn(&str) -> bool| materials.iter().any(|m| fits(&skills::files::ext_of(&m.name)));
         let (table, doc, slides) = (any(crate::youzi::office::is_table), any(crate::youzi::office::is_doc), any(crate::youzi::office::is_slides));
-        let ctx = skills::Ctx { files: !materials.is_empty(), kb: false, text: has("txt"), scheduled: read_only, pdf: offers_pdf(read_only, worker, false, &materials), tables: table, docs: has("word") || doc };
+        let ctx = skills::Ctx { files: !materials.is_empty(), kb: false, text: has("txt"), pdf: offers_pdf(read_only, worker, false, &materials), tables: table, docs: has("word") || doc };
         let attachment_engines = [("pdf", any(|e| e == "pdf")), ("word", doc), ("excel", table), ("ppt", slides), ("txt", has("txt"))].into_iter().filter(|(_, on)| *on).map(|(e, _)| e.to_string()).collect();
         let loaded = load::restored(request.loads.iter().map(|(_, r)| r.clone()));
-        let (groups, memo_groups) = session_tools(p, session).unwrap();
+        let (ticked, memo_groups) = session_tools(p, session).unwrap();
         let before = loaded.names.join("、");
-        let situation = Situation { ctx, unattended: worker, memo_groups, groups, temp, page: request.page.as_ref().and_then(|p| p.module.clone()), attachment_engines, loaded, ..Default::default() };
+        let situation = Situation { ctx, unattended: worker, memo_groups, ticked, temp, page: request.page.as_ref().and_then(|p| p.module.clone()), attachment_engines, loaded, ..Default::default() };
         let mut plan = tools::offer(p, skills::Env { mode: crate::youzi::Mode::Mock, keys: &keys }, &access, shot.scene, &situation).unwrap();
-        tools::with_writing(&mut plan, &h.pomelo, &access, data::tests::TODAY, shot.scene, &situation);
+        tools::with_writing(&mut plan, &h.pomelo, &access, data::tests::TODAY, shot.scene);
         let all = [plan.tools.clone(), plan.deferred.clone()].concat();
         let notes = ["txt", "word", "excel", "pdf"].map(|e| skills::toolbox::engine_note(&all, e, &editable)).into_iter().chain([skills::files::images_note(p, h.files_dir.as_ref().unwrap(), &materials)]);
         let skilled = [plan.skilled.clone()].into_iter().chain(notes).filter(|n| !n.is_empty()).collect::<Vec<_>>().join("\n");
@@ -185,7 +185,6 @@ fn run_shot(target: &Target, window: i64, dir: &std::path::Path, shot: Shot) -> 
             (reading::prompt(&request.prompt, &request.sources), request.sources.clone())
         };
         let messages = request.messages_with(0, &prompt);
-        let cost = context::estimate(&serde_json::to_string(&plan.tools).unwrap()) + TOOLS_OVERHEAD;
         let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
         (h.requests, h.content, h.reasoning, h.draft, h.looked) = (vec![], String::new(), String::new(), None, 0);
         h.recorded.borrow_mut().clear();
@@ -193,7 +192,7 @@ fn run_shot(target: &Target, window: i64, dir: &std::path::Path, shot: Shot) -> 
         let proposed = h.proposals.len();
         let t = std::time::Instant::now();
         let counter = Counter::for_target(&h.target);
-        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &plan.forced, q, cost, &counter, &request, messages, window, used));
+        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &counter, &request, messages, window, used));
         println!("\n==================== [{}{}] {q}  ({:.1}s, {} requests, {r:?})", shot.key, if tidied { " · 整理后" } else { "" }, t.elapsed().as_secs_f64(), h.requests.len());
         println!("  tools {}, restored [{before}], preloaded [{}]", plan.tools.len(), plan.preloaded.names.join("、"));
         let p = h.youzi.as_ref().unwrap();

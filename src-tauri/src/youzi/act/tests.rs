@@ -504,7 +504,7 @@ fn a_side_conversation_is_made_only_when_confirmed() {
     assert!(side::mock_call("开个会").is_some() && side::mock_call("今天开会吗").is_none());
     // no name → 缺; a group that isn't one; a template that isn't there
     assert_eq!(side::answer(prep(json!({ "prompt": "x" })).map(|(_, t, f)| (1, t, f)), run, false).state, "missing");
-    assert!(prep(json!({ "name": "考官", "tools": ["开子对话"] })).unwrap_err().contains("没有「开子对话」这组工具"));
+    assert!(prep(json!({ "name": "考官", "tools": ["开子对话"] })).unwrap_err().contains("没有「开子对话」这个技能"));
     assert!(prep(json!({ "name": "考官", "template": "老师" })).unwrap_err().contains("没有叫「老师」的模板"));
     // nothing given: nothing on
     let (item, title, fields) = prep(json!({ "name": "  雅思  口语考官 ", "prompt": "你是考官" })).unwrap();
@@ -513,10 +513,10 @@ fn a_side_conversation_is_made_only_when_confirmed() {
     // from a template (named, or called what it is), the call's own on top
     st.youzi.with_db(|c| library::save_template(c, None, &TemplateInput { name: "口语陪练".into(), prompt: "陪我练口语".into(), icon: Some("i:mic".into()), setup: Setup { persona: true, tools: vec!["web".into()], ..Default::default() } })).unwrap();
     let (t, _, f) = prep(json!({ "name": "口语陪练" })).unwrap();
-    assert_eq!((t.prompt.as_str(), t.icon.as_deref(), t.setup.persona, t.setup.tools.clone()), ("陪我练口语", Some("i:mic"), true, vec!["web".to_string()]));
-    assert_eq!(f.iter().map(|f| f.label.as_str()).collect::<Vec<_>>(), ["提示词", "开着", "工具"]);
+    assert_eq!((t.prompt.as_str(), t.icon.as_deref(), t.setup.persona, t.setup.tools.clone()), ("陪我练口语", Some("i:mic"), true, ["ask", "works", "online"].map(String::from).to_vec()));
+    assert_eq!(f.iter().map(|f| f.label.as_str()).collect::<Vec<_>>(), ["提示词", "开着", "技能"]);
     let (t, _, _) = prep(json!({ "name": "考官", "template": "口语陪练", "persona": false, "memo_read": true, "tools": ["查数据", "ask"] })).unwrap();
-    assert_eq!((t.name.as_str(), t.setup.persona, t.setup.memo_read, t.setup.tools.clone()), ("考官", false, true, vec!["data".to_string(), "ask".to_string()]));
+    assert_eq!((t.name.as_str(), t.setup.persona, t.setup.memo_read, t.setup.tools.clone()), ("考官", false, true, vec!["records".to_string(), "ask".to_string()]));
     // into the card; nothing made yet
     let sides = || st.youzi.with_db(|c| library::list(c)).unwrap();
     st.youzi.with_db(|c| side::add(c, run, &item, &title, &fields)).unwrap();
@@ -529,11 +529,11 @@ fn a_side_conversation_is_made_only_when_confirmed() {
     let card = st.youzi.with_db(|c| card_of(c, run)).unwrap().unwrap();
     assert_eq!((card.items[0].label.as_str(), card.items[0].side.as_ref().map(|s| s.name.as_str())), (side::LABEL, Some("雅思 口语考官")));
     // changed on the card (checked: a prompt too long is refused)
-    let changed = side::Item { setup: Setup { memo_read: true, tools: vec!["ask".into(), "data".into(), "kb".into()], ..Default::default() }, ..item.clone() };
+    let changed = side::Item { setup: Setup { memo_read: true, tools: vec!["ask".into(), "records".into(), "kb".into()], ..Default::default() }, ..item.clone() };
     st.youzi.with_db(|c| side::edit(c, run, 0, changed)).unwrap();
     assert!(st.youzi.with_db(|c| side::edit(c, run, 0, side::Item { prompt: "字".repeat(20_001), ..item.clone() })).is_err());
     let card = st.youzi.with_db(|c| card_of(c, run)).unwrap().unwrap();
-    assert_eq!(card.items[0].side.as_ref().unwrap().setup.tools, ["data", "ask"]); // only tickable groups, in order
+    assert_eq!(card.items[0].side.as_ref().unwrap().setup.tools, ["records", "ask"]); // only tickable groups, in order
     // confirmed: made as on the card; one ⌘Z takes it back and the card shows it gone
     let card = confirm(&st, run, &[Pick { position: 0, option: None }]).unwrap();
     let made = sides();

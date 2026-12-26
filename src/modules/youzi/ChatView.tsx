@@ -1,5 +1,5 @@
 // What the main conversation and an open 子对话 look like (docs/design.md「柚子」): the transcript, then the input
-// with its chips (skills, attachments) and tools (+ attachments, 模板, 联网, 知识库 — a 子对话's 知识库 is in its 配置). The main one
+// with its chips (attachments) and tools (+ attachments, 模板, 知识库 — a 子对话's 知识库 is in its 配置). The main one
 // queues and cuts in, and has the big pomelo left of the input (`aside`). Files dropped on the window join the draft.
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Plus } from "@/shared/icons";
@@ -9,7 +9,6 @@ import { useTemplates } from "./api";
 import { Composer, toolClass } from "./Composer";
 import { ChatTools, transcriptActions, type useConversation } from "./conversation";
 import { FileChip, WebDialog, openFile, useImport } from "./Files";
-import { SkillChips } from "./skills";
 import { Transcript, type TranscriptHandle } from "./Transcript";
 import { useYouziNav } from "./handbook/nav";
 import { PrepNotices } from "./useChat";
@@ -21,8 +20,6 @@ export function ChatView(props: {
   kind: "main" | "side";
   transcript: Ref<TranscriptHandle>;
   aside?: ReactNode;
-  /** A 子对话 that may write the 记忆本 (its 配置): 「/记住」 in the "/" menu (the main one always has it). */
-  remember?: boolean;
   reveal?: { id: number; query: string; key: number } | null;
   /** The main conversation: ⌘F over all of it, and jumping to a message (YouziPage loads back to it). */
   findAll?: (q: string) => Promise<number[]>;
@@ -93,16 +90,12 @@ export function ChatView(props: {
             placeholder={main ? "跟柚子说…" : undefined}
             templates={templates}
             onManageTemplates={() => go.handbook("templates")}
-            remember={main || !!props.remember}
             allowEmpty={c.atts.length > 0}
             dropping={dropping}
-            skills={main ? c.ask.usable : []}
-            onAskSkill={c.ask.toggle}
             onPasteFiles={(files) => void importPasted(files).then(c.addFiles)}
             chips={
-              (c.atts.length > 0 || c.ask.asked.length > 0) && (
+              c.atts.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
-                  <SkillChips skills={c.ask.skills} asked={c.ask.asked} onRemove={c.ask.toggle} />
                   {c.atts.map((f) => (
                     <FileChip key={f.id} file={f} onOpen={() => openFile(f.id, toast)} onRemove={() => c.removeFile(f.id)} />
                   ))}

@@ -11,6 +11,8 @@
 //! From 48 the prompt parts I changed (besides the persona; with the built-in text each replaced, so a newer one
 //! shows its dot) and my own skills: both replaced whole when the file has them. A part whose prompt is gone or can't be
 //! changed, or that lacks a slot this version needs, is skipped (the built-in one stays); a skill's tools that aren't here are dropped.
+//! From 49 a 子对话 template's tools are the 技能 (tools/mod.rs `ticks` reads the older words) and my own skills, by name;
+//! a skill of mine has no `auto` (an older file's is ignored: one that was on is in use).
 //! Conversations (also the ones schedules wrote), files and indexes stay out (they live in youzi.db and its backups).
 //! Import replaces the persona (a file from 45 without one: the default), the templates, the prompt templates and
 //! the 记忆本 (from 46). Schedules (when the file has them) replace too, matched by name; they count from the import on (nothing
@@ -18,6 +20,7 @@
 //! Export → import into an empty youzi.db → export gives the same record (see test).
 
 use super::assistants::{rater, seeker};
+use super::skills::mine::{id_of, Mine, PREFIX};
 use super::store::NOW;
 use super::{library, memory, prompts, schedule, templates};
 use crate::modules::common::{err, Tx};
@@ -180,8 +183,6 @@ pub struct MySkillRec {
     pub tools: Vec<String>,
     #[serde(default = "crate::modules::common::yes")]
     pub enabled: bool,
-    #[serde(default)]
-    pub auto: bool,
 }
 
 impl YouziRecord {
@@ -202,12 +203,13 @@ pub fn export(conn: &Connection) -> Result<YouziRecord, String> {
         persona: prompts::changed(conn, prompts::PERSONA_KEY)?,
         side_templates: {
             let libraries = super::knowledge::libraries(conn)?;
+            let mine = super::skills::mine::list(conn)?;
             library::templates(conn)?
                 .into_iter()
                 .map(|t| {
                     let s = t.setup;
                     let names = s.libraries.iter().filter_map(|id| libraries.iter().find(|l| l.id == *id)).map(|l| l.name.clone()).collect();
-                    PresetRec { name: t.name, content: t.prompt, icon: t.icon, setup: Some(SetupRec { persona: s.persona, memo_read: s.memo_read, memo_write: s.memo_write, tools: s.tools, libraries: names, profile: s.profile }) }
+                    PresetRec { name: t.name, content: t.prompt, icon: t.icon, setup: Some(SetupRec { persona: s.persona, memo_read: s.memo_read, memo_write: s.memo_write, tools: named(&s.tools, &mine), libraries: names, profile: s.profile }) }
                 })
                 .collect()
         },
@@ -225,9 +227,19 @@ pub fn export(conn: &Connection) -> Result<YouziRecord, String> {
             list.sort_by(|a, b| a.key.cmp(&b.key));
             list
         }),
-        my_skills: Some(super::skills::mine::list(conn)?.into_iter().map(|m| MySkillRec { skill: m.skill, tools: m.tools, enabled: m.enabled, auto: m.auto }).collect()),
+        my_skills: Some(super::skills::mine::list(conn)?.into_iter().map(|m| MySkillRec { skill: m.skill, tools: m.tools, enabled: m.enabled }).collect()),
         ..Default::default()
     })
+}
+
+/// A setup's ticks with my skills by name (`my:<name>`; the ids are this database's).
+fn named(tools: &[String], mine: &[Mine]) -> Vec<String> {
+    tools.iter().filter_map(|k| id_of(k).map_or(Some(k.clone()), |id| mine.iter().find(|m| m.id == id).map(|m| format!("{PREFIX}{}", m.name)))).collect()
+}
+
+/// `named` back (ones not here are skipped).
+fn by_id(tools: &[String], mine: &[Mine]) -> Vec<String> {
+    tools.iter().filter_map(|k| k.strip_prefix(PREFIX).map_or(Some(k.clone()), |name| mine.iter().find(|m| m.name == name).map(Mine::key))).collect()
 }
 
 /// The persona a file gives: its own (from 45), or the default with a file's 全局指令 after it (before 45).
@@ -292,7 +304,11 @@ pub fn replace(conn: &Connection, r: &YouziRecord) -> Result<usize, String> {
     validate(r)?;
     let tx = Tx::begin(conn)?;
     prompts::set_persona(&tx, persona_of(r).as_deref())?;
-    // 子对话 templates (a file before 45: its 用途预设), replaced
+    if let Some(list) = &r.my_skills {
+        super::skills::mine::replace(&tx, &list.iter().map(|m| (m.skill.clone(), m.tools.clone(), m.enabled)).collect::<Vec<_>>())?;
+    }
+    let mine = super::skills::mine::list(&tx)?;
+    // 子对话 templates (a file before 45: its 用途预设), replaced; after my skills, which they tick
     tx.execute("DELETE FROM side_templates", []).map_err(err)?;
     let libraries = super::knowledge::libraries(&tx)?;
     for (i, p) in r.side_templates.iter().chain(&r.presets).enumerate() {
@@ -303,7 +319,7 @@ pub fn replace(conn: &Connection, r: &YouziRecord) -> Result<usize, String> {
             _ => None,
         };
         let ids = rec.libraries.iter().filter_map(|n| libraries.iter().find(|l| &l.name == n && !l.inbox)).map(|l| l.id).collect();
-        let s = library::Setup { persona: rec.persona, memo_read: rec.memo_read, memo_write: rec.memo_write, tools: rec.tools, libraries: ids, profile }.cleaned();
+        let s = library::Setup { persona: rec.persona, memo_read: rec.memo_read, memo_write: rec.memo_write, tools: by_id(&rec.tools, &mine), libraries: ids, profile }.cleaned();
         tx.execute(
             "INSERT INTO side_templates (name, prompt, sort_order, icon, persona, memo_read, memo_write, tool_groups, libraries, profile) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![name, p.content.trim(), i as i64, library::icon_of(p.icon.as_deref()), s.persona, s.memo_read, s.memo_write, serde_json::to_string(&s.tools).map_err(err)?, serde_json::to_string(&s.libraries).map_err(err)?, s.profile],
@@ -340,9 +356,6 @@ pub fn replace(conn: &Connection, r: &YouziRecord) -> Result<usize, String> {
                 }
             }
         }
-    }
-    if let Some(list) = &r.my_skills {
-        super::skills::mine::replace(&tx, &list.iter().map(|m| (m.skill.clone(), m.tools.clone(), m.enabled, m.auto)).collect::<Vec<_>>())?;
     }
     tx.commit()?;
     Ok(r.len())
@@ -411,7 +424,7 @@ mod tests {
         schedule::delete(&a, monthly).unwrap();
         prompts::save(&a, super::super::brief::PROMPT, Some("只说三件事。")).unwrap();
         let skill = super::super::skills::mine::save(&a, None, "---\nname: ielts\ndescription: 练口语时用\n---\n\n一题一题问。", &["pomelo_web_search".into()]).unwrap();
-        super::super::skills::mine::set(&a, skill, None, Some(true)).unwrap();
+        a.execute("UPDATE side_templates SET tool_groups = ?1", [format!("[\"data\",\"web\",\"my:{skill}\",\"my:99\"]")]).unwrap();
         let rec = export(&a).unwrap();
         assert_eq!(rec.len(), 1 + 2 + (7 + 2) + 3 + 1 + 1);
         assert_eq!(rec.prompts.as_ref().unwrap()[0].content, "只说三件事。");
@@ -419,7 +432,7 @@ mod tests {
         assert_eq!(rec.memo_book.as_ref().unwrap()[0].name, "雅思");
         assert_eq!(rec.persona.as_deref(), Some("# 柚子\n\n说话短。"));
         let t = &rec.side_templates[0];
-        assert_eq!((t.icon.as_deref(), t.setup.as_ref().map(|s| (s.persona, s.memo_read, s.tools.clone()))), (Some("i:mic"), Some((true, true, vec!["data".to_string(), "web".to_string()]))));
+        assert_eq!((t.icon.as_deref(), t.setup.as_ref().map(|s| (s.persona, s.memo_read, s.tools.clone()))), (Some("i:mic"), Some((true, true, ["records", "ask", "works", "career", "online", "my:ielts"].map(String::from).to_vec()))));
         assert_eq!(rec.schedules.as_ref().unwrap().iter().map(|s| (s.name.as_str(), s.enabled, s.month)).collect::<Vec<_>>(), [("每周回顾", true, None), ("年度总结", true, Some(12)), ("早报", false, None)]);
 
         let b = memory_db();

@@ -2,7 +2,7 @@
 // (Rust talk.rs, slot "side"): 柚子 with its persona, data and cards, apart from the main conversation. 新对话 clears it,
 // 存成子对话 keeps it as a 子对话 (opened there). Above the input a pill names the page (or the open / picked records);
 // it goes with the next question unless × — ids only, Rust fetches the content under its rules (芝麻开门 sends nothing).
-// Skills can be asked for here too (「/名称」, 联网), and the 知识库 button works as on the page.
+// The 知识库 button works as on the page.
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bird, FolderPlus, MapPin, SquarePen, X } from "@/shared/icons";
@@ -13,7 +13,6 @@ import { IconButton } from "@/shared/ui";
 import { SIDES_KEY, youziApi, useTemplates, type Query } from "./api";
 import { Composer } from "./Composer";
 import { ChatTools, transcriptActions, useConversation } from "./conversation";
-import { SkillChips } from "./skills";
 import { useYouziNav } from "./handbook/nav";
 import { Transcript, type TranscriptHandle } from "./Transcript";
 import { PrepNotices, messagesKey } from "./useChat";
@@ -100,27 +99,22 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
               busy={c.busy}
               templates={templates}
               onManageTemplates={() => go.handbook("templates")}
-              skills={c.ask.usable}
-              onAskSkill={c.ask.toggle}
               tools={<ChatTools c={c} />}
               chips={
-                (pill || c.ask.asked.length > 0) && (
+                pill && (
                   <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
-                    <SkillChips skills={c.ask.skills} asked={c.ask.asked} onRemove={c.ask.toggle} />
-                    {pill && (
-                      <span className="flex max-w-full items-center gap-1 rounded-full bg-accent py-0.5 pr-1 pl-2 text-xs text-accent-foreground">
-                        <MapPin size={12} className="shrink-0" />
-                        <span className="truncate">{pill}</span>
-                        <button
-                          type="button"
-                          aria-label="这次不带"
-                          onClick={() => setDropped(ctxKey)}
-                          className="shrink-0 rounded-full p-0.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          <X size={12} />
-                        </button>
-                      </span>
-                    )}
+                    <span className="flex max-w-full items-center gap-1 rounded-full bg-accent py-0.5 pr-1 pl-2 text-xs text-accent-foreground">
+                      <MapPin size={12} className="shrink-0" />
+                      <span className="truncate">{pill}</span>
+                      <button
+                        type="button"
+                        aria-label="这次不带"
+                        onClick={() => setDropped(ctxKey)}
+                        className="shrink-0 rounded-full p-0.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
                   </div>
                 )
               }

@@ -1,26 +1,24 @@
-//! 插件库: skills 柚子 and Pomelo's other model features use.
-//! - Built in: 书单检索 (books), 影单检索 (films) in Rust; 联网搜索 (web) is the engine's web_tavily (web.rs). Each has 启用 and
-//!   「柚子自己决定用」 (offered as a tool on every reply; off = only when a question asks for it with
-//!   「/名称」 or the 联网 button), and its own keys (only in the keychain, KeyStore). Defaults: books /
-//!   films on and automatic; web on, not automatic (it sends search words that may carry private
-//!   content to Tavily). The switches live in youzi.db `preferences` (`skills`).
-//! - A question that asks for skills (runs.skills, kept for its new versions): they are offered even
-//!   when not automatic; 联网 searches the question before the model is asked (chat.rs).
+//! 技能: what 柚子 can do beyond answering. One 手册 chapter lists them (tools/mod.rs `Group`: 内置 and 插件, then my own,
+//! mine.rs), each with one switch; on means offered, and 柚子 uses it when the question needs it — nothing to press.
+//! - Here are the ones with a SKILL.md and a flow (`SKILLS`), each part of a 技能 (`Skill::group`): 书单 / 影单检索 in Rust,
+//!   联网搜索 the engine's web_tavily (web.rs)… Their keys live only in the keychain (KeyStore); one that lacks a required
+//!   key isn't offered. The switches live in youzi.db `preferences` (`skills`, by `Group::key`; `on` reads the older ones).
+//! - 联网搜索: 柚子 writes the search words itself; the SKILL.md keeps private content out of them.
 //! - Results are numbered web sources (cite.rs) saved with the run; their 「查了」 entries go along with
 //!   later questions (data::WEB is never private).
 //! - Elsewhere (`work`): 补全 and 一句话填好 of a book / film, and a 新书影 柚子 proposes, take the
 //!   creator / country / 类型 from the lookup when the skill is on.
 //! - v0.4.5 阶段 9: 读文件 (files.rs: the question's own files — outline, read, find) and 查知识库 (the
-//!   conversation's 知识库, knowledge.rs), on and automatic by default, offered only where there is
+//!   conversation's 知识库, knowledge.rs), on by default, offered only where there is
 //!   something to read (`Ctx`); chat.rs runs them (they need the question). Writing files is not a tool:
 //!   the user saves a reply as Word and confirms changes to a file (work.rs).
-//! - v0.7 阶段 ④: 「Seeker 资料」 (seeker.rs) reads Seeker and Rater; on and automatic by default, not
+//! - v0.7 阶段 ④: 「Seeker 资料」 (seeker.rs) reads Seeker and Rater; on by default, not
 //!   offered when both are hidden; chat.rs runs it with the answer's `Access` (cloud, hidden).
 //! - v0.7 阶段 ⑤: the three 题库 SKILLs (qbank.rs; 简历题 / 通用题 / 突击题) propose questions for Rater:
 //!   they write (a card), never for 定时任务; not offered when Rater is hidden.
 //! - v0.8: Excel 工具箱 (v2.1.0: the engine's excel_*, its write tools proposing into the card: drafts.rs; reads only
 //!   with a table or a 知识库, `Ctx::tables`). Word 工具箱 the same way (v2.1.0: the engine's word_*, `Ctx::docs`).
-//!   定时任务 get 联网搜索 (no one to press 联网: on and with its Key is enough) and the file toolboxes (their cards wait
+//!   定时任务 get 联网搜索 and the file toolboxes (their cards wait
 //!   in the conversation they wrote); not the 题库 SKILLs.
 //! - 文本工具箱 is the engine's txt_* (Pomelo's own `pomelo_text` is gone; its old cards still show, work.rs), PDF 工具箱
 //!   changes PDFs too (pdf_edit…, drafts.rs); both offered only where there is a file of theirs (`Ctx::text`, `Ctx::pdf`).
@@ -39,6 +37,7 @@ pub mod works;
 use super::cite::Sources;
 use super::data::{self, clip, Answer};
 use super::store::{pref_get, pref_set};
+use super::tools::Group;
 use crate::AppState;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -51,8 +50,6 @@ pub(crate) mod library;
 mod mock;
 pub use mock::*;
 
-/// What goes before the results 联网 searched first (after the question).
-pub const SEARCHED_FIRST: &str = "【用户要求联网：已经先搜了这个问题，结果如下，回答里用到时标出编号】";
 pub const BOOKS: &str = "books";
 pub const FILMS: &str = "films";
 /// 书单 and 影单检索's one tool; `kind` (book / film, those switched on) picks which.
@@ -70,8 +67,11 @@ pub const QBANK_GENERAL: &str = "qbank_general";
 pub const QBANK_JOB: &str = "qbank_job";
 pub const EXCEL: &str = "excel";
 pub const PDF: &str = "pdf";
+/// The engine's ppt_*, and its image_* and audio_*: no SKILL.md of their own, only tools (enginekit.rs `skill_of`).
+pub const SLIDES: &str = "slides";
+pub const MEDIA: &str = "media";
 const PREF: &str = "skills";
-/// The contact Wikidata / Open Library get (the user sets it in the 插件库).
+/// The contact Wikidata / Open Library get (the user sets it in the 手册).
 const CONTACT: &str = "skills.contact";
 /// Titles one call looks up.
 const TITLES: usize = 5;
@@ -83,7 +83,7 @@ pub struct KeySpec {
     pub required: bool,
 }
 
-/// One node of a skill's flow (the 插件库 draws it): what happens, in order, with the checks and the
+/// One node of a skill's flow (the 手册 draws it): what happens, in order, with the checks and the
 /// loops the code really has.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -122,19 +122,19 @@ const QBANK_END: [Flow; 5] = [
 
 pub struct Skill {
     pub key: &'static str,
+    /// The 技能 of the 手册 it is part of (one switch for all of them).
+    pub group: Group,
     pub name: &'static str,
     pub tool: &'static str,
-    /// Its flow (the 插件库 draws it as a chart).
+    /// Its flow (the 手册 draws it as a chart).
     pub flow: &'static [Flow],
-    /// What it can do (and what it sends where), one point each.
-    pub features: &'static [&'static str],
     pub keys: &'static [KeySpec],
-    pub auto: bool,
 }
 
 pub const SKILLS: &[Skill] = &[
     Skill {
         key: BOOKS,
+        group: Group::Works,
         name: "general-book-lookup",
         tool: WORKS_TOOL,
         flow: &[
@@ -145,12 +145,11 @@ pub const SKILLS: &[Skill] = &[
             check("作者对不上？", "是", &["以 Wikidata 为准，注明不一样"], "作者 · 国家 · 类型", "对得上"),
             s("作者 · 国家 · 类型"),
         ],
-        features: &["查书的作者、国家、类型，回答标出处", "书影面板的「补全」「一句话填好」", "柚子提议新书时补上作者、国家、类型", "发出去的只有书名（和作者）"],
         keys: &[],
-        auto: true,
     },
     Skill {
         key: FILMS,
+        group: Group::Works,
         name: "general-film-lookup",
         tool: WORKS_TOOL,
         flow: &[
@@ -162,28 +161,25 @@ pub const SKILLS: &[Skill] = &[
             s("不核对，只用 Wikidata"),
             s("导演 · 国家 · 类型"),
         ],
-        features: &["查电影、剧集、动漫的导演、国家、类型，回答标出处", "书影面板的「补全」「一句话填好」，柚子提议新影视时补上", "没填 TMDb Token 时电影、剧集只用 Wikidata", "发出去的只有名称（和导演）"],
         keys: &[KeySpec { account: works::TMDB_ACCOUNT, label: "TMDb Read Access Token", required: false }],
-        auto: true,
     },
     Skill {
         key: WEB,
+        group: Group::Web,
         name: "general-web-search",
         tool: web::TOOL,
         flow: &[
             s("问题"),
-            check("用了斜杠命令或「联网」？", "是", &["先拿问题直接搜一次，结果和问题一起给柚子"], "柚子写搜索词", "否"),
             s("柚子写搜索词"),
             s("引擎用 Tavily 搜（web_tavily），读搜到的网页摘要"),
             again("不够就换个词再搜（一条回答最多查 4 轮）", "柚子写搜索词"),
             s("回答带来源"),
         ],
-        features: &["上网查新的信息，回答带来源，点了用浏览器打开", "用斜杠命令时直接拿问题去搜（可能带上私人内容）", "搜到的存进对话，追问还用得上", "定时任务不用按「联网」，打开了、填了 Key 就能自己搜", "要填 Tavily API Key"],
         keys: &[KeySpec { account: web::ACCOUNT, label: "Tavily API Key", required: true }],
-        auto: false,
     },
     Skill {
         key: FILES,
+        group: Group::Files,
         name: "general-file-reader",
         tool: files::TOOL,
         flow: &[
@@ -195,12 +191,11 @@ pub const SKILLS: &[Skill] = &[
             check("问到文档里的图？", "是", &["列出 Word、PowerPoint、PDF 里的图片", "云端模型看一张（PDF 看整页）"], "回答标出处", "否"),
             s("回答标出处"),
         ],
-        features: &["读附件：看目录、按段号读、按字找", "资料太长时先给目录和按问题挑出的段落，再读需要的部分", "云端模型能看 Word、PowerPoint 里的图片和 PDF 的整页，一个回答最多 8 张", "只读已经带上的文件，不碰别的文件", "内容只随这个问题发给你选的模型"],
         keys: &[],
-        auto: true,
     },
     Skill {
         key: KB,
+        group: Group::Kb,
         name: "general-knowledge-base",
         tool: KB_TOOL,
         flow: &[
@@ -212,12 +207,11 @@ pub const SKILLS: &[Skill] = &[
             again("不够就再查（一条回答最多查 4 轮）", "找段落 / 列文件 / 读整篇"),
             s("回答标出处"),
         ],
-        features: &["按问题在知识库里找相关的段落", "列出库里有哪些文件，整篇读一个文件（看目录、按段读、按字找）", "图片和扫描件里的字在这台 Mac 上认，认完能找；样子云端模型能看，Word、PowerPoint、PDF 里嵌的图片也能看", "用云端模型时不查不发给云端的文件夹"],
         keys: &[],
-        auto: true,
     },
     Skill {
         key: PDF,
+        group: Group::Pdf,
         name: "general-pdf-toolkit",
         tool: "pdf_read",
         flow: &[
@@ -230,28 +224,18 @@ pub const SKILLS: &[Skill] = &[
             check("要改 PDF 或做新的 PDF？", "是", &["柚子交一步：改页序、标注、表单、目录，永久涂黑，做成可搜索的，拆出几页、拼几份、图片打包成 PDF", "新建的存桌面（说了文件夹没允许过的先问你）", "永久涂黑、受保护、开发版不能直接改的 → 确认卡片（做了什么、几页），你点「写入文件」才从原文件重做、写入", "别的回答结束时留一份原来的、写入；文件被改过就不写", "卡片上「已写入」和「撤销」（30 天内）"], "回答按页标出处", "否"),
             s("回答按页标出处"),
         ],
-        features: &[
-            "读附件和知识库里的 PDF：按页读、按字找（繁简、跨行也找得到）、看目录和信息",
-            "扫描的页在这台 Mac 上识别，云端模型能看某一页的样子",
-            "出处按原文件的页码，点开直接看那一页（找到的字画出来）",
-            "公式、复杂排版能交给 Mathpix（用 Pub2MD 填的 Key）：一次超过 $3 或所有 App 最近 24 小时合计超过 $20 才问你",
-            "改 PDF：页序、旋转、标注、表单、目录、信息，做成可搜索的；直接改、回答结束时写进去，卡片上一键撤销（30 天）",
-            "永久涂黑每次都先进确认卡片，你点了才写；受保护的地方的也是",
-            "拆出几页、拼几份 PDF、图片打包成 PDF：存到桌面，你说了文件夹就问一次、记住",
-            "只读、只改这次能读的 PDF，不碰别的文件；改文件的工具要先在 Pith 设置 › 引擎工具里给 Pomelo 打开",
-        ],
         keys: &[],
-        auto: true,
     },
     Skill {
         key: WORD,
+        group: Group::Office,
         name: "general-word-toolkit",
         tool: "word_read",
         flow: &[
             s("这个问题带的 Word、知识库里的 Word（.docx 能改）"),
             s("先看结构、按段落编号读或按字找（读的是原文件现在的样子）"),
             check("要改或新建？", "否", &["回答标出处"], "", "是"),
-            check("装着的 engine 能改？", "否", &["只读，插件库里说要新的 engine"], "", "能"),
+            check("装着的 engine 能改？", "否", &["只读，手册里说要新的 engine"], "", "能"),
             s("柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建"),
             check("有一处没做成？", "是", &["整批不做，原因交给柚子"], "柚子交一批改动：改字、表格、批注、修订、照模板填、图片、更新目录页码，或新建", "没有"),
             check("新建、写了文件夹？", "是", &["没允许过的问你（允许了记住；不允许或没人能问 → 桌面）"], "改好这一步，接着改就照改完的样子", "否"),
@@ -264,19 +248,11 @@ pub const SKILLS: &[Skill] = &[
             check("点「撤销」时文件又被改过？", "是", &["问你「改过 · 照样撤销」：照样撤就先留一份现在的"], "回到这条回答之前（新建的移到废纸篓）", "没有"),
             s("回到这条回答之前（新建的移到废纸篓）"),
         ],
-        features: &[
-            "读 .docx、.doc、.rtf、.odt：看结构、按段落编号读、按字找、读公式",
-            "改字（格式原样，要留痕就写成修订）、表格、批注、接受或拒绝修订、照模板填、图片；修订和批注署名「柚子」",
-            "新建一个 .docx：存到桌面，你说了文件夹就问一次、记住",
-            "直接改、回答结束时写进去，卡片上一键撤销（30 天）；Word 里开着的、受保护的地方的先进确认卡片，你勾了才写；只改附件和知识库里的 .docx，文件被改过就不写",
-            "开发版不借这台 Mac 的 Word；页图只给云端模型",
-            "定时任务也能用：一样直接改，撤销在那次的对话里",
-        ],
         keys: &[],
-        auto: true,
     },
     Skill {
         key: TEXT,
+        group: Group::Text,
         name: "general-text-toolkit",
         tool: "txt_read",
         flow: &[
@@ -294,19 +270,18 @@ pub const SKILLS: &[Skill] = &[
             check("点「撤销」时文件又被改过？", "是", &["问你「改过 · 照样撤销」：照样撤就先留一份现在的"], "回到这条回答之前", "没有"),
             s("回到这条回答之前"),
         ],
-        features: &["读 Markdown、纯文本、字幕、EPUB：看目录、按行号或章节读、按字找", "改几处字：编码（GBK 这些也行）、BOM、换行照原样，没改的一个字节不动", "直接改、回答结束时写进去，卡片上一键撤销（30 天）；受保护的地方的先进确认卡片", "只改附件和知识库里的 .md、.txt；文件被改过就不写；改要先在 Pith 设置 › 引擎工具里给 Pomelo 打开 txt_edit", "定时任务也能用：一样直接改，撤销在那次的对话里"],
         keys: &[],
-        auto: true,
     },
     Skill {
         key: EXCEL,
+        group: Group::Office,
         name: "general-excel-toolkit",
         tool: "excel_read",
         flow: &[
             s("这个问题带的表格、知识库里的表格（.xlsx、.xlsm、.csv、.tsv 能改）"),
             s("先看结构、按行号读或按字找（读的是原文件现在的样子）"),
             check("要改或新建？", "否", &["回答标出处"], "", "是"),
-            check("装着的 engine 能改？", "否", &["只读，插件库里说要新的 engine"], "", "能"),
+            check("装着的 engine 能改？", "否", &["只读，手册里说要新的 engine"], "", "能"),
             s("柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象"),
             check("有一处被拒绝？", "是", &["整批不做，原因交给柚子"], "柚子交一批改动：改格子、增删行列、格式、表、图表、图片、表格对象", "没有"),
             check("新建、写了文件夹？", "是", &["没允许过的问你（允许了记住；不允许或没人能问 → 桌面）"], "改好这一步，接着改就照改完的样子", "否"),
@@ -319,19 +294,11 @@ pub const SKILLS: &[Skill] = &[
             check("点「撤销」时文件又被改过？", "是", &["问你「改过 · 照样撤销」：照样撤就先留一份现在的"], "回到这条回答之前（新建的移到废纸篓）", "没有"),
             s("回到这条回答之前（新建的移到废纸篓）"),
         ],
-        features: &[
-            "读 .xlsx、.xlsm、.xls、.xlsb、.ods、CSV、TSV：按行号读、按条件查、按字找",
-            "改格子和公式、增删行列（下面的公式跟着挪）、排序、填充、格式、表、图表、图片、表格对象",
-            "新建一个 .xlsx：存到桌面，你说了文件夹就问一次、记住",
-            "直接改、回答结束时写进去，卡片上一键撤销（30 天）；Excel 里开着的、受保护的地方的先进确认卡片，你勾了才写；只改附件和知识库里的，文件被改过就不写",
-            "开发版不借这台 Mac 的 Excel；页图只给云端模型",
-            "定时任务也能用：一样直接改，撤销在那次的对话里",
-        ],
         keys: &[],
-        auto: true,
     },
     Skill {
         key: SEEKER,
+        group: Group::Career,
         name: "seeker-toolkit",
         tool: seeker::TOOL,
         flow: &[
@@ -342,12 +309,11 @@ pub const SKILLS: &[Skill] = &[
             again("不够就换一种查法（一条回答最多查 4 轮）", "挑一种查法：素材、草稿、导出、题库、练习、面试、cv/ 的文件、一份简历的正文"),
             s("回答"),
         ],
-        features: &["Seeker：素材和基本信息、中英文简历草稿、导出过的 Word 和用在哪个岗位", "cv/ 的简历（列出来、读一份正文）和 material/ 的文件名", "Rater：题库和练习记录、最近几轮卡片练习、面试准备和复盘", "停用的素材和规则、档案、网申不读；云端模型要 Seeker 允许发给云端"],
         keys: &[],
-        auto: true,
     },
     Skill {
         key: QBANK_RESUME,
+        group: Group::Career,
         name: "rater-qbank-resume",
         tool: qbank::TOOL,
         flow: &[
@@ -359,12 +325,11 @@ pub const SKILLS: &[Skill] = &[
             s("Rater 的模型照「简历题」工作流出题（一次调用）"),
             QBANK_END[0], QBANK_END[1], QBANK_END[2], QBANK_END[3], QBANK_END[4],
         ],
-        features: &["按经历出面试官会追问的题，配口述稿答案", "给已有的简历题重写答案", "读选的经历（没说就是简历草稿里的）和经历档案", "照 Rater 规则里「简历题」的工作流，一步撤销", "用 Rater 选的模型写；云端模型要 Seeker 允许发给云端"],
         keys: &[],
-        auto: true,
     },
     Skill {
         key: QBANK_GENERAL,
+        group: Group::Career,
         name: "rater-qbank-general",
         tool: qbank::TOOL,
         flow: &[
@@ -375,12 +340,11 @@ pub const SKILLS: &[Skill] = &[
             s("Rater 的模型照「通用题」工作流出题（一次调用）"),
             QBANK_END[0], QBANK_END[1], QBANK_END[2], QBANK_END[3], QBANK_END[4],
         ],
-        features: &["自我介绍、为什么投、优缺点、行为题、职业规划、反问", "配口述稿答案", "照 Rater 规则里「通用题」的工作流，一步撤销", "用 Rater 选的模型写；云端模型要 Seeker 允许发给云端"],
         keys: &[],
-        auto: true,
     },
     Skill {
         key: QBANK_JOB,
+        group: Group::Career,
         name: "rater-qbank-job",
         tool: qbank::TOOL,
         flow: &[
@@ -392,9 +356,7 @@ pub const SKILLS: &[Skill] = &[
             s("Rater 的模型照「突击题」工作流出题，也改写已有的题（记着改自哪道）"),
             QBANK_END[0], QBANK_END[1], QBANK_END[2], QBANK_END[3], QBANK_END[4],
         ],
-        features: &["按投石问路里一个岗位出突击题", "把已有的简历题、通用题按这家公司改写，记着改自哪道，原题不动", "照 Rater 规则里「突击题」的工作流，一步撤销", "用 Rater 选的模型写；云端模型要 Seeker 允许发给云端"],
         keys: &[],
-        auto: true,
     },
 ];
 
@@ -405,8 +367,6 @@ pub struct Ctx {
     pub kb: bool,
     /// Markdown / text to read or change: the question carries one, or there is a 知识库 (文本工具箱, the engine's txt_*).
     pub text: bool,
-    /// A 定时任务: no one to press 联网, so 联网搜索 is offered whenever it is on and has its Key.
-    pub scheduled: bool,
     /// A PDF to read: the question carries one, or there is a 知识库 (PDF 工具箱).
     pub pdf: bool,
     /// A table to read or change: the question carries one, or there is a 知识库 (Excel 工具箱's tools but
@@ -421,12 +381,6 @@ pub fn skill(key: &str) -> Option<&'static Skill> {
     SKILLS.iter().find(|s| s.key == key)
 }
 
-/// The skill a tool is (a shared one: its first, 书单检索 or the 简历题 SKILL).
-#[cfg(test)]
-fn by_tool(tool: &str) -> Option<&'static Skill> {
-    SKILLS.iter().find(|s| s.tool == tool || (enginekit::is_tool(tool) && s.key == enginekit::skill_of(tool)))
-}
-
 /// A skill of a shared tool: its parameter and value (书单检索: kind book; the 简历题 SKILL: category resume).
 pub fn selected(key: &str) -> Option<(&'static str, &'static str)> {
     match key {
@@ -436,17 +390,9 @@ pub fn selected(key: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// How a skill is called: its tool, a shared one with its parameter (「pomelo_find_work（kind=book）」).
-pub fn call_of(sk: &Skill) -> String {
-    match selected(sk.key) {
-        Some((k, v)) => format!("{}（{k}={v}）", sk.tool),
-        None => sk.tool.to_string(),
-    }
-}
-
 #[cfg(test)]
 pub fn is_tool(name: &str) -> bool {
-    by_tool(name).is_some()
+    SKILLS.iter().any(|s| s.tool == name) || enginekit::is_tool(name)
 }
 
 // ---------- which file a call names ----------
@@ -484,32 +430,38 @@ pub fn pick_file<'a, T>(all: &'a [T], want: &str, is: impl Fn(&T, &str) -> bool,
 
 // ---------- switches ----------
 
+/// A 技能's switch as saved (before 2.2.2 there was one per skill, with an 「自动用」 beside it: that one is ignored).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Switch {
-    pub enabled: bool,
-    pub auto: bool,
+struct Switch {
+    enabled: bool,
 }
 
 fn switches(conn: &Connection) -> HashMap<String, Switch> {
     pref_get::<HashMap<String, Switch>>(conn, PREF).ok().flatten().unwrap_or_default()
 }
 
-pub fn switch(conn: &Connection, key: &str) -> Switch {
-    let d = skill(key).map_or(Switch { enabled: false, auto: false }, |s| Switch { enabled: true, auto: s.auto });
-    switches(conn).get(key).copied().unwrap_or(d)
+/// The skills with a SKILL.md that are part of this 技能.
+pub fn of_group(g: Group) -> impl Iterator<Item = &'static Skill> {
+    SKILLS.iter().filter(move |s| s.group == g)
 }
 
-pub fn set_switch(conn: &Connection, key: &str, enabled: Option<bool>, auto: Option<bool>) -> Result<(), String> {
-    skill(key).ok_or("没有这个技能")?;
+/// Is this 技能 on: as I set it; before 2.2.2 its skills had a switch each (on while any of them was); on by default.
+pub fn on(conn: &Connection, g: Group) -> bool {
+    let all = switches(conn);
+    if let Some(s) = all.get(g.key()) {
+        return s.enabled;
+    }
+    let mut old = of_group(g).map(|s| all.get(s.key).is_none_or(|x| x.enabled)).peekable();
+    old.peek().is_none() || old.any(|on| on)
+}
+
+pub fn set_on(conn: &Connection, key: &str, enabled: bool) -> Result<(), String> {
+    let g = Group::of_key(key).ok_or("没有这个技能")?;
     let mut all = switches(conn);
-    let mut s = switch(conn, key);
-    s.enabled = enabled.unwrap_or(s.enabled);
-    s.auto = auto.unwrap_or(s.auto);
-    all.insert(key.into(), s);
+    all.insert(g.key().into(), Switch { enabled });
     pref_set(conn, PREF, &all)
 }
 
-/// Its required keys are there (mock mode needs none).
 /// What says whether a skill is ready: the run's mode and its keys (tests make their own).
 #[derive(Clone, Copy)]
 pub struct Env<'a> {
@@ -523,46 +475,23 @@ impl super::Youzi {
     }
 }
 
+/// Its required keys are there (mock mode needs none).
 fn ready(p: Env, s: &Skill) -> bool {
     p.mode == super::Mode::Mock || s.keys.iter().filter(|k| k.required).all(|k| p.keys.has(k.account))
 }
 
-/// The skills a reply gets: on, ready, and automatic or asked for (`forced`: skill keys); 读文件 and
-/// 查知识库 only where `ctx` has something for them.
-pub fn offered(conn: &Connection, p: Env, forced: &[String], ctx: Ctx) -> Vec<&'static Skill> {
+/// Every skill of this 技能 has its keys.
+pub fn group_ready(p: Env, g: Group) -> bool {
+    of_group(g).all(|s| ready(p, s))
+}
+
+/// The skills a reply gets: on and ready; 读文件, 查知识库, 文本工具箱 and PDF 工具箱 only where `ctx` has something for them.
+pub fn offered(conn: &Connection, p: Env, ctx: Ctx) -> Vec<&'static Skill> {
     SKILLS
         .iter()
         .filter(|s| (s.key != FILES || ctx.files) && (s.key != KB || ctx.kb) && (s.key != TEXT || ctx.text) && (s.key != PDF || ctx.pdf))
-        .filter(|s| switch(conn, s.key).enabled && ready(p, s) && (switch(conn, s.key).auto || forced.iter().any(|f| f == s.key) || (ctx.scheduled && s.key == WEB)))
+        .filter(|s| ready(p, s) && on(conn, s.group))
         .collect()
-}
-
-/// Checks what a question asks for: known, on and ready (an error says which isn't).
-pub fn checked_forced(conn: &Connection, p: Env, asked: &[String]) -> Result<Vec<String>, String> {
-    let mut out = vec![];
-    for k in asked {
-        if let Some(id) = mine::id_of(k) {
-            let m = mine::get(conn, id)?.ok_or("这个技能已经删掉了")?;
-            if !m.enabled {
-                return Err(format!("「{}」在柚子手册的技能里关着", m.name));
-            }
-            if !out.contains(k) {
-                out.push(k.clone());
-            }
-            continue;
-        }
-        let s = skill(k).ok_or_else(|| format!("没有「{k}」这个技能"))?;
-        if !switch(conn, s.key).enabled {
-            return Err(format!("「{}」在柚子手册的技能里关着", s.name));
-        }
-        if !ready(p, s) {
-            return Err(format!("「{}」还没填 {}（柚子 → 手册 → 技能）", s.name, s.keys.iter().filter(|k| k.required).map(|k| k.label).collect::<Vec<_>>().join("、")));
-        }
-        if !out.contains(&s.key.to_string()) {
-            out.push(s.key.to_string());
-        }
-    }
-    Ok(out)
 }
 
 // ---------- tools and instructions ----------
@@ -572,7 +501,7 @@ pub fn checked_forced(conn: &Connection, p: Env, asked: &[String]) -> Result<Vec
 pub fn tools(skills: &[&'static Skill]) -> Vec<Value> {
     let mut out = super::tools::defined(&super::data::Access::default(), skills, |s| !s.skills.is_empty());
     // the installed engine's tools that go with these skills (enginekit.rs; chat.rs drops the paid ones it can't pay for)
-    let keys: Vec<&str> = skills.iter().map(|sk| sk.key).collect();
+    let keys: Vec<&str> = skills.iter().map(|sk| sk.key).chain([SLIDES, MEDIA]).collect();
     out.extend(enginekit::definitions(&keys));
     out
 }
@@ -619,16 +548,16 @@ fn works_tool(books: bool, films: bool) -> Value {
 /// The part of the system message about skills (empty when none is offered), from the built-in SKILL.md (tests; a
 /// reply uses `instructions_in`). The engine's tools are named as far as the list read has them (enginekit.rs).
 #[cfg(test)]
-pub fn instructions(skills: &[&Skill], forced: &[String]) -> String {
+pub fn instructions(skills: &[&Skill]) -> String {
     let cat = enginekit::known();
-    instructions_with(skills, forced, &|name| cat.has(name), &|k| md::default(k).to_string())
+    instructions_with(skills, &|name| cat.has(name), &|k| md::default(k).to_string())
 }
 
 /// `instructions` with each SKILL.md as I changed it (a reply); the toolboxes' tools (Excel, Word, text, and every tool
 /// that changes a file) named as this reply has them (`offered`: depends on its files, the mode, the model, the scene).
-pub fn instructions_in(conn: &Connection, skills: &[&Skill], forced: &[String], offered: &[&str]) -> String {
+pub fn instructions_in(conn: &Connection, skills: &[&Skill], offered: &[&str]) -> String {
     let cat = enginekit::known();
-    instructions_with(skills, forced, &|name| if cat.lands(name) || ["excel_", "word_", "txt_", "image_", "audio_"].iter().any(|p| name.starts_with(p)) { offered.contains(&name) } else { cat.has(name) }, &|k| super::prompts::part(conn, &md::key(k)))
+    instructions_with(skills, &|name| if cat.lands(name) || ["excel_", "word_", "txt_", "image_", "audio_"].iter().any(|p| name.starts_with(p)) { offered.contains(&name) } else { cat.has(name) }, &|k| super::prompts::part(conn, &md::key(k)))
 }
 
 /// The PDF 工具箱's line: only the tools this reply has (`has`); none of them, no line.
@@ -737,11 +666,8 @@ fn media_lines(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> String {
 
 /// `instructions` with the engine tools this reply has (`has`: by name) and the SKILL.md of each (`skill_md`: by key).
 /// Each skill: its name and tool, when to use it, how (its body, indented); then what the program adds.
-pub fn instructions_with(skills: &[&Skill], forced: &[String], has: &dyn Fn(&str) -> bool, skill_md: &dyn Fn(&str) -> String) -> String {
-    if skills.is_empty() {
-        return String::new();
-    }
-    let mut s = String::from("【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。");
+pub fn instructions_with(skills: &[&Skill], has: &dyn Fn(&str) -> bool, skill_md: &dyn Fn(&str) -> String) -> String {
+    let mut s = String::new();
     // PDFs are the PDF 工具箱's only while it can read one (files.rs `run`, knowledge.rs)
     let pdf = has("pdf_read");
     let cat = enginekit::known();
@@ -785,14 +711,10 @@ pub fn instructions_with(skills: &[&Skill], forced: &[String], has: &dyn Fn(&str
     if !qbank.is_empty() {
         s.push_str(&format!("\n- 题库（{}：{}）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。", qbank::TOOL, qbank.join("、")));
     }
-    for f in forced.iter().filter_map(|f| skill(f)) {
-        s.push_str(&if f.key == WEB {
-            format!("\n- 这一条用户要求联网：已经用问题先搜了一次（结果在问题后面）；不够的话换个说法再用 {} 搜。", web::TOOL)
-        } else {
-            format!("\n- 这一条用户要求用「{}」：先调用 {}，再回答。", f.name, call_of(f))
-        });
+    if s.is_empty() {
+        return s;
     }
-    s
+    format!("【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。{s}")
 }
 
 /// Whether books / films can be checked against the sources this time (data.rs's 推荐 line).
@@ -961,9 +883,8 @@ fn works_results(which: Which, found: &[(String, Result<Option<Work>, String>)],
 
 /// A book / film looked up for a panel or a proposal, when its skill is on; None = off or not found.
 pub async fn work(app: &AppHandle, module: &str, title: &str, hint: Option<&str>) -> Option<Work> {
-    let key = if module == "books" { BOOKS } else { FILMS };
     let st = app.state::<AppState>();
-    if !st.youzi.with_db(|c| Ok(switch(c, key).enabled)).unwrap_or(false) {
+    if !st.youzi.with_db(|c| Ok(on(c, Group::Works))).unwrap_or(false) {
         return None;
     }
     let which = if module == "books" { Which::Books } else { Which::Films };

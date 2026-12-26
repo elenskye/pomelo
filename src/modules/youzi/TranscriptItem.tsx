@@ -406,11 +406,6 @@ export function Item(p: ItemProps) {
         {divider}
         <div className="group flex flex-col items-end" data-msg={m.id} onContextMenu={onMenu}>
           {m.page && <PageChip page={m.page} />}
-          {(m.skills?.length ?? 0) > 0 && (
-            <p data-find-skip className="mb-1 text-xs text-muted-foreground">
-              {m.skills!.map((s) => `/${s}`).join(" ")}
-            </p>
-          )}
           {m.editFile && <EditFileTag target={m.editFile} />}
           <MessageFiles files={m.files ?? []} onOpen={p.onOpenFile} />
           {p.editing ? (

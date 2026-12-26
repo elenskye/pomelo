@@ -1,4 +1,4 @@
-//! 联网搜索 (插件库): the engine's web_tavily (Tavily), called like every engine tool (chat.rs → enginekit.rs) with the
+//! 联网搜索 (手册): the engine's web_tavily (Tavily), called like every engine tool (chat.rs → enginekit.rs) with the
 //! key from the keychain (cloud.rs KeyStore, account `tavily`) in the call's context; the engine records what it spent
 //! in its shared ledger, the 「查了」 line says it (enginekit.rs `spent`, `extra_usage` included). Only while the
 //! month's bill allows (bill.rs `allow`), like a model request.

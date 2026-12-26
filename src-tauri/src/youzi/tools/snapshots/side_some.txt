@@ -464,29 +464,6 @@
   },
   {
     "function": {
-      "description": "看 DevJanitor（电脑管家）扫描的结果（只读）：磁盘、一键清理能清多少、开发环境。",
-      "name": "pomelo_janitor_info",
-      "parameters": {
-        "properties": {
-          "view": {
-            "description": "overview 磁盘和能清多少；envs 开发环境",
-            "enum": [
-              "overview",
-              "envs"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "view"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
       "description": "把选择题、判断题或填空题发给我，显示成卡片，等我回答后再继续。只在缺了我的决定或信息就做不下去、而且查不到时才用（比如几种做法要我选一个，要我确认一个判断，工具缺了我没说的几点、哪个库）；能自己定的、查得到的不要问，闲聊时也不要问。一次最多 4 题。调用后你就暂停，我回答了你再接着做。",
       "name": "pomelo_ask_user",
       "parameters": {
@@ -529,44 +506,6 @@
         },
         "required": [
           "questions"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "按名称查书或影视的信息。补信息、核对推荐的书和片子时用，一次可以查几个。\n- book：书的作者、国家、类型、出版年（Wikidata、Open Library）\n- film：电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）",
-      "name": "pomelo_find_work",
-      "parameters": {
-        "properties": {
-          "author": {
-            "description": "book：作者（知道的话，帮着分辨同名的）",
-            "type": "string"
-          },
-          "director": {
-            "description": "film：导演（知道的话）",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "book",
-              "film"
-            ],
-            "type": "string"
-          },
-          "titles": {
-            "description": "名称（中文名或原名），最多 5 个",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "kind",
-          "titles"
         ],
         "type": "object"
       }
@@ -641,46 +580,91 @@
   },
   {
     "function": {
-      "description": "读用户的求职资料（Seeker 写简历、Rater 面试题库），只读。view=materials：简历素材和基本信息（lang 选中文 cn / 英文 en，不填两种都看；keyword 按字筛）；view=resume：现在的简历草稿；view=exports：导出过的 Word 和它们用在哪个岗位（正文用 view=cv 读）；view=questions：面试题库和练习记录（category 选类别，keyword 按字筛）；view=practice：最近几轮卡片练习；view=interviews：面试准备和复盘；view=files：cv/ 的简历和 material/ 的文件名；view=cv：读 cv/ 一份简历（keyword 写文件名）。",
-      "name": "pomelo_seeker",
+      "description": "用 Tavily 搜一个问题或几个关键词，交回每条的标题、网址、日期和摘录；花 Tavily 点数。要读全文、引原话再用 web_fetch 读那一页。",
+      "name": "web_tavily",
       "parameters": {
         "properties": {
-          "category": {
+          "depth": {
+            "default": "basic",
+            "description": "basic 1 点；advanced 2 点，更准、摘录更长",
             "enum": [
-              "简历题",
-              "通用题",
-              "突击题"
+              "basic",
+              "advanced"
             ],
             "type": "string"
           },
-          "keyword": {
-            "description": "materials / questions：要有的字（空格隔开的几个都要有）",
+          "domains": {
+            "description": "只搜这些网站，如 [\"stats.gov.cn\"]",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "exclude_domains": {
+            "description": "不搜这些网站",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "max_results": {
+            "default": 5,
+            "description": "最多几条",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "要搜的问题或关键词（最多 400 字）",
             "type": "string"
           },
-          "lang": {
-            "description": "materials / resume / exports：只看中文或英文",
+          "recency": {
+            "description": "只要最近这么久的",
             "enum": [
-              "cn",
-              "en"
+              "day",
+              "week",
+              "month",
+              "year"
             ],
             "type": "string"
           },
-          "view": {
+          "topic": {
+            "default": "general",
+            "description": "general 什么都搜；news 只搜新闻",
             "enum": [
-              "materials",
-              "resume",
-              "exports",
-              "questions",
-              "practice",
-              "interviews",
-              "files",
-              "cv"
+              "general",
+              "news"
             ],
             "type": "string"
           }
         },
         "required": [
-          "view"
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "按名加载下列工具，下次请求起可用。\npomelo_janitor_info：查磁盘扫描结果和开发环境\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文",
+      "name": "pomelo_tools",
+      "parameters": {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "names"
         ],
         "type": "object"
       }
@@ -688,6 +672,10 @@
     "type": "function"
   }
 ]
+== 目录
+pomelo_janitor_info：查磁盘扫描结果和开发环境
+web_extract：从本地保存的网页原件提取正文、标题和日期
+web_find：在本地或在线网页定位词句及上下文
 == 查数据
 【查数据】你可以调用工具查用户在「柚儿园」（Pomelo，用户自己的生活记录 App）里的数据，只能读。今天是 2026-10-12（周一）；本周是 2026-10-12 至 2026-10-18，上周是 2026-10-05 至 2026-10-11，本月从 2026-10-01 开始。
 - 问题和这些数据有关时先查再答，可以连查几次；和这些数据无关就直接回答，不要查。
@@ -695,7 +683,7 @@
 - 合计、平均、占比、变化、天数、预计完成这类数字以查到的为准，直接引用，不要自己重新加总或推算。
 - 用户没说时间时，自己选合适的时间段，并在回答里写明看的是哪段时间。
 - 查到的内容里没有的，就说没有记录，不要编造。提到具体的记录时写出它的完整名称。
-- 要推荐书、电影、剧或游戏时，可查则先用 pomelo_media 的 view taste 看用户的口味，再推荐用户单子里还没有的新作品（推荐的每部书影先用书单检索 / 影单检索核对，再写进回答）；不要只把用户读过看过的列一遍。
+- 要推荐书、电影、剧或游戏时，可查则先用 pomelo_media 的 view taste 看用户的口味，再推荐用户单子里还没有的新作品（用你自己的知识，不联网，说明可能不准）；不要只把用户读过看过的列一遍。
 - 出行清单可能漏了什么，除了查到的，也可以按目的地和天数用常识补充。
 - 问题后面附了【我正在看的页面】时，「这条」「这个」「这些」指那里打开或选中的记录：先用它回答，不够再查。
 - 要找「关于某件事记过什么」「有没有提到过」这类分散在各处的内容，用 pomelo_search（按意思也能找到）；要看某条结果的全部内容，用 pomelo_read。
@@ -705,15 +693,9 @@
 
 == 技能
 【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。
-- general-book-lookup（pomelo_find_work，kind=book）：要补书的作者、国家、类型，或者推荐书的时候用
-  - 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。
-  - 一次可以查几本；知道作者就带上，帮着分辨同名的书。
-  - 查不到的就说查不到，不要编。
-- general-film-lookup（pomelo_find_work，kind=film）：要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用
-  - 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。
-  - 一次可以查几部；知道导演就带上。
-  - 查不到的就说查不到，不要编。
-- seeker-toolkit（pomelo_seeker）：问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用
-  - 只读。
-  - 回答里引用原文，不要改写成新的事实。
-== forced [] · reads_files false · verify true · own false
+- general-web-search（web_tavily）：问到最近的事、你不知道或可能过时的事时用
+  - 自己判断要不要搜：答得准的不搜，用户让你上网查时一定搜。
+  - 搜索词说清要找什么，不要带私人内容：姓名、联系方式、钱、笔记和记录里的原话都不写进去。
+  - 第一次搜得不够，换个说法再搜一次。
+  - 用到的结果标出编号。
+== reads_files false · verify false · own false

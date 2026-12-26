@@ -71,7 +71,7 @@ export const pMemoTidy = () => {
   pTalk.unseen.add(line.id);
   pShow(main, line);
 };
-/** 柚子's memory tools in the main conversation (memory.rs `mock_calls`): 「记住…」 / 「/记住 …」 / 「叫我…」, 「忘掉…」, 「整理一下记忆」. */
+/** 柚子's memory tools in the main conversation (memory.rs `mock_calls`): 「记住…」 / 「叫我…」, 「忘掉…」, 「整理一下记忆」. */
 export const pMemoCall = (prompt: string): { tool: "add"; group: string; content: string } | { tool: "delete"; id: number } | { tool: "tidy" } | null => {
   const q = prompt.trim();
   if (q.includes("整理一下记忆")) return { tool: "tidy" };
@@ -80,7 +80,7 @@ export const pMemoCall = (prompt: string): { tool: "add"; group: string; content
     const m = what && pMemo.memos.find((x) => x.content.includes(what));
     return m ? { tool: "delete", id: m.id } : null;
   }
-  const rest = q.startsWith("/记住") ? q.slice(3) : q.startsWith("记住") ? q.slice(2) : q.startsWith("叫我") ? q : null;
+  const rest = q.startsWith("记住") ? q.slice(2) : q.startsWith("叫我") ? q : null;
   if (rest == null) return null;
   const content = rest.replace(/^[\s：:]+/, "").replace(/[。！!]+$/, "").trim();
   if (!content) return null;

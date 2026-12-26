@@ -1218,6 +1218,202 @@
   },
   {
     "function": {
+      "description": "读本机存好的网页原件（HTML、Markdown、纯文本、JSON、XML），交回标题、作者日期和 Markdown 正文；不联网。读网址用 web_fetch，找一句话用 web_find。",
+      "name": "web_extract",
+      "parameters": {
+        "properties": {
+          "content_type": {
+            "description": "抓取时 HTTP 头里的 Content-Type，有就传，用来认编码",
+            "type": "string"
+          },
+          "file": {
+            "description": "存好的网页原件的路径",
+            "type": "string"
+          },
+          "focus": {
+            "description": "只要和这句话最相关的几段",
+            "type": "string"
+          },
+          "max_chars": {
+            "default": 20000,
+            "description": "这一次最多交回多少字",
+            "minimum": 500,
+            "type": "integer"
+          },
+          "mode": {
+            "default": "article",
+            "description": "article 抽正文；full 全部文字",
+            "enum": [
+              "article",
+              "full"
+            ],
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "description": "从正文的第几个字接着取（上一次结果里给的）",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "url": {
+            "description": "这份网页原来的网址，用来把相对链接补成绝对网址",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "在一个网页里找一个词或一句话（给存好的 file，或给 url 现抓），交回每处的位置和前后文。整篇读用 web_fetch 或 web_extract。",
+      "name": "web_find",
+      "parameters": {
+        "properties": {
+          "content_type": {
+            "description": "抓取时 HTTP 头里的 Content-Type，有就传，用来认编码",
+            "type": "string"
+          },
+          "context": {
+            "default": 40,
+            "description": "前后各留多少字",
+            "maximum": 200,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "description": "存好的网页原件的路径；不给就按 url 现抓",
+            "type": "string"
+          },
+          "fresh": {
+            "default": false,
+            "description": "不用缓存、重新抓",
+            "type": "boolean"
+          },
+          "max_hits": {
+            "default": 20,
+            "description": "最多交回几处；0 只计数",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_pages": {
+            "default": 10,
+            "description": "只给 url、文章分了几页时最多接着抓几页一起找；1 只读这一页",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mode": {
+            "default": "article",
+            "description": "article 在抽出的正文里找；full 在全部文字里找",
+            "enum": [
+              "article",
+              "full"
+            ],
+            "type": "string"
+          },
+          "query": {
+            "description": "要找的词或句子",
+            "type": "string"
+          },
+          "under": {
+            "description": "只在这个小标题下面找：从上往下的几级，可以只写最后几级",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "type": "array"
+          },
+          "url": {
+            "description": "网页的网址：没给 file 就现抓它；给了 file 时用来补全相对链接",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "用 Tavily 搜一个问题或几个关键词，交回每条的标题、网址、日期和摘录；花 Tavily 点数。要读全文、引原话再用 web_fetch 读那一页。",
+      "name": "web_tavily",
+      "parameters": {
+        "properties": {
+          "depth": {
+            "default": "basic",
+            "description": "basic 1 点；advanced 2 点，更准、摘录更长",
+            "enum": [
+              "basic",
+              "advanced"
+            ],
+            "type": "string"
+          },
+          "domains": {
+            "description": "只搜这些网站，如 [\"stats.gov.cn\"]",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "exclude_domains": {
+            "description": "不搜这些网站",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "max_results": {
+            "default": 5,
+            "description": "最多几条",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "要搜的问题或关键词（最多 400 字）",
+            "type": "string"
+          },
+          "recency": {
+            "description": "只要最近这么久的",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "type": "string"
+          },
+          "topic": {
+            "default": "general",
+            "description": "general 什么都搜；news 只搜新闻",
+            "enum": [
+              "general",
+              "news"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
       "description": "把 Markdown 或中性文档 JSON 写成一份新的 Word 文档（.docx），交回文件：真样式、真编号、真目录。有 {{占位}} 的模板用 word_fill；改已有的文档用 word_edit、word_style。",
       "name": "word_create",
       "parameters": {
@@ -1359,6 +1555,11 @@
   - 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。
   - 一次可以查几部；知道导演就带上。
   - 查不到的就说查不到，不要编。
+- general-web-search（web_tavily）：问到最近的事、你不知道或可能过时的事时用
+  - 自己判断要不要搜：答得准的不搜，用户让你上网查时一定搜。
+  - 搜索词说清要找什么，不要带私人内容：姓名、联系方式、钱、笔记和记录里的原话都不写进去。
+  - 第一次搜得不够，换个说法再搜一次。
+  - 用到的结果标出编号。
 - general-word-toolkit（word_*）：问到这个问题带的 Word、知识库里的 Word，要改 Word 或把写好的内容存成 Word 时用
   - 先看结构，再按段落编号读或按字找；回答写清是第几段。
   - 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。
@@ -1386,4 +1587,4 @@
 - rater-qbank-job（pomelo_qbank，category=job）：用户要为投石问路里的某个岗位准备突击题时用
   - 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。
 - 题库（pomelo_qbank：category=resume 简历题、category=general 通用题、category=job 突击题）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
-== forced [] · reads_files false · verify true · own false
+== reads_files false · verify true · own false

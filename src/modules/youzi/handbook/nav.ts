@@ -3,11 +3,10 @@
 // Also the one list of the 助手 that have their own 手册 (`OWN_BOOKS`).
 import { useTabs } from "@/app/tabs";
 
-export type Chapter = "tools" | "skills" | "prompts" | "persona" | "memo" | "sides" | "templates" | "agents" | "whole" | "presets" | "places" | "services" | "privacy";
+export type Chapter = "skills" | "prompts" | "persona" | "memo" | "sides" | "templates" | "agents" | "whole" | "presets" | "places" | "services" | "privacy";
 
 /** `icon`: the library key it starts with (shared/iconLibrary.tsx); the 手册 can change its icon, name and place (HandbookPage.tsx). */
 export const CHAPTERS: readonly { value: Chapter; label: string; icon: string }[] = [
-  { value: "tools", label: "工具", icon: "hammer" },
   { value: "skills", label: "技能", icon: "wand-sparkles" },
   { value: "prompts", label: "提示词", icon: "scroll-text" },
   { value: "persona", label: "人格", icon: "smile" },
@@ -26,7 +25,7 @@ export const isChapter = (v: unknown): v is Chapter => CHAPTERS.some((c) => c.va
 
 /** The 助手 whose 预设, 提示词, 工具 and flow are in their own page's 手册 (AssistantBook.tsx), not in 柚子's:
  *  the 子代理 id (handbook.rs; their prompt keys start with `<id>.`), the prompt owner (prompts.rs `OWNERS`), the page,
- *  and the tool scene only they get (tools/mod.rs `Scene::label`; a tool only these get leaves 柚子's 工具). */
+ *  and the tool scene only they get (tools/mod.rs `Scene::label`; a tool only these get leaves 柚子's 技能). */
 const OWN_BOOKS = [
   { id: "translate", owner: "Translator", path: "/translate/handbook", scene: null },
   { id: "pub2md", owner: "Pub2MD", path: "/pub2md/settings", scene: "Pub2MD" },

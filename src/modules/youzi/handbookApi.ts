@@ -70,7 +70,7 @@ export const handbookApi = {
   handbook: () => invoke<Handbook>("youzi_handbook"),
   // ---- 技能 (手册 → 技能; skills/) ----
   skills: () => invoke<Skill[]>("youzi_skills"),
-  skillSet: (key: string, enabled: boolean | null, auto: boolean | null) => invoke<Skill[]>("youzi_skill_set", { key, enabled, auto }),
+  skillSet: (key: string, enabled: boolean) => invoke<Skill[]>("youzi_skill_set", { key, enabled }),
   /** One of my skills (id null: new): its SKILL.md (its name from the front matter) and the tools it ticks; one ⌘Z step. The key. */
   mySkillSave: (id: number | null, skill: string, tools: string[]) => invoke<string>("youzi_my_skill_save", { id, skill, tools }),
   mySkillDelete: (id: number) => invoke<void>("youzi_my_skill_delete", { id }),
@@ -94,30 +94,31 @@ export const handbookApi = {
 
 /** A skill (手册 → 技能) (rules in Rust skills/). */
 export type SkillKey = { account: string; label: string; required: boolean; saved: boolean };
-/** `contact`: what 书单 / 影单检索 send to Wikidata / Open Library (one setting for both). */
 /** One node of a skill's flow (Rust skills/mod.rs `Flow`): a step; a check with its branch (`join`: the step it goes on at, "" = it ends there; `no`: the label of the way on down); a loop back to `back`. */
 export type SkillFlowNode = { kind: "step"; text: string } | { kind: "check"; ask: string; yes: string; side: string[]; join: string; no: string } | { kind: "again"; text: string; back: string };
-/** A skill (手册 → 技能): `flow` drawn as a chart, `features` what it can do (Rust skills/mod.rs). `problem`: PDF 工具箱 has nothing to read with (`engine` missing, too old, stuck), in a few words. */
+/** One 技能 (Rust skills/library.rs): what 柚子 uses when a question needs it, one switch each. Its tools are the 手册's with `group` = its name. */
 export type Skill = {
-  /** A built-in's key (books…), or `my:<id>` for one of mine. */
+  /** As a 子对话 ticks it (records…), or `my:<id>` for one of mine. */
   key: string;
   name: string;
-  command: string;
-  flow: SkillFlowNode[];
-  features: string[];
+  /** 插件 (the engine's, outside services, mine), else 内置. */
+  plugin: boolean;
+  /** A 子对话 can tick it. */
+  side: boolean;
   enabled: boolean;
-  auto: boolean;
   ready: boolean;
+  /** Its SKILL.mds (the 手册 prompt `skill.<key>`) and their flows. */
+  parts: { key: string; name: string; flow: SkillFlowNode[] }[];
   keys: SkillKey[];
+  /** 书影检索: sends `contact` to Wikidata / Open Library. */
   usesContact: boolean;
   contact: string | null;
+  /** The engine is missing, too old or stuck, in a few words. */
   problem: string | null;
-  /** Mine: its id, SKILL.md and the tools it ticks (names); a built-in's SKILL.md is the 手册 prompt `skill.<key>`. */
+  /** Mine: its id, SKILL.md and the tools it ticks (names). */
   mine: { id: number; skill: string; tools: string[] } | null;
 };
 export const SKILLS_KEY = ["youzi", "skills"];
 export const useSkills = () => useQuery({ queryKey: SKILLS_KEY, queryFn: handbookApi.skills });
 /** 柚子手册's lists (tools, prompts, 子代理…; Rust handbook.rs). */
 export const useHandbook = () => useQuery({ queryKey: HANDBOOK_KEY, queryFn: handbookApi.handbook, refetchOnMount: "always" });
-/** The skill the 联网 button asks for. */
-export const WEB_SKILL = "web";

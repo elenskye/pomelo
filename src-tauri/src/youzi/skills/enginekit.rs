@@ -1,9 +1,9 @@
 //! 引擎工具 (agent-engine ≥ `MIN_VERSION`, Pith `decisions/0053`): 柚子's tools from the installed `engine` command (agent-engine, engine-core's
-//! runtime), not built into Pomelo: the first reply that offers them (or the 插件库) reads `engine tools`, so a
+//! runtime), not built into Pomelo: the first reply that offers them (or the 手册) reads `engine tools`, so a
 //! reinstalled `engine` brings new tools without changing Pomelo. A list that was read is kept until Pomelo quits (new
-//! tools show after a restart); one that wasn't is read again after `RETRY`. Each engine's tools go with the 插件库 skill for that kind of file
+//! tools show after a restart); one that wasn't is read again after `RETRY`. Each engine's tools go with the 手册 skill for that kind of file
 //! (`skill_of`): pdf → PDF 工具箱 (general-pdf-toolkit, 1.2.0), word → Word 工具箱, txt → 文本工具箱, excel → Excel 工具箱,
-//! web → 联网搜索; ppt, image, audio and a new engine → 读文件. They are offered when their skill is (its switches, its keys).
+//! web → 联网搜索; ppt → PPT · 文本, image and audio → 图片 · 录音 (no skill of their own), a new engine → 读文件. They are offered when their skill is (its switch, its keys).
 //! - The engine's switches decide what's in the catalog (`caller: "pomelo"` on lists and calls; the engine turns
 //!   Pomelo's PDF, txt_edit, image_prep, image_render_svg, audio_prep and some Word write tools off until the user turns
 //!   them on in Pith 设置 › 引擎工具). What Pomelo never takes from the list, whatever the switches say: `taken`.
@@ -32,7 +32,7 @@
 //!   to fit (`answer`).
 //! - A transcription's .vtt is neither kept nor shown (the user's choice): the engine keeps the transcript, audio_read and audio_find
 //!   read it.
-//! - `engine` not installed / too old / its list unreadable: no engine tools (`Catalog::problem`, shown in the 插件库
+//! - `engine` not installed / too old / its list unreadable: no engine tools (`Catalog::problem`, shown in the 手册
 //!   on PDF 工具箱), and 读文件 / 查知识库 read PDFs from their stored text again (`pdf_hint`). Sentences for the model
 //!   name an engine tool only when the list has it.
 
@@ -94,7 +94,7 @@ pub struct Catalog {
     pub tools: Vec<(String, ToolSpec)>,
     /// Handed to the engine with each call (pdf_read's defaults).
     pub overrides: Overrides,
-    /// Why there are none (a few words: the 插件库 shows it).
+    /// Why there are none (a few words: the 手册 shows it).
     pub problem: Option<String>,
 }
 
@@ -335,14 +335,14 @@ pub fn pdf_hint(cat: &Catalog) -> Option<String> {
     Some(format!("PDF 用 PDF 工具箱读：{}（file 写同一个文件名或路径）", tools.join("、")))
 }
 
-/// Why the PDF 工具箱 has nothing to read with, in a few words (the 插件库 shows it). None: it has, or the list wasn't
+/// Why the PDF 工具箱 has nothing to read with, in a few words (the 手册 shows it). None: it has, or the list wasn't
 /// read yet.
 pub fn pdf_problem() -> Option<String> {
     let c = CATALOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(c, _)| c.clone())?;
     problem_of(&c)
 }
 
-/// What the 插件库 says under Excel 工具箱 (`engine` "excel") or Word 工具箱 ("word"): no `engine` (or nothing to read
+/// What the 手册 says under Excel 工具箱 (`engine` "excel") or Word 工具箱 ("word"): no `engine` (or nothing to read
 /// with), or one too old to change a file.
 pub fn write_problem(engine: &str) -> Option<String> {
     let c = CATALOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(c, _)| c.clone())?;
@@ -364,16 +364,18 @@ fn problem_of(cat: &Catalog) -> Option<String> {
     Some(cat.problem.as_deref().map_or_else(|| "engine 里没有 pdf_read".to_string(), |p| clip(p, 40)))
 }
 
-/// The 插件库 skill an engine's tools go with.
+/// The 手册 skill an engine's tools go with.
 pub fn skill_of(name: &str) -> &'static str {
-    use super::{EXCEL, FILES, PDF, TEXT, WEB, WORD};
+    use super::{EXCEL, FILES, MEDIA, PDF, SLIDES, TEXT, WEB, WORD};
     match known().get(name).map(|(e, _)| e.as_str()) {
         Some("pdf") => PDF,
         Some("word") => WORD,
         Some("txt") => TEXT,
         Some("excel") => EXCEL,
         Some("web") => WEB,
-        // (the deck's, pictures' and recordings' go with reading an attachment: `Offer::slides`, `images`, `audio`)
+        // (given only with a deck, a picture or a recording attached: `Offer::slides`, `images`, `audio`)
+        Some("ppt") => SLIDES,
+        Some("image" | "audio") => MEDIA,
         _ => FILES,
     }
 }
@@ -900,14 +902,14 @@ mod tests {
 
     #[test]
     fn the_engines_tools_go_with_their_skills_even_if_they_write() {
-        use crate::youzi::skills::{FILES, PDF};
+        use crate::youzi::skills::{MEDIA, PDF, SLIDES};
         let defs = definitions(&[PDF]);
         let names: Vec<&str> = defs.iter().filter_map(|d| d["function"]["name"].as_str()).collect();
         assert!(names.contains(&"pdf_read") && names.contains(&"pdf_find") && names.contains(&"pdf_mathpix"), "{names:?}");
         assert!(names.contains(&"pdf_edit") && names.contains(&"pdf_split"), "{names:?}");
-        // the files skill has the deck's, pictures' and recordings' tools, given only with one (`Offer`)
+        // the deck's, pictures' and recordings' tools: given only with one (`Offer`)
         let offer = Offer { real: false, cloud: true, writes: true, tables: false, docs: false, slides: false, images: false, audio: false };
-        let with = |o: Offer| -> Vec<String> { offered(&[FILES], o).iter().filter_map(|d| d["function"]["name"].as_str().map(String::from)).collect() };
+        let with = |o: Offer| -> Vec<String> { offered(&[SLIDES, MEDIA], o).iter().filter_map(|d| d["function"]["name"].as_str().map(String::from)).collect() };
         assert!(with(offer).is_empty(), "{:?}", with(offer));
         for (o, prefix, has) in [
             (Offer { slides: true, ..offer }, "ppt_", ["ppt_read", "ppt_find"].as_slice()),
@@ -922,7 +924,7 @@ mod tests {
         let worker = with(Offer { images: true, audio: true, writes: false, ..offer });
         assert!(worker.contains(&"audio_transcribe".into()) && ["image_prep", "image_render_svg", "audio_prep"].iter().all(|n| !worker.contains(&n.to_string())), "{worker:?}");
         assert!(!with(Offer { audio: true, ..offer }).contains(&CLOUD_TRANSCRIPTION.to_string()));
-        assert_eq!((skill_of("ppt_read"), skill_of("image_ocr"), skill_of("audio_read")), (FILES, FILES, FILES));
+        assert_eq!((skill_of("ppt_read"), skill_of("image_ocr"), skill_of("audio_read")), (SLIDES, MEDIA, MEDIA));
         assert_eq!(skill_of("pdf_read"), PDF);
         assert!(metered("pdf_mathpix") && !metered("pdf_mathpix_quote"));
     }
@@ -1029,7 +1031,7 @@ mod tests {
         let cat = Catalog::from_manifest(None, &manifest_without(&["pdf_read"])).unwrap();
         assert!(!cat.has("pdf_read") && cat.has("pdf_find") && cat.has("pdf_info") && !cat.overrides.contains_key("pdf_read"), "{:?}", cat.tools.iter().map(|(_, s)| &s.name).collect::<Vec<_>>());
         assert_eq!((cat.version.as_deref(), cat.problem.as_deref()), (Some("9.9.9"), None));
-        // nothing reads a PDF: 读文件 / 查知识库 aren't told to send it to the toolkit, and the 插件库 says why
+        // nothing reads a PDF: 读文件 / 查知识库 aren't told to send it to the toolkit, and the 手册 says why
         assert_eq!(pdf_hint(&cat), None);
         assert_eq!(problem_of(&cat).as_deref(), Some("engine 里没有 pdf_read"));
         assert_eq!(problem_of(&Catalog::unavailable("没装 engine")).as_deref(), Some("没装 engine"));

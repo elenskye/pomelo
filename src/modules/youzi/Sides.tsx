@@ -195,7 +195,7 @@ function SideOpen(props: { side: SideRow; reveal: { id: number; query: string; k
         </Oops>
       )}
       <div className="flex min-h-0 flex-1 flex-col pb-5">
-        <ChatView c={c} kind="side" transcript={transcript} reveal={props.reveal} remember={s.setup.memoWrite} />
+        <ChatView c={c} kind="side" transcript={transcript} reveal={props.reveal} />
       </div>
       {confirmDialog}
     </div>

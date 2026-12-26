@@ -113,17 +113,16 @@ pub const PROMPTS: &[Prompt] = &[
     entry("chat.floor", "底线", "对话", false, |_| FLOOR.to_string()),
     edit(PERSONA_KEY, "人格", "对话", || PERSONA.to_string(), &[], |s| s.part(PERSONA_KEY)),
     entry("chat.mood", "心情", "对话", false, |_| talk::MOOD_RULE.to_string()),
-    // 对话: the three parts of the system message (data's ends with cite's), the memories, the forced search
+    // 对话: the three parts of the system message (data's ends with cite's), the memories
     entry("chat.data", "查数据", "对话", false, |s| data::instructions(&s.today, &data::Access::default(), false)),
     entry("chat.act", "记数据", "对话", false, |s| s.act.clone()),
     entry("chat.own", "自己做和缺了要问", "对话", false, |_| tools::OWN_RULES.to_string()),
-    entry("chat.skills", "技能", "对话", false, |_| skills::instructions_with(&skills::SKILLS.iter().collect::<Vec<_>>(), &[], &|_| true, &|k| skills::md::default(k).to_string())),
+    entry("chat.skills", "技能", "对话", false, |_| skills::instructions_with(&skills::SKILLS.iter().collect::<Vec<_>>(), &|_| true, &|k| skills::md::default(k).to_string())),
     entry("chat.cite", "出处", "对话", false, |_| cite::INSTRUCTIONS.to_string()),
     entry("chat.memory", "记忆怎么写", "对话", false, |_| memory::RULES.to_string()),
     entry("chat.memory.archive", "档案里的记忆", "对话", false, |_| memory::archive_block(&[memory::UsedMemory { memory_id: Some(1), content: "〔档案里的一条〕".into(), noted_on: "〔日期〕".into() }])),
     entry("chat.first", "第一次见面", "对话", false, |_| memory::FIRST_MEETING.to_string()),
     entry("chat.greeting", "先开口", "对话", false, |_| memory::GREETING.to_string()),
-    entry("chat.searched", "先搜了", "对话", false, |_| skills::SEARCHED_FIRST.to_string()),
     // 技能: each built-in skill's SKILL.md (skills/md.rs), what the 【技能】 part says about it
     edit("skill.books", "general-book-lookup", "技能", || skills::md::default(skills::BOOKS).to_string(), &[], |s| s.part("skill.books")),
     edit("skill.films", "general-film-lookup", "技能", || skills::md::default(skills::FILMS).to_string(), &[], |s| s.part("skill.films")),

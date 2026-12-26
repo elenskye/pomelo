@@ -108,7 +108,7 @@ pub fn keep_temp(conn: &Connection, slot: &str) -> Result<Option<i64>, String> {
     )
     .map_err(err)?;
     tx.execute("DELETE FROM preferences WHERE key = ?1", [temp_key(slot)?]).map_err(err)?;
-    super::library::set_setup(&tx, id, &super::library::Setup::of_temp())?;
+    super::library::set_setup(&tx, id, &super::library::Setup::of_temp(&tx))?;
     tx.commit()?;
     Ok(Some(id))
 }

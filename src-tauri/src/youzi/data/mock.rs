@@ -24,8 +24,8 @@ pub fn mock_calls(question: &str, system: &str, offered: &[&str]) -> Vec<ToolCal
     let today = system.split("今天是 ").nth(1).map(|s| s.chars().take(10).collect::<String>()).filter(|d| common::check_date(&Some(d.clone()), "").is_ok());
     let Some(today) = today else { return vec![] };
     let has = |words: &[&str]| words.iter().any(|w| question.contains(w));
-    // a skill the question asks for, or 「查一下《X》」 (skills/)
-    let skilled: Vec<(&str, Value)> = super::super::skills::mock_calls(question, system).into_iter().filter(|(n, _)| offered.contains(n)).collect();
+    // 「查一下《X》」, 「上网搜一下 X」, a file named (skills/)
+    let skilled: Vec<(&str, Value)> = super::super::skills::mock_calls(question).into_iter().filter(|(n, _)| offered.contains(n)).collect();
     if !skilled.is_empty() {
         return skilled.into_iter().enumerate().map(|(i, (name, args))| ToolCall { id: format!("mock{i}"), name: name.into(), arguments: args.to_string() }).collect();
     }

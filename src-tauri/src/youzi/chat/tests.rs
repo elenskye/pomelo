@@ -477,7 +477,6 @@ struct TestHost {
     proposals: Vec<act::Proposal>,
     question: String,
     /// Skills the question asks for (keys).
-    asked: Vec<String>,
     /// 读文件: youzi.db with the question's files.
     youzi: Option<Connection>,
     materials: Vec<skills::files::Material>,
@@ -601,7 +600,7 @@ impl TestHost {
         }
     }
     fn new(pomelo: Connection, access: data::Access) -> Self {
-        TestHost { pomelo, access, requests: vec![], recorded: Default::default(), content: String::new(), greedy: false, with_ask: false, rounds: Default::default(), script: vec![], images: vec![], kb_image: None, reject_tools: false, target: Target::Mock { thinking: false, bill: None }, reasoning: String::new(), sources: Sources::default(), proposals: vec![], question: String::new(), asked: vec![], youzi: None, materials: vec![], editable: vec![], run_id: 0, draft: None, place: crate::youzi::fileundo::Place::test(&std::env::temp_dir().join(format!("pomelo-test-{}-place", std::process::id()))), files_dir: None, looked: 0, state: None }
+        TestHost { pomelo, access, requests: vec![], recorded: Default::default(), content: String::new(), greedy: false, with_ask: false, rounds: Default::default(), script: vec![], images: vec![], kb_image: None, reject_tools: false, target: Target::Mock { thinking: false, bill: None }, reasoning: String::new(), sources: Sources::default(), proposals: vec![], question: String::new(), youzi: None, materials: vec![], editable: vec![], run_id: 0, draft: None, place: crate::youzi::fileundo::Place::test(&std::env::temp_dir().join(format!("pomelo-test-{}-place", std::process::id()))), files_dir: None, looked: 0, state: None }
     }
 }
 
@@ -770,9 +769,7 @@ fn ask_in(host: &mut TestHost, question: &str, window: i64) -> Result<(), String
 
 /// `before`: earlier turns (history + what they looked up), as chat.rs builds them.
 fn ask_after(host: &mut TestHost, before: Request, question: &str, window: i64) -> Result<(), String> {
-    // skills as by default (books / films automatic), plus what the question asked for
-    let youzi = crate::youzi::store::tests::memory_db();
-    let all: Vec<&skills::Skill> = skills::SKILLS.iter().filter(|s| skills::switch(&youzi, s.key).auto || host.asked.iter().any(|a| a == s.key)).collect();
+    let all: Vec<&skills::Skill> = skills::SKILLS.iter().collect();
     // POMELO_SCHEDULED=1: asked as a 定时任务 (read-only, its note in the system message)
     let scheduled = std::env::var("POMELO_SCHEDULED").as_deref() == Ok("1");
     let mut tools = data::tools(&host.access);
@@ -780,9 +777,8 @@ fn ask_after(host: &mut TestHost, before: Request, question: &str, window: i64) 
         tools.retain(|t| !t["function"]["name"].as_str().is_some_and(|n| tools::handler(n) == Some(tools::Handler::Act)));
     }
     tools.extend(skills::tools(&all));
-    let forced: Vec<String> = all.iter().filter(|s| host.asked.iter().any(|a| a == s.key)).map(|s| s.tool.to_string()).collect();
     let writing = if scheduled { String::new() } else { act::instructions(&host.pomelo, &host.access, data::tests::TODAY).unwrap() };
-    let data_text = [data::instructions(data::tests::TODAY, &host.access, skills::verifies(&all)), writing, skills::instructions(&all, &host.asked)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+    let data_text = [data::instructions(data::tests::TODAY, &host.access, skills::verifies(&all)), writing, skills::instructions(&all)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     let mut request = Request { data: data_text, prompt: question.into(), ..before };
     if scheduled {
         let rule = crate::youzi::schedule::Rule { every: "week".into(), day: Some(1), month: None, at: "09:00".into() };
@@ -805,9 +801,8 @@ fn ask_after(host: &mut TestHost, before: Request, question: &str, window: i64) 
     }
     let messages = request.messages_with(0, question);
     let est = |s: &str| context::estimate(s);
-    let cost = est(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
     let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| est(&m.content) + context::PER_MESSAGE).sum::<i64>();
-    tauri::async_runtime::block_on(answer_with_lookups(host, &tools, &[], &Default::default(), &forced, question, cost, &Counter::for_target(&host.target), &request, messages, window, used))
+    tauri::async_runtime::block_on(answer_with_lookups(host, &tools, &[], &Default::default(), &Counter::for_target(&host.target), &request, messages, window, used))
 }
 
 /// Made-up data only (what a cloud model may be sent in a test).
@@ -873,7 +868,6 @@ fn real_lookups() {
         // a made-up note to change (the real ones aren't read here)
         h.pomelo.execute("INSERT INTO notes (content, created_at) VALUES ('周末去看了两套房，押一付三，月租 4500。#租房', '2026-10-11T03:00:00.000Z')", []).unwrap();
         h.target = target.clone();
-        h.asked = std::env::var("POMELO_SKILLS").map(|s| s.split(',').map(String::from).collect()).unwrap_or_default();
         let mut before = Request::default();
         for q in conversation.split(">>") {
             (h.requests, h.content, h.reasoning) = (vec![], String::new(), String::new());
@@ -923,11 +917,10 @@ fn real_loading() {
         let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&[])), act::instructions(&h.pomelo, &h.access, data::tests::TODAY).unwrap()].join("\n\n");
         let request = Request { system: crate::youzi::prompts::FLOOR.into(), data: data_text, prompt: q.into(), ..Default::default() };
         let messages = request.messages_with(0, q);
-        let cost = context::estimate(&serde_json::to_string(&plan.tools).unwrap()) + TOOLS_OVERHEAD;
         let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
         let t = std::time::Instant::now();
         let counter = Counter::for_target(&h.target);
-        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &[], q, cost, &counter, &request, messages, window, used));
+        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &counter, &request, messages, window, used));
         println!("\n==================== {q}  ({:.1}s, {} requests, {r:?})", t.elapsed().as_secs_f64(), h.requests.len());
         for (_, round, call, q) in h.recorded.borrow().iter() {
             println!("  [{round}] {} {} → {} ({})", call.name, call.arguments, q.label, q.state);
@@ -970,13 +963,12 @@ fn real_read_file() {
         h.sources = Sources::of_material(&picked);
         let tools = vec![skills::files::tool()];
         let think = std::env::var("POMELO_THINK").as_deref() == Ok("1");
-        let request = Request { data: skills::instructions(&[skills::skill(skills::FILES).unwrap()], &[]), prompt: prompt.clone(), thinking: think, ..Request::default() };
+        let request = Request { data: skills::instructions(&[skills::skill(skills::FILES).unwrap()]), prompt: prompt.clone(), thinking: think, ..Request::default() };
         let messages = request.messages_with(0, &prompt);
-        let cost = context::estimate(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
         let used: i64 = messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum();
         let counter = Counter::for_target(&h.target);
         let t = std::time::Instant::now();
-        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], q, cost, &counter, &request, messages, window, used));
+        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &counter, &request, messages, window, used));
         println!("({:.1}s, {} requests, {r:?})", t.elapsed().as_secs_f64(), h.requests.len());
         for (_, round, call, a) in h.recorded.borrow().iter() {
             println!("  [{round}] {} {} → {} ({})", call.name, call.arguments, a.label, a.state);
@@ -1134,7 +1126,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
     add_engine_writes(&mut tools);
     let thinking = std::env::var("POMELO_THINK").as_deref() == Ok("1");
     let notes = ["txt", "word", "excel"].map(|e| skills::toolbox::engine_note(&tools, e, &h.editable));
-    let skilled = format!("{}\n{}", skills::instructions(&all, &[]), notes.join("\n"));
+    let skilled = format!("{}\n{}", skills::instructions(&all), notes.join("\n"));
     let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&all)), act::instructions(&h.pomelo, &h.access, data::tests::TODAY).unwrap(), skilled].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     h.youzi = Some(youzi);
     let mut before = Request::default();
@@ -1145,13 +1137,12 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
         let prompt = reading::prompt(q, &shown);
         let request = Request { data: data_text.clone(), prompt: prompt.clone(), thinking, ..before.clone() };
         let messages = request.messages_with(0, &prompt);
-        let cost = context::estimate(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
         let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
         (h.requests, h.content, h.reasoning, h.draft) = (vec![], String::new(), String::new(), None);
         h.recorded.borrow_mut().clear();
         let t = std::time::Instant::now();
         let counter = Counter::for_target(&h.target);
-        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], q, cost, &counter, &request, messages, window, used));
+        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &counter, &request, messages, window, used));
         println!("\n==================== [{}] {q}  ({:.1}s, {} requests, {r:?})", case.name, t.elapsed().as_secs_f64(), h.requests.len());
         for (_, round, call, a) in h.recorded.borrow().iter() {
             println!("  [{round}] {} {} → {} ({})", call.name, short(&call.arguments, 160), a.label, a.state);
@@ -1412,13 +1403,12 @@ fn real_file_images() {
         let all = vec![skills::skill(skills::FILES).unwrap()];
         let tools = skills::tools(&all);
         let prompt = reading::prompt(q, &sources);
-        let request = Request { data: format!("{}\n{note}", skills::instructions(&all, &[])), prompt: prompt.clone(), thinking, ..Request::default() };
+        let request = Request { data: format!("{}\n{note}", skills::instructions(&all)), prompt: prompt.clone(), thinking, ..Request::default() };
         let messages = request.messages_with(0, &prompt);
-        let cost = context::estimate(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
         let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
         let counter = Counter::for_target(&h.target);
         let t = std::time::Instant::now();
-        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], q, cost, &counter, &request, messages, window, used));
+        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &counter, &request, messages, window, used));
         println!("\n==================== [{case}] {q}  ({:.1}s, {} requests, {r:?})\nnote: {note}", t.elapsed().as_secs_f64(), h.requests.len());
         for (_, round, call, a) in h.recorded.borrow().iter() {
             println!("  [{round}] {} {} → {} ({})", call.name, call.arguments, a.label, a.state);
@@ -1459,13 +1449,12 @@ fn real_pdf_toolkit() {
         let all = vec![skills::skill(skills::PDF).unwrap()];
         let tools = skills::tools(&all);
         let prompt = reading::prompt(q, &sources);
-        let request = Request { data: skills::instructions(&all, &[]), prompt: prompt.clone(), ..Request::default() };
+        let request = Request { data: skills::instructions(&all), prompt: prompt.clone(), ..Request::default() };
         let messages = request.messages_with(0, &prompt);
-        let cost = context::estimate(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
         let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
         let counter = Counter::for_target(&h.target);
         let t = std::time::Instant::now();
-        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], q, cost, &counter, &request, messages, window, used));
+        let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &counter, &request, messages, window, used));
         println!("\n==================== [{case}] {q}  ({:.1}s, {} requests, {} images, {r:?})", t.elapsed().as_secs_f64(), h.requests.len(), h.images.len());
         for (_, round, call, a) in h.recorded.borrow().iter() {
             println!("  [{round}] {} {} → {} ({})", call.name, call.arguments, a.label, a.state);
@@ -1476,7 +1465,7 @@ fn real_pdf_toolkit() {
     println!("\n花费 ${:.4}", spent());
 }
 
-/// A 定时任务 with a real model, as `lookup_plan` gives it one: read-only data, 联网搜索 without 联网 pressed
+/// A 定时任务 with a real model, as `lookup_plan` gives it one: read-only data, 联网搜索
 /// (simulated pages unless POMELO_REAL_WEB=1), Word / Excel 工具箱 that only propose. Prints what it called, the
 /// answer and the card it left (a new workbook is saved in a temp folder and read back).
 ///   POMELO_CLOUD_KEY_FILE=… [POMELO_ASK=<the task's prompt>] [POMELO_THINK=1] cargo test real_schedule -- --ignored --nocapture
@@ -1496,18 +1485,17 @@ fn real_schedule() {
     tools.retain(|t| !t["function"]["name"].as_str().is_some_and(|n| tools::handler(n) == Some(tools::Handler::Act)));
     tools.extend(skills::tools(&all));
     add_engine_writes(&mut tools);
-    let skilled = [skills::instructions(&all, &[]), skills::toolbox::engine_note(&tools, "word", &[]), skills::toolbox::engine_note(&tools, "excel", &[])].join("\n");
+    let skilled = [skills::instructions(&all), skills::toolbox::engine_note(&tools, "word", &[]), skills::toolbox::engine_note(&tools, "excel", &[])].join("\n");
     let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&all)), skilled].join("\n\n");
     let rule = crate::youzi::schedule::Rule { every: "week".into(), day: Some(1), month: None, at: "09:00".into() };
     let thinking = std::env::var("POMELO_THINK").as_deref() == Ok("1");
     let request = Request { system: crate::youzi::schedule::note("科技周报", &rule, &format!("{} 09:00", data::tests::TODAY)), data: data_text, prompt: q.clone(), thinking, ..Request::default() };
     h.question = q.clone();
     let messages = request.messages_with(0, &q);
-    let cost = context::estimate(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
     let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
     let counter = Counter::for_target(&h.target);
     let t = std::time::Instant::now();
-    let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], &q, cost, &counter, &request, messages, window, used));
+    let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &counter, &request, messages, window, used));
     println!("\n==================== {q}  ({:.1}s, {} requests, {r:?})", t.elapsed().as_secs_f64(), h.requests.len());
     for (_, round, call, a) in h.recorded.borrow().iter() {
         println!("  [{round}] {} {} → {} ({})", call.name, short(&call.arguments, 200), a.label, a.state);
@@ -1645,29 +1633,24 @@ fn writing_is_proposed_into_a_card_and_refused_for_the_cloud() {
     assert!(h.content.starts_with("钱来钱往 · 收支不发给云端，这次不能记"), "{}", h.content);
 }
 
-/// 联网 / 「/书单检索」: the asked-for skill alone first (a call required), its pages numbered; on its
-/// own 柚子 checks a book with 书单检索; a 新书影 takes the lookup's creator and country.
+/// 柚子 searches the web when the question needs it, its pages numbered; checks a book with 书单检索; a 新书影 takes
+/// the lookup's creator and country.
 #[test]
-fn skills_asked_for_and_on_their_own() {
+fn skills_are_used_on_their_own() {
     let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
-    h.asked = vec![skills::WEB.into()];
-    ask(&mut h, "今天有什么新闻").unwrap();
-    // searched before the model was asked: the results go after the question; the tool stays
+    ask(&mut h, "上网搜一下 台风路径").unwrap();
     let (first, opts) = &h.requests[0];
-    assert!(first.last().unwrap().content.contains(skills::SEARCHED_FIRST) && first.last().unwrap().content.contains("[1] 模拟网页 1"), "{}", first.last().unwrap().content);
+    assert_eq!(first.last().unwrap().content, "上网搜一下 台风路径"); // nothing searched up front
     assert!(opts.tools.iter().any(|t| t["function"]["name"] == "web_tavily"));
     let rec = h.recorded.borrow();
-    assert_eq!((rec[0].2.name.as_str(), rec[0].2.arguments.as_str(), rec[0].3.module.as_deref()), ("web_tavily", r#"{"query":"今天有什么新闻"}"#, Some(data::WEB)));
+    assert_eq!((rec[0].2.name.as_str(), rec[0].2.arguments.as_str(), rec[0].3.module.as_deref()), ("web_tavily", r#"{"query":"台风路径"}"#, Some(data::WEB)));
     // mock mode's search says what one basic Tavily search costs
-    assert_eq!(rec[0].3.label, "联网搜索「今天有什么新闻」· 3 条 · $0.008");
+    assert_eq!(rec[0].3.label, "联网搜索「台风路径」· 3 条 · $0.008");
     assert!(h.sources.0.iter().all(|s| s.kind == "web" && s.url.is_some()) && h.sources.0.len() == 3);
-    assert!(h.content.contains("[1]"), "{}", h.content);
     drop(rec);
 
-    // not asked: web search isn't offered (not automatic), 书单检索 is and gets used
     let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
     ask(&mut h, "查一下《三体》的作者").unwrap();
-    assert!(!h.requests[0].1.tools.iter().any(|t| t["function"]["name"] == "web_tavily"));
     assert!(h.requests[0].0[0].content.contains("推荐的每部书影先用书单检索"));
     assert_eq!(h.recorded.borrow()[0].3.label, "书单检索「三体」 · 查到 1 个");
     assert_eq!(h.sources.0[0].url.as_deref(), Some("https://openlibrary.org/works/OL17267881W"));
@@ -1921,12 +1904,11 @@ fn real_backup_look() {
     let request = Request { system: ja::system_of(&p), prompt: q.clone(), rounds: Some(ja::ROUNDS), thinking, ..Request::default() };
     let tools = ja::tools();
     let messages = request.messages_with(0, &q);
-    let cost = context::estimate(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
     let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
     let mut h = JanitorHost { target, j: j.clone(), bs: bs.clone(), cards: vec![], calls: Default::default(), content: String::new(), reasoning: String::new() };
     let counter = Counter::for_target(&h.target);
     let t = std::time::Instant::now();
-    let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], &q, cost, &counter, &request, messages, window, used));
+    let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &counter, &request, messages, window, used));
     println!("\n==================== 自动看一眼（{:.1}s, {r:?}）", t.elapsed().as_secs_f64());
     for (round, name, args, a) in h.calls.borrow().iter() {
         println!("  [{round}] {name} {} → {a}", args.chars().take(160).collect::<String>());
@@ -2019,11 +2001,10 @@ fn merged_tools_run_each_action_and_take_old_names() {
     ];
     let request = Request { prompt: "好".into(), ..Request::default() };
     let messages = request.messages_with(0, "好");
-    let cost = context::estimate(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
     let used: i64 = messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum();
     let counter = Counter::for_target(&h.target);
     let window = 400_000;
-    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], "好", cost, &counter, &request, messages, window, used)).unwrap();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &counter, &request, messages, window, used)).unwrap();
     let got: Vec<(String, String, String)> = h.recorded.borrow().iter().map(|(_, _, c, q)| (c.name.clone(), q.label.clone(), q.state.clone())).collect();
     let want = [
         (memory::TOOL, "记下了：不吃香菜", "done"),
@@ -2075,10 +2056,9 @@ fn a_history_with_old_tool_names_goes_on() {
     let tools = vec![crate::youzi::memory::definition(&groups), crate::youzi::recall::tool()];
     h.script = vec![ToolCall { id: String::new(), name: "talk_recall".into(), arguments: r#"{"query":"香菜"}"#.into() }];
     let messages = request.messages_with(0, &request.prompt);
-    let cost = context::estimate(&serde_json::to_string(&tools).unwrap()) + TOOLS_OVERHEAD;
     let used: i64 = messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum();
     let counter = Counter::for_target(&h.target);
-    let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], "我不吃什么", cost, &counter, &request, messages, 200_000, used));
+    let r = tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &counter, &request, messages, 200_000, used));
     assert!(r.is_ok(), "{r:?}");
     // the old name the model wrote ran as pomelo_recall (here: the test host has no recall, so it says so as itself)
     assert_eq!(h.recorded.borrow()[0].2.name, crate::youzi::recall::TOOL);
@@ -2166,9 +2146,8 @@ fn on_demand_loading_semantics() {
         vec![call("pomelo_schedule", json!({ "action": "list" }))],
     ]);
     let msgs = req.messages_with(0, "测试");
-    let cost = context::estimate(&serde_json::to_string(&plan.tools).unwrap()) + TOOLS_OVERHEAD;
     let used = context::PROMPT_OVERHEAD + msgs.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
-    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &[], "测试", cost, &counter, &req, msgs, 200_000, used)).unwrap();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &counter, &req, msgs, 200_000, used)).unwrap();
     // Round 1 sees qbank then schedule appended; Round 2 idempotent (no duplicate); directory never shrinks
     assert_eq!(&h.offered_names[1][base_len..], ["pomelo_qbank", "pomelo_schedule"]);
     assert_eq!(h.offered_names[2], h.offered_names[1]);
@@ -2185,7 +2164,7 @@ fn on_demand_loading_semantics() {
         vec![call("pomelo_schedule", json!({ "action": "list" }))],
     ]);
     let msgs = req.messages_with(0, "测试");
-    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &[], "测试", cost, &counter, &req, msgs, 200_000, used)).unwrap();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &counter, &req, msgs, 200_000, used)).unwrap();
     // Executed only once (round 1, NOT round 0)
     assert_eq!(h.executed.len(), 1);
     let r0_tools: Vec<&str> = h.seen_messages[1].iter().filter(|m| m.role == "tool").map(|m| m.content.as_str()).collect();
@@ -2200,8 +2179,7 @@ fn on_demand_loading_semantics() {
         vec![call("pomelo_write_entry", json!({ "action": "add", "amount": 35, "note": "午饭" }))],
     ]);
     let msgs = req.messages_with(0, "测试");
-    let tcost = context::estimate(&serde_json::to_string(&temp.tools).unwrap()) + TOOLS_OVERHEAD;
-    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &temp.tools, &temp.deferred, &temp.preloaded, &[], "测试", tcost, &counter, &req, msgs, 200_000, used)).unwrap();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &temp.tools, &temp.deferred, &temp.preloaded, &counter, &req, msgs, 200_000, used)).unwrap();
     assert_eq!(h.executed.len(), 1); // only round 1 executed; round 0 neither read nor write ran
     assert_eq!(&h.offered_names[1][temp_base..], ["pomelo_finance", "pomelo_write_entry"]);
     let r0_replies: Vec<&str> = h.seen_messages[1].iter().filter(|m| m.role == "tool").map(|m| m.content.as_str()).collect();
@@ -2213,7 +2191,7 @@ fn on_demand_loading_semantics() {
     let tight_window = ((used + pcost + MIN_ROOM + 200) * 4) / 3; // fits current tools, NOT pdf_edit (~1700 tokens)
     let mut h = LoadScriptHost::new(vec![vec![call(load::TOOL, json!({ "names": ["pdf_edit"] }))]]);
     let msgs = req.messages_with(0, "测试");
-    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &pdf_plan.tools, &pdf_plan.deferred, &pdf_plan.preloaded, &[], "测试", pcost, &counter, &req, msgs, tight_window, used)).unwrap();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &pdf_plan.tools, &pdf_plan.deferred, &pdf_plan.preloaded, &counter, &req, msgs, tight_window, used)).unwrap();
     assert!(!h.offered_names.last().unwrap().iter().any(|n| n == "pdf_edit"));
     let reply = &h.seen_messages[1].iter().find(|m| m.role == "tool").unwrap().content;
     assert!(reply.contains("放不下"), "{reply}");
@@ -2227,7 +2205,7 @@ fn on_demand_loading_semantics() {
         vec![call("pomelo_schedule", json!({ "action": "list" }))], // should never be reached
     ]);
     let msgs = req.messages_with(0, "测试");
-    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &[], "测试", cost, &counter, &req, msgs, 200_000, used)).unwrap();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &counter, &req, msgs, 200_000, used)).unwrap();
     assert_eq!(h.executed.len(), 0);
     assert_eq!(h.no_calls.last(), Some(&true));
     assert!(h.seen_messages.last().unwrap().iter().any(|m| m.role == "user" && m.content.contains("不再加载工具")));
@@ -2239,7 +2217,7 @@ fn on_demand_loading_semantics() {
         vec![call("pomelo_schedule", json!({ "action": "list" }))],
     ]);
     let msgs = one_round.messages_with(0, "测试");
-    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &[], "测试", cost, &counter, &one_round, msgs, 200_000, used)).unwrap();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &counter, &one_round, msgs, 200_000, used)).unwrap();
     assert_eq!(h.executed.len(), 1);
     assert_eq!(h.executed[0].0, "pomelo_schedule");
 }
@@ -2252,7 +2230,7 @@ fn on_demand_restore_branch_and_tidy() {
     let c = crate::youzi::store::tests::memory_db();
     let b1 = begin_run(&c, None, "第一问", "cloud:x", "X").unwrap();
     // Save a silent preload + two explicit loads in order: qbank, then schedule
-    let preload = load::Loaded { names: vec!["pomelo_todo".into()], skills: vec!["web".into()], attachments: vec![], files: false };
+    let preload = load::Loaded { names: vec!["pomelo_todo".into()], attachments: vec![], files: false };
     data::save_query(&c, b1.run_id, 0, 0, &ToolCall { id: load::PRELOAD_CALL.into(), name: load::TOOL.into(), arguments: serde_json::to_string(&preload).unwrap() }, &Query { module: None, label: "加载工具 · 1 件".into(), state: load::STATE.into(), result: String::new(), records: vec![] }).unwrap();
     let l1 = load::Loaded { names: vec!["pomelo_qbank".into()], ..Default::default() };
     data::save_query(&c, b1.run_id, 1, 1, &ToolCall { id: "c1".into(), name: load::TOOL.into(), arguments: serde_json::to_string(&l1).unwrap() }, &Query { module: None, label: "加载工具 · 1 件".into(), state: load::STATE.into(), result: "已加载：pomelo_qbank".into(), records: vec![] }).unwrap();
@@ -2269,7 +2247,6 @@ fn on_demand_restore_branch_and_tidy() {
     let b2 = begin_run(&c, Some(b1.session_id), "第二问", "cloud:x", "X").unwrap();
     let restored = load::restored(b2.request.loads.iter().map(|(_, r)| r.clone()));
     assert_eq!(restored.names, ["pomelo_todo", "pomelo_qbank", "pomelo_schedule"]);
-    assert_eq!(restored.skills, ["web"]);
     finish(&c, b2.run_id, b2.reply_id, &Outcome { content: "第二问回复".into(), state: "completed", ..Default::default() }).unwrap();
 
     // Regenerate reply 1 into Branch B loading only pomelo_side_open
@@ -2307,19 +2284,17 @@ fn on_demand_permissions_temp_and_pdf_flow() {
     assert!(!temp_hidden.deferred.iter().any(|d| matches!(load::name(d), "pomelo_finance" | "pomelo_write_entry")));
     let mut h = LoadScriptHost::new(vec![vec![call(load::TOOL, json!({ "names": ["pomelo_finance"] }))]]);
     let msgs = req.messages_with(0, "测试");
-    let cost = context::estimate(&serde_json::to_string(&temp_hidden.tools).unwrap()) + TOOLS_OVERHEAD;
     let used = context::PROMPT_OVERHEAD + msgs.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
-    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &temp_hidden.tools, &temp_hidden.deferred, &temp_hidden.preloaded, &[], "测试", cost, &counter, &req, msgs, 200_000, used)).unwrap();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &temp_hidden.tools, &temp_hidden.deferred, &temp_hidden.preloaded, &counter, &req, msgs, 200_000, used)).unwrap();
     assert!(!h.offered_names.last().unwrap().iter().any(|n| n == "pomelo_finance"));
     assert!(h.seen_messages[1].iter().any(|m| m.role == "tool" && m.content.contains("没有 pomelo_finance")));
 
     // 2. Worker cannot load write tools
-    let worker = sample_plan(tools::Scene::Worker, &tools::Situation { ctx: skills::Ctx { files: true, pdf: true, scheduled: true, ..Default::default() }, attachment_engines: vec!["pdf".into()], unattended: true, ..Default::default() }, &[]);
+    let worker = sample_plan(tools::Scene::Worker, &tools::Situation { ctx: skills::Ctx { files: true, pdf: true, ..Default::default() }, attachment_engines: vec!["pdf".into()], unattended: true, ..Default::default() }, &[]);
     assert!(!worker.deferred.iter().any(|d| load::name(d) == "pdf_edit" || load::name(d) == "pomelo_write_task"));
     let mut h = LoadScriptHost::new(vec![vec![call(load::TOOL, json!({ "names": ["pdf_edit"] }))]]);
     let msgs = req.messages_with(0, "测试");
-    let wcost = context::estimate(&serde_json::to_string(&worker.tools).unwrap()) + TOOLS_OVERHEAD;
-    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &worker.tools, &worker.deferred, &worker.preloaded, &[], "测试", wcost, &counter, &req, msgs, 200_000, used)).unwrap();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut h, &worker.tools, &worker.deferred, &worker.preloaded, &counter, &req, msgs, 200_000, used)).unwrap();
     assert!(!h.offered_names.last().unwrap().iter().any(|n| n == "pdf_edit"));
 
     // 3. TEMP switching page keeps previous preloaded module tools and appends new ones
@@ -2330,16 +2305,11 @@ fn on_demand_permissions_temp_and_pdf_flow() {
     assert!(["pomelo_todo", "pomelo_write_task", "pomelo_finance", "pomelo_write_entry", "pomelo_set_balance"].iter().all(|n| t2_names.contains(n)), "{t2_names:?}");
     assert_eq!(t2.preloaded.names, ["pomelo_finance", "pomelo_write_entry", "pomelo_set_balance"]);
 
-    // 4. KB alone does NOT preload engine toolboxes; asked web skill persists next turn without repeating 「要求用」
+    // 4. KB alone does NOT preload engine toolboxes; 联网搜索 is there without asking
     let kb_only = sample_plan(tools::Scene::Chat, &tools::Situation { ctx: skills::Ctx { kb: true, pdf: true, tables: true, docs: true, text: true, ..Default::default() }, ..Default::default() }, &[]);
     assert!(!kb_only.tools.iter().any(|d| load::name(d) == "pdf_read" || load::name(d) == "word_read" || load::name(d) == "excel_read"));
     assert!(kb_only.deferred.iter().any(|d| load::name(d) == "pdf_read"));
-    let web1 = sample_plan(tools::Scene::Chat, &tools::Situation { asked: vec![skills::WEB.into()], ..Default::default() }, &[]);
-    assert!(web1.tools.iter().any(|d| load::name(d) == skills::web::TOOL) && web1.forced.contains(&skills::web::TOOL.to_string()));
-    assert!(web1.skilled.contains("这一条用户要求联网"), "{}", web1.skilled);
-    let web2 = sample_plan(tools::Scene::Chat, &tools::Situation { loaded: web1.preloaded.clone(), ..Default::default() }, &[]);
-    assert!(web2.tools.iter().any(|d| load::name(d) == skills::web::TOOL));
-    assert!(web2.forced.is_empty() && !web2.skilled.contains("这一条用户要求"), "{}", web2.skilled);
+    assert!(kb_only.tools.iter().chain(&kb_only.deferred).any(|d| load::name(d) == skills::web::TOOL));
 
     // 5. PDF attachment: 3 reads preloaded, pdf_edit deferred; mock model loads pdf_edit first then calls it; fileundo gates unchanged
     let pdf_plan = sample_plan(tools::Scene::Chat, &tools::Situation { ctx: skills::Ctx { files: true, pdf: true, ..Default::default() }, attachment_engines: vec!["pdf".into()], ..Default::default() }, &[]);
@@ -2351,9 +2321,8 @@ fn on_demand_permissions_temp_and_pdf_flow() {
     let q = "把 合同.pdf 的标题改成 新合同";
     let mreq = Request { data: format!("今天是 {}", data::tests::TODAY), prompt: q.into(), ..Default::default() };
     let mmsgs = mreq.messages_with(0, q);
-    let mcost = context::estimate(&serde_json::to_string(&pdf_plan.tools).unwrap()) + TOOLS_OVERHEAD;
     let mused = context::PROMPT_OVERHEAD + mmsgs.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
-    tauri::async_runtime::block_on(answer_with_lookups(&mut mock_host, &pdf_plan.tools, &pdf_plan.deferred, &pdf_plan.preloaded, &[], q, mcost, &counter, &mreq, mmsgs, 200_000, mused)).unwrap();
+    tauri::async_runtime::block_on(answer_with_lookups(&mut mock_host, &pdf_plan.tools, &pdf_plan.deferred, &pdf_plan.preloaded, &counter, &mreq, mmsgs, 200_000, mused)).unwrap();
     let rec: Vec<String> = mock_host.recorded.borrow().iter().filter(|(_, _, c, _)| c.id != load::PRELOAD_CALL).map(|(_, _, c, _)| c.name.clone()).collect();
     assert_eq!(rec, [load::TOOL, "pdf_edit"]);
 }

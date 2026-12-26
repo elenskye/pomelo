@@ -13,7 +13,7 @@ import { type PQuery, type PCard, dataHandlers } from "./youziDataMock";
 import { pTalk, pProfileCheck, pPromptMine, P_BRIEF_KEY, talkHandlers } from "./youziTalkMock";
 import { pkb, kbHandlers } from "./youziKbMock";
 import { assistantHandlers } from "./youziAssistantsMock";
-import { type PSession, type PNode, pHandbook, pSkillsOut, pMySkills, pSwitch, pParseSkill, P_SKILLS } from "./youziBookMock";
+import { type PSession, type PNode, pHandbook, pSkillsOut, pMySkills, pParseSkill, P_SKILLS } from "./youziBookMock";
 import { memoHandlers } from "./youziMemoMock";
 
 export type Args = Record<string, unknown>;
@@ -88,10 +88,9 @@ export const pky = {
   queries: new Map<number, PQuery[]>(),
   /** Replies: numbered sources (youzi/cite.rs). */
   sources: new Map<number, PSource[]>(),
-  /** 技能: switches by skill; the skills each question asked for (by user message id). */
-  skills: new Map<string, { enabled: boolean; auto: boolean }>(),
+  /** 技能: switches (P_GROUPS keys). */
+  skills: new Map<string, boolean>(),
   contact: null as string | null,
-  asked: new Map<number, string[]>(),
   /** Replies: proposal cards (youzi/act.rs), by message id (= the card's runId here). */
   cards: new Map<number, PCard>(),
   /** 改文件 (work.rs): a question's file, a reply's proposed changes (by message id). */
@@ -413,13 +412,8 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
   youzi_skills: () => pSkillsOut(),
   youzi_skill_set: (a) => {
     const my = pMySkills.find((m) => `my:${m.id}` === a.key);
-    if (my) {
-      my.enabled = (a.enabled as boolean | null) ?? my.enabled;
-      my.auto = (a.auto as boolean | null) ?? my.auto;
-      return pSkillsOut();
-    }
-    const cur = pSwitch(String(a.key));
-    pky.skills.set(String(a.key), { enabled: (a.enabled as boolean | null) ?? cur.enabled, auto: (a.auto as boolean | null) ?? cur.auto });
+    if (my) my.enabled = !!a.enabled;
+    else pky.skills.set(String(a.key), !!a.enabled);
     return pSkillsOut();
   },
   youzi_my_skill_save: (a) => {
@@ -430,7 +424,7 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
     const tools = (a.tools as string[]) ?? [];
     const cur = pMySkills.find((m) => m.id === id);
     if (cur) Object.assign(cur, { name, skill: md.trim(), tools });
-    else pMySkills.push({ id: ipc.id(), name, skill: md.trim(), tools, enabled: true, auto: false });
+    else pMySkills.push({ id: ipc.id(), name, skill: md.trim(), tools, enabled: true });
     return `my:${cur?.id ?? pMySkills[pMySkills.length - 1].id}`;
   },
   youzi_my_skill_delete: (a) => {

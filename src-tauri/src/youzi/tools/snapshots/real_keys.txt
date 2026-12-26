@@ -845,31 +845,6 @@
   },
   {
     "function": {
-      "description": "勾上画完的一节课",
-      "name": "pomelo_finish_lesson",
-      "parameters": {
-        "properties": {
-          "course": {
-            "description": "课程",
-            "type": "string"
-          },
-          "lesson": {
-            "description": "课节编号或名称，默认下一节",
-            "type": "string"
-          },
-          "replace": {
-            "description": "待确认项编号",
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
       "description": "新 / 改出行；清单加物品或勾装好",
       "name": "pomelo_write_trip",
       "parameters": {
@@ -1014,29 +989,6 @@
         },
         "required": [
           "action"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "看 DevJanitor（电脑管家）扫描的结果（只读）：磁盘、一键清理能清多少、开发环境。",
-      "name": "pomelo_janitor_info",
-      "parameters": {
-        "properties": {
-          "view": {
-            "description": "overview 磁盘和能清多少；envs 开发环境",
-            "enum": [
-              "overview",
-              "envs"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "view"
         ],
         "type": "object"
       }
@@ -1267,7 +1219,77 @@
   },
   {
     "function": {
-      "description": "按名加载下列工具，下次请求起可用。\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\npdf_info：核对页数、标题、作者、日期、加密权限\npdf_read：按物理页取文字、页图，可开启本机识别\npdf_render：按原方向将指定页面画成 PNG 或 JPEG\npdf_ocr：借本机 Vision 识别扫描页印刷文字\npdf_outline：读内嵌书签，确定章节对应物理页\npdf_annotations：列出高亮、便签、绘图等标注及位置\npdf_fields：检查表单字段、当前值、选项和控件位置\npdf_objects：列出页面文字、图片、路径对象及编辑编号\npdf_edit：批量改页面、标注、目录、表单、元数据和对象\npdf_redact：永久涂黑，删掉底下的内容\npdf_searchable：为扫描页添加不可见文字层，使副本可搜索\npdf_compose_images：把照片、扫描图逐张合成页面\npdf_assemble：按顺序拼接多份文件的全部页面及目录链接\npdf_split：按指定顺序抽取页面生成新文件\npdf_find：找词句所在物理页、原文及命中区域\npdf_mathpix_quote：本地预估选页识别价格和是否需要确认\npdf_mathpix：付费识别指定页的公式、表格及复杂排版\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nweb_fetch：按网址取网页正文、表格、链接及作者日期\nweb_tavily：按关键词搜网页，可限深度、域名和时间\nweb_crawl：用 Tavily 遍历同一网站并读取多页正文\nweb_map：用 Tavily 枚举站内网址，供挑选页面\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_outline：看工作表、表头、范围、图表和其他对象\nexcel_read：按行或条件筛取格子、公式、表格和透视表数据\nexcel_find：按词句找单元格，定位表名、地址和表头\nexcel_edit：改格子、增删行列、替换、排序、备注、链接\nexcel_create：从表名、行数据和公式新建工作簿\nexcel_format：设格子样式、行列尺寸、合并冻结、条件格式和验证筛选\nexcel_sheet：增删、改名、隐藏、复制工作表，管理定义名称\nexcel_chart：增改删各类图表、组合图、次坐标轴和图例\nexcel_image：在工作表插入、替换或删除图片\nexcel_table：管理结构化表格对象，创建或删除透视表\nexcel_calc：借本机 Excel 重算全表公式，列出错值和变化\nexcel_pages：借本机 Excel 出打印页图，核对分页和版式",
+      "description": "用 Tavily 搜一个问题或几个关键词，交回每条的标题、网址、日期和摘录；花 Tavily 点数。要读全文、引原话再用 web_fetch 读那一页。",
+      "name": "web_tavily",
+      "parameters": {
+        "properties": {
+          "depth": {
+            "default": "basic",
+            "description": "basic 1 点；advanced 2 点，更准、摘录更长",
+            "enum": [
+              "basic",
+              "advanced"
+            ],
+            "type": "string"
+          },
+          "domains": {
+            "description": "只搜这些网站，如 [\"stats.gov.cn\"]",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "exclude_domains": {
+            "description": "不搜这些网站",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "max_results": {
+            "default": 5,
+            "description": "最多几条",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "要搜的问题或关键词（最多 400 字）",
+            "type": "string"
+          },
+          "recency": {
+            "description": "只要最近这么久的",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "type": "string"
+          },
+          "topic": {
+            "default": "general",
+            "description": "general 什么都搜；news 只搜新闻",
+            "enum": [
+              "general",
+              "news"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "按名加载下列工具，下次请求起可用。\npomelo_finish_lesson：提议把一节画画课标为完成\npomelo_janitor_info：查磁盘扫描结果和开发环境\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\npdf_info：核对页数、标题、作者、日期、加密权限\npdf_read：按物理页取文字、页图，可开启本机识别\npdf_render：按原方向将指定页面画成 PNG 或 JPEG\npdf_ocr：借本机 Vision 识别扫描页印刷文字\npdf_outline：读内嵌书签，确定章节对应物理页\npdf_annotations：列出高亮、便签、绘图等标注及位置\npdf_fields：检查表单字段、当前值、选项和控件位置\npdf_objects：列出页面文字、图片、路径对象及编辑编号\npdf_edit：批量改页面、标注、目录、表单、元数据和对象\npdf_redact：永久涂黑，删掉底下的内容\npdf_searchable：为扫描页添加不可见文字层，使副本可搜索\npdf_compose_images：把照片、扫描图逐张合成页面\npdf_assemble：按顺序拼接多份文件的全部页面及目录链接\npdf_split：按指定顺序抽取页面生成新文件\npdf_find：找词句所在物理页、原文及命中区域\npdf_mathpix_quote：本地预估选页识别价格和是否需要确认\npdf_mathpix：付费识别指定页的公式、表格及复杂排版\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nweb_fetch：按网址取网页正文、表格、链接及作者日期\nweb_crawl：用 Tavily 遍历同一网站并读取多页正文\nweb_map：用 Tavily 枚举站内网址，供挑选页面\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_outline：看工作表、表头、范围、图表和其他对象\nexcel_read：按行或条件筛取格子、公式、表格和透视表数据\nexcel_find：按词句找单元格，定位表名、地址和表头\nexcel_edit：改格子、增删行列、替换、排序、备注、链接\nexcel_create：从表名、行数据和公式新建工作簿\nexcel_format：设格子样式、行列尺寸、合并冻结、条件格式和验证筛选\nexcel_sheet：增删、改名、隐藏、复制工作表，管理定义名称\nexcel_chart：增改删各类图表、组合图、次坐标轴和图例\nexcel_image：在工作表插入、替换或删除图片\nexcel_table：管理结构化表格对象，创建或删除透视表\nexcel_calc：借本机 Excel 重算全表公式，列出错值和变化\nexcel_pages：借本机 Excel 出打印页图，核对分页和版式",
       "name": "pomelo_tools",
       "parameters": {
         "properties": {
@@ -1565,395 +1587,6 @@
   },
   {
     "function": {
-      "description": "读本机存好的网页原件（HTML、Markdown、纯文本、JSON、XML），交回标题、作者日期和 Markdown 正文；不联网。读网址用 web_fetch，找一句话用 web_find。",
-      "name": "web_extract",
-      "parameters": {
-        "properties": {
-          "content_type": {
-            "description": "抓取时 HTTP 头里的 Content-Type，有就传，用来认编码",
-            "type": "string"
-          },
-          "file": {
-            "description": "存好的网页原件的路径",
-            "type": "string"
-          },
-          "focus": {
-            "description": "只要和这句话最相关的几段",
-            "type": "string"
-          },
-          "max_chars": {
-            "default": 20000,
-            "description": "这一次最多交回多少字",
-            "minimum": 500,
-            "type": "integer"
-          },
-          "mode": {
-            "default": "article",
-            "description": "article 抽正文；full 全部文字",
-            "enum": [
-              "article",
-              "full"
-            ],
-            "type": "string"
-          },
-          "offset": {
-            "default": 0,
-            "description": "从正文的第几个字接着取（上一次结果里给的）",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "url": {
-            "description": "这份网页原来的网址，用来把相对链接补成绝对网址",
-            "type": "string"
-          }
-        },
-        "required": [
-          "file"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "在一个网页里找一个词或一句话（给存好的 file，或给 url 现抓），交回每处的位置和前后文。整篇读用 web_fetch 或 web_extract。",
-      "name": "web_find",
-      "parameters": {
-        "properties": {
-          "content_type": {
-            "description": "抓取时 HTTP 头里的 Content-Type，有就传，用来认编码",
-            "type": "string"
-          },
-          "context": {
-            "default": 40,
-            "description": "前后各留多少字",
-            "maximum": 200,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "file": {
-            "description": "存好的网页原件的路径；不给就按 url 现抓",
-            "type": "string"
-          },
-          "fresh": {
-            "default": false,
-            "description": "不用缓存、重新抓",
-            "type": "boolean"
-          },
-          "max_hits": {
-            "default": 20,
-            "description": "最多交回几处；0 只计数",
-            "maximum": 100,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "max_pages": {
-            "default": 10,
-            "description": "只给 url、文章分了几页时最多接着抓几页一起找；1 只读这一页",
-            "maximum": 20,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "mode": {
-            "default": "article",
-            "description": "article 在抽出的正文里找；full 在全部文字里找",
-            "enum": [
-              "article",
-              "full"
-            ],
-            "type": "string"
-          },
-          "query": {
-            "description": "要找的词或句子",
-            "type": "string"
-          },
-          "under": {
-            "description": "只在这个小标题下面找：从上往下的几级，可以只写最后几级",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 6,
-            "type": "array"
-          },
-          "url": {
-            "description": "网页的网址：没给 file 就现抓它；给了 file 时用来补全相对链接",
-            "type": "string"
-          }
-        },
-        "required": [
-          "query"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "读一个或几个网址，交回标题、作者日期和 Markdown 正文（表格、链接都留着）；默认本机抓、不花钱。找一句话用 web_find，不知道网址先用 web_search。",
-      "name": "web_fetch",
-      "parameters": {
-        "properties": {
-          "depth": {
-            "default": "basic",
-            "description": "Tavily 代取的深度：advanced 取得更全，点数翻倍",
-            "enum": [
-              "basic",
-              "advanced"
-            ],
-            "type": "string"
-          },
-          "focus": {
-            "description": "只要和这句话最相关的几段",
-            "type": "string"
-          },
-          "fresh": {
-            "default": false,
-            "description": "不用缓存、重新抓",
-            "type": "boolean"
-          },
-          "max_chars": {
-            "default": 20000,
-            "description": "这一次最多交回多少字",
-            "minimum": 500,
-            "type": "integer"
-          },
-          "max_pages": {
-            "default": 10,
-            "description": "文章分了几页时最多接着抓几页合成一篇；1 只读这一页",
-            "maximum": 20,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "mode": {
-            "default": "article",
-            "description": "article 抽正文；full 全部文字（连导航、页脚，核对原文用）",
-            "enum": [
-              "article",
-              "full"
-            ],
-            "type": "string"
-          },
-          "offset": {
-            "default": 0,
-            "description": "从正文的第几个字接着取（上一次结果里给的）",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "render": {
-            "default": false,
-            "description": "先在本机用 WebKit 离屏渲染再取正文（只在 Mac 上有）",
-            "type": "boolean"
-          },
-          "url": {
-            "description": "要读的完整 http(s) 网址；和 urls 二选一",
-            "type": "string"
-          },
-          "urls": {
-            "description": "一次读几个网址，和 url 二选一",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 10,
-            "type": "array"
-          },
-          "via": {
-            "default": "local",
-            "description": "local 本机免费；auto 自动选后备；也可指定付费服务",
-            "enum": [
-              "local",
-              "tavily",
-              "parallel",
-              "deepseek",
-              "auto"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "用 Tavily 搜一个问题或几个关键词，交回每条的标题、网址、日期和摘录；花 Tavily 点数。要读全文、引原话再用 web_fetch 读那一页。",
-      "name": "web_tavily",
-      "parameters": {
-        "properties": {
-          "depth": {
-            "default": "basic",
-            "description": "basic 1 点；advanced 2 点，更准、摘录更长",
-            "enum": [
-              "basic",
-              "advanced"
-            ],
-            "type": "string"
-          },
-          "domains": {
-            "description": "只搜这些网站，如 [\"stats.gov.cn\"]",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 20,
-            "type": "array"
-          },
-          "exclude_domains": {
-            "description": "不搜这些网站",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 20,
-            "type": "array"
-          },
-          "max_results": {
-            "default": 5,
-            "description": "最多几条",
-            "maximum": 20,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "query": {
-            "description": "要搜的问题或关键词（最多 400 字）",
-            "type": "string"
-          },
-          "recency": {
-            "description": "只要最近这么久的",
-            "enum": [
-              "day",
-              "week",
-              "month",
-              "year"
-            ],
-            "type": "string"
-          },
-          "topic": {
-            "default": "general",
-            "description": "general 什么都搜；news 只搜新闻",
-            "enum": [
-              "general",
-              "news"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "query"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "用 Tavily 从一个网址起爬同一个网站，交回每页的网址和正文；适合读一整套文档、一个栏目。只读一两页用 web_fetch 更省。花 Tavily 点数。",
-      "name": "web_crawl",
-      "parameters": {
-        "properties": {
-          "extract_depth": {
-            "default": "basic",
-            "description": "取正文的深度：advanced 更全，取正文那部分点数翻倍",
-            "enum": [
-              "basic",
-              "advanced"
-            ],
-            "type": "string"
-          },
-          "instructions": {
-            "description": "用一句话说要哪些页，如「只要 API 参考」（点数里地图那部分翻倍）",
-            "type": "string"
-          },
-          "limit": {
-            "default": 10,
-            "description": "最多几页（点数按它报价）",
-            "maximum": 50,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "max_chars": {
-            "default": 20000,
-            "description": "这一次一共最多交回多少字（平分给每页）",
-            "minimum": 2000,
-            "type": "integer"
-          },
-          "max_depth": {
-            "default": 1,
-            "description": "从起点往下爬几层",
-            "maximum": 3,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "select_paths": {
-            "description": "只要这些路径（正则），如 [\"/docs/.*\"]",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 10,
-            "type": "array"
-          },
-          "url": {
-            "description": "起点网址（完整的 http(s) 网址）",
-            "type": "string"
-          }
-        },
-        "required": [
-          "url"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "用 Tavily 列出一个网站里的网址（不读正文），先看有哪些页、再挑几页用 web_fetch 读。花 Tavily 点数。",
-      "name": "web_map",
-      "parameters": {
-        "properties": {
-          "instructions": {
-            "description": "用一句话说要哪些页（点数翻倍）",
-            "type": "string"
-          },
-          "limit": {
-            "default": 50,
-            "description": "最多几个网址（点数按它报价）",
-            "maximum": 200,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "max_depth": {
-            "default": 1,
-            "description": "从起点往下找几层",
-            "maximum": 3,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "select_paths": {
-            "description": "只要这些路径（正则），如 [\"/blog/.*\"]",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 10,
-            "type": "array"
-          },
-          "url": {
-            "description": "起点网址（完整的 http(s) 网址）",
-            "type": "string"
-          }
-        },
-        "required": [
-          "url"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
       "description": "看一份表格里有什么：每张表的名字、大小、表头和列名、不能增删行列的地方、表格对象、透视表、图表、图片；写 sheet 再列条件格式、数据验证、备注（批注）、超链接、筛选和名称。读、找、改之前先用它。",
       "name": "excel_outline",
       "parameters": {
@@ -2166,6 +1799,8 @@
   }
 ]
 == 目录
+pomelo_finish_lesson：提议把一节画画课标为完成
+pomelo_janitor_info：查磁盘扫描结果和开发环境
 pomelo_kb_add：提议往知识库添加文件夹或网页
 pomelo_side_open：提议新建子对话
 pomelo_schedule：新建、修改或管理定时任务
@@ -2190,7 +1825,6 @@ pdf_mathpix：付费识别指定页的公式、表格及复杂排版
 web_extract：从本地保存的网页原件提取正文、标题和日期
 web_find：在本地或在线网页定位词句及上下文
 web_fetch：按网址取网页正文、表格、链接及作者日期
-web_tavily：按关键词搜网页，可限深度、域名和时间
 web_crawl：用 Tavily 遍历同一网站并读取多页正文
 web_map：用 Tavily 枚举站内网址，供挑选页面
 word_create：从 Markdown 或文档 JSON 新建带样式文稿
@@ -2250,7 +1884,8 @@ excel_pages：借本机 Excel 出打印页图，核对分页和版式
   - 一次可以查几部；知道导演就带上。
   - 查不到的就说查不到，不要编。
 - general-web-search（web_tavily）：问到最近的事、你不知道或可能过时的事时用
-  - 搜索词说清要找什么，不要带用户的私人信息。
+  - 自己判断要不要搜：答得准的不搜，用户让你上网查时一定搜。
+  - 搜索词说清要找什么，不要带私人内容：姓名、联系方式、钱、笔记和记录里的原话都不写进去。
   - 第一次搜得不够，换个说法再搜一次。
   - 用到的结果标出编号。
 - general-file-reader（pomelo_file）：问题带了附件时用
@@ -2298,5 +1933,4 @@ excel_pages：借本机 Excel 出打印页图，核对分页和版式
 - rater-qbank-job（pomelo_qbank，category=job）：用户要为投石问路里的某个岗位准备突击题时用
   - 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。
 - 题库（pomelo_qbank：category=resume 简历题、category=general 通用题、category=job 突击题）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
-- 这一条用户要求联网：已经用问题先搜了一次（结果在问题后面）；不够的话换个说法再用 web_tavily 搜。
-== forced ["web_tavily"] · reads_files true · verify true · own false
+== reads_files true · verify true · own false

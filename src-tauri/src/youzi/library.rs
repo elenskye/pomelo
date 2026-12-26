@@ -3,7 +3,7 @@
 //!   私密 (`private`: 年度总结 and 柚子's search leave it out, its attachments stay out of the Inbox). Versions switch as
 //!   before (chat.rs).
 //! - Its setup (`Setup`): 柚子的人格 (the persona before its prompt), 读记忆 (the pinned memos, and archive ones
-//!   for each question), 写记忆 (the memory tools), the tool groups it ticked (tools::SIDE_GROUPS; 查知识库 needs none),
+//!   for each question), 写记忆 (the memory tools), the 技能 it ticked (tools::SIDE_GROUPS, my own; 查知识库 needs none),
 //!   its 知识库 (libraries chosen: each question searches them, `sessions.knowledge` on while there are some; the Inbox
 //!   always) and its 模型预设 (None = 柚子现在选的; the page header picks it while it is open). A new one has none of it.
 //! - The list is in my order (`sort_order`, a new one first; drag to change). Opening the 柚子 page always lands on the
@@ -16,7 +16,8 @@
 
 use super::chat::NEW_TITLE;
 use super::knowledge;
-use super::tools::{Group, SIDE_GROUPS};
+use super::skills::mine;
+use super::tools::{self, Group, Ticked, SIDE_GROUPS};
 use crate::modules::common::{err, Tx};
 use crate::AppState;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -42,7 +43,7 @@ pub struct Setup {
     pub persona: bool,
     pub memo_read: bool,
     pub memo_write: bool,
-    /// Tool groups ticked (`Group::key`), in SIDE_GROUPS order.
+    /// 技能 ticked: `Group::key` in SIDE_GROUPS order, then my own (`my:<id>`).
     pub tools: Vec<String>,
     /// 知识库 chosen (kb_libraries ids; the Inbox is searched anyway).
     pub libraries: Vec<i64>,
@@ -51,14 +52,14 @@ pub struct Setup {
 }
 
 impl Setup {
-    /// The groups it ticked.
-    pub fn groups(&self) -> Vec<Group> {
-        self.tools.iter().filter_map(|k| Group::of_key(k)).collect()
+    /// What it ticked.
+    pub fn ticked(&self) -> Ticked {
+        Ticked { groups: self.tools.iter().filter_map(|k| Group::of_key(k)).collect(), mine: self.tools.iter().filter_map(|k| mine::id_of(k)).collect() }
     }
 
     /// Only what can be ticked, once each, in order; libraries once each; a profile that looks like one.
     pub(crate) fn cleaned(&self) -> Setup {
-        let tools = SIDE_GROUPS.iter().filter(|g| self.tools.iter().any(|k| k == g.key())).map(|g| g.key().to_string()).collect();
+        let tools = tools::ticks(&self.tools);
         let mut libraries = vec![];
         for l in &self.libraries {
             if !libraries.contains(l) {
@@ -69,10 +70,16 @@ impl Setup {
         Setup { tools, libraries, profile, ..self.clone() }
     }
 
-    /// A 小窗 saved as a 子对话 keeps doing what it did: the persona, the pinned memos, every group.
-    pub fn of_temp() -> Setup {
-        Setup { persona: true, memo_read: true, tools: SIDE_GROUPS.iter().map(|g| g.key().to_string()).collect(), ..Default::default() }
+    /// A 小窗 saved as a 子对话 keeps doing what it did: the persona, the pinned memos, every 技能.
+    pub fn of_temp(conn: &Connection) -> Setup {
+        let tools = SIDE_GROUPS.iter().map(|g| g.key().to_string()).chain(mine::in_use(conn).iter().map(mine::Mine::key)).collect();
+        Setup { persona: true, memo_read: true, tools, ..Default::default() }
     }
+}
+
+/// What `tool_groups` holds, as today's 技能.
+fn ticks_of(json: &str) -> Vec<String> {
+    tools::ticks(&serde_json::from_str::<Vec<String>>(json).unwrap_or_default())
 }
 
 fn groups_json(tools: &[String]) -> String {
@@ -155,7 +162,7 @@ pub fn list(conn: &Connection) -> Result<Vec<SideRow>, String> {
         .map_err(err)?;
     let rows = st
         .query_map([], |r| {
-            let setup = Setup { persona: r.get(7)?, memo_read: r.get(8)?, memo_write: r.get(9)?, tools: serde_json::from_str(&r.get::<_, String>(10)?).unwrap_or_default(), libraries: vec![], profile: r.get(11)? };
+            let setup = Setup { persona: r.get(7)?, memo_read: r.get(8)?, memo_write: r.get(9)?, tools: ticks_of(&r.get::<_, String>(10)?), libraries: vec![], profile: r.get(11)? };
             Ok(SideRow { id: r.get(0)?, title: r.get(1)?, icon: r.get(2)?, prompt: r.get(3)?, private: r.get(4)?, updated_at: r.get(5)?, used: r.get(6)?, setup, unseen: r.get(12)? })
         })
         .map_err(err)?;
@@ -170,7 +177,7 @@ pub fn list(conn: &Connection) -> Result<Vec<SideRow>, String> {
 pub fn setup(conn: &Connection, session: i64) -> Result<Setup, String> {
     let mut s = conn
         .query_row("SELECT persona, memo_read, memo_write, tool_groups, profile FROM sessions WHERE id = ?1", [session], |r| {
-            Ok(Setup { persona: r.get(0)?, memo_read: r.get(1)?, memo_write: r.get(2)?, tools: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(), libraries: vec![], profile: r.get(4)? })
+            Ok(Setup { persona: r.get(0)?, memo_read: r.get(1)?, memo_write: r.get(2)?, tools: ticks_of(&r.get::<_, String>(3)?), libraries: vec![], profile: r.get(4)? })
         })
         .optional()
         .map_err(err)?
@@ -292,7 +299,7 @@ pub fn templates(conn: &Connection) -> Result<Vec<Template>, String> {
                 persona: r.get(4)?,
                 memo_read: r.get(5)?,
                 memo_write: r.get(6)?,
-                tools: serde_json::from_str(&r.get::<_, String>(7)?).unwrap_or_default(),
+                tools: ticks_of(&r.get::<_, String>(7)?),
                 libraries: libraries.into_iter().filter(|l| known.contains(l)).collect(),
                 profile: r.get(9)?,
             };
@@ -495,18 +502,18 @@ mod tests {
         let req = |c: &Connection| context::request(c, id, &[], "你好").unwrap();
         assert_eq!(talk::system(&c, id).unwrap(), "你是雅思考官");
         assert!(req(&c).memory.is_empty());
-        assert_eq!(crate::youzi::chat::session_tools(&c, id).unwrap(), (Some(vec![]), None));
-        // 柚子的人格, 读记忆, 写记忆 and two groups (one that can't be ticked is dropped)
+        assert_eq!(crate::youzi::chat::session_tools(&c, id).unwrap(), (Some(Ticked::default()), None));
+        // 柚子的人格, 读记忆, 写记忆, two old ticks (today's 技能; one that can't be ticked is dropped)
         let on = Setup { persona: true, memo_read: true, memo_write: true, tools: vec!["web".into(), "side".into(), "data".into()], libraries: vec![], profile: Some("profile:flash-max".into()) };
         set_setup(&c, id, &on).unwrap();
         let got = setup(&c, id).unwrap();
-        assert_eq!((got.tools.clone(), got.profile.as_deref()), (vec!["data".to_string(), "web".to_string()], Some("profile:flash-max")));
+        assert_eq!((got.tools.clone(), got.profile.as_deref()), (["records", "ask", "works", "career", "online"].map(String::from).to_vec(), Some("profile:flash-max")));
         let sys = talk::system(&c, id).unwrap();
         let persona = crate::youzi::prompts::persona(&c).unwrap();
         assert!(sys.starts_with(crate::youzi::prompts::FLOOR) && sys.contains(&persona) && sys.contains(memory::RULES) && sys.ends_with("你是雅思考官"), "{sys}");
         assert!(req(&c).memory.contains("我在准备雅思"));
-        let (groups, memo) = crate::youzi::chat::session_tools(&c, id).unwrap();
-        assert_eq!((groups, memo.is_some()), (Some(vec![Group::Data, Group::Web]), true));
+        let (ticked, memo) = crate::youzi::chat::session_tools(&c, id).unwrap();
+        assert_eq!((ticked, memo.is_some()), (Some(vec![Group::Data, Group::Ask, Group::Works, Group::Career, Group::Web].into()), true));
         // its 知识库: chosen libraries turn the switch on
         let lib = knowledge::create_library(&c, "雅思").unwrap();
         set_setup(&c, id, &Setup { libraries: vec![lib, lib, 999], ..on.clone() }).unwrap();

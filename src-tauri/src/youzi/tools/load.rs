@@ -27,7 +27,7 @@ pub fn resident(n: &str, temp: bool) -> bool {
     if temp {
         return matches!(n, "pomelo_search" | "pomelo_read" | "pomelo_ask_user" | "pomelo_open" | TOOL);
     }
-    matches!(n, "pomelo_todo" | "pomelo_media" | "pomelo_drawing" | "pomelo_packing" | "pomelo_finance" | "pomelo_jobs" | "pomelo_notes" | "pomelo_articles" | "pomelo_days" | "pomelo_bookmarks" | "pomelo_lists" | "pomelo_progress" | "pomelo_search" | "pomelo_recall" | "pomelo_read" | "pomelo_write_entry" | "pomelo_set_balance" | "pomelo_write_task" | "pomelo_write_job" | "pomelo_write_work" | "pomelo_finish_lesson" | "pomelo_write_trip" | "pomelo_write_note" | "pomelo_write_article" | "pomelo_janitor_info" | "pomelo_seeker" | "pomelo_ask_user" | "pomelo_find_work" | "pomelo_memory" | "pomelo_delegate" | "pomelo_open" | TOOL)
+    matches!(n, "pomelo_todo" | "pomelo_media" | "pomelo_drawing" | "pomelo_packing" | "pomelo_finance" | "pomelo_jobs" | "pomelo_notes" | "pomelo_articles" | "pomelo_days" | "pomelo_bookmarks" | "pomelo_lists" | "pomelo_progress" | "pomelo_search" | "pomelo_recall" | "pomelo_read" | "pomelo_write_entry" | "pomelo_set_balance" | "pomelo_write_task" | "pomelo_write_job" | "pomelo_write_work" | "pomelo_write_trip" | "pomelo_write_note" | "pomelo_write_article" | "pomelo_seeker" | "pomelo_ask_user" | "pomelo_find_work" | "pomelo_memory" | "pomelo_delegate" | "pomelo_open" | skills::web::TOOL | TOOL)
 }
 
 /// How the 手册 labels a tool's loading mode in conversations (None for assistant-only tools).
@@ -128,8 +128,6 @@ pub fn page_tools(module: &str) -> &[&str] {
 pub struct Loaded {
     pub names: Vec<String>,
     #[serde(default)]
-    pub skills: Vec<String>,
-    #[serde(default)]
     pub attachments: Vec<String>,
     #[serde(default)]
     pub files: bool,
@@ -156,7 +154,7 @@ pub fn requested(arguments: &str) -> Result<Vec<String>, String> {
 pub fn restored(records: impl IntoIterator<Item = Loaded>) -> Loaded {
     let mut out = Loaded::default();
     for record in records {
-        for (dst, src) in [(&mut out.names, record.names), (&mut out.skills, record.skills), (&mut out.attachments, record.attachments)] {
+        for (dst, src) in [(&mut out.names, record.names), (&mut out.attachments, record.attachments)] {
             for n in src {
                 if !dst.contains(&n) {
                     dst.push(n);

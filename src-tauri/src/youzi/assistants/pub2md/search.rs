@@ -1,5 +1,5 @@
 //! 联网查术语 (Pub2MD's term list, asked of the Supervisor): the service's own search where it has one,
-//! else Tavily (插件库's key) as a tool Rust runs; only these fixed endpoints, results are material.
+//! else Tavily (技能's key) as a tool Rust runs; only these fixed endpoints, results are material.
 //! - DeepSeek: its Search / Fetch APIs (api.deepseek.com/v1/tools/…, the same key) as tools Rust runs;
 //! - Aliyun: `enable_search` on the chat request (Qwen searches by itself);
 //! - OpenAI: the Responses API with the `web_search` tool;

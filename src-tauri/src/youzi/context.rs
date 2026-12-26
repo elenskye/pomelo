@@ -120,8 +120,6 @@ pub struct Request {
     pub sources: Vec<super::reading::Source>,
     /// Earlier lookups: (history index of the question, what its reply looked up).
     pub looked: Vec<(usize, Vec<super::data::Query>)>,
-    /// The skills the question asked for (「/名称」, 联网; skills/), kept for its new versions.
-    pub skills: Vec<String>,
     /// The page the question was asked on (the 小窗), added to it by `with_page`.
     pub page: Option<super::data::Query>,
     /// A 定时任务's run (schedule.rs): no write tools.

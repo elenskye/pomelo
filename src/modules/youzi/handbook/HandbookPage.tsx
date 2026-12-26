@@ -1,12 +1,12 @@
 // 柚子手册 (read only except the settings that moved here): a 列表型 page — the chapters on the left (ChapterList.tsx:
-// icons, order, names, folding), the chosen one on the right; this file is only which chapter shows, each chapter has its own file. 工具, 提示词 and
-// 子代理 (Tools.tsx, Prompts.tsx, Agents.tsx) read Rust's lists (`youzi_handbook`: youzi/tools/, prompts.rs), so they are
-// what the program really has; 技能 (Skills.tsx); 预设 (Presets.tsx), 隐私 (Local.tsx);
+// icons, order, names, folding), the chosen one on the right; this file is only which chapter shows, each chapter has its own file. 技能, 提示词 and
+// 子代理 (Skills.tsx, Prompts.tsx, Agents.tsx) read Rust's lists (`youzi_handbook`: youzi/tools/, prompts.rs), so they are
+// what the program really has; 预设 (Presets.tsx), 隐私 (Local.tsx);
 // 人格 (Persona.tsx) edits the persona; 记忆本 (Memo.tsx); 子对话模板 and 提示词模板 (
 // SideTemplates.tsx, PromptTemplates.tsx); 每处的预设 (Places.tsx); 服务 (one page: 本机服务 and 柚子的数据 from Local.tsx, then MCP and its log from Mcp.tsx); 看全文 (Whole.tsx) shows
 // what a conversation's next message sends, block by block. The chapter open last is remembered; other pages open one with
 // the location's state (nav.ts). The 助手 with a 手册 of their own (nav.ts `OWN_BOOKS`, AssistantBook.tsx) are left
-// out of 工具, 提示词, 子代理, 每处的预设 and 看全文.
+// out of 技能, 提示词, 子代理, 每处的预设 and 看全文.
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { usePageContext } from "@/app/pageContext";
@@ -24,7 +24,6 @@ import { PromptTemplatesChapter } from "./PromptTemplates";
 import { SideTemplatesChapter } from "./SideTemplates";
 import { PresetsChapter } from "./Presets";
 import { WholeChapter } from "./Whole";
-import { ToolsChapter } from "./Tools";
 import { ChapterList, useChapters } from "./ChapterList";
 import { inYouziBook, isChapter, type Chapter, type HandbookRequest } from "./nav";
 
@@ -32,7 +31,7 @@ import { inYouziBook, isChapter, type Chapter, type HandbookRequest } from "./na
 const FILL: Chapter[] = ["skills", "sides", "templates"];
 
 export function HandbookPage() {
-  const [chapter, setChapter] = useYouziUi<Chapter>("ui.handbook", "tools", isChapter);
+  const [chapter, setChapter] = useYouziUi<Chapter>("ui.handbook", "skills", isChapter);
   const location = useLocation();
   const navigate = useNavigate();
   const req = (location.state as { handbook?: HandbookRequest } | null)?.handbook;
@@ -59,7 +58,6 @@ export function HandbookPage() {
           <section className="flex min-w-0 flex-1 flex-col">{shown === "skills" ? <SkillsChapter /> : shown === "sides" ? <SideTemplatesChapter /> : <PromptTemplatesChapter />}</section>
         ) : (
           <section className="-m-1 min-w-0 flex-1 overflow-y-auto p-1">
-            {shown === "tools" && <ToolsChapter />}
             {shown === "prompts" && <PromptsChapter focus={focus} onFocused={() => setFocus(null)} />}
             {shown === "persona" && <PersonaChapter />}
             {shown === "memo" && <MemoChapter />}

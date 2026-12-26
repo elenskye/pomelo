@@ -12,28 +12,19 @@ fn mock_to(q: &str) -> Option<String> {
     q.split_once("改成").map(|(_, r)| r.lines().next().unwrap_or("").trim().trim_end_matches(['。', '！']).to_string())
 }
 
-/// The mock model's skill calls: what the question asks for (「/联网搜索」 → the instructions say so),
-/// or 「查一下《X》」 / 「X 的导演是谁」 / 「上网搜一下 X」.
-pub fn mock_calls(question: &str, system: &str) -> Vec<(&'static str, Value)> {
+/// The mock model's skill calls: 「查一下《X》」 / 「X 的导演是谁」 / 「上网搜一下 X」, a file named…
+pub fn mock_calls(question: &str) -> Vec<(&'static str, Value)> {
     let title = question.split_once('《').and_then(|(_, r)| r.split_once('》')).map(|(t, _)| t.to_string());
     let q = question.trim().to_string();
     let mut out = vec![];
     let film = ["电影", "导演", "片", "剧", "动漫", "看"].iter().any(|w| q.contains(w));
-    let forced_book = system.contains(&format!("先调用 {WORKS_TOOL}（kind=book）"));
-    let forced_film = system.contains(&format!("先调用 {WORKS_TOOL}（kind=film）"));
-    let asked = title.is_some() && ["查一下", "作者", "导演", "是谁", "哪国"].iter().any(|w| q.contains(w));
-    if forced_book || forced_film || asked {
-        let titles = json!([title.unwrap_or_else(|| q.clone())]);
-        let kind = if forced_film || (!forced_book && film) { "film" } else { "book" };
-        out.push((WORKS_TOOL, json!({ "kind": kind, "titles": titles })));
+    if title.is_some() && ["查一下", "作者", "导演", "是谁", "哪国"].iter().any(|w| q.contains(w)) {
+        out.push((WORKS_TOOL, json!({ "kind": if film { "film" } else { "book" }, "titles": [title.unwrap_or_default()] })));
     }
-    // 联网搜索 (the engine's web_tavily, made up in mock mode: web.rs): 「上网搜一下 X」 searches X, unless the
-    // question was searched up front already (「/联网搜索」, the 联网 button)
+    // 联网搜索 (the engine's web_tavily, made up in mock mode: web.rs): 「上网搜一下 X」 searches X
     if let Some(after) = ["上网搜一下", "上网查一下", "网上搜一下"].iter().find_map(|w| q.split_once(w).map(|(_, r)| r.trim())) {
-        if !system.contains("已经用问题先搜了一次") {
-            let query = after.trim_end_matches(['。', '？', '！']).trim();
-            out.push((web::TOOL, json!({ "query": if query.is_empty() { q.as_str() } else { query } })));
-        }
+        let query = after.trim_end_matches(['。', '？', '！']).trim();
+        out.push((web::TOOL, json!({ "query": if query.is_empty() { q.as_str() } else { query } })));
     }
     let words = |q: &str| q.split(|c: char| c.is_whitespace() || "，。？！、「」《》".contains(c)).map(str::to_string).collect::<Vec<_>>();
     // PDF 工具箱 (enginekit.rs): a PDF named in the question — 「把 合同.pdf 的标题改成 X」 changes it (pdf_edit),

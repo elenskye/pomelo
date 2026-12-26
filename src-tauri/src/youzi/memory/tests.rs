@@ -271,12 +271,12 @@ fn the_mock_tidy_merges_two_of_a_group() {
 #[test]
 fn the_mock_model_remembers_and_forgets() {
     let offered = [TOOL];
-    assert_eq!(mock_calls("/记住 不吃香菜", "", &offered), [(TOOL, json!({ "action": ADD, "group": "偏好和口味", "content": "不吃香菜" }))]);
+    assert_eq!(mock_calls("记住 不吃香菜", "", &offered), [(TOOL, json!({ "action": ADD, "group": "偏好和口味", "content": "不吃香菜" }))]);
     assert_eq!(mock_calls("叫我小柚。", "", &offered), [(TOOL, json!({ "action": ADD, "group": "关于我", "content": "叫我小柚" }))]);
     assert_eq!(mock_calls("忘掉香菜", "### 偏好和口味\n- [12] 不吃香菜", &offered), [(TOOL, json!({ "action": DELETE, "id": 12 }))]);
     assert_eq!(mock_calls("整理一下记忆", "", &offered), [(TOOL, json!({ "action": TIDY }))]);
     // not offered (a 子对话, a schedule): nothing
-    assert!(mock_calls("/记住 不吃香菜", "", &[]).is_empty());
+    assert!(mock_calls("记住 不吃香菜", "", &[]).is_empty());
     assert!(mock_calls("今天吃什么", "", &offered).is_empty());
 }
 

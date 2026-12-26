@@ -845,31 +845,6 @@
   },
   {
     "function": {
-      "description": "勾上画完的一节课",
-      "name": "pomelo_finish_lesson",
-      "parameters": {
-        "properties": {
-          "course": {
-            "description": "课程",
-            "type": "string"
-          },
-          "lesson": {
-            "description": "课节编号或名称，默认下一节",
-            "type": "string"
-          },
-          "replace": {
-            "description": "待确认项编号",
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
       "description": "新 / 改出行；清单加物品或勾装好",
       "name": "pomelo_write_trip",
       "parameters": {
@@ -1014,29 +989,6 @@
         },
         "required": [
           "action"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "看 DevJanitor（电脑管家）扫描的结果（只读）：磁盘、一键清理能清多少、开发环境。",
-      "name": "pomelo_janitor_info",
-      "parameters": {
-        "properties": {
-          "view": {
-            "description": "overview 磁盘和能清多少；envs 开发环境",
-            "enum": [
-              "overview",
-              "envs"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "view"
         ],
         "type": "object"
       }
@@ -1267,7 +1219,77 @@
   },
   {
     "function": {
-      "description": "按名加载下列工具，下次请求起可用。\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\npdf_info：核对页数、标题、作者、日期、加密权限\npdf_read：按物理页取文字、页图，可开启本机识别\npdf_render：按原方向将指定页面画成 PNG 或 JPEG\npdf_ocr：借本机 Vision 识别扫描页印刷文字\npdf_outline：读内嵌书签，确定章节对应物理页\npdf_annotations：列出高亮、便签、绘图等标注及位置\npdf_fields：检查表单字段、当前值、选项和控件位置\npdf_objects：列出页面文字、图片、路径对象及编辑编号\npdf_edit：批量改页面、标注、目录、表单、元数据和对象\npdf_redact：永久涂黑，删掉底下的内容\npdf_searchable：为扫描页添加不可见文字层，使副本可搜索\npdf_compose_images：把照片、扫描图逐张合成页面\npdf_assemble：按顺序拼接多份文件的全部页面及目录链接\npdf_split：按指定顺序抽取页面生成新文件\npdf_find：找词句所在物理页、原文及命中区域\npdf_mathpix_quote：本地预估选页识别价格和是否需要确认\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\ntxt_info：查看格式、编码、行字数、书籍和字幕概况\ntxt_outline：列标题、书籍目录或小说章回及所在位置\ntxt_read：按行、章节、纸书页码或字幕条取原文\ntxt_find：按词句或正则定位文字、章节和字幕上下文\ntxt_edit：按原文替换几处文字，保留编码及换行\nexcel_create：从表名、行数据和公式新建工作簿",
+      "description": "用 Tavily 搜一个问题或几个关键词，交回每条的标题、网址、日期和摘录；花 Tavily 点数。要读全文、引原话再用 web_fetch 读那一页。",
+      "name": "web_tavily",
+      "parameters": {
+        "properties": {
+          "depth": {
+            "default": "basic",
+            "description": "basic 1 点；advanced 2 点，更准、摘录更长",
+            "enum": [
+              "basic",
+              "advanced"
+            ],
+            "type": "string"
+          },
+          "domains": {
+            "description": "只搜这些网站，如 [\"stats.gov.cn\"]",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "exclude_domains": {
+            "description": "不搜这些网站",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "max_results": {
+            "default": 5,
+            "description": "最多几条",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "要搜的问题或关键词（最多 400 字）",
+            "type": "string"
+          },
+          "recency": {
+            "description": "只要最近这么久的",
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "type": "string"
+          },
+          "topic": {
+            "default": "general",
+            "description": "general 什么都搜；news 只搜新闻",
+            "enum": [
+              "general",
+              "news"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "按名加载下列工具，下次请求起可用。\npomelo_finish_lesson：提议把一节画画课标为完成\npomelo_janitor_info：查磁盘扫描结果和开发环境\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\npdf_info：核对页数、标题、作者、日期、加密权限\npdf_read：按物理页取文字、页图，可开启本机识别\npdf_render：按原方向将指定页面画成 PNG 或 JPEG\npdf_ocr：借本机 Vision 识别扫描页印刷文字\npdf_outline：读内嵌书签，确定章节对应物理页\npdf_annotations：列出高亮、便签、绘图等标注及位置\npdf_fields：检查表单字段、当前值、选项和控件位置\npdf_objects：列出页面文字、图片、路径对象及编辑编号\npdf_edit：批量改页面、标注、目录、表单、元数据和对象\npdf_redact：永久涂黑，删掉底下的内容\npdf_searchable：为扫描页添加不可见文字层，使副本可搜索\npdf_compose_images：把照片、扫描图逐张合成页面\npdf_assemble：按顺序拼接多份文件的全部页面及目录链接\npdf_split：按指定顺序抽取页面生成新文件\npdf_find：找词句所在物理页、原文及命中区域\npdf_mathpix_quote：本地预估选页识别价格和是否需要确认\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\ntxt_info：查看格式、编码、行字数、书籍和字幕概况\ntxt_outline：列标题、书籍目录或小说章回及所在位置\ntxt_read：按行、章节、纸书页码或字幕条取原文\ntxt_find：按词句或正则定位文字、章节和字幕上下文\ntxt_edit：按原文替换几处文字，保留编码及换行\nexcel_create：从表名、行数据和公式新建工作簿",
       "name": "pomelo_tools",
       "parameters": {
         "properties": {
@@ -1665,6 +1687,8 @@
   }
 ]
 == 目录
+pomelo_finish_lesson：提议把一节画画课标为完成
+pomelo_janitor_info：查磁盘扫描结果和开发环境
 pomelo_kb_add：提议往知识库添加文件夹或网页
 pomelo_side_open：提议新建子对话
 pomelo_schedule：新建、修改或管理定时任务
@@ -1685,6 +1709,8 @@ pdf_assemble：按顺序拼接多份文件的全部页面及目录链接
 pdf_split：按指定顺序抽取页面生成新文件
 pdf_find：找词句所在物理页、原文及命中区域
 pdf_mathpix_quote：本地预估选页识别价格和是否需要确认
+web_extract：从本地保存的网页原件提取正文、标题和日期
+web_find：在本地或在线网页定位词句及上下文
 word_create：从 Markdown 或文档 JSON 新建带样式文稿
 txt_info：查看格式、编码、行字数、书籍和字幕概况
 txt_outline：列标题、书籍目录或小说章回及所在位置
@@ -1735,6 +1761,11 @@ excel_create：从表名、行数据和公式新建工作簿
   - 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。
   - 一次可以查几部；知道导演就带上。
   - 查不到的就说查不到，不要编。
+- general-web-search（web_tavily）：问到最近的事、你不知道或可能过时的事时用
+  - 自己判断要不要搜：答得准的不搜，用户让你上网查时一定搜。
+  - 搜索词说清要找什么，不要带私人内容：姓名、联系方式、钱、笔记和记录里的原话都不写进去。
+  - 第一次搜得不够，换个说法再搜一次。
+  - 用到的结果标出编号。
 - general-file-reader（pomelo_file）：问题带了附件时用
   - 没有全部给你时先看目录，再按段号读需要的部分。
   - 用到的标出处。
@@ -1780,4 +1811,4 @@ excel_create：从表名、行数据和公式新建工作簿
 - rater-qbank-job（pomelo_qbank，category=job）：用户要为投石问路里的某个岗位准备突击题时用
   - 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。
 - 题库（pomelo_qbank：category=resume 简历题、category=general 通用题、category=job 突击题）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
-== forced [] · reads_files true · verify true · own false
+== reads_files true · verify true · own false

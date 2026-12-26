@@ -3,10 +3,9 @@
 use super::*;
 
 /// Answers, looking things up for up to `data::MAX_ROUNDS` rounds (then the request must answer).
-/// `used`: what `messages` take; `cost`: the definitions. Ok = completed.
-/// `forced`: the tools of the skills the question asked for; `question`: as asked (联网 searches it).
+/// `used`: what `messages` take. Ok = completed.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_json::Value], deferred: &[serde_json::Value], preloaded: &tools::load::Loaded, forced: &[String], question: &str, cost: i64, counter: &Counter, request: &Request, mut messages: Vec<Msg>, window: i64, mut used: i64) -> Result<(), String> {
+pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_json::Value], deferred: &[serde_json::Value], preloaded: &tools::load::Loaded, counter: &Counter, request: &Request, mut messages: Vec<Msg>, window: i64, mut used: i64) -> Result<(), String> {
     use tools::load;
     let mut active = tools.to_vec();
     let (mut round, mut position, mut loading_rounds) = (0usize, 0usize, 0usize);
@@ -17,20 +16,6 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
     }
     let max_rounds = request.rounds.unwrap_or(data::MAX_ROUNDS);
 
-    // 联网 asked for: the question searched first (the engine's web_tavily, when this reply has it), the results after it
-    let search = skills::web::TOOL;
-    if forced.iter().any(|f| f == search) && tools.iter().any(|t| t["function"]["name"] == search) {
-        let q: String = question.trim().chars().take(300).collect();
-        let call = ToolCall { id: "web0".into(), name: search.into(), arguments: serde_json::json!({ "query": q }).to_string() };
-        let a = host.lookup(&call, (window - used - cost - context::reserve(window)).max(0)).await;
-        host.record(position, 0, &call, Query::of(&a));
-        position += 1;
-        if let Some(last) = messages.last_mut() {
-            let block = format!("\n\n{}{}\n{}", skills::SEARCHED_FIRST, q, a.text);
-            used += counter.count(&block).await;
-            last.content.push_str(&block);
-        }
-    }
     loop {
         // The request, its execution gates and its budget use the same snapshot.
         let writes: Vec<_> = active.iter().filter(|t| tools::effect(load::name(t)).is_some_and(|e| e != tools::Effect::Read)).cloned().collect();
@@ -304,13 +289,13 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         st.youzi.with_db(|c| Ok(st.search.with_db(|s| Ok(skills::toolbox::editable(c, Some(s), &request.sources, request.edit.as_ref(), kb.as_ref()))).unwrap_or_else(|_| skills::toolbox::editable(c, None, &request.sources, request.edit.as_ref(), None)))).unwrap_or_default()
     };
     let has = |engine: &str| skills::toolbox::of_engine(&editable, engine).next().is_some();
-    let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: has("txt"), scheduled: request.read_only, pdf: offers_pdf(request.read_only, worker, kb.is_some(), &materials), tables: kb.is_some() || materials.iter().any(|m| super::super::office::is_table(&skills::files::ext_of(&m.name))), docs: kb.is_some() || has("word") || materials.iter().any(|m| super::super::office::is_doc(&skills::files::ext_of(&m.name))) };
+    let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: has("txt"), pdf: offers_pdf(request.read_only, worker, kb.is_some(), &materials), tables: kb.is_some() || materials.iter().any(|m| super::super::office::is_table(&skills::files::ext_of(&m.name))), docs: kb.is_some() || has("word") || materials.iter().any(|m| super::super::office::is_doc(&skills::files::ext_of(&m.name))) };
     // earlier lookups go with their questions only where this model may still see them
     let scene = if jan { tools::Scene::Janitor } else if worker { tools::Scene::Worker } else if rec.is_some() { tools::Scene::Record } else if request.read_only { tools::Scene::Scheduled } else { tools::Scene::Chat };
     // 问我 not in 备份's automatic look (nobody may be there to answer)
-    // the 记忆本 is written in the main conversation and a 子对话 with 写记忆; a 子对话 has the groups it ticked
+    // the 记忆本 is written in the main conversation and a 子对话 with 写记忆; a 子对话 has the 技能 it ticked
     // a 委派's own conversation has nobody to answer 问我 either; a 临时会话 doesn't delegate
-    let ((groups, memo_groups), temp) = app.state::<AppState>().youzi.with_db(|c| Ok((session_tools(c, shared.session_id)?, is_temp(c, shared.session_id)))).unwrap_or(((None, None), false));
+    let ((ticked, memo_groups), temp) = app.state::<AppState>().youzi.with_db(|c| Ok((session_tools(c, shared.session_id)?, is_temp(c, shared.session_id)))).unwrap_or(((None, None), false));
     let recording = |m: &skills::files::Material| files::is_recording(&skills::files::ext_of(&m.name));
     let attachment_engines: Vec<String> = ["pdf", "word", "excel", "ppt", "txt", "image", "audio"]
         .into_iter()
@@ -329,7 +314,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         .collect();
     let page = request.page.as_ref().and_then(|p| p.module.clone());
     let loaded = tools::load::restored(request.loads.iter().map(|(_, r)| r.clone()));
-    let situation = tools::Situation { asked: request.skills.clone(), ctx, unattended: unattended(&request.prompt, delegated.is_some()), memo_groups, groups, temp, page, attachment_engines, loaded };
+    let situation = tools::Situation { ctx, unattended: unattended(&request.prompt, delegated.is_some()), memo_groups, ticked, temp, page, attachment_engines, loaded };
     // 第一次见面's greeting: no tools nor how to look things up (12-06 正式版: 26K of them, and Flash Max wrote a reply to a
     // conversation it made up)
     let mut lookup = match access_for(&app, &route).filter(|_| question != memory::GREETING) {
@@ -416,7 +401,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
             let place = super::super::fileundo::Place::of(&app);
             let can_ask = matches!(scene, tools::Scene::Chat | tools::Scene::Record) && !situation.unattended;
             let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, media, kb: Kb::new(kb, shared.session_id, cloud), editable, place, can_ask, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
-            answer_with_lookups(&mut host, &l.tools, &l.deferred, &l.preloaded, &l.forced, &question, l.cost, &counter, &request, messages, window, window - kept - max_tokens).await
+            answer_with_lookups(&mut host, &l.tools, &l.deferred, &l.preloaded, &counter, &request, messages, window, window - kept - max_tokens).await
         }
         _ => {
             without_lookups(&mut messages, &request);

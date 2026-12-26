@@ -1,21 +1,19 @@
 // One conversation on a page: the main one (YouziPage), a 子对话 (Sides.tsx) or a temp one (SideChat, 速记's
 // 问柚子). It keeps what they share: the saved path (the main one in pages of 40, more as it is scrolled up), the reply
-// being written laid over it, 知识库 passages chosen before a question (not in a 子对话), skills, the draft's
+// being written laid over it, 知识库 passages chosen before a question (not in a 子对话), the draft's
 // attachments, edits and regenerations. 第一次见面: an empty main conversation (and 记忆本) — 柚子 speaks first. The main conversation also queues: Enter while it writes adds the line
 // to its queue (kept in youzi.db), ⌘Enter cuts in (插话); when a reply ends the queue goes as one question (Rust sends
-// it after a moment too, if no page does). What the pages show of it the same way: the input's 联网 and 知识库
+// it after a moment too, if no page does). What the pages show of it the same way: the input's 知识库
 // (ChatTools) and what the transcript does with its messages (transcriptActions). An assistant's own conversation
 // (DevJanitor's Agent, Rater's 复盘) has its own draft key and a fixed 知识库 setting instead of the switch.
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Globe } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
-import { MAIN_KEY, MEMO_KEY, STATUS_KEY, WEB_SKILL, queueKey, youziApi, useYouziStatus, type ChatMessage, type FileInfo, type PageContextPayload, type Query, type Queued } from "./api";
-import { toolClass, type ComposerHandle } from "./Composer";
+import { MAIN_KEY, MEMO_KEY, STATUS_KEY, queueKey, youziApi, useYouziStatus, type ChatMessage, type FileInfo, type PageContextPayload, type Query, type Queued } from "./api";
+import type { ComposerHandle } from "./Composer";
 import { openFile } from "./Files";
 import { KnowledgeButton, useKnowledge } from "./Knowledge";
 import { useYouziNav } from "./handbook/nav";
-import { useAskedSkills } from "./skills";
 import { activeIn, messagesKey, useLiveReply, usePrepare } from "./useChat";
 
 const EMPTY_QUESTION = "请总结这些附件。";
@@ -85,8 +83,6 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     refetchInterval: main && live.busyHere ? 1500 : false,
   });
 
-  const draftKey = o.draftKey ?? `s${current}`;
-  const ask = useAskedSkills(draftKey);
   const knowledge = useKnowledge(o.knowledge == null ? current : null);
   const prep = usePrepare({ current, knowledgeOn: o.knowledge ?? knowledge.on });
   const busy = live.busyHere || prep.preparing != null;
@@ -116,9 +112,8 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     }
     const files = atts;
     const extras = { attachments: files.map((a) => a.id), passages: got.passages };
-    const sent = await live.run("send", [text || EMPTY_QUESTION], (on) => youziApi.send(current, text, extras, page?.ctx ?? null, ask.asked, on), files, page?.shown ?? null);
+    const sent = await live.run("send", [text || EMPTY_QUESTION], (on) => youziApi.send(current, text, extras, page?.ctx ?? null, on), files, page?.shown ?? null);
     if (!sent) return false;
-    ask.clear(draftKey);
     setAtts([]);
     return true;
   };
@@ -198,7 +193,6 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     live: live.live,
     activeHere,
     followUp: live.followUp,
-    ask,
     knowledge,
     prep,
     atts,
@@ -229,20 +223,7 @@ export const transcriptActions = (c: Conversation, toast: ReturnType<typeof useT
   onAskFollowUp: c.followUp,
 });
 
-/** By the input: 联网 (when that skill is on) and the 知识库 button (`kb` false: not there). */
-export function ChatTools(props: { c: Conversation; kb?: boolean }) {
-  const { c } = props;
-  const go = useYouziNav();
-  const web = c.ask.skills.find((s) => s.key === WEB_SKILL);
-  const asked = c.ask.asked.includes(WEB_SKILL);
-  return (
-    <>
-      {web?.enabled && (
-        <button type="button" aria-pressed={asked} onClick={() => c.ask.toggle(WEB_SKILL)} className={`${toolClass} ${asked ? "bg-accent text-accent-foreground" : ""}`}>
-          <Globe size={14} /> 联网
-        </button>
-      )}
-      {props.kb !== false && <KnowledgeButton kb={c.knowledge} onManage={go.kb} />}
-    </>
-  );
+/** By the input: the 知识库 button. */
+export function ChatTools(props: { c: Conversation }) {
+  return <KnowledgeButton kb={props.c.knowledge} onManage={useYouziNav().kb} />;
 }

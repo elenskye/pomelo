@@ -11,8 +11,6 @@ pub(crate) struct Lookup {
     /// The skills part (skills/), and whether recommendations get checked.
     pub(super) skilled: String,
     pub(super) verify: bool,
-    /// The tools of the skills the question asked for.
-    pub(super) forced: Vec<String>,
     pub(super) tools: Vec<serde_json::Value>,
     pub(super) deferred: Vec<serde_json::Value>,
     pub(super) preloaded: tools::load::Loaded,
@@ -62,22 +60,22 @@ pub(crate) fn access_for(app: &AppHandle, route: &Route) -> Option<(data::Access
 pub(crate) async fn lookup_plan(app: &AppHandle, access: data::Access, today: String, counter: &Counter, scene: tools::Scene, situation: &tools::Situation) -> Option<Lookup> {
     let st = app.state::<AppState>();
     let mut plan = st.youzi.with_db(|y| Ok(tools::offer(y, st.youzi.env(), &access, scene, situation))).ok().flatten()?;
-    let _ = st.with_db(|p| Ok(tools::with_writing(&mut plan, p, &access, &today, scene, situation)));
+    let _ = st.with_db(|p| Ok(tools::with_writing(&mut plan, p, &access, &today, scene)));
     let cost = counter.count(&serde_json::to_string(&plan.tools).unwrap_or_default()).await + TOOLS_OVERHEAD;
-    let tools::Plan { tools, deferred, preloaded, writing, skilled, verify, forced, reads_files, own } = plan;
-    Some(Lookup { access, today, writing, skilled, verify, forced, tools, deferred, preloaded, cost, reads_files, own })
+    let tools::Plan { tools, deferred, preloaded, writing, skilled, verify, reads_files, own, has: _ } = plan;
+    Some(Lookup { access, today, writing, skilled, verify, tools, deferred, preloaded, cost, reads_files, own })
 }
 
-/// A session's tool groups (a 子对话's ticks; None: whatever its scene gets) and the 记忆本's groups when it writes it
+/// A session's 技能 (a 子对话's ticks; None: whatever its scene gets) and the 记忆本's groups when it writes it
 /// (the main conversation; a 子对话 with 写记忆).
-pub(crate) fn session_tools(c: &Connection, session: i64) -> Result<(Option<Vec<tools::Group>>, Option<Vec<String>>), String> {
+pub(crate) fn session_tools(c: &Connection, session: i64) -> Result<(Option<tools::Ticked>, Option<Vec<String>>), String> {
     let kind = super::super::talk::kind(c, session)?;
     let memo = || -> Result<Option<Vec<String>>, String> { Ok(Some(memory::groups(c)?.into_iter().map(|g| g.name).collect())) };
     match kind.as_str() {
         super::super::talk::MAIN => Ok((None, memo()?)),
         super::super::talk::SIDE => {
             let setup = super::super::library::setup(c, session)?;
-            Ok((Some(setup.groups()), if setup.memo_write { memo()? } else { None }))
+            Ok((Some(setup.ticked()), if setup.memo_write { memo()? } else { None }))
         }
         _ => Ok((None, None)),
     }
@@ -100,10 +98,10 @@ pub(crate) fn offers_pdf(read_only: bool, worker: bool, kb: bool, materials: &[s
 }
 
 /// What a draft's next question would be offered, as sending will put it together (context.rs measures with it): the
-/// conversation's scene, 知识库 and groups; the draft's own files aren't known yet.
+/// conversation's scene, 知识库 and 技能; the draft's own files aren't known yet.
 pub(crate) fn draft_situation(app: &AppHandle, session_id: i64, cloud: bool) -> (tools::Scene, tools::Situation) {
     let st = app.state::<AppState>();
-    let (scene, kb, (groups, memo_groups), temp, loaded) = st
+    let (scene, kb, (ticked, memo_groups), temp, loaded) = st
         .youzi
         .with_db(|c| {
             let scene = if janitor::is_chat(c, session_id)? { tools::Scene::Janitor } else if record::is_record(c, session_id)? { tools::Scene::Record } else { tools::Scene::Chat };
@@ -121,8 +119,8 @@ pub(crate) fn draft_situation(app: &AppHandle, session_id: i64, cloud: bool) -> 
         })
         .unwrap_or((tools::Scene::Chat, None, (None, None), false, Default::default()));
     let text = kb.is_some() && st.youzi.with_db(|c| st.search.with_db(|s| Ok(skills::toolbox::of_engine(&skills::toolbox::editable(c, Some(s), &[], None, kb.as_ref()), "txt").next().is_some()))).unwrap_or(false);
-    let ctx = skills::Ctx { files: false, kb: kb.is_some(), text, scheduled: false, pdf: kb.is_some(), tables: kb.is_some(), docs: kb.is_some() };
-    (scene, tools::Situation { ctx, groups, memo_groups, temp, loaded, ..Default::default() })
+    let ctx = skills::Ctx { files: false, kb: kb.is_some(), text, pdf: kb.is_some(), tables: kb.is_some(), docs: kb.is_some() };
+    (scene, tools::Situation { ctx, ticked, memo_groups, temp, loaded, ..Default::default() })
 }
 
 /// What one request streamed besides the shared buffer.

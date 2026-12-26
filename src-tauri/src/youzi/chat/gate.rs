@@ -199,7 +199,7 @@ mod tests {
             let mut h = Closing { kb: Kb::new(scope, b.session_id, true), editable, run: b.run_id, source, images: vec![], rounds: rounds.into(), sent: vec![], ran: vec![], c };
             let tools: Vec<serde_json::Value> = [knowledge::tool(), json!({ "type": "function", "function": { "name": ask::TOOL, "parameters": { "type": "object", "properties": {} } } })].into();
             let messages = vec![Msg::new("user", "押金怎么退")];
-            tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &[], "押金怎么退", 100, &Counter, &b.request, messages, 100_000, 100)).unwrap();
+            tauri::async_runtime::block_on(answer_with_lookups(&mut h, &tools, &[], &Default::default(), &Counter, &b.request, messages, 100_000, 100)).unwrap();
             assert_eq!(h.ran, could);
             let last = h.sent.last().unwrap();
             assert_eq!(last.iter().filter(|m| m.content.contains(SECRET)).count(), sent, "{last:?}");

@@ -10,7 +10,7 @@ import { type PQuery, type PCard, pSideFields, pCardOut, type PField, pActCalls,
 import { ownCall, type OwnCall, mockTime, ruleText, OPEN_PAGES } from "./ownMock";
 import { pSearch } from "./youziAssistantsMock";
 import { pSchedules } from "./youziScheduleMock";
-import { type PSession, type PNode, pStream, pCleanSetup, P_NO_SETUP, pSkillCalls, pAskedOf, P_DESKTOP, pSkillRun, pEditNote, pAnswer, pHandbook, pSetupOf, pSetSetup, P_SIDE_GROUPS, type PSetup, P_SKILLS, pSwitch, pEngineCheck, setWorkerModel } from "./youziBookMock";
+import { type PSession, type PNode, pStream, pCleanSetup, P_NO_SETUP, pSkillCalls, P_DESKTOP, pSkillRun, pEditNote, pAnswer, pHandbook, pSetupOf, pSetSetup, P_SIDE_GROUPS, type PSetup, pEngineCheck, setWorkerModel } from "./youziBookMock";
 import { P_FIRST, pMemo, pMemoAdd, P_GREETING, pMemoFind, pMemoCall, type PMemo, pMemoTidy, pMemoGet, pMemoLog, pMemoGroup } from "./youziMemoMock";
 export const pNewSession = (title: string, kind: PSession["kind"] = "agent"): PSession => ({
   id: ipc.id(), kind, title, titleSource: "auto", updatedAt: ipc.now(), root: null, nodes: [], sortOrder: null,
@@ -96,7 +96,7 @@ export const pTalk = {
   topics: new Map<number, string>(),
   tidy: "profile:flash-quick",
   templates: [
-    { id: 1, name: "英语口语陪练", prompt: "你是我的英语口语陪练，按雅思口语考试的样子一题一题问我，我答完指出一两个最值得改的地方。", icon: null as string | null, setup: { ...P_NO_SETUP_T, persona: true, memoRead: true, tools: ["web"] } },
+    { id: 1, name: "英语口语陪练", prompt: "你是我的英语口语陪练，按雅思口语考试的样子一题一题问我，我答完指出一两个最值得改的地方。", icon: null as string | null, setup: { ...P_NO_SETUP_T, persona: true, memoRead: true, tools: ["ask", "online"] } },
     { id: 2, name: "翻译", prompt: "把我发的内容翻译成英文，只输出译文。", icon: null as string | null, setup: P_NO_SETUP_T },
   ],
 };
@@ -666,9 +666,9 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
         return say("1 条已放进下面的确认卡片，看一下没问题就点「确认」。");
       };
       run.timer = window.setTimeout(() => go(ownCall(prompt, ipc.mockToday().slice(0, 4))!), 450);
-    } else if (pSkillCalls(prompt, pAskedOf(user.id), !!a.readOnly).length) {
-      // the skills the question asked for (or 「查一下《X》」), one by one, then the answer citing them
-      const calls = pSkillCalls(prompt, pAskedOf(user.id), !!a.readOnly);
+    } else if (pSkillCalls(prompt, !!a.readOnly).length) {
+      // 「查一下《X》」, 「上网搜一下 X」…: the calls one by one, then the answer citing them
+      const calls = pSkillCalls(prompt, !!a.readOnly);
       const qs: PQuery[] = [];
       pky.queries.set(msg.id, qs);
       const demand = calls.map((c) => c[0]).filter((n, idx, arr) => arr.indexOf(n) === idx && !["pomelo_find_work", "web_tavily", "pdf_read", "pdf_find", "pdf_outline", "word_read", "word_find", "word_outline", "excel_read", "excel_find", "excel_outline", "txt_read", "txt_find", "txt_outline", "audio_info", "audio_transcribe", "audio_read"].includes(n));
@@ -984,7 +984,7 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     return pPath(s).map((m) => {
       const sib = pSiblings(s, m);
       const { parent: _p, activeChild: _c, ...rest } = m;
-      return { ...rest, versionIndex: sib.indexOf(m) + 1, versionCount: sib.length, files: m.role === "user" ? pMessageFiles(m) : [], notes: pky.notes.get(m.id) ?? [], atlas: pky.atlas.get(m.id) ?? null, memories: pky.runMemories.get(m.id) ?? [], queries: pky.queries.get(m.id) ?? [], sources: pky.sources.get(m.id) ?? [], asks: pky.asks.get(m.id) ?? [], janitor: structuredClone(janitorCards.get(m.id) ?? []), delegations: pDelegOf(m.id), card: pCardOut(pky.cards.get(m.id)) ?? null, edit: pky.edits.get(m.id) ?? null, editFile: pky.editFiles.get(m.id) ?? null, page: pky.pages.get(m.id) ?? null, tag: pTalk.tags.get(m.id) ?? null, unseen: pTalk.unseen.has(m.id), mood: pTalk.moods.get(m.id) ?? null, recalls: pTalk.recalls.get(m.id)?.list ?? [], recallNote: pTalk.recalls.get(m.id)?.note ?? null, skills: m.role === "user" ? pAskedOf(m.id).map((k) => P_SKILLS.find((x) => x.key === k)?.name ?? k) : [] };
+      return { ...rest, versionIndex: sib.indexOf(m) + 1, versionCount: sib.length, files: m.role === "user" ? pMessageFiles(m) : [], notes: pky.notes.get(m.id) ?? [], atlas: pky.atlas.get(m.id) ?? null, memories: pky.runMemories.get(m.id) ?? [], queries: pky.queries.get(m.id) ?? [], sources: pky.sources.get(m.id) ?? [], asks: pky.asks.get(m.id) ?? [], janitor: structuredClone(janitorCards.get(m.id) ?? []), delegations: pDelegOf(m.id), card: pCardOut(pky.cards.get(m.id)) ?? null, edit: pky.edits.get(m.id) ?? null, editFile: pky.editFiles.get(m.id) ?? null, page: pky.pages.get(m.id) ?? null, tag: pTalk.tags.get(m.id) ?? null, unseen: pTalk.unseen.has(m.id), mood: pTalk.moods.get(m.id) ?? null, recalls: pTalk.recalls.get(m.id)?.list ?? [], recallNote: pTalk.recalls.get(m.id)?.note ?? null };
     });
   },
   youzi_send: (a) => {
@@ -1003,9 +1003,6 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     const user = pAdd(s, "user", prompt, leaf?.id ?? null, null);
     const page = pPage(a.page as PPage | null);
     if (page) pky.pages.set(user.id, page);
-    const asked = (a.skills as string[] | undefined) ?? [];
-    for (const k of asked) if (!pSwitch(k).enabled) throw `「${P_SKILLS.find((x) => x.key === k)?.name ?? k}」在柚子手册的技能里关着`;
-    if (asked.length) pky.asked.set(user.id, asked);
     const used: PUsed = { attachments };
     pky.used.set(user.id, used);
     pKbAttach(s.id, attachments);
@@ -1068,7 +1065,6 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     const src = s.nodes.find((n) => n.id === a.messageId)!;
     const fit = pFitError(pRequest(s, pAncestors(s, src.parent), text));
     const user = pAdd(s, "user", text, src.parent, null);
-    if (pAskedOf(src.id).length) pky.asked.set(user.id, pAskedOf(src.id));
     const used = pky.used.get(src.id) ?? { attachments: [] };
     pky.used.set(user.id, used);
     const msg = pAdd(s, "assistant", "", user.id, modelName);

@@ -140,7 +140,7 @@
   },
   {
     "function": {
-      "description": "按名加载下列工具，下次请求起可用。\npomelo_todo：查待办、日程、目标和完成情况\npomelo_media：查书、影视、游戏的清单和口味\npomelo_drawing：查画画课程和练习进度\npomelo_packing：查出行清单和打包状态\npomelo_finance：查收支明细、预算、固定支出和资产\npomelo_jobs：查求职投递、进展和跟进\npomelo_notes：查笔记和标签\npomelo_articles：查文章和目录\npomelo_days：查生日、纪念日和证件到期\npomelo_bookmarks：查收藏的网址和分类\npomelo_lists：查自建清单模块的内容\npomelo_progress：查自建进度模块的进展\npomelo_recall：翻更早的对话片段\npomelo_write_entry：提议记一笔或改一笔收支\npomelo_set_balance：提议更新资产余额\npomelo_write_task：提议新建或修改待办任务\npomelo_write_job：提议新建或修改求职投递\npomelo_write_work：提议新增或修改书、影视记录\npomelo_finish_lesson：提议把一节画画课标为完成\npomelo_write_trip：提议新建出行或改打包清单\npomelo_write_note：提议记一条或改一条笔记\npomelo_write_article：提议新建或修改文章\npomelo_janitor_info：查磁盘扫描结果和开发环境\npomelo_find_work：上网核对书或影视的作者、导演和年份\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_seeker：查简历、求职素材、面试题库和练习\npomelo_qbank：依据资料生成或改写面试题\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_create：从表名、行数据和公式新建工作簿",
+      "description": "按名加载下列工具，下次请求起可用。\npomelo_todo：查待办、日程、目标和完成情况\npomelo_media：查书、影视、游戏的清单和口味\npomelo_drawing：查画画课程和练习进度\npomelo_packing：查出行清单和打包状态\npomelo_finance：查收支明细、预算、固定支出和资产\npomelo_jobs：查求职投递、进展和跟进\npomelo_notes：查笔记和标签\npomelo_articles：查文章和目录\npomelo_days：查生日、纪念日和证件到期\npomelo_bookmarks：查收藏的网址和分类\npomelo_lists：查自建清单模块的内容\npomelo_progress：查自建进度模块的进展\npomelo_recall：翻更早的对话片段\npomelo_write_entry：提议记一笔或改一笔收支\npomelo_set_balance：提议更新资产余额\npomelo_write_task：提议新建或修改待办任务\npomelo_write_job：提议新建或修改求职投递\npomelo_write_work：提议新增或修改书、影视记录\npomelo_finish_lesson：提议把一节画画课标为完成\npomelo_write_trip：提议新建出行或改打包清单\npomelo_write_note：提议记一条或改一条笔记\npomelo_write_article：提议新建或修改文章\npomelo_janitor_info：查磁盘扫描结果和开发环境\npomelo_find_work：上网核对书或影视的作者、导演和年份\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_seeker：查简历、求职素材、面试题库和练习\npomelo_qbank：依据资料生成或改写面试题\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nweb_tavily：按关键词搜网页，可限深度、域名和时间\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_create：从表名、行数据和公式新建工作簿",
       "name": "pomelo_tools",
       "parameters": {
         "properties": {
@@ -295,6 +295,9 @@ pomelo_side_open：提议新建子对话
 pomelo_schedule：新建、修改或管理定时任务
 pomelo_seeker：查简历、求职素材、面试题库和练习
 pomelo_qbank：依据资料生成或改写面试题
+web_extract：从本地保存的网页原件提取正文、标题和日期
+web_find：在本地或在线网页定位词句及上下文
+web_tavily：按关键词搜网页，可限深度、域名和时间
 word_create：从 Markdown 或文档 JSON 新建带样式文稿
 excel_create：从表名、行数据和公式新建工作簿
 == 查数据
@@ -340,6 +343,11 @@ excel_create：从表名、行数据和公式新建工作簿
   - 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。
   - 一次可以查几部；知道导演就带上。
   - 查不到的就说查不到，不要编。
+- general-web-search（web_tavily）：问到最近的事、你不知道或可能过时的事时用
+  - 自己判断要不要搜：答得准的不搜，用户让你上网查时一定搜。
+  - 搜索词说清要找什么，不要带私人内容：姓名、联系方式、钱、笔记和记录里的原话都不写进去。
+  - 第一次搜得不够，换个说法再搜一次。
+  - 用到的结果标出编号。
 - general-word-toolkit（word_*）：问到这个问题带的 Word、知识库里的 Word，要改 Word 或把写好的内容存成 Word 时用
   - 先看结构，再按段落编号读或按字找；回答写清是第几段。
   - 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。
@@ -367,4 +375,4 @@ excel_create：从表名、行数据和公式新建工作簿
 - rater-qbank-job（pomelo_qbank，category=job）：用户要为投石问路里的某个岗位准备突击题时用
   - 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。
 - 题库（pomelo_qbank：category=resume 简历题、category=general 通用题、category=job 突击题）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
-== forced [] · reads_files false · verify true · own false
+== reads_files false · verify true · own false

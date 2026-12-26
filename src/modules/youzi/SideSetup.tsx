@@ -1,5 +1,5 @@
 // What a 子对话 is set up with (Rust library.rs `Setup`): icon and name, prompt, the three switches (柚子的人格,
-// 读记忆, 写记忆), the tool groups ticked, the 知识库 chosen and its 预设. One form for an open 子对话's 配置, a template in
+// 读记忆, 写记忆), the 技能 ticked (the 手册's list; faded: off there, or without its Key), the 知识库 chosen and its 预设. One form for an open 子对话's 配置, a template in
 // the 手册 and a 开子对话 item on a card; each decides when to save (`onBlur` after typing, `onChange` for the rest).
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -9,7 +9,7 @@ import { IconField } from "@/shared/iconLibrary";
 import { Modal } from "@/shared/Modal";
 import { MdField } from "@/shared/editor/MdField";
 import { Switch, TextInput } from "@/shared/ui";
-import { SIDE_GROUPS, youziApi, useSideTemplates, type SideItem, type SideSetup } from "./api";
+import { youziApi, useSideTemplates, useSkills, type SideItem, type SideSetup } from "./api";
 import { ProfilePicker } from "./ModelMenu";
 
 export type SideDraft = { name: string; prompt: string; icon: string | null; setup: SideSetup };
@@ -21,13 +21,13 @@ const SWITCHES: readonly { key: "persona" | "memoRead" | "memoWrite"; label: str
 ];
 
 /** A small block pressed on or off (the selected color under it): tools, 知识库, 发给云端, a skill's tools. */
-export function Pick(props: { on: boolean; label: React.ReactNode; onClick: () => void; small?: boolean }) {
+export function Pick(props: { on: boolean; label: React.ReactNode; onClick: () => void; small?: boolean; faded?: boolean }) {
   return (
     <button
       type="button"
       aria-pressed={props.on}
       onClick={props.onClick}
-      className={`pm-press rounded-control px-2 py-1 ${props.small ? "text-xs" : "text-sm"} outline-none focus-visible:ring-2 focus-visible:ring-ring ${props.on ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+      className={`pm-press rounded-control px-2 py-1 ${props.small ? "text-xs" : "text-sm"} outline-none focus-visible:ring-2 focus-visible:ring-ring ${props.on ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"} ${props.faded ? "opacity-45" : ""}`}
     >
       {props.label}
     </button>
@@ -47,6 +47,7 @@ export function SideSetupForm(props: { value: SideDraft; onChange: (v: SideDraft
   const v = props.value;
   const s = v.setup;
   const libraries = (useQuery({ queryKey: ["youzi", "kb"], queryFn: youziApi.kbOverview, refetchOnMount: "always" }).data?.libraries ?? []).filter((l) => !l.inbox);
+  const skills = (useSkills().data ?? []).filter((k) => k.side);
   const set = (setup: Partial<SideSetup>) => props.onChange({ ...v, setup: { ...s, ...setup } });
   const flip = (list: string[] | number[], x: string | number) => (list as (string | number)[]).includes(x) ? (list as (string | number)[]).filter((y) => y !== x) : [...list, x];
   return (
@@ -64,11 +65,15 @@ export function SideSetupForm(props: { value: SideDraft; onChange: (v: SideDraft
           </span>
         ))}
       </div>
-      <Row label="工具">
-        {SIDE_GROUPS.map((g) => (
-          <Pick key={g.key} on={s.tools.includes(g.key)} label={g.label} onClick={() => set({ tools: SIDE_GROUPS.map((x) => x.key).filter((k) => (flip(s.tools, g.key) as string[]).includes(k)) })} />
-        ))}
-      </Row>
+      {([["内置", false], ["插件", true]] as const).map(([label, plugin]) => (
+        <Row key={label} label={label}>
+          {skills
+            .filter((k) => k.plugin === plugin)
+            .map((k) => (
+              <Pick key={k.key} on={s.tools.includes(k.key)} faded={!k.enabled || !k.ready} label={k.name} onClick={() => set({ tools: flip(s.tools, k.key) as string[] })} />
+            ))}
+        </Row>
+      ))}
       {libraries.length > 0 && (
         <Row label="知识库">
           {libraries.map((l) => (

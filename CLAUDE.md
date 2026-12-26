@@ -87,7 +87,7 @@ Pomelo OS（柚儿园）：只给我一个人用的 macOS 本地个人系统。T
 - **账单**：云端调用都经 `provider::stream`，在那里记账、查限额；新加直连接口的调用自己 `bill::allow` 和 `bill::record`。
 - **问我（ASK）**（`ask.rs`）：只给对话；不能等人的后台任务不给。
 - **工具和提示词**：新工具先在 `tools/mod.rs` 的 `SPECS` 登记（定义写在自己的模块里），给不给只在 `offer` 定；**新工具默认按需**（进 `pomelo_tools` 目录），进常驻必须过 `tools::tests` 的预算测试；名字都以 `pomelo_` 开头，同一类事用一个工具加选项（`action` 这类，`.selector`），不拆成几个；自己做、提议的工具带字段清单（`.fields`，只对某几个选项的用 `.on`，缺了必填的由 `chat.rs` 拦下叫它问我）。改名、合并只在 `LEGACY` 记模型的旧名（旧消息、我改过的提示词和我的技能照旧认）；确认卡片存内部操作名，读取时保留它。写在代码里的提示词登记进 `prompts.rs`：我能改的只把说明部分登记成 `edit`（输出格式、工具规矩、程序每次填的留在代码里），调用处用 `prompts::part` 读，程序要往里填的写成 `〔…〕` 登记进 slots；内置技能的 SKILL.md 也在这里（`skill.<键>`）。改了给哪些工具或哪段规则，`tools::tests` 的快照会报，有意改的才重写。新工具、改工具照引擎的 `docs/tool-spec.md`（`~/Documents/Forge/agent-engine`），各场合的预算在 `tools::tests`。
-- **技能**（`youzi/skills/`）是 Rust 写的固定功能；流程图（`skills/mod.rs` 的 `Flow`、`yearly::FLOW`）照代码真实的判断和循环写，改流程要一起改。发给 Wikidata / Open Library 的请求带我填的联系邮箱（偏好 `skills.contact`，不写进代码）。
+- **技能**就是 `tools/mod.rs` 的 `Group`（内置、插件两类，每个一个开关；子对话勾的也是它），新工具要归进一个，名字、分类、加新的由我定。没有斜杠命令和「自动用」：开着就由柚子自己决定用（2026-12-26 我定）。带 SKILL.md 的在 `youzi/skills/`；流程图（`skills/mod.rs` 的 `Flow`、`yearly::FLOW`）照代码真实的判断和循环写，改流程要一起改。发给 Wikidata / Open Library 的请求带我填的联系邮箱（偏好 `skills.contact`，不写进代码）。
 - **助手**（`assistants/`）：名字由我定，新加的先问我（现在有 Translator、Pub2MD、Seeker、Rater、Importer、DevJanitor、Atlas）。
 - **定时任务、今日简报、年度总结**：Pomelo 的数据只读，不给写数据的工具；定时任务能联网搜索、用文件工具箱（2026-12-10 我定：和对话一样直接改、撤销在那次的对话里，开着的进卡片；新建的只存桌面）；简报和年度总结不给查数据的工具（Rust 先用 `data.rs` 读好）。开机自动启动只有正式数据目录的打包版登记，测试不碰真实的登录项。
 - 模拟模型和 `mockIpc.ts` 都要能模拟查数据、提议写数据、定时任务、简报和年度总结；按意思搜用模拟的向量和重排，联网搜索、书单 / 影单检索用模拟的结果。

@@ -256,7 +256,7 @@ export function useLiveReply(opts: { current: number | null; status: YouziStatus
   const writing = [...new Set([...lives.flatMap((l) => (!l.done ? [l.sessionId] : [])), ...(status?.active ?? []).map((a) => a.session)])];
 
   /** ASK answered after its reply ended: the answer goes on as a new message. */
-  const followUp = (text: string) => current != null && void run("send", [text], (on) => youziApi.send(current, text, { attachments: [], passages: [] }, null, [], on));
+  const followUp = (text: string) => current != null && void run("send", [text], (on) => youziApi.send(current, text, { attachments: [], passages: [] }, null, on));
   return { live, busyHere, run, shownWith, writing, followUp };
 }
 

@@ -5,8 +5,6 @@
 // or after other text (↑↓ Enter, Esc closes it for that text; mid-text only while something matches);
 // choosing replaces that word, the 模板 menu inserts at the cursor. `{{名称}}` places are tinted (a mirror behind the transparent textarea) and Tab / Shift-Tab
 // step through them. Inserting goes through the editor's own insert so ⌘Z in the field still works.
-// Skills: the "/" menu lists them first (技能); choosing one clears the "/" draft and
-// asks the page to add its chip (the next question asks for it). 「/记住」 only where 柚子 can write the 记忆本 (`remember`).
 // The page holds a handle to send the draft again (after a failed preparation) and to focus the box.
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -21,10 +19,6 @@ import { nextSlot, slashAt, slashMatches, slots } from "./slots";
 const drafts = new Map<string, string>();
 
 export type ComposerHandle = { send: () => void; focus: () => void };
-
-/** 「/记住」 in the "/" menu once a letter follows "/" (a bare "/" keeps templates first). */
-const REMEMBER: Template = { id: -1, title: "记住", category: "", body: "/记住 ", pinned: false, lastUsedAt: null };
-const commandsFor = (q: string) => (q && ("记住".startsWith(q) || "jizhu".startsWith(q.toLowerCase())) ? [REMEMBER] : []);
 
 const toolClass =
   "flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40";
@@ -47,9 +41,6 @@ export const Composer = forwardRef<
     /** Files are being dragged over the window. */
     dropping?: boolean;
     onTextChange?: (text: string) => void;
-    /** Skills the "/" menu offers (on and ready). */
-    skills?: { key: string; name: string }[];
-    onAskSkill?: (key: string) => void;
     /** ⌘V with images (they become attachments instead of text). */
     onPasteFiles?: (files: File[]) => void;
     /** Resolves false when the question was not sent (the text comes back). */
@@ -62,8 +53,6 @@ export const Composer = forwardRef<
     placeholder?: string;
     /** Something sits left of the box (the big pomelo). */
     aside?: ReactNode;
-    /** 「/记住」 in the "/" menu: 柚子 can write the 记忆本 here (the main conversation, a 子对话 allowed to). */
-    remember?: boolean;
   }
 >(function Composer(props, ref) {
   const qc = useQueryClient();
@@ -96,12 +85,7 @@ export const Composer = forwardRef<
   const slash = dismissed === text || sel[0] !== sel[1] ? null : slashAt(text, sel[0]);
   const query = slash?.query ?? null;
   const found = query == null ? null : slashMatches(props.templates, query);
-  // 「/记住」 is a whole message: only at its start
-  const commands = !props.remember || query == null || slash?.start !== 0 ? [] : commandsFor(query);
-  // skills as menu rows: ids -100, -101… (their keys by position)
-  const skillList = query == null ? [] : (props.skills ?? []).filter((s) => !query || s.name.includes(query));
-  const skillRows: Template[] = skillList.map((s, i) => ({ id: -100 - i, title: s.name, category: "", body: "", pinned: false, lastUsedAt: null }));
-  const items = found ? [...skillRows, ...commands, ...found.pinned, ...found.others] : [];
+  const items = found ? [...found.pinned, ...found.others] : [];
   const menuOpen = slash != null && (slash.start === 0 || items.length > 0);
 
   const send = async (cut = false) => {
@@ -128,17 +112,6 @@ export const Composer = forwardRef<
   const insert = (t: Template) => {
     const el = area.current;
     if (!el) return;
-    if (t.id <= -100) {
-      // a skill: the "/word" goes, its chip comes
-      const s = skillList[-100 - t.id];
-      if (s) props.onAskSkill?.(s.key);
-      const [a, b] = slash ? [slash.start, slash.end] : [el.selectionStart, el.selectionStart];
-      pendingSel.current = [a, a];
-      change(text.slice(0, a) + text.slice(b));
-      setDismissed(null);
-      el.focus();
-      return;
-    }
     const [a, b] = slash ? [slash.start, slash.end] : [el.selectionStart, el.selectionEnd];
     const next = text.slice(0, a) + t.body + text.slice(b);
     const first = slots(next).find((s) => s.start >= a && s.start < a + t.body.length);
@@ -148,7 +121,6 @@ export const Composer = forwardRef<
     // the editor's own insert keeps ⌘Z working in the field; fall back to setting the text
     if (!document.execCommand("insertText", false, t.body) || el.value !== next) change(next);
     setDismissed(null);
-    if (t.id < 0) return;
     void youziApi.templateUsed(t.id).then(
       () => qc.invalidateQueries({ queryKey: TEMPLATES_KEY }),
       () => {},
@@ -234,10 +206,8 @@ export const Composer = forwardRef<
           {found &&
             (
               [
-                ["技能", skillRows, 0],
-                ["命令", commands, skillRows.length],
-                ["置顶", found.pinned, skillRows.length + commands.length],
-                ["全部", found.others, skillRows.length + commands.length + found.pinned.length],
+                ["置顶", found.pinned, 0],
+                ["全部", found.others, found.pinned.length],
               ] as const
             ).map(
               ([title, list, offset]) =>

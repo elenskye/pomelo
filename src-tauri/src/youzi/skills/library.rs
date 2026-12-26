@@ -1,6 +1,7 @@
-//! 插件库: the library page (rules: skills/mod.rs).
+//! 手册 → 技能: the chapter's list (rules: skills/mod.rs).
 
 use super::*;
+use crate::youzi::tools::GROUPS;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,23 +12,34 @@ pub struct KeyInfo {
     pub saved: bool,
 }
 
+/// A SKILL.md of a 技能 (the 手册 prompt `skill.<key>`) and its flow.
+#[derive(Debug, Clone, Serialize)]
+pub struct Part {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub flow: &'static [Flow],
+}
+
+/// One 技能 (tools/mod.rs `Group`), or one of mine.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillInfo {
+    /// `Group::key`, or `my:<id>`.
     pub key: String,
+    /// `Group::label` (the 手册's tools name theirs so), or my skill's name.
     pub name: String,
-    pub command: String,
-    pub flow: &'static [Flow],
-    pub features: &'static [&'static str],
+    /// 插件 (mine are too), else 内置.
+    pub plugin: bool,
+    /// A 子对话 can tick it.
+    pub side: bool,
     pub enabled: bool,
-    pub auto: bool,
     pub ready: bool,
+    pub parts: Vec<Part>,
     pub keys: Vec<KeyInfo>,
-    /// Books / films send the contact to Wikidata / Open Library (one setting for both).
+    /// 书影检索 sends the contact to Wikidata / Open Library.
     pub uses_contact: bool,
     pub contact: Option<String>,
-    /// PDF 工具箱: why it has nothing to read with (`engine` missing, too old, stuck), in a few words; Excel 工具箱 and
-    /// Word 工具箱: that too, or that they only read (an `engine` before 1.2.0).
+    /// Why the engine gives it nothing to read with (missing, too old, stuck), or that it only reads, in a few words.
     pub problem: Option<String>,
     /// One of mine.
     pub mine: Option<MineInfo>,
@@ -42,39 +54,33 @@ pub struct MineInfo {
 }
 
 pub(super) fn infos(conn: &Connection, p: Env) -> Vec<SkillInfo> {
-    SKILLS
-        .iter()
-        .map(|s| {
-            let sw = switch(conn, s.key);
-            SkillInfo {
-                key: s.key.into(),
-                name: s.name.into(),
-                command: format!("/{}", s.name),
-                flow: s.flow,
-                features: s.features,
-                enabled: sw.enabled,
-                auto: sw.auto,
-                ready: ready(p, s),
-                keys: s.keys.iter().map(|k| KeyInfo { account: k.account, label: k.label, required: k.required, saved: p.keys.has(k.account) }).collect(),
-                uses_contact: s.key == BOOKS || s.key == FILMS,
-                contact: contact(conn),
-                problem: match s.key {
-                    PDF => enginekit::pdf_problem(),
-                    EXCEL => enginekit::write_problem("excel"),
-                    WORD => enginekit::write_problem("word"),
-                    _ => None,
-                },
-                mine: None,
-            }
+    GROUPS
+        .into_iter()
+        .map(|g| SkillInfo {
+            key: g.key().into(),
+            name: g.label().into(),
+            plugin: g.plugin(),
+            side: crate::youzi::tools::SIDE_GROUPS.contains(&g),
+            enabled: on(conn, g),
+            ready: group_ready(p, g),
+            parts: of_group(g).map(|s| Part { key: s.key, name: s.name, flow: s.flow }).collect(),
+            keys: of_group(g).flat_map(|s| s.keys).map(|k| KeyInfo { account: k.account, label: k.label, required: k.required, saved: p.keys.has(k.account) }).collect(),
+            uses_contact: g == Group::Works,
+            contact: contact(conn),
+            problem: match g {
+                Group::Pdf => enginekit::pdf_problem(),
+                Group::Office => enginekit::write_problem("word").or_else(|| enginekit::write_problem("excel")),
+                _ => None,
+            },
+            mine: None,
         })
         .chain(mine::list(conn).unwrap_or_default().into_iter().map(|m| SkillInfo {
             key: m.key(),
-            command: format!("/{}", m.name),
-            flow: &[],
-            features: &[],
+            plugin: true,
+            side: true,
             enabled: m.enabled,
-            auto: m.auto,
             ready: true,
+            parts: vec![],
             keys: vec![],
             uses_contact: false,
             contact: None,
@@ -99,11 +105,11 @@ pub async fn youzi_skills(app: AppHandle) -> Result<Vec<SkillInfo>, String> {
 }
 
 #[tauri::command]
-pub fn youzi_skill_set(state: State<AppState>, key: String, enabled: Option<bool>, auto: Option<bool>) -> Result<Vec<SkillInfo>, String> {
+pub fn youzi_skill_set(state: State<AppState>, key: String, enabled: bool) -> Result<Vec<SkillInfo>, String> {
     match mine::id_of(&key) {
         // mine: one ⌘Z step (the built-ins' switches are settings)
-        Some(id) => state.with_youzi_undo("切换技能", |c| mine::set(c, id, enabled, auto))?,
-        None => state.youzi.with_db(|c| set_switch(c, &key, enabled, auto))?,
+        Some(id) => state.with_youzi_undo("切换技能", |c| mine::set(c, id, enabled))?,
+        None => state.youzi.with_db(|c| set_on(c, &key, enabled))?,
     }
     state.youzi.with_db(|c| Ok(infos(c, state.youzi.env())))
 }

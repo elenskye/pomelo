@@ -6,7 +6,8 @@
 //! - What a reply gets goes through `offer` only; chat.rs dispatches a call by its entry (`handler`). The 手册 lists
 //!   the same entries (`handbook`), so the two never disagree.
 //! - The definitions' texts live with their modules (data.rs, act/, cite.rs, skills/…); entries only point at them.
-//! - Skills (skills/) decide which of their tools are offered (switches, keys, the question's `Ctx`, asked for); a
+//! - Every tool is part of a 技能 (`Group`): off in the 手册, none of its tools is offered anywhere but by the 只读 MCP.
+//!   Skills (skills/) also decide which of their tools are offered (keys, the question's `Ctx`); a
 //!   skill reaches a scene only when its tool's entry lists that scene.
 //! - Order is the definitions' order in the request (first set as 1.3 sent them). DevJanitor's 问我 goes last, after its
 //!   联网搜索. tests.rs keeps what each of a dozen-odd scenes is offered in snapshots/ (one file a scene, none left over);
@@ -73,33 +74,51 @@ impl Scene {
     }
 }
 
+/// A 技能 as the 手册 lists it: its name, its switch (skills/mod.rs `on`), what a 子对话 ticks. Every tool is part of one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     Data,
     Write,
     Search,
-    Web,
-    Files,
-    Kb,
     Memory,
+    Kb,
+    /// 读文件 (Pomelo's own reader).
+    Files,
     Schedule,
     Open,
-    /// 开子对话.
+    /// 开子对话, 委派.
     Side,
-    /// 委派.
-    Delegate,
     Ask,
-    /// 我的技能: reading their bodies.
+    /// 书单 / 影单检索.
+    Works,
+    /// Seeker 资料, the 题库.
+    Career,
+    // 插件: the engine's tools and outside services
+    Web,
+    Pdf,
+    Office,
+    /// ppt_*, txt_*.
+    Text,
+    /// image_*, audio_*.
+    Media,
+    /// What makes the rest work (加载工具, reading my own skills): always on, listed nowhere.
     Mine,
+    /// The 助手's own (in their own 手册).
     Agent,
 }
 
 /// The 手册's order.
-pub const GROUPS: [Group; 14] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Kb, Group::Memory, Group::Schedule, Group::Open, Group::Side, Group::Delegate, Group::Ask, Group::Mine, Group::Agent];
+pub const GROUPS: [Group; 17] = [
+    Group::Data, Group::Write, Group::Search, Group::Memory, Group::Kb, Group::Files, Group::Schedule, Group::Open, Group::Side, Group::Ask, Group::Works, Group::Career,
+    Group::Web, Group::Pdf, Group::Office, Group::Text, Group::Media,
+];
 
-/// What a 子对话 can tick, in this order. 查知识库 needs no tick (the Inbox and its libraries); the 记忆 tools go
-/// with its 写记忆 switch; 问我 also comes with any other group ticked; 开子对话, 委派 and 各助手自己的 are never a 子对话's.
-pub const SIDE_GROUPS: [Group; 8] = [Group::Data, Group::Write, Group::Search, Group::Web, Group::Files, Group::Schedule, Group::Open, Group::Ask];
+/// What a 子对话 can tick, in this order. Not 知识库 (the Inbox and the libraries it chose), 记忆本 (its 写记忆 switch), nor
+/// 开子对话 and 委派 (the main conversation's).
+pub const SIDE_GROUPS: [Group; 14] = [
+    Group::Data, Group::Write, Group::Search, Group::Files, Group::Schedule, Group::Open, Group::Ask, Group::Works, Group::Career,
+    Group::Web, Group::Pdf, Group::Office, Group::Text, Group::Media,
+];
 
 impl Group {
     pub fn label(self) -> &'static str {
@@ -107,35 +126,46 @@ impl Group {
             Group::Data => "查数据",
             Group::Write => "记和改",
             Group::Search => "搜索和回想",
-            Group::Web => "联网",
-            Group::Files => "文件和工具箱",
+            Group::Memory => "记忆本",
             Group::Kb => "知识库",
-            Group::Memory => "记忆",
+            Group::Files => "读文件",
             Group::Schedule => "定时任务",
             Group::Open => "打开页面",
-            Group::Side => "子对话",
-            Group::Delegate => "委派",
+            Group::Side => "子对话 · 委派",
             Group::Ask => "问我",
+            Group::Works => "书影检索",
+            Group::Career => "求职资料 · 出题",
+            Group::Web => "联网搜索",
+            Group::Pdf => "PDF",
+            Group::Office => "Word · Excel",
+            Group::Text => "PPT · 文本",
+            Group::Media => "图片 · 录音",
             Group::Mine => "我的技能",
             Group::Agent => "各助手自己的",
         }
     }
 
-    /// As a 子对话 stores it.
+    /// As the switches and a 子对话 store it (the words that meant something else in a 子对话 before 2.2.2 aren't reused:
+    /// `OLD_TICKS`).
     pub fn key(self) -> &'static str {
         match self {
-            Group::Data => "data",
-            Group::Write => "write",
+            Group::Data => "records",
+            Group::Write => "changes",
             Group::Search => "search",
-            Group::Web => "web",
-            Group::Files => "files",
-            Group::Kb => "kb",
             Group::Memory => "memory",
+            Group::Kb => "kb",
+            Group::Files => "reader",
             Group::Schedule => "schedule",
             Group::Open => "open",
             Group::Side => "side",
-            Group::Delegate => "delegate",
             Group::Ask => "ask",
+            Group::Works => "works",
+            Group::Career => "career",
+            Group::Web => "online",
+            Group::Pdf => "pdf",
+            Group::Office => "office",
+            Group::Text => "text",
+            Group::Media => "media",
             Group::Mine => "mine",
             Group::Agent => "agent",
         }
@@ -144,6 +174,44 @@ impl Group {
     pub fn of_key(key: &str) -> Option<Group> {
         GROUPS.into_iter().find(|g| g.key() == key)
     }
+
+    /// 插件: from the engine or an outside service (else 内置).
+    pub fn plugin(self) -> bool {
+        matches!(self, Group::Web | Group::Pdf | Group::Office | Group::Text | Group::Media)
+    }
+}
+
+/// What a 子对话 ticked before 2.2.2 → today's 技能. 问我 came along with any of them then.
+const OLD_TICKS: &[(&str, &[Group])] = &[
+    ("data", &[Group::Data, Group::Career, Group::Ask]),
+    ("write", &[Group::Write, Group::Career, Group::Ask]),
+    ("web", &[Group::Web, Group::Works, Group::Ask]),
+    ("files", &[Group::Files, Group::Pdf, Group::Office, Group::Text, Group::Media, Group::Ask]),
+];
+
+/// What a 子对话 ticks: 技能 and my own skills.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ticked {
+    pub groups: Vec<Group>,
+    pub mine: Vec<i64>,
+}
+
+impl From<Vec<Group>> for Ticked {
+    fn from(groups: Vec<Group>) -> Ticked {
+        Ticked { groups, mine: vec![] }
+    }
+}
+
+/// Stored ticks as today's keys: old ones as what they stood for, once each, in the 手册's order, my own skills last.
+pub fn ticks(stored: &[String]) -> Vec<String> {
+    let on = |g: &Group| stored.iter().any(|k| k == g.key() || OLD_TICKS.iter().any(|(old, now)| old == k && now.contains(g)));
+    let mut out: Vec<String> = SIDE_GROUPS.iter().filter(|g| on(g)).map(|g| g.key().to_string()).collect();
+    for k in stored.iter().filter(|k| mine::id_of(k).is_some()) {
+        if !out.contains(k) {
+            out.push(k.clone());
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -437,19 +505,19 @@ pub const SPECS: &[Spec] = &[
     spec(backup::look::BACKUP, "看备份", Group::Agent, Effect::Read, JANITOR, Handler::BackupLook, |_| janitor_tool(backup::look::BACKUP)),
     spec(backup::cards::MOVE, "在硬盘上改名或挪", Group::Agent, Effect::Propose, JANITOR, Handler::JanitorPropose, |_| janitor_tool(backup::cards::MOVE)).fields(F_MOVE),
     // skills (SKILLS' order; the PDF 工具箱's are the engine's)
-    spec(skills::WORKS_TOOL, "书单 · 影单检索", Group::Web, Effect::Read, CHAT, Handler::Lookup, |o| skill_of(o, &[skills::BOOKS, skills::FILMS])).skills(&[skills::BOOKS, skills::FILMS]).selector("kind"),
-    spec(skills::files::TOOL, "读文件", Group::Files, Effect::Read, READS, Handler::File, |o| (!o.situation.only_media()).then(|| skill_of(o, &[skills::FILES])).flatten()).skills(&[skills::FILES]),
+    spec(skills::WORKS_TOOL, "书单 · 影单检索", Group::Works, Effect::Read, CHAT, Handler::Lookup, |o| skill_of(o, &[skills::BOOKS, skills::FILMS])).skills(&[skills::BOOKS, skills::FILMS]).selector("kind"),
+    spec(skills::files::TOOL, "读文件", Group::Files, Effect::Read, READS, Handler::File, |o| skill_of(o, &[skills::FILES])).skills(&[skills::FILES]),
     spec(skills::KB_TOOL, "查知识库", Group::Kb, Effect::Read, CHAT, Handler::Kb, |o| skill_of(o, &[skills::KB])).skills(&[skills::KB]).gate("知识库的文件夹"),
     spec(act::kb::TOOL, "往知识库加", Group::Kb, Effect::Propose, MAIN, Handler::KbAdd, |_| Some(act::kb::definition())).fields(F_KB_ADD),
     spec(act::side::TOOL, "开子对话", Group::Side, Effect::Propose, MAIN, Handler::SideOpen, |_| Some(act::side::definition())).fields(F_SIDE_OPEN),
-    spec(super::delegate::TOOL, "委派", Group::Delegate, Effect::Own, MAIN, Handler::Delegate, |_| Some(super::delegate::definition())).fields(F_DELEGATE),
+    spec(super::delegate::TOOL, "委派", Group::Side, Effect::Own, MAIN, Handler::Delegate, |_| Some(super::delegate::definition())).fields(F_DELEGATE),
     // 记忆本 (memory.rs): where it is written (the main conversation, a 子对话 with 写记忆)
     spec(super::memory::TOOL, "记忆本", Group::Memory, Effect::Own, MAIN, Handler::Memory, memo).fields(F_MEMORY).selector(ACTION),
     // 自己做 (own.rs): a conversation only
     spec(own::SCHEDULE, "定时任务", Group::Schedule, Effect::Own, MAIN, Handler::Schedule, |_| Some(own::definition())).fields(F_SCHEDULE).selector(ACTION),
     spec(own::OPEN, "打开页面", Group::Open, Effect::Own, MAIN, Handler::Open, |o| Some(own::open_definition(o.access))).fields(F_OPEN).gate("隐藏的模块；芝麻开门不开"),
-    spec(skills::SEEKER_TOOL, "Seeker 资料", Group::Data, Effect::Read, READS, Handler::Seeker, |o| skill_of(o, &[skills::SEEKER])).skills(&[skills::SEEKER]).gate("Seeker"),
-    spec(qbank::TOOL, "出面试题", Group::Write, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, &qbank::SKILLS)).skills(&qbank::SKILLS).gate("Seeker · Rater").fields(F_QBANK).selector(qbank::SELECTOR),
+    spec(skills::SEEKER_TOOL, "Seeker 资料", Group::Career, Effect::Read, READS, Handler::Seeker, |o| skill_of(o, &[skills::SEEKER])).skills(&[skills::SEEKER]).gate("Seeker"),
+    spec(qbank::TOOL, "出面试题", Group::Career, Effect::Propose, WRITES, Handler::Qbank, |o| skill_of(o, &qbank::SKILLS)).skills(&qbank::SKILLS).gate("Seeker · Rater").fields(F_QBANK).selector(qbank::SELECTOR),
     // Pub2MD's term lookup (its own loop)
     spec(pub2md::SEARCH_TERMS, "查术语", Group::Agent, Effect::Read, &[Scene::Pub2md], Handler::Pub2md, |_| pub2md::definition(pub2md::SEARCH_TERMS)),
     spec(pub2md::FETCH_PAGE, "读网页", Group::Agent, Effect::Read, &[Scene::Pub2md], Handler::Pub2md, |_| pub2md::definition(pub2md::FETCH_PAGE)),
@@ -661,7 +729,7 @@ fn skill_scenes(key: &str) -> &'static [Scene] {
     if key == skills::PDF {
         return PDF_SCENES;
     }
-    if key == skills::EXCEL || key == skills::WORD || key == skills::TEXT {
+    if [skills::EXCEL, skills::WORD, skills::TEXT, skills::SLIDES, skills::MEDIA].contains(&key) {
         return EXCEL_SCENES;
     }
     SPECS.iter().find(|s| s.skills.contains(&key)).map_or(&[], |s| s.scenes)
@@ -670,17 +738,15 @@ fn skill_scenes(key: &str) -> &'static [Scene] {
 /// What a reply has around it besides the scene.
 #[derive(Debug, Clone, Default)]
 pub struct Situation {
-    /// The skills the question asked for (keys).
-    pub asked: Vec<String>,
     /// What it has for 读文件 / 查知识库 / the toolboxes.
     pub ctx: skills::Ctx,
     /// Nobody may be there to answer (备份's automatic look): no 问我.
     pub unattended: bool,
     /// It writes the 记忆本 (the main conversation, a 子对话 with 写记忆): its groups' names, for the memory tools.
     pub memo_groups: Option<Vec<String>>,
-    /// A 子对话: the groups it ticked — only their tools, plus 查知识库 and (with `memo_groups`) the memory
+    /// A 子对话: what it ticked — only their tools, plus 查知识库 and (with `memo_groups`) the memory
     /// tools. None: whatever the scene gets.
-    pub groups: Option<Vec<Group>>,
+    pub ticked: Option<Ticked>,
     /// A 临时会话 (the 小窗, 速记's 问柚子): no 委派 (only the main conversation delegates).
     pub temp: bool,
     pub page: Option<String>,
@@ -691,7 +757,7 @@ pub struct Situation {
 impl Situation {
     /// This reply may have tools of this group.
     pub fn has(&self, g: Group) -> bool {
-        self.groups.as_ref().map_or(true, |gs| gs.contains(&g))
+        self.ticked.as_ref().is_none_or(|t| t.groups.contains(&g))
     }
 
     /// The question (or one before it) carries a file of this engine's.
@@ -699,27 +765,21 @@ impl Situation {
         self.attachment_engines.iter().chain(&self.loaded.attachments).any(|e| e == engine)
     }
 
-    /// It carries pictures or recordings and nothing 读文件 reads: only the engine's tools for them.
-    fn only_media(&self) -> bool {
-        (self.carries("image") || self.carries("audio")) && !self.ctx.files && !self.loaded.files
-    }
-
     fn allows(&self, sp: &Spec) -> bool {
-        if sp.group == Group::Delegate && self.temp {
+        if sp.name == super::delegate::TOOL && self.temp {
             return false;
         }
-        // a 子对话 that ticked any tools may ask too (its definition still wants a cloud model and someone there)
-        let side_asks = sp.group == Group::Ask && self.groups.as_ref().is_some_and(|gs| !gs.is_empty());
-        self.has(sp.group) || sp.name == skills::KB_TOOL || sp.group == Group::Mine || (sp.group == Group::Memory && self.memo_groups.is_some()) || side_asks
+        self.has(sp.group) || sp.name == skills::KB_TOOL || sp.group == Group::Mine || (sp.group == Group::Memory && self.memo_groups.is_some())
     }
 }
 
-/// A skill's group in the 手册 (its tool's; the PDF 工具箱's is 文件和工具箱).
+/// The 技能 a skill is part of (skills::SLIDES and MEDIA: the engine's tools without one).
 fn skill_group(key: &str) -> Group {
-    if key == skills::WEB {
-        return Group::Web;
+    match key {
+        skills::SLIDES => Group::Text,
+        skills::MEDIA => Group::Media,
+        _ => skills::skill(key).map_or(Group::Files, |s| s.group),
     }
-    SPECS.iter().find(|s| s.skills.contains(&key)).map_or(Group::Files, |s| s.group)
 }
 
 /// Some module or made module has a tool (`Offering::any`).
@@ -747,27 +807,26 @@ pub struct Plan {
     /// The skills part (skills/), and whether recommendations get checked.
     pub skilled: String,
     pub verify: bool,
-    /// The tools of the skills the question asked for.
-    pub forced: Vec<String>,
     /// 读文件 is offered: long material goes as an outline and excerpts (skills/files.rs).
     pub reads_files: bool,
-    /// No Pomelo data (DevJanitor's conversation, a 子对话 without 查数据): no 查数据 part.
+    /// No Pomelo data (DevJanitor's conversation, a 子对话 without 查数据, 查数据 switched off): no 查数据 part.
     pub own: bool,
+    /// The 技能 this reply has (on, and ticked in a 子对话).
+    pub has: Vec<Group>,
 }
 
-/// The skills this reply has: on, ready, automatic or asked for, with something to work on (skills::offered), and
-/// meant for this scene. DevJanitor's asks for none and has no files: 联网搜索 on its own judgment (like a 定时任务).
-/// `also`: built-in skills a skill of mine ticked a tool of (they come as if asked for, without the 「要求用」 line).
+/// The skills this reply has: on, ready, with something to work on (skills::offered), and meant for this scene.
+/// DevJanitor's has no files: only 联网搜索. `also`: built-in skills a skill of mine ticked a tool of (a 子对话 needn't
+/// have ticked them too).
 fn chosen(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, s: &Situation, also: &[String]) -> Vec<&'static Skill> {
-    let janitor = skills::Ctx { files: false, kb: false, text: false, scheduled: true, pdf: false, tables: false, docs: false };
-    let (asked, mut ctx) = if scene == Scene::Janitor { (vec![], janitor) } else { (s.asked.iter().chain(&s.loaded.skills).chain(also).cloned().collect(), s.ctx) };
-    ctx.files |= s.loaded.files || s.only_media();
+    let mut ctx = if scene == Scene::Janitor { skills::Ctx::default() } else { s.ctx };
+    ctx.files |= s.loaded.files;
     ctx.pdf |= s.loaded.attachments.iter().any(|e| e == "pdf");
     ctx.text |= s.loaded.attachments.iter().any(|e| e == "txt");
-    let mut offered = skills::offered(youzi, env, &asked, ctx);
+    let mut offered = skills::offered(youzi, env, ctx);
     offered.retain(|sk| skill_scenes(sk.key).contains(&scene));
-    // a 子对话: the skills of the groups it ticked (查知识库 always)
-    offered.retain(|sk| sk.key == skills::KB || s.has(skill_group(sk.key)) || also.iter().any(|a| a == sk.key));
+    // a 子对话: the skills it ticked (查知识库 always)
+    offered.retain(|sk| sk.key == skills::KB || s.has(sk.group) || also.iter().any(|a| a == sk.key));
     // 「Seeker 资料」: not when both Seeker and Rater are hidden; the 题库 SKILLs not when Rater is
     offered.retain(|sk| sk.key != skills::SEEKER || [data::SEEKER, data::RATER].iter().any(|m| !access.hidden.iter().any(|h| h == m)));
     offered.retain(|sk| !qbank::SKILLS.contains(&sk.key) || !access.hidden.iter().any(|h| h == data::RATER));
@@ -785,9 +844,12 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let any = any_data(access);
     let o = Offering { access, situation: s, skills: &skills_now, mine: &used, any };
     // a skill of mine brings the tools it ticked (as far as the scene has them; a 子对话 needn't tick their groups)
-    let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.name != load::TOOL).filter(|sp| sp.scenes.contains(&scene) && (s.allows(sp) || ticked.contains(&sp.name))).filter_map(|sp| (sp.define)(&o)).collect();
+    let on: Vec<Group> = GROUPS.into_iter().filter(|g| skills::on(youzi, *g)).collect();
+    let is_on = |g: Group| !GROUPS.contains(&g) || on.contains(&g);
+    let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.name != load::TOOL && is_on(sp.group)).filter(|sp| sp.scenes.contains(&scene) && (s.allows(sp) || ticked.contains(&sp.name))).filter_map(|sp| (sp.define)(&o)).collect();
     // the installed engine's tools that go with these skills (this is where a reply reads its list)
-    let keys: Vec<&str> = skills_now.iter().map(|sk| sk.key).collect();
+    let mut keys: Vec<&str> = skills_now.iter().map(|sk| sk.key).collect();
+    keys.extend([skills::SLIDES, skills::MEDIA].into_iter().filter(|k| skill_scenes(k).contains(&scene) && is_on(skill_group(k)) && (s.has(skill_group(k)) || also.iter().any(|a| a == k))));
     tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables || s.loaded.attachments.iter().any(|e| e == "excel"), docs: s.ctx.docs || s.loaded.attachments.iter().any(|e| e == "word"), slides: s.carries("ppt"), images: s.carries("image"), audio: s.carries("audio") }));
     keep_payable(env, &mut tools);
     if scene == Scene::Worker {
@@ -805,14 +867,8 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     if tools.is_empty() {
         return None;
     }
-    // (a question with only pictures or recordings has 读文件's skill for the engine's tools, not 读文件)
-    let told: Vec<&'static Skill> = skills_now.iter().filter(|sk| sk.key != skills::FILES || !s.only_media()).copied().collect();
-    let asked: Vec<String> = if scene == Scene::Janitor { vec![] } else { s.asked.iter().filter(|a| *a != skills::FILES || !s.only_media()).cloned().collect() };
-    let asked = asked.as_slice();
-    let mut forced: Vec<String> = skills_now.iter().filter(|sk| asked.iter().any(|a| a == sk.key)).map(|sk| sk.tool.to_string()).collect();
-    forced.dedup();
     let names: Vec<&str> = tools.iter().filter_map(|t| t["function"]["name"].as_str()).collect();
-    let skilled = [skills::instructions_in(youzi, &told, asked, &names), mine::instructions(&used, asked)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
+    let skilled = [skills::instructions_in(youzi, &skills_now, &names), mine::instructions(&used)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
     let verify = scene != Scene::Janitor && skills::verifies(&skills_now);
     let reads_files = names.contains(&skills::files::TOOL);
     let mut deferred = vec![];
@@ -820,7 +876,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     if matches!(scene, Scene::Chat | Scene::Scheduled | Scene::Worker) {
         let (mut resident, rest): (Vec<_>, Vec<_>) = tools.into_iter().partition(|d| {
             let n = load::name(d);
-            load::resident(n, s.temp) || (scene != Scene::Chat && n == skills::web::TOOL)
+            load::resident(n, s.temp)
         });
         deferred = rest;
         let always_preloaded = |n: &str| matches!(n, skills::KB_TOOL | skills::files::TOOL | mine::TOOL);
@@ -840,8 +896,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
             let n = load::name(d);
             let attached = cat.engine_of(n).is_some_and(|e| s.attachment_engines.iter().any(|a| a == e) && load::with_attachment(e).iter().any(|suffix| n == format!("{e}_{suffix}")));
             let page = s.temp && s.page.as_deref().is_some_and(|m| load::page_tools(m).contains(&n));
-            let asked = spec_of(n).is_some_and(|sp| sp.skills.iter().any(|k| s.asked.iter().any(|a| a == k))) || (cat.has(n) && s.asked.iter().any(|a| a == enginekit::skill_of(n))) || ticked.contains(&n);
-            if (attached || page || asked || always_preloaded(n)) && !resident.iter().any(|d| load::name(d) == n) {
+            if (attached || page || ticked.contains(&n) || always_preloaded(n)) && !resident.iter().any(|d| load::name(d) == n) {
                 resident.push(d.clone());
                 if !always_preloaded(n) || n == skills::files::TOOL {
                     preloaded.names.push(n.to_string());
@@ -850,10 +905,10 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
         }
         preloaded.attachments = s.attachment_engines.iter().filter(|e| !s.loaded.attachments.contains(e) && deferred.iter().any(|d| cat.engine_of(load::name(d)) == Some(e.as_str()))).cloned().collect();
         preloaded.files = s.ctx.files && !s.loaded.files && skills_now.iter().any(|sk| sk.key == skills::FILES);
-        preloaded.skills = s.asked.iter().filter(|k| !s.loaded.skills.contains(k) && (skills_now.iter().any(|sk| sk.key == k.as_str()) || used.iter().any(|m| m.key() == k.as_str()))).cloned().collect();
         tools = resident;
     }
-    Some(Plan { tools, deferred, preloaded, writing: String::new(), skilled, verify, forced, reads_files, own: scene == Scene::Janitor || !s.has(Group::Data) })
+    let has: Vec<Group> = on.into_iter().filter(|g| s.has(*g)).collect();
+    Some(Plan { tools, deferred, preloaded, writing: String::new(), skilled, verify, reads_files, own: scene == Scene::Janitor || !has.contains(&Group::Data), has })
 }
 
 /// The 只读 MCP's tools (mcp.rs): every entry listing `Scene::Mcp`, defined as for a reply with this access (hidden
@@ -865,13 +920,12 @@ pub fn for_mcp(access: &data::Access) -> Vec<(&'static Spec, Value)> {
     SPECS.iter().filter(|sp| sp.scenes.contains(&Scene::Mcp)).filter_map(|sp| (sp.define)(&o).map(|def| (sp, def))).collect()
 }
 
-/// My skills in a reply: conversations (asked for or automatic) and 定时任务 (automatic only).
+/// My skills in a reply (conversations and 定时任务): the ones on; a 子对话's, the ones it ticked.
 pub fn mine_in_use(youzi: &Connection, scene: Scene, s: &Situation) -> Vec<mine::Mine> {
-    match scene {
-        Scene::Chat => mine::in_use(youzi, &s.asked.iter().chain(&s.loaded.skills).cloned().collect::<Vec<_>>(), false),
-        Scene::Scheduled => mine::in_use(youzi, &[], true),
-        _ => vec![],
+    if !matches!(scene, Scene::Chat | Scene::Scheduled) {
+        return vec![];
     }
+    mine::in_use(youzi).into_iter().filter(|m| s.ticked.as_ref().is_none_or(|t| t.mine.contains(&m.id))).collect()
 }
 
 /// The 底线 of the 自己做 tools and of asking for what is missing (a conversation).
@@ -882,11 +936,11 @@ pub const OWN_RULES: &str = "【自己做和缺了要问】你可以自己新建
 
 /// The writing part of the system message: the names to pick from, for a scene that may propose Pomelo writes; a
 /// conversation also gets the 自己做 rules (a 子对话: only with 记和改 / 定时任务 / 打开页面 ticked).
-pub fn with_writing(plan: &mut Plan, pomelo: &Connection, access: &data::Access, today: &str, scene: Scene, s: &Situation) {
-    if WRITES.contains(&scene) && s.has(Group::Write) {
+pub fn with_writing(plan: &mut Plan, pomelo: &Connection, access: &data::Access, today: &str, scene: Scene) {
+    if WRITES.contains(&scene) && plan.has.contains(&Group::Write) {
         plan.writing = act::instructions(pomelo, access, today).unwrap_or_default();
     }
-    if scene == Scene::Chat && [Group::Write, Group::Schedule, Group::Open].iter().any(|g| s.has(*g)) {
+    if scene == Scene::Chat && [Group::Write, Group::Schedule, Group::Open].iter().any(|g| plan.has.contains(g)) {
         plan.writing = [plan.writing.as_str(), OWN_RULES].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     }
 }
@@ -995,13 +1049,13 @@ pub fn handbook(cat: &enginekit::Catalog) -> Vec<Listed> {
     let access = data::Access { hidden: vec![], cloud: true, cloud_allowed: vec![janitor::MODULE.into(), "books".into(), "films".into(), "games".into()], made };
     let situation = Situation { memo_groups: Some(super::memory::START_GROUPS.map(String::from).to_vec()), ..Default::default() };
     let all: Vec<&'static Skill> = skills::SKILLS.iter().collect();
-    let one = [mine::Mine { id: 0, name: String::new(), description: String::new(), body: String::new(), skill: String::new(), tools: vec![], enabled: true, auto: true }];
+    let one = [mine::Mine { id: 0, name: String::new(), description: String::new(), body: String::new(), skill: String::new(), tools: vec![], enabled: true }];
     let o = Offering { access: &access, situation: &situation, skills: &all, mine: &one, any: true };
     let mut out: Vec<Listed> = SPECS.iter().filter_map(|s| (s.define)(&o).map(|def| listed(s.name, s.label, s.group, s.effect, s.cost, s.gate, s.scenes, s.skills, s.fields, &def))).collect();
     for (_, spec) in &cat.tools {
         let skill = enginekit::skill_of(&spec.name);
         let def = engine_core::overrides::to_openai(std::slice::from_ref(spec)).into_iter().next().unwrap_or_default();
-        let group = if skill == skills::WEB { Group::Web } else { Group::Files };
+        let group = skill_group(skill);
         let cost = match enginekit::paid(&spec.name) {
             Some(enginekit::Paid::Mathpix) => MATHPIX,
             Some(enginekit::Paid::Tavily) => TAVILY,

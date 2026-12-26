@@ -27,12 +27,8 @@
 //!   sent as it grows) and are not 「查了」 lookups. Confirming happens later, from the page. After the
 //!   lookup rounds one more round offers only the write tools (looking up the record took them all —
 //!   seen on the real model), then the reply must answer.
-//! - Skills (skills/): the ones on and automatic are offered with every reply, the ones
-//!   a question asks for (runs.skills, copied to its new versions) too. 联网 asked for: Rust searches
-//!   with the question before the first round and puts the results after it (no `tool_choice:
-//!   required` — a service that refuses it left nothing searched); the tool stays for more searches.
-//!   Their results are web sources and 「查了」 entries. A 新书影 proposal takes its creator / country /
-//!   类型 from 书单 / 影单检索 first.
+//! - Skills (skills/): the ones on are offered with every reply. Their results are web sources and 「查了」 entries. A
+//!   新书影 proposal takes its creator / country / 类型 from 书单 / 影单检索 first.
 //! - Citations (cite.rs): retrieved passages and what 柚子's search finds are numbered as
 //!   the reply goes (saved and sent as they grow); the reply cites them as [n].
 //! - 知识库 (knowledge.rs): its passages go with the question (the page retrieves them before sending,
@@ -142,8 +138,6 @@ pub struct Message {
     pub card: Option<act::Card>,
     /// Questions asked in the 小窗: the page they went with.
     pub page: Option<Query>,
-    /// Questions: the skills they asked for (「/书单检索」, 联网), as names.
-    pub skills: Vec<String>,
     /// Questions: the file they asked to change (改文件).
     pub edit_file: Option<work::Target>,
     /// Replies: the changes they proposed to it.
@@ -207,7 +201,6 @@ fn message_row(r: &rusqlite::Row) -> rusqlite::Result<Message> {
         sources: vec![],
         card: None,
         page: None,
-        skills: vec![],
         edit_file: None,
         asks: vec![],
         janitor: vec![],
@@ -393,7 +386,6 @@ fn fill(conn: &Connection, session_id: i64, out: &mut [Message]) -> Result<(), S
             m.edit_file = work::target_of(conn, m.id)?;
             if let Some(run) = m.run_id {
                 m.page = data::page_of(conn, run)?;
-                m.skills = skills_of(conn, run)?.iter().filter_map(|k| skills::skill(k)).map(|s| s.name.to_string()).collect();
             }
         } else if let Some(run) = m.run_id {
             m.notes = reading::notes_of(conn, run)?.into_iter().chain(super::yearly::notes_of(conn, run)?).map(|(label, content)| Note { label, content }).collect();
@@ -431,8 +423,6 @@ pub struct Extras {
     pub passages: Vec<Passage>,
     /// The page it was asked on (the 小窗), and the page's own report.
     pub page: Option<(Query, String)>,
-    /// Skills it asked for (keys, checked).
-    pub skills: Vec<String>,
     /// 第一次见面: the prompt is no message of mine; the reply opens the conversation.
     pub greeting: bool,
     /// Joined from elsewhere (a 委派's conclusion): the question is tagged so, unseen until looked at.
@@ -440,12 +430,6 @@ pub struct Extras {
     /// The window the reply will work in: a tidied conversation's recent text fits it (context.rs `recent_from`); None:
     /// tidy.rs's RAW as it is.
     pub window: Option<i64>,
-}
-
-/// The skills a run's question asked for.
-fn skills_of(conn: &Connection, run: i64) -> Result<Vec<String>, String> {
-    let raw: Option<String> = conn.query_row("SELECT skills FROM runs WHERE id = ?1", [run], |r| r.get(0)).optional().map_err(err)?.flatten();
-    Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
 }
 
 /// Tests: a question in `session`, or in a new 子对话 (None).
@@ -509,10 +493,6 @@ pub fn begin_run_in(conn: &Connection, session_id: i64, prompts: &[String], mode
     if let Some((q, report)) = &extras.page {
         data::save_page(&tx, run_id, report, q)?;
         request.page = Some(q.clone());
-    }
-    if !extras.skills.is_empty() {
-        tx.execute("UPDATE runs SET skills = ?1 WHERE id = ?2", params![serde_json::to_string(&extras.skills).map_err(err)?, run_id]).map_err(err)?;
-        request.skills = extras.skills.clone();
     }
     tx.execute("INSERT INTO messages (session_id, run_id, parent_id, role, state) VALUES (?1, ?2, ?3, 'assistant', 'streaming')", params![session_id, run_id, leaf]).map_err(err)?;
     let reply_id = tx.last_insert_rowid();
@@ -705,10 +685,6 @@ pub fn begin_version_in(conn: &Connection, source: i64, edited: Option<&str>, mo
     let asked_run: Option<i64> = tx.query_row("SELECT run_id FROM messages WHERE id = ?1", [asked], |r| r.get(0)).map_err(err)?;
     if let Some(from) = asked_run.filter(|r| *r != run_id) {
         request.page = data::copy_page(&tx, from, run_id)?;
-        request.skills = skills_of(&tx, from)?;
-        if !request.skills.is_empty() {
-            tx.execute("UPDATE runs SET skills = (SELECT skills FROM runs WHERE id = ?1) WHERE id = ?2", [from, run_id]).map_err(err)?;
-        }
     }
     tx.execute("INSERT INTO messages (session_id, run_id, parent_id, role, state) VALUES (?1, ?2, ?3, 'assistant', 'streaming')", params![session_id, run_id, user_id]).map_err(err)?;
     let reply_id = tx.last_insert_rowid();
@@ -867,7 +843,6 @@ pub async fn youzi_send(
     attachments: Vec<i64>,
     passages: Vec<Passage>,
     page: Option<data::PageContext>,
-    skills: Option<Vec<String>>,
     on_event: Channel<StreamEvent>,
 ) -> Result<Sent, String> {
     let prompt = match text.trim() {
@@ -883,9 +858,8 @@ pub async fn youzi_send(
         Some((q, serde_json::to_string(&ctx).unwrap_or_default()))
     });
     let st = app.state::<AppState>();
-    let skills = st.youzi.with_db(|c| skills::checked_forced(c, st.youzi.env(), &skills.unwrap_or_default()))?;
     let window = Some(context::window(&route).await);
-    let extras = Extras { attachments, passages, page, skills, greeting: false, tag: None, window };
+    let extras = Extras { attachments, passages, page, greeting: false, tag: None, window };
     let (b, sent_files) = st.youzi.with_db(|c| begin_after_queue(c, session_id, prompt, &route.model, &route.name, extras))?;
     let sent = start(&app, b, route, on_event);
     // the attachments go into the Inbox too

@@ -1,13 +1,9 @@
-// 手册 → 工具: Rust's list (youzi/tools/: each tool's group, effect, who gets it, its skill, its fields and parameters); a
-// row opens the tool in a dialog. The groups in two columns when the chapter is wide (Columns.tsx). Tools only the 助手 with
-// their own 手册 get (nav.ts `OWN_BOOKS`) are listed there instead (AssistantBook.tsx, with the same row and dialog).
-import { useState } from "react";
+// A tool of the 手册 as a row that opens it in a dialog: Rust's list (youzi/tools/: each tool's group, effect, who gets it,
+// its fields and parameters). In 技能 (Skills.tsx) and the 手册 of the 助手 with their own (AssistantBook.tsx).
 import { CircleCheck, Eye, FilePen, Hammer } from "@/shared/icons";
 import { Tip } from "@/shared/handParts";
-import { Section } from "@/shared/sections";
-import { useHandbook, type HandbookTool, type ToolEffect } from "../api";
-import { Columns, ROW, ViewDialog } from "./Columns";
-import { inYouziBook } from "./nav";
+import type { HandbookTool, ToolEffect } from "../api";
+import { ROW, ViewDialog } from "./Columns";
 
 const EFFECT: Record<ToolEffect, { label: string; color: string; icon: typeof Eye }> = {
   read: { label: "只读", color: "var(--muted-foreground)", icon: Eye },
@@ -33,47 +29,16 @@ export const chip = (tint: string, text: string) => (
   </span>
 );
 
-const LOAD_ORDER: Record<string, number> = { 常驻: 0, 预带: 1, 按需: 2 };
-
-export function ToolsChapter() {
-  const book = useHandbook().data;
-  const [open, setOpen] = useState<string | null>(null);
-  if (!book) return null;
-  const shown = book.tools.find((t) => t.name === open);
-  return (
-    <>
-      <Columns
-        items={book.groups.map((g) => {
-          const tools = book.tools
-            .filter((t) => t.group === g && inYouziBook.tool(t.who))
-            .sort((a, b) => (LOAD_ORDER[a.loading ?? ""] ?? 3) - (LOAD_ORDER[b.loading ?? ""] ?? 3));
-          return {
-            key: g,
-            weight: 2 + tools.length,
-            node: tools.length > 0 && (
-              <Section title={g} actions={<span className="text-xs text-muted-foreground">{tools.length}</span>}>
-                {tools.map((t) => (
-                  <ToolRow key={t.name} tool={t} onOpen={() => setOpen(t.name)} />
-                ))}
-              </Section>
-            ),
-          };
-        })}
-      />
-      {shown && <ToolDialog tool={shown} onClose={() => setOpen(null)} />}
-    </>
-  );
-}
-
-const Chips = (props: { tool: HandbookTool }) => {
+/** `brief`: a row's (when it is there); the dialog has them all. */
+const Chips = (props: { tool: HandbookTool; brief?: boolean }) => {
   const t = props.tool;
   return (
     <>
       {t.loading && chip(t.loading === "按需" ? "pink" : "yuzu", t.loading)}
-      {t.cost && chip("orange", t.cost)}
-      {t.gate && chip("sky", t.gate)}
-      {t.skill && chip("grape", t.skill)}
-      {t.who.map((w) => chip("mint", w))}
+      {!props.brief && t.cost && chip("orange", t.cost)}
+      {!props.brief && t.gate && chip("sky", t.gate)}
+      {!props.brief && t.skill && chip("grape", t.skill)}
+      {!props.brief && t.who.map((w) => chip("mint", w))}
     </>
   );
 };
@@ -88,8 +53,8 @@ export function ToolRow(props: { tool: HandbookTool; onOpen: () => void }) {
           {t.label}
           <span className="ml-2 font-mono text-xs text-muted-foreground">{t.name}</span>
         </span>
-        <span className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-          <Chips tool={t} />
+        <span className="flex shrink-0 items-center gap-1.5">
+          <Chips tool={t} brief />
         </span>
       </button>
     </div>

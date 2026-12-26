@@ -22,9 +22,8 @@ import { Button, EmptyState, Field, IconButton, Segmented, TextArea, TextInput }
 import { MarkdownView } from "../MarkdownView";
 import { useTemplates } from "../api";
 import { Composer } from "../Composer";
-import { ChatTools, transcriptActions, useConversation } from "../conversation";
+import { transcriptActions, useConversation } from "../conversation";
 import { useYouziNav } from "../handbook/nav";
-import { SkillChips } from "../skills";
 import { Transcript, type TranscriptHandle } from "../Transcript";
 import { PrepNotices } from "../useChat";
 import { PickRow } from "./select";
@@ -380,10 +379,7 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
           <Transcript ref={transcript} compact sessionKey={`rater-record-${current}`} messages={c.shown} busy={busy} empty={<p className="text-base">说说这场面试吧</p>} {...transcriptActions(c, toast)} />
           <div className="space-y-2 px-4 pt-2 pb-4">
             <PrepNotices prep={c.prep} />
-            <Composer ref={c.composer} draftKey={draftKey} busy={busy} templates={templates} onManageTemplates={() => go.handbook("templates")} skills={c.ask.usable} onAskSkill={c.ask.toggle}
-              tools={<ChatTools c={c} kb={false} />}
-              chips={c.ask.asked.length > 0 && <div className="flex flex-wrap gap-1.5 px-3 pt-2.5"><SkillChips skills={c.ask.skills} asked={c.ask.asked} onRemove={c.ask.toggle} /></div>}
-              onSend={c.send} onStop={c.stop} />
+            <Composer ref={c.composer} draftKey={draftKey} busy={busy} templates={templates} onManageTemplates={() => go.handbook("templates")}              onSend={c.send} onStop={c.stop} />
           </div>
         </div>
         <aside aria-label="复盘表" className="flex w-[340px] shrink-0 flex-col border-l bg-card">

@@ -1,4 +1,4 @@
-//! 书单检索 / 影单检索 (插件库): a title → who made it, where from, what kind — only what Pomelo keeps.
+//! 书单检索 / 影单检索 (手册): a title → who made it, where from, what kind — only what Pomelo keeps.
 //! - Wikidata first: its search knows Chinese titles and translated names (Open Library mostly
 //!   doesn't: 「地下室手记」 finds nothing there, 「Notes from Underground」 does — tried), and an item
 //!   says what it is (novel / film / TV series / anime), who made it (P50 author, P57 director, else
@@ -26,7 +26,7 @@ pub const TMDB_ACCOUNT: &str = "tmdb";
 pub const MOCK_FAILURE: &str = "检索失败测试";
 const UA: &str = "PomeloOS/0.4 (personal desktop app) reqwest";
 
-/// What a lookup may use: the TMDb token, and the contact the user set in the 插件库. Wikimedia allows
+/// What a lookup may use: the TMDb token, and the contact the user set in the 手册. Wikimedia allows
 /// 200 requests a minute to a User-Agent with contact details (10 without); it goes to Wikidata and
 /// Open Library only.
 #[derive(Debug, Clone, Default)]

@@ -8,7 +8,7 @@ pub const RULES: &str = "【记忆本】常驻的记忆见「记忆本 · 常驻
 - 不记：收入、存款这类具体的数；一时的情绪和牢骚；柚儿园里查得到的（待办、账目、日子、书影……去查）；聊完就没用的小事。永远不记密码、证件号、卡号、验证码。
 - 写法：一条只说一件事，80 字以内，不写主语（不写「用户」「我」「他」）；写具体的数和日期（今天是哪天见「今天是」），不写「最近」「下周」「今年」这类会过时的说法。
 - 记过的有了变化（改口、有进展）：改写原来那条（edit），写成现在的样子，不写「由 X 改成 Y」（旧说法自动留在这条的历史里），不另记一条；几条说的是同一件事就合并（merge，留首个编号）；事情结束了、以后用不上了，挪到档案（move）。
-- 我说「记住…」或「/记住 …」：照这个写法记；我说「忘掉…」或记错了：删掉那条（delete）；过时的挪到档案；我说「整理一下记忆」：tidy 在后台合并重复、改写啰嗦的、把过时的挪到档案，做完主对话里冒一行。
+- 我说「记住…」：照这个写法记；我说「忘掉…」或记错了：删掉那条（delete）；过时的挪到档案；我说「整理一下记忆」：tidy 在后台合并重复、改写啰嗦的、把过时的挪到档案，做完主对话里冒一行。
 - 组只能用已有的。";
 
 /// While we're just getting to know each other (the book has nothing in it yet).
@@ -173,7 +173,7 @@ pub(super) fn tidy_if_full(app: &AppHandle) {
     }
 }
 
-/// The mock model's memory calls (when pomelo_memory is `offered`): 「记住…」 / 「/记住 …」, 「忘掉…」, 「整理一下记忆」.
+/// The mock model's memory calls (when pomelo_memory is `offered`): 「记住…」, 「忘掉…」, 「整理一下记忆」.
 pub fn mock_calls(q: &str, system: &str, offered: &[&str]) -> Vec<(&'static str, Value)> {
     let q = q.trim();
     if !offered.contains(&TOOL) {
@@ -192,7 +192,7 @@ pub fn mock_calls(q: &str, system: &str, offered: &[&str]) -> Vec<(&'static str,
         }
     }
     {
-        let rest = q.strip_prefix("/记住").or_else(|| q.strip_prefix("记住")).or_else(|| q.strip_prefix("叫我").map(|_| q));
+        let rest = q.strip_prefix("记住").or_else(|| q.strip_prefix("叫我").map(|_| q));
         if let Some(r) = rest {
             let r = r.trim().trim_start_matches(['：', ':']).trim().trim_end_matches(['。', '！', '!']);
             if !r.is_empty() {

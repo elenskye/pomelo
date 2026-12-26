@@ -125,8 +125,6 @@ pub(super) async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options
         format!("模拟合并：{} 条要点合在一起。", last.matches("模拟").count().max(1))
     } else if last.contains("滚动测试") {
         (1..=60).map(|i| format!("第 {i} 段模拟回复：这里有一些用于检查长内容滚动的文字。\n\n")).collect()
-    } else if last.contains(super::super::skills::SEARCHED_FIRST) {
-        "这是开发版的**模拟回答**：网上搜到的里，最相关的是这几条[1][2]。".into()
     } else if system.starts_with(super::super::memory::TIDY_MARK) {
         super::super::memory::mock_tidy(last)
     } else if last.contains(super::super::memory::GREETING) {
