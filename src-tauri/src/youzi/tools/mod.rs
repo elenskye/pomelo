@@ -891,7 +891,10 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
         let always_preloaded = |n: &str| matches!(n, skills::KB_TOOL | skills::files::TOOL | mine::TOOL);
         let directory: Vec<_> = deferred.iter().filter(|d| !always_preloaded(load::name(d))).cloned().collect();
         if !directory.is_empty() {
-            resident.push(load::definition(&load::directory(&directory)));
+            // what only shows with a file of its kind: said here, or the model takes it for something it can't do
+            let missing: Vec<&str> = [(skills::SLIDES, "ppt", "PPT"), (skills::MEDIA, "image", "图片"), (skills::MEDIA, "audio", "录音")].into_iter().filter(|(k, e, _)| keys.contains(k) && !s.carries(e)).map(|(.., n)| n).collect();
+            let note = if missing.is_empty() || scene != Scene::Chat { String::new() } else { format!("\n{}的工具带上那种文件才给。用户说了文件或路径却没带进来：请他把文件拖进对话，别说没有工具。", missing.join("、")) };
+            resident.push(load::definition(&format!("{}{note}", load::directory(&directory))));
         }
         for n in &s.loaded.names {
             if let Some(d) = deferred.iter().find(|d| load::name(d) == n) {

@@ -1770,12 +1770,12 @@ fn asking_me_goes_on_with_my_answer_and_takes_no_lookup_round() {
 }
 
 #[test]
-fn at_most_four_rounds_then_it_must_answer() {
+fn at_most_so_many_rounds_then_it_must_answer() {
     let pomelo = crate::db::tests::memory_db();
     let mut h = TestHost::new(pomelo, data::Access::default());
     h.greedy = true;
     // room for every round (the limit is what's tested, not the window)
-    ask_in(&mut h, "随便", context::MOCK_WINDOW * 2).unwrap();
+    ask_in(&mut h, "随便", context::MOCK_WINDOW * 4).unwrap();
     assert_eq!(h.requests.len(), data::MAX_ROUNDS + 2);
     assert!(h.requests[..data::MAX_ROUNDS].iter().all(|(_, o)| !o.no_calls && !o.tools.is_empty()));
     // each round's reasoning blocks go back with its calls (OpenRouter: Gemini's thought signatures)
@@ -1793,8 +1793,8 @@ fn at_most_four_rounds_then_it_must_answer() {
     assert_eq!(sent[sent.len() - 2].role, "tool");
     assert!(h.requests.iter().all(|(msgs, opts)| msgs.contains(&reminder) == opts.no_calls));
     let rec = h.recorded.borrow();
-    assert_eq!(rec.iter().map(|r| r.0).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
-    assert_eq!(rec[4].3.label, "不能再查了");
+    assert_eq!(rec.iter().map(|r| r.0).collect::<Vec<_>>(), (0..=data::MAX_ROUNDS).collect::<Vec<_>>());
+    assert_eq!(rec[data::MAX_ROUNDS].3.label, "不能再查了");
     // calls without an id get one (letters / digits, 9 long)
     assert!(rec.iter().all(|r| r.2.id.len() == 9 && r.2.id.chars().all(|c| c.is_ascii_alphanumeric())));
     // the reply's cap shrinks as results come in

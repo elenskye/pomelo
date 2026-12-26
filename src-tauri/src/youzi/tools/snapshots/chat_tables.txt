@@ -1289,7 +1289,7 @@
   },
   {
     "function": {
-      "description": "按名加载下列工具，下次请求起可用。\npomelo_finish_lesson：提议把一节画画课标为完成\npomelo_janitor_info：查磁盘扫描结果和开发环境\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_outline：看工作表、表头、范围、图表和其他对象\nexcel_read：按行或条件筛取格子、公式、表格和透视表数据\nexcel_find：按词句找单元格，定位表名、地址和表头\nexcel_edit：改格子、增删行列、替换、排序、备注、链接\nexcel_create：从表名、行数据和公式新建工作簿\nexcel_format：设格子样式、行列尺寸、合并冻结、条件格式和验证筛选\nexcel_sheet：增删、改名、隐藏、复制工作表，管理定义名称\nexcel_chart：增改删各类图表、组合图、次坐标轴和图例\nexcel_image：在工作表插入、替换或删除图片\nexcel_table：管理结构化表格对象，创建或删除透视表",
+      "description": "按名加载下列工具，下次请求起可用。\npomelo_finish_lesson：提议把一节画画课标为完成\npomelo_janitor_info：查磁盘扫描结果和开发环境\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_outline：看工作表、表头、范围、图表和其他对象\nexcel_read：按行或条件筛取格子、公式、表格和透视表数据\nexcel_find：按词句找单元格，定位表名、地址和表头\nexcel_edit：改格子、增删行列、替换、排序、备注、链接\nexcel_create：从表名、行数据和公式新建工作簿\nexcel_format：设格子样式、行列尺寸、合并冻结、条件格式和验证筛选\nexcel_sheet：增删、改名、隐藏、复制工作表，管理定义名称\nexcel_chart：增改删各类图表、组合图、次坐标轴和图例\nexcel_image：在工作表插入、替换或删除图片\nexcel_table：管理结构化表格对象，创建或删除透视表\nPPT、图片、录音的工具带上那种文件才给。用户说了文件或路径却没带进来：请他把文件拖进对话，别说没有工具。",
       "name": "pomelo_tools",
       "parameters": {
         "properties": {

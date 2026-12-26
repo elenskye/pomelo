@@ -1214,3 +1214,14 @@ fn a_comparisons_next_page_makes_no_file() {
     assert!(out.attachments.is_empty() && !out.text.is_empty());
     assert_eq!(b.card().items.len(), 1);
 }
+
+/// A new file made from an attachment is named after it, not after Pomelo's copy.
+#[test]
+fn a_new_file_takes_the_attachments_name() {
+    let a = |id: &str, path: &str, artifact| Allowed { id: id.into(), path: PathBuf::from(path), artifact, kb: None };
+    let list = [a("门牌.png", "/x/youzi-files/e98bddaaa9222aab489d8cb6.png", Some(1)), a("口述.m4a", "/x/youzi-files/edc9aa0bcf974565c3ab5d3b.m4a", Some(2)), a("生活/图.png", "/y/图.png", None)];
+    assert_eq!(as_named("e98bddaaa9222aab489d8cb6.png", &list), "门牌.png");
+    assert_eq!(as_named("edc9aa0bcf974565c3ab5d3b-0-2000.wav", &list), "口述-0-2000.wav");
+    assert_eq!(as_named("图.png", &list), "图.png");
+    assert_eq!(as_named("新合同-对比.docx", &list), "新合同-对比.docx");
+}

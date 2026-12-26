@@ -413,12 +413,15 @@ pub async fn stream(target: Target, messages: Vec<Msg>, opts: Options, mut on: i
                     if resp.status() != 200 {
                         let status = resp.status().as_u16();
                         retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
-                        let text = if cfg!(test) || model.service == Service::Aliyun { resp.text().await.unwrap_or_default() } else { String::new() };
+                        let text = if cfg!(test) || status == 400 { resp.text().await.unwrap_or_default() } else { String::new() };
                         if cfg!(test) && !opts.single_attempt {
                             eprintln!("[cloud] HTTP {status}: {}", text.chars().take(2000).collect::<String>());
                         }
                         if status == 400 && inspected(&text) {
                             return Err(failure::INSPECTED.to_string());
+                        }
+                        if status == 400 && out_of_credit(&text) {
+                            return Err(failure::CREDITS.to_string());
                         }
                         return Err(http_failure(status).to_string());
                     }
@@ -475,6 +478,12 @@ fn effort_sent(model: &CloudModel, opts: &Options) -> bool {
 fn inspected(error_body: &str) -> bool {
     // or only its words: "Output data may contain inappropriate content."
     error_body.contains("data_inspection_failed") || error_body.contains("DataInspectionFailed") || error_body.contains("may contain inappropriate content")
+}
+
+/// Anthropic says an empty balance with a 400 ("Your credit balance is too low to access the Anthropic API"), not a 402:
+/// without this it reads as a model that takes no tools.
+fn out_of_credit(error_body: &str) -> bool {
+    error_body.contains("credit balance is too low")
 }
 
 /// Cloud models that turned down a request for its thinking switch / a level, "model#level" (this run of the app).

@@ -360,6 +360,16 @@ fn output(out: &Done) -> Option<(String, &Path)> {
     Some((a.filename().to_string(), a.path.as_ref()))
 }
 
+/// The engine names what it makes after the file it read; an attachment is read from Pomelo's copy, whose name is its
+/// hash: put the name the user knows back.
+fn as_named(file: &str, list: &[Allowed]) -> String {
+    let stem = |s: &str| Path::new(s).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    list.iter()
+        .filter(|a| a.artifact.is_some())
+        .find_map(|a| file.strip_prefix(&stem(&a.path.to_string_lossy())).filter(|rest| rest.starts_with(['.', '-', '_', ' '])).map(|rest| format!("{}{rest}", stem(&a.id))))
+        .unwrap_or_else(|| file.to_string())
+}
+
 fn rejected(out: &Done) -> bool {
     out.data["rejected"].as_array().is_some_and(|r| !r.is_empty()) || out.data["items"].as_array().is_some_and(|i| i.iter().any(|x| x["status"] == "rejected"))
 }
@@ -412,12 +422,16 @@ fn items_of(plan: &Plan, out: &Done) -> Vec<Value> {
 /// changed.
 pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allowed], out: &Done, cat: &Catalog) -> Result<(String, bool), String> {
     let list = reads(plan, allowed);
-    let text = format!("{}{}", enginekit::back_to_names(out.text.trim_end(), &list), enginekit::go_on(&plan.tool, out, &list));
+    let mut text = format!("{}{}", enginekit::back_to_names(out.text.trim_end(), &list), enginekit::go_on(&plan.tool, out, &list));
     if !plan.check_only && rejected(out) {
         return Ok((format!("{text}\n\n{NOT_CARDED}"), false));
     }
-    let Some((file, made)) = output(out).filter(|_| !plan.check_only) else { return Ok((text, false)) };
+    let Some((made_as, made)) = output(out).filter(|_| !plan.check_only) else { return Ok((text, false)) };
     let new = plan.target.is_none();
+    let file = if new { as_named(&made_as, &list) } else { made_as.clone() };
+    if file != made_as {
+        text = text.replace(&made_as, &file);
+    }
     // a new file: the model's name (cleaned) with the extension of what came back, else the engine's name
     let new_name = || {
         let stem = plan.args["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(String::from).unwrap_or_else(|| Path::new(&file).file_stem().map_or_else(|| file.clone(), |n| n.to_string_lossy().to_string()));

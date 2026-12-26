@@ -53,7 +53,7 @@ pub use year::*;
 pub const CLOUD_KEY: &str = "data.cloud";
 pub const HIDDEN_KEY: &str = "ui.module_hidden";
 /// Rounds of lookups per answer; the next request must answer.
-pub const MAX_ROUNDS: usize = 4;
+pub const MAX_ROUNDS: usize = 12;
 /// At most this much of the window per lookup result.
 pub const MAX_RESULT: i64 = 3000;
 

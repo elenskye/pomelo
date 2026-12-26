@@ -308,6 +308,9 @@ fn aliyun_has_the_switch_only_and_its_content_check_is_said() {
     assert!(inspected(r#"{"error":{"code":"data_inspection_failed","message":"Input data may contain inappropriate content."}}"#));
     assert!(inspected(r#"{"code":"DataInspectionFailed"}"#) && !inspected(r#"{"error":{"code":"invalid_parameter_error"}}"#));
     assert!(!rejected(failure::INSPECTED) && !transient(failure::INSPECTED));
+    // an empty balance is no refusal of the tools
+    assert!(out_of_credit(r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}"#));
+    assert!(!out_of_credit(r#"{"type":"error","error":{"type":"invalid_request_error","message":"tools.0: bad"}}"#) && !rejected(failure::CREDITS) && !transient(failure::CREDITS));
 }
 
 fn claude(api_model: &str, thinking: Think) -> CloudModel {

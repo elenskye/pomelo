@@ -167,7 +167,7 @@ pub const WORKER_FLOW: &[Flow] = &[
     check("已经有 3 个在做？", "是", &["排队，空出一个就开始"], WK_OPEN, "否"),
     s(WK_OPEN),
     s(WK_LOOK),
-    again("不够就再查（一条回答最多 4 轮）", WK_LOOK),
+    again("不够就再查（一条回答最多 12 轮）", WK_LOOK),
     s("写结论：先说结果，再写要点和出处"),
     check("你按了停止？", "是", &["已经写的就是结论"], WK_END, "否"),
     s(WK_END),

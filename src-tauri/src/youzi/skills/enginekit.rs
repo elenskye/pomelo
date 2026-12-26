@@ -687,6 +687,15 @@ fn base64(bytes: &[u8]) -> String {
     crate::youzi::office::base64(bytes)
 }
 
+/// Hits of pdf_find that say where they are, for a mark.
+const MARK_PLACES: usize = 20;
+
+/// The rects as pdf_edit takes them, to a tenth of a point.
+fn mark_rects(rects: &[[f64; 4]]) -> Value {
+    let r = |n: f64| (n * 10.0).round() / 10.0;
+    rects.iter().map(|[x, y, w, h]| json!({ "x": r(*x), "y": r(*y), "width": r(*w), "height": r(*h) })).collect()
+}
+
 fn rects_of(v: &Value) -> Option<Vec<[f64; 4]>> {
     let list: Vec<[f64; 4]> = v.as_array()?.iter().filter_map(|r| Some([r["x"].as_f64()?, r["y"].as_f64()?, r["width"].as_f64()?, r["height"].as_f64()?])).collect();
     (!list.is_empty()).then_some(list)
@@ -738,6 +747,11 @@ pub fn answer(name: &str, file: Option<&Allowed>, allowed: &[Allowed], out: &Don
                 if let Some(n) = cite(sources, page, h["location"]["label"].as_str(), rects_of(&h["location"]["rects"]), &content) {
                     numbers.push(format!("第 {} 处（第 {page} 页）[{n}]", i + 1));
                 }
+            }
+            // what pdf_edit / pdf_redact want as they are (the engine only has them in its data)
+            let places: Vec<String> = hits.iter().take(MARK_PLACES).enumerate().filter_map(|(i, h)| rects_of(&h["location"]["rects"]).map(|r| format!("第 {} 处 page {} rects {}", i + 1, h["location"]["page"], mark_rects(&r)))).collect();
+            if !places.is_empty() {
+                text.push_str(&format!("\n\n位置（标注、涂黑时原样填，source 填 0）：\n{}", places.join("\n")));
             }
             label = format!("PDF · 在《{}》里找 · {} 处", file.map(Allowed::name).unwrap_or(""), data["total"].as_u64().unwrap_or(hits.len() as u64));
         }
@@ -1126,6 +1140,7 @@ esac
         let out = done(run(&cat, "pdf_find", &json!({ "file": "合同.pdf", "query": "Unused days" }), &all, &keys));
         let (a, _) = answer("pdf_find", resolve(&all, "合同.pdf").ok(), &all, &out, &mut sources, false, 0, 0, 4000);
         assert!(a.text.contains("第 1 处（第 2 页）[3]"), "{}", a.text);
+        assert!(a.text.contains("source 填 0") && a.text.contains("page 2 rects [{"), "{}", a.text);
         let hit = &sources.0[2];
         assert_eq!((hit.artifact_id, hit.pdf_page), (Some(7), Some(2)));
         assert!(hit.pdf_rects.as_ref().is_some_and(|r| !r.is_empty() && r[0][2] > 0.0));
