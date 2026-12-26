@@ -1289,7 +1289,7 @@
   },
   {
     "function": {
-      "description": "按名加载下列工具，下次请求起可用。\npomelo_finish_lesson：提议把一节画画课标为完成\npomelo_janitor_info：查磁盘扫描结果和开发环境\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\npdf_info：核对页数、标题、作者、日期、加密权限\npdf_read：按物理页取文字、页图，可开启本机识别\npdf_render：按原方向将指定页面画成 PNG 或 JPEG\npdf_ocr：借本机 Vision 识别扫描页印刷文字\npdf_outline：读内嵌书签，确定章节对应物理页\npdf_annotations：列出高亮、便签、绘图等标注及位置\npdf_fields：检查表单字段、当前值、选项和控件位置\npdf_objects：列出页面文字、图片、路径对象及编辑编号\npdf_edit：批量改页面、标注、目录、表单、元数据和对象\npdf_redact：永久涂黑，删掉底下的内容\npdf_searchable：为扫描页添加不可见文字层，使副本可搜索\npdf_compose_images：把照片、扫描图逐张合成页面\npdf_assemble：按顺序拼接多份文件的全部页面及目录链接\npdf_split：按指定顺序抽取页面生成新文件\npdf_find：找词句所在物理页、原文及命中区域\npdf_mathpix_quote：本地预估选页识别价格和是否需要确认\npdf_mathpix：付费识别指定页的公式、表格及复杂排版\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nweb_fetch：按网址取网页正文、表格、链接及作者日期\nweb_crawl：用 Tavily 遍历同一网站并读取多页正文\nweb_map：用 Tavily 枚举站内网址，供挑选页面\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_outline：看工作表、表头、范围、图表和其他对象\nexcel_read：按行或条件筛取格子、公式、表格和透视表数据\nexcel_find：按词句找单元格，定位表名、地址和表头\nexcel_edit：改格子、增删行列、替换、排序、备注、链接\nexcel_create：从表名、行数据和公式新建工作簿\nexcel_format：设格子样式、行列尺寸、合并冻结、条件格式和验证筛选\nexcel_sheet：增删、改名、隐藏、复制工作表，管理定义名称\nexcel_chart：增改删各类图表、组合图、次坐标轴和图例\nexcel_image：在工作表插入、替换或删除图片\nexcel_table：管理结构化表格对象，创建或删除透视表\nexcel_calc：借本机 Excel 重算全表公式，列出错值和变化\nexcel_pages：借本机 Excel 出打印页图，核对分页和版式\nPPT、图片、录音的工具带上那种文件才给。用户说了文件或路径却没带进来：请他把文件拖进对话，别说没有工具。",
+      "description": "按名加载下列工具，下次请求起可用。\npomelo_finish_lesson：提议把一节画画课标为完成\npomelo_janitor_info：查磁盘扫描结果和开发环境\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\npdf_info：核对页数、标题、作者、日期、加密权限\npdf_read：按物理页取文字、页图，可开启本机识别\npdf_render：按原方向将指定页面画成 PNG 或 JPEG\npdf_ocr：借本机 Vision 识别扫描页印刷文字\npdf_outline：读内嵌书签，确定章节对应物理页\npdf_annotations：列出高亮、便签、绘图等标注及位置\npdf_fields：检查表单字段、当前值、选项和控件位置\npdf_objects：列出页面文字、图片、路径对象及编辑编号\npdf_edit：批量改页面、标注、目录、表单、元数据和对象\npdf_redact：永久涂黑，删掉底下的内容\npdf_searchable：为扫描页添加不可见文字层，使副本可搜索\npdf_compose_images：把照片、扫描图逐张合成页面\npdf_assemble：按顺序拼接多份文件的全部页面及目录链接\npdf_split：按指定顺序抽取页面生成新文件\npdf_find：找词句所在物理页、原文及命中区域\npdf_mathpix_quote：本地预估选页识别价格和是否需要确认\npdf_mathpix：付费识别指定页的公式、表格及复杂排版\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nweb_fetch：按网址取网页正文、表格、链接及作者日期\nweb_crawl：用 Tavily 遍历同一网站并读取多页正文\nweb_map：用 Tavily 枚举站内网址，供挑选页面\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_outline：看工作表、表头、范围、图表和其他对象\nexcel_read：按行或条件筛取格子、公式、表格和透视表数据\nexcel_find：按词句找单元格，定位表名、地址和表头\nexcel_edit：改格子、增删行列、替换、排序、备注、链接\nexcel_create：从表名、行数据和公式新建工作簿\nexcel_format：设格子样式、行列尺寸、合并冻结、条件格式和验证筛选\nexcel_sheet：增删、改名、隐藏、复制工作表，管理定义名称\nexcel_chart：增改删各类图表：柱线饼、组合、瀑布、直方、树状等\nexcel_image：在工作表插入、替换或删除图片\nexcel_table：管理结构化表格对象，建、改、删透视表\nexcel_calc：借本机 Excel 重算全表公式，列出错值和变化\nexcel_pages：借本机 Excel 出打印页图，核对分页和版式\nPPT、图片、录音的工具带上那种文件才给。用户说了文件或路径却没带进来：请他把文件拖进对话，别说没有工具。",
       "name": "pomelo_tools",
       "parameters": {
         "properties": {
@@ -1416,7 +1416,7 @@
   },
   {
     "function": {
-      "description": "按原文件物理页读取文字和页图。图、公式、扫描页可看图片，或打开本机 OCR。要精确找一句话用 pdf_find。",
+      "description": "按原文件物理页读取文字和页图，合并可辨的知网叠印圈码。图、公式、扫描页可看图片，或打开本机 OCR。要精确找一句话用 pdf_find。",
       "name": "pdf_read",
       "parameters": {
         "properties": {
@@ -1479,6 +1479,10 @@
             "maxItems": 20,
             "type": "array"
           },
+          "stamp": {
+            "description": "照抄 next 的内容标记",
+            "type": "string"
+          },
           "start_page": {
             "default": 1,
             "description": "省略 pages 时，从这页起读最多 5 页。",
@@ -1515,6 +1519,10 @@
             "description": "从第几个条目接着取，第一条为 0。",
             "minimum": 0,
             "type": "integer"
+          },
+          "stamp": {
+            "description": "照抄 next 的内容标记",
+            "type": "string"
           }
         },
         "required": [
@@ -1527,7 +1535,7 @@
   },
   {
     "function": {
-      "description": "找一个词或一句话，支持简繁、全角半角、连字和换行断词。整句在搜索范围内没有命中时，按同一页内共现的词查找。",
+      "description": "找一个词或一句话，支持简繁、全角半角、连字、知网叠印圈码和换行断词。整句在搜索范围内没有命中时，按同一页内共现的词查找。",
       "name": "pdf_find",
       "parameters": {
         "properties": {
@@ -1659,6 +1667,10 @@
           },
           "sheet": {
             "description": "表名（不分大小写）；只有一张表时可不写",
+            "type": "string"
+          },
+          "stamp": {
+            "description": "照抄 next 的内容标记",
             "type": "string"
           },
           "table": {
@@ -1835,9 +1847,9 @@ excel_edit：改格子、增删行列、替换、排序、备注、链接
 excel_create：从表名、行数据和公式新建工作簿
 excel_format：设格子样式、行列尺寸、合并冻结、条件格式和验证筛选
 excel_sheet：增删、改名、隐藏、复制工作表，管理定义名称
-excel_chart：增改删各类图表、组合图、次坐标轴和图例
+excel_chart：增改删各类图表：柱线饼、组合、瀑布、直方、树状等
 excel_image：在工作表插入、替换或删除图片
-excel_table：管理结构化表格对象，创建或删除透视表
+excel_table：管理结构化表格对象，建、改、删透视表
 excel_calc：借本机 Excel 重算全表公式，列出错值和变化
 excel_pages：借本机 Excel 出打印页图，核对分页和版式
 == 查数据

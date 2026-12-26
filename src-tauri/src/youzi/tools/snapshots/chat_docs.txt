@@ -1410,6 +1410,10 @@
             "maxItems": 5,
             "type": "array"
           },
+          "stamp": {
+            "description": "照抄 next 的内容标记",
+            "type": "string"
+          },
           "view": {
             "default": "marked",
             "description": "marked 带格式标记；plain 纯文字",

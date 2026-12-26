@@ -316,6 +316,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "stamp": {
+            "description": "照抄 next 的内容标记",
+            "type": "string"
+          },
           "url": {
             "description": "这份网页原来的网址，用来把相对链接补成绝对网址",
             "type": "string"

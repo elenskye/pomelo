@@ -832,7 +832,7 @@ pub fn answer(name: &str, file: Option<&Allowed>, allowed: &[Allowed], out: &Don
 pub fn go_on(name: &str, out: &Done, allowed: &[Allowed]) -> String {
     match &out.next {
         Some(next) if name == "audio_transcribe" => format!("\n\n还没转完（{}）：把这些参数并进原来的，再调用一次 {name}：{next}", progress(&out.data)),
-        Some(next) => format!("\n\n后面还有：接着读把这些参数并进原来的，再调用一次 {name}：{}", back_to_names(&next.to_string(), allowed)),
+        Some(next) => format!("\n\n后面还有：接着读把这些参数原样并进原来的（空字符串也要带上），再调用一次 {name}：{}", back_to_names(&next.to_string(), allowed)),
         None => String::new(),
     }
 }

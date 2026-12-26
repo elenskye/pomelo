@@ -213,18 +213,18 @@ fn main_tool_budget() {
         }
     }
     assert!(att_count <= base_count + 13, "main_4_attachments count {att_count} > base({base_count}) + 13");
-    // 13 preloaded tools = 4636 tokens (12 engine reads 4261 + pomelo_file 375); pomelo_tools directory grows +1128 for all 4 engine toolboxes (+5753 total vs +4600 target).
+    // 13 preloaded tools = 4786 tokens (engine 1.7.2: `stamp` on the reads that go on); pomelo_tools directory grows +1128 for all 4 engine toolboxes (+5753 total vs +4600 target).
     let att_added_tools: i64 = att_plan.tools.iter().filter(|t| !base_plan.tools.iter().any(|b| load::name(b) == load::name(t))).map(|t| estimate(&t.to_string())).sum();
     eprintln!("  sum of 13 added tools alone: {att_added_tools} tokens (directory growth: +{})", att_loader - base_loader);
-    assert!(att_added_tools <= 4700, "13 added tools {att_added_tools} > 4700");
-    assert!(att_tokens <= base_tokens + 5900, "main_4_attachments tokens {att_tokens} > base({base_tokens}) + 5900");
+    assert!(att_added_tools <= 4850, "13 added tools {att_added_tools} > 4850");
+    assert!(att_tokens <= base_tokens + 5950, "main_4_attachments tokens {att_tokens} > base({base_tokens}) + 5950");
 
     // a picture's and a recording's: the reads preloaded, the rest in the directory; no single one over its budget
     for engine in ["image", "audio"] {
         let p = offer(&youzi, env, &acc, Scene::Chat, &Situation { memo_groups: memo.clone(), ctx: skills::Ctx { files: true, ..ctx(true, false, false, false) }, attachment_engines: vec![engine.into()], ..Default::default() }).unwrap();
         let added: Vec<(String, i64)> = p.tools.iter().filter(|t| load::name(t).starts_with(&format!("{engine}_"))).map(|t| (load::name(t).to_string(), estimate(&t.to_string()))).collect();
         eprintln!("{engine}: preloaded {added:?}");
-        assert!(added.len() <= 4 && added.iter().map(|a| a.1).sum::<i64>() <= 1400 && added.iter().all(|a| a.1 <= 500), "{added:?}");
+        assert!(added.len() <= 4 && added.iter().map(|a| a.1).sum::<i64>() <= 1500 && added.iter().all(|a| a.1 <= 500), "{added:?}");
         assert!(p.deferred.iter().filter(|t| load::name(t).starts_with(&format!("{engine}_"))).all(|t| estimate(&t.to_string()) <= 1000));
         assert!(p.deferred.iter().chain(&p.tools).any(|t| load::name(t) == format!("{engine}_prep")));
     }

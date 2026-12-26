@@ -657,13 +657,14 @@ pub fn link_units(items: &mut [work::EditItem]) {
 
 /// The request's list a unit's entry is in; None: it has none (a whole-call item). The engine's items say only `op` +
 /// `index`, so this is the one place that knows the lists:
-/// - Word: the `op` is the entry's own, in `edits` (word_edit), `accept` / `reject` (word_revise) or `ops` (the others).
+/// - Word: the `op` is the entry's own, in `edits` (word_edit; a `move` in `moves`), `accept` / `reject` (word_revise) or `ops` (the others).
 /// - Excel: the entry's `action`, in `ops` or `edits` (excel_chart); a list of its own (`conditional`, `validation`,
 ///   `add_pivots`) by its name, whose `op` for the last is `add_pivot`.
 /// - txt_edit, and Excel's from before (drafts/old.rs): the list's name.
 fn list_key<'a>(tool: &str, args: &Value, op: &'a str, index: usize) -> Option<&'a str> {
     let entry = |list: &str| args[list].as_array().and_then(|l| l.get(index));
     let key = match tool {
+        "word_edit" if op == "move" => "moves",
         "word_edit" => "edits",
         "word_revise" => op,
         t if t.starts_with("word_") => "ops",
@@ -695,7 +696,8 @@ fn drop_entry(tool: &str, args: &mut Value, op: &str, index: usize) -> Result<()
     let key = list_key(tool, args, op, index).ok_or("这一处取消不了：全勾上再写，或者让柚子重新改")?;
     if let Some(list) = args[key].as_array_mut() {
         list.remove(index);
-        if list.is_empty() {
+        // (word_edit wants its `edits` even when only `moves` are left)
+        if list.is_empty() && (tool, key) != ("word_edit", "edits") {
             args.as_object_mut().map(|o| o.remove(key));
         }
     }

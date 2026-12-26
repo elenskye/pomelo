@@ -836,6 +836,28 @@ fn entries_that_share_an_item_are_one_unit() {
 }
 
 #[test]
+fn a_moved_paragraph_and_a_changed_one_untick_apart() {
+    for untick in ["move", "edit"] {
+        let Some(mut b) = bench("word-move", "周报.docx", &sample_docx()) else { return };
+        let (text, carded) = b.propose("word_edit", json!({ "file": "周报.docx", "edits": [{ "para": 7, "starts_with": "下周", "text": "下周做 Excel。" }], "moves": [{ "para": 2, "starts_with": "这周", "after": 7, "target_starts_with": "下周" }] })).unwrap();
+        assert!(carded, "{text}");
+        let card = b.card();
+        let mut units: Vec<(Option<&str>, Option<i64>, bool)> = card.items.iter().map(|i| (i.op.as_deref(), i.index, i.locked)).collect();
+        units.sort();
+        assert_eq!(units, [(Some("edit"), Some(0), false), (Some("move"), Some(0), false)]);
+        let keep: Vec<i64> = card.items.iter().filter(|i| i.op.as_deref() != Some(untick)).map(|i| i.position).collect();
+        b.write(&keep).unwrap();
+        let now = paragraphs(&b.original());
+        let at = |t: &str| now.iter().position(|p| p == t);
+        if untick == "move" {
+            assert!(at("这周做完了知识库。") < at("下周做 Excel。") && at("这周做完了知识库。").is_some(), "{now:?}");
+        } else {
+            assert!(at("这周做完了知识库。") > at("下周做 Work。") && at("下周做 Work。").is_some(), "{now:?}");
+        }
+    }
+}
+
+#[test]
 fn word_revise_unticks_by_its_own_list() {
     let mut args = json!({ "accept": [1, 2], "reject": [3], "all": "accept" });
     drop_entry("word_revise", &mut args, "accept", 1).unwrap();

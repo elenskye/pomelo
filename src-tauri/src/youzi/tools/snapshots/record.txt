@@ -1255,6 +1255,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "stamp": {
+            "description": "照抄 next 的内容标记",
+            "type": "string"
+          },
           "url": {
             "description": "这份网页原来的网址，用来把相对链接补成绝对网址",
             "type": "string"
@@ -1431,6 +1435,15 @@
             "description": "用户指定的完整文件夹路径，默认桌面",
             "type": "string"
           },
+          "lang": {
+            "default": "zh",
+            "description": "引擎添的字（目录标题、出处）用中文还是英文",
+            "enum": [
+              "zh",
+              "en"
+            ],
+            "type": "string"
+          },
           "look": {
             "description": "样子：字体、颜色、字号、行距、页面、页眉、页码、目录，都可不写",
             "type": "object"
@@ -1441,6 +1454,13 @@
           },
           "name": {
             "description": "交回的文件名（默认用标题；没有标题叫「文档.docx」）",
+            "type": "string"
+          },
+          "number_mode": {
+            "description": "seq 把独立公式的正整数编号写成域，省略写普通字",
+            "enum": [
+              "seq"
+            ],
             "type": "string"
           },
           "sources": {

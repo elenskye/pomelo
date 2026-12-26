@@ -1346,7 +1346,7 @@
   },
   {
     "function": {
-      "description": "按原文件物理页读取文字和页图。图、公式、扫描页可看图片，或打开本机 OCR。要精确找一句话用 pdf_find。",
+      "description": "按原文件物理页读取文字和页图，合并可辨的知网叠印圈码。图、公式、扫描页可看图片，或打开本机 OCR。要精确找一句话用 pdf_find。",
       "name": "pdf_read",
       "parameters": {
         "properties": {
@@ -1409,6 +1409,10 @@
             "maxItems": 20,
             "type": "array"
           },
+          "stamp": {
+            "description": "照抄 next 的内容标记",
+            "type": "string"
+          },
           "start_page": {
             "default": 1,
             "description": "省略 pages 时，从这页起读最多 5 页。",
@@ -1445,6 +1449,10 @@
             "description": "从第几个条目接着取，第一条为 0。",
             "minimum": 0,
             "type": "integer"
+          },
+          "stamp": {
+            "description": "照抄 next 的内容标记",
+            "type": "string"
           }
         },
         "required": [
@@ -1457,7 +1465,7 @@
   },
   {
     "function": {
-      "description": "找一个词或一句话，支持简繁、全角半角、连字和换行断词。整句在搜索范围内没有命中时，按同一页内共现的词查找。",
+      "description": "找一个词或一句话，支持简繁、全角半角、连字、知网叠印圈码和换行断词。整句在搜索范围内没有命中时，按同一页内共现的词查找。",
       "name": "pdf_find",
       "parameters": {
         "properties": {

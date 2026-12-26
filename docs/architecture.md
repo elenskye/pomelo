@@ -11,7 +11,7 @@
 | 数据和柚子 | Rust + SQLite；柚子由 Rust 直接连云端模型 |
 | 读写文件 | 共用引擎 agent-engine（见下）；见字如面的 PDF 用系统的 WebKit 排版，Word 自己写，不为它加依赖 |
 
-**引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 的 tag `v1.7.1`。编进来 engine-core（`encoding`）、engine-pdf（`pdfium` 静态链进 App，许可证随 App 带；`fake` 用于模拟 Mathpix）、engine-excel、engine-word；engine-txt、engine-web、engine-ppt、engine-image、engine-audio 只在测试里用。柚子的引擎工具走另外装好的 `engine` 命令（见「柚子（AI）」）。
+**引擎**：`src-tauri/Cargo.toml` 钉 agent-engine 的 tag `v1.7.2`。编进来 engine-core（`encoding`）、engine-pdf（`pdfium` 静态链进 App，许可证随 App 带；`fake` 用于模拟 Mathpix）、engine-excel、engine-word；engine-txt、engine-web、engine-ppt、engine-image、engine-audio 只在测试里用。柚子的引擎工具走另外装好的 `engine` 命令（见「柚子（AI）」）。
 
 **文件怎么读**：附件、知识库、Importer 都经引擎读，Pomelo 只切成自己的段。Pages 不读（引擎要借 Pages.app）。自己读的只剩：PowerPoint 附件切成段的那份、Word 里嵌的图（要按旁边的字说位置，引擎只按段号列）、图片缩小和转成模型认得的格式（SVG、HEIC、TIFF 这些）、字幕和 SVG 里的字、TextPack 导入、Pub2MD 的 Mathpix 结果和报价前读 Word 存的页数。
 
