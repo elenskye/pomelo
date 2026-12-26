@@ -4,8 +4,8 @@
 import AppKit
 
 enum MenuAsk: CaseIterable {
-  /// 记到念念不忘, 柚子链接…, 柚子润色, 柚子续写, 柚儿园图标…, 网站图标….
-  case clip, link, polish, more, icons, siteIcons
+  /// 记到念念不忘, 柚子链接…, 柚儿园图标…, 网站图标….
+  case clip, link, icons, siteIcons
 }
 
 final class MenuRow: NSMenuItem {
@@ -84,10 +84,10 @@ struct FormatMenus {
     ])
   }
 
-  /// `assist`: nil without 柚子, else whether there are words to polish. `plain`, `code`: there is something to paste so, here.
-  func context(assist: Bool?, plain: Bool, code: Bool) -> NSMenu {
-    func asks(_ title: String, _ a: MenuAsk, _ icon: String? = nil, can: Bool = true) -> NSMenuItem { MenuRow(title, image: icon.flatMap { dress.icon($0, 16) }, can: can) { [ask] in ask(a) } }
-    var out: [NSMenuItem?] = [
+  /// `plain`, `code`: there is something to paste so, here.
+  func context(plain: Bool, code: Bool) -> NSMenu {
+    func asks(_ title: String, _ a: MenuAsk, _ icon: String? = nil) -> NSMenuItem { MenuRow(title, image: icon.flatMap { dress.icon($0, 16) }) { [ask] in ask(a) } }
+    return menu([
       asks("记到念念不忘", .clip, "feather"), asks("柚子链接…", .link, "wikilink"), nil,
       group("文字", [
         row("加粗", .bold, ("b", .command)), row("斜体", .italic, ("i", .command)), row("下划线", .underline, ("u", .command)), row("删除线", .strike, ("e", [.command, .shift])),
@@ -101,9 +101,8 @@ struct FormatMenus {
       boxes,
       nil, MenuRow("粘贴为纯文本", ("v", [.shift, .option, .command]), can: plain) { [act] in act(.pastePlain) },
       MenuRow("粘贴为代码块", can: code) { [act] in act(.pasteAsCode) },
-    ]
-    if let words = assist { out += [nil, asks("柚子润色", .polish, can: words), asks("柚子续写", .more)] }
-    return menu(out + [nil, asks("柚儿园图标…", .icons), asks("网站图标…", .siteIcons)])
+      nil, asks("柚儿园图标…", .icons), asks("网站图标…", .siteIcons),
+    ])
   }
 
   /// What can only be read.

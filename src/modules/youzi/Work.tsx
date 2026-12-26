@@ -16,7 +16,7 @@ import { Tip } from "@/shared/handParts";
 import { Modal } from "@/shared/Modal";
 import { Button, Field, IconButton, TextInput } from "@/shared/ui";
 import { MarkdownView } from "./MarkdownView";
-import { DiffView } from "./Assist";
+import { DiffView } from "./DiffView";
 import { folderOf, openPath, tilde } from "@/shared/open";
 import { youziApi, type EditItem, type EditTarget, type FileEdit } from "./api";
 

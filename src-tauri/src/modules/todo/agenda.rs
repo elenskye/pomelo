@@ -105,35 +105,6 @@ pub fn agenda(conn: &Connection, today: &str) -> Result<Agenda, String> {
     Ok(Agenda { today: today.into(), overdue, due, done_today })
 }
 
-/// Several new subtasks under `parent_id`, in order, as one step (柚子's 拆成子任务 the user picked).
-pub fn create_subtasks(conn: &Connection, parent_id: i64, titles: &[String], today: &str) -> Result<Vec<Task>, String> {
-    if titles.is_empty() || titles.len() > 20 {
-        return Err("一次加 1～20 个子任务".into());
-    }
-    let tx = common::Tx::begin(conn)?;
-    let mut out = Vec::with_capacity(titles.len());
-    for t in titles {
-        out.push(create_task_on(&tx, TaskPatch { parent_id: Some(parent_id), title: Some(t.clone()), ..Default::default() }, today)?);
-    }
-    tx.commit()?;
-    Ok(out)
-}
-
-/// Several new root tasks from a note, in order, as one step (柚子转为待办: the cards the user picked, each
-/// with its own place and fields, checked as the task panel's are).
-pub fn create_from_note(conn: &Connection, note_id: i64, tasks: Vec<TaskPatch>, today: &str) -> Result<Vec<Task>, String> {
-    if tasks.is_empty() || tasks.len() > 20 {
-        return Err("一次加 1～20 个待办".into());
-    }
-    let tx = common::Tx::begin(conn)?;
-    let mut out = Vec::with_capacity(tasks.len());
-    for t in tasks {
-        out.push(create_task_on(&tx, TaskPatch { parent_id: None, from_note: Some(note_id), attachments: None, done_count: None, ..t }, today)?);
-    }
-    tx.commit()?;
-    Ok(out)
-}
-
 /// A check-in task's days in a span (柚子's 年度总结).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checkins {

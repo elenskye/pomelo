@@ -8,7 +8,7 @@ import { LiveText, type LiveTextHandle } from "@/shared/editor/LiveText";
 import { markdownFlavor } from "@/shared/editor/markdown";
 import { siteSrc } from "./api";
 
-export type MdEditorHandle = Pick<LiveTextHandle, "focus" | "insertLines" | "selection" | "replaceRange">;
+export type MdEditorHandle = Pick<LiveTextHandle, "focus" | "insertLines">;
 
 function imageSrc(url: string): string | null {
   if (url.startsWith("/") && !url.startsWith("//")) return siteSrc(url);
@@ -23,8 +23,6 @@ export const MdEditor = forwardRef<MdEditorHandle, { value: string; onChange: (v
   useImperativeHandle(handle, () => ({
     focus: () => live.current?.focus(),
     insertLines: (lines) => live.current?.insertLines(lines),
-    selection: () => live.current?.selection() ?? [0, 0],
-    replaceRange: (start, end, text) => live.current?.replaceRange(start, end, text),
   }));
   const take = (p: Promise<string[]>) => void p.then((urls) => live.current?.insertLines(urls.map((u) => `![](${u})`)), props.onError);
   const dropping = useDropTarget(box, { paths: (paths) => take(props.onImages({ paths })), files: (files) => take(props.onImages({ files })) }, !props.readOnly);

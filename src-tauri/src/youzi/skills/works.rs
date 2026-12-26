@@ -10,7 +10,7 @@
 //!   answers and the note says Wikidata didn't confirm it. A source that can't be reached (Jikan is
 //!   often slow) only weakens the note.
 //! - 类型: 漫画 / 非虚构 / 虚构 for books, 动漫 / 剧集 / 电影 for films, matched to the user's 类型 by
-//!   name (`kind_id`); a name the user doesn't have stays unmatched.
+//!   name (act/make.rs); a name the user doesn't have stays unmatched.
 //! - Requests to Wikidata are paced (it throttles bursts; a 429 waits and tries once more) and
 //!   answers cached for 6 hours (`CACHE_FOR`). Jikan is given little time (it was often unreachable).
 //! - Mock (dev / tests): a few made-up entries; 「检索失败测试」 fails like the services being down.
@@ -117,12 +117,6 @@ fn kind_of(which: Which, types: &[String], genres: &[String], mal: bool) -> Opti
             }
         }
     }
-}
-
-/// The user's 类型 that has the hint's name.
-pub fn kind_id(names: &[(i64, String)], kind: Option<&str>) -> Option<i64> {
-    let k = kind.filter(|k| !k.is_empty())?;
-    names.iter().find(|(_, n)| n == k).map(|(id, _)| *id)
 }
 
 fn country(label: &str) -> String {
@@ -556,8 +550,6 @@ mod tests {
         assert!(same_person("Fyodor Dostoyevsky", "Fyodor Mikhailovich Dostoevsky"));
         assert!(!same_person("Ivan Turgenev", "Fyodor Dostoevsky"));
         assert_eq!(country("中华人民共和国"), "中国");
-        let names = vec![(1, "虚构".to_string()), (2, "漫画".to_string())];
-        assert_eq!((kind_id(&names, Some("漫画")), kind_id(&names, Some("非虚构")), kind_id(&names, Some(""))), (Some(2), None, None));
         let w = tauri::async_runtime::block_on(find(Which::Books, "《三体》", None, Reach::default(), true)).unwrap().unwrap();
         assert_eq!((w.creator.as_deref(), w.country.as_deref(), w.kind.as_deref()), (Some("刘慈欣"), Some("中国"), Some("虚构")));
         assert!(tauri::async_runtime::block_on(find(Which::Films, "没有这部", None, Reach::default(), true)).unwrap().is_none());

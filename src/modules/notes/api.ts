@@ -19,7 +19,7 @@ export type Note = {
   /** 柚子链接: articles and notes linking here (or setting it in), notes quoting it; newest first (links.rs). */
   linked: Backlink[];
   attachments: FileInfo[];
-  /** Tasks made from it (转成待办 / 柚子转为待办), oldest first. */
+  /** Tasks made from it (转成待办), oldest first. */
   tasks: NoteTask[];
 };
 export type NoteTask = { id: number; title: string; done: boolean; groupId: number; goalId: number | null };

@@ -233,7 +233,6 @@
 .ar-swatch.hl-sky { background: var(--pm-cat-sky); }
 .ar-swatch.hl-yuzu { background: var(--pm-yuzu); }
 .ar-swatch.hl-grape { background: var(--pm-cat-grape); }
-.ar-assist { width: min(440px, calc(100vw - 24px)); max-height: min(560px, calc(100vh - 24px)); gap: 10px; }
 
 /* ---------- locked ---------- */
 .ar-locked { flex: 1; display: grid; place-items: center; padding-bottom: 40px; }

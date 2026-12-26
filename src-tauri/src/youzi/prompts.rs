@@ -7,7 +7,6 @@
 //! what it fills in each time), so the whole text as sent is `text` with my parts. The 底线 and the tools' rules stay the
 //! program's. A part's `slots` must stay in it. When the built-in part changes later, the 手册 marks mine (`upgraded`).
 
-use super::assist;
 use super::assistants::pub2md::{self, chunk::Budget, mmd::Part, prompts as p2m};
 use super::assistants::seeker::{self, model::PromptView};
 use super::assistants::{importer, janitor, rater, site, translate};
@@ -79,10 +78,6 @@ fn rater_view(s: &Sources, key: &str) -> String {
     s.rater.iter().find(|v| v.key == key).map_or_else(|| "（现在看不了）".into(), |v| v.system.clone())
 }
 
-fn helper(text: &str) -> String {
-    format!("{}{text}", assist::MARK)
-}
-
 fn first(messages: Vec<super::provider::Msg>) -> String {
     messages.into_iter().next().map(|m| m.content).unwrap_or_default()
 }
@@ -96,7 +91,7 @@ fn pub2md_wishes() -> String {
 }
 
 /// Whose prompts, in the 手册's order.
-pub const OWNERS: [&str; 15] = ["对话", "技能", "整理", "定时任务", "今日简报", "面板帮手 · 写", "面板帮手 · 填", "Translator", "Pub2MD", "Seeker", "Rater", "Importer", "DevJanitor", "Worker", "Atlas"];
+pub const OWNERS: [&str; 13] = ["对话", "技能", "整理", "定时任务", "今日简报", "Translator", "Pub2MD", "Seeker", "Rater", "Importer", "DevJanitor", "Worker", "Atlas"];
 
 /// The program's only.
 const fn entry(key: &'static str, name: &'static str, owner: &'static str, _editable: bool, text: fn(&Sources) -> String) -> Prompt {
@@ -159,21 +154,6 @@ pub const PROMPTS: &[Prompt] = &[
         schedule::note("〔任务名〕", &schedule::Rule { every: "week".into(), day: Some(1), month: None, at: "09:00".into() }, "〔时间〕")
     }),
     edit(brief::PROMPT, "今日简报", "今日简报", || brief::DEFAULT_PROMPT.to_string(), &[], |s| brief::with_mood(&s.part(brief::PROMPT))),
-    // the panels' helpers (ask() puts the mark first)
-    edit(assist::POLISH_KEY, "润色", "面板帮手 · 写", || assist::POLISH.to_string(), &[], |s| helper(&s.part(assist::POLISH_KEY))),
-    edit(assist::ARTICLE_POLISH_KEY, "见字如面 · 润色", "面板帮手 · 写", || assist::ARTICLE_POLISH.to_string(), &[], |s| helper(&s.part(assist::ARTICLE_POLISH_KEY))),
-    edit(assist::ARTICLE_CONTINUE_KEY, "见字如面 · 续写", "面板帮手 · 写", || assist::ARTICLE_CONTINUE.to_string(), &[], |s| helper(&s.part(assist::ARTICLE_CONTINUE_KEY))),
-    edit(assist::SITE_EN_KEY, "呦呦漫游 · 英文标题和摘要", "面板帮手 · 写", || assist::SITE_EN.to_string(), &[], |s| helper(&assist::site_en(&s.part(assist::SITE_EN_KEY)))),
-    edit("fill.books", "补全 · 书", "面板帮手 · 填", || assist::WORK_BOOKS.to_string(), &[], |s| helper(&assist::work_prompt(&s.part("fill.books"), "books", &["〔类型〕".into()]))),
-    edit("fill.films", "补全 · 影", "面板帮手 · 填", || assist::WORK_FILMS.to_string(), &[], |s| helper(&assist::work_prompt(&s.part("fill.films"), "films", &["〔类型〕".into()]))),
-    edit("fill.games", "补全 · 游戏", "面板帮手 · 填", || assist::WORK_GAMES.to_string(), &[], |s| helper(&assist::work_prompt(&s.part("fill.games"), "games", &["〔类型〕".into()]))),
-    edit(assist::JOB_KEY, "贴 JD", "面板帮手 · 填", || assist::JOB.to_string(), &[], |s| helper(&assist::job_prompt(&s.part(assist::JOB_KEY)))),
-    edit(assist::SPLIT_KEY, "拆成子任务", "面板帮手 · 填", || assist::SPLIT.to_string(), &[], |s| helper(&assist::split_prompt(&s.part(assist::SPLIT_KEY)))),
-    edit(assist::NOTE_TASKS_KEY, "笔记转待办", "面板帮手 · 填", || assist::NOTE_TASKS.to_string(), &[], |s| helper(&assist::note_tasks_prompt(&s.part(assist::NOTE_TASKS_KEY)))),
-    edit(assist::TRIP_KEY, "可能漏带的", "面板帮手 · 填", || assist::TRIP.to_string(), &[], |s| helper(&assist::trip_prompt(&s.part(assist::TRIP_KEY), &["〔类型〕".into()]))),
-    edit(assist::QUICK_KEY, "一句话填好", "面板帮手 · 填", || assist::QUICK.to_string(), &[], |s| helper(&assist::quick_prompt(&s.part(assist::QUICK_KEY), false))),
-    edit(assist::QUICK_EDIT_KEY, "一句话改好", "面板帮手 · 填", || assist::QUICK_EDIT.to_string(), &[], |s| helper(&assist::quick_prompt(&s.part(assist::QUICK_EDIT_KEY), true))),
-    entry("fill.calendar", "日历", "面板帮手 · 填", false, |s| assist::calendar(&s.today)),
     // 子代理
     edit(translate::SYSTEM_KEY, "翻译", "Translator", || translate::SYSTEM.to_string(), &[translate::WAY], |s| translate::instructions(&s.part(translate::SYSTEM_KEY), &translate::Settings::default(), None, TO)),
     edit(site::NOTE_KEY, "呦呦漫游 · 作品", "Translator", || site::NOTE.to_string(), &[], |s| s.part(site::NOTE_KEY)),
@@ -436,7 +416,6 @@ mod tests {
         let text = |k: &str| shown.iter().find(|p| p.key == k).unwrap().text.clone();
         assert_eq!(text("janitor.skill"), janitor::agent::builtin_skill());
         assert!(text("chat.data").contains(cite::INSTRUCTIONS));
-        assert!(text("write.polish").starts_with(assist::MARK));
     }
 
     #[test]
@@ -477,10 +456,6 @@ mod tests {
         let review = p2m::review_system(&parts.review, true, true);
         assert!(review.contains("挑剔一点") && !review.contains('〔') && review.contains(p2m::REVIEW), "{review}");
         assert_eq!(parts.read, p2m::READ_PART);
-        // a panel's helper: mine, then the JSON it answers in
-        save(&c, assist::JOB_KEY, Some("找出 JD 里的公司、岗位和城市，城市写到区。")).unwrap();
-        let job = assist::job_prompt(&part(&c, assist::JOB_KEY));
-        assert!(job.starts_with("找出 JD 里的公司") && job.ends_with(&assist::job_prompt("")), "{job}");
         // Worker: its own conversation's system message (talk.rs), what it can do still the program's
         save(&c, super::super::delegate::WORKER_KEY, Some("你是 Worker，先列计划再动手。\n〔能做的〕")).unwrap();
         c.execute("INSERT INTO sessions (title, title_source, kind) VALUES ('w', 'user', 'work')", []).unwrap();

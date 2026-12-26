@@ -395,16 +395,13 @@ func registerFormatBarTests() {
     try equal(k.r.t.selectedRange(), NSRange(location: 1, length: 3), "on the selection: it stays")
     let words = "文字: 加粗 ⌘B, 斜体 ⌘I, 下划线 ⌘U, 删除线 ⌘⇧E, 高亮 ⌘⇧H, 行内代码 ⌘⇧C, 链接 ⌘⇧K", lines = "段落: 大标题 ⌥⌘1, 中标题 ⌥⌘2, 小标题 ⌥⌘3, 列表, 编号列表, 待办 ⌘⇧L, 引用"
     let head = ["记到念念不忘", "柚子链接…", "-", words, lines, "插入: 代码块, 表格 ⌥⌘T, 分隔线, 公式, 流程图, 脚注", "提示框: 备注, 提示, 重要, 注意, 小心", "-", "粘贴为纯文本 ⌥⌘⇧V", "粘贴为代码块"], tail = ["-", "柚儿园图标…", "网站图标…"]
-    try equal(rows(k.menus.last!), head + ["-", "柚子润色", "柚子续写"] + tail, "with words selected")
-    for n in ["记到念念不忘", "柚子链接…", "柚子润色", "柚子续写", "柚儿园图标…", "网站图标…"] { try choose(k.menus.last!, n) }
+    try equal(rows(k.menus.last!), head + tail, "with words selected")
+    for n in ["记到念念不忘", "柚子链接…", "柚儿园图标…", "网站图标…"] { try choose(k.menus.last!, n) }
     try equal(k.asked, MenuAsk.allCases, "asked for")
     let second = (text as NSString).range(of: "二行").location
     k.right(second)
     try equal(k.e.text.caret.selection, NSRange(location: second, length: 0), "elsewhere: the caret goes there")
-    try equal(rows(k.menus.last!), head + ["-", "(柚子润色)", "柚子续写"] + tail, "nothing selected")
-    k.e.assistOn = false
-    k.right(0)
-    try equal(rows(k.menus.last!), head + tail, "without 柚子")
+    try equal(rows(k.menus.last!), head + tail, "nothing selected")
     // a formula: behind its source, as a click; a second time the caret stays
     let q = k.r.t.previews()[0].frame, p = k.e.convert(NSPoint(x: q.midX, y: q.midY), from: k.r.t), end = (text as NSString).range(of: "$$\n\n末").location + 2, n = k.menus.count
     k.r.t.rightMouseDown(with: k.mouse(.rightMouseDown, p, k.e))

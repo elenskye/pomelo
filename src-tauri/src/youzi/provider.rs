@@ -332,6 +332,18 @@ pub(crate) fn check_finish(reason: &str) -> Result<(), String> {
     }
 }
 
+/// The first JSON value (object or array) in a reply, fences and chatter around it ignored.
+pub fn json_in(text: &str) -> Option<Value> {
+    let starts: Vec<usize> = text.char_indices().filter(|(_, c)| *c == '{' || *c == '[').map(|(i, _)| i).collect();
+    for s in starts {
+        let mut de = serde_json::Deserializer::from_str(&text[s..]).into_iter::<Value>();
+        if let Some(Ok(v)) = de.next() {
+            return Some(v);
+        }
+    }
+    None
+}
+
 /// Streams one reply, calling `on` for every event in arrival order. Ok(()) = the stream ended
 /// properly ([DONE]; cloud also needs a finish reason). Cancel by dropping / aborting the task.
 pub async fn stream(target: Target, messages: Vec<Msg>, opts: Options, mut on: impl FnMut(Event) + Send) -> Result<(), String> {

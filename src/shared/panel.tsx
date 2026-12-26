@@ -34,7 +34,7 @@ export function SidePanel(props: {
             <HandIcon name="x" size={18} />
           </button>
         </header>
-        <div ref={body} className="flex-1 space-y-4 overflow-y-auto px-6 py-2">
+        <div ref={body} className="flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-6 py-2">
           {props.children}
           {props.error && <p className="text-sm text-destructive">{props.error}</p>}
           {props.meta && <p className="pt-2 text-xs text-muted-foreground">{props.meta}</p>}

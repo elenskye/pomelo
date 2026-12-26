@@ -16,8 +16,6 @@ final class Bars {
   /// `attach` and `pin`: the page's.
   var asked: ((BarAction) -> Void)?
   var menuAsked: ((MenuAsk) -> Void)?
-  /// 柚子's two rows in the right-click menu.
-  var assistOn = true
   var mode = BarMode.none { didSet { if mode != oldValue { now() } } }
   private(set) var docked: FormatBar?
   private(set) var floating: FormatBar?
@@ -204,7 +202,7 @@ final class Bars {
   fileprivate func context(_ e: NSEvent) {
     guard let editor, !editor.frozen, editor.finish(), editor.text.pointed(e) else { return }
     let words = editor.text.selectedRange().length > 0
-    let menu = editor.readOnly ? FormatMenus.reading(words ? { [weak editor] in editor?.text.copy(nil) } : nil) : menus()!.context(assist: assistOn ? words : nil, plain: editor.text.canPastePlain, code: editor.text.canPasteAsCode)
+    let menu = editor.readOnly ? FormatMenus.reading(words ? { [weak editor] in editor?.text.copy(nil) } : nil) : menus()!.context(plain: editor.text.canPastePlain, code: editor.text.canPasteAsCode)
     pop(menu, editor.convert(e.locationInWindow, from: nil), editor)
   }
 }
@@ -222,10 +220,6 @@ extension EditorView {
   var barMode: BarMode {
     get { dressed?.mode ?? .none }
     set { bars.mode = newValue }
-  }
-  var assistOn: Bool {
-    get { dressed?.assistOn ?? true }
-    set { bars.assistOn = newValue }
   }
 
   /// Around these words of the body or the cell, in here: their first line and their last letter.

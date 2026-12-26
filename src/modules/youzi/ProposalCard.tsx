@@ -6,7 +6,7 @@ import { errorText, useToast } from "@/shared/feedback";
 import { Tip } from "@/shared/handParts";
 import { Button } from "@/shared/ui";
 import { youziApi, type Card, type CardField, type QueryRecord } from "./api";
-import { DiffView } from "./Assist";
+import { DiffView } from "./DiffView";
 import { SideItemDialog } from "./SideSetup";
 
 /** One item's lines: a value, 改前 → 改后, or (long text) the new text with the changes marked. */

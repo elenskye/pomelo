@@ -550,15 +550,6 @@ pub fn todo_task_create(state: State<AppState>, patch: TaskPatch) -> Result<Task
     state.with_undo("添加任务", |c| create_task(c, patch))
 }
 #[tauri::command]
-pub fn todo_subtasks_create(state: State<AppState>, parent_id: i64, titles: Vec<String>) -> Result<Vec<Task>, String> {
-    state.with_undo("加上子任务", |c| create_subtasks(c, parent_id, &titles, &today(c)?))
-}
-
-#[tauri::command]
-pub fn todo_tasks_from_note(state: State<AppState>, note_id: i64, tasks: Vec<TaskPatch>) -> Result<Vec<Task>, String> {
-    state.with_undo("加上待办", |c| create_from_note(c, note_id, tasks, &today(c)?))
-}
-#[tauri::command]
 pub fn todo_task_update(state: State<AppState>, id: i64, patch: TaskPatch) -> Result<Task, String> {
     state.with_undo("修改任务", |c| update_task(c, id, patch))
 }

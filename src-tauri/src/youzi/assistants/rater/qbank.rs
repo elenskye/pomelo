@@ -373,7 +373,7 @@ pub fn answer_json(text: &str) -> Option<Value> {
             }
         }
     }
-    crate::youzi::assist::json_in(text)
+    crate::youzi::provider::json_in(text)
 }
 
 /// An id the model wrote: exactly one of `ids`, else the longest of them inside what it wrote

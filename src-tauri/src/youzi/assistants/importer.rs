@@ -19,7 +19,7 @@
 use super::super::provider::{self, Event, Image, Msg, Options, Target};
 use super::super::store::{pref_get, pref_set};
 use super::super::cloud::Level;
-use super::super::{assist, data, office, pdf};
+use super::super::{data, office, pdf};
 use crate::modules::common::{self, err};
 use crate::modules::finance::import::{self, read_record, write_record, Batch, Draft, ImportRow, Parsed, SourceRow};
 use crate::modules::finance::{self, check_amount, check_day, Currency, Flow};
@@ -205,7 +205,7 @@ static USAGE: std::sync::Mutex<(i64, i64, i64)> = std::sync::Mutex::new((0, 0, 0
 
 async fn ask(m: Model, system: String, user: String, images: Vec<Image>) -> Result<Value, String> {
     #[cfg(test)]
-    if let Some(reply) = &m.mock_reply { return assist::json_in(&reply(&user)?).ok_or_else(|| "模型没有给出完整的 JSON".to_string()); }
+    if let Some(reply) = &m.mock_reply { return provider::json_in(&reply(&user)?).ok_or_else(|| "模型没有给出完整的 JSON".to_string()); }
     let _slot = REQUESTS.acquire().await.map_err(err)?;
     let mut message = Msg::new("user", &user);
     message.images = images;
@@ -220,7 +220,7 @@ async fn ask(m: Model, system: String, user: String, images: Vec<Image>) -> Resu
     })).await.map_err(|_| "模型超过 10 分钟没答完，已停止等待")??;
     if finish == "length" { return Err(TOO_LONG.into()); }
     if finish != "stop" { return Err("模型没有正常答完".into()); }
-    assist::json_in(&text).ok_or_else(|| "模型没有给出完整的 JSON".to_string())
+    provider::json_in(&text).ok_or_else(|| "模型没有给出完整的 JSON".to_string())
 }
 
 /// The 分类 a model may use: {"in": [..], "out": [..]}.

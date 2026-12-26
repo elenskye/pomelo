@@ -18,7 +18,6 @@ pub mod ask;
 pub mod atlas;
 pub mod bill;
 pub mod made;
-pub mod assist;
 pub mod assistants;
 pub mod brief;
 pub mod catalog;

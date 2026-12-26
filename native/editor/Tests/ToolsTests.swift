@@ -33,13 +33,13 @@ func registerToolsTests() {
     try equal(sizes.count, FormatBar.sizes.count)
     try b.act(1, ["act": "dress", "icons": ["bold": "<svg/>"], "edges": ["1x1": "<svg/>"]])
     try equal(b.h.editor.bars.dress.icons.count, 1)
-    try b.act(1, ["act": "bar", "mode": "always", "assist": true])
-    try expect(b.h.editor.bars.docked != nil && b.h.editor.assistOn && b.h.editor.contentInsets.bottom == 80, "no bar")
+    try b.act(1, ["act": "bar", "mode": "always"])
+    try expect(b.h.editor.bars.docked != nil && b.h.editor.contentInsets.bottom == 80, "no bar")
     // what links here is over the bar, not under it
     try b.act(1, ["act": "links", "items": [["module": "notes", "id": 3, "title": "一条", "date": "12-24"]]])
     try expect(b.h.editor.foot?.chips.first?.link == Backlink(module: "notes", id: 3, title: "一条", date: "12-24"), "no chip")
-    try b.act(1, ["act": "bar", "mode": "none", "assist": false])
-    try expect(b.h.editor.bars.docked == nil && !b.h.editor.assistOn && b.h.editor.contentInsets.bottom == 0, "the bar stays")
+    try b.act(1, ["act": "bar", "mode": "none"])
+    try expect(b.h.editor.bars.docked == nil && b.h.editor.contentInsets.bottom == 0, "the bar stays")
     // another article's
     try expect(try b.act(9, ["act": "sizes"]) == nil, "answered for one that isn't there")
   }
@@ -47,7 +47,7 @@ func registerToolsTests() {
     for n in [1, 14, 17, 18, 19, 20, 22, 60] {
       let b = Bridge(), e = b.h.editor
       try b.show((1...n).map { "段 \($0)" }.joined(separator: "\n"), at: 1)
-      try b.act(1, ["act": "bar", "mode": "always", "assist": true])
+      try b.act(1, ["act": "bar", "mode": "always"])
       try b.act(1, ["act": "links", "items": [["module": "notes", "id": 3, "title": "一条", "date": "12-24"]]])
       let once = (e.contentInsets.bottom, e.text.frame.height, e.foot!.frame)
       for _ in 0..<4 { e.placeFoot(); e.fit() }
@@ -59,28 +59,25 @@ func registerToolsTests() {
     let b = Bridge()
     try b.show("甲乙丙丁", at: 1, 2)
     let e = b.h.editor
-    for (a, name) in [(MenuAsk.clip, "clip"), (.link, "link"), (.polish, "polish"), (.more, "more"), (.icons, "icons"), (.siteIcons, "siteIcons")] {
+    for (a, name) in [(MenuAsk.clip, "clip"), (.link, "link"), (.icons, "icons"), (.siteIcons, "siteIcons")] {
       e.bars.menuAsked?(a)
       let t = b.told("ask")!
       try equal(t["what"] as? String, name)
       try equal(t["words"] as? String, "乙丙")
       try equal([t["from"] as? Int, t["to"] as? Int], [1, 3])
-      try equal((t["before"] as? String), a == .more ? "甲乙丙" : nil)
-      try equal((t["after"] as? String), a == .more ? "丁" : nil)
       let left = t["left"] as! Double, top = t["top"] as! Double, bottom = t["bottom"] as! Double
       try expect(left > 50 && left < 850 && top >= 60 && bottom > top && bottom < 200, "at \(left), \(top)–\(bottom)")
     }
     let rev = e.document.revision
-    try equal(try b.act(1, ["act": "write", "from": 1, "to": 3, "rev": rev, "text": "新的字", "pick": true]), "true")
+    try equal(try b.act(1, ["act": "write", "from": 1, "to": 3, "rev": rev, "text": "新的字"]), "true")
     try equal(e.document.string, "甲新的字丁")
-    try equal(e.text.caret.selection, NSRange(location: 1, length: 3))
     e.text.undoManager?.undo()
     // asked at a text that isn't there any more
     let was = e.document.string
-    try equal(try b.act(1, ["act": "write", "from": 1, "to": 3, "rev": rev - 1, "text": "别的", "pick": false]), "false")
-    try equal(try b.act(1, ["act": "write", "from": 1, "to": 99, "rev": e.document.revision, "text": "别的", "pick": false]), "false")
+    try equal(try b.act(1, ["act": "write", "from": 1, "to": 3, "rev": rev - 1, "text": "别的"]), "false")
+    try equal(try b.act(1, ["act": "write", "from": 1, "to": 99, "rev": e.document.revision, "text": "别的"]), "false")
     e.readOnly = true
-    try equal(try b.act(1, ["act": "write", "from": 0, "to": 1, "rev": e.document.revision, "text": "别的", "pick": false]), "false")
+    try equal(try b.act(1, ["act": "write", "from": 0, "to": 1, "rev": e.document.revision, "text": "别的"]), "false")
     try equal(e.document.string, was)
   }
   check("tools: written into the cell it was asked in") {
@@ -91,7 +88,7 @@ func registerToolsTests() {
     e.bars.menuAsked?(.link)
     let t = b.told("ask")!
     try equal(t["words"] as? String, "甲乙")
-    try equal(try b.act(1, ["act": "write", "from": 2, "to": 4, "rev": t["rev"] as! Int, "text": "[[题|甲乙]]", "pick": false]), "true")
+    try equal(try b.act(1, ["act": "write", "from": 2, "to": 4, "rev": t["rev"] as! Int, "text": "[[题|甲乙]]"]), "true")
     try expect(e.document.string.contains("题") && e.document.parsed.blocks.count == 1 && e.tables.active?.place.column == 0, e.document.string)
   }
   check("tools: what comes back goes to the cell it was asked in, wherever one is by then") {
@@ -104,7 +101,7 @@ func registerToolsTests() {
       let rev = b.told("ask")!["rev"] as! Int
       e.text.go(to)
       try expect(e.text.caret.cell != CellPlace(table: 0, row: 0, column: 0) && e.document.revision == rev, "elsewhere")
-      try equal(try b.act(1, ["act": "write", "from": 2, "to": 4, "rev": rev, "text": "[[题|甲乙]]", "pick": false]), "true")
+      try equal(try b.act(1, ["act": "write", "from": 2, "to": 4, "rev": rev, "text": "[[题|甲乙]]"]), "true")
       try equal(e.document.string, text.replacingOccurrences(of: "甲乙", with: "[[题\\|甲乙]]"))
     }
     // words nobody asked about
@@ -112,19 +109,19 @@ func registerToolsTests() {
     try b.show(text, at: 0)
     e.text.go(Place(selection: NSRange(location: 2, length: 2), cell: CellPlace(table: 0, row: 0, column: 0)))
     e.bars.menuAsked?(.link)
-    try equal(try b.act(1, ["act": "write", "from": 7, "to": 8, "rev": b.told("ask")!["rev"] as! Int, "text": "别的", "pick": false]), "false")
+    try equal(try b.act(1, ["act": "write", "from": 7, "to": 8, "rev": b.told("ask")!["rev"] as! Int, "text": "别的"]), "false")
     try equal(e.document.string, text)
   }
   check("tools: what is being composed goes in before anything is written, and moves the words on") {
     let b = Bridge(), e = b.h.editor
     func compose(_ s: String) { e.text.setMarkedText(s, selectedRange: NSRange(location: s.utf16.count, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0)) }
     try b.show("甲乙丙丁", at: 2, 1)
-    e.bars.menuAsked?(.polish)
+    e.bars.menuAsked?(.link)
     let t = b.told("ask")!
     e.text.go(Place(selection: NSRange(location: 0, length: 0)))
     compose("ni")
     try expect(e.pending && e.document.revision == t["rev"] as! Int, "not composing")
-    try equal(try b.act(1, ["act": "write", "from": 2, "to": 3, "rev": t["rev"] as! Int, "text": "新", "pick": false]), "false")
+    try equal(try b.act(1, ["act": "write", "from": 2, "to": 3, "rev": t["rev"] as! Int, "text": "新"]), "false")
     try equal(e.document.string, "ni甲乙丙丁")
     // asked while composing: about the text with that in it
     e.text.go(Place(selection: NSRange(location: 0, length: 0)))
@@ -132,14 +129,14 @@ func registerToolsTests() {
     e.bars.menuAsked?(.icons)
     let u = b.told("ask")!
     try equal([u["from"] as? Int, u["rev"] as? Int], [3, e.document.revision])
-    try equal(try b.act(1, ["act": "write", "from": 3, "to": 3, "rev": u["rev"] as! Int, "text": "新", "pick": false]), "true")
+    try equal(try b.act(1, ["act": "write", "from": 3, "to": 3, "rev": u["rev"] as! Int, "text": "新"]), "true")
     try equal(e.document.string, "hao新ni甲乙丙丁")
   }
   check("tools: the bar over the words isn't in the picture of a box that was asked for") {
     func look(_ mode: String) throws -> Bridge {
       let b = Bridge()
       try b.show("甲乙丙丁\n\n戊己\n\n庚", at: 6, 2)
-      try b.act(1, ["act": "bar", "mode": mode, "assist": true])
+      try b.act(1, ["act": "bar", "mode": mode])
       b.window.makeFirstResponder(b.h.editor.text)
       b.h.editor.bars.now()
       return b
@@ -147,7 +144,7 @@ func registerToolsTests() {
     func cover(_ b: Bridge) -> String { let s = editorCover(b.p, 1, true)!; defer { editorFree(s) }; return String(cString: s) }
     func turn() { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     let plain = cover(try look("none"))
-    for ask in [MenuAsk.link, .clip, .polish] {
+    for ask in [MenuAsk.link, .clip] {
       let b = try look("select"), bars = b.h.editor.bars
       try expect(bars.floating != nil, "no bar to begin with")
       bars.menuAsked?(ask)

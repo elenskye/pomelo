@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { reducedMotion } from "@/shared/hand";
-import { CheckCircle2, Circle, Pencil, Plus, Sparkles, Tags, X } from "@/shared/icons";
+import { CheckCircle2, Circle, Pencil, Plus, Tags, X } from "@/shared/icons";
 import { moduleById } from "@/app/modules";
-import { errorText, useToast } from "@/shared/feedback";
+import { useToast } from "@/shared/feedback";
 import { useKinds, UNCATEGORIZED, type Kind } from "@/shared/kinds/api";
 import { KindManager } from "@/shared/kinds/KindManager";
 import { NameDialog } from "@/shared/NameDialog";
@@ -25,7 +25,6 @@ import {
 import { ItemPanel } from "./ItemPanel";
 import { TripDialog } from "./TripDialog";
 import { usePageContext } from "@/app/pageContext";
-import { IdeaList, assistApi, useAssistOn, type ItemIdea } from "@/modules/youzi/Assist";
 
 type Tab = "trips" | "templates";
 
@@ -305,22 +304,6 @@ export default function PackingPage() {
       />
     );
 
-  // 柚子: what this trip may have forgotten (picked ones are added in one undoable step)
-  const assistOn = useAssistOn();
-  const [ideas, setIdeas] = useState<{ tripId: number; items: ItemIdea[] } | null>(null);
-  const [thinking, setThinking] = useState(false);
-  const kindLabel = (id: number | null) => kinds.find((k) => k.id === id)?.name ?? null;
-  const findMissing = async (t: Trip) => {
-    setThinking(true);
-    try {
-      setIdeas({ tripId: t.id, items: await assistApi.tripMissing(t.id) });
-    } catch (e) {
-      toast(errorText(e), "error");
-    } finally {
-      setThinking(false);
-    }
-  };
-
   const tripView = (t: Trip) => (
     <section className="flex min-w-0 flex-1 flex-col">
       <div className="flex shrink-0 items-start justify-between gap-4 pb-3">
@@ -338,42 +321,11 @@ export default function PackingPage() {
           </p>
         </div>
         <div className="flex shrink-0 gap-2">
-          {assistOn && (
-            <Button variant="ghost" disabled={thinking} onClick={() => void findMissing(t)}>
-              <Sparkles size={14} /> {thinking ? "正在想…" : "可能漏了什么"}
-            </Button>
-          )}
           <Button variant="primary" onClick={() => void panel.request("new")}>
             <Plus size={14} /> 添加物品
           </Button>
         </div>
       </div>
-      {ideas?.tripId === t.id && (
-        <div className="shrink-0 pb-3">
-          <IdeaList
-            items={ideas.items}
-            label={(it) => (
-              <>
-                {it.name}
-                {kindLabel(it.kindId) && <span className="text-muted-foreground"> · {kindLabel(it.kindId)}</span>}
-              </>
-            )}
-            busy={mut.addTripItems.isPending}
-            onAdd={(picked) =>
-              mut.addTripItems.mutate(
-                { tripId: t.id, items: picked.map((it) => ({ name: it.name, kindId: it.kindId })) },
-                {
-                  onSuccess: () => {
-                    setIdeas(null);
-                    toast(`加上了 ${picked.length} 件`);
-                  },
-                },
-              )
-            }
-            onCancel={() => setIdeas(null)}
-          />
-        </div>
-      )}
       {items.length > 0 && (
         <div className="flex shrink-0 items-center gap-3 pb-3">
           <Segmented

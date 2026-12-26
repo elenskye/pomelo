@@ -30,7 +30,7 @@ pub struct Task {
     pub period: Option<Period>,
     /// Repeat: occurrences done before logging started.
     pub done_before: i64,
-    /// The note it was made from (念念不忘 转成待办 / 柚子转为待办).
+    /// The note it was made from (念念不忘 转成待办).
     pub from_note: Option<i64>,
     /// Derived (`enrich`): repeat = occurrences done, checkin = days checked, progress = amount this period.
     pub count: i64,

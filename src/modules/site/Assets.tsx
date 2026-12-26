@@ -1,11 +1,10 @@
 // 资源库: every image and document the site's content uses (public/assets/…, each registered). 图片 · 文档 with
 // their sizes, a 没在用 mark on those nothing refers to; 添加… (or dropped files) adds to the library (big images
-// shrunk); a click opens the panel (Alt / 文档说明 with 润色, 用途); 删除 first lists where it is used (the site's own
+// shrunk); a click opens the panel (Alt / 文档说明, 用途); 删除 first lists where it is used (the site's own
 // scan), then asks (an unused file may go too). Files put in the folder by hand: 登记 registers them.
 import { useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Plus } from "@/shared/icons";
-import { Polish } from "@/modules/youzi/Assist";
 import { askDiscard, unsaved, useLeaveGuard } from "@/app/leave";
 import { useDropTarget } from "@/shared/attachments/target";
 import { errorText } from "@/shared/feedback";
@@ -83,9 +82,7 @@ function EntryPanel(props: { entry: RegEntry; onClose: () => void; onSaved: (e: 
         </span>
       </Field>
       <Field label={e.kind === "image" ? "图片描述（Alt）" : "文档说明"}>
-        <Polish module="site" value={e.note} onChange={(note) => setE({ ...e, note })}>
-          <TextArea rows={3} value={e.note} onChange={(x) => setE({ ...e, note: x.target.value })} />
-        </Polish>
+        <TextArea rows={3} value={e.note} onChange={(x) => setE({ ...e, note: x.target.value })} />
       </Field>
       <Field label="用途">
         <TextInput value={e.usage} onChange={(x) => setE({ ...e, usage: x.target.value })} />

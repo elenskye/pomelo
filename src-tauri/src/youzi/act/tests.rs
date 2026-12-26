@@ -72,6 +72,26 @@ fn a_proposal_is_checked_but_never_written() {
     assert!(propose(&c, ADD_TASK, r#"{"due_date": "2026-10-20"}"#, "x", &today).is_err());
 }
 
+/// Values the model got wrong are left out or put right, not written as they are.
+#[test]
+fn added_values_are_checked() {
+    let c = seeded();
+    let today = "2026-10-12";
+    let entry = |args: &str| propose(&c, ADD_ENTRY, args, "", today).map(|p| patch_of(&p).clone());
+    let e = entry(r#"{"amount": "¥12.5", "currency": "港币", "day": "2026-02-30", "kind": "不存在", "flow": "支出"}"#).unwrap();
+    assert_eq!((e["amount"].as_i64(), e["currency"].as_str(), e["day"].as_str(), e.get("kindId")), (Some(1250), Some("HKD"), Some(today), None));
+    assert_eq!(entry(r#"{"amount": 9, "kind": "津贴"}"#).unwrap()["flow"], "in"); // an income 分类 means income
+    let work = |args: &str| patch_of(&propose(&c, ADD_WORK, args, "", today).unwrap()).clone();
+    let w = work(r#"{"kind": "book", "title": "《沙丘》", "rating": 9, "year": "公元前", "status": "想读"}"#);
+    assert_eq!((w["title"].as_str(), w["status"].as_str(), w.get("rating"), w.get("finishedYear")), (Some("沙丘"), Some("todo"), None, None));
+    assert_eq!(work(r#"{"kind": "film", "title": "沙丘", "status": "看完", "rating": 4}"#)["finishedYear"], "2026"); // finished, no year: this one
+    assert!(work(r#"{"kind": "film", "title": "沙丘", "status": "todo", "year": "2026"}"#).get("finishedYear").is_none()); // a year only once finished
+    let task = |args: &str| patch_of(&propose(&c, ADD_TASK, args, "", today).unwrap()).clone();
+    let t = task(r#"{"title": "x", "start_date": "2026-11-01", "due_date": "2026-10-20"}"#);
+    assert_eq!((t.get("startDate"), t["dueDate"].as_str()), (None, Some("2026-10-20"))); // a start after the end is dropped
+    assert_eq!(task(r#"{"title": "x", "start_date": "2026-10-13"}"#)["dueDate"], "2026-10-13"); // one day: the day it's due
+}
+
 #[test]
 fn cards_keep_their_items_and_the_rules_refuse() {
     let p = crate::youzi::store::tests::memory_db();
@@ -324,7 +344,7 @@ fn every_module_adds_and_edits_with_its_own_rules() {
 
     // 出门走走
     let (_, w) = write(&c, ADD_TRIP, r#"{"name": "东京五天", "depart_on": "x"}"#, "新出行 东京五天，下周五出发");
-    assert_eq!(packing::trip(&c, w.id).unwrap().depart_on, Some(assist::date_in("下周五", &today).unwrap()));
+    assert_eq!(packing::trip(&c, w.id).unwrap().depart_on, Some(read::date_in("下周五", &today).unwrap()));
     let (p, _) = write(&c, EDIT_TRIP, r#"{"add": ["雨伞", "充电宝"]}"#, "加上雨伞、充电宝");
     assert_eq!(field(&p, "加上").after, "雨伞、充电宝");
     let (p, _) = write(&c, EDIT_TRIP, r#"{"trip": "东京", "pack": ["雨伞", "护照"], "add": ["雨伞"]}"#, "装好了雨伞");

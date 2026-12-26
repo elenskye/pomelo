@@ -6,8 +6,8 @@
 //! - 联网搜索: 柚子 writes the search words itself; the SKILL.md keeps private content out of them.
 //! - Results are numbered web sources (cite.rs) saved with the run; their 「查了」 entries go along with
 //!   later questions (data::WEB is never private).
-//! - Elsewhere (`work`): 补全 and 一句话填好 of a book / film, and a 新书影 柚子 proposes, take the
-//!   creator / country / 类型 from the lookup when the skill is on.
+//! - Elsewhere (`work`): a 新书影 柚子 proposes takes the creator / country / 类型 from the lookup when
+//!   the skill is on.
 //! - v0.4.5 阶段 9: 读文件 (files.rs: the question's own files — outline, read, find) and 查知识库 (the
 //!   conversation's 知识库, knowledge.rs), on by default, offered only where there is
 //!   something to read (`Ctx`); chat.rs runs them (they need the question). Writing files is not a tool:
@@ -18,8 +18,7 @@
 //!   they write (a card), never for 定时任务; not offered when Rater is hidden.
 //! - v0.8: Excel 工具箱 (v2.1.0: the engine's excel_*, its write tools proposing into the card: drafts.rs; reads only
 //!   with a table or a 知识库, `Ctx::tables`). Word 工具箱 the same way (v2.1.0: the engine's word_*, `Ctx::docs`).
-//!   定时任务 get 联网搜索 and the file toolboxes (their cards wait
-//!   in the conversation they wrote); not the 题库 SKILLs.
+//!   定时任务 get 联网搜索 and the file toolboxes (their cards wait in the conversation they wrote); not the 题库 SKILLs.
 //! - 文本工具箱 is the engine's txt_* (Pomelo's own `pomelo_text` is gone; its old cards still show, work.rs), PDF 工具箱
 //!   changes PDFs too (pdf_edit…, drafts.rs); both offered only where there is a file of theirs (`Ctx::text`, `Ctx::pdf`).
 //! - Not a tool, ever: starting / stopping models, 芝麻开门, import / export, backups (act/).
@@ -879,9 +878,9 @@ fn works_results(which: Which, found: &[(String, Result<Option<Work>, String>)],
     answer(format!("{label} · 查到 {hits} 个"), if hits > 0 { "ok" } else { "failed" }, lines.join("\n"))
 }
 
-// ---------- elsewhere: 补全, 一句话填好, 新书影 ----------
+// ---------- elsewhere: 新书影 ----------
 
-/// A book / film looked up for a panel or a proposal, when its skill is on; None = off or not found.
+/// A book / film looked up for a proposal, when its skill is on; None = off or not found.
 pub async fn work(app: &AppHandle, module: &str, title: &str, hint: Option<&str>) -> Option<Work> {
     let st = app.state::<AppState>();
     if !st.youzi.with_db(|c| Ok(on(c, Group::Works))).unwrap_or(false) {

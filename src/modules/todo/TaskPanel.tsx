@@ -2,16 +2,14 @@
 // Root tasks can move between groups and goals; subtasks stay under their parent. Dates per type:
 // 普通 / 打卡 / 进度条 = 时间: 不设 or a 时间段; 重复 = none to enter (Rust derives each occurrence
 // from the rule and the counts), only 完成后 takes a start date. For saved tasks the type's records
-// (skip / check-in calendar / amounts) act immediately. 柚子: 润色 on 内容; a saved 普通 task can be split
-// into subtasks to pick from (「加上」 adds them as one undo step). A task made from a note links back to it.
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+// (skip / check-in calendar / amounts) act immediately. A task made from a note links back to it.
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { invoke } from "@tauri-apps/api/core";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Feather, X } from "@/shared/icons";
 import type { Note } from "@/modules/notes/api";
 import { excerpt } from "@/modules/notes/NoteBody";
-import { AssistAction, IdeaList, Polish, QuickFill, assistApi, useAssistOn, useFilled, type QuickFillResult } from "@/modules/youzi/Assist";
 import { useAttachmentsOf, type FileInfo } from "@/shared/attachments/api";
 import { AttachmentField } from "@/shared/attachments/Attachments";
 import { DateInput } from "@/shared/DateInput";
@@ -305,52 +303,6 @@ function ProgressLog(props: { task: Task }) {
   );
 }
 
-/** 柚子 splits a saved 普通 task: suggestions to pick, 「加上」 adds them under it. */
-/** 拆成子任务: the action (in 内容's label row) and, once 柚子 answered, its list (under 内容). */
-function useSplitTask(taskId: number | null) {
-  const m = useTodoMutations();
-  const toast = useToast();
-  const [ideas, setIdeas] = useState<string[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const on = useAssistOn();
-  if (!on || taskId == null) return { action: null, list: null };
-  const split = async () => {
-    setBusy(true);
-    try {
-      setIdeas(await assistApi.splitTask(taskId));
-    } catch (e) {
-      toast(errorText(e), "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const list = ideas && (
-    <IdeaList
-      items={ideas}
-      label={(t) => t}
-      busy={m.addSubtasks.isPending}
-      onAdd={(titles) =>
-        m.addSubtasks.mutate(
-          { parentId: taskId, titles },
-            {
-              onSuccess: () => {
-                setIdeas(null);
-                toast(`加上了 ${titles.length} 个子任务`);
-              },
-            },
-          )
-        }
-      onCancel={() => setIdeas(null)}
-    />
-  );
-  const action = !ideas && (
-    <AssistAction disabled={busy} onClick={() => void split()}>
-      {busy ? "正在拆…" : "拆成子任务"}
-    </AssistAction>
-  );
-  return { action, list };
-}
-
 /** 来自笔记: the note this task was made from; a click opens it in 念念不忘. */
 function FromNote(props: { id: number }) {
   const navigate = useNavigate();
@@ -414,78 +366,23 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
     };
   }, [task, props.create, props.files]);
   const [d, setD] = useFollowingDraft(initial);
-  const cur = useRef(d); // the draft as it is when a model call returns, not as it was when it started
-  cur.current = d;
   const [error, setError] = useState<string | null>(null);
   const m = useTodoMutations();
   const toast = useToast();
   const isSub = task ? task.parentId !== null : props.create?.parentId !== undefined;
-  const splitTask = useSplitTask(task && task.taskType === "normal" && d.taskType === "normal" ? task.id : null);
 
   const dirty = JSON.stringify(d) !== JSON.stringify(initial);
   useEffect(() => {
     props.onDirtyChange(dirty);
   }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const filled = useFilled<keyof Draft>();
-  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => {
-    filled.clear(k);
-    setD((x) => ({ ...x, [k]: v }));
-  };
-  // 一句话填好 (new) / 改好 (editing): every field of the card (标题、内容、类型和规则、次数、目标数量和单位、时间、
-  // 链接) and, not for a subtask, the group / goal; 改好 may empty some
-  const assistOn = useAssistOn();
-  const quick = assistOn;
-  const fill = (f: QuickFillResult) => {
-    // rules read the current draft through `next`; only the fields written go onto the draft
-    const next = { ...cur.current };
-    const keys: (keyof Draft)[] = [];
-    const written = new Set<keyof Draft>();
-    const poke = <K extends keyof Draft>(k: K, v: Draft[K]) => {
-      next[k] = v;
-      written.add(k);
-    };
-    const put = <K extends keyof Draft>(k: K, v: Draft[K]) => {
-      poke(k, v);
-      keys.push(k);
-    };
-    const daily = (r: string) => /^(daily|weekly)/.test(r);
-    if (f.title) put("title", f.title);
-    if (f.note) put("note", f.note);
-    if (f.link) put("link", f.link);
-    if (f.taskType && f.taskType !== next.taskType && !props.hasChildren) {
-      put("taskType", f.taskType);
-      if (f.taskType === "checkin" && !daily(next.rule)) poke("rule", "daily");
-    }
-    if (f.rule && (next.taskType === "repeat" || (next.taskType === "checkin" && daily(f.rule)))) put("rule", f.rule);
-    if (f.repeatTotal != null) put("repeatTotal", String(f.repeatTotal));
-    if (f.target != null) put("target", String(f.target));
-    if (f.unit) put("unit", f.unit);
-    if (f.dueDate) poke("ranged", true), poke("startDate", f.startDate ?? ""), put("dueDate", f.dueDate);
-    if (!isSub && (f.goalId != null || f.groupId != null)) {
-      const where = f.goalId != null ? `o:${f.goalId}` : `g:${f.groupId}`;
-      if (whereOptions.some((o) => o.value === where)) put("where", where);
-    }
-    for (const k of f.clear) {
-      if (k === "note" || k === "link" || k === "unit") put(k, "");
-      else if (k === "times") put("repeatTotal", "");
-      else if (k === "due_date") poke("ranged", false), poke("startDate", ""), put("dueDate", "");
-    }
-    const patch: Partial<Draft> = {};
-    written.forEach((k) => Object.assign(patch, { [k]: next[k] }));
-    setD((x) => withStart({ ...x, ...patch }));
-    filled.mark(keys);
-  };
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
   /** 完成后 starts from a date: today unless one is set. */
   const withStart = (x: Draft): Draft => (x.taskType === "repeat" && !counted(x.rule) && !x.planDate ? { ...x, planDate: today } : x);
   const setType = (v: TaskType) => {
-    filled.clear("taskType");
     setD((x) => withStart({ ...x, taskType: v, rule: v === "checkin" && !/^(daily|weekly)/.test(x.rule) ? "daily" : x.rule }));
   };
-  const setRule = (v: string) => {
-    filled.clear("rule");
-    setD((x) => withStart({ ...x, rule: v }));
-  };
+  const setRule = (v: string) => setD((x) => withStart({ ...x, rule: v }));
 
   const whereOptions = props.groups.flatMap((g) => [
     { value: `g:${g.id}`, label: g.name },
@@ -545,7 +442,7 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
           ]}
         />
         {d.ranged && (
-          <div className={filled.halo("dueDate")}>
+          <div className="w-fit">
             <RangeInput start={d.startDate} end={d.dueDate} onStart={(v) => set("startDate", v)} onEnd={(v) => set("dueDate", v)} />
           </div>
         )}
@@ -565,22 +462,18 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
           : undefined
       }
     >
-      {quick && <QuickFill module="todo" record={task?.id} onFill={fill} autoFocus={!task} />}
       <Field label="标题">
-        <TextInput autoFocus={!quick || !!task} value={d.title} onChange={(e) => set("title", e.target.value)} placeholder="必填" maxLength={500} className={filled.cls("title")} />
+        <TextInput autoFocus value={d.title} onChange={(e) => set("title", e.target.value)} placeholder="必填" maxLength={500} />
       </Field>
-      <Field label="内容" action={splitTask.action}>
-        <Polish module="todo" value={d.note} onChange={(v) => set("note", v)}>
-          <TextArea rows={4} value={d.note} onChange={(e) => set("note", e.target.value)} maxLength={5000} className={filled.cls("note")} />
-        </Polish>
-        {splitTask.list}
+      <Field label="内容">
+        <TextArea rows={4} value={d.note} onChange={(e) => set("note", e.target.value)} maxLength={5000} />
       </Field>
       {task?.fromNote != null && <FromNote id={task.fromNote} />}
       <Field label="类型">
         {props.hasChildren ? (
           <p className="text-sm">普通</p>
         ) : (
-          <div className={filled.halo("taskType")}>
+          <div className="w-fit">
             <Segmented ariaLabel="类型" value={d.taskType} onChange={setType} options={(Object.keys(TASK_TYPES) as TaskType[]).map((k) => ({ value: k, label: TASK_TYPES[k] }))} />
           </div>
         )}
@@ -589,7 +482,7 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
         {isSub ? (
           <p className="text-sm text-muted-foreground">在「{(props.parentTitle ?? props.create?.parentTitle ?? "").replace(/\*\*/g, "")}」下面</p>
         ) : (
-          <div className={filled.halo("where")}>
+          <div className="w-fit">
             <Dropdown ariaLabel="位置" value={d.where} onChange={(v) => set("where", v)} options={whereOptions} placeholder="选择分组或目标" />
           </div>
         )}
@@ -599,14 +492,14 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
       {d.taskType === "repeat" && (
         <>
           <Field label="重复">
-            <div className={filled.halo("rule")}>
+            <div className="w-fit">
               <RuleEditor value={d.rule} onChange={setRule} />
             </div>
           </Field>
           {counted(d.rule) && (
             <div className="flex gap-4">
               <Field label="一共几次">
-                <div className={filled.halo("repeatTotal")}>
+                <div className="w-fit">
                   <NumberInput label="一共几次" value={d.repeatTotal} onChange={(v) => set("repeatTotal", v)} placeholder="不限" />
                 </div>
               </Field>
@@ -654,7 +547,7 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
       {d.taskType === "checkin" && (
         <>
           <Field label="哪些天打卡">
-            <div className={filled.halo("rule")}>
+            <div className="w-fit">
               <RuleEditor checkin value={d.rule} onChange={setRule} />
             </div>
           </Field>
@@ -666,12 +559,12 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
         <>
           <div className="flex gap-4">
             <Field label="目标数量">
-              <div className={filled.halo("target")}>
+              <div className="w-fit">
                 <NumberInput label="目标数量" value={d.target} onChange={(v) => set("target", v)} placeholder="必填" />
               </div>
             </Field>
             <Field label="单位">
-              <TextInput value={d.unit} onChange={(e) => set("unit", e.target.value)} maxLength={10} className={`w-28 ${filled.cls("unit")}`} />
+              <TextInput value={d.unit} onChange={(e) => set("unit", e.target.value)} maxLength={10} className="w-28" />
             </Field>
           </div>
           {range}
@@ -683,7 +576,7 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
         </>
       )}
       <Field label="链接">
-        <TextInput value={d.link} onChange={(e) => set("link", e.target.value)} maxLength={1000} className={filled.cls("link")} />
+        <TextInput value={d.link} onChange={(e) => set("link", e.target.value)} maxLength={1000} />
       </Field>
       <AttachmentField files={d.files} onChange={(v) => set("files", v)} />
     </SidePanel>

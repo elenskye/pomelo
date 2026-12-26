@@ -61,8 +61,6 @@ const P_AGENT_FLOWS: Record<string, unknown[]> = {
   "janitor": [{"kind":"step","text":"你说一句、柚子委派，或插上硬盘自动看"},{"kind":"step","text":"带上 SKILL 和这次扫描、备份的情况"},{"kind":"step","text":"模型看名字和大小，跑只读命令"},{"kind":"again","text":"不够就再看、再搜（一条回答最多 12 轮）","back":"模型看名字和大小，跑只读命令"},{"kind":"step","text":"提议卡片：废纸篓、命令、一键清理、硬盘上改名"},{"kind":"check","ask":"路径不在，或碰到不能动的地方？","yes":"是","side":["不出卡片，告诉模型"],"join":"","no":"否"},{"kind":"check","ask":"命令含 sudo？","yes":"是","side":["只给命令，你去终端跑"],"join":"","no":"否"},{"kind":"check","ask":"碰到受保护的地方？","yes":"是","side":["标「受保护」，执行前再确认一次"],"join":"你点了才执行","no":"否"},{"kind":"step","text":"你点了才执行"},{"kind":"step","text":"规则能撤销并重扫；别的都不能撤销"}],
   "worker": [{"kind":"step","text":"柚子委派一件事，只带它和点名的材料"},{"kind":"check","ask":"已经有 3 个在做？","yes":"是","side":["排队，空出一个就开始"],"join":"开一个后台对话，用 Worker 的预设","no":"否"},{"kind":"step","text":"开一个后台对话，用 Worker 的预设"},{"kind":"step","text":"读文件、联网搜索、查柚儿园的数据（只读）"},{"kind":"again","text":"不够就再查（一条回答最多 4 轮）","back":"读文件、联网搜索、查柚儿园的数据（只读）"},{"kind":"step","text":"写结论：先说结果，再写要点和出处"},{"kind":"check","ask":"你按了停止？","yes":"是","side":["已经写的就是结论"],"join":"等主对话空下来，接回结论，柚子说一句","no":"否"},{"kind":"step","text":"等主对话空下来，接回结论，柚子说一句"}],
   "tidy": [{"kind":"step","text":"每分钟看一遍各个对话（在写的子对话跳过）"},{"kind":"step","text":"停了 30 分钟或一段太长，就分出一段"},{"kind":"step","text":"整理的模型给每段写话题和摘要（3 次不成就算了）"},{"kind":"check","ask":"段过了 7 天，或周过了 12 周？","yes":"是","side":["合成这一周、这个月的摘要"],"join":"记忆本要整理（你叫了或常驻太多）就整理","no":"否"},{"kind":"step","text":"记忆本要整理（你叫了或常驻太多）就整理"},{"kind":"step","text":"主对话的段存进向量，以后按意思找回"},{"kind":"step","text":"下次提问：最近的原文照发，更早的换成摘要"}],
-  "helper-write": [{"kind":"step","text":"你点润色、续写，或英文标题和摘要"},{"kind":"check","ask":"笔记，或加密、在废纸篓里的文章？","yes":"是","side":["不帮，直接说"],"join":"","no":"否"},{"kind":"check","ask":"这个模块不许发云端？","yes":"是","side":["不发：直接说"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次（只给这段文字和要求）"},{"kind":"check","ask":"什么都没写出？","yes":"是","side":["说没写出，请你再试"],"join":"","no":"否"},{"kind":"step","text":"只留改好的文字，你决定用不用"}],
-  "helper-fill": [{"kind":"step","text":"你点补全、拆子任务、一句话填好……"},{"kind":"check","ask":"补全书、影视，检索全查到了？","yes":"是","side":["直接填，不叫模型"],"join":"","no":"否"},{"kind":"check","ask":"这个模块不许发云端？","yes":"是","side":["不发：直接说"],"join":"","no":"否"},{"kind":"step","text":"模型回答一次，给 JSON（带上字段和类型）"},{"kind":"step","text":"逐个字段核对，对不上的丢掉"},{"kind":"check","ask":"补全或一句话填好书、影视？","yes":"是","side":["检索查到的优先"],"join":"填进面板或列出来让你挑，你保存才写","no":"否"},{"kind":"step","text":"填进面板或列出来让你挑，你保存才写"}],
 };
 /** Worker's preset (delegate.rs `WORKER_PREF`; null = 柚子现在选的). */
 export let pWorkerModel: string | null = null;
@@ -142,7 +140,7 @@ export function pHandbook() {
     pHbTool("pomelo_terms_search", "查术语", "各助手自己的", "read", { who: ["Pub2MD"] }),
     pHbTool("pomelo_page_fetch", "读网页", "各助手自己的", "read", { who: ["Pub2MD"] }),
   ];
-  const owners = ["对话", "技能", "整理", "定时任务", "今日简报", "面板帮手 · 写", "面板帮手 · 填", "Translator", "Pub2MD", "Seeker", "Rater", "Importer", "DevJanitor", "Worker", "Atlas"];
+  const owners = ["对话", "技能", "整理", "定时任务", "今日简报", "Translator", "Pub2MD", "Seeker", "Rater", "Importer", "DevJanitor", "Worker", "Atlas"];
   const prompt = (key: string, name: string, owner: string, text: string, slots: string[] = []) => ({ key, name, owner, text, editable: false, slots, part: null, default: null, changed: false, base: null });
   /** prompts.rs `edit`: `part` is the built-in part, `fixed` what the program adds after it. */
   const edit = (key: string, name: string, owner: string, part: string, fixed = "", slots: string[] = []) => {
@@ -161,10 +159,6 @@ export function pHandbook() {
     edit("tidy.week", "对话 · 合成一周", "整理", "下面是同一周里几段对话的摘要。合成一条，留下以后还用得上的。", "【整理】只输出摘要正文。"),
     prompt("schedule.note", "定时任务", "定时任务", "这是定时任务「〔任务名〕」，〔时间〕运行……"),
     edit(P_BRIEF_KEY, "今日简报", "今日简报", pBriefDefault, "最后单独一行写今天的心情，只能是这五个之一：心情：轻松 / 心情：很忙 / 心情：有好消息 / 心情：有烦心事 / 心情：一般。"),
-    edit("write.polish", "润色", "面板帮手 · 写", "把这段文字润色得通顺、自然，不改原意。", "只输出改好的文字。"),
-    edit("write.article_continue", "见字如面 · 续写", "面板帮手 · 写", "照前文的语气接着写一两段。", "只输出续写的部分。"),
-    edit("fill.quick", "一句话填好", "面板帮手 · 填", "照用户的一句话把表单填好，没说的留空。", "只输出 JSON。"),
-    edit("fill.split", "拆成子任务", "面板帮手 · 填", "把这件事拆成三到七个能直接动手的子任务。", "只输出 JSON 数组。"),
     edit("translate.system", "翻译", "Translator", "你是专业翻译。把用户发来的原文翻译成〔目标语言〕。\n- 保留原文的段落、换行和 Markdown 格式。", "- 只输出译文：不要解释，不要加引号或标题。", ["〔目标语言〕"]),
     edit("pub2md.terms", "Supervisor · 术语表", "Pub2MD", "从〔原文语言〕译成〔目标语言〕前，先挑出要统一译法的术语。", "只输出 JSON。", ["〔原文语言〕", "〔目标语言〕"]),
     edit("seeker.summary", "按 JD 改写 Summary", "Seeker", "照 JD 改写简历的 Summary：贴着 JD 的要求，只用素材里有的事实。", "只输出 Summary 正文。"),
@@ -188,8 +182,6 @@ export function pHandbook() {
     agent("worker", "Worker", [{ label: "工作", profile: worker?.name ?? null, code: worker ? pWorkerModel : null }], ["worker.system"], ["web_tavily", "pomelo_todo", "pomelo_file"]),
     agent("atlas", "Atlas", [{ label: "年度总结", profile: "Sonnet 写作" }], ["atlas.letter", "atlas.scenes"]),
     agent("tidy", "整理", [{ label: "整理", profile: "Flash 快答" }], ["tidy.segment", "tidy.week"]),
-    agent("helper-write", "写", [{ label: "写", profile: "Sonnet 写作" }], ["write.polish", "write.article_continue"]),
-    agent("helper-fill", "填", [{ label: "填", profile: null }], ["fill.quick", "fill.split"]),
   ];
   return { groups: P_HB_GROUPS, owners, tools, prompts, agents };
 }

@@ -1,7 +1,7 @@
-// A box floating by a piece of text or a button (柚子续写 / 润色, 记到念念不忘, 柚子链接…): placed after it is measured and
+// A box floating by a piece of text or a button (记到念念不忘, 柚子链接…): placed after it is measured and
 // again whenever it changes size, so it stays inside the window however long it grows — under its anchor when it fits,
 // else above it, else against the bottom edge; pushed in from the sides; never taller than the window (`.pm-float`'s
-// inner part scrolls). `useDragFit`: a card (柚子续写 / 润色, 记到念念不忘) that can also be moved by its title or any
+// inner part scrolls). `useDragFit`: a card (记到念念不忘) that can also be moved by its title or any
 // empty part of it; once moved it stays where it was put (pushed back inside the window when it or the window changes).
 import { useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
 

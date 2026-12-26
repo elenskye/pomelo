@@ -212,7 +212,7 @@ pub struct Note {
     /// 柚子链接: the articles and notes linking to it or setting it in, and the notes quoting it, newest first (links.rs).
     pub linked: Vec<super::links::Backlink>,
     pub attachments: Vec<FileInfo>,
-    /// Tasks made from it (转成待办 / 柚子转为待办), oldest first.
+    /// Tasks made from it (转成待办), oldest first.
     pub tasks: Vec<NoteTask>,
 }
 

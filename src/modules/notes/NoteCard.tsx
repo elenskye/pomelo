@@ -1,21 +1,17 @@
-// One note in the stream: time · pin · menu (编辑 / 引用 / 转成待办 / 柚子转为待办 / 置顶 / 删除), the text
+// One note in the stream: time · pin · menu (编辑 / 引用 / 转成待办 / 置顶 / 删除), the text
 // (long ones fold), its attachments, the tasks made from it, the notes it quotes and the notes quoting it.
-// Double-click edits in place. 柚子转为待办: 柚子 decides how many tasks the note holds and writes each card (内容,
-// 类型和规则, 时间, 链接, 位置…); they are listed to pick from, each with where it goes, 「加上」 adds them in one step.
+// Double-click edits in place.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Ellipsis, Footprints, Pencil, Pin, Quote, Sparkles, Trash2, X } from "@/shared/icons";
-import { IdeaList, assistApi, useAssistOn, type QuickFillResult } from "@/modules/youzi/Assist";
-import { useGoals, useGroups, useTodoMutations, type TaskPatch } from "@/modules/todo/api";
+import { ChevronDown, Ellipsis, Footprints, Pencil, Pin, Quote, Trash2, X } from "@/shared/icons";
 import type { FileInfo } from "@/shared/attachments/api";
-import { slashDate, stampTime } from "@/shared/dates";
+import { stampTime } from "@/shared/dates";
 import { AttachButton, AttachmentStrip, withFiles } from "@/shared/attachments/Attachments";
 import { useAttachTarget } from "@/shared/attachments/target";
 import { Dropdown } from "@/shared/Dropdown";
 import { DISCARD, errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button } from "@/shared/ui";
-import { NOTES_KEY, useNoteMutations, type Brief, type Note, type NoteTask } from "./api";
+import { useNoteMutations, type Brief, type Note, type NoteTask } from "./api";
 import { LiteEditor } from "@/shared/editor/LiteEditor";
 import { NoteBody } from "./NoteBody";
 import { BacklinkFold } from "@/shared/links/LinkParts";
@@ -69,108 +65,6 @@ function Folding(props: { children: ReactNode }) {
   );
 }
 
-const WEEK = "一二三四五六日";
-const UNIT: Record<string, string> = { d: "天", w: "周", m: "个月", y: "年" };
-/** A repeat / check-in rule (todo.rs `Rule`) in words. */
-function ruleWords(rule: string): string {
-  const [k, v = ""] = rule.split(":");
-  const n = parseInt(v, 10);
-  if (k === "daily") return "每天";
-  if (k === "weekly") return `每周${v.split(",").map((d) => WEEK[Number(d) - 1] ?? d).join("、")}`;
-  if (k === "monthly") return `每月 ${v.split(",").join("、")} 号`;
-  if (k === "yearly") {
-    const [md, every = "1"] = v.split("/");
-    const [m, d] = md.split("-").map(Number);
-    return `${every === "1" ? "每年" : `每 ${every} 年`} ${m} 月 ${d} 日`;
-  }
-  if (k === "every") return `每 ${n} ${v.endsWith("w") ? "周" : "天"}`;
-  if (k === "after") return `完成后隔 ${n} ${UNIT[v.slice(-1)] ?? ""}`;
-  return rule;
-}
-
-/** What a card holds besides its title, on one line. */
-function cardBits(c: QuickFillResult): string[] {
-  const type = c.taskType ?? "normal";
-  const when = c.dueDate && type !== "repeat" ? (c.startDate ? `${slashDate(c.startDate)} 到 ${slashDate(c.dueDate)}` : `截止 ${slashDate(c.dueDate)}`) : null;
-  return [
-    type === "repeat" && c.rule && `重复 · ${ruleWords(c.rule)}${c.repeatTotal ? `，共 ${c.repeatTotal} 次` : ""}`,
-    type === "checkin" && `打卡 · ${ruleWords(c.rule ?? "daily")}`,
-    type === "progress" && `进度条 · ${c.target ?? ""}${c.unit ?? ""}`,
-    when,
-    c.note && c.note.replace(/\s+/g, " "),
-    c.link,
-  ].filter((x): x is string => !!x);
-}
-
-/** 柚子转为待办: the cards 柚子 wrote, each going to its own group / goal (柚子's pick, else the first). */
-function TaskCards(props: { note: Note; cards: QuickFillResult[]; onDone: () => void }) {
-  const { data: groups = [] } = useGroups();
-  const { data: goals = [] } = useGoals();
-  const m = useTodoMutations();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const options = groups.flatMap((g) => [{ value: `g:${g.id}`, label: g.name }, ...goals.filter((o) => o.groupId === g.id && o.status === "active").map((o) => ({ value: `o:${o.id}`, label: `　${o.name}` }))]);
-  const [places, setPlaces] = useState<(string | null)[]>(() => props.cards.map((c) => (c.goalId != null ? `o:${c.goalId}` : c.groupId != null ? `g:${c.groupId}` : null)));
-  const placeOf = (i: number) => {
-    const p = places[i];
-    return p && options.some((o) => o.value === p) ? p : (options[0]?.value ?? null);
-  };
-  const patch = (c: QuickFillResult, place: string): TaskPatch => {
-    const id = Number(place.slice(2));
-    const type = c.taskType ?? "normal";
-    const dated = type !== "repeat";
-    return {
-      ...(place.startsWith("o:") ? { goalId: id } : { groupId: id, goalId: null }),
-      title: c.title ?? "",
-      note: c.note,
-      link: c.link,
-      taskType: type,
-      repeatRule: type === "repeat" || type === "checkin" ? c.rule : null,
-      repeatTotal: type === "repeat" ? c.repeatTotal : null,
-      target: type === "progress" ? c.target : null,
-      unit: type === "progress" ? c.unit : null,
-      startDate: dated ? c.startDate : null,
-      dueDate: dated ? c.dueDate : null,
-    };
-  };
-  const add = (picked: number[]) => {
-    if (!options.length) return toast("先在一步一步里建一个分组", "error");
-    m.fromNote.mutate(
-      { noteId: props.note.id, tasks: picked.map((i) => patch(props.cards[i], placeOf(i)!)) },
-      {
-        onSuccess: () => {
-          void qc.invalidateQueries({ queryKey: NOTES_KEY });
-          toast(`加上了 ${picked.length} 个待办`);
-          props.onDone();
-        },
-        onError: (e) => toast(errorText(e), "error"),
-      },
-    );
-  };
-  return (
-    <div className="mt-2">
-      <IdeaList
-        items={props.cards.map((_, i) => i)}
-        label={(i) => {
-          const c = props.cards[i];
-          const bits = cardBits(c);
-          return (
-            // the picker hangs over its line (-my) so the line stays one line tall and the checkbox sits on the title
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2">
-              <span className="min-w-0 font-medium">{c.title}</span>
-              <span className="-my-1.5"><Dropdown<string | null> ariaLabel={`「${c.title}」加到哪里`} value={placeOf(i)} onChange={(v) => setPlaces((ps) => ps.map((x, j) => (j === i ? v : x)))} options={options} menuMaxHeight={300} /></span>
-              {bits.length > 0 && <span className="block w-full text-xs text-muted-foreground">{bits.join(" · ")}</span>}
-            </span>
-          );
-        }}
-        busy={m.fromNote.isPending}
-        onAdd={add}
-        onCancel={props.onDone}
-      />
-    </div>
-  );
-}
-
 /** → 待办 rows: the tasks made from this note; a click opens one in 一步一步. */
 function MadeTasks(props: { tasks: NoteTask[] }) {
   const navigate = useNavigate();
@@ -205,19 +99,6 @@ export function NoteCard(props: {
   const toast = useToast();
   const [confirm, confirmDialog] = useConfirm();
   const [draft, setDraft] = useState<{ content: string; refs: Brief[]; files: FileInfo[] } | null>(null);
-  const assist = useAssistOn();
-  const [ideas, setIdeas] = useState<QuickFillResult[] | null>(null);
-  const [splitting, setSplitting] = useState(false);
-  const split = async () => {
-    setSplitting(true);
-    try {
-      setIdeas(await assistApi.noteTasks(n.id));
-    } catch (e) {
-      toast(errorText(e), "error");
-    } finally {
-      setSplitting(false);
-    }
-  };
   const editing = draft !== null;
   const card = useRef<HTMLElement>(null);
   const dropping = useAttachTarget(card, (fs) => setDraft((d) => d && { ...d, files: withFiles(d.files, fs) }), (e) => toast(errorText(e), "error"), editing);
@@ -261,7 +142,6 @@ export function NoteCard(props: {
     if (a === "edit") startEdit();
     else if (a === "quote") props.onQuote(n);
     else if (a === "todo") props.onToTodo?.(n);
-    else if (a === "split") void split();
     else if (a === "pin") m.update.mutate({ id: n.id, patch: { pinned: !n.pinned } }, { onError: (e) => toast(errorText(e), "error") });
     else if (a === "delete") void remove();
   };
@@ -275,7 +155,6 @@ export function NoteCard(props: {
       { label: "编辑", icon: <Pencil size={14} />, onSelect: () => act("edit") },
       { label: "引用", icon: <Quote size={14} />, onSelect: () => act("quote") },
       ...(props.onToTodo ? [{ label: "转成待办", icon: <Footprints size={14} />, onSelect: () => act("todo") }] : []),
-      ...(assist ? [{ label: "柚子转为待办", icon: <Sparkles size={14} />, onSelect: () => act("split") }] : []),
       { label: n.pinned ? "取消置顶" : "置顶", icon: <Pin size={14} />, onSelect: () => act("pin") },
       "-",
       { label: "删除", icon: <Trash2 size={14} />, onSelect: () => act("delete") },
@@ -309,7 +188,6 @@ export function NoteCard(props: {
               { value: "edit", label: "编辑" },
               { value: "quote", label: "引用" },
               ...(props.onToTodo ? [{ value: "todo", label: "转成待办" }] : []),
-              ...(assist ? [{ value: "split", label: "柚子转为待办" }] : []),
               { value: "pin", label: n.pinned ? "取消置顶" : "置顶" },
               { value: "delete", label: <span className="text-destructive">删除</span> },
             ]}
@@ -362,8 +240,6 @@ export function NoteCard(props: {
 
       {!editing && <AttachmentStrip files={n.attachments} className="mt-2" />}
       {!editing && n.tasks.length > 0 && <MadeTasks tasks={n.tasks} />}
-      {splitting && <p className="mt-2 animate-pulse text-xs text-muted-foreground">{"正在转为待办…"}</p>}
-      {ideas && <TaskCards note={n} cards={ideas} onDone={() => setIdeas(null)} />}
       {!editing && n.refs.length > 0 && (
         <div className="mt-2 space-y-0.5 border-l-2 pl-2.5">
           {n.refs.map((r) => (

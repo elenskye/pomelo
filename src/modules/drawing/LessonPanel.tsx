@@ -8,7 +8,6 @@ import { SidePanel } from "@/shared/panel";
 import type { StatusCode } from "@/shared/status";
 import { Field, Segmented, TextArea, TextInput } from "@/shared/ui";
 import { DRAWING_ORDER, DRAWING_STATUS, useDrawingMutations, type Lesson, type LessonPatch } from "./api";
-import { Polish } from "@/modules/youzi/Assist";
 
 type Draft = {
   title: string;
@@ -144,9 +143,7 @@ export function LessonPanel(props: {
         <MonthInput value={d.finishedMonth} onChange={(v) => set("finishedMonth", v)} />
       </Field>
       <Field label="备注">
-        <Polish module="drawing" value={d.note} onChange={(v) => set("note", v)}>
-          <TextArea rows={5} value={d.note} onChange={(e) => set("note", e.target.value)} />
-        </Polish>
+        <TextArea rows={5} value={d.note} onChange={(e) => set("note", e.target.value)} />
       </Field>
     </SidePanel>
   );

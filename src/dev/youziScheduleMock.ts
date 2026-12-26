@@ -166,8 +166,6 @@ const pScheduleRun = (s: PSchedule, slot?: string) => {
   };
   go();
 };
-// assist.rs QuickFill with nothing filled
-export const pQuickEmpty = { flow: null, amount: null, currency: null, day: null, kindId: null, note: null, refund: null, title: null, startDate: null, dueDate: null, groupId: null, goalId: null, taskType: null as string | null, rule: null as string | null, repeatTotal: null, target: null, unit: null, link: null as string | null, company: null, position: null, location: null, statusId: null, creator: null, country: null, status: null as string | null, rating: null as number | null, finishedYear: null, name: null, departOn: null as string | null, templateId: null, clear: [] as string[] };
 // 今日简报 (brief.rs)
 type PBriefDay = { content: string; state: "writing" | "done" | "failed"; error: string | null; modelName: string | null; leftOut: string[]; doneAt?: string };
 // brief.rs `DEFAULT_PROMPT`
@@ -178,7 +176,7 @@ export const pBriefDefault = `你是柚子，用户自己的生活记录 App「�
 - 没读到的就一个字都不要提（比如没读到笔记，就不要说笔记）。
 - 提到具体的事照抄它的名称；不要编，也不要建议用户去记录什么。
 - 最后单独一行写今天的心情，只能是这五个之一：心情：轻松 / 心情：很忙 / 心情：有好消息 / 心情：有烦心事 / 心情：一般（看今天的事多不多、有没有好消息或烦心的事；烦心事只看今天和最近一两天的；没什么特别的就写「一般」）。`;
-export const pBrief = { enabled: new URLSearchParams(location.search).get("brief") !== "off", model: null as string | null, assist: { write: "profile:sonnet-write" as string | null, fill: null as string | null }, prompt: null as string | null, writing: false, phase: null as null | "writing", days: new Map<string, PBriefDay>() };
+export const pBrief = { enabled: new URLSearchParams(location.search).get("brief") !== "off", model: null as string | null, prompt: null as string | null, writing: false, phase: null as null | "writing", days: new Map<string, PBriefDay>() };
 const pBriefOut = () => {
   const day = toYmd(new Date());
   const r = pBrief.days.get(day);

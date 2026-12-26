@@ -41,7 +41,7 @@ const createTripRow = (patch: Args, templateId: number | null) => {
   const t = createTripRow({ name: "2026 国庆 · 回家", departOn: "2026-10-01" }, home.id);
   tripItems.filter((i) => i.parentId === t.id).slice(0, 2).forEach((i) => (i.packed = true));
 }
-export const pItemHandlers = (list: "template" | "trip") => {
+const pItemHandlers = (list: "template" | "trip") => {
   const rows = () => (list === "template" ? tplItems : tripItems);
   const parentKey = list === "template" ? "templateId" : "tripId";
   const check = (p: Args) => {

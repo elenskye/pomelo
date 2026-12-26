@@ -1,13 +1,13 @@
-//! A write tool's arguments → what to propose (`Op`s). Read like 「一句话填好」 (assist.rs): names
+//! A write tool's arguments → what to propose (`Op`s). Read with read.rs: names
 //! matched to existing 分类 / 分组 / 状态 / 模板, dates worked out by Rust. An edit names its record
 //! with words (`fit`): one fits → it; several → up to `MAX` for the user to pick (newest / best
 //! first); none → an error telling the model to ask.
 
 use super::ops::{Op, Rewrite};
+use super::read::{currency_code, date, date_in, pick, text};
 use super::*;
 use crate::modules::common::{add_days, err, norm};
 use crate::modules::{articles, books, drawing, films, finance, jobs, kinds, notes, packing, todo};
-use crate::youzi::assist::{self, QuickFill};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
@@ -33,8 +33,9 @@ fn some(ops: Vec<Op>) -> Plan {
     Plan { ops: ops.into_iter().take(MAX).map(|o| (o, vec![])).collect(), more, note: None }
 }
 
-fn text(a: &Value, k: &str, max: usize) -> Option<String> {
-    assist::field(a, k, max)
+/// A module's 类型 (分类, 渠道…) by name, for `pick`.
+fn kind_names(c: &Connection, module: &str) -> Result<Vec<(i64, String)>, String> {
+    Ok(kinds::list(c, module)?.into_iter().map(|k| (k.id, k.name)).collect())
 }
 
 /// Yuan (a number or 「¥35」) → cents.
@@ -56,19 +57,14 @@ fn list(a: &Value, k: &str) -> Vec<String> {
 /// one of them, that one is Rust's reading of it (small models get 「下周五」 wrong) — unless the model
 /// gave today: in 「午饭 35，昨天打车 20」 the 午饭 is today's (tried on the real model).
 fn dates(a: &Value, keys: &[&str], question: &str, today: &str) -> Vec<Option<String>> {
-    let mut v: Vec<Option<String>> = keys.iter().map(|k| assist::date(a, k)).collect();
+    let mut v: Vec<Option<String>> = keys.iter().map(|k| date(a, k)).collect();
     let given: Vec<usize> = keys.iter().enumerate().filter(|(_, k)| a.get(**k).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())).map(|(i, _)| i).collect();
-    if let (Some(d), [i]) = (assist::date_in(question, today), given.as_slice()) {
+    if let (Some(d), [i]) = (date_in(question, today), given.as_slice()) {
         if v[*i].as_deref() != Some(today) {
             v[*i] = Some(d);
         }
     }
     v
-}
-
-fn quick(c: &Connection, module: &str, a: &Value, question: &str, today: &str) -> Result<QuickFill, String> {
-    let (_, read) = assist::quick_fields(c, module, today, false)?;
-    Ok(read(a, question))
 }
 
 /// The items `query` means: whole-name matches if any; else those containing every word; else those
@@ -111,7 +107,7 @@ pub fn plan(c: &Connection, tool: &str, a: &Value, question: &str, today: &str) 
         EDIT_TASK => edit_task(c, a, question, today),
         ADD_JOB => add_job(c, a, question, today),
         EDIT_JOB => edit_job(c, a, question, today),
-        ADD_WORK => add_work(c, a, question, today),
+        ADD_WORK => add_work(c, a, today),
         EDIT_WORK => edit_work(c, a),
         FINISH_LESSON => finish_lesson(c, a),
         ADD_TRIP => add_trip(c, a, question, today),
@@ -127,21 +123,27 @@ pub fn plan(c: &Connection, tool: &str, a: &Value, question: &str, today: &str) 
 // ---------- 钱来钱往 ----------
 
 fn add_entry(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Plan, String> {
-    let mut f = quick(c, "finance", a, question, today)?;
-    if let Some(d) = dates(a, &["day"], question, today).remove(0) {
-        f.day = Some(d);
-    }
-    let amount = f.amount.ok_or("没说金额")?;
-    // none said or used lately: like the 收支 panel, the first open account's, else CNY
-    let currency = match f.currency {
+    let amount = cents(a, "amount").filter(|n| *n > 0).ok_or("没说金额")?;
+    let kind = text(a, "kind", 20);
+    let (out_kind, in_kind) = (pick(kind.clone(), &kind_names(c, finance::OUT_KINDS)?), pick(kind, &kind_names(c, finance::IN_KINDS)?));
+    // said, else what its 分类 is, else a 支出
+    let income = match text(a, "flow", 10).as_deref() {
+        Some("in" | "收入") => true,
+        Some("out" | "支出") => false,
+        _ => in_kind.is_some() && out_kind.is_none(),
+    };
+    // none said: the one used most lately; none lately: like the 收支 panel, the first open account's, else CNY
+    let usual = || c.query_row("SELECT currency FROM fin_entries WHERE day >= date(?1, '-60 days') GROUP BY currency ORDER BY count(*) DESC LIMIT 1", [today], |r| r.get::<_, String>(0)).ok();
+    let currency = match text(a, "currency", 10).and_then(|s| currency_code(&s).map(String::from)).or_else(usual) {
         Some(c) => c,
         None => finance::accounts(c)?.into_iter().find(|x| !x.closed).map_or("CNY".into(), |x| serde_json::to_value(x.currency).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or("CNY".into())),
     };
-    let mut patch = json!({ "flow": f.flow.unwrap_or_else(|| "out".into()), "amount": amount, "currency": currency, "day": f.day.unwrap_or_else(|| today.to_string()) });
-    if let Some(k) = f.kind_id {
+    let day = dates(a, &["day"], question, today).remove(0).unwrap_or_else(|| today.to_string());
+    let mut patch = json!({ "flow": if income { "in" } else { "out" }, "amount": amount, "currency": currency, "day": day });
+    if let Some(k) = if income { in_kind } else { out_kind } {
         patch["kindId"] = json!(k);
     }
-    if let Some(n) = f.note {
+    if let Some(n) = text(a, "note", 1000) {
         patch["note"] = json!(n);
     }
     one(Op::AddEntry { patch })
@@ -160,18 +162,14 @@ fn edit_entry(c: &Connection, a: &Value, question: &str, today: &str) -> Result<
         "out" | "支出" => Ok(finance::Flow::Out),
         _ => Err("收支方向 flow 要用 in 或 out"),
     }).transpose()?;
-    let currency = if text(a, "currency", 10).is_some() {
-        let (_, read) = assist::quick_fields(c, "finance", today, true)?;
-        Some(read(a, question).currency.ok_or("币种 currency 不正确，请选 CNY/SGD/HKD/USD/JPY")?)
-    } else { None };
+    let currency = text(a, "currency", 10).map(|s| currency_code(&s).ok_or("币种 currency 不正确，请选 CNY/SGD/HKD/USD/JPY")).transpose()?;
     if amount.is_none() && kind.is_none() && day.is_none() && note.is_none() && flow.is_none() && currency.is_none() {
         return Err("没说要改成什么（金额、分类、日期、备注、方向或币种）".into());
     }
     if find.is_none() && was.is_none() && on.is_none() {
         return Err("没说是哪一笔：请问用户（哪天的、备注是什么、多少钱）".into());
     }
-    let outs: Vec<(i64, String)> = kinds::list(c, finance::OUT_KINDS)?.into_iter().map(|k| (k.id, k.name)).collect();
-    let ins: Vec<(i64, String)> = kinds::list(c, finance::IN_KINDS)?.into_iter().map(|k| (k.id, k.name)).collect();
+    let (outs, ins) = (kind_names(c, finance::OUT_KINDS)?, kind_names(c, finance::IN_KINDS)?);
     let from = on.clone().unwrap_or_else(|| add_days(today, -30));
     let to = on.as_deref().unwrap_or(today);
     let mut st = c.prepare("SELECT id, flow, kind_id, note, day FROM fin_entries WHERE day BETWEEN ?1 AND ?2 AND (?3 IS NULL OR amount = ?3) ORDER BY day DESC, id DESC").map_err(err)?;
@@ -207,7 +205,7 @@ fn edit_entry(c: &Connection, a: &Value, question: &str, today: &str) -> Result<
         if kind.as_deref() == Some("未分类") {
             patch["kindId"] = Value::Null;
         } else if let Some(k) = &kind {
-            let id = assist::pick(Some(k.clone()), names).ok_or_else(|| format!("没有适用于该收支方向的「{k}」分类，请指定正确的分类 kind"))?;
+            let id = pick(Some(k.clone()), names).ok_or_else(|| format!("没有适用于该收支方向的「{k}」分类，请指定正确的分类 kind"))?;
             patch["kindId"] = json!(id);
         } else if next_flow != old_flow && old_kind.is_some_and(|id| !names.iter().any(|x| x.0 == id)) {
             return Err("原分类不适用于新的收支方向，请同时指定新分类 kind".into());
@@ -260,8 +258,7 @@ fn span(d: Vec<Option<String>>) -> (Option<String>, Option<String>) {
 }
 
 fn add_task(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Plan, String> {
-    let f = quick(c, "todo", a, question, today)?;
-    let title = f.title.clone().ok_or("没说任务是什么")?;
+    let title = text(a, "title", 200).ok_or("没说任务是什么")?;
     let (start, due) = span(dates(a, &["start_date", "due_date"], question, today));
     let mut base = json!({ "title": title });
     if let Some(d) = start {
@@ -281,13 +278,13 @@ fn add_task(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Pl
         return Ok(some(parents.into_iter().map(|(id, _)| { let mut patch = base.clone(); patch["parentId"] = json!(id); Op::AddTask { patch } }).collect()));
     }
     // the 分组 / 目标 the model picked from the list (it knows where similar tasks are; the card
-    // shows it), else the first 分组 — not 「一句话填好」's mention rule, which has an open panel to fall back on
+    // shows it), else the first 分组
     let goals: Vec<todo::Goal> = todo::goals(c)?.into_iter().filter(|g| g.status == todo::GoalStatus::Active).collect();
-    let goal = assist::pick(text(a, "goal", 60), &goals.iter().map(|g| (g.id, g.name.clone())).collect::<Vec<_>>()).or(f.goal_id);
+    let goal = pick(text(a, "goal", 60), &goals.iter().map(|g| (g.id, g.name.clone())).collect::<Vec<_>>());
     let groups: Vec<(i64, String)> = todo::groups(c)?.into_iter().map(|g| (g.id, g.name)).collect();
     let group = match goal.and_then(|id| goals.iter().find(|g| g.id == id)).map(|g| g.group_id) {
         Some(g) => g,
-        None => assist::pick(text(a, "group", 60), &groups).or(f.group_id).or(groups.first().map(|g| g.0)).ok_or("还没有分组，先在一步一步里建一个")?,
+        None => pick(text(a, "group", 60), &groups).or(groups.first().map(|g| g.0)).ok_or("还没有分组，先在一步一步里建一个")?,
     };
     base["groupId"] = json!(group);
     if let Some(g) = goal {
@@ -316,12 +313,12 @@ fn edit_task(c: &Connection, a: &Value, question: &str, today: &str) -> Result<P
     }
     if let Some(g) = text(a, "goal", 60) {
         let goals: Vec<todo::Goal> = todo::goals(c)?.into_iter().filter(|x| x.status == todo::GoalStatus::Active).collect();
-        let id = assist::pick(Some(g.clone()), &goals.iter().map(|x| (x.id, x.name.clone())).collect::<Vec<_>>()).ok_or(format!("没有叫「{g}」的进行中的目标"))?;
+        let id = pick(Some(g.clone()), &goals.iter().map(|x| (x.id, x.name.clone())).collect::<Vec<_>>()).ok_or(format!("没有叫「{g}」的进行中的目标"))?;
         patch["groupId"] = json!(goals.iter().find(|x| x.id == id).map(|x| x.group_id));
         patch["goalId"] = json!(id);
     } else if let Some(g) = text(a, "group", 60) {
         let groups: Vec<(i64, String)> = todo::groups(c)?.into_iter().map(|x| (x.id, x.name)).collect();
-        let id = assist::pick(Some(g.clone()), &groups).ok_or(format!("没有叫「{g}」的分组（有：{}）", joined(groups.iter().map(|x| x.1.clone()).collect())))?;
+        let id = pick(Some(g.clone()), &groups).ok_or(format!("没有叫「{g}」的分组（有：{}）", joined(groups.iter().map(|x| x.1.clone()).collect())))?;
         patch["groupId"] = json!(id);
         patch["goalId"] = Value::Null;
     }
@@ -342,31 +339,29 @@ fn edit_task(c: &Connection, a: &Value, question: &str, today: &str) -> Result<P
 // ---------- 投石问路 ----------
 
 fn add_job(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Plan, String> {
-    let mut f = quick(c, "jobs", a, question, today)?;
+    let sts: Vec<jobs::Status> = jobs::statuses(c)?.into_iter().filter(|x| x.stage != jobs::Stage::Wish).collect();
     // a step that names no status: 「投了」 is the first one, anything else is asked again (not dropped);
     // none given but the question says 投了: the first one too
     let said = text(a, "status", 20).or_else(|| ["投了", "投递了", "已投", "刚投"].iter().any(|w| question.contains(w)).then(|| "投了".to_string()));
-    if let (None, Some(s)) = (f.status_id, said) {
-        let sts: Vec<jobs::Status> = jobs::statuses(c)?.into_iter().filter(|x| x.stage != jobs::Stage::Wish).collect();
-        f.status_id = Some(match sts.iter().find(|x| s.contains('投') && x.stage == jobs::Stage::Applied) {
+    let status = match (pick(text(a, "status", 20), &sts.iter().map(|x| (x.id, x.name.clone())).collect::<Vec<_>>()), said) {
+        (Some(id), _) => Some(id),
+        (None, Some(s)) => Some(match sts.iter().find(|x| s.contains('投') && x.stage == jobs::Stage::Applied) {
             Some(x) => x.id,
             None => return Err(format!("没有「{s}」这个状态（有：{}）", joined(sts.iter().map(|x| x.name.clone()).collect()))),
-        });
-    }
-    let mut patch = json!({ "company": f.company.clone().unwrap_or_default() });
-    for (k, v) in [("position", &f.position), ("location", &f.location)] {
-        if let Some(v) = v {
+        }),
+        (None, None) => None,
+    };
+    let mut patch = json!({ "company": text(a, "company", 100).unwrap_or_default() });
+    for (k, max) in [("position", 100), ("location", 50), ("note", 5000)] {
+        if let Some(v) = text(a, k, max) {
             patch[k] = json!(v);
         }
     }
-    if let Some(k) = f.kind_id {
+    if let Some(k) = pick(text(a, "channel", 20), &kind_names(c, jobs::CHANNELS)?) {
         patch["kindId"] = json!(k);
     }
-    if let Some(n) = text(a, "note", 5000) {
-        patch["note"] = json!(n);
-    }
-    if let Some(s) = f.status_id {
-        let day = dates(a, &["day"], question, today).remove(0).or(f.day).unwrap_or_else(|| today.to_string());
+    if let Some(s) = status {
+        let day = dates(a, &["day"], question, today).remove(0).unwrap_or_else(|| today.to_string());
         let mut steps: Vec<jobs::Step> = jobs::statuses(c)?
             .into_iter()
             .filter(|x| !matches!(x.stage, jobs::Stage::Wish | jobs::Stage::Closed))
@@ -395,8 +390,7 @@ fn edit_job(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Pl
         }
     }
     if let Some(channel) = text(a, "channel", 20) {
-        let channels: Vec<(i64, String)> = kinds::list(c, jobs::CHANNELS)?.into_iter().map(|k| (k.id, k.name)).collect();
-        let id = assist::pick(Some(channel.clone()), &channels).ok_or_else(|| format!("没有叫「{channel}」的渠道"))?;
+        let id = pick(Some(channel.clone()), &kind_names(c, jobs::CHANNELS)?).ok_or_else(|| format!("没有叫「{channel}」的渠道"))?;
         base["kindId"] = json!(id);
     }
     if let Some(n) = new_note {
@@ -410,7 +404,7 @@ fn edit_job(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Pl
     }
     let sts: Vec<(i64, String)> = jobs::statuses(c)?.into_iter().filter(|x| x.stage != jobs::Stage::Wish).map(|x| (x.id, x.name)).collect();
     let step = match &status {
-        Some(s) => Some(assist::pick(Some(s.clone()), &sts).ok_or(format!("没有「{s}」这个状态（有：{}）", joined(sts.iter().map(|x| x.1.clone()).collect())))?),
+        Some(s) => Some(pick(Some(s.clone()), &sts).ok_or(format!("没有「{s}」这个状态（有：{}）", joined(sts.iter().map(|x| x.1.clone()).collect())))?),
         None => None,
     };
     let day = dates(a, &["day"], question, today).remove(0).unwrap_or_else(|| today.to_string());
@@ -460,27 +454,44 @@ fn works(c: &Connection, module: &str) -> Result<Vec<(i64, String)>, String> {
     })
 }
 
-fn add_work(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Plan, String> {
+/// todo | doing | done.
+fn work_status(a: &Value) -> Option<&'static str> {
+    text(a, "status", 10).and_then(|s| match s.as_str() {
+        "todo" | "想读" | "想看" => Some("todo"),
+        "doing" | "在读" | "在看" => Some("doing"),
+        "done" | "读完" | "看完" | "已读" | "已看" => Some("done"),
+        _ => None,
+    })
+}
+
+/// 1–5 stars.
+fn rating(a: &Value) -> Option<i64> {
+    a.get("rating").and_then(|r| r.as_i64().or_else(|| r.as_f64().map(|f| f.round() as i64))).filter(|r| (1..=5).contains(r))
+}
+
+fn add_work(c: &Connection, a: &Value, today: &str) -> Result<Plan, String> {
     let module = work_module(a)?;
-    // the tool's `kind` is book / film, its `type` the 类型 (the reader's `kind`)
-    let mut read = a.clone();
-    read["kind"] = a.get("type").cloned().unwrap_or(Value::Null);
-    let f = quick(c, module, &read, question, today)?;
-    let title = f.title.clone().ok_or("没说名称")?;
+    let title = text(a, "title", 200).map(|t| t.trim_matches(['《', '》']).to_string()).ok_or("没说名称")?;
     if works(c, module)?.iter().any(|(_, t)| norm(t) == norm(&title)) {
         return Err(format!("「{title}」已经在{}里了：要改状态、星级就用 pomelo_write_work（action=edit）", if module == "books" { "摸鱼读读" } else { "好奇看看" }));
     }
     let mut patch = json!({ "title": title });
+    let status = work_status(a);
+    // a year only once finished; finished without one: this year
+    let year = match status {
+        Some("todo" | "doing") => None,
+        s => text(a, "year", 4).filter(|y| y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()) && ("1900".."2101").contains(&y.as_str())).or_else(|| (s == Some("done")).then(|| today[..4].to_string())),
+    };
     let creator = if module == "books" { "author" } else { "director" };
-    for (k, v) in [(creator, &f.creator), ("country", &f.country), ("status", &f.status), ("finishedYear", &f.finished_year)] {
+    for (k, v) in [(creator, text(a, "creator", 100)), ("country", text(a, "country", 30)), ("status", status.map(String::from)), ("finishedYear", year)] {
         if let Some(v) = v {
             patch[k] = json!(v);
         }
     }
-    if let Some(k) = f.kind_id {
+    if let Some(k) = pick(text(a, "type", 20), &kind_names(c, module)?) {
         patch["kindId"] = json!(k);
     }
-    if let Some(r) = f.rating {
+    if let Some(r) = rating(a) {
         patch["rating"] = json!(r);
     }
     one(Op::AddWork { module: module.into(), patch })
@@ -500,20 +511,13 @@ fn edit_work(c: &Connection, a: &Value) -> Result<Plan, String> {
         patch["country"] = json!(v);
     }
     if let Some(k) = text(a, "type", 20) {
-        let names: Vec<(i64, String)> = kinds::list(c, module)?.into_iter().map(|k| (k.id, k.name)).collect();
-        let id = assist::pick(Some(k.clone()), &names).ok_or_else(|| format!("没有叫「{k}」的类型"))?;
+        let id = pick(Some(k.clone()), &kind_names(c, module)?).ok_or_else(|| format!("没有叫「{k}」的类型"))?;
         patch["kindId"] = json!(id);
     }
-    let status = text(a, "status", 10).and_then(|s| match s.as_str() {
-        "todo" | "想读" | "想看" => Some("todo"),
-        "doing" | "在读" | "在看" => Some("doing"),
-        "done" | "读完" | "看完" | "已读" | "已看" => Some("done"),
-        _ => None,
-    });
-    if let Some(s) = status {
+    if let Some(s) = work_status(a) {
         patch["status"] = json!(s);
     }
-    if let Some(r) = a.get("rating").and_then(|r| r.as_i64().or_else(|| r.as_f64().map(|f| f.round() as i64))).filter(|r| (1..=5).contains(r)) {
+    if let Some(r) = rating(a) {
         patch["rating"] = json!(r);
     }
     if let Some(y) = text(a, "year", 4).filter(|y| y.len() == 4 && y.chars().all(|c| c.is_ascii_digit())) {
@@ -569,12 +573,12 @@ fn finish_lesson(c: &Connection, a: &Value) -> Result<Plan, String> {
 // ---------- 出门走走 ----------
 
 fn add_trip(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Plan, String> {
-    let f = quick(c, "packing", a, question, today)?;
-    let mut patch = json!({ "name": f.name.clone().ok_or("没说出行的名称")? });
-    if let Some(d) = dates(a, &["depart_on"], question, today).remove(0).or(f.depart_on) {
+    let mut patch = json!({ "name": text(a, "name", 100).ok_or("没说出行的名称")? });
+    if let Some(d) = dates(a, &["depart_on"], question, today).remove(0) {
         patch["departOn"] = json!(d);
     }
-    one(Op::AddTrip { patch, template: f.template_id })
+    let templates: Vec<(i64, String)> = packing::templates(c)?.into_iter().map(|t| (t.id, t.name)).collect();
+    one(Op::AddTrip { patch, template: pick(text(a, "template", 60), &templates) })
 }
 
 fn edit_trip(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Plan, String> {

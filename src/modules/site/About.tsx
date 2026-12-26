@@ -1,8 +1,7 @@
 // 关于我: 中文 · English · 并排 — 一点背景 (a few paragraphs), 时间轴 (rows: 职位 / 身份、公司 / 学校、时间段、一句话
-// 简介), 一点故事 (the body, 润色 / 按中文起草); on the right the pictures both languages share: 肖像 (the site
+// 简介), 一点故事 (the body, 按中文起草); on the right the pictures both languages share: 肖像 (the site
 // shows one at random) and 画作 / 摄影 (in order).
 import { useState } from "react";
-import { Polish } from "@/modules/youzi/Assist";
 import { useConfirm } from "@/shared/feedback";
 import { Field, QuietFields, TextArea, TextInput } from "@/shared/ui";
 import { SITE_KEY, pageApi, type About, type AboutVersion, type Entry, type Lang } from "./api";
@@ -21,9 +20,7 @@ function Timeline(props: { rows: Entry[]; set: (rows: Entry[]) => void; locked?:
                 <TextInput {...SITE_ICONS} aria-label="公司 / 学校" placeholder="公司 / 学校" value={e.org} readOnly={props.locked} onChange={(x) => props.set(replaced(props.rows, i, { org: x.target.value }))} className="py-1 text-xs" />
                 <TextInput aria-label="时间段" placeholder="时间段" value={e.period} readOnly={props.locked} onChange={(x) => props.set(replaced(props.rows, i, { period: x.target.value }))} className="py-1 text-xs" />
               </div>
-              <Polish module="site" value={e.description} onChange={(t) => props.set(replaced(props.rows, i, { description: t }))}>
-                <TextArea {...SITE_ICONS} grow aria-label="一句话简介" placeholder="一句话简介" value={e.description} readOnly={props.locked} onChange={(x) => props.set(replaced(props.rows, i, { description: x.target.value }))} className="text-xs" />
-              </Polish>
+              <TextArea {...SITE_ICONS} grow aria-label="一句话简介" placeholder="一句话简介" value={e.description} readOnly={props.locked} onChange={(x) => props.set(replaced(props.rows, i, { description: x.target.value }))} className="text-xs" />
             </div>
             {!props.locked && <RowControls i={i} n={props.rows.length} onMove={(to) => props.set(moved(props.rows, i, to))} onRemove={() => props.set(props.rows.filter((_, j) => j !== i))} vertical />}
           </div>
@@ -75,9 +72,7 @@ export function AboutPage(props: { setDirty: (d: boolean) => void; onError: (e: 
               return (
                 <div key={l} className="space-y-5">
                   <Field label="一点背景">
-                    <Polish module="site" value={v.contextIntro} onChange={(t) => setV(l)({ contextIntro: t })}>
-                      <TextArea {...SITE_ICONS} grow value={v.contextIntro} readOnly={locked} onChange={(e) => setV(l)({ contextIntro: e.target.value })} className="text-[13px]" />
-                    </Polish>
+                    <TextArea {...SITE_ICONS} grow value={v.contextIntro} readOnly={locked} onChange={(e) => setV(l)({ contextIntro: e.target.value })} className="text-[13px]" />
                   </Field>
                   <Field label="时间轴">
                     <Timeline rows={v.timeline} set={(timeline) => setV(l)({ timeline })} locked={locked} />
@@ -91,7 +86,7 @@ export function AboutPage(props: { setDirty: (d: boolean) => void; onError: (e: 
                       addImages={addTo("about")}
                       onError={props.onError}
                       locked={locked}
-                      draft={l === "en" && d.zh?.story.trim() ? <DraftAction job={english.job} mine={english.mine} onStart={() => void startDraft()} onStop={english.stop} /> : undefined}
+                      draft={l === "en" && d.zh?.story.trim() ? <DraftAction job={english.job} mine={english.mine} onStart={() => void startDraft()} onStop={english.stop} /> : langs.length === 2 ? null : undefined}
                     />
                   </Field>
                 </div>

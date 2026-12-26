@@ -13,7 +13,7 @@
 //! - 五花八门 / 循序渐进: one tool each (`pomelo_lists`, `pomelo_progress`) for every module made from
 //!   it; each made module is hidden / allowed for the cloud on its own (key "list/3"), like a module.
 //! - Tool definitions carry no user data (no names, categories, amounts).
-//! - 呦呦漫游 (HELP_ONLY): 柚子 helps in its editor (润色、补全、起草英文版) but never reads it — no tool,
+//! - 呦呦漫游 (HELP_ONLY): 柚子 drafts its English versions (assistants/site.rs) but never reads it — no tool,
 //!   only its 「发给云端」 switch (allowed by default: the site is public once published).
 //! - 见字如面: only articles.rs `readable` ones (never a locked one or the trash) are listed, read, quoted or
 //!   counted; a page with a locked / trashed one open says only its title.
@@ -82,7 +82,7 @@ pub const MODULES: &[Module] = &[
     Module { key: "bookmarks", label: "一网打尽", tool: "pomelo_bookmarks", cloud: true },
 ];
 
-/// Modules 柚子 only helps in (assist.rs), never reads: no tool, only a 「发给云端」 switch.
+/// Modules 柚子 only helps in, never reads: no tool, only a 「发给云端」 switch.
 pub const HELP_ONLY: &[Module] = &[Module { key: "site", label: "呦呦漫游", tool: "", cloud: true }, Module { key: "janitor", label: "DevJanitor", tool: "", cloud: true }];
 
 /// 钱来钱往's two parts for the cloud (keys in `data.cloud` and `cloud_allowed`, never "finance").

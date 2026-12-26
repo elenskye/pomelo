@@ -61,11 +61,6 @@ extension EditorHost {
     switch a {
     case .clip: said["what"] = "clip"
     case .link: said["what"] = "link"
-    case .polish: said["what"] = "polish"
-    case .more:
-      said["what"] = "more"
-      said["before"] = s.substring(to: NSMaxRange(r))
-      said["after"] = s.substring(from: NSMaxRange(r))
     case .icons: said["what"] = "icons"
     case .siteIcons: said["what"] = "siteIcons"
     }
@@ -79,7 +74,7 @@ extension EditorHost {
   }
   /// What a box of the page's has for the text it was opened over (`r`: in what was selected then, in the cell that was in).
   /// False: that isn't the text any more. What is composed meanwhile goes in first: it may move the words, or be over them.
-  func write(_ words: String, _ r: NSRange, _ rev: Int, pick: Bool) -> Bool {
+  func write(_ words: String, _ r: NSRange, _ rev: Int) -> Bool {
     guard !editor.readOnly, !editor.frozen, editor.finish(), editor.document.revision == rev, NSMaxRange(r) <= editor.document.text.length else { return false }
     guard let from = lent.last(where: { $0.revision == rev && NSUnionRange($0.place.selection, r) == $0.place.selection })?.place else { return false }
     let cell = from.cell
@@ -95,10 +90,6 @@ extension EditorHost {
     editor.format(.insert(words))
     editor.document.history.cut()
     guard editor.document.revision != rev else { return words == editor.document.text.substring(with: r) }
-    if pick, cell == nil {
-      let new = NSRange(location: r.location, length: words.utf16.count)
-      if NSMaxRange(new) <= editor.document.text.length, same(editor.document.text.substring(with: new), words) { editor.text.go(Place(selection: new)) }
-    }
     return true
   }
 

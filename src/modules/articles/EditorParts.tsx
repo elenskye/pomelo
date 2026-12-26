@@ -1,14 +1,11 @@
-// Editor.tsx's parts: text helpers, the format bar's button and pop-up menu, and 柚子's card (润色 / 续写).
+// Editor.tsx's parts: text helpers, the format bar's button and pop-up menu.
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { sameName, type FileInfo } from "@/shared/attachments/api";
 import { pad } from "@/shared/dates";
 import { useSideStrip } from "@/shared/editor/MdMenu";
-import { ChevronRight, Flame, Lightbulb, PenLine, Sparkles, Star, TriangleAlert } from "@/shared/icons";
+import { ChevronRight, Flame, Lightbulb, PenLine, Star, TriangleAlert } from "@/shared/icons";
 import { Tip } from "@/shared/handParts";
-import { Button } from "@/shared/ui";
-import { DiffView } from "@/modules/youzi/Assist";
-import { useDragFit, type Anchor } from "@/shared/fit";
 
 // ---------- text helpers ----------
 
@@ -124,53 +121,6 @@ export function PopMenu(props: { at: { left: number; top: number; up: boolean };
           {group.items.map(row)}
         </div>
       )}
-    </div>,
-    document.body,
-  );
-}
-
-// ---------- 柚子's card ----------
-
-export type AssistState = { mode: "polish" | "continue"; from: [number, number]; text: string; after: string; result?: string; error?: string };
-
-export function AssistCard(props: { state: AssistState; at: Anchor; onRun: () => void; onUse: (text: string) => void; onClose: () => void }) {
-  const s = props.state;
-  const working = s.result === undefined && !s.error;
-  const box = useRef<HTMLDivElement>(null);
-  const { style: place, grab } = useDragFit(box, props.at);
-  const name = s.mode === "polish" ? "柚子润色" : "柚子续写";
-  const close = useRef(props.onClose);
-  close.current = props.onClose;
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing) return;
-      e.preventDefault();
-      e.stopPropagation();
-      close.current();
-    };
-    window.addEventListener("keydown", esc, true);
-    return () => window.removeEventListener("keydown", esc, true);
-  }, []);
-  return createPortal(
-    // a hand-drawn card like the panels (.pm-float), kept in the window as the reply grows; the reply scrolls inside;
-    // dragged by its title or empty parts to see the text under it
-    <div ref={box} role="dialog" aria-label={name} className="ar-assist pm-float animate-pop-in" style={place} data-hand="card" data-seed={1547} data-amp="0.8" data-drag="" onMouseDown={grab}>
-      <p className="flex shrink-0 items-center gap-1.5 font-bold">
-        <Sparkles size={15} className="text-[var(--module-youzi)]" />
-        {name}
-      </p>
-      {(working || s.error || s.result !== undefined) && (
-        <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
-          {working && <p className="animate-pulse text-sm text-muted-foreground">{s.mode === "polish" ? "正在润色…" : "正在续写…"}</p>}
-          {s.error && <p className="text-sm text-destructive">{s.error}</p>}
-          {s.result !== undefined && (s.mode === "polish" ? <DiffView from={s.text} to={s.result} /> : <p className="selectable leading-relaxed whitespace-pre-wrap">{s.result}</p>)}
-        </div>
-      )}
-      <div className="flex shrink-0 items-center justify-end gap-2">
-        {!working && <Button variant="ghost" onClick={props.onRun}>再来一次</Button>}
-        <Button variant="ghost" onClick={props.onClose}>取消</Button>
-        {s.result !== undefined && <Button variant="primary" onClick={() => props.onUse(s.result!)}>用这段</Button>}
-      </div>
     </div>,
     document.body,
   );

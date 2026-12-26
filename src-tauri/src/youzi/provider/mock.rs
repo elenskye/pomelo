@@ -103,8 +103,6 @@ pub(super) async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options
         super::super::delegate::mock_back(last)
     } else if system.contains(super::super::delegate::WORKER_MARK) && last_msg.is_some_and(|m| m.role == "user") {
         super::super::delegate::mock_worker(last)
-    } else if system.starts_with(super::super::assist::MARK) {
-        super::super::assist::mock_reply(system, last)
     } else if system.starts_with(super::super::assistants::translate::MARK) {
         super::super::assistants::translate::mock_reply(system, last)
     } else if super::super::assistants::pub2md::prompts::is_mine(system) {

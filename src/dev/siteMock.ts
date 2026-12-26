@@ -278,7 +278,7 @@ export const workHandlers: Record<string, (a: Args) => unknown> = {
   site_preview: () => null,
 };
 
-// ---- 呦呦漫游 · 柚子 (assist.rs youzi_site_english, assistants/site.rs): the mock model
+// ---- 呦呦漫游 · 柚子 (assistants/site.rs): the mock model
 type MDraft = { slug: string | null; running: boolean; title: string; summary: string; body: string; status: string | null; error: string | null; modelName: string | null; token: number };
 const sDraft: MDraft = { slug: null, running: false, title: "", summary: "", body: "", status: null, error: null, modelName: null, token: 0 };
 const sDraftView = () => ({ ...sDraft, token: undefined });
@@ -286,12 +286,6 @@ const siteCloudCheck = () => {
   if (!pDataCloud().find((m) => m.module === "site")!.allowed) throw "呦呦漫游不发给云端。";
 };
 export const siteAssistHandlers: Record<string, (a: Args) => unknown> = {
-  youzi_site_english: async (a) => {
-    await new Promise((r) => setTimeout(r, 700));
-    siteCloudCheck();
-    if (!String(a.title).trim() && !String(a.body).trim()) throw "先写中文的标题或正文";
-    return { title: `[Mock] ${String(a.title).trim()}`, summary: "A mock summary of this piece." };
-  },
   youzi_site_draft: () => sDraftView(),
   youzi_site_draft_run: (a) => {
     if (sDraft.running) throw "正在起草另一个英文版，等它写完或先停止。";

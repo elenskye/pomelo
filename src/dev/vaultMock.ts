@@ -1,8 +1,7 @@
 // 芝麻开门 (vault): no crypto here — a known test master password and plain rows. URL:
 // `&vault=new|open` picks the start (default locked), `&touch=fail|none` how Touch ID behaves.
 import { newId, now, type Args, undoable, reorderPart } from "./mockCore";
-import { initArticles, ar } from "./articlesMock";
-import { youziArticlesMock } from "./youziArticlesMock";
+import { initArticles } from "./articlesMock";
 import { aAdd, aOf, aSet } from "./attachmentsMock";
 export type VRow = { id: number; name: string; link: string | null; username: string | null; account: string | null; password: string | null; note: string | null; categoryId: number | null; archived: boolean; createdAt: string; updatedAt: string; sortOrder: number };
 export type VCat = { id: number; name: string; sortOrder: number };
@@ -39,10 +38,6 @@ const vOpen = () => {
 };
 // 见字如面 (articlesMock.ts): its files are the attachments here, its locked ones open with the vault
 initArticles({ aAdd, aOf, aSet, vaultOpen: () => vt.open });
-youziArticlesMock.article = (id) => {
-  const r = ar.rows.find((x) => x.id === id);
-  return r && { locked: r.locked, trashed: !!r.trashedAt };
-};
 const vFields = (f: Partial<VRow>) => {
   const t = (s: unknown) => (typeof s === "string" && s.trim() ? s.trim() : null);
   if (!String(f.name ?? "").trim()) throw "名称不能为空";

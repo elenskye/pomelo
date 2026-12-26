@@ -14,14 +14,9 @@ fn tasks_made_from_notes() {
     let n = notes::create(&c, serde_json::from_value(json!({ "content": "周末\n- 交水电费\n- 给房东打电话" })).unwrap()).unwrap().id;
     let t = create_task(&c, tp(json!({ "groupId": g, "title": "周末", "note": "全文", "fromNote": n }))).unwrap();
     assert_eq!(t.from_note, Some(n));
-    let made = create_from_note(&c, n, vec![tp(json!({ "groupId": g, "title": "交水电费", "dueDate": "2026-10-20" })), tp(json!({ "groupId": g, "title": "给房东打电话", "taskType": "checkin", "repeatRule": "weekly:6", "note": "问续租" }))], "2026-10-17").unwrap();
-    assert!(made.iter().all(|x| x.from_note == Some(n) && x.parent_id.is_none()));
-    assert_eq!((made[0].due_date.as_deref(), made[1].task_type, made[1].note.as_deref()), (Some("2026-10-20"), TaskType::Checkin, Some("问续租")));
-    // one that doesn't pass the task rules stops the whole step
-    let bad = create_from_note(&c, n, vec![tp(json!({ "groupId": g, "title": "读书" })), tp(json!({ "groupId": g, "title": "跑步", "taskType": "progress" }))], "2026-10-17");
-    assert!(bad.unwrap_err().contains("目标数量"));
+    create_task(&c, tp(json!({ "groupId": g, "title": "给房东打电话", "fromNote": n }))).unwrap();
     let titles: Vec<String> = notes::get(&c, n).unwrap().tasks.into_iter().map(|x| x.title).collect();
-    assert_eq!(titles, ["周末", "交水电费", "给房东打电话"]);
+    assert_eq!(titles, ["周末", "给房东打电话"]);
     assert!(create_task(&c, tp(json!({ "groupId": g, "title": "x", "fromNote": 999 }))).unwrap_err().contains("笔记"));
     // a notes import keeps the link (same createdAt); deleting the note leaves the task unlinked
     let rec = notes::export(&c).unwrap();

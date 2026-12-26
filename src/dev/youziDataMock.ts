@@ -1,4 +1,4 @@
-// 柚子 reading Pomelo's data and proposing writes in the browser mock (Rust youzi/data.rs, youzi/act/, assist.rs).
+// 柚子 reading Pomelo's data and proposing writes in the browser mock (Rust youzi/data.rs, youzi/act/).
 // ---- lookups (youzi/data.rs, its mock_calls / mock_answer): a few views for real, the rest generic ----
 import { pky, ipc, pOnCloud, type Args, youziHandlers, type PArtifact } from "./youziMock";
 import type { Cur, FEntry } from "./financeMock";
@@ -7,7 +7,6 @@ import { pkb } from "./youziKbMock";
 import type { PItem } from "./packingMock";
 import type { TTask } from "./todoMock";
 import type { Row } from "./mockCore";
-import { pQuickEmpty } from "./youziScheduleMock";
 import { type PSetup, pWork } from "./youziBookMock";
 export type PQuery = { module: string | null; label: string; state: string; result: string; records: { module: string; kind: string; id: number; title: string; day?: string }[] };
 export const P_MODULES: [string, string, boolean][] = [
@@ -15,11 +14,6 @@ export const P_MODULES: [string, string, boolean][] = [
   ["packing", "出门走走", true], ["finance", "钱来钱往", false], ["jobs", "投石问路", true], ["notes", "念念不忘", true], ["articles", "见字如面", true],
   ["days", "来日方长", true], ["bookmarks", "一网打尽", true], ["site", "呦呦漫游", true], ["janitor", "DevJanitor", true],
 ];
-/** assist.rs mentions: two characters in a row of the name (emoji, spaces left out). */
-const mentions = (sentence: string, name: string) => {
-  const core = [...name].filter((c) => /[\p{L}\p{N}]/u.test(c));
-  return core.length === 1 ? sentence.includes(core[0]) : core.slice(1).some((c, i) => sentence.includes(core[i] + c));
-};
 /** data.rs `cloud_settings`: 钱来钱往 in two parts (资产 keeps the old switch). */
 export const pDataCloud = () => pRules(pky.dataCloud, true);
 /** data.rs `rules`: 「发给云端」 (with the help-only modules) or 「发给 MCP」 (without), same defaults. */
@@ -240,7 +234,7 @@ export const pActLabel = (tool: string, module: string, op?: POp) =>
       : tool === "pomelo_edit_work"
         ? module === "books" ? "改书" : "改影视"
         : ACTS[tool][1];
-/** assist.rs date_in: one date word (more than one: none). */
+/** act/read.rs date_in: one date word (more than one: none). */
 const pDateIn = (s: string, today: string): string | null => {
   const found: string[] = [];
   let rest = s;
@@ -382,7 +376,7 @@ const pFit = <T,>(items: T[], name: (t: T) => string, q: string): T[] => {
     .sort((a, b) => b.s - a.s || a.i - b.i)
     .map((x) => x.t);
 };
-/** assist.rs pick: the exact name, else the one name that contains it (or it contains). */
+/** act/read.rs pick: the exact name, else the one name that contains it (or it contains). */
 const pPick = (name: unknown, list: { id: number; name: string }[]): number | null => {
   const n = String(name ?? "").trim().toLowerCase();
   if (!n) return null;
@@ -939,107 +933,3 @@ export const pCardOut = (c: PCard | undefined) =>
       };
     }),
   };
-
-export const dataHandlers: Record<string, (a: Args) => unknown> = {
-  // ---- 柚子 helps in panels (assist.rs mock_reply) and the picked ones added in one step ----
-  youzi_polish: async (a) => {
-    await new Promise((r) => setTimeout(r, 700));
-    const label = P_MODULES.find((m) => m[0] === a.module)?.[1];
-    if (label && !pSends(String(a.module))) throw `${pPartLabel(String(a.module))}不发给云端。`;
-    if (!String(a.text).trim()) throw "没有可以润色的文字";
-    return `${String(a.text).trim().replace(/很/g, "非常")}（模拟润色）`;
-  },
-  youzi_fill_work: async (a) => {
-    await new Promise((r) => setTimeout(r, 600));
-    const w = pWork(String(a.module), String(a.title)); // the lookup first (assist.rs fill_work)
-    if (w) return { creator: w.creator, country: w.country, kindId: ipc.kinds.find((k) => k.module === a.module && k.name === w.kind)?.id ?? null };
-    return { creator: "模拟作者", country: "美国", kindId: ipc.kinds.find((k) => k.module === a.module)?.id ?? null };
-  },
-  youzi_fill_job: async () => {
-    await new Promise((r) => setTimeout(r, 600));
-    return { company: "模拟公司", position: "产品经理", location: "上海" };
-  },
-  youzi_split_task: async () => {
-    await new Promise((r) => setTimeout(r, 600));
-    return ["列出要做的步骤", "先做第一步", "检查一遍"];
-  },
-  /** assist.rs mock (柚子转为待办): a card per line / sentence of the note (those already made left out); what follows
-   * 「：」 is its 内容, 每天 a daily check-in, 下周X its day; the first card goes to the first group. */
-  youzi_note_tasks: async (a) => {
-    await new Promise((r) => setTimeout(r, 600));
-    const n = ipc.nt.notes.find((x) => x.id === a.noteId);
-    if (!n) throw "找不到这条笔记，可能已经被删除了";
-    const have = ipc.tTasks.filter((t) => t.fromNote === n.id).map((t) => t.title);
-    const today = ipc.mockToday();
-    const monday = addDays(today, 1 - ipc.isoWeekday(today));
-    const lines = n.content.split(/[\n；。]/).map((l) => l.trim().replace(/^(-|\d+\.)\s*/, "").replace(/(^|\s)#[^\s#]+/g, "").replace(/\*\*|==|\+\+/g, "").trim()).filter(Boolean);
-    const cards = lines
-      .map((l, i) => {
-        const [title, note = null] = l.split("：");
-        const wd = "一二三四五六日".split("").findIndex((d) => l.includes(`下周${d}`));
-        const daily = l.includes("每天");
-        return { ...pQuickEmpty, title: title.trim(), note: note?.trim() || null, taskType: daily ? "checkin" : null, rule: daily ? "daily" : null, dueDate: wd >= 0 ? addDays(monday, 7 + wd) : null, groupId: i === 0 ? (ipc.tGroups[0]?.id ?? null) : null };
-      })
-      .filter((c) => c.title && !have.includes(c.title))
-      .slice(0, 5);
-    if (!cards.length) throw "这条笔记里没看出要做的事";
-    return cards;
-  },
-  youzi_trip_missing: async () => {
-    await new Promise((r) => setTimeout(r, 600));
-    const k = ipc.kinds.find((x) => x.module === "packing")?.id ?? null;
-    return ["充电宝", "雨伞", "常用药"].map((name) => ({ name, kindId: k }));
-  },
-  /** assist.rs 一句话填好 / 改好 (`record`) with its mock rules (a 分组 only when named, as `mentions`; a number is the amount,
-   * 下周X a date, names matched; what follows 「：」 the 内容 / 备注, a word starting http the link, 每天 a daily rule). 改好
-   * writes only what it finds; 「不要链接」 empties the link. */
-  youzi_quick_fill: async (a) => {
-    await new Promise((r) => setTimeout(r, 700));
-    const t = String(a.sentence).trim();
-    if (!t) throw "先写一句话";
-    const module = String(a.module);
-    const label = P_MODULES.find((m) => m[0] === module)?.[1];
-    if (label && !pSends(module)) throw `${pPartLabel(module)}不发给云端。`;
-    const today = ipc.mockToday();
-    const monday = addDays(today, 1 - ipc.isoWeekday(today));
-    const wd = "一二三四五六日".split("").findIndex((d) => t.includes(`下周${d}`));
-    const nextWeek = wd >= 0 ? addDays(monday, 7 + wd) : null;
-    const num = t.match(/\d+(\.\d+)?/)?.[0];
-    const url = t.split(/\s+/).find((w) => w.startsWith("http")) ?? null;
-    const plain = url ? t.replace(url, "").trim() : t;
-    const [head, said = null] = plain.includes("：") ? [plain.slice(0, plain.indexOf("：")), plain.slice(plain.indexOf("：") + 1).trim() || null] : [plain, null];
-    if (a.record != null) {
-      const date = nextWeek ?? (t.includes("明天") ? addDays(today, 1) : t.includes("昨天") ? addDays(today, -1) : null);
-      const clear = /不要链接|删掉链接/.test(t) ? ["link"] : [];
-      const rating = { 五星: 5, 四星: 4, 三星: 3, 两星: 2, 一星: 1 }[t.match(/[一两三四五]星/)?.[0] ?? ""] ?? null;
-      return { ...pQuickEmpty, note: said, link: url, clear, amount: module === "finance" && num ? Math.round(Number(num) * 100) : null, day: module === "finance" ? date : null, dueDate: module === "todo" ? date : null, departOn: module === "packing" ? date : null, rating: module === "books" || module === "films" ? rating : null, status: (module === "books" || module === "films") && t.includes("完") ? "done" : null };
-    }
-    const empty = { ...pQuickEmpty, note: said, link: url };
-    if (module === "finance")
-      return {
-        ...empty,
-        flow: "out",
-        amount: num ? Math.round(Number(num) * 100) : null,
-        currency: /日元|日币|円|JPY|yen/i.test(t) ? "JPY" : t.includes("新币") ? "SGD" : t.includes("港币") ? "HKD" : t.includes("美元") ? "USD" : t.includes("人民币") || t.includes("块") ? "CNY" : null,
-        day: t.includes("昨天") ? addDays(today, -1) : today,
-        kindId: ipc.kinds.find((k) => k.module === "fin_out")?.id ?? null,
-        note: t.split(/[\d\s]/)[0] || null,
-        refund: t.includes("退款") ? true : null,
-      };
-    if (module === "todo") {
-      const daily = t.includes("每天");
-      return { ...empty, title: head.replace(/^(下周.前?|明天|今天|每天)/, "").trim(), dueDate: nextWeek ?? (t.includes("明天") ? addDays(today, 1) : null), groupId: ipc.tGroups.find((g) => mentions(t, g.name))?.id ?? null, taskType: daily ? (t.includes("打卡") ? "checkin" : "repeat") : null, rule: daily ? "daily" : null };
-    }
-    if (module === "jobs") {
-      const [first = "", location = null, channel = ""] = head.replace(/^投了/, "").split(/[，,]/);
-      const [company, position = null] = first.split("的");
-      return { ...empty, company, position, location, kindId: ipc.kinds.find((k) => k.module === "job_channel" && k.name === channel.trim())?.id ?? null, statusId: ipc.jStatusNamed("已投递").id, day: today };
-    }
-    if (module === "packing") return { ...empty, name: head.replace(/^(下周.)?去/, "").trim(), departOn: nextWeek, templateId: [...ipc.tpls].sort((x, y) => x.sortOrder - y.sortOrder)[0]?.id ?? null };
-    const done = t.includes("完");
-    const title = head.split(/[，,]/)[0].replace(/^(看完了|读完了|想读|想看)/, "").replace(/[《》]/g, "");
-    const w = pWork(module, title); // 书单 / 影单检索 (assist.rs quick_fill)
-    const looked = w ? { creator: w.creator, country: w.country, kindId: ipc.kinds.find((k) => k.module === module && k.name === w.kind)?.id ?? null } : {};
-    return { ...empty, ...looked, title, status: done ? "done" : t.startsWith("想") ? "todo" : null, rating: { 五星: 5, 四星: 4, 三星: 3, 两星: 2, 一星: 1 }[t.match(/[一两三四五]星/)?.[0] ?? ""] ?? null, finishedYear: done ? today.slice(0, 4) : null };
-  },
-};

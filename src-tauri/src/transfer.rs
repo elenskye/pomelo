@@ -607,7 +607,7 @@ mod tests {
         notes::create(&a, serde_json::from_value(json!({"content": "批注 **加粗**", "pinned": true, "refs": [first_note], "attachments": [pic]})).unwrap()).unwrap();
         notes::set_tag(&a, "读书", serde_json::from_value(json!({"pinned": true, "icon": "i:book-open"})).unwrap()).unwrap();
         // 笔记转待办: a task made from the first note (linked by its createdAt)
-        todo::create_from_note(&a, first_note, vec![serde_json::from_value(json!({"groupId": tg, "title": "整理摘抄"})).unwrap()], "2026-10-17").unwrap();
+        todo::create_task_on(&a, serde_json::from_value(json!({"groupId": tg, "title": "整理摘抄", "fromNote": first_note})).unwrap(), "2026-10-17").unwrap();
         notes::set_tag(&a, "读书/摘抄", serde_json::from_value(json!({"icon": "📖"})).unwrap()).unwrap();
         // 见字如面: one with a file and a pinned tag, one in the trash
         let art = crate::modules::articles::create(&a, serde_json::from_value(json!({"content": "# 东京\n#旅行 正文", "attachments": [pic]})).unwrap()).unwrap().id;

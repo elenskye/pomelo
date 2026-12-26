@@ -2,13 +2,13 @@
 //! English by the 翻译 assistant's pipeline (translate.rs `translate_with`) with its model, 思考 and prompt
 //! (own paragraph + keywords), Chinese → English, plus a note on the site's Markdown (image / link
 //! addresses and Markdoc tags kept). The cloud rule is 呦呦漫游's (设置 → 柚子 → 发给云端).
+//! - A work with no English version drafts only its title and summary (an empty body) for the stub.
 //! - In memory only, for the page to take into the English version (the user edits and saves): never
 //!   in youzi.db, the translate page's last result untouched. One at a time; 停止 keeps what was written.
 //! - The note on the site's Markdown is mine to change in the 手册 (prompts.rs `NOTE_KEY`).
 //! - The page polls `youzi_site_draft` while it runs and clears it once taken (`youzi_site_draft_clear`).
 
-use super::super::assist;
-use super::super::schedule;
+use super::super::{data, schedule};
 use super::translate::{self, translate_with, Update};
 use crate::AppState;
 use serde::Serialize;
@@ -65,10 +65,15 @@ fn view(app: &AppHandle) -> View {
     View { slug: g.slug.clone(), running: g.running, title: g.title.clone(), summary: g.summary.clone(), body: g.body.clone(), status: g.status.clone(), error: g.error.clone(), model_name: g.model_name.clone() }
 }
 
-/// A translated title: one line, no heading marks or quotes.
+/// A translated title: one line, no heading marks or quotes around it.
 pub fn clean_title(s: &str) -> String {
-    let line = s.trim().lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().trim_start_matches('#').trim();
-    assist::clean_text(line)
+    let mut t = s.trim().lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().trim_start_matches('#').trim();
+    for (a, b) in [("「", "」"), ("“", "”"), ("\"", "\"")] {
+        if t.starts_with(a) && t.ends_with(b) && t.chars().count() > 2 && !t[a.len()..t.len() - b.len()].contains(b) {
+            t = &t[a.len()..t.len() - b.len()];
+        }
+    }
+    t.to_string()
 }
 
 fn set(app: &AppHandle, token: u64, f: impl FnOnce(&mut Inner)) {
@@ -93,8 +98,8 @@ async fn run(app: AppHandle, token: u64, title: String, summary: String, body: S
         }
         Err(e) => return finish(&app, token, Some(e)),
     };
-    if let Err(e) = assist::check(p, &route, "site") {
-        return finish(&app, token, Some(e));
+    if !p.with_db(|c| Ok(data::cloud_allowed(c, &[]))).is_ok_and(|on| on.iter().any(|m| m == "site")) {
+        return finish(&app, token, Some("呦呦漫游不发给云端。".into()));
     }
     for (part, text) in [("标题", &title), ("摘要", &summary), ("正文", &body)] {
         if text.trim().is_empty() {
@@ -199,6 +204,7 @@ mod tests {
     fn titles_come_back_clean() {
         assert_eq!(clean_title("# A Spring Walk\n"), "A Spring Walk");
         assert_eq!(clean_title("\n“Big Fish”"), "Big Fish");
+        assert_eq!(clean_title("“Big” and “Fish”"), "“Big” and “Fish”"); // not one quoted title
         assert_eq!(clean_title("Hundred Tales: Big Fish\nextra"), "Hundred Tales: Big Fish");
     }
 
@@ -225,7 +231,7 @@ mod tests {
         }
     }
 
-    /// A real cloud model on a made-up work: 补全 (title + summary) and the English draft of a body with
+    /// A real cloud model on a made-up work: the English draft of a title and a body with
     /// a heading, image, link, list and a Markdoc tag.
     ///   POMELO_CLOUD_KEY_FILE=… [POMELO_THINK=1] cargo test real_site_draft -- --ignored --nocapture
     #[test]
@@ -235,9 +241,6 @@ mod tests {
         let Some(route) = crate::youzi::chat::tests::cloud_route(level) else { return eprintln!("needs POMELO_CLOUD_KEY_FILE") };
         let title = "春天的散步";
         let body = "## 河边\n\n沿着河边走了一圈，樱花开了一半，风里还有一点凉。**最好看**的是桥下那一段，水很清。\n\n![桥下的河水和樱花](/images/wander/spring-walk/river.jpg)\n\n- 早上七点出门\n- 带了相机和一本书\n\n{% sharedImage image=\"wander-spring-card\" /%}\n\n更多照片见[相册](https://example.com/album)。\n";
-        let t = std::time::Instant::now();
-        let english = tauri::async_runtime::block_on(assist::site_english_with(&route, &crate::youzi::cloud::Level::on(), assist::SITE_EN, title, "", body)).unwrap();
-        println!("===== 补全（{:.1}s）\n{english:?}", t.elapsed().as_secs_f64());
         let mut s = translate::Settings::default();
         (s.source, s.target, s.prompt) = ("zh".into(), "en".into(), NOTE.into());
         let t = std::time::Instant::now();

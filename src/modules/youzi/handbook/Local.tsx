@@ -1,12 +1,12 @@
 // 柚子 → 手册: 服务's 本机服务 (embedding / rerank services, the search index) and 柚子的数据 (youzi.db and its space,
-// Storage.tsx), 隐私 (发给云端: which modules' data a cloud model may get); also the 预设 pickers of 面板帮手
-// (写, 填) and 整理 that 每处的预设 (Places.tsx) shows. Keys are 设置 → API (Api.tsx), models and presets 手册 → 预设
+// Storage.tsx), 隐私 (发给云端: which modules' data a cloud model may get); also the 预设 picker of 整理
+// that 每处的预设 (Places.tsx) shows. Keys are 设置 → API (Api.tsx), models and presets 手册 → 预设
 // (Presets.tsx). Rules live in Rust.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button } from "@/shared/ui";
-import { youziApi, useYouziStatus, useRefreshStatus, type CloudData, type Helpers, type ServiceKind, type ServiceStatus } from "@/modules/youzi/api";
+import { youziApi, useYouziStatus, useRefreshStatus, type CloudData, type ServiceKind, type ServiceStatus } from "@/modules/youzi/api";
 import { IssueNotice, ProfilePicker } from "@/modules/youzi/ModelMenu";
 import { Pick } from "@/modules/youzi/SideSetup";
 import { searchApi } from "@/shared/searchApi";
@@ -111,18 +111,6 @@ function SearchIndexRow() {
       </span>
     </Row>
   );
-}
-
-const ASSIST_MODELS = ["youzi", "assistModels"];
-
-/** 面板帮手: two 预设, 写 (润色, 见字如面's 润色 and 续写, 呦呦漫游's English) and 填 (the rest); `which`: one of them. */
-export function HelperPicker(props: { which: keyof Helpers; block?: boolean }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const helpers = useQuery({ queryKey: ASSIST_MODELS, queryFn: youziApi.assistModels }).data;
-  if (!helpers) return null;
-  const set = (helper: keyof Helpers, model: string | null) => void youziApi.assistModelSet(helper, model).then((v) => qc.setQueryData(ASSIST_MODELS, v), (e) => toast(errorText(e), "error"));
-  return <ProfilePicker label={props.which === "write" ? "面板帮手 · 写" : "面板帮手 · 填"} follow="柚子现在选的" value={helpers[props.which]} onChange={(m) => set(props.which, m)} block={props.block} />;
 }
 
 /** 整理: the preset that summarises the main conversation (tidy.rs). */

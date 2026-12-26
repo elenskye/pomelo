@@ -2,7 +2,6 @@
 //! its prompts, its tools and its flow (drawn like a skill's: the steps, checks and loops its code really has), as the
 //! program has them. Nothing here is stored.
 
-use super::assist::{self, Helper};
 use super::assistants::rater::qbank;
 use super::assistants::seeker::model as seeker_model;
 use super::profiles;
@@ -26,7 +25,7 @@ pub struct Use {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Agent {
-    /// Its module id (helper-write / helper-fill for the panels' two helpers).
+    /// Its module id.
     pub id: &'static str,
     pub name: &'static str,
     pub profiles: Vec<Use>,
@@ -187,32 +186,8 @@ pub const TIDY_FLOW: &[Flow] = &[
     s("下次提问：最近的原文照发，更早的换成摘要"),
 ];
 
-const HW_ASK: &str = "模型回答一次（只给这段文字和要求）";
-/// assist.rs: 润色, 见字如面's 润色 and 续写, 呦呦漫游's English title and summary (`Helper::Write`).
-pub const WRITE_FLOW: &[Flow] = &[
-    s("你点润色、续写，或英文标题和摘要"),
-    check("笔记，或加密、在废纸篓里的文章？", "是", &["不帮，直接说"], "", "否"),
-    check("这个模块不许发云端？", "是", &["不发：直接说"], "", "否"),
-    s(HW_ASK),
-    check("什么都没写出？", "是", &["说没写出，请你再试"], "", "否"),
-    s("只留改好的文字，你决定用不用"),
-];
-
-const HF_ASK: &str = "模型回答一次，给 JSON（带上字段和类型）";
-const HF_DONE: &str = "填进面板或列出来让你挑，你保存才写";
-/// assist.rs: 补全, 贴 JD, 拆成子任务, 笔记转待办, 可能漏带的, 一句话填好 / 改好 (`Helper::Fill`).
-pub const FILL_FLOW: &[Flow] = &[
-    s("你点补全、拆子任务、一句话填好……"),
-    check("补全书、影视，检索全查到了？", "是", &["直接填，不叫模型"], "", "否"),
-    check("这个模块不许发云端？", "是", &["不发：直接说"], "", "否"),
-    s(HF_ASK),
-    s("逐个字段核对，对不上的丢掉"),
-    check("补全或一句话填好书、影视？", "是", &["检索查到的优先"], HF_DONE, "否"),
-    s(HF_DONE),
-];
-
 /// Every 子代理's flow by id (the tests check them all).
-pub const FLOWS: [(&str, &[Flow]); 11] = [
+pub const FLOWS: [(&str, &[Flow]); 9] = [
     ("translate", TRANSLATE_FLOW),
     ("pub2md", PUB2MD_FLOW),
     ("seeker", SEEKER_FLOW),
@@ -222,8 +197,6 @@ pub const FLOWS: [(&str, &[Flow]); 11] = [
     ("worker", WORKER_FLOW),
     ("atlas", super::yearly::FLOW),
     ("tidy", TIDY_FLOW),
-    ("helper-write", WRITE_FLOW),
-    ("helper-fill", FILL_FLOW),
 ];
 
 fn flow_of(id: &str) -> &'static [Flow] {
@@ -279,8 +252,6 @@ fn agents(c: &Connection, env: Env) -> Vec<Agent> {
         Agent { id: "worker", name: "Worker", profiles: vec![one("工作", super::delegate::worker_model(c))], prompts: prompts::of_owner("Worker"), tools: worker_tools(c, env), flow: flow_of("worker") },
         Agent { id: "atlas", name: "Atlas", profiles: vec![one("年度总结", yearly)], prompts: prompts::of_owner("Atlas"), tools: vec![], flow: flow_of("atlas") },
         Agent { id: "tidy", name: "整理", profiles: vec![one("整理", super::tidy::profile(c).ok())], prompts: prompts::of_owner("整理"), tools: vec![], flow: flow_of("tidy") },
-        Agent { id: "helper-write", name: "写", profiles: vec![one("写", assist::model_choice(c, Helper::Write))], prompts: prompts::of_owner("面板帮手 · 写"), tools: vec![], flow: flow_of("helper-write") },
-        Agent { id: "helper-fill", name: "填", profiles: vec![one("填", assist::model_choice(c, Helper::Fill))], prompts: prompts::of_owner("面板帮手 · 填"), tools: vec![], flow: flow_of("helper-fill") },
     ]
 }
 

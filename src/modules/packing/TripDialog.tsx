@@ -6,7 +6,6 @@ import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { DateInput } from "@/shared/DateInput";
 import { Button, Field, TextArea, TextInput } from "@/shared/ui";
 import { usePackingMutations, type Template, type Trip } from "./api";
-import { Polish, QuickFill, useAssistOn, useFilled, type QuickFillResult } from "@/modules/youzi/Assist";
 import { showDialog } from "@/shared/dialog";
 
 export function TripDialog(props: {
@@ -37,25 +36,9 @@ export function TripDialog(props: {
   const [confirm, confirmDialog] = useConfirm();
 
   const pickSource = (v: string) => {
-    filled.clear("source");
     setSource(v);
     if (!nameTouched) setName(sourceName(v));
   };
-  // 一句话填好 (new trips): 名称、出发日期、备注 and the template that fits best; 改好 (editing): 名称、出发日期、备注
-  const filled = useFilled<"name" | "departOn" | "source" | "note">();
-  const assistOn = useAssistOn();
-  const quick = assistOn;
-  const fill = (f: QuickFillResult) => {
-    const keys: ("name" | "departOn" | "source" | "note")[] = [];
-    if (!trip && f.templateId != null && templates.some((t) => t.id === f.templateId)) setSource(`t:${f.templateId}`), keys.push("source");
-    if (f.name) setName(f.name), setNameTouched(true), keys.push("name");
-    if (f.departOn) setDepartOn(f.departOn), keys.push("departOn");
-    if (f.note) setNote(f.note), keys.push("note");
-    if (f.clear.includes("depart_on")) setDepartOn(""), keys.push("departOn");
-    if (f.clear.includes("note")) setNote(""), keys.push("note");
-    filled.mark(keys);
-  };
-
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -106,10 +89,9 @@ export function TripDialog(props: {
     >
       <form onSubmit={save} className="space-y-4">
         <p className="text-base font-bold">{trip ? "编辑出行" : "新出行"}</p>
-        {quick && <QuickFill module="packing" record={trip?.id} onFill={fill} autoFocus={!trip} />}
         {!trip && (
           <Field label="清单从哪来">
-            <div className={filled.halo("source")}>
+            <div className="w-fit">
               <Dropdown
                 ariaLabel="清单从哪来"
                 value={source}
@@ -126,33 +108,28 @@ export function TripDialog(props: {
         )}
         <Field label="名称">
           <TextInput
-            autoFocus={!quick || !!trip}
+            autoFocus
             value={name}
             onChange={(e) => {
-              filled.clear("name");
               setName(e.target.value);
               setNameTouched(true);
             }}
-            className={filled.cls("name")}
           />
         </Field>
         <Field label="出发日期">
-          <div className={filled.halo("departOn")}>
+          <div className="w-fit">
             <DateInput
               clearable
               ariaLabel="出发日期"
               value={departOn}
               onChange={(v) => {
-                filled.clear("departOn");
                 setDepartOn(v);
               }}
             />
           </div>
         </Field>
         <Field label="备注">
-          <Polish module="packing" value={note} onChange={(v) => (filled.clear("note"), setNote(v))}>
-            <TextArea rows={2} value={note} onChange={(e) => (filled.clear("note"), setNote(e.target.value))} className={filled.cls("note")} />
-          </Polish>
+          <TextArea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
         {trip?.templateName && <p className="text-xs text-muted-foreground">清单来自模板「{trip.templateName}」</p>}
         {error && <p className="text-sm text-destructive">{error}</p>}

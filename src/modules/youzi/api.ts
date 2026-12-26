@@ -52,7 +52,6 @@ export type Profile = { id: string; name: string; model: string; thinking: boole
 type BillGauge = { month: string; usd: number; limit: number | null; level: "ok" | "near" | "over" };
 export type BillLine = { name: string; service: string; usd: number; yuan: number | null; calls: number; prompt: number; completion: number; cached: number; unpriced: number };
 export type Bill = { month: string; usd: number; limit: number | null; fx: number; level: BillGauge["level"]; calls: number; models: BillLine[]; profiles: BillLine[]; days: [string, number][]; months: [string, number][] };
-export type Helpers = { write: string | null; fill: string | null };
 
 export type YouziStatus = {
   mode: Mode;
@@ -378,8 +377,6 @@ export const youziApi = {
   uiSet: (key: string, value: unknown) => invoke<void>("youzi_ui_set", { key, value }),
   copy: (text: string) => invoke<void>("copy_text", { text }),
   ...scheduleApi,
-  assistModels: () => invoke<Helpers>("youzi_assist_models"),
-  assistModelSet: (helper: keyof Helpers, model: string | null) => invoke<Helpers>("youzi_assist_model_set", { helper, model }),
   confirmCard: (runId: number, picks: CardPick[]) => invoke<Card>("youzi_card_confirm", { runId, picks }),
   cancelCard: (runId: number) => invoke<Card>("youzi_card_cancel", { runId }),
   /** 开子对话: the item changed before confirming. */

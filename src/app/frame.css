@@ -195,7 +195,7 @@
 .pm-sidechat { isolation: isolate; }
 .pm-sidechat > [data-hand-painted] { background: var(--color-card); border-radius: 16px; box-shadow: var(--shadow-card); }
 .pm-sidechat.is-floating > [data-hand-painted] { box-shadow: 0 2px 4px var(--color-shadow), 0 18px 40px var(--color-shadow); }
-/* 浮在页上的手画卡（柚子续写 / 润色、记到念念不忘；src/shared/fit.ts 摆位置）：和面板一样，高不过窗口，里面那层滚 */
+/* 浮在页上的手画卡（记到念念不忘；src/shared/fit.ts 摆位置）：和面板一样，高不过窗口，里面那层滚 */
 .pm-float { position: fixed; z-index: 70; isolation: isolate; display: flex; flex-direction: column; max-height: calc(100vh - 24px); padding: 16px 20px; }
 .pm-float > [data-hand-painted] { background: var(--color-card); border-radius: 16px; box-shadow: 0 2px 4px var(--color-shadow), 0 18px 40px var(--color-shadow); }
 /* one that can be moved (fit.ts useDragFit): a hand over its title and empty parts, the usual pointer over what it holds */

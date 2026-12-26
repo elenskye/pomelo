@@ -2,15 +2,15 @@
 // 临时), lookups, cards, skills, 知识库, Translator, Pub2MD, 定时任务, 今日简报, 委派 and the 记忆本 (Rust youzi/).
 // What it reads and writes of the other modules' mock data comes from mockIpc.ts through `initYouzi`. This file: the shared
 // state (stored copies, models, keys, 预设, the bill) and the command table; the rest by domain in youziTalkMock (conversations),
-// youziMemoMock, youziDataMock (lookups, cards, 面板帮手), youziBookMock (技能, 手册), youziKbMock, youziAssistantsMock
+// youziMemoMock, youziDataMock (lookups, cards), youziBookMock (技能, 手册), youziKbMock, youziAssistantsMock
 // (Translator, Pub2MD) and youziScheduleMock (定时任务, 今日简报).
 import { pad, toYmd } from "@/shared/dates";
 import type { EditItem } from "@/modules/youzi/api";
 import { seekerMock } from "./seekerMock";
 import type { YouziDeps } from "./mockIpc";
 import { pSchedules, pBuiltinSchedules, scheduleHandlers, pBrief } from "./youziScheduleMock";
-import { type PQuery, type PCard, dataHandlers } from "./youziDataMock";
-import { pTalk, pProfileCheck, pPromptMine, P_BRIEF_KEY, talkHandlers } from "./youziTalkMock";
+import { type PQuery, type PCard } from "./youziDataMock";
+import { pTalk, pPromptMine, P_BRIEF_KEY, talkHandlers } from "./youziTalkMock";
 import { pkb, kbHandlers } from "./youziKbMock";
 import { assistantHandlers } from "./youziAssistantsMock";
 import { type PSession, type PNode, pHandbook, pSkillsOut, pMySkills, pParseSkill, P_SKILLS } from "./youziBookMock";
@@ -61,7 +61,7 @@ export const pky = {
   /** The 预设 (profiles.rs `defaults`). */
   profiles: [
     { id: "flash-max", name: "Flash Max", model: "cloud:deepseek-flash", thinking: true, effort: "max", maxInput: null, maxOutput: null, note: "日常主力，便宜、能看图。大部分功能先用它，它写得够好就说明这个功能好用。" },
-    { id: "sonnet-write", name: "Sonnet 写作", model: "cloud:claude-sonnet-5-5", thinking: true, effort: "high", maxInput: null, maxOutput: null, note: "写作要求高的地方：润色、续写、简历、年度总结。" },
+    { id: "sonnet-write", name: "Sonnet 写作", model: "cloud:claude-sonnet-5-5", thinking: true, effort: "high", maxInput: null, maxOutput: null, note: "写作要求高的地方：润色、简历、年度总结。" },
     { id: "opus-write", name: "Opus 写作", model: "cloud:claude-opus-5-5", thinking: true, effort: "high", maxInput: null, maxOutput: null, note: "写作、排版设计、去 AI 味最好的，价格是 Sonnet 的两倍。" },
     { id: "terra", name: "Terra", model: "cloud:gpt-6.1-terra", thinking: true, effort: "medium", maxInput: 272000, maxOutput: null, note: "性价比高、很稳；272K 以内不涨价。" },
     { id: "ember", name: "Ember", model: "cloud:muse-ember-1.0", thinking: true, effort: null, maxInput: 180000, maxOutput: null, note: "便宜、快、能看图，适合文件分类、改名、看图归档；180K 就压缩（200K 以上涨价）。" },
@@ -265,15 +265,6 @@ export type Emit = (e: Record<string, unknown>) => void;
 export type PSource = { n: number; kind: "record" | "passage" | "web"; module: string | null; recordKind: string | null; id: number | null; parent: number | null; day: string | null; artifactId: number | null; segment: number | null; title: string; detail: string | null; content: string; url?: string; kbSource?: number | null; kbPath?: string | null; pdfPage?: number; pdfLabel?: string; pdfRects?: [number, number, number, number][] };
 export const youziHandlers: Record<string, (a: Args) => unknown> = {
   ...scheduleHandlers,
-  // 面板帮手 (assist.rs `Helper`): 写 (unset: Sonnet 写作) and 填 (unset: 柚子现在选的)
-  youzi_assist_models: () => ({ ...pBrief.assist }),
-  youzi_assist_model_set: (a) => {
-    const model = (a.model as string | null) || null;
-    pProfileCheck(model);
-    if (a.helper !== "write" && a.helper !== "fill") throw "不认识这个帮手";
-    pBrief.assist[a.helper] = model;
-    return { ...pBrief.assist };
-  },
   youzi_prompt_save: (a) => {
     const key = a.key as string;
     const p = (pHandbook().prompts as { key: string; name: string; editable: boolean; default: string | null; slots: string[] }[]).find((x) => x.key === key);
@@ -455,5 +446,4 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
   ...memoHandlers,
   ...assistantHandlers,
   ...kbHandlers,
-  ...dataHandlers,
 };

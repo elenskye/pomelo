@@ -1,5 +1,5 @@
 // Now: 当下状态 on top (one line each in 中文 / English, its own 保存), then the months (newest first, 无英文
-// marked) and the open month's text in 中文 · English · 并排 — the body only, with 润色 and 按中文起草.
+// marked) and the open month's text in 中文 · English · 并排 — the body only, with 按中文起草.
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "@/shared/icons";
@@ -148,7 +148,7 @@ function MonthEditor(props: { month: string; view: View; setView: (v: View) => v
                 addImages={addTo("now")}
                 onError={props.onError}
                 locked={locked}
-                draft={l === "en" && d.zh?.trim() ? <DraftAction job={english.job} mine={english.mine} onStart={() => void startDraft()} onStop={english.stop} /> : undefined}
+                draft={l === "en" && d.zh?.trim() ? <DraftAction job={english.job} mine={english.mine} onStart={() => void startDraft()} onStop={english.stop} /> : langs.length === 2 ? null : undefined}
               />
             );
           })}

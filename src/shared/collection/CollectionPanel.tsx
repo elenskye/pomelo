@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Plus, Sparkles, X } from "@/shared/icons";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Plus, X } from "@/shared/icons";
 import { useFollowingDraft } from "@/shared/draft";
 import { Dropdown } from "@/shared/Dropdown";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
@@ -9,7 +9,6 @@ import { SidePanel } from "@/shared/panel";
 import { StarRating } from "@/shared/StarRating";
 import { STATUS_ORDER, type StatusCode } from "@/shared/status";
 import { Field, IconButton, Segmented, TextArea, TextInput } from "@/shared/ui";
-import { Polish, QuickFill, assistApi, useAssistOn, useFilled, type QuickFillResult } from "@/modules/youzi/Assist";
 import { BacklinkList } from "@/shared/links/LinkParts";
 import { useItemMutations } from "./api";
 import { runName, type CollectionApi, type CollectionConfig, type Item, type ItemPatch, type Reread } from "./types";
@@ -76,8 +75,6 @@ export function CollectionPanel(props: {
   const defaultKindId = kinds[0]?.id ?? null;
   const initial = useMemo(() => toDraft(item, defaultKindId, order[0]), [item, defaultKindId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [d, setD] = useFollowingDraft(initial);
-  const cur = useRef(d); // the draft as it is when a model call returns, not as it was when it started
-  cur.current = d;
   const [error, setError] = useState<string | null>(null);
   const { create, update, remove } = useItemMutations(props.api);
   const toast = useToast();
@@ -89,55 +86,7 @@ export function CollectionPanel(props: {
     props.onDirtyChange(dirty);
   }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const filled = useFilled<keyof Draft>();
-  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => {
-    filled.clear(k);
-    setD((x) => ({ ...x, [k]: v }));
-  };
-  // 柚子 补全: 作者 / 导演、国家、类型 from the name (its own knowledge) into the empty fields
-  const assistOn = useAssistOn();
-  const [filling, setFilling] = useState(false);
-  const fillIn = async () => {
-    setFilling(true);
-    try {
-      const f = await assistApi.fillWork(config.moduleId as "books" | "films" | "games", d.title);
-      const c = cur.current;
-      const patch: Partial<Draft> = {};
-      if (f.creator && !c.creator.trim()) patch.creator = f.creator;
-      if (f.country && !c.country.trim()) patch.country = f.country;
-      // a new item's kind is still the default until picked
-      if (f.kindId != null && (c.kindId === null || (isNew && c.kindId === defaultKindId))) patch.kindId = f.kindId;
-      const keys = Object.keys(patch) as (keyof Draft)[];
-      setD((x) => ({ ...x, ...patch }));
-      filled.mark(keys);
-      if (!keys.length) toast("没有能补的");
-    } catch (err) {
-      toast(errorText(err), "error");
-    } finally {
-      setFilling(false);
-    }
-  };
-  // 一句话填好 (new) / 改好 (editing): 名称、作者 / 导演、国家、类型、状态、星级、完成时间、备注 (书影 only)
-  const quick = assistOn && (config.moduleId === "books" || config.moduleId === "films");
-  const quickFill = (f: QuickFillResult) => {
-    const patch: Partial<Draft> = {};
-    if (f.title) patch.title = f.title;
-    if (f.creator) patch.creator = f.creator;
-    if (f.country) patch.country = f.country;
-    if (f.kindId != null) patch.kindId = f.kindId;
-    if (f.status) patch.status = f.status;
-    if (f.rating != null) patch.rating = f.rating;
-    if (f.finishedYear) patch.finishedYear = f.finishedYear;
-    if (f.note) patch.note = f.note;
-    for (const k of f.clear) {
-      if (k === "creator" || k === "country" || k === "note") patch[k] = "";
-      else if (k === "kind") patch.kindId = null;
-      else if (k === "rating") patch.rating = null;
-      else if (k === "year") patch.finishedYear = null;
-    }
-    setD((x) => ({ ...x, ...patch }));
-    filled.mark(Object.keys(patch) as (keyof Draft)[]);
-  };
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
   const setStatus = (status: StatusCode) =>
     setD((x) => ({
       ...x,
@@ -200,16 +149,8 @@ export function CollectionPanel(props: {
         </>
       }
     >
-      {quick && <QuickFill module={config.moduleId as "books" | "films"} record={item?.id} onFill={quickFill} autoFocus={isNew} />}
       <Field label={config.titleLabel}>
-        <div className="flex items-center gap-1.5">
-          <TextInput autoFocus={!quick || !isNew} value={d.title} onChange={(e) => set("title", e.target.value)} placeholder="必填" className={`min-w-0 flex-1 ${filled.cls("title")}`} />
-          {assistOn && d.title.trim() && (
-            <IconButton label={filling ? "正在补全…" : "补全"} disabled={filling} onClick={() => void fillIn()}>
-              <Sparkles size={15} className={filling ? "animate-pulse" : ""} />
-            </IconButton>
-          )}
-        </div>
+        <TextInput autoFocus value={d.title} onChange={(e) => set("title", e.target.value)} placeholder="必填" />
       </Field>
       {!config.noCreator && (
         <Field label={config.creatorLabel}>
@@ -217,12 +158,11 @@ export function CollectionPanel(props: {
             list={listId("creators")}
             value={d.creator}
             onChange={(e) => set("creator", e.target.value)}
-            className={filled.cls("creator")}
           />
         </Field>
       )}
       <Field label="类型">
-        <div className={filled.halo("kindId")}>
+        <div className="w-fit">
           <Dropdown
             ariaLabel="类型"
             value={d.kindId}
@@ -244,20 +184,20 @@ export function CollectionPanel(props: {
         </Field>
       )}
       <Field label="国家">
-        <TextInput list={listId("countries")} value={d.country} onChange={(e) => set("country", e.target.value)} className={filled.cls("country")} />
+        <TextInput list={listId("countries")} value={d.country} onChange={(e) => set("country", e.target.value)} />
       </Field>
       <Field label="状态">
-        <div className={filled.halo("status")}>
+        <div className="w-fit">
           <Segmented
             ariaLabel="状态"
             value={d.status}
             options={order.map((s) => ({ value: s, label: config.statusLabels[s] }))}
-            onChange={(v) => (filled.clear("status"), setStatus(v))}
+            onChange={setStatus}
           />
         </div>
       </Field>
       <Field label="尝尝咸淡">
-        <div className={filled.halo("rating")}>
+        <div className="w-fit">
           <StarRating size={20} value={d.rating} onChange={(v) => set("rating", v)} />
         </div>
       </Field>
@@ -265,7 +205,7 @@ export function CollectionPanel(props: {
         // 周目: the first time through is the 完成时间; each one after it a row (year, stars, ×)
         <Field label="完成时间">
           <div className="space-y-2">
-            <div className={`flex items-center gap-3 ${filled.halo("finishedYear")}`}>
+            <div className="flex w-fit items-center gap-3">
               <span className="w-12 shrink-0 text-sm">{runName(1)}</span>
               <YearInput value={d.finishedYear} onChange={(v) => set("finishedYear", v)} />
             </div>
@@ -292,7 +232,7 @@ export function CollectionPanel(props: {
         </Field>
       ) : (
         <Field label="完成时间">
-          <div className={filled.halo("finishedYear")}>
+          <div className="w-fit">
             <YearInput value={d.finishedYear} onChange={(v) => set("finishedYear", v)} />
           </div>
         </Field>
@@ -324,9 +264,7 @@ export function CollectionPanel(props: {
         </Field>
       )}
       <Field label="备注">
-        <Polish module={config.moduleId} value={d.note} onChange={(v) => set("note", v)}>
-          <TextArea rows={5} value={d.note} onChange={(e) => set("note", e.target.value)} className={filled.cls("note")} />
-        </Polish>
+        <TextArea rows={5} value={d.note} onChange={(e) => set("note", e.target.value)} />
       </Field>
       {item && <BacklinkList module={config.moduleId} id={item.id} />}
     </SidePanel>

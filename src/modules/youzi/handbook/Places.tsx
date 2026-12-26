@@ -13,7 +13,7 @@ import { useTranslator } from "../assistants/translator";
 import { AGENT_KEY, janitorApi } from "../assistants/janitorApi";
 import { IMPORTER_KEY, importerApi, type ImporterSettings } from "@/modules/finance/importApi";
 import { Columns } from "./Columns";
-import { HelperPicker, TidyPicker } from "./Local";
+import { TidyPicker } from "./Local";
 
 export function PlacesChapter() {
   // weights: rows plus the title
@@ -30,20 +30,6 @@ export function PlacesChapter() {
               </Row>
               <Row label="整理">
                 <TidyPicker block />
-              </Row>
-            </Section>
-          ),
-        },
-        {
-          key: "helpers",
-          weight: 4,
-          node: (
-            <Section title="帮手">
-              <Row label="写">
-                <HelperPicker which="write" block />
-              </Row>
-              <Row label="填">
-                <HelperPicker which="fill" block />
               </Row>
             </Section>
           ),
@@ -86,7 +72,7 @@ export function PlacesChapter() {
   );
 }
 
-const PICKED = ["helper-write", "helper-fill", "tidy", "worker", "translate", "janitor", "importer"];
+const PICKED = ["tidy", "worker", "translate", "janitor", "importer"];
 /** Whether a 子代理 card (or an assistant's 手册) can pick its 预设 (Atlas can't: 年度总结 is a 定时任务, saved whole). */
 export const agentPicks = (id: string) => PICKED.includes(id);
 
@@ -94,10 +80,6 @@ export const agentPicks = (id: string) => PICKED.includes(id);
  *  command, same query key). */
 export function AgentPresets(props: { id: string }) {
   switch (props.id) {
-    case "helper-write":
-      return <HelperPicker which="write" block />;
-    case "helper-fill":
-      return <HelperPicker which="fill" block />;
     case "tidy":
       return <TidyPicker block />;
     case "worker":

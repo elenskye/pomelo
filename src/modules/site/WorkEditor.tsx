@@ -2,13 +2,12 @@
 // fields on the right (类别、话题、年月、封面、画廊、slug). Saving (保存 / ⌘S) writes both files through Rust,
 // which checks they weren't changed elsewhere meanwhile. 预览 saves first, then opens the page on the
 // local site in Pomelo's preview window. Images (dropped, pasted, chosen, or reused from 资源库) are
-// copied into the work's own image folder by Rust. 柚子 helps (gone while it is hidden): 润色 the summaries,
-// image descriptions and the body (the selection, else all of it), 补全 the English stub's title and
-// summary, and 按中文起草 the English version with the 翻译 assistant's settings (Rust keeps the draft in
-// memory; this page takes it in while it is written, read-only meanwhile, then clears it).
+// copied into the work's own image folder by Rust. 柚子 (gone while it is hidden): 按中文起草 the English version with the
+// 翻译 assistant's settings, or only the title and summary while there is none (Rust keeps the draft in memory; this page
+// takes it in while it is written, read-only meanwhile, then clears it).
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AssistAction, Polish, useAssistOn, useFilled } from "@/modules/youzi/Assist";
+import { useAssistOn } from "@/modules/youzi/AssistAction";
 import { ArrowDown, ArrowUp, FileText, ImagePlus, MoreHorizontal, X } from "@/shared/icons";
 import { Dropdown } from "@/shared/Dropdown";
 import { DISCARD, errorText, useConfirm } from "@/shared/feedback";
@@ -18,7 +17,7 @@ import { useDropTarget } from "@/shared/attachments/target";
 import { Button, Field, IconButton, QuietFields, Segmented, TextArea, TextInput } from "@/shared/ui";
 import { type MdEditorHandle } from "./MdEditor";
 import { BodyField, DraftAction, GHOST, LABEL, addTo, pickFiles as pickImages, shown, stored, useEnglishDraft, type View } from "./parts";
-import { SITE_KEY, pagePath, siteAssist, siteSrc, useAssets, workApi, type Asset, type AssetKind, type GalleryItem, type Lang, type Taxonomy, type Version, type Work } from "./api";
+import { SITE_KEY, pagePath, siteSrc, useAssets, workApi, type Asset, type AssetKind, type GalleryItem, type Lang, type Taxonomy, type Version, type Work } from "./api";
 
 // ---------- 资源库 ----------
 
@@ -104,9 +103,7 @@ function GalleryDialog(props: { work: Work; onClose: () => void; onDone: (g: Gal
                 {langs.map((l) => (
                   <div key={l} className="grid grid-cols-[3.5rem_1fr] items-center gap-x-2 gap-y-1">
                     <span className="text-xs text-muted-foreground">{LABEL[l]}</span>
-                    <Polish module="site" value={l === "zh" ? g.altZh : g.altEn} onChange={(t) => set(i, l === "zh" ? { altZh: t } : { altEn: t })}>
-                      <TextInput aria-label={`图片描述（${LABEL[l]}）`} placeholder="图片描述" value={l === "zh" ? g.altZh : g.altEn} onChange={(e) => set(i, l === "zh" ? { altZh: e.target.value } : { altEn: e.target.value })} className="py-1 text-xs" />
-                    </Polish>
+                    <TextInput aria-label={`图片描述（${LABEL[l]}）`} placeholder="图片描述" value={l === "zh" ? g.altZh : g.altEn} onChange={(e) => set(i, l === "zh" ? { altZh: e.target.value } : { altEn: e.target.value })} className="py-1 text-xs" />
                     <span />
                     <TextInput aria-label={`图注（${LABEL[l]}）`} placeholder="图注" value={l === "zh" ? g.captionZh : g.captionEn} onChange={(e) => set(i, l === "zh" ? { captionZh: e.target.value } : { captionEn: e.target.value })} className="py-1 text-xs" />
                   </div>
@@ -258,9 +255,7 @@ function VersionPane(props: { lang: Lang; v: Version; set: (patch: Partial<Versi
         className="w-full bg-transparent text-[20px] font-bold outline-none placeholder:text-muted-foreground"
       />
       <Field label="摘要">
-        <Polish module="site" value={v.summary} onChange={(summary) => props.set({ summary })}>
-          <TextArea grow value={v.summary} readOnly={props.locked} onChange={(e) => props.set({ summary: e.target.value })} className="text-[13px]" />
-        </Polish>
+        <TextArea grow value={v.summary} readOnly={props.locked} onChange={(e) => props.set({ summary: e.target.value })} className="text-[13px]" />
       </Field>
       <div className="border-t pt-2">
         <BodyField lang={lang} label="正文" body={v.body} setBody={(body) => props.set({ body })} editor={props.editor} addImages={props.addImages} onError={props.onError} draft={props.draft} locked={props.locked} />
@@ -269,61 +264,20 @@ function VersionPane(props: { lang: Lang; v: Version; set: (patch: Partial<Versi
   );
 }
 
-function MissingVersion(props: { lang: Lang; zh: Version | null; setZh: (patch: Partial<Version>) => void; onCreate: () => void; busy: boolean; onError: (e: unknown) => void }) {
+function MissingVersion(props: { lang: Lang; zh: Version | null; setZh: (patch: Partial<Version>) => void; onCreate: () => void; busy: boolean; draft: ReactNode; locked: boolean }) {
   const assistOn = useAssistOn();
-  const filled = useFilled<"title" | "summary">();
-  const [filling, setFilling] = useState(false);
   const zh = props.zh;
-  const fill = async () => {
-    if (!zh) return;
-    setFilling(true);
-    try {
-      const r = await siteAssist.english(zh.title, zh.summary, zh.body);
-      props.setZh({ englishTitle: r.title ?? zh.englishTitle, englishSummary: r.summary ?? zh.englishSummary });
-      filled.mark([...(r.title ? ["title" as const] : []), ...(r.summary ? ["summary" as const] : [])]);
-    } catch (e) {
-      props.onError(e);
-    } finally {
-      setFilling(false);
-    }
-  };
   return (
     <QuietFields.Provider value>
       <div className="space-y-4 rounded-card border bg-card p-4">
         <p className="text-sm font-bold">{props.lang === "en" ? "还没有英文版" : "还没有中文版"}</p>
         {props.lang === "en" && zh && (
           <>
-            <Field
-              label="英文标题"
-              action={
-                assistOn && (
-                  <AssistAction disabled={filling} onClick={() => void fill()}>
-                    {filling ? "正在补全…" : "补全"}
-                  </AssistAction>
-                )
-              }
-            >
-              <TextInput
-                value={zh.englishTitle}
-                onChange={(e) => {
-                  filled.clear("title");
-                  props.setZh({ englishTitle: e.target.value });
-                }}
-                className={filled.cls("title")}
-              />
+            <Field label="英文标题" action={assistOn && props.draft}>
+              <TextInput value={zh.englishTitle} readOnly={props.locked} onChange={(e) => props.setZh({ englishTitle: e.target.value })} />
             </Field>
             <Field label="英文摘要">
-              <Polish module="site" value={zh.englishSummary} onChange={(t) => props.setZh({ englishSummary: t })}>
-                <TextArea
-                  grow
-                  value={zh.englishSummary}
-                  onChange={(e) => {
-                    filled.clear("summary");
-                    props.setZh({ englishSummary: e.target.value });
-                  }}
-                  className={`text-[13px] ${filled.cls("summary")}`}
-                />
-              </Polish>
+              <TextArea grow value={zh.englishSummary} readOnly={props.locked} onChange={(e) => props.setZh({ englishSummary: e.target.value })} className="text-[13px]" />
             </Field>
           </>
         )}
@@ -363,10 +317,15 @@ export function WorkEditor(props: { slug: string; taxonomy: Taxonomy; view: View
   const dirty = !!draft && !!saved && JSON.stringify(draft) !== JSON.stringify(saved);
   useEffect(() => props.setDirty(dirty), [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 按中文起草: Rust writes the English in memory; it comes into the English version as it is written
+  // 按中文起草: Rust writes the English in memory; it comes into the English version as it is written (without one: its
+  // title and summary, kept with the Chinese)
   const english = useEnglishDraft(
     props.slug,
-    (m) => setDraft((d) => (d?.en ? { ...d, en: { ...d.en, title: m.title.trim() || d.en.title, summary: m.summary || d.en.summary, body: m.body ? stored(shown(m.body)) : d.en.body } } : d)),
+    (m) =>
+      setDraft((d) => {
+        if (d?.en) return { ...d, en: { ...d.en, title: m.title.trim() || d.en.title, summary: m.summary || d.en.summary, body: m.body ? stored(shown(m.body)) : d.en.body } };
+        return d?.zh ? { ...d, zh: { ...d.zh, englishTitle: m.title.trim() || d.zh.englishTitle, englishSummary: m.summary || d.zh.englishSummary } } : d;
+      }),
     props.onError,
     !!draft,
   );
@@ -468,11 +427,13 @@ export function WorkEditor(props: { slug: string; taxonomy: Taxonomy; view: View
   };
   const startDraft = async () => {
     const { zh, en } = w;
-    if (!zh || !en) return;
+    if (!zh) return;
+    if (!en) return english.start({ ...zh, body: "" });
     if ((en.body.trim() || en.summary.trim()) && !(await confirm({ title: "换掉现在的英文版？", message: "标题、摘要和正文都会换掉。", confirmLabel: "起草" }))) return;
     await english.start(zh);
   };
   const drafting = english.drafting;
+  const draftAction = <DraftAction job={english.job} mine={english.mine} onStart={() => void startDraft()} onStop={english.stop} />;
 
   const insertBody = (lines: string[]) => {
     const lang = w[lastLang.current] && langs.includes(lastLang.current) ? lastLang.current : langs.find((l) => w[l]);
@@ -543,10 +504,10 @@ export function WorkEditor(props: { slug: string; taxonomy: Taxonomy; view: View
                   addImages={addImages}
                   onError={props.onError}
                   locked={l === "en" && drafting}
-                  draft={l === "en" && w.zh ? <DraftAction job={english.job} mine={english.mine} onStart={() => void startDraft()} onStop={english.stop} /> : undefined}
+                  draft={l === "en" && w.zh ? draftAction : langs.length === 2 ? null : undefined}
                 />
               ) : (
-                <MissingVersion key={l} lang={l} zh={w.zh} setZh={setVersion("zh")} onCreate={() => void addVersion(l)} busy={!!busy} onError={props.onError} />
+                <MissingVersion key={l} lang={l} zh={w.zh} setZh={setVersion("zh")} onCreate={() => void addVersion(l)} busy={!!busy || (l === "en" && drafting)} draft={draftAction} locked={drafting} />
               ),
             )}
           </div>

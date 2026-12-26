@@ -4,7 +4,7 @@
 //   tag of the list it's written in), the caret on the first line, and is kept once something is written besides.
 // - Format bar: always there (floating over the bottom edge of the text) or only over a selection; the pin switches.
 //   Narrow: 引用 / 代码 / 柚子链接 move into 「更多格式」 (its 提示框 opens a second strip, as the right-click list does). Right-click (in layers, bear.ts `formats`): 记到念念不忘 and
-//   柚子链接… (LinkPicker), 文字 / 段落 / 插入 / 提示框 (and 表格 in a table), 柚子's 润色 / 续写, then the two icon libraries.
+//   柚子链接… (LinkPicker), 文字 / 段落 / 插入 / 提示框 (and 表格 in a table), then the two icon libraries.
 // - Keys (Bear's; 念念不忘's where they differ; ⌘1–9 are the 页签): ⌘B ⌘I ⌘U ⌘⇧E ⌘⇧H ⌘⇧C, ⌘⇧K link, ⌘⇧L task,
 //   ⌥⌘1–6 heading, ⌥⌘0 plain. Tables: writing in them (keys, typing, the right-click list: its own, only the table's)
 //   is table.ts, sizing and sideways scrolling TableTools.tsx; a line format, a block or a picture never goes into a row.
@@ -13,7 +13,6 @@
 // - Clicks: a checkbox ticks; a fold arrow folds; a picture / formula / diagram puts the caret into its source (marks
 //   show only where the caret is: bear.ts);
 //   a link, [[link]] or #tag opens (⌘-click on the line being written); a set-in note's ↗ opens it in 念念不忘.
-// - 柚子 (useAssistOn): 润色 a selection / 续写 at the caret → a card with the proposal, applied only on 「用这段」.
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -47,7 +46,6 @@ import {
   Strikethrough,
   Underline,
 } from "@/shared/icons";
-import { useAssistOn } from "@/modules/youzi/Assist";
 import { ARTICLES_KEY, articlesApi, oneKey, whileSaving, type Article, type Link } from "./api";
 import { foundIn, linksChanged, useBacklinks, useLookup } from "@/shared/links/links";
 import { BacklinkChips, linkInsert, typingLink, useLinkSource, useOpenThing, useStickerHtml } from "@/shared/links/LinkParts";
@@ -59,7 +57,7 @@ import { CALLOUTS, HEADING, HIGHLIGHTS, LIST, bearFlavor, blocks, fencedLines, e
 import { inTable, runChange, tableEnd, tableInput, tableKey, tableOps, tableReach, type Change } from "./table";
 import { useTableTools } from "./TableTools";
 import { renderCode, renderDiagram, renderMath } from "./render";
-import { AssistCard, BarButton, CalloutIcon, PopMenu, lineAt, lineStarts, named, type AssistState, type MenuItem } from "./EditorParts";
+import { BarButton, CalloutIcon, PopMenu, lineAt, lineStarts, named, type MenuItem } from "./EditorParts";
 import "./articles.css";
 
 export type BarMode = "always" | "select";
@@ -111,7 +109,6 @@ export type EditorProps = {
 export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function ArticleEditor(props, handle) {
   const qc = useQueryClient();
   const toast = useToast();
-  const assistOn = useAssistOn();
   const live = useRef<LiveTextHandle>(null);
   const box = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -136,7 +133,6 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
   const [narrow, setNarrow] = useState(0);
   const [menu, setMenu] = useState<{ kind: "heading" | "highlight" | "more"; at: { left: number; top: number; up: boolean } } | null>(null);
   const [floatAt, setFloatAt] = useState<{ left: number; top: number } | null>(null);
-  const [assist, setAssist] = useState<(AssistState & { at: Anchor }) | null>(null);
   /** 记到念念不忘's box, 链接到…'s finder (over the words picked then). */
   const [clip, setClip] = useState<{ at: Anchor; text: string } | null>(null);
   const [linking, setLinking] = useState<{ at: Anchor; sel: [number, number] } | null>(null);
@@ -406,28 +402,6 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
     if (!ops) return null;
     return { formats: ops.map((o): Format => (o === "-" ? o : { label: o.label, act: () => run(o.run()) })), sel: pos === sel[0] ? sel : [pos, pos] };
   };
-  const askYouzi = (mode: "polish" | "continue", sel: [number, number]) => {
-    const t = current();
-    const [s, e] = sel;
-    const text = mode === "polish" ? t.slice(s, e) : t.slice(0, e);
-    const after = mode === "continue" ? t.slice(e) : "";
-    const at = selectionAnchor();
-    const state: AssistState = { mode, from: [s, e], text, after };
-    setAssist({ ...state, at });
-    runAssist(state, at);
-  };
-  const runAssist = (state: AssistState, at: Anchor) => {
-    setAssist({ ...state, result: undefined, error: undefined, at });
-    const go = async () => {
-      if (id.current === null) await saveRef.current();
-      if (id.current === null) throw new Error("先写点什么");
-      return articlesApi.assist({ id: id.current, mode: state.mode, text: state.text, after: state.after || null });
-    };
-    go().then(
-      (r) => setAssist((x) => (x && x.from === state.from ? { ...x, result: r.text } : x)),
-      (e) => setAssist((x) => (x && x.from === state.from ? { ...x, error: errorText(e) } : x)),
-    );
-  };
   // 记到念念不忘: the picked words and 「来自 [[这篇]]」 into 念念不忘's box (saved first, for the title the link names)
   const clipNote = async (sel: [number, number]) => {
     const words = current().slice(sel[0], sel[1]).trim();
@@ -445,7 +419,7 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
     live.current?.select(sel[0] + text.length); // back in the text, the caret after the link
   };
   // the right-click list's own rows (bear.ts `formats` puts them among Bear's): 记到念念不忘 and 柚子链接… on top, 公式 /
-  // 流程图 / 脚注 into 插入, the five callouts, a table's rows and columns, 柚子
+  // 流程图 / 脚注 into 插入, the five callouts, a table's rows and columns
   extra.current = () => {
     const out: Format[] = [
       { label: "公式", group: "插入", act: () => insertBlock("$$\nE = mc^2\n$$", 3) },
@@ -456,9 +430,6 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
     if (!props.readOnly) {
       out.push({ label: "记到念念不忘", lead: true, icon: <Feather size={16} />, act: (sel) => void clipNote(sel) });
       out.push({ label: "柚子链接…", lead: true, icon: <Brackets size={16} />, act: (sel) => setLinking({ at: selectionAnchor(), sel }) });
-    }
-    if (assistOn && !props.readOnly && !props.article?.locked) {
-      out.push("-", { label: "柚子润色", act: (sel) => (sel[0] === sel[1] ? toast("先选一段") : askYouzi("polish", sel)) }, { label: "柚子续写", act: (sel) => askYouzi("continue", [sel[1], sel[1]]) });
     }
     return out;
   };
@@ -875,20 +846,6 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
       {clip && <ClipBox at={clip.at} text={clip.text} onClose={() => setClip(null)} />}
       {linking && <LinkPicker at={linking.at} except={props.article ? ["articles", props.article.id] : null} onPick={(t) => linkTo(t, linking.sel)} onClose={() => setLinking(null)} />}
       {menu && <PopMenu at={menu.at} items={menuItems(menu.kind)} label={menu.kind === "heading" ? "标题" : menu.kind === "highlight" ? "高亮的颜色" : "更多格式"} onClose={() => setMenu(null)} />}
-      {assist && (
-        <AssistCard
-          state={assist}
-          at={assist.at}
-          onRun={() => runAssist(assist, assist.at)}
-          onClose={() => setAssist(null)}
-          onUse={(out) => {
-            const [s, e] = assist.from;
-            if (assist.mode === "polish") edit(s, e, out, [s, s + out.length]);
-            else edit(e, e, out, [e + out.length, e + out.length]);
-            setAssist(null);
-          }}
-        />
-      )}
     </div>
   );
 });

@@ -89,7 +89,7 @@ pub fn defaults() -> Vec<Profile> {
     };
     vec![
         p(FIRST, "Flash Max", "deepseek-flash", true, Some("max"), None, "日常主力，便宜、能看图。大部分功能先用它，它写得够好就说明这个功能好用。"),
-        p("sonnet-write", "Sonnet 写作", "claude-sonnet-5-5", true, Some("high"), None, "写作要求高的地方：润色、续写、简历、年度总结。"),
+        p("sonnet-write", "Sonnet 写作", "claude-sonnet-5-5", true, Some("high"), None, "写作要求高的地方：润色、简历、年度总结。"),
         p("opus-write", "Opus 写作", "claude-opus-5-5", true, Some("high"), None, "写作、排版设计、去 AI 味最好的，价格是 Sonnet 的两倍。"),
         p("terra", "Terra", "gpt-6.1-terra", true, Some("medium"), Some(272_000), "性价比高、很稳；272K 以内不涨价。"),
         p("ember", "Ember", "muse-ember-1.0", true, None, Some(180_000), "便宜、快、能看图，适合文件分类、改名、看图归档；180K 就压缩（200K 以上涨价）。"),

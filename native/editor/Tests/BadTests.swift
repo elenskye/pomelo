@@ -157,7 +157,7 @@ func registerBadTests() {
     for caret in big { try expect(b.load(UInt64(b.h.open + 1), text, caret: caret), "not loaded at \(caret)") }
   }
   check("bad: anything in JSON from the page") {
-    let keys = ["items", "no", "x", "y", "w", "h", "gx", "gy", "line", "icons", "edges", "mode", "assist", "from", "to", "rev", "text", "pick", "paths", "things"]
+    let keys = ["items", "no", "x", "y", "w", "h", "gx", "gy", "line", "icons", "edges", "mode", "from", "to", "rev", "text", "paths", "things"]
     let acts = ["links", "carry", "drop", "sizes", "dress", "bar", "suggested", "write", "files", "targets", "things", "", "?"]
     var g = Seeded(1228)
     let values: [Any] = [Int.min, -1, 0, 1, 2, Int.max, 1e300, -1e300, 0.5, "", "字", "always", "/没有/\u{0}a", "字\r\n\u{0}# 题", true, NSNull(), [Any](), [String: Any](), ["title": "字", "module": "notes", "id": Int.max, "insert": "[["], ["to": "文", "gone": true, "hint": "\u{0}"]]

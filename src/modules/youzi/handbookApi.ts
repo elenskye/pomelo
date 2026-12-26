@@ -53,7 +53,7 @@ export type HandbookPrompt = {
   base: string | null;
 };
 export type HandbookAgent = {
-  /** A module id (translate…) or helper-write / helper-fill. */
+  /** A module id (translate…). */
   id: string;
   name: string;
   /** Where each 预设 is used; profile: its name, code: as stored (profile:<id>); null = 柚子现在选的. */

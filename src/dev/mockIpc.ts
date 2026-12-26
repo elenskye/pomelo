@@ -9,7 +9,6 @@ import type { SeekerWorkspace } from "@/modules/youzi/assistants/seekerApi";
 import { atlasHandlers } from "./atlasMock";
 import { bm, bookmarkHandlers } from "./bookmarksMock";
 import { ar, articleHandlers } from "./articlesMock";
-import { youziArticlesHandlers } from "./youziArticlesMock";
 import { seekerMock } from "./seekerMock";
 import { initYouzi, pky, youziHandlers } from "./youziMock";
 import { pChatSearch } from "./youziScheduleMock";
@@ -18,7 +17,7 @@ import { pMemo } from "./youziMemoMock";
 // the modules below make their sample data as they load, in this order (it fixes the ids)
 import { type Row, itemsUsing, newId, now, kindId, colls, kinds, type Args, settings, notifyTimes, undoable, addKind, collection, mockToday, isoWeekday, pTrial, initUndo, setKinds, undoHandlers } from "./mockCore";
 import { courses, lessons, drawingHandlers, setDrawing, addLesson, addCourse } from "./drawingMock";
-import { tpls, tripRows, tripItems, pItemHandlers, tplItems, tripOut, setPacking, packingHandlers } from "./packingMock";
+import { tpls, tripRows, tripItems, tplItems, tripOut, setPacking, packingHandlers } from "./packingMock";
 import { tGroups, tGoals, tTasks, tLogs, todoHandlers, tTaskOut, setTodo } from "./todoMock";
 import { fin, finHandlers, assetsOut, setFin } from "./financeMock";
 import { jb, jobHandlers, jobOut, jStatus, jStatusNamed, jSorted, jDefaultSteps, setJobs } from "./jobsMock";
@@ -208,15 +207,6 @@ export const handlers: Record<string, (a: Args) => unknown> = {
     startupError: null,
   }),
   reveal_data_dir: () => null,
-  todo_tasks_from_note: undoable("加上待办", (a) =>
-    (a.tasks as Args[]).map((patch) => (todoHandlers.todo_task_create as (x: Args) => unknown)({ patch: { ...patch, fromNote: a.noteId } })),
-  ),
-  todo_subtasks_create: undoable("加上子任务", (a) =>
-    (a.titles as string[]).map((title) => (todoHandlers.todo_task_create as (x: Args) => unknown)({ patch: { parentId: a.parentId, title } })),
-  ),
-  packing_trip_items_create: undoable("加上物品", (a) =>
-    (a.items as { name: string; kindId: number | null }[]).map((patch) => (pItemHandlers("trip").packing_trip_item_create as (x: Args) => unknown)({ tripId: a.tripId, patch })),
-  ),
   ...todoHandlers,
   ...undoHandlers,
   ...finHandlers,
@@ -267,7 +257,6 @@ export const handlers: Record<string, (a: Args) => unknown> = {
     for (const p of paths) articleHandlers.article_create({ patch: { content: `# ${p.split("/").pop()!.replace(/\.[^.]+$/, "")}\n#导入\n从文件导入的一篇。` } });
     return { imported: paths.length, files: 1, tags: 1, left: paths.length > 1 ? [{ title: "3 个别的文件", what: "不是 Markdown、也没有哪篇用到，没导入：图.jpg、清单.pdf、.DS_Store" }] : [], fixes: [] };
   }),
-  ...youziArticlesHandlers,
   ...dayHandlers,
   bookmarks_list: bookmarkHandlers.bookmarks_list,
   bookmarks_create: undoable("添加网址", bookmarkHandlers.bookmarks_create),

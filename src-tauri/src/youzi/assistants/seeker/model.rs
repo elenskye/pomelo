@@ -151,7 +151,7 @@ pub fn context(catalog: &Catalog, task: &str, entries: &[(&str, Option<&str>)], 
     }
     out.join("\n\n")
 }
-use crate::youzi::{assist, context, provider::{self, Event, Msg, Options, Target}, schedule};
+use crate::youzi::{context, provider::{self, Event, Msg, Options, Target}, schedule};
 use super::workflow::SUMMARY;
 
 /// 选材 and 润色一条素材, shown on the page (nothing saved).
@@ -296,7 +296,7 @@ pub fn prompt(view: &Workspace, kind: &str, record_id: Option<&str>, points: &[S
 /// 选材 and 润色一条素材: the model's answer checked into the suggestion (ids it may touch; nothing saved).
 pub fn parse(mut result: Suggestion, answer: &str, catalog: &Catalog, lang: &str) -> Result<Suggestion, String> {
     if answer.trim().is_empty() { return Err("模型没有返回正文".into()); }
-    let json = assist::json_in(answer).ok_or("模型没有返回可用的建议结构，请重试")?;
+    let json = provider::json_in(answer).ok_or("模型没有返回可用的建议结构，请重试")?;
     result.advice = json["advice"].as_str().unwrap_or("").into();
     if result.kind == "select" {
         result.selections = serde_json::from_value(json["selections"].clone()).map_err(|_| "模型的选材结果无法读取".to_string())?;
@@ -326,7 +326,7 @@ pub fn parse(mut result: Suggestion, answer: &str, catalog: &Catalog, lang: &str
 /// the Summary, and only when it changes the text.
 pub fn notes_from(kind: &str, answer: &str, draft: &Draft, points: &[String]) -> Result<(Vec<Note>, usize), String> {
     if answer.trim().is_empty() { return Err("模型没有返回正文".into()); }
-    let json = assist::json_in(answer).ok_or("模型没有返回可用的建议结构，请重试")?;
+    let json = provider::json_in(answer).ok_or("模型没有返回可用的建议结构，请重试")?;
     let (_, names) = outline(draft);
     let bare = |name: &str| name.trim().trim_matches(['[', ']']).to_uppercase();
     let real = |name: &str| names.iter().find(|(s, _)| *s == bare(name)).map(|(_, id)| id.clone());

@@ -16,10 +16,10 @@ private struct Asked: Decodable {
   var line: String?
   /// dress: SVG by name, the bar's edge by its size.
   var icons: [String: String]?, edges: [String: String]?
-  /// bar: `BarMode`; whether 柚子 is in the right-click menu.
-  var mode: String?, assist: Bool?
-  /// write: these words over from..<to, if the text is still `rev`; `pick`: they stay selected.
-  var from, to, rev: Int?, text: String?, pick: Bool?
+  /// bar: `BarMode`.
+  var mode: String?
+  /// write: these words over from..<to, if the text is still `rev`.
+  var from, to, rev: Int?, text: String?
   /// files: let go of beside the text.
   var paths: [String]?
   /// things: what the article's links name (`targets`), those that were found and those that weren't.
@@ -47,12 +47,11 @@ func editorDo(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ given: UnsafePoint
     (h.editor.bars.dress.icons, h.editor.bars.dress.edges) = (a.icons ?? [:], a.edges ?? [:])
     h.editor.bars.restyle(h.editor.theme)
   case "bar":
-    h.editor.assistOn = a.assist ?? false
     h.editor.barMode = a.mode.flatMap(BarMode.init) ?? .none
   case "suggested": h.suggested(a.no ?? 0, (a.items ?? []).map { Suggestion(title: $0.title, mark: $0.mark, insert: $0.insert ?? $0.title, meta: $0.meta) })
   case "write":
     guard let from = a.from, let to = a.to, from >= 0, from <= to, let rev = a.rev, let text = a.text else { return answer(false) }
-    return answer(h.write(text, NSRange(location: from, length: to - from), rev, pick: a.pick ?? false))
+    return answer(h.write(text, NSRange(location: from, length: to - from), rev))
   case "files":
     // (a name alone is a file the browser has, not one on this Mac)
     let files = (a.paths ?? []).filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0) }

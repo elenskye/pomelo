@@ -1,11 +1,11 @@
 // Pieces the 呦呦漫游 editors share: a document's load / save / ⌘S with its unsaved state (useDoc), the
-// bar above it (中文 · English · 并排, 预览, 保存, ⋯), a Markdown body with 柚子's 润色 and 按中文起草
+// bar above it (中文 · English · 并排, 预览, 保存, ⋯), a Markdown body with 柚子's 按中文起草
 // (BodyField, useEnglishDraft), row controls (上移、下移、移出) and a list of pictures (ImageList).
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, ImagePlus, MoreHorizontal, X } from "@/shared/icons";
-import { AssistAction, PolishBox, useAssistOn } from "@/modules/youzi/Assist";
+import { AssistAction, useAssistOn } from "@/modules/youzi/AssistAction";
 import { Dropdown, type DropdownOption } from "@/shared/Dropdown";
 import { useDropTarget } from "@/shared/attachments/target";
 import { MdMenu } from "@/shared/editor/MdMenu";
@@ -200,55 +200,15 @@ export function DraftAction(props: { job: Draft | undefined; mine: Draft | null;
 
 // ---------- the body ----------
 
-/** 润色 on a body: the selection when there is one, else the whole text. */
-function BodyPolish(props: { editor: MdEditorHandle | null; body: string; setBody: (text: string) => void; onClose: () => void }) {
-  const [range] = useState(() => {
-    const [s, e] = props.editor?.selection() ?? [0, 0];
-    return s < e ? ([s, e] as const) : null;
-  });
-  const text = shown(props.body);
-  return (
-    <PolishBox
-      module="site"
-      value={range ? text.slice(range[0], range[1]) : text}
-      onReplace={(t) => {
-        if (range && props.editor) props.editor.replaceRange(range[0], range[1], t);
-        else props.setBody(stored(t));
-        props.onClose();
-      }}
-      onClose={props.onClose}
-    />
-  );
-}
-
-/** A Markdown body (stored form in and out) with 润色 (and `draft`: 按中文起草) above it. */
+/** A Markdown body (stored form in and out); `draft`: 按中文起草 above it (null: its row left empty, level with the one beside it). */
 export function BodyField(props: { lang: Lang; label: string; body: string; setBody: (b: string) => void; editor?: (el: MdEditorHandle | null) => void; addImages: (take: { paths?: string[]; files?: File[] }) => Promise<string[]>; onError: (e: unknown) => void; draft?: ReactNode; locked?: boolean }) {
   const assistOn = useAssistOn();
-  const [polishing, setPolishing] = useState(false);
-  const handle = useRef<MdEditorHandle | null>(null);
   return (
     <div>
-      {assistOn && (
-        <div className="flex min-h-6 items-center justify-end gap-1">
-          {props.draft}
-          {!props.locked && shown(props.body).trim() && (
-            <AssistAction disabled={polishing} onClick={() => setPolishing(true)}>
-              润色
-            </AssistAction>
-          )}
-        </div>
-      )}
-      {polishing && (
-        <div className="mb-2">
-          <BodyPolish editor={handle.current} body={props.body} setBody={props.setBody} onClose={() => setPolishing(false)} />
-        </div>
-      )}
+      {assistOn && props.draft !== undefined && <div className="flex min-h-6 items-center justify-end">{props.draft}</div>}
       <div className="pt-1">
         <MdEditor
-          ref={(el) => {
-            handle.current = el;
-            props.editor?.(el);
-          }}
+          ref={props.editor}
           label={`${props.label}（${LABEL[props.lang]}）`}
           value={shown(props.body)}
           readOnly={props.locked}

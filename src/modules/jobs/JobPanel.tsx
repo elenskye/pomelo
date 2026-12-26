@@ -1,9 +1,8 @@
 // Side panel for one application. 状态: pick which statuses it goes through (chips), then check them
 // off on the timeline below — checking fills today's date, which stays editable. Rust derives the
 // current status (last checked; none = 想投) and 投递日期 (first checked day).
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Check, ExternalLink, Settings2 } from "@/shared/icons";
-import { AssistAction, Polish, QuickFill, assistApi, useAssistOn, useFilled, type JobFill, type QuickFillResult } from "@/modules/youzi/Assist";
 import { DateInput } from "@/shared/DateInput";
 import { localToday } from "@/shared/dates";
 import { useFollowingDraft } from "@/shared/draft";
@@ -12,7 +11,7 @@ import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { api as ipc } from "@/shared/ipc";
 import { useKinds, UNCATEGORIZED } from "@/shared/kinds/api";
 import { SidePanel } from "@/shared/panel";
-import { Button, Field, IconButton, TextArea, TextInput } from "@/shared/ui";
+import { Field, IconButton, TextArea, TextInput } from "@/shared/ui";
 import { CHANNELS, jobLabel, useJobMutations, useStatuses, type Job, type Status } from "./api";
 import { JobInterviews } from "./Interviews";
 import { JobSeekerExports } from "./SeekerExports";
@@ -31,12 +30,12 @@ type Draft = {
 };
 
 /** URL input with 打开. */
-function OpenableInput(props: { label: string; value: string; onChange: (v: string) => void; className?: string }) {
+function OpenableInput(props: { label: string; value: string; onChange: (v: string) => void }) {
   const toast = useToast();
   return (
     <Field label={props.label}>
       <div className="flex items-center gap-1">
-        <TextInput aria-label={props.label} value={props.value} onChange={(e) => props.onChange(e.target.value)} maxLength={1000} className={props.className} />
+        <TextInput aria-label={props.label} value={props.value} onChange={(e) => props.onChange(e.target.value)} maxLength={1000} />
         <IconButton label={`打开${props.label}`} disabled={!props.value.trim()} onClick={() => void ipc.openLink(props.value).catch((e) => toast(errorText(e), "error"))}>
           <ExternalLink size={14} />
         </IconButton>
@@ -109,38 +108,6 @@ function Steps(props: { statuses: Status[]; value: DraftStep[]; onChange: (v: Dr
   );
 }
 
-/** 「贴 JD」 (opened from the 公司 label row): 柚子 finds 公司、岗位、地点 in it; the panel fills the empty
- * ones and keeps the JD in 备注. */
-function JdFill(props: { onFill: (f: JobFill, jd: string) => void; onClose: () => void }) {
-  const toast = useToast();
-  const [jd, setJd] = useState("");
-  const [busy, setBusy] = useState(false);
-  const run = async () => {
-    setBusy(true);
-    try {
-      props.onFill(await assistApi.fillJob(jd), jd);
-      props.onClose();
-    } catch (e) {
-      toast(errorText(e), "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="space-y-2 rounded-card border bg-card p-2.5 shadow-sm">
-      <TextArea aria-label="JD" rows={6} autoFocus value={jd} onChange={(e) => setJd(e.target.value)} maxLength={20000} />
-      <div className="flex gap-2">
-        <Button variant="primary" disabled={!jd.trim() || busy} onClick={() => void run()}>
-          {busy ? "正在读 JD…" : "补全"}
-        </Button>
-        <Button variant="ghost" onClick={props.onClose}>
-          取消
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 export function JobPanel(props: {
   job: Job | null;
   onClose: () => void;
@@ -171,56 +138,11 @@ export function JobPanel(props: {
     [j, defaults],
   );
   const [d, setD] = useFollowingDraft(initial);
-  const cur = useRef(d); // the draft as it is when a model call returns, not as it was when it started
-  cur.current = d;
   const dirty = JSON.stringify(d) !== JSON.stringify(initial);
   useEffect(() => {
     props.onDirtyChange(dirty);
   }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
-  const filled = useFilled<keyof Draft>();
-  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => {
-    filled.clear(k);
-    setD((x) => ({ ...x, [k]: v }));
-  };
-  /** 柚子 read a JD: empty fields get what it found, the JD itself goes into 备注. */
-  const fromJd = (f: JobFill, jd: string) => {
-    const c = cur.current;
-    const patch: Partial<Draft> = {};
-    for (const k of ["company", "position", "location"] as const) {
-      const v = f[k];
-      if (v && !c[k].trim()) patch[k] = v;
-    }
-    patch.note = c.note.trim() ? `${c.note.trimEnd()}\n\n${jd.trim()}` : jd.trim();
-    setD((x) => ({ ...x, ...patch }));
-    filled.mark(Object.keys(patch) as (keyof Draft)[]);
-  };
-  // 一句话填好 (new) / 改好 (editing): 公司、岗位、地点、渠道、JD 链接、备注, and the step it reached (checked on its day)
-  const assistOn = useAssistOn();
-  const quick = assistOn;
-  const [jdOpen, setJdOpen] = useState(false);
-  const fill = (f: QuickFillResult) => {
-    const patch: Partial<Draft> = {};
-    for (const k of ["company", "position", "location"] as const) {
-      const v = f[k];
-      if (v) patch[k] = v;
-    }
-    if (f.kindId != null) patch.kindId = f.kindId;
-    if (f.link) patch.link = f.link;
-    if (f.note) patch.note = f.note;
-    for (const k of f.clear) {
-      if (k === "position" || k === "location" || k === "link" || k === "note") patch[k] = "";
-      else if (k === "channel") patch.kindId = null;
-    }
-    if (f.statusId != null) {
-      const step = { statusId: f.statusId, done: true, doneOn: f.day ?? localToday() };
-      const order = (id: number) => statuses.findIndex((x) => x.id === id);
-      const cs = cur.current.steps;
-      const steps = cs.some((x) => x.statusId === f.statusId) ? cs.map((x) => (x.statusId === f.statusId ? step : x)) : [...cs, step];
-      patch.steps = steps.sort((a, b) => order(a.statusId) - order(b.statusId));
-    }
-    setD((x) => ({ ...x, ...patch }));
-    filled.mark(Object.keys(patch) as (keyof Draft)[]);
-  };
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
   const [error, setError] = useState<string | null>(null);
   const m = useJobMutations();
   const toast = useToast();
@@ -273,21 +195,19 @@ export function JobPanel(props: {
       meta={j?.followedOn ? `${j.followedOn.split("-").join(" / ")} 跟进过` : undefined}
       extra={confirmDialog}
     >
-      {quick && <QuickFill module="jobs" record={j?.id} onFill={fill} autoFocus={!j} />}
-      <Field label="公司" action={assistOn && !jdOpen && <AssistAction onClick={() => setJdOpen(true)}>贴 JD</AssistAction>}>
-        {jdOpen && <JdFill onFill={fromJd} onClose={() => setJdOpen(false)} />}
-        <TextInput autoFocus={!quick || !!j} value={d.company} onChange={(e) => set("company", e.target.value)} placeholder="必填" maxLength={100} className={filled.cls("company")} />
+      <Field label="公司">
+        <TextInput autoFocus value={d.company} onChange={(e) => set("company", e.target.value)} placeholder="必填" maxLength={100} />
       </Field>
       <div className="grid grid-cols-[1fr_8rem] gap-3">
         <Field label="岗位">
-          <TextInput value={d.position} onChange={(e) => set("position", e.target.value)} maxLength={100} className={filled.cls("position")} />
+          <TextInput value={d.position} onChange={(e) => set("position", e.target.value)} maxLength={100} />
         </Field>
         <Field label="地点">
-          <TextInput value={d.location} onChange={(e) => set("location", e.target.value)} maxLength={50} className={filled.cls("location")} />
+          <TextInput value={d.location} onChange={(e) => set("location", e.target.value)} maxLength={50} />
         </Field>
       </div>
       <Field label="渠道">
-        <div className={filled.halo("kindId")}>
+        <div className="w-fit">
           <Dropdown
             ariaLabel="渠道"
             value={d.kindId}
@@ -298,19 +218,15 @@ export function JobPanel(props: {
         </div>
       </Field>
       <Field label="状态">
-        <div>
-          <div className={filled.halo("steps")}>
-            <Steps statuses={statuses} value={d.steps} onChange={(v) => set("steps", v)} onManage={props.onManageStatuses} />
-          </div>
+        <div className="w-fit">
+          <Steps statuses={statuses} value={d.steps} onChange={(v) => set("steps", v)} onManage={props.onManageStatuses} />
         </div>
       </Field>
-      <OpenableInput label="JD 链接" value={d.link} onChange={(v) => set("link", v)} className={filled.cls("link")} />
+      <OpenableInput label="JD 链接" value={d.link} onChange={(v) => set("link", v)} />
       {j && <JobSeekerExports job={j} disabled={dirty} />}
       {j && <JobInterviews job={j} disabled={dirty} />}
       <Field label="备注">
-        <Polish module="jobs" value={d.note} onChange={(v) => set("note", v)}>
-          <TextArea rows={4} value={d.note} onChange={(e) => set("note", e.target.value)} maxLength={5000} className={filled.cls("note")} />
-        </Polish>
+        <TextArea rows={4} value={d.note} onChange={(e) => set("note", e.target.value)} maxLength={5000} />
       </Field>
     </SidePanel>
   );

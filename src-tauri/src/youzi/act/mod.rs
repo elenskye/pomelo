@@ -1,5 +1,5 @@
 //! 柚子动手 (v0.4 phases 4–5): 柚子 proposes, the user confirms, Rust writes.
-//! - A write tool only proposes. Its arguments are read like 「一句话填好」 (make.rs: names matched to
+//! - A write tool only proposes. Its arguments are read by Rust (read.rs, make.rs: names matched to
 //!   existing 分类 / 分组 / 状态 / 模板, a date word in the question worked out by Rust); an edit names
 //!   its record with words and Rust finds it (one → it, several → candidates to pick on the card, none
 //!   → the model is told to ask). Each candidate runs through the module's own functions in a
@@ -25,11 +25,11 @@ pub mod kb;
 pub mod side;
 mod make;
 mod ops;
+mod read;
 
 pub use card::{add, card_of, mark_gone, Card};
 pub use ops::Op;
 
-use super::assist;
 use super::data::{self, Access, Answer};
 use crate::modules::common::Tx;
 use crate::modules::{drawing, finance, jobs, kinds, packing, todo};
@@ -249,7 +249,7 @@ pub fn instructions(conn: &Connection, access: &Access, today: &str) -> Result<S
          - 提议之后告诉用户已经放进卡片、请确认，不要说已经记好、改好了。不能删除任何东西。\n\
          - 卡片里还没确认的一条要改（用户纠正了、检索填错了），用同一个工具（有 action 的也照旧）重新调用、加上 replace 写它的编号（工具结果和【还没确认的卡片】里有），参数写全、没变的照抄：那一条会被换掉。不要说卡片改不了；编号只用来改卡片，回答里不用提。\n{}",
         writable.iter().map(|a| a.label).collect::<Vec<_>>().join("、"),
-        assist::calendar(today)
+        read::calendar(today)
     );
     let mut modules: Vec<&str> = writable.iter().map(|a| cloud_key(a.tool, a.module)).collect();
     if writable.iter().any(|a| is_work(a.tool)) {
@@ -340,7 +340,7 @@ pub fn propose(conn: &Connection, tool: &str, arguments: &str, question: &str, t
     super::tools::unsupported_act(tool, &args)?;
     let mut plan = make::plan(conn, tool, &args, question, today)?;
     // a date the model worked out differently: say which one counts (else it argues with the card)
-    if let Some(d) = assist::date_in(question, today) {
+    if let Some(d) = read::date_in(question, today) {
         let differs = args.as_object().is_some_and(|o| o.values().filter_map(Value::as_str).any(|v| v.len() == 10 && v.as_bytes()[4] == b'-' && v != d && v != today));
         if differs {
             let said = format!("问题里的日期是 {d}（按日历算的，卡片用的是它）");
@@ -476,7 +476,7 @@ fn after<'a>(q: &'a str, w: &str) -> Option<&'a str> {
 /// replaces that book's item).
 pub fn mock_calls(question: &str, system: &str, today: &str) -> Vec<(&'static str, Value)> {
     let q = question.trim().trim_end_matches(['。', '！', '!']);
-    let date = assist::date_in(q, today);
+    let date = read::date_in(q, today);
     let with_day = |mut v: Value, k: &str| {
         if let Some(d) = &date {
             v[k] = json!(d);
@@ -657,7 +657,7 @@ pub fn mock_calls(question: &str, system: &str, today: &str) -> Vec<(&'static st
         if let Some(c) = currency {
             args["currency"] = json!(c);
         }
-        if let Some(d) = assist::date_in(part, today) {
+        if let Some(d) = read::date_in(part, today) {
             args["day"] = json!(d);
         }
         out.push(("pomelo_write_entry", args));

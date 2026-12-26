@@ -572,3 +572,11 @@ fn mock_streams_reasoning_then_reply() {
     let mut sink = |_| {};
     assert!(tauri::async_runtime::block_on(mock_stream(false, &[Msg::new("user", "失败测试")], &Options::default(), &mut sink)).is_err());
 }
+
+#[test]
+fn json_is_read_through_fences_and_chatter() {
+    assert_eq!(json_in("好的：\n```json\n{\"a\": 1}\n```\n希望有用"), Some(serde_json::json!({ "a": 1 })));
+    assert_eq!(json_in("[\"x\", \"y\"] 以上"), Some(serde_json::json!(["x", "y"])));
+    assert_eq!(json_in("{不是 json} 然后 {\"b\": 2}"), Some(serde_json::json!({ "b": 2 })));
+    assert_eq!(json_in("没有"), None);
+}

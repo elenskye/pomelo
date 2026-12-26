@@ -4,7 +4,6 @@
 import { useState } from "react";
 import { FilePlus } from "@/shared/icons";
 import { useConfirm } from "@/shared/feedback";
-import { Polish } from "@/modules/youzi/Assist";
 import { Field, QuietFields, Segmented, TextArea, TextInput } from "@/shared/ui";
 import { SITE_KEY, pageApi, type Career, type CareerVersion, type Detailed, type Lang, type Section, type Simple } from "./api";
 import { AddRow, BodyField, DocBar, RowControls, SITE_ICONS, SizedInput, addTo, moved, pickFiles, replaced, useDoc, usePreview, useSiteIconMenu, useSiteView } from "./parts";
@@ -173,9 +172,7 @@ export function CareerPage(props: { setDirty: (d: boolean) => void; onError: (e:
                   <TextInput value={v.email} onChange={(e) => setV(l)({ email: e.target.value })} />
                 </Field>
                 <Field label="页面开头摘要">
-                  <Polish module="site" value={v.summary} onChange={(summary) => setV(l)({ summary })}>
-                    <TextArea grow value={v.summary} onChange={(e) => setV(l)({ summary: e.target.value })} className="text-[13px]" />
-                  </Polish>
+                  <TextArea grow value={v.summary} onChange={(e) => setV(l)({ summary: e.target.value })} className="text-[13px]" />
                 </Field>
                 <Field label="简历下载">
                   <Resumes lang={l} v={v} set={setV(l)} onError={props.onError} />

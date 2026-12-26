@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, FolderOpen } from "@/shared/icons";
 import { useTabs } from "@/app/tabs";
-import { AssistAction } from "@/modules/youzi/Assist";
+import { AssistAction } from "@/modules/youzi/AssistAction";
 import { SEEKER_JOB_RESUMES_KEY, SEEKER_KEY, deskOf, pageLang, seekerApi, seekerJobCompanyKey, seekerJobResumesKey, type SeekerCvFile, type SeekerLang, type SeekerLinked } from "@/modules/youzi/assistants/seekerApi";
 import { flushSeekerDraft } from "@/modules/youzi/assistants/seekerDraft";
 import { useSeekerKnowledge } from "@/modules/youzi/assistants/SeekerJob";

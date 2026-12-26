@@ -62,7 +62,7 @@ export type Task = {
   totalAmount: number; // progress
   loggedToday: boolean;
   streak: number; // checkin
-  /** The note it was made from (念念不忘 转成待办 / 柚子转为待办). */
+  /** The note it was made from (念念不忘 转成待办). */
   fromNote: number | null;
 };
 
@@ -110,10 +110,6 @@ const api = {
   updateTask: (v: { id: number; patch: TaskPatch }) => invoke<Task>("todo_task_update", v),
   setDone: (v: { id: number; done: boolean }) => invoke<void>("todo_task_set_done", v),
   deleteTask: (id: number) => invoke<void>("todo_task_delete", { id }),
-  /** Several subtasks at once (柚子's 拆成子任务), one undo step. */
-  addSubtasks: (v: { parentId: number; titles: string[] }) => invoke<Task[]>("todo_subtasks_create", v),
-  /** Root tasks from a note (柚子转为待办: the cards picked, each with its place and fields), one undo step. */
-  fromNote: (v: { noteId: number; tasks: TaskPatch[] }) => invoke<Task[]>("todo_tasks_from_note", v),
   agenda: (today: string) => invoke<Agenda>("todo_agenda", { today }),
   doneBetween: (from: string, to: string) => invoke<DoneItem[]>("todo_done_between", { from, to }),
   month: (from: string, to: string) => invoke<CalItem[]>("todo_month", { from, to }),
@@ -163,8 +159,6 @@ export function useTodoMutations() {
     quickUpdateTask: useMutation({ mutationFn: api.updateTask, onSuccess, onError }),
     setDone: useMutation({ mutationFn: api.setDone, onSuccess, onError }),
     deleteTask: useMutation({ mutationFn: api.deleteTask, onSuccess, onError }),
-    addSubtasks: useMutation({ mutationFn: api.addSubtasks, onSuccess, onError }),
-    fromNote: useMutation({ mutationFn: api.fromNote, onSuccess, onError }),
     skip: useMutation({ mutationFn: api.skip, onSuccess, onError }),
     log: useMutation({ mutationFn: api.log, onSuccess, onError }),
     deleteLog: useMutation({ mutationFn: api.deleteLog, onSuccess, onError }),

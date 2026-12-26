@@ -1,5 +1,5 @@
 // Side panels: one 收支 entry (a period from 记小额 edits its two days), one 固定支出.
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { errorText, useConfirm, useToast } from "@/shared/feedback";
 import { localToday } from "@/shared/dates";
 import { useFollowingDraft } from "@/shared/draft";
@@ -11,20 +11,16 @@ import { Dropdown } from "@/shared/Dropdown";
 import { useSources, useRefundCandidates } from "./importApi";
 import { AmountInput, CurrencyPicker, FLOW_OPTIONS, KindPicker } from "./fields";
 import { money, moneyInput, nextOnOrAfter, parseMoney, type Currency } from "./money";
-import { Polish, QuickFill, useAssistOn, useFilled, type QuickFillResult } from "@/modules/youzi/Assist";
 
 type Money = { flow: Flow; amount: string; currency: Currency; kindId: number | null; note: string };
 
 /** Flow · 金额 + 币种 · 分类 — the part entries and 固定支出 share. */
-type Filled = ReturnType<typeof useFilled<string>>;
-
-function MoneyFields<D extends Money>(props: { d: D; set: <K extends keyof D>(k: K, v: D[K]) => void; onManageKinds: () => void; autoFocus?: boolean; filled?: Filled }) {
+function MoneyFields<D extends Money>(props: { d: D; set: <K extends keyof D>(k: K, v: D[K]) => void; onManageKinds: () => void; autoFocus?: boolean }) {
   const { d, set } = props;
-  const halo = (k: string) => props.filled?.halo(k) ?? "";
   return (
     <>
       <Field label="类型">
-        <div className={halo("flow")}>
+        <div className="w-fit">
           <Segmented
             ariaLabel="支出还是收入"
             value={d.flow}
@@ -38,14 +34,14 @@ function MoneyFields<D extends Money>(props: { d: D; set: <K extends keyof D>(k:
       </Field>
       <Field label="金额">
         <div className="flex flex-wrap items-center gap-2">
-          <AmountInput autoFocus={props.autoFocus} value={d.amount} onChange={(v) => set("amount", v as D["amount"])} className={`w-36 ${props.filled?.cls("amount") ?? ""}`} />
-          <div className={halo("currency")}>
+          <AmountInput autoFocus={props.autoFocus} value={d.amount} onChange={(v) => set("amount", v as D["amount"])} className="w-36" />
+          <div className="w-fit">
             <CurrencyPicker value={d.currency} onChange={(c) => set("currency", c as D["currency"])} />
           </div>
         </div>
       </Field>
       <Field label="分类">
-        <div className={halo("kindId")}>
+        <div className="w-fit">
           <KindPicker flow={d.flow} value={d.kindId} onChange={(v) => set("kindId", v as D["kindId"])} onManage={props.onManageKinds} />
         </div>
       </Field>
@@ -60,7 +56,7 @@ function useDraft<D extends object>(initial: D, onDirtyChange: (dirty: boolean) 
     onDirtyChange(dirty);
   }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = <K extends keyof D>(k: K, v: D[K]) => setD((x) => ({ ...x, [k]: v }));
-  return [d, set, dirty, setD] as const;
+  return [d, set, dirty] as const;
 }
 
 export function EntryPanel(props: {
@@ -87,33 +83,10 @@ export function EntryPanel(props: {
     }),
     [e, props.defaultDay, props.defaultCurrency],
   );
-  const [d, setRaw, dirty, setD] = useDraft(initial, props.onDirtyChange);
-  const cur = useRef(d); // the draft as it is when a model call returns, not as it was when it started
-  cur.current = d;
-  // 一句话填好 (new) / 改好 (editing): filled fields show until edited by hand
-  const assistOn = useAssistOn();
-  const quick = assistOn;
-  const filled = useFilled<string>();
+  const [d, setRaw, dirty] = useDraft(initial, props.onDirtyChange);
   const set = <K extends keyof typeof d>(k: K, v: (typeof d)[K]) => {
-    filled.clear(k);
     setRaw(k, v);
     if (k === "flow" && v === "in") { setRaw("isRefund", false); setRaw("refundOf", null); }
-  };
-  const fill = (f: QuickFillResult) => {
-    const c = cur.current;
-    const patch: Partial<typeof d> = {};
-    const keys: string[] = [];
-    if (f.flow && f.flow !== c.flow) (patch.flow = f.flow), (patch.kindId = null), keys.push("flow");
-    if (f.amount != null) (patch.amount = moneyInput(f.amount)), keys.push("amount");
-    if (f.currency) (patch.currency = f.currency), keys.push("currency");
-    if (f.day) (patch.day = f.day), keys.push("day");
-    if (f.kindId != null) (patch.kindId = f.kindId), keys.push("kindId");
-    if (f.note) (patch.note = f.note), keys.push("note");
-    if (f.refund && (patch.flow ?? c.flow) === "out" && !e?.fixedId && !c.endDay) (patch.isRefund = true), keys.push("isRefund");
-    if (f.clear.includes("note")) (patch.note = ""), keys.push("note");
-    if (f.clear.includes("kind")) (patch.kindId = null), keys.push("kindId");
-    setD((x) => ({ ...x, ...patch }));
-    filled.mark(keys);
   };
   const [error, setError] = useState<string | null>(null);
   const m = useFinMutations();
@@ -163,9 +136,8 @@ export function EntryPanel(props: {
       meta={from ? `来自固定支出「${from.name}」` : undefined}
       extra={confirmDialog}
     >
-      {quick && <QuickFill module="finance" record={e?.id} onFill={fill} autoFocus={!e} />}
-      <MoneyFields d={d} set={set} onManageKinds={() => props.onManageKinds(d.flow)} autoFocus={!quick || !!e} filled={filled} />
-      {d.flow === "out" && !from && <Field label="退款"><label className={`flex items-center gap-2 text-sm ${filled.halo("isRefund")}`}><input type="checkbox" checked={d.isRefund} onChange={(ev) => { set("isRefund", ev.target.checked); set("refundOf", null); if (ev.target.checked) set("endDay", ""); }} />冲减支出</label></Field>}
+      <MoneyFields d={d} set={set} onManageKinds={() => props.onManageKinds(d.flow)} autoFocus />
+      {d.flow === "out" && !from && <Field label="退款"><label className="flex w-fit items-center gap-2 text-sm"><input type="checkbox" checked={d.isRefund} onChange={(ev) => { set("isRefund", ev.target.checked); set("refundOf", null); if (ev.target.checked) set("endDay", ""); }} />冲减支出</label></Field>}
       {d.isRefund && <Field label="原支出"><Dropdown ariaLabel="原支出" value={d.refundOf} options={[{ value: null as number | null, label: "未关联" }, ...(candidates.data ?? []).filter((x) => x.id !== e?.id).map((x) => ({ value: x.id as number | null, label: `${x.day} ${money(x.amount, x.currency)} ${x.note ?? ""}` }))]} onChange={(refundOf) => { set("refundOf", refundOf); if (refundOf) set("kindId", candidates.data?.find((x) => x.id === refundOf)?.kindId ?? null); }} />{candidates.error && <p className="text-sm text-destructive">{errorText(candidates.error)}</p>}</Field>}
       {initial.endDay && !d.isRefund ? (
         <Field label="时间段">
@@ -177,7 +149,7 @@ export function EntryPanel(props: {
         </Field>
       ) : (
         <Field label="日期">
-          <div className={filled.halo("day")}>
+          <div className="w-fit">
             <DateInput ariaLabel="日期" value={d.day} onChange={(v) => set("day", v)} />
           </div>
         </Field>
@@ -185,9 +157,7 @@ export function EntryPanel(props: {
       {sources.error && <p className="text-sm text-destructive">{errorText(sources.error)}</p>}
       {sources.data && sources.data.length > 0 && <details><summary className="cursor-pointer text-sm">账单来源（{sources.data.length}）</summary>{sources.data.map((r) => <div key={r.id} className="mt-3 text-xs"><p className="font-bold">{r.fileName} · {r.source.sheet} · 第 {r.source.rowNumber} 行</p>{r.source.raw.map(([label, value], i) => <p key={i} className="mt-1 break-all"><span className="text-muted-foreground">{label}：</span>{value || "—"}</p>)}</div>)}</details>}
       <Field label="备注">
-        <Polish module="finance" value={d.note} onChange={(v) => set("note", v)}>
-          <TextInput value={d.note} onChange={(ev) => set("note", ev.target.value)} maxLength={1000} className={`pr-8 ${filled.cls("note")}`} />
-        </Polish>
+        <TextInput value={d.note} onChange={(ev) => set("note", ev.target.value)} maxLength={1000} />
       </Field>
     </SidePanel>
   );
