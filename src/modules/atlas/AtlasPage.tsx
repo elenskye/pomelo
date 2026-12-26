@@ -190,7 +190,7 @@ export default function AtlasPage() {
       <div className="flex h-full min-h-0 flex-col">
         <PageHeader title={m.label} />
         <div className="flex min-h-0 flex-1 flex-col px-8">
-          <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
+          <div className="-mx-1 -mt-1 min-h-0 flex-1 overflow-y-auto p-1">
             <div className="mx-auto max-w-3xl py-5 text-sm">
               <AssistantBook id="atlas" presets />
             </div>
@@ -288,7 +288,7 @@ export default function AtlasPage() {
           </span>
         }
       />
-      <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
+      <div className="-mx-1 -mt-1 min-h-0 flex-1 overflow-y-auto p-1">
         {at.at === "years" && (
           <>
             {total === 0 && !o.writing && <EmptyState title="还没有年度小报" />}

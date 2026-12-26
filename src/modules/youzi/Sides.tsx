@@ -100,7 +100,7 @@ function SideList(props: { sides: SideRow[]; loaded: boolean; writing: number[];
       {!props.loaded ? null : !list.length ? (
         <EmptyState title="小灶还没开张" />
       ) : (
-        <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
+        <div className="-mx-1 -mt-1 min-h-0 flex-1 overflow-y-auto p-1">
           <div ref={sort.listRef} className="yz-sides mx-auto flex max-w-2xl flex-col gap-2.5 px-8 pb-8">
             {list.map((s, i) => (
               <div key={s.id} {...sort.item(i)}>
