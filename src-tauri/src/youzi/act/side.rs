@@ -43,7 +43,7 @@ pub fn definition() -> Value {
             "persona": { "type": "boolean", "description": "带柚子的人格" },
             "memo_read": { "type": "boolean", "description": "读记忆本里常驻的" },
             "memo_write": { "type": "boolean", "description": "能往记忆本里记" },
-            "tools": { "type": "array", "items": { "type": "string", "enum": groups }, "description": "能用的技能" },
+            "tools": { "type": "array", "items": { "type": "string" }, "description": format!("能用的技能：{}；也能写我的技能的名字", groups.join("、")) },
             "libraries": { "type": "array", "items": { "type": "string" }, "description": "能查的知识库：库的名字（Inbox 本来就能查）" },
             "replace": { "type": "string", "description": super::REPLACE },
         }, "required": ["name"] },
@@ -82,10 +82,11 @@ pub fn prepare(conn: &Connection, args: &Value) -> Result<(Item, String, Vec<Fie
     (s.persona, s.memo_read, s.memo_write) = (flag(args, "persona", s.persona), flag(args, "memo_read", s.memo_read), flag(args, "memo_write", s.memo_write));
     if let Some(list) = args["tools"].as_array() {
         let said: Vec<&str> = list.iter().filter_map(Value::as_str).map(str::trim).collect();
-        if let Some(bad) = said.iter().find(|w| !SIDE_GROUPS.iter().any(|g| g.label() == **w || g.key() == **w)) {
-            return Err(format!("没有「{bad}」这个技能，能用的：{}", SIDE_GROUPS.iter().map(|g| g.label()).collect::<Vec<_>>().join("、")));
+        let own = mine::list(conn)?;
+        if let Some(bad) = said.iter().find(|w| !SIDE_GROUPS.iter().any(|g| g.label() == **w || g.key() == **w) && !own.iter().any(|m| m.name == **w)) {
+            return Err(format!("没有「{bad}」这个技能，能用的：{}", SIDE_GROUPS.iter().map(|g| g.label()).chain(own.iter().map(|m| m.name.as_str())).collect::<Vec<_>>().join("、")));
         }
-        s.tools = SIDE_GROUPS.iter().filter(|g| said.iter().any(|w| *w == g.label() || *w == g.key())).map(|g| g.key().to_string()).collect();
+        s.tools = SIDE_GROUPS.iter().filter(|g| said.iter().any(|w| *w == g.label() || *w == g.key())).map(|g| g.key().to_string()).chain(own.iter().filter(|m| said.contains(&m.name.as_str())).map(mine::Mine::key)).collect();
     }
     if let Some(list) = args["libraries"].as_array() {
         let all = knowledge::libraries(conn)?;

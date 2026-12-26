@@ -1,7 +1,7 @@
 //! 模型预设 (设置 → 模型预设): every call of 柚子 goes through one. A profile is a cloud model (cloud.rs's list)
 //! with how it's called: 思考 and 思考强度, 最大输入 (the window the context is
 //! fitted to: the conversation is summarized past it), 最大输出 (the reply cap), and a note. Nowhere else picks a model
-//! or a level: the top bar, 定时任务, 今日简报, the helpers and each assistant keep a profile code (`profile:<id>`; none,
+//! or a level: the top bar, 定时任务, 今日简报 and each assistant keep a profile code (`profile:<id>`; none,
 //! another code or a deleted one = 柚子现在选的, `Youzi::profile`).
 //! - Kept in youzi.db `preferences` (`ai.profiles`, the order the menus show; seeded once with `defaults`, like
 //!   `cloud.models`). A setting: never undone, never exported.

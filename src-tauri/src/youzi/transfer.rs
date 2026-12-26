@@ -296,8 +296,9 @@ pub fn validate(r: &YouziRecord) -> Result<(), String> {
 
 /// What an import would replace or update.
 pub fn count(conn: &Connection) -> Result<i64, String> {
-    let base: i64 = conn.query_row(&format!("SELECT (SELECT count(*) FROM side_templates) + (SELECT count(*) FROM templates) + (SELECT count(*) FROM memos) + (SELECT count(*) FROM schedules) + (SELECT count(*) FROM my_skills) + (SELECT count(*) FROM prompt_overrides WHERE key != '{}')", prompts::PERSONA_KEY), [], |r| r.get(0)).map_err(err)?;
-    Ok(base + seeker::read(conn)?.len() as i64 + rater::read(conn)?.len() as i64)
+    let base: i64 = conn.query_row("SELECT (SELECT count(*) FROM side_templates) + (SELECT count(*) FROM templates) + (SELECT count(*) FROM memos) + (SELECT count(*) FROM schedules) + (SELECT count(*) FROM my_skills)", [], |r| r.get(0)).map_err(err)?;
+    let edited = prompts::mine(conn)?.keys().filter(|k| *k != prompts::PERSONA_KEY).count() as i64;
+    Ok(base + edited + seeker::read(conn)?.len() as i64 + rater::read(conn)?.len() as i64)
 }
 
 pub fn replace(conn: &Connection, r: &YouziRecord) -> Result<usize, String> {

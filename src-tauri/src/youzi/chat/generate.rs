@@ -400,7 +400,10 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         Some(l) if !read => {
             let place = super::super::fileundo::Place::of(&app);
             let can_ask = matches!(scene, tools::Scene::Chat | tools::Scene::Record) && !situation.unattended;
-            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, media, kb: Kb::new(kb, shared.session_id, cloud), editable, place, can_ask, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
+            let attended = !situation.unattended && scene != tools::Scene::Scheduled;
+            let given = l.tools.iter().chain(&l.deferred).map(|d| tools::load::name(d).to_string()).collect();
+            let mine = app.state::<AppState>().youzi.with_db(|c| Ok(tools::mine_in_use(c, scene, &situation))).unwrap_or_default();
+            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, media, kb: Kb::new(kb, shared.session_id, cloud), editable, place, can_ask, attended, given, mine, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
             answer_with_lookups(&mut host, &l.tools, &l.deferred, &l.preloaded, &counter, &request, messages, window, window - kept - max_tokens).await
         }
         _ => {

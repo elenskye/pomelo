@@ -18,7 +18,7 @@ export type ToolEffect = "read" | "own" | "propose" | "direct";
 export type HandbookTool = {
   name: string;
   label: string;
-  /** Its group's name, one of `Handbook.groups` (in their order). */
+  /** Its 技能's name. */
   group: string;
   effect: ToolEffect;
   /** What it costs (a key, a spending rule); null = free. */
@@ -63,7 +63,7 @@ export type HandbookAgent = {
   /** What its code does, drawn like a skill's flow. */
   flow: SkillFlowNode[];
 };
-type Handbook = { groups: string[]; owners: string[]; tools: HandbookTool[]; prompts: HandbookPrompt[]; agents: HandbookAgent[] };
+type Handbook = { owners: string[]; tools: HandbookTool[]; prompts: HandbookPrompt[]; agents: HandbookAgent[] };
 export const HANDBOOK_KEY = ["youzi", "handbook"];
 
 export const handbookApi = {

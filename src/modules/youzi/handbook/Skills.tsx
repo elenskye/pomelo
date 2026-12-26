@@ -25,8 +25,11 @@ export function SkillsChapter() {
   const skills = useSkills().data ?? [];
   const [chosen, setChosen] = useState<string | null>(null);
   const shown = skills.find((s) => s.key === chosen) ?? skills[0];
+  const free = () => {
+    for (let n = 1; ; n++) if (!skills.some((s) => s.name === `my-skill-${n}`)) return `my-skill-${n}`;
+  };
   const create = () =>
-    void youziApi.mySkillSave(null, NEW_SKILL.replace("my-skill", `my-skill-${skills.filter((s) => s.mine).length + 1}`), []).then(
+    void youziApi.mySkillSave(null, NEW_SKILL.replace("my-skill", free()), []).then(
       (key) => (void qc.invalidateQueries({ queryKey: SKILLS_KEY }), setChosen(key)),
       (e) => toast(errorText(e), "error"),
     );

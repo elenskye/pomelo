@@ -500,6 +500,8 @@ pub fn import_apply(state: State<AppState>, path: String, overwrite: bool) -> Re
     }
     let mut out = state.with_db(|c| apply(c, &text, overwrite, &backups))?;
     if let Some(r) = &youzi {
+        // my skills' ticks are checked against the engine's list: read before the lock
+        crate::youzi::skills::enginekit::catalog();
         let line = youzi_summary(&state, r)?;
         state.youzi.with_db(|c| {
             if line.existing > 0 {

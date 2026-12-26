@@ -1,5 +1,5 @@
 // The model button (page header): 柚子现在选的, one of the 预设 (柚子 → 手册 → 预设). Shares its state with the menu bar (Rust keeps both). `ProfilePicker` is the same choice where it's a setting
-// (定时, the helpers, each assistant, a 子对话's setup): nowhere else picks a model or how it thinks. A 子对话's header has
+// (定时, each assistant, a 子对话's setup): nowhere else picks a model or how it thinks. A 子对话's header has
 // `SideModelMenu`: its own preset.
 import { ChevronDown, Cloud } from "@/shared/icons";
 import { Dropdown, type DropdownOption } from "@/shared/Dropdown";

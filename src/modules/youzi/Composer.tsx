@@ -40,7 +40,6 @@ export const Composer = forwardRef<
     allowEmpty?: boolean;
     /** Files are being dragged over the window. */
     dropping?: boolean;
-    onTextChange?: (text: string) => void;
     /** ⌘V with images (they become attachments instead of text). */
     onPasteFiles?: (files: File[]) => void;
     /** Resolves false when the question was not sent (the text comes back). */
@@ -66,14 +65,11 @@ export const Composer = forwardRef<
   const menu = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const pendingSel = useRef<[number, number] | null>(null);
-  const onText = useRef(props.onTextChange);
-  onText.current = props.onTextChange;
 
   useEffect(() => {
     setText(drafts.get(props.draftKey) ?? "");
     setDismissed(null);
   }, [props.draftKey]);
-  useEffect(() => onText.current?.(text), [text]);
 
   const change = (v: string) => {
     setText(v);

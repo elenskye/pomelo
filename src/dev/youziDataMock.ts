@@ -7,7 +7,7 @@ import { pkb } from "./youziKbMock";
 import type { PItem } from "./packingMock";
 import type { TTask } from "./todoMock";
 import type { Row } from "./mockCore";
-import { type PSetup, pWork } from "./youziBookMock";
+import { type PSetup, pTickName, pWork } from "./youziBookMock";
 export type PQuery = { module: string | null; label: string; state: string; result: string; records: { module: string; kind: string; id: number; title: string; day?: string }[] };
 export const P_MODULES: [string, string, boolean][] = [
   ["todo", "一步一步", true], ["books", "摸鱼读读", true], ["films", "好奇看看", true], ["games", "玩物有志", true], ["drawing", "随意画画", true],
@@ -202,12 +202,11 @@ type PCardItem = { position: number; tool: string; module: string; label: string
 /** act/side.rs `fields` */
 export const pSideFields = (x: PSideItem): PField[] => {
   const on = [x.setup.persona && "柚子的人格", x.setup.memoRead && "读记忆", x.setup.memoWrite && "写记忆"].filter(Boolean).join("、");
-  const groups: Record<string, string> = { data: "查数据", write: "写数据", search: "搜索", web: "联网", files: "文件", schedule: "定时", open: "打开页面", ask: "问我" };
   const libs = x.setup.libraries.map((l) => pkb.libraries.find((y) => y.id === l)?.name).filter(Boolean).join("、");
   return [
     ...(x.prompt ? [{ label: "提示词", after: x.prompt, long: true }] : []),
     ...(on ? [{ label: "开着", after: on }] : []),
-    ...(x.setup.tools.length ? [{ label: "工具", after: x.setup.tools.map((g) => groups[g]).join("、") }] : []),
+    ...(x.setup.tools.length ? [{ label: "技能", after: x.setup.tools.map(pTickName).join("、") }] : []),
     ...(libs ? [{ label: "知识库", after: libs }] : []),
     ...(x.setup.profile ? [{ label: "预设", after: x.setup.profile }] : []),
   ];

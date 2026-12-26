@@ -111,12 +111,12 @@ pub async fn search_tool(app: &AppHandle, scope: &Scope, sources: &mut super::su
 
 /// 查知识库 (`pomelo_kb`) by its `view`: search (default), files, or one file read whole (outline /
 /// read / find).
-pub async fn kb_tool(app: &AppHandle, scope: &Scope, sources: &mut super::super::cite::Sources, arguments: &str, budget: i64) -> super::super::data::Answer {
+pub async fn kb_tool(app: &AppHandle, scope: &Scope, sources: &mut super::super::cite::Sources, arguments: &str, budget: i64, pdf: bool) -> super::super::data::Answer {
     let args: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
     match args["view"].as_str().unwrap_or("search") {
         "files" => app.state::<AppState>().search.with_db(|c| files_view(c, scope, &args, budget)).unwrap_or_else(|e| browse_failed("文件", &e)),
-        "outline" | "read" | "find" => browse(app, scope, sources, &args, budget).await,
-        "images" => images(app, scope, &args).await,
+        "outline" | "read" | "find" => browse(app, scope, sources, &args, budget, pdf).await,
+        "images" => images(app, scope, &args, pdf).await,
         "look" => browse_failed("看图", "现在的模型看不了图片"),
         _ => search_tool(app, scope, sources, arguments, budget).await,
     }
@@ -265,7 +265,7 @@ pub fn whole_view(l: &Listed, read: Read, sources: &mut super::super::cite::Sour
 }
 
 /// One file of the scope read whole (a folder's file is read off the main thread).
-pub(super) async fn browse(app: &AppHandle, scope: &Scope, sources: &mut super::super::cite::Sources, args: &serde_json::Value, budget: i64) -> super::super::data::Answer {
+pub(super) async fn browse(app: &AppHandle, scope: &Scope, sources: &mut super::super::cite::Sources, args: &serde_json::Value, budget: i64, pdf: bool) -> super::super::data::Answer {
     let st = app.state::<AppState>();
     let file = args["file"].as_str().unwrap_or("").to_string();
     let l = match st.search.with_db(|c| listed(c, scope)).and_then(|all| pick(&all, &file).cloned()) {
@@ -274,7 +274,7 @@ pub(super) async fn browse(app: &AppHandle, scope: &Scope, sources: &mut super::
     };
 
     // PDFs are the PDF 工具箱's while it can read them; else read here like the other files
-    if let Some(hint) = super::super::skills::files::pdf_hint().filter(|_| l.source.kind == "folder" && scans::is_pdf(&l.path)) {
+    if let Some(hint) = super::super::skills::files::pdf_hint(pdf).filter(|_| l.source.kind == "folder" && scans::is_pdf(&l.path)) {
         return browse_failed(&format!("《{}》", l.shown), &format!("{hint}；file 写「{}」", l.shown));
     }
     let files = st.youzi.files_dir().to_path_buf();
@@ -291,7 +291,7 @@ pub(super) async fn browse(app: &AppHandle, scope: &Scope, sources: &mut super::
 }
 
 /// `view=images`: what a Word, PowerPoint or PDF of the scope holds (read off the main thread).
-pub(super) async fn images(app: &AppHandle, scope: &Scope, args: &serde_json::Value) -> super::super::data::Answer {
+pub(super) async fn images(app: &AppHandle, scope: &Scope, args: &serde_json::Value, pdf: bool) -> super::super::data::Answer {
     let st = app.state::<AppState>();
     let file = args["file"].as_str().unwrap_or("").to_string();
     let l = match st.search.with_db(|c| listed(c, scope)).and_then(|all| pick(&all, &file).cloned()) {
@@ -299,7 +299,7 @@ pub(super) async fn images(app: &AppHandle, scope: &Scope, args: &serde_json::Va
         Err(e) => return browse_failed(&format!("图片「{}」", file.chars().take(30).collect::<String>()), &e),
     };
     let ext = l.source.file(&l.path).rsplit_once('.').map(|(_, x)| x.to_lowercase()).unwrap_or_default();
-    if let Some(hint) = super::super::skills::files::pdf_hint().filter(|_| l.source.kind == "folder" && ext == "pdf") {
+    if let Some(hint) = super::super::skills::files::pdf_hint(pdf).filter(|_| l.source.kind == "folder" && ext == "pdf") {
         return browse_failed(&format!("《{}》", l.shown), &format!("{hint}；file 写「{}」", l.shown));
     }
     if !super::super::office::holds_images(&ext) {

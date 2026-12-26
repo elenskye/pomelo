@@ -255,7 +255,10 @@ pub fn card_of(conn: &Connection, run_id: i64) -> Result<Option<Card>, String> {
                 label_of(&tool, &module, serde_json::from_str::<Op>(&input).ok().as_ref())
             };
             let options = options.and_then(|o| serde_json::from_str::<Vec<Stored>>(&o).ok()).map(|v| v.into_iter().map(|s| CardOption { title: s.title, fields: s.fields }).collect());
-            let side = (tool == side::TOOL).then(|| serde_json::from_str(&input).ok()).flatten();
+            let side = (tool == side::TOOL).then(|| serde_json::from_str(&input).ok()).flatten().map(|mut x: side::Item| {
+                x.setup.tools = crate::youzi::tools::ticks(&x.setup.tools);
+                x
+            });
             CardItem { position, label, tool, module, title, fields: serde_json::from_str(&fields).unwrap_or_default(), options, chosen, checked, written, side }
         })
         .collect();

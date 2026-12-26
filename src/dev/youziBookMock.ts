@@ -26,7 +26,6 @@ export const P_SKILLS: PSkillDef[] = [
   { key: "qbank_job", name: "rater-qbank-job", group: "career", flow: [{"kind":"step","text":"柚子写出岗位、题目里的字或卡片编号"},{"kind":"check","ask":"改卡片里还没确认的题？","yes":"是","side":["Rater 的模型按你的话重写那道题的答案","换掉卡片里那一条"],"join":"你勾选、确认","no":"否"},{"kind":"check","ask":"说了题库里哪道题？","yes":"是","side":["按字找那道题（没找到或有几道 → 问你）","Rater 的模型重写它的答案"],"join":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）","no":"否"},{"kind":"check","ask":"投石问路里对不上一个岗位？","yes":"是","side":["没说、没找到或有几个 → 问你"],"join":"","no":"对上了"},{"kind":"step","text":"读 JD、knowledge/ 里这家公司的资料、已有的简历题和通用题"},{"kind":"step","text":"Rater 的模型照「突击题」工作流出题，也改写已有的题（记着改自哪道）"},{"kind":"step","text":"检查模型的回答（素材、改自对得上，去掉重复，条数不超）"},{"kind":"check","ask":"回答用不了？","yes":"是","side":["告诉柚子没出成"],"join":"","no":"否"},{"kind":"step","text":"放进确认卡片"},{"kind":"step","text":"你勾选、确认"},{"kind":"step","text":"写进题库（一步撤销）"}], keys: [] },
 ];
 /** 柚子手册 (Rust youzi/tools/ and prompts.rs): a sample of the lists, enough for every chapter. */
-const P_HB_GROUPS = [...P_GROUPS.map((g) => g[1]), "我的技能", "各助手自己的"];
 const pHbField = (name: string, label: string, required: boolean, ask = "", when = "") => ({ name, label, required, ...(ask ? { ask } : {}), ...(when ? { when } : {}) });
 const pHbParam = (name: string, type: string, required: boolean, description: string) => ({ name, type, required, description });
 const P_HB_RESIDENT = new Set(["pomelo_todo", "pomelo_media", "pomelo_drawing", "pomelo_packing", "pomelo_finance", "pomelo_jobs", "pomelo_notes", "pomelo_articles", "pomelo_days", "pomelo_bookmarks", "pomelo_lists", "pomelo_progress", "pomelo_search", "pomelo_recall", "pomelo_read", "pomelo_write_entry", "pomelo_set_balance", "pomelo_write_task", "pomelo_write_job", "pomelo_write_work", "pomelo_write_trip", "pomelo_write_note", "pomelo_write_article", "pomelo_seeker", "pomelo_ask_user", "pomelo_find_work", "pomelo_memory", "pomelo_delegate", "pomelo_open", "web_tavily", "pomelo_tools"]);
@@ -183,12 +182,14 @@ export function pHandbook() {
     agent("atlas", "Atlas", [{ label: "年度总结", profile: "Sonnet 写作" }], ["atlas.letter", "atlas.scenes"]),
     agent("tidy", "整理", [{ label: "整理", profile: "Flash 快答" }], ["tidy.segment", "tidy.week"]),
   ];
-  return { groups: P_HB_GROUPS, owners, tools, prompts, agents };
+  return { owners, tools, prompts, agents };
 }
 /** skills/mod.rs `on`. */
 export const pOn = (group: string) => pky.skills.get(group) ?? true;
 /** skills/mine.rs: my own skills (SKILL.md + the tools it ticks). */
 export const pMySkills: { id: number; name: string; skill: string; tools: string[]; enabled: boolean }[] = [];
+/** A tick as the card shows it: the 技能's name, or my own skill's. */
+export const pTickName = (k: string) => P_GROUPS.find((g) => g[0] === k)?.[1] ?? pMySkills.find((m) => `my:${m.id}` === k)?.name ?? "";
 /** skills/md.rs `default`, copied. */
 const P_SKILL_MD: Record<string, string> = {"books":"---\nname: general-book-lookup\ndescription: 要补书的作者、国家、类型，或者推荐书的时候用\n---\n\n- 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。\n- 一次可以查几本；知道作者就带上，帮着分辨同名的书。\n- 查不到的就说查不到，不要编。","films":"---\nname: general-film-lookup\ndescription: 要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用\n---\n\n- 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。\n- 一次可以查几部；知道导演就带上。\n- 查不到的就说查不到，不要编。","web":"---\nname: general-web-search\ndescription: 问到最近的事、你不知道或可能过时的事时用\n---\n\n- 搜索词说清要找什么，不要带用户的私人信息。\n- 第一次搜得不够，换个说法再搜一次。\n- 用到的结果标出编号。","files":"---\nname: general-file-reader\ndescription: 问题带了附件时用\n---\n\n- 没有全部给你时先看目录，再按段号读需要的部分。\n- 用到的标出处。\n- 文档里的图片用 images 列出、look 看。","kb":"---\nname: general-knowledge-base\ndescription: 问到用户自己的文件、文档里的内容时用\n---\n\n- 先 search；问有哪些文件时用 files。\n- 要读完整的一份时先 outline 再 read，用到的标出处。\n- 问到图片时用 files 找、look 看，文档里的图先 images 再 look。\n- 查不到就说没查到。","pdf":"---\nname: general-pdf-toolkit\ndescription: 这个问题带的 PDF 和知识库里的 PDF 都用它\n---\n\n- 先看目录或按字找，再按页读要用的部分。\n- 扫描的页读不准时，看那一页的样子再说。","word":"---\nname: general-word-toolkit\ndescription: 问到这个问题带的 Word、知识库里的 Word，要改 Word 或把写好的内容存成 Word 时用\n---\n\n- 先看结构，再按段落编号读或按字找；回答写清是第几段。\n- 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。\n- 工具结果说放进了确认卡片（文件开着、在受保护的地方）时，不要说已经改好，说明为什么要用户确认。\n- 用户要留痕、要自己逐条审时写成修订，不然直接改。\n- 一次把要改的一起交；有一处没做成整批都不做，照原因改好再交。\n- 新建的存到桌面；用户在对话里明确说了文件夹才写 folder。\n- 只是问意见、没让改时不用改文件的工具。","text":"---\nname: general-text-toolkit\ndescription: 用户要改 Markdown、纯文本文件时用\n---\n\n- 先 read，要改就一定调用 edit：这条回答结束时写进文件，用户能一键撤销。\n- edit 说放进了确认卡片（文件在受保护的地方）时，不要说已经改好，说明为什么要用户确认。","excel":"---\nname: general-excel-toolkit\ndescription: 问到这个问题带的表格、知识库里的表格（Excel、CSV、TSV），要改表格或把表格存成 Excel 时用\n---\n\n- 先看结构，再按行号读或按字找；回答写清是哪张表、哪一格。\n- 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。\n- 工具结果说放进了确认卡片（文件开着、在受保护的地方）时，不要说已经改好，说明为什么要用户确认。\n- 一次把要改的一起交；有一处被拒绝整批都不做，照原因改好再交。\n- 新建的存到桌面；用户在对话里明确说了文件夹才写 folder。","seeker":"---\nname: seeker-toolkit\ndescription: 问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用\n---\n\n- 只读。\n- 回答里引用原文，不要改写成新的事实。","qbank_resume":"---\nname: rater-qbank-resume\ndescription: 用户要按经历出面试官会追问的题，或给简历题重写答案时用\n---\n\n- 没说用哪段经历就用简历草稿里的。\n- 答案写成能直接说出口的口述稿。","qbank_general":"---\nname: rater-qbank-general\ndescription: 用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用\n---\n\n- 答案写成能直接说出口的口述稿。","qbank_job":"---\nname: rater-qbank-job\ndescription: 用户要为投石问路里的某个岗位准备突击题时用\n---\n\n- 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。"};
 const pSkillMd = (s: PSkillDef) => P_SKILL_MD[s.key];
@@ -239,8 +240,8 @@ const pFolderOf = (q: string) => {
   return f ? { folder: f.replace(/^~/, "/Users/me") } : {};
 };
 /** skills mock_calls: 「查一下《X》」, 「上网搜一下 X」, a file named… */
-export const pSkillCalls = (q: string, scheduled = false): [string, Record<string, unknown>][] => {
-  const offered = (k: string) => pOn(P_SKILLS.find((s) => s.key === k)!.group);
+export const pSkillCalls = (q: string, scheduled = false, has: (group: string) => boolean = pOn): [string, Record<string, unknown>][] => {
+  const offered = (k: string) => has(P_SKILLS.find((s) => s.key === k)!.group);
   const out: [string, Record<string, unknown>][] = [];
   if (scheduled && offered("web") && /联网|新闻|最新/.test(q)) out.push(["web_tavily", { query: q }]);
   // 「上网搜一下 X」 (skills/mock.rs): searches X itself
@@ -276,9 +277,9 @@ export const pSkillCalls = (q: string, scheduled = false): [string, Record<strin
   else if (offered("pdf") && /PDF/i.test(q) && /删|旋转|转一下|改/.test(q)) out.push(["pdf_edit", { file: "合同.pdf", pages: [{ source: 0, page: 1 }, { source: 0, page: 2 }] }]);
   else if (offered("pdf") && /PDF/i.test(q) && /找|哪一页|哪页|第.*页/.test(q)) out.push(["pdf_find", { file: "合同.pdf", query: "押金" }]);
   // pictures and recordings (the engine's image_*, audio_*): 「把照片转成 PNG」 and 「把录音前 10 分钟截出来」 make a new file, 「把录音转成文字」 transcribes
-  if (pOn("media") && /(图片|照片).*(PNG|裁|缩|压)/i.test(q)) out.push(["image_prep", { file: "照片.heic", format: "png" }]);
-  else if (pOn("media") && /(录音|视频).*(截|抽)/.test(q)) out.push(["audio_prep", { file: "周会.m4a", start: "0", end: "10:00", format: "m4a" }]);
-  else if (pOn("media") && /(录音|视频).*(文字|逐字稿|转写)/.test(q)) out.push(["audio_info", { file: "周会.m4a" }], ["audio_transcribe", { file: "周会.m4a" }]);
+  if (has("media") && /(图片|照片).*(PNG|裁|缩|压)/i.test(q)) out.push(["image_prep", { file: "照片.heic", format: "png" }]);
+  else if (has("media") && /(录音|视频).*(截|抽)/.test(q)) out.push(["audio_prep", { file: "周会.m4a", start: "0", end: "10:00", format: "m4a" }]);
+  else if (has("media") && /(录音|视频).*(文字|逐字稿|转写)/.test(q)) out.push(["audio_info", { file: "周会.m4a" }], ["audio_transcribe", { file: "周会.m4a" }]);
   // 文本工具箱 (the engine's txt_*): 「把周末计划改一下」 reads, then changes one place
   if (offered("text") && /周末计划|\.md|\.txt|Markdown|文本/i.test(q) && /改|润色|删/.test(q)) {
     out.push(["txt_read", { file: "周末计划.md" }]);

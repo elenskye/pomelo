@@ -42,6 +42,11 @@ pub(super) struct AppHost<'a> {
     pub(super) place: super::super::fileundo::Place,
     /// Someone may answer a 问我 card (a new file's folder): not a 定时任务, a 委派, 备份's look.
     pub(super) can_ask: bool,
+    /// Someone is there to say yes to what a call costs (with 问我 off too).
+    pub(super) attended: bool,
+    /// Every tool this reply may call (loaded or not), and my skills it has.
+    pub(super) given: Vec<String>,
+    pub(super) mine: Vec<skills::mine::Mine>,
     /// 查知识库's look: images waiting to be sent, and how many this reply looked at.
     pub(super) images: Vec<Image>,
     pub(super) looked: usize,
@@ -69,6 +74,10 @@ pub(super) fn earlier_runs(c: &Connection, run_id: i64) -> Result<Vec<i64>, Stri
 }
 
 impl AppHost<'_> {
+    fn given(&self, tool: &str) -> bool {
+        self.given.iter().any(|n| n == tool)
+    }
+
     /// Sends a card that changed: this reply's, or an earlier reply's.
     fn send_card(&self, run: i64) {
         if let Ok(Some(card)) = self.app.state::<AppState>().youzi.with_db(|c| act::card_of(c, run)) {
@@ -211,6 +220,9 @@ impl AppHost<'_> {
         let mut result = run(false).await;
         // the engine's spend rule: asked when it says so (a card that waits for me), then again with yes
         if let Ok(Ok(engine_core::runtime::Called::Quote { quote, why })) = &result {
+            if !self.attended {
+                return failed("这一次要先问用户同不同意花钱，现在没人能答，没有发请求。".into());
+            }
             let q = enginekit::ask_question(&name, file.as_ref().map_or("文件", |f| f.id.as_str()), quote.as_ref(), why.as_deref().unwrap_or(""));
             let yes = match self.ask_questions(&[q]).await {
                 Ok(said) => said.yes(),
@@ -329,7 +341,7 @@ impl AppHost<'_> {
         };
         let ext = skills::files::ext_of(&m.name);
         // PDFs are the PDF 工具箱's while it can read them (else their images are read here like the other files')
-        if let Some(hint) = skills::files::pdf_hint().filter(|_| ext == "pdf") {
+        if let Some(hint) = skills::files::pdf_hint(self.given(skills::files::PDF_READ)).filter(|_| ext == "pdf") {
             return failed(format!("《{}》", m.name), hint);
         }
         if !super::super::office::holds_images(&ext) {
@@ -367,7 +379,7 @@ impl AppHost<'_> {
 
     /// A write tool: checked, then into the reply's card (sent to the page), or with `replace` in a
     /// pending item's place (this reply's card or an earlier one's). A 新书影 gets its creator /
-    /// country / 类型 from 书单 / 影单检索 first (when on).
+    /// country / 类型 from 书单 / 影单检索 first (when this reply has it).
     async fn propose(&self, call: &ToolCall) -> data::Answer {
         if let Some(refusal) = act::refused(&self.access, &call.name, &call.arguments) {
             return refusal;
@@ -382,7 +394,7 @@ impl AppHost<'_> {
             },
             None => None,
         };
-        let arguments = match act::work_to_look_up(&call.name, &arguments) {
+        let arguments = match act::work_to_look_up(&call.name, &arguments).filter(|_| self.given(skills::WORKS_TOOL)) {
             Some((module, title, hint)) => act::with_work(&arguments, skills::work(self.app, module, &title, hint.as_deref()).await.as_ref()),
             None => arguments,
         };
@@ -537,10 +549,11 @@ impl AppHost<'_> {
             }
             Some(H::Memory) => memory::run_tool(self.app, &call.arguments, self.shared.reply_id).await,
             Some(H::Mine) => {
-                let on = self.app.state::<AppState>().youzi.with_db(|c| skills::mine::list(c)).unwrap_or_default().into_iter().filter(|m| m.enabled).collect::<Vec<_>>();
-                let text = skills::mine::read(&on, &call.arguments);
-                let found = text.starts_with("# /") || text.contains("没写做法");
-                data::Answer { module: None, label: format!("我的技能 · {}", serde_json::from_str::<serde_json::Value>(&call.arguments).ok().and_then(|v| v["name"].as_str().map(|n| n.trim().trim_start_matches('/').to_string())).unwrap_or_default()), state: if found { "ok" } else { "failed" }, text, records: vec![] }
+                let (state, text) = match skills::mine::read(&self.mine, &call.arguments) {
+                    Ok(t) => ("ok", t),
+                    Err(e) => ("failed", e),
+                };
+                data::Answer { module: None, label: format!("我的技能 · {}", serde_json::from_str::<serde_json::Value>(&call.arguments).ok().and_then(|v| v["name"].as_str().map(|n| n.trim().trim_start_matches('/').to_string())).unwrap_or_default()), state, text, records: vec![] }
             }
             Some(H::Read) if cite::numbered(&self.sources, &call.arguments).is_some_and(|s| self.kb.is_shut(s)) => withheld(WITHHELD),
             Some(H::Read) => cite::read(self.app, &self.access, &self.sources, &call.arguments, &self.today, budget),
@@ -550,14 +563,16 @@ impl AppHost<'_> {
             }
             Some(H::File) => {
                 let before = self.sources.0.len();
+                let pdf = self.given(skills::files::PDF_READ);
                 let (mats, sources) = (&self.materials, &mut self.sources);
-                let a = self.app.state::<AppState>().youzi.with_db(|c| Ok(skills::files::run(c, mats, sources, &call.arguments, budget))).unwrap_or_else(|e| data::Answer::failed("读文件 · 没读成", format!("没读成：{e}")));
+                let a = self.app.state::<AppState>().youzi.with_db(|c| Ok(skills::files::run(c, mats, sources, &call.arguments, budget, pdf))).unwrap_or_else(|e| data::Answer::failed("读文件 · 没读成", format!("没读成：{e}")));
                 publish(self.app, self.shared, &self.sources, before);
                 a
             }
             Some(H::Kb) => {
                 let before = self.sources.0.len();
                 let args: serde_json::Value = serde_json::from_str(&call.arguments).unwrap_or_default();
+                let pdf = self.given(skills::files::PDF_READ);
                 let a = match &self.kb.scope {
                     // a cloud model looks at an image (at most MAX_IMAGES a reply)
                     Some(scope) if args["view"] == "look" && matches!(self.target, Target::Cloud { .. }) => {
@@ -573,7 +588,7 @@ impl AppHost<'_> {
                         }
                     }
                     Some(scope) => {
-                        let mut a = knowledge::kb_tool(self.app, scope, &mut self.sources, &call.arguments, budget).await;
+                        let mut a = knowledge::kb_tool(self.app, scope, &mut self.sources, &call.arguments, budget, pdf).await;
                         // passages it found on a PDF's page bring the page (a cloud model; at most MAX_IMAGES a reply)
                         let room = MAX_IMAGES.saturating_sub(self.looked).min(knowledge::MAX_PAGE_IMAGES);
                         if a.state == "ok" && matches!(args["view"].as_str(), None | Some("search")) && matches!(self.target, Target::Cloud { .. }) && room > 0 {

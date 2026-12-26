@@ -10,8 +10,8 @@
 //!   the skill is on.
 //! - v0.4.5 阶段 9: 读文件 (files.rs: the question's own files — outline, read, find) and 查知识库 (the
 //!   conversation's 知识库, knowledge.rs), on by default, offered only where there is
-//!   something to read (`Ctx`); chat.rs runs them (they need the question). Writing files is not a tool:
-//!   the user saves a reply as Word and confirms changes to a file (work.rs).
+//!   something to read (`Ctx`); chat.rs runs them (they need the question). Saving a reply as Word is mine to
+//!   click (work.rs).
 //! - v0.7 阶段 ④: 「Seeker 资料」 (seeker.rs) reads Seeker and Rater; on by default, not
 //!   offered when both are hidden; chat.rs runs it with the answer's `Access` (cloud, hidden).
 //! - v0.7 阶段 ⑤: the three 题库 SKILLs (qbank.rs; 简历题 / 通用题 / 突击题) propose questions for Rater:

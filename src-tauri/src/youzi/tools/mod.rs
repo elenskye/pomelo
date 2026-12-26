@@ -1,5 +1,5 @@
 //! 柚子's tools: every tool a model may be given is one entry here (`SPECS`, plus the
-//! installed engine's, `all`). An entry says what it is called, its group, its effect (只读 · 自己做 · 提议 · 直接改文件; what is never
+//! installed engine's, enginekit.rs). An entry says what it is called, its group, its effect (只读 · 自己做 · 提议 · 直接改文件; what is never
 //! a tool has no entry: CLAUDE.md「柚子（AI）」), whether it costs money, which switch governs it, who may get it
 //! (`Scene`), its skill, how chat.rs runs it (`Handler`) and how its definition is made for this reply (`define`, which
 //! also says whether it is offered: hidden modules, the 问我 rules, the question's files…).
@@ -837,6 +837,10 @@ fn chosen(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, s: 
 /// The writing part needs pomelo.db: `with_writing` adds it (the two databases' locks are never held together).
 pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, s: &Situation) -> Option<Plan> {
     let used = mine_in_use(youzi, scene, s);
+    // (which of their tools are the engine's: its list has to be there)
+    if used.iter().any(|m| !m.tools.is_empty()) {
+        enginekit::catalog();
+    }
     let ticked: Vec<&str> = used.iter().flat_map(|m| m.tools.iter().map(String::as_str)).collect();
     // a built-in skill's tool (the engine's too) comes with its skill
     let also: Vec<String> = SPECS.iter().filter(|sp| ticked.contains(&sp.name)).flat_map(|sp| sp.skills.iter().copied()).chain(ticked.iter().filter(|n| enginekit::is_tool(n)).map(|n| enginekit::skill_of(n))).map(String::from).collect();
@@ -851,6 +855,11 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let mut keys: Vec<&str> = skills_now.iter().map(|sk| sk.key).collect();
     keys.extend([skills::SLIDES, skills::MEDIA].into_iter().filter(|k| skill_scenes(k).contains(&scene) && is_on(skill_group(k)) && (s.has(skill_group(k)) || also.iter().any(|a| a == k))));
     tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables || s.loaded.attachments.iter().any(|e| e == "excel"), docs: s.ctx.docs || s.loaded.attachments.iter().any(|e| e == "word"), slides: s.carries("ppt"), images: s.carries("image"), audio: s.carries("audio") }));
+    // a toolbox a 子对话 has only through a skill of mine: just the tools that skill ticked
+    tools.retain(|t| {
+        let n = load::name(t);
+        !enginekit::is_tool(n) || ticked.contains(&n) || s.has(skill_group(enginekit::skill_of(n)))
+    });
     keep_payable(env, &mut tools);
     if scene == Scene::Worker {
         // Worker: the toolboxes list and read only; nothing that costs money by the call (nobody to ask) but 联网搜索's
@@ -934,6 +943,31 @@ pub const OWN_RULES: &str = "【自己做和缺了要问】你可以自己新建
 - 定时任务和打开页面做了就算数：回复下面会冒一行，我能撤销，回答里简单说一句做了什么就行。往知识库加只是放进卡片，等我确认。\n\
 - 我明确要删时才删定时任务；芝麻开门打不开。";
 
+/// `OWN_RULES` for the ones this reply has.
+fn own_rules(has: &[Group]) -> String {
+    let [schedule, open, kb] = [Group::Schedule, Group::Open, Group::Kb].map(|g| has.contains(&g));
+    if schedule && open && kb {
+        return OWN_RULES.into();
+    }
+    let own: Vec<&str> = [(schedule, "新建、修改、打开关掉、删掉定时任务"), (open, "在窗口里打开柚儿园的某一页或某条记录")].into_iter().filter(|x| x.0).map(|x| x.1).collect();
+    let can: Vec<String> = [(!own.is_empty()).then(|| format!("可以自己{}", own.join("，"))), kb.then(|| "可以提议把文件夹或网页加进知识库（放进确认卡片）".into())].into_iter().flatten().collect();
+    let mut lines = vec![if can.is_empty() { "【缺了要问】".to_string() } else { format!("【自己做和缺了要问】你{}。", can.join("，也")) }];
+    lines.push(OWN_RULES.lines().nth(1).unwrap_or_default().into());
+    if !own.is_empty() {
+        lines.push("- 自己做的做了就算数：回复下面会冒一行，我能撤销，回答里简单说一句做了什么就行。".into());
+    }
+    if kb {
+        lines.push("- 往知识库加只是放进卡片，等我确认。".into());
+    }
+    if schedule {
+        lines.push("- 我明确要删时才删定时任务。".into());
+    }
+    if open {
+        lines.push("- 芝麻开门打不开。".into());
+    }
+    lines.join("\n")
+}
+
 /// The writing part of the system message: the names to pick from, for a scene that may propose Pomelo writes; a
 /// conversation also gets the 自己做 rules (a 子对话: only with 记和改 / 定时任务 / 打开页面 ticked).
 pub fn with_writing(plan: &mut Plan, pomelo: &Connection, access: &data::Access, today: &str, scene: Scene) {
@@ -941,7 +975,7 @@ pub fn with_writing(plan: &mut Plan, pomelo: &Connection, access: &data::Access,
         plan.writing = act::instructions(pomelo, access, today).unwrap_or_default();
     }
     if scene == Scene::Chat && [Group::Write, Group::Schedule, Group::Open].iter().any(|g| plan.has.contains(g)) {
-        plan.writing = [plan.writing.as_str(), OWN_RULES].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+        plan.writing = [plan.writing.clone(), own_rules(&plan.has)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     }
 }
 

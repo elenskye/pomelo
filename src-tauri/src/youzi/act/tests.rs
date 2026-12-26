@@ -537,6 +537,9 @@ fn a_side_conversation_is_made_only_when_confirmed() {
     assert_eq!(f.iter().map(|f| f.label.as_str()).collect::<Vec<_>>(), ["提示词", "开着", "技能"]);
     let (t, _, _) = prep(json!({ "name": "考官", "template": "口语陪练", "persona": false, "memo_read": true, "tools": ["查数据", "ask"] })).unwrap();
     assert_eq!((t.name.as_str(), t.setup.persona, t.setup.memo_read, t.setup.tools.clone()), ("考官", false, true, vec!["records".to_string(), "ask".to_string()]));
+    // one of my skills, by its name
+    let own = st.youzi.with_db(|c| crate::youzi::skills::mine::save(c, None, "---\nname: ielts\ndescription: d\n---", &[])).unwrap();
+    assert_eq!(prep(json!({ "name": "考官", "tools": ["ielts", "问我"] })).unwrap().0.setup.tools, ["ask".to_string(), format!("my:{own}")]);
     // into the card; nothing made yet
     let sides = || st.youzi.with_db(|c| library::list(c)).unwrap();
     st.youzi.with_db(|c| side::add(c, run, &item, &title, &fields)).unwrap();
@@ -548,6 +551,10 @@ fn a_side_conversation_is_made_only_when_confirmed() {
     st.youzi.with_db(|c| c.execute("UPDATE card_items SET tool = 'talk_side_open' WHERE run_id = ?1", [run]).map_err(err)).unwrap();
     let card = st.youzi.with_db(|c| card_of(c, run)).unwrap().unwrap();
     assert_eq!((card.items[0].label.as_str(), card.items[0].side.as_ref().map(|s| s.name.as_str())), (side::LABEL, Some("雅思 口语考官")));
+    // ticks from before 2.2.2 read as today's
+    let old = side::Item { setup: Setup { tools: vec!["web".into()], ..Default::default() }, ..item.clone() };
+    st.youzi.with_db(|c| side::replace(c, run, 0, &old, &title, &fields)).unwrap();
+    assert_eq!(st.youzi.with_db(|c| card_of(c, run)).unwrap().unwrap().items[0].side.as_ref().unwrap().setup.tools, ["ask", "works", "online"]);
     // changed on the card (checked: a prompt too long is refused)
     let changed = side::Item { setup: Setup { memo_read: true, tools: vec!["ask".into(), "records".into(), "kb".into()], ..Default::default() }, ..item.clone() };
     st.youzi.with_db(|c| side::edit(c, run, 0, changed)).unwrap();

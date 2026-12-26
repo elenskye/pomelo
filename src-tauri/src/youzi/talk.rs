@@ -294,8 +294,19 @@ pub fn system(conn: &Connection, session: i64) -> Result<String, String> {
     Ok(match kind.as_str() {
         // how it writes the 记忆本 (and, while the book is empty, that we've just met)
         MAIN => {
-            let first = if super::memory::list(conn)?.is_empty() { format!("\n\n{}", super::memory::FIRST_MEETING) } else { String::new() };
-            format!("{}\n\n{}\n\n{}{first}\n\n{}\n\n{MOOD_RULE}", super::prompts::FLOOR, persona()?, super::memory::RULES, super::delegate::RULES)
+            let mut parts = vec![super::prompts::FLOOR.to_string(), persona()?];
+            // (their tools' rules only while they are on)
+            if super::skills::on(conn, super::tools::Group::Memory) {
+                parts.push(super::memory::RULES.into());
+                if super::memory::list(conn)?.is_empty() {
+                    parts.push(super::memory::FIRST_MEETING.into());
+                }
+            }
+            if super::skills::on(conn, super::tools::Group::Side) {
+                parts.push(super::delegate::RULES.into());
+            }
+            parts.push(MOOD_RULE.into());
+            parts.join("\n\n")
         }
         // a 委派's own conversation: Worker the floor and its own prompt, DevJanitor nothing (its own is added)
         WORK => match super::delegate::agent_of(conn, session).as_deref() {
@@ -308,7 +319,7 @@ pub fn system(conn: &Connection, session: i64) -> Result<String, String> {
             let setup = super::library::setup(conn, session)?;
             let floor = (!setup.tools.is_empty()).then_some(super::prompts::FLOOR.to_string());
             let persona = if setup.persona { Some(persona()?) } else { None };
-            let rules = setup.memo_write.then_some(super::memory::RULES.to_string());
+            let rules = (setup.memo_write && super::skills::on(conn, super::tools::Group::Memory)).then_some(super::memory::RULES.to_string());
             [floor, persona, rules, Some(own.trim().to_string())].into_iter().flatten().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
         }
         _ => String::new(),

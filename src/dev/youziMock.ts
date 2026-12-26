@@ -421,6 +421,8 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
   youzi_my_skill_delete: (a) => {
     const i = pMySkills.findIndex((m) => m.id === a.id);
     if (i >= 0) pMySkills.splice(i, 1);
+    // no 子对话 or template keeps its tick (mine.rs `delete`)
+    for (const s of [...pky.sessions.map((x) => x.setup), ...pTalk.templates.map((t) => t.setup)]) if (s) s.tools = s.tools.filter((t) => t !== `my:${a.id}`);
     return null;
   },
   youzi_skill_key_save: (a) => {

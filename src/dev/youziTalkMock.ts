@@ -10,7 +10,7 @@ import { type PQuery, type PCard, pSideFields, pCardOut, type PField, pActCalls,
 import { ownCall, type OwnCall, mockTime, ruleText, OPEN_PAGES } from "./ownMock";
 import { pSearch } from "./youziAssistantsMock";
 import { pSchedules } from "./youziScheduleMock";
-import { type PSession, type PNode, pStream, pCleanSetup, P_NO_SETUP, pSkillCalls, P_DESKTOP, pSkillRun, pEditNote, pAnswer, pHandbook, pSetupOf, pSetSetup, P_SIDE_GROUPS, type PSetup, pEngineCheck, setWorkerModel } from "./youziBookMock";
+import { type PSession, type PNode, pStream, pCleanSetup, P_NO_SETUP, pSkillCalls, P_DESKTOP, pSkillRun, pEditNote, pAnswer, pHandbook, pSetupOf, pSetSetup, P_SIDE_GROUPS, type PSetup, pMySkills, pOn, pEngineCheck, setWorkerModel } from "./youziBookMock";
 import { P_FIRST, pMemo, pMemoAdd, P_GREETING, pMemoFind, pMemoCall, type PMemo, pMemoTidy, pMemoGet, pMemoLog, pMemoGroup } from "./youziMemoMock";
 export const pNewSession = (title: string, kind: PSession["kind"] = "agent"): PSession => ({
   id: ipc.id(), kind, title, titleSource: "auto", updatedAt: ipc.now(), root: null, nodes: [], sortOrder: null,
@@ -462,12 +462,14 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
         })();
   pky.sources.set(msg.id, sources);
   if (sources.length) emit({ kind: "sources", list: [...sources] });
+  /** This reply has the 技能: on, and ticked in a 子对话 (tools/mod.rs `Situation::has`). */
+  const has = (g: string) => pOn(g) && (s.kind !== "side" || pSetupOf(s).tools.includes(g));
   const begin = () => {
     // ask.rs: a new question closes a card its ended reply left
     for (const n of s.nodes) for (const q of pky.asks.get(n.id) ?? []) if (q.state === "waiting" && !pky.runs.has(q.runId)) q.state = "cancelled";
     if (fitError) run.timer = window.setTimeout(() => done("failed", fitError), 300);
     else if (prompt.endsWith(P_BACK_RULE)) run.timer = pStream(msg, thinking, prompt, emit, done, pDelegBack(prompt));
-    else if (s.kind === "main" && !a.readOnly && pDelegCalls(prompt).length) {
+    else if (s.kind === "main" && !a.readOnly && has("side") && pDelegCalls(prompt).length) {
       // 委派 (delegate.rs): the 委派卡 under the reply, the runs on timers
       const calls = pDelegCalls(prompt);
       run.timer = window.setTimeout(() => {
@@ -478,7 +480,7 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
         run.timer = pStream(msg, thinking, prompt, emit, done, `这是开发版的**模拟回答**：交给 ${calls.map((c) => P_DELEG_NAMES[c.agent]).join("、")} 了${waits ? "（有的在排队）" : ""}，在后台做，做完我告诉你。`);
       }, 450);
     }
-    else if (prompt.includes("问我") && prompt.includes("测试") && model.startsWith("cloud:")) {
+    else if (prompt.includes("问我") && prompt.includes("测试") && model.startsWith("cloud:") && has("ask")) {
       // ASK (ask.rs `mock_call`): a card, waits; 「问我中断测试」: the app quits while it waits
       const ask: PAsk = { id: ipc.id(), runId, answers: null, state: "waiting", questions: [{ question: "模拟：这件事想怎么做？", kind: "single", options: ["简单做", "做完整"] }, { question: "模拟：要顺便写进笔记吗？", kind: "judge", options: ["是", "否"] }, { question: "模拟：哪几天方便？", kind: "multi", options: ["周一", "周三", "周五"] }] };
       pky.asks.set(msg.id, [ask]);
@@ -540,7 +542,7 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
       }, 450);
     } else if (prompt === P_GREETING) {
       run.timer = pStream(msg, thinking, prompt, emit, done, "你好呀，我是柚子。这是开发版的**模拟招呼**：我该怎么称呼你？最近在忙什么？想让我说话正式一点，还是随意些？");
-    } else if (s.kind === "main" && !a.readOnly && pMemoCall(prompt)) {
+    } else if (s.kind === "main" && !a.readOnly && has("memory") && pMemoCall(prompt)) {
       // 记忆本 (memory.rs): written at once, a 「记下了」 line under the reply (click: change or delete); ⌘Z undoes
       const c = pMemoCall(prompt)!;
       const say = (text: string) => void (run.timer = pStream(msg, thinking, prompt, emit, done, `这是开发版的**模拟回答**：${text}`));
@@ -666,9 +668,9 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
         return say("1 条已放进下面的确认卡片，看一下没问题就点「确认」。");
       };
       run.timer = window.setTimeout(() => go(ownCall(prompt, ipc.mockToday().slice(0, 4))!), 450);
-    } else if (pSkillCalls(prompt, !!a.readOnly).length) {
+    } else if (pSkillCalls(prompt, !!a.readOnly, has).length) {
       // 「查一下《X》」, 「上网搜一下 X」…: the calls one by one, then the answer citing them
-      const calls = pSkillCalls(prompt, !!a.readOnly);
+      const calls = pSkillCalls(prompt, !!a.readOnly, has);
       const qs: PQuery[] = [];
       pky.queries.set(msg.id, qs);
       const demand = calls.map((c) => c[0]).filter((n, idx, arr) => arr.indexOf(n) === idx && !["pomelo_find_work", "web_tavily", "pdf_read", "pdf_find", "pdf_outline", "word_read", "word_find", "word_outline", "excel_read", "excel_find", "excel_outline", "txt_read", "txt_find", "txt_outline", "audio_info", "audio_transcribe", "audio_read"].includes(n));
@@ -846,7 +848,8 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     // as Rust tidy.rs `whole`: 记忆本 (what 柚子 reads; none when not read) and 规矩和工具 (the instructions and the tools offered) after the system
     const memoOn = !setup || setup.memoRead;
     const memoText = memoOn ? pMemo.memos.filter((m) => m.layer === "pinned").map((m) => `- [${pMemoGroup(m.groupId).name}] ${m.content}`).join("\n") : "";
-    const tools = !setup ? ["pomelo_todo", "pomelo_finance", "pomelo_notes", "pomelo_recall", "web_search", "memo_write"] : setup.tools.length ? ["pomelo_todo", "pomelo_recall"] : [];
+    const sample: Record<string, string[]> = { records: ["pomelo_todo", "pomelo_finance", "pomelo_notes"], search: ["pomelo_search", "pomelo_recall"], online: ["web_tavily"], ask: ["pomelo_ask_user"], memory: ["pomelo_memory"] };
+    const tools = Object.entries(sample).flatMap(([g, names]) => (pOn(g) && (!setup || setup.tools.includes(g) || (g === "memory" && setup.memoWrite)) ? names : []));
     const rulesText = tools.length ? `# 查数据\n先调用只读工具查 Pomelo 的数据，再回答。\n\n工具 ${tools.length} 个（定义约 ${tools.length * 180} tokens）：${tools.join("、")}` : "";
     const rules = { ...block("prompt", rulesText, tools.length, "规矩和工具"), tokens: pEstimate(rulesText) + tools.length * 180 };
     return { blocks: [block("system", system, 0), block("prompt", memoText, 0, "记忆本"), rules, block("earlier", earlier, earlier ? 1 : 0), block("raw", rawText, raw.length), block("recalled", recText, rec.length)], dropped: 0, rawDay: raw[0] ? pLocalDay(raw[0].createdAt) : null };
@@ -896,7 +899,7 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     const t = pky.sessions.find((x) => x.id === pTalk.temps.get(String(a.slot)));
     if (!t) throw "还没聊过";
     Object.assign(t, { kind: "side", private: false, title: pTitle(pPath(t).find((m) => m.role === "user")?.content ?? ""), titleSource: "auto", sortOrder: pSideTop() });
-    pSetSetup(t, { persona: true, memoRead: true, tools: P_SIDE_GROUPS });
+    pSetSetup(t, { persona: true, memoRead: true, tools: [...P_SIDE_GROUPS, ...pMySkills.filter((m) => m.enabled).map((m) => `my:${m.id}`)] });
     pTalk.temps.delete(String(a.slot));
     return t.id;
   },

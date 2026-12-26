@@ -20,12 +20,17 @@ pub(crate) struct Lookup {
     pub(super) reads_files: bool,
     /// DevJanitor's conversation: its own tools, no Pomelo data.
     pub(super) own: bool,
+    /// 搜索和回想 is offered: 查数据's part tells of pomelo_search.
+    pub(super) searches: bool,
 }
 
 impl Lookup {
     /// The lookup part of the system message.
     pub(crate) fn instructions(&self) -> String {
-        let data = if self.own { String::new() } else { data::instructions(&self.today, &self.access, self.verify) };
+        let mut data = if self.own { String::new() } else { data::instructions(&self.today, &self.access, self.verify) };
+        if !self.searches {
+            data = data.lines().filter(|l| !l.contains(super::super::cite::SEARCH)).collect::<Vec<_>>().join("\n");
+        }
         [data, self.writing.clone(), self.skilled.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
     /// The tools offered (their names) and the tokens their definitions take.
@@ -62,8 +67,8 @@ pub(crate) async fn lookup_plan(app: &AppHandle, access: data::Access, today: St
     let mut plan = st.youzi.with_db(|y| Ok(tools::offer(y, st.youzi.env(), &access, scene, situation))).ok().flatten()?;
     let _ = st.with_db(|p| Ok(tools::with_writing(&mut plan, p, &access, &today, scene)));
     let cost = counter.count(&serde_json::to_string(&plan.tools).unwrap_or_default()).await + TOOLS_OVERHEAD;
-    let tools::Plan { tools, deferred, preloaded, writing, skilled, verify, reads_files, own, has: _ } = plan;
-    Some(Lookup { access, today, writing, skilled, verify, tools, deferred, preloaded, cost, reads_files, own })
+    let tools::Plan { tools, deferred, preloaded, writing, skilled, verify, reads_files, own, has } = plan;
+    Some(Lookup { access, today, writing, skilled, verify, tools, deferred, preloaded, cost, reads_files, own, searches: has.contains(&tools::Group::Search) })
 }
 
 /// A session's 技能 (a 子对话's ticks; None: whatever its scene gets) and the 记忆本's groups when it writes it

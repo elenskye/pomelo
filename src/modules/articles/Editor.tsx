@@ -355,7 +355,7 @@ export const ArticleEditor = forwardRef<EditorHandle, EditorProps>(function Arti
     folds: foldsRef.current,
     measure,
   });
-  // table rows / columns and 柚子 in the right-click list, by where the caret is
+  // table rows / columns in the right-click list, by where the caret is
   const extra = useRef<() => Format[]>(() => []);
   const tableMenu = useRef<(target: Element, sel: [number, number]) => { formats: Format[]; sel?: [number, number] } | null>(() => null);
   const flavor = useMemo(() => bearFlavor(() => look.current(), () => extra.current(), (t, sel) => tableMenu.current(t, sel)), []);

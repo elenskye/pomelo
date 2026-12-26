@@ -37,7 +37,6 @@ pub struct Agent {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Handbook {
-    pub groups: Vec<&'static str>,
     pub owners: Vec<&'static str>,
     pub tools: Vec<tools::Listed>,
     pub prompts: Vec<prompts::Shown>,
@@ -234,7 +233,7 @@ fn agents(c: &Connection, env: Env) -> Vec<Agent> {
     let seeker = std::iter::once(one("默认", seeker_at(c, "$.model"))).chain(seeker_model::FUNCTIONS.iter().filter_map(|(k, label)| seeker_at(c, &format!("$.features.{k}.model")).map(|m| one(label, Some(m))))).collect();
     let rater = std::iter::once(one("默认", pref_at(c, "rater.options", "$.model"))).chain(qbank::FEATURES.iter().filter_map(|(k, label)| pref_at(c, "rater.options", &format!("$.features.{k}.model")).map(|m| one(label, Some(m))))).collect();
     let mut janitor_tools = tools_of(Scene::Janitor);
-    janitor_tools.extend([super::skills::web::TOOL.to_string(), super::ask::TOOL.to_string()]);
+    janitor_tools.extend([(tools::Group::Web, super::skills::web::TOOL), (tools::Group::Ask, super::ask::TOOL)].into_iter().filter(|(g, _)| super::skills::on(c, *g)).map(|(_, n)| n.to_string()));
     vec![
         Agent { id: "translate", name: "Translator", profiles: vec![one("翻译", pref_at(c, "assistant.translate", "$.settings.model"))], prompts: prompts::of_owner("Translator"), tools: vec![], flow: flow_of("translate") },
         Agent {
@@ -265,8 +264,7 @@ pub async fn youzi_handbook(app: AppHandle) -> Result<Handbook, String> {
     let (agents, (seeker, rater), mine, bases) = st.youzi.with_db(|c| Ok((agents(c, st.youzi.env()), prompts::Sources::youzi(c), prompts::mine(c)?, prompts::bases(c)?)))?;
     let shown = prompts::shown(&prompts::Sources { today, act, seeker, rater, mine }, &bases);
     let listed = tools::handbook(&cat);
-    let groups = tools::GROUPS.iter().map(|g| g.label()).filter(|g| listed.iter().any(|t| t.group == *g)).collect();
-    Ok(Handbook { groups, owners: prompts::OWNERS.to_vec(), tools: listed, prompts: shown, agents })
+    Ok(Handbook { owners: prompts::OWNERS.to_vec(), tools: listed, prompts: shown, agents })
 }
 
 /// A 子代理's prompts as sent (看全文): name and text, mine where I changed them.

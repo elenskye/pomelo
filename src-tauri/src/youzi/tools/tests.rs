@@ -565,7 +565,33 @@ fn old_names_are_today_s() {
     assert_eq!(m.tools, [super::super::memory::TOOL]);
     let text = mine::instructions(std::slice::from_ref(&m));
     assert!(text.contains("用 pomelo_memory（action=add） 记"), "{text}");
-    assert!(mine::read(std::slice::from_ref(&m), r#"{"name":"memo"}"#).contains("先 pomelo_memory（action=find），再 pomelo_memory（action=add）。"));
+    assert!(mine::read(std::slice::from_ref(&m), r#"{"name":"memo"}"#).unwrap().contains("先 pomelo_memory（action=find），再 pomelo_memory（action=add）。"));
+}
+
+/// A 子对话 with one engine tool through a skill of mine has that tool, not its toolbox.
+#[test]
+fn a_ticked_tool_brings_only_itself() {
+    let c = crate::youzi::store::tests::memory_db();
+    let id = mine::save(&c, None, "---\nname: proof\ndescription: 校对\n---\n\n读完再说。", &["word_read".into()]).unwrap();
+    let keys = KeyStore::memory();
+    let env = Env { mode: crate::youzi::Mode::Real, keys: &keys };
+    let names = |ticked: Ticked| {
+        let s = Situation { ticked: Some(ticked), ctx: skills::Ctx { files: true, docs: true, ..Default::default() }, attachment_engines: vec!["word".into()], ..Default::default() };
+        let p = offer(&c, env, &data::Access { cloud: true, ..Default::default() }, Scene::Chat, &s).unwrap();
+        p.tools.iter().chain(&p.deferred).map(|d| load::name(d).to_string()).filter(|n| n.starts_with("word_")).collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(names(Ticked { groups: vec![], mine: vec![id] }).into_iter().collect::<Vec<_>>(), ["word_read"]);
+    assert!(names(Ticked { groups: vec![Group::Office], mine: vec![id] }).contains("word_edit"));
+}
+
+/// The 自己做 rules say only what this reply can do.
+#[test]
+fn own_rules_follow_what_is_on() {
+    assert_eq!(own_rules(&GROUPS), OWN_RULES);
+    let only = own_rules(&[Group::Write]);
+    assert!(only.starts_with("【缺了要问】") && only.contains("不要自己编") && !only.contains("加进知识库") && !only.contains("撤销"), "{only}");
+    let timed = own_rules(&[Group::Schedule]);
+    assert!(timed.contains("定时任务。") && !timed.contains("打开柚儿园") && !timed.contains("芝麻开门"), "{timed}");
 }
 
 /// Where nothing may be written (定时任务, Worker, DevJanitor, a 子对话 without 写记忆), the merged tools that write

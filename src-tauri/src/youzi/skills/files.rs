@@ -22,10 +22,12 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 pub const TOOL: &str = "pomelo_file";
+pub const PDF_READ: &str = "pdf_read";
 /// What 读文件 and 查知识库 say of a PDF (the PDF 工具箱 reads them, 1.2.0): its tools as the engine's list has them.
-/// None: there is no pdf_read (`engine` missing, too old, stuck), so they read PDFs themselves, from the stored text.
-pub fn pdf_hint() -> Option<String> {
-    super::enginekit::pdf_hint(&super::enginekit::known())
+/// None: this reply hasn't got pdf_read (`given`: its 技能 is off or not ticked; `engine` missing, too old, stuck), so
+/// they read PDFs themselves, from the stored text.
+pub fn pdf_hint(given: bool) -> Option<String> {
+    given.then(|| super::enginekit::pdf_hint(&super::enginekit::known())).flatten()
 }
 
 fn is_pdf(m: &Material) -> bool {
@@ -194,9 +196,9 @@ fn failed(label: &str, why: &str) -> Answer {
     Answer::failed(format!("读文件 · {label}"), format!("没读成：{why}"))
 }
 
-/// Runs `pomelo_file`.
-pub fn run(conn: &Connection, mats: &[Material], sources: &mut Sources, arguments: &str, budget: i64) -> Answer {
-    run_with(conn, mats, sources, arguments, budget, pdf_hint().as_deref())
+/// Runs `pomelo_file` (`pdf`: the reply has pdf_read).
+pub fn run(conn: &Connection, mats: &[Material], sources: &mut Sources, arguments: &str, budget: i64, pdf: bool) -> Answer {
+    run_with(conn, mats, sources, arguments, budget, pdf_hint(pdf).as_deref())
 }
 
 /// `run` with what to say of a PDF given (`pdf_hint`; None: PDFs are read here like the other files).
@@ -407,14 +409,14 @@ mod tests {
         let mats = materials(&src);
         assert_eq!(mats, [Material { artifact: a, name: "租房手册.md".into() }]);
         let mut sources = Sources::default();
-        let o = run(&c, &mats, &mut sources, r#"{"view":"outline"}"#, 4000);
+        let o = run(&c, &mats, &mut sources, r#"{"view":"outline"}"#, 4000, true);
         assert!(o.text.contains("《租房手册.md》共 12 段") && o.text.contains("第 9 段 · 第9节：押金在退房验收后七天内退还") && !o.text.contains("[9]"), "{}", o.text);
-        let f = run(&c, &mats, &mut sources, r#"{"view":"find","keyword":"押金 退还"}"#, 4000);
+        let f = run(&c, &mats, &mut sources, r#"{"view":"find","keyword":"押金 退还"}"#, 4000, true);
         assert!(f.text.contains("找到 1 段") && f.text.contains("（第 9 段）"), "{}", f.text);
-        let r = run(&c, &mats, &mut sources, r#"{"view":"read","from":9}"#, 4000);
+        let r = run(&c, &mats, &mut sources, r#"{"view":"read","from":9}"#, 4000, true);
         assert!(r.text.starts_with("【[1] 租房手册.md · 第9节】") && r.text.contains("七天内退还"), "{}", r.text); // found before: same number
         assert_eq!(sources.0.len(), 1);
-        assert!(run(&c, &mats, &mut sources, r#"{"view":"read","file":"别的.md","from":1}"#, 4000).state == "failed");
+        assert!(run(&c, &mats, &mut sources, r#"{"view":"read","file":"别的.md","from":1}"#, 4000, true).state == "failed");
         // long material: the outline and the segment that matches the question first
         let (directory, picked) = excerpts(&c, "押金什么时候退还", &src, 600).unwrap();
         assert!(directory.contains("共 12 段"));
@@ -439,11 +441,11 @@ mod tests {
         let src: Vec<Source> = segs.iter().map(|s| Source { kind: Kind::Attachment, artifact: a, ordinal: s.ordinal, name: "租房.docx".into(), label: format!("租房.docx · {}", s.label()), content: s.content.clone(), kb: None, earlier: false }).collect();
         let mats = materials(&src);
         let mut sources = Sources::default();
-        let o = run(&c, &mats, &mut sources, r#"{"view":"outline"}"#, 4000);
+        let o = run(&c, &mats, &mut sources, r#"{"view":"outline"}"#, 4000, true);
         assert!(o.text.contains("《租房.docx》共 3 段") && o.text.contains("第 2 段 · 比较："), "{}", o.text);
-        let f = run(&c, &mats, &mut sources, r#"{"view":"find","keyword":"押金 退还"}"#, 4000);
+        let f = run(&c, &mats, &mut sources, r#"{"view":"find","keyword":"押金 退还"}"#, 4000, true);
         assert!(f.text.contains("找到 1 段") && f.text.contains("（第 3 段）"), "{}", f.text);
-        let r = run(&c, &mats, &mut sources, r#"{"view":"read","from":2}"#, 4000);
+        let r = run(&c, &mats, &mut sources, r#"{"view":"read","from":2}"#, 4000, true);
         assert!(r.text.contains("租房.docx · 比较") && r.text.contains("海淀 | 5200"), "{}", r.text);
     }
 
@@ -455,13 +457,13 @@ mod tests {
         let pdf = add(&c, &dir, "合同.pdf", &crate::youzi::pdf::tests::sample_pdf(&["Deposit returned in seven days"]));
         let mats = vec![Material { artifact: md, name: "笔记.md".into() }, Material { artifact: pdf, name: "合同.pdf".into() }];
         let mut sources = Sources::default();
-        let o = run(&c, &mats, &mut sources, r#"{"view":"outline"}"#, 4000);
+        let o = run(&c, &mats, &mut sources, r#"{"view":"outline"}"#, 4000, true);
         assert!(o.text.contains("笔记.md") && o.text.contains("《合同.pdf》 是 PDF") && o.text.contains("pdf_read"), "{}", o.text);
         assert!(!o.text.contains("Deposit"));
-        let r = run(&c, &mats, &mut sources, r#"{"view":"read","file":"合同.pdf"}"#, 4000);
+        let r = run(&c, &mats, &mut sources, r#"{"view":"read","file":"合同.pdf"}"#, 4000, true);
         assert_eq!(r.state, "failed");
         assert!(r.text.contains("pdf_find"), "{}", r.text);
-        let f = run(&c, &mats, &mut sources, r#"{"view":"find","keyword":"Deposit"}"#, 4000);
+        let f = run(&c, &mats, &mut sources, r#"{"view":"find","keyword":"Deposit"}"#, 4000, true);
         assert!(f.text.contains("是 PDF") && sources.0.is_empty(), "{}", f.text);
         // no pdf_read to send them to (`engine` missing, too old, stuck): 读文件 reads the PDF's stored text itself
         let o = run_with(&c, &mats, &mut sources, r#"{"view":"outline"}"#, 4000, None);

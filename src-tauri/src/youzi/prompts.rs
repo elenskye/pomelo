@@ -300,11 +300,12 @@ pub fn fill(part: &str, slots: &[(&str, &str)]) -> String {
     slots.iter().fold(part.to_string(), |t, (slot, value)| t.replace(slot, value))
 }
 
-/// Every part I changed (the 手册, 看全文).
+/// Every part I changed (the 手册, 看全文, exports); not one whose prompt is gone since.
 pub fn mine(conn: &Connection) -> Result<HashMap<String, String>, String> {
     let mut st = conn.prepare("SELECT key, content FROM prompt_overrides").map_err(err)?;
     let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
-    rows.collect::<Result<_, _>>().map_err(err)
+    let all: HashMap<String, String> = rows.collect::<Result<_, _>>().map_err(err)?;
+    Ok(all.into_iter().filter(|(k, _)| prompt_of(k).is_some_and(|p| p.part.is_some())).collect())
 }
 
 /// The built-in texts my parts replaced (where known).
@@ -470,6 +471,9 @@ mod tests {
     #[test]
     fn a_part_keeps_its_slots() {
         let c = crate::youzi::store::tests::memory_db();
+        // one whose prompt is gone: not shown, not exported
+        c.execute("INSERT INTO prompt_overrides (key, content) VALUES ('assist.write', '润色')", []).unwrap();
+        assert!(mine(&c).unwrap().is_empty());
         assert!(save(&c, translate::SYSTEM_KEY, Some("你是翻译。")).unwrap_err().contains("〔翻译方向〕"));
         assert!(save(&c, "rater.resume", Some("出几道简历题。")).unwrap_err().contains(rater::COUNT));
         assert!(save(&c, p2m::SCRIPT_KEY, Some("转成〔目标字形〕。")).unwrap_err().contains("〔原文字形〕"));

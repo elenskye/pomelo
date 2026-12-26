@@ -125,7 +125,15 @@ pub fn save(conn: &Connection, id: Option<i64>, md: &str, tools: &[String]) -> R
             Ok(id)
         }
         None => {
-            conn.execute("INSERT INTO my_skills (name, skill, tools, sort_order) VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM my_skills))", params![name, md, tools]).map_err(err)?;
+            // an id nothing still ticks: a pending 开子对话 card keeps a deleted skill's
+            conn.execute(
+                "INSERT INTO my_skills (id, name, skill, tools, sort_order) VALUES (
+                   1 + (SELECT max(n) FROM (SELECT COALESCE(max(id), 0) AS n FROM my_skills UNION ALL
+                     SELECT COALESCE(max(CAST(substr(j.value, 4) AS INTEGER)), 0) FROM card_items i, json_each(i.input, '$.setup.tools') j WHERE i.module = 'side' AND j.value LIKE 'my:%')),
+                   ?1, ?2, ?3, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM my_skills))",
+                params![name, md, tools],
+            )
+            .map_err(err)?;
             Ok(conn.last_insert_rowid())
         }
     }
@@ -192,13 +200,13 @@ pub fn tool() -> Value {
     json!({ "type": "function", "function": { "name": TOOL, "description": "读我的技能的做法（SKILL.md 的正文）。要用某个我的技能时先读。", "parameters": { "type": "object", "properties": { "name": { "type": "string", "description": "技能名" } }, "required": ["name"] } } })
 }
 
-/// `pomelo_skill`: a skill's body, among those in use.
-pub fn read(used: &[Mine], arguments: &str) -> String {
+/// `pomelo_skill`: a skill's body, among those this reply has. Err: there is none of that name.
+pub fn read(used: &[Mine], arguments: &str) -> Result<String, String> {
     let name = serde_json::from_str::<Value>(arguments).ok().and_then(|v| v["name"].as_str().map(|n| n.trim().trim_start_matches('/').to_string())).unwrap_or_default();
     match used.iter().find(|m| m.name == name) {
-        Some(m) if m.body.is_empty() => format!("「{}」没写做法，照说明做：{}", m.name, modern(&m.description)),
-        Some(m) => format!("# {}\n{}\n\n{}", m.name, modern(&m.description), modern(&m.body)),
-        None => format!("没有「{name}」这个技能（能用的：{}）", used.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("、")),
+        Some(m) if m.body.is_empty() => Ok(format!("「{}」没写做法，照说明做：{}", m.name, modern(&m.description))),
+        Some(m) => Ok(format!("# {}\n{}\n\n{}", m.name, modern(&m.description), modern(&m.body))),
+        None => Err(format!("没有「{name}」这个技能（能用的：{}）", used.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("、"))),
     }
 }
 
@@ -208,6 +216,18 @@ mod tests {
 
     fn one(c: &Connection, id: i64) -> Mine {
         list(c).unwrap().into_iter().find(|m| m.id == id).unwrap()
+    }
+
+    /// A pending 开子对话 card keeps a deleted skill's tick: no later skill gets that id.
+    #[test]
+    fn an_id_on_a_pending_card_is_not_used_again() {
+        let c = crate::youzi::store::tests::memory_db();
+        let md = |n: &str| format!("---\nname: {n}\ndescription: d\n---");
+        let a = save(&c, None, &md("a"), &[]).unwrap();
+        c.execute_batch("INSERT INTO sessions (title, title_source, kind) VALUES ('x', 'user', 'side'); INSERT INTO runs (session_id, model, model_name, state) VALUES ((SELECT max(id) FROM sessions), 'local:x', 'X', 'completed'); INSERT INTO cards (run_id) VALUES ((SELECT max(id) FROM runs));").unwrap();
+        c.execute("INSERT INTO card_items (run_id, position, tool, module, title, fields, input) VALUES ((SELECT max(id) FROM runs), 0, 'pomelo_side_open', 'side', 'x', '[]', ?1)", [json!({ "setup": { "tools": [format!("{PREFIX}{a}")] } }).to_string()]).unwrap();
+        delete(&c, a).unwrap();
+        assert!(save(&c, None, &md("b"), &[]).unwrap() > a);
     }
 
     #[test]
@@ -231,8 +251,8 @@ mod tests {
         let used = in_use(&c);
         let text = instructions(&used);
         assert!(text.contains("- ielts-tutor：练雅思口语时用") && !text.contains("一题一题问我"), "{text}");
-        assert!(read(&used, r#"{"name":"/ielts-tutor"}"#).contains("一题一题问我"));
-        assert!(read(&used, r#"{"name":"nope"}"#).starts_with("没有"));
+        assert!(read(&used, r#"{"name":"/ielts-tutor"}"#).unwrap().contains("一题一题问我"));
+        assert!(read(&used, r#"{"name":"nope"}"#).unwrap_err().starts_with("没有"));
         // an import: the same name keeps its id, whatever the order
         let second = save(&c, None, "---\nname: other\ndescription: d\n---", &[]).unwrap();
         replace(&c, &[("---\nname: new\ndescription: d\n---".into(), vec![], true), ("---\nname: other\ndescription: e\n---".into(), vec![], true), (md.into(), vec![], false)]).unwrap();

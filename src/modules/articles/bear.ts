@@ -850,7 +850,7 @@ const LINE_PREFIX = /^ *(?:#{1,6} +|[-*+] +(?:\[[ xX]\] +)?|\d+[.)] +|>+ ?)/;
 
 /** The right-click list: Bear's marks, 念念不忘's keys where the two differ. In layers (MdMenu's groups) — the page's
  * own on top (`lead`: 记到念念不忘, 柚子链接…), then 文字 / 段落 / 插入 and what the page adds to them or after them (公式,
- * 提示框, a table's rows and columns, 柚子). */
+ * 提示框, a table's rows and columns). */
 function formats(extra: Format[]): Format[] {
   const lead = extra.filter((f) => f !== "-" && f.lead);
   const rest = extra.filter((f) => f === "-" || !f.lead);

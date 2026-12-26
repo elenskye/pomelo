@@ -661,7 +661,7 @@ impl Host for TestHost {
             name if skills::enginekit::is_tool(name) => self.engine(name, &call.arguments, budget),
             skills::files::TOOL if matches!(serde_json::from_str::<serde_json::Value>(&call.arguments).unwrap_or_default()["view"].as_str(), Some("images" | "look")) => self.file_images(&call.arguments),
             skills::files::TOOL => match &self.youzi {
-                Some(p) => skills::files::run(p, &self.materials, &mut self.sources, &call.arguments, budget),
+                Some(p) => skills::files::run(p, &self.materials, &mut self.sources, &call.arguments, budget, true),
                 None => data::Answer { module: None, label: "读文件 · 没有文件".into(), state: "failed", text: "没有文件".into(), records: vec![] },
             },
             skills::KB_TOOL if call.arguments.contains("files") && self.kb_image.is_some() => {
