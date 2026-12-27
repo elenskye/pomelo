@@ -5,6 +5,9 @@ import { pMain, pPath, pAdd, pTalk, pShow } from "./youziTalkMock";
 export const P_FIRST = new URLSearchParams(location.search).get("youzi") === "first";
 /** memory.rs GREETING (the greeting's request, not saved as a question). */
 export const P_GREETING = "（这是我们第一次见面：主对话还是空的。你先开口，照你的人格打个招呼，自然地问我两三件事：怎么称呼我、最近在忙什么、希望你怎么跟我说话。简短，别写成问卷，也别调用工具。）";
+/** memory.rs HELLO: the same with memos in the 记忆本. */
+export const P_HELLO = "（主对话刚清空，我打开了它。我们早就认识，记忆本里有我的事。你先开口，照你的人格像老朋友那样打个招呼：一两句话，可以顺口接一件记得的事，不知道现在怎样了就问一句，别当成已经知道。别把记得的事一条条列出来，别再问怎么称呼我、在忙什么，也别调用工具。）";
+export const pIsGreeting = (prompt: string) => prompt === P_GREETING || prompt === P_HELLO;
 export type PMemo = { id: number; groupId: number; content: string; layer: "pinned" | "archive"; createdAt: string; updatedAt: string; lastUsed: string | null };
 type PMemoHist = { id: number; memoId: number; action: string; before: string | null; after: string | null; by: "youzi" | "me" | "tidy"; messageId: number | null; tidyId: number | null; createdAt: string };
 const P_MEMO_MAX = 80;

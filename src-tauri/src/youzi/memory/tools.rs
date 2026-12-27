@@ -14,8 +14,15 @@ pub const RULES: &str = "【记忆本】常驻的记忆见「记忆本 · 常驻
 /// While we're just getting to know each other (the book has nothing in it yet).
 pub const FIRST_MEETING: &str = "【第一次见面】我们刚认识，记忆本还是空的。我说了怎么称呼、在忙什么、希望你怎么说话，就记下来；我不想答、说起别的，就顺着聊，别追问。";
 
-/// The greeting's request (not saved as a question): 柚子 speaks first.
+/// The greeting's request when the 记忆本 is empty too (not saved as a question): 柚子 speaks first.
 pub const GREETING: &str = "（这是我们第一次见面：主对话还是空的。你先开口，照你的人格打个招呼，自然地问我两三件事：怎么称呼我、最近在忙什么、希望你怎么跟我说话。简短，别写成问卷，也别调用工具。）";
+
+/// The same when it isn't (the main conversation was cleared): we know each other.
+pub const HELLO: &str = "（主对话刚清空，我打开了它。我们早就认识，记忆本里有我的事。你先开口，照你的人格像老朋友那样打个招呼：一两句话，可以顺口接一件记得的事，不知道现在怎样了就问一句，别当成已经知道。别把记得的事一条条列出来，别再问怎么称呼我、在忙什么，也别调用工具。）";
+
+pub fn is_greeting(question: &str) -> bool {
+    question == GREETING || question == HELLO
+}
 
 /// The tool, with the groups that may be filed into.
 pub fn definition(groups: &[String]) -> Value {

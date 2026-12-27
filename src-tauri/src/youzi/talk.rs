@@ -484,13 +484,19 @@ pub async fn youzi_send_queued(app: AppHandle, session_id: i64, on_event: Channe
     send_queued(&app, session_id, on_event).await
 }
 
-/// 第一次见面: the main conversation is empty (and the 记忆本 too) — 柚子 opens it, the model writing its own
-/// greeting (no message of mine before it). None: there is something already.
+/// What 柚子 is asked to open the main conversation with: by whether the 记忆本 knows me.
+fn greeting(conn: &Connection) -> Result<&'static str, String> {
+    Ok(if super::memory::list(conn)?.is_empty() { super::memory::GREETING } else { super::memory::HELLO })
+}
+
+/// The main conversation is empty (never used, or cleared) — 柚子 opens it, the model writing its own greeting (no
+/// message of mine before it): 第一次见面 when the 记忆本 is empty too, else an old friend's hello. None: there is
+/// something already.
 #[tauri::command]
 pub async fn youzi_greet(app: AppHandle, on_event: Channel<StreamEvent>) -> Result<Option<Sent>, String> {
     let st = app.state::<AppState>();
     let session = st.youzi.with_db(|c| main_id(c))?;
-    let empty = |c: &Connection| -> Result<bool, String> { Ok(!st.youzi.runs.busy_in(session) && chat::leaf(c, session)?.is_none() && queue_rows(c, session)?.is_empty() && super::memory::list(c)?.is_empty()) };
+    let empty = |c: &Connection| -> Result<bool, String> { Ok(!st.youzi.runs.busy_in(session) && chat::leaf(c, session)?.is_none() && queue_rows(c, session)?.is_empty()) };
     if !st.youzi.with_db(|c| empty(c))? {
         return Ok(None);
     }
@@ -500,7 +506,7 @@ pub async fn youzi_greet(app: AppHandle, on_event: Channel<StreamEvent>) -> Resu
         if !empty(c)? {
             return Ok(None);
         }
-        chat::begin_run_in(c, session, &[super::memory::GREETING.to_string()], &route.model, &route.name, &chat::Extras { greeting: true, window, ..Default::default() }).map(Some)
+        chat::begin_run_in(c, session, &[greeting(c)?.to_string()], &route.model, &route.name, &chat::Extras { greeting: true, window, ..Default::default() }).map(Some)
     })?;
     Ok(b.map(|b| chat::start(&app, b, route, on_event)))
 }
@@ -547,6 +553,23 @@ pub fn youzi_temp_keep(state: State<AppState>, slot: String) -> Result<i64, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Cleared, the main conversation is opened like a first meeting only while the 记忆本 is empty too.
+    #[test]
+    fn an_old_friend_is_greeted_as_one() {
+        use super::super::memory;
+        let c = super::super::store::tests::memory_db();
+        assert_eq!(greeting(&c).unwrap(), memory::GREETING);
+        let g = memory::groups(&c).unwrap()[0].id;
+        memory::add(&c, g, "在准备雅思", "pinned", memory::By::me()).unwrap();
+        assert_eq!(greeting(&c).unwrap(), memory::HELLO);
+        assert!(memory::is_greeting(memory::GREETING) && memory::is_greeting(memory::HELLO) && !memory::is_greeting("早"));
+        // 柚子 speaks first: no question of mine is kept, and it knows what the 记忆本 says
+        let main = main_id(&c).unwrap();
+        let b = chat::begin_run_in(&c, main, &[memory::HELLO.to_string()], "local:x", "X", &chat::Extras { greeting: true, ..Default::default() }).unwrap();
+        assert_eq!(chat::path(&c, main).unwrap().iter().map(|m| m.role.as_str()).collect::<Vec<_>>(), ["assistant"]);
+        assert!(b.request.memory.contains("在准备雅思") && !b.request.system.contains(memory::FIRST_MEETING));
+    }
 
     #[test]
     fn the_queue_outlives_a_restart_and_goes_whole() {

@@ -11,7 +11,7 @@ import { ownCall, type OwnCall, mockTime, ruleText, OPEN_PAGES } from "./ownMock
 import { pSearch } from "./youziAssistantsMock";
 import { pSchedules } from "./youziScheduleMock";
 import { type PSession, type PNode, pStream, pCleanSetup, P_NO_SETUP, pSkillCalls, P_DESKTOP, pSkillRun, pEditNote, pAnswer, pHandbook, pSetupOf, pSetSetup, P_SIDE_GROUPS, type PSetup, pMySkills, pOn, pEngineCheck, setWorkerModel } from "./youziBookMock";
-import { P_FIRST, pMemo, pMemoAdd, P_GREETING, pMemoFind, pMemoCall, type PMemo, pMemoTidy, pMemoGet, pMemoLog, pMemoGroup } from "./youziMemoMock";
+import { P_FIRST, pMemo, pMemoAdd, P_GREETING, P_HELLO, pIsGreeting, pMemoFind, pMemoCall, type PMemo, pMemoTidy, pMemoGet, pMemoLog, pMemoGroup } from "./youziMemoMock";
 export const pNewSession = (title: string, kind: PSession["kind"] = "agent"): PSession => ({
   id: ipc.id(), kind, title, titleSource: "auto", updatedAt: ipc.now(), root: null, nodes: [], sortOrder: null,
   scheduled: false, scheduleId: null, unseen: false, createdAt: ipc.now(),
@@ -444,7 +444,7 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
     // 「回想测试」: the services are down
     const r = prompt.includes("回想测试") ? { list: [], note: "向量服务没开" } : { list: pRecall(s, prompt), note: null };
     pTalk.recalls.set(msg.id, r);
-    const memories = prompt === P_GREETING ? [] : pMemoFind(prompt);
+    const memories = pIsGreeting(prompt) ? [] : pMemoFind(prompt);
     pky.runMemories.set(msg.id, memories);
     if (r.list.length || r.note || memories.length) window.setTimeout(() => emit({ kind: "recalled", ...r, memories }), 0);
   }
@@ -542,6 +542,8 @@ export const pRun = (s: PSession, user: PNode, msg: PNode, thinking: boolean, pr
       }, 450);
     } else if (prompt === P_GREETING) {
       run.timer = pStream(msg, thinking, prompt, emit, done, "你好呀，我是柚子。这是开发版的**模拟招呼**：我该怎么称呼你？最近在忙什么？想让我说话正式一点，还是随意些？");
+    } else if (prompt === P_HELLO) {
+      run.timer = pStream(msg, thinking, prompt, emit, done, "又见面啦。这是开发版的**模拟招呼**：上次说的事怎么样了？");
     } else if (s.kind === "main" && !a.readOnly && has("memory") && pMemoCall(prompt)) {
       // 记忆本 (memory.rs): written at once, a 「记下了」 line under the reply (click: change or delete); ⌘Z undoes
       const c = pMemoCall(prompt)!;
@@ -1325,14 +1327,14 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     }
     return out;
   },
-  /** 第一次见面 (talk.rs `youzi_greet`): an empty main conversation and 记忆本 — 柚子 speaks first, no question before it. */
+  /** talk.rs `youzi_greet`: an empty main conversation — 柚子 speaks first, no question before it. */
   youzi_greet: (a) => {
     const s = pMain();
-    if (s.nodes.length || pMemo.memos.length || (pTalk.queue.get(s.id) ?? []).length || [...pky.runs.values()].some((r) => r.session === s.id)) return null;
+    if (s.nodes.length || (pTalk.queue.get(s.id) ?? []).length || [...pky.runs.values()].some((r) => r.session === s.id)) return null;
     const t = pTarget(s.id);
     const msg = pAdd(s, "assistant", "", null, t.modelName);
     pShow(s, msg);
-    return pRun(s, msg, msg, pThinks(t.ability, t.on), P_GREETING, { ...a, model: t.model, profileName: t.modelName });
+    return pRun(s, msg, msg, pThinks(t.ability, t.on), pMemo.memos.length ? P_HELLO : P_GREETING, { ...a, model: t.model, profileName: t.modelName });
   },
   youzi_data_cloud: () => pDataCloud(),
   youzi_mcp: () => pMcpInfo(),

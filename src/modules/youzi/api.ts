@@ -330,7 +330,7 @@ export const youziApi = {
   /** Sends what is queued as one question (null: nothing queued, or already sent). */
   sendQueued: (sessionId: number, onEvent: (e: StreamEvent) => void) => invoke<Sent | null>("youzi_send_queued", { sessionId, onEvent: channel(onEvent) }),
   /** 插话: the reply being written stops (kept, marked) and the queue with this line goes at once. */
-  /** 第一次见面: the main conversation (and the 记忆本) is empty — 柚子 speaks first (null: there is something). */
+  /** The main conversation is empty (never used, or cleared) — 柚子 speaks first (null: there is something). */
   greet: (onEvent: (e: StreamEvent) => void) => invoke<Sent | null>("youzi_greet", { onEvent: channel(onEvent) }),
   interrupt: (sessionId: number, text: string, attachments: number[], onEvent: (e: StreamEvent) => void) => invoke<Sent | null>("youzi_interrupt", { sessionId, text, attachments, onEvent: channel(onEvent) }),
   /** The temp session of the 小窗 ("side") or the 速记小窗 ("capture"); made when missing. */

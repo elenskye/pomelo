@@ -127,6 +127,8 @@ pub(super) async fn mock_stream(thinking: bool, messages: &[Msg], opts: &Options
         super::super::memory::mock_tidy(last)
     } else if last.contains(super::super::memory::GREETING) {
         "你好呀，我是柚子。这是开发版的**模拟招呼**：我该怎么称呼你？最近在忙什么？想让我说话正式一点，还是随意些？".into()
+    } else if last.contains(super::super::memory::HELLO) {
+        "又见面啦。这是开发版的**模拟招呼**：上次说的事怎么样了？".into()
     } else if system.starts_with(super::super::tidy::MARK) {
         super::super::tidy::mock_reply(system, last)
     } else if system.starts_with(super::super::atlas::MARK) {

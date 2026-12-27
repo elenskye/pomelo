@@ -1,7 +1,7 @@
 // One conversation on a page: the main one (YouziPage), a 子对话 (Sides.tsx) or a temp one (SideChat, 速记's
 // 问柚子). It keeps what they share: the saved path (the main one in pages of 40, more as it is scrolled up), the reply
 // being written laid over it, 知识库 passages chosen before a question (not in a 子对话), the draft's
-// attachments, edits and regenerations. 第一次见面: an empty main conversation (and 记忆本) — 柚子 speaks first. The main conversation also queues: Enter while it writes adds the line
+// attachments, edits and regenerations. An empty main conversation (never used, or cleared): 柚子 speaks first. The main conversation also queues: Enter while it writes adds the line
 // to its queue (kept in youzi.db), ⌘Enter cuts in (插话); when a reply ends the queue goes as one question (Rust sends
 // it after a moment too, if no page does). What the pages show of it the same way: the input's 知识库
 // (ChatTools) and what the transcript does with its messages (transcriptActions). An assistant's own conversation
@@ -89,14 +89,16 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
   const saved = messages.data ?? [];
   const shown = live.shownWith(saved);
 
-  // 第一次见面: the main conversation loaded empty, nothing queued or writing — Rust checks again (and the 记忆本)
+  // the main conversation is empty (never used, or cleared), nothing queued or writing: 柚子 speaks first — once each
+  // time it empties; Rust checks again
   const greeted = useRef<number | null>(null);
   const empty = main && current != null && messages.isSuccess && !messages.isPlaceholderData && saved.length === 0 && queue.isSuccess && !(queue.data ?? []).length && !live.busyHere;
   useEffect(() => {
+    if (saved.length) greeted.current = null;
     if (!empty || greeted.current === current) return;
     greeted.current = current;
     void live.run("send", [], (on) => youziApi.greet(on));
-  }, [empty, current]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [empty, current, saved.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The question asked last here (one waiting for its turn too), its text; "": none. */
   const last = [...shown.filter((m) => m.role === "user"), ...(queue.data ?? [])].map((m) => m.content.trim()).filter((t) => t && t !== EMPTY_QUESTION).pop() ?? "";

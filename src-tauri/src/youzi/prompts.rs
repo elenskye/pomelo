@@ -118,6 +118,7 @@ pub const PROMPTS: &[Prompt] = &[
     entry("chat.memory.archive", "档案里的记忆", "对话", false, |_| memory::archive_block(&[memory::UsedMemory { memory_id: Some(1), content: "〔档案里的一条〕".into(), noted_on: "〔日期〕".into() }])),
     entry("chat.first", "第一次见面", "对话", false, |_| memory::FIRST_MEETING.to_string()),
     entry("chat.greeting", "先开口", "对话", false, |_| memory::GREETING.to_string()),
+    entry("chat.hello", "清空后先开口", "对话", false, |_| memory::HELLO.to_string()),
     // 技能: each built-in skill's SKILL.md (skills/md.rs), what the 【技能】 part says about it
     edit("skill.books", "general-book-lookup", "技能", || skills::md::default(skills::BOOKS).to_string(), &[], |s| s.part("skill.books")),
     edit("skill.films", "general-film-lookup", "技能", || skills::md::default(skills::FILMS).to_string(), &[], |s| s.part("skill.films")),
