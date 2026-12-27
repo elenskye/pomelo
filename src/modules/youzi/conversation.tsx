@@ -98,6 +98,9 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     void live.run("send", [], (on) => youziApi.greet(on));
   }, [empty, current]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** The question asked last here (one waiting for its turn too), its text; "": none. */
+  const last = [...shown.filter((m) => m.role === "user"), ...(queue.data ?? [])].map((m) => m.content.trim()).filter((t) => t && t !== EMPTY_QUESTION).pop() ?? "";
+
   const fail = (e: unknown) => toast(errorText(e), "error");
   const refreshQueue = () => qc.invalidateQueries({ queryKey: queueKey(current) });
 
@@ -182,6 +185,7 @@ export function useConversation(o: { sessionId: number | null; kind: Kind; onSta
     current,
     saved,
     shown,
+    last,
     more: main && more,
     loadMore: () => setPages((p) => p + 1),
     loading: messages.isFetching,

@@ -5,8 +5,9 @@
 // or after other text (↑↓, Enter / Tab, Esc closes it for that text; mid-text only while something matches);
 // choosing replaces that word, the 模板 menu inserts at the cursor. `{{名称}}` places are tinted (a mirror behind the transparent textarea) and Tab / Shift-Tab
 // step through them. Inserting goes through the editor's own insert so ⌘Z in the field still works.
+// ↑ in an empty box brings back the question asked last (`askAgain`; the 速记小窗's 问柚子 too).
 // The page holds a handle to send the draft again (after a failed preparation) and to focus the box.
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useFit, type Anchor } from "@/shared/fit";
@@ -22,6 +23,15 @@ export type ComposerHandle = { send: () => void; focus: () => void };
 
 /** A button beside the text that leaves the caret in it. */
 const stay = (e: MouseEvent) => e.preventDefault();
+
+/** ↑ in an empty question: the one asked last is in it again, through the box's own insert (⌘Z takes it away). True: done. */
+export function askAgain(e: KeyboardEvent<HTMLTextAreaElement>, last: string, set: (text: string) => void): boolean {
+  const el = e.currentTarget;
+  if (e.key !== "ArrowUp" || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.nativeEvent.isComposing || e.keyCode === 229 || el.value || !last) return false;
+  e.preventDefault();
+  if (!document.execCommand("insertText", false, last) || el.value !== last) set(last);
+  return true;
+}
 
 const toolClass =
   "flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40";
@@ -48,6 +58,8 @@ export const Composer = forwardRef<
     /** Resolves false when the question was not sent (the text comes back). */
     onSend: (text: string) => Promise<boolean>;
     onStop: () => void;
+    /** The question asked last in this conversation ("": none). */
+    last: string;
     /** The main conversation: while a reply is being written Enter queues the line (answered together after it)
      *  and ⌘Enter cuts in (插话: the reply stops and it rethinks with this line). Without them, nothing goes while busy. */
     onQueue?: (text: string) => Promise<boolean>;
@@ -180,7 +192,7 @@ export const Composer = forwardRef<
     menu.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active, query]);
 
-  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const composing = e.nativeEvent.isComposing || e.keyCode === 229;
     if (composing) return;
     if (menuOpen) {
@@ -210,6 +222,7 @@ export const Composer = forwardRef<
       }
       return;
     }
+    if (!props.allowEmpty && askAgain(e, props.last, change)) return;
     if (e.key !== "Enter" || e.shiftKey) return;
     e.preventDefault();
     void send(e.metaKey);

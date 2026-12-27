@@ -97,6 +97,7 @@ export function SideChat(props: { context: PageContext | null; floating: boolean
               ref={c.composer}
               draftKey={`temp:${c.current}`}
               busy={c.busy}
+              last={c.last}
               templates={templates}
               onManageTemplates={() => go.handbook("templates")}
               tools={<ChatTools c={c} />}

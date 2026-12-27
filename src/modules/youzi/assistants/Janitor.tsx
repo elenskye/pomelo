@@ -277,7 +277,7 @@ function AgentChat(props: { session: number; choice: { model: string | null } })
         extra={(m, streaming) => (m.janitor?.length ? <JanitorCards cards={m.janitor} streaming={streaming || writing} /> : null)} />
       <div className="space-y-2 pt-2">
         <PrepNotices prep={c.prep} />
-        <Composer ref={c.composer} draftKey={draftKey} busy={busy} templates={templates} onManageTemplates={() => go.handbook("templates")} onSend={c.send} onStop={c.stop} />
+        <Composer ref={c.composer} draftKey={draftKey} busy={busy} last={c.last} templates={templates} onManageTemplates={() => go.handbook("templates")} onSend={c.send} onStop={c.stop} />
       </div>
     </div>
   );

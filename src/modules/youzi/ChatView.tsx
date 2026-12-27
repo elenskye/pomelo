@@ -85,6 +85,7 @@ export function ChatView(props: {
             aside={props.aside}
             draftKey={`s${c.current}`}
             busy={c.busy}
+            last={c.last}
             onQueue={main ? c.enqueue : undefined}
             onCut={main ? c.cut : undefined}
             placeholder={main ? "跟柚子说…" : undefined}

@@ -379,7 +379,7 @@ function RecordChat(props: { session: number; close: () => void; saved: (out: Ra
           <Transcript ref={transcript} compact sessionKey={`rater-record-${current}`} messages={c.shown} busy={busy} empty={<p className="text-base">说说这场面试吧</p>} {...transcriptActions(c, toast)} />
           <div className="space-y-2 px-4 pt-2 pb-4">
             <PrepNotices prep={c.prep} />
-            <Composer ref={c.composer} draftKey={draftKey} busy={busy} templates={templates} onManageTemplates={() => go.handbook("templates")}              onSend={c.send} onStop={c.stop} />
+            <Composer ref={c.composer} draftKey={draftKey} busy={busy} last={c.last} templates={templates} onManageTemplates={() => go.handbook("templates")}              onSend={c.send} onStop={c.stop} />
           </div>
         </div>
         <aside aria-label="复盘表" className="flex w-[340px] shrink-0 flex-col border-l bg-card">

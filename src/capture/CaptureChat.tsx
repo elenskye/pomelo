@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderPlus, Send, Square, SquarePen } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
 import { Button, IconButton, TextArea } from "@/shared/ui";
+import { askAgain } from "@/modules/youzi/Composer";
 import { transcriptActions, useConversation } from "@/modules/youzi/conversation";
 import { ModelMenu } from "@/modules/youzi/ModelMenu";
 import { Transcript, type TranscriptHandle } from "@/modules/youzi/Transcript";
@@ -105,6 +106,7 @@ function Chat(props: Props) {
           onChange={(e) => props.onText(e.target.value)}
           onSelect={(e) => (left = [e.currentTarget.selectionStart, e.currentTarget.selectionEnd])}
           onKeyDown={(e) => {
+            if (askAgain(e, c.last, props.onText)) return;
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
               void send();
