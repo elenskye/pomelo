@@ -373,10 +373,12 @@ fn anthropic_bodies() {
     assert_eq!(b["system"], "说中文\n\n较早的对话摘要");
     let m = b["messages"].as_array().unwrap();
     // starts with the user; the run's response goes back verbatim; both results in one message
-    assert_eq!(m.iter().map(|x| x["role"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "assistant", "user", "assistant", "user"]);
-    assert_eq!(m[1]["content"], json!([{ "type": "text", "text": "第一答" }]));
-    assert_eq!(m[3]["content"], json!(blocks));
-    assert_eq!(m[4]["content"], json!([{ "type": "tool_result", "tool_use_id": "toolu_1", "content": "两件" }, { "type": "tool_result", "tool_use_id": "toolu_2" }]));
+    assert_eq!(m.iter().map(|x| x["role"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "assistant", "user", "assistant", "user", "assistant", "user"]);
+    // 柚子 opened the conversation (or a cut history starts with a reply): her words stay
+    assert_eq!((m[0]["content"].as_str(), m[1]["content"][0]["type"].as_str()), (Some("（你先说）"), Some("text")));
+    assert_eq!(m[3]["content"], json!([{ "type": "text", "text": "第一答" }]));
+    assert_eq!(m[5]["content"], json!(blocks));
+    assert_eq!(m[6]["content"], json!([{ "type": "tool_result", "tool_use_id": "toolu_1", "content": "两件" }, { "type": "tool_result", "tool_use_id": "toolu_2" }]));
     assert_eq!(b["thinking"], json!({ "type": "adaptive", "display": "summarized", "block_binding": { "prefix_mismatch_behavior": "drop_block" } }));
     assert_eq!(b["fallbacks"], "default");
     assert_eq!(b["cache_control"], json!({ "type": "ephemeral" }));

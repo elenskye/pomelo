@@ -117,28 +117,64 @@ pub fn find_ref(conn: &Connection, runs: &[i64], this: i64, r: &str) -> Result<(
     Ok((run, n - 1, crate::youzi::tools::card_name(&tool).to_string()))
 }
 
-/// What I did with the card item a tool result put in (its 编号 is in the text), for the model: "" while it waits.
-pub fn outcome(conn: &Connection, result: &str) -> Result<String, String> {
+/// What I did with a card's item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fate {
+    Waiting,
+    Written,
+    Unticked,
+    Cancelled,
+    /// 柚子 put a later proposal in its place (context.rs `with_lookups`).
+    Replaced,
+}
+
+/// The card items a tool's result put in (their 编号 are in its text) and what I did with each.
+pub fn fates(conn: &Connection, result: &str) -> Result<Vec<(String, Fate)>, String> {
+    let mut out: Vec<(String, Fate)> = vec![];
     if !result.contains("确认") {
-        return Ok(String::new());
+        return Ok(out);
     }
-    let found = result.split("编号 ").skip(1).find_map(|r| {
-        let (run, rest) = r.split_once('-')?;
+    for r in result.split("编号 ").skip(1) {
+        let Some((run, rest)) = r.split_once('-') else { continue };
         let n: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        Some((run.parse::<i64>().ok()?, n.parse::<i64>().ok()?))
-    });
-    let Some((run, n)) = found else { return Ok(String::new()) };
-    let item: Option<(String, bool)> = conn
-        .query_row("SELECT c.state, i.checked AND i.record_id IS NOT NULL FROM cards c JOIN card_items i USING (run_id) WHERE c.run_id = ?1 AND i.position = ?2", params![run, n - 1], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional()
-        .map_err(err)?;
-    Ok(match item {
-        Some((s, true)) if s == "confirmed" => "后来：用户点了确认，当时写进去了。",
-        Some((s, false)) if s == "confirmed" => "后来：用户确认卡片时没勾这一条，没写。",
-        Some((s, _)) if s == "cancelled" => "后来：用户取消了卡片，没写。",
-        _ => "",
+        let (Ok(run), Ok(n)) = (run.parse::<i64>(), n.parse::<i64>()) else { continue };
+        let id = reference(run, n - 1);
+        if out.iter().any(|x| x.0 == id) {
+            continue;
+        }
+        let item: Option<(String, bool)> = conn
+            .query_row("SELECT c.state, i.checked AND i.record_id IS NOT NULL FROM cards c JOIN card_items i USING (run_id) WHERE c.run_id = ?1 AND i.position = ?2", params![run, n - 1], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .map_err(err)?;
+        out.extend(item.map(|(state, written)| {
+            let fate = match (state.as_str(), written) {
+                ("confirmed", true) => Fate::Written,
+                ("confirmed", false) => Fate::Unticked,
+                ("cancelled", _) => Fate::Cancelled,
+                _ => Fate::Waiting,
+            };
+            (id, fate)
+        }));
     }
-    .into())
+    Ok(out)
+}
+
+/// The same for the model ("" while all of them wait): the 编号 only where the items fared differently.
+pub fn told(fates: &[(String, Fate)]) -> String {
+    let said = |f: Fate| match f {
+        Fate::Waiting => "用户还没点确认",
+        Fate::Written => "用户点了确认，当时写进去了",
+        Fate::Unticked => "用户确认卡片时没勾，没写",
+        Fate::Cancelled => "用户取消了卡片，没写",
+        Fate::Replaced => "被你后来重新提议的换掉了，这一版没写",
+    };
+    let of = |f: Fate| fates.iter().filter(|x| x.1 == f).map(|x| x.0.as_str()).collect::<Vec<_>>();
+    let kinds: Vec<Fate> = [Fate::Written, Fate::Unticked, Fate::Cancelled, Fate::Replaced, Fate::Waiting].into_iter().filter(|f| !of(*f).is_empty()).collect();
+    match kinds.as_slice() {
+        [] | [Fate::Waiting] => String::new(),
+        [one] => format!("后来：{}。", said(*one)),
+        many => format!("后来：{}。", many.iter().map(|f| format!("编号 {} {}", of(*f).join("、"), said(*f))).collect::<Vec<_>>().join("；")),
+    }
 }
 
 /// Puts a checked proposal in place of a pending card's item (nothing is written: the user confirms).

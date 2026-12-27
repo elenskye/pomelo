@@ -1,6 +1,7 @@
 //! youzi.db: what a reply looked up (run_queries).
 
 use super::*;
+use crate::youzi::act::card::{fates, Fate};
 
 /// One lookup as stored and shown (「查了：…」, expanded: the result).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -30,8 +31,8 @@ pub struct Past {
     pub round: i64,
     pub call: ToolCall,
     pub q: Query,
-    /// What became of the card it proposed (act/card.rs `outcome`); "" = nothing to add.
-    pub later: String,
+    /// What became of the card's items it put in (act/card.rs `fates`): (编号, it).
+    pub later: Vec<(String, Fate)>,
 }
 
 impl Past {
@@ -71,31 +72,57 @@ pub fn copy_page(conn: &Connection, from_run: i64, to_run: i64) -> Result<Option
     page_of(conn, to_run)
 }
 
-pub(super) fn select_queries(conn: &Connection, run_id: i64, which: &str) -> Result<Vec<Query>, String> {
-    let mut st = conn.prepare(&format!("SELECT module, label, state, result, records FROM run_queries WHERE run_id = ?1 AND {which} ORDER BY position")).map_err(common::err)?;
+/// A run's rows in order: (round, the call, what it came to).
+fn select_queries(conn: &Connection, run_id: i64) -> Result<Vec<(i64, ToolCall, Query)>, String> {
+    let mut st = conn.prepare_cached("SELECT round, call_id, tool, arguments, module, label, state, result, records FROM run_queries WHERE run_id = ?1 ORDER BY position").map_err(common::err)?;
     let rows = st
-        .query_map(rusqlite::params![run_id, PAGE_CALL], |r| {
-            let records: String = r.get(4)?;
-            Ok(Query { module: r.get(0)?, label: r.get(1)?, state: r.get(2)?, result: r.get(3)?, records: serde_json::from_str(&records).unwrap_or_default() })
+        .query_map([run_id], |r| {
+            let records: String = r.get(8)?;
+            Ok((
+                r.get(0)?,
+                ToolCall { id: r.get(1)?, name: r.get(2)?, arguments: r.get(3)? },
+                Query { module: r.get(4)?, label: r.get(5)?, state: r.get(6)?, result: r.get(7)?, records: serde_json::from_str(&records).unwrap_or_default() },
+            ))
         })
         .map_err(common::err)?;
     rows.collect::<Result<_, _>>().map_err(common::err)
 }
 
-/// What a run looked up (shown above the reply), without the page or silent preloads.
+/// An engine call's `module`: the files it was given (`kb`: the 知识库's, by the name the model writes) — "files", or
+/// `kb:3,8` with the sources they are of, so it goes again only while each is still there and open (`kb_sources`).
+pub fn from_files<'a>(arguments: &str, kb: impl Iterator<Item = (&'a str, i64)>) -> String {
+    let args: Value = serde_json::from_str(arguments).unwrap_or_default();
+    let mut said = vec![];
+    fn texts<'v>(v: &'v Value, out: &mut Vec<&'v str>) {
+        match v {
+            Value::String(s) => out.push(s),
+            Value::Array(a) => a.iter().for_each(|x| texts(x, out)),
+            Value::Object(o) => o.values().for_each(|x| texts(x, out)),
+            _ => {}
+        }
+    }
+    texts(&args, &mut said);
+    // a file goes by its listed path, its name or a part of either (enginekit.rs `resolve`)
+    let named = |id: &str| said.iter().any(|t| !t.trim().is_empty() && (id.contains(t.trim()) || t.contains(id.rsplit('/').next().unwrap_or(id))));
+    let ids: std::collections::BTreeSet<i64> = kb.filter(|(id, _)| named(id)).map(|(_, source)| source).collect();
+    if ids.is_empty() { FILES.into() } else { format!("{KB_FILES}{}", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")) }
+}
+pub const FILES: &str = "files";
+const KB_FILES: &str = "kb:";
+
+/// The 知识库 sources an engine call's files were of (None: not such a call).
+pub fn kb_sources(q: &Query) -> Option<Vec<i64>> {
+    q.module.as_deref()?.strip_prefix(KB_FILES).map(|ids| ids.split(',').map(|i| i.parse().unwrap_or(-1)).collect())
+}
+
+/// What a run looked up (shown above the reply), without the page, silent preloads and what shows as a card.
 pub fn lookups_of(conn: &Connection, run_id: i64) -> Result<Vec<Query>, String> {
-    let mut st = conn.prepare("SELECT module, label, state, result, records FROM run_queries WHERE run_id = ?1 AND call_id NOT IN (?2, ?3) ORDER BY position").map_err(common::err)?;
-    let rows = st
-        .query_map(rusqlite::params![run_id, PAGE_CALL, crate::youzi::tools::load::PRELOAD_CALL], |r| {
-            let records: String = r.get(4)?;
-            Ok(Query { module: r.get(0)?, label: r.get(1)?, state: r.get(2)?, result: r.get(3)?, records: serde_json::from_str(&records).unwrap_or_default() })
-        })
-        .map_err(common::err)?;
-    rows.collect::<Result<_, _>>().map_err(common::err)
+    let shown = |(_, c, _): &(i64, ToolCall, Query)| c.id != PAGE_CALL && c.id != crate::youzi::tools::load::PRELOAD_CALL;
+    Ok(select_queries(conn, run_id)?.into_iter().filter(|r| shown(r) && !crate::youzi::tools::silent(&r.1.name, &r.2.state)).map(|r| r.2).collect())
 }
 
 pub fn page_of(conn: &Connection, run_id: i64) -> Result<Option<Query>, String> {
-    Ok(select_queries(conn, run_id, "call_id = ?2")?.pop())
+    Ok(select_queries(conn, run_id)?.into_iter().find(|r| r.1.id == PAGE_CALL).map(|r| r.2))
 }
 
 pub fn queries_of_message(conn: &Connection, message_id: i64) -> Result<Vec<Past>, String> {
@@ -105,12 +132,5 @@ pub fn queries_of_message(conn: &Connection, message_id: i64) -> Result<Vec<Past
 
 /// Everything a run looked at and did (its page first), with the calls: what follow-ups get.
 pub fn queries_of(conn: &Connection, run_id: i64) -> Result<Vec<Past>, String> {
-    let mut st = conn.prepare("SELECT round, call_id, tool, arguments FROM run_queries WHERE run_id = ?1 ORDER BY position").map_err(common::err)?;
-    let calls = st
-        .query_map([run_id], |r| Ok((r.get::<_, i64>(0)?, ToolCall { id: r.get(1)?, name: r.get(2)?, arguments: r.get(3)? })))
-        .map_err(common::err)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(common::err)?;
-    let found = select_queries(conn, run_id, "?2 = ?2")?;
-    calls.into_iter().zip(found).map(|((round, call), q)| Ok(Past { later: crate::youzi::act::card::outcome(conn, &q.result)?, round, call, q })).collect()
+    select_queries(conn, run_id)?.into_iter().map(|(round, call, q)| Ok(Past { later: if q.state == "ok" { fates(conn, &q.result)? } else { vec![] }, round, call, q })).collect()
 }

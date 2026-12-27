@@ -40,7 +40,7 @@ pub(super) async fn compose(app: &AppHandle, shared: &Shared, route: &Route, req
     let with = |prompt: i64| Sizes { prompt: prompt + image_cost, ..sizes.clone() };
     let full = reading::prompt(&request.prompt, &sources);
     if let Some(sel) = context::select(&with(counter.count(&full).await), window) {
-        return Ok((attach(request.messages_with(sel.dropped, &full)), sel.max_tokens, false, None));
+        return Ok((attach(request.messages_for(&sel, &full)), sel.max_tokens, false, None));
     }
     // 读文件: the outline and the picked segments (smaller until they fit), the rest read with the tool
     if reads_files && sources.iter().any(|s| s.kind == reading::Kind::Attachment) {
@@ -53,7 +53,7 @@ pub(super) async fn compose(app: &AppHandle, shared: &Shared, route: &Route, req
             sent.extend(picked);
             let prompt = reading::prompt(&skills::files::long_prompt(&request.prompt, &directory), &sent);
             if let Some(sel) = context::select(&with(counter.count(&prompt).await), window) {
-                return Ok((attach(request.messages_with(sel.dropped, &prompt)), sel.max_tokens, false, Some(sent)));
+                return Ok((attach(request.messages_for(&sel, &prompt)), sel.max_tokens, false, Some(sent)));
             }
             budget /= 2;
         }
@@ -91,7 +91,7 @@ pub(super) async fn compose(app: &AppHandle, shared: &Shared, route: &Route, req
         let notes = material.join("\n\n");
         let prompt = format!("{}{pictures}", reading::notes_prompt(&request.prompt, &notes, &kinds, &earlier));
         if let Some(sel) = context::select(&with(counter.count(&prompt).await), window) {
-            break (attach(request.messages_with(sel.dropped, &prompt)), sel.max_tokens);
+            break (attach(request.messages_for(&sel, &prompt)), sel.max_tokens);
         }
         let before = counter.count(&notes).await;
         material = reader.compress(&request.prompt, &material).await?;

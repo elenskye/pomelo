@@ -178,6 +178,12 @@ impl AppHost<'_> {
     /// 引擎工具 (skills/enginekit.rs): one `engine call` on the question's files, off the main thread. A paid call the
     /// engine's spend rule asks about waits for a 问我 card first; no sends nothing.
     async fn engine(&mut self, call: &ToolCall, budget: i64) -> data::Answer {
+        let from = data::from_files(&call.arguments, self.engine_files().iter().filter_map(|a| a.kb.as_ref().map(|k| (a.id.as_str(), k.source))));
+        let a = self.engine_call(call, budget).await;
+        data::Answer { module: a.module.or(Some(from)), ..a }
+    }
+
+    async fn engine_call(&mut self, call: &ToolCall, budget: i64) -> data::Answer {
         use skills::enginekit;
         let name = call.name.clone();
         let failed = |text: String| data::Answer::failed(format!("引擎 · {name} · 没成"), format!("没成：{text}"));
@@ -500,17 +506,15 @@ impl Host for AppHost<'_> {
         self.kb.after(call, a, shut, &mut self.images, first)
     }
     fn record(&self, position: usize, round: usize, call: &ToolCall, q: Query) {
-        use tools::Handler as H;
-        let h = tools::handler(&call.name);
         // A card (including a replacement on an earlier reply), an action or a question can stand alone.
-        if q.state == super::super::own::DONE || (q.state == "ok" && (tools::effect(&call.name) == Some(tools::Effect::Propose) || matches!(h, Some(H::Ask | H::Delegate | H::Record)))) {
+        if tools::acted(&call.name, &q.state) {
             self.shared.buf.lock().unwrap_or_else(|e| e.into_inner()).has_output = true;
         }
-        if matches!(h, Some(H::Act | H::Ask)) || (matches!(h, Some(H::JanitorPropose | H::KbAdd | H::SideOpen | H::Delegate)) && q.state == "ok") || q.state == MISSING {
-            return; // proposals and questions show as their cards, not as 「查了」 (a proposal that didn't make it does); 「缺」 not at all
+        if !tools::kept(&call.name, &q.state) {
+            return;
         }
         let _ = self.app.state::<AppState>().youzi.with_db(|c| data::save_query(c, self.shared.run_id, position, round, call, &q));
-        if call.id != tools::load::PRELOAD_CALL {
+        if call.id != tools::load::PRELOAD_CALL && !tools::silent(&call.name, &q.state) {
             let _ = self.shared.channel.send(StreamEvent::Query(q));
         }
     }

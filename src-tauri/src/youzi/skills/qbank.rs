@@ -158,9 +158,9 @@ async fn rewrite(app: &AppHandle, cards: &[i64], run_id: i64, r: &str, request: 
     match st.youzi.with_db(|c| act::card::replace_rater(c, run, pos, &item_tool, &after.question, &fields, &after)) {
         Ok(()) => Answer {
             module: Some(data::RATER.into()),
-            label: format!("{label} · 编号 {r}"),
+            label: format!("{label} · 编号 {}", act::card::reference(run, pos)),
             state: "ok",
-            text: format!("已重写卡片里编号 {r} 那道题的答案（等用户确认后才写进 Rater 题库）：「{}」{}（约 {} 秒）\n（{}）\n回答里简单说改了什么、请用户在卡片里确认；不要把答案全文再抄一遍。", after.question, after.answer.chars().take(120).collect::<String>(), rater::seconds(&after.answer), [proposal.advice, proposal.note, format!("用的模型：{}", proposal.model)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("；")),
+            text: format!("已重写卡片里编号 {} 那道题的答案（等用户确认后才写进 Rater 题库）：「{}」{}（约 {} 秒）\n（{}）\n回答里简单说改了什么、请用户在卡片里确认；不要把答案全文再抄一遍。", act::card::reference(run, pos), after.question, after.answer.chars().take(120).collect::<String>(), rater::seconds(&after.answer), [proposal.advice, proposal.note, format!("用的模型：{}", proposal.model)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("；")),
             records: vec![],
         },
         Err(e) => failed(&format!("{label} · 没改成"), format!("没改成：{e}")),

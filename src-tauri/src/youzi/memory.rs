@@ -225,7 +225,8 @@ pub fn section(conn: &Connection) -> Result<String, String> {
     let all = pinned(conn)?;
     let mut out = String::from("【记忆本 · 常驻】柚子记下的关于我的事（方括号里是编号，改、合并、挪、删时用）：");
     if all.is_empty() {
-        out.push_str("\n记忆本还是空的。");
+        // memos may all be in the archive: not told as if we had never met
+        out.push_str(if list(conn)?.is_empty() { "\n记忆本还是空的。" } else { "\n常驻的现在没有；别的在档案里，聊到了才找出来。" });
         return Ok(out);
     }
     let mut group = String::new();

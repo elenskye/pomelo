@@ -322,7 +322,9 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
             if jan {
                 request.with_page(|_| false);
             } else {
-                request.with_lookups(|q| access.may_send(q));
+                // a file of the 知识库: while its source is still there and open to this model
+                let open = |id: i64| app.state::<AppState>().youzi.with_db(|c| Ok(knowledge::there_now(c, id)?.is_some_and(|s| s.cloud || !cloud))).unwrap_or(false);
+                request.with_lookups(|q| data::kb_sources(q).map_or_else(|| access.may_send(q), |ids| ids.into_iter().all(open)));
                 request.with_page(|q| access.may_send(q));
             }
             lookup_plan(&app, access, today, &counter, scene, &situation).await

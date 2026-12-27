@@ -4,7 +4,8 @@
 //!   learns to say so without calling (2.2.5: half of the changes asked for in a row were only claimed). Reads'
 //!   results go for the last `LOOKED_TURNS` such replies (clipped), once chat.rs has checked each one may still be read
 //!   and sent to this model. A question dropped for room takes its calls along; without tools in the request they are
-//!   text on the question (`calls_as_text`; Anthropic refuses calls without `tools`).
+//!   text on the question (`calls_as_text`; Anthropic refuses calls without `tools`). Short of room, the oldest calls go
+//!   before any words do.
 //! - A request = system (the composed instructions, the 记忆本) + the summaries of what came before the recent text
 //!   (tidy.rs; the main conversation and 子对话) + the recent text + the new question. The question, instructions and
 //!   summaries always go; history is added from the newest message back while it fits, leaving `reserve` tokens for
@@ -159,7 +160,19 @@ impl Request {
     }
     /// The earlier calls this model may see, as sent again; the page a recent question was asked on joins its text.
     pub fn with_lookups(&mut self, allowed: impl Fn(&super::data::Query) -> bool) {
-        let looked = std::mem::take(&mut self.looked);
+        let mut looked = std::mem::take(&mut self.looked);
+        // an item 柚子 proposed anew (`replace`): the earlier versions weren't what I confirmed
+        let mut replaced = std::collections::HashSet::new();
+        for p in looked.iter_mut().rev().flat_map(|(_, calls)| calls.iter_mut().rev()).filter(|p| !p.later.is_empty()) {
+            for (id, fate) in &mut p.later {
+                if replaced.contains(id) {
+                    *fate = super::act::card::Fate::Replaced;
+                }
+            }
+            if super::act::replacing(&p.call.arguments).0.is_some() {
+                replaced.extend(p.later.iter().map(|x| x.0.clone()));
+            }
+        }
         let old = looked.len().saturating_sub(LOOKED_TURNS);
         for (n, (i, calls)) in looked.iter().enumerate() {
             let recent = n >= old;
@@ -176,17 +189,19 @@ impl Request {
     /// Everything, before fitting.
     #[cfg(test)]
     pub fn messages(&self) -> Vec<Msg> {
-        self.messages_from(0)
-    }
-    fn messages_from(&self, skip: usize) -> Vec<Msg> {
-        self.messages_with(skip, &self.prompt)
+        self.messages_with(0, &self.prompt)
     }
     /// Instructions, memories, then how to look things up: the system message.
     pub fn system_text(&self) -> String {
         [self.system.as_str(), self.memory.as_str(), self.data.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n\n")
     }
     /// Leaving out the `skip` oldest history messages, with `last` as the question's text.
+    #[cfg(test)]
     pub fn messages_with(&self, skip: usize, last: &str) -> Vec<Msg> {
+        self.messages_for(&Selection { dropped: skip, told: skip, used: 0, max_tokens: 0 }, last)
+    }
+    /// What `sel` keeps, with `last` as the question's text.
+    pub fn messages_for(&self, sel: &Selection, last: &str) -> Vec<Msg> {
         let mut out = vec![];
         let system = self.system_text();
         if !system.is_empty() {
@@ -199,9 +214,9 @@ impl Request {
         if let (true, Some(m)) = (cache, out.last_mut()) {
             m.cache = true;
         }
-        for (i, m) in self.history.iter().enumerate().skip(skip) {
+        for (i, m) in self.history.iter().enumerate().skip(sel.dropped) {
             out.push(m.clone());
-            out.extend(self.past.iter().filter(|(at, _)| *at == i).flat_map(|(_, msgs)| msgs.iter().cloned()));
+            out.extend(self.past.iter().filter(|(at, _)| *at == i && i >= sel.told).flat_map(|(_, msgs)| msgs.iter().cloned()));
         }
         if let (true, Some(m)) = (cache, out.last_mut().filter(|m| m.role != "system")) {
             m.cache = true;
@@ -252,25 +267,30 @@ fn told_again(name: &str, p: &super::data::Past, recent: bool, allowed: &impl Fn
         false if q.result.trim().is_empty() => q.label.clone(),
         false => clip_tokens(&q.result, OUTCOME),
     };
-    Some([text.as_str(), p.later.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n"))
+    Some([text.as_str(), super::act::card::told(&p.later).as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n"))
 }
 
-/// A call's arguments, still a JSON object: long texts cut; still too long: only the short values.
+/// A call's arguments within ARGS, still a JSON object: long texts cut; still too long: only its short values, cut again.
 fn clip_arguments(arguments: &str) -> String {
     use serde_json::Value;
-    fn cut(v: &mut Value) {
+    fn cut(v: &mut Value, max: usize) {
         match v {
-            Value::String(s) if s.chars().count() > ARG_TEXT => *s = s.chars().take(ARG_TEXT).chain("……（略）".chars()).collect(),
-            Value::Array(a) => a.iter_mut().for_each(cut),
-            Value::Object(o) => o.values_mut().for_each(cut),
+            Value::String(s) if s.chars().count() > max + 5 => *s = s.chars().take(max).chain("……（略）".chars()).collect(),
+            Value::Array(a) => a.iter_mut().for_each(|x| cut(x, max)),
+            Value::Object(o) => o.values_mut().for_each(|x| cut(x, max)),
             _ => {}
         }
     }
     let Some(mut v) = serde_json::from_str::<Value>(arguments).ok().filter(Value::is_object) else { return "{}".into() };
     if estimate(arguments) > ARGS {
-        cut(&mut v);
+        cut(&mut v, ARG_TEXT);
         if estimate(&v.to_string()) > ARGS {
             v.as_object_mut().expect("an object").retain(|_, x| !x.is_array() && !x.is_object());
+        }
+        let mut max = ARG_TEXT;
+        while estimate(&v.to_string()) > ARGS && max > 10 {
+            max /= 2;
+            cut(&mut v, max);
         }
         return v.to_string();
     }
@@ -409,7 +429,7 @@ fn history_of<'a>(conn: &Connection, turns: impl Iterator<Item = &'a Turn>) -> R
     for t in turns {
         if !t.in_history() {
             // a reply can be all action (or break off after it): what it did still happened
-            let acted = t.queries.iter().any(|p| p.q.state == super::own::DONE);
+            let acted = t.queries.iter().any(|p| super::tools::acted(&p.call.name, &p.q.state) || (p.q.state == "ok" && super::tools::effect(&p.call.name) == Some(super::tools::Effect::Direct)));
             if acted && t.state != "streaming" && history.last().is_some_and(|m: &Msg| m.role == "user") {
                 looked.push((history.len() - 1, t.queries.clone()));
             }
@@ -431,22 +451,24 @@ pub struct Sizes {
     pub system: Option<i64>,
     pub summary: Option<i64>,
     pub history: Vec<i64>,
+    /// Its earlier calls (`Request::past`) by the history message they follow; 0 = none there.
+    pub calls: Vec<i64>,
     pub prompt: i64,
 }
 
 impl Sizes {
     pub async fn of(req: &Request, counter: &Counter) -> Sizes {
-        let mut history = vec![];
+        let (mut history, mut calls) = (vec![], vec![]);
         for (i, m) in req.history.iter().enumerate() {
-            // its calls go and stay with it
-            let mut n = counter.count(&m.content).await;
+            history.push(counter.count(&m.content).await);
+            let mut n = 0;
             for p in req.past.iter().filter(|(at, _)| *at == i).flat_map(|(_, msgs)| msgs) {
                 n += PER_MESSAGE + counter.count(&p.content).await;
                 for c in &p.tool_calls {
                     n += PER_MESSAGE + counter.count(&c.name).await + counter.count(&c.arguments).await;
                 }
             }
-            history.push(n);
+            calls.push(n);
         }
         Sizes {
             system: match req.system_text() {
@@ -458,6 +480,7 @@ impl Sizes {
                 None => None,
             },
             history,
+            calls,
             prompt: counter.count(&req.prompt).await,
         }
     }
@@ -471,11 +494,15 @@ impl Sizes {
 pub struct Selection {
     /// Oldest history messages left out.
     pub dropped: usize,
+    /// Calls go from this history message on (never before `dropped`).
+    pub told: usize,
     pub used: i64,
     /// The reply's cap.
     pub max_tokens: i64,
 }
 
+/// What was said first, then the calls behind it, each from the newest back: old calls make room before any words do
+/// (tidy.rs starts the recent text by its words; words dropped here are neither summarised nor recalled).
 /// None = even the question (with instructions and summary) leaves no room for a reply.
 pub fn select(s: &Sizes, window: i64) -> Option<Selection> {
     let reserve = reserve(window);
@@ -492,13 +519,23 @@ pub fn select(s: &Sizes, window: i64) -> Option<Selection> {
         used += cost;
         kept += 1;
     }
-    Some(Selection { dropped: s.history.len() - kept, used, max_tokens: window - used })
+    let dropped = s.history.len() - kept;
+    let mut told = s.history.len();
+    while told > dropped {
+        let cost = s.calls.get(told - 1).copied().unwrap_or(0);
+        if used + cost + reserve > window {
+            break;
+        }
+        used += cost;
+        told -= 1;
+    }
+    Some(Selection { dropped, told, used, max_tokens: window - used })
 }
 
 /// The messages to send and the reply's cap, or why it can't be sent.
 pub fn fit(req: &Request, s: &Sizes, window: i64) -> Result<(Vec<Msg>, i64), String> {
     match select(s, window) {
-        Some(sel) => Ok((req.messages_from(sel.dropped), sel.max_tokens)),
+        Some(sel) => Ok((req.messages_for(&sel, &req.prompt), sel.max_tokens)),
         None if select(&Sizes { prompt: s.prompt, ..Default::default() }, window).is_some() => Err(format!(
             "指令或摘要太长：约 {} token，加上这条消息后放不进当前模型的 {window} token 上下文。请缩短指令，或切换上下文更大的模型。",
             s.system.unwrap_or(0) + s.summary.unwrap_or(0)
@@ -538,7 +575,7 @@ mod tests {
 
     fn past(round: i64, tool: &str, arguments: &str, module: Option<&str>, state: &str, result: &str) -> Past {
         let call = crate::youzi::provider::ToolCall { id: "call_0".into(), name: tool.into(), arguments: arguments.into() };
-        Past { round, call, q: Query { module: module.map(str::to_string), label: format!("标签 {tool}"), state: state.into(), result: result.into(), records: vec![] }, later: String::new() }
+        Past { round, call, q: Query { module: module.map(str::to_string), label: format!("标签 {tool}"), state: state.into(), result: result.into(), records: vec![] }, later: vec![] }
     }
 
     /// (role, the tools called or the text)
@@ -589,7 +626,13 @@ mod tests {
         assert_eq!(said(&req.messages_with(1, "再问")), [&want[3..], &[]].concat());
         // their size counts with the question's
         let s = tauri::async_runtime::block_on(Sizes::of(&req, &Counter));
-        assert!(s.history[0] > estimate("删掉雅思") + 2 * PER_MESSAGE && s.history[1] == estimate("删了"), "{s:?}");
+        assert!(s.history[0] == estimate("删掉雅思") && s.calls[0] > 2 * PER_MESSAGE && s.calls[1] == 0, "{s:?}");
+        // no room for everything: the oldest calls go first, the words stay
+        let all = select(&s, 100_000).unwrap();
+        assert_eq!((all.dropped, all.told), (0, 0));
+        let tight = (0..100_000).find_map(|w| select(&s, w).filter(|x| x.dropped == 0)).unwrap();
+        assert_eq!((tight.dropped, tight.told), (0, 3));
+        assert_eq!(said(&req.messages_for(&tight, "再问")).iter().map(|m| m.0).collect::<Vec<_>>(), ["user", "assistant", "user", "assistant", "user"]);
         // without tools in the request: text on the question
         let mut flat = sent.clone();
         calls_as_text(&mut flat);
@@ -616,6 +659,15 @@ mod tests {
     }
 
     #[test]
+    fn arguments_of_many_texts_still_fit() {
+        let many = serde_json::Value::Object((0..20).map(|i| (format!("f{i}"), serde_json::json!("字".repeat(300)))).chain([("action".to_string(), serde_json::json!("add")), ("id".to_string(), serde_json::json!(7))]).collect()).to_string();
+        let cut = clip_arguments(&many);
+        let v: serde_json::Value = serde_json::from_str(&cut).unwrap();
+        assert!(estimate(&cut) <= ARGS, "{}", estimate(&cut));
+        assert_eq!((v["action"].as_str(), v["id"].as_i64()), (Some("add"), Some(7)));
+    }
+
+    #[test]
     fn estimates_and_reserves() {
         assert_eq!(estimate("你好"), 3);
         assert_eq!(estimate("abcdef"), 3);
@@ -636,7 +688,7 @@ mod tests {
         let big = Sizes { system: Some(7000), ..sizes(10, &[]) };
         assert!(fit(&req, &big, 8192).unwrap_err().starts_with("指令或摘要太长"));
         let req = Request { system: "s".into(), memory: "m".into(), summary: Some("摘要".into()), history: vec![Msg::new("user", "旧"), Msg::new("assistant", "答")], prompt: "q".into(), ..Default::default() };
-        let (msgs, _) = fit(&req, &Sizes { system: Some(1), summary: Some(1), history: vec![7000, 10], prompt: 1 }, 8192).unwrap();
+        let (msgs, _) = fit(&req, &Sizes { system: Some(1), summary: Some(1), history: vec![7000, 10], prompt: 1, ..Default::default() }, 8192).unwrap();
         assert_eq!(msgs.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["s\n\nm", "摘要", "答", "q"]);
     }
 

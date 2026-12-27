@@ -3,6 +3,8 @@
 use super::*;
 
 pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
+/// Before a conversation 柚子 opened (or a cut history that starts with a reply).
+const SPEAK_FIRST: &str = "（你先说）";
 /// `thinking.block_binding` (keep going without the blocks a changed request no longer fits).
 pub(super) const BETA_BINDING: &str = "thinking-binding-controls-2026-08-01";
 /// `fallbacks: "default"`: a classifier decline is answered by the model Anthropic picks.
@@ -92,8 +94,11 @@ pub(super) fn anthropic_body(model: &CloudModel, messages: &[Msg], opts: &Option
         let before = out.len();
         if m.role == "assistant" {
             let blocks = anthropic_assistant(m);
-            // the conversation starts with the user (a history cut can leave a reply first)
-            if !blocks.is_empty() && !out.is_empty() {
+            if !blocks.is_empty() {
+                // the conversation must start with the user: 柚子's greeting, or a reply first after a history cut
+                if out.is_empty() {
+                    out.push(json!({ "role": "user", "content": SPEAK_FIRST }));
+                }
                 out.push(json!({ "role": "assistant", "content": blocks }));
             }
         } else if !m.images.is_empty() {

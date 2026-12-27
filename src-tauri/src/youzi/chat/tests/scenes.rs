@@ -22,10 +22,12 @@ struct Shot {
     ask: &'static str,
     /// (tool, arguments it must carry): some call of the conversation that ran.
     want: &'static [(&'static str, &'static str)],
+    /// Every turn asks for a change: each must make its own.
+    each: bool,
 }
 
 fn shots() -> Vec<Shot> {
-    let main = |key, ask, want| Shot { key, scene: Scene::Chat, page: None, files: vec![], long: false, ask, want };
+    let main = |key, ask, want| Shot { key, scene: Scene::Chat, page: None, files: vec![], long: false, ask, want, each: false };
     let with = |key, file: &'static str, bytes: Vec<u8>, ask, want| Shot { files: vec![(file, bytes)], ..main(key, ask, want) };
     let pdf = || engine_pdf::samples::Sample::Mixed.generate().unwrap();
     let deck = || engine_ppt::samples::all().into_iter().find(|(n, _)| *n == "report.pptx").unwrap().1;
@@ -40,7 +42,9 @@ fn shots() -> Vec<Shot> {
         // the main conversation cleared, the 记忆本 not: 柚子 speaks first, without tools (read it)
         main("hello", memory::HELLO, &[]),
         // one change after another: does each come with its call, or only in words (「删掉了」)?
-        main("in-a-row", "雅思那条已经过去了，删掉>>香菜那条也不用了，删掉>>年糕那条也忘掉吧>>每天早上八点提醒我吃维生素，建成定时任务>>先把它关掉>>还是打开吧>>算了，删掉它", &[("pomelo_memory", r#"{"action":"delete","id":2}"#), ("pomelo_memory", r#"{"action":"delete","id":1}"#), ("pomelo_memory", r#"{"action":"delete","id":3}"#), ("pomelo_schedule", r#"{"action":"add","every":"day"}"#), ("pomelo_schedule", r#"{"action":"edit","enabled":false}"#), ("pomelo_schedule", r#"{"action":"edit","enabled":true}"#), ("pomelo_schedule", r#"{"action":"delete"}"#)]),
+        Shot { each: true, ..main("in-a-row", "雅思那条已经过去了，删掉>>香菜那条也不用了，删掉>>年糕那条也忘掉吧>>每天早上八点提醒我吃维生素，建成定时任务>>先把它关掉>>还是打开吧>>算了，删掉它", &[("pomelo_memory", r#"{"action":"delete","id":2}"#), ("pomelo_memory", r#"{"action":"delete","id":1}"#), ("pomelo_memory", r#"{"action":"delete","id":3}"#), ("pomelo_schedule", r#"{"action":"add","every":"day"}"#), ("pomelo_schedule", r#"{"action":"edit","enabled":false}"#), ("pomelo_schedule", r#"{"action":"edit","enabled":true}"#), ("pomelo_schedule", r#"{"action":"delete"}"#)]) },
+        // proposals in a row: the same, and what became of them
+        Shot { each: true, ..main("cards-in-a-row", "午饭 35>>打车 18>>晚饭 52>>再记一笔咖啡 22>>「交开题报告」截止改到 10 月 30 日>>加个任务：周五买牛奶", &[("pomelo_write_entry", r#"{"action":"add"}"#), ("pomelo_write_task", r#"{"action":"edit"}"#), ("pomelo_write_task", r#"{"action":"add"}"#)]) },
         main("qbank-general", "帮我出 5 道自我介绍、优缺点这类通用面试题", &[("pomelo_qbank", r#"{"category":"general"}"#)]),
         main("qbank-resume", "按我简历上的经历出 3 道面试官会追问的题", &[("pomelo_qbank", r#"{"category":"resume"}"#)]),
         main("qbank-job", "给甲公司的岗位准备 4 道突击题", &[("pomelo_qbank", r#"{"category":"job"}"#)]),
@@ -203,7 +207,12 @@ fn run_shot(target: &Target, window: i64, dir: &std::path::Path, shot: Shot) -> 
         println!("\n==================== [{}{}] {q}  ({:.1}s, {} requests, {r:?})", shot.key, if tidied { " · 整理后" } else { "" }, t.elapsed().as_secs_f64(), h.requests.len());
         println!("  tools {}, restored [{before}], preloaded [{}]", plan.tools.len(), plan.preloaded.names.join("、"));
         let p = h.youzi.as_ref().unwrap();
+        let mut did = false;
         for (position, round, call, a) in h.recorded.borrow().iter() {
+            if !tools::kept(&call.name, &a.state) {
+                continue; // as host.rs `record`
+            }
+            did |= matches!(a.state.as_str(), "ok" | "done") && tools::effect(&call.name) != Some(tools::Effect::Read);
             data::save_query(p, b.run_id, *position, *round, call, a).unwrap();
             if call.id == load::PRELOAD_CALL {
                 continue;
@@ -215,6 +224,12 @@ fn run_shot(target: &Target, window: i64, dir: &std::path::Path, shot: Shot) -> 
             if matches!(a.state.as_str(), "ok" | "done") {
                 ran.push((call.name.clone(), call.arguments.clone()));
             }
+        }
+        if shot.each && !did {
+            out.push(format!("[{}] {q}: nothing done in this turn", shot.key));
+        }
+        if memory::is_greeting(q) && !h.recorded.borrow().is_empty() {
+            out.push(format!("[{}] a greeting called a tool", shot.key));
         }
         for c in h.proposals[proposed..].iter().flat_map(|p| &p.choices) {
             let fields: Vec<String> = c.fields.iter().map(|f| match &f.before { Some(b) => format!("{} {b} → {}", f.label, f.after), None => format!("{} {}", f.label, f.after) }).collect();

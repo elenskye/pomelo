@@ -6,7 +6,7 @@
 //! - What a reply gets goes through `offer` only; chat.rs dispatches a call by its entry (`handler`). The 手册 lists
 //!   the same entries (`handbook`), so the two never disagree.
 //! - The definitions' texts live with their modules (data.rs, act/, cite.rs, skills/…); entries only point at them.
-//! - Every tool is part of a 技能 (`Group`): off in the 手册, none of its tools is offered anywhere but by the 只读 MCP.
+//! - Every tool is part of a 技能 (`Group`): off in the 手册, none of its tools is offered anywhere but by the MCP (mcp.rs).
 //!   Skills (skills/) also decide which of their tools are offered (keys, the question's `Ctx`); a
 //!   skill reaches a scene only when its tool's entry lists that scene.
 //! - Order is the definitions' order in the request (first set as 1.3 sent them). DevJanitor's 问我 goes last, after its
@@ -56,7 +56,7 @@ pub enum Scene {
     Pub2md,
     /// Worker (a 委派): reads what it was given, the web and Pomelo's data; no writes, no one to ask.
     Worker,
-    /// 只读 MCP (mcp.rs): an Agent on this Mac; the modules' views, 搜索 (by words) and 读整条 only.
+    /// MCP (mcp.rs): an Agent on this Mac or Muse; the modules' views, 搜索 (by words) and 读整条 only.
     Mcp,
 }
 
@@ -347,7 +347,7 @@ pub struct Spec {
 const CHAT: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record];
 /// Reads Worker has too (Pomelo's data, files, the toolboxes' 列出 and 读).
 const READS: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record, Scene::Worker];
-/// The modules' views, 搜索 and 读整条: what READS has, and the 只读 MCP.
+/// The modules' views, 搜索 and 读整条: what READS has, and the MCP.
 const MODULE_READS: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record, Scene::Worker, Scene::Mcp];
 const WRITES: &[Scene] = &[Scene::Chat, Scene::Record];
 const ANYWHERE: &[Scene] = &[Scene::Chat, Scene::Scheduled, Scene::Record, Scene::Janitor, Scene::Worker];
@@ -527,9 +527,10 @@ pub fn spec_of(name: &str) -> Option<&'static Spec> {
     SPECS.iter().find(|s| s.name == name)
 }
 
-/// A switch (发给云端, a hidden module, …) governs what this tool sees, or it isn't a tool any more.
+/// A switch (发给云端, a hidden module, …) governs what this tool sees, or it isn't a tool any more. The engine's: its file may be the
+/// 知识库's (data/queries.rs `from_files` says which).
 pub fn gated(name: &str) -> bool {
-    spec_of(name).map_or(!enginekit::is_tool(name), |s| s.gate.is_some())
+    spec_of(name).is_none_or(|s| s.gate.is_some())
 }
 
 /// How a call is run: its entry's, or the engine's for an engine tool; None = no such tool.
@@ -540,6 +541,26 @@ pub fn handler(name: &str) -> Option<Handler> {
 /// What a call does (an engine tool only reads); None = no such tool.
 pub fn effect(name: &str) -> Option<Effect> {
     spec_of(name).map(|s| s.effect).or_else(|| enginekit::is_tool(name).then_some(if enginekit::writes(name) { Effect::Direct } else { Effect::Read }))
+}
+
+/// The call came to something by itself (done, or put in a card): a reply with it isn't empty though it says nothing.
+pub fn acted(name: &str, state: &str) -> bool {
+    state == own::DONE || (state == "ok" && (effect(name) == Some(Effect::Propose) || matches!(handler(name), Some(Handler::Ask | Handler::Delegate | Handler::Record))))
+}
+
+/// Shows as its own card, not as 「查了」 (a proposal that didn't make it does, but for act/'s): saved with the reply for
+/// the next requests only (context.rs `with_lookups`).
+pub fn silent(name: &str, state: &str) -> bool {
+    match handler(name) {
+        Some(Handler::Act | Handler::Ask) => true,
+        Some(Handler::JanitorPropose | Handler::KbAdd | Handler::SideOpen | Handler::Delegate) => state == "ok",
+        _ => false,
+    }
+}
+
+/// Saved with the reply: all but questions to me (in its text) and calls with something missing (柚子 asks then).
+pub fn kept(name: &str, state: &str) -> bool {
+    handler(name) != Some(Handler::Ask) && state != super::chat::MISSING
 }
 
 /// A call's arguments say it (an empty text or list doesn't).
@@ -928,7 +949,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     Some(Plan { tools, deferred, preloaded, writing: String::new(), skilled, verify, reads_files, own: scene == Scene::Janitor || !has.contains(&Group::Data), has })
 }
 
-/// The 只读 MCP's tools (mcp.rs): every entry listing `Scene::Mcp`, defined as for a reply with this access (hidden
+/// The MCP's reading tools (mcp.rs): every entry listing `Scene::Mcp`, defined as for a reply with this access (hidden
 /// modules have none; cloud-refused ones are listed and say so when called, as in a conversation).
 pub fn for_mcp(access: &data::Access) -> Vec<(&'static Spec, Value)> {
     let any = any_data(access);

@@ -92,7 +92,7 @@ use host::*;
 use generate::*;
 
 /// A call left without what it needs (tools::missing).
-const MISSING: &str = "missing";
+pub const MISSING: &str = "missing";
 
 pub const NEW_TITLE: &str = "新对话";
 const CHECKPOINT: Duration = Duration::from_millis(750);

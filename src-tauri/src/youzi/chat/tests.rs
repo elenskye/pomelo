@@ -58,6 +58,60 @@ fn send_builds_the_path_and_history() {
     assert_eq!(listed_titles(&c), [NEW_TITLE, ""]); // the 子对话, then the main conversation
 }
 
+/// What went into a card is told to the next request as the app saves it (host.rs `record`): the call, its result, and
+/// what I did with it; a version replaced since says so; none of it shows as 「查了」.
+#[test]
+fn proposals_go_again_with_what_became_of_them() {
+    let c = memory_db();
+    let entry = |note: &str| act::Proposal {
+        tool: act::ADD_ENTRY.into(),
+        module: "finance".into(),
+        label: "记一笔收支".into(),
+        choices: vec![act::Choice { title: note.into(), fields: vec![act::Field { label: "备注".into(), before: None, after: note.into(), long: false }], op: act::Op::AddWork { module: "books".into(), patch: serde_json::json!({ "title": note }) } }],
+        more: 0,
+        note: None,
+    };
+    let save = |run: i64, at: usize, args: serde_json::Value, a: data::Answer| {
+        let call = ToolCall { id: format!("c{at}"), name: "pomelo_write_entry".into(), arguments: args.to_string() };
+        assert!(tools::kept(&call.name, a.state) && tools::silent(&call.name, a.state) && tools::acted(&call.name, a.state));
+        data::save_query(&c, run, at, 1, &call, &Query::of(&a)).unwrap();
+    };
+    let b1 = begin_run(&c, None, "午饭 35，打车 18", "local:x", "X").unwrap();
+    for (i, note) in ["午饭", "打车"].into_iter().enumerate() {
+        let p = entry(note);
+        let n = act::add(&c, b1.run_id, &p).unwrap();
+        save(b1.run_id, i, serde_json::json!({ "action": "add", "note": note }), act::answer(act::ADD_ENTRY, Ok((&act::card::reference(b1.run_id, n as i64 - 1), n, &p)), false));
+    }
+    // no words of its own: what it did is still told
+    finish(&c, b1.run_id, b1.reply_id, &Outcome { state: "completed", ..Default::default() }).unwrap();
+    let b2 = begin_run(&c, Some(b1.session_id), "午饭写成和同事的午饭", "local:x", "X").unwrap();
+    let (first, p) = (act::card::reference(b1.run_id, 0), entry("和同事的午饭"));
+    act::card::replace(&c, b1.run_id, 0, &p).unwrap();
+    save(b2.run_id, 0, serde_json::json!({ "action": "add", "note": "和同事的午饭", "replace": first }), act::answer(act::ADD_ENTRY, Ok((&first, 1, &p)), true));
+    reply(&c, &b2, "换好了");
+    assert_eq!(data::lookups_of(&c, b1.run_id).unwrap(), []);
+    // confirmed with 打车 left out
+    c.execute("UPDATE cards SET state = 'confirmed' WHERE run_id = ?1", [b1.run_id]).unwrap();
+    c.execute("UPDATE card_items SET checked = position = 0, record_id = CASE position WHEN 0 THEN 5 END WHERE run_id = ?1", [b1.run_id]).unwrap();
+    let sent = |cloud_allowed: &[&str]| {
+        let mut r = begin_run(&c, Some(b1.session_id), "记进去了吗", "local:x", "X").unwrap().request;
+        let access = data::Access { cloud: true, cloud_allowed: cloud_allowed.iter().map(|x| x.to_string()).collect(), ..Default::default() };
+        r.with_lookups(|q| access.may_send(q));
+        r.messages_with(0, "记进去了吗").into_iter().filter(|m| m.role == "tool").map(|m| m.content).collect::<Vec<_>>()
+    };
+    // the 收支 part alone may be sent (资产 isn't by default)
+    let told = sent(&[data::FIN_FLOW]);
+    assert_eq!(told.len(), 3, "{told:?}");
+    assert!(told[0].starts_with("已放进确认卡片") && told[0].ends_with("后来：被你后来重新提议的换掉了，这一版没写。"), "{}", told[0]);
+    assert!(told[1].ends_with("后来：用户确认卡片时没勾，没写。"), "{}", told[1]);
+    assert!(told[2].starts_with("已把卡片里编号") && told[2].ends_with("后来：用户点了确认，当时写进去了。"), "{}", told[2]);
+    assert_eq!(sent(&[data::FIN_ASSETS]), Vec::<String>::new());
+    // one result with several items: each by its 编号
+    use act::card::{told as say, Fate};
+    assert_eq!(say(&[("1-1".into(), Fate::Unticked), ("1-2".into(), Fate::Written), ("1-3".into(), Fate::Written)]), "后来：编号 1-2、1-3 用户点了确认，当时写进去了；编号 1-1 用户确认卡片时没勾，没写。");
+    assert_eq!(say(&[("1-1".into(), Fate::Waiting)]), "");
+}
+
 /// 「《巴比伦塔》是特德·姜写的」 after a reply whose card got the wrong author: the earlier pending card
 /// is listed for the model, and its item is replaced in place (refine R4).
 #[test]
@@ -892,7 +946,7 @@ fn real_lookups() {
             }
             println!("--- reasoning: {} chars\n{}", h.reasoning.chars().count(), h.content);
             // this turn joins the history with what it looked up
-            let queries: Vec<data::Past> = h.recorded.borrow().iter().map(|r| data::Past { round: r.1 as i64, call: r.2.clone(), q: r.3.clone(), later: String::new() }).collect();
+            let queries: Vec<data::Past> = h.recorded.borrow().iter().map(|r| data::Past { round: r.1 as i64, call: r.2.clone(), q: r.3.clone(), later: vec![] }).collect();
             before.history.push(Msg::new("user", q));
             if !queries.is_empty() {
                 before.looked.push((before.history.len() - 1, queries));
@@ -1169,7 +1223,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
                 }
             }
         }
-        let queries: Vec<data::Past> = h.recorded.borrow().iter().map(|r| data::Past { round: r.1 as i64, call: r.2.clone(), q: r.3.clone(), later: String::new() }).collect();
+        let queries: Vec<data::Past> = h.recorded.borrow().iter().map(|r| data::Past { round: r.1 as i64, call: r.2.clone(), q: r.3.clone(), later: vec![] }).collect();
         before.history.push(Msg::new("user", q));
         if !queries.is_empty() {
             before.looked.push((before.history.len() - 1, queries));

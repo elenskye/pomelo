@@ -578,7 +578,7 @@ fn biggest_changes_first_in_cny() {
 
 #[test]
 fn earlier_lookups_go_only_where_allowed() {
-    let q = |module: &str, state: &str| Past { round: 1, call: ToolCall { id: "c".into(), name: format!("pomelo_{module}"), arguments: "{}".into() }, q: Query { module: Some(module.into()), label: format!("{module} 标签"), state: state.into(), result: format!("{module} 的数据"), records: vec![] }, later: String::new() };
+    let q = |module: &str, state: &str| Past { round: 1, call: ToolCall { id: "c".into(), name: format!("pomelo_{module}"), arguments: "{}".into() }, q: Query { module: Some(module.into()), label: format!("{module} 标签"), state: state.into(), result: format!("{module} 的数据"), records: vec![] }, later: vec![] };
     let mut r = crate::youzi::context::Request {
         history: vec![Msg::new("user", "问"), Msg::new("assistant", "答")],
         looked: vec![(0, vec![q("finance", "ok"), q("jobs", "ok"), q("notes", "blocked")])],
@@ -596,6 +596,25 @@ fn earlier_lookups_go_only_where_allowed() {
     let hidden = Access { hidden: vec!["jobs".into()], ..all() };
     r2.with_lookups(|x| hidden.may_send(x));
     assert_eq!(r2.messages_with(0, "再问").iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["问", "再问"]);
+}
+
+/// An engine tool's file of the 知识库: which sources it was of goes with the call, to be asked about again.
+#[test]
+fn an_engine_call_says_whose_file_it_read() {
+    let kb = [("工作/合同/收购.pdf", 3), ("读书/笔记.md", 8), ("读书/别的.md", 8)];
+    let from = |args: Value| from_files(&args.to_string(), kb.into_iter());
+    assert_eq!((from(json!({ "file": "工作/合同/收购.pdf" })), from(json!({ "file": "收购.pdf" })), from(json!({ "files": ["笔记.md", { "file": "收购" }] }))), ("kb:3".into(), "kb:3".into(), "kb:3,8".into()));
+    assert_eq!(from(json!({ "file": "附件.pdf", "pages": [1] })), FILES);
+    let q = |module: Option<&str>| Query { module: module.map(String::from), label: "PDF · 收购.pdf".into(), state: "ok".into(), result: "押金".into(), records: vec![] };
+    assert_eq!((kb_sources(&q(Some("kb:3,8"))), kb_sources(&q(Some("files"))), kb_sources(&q(None))), (Some(vec![3, 8]), None, None));
+    let sent = |module: Option<&str>, open: bool| {
+        let past = Past { round: 1, call: ToolCall { id: "c".into(), name: "pdf_read".into(), arguments: r#"{"file":"收购.pdf"}"#.into() }, q: q(module), later: vec![] };
+        let mut r = crate::youzi::context::Request { history: vec![Msg::new("user", "问")], looked: vec![(0, vec![past])], ..Default::default() };
+        r.with_lookups(|x| kb_sources(x).map_or_else(|| all().may_send(x), |_| open));
+        r.messages_with(0, "再问").len() > 2
+    };
+    // closed since, or saved before it was known whose (2.2.4): neither its name nor what it said
+    assert_eq!([sent(Some("kb:3"), true), sent(Some("kb:3"), false), sent(Some("files"), false), sent(None, true)], [true, false, true, false]);
 }
 
 #[test]

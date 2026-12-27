@@ -382,9 +382,9 @@ pub fn answer(tool: &str, result: Result<(&str, usize, &Proposal), String>, repl
                     many.iter().map(|c| c.title.as_str()).collect::<Vec<_>>().join("；")
                 ),
             };
-            Answer { module: a.map(|_| static_module(&p.module).to_string()), label: format!("提议{} · {}", p.label, p.choices[0].title), state: "ok", text, records: vec![] }
+            Answer { module: a.map(|_| cloud_key(tool, static_module(&p.module)).to_string()), label: format!("提议{} · {}", p.label, p.choices[0].title), state: "ok", text, records: vec![] }
         }
-        Err(e) => Answer { module: a.map(|a| a.module.to_string()), label: format!("提议{} · 没成", a.map_or("", |a| a.label)), state: "failed", text: format!("没放进卡片：{e}"), records: vec![] },
+        Err(e) => Answer { module: a.map(|a| cloud_key(tool, a.module).to_string()), label: format!("提议{} · 没成", a.map_or("", |a| a.label)), state: "failed", text: format!("没放进卡片：{e}"), records: vec![] },
     }
 }
 
