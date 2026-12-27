@@ -111,7 +111,7 @@
 - **定时任务**：`#/youzi/schedules`，建一个「联网查最新的新闻，存成 Excel」的任务立即运行，看它写的对话里的卡片；年度总结的「留对话」开着、关着各立即运行一次。
 - **流程图**：`every_flow_joins_its_own_steps`；改了 Rust 里的流程，跑 `skill_flows_json -- --ignored --nocapture` 拿 JSON，替换 `src/dev/youziBookMock.ts` 里 `P_SKILLS` 的 `flow`（年度总结换 `youziScheduleMock.ts` 的 `pYearlyFlow`）。
 - **本地 MCP**：Rust `mcp` 和 `cargo test --test mcp`（真的起 `pomelo-mcp`，编的数据）。打包版接 Claude Code 用临时的配置文件、不改它的设置：`claude -p "…" --mcp-config <临时 json> --strict-mcp-config`，json 里 `command` 是包里的 `pomelo-mcp`、`env` 的 `POMELO_DATA_DIR` 指编的数据，不碰真实数据目录。不经柚儿园、直接拿编的数据试 Muse：`POMELO_MCP_SAMPLE=<空文件夹> cargo test --lib mcp::tests::sample_folder -- --ignored` 编数据，`POMELO_DATA_DIR=<那个文件夹> pomelo-mcp --http`，再 `cloudflared tunnel --url http://127.0.0.1:8767`（临时地址，不要登录），站主在 Muse App 加 `<地址>/mcp`。
-- **云端 MCP**：Rust `mcp::oauth`（每条拒绝都有测试）、`mcp::http`、`mcp::remote`。界面：`?mock#/youzi/handbook` →「服务」的「云端 MCP」。整套连 Muse：打包版用临时数据（`sample_folder` 编的，Muse 开关已开）`POMELO_DATA_DIR=<文件夹> POMELO_MCP_TUNNEL=quick` 起，临时隧道的地址在手册「服务」，站主在临时数据那个窗口里点「连接」，再在 Muse 加连接器，对上配对码点允许。
+- **云端 MCP**：Rust `mcp::oauth`（每条拒绝都有测试）、`mcp::http`、`mcp::remote`、`mcp::write`。界面：`?mock#/youzi/handbook` →「服务」的「云端 MCP」。整套连 Muse：打包版用临时数据（`sample_folder` 编的，Muse 开关已开）`POMELO_DATA_DIR=<文件夹> POMELO_MCP_TUNNEL=quick` 起，临时隧道的地址在手册「服务」，站主在临时数据那个窗口里点「连接」，再在 Muse 加连接器，对上配对码点允许；写的那部分加一条、改一条、删一条（看它先不先问），再在柚儿园里 ⌘Z。
 - **搜索速度**：`cargo test --release --manifest-path src-tauri/Cargo.toml search_speed -- --ignored --nocapture`（编的大数据量）。
 
 ## 真模型和真接口（都先问我）
@@ -119,7 +119,7 @@
 各测试的开关写在它开头的注释里，下面只写常用的。要读站主数据拷贝的真模型测试会被自动模式的安全检查拦下，只能跑不碰真数据的那种。
 
 - **云端**（一律用它）：`POMELO_CLOUD_KEY_FILE=<放 Key 的文件>`（`~/Documents/Sandbox/personal-api-key/` 里每家一个，Mathpix 那份两行：App ID、App Key），柚子的真模型测试都用它；默认 DeepSeek Flash，换服务和模型用 `POMELO_CLOUD_SERVICE`、`POMELO_CLOUD_MODEL`（取值见 `youzi/chat/tests.rs` 的 `cloud_target`）。思考关不掉的模型加 `POMELO_CLOUD_THINK=always`。只用编的数据。
-- **柚子**：`real_lookups`（查数据，`POMELO_ASK='问题1|问题2'`）、`real_loading`（主对话常驻工具加 `pomelo_tools` 目录，看它会不会先加载再调）、`real_scenes`（整段对话，每个场合照真的那份工具清单：主对话、小窗、定时任务、Worker、带附件；`POMELO_SCENE` 挑场合，不设 `POMELO_THINK` 就是不开思考）、`real_brief`、`real_translate`、`real_read_file`、`real_toolbox`、`real_schedule`（搜索结果是模拟的）、`real_file_images`、`real_kb_image`、`real_site_draft`。
+- **柚子**：`real_lookups`（查数据，`POMELO_ASK='问题1|问题2'`）、`real_loading`（主对话常驻工具加 `pomelo_tools` 目录，看它会不会先加载再调）、`real_scenes`（整段对话，每个场合照真的那份工具清单：主对话、小窗、定时任务、Worker、带附件；`POMELO_SCENE` 挑场合，不设 `POMELO_THINK` 就是不开思考；`in-a-row` 连着改删七次，看它有没有嘴上说做了）、`real_brief`、`real_translate`、`real_read_file`、`real_toolbox`、`real_schedule`（搜索结果是模拟的）、`real_file_images`、`real_kb_image`、`real_site_draft`。
   - PDF 工具箱：`real_pdf_toolkit`（走装好的 `engine`；加 `POMELO_MATHPIX_KEY_FILE=…` 时真的识别 1 页，记进引擎的共用账本「Pomelo（测试）」）。
 - **主对话一个月**（整理和记忆本的验收，站主同意直接跑，每次最多 $8，用 Anthropic 的 Key）：`real_longtalk`、`real_memo`，说明见 `youzi/tidy/longtalk.rs` 开头。
 - **向量和重排**（本机，只在我特别要求时；都加 `POMELO_REAL_LLM=1`）：`~/Documents/Studio/LLM/scripts/llmctl.sh start embedding`（或 `rerank`）后跑 `real_embedding`、`real_rerank`，用完停；`real_services_start_and_stop`、`real_meaning_search`、`real_knowledge`（临时目录里编的文件夹）自己启停（先确认都没在跑、正式版没开）。
