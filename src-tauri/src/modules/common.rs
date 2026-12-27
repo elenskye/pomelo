@@ -269,7 +269,9 @@ pub fn year_of(y: Option<String>) -> Option<String> {
 pub fn check_date(d: &Option<String>, label: &str) -> Result<(), String> {
     let Some(d) = d else { return Ok(()) };
     let parts: Vec<u32> = d.split('-').filter_map(|p| p.parse().ok()).collect();
+    // each part's own length too: `day_number` reads them by position
     let ok = d.len() == 10
+        && d.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() })
         && parts.len() == 3
         && (1900..=2100).contains(&parts[0])
         && (1..=12).contains(&parts[1])
@@ -446,7 +448,7 @@ mod tests {
         for ok in [None, Some("2026-10-01"), Some("2024-02-29"), Some("2026-12-31")] {
             assert!(check_date(&ok.map(String::from), "日期").is_ok(), "{ok:?}");
         }
-        for bad in ["2026-02-29", "2026-04-31", "2026-13-01", "2026-1-01", "26-10-01", "2026/10/01", "abc"] {
+        for bad in ["2026-1-001", "2026-+1-01", "2026-02-29", "2026-04-31", "2026-13-01", "2026-1-01", "26-10-01", "2026/10/01", "abc"] {
             assert!(check_date(&Some(bad.into()), "日期").is_err(), "{bad}");
         }
     }

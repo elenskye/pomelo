@@ -1,4 +1,4 @@
-//! Pomelo's MCP (requirements「柚子（AI）· 只读 MCP」): read only for the Agents on this Mac; Muse (云端) may write too (below). `pomelo-mcp` (src/bin) is started by an Agent on
+//! Pomelo's MCP (requirements「柚子（AI）· MCP」): read only for the Agents on this Mac; Muse (云端) may write too (below). `pomelo-mcp` (src/bin) is started by an Agent on
 //! this Mac (Claude Code…) and speaks MCP over stdin / stdout: JSON-RPC, one message a line; only initialize, ping,
 //! tools/list and tools/call (notifications are taken and dropped). Nothing else is printed to stdout.
 //! - The databases are opened read only (`SQLITE_OPEN_READ_ONLY`), each call anew, so it works with Pomelo closed and sees

@@ -169,6 +169,9 @@ pub(super) fn last_date(t: &Task) -> Option<String> {
     let mut d = t.due_date.clone().filter(|_| !t.done && left >= 0)?;
     for _ in 0..left {
         d = rule.next(&d, &d);
+        if d.as_str() > "2100-12-31" {
+            return None; // past any date a task can have (and, further on, the four digits of a year)
+        }
     }
     Some(d)
 }

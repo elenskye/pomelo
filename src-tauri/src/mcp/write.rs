@@ -123,6 +123,8 @@ pub struct Desk {
     writer: Box<dyn Writer>,
     codes: Mutex<Codes>,
     shut: AtomicBool,
+    /// Sign-ins 断开 since the server started: a request of theirs still running writes nothing.
+    revoked: Mutex<Vec<String>>,
     /// Unix seconds.
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
 }
@@ -133,13 +135,17 @@ impl Desk {
     }
 
     pub fn with_clock(writer: impl Writer + 'static, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Desk {
-        Desk { writer: Box::new(writer), codes: Mutex::default(), shut: AtomicBool::new(false), clock: Box::new(clock) }
+        Desk { writer: Box::new(writer), codes: Mutex::default(), shut: AtomicBool::new(false), revoked: Mutex::default(), clock: Box::new(clock) }
     }
 
     /// The server stops: a request still running writes nothing more, no code is left.
     pub fn shut(&self) {
         self.shut.store(true, Ordering::SeqCst);
         self.forget();
+    }
+
+    pub fn revoke(&self, grant: &str) {
+        super::http::lock(&self.revoked).push(grant.into());
     }
 
     /// Every code gone (the switch is off).
@@ -466,6 +472,9 @@ fn gate(call: &Call, c: &Connection, modules: &[&'static str]) -> Result<(), Ans
         call.desk.forget();
         return Err(answer(None, "没开".into(), "off", REMOTE_OFF.into()));
     }
+    if super::http::lock(&call.desk.revoked).iter().any(|g| g == call.grant) {
+        return Err(answer(None, "断开了".into(), "off", "没有写，也没有删：用户在柚儿园里断开了这次连接。".into()));
+    }
     let access = access(c, call.youzi);
     match modules.iter().find(|m| !access.allows(m)) {
         None => Ok(()),
@@ -718,7 +727,7 @@ fn act_on_task(c: &Connection, a: &Args, action: &str) -> Result<Change, Stop> {
     };
     a.only(action, more, &[])?;
     let id = a.id()?;
-    let t = todo::task(c, id)?;
+    let (t, view) = (todo::task(c, id)?, todo::task_view(c, id)?);
     let today = todo::today(c)?;
     let day = a.text("day")?;
     crate::modules::common::check_date(&day, "日期")?;
@@ -735,13 +744,19 @@ fn act_on_task(c: &Connection, a: &Args, action: &str) -> Result<Change, Stop> {
         ("done", T::Progress) => Err("进度任务用 log 记数量，记满了自动完成".into()),
         // checking a day twice would uncheck it (the module's toggle): only when it isn't as asked yet
         (_, T::Checkin) => {
-            let checked = todo::logs(c, id)?.iter().any(|l| l.day == on);
+            let that_day = todo::logs(c, id)?.into_iter().filter(|l| l.day == on).collect::<Vec<_>>();
+            let checked = !that_day.is_empty();
+            // what was logged while it was a 进度任务 would all go at once
+            if action == "undone" && that_day.len() > 1 {
+                return Err(format!("{on} 有 {} 条记录（{}），取消打卡会一起删掉：问用户要删哪条，用 pomelo_delete 删", that_day.len(), that_day.iter().map(|l| format!("{}+{}", Kind::Log.tag(l.id), l.amount)).collect::<Vec<_>>().join("、")).into());
+            }
             let what = format!("{}{name}{when}", if action == "done" { "打卡" } else { "取消打卡" });
-            changed(c, Kind::Task, id, what, || if checked == (action == "done") { Ok(()) } else if on == today { todo::set_done_on(c, id, action == "done", &today) } else { todo::log_on(c, id, &on, 1, &today) })
+            changed(c, Kind::Task, id, what, || if checked == (action == "done") { Ok(()) } else if on == today && action == "undone" { todo::set_done_on(c, id, false, &today) } else { todo::log_on(c, id, &on, 1, &today) })
         }
         _ if day.is_some() => Err("day 只给打卡任务和 log；别的任务完成就是今天".into()),
         ("done", T::Repeat) => changed(c, Kind::Task, id, format!("完成这一次{name}"), || todo::set_done_on(c, id, true, &today)),
         ("undone", T::Repeat) if !t.done => Err("这个重复任务还没结束，没有可以取消的；做错了的那一次，在它的记录里找到〔log …〕，用 pomelo_delete 删".into()),
+        ("undone", T::Repeat) if t.repeat_total.is_some_and(|n| view.count >= n) => Err(format!("已经做满 {} 次，直接打开会多出一次：做错了的那一次，在它的记录里找到〔log …〕，用 pomelo_delete 删", view.count).into()),
         ("done", _) => changed(c, Kind::Task, id, format!("完成{name}"), || todo::set_done_on(c, id, true, &today)),
         _ => changed(c, Kind::Task, id, format!("取消完成{name}"), || todo::set_done_on(c, id, false, &today)),
     }
@@ -900,7 +915,8 @@ fn delete(call: &Call, a: &Args) -> Answer {
 
 /// What would go, and the code for a yes; nothing is deleted.
 fn ask(call: &Call, module: Option<&'static str>, items: Vec<(Kind, i64)>, head: &str) -> Answer {
-    let d = match records::doomed(call.pomelo, &items) {
+    // one snapshot: the names shown and what the code stands for are the same contents
+    let d = match crate::modules::common::Tx::begin(call.pomelo).and_then(|tx| records::doomed(&tx, &items)) {
         Ok(d) => d,
         Err(e) => return not_deleted(module, &e),
     };

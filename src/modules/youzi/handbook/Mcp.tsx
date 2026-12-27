@@ -247,7 +247,7 @@ export function McpChapter() {
               <li key={`${r.at}:${i}`} className="flex min-h-10 items-center gap-4 border-b px-4 py-2 last:border-b-0">
                 <Via remote={r.via === "muse"} />
                 <span className="w-24 shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{r.at.slice(5, 16)}</span>
-                <span className={`min-w-0 flex-1 truncate ${r.state === "ok" ? "" : "text-muted-foreground"}`}>{r.label}</span>
+                <span className={`min-w-0 flex-1 truncate ${["ok", "wrote", "deleted"].includes(r.state) ? "" : "text-muted-foreground"}`}>{r.label}</span>
                 <span className="shrink-0 font-mono text-xs text-muted-foreground">{r.tool}</span>
                 <ReadState state={r.state} />
               </li>

@@ -190,7 +190,7 @@ fn todo_refusals_say_how_to_put_it_right() {
     refused(r, TODO, add(json!({})), "工作");
     refused(r, TODO, add(json!({ "group": "没有的" })), "有：");
     // two goals of one name: said with their ids; the group settles it
-    let text = refused(r, TODO, add(json!({ "goal": "年终" })), "有 2 个");
+    let text = refused(r, TODO, add(json!({ "goal": "年终" })), "对得上 2 个目标");
     assert!(text.contains("〔goal ") && text.contains("工作") && text.contains("学习"), "{text}");
     ok(&mut r.muse, TODO, add(json!({ "goal": "年终", "group": "工作" })));
     // unknown fields, ones of another type, an empty text, both set and cleared
@@ -500,4 +500,59 @@ fn every_field_offered_is_taken() {
         assert!(taken.contains(&p.as_str()), "{p}");
     }
     assert!(taken.iter().all(|t| props(TODO).iter().any(|p| p == t)));
+}
+
+/// Found in review: odd dates and counts, a day's several logs, a number that is a name too, long lists.
+#[test]
+fn odd_tasks_are_said_not_guessed() {
+    let dir = temp_dir("muse-odd");
+    let mut r = rig(&dir);
+    let today = r.app.with_db(|c| todo::today(c)).unwrap();
+    let day = |n: i64| crate::modules::common::add_days(&today, n);
+    let g = id_in(&ok(&mut r.muse, TODO, json!({ "object": "group", "action": "add", "name": "家务" })), "group");
+    let add = |r: &mut Rig, more: Value| {
+        let mut v = json!({ "object": "task", "action": "add", "group": "家务" });
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        id_in(&ok(&mut r.muse, TODO, v), "task")
+    };
+    // the length of a date alone isn't one; a series that would run past any year has no last date
+    let weekly = add(&mut r, json!({ "name": "扫除", "type": "checkin", "repeat": format!("weekly:{}", crate::modules::common::weekday(&day(-1))) }));
+    refused(&mut r, TODO, json!({ "object": "task", "action": "done", "id": weekly, "day": "2026-1-001" }), "格式不对");
+    add(&mut r, json!({ "name": "很久", "type": "repeat", "repeat": "every:365d", "repeat_total": 10000 }));
+    // today isn't its day: no more than another day could be
+    refused(&mut r, TODO, json!({ "object": "task", "action": "done", "id": weekly }), "这天不用打卡");
+    // two logs of its time as a 进度任务: not both at once
+    let read = add(&mut r, json!({ "name": "看书", "type": "progress", "target": 90 }));
+    for n in [2, 3] {
+        ok(&mut r.muse, TODO, json!({ "object": "task", "action": "log", "id": read, "amount": n }));
+    }
+    ok(&mut r.muse, TODO, json!({ "object": "task", "action": "edit", "id": read, "type": "checkin", "repeat": "daily" }));
+    let text = refused(&mut r, TODO, json!({ "object": "task", "action": "undone", "id": read }), "有 2 条记录");
+    assert!(text.contains("+2") && text.contains("+3"), "{text}");
+    // a series done to its number isn't opened for one more
+    let once = add(&mut r, json!({ "name": "换滤芯", "type": "repeat", "repeat": "every:3d", "repeat_total": 1 }));
+    assert!(ok(&mut r.muse, TODO, json!({ "object": "task", "action": "done", "id": once })).contains("已完成"));
+    refused(&mut r, TODO, json!({ "object": "task", "action": "undone", "id": once }), "已经做满 1 次");
+    // a goal called by another's number: which one is asked
+    let first = id_in(&ok(&mut r.muse, TODO, json!({ "object": "goal", "action": "add", "name": "旅行", "group": "家务" })), "goal");
+    ok(&mut r.muse, TODO, json!({ "object": "goal", "action": "add", "name": first.to_string(), "group": "家务" }));
+    refused(&mut r, TODO, json!({ "object": "task", "action": "add", "name": "订票", "goal": first.to_string() }), "对得上 2 个目标");
+    ok(&mut r.muse, TODO, json!({ "object": "task", "action": "add", "name": "订票", "goal": format!("〔goal {first}〕") }));
+    // all that goes with a group is listed, whatever its number
+    for n in 0..35 {
+        add(&mut r, json!({ "name": format!("第{n}件") }));
+    }
+    let text = ok(&mut r.muse, DELETE, json!({ "items": [{ "kind": "group", "id": g }] }));
+    assert!((0..35).all(|n| text.contains(&format!("「第{n}件」"))), "{text}");
+}
+
+/// 断开 while its request runs: that one writes nothing, nor does its code.
+#[test]
+fn a_revoked_sign_in_writes_nothing_more() {
+    let dir = temp_dir("muse-revoked");
+    let mut r = rig(&dir);
+    r.desk.revoke("another");
+    ok(&mut r.muse, TODO, json!({ "object": "group", "action": "add", "name": "家务" }));
+    r.desk.revoke("g1");
+    refused(&mut r, TODO, json!({ "object": "group", "action": "add", "name": "工作" }), "断开了这次连接");
 }

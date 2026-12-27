@@ -1,4 +1,4 @@
-//! Muse over HTTP, served by Pomelo itself (2.1 P5, requirements「只读 MCP」): with Muse's switch on (youzi.db
+//! Muse over HTTP, served by Pomelo itself (2.1 P5, requirements「MCP」): with Muse's switch on (youzi.db
 //! `mcp::REMOTE`, off by default) Pomelo serves `http.rs` (behind `oauth.rs`) on 127.0.0.1 and, in the real app, runs a
 //! Cloudflare named tunnel to it at the 域名 set in the 手册 (`HOST`). Off, or Pomelo quitting, stops both.
 //! - The named tunnel only in the installed app on its own data folder (`named_tunnel`: not the dev build, not a
@@ -635,6 +635,9 @@ pub async fn youzi_mcp_revoke(app: AppHandle, id: String) -> Result<(), String> 
         let remote = app.state::<Remote>();
         match remote.auth() {
             Some(a) => {
+                if let Some(h) = &lock(&remote.inner).http {
+                    h.desk.revoke(&id);
+                }
                 let snapshot = {
                     let mut a = lock(&a);
                     a.revoke(&id);

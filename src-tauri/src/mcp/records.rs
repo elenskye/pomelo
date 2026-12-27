@@ -21,8 +21,9 @@ use std::collections::HashSet;
 
 /// Names listed in one line before 「等 N 个」.
 const NAMES: usize = 30;
-/// A task's logs shown (the newest).
+/// A task's logs shown (the newest); read whole, enough to find an old one's 编号.
 const LOGS: usize = 10;
+const ALL_LOGS: usize = 400;
 /// A long text in a write's answer.
 const LONG: usize = 200;
 
@@ -163,8 +164,9 @@ fn task(c: &Connection, id: i64, full: bool) -> Result<String, String> {
     let logs = todo::logs(c, id)?;
     let logged = logs.len();
     let amount = |n: i64| if t.task_type == todo::TaskType::Progress { format!(" +{n}") } else { String::new() };
-    let mut listed = logs.iter().take(LOGS).map(|l| format!("{}{}{}", Kind::Log.tag(l.id), l.day, amount(l.amount))).collect::<Vec<_>>().join("、");
-    if logged > LOGS {
+    let most = if full { ALL_LOGS } else { LOGS };
+    let mut listed = logs.iter().take(most).map(|l| format!("{}{}{}", Kind::Log.tag(l.id), l.day, amount(l.amount))).collect::<Vec<_>>().join("、");
+    if logged > most {
         listed.push_str(&format!("……一共 {logged} 条"));
     }
     let done_on = t.done_at.as_deref().and_then(|d| c.query_row("SELECT date(?1, 'localtime')", [d], |r| r.get::<_, Option<String>>(0)).ok().flatten());
@@ -401,8 +403,11 @@ fn pick(all: &[Named], word: &str, what: &str, kind: Option<Kind>) -> Result<i64
     if hits.is_empty() && !norm.is_empty() {
         hits = all.iter().filter(|n| common::norm(&n.name) == norm).collect();
     }
-    if hits.is_empty() && kind.is_some() {
-        hits = word.parse::<i64>().ok().and_then(|id| all.iter().find(|n| n.id == id)).into_iter().collect();
+    // a bare number: an id, unless one is called that too (then it is asked which)
+    if let Some(n) = word.parse::<i64>().ok().filter(|_| kind.is_some()).and_then(|id| all.iter().find(|n| n.id == id)) {
+        if hits.iter().all(|h| h.id != n.id) {
+            hits.push(n);
+        }
     }
     match hits.as_slice() {
         [one] => Ok(one.id),
@@ -411,7 +416,7 @@ fn pick(all: &[Named], word: &str, what: &str, kind: Option<Kind>) -> Result<i64
             let listed = if near.is_empty() { all.iter().map(|n| n.shown.clone()).collect() } else { near };
             Err(if listed.is_empty() { format!("没有叫「{}」的{what}（现在一个都没有）", clip(word, 40)) } else { format!("没有叫「{}」的{what}；有：{}", clip(word, 40), joined(listed, NAMES)) })
         }
-        many => Err(format!("叫「{}」的{what}有 {} 个，写编号说是哪一个：{}", clip(word, 40), many.len(), joined(many.iter().map(|n| n.shown.clone()).collect(), NAMES))),
+        many => Err(format!("「{}」对得上 {} 个{what}，写〔〕里的编号说是哪一个：{}", clip(word, 40), many.len(), joined(many.iter().map(|n| n.shown.clone()).collect(), NAMES))),
     }
 }
 
@@ -547,8 +552,8 @@ pub fn doomed(c: &Connection, items: &[(Kind, i64)]) -> Result<Doomed, String> {
                 }
                 goals_gone.extend(goals.iter().map(|x| x.id));
                 tasks_gone.extend(tasks.iter().map(|t| t.id));
-                names.extend(goals.iter().map(|x| format!("目标「{}」", clip(&x.name, 40))));
-                names.extend(tasks.iter().map(|t| format!("「{}」", clip(&t.title, 40))));
+                names.extend(goals.iter().map(|x| format!("目标「{}」", clip(&x.name, 100))));
+                names.extend(tasks.iter().map(|t| format!("「{}」", clip(&t.title, 100))));
                 counted(goals.len(), &a, "任务")
             }
             Kind::Goal => {
@@ -562,7 +567,7 @@ pub fn doomed(c: &Connection, items: &[(Kind, i64)]) -> Result<Doomed, String> {
                 let mut a = along(c, &tasks, &mut raw)?;
                 a.files += files.len();
                 tasks_gone.extend(tasks.iter().map(|t| t.id));
-                names.extend(tasks.iter().map(|t| format!("「{}」", clip(&t.title, 40))));
+                names.extend(tasks.iter().map(|t| format!("「{}」", clip(&t.title, 100))));
                 counted(0, &a, "任务")
             }
             Kind::Task => {
@@ -583,7 +588,7 @@ pub fn doomed(c: &Connection, items: &[(Kind, i64)]) -> Result<Doomed, String> {
                 (a.logs, a.files) = (a.logs + own.logs, a.files + own.files);
                 tasks_gone.insert(id);
                 tasks_gone.extend(subs.iter().map(|t| t.id));
-                names.extend(subs.iter().map(|t| format!("「{}」", clip(&t.title, 40))));
+                names.extend(subs.iter().map(|t| format!("「{}」", clip(&t.title, 100))));
                 counted(0, &a, "子任务")
             }
             Kind::Log => {
@@ -594,7 +599,8 @@ pub fn doomed(c: &Connection, items: &[(Kind, i64)]) -> Result<Doomed, String> {
                 }
                 let t = todo::task(c, l.task_id)?;
                 let amount = if t.task_type == todo::TaskType::Progress { format!("，+{}", l.amount) } else { String::new() };
-                raw.push(json!([l, t.title]));
+                // what the log means and whether its going opens the task again hang on the task
+                raw.push(json!([l, t]));
                 amount
             }
             Kind::Book => {
@@ -612,7 +618,7 @@ pub fn doomed(c: &Connection, items: &[(Kind, i64)]) -> Result<Doomed, String> {
         };
         lines.push(format!("- {}{}{}{with}", kind.tag(id), kind.label(), name(c, kind, id)?));
         if !names.is_empty() {
-            lines.push(format!("  里面有：{}", joined(names, NAMES)));
+            lines.push(format!("  里面有：{}", joined(names, usize::MAX)));
         }
         roots.push((kind, id));
     }
