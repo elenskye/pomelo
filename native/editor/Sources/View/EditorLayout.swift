@@ -85,6 +85,16 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
   private func lastLine() -> (x: CGFloat, height: CGFloat)? {
     (lastLook()?[.paragraphStyle] as? NSParagraphStyle).map { ($0.firstLineHeadIndent, $0.paragraphSpacingBefore + $0.maximumLineHeight + $0.paragraphSpacing) }
   }
+  /// Where the text's last line stands if it has no letters to stand on: it is empty, or of nothing but hidden marks (a shut ```:
+  /// TextKit makes no room for it).
+  private func lastRow() -> NSRect? {
+    let r = extraLineFragmentRect
+    if r.height > 0 { return r }
+    guard let p = view?.document.parsed, numberOfGlyphs > 0, let high = lastLine()?.height else { return nil }
+    var g = NSRange()
+    let above = lineFragmentRect(forGlyphAt: numberOfGlyphs - 1, effectiveRange: &g)
+    return characterIndexForGlyph(at: g.location) < p.starts[p.starts.count - 1] ? NSRect(x: 0, y: above.maxY, width: above.width, height: high) : nil
+  }
   private func lastLook() -> [NSAttributedString.Key: Any]? {
     guard let view else { return nil }
     // (a line break that was just typed isn't in `parsed` yet, and the last line there is the one before it: under code there
@@ -380,6 +390,12 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
       group!.end = origin.y + rect.maxY - (last ? b.below : 0)
       if first, b.top, case .callout(let k) = b.kind, let c = self.theme.callouts[k], let style { icons.append((NSPoint(x: left + self.theme.quote, y: y + style.paragraphSpacingBefore + style.maximumLineHeight / 2), c)) }
       if last, b.bottom { close(true) }
+    }
+    let look = text.mutableString.hasSuffix("\n") ? lastLook() : text.attributes(at: text.length - 1, effectiveRange: nil)
+    if NSMaxRange(range) >= numberOfGlyphs, let b = look?[.pmBand] as? Band, let r = lastRow() {
+      if group.map({ $0.kind != b.kind }) ?? true { close(false); group = (b.kind, b.top, origin.y + r.minY, 0) }
+      group!.end = origin.y + r.maxY - b.below
+      close(b.bottom)
     }
     close(false)
     let em = theme.size * 1.2

@@ -269,4 +269,20 @@ func registerCodeTests() {
     type(r, "```p")
     try expect(asked.isEmpty, "a cell: \(asked)")
   }
+  check("code: the ground of a block at the text's end is as tall as anywhere") {
+    // the rows with something behind them, by the block's left edge and near its right one
+    func rows(_ text: String) -> [Int] {
+      let r = Rig(text, at: 0)
+      r.settle()
+      let rep = r.t.bitmapImageRepForCachingDisplay(in: r.t.bounds)!, k = CGFloat(rep.pixelsWide) / r.t.bounds.width
+      r.t.cacheDisplay(in: r.t.bounds, to: rep)
+      let left = r.t.textContainerOrigin.x + r.t.styler.theme.gutter
+      return (0..<rep.pixelsHigh).filter { y in [left + 1.5, r.t.textContainerOrigin.x + r.t.textContainer!.size.width - 14].contains { (rep.colorAt(x: Int($0 * k), y: y)?.alphaComponent ?? 0) > 0.05 } }
+    }
+    let after = rows("头\n\n尾").count - rows("头\n\n").count
+    for s in ["```js\nx\n```", "```js\nx\n\n```", "```js\nx\n", "$$\nx\n$$", "> 甲\n> ", "> [!TIP]\n> 甲\n> ", "> 甲"] {
+      let shut = s + (s.hasSuffix("x\n") ? "```" : "")
+      try equal(rows("头\n\n" + s).count, rows("头\n\n" + shut + "\n\n尾").count - after, s.debugDescription)
+    }
+  }
 }
