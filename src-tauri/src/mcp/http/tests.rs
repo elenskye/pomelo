@@ -15,7 +15,11 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 fn muse(dir: &Path, auto: bool) -> Http {
-    Http::new(dir.to_path_buf(), Auth::new(oauth::Saved::default(), auto), Guard::new(Some("mcp.test"), 8765, false))
+    Http::new(dir.to_path_buf(), Auth::new(oauth::Saved::default(), auto), Guard::new(Some("mcp.test"), 8765, false), desk(dir))
+}
+
+fn desk(dir: &Path) -> Desk {
+    Desk::new(Plain::new(dir.join("pomelo.db")))
 }
 
 #[test]
@@ -117,7 +121,7 @@ fn only_its_own_host_and_origin() {
     let r = at("127.0.0.1:8765", &[("X-Forwarded-Proto", "https")]);
     assert_eq!(serde_json::from_str::<Value>(r.body.as_deref().unwrap()).unwrap()["issuer"], "http://127.0.0.1:8765");
     // a quick tunnel's name only when allowed
-    let quick = Http::new(dir.clone(), Auth::new(oauth::Saved::default(), true), Guard::new(None, 8766, true));
+    let quick = Http::new(dir.clone(), Auth::new(oauth::Saved::default(), true), Guard::new(None, 8766, true), desk(&dir));
     let r = quick.route(&req("GET", "/.well-known/oauth-protected-resource", &[], ""));
     assert_eq!(r.status, 403);
     let r = quick.route(&Req { method: "GET".into(), url: "/.well-known/oauth-protected-resource".into(), headers: vec![("Host".into(), "a-b.trycloudflare.com".into())], body: vec![] });
@@ -155,5 +159,33 @@ fn the_sign_in_over_http_out_of_its_window() {
     assert!(lock(&h.auth).answer(&ask.id, true));
     assert_eq!(status("pomelo_wait=someone-else"), "gone");
     assert_eq!(status(set.split(';').next().unwrap()), "go");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn writes_and_deletes_over_http_by_grant() {
+    let dir = scratch("write");
+    let h = muse(&dir, true);
+    let (one, two) = (format!("Bearer {}", sign_in_for_tests(&h)), format!("Bearer {}", sign_in_for_tests(&h)));
+    // no session: both sign-ins share a server, and are told apart all the same
+    let call = |auth: &str, name: &str, args: Value| {
+        let r = h.route(&req("POST", "/mcp", &[("Authorization", auth)], &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } }).to_string()));
+        let v: Value = serde_json::from_str(r.body.as_deref().unwrap()).unwrap();
+        (v["result"]["content"][0]["text"].as_str().unwrap().to_string(), v["result"]["isError"].as_bool().unwrap())
+    };
+    let (text, err) = call(&one, "pomelo_update_media", json!({ "kind": "game", "action": "add", "title": "山谷" }));
+    assert!(!err && text.contains("〔game 1〕"), "{text}");
+    let items = json!([{ "kind": "game", "id": 1 }]);
+    let (text, err) = call(&one, "pomelo_delete", json!({ "items": items }));
+    assert!(!err && text.contains("还没有删除"), "{text}");
+    let code = text.split("confirm \"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    let (text, err) = call(&two, "pomelo_delete", json!({ "items": items, "confirm": code }));
+    assert!(err && text.contains("确认码不对"), "{text}");
+    let (text, err) = call(&one, "pomelo_delete", json!({ "items": items, "confirm": code }));
+    assert!(!err && text.starts_with("已删除"), "{text}");
+    let c = crate::db::open(&dir.join("pomelo.db")).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM games", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    // without a token nothing is written
+    assert_eq!(h.route(&req("POST", "/mcp", &[], r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pomelo_update_media","arguments":{"kind":"game","action":"add","title":"x"}}}"#)).status, 401);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -47,6 +47,9 @@ export const pMcpInfo = () => {
     ],
     rules: pRules(pMcp.allowed, false),
     log: [
+      { at: `${d} 15:06:30`, tool: "pomelo_delete", label: "摸鱼读读 · 删除书《长夜》", state: "deleted", via: "muse" },
+      { at: `${d} 15:05:12`, tool: "pomelo_delete", label: "摸鱼读读 · 删除书《长夜》", state: "asked", via: "muse" },
+      { at: `${d} 15:03:20`, tool: "pomelo_update_todo", label: "一步一步 · 新任务「交房租」", state: "wrote", via: "muse" },
       { at: `${d} 15:02:48`, tool: "pomelo_todo", label: "一步一步 · 今天（1 件要做，过期 0 件）", state: "ok", via: "muse" },
       { at: `${d} 14:46:12`, tool: "pomelo_media", label: "玩物有志 · 统计（3 个）", state: "ok" },
       { at: `${d} 14:40:11`, tool: "pomelo_books", label: "摸鱼读读 · 全部（3 本）", state: "ok" },

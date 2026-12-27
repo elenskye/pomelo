@@ -3,12 +3,12 @@
 // aren't listed; both kinds share it). 云端 MCP (Rust mcp/remote.rs; only Muse may sign in): its own switch, the 域名 (the
 // real app runs the tunnel), the address to give the client, who has signed in (断开), 连接 (opens the window for one
 // sign-in; McpAsk asks with the pairing code). The first time on, the modules given are listed to confirm. 最近 (a box six rows high that scrolls): the
-// reads, marked 本地 or 云端. Settings (not undoable); the rules live in Rust.
+// calls, marked 本地 or 云端 (云端 writes too, Rust mcp/write.rs: 写了, 先问 = a delete waiting for a yes in its chat, 删了). Settings (not undoable); the rules live in Rust.
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorText, useToast } from "@/shared/feedback";
 import { Tip } from "@/shared/handParts";
-import { Bot, Check, CircleCheck, Copy, EyeOff, Globe, Hourglass, Link2, Lock, TriangleAlert, X, type IconType } from "@/shared/icons";
+import { Bot, Check, CircleCheck, CircleQuestionMark, Copy, EyeOff, Globe, Hourglass, Link2, Lock, PenLine, Trash2, TriangleAlert, X, type IconType } from "@/shared/icons";
 import { Modal } from "@/shared/Modal";
 import { Button, IconButton, Switch, TextInput } from "@/shared/ui";
 import { Row, Section } from "@/shared/sections";
@@ -23,6 +23,9 @@ const STATE: Record<McpRead["state"], { label: string; icon: IconType; className
   blocked: { label: "挡住", icon: Lock, className: "", color: "var(--status-doing-fg)" },
   off: { label: "没开", icon: EyeOff, className: "", color: "var(--status-doing-fg)" },
   failed: { label: "出错", icon: TriangleAlert, className: "text-destructive" },
+  wrote: { label: "写了", icon: PenLine, className: "text-foreground" },
+  asked: { label: "先问", icon: CircleQuestionMark, className: "", color: "var(--status-doing-fg)" },
+  deleted: { label: "删了", icon: Trash2, className: "text-destructive" },
 };
 
 function ReadState(props: { state: McpRead["state"] }) {
@@ -157,7 +160,7 @@ function RemoteSection(props: { remote: McpRemote }) {
   return (
     <Section title="云端 MCP" actions={<span className="flex items-center gap-3"><RemoteState state={r.state} /><Switch label="打开" checked={r.on} disabled={r.tunnel && !r.host} onChange={(on) => set(on)} /></span>}>
       {confirm && (
-        <Modal title="给云端读" error={null} cancelLabel="取消" submitLabel="打开" onClose={() => setConfirm(null)} onSubmit={(e) => (e.preventDefault(), set(true, true))}>
+        <Modal title="给云端" error={null} cancelLabel="取消" submitLabel="打开" onClose={() => setConfirm(null)} onSubmit={(e) => (e.preventDefault(), set(true, true))}>
           {confirm.length ? (
             <ul className="flex flex-wrap gap-1.5">
               {confirm.map((m) => (

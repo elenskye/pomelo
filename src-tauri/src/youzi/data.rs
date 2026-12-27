@@ -43,6 +43,7 @@ mod digest;
 mod year;
 pub use life::*;
 use collections::*;
+pub(crate) use collections::status_text;
 pub use writing::*;
 pub use mock::*;
 pub use page::*;
@@ -491,7 +492,15 @@ fn rec(module: &str, kind: &str, id: i64, title: &str) -> Rec {
     Rec { module: module.into(), kind: kind.into(), id, title: title.into(), parent: None, day: None }
 }
 
-/// What a call produced. state: ok | blocked | failed.
+/// The modules Muse may write (mcp/write.rs), each by its own key.
+pub const WRITABLE: [&str; 4] = ["todo", "books", "films", "games"];
+
+/// 「〔task 12〕」: which record a line is, for a reader that writes by kind and id (Muse; mcp/).
+pub fn tag(kind: &str, id: i64) -> String {
+    format!("〔{kind} {id}〕")
+}
+
+/// What a call produced. state: ok | blocked | failed (a write of Muse's, mcp/write.rs: wrote | asked | deleted too).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Answer {
     pub module: Option<String>,
@@ -543,6 +552,11 @@ impl Found {
     }
 
     pub(crate) fn render(self, budget: i64) -> (String, Vec<Rec>) {
+        self.render_as(budget, false)
+    }
+
+    /// `tagged`: each line of a record Muse may write says which it is (`tag`).
+    pub(crate) fn render_as(self, budget: i64, tagged: bool) -> (String, Vec<Rec>) {
         let est = super::context::estimate;
         let mut out: Vec<String> = self.head.clone();
         let mut used: i64 = out.iter().map(|l| est(l) + 1).sum();
@@ -555,7 +569,10 @@ impl Found {
                 used += est(&t) + 1;
                 out.push(t);
             }
-            for r in s.rows {
+            for mut r in s.rows {
+                if let Some(rec) = r.rec.as_ref().filter(|rec| tagged && WRITABLE.contains(&rec.module.as_str())) {
+                    r.text = format!("- {}{}", tag(&rec.kind, rec.id), r.text.trim_start_matches("- "));
+                }
                 let cost = est(&r.text) + 1;
                 if used + cost > budget {
                     break 'all;
@@ -575,6 +592,11 @@ impl Found {
 
 /// Runs one call for the model. `budget`: tokens the result may take.
 pub fn run(conn: &Connection, access: &Access, name: &str, arguments: &str, today: &str, budget: i64) -> Answer {
+    run_as(conn, access, name, arguments, today, budget, false)
+}
+
+/// `run`, with the kind and id before each record Muse may write (`tagged`: the 云端 MCP only).
+pub fn run_as(conn: &Connection, access: &Access, name: &str, arguments: &str, today: &str, budget: i64, tagged: bool) -> Answer {
     if name == LISTS_TOOL || name == PROGRESS_TOOL {
         return made_run(conn, access, if name == LISTS_TOOL { Template::List } else { Template::Progress }, arguments, today, budget);
     }
@@ -637,7 +659,7 @@ pub fn run(conn: &Connection, access: &Access, name: &str, arguments: &str, toda
     match found {
         Ok(f) => {
             let label = format!("{} · {}", m.label, f.label);
-            let (text, records) = f.render(budget.min(MAX_RESULT));
+            let (text, records) = f.render_as(budget.min(MAX_RESULT), tagged);
             Answer { module: Some(key.into()), label, state: "ok", text, records }
         }
         Err(e) => failed(m, e),

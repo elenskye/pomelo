@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn rule_text(rule: &str) -> String {
+pub(crate) fn rule_text(rule: &str) -> String {
     let (kind, v) = rule.split_once(':').unwrap_or((rule, ""));
     let list = |s: &str, f: &dyn Fn(&str) -> String| s.split(',').map(f).collect::<Vec<_>>().join("、");
     match kind {

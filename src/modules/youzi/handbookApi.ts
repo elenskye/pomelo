@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 /** 柚子 → 手册 → 隐私: which modules may go to cloud models. */
 export type CloudData = { module: string; label: string; allowed: boolean };
 /** 柚子 → 手册 → 服务, its MCP part: the read-only pomelo-mcp (switch, the lines to register it with each Agent, 「发给 MCP」 per module, recent reads newest first). */
-export type McpRead = { at: string; tool: string; label: string; state: "ok" | "blocked" | "failed" | "off"; via?: "muse" };
+export type McpRead = { at: string; tool: string; label: string; state: "ok" | "blocked" | "failed" | "off" | "wrote" | "asked" | "deleted"; via?: "muse" };
 /** Muse over HTTP (Rust mcp/remote.rs): a sign-in waiting for 允许, a client signed in (unix seconds). */
 export type McpAsk = { id: string; name: string; host: string; pair: string };
 export type McpGrant = { id: string; name: string; at: number; used: number };

@@ -15,7 +15,7 @@ pub(super) struct Work {
     pub(super) rereads: Vec<common::Reread>,
 }
 
-pub(super) fn status_text(s: Mark, verb: &str) -> String {
+pub(crate) fn status_text(s: Mark, verb: &str) -> String {
     match s {
         Mark::Done if verb == "玩" => "通关".into(),
         Mark::Unmarked => "待标记".into(),

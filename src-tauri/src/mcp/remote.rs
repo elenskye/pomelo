@@ -20,13 +20,17 @@
 //!   youzi.db (`SAVED`; a setting: no undo), written in ticket order (`Saver`, so 断开 is never undone by an older
 //!   snapshot); 断开 is `youzi_mcp_revoke`. Turning Muse off keeps the grants (on again, Muse reads again).
 //! - Each request on its own short thread (at most `WORKERS`, else 503): a slow one holds up no other, nor Pomelo.
+//! - Muse's writes (write.rs) go through `InApp`: one undo step each, the window told to read again (as after 速记小窗).
+//!   Stopping shuts the desk: nothing more is written, no delete's code is left.
 //! - Locks, in this order only: `saver` → youzi.db; `inner` / an `Auth` are let go before either.
 
 use super::http::{self, lock, Guard, Http, Reply};
 use super::oauth::{self, Ask, Auth, Saved, Saver};
+use super::write::{Desk, Writer};
 use crate::youzi::data::CloudSetting;
 use crate::youzi::{store, Mode};
 use crate::AppState;
+use rusqlite::Connection;
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
@@ -54,6 +58,29 @@ const WORKERS: usize = 8;
 /// Seconds before a failed tunnel is tried again: the first wait, doubling up to the longest.
 const RETRY_FIRST: u64 = 5;
 const RETRY_MAX: u64 = 300;
+
+/// Muse's writes in the app.
+struct InApp(AppHandle);
+
+impl Writer for InApp {
+    fn write(&self, f: &mut dyn FnMut(&Connection) -> Result<String, String>) -> Result<(), String> {
+        undoable(&self.0.state::<AppState>(), f)?;
+        // the lock is let go by now; App.tsx reads everything again
+        let _ = self.0.emit_to("main", "capture-saved", ());
+        Ok(())
+    }
+}
+
+/// One write as one undo step, named by what `f` says it did.
+pub(super) fn undoable(state: &AppState, f: &mut dyn FnMut(&Connection) -> Result<String, String>) -> Result<(), String> {
+    state.with_undo_steps(|c, steps| {
+        let (label, change) = crate::undo::record(c, |c| f(c))?;
+        if let Some(change) = change {
+            steps.push((label, change));
+        }
+        Ok(())
+    })
+}
 
 #[derive(Default)]
 struct Tunnel {
@@ -186,7 +213,7 @@ impl Remote {
             }
         };
         let guard = Guard::new(self.real.then_some(host.as_str()), self.port, self.quick);
-        let http = Arc::new(Http::new(self.root.clone(), Auth::new(saved, false), guard));
+        let http = Arc::new(Http::new(self.root.clone(), Auth::new(saved, false), guard, Desk::new(InApp(app.clone()))));
         let thread = {
             let (server, http, app, workers) = (server.clone(), http.clone(), app.clone(), self.workers.clone());
             std::thread::spawn(move || serve(&server, &http, &app, &workers))
@@ -219,8 +246,9 @@ impl Remote {
             g.error = None;
             (g.server.take(), g.thread.take(), g.http.take())
         };
-        // a request still running keeps nothing more
+        // a request still running keeps and writes nothing more
         if let Some(h) = http {
+            h.desk.shut();
             lock(&h.auth).close();
         }
         if let Some(s) = server {

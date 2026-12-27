@@ -1,4 +1,4 @@
-//! 只读 MCP over HTTP (2.1 P4–P5): the same `Server` as stdio, as MCP's Streamable HTTP, behind the sign-in of
+//! Pomelo's MCP over HTTP (2.1 P4–P5): the same `Server` as stdio (with a `Desk`: it writes too, write.rs), as MCP's Streamable HTTP, behind the sign-in of
 //! `oauth.rs`. Served by Pomelo for Muse (`remote.rs`, through the tunnel), or by `pomelo-mcp --http [addr]` on a
 //! scratch folder (made-up data, sign-ins approved at once; `scratch_only`) for trying a client.
 //! - First, every request: `Host` must be one this server answers as (`Guard`: the 域名, 127.0.0.1 / localhost on its
@@ -22,6 +22,7 @@
 //!   status; no data, no header values but those).
 
 use super::oauth::{self, Auth};
+use super::write::{Desk, Plain};
 use super::{rpc_error, Server};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -133,6 +134,8 @@ pub struct Http {
     sessions: Mutex<Sessions>,
     shared: Arc<Mutex<Server>>,
     pub auth: Arc<Mutex<Auth>>,
+    /// What its sessions write with (the codes of deletes waiting for a yes are here).
+    pub desk: Arc<Desk>,
     guard: Guard,
 }
 
@@ -148,8 +151,9 @@ fn asked(msg: &Value) -> String {
 }
 
 impl Http {
-    pub fn new(root: PathBuf, auth: Auth, guard: Guard) -> Http {
-        Http { shared: Arc::new(Mutex::new(Server::remote(root.clone()))), root, sessions: Mutex::default(), auth: Arc::new(Mutex::new(auth)), guard }
+    pub fn new(root: PathBuf, auth: Auth, guard: Guard, desk: Desk) -> Http {
+        let desk = Arc::new(desk);
+        Http { shared: Arc::new(Mutex::new(Server::remote(root.clone(), desk.clone()))), desk, root, sessions: Mutex::default(), auth: Arc::new(Mutex::new(auth)), guard }
     }
 
     pub fn route(&self, req: &Req) -> Reply {
@@ -236,7 +240,7 @@ impl Http {
                         s.map.remove(&old);
                     }
                 }
-                s.map.insert(id.clone(), (grant.to_string(), Arc::new(Mutex::new(Server::remote(self.root.clone())))));
+                s.map.insert(id.clone(), (grant.to_string(), Arc::new(Mutex::new(Server::remote(self.root.clone(), self.desk.clone())))));
                 s.order.push_back(id.clone());
                 made = Some(id);
             }
@@ -250,6 +254,7 @@ impl Http {
         };
         let replies: Vec<Value> = {
             let mut server = lock(&server);
+            let server = server.for_grant(grant);
             msgs.iter().filter_map(|m| server.handle(m)).collect()
         };
         let mut reply = match (batch, replies.len()) {
@@ -309,7 +314,8 @@ pub fn serve(root: PathBuf, addr: &str) -> Result<(), String> {
     let at = server.server_addr().to_ip().map(|a| a.to_string()).unwrap_or_else(|| addr.to_string());
     eprintln!("pomelo-mcp http://{at}/mcp · {}", root.display());
     let port = server.server_addr().to_ip().map_or(0, |a| a.port());
-    let http = Http::new(root, Auth::new(oauth::Saved::default(), true), Guard::new(None, port, true));
+    let desk = Desk::new(Plain::new(crate::paths::DataPaths::new(root.clone()).db));
+    let http = Http::new(root, Auth::new(oauth::Saved::default(), true), Guard::new(None, port, true), desk);
     for mut raw in server.incoming_requests() {
         let Some(req) = read(&mut raw) else {
             respond(raw, Reply::plain(413));

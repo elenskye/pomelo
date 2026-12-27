@@ -107,6 +107,11 @@ fn over_http_on_scratch_data() {
     assert_eq!(http(&addr, "POST", "/mcp", &with, &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string()).0, 202);
     let (_, _, body) = http(&addr, "POST", "/mcp", &with, &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "pomelo_days", "arguments": { "view": "list" } } }).to_string());
     assert!(body.contains("妈妈"), "{body}");
+    // it writes (this folder's database only), and what it wrote is read back
+    let call = |name: &str, args: Value| http(&addr, "POST", "/mcp", &with, &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": name, "arguments": args } }).to_string()).2;
+    let body = call("pomelo_update_todo", json!({ "object": "task", "action": "add", "name": "交房租", "group": "学习" }));
+    assert!(body.contains("已写好") && body.contains("\"isError\":false"), "{body}");
+    assert!(call("pomelo_todo", json!({ "view": "tree", "group": "学习" })).contains("交房租"));
     assert_eq!(http(&addr, "GET", "/mcp", &with, "").0, 405);
     let _ = child.kill();
     let _ = child.wait();

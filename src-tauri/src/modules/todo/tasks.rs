@@ -686,6 +686,13 @@ pub fn close_ended(conn: &Connection, today: &str) -> Result<usize, String> {
     Ok(closed)
 }
 
+/// The tasks that are done (what else a change checked or unchecked: the subtasks, the ones above).
+pub fn done_ids(conn: &Connection) -> Result<std::collections::HashSet<i64>, String> {
+    let mut st = conn.prepare("SELECT id FROM todo_tasks WHERE done = 1").map_err(err)?;
+    let rows = st.query_map([], |r| r.get(0)).map_err(err)?;
+    rows.collect::<Result<_, _>>().map_err(err)
+}
+
 pub fn set_done(conn: &Connection, id: i64, done: bool) -> Result<(), String> {
     set_done_on(conn, id, done, &today(conn)?)
 }
@@ -764,6 +771,13 @@ pub fn log_on(conn: &Connection, task_id: i64, day: &str, amount: i64, today: &s
     }
     settle(&tx, task_id, today)?;
     tx.commit().map_err(err)
+}
+
+pub fn log(conn: &Connection, id: i64) -> Result<Log, String> {
+    conn.query_row("SELECT id, task_id, day, amount, created_at FROM todo_logs WHERE id = ?1", [id], |r| Ok(Log { id: r.get(0)?, task_id: r.get(1)?, day: r.get(2)?, amount: r.get(3)?, created_at: r.get(4)? }))
+        .optional()
+        .map_err(err)?
+        .ok_or_else(|| gone("记录"))
 }
 
 pub fn delete_log(conn: &Connection, id: i64) -> Result<(), String> {

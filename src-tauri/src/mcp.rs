@@ -1,4 +1,4 @@
-//! 只读 MCP (requirements「柚子（AI）· 只读 MCP」). `pomelo-mcp` (src/bin) is started by an Agent on
+//! Pomelo's MCP (requirements「柚子（AI）· 只读 MCP」): read only for the Agents on this Mac; Muse (云端) may write too (below). `pomelo-mcp` (src/bin) is started by an Agent on
 //! this Mac (Claude Code…) and speaks MCP over stdin / stdout: JSON-RPC, one message a line; only initialize, ping,
 //! tools/list and tools/call (notifications are taken and dropped). Nothing else is printed to stdout.
 //! - The databases are opened read only (`SQLITE_OPEN_READ_ONLY`), each call anew, so it works with Pomelo closed and sees
@@ -10,7 +10,9 @@
 //! - The switch is youzi.db pref `mcp.enabled`, off by default: initialize, tools/list and every call say it is off.
 //!   Set from the 手册 (`youzi_mcp_set`; a setting: no undo).
 //! - Over HTTP too: `pomelo-mcp --http` (`http.rs`, scratch data only) and the app's own 云端 MCP (`remote.rs`: the real data, a tunnel, OAuth).
-//! - Every call is logged in `<data dir>/mcp.log` (JSON lines appended, cut to the last `LOG_KEEP`; tool, label, state — no data), not
+//! - The 云端 one (`Server::remote`) also writes 待办、书单、影单、游戏单 (`write.rs`, through a `Desk`), so what it reads of
+//!   those says each record's kind and id (`records.rs`). A server without a desk has none of it.
+//! - Every call is logged in `<data dir>/mcp.log` (JSON lines appended, cut to the last `LOG_KEEP`; tool, label, state — no data but the names in a label), not
 //!   in a database; the 手册 shows it (`youzi_mcp`).
 
 use crate::db;
@@ -23,10 +25,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub mod http;
 pub mod oauth;
+mod records;
 pub mod remote;
+pub mod write;
 
 /// youzi.db pref: the switch (Agents on this Mac).
 pub const ENABLED: &str = "mcp.enabled";
@@ -42,8 +47,11 @@ const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11
 /// What a result may take (as a reply's lookups).
 const BUDGET: i64 = data::MAX_RESULT;
 const SEARCH_RESULTS: usize = 12;
+const TODO_READ: &str = "pomelo_todo";
 
 pub const OFF: &str = "柚儿园的 MCP 没开：在柚子手册「服务」里打开。";
+/// What `initialize` tells an Agent on this Mac.
+const INSTRUCTIONS: &str = "柚儿园（Pomelo OS）里站主的个人记录，只读：各模块的查询、按字搜索和读整条。有的模块站主设成不给（会说明），不要猜它的内容。";
 const REMOTE_OFF: &str = "柚儿园没开云端 MCP：在柚子手册「服务」里打开。";
 
 /// The two databases, read only.
@@ -122,7 +130,7 @@ pub struct LogEntry {
     pub at: String,
     pub tool: String,
     pub label: String,
-    /// ok · blocked · failed · off
+    /// ok · blocked · failed · off; Muse's writes: wrote · asked (a delete listed for the 站主's yes, nothing deleted) · deleted
     pub state: String,
     /// Who read: none = an Agent on this Mac, `muse` = over HTTP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -164,8 +172,11 @@ fn now(c: &Connection) -> String {
 pub struct Server {
     paths: DataPaths,
     sources: cite::Sources,
-    /// The switch it answers by (`ENABLED`, or `REMOTE` over HTTP) and who it logs as.
-    remote: bool,
+    /// Over HTTP: what Muse writes with. None = an Agent on this Mac (read only). Also says which switch it answers by
+    /// (`REMOTE` / `ENABLED`) and who it logs as.
+    desk: Option<Arc<write::Desk>>,
+    /// Whose request this is (the sign-in's grant; http.rs sets it before each one).
+    grant: String,
 }
 
 fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
@@ -180,16 +191,23 @@ fn text_result(text: &str, error: bool) -> Value {
 
 impl Server {
     pub fn new(root: PathBuf) -> Server {
-        Server { paths: DataPaths::new(root), sources: cite::Sources::default(), remote: false }
+        Server { paths: DataPaths::new(root), sources: cite::Sources::default(), desk: None, grant: String::new() }
     }
 
-    /// Over HTTP: Muse's switch, logged as Muse.
-    pub fn remote(root: PathBuf) -> Server {
-        Server { remote: true, ..Server::new(root) }
+    /// Over HTTP: Muse's switch, logged as Muse, may write.
+    pub fn remote(root: PathBuf, desk: Arc<write::Desk>) -> Server {
+        Server { desk: Some(desk), ..Server::new(root) }
+    }
+
+    /// Whose the next messages are (a shared session serves several).
+    pub fn for_grant(&mut self, grant: &str) -> &mut Server {
+        self.grant = grant.to_string();
+        self
     }
 
     fn on(&self, youzi: &Connection) -> Result<(), String> {
-        match (self.remote, switch(youzi, if self.remote { REMOTE } else { ENABLED })) {
+        let remote = self.desk.is_some();
+        match (remote, switch(youzi, if remote { REMOTE } else { ENABLED })) {
             (_, true) => Ok(()),
             (false, false) => Err(OFF.into()),
             (true, false) => Err(REMOTE_OFF.into()),
@@ -218,7 +236,7 @@ impl Server {
                             "protocolVersion": version,
                             "capabilities": { "tools": {} },
                             "serverInfo": { "name": "pomelo", "title": "柚儿园", "version": env!("CARGO_PKG_VERSION") },
-                            "instructions": "柚儿园（Pomelo OS）里站主的个人记录，只读：各模块的查询、按字搜索和读整条。有的模块站主设成不给（会说明），不要猜它的内容。",
+                            "instructions": if self.desk.is_some() { write::INSTRUCTIONS } else { INSTRUCTIONS },
                         }),
                     )
                 }
@@ -226,7 +244,15 @@ impl Server {
             },
             "ping" => rpc_result(id, json!({})),
             "tools/list" => match self.ready() {
-                Ok(dbs) => rpc_result(id, json!({ "tools": list(&access(&dbs.pomelo, &dbs.youzi)) })),
+                Ok(dbs) => {
+                    let access = access(&dbs.pomelo, &dbs.youzi);
+                    let mut tools = list(&access);
+                    if self.desk.is_some() {
+                        write::extend_reads(&mut tools, &access);
+                        tools.extend(write::tools(&access));
+                    }
+                    rpc_result(id, json!({ "tools": tools }))
+                }
                 Err(e) => rpc_error(id, -32000, &e),
             },
             "tools/call" => {
@@ -244,29 +270,50 @@ impl Server {
             Ok(d) => d,
             Err(e) => return text_result(&e, true),
         };
-        let via = self.remote.then(|| "muse".to_string());
+        let via = self.desk.is_some().then(|| "muse".to_string());
         let entry = |label: &str, state: &str| LogEntry { at: now(&dbs.pomelo), tool: name.to_string(), label: label.to_string(), state: state.to_string(), via: via.clone() };
         if let Err(off) = self.on(&dbs.youzi) {
             log(&self.paths.root, &entry("没开", "off"));
+            if let Some(desk) = &self.desk {
+                desk.forget();
+            }
             return text_result(&off, true);
+        }
+        if let Some(desk) = self.desk.as_deref().filter(|_| write::is(name)) {
+            let done = write::run(&write::Call { desk, grant: &self.grant, pomelo: &dbs.pomelo, youzi: &dbs.youzi }, name, arguments);
+            log(&self.paths.root, &entry(&done.label, done.state));
+            // nothing was written, whatever the reason: an error, so it can't be taken for done
+            return text_result(&done.text, matches!(done.state, "failed" | "blocked" | "off"));
         }
         let access = access(&dbs.pomelo, &dbs.youzi);
         let alias = tools::current_call(name, arguments).filter(|(n, _)| n == data::MEDIA_TOOL);
         let (name, arguments) = alias.as_ref().map_or((name, arguments), |(n, a)| (n.as_str(), a.as_str()));
         let offered = name == data::MEDIA_TOOL || tools::for_mcp(&access).into_iter().any(|(s, _)| s.name == name);
-        let answer = if !offered {
+        let direct = self.desk.as_ref().and_then(|_| read_directly(&dbs.pomelo, &access, name, arguments));
+        let answer = if let Some(a) = direct {
+            a
+        } else if !offered {
             data::Answer::failed(format!("没有这个工具：{}", data::clip(name, 40)), format!("没有叫 {name} 的工具（隐藏了的模块没有工具），只能用 tools/list 列出的这些。"))
         } else {
             let today = crate::modules::todo::today(&dbs.pomelo).unwrap_or_default();
             match tools::handler(name) {
-                Some(tools::Handler::Search) => self.search(&dbs.pomelo, &access, arguments),
+                Some(tools::Handler::Search) => {
+                    let mut a = self.search(&dbs.pomelo, &access, arguments);
+                    if self.desk.is_some() {
+                        a.text = records::tag_found(&a.text, &self.sources);
+                    }
+                    a
+                }
                 Some(tools::Handler::Read) => cite::read_with(&access, &self.sources, arguments, BUDGET, |module, kind, id| {
                     if module == "youzi" {
                         return Err("和柚子的对话不给".into());
                     }
+                    if let Some(k) = records::Kind::parse(kind).filter(|k| self.desk.is_some() && k.module() == module) {
+                        return records::show(&dbs.pomelo, k, id, true);
+                    }
                     data::record_text(&dbs.pomelo, &today, &data::PageRef { kind: kind.into(), id }).map(|(_, text, _)| text)
                 }),
-                _ => data::run(&dbs.pomelo, &access, name, arguments, &today, BUDGET),
+                _ => data::run_as(&dbs.pomelo, &access, name, arguments, &today, BUDGET, self.desk.is_some()),
             }
         };
         log(&self.paths.root, &entry(&answer.label, answer.state));
@@ -292,6 +339,38 @@ impl Server {
             Ok(found) => cite::results(&req.text, &query::Answer { found, note: None }, &mut self.sources, BUDGET),
             Err(e) => failed(e),
         }
+    }
+}
+
+/// Muse's own ways to read what it may write: pomelo_todo's `tree`, pomelo_read by `kind` and `id`. None: not one of them.
+fn read_directly(pomelo: &Connection, access: &data::Access, name: &str, arguments: &str) -> Option<data::Answer> {
+    let a: Value = serde_json::from_str(arguments).ok()?;
+    let word = |k: &str| a[k].as_str().map(|s| s.trim().to_string()).or_else(|| a[k].as_i64().map(|n| n.to_string())).filter(|s| !s.is_empty());
+    let failed = |label: String, e: String| data::Answer::failed(label, format!("没读成：{e}"));
+    match name {
+        // (refused modules answer as every view of theirs does)
+        TODO_READ if a["view"] == "tree" && access.allows("todo") => Some(match records::tree(pomelo, word("group").as_deref(), word("goal").as_deref(), BUDGET) {
+            Ok((label, text)) => data::Answer { module: Some("todo".into()), label: format!("{} · {label}", records::module_label("todo")), state: "ok", text, records: vec![] },
+            Err(e) => failed(format!("{} · 没读成", records::module_label("todo")), e),
+        }),
+        cite::READ if a["n"].is_null() && !(a["kind"].is_null() && a["id"].is_null()) => {
+            let (Some(kind), Some(id)) = (word("kind").and_then(|k| records::Kind::parse(&k)), word("id").and_then(|i| i.parse::<i64>().ok())) else {
+                return Some(failed("读全文 · 没读成".into(), "kind（task / goal / group / log / book / film / game）和 id 要一起写".into()));
+            };
+            let module = records::module_label(kind.module());
+            if !access.allows(kind.module()) {
+                return Some(data::Answer { module: Some(kind.module().into()), label: format!("{module} · 没读"), state: "blocked", text: "没读".into(), records: vec![] });
+            }
+            Some(match records::show(pomelo, kind, id, true).and_then(|text| Ok((records::name(pomelo, kind, id)?, text))) {
+                Ok((called, text)) => {
+                    let whole = crate::youzi::context::estimate(&text) <= BUDGET;
+                    let text = if whole { text } else { text.chars().take(BUDGET as usize).collect::<String>() + "……（后面略）" };
+                    data::Answer { module: Some(kind.module().into()), label: format!("{module} · 读了{called}"), state: "ok", text, records: vec![] }
+                }
+                Err(e) => failed(format!("{module} · 没读成"), e),
+            })
+        }
+        _ => None,
     }
 }
 
