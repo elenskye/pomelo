@@ -578,7 +578,7 @@ fn biggest_changes_first_in_cny() {
 
 #[test]
 fn earlier_lookups_go_only_where_allowed() {
-    let q = |module: &str, state: &str| Query { module: Some(module.into()), label: format!("{module} 标签"), state: state.into(), result: format!("{module} 的数据"), records: vec![] };
+    let q = |module: &str, state: &str| Past { round: 1, call: ToolCall { id: "c".into(), name: format!("pomelo_{module}"), arguments: "{}".into() }, q: Query { module: Some(module.into()), label: format!("{module} 标签"), state: state.into(), result: format!("{module} 的数据"), records: vec![] }, later: String::new() };
     let mut r = crate::youzi::context::Request {
         history: vec![Msg::new("user", "问"), Msg::new("assistant", "答")],
         looked: vec![(0, vec![q("finance", "ok"), q("jobs", "ok"), q("notes", "blocked")])],
@@ -586,13 +586,16 @@ fn earlier_lookups_go_only_where_allowed() {
     };
     let cloud = Access { cloud: true, cloud_allowed: vec!["jobs".into(), "notes".into()], ..all() };
     r.with_lookups(|x| cloud.may_send(x));
-    assert_eq!(r.history[0].content, "问\n\n【回答这个问题时查到的柚儿园数据，之后可能有变化】\n### jobs 标签\njobs 的数据");
-    assert_eq!(r.history[1].content, "答");
+    let sent = r.messages_with(0, "再问");
+    let tools: Vec<(&str, &str)> = sent.iter().flat_map(|m| &m.tool_calls).zip(sent.iter().filter(|m| m.role == "tool")).map(|(c, m)| (c.name.as_str(), m.content.as_str())).collect();
+    assert_eq!(tools, [("pomelo_jobs", "jobs 的数据\n（当时查到的，之后可能有变化）"), ("pomelo_notes", "notes 的数据")]);
+    assert_eq!(sent.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(), ["user", "assistant", "tool", "tool", "assistant", "user"]);
+    assert_eq!((r.history[0].content.as_str(), r.history[1].content.as_str()), ("问", "答"));
     // hidden now: not sent either
     let mut r2 = crate::youzi::context::Request { history: vec![Msg::new("user", "问")], looked: vec![(0, vec![q("jobs", "ok")])], ..Default::default() };
     let hidden = Access { hidden: vec!["jobs".into()], ..all() };
     r2.with_lookups(|x| hidden.may_send(x));
-    assert_eq!(r2.history[0].content, "问");
+    assert_eq!(r2.messages_with(0, "再问").iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["问", "再问"]);
 }
 
 #[test]
@@ -607,8 +610,10 @@ fn follow_ups_and_exports_carry_lookups() {
     let mut next = crate::youzi::chat::begin_run(&p, Some(b.session_id), "甲公司是哪天投的", "local:x", "X").unwrap().request;
     assert_eq!(next.looked.len(), 1);
     next.with_lookups(|x| all().may_send(x));
-    assert!(next.history[0].content.starts_with("这周该跟进哪些投递\n\n【回答这个问题时查到的柚儿园数据，之后可能有变化】\n### 投石问路 · 该跟进的投递"), "{}", next.history[0].content);
-    assert!(next.history[0].content.contains("甲公司 · 产品经理：已投递 2026-09-20"));
+    let sent = next.messages_with(0, "q");
+    let at = sent.iter().position(|m| m.role == "tool").unwrap();
+    assert_eq!((sent[at - 2].content.as_str(), sent[at - 1].tool_calls[0].arguments.as_str(), sent[at + 1].content.as_str()), ("这周该跟进哪些投递", r#"{"view":"follow_up"}"#, "跟进甲公司。"));
+    assert!(sent[at].content.contains("甲公司 · 产品经理：已投递 2026-09-20"), "{}", sent[at].content);
     let md = crate::youzi::export::markdown(&p, b.session_id).unwrap();
     assert!(md.contains("查了：投石问路 · 该跟进的投递（1 份，本周还有 1 份）\n\n<details>\n<summary>查到的内容</summary>"), "{md}");
     assert!(md.contains("```text\n今天 2026-10-12。"), "{md}");
@@ -725,8 +730,8 @@ fn queries_stay_with_the_run_and_go_with_the_conversation() {
     save_query(&p, b.run_id, 0, 1, &call, &Query::of(&a)).unwrap();
     save_query(&p, b.run_id, 1, 0, &ToolCall::default(), &Query::unsupported()).unwrap();
     let got = queries_of(&p, b.run_id).unwrap();
-    assert_eq!(got[0], Query::of(&a));
-    assert_eq!(got[1].state, "unsupported");
+    assert_eq!((&got[0].q, &got[0].call), (&Query::of(&a), &call));
+    assert_eq!(got[1].q.state, "unsupported");
     assert_eq!(crate::youzi::chat::path(&p, b.session_id).unwrap()[1].queries.len(), 2);
     p.execute("DELETE FROM sessions", []).unwrap();
     assert_eq!(p.query_row("SELECT count(*) FROM run_queries", [], |r| r.get::<_, i64>(0)).unwrap(), 0);

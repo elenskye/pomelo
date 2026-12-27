@@ -890,7 +890,7 @@ fn real_lookups() {
             }
             println!("--- reasoning: {} chars\n{}", h.reasoning.chars().count(), h.content);
             // this turn joins the history with what it looked up
-            let queries: Vec<Query> = h.recorded.borrow().iter().map(|r| r.3.clone()).collect();
+            let queries: Vec<data::Past> = h.recorded.borrow().iter().map(|r| data::Past { round: r.1 as i64, call: r.2.clone(), q: r.3.clone(), later: String::new() }).collect();
             before.history.push(Msg::new("user", q));
             if !queries.is_empty() {
                 before.looked.push((before.history.len() - 1, queries));
@@ -1167,7 +1167,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
                 }
             }
         }
-        let queries: Vec<Query> = h.recorded.borrow().iter().map(|r| r.3.clone()).collect();
+        let queries: Vec<data::Past> = h.recorded.borrow().iter().map(|r| data::Past { round: r.1 as i64, call: r.2.clone(), q: r.3.clone(), later: String::new() }).collect();
         before.history.push(Msg::new("user", q));
         if !queries.is_empty() {
             before.looked.push((before.history.len() - 1, queries));

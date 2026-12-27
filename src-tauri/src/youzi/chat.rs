@@ -423,7 +423,7 @@ pub struct Extras {
     pub passages: Vec<Passage>,
     /// The page it was asked on (the 小窗), and the page's own report.
     pub page: Option<(Query, String)>,
-    /// 第一次见面: the prompt is no message of mine; the reply opens the conversation.
+    /// 柚子 speaks first (talk.rs `youzi_greet`): the prompt is no message of mine; the reply opens the conversation.
     pub greeting: bool,
     /// Joined from elsewhere (a 委派's conclusion): the question is tagged so, unseen until looked at.
     pub tag: Option<String>,

@@ -527,6 +527,11 @@ pub fn spec_of(name: &str) -> Option<&'static Spec> {
     SPECS.iter().find(|s| s.name == name)
 }
 
+/// A switch (发给云端, a hidden module, …) governs what this tool sees, or it isn't a tool any more.
+pub fn gated(name: &str) -> bool {
+    spec_of(name).map_or(!enginekit::is_tool(name), |s| s.gate.is_some())
+}
+
 /// How a call is run: its entry's, or the engine's for an engine tool; None = no such tool.
 pub fn handler(name: &str) -> Option<Handler> {
     spec_of(name).map(|s| s.handler).or_else(|| enginekit::is_tool(name).then_some(Handler::Engine))

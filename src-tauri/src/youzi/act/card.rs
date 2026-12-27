@@ -117,6 +117,30 @@ pub fn find_ref(conn: &Connection, runs: &[i64], this: i64, r: &str) -> Result<(
     Ok((run, n - 1, crate::youzi::tools::card_name(&tool).to_string()))
 }
 
+/// What I did with the card item a tool result put in (its 编号 is in the text), for the model: "" while it waits.
+pub fn outcome(conn: &Connection, result: &str) -> Result<String, String> {
+    if !result.contains("确认") {
+        return Ok(String::new());
+    }
+    let found = result.split("编号 ").skip(1).find_map(|r| {
+        let (run, rest) = r.split_once('-')?;
+        let n: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        Some((run.parse::<i64>().ok()?, n.parse::<i64>().ok()?))
+    });
+    let Some((run, n)) = found else { return Ok(String::new()) };
+    let item: Option<(String, bool)> = conn
+        .query_row("SELECT c.state, i.checked AND i.record_id IS NOT NULL FROM cards c JOIN card_items i USING (run_id) WHERE c.run_id = ?1 AND i.position = ?2", params![run, n - 1], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .map_err(err)?;
+    Ok(match item {
+        Some((s, true)) if s == "confirmed" => "后来：用户点了确认，当时写进去了。",
+        Some((s, false)) if s == "confirmed" => "后来：用户确认卡片时没勾这一条，没写。",
+        Some((s, _)) if s == "cancelled" => "后来：用户取消了卡片，没写。",
+        _ => "",
+    }
+    .into())
+}
+
 /// Puts a checked proposal in place of a pending card's item (nothing is written: the user confirms).
 pub fn replace(conn: &Connection, run_id: i64, position: i64, p: &Proposal) -> Result<(), String> {
     let (title, fields, input, options) = columns(p)?;

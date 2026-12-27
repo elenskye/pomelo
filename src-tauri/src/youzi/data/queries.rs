@@ -24,6 +24,23 @@ impl Query {
     }
 }
 
+/// A stored lookup with the call that made it: what later questions get again (context.rs `with_lookups`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Past {
+    pub round: i64,
+    pub call: ToolCall,
+    pub q: Query,
+    /// What became of the card it proposed (act/card.rs `outcome`); "" = nothing to add.
+    pub later: String,
+}
+
+impl Past {
+    /// The page the question was asked on, not a call.
+    pub fn is_page(&self) -> bool {
+        self.call.id == PAGE_CALL
+    }
+}
+
 pub fn save_query(conn: &Connection, run_id: i64, position: usize, round: usize, call: &ToolCall, q: &Query) -> Result<(), String> {
     conn.execute(
         "INSERT INTO run_queries (run_id, position, round, call_id, tool, arguments, module, label, state, result, records) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
@@ -81,12 +98,19 @@ pub fn page_of(conn: &Connection, run_id: i64) -> Result<Option<Query>, String> 
     Ok(select_queries(conn, run_id, "call_id = ?2")?.pop())
 }
 
-pub fn queries_of_message(conn: &Connection, message_id: i64) -> Result<Vec<Query>, String> {
+pub fn queries_of_message(conn: &Connection, message_id: i64) -> Result<Vec<Past>, String> {
     let run: Option<i64> = conn.query_row("SELECT run_id FROM messages WHERE id = ?1", [message_id], |r| r.get(0)).map_err(common::err)?;
     run.map_or(Ok(vec![]), |r| queries_of(conn, r))
 }
 
-/// Everything a run looked at (its page first): what follow-ups get.
-pub fn queries_of(conn: &Connection, run_id: i64) -> Result<Vec<Query>, String> {
-    select_queries(conn, run_id, "?2 = ?2")
+/// Everything a run looked at and did (its page first), with the calls: what follow-ups get.
+pub fn queries_of(conn: &Connection, run_id: i64) -> Result<Vec<Past>, String> {
+    let mut st = conn.prepare("SELECT round, call_id, tool, arguments FROM run_queries WHERE run_id = ?1 ORDER BY position").map_err(common::err)?;
+    let calls = st
+        .query_map([run_id], |r| Ok((r.get::<_, i64>(0)?, ToolCall { id: r.get(1)?, name: r.get(2)?, arguments: r.get(3)? })))
+        .map_err(common::err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(common::err)?;
+    let found = select_queries(conn, run_id, "?2 = ?2")?;
+    calls.into_iter().zip(found).map(|((round, call), q)| Ok(Past { later: crate::youzi::act::card::outcome(conn, &q.result)?, round, call, q })).collect()
 }

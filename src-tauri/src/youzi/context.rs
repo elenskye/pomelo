@@ -1,7 +1,10 @@
 //! Fitting a conversation into the model's context window:
-//! - Earlier lookups in Pomelo: the results of the last `LOOKED_TURNS` replies that looked
-//!   things up go with the question that led to them (clipped), once chat.rs has checked each one may
-//!   still be read and sent to this model (`with_lookups`).
+//! - Earlier tool calls go again as calls with their results, between the question and its reply (`with_lookups`): what
+//!   was called with what, and whether it worked. Told only in words (a reply's 「删掉了」), a model without thinking
+//!   learns to say so without calling (2.2.5: half of the changes asked for in a row were only claimed). Reads'
+//!   results go for the last `LOOKED_TURNS` such replies (clipped), once chat.rs has checked each one may still be read
+//!   and sent to this model. A question dropped for room takes its calls along; without tools in the request they are
+//!   text on the question (`calls_as_text`; Anthropic refuses calls without `tools`).
 //! - A request = system (the composed instructions, the 记忆本) + the summaries of what came before the recent text
 //!   (tidy.rs; the main conversation and 子对话) + the recent text + the new question. The question, instructions and
 //!   summaries always go; history is added from the newest message back while it fits, leaving `reserve` tokens for
@@ -79,8 +82,8 @@ pub struct Turn {
     pub role: String,
     pub content: String,
     pub state: String,
-    /// Replies: what they looked up in Pomelo.
-    pub queries: Vec<super::data::Query>,
+    /// Replies: their tool calls.
+    pub queries: Vec<super::data::Past>,
     /// Replies: what they asked me (ASK).
     pub asks: Vec<super::ask::Ask>,
     /// Replies: what the cards I clicked came to (DevJanitor's: agent.rs `in_history`; the file card's: work.rs `in_history`).
@@ -90,6 +93,10 @@ pub struct Turn {
 /// Replies whose lookups follow-up questions still get, and how much of each result.
 pub const LOOKED_TURNS: usize = 3;
 pub const LOOKED_RESULT: i64 = 1500;
+/// How much of what a change came to, and of a call's arguments (a long text in them: `ARG_TEXT` characters).
+const OUTCOME: i64 = 300;
+const ARGS: i64 = 600;
+const ARG_TEXT: usize = 200;
 
 impl Turn {
     /// Questions always count; replies only once finished with some text (a stopped reply's text
@@ -118,8 +125,10 @@ pub struct Request {
     pub prompt: String,
     /// Material sent with the question (reading.rs); set by chat.rs.
     pub sources: Vec<super::reading::Source>,
-    /// Earlier lookups: (history index of the question, what its reply looked up).
-    pub looked: Vec<(usize, Vec<super::data::Query>)>,
+    /// Earlier tool calls: (history index of the question, its reply's), until `with_lookups` makes them `past`.
+    pub looked: Vec<(usize, Vec<super::data::Past>)>,
+    /// The same as sent: the calls and their results, right after that question.
+    pub past: Vec<(usize, Vec<Msg>)>,
     /// The page the question was asked on (the 小窗), added to it by `with_page`.
     pub page: Option<super::data::Query>,
     /// A 定时任务's run (schedule.rs): no write tools.
@@ -148,18 +157,19 @@ impl Request {
             self.prompt = format!("{}\n\n{}", self.prompt, super::data::page_block(&q, q.state == "ok" && full(&q)));
         }
     }
-    /// Adds allowed lookups and completed actions to their questions (the last LOOKED_TURNS).
+    /// The earlier calls this model may see, as sent again; the page a recent question was asked on joins its text.
     pub fn with_lookups(&mut self, allowed: impl Fn(&super::data::Query) -> bool) {
         let looked = std::mem::take(&mut self.looked);
-        for (i, queries) in looked.iter().rev().take(LOOKED_TURNS) {
-            let parts: Vec<String> = queries.iter().filter(|q| q.state == "ok" && allowed(q)).map(|q| format!("### {}\n{}", q.label, clip_tokens(&super::cite::unnumbered(&q.result), LOOKED_RESULT))).collect();
+        let old = looked.len().saturating_sub(LOOKED_TURNS);
+        for (n, (i, calls)) in looked.iter().enumerate() {
+            let recent = n >= old;
             let Some(m) = self.history.get_mut(*i) else { continue };
-            if !parts.is_empty() {
-                m.content = format!("{}\n\n【回答这个问题时查到的柚儿园数据，之后可能有变化】\n{}", m.content, parts.join("\n\n"));
+            if let Some(p) = calls.iter().find(|p| recent && p.is_page() && p.q.state == "ok" && allowed(&p.q)) {
+                m.content = format!("{}\n\n【问这个问题时开着的页面，之后可能有变化】\n### {}\n{}", m.content, p.q.label, clip_tokens(&super::cite::unnumbered(&p.q.result), LOOKED_RESULT));
             }
-            let done: Vec<_> = queries.iter().filter(|q| q.state == super::own::DONE && allowed(q)).map(|q| q.label.replace(['\r', '\n'], " ")).collect();
-            if !done.is_empty() {
-                m.content.push_str(&format!("\n\n【这一轮调用工具做成的，没调用工具就没做成】\n{}", done.join("\n")));
+            let msgs = replayed(*i, calls, recent, &allowed);
+            if !msgs.is_empty() {
+                self.past.push((*i, msgs));
             }
         }
     }
@@ -189,7 +199,10 @@ impl Request {
         if let (true, Some(m)) = (cache, out.last_mut()) {
             m.cache = true;
         }
-        out.extend(self.history.iter().skip(skip).cloned());
+        for (i, m) in self.history.iter().enumerate().skip(skip) {
+            out.push(m.clone());
+            out.extend(self.past.iter().filter(|(at, _)| *at == i).flat_map(|(_, msgs)| msgs.iter().cloned()));
+        }
         if let (true, Some(m)) = (cache, out.last_mut().filter(|m| m.role != "system")) {
             m.cache = true;
         }
@@ -197,6 +210,92 @@ impl Request {
         out
     }
 }
+
+/// A reply's calls as sent again: one assistant message a round with its calls, each followed by its result.
+fn replayed(at: usize, calls: &[super::data::Past], recent: bool, allowed: &impl Fn(&super::data::Query) -> bool) -> Vec<Msg> {
+    let mut out: Vec<Msg> = vec![];
+    let mut results: Vec<Msg> = vec![];
+    let mut round = None;
+    for (n, p) in calls.iter().enumerate() {
+        let (name, arguments) = super::tools::current_call(&p.call.name, &p.call.arguments).unwrap_or_else(|| (p.call.name.clone(), p.call.arguments.clone()));
+        let Some(text) = told_again(&name, p, recent, allowed) else { continue };
+        // the ids are ours: the services' own may repeat between replies, and these stay the same every time (the cache)
+        let call = super::provider::ToolCall { id: format!("past_{at}_{n}"), name, arguments: clip_arguments(&arguments) };
+        if round != Some(p.round) {
+            out.append(&mut results);
+            out.push(Msg { role: "assistant".into(), ..Default::default() });
+            round = Some(p.round);
+        }
+        results.push(Msg::tool(&call.id, &text));
+        out.iter_mut().rev().find(|m| m.role == "assistant").expect("pushed").tool_calls.push(call);
+    }
+    out.append(&mut results);
+    out
+}
+
+/// What a call came to, for later questions; None: the call isn't told at all (loads come back by themselves, a
+/// question to me is in the reply's text, a module closed to this model).
+fn told_again(name: &str, p: &super::data::Past, recent: bool, allowed: &impl Fn(&super::data::Query) -> bool) -> Option<String> {
+    use super::tools::{self, Effect};
+    let q = &p.q;
+    if p.is_page() || name == tools::load::TOOL || name == super::ask::TOOL || q.state == "unsupported" {
+        return None;
+    }
+    let mine = q.module.is_some() && allowed(q);
+    if !mine && (q.module.is_some() || tools::gated(name)) {
+        return None;
+    }
+    let read = q.state == "ok" && tools::effect(name) == Some(Effect::Read);
+    let text = match read {
+        true if mine && recent => format!("{}\n（当时查到的，之后可能有变化）", clip_tokens(&super::cite::unnumbered(&q.result), LOOKED_RESULT)),
+        true => format!("{}（结果没再附上，要用就再调用一次）", q.label),
+        false if q.result.trim().is_empty() => q.label.clone(),
+        false => clip_tokens(&q.result, OUTCOME),
+    };
+    Some([text.as_str(), p.later.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n"))
+}
+
+/// A call's arguments, still a JSON object: long texts cut; still too long: only the short values.
+fn clip_arguments(arguments: &str) -> String {
+    use serde_json::Value;
+    fn cut(v: &mut Value) {
+        match v {
+            Value::String(s) if s.chars().count() > ARG_TEXT => *s = s.chars().take(ARG_TEXT).chain("……（略）".chars()).collect(),
+            Value::Array(a) => a.iter_mut().for_each(cut),
+            Value::Object(o) => o.values_mut().for_each(cut),
+            _ => {}
+        }
+    }
+    let Some(mut v) = serde_json::from_str::<Value>(arguments).ok().filter(Value::is_object) else { return "{}".into() };
+    if estimate(arguments) > ARGS {
+        cut(&mut v);
+        if estimate(&v.to_string()) > ARGS {
+            v.as_object_mut().expect("an object").retain(|_, x| !x.is_array() && !x.is_object());
+        }
+        return v.to_string();
+    }
+    arguments.to_string()
+}
+
+/// The earlier calls as text on the question they followed (a request without tools).
+pub fn calls_as_text(messages: &mut Vec<Msg>) {
+    let mut out: Vec<Msg> = Vec::with_capacity(messages.len());
+    for m in messages.drain(..) {
+        if m.role == "tool" {
+            if let Some(q) = out.last_mut() {
+                q.content.push_str(&format!("\n- {}", m.content));
+            }
+        } else if !m.tool_calls.is_empty() {
+            if let Some(q) = out.last_mut().filter(|q| !q.content.contains(CALLS_HEAD)) {
+                q.content.push_str(&format!("\n\n{CALLS_HEAD}"));
+            }
+        } else {
+            out.push(m);
+        }
+    }
+    *messages = out;
+}
+const CALLS_HEAD: &str = "【回答这个问题时调用工具的结果，之后可能有变化】";
 
 /// `text` cut by lines to about `max` tokens (estimated).
 fn clip_tokens(text: &str, max: i64) -> String {
@@ -305,16 +404,14 @@ pub fn request_at(conn: &Connection, session_id: i64, turns: &[Turn], prompt: &s
 
 /// The history the model gets from `turns`, and the earlier lookups by question.
 #[allow(clippy::type_complexity)]
-fn history_of<'a>(conn: &Connection, turns: impl Iterator<Item = &'a Turn>) -> Result<(Vec<Msg>, Vec<(usize, Vec<super::data::Query>)>, Vec<(usize, super::tools::load::Loaded)>), String> {
+fn history_of<'a>(conn: &Connection, turns: impl Iterator<Item = &'a Turn>) -> Result<(Vec<Msg>, Vec<(usize, Vec<super::data::Past>)>, Vec<(usize, super::tools::load::Loaded)>), String> {
     let (mut history, mut looked, mut loads) = (vec![], vec![], vec![]);
     for t in turns {
         if !t.in_history() {
-            // An action can be the whole reply. Keep it on the question without sending an empty assistant message.
-            if t.state == "complete" && history.last().is_some_and(|m: &Msg| m.role == "user") {
-                let done: Vec<_> = t.queries.iter().filter(|q| q.state == super::own::DONE).cloned().collect();
-                if !done.is_empty() {
-                    looked.push((history.len() - 1, done));
-                }
+            // a reply can be all action (or break off after it): what it did still happened
+            let acted = t.queries.iter().any(|p| p.q.state == super::own::DONE);
+            if acted && t.state != "streaming" && history.last().is_some_and(|m: &Msg| m.role == "user") {
+                looked.push((history.len() - 1, t.queries.clone()));
             }
             continue;
         }
@@ -340,8 +437,16 @@ pub struct Sizes {
 impl Sizes {
     pub async fn of(req: &Request, counter: &Counter) -> Sizes {
         let mut history = vec![];
-        for m in &req.history {
-            history.push(counter.count(&m.content).await);
+        for (i, m) in req.history.iter().enumerate() {
+            // its calls go and stay with it
+            let mut n = counter.count(&m.content).await;
+            for p in req.past.iter().filter(|(at, _)| *at == i).flat_map(|(_, msgs)| msgs) {
+                n += PER_MESSAGE + counter.count(&p.content).await;
+                for c in &p.tool_calls {
+                    n += PER_MESSAGE + counter.count(&c.name).await + counter.count(&c.arguments).await;
+                }
+            }
+            history.push(n);
         }
         Sizes {
             system: match req.system_text() {
@@ -429,24 +534,85 @@ mod tests {
         Sizes { prompt, history: history.to_vec(), ..Default::default() }
     }
 
+    use crate::youzi::data::{Access, Past, Query};
+
+    fn past(round: i64, tool: &str, arguments: &str, module: Option<&str>, state: &str, result: &str) -> Past {
+        let call = crate::youzi::provider::ToolCall { id: "call_0".into(), name: tool.into(), arguments: arguments.into() };
+        Past { round, call, q: Query { module: module.map(str::to_string), label: format!("标签 {tool}"), state: state.into(), result: result.into(), records: vec![] }, later: String::new() }
+    }
+
+    /// (role, the tools called or the text)
+    fn said(msgs: &[Msg]) -> Vec<(&str, String)> {
+        msgs.iter().map(|m| (m.role.as_str(), if m.tool_calls.is_empty() { m.content.clone() } else { m.tool_calls.iter().map(|c| format!("{} {}", c.name, c.arguments)).collect::<Vec<_>>().join(" + ") })).collect()
+    }
+
     #[test]
-    fn completed_actions_follow_their_questions_as_labels_only() {
-        use crate::youzi::data::{Access, Query};
-        let access = Access { cloud: true, hidden: vec!["books".into()], ..Default::default() };
-        let done = Query { module: Some("youzi".into()), label: "关闭定时任务「早报」".into(), state: "done".into(), result: "动作详情".into(), records: vec![] };
-        let mut req = Request { history: vec![Msg::new("user", "问题"); LOOKED_TURNS + 1], ..Default::default() };
-        req.looked = (0..=LOOKED_TURNS).map(|i| (i, vec![done.clone()])).collect();
-        req.looked[1].1.extend([
-            Query { module: Some("web".into()), state: "ok".into(), label: "搜索".into(), result: "查到的内容".into(), records: vec![] },
-            Query { label: "记下了：偏好".into(), ..done.clone() },
-            Query { module: Some("books".into()), label: "打开了书".into(), ..done.clone() },
-            Query { state: "failed".into(), label: "没做成".into(), ..done.clone() },
-            Query { state: "ok".into(), label: "提议".into(), ..done },
-        ]);
+    fn earlier_calls_go_again_with_what_they_came_to() {
+        let access = Access { cloud: true, hidden: vec!["books".into()], cloud_allowed: vec!["jobs".into(), "books".into()], ..Default::default() };
+        let memo = "pomelo_memory";
+        let mut req = Request { history: vec![Msg::new("user", "删掉雅思"), Msg::new("assistant", "删了"), Msg::new("user", "查查"), Msg::new("assistant", "没成")], ..Default::default() };
+        req.looked = vec![
+            (0, vec![past(1, "pomelo_tools", "{}", None, "loaded", "已加载"), past(1, memo, r#"{"action":"delete","id":2}"#, Some("youzi"), "done", "忘掉了：雅思")]),
+            (
+                2,
+                vec![
+                    past(1, "pomelo_jobs", "{}", Some("jobs"), "ok", "[1] 甲公司"),
+                    past(1, "pomelo_media", r#"{"kind":"books"}"#, Some("books"), "ok", "隐藏的书"),
+                    past(2, memo, r#"{"action":"delete","id":9}"#, None, "failed", "没有编号 9 的记忆"),
+                    past(2, "pomelo_write_job", r#"{"company":"私事"}"#, None, "failed", "说不清是哪个模块的"),
+                    past(2, crate::youzi::ask::TOOL, "{}", None, "ok", "答过了"),
+                    past(3, "gone_tool", "{}", None, "failed", "没有这个工具"),
+                ],
+            ),
+        ];
         req.with_lookups(|q| access.may_send(q));
-        assert_eq!(req.history[0].content, "问题");
-        assert_eq!(req.history[1].content, "问题\n\n【回答这个问题时查到的柚儿园数据，之后可能有变化】\n### 搜索\n查到的内容\n\n【这一轮调用工具做成的，没调用工具就没做成】\n关闭定时任务「早报」\n记下了：偏好");
-        assert_eq!(req.history[2].content, "问题\n\n【这一轮调用工具做成的，没调用工具就没做成】\n关闭定时任务「早报」");
+        let want = [
+            ("user", "删掉雅思".to_string()),
+            ("assistant", r#"pomelo_memory {"action":"delete","id":2}"#.into()),
+            ("tool", "忘掉了：雅思".into()),
+            ("assistant", "删了".into()),
+            ("user", "查查".into()),
+            ("assistant", "pomelo_jobs {}".into()),
+            ("tool", "- 甲公司\n（当时查到的，之后可能有变化）".into()),
+            ("assistant", r#"pomelo_memory {"action":"delete","id":9}"#.into()),
+            ("tool", "没有编号 9 的记忆".into()),
+            ("assistant", "没成".into()),
+            ("user", "再问".into()),
+        ];
+        let sent = req.messages_with(0, "再问");
+        assert_eq!(said(&sent), want);
+        // every result answers the call right before it, and no id comes twice
+        let ids: Vec<&str> = sent.iter().flat_map(|m| &m.tool_calls).map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, sent.iter().filter_map(|m| m.tool_call_id.as_deref()).collect::<Vec<_>>());
+        assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), ids.len());
+        // a question left out for room takes its calls along: nothing answers a call that isn't there
+        assert_eq!(said(&req.messages_with(1, "再问")), [&want[3..], &[]].concat());
+        // their size counts with the question's
+        let s = tauri::async_runtime::block_on(Sizes::of(&req, &Counter));
+        assert!(s.history[0] > estimate("删掉雅思") + 2 * PER_MESSAGE && s.history[1] == estimate("删了"), "{s:?}");
+        // without tools in the request: text on the question
+        let mut flat = sent.clone();
+        calls_as_text(&mut flat);
+        assert!(flat.iter().all(|m| m.role != "tool" && m.tool_calls.is_empty()));
+        assert_eq!(flat[0].content, format!("删掉雅思\n\n{CALLS_HEAD}\n- 忘掉了：雅思"));
+        assert_eq!(flat[2].content, format!("查查\n\n{CALLS_HEAD}\n- - 甲公司\n（当时查到的，之后可能有变化）\n- 没有编号 9 的记忆"));
+    }
+
+    #[test]
+    fn old_results_and_long_arguments_are_cut() {
+        let long = serde_json::json!({ "action": "add", "content": "字".repeat(2000), "tags": ["甲"] }).to_string();
+        let n = LOOKED_TURNS + 1;
+        let mut req = Request { history: vec![Msg::new("user", "问"); n], ..Default::default() };
+        req.looked = (0..n).map(|i| (i, vec![past(1, "pomelo_jobs", "{}", Some("jobs"), "ok", "甲公司"), past(2, "pomelo_write_article", &long, Some("articles"), "ok", "放进卡片")])).collect();
+        req.with_lookups(|_| true);
+        let results: Vec<&str> = req.past.iter().map(|(_, m)| m[1].content.as_str()).collect();
+        assert_eq!(results[0], "标签 pomelo_jobs（结果没再附上，要用就再调用一次）");
+        assert!(results[1..].iter().all(|r| r.starts_with("甲公司\n")));
+        // a change is told for as long as its question is there
+        assert!(req.past.iter().all(|(_, m)| m[3].content == "放进卡片"));
+        let v: serde_json::Value = serde_json::from_str(&req.past[0].1[2].tool_calls[0].arguments).unwrap();
+        assert_eq!((v["action"].as_str(), v["tags"][0].as_str(), v["content"].as_str().unwrap().chars().count()), (Some("add"), Some("甲"), ARG_TEXT + 5));
+        assert_eq!(clip_arguments("不是 JSON"), "{}");
     }
 
     #[test]

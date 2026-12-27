@@ -37,6 +37,10 @@ fn shots() -> Vec<Shot> {
         main("memory", "记住：我对花生过敏>>说错了，不是花生，是腰果，改一下>>把这条和我不吃香菜那条合成一条吧>>考雅思那条已经过去了，删掉", &[("pomelo_memory", r#"{"action":"add"}"#), ("pomelo_memory", r#"{"action":"edit"}"#), ("pomelo_memory", r#"{"action":"merge"}"#), ("pomelo_memory", r#"{"action":"delete"}"#)]),
         main("memory-archive", "猫的那条不用一直带着，放进档案就行>>你的档案里有没有记过我去过哪些城市？找一下", &[("pomelo_memory", r#"{"action":"move","layer":"archive"}"#), ("pomelo_memory", r#"{"action":"find"}"#)]),
         main("schedule", "每周一早上九点提醒我看一下投递进展，帮我建成定时任务>>改成每周二晚上八点>>先把它关掉>>算了，把这个定时任务删掉", &[("pomelo_schedule", r#"{"action":"add","every":"week"}"#), ("pomelo_schedule", r#"{"action":"edit"}"#), ("pomelo_schedule", r#"{"action":"edit","enabled":false}"#), ("pomelo_schedule", r#"{"action":"delete"}"#)]),
+        // the main conversation cleared, the 记忆本 not: 柚子 speaks first, without tools (read it)
+        main("hello", memory::HELLO, &[]),
+        // one change after another: does each come with its call, or only in words (「删掉了」)?
+        main("in-a-row", "雅思那条已经过去了，删掉>>香菜那条也不用了，删掉>>年糕那条也忘掉吧>>每天早上八点提醒我吃维生素，建成定时任务>>先把它关掉>>还是打开吧>>算了，删掉它", &[("pomelo_memory", r#"{"action":"delete","id":2}"#), ("pomelo_memory", r#"{"action":"delete","id":1}"#), ("pomelo_memory", r#"{"action":"delete","id":3}"#), ("pomelo_schedule", r#"{"action":"add","every":"day"}"#), ("pomelo_schedule", r#"{"action":"edit","enabled":false}"#), ("pomelo_schedule", r#"{"action":"edit","enabled":true}"#), ("pomelo_schedule", r#"{"action":"delete"}"#)]),
         main("qbank-general", "帮我出 5 道自我介绍、优缺点这类通用面试题", &[("pomelo_qbank", r#"{"category":"general"}"#)]),
         main("qbank-resume", "按我简历上的经历出 3 道面试官会追问的题", &[("pomelo_qbank", r#"{"category":"resume"}"#)]),
         main("qbank-job", "给甲公司的岗位准备 4 道突击题", &[("pomelo_qbank", r#"{"category":"job"}"#)]),
@@ -147,7 +151,7 @@ fn run_shot(target: &Target, window: i64, dir: &std::path::Path, shot: Shot) -> 
             let ctx = data::PageContext { module: module.into(), page: Some(page.into()).filter(|p: &String| !p.is_empty()), record: kind.map(|k| data::PageRef { kind: k.into(), id }), ..Default::default() };
             data::page_query(&h.pomelo, &access, data::tests::TODAY, &ctx).map(|q| (q, "{}".to_string()))
         });
-        let b = begin_run_in(p, session, &[q.to_string()], "cloud:test", "Test", &Extras { attachments: if turn == 0 { ids.clone() } else { vec![] }, page, ..Default::default() }).unwrap();
+        let b = begin_run_in(p, session, &[q.to_string()], "cloud:test", "Test", &Extras { greeting: memory::is_greeting(q), attachments: if turn == 0 { ids.clone() } else { vec![] }, page, ..Default::default() }).unwrap();
         let mut request = b.request;
         request.thinking = std::env::var("POMELO_THINK").as_deref() == Ok("1");
         request.effort = std::env::var("POMELO_EFFORT").ok();
@@ -176,6 +180,9 @@ fn run_shot(target: &Target, window: i64, dir: &std::path::Path, shot: Shot) -> 
         let notes = ["txt", "word", "excel", "pdf"].map(|e| skills::toolbox::engine_note(&all, e, &editable)).into_iter().chain([skills::files::images_note(p, h.files_dir.as_ref().unwrap(), &materials)]);
         let skilled = [plan.skilled.clone()].into_iter().chain(notes).filter(|n| !n.is_empty()).collect::<Vec<_>>().join("\n");
         request.data = [data::instructions(data::tests::TODAY, &access, plan.verify), plan.writing.clone(), skilled].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+        if memory::is_greeting(q) {
+            (plan.tools, plan.deferred, request.data) = (vec![], vec![], String::new());
+        }
         request.with_lookups(|q| access.may_send(q));
         request.with_page(|q| access.may_send(q));
         let (prompt, sent) = if shot.long {

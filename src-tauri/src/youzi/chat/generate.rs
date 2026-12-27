@@ -206,7 +206,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
     let question = request.prompt.clone(); // before the page joins it
     // the main conversation: what this question recalls from long ago (recall.rs) and its memories go after it,
     // not into the history, so the cached prefix holds
-    if let Some(from) = request.main_from.filter(|_| question != memory::GREETING) {
+    if let Some(from) = request.main_from.filter(|_| !memory::is_greeting(&question)) {
         let q = super::super::recall::query_text(&question, &request.history);
         let (found, note) = match super::super::recall::find(&app, &q, from).await {
             Ok(f) => (f, None),
@@ -315,9 +315,9 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
     let page = request.page.as_ref().and_then(|p| p.module.clone());
     let loaded = tools::load::restored(request.loads.iter().map(|(_, r)| r.clone()));
     let situation = tools::Situation { ctx, unattended: unattended(&request.prompt, delegated.is_some()), memo_groups, ticked, temp, page, attachment_engines, loaded };
-    // 第一次见面's greeting: no tools nor how to look things up (12-06 正式版: 26K of them, and Flash Max wrote a reply to a
+    // 柚子's greeting: no tools nor how to look things up (12-06 正式版: 26K of them, and Flash Max wrote a reply to a
     // conversation it made up)
-    let mut lookup = match access_for(&app, &route).filter(|_| question != memory::GREETING) {
+    let mut lookup = match access_for(&app, &route).filter(|_| !memory::is_greeting(&question)) {
         Some((access, today)) => {
             if jan {
                 request.with_page(|_| false);

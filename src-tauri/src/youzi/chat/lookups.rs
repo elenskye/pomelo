@@ -191,8 +191,9 @@ pub(super) fn call_id() -> String {
     b.iter().map(|x| A[*x as usize % A.len()] as char).collect()
 }
 
-/// The system message without the lookup part (no tools after all).
+/// The system message without the lookup part, the earlier calls as text (no tools after all).
 pub(super) fn without_lookups(messages: &mut Vec<Msg>, request: &Request) {
+    context::calls_as_text(messages);
     if messages.first().is_some_and(|m| m.role == "system") && !request.data.is_empty() {
         let text = Request { data: String::new(), ..request.clone() }.system_text();
         if text.is_empty() {
