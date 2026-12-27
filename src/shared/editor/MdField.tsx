@@ -27,7 +27,7 @@ export function MdField(props: { value: string; onChange: (v: string) => void; l
         onMouseDown={(e) => {
           if (e.target !== e.currentTarget) return;
           e.preventDefault();
-          live.current?.focus();
+          live.current?.select(live.current.text().length);
         }}
       >
         <LiveText ref={live} value={props.value} onChange={props.onChange} flavor={FLAVOR} label={props.label} focusAt="end" />

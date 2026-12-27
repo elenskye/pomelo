@@ -69,6 +69,8 @@ export function Capture() {
   const picking = useRef(false);
   const hiding = useRef(false);
   const editor = useRef<LiveTextHandle>(null);
+  /** Where the note's caret was when another tab took its place. */
+  const left = useRef<[number, number] | null>(null);
   const title = useRef<HTMLInputElement>(null);
   const question = useRef<HTMLTextAreaElement>(null);
   const find = useRef<HTMLInputElement>(null);
@@ -112,7 +114,12 @@ export function Capture() {
 
   const focus = useCallback((t: CaptureTab | null) => {
     requestAnimationFrame(() => {
-      if (t === "note") editor.current?.focus();
+      if (t === "note") {
+        const at = left.current;
+        left.current = null;
+        if (at) editor.current?.select(...at);
+        else editor.current?.focus();
+      }
       else if (t === "todo") title.current?.focus();
       else if (t === "ask") question.current?.focus();
       else if (t === "translate") {
@@ -292,6 +299,7 @@ export function Capture() {
             onChange={(v) => {
               statusScope.current++;
               setStatus(null);
+              if (tab === "note" && v !== "note") left.current = editor.current?.selection() ?? null;
               change({ tab: v });
               focus(v);
             }}
@@ -340,7 +348,7 @@ export function Capture() {
                   // the empty space below the text puts the caret in it
                   if (e.target !== e.currentTarget) return;
                   e.preventDefault();
-                  editor.current?.focus();
+                  editor.current?.select(editor.current.text().length);
                 }}
               >
                 <LiteEditor ref={editor} value={d.note} onChange={(note) => change({ note })} onSubmit={() => void submit()} tags={meta.tags} links={NO_EXCEPT} placeholder="现在的想法是……" minRows={2} grow autoFocus />

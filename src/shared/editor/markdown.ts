@@ -6,7 +6,8 @@
 // too, the same small gap after each; code and tables tight); an inline construct's marks show only while the caret is
 // in it or next to it (`.fx.on`), a heading's `#` and a quote's `>` only on the caret's line (`.md-blk`).
 import { endsIn, fxGroup, NO_ENDS, showGroups, type Ends } from "./editable";
-import { iconHtml } from "./inlineIcon";
+import { iconHtml, roomAfter } from "./inlineIcon";
+import type { Pair } from "./edits";
 import { nextMarker } from "./lists";
 import type { Flavor, Format } from "./LiveText";
 
@@ -63,6 +64,25 @@ function inline(text: string, st: Style = {}, at = 0, ends: Ends = NO_ENDS): str
   return out + span(cls(st), text.slice(last));
 }
 
+/** Where `mark` stands in a line, both of them each time, what is in something else's marks too (edits.ts). */
+function pairsIn(line: string, mark: string, at = 0): Pair[] {
+  const out: Pair[] = [];
+  for (const m of line.matchAll(INLINE)) {
+    const a = at + m.index;
+    const b = a + m[0].length;
+    const [is, n, inner] = m[1] !== undefined ? ["`", m[1].length, null] : m[5] !== undefined ? ["", 1, m[5]] : m[7] !== undefined ? ["**", 2, m[8]] : m[9] !== undefined ? ["*", 1, m[9]] : m[10] !== undefined ? ["*", 1, m[10]] : m[11] !== undefined ? ["~~", 2, m[11]] : ["", 0, null];
+    if (is === mark) out.push([a, b, n as number]);
+    if (inner !== null) out.push(...pairsIn(inner as string, mark, a + (n as number)));
+  }
+  return out;
+}
+
+/** `pos` is in a code fence (its first and last line too). */
+function inCode(text: string, pos: number): boolean {
+  const lines = text.slice(0, pos).split("\n");
+  return lines.filter((l) => FENCE.test(l)).length % 2 === 1;
+}
+
 /** One line (not in a code fence); `tight`: no gap after it (a table row). */
 function lineHtml(line: string, imageSrc: ImageSrc, ends: Ends): { cls: string; html: string; tight?: boolean } {
   let m: RegExpExecArray | null;
@@ -97,7 +117,7 @@ function docHtml(text: string, imageSrc: ImageSrc, active?: number | null, sel?:
     if (fence) return `<div class="bg-muted/40 px-1 font-mono text-[13px]">${l ? esc(l) : "<br>"}</div>`;
     if (!l.trim()) return `<div class="lv-ln${cur}">${l ? esc(l) : "<br>"}</div>`;
     const { cls: c, html, tight } = lineHtml(l, imageSrc, ends);
-    return `<div class="${tight ? "" : "lv-ln"}${cur}${c ? ` ${c}` : ""}">${html}</div>`;
+    return `<div class="${tight ? "" : "lv-ln"}${cur}${c ? ` ${c}` : ""}">${roomAfter(html)}</div>`;
   });
 }
 
@@ -136,6 +156,8 @@ export function markdownFlavor(image?: ImageSrc): Flavor {
       { key: "i", mark: "*" },
     ],
     formats: FORMATS,
+    pairs: (line, mark) => pairsIn(line, mark),
+    code: inCode,
     linePrefix: /^ *(?:#{1,6} +|[-*+] +|\d+[.)] +|>+ ?)/,
   };
 }

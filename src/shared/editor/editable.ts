@@ -176,15 +176,86 @@ export function pointAt(root: HTMLElement, pos: number, starts?: number[]): [Nod
   return [root, root.childNodes.length];
 }
 
-export function select(root: HTMLElement, start: number, end = start, starts?: number[]) {
+/** `back`: picked from its end to its start (⇧ and an arrow go on moving that side). */
+export function select(root: HTMLElement, start: number, end = start, starts?: number[], back = false) {
   const sel = window.getSelection();
   if (!sel) return;
   const [an, ao] = pointAt(root, start, starts);
   const [fn, fo] = end === start ? [an, ao] : pointAt(root, end, starts);
-  sel.setBaseAndExtent(an, ao, fn, fo);
+  if (back) sel.setBaseAndExtent(fn, fo, an, ao);
+  else sel.setBaseAndExtent(an, ao, fn, fo);
 }
 
-export const lineStart = (v: string, i: number) => v.lastIndexOf("\n", i - 1) + 1;
+/** The selection was made from its end to its start. */
+export function backwards(): boolean {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || sel.isCollapsed) return false;
+  const r = sel.getRangeAt(0);
+  return sel.focusNode === r.startContainer && sel.focusOffset === r.startOffset;
+}
+
+/** The caret right behind a drawn icon that has the thing of no width after it (inlineIcon.ts `roomAfter`): only the near side
+ * of that is a place. `on`: to its far side, for a key that goes on from there (`grow`: with ⇧); else back to the near one. */
+export function besideIcon(root: HTMLElement, on = false, grow = false) {
+  const sel = window.getSelection();
+  const n = sel?.focusNode;
+  if (!sel || !n || n.nodeType !== Node.ELEMENT_NODE || !root.contains(n) || (!on && !sel.isCollapsed)) return;
+  const at = sel.focusOffset;
+  const room = n.childNodes[on ? at : at - 1];
+  if (!room || !isPv(room) || !(room.previousSibling as Element | null)?.classList?.contains("md-ico")) return;
+  if (grow) sel.extend(n, at + 1);
+  else sel.collapse(n, on ? at + 1 : at - 1);
+}
+
+/** `pos` moved past the marks not shown right there: the closing ones after it (`fwd`), else the opening ones before it. Each
+ * is stepped over only if `ok` says so of its construct [a, b] (offsets in the text). */
+export function pastMarks(root: HTMLElement, pos: number, fwd: boolean, starts: number[], ok: (a: number, b: number) => boolean): number {
+  const [node] = pointAt(root, pos, starts);
+  let line: Node | null = node;
+  while (line && line.parentNode !== root) line = line.parentNode;
+  if (!line) return pos;
+  const groups = [...(line as Element).querySelectorAll<HTMLElement>(".fx:not(.on)")];
+  for (let more = true; more; ) {
+    more = false;
+    for (const g of fwd ? groups : [...groups].reverse()) {
+      const m = (fwd ? g.lastElementChild : g.firstElementChild) as HTMLElement | null;
+      if (!m?.classList.contains("md-mark")) continue;
+      const [a, b] = [offsetOf(root, g, 0, starts), offsetOf(root, g, g.childNodes.length, starts)];
+      const n = m.textContent!.length;
+      if ((fwd ? pos === b - n : pos === a + n) && ok(a, b)) {
+        pos = fwd ? b : a;
+        more = true;
+      }
+    }
+  }
+  return pos;
+}
+
+/** Scrolls what the box is in (and the box itself) so that its caret shows, a little of what is next to it too: a place set by
+ * a script (↩, paste, ⌘Z, the focus) isn't brought into view by the browser as one typed is. */
+export function reveal(root: HTMLElement, pos: number, starts?: number[]) {
+  const [node, offset] = pointAt(root, pos, starts);
+  const r = document.createRange();
+  r.setStart(node, offset);
+  let line: Node | null = node;
+  while (line && line.parentNode !== root && line !== root) line = line.parentNode;
+  const own = (line instanceof HTMLElement ? line : root).getBoundingClientRect();
+  // (an empty line, a place beside an icon have no rect of their own: the line's)
+  const c = r.getClientRects()[0] ?? { top: own.top, bottom: Math.min(own.bottom, own.top + 32) };
+  let [top, bottom] = [c.top, c.bottom];
+  for (let e: HTMLElement | null = root; e && e !== document.body; e = e.parentElement) {
+    if (e.scrollHeight <= e.clientHeight || !/auto|scroll/.test(getComputedStyle(e).overflowY)) continue;
+    const box = e.getBoundingClientRect();
+    const gap = Math.min(16, box.height / 4);
+    const was = e.scrollTop;
+    if (bottom + gap > box.bottom) e.scrollTop += bottom + gap - box.bottom;
+    else if (top - gap < box.top) e.scrollTop -= box.top - top + gap;
+    top -= e.scrollTop - was;
+    bottom -= e.scrollTop - was;
+  }
+}
+
+export const lineStart = (v: string, i: number) => (i <= 0 ? 0 : v.lastIndexOf("\n", i - 1) + 1);
 
 // ---------- marks shown where the caret is (见字如面's way, after Bear 2) ----------
 

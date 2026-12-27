@@ -7,7 +7,7 @@
 //    composing time does not count as a pause).
 // 3. Switching between inserting and deleting (typing over a selection counts as inserting).
 // 4. The user moved the caret or selection (`moved()`, or `before.sel` differs from the previous write's `after.sel`).
-// 5. Atomic edits (`"break"`): paste, drop, format, intercept, edit / replaceRange / insertLines, suggest pick.
+// 5. Atomic edits (`"break"`): paste, drop, format, edit / insertLines, suggest pick.
 // 6. The run reaches 20 visible characters (`Intl.Segmenter` graphemes; deleted count for deletes), closing after that
 //    edit so one IME commit is never split (e.g. 19 + 2 = 21 in one step).
 // Undo / redo restore selection and close the current run; a no-op edit keeps `future` intact.

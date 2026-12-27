@@ -5,7 +5,7 @@
 // which only the website draws — written anywhere else in Pomelo it stays those letters).
 // The Design System's menu (a strip of paper, pm-menu); a library opens in the same strip. Esc, a click outside or
 // a choice closes it; the box keeps its focus and selection.
-// Formats of one `group` (见字如面, Markdown: 文字 / 段落 / 插入…) fold into one row that opens a second strip beside
+// Formats of one `group` (Markdown: 文字 / 段落 / 插入…) fold into one row that opens a second strip beside
 // it — on the pointer coming to rest on it, or a click (useSideStrip) — so a long list stays short.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -46,11 +46,11 @@ function layers(formats: Format[]): Top[] {
   return out;
 }
 
-/** A menu strip's rows that fold others into a second strip beside it (here, and 见字如面's 「更多格式」 → 提示框): the
+/** A menu strip's rows that fold others into a second strip beside it: the
  *  strip comes out when the pointer rests on its row a moment (on its way to the strip it crosses other rows), or on
  *  a click; beside the first strip (the other side when there's no room), level with its row. `moved`: the first
  *  strip's place, measured again when it changes. */
-export function useSideStrip(strip: RefObject<HTMLElement | null>, moved: unknown) {
+function useSideStrip(strip: RefObject<HTMLElement | null>, moved: unknown) {
   const side = useRef<HTMLDivElement>(null);
   /** The group whose strip is out, and the row it hangs from. */
   const [sub, setSub] = useState<{ name: string; row: HTMLElement } | null>(null);

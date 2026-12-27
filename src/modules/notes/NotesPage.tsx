@@ -203,8 +203,8 @@ export default function NotesPage() {
   const quote = (n: Note) => {
     const b: Brief = { id: n.id, createdAt: n.createdAt, excerpt: excerpt(n.content) };
     if (!quoting.some((x) => x.id === n.id)) setQuoting([...quoting, b]);
-    scroller.current?.scrollTo({ top: 0, behavior: "smooth" });
     editor.current?.focus();
+    scroller.current?.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   useOpenRequest((h) => openNote(h.id));

@@ -1,5 +1,5 @@
 // Ordered lists' numbers in the source text, one implementation for every LiveText flavor (念念不忘 / 速记小窗 lite.ts,
-// 呦呦漫游 / prompts markdown.ts, 见字如面 bear.ts): LiveText.commit runs `renumberEdit` on every edit (↩, Tab / ⇧Tab,
+// 呦呦漫游 / prompts markdown.ts): LiveText.commit runs `renumberEdit` on every edit (↩, Tab / ⇧Tab,
 // typing, deleting, joining, paste, the right-click list), so the renumbering is part of that edit's ⌘Z step; undo,
 // redo and a value set from outside are not renumbered (old wrong numbers stay until that list is edited).
 // - A list: a run of lines with no plain text between them: items (what the flavor's `line` calls a list), blank lines

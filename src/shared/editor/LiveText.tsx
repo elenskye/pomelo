@@ -14,17 +14,19 @@
 //   (`pending`: its full height and the gap it will have), so ↩ shows the new paragraph at once instead
 //   of when its first character arrives. It is drawn as a blank line again once the caret leaves it
 //   (not while the mouse is down: redrawing would break a drag-selection).
-// - Suggest (e.g. #tags): a list at the caret while `at` finds something being typed; ↑↓, ↩ / Tab, Esc.
+// - Suggest (e.g. #tags): a list at the caret while `at` finds something being typed; ↑↓, ↩ / Tab, Esc (that word is then
+//   left alone). It opens for what is typed, not for a caret that only comes by (its ↑↓ are the text's).
 //   It is fixed-positioned (under the typed trigger, or above it when there's no room below) in the
 //   page or the dialog around the box, so no scrolling box clips it; in a small window (速记小窗) it takes the roomier
 //   side and scrolls inside it, never over the line being written.
 // - A right-click opens MdMenu at the pointer: the flavor's formats (applied to the selection, or its lines) and
-//   the two icon libraries (an icon goes in at the caret); a flavor may give a spot its own list instead (`menu`).
-// - `intercept`: the caller sees typing, pasting, deleting and cutting first and may do it its own way (见字如面's tables);
-//   `reach`: it may widen the selection those and copying work on. `:pm-<key>:` is drawn as its icon (inlineIcon.ts).
-// - A caret-aware flavor (见字如面) is told the caret's line and selection and drawn again whenever that line changes (not
+//   the two icon libraries (an icon goes in at the caret). `:pm-<key>:` is drawn as its icon (inlineIcon.ts).
+// - A caret-aware flavor is told the caret's line and selection and drawn again whenever that line changes (not
 //   while the mouse is down or an IME composes); moves within the line go to its `onCaret` (classes only), so only the
 //   marks of what the caret is in show.
+// - What ⌘B, ⌫ at a marker and Tab write is worked out on the text (edits.ts).
+// - Marks not shown are never left behind: ⌘A, ⌘← / ⌘→, a click beyond a line's words and a selection that has a construct's
+//   other mark in it reach past them (`edge`, pastMarks). A caret set here is scrolled to (`reveal`).
 // - Ordered lists: every edit (↩, Tab / ⇧Tab, typing, joining, the right-click list) renumbers the lists it touched, in the
 //   same ⌘Z step (lists.ts, one implementation for every flavor with `line`).
 import {
@@ -42,7 +44,8 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { groupsNow, lineStart, lineStartsOf, offsetOf, paint, picksAll, select, selectionIn, serialize, pointAt } from "./editable";
+import { backwards, besideIcon, groupsNow, lineStart, lineStartsOf, paint, pastMarks, picksAll, reveal, select, selectionIn, serialize, pointAt } from "./editable";
+import { backEdit, indentEdit, markEdit, type Edit, type Pairs } from "./edits";
 import { History, type EditHow, type Snap } from "./history";
 import { asItems, renumberEdit } from "./lists";
 import { MdMenu } from "./MdMenu";
@@ -72,16 +75,13 @@ export type Flavor = {
   wraps?: { key: string; shift?: boolean; mark: string }[];
   /** The right-click list's formats. */
   formats?: Format[];
+  /** Where a mark's pairs stand in a line (edits.ts): ⌘B and its like take off what is so already. */
+  pairs: Pairs;
+  /** The place is in code: its `- ` and `> ` are letters. */
+  code?: (text: string, pos: number) => boolean;
   /** What starts a line as a heading, list item or quote: a `line` format takes its place. */
   linePrefix?: RegExp;
-  /** A right-click on `target` that gets a list of its own (见字如面's tables): its formats only, the icon libraries
-   * given (none: no libraries), and the selection its rows act on (`sel`: where it was clicked). Null: the usual list. */
-  menu?: (target: Element, sel: [number, number]) => { formats: Format[]; libraries?: ("pomelo" | "site")[]; sel?: [number, number] } | null;
 };
-
-/** Typing, pasting or deleting about to happen (`range`: what a deletion with nothing selected takes), offered to the
- * caller first: null leaves it to the box, "skip" swallows it, a text (and selection) is put in its place. */
-export type Intercept = (text: string, sel: [number, number], input: { kind: "insert"; data: string } | { kind: "delete"; range?: [number, number] }) => { text?: string; sel: [number, number] } | "skip" | null;
 
 export type Suggest = {
   label: string;
@@ -99,19 +99,12 @@ export type LiveTextHandle = {
   insertLines: (lines: string[]) => void;
   /** The last selection in the box (offsets in the text). */
   selection: () => [number, number];
-  replaceRange: (start: number, end: number, text: string) => void;
   /** Replace [start, end) with `text` and put the selection at `sel` (one ⌘Z step). */
   edit: (start: number, end: number, text: string, sel: [number, number]) => void;
   /** A format (as the right-click list has them) on the current selection. */
   applyFormat: (f: Exclude<Format, "-">) => void;
-  /** Draw again (the flavor's look changed: folds, a picture loaded). */
-  redraw: () => void;
   text: () => string;
   select: (start: number, end?: number) => void;
-  /** Read back text an IME left (before saving). */
-  flush: () => void;
-  /** Let the IME finish before leaving; false if it still owns the box. */
-  finishComposition: () => Promise<boolean>;
 };
 
 const NON_EDIT_KEY = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Escape", "Tab", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
@@ -143,13 +136,6 @@ export const LiveText = forwardRef<
     style?: CSSProperties;
     /** The editable element, for callers that need it (a drop target). */
     boxRef?: RefObject<HTMLDivElement | null>;
-    /** Keys of the caller's own (before the box's); true = handled. */
-    onKey?: (e: KeyboardEvent<HTMLDivElement>) => boolean;
-    /** Typing, pasting, deleting and cutting, offered to the caller first (见字如面's tables). */
-    intercept?: Intercept;
-    /** The selection an edit or a copy works on, when it is more than the box can show picked (见字如面: a table row's
-     * unseen pipes at an end of a selection that leaves the table). */
-    reach?: (text: string, sel: [number, number]) => [number, number];
   }
 >(function LiveText(props, handle) {
   const own = useRef<HTMLDivElement>(null);
@@ -171,8 +157,13 @@ export const LiveText = forwardRef<
   const [caret, setCaret] = useState(0);
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(0);
-  const [dismissed, setDismissed] = useState<number | null>(null); // caret where Esc closed the list
-  const [menu, setMenu] = useState<{ x: number; y: number; sel: [number, number]; formats?: Format[]; libraries?: ("pomelo" | "site")[] } | null>(null);
+  /** Where the word begins that is being typed (the list is for it), and the one Esc put the list away for. */
+  const word = useRef<number | null>(null);
+  const [dismissed, setDismissed] = useState<number | null>(null);
+  const hint = useRef<HTMLDivElement>(null);
+  /** Where a key or a click meant the edge of a line's words, not a place in them. */
+  const edge = useRef<"start" | "end" | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; sel: [number, number] } | null>(null);
   const drawnLine = useRef<number | null>(null);
   /** The line of `pos` in the text the box shows (else counted). */
   const lineOf = (text: string, pos: number) => {
@@ -204,13 +195,16 @@ export const LiveText = forwardRef<
     const active = props.flavor.caretAware && focused ? lineOf(text, (sel ?? doc.current.sel)[0]) : null;
     drawnLine.current = active;
     const html = props.flavor.draw(text, pending.current, active, active === null ? null : (sel ?? doc.current.sel));
+    const back = focused && backwards();
     const replaced = paint(el, drawn.current.html, html);
     drawn.current.html = html;
     if (!sel || !focused) return;
     const now = window.getSelection();
     const at = replaced || now?.anchorNode === el || now?.focusNode === el ? null : selectionIn(el, starts);
-    if (!at || at[0] !== sel[0] || at[1] !== sel[1]) select(el, sel[0], sel[1], starts);
+    if (!at || at[0] !== sel[0] || at[1] !== sel[1]) select(el, sel[0], sel[1], starts, back);
   };
+  /** The caret in view (after an edit, ⌘Z or a place set here). */
+  const show = () => ref.current && document.activeElement === ref.current && !dirty.current && reveal(ref.current, doc.current.sel[1], known());
 
   /** A new text: its touched ordered lists renumbered (lists.ts, the same ⌘Z step), remembered for ⌘Z, drawn, reported. */
   const commit = (text: string, sel: [number, number], how: EditHow = "break") => {
@@ -227,8 +221,12 @@ export const LiveText = forwardRef<
     const changed = text !== before.text;
     doc.current = after;
     draw(sel);
+    show();
+    if (hint.current) hint.current.style.visibility = "";
     setCaret(sel[0]);
     setActive(0);
+    word.current = sel[0] === sel[1] ? (props.suggest?.at(text, sel[0])?.start ?? null) : null;
+    setDismissed((d) => (d !== null && d === word.current && text[d] === before.text[d] ? d : null));
     if (changed) props.onChange(text);
   };
 
@@ -252,6 +250,8 @@ export const LiveText = forwardRef<
     if (!snap) return;
     doc.current = snap;
     draw(snap.sel);
+    show();
+    word.current = null;
     setCaret(snap.sel[0]);
     props.onChange(snap.text);
   };
@@ -270,6 +270,7 @@ export const LiveText = forwardRef<
     if (m?.dropped && !m.committed) {
       // cancelled before anything was committed: as it was, what was selected (and typed over) too
       history.keyCancel();
+      if (hint.current) hint.current.style.visibility = "";
       drawn.current.html = [];
       doc.current = m.base;
       return draw(m.base.sel);
@@ -308,6 +309,7 @@ export const LiveText = forwardRef<
     }
     composing.current = true;
     dirty.current = true;
+    if (hint.current) hint.current.style.visibility = "hidden"; // (what is being composed stands where the placeholder does)
   };
   const onCompositionEnd = (e: CompositionEvent<HTMLDivElement>) => {
     if (ime.current && !ime.current.dropped) ime.current.committed += e.data ?? "";
@@ -353,15 +355,16 @@ export const LiveText = forwardRef<
     focus: () => {
       const el = ref.current;
       if (!el) return;
+      // not in it yet: where it was left (at first `focusAt`), not the start, where the browser puts it
+      const at = selectionIn(el, known()) ? null : doc.current.sel;
       el.focus();
-      if (!selectionIn(el, known())) select(el, props.focusAt === "start" ? 0 : doc.current.text.length, undefined, known());
+      if (at && !dirty.current) select(el, at[0], at[1], known());
+      show();
     },
     insertLines,
     selection: () => (flush(), doc.current.sel),
-    replaceRange: (from, to, text) => replace(from, to, text, [from, from + text.length]),
     edit: (from, to, text, sel) => replace(from, to, text, sel),
     applyFormat: (f) => (flush(), format(f, (ref.current && selectionIn(ref.current, known())) ?? doc.current.sel)),
-    redraw: () => draw(doc.current.sel, false),
     text: () => (flush(), doc.current.text),
     select: (from, to) => {
       const el = ref.current;
@@ -372,17 +375,7 @@ export const LiveText = forwardRef<
       doc.current.sel = [from, to ?? from];
       draw(doc.current.sel, false);
       select(el, from, to ?? from, known());
-    },
-    flush,
-    finishComposition: async () => {
-      if (composing.current) ref.current?.blur();
-      if (composing.current || settling.current) await new Promise<void>((resolve) => {
-        if (!document.hidden) requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-        window.setTimeout(resolve, 120);
-      });
-      if (composing.current || settling.current) return false;
-      flush();
-      return true;
+      show();
     },
   }));
 
@@ -392,6 +385,7 @@ export const LiveText = forwardRef<
       el.focus();
       const at = props.focusAt === "start" ? 0 : doc.current.text.length;
       select(el, at, at, known());
+      reveal(el, at, known());
     }
   }, [props.autoFocus]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -404,22 +398,50 @@ export const LiveText = forwardRef<
       if (!el || composing.current) return;
       // an IME's text not read back: the offsets would be off (and a redraw would wipe it)
       if (dirty.current) return void (!settling.current && el.contains(window.getSelection()?.anchorNode ?? null) && sync());
-      const s = selectionIn(el, known());
+      let s = selectionIn(el, known());
       if (!s) return;
+      const st = known();
+      const was = s;
+      const back = backwards();
+      if (!pressing.current && st) {
+        s = whole(el, s, st);
+        edge.current = null;
+      }
       if (s[0] !== doc.current.sel[0] || s[1] !== doc.current.sel[1]) history.moved();
       doc.current.sel = s;
       setCaret(s[0]);
+      if (word.current !== null && (s[0] !== s[1] || props.suggest?.at(doc.current.text, s[0])?.start !== word.current)) word.current = null;
       if (pressing.current) return;
       const line = lineOf(doc.current.text, s[0]);
-      if (props.flavor.caretAware && line !== drawnLine.current) return void redraw.current(s, false);
-      const p = pending.current;
-      if (p !== null && (s[0] !== s[1] || line !== p)) return void redraw.current(s, false);
-      const st = known();
+      // (first, so that a line it leaves or comes to keeps its nodes when drawn again: the caret its column, a selection its side)
       if (props.flavor.onCaret && st) for (const i of props.flavor.onCaret(el, s, st)) drawn.current.html[i] = groupsNow(el.children[i], drawn.current.html[i] ?? "");
+      const p = pending.current;
+      if ((props.flavor.caretAware && line !== drawnLine.current) || (p !== null && (s[0] !== s[1] || line !== p))) redraw.current(s, false);
+      // (last: WebKit takes no place in a mark that doesn't show yet)
+      if (s !== was && (s[0] !== was[0] || s[1] !== was[1])) select(el, s[0], s[1], st, back);
+      besideIcon(el);
     };
-    const up = () => {
+    /** `s` with the marks that go with it and don't show: all of them for everything picked, a construct's other mark when one
+     *  is in it, those between the caret and the edge it was meant to go to. */
+    const whole = (el: HTMLElement, s: [number, number], st: number[]): [number, number] => {
+      const text = doc.current.text;
+      if (s[0] !== s[1]) {
+        if (picksAll(el)) return [0, text.length];
+        const b = pastMarks(el, s[1], true, st, (a) => a >= s[0]);
+        return [pastMarks(el, s[0], false, st, (_, x) => x <= b), b];
+      }
+      if (!edge.current) return s;
+      const end = edge.current === "end";
+      const to = pastMarks(el, s[0], end, st, () => true);
+      return to === text.length || to === 0 || text[end ? to : to - 1] === "\n" ? [to, to] : s;
+    };
+    const up = (e: PointerEvent) => {
       if (!pressing.current) return;
       pressing.current = false;
+      // a click beyond a line's words means its end
+      const at = window.getSelection();
+      const r = at?.rangeCount && at.isCollapsed ? at.getRangeAt(0).getClientRects()[0] : null;
+      edge.current = r && e.clientX > r.right && e.clientY >= r.top && e.clientY <= r.bottom ? "end" : null;
       onSel();
     };
     document.addEventListener("selectionchange", onSel);
@@ -434,7 +456,7 @@ export const LiveText = forwardRef<
 
   const value = doc.current.text;
   const typing = focused && props.suggest ? props.suggest.at(value, caret) : null;
-  const items = typing && dismissed !== caret ? props.suggest!.items(typing.query) : [];
+  const items = typing && typing.start === word.current && dismissed !== typing.start ? props.suggest!.items(typing.query) : [];
   const listed = items.length > 0;
   const list = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
@@ -476,13 +498,23 @@ export const LiveText = forwardRef<
     replace(typing.start, caret, props.suggest.insert(item, doc.current.text.slice(caret)));
   };
 
+  const head = (l: string) => props.flavor.linePrefix?.exec(l)?.[0].length ?? 0;
+  const marks = () => (props.flavor.formats ?? []).flatMap((f) => (f !== "-" && "wrap" in f ? [f.wrap] : []));
+  /** What edits.ts worked out; one that only moves the caret isn't a step of ⌘Z. */
+  const put = (e: Edit | null) => {
+    const el = ref.current;
+    if (!e || !el) return;
+    if (e.from !== e.to || e.text) return replace(e.from, e.to, e.text, e.sel);
+    history.moved();
+    doc.current.sel = e.sel;
+    select(el, e.sel[0], e.sel[1], known());
+  };
+
   const wrap = (mark: string, at?: [number, number]) => {
     flush();
     const v = doc.current.text;
     const [s, e] = at ?? selectionIn(ref.current!, known()) ?? doc.current.sel;
-    const n = mark.length;
-    if (v.slice(s - n, s) === mark && v.slice(e, e + n) === mark) replace(s - n, e + n, v.slice(s, e), [s - n, e - n]); // wrapped → unwrap
-    else replace(s, e, mark + v.slice(s, e) + mark, [s + n, e + n]);
+    put(markEdit(v, [s, e], mark, props.flavor.pairs, marks(), head));
   };
 
   /** A format from the right-click list, on the selection it was opened over. */
@@ -506,7 +538,9 @@ export const LiveText = forwardRef<
       // a list's marker goes after each line's indent (numbered by level); a heading's / quote's at the start
       const list = /^(?:[-*+]|\d+[.)])(?: \[[ xX]\])? $/.test(f.line);
       const out = (off ? lines.map(strip) : list ? asItems(lines, f.line, strip) : lines.map((l) => (!l.trim() && lines.length > 1 ? l : f.line + strip(l)))).join("\n");
-      return replace(ls, le, out, [ls + out.length, ls + out.length]);
+      // the caret stays with its letter (behind the marker at least), after several lines it is at their end
+      const at = lines.length > 1 || s !== e ? ls + out.length : ls + out.length - Math.min(le - s, off ? out.length : out.length - head(out));
+      return replace(ls, le, out, [at, at]);
     }
     const [a, b] = f.around;
     if (f.block) return replace(ls, le, a + v.slice(ls, le) + b, [ls + a.length + (le - ls), ls + a.length + (le - ls)]);
@@ -527,7 +561,6 @@ export const LiveText = forwardRef<
       return;
     }
     flush();
-    if (!listed && props.onKey?.(e)) return;
     const k = e.key.toLowerCase();
     if (e.metaKey && !e.altKey && !e.ctrlKey && k === "z") {
       e.preventDefault();
@@ -549,7 +582,7 @@ export const LiveText = forwardRef<
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        setDismissed(caret);
+        setDismissed(typing!.start);
         return;
       }
     }
@@ -564,6 +597,7 @@ export const LiveText = forwardRef<
       props.onCancel();
       return;
     }
+    edge.current = null;
     const w = e.metaKey && !e.altKey ? props.flavor.wraps?.find((x) => x.key === k && !!x.shift === e.shiftKey) : undefined;
     if (w) {
       e.preventDefault();
@@ -577,20 +611,26 @@ export const LiveText = forwardRef<
     const li = props.flavor.line?.(v.slice(ls, le)) ?? null;
     if (e.key === "Enter" && !e.metaKey) {
       e.preventDefault();
-      if (li && s === end && !e.shiftKey) {
+      if (li && s === end && !e.shiftKey && s - ls >= head(v.slice(ls, le))) {
         if (!li.empty) replace(s, s, `\n${li.next}`);
         else if (li.kind === "list" && li.indent >= 2) replace(ls, ls + 2, "", [s - 2, s - 2]); // an empty nested item: one level up
         else replace(ls, le, ""); // empty: the list / quote ends
       } else replace(s, end, "\n");
       return;
     }
-    if (e.key === "Tab" && li?.kind === "list") {
-      e.preventDefault();
-      if (e.shiftKey) {
-        if (li.indent >= 2) replace(ls, ls + 2, "", [s - 2, end - 2]);
-      } else replace(ls, ls, "  ", [s + 2, end + 2]);
-      return;
+    if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey && props.flavor.line) {
+      const t = indentEdit(v, [s, end], e.shiftKey, (l) => {
+        const x = props.flavor.line!(l);
+        return x?.kind === "list" ? x.indent : null;
+      });
+      if (t) {
+        e.preventDefault();
+        if (t.text !== v.slice(t.from, t.to)) replace(t.from, t.to, t.text, t.sel);
+        return;
+      }
     }
+    if (e.key === "Home" || e.key === "End" || (e.metaKey && !e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) || (e.ctrlKey && (k === "a" || k === "e"))) edge.current = e.key === "Home" || e.key === "ArrowLeft" || k === "a" ? "start" : "end";
+    if (e.key === "ArrowRight" || e.key === "Delete" || (e.ctrlKey && (k === "f" || k === "d"))) if (s === end || e.shiftKey) besideIcon(ref.current!, true, e.shiftKey);
     if (!NON_EDIT_KEY.has(e.key) && !(e.metaKey && e.key !== "Backspace" && e.key !== "Delete")) history.keyStart();
   };
 
@@ -606,8 +646,6 @@ export const LiveText = forwardRef<
       }
     }
     const at = (): [number, number] => (flush(), reached(selectionIn(el, known()) ?? doc.current.sel));
-    // (not over an IME's text not read back yet: that is read in its own time)
-    if (props.intercept && !dirty.current && !settling.current && offer(e, selectionIn(el, known()) ?? doc.current.sel)) return;
     switch (e.inputType) {
       case "insertParagraph":
       case "insertLineBreak": {
@@ -622,6 +660,31 @@ export const LiveText = forwardRef<
         e.preventDefault();
         const [s, end] = at();
         replace(s, end, (e.dataTransfer?.getData("text/plain") ?? e.data ?? "").replace(/\r\n?/g, "\n"));
+        break;
+      }
+      case "insertText":
+      case "deleteContentForward":
+      case "deleteWordBackward":
+      case "deleteWordForward":
+      case "deleteSoftLineBackward":
+      case "deleteSoftLineForward":
+      case "deleteContentBackward": {
+        const f = props.flavor;
+        if (dirty.current || settling.current || (e.inputType === "insertText" && e.data === null)) break;
+        const [s, end] = selectionIn(el, known()) ?? doc.current.sel;
+        if (s !== end) {
+          // over what is picked: on the text (the browser leaves the marks at its ends that don't show)
+          e.preventDefault();
+          const v = doc.current.text;
+          const data = e.inputType === "insertText" ? e.data! : "";
+          commit(v.slice(0, s) + data + v.slice(end), [s + data.length, s + data.length], "type");
+          break;
+        }
+        if (e.inputType !== "deleteContentBackward" || !f.line || f.code?.(doc.current.text, s)) break;
+        const b = backEdit(doc.current.text, s, f.line, head, f.pairs, marks());
+        if (!b) break;
+        e.preventDefault();
+        put(b);
         break;
       }
       case "deleteByDrag":
@@ -646,48 +709,8 @@ export const LiveText = forwardRef<
   });
 
   /** The selection an edit or a copy works on (the text read back first): the whole text when every place of the caret's
-   * is picked (⌘A; its ends leave out what can't be picked: a table's pipes, a picture's line, folded lines at the end),
-   * else as the caller's `reach` widens it. */
-  const reached = (sel: [number, number]): [number, number] => {
-    if (sel[0] === sel[1]) return sel;
-    if (ref.current && picksAll(ref.current)) return [0, doc.current.text.length];
-    return props.reach?.(doc.current.text, sel) ?? sel;
-  };
-
-  /** An input offered to `intercept`: true when it took it (the browser's own way stopped). */
-  const offer = (e: InputEvent, picked: [number, number]) => {
-    const sel = reached(picked);
-    const t = e.inputType;
-    let input: Parameters<Intercept>[2] | null = null;
-    if (t === "insertText" || t === "insertReplacementText") input = { kind: "insert", data: e.data ?? e.dataTransfer?.getData("text/plain") ?? "" };
-    else if (t === "insertFromPaste" || t === "insertFromDrop" || t === "insertFromYank") input = { kind: "insert", data: (e.dataTransfer?.getData("text/plain") ?? e.data ?? "").replace(/\r\n?/g, "\n") };
-    else if (t === "insertParagraph" || t === "insertLineBreak") input = { kind: "insert", data: "\n" };
-    else if (t.startsWith("delete") && t !== "deleteByDrag" && t !== "deleteByCut") {
-      const r = e.getTargetRanges?.()[0];
-      const el = ref.current!;
-      let range: [number, number] | undefined;
-      if (r && el.contains(r.startContainer) && el.contains(r.endContainer)) range = [offsetOf(el, r.startContainer, r.startOffset, known()), offsetOf(el, r.endContainer, r.endOffset, known())];
-      else if (sel[0] === sel[1]) range = /Forward$/.test(t) ? [sel[0], sel[0] + 1] : [Math.max(0, sel[0] - 1), sel[0]];
-      input = { kind: "delete", range };
-    }
-    if (!input) return false;
-    const r = props.intercept!(doc.current.text, sel, input);
-    if (r === null) {
-      // a widened selection: done on the text (the browser's own way only takes what the box shows picked)
-      if (sel[0] === picked[0] && sel[1] === picked[1]) return false;
-      e.preventDefault();
-      replace(sel[0], sel[1], input.kind === "insert" ? input.data : "");
-      return true;
-    }
-    e.preventDefault();
-    if (r === "skip") return true;
-    if (r.text === undefined) {
-      history.moved();
-      doc.current.sel = r.sel;
-      select(ref.current!, r.sel[0], r.sel[1], known());
-    } else commit(r.text, r.sel, input.kind === "insert" && sel[0] === sel[1] && !input.data.includes("\n") ? "type" : "break");
-    return true;
-  };
+   * is picked (⌘A; its ends leave out what can't be picked: a drawn icon). */
+  const reached = (sel: [number, number]): [number, number] => (sel[0] !== sel[1] && ref.current && picksAll(ref.current) ? [0, doc.current.text.length] : sel);
 
   const copy = (e: ClipboardEvent<HTMLDivElement>, cut: boolean) => {
     flush();
@@ -695,16 +718,7 @@ export const LiveText = forwardRef<
     if (s === end) return;
     e.preventDefault();
     e.clipboardData.setData("text/plain", doc.current.text.slice(s, end));
-    if (!cut) return;
-    const r = props.intercept?.(doc.current.text, [s, end], { kind: "delete" }) ?? null;
-    if (r === null) replace(s, end, "");
-    else if (r !== "skip") {
-      if (r.text === undefined) {
-        history.moved();
-        doc.current.sel = r.sel;
-        select(e.currentTarget, r.sel[0], r.sel[1], known());
-      } else commit(r.text, r.sel, "break");
-    }
+    if (cut) replace(s, end, "");
   };
 
   const host = listed ? (ref.current?.closest("dialog") ?? document.body) : null;
@@ -742,19 +756,17 @@ export const LiveText = forwardRef<
           pressing.current = false;
           flush();
           const sel = selectionIn(e.currentTarget, known()) ?? doc.current.sel;
-          const own = props.flavor.menu?.(e.target as Element, sel) ?? null;
-          setMenu({ x: e.clientX, y: e.clientY, sel: own?.sel ?? sel, formats: own?.formats, libraries: own ? (own.libraries ?? []) : undefined });
+          setMenu({ x: e.clientX, y: e.clientY, sel });
         }}
         style={props.style}
         className={`block w-full leading-relaxed break-words whitespace-pre-wrap outline-none ${props.className ?? ""}`}
       />
-      {!value && props.placeholder && <div className="pointer-events-none absolute top-0 left-0 leading-relaxed text-muted-foreground">{props.placeholder}</div>}
+      {!value && props.placeholder && <div ref={hint} className="pointer-events-none absolute top-0 left-0 leading-relaxed text-muted-foreground">{props.placeholder}</div>}
       {menu && (
         <MdMenu
           x={menu.x}
           y={menu.y}
-          formats={menu.formats ?? props.flavor.formats ?? []}
-          libraries={menu.libraries}
+          formats={props.flavor.formats ?? []}
           host={ref.current?.closest("dialog") ?? document.body}
           onFormat={(f) => format(f, menu.sel)}
           onInsert={(text) => {

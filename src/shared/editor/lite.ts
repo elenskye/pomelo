@@ -5,7 +5,8 @@
 // `- ` item's marker drawn as a dot. Marks (** == ++, a link's brackets) show only where the caret is (`.fx.on`, as in
 // 见字如面); the box not being edited shows none.
 import { endsIn, fxOpen, NO_ENDS, showGroups, type Ends } from "./editable";
-import { iconHtml, iconSpans } from "./inlineIcon";
+import { iconHtml, iconSpans, roomAfter } from "./inlineIcon";
+import type { Pair } from "./edits";
 import { nextMarker } from "./lists";
 import { foundIn, targetOf, KINDS } from "@/shared/links/links";
 import "@/shared/links/links.css";
@@ -198,6 +199,21 @@ function linkHtml(seen: string, styled: (s: string, cls?: string) => string): st
   return span(FMT, seen.slice(0, a + head)) + styled(raw.slice(head), "pm-lk-edit") + span(FMT, seen.slice(b));
 }
 
+/** Where `mark` stands in a line, both of them each time (edits.ts). */
+function pairsIn(line: string, mark: string, tags: boolean): Pair[] {
+  const li = LIST.exec(line);
+  const at = li ? line.length - li[5].length : 0;
+  const body = line.slice(at);
+  const out: Pair[] = [];
+  let open: number | null = null;
+  for (const [i, m] of [...pairMarks(body, atoms(body, tags))].sort((x, y) => x[0] - y[0])) {
+    if (m !== mark) continue;
+    if (open === null) open = i;
+    else (out.push([at + open, at + i + 2, 2]), (open = null));
+  }
+  return out;
+}
+
 /** What the right-click list offers in this format. */
 const FORMATS: Format[] = [
   { label: "加粗", keys: "⌘B", wrap: "**" },
@@ -215,7 +231,7 @@ export function liteFlavor(opts: { tags: boolean }): Flavor {
       return text.split("\n").map((l, i) => {
         const ends = i === active ? endsIn(sel, start, l.length) : NO_ENDS;
         start += l.length + 1;
-        return `<div class="lv-ln">${l ? lineHtml(l, opts.tags, ends) : "<br>"}</div>`;
+        return `<div class="lv-ln">${l ? roomAfter(lineHtml(l, opts.tags, ends)) : "<br>"}</div>`;
       });
     },
     onCaret: showGroups,
@@ -230,6 +246,7 @@ export function liteFlavor(opts: { tags: boolean }): Flavor {
       { key: "h", shift: true, mark: "==" },
     ],
     formats: FORMATS,
+    pairs: (line, mark) => pairsIn(line, mark, opts.tags),
     linePrefix: /^ *(?:[-*]|\d+[.)]) /,
   };
 }

@@ -23,5 +23,9 @@ export function iconHtml(key: string): string | null {
   return `<span class="md-ico" contenteditable="false"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true">${body}</svg><span class="md-ico-src">${iconToken(key)}</span></span>`;
 }
 
+/** A line's HTML with something of no width (`data-pv`: not in the text) behind each icon that has no words after it: with
+ *  nothing there WebKit draws the caret behind that icon at the box's edge, not at the icon. */
+export const roomAfter = (html: string) => html.replace(/(<span class="md-ico-src">[^<]*<\/span><\/span>)(?=$|<\/|<span class="md-ico")/g, '$1<span data-pv contenteditable="false">&#8203;</span>');
+
 /** A text without its icon tokens (one-line previews). */
 export const withoutIcons = (text: string) => text.replace(ICON_TOKEN, "");

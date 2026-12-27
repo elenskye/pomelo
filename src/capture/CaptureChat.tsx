@@ -2,7 +2,7 @@
 // 柚子's persona, data and cards, apart from the main conversation); 新对话 throws it away, 存成子对话 keeps it as a
 // 子对话 and opens it in the main window. Records a reply links open in the main window. Loaded only when the tab is
 // (it brings 柚子's Markdown).
-import { useEffect, useRef, type Ref } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,7 +20,7 @@ const CHAT_KEY = ["capture", "chat"];
 type Props = {
   text: string;
   onText: (text: string) => void;
-  inputRef: Ref<HTMLTextAreaElement>;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
   /** The header's place for the model menu. */
   slot: HTMLElement | null;
 };
@@ -48,6 +48,9 @@ function Forward() {
   return null;
 }
 
+/** Where the question's caret was left (another tab takes the box away). */
+let left: [number, number] | null = null;
+
 function Chat(props: Props) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -60,6 +63,12 @@ function Chat(props: Props) {
   // the window is taller while there's a conversation (and back when the tab goes)
   useEffect(() => void captureApi.fit(talking).catch(() => {}), [talking]);
   useEffect(() => () => void captureApi.fit(false).catch(() => {}), []);
+
+  // coming back to a question: where it was left, else behind it (the browser would put the caret before it)
+  useEffect(() => {
+    const el = props.inputRef.current;
+    el?.setSelectionRange(...(left ?? [el.value.length, el.value.length]));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = async () => {
     const text = props.text.trim();
@@ -94,6 +103,7 @@ function Chat(props: Props) {
           ref={props.inputRef}
           value={props.text}
           onChange={(e) => props.onText(e.target.value)}
+          onSelect={(e) => (left = [e.currentTarget.selectionStart, e.currentTarget.selectionEnd])}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();

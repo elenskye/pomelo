@@ -84,6 +84,10 @@
   * {
     overscroll-behavior: none;
   }
+  /* wherever one writes the caret is the pen's color (inherited: inputs, text areas, the live editors, dialogs) */
+  html {
+    caret-color: var(--color-pen);
+  }
   body {
     @apply bg-background text-foreground font-sans antialiased;
     font-size: 14px;
@@ -167,6 +171,8 @@
   --muted-foreground: color-mix(in srgb, var(--color-on-sticky) 72%, var(--color-sticky)); --color-muted-foreground: color-mix(in srgb, var(--color-on-sticky) 72%, var(--color-sticky));
   --status-doing-bg: color-mix(in srgb, var(--color-on-sticky) 14%, transparent);
 }
+/* its paper is light in the dark too, where the pen is light: the caret is the note's own ink */
+.pm-note, .pm-note input { caret-color: var(--color-on-sticky); }
 .pm-note .text-primary { font-weight: 700; }
 /* #标签（念念不忘的卡片和写字的框）：墨色的字，下面划一道这套配色的荧光笔（站主 2026-11-10 定，五套配色一样；
    深色模式下的荧光笔是深一档的，墨字压得住）。便签上照旧是加粗的墨字（便签纸不跟明暗走，深色的荧光笔在上面发闷） */
@@ -205,7 +211,8 @@
    a heading's # and a quote's > only on the caret's line (.cur); a list's `- ` drawn as a dot (见字如面's .bul) */
 .lv-ln:not(:last-child) { padding-bottom: 0.25em; }
 .lv-ln .fx:not(.on) > .md-mark, .lv-ln:not(.cur) > .md-blk { display: none; }
-.lv-bul { position: relative; display: inline-block; width: 0.9em; color: transparent; }
+/* (no height of its own: the caret behind it stays as tall as in words) */
+.lv-bul { position: relative; display: inline-block; width: 0.9em; line-height: 1; color: transparent; }
 .lv-bul::after { content: ""; position: absolute; left: 0.22em; top: 50%; width: 0.36em; height: 0.36em; margin-top: -0.18em; border-radius: 50%; background: var(--color-pen); opacity: 0.8; }
 
 /* ---------- 左边一列（典型页「列表型」：visual-atelier canvases/pomelo-pages 的 .lp-side） ----------
