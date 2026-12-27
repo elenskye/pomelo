@@ -584,6 +584,13 @@ mod tests {
         let g2 = games::create(&c, serde_json::from_value(json!({"title": "Journey"})).unwrap()).unwrap();
         games::update(&c, g2.id, serde_json::from_value(json!({"title": "Journey 2"})).unwrap()).unwrap();
         assert!(notes::get(&c, n.id).unwrap().content.contains("[[玩物有志/Journey]]"));
+        // books and films as games
+        let b = books::create(&c, serde_json::from_value(json!({"title": "三体"})).unwrap()).unwrap();
+        let f = films::create(&c, serde_json::from_value(json!({"title": "三体"})).unwrap()).unwrap();
+        let both = note(&c, "看完 [[摸鱼读读/三体]] 再看 [[好奇看看/三体]]");
+        books::update(&c, b.id, serde_json::from_value(json!({"title": "三体 I"})).unwrap()).unwrap();
+        films::update(&c, f.id, serde_json::from_value(json!({"title": "三体（剧）"})).unwrap()).unwrap();
+        assert_eq!(notes::get(&c, both.id).unwrap().content, "看完 [[摸鱼读读/三体 I]] 再看 [[好奇看看/三体（剧）]]");
     }
 
     #[test]

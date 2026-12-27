@@ -3,7 +3,7 @@
 //! films.rs mirrors this file (author→director); keep them in step. 类型 = kinds.rs (module "books").
 
 use super::common::{self, err, some, Status};
-use super::kinds;
+use super::{kinds, links};
 use crate::AppState;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -211,6 +211,9 @@ pub fn update(conn: &Connection, id: i64, patch: BookPatch) -> Result<Book, Stri
     .map_err(err)?;
     if f.rereads != old.rereads {
         common::save_rereads(&tx, REREADS.0, REREADS.1, id, &f.rereads)?;
+    }
+    if f.title != old.title {
+        links::follow_rename(&tx, KEY, &old.title, &f.title)?;
     }
     tx.commit().map_err(err)?;
     get(conn, id)
