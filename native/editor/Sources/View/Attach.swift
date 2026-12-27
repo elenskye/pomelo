@@ -28,7 +28,7 @@ enum AttachWhat: Equatable {
 /// native_editor/save.rs `Attached`.
 struct AttachedFile: Codable, Equatable { var name: String; var image: Bool }
 
-/// As src/modules/articles/Editor.tsx writes one (bear.ts `fileLabel`, `encodeName`).
+/// A file's link, a picture; the name's address as bear.ts `encodeName` writes it (`decodeName` reads it).
 func attachedMarkdown(_ f: AttachedFile) -> String {
   let label = f.image ? "!" : ""
   let words = f.image ? "" : f.name.replacingOccurrences(of: "[", with: "［").replacingOccurrences(of: "]", with: "］")

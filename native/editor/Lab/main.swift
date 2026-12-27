@@ -84,7 +84,7 @@ func show(_ text: String) {
   }
   editor.bars.menuAsked = { pressed.done.append("\($0)") }
   editor.bars.suggests.ask = { kind, q, answer in
-    let all = kind == .tag ? tags.filter { $0.contains(q) || q.isEmpty }.map { Suggestion(title: "#" + $0, insert: $0) } : things.filter { $0.title.contains(q) || q.isEmpty }
+    let all = kind == .lang ? ["python", "javascript", "bash", "swift"].filter { $0.hasPrefix(q) }.map { Suggestion(title: $0, insert: $0) } : kind == .tag ? tags.filter { $0.contains(q) || q.isEmpty }.map { Suggestion(title: "#" + $0, insert: $0) } : things.filter { $0.title.contains(q) || q.isEmpty }
     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { answer(all) }
   }
   editor.barMode = .always

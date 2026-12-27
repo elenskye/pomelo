@@ -30,7 +30,8 @@ final class FakeRenderer: RenderSource {
     let letters = CGFloat(key.source.utf16.count)
     let room = key.width > 0 ? key.width : 640
     switch key.kind {
-    case .code: return .spans(spans(key.source))
+    // (one nobody knows has no colours)
+    case .code(let lang): return .spans(lang == "unknown" ? [] : spans(key.source))
     case .math(false): return box(key, max(key.size, letters * key.size * 0.4), key.size * 1.3, key.size * 0.3)
     case .math(true): return box(key, min(room, max(key.size * 4, letters * key.size * 0.5)), key.size * 1.6 * lines + key.size, 0)
     case .diagram: return box(key, min(room, 320), 40 + 30 * lines, 0)

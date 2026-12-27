@@ -49,19 +49,20 @@ extension EditorView {
   }
 }
 extension EditorTextView {
-  fileprivate func wear(_ t: Theme) { (styler.theme, layout.theme) = (t, t) }
+  fileprivate func wear(_ t: Theme) { (styler.theme, layout.theme, insertionPointColor) = (t, t, t.pen) }
 }
 extension CellTextView {
   fileprivate func wear(_ t: Theme) {
     styler.theme = t
     (layoutManager as? EditorLayout)?.theme = t
+    ink()
   }
 }
 extension BarCard {
   fileprivate func wear(_ t: Theme) {
     theme = t
     for v in subviews {
-      if let f = v as? BarField { f.textColor = t.text; f.editor.textColor = t.text; f.editor.insertionPointColor = t.text }
+      if let f = v as? BarField { f.textColor = t.text; f.editor.textColor = t.text; f.pen = t.pen }
       else if let i = v as? NSImageView { i.contentTintColor = t.muted }
       else if let b = v as? NSButton { b.contentTintColor = t.muted }
     }

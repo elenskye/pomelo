@@ -1,4 +1,4 @@
-// The format bar (articles/Editor.tsx `bar()`, articles.css `.ar-bar`): what stands on it, how it looks, where it goes. It
+// The format bar of 见字如面: what stands on it, how it looks, where it goes. It
 // knows nothing of the text: it is told what is lit and what can be done, and says what was pressed (Bars.swift). A press on
 // it never takes the keyboard.
 import AppKit

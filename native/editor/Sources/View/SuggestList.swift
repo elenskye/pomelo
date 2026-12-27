@@ -1,9 +1,9 @@
-// What a `[[` or a `#` being typed could become: a small list under it (Editor.tsx `suggest`, LiveText's list). It opens for
-// what is typed, not for a caret that only comes by; asks the page (`ask`), drops answers to what was typed before; while it
+// What a `[[`, a `#` or the language of a block of code being typed could become: a small list under it (LiveText has the web's).
+// It opens for what is typed, not for a caret that only comes by; asks the page (`ask`), drops answers to what was typed before; while it
 // is open ↑ ↓ ↩ Tab and Esc are its, all else the text's. Put away with Esc it stays away for that word.
 import AppKit
 
-enum SuggestKind { case link, tag }
+enum SuggestKind: String { case link, tag, lang }
 
 struct Suggestion: Equatable {
   /// As it is listed (`#工作`, an article's title).
@@ -33,10 +33,16 @@ struct Typing: Equatable {
     if line.count <= 6, line.allSatisfy({ $0 == "#" }) { return nil }
     (kind, start, query) = (.tag, m.range(at: 1).location - 1, s.substring(with: m.range(at: 1)))
   }
+  /// The language on a block's first line, its letters up to `caret` (nil: none yet, more behind it).
+  init?(_ o: Opening, caret: Int, line: Int) {
+    guard o.word.length > 0, caret == NSMaxRange(o.word) else { return nil }
+    (kind, start, query) = (.lang, o.word.location - line, o.lang)
+  }
   /// What goes in its place, `after` being what follows, and how much of that is stepped over.
   func written(_ s: String, before after: String) -> (text: String, over: Int) {
     switch kind {
     case .link: return after.hasPrefix("]]") ? ("[[" + s, 2) : ("[[" + s + "]]", 0)
+    case .lang: return (s, 0)
     case .tag: return ("#" + s + (after.hasPrefix(" ") ? "" : " "), 0)
     }
   }
@@ -85,7 +91,9 @@ final class Suggests {
     guard ask != nil, e.text.isEditable, !e.pending, !e.text.tracking, !e.tables.cell.still, e.linkBox == nil, e.tables.picked == nil, let w = e.window else { return nil }
     guard w.firstResponder === e.text || w.firstResponder === e.tables.cell && e.tables.active != nil else { return nil }
     let p = e.document.parsed, place = e.text.caret, caret = place.selection
-    guard caret.length == 0, !p.into(caret).plain else { return nil }
+    guard caret.length == 0 else { return nil }
+    if place.cell == nil, case let i = p.lineIndex(at: caret.location), let o = p.opening(i) { return Typing(o, caret: caret.location, line: p.starts[i]).map { ($0, o.word.location, nil, p.string.substring(with: NSRange(location: caret.location, length: o.end - caret.location))) } }
+    guard !p.into(caret).plain else { return nil }
     if let c = place.cell {
       guard let s = e.tables.spot(c)?.words, caret.location >= s.location, caret.location <= NSMaxRange(s) else { return nil }
       let text = CellText(p.string.substring(with: s)), words = text.words as NSString, d = text.display(caret.location - s.location)
@@ -115,8 +123,8 @@ final class Suggests {
     ask?(kind, query) { [weak self] found in
       guard let self, mine == asks, let e = self.editor, self.stands(e) != nil else { return }
       fresh = true
-      // (a tag that is all there needs none)
-      show(kind == .tag && found.contains { same($0.insert, query) } ? [] : Array(found.prefix(8)))
+      // (a tag that is all there needs none, nor a language that nothing fits better)
+      show(kind == .tag && found.contains { same($0.insert, query) } || kind == .lang && found.first?.insert.lowercased() == query.lowercased() ? [] : Array(found.prefix(8)))
     }
   }
   /// How it looks there, if what is typed is still what was asked about.
@@ -160,7 +168,7 @@ final class Suggests {
     case 36, 76, 48:
       // (still the last ones: the key is the text's, as if there were none)
       guard fresh else { close(); return false }
-      take(l.rows[l.active])
+      take(l.rows[l.active], on: e.keyCode != 48)
     case 53:
       done = at
       close()
@@ -168,16 +176,18 @@ final class Suggests {
     }
     return true
   }
-  private func take(_ s: Suggestion) {
+  /// `on`: a new block of code is made with it, as ↩ does.
+  private func take(_ s: Suggestion, on: Bool = true) {
     guard fresh else { return }
     guard let e = editor, let l = stands(e) else { return close() }
     let before = e.text.caret, over = NSRange(location: at, length: before.selection.location - at), new = l.0.written(s.insert, before: l.after)
     let edit = cell == nil ? TextEdit(range: over, text: new.text, selection: NSRange(location: at + new.text.utf16.count, length: 0)) : e.text.cellEdit(new.text, over: over, in: cell!)
     guard var edit else { return close() }
     edit.selection = NSRange(location: NSMaxRange(edit.selection) + new.over, length: 0)
+    if on, l.0.kind == .lang, let all = e.document.parsed.ending(before.selection, lang: "", named: s.insert) { edit = all }
     let start = at
     e.document.history.cut()
-    e.document.edit(edit, .other, before: before, cell: cell)
+    e.text.lang.typing { e.document.edit(edit, .other, before: before, cell: cell) }
     e.document.history.cut()
     done = start
     close()

@@ -133,13 +133,13 @@ extension EditorTextView {
     endComposing()
     guard !pending else { return }
     let s = source, p = document.parsed, into = p.into(s)
-    if !plain, into == .body, let l = p.linked(s, to: board) { return edit(TextEdit(range: s, text: l, selection: NSRange(location: s.location + l.utf16.count, length: 0)), .other) }
+    if !plain, into == .body, let l = p.linked(s, to: board) { return edit(TextEdit(range: s, text: l, selection: NSRange(location: s.location + l.utf16.count, length: 0)), .other, typed: false) }
     guard let what = pasted(from: board, plain: plain || into.plain) else { return }
     if let a = AttachWhat(what) { editor?.add(a); return }
     let text = pasteText(what, into: into)
     guard !text.isEmpty else { return }
     let r = selectedRange(), x = p.placed(text, over: s, asIs: isLine(text, board), plain: plain || into != .body, beside: (isTable(r.location - 1), isTable(NSMaxRange(r))))
-    edit(TextEdit(range: x.over, text: x.text, selection: x.caret), .other)
+    edit(TextEdit(range: x.over, text: x.text, selection: x.caret), .other, typed: false)
   }
 }
 extension EditorTextView {
@@ -163,7 +163,7 @@ extension EditorTextView {
     if next == q.lines.count || q.starts[next] != end + 1 || !(q.lines[next].quote == nil && (q.lines[next].kind == .blank || rest && q.head(next) == 0)) {
       x.text = (x.text as NSString).replacingCharacters(in: NSRange(location: NSMaxRange(x.part), length: 0), with: "\n")
     }
-    edit(TextEdit(range: x.over, text: x.text, selection: NSRange(location: end + 1, length: 0)), .other)
+    edit(TextEdit(range: x.over, text: x.text, selection: NSRange(location: end + 1, length: 0)), .other, typed: false)
   }
 }
 /// One line of plain text, as the clipboard has it.

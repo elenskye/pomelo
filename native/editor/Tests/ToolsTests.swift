@@ -55,6 +55,24 @@ func registerToolsTests() {
       try expect(e.text.frame.maxY + e.contentInsets.bottom >= e.foot!.frame.maxY + 80, "\(n) lines: the chips end under the bar")
     }
   }
+  check("tools: the last code block's language goes to the page and comes from it, languages are asked for") {
+    let b = Bridge(), e = b.h.editor
+    try b.show("", at: 0)
+    try b.act(1, ["act": "code", "lang": "py"])
+    e.format(.codeBlock)
+    try equal(e.document.string, "```py\n\n```")
+    try expect(b.told("lang") == nil, "told what it was given")
+    e.document.undo()
+    b.h.window?.makeFirstResponder(e.text)
+    for c in "```js" { e.text.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)); RunLoop.main.run(until: Date().addingTimeInterval(0.004)) }
+    try equal(b.told("suggest")?["what"] as? String, "lang")
+    try equal(b.told("suggest")?["query"] as? String, "js")
+    e.text.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try equal(e.document.string, "```js\n\n```")
+    try equal(b.told("lang")?["to"] as? String, "js")
+    try b.act(1, ["act": "code"])
+    try equal(e.text.lang.last, "")
+  }
   check("tools: a menu's row for the page says about which words, and what comes back goes there") {
     let b = Bridge()
     try b.show("甲乙丙丁", at: 1, 2)

@@ -1,5 +1,5 @@
 // What a `Format` writes (pure: a parsed text, where the caret or the selection is → the change and the place after it).
-// Rules (articles/Editor.tsx `F`, LiveText.tsx `format`), and where they are more than the web's:
+// Rules (LiveText.tsx `format` has the simpler ones of the web's boxes):
 // - Marks go round the words of each line by itself, never its `- `, `# ` or `> `, never the spaces at the ends, and never half
 //   of something that has marks of its own (`**a [b** c]` is two stretches). Once all the words are so, it is taken off them;
 //   what else had those marks keeps them. Told by what the parser found, not by the letters: `*` isn't half of a `**`.
@@ -16,11 +16,12 @@
 //   made so stays as it was. Blocks get the blank lines they need to be what they are.
 import Foundation
 
-func formatting(_ p: ParsedText, _ at: Place, _ f: Format) -> TableChange? {
+/// `lang`: what a new block of code is in.
+func formatting(_ p: ParsedText, _ at: Place, _ f: Format, lang: String = "") -> TableChange? {
   switch f {
   case .bold, .italic, .underline, .strike, .code, .highlight, .link, .wiki: return at.cell == nil ? marking(p, at.selection, f) : markingCell(p, at, f)
   case .heading, .list, .ordered, .task, .quote: return at.cell == nil ? lining(p, at.selection, f) : nil
-  case .codeBlock: return coding(p, at)
+  case .codeBlock: return coding(p, at, lang)
   case .table, .rule, .math, .diagram, .callout: return block(p, at, f)
   case .footnote: return noting(p, at)
   case .insert(let words): return inserting(p, at, words)
@@ -791,7 +792,7 @@ private func recalled(_ p: ParsedText, _ at: Place, _ c: (kind: String, word: NS
   return TableChange(pieces: [.init(range: c.word, text: k.uppercased())], place: Place(selection: NSRange(location: a, length: moved(NSMaxRange(at.selection)) - a)))
 }
 
-private func block(_ p: ParsedText, _ at: Place, _ f: Format) -> TableChange? {
+private func block(_ p: ParsedText, _ at: Place, _ f: Format, _ lang: String = "") -> TableChange? {
   switch f {
   case .math: return block(p, at, "$$\nE = mc^2\n$$", 3) { $0.kind == .math && $0.lines.count == 3 }
   case .diagram: return block(p, at, "```mermaid\nflowchart LR\n  开始 --> 结束\n```", 11) { $0.kind == .fence(lang: "mermaid") && $0.lines.count == 4 }
@@ -800,7 +801,7 @@ private func block(_ p: ParsedText, _ at: Place, _ f: Format) -> TableChange? {
   case .callout(let k):
     if let c = calloutAt(p, at) { return recalled(p, at, c, k) }
     return block(p, at, "> [!\(k.uppercased())]\n> ", k.utf16.count + 8) { $0.kind == .quote(callout: k, folded: false) && $0.lines.count == 2 }
-  case .codeBlock: return block(p, at, "```\n\n```", 4) { $0.kind == .fence(lang: "") && $0.lines.count == 3 }
+  case .codeBlock: return block(p, at, "```\(lang)\n\n```", 4 + lang.utf16.count) { $0.kind == .fence(lang: lang.lowercased()) && $0.lines.count == 3 }
   default: return nil
   }
 }
@@ -825,10 +826,10 @@ private func block(_ p: ParsedText, _ at: Place, _ text: String, _ caret: Int, _
 }
 
 /// The selected lines as code, whole blocks of them; in a table, a formula: an empty one under it.
-private func coding(_ p: ParsedText, _ at: Place) -> TableChange? {
+private func coding(_ p: ParsedText, _ at: Place, _ lang: String) -> TableChange? {
   let some = picked(p, at.selection), own = p.lines[some.lowerBound].block.map { p.blocks[$0].kind }
   if some.count == 1, case .fence? = own { return nil }
-  if at.cell != nil || some.count == 1 && (own == .table || own == .math) || at.selection.length == 0 && p.lines[some.lowerBound].kind == .blank && p.lines[some.lowerBound].quote == nil { return block(p, at, .codeBlock) }
+  if at.cell != nil || some.count == 1 && (own == .table || own == .math) || at.selection.length == 0 && p.lines[some.lowerBound].kind == .blank && p.lines[some.lowerBound].quote == nil { return block(p, at, .codeBlock, lang) }
   func whole(_ i: Int) -> Range<Int> {
     guard let b = p.lines[i].block.map({ p.blocks[$0] }) else { return i..<i + 1 }
     if case .quote = b.kind { return i..<i + 1 }
@@ -837,10 +838,10 @@ private func coding(_ p: ParsedText, _ at: Place) -> TableChange? {
   let lines = whole(some.lowerBound).lowerBound..<whole(some.upperBound - 1).upperBound, a = p.starts[lines.lowerBound], b = NSMaxRange(p.lineRange(lines.upperBound - 1))
   // (longer than any in it)
   let fence = String(repeating: "`", count: max(3, codeMark(p.string.substring(with: NSRange(location: a, length: b - a)).utf16)))
-  let pieces = [TableChange.Piece(range: NSRange(location: a, length: 0), text: fence + "\n"), .init(range: NSRange(location: b, length: 0), text: "\n" + fence)]
+  let pieces = [TableChange.Piece(range: NSRange(location: a, length: 0), text: fence + lang + "\n"), .init(range: NSRange(location: b, length: 0), text: "\n" + fence)]
   let now = after(p, pieces)
   guard let k = now.lines[lines.lowerBound].block, now.blocks[k].lines == lines.lowerBound..<lines.upperBound + 2, keeps(p, now, now.blocks[k].lines) else { return nil }
-  return TableChange(pieces: pieces, place: Place(selection: NSRange(location: b + fence.utf16.count + 1, length: 0)))
+  return TableChange(pieces: pieces, place: Place(selection: NSRange(location: b + (fence + lang).utf16.count + 1, length: 0)))
 }
 
 // ---------- a footnote, words ----------

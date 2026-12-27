@@ -129,6 +129,7 @@ final class Rig {
     let caret = t.selectedRange()
     // (only an edit may leave it in an atom)
     if window.firstResponder === t, !t.pending, t.resting == nil { try expect(t.textStorage!.outside(caret.location) == caret.location && t.textStorage!.outside(NSMaxRange(caret)) == NSMaxRange(caret), "\(what): \(caret) ends in an atom of \(d.string.debugDescription)") }
+    if let e = strayCaret() { throw Failure(what: "\(what): \(e) in \(d.string.debugDescription)") }
     let p = d.parsed
     try expect(p == ParsedText(d.string), "\(what): the parsed text isn't the text's")
     var want = "", at = 0
@@ -178,6 +179,15 @@ final class Rig {
       guard x == y else { throw Failure(what: "\(what): the look at \(i) of \(d.string.debugDescription)\n    got  \(x)\n    want \(y)") }
       i = min(NSMaxRange(r), NSMaxRange(s))
     }
+  }
+  /// The caret that shows isn't where the IME is told it is, or isn't as tall as it should be there.
+  func strayCaret() -> String? {
+    let v = input, at = v.selectedRange()
+    guard at.length == 0, let i = v.subviews.first(where: { $0 is NSTextInsertionIndicator }), !i.isHidden else { return nil }
+    let line = v.convert(window.convertFromScreen(v.firstRect(forCharacterRange: at, actualRange: nil)), from: nil), want = Caret.frame(line, v)
+    // (told of nothing, or of a part, where the line is out of the window)
+    guard line.height >= 17, v.visibleRect.insetBy(dx: 0, dy: 1).contains(NSPoint(x: line.midX, y: line.minY)), v.visibleRect.insetBy(dx: 0, dy: 1).contains(NSPoint(x: line.midX, y: line.maxY)) else { return nil }
+    return abs(i.frame.minX - want.minX) < 1.5 && abs(i.frame.minY - want.minY) < 0.6 && i.frame.height == want.height ? nil : "the caret at \(at.location) is \(i.frame), not \(want) (line \(line))"
   }
   /// Every visual line: its box and its baseline (which glyph is its first depends on what was laid out before), to a millionth
   /// of a point: a line that was moved has added up other numbers than one laid out there. The baseline is that of the first

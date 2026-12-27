@@ -1,6 +1,6 @@
 // One mount owns one native open number. Rust owns the text and saving; the web only follows receipts and
 // asks the user how to resolve a conflict. A stuck open is adopted by a new mount of the original article.
-// What is clicked in the text comes back as `native-opened` (LinkTarget.swift) and opens as Editor.tsx opens it.
+// What is clicked in the text comes back as `native-opened` (Exports.swift) and is opened here (`go`).
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -16,13 +16,13 @@ import { api } from "@/shared/ipc";
 import { showDialog } from "@/shared/dialog";
 import { Button } from "@/shared/ui";
 import { ARTICLES_KEY, nativeSaved, oneKey, type Article } from "./api";
-import type { EditorHandle, EditorProps } from "./Editor";
+import type { EditorHandle, EditorProps } from "./types";
 import { NativeBody } from "./NativeBody";
 import { NativeTools, type NativeAsk, type NativeSuggest, type ToolsHandle } from "./NativeTools";
 
 export type Stuck = { kind: "stuck"; open: number; id: number | null; seed: string };
 type Opened = { kind: "open"; article: Article | null } | Stuck | { kind: "gone" };
-type Target = { open: number } & ({ kind: "web" | "link" | "tag"; to: string } | { kind: "file" | "note"; id: number } | { kind: "record"; module: LinkModule; id: number } | { kind: "fold"; to: number } | { kind: "carry"; on: boolean } | { kind: "pin" } | { kind: "targets"; to: string[] } | NativeAsk | NativeSuggest);
+type Target = { open: number } & ({ kind: "web" | "link" | "tag"; to: string } | { kind: "file" | "note"; id: number } | { kind: "record"; module: LinkModule; id: number } | { kind: "fold"; to: number } | { kind: "carry"; on: boolean } | { kind: "pin" } | { kind: "targets"; to: string[] } | { kind: "lang"; to: string } | NativeAsk | NativeSuggest);
 type SaveResult = "ok" | "failed" | "conflict" | "composing";
 let sequence = Date.now();
 
@@ -86,6 +86,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(
     else if (t.kind === "targets") setTargets(t.to);
     else if (t.kind === "ask") tools.current?.ask(t);
     else if (t.kind === "suggest") tools.current?.suggest(t);
+    else if (t.kind === "lang") tools.current?.lang(t.to);
     else if (t.kind === "carry") carried.current?.(t.on);
     else if (t.kind === "note") openThing({ module: "notes", id: t.id, title: "" });
     else if (t.kind === "link") {
@@ -287,7 +288,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(
     },
   };
   useLeaveSave(saver);
-  useImperativeHandle(handle, () => ({ ...saver, flush: async () => (await save("native_flush")) === "ok", dropHint: () => false, dropLine: () => false, focus: () => { if (active.current !== null) void invoke("native_focus", { open: active.current, on: true }).catch(console.error); }, carry: {
+  useImperativeHandle(handle, () => ({ ...saver, flush: async () => (await save("native_flush")) === "ok", focus: () => { if (active.current !== null) void invoke("native_focus", { open: active.current, on: true }).catch(console.error); }, carry: {
     start: (box, at, told) => {
       carried.current = told;
       void send({ act: "carry", ...box, gx: at.x, gy: at.y }).catch(console.error);

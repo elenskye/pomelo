@@ -1,5 +1,4 @@
-// The menus: the format bar's three (articles/Editor.tsx `menuItems`) and the right-click one (bear.ts `formats`, Editor.tsx
-// `extra`). The system's own menus; while one is open the text keeps its look and its selection. What the page does is only
+// The menus: the format bar's three and the right-click one. The system's own menus; while one is open the text keeps its look and its selection. What the page does is only
 // asked for (`MenuAsk`).
 import AppKit
 

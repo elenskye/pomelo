@@ -5,7 +5,7 @@
 // The notes in the corner (toasts) don't do that, somebody may be writing: the view leaves their place out (`holes`).
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { Look2 } from "./Editor";
+import type { Look2 } from "./types";
 import { nativeLook } from "./nativeLook";
 
 const mock = import.meta.env.DEV && new URLSearchParams(location.search).has("mock");
@@ -74,8 +74,8 @@ export function NativeBody({ open, look }: { open: number; look: Look2 }) {
       if (stale) later = window.setTimeout(() => { stale = covered || covering; }, 400);
     };
     const tick = () => {
-      if (!live) return;
-      const el = box.current!;
+      if (!live || !box.current) return;
+      const el = box.current;
       const r = el.getBoundingClientRect();
       const style = getComputedStyle(el);
       const hidden = !el.isConnected || !el.getClientRects().length || style.visibility === "hidden" || style.display === "none";

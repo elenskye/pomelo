@@ -478,7 +478,7 @@ func tableColumns(_ rule: NSString) -> [TableColumn] {
   }
 }
 
-/// A rule line for these columns (leading JS whitespace kept from `old`). bear.ts `tableRule`.
+/// A rule line for these columns (leading JS whitespace kept from `old`), as bear.ts `tableCols` reads it.
 func tableRule(_ old: NSString, _ columns: [TableColumn]) -> String {
   var i = 0
   while i < old.length && isJSSpace(old.character(at: i)) { i += 1 }
@@ -496,7 +496,7 @@ func tableRule(_ old: NSString, _ columns: [TableColumn]) -> String {
   return "\(indent)| \(parts.joined(separator: " | ")) |"
 }
 
-/// The rule line with these widths (nil: auto; columns past its end added). bear.ts `withTableWidths`.
+/// The rule line with these widths (nil: auto; columns past its end added).
 func withTableWidths(_ old: NSString, _ widths: [Double?]) -> String {
   var cols = tableColumns(old)
   if widths.count > cols.count {

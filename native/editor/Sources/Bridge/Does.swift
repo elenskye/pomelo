@@ -18,6 +18,8 @@ private struct Asked: Decodable {
   var icons: [String: String]?, edges: [String: String]?
   /// bar: `BarMode`.
   var mode: String?
+  /// code: what the next block of code is in.
+  var lang: String?
   /// write: these words over from..<to, if the text is still `rev`.
   var from, to, rev: Int?, text: String?
   /// files: let go of beside the text.
@@ -48,6 +50,7 @@ func editorDo(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ given: UnsafePoint
     h.editor.bars.restyle(h.editor.theme)
   case "bar":
     h.editor.barMode = a.mode.flatMap(BarMode.init) ?? .none
+  case "code": h.editor.text.lang.last = a.lang ?? ""
   case "suggested": h.suggested(a.no ?? 0, (a.items ?? []).map { Suggestion(title: $0.title, mark: $0.mark, insert: $0.insert ?? $0.title, meta: $0.meta) })
   case "write":
     guard let from = a.from, let to = a.to, from >= 0, from <= to, let rev = a.rev, let text = a.text else { return answer(false) }

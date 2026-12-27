@@ -482,7 +482,7 @@ private func matchList(_ text: NSString, _ line: NSRange) -> ListMatch? {
   )
 }
 
-/// An item to write in: `- - -` is a rule (bear.ts `lineKind`).
+/// An item to write in: `- - -` is a rule (as in bear.ts).
 private func matchItem(_ text: NSString, _ line: NSRange) -> ListMatch? { isRule(text, in: line) ? nil : matchList(text, line) }
 
 /// `lists.ts` `ITEM_LIKE`: `/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/`.

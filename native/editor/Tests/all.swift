@@ -26,6 +26,8 @@ func registerAll() {
   registerReadingTests()
   registerFormatBarTests()
   registerToolsTests()
+  registerCaretTests()
+  registerCodeTests()
   registerSpeedTests()
   registerLongTests()
 }

@@ -18,8 +18,9 @@ extension EditorHost {
       guard let self, self.open != 0 else { return done([]) }
       self.wondered += 1
       self.wonder = (self.wondered, done)
-      self.say(["kind": "suggest", "no": self.wondered, "what": kind == .link ? "link" : "tag", "query": query])
+      self.say(["kind": "suggest", "no": self.wondered, "what": kind.rawValue, "query": query])
     }
+    editor.text.lang.told = { [weak self] in self?.say(["kind": "lang", "to": $0]) }
     let stepped = editor.text.stepped
     editor.text.stepped = { [weak self] in
       stepped?($0)

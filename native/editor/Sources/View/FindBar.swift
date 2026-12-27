@@ -114,6 +114,7 @@ class BarEditor: NSTextView {
 }
 
 private final class BarCell: NSTextFieldCell {
+  var pen = NSColor.textColor
   lazy var editor: BarEditor = {
     let e = BarEditor(frame: .zero)
     e.isFieldEditor = true
@@ -130,7 +131,7 @@ private final class BarCell: NSTextFieldCell {
   override func fieldEditor(for controlView: NSView) -> NSTextView? { editor }
   override func setUpFieldEditorAttributes(_ text: NSText) -> NSText {
     let t = super.setUpFieldEditorAttributes(text)
-    (t as? NSTextView)?.insertionPointColor = textColor ?? .textColor
+    (t as? NSTextView)?.insertionPointColor = pen
     (t as? NSTextView)?.drawsBackground = false
     return t
   }
@@ -142,6 +143,11 @@ final class BarField: NSTextField {
     set {}
   }
   var editor: BarEditor { (cell as! BarCell).editor }
+  /// The caret's.
+  var pen: NSColor {
+    get { (cell as! BarCell).pen }
+    set { (cell as! BarCell).pen = newValue; editor.insertionPointColor = newValue }
+  }
   var value: String { currentEditor() == nil ? stringValue : editor.string }
   var composing: Bool { currentEditor() != nil && editor.hasMarkedText() }
 
@@ -157,6 +163,7 @@ final class BarField: NSTextField {
     cell?.wraps = false
     font = theme.body(13)
     textColor = theme.text
+    pen = theme.pen
     setAccessibilityLabel(name)
   }
   @objc(undoManagerForTextView:) func undoManager(for view: NSTextView) -> UndoManager? { editor.history }

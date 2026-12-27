@@ -1,5 +1,5 @@
-// What the format bar, the keys and the right-click list write (Bear's; articles/Editor.tsx, bear.ts `formats` and
-// LiveText's `applyFormat` are the same rules on the web).
+// What the format bar, the keys and the right-click list write (Bear's; the web's boxes have much the same rules:
+// shared/editor/LiveText.tsx `applyFormat`).
 import Foundation
 
 enum Format: Equatable {

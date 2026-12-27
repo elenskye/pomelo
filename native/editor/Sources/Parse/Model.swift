@@ -1,4 +1,4 @@
-// What the parser finds in an article's Markdown (rules: src/modules/articles/bear.ts, table.ts, shared/editor/lists.ts).
+// What the parser finds in an article's Markdown (rules: src/modules/articles/bear.ts, shared/editor/lists.ts).
 // The one source of truth is the text; these are ranges into it. All offsets are UTF-16.
 // - `Line` is relative to its own start (so an edit above it changes nothing in it); `ParsedText.starts` has where each begins.
 // - A mark is text that is hidden unless the caret is at its construct. An atom is a mark the caret never goes into: a

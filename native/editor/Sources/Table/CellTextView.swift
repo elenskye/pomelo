@@ -65,6 +65,7 @@ final class CellTextView: NSTextView, NSTextStorageDelegate {
     writingToolsBehavior = .none
     drawsBackground = false
     textContainerInset = NSSize(width: 0, height: 3)
+    insertionPointColor = styler.theme.pen
   }
   required init?(coder: NSCoder) { fatalError() }
   override init(frame: NSRect, textContainer: NSTextContainer?) { fatalError() }
@@ -459,11 +460,13 @@ final class CellTextView: NSTextView, NSTextStorageDelegate {
     else if let e = editor, e.finding { e.closeFind() }
     else { editor?.escaped() }
   }
-  override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn: Bool) {
-    if tables?.picked == nil { super.drawInsertionPoint(in: rect, color: color, turnedOn: turnedOn) }
-  }
+  private lazy var caret = Caret(self)
+  override func didAddSubview(_ v: NSView) { super.didAddSubview(v); caret.came(v) }
+  /// None while cells are picked.
+  func ink() { insertionPointColor = tables?.picked == nil ? theme.pen : .clear }
   private var normalSelection: [NSAttributedString.Key: Any]?
   func showPick(_ picked: Bool) {
+    ink()
     if picked {
       if normalSelection == nil { normalSelection = selectedTextAttributes }
       selectedTextAttributes = [.backgroundColor: NSColor.clear]

@@ -62,6 +62,10 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     return !isEditable && hit != nil ? self : hit
   }
 
+  private lazy var insertion = Caret(self)
+  private(set) lazy var lang = CodeLang(self)
+  override func didAddSubview(_ v: NSView) { super.didAddSubview(v); insertion.came(v) }
+
   /// The end of the selection that moves, in the view; the other one stays.
   private(set) var head = 0
   private(set) var anchor = 0
@@ -150,6 +154,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     usesFindPanel = false
     drawsBackground = false
     textContainerInset = NSSize(width: 0, height: 10)
+    insertionPointColor = theme.pen
     updateDragTypeRegistration()
     folding.at = marked()
     documentChanged(0..<document.parsed.lines.count, place: nil, by: .nothing)
@@ -238,6 +243,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
       super.setSelectedRanges([NSValue(range: NSRange(location: min(a, h), length: abs(a - h)))], affinity: .downstream, stillSelecting: false)
       ours -= 1
     }
+    lang.moved()
     showMarks()
   }
 
@@ -360,7 +366,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
   var busy: Bool { held || tables?.busy == true }
   private(set) var tracking = false { didSet { if tracking != oldValue { editor?.dressed?.later() } } }
   /// The article is being left: only its text may still be shown anew.
-  var frozen = false { didSet { if !frozen { flush() } } }
+  var frozen = false { didSet { if !frozen { flush() } else if !oldValue { lang.left() } } }
   /// Something was to be shown differently while it could not be.
   private var late = false
   /// All of it was.
@@ -414,7 +420,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if dark != drawings.dark { drawings.dark = dark; drawAnew() }
   }
 
-  func documentChanged(_ parsed: Range<Int>, place: Place?, by step: TextStep) {
+  func documentChanged(_ parsed: Range<Int>, place: Place?, by step: TextStep) { lang.change(step) { taken(parsed, place, step) } }
+  private func taken(_ parsed: Range<Int>, _ place: Place?, _ step: TextStep) {
     let lines = wrote.map { min(parsed.lowerBound, $0.lines.lowerBound)..<max(parsed.upperBound, $0.lines.upperBound + document.parsed.lines.count - $0.of) } ?? parsed
     if shownRevision != document.revision {
       shownRevision = document.revision
@@ -422,7 +429,9 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     }
     let at = place ?? self.place
     switch step {
-    case .load: (folding, recent, coloured, standing) = (Folding(at: marked()), [:], [:], [:])
+    case .load:
+      (folding, recent, coloured, standing) = (Folding(at: marked()), [:], [:], [:])
+      insertion.forget()
     case .edit(let c, _), .back(let c, _), .again(let c, _):
       folding.apply(step, document.parsed, oldest: document.history.past.first?.id ?? 0)
       for c in c where !recent.isEmpty || !coloured.isEmpty {
@@ -527,7 +536,8 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
         case .quote: look.insert(integersIn: b.lines)
         case .fence:
           for i in [lines.lowerBound - 1, lines.upperBound] where b.lines.contains(i) { look.insert(i) }
-          if b.lines.overlaps(lines), let k = codeKey(b), drawings.get(k) != nil { look.insert(integersIn: b.lines) }
+          // (with no language, or without a line of code: nothing to wait for)
+          if b.lines.overlaps(lines), codeKey(b).map({ drawings.get($0) != nil }) ?? true { look.insert(integersIn: b.lines) }
         default: break
         }
       }
@@ -583,6 +593,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     }
     ours -= 1
     if let short { (enclosingScrollView as? EditorView)?.scroll(to: short) } else if let top { putBack(top) }
+    insertion.again()
     // (marks that show may take a line more)
     if lines.isEmpty { if shows { tablesChanged?() } else { tables?.follow() } }
   }
@@ -759,7 +770,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     defer { wrote = nil }
     if had.utf16.contains(10), new.utf16.contains(10) {
       let pieces = rewritten(had, new).map { TableChange.Piece(range: NSRange(location: old.location + $0.range.location, length: $0.range.length), text: $0.text) }
-      return document.edit(pieces, selection: caretAt, before: was)
+      return lang.typing { document.edit(pieces, selection: caretAt, before: was) }
     }
     // (it may name a whole line for one letter: what stood on both sides of the caret, and still does, isn't part of the edit)
     let (h, n) = (had as NSString, new as NSString)
@@ -770,7 +781,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     if a > 0, h.character(at: a - 1) & 0xFC00 == 0xD800 { a -= 1 }
     if b > 0, h.character(at: h.length - b) & 0xFC00 == 0xDC00 { b -= 1 }
     let e = TextEdit(range: NSRange(location: old.location + a, length: h.length - a - b), text: n.substring(with: NSRange(location: a, length: n.length - a - b)), selection: caretAt)
-    document.edit(e, u.new.length == 0 ? .delete : .type, before: was)
+    lang.typing { document.edit(e, u.new.length == 0 ? .delete : .type, before: was) }
   }
 
   /// What the system wrote over `old` can't be taken: the text as it is shows again.
@@ -1000,10 +1011,11 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     super.keyDown(with: e)
   }
 
-  func edit(_ e: TextEdit?, _ kind: EditKind) {
+  /// `typed`: not pasted.
+  func edit(_ e: TextEdit?, _ kind: EditKind, typed: Bool = true) {
     guard isEditable, let e else { return }
     _ = unfoldAcross(source)
-    document.edit(e, kind, before: place)
+    if typed { lang.typing { document.edit(e, kind, before: place) } } else { document.edit(e, kind, before: place) }
   }
   override func doCommand(by s: Selector) {
     endComposing()
@@ -1012,7 +1024,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   override func insertNewline(_ sender: Any?) {
     if NSApp.currentEvent?.type == .keyDown, NSApp.currentEvent?.modifierFlags.contains(.shift) == true { return insertLineBreak(sender) }
-    edit(newline(document.text, source), .other)
+    edit(document.parsed.ending(source, lang: lang.next) ?? newline(document.text, source), .other)
   }
   override func insertLineBreak(_ sender: Any?) { edit(plainNewline(document.text, source), .other) }
   override func insertNewlineIgnoringFieldEditor(_ sender: Any?) { insertLineBreak(sender) }
@@ -1402,6 +1414,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     let ok = super.resignFirstResponder()
     if ok {
       DispatchQueue.main.async { [weak self] in self?.showMarks() }
+      lang.left()
       lostFocus?()
     }
     return ok

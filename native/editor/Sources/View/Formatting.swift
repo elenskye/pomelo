@@ -10,7 +10,7 @@ extension EditorView: FormatTarget {
     let at = text.caret
     if f == .link, at.selection.length == 0, let l = link(at) { return askLink(l) }
     if at.cell == nil { text.unfoldAcross(at.selection) }
-    guard let c = formatting(document.parsed, at, f) else { return }
+    guard let c = formatting(document.parsed, at, f, lang: text.lang.last) else { return }
     document.history.cut()
     // (in a table no list is touched)
     if c.place.cell != nil || c.pieces.isEmpty { document.edit(c, before: at) } else { document.edit(c.pieces, selection: c.place.selection, before: at) }
@@ -32,7 +32,7 @@ extension EditorView: FormatTarget {
     return find(p.lines[i].inlines)
   }
 
-  /// The key's format (articles/Editor.tsx `onKey`, its `wraps`); digits by the key: ⌥ makes other letters of them.
+  /// The key's format; digits by the key: ⌥ makes other letters of them.
   func formatKey(_ e: NSEvent) -> Format? {
     switch (e.charactersIgnoringModifiers?.lowercased(), e.modifierFlags.intersection([.command, .shift, .option, .control])) {
     case ("b", .command): return .bold

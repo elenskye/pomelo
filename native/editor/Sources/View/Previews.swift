@@ -92,9 +92,11 @@ extension EditorTextView {
   }
   /// The colours of a code block. nil: nothing to colour.
   func codeKey(_ b: Block) -> RenderKey? {
-    guard case .fence(let lang) = b.kind, lang != "mermaid", b.lines.count > 2 else { return nil }
-    let p = document.parsed, from = p.starts[b.lines.lowerBound + 1]
-    return RenderKey(kind: .code(lang: lang), source: p.string.substring(with: NSRange(location: from, length: NSMaxRange(p.lineRange(b.lines.upperBound - 2)) - from)), size: 0, width: 0, dark: false, colour: "")
+    let p = document.parsed, last = b.lines.upperBound - 1
+    // (one that nothing closes yet has code on its last line too)
+    guard case .fence(let lang) = b.kind, !lang.isEmpty, lang != "mermaid", case let end = p.lines[last].kind == .fence ? last - 1 : last, end > b.lines.lowerBound else { return nil }
+    let from = p.starts[b.lines.lowerBound + 1]
+    return RenderKey(kind: .code(lang: lang), source: p.string.substring(with: NSRange(location: from, length: NSMaxRange(p.lineRange(end)) - from)), size: 0, width: 0, dark: false, colour: "")
   }
 
   /// The previews to be seen, each with its lines and its place in the view: the closed ones, and those under open ones.

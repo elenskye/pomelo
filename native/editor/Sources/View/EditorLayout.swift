@@ -83,13 +83,15 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
     super.setExtraLineFragmentRect(NSRect(x: r.minX, y: r.minY, width: r.width, height: last.height), usedRect: NSRect(x: r.minX + last.x, y: r.minY, width: 0, height: last.height), textContainer: box)
   }
   private func lastLine() -> (x: CGFloat, height: CGFloat)? {
+    (lastLook()?[.paragraphStyle] as? NSParagraphStyle).map { ($0.firstLineHeadIndent, $0.paragraphSpacingBefore + $0.maximumLineHeight + $0.paragraphSpacing) }
+  }
+  private func lastLook() -> [NSAttributedString.Key: Any]? {
     guard let view else { return nil }
     // (a line break that was just typed isn't in `parsed` yet, and the last line there is the one before it: under code there
     // is more code, under all else the body. Without one it is the last line itself, of nothing but hidden marks: a shut ```)
     let p = view.document.parsed, line = p.lines[p.lines.count - 1]
     let known = line.length == 0 || line.kind == .code || textStorage?.mutableString.hasSuffix("\n") != true
-    let look = known ? view.styler.baseAttributes(p, p.lines.count - 1, own: true) : view.styler.baseAttributes(ParsedText(""), 0, own: true)
-    return (look[.paragraphStyle] as? NSParagraphStyle).map { ($0.firstLineHeadIndent, $0.paragraphSpacingBefore + $0.maximumLineHeight + $0.paragraphSpacing) }
+    return known ? view.styler.baseAttributes(p, p.lines.count - 1, own: true) : view.styler.baseAttributes(ParsedText(""), 0, own: true)
   }
   private func fill() {
     // (in the middle of an edit the glyphs are still those of the words before it)
@@ -276,20 +278,43 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
       baselineOffset.pointee = 0
       return true
     }
-    guard held == nil, let s = text.attribute(.paragraphStyle, at: i, effectiveRange: nil) as? NSParagraphStyle, s.maximumLineHeight > 0, let f = text.attribute(.pmLine, at: i, effectiveRange: nil) as? NSFont else { return false }
-    var over = (s.maximumLineHeight - (f.ascender - f.descender)) / 2 + f.ascender, under = s.maximumLineHeight - over
+    guard held == nil, let q = stands(chars, text) else { return false }
+    used.pointee.size.height = q.before + q.over + q.under
+    rect.pointee.size.height = used.pointee.height + q.after
+    // (the view ends where what is used does)
+    if NSMaxRange(chars) >= text.length { used.pointee.size.height += q.after }
+    baselineOffset.pointee = q.before + q.over
+    return true
+  }
+  /// A row's rooms: over its line, from there to the baseline, from that to the line's end, under it; the font its line goes by.
+  private func stands(_ chars: NSRange, _ text: NSTextStorage) -> (before: CGFloat, over: CGFloat, under: CGFloat, after: CGFloat, font: NSFont)? {
+    let i = min(chars.location, text.length - 1)
+    guard let s = text.attribute(.paragraphStyle, at: i, effectiveRange: nil) as? NSParagraphStyle, s.maximumLineHeight > 0, let f = text.attribute(.pmLine, at: i, effectiveRange: nil) as? NSFont else { return nil }
+    var over = Self.over(s, f), under = s.maximumLineHeight - over
     text.enumerateAttribute(.pmAtom, in: chars) { v, _, _ in
       if let b = v as? AtomBox, b.rise + b.drop > 0 { (over, under) = (max(over, b.rise.rounded(.up)), max(under, b.drop.rounded(.up))) }
     }
     let (starts, ends) = edges(chars, text)
-    let before = starts ? s.paragraphSpacingBefore : 0
-    let after = ends ? s.paragraphSpacing : 0
-    used.pointee.size.height = before + over + under
-    rect.pointee.size.height = used.pointee.height + after
-    // (the view ends where what is used does)
-    if NSMaxRange(chars) >= text.length { used.pointee.size.height += after }
-    baselineOffset.pointee = before + over
-    return true
+    return (starts ? s.paragraphSpacingBefore : 0, over, under, ends ? s.paragraphSpacing : 0, f)
+  }
+  /// From a line's top to its baseline.
+  private static func over(_ s: NSParagraphStyle, _ f: NSFont) -> CGFloat { (s.maximumLineHeight - (f.ascender - f.descender)) / 2 + f.ascender }
+  /// The plain letters of the row at `y`, where the caret at `d` is: their size and where they stand, in the container. nil: it is a block's (a table), or not set
+  /// by us.
+  func letters(at y: CGFloat, _ d: Int) -> (size: CGFloat, baseline: CGFloat)? {
+    guard let text = textStorage, let box = textContainers.first else { return nil }
+    let last = extraLineFragmentRect
+    if text.length == 0 || last.height > 0 && y >= last.minY {
+      guard let a = cell ? TableGrid.attributes(theme, head: false) : lastLook(), let s = a[.paragraphStyle] as? NSParagraphStyle, let f = a[.pmLine] as? NSFont else { return nil }
+      return (f.pointSize, last.minY + s.paragraphSpacingBefore + Self.over(s, f))
+    }
+    // (its own row or, at a row's end, the one before; by the place alone TextKit now and then has the next one)
+    var row = NSRange(), rect = NSRect.zero
+    func holds(_ i: Int) -> Bool { i >= 0 && i < text.length && { rect = lineFragmentRect(forGlyphAt: glyphIndexForCharacter(at: i), effectiveRange: &row); return rect.minY <= y && y < rect.maxY }() }
+    if !holds(d), !holds(d - 1) { rect = lineFragmentRect(forGlyphAt: glyphIndex(for: NSPoint(x: 0, y: y), in: box), effectiveRange: &row) }
+    let chars = characterRange(forGlyphRange: row, actualGlyphRange: nil), i = min(chars.location, text.length - 1)
+    guard rect.height > 0, text.attribute(.attachment, at: i, effectiveRange: nil) == nil, let q = stands(chars, text) else { return nil }
+    return (q.font.pointSize, rect.minY + q.before + q.over)
   }
   /// Whether a row is its paragraph's first, its last. (Hidden characters at either end, the break after them, those after
   /// that, may or may not be in the range.)
