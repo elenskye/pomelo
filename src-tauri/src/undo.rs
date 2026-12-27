@@ -29,12 +29,13 @@ struct Entry {
 pub struct History {
     undo: Vec<Entry>,
     redo: Vec<Entry>,
+    /// A step couldn't be taken back and was left out: what the older ones rest on may still be in use (`apply`).
+    skipped: bool,
 }
 
 impl History {
     pub fn clear(&mut self) {
-        self.undo.clear();
-        self.redo.clear();
+        *self = History::default();
     }
 
     /// Steps (undone ones too) that changed this row are gone: what they hold must not come back.
@@ -80,13 +81,20 @@ pub fn record<T>(conn: &Connection, f: impl FnOnce(&Connection) -> Result<T, Str
 
 /// The changeset already holds every cascaded change, so FK actions are switched off while it is
 /// replayed (otherwise a replayed delete would cascade again and collide with its own rows).
-/// Any conflict means the data moved on since the step was recorded → abort (all-or-nothing).
-fn apply(conn: &Connection, changeset: &[u8]) -> Result<(), String> {
+/// Any conflict means the data moved on since the step was recorded → abort (all-or-nothing). `check`: nothing may be left
+/// pointing at a row it takes away either (a group whose task couldn't be taken back).
+fn apply(conn: &Connection, changeset: &[u8], check: bool) -> Result<(), String> {
     conn.execute_batch("PRAGMA foreign_keys = OFF").map_err(err)?;
     let mut input: &[u8] = changeset;
-    let r = conn.apply_strm(&mut input, None::<fn(&str) -> bool>, |_: ConflictType, _| ConflictAction::SQLITE_CHANGESET_ABORT);
+    let r = crate::modules::common::Tx::begin(conn).and_then(|tx| {
+        tx.apply_strm(&mut input, None::<fn(&str) -> bool>, |_: ConflictType, _| ConflictAction::SQLITE_CHANGESET_ABORT).map_err(err)?;
+        if check && tx.prepare("PRAGMA foreign_key_check").and_then(|mut st| st.exists([])).map_err(err)? {
+            return Err("还有东西指着它".into());
+        }
+        tx.commit()
+    });
     conn.execute_batch("PRAGMA foreign_keys = ON").map_err(err)?;
-    r.map_err(|_| "数据已经变了，没法撤销这一步".to_string())
+    r.map_err(|_| "数据已经变了".to_string())
 }
 
 /// Whether a changeset has a row of `table` whose first column (its id) is `id`.
@@ -111,12 +119,13 @@ fn invert(changeset: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Returns the undone step's label, or None if there is nothing to undo.
+/// Returns the undone step's label, or None if there is nothing to undo. One that can't be (a daily chore changed its row
+/// since) is left out, the older ones stay.
 pub fn undo(conn: &Connection, h: &mut History) -> Result<Option<String>, String> {
     let Some(e) = h.undo.pop() else { return Ok(None) };
-    if let Err(msg) = invert(&e.forward).and_then(|inv| apply(conn, &inv)) {
-        h.clear();
-        return Err(msg);
+    if let Err(msg) = invert(&e.forward).and_then(|inv| apply(conn, &inv, h.skipped)) {
+        h.skipped = true;
+        return Err(format!("撤不了「{}」：{msg}", e.label));
     }
     let label = e.label.clone();
     h.redo.push(e);
@@ -125,9 +134,9 @@ pub fn undo(conn: &Connection, h: &mut History) -> Result<Option<String>, String
 
 pub fn redo(conn: &Connection, h: &mut History) -> Result<Option<String>, String> {
     let Some(e) = h.redo.pop() else { return Ok(None) };
-    if let Err(msg) = apply(conn, &e.forward) {
-        h.clear();
-        return Err(msg.replace("撤销", "重做"));
+    if let Err(msg) = apply(conn, &e.forward, h.skipped) {
+        h.skipped = true;
+        return Err(format!("重做不了「{}」：{msg}", e.label));
     }
     let label = e.label.clone();
     h.undo.push(e);
@@ -373,6 +382,27 @@ pub(crate) mod tests {
         // a new edit clears redo
         step(&c, &mut h, "新增", |c| todo::create_task(c, serde_json::from_value(json!({"groupId": g, "title": "x"})).unwrap()).map(|_| ()));
         assert_eq!(redo(&c, &mut h).unwrap(), None);
+    }
+
+    /// A check-in made yesterday, closed by the day's sweep since: that step can't be taken back, the ones before it can —
+    /// but for one that would leave the task in a group that is gone.
+    #[test]
+    fn a_step_that_cannot_be_undone_leaves_the_older_ones() {
+        let c = memory_db();
+        let mut h = History::default();
+        let days: Vec<String> = ["-1 day", "+0 day"].iter().map(|d| c.query_row("SELECT date('now', 'localtime', ?1)", [d], |r| r.get(0)).unwrap()).collect();
+        step(&c, &mut h, "新分组", |c| todo::create_group(c, "旧").map(|_| ()));
+        step(&c, &mut h, "新分组二", |c| todo::create_group(c, "家务").map(|_| ()));
+        let g: i64 = c.query_row("SELECT id FROM todo_groups WHERE name = '家务'", [], |r| r.get(0)).unwrap();
+        step(&c, &mut h, "新任务", |c| todo::create_task(c, serde_json::from_value(json!({"groupId": g, "title": "跑步", "taskType": "checkin", "repeatRule": "daily", "startDate": days[0], "dueDate": days[1]})).unwrap()).map(|_| ()));
+        let tomorrow = crate::modules::common::add_days(&days[1], 1);
+        assert_eq!(todo::close_ended(&c, &tomorrow).unwrap(), 1);
+        assert_eq!(undo(&c, &mut h).unwrap_err(), "撤不了「新任务」：数据已经变了");
+        assert_eq!(undo(&c, &mut h).unwrap_err(), "撤不了「新分组二」：数据已经变了");
+        assert_eq!((n(&c, "todo_groups"), n(&c, "todo_tasks")), (2, 1));
+        assert_eq!(undo(&c, &mut h).unwrap().as_deref(), Some("新分组"));
+        assert_eq!(redo(&c, &mut h).unwrap().as_deref(), Some("新分组"));
+        assert_eq!(c.query_row("PRAGMA foreign_keys", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     }
 
     /// Notes: derived tags and links in both directions come back with the note.
