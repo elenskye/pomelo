@@ -630,6 +630,8 @@ impl Host for TestHost {
             Event::Content(t) => r.content.push_str(&t),
             Event::Reasoning(t) => r.reasoning.push_str(&t),
             Event::ToolCalls(c) => r.calls = c,
+            // (Gemini refuses the next request without its calls' signatures)
+            Event::ReasoningDetails(d) => r.details = d,
             _ => {}
         })
         .await;
@@ -1851,6 +1853,8 @@ fn real_backup_look() {
                 Event::Content(t) => r.content.push_str(&t),
                 Event::Reasoning(t) => r.reasoning.push_str(&t),
                 Event::ToolCalls(c) => r.calls = c,
+                // (Gemini refuses the next request without its calls' signatures)
+                Event::ReasoningDetails(d) => r.details = d,
                 _ => {}
             })
             .await;
