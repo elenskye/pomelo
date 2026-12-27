@@ -2,8 +2,11 @@
 // fall on the words highlight.js marked, in UTF-16.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import hljs from "highlight.js/lib/common";
+import hljs from "highlight.js";
 import { TONES, toneSpans } from "../src/render/code.ts";
+import { allLanguages, colour, languages } from "../src/shared/highlight.ts";
+
+await allLanguages();
 
 // every rule of articles.css that colours code is one group, whole
 const css = readFileSync(new URL("../src/modules/articles/articles.css", import.meta.url), "utf8");
@@ -16,7 +19,7 @@ for (const names of rules) {
 }
 assert.equal(TONES.size, rules.reduce((n, r) => n + r.size, 0));
 
-const spans = (src, language) => toneSpans(hljs.highlight(src, { language, ignoreIllegals: true }).value);
+const spans = (src, language) => toneSpans(colour(src, language) ?? "");
 const words = (src, language) => spans(src, language).map(([a, b, t]) => `${t}:${src.slice(a, b)}`);
 
 assert.deepEqual(words('const s = "a<b & \'c\'"; // 😀 <注>\nlet n = 12', "js"), ["keyword:const", 'string:"a<b & \'c\'"', "comment:// 😀 <注>", "keyword:let", "number:12"]);
@@ -24,6 +27,15 @@ assert.deepEqual(words('const s = "a<b & \'c\'"; // 😀 <注>\nlet n = 12', "js
 assert.deepEqual(words("/* 一\n   二 */\nint x;", "c"), ["comment:/* 一\n   二 */", "keyword:int"]);
 assert.deepEqual(words("- old\n+ new", "diff"), ["deletion:- old", "string:+ new"]);
 assert.deepEqual(words("`a${b}c`", "js"), ["string:`a${b}c`"]);
+// (shared/highlight.ts) in Bash commands are known by where they stand
+assert.deepEqual(words("git push origin main", "bash"), ["title:git"]);
+assert.deepEqual(words("A=1 pnpm test --port 3 | sh # x", "sh"), ["number:A", "title:pnpm", "meta:--port", "title:sh", "comment:# x"]);
+assert.deepEqual(words("for f in *; do rm $f; done", "zsh"), ["keyword:for", "keyword:in", "keyword:do", "title:rm", "number:$f", "keyword:done"]);
+assert.deepEqual(words("docker run \\\n  image", "bash"), ["title:docker"]);
+for (const l of ["zig", "sol", "tf", "vue", "svelte", "astro", "asm", "fish", "env"]) assert.notEqual(colour("a = 1", l), null, l);
+assert.equal(colour("a", "没有这种"), null);
+for (const [q, first] of [["py", "python"], ["js", "javascript"], ["c", "c"], ["c++", "cpp"], ["sh", "bash"], ["ht", "html"], ["mer", "mermaid"], ["tf", "hcl"]]) assert.equal((await languages(q))[0].name, first, q);
+assert.deepEqual(await languages("没有这种"), []);
 // whatever the language: in order, never empty, never outside
 const src = '<a href="x">&amp; 漢</a>\n# 头 & "q"\nfunc f(_ x: Int) -> String { "\\(x)" }\n@media (a) { .b { color: #fff } }';
 for (const l of hljs.listLanguages()) {

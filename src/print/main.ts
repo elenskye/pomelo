@@ -10,6 +10,7 @@ import "@/vendor/pomelo/handmade.js";
 import "./print.css";
 import { fontsIn } from "@/modules/articles/render";
 import { DEFAULT_APPEARANCE, isAppearance } from "@/shared/appearance";
+import { allLanguages } from "@/shared/highlight";
 import { layout, longDate, themeOf, wordBlocks, type Item, type Options, type Snap } from "./layout";
 
 const params = new URLSearchParams(location.search);
@@ -76,7 +77,7 @@ async function word(job: number, index: number, item: Item, o: Options) {
 async function run() {
   const view = await invoke<JobView>("print_job");
   const job = view.id;
-  await palette();
+  await Promise.all([palette(), allLanguages()]);
   await document.fonts.ready;
   for (const [i, item] of view.items.entries()) {
     try {
@@ -93,7 +94,7 @@ async function run() {
 /** The browser's look at one article's pages (or its Word blocks). */
 async function preview() {
   await (await import("@/dev/mockIpc")).installMockIpc("print");
-  await palette();
+  await Promise.all([palette(), allLanguages()]);
   document.body.classList.add("pv-preview");
   const id = Number(params.get("id") ?? 1);
   const a = await invoke<Item & { attachments: Item["files"] }>("article_get", { id });

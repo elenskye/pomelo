@@ -7,8 +7,8 @@
 //   (still streaming) stay source text; formulas KaTeX can't parse show their source, faded. Rendered
 //   formulas carry data-source (with delimiters) and data-tex for copying.
 import MarkdownIt from "markdown-it";
-import hljs from "highlight.js/lib/common";
 import katex from "katex";
+import { colour } from "@/shared/highlight";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- markdown-it rule internals */
 type Any = any;
@@ -41,14 +41,11 @@ function cached(cache: Map<string, string>, key: string, make: () => string) {
 }
 
 function highlight(code: string, lang: string) {
-  if (!lang || !hljs.getLanguage(lang)) return escapeHtml(code);
-  return cached(highlightCache, `${lang}\u0000${code}`, () => {
-    try {
-      return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
-    } catch {
-      return escapeHtml(code);
-    }
-  });
+  const key = `${lang}\u0000${code}`, had = highlightCache.get(key);
+  if (had !== undefined) return had;
+  const html = colour(code, lang);
+  // (a language that is only being loaded has its colours the next time)
+  return html === null ? escapeHtml(code) : cached(highlightCache, key, () => html);
 }
 
 // ---------- math ----------

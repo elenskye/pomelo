@@ -1,9 +1,9 @@
 // 见字如面's renders, cached across articles: formulas (KaTeX), code (highlight.js, cut into lines), Mermaid diagrams.
 // The writing box (Editor.tsx) and the print page (src/print) draw with the same ones.
-import hljs from "highlight.js/lib/common";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { errorText } from "@/shared/feedback";
+import { colour } from "@/shared/highlight";
 
 /** What was drawn, the latest used last: every step of typing a formula or a block of code is one more, so the oldest go. */
 class Drawn<V> extends Map<string, V> {
@@ -43,7 +43,7 @@ export function renderMath(tex: string, display: boolean): string | null {
   return mathCache.get(k) ?? null;
 }
 
-const codeCache = new Drawn<string[] | null>(1000);
+const codeCache = new Drawn<string[]>(1000);
 /** hljs HTML cut into lines, every line closing and reopening the spans it is inside. */
 function splitLines(html: string): string[] {
   const out: string[] = [];
@@ -64,17 +64,15 @@ function splitLines(html: string): string[] {
   out.push(cur);
   return out;
 }
+/** null: no colours (a language nobody knows, or one that isn't loaded yet: `allLanguages` first where it is drawn only once). */
 export function renderCode(src: string, lang: string): string[] | null {
-  const k = `${lang}\u0000${src}`;
-  if (!codeCache.has(k)) {
-    const l = lang && hljs.getLanguage(lang) ? lang : null;
-    try {
-      codeCache.set(k, l ? splitLines(hljs.highlight(src, { language: l, ignoreIllegals: true }).value) : null);
-    } catch {
-      codeCache.set(k, null);
-    }
-  }
-  return codeCache.get(k) ?? null;
+  const k = `${lang}\u0000${src}`, had = codeCache.get(k);
+  if (had) return had;
+  const html = colour(src, lang);
+  if (html === null) return null;
+  const lines = splitLines(html);
+  codeCache.set(k, lines);
+  return lines;
 }
 
 type Diagram = { svg: string } | { error: string };

@@ -20,6 +20,7 @@ import { diagramReady, fontsIn, renderCode, renderMath } from "@/modules/article
 import { DEFAULT_APPEARANCE, isAppearance } from "@/shared/appearance";
 import { iconHtml, setIconDrawer } from "@/shared/editor/inlineIcon";
 import { errorText } from "@/shared/feedback";
+import { allLanguages } from "@/shared/highlight";
 import { libraryIcon } from "@/shared/iconLibrary";
 import { api } from "@/shared/ipc";
 import { linksApi } from "@/shared/links/links";
@@ -104,6 +105,7 @@ function shown(parts: string, edge = 0, tall = parts): Answer {
 async function draw(job: Job): Promise<Answer> {
   switch (job.kind) {
     case "code":
+      await allLanguages();
       return { spans: toneSpans(renderCode(job.source, job.lang)?.join("\n") ?? "") };
     case "math": {
       const html = renderMath(job.source, job.display);

@@ -40,7 +40,7 @@ export default function FinancePage() {
           </section>
         </div>
       </div>
-      {view === "import" && <ImportPanel onClose={() => setView("entries")} onPosted={(day) => setPosted(day.slice(0, 7))} />}
+      {view === "import" && <ImportPanel onPosted={(day) => setPosted(day.slice(0, 7))} />}
     </div>
   );
 }

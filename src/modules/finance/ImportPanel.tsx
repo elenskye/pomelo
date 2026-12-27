@@ -374,7 +374,7 @@ function ReviewRow(props: { row: ImportRow; preview?: string; dirty: boolean; on
   );
 }
 
-export function ImportPanel(props: { onClose: () => void; onPosted: (day: string) => void }) {
+export function ImportPanel(props: { onPosted: (day: string) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [confirm, confirmDialog] = useConfirm();
@@ -603,9 +603,6 @@ export function ImportPanel(props: { onClose: () => void; onPosted: (day: string
         <Button variant="primary" disabled={locked || !aiOk} onClick={() => void pick()}>
           <FileDown size={14} /> {busy || "导入"}
         </Button>
-        <IconButton label="关闭" onClick={() => void leave().then((ok) => ok && props.onClose())}>
-          <X size={16} />
-        </IconButton>
       </header>
       <Checklist points={points} disabled={locked || !settings.data} onChange={(next) => saveSettings({ points: next })} />
       {errors.length > 0 && (
