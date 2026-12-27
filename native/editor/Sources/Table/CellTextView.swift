@@ -89,6 +89,13 @@ final class CellTextView: NSTextView, NSTextStorageDelegate {
     span = NSRange()
   }
 
+  /// The theme is another one (its words are dressed anew by `Tables.came`).
+  func restyle() {
+    guard at != nil, !hasMarkedText(), textStorage?.length == 0 else { return }
+    typingAttributes = plain
+    layout.lookAgain()
+    caret.again()
+  }
   /// It is in no cell: what it had of the last one goes too.
   func wipe() {
     forget()

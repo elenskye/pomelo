@@ -123,10 +123,12 @@ final class Suggests {
     ask?(kind, query) { [weak self] found in
       guard let self, mine == asks, let e = self.editor, self.stands(e) != nil else { return }
       fresh = true
-      // (a tag that is all there needs none, nor a language that nothing fits better)
-      show(kind == .tag && found.contains { same($0.insert, query) } || kind == .lang && found.first?.insert.lowercased() == query.lowercased() ? [] : Array(found.prefix(8)))
+      // (a tag that is all there needs none, nor a language that is and could be no other)
+      show(kind == .tag && found.contains { same($0.insert, query) } || kind == .lang && found.count == 1 && whole(found[0]) ? [] : Array(found.prefix(8)))
     }
   }
+  /// A language written out as it is in that row.
+  private func whole(_ s: Suggestion) -> Bool { typing?.kind == .lang && s.insert.lowercased() == typing!.query.lowercased() }
   /// How it looks there, if what is typed is still what was asked about.
   private func stands(_ e: EditorView) -> (Typing, at: Int, cell: CellPlace?, after: String)? { look(e).flatMap { $0.0 == typing && $0.at == at && $0.cell == cell ? $0 : nil } }
   private func show(_ rows: [Suggestion]) {
@@ -167,7 +169,8 @@ final class Suggests {
     case 126: l.step(-1)
     case 36, 76, 48:
       // (still the last ones: the key is the text's, as if there were none)
-      guard fresh else { close(); return false }
+      // (or it is written out already: that stays, unless another is chosen)
+      guard fresh, !whole(l.rows[l.active]) else { close(); return false }
       take(l.rows[l.active], on: e.keyCode != 48)
     case 53:
       done = at
@@ -184,7 +187,7 @@ final class Suggests {
     let edit = cell == nil ? TextEdit(range: over, text: new.text, selection: NSRange(location: at + new.text.utf16.count, length: 0)) : e.text.cellEdit(new.text, over: over, in: cell!)
     guard var edit else { return close() }
     edit.selection = NSRange(location: NSMaxRange(edit.selection) + new.over, length: 0)
-    if on, l.0.kind == .lang, let all = e.document.parsed.ending(before.selection, lang: "", named: s.insert) { edit = all }
+    if on, l.0.kind == .lang, let all = e.document.parsed.ending(before.selection, new: e.text.lang.new, lang: "", named: s.insert) { edit = all }
     let start = at
     e.document.history.cut()
     e.text.lang.typing { e.document.edit(edit, .other, before: before, cell: cell) }

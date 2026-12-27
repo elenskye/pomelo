@@ -22,7 +22,7 @@ import { NativeTools, type NativeAsk, type NativeSuggest, type ToolsHandle } fro
 
 export type Stuck = { kind: "stuck"; open: number; id: number | null; seed: string };
 type Opened = { kind: "open"; article: Article | null } | Stuck | { kind: "gone" };
-type Target = { open: number } & ({ kind: "web" | "link" | "tag"; to: string } | { kind: "file" | "note"; id: number } | { kind: "record"; module: LinkModule; id: number } | { kind: "fold"; to: number } | { kind: "carry"; on: boolean } | { kind: "pin" } | { kind: "targets"; to: string[] } | { kind: "lang"; to: string } | NativeAsk | NativeSuggest);
+type Target = { open: number } & ({ kind: "web" | "link" | "tag"; to: string } | { kind: "file" | "note"; id: number } | { kind: "record"; module: LinkModule; id: number } | { kind: "fold"; to: number } | { kind: "carry"; on: boolean } | { kind: "pin" } | { kind: "targets"; to: string[] } | NativeAsk | NativeSuggest);
 type SaveResult = "ok" | "failed" | "conflict" | "composing";
 let sequence = Date.now();
 
@@ -86,7 +86,6 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(
     else if (t.kind === "targets") setTargets(t.to);
     else if (t.kind === "ask") tools.current?.ask(t);
     else if (t.kind === "suggest") tools.current?.suggest(t);
-    else if (t.kind === "lang") tools.current?.lang(t.to);
     else if (t.kind === "carry") carried.current?.(t.on);
     else if (t.kind === "note") openThing({ module: "notes", id: t.id, title: "" });
     else if (t.kind === "link") {

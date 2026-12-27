@@ -97,7 +97,8 @@ const OFTEN = "python javascript typescript bash json html css sql java swift ru
 const SPOKEN: Record<string, string[]> = { xml: ["html", "xml", "svg", "vue", "svelte", "astro"], ini: ["ini", "toml"], bash: ["bash", "zsh"], x86asm: ["asm"], dos: ["bat"] };
 export type LanguageName = { name: string; called: string };
 
-/** The languages a fence can name that `query` (what is written of it) may become, the likeliest first. */
+/** The languages a fence can name that `query` (what is written of it) may become, the likeliest first: itself, when it is one already
+ * by another name (`js`, `C++`: it stays as it is written). */
 export async function languages(query: string, most = 8): Promise<LanguageName[]> {
   await allLanguages();
   const q = query.toLowerCase();
@@ -113,6 +114,10 @@ export async function languages(query: string, most = 8): Promise<LanguageName[]
       if (rank >= 0) found.push({ name, called: called.toLowerCase() === name ? "" : called, rank });
     }
   }
+  const known = hljs.getLanguage(q);
+  if (known && !found.some((f) => f.name === q)) found.push({ name: query, called: known.name ?? "", rank: -1 });
   const place = (n: string) => (OFTEN.indexOf(n) + OFTEN.length + 1) % (OFTEN.length + 1);
-  return found.sort((a, b) => a.rank - b.rank || place(a.name) - place(b.name) || a.name.localeCompare(b.name)).slice(0, most).map(({ name, called }) => ({ name, called }));
+  // (with one written out, only those it is the beginning of, not what is merely like it)
+  const whole = found.some((f) => f.rank < 1);
+  return found.filter((f) => !whole || f.rank < 4).sort((a, b) => a.rank - b.rank || place(a.name) - place(b.name) || a.name.localeCompare(b.name)).slice(0, most).map(({ name, called }) => ({ name, called }));
 }

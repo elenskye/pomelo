@@ -33,7 +33,7 @@ final class Caret {
     fit()
   }
   /// Another text: AppKit says anew where it is (looked for down there, all of the new one over it would be laid out).
-  func forget() { line = .zero }
+  func forget() { (line, put) = (.zero, nil) }
   /// What stands around it changed: AppKit doesn't look again by itself when only looks did (marks that show move it along).
   func again() {
     if let text, let w = text.window, w.firstResponder === text { text.updateInsertionPointStateAndRestartTimer(false) }
@@ -54,10 +54,10 @@ final class Caret {
     i.frame = to
     ours = false
   }
-  /// `line`: as tall as that, where AppKit would have it.
+  /// `line`: as tall as that, where AppKit would have it. (Its row is looked for near its top: its height may still be that of a table.)
   static func frame(_ line: NSRect, _ t: NSTextView) -> NSRect {
     let o = t.textContainerOrigin
-    guard let l = (t.layoutManager as? EditorLayout)?.letters(at: line.midY - o.y, t.selectedRange().location) else { return line }
+    guard let l = (t.layoutManager as? EditorLayout)?.letters(at: line.minY + min(line.height / 2, 10) - o.y, t.selectedRange().location) else { return line }
     // (for 17 pt 21: a little over the tallest letter, a little under the baseline, the middle of a Chinese character its middle)
     let high = (l.size * 1.25).rounded()
     return NSRect(x: line.minX, y: ((l.baseline - l.size * 0.36 - high / 2 + o.y) * 2).rounded() / 2, width: line.width, height: high)

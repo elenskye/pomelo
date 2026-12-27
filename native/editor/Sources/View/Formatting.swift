@@ -10,6 +10,8 @@ extension EditorView: FormatTarget {
     let at = text.caret
     if f == .link, at.selection.length == 0, let l = link(at) { return askLink(l) }
     if at.cell == nil { text.unfoldAcross(at.selection) }
+    // (one just typed in the line the caret is in)
+    text.lang.left()
     guard let c = formatting(document.parsed, at, f, lang: text.lang.last) else { return }
     document.history.cut()
     // (in a table no list is touched)

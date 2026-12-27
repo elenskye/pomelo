@@ -56,6 +56,7 @@ extension CellTextView {
     styler.theme = t
     (layoutManager as? EditorLayout)?.theme = t
     ink()
+    restyle()
   }
 }
 extension BarCard {

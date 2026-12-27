@@ -9,13 +9,14 @@ pub(crate) mod quit;
 pub(crate) mod render;
 use places::Spot;
 use save::{Attached, Come, Events, Files, Kept, Open, Opened, Outcome, What, Who};
-use crate::{AppState, modules::{articles::Article, attachments::{self, Coming}, vault}};
+use crate::{settings, AppState, modules::{articles::Article, attachments::{self, Coming}, vault}};
 use std::{collections::VecDeque, ffi::{c_char, c_void, CStr}, sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering}}, time::{Duration, Instant}};
 use tauri::{AppHandle, Emitter, Manager};
 use serde::Serialize;
 
 extern "C" {
     fn pomelo_editor_attach(web: *mut c_void, due: extern "C" fn(u64), moved: extern "C" fn(u64), opened: extern "C" fn(u64, *const u8, usize), attach: extern "C" fn(u64, u64, bool, *const u8, usize), active: extern "C" fn()) -> *mut c_void;
+    fn pomelo_editor_lang(e: *mut c_void, lang: *const u8, n: usize);
     fn pomelo_editor_frame(e: *mut c_void, open: u64, x: f64, y: f64, w: f64, h: f64);
     fn pomelo_editor_load(e: *mut c_void, open: u64, old: u64, text: *const u8, n: usize, read_only: bool, caret: isize, spot: *const u8, spot_n: usize, same: bool, files: *const u8, files_n: usize) -> bool;
     fn pomelo_editor_adopt(e: *mut c_void, open: u64, old: u64) -> bool;
@@ -396,15 +397,23 @@ impl Coordinator {
     }
 }
 
+/// The language last written on a block of code (CodeLang.swift), for the next one: a setting, no undo step. Kept here, not by the
+/// page: the last word comes when its article has left the page already.
+const CODE_LANG: &str = "articles.codeLang";
+fn code_lang(state: &AppState) -> String { state.with_db(|c| settings::get(c, CODE_LANG)).ok().flatten().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default() }
+fn keep_code_lang(state: &AppState, lang: &str) { if let Err(e) = state.with_db(|c| settings::set(c, CODE_LANG, &lang.into())) { eprintln!("{CODE_LANG}: {e}"); } }
+
 /// It is in the window.
 fn enabled() -> bool { EDITOR.load(Ordering::Acquire) != 0 }
 pub fn init(app: &AppHandle) {
     let _ = APP.set(app.clone());
     quit::install();
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.with_webview(|v| {
+        let lang = json(&code_lang(&app.state()));
+        let _ = w.with_webview(move |v| {
             let e = unsafe { pomelo_editor_attach(v.inner().cast(), due, moved, opened, attach, active) };
             EDITOR.store(e as usize, Ordering::Release);
+            with((), |e| unsafe { pomelo_editor_lang(e, lang.as_ptr(), lang.len()) });
         });
     }
     render::init();
@@ -423,11 +432,12 @@ extern "C" fn moved(no: u64) {
         std::thread::spawn(move || SESSION.with(no, (), |o| o.place(&app.state(), &Native)));
     }
 }
-/// Something in the text was clicked: `{"kind","to"}`, what the page does with it is NativeEditor.tsx's. A file by its id:
+/// Something in the text was clicked: `{"kind","to"}`, what the page does with it is NativeEditor.tsx's (a code block's language is ours). A file by its id:
 /// one just added is known only here.
 extern "C" fn opened(no: u64, target: *const u8, n: usize) {
     let (Some(app), Ok(mut target)) = (APP.get(), serde_json::from_slice::<serde_json::Value>(&unsafe { bytes(target, n) })) else { return };
     std::thread::spawn(move || {
+        if target["kind"] == "lang" { return keep_code_lang(&app.state(), target["to"].as_str().unwrap_or_default()); }
         target["open"] = no.into();
         if target["kind"] == "file" {
             let Some(id) = SESSION.with(no, None, |o| o.file(target["to"].as_str()?)) else { return };

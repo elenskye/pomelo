@@ -35,7 +35,10 @@ assert.deepEqual(words("docker run \\\n  image", "bash"), ["title:docker"]);
 assert.deepEqual(words("x = <<EOT\n  one\n  EOT\ny = 1", "tf"), ["meta:x", "string:<<EOT\n  one\n  EOT", "meta:y", "number:1"]);
 for (const l of ["zig", "sol", "tf", "vue", "svelte", "astro", "asm", "fish", "env"]) assert.notEqual(colour("a = 1", l), null, l);
 assert.equal(colour("a", "没有这种"), null);
-for (const [q, first] of [["py", "python"], ["js", "javascript"], ["c", "c"], ["c++", "cpp"], ["sh", "bash"], ["ht", "html"], ["mer", "mermaid"], ["tf", "hcl"]]) assert.equal((await languages(q))[0].name, first, q);
+for (const [q, first] of [["pyt", "python"], ["c", "c"], ["ht", "html"], ["mer", "mermaid"]]) assert.equal((await languages(q))[0].name, first, q);
+// one written out by another name stays, what it is called otherwise comes next
+for (const [q, next] of [["py", "python"], ["js", "javascript"], ["JS", "javascript"], ["C++", "cpp"], ["sh", "bash"], ["ts", "typescript"], ["md", "markdown"], ["yml", "yaml"], ["rs", "rust"], ["rb", "ruby"], ["kt", "kotlin"], ["cs", "csharp"], ["tf", "hcl"]]) assert.deepEqual((await languages(q)).slice(0, 2).map((l) => l.name), [q, next], q);
+assert.deepEqual((await languages("python")).map((l) => l.name), ["python"]);
 assert.deepEqual(await languages("没有这种"), []);
 // whatever the language: in order, never empty, never outside
 const src = '<a href="x">&amp; 漢</a>\n# 头 & "q"\nfunc f(_ x: Int) -> String { "\\(x)" }\n@media (a) { .b { color: #fff } }';

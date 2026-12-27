@@ -39,20 +39,28 @@ extension ParsedText {
     }
     return n
   }
-  /// Whether the block that begins at line `i` still wants its end: with that line one more fence has none than without it. (Not
-  /// told by the block alone: a fence over other blocks is closed by the first of them.)
-  func unended(_ i: Int) -> Bool {
-    let r = lineRange(i), last = i == lines.count - 1
+  /// Whether the block that begins at line `i` still wants its end. One that was there before (not `new`) only when nothing
+  /// ends it: taken apart it would be worse than left. A new one may have taken the end of another: then with that line one more
+  /// fence has none than without it, or what ends it began a block without it.
+  func unended(_ i: Int, new: Bool) -> Bool {
+    guard let b = lines[i].block.map({ blocks[$0] }) else { return false }
+    let end = b.lines.upperBound - 1
+    guard end > i, lines[end].kind == .fence else { return true }
+    guard new else { return false }
+    let r = lineRange(i)
     var q = self
-    _ = q.replace(last ? NSRange(location: max(0, r.location - 1), length: NSMaxRange(r) - max(0, r.location - 1)) : NSRange(location: r.location, length: r.length + 1), with: "")
-    return unclosed > q.unclosed
+    _ = q.replace(NSRange(location: r.location, length: r.length + 1), with: "")
+    let with = unclosed, without = q.unclosed
+    if with != without { return with > without }
+    guard let c = q.lines[end - 1].block.map({ q.blocks[$0] }), case .fence = c.kind else { return false }
+    return c.lines.lowerBound == end - 1 && c.lines.count > 1 && q.lines[c.lines.upperBound - 1].kind == .fence
   }
 
   /// ↩ at the end of a first line that wants its end: that is written too, the caret on the empty line between. `named`: written over
   /// what there is of the language; else, with none there, it gets `lang`. nil: ↩ is what it always is.
-  func ending(_ r: NSRange, lang: String, named: String? = nil) -> TextEdit? {
+  func ending(_ r: NSRange, new: Bool, lang: String, named: String? = nil) -> TextEdit? {
     let i = lineIndex(at: r.location)
-    guard r.length == 0, let o = opening(i), r.location == o.end, unended(i) else { return nil }
+    guard r.length == 0, let o = opening(i), r.location == o.end, unended(i, new: new) else { return nil }
     let bare = o.lang.isEmpty && NSMaxRange(o.word) == o.end, name = named ?? (bare ? lang : "")
     let over = NSRange(location: name.isEmpty ? o.end : o.word.location, length: name.isEmpty ? 0 : o.end - o.word.location)
     return TextEdit(range: over, text: name + "\n\n" + o.indent + o.fence, selection: NSRange(location: over.location + name.utf16.count + 1, length: 0))

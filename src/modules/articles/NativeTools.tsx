@@ -1,5 +1,5 @@
 // What the page does for the native editor's bar, menus and suggestions (Does.swift): gives it the hand-drawn icons and the
-// bar's hand-drawn edge, answers what `[[`, `#` and a code block's language could become, keeps the language written last,
+// bar's hand-drawn edge, answers what `[[`, `#` and a code block's language could become,
 // and opens the boxes that stay the page's: 记到念念不忘, 柚子链接…, the icon libraries. What they put into the text goes back
 // with the revision it was asked at: the editor writes it only while the text is still that one.
 import { useEffect, useRef, useState } from "react";
@@ -14,14 +14,12 @@ import { ClipBox } from "@/shared/links/ClipBox";
 import { LinkPicker, linkable, linkText } from "@/shared/links/LinkPicker";
 import { dayText, escapeName, linksApi } from "@/shared/links/links";
 import { markSvg } from "@/shared/marks";
-import { useSetting } from "@/shared/settings";
 import { articlesApi } from "./api";
 import type { EditorProps } from "./types";
 
 /** Chosen in a menu of the editor's: about these words, at this place on the page, in this revision. */
 export type NativeAsk = { kind: "ask"; what: "clip" | "link" | "icons" | "siteIcons"; from: number; to: number; rev: number; words: string; left: number; top: number; bottom: number };
 export type NativeSuggest = { kind: "suggest"; no: number; what: "link" | "tag" | "lang"; query: string };
-const isString = (v: unknown): v is string => typeof v === "string";
 export type NativeDo = <T>(what: object) => Promise<T | null>;
 
 const ICONS = ["heading", "chevron-down", "bold", "italic", "underline", "strikethrough", "highlighter", "list", "list-ordered", "list-checks", "quote", "code", "link-2", "wikilink", "paperclip", "ellipsis", "pin", "pin-off", "feather", "pen-line", "lightbulb", "star", "triangle-alert", "flame"];
@@ -34,7 +32,7 @@ function dress(sizes: [number, number][]) {
   };
 }
 
-export type ToolsHandle = { ask: (a: NativeAsk) => void; suggest: (s: NativeSuggest) => void; lang: (to: string) => void };
+export type ToolsHandle = { ask: (a: NativeAsk) => void; suggest: (s: NativeSuggest) => void };
 
 export function NativeTools(props: { open: number; editor: EditorProps; id: () => number | null; save: () => Promise<boolean>; send: NativeDo; handle: React.RefObject<ToolsHandle | null> }) {
   const { editor: p, send } = props;
@@ -54,9 +52,6 @@ export function NativeTools(props: { open: number; editor: EditorProps; id: () =
   useEffect(() => { void send<[number, number][]>({ act: "sizes" }).then((s) => s && send({ act: "dress", ...dress(s) })).catch(console.error); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void send({ act: "bar", mode: p.readOnly ? "none" : p.look.bar }).catch(console.error); }, [p.look.bar, p.readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [lang, setLang] = useSetting("articles.codeLang", "", isString);
-  useEffect(() => { void send({ act: "code", lang }).catch(console.error); }, [lang]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const write = (a: NativeAsk, from: number, to: number, text: string) =>
     void send<boolean>({ act: "write", from, to, rev: a.rev, text }).then((ok) => { if (!ok) toast("正文变了，没写进去", "error"); }).catch(report);
   const anchor = (a: NativeAsk): Anchor => ({ left: a.left - 8, top: a.top, bottom: a.bottom });
@@ -70,7 +65,6 @@ export function NativeTools(props: { open: number; editor: EditorProps; id: () =
     setClip({ at: anchor(a), text: title ? `${words}\n来自 [[${escapeName(title)}]]\n` : `${words}\n` });
   };
   props.handle.current = {
-    lang: setLang,
     ask: (a) => {
       if (p.readOnly) return;
       if (a.what === "clip") void clipNote(a).catch(report);

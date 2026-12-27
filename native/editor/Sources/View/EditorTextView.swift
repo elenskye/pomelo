@@ -404,6 +404,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
     anew = false
     tables?.came(nil)
     rebuild(0..<0, place, touched: IndexSet(integersIn: document.parsed.lines.indices), sizes: true)
+    if textStorage?.length == 0 { plainTyping(); layout.lookAgain(); insertion.again() }
     needsDisplay = true
   }
   override func viewDidChangeEffectiveAppearance() {
@@ -1024,7 +1025,7 @@ final class EditorTextView: NSTextView, NSTextStorageDelegate, DocumentView {
 
   override func insertNewline(_ sender: Any?) {
     if NSApp.currentEvent?.type == .keyDown, NSApp.currentEvent?.modifierFlags.contains(.shift) == true { return insertLineBreak(sender) }
-    edit(document.parsed.ending(source, lang: lang.next) ?? newline(document.text, source), .other)
+    edit(document.parsed.ending(source, new: lang.new, lang: lang.next) ?? newline(document.text, source), .other)
   }
   override func insertLineBreak(_ sender: Any?) { edit(plainNewline(document.text, source), .other) }
   override func insertNewlineIgnoringFieldEditor(_ sender: Any?) { insertLineBreak(sender) }

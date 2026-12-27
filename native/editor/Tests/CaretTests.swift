@@ -60,6 +60,56 @@ func registerCaretTests() {
     let behind = try box(r)
     try expect(abs(behind.height - g.frame.height) < 2, "behind it: \(behind)")
   }
+  check("caret: from beside a table to a line over a heading") {
+    for text in ["```js\nlet a = 1\n```\n#### 四级标题\n\n| 甲 | 乙 |\n| --- | --- |\n| 丙 | 丁 |", "正文\n#### 四级标题\n正文二\n\n| 甲 | 乙 |\n| --- | --- |\n| 丙 | 丁 |\n尾"] { for leading in [1.3, 1.75] {
+      let r = Rig(text, at: 0)
+      var t = r.editor.theme
+      t.leading = leading
+      r.editor.wear(t, dark: false)
+      let table = r.t.map.tables[0].source, s = r.d.string as NSString
+      for from in [table.location, NSMaxRange(table)] { for to in 0..<table.location where s.character(at: to) != 0x60 {
+        r.go(from); _ = try box(r)
+        r.go(to); _ = try box(r)
+        if let bad = r.strayCaret() { throw Failure(what: "\(from) → \(to), \(leading): \(bad)") }
+        // the same with its place told first, as tall as the table still, then its size
+        let i = r.t.indicator!, line = r.t.convert(r.window.convertFromScreen(r.t.firstRect(forCharacterRange: NSRange(location: r.t.selectedRange().location, length: 0), actualRange: nil)), from: nil)
+        i.frame = NSRect(x: 0, y: r.editor.tables.grids[0].frame.minY, width: 0, height: 73)
+        i.setFrameOrigin(line.origin); i.setFrameSize(line.size)
+        if let bad = r.strayCaret() { throw Failure(what: "\(from) → \(to), \(leading), in two: \(bad)") }
+      } }
+    } }
+  }
+  check("caret: in a cell it goes along with marks that show, what is drawn, another size") {
+    let r = Rig("| **粗体** 乙 | $x$ 丙 |  |\n| --- | --- | --- |\n| 1 | 一格很长很长的字，$x$ 比上面的宽得多 | 3 |", at: 0)
+    func into(_ column: Int) { let c = CellPlace(table: 0, row: 0, column: column); r.t.go(Place(selection: NSRange(location: NSMaxRange(r.editor.tables.spot(c)!.words), length: 0), cell: c)) }
+    func right(_ what: String) throws { _ = try box(r); if let bad = r.strayCaret() { throw Failure(what: "\(what): \(bad)") } }
+    into(0); try right("behind it")
+    for i in 0..<6 { r.key(#selector(NSResponder.moveLeft(_:))); try right("\(i + 1) to the left") }
+    into(1); try right("beside a formula")
+    r.drawing(); r.settle(); try right("it is drawn")
+    for column in 0..<3 { for (size, leading) in [(24, 1.75), (24, 2.2), (13, 1.4), (17, 1.75)] as [(CGFloat, CGFloat)] {
+      into(column)
+      var t = r.editor.theme
+      (t.size, t.leading) = (size, leading)
+      r.editor.wear(t, dark: false)
+      try expect(r.input === r.cell, "out of the cell")
+      try right("column \(column), \(size), \(leading)")
+      try equal(try box(r).height, (size * 1.25).rounded(), "column \(column), \(size)")
+    } }
+  }
+  check("caret: with no text at all, another size and other leading") {
+    let r = Rig("", at: 0)
+    for (size, leading) in [(24, 1.75), (24, 2.2), (13, 1.4), (17, 1.75)] as [(CGFloat, CGFloat)] {
+      var t = r.editor.theme
+      (t.size, t.leading, t.width) = (size, leading, 100_000)
+      r.editor.wear(t, dark: false)
+      let f = try box(r), told = r.t.firstRect(forCharacterRange: NSRange(), actualRange: nil), new = Rig("", at: 0)
+      new.editor.wear(t, dark: false); new.type("字"); new.key(#selector(NSResponder.moveToBeginningOfLine(_:)))
+      let g = try box(new), want = new.t.firstRect(forCharacterRange: NSRange(), actualRange: nil), what = "\(size), \(leading)"
+      try expect(abs(f.minX - g.minX) < 0.6 && abs(f.minY - g.minY) < 0.6 && f.height == g.height, "\(what): \(f), before a letter \(g)")
+      try expect(abs(told.minX - want.minX) < 0.6 && abs(told.height - want.height) < 1, "\(what): the IME \(told), before a letter \(want)")
+    }
+  }
   check("caret: in a cell, none while cells are picked") {
     let r = Rig("| 甲 | 乙 |\n| --- | --- |\n| 丙$x$ | 一<br>二 |", at: 0), theme = r.editor.theme
     for (row, column) in [(0, 0), (1, 0), (1, 1)] {
@@ -122,10 +172,14 @@ func registerCaretTests() {
     t.pen = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
     r.editor.wear(t, dark: false)
     let f = try box(r), rep = r.t.bitmapImageRepForCachingDisplay(in: r.t.bounds)!
-    r.t.cacheDisplay(in: r.t.bounds, to: rep)
     let k = CGFloat(rep.pixelsWide) / r.t.bounds.width
     var xs = Set<Int>(), ys = Set<Int>()
-    for y in 0..<Int(80 * k) { for x in Int((f.minX - 20) * k)..<Int((f.minX + 20) * k) { if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.6, c.redComponent > 0.8, c.greenComponent < 0.3 { xs.insert(x); ys.insert(y) } } }
+    // (with much else running it may not be drawn at once)
+    for _ in 0..<40 where xs.isEmpty {
+      turn(0.05)
+      r.t.cacheDisplay(in: r.t.bounds, to: rep)
+      for y in 0..<Int(80 * k) { for x in Int((f.minX - 20) * k)..<Int((f.minX + 20) * k) { if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.6, c.redComponent > 0.8, c.greenComponent < 0.3 { xs.insert(x); ys.insert(y) } } }
+    }
     try expect(abs(CGFloat(ys.count) / k - f.height) <= 1 && abs(CGFloat(xs.count) / k - 2) <= 0.5, "\(xs.count) × \(ys.count) px at \(k), \(f)")
     try equal(CGFloat(ys.min() ?? -1) / k, f.minY, "its top, \(f) line \(r.t.row(1)!) \(r.t.bounds) \(r.t.subviews)")
   }

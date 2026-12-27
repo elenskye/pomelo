@@ -55,10 +55,11 @@ func registerToolsTests() {
       try expect(e.text.frame.maxY + e.contentInsets.bottom >= e.foot!.frame.maxY + 80, "\(n) lines: the chips end under the bar")
     }
   }
-  check("tools: the last code block's language goes to the page and comes from it, languages are asked for") {
+  check("tools: the last code block's language is told at once, stays through other articles, languages are asked for") {
     let b = Bridge(), e = b.h.editor
     try b.show("", at: 0)
-    try b.act(1, ["act": "code", "lang": "py"])
+    let kept = Array("\"py\"".utf8)
+    editorLang(b.p, kept, kept.count)
     e.format(.codeBlock)
     try equal(e.document.string, "```py\n\n```")
     try expect(b.told("lang") == nil, "told what it was given")
@@ -70,8 +71,13 @@ func registerToolsTests() {
     e.text.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     try equal(e.document.string, "```js\n\n```")
     try equal(b.told("lang")?["to"] as? String, "js")
-    try b.act(1, ["act": "code"])
-    try equal(e.text.lang.last, "")
+    // written, and gone to another article before the caret left the line
+    try expect(b.load(2, "```js\na\n```\n尾", caret: 5), "loaded")
+    e.text.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+    try expect(b.load(3, "尾", caret: 0), "loaded")
+    try equal(b.told("lang")?["to"] as? String, "jsx")
+    e.format(.codeBlock)
+    try expect(e.document.string.hasPrefix("```jsx\n"), "the next one's: \(e.document.string)")
   }
   check("tools: a menu's row for the page says about which words, and what comes back goes there") {
     let b = Bridge()

@@ -1,18 +1,19 @@
-// Which language the next block of code is in (`Format.codeBlock`, ↩ behind a bare fence). The page keeps it (`articles.codeLang`):
-// told by `told`, given back by `code` (Does.swift) when an article opens.
+// Which language the next block of code is in (`Format.codeBlock`, ↩ behind a bare fence). Rust keeps it (`articles.codeLang`): told by
+// `told`, given back once, when the editor is made (`pomelo_editor_lang`).
 import Foundation
 
 /// The language last written on a block's first line, for the next one that names none. Only what is typed there counts, once the
 /// caret leaves that line; no language does too, a diagram doesn't.
 final class CodeLang {
   private weak var text: EditorTextView?
-  var last = "" { didSet { if last.contains(where: { $0.isWhitespace || $0 == "`" }) { last = "" } } }
+  var last = "" { didSet { if last.utf16.contains(where: { isJSSpace($0) || $0 == 0x60 }) { last = "" } } }
   /// It is another one now.
   var told: ((String) -> Void)?
   /// The change under way is typed: not pasted, not taken back, not from elsewhere.
   private var typed = false
-  /// The line the caret is in, by its start, and the language there when it came (nil: no block began there).
-  private var line: (at: Int, was: String?)?
+  /// The line the caret is in, by its start; the language there when it came, or since that was noted (nil: no block began there);
+  /// whether none began there when it came.
+  private var line: (at: Int, was: String?, new: Bool)?
   /// The text changes: where the caret is isn't known yet.
   private var changing = false
 
@@ -30,7 +31,24 @@ final class CodeLang {
     changing = false
     switch step {
     case .edit where typed, .nothing: moved()
+    case .edit(let changes, _): beside(changes); moved()
     default: line = here()
+    }
+  }
+  /// Changed, but not by typing (a task's box, the bar, what is dropped): the line has moved along, what was typed in it still counts. If
+  /// it is that line that changed, what it says now is how it was found.
+  private func beside(_ changes: [Change]) {
+    guard var l = line, let p = text?.document.parsed else { return }
+    var hit: Int?
+    for c in changes {
+      let old = c.old.utf16.count, end = c.at + old
+      if end < l.at || end == l.at && c.at < l.at || end == l.at && c.new.hasSuffix("\n") { l.at += c.new.utf16.count - old } else { hit = min(hit ?? .max, max(0, c.at - l.at)) }
+    }
+    line = l
+    guard let hit else { return }
+    guard l.at <= p.string.length, case let i = p.lineIndex(at: l.at), p.starts[i] == l.at, hit > p.lines[i].length else {
+      if let now = here() { line = (now.at, now.was, now.at == l.at ? l.new : now.new) } else { line = nil }
+      return
     }
   }
   func moved() {
@@ -50,10 +68,13 @@ final class CodeLang {
   }
   /// What a block that names none gets: none, where the one there was just taken away.
   var next: String { line?.was?.isEmpty == false ? "" : last }
-  private func here() -> (at: Int, was: String?)? {
+  /// The block the caret is at the first line of was only begun now.
+  var new: Bool { line?.new ?? false }
+  private func here() -> (at: Int, was: String?, new: Bool)? {
     guard let t = text, case let c = t.caret, c.cell == nil else { return nil }
     let p = t.document.parsed, i = p.lineIndex(at: c.selection.location)
-    return (p.starts[i], p.opening(i)?.lang)
+    let was = p.opening(i)?.lang
+    return (p.starts[i], was, was == nil)
   }
   private func note(_ l: String) {
     guard l.lowercased() != "mermaid", l != last else { return }

@@ -1655,3 +1655,21 @@ fn trashed_elsewhere_it_is_saved_first_then_read_only_and_written_in_again_once_
     assert_eq!(r.leave(3), Outcome::Ok);
     assert_eq!(r.read(a.id).content, "A #标签甲丙");
 }
+
+#[test]
+fn a_code_blocks_language_is_kept_without_an_undo_step() {
+    let r = Rig::new("native-code-lang");
+    assert_eq!(code_lang(&r.state), "");
+    let a = r.create("甲");
+    r.state.with_undo("改标题", |c| articles::update(c, a.id, Patch { content: Some("乙".into()), ..Default::default() }, None)).unwrap();
+    for lang in ["rust", "C++", ""] {
+        keep_code_lang(&r.state, lang);
+        assert_eq!(code_lang(&r.state), lang);
+    }
+    // (another value than text is none; what was done before can still be taken back)
+    r.state.with_db(|c| settings::set(c, CODE_LANG, &3.into())).unwrap();
+    assert_eq!(code_lang(&r.state), "");
+    keep_code_lang(&r.state, "go");
+    assert!(undo::step_back(&r.state, false).unwrap().label.is_some());
+    assert_eq!((r.read(a.id).content.as_str(), code_lang(&r.state).as_str()), ("甲", "go"));
+}

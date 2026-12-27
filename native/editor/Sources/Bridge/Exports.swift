@@ -239,6 +239,9 @@ func editorAttach(
   editor.renders = Renders(webRenderer)
   return Unmanaged.passRetained(EditorHost(web, editor)).toOpaque()
 }
+/// What the next block of code is in, as it was told last (`{"kind":"lang"}`): once, right after `attach`.
+@_cdecl("pomelo_editor_lang")
+func editorLang(_ p: UnsafeMutableRawPointer, _ given: UnsafePointer<UInt8>?, _ n: Int) { host(p).editor.text.lang.last = read(given, n) ?? "" }
 @_cdecl("pomelo_editor_frame")
 func editorFrame(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ x: Double, _ y: Double, _ w: Double, _ h: Double) {
   let hst = host(p)

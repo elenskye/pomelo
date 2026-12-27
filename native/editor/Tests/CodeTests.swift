@@ -9,6 +9,15 @@ private func open(_ s: String) -> Rig {
   return r
 }
 private func shown(_ r: Rig) -> String { (r.d.string as NSString).replacingCharacters(in: r.t.place.selection, with: "|") }
+/// The same, the line up to the caret written now.
+private func written(_ s: String) -> Rig {
+  let s = s as NSString, at = s.range(of: "|").location, line = s.lineRange(for: NSRange(location: at, length: 0)).location
+  var from = line
+  while from < at, [32, 9].contains(s.character(at: from)) { from += 1 }
+  let r = open(s.replacingCharacters(in: NSRange(location: from, length: at - from), with: ""))
+  r.type(s.substring(with: NSRange(location: from, length: at - from)))
+  return r
+}
 private func enter(_ r: Rig) { r.key(#selector(NSResponder.insertNewline(_:))) }
 
 func registerCodeTests() {
@@ -21,6 +30,18 @@ func registerCodeTests() {
       // over and under others that are whole, or aren't
       ("```|\n\n```js\na\n```", "```\n|\n```\n\n```js\na\n```"), ("```js|\n\n```\na\n```\n\n```\nb\n```", "```js\n|\n```\n\n```\na\n```\n\n```\nb\n```"), ("```\na\n```\n```py|", "```\na\n```\n```py\n|\n```"),
       ("```|\n\n~~~\na\n~~~", "```\n|\n```\n\n~~~\na\n~~~"), ("```|\n\n````md\n```js\na\n```\n````", "```\n|\n```\n\n````md\n```js\na\n```\n````"), ("```sh|\n\n```js\na", "```sh\n|\n```\n\n```js\na"),
+      ("```js|\n\n````\n```\n````", "```js\n|\n```\n\n````\n```\n````"), ("```js|\n````\n~~~\n````\n尾", "```js\n|\n```\n````\n~~~\n````\n尾"),
+    ] {
+      let r = written(from)
+      enter(r)
+      try equal(shown(r), to, "\(from.debugDescription), written now")
+      try r.check(from.debugDescription)
+      r.undo()
+      try equal(shown(r), from, "\(from.debugDescription), written now: one step back")
+    }
+    for (from, to) in [
+      // one that was there and goes on to the end
+      ("```|", "```\n|\n```"), ("甲\n```js|", "甲\n```js\n|\n```"), ("```sh|\n\n```js\na", "```sh\n|\n```\n\n```js\na"),
       // plain: a block that has its end, not the line's end, the last line, in code, in a quote, behind an item's mark
       ("```js|\na\n```", "```js\n|\na\n```"), ("```|\na\n```\n\n```js\nb\n```", "```\n|\na\n```\n\n```js\nb\n```"), ("```js|\na\n```\n\n```\nb\n```", "```js\n|\na\n```\n\n```\nb\n```"), ("```j|s", "```j\n|s"),
       ("```\na\n```|", "```\na\n```\n|"), ("````\n```|\n````", "````\n```\n|\n````"), ("> ```js|", "> ```js\n> |"), ("- ```js|", "- ```js\n- |"), ("``|", "``\n|"),
@@ -43,6 +64,31 @@ func registerCodeTests() {
     enter(t)
     t.type("let a")
     try equal(shown(t), "```js\nlet a|\n```")
+  }
+  check("code: a block that was there and has its end is never taken apart") {
+    let python = "```py|\ns = \"\"\"\n```json\n{\"a\": 1}\n\"\"\"\n```"
+    for s in [python, "```|\n\n```js\na\n```", "```js|\n\n```\na\n```\n\n```\nb\n```", "```md|\n```js\n```js\n```\n尾", "~~~|\n~~~js\n~~~"] {
+      let plain = s.replacingOccurrences(of: "|", with: "\n|")
+      var r = open(s); enter(r)
+      try equal(shown(r), plain, s.debugDescription)
+      // its language changed first, or written anew; the keyboard gone and back
+      r = open(s); r.type("x"); enter(r)
+      try equal(shown(r), s.replacingOccurrences(of: "|", with: "x\n|"), "\(s.debugDescription), changed")
+      r = open(s); r.key(#selector(NSResponder.deleteBackward(_:))); r.type(String(s.prefix { $0 != "|" }.last!)); enter(r)
+      try equal(shown(r), plain, "\(s.debugDescription), again")
+      r = open(s); r.type("x"); r.window.makeFirstResponder(nil); r.window.makeFirstResponder(r.t); enter(r)
+      try equal(shown(r), s.replacingOccurrences(of: "|", with: "x\n|"), "\(s.debugDescription), come back to")
+    }
+    let r = open(python)
+    r.editor.bars.suggests.ask = { _, _, done in done([Suggestion(title: "python", insert: "python")]) }
+    for on in [true, false] {
+      r.type("t"); RunLoop.main.run(until: Date().addingTimeInterval(0.004))
+      let l = r.editor.bars.suggests.list!
+      if on { l.picked!(l.rows[0]) } else { try expect(r.editor.bars.suggests.key(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!), "the list's") }
+      try equal(shown(r), python.replacingOccurrences(of: "py|", with: "python|"), "only the name")
+      r.undo(); r.undo()
+      try equal(shown(r), python)
+    }
   }
   check("code: a new block is in the last one's language") {
     var said: [String] = []
@@ -69,6 +115,21 @@ func registerCodeTests() {
     try equal(said, ["jsx"], "changed")
     r = start("```js|\na\n```"); r.type("x"); r.window.makeFirstResponder(nil)
     try equal(said, ["jsx"], "the keyboard goes")
+    // changed there, then something is done elsewhere by the mouse: it is still what was typed
+    for (what, text, act) in [
+      ("a task's box", "- [ ] 事\n```js|\na\n```\n尾", { r in r.d.edit(TextEdit(range: NSRange(location: 3, length: 1), text: "x", selection: r.t.place.selection), .other, before: r.t.place) }),
+      ("lines over it", "甲\n```js|\na\n```\n尾", { r in r.d.edit(TextEdit(range: NSRange(location: 0, length: 0), text: "一\n二\n", selection: NSRange(location: r.t.place.selection.location + 4, length: 0)), .other, before: r.t.place) }),
+      ("under it", "```js|\na\n```\n尾", { r in r.d.edit(TextEdit(range: NSRange(location: r.d.text.length, length: 0), text: "巴", selection: r.t.place.selection), .other, before: r.t.place) }),
+    ] as [(String, String, (Rig) -> Void)] {
+      r = start(text); r.type("x"); act(r)
+      try equal(said, [], "\(what): not yet")
+      r.go(r.d.text.length)
+      try equal(said, ["jsx"], what)
+    }
+    // the bar's block right after: in the one just typed
+    r = start("甲\n```js|\na\n```\n", last: "go"); r.type("x"); r.d.edit(TextEdit(range: NSRange(location: 0, length: 1), text: "", selection: NSRange(location: 0, length: 0)), .other, before: r.t.place)
+    r.editor.format(.codeBlock)
+    try equal(shown(r), "```jsx\n|\n```\n```jsx\na\n```\n")
     // taken away: none
     r = start("```js|\na\n```", last: "js")
     for _ in 0..<2 { r.key(#selector(NSResponder.deleteBackward(_:))) }
@@ -101,8 +162,7 @@ func registerCodeTests() {
     r.undo()
     try expect(r.d.string == "甲\n乙" && r.t.place.selection == NSRange(location: 0, length: 3) && said.isEmpty, "undone")
     // what can't be one is none
-    r.t.lang.last = "a b"
-    try equal(r.t.lang.last, "")
+    for s in ["a b", "a`", "\u{FEFF}js"] { r.t.lang.last = s; try equal(r.t.lang.last, "") }
   }
   check("code: the colours go with the language, the caret still in it") {
     for (what, end) in [("closed", "\n```\n尾"), ("open", ""), ("open, a line under it", "\nlet b = 2")] {
@@ -131,7 +191,7 @@ func registerCodeTests() {
   }
   check("suggestions: a block's language") {
     var asked: [String] = []
-    let known = ["python", "php", "perl", "js", "json"]
+    let known = ["python", "php", "perl", "js", "json", "javascript"]
     func start(_ s: String, _ made: Rig? = nil) -> Rig {
       let r = made ?? open(s)
       asked = []
@@ -161,14 +221,26 @@ func registerCodeTests() {
     try equal(shown(r), "```p|\n尾", "one step")
     // Tab only writes it; written in full ↩ is the text's
     r = start("|")
-    type(r, "~~~js")
-    try expect(list(r) == nil && asked == ["lang j", "lang js"], "it is all there: \(asked)")
-    type(r, "o")
+    type(r, "~~~json")
+    try expect(list(r) == nil && asked == ["lang j", "lang js", "lang jso", "lang json"], "it is all there: \(asked)")
+    r.undo(); type(r, "~~~jso")
     press(r, 48, "\t")
     try equal(shown(r), "~~~json|", "Tab")
     try expect(list(r) == nil, "gone")
     press(r, 36, "\r")
     try equal(shown(r), "~~~json\n|\n~~~")
+    // one that is written out and could be more: the others show, ↩ is the text's until one is chosen
+    for (text, end) in [("|", "\n|\n```"), ("|\na\n```", "\n|\na\n```")] { for name in ["js", "JS"] {
+      r = start(text == "|" ? text : "```" + text)
+      type(r, (text == "|" ? "```" : "") + name)
+      try equal(list(r), ["js", "json"], name)
+      press(r, 36, "\r")
+      try equal(shown(r), "```" + name + end, "as it is written")
+      try expect(list(r) == nil, "gone")
+      r.undo(); r.go(3 + name.utf16.count); r.key(#selector(NSResponder.deleteBackward(_:))); turn(); type(r, "s")
+      press(r, 125, "\u{F701}"); press(r, 36, "\r")
+      try expect(r.d.string.hasPrefix("```json\n"), "chosen: \(r.d.string)")
+    } }
     // in a block that was there only the name; a click; Esc
     r = start("```|\na\n```")
     type(r, "PE")

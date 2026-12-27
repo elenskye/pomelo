@@ -144,6 +144,8 @@ final class EditorLayout: NSLayoutManager, NSLayoutManagerDelegate {
     }
     return most
   }
+  /// Without any text nothing says that the empty line looks otherwise now.
+  func lookAgain() { if textStorage?.length == 0, let box = textContainers.first { textContainerChangedGeometry(box) } }
   override func textContainerChangedGeometry(_ box: NSTextContainer) {
     if let view, super.allowsNonContiguousLayout { (open, low, allowsNonContiguousLayout, view.isVerticallyResizable) = (false, nil, false, true) }
     super.textContainerChangedGeometry(box)
