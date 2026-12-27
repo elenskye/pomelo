@@ -24,7 +24,9 @@
 // - A caret-aware flavor is told the caret's line and selection and drawn again whenever that line changes (not
 //   while the mouse is down or an IME composes); moves within the line go to its `onCaret` (classes only), so only the
 //   marks of what the caret is in show.
-// - What ⌘B, ⌫ at a marker and Tab write is worked out on the text (edits.ts).
+// - What ⌘B, ⌫ at a marker, Tab, a drag and an address pasted over words write is worked out on the text (edits.ts).
+// - Words dragged within the box move (⌥: a copy), one step, and stand selected where they fell; from another box or app they
+//   are copied, the caret behind them. Nothing here is left to the browser, so the bar where they would fall is ours too.
 // - Marks not shown are never left behind: ⌘A, ⌘← / ⌘→, a click beyond a line's words and a selection that has a construct's
 //   other mark in it reach past them (`edge`, pastMarks). A caret set here is scrolled to (`reveal`).
 // - Ordered lists: every edit (↩, Tab / ⇧Tab, typing, joining, the right-click list) renumbers the lists it touched, in the
@@ -34,18 +36,20 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
   type ClipboardEvent,
   type CompositionEvent,
   type CSSProperties,
+  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { backwards, besideIcon, groupsNow, lineStart, lineStartsOf, paint, pastMarks, picksAll, reveal, select, selectionIn, serialize, pointAt } from "./editable";
-import { backEdit, indentEdit, markEdit, type Edit, type Pairs } from "./edits";
+import { backwards, besideIcon, dropAt, groupsNow, lineStart, lineStartsOf, paint, pastMarks, picksAll, placeRect, reveal, select, selectionIn, serialize, pointAt } from "./editable";
+import { backEdit, carried, dropEdit, indentEdit, markEdit, type Edit, type Pairs } from "./edits";
 import { History, type EditHow, type Snap } from "./history";
 import { asItems, renumberEdit } from "./lists";
 import { MdMenu } from "./MdMenu";
@@ -79,6 +83,8 @@ export type Flavor = {
   pairs: Pairs;
   /** The place is in code: its `- ` and `> ` are letters. */
   code?: (text: string, pos: number) => boolean;
+  /** An address pasted over the words picked: what is written; null: it is pasted as any text. */
+  link?: (text: string, sel: [number, number], pasted: string) => Edit | null;
   /** What starts a line as a heading, list item or quote: a `line` format takes its place. */
   linePrefix?: RegExp;
 };
@@ -130,8 +136,8 @@ export const LiveText = forwardRef<
     placeholder?: string;
     autoFocus?: boolean;
     readOnly?: boolean;
-    /** Where a caret goes when the box is focused without one: "end" (default) or "start". */
-    focusAt?: "start" | "end";
+    /** Where a caret goes when the box is focused without one: "end" (default), "start" or a place in the text. */
+    focusAt?: "start" | "end" | number;
     className?: string;
     style?: CSSProperties;
     /** The editable element, for callers that need it (a drop target). */
@@ -140,14 +146,17 @@ export const LiveText = forwardRef<
 >(function LiveText(props, handle) {
   const own = useRef<HTMLDivElement>(null);
   const ref = props.boxRef ?? own;
-  const start = (v: string): [number, number] => (props.focusAt === "start" ? [0, 0] : [v.length, v.length]);
+  const start = (v: string): [number, number] => {
+    const at = props.focusAt === "start" ? 0 : typeof props.focusAt === "number" ? Math.min(props.focusAt, v.length) : v.length;
+    return [at, at];
+  };
   const doc = useRef<Snap>({ text: props.value, sel: start(props.value) });
   const [history] = useState(() => new History());
   const composing = useRef(false);
   /** The box shows text not read back yet (an IME composed it). */
   const dirty = useRef(false);
-  /** Waiting for the frame after an IME ended to read its text. */
-  const settling = useRef(false);
+  /** Waiting for the frame after an IME ended to read its text: calls that off. */
+  const settling = useRef<(() => void) | null>(null);
   /** An IME at work: the text and selection when it began, and what it has committed since (compositionend's data). */
   const ime = useRef<{ base: Snap; committed: string; dropped?: boolean } | null>(null);
   /** What the box shows: the text, each line's HTML and where each line starts. */
@@ -160,6 +169,7 @@ export const LiveText = forwardRef<
   /** Where the word begins that is being typed (the list is for it), and the one Esc put the list away for. */
   const word = useRef<number | null>(null);
   const [dismissed, setDismissed] = useState<number | null>(null);
+  const [, redo] = useReducer((n: number) => n + 1, 0);
   const hint = useRef<HTMLDivElement>(null);
   /** Where a key or a click meant the edge of a line's words, not a place in them. */
   const edge = useRef<"start" | "end" | null>(null);
@@ -263,6 +273,7 @@ export const LiveText = forwardRef<
     const el = ref.current;
     if (!el) return;
     if (composing.current) return void (dirty.current = true);
+    settling.current?.(); // (read now: not once more in the next frame, what is typed until then is read as typed)
     dirty.current = false;
     const text = serialize(el);
     const m = ime.current;
@@ -316,16 +327,17 @@ export const LiveText = forwardRef<
     composing.current = false;
     dirty.current = true;
     if (settling.current) return;
-    settling.current = true;
-    let done = false;
     const go = () => {
-      if (done) return;
-      done = true;
-      settling.current = false;
+      settling.current?.();
       if (!composing.current) sync();
     };
-    requestAnimationFrame(go);
-    window.setTimeout(go, 120);
+    const frame = requestAnimationFrame(go);
+    const later = window.setTimeout(go, 120);
+    settling.current = () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(later);
+      settling.current = null;
+    };
   };
 
   // first draw; a value set from outside (cleared after 记下, another note / work) starts afresh
@@ -333,7 +345,12 @@ export const LiveText = forwardRef<
     if (props.value === doc.current.text && ref.current?.childNodes.length) return;
     doc.current = { text: props.value, sel: start(props.value) };
     history.clear();
-    if (!composing.current) dirty.current = false;
+    word.current = null;
+    // what an IME left of the old text goes with it; what it is composing now is written in the new one when it ends
+    settling.current?.();
+    dirty.current = composing.current;
+    ime.current = composing.current ? { base: { ...doc.current }, committed: "" } : null;
+    if (composing.current) history.keyStart();
     draw(doc.current.sel);
   }, [props.value]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -383,7 +400,7 @@ export const LiveText = forwardRef<
     const el = ref.current;
     if (props.autoFocus && el) {
       el.focus();
-      const at = props.focusAt === "start" ? 0 : doc.current.text.length;
+      const [at] = start(doc.current.text);
       select(el, at, at, known());
       reveal(el, at, known());
     }
@@ -410,7 +427,10 @@ export const LiveText = forwardRef<
       if (s[0] !== doc.current.sel[0] || s[1] !== doc.current.sel[1]) history.moved();
       doc.current.sel = s;
       setCaret(s[0]);
-      if (word.current !== null && (s[0] !== s[1] || props.suggest?.at(doc.current.text, s[0])?.start !== word.current)) word.current = null;
+      if (word.current !== null && (s[0] !== s[1] || props.suggest?.at(doc.current.text, s[0])?.start !== word.current)) {
+        word.current = null;
+        redo(); // (the list goes, though the caret's place may be the same: ⇧→)
+      }
       if (pressing.current) return;
       const line = lineOf(doc.current.text, s[0]);
       // (first, so that a line it leaves or comes to keeps its nodes when drawn again: the caret its column, a selection its side)
@@ -605,10 +625,11 @@ export const LiveText = forwardRef<
       return;
     }
     const v = doc.current.text;
-    const [s, end] = selectionIn(e.currentTarget, known()) ?? doc.current.sel;
+    const [s, end] = reached(selectionIn(e.currentTarget, known()) ?? doc.current.sel);
     const ls = lineStart(v, s);
     const le = v.indexOf("\n", ls) < 0 ? v.length : v.indexOf("\n", ls);
-    const li = props.flavor.line?.(v.slice(ls, le)) ?? null;
+    const inCode = !!props.flavor.code?.(v, s); // (there `- ` and `> ` are letters)
+    const li = inCode ? null : (props.flavor.line?.(v.slice(ls, le)) ?? null);
     if (e.key === "Enter" && !e.metaKey) {
       e.preventDefault();
       if (li && s === end && !e.shiftKey && s - ls >= head(v.slice(ls, le))) {
@@ -618,7 +639,7 @@ export const LiveText = forwardRef<
       } else replace(s, end, "\n");
       return;
     }
-    if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey && props.flavor.line) {
+    if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey && props.flavor.line && !inCode) {
       const t = indentEdit(v, [s, end], e.shiftKey, (l) => {
         const x = props.flavor.line!(l);
         return x?.kind === "list" ? x.indent : null;
@@ -659,7 +680,10 @@ export const LiveText = forwardRef<
       case "insertFromYank": {
         e.preventDefault();
         const [s, end] = at();
-        replace(s, end, (e.dataTransfer?.getData("text/plain") ?? e.data ?? "").replace(/\r\n?/g, "\n"));
+        const text = (e.dataTransfer?.getData("text/plain") ?? e.data ?? "").replace(/\r\n?/g, "\n");
+        const link = s !== end && e.inputType === "insertFromPaste" ? props.flavor.link?.(doc.current.text, [s, end], text) : null;
+        if (link) put(link);
+        else replace(s, end, text);
         break;
       }
       case "insertText":
@@ -671,7 +695,7 @@ export const LiveText = forwardRef<
       case "deleteContentBackward": {
         const f = props.flavor;
         if (dirty.current || settling.current || (e.inputType === "insertText" && e.data === null)) break;
-        const [s, end] = selectionIn(el, known()) ?? doc.current.sel;
+        const [s, end] = reached(selectionIn(el, known()) ?? doc.current.sel);
         if (s !== end) {
           // over what is picked: on the text (the browser leaves the marks at its ends that don't show)
           e.preventDefault();
@@ -688,7 +712,7 @@ export const LiveText = forwardRef<
         break;
       }
       case "deleteByDrag":
-        e.preventDefault(); // a dragged piece is copied, not moved
+        e.preventDefault(); // dropped in another box: a copy (within this one: `onDrop`)
         break;
       case "historyUndo":
       case "historyRedo":
@@ -721,6 +745,70 @@ export const LiveText = forwardRef<
     if (cut) replace(s, end, "");
   };
 
+  // ---------- words dragged ----------
+
+  /** What is being dragged out of the box, good while its text is the same. */
+  const dragged = useRef<{ text: string; sel: [number, number]; words: string } | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const noBar = () => bar.current && (bar.current.style.display = "none");
+  const onDragStart = (e: DragEvent<HTMLDivElement>) => {
+    pressing.current = false; // (no pointerup comes)
+    if (composing.current) return e.preventDefault();
+    flush();
+    const sel = reached(selectionIn(e.currentTarget, known()) ?? [0, 0]);
+    if (props.readOnly || sel[0] === sel[1]) return;
+    const text = doc.current.text;
+    const words = carried(text, sel, props.flavor.pairs, marks(), props.flavor.code);
+    dragged.current = { text, sel, words };
+    e.dataTransfer.clearData(); // (what the page shows, its fonts and colours)
+    e.dataTransfer.setData("text/plain", words);
+    e.dataTransfer.effectAllowed = "copyMove";
+  };
+  useEffect(() => {
+    const end = () => ((dragged.current = null), noBar());
+    window.addEventListener("dragend", end);
+    return () => window.removeEventListener("dragend", end);
+  }, []);
+  /** Words (files are attachments/target.ts's). */
+  const takes = (e: DragEvent) => !props.readOnly && !e.dataTransfer.types.includes("Files") && (!!dragged.current || ["text/plain", "text/uri-list"].some((t) => e.dataTransfer.types.includes(t)));
+  /** ⌥ is held: the system then allows a copy only (the page isn't always told of the key). */
+  const copies = (e: DragEvent) => !dragged.current || e.altKey || e.dataTransfer.effectAllowed === "copy";
+  const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!takes(e)) return;
+    e.preventDefault();
+    const only = e.dataTransfer.effectAllowed;
+    e.dataTransfer.dropEffect = only === "link" || only === "move" ? only : copies(e) ? "copy" : "move";
+    const el = e.currentTarget;
+    const at = composing.current || dirty.current ? null : dropAt(el, e.clientX, e.clientY, known());
+    if (!bar.current || at === null) return;
+    const r = placeRect(el, at, known());
+    const box = el.parentElement!.getBoundingClientRect();
+    Object.assign(bar.current.style, { display: "", left: `${r.left - box.left - 1}px`, top: `${r.top - box.top}px`, height: `${r.bottom - r.top}px` });
+  };
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    const copy = copies(e);
+    const taken = takes(e);
+    const d = dragged.current;
+    dragged.current = null;
+    noBar();
+    if (!taken) return;
+    e.preventDefault();
+    if (composing.current) return;
+    flush();
+    const el = e.currentTarget;
+    const to = dropAt(el, e.clientX, e.clientY, known());
+    const v = doc.current.text;
+    const mine = d?.text === v ? d : null;
+    const words = mine ? "" : (e.dataTransfer.getData("text/plain") || e.dataTransfer.getData("text/uri-list")).replace(/\r\n?/g, "\n");
+    const edit = mine ? dropEdit(v, mine.sel, to, mine.words, copy) : words ? { from: to, to, text: words, sel: [to + words.length, to + words.length] as [number, number] } : null;
+    if (!edit) return;
+    el.focus();
+    edge.current = null;
+    history.moved();
+    doc.current.sel = mine ? mine.sel : [to, to]; // (⌘Z: what was picked is again)
+    put(edit);
+  };
+
   const host = listed ? (ref.current?.closest("dialog") ?? document.body) : null;
   return (
     <div className="relative">
@@ -746,10 +834,15 @@ export const LiveText = forwardRef<
         }}
         onBlur={() => {
           setFocused(false);
+          word.current = null; // (coming back isn't typing)
           flush();
           if (props.flavor.caretAware && drawnLine.current !== null) draw(undefined, false);
         }}
-        onPointerDown={() => (pressing.current = true)}
+        onPointerDown={() => ((pressing.current = true), (dragged.current = null))}
+        onDragStart={onDragStart}
+        onDragOver={onDragOver}
+        onDragLeave={noBar}
+        onDrop={onDrop}
         onContextMenu={(e) => {
           if (props.readOnly) return;
           e.preventDefault();
@@ -761,6 +854,7 @@ export const LiveText = forwardRef<
         style={props.style}
         className={`block w-full leading-relaxed break-words whitespace-pre-wrap outline-none ${props.className ?? ""}`}
       />
+      <div ref={bar} className="pointer-events-none absolute w-0.5 bg-[var(--color-pen)]" style={{ display: "none" }} />
       {!value && props.placeholder && <div ref={hint} className="pointer-events-none absolute top-0 left-0 leading-relaxed text-muted-foreground">{props.placeholder}</div>}
       {menu && (
         <MdMenu

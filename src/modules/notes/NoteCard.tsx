@@ -13,7 +13,7 @@ import { DISCARD, errorText, useConfirm, useToast } from "@/shared/feedback";
 import { Button } from "@/shared/ui";
 import { useNoteMutations, type Brief, type Note, type NoteTask } from "./api";
 import { LiteEditor } from "@/shared/editor/LiteEditor";
-import { NoteBody } from "./NoteBody";
+import { NoteBody, placeIn } from "./NoteBody";
 import { BacklinkFold } from "@/shared/links/LinkParts";
 import { Menu, type MenuAt, type MenuRow } from "@/app/Menu";
 import { useLeaveGuard } from "@/app/leave";
@@ -98,12 +98,12 @@ export function NoteCard(props: {
   const m = useNoteMutations();
   const toast = useToast();
   const [confirm, confirmDialog] = useConfirm();
-  const [draft, setDraft] = useState<{ content: string; refs: Brief[]; files: FileInfo[] } | null>(null);
+  const [draft, setDraft] = useState<{ content: string; refs: Brief[]; files: FileInfo[]; /** Where the caret starts. */ at?: number } | null>(null);
   const editing = draft !== null;
   const card = useRef<HTMLElement>(null);
   const dropping = useAttachTarget(card, (fs) => setDraft((d) => d && { ...d, files: withFiles(d.files, fs) }), (e) => toast(errorText(e), "error"), editing);
 
-  const startEdit = () => setDraft({ content: n.content, refs: n.refs, files: n.attachments });
+  const startEdit = (at?: number) => setDraft({ content: n.content, refs: n.refs, files: n.attachments, at });
   const ids = (bs: { id: number }[]) => bs.map((b) => b.id).join();
   const dirty = draft !== null && (draft.content !== n.content || ids(draft.refs) !== ids(n.refs) || ids(draft.files) !== ids(n.attachments));
   // leaving the page asks (app/leave.tsx); a filter, a search or another note opened asks in the page
@@ -167,7 +167,10 @@ export function NoteCard(props: {
       ref={card}
       onContextMenu={onMenu}
       onDoubleClick={(e) => {
-        if (!editing && !(e.target as HTMLElement).closest("button")) startEdit();
+        if (editing || (e.target as HTMLElement).closest("button")) return;
+        // the caret where it was clicked; beside the words of the note (its time, its files), at their end
+        const body = (e.target as HTMLElement).closest<HTMLElement>("[data-note-body]");
+        startEdit((body && placeIn(body, n.content, e.clientX, e.clientY)) ?? undefined);
       }}
       className={`group rounded-card border bg-card px-4 py-3 ${props.focused || dropping ? "ring-2 ring-ring" : ""}`}
     >
@@ -207,6 +210,7 @@ export function NoteCard(props: {
             tags={props.tags}
             links={{ except: ["notes", n.id] }}
             autoFocus
+            focusAt={draft.at}
             minRows={2}
           />
           <AttachmentStrip files={draft.files} onRemove={(id) => setDraft({ ...draft, files: draft.files.filter((f) => f.id !== id) })} />

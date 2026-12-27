@@ -25,22 +25,24 @@ export function excerpt(content: string): string {
   return [...s].length > 60 ? [...s].slice(0, 60).join("") + "…" : s;
 }
 
-function Inline(props: { line: string; onTag?: (tag: string) => void; thing: (target: string) => Thing | null | undefined }) {
+/** `at`: where the line's words start in the note; each piece says where it stands there (`placeIn`). */
+function Inline(props: { line: string; at: number; onTag?: (tag: string) => void; thing: (target: string) => Thing | null | undefined }) {
   const { line } = props;
   const spans = atoms(line);
   const marks = pairMarks(line, spans);
   const out: ReactNode[] = [];
   const on = { "**": false, "==": false, "++": false };
   let buf = "";
-  const style = (node: ReactNode, key: number) => {
+  let from = 0; // (where `buf` starts)
+  const style = (node: ReactNode, key: number, start: number, end?: number) => {
     let n = node;
     if (on["++"]) n = <u className="decoration-1 underline-offset-[3px]">{n}</u>;
     if (on["=="]) n = <mark className="rounded-[3px] bg-[var(--status-doing-bg)] px-0.5 text-foreground">{n}</mark>;
     if (on["**"]) n = <strong className="font-bold">{n}</strong>;
-    return <span key={key}>{n}</span>;
+    return <span key={key} data-at={props.at + start} data-to={end === undefined ? undefined : props.at + end}>{n}</span>;
   };
   const flush = () => {
-    if (buf) out.push(style(buf, out.length));
+    if (buf) out.push(style(buf, out.length, from));
     buf = "";
   };
   for (let i = 0; i < line.length; ) {
@@ -75,11 +77,14 @@ function Inline(props: { line: string; onTag?: (tag: string) => void; thing: (ta
             </button>
           ),
           out.length,
+          a.start,
+          a.end,
         ),
       );
       i = a.end;
       continue;
     }
+    if (!buf) from = i;
     buf += line[i];
     i++;
   }
@@ -87,15 +92,49 @@ function Inline(props: { line: string; onTag?: (tag: string) => void; thing: (ta
   return <>{out}</>;
 }
 
+/** The place in the note's text at a point of the window: in its words where they were clicked, beside a line's words that
+ *  line's end; null: none of its lines is there. `body`: what NoteBody drew. */
+export function placeIn(body: HTMLElement, content: string, x: number, y: number): number | null {
+  const lines = [...body.querySelectorAll<HTMLElement>(".lv-ln")];
+  const i = lines.findIndex((l) => y >= l.getBoundingClientRect().top && y <= l.getBoundingClientRect().bottom);
+  if (i < 0) return null;
+  const texts = content.split("\n");
+  const start = texts.slice(0, i).reduce((n, t) => n + t.length + 1, 0);
+  const pieces = [...lines[i].querySelectorAll<HTMLElement>("[data-at]")];
+  const r = document.caretRangeFromPoint(x, y);
+  if (!pieces.length || !r || !lines[i].contains(r.startContainer)) return start + texts[i].length;
+  let pos = Number(pieces[0].dataset.at);
+  for (const p of pieces) {
+    const at = Number(p.dataset.at);
+    const words = p.textContent!.length;
+    if (p.contains(r.startContainer)) {
+      if (p.dataset.to === undefined) return edge(at + (r.startContainer.nodeType === Node.TEXT_NODE ? r.startOffset : r.startOffset ? words : 0));
+      // (drawn as something else than what is written: before it or behind it)
+      const b = p.getBoundingClientRect();
+      return x > (b.left + b.right) / 2 ? edge(Number(p.dataset.to)) : at;
+    }
+    if (r.comparePoint(p, p.childNodes.length) >= 0) break;
+    pos = p.dataset.to === undefined ? at + words : Number(p.dataset.to);
+  }
+  return edge(pos);
+  /** Behind the line's last words: behind their marks too. */
+  function edge(p: number) {
+    return /^(?:\*\*|==|\+\+| )*$/.test(content.slice(p, start + texts[i].length)) ? start + texts[i].length : p;
+  }
+}
+
 const BULLETS = ["•", "◦", "▪"];
 
 /** Each line is a block, laid out as the box writing it (index.css .lv-ln). */
 export function NoteBody(props: { content: string; onTag?: (tag: string) => void }) {
+  let next = 0;
   const lines = props.content.split("\n");
   const thing = useLinkThings(props.content);
   return (
-    <div className="selectable leading-relaxed break-words">
+    <div data-note-body className="selectable leading-relaxed break-words">
       {lines.map((line, i) => {
+        const start = next;
+        next += line.length + 1;
         // as the box writing it (lite.ts, index.css .lv-ln): every line a whole line, a blank one too, a small gap after each
         if (!line.trim()) return <div key={i} className="lv-ln"><br /></div>;
         const li = LIST.exec(line);
@@ -105,7 +144,7 @@ export function NoteBody(props: { content: string; onTag?: (tag: string) => void
             <div key={i} className="lv-ln flex" style={{ paddingLeft: `${level * 1.25}em` }}>
               <span className="w-[1.25em] shrink-0 text-muted-foreground tabular-nums">{li[3] ? `${li[3]}.` : BULLETS[Math.min(level, 2)]}</span>
               <div className="min-w-0 flex-1">
-                <Inline line={li[5]} onTag={props.onTag} thing={thing} />
+                <Inline line={li[5]} at={start + line.length - li[5].length} onTag={props.onTag} thing={thing} />
               </div>
             </div>
           );
@@ -113,7 +152,7 @@ export function NoteBody(props: { content: string; onTag?: (tag: string) => void
         const indent = /^ */.exec(line)![0].length;
         return (
           <p key={i} className="lv-ln" style={indent ? { paddingLeft: `${Math.floor(indent / 2) * 1.25}em` } : undefined}>
-            <Inline line={line.trimStart()} onTag={props.onTag} thing={thing} />
+            <Inline line={line.trimStart()} at={start + line.length - line.trimStart().length} onTag={props.onTag} thing={thing} />
           </p>
         );
       })}

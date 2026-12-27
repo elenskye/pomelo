@@ -24,6 +24,7 @@ mod search;
 mod secure;
 mod settings;
 mod site;
+mod textdrop;
 mod transfer;
 mod tray;
 mod undo;
@@ -252,6 +253,9 @@ pub fn run() {
                 modules::articles::export::try_on_start(&handle, &app.state::<AppState>().paths.root);
             }
             native_editor::init(&handle);
+            if let Some(w) = app.get_webview_window("main") {
+                textdrop::init(&w);
+            }
             search::indexer::spawn(handle);
             Ok(())
         })

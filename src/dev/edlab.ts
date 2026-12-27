@@ -9,10 +9,12 @@
 //   table   见字如面画的表格：同一列各行的左右边逐像素对齐、记号和分隔行不露、不伸出正文；格里的换行、列宽；导出的 PDF、Word
 //   source  native/editor/corpus 的每一份样本：bear.ts 画出来的每一行读回来等于原文
 //   live    LiveText 本身：记号随光标露出和收起、拼字中按 ⌘Z、⌘A 全选（框的头尾是画出来的图标时）
-//   edit    ⌘B 这类、⌫、Tab 写什么（edits.ts，只算文字）：选区和光标处、再按一次取消、跨行、空格、记号中间
+//   edit    ⌘B 这类、⌫、Tab、拖动、网址粘在字上写什么（edits.ts、markdown.ts，只算文字）：选区和光标处、再按一次取消、跨行、空格、记号中间、
+//           套在别的记号里、词中间不能断的不动
 //   hand    LiveText 的手感：⌘← ⌘→ 和点行尾越过收起的记号、图标后面的光标、候选只为正在打的字出、占位字在拼字时让开、回车后光标在视野里、
-//           离开再回来停在原处
-//   ask     柚子的输入框（Composer.tsx）：有滚动条时垫在后面的底色和字一样宽、变窄了重新量高、Tab 选模板、点发送后还能接着写、
+//           离开再回来停在原处、拼字时外面换了内容、代码块里的回车和 Tab、记号前面回车、打字盖掉选中的（⌘A 也是）、拖动（⌥ 复制、别处拖来的）、网址粘在字上、点框里字下面的空处
+//   notes   念念不忘：双击笔记的每一个字，光标都落在那个字；双击空处在末尾；引用一条，光标进写新笔记的框
+//   ask     柚子的输入框（Composer.tsx）：空的时候 ↑ 找回上一个问题、有滚动条时垫在后面的底色和字一样宽、变窄了重新量高、Tab 选模板、点发送后还能接着写、
 //           换了对话才回来的失败不落进别的对话；每种写字的地方光标都是笔的颜色
 //   undo    LiveText 的撤销分段（history.ts）：纯逻辑拨时钟（60 字分段、标点、2 秒停顿、拼字时间不算、19+2、删除互换、移动光标、
 //           满 20 删除、撤销后再写、选区覆写、上限 1000）和真的 LiveText（合成输入 / 拼字 / ⌘Z / ⌘⇧Z / ⌘B / 标点 / 移动光标等）
@@ -22,15 +24,21 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { cellBreaks, cellSpans, drawDoc, type Look } from "@/modules/articles/bear";
 import { renderCode, renderMath } from "@/modules/articles/render";
-import { offsetOf, paint, picksAll, pointAt, select, selectionIn, serialize, lineStartsOf } from "@/shared/editor/editable";
+import { offsetOf, paint, picksAll, placeRect, pointAt, select, selectionIn, serialize, lineStartsOf } from "@/shared/editor/editable";
 import { History, HISTORY_LIMIT, type Snap } from "@/shared/editor/history";
 import { liteFlavor } from "@/shared/editor/lite";
 import { markdownFlavor } from "@/shared/editor/markdown";
-import { backEdit, indentEdit, markEdit } from "@/shared/editor/edits";
+import { backEdit, carried, dropEdit, indentEdit, markEdit } from "@/shared/editor/edits";
 import { asItems, renumberEdit } from "@/shared/editor/lists";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Composer } from "@/modules/youzi/Composer";
 import type { Template } from "@/modules/youzi/api";
+import { MemoryRouter } from "react-router";
+import { TabsProvider } from "@/app/tabs";
+import NotesPage from "@/modules/notes/NotesPage";
+import { NoteBody, placeIn } from "@/modules/notes/NoteBody";
+import { MdField } from "@/shared/editor/MdField";
+import { ToastProvider } from "@/shared/feedback";
 import { LiveText, type Flavor, type LiveTextHandle } from "@/shared/editor/LiveText";
 import { layout, titleIndex, wordBlocks } from "@/print/layout";
 import printCss from "@/print/print.css?inline";
@@ -710,6 +718,33 @@ const MARKING: [string, string, string, string][] = [
   ["在中间：分成两段", "**", "**粗|体**", "**粗**|**体**"],
   ["只选了空格不动", "**", "甲« »乙", "甲« »乙"],
 ];
+/** What is inside others' marks, words of Latin letters. */
+const INSIDE: Record<string, [string, string, string, string][]> = {
+  念念不忘: [
+    ["取消一截：里面的记号整个在外面切开", "**", "**==«a»== b**", "==«a»== **b**"],
+    ["取消中间一截", "**", "**a ==«b»== c**", "**a** ==«b»== **c**"],
+    ["词中间不能断的：光标处不动", "==", "==he|llo==", "==he|llo=="],
+    ["词中间不能断的：选一截不动", "==", "==«he»llo==", "==«he»llo=="],
+    ["词中间不能起的不动", "==", "he«ll»o", "he«ll»o"],
+    ["选到里面一半，把它包进来", "**", "==«a== b»", "**==«a== b»**"],
+  ],
+  写提示词: [
+    ["取消一截：里面的记号整个在外面切开", "**", "**_«a»_ b**", "_«a»_ **b**"],
+    ["取消中间一截", "**", "**a _«b»_ c**", "**a** _«b»_ **c**"],
+    ["取消的是行内代码", "**", "**`«a»` b**", "`«a»` **b**"],
+    ["从粗体中间选到外面：里外各一对", "~~", "**乙 «two** 丙 three» 戊", "**乙 ~~«two~~** ~~丙 three»~~ 戊"],
+    ["从外面选到粗体中间", "*", "甲 «one **乙» two**", "甲 *«one* ***乙»* two**"],
+    ["只取消里面的一半，不动", "**", "**_«a»b_ c**", "**_«a»b_ c**"],
+    ["斜体再加粗", "**", "*«hello»*", "_**«hello»**_"],
+    ["斜体再加粗，再取消", "**", "_**«hello»**_", "_«hello»_"],
+    ["粗体加斜体，再取消粗体", "**", "**_«hello»_**", "_«hello»_"],
+    ["词中间的斜体再加粗", "**", "he*«ll»*o", "he**_«ll»_**o"],
+    ["词中间的粗斜体取消粗体", "**", "he**_«ll»_**o", "he*«ll»*o"],
+    ["行内代码整个加粗", "**", "`«a»`", "**`«a»`**"],
+    ["词中间不能断的：光标处不动", "*", "*he|llo*", "*he|llo*"],
+    ["行内代码中间不动", "`", "`he|llo`", "`he|llo`"],
+  ],
+};
 const MARKING_OF: Record<string, [string, string, string, string][]> = {
   念念不忘: [["套在别的里面", "==", "**«甲»**", "**==«甲»==**"], ["取消外面那层", "**", "**==«甲»==**", "==«甲»=="]],
   写提示词: [["粗体里加斜体", "*", "**«粗»**", "**_«粗»_**"], ["标题记号不进去", "**", "«## 题目»", "## **«题目»**"], ["行内代码里不动", "**", "a `«co» de` b", "a `«co» de` b"]],
@@ -721,12 +756,50 @@ const BACK: [string, string, string | null][] = [
   ["字里：删一个字", "甲乙|", null],
   ["一对记号后面：删一个字", "**甲**|", null],
 ];
+const BACK_OF: Record<string, typeof BACK> = {
+  念念不忘: [["别的记号里空的一对", "**hello ==|==**", "**hello |**"]],
+  写提示词: [["别的记号里空的一对", "**hello `|`**", "**hello |**"], ["空的一对 _", "**_|_hello**", "**|hello**"], ["名字中间的 _ 不算", "a_|_b", null]],
+};
 const INDENT: [string, boolean, string, string | null][] = [
   ["选中的几项一起进", false, "- 甲\n- «乙\n- 丙»", "- 甲\n  - «乙\n  - 丙»"],
   ["一起退", true, "- 甲\n  - «乙\n    - 丙»", "- 甲\n- «乙\n  - 丙»"],
   ["缩进一格也退得掉", true, " - 甲|", "- 甲|"],
   ["选到下一行开头，下一行不动", false, "«- 甲\n»- 乙", "  «- 甲\n»- 乙"],
   ["没有列表项", false, "甲|", null],
+];
+/** [what, from, to (`^` where it is dropped), moved, copied with ⌥]; null: nothing happens. */
+const DRAGGING: [string, string, string | null, string | null][] = [
+  ["往后", "甲«乙丙»丁^", "甲丁«乙丙»", "甲乙丙丁«乙丙»"],
+  ["往前", "^甲«乙丙»丁", "«乙丙»甲丁", "«乙丙»甲乙丙丁"],
+  ["落在自己中间", "甲«乙^丙»丁", null, null],
+  ["落在自己边上", "甲«乙丙^»丁", null, "甲乙丙«乙丙»丁"],
+  ["半截粗体：带着记号走", "**乙«丙** 丁»\n尾^", "**乙\n尾«**丙** 丁»", "**乙丙** 丁\n尾«**丙** 丁»"],
+  ["到粗体中间为止", "«甲 **乙»丙**^", "丙**«甲 **乙**»", "甲 **乙丙**«甲 **乙**»"],
+  ["同一段粗体里：只有字", "**甲«乙»丙**^", "**甲丙**«乙»", "**甲乙丙**«乙»"],
+  ["整行", "«- 甲\n»- 乙\n^", "- 乙\n«- 甲\n»", "- 甲\n- 乙\n«- 甲\n»"],
+];
+const DRAGGING_OF: Record<string, typeof DRAGGING> = {
+  写提示词: [
+    ["半截链接：带着地址走", "«甲 [乙»丙](https://a.b)^", "丙](https://a.b)«甲 [乙](https://a.b)»", null],
+    ["代码块里的记号是字", "```\n**a«b** c»\n```\n^", "```\n**a\n```\n«b** c»", null],
+  ],
+};
+/** [what, from, the address pasted, to]; null: pasted as any text. */
+const LINKING: [string, string, string, string | null][] = [
+  ["选中的字变成链接", "看«这里»吧", "https://a.com/x", "看[这里](https://a.com/x)|吧"],
+  ["前后的空格和换行不算", "看« 这里 »吧", " https://a.com/x\n", "看 [这里](https://a.com/x)| 吧"],
+  ["地址里的括号换写法", "«字»", "https://a.com/a_(b)", "[字](https://a.com/a_%28b%29)|"],
+  ["粗体里", "**«字»**", "https://a.com", "**[字](https://a.com)|**"],
+  ["连记号一起", "«**字**»", "https://a.com", "[**字**](https://a.com)|"],
+  ["选中的就是网址", "«https://b.com»", "https://a.com", null],
+  ["跨行", "«甲\n乙»", "https://a.com", null],
+  ["代码块里", "```\n«甲»\n```", "https://a.com", null],
+  ["行内代码里", "`a «b» c`", "https://a.com", null],
+  ["已经是链接的字", "[a «b»](https://b.com)", "https://a.com", null],
+  ["字里有方括号", "«a]b»", "https://a.com", null],
+  ["不只是网址", "«甲»", "看 https://a.com", null],
+  ["不是网址", "«甲»", "ftp://a.com", null],
+  ["只选了空格", "甲« »乙", "https://a.com", null],
 ];
 
 function editUnits(check: Check) {
@@ -738,9 +811,17 @@ function editUnits(check: Check) {
       const e = act(text, sel);
       return e ? selOut(text.slice(0, e.from) + e.text + text.slice(e.to), e.sel) : null;
     };
-    for (const [what, mark, from, to] of [...MARKING, ...(MARKING_OF[name] ?? [])]) check(`${name} · ${mark} ${what}`, put(from, (t, sel) => markEdit(t, sel, mark, flavor.pairs, marks, head)) ?? from, to);
-    for (const [what, from, to] of BACK) check(`${name} · ⌫ ${what}`, put(from, (t, [at]) => backEdit(t, at, flavor.line!, head, flavor.pairs, marks)), to);
+    for (const [what, mark, from, to] of [...MARKING, ...(MARKING_OF[name] ?? []), ...INSIDE[name]]) check(`${name} · ${mark} ${what}`, put(from, (t, sel) => markEdit(t, sel, mark, flavor.pairs, marks, head)) ?? from, to);
+    for (const [what, from, to] of [...BACK, ...BACK_OF[name]]) check(`${name} · ⌫ ${what}`, put(from, (t, [at]) => backEdit(t, at, flavor.line!, head, flavor.pairs, marks)), to);
     for (const [what, out, from, to] of INDENT) check(`${name} · Tab ${what}`, put(from, (t, sel) => indentEdit(t, sel, out, (l) => { const x = flavor.line!(l); return x?.kind === "list" ? x.indent : null; })), to);
+    for (const [what, from, moved, copied] of [...DRAGGING, ...(DRAGGING_OF[name] ?? [])])
+      for (const [copy, to] of [[false, moved], [true, copied]] as const) {
+        if (DRAGGING_OF[name]?.some((x) => x[0] === what) && copy) continue;
+        const at = from.replace(/[«»]/g, "").indexOf("^");
+        check(`${name} · 拖动${copy ? "（⌥）" : ""} ${what}`, put(from.replace("^", ""), (t, sel) => dropEdit(t, sel, at, carried(t, sel, flavor.pairs, marks, flavor.code), copy)), to);
+      }
+    if (name === "念念不忘") check(`${name} · 没有链接的写法：网址照常粘`, !flavor.link, true);
+    else for (const [what, from, url, to] of LINKING) check(`${name} · 网址粘在字上 ${what}`, put(from, (t, sel) => flavor.link!(t, sel, url)), to);
   }
 }
 
@@ -752,7 +833,7 @@ async function handLive(check: Check) {
   document.body.appendChild(host);
   const root = createRoot(host);
   const ref = createRef<LiveTextHandle>();
-  const frame = () => new Promise((r) => setTimeout(r, 40)); // (WebKit tells of a moved selection a little later)
+  const frame = (ms = 40) => new Promise((r) => setTimeout(r, ms)); // (WebKit tells of a moved selection a little later)
   const box = () => host.querySelector<HTMLElement>("[contenteditable]")!;
   const key = (k: string, mods: { shiftKey?: boolean; metaKey?: boolean } = {}) => box().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...mods }));
   const listed = () => !!document.querySelector("[role=listbox]");
@@ -813,6 +894,97 @@ async function handLive(check: Check) {
       ref.current!.edit(4, 4, " #", [6, 6]);
       await frame();
       check(`${name} · Esc 后另一个词照样出`, listed(), true);
+      await mount("看 #x", 3);
+      ref.current!.edit(3, 4, "旅", [4, 4]);
+      await frame();
+      const open = listed();
+      select(box(), 4, 4);
+      window.getSelection()!.setBaseAndExtent(...pointAt(box(), 4), ...pointAt(box(), 3));
+      await frame();
+      check(`${name} · 选上字候选就收起`, [open, listed()], [true, false]);
+      await mount("看 #x 字", 3);
+      ref.current!.edit(3, 4, "旅", [4, 4]);
+      await frame();
+      ref.current!.select(4, 6); // (the caret's place the same: ⇧→)
+      await frame();
+      check(`${name} · ⇧→ 候选就收起`, listed(), false);
+      await mount("看 #x", 3);
+      ref.current!.edit(3, 4, "旅", [4, 4]);
+      await frame();
+      box().blur();
+      await frame();
+      box().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      box().focus();
+      select(box(), 4, 4);
+      await frame();
+      box().dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      await frame();
+      check(`${name} · 离开再点回来不出候选`, listed(), false);
+      // a value from outside while an input method is at work, or its words not read yet
+      const compose = (word: string, end = true) => {
+        box().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+        const at = window.getSelection()!.getRangeAt(0);
+        const typed = document.createTextNode(word);
+        at.insertNode(typed);
+        window.getSelection()!.collapse(typed, word.length);
+        box().dispatchEvent(new InputEvent("input", { inputType: "insertCompositionText", data: word, bubbles: true }));
+        if (end) box().dispatchEvent(new CompositionEvent("compositionend", { data: word, bubbles: true }));
+      };
+      const told: string[] = [];
+      const given = async (value: string, key: string) => {
+        flushSync(() => root.render(createElement(LiveText, { key, ref, value, onChange: (v: string) => void told.push(v), flavor, label: "edlab-given" })));
+      };
+      await given("旧的", `given${name}`);
+      ref.current!.select(2);
+      await frame();
+      compose("字");
+      await given("新的", `given${name}`);
+      await frame(200);
+      check(`${name} · 刚拼完，外面换了内容：旧的不写回来`, [ref.current!.text(), serialize(box()), told], ["新的", "新的", []]);
+      ref.current!.select(2);
+      await frame();
+      compose("字", false);
+      await given("换了", `given${name}`);
+      check(`${name} · 正在拼，外面换了内容：框里先不动`, serialize(box()), "新的字");
+      box().dispatchEvent(new CompositionEvent("compositionend", { data: "字", bubbles: true }));
+      await frame(200);
+      check(`${name} · 拼完写进新的内容`, [ref.current!.text(), serialize(box())], ["换了字", "换了字"]);
+      // composed, a key and a letter at once, composing again: nothing lost
+      await mount("", 0);
+      compose("你");
+      key("ArrowRight");
+      const here = window.getSelection()!.getRangeAt(0);
+      const letter = document.createTextNode("a");
+      here.insertNode(letter);
+      window.getSelection()!.collapse(letter, 1);
+      box().dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "a", bubbles: true }));
+      compose("好");
+      await frame(200);
+      check(`${name} · 拼完马上打字又拼：一个不丢`, [ref.current!.text(), serialize(box())], ["你a好", "你a好"]);
+      // ⌘A and at once a key
+      for (const [what, act, want] of [
+        ["⌫", () => box().dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true })), ""],
+        ["打字", () => box().dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "字", bubbles: true, cancelable: true })), "字"],
+        ["回车", () => key("Enter"), "\n"],
+      ] as [string, () => void, string][]) {
+        await mount(":pm-star: 中 **尾**", 0);
+        document.execCommand("selectAll");
+        act();
+        await frame();
+        check(`${name} · 头尾是图标和收起的记号，⌘A 后马上${what}`, ref.current!.text(), want);
+      }
+      // in a code fence `- ` is two letters
+      if (flavor.code) {
+        await mount("```\n- a\n```", 7);
+        key("Enter");
+        await frame();
+        check(`${name} · 代码块里回车不续列表`, state(), "```\n- a\n|\n```");
+        await mount("```\n- a\n```", 7);
+        key("Tab");
+        await frame();
+        check(`${name} · 代码块里 Tab 不缩进列表`, ref.current!.text(), "```\n- a\n```");
+        check(`${name} · 代码块的头尾两行都算在里面`, [0, 3, 4, 8, 11, 12].map((at) => flavor.code!("```\n- a\n```\n字", at)), [true, true, true, true, true, false]);
+      }
       // the placeholder makes way for what is being composed
       await mount("", 0, { placeholder: "占位" });
       const hint = () => [...host.querySelectorAll<HTMLElement>("div")].find((d) => d.textContent === "占位" && !d.children.length)?.style.visibility;
@@ -852,7 +1024,187 @@ async function handLive(check: Check) {
       ref.current!.focus();
       await frame();
       check(`${name} · 离开再回来停在原处`, state(), "第一行\n第|二行");
+      // ↩ before an item's marker: a blank line above, no second item
+      await mount("- 甲\n- 乙", 4);
+      key("Enter");
+      await frame();
+      check(`${name} · 记号前面回车`, state(), "- 甲\n\n|- 乙");
+      // over what is picked, what doesn't show at its ends too: one step
+      const over = async (what: string, text: string, sel: [number, number] | null, inputType: string, data: string | null, want: string) => {
+        await mount(text, 0);
+        if (sel) ref.current!.select(...sel);
+        else window.getSelection()!.selectAllChildren(box());
+        await frame();
+        const e = new InputEvent("beforeinput", { inputType, data, bubbles: true, cancelable: true });
+        box().dispatchEvent(e);
+        await frame();
+        check(`${name} · ${what}`, [state(), e.defaultPrevented], [want, true]);
+        key("z", { metaKey: true });
+        check(`${name} · ${what} · ⌘Z 一步`, ref.current!.text(), text);
+      };
+      await over("打字盖掉选中的", "甲 **乙丙** 丁", [2, 8], "insertText", "字", "甲 字| 丁");
+      await over("打字盖掉几行", "甲**乙**\n丙\n丁", [1, 9], "insertText", "字", "甲字|丁");
+      await over("⌘A 后打字", "**头** 中 **尾**\n:pm-star:", null, "insertText", "字", "字|");
+      await over("⌘A 后删除", "**头** 中 **尾**\n:pm-star:", null, "deleteContentBackward", null, "|");
+      // dragged: within the box a move, ⌥ a copy; from elsewhere a copy
+      const spot = (at: number) => {
+        const b = placeRect(box(), at);
+        return { clientX: b.left, clientY: (b.top + b.bottom) / 2 };
+      };
+      const drag = (type: string, at: number, more: object = {}) => {
+        const e = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: new DataTransfer(), ...spot(at), ...more });
+        (box().firstElementChild ?? box()).dispatchEvent(e);
+        return e;
+      };
+      const bar = () => [...box().parentElement!.children].some((c) => c !== box() && c.getAttribute("style")?.includes("height") && getComputedStyle(c).display !== "none");
+      const dragged = async (what: string, from: string, to: number, more: object, want: string, undone?: string) => {
+        const [text, sel] = selIn(from);
+        await mount(text, 0);
+        ref.current!.select(...sel);
+        await frame();
+        drag("dragstart", sel[0]);
+        const over = drag("dragover", to, more);
+        const shown = bar();
+        const drop = drag("drop", to, more);
+        await frame();
+        check(`${name} · ${what}`, [state(), over.defaultPrevented, shown, drop.defaultPrevented, bar()], [want, true, true, true, false]);
+        key("z", { metaKey: true });
+        await frame();
+        check(`${name} · ${what} · ⌘Z 一步`, state(), undone ?? from);
+      };
+      await dragged("拖动选中的字", "甲«乙丙»丁\n戊", 6, {}, "甲丁\n戊«乙丙»");
+      await dragged("按 ⌥ 拖是复制", "甲«乙丙»丁\n戊", 6, { altKey: true }, "甲乙丙丁\n戊«乙丙»");
+      await dragged("拖走一项，编号跟着", "«1. 甲\n»2. 乙\n3. 丙\n尾", 15, {}, "2. 乙\n3. 丙\n«4. 甲\n»尾");
+      await dragged("拖到行尾收起的记号外面", "«甲»乙\n**丙**", 6, {}, "乙\n**丙**«甲»");
+      await mount("甲乙", 0);
+      ref.current!.select(0, 2);
+      await frame();
+      drag("dragstart", 0);
+      drag("drop", 1);
+      await frame();
+      check(`${name} · 拖到自己里面：什么都不变`, state(), "«甲乙»");
+      await mount("甲乙\n丙", 0);
+      const other = new DataTransfer();
+      other.setData("text/plain", "外\r\n来");
+      drag("dragover", 1, { dataTransfer: other });
+      drag("drop", 1, { dataTransfer: other });
+      await frame();
+      check(`${name} · 别处拖来的：写在落下的地方`, state(), other.types.includes("text/plain") && other.getData("text/plain") ? "甲外\n来|乙\n丙" : state());
+      // (an attachment is taken elsewhere)
+      await mount("甲", 1);
+      const file = new DataTransfer();
+      file.items.add(new File(["x"], "a.txt"));
+      drag("dragover", 0, { dataTransfer: file });
+      drag("drop", 0, { dataTransfer: file });
+      check(`${name} · 拖来的文件不归它管`, [state(), bar()], ["甲|", false]);
+      if (flavor.link) {
+        await mount("看这里吧", 0);
+        ref.current!.select(1, 3);
+        await frame();
+        box().dispatchEvent(new InputEvent("beforeinput", { inputType: "insertFromPaste", data: "https://a.com/x", bubbles: true, cancelable: true }));
+        await frame();
+        check(`${name} · 网址粘在字上`, state(), "看[这里](https://a.com/x)|吧");
+        key("z", { metaKey: true });
+        await frame();
+        check(`${name} · 网址粘在字上 · ⌘Z 一步`, state(), "看«这里»吧");
+      }
     }
+    // the empty room under the words of a prompt's box
+    flushSync(() => root.render(createElement(MdField, { key: "field", value: "一\n二", onChange: () => {}, label: "edlab-field", rows: 8 })));
+    const room = box().closest<HTMLElement>(".overflow-y-auto")!;
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    room.dispatchEvent(press);
+    await frame();
+    check("写提示词的框 · 点字下面的空处：光标在末尾", [document.activeElement === box(), selectionIn(box()), press.defaultPrevented], [true, [3, 3], true]);
+  } finally {
+    root.unmount();
+    host.remove();
+  }
+}
+
+// ---------- 念念不忘: a note edited where it was double-clicked, quoted ----------
+
+async function notesLive(check: Check) {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:0;top:0;width:420px;height:700px;z-index:99999;background:var(--background)";
+  document.body.appendChild(host);
+  let root = createRoot(host);
+  const frame = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+  try {
+    // every letter drawn, clicked on its left half: that letter's place in the text
+    const text = "甲 **粗的** ==亮== ++线++ **==又粗又亮==** #标签/子 https://example.com/x 完\n\n- 列表 **项** 尾\n  - 里面一层，写得长一点，长到这一行放不下，折到下一行去\n12. 编号\n  缩进 :pm-star: 图标\n**一行都粗**";
+    flushSync(() => root.render(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(NoteBody, { content: text }))));
+    await frame();
+    const body = host.querySelector<HTMLElement>("[data-note-body]")!;
+    const lines = [...body.querySelectorAll<HTMLElement>(".lv-ln")];
+    const wrong: string[] = [];
+    let seen = 0;
+    for (const piece of body.querySelectorAll<HTMLElement>("[data-at]:not([data-to])")) {
+      const w = document.createTreeWalker(piece, NodeFilter.SHOW_TEXT);
+      for (let t = w.nextNode() as Text | null; t; t = w.nextNode() as Text | null)
+        for (let i = 0; i < t.data.length; i++) {
+          const r = document.createRange();
+          r.setStart(t, i);
+          r.setEnd(t, i + 1);
+          const b = r.getClientRects()[0];
+          if (!b?.width || !t.data[i].trim()) continue;
+          seen++;
+          const at = placeIn(body, text, b.left + b.width * 0.25, (b.top + b.bottom) / 2);
+          const want = Number(piece.dataset.at) + i;
+          if (at !== want || text[want] !== t.data[i]) wrong.push(`${t.data[i]}：${at}，应该是 ${want}`);
+        }
+    }
+    check("双击的字在原文里的位置，个个对", [seen > 40, wrong], [true, []]);
+    const starts = lineStartsOf(text);
+    const end = (i: number) => starts[i] + text.split("\n")[i].length;
+    check("一行字的右边：那一行的末尾，在记号外面", lines.map((l, i) => placeIn(body, text, 419, l.getBoundingClientRect().bottom - 6) === end(i)), lines.map(() => true));
+    const icon = body.querySelector<HTMLElement>("[data-to] svg")!.closest<HTMLElement>("[data-to]")!;
+    const ib = icon.getBoundingClientRect();
+    check("图标的左半、右半：它前面、后面", [0.2, 0.8].map((k) => placeIn(body, text, ib.left + ib.width * k, (ib.top + ib.bottom) / 2)), [Number(icon.dataset.at), Number(icon.dataset.to)]);
+    check("字的外面：没有位置", placeIn(body, text, 100, body.getBoundingClientRect().bottom + 40), null);
+    root.unmount();
+
+    // the page itself, with the made-up notes
+    root = createRoot(host);
+    host.style.width = "900px";
+    flushSync(() => root.render(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(ToastProvider, null, createElement(MemoryRouter, null, createElement(TabsProvider, null, createElement(NotesPage)))))));
+    for (let i = 0; i < 50 && !host.querySelector("article [data-note-body]"); i++) await frame();
+    const cards = () => [...host.querySelectorAll<HTMLElement>("article")];
+    const twice = async (card: HTMLElement, on: Element, x: number, y: number) => {
+      // (a double-click has picked the word by then)
+      const s = window.getSelection()!;
+      s.selectAllChildren(on);
+      on.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+      await frame(80);
+      const el = card.querySelector<HTMLElement>("[contenteditable]");
+      const got = el && document.activeElement === el ? [selectionIn(el), serialize(el)] : null;
+      card.querySelector("[contenteditable]")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await frame(80);
+      return got as [[number, number], string] | null;
+    };
+    const card = cards()[1];
+    const last = [...card.querySelectorAll<HTMLElement>("[data-at]:not([data-to])")].pop()!;
+    const t = document.createTreeWalker(last, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    const r = document.createRange();
+    r.setStart(t, 2);
+    r.setEnd(t, 3);
+    const b = r.getBoundingClientRect();
+    const [ch, want] = [t.data[2], Number(last.dataset.at) + 2];
+    const hit = await twice(card, last, b.left + 2, (b.top + b.bottom) / 2);
+    check("双击一个字：光标在它前面，什么也没选着", [hit?.[0], hit?.[1][want]], [[want, want], ch]);
+    const time = await twice(card, card.querySelector("time")!, 0, 0);
+    check("双击没有字的地方：光标在末尾", time?.[0], time && [time[1].length, time[1].length]);
+    // 引用: in the box for a new note, at the end of what is there
+    const wrote = host.querySelector<HTMLElement>("[contenteditable]")!;
+    wrote.closest("section")!.scrollTop = 300;
+    window.getSelection()!.removeAllRanges();
+    card.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
+    await frame(80);
+    const row = [...document.querySelectorAll<HTMLElement>("button, [role=menuitem]")].find((x) => x.textContent?.trim() === "引用");
+    row?.click();
+    for (let i = 0; i < 40 && wrote.closest("section")!.scrollTop; i++) await frame();
+    const len = serialize(wrote).length;
+    check("引用一条：光标进写新笔记的框，框在视野里", [!!row, document.activeElement === wrote, selectionIn(wrote), wrote.closest("section")!.scrollTop], [true, true, [len, len], 0]);
   } finally {
     root.unmount();
     host.remove();
@@ -877,11 +1229,36 @@ async function askLive(check: Check) {
   };
   const templates = [{ id: 1, title: "润色", body: "润色：{{内容}}", category: "", pinned: true, lastUsedAt: null }] as unknown as Template[];
   let answer: (ok: boolean) => void = () => {};
-  const show = async (key: string) => {
-    flushSync(() => root.render(createElement(QueryClientProvider, { client: qc }, createElement(Composer, { draftKey: `edlab:${key}`, busy: false, templates, onManageTemplates: () => {}, onSend: () => new Promise<boolean>((r) => (answer = r)), onStop: () => {} }))));
+  const show = async (key: string, more: object = {}) => {
+    flushSync(() => root.render(createElement(QueryClientProvider, { client: qc }, createElement(Composer, { draftKey: `edlab:${key}`, busy: false, last: "", templates, onManageTemplates: () => {}, onSend: () => new Promise<boolean>((r) => (answer = r)), onStop: () => {}, ...more }))));
     await frame();
   };
+  const up = async (more: object = {}) => {
+    const e = new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true, ...more });
+    area().dispatchEvent(e);
+    await frame();
+    return [area().value, area().selectionStart, e.defaultPrevented];
+  };
   try {
+    // ↑ in an empty box: the question asked last
+    await show("up", { last: "上一个\n问题 {{甲}}" });
+    area().focus();
+    check("空着按 ↑：上一个问题回来，光标在末尾", await up(), ["上一个\n问题 {{甲}}", 12, true]);
+    check("再按 ↑ 是普通的方向键", (await up())[2], false);
+    document.execCommand("undo");
+    await frame();
+    check("⌘Z 收回去", area().value, "");
+    for (const [what, more] of [["拼字中", { isComposing: true }], ["带 ⇧", { shiftKey: true }], ["带 ⌘", { metaKey: true }]] as const) check(`${what}按 ↑ 不动`, await up(more), ["", 0, false]);
+    type("草稿");
+    check("写着草稿按 ↑ 不盖掉", await up(), ["草稿", 2, false]);
+    type("/");
+    await frame();
+    check("「/」菜单开着按 ↑ 归菜单", (await up())[0], "/");
+    type("");
+    await show("up", { last: "问过", allowEmpty: true });
+    check("带着附件按 ↑ 不动", await up(), ["", 0, false]);
+    await show("up", { last: "" });
+    check("没问过按 ↑ 不动", await up(), ["", 0, false]);
     await show("a");
     area().focus();
     type(`{{甲}} ${"很长的一段话".repeat(80)}`);
@@ -1603,6 +1980,11 @@ export async function runEdLab(port: string): Promise<LabResult> {
     if (JSON.stringify(got) !== JSON.stringify(want)) fail("ask", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);
   };
   await askLive(acheck);
+  const ncheck: Check = (what, got, want) => {
+    count("notes");
+    if (JSON.stringify(got) !== JSON.stringify(want)) fail("notes", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);
+  };
+  await notesLive(ncheck);
   const ucheck: Check = (what, got, want) => {
     count("undo");
     if (JSON.stringify(got) !== JSON.stringify(want)) fail("undo", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);

@@ -32,6 +32,7 @@ import TodoPage from "@/modules/todo/TodoPage";
 import SettingsPage from "@/settings/SettingsPage";
 import { startAppearance } from "@/shared/appearance";
 import { startHand } from "@/shared/hand";
+import { startTextDrop } from "@/shared/textdrop";
 import { startTips } from "@/shared/tips";
 import { ToastProvider } from "@/shared/feedback";
 import { Oops } from "@/shared/Oops";
@@ -85,6 +86,7 @@ startAppearance();
 // the hand-drawn frames, lines and controls (data-hand), painted as they appear
 startHand();
 startTips();
+startTextDrop();
 // WebKit's own right-click menu (Back, Reload) means nothing in the app: only text being written or picked keeps it
 // (cut, copy, paste, look up); places with a menu of their own already took the event
 window.addEventListener("contextmenu", (e) => {

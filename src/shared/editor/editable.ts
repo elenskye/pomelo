@@ -231,18 +231,46 @@ export function pastMarks(root: HTMLElement, pos: number, fwd: boolean, starts: 
   return pos;
 }
 
-/** Scrolls what the box is in (and the box itself) so that its caret shows, a little of what is next to it too: a place set by
- * a script (↩, paste, ⌘Z, the focus) isn't brought into view by the browser as one typed is. */
-export function reveal(root: HTMLElement, pos: number, starts?: number[]) {
+/** Where a caret at `pos` stands. */
+export function placeRect(root: HTMLElement, pos: number, starts?: number[]): { left: number; top: number; bottom: number } {
   const [node, offset] = pointAt(root, pos, starts);
   const r = document.createRange();
   r.setStart(node, offset);
+  const c = r.getClientRects()[0];
+  if (c) return c;
+  // (an empty line, a place beside an icon have no rect of their own: the line's, at what is before the place)
   let line: Node | null = node;
   while (line && line.parentNode !== root && line !== root) line = line.parentNode;
   const own = (line instanceof HTMLElement ? line : root).getBoundingClientRect();
-  // (an empty line, a place beside an icon have no rect of their own: the line's)
-  const c = r.getClientRects()[0] ?? { top: own.top, bottom: Math.min(own.bottom, own.top + 32) };
-  let [top, bottom] = [c.top, c.bottom];
+  const before = node.nodeType === Node.ELEMENT_NODE && offset > 0 ? node.childNodes[offset - 1] : null;
+  const near = before instanceof Element ? before.getBoundingClientRect() : null;
+  return { left: near?.width ? near.right : own.left, top: near?.height ? near.top : own.top, bottom: near?.height ? near.bottom : Math.min(own.bottom, own.top + 32) };
+}
+
+/** The place in the text at a point of the window: beside a drawn unit, not in it; at a line's edge outside the marks not shown. */
+export function dropAt(root: HTMLElement, x: number, y: number, starts?: number[]): number {
+  const text = serialize(root);
+  const r = document.caretRangeFromPoint(x, y);
+  const n = r?.startContainer;
+  if (!r || !n || !root.contains(n)) return y < root.getBoundingClientRect().top ? 0 : text.length;
+  const unit = (n instanceof Element ? n : n.parentElement)?.closest<HTMLElement>('[contenteditable="false"]');
+  let pos: number;
+  if (unit && root.contains(unit)) {
+    const b = unit.getBoundingClientRect();
+    const i = Array.prototype.indexOf.call(unit.parentNode!.childNodes, unit);
+    pos = offsetOf(root, unit.parentNode!, i + (x > (b.left + b.right) / 2 ? 1 : 0), starts);
+  } else pos = offsetOf(root, n, r.startOffset, starts);
+  const st = starts ?? lineStartsOf(text);
+  const end = pastMarks(root, pos, true, st, () => true);
+  if (end === text.length || text[end] === "\n") return end;
+  const first = pastMarks(root, pos, false, st, () => true);
+  return first === 0 || text[first - 1] === "\n" ? first : pos;
+}
+
+/** Scrolls what the box is in (and the box itself) so that its caret shows, a little of what is next to it too: a place set by
+ * a script (↩, paste, ⌘Z, the focus) isn't brought into view by the browser as one typed is. */
+export function reveal(root: HTMLElement, pos: number, starts?: number[]) {
+  let { top, bottom } = placeRect(root, pos, starts);
   for (let e: HTMLElement | null = root; e && e !== document.body; e = e.parentElement) {
     if (e.scrollHeight <= e.clientHeight || !/auto|scroll/.test(getComputedStyle(e).overflowY)) continue;
     const box = e.getBoundingClientRect();

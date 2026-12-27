@@ -1,13 +1,14 @@
 // Markdown on the shared live editor (LiveText: the text is the model, one block per line, marks kept and dimmed):
 // headings, quotes, lists, rules, code fences, tables and Markdoc tags by line; **bold**, *italic*, `code`, ~~del~~,
 // [links](…) inline; a line that is only an image can show the picture under it (not part of the text). ↩ continues
-// a list or quote, Tab / ⇧Tab indent a list item, ⌘B / ⌘I bold / italic. Used by 呦呦漫游's body (MdEditor) and
+// a list or quote, Tab / ⇧Tab indent a list item, ⌘B / ⌘I bold / italic, an address
+// pasted over words makes them a link. Used by 呦呦漫游's body (MdEditor) and
 // every box where I write a prompt (MdField). Laid out as 见字如面 (index.css .lv-ln: every line a whole line, a blank one
 // too, the same small gap after each; code and tables tight); an inline construct's marks show only while the caret is
 // in it or next to it (`.fx.on`), a heading's `#` and a quote's `>` only on the caret's line (`.md-blk`).
-import { endsIn, fxGroup, NO_ENDS, showGroups, type Ends } from "./editable";
+import { endsIn, fxGroup, lineStart, NO_ENDS, showGroups, type Ends } from "./editable";
 import { iconHtml, roomAfter } from "./inlineIcon";
-import type { Pair } from "./edits";
+import type { Edit, Pair } from "./edits";
 import { nextMarker } from "./lists";
 import type { Flavor, Format } from "./LiveText";
 
@@ -77,10 +78,28 @@ function pairsIn(line: string, mark: string, at = 0): Pair[] {
   return out;
 }
 
+/** An address pasted over the words picked: `[words](address)`, the caret behind it. null: it is none (one http(s) address and
+ *  nothing else), or they can't be a link's (several lines, an address themselves, in code, what wouldn't read back as one). */
+function linkOver(text: string, [s, e]: [number, number], pasted: string): Edit | null {
+  const url = pasted.trim();
+  const picked = text.slice(s, e);
+  const words = picked.trim();
+  if (!/^https?:\/\/\S+$/i.test(url) || !words || picked.includes("\n") || /https?:\/\/|www\./i.test(words) || inCode(text, s)) return null;
+  const to = url.replace(/[()<>"`|\\]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  const from = s + picked.indexOf(words);
+  const out = `[${words}](${to})`;
+  const end = from + words.length;
+  const ls = lineStart(text, from);
+  const le = text.indexOf("\n", from) < 0 ? text.length : text.indexOf("\n", from);
+  if (!pairsIn(text.slice(ls, from) + out + text.slice(end, le), "").some(([a, b]) => a === from - ls && b === from - ls + out.length)) return null;
+  return { from, to: end, text: out, sel: [from + out.length, from + out.length] };
+}
+
 /** `pos` is in a code fence (its first and last line too). */
 function inCode(text: string, pos: number): boolean {
-  const lines = text.slice(0, pos).split("\n");
-  return lines.filter((l) => FENCE.test(l)).length % 2 === 1;
+  const at = lineStart(text, pos);
+  const le = text.indexOf("\n", pos);
+  return FENCE.test(text.slice(at, le < 0 ? text.length : le)) || text.slice(0, at).split("\n").filter((l) => FENCE.test(l)).length % 2 === 1;
 }
 
 /** One line (not in a code fence); `tight`: no gap after it (a table row). */
@@ -158,6 +177,7 @@ export function markdownFlavor(image?: ImageSrc): Flavor {
     formats: FORMATS,
     pairs: (line, mark) => pairsIn(line, mark),
     code: inCode,
+    link: linkOver,
     linePrefix: /^ *(?:#{1,6} +|[-*+] +|\d+[.)] +|>+ ?)/,
   };
 }

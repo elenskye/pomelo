@@ -54,6 +54,8 @@ export const LiteEditor = forwardRef<
     placeholder?: string;
     label?: string;
     autoFocus?: boolean;
+    /** Where the caret starts (none: at the end). */
+    focusAt?: number;
     minRows?: number;
     grow?: boolean;
     /** 柚子链接: `[[` lists articles, notes and works (`except`: the note being edited). */
@@ -109,6 +111,7 @@ export const LiteEditor = forwardRef<
       label={props.label ?? props.placeholder ?? "笔记"}
       placeholder={props.placeholder}
       autoFocus={props.autoFocus}
+      focusAt={props.focusAt}
       style={{ minHeight: `${(props.minRows ?? 3) * 1.625}em` }}
       className={props.grow ? "" : "max-h-[60vh] overflow-y-auto"}
     />
